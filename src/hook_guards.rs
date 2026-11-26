@@ -2615,6 +2615,63 @@ fn heredoc_end(chars: &[char], from: usize, delimiter: &str, cut_tabs: bool) -> 
     None
 }
 
+/// The most readings of git arguments that the reports refusal judges for one command line: each
+/// add or commit on it has its own reading first, then one cut at each `#` word
+/// ([`read_git_args`]). Every reading costs about three git runs, and a line of 600 `#` words
+/// made the refusal run for minutes.
+const MAX_READINGS: usize = 16;
+
+/// How many readings of one command line are left to judge ([`MAX_READINGS`]), and whether a
+/// reading was left out for want of them.
+struct ReadingBudget {
+    left: std::cell::Cell<usize>,
+    cut_off: std::cell::Cell<bool>,
+}
+
+impl ReadingBudget {
+    fn new() -> Self {
+        Self {
+            left: std::cell::Cell::new(MAX_READINGS),
+            cut_off: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Takes one reading from the budget; `false`, and the budget is cut off, when none is left.
+    fn take(&self) -> bool {
+        match self.left.get() {
+            0 => {
+                self.cut_off.set(true);
+                false
+            }
+            n => {
+                self.left.set(n - 1);
+                true
+            }
+        }
+    }
+
+    fn is_cut_off(&self) -> bool {
+        self.cut_off.get()
+    }
+}
+
+/// Whether any of the `readings`, judged in order while the budget lasts, holds a report.
+fn any_reading_holds_a_report(
+    readings: &[GitArgs],
+    budget: &ReadingBudget,
+    holds: impl Fn(&GitArgs) -> bool,
+) -> bool {
+    for args in readings {
+        if !budget.take() {
+            return false;
+        }
+        if holds(args) {
+            return true;
+        }
+    }
+    false
+}
+
 /// What the arguments of one git subcommand say to the reports refusal.
 #[derive(Clone, Default)]
 struct GitArgs {
@@ -2857,12 +2914,13 @@ fn changed_in_work_tree(entry: &[u8]) -> Option<&[u8]> {
 
 /// Whether a `git add` with these arguments would stage an existing report, in any reading of
 /// them ([`read_git_args`]).
-fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
+fn add_stages_a_report(dir: &Path, rest: &[String], budget: &ReadingBudget) -> bool {
     // Only the words of this add are asked.
     let expanded = rest.iter().any(|word| is_forcing_expansion(word));
-    read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"])
-        .iter()
-        .any(|args| added_reading_holds_a_report(dir, args, expanded))
+    let readings = read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"]);
+    any_reading_holds_a_report(&readings, budget, |args| {
+        added_reading_holds_a_report(dir, args, expanded)
+    })
 }
 
 /// Whether `word` holds an expansion that asks `git add` for ignored files
@@ -2908,15 +2966,16 @@ fn added_reading_holds_a_report(dir: &Path, args: &GitArgs, expanded: bool) -> b
 
 /// Whether a `git commit` with these arguments would take an added or changed report, in any
 /// reading of them ([`read_git_args`]).
-fn commit_takes_a_report(dir: &Path, rest: &[String]) -> bool {
-    read_git_args(
+fn commit_takes_a_report(dir: &Path, rest: &[String], budget: &ReadingBudget) -> bool {
+    let readings = read_git_args(
         rest,
         COMMIT_VALUE_OPTS,
         COMMIT_ATTACHED_OPTS,
         COMMIT_LONG_VALUE_OPTS,
-    )
-    .iter()
-    .any(|args| committed_reading_takes_a_report(dir, args))
+    );
+    any_reading_holds_a_report(&readings, budget, |args| {
+        committed_reading_takes_a_report(dir, args)
+    })
 }
 
 /// [`commit_takes_a_report`] for one reading of the arguments.
@@ -2954,7 +3013,9 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// backticks, the written one keeps the options after a structure word used as an argument. Both
 /// are judged again with each unquoted substitution standing as one word
 /// ([`substitutions_as_words`]), so the words after it stay with their command. One refusing
-/// reading refuses; equal readings are judged once.
+/// reading refuses; equal readings are judged once. At most [`MAX_READINGS`] readings of git
+/// arguments are judged for the line; when one is left out and the line names a commit, the
+/// session folder is judged as broadly as for the hidden commit below.
 ///
 /// A line may also hide a commit from both readings: the doubtful text of either names one
 /// ([`names_a_commit`]), or a text of the kept reading ends inside an open quote and names one.
@@ -2994,8 +3055,14 @@ pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
         || kept
             .pieces()
             .any(|text| ends_in_open_quote(text) && names_a_commit(text));
-    let takes = readings.iter().any(|texts| line_takes_a_report(texts, cwd))
-        || (hidden && a_hidden_commit_takes_a_report(command, cwd));
+    let budget = ReadingBudget::new();
+    let mut takes = readings
+        .iter()
+        .any(|texts| !budget.is_cut_off() && line_takes_a_report(texts, cwd, &budget));
+    // A reading left out for want of budget may have held the commit: when the line names one,
+    // the session folder is judged as broadly as for a hidden commit.
+    let hidden = hidden || (budget.is_cut_off() && names_a_commit(command));
+    takes = takes || (hidden && a_hidden_commit_takes_a_report(command, cwd));
     takes.then_some(REPORTS_COMMIT)
 }
 
@@ -3024,7 +3091,10 @@ fn handed_scripts(parts: &[Prepared]) -> Vec<String> {
 /// that `git commit -a` would take.
 fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path) -> bool {
     let add = if asks_for_force(command) { "-fA" } else { "-A" };
-    add_stages_a_report(cwd, &[add.to_string()]) || commit_takes_a_report(cwd, &["-a".to_string()])
+    // Two readings of one word each: the budget of this call alone.
+    let budget = ReadingBudget::new();
+    add_stages_a_report(cwd, &[add.to_string()], &budget)
+        || commit_takes_a_report(cwd, &["-a".to_string()], &budget)
 }
 
 /// The command that zsh runs after its precommand modifiers `noglob` and `nocorrect` and the
@@ -3047,12 +3117,15 @@ fn without_zsh_prefixes(mut name: String, mut args: Vec<String>) -> (String, Vec
 }
 
 /// Whether a commit in one reading of a command line, its texts in order, would take a report.
-fn line_takes_a_report(texts: &[String], cwd: &Path) -> bool {
+fn line_takes_a_report(texts: &[String], cwd: &Path, budget: &ReadingBudget) -> bool {
     let mut adds: Vec<(PathBuf, Vec<String>)> = Vec::new();
     for (name, args) in texts
         .iter()
         .flat_map(|text| crate::claim_verify::shell_commands(text))
     {
+        if budget.is_cut_off() {
+            return false;
+        }
         let (name, args) = without_zsh_prefixes(name, args);
         if name != "git" {
             continue;
@@ -3065,8 +3138,8 @@ fn line_takes_a_report(texts: &[String], cwd: &Path) -> bool {
                     // An add is asked about once, at the first commit after it.
                     let added = adds
                         .drain(..)
-                        .any(|(d, rest)| add_stages_a_report(&d, &rest));
-                    if added || commit_takes_a_report(&dir, &sub.rest) {
+                        .any(|(d, rest)| add_stages_a_report(&d, &rest, budget));
+                    if added || commit_takes_a_report(&dir, &sub.rest, budget) {
                         return true;
                     }
                 }
