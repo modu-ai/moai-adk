@@ -2398,12 +2398,16 @@ fn names_a_commit(text: &str) -> bool {
 }
 
 /// Whether a word of `command` asks `git add` for ignored files: a cluster of short options that
-/// holds `f`, or `--force` as git abbreviates it.
+/// holds `f`, or `--force` cut as short as `--f`. A word also ends at the characters of the
+/// shell's expansions, so `$'-f'` and `${F:--f}` leave the flag a word of its own.
 fn asks_for_force(command: &str) -> bool {
     without_quote_marks(command)
-        .split(|c: char| c.is_whitespace() || ";&|()<>`".contains(c))
+        .split(|c: char| c.is_whitespace() || ";&|()<>`${}=:[],#".contains(c))
         .any(|word| match word.strip_prefix('-') {
-            Some(rest) if rest.starts_with('-') => names_long(word, "--force"),
+            // Shorter than `names_long` takes: a doubtful word counts here.
+            Some(rest) if rest.starts_with('-') => {
+                word.len() >= "--f".len() && "--force".starts_with(word)
+            }
             Some(letters) => letters.contains('f'),
             None => false,
         })
