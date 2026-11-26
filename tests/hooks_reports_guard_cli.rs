@@ -1267,6 +1267,12 @@ fn text_the_shell_may_run_is_judged() {
         "bash -c 'echo $(date)#x; git commit -m x'",
         "bash -c \"echo hi # don't\ngit commit -m x\"",
         "eval \"echo hi # don't\ngit commit -m x\"",
+        // Double quotes inside a double-quoted substitution break the line's own words, so the
+        // double-quoted word counts as one word. The first line is refused without that.
+        "git commit -m \"$(date +%F)\"",
+        "git commit -m \"$(date \"+%F %T\")\"",
+        "git commit -m \"fix: $(git log -1 --format=\"%h %s\")\"",
+        "X=\"$(echo \"a b\")\" git commit -m x",
     ];
     // The report stays staged: each line commits `a.txt` alone. Where a message is a
     // here-document, reading it as commands would refuse the line.
@@ -1288,6 +1294,10 @@ fn text_the_shell_may_run_is_judged() {
         "echo \"$(git rev-parse HEAD)\"",
         // An open quote in a script says nothing about the commit beside it.
         "bash -c \"echo it's\" && git commit -m x a.txt",
+        // The one-word reading adds no refusal where the commit names `a.txt`.
+        "git commit -m \"$(date \"+%F %T\")\" a.txt",
+        "git commit -m \"fix: $(git log -1 --format=\"%h %s\")\" a.txt",
+        "X=\"$(echo \"a b\")\" git commit -m x a.txt",
     ];
     // A commit that cannot be split out may stage and take reports that are not staged yet.
     let modified = fx.repo("modified", "main");
