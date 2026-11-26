@@ -1214,3 +1214,78 @@ fn the_queries_leave_the_index_as_it_is() {
     fx.git(&root, &["diff", "--name-only"]);
     assert!(fs::read(&index).unwrap() != before, "the fixture is live");
 }
+
+#[test]
+fn text_the_shell_may_run_is_judged() {
+    let fx = Fixture::new();
+    let root = fx.repo("staged", "main");
+    fx.stage(&root, &report());
+    write(&root, "a.txt", "changed\n");
+    let refused = [
+        // A `#` that starts no comment.
+        "echo $(date)#x; git commit -m x",
+        "echo ${x:- #}; git commit -m x",
+        "x=`date # now`; git commit -m x",
+        "echo a\\ #b; git commit -m x",
+        // A here-document body that runs.
+        "if true; then bash <<EOF\ngit commit -m x\nEOF\nfi",
+        "bash<<EOF\ngit commit -m x\nEOF",
+        ". /dev/stdin <<EOF\ngit commit -m x\nEOF",
+        "cat <<EOF | sh\ngit commit -m x\nEOF",
+        "cat <<EOF\n$(git commit -m x)\nEOF",
+        "cat <<EOF\nit's $(git commit -m x)\nEOF",
+        // `<<` that opens no here-document.
+        "echo $((1<<2))\ngit commit -m x\n2",
+        // A body is left out only when it is certainly a commit message. Each commit written
+        // outside a body names `a.txt`, so the body alone decides.
+        "git commit -F - a.txt <<EOF\n$(git commit -m x)\nEOF",
+        ". /dev/stdin <<'EOF'\ngit commit -m x\nEOF",
+        "git commit -F - a.txt <<'EOF' && . /dev/stdin\ngit commit -m x\nEOF",
+        "git commit -F - a.txt; . /dev/stdin <<'EOF'\ngit commit -m x\nEOF",
+        "git commit -F - a.txt <<'A' <<'B'\nwords\nA\ngit commit -m x\nB",
+        "cat <<EOF\ngit commit -F - a.txt <<'X'\n$(git commit -m x)\nX\nEOF",
+    ];
+    // The report stays staged: each line commits `a.txt` alone. Where a message is a
+    // here-document, reading it as commands would refuse the line.
+    let allowed = [
+        "git commit -m \"$(cat <<'EOF'\nfix the \"quoted thing\nEOF\n)\" a.txt",
+        "git commit --message=\"$(cat <<'EOF'\nfix the \"quoted thing\nEOF\n)\" a.txt",
+        "git commit --message \"$(cat <<'EOF'\nfix the \"quoted thing\nEOF\n)\" a.txt",
+        "git commit -qm \"$(cat <<\"EOF\"\nfix the \"quoted thing\nEOF\n)\" a.txt",
+        "git commit -F - a.txt <<'EOF'\nthe guard doesn't read this\nEOF",
+        "git commit -F- a.txt <<\\EOF\nthe guard doesn't read this\nEOF",
+        "git commit --file=- a.txt <<-'EOF'\n\tthe guard doesn't read this\n\tEOF",
+        "git commit a.txt --file - <<'EOF'\nthe guard doesn't read this\nEOF",
+        "git commit -m x a.txt # the report stays staged",
+    ];
+    // Every case is asked before any is judged, so one run names them all.
+    let mut passed = Vec::new();
+    let mut other = Vec::new();
+    for command in refused {
+        match fx.preflight(&root, command) {
+            None => passed.push(command),
+            Some(reason) if !reason.contains("reports/") => other.push((command, reason)),
+            Some(reason) => assert_reports_sentence(&reason),
+        }
+    }
+    let mut denied: Vec<_> = allowed
+        .iter()
+        .filter(|command| fx.preflight(&root, command).is_some())
+        .map(|command| ("report staged", *command))
+        .collect();
+    // With no staged report the same lines add no refusal.
+    let plain = fx.repo("nothing-staged", "main");
+    for command in [
+        "echo $(date)#x; git commit -m x",
+        "cat <<EOF\nit's $(git commit -m x)\nEOF",
+    ] {
+        if fx.preflight(&plain, command).is_some() {
+            denied.push(("nothing staged", command));
+        }
+    }
+    assert!(
+        passed.is_empty() && other.is_empty() && denied.is_empty(),
+        "passed, must be refused: {passed:#?}\nrefused by another sentence: {other:#?}\n\
+         refused, must pass: {denied:#?}"
+    );
+}
