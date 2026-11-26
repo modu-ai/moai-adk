@@ -1,0 +1,724 @@
+//! SPEC-20261126-reports-staged-guard: the tool-preflight guard refuses a Bash `git commit` that
+//! would take an added or changed file under the `reports` folder of a root state folder.
+//!
+//! Every case runs the real binary against temporary repositories with a temporary HOME. The
+//! state folder names come from the resolver constants.
+#![cfg(unix)]
+mod common;
+
+use common::home::TempHome;
+use moai_cli::state_root::{EARLIER_PROJECT_DIR, MOAI_DIR};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// A temporary HOME and a temporary folder that holds the case's repositories.
+struct Fixture {
+    home: TempHome,
+    _dir: tempfile::TempDir,
+    base: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        Self {
+            home: TempHome::new(),
+            _dir: dir,
+            base,
+        }
+    }
+
+    fn git_command(&self, cwd: &Path, args: &[&str]) -> Command {
+        let mut cmd = common::git::command();
+        cmd.args(args)
+            .current_dir(cwd)
+            .env("HOME", self.home.path())
+            .stdin(Stdio::null());
+        cmd
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> String {
+        let out = self.git_command(cwd, args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// An empty repository (no commit yet) called `name` on `branch`.
+    fn unborn(&self, name: &str, branch: &str) -> PathBuf {
+        let root = self.base.join(name);
+        fs::create_dir_all(&root).unwrap();
+        self.git(&root, &["init", "-q", "-b", branch]);
+        self.git(&root, &["config", "user.name", "fixture"]);
+        self.git(&root, &["config", "user.email", "fixture@example.invalid"]);
+        self.git(&root, &["config", "commit.gpgsign", "false"]);
+        root
+    }
+
+    /// A repository with one commit that holds `a.txt` and `sub/b.txt`.
+    fn repo(&self, name: &str, branch: &str) -> PathBuf {
+        let root = self.unborn(name, branch);
+        write(&root, "a.txt", "a\n");
+        write(&root, "sub/b.txt", "b\n");
+        self.git(&root, &["add", "a.txt", "sub/b.txt"]);
+        self.git(&root, &["commit", "-q", "-m", "init"]);
+        root
+    }
+
+    /// Commits `path` without the hook, so a case starts from a tracked file.
+    fn track(&self, root: &Path, path: &str) {
+        write(root, path, "tracked\n");
+        self.git(root, &["add", "-f", "--", path]);
+        self.git(root, &["commit", "-q", "-m", "track"]);
+    }
+
+    fn stage(&self, root: &Path, path: &str) {
+        write(root, path, "staged\n");
+        self.git(root, &["add", "-f", "--", path]);
+    }
+
+    fn commits(&self, root: &Path) -> usize {
+        self.git(root, &["rev-list", "--all", "--count"])
+            .parse()
+            .unwrap()
+    }
+
+    /// The tool-preflight answer for a Bash call of `command` in `cwd`: the refusal sentence,
+    /// or `None` when the call is let through.
+    fn preflight(&self, cwd: &Path, command: &str) -> Option<String> {
+        let input = json!({"session_id": "s", "hook_event_name": "PreToolUse",
+                           "tool_name": "Bash", "tool_use_id": "t1",
+                           "tool_input": {"command": command}, "cwd": cwd})
+        .to_string();
+        let mut child = self
+            .home
+            .command(&[
+                "hook-dispatch",
+                "--host",
+                "claude",
+                "--event",
+                "tool-preflight",
+            ])
+            .current_dir(cwd)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        common::feed_stdin(&mut child, input.as_bytes());
+        let out = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{command}: {stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if stdout.is_empty() {
+            return None;
+        }
+        let v: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+        let answer = &v["hookSpecificOutput"];
+        assert_eq!(answer["permissionDecision"], "deny", "{command}: {stdout}");
+        Some(
+            answer["permissionDecisionReason"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        )
+    }
+
+    /// The call is refused by this guard, with its one fixed sentence.
+    #[track_caller]
+    fn refused(&self, cwd: &Path, command: &str) -> String {
+        let reason = self
+            .preflight(cwd, command)
+            .unwrap_or_else(|| panic!("must be refused: {command:?}"));
+        assert_reports_sentence(&reason);
+        reason
+    }
+
+    #[track_caller]
+    fn allowed(&self, cwd: &Path, command: &str) {
+        let answer = self.preflight(cwd, command);
+        assert_eq!(answer, None, "must pass: {command:?}");
+    }
+
+    /// A host following the documented rules: the tool command runs only when the hook did not
+    /// refuse it. Returns whether it ran.
+    fn host_runs(&self, root: &Path, command: &str) -> bool {
+        if self.preflight(root, command).is_some() {
+            return false;
+        }
+        let status = Command::new("sh")
+            .args(["-c", command])
+            .current_dir(root)
+            .env("HOME", self.home.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(status.success(), "tool command failed: {command}");
+        true
+    }
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let file = root.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, text).unwrap();
+}
+
+/// A report path under the state folder `folder`.
+fn report_in(folder: &str) -> String {
+    format!("{folder}/reports/r.md")
+}
+
+fn report() -> String {
+    report_in(MOAI_DIR)
+}
+
+/// The sentence is one line, says where reports belong and how to unstage the file.
+#[track_caller]
+fn assert_reports_sentence(reason: &str) {
+    assert!(reason.starts_with("MoAI tool-preflight: "), "{reason}");
+    assert!(!reason.contains('\n'), "one line: {reason}");
+    for part in [
+        format!("~/{MOAI_DIR}/reports/<project>/"),
+        "in its own command".to_string(),
+        "git restore --staged -- <path>".to_string(),
+        "before the first commit".to_string(),
+        "git rm --cached -- <path>".to_string(),
+    ] {
+        assert!(reason.contains(&part), "{part}: {reason}");
+    }
+}
+
+/// Every line of every engine log below `root`.
+fn engine_log_lines(root: &Path) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(path);
+            } else if entry.file_name() == moai_cli::hook_engine::ENGINE_LOG {
+                let text = fs::read_to_string(path).unwrap();
+                out.extend(text.lines().map(|l| serde_json::from_str(l).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_denied_report_commit_makes_no_commit() {
+    let fx = Fixture::new();
+    let branches = ["main", "spec/demo-20261126", "issue/77-k", "feature/x"];
+    for (i, branch) in branches.into_iter().enumerate() {
+        let root = fx.repo(&format!("r{i}"), branch);
+        fx.stage(&root, &report());
+        let before = fx.commits(&root);
+        assert!(!fx.host_runs(&root, "git commit -q -m x"), "{branch}");
+        assert_eq!(fx.commits(&root), before, "side effect despite deny");
+        // The allowed control: the report leaves the staged set, another file goes in.
+        fx.git(&root, &["restore", "--staged", "--", &report()]);
+        write(&root, "a.txt", "changed\n");
+        fx.git(&root, &["add", "a.txt"]);
+        assert!(fx.host_runs(&root, "git commit -q -m ok"), "{branch}");
+        assert_eq!(fx.commits(&root), before + 1, "{branch}");
+    }
+
+    // Detached HEAD.
+    let root = fx.repo("detached", "main");
+    fx.git(&root, &["checkout", "-q", "--detach"]);
+    fx.stage(&root, &report());
+    fx.refused(&root, "git commit -q -m x");
+
+    // The first commit of a repository: the way out the sentence names works there.
+    let root = fx.unborn("unborn", "main");
+    fx.stage(&root, &report());
+    fx.stage(&root, "a.txt");
+    assert!(!fx.host_runs(&root, "git commit -q -m x"));
+    assert_eq!(fx.commits(&root), 0);
+    fx.git(&root, &["rm", "-q", "--cached", "--", &report()]);
+    assert!(fx.host_runs(&root, "git commit -q -m ok"));
+    assert_eq!(fx.commits(&root), 1);
+
+    // The deny line keeps the fixed sentence and neither the command nor a path.
+    let root = fx.repo("logged", "main");
+    fs::create_dir_all(root.join(MOAI_DIR)).unwrap();
+    fx.stage(&root, &report());
+    let reason = fx.refused(&root, "git commit -q -m UNIQUEMARK7");
+    assert!(
+        !reason.contains("UNIQUEMARK7") && !reason.contains("r.md"),
+        "{reason}"
+    );
+    let lines = engine_log_lines(&root);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["kind"], "deny");
+    assert_eq!(lines[0]["reason"], Value::String(reason));
+}
+
+#[test]
+fn add_modify_type_change_and_rename_in_are_refused() {
+    let fx = Fixture::new();
+
+    // Added; every spelling of a commit that takes the staged set.
+    let root = fx.repo("add", "main");
+    fx.allowed(&root, "git commit -m x");
+    fx.stage(&root, &report());
+    for command in [
+        "git commit -m x",
+        "git commit",
+        "git commit --amend --no-edit",
+        "git commit --dry-run",
+        "git commit --dry-run -m x",
+        "git -c core.quotepath=true commit -m x",
+        "git -c alias.ci=commit ci -m x",
+        "env LC_ALL=C git commit -m x",
+        "echo start; git commit -m x",
+        "sh -c 'git commit -m x'",
+        "if true; then git commit -m x; fi",
+        "echo `git commit -m x`",
+        "git commit -m x # a note about this commit",
+        "git commit \\\n  -m x",
+    ] {
+        fx.refused(&root, command);
+    }
+    // The hook reads the state before the line runs.
+    fx.refused(
+        &root,
+        &format!("git restore --staged -- {} && git commit -m x", report()),
+    );
+    // Commands that make no commit are not this guard's.
+    fx.allowed(&root, "git status");
+    fx.allowed(&root, "git log --grep commit");
+    fx.allowed(&root, "echo git commit");
+
+    // Modified.
+    let root = fx.repo("modify", "main");
+    fx.track(&root, &report());
+    fx.allowed(&root, "git commit -m x");
+    fx.stage(&root, &report());
+    fx.refused(&root, "git commit -m x");
+
+    // Type change: the tracked file becomes a link.
+    let root = fx.repo("type", "main");
+    fx.track(&root, &report());
+    fs::remove_file(root.join(report())).unwrap();
+    std::os::unix::fs::symlink("elsewhere", root.join(report())).unwrap();
+    fx.git(&root, &["add", "-f", "--", &report()]);
+    assert!(
+        fx.git(&root, &["diff", "--cached", "--name-status"])
+            .starts_with('T'),
+        "fixture: a type change"
+    );
+    fx.refused(&root, "git commit -m x");
+
+    // Renamed into the folder.
+    let root = fx.repo("rename", "main");
+    fs::create_dir_all(root.join(MOAI_DIR).join("reports")).unwrap();
+    fx.git(&root, &["config", "diff.renames", "true"]);
+    fx.git(&root, &["mv", "a.txt", &report()]);
+    fx.refused(&root, "git commit -m x");
+
+    // A name outside ASCII is still a file under the folder.
+    let root = fx.repo("unicode", "main");
+    fx.stage(&root, &format!("{MOAI_DIR}/reports/보고 서.md"));
+    fx.refused(&root, "git commit -m x");
+}
+
+#[test]
+fn deletions_rename_out_and_other_paths_pass() {
+    let fx = Fixture::new();
+
+    let root = fx.repo("delete", "main");
+    fx.track(&root, &report());
+    fx.git(&root, &["rm", "-q", "--", &report()]);
+    fx.allowed(&root, "git commit -m x");
+    fx.allowed(&root, "git commit -am x");
+
+    // A deletion only in the work tree, taken by -a or a pathspec.
+    let root = fx.repo("worktree-delete", "main");
+    fx.track(&root, &report());
+    fs::remove_file(root.join(report())).unwrap();
+    fx.allowed(&root, "git commit -am x");
+    fx.allowed(&root, &format!("git commit -m x -- {}", report()));
+    fx.allowed(&root, "git add -A && git commit -m x");
+
+    let root = fx.repo("rename-out", "main");
+    fx.track(&root, &report());
+    fx.git(&root, &["config", "diff.renames", "true"]);
+    fx.git(&root, &["mv", &report(), "moved.md"]);
+    fx.allowed(&root, "git commit -m x");
+
+    // Look-alikes: none is a file below `reports` of a root state folder.
+    let root = fx.repo("others", "main");
+    for path in [
+        "docs/reports/x.md".to_string(),
+        "reports/x.md".to_string(),
+        format!("{MOAI_DIR}/reports-index.md"),
+        format!("{MOAI_DIR}/specs/reports/x.md"),
+        format!("{MOAI_DIR}x/reports/x.md"),
+        format!("{MOAI_DIR}/report/x.md"),
+        format!("nested/{MOAI_DIR}/reports/x.md"),
+        format!("{EARLIER_PROJECT_DIR}/reports"),
+    ] {
+        fx.stage(&root, &path);
+    }
+    fx.allowed(&root, "git commit -m x");
+    fx.allowed(&root, "git commit -am x");
+    fx.allowed(&root, "git add -A && git commit -m x");
+    // The control: the same set with one report is refused.
+    fx.stage(&root, &report());
+    fx.refused(&root, "git commit -m x");
+}
+
+#[test]
+fn commit_all_and_pathspec_changes_are_judged() {
+    let fx = Fixture::new();
+
+    // A report changed only in the work tree; a second tracked file changed too.
+    let root = fx.repo("worktree", "main");
+    fx.track(&root, &report());
+    write(&root, &report(), "changed\n");
+    write(&root, "a.txt", "changed\n");
+    let path = report();
+    for command in [
+        "git commit -a -m x".to_string(),
+        "git commit -am x".to_string(),
+        "git commit -qam x".to_string(),
+        "git commit -m x -a".to_string(),
+        "git commit --all -m x".to_string(),
+        "git commit -a -m x 2>&1".to_string(),
+        format!("git commit -i -m x {path}"),
+        format!("git commit -im x -- {path}"),
+        format!("git commit --include -m x -- {path}"),
+        format!("git commit -m x {path}"),
+        format!("git commit -m x -- {path}"),
+        format!("git commit -o -m x -- {path}"),
+        format!("git commit -m x -- a.txt {MOAI_DIR}"),
+        format!("git commit -m x {path}>out.log"),
+    ] {
+        fx.refused(&root, &command);
+    }
+    for command in [
+        "git commit -m x",
+        "git commit -uall -m x",
+        "git commit -Sabc -m x",
+        "git commit --allow-empty -m x",
+        "git commit --allow-empty-message -m x",
+        "git commit -m -a",
+        "git commit --message --all",
+        "git commit -F --all",
+        "git commit -m x a.txt",
+        "git commit -i -m x a.txt",
+    ] {
+        fx.allowed(&root, command);
+    }
+
+    // A report that is staged: only a pathspec commit without -i leaves it out.
+    let root = fx.repo("staged", "main");
+    fx.stage(&root, &report());
+    write(&root, "a.txt", "changed\n");
+    for command in [
+        "git commit -m x a.txt",
+        "git commit -m x -- a.txt",
+        "git commit a.txt -m x",
+        "git commit --author 'A U <a@example.invalid>' -m x a.txt",
+        "git commit --mess x a.txt",
+        "git commit -C HEAD a.txt",
+        "git commit -m x a.txt > out.log",
+        "git commit -m x a.txt >out.log 2>&1",
+        "git commit -m x a.txt 2> /dev/null",
+        "git commit -m x a.txt < /dev/null",
+        "git commit -F - a.txt <<'EOF'\nfix the \"quoted\" thing\nEOF",
+        "git commit -m x a.txt # the report stays staged",
+        "git commit -m \"$(cat <<'EOF'\nfix the \"quoted thing\n\nmore words\nEOF\n)\" a.txt",
+    ] {
+        fx.allowed(&root, command);
+    }
+    for command in [
+        "git commit -i -m x a.txt".to_string(),
+        "git commit --include -m x a.txt".to_string(),
+        "git commit -a -m x".to_string(),
+        format!("git commit -m x -- {}", report()),
+        // Redirections and heredoc text are no pathspecs: the whole staged set is taken.
+        "git commit -m x > out.log".to_string(),
+        "git commit -m x >> out.log 2>&1".to_string(),
+        "git commit -m x 2> /dev/null".to_string(),
+        "git commit -m x &> out.log".to_string(),
+        "git commit -F - <<'EOF'\nfix the \"quoted\" thing\nEOF".to_string(),
+        "git commit -F - << EOF\nmore words here\nEOF".to_string(),
+        "git commit -F - <<-END\n\tmore words here\n\tEND\ngit status".to_string(),
+        "git commit -F - <<< 'one line'".to_string(),
+        "git commit -m \"$(cat <<'EOF'\nfix the \"quoted\" thing\n\nbody words\nEOF\n)\""
+            .to_string(),
+        "git commit -m \"$(cat <<'EOF'\nan odd \" quote and more words\nEOF\n)\"".to_string(),
+        // A quoted or commented mention of a heredoc hides no later command, and a quote in
+        // a comment swallows no later line.
+        "echo '<<EOF'\ngit commit -m x\nEOF".to_string(),
+        "git status # see <<EOF\ngit commit -m x\nEOF".to_string(),
+        "git status # don't stop\ngit commit -m x".to_string(),
+        "echo $((1<<2))\ngit commit -m x".to_string(),
+        // A script handed to a shell runs.
+        "bash <<'EOF'\ngit commit -m x\nEOF".to_string(),
+    ] {
+        fx.refused(&root, &command);
+    }
+
+    // A failed worktree query (a pathspec outside the repository) hides no staged report.
+    fx.refused(&root, "git commit -i -m x ../outside.txt");
+    // And alone it adds no refusal.
+    let root = fx.repo("failing", "main");
+    fx.allowed(&root, "git commit -i -m x ../outside.txt");
+    fx.allowed(&root, "git commit -m x ../outside.txt");
+}
+
+#[test]
+fn an_add_on_the_same_line_is_judged() {
+    let fx = Fixture::new();
+    let path = report();
+
+    // An untracked report.
+    let root = fx.repo("untracked", "main");
+    write(&root, &path, "new\n");
+    for command in [
+        format!("git add {path} && git commit -m x"),
+        format!("git add -- {path}; git commit -m x"),
+        format!("git stage {path} && git commit -m x"),
+        "git add . && git commit -m x".to_string(),
+        "git add -A && git commit -m x".to_string(),
+        "git add --all && git commit -m x".to_string(),
+        format!("git add -A {MOAI_DIR} && git commit -m x"),
+        // Whatever the later commit names.
+        format!("git add {path} && git commit -m x a.txt"),
+        format!("git add {path} 2>/dev/null && git commit -m x a.txt"),
+        format!("sh -c 'git add {path} && git commit -m x'"),
+    ] {
+        fx.refused(&root, &command);
+    }
+    for command in [
+        "git add -u && git commit -m x".to_string(),
+        "git add --update && git commit -m x".to_string(),
+        format!("git add -u {MOAI_DIR} && git commit -m x"),
+        format!("git add -n {path} && git commit -m x"),
+        format!("git add --dry-run {path} && git commit -m x"),
+        "git add a.txt && git commit -m x".to_string(),
+        "git add && git commit -m x".to_string(),
+        format!("git commit -m x && git add {path}"),
+        format!("git add {path}"),
+    ] {
+        fx.allowed(&root, &command);
+    }
+    // From a subfolder, -A without a pathspec is the whole work tree.
+    let sub = root.join("sub");
+    fx.refused(&sub, "git add -A && git commit -m x");
+    fx.refused(&sub, &format!("git add ../{path} && git commit -m x"));
+    fx.allowed(&sub, "git add . && git commit -m x");
+
+    // An ignored report: only a forced add stages it.
+    let root = fx.repo("ignored", "main");
+    write(&root, ".gitignore", &format!("{MOAI_DIR}/reports/\n"));
+    fx.git(&root, &["add", ".gitignore"]);
+    fx.git(&root, &["commit", "-q", "-m", "ignore"]);
+    write(&root, &path, "new\n");
+    for command in [
+        format!("git add -f {path} && git commit -m x"),
+        format!("git add --force {path} && git commit -m x a.txt"),
+        "git add -fA && git commit -m x".to_string(),
+        format!("git add -f {MOAI_DIR} && git commit -m x"),
+    ] {
+        fx.refused(&root, &command);
+    }
+    fx.allowed(&root, &format!("git add {path} && git commit -m x"));
+    fx.allowed(&root, "git add -A && git commit -m x");
+
+    // A tracked report changed in the work tree.
+    let root = fx.repo("tracked", "main");
+    fx.track(&root, &path);
+    write(&root, &path, "changed\n");
+    for command in [
+        "git add -u && git commit -m x".to_string(),
+        format!("git add -u {path} && git commit -m x"),
+        format!("git add {path} && git commit -m x"),
+    ] {
+        fx.refused(&root, &command);
+    }
+    fx.refused(&root.join("sub"), "git add -u && git commit -m x");
+
+    // A file the line has not made yet is outside the rule.
+    let root = fx.repo("later", "main");
+    fx.allowed(
+        &root,
+        &format!("cp a.txt {path} && git add {path} && git commit -m x"),
+    );
+
+    // The add's own -C names the work tree it stages in.
+    let root = fx.repo("here", "main");
+    let other = fx.repo("there", "main");
+    write(&other, &path, "new\n");
+    fx.refused(
+        &root,
+        &format!("git -C ../there add {path} && git commit -m x"),
+    );
+    fx.allowed(&root, &format!("git add {path} && git commit -m x"));
+}
+
+#[test]
+fn dash_c_and_linked_worktrees_read_their_own_index() {
+    let fx = Fixture::new();
+    let primary = fx.repo("primary", "main");
+    fx.git(&primary, &["worktree", "add", "-q", "-b", "work", "../wt"]);
+    let linked = fx.base.join("wt");
+
+    // Staged in the linked worktree only.
+    fx.stage(&linked, &report());
+    fx.refused(&linked, "git commit -m x");
+    fx.refused(&primary, "git -C ../wt commit -m x");
+    fx.refused(
+        &primary,
+        &format!("git -C {} commit -m x", linked.display()),
+    );
+    fx.refused(&primary, "git -C .. -C wt commit -m x");
+    // Each commit of a line is judged in its own folder.
+    fx.refused(&primary, "git commit -m a && git -C ../wt commit -m b");
+    fx.allowed(&primary, "git commit -m x");
+    fx.allowed(&linked, "git -C ../primary commit -m x");
+
+    // Staged in the primary checkout only.
+    fx.git(&linked, &["rm", "-q", "-f", "--", &report()]);
+    fx.stage(&primary, &report());
+    fx.refused(&primary, "git commit -m x");
+    fx.refused(&linked, "git -C ../primary commit -m x");
+    fx.allowed(&linked, "git commit -m x");
+    fx.allowed(&primary, "git -C ../wt commit -m x");
+}
+
+#[test]
+fn both_folders_match_in_any_case_from_the_root() {
+    let fx = Fixture::new();
+    let mut case = 0;
+    for folder in [MOAI_DIR, EARLIER_PROJECT_DIR] {
+        for (state, reports) in [
+            (folder.to_string(), "reports"),
+            (folder.to_ascii_uppercase(), "Reports"),
+            (folder.to_string(), "REPORTS"),
+        ] {
+            case += 1;
+            let path = format!("{state}/{reports}/r.md");
+            let root = fx.repo(&format!("staged-{case}"), "main");
+            fx.git(&root, &["config", "diff.relative", "true"]);
+            fx.allowed(&root.join("sub"), "git commit -m x");
+            fx.stage(&root, &path);
+            fx.refused(&root, "git commit -m x");
+            fx.refused(&root.join("sub"), "git commit -m x");
+
+            let root = fx.repo(&format!("worktree-{case}"), "main");
+            fx.git(&root, &["config", "diff.relative", "true"]);
+            fx.track(&root, &path);
+            write(&root, &path, "changed\n");
+            let sub = root.join("sub");
+            fx.refused(&sub, "git commit -am x");
+            fx.refused(&sub, &format!("git commit -m x -- ../{path}"));
+
+            let root = fx.repo(&format!("added-{case}"), "main");
+            fx.git(&root, &["config", "diff.relative", "true"]);
+            write(&root, &path, "new\n");
+            fx.refused(&root.join("sub"), "git add -A && git commit -m x");
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_folder_adds_no_refusal() {
+    let fx = Fixture::new();
+    let plain = fx.base.join("plain");
+    write(&plain, &report(), "new\n");
+    write(&plain, "a.txt", "a\n");
+    let probe = fx
+        .git_command(&plain, &["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert!(!probe.status.success(), "fixture: no repository here");
+    let path = report();
+    for command in [
+        "git commit -m x".to_string(),
+        "git commit -am x".to_string(),
+        format!("git commit -m x -- {path}"),
+        // Outside a repository `git diff` compares two files; that is no staged change.
+        format!("git commit -m x -- {path} a.txt"),
+        "git add -A && git commit -m x".to_string(),
+        format!("git add -f {path} && git commit -m x"),
+        "git -C missing commit -m x".to_string(),
+    ] {
+        fx.allowed(&plain, &command);
+    }
+    // The other guards still judge the call.
+    let reason = fx
+        .preflight(&plain, "git push --force origin main && git commit -m x")
+        .expect("the force push guard refuses");
+    assert!(reason.contains("force push"), "{reason}");
+
+    // A folder git cannot answer for does not hide a report staged elsewhere on the line.
+    let root = fx.repo("beside", "main");
+    fx.stage(&root, &report());
+    fx.refused(&root, "git -C missing commit -m a; git commit -m b");
+}
+
+#[test]
+fn capabilities_name_the_reports_guard() {
+    let caps = moai_cli::hook_engine::capabilities("claude");
+    let entry = |list: &str| -> String {
+        let found: Vec<&str> = caps["tool-preflight"][list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|text| text.contains("reports/"))
+            .collect();
+        assert_eq!(found.len(), 1, "{list}: {found:?}");
+        found[0].to_string()
+    };
+    let guard = entry("guards");
+    for part in [
+        "git commit",
+        "added or changed",
+        "root state folder",
+        "every branch",
+        "dry run",
+        "git add or git stage",
+    ] {
+        assert!(guard.contains(part), "{part}: {guard}");
+    }
+    let open = entry("not_guarded");
+    for part in [
+        "cp",
+        "redirections",
+        "git mv",
+        "after a cd",
+        "git config aliases",
+        "--git-dir",
+        "--work-tree",
+        "GIT_INDEX_FILE",
+        "-p",
+        "--interactive",
+        "--pathspec-from-file",
+        "merge",
+        "cherry-pick",
+        "revert",
+        "rebase",
+        "commit-tree",
+        "terminal",
+        "nested",
+    ] {
+        assert!(open.contains(part), "{part}: {open}");
+    }
+}
