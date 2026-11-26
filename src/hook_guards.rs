@@ -2145,6 +2145,10 @@ struct Prepared {
     quoted: Vec<(usize, usize)>,
 }
 
+/// One open `$(` of [`without_unrun_text`]: the quote around it, the parenthesis depth outside
+/// it, where its text starts in the output, and the double-quoted word it stands in.
+type OpenSubstitution = (Option<char>, usize, usize, Option<(usize, bool)>);
+
 impl Prepared {
     fn pieces(&self) -> impl Iterator<Item = &String> {
         std::iter::once(&self.line).chain(&self.beside)
@@ -2188,7 +2192,7 @@ fn without_unrun_text(command: &str, keep: bool, ansi: bool) -> Prepared {
     let mut quote: Option<char> = None;
     // One entry per open `$(`: the quote around it, the parenthesis depth outside it, where its
     // text starts in `out`, and the double-quoted word it stands in ([`word_in_quotes`]).
-    let mut substitutions: Vec<(Option<char>, usize, usize, Option<(usize, bool)>)> = Vec::new();
+    let mut substitutions: Vec<OpenSubstitution> = Vec::new();
     // The double-quoted word of the current level: where its opening quote is in `out`, and
     // whether a `$(…)` stands in it.
     let mut word_in_quotes: Option<(usize, bool)> = None;
