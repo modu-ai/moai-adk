@@ -1326,6 +1326,9 @@ fn text_the_shell_may_run_is_judged() {
     // The session folder is clean, so only the reading that keeps a doubtful `#` finds the commit
     // in the other folder.
     let clean = fx.repo("clean", "main");
+    // An unquoted substitution among a command's words is one word: the words after it count.
+    let before_path = format!("git commit -m $(date +%s) -- {path}");
+    let added_after = format!("git add $(pwd)/a.txt {path} && git commit -m x");
     // A substitution leaves the other words of its command as they are.
     let kept = [
         format!("git commit -m\"$(date)\" {path}"),
@@ -1355,6 +1358,13 @@ fn text_the_shell_may_run_is_judged() {
         (&ignored, joined[2].as_str()),
         (&ignored, joined[3].as_str()),
         (&clean, "echo $(date)#x; git -C ../staged commit -m x"),
+        (&modified, "git commit -m $(date +%s) -a"),
+        (&modified, "git commit -m $((1+1)) -a"),
+        (&modified, "git commit -F <(echo x) -a"),
+        (&modified, "echo $(git commit -m $(date +%s) -a)"),
+        (&modified, "if true; then git commit -m $(date +%s) -a; fi"),
+        (&modified, before_path.as_str()),
+        (&untracked, added_after.as_str()),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
@@ -1390,6 +1400,8 @@ fn text_the_shell_may_run_is_judged() {
     for (kind, cwd, command) in [
         ("deleted", &removed, all),
         ("ignored", &ignored, added.as_str()),
+        // The path after a substitution names no report.
+        ("modified", &modified, "git commit -m $(date +%s) a.txt"),
         // `--file` is no force option.
         (
             "ignored",
