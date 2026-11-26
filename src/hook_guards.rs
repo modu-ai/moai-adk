@@ -2269,7 +2269,7 @@ fn heredoc_end(chars: &[char], from: usize, delimiter: &str, cut_tabs: bool) -> 
 }
 
 /// What the arguments of one git subcommand say to the reports refusal.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct GitArgs {
     letters: Vec<char>,
     long: Vec<String>,
@@ -2278,15 +2278,17 @@ struct GitArgs {
 
 /// Reads a git subcommand's arguments into short option letters, long options and path words.
 /// The value of an option (`values`, `long_values`; a letter in `attached` only takes the rest
-/// of its cluster) is none of them, and neither is a shell redirection or its target. A path
-/// word that starts with `#` before `--` ends the reading: it is read as a comment (in a script
-/// handed to a shell, whose comments are still in the text), which errs to refusing.
+/// of its cluster) is none of them, and neither is a shell redirection or its target.
+///
+/// The first answer is the list read to its end. A path word that starts with `#` before `--`
+/// may be a quoted file name or, in a script handed to a shell, the start of a comment, so it
+/// adds a second answer: the list cut at that word. A caller refuses if either answer does.
 fn read_git_args(
     args: &[String],
     values: &[char],
     attached: &[char],
     long_values: &[&str],
-) -> GitArgs {
+) -> Vec<GitArgs> {
     const REDIRECTS: [char; 2] = ['<', '>'];
     // Whether the redirection that starts `text` names its target in the next word.
     let wants_target = |text: &str| {
@@ -2294,6 +2296,7 @@ fn read_git_args(
         target.is_empty() || (target == "-" && text.starts_with("<<"))
     };
     let mut read = GitArgs::default();
+    let mut cut = None;
     let mut skip_next = false;
     let mut only_paths = false;
     for arg in args {
@@ -2345,13 +2348,14 @@ fn read_git_args(
                 skip_next = true;
             }
             read.long.push(word.to_string());
-        } else if !only_paths && word.starts_with('#') {
-            break;
         } else {
+            if !only_paths && cut.is_none() && word.starts_with('#') {
+                cut = Some(read.clone());
+            }
             read.paths.push(word.to_string());
         }
     }
-    read
+    std::iter::once(read).chain(cut).collect()
 }
 
 /// Whether `arg` is the long option `option` or an abbreviation of at least five characters.
@@ -2471,9 +2475,16 @@ fn lists_a_changed_report(dir: &Path, paths: &[String]) -> bool {
         .is_some_and(|overrides| lists_a_report(dir, WORKTREE_CHANGES, paths, &overrides))
 }
 
-/// Whether a `git add` with these arguments would stage an existing report.
+/// Whether a `git add` with these arguments would stage an existing report, in any reading of
+/// them ([`read_git_args`]).
 fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
-    let args = read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"]);
+    read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"])
+        .iter()
+        .any(|args| added_reading_holds_a_report(dir, args))
+}
+
+/// [`add_stages_a_report`] for one reading of the arguments.
+fn added_reading_holds_a_report(dir: &Path, args: &GitArgs) -> bool {
     let has = |letter: char, option: &str| {
         args.letters.contains(&letter) || args.long.iter().any(|a| names_long(a, option))
     };
@@ -2483,7 +2494,7 @@ fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
     let update = has('u', "--update");
     let force = has('f', "--force");
     let every = has('A', "--all") || has('A', "--no-ignore-removal");
-    let mut paths = args.paths;
+    let mut paths = args.paths.clone();
     if paths.is_empty() {
         if !(every || update) {
             return false;
@@ -2504,14 +2515,21 @@ fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
     lists_a_report(dir, &untracked, &paths, &[])
 }
 
-/// Whether a `git commit` with these arguments would take an added or changed report.
+/// Whether a `git commit` with these arguments would take an added or changed report, in any
+/// reading of them ([`read_git_args`]).
 fn commit_takes_a_report(dir: &Path, rest: &[String]) -> bool {
-    let args = read_git_args(
+    read_git_args(
         rest,
         COMMIT_VALUE_OPTS,
         COMMIT_ATTACHED_OPTS,
         COMMIT_LONG_VALUE_OPTS,
-    );
+    )
+    .iter()
+    .any(|args| committed_reading_takes_a_report(dir, args))
+}
+
+/// [`commit_takes_a_report`] for one reading of the arguments.
+fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
     // Only the exact `--all`: `--allow-empty` starts with the same letters.
     let all = args.letters.contains(&'a') || args.long.iter().any(|a| a == "--all");
     let include =
