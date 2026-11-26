@@ -2,7 +2,7 @@
 id: SPEC-20261126-reports-staged-guard
 title: "reports 폴더 아래의 추가·수정을 담은 커밋을 호스트 훅 가드가 거절해요"
 status: draft
-revision: 3
+revision: 4
 created: 2026-11-26
 branch: spec/reports-staged-guard-20261126
 ---
@@ -34,7 +34,7 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 - REQ-6: The guard shall judge each commit in the directory that its `-C` options name, reading that work tree's own index.
 - REQ-7: The guard shall match the folder prefix from the work-tree root without regard to ASCII case and without being changed by `diff.relative`.
 - REQ-8 (REQ-1): IF git cannot answer for the directory, THEN the guard shall add no refusal and leave the call to the other guards.
-- REQ-9: The tool-preflight capabilities answer shall name this guard and the commit forms it does not read.
+- REQ-9: The tool-preflight capabilities answer shall name this guard and the commit forms it does not read, and REQ-1, REQ-3, REQ-5, REQ-10 and REQ-11 apply only to forms it does not name.
 - REQ-10: When a commit names pathspecs without `-i`, the guard shall judge only the staged and worktree changes under those pathspecs in each reading of the line that REQ-11 adds, apart from the refusal of REQ-12. · failure: none
 - REQ-11 (REQ-1): Where the guard cannot tell whether text on the command line runs, such as an `add` or `commit` argument starting with `#`, text after a `#` or the body of a here-document, it shall judge the line both with that text left out or cut there and with it kept, leaving out of the kept reading only the body of a quoted here-document that forms a commit message, and deny when any reading takes a report. · failure: none
 - REQ-12 (REQ-1): IF a comment, a here-document body other than a commit message, or a line that cannot be split names both `git` and `commit` once its quote marks and backslashes are removed, THEN the guard shall deny the call when `git add -A` in the session folder, forced when the line asks for force, would stage a report or `git commit -a` there would take one.
@@ -118,13 +118,13 @@ AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로�
 - AC-8: met — `capabilities_name_the_reports_guard` 1개, `hook_dispatch_cli` 53개 통과
 - AC-9: met — `text_the_shell_may_run_is_judged` 1개 통과
 
-요구사항 범위(열린 결정): capabilities 답(`REPORTS_OPEN`)이 읽지 않는다고 적은 형태에서는 보고서를 담은 커밋이 통과해요. REQ-1·REQ-3·REQ-5 의 글을 그 범위로 좁힐지는 조정 세션의 결정을 기다려요(노트 10365).
+요구사항 범위(revision 4): capabilities 답(`REPORTS_OPEN`)이 읽지 않는다고 적은 형태에서는 보고서를 담은 커밋이 통과해요. REQ-9 가 REQ-1·REQ-3·REQ-5·REQ-10·REQ-11 의 적용을 그 답이 이름 붙이지 않은 형태로 좁혀요. 사용자 선택은 카드 노트 10376 이에요(물음은 노트 10365).
 
 그 밖의 검증(head `192f2b8d25` 와 같은 바이트): `hooks_reports_guard_cli` 13, `hooks_cli` 61(`target/c557/r48-hooks_cli.log`, exit 0), `project_layer_follow_ups` 5, `hook_dispatch_cli` 53 통과, `cargo clippy --locked --offline --all-targets` exit 0(로그 `target/c557/r48-*.log`). nextest 는 이번 수리에서 따로 돌리지 않았어요.
 
 커밋(첫 제출 뒤):
 
-- SPEC revision 2·3: `ab7a61ba4f`, `786eb1188b`
+- SPEC revision 2·3: `ab7a61ba4f`, `786eb1188b`(revision 4 는 이 글을 담은 커밋이에요)
 - 셸이 실행할 수 있는 글을 남겨서 읽기: `1b2a2d1b4f`→`80ff204610`, `09a3d77dde`→`49f04124a6`
 - 나눌 수 없는 커밋의 폴백: `2dd4c46fc2`→`44ff9942b3`
 - 큰따옴표 안 치환과 셸에 넘긴 스크립트: `f334bc96e3`, `72e19e6366`, `d3b496c60c`→`b56c371800`
