@@ -2136,6 +2136,9 @@ struct Prepared {
     beside: Vec<String>,
     /// Text that may hide a command from the word splitter.
     doubtful: String,
+    /// Where each unquoted `$(…)`, `<(…)` or `>(…)` stands in `line`, from its first character
+    /// to the one after its `)`.
+    unquoted: Vec<(usize, usize)>,
 }
 
 impl Prepared {
@@ -2190,6 +2193,7 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
     let mut covered = 0;
     // Where the last backtick pair copied into `beside` ends.
     let mut copied = 0;
+    let mut unquoted = Vec::new();
     let mut line_start = 0;
     let mut i = 0;
     while i < chars.len() {
@@ -2242,8 +2246,20 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
                     depth = outer;
                     if around == Some('"') {
                         beside.push(out[start..].to_string());
+                    } else {
+                        // Both openers are two bytes, and the `)` is written below.
+                        unquoted.push((start - 2, out.len() + 1));
                     }
                 }
+            }
+            // A process substitution, read like `$(…)` up to its `)`.
+            '<' | '>' if bare && next == Some('(') => {
+                out.push(c);
+                out.push('(');
+                substitutions.push((quote, depth, out.len()));
+                depth = 0;
+                i += 2;
+                continue;
             }
             '#' if bare
                 && !keep
@@ -2352,7 +2368,42 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
         line: out,
         beside,
         doubtful,
+        unquoted,
     }
+}
+
+/// `text` read so that the words around an unquoted substitution stay in one command, which the
+/// word splitter would cut at its parentheses: the text with each outermost one standing as the
+/// word `_`, and before and after it what each one holds, with those inside it standing the same
+/// way.
+fn substitutions_as_words(text: &str) -> Vec<String> {
+    let Prepared {
+        line, mut unquoted, ..
+    } = without_unrun_text(text, true);
+    unquoted.sort_unstable();
+    let words = |from: usize, to: usize| {
+        let mut out = String::new();
+        let mut at = from;
+        for &(start, end) in &unquoted {
+            if start >= at && end <= to {
+                out.push_str(&line[at..start]);
+                out.push('_');
+                at = end;
+            }
+        }
+        out.push_str(&line[at..to]);
+        out
+    };
+    let held: Vec<String> = unquoted
+        .iter()
+        .map(|&(start, end)| words(start + 2, end - 1))
+        .collect();
+    let whole = words(0, line.len());
+    held.iter()
+        .cloned()
+        .chain([whole])
+        .chain(held.iter().cloned())
+        .collect()
 }
 
 /// The index of the backtick that closes a substitution whose text starts at `from`: the first
@@ -2825,8 +2876,10 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// line hands to a shell or `eval`, prepared the same way) is read before it and after it, so an
 /// add on either side is seen. Each reading is judged as written and with its shell structure
 /// opened ([`open_shell_structure`]): the opened one finds a command behind `then` or inside
-/// backticks, the written one keeps the options after a structure word used as an argument. One
-/// refusing reading refuses; equal readings are judged once.
+/// backticks, the written one keeps the options after a structure word used as an argument. Both
+/// are judged again with each unquoted substitution standing as one word
+/// ([`substitutions_as_words`]), so the words after it stay with their command. One refusing
+/// reading refuses; equal readings are judged once.
 ///
 /// A line may also hide a commit from both readings: the doubtful text of either names one
 /// ([`names_a_commit`]), or a text of the kept reading ends inside an open quote and names one.
@@ -2843,14 +2896,20 @@ pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
     let mut readings: Vec<Vec<String>> = Vec::new();
     for part in &parts {
         let texts: Vec<&String> = part.beside.iter().chain(part.pieces()).collect();
-        let written = texts.iter().map(|text| text.to_string()).collect();
-        let opened = texts
+        let written: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
+        let opened: Vec<String> = texts
             .iter()
             .map(|text| open_shell_structure(text))
             .collect();
         for reading in [written, opened] {
-            if !readings.contains(&reading) {
-                readings.push(reading);
+            let words: Vec<String> = reading
+                .iter()
+                .flat_map(|text| substitutions_as_words(text))
+                .collect();
+            for reading in [reading, words] {
+                if !readings.contains(&reading) {
+                    readings.push(reading);
+                }
             }
         }
     }
