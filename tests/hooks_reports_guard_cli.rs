@@ -1312,7 +1312,18 @@ fn text_the_shell_may_run_is_judged() {
     let [cluster, long] = ["-Af", "--force"].map(|flag| {
         format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
     });
+    // A substitution leaves the other words of its command as they are.
+    let kept = [
+        format!("git commit -m\"$(date)\" {path}"),
+        format!("git commit -m\"`date`\" {path}"),
+        format!("git commit -m x \"$(pwd)/a\" {path}"),
+        format!("git add \"$(pwd)/a\" {path} && git commit -m x"),
+    ];
     let unstaged = [
+        (&modified, kept[0].as_str()),
+        (&modified, kept[1].as_str()),
+        (&modified, kept[2].as_str()),
+        (&modified, kept[3].as_str()),
         (&modified, all),
         (&modified, "echo $'it\\'s'; git commit -a -m x"),
         (&untracked, added.as_str()),
