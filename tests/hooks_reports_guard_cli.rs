@@ -1318,6 +1318,12 @@ fn text_the_shell_may_run_is_judged() {
         // An ANSI-C quote ends at a quote mark that no backslash takes: `$'\''` is one quote
         // mark, so the commit after it is not inside a quote.
         "echo $'\\''; git commit -m x; echo \\'",
+        // `$$` is the process id, so the quote after it is a plain one (bash run on echo
+        // stand-ins: the commands run). Only the third dollar of `$$$'\''` starts an ANSI-C word.
+        "echo $$'\\'; git commit -m x; echo ''",
+        "echo $$'\\'$(git commit -m x)''",
+        "echo $$'\\'; echo ' # '; git commit -m x",
+        "echo $$$'\\''; git commit -m x",
         // Words the zsh puts before a command.
         "noglob git commit -m x",
         "nocorrect git commit -m x",
@@ -1349,6 +1355,10 @@ fn text_the_shell_may_run_is_judged() {
         "git commit -m \"fix: $(git log -1 --format=\"%h %s\")\" a.txt",
         "X=\"$(echo \"a b\")\" git commit -m x a.txt",
         "echo $'\\''; git commit -m x a.txt; echo \\'",
+        // The quote after `$$` ends where bash ends it, so the ` # ` is inside a quote and the
+        // text after it is no comment: a commit that the line really runs, of `a.txt` only.
+        "echo $$'\\'; echo ' # '; git commit -m x a.txt",
+        "echo $$'\\'; git commit -m x a.txt; echo ''",
         "noglob git commit -m x a.txt",
         "repeat 2 git commit -m x a.txt",
     ];
@@ -1547,6 +1557,25 @@ fn many_hash_words_are_judged_within_a_limit() {
     let took = started.elapsed();
     assert!(took < HASH_WORDS_LIMIT, "staged report: {took:?}");
     assert_reports_sentence(&reason);
+}
+
+/// A line cut off by the reading cap is judged on the session folder as broadly as a hidden
+/// commit, and forced: an ignored report that a `git add -f` would stage refuses it.
+#[test]
+fn a_line_cut_off_by_the_cap_is_judged_forced_on_the_session_folder() {
+    let fx = Fixture::new();
+    let line = with_many_hash_words("git commit -m x");
+    let ignored = fx.repo("ignored", "main");
+    write(&ignored, ".gitignore", &format!("{MOAI_DIR}/reports/\n"));
+    fx.git(&ignored, &["add", ".gitignore"]);
+    fx.git(&ignored, &["commit", "-q", "-m", "ignore"]);
+    write(&ignored, &report(), "ignored\n");
+    // Nothing is staged or changed, and the report is ignored: a plain commit takes none.
+    fx.allowed(&ignored, "git commit -m x");
+    let started = Instant::now();
+    fx.refused(&ignored, &line);
+    let took = started.elapsed();
+    assert!(took < HASH_WORDS_LIMIT, "ignored report: {took:?}");
 }
 
 #[test]

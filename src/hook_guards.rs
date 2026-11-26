@@ -5010,4 +5010,28 @@ mod tests {
         std::os::unix::fs::symlink(top.join("pipe"), git.join("HEAD")).unwrap();
         answers_without_waiting(&top, "HEAD is a symlink to a FIFO");
     }
+
+    /// `$$` is the process id and a quote after it is a plain one, so no ANSI-C word starts there,
+    /// and none inside an open `${…}`; only an unpaired last `$` before a quote starts one.
+    #[test]
+    fn an_ansi_c_word_starts_at_an_unpaired_dollar_outside_braces() {
+        let spans = |line: &str| without_unrun_text(line, false).quoted.len();
+        for line in [
+            "echo $$'\\'; git commit -m x; echo ''",
+            "echo $$'\\'$(git commit -m x)''",
+            "echo $$'\\'; echo ' # '; git commit -m x",
+            "echo $$$$'\\'; git commit -m x; echo ''",
+            "echo ${x:-$'\\''}; git commit -m x",
+        ] {
+            assert_eq!(spans(line), 0, "{line}");
+        }
+        for line in [
+            "echo $'\\''; git commit -m x; echo \\'",
+            "echo $$$'\\''; git commit -m x",
+            "echo \\$$'\\''; git commit -m x",
+            "echo ${x}$'\\''; git commit -m x",
+        ] {
+            assert_eq!(spans(line), 1, "{line}");
+        }
+    }
 }
