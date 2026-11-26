@@ -1329,6 +1329,10 @@ fn text_the_shell_may_run_is_judged() {
     // An unquoted substitution among a command's words is one word: the words after it count.
     let before_path = format!("git commit -m $(date +%s) -- {path}");
     let added_after = format!("git add $(pwd)/a.txt {path} && git commit -m x");
+    // The same force options on an add written on the line itself, and one that is the only word
+    // after `-A`.
+    let on_the_line = ["${F:--f}", "${F:+-f}", "$F-f", "${F-\"-f\"}"]
+        .map(|flag| format!("git add {flag} {path} && git commit -m x"));
     // A substitution leaves the other words of its command as they are.
     let kept = [
         format!("git commit -m\"$(date)\" {path}"),
@@ -1365,6 +1369,11 @@ fn text_the_shell_may_run_is_judged() {
         (&modified, "if true; then git commit -m $(date +%s) -a; fi"),
         (&modified, before_path.as_str()),
         (&untracked, added_after.as_str()),
+        (&ignored, on_the_line[0].as_str()),
+        (&ignored, on_the_line[1].as_str()),
+        (&ignored, on_the_line[2].as_str()),
+        (&ignored, on_the_line[3].as_str()),
+        (&ignored, "git add -A ${F:--f} && git commit -m x"),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
@@ -1402,6 +1411,12 @@ fn text_the_shell_may_run_is_judged() {
         ("ignored", &ignored, added.as_str()),
         // The path after a substitution names no report.
         ("modified", &modified, "git commit -m $(date +%s) a.txt"),
+        // Only the words of the add are asked for a force option.
+        (
+            "ignored",
+            &ignored,
+            "git add a.txt && git commit -m x; tail -f log",
+        ),
         // `--file` is no force option.
         (
             "ignored",
