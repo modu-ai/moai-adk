@@ -2140,12 +2140,13 @@ struct HereDoc {
 ///   here-document of its line, with a quoted delimiter that ends the line, after a command
 ///   [`takes_the_message`] accepts, and with no body kept before it.
 ///
-/// The flag beside the text is set in the kept reading when [`a_body_may_commit`] says so for the
-/// here-documents of a line.
+/// The second string is the doubtful text, which may hide a command from the word splitter in
+/// either reading: each comment this call removes, and every here-document body of a line it
+/// reads, whatever the delimiter, unless the body is certainly that commit message.
 // @cc:careful this prepares the text for the reports refusal only; the word splitting stays
 // with `claim_verify::shell_commands`, and the other guards read the command as it came. Neither
 // reading is a shell: the first removes text on a guess, so a caller refuses when either does.
-fn without_unrun_text(command: &str, keep: bool) -> (String, bool) {
+fn without_unrun_text(command: &str, keep: bool) -> (String, String) {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
     let mut quote: Option<char> = None;
@@ -2156,7 +2157,9 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, bool) {
     let mut pending: Vec<HereDoc> = Vec::new();
     // A body was read on as commands: no later one is certainly a message.
     let mut kept_body = false;
-    let mut body_may_commit = false;
+    let mut doubtful = String::new();
+    // Where the bodies already in `doubtful` end, so no body text goes in twice.
+    let mut covered = 0;
     let mut line_start = 0;
     let mut i = 0;
     while i < chars.len() {
@@ -2206,7 +2209,9 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, bool) {
                     .next_back()
                     .is_none_or(|p| p.is_whitespace() || ";&|()".contains(p)) =>
             {
+                doubtful.push('\n');
                 while i < chars.len() && chars[i] != '\n' {
+                    doubtful.push(chars[i]);
                     i += 1;
                 }
                 continue;
@@ -2264,14 +2269,25 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, bool) {
                 let runs_body = crate::claim_verify::shell_commands(&out[line_start..])
                     .iter()
                     .any(|(name, _)| HEREDOC_SHELLS.contains(&name.as_str()));
-                let message = keep
-                    && !kept_body
+                let message = !kept_body
                     && matches!(pending.as_slice(), [doc] if doc.quoted
                         && out[doc.after..].trim().is_empty()
                         && takes_the_message(&out[line_start..doc.at]));
                 out.push('\n');
                 i += 1;
-                body_may_commit |= keep && a_body_may_commit(&chars, i, &pending);
+                if !message {
+                    let mut start = i;
+                    for doc in &pending {
+                        let end = heredoc_end(&chars, start, &doc.delimiter, doc.cut_tabs)
+                            .unwrap_or(chars.len());
+                        if end > covered {
+                            doubtful.push('\n');
+                            doubtful.extend(&chars[start.max(covered)..end]);
+                            covered = end;
+                        }
+                        start = end;
+                    }
+                }
                 for doc in pending.drain(..) {
                     let leaves_out = if keep { message } else { !runs_body };
                     let end = heredoc_end(&chars, i, &doc.delimiter, doc.cut_tabs);
@@ -2289,24 +2305,14 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, bool) {
         out.push(c);
         i += 1;
     }
-    (out, body_may_commit)
+    (out, doubtful)
 }
 
-/// Whether the shell may run a commit out of one of the here-documents `docs` of a line, whose
-/// bodies start at `from`. An unquoted delimiter makes it expand `$(…)` and backticks in the
-/// body whatever the body's quote marks say, so such a body that holds either and names both
-/// `git` and `commit` counts: the word splitter may read the command as quoted text.
-fn a_body_may_commit(chars: &[char], from: usize, docs: &[HereDoc]) -> bool {
-    let mut start = from;
-    docs.iter().any(|doc| {
-        let end = heredoc_end(chars, start, &doc.delimiter, doc.cut_tabs).unwrap_or(chars.len());
-        let body: String = chars[start..end].iter().collect();
-        start = end;
-        !doc.quoted
-            && (body.contains("$(") || body.contains('`'))
-            && body.contains("git")
-            && body.contains("commit")
-    })
+/// Whether `text` names both `git` and `commit` once its line continuations, quote marks and
+/// backslashes are gone, so that `g''it` and `c\ommit` count as the shell reads them.
+fn names_a_commit(text: &str) -> bool {
+    let plain = text.replace("\\\n", "").replace(['\'', '"', '\\'], "");
+    plain.contains("git") && plain.contains("commit")
 }
 
 /// Whether `head`, the text of a line before its `<<`, is certainly one `git … commit` command
@@ -2706,13 +2712,15 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// reading is judged as written and with its shell structure opened ([`open_shell_structure`]):
 /// the opened one finds a command behind `then` or inside backticks, the written one keeps the
 /// options after a structure word used as an argument. One refusing reading refuses; equal
-/// readings are judged once. A commit that may be there but cannot be split out counts as a
-/// commit of everything staged in the session folder: the kept reading ends inside an open quote
-/// and names both `git` and `commit`, or an unquoted here-document body may run one
-/// ([`a_body_may_commit`]).
+/// readings are judged once.
+///
+/// A line may also hide a commit from both readings: the doubtful text of either names one
+/// ([`names_a_commit`]), or the kept reading ends inside an open quote and names one. Then the
+/// session folder is judged as broadly as the guard reads ([`a_hidden_commit_takes_a_report`]).
 pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
-    let (stripped, _) = without_unrun_text(command, false);
-    let (kept, body_may_commit) = without_unrun_text(command, true);
+    let (stripped, mut doubtful) = without_unrun_text(command, false);
+    let (kept, doubtful_kept) = without_unrun_text(command, true);
+    doubtful.push_str(&doubtful_kept);
     let mut readings: Vec<String> = Vec::new();
     for text in [&stripped, &kept] {
         for reading in [text.clone(), open_shell_structure(text)] {
@@ -2721,11 +2729,18 @@ pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
             }
         }
     }
-    let unsplit_commit = body_may_commit
-        || ends_in_open_quote(&kept) && kept.contains("git") && kept.contains("commit");
+    let hidden = names_a_commit(&doubtful) || ends_in_open_quote(&kept) && names_a_commit(&kept);
     let takes = readings.iter().any(|text| line_takes_a_report(text, cwd))
-        || (unsplit_commit && lists_a_report(cwd, STAGED_CHANGES, &[]));
+        || (hidden && a_hidden_commit_takes_a_report(command, cwd));
     takes.then_some(REPORTS_COMMIT)
+}
+
+/// Whether a commit that `command` may hide would take a report in the session folder `cwd`, by
+/// all that `git add -A` would stage there (`-fA` when the command holds `-f`, as `--force`
+/// does) or all that `git commit -a` would take.
+fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path) -> bool {
+    let add = if command.contains("-f") { "-fA" } else { "-A" };
+    add_stages_a_report(cwd, &[add.to_string()]) || commit_takes_a_report(cwd, &["-a".to_string()])
 }
 
 /// Whether a commit in one reading of a command line would take a report.
