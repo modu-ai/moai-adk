@@ -1319,6 +1319,10 @@ fn text_the_shell_may_run_is_judged() {
     let [dollar, default, inside] = ["$'-f'", "${F:--f}", "-A${x}f"].map(|flag| {
         format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
     });
+    // A force option written inside, or against, a variable expansion.
+    let joined = ["$F-f", "${F:+-f}", "${F-\"-f\"}", "${F/x/-f}"].map(|flag| {
+        format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
+    });
     // A substitution leaves the other words of its command as they are.
     let kept = [
         format!("git commit -m\"$(date)\" {path}"),
@@ -1343,6 +1347,10 @@ fn text_the_shell_may_run_is_judged() {
         (&ignored, dollar.as_str()),
         (&ignored, default.as_str()),
         (&ignored, inside.as_str()),
+        (&ignored, joined[0].as_str()),
+        (&ignored, joined[1].as_str()),
+        (&ignored, joined[2].as_str()),
+        (&ignored, joined[3].as_str()),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
