@@ -2127,11 +2127,38 @@ struct HereDoc {
     after: usize,
 }
 
+/// One reading of a command line, by [`without_unrun_text`].
+struct Prepared {
+    /// The line.
+    line: String,
+    /// What runs beside the line: copies of its substitutions inside double quotes, and the
+    /// scripts [`Prepared::take_in`] adds.
+    beside: Vec<String>,
+    /// Text that may hide a command from the word splitter.
+    doubtful: String,
+}
+
+impl Prepared {
+    fn pieces(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.line).chain(&self.beside)
+    }
+
+    fn take_in(&mut self, other: Prepared) {
+        self.beside.push(other.line);
+        self.beside.extend(other.beside);
+        self.doubtful.push_str(&other.doubtful);
+    }
+}
+
 /// `command` prepared for the word splitter, in one of two readings. Both join
 /// backslash-newline continuations, and the redirections written with `&` or `|` (`2>&1`, `&>`,
 /// `>|`) lose that character, so the splitter does not cut a command there. Quotes are followed
 /// across lines, into and out of a `$(…)` inside double quotes. A here-document with no closing
 /// line is left as it is.
+///
+/// The shell runs a `$(…)` or backtick substitution inside double quotes: a copy of each,
+/// prepared the same way, goes beside the line. The line itself keeps it as written, so the
+/// words of the outer command are read as before.
 ///
 /// - `keep` false: without what a shell does not usually run as words, comments and the bodies
 ///   of here-documents (a body fed to a shell is read on as commands, its comments removed too).
@@ -2140,18 +2167,19 @@ struct HereDoc {
 ///   here-document of its line, with a quoted delimiter that ends the line, after a command
 ///   [`takes_the_message`] accepts, and with no body kept before it.
 ///
-/// The second string is the doubtful text, which may hide a command from the word splitter in
-/// either reading: each comment this call removes, and every here-document body of a line it
-/// reads, whatever the delimiter, unless the body is certainly that commit message.
+/// The doubtful text holds each comment this call removes, and every here-document body of a
+/// line it reads, whatever the delimiter, unless the body is certainly that commit message.
 // @cc:careful this prepares the text for the reports refusal only; the word splitting stays
 // with `claim_verify::shell_commands`, and the other guards read the command as it came. Neither
 // reading is a shell: the first removes text on a guess, so a caller refuses when either does.
-fn without_unrun_text(command: &str, keep: bool) -> (String, String) {
+fn without_unrun_text(command: &str, keep: bool) -> Prepared {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
+    let mut beside = Vec::new();
     let mut quote: Option<char> = None;
-    // One entry per open `$(`: the quote around it and the parenthesis depth outside it.
-    let mut substitutions: Vec<(Option<char>, usize)> = Vec::new();
+    // One entry per open `$(`: the quote around it, the parenthesis depth outside it, and where
+    // its text starts in `out`.
+    let mut substitutions: Vec<(Option<char>, usize, usize)> = Vec::new();
     let mut depth = 0usize;
     // The here-documents opened on this line.
     let mut pending: Vec<HereDoc> = Vec::new();
@@ -2160,6 +2188,8 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, String) {
     let mut doubtful = String::new();
     // Where the bodies already in `doubtful` end, so no body text goes in twice.
     let mut covered = 0;
+    // Where the last backtick pair copied into `beside` ends.
+    let mut copied = 0;
     let mut line_start = 0;
     let mut i = 0;
     while i < chars.len() {
@@ -2186,20 +2216,33 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, String) {
             '\'' if bare => quote = Some('\''),
             '"' => quote = if bare { Some('"') } else { None },
             '$' if next == Some('(') => {
-                substitutions.push((quote, depth));
+                out.push_str("$(");
+                substitutions.push((quote, depth, out.len()));
                 quote = None;
                 depth = 0;
-                out.push_str("$(");
                 i += 2;
                 continue;
+            }
+            // The line keeps the backticks and what they hold; a copy goes beside it.
+            '`' if quote == Some('"') && i >= copied => {
+                if let Some(end) = closing_backtick(&chars, i + 1) {
+                    let inner = without_unrun_text(&backtick_script(&chars[i + 1..end]), keep);
+                    beside.push(inner.line);
+                    beside.extend(inner.beside);
+                    doubtful.push_str(&inner.doubtful);
+                    copied = end + 1;
+                }
             }
             '(' if bare => depth += 1,
             ')' if bare => {
                 if depth > 0 {
                     depth -= 1;
-                } else if let Some((around, outer)) = substitutions.pop() {
+                } else if let Some((around, outer, start)) = substitutions.pop() {
                     quote = around;
                     depth = outer;
+                    if around == Some('"') {
+                        beside.push(out[start..].to_string());
+                    }
                 }
             }
             '#' if bare
@@ -2305,14 +2348,65 @@ fn without_unrun_text(command: &str, keep: bool) -> (String, String) {
         out.push(c);
         i += 1;
     }
-    (out, doubtful)
+    Prepared {
+        line: out,
+        beside,
+        doubtful,
+    }
 }
 
-/// Whether `text` names both `git` and `commit` once its line continuations, quote marks and
-/// backslashes are gone, so that `g''it` and `c\ommit` count as the shell reads them.
+/// The index of the backtick that closes a substitution whose text starts at `from`: the first
+/// one no backslash takes.
+fn closing_backtick(chars: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '`' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The command inside backticks that stand in double quotes, without the backslashes the shell
+/// removes there: those before `$`, a backtick, `\` and `"`.
+fn backtick_script(chars: &[char]) -> String {
+    let mut script = String::with_capacity(chars.len());
+    let mut chars = chars.iter().copied().peekable();
+    while let Some(c) = chars.next() {
+        let taken = if c == '\\' {
+            chars.next_if(|&next| "$`\\\"".contains(next))
+        } else {
+            None
+        };
+        script.push(taken.unwrap_or(c));
+    }
+    script
+}
+
+/// `text` without its line continuations, quote marks and backslashes, so that `g''it` and
+/// `c\ommit` read as the shell reads them.
+fn without_quote_marks(text: &str) -> String {
+    text.replace("\\\n", "").replace(['\'', '"', '\\'], "")
+}
+
+/// Whether `text` names both `git` and `commit` ([`without_quote_marks`]).
 fn names_a_commit(text: &str) -> bool {
-    let plain = text.replace("\\\n", "").replace(['\'', '"', '\\'], "");
+    let plain = without_quote_marks(text);
     plain.contains("git") && plain.contains("commit")
+}
+
+/// Whether a word of `command` asks `git add` for ignored files: a cluster of short options that
+/// holds `f`, or `--force` as git abbreviates it.
+fn asks_for_force(command: &str) -> bool {
+    without_quote_marks(command)
+        .split(|c: char| c.is_whitespace() || ";&|()<>`".contains(c))
+        .any(|word| match word.strip_prefix('-') {
+            Some(rest) if rest.starts_with('-') => names_long(word, "--force"),
+            Some(letters) => letters.contains('f'),
+            None => false,
+        })
 }
 
 /// Whether `head`, the text of a line before its `<<`, is certainly one `git … commit` command
@@ -2708,45 +2802,86 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// and a folder or query git cannot answer for adds no refusal. The engine's `capabilities`
 /// names the forms that are not read.
 ///
-/// The line is read twice ([`without_unrun_text`]: unrun text left out, and kept), and each
-/// reading is judged as written and with its shell structure opened ([`open_shell_structure`]):
-/// the opened one finds a command behind `then` or inside backticks, the written one keeps the
-/// options after a structure word used as an argument. One refusing reading refuses; equal
-/// readings are judged once.
+/// The line is read twice ([`without_unrun_text`]: unrun text left out, and kept). In each
+/// reading, what runs beside the line (substitutions inside double quotes, and the scripts the
+/// line hands to a shell or `eval`, prepared the same way) is read before it and after it, so an
+/// add on either side is seen. Each reading is judged as written and with its shell structure
+/// opened ([`open_shell_structure`]): the opened one finds a command behind `then` or inside
+/// backticks, the written one keeps the options after a structure word used as an argument. One
+/// refusing reading refuses; equal readings are judged once.
 ///
 /// A line may also hide a commit from both readings: the doubtful text of either names one
-/// ([`names_a_commit`]), or the kept reading ends inside an open quote and names one. Then the
-/// session folder is judged as broadly as the guard reads ([`a_hidden_commit_takes_a_report`]).
+/// ([`names_a_commit`]), or a text of the kept reading ends inside an open quote and names one.
+/// Then the session folder is judged as broadly as the guard reads
+/// ([`a_hidden_commit_takes_a_report`]).
 pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
-    let (stripped, mut doubtful) = without_unrun_text(command, false);
-    let (kept, doubtful_kept) = without_unrun_text(command, true);
-    doubtful.push_str(&doubtful_kept);
-    let mut readings: Vec<String> = Vec::new();
-    for text in [&stripped, &kept] {
-        for reading in [text.clone(), open_shell_structure(text)] {
+    let mut parts = [false, true].map(|keep| without_unrun_text(command, keep));
+    let scripts = handed_scripts(&parts);
+    for (part, keep) in parts.iter_mut().zip([false, true]) {
+        for script in &scripts {
+            part.take_in(without_unrun_text(script, keep));
+        }
+    }
+    let mut readings: Vec<Vec<String>> = Vec::new();
+    for part in &parts {
+        let texts: Vec<&String> = part.beside.iter().chain(part.pieces()).collect();
+        let written = texts.iter().map(|text| text.to_string()).collect();
+        let opened = texts
+            .iter()
+            .map(|text| open_shell_structure(text))
+            .collect();
+        for reading in [written, opened] {
             if !readings.contains(&reading) {
                 readings.push(reading);
             }
         }
     }
-    let hidden = names_a_commit(&doubtful) || ends_in_open_quote(&kept) && names_a_commit(&kept);
-    let takes = readings.iter().any(|text| line_takes_a_report(text, cwd))
+    let [stripped, kept] = &parts;
+    let doubtful = format!("{}{}", stripped.doubtful, kept.doubtful);
+    let hidden = names_a_commit(&doubtful)
+        || kept
+            .pieces()
+            .any(|text| ends_in_open_quote(text) && names_a_commit(text));
+    let takes = readings.iter().any(|texts| line_takes_a_report(texts, cwd))
         || (hidden && a_hidden_commit_takes_a_report(command, cwd));
     takes.then_some(REPORTS_COMMIT)
 }
 
+/// The scripts that the line of either reading, or a copy beside it, hands to a shell or
+/// `eval`, one level deep (`claim_verify::executed_scripts`).
+fn handed_scripts(parts: &[Prepared]) -> Vec<String> {
+    let mut scripts = Vec::new();
+    for piece in parts.iter().flat_map(Prepared::pieces) {
+        for text in [piece.clone(), open_shell_structure(piece)] {
+            // The first answer is the text itself.
+            for script in crate::claim_verify::executed_scripts(&text)
+                .into_iter()
+                .skip(1)
+            {
+                if !scripts.contains(&script) {
+                    scripts.push(script);
+                }
+            }
+        }
+    }
+    scripts
+}
+
 /// Whether a commit that `command` may hide would take a report in the session folder `cwd`, by
-/// all that `git add -A` would stage there (`-fA` when the command holds `-f`, as `--force`
-/// does) or all that `git commit -a` would take.
+/// all that `git add -A` would stage there (`-fA` when the command [`asks_for_force`]) or all
+/// that `git commit -a` would take.
 fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path) -> bool {
-    let add = if command.contains("-f") { "-fA" } else { "-A" };
+    let add = if asks_for_force(command) { "-fA" } else { "-A" };
     add_stages_a_report(cwd, &[add.to_string()]) || commit_takes_a_report(cwd, &["-a".to_string()])
 }
 
-/// Whether a commit in one reading of a command line would take a report.
-fn line_takes_a_report(text: &str, cwd: &Path) -> bool {
+/// Whether a commit in one reading of a command line, its texts in order, would take a report.
+fn line_takes_a_report(texts: &[String], cwd: &Path) -> bool {
     let mut adds: Vec<(PathBuf, Vec<String>)> = Vec::new();
-    for (name, args) in crate::claim_verify::shell_commands(text) {
+    for (name, args) in texts
+        .iter()
+        .flat_map(|text| crate::claim_verify::shell_commands(text))
+    {
         if name != "git" {
             continue;
         }
