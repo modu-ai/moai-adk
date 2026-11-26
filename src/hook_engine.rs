@@ -336,9 +336,10 @@ pub fn capabilities(host: &str) -> Value {
                                    "Bash: git commit on an issue/<n> branch without a claim token",
                                    "Bash: dangerous rm targets, force push/delete of main or master, mkfs, dd onto a device, fork bomb, DROP DATABASE/SCHEMA or TRUNCATE TABLE through a database client, commit hook bypass",
                                    "Write/Edit/MultiEdit/NotebookEdit: .git internals, credential directories, private-key file names, private-key or access-token content",
-                                   BASH_LOCK_GUARD],
+                                   BASH_LOCK_GUARD,
+                                   REPORTS_GUARD],
                                "opt_in": OPT_IN_RULES,
-                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", BASH_LOCK_OPEN, "MCP tools"],
+                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
                                "answer": "hookSpecificOutput.permissionDecision=deny",
                                "confirm": {"answer": "hookSpecificOutput.permissionDecision=ask", "commands": CONFIRM_COMMANDS, "modes": CONFIRM_MODES,
                                            "note": "a deny anywhere on the line wins; ask in a bypass-permissions or -p session is not documented"},
@@ -720,6 +721,13 @@ fn tool_preflight_deny(
             return Verdict::Deny(reason);
         }
     }
+    // SPEC-20261126-reports-staged-guard: no commit takes a report, whatever the branch.
+    if tool == "Bash" {
+        if let Some(reason) = crate::hook_guards::reports_commit_guard(command, &write_dir) {
+            *fixed_reason = Some(reason);
+            return Verdict::Deny(reason.to_string());
+        }
+    }
     if tool != "Bash" || !crate::claim_verify::is_commit(command) {
         return Verdict::Allow;
     }
@@ -774,6 +782,11 @@ pub const ENGINE_LOG: &str = "hook-engine.jsonl";
 /// and what it does not (shown in every host's `capabilities`).
 const BASH_LOCK_GUARD: &str = "Bash: rm, unlink, git rm, mv or git mv of a test path the GREEN record locks, of a folder holding one or above the work tree, or of a glob (*, ?, [..]) or brace ({a,b}) pattern that names one; each word is also read literally, and the same commands are read behind the structure words ! { } if then elif else fi while until do done wherever a space, ; & | ( ), a quote or a backtick ends them, and inside backticks, busybox and git -C; ANSI-C ($'...') and locale ($ before a double quote) quoting read as plain quotes; a structure word as an argument refuses too (echo do rm tests/x)";
 const BASH_LOCK_OPEN: &str = "Bash edits of a locked test other than that rm, unlink, git rm, mv and git mv on literal, glob or brace words: redirections, tee, sed -i, scripts, variables (rm $F), xargs, find -exec and find -delete, extended globs (@(..), +(..)), ~ expansion, more than 256 brace alternatives, braces nested deeper than 4, escape sequences inside $'...', coproc, cp, truncate, dd of=, install, ln -f, rsync --delete, git checkout --, git restore, git stash and git apply, and any command run after a cd";
+
+/// SPEC-20261126-reports-staged-guard REQ-9: what the reports refusal covers, and the commit
+/// forms it does not read (shown in `capabilities`).
+const REPORTS_GUARD: &str = "Bash: git commit that would take an added or changed file under reports/ of a root state folder, read before the line runs, on every branch and a dry run included (the staged set; -a, -i and pathspecs as git takes them), or that follows a git add or git stage of such a file on the same line; deletions pass";
+const REPORTS_OPEN: &str = "Not read by the reports/ commit refusal: files the same line creates or moves in (cp, redirections, git mv), a commit after a cd (the session's folder and -C are read), git config aliases, variables and other expansions in paths, options written after a bare shell structure word used as an argument (-m done -a), --git-dir, --work-tree and GIT_INDEX_FILE (the index of the session's or -C folder is read instead), the files chosen by -p, --interactive or --pathspec-from-file, merge, cherry-pick, revert, rebase, commit-tree, commits from a terminal, and the reports folders of nested projects";
 
 /// A short, stable key for a host session id: the first 16 hex digits of its sha256. The raw
 /// id is host input and never becomes a path or a log value.

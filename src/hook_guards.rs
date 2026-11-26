@@ -47,6 +47,10 @@
 //!   ([`crate::tdd::lock_refusal`]). Each written path is judged by the record of the work
 //!   tree that holds it (as A5), whatever the session's folder (#3177 audit N1). Files only, no
 //!   program; no record locks nothing. Runs after A5.
+//! - A7 no report is committed (SPEC-20261126-reports-staged-guard, [`reports_commit_guard`]):
+//!   a `git commit` that would take an added or changed file under the `reports` folder of a
+//!   root state folder is refused on every branch. It asks git what the commit would take, in
+//!   read-only queries; a query git cannot answer adds no refusal.
 //!
 //! Known gaps (allowed, not refused): shell redirections (`>`, `tee`) into protected paths; a
 //! force push with no refspec while `main` is checked out (the branch is not read here); a
@@ -2056,6 +2060,394 @@ pub fn commit_identity_guard(
                         "MoAI tool-preflight: the {role} identity <{e}> is a test address; the commit is refused. Fix the identity git would use (git config user.email, or GIT_AUTHOR_EMAIL/GIT_COMMITTER_EMAIL) — a test's identity has leaked into this checkout ([hooks.commit_identity] in ~/.moai-cli/hook-config.toml)."
                     ));
                 }
+            }
+        }
+    }
+    None
+}
+
+/// The one sentence of the reports refusal (SPEC-20261126-reports-staged-guard).
+const REPORTS_COMMIT: &str = "MoAI tool-preflight: a commit that adds or changes a file under a state folder's reports/ is refused; keep reports in ~/.moai/reports/<project>/ and unstage the file in its own command: `git restore --staged -- <path>` (before the first commit `git rm --cached -- <path>`).";
+
+/// Staged changes other than deletions, as root-relative names. A rename reads as a deletion
+/// and an addition, and `diff.relative` changes nothing.
+const STAGED_CHANGES: &[&str] = &[
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--no-relative",
+    "--diff-filter=d",
+];
+/// [`STAGED_CHANGES`] for the work tree against the index.
+const WORKTREE_CHANGES: &[&str] = &[
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--no-relative",
+    "--diff-filter=d",
+];
+
+/// The shells whose here-document is a script they run.
+const HEREDOC_SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
+
+/// `command` without what a shell does not run as words: comments, backslash-newline
+/// continuations and the bodies of here-documents (a body fed to a shell stays). The
+/// redirections written with `&` or `|` (`2>&1`, `&>`, `>|`) lose that character, so the word
+/// splitter does not cut a command there. Quotes are followed across lines, into and out of a
+/// `$(…)` inside double quotes, so quoted text is not changed. A here-document with no closing
+/// line is left as it is.
+// @cc:careful this prepares the text for the reports refusal only; the word splitting stays
+// with `claim_verify::shell_commands`, and the other guards read the command as it came.
+fn without_unrun_text(command: &str) -> String {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = String::with_capacity(command.len());
+    let mut quote: Option<char> = None;
+    // One entry per open `$(`: the quote around it and the parenthesis depth outside it.
+    let mut substitutions: Vec<(Option<char>, usize)> = Vec::new();
+    let mut depth = 0usize;
+    // The here-documents opened on this line: delimiter and whether leading tabs are cut.
+    let mut pending: Vec<(String, bool)> = Vec::new();
+    let mut line_start = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if quote == Some('\'') {
+            out.push(c);
+            if c == '\'' {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        let bare = quote.is_none();
+        match c {
+            '\\' => {
+                if next != Some('\n') {
+                    out.push(c);
+                    out.extend(next);
+                }
+                i += 2;
+                continue;
+            }
+            '\'' if bare => quote = Some('\''),
+            '"' => quote = if bare { Some('"') } else { None },
+            '$' if next == Some('(') => {
+                substitutions.push((quote, depth));
+                quote = None;
+                depth = 0;
+                out.push_str("$(");
+                i += 2;
+                continue;
+            }
+            '(' if bare => depth += 1,
+            ')' if bare => {
+                if depth > 0 {
+                    depth -= 1;
+                } else if let Some((around, outer)) = substitutions.pop() {
+                    quote = around;
+                    depth = outer;
+                }
+            }
+            '#' if bare
+                && out
+                    .chars()
+                    .next_back()
+                    .is_none_or(|p| p.is_whitespace() || ";&|()".contains(p)) =>
+            {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            '>' | '<' if bare && (next == Some('&') || (c == '>' && next == Some('|'))) => {
+                out.push(c);
+                i += 2;
+                continue;
+            }
+            '&' if bare && next == Some('>') => {
+                i += 1;
+                continue;
+            }
+            '<' if bare && next == Some('<') => {
+                // `<<<` is a here-string: its word is on this line.
+                if chars.get(i + 2) == Some(&'<') {
+                    out.push_str("<<<");
+                    i += 3;
+                    continue;
+                }
+                let mut j = i + 2;
+                let cut_tabs = chars.get(j) == Some(&'-');
+                j += usize::from(cut_tabs);
+                while matches!(chars.get(j), Some(' ' | '\t')) {
+                    j += 1;
+                }
+                let mut delimiter = String::new();
+                while let Some(&d) = chars.get(j) {
+                    if d.is_whitespace() || ";&|()<>".contains(d) {
+                        break;
+                    }
+                    if !matches!(d, '\'' | '"' | '\\') {
+                        delimiter.push(d);
+                    }
+                    j += 1;
+                }
+                out.extend(&chars[i..j]);
+                if !delimiter.is_empty() {
+                    pending.push((delimiter, cut_tabs));
+                }
+                i = j;
+                continue;
+            }
+            '\n' if bare => {
+                let runs_body = crate::claim_verify::shell_commands(&out[line_start..])
+                    .iter()
+                    .any(|(name, _)| HEREDOC_SHELLS.contains(&name.as_str()));
+                out.push('\n');
+                i += 1;
+                for (delimiter, cut_tabs) in pending.drain(..) {
+                    let Some(end) = heredoc_end(&chars, i, &delimiter, cut_tabs) else {
+                        break;
+                    };
+                    if runs_body {
+                        out.extend(&chars[i..end]);
+                    }
+                    i = end;
+                }
+                line_start = out.len();
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// The index after the line that closes the here-document starting at `from`, if one does.
+fn heredoc_end(chars: &[char], from: usize, delimiter: &str, cut_tabs: bool) -> Option<usize> {
+    let mut start = from;
+    while start < chars.len() {
+        let end = chars[start..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(chars.len(), |n| start + n);
+        let line = chars[start..end]
+            .iter()
+            .skip_while(|&&c| cut_tabs && c == '\t');
+        if line.copied().eq(delimiter.chars()) {
+            return Some((end + 1).min(chars.len()));
+        }
+        start = end + 1;
+    }
+    None
+}
+
+/// What the arguments of one git subcommand say to the reports refusal.
+#[derive(Default)]
+struct GitArgs {
+    letters: Vec<char>,
+    long: Vec<String>,
+    paths: Vec<String>,
+}
+
+/// Reads a git subcommand's arguments into short option letters, long options and path words.
+/// The value of an option (`values`, `long_values`; a letter in `attached` only takes the rest
+/// of its cluster) is none of them, and neither is a shell redirection or its target.
+fn read_git_args(
+    args: &[String],
+    values: &[char],
+    attached: &[char],
+    long_values: &[&str],
+) -> GitArgs {
+    const REDIRECTS: [char; 2] = ['<', '>'];
+    // Whether the redirection that starts `text` names its target in the next word.
+    let wants_target = |text: &str| {
+        let target = text.trim_start_matches(REDIRECTS);
+        target.is_empty() || (target == "-" && text.starts_with("<<"))
+    };
+    let mut read = GitArgs::default();
+    let mut skip_next = false;
+    let mut only_paths = false;
+    for arg in args {
+        if std::mem::take(&mut skip_next) {
+            continue;
+        }
+        let operator = arg.trim_start_matches(|c: char| c.is_ascii_digit());
+        if operator.starts_with(REDIRECTS) {
+            skip_next = wants_target(operator);
+            continue;
+        }
+        if !only_paths && arg.len() > 1 && arg.starts_with('-') && !arg.starts_with("--") {
+            for (k, c) in arg[1..].char_indices() {
+                if REDIRECTS.contains(&c) {
+                    skip_next = wants_target(&arg[1 + k..]);
+                    break;
+                }
+                read.letters.push(c);
+                if attached.contains(&c) {
+                    break;
+                }
+                if values.contains(&c) {
+                    skip_next = k + c.len_utf8() == arg.len() - 1;
+                    break;
+                }
+            }
+            continue;
+        }
+        if !only_paths && arg.starts_with("--") && arg.contains('=') {
+            read.long.push(arg.clone());
+            continue;
+        }
+        // A redirection written onto the word (`path>log`) ends the word.
+        let word = match arg.find(REDIRECTS) {
+            Some(at) => {
+                skip_next = wants_target(&arg[at..]);
+                &arg[..at]
+            }
+            None => arg.as_str(),
+        };
+        if word.is_empty() {
+            continue;
+        }
+        if !only_paths && word == "--" {
+            only_paths = true;
+        } else if !only_paths && word.starts_with("--") {
+            // As git accepts a prefix of a long option (see `skips_hooks`).
+            if word.len() >= 3 && long_values.iter().any(|o| o.starts_with(word)) {
+                skip_next = true;
+            }
+            read.long.push(word.to_string());
+        } else {
+            read.paths.push(word.to_string());
+        }
+    }
+    read
+}
+
+/// Whether `arg` is the long option `option` or an abbreviation of at least five characters.
+fn names_long(arg: &str, option: &str) -> bool {
+    arg.len() >= 5 && option.starts_with(arg)
+}
+
+/// Whether a root-relative path lies below the `reports` folder of a root state folder, the
+/// two folder names compared without regard to ASCII case.
+fn is_report_path(path: &[u8]) -> bool {
+    use crate::state_root::{EARLIER_PROJECT_DIR, MOAI_DIR};
+    let mut parts = path.split(|b| *b == b'/');
+    let (Some(state), Some(folder), Some(below)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    [MOAI_DIR, EARLIER_PROJECT_DIR]
+        .iter()
+        .any(|name| state.eq_ignore_ascii_case(name.as_bytes()))
+        && folder.eq_ignore_ascii_case(b"reports")
+        && !below.is_empty()
+}
+
+/// Whether the read-only git `query`, limited to `paths` as seen from `dir`, lists a report. A
+/// query git cannot answer lists none.
+fn lists_a_report(dir: &Path, query: &[&str], paths: &[String]) -> bool {
+    let mut args = vec!["--no-optional-locks"];
+    args.extend_from_slice(query);
+    args.push("--");
+    args.extend(paths.iter().map(String::as_str));
+    git_lookup(dir, &args).is_some_and(|out| {
+        out.status.success() && out.stdout.split(|b| *b == 0).any(is_report_path)
+    })
+}
+
+/// Whether a `git add` with these arguments would stage an existing report.
+fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
+    let args = read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"]);
+    let has = |letter: char, option: &str| {
+        args.letters.contains(&letter) || args.long.iter().any(|a| names_long(a, option))
+    };
+    if has('n', "--dry-run") {
+        return false;
+    }
+    let update = has('u', "--update");
+    let force = has('f', "--force");
+    let every = has('A', "--all") || has('A', "--no-ignore-removal");
+    let mut paths = args.paths;
+    if paths.is_empty() {
+        if !(every || update) {
+            return false;
+        }
+        // The whole work tree, from whatever folder the line runs in.
+        paths.push(":/".to_string());
+    }
+    if lists_a_report(dir, WORKTREE_CHANGES, &paths) {
+        return true;
+    }
+    if update {
+        return false;
+    }
+    let mut untracked = vec!["ls-files", "-z", "--others", "--full-name"];
+    if !force {
+        untracked.push("--exclude-standard");
+    }
+    lists_a_report(dir, &untracked, &paths)
+}
+
+/// Whether a `git commit` with these arguments would take an added or changed report.
+fn commit_takes_a_report(dir: &Path, rest: &[String]) -> bool {
+    let args = read_git_args(
+        rest,
+        COMMIT_VALUE_OPTS,
+        COMMIT_ATTACHED_OPTS,
+        COMMIT_LONG_VALUE_OPTS,
+    );
+    // Only the exact `--all`: `--allow-empty` starts with the same letters.
+    let all = args.letters.contains(&'a') || args.long.iter().any(|a| a == "--all");
+    let include =
+        args.letters.contains(&'i') || args.long.iter().any(|a| names_long(a, "--include"));
+    let paths = args.paths.as_slice();
+    let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths);
+    let worktree = |paths: &[String]| lists_a_report(dir, WORKTREE_CHANGES, paths);
+    if all {
+        staged(&[]) || worktree(&[])
+    } else if include {
+        staged(&[]) || (!paths.is_empty() && worktree(paths))
+    } else if paths.is_empty() {
+        staged(&[])
+    } else {
+        staged(paths) || worktree(paths)
+    }
+}
+
+/// SPEC-20261126-reports-staged-guard: why a Bash command line is refused when a `git commit`
+/// on it would take an added or changed file under the `reports` folder of a root state folder,
+/// read before the line runs, or when an earlier `git add` or `git stage` on the line would
+/// stage one. Each git command is judged in the folder its `-C` options name. Deletions pass,
+/// and a folder or query git cannot answer for adds no refusal. The engine's `capabilities`
+/// names the forms that are not read.
+pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
+    let text = open_shell_structure(&without_unrun_text(command));
+    let mut adds: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for (name, args) in crate::claim_verify::shell_commands(&text) {
+        if name != "git" {
+            continue;
+        }
+        for sub in crate::claim_verify::git_subcommands(&args) {
+            let dir = git_dir_of(&sub.global, cwd);
+            match sub.verb.as_str() {
+                "add" | "stage" => adds.push((dir, sub.rest)),
+                "commit" => {
+                    // An add is asked about once, at the first commit after it.
+                    let added = adds
+                        .drain(..)
+                        .any(|(d, rest)| add_stages_a_report(&d, &rest));
+                    if added || commit_takes_a_report(&dir, &sub.rest) {
+                        return Some(REPORTS_COMMIT);
+                    }
+                }
+                _ => {}
             }
         }
     }

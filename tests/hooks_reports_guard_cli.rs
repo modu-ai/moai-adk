@@ -406,6 +406,10 @@ fn commit_all_and_pathspec_changes_are_judged() {
         format!("git commit -o -m x -- {path}"),
         format!("git commit -m x -- a.txt {MOAI_DIR}"),
         format!("git commit -m x {path}>out.log"),
+        // An option after a redirection written with `&` or `|` is still the commit's.
+        "git commit 2>&1 -a -m x".to_string(),
+        "git commit &> out.log -a -m x".to_string(),
+        "git commit >| out.log -a -m x".to_string(),
     ] {
         fx.refused(&root, &command);
     }
@@ -439,6 +443,9 @@ fn commit_all_and_pathspec_changes_are_judged() {
         "git commit -m x a.txt >out.log 2>&1",
         "git commit -m x a.txt 2> /dev/null",
         "git commit -m x a.txt < /dev/null",
+        "git commit -m x 2>&1 a.txt",
+        "git commit -m x >& out.log a.txt",
+        "git commit -m x &>> out.log a.txt",
         "git commit -F - a.txt <<'EOF'\nfix the \"quoted\" thing\nEOF",
         "git commit -m x a.txt # the report stays staged",
         "git commit -m \"$(cat <<'EOF'\nfix the \"quoted thing\n\nmore words\nEOF\n)\" a.txt",
