@@ -1314,6 +1314,10 @@ fn text_the_shell_may_run_is_judged() {
     let [cluster, long] = ["-Af", "--force"].map(|flag| {
         format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
     });
+    // A force option dressed by the shell: `$'…'`, and the default value of a variable.
+    let [dollar, default] = ["$'-f'", "${F:--f}"].map(|flag| {
+        format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
+    });
     // A substitution leaves the other words of its command as they are.
     let kept = [
         format!("git commit -m\"$(date)\" {path}"),
@@ -1335,6 +1339,8 @@ fn text_the_shell_may_run_is_judged() {
         (&untracked, add_then_script.as_str()),
         (&ignored, cluster.as_str()),
         (&ignored, long.as_str()),
+        (&ignored, dollar.as_str()),
+        (&ignored, default.as_str()),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
