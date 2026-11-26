@@ -2085,17 +2085,17 @@ const STAGED_CHANGES: &[&str] = &[
     "--no-textconv",
     "--ignore-submodules=dirty",
 ];
-/// [`STAGED_CHANGES`] for the work tree against the index. It compares file content: run it
-/// only through [`lists_a_changed_report`].
+/// The work tree query: `<XY> <root-relative path>` entries of tracked files, read by
+/// [`changed_in_work_tree`]. `status` compares the content of a file whose times changed, so a
+/// change of time alone is not listed (a binary file's either), and under `--no-optional-locks`
+/// it keeps that comparison in memory: the index is not rewritten, as `git diff` rewrites it.
+/// It compares file content: run it only through [`lists_a_changed_report`].
 const WORKTREE_CHANGES: &[&str] = &[
-    "diff",
-    "--name-only",
+    "status",
+    "--porcelain",
     "-z",
+    "--untracked-files=no",
     "--no-renames",
-    "--no-relative",
-    "--diff-filter=d",
-    "--no-ext-diff",
-    "--no-textconv",
     "--ignore-submodules=dirty",
 ];
 
@@ -2280,9 +2280,10 @@ struct GitArgs {
 /// The value of an option (`values`, `long_values`; a letter in `attached` only takes the rest
 /// of its cluster) is none of them, and neither is a shell redirection or its target.
 ///
-/// The first answer is the list read to its end. A path word that starts with `#` before `--`
-/// may be a quoted file name or, in a script handed to a shell, the start of a comment, so each
-/// such word adds an answer: the list cut at it. A caller refuses if any answer does.
+/// The first answer is the list read to its end. A path word that starts with `#`, before or
+/// after `--`, may be a quoted file name or, in a script handed to a shell, the start of a
+/// comment, so each such word adds an answer: the list cut at it. A caller refuses if any
+/// answer does.
 fn read_git_args(
     args: &[String],
     values: &[char],
@@ -2349,7 +2350,7 @@ fn read_git_args(
             }
             read.long.push(word.to_string());
         } else {
-            if !only_paths && word.starts_with('#') {
+            if word.starts_with('#') {
                 cuts.push(read.clone());
             }
             read.paths.push(word.to_string());
@@ -2382,8 +2383,8 @@ fn is_report_path(path: &[u8]) -> bool {
 /// One git call of the reports refusal in `dir`: [`QUERY_SETTINGS`], no lazy fetch and no
 /// transport, and the `overrides` above every configuration file.
 // @cc:careful these calls run before the user is asked, in a folder the command names: every
-// query of the refusal goes through here, and one that compares work tree content or writes the
-// index also needs `content_overrides`.
+// query of the refusal goes through here and writes nothing (`git diff` of a work tree rewrites
+// the index), and one that compares work tree content also needs `content_overrides`.
 fn reports_git(
     dir: &Path,
     args: &[&str],
@@ -2413,9 +2414,10 @@ fn reports_git(
 
 /// The overrides under which a work tree query runs no filter and no hook that the
 /// configuration read in `dir` names: each filter driver loses `clean` and `process` and is not
-/// required, and each configured hook is disabled. `git diff` rewrites the index when only a
-/// file's time changed, which runs `post-index-change`, and `core.hooksPath` does not reach a
-/// hook named by `hook.<name>.command`. `None` when the names cannot be read.
+/// required, and each configured hook is disabled. The query writes no index, which is what
+/// would run `post-index-change`; a git that wrote it all the same would find the hooks off,
+/// those named by `hook.<name>.command` too, which `core.hooksPath` does not reach. `None` when
+/// the names cannot be read.
 fn content_overrides(dir: &Path) -> Option<Vec<(String, &'static str)>> {
     let query = [
         "config",
@@ -2452,27 +2454,49 @@ fn content_overrides(dir: &Path) -> Option<Vec<(String, &'static str)>> {
     Some(overrides)
 }
 
-/// Whether the git `query`, limited to `paths` as seen from `dir`, lists a report. A query git
-/// cannot answer lists none.
-fn lists_a_report(
+/// What the git `query`, limited to `paths` as seen from `dir`, prints; `None` when git cannot
+/// answer it.
+fn query_output(
     dir: &Path,
     query: &[&str],
     paths: &[String],
     overrides: &[(String, &str)],
-) -> bool {
+) -> Option<Vec<u8>> {
     let mut args = query.to_vec();
     args.push("--");
     args.extend(paths.iter().map(String::as_str));
-    reports_git(dir, &args, overrides).is_some_and(|out| {
-        out.status.success() && out.stdout.split(|b| *b == 0).any(is_report_path)
-    })
+    let out = reports_git(dir, &args, overrides)?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// Whether the git `query`, which prints root-relative names and reads no work tree content,
+/// lists a report. A query git cannot answer lists none.
+fn lists_a_report(dir: &Path, query: &[&str], paths: &[String]) -> bool {
+    query_output(dir, query, paths, &[])
+        .is_some_and(|out| out.split(|b| *b == 0).any(is_report_path))
 }
 
 /// Whether [`WORKTREE_CHANGES`] lists a report. Without the names to override
 /// ([`content_overrides`]) no content is compared and none is listed.
 fn lists_a_changed_report(dir: &Path, paths: &[String]) -> bool {
     content_overrides(dir)
-        .is_some_and(|overrides| lists_a_report(dir, WORKTREE_CHANGES, paths, &overrides))
+        .and_then(|overrides| query_output(dir, WORKTREE_CHANGES, paths, &overrides))
+        .is_some_and(|out| {
+            out.split(|b| *b == 0)
+                .filter_map(changed_in_work_tree)
+                .any(is_report_path)
+        })
+}
+
+/// The path of a `status --porcelain -z` entry (`XY <path>`) whose work tree side holds a change
+/// other than a deletion. An unmerged path deleted by the other side (`UD`) is still there.
+fn changed_in_work_tree(entry: &[u8]) -> Option<&[u8]> {
+    match entry {
+        [_, b' ', ..] => None,
+        [x, b'D', ..] if *x != b'U' => None,
+        [_, _, b' ', path @ ..] => Some(path),
+        _ => None,
+    }
 }
 
 /// Whether a `git add` with these arguments would stage an existing report, in any reading of
@@ -2512,7 +2536,7 @@ fn added_reading_holds_a_report(dir: &Path, args: &GitArgs) -> bool {
     if !force {
         untracked.push("--exclude-standard");
     }
-    lists_a_report(dir, &untracked, &paths, &[])
+    lists_a_report(dir, &untracked, &paths)
 }
 
 /// Whether a `git commit` with these arguments would take an added or changed report, in any
@@ -2535,7 +2559,7 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
     let include =
         args.letters.contains(&'i') || args.long.iter().any(|a| names_long(a, "--include"));
     let paths = args.paths.as_slice();
-    let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths, &[]);
+    let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths);
     let worktree = |paths: &[String]| lists_a_changed_report(dir, paths);
     if all {
         staged(&[]) || worktree(&[])

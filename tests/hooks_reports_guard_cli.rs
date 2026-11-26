@@ -1,12 +1,15 @@
 //! SPEC-20261126-reports-staged-guard: the tool-preflight guard refuses a Bash `git commit` that
 //! would take an added or changed file under the `reports` folder of a root state folder.
 //!
-//! Every case runs the real binary against temporary repositories with a temporary HOME. The
-//! state folder names come from the resolver constants.
+//! Every case runs the real binary against temporary repositories. Each child starts from a
+//! cleared environment with a temporary HOME and Claude config folder and no global or system
+//! git configuration ([`Fixture::isolate`]). The state folder names come from the resolver
+//! constants.
 #![cfg(unix)]
 mod common;
 
 use common::home::TempHome;
+use common::CleanEnv;
 use moai_cli::state_root::{EARLIER_PROJECT_DIR, MOAI_DIR};
 use serde_json::{json, Value};
 use std::fs;
@@ -31,11 +34,24 @@ impl Fixture {
         }
     }
 
+    /// Gives a child nothing of the caller's environment but its `PATH`: HOME and the Claude
+    /// config folder are temporary, and git reads no global or system configuration.
+    fn isolate<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
+        cmd.clean_env()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.home.path())
+            .env("USERPROFILE", self.home.path())
+            .env("CLAUDE_CONFIG_DIR", self.home.path().join(".claude"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("LC_ALL", "C")
+    }
+
     fn git_command(&self, cwd: &Path, args: &[&str]) -> Command {
         let mut cmd = common::git::command();
-        cmd.args(args)
+        self.isolate(&mut cmd)
+            .args(args)
             .current_dir(cwd)
-            .env("HOME", self.home.path())
             .stdin(Stdio::null());
         cmd
     }
@@ -102,19 +118,17 @@ impl Fixture {
                            "tool_name": "Bash", "tool_use_id": "t1",
                            "tool_input": {"command": command}, "cwd": cwd})
         .to_string();
+        let mut hook = self.home.command(&[
+            "hook-dispatch",
+            "--host",
+            "claude",
+            "--event",
+            "tool-preflight",
+        ]);
         let mut child = self
-            .home
-            .command(&[
-                "hook-dispatch",
-                "--host",
-                "claude",
-                "--event",
-                "tool-preflight",
-            ])
+            .isolate(&mut hook)
             .current_dir(cwd)
             .env("PATH", path)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -161,12 +175,11 @@ impl Fixture {
         if self.preflight(root, command).is_some() {
             return false;
         }
-        let status = Command::new("sh")
+        let mut shell = Command::new("sh");
+        let status = self
+            .isolate(&mut shell)
             .args(["-c", command])
             .current_dir(root)
-            .env("HOME", self.home.path())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .status()
             .unwrap();
         assert!(status.success(), "tool command failed: {command}");
@@ -468,14 +481,15 @@ fn commit_all_and_pathspec_changes_are_judged() {
         "git commit -m x a.txt # the report stays staged",
         "git commit -m \"$(cat <<'EOF'\nfix the \"quoted thing\n\nmore words\nEOF\n)\" a.txt",
         "sh -c 'git commit -m x a.txt # note'",
-        // A quoted `#`, or one after `--`, is a path and no comment.
-        "git commit -m x -- '#notes.md'",
         "if true; then git commit -m x a.txt; fi",
     ] {
         fx.allowed(&root, command);
     }
     for command in [
         "git commit -i -m x a.txt".to_string(),
+        // A `#` word may start a comment after `--` too, so the cut list is judged as well.
+        "sh -c 'git commit -m x -- # note'".to_string(),
+        "git commit -m x -- '#notes.md'".to_string(),
         "git commit --include -m x a.txt".to_string(),
         "git commit -a -m x".to_string(),
         format!("git commit -m x -- {}", report()),
@@ -530,6 +544,9 @@ fn an_add_on_the_same_line_is_judged() {
         format!("git stage {path} && git commit -m x"),
         "git add . && git commit -m x".to_string(),
         "git add -A && git commit -m x".to_string(),
+        // Cut at a `#` word after `--`, the add takes the whole work tree.
+        "sh -c 'git add -A -- # note' && git commit -m x".to_string(),
+        "git add -A -- '#notes.md' && git commit -m x".to_string(),
         "git add --all && git commit -m x".to_string(),
         format!("git add -A {MOAI_DIR} && git commit -m x"),
         // Whatever the later commit names.
@@ -894,7 +911,9 @@ fn hostile_partial_clone(fx: &Fixture, name: &str) -> Hostile {
 
 /// A `git` first on `PATH` that runs `before` and then the real one.
 fn git_wrapper(fx: &Fixture, name: &str, before: &str) -> String {
-    let found = Command::new("sh")
+    let mut shell = Command::new("sh");
+    let found = fx
+        .isolate(&mut shell)
         .args(["-c", "command -v git"])
         .output()
         .unwrap();
@@ -1003,17 +1022,17 @@ fn the_queries_run_no_program_the_repository_names() {
     let queries: Vec<&str> = calls
         .lines()
         .filter(|l| {
-            ["--no-relative", "--full-name", "(filter|hook)"]
-                .iter()
-                .any(|own| l.contains(own))
+            [
+                "--no-relative",
+                "--untracked-files=no",
+                "--full-name",
+                "(filter|hook)",
+            ]
+            .iter()
+            .any(|own| l.contains(own))
         })
         .collect();
-    for kind in [
-        " config -z ",
-        " ls-files ",
-        " diff --cached ",
-        " diff --name-only ",
-    ] {
+    for kind in [" config -z ", " ls-files ", " diff --cached ", " status "] {
         assert!(queries.iter().any(|q| q.contains(kind)), "{kind}: {calls}");
     }
     for query in &queries {
@@ -1029,13 +1048,13 @@ fn the_queries_run_no_program_the_repository_names() {
             assert!(query.contains(part), "{part}: {query}");
         }
         if query.contains(" diff ") {
-            for part in [
-                "--no-ext-diff",
-                "--no-textconv",
-                "--ignore-submodules=dirty",
-            ] {
+            for part in ["--no-ext-diff", "--no-textconv"] {
                 assert!(query.contains(part), "{part}: {query}");
             }
+        }
+        if query.contains(" diff ") || query.contains(" status ") {
+            let part = "--ignore-submodules=dirty";
+            assert!(query.contains(part), "{part}: {query}");
         }
     }
 
@@ -1055,4 +1074,143 @@ fn the_queries_run_no_program_the_repository_names() {
     let answer = fx.preflight_on(&unlisted, &staged.root, "git commit -a -m x");
     assert!(answer.is_some(), "the staged report is still refused");
     assert_eq!(staged.ran(), Vec::<String>::new());
+}
+
+/// Commits a report that holds `content`.
+fn track_bytes(fx: &Fixture, root: &Path, path: &str, content: &[u8]) {
+    let file = root.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, content).unwrap();
+    fx.git(root, &["add", "-f", "--", path]);
+    fx.git(root, &["commit", "-q", "-m", "track"]);
+}
+
+/// Lines on which only the work tree can hold the report: nothing of it is staged.
+const WORKTREE_ONLY_LINES: [&str; 2] =
+    ["git commit -a -m x", "git add -u && git commit -m x a.txt"];
+
+#[test]
+fn each_kind_of_work_tree_change_is_judged() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let fx = Fixture::new();
+    let path = report();
+    let text: &[u8] = b"one\n";
+    let binary: &[u8] = b"a\0b\n";
+    let judged = |root: &Path, kind: &str, refused: bool| {
+        for line in WORKTREE_ONLY_LINES {
+            let answer = fx.preflight(root, line);
+            assert_eq!(answer.is_some(), refused, "{kind}: {line}: {answer:?}");
+        }
+    };
+
+    // A change of a tracked report, whatever its kind, is taken.
+    type Change = fn(&Path);
+    let changes: [(&str, &[u8], Change); 5] = [
+        ("content", text, |file| fs::write(file, "two\n").unwrap()),
+        ("emptied", text, |file| fs::write(file, "").unwrap()),
+        ("mode", text, |file| {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap()
+        }),
+        ("binary", binary, |file| fs::write(file, b"a\0c\n").unwrap()),
+        // The file's bytes are the link's target, so only the type differs.
+        ("type", b"a.txt", |file| {
+            fs::remove_file(file).unwrap();
+            symlink("a.txt", file).unwrap();
+        }),
+    ];
+    for (kind, committed, change) in changes {
+        let root = fx.repo(kind, "main");
+        track_bytes(&fx, &root, &path, committed);
+        change(&root.join(&path));
+        judged(&root, kind, true);
+    }
+
+    // A file added with the intent to add it, with and without content.
+    for (kind, content) in [("intent", "new\n"), ("intent-empty", "")] {
+        let root = fx.repo(kind, "main");
+        write(&root, &path, content);
+        fx.git(&root, &["add", "-N", "-f", "--", &path]);
+        judged(&root, kind, true);
+    }
+
+    // A report changed here and deleted by the other side of a merge: it is still there.
+    let root = fx.repo("unmerged", "main");
+    fx.track(&root, &path);
+    fx.git(&root, &["checkout", "-q", "-b", "side"]);
+    fx.git(&root, &["rm", "-q", "--", &path]);
+    fx.git(&root, &["commit", "-q", "-m", "remove"]);
+    fx.git(&root, &["checkout", "-q", "main"]);
+    write(&root, &path, "ours\n");
+    fx.git(&root, &["commit", "-q", "-a", "-m", "ours"]);
+    let merged = fx.git_command(&root, &["merge", "side"]).output().unwrap();
+    assert!(!merged.status.success(), "the merge must conflict");
+    fx.refused(&root, "git add -u && git commit -m x a.txt");
+
+    // Only the time differs, or the report is gone: the commit takes no change of it.
+    for (kind, committed) in [
+        ("time", text),
+        ("time-binary", binary),
+        ("time-empty", b"".as_slice()),
+    ] {
+        let root = fx.repo(kind, "main");
+        track_bytes(&fx, &root, &path, committed);
+        make_stat_dirty(&root.join(&path));
+        judged(&root, kind, false);
+        // Why the query is `status`: these other ways to ask list a change of time alone,
+        // `diff-files --numstat` only for a binary file.
+        let unrefreshed = fx.git(
+            &root,
+            &["-c", "diff.autoRefreshIndex=false", "diff", "--name-only"],
+        );
+        assert!(unrefreshed.contains(&path), "{kind}: {unrefreshed:?}");
+        let numstat = fx.git(&root, &["diff-files", "--numstat"]);
+        assert_eq!(
+            numstat.contains(&path),
+            kind == "time-binary",
+            "{kind}: {numstat:?}"
+        );
+    }
+    let root = fx.repo("removed", "main");
+    track_bytes(&fx, &root, &path, text);
+    fs::remove_file(root.join(&path)).unwrap();
+    judged(&root, "removed", false);
+}
+
+#[test]
+fn the_queries_leave_the_index_as_it_is() {
+    let fx = Fixture::new();
+    let root = fx.repo("index", "main");
+    let binary = format!("{MOAI_DIR}/reports/b.bin");
+    track_bytes(&fx, &root, &report(), b"one\n");
+    track_bytes(&fx, &root, &binary, b"a\0b\n");
+    let elsewhere = fx.base.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let through = format!("git -C {} commit -a -m x", root.display());
+    let index = root.join(".git/index");
+    let dirty = || {
+        for file in [report(), binary.clone(), "a.txt".to_string()] {
+            make_stat_dirty(&root.join(file));
+        }
+    };
+    // Together the lines reach the staged, work tree and untracked queries.
+    for (cwd, line) in [
+        (&root, "git commit -a -m x"),
+        (&root, "git add . && git commit -m x"),
+        (&root, "git commit -m x"),
+        (&root, "git commit -m x -- ."),
+        (&elsewhere, through.as_str()),
+    ] {
+        dirty();
+        let before = fs::read(&index).unwrap();
+        assert_eq!(fx.preflight(cwd, line), None, "{line}");
+        assert!(
+            fs::read(&index).unwrap() == before,
+            "{line}: the index was rewritten"
+        );
+    }
+    // The fixture is live: a plain `git diff` rewrites this index.
+    dirty();
+    let before = fs::read(&index).unwrap();
+    fx.git(&root, &["diff", "--name-only"]);
+    assert!(fs::read(&index).unwrap() != before, "the fixture is live");
 }
