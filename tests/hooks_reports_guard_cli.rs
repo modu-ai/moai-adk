@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// A temporary HOME and a temporary folder that holds the case's repositories.
 struct Fixture {
@@ -149,6 +150,47 @@ impl Fixture {
             answer["permissionDecisionReason"]
                 .as_str()
                 .unwrap()
+                .to_string(),
+        )
+    }
+
+    /// The raw tool-preflight answer for a Bash call of `command` in `cwd` under the permission
+    /// mode `mode`: the decision (empty when there is none) and its reason.
+    fn decision(&self, cwd: &Path, command: &str, mode: Option<&str>) -> (String, String) {
+        let mut input = json!({"session_id": "s", "hook_event_name": "PreToolUse",
+                               "tool_name": "Bash", "tool_use_id": "t1",
+                               "tool_input": {"command": command}, "cwd": cwd});
+        if let Some(mode) = mode {
+            input["permission_mode"] = json!(mode);
+        }
+        let mut hook = self.home.command(&[
+            "hook-dispatch",
+            "--host",
+            "claude",
+            "--event",
+            "tool-preflight",
+        ]);
+        let mut child = self
+            .isolate(&mut hook)
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        common::feed_stdin(&mut child, input.to_string().as_bytes());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{command}");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let answer = &v["hookSpecificOutput"];
+        (
+            answer["permissionDecision"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+            answer["permissionDecisionReason"]
+                .as_str()
+                .unwrap_or("")
                 .to_string(),
         )
     }
@@ -1470,4 +1512,54 @@ fn text_the_shell_may_run_is_judged() {
         "passed, must be refused: {passed:#?}\nrefused by another sentence: {other:#?}\n\
          refused, must pass: {denied:#?}"
     );
+}
+
+/// How many words that start with `#` the cost cases put behind a command.
+const MANY_HASH_WORDS: usize = 600;
+
+/// What one preflight of such a line may take, in wall time.
+const HASH_WORDS_LIMIT: Duration = Duration::from_secs(5);
+
+/// `head` followed by [`MANY_HASH_WORDS`] quoted `#` words, each of which may start a comment in
+/// a script a shell reads, so each adds a reading of the arguments.
+fn with_many_hash_words(head: &str) -> String {
+    format!("{head}{}", " '#'".repeat(MANY_HASH_WORDS))
+}
+
+#[test]
+fn many_hash_words_are_judged_within_a_limit() {
+    let fx = Fixture::new();
+    let line = with_many_hash_words("git commit -m x");
+
+    // A clean folder: nothing to refuse, and the answer comes in time.
+    let clean = fx.repo("clean", "main");
+    let started = Instant::now();
+    let answer = fx.preflight(&clean, &line);
+    let took = started.elapsed();
+    assert_eq!(answer, None, "a clean folder passes");
+    assert!(took < HASH_WORDS_LIMIT, "clean folder: {took:?}");
+
+    // A staged report: refused, and in time.
+    let staged = fx.repo("staged", "main");
+    fx.stage(&staged, &report());
+    let started = Instant::now();
+    let reason = fx.refused(&staged, &line);
+    let took = started.elapsed();
+    assert!(took < HASH_WORDS_LIMIT, "staged report: {took:?}");
+    assert_reports_sentence(&reason);
+}
+
+#[test]
+fn many_hash_words_keep_the_force_push_answer() {
+    let fx = Fixture::new();
+    let clean = fx.repo("clean", "main");
+    let line = with_many_hash_words("git push --force origin feature/x && git commit -m x");
+    for (mode, decision) in [(None, "ask"), (Some("bypassPermissions"), "deny")] {
+        let started = Instant::now();
+        let (answer, reason) = fx.decision(&clean, &line, mode);
+        let took = started.elapsed();
+        assert!(took < HASH_WORDS_LIMIT, "{mode:?}: {took:?}");
+        assert_eq!(answer, decision, "{mode:?}: {reason}");
+        assert!(reason.contains("force push"), "{mode:?}: {reason}");
+    }
 }
