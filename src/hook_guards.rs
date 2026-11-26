@@ -2116,23 +2116,43 @@ const QUERY_SETTINGS: &[&str] = &[
 /// The shells whose here-document is a script they run.
 const HEREDOC_SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
 
-/// `command` without what a shell does not run as words: comments, backslash-newline
-/// continuations and the bodies of here-documents (a body fed to a shell is read on as commands,
-/// its comments removed too). The redirections written with `&` or `|` (`2>&1`, `&>`, `>|`)
-/// lose that character, so the word splitter does not cut a command there. Quotes are followed
-/// across lines, into and out of a `$(…)` inside double quotes, so quoted text is not changed. A
-/// here-document with no closing line is left as it is.
+/// A here-document opened on the line being read.
+struct HereDoc {
+    delimiter: String,
+    cut_tabs: bool,
+    /// Part of the delimiter is quoted, so the shell expands nothing in the body.
+    quoted: bool,
+    /// Where `<<` starts and where the delimiter ends, in the text written out.
+    at: usize,
+    after: usize,
+}
+
+/// `command` prepared for the word splitter, in one of two readings. Both join
+/// backslash-newline continuations, and the redirections written with `&` or `|` (`2>&1`, `&>`,
+/// `>|`) lose that character, so the splitter does not cut a command there. Quotes are followed
+/// across lines, into and out of a `$(…)` inside double quotes. A here-document with no closing
+/// line is left as it is.
+///
+/// - `keep` false: without what a shell does not usually run as words, comments and the bodies
+///   of here-documents (a body fed to a shell is read on as commands, its comments removed too).
+/// - `keep` true: for text the shell may run all the same. A `#` starts no comment, and every
+///   body is read on as commands, except one that is certainly a commit message: the only
+///   here-document of its line, with a quoted delimiter that ends the line, after a command
+///   [`takes_the_message`] accepts, and with no body kept before it.
 // @cc:careful this prepares the text for the reports refusal only; the word splitting stays
-// with `claim_verify::shell_commands`, and the other guards read the command as it came.
-fn without_unrun_text(command: &str) -> String {
+// with `claim_verify::shell_commands`, and the other guards read the command as it came. Neither
+// reading is a shell: the first removes text on a guess, so a caller refuses when either does.
+fn without_unrun_text(command: &str, keep: bool) -> String {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
     let mut quote: Option<char> = None;
     // One entry per open `$(`: the quote around it and the parenthesis depth outside it.
     let mut substitutions: Vec<(Option<char>, usize)> = Vec::new();
     let mut depth = 0usize;
-    // The here-documents opened on this line: delimiter and whether leading tabs are cut.
-    let mut pending: Vec<(String, bool)> = Vec::new();
+    // The here-documents opened on this line.
+    let mut pending: Vec<HereDoc> = Vec::new();
+    // A body was read on as commands: no later one is certainly a message.
+    let mut kept_body = false;
     let mut line_start = 0;
     let mut i = 0;
     while i < chars.len() {
@@ -2176,6 +2196,7 @@ fn without_unrun_text(command: &str) -> String {
                 }
             }
             '#' if bare
+                && !keep
                 && out
                     .chars()
                     .next_back()
@@ -2209,18 +2230,28 @@ fn without_unrun_text(command: &str) -> String {
                     j += 1;
                 }
                 let mut delimiter = String::new();
+                let mut quoted = false;
                 while let Some(&d) = chars.get(j) {
                     if d.is_whitespace() || ";&|()<>".contains(d) {
                         break;
                     }
-                    if !matches!(d, '\'' | '"' | '\\') {
+                    if matches!(d, '\'' | '"' | '\\') {
+                        quoted = true;
+                    } else {
                         delimiter.push(d);
                     }
                     j += 1;
                 }
+                let at = out.len();
                 out.extend(&chars[i..j]);
                 if !delimiter.is_empty() {
-                    pending.push((delimiter, cut_tabs));
+                    pending.push(HereDoc {
+                        delimiter,
+                        cut_tabs,
+                        quoted,
+                        at,
+                        after: out.len(),
+                    });
                 }
                 i = j;
                 continue;
@@ -2229,11 +2260,18 @@ fn without_unrun_text(command: &str) -> String {
                 let runs_body = crate::claim_verify::shell_commands(&out[line_start..])
                     .iter()
                     .any(|(name, _)| HEREDOC_SHELLS.contains(&name.as_str()));
+                let message = keep
+                    && !kept_body
+                    && matches!(pending.as_slice(), [doc] if doc.quoted
+                        && out[doc.after..].trim().is_empty()
+                        && takes_the_message(&out[line_start..doc.at]));
                 out.push('\n');
                 i += 1;
-                for (delimiter, cut_tabs) in pending.drain(..) {
-                    let end = heredoc_end(&chars, i, &delimiter, cut_tabs);
-                    let Some(end) = end.filter(|_| !runs_body) else {
+                for doc in pending.drain(..) {
+                    let leaves_out = if keep { message } else { !runs_body };
+                    let end = heredoc_end(&chars, i, &doc.delimiter, doc.cut_tabs);
+                    let Some(end) = end.filter(|_| leaves_out) else {
+                        kept_body = true;
                         break;
                     };
                     i = end;
@@ -2247,6 +2285,69 @@ fn without_unrun_text(command: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// Whether `head`, the text of a line before its `<<`, is certainly one `git … commit` command
+/// that takes its message from the here-document: with `-F -` (`-F-`, `--file=-`, `--file -`),
+/// or as `-m "$(cat ` (`--message`, `--message=`, a cluster of short options ending in `m`).
+fn takes_the_message(head: &str) -> bool {
+    let head = head.trim();
+    let (command, substituted) = match head.strip_suffix("\"$(cat") {
+        Some(command) => (command, true),
+        None => (head, false),
+    };
+    // One command that starts with `git`: no second command, expansion, redirection or `#`.
+    if command.contains([';', '&', '|', '(', ')', '<', '>', '`', '$', '#', '\n'])
+        || command.split_whitespace().next() != Some("git")
+    {
+        return false;
+    }
+    let commands = crate::claim_verify::shell_commands(command);
+    let [(_, args)] = commands.as_slice() else {
+        return false;
+    };
+    let subcommands = crate::claim_verify::git_subcommands(args);
+    let [commit] = subcommands.as_slice() else {
+        return false;
+    };
+    if commit.verb != "commit" {
+        return false;
+    }
+    let rest = &commit.rest;
+    if substituted {
+        // The substitution is the value of the message option: the last argument.
+        command.ends_with("--message=")
+            || command.ends_with(char::is_whitespace)
+                && rest.last().is_some_and(|a| {
+                    a == "--message"
+                        || a.starts_with('-') && !a.starts_with("--") && a.ends_with('m')
+                })
+    } else {
+        rest.iter().any(|a| a == "-F-" || a == "--file=-")
+            || rest
+                .windows(2)
+                .any(|w| (w[0] == "-F" || w[0] == "--file") && w[1] == "-")
+    }
+}
+
+/// Whether `text` ends inside a quote, by the quoting rules of `claim_verify::shell_segments`:
+/// the commands from that quote on cannot be told apart.
+fn ends_in_open_quote(text: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some('\'') => {}
+            // A backslash takes the next character, outside quotes and inside double quotes.
+            _ if c == '\\' => {
+                chars.next();
+            }
+            None if c == '\'' || c == '"' => quote = Some(c),
+            _ => {}
+        }
+    }
+    quote.is_some()
 }
 
 /// The index after the line that closes the here-document starting at `from`, if one does.
@@ -2579,14 +2680,27 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// and a folder or query git cannot answer for adds no refusal. The engine's `capabilities`
 /// names the forms that are not read.
 ///
-/// The line is judged as written and, when it differs, with its shell structure opened
-/// ([`open_shell_structure`]): the second reading finds a command behind `then` or inside
-/// backticks, the first keeps the options after a structure word used as an argument.
+/// The line is read twice ([`without_unrun_text`]: unrun text left out, and kept), and each
+/// reading is judged as written and with its shell structure opened ([`open_shell_structure`]):
+/// the opened one finds a command behind `then` or inside backticks, the written one keeps the
+/// options after a structure word used as an argument. One refusing reading refuses; equal
+/// readings are judged once. When the kept reading ends inside an open quote and names both
+/// `git` and `commit`, it cannot be split, so it counts as a commit of everything staged in the
+/// session folder.
 pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
-    let written = without_unrun_text(command);
-    let opened = open_shell_structure(&written);
-    let takes = line_takes_a_report(&written, cwd)
-        || (opened != written && line_takes_a_report(&opened, cwd));
+    let kept = without_unrun_text(command, true);
+    let mut readings: Vec<String> = Vec::new();
+    for text in [&without_unrun_text(command, false), &kept] {
+        for reading in [text.clone(), open_shell_structure(text)] {
+            if !readings.contains(&reading) {
+                readings.push(reading);
+            }
+        }
+    }
+    let unsplit_commit =
+        ends_in_open_quote(&kept) && kept.contains("git") && kept.contains("commit");
+    let takes = readings.iter().any(|text| line_takes_a_report(text, cwd))
+        || (unsplit_commit && lists_a_report(cwd, STAGED_CHANGES, &[]));
     takes.then_some(REPORTS_COMMIT)
 }
 
