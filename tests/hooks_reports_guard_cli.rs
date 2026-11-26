@@ -1273,6 +1273,14 @@ fn text_the_shell_may_run_is_judged() {
         "git commit -m \"$(date \"+%F %T\")\"",
         "git commit -m \"fix: $(git log -1 --format=\"%h %s\")\"",
         "X=\"$(echo \"a b\")\" git commit -m x",
+        // An ANSI-C quote ends at a quote mark that no backslash takes: `$'\''` is one quote
+        // mark, so the commit after it is not inside a quote.
+        "echo $'\\''; git commit -m x; echo \\'",
+        // Words the zsh puts before a command.
+        "noglob git commit -m x",
+        "nocorrect git commit -m x",
+        "repeat 1 git commit -m x",
+        "noglob nocorrect git commit -m x",
     ];
     // The report stays staged: each line commits `a.txt` alone. Where a message is a
     // here-document, reading it as commands would refuse the line.
@@ -1298,6 +1306,9 @@ fn text_the_shell_may_run_is_judged() {
         "git commit -m \"$(date \"+%F %T\")\" a.txt",
         "git commit -m \"fix: $(git log -1 --format=\"%h %s\")\" a.txt",
         "X=\"$(echo \"a b\")\" git commit -m x a.txt",
+        "echo $'\\''; git commit -m x a.txt; echo \\'",
+        "noglob git commit -m x a.txt",
+        "repeat 2 git commit -m x a.txt",
     ];
     // A commit that cannot be split out may stage and take reports that are not staged yet.
     let modified = fx.repo("modified", "main");
@@ -1350,7 +1361,23 @@ fn text_the_shell_may_run_is_judged() {
         format!("git commit -m x \"$(pwd)/a\" {path}"),
         format!("git add \"$(pwd)/a\" {path} && git commit -m x"),
     ];
+    // An abbreviated long option of `git add` that widens what it stages (git 2.54.0,
+    // `git add -h`): `--f` and `--fo` are `--force`, `--al` is `--all`, `--up` is `--update`.
+    // `--d` is `--dry-run` for git, and still counts as a real add here.
+    let abbreviated = [
+        format!("git add --f {path} && git commit -m x"),
+        format!("git add --fo {path} && git commit -m x"),
+        format!("git add --d {path} && git commit -m x"),
+    ];
+    // The prefixes of zsh before a command, on an add and a commit.
+    let prefixed = format!("noglob git add -f {path} && noglob git commit -m x");
     let unstaged = [
+        (&ignored, abbreviated[0].as_str()),
+        (&ignored, abbreviated[1].as_str()),
+        (&untracked, abbreviated[2].as_str()),
+        (&untracked, "git add --al && git commit -m x"),
+        (&modified, "git add --up && git commit -m x"),
+        (&ignored, prefixed.as_str()),
         (&modified, kept[0].as_str()),
         (&modified, kept[1].as_str()),
         (&modified, kept[2].as_str()),
