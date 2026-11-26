@@ -2139,10 +2139,13 @@ struct HereDoc {
 ///   body is read on as commands, except one that is certainly a commit message: the only
 ///   here-document of its line, with a quoted delimiter that ends the line, after a command
 ///   [`takes_the_message`] accepts, and with no body kept before it.
+///
+/// The flag beside the text is set in the kept reading when [`a_body_may_commit`] says so for the
+/// here-documents of a line.
 // @cc:careful this prepares the text for the reports refusal only; the word splitting stays
 // with `claim_verify::shell_commands`, and the other guards read the command as it came. Neither
 // reading is a shell: the first removes text on a guess, so a caller refuses when either does.
-fn without_unrun_text(command: &str, keep: bool) -> String {
+fn without_unrun_text(command: &str, keep: bool) -> (String, bool) {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
     let mut quote: Option<char> = None;
@@ -2153,6 +2156,7 @@ fn without_unrun_text(command: &str, keep: bool) -> String {
     let mut pending: Vec<HereDoc> = Vec::new();
     // A body was read on as commands: no later one is certainly a message.
     let mut kept_body = false;
+    let mut body_may_commit = false;
     let mut line_start = 0;
     let mut i = 0;
     while i < chars.len() {
@@ -2267,6 +2271,7 @@ fn without_unrun_text(command: &str, keep: bool) -> String {
                         && takes_the_message(&out[line_start..doc.at]));
                 out.push('\n');
                 i += 1;
+                body_may_commit |= keep && a_body_may_commit(&chars, i, &pending);
                 for doc in pending.drain(..) {
                     let leaves_out = if keep { message } else { !runs_body };
                     let end = heredoc_end(&chars, i, &doc.delimiter, doc.cut_tabs);
@@ -2284,7 +2289,24 @@ fn without_unrun_text(command: &str, keep: bool) -> String {
         out.push(c);
         i += 1;
     }
-    out
+    (out, body_may_commit)
+}
+
+/// Whether the shell may run a commit out of one of the here-documents `docs` of a line, whose
+/// bodies start at `from`. An unquoted delimiter makes it expand `$(…)` and backticks in the
+/// body whatever the body's quote marks say, so such a body that holds either and names both
+/// `git` and `commit` counts: the word splitter may read the command as quoted text.
+fn a_body_may_commit(chars: &[char], from: usize, docs: &[HereDoc]) -> bool {
+    let mut start = from;
+    docs.iter().any(|doc| {
+        let end = heredoc_end(chars, start, &doc.delimiter, doc.cut_tabs).unwrap_or(chars.len());
+        let body: String = chars[start..end].iter().collect();
+        start = end;
+        !doc.quoted
+            && (body.contains("$(") || body.contains('`'))
+            && body.contains("git")
+            && body.contains("commit")
+    })
 }
 
 /// Whether `head`, the text of a line before its `<<`, is certainly one `git … commit` command
@@ -2684,21 +2706,23 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// reading is judged as written and with its shell structure opened ([`open_shell_structure`]):
 /// the opened one finds a command behind `then` or inside backticks, the written one keeps the
 /// options after a structure word used as an argument. One refusing reading refuses; equal
-/// readings are judged once. When the kept reading ends inside an open quote and names both
-/// `git` and `commit`, it cannot be split, so it counts as a commit of everything staged in the
-/// session folder.
+/// readings are judged once. A commit that may be there but cannot be split out counts as a
+/// commit of everything staged in the session folder: the kept reading ends inside an open quote
+/// and names both `git` and `commit`, or an unquoted here-document body may run one
+/// ([`a_body_may_commit`]).
 pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
-    let kept = without_unrun_text(command, true);
+    let (stripped, _) = without_unrun_text(command, false);
+    let (kept, body_may_commit) = without_unrun_text(command, true);
     let mut readings: Vec<String> = Vec::new();
-    for text in [&without_unrun_text(command, false), &kept] {
+    for text in [&stripped, &kept] {
         for reading in [text.clone(), open_shell_structure(text)] {
             if !readings.contains(&reading) {
                 readings.push(reading);
             }
         }
     }
-    let unsplit_commit =
-        ends_in_open_quote(&kept) && kept.contains("git") && kept.contains("commit");
+    let unsplit_commit = body_may_commit
+        || ends_in_open_quote(&kept) && kept.contains("git") && kept.contains("commit");
     let takes = readings.iter().any(|text| line_takes_a_report(text, cwd))
         || (unsplit_commit && lists_a_report(cwd, STAGED_CHANGES, &[]));
     takes.then_some(REPORTS_COMMIT)
