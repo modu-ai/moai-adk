@@ -62,7 +62,7 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 ## Plan
 
 1. 실패하는 테스트를 새 파일 `tests/hooks_reports_guard_cli.rs` 에 먼저 써요(임시 저장소, 임시 HOME).
-2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 글을 두 가지로 정리해요: 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 낸 읽기와, 커밋 메시지가 확실한 본문만 빼고 남긴 읽기예요. 두 읽기를 적힌 그대로와 `open_shell_structure` 로 연 글로 읽고, 큰따옴표 안의 명령 치환과 `-c`·`eval` 스크립트도 같은 방식으로 읽어요. 걷어 낸 주석·본문이나 나눌 수 없는 글이 `git` 과 `commit` 을 말하면 세션 폴더를 `git add -A`(줄에 force 가 있으면 `-fA`)와 `git commit -a` 기준으로 판정해요(담긴 것만이 아니라 수정·미추적 보고서도 봐요. `-C` 는 따라가지 않아요). `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요.
+2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 글을 두 가지로 정리해요: 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 낸 읽기와, 커밋 메시지가 확실한 본문만 빼고 남긴 읽기예요. 두 읽기를 적힌 그대로와 `open_shell_structure` 로 연 글로 읽고, 큰따옴표 안의 명령 치환과 `-c`·`eval` 스크립트도 같은 방식으로 읽어요. 걷어 낸 주석·본문이나 나눌 수 없는 글이 `git` 과 `commit` 을 말하면 세션 폴더를 `git add -A`(줄에 force 가 있으면 `-fA`)와 `git commit -a` 기준으로 판정해요(담긴 것만이 아니라 수정·미추적 보고서도 봐요. `-C` 는 따라가지 않아요). 따옴표 없는 `$()`·`<()`·`>()` 를 낱말 하나로 둔 읽기도 판정해 뒤의 선택지와 경로를 잃지 않아요. `git add` 의 낱말에 `$` 가 든 강제 플래그가 있으면 강제로 판정해요. `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요.
    git 질의는 모두 `reports_git` 으로 돌려요(`git_lookup` 은 쓰지 않아요). 옵션은 `--no-optional-locks`, `-c core.fsmonitor=false`, `-c core.untrackedCache=false`, `-c core.hooksPath=/dev/null`, `-c protocol.allow=never` 이고, git 환경을 정리한 뒤 `GIT_NO_LAZY_FETCH=1`, 빈 `GIT_ALLOW_PROTOCOL`, `GIT_CONFIG_COUNT`·`GIT_CONFIG_KEY_<n>`·`GIT_CONFIG_VALUE_<n>` 덮어쓰기를 넣어요.
    - 담긴 것: `diff --cached --name-only -z --no-renames --no-relative --diff-filter=d --no-ext-diff --no-textconv --ignore-submodules=dirty`.
    - 작업 트리: 먼저 `config -z --name-only --get-regexp ^(filter|hook)\.` 로 이름을 읽어 filter 는 `clean`·`process` 를 비우고 `required=false`, hook 은 `enabled=false` 로 덮어요. 그 뒤 `status --porcelain -z --untracked-files=no --no-renames --ignore-submodules=dirty` 를 돌려, 작업 트리 쪽 변경이 삭제가 아닌 항목만 봐요. 이름을 못 읽으면 내용을 비교하지 않아요.
@@ -104,45 +104,83 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 
 ## Result
 
-구현해 브랜치 `spec/reports-staged-guard-20261126`(기준 `c0d094923b`)에 커밋했어요. 가드 뮤턴트는 아래처럼 돌렸어요. 독립 감사와 `check affected` 는 이 글을 쓸 때 아직 돌지 않았고, 영수증은 제출 노트에 적어요.
+브랜치 `spec/reports-staged-guard-20261126`(영수증 기준 `5a6aa857d3d0`)에 커밋했어요. 아래 검증은 head `192f2b8d25` 에서 macOS 로 돌렸고, 이 글을 담은 커밋은 SPEC 만 바꿔요. 독립 감사와 `check affected` 영수증은 이 글 뒤의 일이라 제출 노트에 적어요. 첫 제출(head `153f2c171e`)은 감사 노트 10155 에서 FAIL 이었고, 아래는 그 수리까지의 결과예요.
 
-커밋:
+AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로그 `target/c557/ac/`).
 
-- `9bdd719907`: 가드보다 먼저 쓴 실패하는 테스트
-- `8fb04401ce`: 가드
-- `bcdbe0d6df`: 잘못 통과하던 두 경우를 닫고, 질의가 저장소가 지정한 프로그램을 실행하지 않게 했어요
-- `3c0ee77daa`: `#` 낱말을 경로와 주석 두 가지로 읽어요
-- `89cbc27ce0`: `#` 낱말마다 자른 읽기를 더해요
-- `542c9daa37`: `--` 뒤의 `#` 도 자르고, 작업 트리 질의를 `status` 로 바꾸고, 테스트 하네스의 환경을 격리했어요
+- AC-1: met — `a_denied_report_commit_makes_no_commit`, `add_modify_type_change_and_rename_in_are_refused` 각 1개 통과
+- AC-2: met — `deletions_rename_out_and_other_paths_pass` 1개 통과
+- AC-3: met — `commit_all_and_pathspec_changes_are_judged` 1개 통과
+- AC-4: met — `an_add_on_the_same_line_is_judged` 1개 통과
+- AC-5: met — `dash_c_and_linked_worktrees_read_their_own_index` 1개 통과
+- AC-6: met — `both_folders_match_in_any_case_from_the_root` 1개 통과
+- AC-7: met — `an_unreadable_folder_adds_no_refusal` 1개 통과
+- AC-8: met — `capabilities_name_the_reports_guard` 1개, `hook_dispatch_cli` 53개 통과
+- AC-9: met — `text_the_shell_may_run_is_judged` 1개 통과
 
-테스트(`tests/hooks_reports_guard_cli.rs`): `a_denied_report_commit_makes_no_commit`, `add_modify_type_change_and_rename_in_are_refused`, `deletions_rename_out_and_other_paths_pass`, `commit_all_and_pathspec_changes_are_judged`, `an_add_on_the_same_line_is_judged`, `dash_c_and_linked_worktrees_read_their_own_index`, `both_folders_match_in_any_case_from_the_root`, `an_unreadable_folder_adds_no_refusal`, `capabilities_name_the_reports_guard`, `the_queries_run_no_program_the_repository_names`, `each_kind_of_work_tree_change_is_judged`, `the_queries_leave_the_index_as_it_is`.
+요구사항 범위(열린 결정): capabilities 답(`REPORTS_OPEN`)이 읽지 않는다고 적은 형태에서는 보고서를 담은 커밋이 통과해요. REQ-1·REQ-3·REQ-5 의 글을 그 범위로 좁힐지는 조정 세션의 결정을 기다려요(노트 10365).
 
-검증(`542c9daa37` 과 바이트가 같은 작업 트리, macOS): 23개 명령이 모두 exit 0 이에요. 새 테스트 파일은 `cargo test` 와 nextest 에서 각각 12개 통과, `hook_dispatch_cli` 는 각각 53개 통과, `hooks_cli` 61, `hook_preflight_bypass_cli` 6, lib `hook_` 68, 저장소 스캔 `path_root_direct_sites` 5·`git_env_scrub` 3·`state_folder_literal_scan` 13·`test_area_layout` 19·`home_isolation_scan` 15·`test_temp_names_scan` 5, `cargo clippy --all-targets -- -D warnings` 통과. AC 의 verify 줄도 이 안에서 적힌 그대로 돌렸어요.
+그 밖의 검증(head `192f2b8d25` 와 같은 바이트): `hooks_reports_guard_cli` 13, `hooks_cli` 61(`target/c557/r48-hooks_cli.log`, exit 0), `project_layer_follow_ups` 5, `hook_dispatch_cli` 53 통과, `cargo clippy --locked --offline --all-targets` exit 0(로그 `target/c557/r48-*.log`). nextest 는 이번 수리에서 따로 돌리지 않았어요.
 
-가드 뮤턴트(`d9da798f6d`, 테스트마다 하나, `cargo test --test hooks_reports_guard_cli -- --exact <이름>`): 12개 모두 단언 실패로 `exit 101` 이에요. 원본을 되돌린 것을 `cmp` 로 확인했고 전체 12개를 다시 돌려 통과했어요.
+커밋(첫 제출 뒤):
+
+- SPEC revision 2·3: `ab7a61ba4f`, `786eb1188b`
+- 셸이 실행할 수 있는 글을 남겨서 읽기: `1b2a2d1b4f`→`80ff204610`, `09a3d77dde`→`49f04124a6`
+- 나눌 수 없는 커밋의 폴백: `2dd4c46fc2`→`44ff9942b3`
+- 큰따옴표 안 치환과 셸에 넘긴 스크립트: `f334bc96e3`, `72e19e6366`, `d3b496c60c`→`b56c371800`
+- 숨은 줄의 강제 플래그: `3d6330e28c`→`2670bee623`, `fac2c6c0f6`→`a005826b3e`, `ada482bda3`, `1e46b4b4fa`→`f18dcfca5e`, `685a19a141`
+- 남겨 두는 읽기 테스트, 따옴표 없는 치환 뒤의 낱말, 평범한 줄의 강제 확장: `47995a36db`, `1fc355f80a`→`bcacb14941`, `f5b385256c`→`8d124ed73a`
+- 읽지 않는 형태를 부류로 다시 적기: `39eaf6aed9`, `192f2b8d25`
+
+독립 점검(수정에 참여하지 않은 에이전트, 훅에 글로만 넣고 셸로 실행하지 않음): 같은 175줄에서 head `685a19a141` 은 거절 101·통과 74(그중 36줄은 `REPORTS_OPEN` 에 없었어요), head `192f2b8d25` 는 거절 114·통과 61 이고 통과 줄은 모두 `REPORTS_OPEN` 의 문구에 들거나 올바른 통과(3줄)였어요. 거절에서 통과로 바뀐 줄은 없어요. 로그 `target/c557/r34-probe.log`, `r50-probe.log`.
+
+가드 뮤턴트(head `192f2b8d25`, 뮤턴트마다 테스트 하나): 21개 모두 단언 실패로 `exit 101` 이에요. 소스를 되돌리고 전체 13개를 다시 돌려 통과했어요(`target/c557/r51-*.log`). 첫 점검에서는 남겨 두는 읽기의 뮤턴트가 살아남아 `47995a36db` 로 사례를 더했어요.
 
 | 테스트 | 지우거나 바꾼 코드 | exit |
 | --- | --- | --- |
-| `a_denied_report_commit_makes_no_commit` | `hook_engine.rs:727` 거절 이유 고정(`fixed_reason`) 제거 | 101 |
-| `add_modify_type_change_and_rename_in_are_refused` | `hook_guards.rs:2589` 셸 구조를 연 읽기 제거 | 101 |
+| `a_denied_report_commit_makes_no_commit` | `hook_engine.rs:727` 거절 이유 고정 제거 | 101 |
+| `add_modify_type_change_and_rename_in_are_refused` | `hook_guards.rs:2915` 셸 구조를 연 읽기 제거 | 101 |
 | `deletions_rename_out_and_other_paths_pass` | `hook_guards.rs:2083` `--diff-filter=d` 제거 | 101 |
-| `commit_all_and_pathspec_changes_are_judged` | `hook_guards.rs:2354` `#` 에서 자른 읽기 제거 | 101 |
-| `an_add_on_the_same_line_is_judged` | `hook_guards.rs:2537` `--exclude-standard` 추가 제거 | 101 |
-| `dash_c_and_linked_worktrees_read_their_own_index` | `hook_guards.rs:2601` `-C` 폴더 대신 세션 폴더 | 101 |
-| `both_folders_match_in_any_case_from_the_root` | `hook_guards.rs:2379` 대소문자를 구별하는 비교 | 101 |
-| `an_unreadable_folder_adds_no_refusal` | `hook_guards.rs:2476` 답 없는 질의를 거절로 | 101 |
+| `commit_all_and_pathspec_changes_are_judged` | `hook_guards.rs:2645` `#` 에서 자른 읽기 제거 | 101 |
+| `an_add_on_the_same_line_is_judged` | `hook_guards.rs:2839` `--exclude-standard` 추가 제거 | 101 |
+| `dash_c_and_linked_worktrees_read_their_own_index` | `hook_guards.rs:2977` `-C` 폴더 대신 세션 폴더 | 101 |
+| `both_folders_match_in_any_case_from_the_root` | `hook_guards.rs:2671` 대소문자를 구별하는 비교 | 101 |
+| `an_unreadable_folder_adds_no_refusal` | `hook_guards.rs:2768` 답 없는 질의를 거절로 | 101 |
 | `capabilities_name_the_reports_guard` | `hook_engine.rs:342` `REPORTS_OPEN` 제거 | 101 |
 | `the_queries_run_no_program_the_repository_names` | `hook_guards.rs:2106-2107` `core.fsmonitor=false` 제거 | 101 |
-| `each_kind_of_work_tree_change_is_judged` | `hook_guards.rs:2496` `UD` 예외 제거 | 101 |
+| `each_kind_of_work_tree_change_is_judged` | `hook_guards.rs:2788` `UD` 예외 제거 | 101 |
 | `the_queries_leave_the_index_as_it_is` | `hook_guards.rs:2105` `--no-optional-locks` 제거 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2178` 남겨 두는 읽기 제거 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2334` 커밋 메시지 예외 끄기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2934` 숨은 커밋 폴백 끄기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2248` 큰따옴표 안 `$()` 복사 끄기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2231` 큰따옴표 안 백틱 복사 끄기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2947` 넘긴 스크립트를 열지 않기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2465` `$` 와 `-f` 조건 끄기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2251` 따옴표 없는 치환을 낱말 하나로 보지 않기 | 101 |
+| `text_the_shell_may_run_is_judged` | `hook_guards.rs:2798` add 낱말의 강제 확장을 묻지 않기 | 101 |
 
-결정(조정 세션이 지시했어요):
+읽지 않는 형태(부류, 전체 글은 `src/hook_engine.rs` 의 `REPORTS_OPEN`): 명령어 앞·래퍼 뒤·`git` 과 하위 명령 사이의 리다이렉션, 이스케이프·중괄호·변수·치환으로 만든 명령어, 경로·폴더 속 확장, 변수 값에서 오는 선택지, `-c` 앞뒤의 셸 선택지, 치환이나 변수로 만든 스크립트, 셸로 들어가는 파이프·here-string·프로세스 치환, 스크립트 파일, 값을 받는 래퍼 선택지, `coproc`·`trap`, 짝이 맞지 않는 백틱, 다른 프로그램이 시작하는 명령, 두 단계보다 깊은 스크립트, `case` 의 홑 `)` 뒤, 커밋 앞의 `cd`, `--git-dir`·`--work-tree`.
 
-1. `#` 낱말은 `--` 뒤에서도 거기서 자른 읽기를 더해요. `sh -c 'git commit -m x -- # note'` 처럼 셸에 넘긴 스크립트에서는 주석이어서, 담긴 보고서가 그대로 커밋돼요. 대가는 추가 거절이에요: 다른 보고서가 담겨 있으면 `git commit -m x -- '#notes.md'` 처럼 이름이 `#` 으로 시작하는 파일만 적은 커밋도 거절해요(`--` 가 없는 따옴표 친 `'#a'` 도 같아요). `git add -A -- '#notes.md'` 처럼 `-A` 가 있는 줄 뒤의 커밋은, 자른 읽기가 작업 트리 전체를 담는 것이 되어 아직 담지 않은 보고서가 있어도 거절해요(경로 앞에서 잘린 `git add --` 는 아무것도 담지 않아요).
-2. 훅의 질의는 인덱스를 쓰지 않아요. `git diff` 는 `--no-optional-locks` 로도 시간만 바뀐 추적 파일이 있으면 인덱스를 다시 써요. 먼저 제안된 `diff-files --numstat` 은 시간만 바뀐 바이너리 파일을 나열했고, 대안인 `-c diff.autoRefreshIndex=false diff` 는 시간만 바뀐 파일을 모두 나열해서, `status --porcelain` 을 써요(git 2.54.0, Apple Git-157). `status` 가 내용 변경, 비움, 모드, 바이너리, 형식 변경, `add -N`, 병합 충돌 `UD` 를 잡고 시간만 바뀐 것과 삭제를 통과시키는 것은 `each_kind_of_work_tree_change_is_judged` 가, 앞의 두 방법이 시간만 바뀐 파일을 나열하는 것은 같은 테스트의 대조 단정이 봐요. 인덱스 바이트는 `the_queries_leave_the_index_as_it_is` 가 봐요.
+문구에서 글자 그대로면 좁거나 넓은 곳(점검 에이전트 지적, 통과 줄의 포함에는 영향 없음): 따옴표 없는 치환은 낱말 `_` 하나로 둔 읽기도 함께 판정하는데 문구는 적힌 그대로의 읽기만 말해요. "options built from an expansion or carried inside one" 의 `${F:--f}` 같은 강제 형태는 거절돼요(뒤 괄호가 범위를 좁혀요). 이스케이프·중괄호·백틱·`coproc` 문구는 일부 읽히는 형태까지 넓게 적었어요.
+
+더 거절되는 줄(거절 쪽, 알고 남겨요):
+
+- 보고서 상태가 있을 때 `git commit -m x a.txt # don't touch`, `# .moai/reports stays`, `# -a is not used`, `git add a.txt && git commit -F - a.txt <<'EOF'` 본문에 `don't`, 본문에 `$(date)` 가 있는 따옴표 없는 `-F -`, `git commit -m $(date) a.txt`
+- `ls # git commit later`, 커밋 뒤의 `echo "$(git add <보고서>)"`, `tail -f log` 뒤 heredoc 속 커밋(폴백은 줄에 `f` 가 든 짧은 선택지가 있으면 강제로 봐요)
+- 보고서가 무시된 상태의 `git add "$dir/my-file" <보고서>`, 그리고 `git add -A "$dir/my-file"`(`$` 와 `-f` 가 함께 든 경로 낱말만 있으면 `-A`·`-u` 는 작업 트리 전체를 봐요)
+- 점검에서 새로 거절되는 줄 가운데 4줄은 셸·git 규칙으로 보면 보고서가 실제로 담기지 않아요(`$(date)` 가 여러 낱말로 갈라지는 두 줄, 변수가 비면 강제가 없는 두 줄. 실행하지 않았어요)
+
+결정:
+
+1. `#` 낱말은 `--` 뒤에서도 거기서 자른 읽기를 더해요. 그래서 다른 보고서가 담겨 있거나 바뀐 때 `git commit -m x -- '#notes.md'`, `git add -A -- '#notes.md' && git commit -m x` 가 거절돼요. 감사 10155 의 지적대로 REQ-10·AC-3 의 글을 이 동작에 맞췄어요(revision 2·3).
+2. 훅의 질의는 인덱스를 쓰지 않아요. `git diff` 는 `--no-optional-locks` 로도 시간만 바뀐 추적 파일이 있으면 인덱스를 다시 써서 `status --porcelain` 을 써요(git 2.54.0, Apple Git-157). `each_kind_of_work_tree_change_is_judged`, `the_queries_leave_the_index_as_it_is` 가 봐요.
+3. 폴백(REQ-12)은 세션 폴더만 보고(`-C` 를 따라가지 않아요) 담긴 것만이 아니라 수정·미추적 보고서도 봐요.
+4. 변수에 `-f` 가 붙은 낱말(`$F-f`, `${F:+-f}`, `${F-"-f"}`)은 수리 도중 한 번 통과하게 됐다가 다시 거절해요. 거절이 좁아지지 않게 해요.
+5. 명령어 앞의 리다이렉션(`>log git commit`)은 고치지 않고 `REPORTS_OPEN` 에 이름을 적었어요. 고치려면 리다이렉션 낱말과 대상을 새로 읽어야 해요.
 
 남은 점:
 
-- `hook.<name>.enabled=false` 덮어쓰기는 인덱스를 쓰는 질의가 없어져, 지워도 테스트가 잡지 못할 것으로 봐요(뮤턴트로 확인하지 않았어요). 방어로 남겨요.
+- `hook.<name>.enabled=false` 덮어쓰기는 지워도 테스트가 잡지 못할 것으로 봐요(뮤턴트로 확인하지 않았어요). 방어로 남겨요.
 - 담긴 것이 없는 `git commit --amend` 는 명세대로 통과해요.
 - `the_queries_run_no_program_the_repository_names` 는 설정 기반 훅을 지원하는 git 이 필요해요. 위의 git 한 버전, macOS 에서만 돌렸고 Linux·Windows 와 이전 git 은 돌리지 않았어요.
