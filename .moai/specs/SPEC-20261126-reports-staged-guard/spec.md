@@ -59,10 +59,21 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 ## Plan
 
 1. 실패하는 테스트를 새 파일 `tests/hooks_reports_guard_cli.rs` 에 먼저 써요(임시 저장소, 임시 HOME).
-2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of`·`git_lookup` 을 재사용해요. 담긴 것 질의는 `git --no-optional-locks diff --cached --name-only -z --no-renames --no-relative --diff-filter=d`, 작업 트리 질의는 같은 것에서 `--cached` 를 빼요. 일반 커밋은 담긴 것 전체, `-a`·`-i` 는 작업 트리 질의를 더하고, pathspec 만 적은 커밋은 두 질의를 그 pathspec 으로 좁혀요. 같은 줄의 `git add` 는 그 pathspec 에 `ls-files --others` 를 더해요.
+2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 내요. 명령 줄은 적힌 그대로 읽고, `open_shell_structure` 로 연 글이 다르면 그것도 읽어요. `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요.
+   git 질의는 모두 `reports_git` 으로 돌려요(`git_lookup` 은 쓰지 않아요). 옵션은 `--no-optional-locks`, `-c core.fsmonitor=false`, `-c core.untrackedCache=false`, `-c core.hooksPath=/dev/null`, `-c protocol.allow=never` 이고, git 환경을 정리한 뒤 `GIT_NO_LAZY_FETCH=1`, 빈 `GIT_ALLOW_PROTOCOL`, `GIT_CONFIG_COUNT`·`GIT_CONFIG_KEY_<n>`·`GIT_CONFIG_VALUE_<n>` 덮어쓰기를 넣어요.
+   - 담긴 것: `diff --cached --name-only -z --no-renames --no-relative --diff-filter=d --no-ext-diff --no-textconv --ignore-submodules=dirty`.
+   - 작업 트리: 먼저 `config -z --name-only --get-regexp ^(filter|hook)\.` 로 이름을 읽어 filter 는 `clean`·`process` 를 비우고 `required=false`, hook 은 `enabled=false` 로 덮어요. 그 뒤 `status --porcelain -z --untracked-files=no --no-renames --ignore-submodules=dirty` 를 돌려, 작업 트리 쪽 변경이 삭제가 아닌 항목만 봐요. 이름을 못 읽으면 내용을 비교하지 않아요.
+   - 같은 줄의 `git add`: 작업 트리 질의를 보고, `-u` 가 아니면 `ls-files -z --others --full-name`(`-f` 가 아니면 `--exclude-standard`)도 봐요.
+
+   일반 커밋은 담긴 것 전체를 보고, `-a`·`-i` 는 작업 트리 질의를 더하며, pathspec 만 적은 커밋은 두 질의를 그 pathspec 으로 좁혀요. 어느 질의도 인덱스를 다시 쓰지 않아요.
 3. `src/hook_engine.rs` 의 `tool_preflight_deny` 에서 identity 가드 뒤, `issue/` 브랜치만 보는 조기 반환 앞에 불러요. 거절은 `permissionDecision=deny`, 문장은 `MoAI tool-preflight:` 로 시작하는 고정 문장이고 로그에는 고정 이유만 남겨요.
 4. capabilities 답에 가드 이름과 읽지 않는 형태를 더하고, `tests/hook_dispatch_cli.rs` 의 git 실행 횟수 단정과 그 테스트 이름을 새 값에 맞춰요.
-5. `cargo fmt --all`, 표적 테스트(nextest 포함), 가드 뮤턴트, 위험 경로 실행, `check affected --card` 한 번. 위험 경로 실행: 만든 바이너리의 `moai hook-dispatch --host claude --event tool-preflight` 에 tool-preflight JSON 을 넣어 임시 저장소에서 거절과 통과를 보고, 스크립트는 `env -i` 로 스스로 다시 시작해 임시 HOME, 임시 `CLAUDE_CONFIG_DIR`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` 만 넣고 다른 설정 변수가 보이면 멈춰요.
+5. `cargo fmt --all`, 표적 테스트(nextest 포함), 가드 뮤턴트, 위험 경로 실행, `check affected --card` 한 번. 위험 경로 실행은 leader 결정 10013 에 따라 셸 스크립트나 바이너리 직접 실행이 아니라 `tests/hooks_reports_guard_cli.rs` 의 Rust 통합 테스트로 해요. 세 테스트가 만든 바이너리의 `hook-dispatch --host claude --event tool-preflight` 를 임시 저장소에 대고 돌려요.
+   - `a_denied_report_commit_makes_no_commit`: 거절한 커밋은 커밋 수가 그대로이고, 허용한 대조 커밋은 들어가요.
+   - `the_queries_run_no_program_the_repository_names`: 프로그램을 지정한 저장소에서 가드의 질의가 그 프로그램을 실행하지 않아요.
+   - `the_queries_leave_the_index_as_it_is`: 가드가 답한 앞뒤의 `.git/index` 바이트가 같아요.
+
+   테스트 파일이 직접 띄우는 git·훅·셸 자식은 환경을 비운 뒤 `PATH`, 임시 HOME(`USERPROFILE` 포함), 임시 `CLAUDE_CONFIG_DIR`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, `LC_ALL=C` 를 받아요(`Fixture::isolate`). `clean_env` 는 `DEVELOPER_DIR` 와 프로세스 표 테스트 스위치를 더 넣어요. 실행 파일을 쓰는 공용 도우미 `common::write_executable` 의 `sh` 는 부른 쪽 환경을 물려받고 파일을 쓰고 모드를 바꾸기만 해요.
 
 ## Risks
 
@@ -90,4 +101,28 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 
 ## Result
 
-초안이에요. 구현은 승인 뒤에 해요.
+구현해 브랜치 `spec/reports-staged-guard-20261126`(기준 `c0d094923b`)에 커밋했어요. 독립 감사, 가드 뮤턴트, `check affected` 는 이 글을 쓸 때 아직 돌지 않았어요.
+
+커밋:
+
+- `9bdd719907`: 가드보다 먼저 쓴 실패하는 테스트
+- `8fb04401ce`: 가드
+- `bcdbe0d6df`: 잘못 통과하던 두 경우를 닫고, 질의가 저장소가 지정한 프로그램을 실행하지 않게 했어요
+- `3c0ee77daa`: `#` 낱말을 경로와 주석 두 가지로 읽어요
+- `89cbc27ce0`: `#` 낱말마다 자른 읽기를 더해요
+- `542c9daa37`: `--` 뒤의 `#` 도 자르고, 작업 트리 질의를 `status` 로 바꾸고, 테스트 하네스의 환경을 격리했어요
+
+테스트(`tests/hooks_reports_guard_cli.rs`): `a_denied_report_commit_makes_no_commit`, `add_modify_type_change_and_rename_in_are_refused`, `deletions_rename_out_and_other_paths_pass`, `commit_all_and_pathspec_changes_are_judged`, `an_add_on_the_same_line_is_judged`, `dash_c_and_linked_worktrees_read_their_own_index`, `both_folders_match_in_any_case_from_the_root`, `an_unreadable_folder_adds_no_refusal`, `capabilities_name_the_reports_guard`, `the_queries_run_no_program_the_repository_names`, `each_kind_of_work_tree_change_is_judged`, `the_queries_leave_the_index_as_it_is`.
+
+검증(`542c9daa37` 과 바이트가 같은 작업 트리, macOS): 23개 명령이 모두 exit 0 이에요. 새 테스트 파일은 `cargo test` 와 nextest 에서 각각 12개 통과, `hook_dispatch_cli` 는 각각 53개 통과, `hooks_cli` 61, `hook_preflight_bypass_cli` 6, lib `hook_` 68, 저장소 스캔 `path_root_direct_sites` 5·`git_env_scrub` 3·`state_folder_literal_scan` 13·`test_area_layout` 19·`home_isolation_scan` 15·`test_temp_names_scan` 5, `cargo clippy --all-targets -- -D warnings` 통과. AC 의 verify 줄도 이 안에서 적힌 그대로 돌렸어요.
+
+결정(조정 세션이 지시했어요):
+
+1. `#` 낱말은 `--` 뒤에서도 거기서 자른 읽기를 더해요. `sh -c 'git commit -m x -- # note'` 처럼 셸에 넘긴 스크립트에서는 주석이어서, 담긴 보고서가 그대로 커밋돼요. 대가는 추가 거절이에요: 다른 보고서가 담겨 있으면 `git commit -m x -- '#notes.md'` 처럼 이름이 `#` 으로 시작하는 파일만 적은 커밋도 거절해요(`--` 가 없는 따옴표 친 `'#a'` 도 같아요). `git add -A -- '#notes.md'` 처럼 `-A` 가 있는 줄 뒤의 커밋은, 자른 읽기가 작업 트리 전체를 담는 것이 되어 아직 담지 않은 보고서가 있어도 거절해요(경로 앞에서 잘린 `git add --` 는 아무것도 담지 않아요).
+2. 훅의 질의는 인덱스를 쓰지 않아요. `git diff` 는 `--no-optional-locks` 로도 시간만 바뀐 추적 파일이 있으면 인덱스를 다시 써요. 먼저 제안된 `diff-files --numstat` 은 시간만 바뀐 바이너리 파일을 나열했고, 대안인 `-c diff.autoRefreshIndex=false diff` 는 시간만 바뀐 파일을 모두 나열해서, `status --porcelain` 을 써요(git 2.54.0, Apple Git-157). `status` 가 내용 변경, 비움, 모드, 바이너리, 형식 변경, `add -N`, 병합 충돌 `UD` 를 잡고 시간만 바뀐 것과 삭제를 통과시키는 것은 `each_kind_of_work_tree_change_is_judged` 가, 앞의 두 방법이 시간만 바뀐 파일을 나열하는 것은 같은 테스트의 대조 단정이 봐요. 인덱스 바이트는 `the_queries_leave_the_index_as_it_is` 가 봐요.
+
+남은 점:
+
+- `hook.<name>.enabled=false` 덮어쓰기는 인덱스를 쓰는 질의가 없어져, 지워도 테스트가 잡지 못할 것으로 봐요(뮤턴트로 확인하지 않았어요). 방어로 남겨요.
+- 담긴 것이 없는 `git commit --amend` 는 명세대로 통과해요.
+- `the_queries_run_no_program_the_repository_names` 는 설정 기반 훅을 지원하는 git 이 필요해요. 위의 git 한 버전, macOS 에서만 돌렸고 Linux·Windows 와 이전 git 은 돌리지 않았어요.
