@@ -2176,10 +2176,12 @@ impl Prepared {
 ///
 /// The doubtful text holds each comment this call removes, and every here-document body of a
 /// line it reads, whatever the delimiter, unless the body is certainly that commit message.
+// With `ansi` an ANSI-C word (`$'…'`) is read as one word and its span goes to `quoted`; without
+// it the text is read as a plain quote scanner reads it.
 // @cc:careful this prepares the text for the reports refusal only; the word splitting stays
 // with `claim_verify::shell_commands`, and the other guards read the command as it came. Neither
 // reading is a shell: the first removes text on a guess, so a caller refuses when either does.
-fn without_unrun_text(command: &str, keep: bool) -> Prepared {
+fn without_unrun_text(command: &str, keep: bool, ansi: bool) -> Prepared {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
     let mut beside = Vec::new();
@@ -2227,7 +2229,15 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
             }
             // An ANSI-C word `$'…'`, in which `\'` does not end the quote. The line keeps it as
             // written, and a reading with the word standing as `_` is made from its span.
-            '$' if bare && next == Some('\'') && ansi_c_end(&chars, i + 2).is_some() => {
+            // Not the second half of `$$` (the process id, then a plain quote), and not inside a
+            // `${…}` that is still open; `ansi` is false for the reading without ANSI-C words.
+            '$' if ansi
+                && bare
+                && next == Some('\'')
+                && dollars_before_are_paired(&chars, i)
+                && !inside_open_expansion(&out)
+                && ansi_c_end(&chars, i + 2).is_some() =>
+            {
                 let end = ansi_c_end(&chars, i + 2).unwrap_or(i + 1);
                 let start = out.len();
                 out.extend(&chars[i..=end]);
@@ -2262,7 +2272,8 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
             // The line keeps the backticks and what they hold; a copy goes beside it.
             '`' if quote == Some('"') && i >= copied => {
                 if let Some(end) = closing_backtick(&chars, i + 1) {
-                    let inner = without_unrun_text(&backtick_script(&chars[i + 1..end]), keep);
+                    let inner =
+                        without_unrun_text(&backtick_script(&chars[i + 1..end]), keep, ansi);
                     beside.push(inner.line);
                     beside.extend(inner.beside);
                     doubtful.push_str(&inner.doubtful);
@@ -2413,13 +2424,13 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
 /// the word `_`. Before and after it come the texts that each
 /// unquoted substitution holds, with those inside them standing the same way. What a quoted word
 /// holds is judged beside the line already ([`without_unrun_text`]).
-fn substitutions_as_words(text: &str) -> Vec<String> {
+fn substitutions_as_words(text: &str, ansi: bool) -> Vec<String> {
     let Prepared {
         line,
         unquoted,
         quoted,
         ..
-    } = without_unrun_text(text, true);
+    } = without_unrun_text(text, true, ansi);
     let mut spans: Vec<(usize, usize)> = unquoted.iter().chain(&quoted).copied().collect();
     spans.sort_unstable();
     let words = |from: usize, to: usize| {
@@ -2445,6 +2456,33 @@ fn substitutions_as_words(text: &str) -> Vec<String> {
         .chain([whole])
         .chain(held.iter().cloned())
         .collect()
+}
+
+/// Whether the `$` at `at` is not the second half of a pair of dollars (`$$`, the process id):
+/// the unescaped `$` just before it, paired from the left, leave none over. A `$` that a
+/// backslash takes is a plain character and ends the run.
+fn dollars_before_are_paired(chars: &[char], at: usize) -> bool {
+    let mut run = 0;
+    let mut k = at;
+    while k > 0 && chars[k - 1] == '$' {
+        let slashes = chars[..k - 1]
+            .iter()
+            .rev()
+            .take_while(|&&c| c == '\\')
+            .count();
+        if slashes % 2 == 1 {
+            break;
+        }
+        run += 1;
+        k -= 1;
+    }
+    run % 2 == 0
+}
+
+/// Whether the text read so far ends inside a `${…}` that is still open.
+fn inside_open_expansion(out: &str) -> bool {
+    out.rfind("${")
+        .is_some_and(|open| out.rfind('}').is_none_or(|close| close < open))
 }
 
 /// The index of the quote that closes an ANSI-C word (`$'…'`) whose text starts at `from`: the
@@ -3015,54 +3053,65 @@ fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
 /// ([`substitutions_as_words`]), so the words after it stay with their command. One refusing
 /// reading refuses; equal readings are judged once. At most [`MAX_READINGS`] readings of git
 /// arguments are judged for the line; when one is left out and the line names a commit, the
-/// session folder is judged as broadly as for the hidden commit below.
+/// session folder is judged as broadly as for the hidden commit below, and forced (`-fA`).
+///
+/// The preparation also runs without reading `$'…'` as one word, and the readings of both are
+/// judged, so a `$` the ANSI-C reading takes wrongly leaves the other reading right.
 ///
 /// A line may also hide a commit from both readings: the doubtful text of either names one
 /// ([`names_a_commit`]), or a text of the kept reading ends inside an open quote and names one.
 /// Then the session folder is judged as broadly as the guard reads
 /// ([`a_hidden_commit_takes_a_report`]).
 pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
-    let mut parts = [false, true].map(|keep| without_unrun_text(command, keep));
-    let scripts = handed_scripts(&parts);
-    for (part, keep) in parts.iter_mut().zip([false, true]) {
-        for script in &scripts {
-            part.take_in(without_unrun_text(script, keep));
-        }
-    }
     let mut readings: Vec<Vec<String>> = Vec::new();
-    for part in &parts {
-        let texts: Vec<&String> = part.beside.iter().chain(part.pieces()).collect();
-        let written: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
-        let opened: Vec<String> = texts
-            .iter()
-            .map(|text| open_shell_structure(text))
-            .collect();
-        for reading in [written, opened] {
-            let words: Vec<String> = reading
+    let mut hidden = false;
+    // The line is prepared with an ANSI-C word read as one (`$'…'`), and again without that, as
+    // a scanner that is wrong about `$` would read it: the readings of both are judged, and the
+    // text that hides a commit is taken from the first.
+    for ansi in [true, false] {
+        let mut parts = [false, true].map(|keep| without_unrun_text(command, keep, ansi));
+        let scripts = handed_scripts(&parts);
+        for (part, keep) in parts.iter_mut().zip([false, true]) {
+            for script in &scripts {
+                part.take_in(without_unrun_text(script, keep, ansi));
+            }
+        }
+        for part in &parts {
+            let texts: Vec<&String> = part.beside.iter().chain(part.pieces()).collect();
+            let written: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
+            let opened: Vec<String> = texts
                 .iter()
-                .flat_map(|text| substitutions_as_words(text))
+                .map(|text| open_shell_structure(text))
                 .collect();
-            for reading in [reading, words] {
-                if !readings.contains(&reading) {
-                    readings.push(reading);
+            for reading in [written, opened] {
+                let words: Vec<String> = reading
+                    .iter()
+                    .flat_map(|text| substitutions_as_words(text, ansi))
+                    .collect();
+                for reading in [reading, words] {
+                    if !readings.contains(&reading) {
+                        readings.push(reading);
+                    }
                 }
             }
         }
+        if ansi {
+            let [stripped, kept] = &parts;
+            let doubtful = format!("{}{}", stripped.doubtful, kept.doubtful);
+            hidden = names_a_commit(&doubtful)
+                || kept
+                    .pieces()
+                    .any(|text| ends_in_open_quote(text) && names_a_commit(text));
+        }
     }
-    let [stripped, kept] = &parts;
-    let doubtful = format!("{}{}", stripped.doubtful, kept.doubtful);
-    let hidden = names_a_commit(&doubtful)
-        || kept
-            .pieces()
-            .any(|text| ends_in_open_quote(text) && names_a_commit(text));
     let budget = ReadingBudget::new();
     let mut takes = readings
         .iter()
         .any(|texts| !budget.is_cut_off() && line_takes_a_report(texts, cwd, &budget));
     // A reading left out for want of budget may have held the commit: when the line names one,
-    // the session folder is judged as broadly as for a hidden commit.
-    let hidden = hidden || (budget.is_cut_off() && names_a_commit(command));
-    takes = takes || (hidden && a_hidden_commit_takes_a_report(command, cwd));
+    // the session folder is judged as broadly as for a hidden commit, and forced.
+    let cut_off = budget.is_cut_off() && names_a_commit(command);
+    takes = takes || ((hidden || cut_off) && a_hidden_commit_takes_a_report(command, cwd, cut_off));
     takes.then_some(REPORTS_COMMIT)
 }
 
@@ -3087,10 +3136,14 @@ fn handed_scripts(parts: &[Prepared]) -> Vec<String> {
 }
 
 /// Whether a commit that `command` may hide would take a report in the session folder `cwd`, by
-/// all that `git add -A` would stage there (`-fA` when the command [`asks_for_force`]) or all
-/// that `git commit -a` would take.
-fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path) -> bool {
-    let add = if asks_for_force(command) { "-fA" } else { "-A" };
+/// all that `git add -A` would stage there (`-fA` when `force` is set or the command
+/// [`asks_for_force`]) or all that `git commit -a` would take.
+fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path, force: bool) -> bool {
+    let add = if force || asks_for_force(command) {
+        "-fA"
+    } else {
+        "-A"
+    };
     // Two readings of one word each: the budget of this call alone.
     let budget = ReadingBudget::new();
     add_stages_a_report(cwd, &[add.to_string()], &budget)
@@ -5015,7 +5068,7 @@ mod tests {
     /// and none inside an open `${…}`; only an unpaired last `$` before a quote starts one.
     #[test]
     fn an_ansi_c_word_starts_at_an_unpaired_dollar_outside_braces() {
-        let spans = |line: &str| without_unrun_text(line, false).quoted.len();
+        let spans = |line: &str| without_unrun_text(line, false, true).quoted.len();
         for line in [
             "echo $$'\\'; git commit -m x; echo ''",
             "echo $$'\\'$(git commit -m x)''",
