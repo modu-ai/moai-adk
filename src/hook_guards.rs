@@ -2794,13 +2794,22 @@ fn changed_in_work_tree(entry: &[u8]) -> Option<&[u8]> {
 /// Whether a `git add` with these arguments would stage an existing report, in any reading of
 /// them ([`read_git_args`]).
 fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
+    // Only the words of this add are asked.
+    let expanded = rest.iter().any(|word| is_forcing_expansion(word));
     read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"])
         .iter()
-        .any(|args| added_reading_holds_a_report(dir, args))
+        .any(|args| added_reading_holds_a_report(dir, args, expanded))
 }
 
-/// [`add_stages_a_report`] for one reading of the arguments.
-fn added_reading_holds_a_report(dir: &Path, args: &GitArgs) -> bool {
+/// Whether `word` holds an expansion that asks `git add` for ignored files
+/// ([`asks_for_force`]).
+fn is_forcing_expansion(word: &str) -> bool {
+    word.contains('$') && asks_for_force(word)
+}
+
+/// [`add_stages_a_report`] for one reading of the arguments; `expanded` says that one of them
+/// is a forcing expansion ([`is_forcing_expansion`]).
+fn added_reading_holds_a_report(dir: &Path, args: &GitArgs, expanded: bool) -> bool {
     let has = |letter: char, option: &str| {
         args.letters.contains(&letter) || args.long.iter().any(|a| names_long(a, option))
     };
@@ -2808,15 +2817,17 @@ fn added_reading_holds_a_report(dir: &Path, args: &GitArgs) -> bool {
         return false;
     }
     let update = has('u', "--update");
-    let force = has('f', "--force");
+    let force = expanded || has('f', "--force");
     let every = has('A', "--all") || has('A', "--no-ignore-removal");
     let mut paths = args.paths.clone();
-    if paths.is_empty() {
-        if !(every || update) {
+    // No path word, or none but what may be the force option itself.
+    if paths.iter().all(|path| is_forcing_expansion(path)) {
+        if every || update {
+            // The whole work tree, from whatever folder the line runs in.
+            paths.push(":/".to_string());
+        } else if paths.is_empty() {
             return false;
         }
-        // The whole work tree, from whatever folder the line runs in.
-        paths.push(":/".to_string());
     }
     if lists_a_changed_report(dir, &paths) {
         return true;
