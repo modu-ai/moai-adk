@@ -1234,6 +1234,10 @@ fn text_the_shell_may_run_is_judged() {
         "cat <<EOF | sh\ngit commit -m x\nEOF",
         "cat <<EOF\n$(git commit -m x)\nEOF",
         "cat <<EOF\nit's $(git commit -m x)\nEOF",
+        // An unquoted body expands `$(…)` and backticks whatever its quote marks say.
+        "cat <<EOF\nit's $(git commit -m x) isn't\nEOF",
+        "cat <<EOF\nit's `git commit -m x` isn't\nEOF",
+        "cat <<'A' <<B\nx\nA\nit's $(git commit -m x) isn't\nB",
         // `<<` that opens no here-document.
         "echo $((1<<2))\ngit commit -m x\n2",
         // A body is left out only when it is certainly a commit message. Each commit written
@@ -1278,6 +1282,7 @@ fn text_the_shell_may_run_is_judged() {
     for command in [
         "echo $(date)#x; git commit -m x",
         "cat <<EOF\nit's $(git commit -m x)\nEOF",
+        "cat <<EOF\nit's $(git commit -m x) isn't\nEOF",
     ] {
         if fx.preflight(&plain, command).is_some() {
             denied.push(("nothing staged", command));
