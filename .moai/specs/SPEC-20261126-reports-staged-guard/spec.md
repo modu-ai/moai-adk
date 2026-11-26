@@ -2,7 +2,7 @@
 id: SPEC-20261126-reports-staged-guard
 title: "reports 폴더 아래의 추가·수정을 담은 커밋을 호스트 훅 가드가 거절해요"
 status: draft
-revision: 2
+revision: 3
 created: 2026-11-26
 branch: spec/reports-staged-guard-20261126
 ---
@@ -35,9 +35,9 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 - REQ-7: The guard shall match the folder prefix from the work-tree root without regard to ASCII case and without being changed by `diff.relative`.
 - REQ-8 (REQ-1): IF git cannot answer for the directory, THEN the guard shall add no refusal and leave the call to the other guards.
 - REQ-9: The tool-preflight capabilities answer shall name this guard and the commit forms it does not read.
-- REQ-10: When a commit names pathspecs without `-i`, the guard shall judge only the staged and worktree changes under those pathspecs in each reading of the line that REQ-11 and REQ-12 add. · failure: none
-- REQ-11 (REQ-1): When an `add` or `commit` argument starts with `#`, the guard shall also judge the arguments cut at that word and deny when any of those readings takes a report. · failure: none
-- REQ-12 (REQ-1): Where the guard cannot tell whether text on the command line runs, such as text after a `#` or the body of a here-document, it shall also judge the line with that text kept, leaving out only the body of a quoted here-document that forms a commit message, and deny when either reading takes a report. · failure: none
+- REQ-10: When a commit names pathspecs without `-i`, the guard shall judge only the staged and worktree changes under those pathspecs in each reading of the line that REQ-11 adds, apart from the refusal of REQ-12. · failure: none
+- REQ-11 (REQ-1): Where the guard cannot tell whether text on the command line runs, such as an `add` or `commit` argument starting with `#`, text after a `#` or the body of a here-document, it shall judge the line both with that text left out or cut there and with it kept, leaving out of the kept reading only the body of a quoted here-document that forms a commit message, and deny when any reading takes a report. · failure: none
+- REQ-12 (REQ-1): IF a comment, a here-document body other than a commit message, or a line that cannot be split names both `git` and `commit` once its quote marks and backslashes are removed, THEN the guard shall deny the call when `git add -A` in the session folder, forced when the line asks for force, would stage a report or `git commit -a` there would take one.
 
 ## Acceptance
 
@@ -51,7 +51,7 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 - AC-7 (REQ-8): 저장소가 아닌 폴더에서는 이 가드가 아무것도 거절하지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli an_unreadable_folder_adds_no_refusal`
 - AC-8 (REQ-9, REQ-1): capabilities 답이 이 가드와 읽지 않는 형태를 말하고, 기존 preflight 테스트가 질의 하나만큼 늘린 git 실행 횟수로 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli capabilities_name_the_reports_guard`
   verify: `cargo test --locked --offline --test hook_dispatch_cli`
-- AC-9 (REQ-12, REQ-1): 보고서가 담긴 상태에서 셸이 커밋을 실행하는 줄이 거절돼요: `$(date)#x`, `${x:- #}`, 백틱 안의 주석, `a\ #b` 뒤의 커밋, `if … then bash <<EOF`, `bash<<EOF`, `. /dev/stdin <<EOF`, `cat <<EOF | sh`, 따옴표 없는 본문의 `$(git commit …)`, `$((1<<2))` 다음 줄의 커밋. 커밋 메시지로 쓰는 따옴표 친 heredoc 본문은 pathspec 을 가리지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli text_the_shell_may_run_is_judged`
+- AC-9 (REQ-11, REQ-12, REQ-1): 보고서가 담긴 상태에서 셸이 커밋을 실행하는 줄이 거절돼요: `$(date)#x`, `${x:- #}`, 백틱 안의 주석, `a\ #b` 뒤의 커밋, `if … then bash <<EOF`, `bash<<EOF`, `. /dev/stdin <<EOF`, `cat <<EOF | sh`, 따옴표 없는 본문의 `$(git commit …)`, `$((1<<2))` 다음 줄의 커밋, 큰따옴표 안의 명령 치환, `-c`·`eval` 스크립트 안의 같은 형태. 커밋 메시지로 쓰는 따옴표 친 heredoc 본문은 pathspec 을 가리지 않아요. 따옴표 짝에 가려 나눌 수 없는 커밋은 수정했거나 담지 않은 보고서만 있어도 거절되고, 보고서 변경이 삭제뿐이면 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli text_the_shell_may_run_is_judged`
 
 ## Scope
 
@@ -62,7 +62,7 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 ## Plan
 
 1. 실패하는 테스트를 새 파일 `tests/hooks_reports_guard_cli.rs` 에 먼저 써요(임시 저장소, 임시 HOME).
-2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 내요. 명령 줄은 적힌 그대로 읽고, `open_shell_structure` 로 연 글이 다르면 그것도 읽어요. `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요.
+2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 글을 두 가지로 정리해요: 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 낸 읽기와, 커밋 메시지가 확실한 본문만 빼고 남긴 읽기예요. 두 읽기를 적힌 그대로와 `open_shell_structure` 로 연 글로 읽고, 큰따옴표 안의 명령 치환과 `-c`·`eval` 스크립트도 같은 방식으로 읽어요. 걷어 낸 주석·본문이나 나눌 수 없는 글이 `git` 과 `commit` 을 말하면 세션 폴더를 `git add -A`(줄에 force 가 있으면 `-fA`)와 `git commit -a` 기준으로 판정해요(담긴 것만이 아니라 수정·미추적 보고서도 봐요. `-C` 는 따라가지 않아요). `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요.
    git 질의는 모두 `reports_git` 으로 돌려요(`git_lookup` 은 쓰지 않아요). 옵션은 `--no-optional-locks`, `-c core.fsmonitor=false`, `-c core.untrackedCache=false`, `-c core.hooksPath=/dev/null`, `-c protocol.allow=never` 이고, git 환경을 정리한 뒤 `GIT_NO_LAZY_FETCH=1`, 빈 `GIT_ALLOW_PROTOCOL`, `GIT_CONFIG_COUNT`·`GIT_CONFIG_KEY_<n>`·`GIT_CONFIG_VALUE_<n>` 덮어쓰기를 넣어요.
    - 담긴 것: `diff --cached --name-only -z --no-renames --no-relative --diff-filter=d --no-ext-diff --no-textconv --ignore-submodules=dirty`.
    - 작업 트리: 먼저 `config -z --name-only --get-regexp ^(filter|hook)\.` 로 이름을 읽어 filter 는 `clean`·`process` 를 비우고 `required=false`, hook 은 `enabled=false` 로 덮어요. 그 뒤 `status --porcelain -z --untracked-files=no --no-renames --ignore-submodules=dirty` 를 돌려, 작업 트리 쪽 변경이 삭제가 아닌 항목만 봐요. 이름을 못 읽으면 내용을 비교하지 않아요.
