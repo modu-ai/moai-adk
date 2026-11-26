@@ -2397,20 +2397,33 @@ fn names_a_commit(text: &str) -> bool {
     plain.contains("git") && plain.contains("commit")
 }
 
-/// Whether a word of `command` asks `git add` for ignored files: a cluster of short options that
-/// holds `f`, or `--force` cut as short as `--f`. A word also ends at the characters of the
-/// shell's expansions, so `$'-f'` and `${F:--f}` leave the flag a word of its own.
+/// Whether a word of `command` asks `git add` for ignored files ([`is_force_flag`]), in either
+/// of two readings of it. In one a word also ends at the characters of the shell's expansions,
+/// so `$'-f'` and `${F:--f}` leave the flag a word of its own. In the other those characters are
+/// taken out of the word, so `-A${x}f` stays one cluster. The value of a variable is not read.
 fn asks_for_force(command: &str) -> bool {
-    without_quote_marks(command)
-        .split(|c: char| c.is_whitespace() || ";&|()<>`${}=:[],#".contains(c))
-        .any(|word| match word.strip_prefix('-') {
-            // Shorter than `names_long` takes: a doubtful word counts here.
-            Some(rest) if rest.starts_with('-') => {
-                word.len() >= "--f".len() && "--force".starts_with(word)
-            }
-            Some(letters) => letters.contains('f'),
-            None => false,
-        })
+    const EXPANSION: &str = "${}[]:=,#";
+    let ends = |c: char| c.is_whitespace() || ";&|()<>`".contains(c);
+    let expands = |c: char| EXPANSION.contains(c);
+    let plain = without_quote_marks(command);
+    plain
+        .split(|c: char| ends(c) || expands(c))
+        .any(is_force_flag)
+        || plain
+            .split(ends)
+            .any(|word| is_force_flag(&word.replace(expands, "")))
+}
+
+/// A cluster of short options that holds `f`, or `--force` cut as short as `--f`.
+fn is_force_flag(word: &str) -> bool {
+    match word.strip_prefix('-') {
+        // Shorter than `names_long` takes: a doubtful word counts here.
+        Some(rest) if rest.starts_with('-') => {
+            word.len() >= "--f".len() && "--force".starts_with(word)
+        }
+        Some(letters) => letters.contains('f'),
+        None => false,
+    }
 }
 
 /// Whether `head`, the text of a line before its `<<`, is certainly one `git … commit` command
