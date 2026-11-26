@@ -101,7 +101,7 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 
 ## Result
 
-구현해 브랜치 `spec/reports-staged-guard-20261126`(기준 `c0d094923b`)에 커밋했어요. 독립 감사, 가드 뮤턴트, `check affected` 는 이 글을 쓸 때 아직 돌지 않았어요.
+구현해 브랜치 `spec/reports-staged-guard-20261126`(기준 `c0d094923b`)에 커밋했어요. 가드 뮤턴트는 아래처럼 돌렸어요. 독립 감사와 `check affected` 는 이 글을 쓸 때 아직 돌지 않았고, 영수증은 제출 노트에 적어요.
 
 커밋:
 
@@ -115,6 +115,23 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 테스트(`tests/hooks_reports_guard_cli.rs`): `a_denied_report_commit_makes_no_commit`, `add_modify_type_change_and_rename_in_are_refused`, `deletions_rename_out_and_other_paths_pass`, `commit_all_and_pathspec_changes_are_judged`, `an_add_on_the_same_line_is_judged`, `dash_c_and_linked_worktrees_read_their_own_index`, `both_folders_match_in_any_case_from_the_root`, `an_unreadable_folder_adds_no_refusal`, `capabilities_name_the_reports_guard`, `the_queries_run_no_program_the_repository_names`, `each_kind_of_work_tree_change_is_judged`, `the_queries_leave_the_index_as_it_is`.
 
 검증(`542c9daa37` 과 바이트가 같은 작업 트리, macOS): 23개 명령이 모두 exit 0 이에요. 새 테스트 파일은 `cargo test` 와 nextest 에서 각각 12개 통과, `hook_dispatch_cli` 는 각각 53개 통과, `hooks_cli` 61, `hook_preflight_bypass_cli` 6, lib `hook_` 68, 저장소 스캔 `path_root_direct_sites` 5·`git_env_scrub` 3·`state_folder_literal_scan` 13·`test_area_layout` 19·`home_isolation_scan` 15·`test_temp_names_scan` 5, `cargo clippy --all-targets -- -D warnings` 통과. AC 의 verify 줄도 이 안에서 적힌 그대로 돌렸어요.
+
+가드 뮤턴트(`d9da798f6d`, 테스트마다 하나, `cargo test --test hooks_reports_guard_cli -- --exact <이름>`): 12개 모두 단언 실패로 `exit 101` 이에요. 원본을 되돌린 것을 `cmp` 로 확인했고 전체 12개를 다시 돌려 통과했어요.
+
+| 테스트 | 지우거나 바꾼 코드 | exit |
+| --- | --- | --- |
+| `a_denied_report_commit_makes_no_commit` | `hook_engine.rs:727` 거절 이유 고정(`fixed_reason`) 제거 | 101 |
+| `add_modify_type_change_and_rename_in_are_refused` | `hook_guards.rs:2589` 셸 구조를 연 읽기 제거 | 101 |
+| `deletions_rename_out_and_other_paths_pass` | `hook_guards.rs:2083` `--diff-filter=d` 제거 | 101 |
+| `commit_all_and_pathspec_changes_are_judged` | `hook_guards.rs:2354` `#` 에서 자른 읽기 제거 | 101 |
+| `an_add_on_the_same_line_is_judged` | `hook_guards.rs:2537` `--exclude-standard` 추가 제거 | 101 |
+| `dash_c_and_linked_worktrees_read_their_own_index` | `hook_guards.rs:2601` `-C` 폴더 대신 세션 폴더 | 101 |
+| `both_folders_match_in_any_case_from_the_root` | `hook_guards.rs:2379` 대소문자를 구별하는 비교 | 101 |
+| `an_unreadable_folder_adds_no_refusal` | `hook_guards.rs:2476` 답 없는 질의를 거절로 | 101 |
+| `capabilities_name_the_reports_guard` | `hook_engine.rs:342` `REPORTS_OPEN` 제거 | 101 |
+| `the_queries_run_no_program_the_repository_names` | `hook_guards.rs:2106-2107` `core.fsmonitor=false` 제거 | 101 |
+| `each_kind_of_work_tree_change_is_judged` | `hook_guards.rs:2496` `UD` 예외 제거 | 101 |
+| `the_queries_leave_the_index_as_it_is` | `hook_guards.rs:2105` `--no-optional-locks` 제거 | 101 |
 
 결정(조정 세션이 지시했어요):
 
