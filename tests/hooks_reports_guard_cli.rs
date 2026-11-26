@@ -1286,6 +1286,8 @@ fn text_the_shell_may_run_is_judged() {
         // A substitution that takes no report.
         "echo \"$(git commit -m x a.txt)\"",
         "echo \"$(git rev-parse HEAD)\"",
+        // An open quote in a script says nothing about the commit beside it.
+        "bash -c \"echo it's\" && git commit -m x a.txt",
     ];
     // A commit that cannot be split out may stage and take reports that are not staged yet.
     let modified = fx.repo("modified", "main");
