@@ -2070,7 +2070,9 @@ pub fn commit_identity_guard(
 const REPORTS_COMMIT: &str = "MoAI tool-preflight: a commit that adds or changes a file under a state folder's reports/ is refused; keep reports in ~/.moai/reports/<project>/ and unstage the file in its own command: `git restore --staged -- <path>` (before the first commit `git rm --cached -- <path>`).";
 
 /// Staged changes other than deletions, as root-relative names. A rename reads as a deletion
-/// and an addition, and `diff.relative` changes nothing.
+/// and an addition, and `diff.relative` changes nothing. No external diff or text conversion
+/// runs, and a submodule's work tree is not read (git would run git there, under the
+/// submodule's own configuration).
 const STAGED_CHANGES: &[&str] = &[
     "diff",
     "--cached",
@@ -2079,8 +2081,12 @@ const STAGED_CHANGES: &[&str] = &[
     "--no-renames",
     "--no-relative",
     "--diff-filter=d",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
 ];
-/// [`STAGED_CHANGES`] for the work tree against the index.
+/// [`STAGED_CHANGES`] for the work tree against the index. It compares file content: run it
+/// only through [`lists_a_changed_report`].
 const WORKTREE_CHANGES: &[&str] = &[
     "diff",
     "--name-only",
@@ -2088,17 +2094,34 @@ const WORKTREE_CHANGES: &[&str] = &[
     "--no-renames",
     "--no-relative",
     "--diff-filter=d",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
+];
+
+/// The options of every git call of the reports refusal, against the settings that would let a
+/// repository's configuration run a program while git answers.
+const QUERY_SETTINGS: &[&str] = &[
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "protocol.allow=never",
 ];
 
 /// The shells whose here-document is a script they run.
 const HEREDOC_SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
 
 /// `command` without what a shell does not run as words: comments, backslash-newline
-/// continuations and the bodies of here-documents (a body fed to a shell stays). The
-/// redirections written with `&` or `|` (`2>&1`, `&>`, `>|`) lose that character, so the word
-/// splitter does not cut a command there. Quotes are followed across lines, into and out of a
-/// `$(…)` inside double quotes, so quoted text is not changed. A here-document with no closing
-/// line is left as it is.
+/// continuations and the bodies of here-documents (a body fed to a shell is read on as commands,
+/// its comments removed too). The redirections written with `&` or `|` (`2>&1`, `&>`, `>|`)
+/// lose that character, so the word splitter does not cut a command there. Quotes are followed
+/// across lines, into and out of a `$(…)` inside double quotes, so quoted text is not changed. A
+/// here-document with no closing line is left as it is.
 // @cc:careful this prepares the text for the reports refusal only; the word splitting stays
 // with `claim_verify::shell_commands`, and the other guards read the command as it came.
 fn without_unrun_text(command: &str) -> String {
@@ -2209,12 +2232,10 @@ fn without_unrun_text(command: &str) -> String {
                 out.push('\n');
                 i += 1;
                 for (delimiter, cut_tabs) in pending.drain(..) {
-                    let Some(end) = heredoc_end(&chars, i, &delimiter, cut_tabs) else {
+                    let end = heredoc_end(&chars, i, &delimiter, cut_tabs);
+                    let Some(end) = end.filter(|_| !runs_body) else {
                         break;
                     };
-                    if runs_body {
-                        out.extend(&chars[i..end]);
-                    }
                     i = end;
                 }
                 line_start = out.len();
@@ -2257,7 +2278,9 @@ struct GitArgs {
 
 /// Reads a git subcommand's arguments into short option letters, long options and path words.
 /// The value of an option (`values`, `long_values`; a letter in `attached` only takes the rest
-/// of its cluster) is none of them, and neither is a shell redirection or its target.
+/// of its cluster) is none of them, and neither is a shell redirection or its target. A path
+/// word that starts with `#` before `--` ends the reading: it is read as a comment (in a script
+/// handed to a shell, whose comments are still in the text), which errs to refusing.
 fn read_git_args(
     args: &[String],
     values: &[char],
@@ -2322,6 +2345,8 @@ fn read_git_args(
                 skip_next = true;
             }
             read.long.push(word.to_string());
+        } else if !only_paths && word.starts_with('#') {
+            break;
         } else {
             read.paths.push(word.to_string());
         }
@@ -2350,16 +2375,100 @@ fn is_report_path(path: &[u8]) -> bool {
         && !below.is_empty()
 }
 
-/// Whether the read-only git `query`, limited to `paths` as seen from `dir`, lists a report. A
-/// query git cannot answer lists none.
-fn lists_a_report(dir: &Path, query: &[&str], paths: &[String]) -> bool {
-    let mut args = vec!["--no-optional-locks"];
-    args.extend_from_slice(query);
+/// One git call of the reports refusal in `dir`: [`QUERY_SETTINGS`], no lazy fetch and no
+/// transport, and the `overrides` above every configuration file.
+// @cc:careful these calls run before the user is asked, in a folder the command names: every
+// query of the refusal goes through here, and one that compares work tree content or writes the
+// index also needs `content_overrides`.
+fn reports_git(
+    dir: &Path,
+    args: &[&str],
+    overrides: &[(String, &str)],
+) -> Option<std::process::Output> {
+    let mut cmd = std::process::Command::new("git");
+    crate::identity::scrub_git_env(&mut cmd);
+    // Set after the scrub, which removes the numbered pairs. A pair carries a name that holds
+    // `=`, which `-c` would split.
+    cmd.env("GIT_CONFIG_COUNT", overrides.len().to_string());
+    for (n, (key, value)) in overrides.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{n}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    }
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        // Set and empty: no transport, whatever `protocol.<name>.allow` says.
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .arg("-C")
+        .arg(dir)
+        .args(QUERY_SETTINGS)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+}
+
+/// The overrides under which a work tree query runs no filter and no hook that the
+/// configuration read in `dir` names: each filter driver loses `clean` and `process` and is not
+/// required, and each configured hook is disabled. `git diff` rewrites the index when only a
+/// file's time changed, which runs `post-index-change`, and `core.hooksPath` does not reach a
+/// hook named by `hook.<name>.command`. `None` when the names cannot be read.
+fn content_overrides(dir: &Path) -> Option<Vec<(String, &'static str)>> {
+    let query = [
+        "config",
+        "-z",
+        "--name-only",
+        "--get-regexp",
+        r"^(filter|hook)\.",
+    ];
+    let out = reports_git(dir, &query, &[])?;
+    // Exit 1: no setting has such a name.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    let mut named = std::collections::BTreeSet::new();
+    for key in std::str::from_utf8(&out.stdout).ok()?.split('\0') {
+        // `<section>.<name>.<variable>`; the name may hold dots.
+        if let Some((section, rest)) = key.split_once('.') {
+            if let Some((name, _)) = rest.rsplit_once('.') {
+                named.insert((section, name));
+            }
+        }
+    }
+    let mut overrides = Vec::new();
+    for (section, name) in named {
+        let off: &[(&str, &str)] = if section == "filter" {
+            &[("clean", ""), ("process", ""), ("required", "false")]
+        } else {
+            &[("enabled", "false")]
+        };
+        for &(variable, value) in off {
+            overrides.push((format!("{section}.{name}.{variable}"), value));
+        }
+    }
+    Some(overrides)
+}
+
+/// Whether the git `query`, limited to `paths` as seen from `dir`, lists a report. A query git
+/// cannot answer lists none.
+fn lists_a_report(
+    dir: &Path,
+    query: &[&str],
+    paths: &[String],
+    overrides: &[(String, &str)],
+) -> bool {
+    let mut args = query.to_vec();
     args.push("--");
     args.extend(paths.iter().map(String::as_str));
-    git_lookup(dir, &args).is_some_and(|out| {
+    reports_git(dir, &args, overrides).is_some_and(|out| {
         out.status.success() && out.stdout.split(|b| *b == 0).any(is_report_path)
     })
+}
+
+/// Whether [`WORKTREE_CHANGES`] lists a report. Without the names to override
+/// ([`content_overrides`]) no content is compared and none is listed.
+fn lists_a_changed_report(dir: &Path, paths: &[String]) -> bool {
+    content_overrides(dir)
+        .is_some_and(|overrides| lists_a_report(dir, WORKTREE_CHANGES, paths, &overrides))
 }
 
 /// Whether a `git add` with these arguments would stage an existing report.
@@ -2382,7 +2491,7 @@ fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
         // The whole work tree, from whatever folder the line runs in.
         paths.push(":/".to_string());
     }
-    if lists_a_report(dir, WORKTREE_CHANGES, &paths) {
+    if lists_a_changed_report(dir, &paths) {
         return true;
     }
     if update {
@@ -2392,7 +2501,7 @@ fn add_stages_a_report(dir: &Path, rest: &[String]) -> bool {
     if !force {
         untracked.push("--exclude-standard");
     }
-    lists_a_report(dir, &untracked, &paths)
+    lists_a_report(dir, &untracked, &paths, &[])
 }
 
 /// Whether a `git commit` with these arguments would take an added or changed report.
@@ -2408,8 +2517,8 @@ fn commit_takes_a_report(dir: &Path, rest: &[String]) -> bool {
     let include =
         args.letters.contains(&'i') || args.long.iter().any(|a| names_long(a, "--include"));
     let paths = args.paths.as_slice();
-    let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths);
-    let worktree = |paths: &[String]| lists_a_report(dir, WORKTREE_CHANGES, paths);
+    let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths, &[]);
+    let worktree = |paths: &[String]| lists_a_changed_report(dir, paths);
     if all {
         staged(&[]) || worktree(&[])
     } else if include {
@@ -2427,10 +2536,22 @@ fn commit_takes_a_report(dir: &Path, rest: &[String]) -> bool {
 /// stage one. Each git command is judged in the folder its `-C` options name. Deletions pass,
 /// and a folder or query git cannot answer for adds no refusal. The engine's `capabilities`
 /// names the forms that are not read.
+///
+/// The line is judged as written and, when it differs, with its shell structure opened
+/// ([`open_shell_structure`]): the second reading finds a command behind `then` or inside
+/// backticks, the first keeps the options after a structure word used as an argument.
 pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
-    let text = open_shell_structure(&without_unrun_text(command));
+    let written = without_unrun_text(command);
+    let opened = open_shell_structure(&written);
+    let takes = line_takes_a_report(&written, cwd)
+        || (opened != written && line_takes_a_report(&opened, cwd));
+    takes.then_some(REPORTS_COMMIT)
+}
+
+/// Whether a commit in one reading of a command line would take a report.
+fn line_takes_a_report(text: &str, cwd: &Path) -> bool {
     let mut adds: Vec<(PathBuf, Vec<String>)> = Vec::new();
-    for (name, args) in crate::claim_verify::shell_commands(&text) {
+    for (name, args) in crate::claim_verify::shell_commands(text) {
         if name != "git" {
             continue;
         }
@@ -2444,14 +2565,14 @@ pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
                         .drain(..)
                         .any(|(d, rest)| add_stages_a_report(&d, &rest));
                     if added || commit_takes_a_report(&dir, &sub.rest) {
-                        return Some(REPORTS_COMMIT);
+                        return true;
                     }
                 }
                 _ => {}
             }
         }
     }
-    None
+    false
 }
 
 /// The path as written and as resolved through existing symlinks; either one in a protected

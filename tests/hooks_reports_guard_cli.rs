@@ -92,6 +92,12 @@ impl Fixture {
     /// The tool-preflight answer for a Bash call of `command` in `cwd`: the refusal sentence,
     /// or `None` when the call is let through.
     fn preflight(&self, cwd: &Path, command: &str) -> Option<String> {
+        let path = std::env::var("PATH").unwrap_or_default();
+        self.preflight_on(&path, cwd, command)
+    }
+
+    /// [`Fixture::preflight`] with `path` as the hook's `PATH`.
+    fn preflight_on(&self, path: &str, cwd: &Path, command: &str) -> Option<String> {
         let input = json!({"session_id": "s", "hook_event_name": "PreToolUse",
                            "tool_name": "Bash", "tool_use_id": "t1",
                            "tool_input": {"command": command}, "cwd": cwd})
@@ -106,7 +112,7 @@ impl Fixture {
                 "tool-preflight",
             ])
             .current_dir(cwd)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", path)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .stdin(Stdio::piped())
@@ -289,6 +295,10 @@ fn add_modify_type_change_and_rename_in_are_refused() {
         "echo `git commit -m x`",
         "git commit -m x # a note about this commit",
         "git commit \\\n  -m x",
+        // A comment in a script handed to a shell names no path.
+        "sh -c 'git commit -m x # note'",
+        "bash <<'EOF'\ngit commit -m x # note\nEOF",
+        "bash <<'EOF'\n# don't stop\ngit commit -m x\nEOF",
     ] {
         fx.refused(&root, command);
     }
@@ -410,6 +420,9 @@ fn commit_all_and_pathspec_changes_are_judged() {
         "git commit 2>&1 -a -m x".to_string(),
         "git commit &> out.log -a -m x".to_string(),
         "git commit >| out.log -a -m x".to_string(),
+        // A shell structure word used as an argument cuts off no later option.
+        "git commit -m done -a".to_string(),
+        "git commit -m if -a".to_string(),
     ] {
         fx.refused(&root, &command);
     }
@@ -449,6 +462,10 @@ fn commit_all_and_pathspec_changes_are_judged() {
         "git commit -F - a.txt <<'EOF'\nfix the \"quoted\" thing\nEOF",
         "git commit -m x a.txt # the report stays staged",
         "git commit -m \"$(cat <<'EOF'\nfix the \"quoted thing\n\nmore words\nEOF\n)\" a.txt",
+        "sh -c 'git commit -m x a.txt # note'",
+        // A quoted `#`, or one after `--`, is a path and no comment.
+        "git commit -m x -- '#notes.md'",
+        "if true; then git commit -m x a.txt; fi",
     ] {
         fx.allowed(&root, command);
     }
@@ -728,4 +745,304 @@ fn capabilities_name_the_reports_guard() {
     ] {
         assert!(open.contains(part), "{part}: {open}");
     }
+    // A structure word used as an argument is read, so it is not listed as unread.
+    assert!(!open.contains("-m done -a"), "{open}");
+}
+
+/// A repository whose configuration names a program for the ways git could run one while it
+/// answers a query. Each program leaves its own file in `markers`.
+struct Hostile {
+    root: PathBuf,
+    markers: PathBuf,
+}
+
+impl Hostile {
+    /// The names of the programs that ran, sorted.
+    fn ran(&self) -> Vec<String> {
+        let mut out: Vec<String> = fs::read_dir(&self.markers)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        out.sort();
+        out
+    }
+}
+
+/// A shell command that leaves the marker `name`.
+fn mark(markers: &Path, name: &str) -> String {
+    format!("touch '{}'", markers.join(name).display())
+}
+
+/// An executable that leaves the marker `name` and ends.
+fn marking_program(fx: &Fixture, markers: &Path, name: &str) -> String {
+    let file = fx.base.join(format!(
+        "{}-{name}.sh",
+        markers.file_name().unwrap().to_str().unwrap()
+    ));
+    common::write_executable(&file, &format!("#!/bin/sh\n{}\n", mark(markers, name)));
+    file.display().to_string()
+}
+
+/// Gives the file a time that differs from the one the index recorded.
+fn make_stat_dirty(file: &Path) {
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+}
+
+/// The files are committed first, so no program runs while the fixture is built.
+fn hostile(fx: &Fixture, name: &str, stage_a_report: bool) -> Hostile {
+    let root = fx.repo(name, "main");
+    let markers = fx.base.join(format!("markers-{name}"));
+    fs::create_dir_all(&markers).unwrap();
+
+    // A nested repository, tracked as a submodule entry, with its own filter.
+    let nested = fx.repo(&format!("{name}/sm"), "main");
+    write(&nested, ".gitattributes", "* filter=nested\n");
+    fx.git(&nested, &["add", ".gitattributes"]);
+    fx.git(&nested, &["commit", "-q", "-m", "attributes"]);
+
+    let report = report();
+    write(&root, "p.txt", "p\n");
+    write(&root, "q.txt", "q\n");
+    write(&root, &report, "tracked\n");
+    write(
+        &root,
+        ".gitattributes",
+        "* filter=x diff=t\np.txt filter=p\nq.txt filter=e=q\n",
+    );
+    fx.git(&root, &["add", "-f", "--", ".gitattributes", "p.txt"]);
+    fx.git(&root, &["add", "-f", "--", "q.txt", "sm", &report]);
+    fx.git(&root, &["commit", "-q", "-m", "files"]);
+    if stage_a_report {
+        fx.stage(&root, &format!("{MOAI_DIR}/reports/new.md"));
+    }
+
+    let set = |repo: &Path, key: &str, value: &str| {
+        fx.git(repo, &["config", key, value]);
+    };
+    let cat = |name: &str| format!("{}; cat", mark(&markers, name));
+    set(&root, "filter.x.clean", &cat("filter-x-clean"));
+    set(&root, "filter.x.required", "true");
+    // A refused handshake: git gives the driver up and goes on, so the later programs run too.
+    let process = format!(
+        "{}; printf '0008bad\\n0000'; cat >/dev/null",
+        mark(&markers, "filter-p-process")
+    );
+    set(&root, "filter.p.process", &process);
+    set(&root, "filter.e=q.clean", &cat("filter-e=q-clean"));
+    set(&root, "filter.e=q.required", "true");
+    set(&nested, "filter.nested.clean", &cat("submodule-clean"));
+    let external = marking_program(fx, &markers, "diff-external");
+    set(&root, "diff.external", &external);
+    let textconv = marking_program(fx, &markers, "textconv");
+    set(&root, "diff.t.textconv", &textconv);
+    let hook = mark(&markers, "config-hook-post-index-change");
+    set(&root, "hook.indexed.command", &hook);
+    set(&root, "hook.indexed.event", "post-index-change");
+    common::write_executable(
+        &root.join(".git/hooks/post-index-change"),
+        &format!("#!/bin/sh\n{}\n", mark(&markers, "hook-post-index-change")),
+    );
+    set(&root, "core.untrackedCache", "true");
+    // Last: from here on, a git call that reads the index would run it.
+    let fsmonitor = marking_program(fx, &markers, "fsmonitor");
+    set(&root, "core.fsmonitor", &fsmonitor);
+
+    for file in ["a.txt", "p.txt", "q.txt", "sm/a.txt", report.as_str()] {
+        make_stat_dirty(&root.join(file));
+    }
+    Hostile { root, markers }
+}
+
+/// A partial clone that lacks one blob and whose remote runs a program.
+fn hostile_partial_clone(fx: &Fixture, name: &str) -> Hostile {
+    let root = fx.repo(name, "main");
+    let markers = fx.base.join(format!("markers-{name}"));
+    fs::create_dir_all(&markers).unwrap();
+    let blob = fx.git(&root, &["rev-parse", "HEAD:a.txt"]);
+    let object = root.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+    fs::remove_file(object).unwrap();
+    let remote = format!("ext::{}", marking_program(fx, &markers, "lazy-fetch"));
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", remote.as_str()),
+        // Wins over a `protocol.allow` override.
+        ("protocol.ext.allow", "always"),
+    ] {
+        fx.git(&root, &["config", key, value]);
+    }
+    make_stat_dirty(&root.join("a.txt"));
+    Hostile { root, markers }
+}
+
+/// A `git` first on `PATH` that runs `before` and then the real one.
+fn git_wrapper(fx: &Fixture, name: &str, before: &str) -> String {
+    let found = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(found.stdout).unwrap().trim().to_string();
+    let bin = fx.base.join(name);
+    fs::create_dir_all(&bin).unwrap();
+    common::write_executable(
+        &bin.join("git"),
+        &format!("#!/bin/sh\n{before}\nexec '{real}' \"$@\"\n"),
+    );
+    let path = std::env::var("PATH").unwrap_or_default();
+    format!("{}:{path}", bin.display())
+}
+
+#[test]
+fn the_queries_run_no_program_the_repository_names() {
+    let fx = Fixture::new();
+    let elsewhere = fx.base.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+
+    // The fixtures are live: git itself runs these programs for plain questions.
+    let control = hostile(&fx, "control", false);
+    for args in [&["diff", "--name-only"][..], &["status"][..]] {
+        fx.git_command(&control.root, args).output().unwrap();
+    }
+    let live = control.ran();
+    for name in [
+        "config-hook-post-index-change",
+        "filter-e=q-clean",
+        "filter-p-process",
+        "filter-x-clean",
+        "fsmonitor",
+        "hook-post-index-change",
+        "submodule-clean",
+    ] {
+        assert!(
+            live.iter().any(|r| r == name),
+            "{name} is not live: {live:?}"
+        );
+    }
+    let control = hostile_partial_clone(&fx, "control-partial");
+    fx.git_command(&control.root, &["diff", "--name-only"])
+        .output()
+        .unwrap();
+    assert_eq!(control.ran(), ["lazy-fetch"], "the partial clone is live");
+
+    // Lines that reach every query: staged, work tree and untracked, here and through -C.
+    let lines = |repo: &Hostile| -> Vec<(PathBuf, String)> {
+        let at = repo.root.display();
+        vec![
+            (repo.root.clone(), "git commit -a -m x".to_string()),
+            (
+                repo.root.clone(),
+                "git add . && git commit -m x".to_string(),
+            ),
+            (repo.root.clone(), "git commit -m x -- .".to_string()),
+            (elsewhere.clone(), format!("git -C {at} commit -a -m x")),
+            (
+                elsewhere.clone(),
+                format!("git -C {at} add . && git -C {at} commit -m x"),
+            ),
+        ]
+    };
+    let unchanged = hostile(&fx, "unchanged", false);
+    let changed = hostile(&fx, "changed", false);
+    write(&changed.root, &report(), "changed\n");
+    let staged = hostile(&fx, "staged", true);
+    let partial = hostile_partial_clone(&fx, "partial");
+    let mut ran = Vec::new();
+    let mut wrong = Vec::new();
+    for (name, repo, refused) in [
+        ("unchanged", &unchanged, false),
+        ("changed", &changed, true),
+        ("staged", &staged, true),
+        ("partial", &partial, false),
+    ] {
+        for (cwd, line) in lines(repo) {
+            let answer = fx.preflight(&cwd, &line);
+            answer
+                .iter()
+                .for_each(|reason| assert_reports_sentence(reason));
+            if answer.is_some() != refused {
+                wrong.push((name, line, refused));
+            }
+        }
+        ran.push((name, repo.ran()));
+    }
+    assert!(
+        ran.iter().all(|(_, programs)| programs.is_empty()),
+        "programs ran: {ran:?}"
+    );
+    assert_eq!(wrong, Vec::new(), "(fixture, line, must be refused)");
+
+    // Every query carries the overrides, those git would not need today included.
+    let log = fx.base.join("git-calls");
+    let record = format!(
+        "printf '%s lazy=%s transports=[%s]\\n' \"$*\" \"${{GIT_NO_LAZY_FETCH-unset}}\" \
+         \"${{GIT_ALLOW_PROTOCOL-unset}}\" >> '{}'",
+        log.display()
+    );
+    let logging = git_wrapper(&fx, "logging", &record);
+    let logged = hostile(&fx, "logged", false);
+    fx.preflight_on(&logging, &logged.root, "git add . && git commit -a -m x");
+    let calls = fs::read_to_string(&log).unwrap();
+    // Told apart from other git calls by what only these queries pass.
+    let queries: Vec<&str> = calls
+        .lines()
+        .filter(|l| {
+            ["--no-relative", "--full-name", "(filter|hook)"]
+                .iter()
+                .any(|own| l.contains(own))
+        })
+        .collect();
+    for kind in [
+        " config -z ",
+        " ls-files ",
+        " diff --cached ",
+        " diff --name-only ",
+    ] {
+        assert!(queries.iter().any(|q| q.contains(kind)), "{kind}: {calls}");
+    }
+    for query in &queries {
+        for part in [
+            "--no-optional-locks",
+            "-c core.fsmonitor=false",
+            "-c core.untrackedCache=false",
+            "-c core.hooksPath=/dev/null",
+            "-c protocol.allow=never",
+            "lazy=1",
+            "transports=[]",
+        ] {
+            assert!(query.contains(part), "{part}: {query}");
+        }
+        if query.contains(" diff ") {
+            for part in [
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=dirty",
+            ] {
+                assert!(query.contains(part), "{part}: {query}");
+            }
+        }
+    }
+
+    // Without the list of filter drivers no work tree content is compared; the staged set
+    // still decides.
+    let unlisted = git_wrapper(
+        &fx,
+        "unlisted",
+        "case \"$*\" in *'(filter|hook)'*) exit 128 ;; esac",
+    );
+    let changed = hostile(&fx, "unlisted-changed", false);
+    write(&changed.root, &report(), "changed\n");
+    let answer = fx.preflight_on(&unlisted, &changed.root, "git commit -a -m x");
+    assert_eq!(answer, None);
+    assert_eq!(changed.ran(), Vec::<String>::new());
+    let staged = hostile(&fx, "unlisted-staged", true);
+    let answer = fx.preflight_on(&unlisted, &staged.root, "git commit -a -m x");
+    assert!(answer.is_some(), "the staged report is still refused");
+    assert_eq!(staged.ran(), Vec::<String>::new());
 }
