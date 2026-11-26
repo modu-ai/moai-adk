@@ -1314,8 +1314,9 @@ fn text_the_shell_may_run_is_judged() {
     let [cluster, long] = ["-Af", "--force"].map(|flag| {
         format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
     });
-    // A force option dressed by the shell: `$'…'`, and the default value of a variable.
-    let [dollar, default] = ["$'-f'", "${F:--f}"].map(|flag| {
+    // A force option dressed by the shell: `$'…'`, the default value of a variable, and an
+    // expansion inside a cluster.
+    let [dollar, default, inside] = ["$'-f'", "${F:--f}", "-A${x}f"].map(|flag| {
         format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
     });
     // A substitution leaves the other words of its command as they are.
@@ -1341,6 +1342,7 @@ fn text_the_shell_may_run_is_judged() {
         (&ignored, long.as_str()),
         (&ignored, dollar.as_str()),
         (&ignored, default.as_str()),
+        (&ignored, inside.as_str()),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
