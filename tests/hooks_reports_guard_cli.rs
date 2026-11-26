@@ -1254,6 +1254,19 @@ fn text_the_shell_may_run_is_judged() {
         "git commit -F - a.txt; . /dev/stdin <<'EOF'\ngit commit -m x\nEOF",
         "git commit -F - a.txt <<'A' <<'B'\nwords\nA\ngit commit -m x\nB",
         "cat <<EOF\ngit commit -F - a.txt <<'X'\n$(git commit -m x)\nX\nEOF",
+        // A substitution inside double quotes runs, nested ones too.
+        "echo \"$(git commit -m x)\"",
+        "x=\"$(git commit -m x)\"",
+        "echo \"`git commit -m x`\"",
+        "echo \"$(echo \"$(git commit -m x)\")\"",
+        "echo \"$(echo \"$(echo \"$(git commit -m x)\")\")\"",
+        "echo \"$(echo \"`git commit -m x`\")\"",
+        "git commit -m \"$(git commit -m y)\" a.txt",
+        // A script handed to a shell or `eval` is read as a line of its own.
+        "sh -c \"cat <<EOF\nit's \\$(git commit -m x) isn't\nEOF\"",
+        "bash -c 'echo $(date)#x; git commit -m x'",
+        "bash -c \"echo hi # don't\ngit commit -m x\"",
+        "eval \"echo hi # don't\ngit commit -m x\"",
     ];
     // The report stays staged: each line commits `a.txt` alone. Where a message is a
     // here-document, reading it as commands would refuse the line.
@@ -1270,6 +1283,9 @@ fn text_the_shell_may_run_is_judged() {
         // A message that names a commit is still a message.
         "git commit -F - a.txt <<'EOF'\ngit commit doesn't need this\nEOF",
         "git commit -m \"$(cat <<'EOF'\ngit commit doesn't need this\nEOF\n)\" a.txt",
+        // A substitution that takes no report.
+        "echo \"$(git commit -m x a.txt)\"",
+        "echo \"$(git rev-parse HEAD)\"",
     ];
     // A commit that cannot be split out may stage and take reports that are not staged yet.
     let modified = fx.repo("modified", "main");
@@ -1287,11 +1303,25 @@ fn text_the_shell_may_run_is_judged() {
         )
     });
     let all = "cat <<EOF\nit's $(git commit -a -m x) isn't\nEOF";
+    // The add and the commit on either side of a substitution or a script.
+    let path = report();
+    let add_then_substitution = format!("git add {path} && echo \"$(git commit -m x)\"");
+    let substitution_then_commit = format!("echo \"$(git add {path})\" && git commit -m x");
+    let add_then_script = format!("git add {path} && sh -c 'echo \"$(git commit -m x)\"'");
+    // A forced add, spelled in a cluster and in full.
+    let [cluster, long] = ["-Af", "--force"].map(|flag| {
+        format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
+    });
     let unstaged = [
         (&modified, all),
         (&modified, "echo $'it\\'s'; git commit -a -m x"),
         (&untracked, added.as_str()),
         (&ignored, forced.as_str()),
+        (&untracked, add_then_substitution.as_str()),
+        (&untracked, substitution_then_commit.as_str()),
+        (&untracked, add_then_script.as_str()),
+        (&ignored, cluster.as_str()),
+        (&ignored, long.as_str()),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
@@ -1327,6 +1357,12 @@ fn text_the_shell_may_run_is_judged() {
     for (kind, cwd, command) in [
         ("deleted", &removed, all),
         ("ignored", &ignored, added.as_str()),
+        // `--file` is no force option.
+        (
+            "ignored",
+            &ignored,
+            "cat <<EOF\nit's $(git commit --file=notes) isn't\nEOF",
+        ),
     ] {
         if fx.preflight(cwd, command).is_some() {
             denied.push((kind, command));
