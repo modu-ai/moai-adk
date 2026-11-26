@@ -1238,6 +1238,12 @@ fn text_the_shell_may_run_is_judged() {
         "cat <<EOF\nit's $(git commit -m x) isn't\nEOF",
         "cat <<EOF\nit's `git commit -m x` isn't\nEOF",
         "cat <<'A' <<B\nx\nA\nit's $(git commit -m x) isn't\nB",
+        // A second here-document behind quote marks that pair up.
+        "cat <<EOF\nit's\nEOF\ncat <<EOF\n$(git commit -m x) isn't\nEOF",
+        // Quote marks, backslashes and a continuation inside the names.
+        "cat <<EOF\nit's $(g''it commit -m x) isn't\nEOF",
+        "echo $'it\\'s'; g\\it c''ommit -m x",
+        "cat <<EOF\nit's $(g\\\nit commit -m x) isn't\nEOF",
         // `<<` that opens no here-document.
         "echo $((1<<2))\ngit commit -m x\n2",
         // A body is left out only when it is certainly a commit message. Each commit written
@@ -1261,12 +1267,38 @@ fn text_the_shell_may_run_is_judged() {
         "git commit --file=- a.txt <<-'EOF'\n\tthe guard doesn't read this\n\tEOF",
         "git commit a.txt --file - <<'EOF'\nthe guard doesn't read this\nEOF",
         "git commit -m x a.txt # the report stays staged",
+        // A message that names a commit is still a message.
+        "git commit -F - a.txt <<'EOF'\ngit commit doesn't need this\nEOF",
+        "git commit -m \"$(cat <<'EOF'\ngit commit doesn't need this\nEOF\n)\" a.txt",
+    ];
+    // A commit that cannot be split out may stage and take reports that are not staged yet.
+    let modified = fx.repo("modified", "main");
+    fx.track(&modified, &report());
+    write(&modified, &report(), "changed\n");
+    let untracked = fx.repo("untracked", "main");
+    write(&untracked, &report(), "new\n");
+    let ignored = fx.repo("ignored", "main");
+    write(&ignored, ".gitignore", &format!("{MOAI_DIR}/reports/\n"));
+    write(&ignored, &report(), "new\n");
+    let [added, forced] = ["", "-f "].map(|flag| {
+        format!(
+            "cat <<EOF\nit's $(git add {flag}{} && git commit -m x) isn't\nEOF",
+            report()
+        )
+    });
+    let all = "cat <<EOF\nit's $(git commit -a -m x) isn't\nEOF";
+    let unstaged = [
+        (&modified, all),
+        (&modified, "echo $'it\\'s'; git commit -a -m x"),
+        (&untracked, added.as_str()),
+        (&ignored, forced.as_str()),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
     let mut other = Vec::new();
-    for command in refused {
-        match fx.preflight(&root, command) {
+    let staged = refused.iter().map(|command| (&root, *command));
+    for (cwd, command) in staged.chain(unstaged) {
+        match fx.preflight(cwd, command) {
             None => passed.push(command),
             Some(reason) if !reason.contains("reports/") => other.push((command, reason)),
             Some(reason) => assert_reports_sentence(&reason),
@@ -1286,6 +1318,18 @@ fn text_the_shell_may_run_is_judged() {
     ] {
         if fx.preflight(&plain, command).is_some() {
             denied.push(("nothing staged", command));
+        }
+    }
+    // A report that is only deleted, and one that only a forced add would stage.
+    let removed = fx.repo("removed", "main");
+    fx.track(&removed, &report());
+    fs::remove_file(removed.join(report())).unwrap();
+    for (kind, cwd, command) in [
+        ("deleted", &removed, all),
+        ("ignored", &ignored, added.as_str()),
+    ] {
+        if fx.preflight(cwd, command).is_some() {
+            denied.push((kind, command));
         }
     }
     assert!(
