@@ -1323,6 +1323,9 @@ fn text_the_shell_may_run_is_judged() {
     let joined = ["$F-f", "${F:+-f}", "${F-\"-f\"}", "${F/x/-f}"].map(|flag| {
         format!("cat <<EOF\nit's $(git add {flag} {path} && git commit -m x) isn't\nEOF")
     });
+    // The session folder is clean, so only the reading that keeps a doubtful `#` finds the commit
+    // in the other folder.
+    let clean = fx.repo("clean", "main");
     // A substitution leaves the other words of its command as they are.
     let kept = [
         format!("git commit -m\"$(date)\" {path}"),
@@ -1351,6 +1354,7 @@ fn text_the_shell_may_run_is_judged() {
         (&ignored, joined[1].as_str()),
         (&ignored, joined[2].as_str()),
         (&ignored, joined[3].as_str()),
+        (&clean, "echo $(date)#x; git -C ../staged commit -m x"),
     ];
     // Every case is asked before any is judged, so one run names them all.
     let mut passed = Vec::new();
