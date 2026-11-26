@@ -405,6 +405,8 @@ fn commit_all_and_pathspec_changes_are_judged() {
     for command in [
         // A quoted file name that starts with `#` hides no path after it.
         format!("git commit -m m '#a' {path}"),
+        // Nor does it use up the reading of a comment written after it.
+        format!("sh -c \"git commit -m m '#a' {path} # see ../x\""),
         "git commit -a -m x".to_string(),
         "git commit -am x".to_string(),
         "git commit -qam x".to_string(),
@@ -521,6 +523,8 @@ fn an_add_on_the_same_line_is_judged() {
     for command in [
         // A quoted file name that starts with `#` hides no path after it.
         format!("git add '#a' {path} && git commit -m x"),
+        // Nor does it use up the reading of a comment written after it.
+        format!("sh -c \"git add '#a' {path} # -n\" && git commit -m x"),
         format!("git add {path} && git commit -m x"),
         format!("git add -- {path}; git commit -m x"),
         format!("git stage {path} && git commit -m x"),

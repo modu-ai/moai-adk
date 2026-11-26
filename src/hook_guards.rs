@@ -2281,8 +2281,8 @@ struct GitArgs {
 /// of its cluster) is none of them, and neither is a shell redirection or its target.
 ///
 /// The first answer is the list read to its end. A path word that starts with `#` before `--`
-/// may be a quoted file name or, in a script handed to a shell, the start of a comment, so it
-/// adds a second answer: the list cut at that word. A caller refuses if either answer does.
+/// may be a quoted file name or, in a script handed to a shell, the start of a comment, so each
+/// such word adds an answer: the list cut at it. A caller refuses if any answer does.
 fn read_git_args(
     args: &[String],
     values: &[char],
@@ -2296,7 +2296,7 @@ fn read_git_args(
         target.is_empty() || (target == "-" && text.starts_with("<<"))
     };
     let mut read = GitArgs::default();
-    let mut cut = None;
+    let mut cuts = Vec::new();
     let mut skip_next = false;
     let mut only_paths = false;
     for arg in args {
@@ -2349,13 +2349,13 @@ fn read_git_args(
             }
             read.long.push(word.to_string());
         } else {
-            if !only_paths && cut.is_none() && word.starts_with('#') {
-                cut = Some(read.clone());
+            if !only_paths && word.starts_with('#') {
+                cuts.push(read.clone());
             }
             read.paths.push(word.to_string());
         }
     }
-    std::iter::once(read).chain(cut).collect()
+    std::iter::once(read).chain(cuts).collect()
 }
 
 /// Whether `arg` is the long option `option` or an abbreviation of at least five characters.
