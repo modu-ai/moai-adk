@@ -1,0 +1,93 @@
+---
+id: SPEC-20261126-reports-staged-guard
+title: "reports 폴더 아래의 추가·수정을 담은 커밋을 호스트 훅 가드가 거절해요"
+status: draft
+revision: 1
+created: 2026-11-26
+branch: spec/reports-staged-guard-20261126
+---
+
+# reports 폴더 아래의 추가·수정을 담은 커밋을 호스트 훅 가드가 거절해요
+
+## Intent
+
+사용자 지시(2026-11-25): "reports 커밋을 하면 안된다. 그리고 .moai-cli 제거하기로 하지 않나? reports는 ~/.moai/reports으로 모두 옮기고 제거해라". 추적 해제, `.gitignore`, 추적 파일 0개 스캔은 `SPEC-20261121-project-state-move` 가 착지했고, 커밋 시점의 거절은 그 SPEC 에서 빠져 이 SPEC 으로 왔어요(그 SPEC 의 D-8: 호스트 훅 가드). 지금은 `git add -f` 로 보고서를 다시 담아 커밋해도 막는 것이 없고, 스캔은 `check affected` 가 도는 때에야 걸려요. 이 SPEC 은 Claude Code 의 Bash 도구가 부르는 `git commit` 앞에서, 그 커밋이 가져갈 변경 가운데 루트의 상태 폴더 `reports` 아래 추가·수정이 있으면 거절해요. 삭제는 통과해요.
+
+NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engine.rs`)는 Bash 가드와 선택 가드 뒤에서 `issue/` 브랜치의 커밋만 청구 토큰을 검사해요. 커밋 내용을 보는 가드는 없어요. 저장소의 git `pre-commit` 은 `git diff --cached --check` 만 해요. `src/hooks.rs` 는 훅 목록을 만드는 파일이라 이 규칙의 자리가 아니에요.
+
+## Non-goals
+
+- 같은 명령 줄이 만들거나 옮겨 오는 파일(`cp`, 리다이렉션, `git mv`)을 훅 시점에 읽는 일: 아직 없어서 읽을 수 없어요.
+- `cd x && git commit` 의 `x` 를 따라가는 일(세션 폴더만 읽어요), 설정의 git alias, `--git-dir`·`--work-tree`·`GIT_INDEX_FILE`·`-p`·`--interactive`·`--pathspec-from-file` 형태.
+- merge·cherry-pick·revert·rebase·`commit-tree`·터미널에서 한 커밋: 훅 도구 밖이에요.
+- git 의 `pre-commit` 훅을 바꾸거나 설치하는 일.
+- 루트가 아닌 중첩 프로젝트의 상태 폴더, 예외 파일, 끄는 설정.
+- `.gitignore` 와 문서(`docs/`) 변경.
+
+## Requirements
+
+- REQ-1: When the changes a Bash `git commit` would take, read before the command line runs, include a change other than a deletion under a `reports` folder of a root state folder, the tool-preflight guard shall deny the call with one fixed sentence on every branch, a dry run included. · failure: none
+- REQ-2 (REQ-1): IF the changes under those folders are only deletions or renames out of them, THEN the guard shall add no refusal.
+- REQ-3: When a commit takes worktree changes through `-a`, `--all` or `-i`, the guard shall judge those changes as well as the whole staged set. · failure: none
+- REQ-4 (REQ-3): IF a query for worktree changes fails, THEN the guard shall decide from the staged changes it could read.
+- REQ-5: When an earlier `git add` or `git stage` on the same command line would stage an existing file under those folders, the guard shall deny the line whatever the later commit names. · failure: none
+- REQ-6: The guard shall judge each commit in the directory that its `-C` options name, reading that work tree's own index.
+- REQ-7: The guard shall match the folder prefix from the work-tree root without regard to ASCII case and without being changed by `diff.relative`.
+- REQ-8 (REQ-1): IF git cannot answer for the directory, THEN the guard shall add no refusal and leave the call to the other guards.
+- REQ-9: The tool-preflight capabilities answer shall name this guard and the commit forms it does not read.
+- REQ-10: When a commit names pathspecs without `-i`, the guard shall judge only the staged and worktree changes under those pathspecs. · failure: none
+
+## Acceptance
+
+- AC-1 (REQ-1): 임시 저장소에서 보고서를 담은 커밋이 거절되고 커밋 수가 그대로이며 허용되는 대조 커밋은 들어가요(`spec/` 브랜치와 첫 커밋 포함); 추가·수정·형식 변경·폴더 안으로의 이름 바꾸기, `--dry-run`, 같은 줄에서 담긴 것을 내리고 커밋하는 줄이 모두 거절돼요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli a_denied_report_commit_makes_no_commit`
+  verify: `cargo test --locked --offline --test hooks_reports_guard_cli add_modify_type_change_and_rename_in_are_refused`
+- AC-2 (REQ-2): 삭제, 폴더 밖으로의 이름 바꾸기, 비슷한 경로(`docs/reports/`)는 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli deletions_rename_out_and_other_paths_pass`
+- AC-3 (REQ-3, REQ-4, REQ-10): `-a`·`-am`·`--all`·`-i` 커밋과 보고서를 가리키는 pathspec 커밋은 거절되고, 담긴 보고서를 빼고 다른 경로만 적은 pathspec 커밋은 통과하며, heredoc 메시지·`-uall`·리다이렉션을 pathspec 으로 잘못 읽지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli commit_all_and_pathspec_changes_are_judged`
+- AC-4 (REQ-5): 같은 줄의 `git add`(`-f`, `-A`, `-u` 포함) 뒤 커밋이 거절되고, 아직 없는 파일만 담는 줄은 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli an_add_on_the_same_line_is_judged`
+- AC-5 (REQ-6): `git -C` 와 연결 워크트리는 자기 인덱스로 판정해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli dash_c_and_linked_worktrees_read_their_own_index`
+- AC-6 (REQ-7): 두 상태 폴더 이름이 대소문자와 무관하게, 하위 폴더에서 `diff.relative=true` 로 실행해도 걸려요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli both_folders_match_in_any_case_from_the_root`
+- AC-7 (REQ-8): 저장소가 아닌 폴더에서는 이 가드가 아무것도 거절하지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli an_unreadable_folder_adds_no_refusal`
+- AC-8 (REQ-9, REQ-1): capabilities 답이 이 가드와 읽지 않는 형태를 말하고, 기존 preflight 테스트가 질의 하나만큼 늘린 git 실행 횟수로 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli capabilities_name_the_reports_guard`
+  verify: `cargo test --locked --offline --test hook_dispatch_cli`
+
+## Scope
+
+- write: `.moai/specs/SPEC-20261126-reports-staged-guard/spec.md`, `src/hook_guards.rs`, `src/hook_engine.rs`, `tests/hooks_reports_guard_cli.rs`, `tests/hook_dispatch_cli.rs`
+- read-only: `src/hooks.rs`, `src/claim_verify.rs`, `src/state_root.rs`, `tests/reports_untracked.rs`, `tests/path_root_direct_sites.rs`
+- forbidden: 기존 거절 규칙을 약하게 하는 것, 실제 HOME 설정을 읽고 쓰는 것(테스트는 임시 HOME 만), 공용 파일을 범위에 넣는 것, 카드 번호를 SPEC id·가지·커밋에 쓰는 것
+
+## Plan
+
+1. 실패하는 테스트를 새 파일 `tests/hooks_reports_guard_cli.rs` 에 먼저 써요(임시 저장소, 임시 HOME).
+2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of`·`git_lookup` 을 재사용해요. 담긴 것 질의는 `git --no-optional-locks diff --cached --name-only -z --no-renames --no-relative --diff-filter=d`, 작업 트리 질의는 같은 것에서 `--cached` 를 빼요. 일반 커밋은 담긴 것 전체, `-a`·`-i` 는 작업 트리 질의를 더하고, pathspec 만 적은 커밋은 두 질의를 그 pathspec 으로 좁혀요. 같은 줄의 `git add` 는 그 pathspec 에 `ls-files --others` 를 더해요.
+3. `src/hook_engine.rs` 의 `tool_preflight_deny` 에서 identity 가드 뒤, `issue/` 브랜치만 보는 조기 반환 앞에 불러요. 거절은 `permissionDecision=deny`, 문장은 `MoAI tool-preflight:` 로 시작하는 고정 문장이고 로그에는 고정 이유만 남겨요.
+4. capabilities 답에 가드 이름과 읽지 않는 형태를 더하고, `tests/hook_dispatch_cli.rs` 의 git 실행 횟수 단정과 그 테스트 이름을 새 값에 맞춰요.
+5. `cargo fmt --all`, 표적 테스트(nextest 포함), 가드 뮤턴트, 위험 경로 실행, `check affected --card` 한 번. 위험 경로 실행: 만든 바이너리의 `moai hook-dispatch --host claude --event tool-preflight` 에 tool-preflight JSON 을 넣어 임시 저장소에서 거절과 통과를 보고, 스크립트는 `env -i` 로 스스로 다시 시작해 임시 HOME, 임시 `CLAUDE_CONFIG_DIR`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` 만 넣고 다른 설정 변수가 보이면 멈춰요.
+
+## Risks
+
+- **사용자 프로젝트에도 적용돼요(tier 2, 새 거절).** 훅을 설치한 모든 프로젝트에서 보고서 폴더를 커밋하면 거절돼요. 사용자 지시와 보고서 저장 위치(`~/.moai/reports/<project>/`)와 맞지만, HTML 보고서 스킬 묶음이 `.moai/reports/` 에 쓰는 프로젝트가 커밋하던 흐름은 막혀요.
+- 커밋 하나에 git 질의가 하나 이상 늘어요.
+- 훅은 실행 전 상태를 읽어요: 같은 줄에서 담긴 것을 내리고 커밋해도 거절돼요. 거절 문장이 따로 한 명령으로 내리라고 알려 줘요.
+- 같은 줄에서 보고서를 담고 다른 경로만 커밋해도 거절해요.
+- heredoc 메시지의 따옴표가 셸 분해를 깨뜨리면 본문이 pathspec 으로 읽힐 수 있어요: AC-3 의 테스트로 막아요.
+- 훅 시간 제한(10초)이나 엔진 오류는 막지 않아요. 착지한 바이너리를 설치해야 동작해요.
+
+## Decisions
+
+| id | decision | why | alternative |
+| --- | --- | --- | --- |
+| D-1 | 예외 파일 없음(`plan-audit/.gitkeep` 도 거절) | `SPEC-20261121-project-state-move` 의 REQ-11 이 추적 파일 0개를 예외 없이 정했고 지금도 0개예요. `.gitignore` 268~271줄은 그 파일을 아직 풀어 두지만 이 SPEC 은 그 파일을 안 바꿔요 | 그 경로 하나 예외(처음 선택지 글은 스캐폴드 파일 통과였어요) |
+| D-2 | 작업 트리 루트의 상태 폴더만 | 기존 `.gitignore` 와 스캔이 루트 기준이에요 | 중첩 폴더까지 |
+| D-3 | 같은 줄의 `git add` 도 판정 | 에이전트가 가장 자주 쓰는 형태라 빼면 가드가 쉽게 지나가져요 | `add -f` 글자만 거절하거나 범위 밖 |
+| D-4 | `cd x && git commit` 은 범위 밖 | 셸 이동을 안전하게 따라가는 장치가 없어요 | 글자 `cd` 구간만 따라가기 |
+| D-5 | git 이 답하지 못하면 통과 | 기존 identity 가드의 관례이고, 그런 폴더의 커밋은 대개 git 이 실패해요 | 거절 또는 묻기 |
+| D-6 | 훅을 설치한 모든 프로젝트에 적용 | 담긴 것이 있는데 폴더가 지워진 경우도 잡아요 | 상태 폴더가 있을 때만 |
+| D-7 | 끄는 설정 없음 | 보고서 커밋 금지는 사용자 지시예요 | HOME 설정 스위치 |
+| D-8 | 문서 변경 없음 | 카드 기준에 문서가 없어요 | `docs/hooks-generation.md` 에 한 줄 |
+| D-9 | 대소문자는 항상 무시 | 대소문자를 구별하는 파일 시스템에서 `.MOAI/Reports` 를 거절해도 해가 없고, 설정을 읽는 git 실행이 늘지 않아요 | `core.ignorecase` 를 따르기 |
+| D-10 | 기존 실행 횟수 테스트의 1→2, 5→6 | 담긴 것을 읽는 질의가 하나 필요해요. 늘어난 만큼만 바꾸고 단정은 그대로 정확한 수예요 | 상태 폴더가 있을 때만 질의 |
+
+## Result
+
+초안이에요. 구현은 승인 뒤에 해요.
