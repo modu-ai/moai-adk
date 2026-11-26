@@ -2139,6 +2139,9 @@ struct Prepared {
     /// Where each unquoted `$(…)`, `<(…)` or `>(…)` stands in `line`, from its first character
     /// to the one after its `)`.
     unquoted: Vec<(usize, usize)>,
+    /// Where each double-quoted word that holds a `$(…)` stands in `line`, from its opening quote
+    /// to the one after its closing quote, with the quotes inside the substitution matched.
+    quoted: Vec<(usize, usize)>,
 }
 
 impl Prepared {
@@ -2180,9 +2183,13 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
     let mut out = String::with_capacity(command.len());
     let mut beside = Vec::new();
     let mut quote: Option<char> = None;
-    // One entry per open `$(`: the quote around it, the parenthesis depth outside it, and where
-    // its text starts in `out`.
-    let mut substitutions: Vec<(Option<char>, usize, usize)> = Vec::new();
+    // One entry per open `$(`: the quote around it, the parenthesis depth outside it, where its
+    // text starts in `out`, and the double-quoted word it stands in ([`word_in_quotes`]).
+    let mut substitutions: Vec<(Option<char>, usize, usize, Option<(usize, bool)>)> = Vec::new();
+    // The double-quoted word of the current level: where its opening quote is in `out`, and
+    // whether a `$(…)` stands in it.
+    let mut word_in_quotes: Option<(usize, bool)> = None;
+    let mut quoted_words = Vec::new();
     let mut depth = 0usize;
     // The here-documents opened on this line.
     let mut pending: Vec<HereDoc> = Vec::new();
@@ -2218,10 +2225,24 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
                 continue;
             }
             '\'' if bare => quote = Some('\''),
-            '"' => quote = if bare { Some('"') } else { None },
+            '"' => {
+                if bare {
+                    quote = Some('"');
+                    word_in_quotes = Some((out.len(), false));
+                } else {
+                    quote = None;
+                    if let Some((start, true)) = word_in_quotes.take() {
+                        // The closing quote is written below.
+                        quoted_words.push((start, out.len() + 1));
+                    }
+                }
+            }
             '$' if next == Some('(') => {
+                if let Some(word) = word_in_quotes.as_mut() {
+                    word.1 = true;
+                }
                 out.push_str("$(");
-                substitutions.push((quote, depth, out.len()));
+                substitutions.push((quote, depth, out.len(), word_in_quotes.take()));
                 quote = None;
                 depth = 0;
                 i += 2;
@@ -2241,9 +2262,10 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
             ')' if bare => {
                 if depth > 0 {
                     depth -= 1;
-                } else if let Some((around, outer, start)) = substitutions.pop() {
+                } else if let Some((around, outer, start, word)) = substitutions.pop() {
                     quote = around;
                     depth = outer;
+                    word_in_quotes = word;
                     if around == Some('"') {
                         beside.push(out[start..].to_string());
                     } else {
@@ -2256,7 +2278,7 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
             '<' | '>' if bare && next == Some('(') => {
                 out.push(c);
                 out.push('(');
-                substitutions.push((quote, depth, out.len()));
+                substitutions.push((quote, depth, out.len(), word_in_quotes.take()));
                 depth = 0;
                 i += 2;
                 continue;
@@ -2369,22 +2391,29 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
         beside,
         doubtful,
         unquoted,
+        quoted: quoted_words,
     }
 }
 
-/// `text` read so that the words around an unquoted substitution stay in one command, which the
-/// word splitter would cut at its parentheses: the text with each outermost one standing as the
-/// word `_`, and before and after it what each one holds, with those inside it standing the same
-/// way.
+/// `text` read so that the words around a substitution stay in one command, which the word
+/// splitter would cut at the parentheses of an unquoted one and at the inner quotes of a
+/// double-quoted one: the text with each outermost unquoted substitution, and each double-quoted
+/// word that holds one, standing as the word `_`. Before and after it come the texts that each
+/// unquoted substitution holds, with those inside them standing the same way. What a quoted word
+/// holds is judged beside the line already ([`without_unrun_text`]).
 fn substitutions_as_words(text: &str) -> Vec<String> {
     let Prepared {
-        line, mut unquoted, ..
+        line,
+        unquoted,
+        quoted,
+        ..
     } = without_unrun_text(text, true);
-    unquoted.sort_unstable();
+    let mut spans: Vec<(usize, usize)> = unquoted.iter().chain(&quoted).copied().collect();
+    spans.sort_unstable();
     let words = |from: usize, to: usize| {
         let mut out = String::new();
         let mut at = from;
-        for &(start, end) in &unquoted {
+        for &(start, end) in &spans {
             if start >= at && end <= to {
                 out.push_str(&line[at..start]);
                 out.push('_');
