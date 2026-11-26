@@ -2140,7 +2140,8 @@ struct Prepared {
     /// to the one after its `)`.
     unquoted: Vec<(usize, usize)>,
     /// Where each double-quoted word that holds a `$(…)` stands in `line`, from its opening quote
-    /// to the one after its closing quote, with the quotes inside the substitution matched.
+    /// to the one after its closing quote, with the quotes inside the substitution matched, and
+    /// each ANSI-C word (`$'…'`), with its quote ended by the first `'` no backslash takes.
     quoted: Vec<(usize, usize)>,
 }
 
@@ -2222,6 +2223,16 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
                     out.extend(next);
                 }
                 i += 2;
+                continue;
+            }
+            // An ANSI-C word `$'…'`, in which `\'` does not end the quote. The line keeps it as
+            // written, and a reading with the word standing as `_` is made from its span.
+            '$' if bare && next == Some('\'') && ansi_c_end(&chars, i + 2).is_some() => {
+                let end = ansi_c_end(&chars, i + 2).unwrap_or(i + 1);
+                let start = out.len();
+                out.extend(&chars[i..=end]);
+                quoted_words.push((start, out.len()));
+                i = end + 1;
                 continue;
             }
             '\'' if bare => quote = Some('\''),
@@ -2397,8 +2408,9 @@ fn without_unrun_text(command: &str, keep: bool) -> Prepared {
 
 /// `text` read so that the words around a substitution stay in one command, which the word
 /// splitter would cut at the parentheses of an unquoted one and at the inner quotes of a
-/// double-quoted one: the text with each outermost unquoted substitution, and each double-quoted
-/// word that holds one, standing as the word `_`. Before and after it come the texts that each
+/// double-quoted one: the text with each outermost unquoted substitution, each double-quoted
+/// word that holds one, and each ANSI-C word (`$'\''` ends early for the splitter), standing as
+/// the word `_`. Before and after it come the texts that each
 /// unquoted substitution holds, with those inside them standing the same way. What a quoted word
 /// holds is judged beside the line already ([`without_unrun_text`]).
 fn substitutions_as_words(text: &str) -> Vec<String> {
@@ -2433,6 +2445,20 @@ fn substitutions_as_words(text: &str) -> Vec<String> {
         .chain([whole])
         .chain(held.iter().cloned())
         .collect()
+}
+
+/// The index of the quote that closes an ANSI-C word (`$'…'`) whose text starts at `from`: the
+/// first one no backslash takes.
+fn ansi_c_end(chars: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '\'' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 /// The index of the backtick that closes a substitution whose text starts at `from`: the first
@@ -2685,6 +2711,15 @@ fn names_long(arg: &str, option: &str) -> bool {
     arg.len() >= 5 && option.starts_with(arg)
 }
 
+/// [`names_long`] for an option that widens what a command takes, which also counts an
+/// abbreviation of three characters (`--f`): git accepts any prefix that no other option shares
+/// (`git add -h` of git 2.54.0 lists `--force`, `--all`, `--update` and `--no-ignore-removal`),
+/// and a prefix that names two options is an error git stops at, so counting it only refuses a
+/// line that would not run. A dry run is never counted so: it would let a real add through.
+fn names_widening(arg: &str, option: &str) -> bool {
+    arg.len() >= 3 && option.starts_with(arg)
+}
+
 /// Whether a root-relative path lies below the `reports` folder of a root state folder, the
 /// two folder names compared without regard to ASCII case.
 fn is_report_path(path: &[u8]) -> bool {
@@ -2840,9 +2875,9 @@ fn is_forcing_expansion(word: &str) -> bool {
 /// is a forcing expansion ([`is_forcing_expansion`]).
 fn added_reading_holds_a_report(dir: &Path, args: &GitArgs, expanded: bool) -> bool {
     let has = |letter: char, option: &str| {
-        args.letters.contains(&letter) || args.long.iter().any(|a| names_long(a, option))
+        args.letters.contains(&letter) || args.long.iter().any(|a| names_widening(a, option))
     };
-    if has('n', "--dry-run") {
+    if args.letters.contains(&'n') || args.long.iter().any(|a| names_long(a, "--dry-run")) {
         return false;
     }
     let update = has('u', "--update");
@@ -2886,10 +2921,10 @@ fn commit_takes_a_report(dir: &Path, rest: &[String]) -> bool {
 
 /// [`commit_takes_a_report`] for one reading of the arguments.
 fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
-    // Only the exact `--all`: `--allow-empty` starts with the same letters.
-    let all = args.letters.contains(&'a') || args.long.iter().any(|a| a == "--all");
+    // `--allow-empty` is not a prefix of `--all`, so only a cut of `--all` itself counts.
+    let all = args.letters.contains(&'a') || args.long.iter().any(|a| names_widening(a, "--all"));
     let include =
-        args.letters.contains(&'i') || args.long.iter().any(|a| names_long(a, "--include"));
+        args.letters.contains(&'i') || args.long.iter().any(|a| names_widening(a, "--include"));
     let paths = args.paths.as_slice();
     let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths);
     let worktree = |paths: &[String]| lists_a_changed_report(dir, paths);
@@ -2992,6 +3027,25 @@ fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path) -> bool {
     add_stages_a_report(cwd, &[add.to_string()]) || commit_takes_a_report(cwd, &["-a".to_string()])
 }
 
+/// The command that zsh runs after its precommand modifiers `noglob` and `nocorrect` and the
+/// loop word `repeat <count>`, which `claim_verify` does not read through: `name` and `args`
+/// with each such prefix taken off. A prefix with nothing after it is left as it is.
+fn without_zsh_prefixes(mut name: String, mut args: Vec<String>) -> (String, Vec<String>) {
+    loop {
+        // The words the prefix takes before the command: none, or the count of `repeat`.
+        let own = match name.as_str() {
+            "noglob" | "nocorrect" => 0,
+            "repeat" => 1,
+            _ => return (name, args),
+        };
+        if args.len() <= own {
+            return (name, args);
+        }
+        name = args[own].clone();
+        args.drain(..=own);
+    }
+}
+
 /// Whether a commit in one reading of a command line, its texts in order, would take a report.
 fn line_takes_a_report(texts: &[String], cwd: &Path) -> bool {
     let mut adds: Vec<(PathBuf, Vec<String>)> = Vec::new();
@@ -2999,6 +3053,7 @@ fn line_takes_a_report(texts: &[String], cwd: &Path) -> bool {
         .iter()
         .flat_map(|text| crate::claim_verify::shell_commands(text))
     {
+        let (name, args) = without_zsh_prefixes(name, args);
         if name != "git" {
             continue;
         }
