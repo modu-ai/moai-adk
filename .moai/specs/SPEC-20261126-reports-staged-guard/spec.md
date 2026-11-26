@@ -2,7 +2,7 @@
 id: SPEC-20261126-reports-staged-guard
 title: "reports 폴더 아래의 추가·수정을 담은 커밋을 호스트 훅 가드가 거절해요"
 status: draft
-revision: 1
+revision: 2
 created: 2026-11-26
 branch: spec/reports-staged-guard-20261126
 ---
@@ -35,20 +35,23 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 - REQ-7: The guard shall match the folder prefix from the work-tree root without regard to ASCII case and without being changed by `diff.relative`.
 - REQ-8 (REQ-1): IF git cannot answer for the directory, THEN the guard shall add no refusal and leave the call to the other guards.
 - REQ-9: The tool-preflight capabilities answer shall name this guard and the commit forms it does not read.
-- REQ-10: When a commit names pathspecs without `-i`, the guard shall judge only the staged and worktree changes under those pathspecs. · failure: none
+- REQ-10: When a commit names pathspecs without `-i`, the guard shall judge only the staged and worktree changes under those pathspecs in each reading of the line that REQ-11 and REQ-12 add. · failure: none
+- REQ-11 (REQ-1): When an `add` or `commit` argument starts with `#`, the guard shall also judge the arguments cut at that word and deny when any of those readings takes a report. · failure: none
+- REQ-12 (REQ-1): Where the guard cannot tell whether text on the command line runs, such as text after a `#` or the body of a here-document, it shall also judge the line with that text kept, leaving out only the body of a quoted here-document that forms a commit message, and deny when either reading takes a report. · failure: none
 
 ## Acceptance
 
 - AC-1 (REQ-1): 임시 저장소에서 보고서를 담은 커밋이 거절되고 커밋 수가 그대로이며 허용되는 대조 커밋은 들어가요(`spec/` 브랜치와 첫 커밋 포함); 추가·수정·형식 변경·폴더 안으로의 이름 바꾸기, `--dry-run`, 같은 줄에서 담긴 것을 내리고 커밋하는 줄이 모두 거절돼요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli a_denied_report_commit_makes_no_commit`
   verify: `cargo test --locked --offline --test hooks_reports_guard_cli add_modify_type_change_and_rename_in_are_refused`
 - AC-2 (REQ-2): 삭제, 폴더 밖으로의 이름 바꾸기, 비슷한 경로(`docs/reports/`)는 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli deletions_rename_out_and_other_paths_pass`
-- AC-3 (REQ-3, REQ-4, REQ-10): `-a`·`-am`·`--all`·`-i` 커밋과 보고서를 가리키는 pathspec 커밋은 거절되고, 담긴 보고서를 빼고 다른 경로만 적은 pathspec 커밋은 통과하며, heredoc 메시지·`-uall`·리다이렉션을 pathspec 으로 잘못 읽지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli commit_all_and_pathspec_changes_are_judged`
+- AC-3 (REQ-3, REQ-4, REQ-10, REQ-11): `-a`·`-am`·`--all`·`-i` 커밋과 보고서를 가리키는 pathspec 커밋은 거절되고, 담긴 보고서를 빼고 다른 경로만 적은 pathspec 커밋은 통과하며, heredoc 메시지·`-uall`·리다이렉션을 pathspec 으로 잘못 읽지 않아요. 예외로 `#` 으로 시작하는 낱말이 있으면 그 앞에서 자른 읽기도 판정해서, `git commit -m x -- '#notes.md'` 처럼 이름이 `#` 으로 시작하는 파일만 적은 커밋은 다른 보고서를 가져갈 수 있는 상태면 거절돼요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli commit_all_and_pathspec_changes_are_judged`
 - AC-4 (REQ-5): 같은 줄의 `git add`(`-f`, `-A`, `-u` 포함) 뒤 커밋이 거절되고, 아직 없는 파일만 담는 줄은 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli an_add_on_the_same_line_is_judged`
 - AC-5 (REQ-6): `git -C` 와 연결 워크트리는 자기 인덱스로 판정해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli dash_c_and_linked_worktrees_read_their_own_index`
 - AC-6 (REQ-7): 두 상태 폴더 이름이 대소문자와 무관하게, 하위 폴더에서 `diff.relative=true` 로 실행해도 걸려요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli both_folders_match_in_any_case_from_the_root`
 - AC-7 (REQ-8): 저장소가 아닌 폴더에서는 이 가드가 아무것도 거절하지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli an_unreadable_folder_adds_no_refusal`
 - AC-8 (REQ-9, REQ-1): capabilities 답이 이 가드와 읽지 않는 형태를 말하고, 기존 preflight 테스트가 질의 하나만큼 늘린 git 실행 횟수로 통과해요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli capabilities_name_the_reports_guard`
   verify: `cargo test --locked --offline --test hook_dispatch_cli`
+- AC-9 (REQ-12, REQ-1): 보고서가 담긴 상태에서 셸이 커밋을 실행하는 줄이 거절돼요: `$(date)#x`, `${x:- #}`, 백틱 안의 주석, `a\ #b` 뒤의 커밋, `if … then bash <<EOF`, `bash<<EOF`, `. /dev/stdin <<EOF`, `cat <<EOF | sh`, 따옴표 없는 본문의 `$(git commit …)`, `$((1<<2))` 다음 줄의 커밋. 커밋 메시지로 쓰는 따옴표 친 heredoc 본문은 pathspec 을 가리지 않아요 · verify: `cargo test --locked --offline --test hooks_reports_guard_cli text_the_shell_may_run_is_judged`
 
 ## Scope
 
