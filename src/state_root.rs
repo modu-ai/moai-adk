@@ -1988,6 +1988,35 @@ mod tests {
         assert_eq!(verdict(|_| {}).to_json()["legacy_root"], Value::Null);
     }
 
+    /// SPEC-20261123-home-state-retire REQ-16/REQ-18 (AC-13): the HOME verdict never looks at the
+    /// earlier HOME folder, so it makes no `lstat` call on `<home>/<earlier folder>/project.yaml`.
+    /// The project-level verdict ([`classify`]) keeps reporting that same folder.
+    #[test]
+    fn the_home_verdict_makes_no_call_on_the_earlier_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let h = tmp.path();
+        // `legacy_root` is judged on this folder name (the one `PROJECT_STATE_DIR` names); the
+        // HOME constant is not spelled here, so `home_state_paths_are_resolved_per_home` keeps
+        // counting only the places that mean the earlier HOME folder.
+        write(
+            h,
+            &format!("{}/project.yaml", crate::PROJECT_STATE_DIR),
+            "{}",
+        );
+        assert!(
+            classify(h).legacy_root,
+            "the project verdict still reports the folder"
+        );
+        assert!(
+            !classify_home(h).legacy_root,
+            "the HOME verdict reads nothing under the earlier folder"
+        );
+        assert!(
+            !classify_with(h, crate::home_state::home_go_markers).legacy_root,
+            "the HOME verdict table makes no call on the earlier folder either"
+        );
+    }
+
     /// SPEC-20261127-state-kept-narrowing AC-1: the narrow list is a second list; every folder in
     /// it is a kept first-level name, the first-level names are the same eleven as before, and the
     /// readers of the names (`is_kept`) answer the same for every name, kept or not.
