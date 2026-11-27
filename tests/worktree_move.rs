@@ -531,23 +531,25 @@ fn without_root_the_primary_project_place_holds_the_worktrees() {
 }
 
 /// #2835 D3, SPEC-20261122-worktree-place REQ-21: without `--root`, worktrees in the home
-/// worktree folder, in the earlier common root
-/// `<HOME>/.moai-cli/worktrees/<project key>/<name>` and in the Go generation's
-/// `<HOME>/.moai/worktrees/projects/<project>/<name>` are judged and kept — never moved.
+/// worktree folder and in the Go generation's `<HOME>/.moai/worktrees/projects/<project>/<name>`
+/// are judged and kept — never moved. A worktree under the earlier common root
+/// `<HOME>/.moai-cli/worktrees/<project key>/<name>` is no longer recognised (SPEC-20261123-
+/// home-state-retire REQ-18): it is an ordinary `other` worktree and a move candidate.
 #[test]
-fn new_old_root_and_go_place_worktrees_are_kept() {
+fn new_and_go_place_worktrees_are_kept_and_an_earlier_root_one_is_other() {
     let fx = fixture(&[]);
     let place = fx.home.join(".moai/worktrees");
     let at = [
-        (place.join("proj-here"), "here", "home"),
+        (place.join("proj-here"), "here", "home", "keep"),
         (
             fx.home.join(".moai-cli/worktrees/proj-0123456789ab/old"),
             "old",
-            "old_root",
+            "other",
+            "move",
         ),
-        (place.join("projects/proj/feat"), "feat", "go"),
+        (place.join("projects/proj/feat"), "feat", "go", "keep"),
     ];
-    for (wt, name, _) in &at {
+    for (wt, name, _, _) in &at {
         let branch = format!("issue/1-{name}");
         git(
             &fx.repo,
@@ -567,12 +569,12 @@ fn new_old_root_and_go_place_worktrees_are_kept() {
     );
     let v = envelope(&out);
     assert_eq!(v["ok"], json!(true), "{v}");
-    for (wt, name, location) in &at {
+    for (wt, name, location, action) in &at {
         let c = item(&v["result"], wt);
-        assert_eq!(c["action"], json!("keep"), "{name}: {c}");
+        assert_eq!(c["action"], json!(action), "{name}: {c}");
         assert_eq!(c["location"], json!(location), "{name}: {c}");
     }
-    assert_eq!(v["result"]["totals"]["move"], json!(0), "{v}");
+    assert_eq!(v["result"]["totals"]["move"], json!(1), "{v}");
 }
 
 /// #2846 audit N3: two worktrees whose folder names match (one under `.claude/worktrees/`,

@@ -1119,9 +1119,9 @@ fn worktree_place_move_default_root_is_the_primary_place() {
     assert_eq!(named["root"], json!(place), "{named}");
 }
 
-/// AC-14 (REQ-21): without `--root` a worktree in the place, at any depth, and one in each old
-/// home place is kept, and only the worktree outside them moves. Red today: the worktree in the
-/// place is planned for a move to the home folder.
+/// AC-14 (REQ-21): without `--root` a worktree in the place, at any depth, and one in the home
+/// or Go generation place is kept, and only the worktrees outside them move (one under the
+/// earlier common root is outside them since SPEC-20261123-home-state-retire REQ-18).
 #[cfg(unix)]
 #[test]
 fn worktree_place_move_keeps_the_place_and_the_old_places_without_a_root() {
@@ -1136,19 +1136,18 @@ fn worktree_place_move_keeps_the_place_and_the_old_places_without_a_root() {
             Some("home"),
         ),
         (
-            w.home.join(".moai-cli/worktrees/proj-0123456789ab/earlier"),
-            "earlier",
-            Some("old_root"),
-        ),
-        (
             w.home.join(".moai/worktrees/projects/proj/feat"),
             "feat",
             Some("go"),
         ),
     ];
+    // A worktree under the earlier common root is not recognised any more (SPEC-20261123-
+    // home-state-retire REQ-18): it is an ordinary `other` worktree and moves.
+    let earlier = w.home.join(".moai-cli/worktrees/proj-0123456789ab/earlier");
     for (path, branch, _) in &kept {
         pushed_worktree(&w, path, branch);
     }
+    pushed_worktree(&w, &earlier, "earlier");
     for from in [&w.repo, &here] {
         let plan = move_result(&w, from, None, None);
         for (path, branch, location) in &kept {
@@ -1160,9 +1159,12 @@ fn worktree_place_move_keeps_the_place_and_the_old_places_without_a_root() {
         }
         let clean = move_item(&plan, &w.repo.join(".moai-cli/worktrees/clean"));
         assert_eq!(clean["action"], json!("move"), "{plan}");
+        let moved_earlier = move_item(&plan, &earlier);
+        assert_eq!(moved_earlier["action"], json!("move"), "{plan}");
+        assert_eq!(moved_earlier["location"], json!("other"), "{plan}");
         assert_eq!(
             plan["totals"],
-            json!({"move": 1, "keep": kept.len(), "blocked": 1}),
+            json!({"move": 2, "keep": kept.len(), "blocked": 1}),
             "{plan}"
         );
     }

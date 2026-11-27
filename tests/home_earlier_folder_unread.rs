@@ -2,8 +2,8 @@
 //! AC-13, AC-18): no command opens, lists or follows a path under the earlier HOME state folder,
 //! and the three mover commands are gone.
 //!
-//! Every case uses a temporary HOME whose schema marker `<home>/.moai/moai.json` is made first,
-//! so the resolver answers `.moai`; the bait is then planted in the earlier folder and a read is
+//! Every case uses a temporary HOME whose schema marker is made first, so the resolver answers
+//! this generation's folder; the bait is then planted in the earlier folder and a read is
 //! judged by the bait showing up in an answer. The earlier folder's name is built from
 //! `moai_cli::HOME_STATE_DIR`, never spelled here. The real HOME is never read or written.
 #![cfg(unix)]
@@ -27,7 +27,8 @@ fn earlier(home: &Path) -> PathBuf {
     home.join(moai_cli::HOME_STATE_DIR)
 }
 
-/// A HOME whose resolver answers `.moai` (schema marker made) and whose earlier folder exists.
+/// A HOME whose resolver answers this generation's folder (schema marker made) and whose earlier
+/// folder exists.
 fn home_with_earlier_folder() -> (TempHome, PathBuf) {
     let h = TempHome::new();
     h.make_rust_generation();
@@ -286,9 +287,9 @@ fn never_reads_the_earlier_folder_worktree_move_plan() {
     let home = base.join("home");
     let root = home.join("common-root");
     fs::create_dir_all(&repo).unwrap();
-    fs::create_dir_all(home.join(".moai")).unwrap();
+    fs::create_dir_all(home.join(moai_cli::state_root::MOAI_DIR)).unwrap();
     fs::write(
-        home.join(".moai/moai.json"),
+        home.join(moai_cli::state_root::MOAI_DIR).join("moai.json"),
         moai_cli::state_root::marker_bytes("test", &[]),
     )
     .unwrap();
