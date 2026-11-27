@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261123-home-state-retire
 title: "The earlier HOME state folder <home>/.moai-cli is archived whole under <home>/.moai/archive by one confirmed step, and every command then resolves <home>/.moai and never reads the earlier folder"
-status: draft
+status: approved
 revision: 7
 created: 2026-11-23
+approval:
+  by: user
+  at: 2026-11-28
+  basis: "리더 노트 10937(USER-DECISION, 2026-11-27~28, 리더 세션의 질문 도구): 사용자가 직접 골랐어요 — 쓰기 검사를 먼저 넣음, 이동 명령을 지움, 정정 승인. 리더 노트 10939(USER-APPROVAL, 2026-11-28): 리더가 개정 6 대비 diff 를 읽어 그 답과 그에 딸린 REQ-25 뿐임을 확인했고, REQ-25 는 사용자가 따로 '포함해 승인 (Recommended)' 로 직접 골랐어요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. digest 는 SPEC-READY 노트 10938 의 커밋 a434298a37 에서 moai spec show 로 읽은 approval_digest 예요."
+  digest: "sha256:61728c8ea59c1ec5818ebbe100f44f9c4a33707ddd5b2fc8e5197c60342388bd"
 ---
 
 # 옛 HOME 상태 폴더 `<home>/.moai-cli` 는 읽지 않고, 확인 한 번으로 `<home>/.moai/archive/` 아래에 통째로 치워요
