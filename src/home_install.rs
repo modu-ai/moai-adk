@@ -684,62 +684,26 @@ pub fn plan(home: &Path, moai_home: Option<&str>, now: &str) -> Result<Value, St
     }))
 }
 
-/// The most install journals read; a journal folder with more is read for its newest this many
-/// and the older ones ignored (the reader is a lookup, never a gate).
-/// The apply refuses to write a journal past it, since the 65th would push the oldest one's ids
-/// out of the lookup.
+/// The most install journals a journal folder holds before the apply refuses to write another.
+/// The alias reader that once used this bound is empty now ([`committed_aliases`]); the apply
+/// keeps the limit until the mover commands are removed.
 pub(crate) const ALIAS_JOURNAL_LIMIT: usize = 64;
 
-/// An install id as `install::install_id` makes it: the lower-case hex of a SHA-256, 64 digits.
-/// A journal is a file in the user's HOME and its aliases become path parts under
-/// `installations/`, so a name of any other shape (`../x`, `a/b`, empty, long) is never used
-/// (audit 6884416142 B1).
-pub(crate) fn install_id_shaped(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// R5 (#2871 U3b): old install id to new install id, from the `committed` install journals in
-/// `<home>/<HOME_STATE_DIR>/home-install/`.
+/// R5 (#2871 U3b): old install id to new install id. The table is intentionally empty
+/// (SPEC-20261123-home-state-retire, REQ-25).
 ///
-/// The install id is a hash of the binary's canonical path, so moving a version folder to
-/// `~/.moai/versions` changes it, while the receipts keep the id they were written under. A
-/// reader that wants the receipt of a build asks for its earlier ids too. Only a committed
-/// journal counts: a pending or reverted one lends nothing, so a revert takes the ids back. The
-/// journal folder and every file are read by `lstat` first (a link lends nothing); a file that
-/// is not a valid journal, is of another `kind` or is unreadable is skipped, never an error.
-/// With no journal this is empty and every caller behaves as before. A later journal (by name)
-/// wins over an earlier one for the same old id. Reads names and JSON only.
-pub fn committed_aliases(home: &Path) -> BTreeMap<String, String> {
-    let dir = home.join(crate::HOME_STATE_DIR).join(JOURNAL_DIR);
-    let mut out = BTreeMap::new();
-    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-        return out;
-    }
-    let (names, _) = names_of(&dir);
-    let mut names: Vec<String> = names
-        .into_iter()
-        .filter(|n| n.starts_with(move_journal::PREFIX) && n.ends_with(".json"))
-        .collect();
-    names.sort();
-    // The newest journals count: a name is `move-journal-<stamp>`, so the sort is by time, and the
-    // aliases a recent move made are the ones a receipt lookup needs.
-    let oldest_kept = names.len().saturating_sub(ALIAS_JOURNAL_LIMIT);
-    for n in names.iter().skip(oldest_kept) {
-        let Ok(j) = move_journal::read_journal(&dir.join(n)) else {
-            continue;
-        };
-        if j.kind == KIND && j.state == move_journal::JournalState::Committed {
-            out.extend(
-                j.id_aliases
-                    .into_iter()
-                    .filter(|(old, new)| install_id_shaped(old) && install_id_shaped(new)),
-            );
-        }
-    }
-    out
+/// It once came from the `committed` install journals under the earlier state folder, so that a
+/// receipt written under an install id from before a version folder moved was found again. The
+/// earlier folder is never read any more: this opens no path under `home` at all, and a receipt
+/// left under an earlier install id is not inherited. The first `update` of a build at its new
+/// place writes a new receipt under its own id. The signature stays so that the callers in
+/// `install.rs`, `update.rs` and `update/extra_skill.rs` keep compiling.
+pub fn committed_aliases(_home: &Path) -> BTreeMap<String, String> {
+    BTreeMap::new()
 }
 
-/// The earlier install ids that `new_id` replaced, sorted. Empty with no committed journal.
+/// The earlier install ids that `new_id` replaced, sorted. Always empty, since
+/// [`committed_aliases`] is.
 pub fn earlier_ids_of(home: &Path, new_id: &str) -> Vec<String> {
     committed_aliases(home)
         .into_iter()
@@ -920,9 +884,10 @@ mod tests {
         format!("{:x}", Sha256::digest(tag.as_bytes()))
     }
 
-    /// R5 (#2871 U3b): only committed journals lend ids; a later one wins for the same old id.
+    /// R5 (#2871 U3b), flipped by REQ-25 of SPEC-20261123-home-state-retire: the table is empty
+    /// whatever the journals under the earlier folder hold, committed, pending or reverted.
     #[test]
-    fn committed_aliases_read_committed_journals_and_the_later_one_wins() {
+    fn committed_aliases_stay_empty_whatever_the_earlier_folder_journals_hold() {
         use move_journal::JournalState::{Committed, Pending, Reverted};
         let t = tempfile::tempdir().unwrap();
         let home = t.path();
@@ -935,23 +900,17 @@ mod tests {
         journal(&dir, "20261114T120000Z", Pending, &[(&c, &c1)]);
         journal(&dir, "20261114T130000Z", Reverted, &[(&d, &d1)]);
         let got = committed_aliases(home);
-        assert_eq!(got.get(&a), Some(&a2), "{got:?}");
-        assert_eq!(got.get(&b), Some(&b1), "{got:?}");
-        assert!(!got.contains_key(&c) && !got.contains_key(&d), "{got:?}");
-        assert_eq!(earlier_ids_of(home, &a2), vec![a.clone()]);
-        assert!(
-            earlier_ids_of(home, &a1).is_empty(),
-            "replaced by a later journal"
-        );
+        assert!(got.is_empty(), "{got:?}");
+        for new_id in [&a1, &a2, &b1, &c1, &d1] {
+            assert!(earlier_ids_of(home, new_id).is_empty(), "{new_id}");
+        }
     }
 
-    /// Audit 6884416142 B1: a journal is a file in the HOME, and an alias becomes a path part
-    /// under `installations/`. Only a SHA-256 in lower-case hex (64 digits) is an install id;
-    /// anything else lends nothing, key or value, and never fails the lookup.
+    /// Audit 6884416142 B1, flipped by REQ-25: a journal pair of any shape, well-formed or a path
+    /// part such as `../../elsewhere`, lends nothing, key or value, and never fails the lookup.
     #[test]
-    fn committed_aliases_lend_only_ids_shaped_like_an_install_id() {
+    fn committed_aliases_stay_empty_for_every_shape_of_pair() {
         use move_journal::JournalState::Committed;
-        assert!(install_id_shaped(&hid("x")));
         let good = hid("good");
         let upper = good.to_ascii_uppercase();
         let long = format!("{good}0");
@@ -982,16 +941,13 @@ mod tests {
         pairs.push((&old_id, &new_id));
         journal(&dir, "20261114T100000Z", Committed, &pairs);
         let got = committed_aliases(t.path());
-        assert_eq!(
-            got.into_iter().collect::<Vec<_>>(),
-            vec![(old_id.clone(), new_id.clone())],
-            "only the well-formed pair stands"
-        );
+        assert!(got.is_empty(), "even the well-formed pair lends nothing");
         assert!(earlier_ids_of(t.path(), &good).is_empty());
+        assert!(earlier_ids_of(t.path(), &new_id).is_empty());
     }
 
     /// A file that is not a journal, a journal folder that is a link and a bad file lend nothing
-    /// and never fail the lookup.
+    /// and never fail the lookup; a plain journal beside them lends nothing either (REQ-25).
     #[cfg(unix)]
     #[test]
     fn committed_aliases_skip_what_is_not_a_plain_journal() {
@@ -1007,7 +963,7 @@ mod tests {
         );
         fs::write(dir.join("move-journal-20261114T110000Z.json"), "{not json").unwrap();
         fs::write(dir.join("notes.txt"), "x").unwrap();
-        assert_eq!(committed_aliases(home).len(), 1);
+        assert!(committed_aliases(home).is_empty());
         // The same journal folder reached through a link lends nothing.
         let linked = tempfile::tempdir().unwrap();
         fs::create_dir_all(old_dir(linked.path())).unwrap();
@@ -1015,10 +971,10 @@ mod tests {
         assert!(committed_aliases(linked.path()).is_empty());
     }
 
-    /// The reader is a lookup with a bound: past the limit, the OLDEST journals are ignored, since
-    /// the aliases of a recent move are what a receipt lookup needs (#2871 U3c-pre, plan 5.3).
+    /// The reader once kept the newest journals up to a bound (#2871 U3c-pre, plan 5.3). With the
+    /// table empty (REQ-25) a folder past the limit lends nothing, newest or oldest.
     #[test]
-    fn committed_aliases_read_the_newest_journals_up_to_the_limit() {
+    fn committed_aliases_stay_empty_past_the_journal_limit() {
         use move_journal::JournalState::Committed;
         let t = tempfile::tempdir().unwrap();
         let dir = old_dir(t.path()).join(JOURNAL_DIR);
@@ -1032,17 +988,7 @@ mod tests {
             );
         }
         let got = committed_aliases(t.path());
-        assert_eq!(
-            got.len(),
-            ALIAS_JOURNAL_LIMIT,
-            "the oldest of {} is ignored",
-            ALIAS_JOURNAL_LIMIT + 1
-        );
-        assert!(!got.contains_key(&hid("old000")), "the oldest was read");
-        assert!(
-            got.contains_key(&hid("old001")),
-            "the 2nd oldest is the first kept"
-        );
-        assert!(got.contains_key(&hid("old064")), "the newest was not read");
+        assert!(got.is_empty(), "{} aliases lent", got.len());
+        assert!(earlier_ids_of(t.path(), &hid("new")).is_empty());
     }
 }
