@@ -553,7 +553,10 @@ fn classify_inner(
         Ok(m) if m.is_dir() => "folder",
         Ok(_) => "other",
     };
-    let legacy_root = regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
+    // @cc:careful `specs_as_absent` is true only for the project verdict ([`classify`]); the HOME
+    // verdicts must make no call on the earlier folder (SPEC-20261123-home-state-retire REQ-18).
+    let legacy_root = specs_as_absent
+        && regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
     let (go, found, entries) = if moai_dir == "folder" {
         let entries = fs::read_dir(&moai).map(|rd| rd.count() as u64).unwrap_or(0);
         (go_markers(&moai), rust_marker(&moai, accept), entries)
