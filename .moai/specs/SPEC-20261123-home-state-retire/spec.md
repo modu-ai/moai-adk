@@ -1,19 +1,27 @@
 ---
 id: SPEC-20261123-home-state-retire
 title: "The earlier HOME state folder <home>/.moai-cli is archived whole under <home>/.moai/archive by one confirmed step, and every command then resolves <home>/.moai and never reads the earlier folder"
-status: approved
-revision: 6
+status: draft
+revision: 7
 created: 2026-11-23
-approval:
-  by: user
-  at: 2026-11-27
-  basis: "리더 노트 10910(USER-APPROVAL, 2026-11-27, 리더 세션의 질문 도구): 사용자가 직접 골랐어요 — '승인, 릴리즈 전에 함 (Recommended)'(개정 6 승인, 요구 REQ-16..REQ-23 포함, 픽스처 이동은 다른 카드들이 그 파일을 놓은 뒤에, moai update 쪽은 기준 바이너리 이름 카드가 랜딩된 뒤에), D-7 (a), D-8 (a). D-9와 D-10은 그 질문의 둘째 항목으로 함께 승인됐어요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. digest 는 SPEC-READY 노트 10896 의 커밋 c1a1b22ea6 에서 moai spec show 로 읽은 approval_digest 예요."
-  digest: "sha256:2d1d6e556967846cbbdd7ca0bbec5af9fe707d9ec48383f231f01b739781c5b8"
 ---
 
 # 옛 HOME 상태 폴더 `<home>/.moai-cli` 는 읽지 않고, 확인 한 번으로 `<home>/.moai/archive/` 아래에 통째로 치워요
 
 ## Intent
+
+### 개정 7(2026-11-28) — 개정 6 을 읽은 코드에 맞춰 바로잡아요
+
+개정 6 은 사용자가 승인했어요(원장 노트 10910, 승인 블록은 커밋 `c9a734ed89`). 승인 뒤 연구가 읽은 코드와 어긋난 곳을 찾았고(원장 노트 10926), 사용자가 직접 골라 답했어요(원장 노트 10937, 2026-11-27~28). 이 개정이 바꾸는 것은 아래 여섯과 그에 따른 범위·기준·순서뿐이에요. 글이 바뀐 것은 REQ-18, AC-13, Scope, Plan, Risks 와 Decisions 의 D-7·D-14 이고, 새로 생긴 것은 REQ-24, REQ-25, AC-18, AC-19, D-15..D-17 이에요. 나머지 요구(REQ-1..REQ-11, REQ-14..REQ-17, REQ-19..REQ-23)와 기준(AC-1..AC-12, AC-14..AC-17)의 글은 개정 6 그대로예요. 이 초안은 draft 이고 승인 블록이 없어요: 리더가 개정 6 대비 diff 를 읽어 이 여섯뿐인지 확인한 뒤 승인 노트를 쓰고, 그 노트를 인용한 승인 블록을 그 뒤에 넣어요.
+
+1. E, D-7 의 새 값: 쓰기 검사를 먼저 넣어요. Go 세대·mixed·interrupted·refuse 판정의 `~/.moai` 를 가진 HOME 에 쓰는 곳이 지금 둘(`backup_root`, `ledger::check_home_ready`)뿐이고 약 20곳은 검사 없이 써서, 리졸버를 `.moai` 로 고정하면 v3(Go) 사용자의 폴더에 새 파일을 섞어 쓰게 돼요. 공통 쓰기 검사는 별도 카드와 별도 SPEC 이고(그 SPEC 은 따로 승인받아요), 이 SPEC 의 리졸버 고정(REQ-16)과 픽스처 이동(REQ-22)은 그 카드가 통합 가지에 랜딩된 뒤에만 랜딩해요(순서 게이트, Plan). 개정 6 의 D-7 (a)는 이 답으로 바뀌어요.
+2. B, 이동기를 지워요: `home-install-plan/apply/revert` 세 명령과 그 테스트, 도움말 항목을 지우고 `registration_blocked` 는 남겨요(REQ-24, AC-18). 이동기가 부르던 별칭 읽기 `committed_aliases` 는 빈 표를 답하게 해요(REQ-25, D-15; 이 한 가지는 선택지에 적히지 않은 딸린 결과예요).
+3. A, REQ-18 에 보관 명령 예외: `home-archive-plan/apply/revert`(`src/home_state_retire.rs`)는 옛 폴더를 나열하고 `lstat` 하고 옮기는 것이 존재 이유라서 REQ-18 에서 빠져요.
+4. C, 목록 밖의 직접 읽기 셋도 없애요: `key_vault.rs` 의 `.moai-cli/.env.glm`(`LEGACY_GLM_FILES`), `session.rs` 의 옛 키 파일 확인(`legacy_key_file`), `recovery.rs` 의 `<home>/.moai-cli/backups`(그 파일을 쥔 카드가 랜딩된 뒤).
+5. D, `worktree_move.rs` 가 알아보는 옛 `worktrees` 루트 읽기도 없애요(`old_root()`, 분류 `"old_root"`).
+6. G, AC-13 정정: `shim_check.rs:148-149` 는 `#[cfg(test)]` 안의 문자열 상수이고 프로덕션 읽기가 없어요. 소스의 옛 폴더 글자 수 표는 `allow.tsv` 가 아니라 `src/home_root.rs` 의 단위 테스트 `home_state_paths_are_resolved_per_home` 예요.
+
+코드 변경이라 본문이 그대로인 것: F, `classify_home` 이 HOME 판정에서 `<home>/.moai-cli/project.yaml` 을 `lstat` 하는 것을 없애요(REQ-16 의 "옛 폴더에 파일 시스템 호출 없음" 안이에요).
 
 ### 개정 6(조각 2) — 조각 1 이 이미 한 것과 이 개정이 더하는 것
 
@@ -57,6 +65,7 @@ approval:
 - Q3: D-7 과 D-8 을 어떻게 고를까요? → A: 사용자가 직접 골랐어요(같은 노트 10910): 둘 다 초안의 기본값 (a). D-7 은 `~/.moai` 를 쓰되 Go 세대·mixed·interrupted·refuse 판정 HOME 에 쓰는 것을 막는 기존 거절은 그대로 두고, D-8 은 보관하지 않은 옛 폴더를 알아보지도 않아요. 사용자는 문서와 릴리즈 노트로 보관 명령을 알게 돼요.
 - Q4: D-9 와 D-10(`moai update` 에 보관 층을 이 조각에 넣고 새 빌드 설치 뒤에만 보관)은요? → A: Q2 의 ② 로 함께 승인됐어요(노트 10910). `src/update.rs`·`src/bin_names.rs`·`src/install.rs` 를 쥔 카드가 랜딩된 뒤에 그 층을 만들어요.
 - Q5: 카드 기준 2 의 "old paths are still read" 절은 어떻게 읽나요? → A: 결정 6504 와 이 승인에 따라 "옛 폴더는 읽지 않는다(REQ-18)"로 읽어요(노트 10910, D-14 의 요청에 대한 리더의 답). 기준 2 는 "모든 명령이 `~/.moai` 로 풀리고, `~/.moai-cli` 는 읽지도 만들지도 않으며, `PATH` 안내를 보이고 셸 파일은 건드리지 않는다"예요.
+- Q6: 승인 뒤 연구가 찾은 어긋남(원장 노트 10926)은 어떻게 할까요? → A: 사용자가 직접 골랐어요(2026-11-27~28, 리더 세션의 질문 도구, 원장 노트 10937). E(Go 세대·mixed·interrupted·refuse HOME 의 쓰기, 검사 없는 쓰기 약 20곳): "쓰기 검사를 먼저 넣음 (Recommended)" — 개정 6 의 D-7 (a)는 이 답으로 바뀌고, 리졸버 고정은 쓰기 검사 카드가 랜딩되기 전에 랜딩하지 않아요. B(이동기): "이동 명령을 지움 (Recommended)". A·C·D·G(REQ-18 에 보관 명령 제외, 목록 밖의 직접 읽기 셋, `worktree_move` 옛 루트, AC-13 정정): "정정 승인 (Recommended)". F(`classify_home` 의 옛 폴더 `lstat` 제거)는 본문이 그대로인 코드 변경이라 승인된 REQ-16 안이에요(리더 답).
 
 ## Non-goals
 
@@ -84,12 +93,14 @@ approval:
 
 - REQ-16: The HOME resolvers `home_root::dir` and `home_root::path` shall answer `<home>/.moai` for every HOME — an empty one, one with only `<home>/.moai-cli`, one with both folders, one whose earlier folder is a link, one with a Go-generation `<home>/.moai`, one with a schema-1 and one with a schema-2 marker — making no file-system call on `<home>/.moai-cli`; what a writer does under a Go, mixed, interrupted or refused `<home>/.moai` is D-7 · failure: none — a resolver writes nothing
 - REQ-17: IF `<home>/.moai-cli` is absent or archived, THEN a command that writes HOME state shall create no `<home>/.moai-cli` and no folder of that name · failure: none — a command that cannot write under `<home>/.moai` stops with its own refusal, never falling back to the earlier name
-- REQ-18: Every command shall open, list or follow no path under `<home>/.moai-cli`, the key import of `src/update_keys.rs`, the mover of `src/home_install.rs`, the script of `src/shim_check.rs` and the worktree plan of `src/worktree_move.rs` included; the refusal list of `src/hooks.rs` keeps the folder name · failure: none — a removed read changes only what is no longer carried over (the vault is re-entered, REQ-21)
+- REQ-18: Every command shall open, list or follow no path under `<home>/.moai-cli`, the key import of `src/update_keys.rs`, the legacy key file lookups of `src/key_vault.rs` and `src/session.rs`, the prior-install backup lookup of `src/recovery.rs` and the worktree plan of `src/worktree_move.rs` included, except the archive commands `home-archive-plan`, `home-archive-apply` and `home-archive-revert`; the refusal list of `src/hooks.rs` keeps the folder name · failure: none — a removed read changes only what is no longer carried over (the vault is re-entered, REQ-21)
 - REQ-19: WHEN `moai update` runs on a HOME whose `<home>/.moai-cli` is a real folder, it shall show the archive preview of REQ-2 with the `PATH` guidance of REQ-6 and the notice of REQ-21 · failure: none — a preview writes nothing
 - REQ-20 (REQ-23): IF the archive preview is blocked, the token differs, the permission reference is missing, empty or a placeholder, or the install of the new build did not succeed, THEN `moai update` shall archive nothing and name the reason, leaving the update's own result as it would be without this step
 - REQ-21: The preview of `moai update` and of `home-archive-plan` shall say that the keys held in the earlier vault are not carried over and name `moai key-set glm --prompt`, without opening the vault or any file of the earlier folder · failure: none — text only
 - REQ-22: A test fixture that builds `<home>/.moai-cli` as the HOME's state shall build `<home>/.moai` through the resolver instead, in the same branch as REQ-16; a fixture that exists to prove the archive, a blocked case or the earlier layout stays, and its count in `tests/fixtures/state_folder_literals/allow.tsv` is not raised · failure: none — the scan table test and the whole Rust suite catch a missed fixture
 - REQ-23: WHEN `moai update` is given the confirm token of its archive layer (a layer beside `--confirm-home`, `--confirm-cleanup` and `--confirm-switch`) and a permission reference, it shall archive the folder as REQ-7 says, after the new build is installed under `<home>/.moai/versions` · failure: REQ-20 — the refusals of REQ-14 and REQ-20 keep every file where it is
+- REQ-24: The CLI shall offer no `home-install-plan`, `home-install-apply` or `home-install-revert` command, with their help entries, help golden lines and tests removed and the check `registration_blocked` kept · failure: the CLI's own refusal of an unknown command
+- REQ-25: The alias reader `committed_aliases` of `src/home_install.rs` shall answer an empty table without opening a path under `<home>/.moai-cli`, so that its callers in `src/install.rs`, `src/update.rs` and `src/update/extra_skill.rs` keep their signature · failure: none — a receipt written under an earlier install id is no longer inherited (the archive keeps it)
 
 ## Acceptance
 
@@ -109,40 +120,52 @@ approval:
 기준의 이름과 검증 명령은 RED 단계가 테스트를 쓰면서 확정해요. 아래 필터는 그 테스트가 달고 나올 이름이고, 이 초안 시점에는 아직 없는 테스트도 있어요(`not_run`).
 
 - AC-12 (REQ-16, REQ-17): 임시 HOME 에서 `home_root::dir`·`path` 가 빈 HOME, 옛 폴더만 있는 HOME, 둘 다 있는 HOME, 옛 폴더가 링크인 HOME, Go 세대 `<home>/.moai` HOME, schema-1·schema-2 표식 HOME, 읽을 수 없는 옛 폴더 HOME 모두에서 `.moai` 를 답해요. Intent 표의 네 테스트가 `.moai` 를 단언하도록 뒤집혀요. 빈 임시 HOME 에서 `install-inspect` 와 `key-set` 은 `<home>/.moai-cli` 를 만들지 않아요 · verify: `cargo nextest run --locked --offline --test path_root_default -E 'test(home_)'`
-- AC-13 (REQ-18): 옛 폴더에 볼트 항목·키 파일·`worktrees`·`path` 를 지어 둔 임시 HOME 에서 `update_keys` 의 계획, 이동기 명령, `shim_check` 가 만든 스크립트, `worktree_move` 의 계획이 그 폴더의 어떤 항목도 읽지 않고 행에 올리지 않아요. 소스의 옛 폴더 글자 수가 표(`allow.tsv` 와 스캔)에서 줄어요 · verify: `cargo nextest run --locked --offline --test state_folder_literal_scan` 와 새 테스트 `test(never_reads_the_earlier_folder_)`
+- AC-13 (REQ-18, REQ-25): 옛 폴더에 볼트 항목·키 파일(`.env.glm` 포함)·백업·`worktrees`·`path`·`home-install` 저널을 지어 둔 임시 HOME 에서 `update_keys` 의 계획, `key_vault` 와 `session` 의 옛 키 파일 확인, `recovery` 의 옛 백업 확인(그 파일을 쥔 카드가 랜딩된 뒤), `worktree_move` 의 계획, `committed_aliases` 가 그 폴더의 어떤 항목도 읽지 않고 행·표에 올리지 않아요. 소스의 옛 폴더 글자 수 표는 `src/home_root.rs` 의 단위 테스트 `home_state_paths_are_resolved_per_home` 이고 그 행이 읽기를 지운 파일마다 줄어요(`tests/state_folder_literal_scan.rs` 는 `tests/` 만 세요). `shim_check.rs` 에는 프로덕션 읽기가 없어서 검증 대상이 아니고, 테스트 안 문자열 상수 두 줄의 글자만 고쳐요 · verify: `cargo nextest run --locked --offline --test home_earlier_folder_unread`, `cargo nextest run --locked --offline --lib -E 'test(home_state_paths_are_resolved_per_home)'` 와 `cargo nextest run --locked --offline --test state_folder_literal_scan`
 - AC-14 (REQ-19, REQ-20, REQ-21, REQ-23): 임시 HOME 에 옛 폴더가 있을 때 `moai update` 가 보관 미리보기·`PATH` 안내·볼트 안내를 보이고, 확인 토큰과 참조가 맞을 때만 적용해요. 새 빌드 설치가 먼저 끝난 뒤에만 적용하고, 막힘·낡은 토큰·참조 없음·설치 실패에서는 아무것도 보관하지 않고 업데이트 결과가 그대로예요. 볼트 안내는 `moai key-set glm --prompt` 를 이름으로 대요 · verify: `cargo nextest run --locked --offline --test update_home_archive_cli`(새 테스트 파일)
 - AC-15 (REQ-22): HOME 상태를 옛 폴더로 짓던 픽스처가 `<home>/.moai` 를 짓고, 옛 배치를 일부러 짓는 픽스처의 수는 `allow.tsv` 에서 늘지 않아요. 전체 Rust 테스트가 초록일 때만 READY 예요(리더 결정 노트 7377) · verify: `moai check affected <base>..<head>` 와 리더의 전체 `cargo nextest run --locked --offline`
 - AC-16 (REQ-16..REQ-21): 위험한 길 — 머리에서 빌드한 바이너리로 던져 버릴 HOME 에서 `moai update`(미리보기, 파일을 연 자식 프로세스가 막는 경우, 적용, `home-archive-revert`, 두 번째 되돌리기), 표는 READY 노트에 · verify: 빌드한 바이너리를 `HOME=<temp>` 로 돌려 `moai update` 와 `moai home-archive-revert --home <temp>`(`moai update` 는 `--home` 옵션이 없고 HOME 을 환경에서 읽어요)
 - AC-17 (REQ-16..REQ-22): 이웃 — 바뀐 파일이 저장소 스캔·도움말·소스 목록 시험을 통과해요 · verify: `cargo nextest run --locked --offline --test help_layout --test state_folder_literal_scan --test source_manifest_facts --test next_flow_skill_scan` 와 `moai spec check SPEC-20261123-home-state-retire`
+- AC-18 (REQ-24): `moai home-install-plan`, `moai home-install-apply`, `moai home-install-revert` 는 모르는 명령으로 거절돼요. 도움말과 도움말 골든에 그 줄이 없고, `registration_blocked` 를 부르는 `ledger-register-plan/apply` 를 밟는 테스트(RED 단계가 `rg -l 'ledger-register-' tests` 로 찾아 이름을 확정해요)는 그대로 통과해요 · verify: 새 테스트 `cargo nextest run --locked --offline --test home_earlier_folder_unread -E 'test(the_mover_commands_are_gone)'`, `cargo nextest run --locked --offline --test help_layout` 와 RED 단계가 확정한 `ledger-register-` 테스트
+- AC-19 (REQ-16, REQ-22): 순서 게이트 — 리졸버 고정(REQ-16)과 픽스처 이동(REQ-22)을 담은 head 는 공통 쓰기 검사 카드가 통합 가지에 랜딩된 뒤에만 랜딩해요. 읽기 제거(REQ-18)와 이동기 삭제(REQ-24, REQ-25)는 그 전에 따로 제출해도 돼요 · verify: `moai card show C-613` 의 상태가 `done` 이고 그 카드의 랜딩 head 가 통합 가지의 조상이에요(리더가 랜딩 전에 읽어요)
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261123-home-state-retire/spec.md`
 - write: `src/home_state_retire.rs`, `src/ops/home_archive_plan.rs`, `src/ops/home_archive_apply.rs`, `src/ops/home_archive_revert.rs`, `src/help.rs`, `src/lib.rs`
-- write: `src/home_root.rs`, `src/state_root.rs`, `src/home_install.rs`, `src/update_keys.rs`, `src/shim_check.rs`, `src/worktree_move.rs`
+- write: `src/home_root.rs`, `src/state_root.rs`, `src/home_install.rs`, `src/update_keys.rs`, `src/shim_check.rs`, `src/worktree_move.rs`, `src/key_vault.rs`, `src/session.rs`
+- write: `src/home_install_apply.rs`, `src/ops/home_install_plan.rs`, `src/ops/home_install_apply.rs`, `src/ops/home_install_revert.rs`
+- write: `src/recovery.rs`
 - write: `src/update.rs`
-- write: `tests/home_state_retire_cli.rs`, `tests/path_root_default.rs`, `tests/update_home_archive_cli.rs`, `tests/state_folder_literal_scan.rs`
+- write: `tests/home_state_retire_cli.rs`, `tests/path_root_default.rs`, `tests/update_home_archive_cli.rs`, `tests/state_folder_literal_scan.rs`, `tests/home_earlier_folder_unread.rs`
+- write: `tests/home_install_plan_cli.rs`, `tests/home_install_apply_cli.rs`, `tests/home_install_go_retire.rs`, `tests/update_moved_receipts.rs`, `tests/process_scan_snapshot_cli.rs`, `tests/process_table_default.rs`, `tests/check_affected_card_areas.rs`, `tests/common/home.rs`, `tests/worktree_move.rs`, `tests/worktree_place_cli.rs`, `tests/key_vault_cli.rs`, `tests/home_env_readers.rs`
+- write: `tests/cli_diagnose.rs`, `tests/codex_home_update_removed.rs`, `tests/commit_identity_guard_2878.rs`, `tests/e2e_host_fixture.rs`, `tests/edit_diagnostics_cli.rs`, `tests/gate_schedule_cli.rs`, `tests/go_settings_cli.rs`, `tests/install_no_dead_ends.rs`, `tests/key_import_cli.rs`, `tests/language_set_cli.rs`, `tests/language_setting.rs`, `tests/language_three_questions.rs`, `tests/launcher_advisor_setting.rs`, `tests/launcher_key_vault.rs`, `tests/launcher_permissions_setting.rs`, `tests/path_root_direct_sites.rs`, `tests/recovery_cli.rs`, `tests/revert_twice_cli.rs`, `tests/session_check_language_cli.rs`, `tests/statusline_home_state.rs`
+- write: `tests/update_adopt_cli.rs`, `tests/update_cleanup_cli.rs`, `tests/update_cli.rs`, `tests/update_command_cli.rs`, `tests/update_git_hooks_cli.rs`, `tests/update_headver.rs`, `tests/update_home_layer_cli.rs`, `tests/update_hooks_cli.rs`, `tests/update_installed_by_name.rs`, `tests/update_keys_cli.rs`, `tests/update_known_good.rs`, `tests/update_known_good_replace.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/update_switch_cli.rs`, `tests/update_switch_layer.rs`, `tests/update_user_layer_cli.rs`, `tests/update_version_folders.rs`, `tests/card/release_suite.rs`
+- write: `tests/bin_names_cli.rs`, `tests/install_cli.rs`, `tests/hook_dispatch_cli.rs`, `tests/update_backup_replace.rs`, `tests/update_end_to_end_cli.rs`
+- write: `docs/design-review/appendix/operations/home_install_plan.md`, `docs/design-review/appendix/operations/home_install_apply.md`, `docs/design-review/appendix/operations/home_install_revert.md`, `tests/fixtures/help/all-60.txt`, `tests/fixtures/help/all-80.txt`, `tests/fixtures/help/all-dumb.txt`
 - write: `docs/design-review/appendix/operations/home_archive_plan.md`, `docs/design-review/appendix/operations/home_archive_apply.md`, `docs/design-review/appendix/operations/home_archive_revert.md`, `tests/fixtures/help/all.txt`, `tests/fixtures/state_folder_literals/allow.tsv`
-- read-only: `src/bin_names.rs`, `src/install.rs`, `src/hooks.rs`, `src/recovery.rs`, `src/host_home.rs`, `src/home_retire.rs`, `src/move_journal.rs`, `src/home_state.rs`, `src/home_layout.rs`
+- read-only: `src/bin_names.rs`, `src/install.rs`, `src/hooks.rs`, `src/host_home.rs`, `src/home_retire.rs`, `src/move_journal.rs`, `src/home_state.rs`, `src/home_layout.rs`
 - forbidden: the real HOME and anything under `<home>/.moai-cli`, shell profile files, the Go repository, a card number in a file name, SPEC id, branch or commit
 
 쓰기 목록의 설명(목록 안에 두면 `card take` 가 항목을 경로로 읽지 못해 거절해요; 2026-11-27 의 거절 글):
 
 - `src/lib.rs` 는 `pub mod` 한 줄이에요. `src/help.rs` 는 세 명령의 도움말(조각 1)과 `moai update` 의 새 층 한 줄이에요. `src/home_root.rs` 는 리졸버(REQ-16, REQ-17)와 표의 보관 모듈 행이에요. `src/state_root.rs` 는 `Unknown::OnlyRustNames` 도우미 삭제와 리졸버가 더는 부르지 않는 `resolves_to_moai` 의 HOME 쪽 호출 정리예요.
 - `src/update.rs` 는 `moai update` 에 보관 층을 거는 곳이고 C-604 가 쥐고 있어요. 그 카드가 착지하기 전에는 쓰지 않아요(공유 파일이면 `card line-lease`, 아니면 C-604 착지 뒤에 이 카드의 범위로).
-- HOME 상태를 옛 폴더로 짓는 픽스처 파일(REQ-22)은 위 목록에 없어요. 그 목록은 RED 단계가 `tests/fixtures/state_folder_literals/allow.tsv` 에서 HOME 쪽을 가려서 만들고, 쓰기 전에 `card scope` 로 더해요. 다른 카드가 쥔 파일은 그 카드가 놓은 창에서만 건드려요(Risks).
+- 개정 7 이 더한 목록: HOME 상태 픽스처 46개 파일(REQ-22; 연구가 `allow.tsv` 의 185개 파일을 읽어 H 42개와 P 쪽 H 부분 4개로 가렸어요, 2026-11-27 읽음, 실행으로 재지 않았어요)과 이동기 삭제(REQ-24)에 딸려 고칠 파일(`tests/process_scan_snapshot_cli.rs`, `tests/process_table_default.rs`, `tests/check_affected_card_areas.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`, 도움말 골든 네 개와 이동기 도움말 문서 셋; `src/help.rs`·`src/lib.rs` 의 해당 줄은 공유 파일이라 `card line-lease` 로 고쳐요). 파일 이름은 2026-11-28 에 `rg` 로 읽어 모은 값이고, RED 단계가 빠진 것을 찾으면 이유를 적어 `card scope` 로 더해요.
+- 다른 카드가 쥔 파일은 그 카드가 랜딩된 뒤에만 써요: `src/recovery.rs`·`tests/update_backup_replace.rs`(C-575), `src/update.rs`·`tests/bin_names_cli.rs`·`tests/install_cli.rs`(C-604), `tests/hook_dispatch_cli.rs`(C-557), `tests/update_end_to_end_cli.rs`(C-299), `tests/cli_diagnose.rs`·`tests/home_env_readers.rs`(C-409). 랜딩 순서는 리더가 맞춰요.
+- `tests/install_script_test.py` 는 옛 리졸버 규칙을 파이썬으로 흉내 내요. 이 저장소는 파이썬을 쓰거나 고치지 않으므로 이 SPEC 의 쓰기 목록에 없고, 리졸버 고정 뒤 그 테스트가 어떻게 되는지는 READY 노트에 적어 리더가 정해요.
 - `tests/update_home_archive_cli.rs` 는 새 파일이에요. `tests/fixtures/help/all.txt` 는 `all-60.txt`·`all-80.txt`·`all-dumb.txt` 와 함께 도움말 골든이에요(공유 파일이면 `card line-lease`).
 
 ## Plan
 
 1. RED: `tests/home_state_retire_cli.rs`, run on the tip so it fails for the missing command; the repair round adds the cases of AC-10 first (the crash window fails before the fix).
 2. GREEN part 1: `src/home_state_retire.rs` (plan, apply, revert on `move_journal` with kind `state-retire`, token, in-use and running-binary checks) and the three op files. `<home>/.moai/archive` gets a row in the HOME name table if the table test asks for it.
-3. (조각 1 은 여기까지 랜딩 완료.) 조각 2 의 순서(개정 6, 초안; 승인을 받은 뒤에만 시작해요):
+3. (조각 1 은 여기까지 랜딩 완료.) 조각 2 의 순서(개정 7; 승인을 받은 뒤에만 시작해요. 개정 6 이 이미 덮는 일, 곧 REQ-18 목록 안의 읽기 제거와 `classify_home` 정리는 개정 6 승인으로 지금 시작해도 돼요):
    1. 이 개정을 커밋하고 카드에 SPEC-READY 로 알려요. 승인 기록은 사용자 선택을 인용한 리더 노트로만 와요.
-   2. RED: `tests/path_root_default.rs` 의 네 테스트를 `.moai` 단언으로 뒤집고, `never_reads_the_earlier_folder_*` 와 `tests/update_home_archive_cli.rs` 를 쓰고, `allow.tsv` 에서 HOME 상태 픽스처와 옛 배치 픽스처를 가려 픽스처 목록을 만들어요. 팁에서 실패하는 것을 봐요(`moai tdd red`).
-   3. GREEN a: 리졸버(REQ-16, REQ-17), 읽기 지점 제거(REQ-18), 픽스처 이동(REQ-22)을 한 가지에서 해요. 전체 Rust 테스트가 초록일 때만 다음으로 가요(노트 7377).
-   4. GREEN b: `moai update` 의 보관 층(REQ-19..REQ-21). `src/update.rs` 를 쥔 C-604 가 착지한 뒤에 해요.
-   5. 위험한 길(AC-16)과 가드 뮤턴트(새 가드 테스트마다 하나), 같은 head 의 `check affected` 영수증, READY.
+   2. RED: `tests/path_root_default.rs` 의 뒤집을 테스트를 `.moai` 단언으로 바꾸고, `tests/home_earlier_folder_unread.rs`(`never_reads_the_earlier_folder_*`, `the_mover_commands_are_gone`)를 쓰고, 픽스처 목록을 확정해요. 팁에서 실패하는 것을 봐요(`moai tdd red`).
+   3. 제출 조각 1 (쓰기 검사 카드를 기다리지 않아요): 읽기 제거(REQ-18: `update_keys`, `key_vault`, `session`, `worktree_move`, 그리고 `recovery` 는 C-575 랜딩 뒤), 이동기 삭제(REQ-24), `committed_aliases` 비우기(REQ-25), `classify_home` 의 옛 폴더 `lstat` 제거. 이 조각의 픽스처는 이동기·읽기 테스트의 삭제·수정뿐이에요.
+   4. 제출 조각 2 (공통 쓰기 검사 카드가 통합 가지에 랜딩된 뒤에만, AC-19): 리졸버 고정(REQ-16, REQ-17)과 픽스처 이동(REQ-22)을 한 가지에서 해요. 전체 Rust 테스트가 초록일 때만 READY 예요(노트 7377). 리졸버 고정은 그 전에 브랜치에서 준비해 둘 수 있지만 제출하지 않아요. 다른 카드가 쥔 파일은 그 카드 랜딩 뒤에 NeXT 위에서 고쳐요.
+   5. 제출 조각 3: `moai update` 의 보관 층(REQ-19..REQ-21, REQ-23). `src/update.rs` 를 쥔 카드가 착지한 뒤에 해요.
+   6. 위험한 길(AC-16)과 가드 뮤턴트(새 가드 테스트마다 하나), 같은 head 의 `check affected` 영수증, 조각마다 READY.
 4. Dangerous path: build the binary in the worktree and run preview, apply with a held-open child, revert in a throwaway HOME.
 
 ## Risks
@@ -157,7 +180,9 @@ approval:
 - 리졸버를 뒤집은 HOME 에 보관하지 않은 옛 폴더가 남아 있으면 그 폴더의 버전·런처·볼트·영수증이 모든 명령에게 보이지 않아요(REQ-16). 그때 명령이 무엇을 하는지는 D-8 이에요. 이 위험은 `moai update` 가 보관을 하기 전에 새 빌드를 받은 사용자에게 생겨요(읽은 것, 재현하지 못했어요).
 - 보관 단계는 새 빌드가 `<home>/.moai/versions` 아래 먼저 깔린 뒤에만 돌아야 해요. 안 그러면 실행 중인 런처가 보관 폴더 안으로 사라져요(D-4 가 막지만 순서는 설치 경로가 정해요: `src/install.rs`, `src/bin_names.rs`, `src/update.rs`). 이 파일들을 C-604(설치의 기준 바이너리 이름 `moai`, active)가 쥐고 있어요.
 - 볼트의 키는 보관된 폴더에 남아서 어떤 명령도 못 읽어요. 사용자는 `moai key-set glm --prompt` 로 다시 넣어야 해요(6504 의 선택). 이 사실을 미리보기가 말하지 않으면 키가 사라진 것으로 보여요(REQ-21).
-- Go 세대 `<home>/.moai`(표식 없음) HOME 과 판정이 mixed·interrupted·refuse 인 HOME 에서 리졸버가 `.moai` 를 답하면 Rust 가 Go 폴더 쪽을 쓰게 돼요. 기존 테스트가 "Go's ~/.moai is never written" 를 고정하고 `backup_root` 가 그 판정들을 거절해요. 두 가지가 함께 성립하지 않아서 D-7 에서 골라요. 읽어서 안 것이고 실행으로 재현하지 않았어요.
+- Go 세대 `<home>/.moai`(표식 없음) HOME 과 판정이 mixed·interrupted·refuse 인 HOME 에서 리졸버가 `.moai` 를 답하면 Rust 가 Go 폴더 쪽을 쓰게 돼요. 기존 테스트가 "Go's ~/.moai is never written" 를 고정하고 `backup_root` 가 그 판정들을 거절해요. 두 가지가 함께 성립하지 않아서 D-7 에서 골랐어요. 개정 7 의 읽은 것: 그런 HOME 을 거절하는 쓰기는 `backup_root`(`src/home_root.rs:61-64`)와 `ledger::check_home_ready`(`src/ledger/open.rs:245-248`) 둘뿐이고 약 20곳은 검사 없이 써요(2026-11-27 읽음, 실행으로 재현하지 않았어요). 그래서 공통 쓰기 검사를 먼저 넣고 리졸버 고정은 그 뒤에 랜딩해요(D-7, AC-19).
+- 이동기 삭제(REQ-24)는 세 명령과 그 테스트(단위 17개, 통합 약 87개를 읽은 값)와 도움말 골든을 지워서 변경이 크고, 공유 파일 `src/help.rs`·`src/lib.rs` 와 도움말 골든을 건드려요. 지우기 전에 `rg` 로 부르는 곳을 다시 세고, 지운 뒤 `help_layout` 과 `ledger-register-` 테스트로 이웃을 봐요(AC-18). `committed_aliases` 를 비우면(REQ-25) 이전 설치 id 로 남은 영수증을 새 id 의 빌드가 이어받지 못해 `install-inspect` 가 `self` 대신 `stale_receipt` 를 보일 수 있어요(코드를 읽고 추정한 것, 실행으로 재현하지 않았어요).
+- `worktree_move.rs` 의 옛 루트를 지우면 `<home>/.moai-cli/worktrees/…` 의 워크트리가 "keep" 에서 "move 후보"로 바뀌어요(읽고 추정한 것). 보관이 먼저 그 폴더를 치우므로 실제로는 거의 닿지 않아요.
 - 픽스처 이동은 파일 185개 · 글자 1,658번에 닿아요(`allow.tsv` 읽음). 이 가운데 다른 카드가 쥔 파일이 있어요: C-299(`src/main.rs`, `tests/update_end_to_end_cli.rs`, `tests/project_update_*`), C-330(`tests/project_ci_*`), C-409(`src/home_state.rs`, `src/apply.rs`, `src/identity.rs`, `tests/home_env_readers.rs`), C-557(`src/hooks.rs`), C-575(`src/recovery.rs`, `tests/recovery_cli.rs`, `tests/update_backup_replace.rs`), C-604(`src/update.rs`, `src/bin_names.rs`, `src/install.rs`, `tests/install_cli.rs`). 지금 예약 범위를 읽은 값이고 시간이 지나면 달라져요. 6507 이 말한 "다른 레인이 그 파일을 쥐지 않는 창"이 필요해요. 창 없이 시작하면 한 파일을 두 카드가 써요.
 - 전체 Rust 테스트가 초록이어야 착지할 수 있다는 규칙 때문에(노트 7377), 픽스처 이동이 하나라도 빠지면 이 조각은 READY 가 안 돼요. 첫 시도가 `check affected` 에서 28개, 전체에서 약 200개를 빨갛게 했어요.
 - 이 기계의 실제 `~/.moai-cli` 와 `~/.moai` 는 읽지도 옮기지도 않아요(리더 노트 10871). 그래서 실제 HOME 에서의 동작은 모두 `not_run` 이고 임시 HOME 의 Rust 테스트와 위험한 길 실행만 증거예요.
@@ -172,14 +197,17 @@ approval:
 | D-4 | The move stops while a process uses the folder or the running binary is inside it | A launcher inside the archived folder would break the session that runs the step | none |
 | D-5 | The manifest stays written before the journal; a manifest of this step, HOME and stamp with no journal is taken as the rerun's own and replaced by one rename | `move_journal::apply` publishes the journal and moves in one call, so the manifest cannot be written between the two; the audit found a rerun of the same clock refused after a stop in that window (repair of the audit of slice 1) | Make the window impossible by writing the manifest after the journal once `move_journal` offers a hook |
 | D-6 | Every manifest, the first and the replacement, goes through one helper: remove what stands at `<manifest>.json.tmp` (`remove_file` takes a link away, never its target), write the whole file there with `create_new`, then publish by `hard_link` (first manifest, the name must be free) or `rename` (this step's own earlier manifest) | The delta audit found the replacement opening the temporary name with create and truncate, which follows a planted link (NB1), and the first manifest written in place, so a kill left an empty file in 3 of 10 runs (R-N1) | Write in place again (not advised: both findings return) |
-| D-7 | 승인 때 골라요 — Go 세대·mixed·interrupted·refuse 판정의 `<home>/.moai` 를 가진 HOME: (a) 리졸버는 `.moai` 를 답하고 쓰는 쪽의 기존 거절(`backup_root` 가 그 판정을 거절)은 그대로 둬요 — 기본. (b) 그런 HOME 에서는 리졸버가 `.moai` 를 답하되 첫 쓰기 전에 `moai update` 의 기존 `--confirm-home` 층(Go 항목을 `~/.moai-go-retired/` 로 치움)을 먼저 하라고 거절해요. (c) 그런 HOME 은 옛 이름을 계속 답해요(6504 와 어긋나서 권하지 않아요) | 6504 는 리졸버가 `~/.moai` 만 답한다고 해요. 기존 테스트 `home_with_a_go_state_folder_and_no_earlier_folder_stays_on_the_earlier_name` 은 그 반대를 고정해서 어느 쪽이든 그 테스트는 바뀌어요. (a)는 Go 폴더에 쓰지 않는 안전 규칙을 쓰는 쪽에서 지키고, 읽기 쉬운 거절 글이 필요해요 | (a)→(b) 는 거절 글 한 곳, (c)로 되돌리면 6504 를 어겨요 |
+| D-7 | Go 세대·mixed·interrupted·refuse 판정의 `<home>/.moai` 를 가진 HOME: 쓰기 검사를 먼저 넣어요. HOME 에 쓰는 곳들이 공통으로 거치는 검사 하나(별도 카드와 별도 SPEC, 그 SPEC 은 따로 승인받아요)가 그런 HOME 에서 쓰기 전에 멈추고 `moai update` 의 정리 단계(`--confirm-home`)를 안내해요. 리졸버 고정(REQ-16)과 픽스처 이동(REQ-22)은 그 카드가 통합 가지에 랜딩된 뒤에만 랜딩해요(AC-19). 개정 6 의 (a)는 이 값으로 바뀌었어요 | 사용자가 직접 골랐어요(원장 노트 10937, 2026-11-27~28, 선택지 "쓰기 검사를 먼저 넣음 (Recommended)"; 다른 선택지는 그대로 진행, 폴더 고정을 릴리즈 뒤로). 근거: 그런 HOME 을 거절하는 쓰기가 둘뿐이고 약 20곳은 검사 없이 써서, 고정하면 v3(Go) 사용자의 폴더에 새 파일을 섞어 쓰게 돼요(원장 노트 10926). 기존 테스트 `home_with_a_go_state_folder_and_no_earlier_folder_stays_on_the_earlier_name` 은 어느 쪽이든 바뀌어요 | 검사 카드를 기다리지 않고 고정하려면 새 결정이 필요해요(사용자) |
 | D-8 | 승인 때 골라요 — 보관하지 않은 옛 폴더가 남은 HOME 에서 다른 명령이 하는 일: (a) 옛 폴더를 건드리지도 알아보지도 않고 `.moai` 만 써요 — 기본(6504 그대로). (b) `moai update` 의 미리보기에서만 `lstat` 한 번으로 존재를 알아보고 보관 층을 안내해요(파일을 열거나 나열하지 않아요) | 6504 는 읽기를 막고, 존재 확인은 읽기가 아니에요. 이미 `home-archive-plan` 이 같은 `lstat` 을 해요 | (b)→(a) 안내 한 곳을 지워요 |
 | D-9 | `moai update` 에 보관 층을 거는 것을 이 조각에 넣어요(`--confirm-<층>` 토큰은 기존 층들과 같은 꼴). 넣지 않는 대안은 독립 명령 둘만 두는 것 | 사용자 선택 노트 10871 의 설명이 "옛 폴더를 가진 기존 사용자가 첫 릴리즈에서 한 폴더로 정리돼요" 라서 업데이트 길이 없으면 그 사용자는 명령을 따로 알아야 해요. 조각 1 의 걸림돌이던 `src/update.rs` 의 C-381 은 done 이에요 | D-2 로 돌아가 층을 빼요 |
 | D-10 | 보관 층은 새 빌드의 설치(`<home>/.moai/versions`)가 끝난 뒤에만 돌아요. 이동기 `home-install-*` 의 옛 폴더 읽기는 6507 대로 없애고, 별칭 읽기(`earlier_ids_of`, `committed_aliases`)와 `src/update.rs` 의 호출은 C-604 가 착지한 뒤에 정리해요 | 설치 전에 보관하면 실행 중인 런처가 사라져요(D-4). `src/update.rs`·`src/bin_names.rs`·`src/install.rs` 는 C-604 가 쥐고 있어요 | 별칭 읽기를 이 조각에서 지우려면 C-604 착지를 기다려요 |
 | D-11 | 볼트는 옮기지 않아요. 키는 `moai key-set glm --prompt` 로 다시 넣고 미리보기가 그렇게 말해요(REQ-21). 보관은 아무것도 지우지 않으니 보관 폴더가 곧 백업이고, 그것을 지우는 일은 사용자가 따로 골라요 | 사용자 결정 6504 (3) | 없음(6504) |
 | D-12 | 픽스처 이동은 리졸버 변경과 같은 가지에서 하고 전체 Rust 테스트가 초록일 때만 READY 예요. 옛 배치를 일부러 짓는 픽스처(보관 시험, 막힘 시험, 옛 배치 시험)는 남기고 그 글자 수는 `allow.tsv` 에서 늘리지 않아요 | 노트 7377 (리졸버만 바꾼 첫 head 는 착지하지 못했어요) | 없음(규칙) |
 | D-13 | 뒤집을 기존 시험 넷은 `tests/path_root_default.rs` 의 `home_with_only_its_earlier_folder_stays_on_it`, `home_with_both_folders_and_no_marker_stays_on_the_earlier_one`, `home_with_a_go_state_folder_and_no_earlier_folder_stays_on_the_earlier_name`, `home_link_as_the_earlier_folder_counts_as_present` 예요(이름은 RED 단계가 다시 센다) | Intent 의 표 | 없음 |
-| D-14 | 카드 C-199 의 기준 2 문구("old paths are still read")는 사용자 결정 6504 와 어긋나서, 레인이 좁히거나 충족으로 적지 않고 리더가 카드에서 고쳐 써 주기를 요청해요. 고쳐 쓴 문구가 오기 전에는 이 SPEC 의 Result 가 기준 2 를 절별로 적어요 | 지난 규칙: 예외 줄이 기준을 좁히지 않아요(C-565 FAIL) | 없음 |
+| D-14 | 카드 C-199 의 기준 2 문구("old paths are still read")는 사용자 결정 6504 와 어긋나서, 레인이 좁히거나 충족으로 적지 않고 리더가 카드에서 고쳐 써 주기를 요청해요. 고쳐 쓴 문구가 오기 전에는 이 SPEC 의 Result 가 기준 2 를 절별로 적어요(개정 7: 원장 노트 10910 이 "옛 폴더는 읽지 않는다(REQ-18)"로 읽으라고 답했어요) | 지난 규칙: 예외 줄이 기준을 좁히지 않아요(C-565 FAIL) | 없음 |
+| D-15 | 이동기 `home-install-plan/apply/revert` 를 지워요. `registration_blocked` 는 남겨요. 이동기가 부르던 별칭 읽기 `committed_aliases` 는 시그니처를 그대로 두고 빈 표를 답해요(REQ-25); 그 호출부(`install.rs`, `update.rs`, `update/extra_skill.rs`)는 다른 카드가 쥔 파일이라 이 조각에서 건드리지 않아요. D-10 의 둘째 반쪽(별칭 읽기는 그 카드 랜딩 뒤에)은 이 값으로 바뀌어요 | 사용자가 직접 골랐어요(원장 노트 10937: "이동 명령을 지움 (Recommended)", 다른 선택지는 이번에는 그대로 둠). 이동기는 존재 이유가 옛 폴더 읽기라 읽기만 따로 뺄 수 없어요(연구, 2026-11-27 읽음). `committed_aliases` 를 비우는 것은 이동기 삭제에 딸린 결과이고 그 선택지에 적히지 않았어요: 리더가 개정 7 diff 를 볼 때 확인해요 | 이동기 코드는 git 에 남아 있어요; 되살리려면 새 결정이 필요해요 |
+| D-16 | 목록 밖의 직접 읽기 셋(`key_vault.rs`, `session.rs`, `recovery.rs`)과 `worktree_move.rs` 의 옛 루트 읽기도 없애요. `recovery.rs` 는 그 파일을 쥔 카드가 랜딩된 뒤에 해요 | 사용자가 직접 골랐어요(원장 노트 10937, 질문의 ②, ③ 항목: "정정 승인 (Recommended)") | 없음(6504) |
+| D-17 | REQ-18 은 보관 명령 `home-archive-plan/apply/revert` 를 뺀다. AC-13 은 `shim_check.rs` 를 검증 대상에서 빼고 표를 `home_state_paths_are_resolved_per_home` 로 바로잡는다 | 사용자가 직접 골랐어요(원장 노트 10937, 질문의 ①, ④ 항목) | 없음 |
 
 ## Result
 
@@ -201,4 +229,8 @@ Not in this slice: the HOME resolver change, the `state_root` helper removal, th
 
 ### 개정 6(조각 2) — 초안, 2026-11-27
 
-이 개정은 초안이고 코드는 한 줄도 쓰지 않았어요. REQ-16..REQ-22 와 AC-12..AC-17 은 새 요구이고 아직 만족되지 않았어요(`not_run`). 읽은 것은 Intent 의 "읽은 것(2026-11-27…)" 에 있고, 그 표가 카드 기준 2 의 세 절을 따로 적어요: 첫 절 충족 안 됨, 둘째 절은 6504 와 충돌해서 카드 문구를 고쳐 써야 하고(D-14), 셋째 절은 `home-archive-plan` 에서만 충족. 아래는 읽기만 했고 돌려 보지 않은 것이에요: `moai update` 의 보관 층, 리졸버 변경 뒤의 전체 Rust 테스트, 픽스처 가름(HOME 상태와 옛 배치), 이 기계의 실제 HOME. 승인은 받지 않았고(사용자 선택 노트 10871 은 진행 결정이에요), D-7, D-8 의 기본값은 승인 때 사용자가 골라요.
+이 개정은 초안이고 코드는 한 줄도 쓰지 않았어요. REQ-16..REQ-22 와 AC-12..AC-17 은 새 요구이고 아직 만족되지 않았어요(`not_run`). 읽은 것은 Intent 의 "읽은 것(2026-11-27…)" 에 있고, 그 표가 카드 기준 2 의 세 절을 따로 적어요: 첫 절 충족 안 됨, 둘째 절은 6504 와 충돌해서 카드 문구를 고쳐 써야 하고(D-14), 셋째 절은 `home-archive-plan` 에서만 충족. 아래는 읽기만 했고 돌려 보지 않은 것이에요: `moai update` 의 보관 층, 리졸버 변경 뒤의 전체 Rust 테스트, 픽스처 가름(HOME 상태와 옛 배치), 이 기계의 실제 HOME. 승인은 받지 않았고(사용자 선택 노트 10871 은 진행 결정이에요), D-7, D-8 의 기본값은 승인 때 사용자가 골라요. (개정 6 은 그 뒤 원장 노트 10910 으로 승인됐어요, 아래 개정 7 참고.)
+
+### 개정 7(조각 2) — 초안, 2026-11-28
+
+개정 6 의 승인(원장 노트 10910) 뒤 연구가 코드를 읽고 어긋난 곳을 찾았고(원장 노트 10926) 사용자가 골랐어요(원장 노트 10937). 이 개정은 그 답만 SPEC 에 옮긴 초안이에요: REQ-18 의 보관 명령 제외와 목록 확장, REQ-24(이동기 삭제), REQ-25(별칭 읽기), AC-13 정정, AC-18, AC-19(순서 게이트), D-7 의 새 값, D-15..D-17, Scope·Plan·Risks 갱신. 이 개정 시점에 코드는 한 줄도 쓰지 않았고 AC-12..AC-19 는 모두 `not_run` 이에요. 개정 6 승인 뒤 읽기만 한 것: 이 기계의 실제 HOME 은 읽지도 옮기지도 않았고, 리졸버 고정 뒤 어느 픽스처가 깨지는지는 돌려 보지 않았어요(연구의 분류는 소스를 읽은 값이에요). 이 개정은 승인 전이라 `status: draft` 이고 승인 블록이 없어요; 개정 6 의 승인 블록은 커밋 `c9a734ed89` 에 있어요. 승인 전에도 해도 되는 일(개정 6 이 이미 덮는 REQ-18 목록 안의 읽기 제거와 `classify_home` 정리)과 승인 뒤에만 하는 일(이동기 삭제, 목록 밖 읽기 제거)은 Plan 에 갈라 적었어요.
