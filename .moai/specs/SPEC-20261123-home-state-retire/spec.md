@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261123-home-state-retire
 title: "The earlier HOME state folder <home>/.moai-cli is archived whole under <home>/.moai/archive by one confirmed step, and every command then resolves <home>/.moai and never reads the earlier folder"
-status: draft
+status: approved
 revision: 6
 created: 2026-11-23
+approval:
+  by: user
+  at: 2026-11-27
+  basis: "리더 노트 10910(USER-APPROVAL, 2026-11-27, 리더 세션의 질문 도구): 사용자가 직접 골랐어요 — '승인, 릴리즈 전에 함 (Recommended)'(개정 6 승인, 요구 REQ-16..REQ-23 포함, 픽스처 이동은 다른 카드들이 그 파일을 놓은 뒤에, moai update 쪽은 기준 바이너리 이름 카드가 랜딩된 뒤에), D-7 (a), D-8 (a). D-9와 D-10은 그 질문의 둘째 항목으로 함께 승인됐어요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. digest 는 SPEC-READY 노트 10896 의 커밋 c1a1b22ea6 에서 moai spec show 로 읽은 approval_digest 예요."
+  digest: "sha256:2d1d6e556967846cbbdd7ca0bbec5af9fe707d9ec48383f231f01b739781c5b8"
 ---
 
 # 옛 HOME 상태 폴더 `<home>/.moai-cli` 는 읽지 않고, 확인 한 번으로 `<home>/.moai/archive/` 아래에 통째로 치워요
@@ -44,6 +49,14 @@ created: 2026-11-23
 | `PATH` 안내를 보이고 셸 파일은 건드리지 않아요 | `home-archive-plan` 에서만 충족 | `tests/home_state_retire_cli.rs` 의 `path_guidance_lists_the_entries_that_name_the_earlier_folder_and_touches_no_shell_file`(AC-3). `moai update` 길에는 아직 증거가 없어요(그 길이 아직 이 단계를 부르지 않아요: `src/update.rs` 에 `home_state_retire`·`home-archive` 가 없어요). |
 
 그 밖에 읽은 것: `moai update` 는 보관 단계를 부르지 않고(위), 조각 1 의 걸림돌이던 C-381 은 done 이에요. 옛 폴더 글자를 쓰는 시험은 `tests/fixtures/state_folder_literals/allow.tsv` 에 185개 파일, 1,658번이에요(프로젝트 쪽 `.moai-cli` 와 일부러 옛 배치로 짓는 픽스처가 섞인 수라서 HOME 상태 픽스처만의 수는 아니에요; 가르는 일은 RED 단계가 해요). 노트 7377 은 리졸버만 바꿨을 때 `check affected` 에서 28개, 전체에서 약 200개가 빨개졌다고 적고, 노트 6507 은 HOME 픽스처 파일을 78개로 적어요(둘 다 11-22/23 의 값이고 다시 재지 않았어요).
+
+## Interview
+
+- Q1: 무엇이 필요한가요? → A: 카드의 둘째 조각(리더 지시, 2026-11-27): HOME 리졸버가 `~/.moai` 만 답하고, 옛 폴더를 읽는 곳을 없애고, `moai update` 가 옛 폴더 보관 단계를 미리보기와 확인으로 보이고, 옛 폴더를 HOME 상태로 짓는 픽스처가 `~/.moai` 로 옮겨 가요. 사용자는 이 조각을 이번 릴리즈 전에 하기로 골랐어요(원장 노트 10871).
+- Q2: 개정 6 을 승인할까요? → A: 사용자가 직접 골랐어요(2026-11-27, 리더 세션의 질문 도구, 원장 노트 10910): "승인, 릴리즈 전에 함 (Recommended)". 질문에 적은 것은 ① 어떤 HOME 에서도 `~/.moai` 만 쓰고 `~/.moai-cli` 는 읽지도 만들지도 않음(결정 6504 그대로), ② `moai update` 가 옛 폴더가 있으면 보관 미리보기를 보이고 확인 뒤에만 옮김(지우지 않음, 새 빌드 설치 뒤에만), ③ 옛 볼트의 키는 옮기지 않고 `moai key-set glm --prompt` 안내, ④ 테스트 픽스처 파일 약 185개 이동이에요. 다른 선택지는 ①③만 이번에 하는 것, 전부 릴리즈 뒤로 미루는 것이었어요.
+- Q3: D-7 과 D-8 을 어떻게 고를까요? → A: 사용자가 직접 골랐어요(같은 노트 10910): 둘 다 초안의 기본값 (a). D-7 은 `~/.moai` 를 쓰되 Go 세대·mixed·interrupted·refuse 판정 HOME 에 쓰는 것을 막는 기존 거절은 그대로 두고, D-8 은 보관하지 않은 옛 폴더를 알아보지도 않아요. 사용자는 문서와 릴리즈 노트로 보관 명령을 알게 돼요.
+- Q4: D-9 와 D-10(`moai update` 에 보관 층을 이 조각에 넣고 새 빌드 설치 뒤에만 보관)은요? → A: Q2 의 ② 로 함께 승인됐어요(노트 10910). `src/update.rs`·`src/bin_names.rs`·`src/install.rs` 를 쥔 카드가 랜딩된 뒤에 그 층을 만들어요.
+- Q5: 카드 기준 2 의 "old paths are still read" 절은 어떻게 읽나요? → A: 결정 6504 와 이 승인에 따라 "옛 폴더는 읽지 않는다(REQ-18)"로 읽어요(노트 10910, D-14 의 요청에 대한 리더의 답). 기준 2 는 "모든 명령이 `~/.moai` 로 풀리고, `~/.moai-cli` 는 읽지도 만들지도 않으며, `PATH` 안내를 보이고 셸 파일은 건드리지 않는다"예요.
 
 ## Non-goals
 
