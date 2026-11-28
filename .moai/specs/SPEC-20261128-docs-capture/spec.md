@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261128-docs-capture
 title: "Docs captured while developing: a user-facing Docs section in new SPECs, copied to docs/guide/_inbox, listed by docs-status and collected by docs-collect"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-28
+approval:
+  by: user
+  at: 2026-11-28
+  basis: "리더 결정 노트 11118: 사용자가 리더 창의 선택 질문에서 \"권장값 그대로 승인\"을 직접 골랐어요(2026-11-28, 갈림길 노트 11105 에 대한 답). D-1 (a), D-2 (a), D-3 (a), D-4 (a), D-5 (a), D-6, D-8, D-7 은 이 SPEC 에서 고르지 않음."
+  digest: "sha256:929ec02b5e54c51081892a06913fe32688cbd09ac9e11af2d159297d31b864b9"
 ---
 
 # Docs captured while developing: a user-facing Docs section in new SPECs, copied to docs/guide/_inbox, listed by docs-status and collected by docs-collect
