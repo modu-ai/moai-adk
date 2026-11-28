@@ -171,7 +171,7 @@ fn the_run_check_row_and_its_use_are_stated() {
     ] {
         assert!(row.contains(needle), "{needle:?} is missing: {row}");
     }
-    for internal in ["card ", "SPEC-", "C-", "moai-adk", "tools/smoke"] {
+    for internal in ["card ", "SPEC-", "C-", "moai-adk", "smoke harness"] {
         assert!(!row.contains(internal), "{internal:?} in: {row}");
     }
     let quality = skill("quality.md");
