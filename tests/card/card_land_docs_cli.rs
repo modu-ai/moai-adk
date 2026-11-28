@@ -722,3 +722,32 @@ fn land_batch_in_observe_marks_the_entry_it_would_refuse() {
         "{got}"
     );
 }
+
+/// A batch judges each head over what it brings itself: a head that changes only its SPEC folder
+/// is not judged with the code of the head before it.
+#[test]
+fn land_batch_judges_each_head_over_its_own_changes() {
+    let w = World::new();
+    let base = w.integ();
+    let cards = [
+        (ID, "src/", Some(TEXT), Some("src/login.rs")),
+        (OTHER, "lib/", None, None),
+    ]
+    .map(|(id, scope, docs, code)| {
+        let text = spec_text(id, NEW, docs);
+        w.write_spec(id, &text);
+        let inbox = docs.map(|_| w.inbox(id));
+        let card = w.review_card(scope, Some(id));
+        let (spec, at) = (spec_path(id), inbox_path(id));
+        let mut changes = vec![Change::File(&spec, &text)];
+        changes.extend(code.map(|path| Change::File(path, "fn f() {}\n")));
+        changes.extend(inbox.as_deref().map(|bytes| Change::File(&at, bytes)));
+        let head = w.commit_on(&base, &changes);
+        w.pass(&card, &base, &head);
+        (card, head)
+    });
+    w.gate(Some("enforce"));
+    let got = batch(&w, &cards);
+    assert_eq!(got["landed"].as_array().unwrap().len(), 2, "{got}");
+    assert_eq!(got["dropped"].as_array().unwrap().len(), 0, "{got}");
+}
