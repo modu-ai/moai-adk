@@ -169,18 +169,29 @@ pub fn candidates_in(dirs: &[PathBuf], name: &str) -> Vec<PathBuf> {
     found
 }
 
-/// What both places that start Claude Code call: the program for `name` on this platform. Off
-/// Windows it is the name as given; on Windows it follows [`choose_program`] over the files the
-/// `PATH` folders hold for the name (the current folder, which Windows searches first, is not
-/// read here).
-pub fn start_program(name: &str) -> Result<PathBuf> {
-    if !cfg!(windows) {
+/// The folders of a `PATH` value, in order. Not hardened yet: every entry is kept.
+pub fn path_dirs(path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path).collect()
+}
+
+/// [`start_program`] with the target and the `PATH` value as arguments, so every branch runs on
+/// every platform: off Windows the name as given; on Windows [`choose_program`] over the files
+/// the `PATH` folders hold for the name.
+pub fn start_program_in(
+    name: &str,
+    windows: bool,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf> {
+    if !windows {
         return Ok(PathBuf::from(name));
     }
-    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
+    let dirs = path.map(path_dirs).unwrap_or_default();
     choose_program(name, true, &candidates_in(&dirs, name))
+}
+
+/// What both places that start Claude Code call: the program for `name` on this platform.
+pub fn start_program(name: &str) -> Result<PathBuf> {
+    start_program_in(name, cfg!(windows), std::env::var_os("PATH").as_deref())
 }
 
 /// `claude --version` with a fixed argv, bounded by `VERSION_TIMEOUT`. The probe runs in

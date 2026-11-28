@@ -418,3 +418,89 @@ fn windows_the_start_function_changes_nothing_off_windows() {
         assert_eq!(got, Ok(PathBuf::from(name)), "{name}");
     }
 }
+
+/// The names a refusal must hold with and without a native `claude.exe` on the list.
+fn refused_with_and_without_an_exe(names: &[&str]) {
+    let exe = files(&[r"C:\Users\u\.local\bin\claude.exe"]);
+    for name in names {
+        for list in [Vec::new(), exe.clone()] {
+            let got = moai_cli::claude::choose_program(name, true, &list);
+            assert!(
+                got.is_err(),
+                "{name} with {list:?} must be refused: {got:?}"
+            );
+            let msg = got.unwrap_err();
+            assert!(msg.contains(INSTALL), "{name}: {msg}");
+        }
+    }
+}
+
+/// Review of the first slice, (a): Windows drops the trailing dots and spaces of a file name, so
+/// a shim spelled with them is still a shim.
+#[test]
+fn windows_a_shim_spelled_with_trailing_dots_or_spaces_is_refused() {
+    refused_with_and_without_an_exe(&[
+        "claude.cmd.",
+        "claude.bat..",
+        "claude.cmd. .",
+        r"C:\npm\claude.CMD.",
+    ]);
+}
+
+/// Review of the first slice, (a): a name through an NTFS data stream (`name:stream`,
+/// `name::$DATA`) is the file before the colon, so a shim named that way is still a shim; the
+/// colon of a drive (`C:\`) is not read as a stream.
+#[test]
+fn windows_a_shim_named_through_a_data_stream_is_refused() {
+    refused_with_and_without_an_exe(&[
+        "claude.cmd::$DATA",
+        "claude.cmd:s",
+        r"C:\npm\claude.bat::$DATA",
+        "x.exe:y.cmd",
+    ]);
+    let got = moai_cli::claude::choose_program(r"C:\Users\u\.local\bin\claude.exe", true, &[]);
+    assert_eq!(got, Ok(PathBuf::from(r"C:\Users\u\.local\bin\claude.exe")));
+}
+
+/// Review of the first slice, (a): a name that holds a quote is refused, a shim or not, because
+/// cmd.exe would read what is inside it again.
+#[test]
+fn windows_a_quoted_name_is_refused() {
+    refused_with_and_without_an_exe(&["\"claude.cmd\"", "\"claude.exe\"", "C:\\npm\\\"claude.exe"]);
+}
+
+fn join(parts: &[&Path]) -> std::ffi::OsString {
+    std::env::join_paths(parts).unwrap()
+}
+
+/// Review of the first slice, (b): an empty entry of the `PATH` (`;;` or a trailing `;`) is not
+/// a folder, as in `resolve_program` of `src/headless_run.rs`: it would read as the current
+/// folder. A relative entry such as `.` stays, as on Windows.
+#[test]
+fn windows_empty_path_entries_are_dropped() {
+    let path = join(&[Path::new("a"), Path::new(""), Path::new("."), Path::new("")]);
+    let got = moai_cli::claude::path_dirs(&path);
+    assert_eq!(got, vec![PathBuf::from("a"), PathBuf::from(".")]);
+    assert_eq!(
+        moai_cli::claude::path_dirs(std::ffi::OsStr::new("")),
+        Vec::<PathBuf>::new()
+    );
+}
+
+/// Review of the first slice, (b): a `PATH` with an empty entry in front of the folder that
+/// holds the native executable still finds it, and with only shims on it still refuses; off
+/// Windows the same value changes nothing.
+#[test]
+fn windows_a_path_with_an_empty_entry_still_finds_the_exe() {
+    let (exe, shim) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(exe.path().join("claude.exe"), b"").unwrap();
+    std::fs::write(shim.path().join("claude.cmd"), b"").unwrap();
+    let with_exe = join(&[Path::new(""), shim.path(), exe.path(), Path::new("")]);
+    let got = moai_cli::claude::start_program_in("claude", true, Some(&with_exe));
+    assert_eq!(got, Ok(exe.path().join("claude.exe")));
+    let only_shim = join(&[Path::new(""), shim.path()]);
+    let got = moai_cli::claude::start_program_in("claude", true, Some(&only_shim));
+    assert!(got.unwrap_err().contains(INSTALL));
+    let got = moai_cli::claude::start_program_in("claude", false, Some(&with_exe));
+    assert_eq!(got, Ok(PathBuf::from("claude")));
+}
