@@ -133,6 +133,7 @@ fn an_interrupted_home_with_a_backup_and_a_receipt_gets_the_revert_preview() {
 }
 
 #[path = "update_adopt_cli/trees.rs"]
+#[allow(dead_code)] // this file copies a tree and uses none of the other helpers
 mod trees;
 
 use std::io::{Cursor, Write};
@@ -140,10 +141,22 @@ use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use tempfile::TempDir;
 
+/// A HOME that holds this generation's marker and Go files the clean-up step takes away: the
+/// Go asset list is one of the Go markers and the step moves it out of the state folder (the
+/// shared mixed fixture keeps only the session registry, a name the step leaves where it is).
+fn mixed_with_a_go_asset_list(home: &TempHome) {
+    home.make_rust_generation();
+    write(
+        home.path(),
+        &format!("{MOAI_DIR}/user-assets.json"),
+        r#"{"schema_version": 1, "files": {}}"#,
+    );
+}
+
 /// The four refused generations, each with the fixture that makes it.
 const REFUSED: [(&str, fn(&TempHome)); 4] = [
     ("go", TempHome::make_go_generation),
-    ("mixed", TempHome::make_mixed_generation),
+    ("mixed", mixed_with_a_go_asset_list),
     ("interrupted", TempHome::make_interrupted_generation),
     ("refuse", TempHome::make_refused_generation),
 ];
@@ -244,16 +257,26 @@ fn update_confirm_stops_as_a_whole_on_a_refused_home() {
         assert_refused(&out, name);
         assert_eq!(home.snapshot(), before, "{name}: nothing was written");
 
-        // Beside the clean-up token the call still stops before any write: the clean-up step
-        // is run on its own first.
-        let out = run(
-            &home,
-            &package.exe,
-            &["update", "--confirm", &digest, "--confirm-home", "token"],
-            None,
+        // Beside the clean-up token of the preview the call still stops before any write: the
+        // clean-up step is run on its own first. Only a Go HOME offers that step.
+        let preview = envelope(run(&home, &package.exe, &["update"], None));
+        let token = preview["result"]["home"]["confirm_token"].as_str();
+        assert_eq!(
+            token.is_some(),
+            name == "go" || name == "mixed",
+            "{name}: {preview}"
         );
-        assert_refused(&out, name);
-        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+        if let Some(token) = token {
+            let real = preview["result"]["plan_digest"].as_str().unwrap();
+            let out = run(
+                &home,
+                &package.exe,
+                &["update", "--confirm", real, "--confirm-home", token],
+                None,
+            );
+            assert_refused(&out, name);
+            assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+        }
 
         let out = run(
             &home,
@@ -315,6 +338,51 @@ fn the_model_step_stops_on_a_refused_home() {
                 .starts_with("Nothing was written."),
             "{name}: {state}"
         );
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+    }
+}
+
+#[test]
+fn models_revert_stops_on_a_refused_home() {
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let before = home.snapshot();
+        let out = home
+            .command(&[
+                "models-revert",
+                home.path().to_str().unwrap(),
+                "--receipt",
+                "models-0",
+                "--permission-reference",
+                "fixture-approved",
+            ])
+            .output()
+            .unwrap();
+        assert_refused(&out, name);
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+    }
+}
+
+#[test]
+fn bin_names_apply_stops_on_a_refused_home() {
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let before = home.snapshot();
+        let out = home
+            .command(&[
+                "bin-names-apply",
+                "--home",
+                home.path().to_str().unwrap(),
+                "--plan-digest",
+                &"0".repeat(64),
+                "--permission-reference",
+                "fixture-approved",
+            ])
+            .output()
+            .unwrap();
+        assert_refused(&out, name);
         assert_eq!(home.snapshot(), before, "{name}: nothing was written");
     }
 }
