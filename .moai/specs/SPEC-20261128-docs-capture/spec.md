@@ -117,24 +117,36 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 
 ## Result
 
-개정 1 은 사용자가 승인했고(앞머리 `approval`), 조각 S1 이 구현됐어요. S2, S3 는 코드가 없어요.
+개정 1 은 사용자가 승인했고(앞머리 `approval`), 조각 S1 과 S2 가 구현됐어요. S3(랜딩 검사)는 코드가 없어요.
 
 조각 S1(RED `01b155084e`, 구현 `44ab11611d`, 2026-11-29):
 
 - 한 일: `## Docs` 를 아는 절로 더했고, `created` 2026-11-29 이상에 글이 없으면 `docs_missing`, 절 안의 카드 번호는 `docs_card_number` 경고를 내요(둘 다 경고). `spec new` 템플릿 둘에 `## Docs` 를 더했고 operations 문서를 맞췄어요. `tests/spec_doc.rs` 는 날짜 뒤의 인터뷰 픽스처에 `## Docs` 를 더했고 단언은 그대로예요.
 - 전후 비교(`moai spec check --all`, 수정 전 바이너리와 후 바이너리): SPEC 565개 → 565개, 오류 0 → 0, 경고 104 → 102(`section_unknown` 19 → 17, `## Docs` 를 가진 SPEC 둘), `docs_*` 경고 0건. 이 SPEC 과 `SPEC-20261122-nonstop-lane` 의 `approval_digest` 는 전후가 같아요. Plan 의 "566개"는 초안 때 센 수이고 이번 실행은 565개예요(차이는 확인하지 않았어요).
-- 레인 결정(템플릿 말투): `## Docs` 의 안내는 `<…>` 자리 표시가 아니라 평문 한 문장이에요. 자리 표시는 승인된 SPEC 에서 `placeholder` 오류가 돼서 "경고만" 과 어긋나고, `<…>` 문자열은 모든 SPEC 본문에서 찾아지기 때문이에요. 그 대가로 안내 문장을 그대로 둔 SPEC 은 글이 있는 것으로 봐요. 조각 S2 의 `docs-inbox`·`docs-collect` 는 템플릿의 안내 문장을 사용자 글로 싣지 않게 해야 해요(남은 일).
+- 레인 결정(템플릿 말투): `## Docs` 의 안내는 `<…>` 자리 표시가 아니라 평문 한 문장이에요. 자리 표시는 승인된 SPEC 에서 `placeholder` 오류가 돼서 "경고만" 과 어긋나고, `<…>` 문자열은 모든 SPEC 본문에서 찾아지기 때문이에요. 그 대가로 안내 문장을 그대로 둔 SPEC 은 글이 있는 것으로 봐요. S2 의 명령은 아래 레인 결정대로 안내 문장을 글에서 빼요(`spec check` 의 경고 동작은 그대로예요).
 - 가드 뮤턴트 5개(새 테스트마다 하나, `--test spec_docs_cli`, 모두 실패 확인 뒤 `git restore`): `SECTIONS` 의 `Docs` 이름 바꿈, 날짜 경계 `>=` → `>`, 카드 번호 검사 무력화, 최소 템플릿의 `## Docs` 이름 바꿈, `docs_missing` 을 오류로 바꿈.
 - 남은 조건: `none:` 면제와 이유 길이는 조각 S3 의 랜딩 검사 몫이라 S1 에는 해당 코드가 없어요.
 - 수리: 첫 영수증(head `45bf76b95d`)이 `test_tables` 단계에서 멈췄어요(exit 1): 새 테스트 파일이 상태 폴더 이름을 글자로 3번 써서 `state_folder_literals` 목록에 걸렸어요. 목록 행을 더하지 않고 `state_root::MOAI_DIR` 와 `spec_doc::SPECS_DIR` 상수로 바꿨어요(단언은 그대로).
 
+조각 S2(RED `db0cd28171`, 구현 `9ef97d4e89`, 테스트 보강 `2fe057beea`, 2026-11-29):
+
+- 한 일: `docs-inbox`, `docs-status`, `docs-collect` 를 더했고(공통 규칙은 `src/docs_capture.rs`), operations 문서 셋과 help 표·예시·골든, `docs/guide/README.md`(수신함과 합치기 규칙)를 맞췄어요. 공유 파일(`src/lib.rs`, `src/help.rs`, help 골든 넷)은 `card line-lease` 로 쓰고 돌려줬어요.
+- 레인 결정(안내 문장): `## Docs` 에서 `spec new` 템플릿의 안내 문장과 똑같은 줄(양끝 공백 제외)은 사용자 글에서 빼고, 그 줄뿐이면 글이 없는 것으로 봐요. 테스트 `the_template_guidance_is_not_user_text`, `prints_every_block_and_the_none_reasons`(안내 문장뿐인 SPEC), `the_section_is_text_none_or_missing` 이 묶어요. 리뷰의 남은 일(노트 11163)을 이 조각에서 처리했어요.
+- 수신함 파일의 `sha256` 은 파일에 실리는 글(안내 문장과 앞뒤 빈 줄을 뺀 것)의 값이에요.
+- 이 저장소에서 읽기 전용 실행: `docs-status` 는 `missing` 2개(`SPEC-20261122-nonstop-lane`, 이 SPEC), 건너뜀 0, `docs-collect` 는 블록 2개. 이 SPEC 의 수신함 파일은 만들지 않았어요(`docs/guide/_inbox/` 가 이번 범위 밖이에요).
+- 가드 뮤턴트 8개(모두 단언 실패 종료 100, 뒤에 `git restore`): 안내 문장 필터 삭제, `none:` 을 글로 취급, 수신함 폴더 검사가 링크를 따라감, 대상 종류 거절 삭제, 안내서 순회가 링크를 따라감, `docs/guide` 폴더 검사가 링크를 따라감, 실패 뒤 임시 파일 삭제 제거, `create_new` 를 덮어쓰기로 바꿈.
+- 지우는 경로: `docs-inbox` 가 지우는 것은 자기가 만든 임시 파일뿐이에요. 임시 폴더에서 이름 바꾸기를 실패시키는 테스트(`a_failed_rename_removes_only_the_temporary_file_it_made`)와, 임시 이름에 남의 파일이 있으면 그대로 두는 테스트(`an_entry_already_at_the_temporary_name_is_left_alone`)가 그 경로를 돌려요.
+- 테스트하지 않은 것: 폴더 확인 뒤 다른 프로세스가 링크로 바꾸는 경쟁(막지 않아요), Windows·Linux. 안내 문장을 여러 줄로 나눠 적거나 템플릿 문장이 나중에 바뀌면 옛 문장은 사용자 글로 봐요.
+- 수리: 첫 영수증(head `74f72c895f`)이 `ops_rustfmt` 단계에서 멈췄어요(exit 1). `cargo fmt --all` 은 `src/ops` 파일을 보지 않는데 `rustfmt` 를 따로 돌리지 않았어요. 세 파일을 `rustfmt` 로 맞췄고 동작은 바뀌지 않았어요.
+- 수리: 두 번째 영수증(head `e430291cb8`)이 `test` 단계에서 실패했어요(3742개 중 1개, `help_rules::every_one_line_about_follows_the_rule`). `docs-inbox` 의 한 줄 설명에 백틱과 `#` 이 있었어요. AC-9 가 이름 지정한 테스트만 돌리고 `help_rules` 전체를 돌리지 않아 놓쳤어요. 설명을 `Write a SPEC's Docs section to the guide inbox` 로 바꾸고 help 골든 넷을 리스로 다시 만들었어요(`--bin moai-cli` 55 passed).
+
 - AC-1: met — `cargo nextest run --locked --offline --test spec_docs_cli` 5 passed(`docs_is_a_known_section`).
 - AC-2: met — 같은 실행(`a_new_spec_without_docs_text_is_warned_from_the_date`, `a_card_number_in_the_docs_section_is_warned`, `spec_check_exits_zero_with_the_docs_warnings`).
 - AC-3: met — 같은 실행(`the_templates_carry_the_docs_section`; `spec new` 가 쓰는 `spec_doc::render` 로 두 템플릿을 만들어 확인했어요).
-- AC-4: not_run — 초안, 조각 S2.
-- AC-5: not_run — 초안, 조각 S2.
-- AC-6: not_run — 초안, 조각 S2.
+- AC-4: met — `cargo nextest run --locked --offline --test docs_inbox_cli` 4 passed.
+- AC-5: met — `cargo nextest run --locked --offline --test docs_status_cli` 4 passed.
+- AC-6: met — `cargo nextest run --locked --offline --test docs_collect_cli` 2 passed.
 - AC-7: not_run — 초안, 조각 S3.
 - AC-8: not_run — 초안, 조각 S3.
-- AC-9: not_run — 초안, 조각 S2.
-- AC-10: not_run — 조각 S1 몫(위 뮤턴트 5개)만 했고, 랜딩 검사의 뮤턴트는 조각 S2·S3 에 남았어요.
+- AC-9: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3 passed, `cargo nextest run --locked --offline --test help_layout` 11 passed.
+- AC-10: not_run — S1 뮤턴트 5개와 S2 뮤턴트 8개는 했고, 랜딩 검사(stale compare, SPEC-only exemption, observe 와 enforce)의 뮤턴트는 조각 S3 에 남았어요.

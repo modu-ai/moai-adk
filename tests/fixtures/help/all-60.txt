@@ -44,6 +44,13 @@ Project
   spec                             Write, check, list, show,
                                    take and close the
                                    project's SPECs
+  docs-inbox                       Write a SPEC's Docs
+                                   section to the guide
+                                   inbox
+  docs-status                      List inbox items and SPEC
+                                   docs not yet in the guide
+  docs-collect                     Print each SPEC's user
+                                   docs for the guide writer
   tdd                              Record the TDD cycle that
                                    locks the RED tests
                                    during GREEN
