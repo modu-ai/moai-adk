@@ -140,11 +140,11 @@ pub fn is_code(code: &str) -> bool {
 }
 
 fn code_name(code: &str, ui: &str) -> &'static str {
-    CODES
+    let index = CODES
         .iter()
-        .find(|(c, _, _)| *c == code)
-        .map(|(_, en, ko)| if ui == "ko" { *ko } else { *en })
-        .expect("validated language code")
+        .position(|(c, _, _)| *c == code)
+        .expect("validated language code");
+    crate::instruction_text::for_code(ui).names[index]
 }
 
 /// Accepts a `language` value naming at least one known item, each with an accepted code.
@@ -188,27 +188,22 @@ pub fn resolve(settings: &LanguageSettings, conversation: &str) -> Vec<(&'static
 /// Japanese `user_chat`). `profile_rel` is where the project keeps `project.yaml`
 /// (`state_root::rel`, #2696 C2).
 pub fn render_lines(settings: &LanguageSettings, ui: &str, profile_rel: &str) -> String {
-    let mut out = if ui == "ko" {
-        format!("항목별 작성 언어(`{profile_rel}`의 `language`):\n")
-    } else {
-        format!("Writing language by item (`language` in `{profile_rel}`):\n")
-    };
-    for item in ITEMS {
+    let text = crate::instruction_text::for_code(ui);
+    let mut out = crate::instruction_text::fill(text.lines_head, &[("profile_rel", profile_rel)]);
+    for (index, item) in ITEMS.iter().enumerate() {
         let Some(code) = settings.get(item.id) else {
             continue;
         };
-        let label = if ui == "ko" {
-            item.label_ko
-        } else {
-            item.label_en
-        };
-        out.push_str(&format!("- {label}: {} (`{code}`)\n", code_name(code, ui)));
+        out.push_str(&crate::instruction_text::fill(
+            text.row,
+            &[
+                ("label", text.item_labels[index]),
+                ("name", code_name(code, ui)),
+                ("code", code),
+            ],
+        ));
     }
-    out.push_str(if ui == "ko" {
-        "그 밖의 글(지침 파일, 스킬·규칙, 에이전트 간 메시지, 코드 주석, Issue·PR 기록)은 위에 따로 적지 않으면 영어로 써요.\n"
-    } else {
-        "All other writing (instruction files, skills and rules, messages between agents, code comments, issue and PR records) is in English unless a line above says otherwise.\n"
-    });
+    out.push_str(text.lines_tail);
     out
 }
 
@@ -221,11 +216,10 @@ pub fn reply_sentence(conversation: &str, ui: &str) -> Option<String> {
         return None;
     }
     let name = code_name(conversation, ui);
-    Some(if ui == "ko" {
-        format!("사용자에게는 {name}로 답하고 질문하세요.")
-    } else {
-        format!("Reply to the user and ask questions in {name}.")
-    })
+    Some(crate::instruction_text::fill(
+        crate::instruction_text::for_code(ui).reply,
+        &[("name", name)],
+    ))
 }
 
 /// The English name of a supported language code (`ko` → `Korean`), or `None` for any other
@@ -695,8 +689,17 @@ mod tests {
             reply_sentence("zh", "en").as_deref(),
             Some("Reply to the user and ask questions in Chinese.")
         );
-        // Any other instruction language reads as English, like `code_name`.
-        assert_eq!(reply_sentence("en", "ja"), reply_sentence("en", "en"));
+        // `ja` and `zh` have their own sentences (SPEC-20261128-instruction-file-languages).
+        assert_eq!(
+            reply_sentence("ko", "ja").as_deref(),
+            Some("ユーザーへの返答と質問は韓国語で行ってください。")
+        );
+        assert_eq!(
+            reply_sentence("en", "zh").as_deref(),
+            Some("请用英语回复用户并提问。")
+        );
+        // A code without a table entry reads as English, like `code_name`.
+        assert_eq!(reply_sentence("en", "fr"), reply_sentence("en", "en"));
         assert_eq!(reply_sentence("fr", "en"), None);
         assert_eq!(reply_sentence("", "ko"), None);
     }

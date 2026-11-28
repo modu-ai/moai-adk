@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261119-language-three-questions
 title: "The language setup asks three questions: conversation, commit messages and documents; everything else is English"
-status: draft
-revision: 1
+status: approved
+revision: 2
 created: 2026-11-19
+approval:
+  by: user
+  at: 2026-11-28
+  basis: "사용자가 직접 골랐어요(2026-11-28, 리더 세션의 선택 질문에서 \"초안 그대로 승인\"; 리더 노트 11132, 2026-11-28T07:28:23Z, 레인은 그 노트를 인용해 옮겨 적었어요): 개정 2 초안을 그대로 승인(REQ-7·9 를 CODES 전부로, REQ-8·13 을 CODES 밖은 프로필을 읽을 때 거절로, AC-6·7·12 문장과 verify, Non-goals 한 줄, D-4; SPEC-READY 노트 11129, head 0c3cf2b93d17e7eb9eb674f01b5926b5ff7a8480)"
+  digest: "sha256:dec7f439ad444f93ceb0fcc88deca31e05cf57447848ae9d0a73a720e2985ef5"
 ---
 
 # The language setup asks three questions: conversation, commit messages and documents; everything else is English
@@ -17,11 +22,18 @@ created: 2026-11-19
 2. **나머지는 영어 고정**: 지침 파일(스킬·규칙), 에이전트 간 메시지, 코드 주석, Issue·PR 기록. AGENTS.md 관리 구간이 이를 한 문장으로 말해요.
 3. **옛 프로필 그대로 읽기**: 옛 8항목 키는 계속 받아들이고, 명시돼 있으면 지금처럼 존중해요(`instruction_files` 가 AGENTS.md 언어를, `issue_pr_records` 가 GitHub 서식 언어를 정함). 없을 때의 기본이 달라져요: AGENTS.md 는 대화 언어, GitHub 서식은 영어.
 
+## Interview
+
+- Q1: 개정 1 은 무엇을 정했나요? → A: 사용자 결정(2026-11-19, update·project 재설계): 언어 설정이 대화·커밋 메시지·문서 셋만 묻고 나머지는 영어로 두며, 관리 구간은 대화 언어(`en`·`ko`)로 써요. 위 Intent 가 그 결정을 옮긴 것이고, 이 개정은 그 결정을 다시 묻지 않았어요.
+- Q2: 개정 2 는 왜 필요한가요? → A: SPEC-20261128-instruction-file-languages 가 일본어·중국어 관리 구간 글을 더해서, 프로필이 가질 수 있는 모든 코드에 글이 생겼어요. 코드 밖의 값은 프로필을 읽을 때 거절되므로 REQ-8·REQ-13 의 "요청 언어로 쓰고 경고"가 닿을 입력이 없어졌어요.
+- Q3: 누가 어떻게 골랐나요? → A: 사용자가 리더 세션의 선택 질문에서 "제거 승인 + 옛 SPEC 개정"(리더 노트 11124)과 "초안 그대로 승인"(리더 노트 11132)을 직접 골랐어요(2026-11-28). 레인은 그 노트를 인용해 승인 블록에 옮겨 적었고 스스로 승인을 기록하지 않았어요.
+- Q4: 남은 질문은요? → A: 없어요. 개정 2 는 개정 1 의 요구 가운데 REQ-7·8·9·13 과 기준 AC-6·7·12 만 바꿔요.
+
 ## Non-goals
 
 - The project interview text of the skill (`skills/moai/workflows/project.md`) that describes the three language questions: the change that rewrites that workflow writes it, and received the wording of this change by a note. This SPEC does not edit or test that file.
 - 결정 모델 제거, 질문 은행 축소, `/moai project` 와 `/moai update` 의 경계, 설치기·셸 `moai update` 의 질문 변경 — 같은 재설계의 다른 조각이에요.
-- 영어·한국어 밖의 언어로 AGENTS.md 를 쓰는 일: 그 언어의 관리 구간 문장이 없어서 지금처럼 요청 언어로 쓰고 경고해요.
+- (개정 2) 일본어·중국어 관리 구간 글은 SPEC-20261128-instruction-file-languages 가 더해요. 개정 1 에서 이 항목은 "영어·한국어 밖의 언어는 문장이 없어서 요청 언어로 쓰고 경고한다"였는데, 프로필이 가질 수 있는 모든 코드(`language::CODES`)에 글이 생겨서 그 동작은 사라졌어요.
 - 스킬·규칙 파일의 내용 번역이나 한국어 고정 문구 정리 — 이 SPEC 은 그 파일들을 영어가 아니게 만들지 않아요.
 - 코드 값 목록(`en` `ko` `ja` `zh`)과 설치기가 저장하는 `config/language.yaml` 형식.
 
@@ -33,12 +45,12 @@ created: 2026-11-19
 - REQ-4: When answers are given, the setup step shall return a profile whose `language` names the three items and keeps every other `language` key the current profile already had, without adding a key for an item it does not ask. · failure: none
 - REQ-5: When the setup step runs on a terminal, it shall ask one prompt for each of the three items and no other. · failure: none
 - REQ-6: When the profile sets `language`, the AGENTS.md managed section shall list the `documents` item as the language of reports and SPEC documents when the profile sets it, followed by one sentence that says instruction files, skills and rules, messages between agents, code comments, and issue and PR records are written in English unless a line above says otherwise. · failure: none
-- REQ-7: When the profile's `user_chat` is `en` or `ko` and the profile has no `instruction_files`, the AGENTS.md managed section and the REVIEW.md managed section shall be written in that language. · failure: none
-- REQ-8 (REQ-7): IF the profile's `user_chat` is another code, THEN the plan shall write both sections in the request language and add a warning that names the code.
-- REQ-9: While the profile sets `instruction_files` to `en` or `ko`, the managed sections shall be written in that language. · failure: none
+- REQ-7: When the profile's `user_chat` is a code of `language::CODES` and the profile has no `instruction_files`, the AGENTS.md managed section and the REVIEW.md managed section shall be written in that language. · failure: none
+- REQ-8 (REQ-7): IF the profile's `user_chat` is a code outside `language::CODES`, THEN the plan shall refuse the profile with the language setting error and write nothing.
+- REQ-9: While the profile sets `instruction_files` to a code of `language::CODES`, the managed sections shall be written in that language. · failure: none
 - REQ-10: When a profile carries the old eight `language` items, the plan and the apply shall run without a conflict, leaving the profile's own values in the profile. · failure: none
 - REQ-11: When the profile sets `language` without `issue_pr_records`, the GitHub forms shall be written in English; a profile that sets one decides the form language, and a profile with no `language` keeps the Korean forms it always had. · failure: none
-- REQ-13 (REQ-9): IF the profile's `instruction_files` is a code other than `en` or `ko`, THEN the plan shall write the managed sections in the `user_chat` language when that is `en` or `ko` (else the request language) and add a warning that names `instruction_files` and its code.
+- REQ-13 (REQ-9): IF the profile's `instruction_files` is a code outside `language::CODES`, THEN the plan shall refuse the profile with the language setting error and write nothing.
 
 ## Acceptance
 
@@ -53,15 +65,17 @@ created: 2026-11-19
   verify: `cargo test --locked --offline --test language_three_questions the_terminal_step_asks_three_prompts`
 - AC-5 (REQ-6): the managed section has the English-rest sentence and the `documents` line.
   verify: `cargo test --locked --offline --test language_three_questions the_managed_section_names_documents_and_the_english_rest`
-- AC-6 (REQ-7, REQ-9): AGENTS.md and REVIEW.md follow `user_chat` for `en` and `ko`; an explicit `instruction_files` wins.
+- AC-6 (REQ-7, REQ-9): AGENTS.md and REVIEW.md follow `user_chat` for every code of `language::CODES`; an explicit `instruction_files` wins.
   verify: `cargo test --locked --offline --test language_three_questions agents_and_review_follow_the_conversation_language`
   verify: `cargo test --locked --offline --test language_three_questions an_explicit_instruction_files_still_wins`
-- AC-7 (REQ-8): another conversation language writes in the request language with a warning naming the code.
-  verify: `cargo test --locked --offline --test language_three_questions another_conversation_language_falls_back_with_a_warning`
+  verify: `cargo test --locked --offline --test instruction_languages ac2_each_language_writes_its_own_texts`
+- AC-7 (REQ-8): a `user_chat` of `ja` or `zh` writes both sections in that language, not in the request language, with no warning; a `user_chat` outside `language::CODES` is refused when the profile is read.
+  verify: `cargo test --locked --offline --test language_three_questions a_conversation_language_with_its_own_text_writes_the_section_in_it`
+  verify: `cargo test --locked --offline --test language_three_questions an_instruction_files_code_with_its_own_text_wins_over_the_conversation_language`
 - AC-8 (REQ-10): a profile with the old eight items plans and applies without a conflict and keeps its values.
   verify: `cargo test --locked --offline --test language_three_questions a_profile_with_the_old_eight_items_plans_and_applies_without_conflict`
-- AC-12 (REQ-13): an unsupported `instruction_files` code hands over to `user_chat` (else the request language) and warns.
-  verify: `cargo test --locked --offline --test language_three_questions an_unsupported_instruction_files_code_hands_over_to_the_conversation_language`
+- AC-12 (REQ-13): an `instruction_files` of `ja` writes the sections in Japanese whatever `user_chat` is, with no warning; an `instruction_files` outside `language::CODES` is refused when the profile is read.
+  verify: `cargo test --locked --offline --test language_three_questions an_instruction_files_code_with_its_own_text_wins_over_the_conversation_language`
 - AC-9 (REQ-11): with `language` set, form language is English without `issue_pr_records` and follows it when set; with no `language` it stays Korean.
   verify: `cargo test --locked --offline --test language_three_questions the_form_language_is_english_unless_issue_pr_records_is_set`
 - AC-11: neighbours (targeted; the full run is cited from the PR's CI run).
@@ -92,6 +106,7 @@ created: 2026-11-19
 | D-1 | `documents` is a new item; an old `reports` value is a suggestion for it, not a copy | The user's decision names reports and SPEC documents as one language | Set `documents` in the profile |
 | D-2 | Old keys stay valid and keep their meaning when set | Old profiles must read as before | none needed |
 | D-3 | The English-only items get no key in a new profile | Fixed English needs no storage; one sentence says it | Add the key by hand |
+| D-4 | (revision 2) The fallback to the request language, and its warning that names the code, are removed. | Every code a profile can hold has a managed-section text (SPEC-20261128-instruction-file-languages), and a code outside the list is refused when the profile is read, so no input reaches the fallback. User decision of 2026-11-28 on the card that carries that SPEC. | Restore the warning block of `src/agents.rs` and the earlier REQ-8 and REQ-13. |
 
 ## Result
 
@@ -105,3 +120,5 @@ created: 2026-11-19
 - 변이 시험 5개 모두 잡혔어요: `documents` 가 옛 `reports` 값을 잇지 않음, 터미널 단계가 모든 항목을 물음, 답 없는 질문 항목이 값을 못 받음, AGENTS.md 가 대화 언어를 무시함, `user_chat` 코드 경고가 사라짐.
 
 아직 안 한 것: `skills/moai/workflows/project.md` 의 언어 문장(다른 변경이 쓰고, 문장은 노트로 넘겼어요). `moai language-setup` 의 한 줄 도움말("Choose the writing language item by item")은 도움말 골든 6개와 `product_cli` 가 같이 걸려 있어 이 변경에서 못 고쳤어요(`src/help.rs`·골든 파일 후속). 영어 긴 도움말 본문(`src/ops/language_setup.rs`)만 고쳤어요. 영어 한 줄 도움말과 한국어 도움말(`src/help.rs`)은 옛 설명 그대로예요.
+
+개정 2 (사용자 승인 2026-11-28, 위 `approval` 에 옮겨 적음): 위 개정 1 의 결과 가운데 "`user_chat` 코드 경고" 와 REQ-8·REQ-13 의 대체 동작은 SPEC-20261128-instruction-file-languages 가 지웠어요. 개정 2 의 시험 이름은 AC-6·AC-7·AC-12 에 적었고, 그 시험 둘(`a_conversation_language_with_its_own_text_writes_the_section_in_it`, `an_instruction_files_code_with_its_own_text_wins_over_the_conversation_language`)과 `language_setting`·`language_three_questions`·`instruction_languages` 전체 29개가 통과했어요(`cargo nextest run`, head `7b199b3cf3`).

@@ -818,11 +818,6 @@ const HEADVER_RULE: &str = "development {head}.{yearweek}.{build}-dev, release \
 /// The line the `AGENTS.md` managed section carries for the choice, in the section's
 /// language (`ko`, else English), newline included.
 pub fn render_line(v: &VersioningSettings, lang: &str) -> String {
-    let label = if lang == "ko" {
-        "버전 규칙"
-    } else {
-        "Versioning"
-    };
     let scheme = match (v.scheme.as_str(), v.format.as_deref(), v.head) {
         ("semver", ..) => "SemVer (MAJOR.MINOR.PATCH)".to_string(),
         ("headver", _, Some(head)) => format!("HeadVer ({HEADVER_RULE}), head {head}"),
@@ -832,7 +827,10 @@ pub fn render_line(v: &VersioningSettings, lang: &str) -> String {
         (_, Some(text), _) => format!("custom ({text})"),
         _ => "custom".to_string(),
     };
-    format!("{label}: {scheme}.\n")
+    crate::instruction_text::fill(
+        crate::instruction_text::for_code(lang).versioning,
+        &[("scheme", scheme.as_str())],
+    )
 }
 
 #[cfg(test)]

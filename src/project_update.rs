@@ -908,7 +908,7 @@ fn generation_request(
         .language
         .as_ref()
         .and_then(|l| l.get("instruction_files"))
-        .filter(|code| *code == "en" || *code == "ko")
+        .filter(|code| crate::language::is_code(code))
         .cloned()
         .unwrap_or_else(|| "en".into());
     let workflow_reference = manifest["workflow_reference"]
