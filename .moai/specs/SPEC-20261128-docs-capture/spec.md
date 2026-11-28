@@ -137,6 +137,7 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 - 가드 뮤턴트 6개(거절 경로마다 하나, 모두 단언 실패 종료 100, 뒤에 `git restore`): 안내 문장 필터 삭제, `none:` 을 글로 취급, 수신함 폴더 검사가 링크를 따라감, 대상 종류 거절 삭제, 안내서 순회가 링크를 따라감, `docs/guide` 폴더 검사가 링크를 따라감.
 - 테스트하지 않은 것: 이름 바꾸기가 실패했을 때 임시 파일을 지우는 가지, 폴더 확인 뒤 다른 프로세스가 링크로 바꾸는 경쟁(막지 않아요), Windows·Linux. 안내 문장을 여러 줄로 나눠 적거나 템플릿 문장이 나중에 바뀌면 옛 문장은 사용자 글로 봐요.
 - 수리: 첫 영수증(head `74f72c895f`)이 `ops_rustfmt` 단계에서 멈췄어요(exit 1). `cargo fmt --all` 은 `src/ops` 파일을 보지 않는데 `rustfmt` 를 따로 돌리지 않았어요. 세 파일을 `rustfmt` 로 맞췄고 동작은 바뀌지 않았어요.
+- 수리: 두 번째 영수증(head `e430291cb8`)이 `test` 단계에서 실패했어요(3742개 중 1개, `help_rules::every_one_line_about_follows_the_rule`). `docs-inbox` 의 한 줄 설명에 백틱과 `#` 이 있었어요. AC-9 가 이름 지정한 테스트만 돌리고 `help_rules` 전체를 돌리지 않아 놓쳤어요. 설명을 `Write a SPEC's Docs section to the guide inbox` 로 바꾸고 help 골든 넷을 리스로 다시 만들었어요(`--bin moai-cli` 55 passed).
 
 - AC-1: met — `cargo nextest run --locked --offline --test spec_docs_cli` 5 passed(`docs_is_a_known_section`).
 - AC-2: met — 같은 실행(`a_new_spec_without_docs_text_is_warned_from_the_date`, `a_card_number_in_the_docs_section_is_warned`, `spec_check_exits_zero_with_the_docs_warnings`).

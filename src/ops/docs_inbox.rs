@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Write a SPEC's `## Docs` text to the guide inbox
+/// Write a SPEC's Docs section to the guide inbox
 ///
 /// Writes `docs/guide/_inbox/<SPEC id>.md`: a header (SPEC id, title, created date, sha-256 of the
 /// text) and the text of the SPEC's `## Docs` section without the template guidance. Commit the
