@@ -47,6 +47,9 @@ pub const GROUPS: &[Group] = &[
             ("ledger-status", false),
             ("card", false),
             ("spec", false),
+            ("docs-inbox", false),
+            ("docs-status", false),
+            ("docs-collect", false),
             ("tdd", false),
             ("ledger-register-plan", false),
             ("ledger-register-apply", false),
@@ -405,6 +408,15 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
             "spec check --all --project .",
             "spec show SPEC-20261117-login-fix --project .",
         ],
+    ),
+    (
+        "docs-inbox",
+        &["docs-inbox SPEC-20261129-login-fix --project ."],
+    ),
+    ("docs-status", &["docs-status --project ."]),
+    (
+        "docs-collect",
+        &["docs-collect --spec SPEC-20261129-login-fix --project ."],
     ),
     (
         "tdd",
@@ -1971,7 +1983,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "update",
         "confirm_switch",
         "미리 보기의 `switch.confirm_token`: 이름 전환 스크립트 `<상태 폴더>/path/moai` 를 \
-         옆의 Rust 런처 `path/moai-cli` 를 가리키는 링크로 바꿈. 옛 파일은 옆에 \
+         이 빌드의 버전 폴더에 있는 `bin/moai` 를 가리키는 링크로 바꿈. 옛 파일은 옆에 \
          `moai.before-<UTC>` 로 보관됨. --confirm 이 없으면 나머지는 미리 보기로 남음",
     ),
     (

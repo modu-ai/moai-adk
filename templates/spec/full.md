@@ -12,6 +12,10 @@ created: {{created}}
 
 Why this change is needed and who it serves, in a few sentences.
 
+## Docs
+
+For the reader who uses the result: what changes, how to use it, one example and the concept it belongs to. When nothing changes for that reader, write one line instead: `none:` and the reason. No card numbers.
+
 ## Non-goals
 
 - What this SPEC leaves out on purpose.

@@ -481,39 +481,59 @@ fn an_explicit_instruction_files_still_wins() {
     );
 }
 
-/// AC-7 (REQ-8): another conversation language writes in the request language and warns.
+/// AC-7 (REQ-8) as SPEC-20261128-instruction-file-languages changes it: every conversation
+/// language has a managed-section text, so `ja` and `zh` write in their own language, not in the
+/// request language, and nothing is reported.
 #[test]
-fn another_conversation_language_falls_back_with_a_warning() {
-    let root = project(Some(json!({"user_chat": "ja"})));
-    let plan = render(&root, "ko");
-    assert!(read(&root, "CLAUDE.md").contains(KO_BLOCK));
-    assert!(read(&root, "REVIEW.md").starts_with(KO_REVIEW));
-    assert!(
-        plan["warnings"]
-            .to_string()
-            .contains("no managed-section text in profile language.user_chat `ja`"),
-        "{plan}"
-    );
+fn a_conversation_language_with_its_own_text_writes_the_section_in_it() {
+    for (code, block, review) in [
+        (
+            "ja",
+            "## MoAI プロジェクト情報(管理ブロック)",
+            "# レビュー方針",
+        ),
+        ("zh", "## MoAI 项目信息（受管区块）", "# 评审说明"),
+    ] {
+        let root = project(Some(json!({ "user_chat": code })));
+        let plan = render(&root, "ko");
+        assert!(read(&root, "CLAUDE.md").contains(block), "{code}");
+        assert!(read(&root, "REVIEW.md").starts_with(review), "{code}");
+        assert!(!read(&root, "CLAUDE.md").contains(KO_BLOCK), "{code}");
+        assert!(
+            !plan["warnings"]
+                .to_string()
+                .contains("no managed-section text"),
+            "{plan}"
+        );
+    }
 }
 
-/// AC-12 (REQ-13): an `instruction_files` code with no managed-section text hands the choice to
-/// the conversation language and warns, naming `instruction_files` and its code.
+/// AC-12 (REQ-13) as SPEC-20261128-instruction-file-languages changes it: an `instruction_files`
+/// of `ja` writes the section in Japanese whatever the conversation language is, and a code a
+/// profile cannot hold (`fr`) is refused when the profile is read, so no code is left without a
+/// text to fall back from.
 #[test]
-fn an_unsupported_instruction_files_code_hands_over_to_the_conversation_language() {
+fn an_instruction_files_code_with_its_own_text_wins_over_the_conversation_language() {
     let root = project(Some(json!({"user_chat": "ko", "instruction_files": "ja"})));
     let plan = render(&root, "en");
-    assert!(read(&root, "CLAUDE.md").contains(KO_BLOCK));
-    assert!(read(&root, "REVIEW.md").starts_with(KO_REVIEW));
-    let warnings = plan["warnings"].to_string();
-    assert!(
-        warnings.contains("rendered in `ko`")
-            && warnings.contains("language.instruction_files `ja`"),
-        "{plan}"
+    assert!(read(&root, "CLAUDE.md").contains("## MoAI プロジェクト情報(管理ブロック)"));
+    assert!(read(&root, "REVIEW.md").starts_with("# レビュー方針"));
+    assert!(!read(&root, "CLAUDE.md").contains(KO_BLOCK));
+    assert!(!plan["warnings"].to_string().contains("instruction_files"));
+    let refused = project(Some(json!({"user_chat": "fr", "instruction_files": "fr"})));
+    let out = run(
+        &["agents-plan", path(&refused)],
+        agents_request("en").to_string().as_bytes(),
     );
-    // Without a usable conversation language the request language is used.
-    let root = project(Some(json!({"user_chat": "zh", "instruction_files": "ja"})));
-    render(&root, "en");
-    assert!(read(&root, "CLAUDE.md").contains(EN_BLOCK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid language setting"),
+        "{v}"
+    );
 }
 
 /// AC-8 (REQ-10): a profile with the old eight items plans and applies without a conflict and

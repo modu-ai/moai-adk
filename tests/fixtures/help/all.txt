@@ -23,6 +23,9 @@ Project
   ledger-status                    Show the project's ledger state
   card                             Work with the project's local cards
   spec                             Write, check, list, show, take and close the project's SPECs
+  docs-inbox                       Write a SPEC's Docs section to the guide inbox
+  docs-status                      List inbox items and SPEC docs not yet in the guide
+  docs-collect                     Print each SPEC's user docs for the guide writer
   tdd                              Record the TDD cycle that locks the RED tests during GREEN
   ledger-register-plan             Preview registering the project's ledger
   ledger-register-apply            Create the previewed project ledger
@@ -111,7 +114,7 @@ Update and move
   migrate-recovery-plan            Preview undoing one migration apply
   migrate-recover                  Remove the imports one migration apply made
   skills-legacy                    List legacy moai-* skill folders
-  bin-names-plan                   Preview the moai link beside moai-cli
+  bin-names-plan                   Preview the moai file in this build's version folder
   bin-names-apply                  Make the previewed moai link
   agents-home-plan                 Preview installing the base agents into HOME
   agents-home-apply                Install previewed base agents into HOME

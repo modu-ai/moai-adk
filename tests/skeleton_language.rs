@@ -129,6 +129,7 @@ fn outside_markers(text: &str) -> String {
 
 const KO_HEADING: &str = "# 검토 지침\n\n<!-- moai:managed:begin id=moai-review -->\n";
 const EN_HEADING: &str = "# Review instructions\n\n<!-- moai:managed:begin id=moai-review -->\n";
+const JA_HEADING: &str = "# レビュー方針\n\n<!-- moai:managed:begin id=moai-review -->\n";
 
 #[test]
 fn a_new_review_file_has_a_heading_in_the_instruction_language() {
@@ -140,7 +141,7 @@ fn a_new_review_file_has_a_heading_in_the_instruction_language() {
         (Some("en"), "ko", EN_HEADING),
         (None, "ko", KO_HEADING),
         (None, "en", EN_HEADING),
-        (Some("ja"), "ko", KO_HEADING),
+        (Some("ja"), "ko", JA_HEADING),
     ];
     for (setting, language, expected) in cases {
         let root = project(setting);
