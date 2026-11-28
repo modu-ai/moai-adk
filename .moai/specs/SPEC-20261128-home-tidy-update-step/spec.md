@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261128-home-tidy-update-step
 title: "moai update 가 홈 moai 폴더 정리 계획을 미리 보여 주고, 사용자가 고른 항목만 적용해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-28
 parent: SPEC-20261122-home-tidy
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 직접 골랐어요(2026-11-29, 리더 창 세션 e0d3ddb1 의 선택 질문에서 \"기본값 그대로 승인\"; 리더 노트 11151, 레인은 그 노트를 인용해 옮겨 적었어요): 개정 1 초안(SPEC-READY 노트 11086, head ffe7cfb4c2b9a0af69a556bdf766099b5a31435a)을 기본값 그대로 승인. 노트가 나열한 것은 D-1 고른 항목만 적용, D-2 24시간 안에 바뀐 항목 보류, D-3 임계값 기본값만, D-4 cleanup·home 확인과 함께 쓰면 거절, D-6 터미널 요약 한 줄만이고 새 삭제 코드가 없다고 적어요. D-5(보관 후 tidy-restore 로 되돌림)는 노트가 따로 적지 않았고 초안의 기본값이에요."
+  digest: "sha256:97b7253614d1fcdba78f346f86d227b5992be27642abdba26161a9e6f05b9fde"
 ---
 
 # moai update 가 홈 moai 폴더 정리 계획을 미리 보여 주고, 사용자가 고른 항목만 적용해요
