@@ -56,13 +56,20 @@ pub enum Handler {
 /// while the HOME `hook-config.toml` does not enable a well-formed `[hooks.edit_diagnostics]`
 /// (leader decision Q4: generated only when enabled).
 pub fn edit_diagnostics_timeout(binary: &str, host: &str) -> Option<u64> {
+    edit_diagnostics_timeout_in(binary, host, None)
+}
+
+/// [`edit_diagnostics_timeout`] for the configuration of `home` when it is given
+/// (SPEC-20261124-identity-home-arg, C-614); `None` reads the process environment's HOME as before.
+pub fn edit_diagnostics_timeout_in(binary: &str, host: &str, home: Option<&Path>) -> Option<u64> {
     if host != "claude" || binary != HOOK_BINARY {
         return None;
     }
-    crate::hook_config::load()
-        .config
-        .edit
-        .map(|r| r.timeout_secs + 5)
+    let loaded = match home {
+        Some(h) => crate::hook_config::load_in(h),
+        None => crate::hook_config::load(),
+    };
+    loaded.config.edit.map(|r| r.timeout_secs + 5)
 }
 
 /// The tools the Claude preflight guard sees: the hook engine's Bash and write guards
@@ -187,6 +194,16 @@ pub fn hooks_object(host: &str) -> Result<Map<String, Value>> {
 
 /// [`hooks_object`] for any binary name (the legacy set is `hooks_object_with(LEGACY_BINARY, …)`).
 pub fn hooks_object_with(binary: &str, host: &str) -> Result<Map<String, Value>> {
+    hooks_object_with_home(binary, host, None)
+}
+
+/// [`hooks_object_with`] generated from the hook configuration of `home` when it is given
+/// (SPEC-20261124-identity-home-arg, C-614); `None` reads the process environment's HOME.
+pub fn hooks_object_with_home(
+    binary: &str,
+    host: &str,
+    home: Option<&Path>,
+) -> Result<Map<String, Value>> {
     check_host(host)?;
     let mut out = Map::new();
     for (event, matcher, handler) in hook_set(host) {
@@ -205,7 +222,7 @@ pub fn hooks_object_with(binary: &str, host: &str) -> Result<Map<String, Value>>
             list.push(Value::Object(group));
         }
     }
-    if let Some(timeout) = edit_diagnostics_timeout(binary, host) {
+    if let Some(timeout) = edit_diagnostics_timeout_in(binary, host, home) {
         let group = json!({
             "matcher": crate::edit_diagnostics::MATCHER,
             "hooks": [{"type": "command",
@@ -234,8 +251,13 @@ pub fn current_hooks(host: &str) -> Result<Map<String, Value>> {
     hooks_object_with(HOOK_BINARY, host)
 }
 
+/// [`current_hooks`] generated from the hook configuration of `home` when it is given.
+pub fn current_hooks_in(host: &str, home: Option<&Path>) -> Result<Map<String, Value>> {
+    hooks_object_with_home(HOOK_BINARY, host, home)
+}
+
 /// The generated hook list a plan reports (no secrets: fixed strings only).
-fn hook_list_with(binary: &str, host: &str) -> Value {
+fn hook_list_with(binary: &str, host: &str, home: Option<&Path>) -> Value {
     let mut list: Vec<Value> = hook_set(host)
         .into_iter()
         .map(|(event, matcher, handler)| {
@@ -243,7 +265,7 @@ fn hook_list_with(binary: &str, host: &str) -> Value {
                    "timeout": HOOK_TIMEOUT_SECS})
         })
         .collect();
-    if let Some(timeout) = edit_diagnostics_timeout(binary, host) {
+    if let Some(timeout) = edit_diagnostics_timeout_in(binary, host, home) {
         list.push(
             json!({"event": "PostToolUse", "matcher": crate::edit_diagnostics::MATCHER,
                          "command": command_with(binary, host, Handler::EditDiagnostics),
@@ -316,9 +338,12 @@ fn check_permission(permission: &str) -> Result<()> {
 
 /// Claude desired settings: the keys MoAI owns now with `hooks` set to the hook set, so the
 /// plan never drops another owned key.
-fn claude_desired(root: &Path) -> Result<Map<String, Value>> {
+fn claude_desired(root: &Path, home: Option<&Path>) -> Result<Map<String, Value>> {
     let mut desired = crate::claude::owned_settings(root)?;
-    desired.insert("hooks".into(), Value::Object(hooks_object("claude")?));
+    desired.insert(
+        "hooks".into(),
+        Value::Object(hooks_object_with_home(HOOK_BINARY, "claude", home)?),
+    );
     Ok(desired)
 }
 
@@ -327,7 +352,7 @@ fn claude_desired(root: &Path) -> Result<Map<String, Value>> {
 pub fn plan(project: &Path, host: &str, home: Option<&Path>) -> Result<Value> {
     check_host(host)?;
     let root = project_root(project, home)?;
-    let mut out = crate::claude::hooks_settings_plan(&root, &claude_desired(&root)?)?;
+    let mut out = crate::claude::hooks_settings_plan(&root, &claude_desired(&root, home)?)?;
     out["path"] = out["settings_path"].take();
     out.as_object_mut().map(|m| m.remove("settings_path"));
     // What the binary_migration preview reads: the bytes the plan digest binds.
@@ -336,7 +361,7 @@ pub fn plan(project: &Path, host: &str, home: Option<&Path>) -> Result<Value> {
         return Err("the settings file changed while the plan was made; plan again".into());
     }
     out["host"] = json!(host);
-    out["hooks"] = hook_list_with(HOOK_BINARY, host);
+    out["hooks"] = hook_list_with(HOOK_BINARY, host, home);
     // Outside the plan digest: what the hook engine covers on this host (#2391 stage 3).
     out["engine_capabilities"] = crate::hook_engine::capabilities(host);
     // Outside the plan digest too: which entries of the old `moai-cli` set the plan rewrites.
@@ -346,6 +371,7 @@ pub fn plan(project: &Path, host: &str, home: Option<&Path>) -> Result<Value> {
         file: host_config_path(host),
         before: before.as_deref(),
         action: &action,
+        home,
     });
     Ok(out)
 }
@@ -365,7 +391,7 @@ pub fn apply(
     let root = project_root(project, home)?;
     let mut out = crate::claude::hooks_settings_apply(
         &root,
-        &claude_desired(&root)?,
+        &claude_desired(&root, home)?,
         plan_digest,
         permission,
     )?;
@@ -374,7 +400,7 @@ pub fn apply(
         "manifests/claude-settings.json"
     ));
     out["host"] = json!(host);
-    out["hooks_generated"] = hook_list_with(HOOK_BINARY, host);
+    out["hooks_generated"] = hook_list_with(HOOK_BINARY, host, home);
     out["trust_required"] = json!("Claude Code runs project hooks only in a trusted workspace");
     Ok(out)
 }
@@ -512,7 +538,7 @@ pub fn status_with(
     // Compared directly, not through the plan: the Claude settings plan preserves a user's
     // edit to an owned key and then reports `unchanged`, which is not "configured as generated".
     // A file with no `hooks` key at all is planned again there (C-55), never `unchanged`.
-    let generated = Value::Object(hooks_object(host)?);
+    let generated = Value::Object(current_hooks_in(host, home)?);
     // The set the releases before #3004 P4-2 wrote: the same generator, the old binary name.
     let legacy = Value::Object(hooks_object_with(LEGACY_BINARY, host)?);
     let configured = match crate::claude::read_existing(&root.join(host_config_path(host)))? {

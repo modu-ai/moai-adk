@@ -188,19 +188,28 @@ pub fn load() -> Loaded {
     let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
         return Loaded::default();
     };
-    let home = PathBuf::from(home);
-    let root = crate::home_root::path(&home);
+    load_in(&PathBuf::from(home))
+}
+
+/// The config of the given `home`, whatever the process environment holds (SPEC-20261124-
+/// identity-home-arg, C-614): a caller that already has its HOME passes it here, so a plan made
+/// for a temporary HOME never reads the environment's. An empty `home` is no HOME.
+pub fn load_in(home: &Path) -> Loaded {
+    if home.as_os_str().is_empty() {
+        return Loaded::default();
+    }
+    let root = crate::home_root::path(home);
     let new = root.join(HOOK_CONFIG_FILE);
     // Present in any form (a link or a folder too): `load_path` names the problem.
     if fs::symlink_metadata(&new).is_ok() {
-        return load_path(&new, &home);
+        return load_path(&new, home);
     }
     let old = root.join(OLD_HOOK_CONFIG_NAME);
     // The folder `config/` (`config/launcher.yaml`, both generations) is not the old file.
     if fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
         return Loaded::default();
     }
-    load_path(&old, &home)
+    load_path(&old, home)
 }
 
 /// The config at `path`; `home` expands a leading `~`.
