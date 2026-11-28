@@ -992,7 +992,6 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-set", "공급자 키를 금고에 저장"),
     ("key-status", "공급자 키를 보이지 않고 확인"),
     ("key-remove", "금고에서 공급자 키 지우기"),
-    ("key-helper", "Claude Code 가 읽는 공급자 키 출력"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
     ("key-import-apply", "미리 본 옛 키 파일 가져오기"),
     (
