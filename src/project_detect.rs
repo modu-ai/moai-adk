@@ -1199,6 +1199,9 @@ fn commands_fact(root: &Path) -> Value {
     let mut test = BTreeSet::new();
     let mut lint = BTreeSet::new();
     let mut format = BTreeSet::new();
+    // Names that check a running app (SPEC-20261128-run-check-recipe); a plain `start` or `run`
+    // only starts it and is never offered.
+    let mut run = BTreeSet::new();
     if is_file_in(root, &["Cargo.toml"]) {
         build.insert("cargo build".to_string());
         test.insert("cargo test".to_string());
@@ -1237,6 +1240,11 @@ fn commands_fact(root: &Path) -> Value {
             if scripts.contains_key("format:check") {
                 format.insert(format!("{pm} run format:check"));
             }
+            for name in RUN_CHECK_NAMES {
+                if scripts.contains_key(*name) {
+                    run.insert(format!("{pm} run {name}"));
+                }
+            }
         }
     }
     if is_file_in(root, &["go.mod"]) {
@@ -1273,6 +1281,11 @@ fn commands_fact(root: &Path) -> Value {
                 set.insert(format!("make {target}"));
             }
         }
+        for target in ["e2e", "smoke"] {
+            if text.lines().any(|l| l.starts_with(&format!("{target}:"))) {
+                run.insert(format!("make {target}"));
+            }
+        }
     }
     if is_file_in(root, &["pom.xml"]) {
         build.insert("mvn package".to_string());
@@ -1287,14 +1300,22 @@ fn commands_fact(root: &Path) -> Value {
         build.insert(format!("{gradle} build"));
         test.insert(format!("{gradle} test"));
     }
-    json!({
+    let mut facts = json!({
         "build": build.into_iter().collect::<Vec<_>>(),
         "test": test.into_iter().collect::<Vec<_>>(),
         "lint": lint.into_iter().collect::<Vec<_>>(),
         "format": format.into_iter().collect::<Vec<_>>(),
         "ci_files": ci_files(root),
-    })
+    });
+    // Absent when empty, so a project with no such name reads exactly as before.
+    if !run.is_empty() {
+        facts["run"] = json!(run.into_iter().collect::<Vec<_>>());
+    }
+    facts
 }
+
+/// The `package.json` script names offered as a run check.
+const RUN_CHECK_NAMES: &[&str] = &["e2e", "test:e2e", "smoke", "test:smoke"];
 
 /// Dependency names in the `pyproject.toml` sections that commonly hold test tools and that
 /// `dependency_names` does not read: `[dependency-groups]`, `[project.optional-dependencies]`,

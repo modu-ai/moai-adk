@@ -150,6 +150,41 @@ fn the_versioning_text_holds_the_other_answers() {
     assert!(passage.contains("at most 9999"), "the head limit is gone");
 }
 
+/// SPEC-20261128-run-check-recipe AC-2 and AC-5: the interview holds one `run_check` row with the
+/// three answers and no internal word, and the quality text puts the `run` kind after the build and
+/// records `not_run` without an answer.
+#[test]
+fn the_run_check_row_and_its_use_are_stated() {
+    let interview = skill("interview.md");
+    let rows: Vec<&str> = interview
+        .lines()
+        .filter(|l| l.starts_with("| `run_check` |"))
+        .collect();
+    assert_eq!(rows.len(), 1, "one `run_check` row: {rows:?}");
+    let row = rows[0];
+    for needle in [
+        "commands.run",
+        "start command",
+        "what to look for",
+        "not yet",
+        "`prj-verify` only when the answer names something to run",
+    ] {
+        assert!(row.contains(needle), "{needle:?} is missing: {row}");
+    }
+    for internal in ["card ", "SPEC-", "C-", "moai-adk", "tools/smoke"] {
+        assert!(!row.contains(internal), "{internal:?} in: {row}");
+    }
+    let quality = skill("quality.md");
+    for needle in [
+        "`run`",
+        "after the build",
+        "`run_check`",
+        "not_run: no run check configured in this project",
+    ] {
+        assert!(quality.contains(needle), "quality.md lacks {needle:?}");
+    }
+}
+
 #[test]
 fn the_interview_only_points_to_the_versioning_text() {
     let interview = skill("interview.md");
