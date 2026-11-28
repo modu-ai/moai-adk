@@ -308,3 +308,4 @@ approval:
 - 보호가 비어 있는 곳(unverified): `hook_legacy::migration` 의 `sub.home`(`update`·`conflict` 계획에서만 쓰여요)과 `hooks::status_with` 의 `current_hooks_in(host, home)` 를 잡는 시험은 없고 코드 대조로만 확인했어요. `hook_engine` 의 `hook_config::load()` 세 곳은 훅 실행 시점의 환경 읽기라 이 판이 바꾸지 않았어요.
 - not_run: Windows 와 Linux, `cargo test` 전체, 실제 HOME 읽기 전후 비교.
 - 레인의 일: 처음에 훅 설정 파일 하나만 복사하면 재현될 거라고 봤는데 틀렸어요(훅이 깔렸는지는 파일이 아니라 소유권 영수증으로 정해요). 임시 프로브와 그 복사 파일은 되돌리거나 지웠고 `git status` 가 깨끗함을 확인했어요.
+- 수리: 첫 영수증(head `0e4ee1b125`)이 `ledger` 단계에서 `ac_command_lint` 의 `git_fixture_calls_live_in_the_shared_helper` 하나로 멈췄어요(새 시험 파일이 `git` 을 직접 띄웠어요; exit 100, test 단계는 돌지 않았어요). 시험 파일의 환경 준비만 `tests/common/git.rs` 도우미로 바꿨고(커밋 `e242020f67`, 단언은 그대로) 같은 시험 셋과 린트가 18 passed 예요.
