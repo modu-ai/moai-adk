@@ -131,3 +131,255 @@ fn an_interrupted_home_with_a_backup_and_a_receipt_gets_the_revert_preview() {
     assert_eq!(preview["ok"], json!(true), "{preview}");
     assert_eq!(home.snapshot(), before, "a preview writes nothing");
 }
+
+#[path = "update_adopt_cli/trees.rs"]
+mod trees;
+
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
+use tempfile::TempDir;
+
+/// The four refused generations, each with the fixture that makes it.
+const REFUSED: [(&str, fn(&TempHome)); 4] = [
+    ("go", TempHome::make_go_generation),
+    ("mixed", TempHome::make_mixed_generation),
+    ("interrupted", TempHome::make_interrupted_generation),
+    ("refuse", TempHome::make_refused_generation),
+];
+
+/// A copy of this build's binary with the package and the agent sources beside it, outside every
+/// HOME, the way an installed version folder is laid out: `moai update` finds both from the
+/// binary's own place.
+struct Installed {
+    _tmp: TempDir,
+    exe: PathBuf,
+    package: PathBuf,
+}
+
+fn installed() -> Installed {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap().join("versions/v1");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    let exe = root.join("bin/moai");
+    common::copy_executable(Path::new(common::MOAI_BIN), &exe);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let package = root.join("skills/moai");
+    trees::copy_tree(&repo.join("skills/moai"), &package);
+    trees::copy_tree(&repo.join("agents"), &root.join("agents"));
+    Installed {
+        _tmp: tmp,
+        exe,
+        package,
+    }
+}
+
+/// `exe` run in the HOME the way every command of this file runs: clean environment, the HOME
+/// given, no terminal on stdin.
+fn run(home: &TempHome, exe: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut child = home
+        .command_for(exe, args)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir(home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    if let Some(text) = stdin {
+        let _ = pipe.write_all(text.as_bytes());
+    }
+    drop(pipe);
+    child.wait_with_output().unwrap()
+}
+
+fn said(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The command stopped with a non-zero exit and the refusal of the write check.
+fn assert_refused(out: &Output, what: &str) {
+    assert!(!out.status.success(), "{what}: {}", said(out));
+    assert!(
+        said(out).contains("Nothing was written."),
+        "{what}: {}",
+        said(out)
+    );
+}
+
+/// The `update-plan` result for `stage` on a clean HOME of its own, the plan `update-apply` is
+/// given on stdin.
+fn plan_of(exe: &Path, stage: &Path) -> Value {
+    let clean = TempHome::new();
+    let out = run(
+        &clean,
+        exe,
+        &[
+            "update-plan",
+            clean.path().to_str().unwrap(),
+            stage.to_str().unwrap(),
+        ],
+        None,
+    );
+    let v = envelope(out);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    v["result"].clone()
+}
+
+#[test]
+fn update_confirm_stops_as_a_whole_on_a_refused_home() {
+    let package = installed();
+    let digest = "0".repeat(64);
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let before = home.snapshot();
+        let out = run(&home, &package.exe, &["update", "--confirm", &digest], None);
+        assert_refused(&out, name);
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+
+        // Beside the clean-up token the call still stops before any write: the clean-up step
+        // is run on its own first.
+        let out = run(
+            &home,
+            &package.exe,
+            &["update", "--confirm", &digest, "--confirm-home", "token"],
+            None,
+        );
+        assert_refused(&out, name);
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+
+        let out = run(
+            &home,
+            &package.exe,
+            &["update", "--revert-switch", "20261101T000000Z"],
+            None,
+        );
+        assert_refused(&out, name);
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+    }
+}
+
+#[test]
+fn update_apply_stops_on_a_refused_home() {
+    let package = installed();
+    let plan = plan_of(&package.exe, &package.package);
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let before = home.snapshot();
+        let out = run(
+            &home,
+            &package.exe,
+            &[
+                "update-apply",
+                home.path().to_str().unwrap(),
+                package.package.to_str().unwrap(),
+                "--plan-digest",
+                &digest,
+                "--permission-reference",
+                "fixture-approved",
+            ],
+            Some(&plan.to_string()),
+        );
+        assert_refused(&out, name);
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+    }
+}
+
+#[test]
+fn the_model_step_stops_on_a_refused_home() {
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let before = home.snapshot();
+        let mut out = Vec::new();
+        let state = moai_cli::update_models::stage_with(
+            home.path(),
+            &mut Cursor::new("\n"),
+            &mut out,
+            false,
+        );
+        assert_eq!(state["state"], json!("error"), "{name}: {state}");
+        assert!(
+            state["message"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("Nothing was written."),
+            "{name}: {state}"
+        );
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+    }
+}
+
+#[test]
+fn update_plan_and_preview_still_answer_on_a_refused_home() {
+    let package = installed();
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let before = home.snapshot();
+        let out = run(
+            &home,
+            &package.exe,
+            &[
+                "update-plan",
+                home.path().to_str().unwrap(),
+                package.package.to_str().unwrap(),
+            ],
+            None,
+        );
+        assert!(out.status.success(), "{name}: {}", said(&out));
+        assert_eq!(home.snapshot(), before, "{name}: a plan writes nothing");
+        let out = run(&home, &package.exe, &["update"], None);
+        assert!(out.status.success(), "{name}: {}", said(&out));
+        assert_eq!(home.snapshot(), before, "{name}: a preview writes nothing");
+    }
+}
+
+#[test]
+fn a_ready_home_still_takes_update_apply() {
+    let package = installed();
+    let home = TempHome::new();
+    home.make_rust_generation();
+    let plan_out = run(
+        &home,
+        &package.exe,
+        &[
+            "update-plan",
+            home.path().to_str().unwrap(),
+            package.package.to_str().unwrap(),
+        ],
+        None,
+    );
+    let plan = envelope(plan_out);
+    assert_eq!(plan["ok"], json!(true), "{plan}");
+    let plan = plan["result"].clone();
+    let out = run(
+        &home,
+        &package.exe,
+        &[
+            "update-apply",
+            home.path().to_str().unwrap(),
+            package.package.to_str().unwrap(),
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+        ],
+        Some(&plan.to_string()),
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        !said(&out).contains("Nothing was written."),
+        "{}",
+        said(&out)
+    );
+}
