@@ -95,7 +95,7 @@ const INTERVIEW_FROM: &str = "2026-11-19";
 const INTERVIEW_REASON_CHARS: usize = 10;
 /// A SPEC created on or after this date is warned when its `## Docs` section holds no text for the
 /// user (SPEC-20261128-docs-capture REQ-2); an older one is not asked.
-const DOCS_FROM: &str = "2026-11-29";
+pub(crate) const DOCS_FROM: &str = "2026-11-29";
 const REQUIRED: [&str; 5] = ["Intent", "Requirements", "Acceptance", "Scope", "Plan"];
 const FULL_ONLY: [&str; 2] = ["Non-goals", "Risks"];
 /// The codes that stay errors in a Go-generation SPEC; every other one is a warning there.

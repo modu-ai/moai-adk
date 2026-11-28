@@ -12,7 +12,12 @@ A change that matters to a user brings its text with it:
    with the change. It is generated: do not edit it by hand.
 
 A change that nothing in the product shows a user says `none:` and the reason in `## Docs` and has
-no inbox file.
+no inbox file. The reason is a sentence of at least 20 characters.
+
+When the change lands, the SPEC's section and the inbox file are compared. `work_flow.docs_gate` in
+the project profile decides what a missing or different file does: `observe` (the default) lands
+and reports it as `docs_would_refuse`, `enforce` refuses the landing and names the command to run.
+A change inside `.moai/specs/` only, and a SPEC created before 2026-11-29, are not asked.
 
 ## Folding
 

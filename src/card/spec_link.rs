@@ -14,6 +14,7 @@
 
 use super::command::{actor, open_for_write};
 use super::input::{self, CardRef};
+use crate::docs_capture::{self, UserDocs};
 use crate::ledger;
 use crate::spec_doc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -129,6 +130,178 @@ pub fn done_refusal_at_tip(
             judge(card, id, &spec_doc::parse(&text, &opts))
         }
     }
+}
+
+/// The shortest reason after `none:` in `## Docs` that exempts a landing, in characters.
+const DOCS_REASON_CHARS: usize = 20;
+
+/// What the Docs check of a landing finds wrong: a code, and the reason with the way out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocsProblem {
+    pub code: &'static str,
+    pub why: String,
+}
+
+impl DocsProblem {
+    fn new(code: &'static str, why: String) -> Self {
+        DocsProblem { code, why }
+    }
+}
+
+/// The Docs check of a landing (SPEC-20261128-docs-capture REQ-9 to REQ-12) that brings
+/// `base..head` for card `card` (`C-n`). Under `work_flow.docs_gate: enforce` a problem is the
+/// `Err` that refuses the landing; under `observe`, or with no such key, it is returned for the
+/// answer and the landing goes on. It reads objects and the profile, and writes nothing.
+pub fn docs_check(
+    project: &Path,
+    card: &str,
+    spec: Option<&str>,
+    base: &str,
+    head: &str,
+) -> Result<Option<DocsProblem>> {
+    let Some(id) = spec else {
+        return Ok(None);
+    };
+    let problem = docs_problem(project, card, id, base, head).unwrap_or_else(|why| {
+        Some(DocsProblem::new(
+            "docs_unreadable",
+            format!("{card}: the Docs of {id} cannot be read at the head: {why}"),
+        ))
+    });
+    let Some(problem) = problem else {
+        return Ok(None);
+    };
+    let (profile, _) = crate::profile::read_profile(project)
+        .map_err(|_| "the project profile cannot be read".to_string())?;
+    match profile.work_flow.and_then(|w| w.docs_gate).as_deref() {
+        Some("enforce") => Err(format!("{}: {}", problem.code, problem.why)),
+        _ => Ok(Some(problem)),
+    }
+}
+
+/// What is wrong with the Docs of SPEC `id` as `head` holds them, or `None` when nothing is or
+/// the check does not apply (REQ-12): the SPEC was created before the date, every changed path is
+/// below the SPEC folder, or `## Docs` is `none:` with a long enough reason. `Err` when git does
+/// not answer.
+fn docs_problem(
+    project: &Path,
+    card: &str,
+    id: &str,
+    base: &str,
+    head: &str,
+) -> Result<Option<DocsProblem>> {
+    if spec_doc::id_form(id).is_none() {
+        return Err("it is not a SPEC id".into());
+    }
+    let path = format!("{}/{id}/spec.md", spec_doc::SPECS_DIR);
+    let text = super::landed::show_at(project, head, &path)?.ok_or_else(|| format!("no {path}"))?;
+    let opts = spec_doc::Options {
+        folder: Some(id.to_string()),
+        closure: false,
+    };
+    let spec = docs_capture::from_doc(id, spec_doc::parse(&text, &opts));
+    let dated = spec
+        .created
+        .as_deref()
+        .is_some_and(|c| c >= spec_doc::DOCS_FROM);
+    if !dated || changes_only_specs(project, base, head)? {
+        return Ok(None);
+    }
+    let command = format!("run `moai docs-inbox {id}` and commit the file");
+    let user_text = match &spec.docs {
+        UserDocs::NoChange(reason) if reason.chars().count() >= DOCS_REASON_CHARS => {
+            return Ok(None)
+        }
+        UserDocs::NoChange(_) => {
+            return Ok(Some(DocsProblem::new(
+                "docs_reason_short",
+                format!(
+                    "{card}: {id} says `none:` in `## Docs` with a reason under \
+                     {DOCS_REASON_CHARS} characters; give the whole reason, or write what \
+                     changes for the user and {command}"
+                ),
+            )))
+        }
+        UserDocs::Missing => {
+            return Ok(Some(DocsProblem::new(
+                "docs_missing",
+                format!(
+                    "{card}: {id} says nothing for the user in `## Docs`; write the section and \
+                     {command}, or write `none:` and the reason"
+                ),
+            )))
+        }
+        UserDocs::Text(user_text) => user_text,
+    };
+    let wanted = docs_capture::inbox_file(&spec, user_text)?;
+    let file = docs_capture::inbox_path(id);
+    let short = &head[..head.len().min(12)];
+    Ok(match file_at(project, head, &file)? {
+        None => Some(DocsProblem::new(
+            "docs_inbox_absent",
+            format!("{card}: the head {short} has no {file}; {command}"),
+        )),
+        Some(found) if found != Some(wanted.into_bytes()) => Some(DocsProblem::new(
+            "docs_inbox_differs",
+            format!(
+                "{card}: {file} at the head {short} is not the file the `## Docs` of {id} gives; \
+                 {command}"
+            ),
+        )),
+        Some(_) => None,
+    })
+}
+
+/// What git printed for `args` in the project folder, or an error when it failed.
+fn git_bytes(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = super::landed::git(project, args)?;
+    if !out.status.success() {
+        return Err(format!("git {} failed", args[0]));
+    }
+    Ok(out.stdout)
+}
+
+/// Whether every path `base..head` changes is below the project's SPEC folder. Renames are not
+/// followed, so a file moved into the folder counts by the path it left too.
+fn changes_only_specs(project: &Path, base: &str, head: &str) -> Result<bool> {
+    let prefix = git_bytes(project, &["rev-parse", "--show-prefix"])?;
+    let mut below = prefix.strip_suffix(b"\n").unwrap_or(&prefix).to_vec();
+    below.extend_from_slice(format!("{}/", spec_doc::SPECS_DIR).as_bytes());
+    let changed = git_bytes(
+        project,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-relative",
+            "-z",
+            base,
+            head,
+        ],
+    )?;
+    Ok(changed
+        .split(|b| *b == 0)
+        .filter(|path| !path.is_empty())
+        .all(|path| path.starts_with(&below)))
+}
+
+/// The entry `commit` holds at `path` (relative to the project folder): `None` when it has none,
+/// `Some(None)` when it is not a regular file, else the file's bytes.
+fn file_at(project: &Path, commit: &str, path: &str) -> Result<Option<Option<Vec<u8>>>> {
+    let at = format!("./{path}");
+    let listed = git_bytes(project, &["ls-tree", "-z", commit, "--", &at])?;
+    let line = String::from_utf8_lossy(&listed);
+    let mut words = line.split_whitespace();
+    let (Some(mode), Some(_), Some(object)) = (words.next(), words.next(), words.next()) else {
+        return Ok(None);
+    };
+    if !matches!(mode, "100644" | "100755") {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(git_bytes(
+        project,
+        &["cat-file", "blob", object],
+    )?)))
 }
 
 /// What `card done` asks of a SPEC that was read: no error finding and a check for every

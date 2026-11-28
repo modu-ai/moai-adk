@@ -603,6 +603,10 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                             e["held"] = held.clone();
                             e["open_criteria"] = done["open_criteria"].clone();
                         }
+                        // What the Docs check would have refused under `enforce`.
+                        if let Some(docs) = done.get("docs_would_refuse") {
+                            e["docs_would_refuse"] = docs.clone();
+                        }
                         landed_cards.push(e);
                         pending.retain(|p| p.name != cand.item.name);
                     }

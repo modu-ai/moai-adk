@@ -92,14 +92,18 @@ fn read_one(root: &Path, id: &str) -> Result<Spec, String> {
         return Err("the SPEC folder is a link or not a folder".into());
     }
     let text = sd::read_spec(&dir.join(sd::SPEC_FILE)).map_err(|f| f.message)?;
-    let doc = sd::parse(&text, &Options::default());
-    Ok(Spec {
+    Ok(from_doc(id, sd::parse(&text, &Options::default())))
+}
+
+/// What the docs commands and the landing check take from a parsed SPEC of folder `id`.
+pub fn from_doc(id: &str, doc: SpecDoc) -> Spec {
+    Spec {
         id: id.to_string(),
         docs: user_docs(&doc),
         title: doc.title.unwrap_or_default(),
         status: doc.status,
         created: doc.created,
-    })
+    }
 }
 
 /// The project root and the SPEC `id`; `spec not found: <id>` without its folder.
@@ -157,8 +161,46 @@ pub fn inbox_file(spec: &Spec, text: &str) -> Result<String, String> {
         .collect();
     Ok(format!(
         "---\nspec: {}\ntitle: \"{}\"\ncreated: {created}\nsha256: {sha}\n---\n\n{text}\n",
-        spec.id, spec.title
+        spec.id,
+        escaped(&spec.title)
     ))
+}
+
+/// `title` as the inside of a double-quoted header value. A `\"` or `\\` pair is already escaped
+/// (a SPEC title written in double quotes keeps its escapes when read) and stays as it is; any
+/// other quote or backslash gets one.
+fn escaped(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut chars = title.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push('\\');
+                out.push(chars.next_if(|n| matches!(n, '"' | '\\')).unwrap_or('\\'));
+            }
+            '"' => out.push_str("\\\""),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A header value as written by [`inbox_file`], or by hand: the quotes go, and inside double
+/// quotes the `\"` and `\\` pairs read as one character.
+fn unescaped(raw: &str) -> String {
+    let t = raw.trim();
+    let Some(inside) = t.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return plain(t).to_string();
+    };
+    let mut out = String::with_capacity(inside.len());
+    let mut chars = inside.chars().peekable();
+    while let Some(c) = chars.next() {
+        let pair = (c == '\\')
+            .then(|| chars.next_if(|n| matches!(n, '"' | '\\')))
+            .flatten();
+        out.push(pair.unwrap_or(c));
+    }
+    out
 }
 
 /// One file of the inbox.
@@ -202,11 +244,11 @@ fn plain(value: &str) -> &str {
         .unwrap_or(t)
 }
 
+/// The text after `key:` in the front matter, as written.
 fn value<'a>(front: &[&'a str], key: &str) -> Option<&'a str> {
     front
         .iter()
         .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
-        .map(plain)
 }
 
 /// The `sources:` list of a page's front matter, written as `[a, b]` or as `- a` lines.
@@ -311,8 +353,8 @@ pub fn guide(root: &Path) -> Result<Guide, String> {
                         let front = front_matter(&text);
                         let stem = name.trim_end_matches(".md");
                         out.inbox.push(InboxItem {
-                            spec: value(&front, "spec").unwrap_or(stem).to_string(),
-                            title: value(&front, "title").unwrap_or_default().to_string(),
+                            spec: value(&front, "spec").map_or(stem, plain).to_string(),
+                            title: value(&front, "title").map_or_else(String::new, unescaped),
                             path: rel,
                         });
                     }
@@ -379,5 +421,59 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.path().join(GUIDE_DIR)).unwrap();
         let err = guide(root.path()).unwrap_err();
         assert!(err.starts_with("docs refused:"), "{err}");
+    }
+
+    /// A project folder whose guide folder exists.
+    fn guide_root() -> (tempfile::TempDir, PathBuf) {
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join(GUIDE_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        (root, dir)
+    }
+
+    #[test]
+    fn the_walk_takes_the_most_entries_and_refuses_one_more() {
+        let (root, dir) = guide_root();
+        for n in 0..MAX_ENTRIES {
+            fs::write(dir.join(format!("f{n}")), "").unwrap();
+        }
+        assert!(guide(root.path()).unwrap().skipped.is_empty());
+        fs::write(dir.join("one-more"), "").unwrap();
+        let err = guide(root.path()).unwrap_err();
+        assert!(err.contains(&format!("more than {MAX_ENTRIES}")), "{err}");
+    }
+
+    #[test]
+    fn the_walk_enters_the_deepest_folder_and_not_the_one_below() {
+        let (root, mut dir) = guide_root();
+        for n in 0..MAX_DEPTH {
+            dir.push(format!("d{n}"));
+        }
+        fs::create_dir_all(dir.join("below")).unwrap();
+        fs::write(dir.join("page.md"), "---\nsources: [inside]\n---\n").unwrap();
+        fs::write(dir.join("below/page.md"), "---\nsources: [under]\n---\n").unwrap();
+        let found = guide(root.path()).unwrap();
+        assert_eq!(found.folded.into_iter().collect::<Vec<_>>(), ["inside"]);
+        assert_eq!(found.skipped.len(), 1, "{:?}", found.skipped);
+        assert!(found.skipped[0].path.ends_with("/below"));
+        assert_eq!(found.skipped[0].reason, "the folder is too deep");
+    }
+
+    #[test]
+    fn a_file_of_the_largest_size_is_read_and_one_byte_more_is_not() {
+        let (root, dir) = guide_root();
+        let page = |source: &str, size: u64| {
+            let mut text = format!("---\nsources: [{source}]\n---\n");
+            text.push_str(&"x".repeat(size as usize - text.len()));
+            text
+        };
+        fs::write(dir.join("full.md"), page("full", MAX_BYTES)).unwrap();
+        fs::write(dir.join("over.md"), page("over", MAX_BYTES + 1)).unwrap();
+        let found = guide(root.path()).unwrap();
+        assert_eq!(found.folded.into_iter().collect::<Vec<_>>(), ["full"]);
+        assert_eq!(
+            found.skipped,
+            [skipped(format!("{GUIDE_DIR}/over.md"), "it is too large")]
+        );
     }
 }
