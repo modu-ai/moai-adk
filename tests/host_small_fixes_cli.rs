@@ -504,3 +504,40 @@ fn windows_a_path_with_an_empty_entry_still_finds_the_exe() {
     let got = moai_cli::claude::start_program_in("claude", false, Some(&with_exe));
     assert_eq!(got, Ok(PathBuf::from("claude")));
 }
+
+/// The dangerous-path run of the start path: the real launcher, in a temporary project and HOME,
+/// starts the stand-in `claude` it finds on `PATH` (a script that records its argv and exits 0)
+/// through `start_program`. Off Windows the name is passed on as it is, so the stand-in runs.
+#[cfg(unix)]
+#[test]
+fn the_launcher_starts_the_claude_it_finds_on_path() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    common::git::git_ok(project.path(), &["init", "-q"]);
+    let recorded = project.path().join("argv.txt");
+    common::write_executable(
+        &bin.path().join("claude"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CLAUDE_ARGV_OUT\"\nexit 0\n",
+    );
+    let out = Command::new(crate::common::MOAI_BIN)
+        .args(["cc", "--name", "start-path-test"])
+        .clean_env()
+        .env("HOME", home.path())
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+        .env("CLAUDE_ARGV_OUT", &recorded)
+        .env("LC_ALL", "C")
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "the launcher failed: {shown}");
+    let argv = std::fs::read_to_string(&recorded)
+        .unwrap_or_else(|e| panic!("the stand-in claude did not run ({e}): {shown}"));
+    assert!(argv.lines().any(|a| a == "--name"), "argv: {argv}");
+    assert!(argv.lines().any(|a| a == "start-path-test"), "argv: {argv}");
+}
