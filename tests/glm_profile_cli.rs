@@ -203,7 +203,8 @@ fn plan5_the_installed_claude_sends_the_key_of_an_inline_api_key_helper() {
     };
 
     let pairs = [("ANTHROPIC_BASE_URL", url.as_str())];
-    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN));
+    let shell = moai_cli::glm_settings::Shell::Posix;
+    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN), shell);
     let mut cmd = Command::new("claude");
     cmd.clean_env()
         .args(["--settings", &settings, "--model", "claude-haiku-4-5"])
@@ -286,7 +287,8 @@ fn headers_claude_sends(home: &Path, extra: &[(&str, &str)], with_helper: bool) 
     };
 
     let pairs = [("ANTHROPIC_BASE_URL", url.as_str())];
-    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN));
+    let shell = moai_cli::glm_settings::Shell::Posix;
+    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN), shell);
     let mut cmd = Command::new("claude");
     cmd.clean_env();
     if with_helper {

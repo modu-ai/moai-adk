@@ -1061,7 +1061,11 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                 1..1,
                 [
                     "--settings".to_string(),
-                    crate::glm_settings::argument(&GLM_ENV, &exe),
+                    crate::glm_settings::argument(
+                        &GLM_ENV,
+                        &exe,
+                        crate::glm_settings::Shell::host(),
+                    ),
                 ],
             );
             notes.push("--settings: one inline object holds the GLM pair list and an apiKeyHelper that runs `moai key-helper glm`; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)");
@@ -1079,6 +1083,49 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     Ok(out)
 }
 
+/// The environment of a GLM lane: the pair list, the token variable where the lane gets one
+/// (not even a caller's empty one otherwise) and the MCP name, which carries the value as before.
+fn glm_lane_env(
+    command: &mut std::process::Command,
+    token: &str,
+    source: &KeySource,
+    shell: crate::glm_settings::Shell,
+) {
+    command.envs(GLM_ENV);
+    if crate::glm_settings::token_variable(*source == KeySource::Env, shell) {
+        command.env(GLM_TOKEN_VAR, token);
+    } else {
+        command.env_remove(GLM_TOKEN_VAR);
+    }
+    command.env(GLM_MCP_KEY_VAR, token);
+}
+
+#[cfg(test)]
+mod glm_lane_env_tests {
+    use super::{glm_lane_env, KeySource, GLM_TOKEN_VAR};
+    use crate::glm_settings::Shell;
+
+    /// What the command does with the token variable: `Some(None)` is a removal.
+    fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
+        let mut command = std::process::Command::new("unused");
+        glm_lane_env(&mut command, "synthetic", source, shell);
+        let found = command
+            .get_envs()
+            .find(|(name, _)| *name == GLM_TOKEN_VAR)
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+        found
+    }
+
+    #[test]
+    fn on_cmd_a_vault_key_lane_keeps_the_token_variable() {
+        let vault = KeySource::Vault(crate::key_vault::Scope::Shared);
+        let kept = Some(Some("synthetic".to_string()));
+        assert_eq!(token_of(&vault, Shell::Cmd), kept);
+        assert_eq!(token_of(&vault, Shell::Posix), Some(None), "REQ-2");
+        assert_eq!(token_of(&KeySource::Env, Shell::Posix), kept);
+    }
+}
+
 /// Composes and, unless `dry_run`, starts the host and waits for it to exit.
 pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
@@ -1092,18 +1139,15 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     let mut command = std::process::Command::new(&argv[0]);
     command.args(&argv[1..]);
     if r.host == "glm" {
-        command.envs(GLM_ENV);
-        // The same rule as `compose`. A token the caller exported is passed on, trimmed. A
-        // vault key gives the lane no token variable (REQ-2: it would outrank the helper),
-        // not even a caller's empty one; the MCP name carries the value as before.
         let (token, source) = glm_token()
             .map_err(|b| blocked_line(&b))?
             .ok_or("blocked: the key changed")?;
-        match source {
-            KeySource::Env => command.env(GLM_TOKEN_VAR, &token),
-            KeySource::Vault(_) => command.env_remove(GLM_TOKEN_VAR),
-        };
-        command.env(GLM_MCP_KEY_VAR, &token);
+        glm_lane_env(
+            &mut command,
+            &token,
+            &source,
+            crate::glm_settings::Shell::host(),
+        );
     }
     let status = command
         .status()

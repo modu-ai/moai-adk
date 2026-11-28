@@ -13,31 +13,56 @@ use std::path::Path;
 /// The provider whose key the helper prints for a GLM lane.
 pub const PROVIDER: &str = "glm";
 
-/// The object for `--settings`: `env` from `pairs` and `apiKeyHelper` for `exe`. It holds no
-/// credential value: the pairs are the launcher's fixed table and the helper is a command line.
-pub fn object(pairs: &[(&str, &str)], exe: &Path) -> Value {
+/// The shell Claude Code runs `apiKeyHelper` with: `cmd` on Windows, `/bin/sh` elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shell {
+    Posix,
+    Cmd,
+}
+
+impl Shell {
+    /// The shell on the machine this binary runs on.
+    pub fn host() -> Self {
+        if cfg!(windows) {
+            Shell::Cmd
+        } else {
+            Shell::Posix
+        }
+    }
+}
+
+/// Whether a GLM lane gets `ANTHROPIC_AUTH_TOKEN`.
+pub fn token_variable(key_from_env: bool, _shell: Shell) -> bool {
+    key_from_env
+}
+
+/// The object for `--settings`: `env` from `pairs` and, where `shell` can run it,
+/// `apiKeyHelper` for `exe`. It holds no credential value: the pairs are the launcher's fixed
+/// table and the helper is a command line.
+pub fn object(pairs: &[(&str, &str)], exe: &Path, shell: Shell) -> Value {
     let env: Map<String, Value> = pairs
         .iter()
         .map(|(name, value)| (name.to_string(), Value::String(value.to_string())))
         .collect();
-    json!({
-        "env": env,
-        "apiKeyHelper": helper_command(exe, PROVIDER),
-    })
+    let mut object = json!({ "env": env });
+    if let Some(command) = helper_command(exe, PROVIDER, shell) {
+        object["apiKeyHelper"] = Value::String(command);
+    }
+    object
 }
 
 /// The one `--settings` argument: the object as compact JSON.
-pub fn argument(pairs: &[(&str, &str)], exe: &Path) -> String {
-    object(pairs, exe).to_string()
+pub fn argument(pairs: &[(&str, &str)], exe: &Path, shell: Shell) -> String {
+    object(pairs, exe, shell).to_string()
 }
 
-/// `<exe> key-helper <provider>` as Claude Code's shell runs it: the absolute path of the running
-/// binary, single-quoted only when it holds a character a shell would split or expand.
-pub fn helper_command(exe: &Path, provider: &str) -> String {
-    format!(
+/// `<exe> key-helper <provider>` as `shell` runs it: the absolute path of the running binary,
+/// single-quoted only when it holds a character a shell would split or expand.
+pub fn helper_command(exe: &Path, provider: &str, _shell: Shell) -> Option<String> {
+    Some(format!(
         "{} key-helper {provider}",
         shell_word(&exe.to_string_lossy())
-    )
+    ))
 }
 
 fn shell_word(text: &str) -> String {
@@ -63,7 +88,7 @@ mod tests {
 
     #[test]
     fn the_object_holds_the_pair_list_and_the_helper_only() {
-        let value = object(&PAIRS, Path::new("/opt/moai/bin/moai-cli"));
+        let value = object(&PAIRS, Path::new("/opt/moai/bin/moai-cli"), Shell::Posix);
         let map = value.as_object().unwrap();
         assert_eq!(map.len(), 2);
         assert_eq!(value["env"]["A_NAME"], "a value");
@@ -77,25 +102,55 @@ mod tests {
 
     #[test]
     fn the_argument_is_one_compact_json_object() {
-        let text = argument(&PAIRS, Path::new("/x/moai"));
+        let text = argument(&PAIRS, Path::new("/x/moai"), Shell::Posix);
         assert!(!text.contains('\n'));
         let back: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(back, object(&PAIRS, Path::new("/x/moai")));
+        assert_eq!(back, object(&PAIRS, Path::new("/x/moai"), Shell::Posix));
+    }
+
+    fn command_for(path: &str, shell: Shell) -> Option<String> {
+        helper_command(Path::new(path), "glm", shell)
     }
 
     #[test]
     fn a_path_a_shell_would_split_is_quoted() {
         assert_eq!(
-            helper_command(Path::new("/Users/a b/moai"), "glm"),
+            command_for("/Users/a b/moai", Shell::Posix).unwrap(),
             "'/Users/a b/moai' key-helper glm"
         );
         assert_eq!(
-            helper_command(Path::new("/tmp/it's/moai"), "glm"),
+            command_for("/tmp/it's/moai", Shell::Posix).unwrap(),
             r"'/tmp/it'\''s/moai' key-helper glm"
         );
         assert_eq!(
-            helper_command(Path::new("/tmp/safe-1.0/moai"), "glm"),
+            command_for("/tmp/safe-1.0/moai", Shell::Posix).unwrap(),
             "/tmp/safe-1.0/moai key-helper glm"
         );
+    }
+
+    #[test]
+    fn on_cmd_the_helper_path_is_double_quoted() {
+        assert_eq!(
+            command_for(r"C:\Users\a b\moai.exe", Shell::Cmd).unwrap(),
+            r#""C:\Users\a b\moai.exe" key-helper glm"#
+        );
+        assert_eq!(
+            command_for(r"C:\moai\moai.exe", Shell::Cmd).unwrap(),
+            r#""C:\moai\moai.exe" key-helper glm"#
+        );
+    }
+
+    #[test]
+    fn on_cmd_a_path_it_cannot_quote_gets_no_helper() {
+        for path in [
+            r"C:\%TEMP%\moai.exe",
+            r"C:\a!b\moai.exe",
+            "C:\\a\"b\\moai.exe",
+        ] {
+            assert_eq!(command_for(path, Shell::Cmd), None, "{path}");
+            let value = object(&PAIRS, Path::new(path), Shell::Cmd);
+            assert!(value.get("apiKeyHelper").is_none(), "{path}");
+            assert_eq!(value["env"]["A_NAME"], "a value");
+        }
     }
 }
