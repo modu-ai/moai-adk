@@ -117,15 +117,23 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 
 ## Result
 
-개정 1 은 초안이고 코드가 없어요. 승인 전에는 구현하지 않아요.
+개정 1 은 사용자가 승인했고(앞머리 `approval`), 조각 S1 이 구현됐어요. S2, S3 는 코드가 없어요.
 
-- AC-1: not_run — 초안, 조각 S1.
-- AC-2: not_run — 초안, 조각 S1.
-- AC-3: not_run — 초안, 조각 S1.
+조각 S1(RED `01b155084e`, 구현 `44ab11611d`, 2026-11-29):
+
+- 한 일: `## Docs` 를 아는 절로 더했고, `created` 2026-11-29 이상에 글이 없으면 `docs_missing`, 절 안의 카드 번호는 `docs_card_number` 경고를 내요(둘 다 경고). `spec new` 템플릿 둘에 `## Docs` 를 더했고 operations 문서를 맞췄어요. `tests/spec_doc.rs` 는 날짜 뒤의 인터뷰 픽스처에 `## Docs` 를 더했고 단언은 그대로예요.
+- 전후 비교(`moai spec check --all`, 수정 전 바이너리와 후 바이너리): SPEC 565개 → 565개, 오류 0 → 0, 경고 104 → 102(`section_unknown` 19 → 17, `## Docs` 를 가진 SPEC 둘), `docs_*` 경고 0건. 이 SPEC 과 `SPEC-20261122-nonstop-lane` 의 `approval_digest` 는 전후가 같아요. Plan 의 "566개"는 초안 때 센 수이고 이번 실행은 565개예요(차이는 확인하지 않았어요).
+- 레인 결정(템플릿 말투): `## Docs` 의 안내는 `<…>` 자리 표시가 아니라 평문 한 문장이에요. 자리 표시는 승인된 SPEC 에서 `placeholder` 오류가 돼서 "경고만" 과 어긋나고, `<…>` 문자열은 모든 SPEC 본문에서 찾아지기 때문이에요. 그 대가로 안내 문장을 그대로 둔 SPEC 은 글이 있는 것으로 봐요. 조각 S2 의 `docs-inbox`·`docs-collect` 는 템플릿의 안내 문장을 사용자 글로 싣지 않게 해야 해요(남은 일).
+- 가드 뮤턴트 5개(새 테스트마다 하나, `--test spec_docs_cli`, 모두 실패 확인 뒤 `git restore`): `SECTIONS` 의 `Docs` 이름 바꿈, 날짜 경계 `>=` → `>`, 카드 번호 검사 무력화, 최소 템플릿의 `## Docs` 이름 바꿈, `docs_missing` 을 오류로 바꿈.
+- 남은 조건: `none:` 면제와 이유 길이는 조각 S3 의 랜딩 검사 몫이라 S1 에는 해당 코드가 없어요.
+
+- AC-1: met — `cargo nextest run --locked --offline --test spec_docs_cli` 5 passed(`docs_is_a_known_section`).
+- AC-2: met — 같은 실행(`a_new_spec_without_docs_text_is_warned_from_the_date`, `a_card_number_in_the_docs_section_is_warned`, `spec_check_exits_zero_with_the_docs_warnings`).
+- AC-3: met — 같은 실행(`the_templates_carry_the_docs_section`; `spec new` 가 쓰는 `spec_doc::render` 로 두 템플릿을 만들어 확인했어요).
 - AC-4: not_run — 초안, 조각 S2.
 - AC-5: not_run — 초안, 조각 S2.
 - AC-6: not_run — 초안, 조각 S2.
 - AC-7: not_run — 초안, 조각 S3.
 - AC-8: not_run — 초안, 조각 S3.
 - AC-9: not_run — 초안, 조각 S2.
-- AC-10: not_run — 초안, 조각 S1~S3.
+- AC-10: not_run — 조각 S1 몫(위 뮤턴트 5개)만 했고, 랜딩 검사의 뮤턴트는 조각 S2·S3 에 남았어요.
