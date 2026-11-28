@@ -12,10 +12,12 @@ use crate::common;
 use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::spec_doc::SPECS_DIR;
+#[cfg(unix)]
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -28,6 +30,7 @@ const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
 const NEW: &str = "2026-11-29";
 const OLD: &str = "2026-11-28";
 const ID: &str = "SPEC-20261129-login";
+#[cfg(unix)]
 const OTHER: &str = "SPEC-20261129-logout";
 const TEXT: &str = "A valid password logs in again.\n\nExample: sign in with your usual password.";
 
@@ -114,6 +117,7 @@ struct World {
     project: PathBuf,
     p: String,
     profile: RefCell<Vec<u8>>,
+    #[cfg(unix)]
     scripts: tempfile::TempDir,
 }
 
@@ -146,6 +150,7 @@ impl World {
             home,
             project,
             profile: RefCell::new(profile(None)),
+            #[cfg(unix)]
             scripts: tempfile::tempdir().unwrap(),
         }
     }
@@ -340,6 +345,7 @@ impl World {
     }
 
     /// A PASS of `head` over `base`, written as `card verdict` writes it.
+    #[cfg(unix)]
     fn pass(&self, card: &str, base: &str, head: &str) {
         let conn =
             Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
@@ -638,6 +644,8 @@ fn an_unknown_docs_gate_word_refuses_the_landing() {
 }
 
 /// Two cards, each with its own SPEC and head on the first commit; the second has no inbox file.
+/// Unix only, as the batch tests below are: their passing check is a shell script.
+#[cfg(unix)]
 fn two_cards(w: &World) -> [(String, String); 2] {
     let base = w.integ();
     [(ID, "src/login.rs", true), (OTHER, "lib/logout.rs", false)].map(|(id, path, filed)| {
@@ -662,6 +670,7 @@ fn two_cards(w: &World) -> [(String, String); 2] {
 }
 
 /// `card land-batch` of the two cards, with the leader registered and a check that passes.
+#[cfg(unix)]
 fn batch(w: &World, cards: &[(String, String); 2]) -> Value {
     result(&w.run(
         Some(S_LEAD),
@@ -692,6 +701,7 @@ fn batch(w: &World, cards: &[(String, String); 2]) -> Value {
     result(&w.run(Some(S_LEAD), &args, Some(&check)))
 }
 
+#[cfg(unix)]
 #[test]
 fn land_batch_drops_only_the_head_the_docs_gate_refuses() {
     let w = World::new();
@@ -708,6 +718,7 @@ fn land_batch_drops_only_the_head_the_docs_gate_refuses() {
     assert!(why.contains("docs_inbox_absent: "), "{got}");
 }
 
+#[cfg(unix)]
 #[test]
 fn land_batch_in_observe_marks_the_entry_it_would_refuse() {
     let w = World::new();
@@ -725,6 +736,7 @@ fn land_batch_in_observe_marks_the_entry_it_would_refuse() {
 
 /// A batch judges each head over what it brings itself: a head that changes only its SPEC folder
 /// is not judged with the code of the head before it.
+#[cfg(unix)]
 #[test]
 fn land_batch_judges_each_head_over_its_own_changes() {
     let w = World::new();
