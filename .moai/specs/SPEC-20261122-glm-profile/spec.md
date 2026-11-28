@@ -136,7 +136,20 @@ Not stated in any page read: that `apiKeyHelper` may be given through `--setting
 
 ## Result
 
-(Filled when the work is done. Revision 4 awaits the user's approval; no approval block is recorded. Only the status line slice, which touches no key or settings path, ran ahead of it.)
+개정 4 승인 뒤 코드 조각 (a)~(d)와 Plan 5 확인을 마쳤어요. 상태줄 조각(AC-5)은 먼저 끝났어요. 아래 검증 명령은 head `b17bdee582` 에서 슬롯 `--max 2` 로 적힌 그대로 돌렸어요.
 
+- AC-1: met — `cargo test --locked --offline --test glm_profile_cli ac1_` exit 0, 2 passed.
+- AC-2: met — `cargo test --locked --offline --test glm_profile_cli ac2_` exit 0, 4 passed. 보관소 키면 레인에 `ANTHROPIC_AUTH_TOKEN` 이 없고(호출자의 빈 값도 지워요), 호출자가 내보낸 토큰은 그대로 가고 안내가 helper 보다 우선한다고 말하며, 키가 어디에도 없으면 `key_absent` 예요.
+- AC-3: not_run — Plan 4단계(프로필 글)는 이 조각에 없어요.
+- AC-4: not_run — AC-3 과 같아요.
+- AC-6: met — `cargo test --locked --offline --test key_helper_cli` exit 0, 8 passed.
 - AC-5: met — `glm_absent_windows_are_left_out_and_present_windows_render` in `tests/usage_limit_cli.rs` runs the real binary (plain output, the hidden clock and render-budget seams, temporary HOME, TMPDIR and project). A GLM-shaped payload (model `glm-5.4[1m]`, a declared 1M window, no `rate_limits`) renders `🧠 glm-5.4`, the version line and `🔋 CW █░░░░░░░░░ 12%` with no 5H and no 7D (the renderer leaves an absent window out, it does not print `n/a`); the same payload with both windows renders `🔋 5H ██░░░░░░░░ 25% (1h 0m) | 🔋 7D ████░░░░░░ 40% (3d 0h)` after the CW part, and nothing is written under the temporary HOME. Run: `cargo nextest run --locked --offline --no-fail-fast --test usage_limit_cli` 2 passed (slot `--max 2`). The version line is compared as `<binary-version>`, as the goldens of `tests/fixtures/statusline-claude` do. No product code changed. Guard mutant: none — `src/statusline/render.rs` is outside this card's write scope; both directions are pinned (absent and present), so a change that shows or drops a window fails one of the two assertions.
-- AC-1 to AC-4 and AC-6: not_run (code slices wait for the approval).
+
+Plan 5 확인(2026-11-29, 설치된 Claude Code 2.1.332, 임시 HOME 과 설정 폴더, 가짜 키, 이 컴퓨터의 리스너만 사용): 인라인 `--settings` 의 `apiKeyHelper` 가 쓰였고, helper 의 키가 `Authorization` 과 `x-api-key` 로 갔어요. helper 는 터미널 stdout 을 거절하므로 stdout 은 터미널이 아니었어요. Q3 대체 경로는 필요 없어요. 테스트는 `tests/glm_profile_cli.rs` 의 `plan5_` 두 개(ignored)예요. 대화형 실행은 not_run 이에요.
+
+남은 일:
+
+- AC-3, AC-4(REQ-4, REQ-5 프로필 글).
+- 호출자의 `ANTHROPIC_API_KEY`: `-p` 실행에서 `x-api-key` 로 엔드포인트에 실려 가요. 토큰을 환경으로 주던 이전 동작에서도 같아요. 대화형은 not_run 이에요. 이 개정은 REQ-7 대로 안내에 알리기만 해요. 레인 환경에서 빼려면 후속 개정과 사용자 결정이 필요해요.
+- 클라우드 공급자 선택 변수(`CLAUDE_CODE_USE_BEDROCK` 등)는 안내에 이름이 없어요.
+- Scope 의 `docs/design-review/appendix/operations/key-helper.md` 는 만들지 않았어요. 그 폴더는 `src/ops` 동작 전용이고 `operations_doc` 테스트가 막아요. `docs/design-review/appendix/interfaces.md` 의 출력 봉투 예외에 `key-helper` 단락이 아직 없어요.
