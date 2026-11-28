@@ -4,11 +4,12 @@
 //! saw the environment read as a test touching its HOME. Every case runs in a temporary project
 //! and temporary HOMEs; nothing real is read or written.
 
+mod common;
+
 use moai_cli::{hooks, update_hooks};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 const PERMISSION: &str = "test-permission-c614";
 const EDIT_DIAGNOSTICS_COMMAND: &str = "hook-dispatch --host claude --event edit-diagnostics";
@@ -67,24 +68,22 @@ fn an_apply_with_the_same_home_accepts_its_plan_and_writes_the_hook() {
     assert!(written.contains(EDIT_DIAGNOSTICS_COMMAND), "{written}");
 }
 
-fn git_work_tree(dir: &Path, home: &Path) {
-    let run = |args: &[&str]| {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .env("HOME", home)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    run(&["init", "-q"]);
-    run(&["config", "user.email", "t@example.invalid"]);
-    run(&["config", "user.name", "t"]);
-    run(&["commit", "-q", "--allow-empty", "-m", "init"]);
+fn git_work_tree(dir: &Path) {
+    common::git::git_ok(dir, &["init", "-q"]);
+    common::git::git_ok(
+        dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
 }
 
 /// The `moai update` hook layer of a project whose hooks were installed with this HOME's
@@ -95,7 +94,7 @@ fn git_work_tree(dir: &Path, home: &Path) {
 fn the_update_hook_layer_generates_the_set_from_its_home() {
     let project = temp();
     let home = home_with_edit_diagnostics();
-    git_work_tree(project.path(), home.path());
+    git_work_tree(project.path());
     let plan = hooks::plan(project.path(), "claude", Some(home.path())).unwrap();
     hooks::apply(
         project.path(),
