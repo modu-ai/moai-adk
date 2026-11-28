@@ -62,7 +62,7 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 ## Plan
 
 1. 실패하는 테스트를 새 파일 `tests/hooks_reports_guard_cli.rs` 에 먼저 써요(임시 저장소, 임시 HOME).
-2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 글을 두 가지로 정리해요: 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 낸 읽기와, 커밋 메시지가 확실한 본문만 빼고 남긴 읽기예요. 두 읽기를 적힌 그대로와 `open_shell_structure` 로 연 글로 읽고, 큰따옴표 안의 명령 치환과 `-c`·`eval` 스크립트도 같은 방식으로 읽어요. 걷어 낸 주석·본문이나 나눌 수 없는 글이 `git` 과 `commit` 을 말하면 세션 폴더를 `git add -A`(줄에 force 가 있으면 `-fA`)와 `git commit -a` 기준으로 판정해요(담긴 것만이 아니라 수정·미추적 보고서도 봐요. `-C` 는 따라가지 않아요). 따옴표 없는 `$()`·`<()`·`>()` 를 낱말 하나로 둔 읽기도 판정해 뒤의 선택지와 경로를 잃지 않아요. `git add` 의 낱말에 `$` 가 든 강제 플래그가 있으면 강제로 판정해요. `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요.
+2. `src/hook_guards.rs` 에 규칙을 두어요. 명령 해석은 기존 `shell_commands`·`git_subcommands`(`src/claim_verify.rs`)와 `git_dir_of` 를 재사용하고 셸 해석기를 새로 만들지 않아요. 그 앞에서 `without_unrun_text` 가 글을 두 가지로 정리해요: 주석, 줄 잇기, 셸이 실행하지 않는 heredoc 본문을 걷어 낸 읽기와, 커밋 메시지가 확실한 본문만 빼고 남긴 읽기예요. 두 읽기를 적힌 그대로와 `open_shell_structure` 로 연 글로 읽고, 큰따옴표 안의 명령 치환과 `-c`·`eval` 스크립트도 같은 방식으로 읽어요. 걷어 낸 주석·본문이나 나눌 수 없는 글이 `git` 과 `commit` 을 말하면 세션 폴더를 `git add -A`(줄에 force 가 있으면 `-fA`)와 `git commit -a` 기준으로 판정해요(담긴 것만이 아니라 수정·미추적 보고서도 봐요. `-C` 는 따라가지 않아요). 따옴표 없는 `$()`·`<()`·`>()` 를 낱말 하나로 둔 읽기도 판정해 뒤의 선택지와 경로를 잃지 않아요. `git add` 의 낱말에 `$` 가 든 강제 플래그가 있으면 강제로 판정해요. `add`·`commit` 인자는 끝까지 읽고, `--` 앞뒤의 `#` 으로 시작하는 낱말마다 거기서 자른 읽기를 하나씩 더해요. 어느 읽기든 보고서를 가져가면 거절해요. 두 번째 수정에서 더한 것: 치환이 든 큰따옴표 단어와 ANSI-C 단어(`$'…'`)는 단어 하나로 둔 읽기를 더하고, ANSI-C 를 끈 읽기도 함께 판정해요. 세 글자 이상으로 줄인 넓히는 옵션을 그 옵션으로 세고, zsh 접두어 `noglob`·`nocorrect`·`repeat N` 은 벗겨 읽어요. 한 줄에서 판정하는 읽기는 16개까지이고, 잘린 줄이 커밋을 말하면 세션 폴더를 `git add -fA` 와 `git commit -a` 기준으로 판정해요.
    git 질의는 모두 `reports_git` 으로 돌려요(`git_lookup` 은 쓰지 않아요). 옵션은 `--no-optional-locks`, `-c core.fsmonitor=false`, `-c core.untrackedCache=false`, `-c core.hooksPath=/dev/null`, `-c protocol.allow=never` 이고, git 환경을 정리한 뒤 `GIT_NO_LAZY_FETCH=1`, 빈 `GIT_ALLOW_PROTOCOL`, `GIT_CONFIG_COUNT`·`GIT_CONFIG_KEY_<n>`·`GIT_CONFIG_VALUE_<n>` 덮어쓰기를 넣어요.
    - 담긴 것: `diff --cached --name-only -z --no-renames --no-relative --diff-filter=d --no-ext-diff --no-textconv --ignore-submodules=dirty`.
    - 작업 트리: 먼저 `config -z --name-only --get-regexp ^(filter|hook)\.` 로 이름을 읽어 filter 는 `clean`·`process` 를 비우고 `required=false`, hook 은 `enabled=false` 로 덮어요. 그 뒤 `status --porcelain -z --untracked-files=no --no-renames --ignore-submodules=dirty` 를 돌려, 작업 트리 쪽 변경이 삭제가 아닌 항목만 봐요. 이름을 못 읽으면 내용을 비교하지 않아요.
@@ -104,9 +104,9 @@ NeXT 끝 `5a6aa857d3` 에서 읽은 사실: `tool_preflight_deny`(`src/hook_engi
 
 ## Result
 
-브랜치 `spec/reports-staged-guard-20261126`(영수증 기준 `5a6aa857d3d0`)에 커밋했어요. 아래 검증은 head `192f2b8d25` 에서 macOS 로 돌렸고, 이 글을 담은 커밋은 SPEC 만 바꿔요. 독립 감사와 `check affected` 영수증은 이 글 뒤의 일이라 제출 노트에 적어요. 첫 제출(head `153f2c171e`)은 감사 노트 10155 에서 FAIL 이었고, 아래는 그 수리까지의 결과예요.
+브랜치 `spec/reports-staged-guard-20261126`(체크 기준 `5a6aa857d3d0`)에 커밋했어요. AC 검증은 head `cd2cebfb1f` 에서 macOS 로 돌렸고, 이 글을 담은 커밋은 SPEC 만 바꿔요. 독립 리뷰와 `check affected` 체크 결과는 이 글 뒤의 일이라 제출 노트에 적어요. 첫 제출(head `153f2c171e`)은 리뷰 노트 10155, 두 번째 제출(head `f2b0ab81f9`)은 리뷰 노트 10463 에서 FAIL 이었어요. 두 번째 FAIL 뒤에 사용자가 "목록 고정 후 마무리"를 골랐어요(노트 10465): 여섯 항목만 막거나 이름을 적고, 새 형태는 찾지 않아요.
 
-AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로그 `target/c557/ac/`).
+AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로그 `target/c557/ac/r70-*.log`).
 
 - AC-1: met — `a_denied_report_commit_makes_no_commit`, `add_modify_type_change_and_rename_in_are_refused` 각 1개 통과
 - AC-2: met — `deletions_rename_out_and_other_paths_pass` 1개 통과
@@ -120,7 +120,26 @@ AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로�
 
 요구사항 범위(revision 4): capabilities 답(`REPORTS_OPEN`)이 읽지 않는다고 적은 형태에서는 보고서를 담은 커밋이 통과해요. REQ-9 가 REQ-1·REQ-3·REQ-5·REQ-10·REQ-11 의 적용을 그 답이 이름 붙이지 않은 형태로 좁혀요. 사용자 선택은 카드 노트 10376 이에요(물음은 노트 10365).
 
-그 밖의 검증(head `192f2b8d25` 와 같은 바이트): `hooks_reports_guard_cli` 13, `hooks_cli` 61(`target/c557/r48-hooks_cli.log`, exit 0), `project_layer_follow_ups` 5, `hook_dispatch_cli` 53 통과, `cargo clippy --locked --offline --all-targets` exit 0(로그 `target/c557/r48-*.log`). nextest 는 이번 수리에서 따로 돌리지 않았어요.
+그 밖의 검증: `hooks_reports_guard_cli` 16 통과(`r69`, head `cd2cebfb1f` 의 내용), `hook_dispatch_cli` 53 통과(`r70`), `hooks_cli` 61 과 `project_layer_follow_ups` 5 통과(`r61`·`r62`, head `96a949bcb1`), `cargo clippy --locked --offline --all-targets` exit 0·경고 없음(`r65`, head `02d486b9f7`), `cargo fmt --all -- --check` exit 0. `96a949bcb1` 뒤의 커밋은 타입 별칭 하나와 테스트 줄 하나예요. nextest 는 따로 돌리지 않았어요.
+
+리뷰 노트 10463 의 여섯 항목:
+
+1. 메시지의 명령 치환에 큰따옴표가 또 있는 줄: 막았어요.
+2. `X="$(echo "a b")" git commit -m x`: 막았어요.
+3. `echo $'\''; git commit -m x; echo \'`: 막았어요. ANSI-C 단어를 하나로 읽고, `$$` 의 뒤쪽 `$` 와 열린 `${…}` 안은 ANSI-C 로 읽지 않아요.
+4. 줄인 `git add` 옵션: 막았어요. 세 글자 이상으로 줄인 `--force`·`--all`·`--update`·`--no-ignore-removal`·`--include` 를 넓히는 옵션으로 세요(`git add -h`, git 2.54.0). `--dry-run` 은 다섯 글자 규칙이라 `--d` 는 실제 add 로 세요.
+5. zsh `noglob`·`nocorrect`·`repeat N`: 접두어를 벗겨 읽어요. 그 뒤의 래퍼·셸·`eval` 은 `REPORTS_OPEN` 에 이름을 적었어요.
+6. 비용: 한 줄의 읽기를 16개로 제한했어요. `#` 단어 600개 줄이 5초 안에 끝나고, 뒤의 강제 푸시 확인도 그대로 답해요.
+
+독립 확인(수정에 참여하지 않은 에이전트, head `02d486b9f7`, 줄은 훅에 글로만 넣음): 175줄 결과가 직전과 같고(거절 114·통과 61) 거절에서 통과로 바뀐 줄은 없어요. 여섯 항목의 줄과 열린 `${…}` 안의 `$'…'` 줄은 모두 거절됐어요. 그중 `a.txt` 만 커밋하는 열린 `${…}` 줄 두 개의 거절은 정확한 읽기가 아니라 넓은 판정의 결과예요. 뮤턴트 8개 중 7개는 exit 101 이었어요. ANSI-C 를 끈 읽기를 빼는 뮤턴트가 살아남아 `cd2cebfb1f` 로 줄을 더했고, 작성 레인이 같은 뮤턴트를 다시 넣어 exit 101 을 확인했어요(`r68`).
+
+커밋(두 번째 제출 뒤):
+
+- 큰따옴표 안의 치환이 든 단어: `d0a3191f6b`→`178675e048`
+- ANSI-C 단어, 줄인 `add` 옵션, zsh 접두어: `558b62ca41`→`4b9f6f7c32`
+- 읽기 상한: `a101cab7d0`→`fc172f4346`
+- 잘린 줄의 강제 판정, `$$`: `bfa5c22465`→`c48e5a62ed`
+- `REPORTS_OPEN` 문구 `96a949bcb1`, 타입 별칭 `02d486b9f7`, ANSI-C 를 끈 읽기의 테스트 `cd2cebfb1f`
 
 커밋(첫 제출 뒤):
 
@@ -134,7 +153,7 @@ AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로�
 
 독립 점검(수정에 참여하지 않은 에이전트, 훅에 글로만 넣고 셸로 실행하지 않음): 같은 175줄에서 head `685a19a141` 은 거절 101·통과 74(그중 36줄은 `REPORTS_OPEN` 에 없었어요), head `192f2b8d25` 는 거절 114·통과 61 이고 통과 줄은 모두 `REPORTS_OPEN` 의 문구에 들거나 올바른 통과(3줄)였어요. 거절에서 통과로 바뀐 줄은 없어요. 로그 `target/c557/r34-probe.log`, `r50-probe.log`.
 
-가드 뮤턴트(head `192f2b8d25`, 뮤턴트마다 테스트 하나): 21개 모두 단언 실패로 `exit 101` 이에요. 소스를 되돌리고 전체 13개를 다시 돌려 통과했어요(`target/c557/r51-*.log`). 첫 점검에서는 남겨 두는 읽기의 뮤턴트가 살아남아 `47995a36db` 로 사례를 더했어요.
+가드 뮤턴트(head `192f2b8d25`, 뮤턴트마다 테스트 하나, 줄 번호도 그 head 기준. 두 번째 수정의 뮤턴트는 위 "독립 확인"과 제출 노트): 21개 모두 단언 실패로 `exit 101` 이에요. 소스를 되돌리고 전체 13개를 다시 돌려 통과했어요(`target/c557/r51-*.log`). 첫 점검에서는 남겨 두는 읽기의 뮤턴트가 살아남아 `47995a36db` 로 사례를 더했어요.
 
 | 테스트 | 지우거나 바꾼 코드 | exit |
 | --- | --- | --- |
@@ -178,6 +197,8 @@ AC 의 verify 줄은 적힌 그대로 하나씩 돌렸어요(모두 exit 0, 로�
 3. 폴백(REQ-12)은 세션 폴더만 보고(`-C` 를 따라가지 않아요) 담긴 것만이 아니라 수정·미추적 보고서도 봐요.
 4. 변수에 `-f` 가 붙은 낱말(`$F-f`, `${F:+-f}`, `${F-"-f"}`)은 수리 도중 한 번 통과하게 됐다가 다시 거절해요. 거절이 좁아지지 않게 해요.
 5. 명령어 앞의 리다이렉션(`>log git commit`)은 고치지 않고 `REPORTS_OPEN` 에 이름을 적었어요. 고치려면 리다이렉션 낱말과 대상을 새로 읽어야 해요.
+6. 읽기 상한(16)을 넘은 줄은 "판단 못 함"으로 통과시키지 않고, 줄이 커밋을 말하면 세션 폴더를 강제로 넓게 판정해요. 리더 지시(노트 10465)의 문구보다 엄격한 선택이에요. 남는 빈틈: 앞쪽의 `#` 단어가 상한을 다 쓰면 `-C`·`cd` 로 가리킨 다른 폴더는 보지 않아요(`REPORTS_OPEN` 에 적었어요).
+7. `$$` 뒤의 따옴표나 줄 자체의 따옴표가 열린 채로 끝나는 줄은 보고서를 가져가지 않아도 거절될 수 있어요(예: `echo $$$'\''; echo ' # '; git commit -m x a.txt`). 알고 남겨요.
 
 남은 점:
 
