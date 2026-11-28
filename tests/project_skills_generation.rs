@@ -511,7 +511,13 @@ fn generated_verify(decisions: Vec<Value>) -> (String, String) {
     let p = result(&plan(r, &request(verify_skill())));
     assert_eq!(action(&p, VERIFY).as_deref(), Some("create"));
     result(&apply(r, &p));
-    let source = moai_cli::profile::read_rel(r);
+    // The profile the skill names as its source: the state folder the profile was written to.
+    let source = state(r)
+        .strip_prefix(r)
+        .unwrap()
+        .join("project.yaml")
+        .display()
+        .to_string();
     (fs::read_to_string(r.join(VERIFY)).unwrap(), source)
 }
 
