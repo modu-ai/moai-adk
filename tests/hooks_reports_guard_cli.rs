@@ -1264,6 +1264,10 @@ fn text_the_shell_may_run_is_judged() {
     fx.stage(&root, &report());
     write(&root, "a.txt", "changed\n");
     let refused = [
+        // A `sh` without ANSI-C words (dash) closes `$'\'` at the second quote and runs the
+        // substitution. The quotes pair up in that reading, so no open-quote fallback applies:
+        // only the reading made without ANSI-C words sees the commit.
+        "echo $'\\'; echo \"$(git commit -m x)\"; echo ' #'",
         // A `#` that starts no comment.
         "echo $(date)#x; git commit -m x",
         "echo ${x:- #}; git commit -m x",
