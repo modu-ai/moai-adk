@@ -160,7 +160,7 @@ fn a_vault_that_cannot_be_resolved_does_not_echo_the_argument() {
     // The state folder moved away and linked back: the project cannot be resolved, and the
     // read's own advice names the provider. The helper must not repeat what was typed.
     let (_d, home) = home();
-    fs::create_dir(home.join(".moai-cli")).unwrap();
+    fs::create_dir(home.join(moai_cli::HOME_STATE_DIR)).unwrap();
     let project = repo(&home);
     store(&home, &project, &["--shared"], &synthetic("linked"));
     let state = moai_cli::home_root::path(&home);
