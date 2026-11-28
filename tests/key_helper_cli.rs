@@ -151,6 +151,17 @@ fn a_provider_name_cannot_leave_the_vault() {
 }
 
 #[test]
+fn a_key_typed_as_the_argument_is_not_echoed() {
+    // A short lower-case key passes the provider name rule, so no refusal may repeat the
+    // argument: with no entry for it the line says so without naming what was typed.
+    let (_d, home) = home();
+    let work = home.join("work");
+    let typed = "k3y-typed-by-mistake";
+    let seen = piped(BIN, &work, &env(&home), &["key-helper", typed]);
+    assert_refused(&seen, typed);
+}
+
+#[test]
 fn the_helper_reads_the_entry_the_launcher_reads() {
     // The launcher's read (`key_vault::read_here_from`): the project's entry first, then the
     // shared one; a folder that is no project reads the shared entry.

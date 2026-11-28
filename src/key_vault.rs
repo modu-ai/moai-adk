@@ -679,9 +679,10 @@ pub fn helper_value(
     let process_home = crate::layout::environment_home();
     match read_here_from(&home, provider, process_home.as_deref()) {
         Ok(Some((value, _))) => Ok(value),
-        Ok(None) => Err(format!(
-            "key-helper: no usable {provider} key in the vault; store one with: moai key-set {provider} --shared"
-        )),
+        Ok(None) => Err(
+            "key-helper: no usable key for this provider in the vault; store one with: moai key-set <provider> --shared"
+                .into(),
+        ),
         Err(b) => Err(format!(
             "key-helper: blocked: {}: {} (next: {})",
             b.code, b.reason, b.next
