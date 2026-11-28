@@ -255,8 +255,14 @@ fn plan5_the_installed_claude_sends_the_key_of_an_inline_api_key_helper() {
 }
 
 /// The headers of every request one `claude -p` run sends to a listener on this machine, with
-/// `extra` added to its environment and, when given, the inline settings object for `BIN`.
-fn headers_claude_sends(home: &Path, extra: &[(&str, &str)], with_helper: bool) -> Vec<String> {
+/// `extra` added to its environment and, when asked, the inline settings object whose helper is
+/// `exe`. The run's own output is printed; the environment holds fake credentials only.
+fn headers_claude_sends(
+    home: &Path,
+    extra: &[(&str, &str)],
+    with_helper: bool,
+    exe: &Path,
+) -> Vec<String> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -288,7 +294,7 @@ fn headers_claude_sends(home: &Path, extra: &[(&str, &str)], with_helper: bool) 
 
     let pairs = [("ANTHROPIC_BASE_URL", url.as_str())];
     let shell = moai_cli::glm_settings::Shell::Posix;
-    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN), shell);
+    let settings = moai_cli::glm_settings::argument(&pairs, exe, shell);
     let mut cmd = Command::new("claude");
     cmd.clean_env();
     if with_helper {
@@ -314,11 +320,79 @@ fn headers_claude_sends(home: &Path, extra: &[(&str, &str)], with_helper: bool) 
     .env("DISABLE_TELEMETRY", "1")
     .env("DISABLE_ERROR_REPORTING", "1")
     .envs(extra.iter().copied());
-    let _ = common::pty::output_within_limit(&mut cmd, None, std::time::Duration::from_secs(90));
+    let out = common::pty::output_within_limit(&mut cmd, None, std::time::Duration::from_secs(90));
     done.store(true, Ordering::SeqCst);
     server.join().unwrap();
+    println!(
+        "claude exit={:?} stdout={:?} stderr={:?}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).trim(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
     let requests = seen.lock().unwrap().clone();
     requests
+}
+
+/// A caller who only exported a token, with an empty vault, still gets the helper in
+/// `--settings`, and that helper exits non-zero. Does the failure stop the token from being
+/// used? A fake token, an empty temporary vault and a listener on this machine.
+#[test]
+#[ignore = "runs the installed claude (SPEC-20261122-glm-profile: env token, failing helper)"]
+fn plan5_a_failing_helper_leaves_the_exported_token_in_use() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, home) = home();
+    let token = format!("moai-test-key-{}-envtoken", std::process::id());
+    let path = std::env::var("PATH").unwrap_or_default();
+
+    // The premise: with no key in the vault the helper fails and prints nothing.
+    let env = common::pty::env_with(
+        &[
+            ("HOME", home.to_str().unwrap()),
+            ("GIT_CEILING_DIRECTORIES", home.to_str().unwrap()),
+            ("PATH", path.as_str()),
+        ],
+        &[],
+    );
+    let alone = common::pty::piped(BIN, &home.join("work"), &env, &["key-helper", "glm"]);
+    assert!(
+        matches!(alone.code, Some(code) if code != 0),
+        "the helper must fail with an empty vault: {:?}",
+        alone.code
+    );
+    assert!(alone.stdout.is_empty(), "the helper printed on stdout");
+
+    // A wrapper that records that claude ran the helper, then runs the real one.
+    let ran = home.join("helper-ran");
+    let wrapper = home.join("helper-wrapper");
+    let script = format!(
+        "#!/bin/sh\necho ran >> '{}'\nexec '{BIN}' \"$@\"\n",
+        ran.display()
+    );
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let extra = [("ANTHROPIC_AUTH_TOKEN", token.as_str())];
+    let requests = headers_claude_sends(&home, &extra, true, &wrapper);
+    // Header names only: a value from any other source must not reach the output.
+    let carried: Vec<String> = requests
+        .iter()
+        .flat_map(|r| r.lines())
+        .filter(|line| line.contains(&token))
+        .map(|line| line.split(':').next().unwrap_or("").to_lowercase())
+        .collect();
+    let runs = fs::read_to_string(&ran).map_or(0, |text| text.lines().count());
+    println!(
+        "plan5 env token, failing helper: requests={} token_in={carried:?} helper_runs={runs}",
+        requests.len()
+    );
+    assert!(
+        !requests.is_empty(),
+        "the failing helper stopped the request"
+    );
+    assert!(
+        carried.iter().any(|name| name == "authorization"),
+        "the exported token was not used: {carried:?}"
+    );
 }
 
 /// What the lane's `claude` sends when the caller exported an `ANTHROPIC_API_KEY`: today (the
@@ -346,7 +420,7 @@ fn plan5_which_key_arrives_when_the_caller_exported_an_api_key() {
             true,
         ),
     ] {
-        let requests = headers_claude_sends(&home, &extra, with_helper);
+        let requests = headers_claude_sends(&home, &extra, with_helper, Path::new(BIN));
         let names = |key: &str| -> Vec<String> {
             requests
                 .iter()
