@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 mod common;
+use common::CleanEnv;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -142,6 +143,223 @@ fn ac1_a_glm_lane_gets_one_settings_object_with_the_pair_list_and_the_helper() {
     assert!(!text.contains(&key));
     assert_eq!(snapshot(&home), before, "the dry run changed files");
     assert!(!home.join(".claude").exists(), "a config folder was made");
+}
+
+/// One request the local listener received: its header lines, lower-cased names kept as sent.
+fn read_headers(stream: &mut std::net::TcpStream) -> String {
+    use std::io::Read;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut seen = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while !seen.windows(4).any(|w| w == b"\r\n\r\n") && seen.len() < 64 * 1024 {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => seen.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let text = String::from_utf8_lossy(&seen).to_string();
+    text.split("\r\n\r\n").next().unwrap_or("").to_string()
+}
+
+/// Plan 5 of SPEC-20261122-glm-profile (open question Q3): does the installed `claude` run an
+/// `apiKeyHelper` given through inline `--settings`, with a stdout the helper accepts? It runs
+/// the real `moai key-helper` under a temporary HOME with a fake key, and every request goes to
+/// a listener on this machine: no GLM request and no Anthropic request is made. The key reaching
+/// the listener proves the helper ran and its stdout was not a terminal (it refuses one).
+#[test]
+#[ignore = "runs the installed claude once (Plan 5 of SPEC-20261122-glm-profile)"]
+fn plan5_the_installed_claude_sends_the_key_of_an_inline_api_key_helper() {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let (_d, home) = home();
+    let key = format!("moai-test-key-{}-plan5", std::process::id());
+    store(&home, &key);
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let done = Arc::new(AtomicBool::new(false));
+    let server = {
+        let (seen, done) = (seen.clone(), done.clone());
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                seen.lock().unwrap().push(read_headers(&mut stream));
+                let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"probe"}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        })
+    };
+
+    let pairs = [("ANTHROPIC_BASE_URL", url.as_str())];
+    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN));
+    let mut cmd = Command::new("claude");
+    cmd.clean_env()
+        .args(["--settings", &settings, "--model", "claude-haiku-4-5"])
+        .args(["-p", "hello", "--max-turns", "1"])
+        .current_dir(home.join("work"))
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+        .env("GIT_CEILING_DIRECTORIES", &home)
+        .env("ANTHROPIC_BASE_URL", &url)
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .env("CLAUDE_CODE_MAX_RETRIES", "0")
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("DISABLE_TELEMETRY", "1")
+        .env("DISABLE_ERROR_REPORTING", "1");
+    let out = common::pty::output_within_limit(&mut cmd, None, std::time::Duration::from_secs(90));
+    done.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+
+    let requests = seen.lock().unwrap().clone();
+    let carried: Vec<&str> = requests
+        .iter()
+        .flat_map(|r| r.lines())
+        .filter(|line| line.contains(&key))
+        .map(|line| line.split(':').next().unwrap_or(""))
+        .collect();
+    println!(
+        "plan5: exit={:?} requests={} headers_with_key={carried:?}",
+        out.status.code(),
+        requests.len()
+    );
+    println!(
+        "plan5 stdout: {}",
+        String::from_utf8_lossy(&out.stdout).trim()
+    );
+    println!(
+        "plan5 stderr: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    assert!(
+        !requests.is_empty(),
+        "claude sent no request to the listener"
+    );
+    assert!(
+        !carried.is_empty(),
+        "no request carried the helper's key: the helper was not used"
+    );
+}
+
+/// The headers of every request one `claude -p` run sends to a listener on this machine, with
+/// `extra` added to its environment and, when given, the inline settings object for `BIN`.
+fn headers_claude_sends(home: &Path, extra: &[(&str, &str)], with_helper: bool) -> Vec<String> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let done = Arc::new(AtomicBool::new(false));
+    let server = {
+        let (seen, done) = (seen.clone(), done.clone());
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                seen.lock().unwrap().push(read_headers(&mut stream));
+                let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"probe"}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        })
+    };
+
+    let pairs = [("ANTHROPIC_BASE_URL", url.as_str())];
+    let settings = moai_cli::glm_settings::argument(&pairs, Path::new(BIN));
+    let mut cmd = Command::new("claude");
+    cmd.clean_env();
+    if with_helper {
+        cmd.args(["--settings", &settings]);
+    }
+    cmd.args([
+        "--model",
+        "claude-haiku-4-5",
+        "-p",
+        "hello",
+        "--max-turns",
+        "1",
+    ])
+    .current_dir(home.join("work"))
+    .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+    .env("HOME", home)
+    .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+    .env("GIT_CEILING_DIRECTORIES", home)
+    .env("ANTHROPIC_BASE_URL", &url)
+    .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+    .env("CLAUDE_CODE_MAX_RETRIES", "0")
+    .env("DISABLE_AUTOUPDATER", "1")
+    .env("DISABLE_TELEMETRY", "1")
+    .env("DISABLE_ERROR_REPORTING", "1")
+    .envs(extra.iter().copied());
+    let _ = common::pty::output_within_limit(&mut cmd, None, std::time::Duration::from_secs(90));
+    done.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+    let requests = seen.lock().unwrap().clone();
+    requests
+}
+
+/// What the lane's `claude` sends when the caller exported an `ANTHROPIC_API_KEY`: today (the
+/// launcher also sets `ANTHROPIC_AUTH_TOKEN`) and after REQ-2 removes it for a vault key. Fake
+/// keys, a listener on this machine, nothing is asserted: it records which value arrives.
+#[test]
+#[ignore = "runs the installed claude (Plan 5 of SPEC-20261122-glm-profile)"]
+fn plan5_which_key_arrives_when_the_caller_exported_an_api_key() {
+    let (_d, home) = home();
+    let vault = format!("moai-test-key-{}-vault", std::process::id());
+    let own = format!("moai-test-key-{}-callers-anthropic", std::process::id());
+    store(&home, &vault);
+    for (case, extra, with_helper) in [
+        (
+            "today: token and api key in the environment",
+            vec![
+                ("ANTHROPIC_AUTH_TOKEN", vault.as_str()),
+                ("ANTHROPIC_API_KEY", own.as_str()),
+            ],
+            false,
+        ),
+        (
+            "after REQ-2: helper, api key in the environment",
+            vec![("ANTHROPIC_API_KEY", own.as_str())],
+            true,
+        ),
+    ] {
+        let requests = headers_claude_sends(&home, &extra, with_helper);
+        let names = |key: &str| -> Vec<String> {
+            requests
+                .iter()
+                .flat_map(|r| r.lines())
+                .filter(|l| l.contains(key))
+                .map(|l| l.split(':').next().unwrap_or("").to_string())
+                .collect()
+        };
+        println!(
+            "plan5 {case}: requests={} vault_key_in={:?} callers_api_key_in={:?}",
+            requests.len(),
+            names(&vault),
+            names(&own)
+        );
+    }
 }
 
 #[test]
