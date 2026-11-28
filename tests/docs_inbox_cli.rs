@@ -113,6 +113,41 @@ fn writes_the_header_and_the_section_the_same_every_time() {
     assert_eq!(left.len(), 1, "no temporary file stays: {left:?}");
 }
 
+/// A title with quotes and a backslash stays one quoted header value, and `docs-status` reads it
+/// back as the title it was.
+#[test]
+fn a_title_with_quotes_is_escaped_in_the_header_and_read_back() {
+    let home = TempHome::new();
+    let p = project(&home);
+    write_spec(&p, ID, Some(TEXT));
+    let spec = p.join(SPECS_DIR).join(ID).join("spec.md");
+    let text = fs::read_to_string(&spec).unwrap();
+    let single = text.replacen(
+        "title: \"Fix \\\"login\\\"\"",
+        "title: 'Add \"docs\" under C:\\tmp'",
+        1,
+    );
+    assert_ne!(single, text);
+    fs::write(&spec, single).unwrap();
+    let (code, v) = inbox(&home, &p, ID);
+    assert_eq!(code, 0, "{v}");
+    let written = fs::read_to_string(target(&p)).unwrap();
+    assert_eq!(
+        written.lines().nth(2),
+        Some("title: \"Add \\\"docs\\\" under C:\\\\tmp\""),
+        "{written}"
+    );
+    let out = home
+        .command(&["docs-status", "--project", p.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        status["result"]["unfolded"][0]["title"], "Add \"docs\" under C:\\tmp",
+        "{status}"
+    );
+}
+
 /// The template's guidance sentence is never carried as user text.
 #[test]
 fn the_template_guidance_is_not_user_text() {
