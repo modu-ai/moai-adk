@@ -49,8 +49,8 @@ pub fn run(args: Args) -> Result<Value, String> {
             ))
         }
     };
-    let bytes = docs_capture::inbox_file(&spec, text)
-        .map_err(|e| format!("docs-inbox refused: {e}"))?;
+    let bytes =
+        docs_capture::inbox_file(&spec, text).map_err(|e| format!("docs-inbox refused: {e}"))?;
     let changed = write(&root, &spec.id, bytes.as_bytes())?;
     let sha: String = Sha256::digest(bytes.as_bytes())
         .iter()
