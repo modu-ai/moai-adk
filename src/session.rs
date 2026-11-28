@@ -1029,7 +1029,7 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                     // REQ-2, REQ-7: with a vault key the helper is the credential; a token
                     // the caller exported is passed on and named as outranking it.
                     match source {
-                        KeySource::Vault(_) => notes.push("the key stays in the moai key vault: Claude Code reads it through the apiKeyHelper; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"),
+                        KeySource::Vault(_) => notes.push("the key comes from the moai key vault: Claude Code reads it through the apiKeyHelper, no ANTHROPIC_AUTH_TOKEN is set; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"),
                         KeySource::Env => {
                             token_from_env = true;
                             notes.push("ANTHROPIC_AUTH_TOKEN in this environment outranks the apiKeyHelper; it is passed to the host process only (unset it to use the vault key)");
