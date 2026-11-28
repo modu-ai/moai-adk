@@ -2116,30 +2116,8 @@ pub(crate) fn agents_plan_for(
         files.push(row);
     }
     // The managed text follows `instruction_files` when the profile sets it and the
-    // conversation language `user_chat` otherwise, when templates exist for it (`en`, `ko`);
-    // another code is reported and the request language used.
-    {
-        let chosen = instruction_language(&profile, &request);
-        let language = profile.language.as_ref();
-        let named = |key: &str| {
-            language
-                .and_then(|l| l.get(key))
-                .filter(|c| c.as_str() != chosen)
-        };
-        if let Some((key, code)) = named("instruction_files")
-            .map(|c| ("instruction_files", c))
-            .or_else(|| {
-                language
-                    .filter(|l| !l.contains_key("instruction_files"))
-                    .and(named("user_chat"))
-                    .map(|c| ("user_chat", c))
-            })
-        {
-            warnings.push(format!(
-                "managed section rendered in `{chosen}`: no managed-section text in profile language.{key} `{code}`"
-            ));
-        }
-    }
+    // conversation language `user_chat` otherwise; every code a profile can hold has a text
+    // (`instruction_text`), so there is no code to report and fall back from.
 
     if let Some(review) = render_review(&profile, &request) {
         let current = read_opt(&target(&root, "REVIEW.md")?)?;
