@@ -12,6 +12,10 @@ created: {{created}}
 
 Why this change is needed, in one or two sentences.
 
+## Docs
+
+For the reader who uses the result: what changes, how to use it, one example and the concept it belongs to. When nothing changes for that reader, write one line instead: `none:` and the reason. No card numbers.
+
 ## Requirements
 
 <!--
