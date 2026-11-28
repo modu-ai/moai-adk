@@ -82,3 +82,16 @@ created: 2026-11-28
 | D-2 | 스모크 단계는 Python 이관 뒤로 미룬다 | 사용자 명령 2026-11-25(Python 금지)와 `smoke.py` 가 Python 이라는 사실 | Python 이관 뒤에 단계를 더해요 |
 | D-3 | `commands.run` 은 비면 키를 뺀다 | 기존 시험이 `commands` 전체를 같음으로 고정해요; 키를 늘리면 그 시험들을 모두 고쳐야 해요 | 항상 키를 내고 시험을 고쳐요 |
 | D-4 | `prj-verify` 요청은 답이 없으면 거절한다 | 카드 기준 "답이 없으면 스킬이 없다"를 글만이 아니라 코드로 지켜요 | 거절을 빼고 글 규칙만 남겨요 |
+
+## Result
+
+가지 `spec/run-check-recipe-20261128`, 기준 `b662181ea9`(통합 가지 끝점). 구현 커밋은 `2db716d8a7` 과 그 뒤 시험·매니페스트 고침들이고 head 는 READY 노트가 적어요. 이 SPEC 은 초안이에요(tier 1: 새 프로세스 시작·권한·HOME 쓰기 없음, 승인 블록 없음). 첫 실행의 `check affected` 두 번이 `test_tables` 와 HOME-GUARD 로 FAIL 이어서 시험을 고쳤고(스캔 표가 읽는 경로 글자, 시험 자식 프로세스의 HOME), 마지막 PASS 는 그 실행의 다시 돌림이에요.
+
+- AC-1: met. `cargo test --locked --test project_detect_cli run_commands_` 통과(패키지 스크립트 `e2e`·`test:e2e`·`smoke`·`test:smoke` 와 Makefile `e2e`·`smoke` 가 `commands.run` 에 나오고, 이름이 없는 프로젝트는 옛 `commands` 객체 그대로예요).
+- AC-2: met. `cargo test --locked --test versioning_release_texts the_run_check_row_` 통과, 인터뷰 줄 id 목록 시험(`agent_defs_package`)도 통과해요.
+- AC-3: met. `cargo test --locked --test project_skills_generation run_check_` 통과(감지된 답과 사용자가 적은 답의 생성 본문이 기대 글과 같고 바뀐 `done` 도 써요).
+- AC-4: met. `a_verify_skill_needs_a_run_check_answer` 통과(답 `none`, 답 없음, 기본값 그대로 모두 거절하고 아무것도 쓰지 않아요).
+- AC-5: met. 위 AC-2 의 시험이 `quality.md` 의 `run` 종류와 `not_run` 문장을 지켜요.
+- AC-6: not_run. `tools/smoke/smoke.py` 가 Python 이라 고치지 않았어요. 스모크 `project` 영역의 단계 하나는 Python 이관 뒤에 더해요(D-2).
+
+남은 일: 스모크 단계(AC-6), `project.md` 문장은 시험으로 지키지 않아요(스캔 표 줄이 필요해서 뺐고 `interview.md` 줄의 같은 문장이 시험으로 지켜져요). 하지 않은 것: 전체 `cargo test`(리더 몫), Windows·Linux, 원문(claude.dev 글, HN) 다시 읽기.
