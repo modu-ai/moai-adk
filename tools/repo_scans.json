@@ -465,6 +465,7 @@
         "tests/update_headver.rs (package copy)",
         "tests/update_switch_cli.rs (package copy)",
         "tests/update_git_hooks_cli.rs (package copy)",
+        "tests/home_write_cli.rs (package copy)",
         "tests/host_home_cli.rs (plans hash skills/moai and agents/)",
         "tests/update_run_receipt_cli.rs (package copy)",
         "tests/update_closing_commit.rs (all 4)"
@@ -472,6 +473,7 @@
       "test_targets": [
         "agent_defs_package",
         "agents_home_cli",
+        "home_write_cli",
         "host_home_cli",
         "project_update_plan_cli",
         "update_closing_commit",
@@ -498,6 +500,7 @@
         "tests/update_switch_cli.rs",
         "tests/update_git_hooks_cli.rs",
         "tests/update_run_receipt_cli.rs",
+        "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
         "tests/update_closing_commit.rs"
       ],
@@ -2222,6 +2225,7 @@
         "home_routing_cli",
         "home_style_cli",
         "home_style_ownership_cli",
+        "home_write_cli",
         "host_home_cli",
         "html_report_skill",
         "lane_completion_handshake",
@@ -2342,6 +2346,7 @@
         "tests/home_routing_cli.rs",
         "tests/home_style_cli.rs",
         "tests/home_style_ownership_cli.rs",
+        "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
         "tests/html_report_skill.rs",
         "tests/lane_completion_handshake.rs",
