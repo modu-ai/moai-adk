@@ -24,6 +24,7 @@ use std::process::{Command, Output, Stdio};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+#[cfg(unix)]
 const S_AUD: &str = "cccccccc-0000-4000-8000-00000000000c";
 const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
 
