@@ -153,8 +153,11 @@ fn mixed_with_a_go_asset_list(home: &TempHome) {
     );
 }
 
+/// A fixture that makes one refused generation in a temporary HOME.
+type Fixture = fn(&TempHome);
+
 /// The four refused generations, each with the fixture that makes it.
-const REFUSED: [(&str, fn(&TempHome)); 4] = [
+const REFUSED: [(&str, Fixture); 4] = [
     ("go", TempHome::make_go_generation),
     ("mixed", mixed_with_a_go_asset_list),
     ("interrupted", TempHome::make_interrupted_generation),
