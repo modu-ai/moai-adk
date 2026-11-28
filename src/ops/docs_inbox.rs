@@ -134,6 +134,8 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let err = write(root.path(), "SPEC-20261129-x", b"one\n").unwrap_err();
         assert!(err.starts_with("docs-inbox refused:"), "{err}");
+        // Refused before any write, not by the rename failing later.
+        assert!(err.contains("not the expected kind"), "{err}");
         assert!(target.is_dir());
     }
 }

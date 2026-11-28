@@ -340,6 +340,7 @@ mod tests {
     #[test]
     fn the_section_is_text_none_or_missing() {
         assert_eq!(docs(""), UserDocs::Missing);
+        assert!(!sd::docs_guidance().is_empty(), "the templates carry it");
         for line in sd::docs_guidance() {
             assert_eq!(docs(line), UserDocs::Missing, "{line}");
             assert_eq!(
@@ -367,5 +368,16 @@ mod tests {
         );
         assert!(sources("# t\n\nsources: [a]\n").is_empty());
         assert!(sources("---\nsources: [a]\n").is_empty(), "no closing line");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_guide_folder_is_refused() {
+        let root = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(root.path().join("docs")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join(GUIDE_DIR)).unwrap();
+        let err = guide(root.path()).unwrap_err();
+        assert!(err.starts_with("docs refused:"), "{err}");
     }
 }
