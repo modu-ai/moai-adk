@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261119-language-three-questions
 title: "The language setup asks three questions: conversation, commit messages and documents; everything else is English"
-status: draft
+status: approved
 revision: 2
 created: 2026-11-19
+approval:
+  by: user
+  at: 2026-11-28
+  basis: "사용자가 직접 골랐어요(2026-11-28, 리더 세션의 선택 질문에서 \"초안 그대로 승인\"; 리더 노트 11132, 2026-11-28T07:28:23Z, 레인은 그 노트를 인용해 옮겨 적었어요): 개정 2 초안을 그대로 승인(REQ-7·9 를 CODES 전부로, REQ-8·13 을 CODES 밖은 프로필을 읽을 때 거절로, AC-6·7·12 문장과 verify, Non-goals 한 줄, D-4; SPEC-READY 노트 11129, head 0c3cf2b93d17e7eb9eb674f01b5926b5ff7a8480)"
+  digest: "sha256:dec7f439ad444f93ceb0fcc88deca31e05cf57447848ae9d0a73a720e2985ef5"
 ---
 
 # The language setup asks three questions: conversation, commit messages and documents; everything else is English
@@ -16,6 +21,13 @@ created: 2026-11-19
 1. **묻는 것은 셋**: 대화 언어(`user_chat`; AGENTS.md·REVIEW.md 도 이 언어), 커밋 메시지(`commit_messages`), 문서(`documents` — 새 항목: 보고서와 SPEC 문서). 설치기가 저장한 대화 언어는 새로 묻지 않고 **확인값**(출처를 달아)으로 보여요.
 2. **나머지는 영어 고정**: 지침 파일(스킬·규칙), 에이전트 간 메시지, 코드 주석, Issue·PR 기록. AGENTS.md 관리 구간이 이를 한 문장으로 말해요.
 3. **옛 프로필 그대로 읽기**: 옛 8항목 키는 계속 받아들이고, 명시돼 있으면 지금처럼 존중해요(`instruction_files` 가 AGENTS.md 언어를, `issue_pr_records` 가 GitHub 서식 언어를 정함). 없을 때의 기본이 달라져요: AGENTS.md 는 대화 언어, GitHub 서식은 영어.
+
+## Interview
+
+- Q1: 개정 1 은 무엇을 정했나요? → A: 사용자 결정(2026-11-19, update·project 재설계): 언어 설정이 대화·커밋 메시지·문서 셋만 묻고 나머지는 영어로 두며, 관리 구간은 대화 언어(`en`·`ko`)로 써요. 위 Intent 가 그 결정을 옮긴 것이고, 이 개정은 그 결정을 다시 묻지 않았어요.
+- Q2: 개정 2 는 왜 필요한가요? → A: SPEC-20261128-instruction-file-languages 가 일본어·중국어 관리 구간 글을 더해서, 프로필이 가질 수 있는 모든 코드에 글이 생겼어요. 코드 밖의 값은 프로필을 읽을 때 거절되므로 REQ-8·REQ-13 의 "요청 언어로 쓰고 경고"가 닿을 입력이 없어졌어요.
+- Q3: 누가 어떻게 골랐나요? → A: 사용자가 리더 세션의 선택 질문에서 "제거 승인 + 옛 SPEC 개정"(리더 노트 11124)과 "초안 그대로 승인"(리더 노트 11132)을 직접 골랐어요(2026-11-28). 레인은 그 노트를 인용해 승인 블록에 옮겨 적었고 스스로 승인을 기록하지 않았어요.
+- Q4: 남은 질문은요? → A: 없어요. 개정 2 는 개정 1 의 요구 가운데 REQ-7·8·9·13 과 기준 AC-6·7·12 만 바꿔요.
 
 ## Non-goals
 
@@ -109,4 +121,4 @@ created: 2026-11-19
 
 아직 안 한 것: `skills/moai/workflows/project.md` 의 언어 문장(다른 변경이 쓰고, 문장은 노트로 넘겼어요). `moai language-setup` 의 한 줄 도움말("Choose the writing language item by item")은 도움말 골든 6개와 `product_cli` 가 같이 걸려 있어 이 변경에서 못 고쳤어요(`src/help.rs`·골든 파일 후속). 영어 긴 도움말 본문(`src/ops/language_setup.rs`)만 고쳤어요. 영어 한 줄 도움말과 한국어 도움말(`src/help.rs`)은 옛 설명 그대로예요.
 
-개정 2 (초안, 승인 전): 위 개정 1 의 결과 가운데 "`user_chat` 코드 경고" 와 REQ-8·REQ-13 의 대체 동작은 SPEC-20261128-instruction-file-languages 가 지웠어요. 개정 2 의 시험 이름은 AC-6·AC-7·AC-12 에 적었고, 그 시험 둘(`a_conversation_language_with_its_own_text_writes_the_section_in_it`, `an_instruction_files_code_with_its_own_text_wins_over_the_conversation_language`)과 `language_setting`·`language_three_questions`·`instruction_languages` 전체 29개가 통과했어요(`cargo nextest run`, head `7b199b3cf3`). 승인 블록은 비어 있어요.
+개정 2 (사용자 승인 2026-11-28, 위 `approval` 에 옮겨 적음): 위 개정 1 의 결과 가운데 "`user_chat` 코드 경고" 와 REQ-8·REQ-13 의 대체 동작은 SPEC-20261128-instruction-file-languages 가 지웠어요. 개정 2 의 시험 이름은 AC-6·AC-7·AC-12 에 적었고, 그 시험 둘(`a_conversation_language_with_its_own_text_writes_the_section_in_it`, `an_instruction_files_code_with_its_own_text_wins_over_the_conversation_language`)과 `language_setting`·`language_three_questions`·`instruction_languages` 전체 29개가 통과했어요(`cargo nextest run`, head `7b199b3cf3`).

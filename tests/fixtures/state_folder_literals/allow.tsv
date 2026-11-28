@@ -151,6 +151,7 @@ tests/install_candidates.rs	0	5
 tests/install_cli.rs	9	19
 tests/install_no_dead_ends.rs	3	0
 tests/install_script_test.py	3	2
+tests/instruction_languages.rs	9	4
 tests/key_import_cli.rs	8	9
 tests/key_vault_cli.rs	2	4
 tests/lane_env_cli.rs	0	13
