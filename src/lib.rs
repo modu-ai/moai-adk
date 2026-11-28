@@ -99,6 +99,7 @@ pub mod identity;
 pub mod index;
 pub mod index_records;
 pub mod install;
+pub mod instruction_text;
 pub mod key_prompt;
 pub mod key_vault;
 pub mod labels_check;

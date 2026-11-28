@@ -277,7 +277,15 @@ fn ac4_the_first_launch_uses_the_installed_conversation_language() {
     ] {
         let home = TempDir::new().unwrap();
         if let Some(code) = installed {
-            moai_cli::language::set_home(home.path(), code).unwrap();
+            // The file the installer records; written directly because `set_home` refuses a
+            // language MoAI has no name for, and the first launch must still read that as English.
+            let config = moai_cli::home_root::path(home.path()).join("config");
+            fs::create_dir_all(&config).unwrap();
+            fs::write(
+                config.join("language.yaml"),
+                format!("language:\n  conversation_language: {code}\n"),
+            )
+            .unwrap();
         }
         let plain = TempDir::new().unwrap();
         let dir = plain.path().join("My Project");

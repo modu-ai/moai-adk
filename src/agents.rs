@@ -9,6 +9,7 @@
 //! written.
 
 use crate::apply::{self, decide, read_opt, relative_ok, root_of, target, Decision};
+use crate::instruction_text;
 use crate::retired_hosts::owned_entry_retired;
 use crate::state_root;
 use crate::{digest, read_profile, Profile};
@@ -217,7 +218,7 @@ struct Manifest {
 
 fn validate(r: &AgentsRequest) -> Result<()> {
     if r.protocol_version != 1
-        || !(r.language == "en" || r.language == "ko")
+        || !crate::language::is_code(&r.language)
         || !relative_ok(&r.workflow_reference)
         || !["none", "ignored", "tracked"].contains(&r.local_file.as_str())
     {
@@ -344,17 +345,17 @@ fn review_answers(p: &Profile) -> Vec<(&str, &String)> {
 /// REVIEW.md managed section (#2639): `None` when the interview gave no review answer, so a
 /// profile without them plans no REVIEW.md at all.
 /// The language the generated AGENTS.md and REVIEW.md text is written in: the profile's
-/// `language.instruction_files` when it is set to one the templates exist for (`en`, `ko`; an
-/// older profile's explicit choice), else the conversation language `language.user_chat` when it
-/// is one of those, else the request language. A profile without `language` renders exactly as
-/// before.
+/// `language.instruction_files` when it is set to one the templates exist for (every code of
+/// `language::CODES`; an older profile's explicit choice), else the conversation language
+/// `language.user_chat` when it is one of those, else the request language. A profile without
+/// `language` renders exactly as before.
 fn instruction_language<'a>(p: &'a Profile, r: &'a AgentsRequest) -> &'a str {
     let supported = |key: &str| {
         p.language
             .as_ref()
             .and_then(|l| l.get(key))
             .map(String::as_str)
-            .filter(|code| *code == "en" || *code == "ko")
+            .filter(|code| crate::language::is_code(code))
     };
     supported("instruction_files")
         .or_else(|| supported("user_chat"))
@@ -365,11 +366,7 @@ fn instruction_language<'a>(p: &'a Profile, r: &'a AgentsRequest) -> &'a str {
 /// managed markers, in the instruction language like the managed block. A file that exists keeps
 /// its own heading.
 fn review_heading(language: &str) -> &'static str {
-    if language == "ko" {
-        "# 검토 지침\n\n"
-    } else {
-        "# Review instructions\n\n"
-    }
+    instruction_text::for_code(language).review_heading
 }
 
 fn render_review(p: &Profile, r: &AgentsRequest) -> Option<String> {
@@ -378,20 +375,15 @@ fn render_review(p: &Profile, r: &AgentsRequest) -> Option<String> {
         return None;
     }
     let (begin, end) = markers(REVIEW_SECTION, "html");
-    let ko = instruction_language(p, r) == "ko";
-    let mut body = if ko {
-        "## 프로젝트 리뷰 규칙 (관리 구간)\n\n`/moai project` 인터뷰 답이다. 이 구간 밖에 적은 규칙은 MoAI가 건드리지 않는다.\n\n".to_string()
-    } else {
-        "## Project review rules (managed section)\n\nFrom the `/moai project` interview. Rules written outside this section are never touched by MoAI.\n\n".to_string()
-    };
+    let text = instruction_text::for_code(instruction_language(p, r));
+    let mut body = text.review_head.to_string();
     for (id, value) in answers {
-        let line = match (id, ko) {
-            ("review_blocks", false) => "Always stop in review",
-            ("review_blocks", true) => "리뷰에서 항상 막는다",
-            (_, false) => "Never change without asking first",
-            (_, true) => "먼저 묻지 않고 바꾸지 않는다",
+        let line = if id == "review_blocks" {
+            text.review_blocks
+        } else {
+            text.review_protected
         };
-        body.push_str(&format!("- {line}: {value}\n"));
+        body.push_str(&format!("{line}{value}\n"));
     }
     Some(format!("{begin}\n{body}{end}\n"))
 }
@@ -410,12 +402,11 @@ fn writing_line(p: &Profile, ui: &str, root: &Path) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
-    let (head, tail) = if ui == "ko" {
-        ("작성 언어", "그 밖은 영어")
-    } else {
-        ("Writing language", "everything else English")
-    };
-    Some(format!("{head}: {}; {tail}.\n", rows.join("; ")))
+    let text = instruction_text::for_code(ui);
+    Some(instruction_text::fill(
+        text.writing,
+        &[("rows", &rows.join(text.row_join))],
+    ))
 }
 
 /// The reply-language sentence on its own line, from the profile's `user_chat` only: an unset
@@ -433,7 +424,7 @@ fn reply_line(p: &Profile, ui: &str) -> Option<String> {
 fn render_agents(p: &Profile, r: &AgentsRequest, root: &Path) -> String {
     let (begin, end) = markers(AGENTS_SECTION, "html");
     let lang = instruction_language(p, r);
-    let ko = lang == "ko";
+    let text = instruction_text::for_code(lang);
     let tools = p.tools.join(", ");
     let writing = writing_line(p, lang, root).unwrap_or_default();
     let reply = reply_line(p, lang).unwrap_or_default();
@@ -449,58 +440,34 @@ fn render_agents(p: &Profile, r: &AgentsRequest, root: &Path) -> String {
     let flow = p
         .work_flow
         .as_ref()
-        .map(|w| match (ko, w.integration_branch.as_deref()) {
-            (true, Some(b)) => format!(
-                "작업 흐름: {} (통합 브랜치 `{b}`).\n",
-                crate::profile::flow_display_name(&w.flow)
-            ),
-            (true, None) => format!(
-                "작업 흐름: {}.\n",
-                crate::profile::flow_display_name(&w.flow)
-            ),
-            (false, Some(b)) => {
-                format!(
-                    "Work flow: {} (integration branch `{b}`).\n",
-                    crate::profile::flow_display_name(&w.flow)
-                )
+        .map(|w| {
+            let name = crate::profile::flow_display_name(&w.flow);
+            match w.integration_branch.as_deref() {
+                Some(b) => {
+                    instruction_text::fill(text.flow_branch, &[("flow", name), ("branch", b)])
+                }
+                None => instruction_text::fill(text.flow_plain, &[("flow", name)]),
             }
-            (false, None) => format!(
-                "Work flow: {}.\n",
-                crate::profile::flow_display_name(&w.flow)
-            ),
         })
         .unwrap_or_default();
-    let body = if ko {
-        format!(
-            "## MoAI 프로젝트 사실 (관리 구간)\n\n\
-프로젝트 `{id}` · 도구: {tools}.\n\
-검사: `moai check affected`.\n\
-{writing}{reply}{versioning}{flow}\
-SPEC: `{specs}` · 카드: `moai card list`.\n\
-프로젝트 스크립트: `{scripts}`.\n",
-            id = p.project_id,
-        )
-    } else {
-        format!(
-            "## MoAI project facts (managed block)\n\n\
-Project `{id}` · tools: {tools}.\n\
-Checks: `moai check affected`.\n\
-{writing}{reply}{versioning}{flow}\
-SPECs: `{specs}` · cards: `moai card list`.\n\
-Project scripts: `{scripts}`.\n",
-            id = p.project_id,
-        )
-    };
+    let body = format!(
+        "{heading}{project}{checks}{writing}{reply}{versioning}{flow}{specs_cards}{scripts}",
+        heading = text.block_heading,
+        project = instruction_text::fill(
+            text.project,
+            &[("id", p.project_id.as_str()), ("tools", tools.as_str())]
+        ),
+        checks = text.checks,
+        specs_cards = instruction_text::fill(text.specs_cards, &[("specs", specs.as_str())]),
+        scripts = instruction_text::fill(text.scripts, &[("scripts", scripts.as_str())]),
+    );
     format!("{begin}\n{body}{end}\n")
 }
 
 /// The first-creation text of the personal file `CLAUDE.local.md`, in the request language. A
 /// personal file is never tracked, so `tracked` renders like `ignored` (REQ-7).
 fn render_local(r: &AgentsRequest) -> String {
-    match r.language.as_str() {
-        "ko" => "# 개인 작업 보충\n\n응답 언어: 한국어\n\n<!-- Claude Code가 CLAUDE.md 옆에서 함께 읽는 개인 파일. 비밀값을 넣지 않으며 repo에 공유하지 않는다. -->\n".into(),
-        _ => "# Personal supplement\n\nResponse language: English\n\n<!-- Personal file Claude Code loads next to CLAUDE.md. Keep secrets out; never share it in the repo. -->\n".into(),
-    }
+    instruction_text::for_code(&r.language).local_text.into()
 }
 
 /// The first-creation texts of the personal file `AGENTS.local.md` that earlier versions wrote
@@ -524,9 +491,9 @@ pub fn is_generated_local(bytes: &[u8]) -> bool {
             picks: Vec::new(),
         })
     };
-    ["en", "ko"]
+    crate::language::CODES
         .iter()
-        .any(|language| current(language).as_bytes() == bytes)
+        .any(|(language, _, _)| current(language).as_bytes() == bytes)
         || EARLIER_LOCAL_TEXTS.iter().any(|t| t.as_bytes() == bytes)
 }
 
