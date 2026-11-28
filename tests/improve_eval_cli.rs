@@ -179,6 +179,16 @@ fn has(reasons: &[String], prefix: &str) -> bool {
     reasons.iter().any(|r| r.starts_with(prefix))
 }
 
+/// Judges the folder against `digest` with a results file that does not exist, so the answer
+/// shows the file was not read: `blocked`, for `code`.
+fn assert_blocked(w: &World, digest: &str, code: &str) {
+    let gone = w.home.path().join("work").join("no-results.json");
+    let got = result(&w.listed(&["--results", gone.to_str().unwrap(), "--eval-digest", digest]));
+    let (verdict, reasons) = verdict_of(&got);
+    assert_eq!(verdict, "blocked", "{code} {got}");
+    assert!(has(&reasons, code), "{code} {reasons:?}");
+}
+
 #[test]
 fn listing_prints_every_case_and_one_digest_for_the_same_bytes() {
     let build = || {
@@ -425,16 +435,7 @@ fn tampering_with_the_evaluation_folder_blocks_before_the_results_are_read() {
         let w = World::two_regressions();
         let digest = w.digest();
         change(&w);
-        let gone = w.home.path().join("work").join("no-results.json");
-        let got = result(&w.listed(&[
-            "--results",
-            gone.to_str().unwrap(),
-            "--eval-digest",
-            &digest,
-        ]));
-        let (verdict, reasons) = verdict_of(&got);
-        assert_eq!(verdict, "blocked", "{code} {got}");
-        assert!(has(&reasons, code), "{code} {reasons:?}");
+        assert_blocked(&w, &digest, code);
     }
 }
 
@@ -604,6 +605,68 @@ fn a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused() {
             word,
         );
     }
+}
+
+#[test]
+fn a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked() {
+    let w = World::two_regressions();
+    let digest = w.digest();
+    w.put_case("twin.json", &case("keep", "regression"));
+    assert_blocked(&w, &digest, "invalid_case");
+    // Without results there is no verdict to give: the listing is refused.
+    refused(&w.listed(&[]), "cannot be listed");
+
+    let w = World::new();
+    let digest = w.digest();
+    std::fs::create_dir_all(w.evals().parent().unwrap()).unwrap();
+    std::fs::write(w.evals(), "x").unwrap();
+    assert_blocked(&w, &digest, "not_a_folder");
+
+    // A link above the evaluation folder is not followed either.
+    let w = World::two_regressions();
+    let digest = w.digest();
+    let above = w.evals().parent().unwrap().to_path_buf();
+    let moved = w.home.path().join("work").join("above");
+    std::fs::rename(&above, &moved).unwrap();
+    symlink(moved, &above).unwrap();
+    assert_blocked(&w, &digest, "link");
+}
+
+#[test]
+fn a_folder_case_of_the_trigger_kind_is_judged_as_a_trigger() {
+    let w = World::two_regressions();
+    w.put_case("slip.json", &case("slip", "trigger"));
+    let (verdict, reasons) = w.verdict(
+        &results(vec![
+            entry("keep", pass3(), pass3()),
+            entry("other", pass3(), pass3()),
+            entry("slip", fail3(), fail3()),
+        ]),
+        None,
+    );
+    assert_eq!(verdict, "reject", "{reasons:?}");
+    assert_eq!(reasons, ["trigger_not_passed: slip"]);
+}
+
+#[test]
+fn a_results_file_past_a_limit_is_refused() {
+    let w = World::two_regressions();
+    let body = |lines: usize| {
+        let mut long = run(0);
+        long["output"] = json!(vec!["line"; lines]);
+        results(vec![
+            entry("keep", pass3(), vec![long, run(0), run(0)]),
+            entry("other", pass3(), pass3()),
+        ])
+    };
+    assert_eq!(w.verdict(&body(200), None).0, "accept");
+    refused(&w.judge(&body(201), None), "200 output lines");
+    let mut huge = body(0);
+    huge["advice"] = json!("a".repeat(4 * 1024 * 1024));
+    refused(&w.judge(&huge, None), "over the read limit");
+    let mut other = body(0);
+    other["advice"] = json!(7);
+    refused(&w.judge(&other, None), "advice");
 }
 
 #[test]
