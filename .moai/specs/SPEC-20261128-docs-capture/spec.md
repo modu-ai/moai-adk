@@ -1,0 +1,126 @@
+---
+id: SPEC-20261128-docs-capture
+title: "Docs captured while developing: a user-facing Docs section in new SPECs, copied to docs/guide/_inbox, listed by docs-status and collected by docs-collect"
+status: draft
+revision: 1
+created: 2026-11-28
+---
+
+# Docs captured while developing: a user-facing Docs section in new SPECs, copied to docs/guide/_inbox, listed by docs-status and collected by docs-collect
+
+## Intent
+
+moai-adk가 만든 기능은 나중에 README 와 온라인 문서가 되어야 하는데, 리더 세션은 압축되면 기억을 잃어요(사용자 요청 2026-11-22, "시간이 지나면 기억을 너가 못할 거 같아서"). 그래서 **개발하면서 사용자용 글을 모아요**. 새 SPEC 은 에이전트용 본문 옆에 사용자가 읽는 `## Docs` 절(무엇이 바뀌었는지, 어떻게 쓰는지, 예 하나, 어느 개념에 속하는지)을 두고, 그 절은 랜딩 때 `docs/guide/_inbox/<SPEC id>.md` 로 모여요. `moai docs-status` 는 아직 안내서에 합치지 않은 항목을 보여 주고, `moai docs-collect` 는 SPEC 마다 사용자용 글 한 덩어리(출처 SPEC id 포함)를 한 번에 내놓아요. 이 출력은 마지막 카드(온라인 문서와 README)가 바로 쓰는 재료예요.
+
+새 검사를 한꺼번에 켜면 기존 SPEC 566 개 가운데 `## Docs` 가 있는 1 개(`SPEC-20261122-nonstop-lane`)를 뺀 565 개가 한꺼번에 걸려요. 그래서 이 SPEC 은 (1) 날짜 기준(`created` 가 2026-11-29 이상인 SPEC 에만 적용), (2) `spec check` 에서는 경고만, (3) 랜딩 검사는 `observe` 로 시작하고 `enforce` 로 바꾸는 것은 기록된 결정으로 해요. 기존 SPEC 을 고쳐 쓰는 일은 하지 않아요.
+
+## Docs
+
+랜딩한 뒤 사용자가 읽는 내용이에요.
+
+- 새 SPEC 에는 `## Docs` 절이 있어요. 사용자 눈으로 쓴 짧은 글이에요: 무엇이 바뀌었는지, 어떻게 쓰는지, 예 하나, 어느 개념에 속하는지. 사용자에게 보이는 변화가 없으면 한 줄 `none: <이유>` 로 적어요(이유는 20자 이상).
+- `moai docs-inbox <SPEC id>` 는 그 절을 `docs/guide/_inbox/<SPEC id>.md` 에 써요. 랜딩 검사는 그 파일이 SPEC 의 절과 같은지 봐요.
+- `moai docs-status` 는 안내서에 아직 합치지 않은 항목(받은편지함에 있는 것, 어디에도 없는 것)을 보여 줘요. 합친 항목은 안내서 쪽 문서의 `sources:` 머리말에 SPEC id 가 적혀 있어요.
+- `moai docs-collect` 는 SPEC 마다 사용자용 글 한 덩어리와 출처 SPEC id 를 JSON 으로 내놓아요. 예: `moai docs-collect --spec SPEC-20261122-nonstop-lane`.
+
+## Interview
+
+- Q1: 무엇을 만드나요? → A: 카드 본문(사용자 요청 2026-11-22)의 설계를 SPEC 으로 옮겨요: SPEC 의 `## Docs` 절, 랜딩 때의 검사와 받은편지함, 개념별 안내서 `docs/guide/`, 합치지 않은 항목을 보는 명령. 문서 사이트 생성기는 사용자가 나중에 골라요(카드 노트 6306: 이 카드에서 조사해 추천하고 고르기 전에 사용자께 물어요).
+- Q2: 이미 있는 것은요? → A: tip `0a24072b42` 에서 읽었어요. `## Docs` 를 읽는 코드와 `docs/guide`, `_inbox`, `docs status` 는 없어요(`git grep`, `git ls-tree`). `spec_doc.rs` 는 `## Docs` 를 모르는 절이라 `section_unknown` 경고를 내요. SPEC 566 개 가운데 `## Docs` 가 있는 것은 `SPEC-20261122-nonstop-lane` 하나뿐이에요. 랜딩은 `src/card/land.rs` 가 `spec_link::done_refusal_at_tip` 으로 SPEC 을 후보 헤드에서 읽고 오류가 있으면 거절해요. 새로 막는 검사는 `observe` 로 시작하는 선례가 있어요(`work_flow.land_verdict`, `src/profile.rs`).
+- Q3: 카드와 다른 점은요? → A: 카드는 "랜딩이 Docs 절을 복사한다"고 했어요. 랜딩은 리뷰한 헤드를 한 번의 비교·교환으로 옮기는 일이라 랜딩이 새 커밋을 만들면 리뷰한 것과 랜딩한 것이 달라져요. 그래서 레인이 `docs-inbox` 로 파일을 자기 커밋에 넣고 랜딩은 그 파일이 맞는지만 봐요(D-1, 이 초안의 제안이고 사용자가 골라요).
+- Q4: 사용자에게 남은 질문은요? → A: D-1~D-8 이에요. 기본값으로 진행하면 아래 Decisions 그대로예요. 이 문서는 승인을 스스로 적지 않아요.
+
+## Non-goals
+
+- 안내서 본문을 쓰기, 기존 SPEC 을 고쳐 쓰기, 개념 지도와 용어집의 내용(문서 씨앗 `~/.moai/reports/moai-adk/docs-seed-2026-11-22/` 을 안내서로 옮기는 일은 마지막 카드의 몫).
+- 문서 사이트 생성기를 고르기나 사이트를 게시하기(조사와 추천은 별도 보고서이고 선택은 사용자 몫, 게시는 릴리스 단계).
+- 카드 번호가 든 글을 안내서에 싣기(문서는 카드 번호를 쓰지 않아요).
+- `enforce` 를 기본으로 켜기(기록된 결정 뒤에만).
+
+## Requirements
+
+REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S2(받은편지함과 두 명령), REQ-9~REQ-12 는 조각 S3(랜딩 검사)예요.
+
+- REQ-1: When a SPEC holds a `## Docs` section, `moai spec check` shall read it as a known section and not report `section_unknown` for it · failure: none — a SPEC without the section reads as before.
+- REQ-2: When a SPEC whose `created` date is on or after 2026-11-29 has no `## Docs` section, or one with only blank lines, `moai spec check` shall report the warning `docs_missing` and exit 0 · failure: none — a warning never changes the exit code.
+- REQ-3: When the `## Docs` section names a card (`C-` followed by digits), `moai spec check` shall report the warning `docs_card_number` · failure: none — a warning never changes the exit code.
+- REQ-4: When `moai spec new` writes a template, the template shall hold a `## Docs` section that tells the writer what to put in it · failure: none — the template is a fixed text.
+- REQ-5: When `moai docs-inbox <SPEC id>` runs and the SPEC's `## Docs` section holds user text, the command shall write `docs/guide/_inbox/<SPEC id>.md` with a header (SPEC id, title, created, sha-256 of the section; no status, so a later status change never makes an honest file look stale) and the section text, and nothing else · failure: none — rerunning with the same SPEC writes the same bytes.
+- REQ-6 (REQ-5): IF the SPEC does not exist, has no `## Docs` section or only `none: <reason>`, or `docs/guide`, `docs/guide/_inbox` or the target file is a link or not a regular file, THEN `moai docs-inbox` shall refuse and write nothing.
+- REQ-7: When `moai docs-status` runs, the command shall list each `docs/guide/_inbox/*.md` item with its SPEC id and title as unfolded, and each SPEC with user text in `## Docs` that is neither in the inbox nor named in a `sources:` list of a page below `docs/guide/` as missing, writing nothing · failure: none — an absent `docs/guide` lists no items and exits 0.
+- REQ-8: When `moai docs-collect` runs, the command shall print one block per SPEC with user text in `## Docs` (SPEC id, title, status, created, the text verbatim, where it stands: `inbox`, `folded` or `spec`), sorted by SPEC id, and the SPECs that say `none: <reason>` with their reasons, writing nothing · failure: none — `--spec <id>` prints only that SPEC.
+- REQ-9: When `moai card land` or `moai card land-batch` lands a head whose card changes the repository outside the SPEC folder and whose SPEC was created on or after 2026-11-29, the command shall check the SPEC at the head for a `## Docs` section and for an inbox file equal to what `docs-inbox` would write · failure: none — the check reads objects at the head and writes nothing.
+- REQ-10 (REQ-9): IF the SPEC has no `## Docs` section, or the inbox file is absent or differs, THEN the landing shall be refused with the reason and the command to run, when `work_flow.docs_gate` is `enforce`.
+- REQ-11 (REQ-9): IF `work_flow.docs_gate` is `observe` or absent, THEN the landing shall go on, its answer carrying the refusal it would have had under `enforce`.
+- REQ-12: When a landing changes only paths below `.moai/specs/`, or its SPEC says `none: <reason>` with a reason of at least 20 characters, or the SPEC was created before 2026-11-29, or the card names no SPEC, the command shall not apply the Docs check · failure: none — the exemptions are the rule's own edge.
+
+## Acceptance
+
+- AC-1 (REQ-1): a SPEC with `## Docs` gives no `section_unknown` for it and a SPEC with another unknown `##` heading still does. · verify: `cargo nextest run --locked --offline --test spec_docs_cli`
+- AC-2 (REQ-2, REQ-3): a SPEC created on 2026-11-29 without the section or with a blank one warns `docs_missing`, one created on 2026-11-28 does not, one with `none: <reason>` does not, a section that names a card (the letter C, a dash and digits) warns `docs_card_number`, and every exit code is 0. · verify: `cargo nextest run --locked --offline --test spec_docs_cli`
+- AC-3 (REQ-4): both templates written by `moai spec new` hold the `## Docs` section and the new SPEC passes `spec check` with no `docs_missing`. · verify: `cargo nextest run --locked --offline --test spec_docs_cli`
+- AC-4 (REQ-5, REQ-6): `docs-inbox` on a temporary project writes the file with the header and the section verbatim, twice gives the same bytes, and refuses a missing SPEC, a missing or `none:` section and each of the three link cases (folder, `_inbox`, target) without writing. · verify: `cargo nextest run --locked --offline --test docs_inbox_cli`
+- AC-5 (REQ-7): `docs-status` lists an inbox item as unfolded, a SPEC with text in `## Docs` that is in no inbox and no `sources:` as missing, and a page whose `sources:` names the SPEC takes it out of both lists. · verify: `cargo nextest run --locked --offline --test docs_status_cli`
+- AC-6 (REQ-8): `docs-collect` prints the blocks sorted with the text byte for byte, the `none:` SPECs with their reasons, and `--spec` filters to one. · verify: `cargo nextest run --locked --offline --test docs_collect_cli`
+- AC-7 (REQ-9, REQ-10, REQ-12): in a temporary ledger and repository, under `enforce` a code landing of a SPEC created on 2026-11-29 without `## Docs` is refused naming the SPEC, one with the section but a missing or stale inbox file is refused, one with both lands, and a SPEC-only slice, a `none:` SPEC, a SPEC created on 2026-11-28 and a card without a SPEC land. · verify: `cargo nextest run --locked --offline --test card_land_docs_cli`
+- AC-8 (REQ-11): the same refusal cases under `observe` and with no `docs_gate` land and the answer carries the would-be refusal. · verify: `cargo nextest run --locked --offline --test card_land_docs_cli`
+- AC-9 (REQ-5, REQ-7, REQ-8): each new command is a file-op with its operations document, help row, example and goldens. · verify: `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples`; `cargo nextest run --locked --offline --test help_layout`
+- AC-10 (REQ-1…REQ-12): one mutant per gate and per refusal path (docs_missing date edge, card number, exempt `none:`, link refusal, stale compare, SPEC-only exemption, observe versus enforce), each turning a named test red, is restored. · verify: manual: the mutant table in the Result, one `guard-mutant:` line per mutant in the READY note.
+
+## Scope
+
+- write (slice S1): `.moai/specs/SPEC-20261128-docs-capture/**`, `src/spec_doc.rs`, the `spec new` template (`src/spec.rs` or where the template text lives), `tests/spec_docs_cli.rs`.
+- write (slice S2): new `src/ops/docs_inbox.rs`, `src/ops/docs_status.rs`, `src/ops/docs_collect.rs` (each with its own unit tests), `docs/design-review/appendix/operations/docs_inbox.md`, `docs_status.md`, `docs_collect.md`, `docs/guide/README.md`, `tests/docs_inbox_cli.rs`, `tests/docs_status_cli.rs`, `tests/docs_collect_cli.rs`.
+- write (slice S3, tier 2): `src/card/spec_link.rs`, `src/card/land.rs`, `src/card/land/batch.rs`, `tests/card_land_docs_cli.rs`; the profile key `work_flow.docs_gate` in `src/profile.rs` by line lease.
+- line lease only (shared files): `src/help.rs`, `tests/fixtures/help/*.txt`, `src/profile.rs`, `tests/areas.toml`, `tools/repo_scans.json`, `skills/moai/references/source-manifest.json` when a skill text changes.
+- read-only: `src/card/landed.rs` (`show_at`), `src/ops/spec.rs`, `docs/guide/` of the tip.
+- forbidden: existing SPEC files (no mass edit), `skills/moai/**` and `CLAUDE.md` text (a skill line about Docs waits for the SPEC approval of a later slice), the real HOME and the real ledger.
+
+## Plan
+
+조각 순서: S1 → S2 → S3. 각 조각은 RED 부터이고 임시 프로젝트와 임시 레저만 써요.
+
+1. **이 개정(조각 S0)**: SPEC 초안을 쓰고 `moai spec check` 를 돌려 SPEC-READY 에서 멈춰요. 이 변경은 랜딩 게이트를 건드려서 tier 2 이므로 사용자 승인이 필요해요. 승인은 레인이 적지 않아요.
+2. **S1**: `spec_doc.rs` 에 `Docs` 를 알려 진 절로 더하고(순서와 중복 검사는 다른 절과 같게), `created` 가 2026-11-29 이상인 SPEC 에 `docs_missing`, `docs_card_number` 경고를 더해요. 템플릿 둘에 `## Docs` 를 더해요. 기존 SPEC 566 개에 새 오류가 없음을 `moai spec check` 전체 실행으로 확인해 숫자를 Result 에 적어요(전후 비교, 오류 수 같음).
+3. **S2**: `docs-inbox`(레인 쪽 쓰기, 임시 파일 + 이름 바꾸기, 링크 거절), `docs-status`, `docs-collect`(읽기 전용, 상한과 링크 거절), 안내서 시작 문서 `docs/guide/README.md`(받은편지함과 합치기 규칙: 합친 쪽 문서가 머리말 `sources:` 에 SPEC id 를 적고 받은편지함 파일을 지워요).
+4. **S3**: `spec_link` 에 랜딩 때 Docs 검사를 더하고 `land`, `land-batch` 가 같이 써요. 범위 비교는 랜딩이 이미 쓰는 base 와 head 를 그대로 써요. `work_flow.docs_gate` 는 `observe`(기본)와 `enforce` 이고 검증은 `land_verdict` 와 같은 형식이에요. `observe` 동안 기록한 "거절했을 숫자"를 Result 에 적어 `enforce` 결정의 근거로 삼아요.
+5. **조사(별도)**: 문서 사이트 생성기 조사와 추천은 저장소를 바꾸지 않는 보고서예요(카드 노트 6306). 이 SPEC 의 조각이 아니고 `~/.moai/reports/moai-adk/` 에 두며 선택은 사용자 몫이에요.
+6. 검증은 AC 의 verify 명령을 적힌 그대로 슬롯에서 돌리고, 가드 뮤턴트는 새 가드마다 하나씩 `guard-mutant:` 줄로 적어요. 마지막에 `moai check affected --card` 한 번이에요.
+
+## Risks
+
+- 랜딩이 막히는 마찰: 그래서 `observe` 로 시작하고, 내부 변경은 `none: <이유>` 로 비켜 가요. `none:` 이 남용되면 `docs-collect` 가 이유와 함께 모두 보여 줘서 눈에 띄어요.
+- 받은편지함 파일이 SPEC 과 어긋남: 랜딩이 같은 바이트인지 비교해 거절하고(또는 `observe` 가 알려 줘요), `docs-inbox` 를 다시 돌리면 고쳐져요. 두 레인이 서로 다른 SPEC 의 파일을 쓰므로 병합 충돌은 없어요.
+- 날짜 기준이 어색함: 2026-11-29 는 이 SPEC 이 만들어진 다음 날이에요. 상수 하나이고 D-3 에서 바꿀 수 있어요.
+- `## Docs` 가 사용자용 글이 아니라 에이전트 말투가 됨: 형식은 검사하지 않아요(한 줄이라도 있으면 통과). 글의 질은 리뷰와 마지막 카드의 몫이에요.
+- `created` 는 쓰는 사람이 고칠 수 있고 `spec new --date` 도 있어서 SPEC 을 과거 날짜로 만들어 2026-11-29 기준을 피할 수 있어요. 리뷰어가 `created` 가 만든 커밋 날짜와 맞는지 봐요. 조각 S1 을 구현할 때 기준 날짜를 S1 의 랜딩 날짜로 옮길지 승인할 때 정해요(D-3).
+- 이 작업 카드의 기준 1("Docs 없는 랜딩은 거절")과 기준 2("랜딩이 절을 복사")는 D-1, D-4 의 선택과 다르게 읽혀요. 승인 뒤에 선택한 문장으로 카드 기준을 고쳐 써요(`criterion-add`)
+- 기존 SPEC 566 개: 이 SPEC 은 건드리지 않아요. `docs-status` 가 `## Docs` 가 있는데 안내서에 없는 것만 "missing" 으로 보여 줘서 지금은 `SPEC-20261122-nonstop-lane` 하나예요.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | 레인이 `docs-inbox` 로 받은편지함 파일을 자기 커밋에 넣고, 랜딩은 그 파일이 SPEC 의 절과 같은지만 봐요(기본값). 선택지: (a) 랜딩이 복사해 새 커밋을 만듦(카드 본문의 문장) / (b) 레인이 복사하고 랜딩이 검사. 대가: (a) 는 리뷰한 헤드와 랜딩한 헤드가 달라져요, (b) 는 레인이 명령 한 줄을 더 돌려요 | 랜딩은 리뷰한 헤드를 한 번의 비교·교환으로 옮겨요(`CLAUDE.md` 흐름 7) | 조각 S2, S3 만 되돌려요 |
+| D-2 | 사용자에게 보이는 변화가 없으면 `## Docs` 에 한 줄 `none: <이유>`(이유 20자 이상)로 비켜 가요(기본값). 선택지: (a) 비켜 가기 허용 / (b) 모든 SPEC 에 글을 요구. 대가: (a) 는 남용 위험(`docs-collect` 가 이유를 모두 보여 줘요), (b) 는 테스트·내부 정리 SPEC 에도 억지 글이 생겨요 | SPEC 566 개 가운데 많은 수가 내부 변경이에요 | 규칙 한 줄 |
+| D-3 | 적용 날짜는 SPEC 의 `created` 가 2026-11-29 이상이에요(기본값). 선택지: (a) 날짜 기준 / (b) 새 SPEC 에만이 아니라 모든 SPEC 에 경고 / (c) 오류로 시작. 대가: (b) 는 경고 565 개, (c) 는 한꺼번에 오류예요 | 리더 지시: 오류가 아니라 경고로 시작하거나 새 SPEC 에만 적용, 기존 SPEC 을 한꺼번에 고치지 않아요 | 상수 하나 |
+| D-4 | 랜딩 검사는 `work_flow.docs_gate: observe`(기본값)로 시작하고 `enforce` 로 바꾸는 것은 기록된 결정이에요. 선택지: (a) observe 로 시작 / (b) 바로 enforce(카드 기준 1 의 문장). 대가: (a) 는 한동안 거절이 아니라 알림이에요 | SPEC 템플릿 규칙("새로 막는 검사는 observe 로 시작")과 `land_verdict` 선례 | 키 값 하나 |
+| D-5 | 합쳤는지는 안내서 쪽 문서의 머리말 `sources: [SPEC id, …]` 로 알아요(기본값). 합친 쪽이 받은편지함 파일을 지워요. 선택지: (a) `sources:` / (b) 받은편지함 파일을 `_folded/` 로 옮김 / (c) 레저에 기록. 대가: (a) 는 안내서 문서가 머리말 규칙을 지켜야 해요, (b) 는 같은 정보가 파일 위치에 있어요, (c) 는 레저에 쓰는 새 일이에요 | 마지막 카드가 안내서만 읽으면 출처를 알 수 있어요 | `docs-status` 한 함수 |
+| D-6 | 명령 이름은 평평한 `docs-inbox`, `docs-status`, `docs-collect` 예요(기본값). 카드 본문의 `moai docs status` 는 같은 명령의 사용자 말이에요 | 이 저장소의 명령 규칙(`src/ops/<word>.rs` 한 파일이 명령 하나, 자기 개선 SPEC 의 D4 와 같음) | 이름만 |
+| D-8 | `## Docs` 는 대화 언어(여기서는 한국어)로 쓰고, 프로젝트가 싣는 다른 언어(README.ko.md 와 README.md 처럼 영어)는 마지막 카드가 `docs-collect` 출력으로 옮겨 써요(기본값). `docs-collect` 는 글을 그대로 내놓고 번역하지 않아요. 선택지: (a) 한국어만 쓰고 번역은 마지막 카드 / (b) 모든 SPEC 이 두 언어로 씀. 대가: (b) 는 SPEC 마다 글이 두 배예요 | 마지막 카드 기준 2("프로젝트가 싣는 언어로")가 번역을 그 카드 몫으로 둬요 | 규칙 한 줄 |
+| D-7 | 문서 사이트 생성기는 이 SPEC 에서 고르지 않아요(기본값). 조사와 추천은 별도 보고서이고 사용자가 고르기 전에는 어떤 것도 저장소에 들이지 않아요 | 카드 노트 6306(사용자 결정 2026-11-22) | 해당 없음 |
+
+## Result
+
+개정 1 은 초안이고 코드가 없어요. 승인 전에는 구현하지 않아요.
+
+- AC-1: not_run — 초안, 조각 S1.
+- AC-2: not_run — 초안, 조각 S1.
+- AC-3: not_run — 초안, 조각 S1.
+- AC-4: not_run — 초안, 조각 S2.
+- AC-5: not_run — 초안, 조각 S2.
+- AC-6: not_run — 초안, 조각 S2.
+- AC-7: not_run — 초안, 조각 S3.
+- AC-8: not_run — 초안, 조각 S3.
+- AC-9: not_run — 초안, 조각 S2.
+- AC-10: not_run — 초안, 조각 S1~S3.
