@@ -92,8 +92,17 @@ parent: null
 | D-4 | The first launch uses the installed conversation language when it is a supported code, else English. | User pick, card note 4681. | Always English as today. |
 | D-5 | The text table speaks about `CLAUDE.md` and `CLAUDE.local.md` only. | User decision, card note 5208. | none |
 | D-6 | The requirement set and the tests live in a new `tests/instruction_languages.rs`; the existing tests keep their asserts except the four that pinned `ja` and `zh` as having no text, which now check that `ja` and `zh` write in their own language without a warning. A code a profile cannot hold (`fr`) is refused when the profile is read, so the warning for "no managed-section text" can no longer be reached. | Smaller review; the en and ko asserts of the old tests already pin the tip's bytes; the four asserts described the behaviour this SPEC changes on purpose. | Restore the warning block of `src/agents.rs` and the four old asserts. |
-| D-7 | Open for the user: the removal of the warning block and of the behaviour AC-7 and AC-12 of the approved SPEC `SPEC-20261119-language-three-questions` describe (write in the request language and warn) is the consequence of REQ-1, not a named requirement. | The leader cannot decide it (it changes an approved SPEC); the lane keeps the removal as a separate commit so it can be reverted alone. | Revert that commit and restore the four old asserts. |
+| D-7 | The warning block of `src/agents.rs` and the behaviour AC-7 and AC-12 of the earlier SPEC `SPEC-20261119-language-three-questions` describe (write in the request language and warn) are removed; that SPEC is revised to revision 2 in the same change. This is the consequence of REQ-1, not a named requirement. | User decision of 2026-11-28 ("remove, and revise the earlier SPEC"), recorded on the card; the user then approved revision 2 of the earlier SPEC as drafted. The removal is one commit, so it can be reverted alone. | Revert that commit and restore the four old asserts. |
 
 ## Result
 
-(Filled when the work is done.)
+`CLAUDE.md` 관리 구간, `REVIEW.md` 와 그 제목, `CLAUDE.local.md` 첫 글이 이제 `language::CODES` 의 모든 코드(`en`·`ko`·`ja`·`zh`)로 나와요. 글은 `src/instruction_text.rs` 표 한 곳에 있고, `agents`·`language`·`versioning` 은 거기서 읽어요. 첫 실행 초기화는 설치기가 기록한 대화 언어를 써요. 아래 검증은 모두 SPEC 의 verify 명령을 적힌 그대로 head `213f4e1207` 에서 슬롯 안에서 돌린 것이고 종료 코드는 0 이에요.
+
+- AC-1: met — `cargo nextest run --locked --offline --test instruction_languages ac1_` 2 passed(에이전트 요청과 generation 요청이 `ja`·`zh` 를 받고 `fr` 는 같은 거절 문구로 거절).
+- AC-2: met — `… --test instruction_languages ac2_` 1 passed(네 언어 각각 CLAUDE.md·REVIEW.md·CLAUDE.local.md 가 자기 언어 제목만 담고 다른 언어 제목은 없음, 작성·버전 줄이 그 언어).
+- AC-3: met — `… --test instruction_languages ac3_` 1 passed(`en`·`ko` 세 파일이 tip 의 바이트와 같음; 리터럴은 변경 전 tip 에서 읽어 RED 커밋 `b7634ddc57` 에 고정, 변경 전후 모두 통과).
+- AC-4: met — `… --test instruction_languages ac4_` 1 passed(HOME 에 `ja`·`zh`·`ko` 가 기록되면 그 언어, `fr`·기록 없음은 영어; 임시 HOME 과 stub `claude`). 읽을 수 없는 파일(기준 글의 마지막 경우)은 이 시험이 돌리지 않았어요(not_run): 그 경우는 `language::home_conversation` 이 `None` 을 주는 기존 읽기 코드가 맡고, 이 변경은 `None` 을 영어로 읽어요.
+- AC-5: met — `… --test instruction_languages ac5_` 1 passed(`project-update-plan` 의 generation 요청 언어가 네 코드 모두 프로필의 `instruction_files`, 생성된 개인 파일은 생성물로 인식되고 한 줄 더한 것은 아님).
+- AC-6: met — `cargo nextest run --locked --offline --lib instruction_text::` 4 passed(모든 코드에 비지 않은 항목, 표 순서가 CODES, en·ko 이름과 항목 이름이 `CODES`·`ITEMS` 와 같음).
+- 지운 것: 도달할 수 없게 된 "no managed-section text" 경고 블록(D-7). 옛 테스트 넷이 새 동작으로 바뀌었고 `language_setting`·`language_three_questions`·`instruction_languages` 29개가 통과했어요(head `7b199b3cf3`).
+- not_run: ja·zh 글을 원어민이 읽는 일(Risks 첫 줄). 글 전부는 READY 노트에 적었어요.
