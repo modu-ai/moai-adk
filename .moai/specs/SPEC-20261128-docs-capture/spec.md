@@ -25,6 +25,7 @@ moai-adk가 만든 기능은 나중에 README 와 온라인 문서가 되어야 
 
 - 새 SPEC 에는 `## Docs` 절이 있어요. 사용자 눈으로 쓴 짧은 글이에요: 무엇이 바뀌었는지, 어떻게 쓰는지, 예 하나, 어느 개념에 속하는지. 사용자에게 보이는 변화가 없으면 한 줄 `none: <이유>` 로 적어요(이유는 20자 이상).
 - `moai docs-inbox <SPEC id>` 는 그 절을 `docs/guide/_inbox/<SPEC id>.md` 에 써요. 랜딩 검사는 그 파일이 SPEC 의 절과 같은지 봐요.
+- 랜딩 검사는 기본(`observe`, 키가 없을 때도)으로는 랜딩하고 답의 `docs_would_refuse` 로 알려 줘요. 프로젝트 프로필에서 `work_flow.docs_gate: enforce` 를 고르면 랜딩을 거절하고 돌릴 명령을 알려 줘요. 2026-11-29 전에 만든 SPEC 과 `.moai/specs/` 안만 바꾸는 랜딩은 검사하지 않아요.
 - `moai docs-status` 는 안내서에 아직 합치지 않은 항목(받은편지함에 있는 것, 어디에도 없는 것)을 보여 줘요. 합친 항목은 안내서 쪽 문서의 `sources:` 머리말에 SPEC id 가 적혀 있어요.
 - `moai docs-collect` 는 SPEC 마다 사용자용 글 한 덩어리와 출처 SPEC id 를 JSON 으로 내놓아요. 예: `moai docs-collect --spec SPEC-20261122-nonstop-lane`.
 
@@ -75,8 +76,8 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 ## Scope
 
 - write (slice S1): `.moai/specs/SPEC-20261128-docs-capture/**`, `src/spec_doc.rs`, the `spec new` template (`src/spec.rs` or where the template text lives), `tests/spec_docs_cli.rs`.
-- write (slice S2): new `src/ops/docs_inbox.rs`, `src/ops/docs_status.rs`, `src/ops/docs_collect.rs` (each with its own unit tests), `docs/design-review/appendix/operations/docs_inbox.md`, `docs_status.md`, `docs_collect.md`, `docs/guide/README.md`, `tests/docs_inbox_cli.rs`, `tests/docs_status_cli.rs`, `tests/docs_collect_cli.rs`.
-- write (slice S3, tier 2): `src/card/spec_link.rs`, `src/card/land.rs`, `src/card/land/batch.rs`, `tests/card_land_docs_cli.rs`; the profile key `work_flow.docs_gate` in `src/profile.rs` by line lease.
+- write (slice S2): new `src/ops/docs_inbox.rs`, `src/ops/docs_status.rs`, `src/ops/docs_collect.rs` (each with its own unit tests), new `src/docs_capture.rs` (the rules the three commands share), `src/spec_doc.rs`, `src/lib.rs` by line lease, `docs/design-review/appendix/operations/docs_inbox.md`, `docs_status.md`, `docs_collect.md`, `spec.md`, `docs/guide/README.md`, `tests/docs_inbox_cli.rs`, `tests/docs_status_cli.rs`, `tests/docs_collect_cli.rs`.
+- write (slice S3, tier 2): `src/card/spec_link.rs`, `src/card/land.rs`, `src/card/land/batch.rs`, `src/docs_capture.rs`, `src/spec_doc.rs`, `tests/card/card_land_docs_cli.rs`, `tests/card/main.rs`, `tests/docs_inbox_cli.rs`, `docs/design-review/appendix/operations/docs_inbox.md`, `docs/guide/README.md`, `docs/guide/_inbox/`; the profile key `work_flow.docs_gate` in `src/profile.rs` and `docs/design-review/appendix/operations/card.md` by line lease.
 - line lease only (shared files): `src/help.rs`, `tests/fixtures/help/*.txt`, `src/profile.rs`, `tests/areas.toml`, `tools/repo_scans.json`, `skills/moai/references/source-manifest.json` when a skill text changes.
 - read-only: `src/card/landed.rs` (`show_at`), `src/ops/spec.rs`, `docs/guide/` of the tip.
 - forbidden: existing SPEC files (no mass edit), `skills/moai/**` and `CLAUDE.md` text (a skill line about Docs waits for the SPEC approval of a later slice), the real HOME and the real ledger.
@@ -117,7 +118,7 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 
 ## Result
 
-개정 1 은 사용자가 승인했고(앞머리 `approval`), 조각 S1 과 S2 가 구현됐어요. S3(랜딩 검사)는 코드가 없어요.
+개정 1 은 사용자가 승인했고(앞머리 `approval`), 조각 S1, S2, S3 가 구현됐어요.
 
 조각 S1(RED `01b155084e`, 구현 `44ab11611d`, 2026-11-29):
 
@@ -146,7 +147,45 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 - AC-4: met — `cargo nextest run --locked --offline --test docs_inbox_cli` 4 passed.
 - AC-5: met — `cargo nextest run --locked --offline --test docs_status_cli` 4 passed.
 - AC-6: met — `cargo nextest run --locked --offline --test docs_collect_cli` 2 passed.
-- AC-7: not_run — 초안, 조각 S3.
-- AC-8: not_run — 초안, 조각 S3.
+- AC-7: met — `cargo nextest run --locked --offline --test card card_land_docs_cli` 14 passed.
+- AC-8: met — 같은 실행(`observe_and_no_key_land_with_the_would_be_refusal`, `land_batch_in_observe_marks_the_entry_it_would_refuse`).
 - AC-9: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3 passed, `cargo nextest run --locked --offline --test help_layout` 11 passed.
-- AC-10: not_run — S1 뮤턴트 5개와 S2 뮤턴트 8개는 했고, 랜딩 검사(stale compare, SPEC-only exemption, observe 와 enforce)의 뮤턴트는 조각 S3 에 남았어요.
+- AC-10: met — manual: S1 뮤턴트 5개, S2 뮤턴트 8개, S3 뮤턴트 20개(아래 표). AC 가 든 경로 가운데 docs_missing 날짜 경계와 카드 번호는 S1, 링크 거절은 S2 와 S3, `none:` 면제·stale compare·SPEC-only 면제·observe 와 enforce 는 S3 에서 지정 테스트를 실패시켰고 모두 `git restore` 했어요.
+
+조각 S3(RED `827418a2a5`, `639d40f896`, `791c5d145c`, 구현 `13a3725939`, 테스트 보강 `f155123561`, `f1e292bb96`, 2026-11-29, 기준 `140201a152`):
+
+- 한 일: `card land` 와 `land-batch` 가 첫 쓰기 직전의 마지막 검사로, 통합 브랜치를 옮기는 랜딩만 Docs 검사를 해요(`src/card/spec_link.rs` 의 `docs_check`). 앞선 거절과 순서, `--keep-open`, `land-batch` 의 drop 은 그대로이고 기존 card 테스트의 단언은 바꾸지 않았어요. 새 거절 코드는 `docs_missing`, `docs_reason_short`, `docs_inbox_absent`, `docs_inbox_differs`, `docs_unreadable` 이에요. `work_flow.docs_gate` 는 `observe`(키가 없을 때도)와 `enforce` 만 받아요.
+- verify 대상 변경: AC-7·AC-8 은 verify 명령의 대상만 바꿨고 AC 문장은 그대로예요(`--test card_land_docs_cli` → `--test card card_land_docs_cli`; 테스트 영역 규칙에 따라 `tests/card/` 모듈이에요, 리더 결정 노트 11186). `approval_digest` 는 전후가 같아요.
+- write 목록 정정: S2 목록에서 빠졌던 `src/docs_capture.rs`, `src/spec_doc.rs`, `src/lib.rs`, `operations/spec.md` 를 더했고, S3 목록은 실제 경로로 맞췄어요.
+- S2 리뷰의 비차단 둘(리더 결정): `MAX_ENTRIES`·`MAX_DEPTH`·파일 크기 상한의 양쪽 경계 테스트 셋, 수신함 머리말의 title 이스케이프와 그 테스트.
+- observe 의 "거절했을 숫자": not_run — 이 검사는 아직 랜딩·설치되지 않아 실제 랜딩에서 센 값이 없어요. 이 워크트리의 SPEC `created` 는 가장 늦은 것이 2026-11-28 이라(`grep -h '^created:' .moai/specs/*/spec.md`) 지금 검사 대상인 SPEC 은 0개예요. `enforce` 결정 전에 랜딩 답의 `docs_would_refuse` 로 세요.
+- 이 저장소의 `.moai/project.yaml` 에는 키를 넣지 않았어요(키를 모르는 이전 바이너리는 프로필을 거절해요).
+- 수신함: 이 워크트리에서 빌드한 바이너리로 `docs/guide/_inbox/SPEC-20261128-docs-capture.md` 를 만들었어요. `docs-status` 는 `unfolded` 1개(이 SPEC), `missing` 1개(`SPEC-20261122-nonstop-lane`), 건너뜀 0 이에요.
+- 알려 둘 결과(REQ-9): `enforce` 에서는 수신함 파일을 안내서에 합쳐 지운 SPEC 의 뒤 조각 랜딩이 `docs_inbox_absent` 로 거절돼요.
+- 테스트하지 않은 것: `docs_unreadable` 경로, 하위 폴더 프로젝트(`--show-prefix`), `card finish`(검사하지 않아요), Windows·Linux, 경쟁 상황. `skills/moai` 의 프로필 안내와 `card land` help 글은 범위 밖이라 바꾸지 않았어요.
+- 전체 확인: `--bin moai-cli` 57 passed, 표 테스트 87 passed, `cargo clippy --all-targets -- -D warnings` 통과, `cargo fmt --check` 와 `src/ops` `rustfmt --check` 통과.
+
+S3 가드 뮤턴트(모두 종료 100, 뒤에 `git restore`):
+
+| 지운 것 | 실패한 테스트 |
+| --- | --- |
+| `## Docs` 없음 거절 | `enforce_refuses_code_without_a_docs_section_naming_the_spec_and_the_command` |
+| 파일 바이트 비교(stale compare) | `enforce_refuses_an_absent_a_stale_and_a_linked_inbox_file` |
+| 파일 모드(링크) 검사 | 같은 테스트 |
+| SPEC-only 면제 | `a_spec_only_slice_is_not_judged_and_code_beside_it_is` |
+| `--no-renames` | `code_moved_into_the_spec_folder_is_judged` |
+| 이유 길이를 글자 수 대신 바이트 수로 | `a_none_reason_is_exempt_from_twenty_characters_on` |
+| 날짜 경계 `>=` → `>` | `a_spec_created_before_the_date_is_not_judged_and_one_on_it_is` |
+| SPEC 없는 카드 통과 | `a_card_without_a_spec_is_not_judged` |
+| observe 에서도 거절 | `observe_and_no_key_land_with_the_would_be_refusal` |
+| 브랜치를 옮기는 랜딩만 검사 | `only_a_landing_that_moves_the_branch_is_judged` |
+| 검사를 앞선 거절보다 앞에 둠 | `an_earlier_refusal_keeps_its_place_before_the_docs_check` |
+| batch preflight 에서 검사 | `land_batch_drops_only_the_head_the_docs_gate_refuses` |
+| batch 의 비교 기준(앞 head) | `land_batch_judges_each_head_over_its_own_changes` |
+| batch 항목의 `docs_would_refuse` | `land_batch_in_observe_marks_the_entry_it_would_refuse` |
+| 프로필 값 검증 | `an_unknown_docs_gate_word_refuses_the_landing`, `docs_gate_key_is_validated` |
+| title 쓰기 이스케이프 | `a_title_with_quotes_is_escaped_in_the_header_and_read_back` |
+| title 읽기 이스케이프 해제 | 같은 테스트 |
+| 항목 수 상한 `>` → `>=` | `the_walk_takes_the_most_entries_and_refuses_one_more` |
+| 깊이 상한 `<` → `<=` | `the_walk_enters_the_deepest_folder_and_not_the_one_below` |
+| 크기 상한 `>` → `>=` | `a_file_of_the_largest_size_is_read_and_one_byte_more_is_not` |
