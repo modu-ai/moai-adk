@@ -149,4 +149,4 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 - AC-7: not_run — 초안, 조각 S3.
 - AC-8: not_run — 초안, 조각 S3.
 - AC-9: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3 passed, `cargo nextest run --locked --offline --test help_layout` 11 passed.
-- AC-10: not_run — S1 뮤턴트 5개와 S2 뮤턴트 6개는 했고, 랜딩 검사(stale compare, SPEC-only exemption, observe 와 enforce)의 뮤턴트는 조각 S3 에 남았어요.
+- AC-10: not_run — S1 뮤턴트 5개와 S2 뮤턴트 8개는 했고, 랜딩 검사(stale compare, SPEC-only exemption, observe 와 enforce)의 뮤턴트는 조각 S3 에 남았어요.
