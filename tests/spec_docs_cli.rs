@@ -6,7 +6,8 @@
 mod common;
 
 use common::home::TempHome;
-use moai_cli::spec_doc::{parse, render, Finding, NewSpec, Options, Severity, SpecDoc};
+use moai_cli::spec_doc::{parse, render, Finding, NewSpec, Options, Severity, SpecDoc, SPECS_DIR};
+use moai_cli::state_root::{marker_bytes, MOAI_DIR};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -153,12 +154,9 @@ fn the_templates_carry_the_docs_section() {
 
 fn project(home: &TempHome) -> PathBuf {
     let p = home.path().join("proj");
-    fs::create_dir_all(p.join(".moai")).unwrap();
-    fs::write(
-        p.join(".moai/moai.json"),
-        moai_cli::state_root::marker_bytes("test", &[]),
-    )
-    .unwrap();
+    let state = p.join(MOAI_DIR);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("moai.json"), marker_bytes("test", &[])).unwrap();
     p
 }
 
@@ -179,7 +177,7 @@ fn check(home: &TempHome, project: &Path) -> (i32, Value) {
 fn spec_check_exits_zero_with_the_docs_warnings() {
     let home = TempHome::new();
     let p = project(&home);
-    let dir = p.join(".moai/specs").join(ID);
+    let dir = p.join(SPECS_DIR).join(ID);
     fs::create_dir_all(&dir).unwrap();
     for rest in [
         String::new(),

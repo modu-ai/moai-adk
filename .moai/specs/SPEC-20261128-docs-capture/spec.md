@@ -126,6 +126,7 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 - 레인 결정(템플릿 말투): `## Docs` 의 안내는 `<…>` 자리 표시가 아니라 평문 한 문장이에요. 자리 표시는 승인된 SPEC 에서 `placeholder` 오류가 돼서 "경고만" 과 어긋나고, `<…>` 문자열은 모든 SPEC 본문에서 찾아지기 때문이에요. 그 대가로 안내 문장을 그대로 둔 SPEC 은 글이 있는 것으로 봐요. 조각 S2 의 `docs-inbox`·`docs-collect` 는 템플릿의 안내 문장을 사용자 글로 싣지 않게 해야 해요(남은 일).
 - 가드 뮤턴트 5개(새 테스트마다 하나, `--test spec_docs_cli`, 모두 실패 확인 뒤 `git restore`): `SECTIONS` 의 `Docs` 이름 바꿈, 날짜 경계 `>=` → `>`, 카드 번호 검사 무력화, 최소 템플릿의 `## Docs` 이름 바꿈, `docs_missing` 을 오류로 바꿈.
 - 남은 조건: `none:` 면제와 이유 길이는 조각 S3 의 랜딩 검사 몫이라 S1 에는 해당 코드가 없어요.
+- 수리: 첫 영수증(head `45bf76b95d`)이 `test_tables` 단계에서 멈췄어요(exit 1): 새 테스트 파일이 상태 폴더 이름을 글자로 3번 써서 `state_folder_literals` 목록에 걸렸어요. 목록 행을 더하지 않고 `state_root::MOAI_DIR` 와 `spec_doc::SPECS_DIR` 상수로 바꿨어요(단언은 그대로).
 
 - AC-1: met — `cargo nextest run --locked --offline --test spec_docs_cli` 5 passed(`docs_is_a_known_section`).
 - AC-2: met — 같은 실행(`a_new_spec_without_docs_text_is_warned_from_the_date`, `a_card_number_in_the_docs_section_is_warned`, `spec_check_exits_zero_with_the_docs_warnings`).
