@@ -1016,6 +1016,7 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     let mut key_source: Option<&str> = None;
     let argv = match r.host.as_str() {
         "glm" => {
+            let mut token_from_env = false;
             match glm_token() {
                 Err(b) => return Err(blocked_line(&b)),
                 Ok(None) => {
@@ -1025,11 +1026,19 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                 }
                 Ok(Some((_, source))) => {
                     key_source = Some(source.name());
+                    // REQ-2, REQ-7: with a vault key the helper is the credential; a token
+                    // the caller exported is passed on and named as outranking it.
                     match source {
-                        KeySource::Vault(_) => notes.push("ANTHROPIC_AUTH_TOKEN comes from the moai key vault; it is passed to the host process only"),
-                        KeySource::Env => {}
+                        KeySource::Vault(_) => notes.push("the key stays in the moai key vault: Claude Code reads it through the apiKeyHelper; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"),
+                        KeySource::Env => {
+                            token_from_env = true;
+                            notes.push("ANTHROPIC_AUTH_TOKEN in this environment outranks the apiKeyHelper; it is passed to the host process only (unset it to use the vault key)");
+                        }
                     }
                 }
+            }
+            if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|v| !v.is_empty()) {
+                notes.push("ANTHROPIC_API_KEY in this environment is sent to the endpoint with the lane's requests (x-api-key in a headless run, which also uses it unasked); unset it unless you mean that");
             }
             let mut plain = r.clone();
             if plain.advisor.take().is_some() {
@@ -1037,7 +1046,9 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
             }
             notes.push("model aliases map to z.ai models for this session: opus, sonnet and fable to glm-5.4[1m], haiku to glm-5.3-flash, with the 1M context window declared");
             env_keys.extend(GLM_ENV.iter().map(|(k, _)| *k));
-            env_keys.push(GLM_TOKEN_VAR);
+            if token_from_env {
+                env_keys.push(GLM_TOKEN_VAR);
+            }
             env_keys.push(GLM_MCP_KEY_VAR);
             let mut argv = claude_argv(&plain, &mut notes)?;
             // SPEC-20261122-glm-profile REQ-1: this lane alone gets one inline settings object
@@ -1082,12 +1093,16 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     command.args(&argv[1..]);
     if r.host == "glm" {
         command.envs(GLM_ENV);
-        // The same rule as `compose`: both names carry the trimmed token, so an empty variable
-        // is replaced by the key file value and never reaches the host.
-        let (token, _) = glm_token()
+        // The same rule as `compose`. A token the caller exported is passed on, trimmed. A
+        // vault key gives the lane no token variable (REQ-2: it would outrank the helper),
+        // not even a caller's empty one; the MCP name carries the value as before.
+        let (token, source) = glm_token()
             .map_err(|b| blocked_line(&b))?
             .ok_or("blocked: the key changed")?;
-        command.env(GLM_TOKEN_VAR, &token);
+        match source {
+            KeySource::Env => command.env(GLM_TOKEN_VAR, &token),
+            KeySource::Vault(_) => command.env_remove(GLM_TOKEN_VAR),
+        };
         command.env(GLM_MCP_KEY_VAR, &token);
     }
     let status = command
