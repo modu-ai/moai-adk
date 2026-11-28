@@ -362,6 +362,166 @@ fn plan5_which_key_arrives_when_the_caller_exported_an_api_key() {
     }
 }
 
+/// A stub `claude` first on PATH that records the environment the launcher gave the lane.
+struct Stub {
+    dir: tempfile::TempDir,
+}
+
+impl Stub {
+    fn new() -> Stub {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().unwrap();
+        let seen = dir.path().join("lane-env");
+        let path = dir.path().join("claude");
+        fs::write(&path, format!("#!/bin/sh\nenv > '{}'\n", seen.display())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        Stub { dir }
+    }
+
+    /// Starts a GLM lane and returns the environment the stub received.
+    fn lane_env(&self, home: &Path, extra: &[(&str, &str)]) -> BTreeMap<String, String> {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["glm"])
+            .current_dir(home.join("work"))
+            .clean_env()
+            .env("HOME", home)
+            .env("GIT_CEILING_DIRECTORIES", home)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.dir.path().display()),
+            )
+            .envs(extra.iter().copied());
+        let out =
+            common::pty::output_within_limit(&mut cmd, None, std::time::Duration::from_secs(60));
+        assert!(
+            out.status.success(),
+            "the launch failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fs::read_to_string(self.dir.path().join("lane-env"))
+            .expect("the stub was started")
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+}
+
+fn names(answer: &Value, field: &str) -> Vec<String> {
+    answer[field]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn ac2_a_vault_key_gives_the_lane_no_auth_token() {
+    let (_d, home) = home();
+    let key = format!("moai-test-key-{}-ac2v", std::process::id());
+    store(&home, &key);
+
+    let env = Stub::new().lane_env(&home, &[]);
+    assert!(
+        !env.contains_key("ANTHROPIC_AUTH_TOKEN"),
+        "the token would outrank the helper"
+    );
+    // Q1, as approved: the MCP name still carries the vault value.
+    assert_eq!(env.get("Z_AI_API_KEY"), Some(&key));
+    assert_eq!(
+        env.get("ANTHROPIC_BASE_URL").map(String::as_str),
+        Some("https://api.z.ai/api/anthropic")
+    );
+
+    // A caller's empty variable is not left for the lane either.
+    let env = Stub::new().lane_env(&home, &[("ANTHROPIC_AUTH_TOKEN", "")]);
+    assert!(!env.contains_key("ANTHROPIC_AUTH_TOKEN"), "empty left over");
+
+    let (answer, _) = dry(&home, "glm", &key);
+    assert!(
+        !names(&answer, "env_keys").contains(&"ANTHROPIC_AUTH_TOKEN".to_string()),
+        "{answer}"
+    );
+    assert!(names(&answer, "env_keys").contains(&"Z_AI_API_KEY".to_string()));
+    assert!(
+        !answer["notes"]
+            .to_string()
+            .contains("outranks the apiKeyHelper"),
+        "nothing outranks the helper here: {answer}"
+    );
+}
+
+#[test]
+fn ac2_a_caller_exported_token_is_passed_and_named_as_outranking_the_helper() {
+    let (_d, home) = home();
+    let key = format!("moai-test-key-{}-ac2e", std::process::id());
+    store(&home, &key);
+    let own = format!("moai-test-key-{}-ac2e-own", std::process::id());
+
+    let env = Stub::new().lane_env(&home, &[("ANTHROPIC_AUTH_TOKEN", &own)]);
+    assert_eq!(env.get("ANTHROPIC_AUTH_TOKEN"), Some(&own));
+    assert_eq!(env.get("Z_AI_API_KEY"), Some(&own));
+
+    let out = bin(&home)
+        .env("ANTHROPIC_AUTH_TOKEN", &own)
+        .env("ANTHROPIC_API_KEY", "moai-test-key-api-not-real")
+        .args(["glm", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!text.contains(&own) && !text.contains("moai-test-key-api-not-real"));
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let notes = answer["notes"].to_string();
+    assert!(
+        notes.contains("ANTHROPIC_AUTH_TOKEN in this environment outranks the apiKeyHelper"),
+        "{notes}"
+    );
+    assert!(notes.contains("ANTHROPIC_API_KEY"), "{notes}");
+    assert!(names(&answer, "env_keys").contains(&"ANTHROPIC_AUTH_TOKEN".to_string()));
+}
+
+#[test]
+fn ac2_an_exported_api_key_is_named_with_a_vault_key() {
+    let (_d, home) = home();
+    let key = format!("moai-test-key-{}-ac2a", std::process::id());
+    store(&home, &key);
+    let out = bin(&home)
+        .env("ANTHROPIC_API_KEY", "moai-test-key-api-not-real")
+        .args(["glm", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(!text.contains("moai-test-key-api-not-real"));
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    let notes = answer["notes"].to_string();
+    assert!(
+        notes.contains("ANTHROPIC_API_KEY in this environment is sent to the endpoint"),
+        "{notes}"
+    );
+    assert!(
+        !notes.contains("ANTHROPIC_AUTH_TOKEN in this environment"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn ac2_no_key_anywhere_stays_key_absent() {
+    let (_d, home) = home();
+    let out = bin(&home).args(["glm", "--dry-run"]).output().unwrap();
+    assert!(!out.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("key_absent"), "{text}");
+}
+
 #[test]
 fn ac1_a_claude_lane_gets_no_settings_object() {
     let (_d, home) = home();
