@@ -134,8 +134,9 @@ REQ-1~REQ-4 는 조각 S1(SPEC 형식과 `spec check`), REQ-5~REQ-8 은 조각 S
 - 레인 결정(안내 문장): `## Docs` 에서 `spec new` 템플릿의 안내 문장과 똑같은 줄(양끝 공백 제외)은 사용자 글에서 빼고, 그 줄뿐이면 글이 없는 것으로 봐요. 테스트 `the_template_guidance_is_not_user_text`, `prints_every_block_and_the_none_reasons`(안내 문장뿐인 SPEC), `the_section_is_text_none_or_missing` 이 묶어요. 리뷰의 남은 일(노트 11163)을 이 조각에서 처리했어요.
 - 수신함 파일의 `sha256` 은 파일에 실리는 글(안내 문장과 앞뒤 빈 줄을 뺀 것)의 값이에요.
 - 이 저장소에서 읽기 전용 실행: `docs-status` 는 `missing` 2개(`SPEC-20261122-nonstop-lane`, 이 SPEC), 건너뜀 0, `docs-collect` 는 블록 2개. 이 SPEC 의 수신함 파일은 만들지 않았어요(`docs/guide/_inbox/` 가 이번 범위 밖이에요).
-- 가드 뮤턴트 6개(거절 경로마다 하나, 모두 단언 실패 종료 100, 뒤에 `git restore`): 안내 문장 필터 삭제, `none:` 을 글로 취급, 수신함 폴더 검사가 링크를 따라감, 대상 종류 거절 삭제, 안내서 순회가 링크를 따라감, `docs/guide` 폴더 검사가 링크를 따라감.
-- 테스트하지 않은 것: 이름 바꾸기가 실패했을 때 임시 파일을 지우는 가지, 폴더 확인 뒤 다른 프로세스가 링크로 바꾸는 경쟁(막지 않아요), Windows·Linux. 안내 문장을 여러 줄로 나눠 적거나 템플릿 문장이 나중에 바뀌면 옛 문장은 사용자 글로 봐요.
+- 가드 뮤턴트 8개(모두 단언 실패 종료 100, 뒤에 `git restore`): 안내 문장 필터 삭제, `none:` 을 글로 취급, 수신함 폴더 검사가 링크를 따라감, 대상 종류 거절 삭제, 안내서 순회가 링크를 따라감, `docs/guide` 폴더 검사가 링크를 따라감, 실패 뒤 임시 파일 삭제 제거, `create_new` 를 덮어쓰기로 바꿈.
+- 지우는 경로: `docs-inbox` 가 지우는 것은 자기가 만든 임시 파일뿐이에요. 임시 폴더에서 이름 바꾸기를 실패시키는 테스트(`a_failed_rename_removes_only_the_temporary_file_it_made`)와, 임시 이름에 남의 파일이 있으면 그대로 두는 테스트(`an_entry_already_at_the_temporary_name_is_left_alone`)가 그 경로를 돌려요.
+- 테스트하지 않은 것: 폴더 확인 뒤 다른 프로세스가 링크로 바꾸는 경쟁(막지 않아요), Windows·Linux. 안내 문장을 여러 줄로 나눠 적거나 템플릿 문장이 나중에 바뀌면 옛 문장은 사용자 글로 봐요.
 - 수리: 첫 영수증(head `74f72c895f`)이 `ops_rustfmt` 단계에서 멈췄어요(exit 1). `cargo fmt --all` 은 `src/ops` 파일을 보지 않는데 `rustfmt` 를 따로 돌리지 않았어요. 세 파일을 `rustfmt` 로 맞췄고 동작은 바뀌지 않았어요.
 - 수리: 두 번째 영수증(head `e430291cb8`)이 `test` 단계에서 실패했어요(3742개 중 1개, `help_rules::every_one_line_about_follows_the_rule`). `docs-inbox` 의 한 줄 설명에 백틱과 `#` 이 있었어요. AC-9 가 이름 지정한 테스트만 돌리고 `help_rules` 전체를 돌리지 않아 놓쳤어요. 설명을 `Write a SPEC's Docs section to the guide inbox` 로 바꾸고 help 골든 넷을 리스로 다시 만들었어요(`--bin moai-cli` 55 passed).
 

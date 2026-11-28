@@ -95,21 +95,28 @@ fn write(root: &Path, id: &str, bytes: &[u8]) -> Result<bool, String> {
         Err(_) => return Err(UNWRITTEN.into()),
     }
     let temp = dir.join(format!(".{id}.{}.tmp", std::process::id()));
+    replace(&temp, &target, bytes)?;
+    Ok(true)
+}
+
+/// Writes `bytes` to `temp`, which must not exist yet, and renames it onto `target`. On a failure
+/// only the file this call created is removed.
+fn replace(temp: &Path, target: &Path, bytes: &[u8]) -> Result<(), String> {
     // `create_new` never opens an entry that is already there, so only our own file is removed.
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&temp)
+        .open(temp)
         .map_err(|_| UNWRITTEN)?;
     let done = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temp, &target));
+        .and_then(|()| fs::rename(temp, target));
     if done.is_err() {
-        let _ = fs::remove_file(&temp);
+        let _ = fs::remove_file(temp);
         return Err(UNWRITTEN.into());
     }
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -137,5 +144,29 @@ mod tests {
         // Refused before any write, not by the rename failing later.
         assert!(err.contains("not the expected kind"), "{err}");
         assert!(target.is_dir());
+    }
+
+    /// The removal path itself: a rename that fails takes only the file this call made.
+    #[test]
+    fn a_failed_rename_removes_only_the_temporary_file_it_made() {
+        let root = tempfile::TempDir::new().unwrap();
+        let target = root.path().join("item.md");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("kept"), "kept").unwrap();
+        let temp = root.path().join(".item.tmp");
+        assert!(replace(&temp, &target, b"new\n").is_err());
+        assert!(!temp.exists(), "its own temporary file is removed");
+        assert_eq!(fs::read(target.join("kept")).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn an_entry_already_at_the_temporary_name_is_left_alone() {
+        let root = tempfile::TempDir::new().unwrap();
+        let target = root.path().join("item.md");
+        let temp = root.path().join(".item.tmp");
+        fs::write(&temp, "someone else's").unwrap();
+        assert!(replace(&temp, &target, b"new\n").is_err());
+        assert_eq!(fs::read(&temp).unwrap(), b"someone else's");
+        assert!(!target.exists());
     }
 }
