@@ -125,22 +125,24 @@ pub fn preview_text(v: &Value) -> String {
     // The inline `--settings` object of a GLM lane is one long JSON word: the summary leaves it
     // out of the command line and names it on a line of its own.
     let mut command: Vec<String> = Vec::new();
-    let mut settings_hidden = false;
+    // `Some(true)` when the object names the helper.
+    let mut settings = None;
     let all = words("argv");
     let mut rest = all.iter();
     while let Some(word) = rest.next() {
         if word == "--settings" {
-            rest.next();
-            settings_hidden = true;
+            settings = Some(rest.next().is_some_and(|v| v.contains("apiKeyHelper")));
         } else {
             command.push(shell_word(word));
         }
     }
     out.push_str(&wrap(&command, "  command  ", "             ", " \\"));
-    if settings_hidden {
-        out.push_str(
-            "  settings one inline object: GLM pair list + key-helper command (not shown)\n",
-        );
+    if let Some(helper) = settings {
+        out.push_str(if helper {
+            "  settings one inline object: GLM pair list + key-helper command (not shown)\n"
+        } else {
+            "  settings one inline object: GLM pair list only (not shown)\n"
+        });
     }
     let names = words("env_keys");
     if !names.is_empty() {
@@ -261,6 +263,15 @@ mod tests {
         assert!(text.contains("claude --name lane-1"), "{text}");
         assert!(text.contains("settings one inline object"), "{text}");
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+    }
+
+    #[test]
+    fn on_cmd_the_preview_names_no_helper_it_left_out() {
+        let mut v = dry_run();
+        v["argv"] = json!(["claude", "--settings", "{\"env\":{\"A\":\"b\"}}"]);
+        let text = preview_text(&v);
+        assert!(text.contains("settings one inline object"), "{text}");
+        assert!(!text.contains("key-helper"), "{text}");
     }
 
     #[test]

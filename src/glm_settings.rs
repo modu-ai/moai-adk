@@ -5,7 +5,8 @@
 //! root and the user's own session stay first-party Claude. The `env` block is the launcher's
 //! GLM pair list as given, so the window declaration and every other pair have no second copy;
 //! `apiKeyHelper` names the `key-helper` command by absolute path, so the key reaches the lane
-//! through the vault and never as a value in this object.
+//! through the vault and never as a value in this object. Claude Code runs that command with
+//! `cmd` on Windows, where the lane keeps the token variable as well (`token_variable`).
 
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -31,9 +32,11 @@ impl Shell {
     }
 }
 
-/// Whether a GLM lane gets `ANTHROPIC_AUTH_TOKEN`.
-pub fn token_variable(key_from_env: bool, _shell: Shell) -> bool {
-    key_from_env
+/// Whether a GLM lane gets `ANTHROPIC_AUTH_TOKEN`: always for a token the caller exported. A
+/// vault key is left to the helper alone (REQ-2) only under `/bin/sh`; under `cmd` no run has
+/// confirmed the helper, so the credential path that works stays (SPEC Q3 (a)).
+pub fn token_variable(key_from_env: bool, shell: Shell) -> bool {
+    key_from_env || shell == Shell::Cmd
 }
 
 /// The object for `--settings`: `env` from `pairs` and, where `shell` can run it,
@@ -57,12 +60,20 @@ pub fn argument(pairs: &[(&str, &str)], exe: &Path, shell: Shell) -> String {
 }
 
 /// `<exe> key-helper <provider>` as `shell` runs it: the absolute path of the running binary,
-/// single-quoted only when it holds a character a shell would split or expand.
-pub fn helper_command(exe: &Path, provider: &str, _shell: Shell) -> Option<String> {
-    Some(format!(
-        "{} key-helper {provider}",
-        shell_word(&exe.to_string_lossy())
-    ))
+/// quoted for that shell. `None` when `shell` has no safe way to quote the path.
+pub fn helper_command(exe: &Path, provider: &str, shell: Shell) -> Option<String> {
+    let path = exe.to_string_lossy();
+    let word = match shell {
+        Shell::Posix => shell_word(&path),
+        Shell::Cmd => cmd_word(&path)?,
+    };
+    Some(format!("{word} key-helper {provider}"))
+}
+
+/// `cmd` quotes with double quotes only. `%` expands inside them, `!` does with delayed
+/// expansion on, and a double quote ends them: such a path gets no helper.
+fn cmd_word(text: &str) -> Option<String> {
+    (!text.contains(['%', '!', '"'])).then(|| format!("\"{text}\""))
 }
 
 fn shell_word(text: &str) -> String {
