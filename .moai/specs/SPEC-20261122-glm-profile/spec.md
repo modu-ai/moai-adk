@@ -111,6 +111,7 @@ Not stated in any page read: that `apiKeyHelper` may be given through `--setting
 - The window value must be the real one per model. Per `model-config` 957~961 a `[1m]` id with a smaller declaration ignores the declaration; the object copies the pair list and refuses to guess.
 - A settings-file `env` value beats a shell export (documented, "in most sessions"). While the launcher keeps injecting the pair into the environment (D-9) the two sources carry the same values from one list, so they cannot disagree; a later removal of the injection needs the Plan step 5 check first.
 - Remote Control and voice are unavailable on the gateway route regardless of this profile (claude.ai identity needed); the not-available list prevents rediscovering this per lane.
+- Windows: Claude Code runs the helper with `cmd`, not `/bin/sh` (the audit of 2026-11-28, card note 11180, which quotes `settings-reference`). No Windows run has confirmed the helper, so a Windows lane keeps `ANTHROPIC_AUTH_TOKEN` for a vault key too (Q3 default (a)). This differs from REQ-2 on Windows and waits for the user's approval. The `cmd` quoting and the way Claude Code starts `cmd` are not_run on Windows.
 
 ## Decisions
 
@@ -136,7 +137,9 @@ Not stated in any page read: that `apiKeyHelper` may be given through `--setting
 
 ## Result
 
-개정 4 승인 뒤 코드 조각 (a)~(d)와 Plan 5 확인을 마쳤어요. 상태줄 조각(AC-5)은 먼저 끝났어요. 아래 검증 명령은 head `b17bdee582` 에서 슬롯 `--max 2` 로 적힌 그대로 돌렸어요.
+개정 4 승인 뒤 코드 조각 (a)~(d)와 Plan 5 확인을 마쳤어요. 상태줄 조각(AC-5)은 먼저 끝났어요. 첫 리뷰(head `97e9b78c68`)는 Windows 때문에 FAIL 이었고(카드 노트 11180) `fd5133137e` 에서 고쳤어요. 아래 검증 명령은 head `fd5133137e` 에서 슬롯 `--max 2` 로 적힌 그대로 돌렸어요.
+
+**승인 SPEC 과 다른 점(Windows, 사용자 승인 대기):** REQ-2 는 보관소 키면 `ANTHROPIC_AUTH_TOKEN` 을 주지 않는다고 적어요. Windows 에서는 지금 토큰을 같이 줘요. helper 가 `cmd` 에서 동작하는지 실제 Windows 실행으로 확인하지 않았기 때문이에요(Q3 기본값 (a), 리더 노트 11182). helper 경로는 `cmd` 용 큰따옴표로 감싸고, `%`, `!`, `"` 가 든 경로면 helper 를 넣지 않아요(이때 REQ-1 의 `apiKeyHelper` 항목도 없어요). macOS 와 Linux 동작은 그대로예요. Windows 실행은 not_run 이고, Mac 에서는 셸 인자를 `cmd` 로 준 단위 테스트(`on_cmd_`)만 확인했어요.
 
 - AC-1: met — `cargo test --locked --offline --test glm_profile_cli ac1_` exit 0, 2 passed.
 - AC-2: met — `cargo test --locked --offline --test glm_profile_cli ac2_` exit 0, 4 passed. 보관소 키면 레인에 `ANTHROPIC_AUTH_TOKEN` 이 없고(호출자의 빈 값도 지워요), 호출자가 내보낸 토큰은 그대로 가고 안내가 helper 보다 우선한다고 말하며, 키가 어디에도 없으면 `key_absent` 예요.
@@ -150,6 +153,9 @@ Plan 5 확인(2026-11-29, 설치된 Claude Code 2.1.332, 임시 HOME 과 설정 
 남은 일:
 
 - AC-3, AC-4(REQ-4, REQ-5 프로필 글).
+- Windows 에서 helper 를 실제로 실행해 확인하고, 그 결과로 REQ-2 를 Windows 에도 적용할지 정해요.
+- `moai key-helper glm` 은 파이프면 키를 주므로, 어느 세션의 Bash 도구에서 부르면 키가 대화 기록에 남아요. 결정 6310 의 설계 그대로예요. tool-preflight 에서 이 명령을 막는 후속을 권해요.
+- `key-helper glm` 뒤에 인자를 하나 더 붙이면 clap 의 사용법 오류가 그 값을 되풀이할 수 있어요(리뷰의 코드 읽기, 돌려 보지 않음).
 - 호출자의 `ANTHROPIC_API_KEY`: `-p` 실행에서 `x-api-key` 로 엔드포인트에 실려 가요. 토큰을 환경으로 주던 이전 동작에서도 같아요. 대화형은 not_run 이에요. 이 개정은 REQ-7 대로 안내에 알리기만 해요. 레인 환경에서 빼려면 후속 개정과 사용자 결정이 필요해요.
 - 클라우드 공급자 선택 변수(`CLAUDE_CODE_USE_BEDROCK` 등)는 안내에 이름이 없어요.
 - Scope 의 `docs/design-review/appendix/operations/key-helper.md` 는 만들지 않았어요. 그 폴더는 `src/ops` 동작 전용이고 `operations_doc` 테스트가 막아요. `docs/design-review/appendix/interfaces.md` 의 출력 봉투 예외에 `key-helper` 단락이 아직 없어요.
