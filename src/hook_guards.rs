@@ -47,6 +47,10 @@
 //!   ([`crate::tdd::lock_refusal`]). Each written path is judged by the record of the work
 //!   tree that holds it (as A5), whatever the session's folder (#3177 audit N1). Files only, no
 //!   program; no record locks nothing. Runs after A5.
+//! - A7 no report is committed (SPEC-20261126-reports-staged-guard, [`reports_commit_guard`]):
+//!   a `git commit` that would take an added or changed file under the `reports` folder of a
+//!   root state folder is refused on every branch. It asks git what the commit would take, in
+//!   read-only queries; a query git cannot answer adds no refusal.
 //!
 //! Known gaps (allowed, not refused): shell redirections (`>`, `tee`) into protected paths; a
 //! force push with no refspec while `main` is checked out (the branch is not read here); a
@@ -2062,6 +2066,1147 @@ pub fn commit_identity_guard(
     None
 }
 
+/// The one sentence of the reports refusal (SPEC-20261126-reports-staged-guard).
+const REPORTS_COMMIT: &str = "MoAI tool-preflight: a commit that adds or changes a file under a state folder's reports/ is refused; keep reports in ~/.moai/reports/<project>/ and unstage the file in its own command: `git restore --staged -- <path>` (before the first commit `git rm --cached -- <path>`).";
+
+/// Staged changes other than deletions, as root-relative names. A rename reads as a deletion
+/// and an addition, and `diff.relative` changes nothing. No external diff or text conversion
+/// runs, and a submodule's work tree is not read (git would run git there, under the
+/// submodule's own configuration).
+const STAGED_CHANGES: &[&str] = &[
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--no-relative",
+    "--diff-filter=d",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
+];
+/// The work tree query: `<XY> <root-relative path>` entries of tracked files, read by
+/// [`changed_in_work_tree`]. `status` compares the content of a file whose times changed, so a
+/// change of time alone is not listed (a binary file's either), and under `--no-optional-locks`
+/// it keeps that comparison in memory: the index is not rewritten, as `git diff` rewrites it.
+/// It compares file content: run it only through [`lists_a_changed_report`].
+const WORKTREE_CHANGES: &[&str] = &[
+    "status",
+    "--porcelain",
+    "-z",
+    "--untracked-files=no",
+    "--no-renames",
+    "--ignore-submodules=dirty",
+];
+
+/// The options of every git call of the reports refusal, against the settings that would let a
+/// repository's configuration run a program while git answers.
+const QUERY_SETTINGS: &[&str] = &[
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "protocol.allow=never",
+];
+
+/// The shells whose here-document is a script they run.
+const HEREDOC_SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
+
+/// A here-document opened on the line being read.
+struct HereDoc {
+    delimiter: String,
+    cut_tabs: bool,
+    /// Part of the delimiter is quoted, so the shell expands nothing in the body.
+    quoted: bool,
+    /// Where `<<` starts and where the delimiter ends, in the text written out.
+    at: usize,
+    after: usize,
+}
+
+/// One reading of a command line, by [`without_unrun_text`].
+struct Prepared {
+    /// The line.
+    line: String,
+    /// What runs beside the line: copies of its substitutions inside double quotes, and the
+    /// scripts [`Prepared::take_in`] adds.
+    beside: Vec<String>,
+    /// Text that may hide a command from the word splitter.
+    doubtful: String,
+    /// Where each unquoted `$(…)`, `<(…)` or `>(…)` stands in `line`, from its first character
+    /// to the one after its `)`.
+    unquoted: Vec<(usize, usize)>,
+    /// Where each double-quoted word that holds a `$(…)` stands in `line`, from its opening quote
+    /// to the one after its closing quote, with the quotes inside the substitution matched, and
+    /// each ANSI-C word (`$'…'`), with its quote ended by the first `'` no backslash takes.
+    quoted: Vec<(usize, usize)>,
+}
+
+/// One open `$(` of [`without_unrun_text`]: the quote around it, the parenthesis depth outside
+/// it, where its text starts in the output, and the double-quoted word it stands in.
+type OpenSubstitution = (Option<char>, usize, usize, Option<(usize, bool)>);
+
+impl Prepared {
+    fn pieces(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.line).chain(&self.beside)
+    }
+
+    fn take_in(&mut self, other: Prepared) {
+        self.beside.push(other.line);
+        self.beside.extend(other.beside);
+        self.doubtful.push_str(&other.doubtful);
+    }
+}
+
+/// `command` prepared for the word splitter, in one of two readings. Both join
+/// backslash-newline continuations, and the redirections written with `&` or `|` (`2>&1`, `&>`,
+/// `>|`) lose that character, so the splitter does not cut a command there. Quotes are followed
+/// across lines, into and out of a `$(…)` inside double quotes. A here-document with no closing
+/// line is left as it is.
+///
+/// The shell runs a `$(…)` or backtick substitution inside double quotes: a copy of each,
+/// prepared the same way, goes beside the line. The line itself keeps it as written, so the
+/// words of the outer command are read as before.
+///
+/// - `keep` false: without what a shell does not usually run as words, comments and the bodies
+///   of here-documents (a body fed to a shell is read on as commands, its comments removed too).
+/// - `keep` true: for text the shell may run all the same. A `#` starts no comment, and every
+///   body is read on as commands, except one that is certainly a commit message: the only
+///   here-document of its line, with a quoted delimiter that ends the line, after a command
+///   [`takes_the_message`] accepts, and with no body kept before it.
+///
+/// The doubtful text holds each comment this call removes, and every here-document body of a
+/// line it reads, whatever the delimiter, unless the body is certainly that commit message.
+// With `ansi` an ANSI-C word (`$'…'`) is read as one word and its span goes to `quoted`; without
+// it the text is read as a plain quote scanner reads it.
+// @cc:careful this prepares the text for the reports refusal only; the word splitting stays
+// with `claim_verify::shell_commands`, and the other guards read the command as it came. Neither
+// reading is a shell: the first removes text on a guess, so a caller refuses when either does.
+fn without_unrun_text(command: &str, keep: bool, ansi: bool) -> Prepared {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = String::with_capacity(command.len());
+    let mut beside = Vec::new();
+    let mut quote: Option<char> = None;
+    // One entry per open `$(`: the quote around it, the parenthesis depth outside it, where its
+    // text starts in `out`, and the double-quoted word it stands in ([`word_in_quotes`]).
+    let mut substitutions: Vec<OpenSubstitution> = Vec::new();
+    // The double-quoted word of the current level: where its opening quote is in `out`, and
+    // whether a `$(…)` stands in it.
+    let mut word_in_quotes: Option<(usize, bool)> = None;
+    let mut quoted_words = Vec::new();
+    let mut depth = 0usize;
+    // The here-documents opened on this line.
+    let mut pending: Vec<HereDoc> = Vec::new();
+    // A body was read on as commands: no later one is certainly a message.
+    let mut kept_body = false;
+    let mut doubtful = String::new();
+    // Where the bodies already in `doubtful` end, so no body text goes in twice.
+    let mut covered = 0;
+    // Where the last backtick pair copied into `beside` ends.
+    let mut copied = 0;
+    let mut unquoted = Vec::new();
+    let mut line_start = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if quote == Some('\'') {
+            out.push(c);
+            if c == '\'' {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        let bare = quote.is_none();
+        match c {
+            '\\' => {
+                if next != Some('\n') {
+                    out.push(c);
+                    out.extend(next);
+                }
+                i += 2;
+                continue;
+            }
+            // An ANSI-C word `$'…'`, in which `\'` does not end the quote. The line keeps it as
+            // written, and a reading with the word standing as `_` is made from its span.
+            // Not the second half of `$$` (the process id, then a plain quote), and not inside a
+            // `${…}` that is still open; `ansi` is false for the reading without ANSI-C words.
+            '$' if ansi
+                && bare
+                && next == Some('\'')
+                && dollars_before_are_paired(&chars, i)
+                && !inside_open_expansion(&out)
+                && ansi_c_end(&chars, i + 2).is_some() =>
+            {
+                let end = ansi_c_end(&chars, i + 2).unwrap_or(i + 1);
+                let start = out.len();
+                out.extend(&chars[i..=end]);
+                quoted_words.push((start, out.len()));
+                i = end + 1;
+                continue;
+            }
+            '\'' if bare => quote = Some('\''),
+            '"' => {
+                if bare {
+                    quote = Some('"');
+                    word_in_quotes = Some((out.len(), false));
+                } else {
+                    quote = None;
+                    if let Some((start, true)) = word_in_quotes.take() {
+                        // The closing quote is written below.
+                        quoted_words.push((start, out.len() + 1));
+                    }
+                }
+            }
+            '$' if next == Some('(') => {
+                if let Some(word) = word_in_quotes.as_mut() {
+                    word.1 = true;
+                }
+                out.push_str("$(");
+                substitutions.push((quote, depth, out.len(), word_in_quotes.take()));
+                quote = None;
+                depth = 0;
+                i += 2;
+                continue;
+            }
+            // The line keeps the backticks and what they hold; a copy goes beside it.
+            '`' if quote == Some('"') && i >= copied => {
+                if let Some(end) = closing_backtick(&chars, i + 1) {
+                    let inner =
+                        without_unrun_text(&backtick_script(&chars[i + 1..end]), keep, ansi);
+                    beside.push(inner.line);
+                    beside.extend(inner.beside);
+                    doubtful.push_str(&inner.doubtful);
+                    copied = end + 1;
+                }
+            }
+            '(' if bare => depth += 1,
+            ')' if bare => {
+                if depth > 0 {
+                    depth -= 1;
+                } else if let Some((around, outer, start, word)) = substitutions.pop() {
+                    quote = around;
+                    depth = outer;
+                    word_in_quotes = word;
+                    if around == Some('"') {
+                        beside.push(out[start..].to_string());
+                    } else {
+                        // Both openers are two bytes, and the `)` is written below.
+                        unquoted.push((start - 2, out.len() + 1));
+                    }
+                }
+            }
+            // A process substitution, read like `$(…)` up to its `)`.
+            '<' | '>' if bare && next == Some('(') => {
+                out.push(c);
+                out.push('(');
+                substitutions.push((quote, depth, out.len(), word_in_quotes.take()));
+                depth = 0;
+                i += 2;
+                continue;
+            }
+            '#' if bare
+                && !keep
+                && out
+                    .chars()
+                    .next_back()
+                    .is_none_or(|p| p.is_whitespace() || ";&|()".contains(p)) =>
+            {
+                doubtful.push('\n');
+                while i < chars.len() && chars[i] != '\n' {
+                    doubtful.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            '>' | '<' if bare && (next == Some('&') || (c == '>' && next == Some('|'))) => {
+                out.push(c);
+                i += 2;
+                continue;
+            }
+            '&' if bare && next == Some('>') => {
+                i += 1;
+                continue;
+            }
+            '<' if bare && next == Some('<') => {
+                // `<<<` is a here-string: its word is on this line.
+                if chars.get(i + 2) == Some(&'<') {
+                    out.push_str("<<<");
+                    i += 3;
+                    continue;
+                }
+                let mut j = i + 2;
+                let cut_tabs = chars.get(j) == Some(&'-');
+                j += usize::from(cut_tabs);
+                while matches!(chars.get(j), Some(' ' | '\t')) {
+                    j += 1;
+                }
+                let mut delimiter = String::new();
+                let mut quoted = false;
+                while let Some(&d) = chars.get(j) {
+                    if d.is_whitespace() || ";&|()<>".contains(d) {
+                        break;
+                    }
+                    if matches!(d, '\'' | '"' | '\\') {
+                        quoted = true;
+                    } else {
+                        delimiter.push(d);
+                    }
+                    j += 1;
+                }
+                let at = out.len();
+                out.extend(&chars[i..j]);
+                if !delimiter.is_empty() {
+                    pending.push(HereDoc {
+                        delimiter,
+                        cut_tabs,
+                        quoted,
+                        at,
+                        after: out.len(),
+                    });
+                }
+                i = j;
+                continue;
+            }
+            '\n' if bare => {
+                let runs_body = crate::claim_verify::shell_commands(&out[line_start..])
+                    .iter()
+                    .any(|(name, _)| HEREDOC_SHELLS.contains(&name.as_str()));
+                let message = !kept_body
+                    && matches!(pending.as_slice(), [doc] if doc.quoted
+                        && out[doc.after..].trim().is_empty()
+                        && takes_the_message(&out[line_start..doc.at]));
+                out.push('\n');
+                i += 1;
+                if !message {
+                    let mut start = i;
+                    for doc in &pending {
+                        let end = heredoc_end(&chars, start, &doc.delimiter, doc.cut_tabs)
+                            .unwrap_or(chars.len());
+                        if end > covered {
+                            doubtful.push('\n');
+                            doubtful.extend(&chars[start.max(covered)..end]);
+                            covered = end;
+                        }
+                        start = end;
+                    }
+                }
+                for doc in pending.drain(..) {
+                    let leaves_out = if keep { message } else { !runs_body };
+                    let end = heredoc_end(&chars, i, &doc.delimiter, doc.cut_tabs);
+                    let Some(end) = end.filter(|_| leaves_out) else {
+                        kept_body = true;
+                        break;
+                    };
+                    i = end;
+                }
+                line_start = out.len();
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    Prepared {
+        line: out,
+        beside,
+        doubtful,
+        unquoted,
+        quoted: quoted_words,
+    }
+}
+
+/// `text` read so that the words around a substitution stay in one command, which the word
+/// splitter would cut at the parentheses of an unquoted one and at the inner quotes of a
+/// double-quoted one: the text with each outermost unquoted substitution, each double-quoted
+/// word that holds one, and each ANSI-C word (`$'\''` ends early for the splitter), standing as
+/// the word `_`. Before and after it come the texts that each
+/// unquoted substitution holds, with those inside them standing the same way. What a quoted word
+/// holds is judged beside the line already ([`without_unrun_text`]).
+fn substitutions_as_words(text: &str, ansi: bool) -> Vec<String> {
+    let Prepared {
+        line,
+        unquoted,
+        quoted,
+        ..
+    } = without_unrun_text(text, true, ansi);
+    let mut spans: Vec<(usize, usize)> = unquoted.iter().chain(&quoted).copied().collect();
+    spans.sort_unstable();
+    let words = |from: usize, to: usize| {
+        let mut out = String::new();
+        let mut at = from;
+        for &(start, end) in &spans {
+            if start >= at && end <= to {
+                out.push_str(&line[at..start]);
+                out.push('_');
+                at = end;
+            }
+        }
+        out.push_str(&line[at..to]);
+        out
+    };
+    let held: Vec<String> = unquoted
+        .iter()
+        .map(|&(start, end)| words(start + 2, end - 1))
+        .collect();
+    let whole = words(0, line.len());
+    held.iter()
+        .cloned()
+        .chain([whole])
+        .chain(held.iter().cloned())
+        .collect()
+}
+
+/// Whether the `$` at `at` is not the second half of a pair of dollars (`$$`, the process id):
+/// the unescaped `$` just before it, paired from the left, leave none over. A `$` that a
+/// backslash takes is a plain character and ends the run.
+fn dollars_before_are_paired(chars: &[char], at: usize) -> bool {
+    let mut run = 0;
+    let mut k = at;
+    while k > 0 && chars[k - 1] == '$' {
+        let slashes = chars[..k - 1]
+            .iter()
+            .rev()
+            .take_while(|&&c| c == '\\')
+            .count();
+        if slashes % 2 == 1 {
+            break;
+        }
+        run += 1;
+        k -= 1;
+    }
+    run % 2 == 0
+}
+
+/// Whether the text read so far ends inside a `${…}` that is still open.
+fn inside_open_expansion(out: &str) -> bool {
+    out.rfind("${")
+        .is_some_and(|open| out.rfind('}').is_none_or(|close| close < open))
+}
+
+/// The index of the quote that closes an ANSI-C word (`$'…'`) whose text starts at `from`: the
+/// first one no backslash takes.
+fn ansi_c_end(chars: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '\'' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The index of the backtick that closes a substitution whose text starts at `from`: the first
+/// one no backslash takes.
+fn closing_backtick(chars: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '`' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The command inside backticks that stand in double quotes, without the backslashes the shell
+/// removes there: those before `$`, a backtick, `\` and `"`.
+fn backtick_script(chars: &[char]) -> String {
+    let mut script = String::with_capacity(chars.len());
+    let mut chars = chars.iter().copied().peekable();
+    while let Some(c) = chars.next() {
+        let taken = if c == '\\' {
+            chars.next_if(|&next| "$`\\\"".contains(next))
+        } else {
+            None
+        };
+        script.push(taken.unwrap_or(c));
+    }
+    script
+}
+
+/// `text` without its line continuations, quote marks and backslashes, so that `g''it` and
+/// `c\ommit` read as the shell reads them.
+fn without_quote_marks(text: &str) -> String {
+    text.replace("\\\n", "").replace(['\'', '"', '\\'], "")
+}
+
+/// Whether `text` names both `git` and `commit` ([`without_quote_marks`]).
+fn names_a_commit(text: &str) -> bool {
+    let plain = without_quote_marks(text);
+    plain.contains("git") && plain.contains("commit")
+}
+
+/// Whether a word of `command` asks `git add` for ignored files ([`is_force_flag`]), in either
+/// of two readings of it. In one a word also ends at the characters of the shell's expansions,
+/// so `$'-f'` and `${F:--f}` leave the flag a word of its own. In the other those characters are
+/// taken out of the word, so `-A${x}f` stays one cluster. A word that holds both `$` and `-f`
+/// counts as well, so `$F-f` and `${F:+-f}` do. The value of a variable is not read.
+fn asks_for_force(command: &str) -> bool {
+    const EXPANSION: &str = "${}[]:=,#";
+    let ends = |c: char| c.is_whitespace() || ";&|()<>`".contains(c);
+    let expands = |c: char| EXPANSION.contains(c);
+    let plain = without_quote_marks(command);
+    plain
+        .split(|c: char| ends(c) || expands(c))
+        .any(is_force_flag)
+        || plain.split(ends).any(|word| {
+            word.contains('$') && word.contains("-f") || is_force_flag(&word.replace(expands, ""))
+        })
+}
+
+/// A cluster of short options that holds `f`, or `--force` cut as short as `--f`.
+fn is_force_flag(word: &str) -> bool {
+    match word.strip_prefix('-') {
+        // Shorter than `names_long` takes: a doubtful word counts here.
+        Some(rest) if rest.starts_with('-') => {
+            word.len() >= "--f".len() && "--force".starts_with(word)
+        }
+        Some(letters) => letters.contains('f'),
+        None => false,
+    }
+}
+
+/// Whether `head`, the text of a line before its `<<`, is certainly one `git … commit` command
+/// that takes its message from the here-document: with `-F -` (`-F-`, `--file=-`, `--file -`),
+/// or as `-m "$(cat ` (`--message`, `--message=`, a cluster of short options ending in `m`).
+fn takes_the_message(head: &str) -> bool {
+    let head = head.trim();
+    let (command, substituted) = match head.strip_suffix("\"$(cat") {
+        Some(command) => (command, true),
+        None => (head, false),
+    };
+    // One command that starts with `git`: no second command, expansion, redirection or `#`.
+    if command.contains([';', '&', '|', '(', ')', '<', '>', '`', '$', '#', '\n'])
+        || command.split_whitespace().next() != Some("git")
+    {
+        return false;
+    }
+    let commands = crate::claim_verify::shell_commands(command);
+    let [(_, args)] = commands.as_slice() else {
+        return false;
+    };
+    let subcommands = crate::claim_verify::git_subcommands(args);
+    let [commit] = subcommands.as_slice() else {
+        return false;
+    };
+    if commit.verb != "commit" {
+        return false;
+    }
+    let rest = &commit.rest;
+    if substituted {
+        // The substitution is the value of the message option: the last argument.
+        command.ends_with("--message=")
+            || command.ends_with(char::is_whitespace)
+                && rest.last().is_some_and(|a| {
+                    a == "--message"
+                        || a.starts_with('-') && !a.starts_with("--") && a.ends_with('m')
+                })
+    } else {
+        rest.iter().any(|a| a == "-F-" || a == "--file=-")
+            || rest
+                .windows(2)
+                .any(|w| (w[0] == "-F" || w[0] == "--file") && w[1] == "-")
+    }
+}
+
+/// Whether `text` ends inside a quote, by the quoting rules of `claim_verify::shell_segments`:
+/// the commands from that quote on cannot be told apart.
+fn ends_in_open_quote(text: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some('\'') => {}
+            // A backslash takes the next character, outside quotes and inside double quotes.
+            _ if c == '\\' => {
+                chars.next();
+            }
+            None if c == '\'' || c == '"' => quote = Some(c),
+            _ => {}
+        }
+    }
+    quote.is_some()
+}
+
+/// The index after the line that closes the here-document starting at `from`, if one does.
+fn heredoc_end(chars: &[char], from: usize, delimiter: &str, cut_tabs: bool) -> Option<usize> {
+    let mut start = from;
+    while start < chars.len() {
+        let end = chars[start..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(chars.len(), |n| start + n);
+        let line = chars[start..end]
+            .iter()
+            .skip_while(|&&c| cut_tabs && c == '\t');
+        if line.copied().eq(delimiter.chars()) {
+            return Some((end + 1).min(chars.len()));
+        }
+        start = end + 1;
+    }
+    None
+}
+
+/// The most readings of git arguments that the reports refusal judges for one command line: each
+/// add or commit on it has its own reading first, then one cut at each `#` word
+/// ([`read_git_args`]). Every reading costs about three git runs, and a line of 600 `#` words
+/// made the refusal run for minutes.
+const MAX_READINGS: usize = 16;
+
+/// How many readings of one command line are left to judge ([`MAX_READINGS`]), and whether a
+/// reading was left out for want of them.
+struct ReadingBudget {
+    left: std::cell::Cell<usize>,
+    cut_off: std::cell::Cell<bool>,
+}
+
+impl ReadingBudget {
+    fn new() -> Self {
+        Self {
+            left: std::cell::Cell::new(MAX_READINGS),
+            cut_off: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Takes one reading from the budget; `false`, and the budget is cut off, when none is left.
+    fn take(&self) -> bool {
+        match self.left.get() {
+            0 => {
+                self.cut_off.set(true);
+                false
+            }
+            n => {
+                self.left.set(n - 1);
+                true
+            }
+        }
+    }
+
+    fn is_cut_off(&self) -> bool {
+        self.cut_off.get()
+    }
+}
+
+/// Whether any of the `readings`, judged in order while the budget lasts, holds a report.
+fn any_reading_holds_a_report(
+    readings: &[GitArgs],
+    budget: &ReadingBudget,
+    holds: impl Fn(&GitArgs) -> bool,
+) -> bool {
+    for args in readings {
+        if !budget.take() {
+            return false;
+        }
+        if holds(args) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What the arguments of one git subcommand say to the reports refusal.
+#[derive(Clone, Default)]
+struct GitArgs {
+    letters: Vec<char>,
+    long: Vec<String>,
+    paths: Vec<String>,
+}
+
+/// Reads a git subcommand's arguments into short option letters, long options and path words.
+/// The value of an option (`values`, `long_values`; a letter in `attached` only takes the rest
+/// of its cluster) is none of them, and neither is a shell redirection or its target.
+///
+/// The first answer is the list read to its end. A path word that starts with `#`, before or
+/// after `--`, may be a quoted file name or, in a script handed to a shell, the start of a
+/// comment, so each such word adds an answer: the list cut at it. A caller refuses if any
+/// answer does.
+fn read_git_args(
+    args: &[String],
+    values: &[char],
+    attached: &[char],
+    long_values: &[&str],
+) -> Vec<GitArgs> {
+    const REDIRECTS: [char; 2] = ['<', '>'];
+    // Whether the redirection that starts `text` names its target in the next word.
+    let wants_target = |text: &str| {
+        let target = text.trim_start_matches(REDIRECTS);
+        target.is_empty() || (target == "-" && text.starts_with("<<"))
+    };
+    let mut read = GitArgs::default();
+    let mut cuts = Vec::new();
+    let mut skip_next = false;
+    let mut only_paths = false;
+    for arg in args {
+        if std::mem::take(&mut skip_next) {
+            continue;
+        }
+        let operator = arg.trim_start_matches(|c: char| c.is_ascii_digit());
+        if operator.starts_with(REDIRECTS) {
+            skip_next = wants_target(operator);
+            continue;
+        }
+        if !only_paths && arg.len() > 1 && arg.starts_with('-') && !arg.starts_with("--") {
+            for (k, c) in arg[1..].char_indices() {
+                if REDIRECTS.contains(&c) {
+                    skip_next = wants_target(&arg[1 + k..]);
+                    break;
+                }
+                read.letters.push(c);
+                if attached.contains(&c) {
+                    break;
+                }
+                if values.contains(&c) {
+                    skip_next = k + c.len_utf8() == arg.len() - 1;
+                    break;
+                }
+            }
+            continue;
+        }
+        if !only_paths && arg.starts_with("--") && arg.contains('=') {
+            read.long.push(arg.clone());
+            continue;
+        }
+        // A redirection written onto the word (`path>log`) ends the word.
+        let word = match arg.find(REDIRECTS) {
+            Some(at) => {
+                skip_next = wants_target(&arg[at..]);
+                &arg[..at]
+            }
+            None => arg.as_str(),
+        };
+        if word.is_empty() {
+            continue;
+        }
+        if !only_paths && word == "--" {
+            only_paths = true;
+        } else if !only_paths && word.starts_with("--") {
+            // As git accepts a prefix of a long option (see `skips_hooks`).
+            if word.len() >= 3 && long_values.iter().any(|o| o.starts_with(word)) {
+                skip_next = true;
+            }
+            read.long.push(word.to_string());
+        } else {
+            if word.starts_with('#') {
+                cuts.push(read.clone());
+            }
+            read.paths.push(word.to_string());
+        }
+    }
+    std::iter::once(read).chain(cuts).collect()
+}
+
+/// Whether `arg` is the long option `option` or an abbreviation of at least five characters.
+fn names_long(arg: &str, option: &str) -> bool {
+    arg.len() >= 5 && option.starts_with(arg)
+}
+
+/// [`names_long`] for an option that widens what a command takes, which also counts an
+/// abbreviation of three characters (`--f`): git accepts any prefix that no other option shares
+/// (`git add -h` of git 2.54.0 lists `--force`, `--all`, `--update` and `--no-ignore-removal`),
+/// and a prefix that names two options is an error git stops at, so counting it only refuses a
+/// line that would not run. A dry run is never counted so: it would let a real add through.
+fn names_widening(arg: &str, option: &str) -> bool {
+    arg.len() >= 3 && option.starts_with(arg)
+}
+
+/// Whether a root-relative path lies below the `reports` folder of a root state folder, the
+/// two folder names compared without regard to ASCII case.
+fn is_report_path(path: &[u8]) -> bool {
+    use crate::state_root::{EARLIER_PROJECT_DIR, MOAI_DIR};
+    let mut parts = path.split(|b| *b == b'/');
+    let (Some(state), Some(folder), Some(below)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    [MOAI_DIR, EARLIER_PROJECT_DIR]
+        .iter()
+        .any(|name| state.eq_ignore_ascii_case(name.as_bytes()))
+        && folder.eq_ignore_ascii_case(b"reports")
+        && !below.is_empty()
+}
+
+/// One git call of the reports refusal in `dir`: [`QUERY_SETTINGS`], no lazy fetch and no
+/// transport, and the `overrides` above every configuration file.
+// @cc:careful these calls run before the user is asked, in a folder the command names: every
+// query of the refusal goes through here and writes nothing (`git diff` of a work tree rewrites
+// the index), and one that compares work tree content also needs `content_overrides`.
+fn reports_git(
+    dir: &Path,
+    args: &[&str],
+    overrides: &[(String, &str)],
+) -> Option<std::process::Output> {
+    let mut cmd = std::process::Command::new("git");
+    crate::identity::scrub_git_env(&mut cmd);
+    // Set after the scrub, which removes the numbered pairs. A pair carries a name that holds
+    // `=`, which `-c` would split.
+    cmd.env("GIT_CONFIG_COUNT", overrides.len().to_string());
+    for (n, (key, value)) in overrides.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{n}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    }
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        // Set and empty: no transport, whatever `protocol.<name>.allow` says.
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .arg("-C")
+        .arg(dir)
+        .args(QUERY_SETTINGS)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+}
+
+/// The overrides under which a work tree query runs no filter and no hook that the
+/// configuration read in `dir` names: each filter driver loses `clean` and `process` and is not
+/// required, and each configured hook is disabled. The query writes no index, which is what
+/// would run `post-index-change`; a git that wrote it all the same would find the hooks off,
+/// those named by `hook.<name>.command` too, which `core.hooksPath` does not reach. `None` when
+/// the names cannot be read.
+fn content_overrides(dir: &Path) -> Option<Vec<(String, &'static str)>> {
+    let query = [
+        "config",
+        "-z",
+        "--name-only",
+        "--get-regexp",
+        r"^(filter|hook)\.",
+    ];
+    let out = reports_git(dir, &query, &[])?;
+    // Exit 1: no setting has such a name.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    let mut named = std::collections::BTreeSet::new();
+    for key in std::str::from_utf8(&out.stdout).ok()?.split('\0') {
+        // `<section>.<name>.<variable>`; the name may hold dots.
+        if let Some((section, rest)) = key.split_once('.') {
+            if let Some((name, _)) = rest.rsplit_once('.') {
+                named.insert((section, name));
+            }
+        }
+    }
+    let mut overrides = Vec::new();
+    for (section, name) in named {
+        let off: &[(&str, &str)] = if section == "filter" {
+            &[("clean", ""), ("process", ""), ("required", "false")]
+        } else {
+            &[("enabled", "false")]
+        };
+        for &(variable, value) in off {
+            overrides.push((format!("{section}.{name}.{variable}"), value));
+        }
+    }
+    Some(overrides)
+}
+
+/// What the git `query`, limited to `paths` as seen from `dir`, prints; `None` when git cannot
+/// answer it.
+fn query_output(
+    dir: &Path,
+    query: &[&str],
+    paths: &[String],
+    overrides: &[(String, &str)],
+) -> Option<Vec<u8>> {
+    let mut args = query.to_vec();
+    args.push("--");
+    args.extend(paths.iter().map(String::as_str));
+    let out = reports_git(dir, &args, overrides)?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// Whether the git `query`, which prints root-relative names and reads no work tree content,
+/// lists a report. A query git cannot answer lists none.
+fn lists_a_report(dir: &Path, query: &[&str], paths: &[String]) -> bool {
+    query_output(dir, query, paths, &[])
+        .is_some_and(|out| out.split(|b| *b == 0).any(is_report_path))
+}
+
+/// Whether [`WORKTREE_CHANGES`] lists a report. Without the names to override
+/// ([`content_overrides`]) no content is compared and none is listed.
+fn lists_a_changed_report(dir: &Path, paths: &[String]) -> bool {
+    content_overrides(dir)
+        .and_then(|overrides| query_output(dir, WORKTREE_CHANGES, paths, &overrides))
+        .is_some_and(|out| {
+            out.split(|b| *b == 0)
+                .filter_map(changed_in_work_tree)
+                .any(is_report_path)
+        })
+}
+
+/// The path of a `status --porcelain -z` entry (`XY <path>`) whose work tree side holds a change
+/// other than a deletion. An unmerged path deleted by the other side (`UD`) is still there.
+fn changed_in_work_tree(entry: &[u8]) -> Option<&[u8]> {
+    match entry {
+        [_, b' ', ..] => None,
+        [x, b'D', ..] if *x != b'U' => None,
+        [_, _, b' ', path @ ..] => Some(path),
+        _ => None,
+    }
+}
+
+/// Whether a `git add` with these arguments would stage an existing report, in any reading of
+/// them ([`read_git_args`]).
+fn add_stages_a_report(dir: &Path, rest: &[String], budget: &ReadingBudget) -> bool {
+    // Only the words of this add are asked.
+    let expanded = rest.iter().any(|word| is_forcing_expansion(word));
+    let readings = read_git_args(rest, &[], &[], &["--pathspec-from-file", "--chmod"]);
+    any_reading_holds_a_report(&readings, budget, |args| {
+        added_reading_holds_a_report(dir, args, expanded)
+    })
+}
+
+/// Whether `word` holds an expansion that asks `git add` for ignored files
+/// ([`asks_for_force`]).
+fn is_forcing_expansion(word: &str) -> bool {
+    word.contains('$') && asks_for_force(word)
+}
+
+/// [`add_stages_a_report`] for one reading of the arguments; `expanded` says that one of them
+/// is a forcing expansion ([`is_forcing_expansion`]).
+fn added_reading_holds_a_report(dir: &Path, args: &GitArgs, expanded: bool) -> bool {
+    let has = |letter: char, option: &str| {
+        args.letters.contains(&letter) || args.long.iter().any(|a| names_widening(a, option))
+    };
+    if args.letters.contains(&'n') || args.long.iter().any(|a| names_long(a, "--dry-run")) {
+        return false;
+    }
+    let update = has('u', "--update");
+    let force = expanded || has('f', "--force");
+    let every = has('A', "--all") || has('A', "--no-ignore-removal");
+    let mut paths = args.paths.clone();
+    // No path word, or none but what may be the force option itself.
+    if paths.iter().all(|path| is_forcing_expansion(path)) {
+        if every || update {
+            // The whole work tree, from whatever folder the line runs in.
+            paths.push(":/".to_string());
+        } else if paths.is_empty() {
+            return false;
+        }
+    }
+    if lists_a_changed_report(dir, &paths) {
+        return true;
+    }
+    if update {
+        return false;
+    }
+    let mut untracked = vec!["ls-files", "-z", "--others", "--full-name"];
+    if !force {
+        untracked.push("--exclude-standard");
+    }
+    lists_a_report(dir, &untracked, &paths)
+}
+
+/// Whether a `git commit` with these arguments would take an added or changed report, in any
+/// reading of them ([`read_git_args`]).
+fn commit_takes_a_report(dir: &Path, rest: &[String], budget: &ReadingBudget) -> bool {
+    let readings = read_git_args(
+        rest,
+        COMMIT_VALUE_OPTS,
+        COMMIT_ATTACHED_OPTS,
+        COMMIT_LONG_VALUE_OPTS,
+    );
+    any_reading_holds_a_report(&readings, budget, |args| {
+        committed_reading_takes_a_report(dir, args)
+    })
+}
+
+/// [`commit_takes_a_report`] for one reading of the arguments.
+fn committed_reading_takes_a_report(dir: &Path, args: &GitArgs) -> bool {
+    // `--allow-empty` is not a prefix of `--all`, so only a cut of `--all` itself counts.
+    let all = args.letters.contains(&'a') || args.long.iter().any(|a| names_widening(a, "--all"));
+    let include =
+        args.letters.contains(&'i') || args.long.iter().any(|a| names_widening(a, "--include"));
+    let paths = args.paths.as_slice();
+    let staged = |paths: &[String]| lists_a_report(dir, STAGED_CHANGES, paths);
+    let worktree = |paths: &[String]| lists_a_changed_report(dir, paths);
+    if all {
+        staged(&[]) || worktree(&[])
+    } else if include {
+        staged(&[]) || (!paths.is_empty() && worktree(paths))
+    } else if paths.is_empty() {
+        staged(&[])
+    } else {
+        staged(paths) || worktree(paths)
+    }
+}
+
+/// SPEC-20261126-reports-staged-guard: why a Bash command line is refused when a `git commit`
+/// on it would take an added or changed file under the `reports` folder of a root state folder,
+/// read before the line runs, or when an earlier `git add` or `git stage` on the line would
+/// stage one. Each git command is judged in the folder its `-C` options name. Deletions pass,
+/// and a folder or query git cannot answer for adds no refusal. The engine's `capabilities`
+/// names the forms that are not read.
+///
+/// The line is read twice ([`without_unrun_text`]: unrun text left out, and kept). In each
+/// reading, what runs beside the line (substitutions inside double quotes, and the scripts the
+/// line hands to a shell or `eval`, prepared the same way) is read before it and after it, so an
+/// add on either side is seen. Each reading is judged as written and with its shell structure
+/// opened ([`open_shell_structure`]): the opened one finds a command behind `then` or inside
+/// backticks, the written one keeps the options after a structure word used as an argument. Both
+/// are judged again with each unquoted substitution standing as one word
+/// ([`substitutions_as_words`]), so the words after it stay with their command. One refusing
+/// reading refuses; equal readings are judged once. At most [`MAX_READINGS`] readings of git
+/// arguments are judged for the line; when one is left out and the line names a commit, the
+/// session folder is judged as broadly as for the hidden commit below, and forced (`-fA`).
+///
+/// The preparation also runs without reading `$'…'` as one word, and the readings of both are
+/// judged, so a `$` the ANSI-C reading takes wrongly leaves the other reading right.
+///
+/// A line may also hide a commit from both readings: the doubtful text of either names one
+/// ([`names_a_commit`]), or a text of the kept reading ends inside an open quote and names one.
+/// Then the session folder is judged as broadly as the guard reads
+/// ([`a_hidden_commit_takes_a_report`]).
+pub fn reports_commit_guard(command: &str, cwd: &Path) -> Option<&'static str> {
+    let mut readings: Vec<Vec<String>> = Vec::new();
+    let mut hidden = false;
+    // The line is prepared with an ANSI-C word read as one (`$'…'`), and again without that, as
+    // a scanner that is wrong about `$` would read it: the readings of both are judged, and the
+    // text that hides a commit is taken from the first.
+    for ansi in [true, false] {
+        let mut parts = [false, true].map(|keep| without_unrun_text(command, keep, ansi));
+        let scripts = handed_scripts(&parts);
+        for (part, keep) in parts.iter_mut().zip([false, true]) {
+            for script in &scripts {
+                part.take_in(without_unrun_text(script, keep, ansi));
+            }
+        }
+        for part in &parts {
+            let texts: Vec<&String> = part.beside.iter().chain(part.pieces()).collect();
+            let written: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
+            let opened: Vec<String> = texts
+                .iter()
+                .map(|text| open_shell_structure(text))
+                .collect();
+            for reading in [written, opened] {
+                let words: Vec<String> = reading
+                    .iter()
+                    .flat_map(|text| substitutions_as_words(text, ansi))
+                    .collect();
+                for reading in [reading, words] {
+                    if !readings.contains(&reading) {
+                        readings.push(reading);
+                    }
+                }
+            }
+        }
+        if ansi {
+            let [stripped, kept] = &parts;
+            let doubtful = format!("{}{}", stripped.doubtful, kept.doubtful);
+            hidden = names_a_commit(&doubtful)
+                || kept
+                    .pieces()
+                    .any(|text| ends_in_open_quote(text) && names_a_commit(text));
+        }
+    }
+    let budget = ReadingBudget::new();
+    let mut takes = readings
+        .iter()
+        .any(|texts| !budget.is_cut_off() && line_takes_a_report(texts, cwd, &budget));
+    // A reading left out for want of budget may have held the commit: when the line names one,
+    // the session folder is judged as broadly as for a hidden commit, and forced.
+    let cut_off = budget.is_cut_off() && names_a_commit(command);
+    takes = takes || ((hidden || cut_off) && a_hidden_commit_takes_a_report(command, cwd, cut_off));
+    takes.then_some(REPORTS_COMMIT)
+}
+
+/// The scripts that the line of either reading, or a copy beside it, hands to a shell or
+/// `eval`, one level deep (`claim_verify::executed_scripts`).
+fn handed_scripts(parts: &[Prepared]) -> Vec<String> {
+    let mut scripts = Vec::new();
+    for piece in parts.iter().flat_map(Prepared::pieces) {
+        for text in [piece.clone(), open_shell_structure(piece)] {
+            // The first answer is the text itself.
+            for script in crate::claim_verify::executed_scripts(&text)
+                .into_iter()
+                .skip(1)
+            {
+                if !scripts.contains(&script) {
+                    scripts.push(script);
+                }
+            }
+        }
+    }
+    scripts
+}
+
+/// Whether a commit that `command` may hide would take a report in the session folder `cwd`, by
+/// all that `git add -A` would stage there (`-fA` when `force` is set or the command
+/// [`asks_for_force`]) or all that `git commit -a` would take.
+fn a_hidden_commit_takes_a_report(command: &str, cwd: &Path, force: bool) -> bool {
+    let add = if force || asks_for_force(command) {
+        "-fA"
+    } else {
+        "-A"
+    };
+    // Two readings of one word each: the budget of this call alone.
+    let budget = ReadingBudget::new();
+    add_stages_a_report(cwd, &[add.to_string()], &budget)
+        || commit_takes_a_report(cwd, &["-a".to_string()], &budget)
+}
+
+/// The command that zsh runs after its precommand modifiers `noglob` and `nocorrect` and the
+/// loop word `repeat <count>`, which `claim_verify` does not read through: `name` and `args`
+/// with each such prefix taken off. A prefix with nothing after it is left as it is.
+fn without_zsh_prefixes(mut name: String, mut args: Vec<String>) -> (String, Vec<String>) {
+    loop {
+        // The words the prefix takes before the command: none, or the count of `repeat`.
+        let own = match name.as_str() {
+            "noglob" | "nocorrect" => 0,
+            "repeat" => 1,
+            _ => return (name, args),
+        };
+        if args.len() <= own {
+            return (name, args);
+        }
+        name = args[own].clone();
+        args.drain(..=own);
+    }
+}
+
+/// Whether a commit in one reading of a command line, its texts in order, would take a report.
+fn line_takes_a_report(texts: &[String], cwd: &Path, budget: &ReadingBudget) -> bool {
+    let mut adds: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for (name, args) in texts
+        .iter()
+        .flat_map(|text| crate::claim_verify::shell_commands(text))
+    {
+        if budget.is_cut_off() {
+            return false;
+        }
+        let (name, args) = without_zsh_prefixes(name, args);
+        if name != "git" {
+            continue;
+        }
+        for sub in crate::claim_verify::git_subcommands(&args) {
+            let dir = git_dir_of(&sub.global, cwd);
+            match sub.verb.as_str() {
+                "add" | "stage" => adds.push((dir, sub.rest)),
+                "commit" => {
+                    // An add is asked about once, at the first commit after it.
+                    let added = adds
+                        .drain(..)
+                        .any(|(d, rest)| add_stages_a_report(&d, &rest, budget));
+                    if added || commit_takes_a_report(&dir, &sub.rest, budget) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 /// The path as written and as resolved through existing symlinks; either one in a protected
 /// place is enough.
 fn is_protected_path(path: &Path, cwd: &Path) -> bool {
@@ -3921,5 +5066,29 @@ mod tests {
         mkfifo(&top.join("pipe"));
         std::os::unix::fs::symlink(top.join("pipe"), git.join("HEAD")).unwrap();
         answers_without_waiting(&top, "HEAD is a symlink to a FIFO");
+    }
+
+    /// `$$` is the process id and a quote after it is a plain one, so no ANSI-C word starts there,
+    /// and none inside an open `${…}`; only an unpaired last `$` before a quote starts one.
+    #[test]
+    fn an_ansi_c_word_starts_at_an_unpaired_dollar_outside_braces() {
+        let spans = |line: &str| without_unrun_text(line, false, true).quoted.len();
+        for line in [
+            "echo $$'\\'; git commit -m x; echo ''",
+            "echo $$'\\'$(git commit -m x)''",
+            "echo $$'\\'; echo ' # '; git commit -m x",
+            "echo $$$$'\\'; git commit -m x; echo ''",
+            "echo ${x:-$'\\''}; git commit -m x",
+        ] {
+            assert_eq!(spans(line), 0, "{line}");
+        }
+        for line in [
+            "echo $'\\''; git commit -m x; echo \\'",
+            "echo $$$'\\''; git commit -m x",
+            "echo \\$$'\\''; git commit -m x",
+            "echo ${x}$'\\''; git commit -m x",
+        ] {
+            assert_eq!(spans(line), 1, "{line}");
+        }
     }
 }
