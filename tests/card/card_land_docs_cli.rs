@@ -586,7 +586,11 @@ fn only_a_landing_that_moves_the_branch_is_judged() {
         json!("docs_missing"),
         "{got}"
     );
-    // The head is on the branch now: running the landing again moves nothing and judges nothing.
+    // Another card moves the branch on, so the first head is behind the tip and not at it.
+    let other = w.review_card("lib/", None);
+    let later = w.head(&[Change::File("lib/later.rs", "fn later() {}\n")]);
+    w.lands_clean(&other, &later);
+    // The first head is on the branch: running its landing again moves and judges nothing.
     w.gate(Some("enforce"));
     let again = result(&w.slice(&card, &head));
     assert_eq!(again["moved"], json!(false), "{again}");
