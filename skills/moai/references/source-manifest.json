@@ -266,7 +266,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "6d28375857a9ba766eb14949bc0fcee91412adf36015090b97fb3b28e17f7dc5",
+      "sha256": "79e8c07f9a8614e6a2b24e95a6baae80c4a86daa0e0c5d126666c0103fabdc86",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -293,7 +293,7 @@
       }
     },
     "references/internal/quality.md": {
-      "sha256": "ccdaa44ddd8d2f4019a1b420cfeeccce451096c19f6dcd635e2c44d833e69b58",
+      "sha256": "a2f0636a1451142334164d97296e01f92a1fcfacd75227ec19e0ae394d575844",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-quality",
@@ -515,7 +515,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "48a3d5c81d9c68a8a24f8897c5fa7ef95fcaaae832e61fb24fd53e7c7685967b",
+      "sha256": "5a45807263032382efe3fa0142767998cf086b73756c957882aaac256ba49fdd",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
