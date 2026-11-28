@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261122-glm-profile
 title: "The GLM profile: a start-time settings object for GLM lanes only, the key only through the key-helper command, the real window, the not-available list"
-status: draft
+status: approved
 revision: 4
 created: 2026-11-22
 parent: null
+approval:
+  by: user
+  at: 2026-11-28
+  basis: "사용자가 직접 골랐어요(2026-11-28, 리더 세션의 선택 질문에서 \"기본값 그대로 승인\"; 리더 노트 11125, 2026-11-28T07:12:59Z, 레인은 그 노트를 인용해 옮겨 적었어요): 개정 4 초안을 승인(Q1 보관소에 키가 있어도 Z_AI_API_KEY 를 지금처럼 환경으로 넘겨요, Q2 베타 비활성 기본값은 tip 그대로, Q3 apiKeyHelper 가 안 먹을 때의 대체 경로는 Plan-5 확인(설치된 claude 로 한 번) 뒤에 정해요; SPEC-READY 노트 11077, head 703277178a)"
+  digest: "sha256:065ba633a6dc00ca2e1cd62c885e0458ab1ccf5fefa7b505feaf78ab74b66285"
 ---
 
 # GLM profile: one start-time settings object for GLM lanes, never a key value
