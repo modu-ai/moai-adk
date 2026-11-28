@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261121-self-improvement-loop
 title: "Self-improvement loop: `moai improve` proposes small gated changes to project skills, agents and CLAUDE.local.md from observed signals; the first change adds the read-only `improve-signals`"
-status: draft
+status: approved
 revision: 3
 created: 2026-11-21
+approval:
+  by: user
+  at: 2026-11-28
+  basis: "리더 결정 노트 11117(2026-11-28T06:52Z): 사용자가 리더 창(세션 e0d3ddb1)의 선택 질문에서 \"권장값 그대로 승인\"을 직접 골랐어요. 대상은 개정 3 초안 커밋 aaf8517856 이고 노트 11099 의 갈림길에 대한 답이에요: D13 (a), D14 (a), D15, D16(3회 중 2회 다수결, 상한 3회, 사례 20개), D17, D18."
+  digest: "sha256:131dcdac509726e8ae544180498a4d09afdcd9a4714847943a675f0339711380"
 ---
 
 # 자기 개선 루프 (`moai improve`)
