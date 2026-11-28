@@ -160,6 +160,7 @@ pub const GROUPS: &[Group] = &[
             ("key-set", true),
             ("key-status", true),
             ("key-remove", true),
+            ("key-helper", false),
             ("key-import-plan", true),
             ("key-import-apply", true),
             ("keys-revert", false),
@@ -481,6 +482,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("key-set", &["key-set glm < key.txt", "key-set glm --prompt"]),
     ("key-status", &["key-status glm"]),
     ("key-remove", &["key-remove glm"]),
+    ("key-helper", &["key-helper glm"]),
     ("key-import-plan", &["key-import-plan glm", "key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("keys-revert", &["keys-revert --receipt <keys-id> --permission-reference <ref> ~"]),
@@ -990,6 +992,7 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-set", "공급자 키를 금고에 저장"),
     ("key-status", "공급자 키를 보이지 않고 확인"),
     ("key-remove", "금고에서 공급자 키 지우기"),
+    ("key-helper", "Claude Code 가 읽는 공급자 키 출력"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
     ("key-import-apply", "미리 본 옛 키 파일 가져오기"),
     (
@@ -1785,6 +1788,13 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
         "key-status",
         "공급자 항목(지금 프로젝트, 또는 `--shared`)이 있는지, 안전한지, 복호화되는지 확인해요. \
          값·길이·지문은 절대 보이지 않아요.",
+    ),
+    (
+        "key-helper",
+        "금고의 공급자 키(지금 프로젝트의 항목, 없으면 공유 항목)를 stdout 에 그대로 출력해요. \
+         Claude Code 가 `apiKeyHelper` 로 실행하는 명령이라 JSON envelope 이 아니라 키만 나가요. \
+         터미널 stdout 이거나 항목이 없거나 막혀 있으면 stdout 은 비우고 stderr 에 한 줄만 쓰고 \
+         종료 코드 1 이에요. 값·길이·지문은 한 줄에도 넣지 않아요.",
     ),
     (
         "key-remove",
