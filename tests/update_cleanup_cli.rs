@@ -189,8 +189,10 @@ fn fixture() -> Fixture {
     write(&stage, "SKILL.md", &skill_md("v1"));
     write(&stage, "a.md", "a\n");
 
-    // A Go `~/.moai` first: on a HOME without one the install adopts `~/.moai` for Rust.
-    write(&home, ".moai/state/active-sessions.json", "[]");
+    // The install comes first: a HOME that holds Go state is refused for writes, so the Go
+    // generation is laid after it. The install adopts `~/.moai` for Rust; the state folder is then
+    // moved to `~/.moai-cli`, the place this fixture's tests read it from, and the Go `~/.moai`
+    // takes the old place.
     let (h, s1) = (home.to_str().unwrap(), v1.to_str().unwrap());
     let plan = ok(&home, &["update-plan", h, s1], None);
     let digest = plan["plan_digest"].as_str().unwrap().to_string();
@@ -208,6 +210,8 @@ fn fixture() -> Fixture {
         Some(&plan.to_string()),
     );
     assert!(home.join(".claude/skills/moai/b.md").is_file());
+    fs::rename(home.join(".moai"), home.join(".moai-cli")).unwrap();
+    write(&home, ".moai/state/active-sessions.json", "[]");
     // The update no longer writes the shared agents copy, so the Go-era cleanup finds none.
     assert!(!home.join(".agents/skills/moai").exists());
 

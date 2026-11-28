@@ -734,7 +734,7 @@ fn without_go_leftovers_the_preview_has_no_cleanup_and_a_token_is_refused() {
 /// #2872 stage 2: Go leftovers show a cleanup preview with its token; the cleanup is not part
 /// of `plan_digest`, and `--confirm <digest>` applies the layer but moves nothing.
 #[test]
-fn go_leftovers_are_previewed_outside_the_digest_and_confirm_moves_none() {
+fn go_leftovers_are_previewed_outside_the_digest_and_a_confirm_stops_and_moves_none() {
     let (_t, home, exe, _) = setup();
     let plain = result(&run(&exe, &home, &["update"]));
     go_leftovers(&home);
@@ -754,11 +754,20 @@ fn go_leftovers_are_previewed_outside_the_digest_and_confirm_moves_none() {
     assert!(token.starts_with("cleanup:"), "{p}");
     assert_eq!(p["cleanup"]["counts"]["archive"], json!(1), "{p}");
     assert_eq!(p["cleanup"]["writes"], json!(false));
+    // The Go files make this HOME refused for writes (SPEC-20261127-home-write-check): the
+    // confirmed update stops as a whole, the layer and the clean-up with it.
+    let before = state(&home);
     let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(r["applied"], json!(true), "{r}");
-    assert!(r.get("cleanup_result").is_none(), "{r}");
-    assert!(r["revert"].get("cleanup").is_none(), "{r}");
+    let out = run(&exe, &home, &["update", "--confirm", top]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("Nothing was written.")),
+        "{v}"
+    );
+    assert_eq!(state(&home), before, "the refused update wrote something");
     assert!(home.join(".claude/skills/moai-proven/SKILL.md").is_file());
     assert!(!home.join(".moai-cli/cleanup").exists());
 }
@@ -843,29 +852,33 @@ fn the_cleanup_token_alone_archives_and_cleanup_revert_restores() {
     );
 }
 
-/// #2872 stage 2: `--confirm` and `--confirm-cleanup` together apply the layer, then archive.
+/// #2872 stage 2, changed by SPEC-20261127-home-write-check: `--confirm` and `--confirm-cleanup`
+/// together stop as a whole on a HOME that still holds Go files; nothing is applied or archived.
+/// The clean-up token on its own is the way out and is tested above.
 #[test]
-fn confirm_with_the_cleanup_token_applies_the_layer_then_archives() {
+fn confirm_with_the_cleanup_token_stops_as_a_whole_on_a_go_home() {
     let (_t, home, exe, _) = setup();
     go_leftovers(&home);
     let p = result(&run(&exe, &home, &["update"]));
     let token = p["cleanup"]["confirm_token"].as_str().unwrap();
     let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(
+    let before = state(&home);
+    let out = run(
         &exe,
         &home,
         &["update", "--confirm", top, "--confirm-cleanup", token],
-    ));
-    assert_eq!(r["mode"], json!("applied"), "{r}");
-    assert_eq!(r["applied"], json!(true), "{r}");
-    assert_eq!(r["cleanup_result"]["state"], json!("committed"), "{r}");
-    let stamp = r["cleanup_result"]["stamp"].as_str().unwrap();
-    assert_eq!(
-        r["revert"]["cleanup"],
-        json!(format!("moai cleanup-revert-plan <HOME> --stamp {stamp}"))
     );
-    assert!(home.join(".claude/skills/moai/SKILL.md").is_file());
-    assert!(!home.join(".claude/skills/moai-proven").exists());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("Nothing was written.")),
+        "{v}"
+    );
+    assert_eq!(state(&home), before, "the refused update wrote something");
+    assert!(home.join(".claude/skills/moai-proven").exists());
+    assert!(!home.join(".claude/skills/moai/SKILL.md").exists());
 }
 
 #[test]
