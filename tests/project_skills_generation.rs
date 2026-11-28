@@ -503,14 +503,45 @@ const VERIFY: &str = ".claude/skills/moai-prj-verify/SKILL.md";
 /// The closing sentence of a `prj-verify` body that holds a run check.
 const EVIDENCE: &str = "Run it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot be run, record `not_run`, never a pass.";
 
+/// Like `cli`, in a HOME of its own: the commands read no decoy of the guarded test HOME.
+fn cli_in_home(args: &[&str], input: &Value, home: &Path) -> std::process::Output {
+    let mut child = Command::new(crate::common::MOAI_BIN)
+        .args(args)
+        .env("HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed_stdin(&mut child, input.to_string().as_bytes());
+    child.wait_with_output().unwrap()
+}
+
 /// The generated `prj-verify` of a profile with these decisions, after a plan and an apply.
 fn generated_verify(decisions: Vec<Value>) -> (String, String) {
     let root = project();
+    let home = TempDir::new().unwrap();
     let r = root.path();
     write_profile(r, decisions);
-    let p = result(&plan(r, &request(verify_skill())));
+    let dir = r.to_str().unwrap();
+    let p = result(&cli_in_home(
+        &["generation-plan", dir],
+        &request(verify_skill()),
+        home.path(),
+    ));
     assert_eq!(action(&p, VERIFY).as_deref(), Some("create"));
-    result(&apply(r, &p));
+    result(&cli_in_home(
+        &[
+            "generation-apply",
+            dir,
+            "--plan-digest",
+            p["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+        ],
+        &p,
+        home.path(),
+    ));
     // The profile the skill names as its source: the state folder the profile was written to.
     let source = state(r)
         .strip_prefix(r)
