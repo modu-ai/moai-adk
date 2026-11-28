@@ -47,6 +47,9 @@ pub const GROUPS: &[Group] = &[
             ("ledger-status", false),
             ("card", false),
             ("spec", false),
+            ("docs-inbox", false),
+            ("docs-status", false),
+            ("docs-collect", false),
             ("tdd", false),
             ("ledger-register-plan", false),
             ("ledger-register-apply", false),
@@ -405,6 +408,15 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
             "spec check --all --project .",
             "spec show SPEC-20261117-login-fix --project .",
         ],
+    ),
+    (
+        "docs-inbox",
+        &["docs-inbox SPEC-20261129-login-fix --project ."],
+    ),
+    ("docs-status", &["docs-status --project ."]),
+    (
+        "docs-collect",
+        &["docs-collect --spec SPEC-20261129-login-fix --project ."],
     ),
     (
         "tdd",

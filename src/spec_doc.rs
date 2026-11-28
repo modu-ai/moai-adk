@@ -278,9 +278,17 @@ pub struct SpecDoc {
     /// The `## Decisions` lines the approval digest covers.
     #[serde(skip)]
     decisions: Vec<String>,
+    /// The lines of the `## Docs` section as written, when the SPEC has one.
+    #[serde(skip)]
+    docs: Option<Vec<String>>,
 }
 
 impl SpecDoc {
+    /// The lines of the `## Docs` section as written (fences included), `None` without one.
+    pub fn docs_lines(&self) -> Option<&[String]> {
+        self.docs.as_deref()
+    }
+
     pub fn errors(&self) -> usize {
         self.count(Severity::Error)
     }
@@ -1484,6 +1492,7 @@ fn body(lines: &[&str], start: usize, doc: &mut SpecDoc) {
             "Scope" => scope(doc, *at, content),
             "Result" => result(doc, content),
             "Interview" => interview(doc, *at, content),
+            "Docs" => doc.docs = Some(content.iter().map(|(_, l)| l.to_string()).collect()),
             "Decisions" => {
                 doc.decisions = content
                     .iter()
@@ -1506,6 +1515,25 @@ fn body(lines: &[&str], start: usize, doc: &mut SpecDoc) {
         );
     }
     docs_notices(doc, sections.iter().find(|(s, _, _)| s == "Docs"));
+}
+
+/// The non-blank lines, trimmed, that the `spec new` templates write under `## Docs`: the
+/// guidance to the writer, which is never text for the user (SPEC-20261128-docs-capture).
+pub fn docs_guidance() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for template in [FULL_TEMPLATE, MINIMAL_TEMPLATE] {
+        let lines = template
+            .lines()
+            .skip_while(|l| l.trim() != "## Docs")
+            .skip(1);
+        for line in lines.take_while(|l| !l.starts_with("## ")) {
+            let line = line.trim();
+            if !line.is_empty() && !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
 }
 
 /// SPEC-20261128-docs-capture REQ-2 and REQ-3, warnings only: `docs_missing` for a SPEC created on
