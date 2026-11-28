@@ -148,6 +148,29 @@ fn a_provider_name_cannot_leave_the_vault() {
     store(&home, &work, &["--shared"], &key);
     let seen = piped(BIN, &work, &env(&home), &["key-helper", "../glm"]);
     assert_refused(&seen, &key);
+    assert_eq!(
+        seen.stderr.trim(),
+        "key-helper: the provider name is not valid",
+        "refused by name, before any path is built"
+    );
+}
+
+#[test]
+fn a_vault_that_cannot_be_resolved_does_not_echo_the_argument() {
+    // The state folder moved away and linked back: the project cannot be resolved, and the
+    // read's own advice names the provider. The helper must not repeat what was typed.
+    let (_d, home) = home();
+    fs::create_dir(home.join(".moai-cli")).unwrap();
+    let project = repo(&home);
+    store(&home, &project, &["--shared"], &synthetic("linked"));
+    let state = moai_cli::home_root::path(&home);
+    let moved = home.join("state-fixture");
+    fs::rename(&state, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &state).unwrap();
+
+    let typed = "k3y-typed-by-mistake";
+    let seen = piped(BIN, &project, &env(&home), &["key-helper", typed]);
+    assert_refused(&seen, typed);
 }
 
 #[test]

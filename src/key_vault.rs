@@ -683,9 +683,15 @@ pub fn helper_value(
             "key-helper: no usable key for this provider in the vault; store one with: moai key-set <provider> --shared"
                 .into(),
         ),
-        Err(b) => Err(format!(
+        // The read's reason and advice name the provider as given. Only the provider the
+        // launcher itself passes is repeated; any other argument gets the code alone.
+        Err(b) if provider == crate::glm_settings::PROVIDER => Err(format!(
             "key-helper: blocked: {}: {} (next: {})",
             b.code, b.reason, b.next
+        )),
+        Err(b) => Err(format!(
+            "key-helper: blocked: {} (next: moai key-status <provider>)",
+            b.code
         )),
     }
 }
