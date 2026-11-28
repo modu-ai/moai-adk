@@ -1039,7 +1039,22 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
             env_keys.extend(GLM_ENV.iter().map(|(k, _)| *k));
             env_keys.push(GLM_TOKEN_VAR);
             env_keys.push(GLM_MCP_KEY_VAR);
-            claude_argv(&plain, &mut notes)?
+            let mut argv = claude_argv(&plain, &mut notes)?;
+            // SPEC-20261122-glm-profile REQ-1: this lane alone gets one inline settings object
+            // (the pair list and the key-helper command, no credential value); the user's
+            // settings files and every other lane stay as they are. It goes right after the
+            // program, ahead of any positional input.
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("cannot find the running moai program: {e}"))?;
+            argv.splice(
+                1..1,
+                [
+                    "--settings".to_string(),
+                    crate::glm_settings::argument(&GLM_ENV, &exe),
+                ],
+            );
+            notes.push("--settings: one inline object holds the GLM pair list and an apiKeyHelper that runs `moai key-helper glm`; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)");
+            argv
         }
         _ => claude_argv(r, &mut notes)?,
     };

@@ -122,8 +122,26 @@ pub fn preview_text(v: &Value) -> String {
     ] {
         out.push_str(&format!("  {label:<8} {value}\n"));
     }
-    let command: Vec<String> = words("argv").iter().map(|w| shell_word(w)).collect();
+    // The inline `--settings` object of a GLM lane is one long JSON word: the summary leaves it
+    // out of the command line and names it on a line of its own.
+    let mut command: Vec<String> = Vec::new();
+    let mut settings_hidden = false;
+    let all = words("argv");
+    let mut rest = all.iter();
+    while let Some(word) = rest.next() {
+        if word == "--settings" {
+            rest.next();
+            settings_hidden = true;
+        } else {
+            command.push(shell_word(word));
+        }
+    }
     out.push_str(&wrap(&command, "  command  ", "             ", " \\"));
+    if settings_hidden {
+        out.push_str(
+            "  settings one inline object: GLM pair list + key-helper command (not shown)\n",
+        );
+    }
     let names = words("env_keys");
     if !names.is_empty() {
         let last = names.len() - 1;
@@ -226,6 +244,23 @@ mod tests {
             "env_keys": ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"],
             "notes": ["first note", "second note"],
             "host_loaded": false, "executed": false, "key_source": "vault:shared:glm"})
+    }
+
+    #[test]
+    fn the_preview_names_the_settings_object_and_leaves_its_json_out() {
+        let mut v = dry_run();
+        v["argv"] = json!([
+            "claude",
+            "--settings",
+            "{\"env\":{\"A\":\"b\"},\"apiKeyHelper\":\"/x/moai key-helper glm\"}",
+            "--name",
+            "lane-1"
+        ]);
+        let text = preview_text(&v);
+        assert!(!text.contains('{') && !text.contains('"'), "{text}");
+        assert!(text.contains("claude --name lane-1"), "{text}");
+        assert!(text.contains("settings one inline object"), "{text}");
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     }
 
     #[test]
