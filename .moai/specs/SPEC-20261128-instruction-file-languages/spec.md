@@ -91,7 +91,7 @@ parent: null
 | D-3 | `en` and `ko` bytes do not change; the tip's strings are recorded as literals in the test first. | The repository's own `CLAUDE.md` and every existing project use these bytes; a change would show as an update diff for every user. | none |
 | D-4 | The first launch uses the installed conversation language when it is a supported code, else English. | User pick, card note 4681. | Always English as today. |
 | D-5 | The text table speaks about `CLAUDE.md` and `CLAUDE.local.md` only. | User decision, card note 5208. | none |
-| D-6 | The requirement set and the tests live in a new `tests/instruction_languages.rs`; the existing tests keep their asserts. | Smaller review; the en and ko asserts of the old tests already pin the tip's bytes. | Spread the cases over the old test files. |
+| D-6 | The requirement set and the tests live in a new `tests/instruction_languages.rs`; the existing tests keep their asserts except the four that pinned `ja` and `zh` as having no text, which now name a code that still has none (`fr`). | Smaller review; the en and ko asserts of the old tests already pin the tip's bytes; the four asserts described the behaviour this SPEC changes on purpose. | Spread the cases over the old test files. |
 
 ## Result
 

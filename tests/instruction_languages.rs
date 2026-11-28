@@ -323,3 +323,96 @@ fn ac4_the_first_launch_uses_the_installed_conversation_language() {
         }
     }
 }
+
+/// The project of [`project`] with its profile below `.moai/` and the marker the migrated layout
+/// carries, so `moai update` plans the generation step instead of asking to move the earlier state.
+fn migrated_project(language: &str) -> TempDir {
+    let root = project(language);
+    fs::create_dir(root.path().join(".moai")).unwrap();
+    fs::rename(
+        root.path().join(".moai-cli/project.yaml"),
+        root.path().join(".moai/project.yaml"),
+    )
+    .unwrap();
+    fs::remove_dir(root.path().join(".moai-cli")).unwrap();
+    fs::write(
+        root.path().join(".moai/moai-cli.json"),
+        r#"{"schema_version":1,"generation":"moai-cli","created_by":"moai-cli test"}"#,
+    )
+    .unwrap();
+    root
+}
+
+/// The update plan of the project, from a HOME of its own.
+fn update_plan(home: &Path, root: &Path) -> Value {
+    let v = answer(&run(
+        home,
+        &["project-update-plan", root.to_str().unwrap()],
+        None,
+    ));
+    v.get("result").unwrap_or(&v).clone()
+}
+
+/// The request language the update plan's generation step would apply with: the profile step is
+/// applied as its printed command says, because the generation step waits for it.
+fn update_request_language(root: &Path) -> Option<String> {
+    let home = TempDir::new().unwrap();
+    let first = update_plan(home.path(), root);
+    let profile = first["phases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|p| p["steps"].as_array().into_iter().flatten())
+        .find(|s| s["step"] == "profile" && s["state"] == "ready");
+    if let Some(step) = profile {
+        let argv: Vec<String> = step["apply"]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                w.as_str()
+                    .unwrap()
+                    .replace("<permission-reference>", "fixture-approved")
+            })
+            .collect();
+        let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+        result(&run(home.path(), &args, Some(&step["apply"]["stdin"])));
+    }
+    let plan = update_plan(home.path(), root);
+    let plan = &plan;
+    let found = plan["phases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|p| p["steps"].as_array().into_iter().flatten())
+        .find(|s| s["step"] == "generation")
+        .and_then(|s| s["apply"]["stdin"]["request"]["language"].as_str())
+        .map(str::to_string);
+    assert!(found.is_some(), "no generation request in the plan: {plan}");
+    found
+}
+
+/// AC-5 (REQ-6, REQ-9): `moai update` reads an `instruction_files` of `ja` or `zh` as the request
+/// language, and the personal file the generator wrote in any language is recognized as generated
+/// while a file with an added line is not.
+#[test]
+fn ac5_update_reads_every_instruction_language_and_recognizes_the_personal_file() {
+    for code in ["en", "ko", "ja", "zh"] {
+        let root = migrated_project(code);
+        assert_eq!(
+            update_request_language(root.path()).as_deref(),
+            Some(code),
+            "{code}"
+        );
+        let (_, _, local) = generated(code);
+        assert!(
+            moai_cli::agents::is_generated_local(local.as_bytes()),
+            "{code}: {local}"
+        );
+        let edited = format!("{local}my own line\n");
+        assert!(
+            !moai_cli::agents::is_generated_local(edited.as_bytes()),
+            "{code}"
+        );
+    }
+}
