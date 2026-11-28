@@ -3,7 +3,7 @@
 //! is mixed, was left by a stopped move or cannot be used, it answers with a refusal that says
 //! nothing was written and which step clears the state. It reads only.
 
-use crate::state_root::{classify_home, MOAI_DIR};
+use crate::state_root::classify_home;
 use crate::ui_text::Lang;
 use std::fmt;
 use std::path::Path;
@@ -80,13 +80,15 @@ impl HomeWriteRefused {
                 )
             }
             Way::FinishRevert => (
-                "~/.moai holds the record of a move that did not finish. Run \
-                 `moai go-state-revert-plan --backup <UTC> <folder>` to see what undoing it \
-                 would do, then run this command again."
+                "~/.moai holds the record of a move that did not finish, so renaming a folder \
+                 back cannot help. Run `moai go-state-revert-plan --backup <UTC> ~` to see \
+                 what undoing the move would do (<UTC> is the folder name under \
+                 ~/.moai/backups), then run this command again."
                     .to_string(),
-                "~/.moai 에 끝나지 않은 옮기기 기록이 있어요. \
-                 `moai go-state-revert-plan --backup <UTC> <폴더>` 로 되돌리면 무엇이 바뀌는지 \
-                 먼저 확인한 뒤 이 명령을 다시 실행해 주세요."
+                "~/.moai 에 끝나지 않은 옮기기 기록이 있어서 폴더 이름을 되돌려도 \
+                 소용이 없어요. `moai go-state-revert-plan --backup <UTC> ~` 로 옮기기를 \
+                 되돌리면 무엇이 바뀌는지 먼저 확인한 뒤 이 명령을 다시 실행해 주세요 \
+                 (<UTC> 는 ~/.moai/backups 아래 폴더 이름이에요)."
                     .to_string(),
             ),
             Way::Link => (
@@ -177,10 +179,12 @@ pub fn check(home: &Path) -> Result<(), HomeWriteRefused> {
         "go" | "mixed" => Way::CleanUp {
             markers: c.go_markers,
         },
-        // A stopped move that left its Go folder in a backup names the backup; one that left
-        // only the state folder with the record of the move names the revert preview.
+        // The classifier calls a HOME interrupted for two reasons: a Go backup waits and the state
+        // folder is gone, or the state folder exists and holds the record of the move (with or
+        // without a backup beside it). A rename back only helps in the first; where the state
+        // folder already exists the way out is the revert preview.
         "interrupted" => {
-            if !c.interrupted.is_empty() && c.interrupted.iter().all(|n| n == MOAI_DIR) {
+            if c.moai_dir == "folder" {
                 Way::FinishRevert
             } else {
                 Way::MoveBack {

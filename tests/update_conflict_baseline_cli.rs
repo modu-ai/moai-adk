@@ -409,14 +409,17 @@ fn run_env(exe: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
 /// An old generation applied, the user's own words in `FILE`, then the current package: the
 /// home, the binary that made the state and the preview of it.
 fn user_edited_state() -> (Home, PathBuf, Value) {
-    user_edited_state_in(home())
+    user_edited_state_in(home(), |_| {})
 }
 
-/// `user_edited_state` in a HOME the caller made.
-fn user_edited_state_in(h: Home) -> (Home, PathBuf, Value) {
+/// `user_edited_state` in a HOME the caller made. `block` runs after the old generation is
+/// applied and edited, before the current package is previewed: a HOME that the write check
+/// refuses cannot take the first apply, so the blocking state is laid after it.
+fn user_edited_state_in(h: Home, block: impl FnOnce(&Home)) -> (Home, PathBuf, Value) {
     let old = install(&h.home, "old", with_tail("\nold generation\n"));
     apply(&old, &h.home);
     fs::write(skill_dir(&h.home).join(FILE), "the user's own words\n").unwrap();
+    block(&h);
     sleep(Duration::from_millis(1100));
     let current = install(&h.home, "a", |_| {});
     let preview = result(&run(&current, &h.home, &["update"]));
@@ -924,7 +927,7 @@ fn ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home
             fs::create_dir_all(theirs.parent().unwrap()).unwrap();
             fs::write(&theirs, b"theirs\n").unwrap();
         }
-        let (h, exe, preview) = user_edited_state_in(h);
+        let (h, exe, preview) = user_edited_state_in(h, |_| {});
         let offer = &preview["plan"]["hosts"][0]["conflict_replace"];
         assert_eq!(offer["backup_root"], want(&h), "{preview}");
         let token = offer["confirm_token"].as_str().unwrap().to_string();
@@ -985,6 +988,12 @@ fn ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home
 /// a Go marker.
 fn blocked_home(kind: &str) -> Home {
     let h = earlier_home();
+    block(&h, kind);
+    h
+}
+
+/// Makes the state folder of `h` a link (`link`) or a Go state folder (anything else).
+fn block(h: &Home, kind: &str) {
     match kind {
         "link" => {
             let elsewhere = h.home.parent().unwrap().join("elsewhere");
@@ -996,7 +1005,6 @@ fn blocked_home(kind: &str) -> Home {
             fs::write(h.home.join(NEWER).join("credentials.yaml"), b"x: 1\n").unwrap();
         }
     }
-    h
 }
 
 fn has_step(list: &Value, step: &str) -> bool {
@@ -1014,7 +1022,7 @@ fn nothing_made(h: &Home) {
 fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone() {
     for kind in ["link", "go"] {
         // A conflict stays as it is: no offer, a named reason, bytes kept.
-        let (h, exe, preview) = user_edited_state_in(blocked_home(kind));
+        let (h, exe, preview) = user_edited_state_in(earlier_home(), |h| block(h, kind));
         let host = &preview["plan"]["hosts"][0];
         assert!(host["conflict_replace"].is_null(), "{kind}: {preview}");
         assert!(
@@ -1028,11 +1036,21 @@ fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone()
             let out = screen(&preview, Asked::NotAsked, &view(lang));
             assert!(out.contains(line), "{kind} {lang:?}: {out}");
         }
-        result(&run(
+        // The write check stops the whole update on such a HOME (SPEC-20261127-home-write-check);
+        // the conflict file below stays for that reason, and nothing is made.
+        let out = run(
             &exe,
             &h.home,
             &["update", "--confirm", &digest_of(&preview)],
-        ));
+        );
+        let refused = envelope(&out);
+        assert_eq!(refused["ok"], json!(false), "{kind}: {refused}");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("Nothing was written.")),
+            "{kind}: {refused}"
+        );
         assert_eq!(
             fs::read_to_string(skill_dir(&h.home).join(FILE)).unwrap(),
             "the user's own words\n",

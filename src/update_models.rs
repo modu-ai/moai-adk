@@ -200,6 +200,10 @@ pub fn stage_with_from<R: BufRead, W: Write>(
     hidden: bool,
     process_home: Option<&Path>,
 ) -> Value {
+    // The one write check of HOME comes first: a refused HOME gets no question and no write.
+    if let Err(refused) = crate::home_write::check(home) {
+        return error(&refused.to_string());
+    }
     let path = settings_path(home);
     // The saved choices are the defaults of the questions; an unusable file ends the stage here.
     let launcher = match questions::read_launcher(&path) {
@@ -337,6 +341,7 @@ fn file_has_hash(path: &Path, expected_sha: &str) -> bool {
 /// there was none. A file changed since is left alone (`skipped`, no marker). Nothing is changed
 /// when the reference, the id, the receipt or the settings path is not the one that wrote.
 pub fn revert(home: &Path, receipt_id: &str, permission: &str) -> Result<Value, String> {
+    crate::home_write::check(home)?;
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
     }

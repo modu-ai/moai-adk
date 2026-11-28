@@ -2707,6 +2707,10 @@ fn update_command_core(
             return Ok(out);
         }
     };
+    // The one write check of HOME before the first write of the apply: a refused HOME stops the
+    // whole update here, also when `--confirm-home` comes beside `--confirm` (the clean-up step is
+    // run on its own first).
+    crate::home_write::check(home)?;
     // Verify the whole layer before any write.
     let fresh = user_layer_plan_in(
         home,
@@ -3226,6 +3230,9 @@ fn apply_update_in(
     allow_older: bool,
 ) -> Result<serde_json::Value> {
     validate_permission(permission_reference)?;
+    // The one write check of HOME: the update stops as a whole here, before it writes under HOME
+    // or in the Claude settings folder.
+    crate::home_write::check(home)?;
     let fresh = plan_update_in(home, staged, allow_older)?;
     // The whole plan BODY must equal a fresh recompute (a tampered body with a stolen
     // digest field is still refused), and the caller's digest must bind both.

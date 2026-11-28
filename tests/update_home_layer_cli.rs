@@ -264,15 +264,17 @@ fn update_home_never_prints_or_records_the_content_of_a_secret_file() {
 }
 
 #[test]
-fn update_confirm_alone_moves_no_go_item() {
+fn update_confirm_alone_stops_and_moves_no_go_item() {
+    // A HOME that still holds Go files is refused for writes (SPEC-20261127-home-write-check):
+    // the update stops as a whole and moves nothing, the layer included.
     let (_t, home, exe) = setup();
     go_items(&home);
+    let before = state(&home);
     let p = preview(&exe, &home);
     let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(r["applied"], json!(true), "{r}");
-    assert!(r.get("home_result").is_none(), "{r}");
-    assert!(r["revert"].get("home").is_none(), "{r}");
+    let e = refused(&run(&exe, &home, &["update", "--confirm", top]));
+    assert!(e.starts_with("Nothing was written."), "{e}");
+    assert_eq!(state(&home), before, "the refused update wrote something");
     assert!(home.join(".moai/cache/a.bin").is_file());
     assert!(!home.join(".moai-go-retired").exists());
 }
@@ -330,21 +332,32 @@ fn update_confirm_home_retires_the_go_items_and_the_printed_revert_undoes_it() {
 }
 
 #[test]
-fn update_confirm_and_confirm_home_together_apply_the_layer_then_the_home_part() {
+fn update_confirm_with_confirm_home_stops_then_the_clean_up_step_opens_the_layer() {
+    // The digest and the clean-up token together stop at the entry check (D-17): the clean-up
+    // step is run on its own first, and the layer is confirmed after it.
     let (_t, home, exe) = setup();
     go_items(&home);
+    let before = state(&home);
     let p = preview(&exe, &home);
     let top = p["plan_digest"].as_str().unwrap().to_string();
     let t = token(&p);
-    let r = result(&run(
+    let e = refused(&run(
         &exe,
         &home,
         &["update", "--confirm", &top, "--confirm-home", &t],
     ));
-    assert_eq!(r["applied"], json!(true), "{r}");
+    assert!(e.starts_with("Nothing was written."), "{e}");
+    assert_eq!(state(&home), before, "the refused update wrote something");
+
+    let r = result(&run(&exe, &home, &["update", "--confirm-home", &t]));
     assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
-    assert!(home.join(".claude/skills/moai/SKILL.md").is_file());
     assert!(!home.join(".moai/cache").exists());
+
+    let next = preview(&exe, &home);
+    let top = next["plan_digest"].as_str().unwrap().to_string();
+    let r = result(&run(&exe, &home, &["update", "--confirm", &top]));
+    assert_eq!(r["applied"], json!(true), "{r}");
+    assert!(home.join(".claude/skills/moai/SKILL.md").is_file());
 }
 
 /// Codex review on #2983: the token names the HOME it was previewed for. A second HOME with the
