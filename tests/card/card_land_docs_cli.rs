@@ -700,7 +700,8 @@ fn land_batch_drops_only_the_head_the_docs_gate_refuses() {
     assert_eq!(got["dropped"].as_array().unwrap().len(), 1, "{got}");
     assert_eq!(got["dropped"][0]["card"], json!(cards[1].0), "{got}");
     let why = got["dropped"][0]["reason"].as_str().unwrap();
-    assert!(why.contains("land_refused: docs_inbox_absent"), "{got}");
+    assert!(why.starts_with("land_refused: "), "{got}");
+    assert!(why.contains("docs_inbox_absent: "), "{got}");
 }
 
 #[test]
