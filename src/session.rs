@@ -1041,8 +1041,8 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                     kept
                 }
             };
-            if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|v| !v.is_empty()) {
-                notes.push("ANTHROPIC_API_KEY in this environment is sent to the endpoint with the lane's requests (x-api-key in a headless run, which also uses it unasked); unset it unless you mean that");
+            if std::env::var_os(CALLER_API_KEY_VAR).is_some_and(|v| !v.is_empty()) {
+                notes.push("ANTHROPIC_API_KEY in this environment is not passed to the lane: the launcher removes it, so it never reaches the GLM endpoint");
             }
             let mut plain = r.clone();
             if plain.advisor.take().is_some() {
@@ -1089,8 +1089,13 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     Ok(out)
 }
 
+/// The caller's own Anthropic API key variable. A GLM lane does not use it, and an inherited one
+/// is sent to the gateway with the lane's requests (SPEC-20261122-glm-profile REQ-11).
+const CALLER_API_KEY_VAR: &str = "ANTHROPIC_API_KEY";
+
 /// The environment of a GLM lane: the pair list, the token variable where the lane gets one
-/// (not even a caller's empty one otherwise) and the MCP name, which carries the value as before.
+/// (not even a caller's empty one otherwise), the MCP name, which carries the value as before,
+/// and never the caller's API key variable.
 fn glm_lane_env(
     command: &mut std::process::Command,
     token: &str,
@@ -1104,6 +1109,7 @@ fn glm_lane_env(
         command.env_remove(GLM_TOKEN_VAR);
     }
     command.env(GLM_MCP_KEY_VAR, token);
+    command.env_remove(CALLER_API_KEY_VAR);
 }
 
 #[cfg(test)]

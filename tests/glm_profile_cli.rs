@@ -456,8 +456,18 @@ impl Stub {
 
     /// Starts a GLM lane and returns the environment the stub received.
     fn lane_env(&self, home: &Path, extra: &[(&str, &str)]) -> BTreeMap<String, String> {
+        self.host_env("glm", home, extra)
+    }
+
+    /// Starts `moai <word>` and returns the environment the stub received.
+    fn host_env(
+        &self,
+        word: &str,
+        home: &Path,
+        extra: &[(&str, &str)],
+    ) -> BTreeMap<String, String> {
         let mut cmd = Command::new(BIN);
-        cmd.args(["glm"])
+        cmd.args([word])
             .current_dir(home.join("work"))
             .clean_env()
             .env("HOME", home)
@@ -576,12 +586,61 @@ fn ac2_an_exported_api_key_is_named_with_a_vault_key() {
     let answer: Value = serde_json::from_str(&text).unwrap();
     let notes = answer["notes"].to_string();
     assert!(
-        notes.contains("ANTHROPIC_API_KEY in this environment is sent to the endpoint"),
+        notes.contains("ANTHROPIC_API_KEY in this environment is not passed to the lane"),
         "{notes}"
     );
     assert!(
         !notes.contains("ANTHROPIC_AUTH_TOKEN in this environment"),
         "{notes}"
+    );
+}
+
+/// REQ-11: the process of a GLM lane gets no `ANTHROPIC_API_KEY` of the caller, with a vault key
+/// and with a token the caller exported. A `claude` lane is left as it is.
+#[test]
+fn ac7_a_glm_lane_inherits_no_api_key_of_the_caller() {
+    let (_d, home) = home();
+    let key = format!("moai-test-key-{}-ac7v", std::process::id());
+    store(&home, &key);
+    let own = "moai-test-key-api-not-real";
+    let token = "moai-test-key-token-not-real";
+
+    for (case, extra) in [
+        ("vault key", vec![("ANTHROPIC_API_KEY", own)]),
+        (
+            "exported token",
+            vec![("ANTHROPIC_API_KEY", own), ("ANTHROPIC_AUTH_TOKEN", token)],
+        ),
+        ("empty variable", vec![("ANTHROPIC_API_KEY", "")]),
+    ] {
+        let env = Stub::new().lane_env(&home, &extra);
+        assert!(env.contains_key("ANTHROPIC_BASE_URL"), "{case}: not a lane");
+        assert!(!env.contains_key("ANTHROPIC_API_KEY"), "{case}: inherited");
+        assert!(
+            !env.values().any(|v| v == own),
+            "{case}: under another name"
+        );
+    }
+
+    let env = Stub::new().host_env("cc", &home, &[("ANTHROPIC_API_KEY", own)]);
+    assert!(
+        env.get("ANTHROPIC_API_KEY").is_some_and(|v| v == own),
+        "a claude lane keeps the caller's variable"
+    );
+
+    let out = bin(&home)
+        .env("ANTHROPIC_API_KEY", own)
+        .args(["glm", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(!text.contains(own), "the preview names no value");
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        answer["notes"]
+            .to_string()
+            .contains("ANTHROPIC_API_KEY in this environment is not passed to the lane"),
+        "{answer}"
     );
 }
 
