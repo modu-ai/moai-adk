@@ -29,7 +29,7 @@ created: 2026-11-29
 
 - REQ-1: The `flow-measure` command shall report, for every landing it measures, the parts `join`, `slot_wait`, `check`, `test`, `preflight`, `ledger_write` and `push`, each as whole seconds or as not read with a reason.
 - REQ-2: The `join` part shall be the span from the pass verdict to the moment the set was joined, the `check` part from there to the end of the batch check, the `preflight` part from there to `card.land_started`, and the `ledger_write` part from `card.land_started` to `card.landed`, so that the four add up to the span from PASS to landing when all are read.
-- REQ-3: The `push` part shall be the span from `card.landed` to the first `update by push` reflog entry of the remote-tracking integration branch whose commit holds the landed head.
+- REQ-3: The `push` part shall be the span from `card.landed` to the first reflog entry since then of a remote-tracking ref of the integration branch whose commit holds the landed head, read only when that entry is an `update by push` and the entry before it does not hold the head.
 - REQ-4: The `slot_wait` and `test` parts shall be answered as not read, naming that the queue wait and the test time are not recorded and are inside `check`.
 - REQ-5: If a part has no source or its two ends are out of order, then the `flow-measure` command shall answer that part as not read with the reason and never as zero.
 - REQ-6: The `flow-measure` command shall give for each part of a window the sample count, and P50 and P90 only for five samples or more.
@@ -42,7 +42,7 @@ created: 2026-11-29
 
 - AC-1 (REQ-1, REQ-2, REQ-4): 묶음 랜딩 픽스처에서 `join`·`check`·`preflight`·`ledger_write` 가 정해 둔 초이고 합이 PASS→랜딩과 같아요. `slot_wait` 와 `test` 는 이유와 함께 못 읽음이에요.
   verify: `cargo nextest run --locked --offline --test flow_measure_cli -E 'test(/^landing_parts_of_a_batch/)'`
-- AC-2 (REQ-3): 푸시 구간은 랜딩한 head 를 담은 첫 `update by push` 항목까지예요. 항목이 없으면 못 읽음이에요.
+- AC-2 (REQ-3): 푸시 구간은 랜딩한 head 를 처음 담은 reflog 항목이 `update by push` 이고 바로 앞 항목이 담지 않을 때만 읽어요. fetch 로 먼저 들어온 경우, reflog 가 그 push 부터 시작하는 경우, ref 가 없는 경우는 못 읽음이고, 뒤의 다른 push 값을 쓰지 않아요.
   verify: `cargo nextest run --locked --offline --test flow_measure_cli -E 'test(/^landing_parts_push/)'`
 - AC-3 (REQ-5, REQ-10): 로그 없는 랜딩, 조인 없는 head, `card.land_started` 없는 랜딩, git 이 아닌 폴더에서 해당 구간만 이유와 함께 못 읽음이고 0 이 아니며 종료 0 이에요.
   verify: `cargo nextest run --locked --offline --test flow_measure_cli -E 'test(/^landing_parts_not_read/)'`
@@ -62,7 +62,7 @@ created: 2026-11-29
 1. SPEC 커밋, 리더에게 D-1 을 물어요.
 2. RED: AC-1 ~ AC-5 의 테스트를 임시 저장소와 임시 HOME 으로 써요.
 3. GREEN: 레저를 읽고 닫은 뒤 git 과 로그를 평범한 행으로 읽어 순수 계산에 넘겨요. 도움말과 문서를 고쳐요.
-4. 확인: `moai check affected --card`. tier 1 이라 가드 뮤턴트는 요구되지 않아요.
+4. 확인: `moai check affected --card`. `moai bundle check` 의 `audit_floor` 가 1 이라 가드 뮤턴트는 요구되지 않아요(2026-11-29, head f6207d1bc2).
 5. 이 저장소에서 한 번 돌린 값을 카드 노트에 기준선으로 남겨요.
 
 ## Risks

@@ -348,7 +348,7 @@ struct Outside {
     joined_at: Result<i64>,
     /// When each passing batch log that covers the landed head was written.
     check_ends: Result<Vec<i64>>,
-    /// The first push of the integration branch, at or after the landing, that holds the head.
+    /// When the push that brought the head to the remote ran, as [`push_time`] reads it.
     pushed_at: Result<i64>,
 }
 
@@ -448,14 +448,26 @@ fn batch_logs(project: &Path) -> Result<HashMap<String, Vec<i64>>> {
     Ok(covered)
 }
 
-/// `(time, commit)` of every `update by push` reflog entry of a remote-tracking ref of the
-/// integration branch, oldest first.
-fn pushes(project: &Path) -> Result<(String, Vec<(i64, String)>)> {
+/// One reflog entry of a remote-tracking ref.
+#[derive(Debug)]
+struct RefEntry {
+    at: i64,
+    sha: String,
+    pushed: bool,
+}
+
+/// The reflogs of the integration branch's remote-tracking refs, each oldest first.
+struct RemoteLogs {
+    branch: String,
+    refs: Vec<Vec<RefEntry>>,
+}
+
+fn remote_logs(project: &Path) -> Result<RemoteLogs> {
     let branch = crate::card::landed::integration_branch(project)?;
     let pattern = format!("refs/remotes/*/{branch}");
-    let refs = git(project, &["for-each-ref", "--format=%(refname)", &pattern])?;
-    let mut found: Vec<(i64, String)> = Vec::new();
-    for name in refs.lines() {
+    let names = git(project, &["for-each-ref", "--format=%(refname)", &pattern])?;
+    let mut refs = Vec::new();
+    for name in names.lines() {
         let log = git(
             project,
             &[
@@ -467,23 +479,21 @@ fn pushes(project: &Path) -> Result<(String, Vec<(i64, String)>)> {
                 "--",
             ],
         )?;
-        for line in log.lines() {
-            let mut fields = line.split('\t');
-            let (Some(sha), Some(selector), Some("update by push")) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let at = selector
-                .split_once("@{")
-                .and_then(|(_, t)| t.trim_end_matches('}').parse::<i64>().ok());
-            if let Some(at) = at {
-                found.push((at, sha.to_string()));
-            }
-        }
+        let mut entries: Vec<RefEntry> = log
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let sha = fields.next()?.to_string();
+                let (_, time) = fields.next()?.split_once("@{")?;
+                let at = time.trim_end_matches('}').parse().ok()?;
+                let pushed = fields.next() == Some("update by push");
+                Some(RefEntry { at, sha, pushed })
+            })
+            .collect();
+        entries.reverse();
+        refs.push(entries);
     }
-    found.sort_by_key(|(at, _)| *at);
-    Ok((branch, found))
+    Ok(RemoteLogs { branch, refs })
 }
 
 /// The committer time of `head` when it is a join of the audited head onto a tip.
@@ -504,22 +514,25 @@ fn join_time(project: &Path, head: &str, audited: Option<&str>) -> Result<i64> {
     }
 }
 
-/// The first push at or after the landing whose commit holds `head`.
-fn push_time(
-    project: &Path,
-    pushes: &Result<(String, Vec<(i64, String)>)>,
-    head: &str,
-    landed_at: i64,
-) -> Result<i64> {
-    let (branch, list) = pushes.as_ref().map_err(Clone::clone)?;
-    list.iter()
-        .filter(|(at, _)| *at >= landed_at)
-        .find(|(_, sha)| git(project, &["merge-base", "--is-ancestor", head, sha]).is_ok())
-        .map(|(at, _)| *at)
+/// The time of the push that brought `head` to a remote-tracking ref. The first entry since the
+/// landing that holds the head counts only when it is a push and the entry before it does not hold
+/// the head; otherwise the time of the push is unknown, and a later push is not it.
+fn push_time(project: &Path, logs: &Result<RemoteLogs>, head: &str, landed_at: i64) -> Result<i64> {
+    let logs = logs.as_ref().map_err(Clone::clone)?;
+    let holds = |e: &RefEntry| git(project, &["merge-base", "--is-ancestor", head, &e.sha]).is_ok();
+    logs.refs
+        .iter()
+        .filter_map(|entries| {
+            let i = entries.iter().position(|e| e.at >= landed_at && holds(e))?;
+            let before = &entries[i.checked_sub(1)?];
+            (entries[i].pushed && !holds(before)).then_some(entries[i].at)
+        })
+        .min()
         .ok_or_else(|| {
             format!(
-                "no `update by push` entry of a remote-tracking `{branch}` since the landing \
-                 holds the head"
+                "no `update by push` is seen bringing the head to a remote-tracking `{}` since \
+                 the landing",
+                logs.branch
             )
         })
 }
@@ -559,7 +572,7 @@ fn read_outside(
     }
     let index = Index::new(data);
     let logs = batch_logs(project);
-    let pushes = pushes(project);
+    let remotes = remote_logs(project);
     for i in wanted {
         let landing = &data.landed[i];
         let one = match landing.head.as_deref() {
@@ -575,7 +588,7 @@ fn read_outside(
                             None => Err("no passing batch log covers the head".to_string()),
                         }
                     }),
-                    pushed_at: push_time(project, &pushes, head, landing.at),
+                    pushed_at: push_time(project, &remotes, head, landing.at),
                 }
             }
             _ => Outside::unread("the landing names no head"),

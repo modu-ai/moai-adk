@@ -790,16 +790,15 @@ fn landing_parts_of_a_batch_add_up_to_pass_to_landed() {
 }
 
 #[test]
-fn landing_parts_push_ends_at_the_first_push_that_holds_the_head() {
+fn landing_parts_push_reads_only_the_push_that_brought_the_head() {
     let w = flow_world();
     let batch = batch_fixture(&w);
     let remote = "refs/remotes/origin/integ";
     let side = w.commit(T + 10, "elsewhere", &[&batch.tip]);
     w.update_ref(T + 800, remote, &batch.tip, "update by push");
-    // A push that does not hold the head and a fetch that does are not the push of the landing.
+    // A push and a fetch that do not hold the head are not the push of the landing.
     w.update_ref(T + 924, remote, &side, "update by push");
-    w.update_ref(T + 925, remote, &batch.second, "fetch: fast-forward");
-    w.update_ref(T + 926, remote, &batch.tip, "fetch: forced-update");
+    w.update_ref(T + 925, remote, &batch.tip, "fetch: forced-update");
     w.update_ref(T + 940, remote, &batch.second, "update by push");
 
     let r = w.window();
@@ -807,12 +806,25 @@ fn landing_parts_push_ends_at_the_first_push_that_holds_the_head() {
     assert_eq!(secs(row(landings, "C-1"), "push"), json!(17), "{r}");
     assert_eq!(secs(row(landings, "C-2"), "push"), json!(9), "{r}");
 
-    // No remote-tracking ref at all: the push is not read.
-    let w = flow_world();
-    batch_fixture(&w);
-    let r = w.window();
-    let why = not_read(row(&r["window"]["landings"], "C-1"), "push");
-    assert!(why.contains("update by push"), "{why}");
+    // The time of the push is unknown, so a later push that also holds the head is not it:
+    // a fetch brought the head first, the reflog starts with the push, or there is no ref.
+    for case in ["fetched first", "reflog starts here", "no ref"] {
+        let w = flow_world();
+        let batch = batch_fixture(&w);
+        let later = w.commit(T + 940, "later", &[&batch.second]);
+        if case == "fetched first" {
+            w.update_ref(T + 800, remote, &batch.tip, "update by push");
+            w.update_ref(T + 935, remote, &batch.second, "fetch: fast-forward");
+        }
+        if case != "no ref" {
+            w.update_ref(T + 950, remote, &later, "update by push");
+        }
+        let r = w.window();
+        for card in ["C-1", "C-2"] {
+            let why = not_read(row(&r["window"]["landings"], card), "push");
+            assert!(why.contains("update by push"), "{case}: {why}");
+        }
+    }
 }
 
 #[test]
@@ -945,12 +957,9 @@ fn landing_parts_summary_gives_percentiles_only_for_five_samples() {
 fn landing_parts_from_a_linked_worktree_read_the_primary_logs_and_write_nothing() {
     let w = flow_world();
     let batch = batch_fixture(&w);
-    w.update_ref(
-        T + 940,
-        "refs/remotes/origin/integ",
-        &batch.second,
-        "update by push",
-    );
+    let remote = "refs/remotes/origin/integ";
+    w.update_ref(T + 800, remote, &batch.tip, "update by push");
+    w.update_ref(T + 940, remote, &batch.second, "update by push");
     let linked = w.home.path().join("work/linked");
     git(
         &w.project,

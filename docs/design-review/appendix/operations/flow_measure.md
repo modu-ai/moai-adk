@@ -22,7 +22,7 @@ operation `flow.measure` · 코드 `src/ops/flow_measure.rs`, `src/flow_measure.
 | `test` | 늘 못 읽음 | 테스트 시간은 체크의 비공개 워크트리와 함께 지워져요(`check` 안에 있어요) |
 | `preflight` | 로그를 쓴 시각 → `card.land_started`(묶음의 둘째 이후 head 는 앞 head 의 랜딩 시간이 들어 있어요) | 로그나 `card.land_started` 가 없음 |
 | `ledger_write` | `card.land_started` → `card.landed` | `card.land_started` 가 없음 |
-| `push` | `card.landed` → 원격 추적 ref(`refs/remotes/*/<통합 브랜치>`) reflog 의 첫 `update by push` 중 head 를 담은 항목 | 그런 항목이 없음(reflog 는 만료돼요) |
+| `push` | `card.landed` → 원격 추적 ref(`refs/remotes/*/<통합 브랜치>`) reflog 에서 랜딩 뒤 head 를 처음 담은 항목. 그 항목이 `update by push` 이고 바로 앞 항목이 head 를 담지 않을 때만 읽어요 | head 가 fetch 로 먼저 들어옴, reflog 가 그 항목부터 시작하거나 만료됨, 그런 항목이 없음. 뒤의 다른 push 는 대신 쓰지 않아요 |
 
 - `join`·`check`·`preflight`·`ledger_write` 를 모두 읽으면 합이 `pass_to_landed_sec` 예요.
 - 묶음 로그는 기본 워크트리(`git worktree list` 의 첫 항목)의 `target/land-batch/*.log` 중 `result=PASS` 줄이에요. 그 줄의 `base..head` first-parent 커밋이 덮는 대상이고, 로그 파일의 수정 시각을 체크가 끝난 시각으로 읽어요. `target/` 을 지우면 표본이 줄어요.
