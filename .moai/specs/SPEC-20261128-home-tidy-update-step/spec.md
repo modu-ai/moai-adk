@@ -1,15 +1,20 @@
 ---
 id: SPEC-20261128-home-tidy-update-step
 title: "moai update 가 홈 moai 폴더 정리 계획을 미리 보여 주고, 사용자가 고른 항목만 적용해요"
-status: draft
+status: approved
 revision: 2
 created: 2026-11-28
 parent: SPEC-20261122-home-tidy
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문 도구에서 직접 골랐어요(2026-11-29, 리더 세션 e0d3ddb1 의 노트 11249; 레인은 그 노트를 인용해 옮겨 적었어요). 개정 2 초안(head 3b4d7c113c92734be852cd9293e615c1a4e3cff4, approval_digest sha256:61bcb89215bda0242b489a8d374e30e8d1042375de3169db5004456a927c7caf)에 \"개정 2로 승인\"(요구 12개 초과 경고는 두고 한 SPEC), D-7 \"모두 한 줄씩\", D-8 \"실행 기록에 tidy 넣기\"(초안 기본값과 다름), D-9 \"알림으로\". 노트 11249 의 지시대로 D-8 을 그 선택으로 고친 뒤의 digest 를 아래에 적었고, 그 사이 요구와 기준의 글은 바꾸지 않았어요."
+  digest: "sha256:645520eec3a44cf4310110a99350f5ac589f342f7fbc6f020ff6ba0ff220d724"
 ---
 
 # moai update 가 홈 moai 폴더 정리 계획을 미리 보여 주고, 사용자가 고른 항목만 적용해요
 
-개정 2 의 이유: 개정 1 은 터미널 화면(`src/update_tux.rs`)을 고치지 않기로 했어요(D-6). 그래서 화면이 켜진 터미널에서는 `tidy` 미리 보기도 실행 결과도 오류도 보이지 않아요. 리뷰어가 임시 HOME 에서 확인했듯이, `--confirm` 없이 실행하면 고른 항목을 보관한 뒤 지워도 화면에는 `tidy-restore` 명령이 나오지 않아요(카드 노트 11239 의 N1). 사용자가 2026-11-29 에 화면의 `tidy` 줄을 "SPEC 개정 2로 추가"로 골랐어요(노트 11242). 그 선택은 개정 2 글의 승인이 아니에요. 개정 2 는 REQ-12~REQ-18, AC-8~AC-11, D-6~D-9 와 Scope 의 화면 파일을 바꾸고, 개정 1 의 REQ-1~REQ-11 과 AC-1~AC-7 은 그대로예요. 개정 1 의 승인(2026-11-29, 리더 노트 11151, digest `sha256:97b7253614d1fcdba78f346f86d227b5992be27642abdba26161a9e6f05b9fde`)은 개정 1 의 글에만 해당해요. 개정 1 의 구현은 NeXT `9ad78de077` 에 랜딩했어요. 승인 전에는 이 개정이 draft 이고 코드를 시작하지 않아요.
+개정 2 의 이유: 개정 1 은 터미널 화면(`src/update_tux.rs`)을 고치지 않기로 했어요(D-6). 그래서 화면이 켜진 터미널에서는 `tidy` 미리 보기도 실행 결과도 오류도 보이지 않아요. 리뷰어가 임시 HOME 에서 확인했듯이, `--confirm` 없이 실행하면 고른 항목을 보관한 뒤 지워도 화면에는 `tidy-restore` 명령이 나오지 않아요(카드 노트 11239 의 N1). 사용자가 2026-11-29 에 화면의 `tidy` 줄을 "SPEC 개정 2로 추가"로 골랐어요(노트 11242). 그 선택은 개정 2 글의 승인이 아니에요. 개정 2 는 REQ-12~REQ-18, AC-8~AC-11, D-6~D-9 와 Scope 의 화면 파일을 바꾸고, 개정 1 의 REQ-1~REQ-11 과 AC-1~AC-7 은 그대로예요. 개정 1 의 승인(2026-11-29, 리더 노트 11151, digest `sha256:97b7253614d1fcdba78f346f86d227b5992be27642abdba26161a9e6f05b9fde`)은 개정 1 의 글에만 해당해요. 개정 1 의 구현은 NeXT `9ad78de077` 에 랜딩했어요. 개정 2 는 사용자가 2026-11-29 에 승인했고(노트 11249), 그때 D-8 은 초안의 대안(실행 기록에 tidy 를 더함)을 골랐어요.
 
 ## Interview
 
@@ -17,7 +22,8 @@ parent: SPEC-20261122-home-tidy
 - Q2: 어디까지 만들어졌나요? -> A: 읽기 전용 `tidy-inventory`·`tidy-plan`(SPEC-20261124-home-tidy-slice2)과 적용·복원 `tidy-apply`·`tidy-restore`(SPEC-20261126-home-tidy-apply)가 착지했어요. 카드 기준 1·2 는 met 이고, 열린 것은 기준 3 하나예요. `src/update.rs`·`src/update_cleanup.rs`·`src/profile.rs` 에 `tidy` 는 한 곳도 없고 `--confirm-tidy` 도 어디에도 없어요(이 브랜치 tip 91e33ab108 에서 읽음; 카드 노트 11000, 11081 과 같아요).
 - Q3: 왜 새 SPEC 인가요? -> A: SPEC-20261126-home-tidy-apply 가 `moai update` 의 `tidy` 블록을 Non-goals 로 빼고 `src/update.rs`·`src/update_cleanup.rs`·`src/profile.rs` 를 forbidden 으로 두었어요(노트 10214, 10381 이 기준 3 을 이 SPEC 밖의 후속으로 보냈어요). 부모 SPEC-20261122-home-tidy 의 REQ-11·D-9·AC-6 이 이 일을 한 줄로 적었고, 이 SPEC 이 그것을 구체화해요.
 - Q4: 이 SPEC 을 쓰면서 사용자에게 새로 물은 것은요? -> A: 없어요. Decisions 의 D-1~D-6 은 승인할 때 고르는 선택지이고 기본값은 권장안이에요. 작성자는 승인을 기록하지 않아요.
-- Q5: 개정 2 에서 사용자가 정한 것은요? -> A: `moai update` 의 터미널 화면에 `tidy` 줄을 넣을지 묻는 선택에서 "SPEC 개정 2로 추가 (추천)"를 골랐어요(리더 대화, 2026-11-29, 노트 11242). 범위는 화면이 켜진 터미널의 미리 보기, 결과, 오류, 복원 명령(`tidy-restore`) 줄이에요. 화면에 무엇을 얼마나 보일지(D-7~D-9)는 새로 묻지 않았고 기본값은 권장안이에요.
+- Q5: 개정 2 에서 사용자가 정한 것은요? -> A: `moai update` 의 터미널 화면에 `tidy` 줄을 넣을지 묻는 선택에서 "SPEC 개정 2로 추가 (추천)"를 골랐어요(리더 대화, 2026-11-29, 노트 11242). 범위는 화면이 켜진 터미널의 미리 보기, 결과, 오류, 복원 명령(`tidy-restore`) 줄이에요. 화면에 무엇을 얼마나 보일지(D-7~D-9)는 초안을 쓸 때 묻지 않았어요.
+- Q6: 개정 2 를 승인할 때 고른 것은요? -> A: "개정 2로 승인"(요구가 12개를 넘는 경고는 두고 한 SPEC), D-7 "모두 한 줄씩", D-8 "실행 기록에 tidy 넣기"(초안 기본값과 다름), D-9 "알림으로"예요(리더 대화의 질문 도구, 2026-11-29, 리더 노트 11249).
 
 ## Intent
 
@@ -78,8 +84,8 @@ parent: SPEC-20261122-home-tidy
 - write (승인 뒤, 얇은 줄만): `src/update.rs`(미리 보기에 `tidy` 키, `update_command_core` 의 인자와 토큰 확인, 적용 순서, 터미널 요약 줄 한 개), `src/main.rs`(플래그 둘의 정의)
 - shared (line lease): `src/lib.rs`(`pub mod update_tidy;` 한 줄), `src/help.rs`(`update` 행의 플래그 설명과 예시), `tests/fixtures/help/*.txt`(골든이 바뀔 때)
 - read-only: `src/tidy/`(`run_plan`, `apply::apply`, `Options`), `src/home_write.rs`(`check`), `src/update_cleanup.rs`, `src/contract.rs`(`permission_reference_ok`), `tests/update_user_layer_cli.rs`(`PREVIEW_KEYS`), 부모와 앞의 두 SPEC
-- write (개정 2, 승인 뒤): `src/update_tux.rs`(행, 후보 목록, 결과, 머리말 판정의 줄), 필요하면 새 파일 `src/update_tux/tidy.rs`, `src/update_tidy.rs`, 새 테스트 `tests/update_tux_tidy.rs`, `docs/design-review/appendix/operations/tidy_apply.md` 와 `skills/moai/workflows/update.md`(화면 한 문장), 그 sha 를 적는 `skills/moai/references/source-manifest.json`(line lease)
-- read-only (개정 2): `src/update.rs`(결과의 모양), `src/update/run_receipt.rs`(D-8), `src/tidy/apply.rs`(결과의 모양)
+- write (개정 2, 승인 뒤): `src/update_tux.rs`(행, 후보 목록, 결과, 머리말 판정의 줄), 필요하면 새 파일 `src/update_tux/tidy.rs`, `src/update/run_receipt.rs`(D-8: `tidy` 부분과 그 단위 테스트), `src/update_tidy.rs`, 새 테스트 `tests/update_tux_tidy.rs`, `docs/design-review/appendix/operations/tidy_apply.md` 와 `skills/moai/workflows/update.md`(화면 한 문장), 그 sha 를 적는 `skills/moai/references/source-manifest.json`(line lease)
+- read-only (개정 2): `src/update.rs`(결과의 모양), `src/tidy/apply.rs`(결과의 모양)
 - forbidden: `src/tidy/` 의 변경, `src/update_cleanup.rs`, `src/profile.rs`, `src/hook_session_start.rs`, 실제 HOME, 이 목록 밖의 파일
 
 ## Plan
@@ -89,7 +95,7 @@ parent: SPEC-20261122-home-tidy
 3. RED: `tests/home_tidy_cli.rs` 에 `update_preview_`, `update_refuse_`, `update_apply_`, `update_held_`, `update_protected_`, `update_outside_`, `update_help_` 를 임시 HOME 사본과 실제 바이너리로 써요. 위험 경로는 이 테스트들이 곧 그 실행이에요(리더 결정 10013).
 4. GREEN: `src/update_tidy.rs` → `src/update.rs` 와 `src/main.rs` 의 얇은 줄 → 도움말·문서·스킬 문구. 상태 폴더 이름은 글자로 쓰지 않고 `home_root` 상수를 써요.
 5. 새 가드 테스트마다 가드 뮤턴트 한 줄, `cargo fmt --all`, READY 에서 `moai check affected --card` 한 번. tier 2 라서 이 변경을 쓰지 않은 세션의 전체 리뷰를 받고, 스킬이 바뀌면 착지 담당이 사용자 사본(`~/.claude/skills/moai`)을 `moai update` 로 맞추고 `diff -rq` 로 읽어 확인해요.
-6. 개정 2: 사용자의 승인 뒤에만 시작해요. RED `tests/update_tux_tidy.rs`(`screen_preview_`, `screen_result_`, `screen_text_`, `screen_unchanged_`; 결과는 임시 HOME 에서 실제 `update` 함수로 만들고 화면 함수로 그려요) → GREEN `src/update_tux.rs` → 문서 문장 → 새 가드 테스트마다 가드 뮤턴트 한 줄, `cargo fmt --all`, 새 테스트 파일이 있으니 저장소 스캔 확인, READY 에서 `moai check affected --card` 한 번, 전체 리뷰.
+6. 개정 2: 사용자의 승인 뒤에만 시작해요. RED `tests/update_tux_tidy.rs`(`screen_preview_`, `screen_result_`, `screen_text_`, `screen_unchanged_`; 결과는 임시 HOME 에서 실제 `update` 함수로 만들고 화면 함수로 그려요. D-8 의 `run.status`·`remaining` 은 `screen_result_` 테스트가 같이 확인해요) → GREEN `src/update_tux.rs` 와 `src/update/run_receipt.rs` → 문서 문장 → 새 가드 테스트마다 가드 뮤턴트 한 줄, `cargo fmt --all`, 새 테스트 파일이 있으니 저장소 스캔 확인, READY 에서 `moai check affected --card` 한 번, 전체 리뷰.
 
 ## Risks
 
@@ -101,6 +107,7 @@ parent: SPEC-20261122-home-tidy
 - 새 파일 `src/update_tidy.rs` 는 `src/update` 접두사 아래라 tier 2 바닥(`src/gate.rs` 의 `TIER2_PREFIXES`)에 들어가 전체 리뷰를 받아요. 또 SPEC-20261127-home-write-check 의 `tests/home_write_scan.rs` 가 HOME 루트 함수의 새 사용마다 표 행을 요구해요. 이 모듈이 파일 쓰기를 `tidy::apply` 에만 맡기면 새 행이 필요 없다고 읽었어요(미확인: 구현 때 스캔을 돌려 확인해요).
 - 터미널 화면(`src/update_tux.rs`)이 `tidy` 블록을 보이는지는 읽지 않았어요(미확인). D-6 의 기본값은 그 파일을 건드리지 않는 것이에요.
 - 이 SPEC 은 라인 번호를 적지 않았어요: `src/update.rs` 는 세 카드가 같은 때에 고쳐서 라인이 움직여요. 구현 때 이름(`UserLayerPlan`, `update_command_core`, `cleanup_token`, `layer_asks`)으로 찾아요.
+- 개정 2(D-8): 실행 기록은 바깥 부분의 `receipt` 값을 `not_compared` 에 옮겨 적는데, `tidy_result.receipt` 는 쓰지 못했을 때의 `not_written` 이에요. 그 값을 receipt 로 적지 않아야 해요. `src/update.rs` 근처는 종료 코드를 다루는 다른 작업과 겹칠 수 있고, 겹치면 나중에 랜딩하는 쪽을 리더가 머지해요.
 - 개정 2: `--confirm` 실행의 끝 화면은 `revert_order` 를 도는 줄에서 `revert.tidy` 를 이미 출력해요(`tidy` 가 맨 앞). 복원 명령이 없는 것은 `--confirm` 없는 실행(`mode: preview`)의 화면이에요. 구현은 같은 명령을 두 번 출력하지 않아야 해요(REQ-15, AC-9 의 "한 번만").
 - 개정 2: 화면은 홈 상태 폴더의 파일 이름을 터미널에 써요. 완화: 이미 있는 보이는 표기 함수를 거쳐요(REQ-17).
 - 개정 2: 후보가 많으면 화면이 길어져요(D-7). 계획의 항목 수는 실제 HOME 에서 재지 않았어요.
@@ -120,10 +127,10 @@ parent: SPEC-20261122-home-tidy
 | D-5 | 되돌리는 길(기본): 옮기는 것이 아니라 보관해요. `tidy-apply` 가 압축 보관본과 `list.json` 을 `<HOME>/.moai/archive/<UTC>/` 에 쓰고, 다시 읽어 맞은 뒤에만 원본을 지워요. `delete` 는 비어 있는 폴더뿐이에요. 답의 `revert.tidy` 는 `moai tidy-restore <HOME> --archive <UTC> --permission-reference <참조>` 형태의 명령이에요. 보관본은 지우지 않아요 | `tidy-apply` 와 `tidy-restore` 가 이미 착지했어요(SPEC-20261126-home-tidy-apply). 이 SPEC 은 그 답의 `archive` 이름을 그대로 써요 | 답의 `revert` 키를 지워요 |
 | D-6 | 터미널 화면(개정 2): 화면이 켜진 터미널에도 `tidy` 행, 후보 목록과 고름 명령, 실행 결과와 오류, 복원 명령을 보여요. 화면을 끈 터미널의 요약 줄은 개정 1 그대로예요. 대안: 개정 1 처럼 화면을 두고 후속 카드로 해요 | 사용자가 "SPEC 개정 2로 추가 (추천)"를 골랐어요(노트 11242). 화면이 없으면 지운 뒤 되돌리는 명령이 안 보여요(노트 11239) | `src/update_tux.rs` 의 더한 줄과 `tests/update_tux_tidy.rs` 를 지워요 |
 | D-7 | 목록 길이(기본): `archive`·`delete` 후보를 모두 한 줄씩 보여요. `keep` 은 개수만 보여요. 대안: 앞의 20개만 보이고 나머지는 개수와 `--json` 안내로 줄여요 | 고름에는 정확한 경로가 필요해서, 자르면 화면만 보고는 고를 수 없는 항목이 생겨요 | 줄 수 상한 한 줄을 더해요 |
-| D-8 | 실행 기록(기본): `run` 기록(`src/update/run_receipt.rs`)에 tidy 를 더하지 않아요. 화면은 `tidy_result` 로 머리말을 판정해요. 대안: 기록의 부분에 tidy 를 더해 JSON 답의 `run.status`·`remaining` 에도 보여요 | 사용자가 고른 범위는 화면 줄이에요. JSON 답에는 `tidy_result` 가 이미 있어요. 기본값에서는 tidy 만 실패한 `--confirm` 실행의 `run.status` 가 `complete` 일 수 있어요 | 기록에 부분 하나를 더해요 |
+| D-8 | 실행 기록(개정 2 승인 때 고름): `--confirm` 실행의 `run` 기록(`src/update/run_receipt.rs`)에 `tidy` 부분을 더해요. `tidy_result` 의 상태가 `committed` 면 끝난 부분이고, 아니면 남은 부분이라 `run.status` 가 `partial` 이고 `run.remaining` 에 `tidy` 가 있어요. tidy 를 고르지 않은 실행의 기록은 그대로예요. 대안: 기록에 더하지 않고 화면만 `tidy_result` 로 판정해요 | 사용자가 "실행 기록에 tidy 넣기"를 골랐어요(리더 노트 11249). tidy 만 실패한 실행이 JSON 답에서 `complete` 로 보이지 않아요 | 기록의 `tidy` 부분 줄과 그 테스트를 지워요 |
 | D-9 | `tidy` 행의 표시(기본): 알림으로 보이고 열린 줄로 세지 않아요. 대안: `cleanup` 행처럼 경고로 보이고 "남은 것"에 세요 | 정리는 선택 사항이에요. 열린 줄로 세면 후보가 있는 HOME 은 매번 "남은 것"이 있다고 나와요 | 행의 표시 한 곳을 바꿔요 |
 
-열린 질문과 기본값: 위 D-1~D-9 의 기본값이 곧 질문의 기본값이에요. D-1~D-5 는 개정 1 에서 승인한 그대로예요. 개정 2 를 승인할 때 사용자가 뒤집을 수 있는 것은: (1) 후보를 모두 보일지 줄일지(D-7), (2) 실행 기록에 tidy 를 넣을지(D-8), (3) `tidy` 행을 열린 줄로 셀지(D-9)예요.
+정한 것: D-1~D-5 는 개정 1 에서 승인한 그대로예요. 개정 2 승인에서 D-7 은 모두 한 줄씩, D-8 은 초안의 대안(실행 기록에 tidy 를 더함), D-9 는 알림을 골랐어요(노트 11249). 열린 질문은 없어요.
 
 ## Result
 
