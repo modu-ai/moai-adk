@@ -2,13 +2,13 @@
 id: SPEC-20261121-self-improvement-loop
 title: "Self-improvement loop: `moai improve` proposes small gated changes to project skills, agents and CLAUDE.local.md from observed signals; the first change adds the read-only `improve-signals`"
 status: approved
-revision: 2
+revision: 3
 created: 2026-11-21
 approval:
   by: user
-  at: 2026-11-27
-  basis: "사용자가 직접 골랐어요(2026-11-27, 리더 세션의 질문 도구; 리더 노트 10683, 2026-11-27T06:28:45Z, 레인은 그 노트를 인용해 옮겨 적었어요): 개정 1 을 한 SPEC 으로 승인(D11), D1 개인 파일 쓰기 허용(관리 블록 안만, 미리보기와 선택 뒤), D4 평평한 이름(improve-signals·improve-plan·improve-eval·improve-apply·improve-revert, 스킬 입구 /moai improve), D6 어림 세기 받아들임(출력에 어림값 표시). 개정 2: 사용자가 직접 \"개정 2 승인 (Recommended)\"을 골랐어요(2026-11-27, 리더 세션의 질문 도구; 리더 노트 10814, 2026-11-27T12:10:26Z, 레인은 그 노트를 인용해 옮겨 적었어요): 요구 11줄(REQ-26~REQ-36)과 기준 9줄(AC-10~AC-18)을 더하고 결정 본문(Decisions)은 바꾸지 않음"
-  digest: "sha256:c584a562d011c102b02585269cfab91943644c4b648ccfbe9d39076954a0cc55"
+  at: 2026-11-28
+  basis: "리더 결정 노트 11117(2026-11-28T06:52Z): 사용자가 리더 창(세션 e0d3ddb1)의 선택 질문에서 \"권장값 그대로 승인\"을 직접 골랐어요. 대상은 개정 3 초안 커밋 aaf8517856 이고 노트 11099 의 갈림길에 대한 답이에요: D13 (a), D14 (a), D15, D16(3회 중 2회 다수결, 상한 3회, 사례 20개), D17, D18."
+  digest: "sha256:131dcdac509726e8ae544180498a4d09afdcd9a4714847943a675f0339711380"
 ---
 
 # 자기 개선 루프 (`moai improve`)
@@ -20,6 +20,7 @@ approval:
 - Q3: 열린 결정은요? → A: 보고서 §6.3 의 셋은 리더가 2026-11-20T21:30Z 에 정했어요(D1~D3). D4~D12 는 이 초안의 제안이고 승인은 SPEC 이 병합될 때 사용자·리더가 골라요. 이 문서는 승인을 스스로 적지 않아요.
 - Q4: 사용자에게 남은 질문은요? → A: 있어요. 선택지와 기본값을 카드의 `LANE-BLOCKED kind=decision` 노트 한 건에 모았고(SPEC-READY 노트), 리더가 한 번에 여쭤요. 기본값으로 진행하면 아래 Decisions 그대로예요.
 - Q5: 2026-11-21 초안 뒤에 무엇이 바뀌었나요? → A: (1) Codex·OMP 철회(사용자 결정 2026-11-21, `SPEC-20261121-remove-codex-support`, `SPEC-20261121-remove-codex-project-layer`): 호스트는 Claude Code 하나예요. (2) 프로젝트 지침 파일은 `CLAUDE.md`(팀)와 `CLAUDE.local.md`(개인)이고 `AGENTS.md`·`AGENTS.local.md` 는 쓰지 않아요(사용자 결정 2026-11-22, `CLAUDE.md` 를 정본으로). (3) 테스트는 Rust 만 써요(`cargo nextest`). (4) NeXT-Flow: 레인은 커밋만 하고 독립 리뷰 뒤 리더가 랜딩해요. (5) 공유 파일(`src/help.rs`, `tests/fixtures/help/*.txt` 등)은 줄 임대로만 써요. (6) 운영 레지스트리는 경로 없는 형태예요(`SPEC-20261122-ops-registry-path-free`).
+- Q6: 개정 3 은 왜 생겼고 무엇이 남았나요? → A: 조각 S3(카드 C-230, `improve-eval`)의 요구 REQ-37~REQ-51, 기준 AC-19~AC-28, 결정 D13~D18 을 더해요. 개정 1(리더 노트 10683)과 개정 2(리더 노트 10814)는 사용자가 직접 골라 승인했고, 그 승인은 개정 2 의 다이제스트에 묶여 있어서 이 개정은 `draft` 로 돌아가요. 이 개정이 하는 일은 보고서 §6.1 S3 의 수용 기준 다섯 개를 결정적으로 시험할 수 있는 줄로 풀어 쓰는 것(사례 파일 형식, 결과 파일 형식, 3회 다수결, 횟수 상한 N/N+1, 평가 파일 해시)이고, 승인 전에는 코드를 쓰지 않아요. 사용자에게 남은 질문은 D13~D18 이고 기본값으로 진행하면 아래 그대로예요. 이 문서는 승인을 스스로 적지 않아요.
 
 ## Intent
 
@@ -40,7 +41,7 @@ AI 코딩 도구가 같은 실수를 되풀이하면 사람이 같은 정정을 
 
 ## Requirements
 
-요구 REQ-1~REQ-11 은 조각 S1 이고, REQ-12~REQ-25 는 이 SPEC 이 정해 두는 루프 전체의 설계로 뒤 조각이 구현해요. REQ-26~REQ-36 은 조각 S2 가 개정 2 로 더한 줄이에요(`improve-plan` 의 정적 게이트와 쓰기 없음, `improve-note` 의 쓰기).
+요구 REQ-1~REQ-11 은 조각 S1 이고, REQ-12~REQ-25 는 이 SPEC 이 정해 두는 루프 전체의 설계로 뒤 조각이 구현해요. REQ-26~REQ-36 은 조각 S2 가 개정 2 로 더한 줄이에요(`improve-plan` 의 정적 게이트와 쓰기 없음, `improve-note` 의 쓰기). REQ-37~REQ-51 은 조각 S3 가 개정 3 으로 더한 줄이에요(`improve-eval` 의 사례 목록, 결정적 검사기, 3회 다수결, 판정과 평가 파일 보호). REQ-16~REQ-18 과 REQ-24 가 정한 판정을 이 줄들이 시험할 수 있는 모양으로 풀어요.
 
 - REQ-1: When `moai improve-signals <project>` runs, the command shall read only observed facts from four sources — audit-FAIL notes and `LANE-BLOCKED kind=<kind>` notes of the project's card ledger, cards titled `flaky: <test>`, and the project's `improve/notes.jsonl` — and print each fact as a signal grouped into classes with a count, the first and last time and at most five example signals per class.
 - REQ-2 (REQ-1): IF the card ledger cannot be read or the notes file is a symbolic link, THEN the command shall refuse with an error and print no classes.
@@ -78,10 +79,25 @@ AI 코딩 도구가 같은 실수를 되풀이하면 사람이 같은 정정을 
 - REQ-34: When the key or the text of a note carries a secret-shaped word, the command shall write `[redacted]` in its place · failure: none
 - REQ-35 (REQ-32): IF the `improve` folder or the notes file is a symbolic link, or the notes file is not a regular file, or the state folder above them is a link, THEN the command shall refuse and write nothing.
 - REQ-36: When the notes file is opened for the append, the command shall open it without following a link · failure: none
+- REQ-37: When `moai improve-eval <project>` runs without `--results`, the command shall list the project's evaluation cases (the regular `*.json` files directly below `improve/evals/` of the project state folder, at most 20) with each case's id, kind, number of checks and the sha-256 of its bytes, and an `eval_digest` over the sorted names and hashes, and the result says `writes: false` · failure: none
+- REQ-38: When `moai improve-eval <project> --results <file> --eval-digest <digest>` runs, the command shall compare the observed before and after runs in the results file with each case's checks and print one verdict (`accept`, `reject`, `needs_human` or `blocked`), the reasons, the outcome of every case and the `plan_digest` the results file names · failure: none
+- REQ-39 (REQ-17): IF a regression case that passed before fails after, or the trigger case does not pass after, THEN the verdict shall be `reject` naming each such case, also when another case is undecided.
+- REQ-40 (REQ-18): IF a check needs an observation that a run does not carry, or a phase has fewer than three runs, or the runs of a phase have no majority, THEN the verdict shall be `needs_human` unless a `reject` reason exists.
+- REQ-41: When every case decided in both phases and none failed, the command shall give the verdict `accept` · failure: none
+- REQ-42 (REQ-24): IF the digest of the evaluation folder differs from `--eval-digest`, or the folder or a case file is a link or is not a regular file, THEN the verdict shall be `blocked` with the reason before any result is read.
+- REQ-43 (REQ-24): IF a case file is not valid JSON of the case shape, has an unknown check kind or is over 64 KiB, THEN the verdict shall be `blocked` with the reason before any result is read.
+- REQ-44: When a phase holds three runs, the command shall take the majority (two passing runs pass, two failing runs fail, otherwise undecided) · failure: none
+- REQ-45 (REQ-44): IF a case phase holds more than three runs, or the folder holds more than 20 cases, or the results name a case that is neither listed nor the trigger case, THEN the command shall refuse with `invalid_input` and print no verdict.
+- REQ-46: When a check is applied to a run, the command shall decide it from the run's recorded observations alone (`exit_code` equals a number, `file` is `exists`, `absent` or has an `sha256`, `output_line` equals or contains a text) · failure: none
+- REQ-47: While `moai improve-eval` runs, the command shall write no file, no ledger row and no folder, start no process, call no model and use no network; the replay itself (running the cases through host sub-agents that cannot write) stays the job of the improve workflow in slice S4 · failure: none
+- REQ-48 (REQ-16): Where the results file carries an `advice` text, the command shall print it cut at 200 characters with secret-shaped words redacted · failure: none
+- REQ-49 (REQ-48): IF two results files differ only in `advice`, THEN the verdict shall be the same.
+- REQ-50: When `--trigger <file>` names a case of the same shape, the command shall treat it as the triggering case outside the evaluation folder, print its sha-256 and keep it out of `eval_digest` · failure: none
+- REQ-51 (REQ-50): IF the trigger case has the id of a case in the folder, or is not a regular file of at most 64 KiB, THEN the command shall refuse.
 
 ## Acceptance
 
-Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice S1; AC-10…AC-18 are the lines slice S2 added in revision 2 for REQ-12…REQ-15 and REQ-26…REQ-36. REQ-16…REQ-25 are fixed by this SPEC; each later slice adds its own acceptance lines (revision bump) from the boundary table. The host is Claude Code only (D10).
+Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice S1; AC-10…AC-18 are the lines slice S2 added in revision 2 for REQ-12…REQ-15 and REQ-26…REQ-36; AC-19…AC-28 are the lines slice S3 adds in revision 3 for REQ-16…REQ-18, REQ-24 and REQ-37…REQ-51. REQ-16…REQ-25 are fixed by this SPEC; each later slice adds its own acceptance lines (revision bump) from the boundary table. The host is Claude Code only (D10).
 
 - AC-1 (REQ-1…REQ-3): in a temporary HOME and project with a ledger, two `AUDIT … verdict: FAIL` notes that cite `src/a.rs`, one that cites `src/b.rs`, two `LANE-BLOCKED … kind=ci` notes, one card titled `flaky: some_test` and improve notes of the kind `correction` give the classes `audit_fail:src/a.rs`, `audit_fail:src/b.rs`, `block:ci`, `flake:some_test` and `correction:<topic>` with counts, times and at most five examples; an absent ledger and an absent notes file report `absent` with exit 0; an unreadable ledger and a symbolic link as the notes file are refused.
   verify: `cargo nextest run --locked --offline --test improve_signals_cli`
@@ -119,6 +135,26 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
   verify: `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples`; `cargo nextest run --locked --offline --test help_layout`
 - AC-18 (REQ-12…REQ-15, REQ-26…REQ-36): one mutant per gate and per refusal path of the new code (allow-list, test path, `drift`, `secret`, `front_matter`, each budget, item count, digest input, link refusal, size cap), each turning a named test red, is restored.
   verify: manual: the mutant table in the Result, one `guard-mutant:` line per mutant in the READY note.
+- AC-19 (REQ-37, REQ-45, REQ-47): in a temporary project whose `improve/evals/` holds three case files, the listing prints the three ids, kinds, check counts and sha-256 values and an `eval_digest` that is the same in another folder with the same bytes and different after one byte changes; the state folder bytes and modification times are the same before and after; an absent folder lists zero cases and exits 0; 20 case files list and 21 are refused.
+  verify: `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-20 (REQ-39): fake results with one regression case (passed three of three before, failed three of three after) give `reject` naming that case; a trigger case that still fails after gives `reject`; both together give `reject` with both reasons; a trigger case that passes after and no regression gives `accept`.
+  verify: `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-21 (REQ-40, REQ-41): a run without the observation a check needs (no `exit_code`), a phase with two runs, and a phase with one passing, one failing and one run missing the observation each give `needs_human` and never `accept`; the same results with one regression added give `reject`.
+  verify: `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-22 (REQ-42, REQ-43): after the digest was taken, a changed case byte, an added case file, a removed case file, a case file that is a symbolic link, the folder as a symbolic link, invalid JSON, an unknown check kind and a file over 64 KiB each give `blocked` with its own reason, and the results file is not read (a results file that does not exist is not an error for `blocked`).
+  verify: `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-23 (REQ-44, REQ-45): boundary: a phase with three runs is decided and a phase with four is refused with `invalid_input`; two passing of three pass, two failing of three fail; 20 cases decide and 21 are refused; a results case that is neither listed nor the trigger is refused.
+  verify: `cargo nextest run --locked --offline --bin moai-cli improve_eval`; `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-24 (REQ-46): each check kind has a passing and a failing run in a table test (`exit_code` equal and different, `file` `exists`, `absent` and `sha256` equal and different, `output_line` equals and contains, present and absent), and a check on a field the run did not record is undecided; the checker functions take recorded values, never paths or commands.
+  verify: `cargo nextest run --locked --offline --bin moai-cli improve_eval`
+- AC-25 (REQ-48, REQ-49): two runs of the same results that differ only in `advice` give the same verdict, an advice with a secret-shaped word prints `[redacted]` and the raw word appears nowhere in the output, and an advice over 200 characters is cut at 200.
+  verify: `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-26 (REQ-50, REQ-51): a trigger file outside the folder is judged as the triggering case and is not part of `eval_digest`; a trigger id equal to a folder case id, a trigger that is a link, a folder or over 64 KiB are each refused and print no verdict.
+  verify: `cargo nextest run --locked --offline --test improve_eval_cli`
+- AC-27 (REQ-37, REQ-38): the command is a file-op with its operations document, help row, example and goldens.
+  verify: `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples`; `cargo nextest run --locked --offline --test help_layout`
+- AC-28 (REQ-16…REQ-18, REQ-24, REQ-37…REQ-51): one mutant per gate and per refusal path of the new code (regression, unfixed trigger, undecided check, digest compare, link refusal, invalid case, size cap, run cap N/N+1, case cap N/N+1, majority, advice isolation, trigger id clash), each turning a named test red, is restored.
+  verify: manual: the mutant table in the Result, one `guard-mutant:` line per mutant in the READY note.
 
 ### 조각과 카드의 경계
 
@@ -128,7 +164,7 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 | --- | --- | --- | --- | --- | --- |
 | S1 신호 수집 | C-228 | REQ-1~REQ-11 | 읽기 전용 `improve-signals` 와 이 SPEC | `src/ops/improve_signals.rs`, `tests/improve_signals_cli.rs`, 운영 문서 조각, 줄 임대로 `src/help.rs` 와 `tests/fixtures/help/*.txt` | 이 SPEC 승인 뒤 시작. 옛 구현은 `a4f4f177ca` 에만 있어요 |
 | S2 제안과 정적 게이트 | C-229 | REQ-12~REQ-15, REQ-26~REQ-36 | `improve-plan`(등급 A 델타 제안, `generation-plan` 미리보기, 정적 게이트, `plan_digest`)과 신호를 쓰는 `improve-note`(D7). `improve-note` 의 요구 줄은 개정 2 의 REQ-32~REQ-36 이에요 | 새 `src/ops/improve_*.rs`, `src/generation.rs` 는 읽기만 | S1 착지 뒤 |
-| S3 평가 게이트 | C-230 | REQ-16~REQ-18, REQ-24 | `improve-eval`: 사례 재생, 결정적 검사기, 판정 `accept`·`reject`·`needs_human`·`blocked` | 새 `src/ops/improve_eval.rs`, 평가 세트 파일(루프가 못 쓰는 자리) | S2 착지 뒤 |
+| S3 평가 게이트 | C-230 | REQ-16~REQ-18, REQ-24, REQ-37~REQ-51 | `improve-eval`: 사례 목록과 `eval_digest`, 기록된 관찰에 대한 결정적 검사기, 3회 다수결, 판정 `accept`·`reject`·`needs_human`·`blocked`(재생 자체는 하지 않고 S4 의 워크플로가 호스트 하위 에이전트로 해요) | 새 `src/ops/improve_eval.rs`(자기 단위 테스트와 함께), `tests/improve_eval_cli.rs`, 운영 문서 조각. 평가 세트 파일은 루프가 못 쓰는 자리(`improve/evals/`) | 개정 3 승인 뒤. S2(C-229)는 착지했어요 |
 | S4 적용·되돌리기 | C-231 | REQ-19~REQ-23 | `improve-apply`·`improve-revert`, `skills/moai/workflows/improve.md` 와 루트, `CLAUDE.local.md` 관리 블록 예외(`src/agents.rs`) | 새 `src/ops/improve_*.rs`, `skills/moai/**`(소스 매니페스트 줄 임대), `src/agents.rs` | S3 착지 뒤. 스킬 변경이라 사본 동기화 규칙을 따라요 |
 | S5 유지보수 루프 | C-232 | REQ-25 | 저장소 전용 어댑터, 배포 텍스트 ratchet 스캔, 평가 사례 네 개 | `tools/improve/**`, 스캔 표(줄 임대) | 카드 상태 `hold`. 스캔과 사례는 지금도 시작할 수 있지만 엔진 연결은 S1 뒤 |
 
@@ -138,6 +174,7 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 
 - write (slice S1, 승인 뒤): `.moai/specs/SPEC-20261121-self-improvement-loop/**`, `src/ops/improve_signals.rs` (로직은 이 파일에 자기 단위 테스트와 함께 두어 `src/lib.rs` 를 건드리지 않아요), `docs/design-review/appendix/operations/improve_signals.md`, `tests/improve_signals_cli.rs`
 - write (slice S2, 개정 2): `.moai/specs/SPEC-20261121-self-improvement-loop/**`, `src/ops/improve_plan.rs`, `src/ops/improve_note.rs` (각자 자기 단위 테스트와 함께), `docs/design-review/appendix/operations/improve_plan.md`, `docs/design-review/appendix/operations/improve_note.md`, `tests/improve_plan_cli.rs`, `tests/improve_note_cli.rs`. `src/generation.rs` 와 `src/contract.rs` 는 읽기만 해요(S2 는 허용 경로를 매니페스트의 `owned_files` 에서 읽고, 거절은 S1 처럼 `improve-plan refused: <이유>` 메시지와 종류 `invalid_input` 이에요).
+- write (slice S3, 개정 3): `.moai/specs/SPEC-20261121-self-improvement-loop/**`, `src/ops/improve_eval.rs`(자기 단위 테스트와 함께), `docs/design-review/appendix/operations/improve_eval.md`, `tests/improve_eval_cli.rs`. `src/ops/improve_plan.rs`, `improve_signals.rs`, `improve_note.rs` 는 읽기만 해요(S2 는 착지했고 `plan_digest` 입력은 바꾸지 않아요). 줄 임대로는 아래 S2 와 같은 공유 파일(`src/help.rs` 행 하나, 예시 행 하나, 그 명령을 담는 골든), 새 테스트가 체크인 파일을 읽으면 `tools/repo_scans.json` 이에요.
 - 줄 임대로만(공유 파일, 카드 범위에 넣지 않아요): `src/help.rs`(`GROUPS` 행 하나, `EXAMPLES` 행 하나), `tests/fixtures/help/*.txt`(그 명령을 담는 골든), 새 테스트 파일이 체크인 파일을 읽으면 `tools/repo_scans.json`
 - read-only: `src/ledger/open.rs`(`open_read_only`), `src/card/export_db.rs`(`read_snapshot`), `src/card/inbox.rs`, `src/lane_next.rs`, `src/redact.rs`, `src/state_root.rs`, `src/home_root.rs`, `tests/common/home.rs`, `skills/moai/references/internal/check-rules.md`, `skills/moai/workflows/audit.md`, `skills/moai/workflows/work.md`
 - forbidden: `skills/moai/**`(`improve` 루트는 조각 S4), `agents/*.md`, `CLAUDE.md`, `src/agents.rs`(D1 예외는 조각 S4), `src/generation.rs`, 철회된 호스트의 경로, 카드·장부·실제 HOME 에 쓰기, 네트워크
@@ -150,6 +187,7 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 1. **지금(이 개정)**: 초안을 NeXT 사실에 맞추고 `moai spec check` 를 돌려 SPEC-READY 에서 멈춰요. 사용자에게 물을 갈림길은 `LANE-BLOCKED kind=decision` 노트에 모았어요. 승인은 레인이 적지 않아요.
 2. **S1(승인 뒤, C-228)**: 새 워크트리에서 RED 부터. `tests/improve_signals_cli.rs` 를 `TempHome` 으로 먼저 쓰고(부류별 픽스처, 경계, 주장 제외, 스냅샷, 이름 붙은 파이프, 비밀 가림, 심볼릭 링크) 실패를 확인해요. GREEN 은 `src/ops/improve_signals.rs` 안에 순수 함수(분류 키 추출, 집계, 경계 상수)와 단위 테스트, 읽는 쪽은 얇은 함수로 둬요. 운영 문서 조각과 도움말 행·예시·golden 은 공유 파일이라 줄 임대로 더해요. 옛 구현(`a4f4f177ca`)의 세 파일은 참고로 읽을 수 있지만 결과는 새로 돌려서 적어요(D12).
 3. **검증(S1)**: AC 의 verify 명령을 적힌 그대로, 슬롯 안에서. 바뀐 테스트 대상은 nextest 로도, 가드 뮤턴트 5개 이하를 하나씩(`guard-mutant:` 줄), 맨 마지막에 `moai check affected --card <base>..<head>` 한 번.
+3b. **S3(개정 3 승인 뒤, C-230)**: 새 워크트리에서 RED 부터. `tests/improve_eval_cli.rs` 를 `TempHome` 과 임시 프로젝트로 먼저 쓰고(AC-19~AC-26: 목록과 digest, 가짜 결과로 reject·needs_human·accept, 변조 여덟 가지 blocked, 횟수 상한 경계, 광고 격리, 트리거 규칙) 실패를 확인해요. GREEN 은 `src/ops/improve_eval.rs` 안에 순수 함수(사례 해석, 해시, 검사기, 다수결, 판정 합성)와 단위 테스트, 읽는 쪽은 얇은 함수로 둬요(링크를 따르지 않고 정규 파일만, 크기 상한 먼저). 운영 문서 조각과 도움말 행·예시·골든은 줄 임대로 더해요. 모델 호출이나 네트워크는 어디에도 없으므로 테스트는 가짜 결과 파일뿐이에요(실제 재생은 S4 의 워크플로 몫이고 이 조각에서 `not_run`).
 4. **S2~S5**: 경계 표의 카드가 각자 수용 줄을 개정으로 더하고 자기 SPEC 승인을 받아요. S1 이 착지하기 전에는 시작하지 않아요(S5 의 스캔과 사례만 예외).
 
 ## Risks
@@ -166,7 +204,7 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 
 ## Decisions
 
-각 결정은 (무엇 · 선택지 · 기본값 · 되돌릴 수 있음 · 범주 · 기한 · 결정자) 순서예요. D1~D3 은 리더가 2026-11-20T21:30Z(카드 노트 4592)에 정했어요. D4~D12 는 이 초안의 제안이에요(결정자: SPEC 승인 때 사용자·리더, 기한: 이 SPEC 의 병합).
+각 결정은 (무엇 · 선택지 · 기본값 · 되돌릴 수 있음 · 범주 · 기한 · 결정자) 순서예요. D1~D3 은 리더가 2026-11-20T21:30Z(카드 노트 4592)에 정했어요. D4~D12 는 이 초안의 제안이에요(결정자: SPEC 승인 때 사용자·리더, 기한: 이 SPEC 의 병합). D13~D18 은 개정 3 의 제안이고 결정자는 개정 3 승인 때의 사용자예요.
 
 - D1 (리더 결정, 되돌릴 수 있음, 범주 guarded, 기한 없음): 개인 파일 `CLAUDE.local.md` 에 `moai-lessons` 관리 블록을 허용해요. 처음 결정(2026-11-20)은 `AGENTS.local.md` 였고, 사용자가 정본을 `CLAUDE.md` 로 바꾼 뒤(2026-11-22) 이름만 따라가요. 사용자 글은 블록 밖에서 절대 건드리지 않고, `src/agents.rs` 의 "한 번 만들고 고치지 않음" 규칙은 블록 안만 예외로 고쳐요(REQ-23, 조각 S4). 사용자의 개인 파일을 쓰는 일이라 이름을 바꾼 지금 사용자 확인을 받아요(결정 노트의 Q1). 대안: 제안 파일만 만들고 사용자가 붙임 / 개인 파일은 대상에서 뺌. 기본값: 허용.
 - D2 (리더 결정, 되돌릴 수 있음, 범주 none, 기한 없음): 명령 이름은 `moai improve`, 하위는 signals·plan·eval·apply·revert. 대안: `learn`, `lessons`.
@@ -180,6 +218,13 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 - D10 (제안, 되돌릴 수 있음, 범주 none): 호스트는 Claude Code 하나예요(Codex·OMP 철회). 지침 로딩: Claude Code 는 `CLAUDE.md` 를 읽고 개인 파일은 `CLAUDE.local.md` 예요. 프로젝트 스킬은 `.claude/skills/prj-*`(파일 감시로 즉시 반영), 에이전트는 `.claude/agents/prj-*.md`(재생은 Agent 도구 + `isolation: worktree`, `disallowedTools` 로 쓰기 막기)예요. 강제 규칙: 지침은 "맥락이지 강제 설정이 아님"이라 반복 위반은 훅·테스트 승격을 제안해요(등급 D, `guarded` 라 사용자 결정). 2026-11-21 초안의 Codex 쪽 항목(루트부터 이어 붙이기, 32 KiB 한도, `.agents/skills`, `.codex/agents`)은 뺐어요.
 - D11 (제안, 되돌릴 수 있음, 범주 none): 이 SPEC 은 요구 25개로 `size_requirements` 경고를 내요. 선택지: (a) 한 SPEC 으로 두고 경고를 받아들임(조각마다 개정으로 수용 줄을 더함), (b) 설계 SPEC(REQ-12~REQ-25)과 조각 SPEC 을 `parent` 로 이어 쪼갬. 기본값: (a). 이유: 승인 한 번으로 루프 전체의 설계를 고정하고 S1 을 바로 시작할 수 있어요. 되돌리기: 승인 전에는 파일만 쪼개면 돼요.
 - D12 (리더 결정 2026-11-27, 되돌릴 수 있음, 범주 none): S1 코드는 옛 브랜치(`a4f4f177ca`)에서 옮기지 않아요. 승인 뒤 새 워크트리에서 다시 붙이되(참고로 읽거나 세 파일을 골라 옮김) 모든 verify 와 뮤턴트를 새로 돌려 그 결과만 Result 에 적어요. 옛 브랜치는 지우지도 고치지도 않아요.
+
+- D13 (제안, 되돌릴 수 있음, 범주 none): `improve-eval` 은 아무것도 실행하지 않고 기록된 관찰만 시험해요(REQ-46, REQ-47). 선택지: (a) 결과 파일의 관찰(종료 코드, 파일 상태, 출력 줄)을 검사기가 판정, (b) CLI 가 사례의 명령을 직접 실행해 관찰. 기본값: (a). 대가: (a) 는 재생과 관찰 기록이 S4 워크플로의 몫이라 CLI 만으로는 "재생이 실제로 일어났는지" 를 알 수 없고 결과 파일을 믿어야 해요(위조는 평가 파일 해시와 별도로 막지 못해요), (b) 는 임의 명령 실행면이 생기고 시험이 실제 실행에 묶여요. 이유: 이 저장소의 읽기 전용 명령 규칙과 가짜 결과로 하는 결정적 시험(보고서 §6.1 S3 의 테스트 줄). 되돌리기: 판정 함수는 그대로 두고 입력만 바꿀 수 있어요.
+- D14 (제안, 되돌릴 수 있음, 범주 none): 회귀 세트는 프로젝트 상태 폴더 아래 `improve/evals/*.json` 에 둬요(`state_root::path(root, "improve/evals")`, 철자를 직접 쓰지 않음, 폴더 바로 아래의 정규 파일만, 하위 폴더는 보지 않음). 선택지: (a) 위 자리(보고서 §3.5 의 `improve/evals/`), (b) 저장소가 추적하는 `.moai/evals/`(지금 maintainer 용 audit·style 사례가 있고 S5 가 쓸 곳). 기본값: (a). 이유: 제품 기능은 모든 사용자의 프로젝트 상태 폴더 안에서 끝나야 하고 maintainer 용 평가 세트와 섞이지 않아요(REQ-25). 평가 세트 자체는 `improve-plan` 이 이미 쓰기 대상에서 막아요(`test_weakening`). 되돌리기: 폴더 이름만 바꾸면 돼요(아직 배포 전).
+- D15 (제안, 되돌릴 수 있음, 범주 none): 사례 파일 v1 은 JSON 한 개: `{"v":1,"id":"<40자 이하 [a-z0-9_-]>","kind":"regression|trigger","title":"<120자 이하>","input":"<사례 입력 글, 4,096자 이하>","checks":[ … ]}`. 검사 한 건은 `{"kind":"exit_code","equals":<정수>}`, `{"kind":"file","path":"<상대 경로>","state":"exists|absent"}` 또는 `{"kind":"file","path":"…","sha256":"<hex>"}`, `{"kind":"output_line","equals":"<글>"}` 또는 `{"kind":"output_line","contains":"<글>"}`. 한 사례에 검사 1~8건. 결과 파일 v1: `{"v":1,"plan_digest":"<improve-plan 의 값>","advice":"<선택>","cases":[{"id":"…","before":[run,…],"after":[run,…]}]}`, run 은 `{"exit_code":<정수 또는 생략>,"files":{"<상대 경로>":{"exists":true|false,"sha256":"<hex 또는 생략>"}},"output":["<줄>",…]}` 이고 줄 수는 200 이하, 알 수 없는 필드와 검사 종류는 사례 파일이면 `blocked`, 결과 파일이면 거절이에요. 이유: 세 관찰(종료 코드, 파일 상태, 출력 줄)이 카드 기준과 보고서가 정한 전부이고 정규식이나 LLM 이 없어 결정적이에요. 대안: 정규식 검사, 파일 내용 검사. 기본값: 위 목록(정규식·내용 검사는 뺌). 되돌리기: 검사 종류는 `v` 를 올려 더할 수 있어요.
+- D16 (제안, 되돌릴 수 있음, 범주 none): 다수결과 상한. 한 사례의 한 단계는 정확히 3회 실행의 다수결(2회 이상 통과면 통과, 2회 이상 실패면 실패, 그 밖은 미정)이고 상한 N=3 회, 한 평가의 사례 수 상한은 20(보고서의 5~20개)이에요. 상한 N 은 통과하고 N+1 은 거절해요(REQ-44, REQ-45). 대안: 5회 다수결, 사례 수 상한 10. 기본값: 3회와 20개. 대가: 3회는 싸지만 한 번의 운 나쁜 실행이 판정을 `needs_human` 으로 밀 수 있어요. 되돌리기: 상수 둘이에요.
+- D17 (제안, 되돌릴 수 있음, 범주 none): 판정이 무엇이든 `improve-eval` 의 종료 코드는 0 이고 판정은 결과의 `verdict` 필드예요(`blocked` 포함). 거절(입력 오류)만 `invalid_input` 으로 0 이 아닌 종료 코드예요. 대안: `reject`·`blocked` 는 0 이 아닌 종료 코드. 기본값: 위. 이유: 판정은 데이터이고 호출하는 워크플로가 읽어요. 되돌리기: 종료 코드만 바꾸면 돼요.
+- D18 (제안, 되돌릴 수 있음, 범주 none): 촉발 사례는 `--trigger <file>` 로 평가 폴더 밖에서 주고 평가 폴더에 쓰지 않아요(루프는 그 폴더를 쓰지 못해요, 보고서 §3.5). 수용된 촉발 사례를 회귀 세트에 더하는 일은 사용자가 고른 뒤의 별도 명령이고 이 개정에는 없어요(S4 이후). 평가 폴더가 바뀌면 `blocked` 이므로 사례를 더하고 나면 digest 를 다시 받아야 해요. 대안: 촉발 사례를 평가 폴더에 두기(루프가 쓰게 됨, 보고서의 보상 해킹 위험). 기본값: 위.
 
 ### 근거(보고서 인용, 읽은 날 2026-11-20)
 
@@ -236,6 +281,16 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 - AC-16: met — `a_link_or_a_special_file_on_the_way_is_refused_and_never_followed`: 실제 바이너리를 임시 프로젝트에서 돌려 `improve/` 링크, `improve/notes.jsonl` 링크와 이름 붙은 파이프, 상태 폴더 링크가 모두 거절되고 링크 대상과 그 밖의 파일이 그대로예요. 단위 `improve_note_a_link_and_a_pipe_are_refused_by_name` 외 5개(`cargo nextest run --locked --offline --bin moai-cli improve_note` 6개 통과).
 - AC-17: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3개 통과, `cargo nextest run --locked --offline --test help_layout` 11개 통과(골든 4개를 `MOAI_HELP_GOLDEN_WRITE=1` 로 머지된 트리에서 다시 만들었어요). `the_command_is_listed_in_the_help_and_has_an_example`, `the_command_is_listed_in_the_help_and_has_its_operations_document`.
 - AC-18: met — 뮤턴트 26개를 하나씩 걸고 이름 붙은 테스트를 슬롯에서 돌린 뒤 `git restore` 로 되돌렸고 마지막에 `git status --short` 가 비어 있어요. 아래 표에 요약했고 줄 단위 기록은 READY 노트에 있어요.
+- AC-19: met — `cargo nextest run --locked --offline --test improve_eval_cli` 21개 통과(exit 0). `listing_prints_every_case_and_one_digest_for_the_same_bytes`(id·종류·검사 수·sha-256, 같은 바이트의 다른 폴더에서 같은 `eval_digest`, 한 바이트가 바뀌면 다른 값, `TempHome::snapshot` 전후 같음. 스냅숏은 파일 바이트와 목록을 비교해요), `an_absent_folder_lists_no_case`, `twenty_cases_list_and_decide_and_twenty_one_are_refused`.
+- AC-20: met — 같은 21개 중 `a_regression_that_passed_before_and_fails_after_is_rejected_by_name`, `a_trigger_that_still_fails_is_rejected_and_every_reason_is_named`, `a_fixed_trigger_and_no_regression_is_accepted`.
+- AC-21: met — `a_missing_observation_or_a_short_phase_needs_a_human_and_never_accepts`(`exit_code` 없는 실행, 두 번뿐인 단계, 통과 1·실패 1·값 빠짐 1, 전 단계도 같음; 각 경우에 회귀를 더하면 `reject`), `a_listed_case_without_results_needs_a_human`.
+- AC-22: met — `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read`: 아홉 가지 변조가 모두 없는 결과 파일을 줘도 `blocked` 예요. 사유 코드는 `link`·`invalid_case`·`unknown_check`·`case_too_large`·`not_a_file` 이고, 파일 바이트 변경·추가·삭제 셋은 digest 값 하나로는 서로 구분할 수 없어서 `eval_digest_differs` 를 함께 써요(사유 글에 지금 케이스 수와 digest 가 들어가요). `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked`, `a_case_file_of_64_kib_is_read_and_one_byte_more_is_blocked`.
+- AC-23: met — `cargo nextest run --locked --offline --bin moai-cli improve_eval` 5개 통과(exit 0)와 CLI 의 `three_runs_decide_and_four_are_refused`, `twenty_cases_list_and_decide_and_twenty_one_are_refused`, `a_results_file_of_another_shape_is_refused`.
+- AC-24: met — 단위 `improve_eval_each_check_kind_passes_fails_and_is_undecided`(21행 표). 검사 함수 `check_run` 은 기록한 `Run` 값만 받아요.
+- AC-25: met — `advice_never_changes_the_verdict_and_is_cut_and_redacted`.
+- AC-26: met — `a_trigger_outside_the_folder_is_judged_and_not_part_of_the_digest`, `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused`.
+- AC-27: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3개 통과, `cargo nextest run --locked --offline --test help_layout` 11개 통과. 골든은 `MOAI_HELP_GOLDEN_WRITE=1` 로 다시 만들었어요(`all*` 4개만 바뀜).
+- AC-28: met — 뮤턴트 35개를 Edit 으로 하나씩 걸고 이름 붙은 테스트를 슬롯에서 돌린 뒤 `git restore` 로 되돌렸어요. 모두 exit 100(테스트 1개 실패)이고 마지막에 `git status --short` 가 비어 있어요. 아래 S3 표.
 
 | 뮤턴트 | 빨갛게 만든 테스트 | 종료 코드 |
 | --- | --- | --- |
@@ -267,3 +322,52 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 | `O_NOFOLLOW` 제거 | 단위 `improve_note_a_link_and_a_pipe_are_refused_by_name` | 101 |
 
 알려진 한계와 알려 둘 것: 변이를 걸지 않은 테스트는 단순 성공 경로와 도움말·운영 문서 목록 테스트예요(가드가 아니에요). `improve-note` 의 `kind` 허용 목록과 `by` 한도는 같은 테스트(`the_kind_the_key_the_text_and_the_observer_are_held_to_their_limits`)가 지키지만 이 둘만 따로 변이를 걸지는 않았어요. 뮤턴트 9 는 통합 테스트 대상을 걸지 않고 단위 테스트로만 확인했어요. `source` 신호 id 는 모양(1~120자, 한 줄)만 검사하고 장부에 있는지는 보지 않아요. SPEC 개정 2 의 `generation-plan` 미리보기 말은 구현하지 않았고 매니페스트의 `owned_files` 로만 대상을 가려요(매니페스트가 정본이라서요). Windows·Linux 는 `not_run`(두 테스트 대상이 unix 전용이에요).
+
+조각 S3 에서 정한 해석(개정 3 의 D13~D18 안):
+
+- 파일 변경·추가·삭제는 `eval_digest_differs` 하나예요. 입력이 digest 값 하나뿐이라서요.
+- 결과 없이 목록만 볼 때 폴더가 믿을 수 없는 상태면 판정이 없으므로 `blocked` 가 아니라 `invalid_input` 거절이에요.
+- `blocked` 출력에는 결과를 읽지 않았으므로 케이스 결과와 `plan_digest` 가 없어요.
+- 트리거는 후 단계 통과를 요구해서, 미정이거나 결과가 없으면 `reject` 예요(REQ-39 의 "does not pass after"). 폴더의 `kind:"trigger"` 케이스도 같은 규칙이고, `--trigger` 파일은 `kind` 값과 무관하게 트리거예요.
+- 전에도 실패한 `regression` 케이스는 회귀가 아니라서 `reject` 는 아니지만, 후에도 실패하면 `needs_human`(`still_failing`)이에요. REQ-41 의 "none failed" 를 "후에 실패한 것이 없음"으로 읽었어요. 판정한 케이스가 0개면 `needs_human`(`no_case`)이에요. 두 경우는 첫 GREEN 에서 `accept` 였고 자체 점검에서 고쳤어요(테스트 `nothing_judged_or_a_case_still_failing_is_never_accepted`, 고치기 전 실패 확인).
+- `--trigger` 는 폴더 판정보다 먼저 읽어서, 잘못된 트리거는 `blocked` 보다 먼저 거절돼요.
+
+| S3 뮤턴트 | 빨갛게 만든 테스트 | 종료 코드 |
+| --- | --- | --- |
+| 회귀 게이트 끔 | `a_regression_that_passed_before_and_fails_after_is_rejected_by_name` | 100 |
+| 트리거 미통과 게이트 끔 | `a_trigger_that_still_fails_is_rejected_and_every_reason_is_named` | 100 |
+| 값 없는 검사를 통과로 봄 | 단위 `improve_eval_each_check_kind_passes_fails_and_is_undecided` | 100 |
+| 값 빠짐을 `needs_human` 에서 뺌 | `a_missing_observation_or_a_short_phase_needs_a_human_and_never_accepts` | 100 |
+| digest 비교 끔 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| 폴더 링크 거절 끔 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| 케이스 링크 거절 끔 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| `O_NOFOLLOW` 제거 | `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused` | 100 |
+| 잘못된 케이스를 조용히 건너뜀 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| 모르는 검사 종류를 `invalid_case` 로 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| id 중복 허용 | `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked` | 100 |
+| 크기 상한 N+1 | `a_case_file_of_64_kib_is_read_and_one_byte_more_is_blocked` | 100 |
+| 실행 상한 3 → 4 | `three_runs_decide_and_four_are_refused` | 100 |
+| 실행 상한 3 → 2 | `three_runs_decide_and_four_are_refused` | 100 |
+| 케이스 상한 20 → 21 | `twenty_cases_list_and_decide_and_twenty_one_are_refused` | 100 |
+| 케이스 상한 20 → 19 | `twenty_cases_list_and_decide_and_twenty_one_are_refused` | 100 |
+| 한 번 통과를 다수로 봄 | `three_runs_decide_and_four_are_refused` | 100 |
+| 광고가 판정을 바꿈 | `advice_never_changes_the_verdict_and_is_cut_and_redacted` | 100 |
+| 광고 비밀 가리기 끔 | `advice_never_changes_the_verdict_and_is_cut_and_redacted` | 100 |
+| 광고 자르기 200 → 201 | `advice_never_changes_the_verdict_and_is_cut_and_redacted` | 100 |
+| 트리거 id 충돌 허용 | `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused` | 100 |
+| 목록에 없는 결과 케이스 허용 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 결과의 같은 id 두 번 허용 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 출력 줄 상한 200 → 201 | `a_results_file_past_a_limit_is_refused` | 100 |
+| 검사 경로의 `..` 허용 | 단위 `improve_eval_a_case_of_another_shape_is_named_for_what_it_is` | 100 |
+| 목록 모드의 깨진 폴더를 `blocked` 로 답함 | `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked` | 100 |
+| 폴더 자리의 파일 허용 | `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked` | 100 |
+| 일반 파일 확인 끔 | `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused` | 100 |
+| `plan_digest` 형식 확인 끔 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 결과의 모르는 필드 허용 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 결과 파일 상한 4 MiB → 8 MiB | `a_results_file_past_a_limit_is_refused` | 100 |
+| 3번이 아닌 단계도 결정 | `a_missing_observation_or_a_short_phase_needs_a_human_and_never_accepts` | 100 |
+| 폴더의 트리거 케이스를 회귀로 판정 | `a_folder_case_of_the_trigger_kind_is_judged_as_a_trigger` | 100 |
+| 케이스 0개를 통과로 봄 | `nothing_judged_or_a_case_still_failing_is_never_accepted` | 100 |
+| 후에도 실패한 회귀 케이스를 통과로 봄 | `nothing_judged_or_a_case_still_failing_is_never_accepted` | 100 |
+
+S3 의 알려진 한계: 실행 결과의 재생(모델 실행)은 이 조각의 범위가 아니라서 `not_run` 이에요(S4 의 워크플로 몫). 비UTF-8 파일 이름 케이스는 macOS 에서 만들 수 없어 테스트가 없어요. Windows·Linux 는 `not_run`(CLI 테스트가 unix 전용이에요).

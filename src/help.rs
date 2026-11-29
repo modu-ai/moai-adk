@@ -183,6 +183,7 @@ pub const GROUPS: &[Group] = &[
             ("improve-signals", false),
             ("improve-plan", false),
             ("improve-note", false),
+            ("improve-eval", false),
         ],
     },
     Group {
@@ -513,6 +514,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         "improve-note",
         &["improve-note --kind failure --key cargo --text check-was-red ."],
     ),
+    ("improve-eval", &["improve-eval ."]),
     ("claim-acquire", &["claim-acquire . < request.json"]),
     ("claim-verify", &["claim-verify . < request.json"]),
     (

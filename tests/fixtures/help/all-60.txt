@@ -301,6 +301,9 @@ Diagnose
   improve-note                     Append one observed
                                    problem to the project's
                                    notes file
+  improve-eval                     Judge recorded runs
+                                   against the evaluation
+                                   cases
 Lane and leader
   claim-acquire                    Claim a task with one
                                    Issue comment
