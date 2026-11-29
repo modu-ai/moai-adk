@@ -1,7 +1,9 @@
 //! `cleanup-plan`, `cleanup-apply`, `cleanup-revert-plan` and `cleanup-revert` (#2872 stage 1,
 //! design 6872036842, stage note 6872171920): move what an update or the Go generation left in
-//! HOME into one archive folder, only where it is proven to be a tool's own unchanged file, and
-//! move it back on request. Nothing is deleted.
+//! HOME into one archive folder under `~/.moai/cleanup`, only where it is proven to be a tool's
+//! own unchanged file, and move it back on request. Nothing is deleted. The apply and the revert
+//! take [`crate::home_write::check`] first, so on a Go HOME the home part of `moai update` runs
+//! before them.
 //!
 //! The plan lists candidates with an action, `archive` or `keep`, and a reason:
 //!
@@ -9,10 +11,11 @@
 //!   Archived when the host receipt owns the file with the bytes on disk (update-plan's
 //!   `remove_blocked` with no edit) or the Go user-asset manifest proves it.
 //! - Go sibling skills `~/.claude/skills/moai-*`: one folder each, archived only when every file
-//!   inside is proven by the Go manifest (`~/.moai/user-assets.json`) and nothing inside is a
-//!   link, a special file or a secret.
+//!   inside is proven by the Go manifest (`~/.moai/user-assets.json`, or the copy the home part
+//!   retired) and nothing inside is a link, a special file or a secret.
 //! - Go agents directly in `~/.claude/agents` whose name the manifest records; archived when the
 //!   bytes match.
+//! - A sibling skill or an agent this build installs is kept, whatever the manifest records.
 //! - `~/.moai` leftovers, only while `~/.moai` is the Go generation: a top-level entry of the
 //!   `move-to-backup` class of [`crate::home_state::SELECTIVE_TABLE`] that is an empty folder or
 //!   named `tmp-*`, `scratch` or `cache`. Every other top-level entry is listed as `keep`.
@@ -71,6 +74,18 @@ const GO_ROOTS: [(&str, &str); 2] = [
 ];
 const SIBLING_ROOTS: [&str; 1] = [".claude/skills"];
 const AGENT_ROOTS: [&str; 1] = [".claude/agents"];
+/// The base agents this build installs as `moai-<role>.md`, one per file of the package's
+/// `agents/` folder (a unit test holds the two together).
+const BASE_ROLES: [&str; 5] = ["audit", "docs", "impl", "plan", "research"];
+/// The keep reason of a skill folder or agent file this build installs: a Go list recorded
+/// before that install proves nothing about it, even for the same bytes.
+const INSTALLED: &str = "installed_by_this_build";
+
+fn installed_agent(name: &str) -> bool {
+    name.strip_prefix("moai-")
+        .and_then(|n| n.strip_suffix(".md"))
+        .is_some_and(|role| BASE_ROLES.contains(&role))
+}
 
 /// The plan's bounds; over one, the affected group is kept (fail-closed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,19 +329,30 @@ fn rel_ok(s: &str) -> bool {
         && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
+/// The Go asset list: the one in `~/.moai`, or, once the home part has retired it, the copy of
+/// the newest retire of this HOME that moved it and has not put it back.
 fn go_manifest(home: &Path) -> GoManifest {
     let moai = home.join(MOAI_DIR);
     match fs::symlink_metadata(&moai) {
-        Err(_) => return GoManifest::Absent,
         Ok(m) if !m.is_dir() => return GoManifest::Unreadable,
-        Ok(_) => {}
+        Ok(_) if exists(&moai.join(USER_ASSETS)) => {
+            return parse_manifest(read_limited(&moai, &[USER_ASSETS], USER_ASSETS_LIMIT))
+        }
+        _ => {}
     }
-    if !exists(&moai.join(USER_ASSETS)) {
+    let Some(stamp) = crate::home_retire::retire_that_moved(home, USER_ASSETS) else {
         return GoManifest::Absent;
-    }
-    let Some(v) = read_limited(&moai, &[USER_ASSETS], USER_ASSETS_LIMIT)
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-    else {
+    };
+    parse_manifest(read_limited(
+        &home.join(crate::home_retire::RETIRED_DIR),
+        &[&stamp, USER_ASSETS],
+        USER_ASSETS_LIMIT,
+    ))
+}
+
+/// The list in `bytes`; `None` is a list that could not be read as a plain file within the bound.
+fn parse_manifest(bytes: Option<Vec<u8>>) -> GoManifest {
+    let Some(v) = bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
         return GoManifest::Unreadable;
     };
     let (true, Some(files)) = (v["schema_version"].is_u64(), v["files"].as_object()) else {
@@ -623,7 +649,11 @@ fn go_items(
         for name in names(&home.join(root)) {
             if name.starts_with("moai-") {
                 let path = format!("{root}/{name}");
-                items.push(sibling_item(home, &path, manifest, busy, limits));
+                items.push(if crate::update::extra_skill::SKILLS.contains(&&*name) {
+                    Item::keep(&path, GO_SKILL, INSTALLED)
+                } else {
+                    sibling_item(home, &path, manifest, busy, limits)
+                });
             }
         }
     }
@@ -646,6 +676,10 @@ fn go_items(
             };
             if secret_name(&name) {
                 items.push(Item::keep(&path, GO_AGENT, "secret"));
+                continue;
+            }
+            if installed_agent(&name) {
+                items.push(Item::keep(&path, GO_AGENT, INSTALLED));
                 continue;
             }
             let sha = match file_sha(&home.join(&path), limits) {
@@ -797,7 +831,7 @@ fn plan_json(home: &Path, staged: &StagedPackage, p: &Plan) -> Value {
         "items": p.items.iter().map(Item::to_json).collect::<Vec<_>>(),
         "counts": {"archive": archive, "keep": p.items.len() - archive, "total": p.items.len()},
         "truncated": p.truncated,
-        "archive_root": crate::home_root::path(home).join(ARCHIVE_DIR).join("<YYYYMMDDTHHMMSSZ>").display().to_string(),
+        "archive_root": home.join(MOAI_DIR).join(ARCHIVE_DIR).join("<YYYYMMDDTHHMMSSZ>").display().to_string(),
         "apply_flag": token.as_ref().map(|t| format!("--confirm-cleanup {t}")),
         "confirm_token": token,
         "writes": false,
@@ -897,9 +931,10 @@ fn create_archive(base: &Path, stamp: &str) -> Result<(PathBuf, String)> {
     ))
 }
 
-/// The archive base `<state>/cleanup`; a link on the way is refused.
+/// The archive base `~/.moai/cleanup`, like the backups and whatever folder the state resolver
+/// gives, so nothing new is made in the earlier state folder; a link on the way is refused.
 fn archive_base(home: &Path) -> Result<PathBuf> {
-    let state = crate::home_root::path(home);
+    let state = home.join(MOAI_DIR);
     for p in [&state, &state.join(ARCHIVE_DIR)] {
         if let Ok(m) = fs::symlink_metadata(p) {
             if !m.is_dir() || m.file_type().is_symlink() {
@@ -930,6 +965,7 @@ pub fn apply(
     }
     let stamp = crate::home_state::stamp(now)?;
     let home = canonical_home(home)?;
+    crate::home_write::check(&home)?;
     let p = compute(&home, staged, &LIMITS);
     let Some(token) = p.token() else {
         return Err("the plan archives nothing; nothing was moved".into());
@@ -1053,13 +1089,23 @@ fn load_receipt(home: &Path, stamp: &str) -> Result<(PathBuf, Value)> {
             "stamp `{stamp}` is not YYYYMMDDTHHMMSSZ or YYYYMMDDTHHMMSSZ.N"
         ));
     }
-    let state = crate::home_root::path(home);
-    match fs::symlink_metadata(&state) {
-        Ok(m) if m.is_dir() => {}
-        _ => return Err(format!("{} is not a folder", state.display())),
+    // The archive is under `~/.moai`; one an earlier build made is in the state folder.
+    let states: Vec<PathBuf> = [home.join(MOAI_DIR), crate::home_root::path(home)]
+        .into_iter()
+        .filter(|s| fs::symlink_metadata(s).is_ok_and(|m| m.is_dir()))
+        .collect();
+    if states.is_empty() {
+        return Err(format!(
+            "{} is not a folder",
+            crate::home_root::path(home).display()
+        ));
     }
-    let bytes =
-        read_limited(&state, &[ARCHIVE_DIR, stamp, RECEIPT], RECEIPT_LIMIT).ok_or_else(|| {
+    let (state, bytes) = states
+        .into_iter()
+        .find_map(|s| {
+            read_limited(&s, &[ARCHIVE_DIR, stamp, RECEIPT], RECEIPT_LIMIT).map(|b| (s, b))
+        })
+        .ok_or_else(|| {
             format!(
                 "no readable cleanup receipt for {stamp} (a link or an oversized file is refused)"
             )
@@ -1159,6 +1205,7 @@ pub fn revert(home: &Path, stamp: &str, permission_reference: &str) -> Result<Va
         return Err("permission reference required".into());
     }
     let home = canonical_home(home)?;
+    crate::home_write::check(&home)?;
     let (root, mut receipt) = load_receipt(&home, stamp)?;
     let items = revert_items(&home, &root, &receipt)?;
     let bad: Vec<String> = items
@@ -1222,6 +1269,16 @@ mod tests {
             in_use: None,
             generation: "go",
         }
+    }
+
+    #[test]
+    fn the_base_roles_are_the_agent_sources_of_this_build() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("agents");
+        let sources: Vec<String> = names(&dir)
+            .into_iter()
+            .map(|n| n.trim_end_matches(".md").to_string())
+            .collect();
+        assert_eq!(sources, BASE_ROLES.map(String::from).to_vec());
     }
 
     #[test]

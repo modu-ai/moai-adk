@@ -2981,7 +2981,12 @@ pub(crate) fn main() -> ExitCode {
                 "{}",
                 moai_cli::update_tux::screen(&result, moai_cli::update_tux::asked(), &view)
             );
-            ExitCode::SUCCESS
+            // The screen shows what was done and how to undo it; a part left undone exits 1.
+            if moai_cli::update::part_left_undone(&result) {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Ok(result) => {
             // A computed delta is evidence, not audit admission; only a pure replay exits 0.
@@ -2989,7 +2994,10 @@ pub(crate) fn main() -> ExitCode {
             // (SPEC-20261117-session-trailer, audit B1). A check affected answer whose `result`
             // is not PASS (FAIL or not_run) exits 1 with the answer printed as before; a
             // `--list` answer has no `result` and exits 0 (SPEC-20261125-check-affected-exit-code).
+            // An update that did one confirmed part and could not do a later one prints both and
+            // exits 1.
             let exit = if (op == "audit.delta" && result["status"] != "pure_merge")
+                || (op == "update.run" && moai_cli::update::part_left_undone(&result))
                 || (op == "trailers.check" && result["ok"] == false)
                 || (op == "check.affected"
                     && result["result"].as_str().is_some_and(|r| r != "PASS"))

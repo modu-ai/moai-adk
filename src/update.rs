@@ -2288,6 +2288,18 @@ fn layer_asks(
     asks(cleanup, home.or(switch).or(git_hooks), writes)
 }
 
+/// Whether a run without `--confirm` reports a confirmed part it could not do beside the parts
+/// it did: the command prints that answer as it is and exits 1. A run with picked tidy items
+/// keeps exit 0 for a later part's error (SPEC-20261128-home-tidy-update-step), and so does a run
+/// with `--confirm`, whose answer is not a preview.
+pub fn part_left_undone(out: &serde_json::Value) -> bool {
+    out["mode"] == json!("preview")
+        && out["tidy_result"].is_null()
+        && ["switch_result", "git_hooks_result"]
+            .iter()
+            .any(|k| matches!(out[*k]["state"].as_str(), Some("refused" | "error")))
+}
+
 /// The `switch_result` of a switch the write check refused after the home part had run: the
 /// refusal without its "nothing was written" opening, which would be false by then.
 fn switch_not_made(refusal: &str) -> serde_json::Value {
@@ -2627,6 +2639,12 @@ fn update_command_core(
         || layer.extra_skills.writes()
         || layer.hooks.writes()
         || layer.keys.writes();
+    // The cleanup moves files: a refused HOME stops here, before its token is compared and before
+    // any other part writes. Beside the home token the run stops below with nothing written, and
+    // that message (one at a time) is the one to show.
+    if confirm_cleanup.is_some() && confirm_home.is_none() {
+        crate::home_write::check(home)?;
+    }
     let cleanup = cleanup_token(&layer, confirm_cleanup)?;
     let home_token = crate::update_home::check_token(&layer.home, confirm_home)?;
     // The switch part: its own token, like the home part; the file it writes (`path/moai`) is no
@@ -2728,11 +2746,6 @@ fn update_command_core(
             layer.plan_digest.clone()
         }
         None => {
-            // The switch refuses a HOME the write check refuses, and the cleanup moves no file of
-            // the state folder that would change that answer: stop before the cleanup writes.
-            if cleanup.is_some() && switch_token.is_some() {
-                crate::home_write::check(home)?;
-            }
             let mut out = preview();
             if let Some(t) = cleanup {
                 let r = run_cleanup(home, &staged, t, PERMISSION)?;
@@ -2746,8 +2759,7 @@ fn update_command_core(
                 out["revert_order"] = json!(revert_order(&out["revert"]));
                 out["home_result"] = r;
             }
-            // The picked tidy items run before the switch and the git hooks. Once they ran, a
-            // later failure is reported in its own result, so the way back is not lost.
+            // The picked tidy items run before the switch and the git hooks.
             if let Some(pick) = tidy_pick {
                 let r = crate::update_tidy::apply(home, pick, PERMISSION)?;
                 if let Some(command) = crate::update_tidy::revert(&r) {
@@ -2756,6 +2768,9 @@ fn update_command_core(
                 }
                 out["tidy_result"] = r;
             }
+            // Once a part has run, a later part's error is reported in its own result, so the way
+            // back is not lost; `part_left_undone` says which of these runs still exit 1.
+            let ran = cleanup.is_some() || home_token.is_some() || tidy_pick.is_some();
             if let Some(t) = switch_token {
                 match crate::home_write::check(home) {
                     // The home part is the way out of a refused HOME, so it runs unchecked. When
@@ -2766,7 +2781,7 @@ fn update_command_core(
                     }
                     _ => {
                         let r = switch::apply(home, t, &crate::audit::utc_now());
-                        let r = if tidy_pick.is_some() { part(r) } else { r? };
+                        let r = if ran { part(r) } else { r? };
                         out["revert"]["switch"] = r["revert"].clone();
                         out["revert_order"] = json!(revert_order(&out["revert"]));
                         out["switch_result"] = r;
@@ -2777,7 +2792,11 @@ fn update_command_core(
                 let r = std::env::current_dir()
                     .map_err(|_| "current directory unavailable".to_string())
                     .and_then(|cwd| apply_git_hooks(&cwd, t, &crate::audit::utc_now()));
-                let r = if tidy_pick.is_some() { part(r) } else { r? };
+                let r = if ran || switch_token.is_some() {
+                    part(r)
+                } else {
+                    r?
+                };
                 out["revert"]["git_hooks"] = r["revert"].clone();
                 out["revert_order"] = json!(revert_order(&out["revert"]));
                 out["git_hooks_result"] = r;
