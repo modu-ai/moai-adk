@@ -1,10 +1,11 @@
 //! SPEC-20261129-skill-manifest-command: `moai skill-manifest check|write`, the check and the
 //! rewrite of the skill source manifest.
 //!
-//! The cases of `tests/source_manifest_test.py` live here. Every case builds a temporary package
-//! under `skills/moai/`, runs every git and `moai` child with a clean environment and a temporary
-//! HOME, and reads or writes no real HOME. The five name prefixes are the selectors of the SPEC's
-//! verify commands: `check_`, `write_`, `joined_`, `person_` and `guard_`.
+//! The cases of the removed `tests/source_manifest_test.py` live here. Every case builds a
+//! temporary package under `skills/moai/`, runs every git and `moai` child with a clean
+//! environment and a temporary HOME, and reads or writes no real HOME. The five name prefixes are
+//! the selectors of the SPEC's verify commands: `check_`, `write_`, `joined_`, `person_` and
+//! `guard_`.
 #![cfg(unix)]
 
 mod common;
@@ -306,6 +307,20 @@ fn check_names_a_stale_entry_and_a_gone_file_and_writes_nothing() {
     assert_eq!(stale["changed"], json!([A]));
     assert_eq!(stale["dropped"], json!([B]));
     assert_eq!(p.text(), before, "check writes nothing");
+}
+
+// SPEC-20261129-manifest-python-removal AC-9: `tools/self_check.sh` runs `check` on a package
+// whose manifest may be gone, and that must not pass.
+#[test]
+fn check_without_a_manifest_fails_and_writes_nothing() {
+    let p = Package::new();
+    fs::remove_file(p.file(IN_PACKAGE)).unwrap();
+    let files = bytes_under(&p.root);
+    let home = p.home.snapshot();
+    // `refused` asserts exit 1, an error answer and a manifest that is still not there.
+    p.refused("check", &[MANIFEST]);
+    assert_eq!(bytes_under(&p.root), files);
+    assert_eq!(p.home.snapshot(), home);
 }
 
 #[test]

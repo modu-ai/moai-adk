@@ -17,4 +17,4 @@ operation `skill.manifest` · 코드 `src/ops/skill_manifest.rs`, `src/skill_man
 
 git 호출은 상속한 git 환경을 지우고 불러요. HOME, identity, 장부는 읽지 않아요.
 
-하지 않는 것: 새 항목의 `origin` 쓰기, 커밋, git 설정 쓰기. `moai check fix` 는 범위가 있고 트리가 깨끗해야 하며 해시만 다시 써요. 이 명령은 머지 중인 트리에서도 돌아요. `tools/source_manifest.py` 는 아직 남아 있고 지우는 일은 다음 조각이에요.
+하지 않는 것: 새 항목의 `origin` 쓰기, 커밋, git 설정 쓰기. `moai check fix` 는 범위가 있고 트리가 깨끗해야 하며 해시만 다시 써요. 이 명령은 머지 중인 트리에서도 돌아요.

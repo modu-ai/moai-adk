@@ -155,8 +155,8 @@ pub fn cargo_home(lane: &str, base: &Path) -> Result<(Option<PathBuf>, String), 
     })
 }
 
-/// `tools/build_folder.py` `safe`: each character outside `[A-Za-z0-9._-]` becomes `_`; an
-/// empty result, `.` and `..` refuse.
+/// The rule of `safe` in the removed `tools/build_folder.py`: each character outside
+/// `[A-Za-z0-9._-]` becomes `_`; an empty result, `.` and `..` refuse.
 fn safe(name: &str) -> Result<String, String> {
     let cleaned: String = name
         .chars()
@@ -181,8 +181,8 @@ fn base_name(path: &Path) -> String {
 }
 
 /// The build folder name of `worktree` in the repository whose git common dir is `common` (both
-/// real paths), as `tools/build_folder.py` `owner` names it: `<project>` is the primary
-/// checkout's folder name (a trailing `.git` dropped); the primary checkout, and a worktree whose
+/// real paths), as `owner` of the removed `tools/build_folder.py` named it: `<project>` is the
+/// primary checkout's folder name (a trailing `.git` dropped); the primary checkout, and a worktree whose
 /// name is `<project>` or starts with `<project>-`, use the name alone, any other worktree
 /// `<project>-<name>`.
 pub fn folder_name(common: &Path, worktree: &Path) -> Result<String, String> {
@@ -241,8 +241,8 @@ pub fn worktrees(cwd: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The user's home by the rule the rest of MoAI uses (`key_vault::home_from`): `HOME`, or on
-/// Windows `USERPROFILE` when `HOME` is unset (C-82 slot audit N1; `tools/build_folder.py`
-/// reads it the same way). It must be absolute.
+/// Windows `USERPROFILE` when `HOME` is unset (C-82 slot audit N1; the removed
+/// `tools/build_folder.py` read it the same way). It must be absolute.
 pub fn home_dir(
     home: Option<&OsStr>,
     userprofile: Option<&OsStr>,
@@ -368,8 +368,9 @@ mod tests {
     }
 
     /// C-82 slot audit N1 (Windows is a supported platform, C-89): with HOME unset, Windows
-    /// takes USERPROFILE — the rule of `key_vault::home_from`, shared, and of
-    /// `tools/build_folder.py`. HOME, when set, wins; elsewhere USERPROFILE is never read.
+    /// takes USERPROFILE — the rule of `key_vault::home_from`, shared (the removed
+    /// `tools/build_folder.py` had it too). HOME, when set, wins; elsewhere USERPROFILE is never
+    /// read.
     #[test]
     fn userprofile_stands_in_for_an_unset_home_on_windows_only() {
         let (_d, b) = base();
@@ -444,7 +445,8 @@ mod tests {
         );
     }
 
-    /// The naming of `tools/build_folder.py` `owner`, which `worktree-plan` still uses.
+    /// The naming of `owner` in the removed `tools/build_folder.py`, which `worktree-plan` still
+    /// uses.
     #[test]
     fn folder_names() {
         let common = Path::new("/r/repo/.git");
