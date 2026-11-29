@@ -32,8 +32,8 @@ use crate::apply::{publish_replace, read_opt, relative_ok};
 use crate::contract::PROTOCOL_VERSION;
 use crate::update::{
     current_install_id, host_receipt_path, load_host_receipt, now_rfc3339, projection_root,
-    refuse_state_symlinks, save_host_receipt, sha256_hex, source_files, BackupFile, HostReceipt,
-    ReplaceBackup, BACKUP_TREE, FILE_LIMIT, HOSTS,
+    save_host_receipt, sha256_hex, source_files, BackupFile, HostReceipt, ReplaceBackup,
+    BACKUP_TREE, FILE_LIMIT, HOSTS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -99,26 +99,36 @@ pub struct RestoreBackup {
 const RESTORED_RECORD: &str = "RESTORED.json";
 const REPLACED_TREE: &str = "replaced";
 
-/// The manifest's file list, only when the manifest still has the receipt's digest.
-fn backup_manifest(home: &Path, b: &ReplaceBackup) -> Option<(PathBuf, Vec<BackupFile>)> {
-    let dir = PathBuf::from(&b.dir);
-    // A backup stands in the `backups` folder of one of the HOME's state folders: the new one
-    // (SPEC-20261125-update-conflict-baseline revision 3) or the earlier one, where an earlier
-    // update made it. Both are only read; the recovery changes nothing in them but its own record.
-    let in_state_folder = |p: &Path| {
-        p.file_name().is_some_and(|n| n == "backups")
-            && p.parent().is_some_and(|s| {
-                s.parent() == Some(home)
-                    && s.file_name()
-                        .is_some_and(crate::home_root::is_state_dir_name)
-            })
-    };
-    let known = dir
-        .parent()
-        .is_some_and(|p| p == crate::home_root::path(home).join("backups") || in_state_folder(p));
-    if !known || refuse_state_symlinks(&dir, "backup").is_err() {
+/// The backup folder a receipt records, only when recovery knows its place and no symlink is on
+/// the way to it; every filesystem touch of a recorded folder goes through here, so a folder that
+/// is refused is not opened, nothing inside it is stat'ed and it reads like a missing one. Known
+/// places are `<HOME>/.moai/backups`, also while the HOME's state still resolves to the earlier
+/// folder, and the `backups` of the resolved root when that is this generation's. A folder under
+/// the earlier state folder is never one, and a link at a known place could lead into it
+/// (SPEC-20261123-home-state-retire REQ-18).
+fn known_backup_dir(home: &Path, recorded: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(recorded);
+    let parent = dir.parent()?;
+    let new = crate::home_root::MOAI_DIR;
+    let known = parent == home.join(new).join("backups")
+        || (crate::home_root::dir(home) == new
+            && parent == crate::home_root::path(home).join("backups"));
+    if !known {
         return None;
     }
+    // From HOME down, stopping at the first link: a look that starts at the folder would pass
+    // through a link above it.
+    let below_home: Vec<&Path> = dir.ancestors().take_while(|p| *p != home).collect();
+    let linked = below_home
+        .iter()
+        .rev()
+        .any(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
+    (!linked).then_some(dir)
+}
+
+/// The manifest's file list, only when the manifest still has the receipt's digest.
+fn backup_manifest(home: &Path, b: &ReplaceBackup) -> Option<(PathBuf, Vec<BackupFile>)> {
+    let dir = known_backup_dir(home, &b.dir)?;
     let manifest = dir.join("MANIFEST.json");
     let meta = fs::symlink_metadata(&manifest).ok()?;
     if !meta.is_file() || meta.len() > 16 * FILE_LIMIT {
@@ -173,7 +183,9 @@ fn classify_backup(
     };
     let Some((dir, files)) = backup_manifest(home, b) else {
         r.reason = Some(
-            if PathBuf::from(&b.dir).join("MANIFEST.json").exists() {
+            if known_backup_dir(home, &b.dir)
+                .is_some_and(|d| fs::symlink_metadata(d.join("MANIFEST.json")).is_ok())
+            {
                 "manifest_mismatch"
             } else {
                 "backup_unavailable"
@@ -234,8 +246,11 @@ fn prior_candidate(home: &Path, install_id: &str, host: &str) -> Option<(String,
         let Some(backup) = &receipt.backup else {
             continue;
         };
+        // A folder recovery does not know is not looked into, and its receipt stays a candidate:
+        // dropping it would let an older installation's backup be offered in its place.
         if receipt.status != "committed"
-            || fs::symlink_metadata(PathBuf::from(&backup.dir).join(RESTORED_RECORD)).is_ok()
+            || known_backup_dir(home, &backup.dir)
+                .is_some_and(|d| fs::symlink_metadata(d.join(RESTORED_RECORD)).is_ok())
         {
             continue;
         }
@@ -640,7 +655,7 @@ fn restore_backup_host(
         return Err("backup or projection changed since recovery-plan; nothing moved".into());
     }
     let started = now_rfc3339();
-    let dir = PathBuf::from(&backup.dir);
+    let dir = known_backup_dir(home, &backup.dir).ok_or("backup folder unavailable")?;
     let mut moved_aside: Option<String> = None;
     if rb.action == "restore_backup" {
         if fs::symlink_metadata(&root).is_ok() {
