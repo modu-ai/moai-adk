@@ -2288,6 +2288,18 @@ fn layer_asks(
     asks(cleanup, home.or(switch).or(git_hooks), writes)
 }
 
+/// The `switch_result` of a switch the write check refused after the home part had run: the
+/// refusal without its "nothing was written" opening, which would be false by then.
+fn switch_not_made(refusal: &str) -> serde_json::Value {
+    let way = refusal
+        .strip_prefix("Nothing was written. ")
+        .unwrap_or(refusal);
+    json!({
+        "state": "refused",
+        "reason": format!("The switch was not made; the home part above was applied. {way}"),
+    })
+}
+
 /// Archive the cleanup items (`update_cleanup::apply` re-plans and checks the token again).
 fn run_cleanup(
     home: &Path,
@@ -2677,6 +2689,11 @@ fn update_command_core(
             layer.plan_digest.clone()
         }
         None => {
+            // The switch refuses a HOME the write check refuses, and the cleanup moves no file of
+            // the state folder that would change that answer: stop before the cleanup writes.
+            if cleanup.is_some() && switch_token.is_some() {
+                crate::home_write::check(home)?;
+            }
             let mut out = preview();
             if let Some(t) = cleanup {
                 let r = run_cleanup(home, &staged, t, PERMISSION)?;
@@ -2691,10 +2708,20 @@ fn update_command_core(
                 out["home_result"] = r;
             }
             if let Some(t) = switch_token {
-                let r = switch::apply(home, t, &crate::audit::utc_now())?;
-                out["revert"]["switch"] = r["revert"].clone();
-                out["revert_order"] = json!(revert_order(&out["revert"]));
-                out["switch_result"] = r;
+                match crate::home_write::check(home) {
+                    // The home part is the way out of a refused HOME, so it runs unchecked. When
+                    // it leaves the HOME refused, an error here would drop its result and its
+                    // undo command and say that nothing was written.
+                    Err(refused) if home_token.is_some() => {
+                        out["switch_result"] = switch_not_made(&refused.to_string());
+                    }
+                    _ => {
+                        let r = switch::apply(home, t, &crate::audit::utc_now())?;
+                        out["revert"]["switch"] = r["revert"].clone();
+                        out["revert_order"] = json!(revert_order(&out["revert"]));
+                        out["switch_result"] = r;
+                    }
+                }
             }
             if let Some(t) = git_hooks_token {
                 let cwd = std::env::current_dir()
