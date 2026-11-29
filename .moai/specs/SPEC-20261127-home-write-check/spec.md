@@ -253,6 +253,22 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 커밋: RED `bb6daac6ad` → 구현 `f3b222dd81` → 옛 테스트 이전 `38df95e738` → operation 문서 `ba72939f79`. AC-15~AC-24 의 verify 명령을 `ba72939f79` 에서 적힌 그대로 heavy slot 안에서 돌렸고 모두 종료 0 이에요(AC-23 은 6개, 나머지는 각 1개 테스트).
 
+이 조각이 판정한 것은 AC-15~AC-24 예요. AC-1~AC-14 는 이 조각에서 판정하지 않았어요.
+
+- AC-1: not_run — 개정 3 조각의 범위 밖
+- AC-2: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
+- AC-3: not_run — 조각 3~5 전, verify 가 고를 테스트 없음
+- AC-4: not_run — 개정 3 조각의 범위 밖
+- AC-5: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
+- AC-6: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
+- AC-7: not_run — 조각 3~5 전, verify 가 고를 테스트 없음
+- AC-8: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
+- AC-9: not_run — 개정 3 조각의 범위 밖
+- AC-10: not_run — 개정 3 조각의 범위 밖
+- AC-11: not_run — 조각 3~5 전, verify 가 고를 테스트 없음
+- AC-12: not_run — 카드 전체의 마지막 판정, 조각 3~5 전
+- AC-13: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
+- AC-14: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
 - AC-15: met
 - AC-16: met
 - AC-17: met
