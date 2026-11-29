@@ -77,7 +77,7 @@ created: 2026-11-29
 
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
-| D-1 | `slot_wait` 와 `test` 는 못 읽음으로 답하고 합쳐진 `check` 를 내요. 기록을 남기는 일은 다른 카드(C-624)예요. 이 일을 맡긴 카드의 기준 1(다섯 구간)은 그 기록이 생기기 전까지 met 이 아니에요 | 리더 결정 2026-11-29(원장의 decision 노트 11393). 대기열 대기와 테스트 시간이 어디에도 남지 않아요 | C-624 가 랜딩되면 두 구간을 채워요 |
+| D-1 | `slot_wait` 와 `test` 는 못 읽음으로 답하고 합쳐진 `check` 를 내요. 기록을 남기는 일은 따로 만든 카드의 몫이에요. 이 일을 맡긴 카드의 기준 1(다섯 구간)은 그 기록이 생기기 전까지 met 이 아니에요 | 리더 결정 2026-11-29(원장의 decision 노트 11393). 대기열 대기와 테스트 시간이 어디에도 남지 않아요 | 기록이 랜딩되면 두 구간을 채워요 |
 | D-2 | `join` 은 PASS 판정부터 묶음이 조인된 시각까지예요(랜딩 차례를 기다린 시간이 들어 있어요) | 조인 자체는 1초 안이고 따로 기록되지 않아요. 남는 시각은 조인 커밋 하나예요 | 구간 이름과 정의를 바꿔요 |
 | D-3 | 백분위의 최소 표본은 5 예요 | nearest rank 의 P90 은 5개 미만에서 최댓값과 같아요 | 상수 하나 |
 | D-4 | 로그는 기본 워크트리(`git worktree list` 의 첫 항목)에서 읽어요 | 묶음 랜딩은 리더가 기본 워크트리에서 불러요 | 읽는 폴더를 바꿔요 |
@@ -86,4 +86,33 @@ created: 2026-11-29
 
 ## Result
 
-구현 전이에요.
+2026-11-29, head `dbe62c9ff2` 에서 AC 검증 명령을 적힌 그대로 슬롯(`--max 2`) 안에서 실행했어요. 각 필터는 테스트 1개를 골랐어요.
+
+- AC-1: met — `landing_parts_of_a_batch` 1 passed, 12 skipped
+- AC-2: met — `landing_parts_push` 1 passed, 12 skipped
+- AC-3: met — `landing_parts_not_read` 1 passed, 12 skipped
+- AC-4: met — `landing_parts_summary` 1 passed, 12 skipped
+- AC-5: met — `landing_parts_from_a_linked_worktree` 1 passed, 12 skipped
+
+맡긴 카드의 기준 1(다섯 구간)은 met 이 아니에요: 슬롯 대기와 테스트 시간이 기록되지 않아요(D-1, 기록은 따로 만든 카드).
+
+### 바뀐 점
+
+- RED 뒤 푸시 규칙을 좁혔어요. "랜딩 뒤 head 를 담은 첫 push" 는 fetch 로 먼저 들어왔거나 reflog 가 뒤에서 시작하면 다른 push 의 시각을 냈어요. 테스트가 그 경우 27초를 보여 줘 실패한 뒤 REQ-3 대로 고쳤어요.
+
+### 이 저장소에서 한 번 돌린 값
+
+`target/debug/moai-cli flow-measure --project . --hours 12 --now 1795944819`(2026-11-29T09:33:39Z, head `dbe62c9ff2`, 읽기 전용). 창 안 랜딩 18건이에요.
+
+| 구간 | 표본 | P50 | P90 |
+| --- | --- | --- | --- |
+| `join` | 10 | 2612 s | 6264 s |
+| `check` | 9 | 1165 s | 1503 s |
+| `preflight` | 9 | 11 s | 19 s |
+| `ledger_write` | 18 | 0 s | 1 s |
+| `push` | 18 | 6 s | 21 s |
+| `slot_wait`, `test` | 0 | 못 읽음 | 못 읽음 |
+
+- `join`·`check`·`preflight`·`ledger_write` 를 모두 읽은 9건은 합이 `pass_to_landed_sec` 와 같아요.
+- 못 읽은 값: `join` 8건(조인 커밋 없음 7, 순서 어긋남 1), `check` 9건(조인 커밋 없음 7, 덮는 PASS 로그 없음 2), `preflight` 9건(덮는 PASS 로그 없음).
+- 로그는 기본 워크트리의 `target/land-batch/` 만 읽어요. 다른 워크트리에서 돌린 묶음의 로그와 지워진 로그는 표본에 없어요.
