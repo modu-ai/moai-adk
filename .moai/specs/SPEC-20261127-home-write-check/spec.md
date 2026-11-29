@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261127-home-write-check
 title: "HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요"
-status: draft
+status: approved
 revision: 3
 created: 2026-11-27
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "승인 노트 11279(리더가 원장에 옮긴 사용자 선택): 사용자가 2026-11-29 에 리더 세션의 질문 도구에서 직접 '개정 3 승인 (추천)'을 골랐어요(대상 커밋 90a513abef, digest 는 아래 값). 함께 고른 답: D-25 는 항상 <HOME>/.moai/cleanup, D-18 의 남은 차이와 D-21~D-24 는 모두 그대로, src/main.rs(종료 코드 부분)를 쓰기 범위에 넣고 2abc74a8fe 의 변경을 인정. 이 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요. digest 는 그 커밋의 파일에서 moai spec show 로 읽은 approval_digest 예요"
+  digest: "sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd"
 ---
 
 # HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요
@@ -18,7 +23,7 @@ created: 2026-11-27
 
 이 SPEC 은 tier 2(HOME, 게이트)이고 코드 전에 사용자의 승인이 필요해요. 이 초안은 코드를 바꾸지 않아요.
 
-**개정 3 (2026-11-29, 승인 전).** 개정 2 의 승인 뒤에 두 가지가 실행으로 드러났어요. 하나, D-4 대로 정리 명령에 검사만 걸면 Go 스킬·에이전트 정리가 어느 HOME 에서도 돌 수 없어요: 정리는 `~/.moai/user-assets.json` 으로만 증명하는데 그 파일이 있으면 HOME 이 거절되고, `--confirm-home` 은 그 파일을 은퇴시켜요. 둘, `state/active-sessions.json` 이 있는 `mixed` HOME 은 정리 단계가 공유 이름 `state/` 를 통째로 남겨서 정리 뒤에도 `mixed` 이고, 안내하는 정리 토큰은 더 나오지 않아요(막다른 길). 사용자가 2026-11-29 에 고른 답(C-613 노트 11273)은 (1) 검사를 걸고 정리가 은퇴 기록의 Go 목록도 읽기, (2) Go 세션이 살아 있지 않을 때 정리 단계가 그 레지스트리 파일도 은퇴시키기예요. 같은 날 고른 종료 코드(노트 11244)도 REQ 로 적어요. 개정 3 이 바꾸는 것은 REQ-13~REQ-26, AC-16~AC-24, D-18~D-25 와 그 설계 문단이에요.
+**개정 3 (2026-11-29, 사용자 승인: 노트 11279).** 개정 2 의 승인 뒤에 두 가지가 실행으로 드러났어요. 하나, D-4 대로 정리 명령에 검사만 걸면 Go 스킬·에이전트 정리가 어느 HOME 에서도 돌 수 없어요: 정리는 `~/.moai/user-assets.json` 으로만 증명하는데 그 파일이 있으면 HOME 이 거절되고, `--confirm-home` 은 그 파일을 은퇴시켜요. 둘, `state/active-sessions.json` 이 있는 `mixed` HOME 은 정리 단계가 공유 이름 `state/` 를 통째로 남겨서 정리 뒤에도 `mixed` 이고, 안내하는 정리 토큰은 더 나오지 않아요(막다른 길). 사용자가 2026-11-29 에 고른 답(C-613 노트 11273)은 (1) 검사를 걸고 정리가 은퇴 기록의 Go 목록도 읽기, (2) Go 세션이 살아 있지 않을 때 정리 단계가 그 레지스트리 파일도 은퇴시키기예요. 같은 날 고른 종료 코드(노트 11244)도 REQ 로 적어요. 개정 3 이 바꾸는 것은 REQ-13~REQ-26, AC-16~AC-24, D-18~D-25 와 그 설계 문단이에요.
 
 ## Non-goals
 
@@ -103,7 +108,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write (조각 4, 나머지): `src/user_assets.rs`, `src/hygiene.rs`, `src/session/machine_names.rs`, `src/build_number.rs`, `src/reports_move.rs`, `src/worktree_gc.rs`, `src/home_state_retire.rs`, `src/layout.rs`, `src/hooks.rs`, `src/edit_diagnostics.rs`, `src/recovery.rs`, `src/worktree_move.rs`. 파일마다 잡은 카드가 있어서, 조각이 시작할 때 `moai card check` 를 다시 하고 잡은 카드에 먼저 물어요(Plan 의 순서).
 - write: 위 파일을 읽는 기존 테스트 중 거절 HOME 에서 쓰기 명령을 돌리던 것(`tests/update_conflict_baseline_cli.rs` 의 ac12 등)은 AC-12 의 `check affected` 가 고른 만큼만.
 - write (개정 3, 승인 뒤): `src/update_cleanup.rs`(검사, 은퇴 기록의 목록 읽기, 이 빌드가 설치하는 것 남기기), `src/home_retire.rs`(레지스트리 파일 한 항목), `src/move_journal.rs`(한 단계 안쪽 파일을 옮기고 되돌리는 데 고칠 것이 있을 때만), `tests/update_cleanup_cli.rs`, `tests/home_retire_cli.rs`, `tests/update_user_layer_cli.rs`("the way out" 주석과 정리 테스트), `tests/update_switch_cli.rs`, `tests/home_write_cli.rs`(AC-15·AC-16, 그리고 레지스트리가 남는다고 적은 `mixed_with_a_go_asset_list` 주석), 연산 문서 `docs/design-review/appendix/operations/{cleanup_plan,cleanup_apply,cleanup_revert,home_retire_plan,home_retire_apply,home_retire_revert}.md`(있는 파일만, 바뀐 동작 한 문단)
-- write (개정 3, 사용자 선택 노트 11244): `src/main.rs`(`moai update` 의 종료 코드 두 곳), `src/update.rs`. 어긋남을 적어 둬요: 승인된 개정 2 의 scope 는 `src/main.rs` 를 금지로 적었는데 head `2abc74a8fe` 가 바꿨어요. 노트 11244 는 종료 코드를 고른 것이고 scope 변경은 아니라서, 개정 3 승인이 이것도 함께 받아들이는지 정해요.
+- write (개정 3, 사용자 선택 노트 11244): `src/main.rs`(`moai update` 의 종료 코드 두 곳), `src/update.rs`. 어긋남을 적어 둬요: 승인된 개정 2 의 scope 는 `src/main.rs` 를 금지로 적었는데 head `2abc74a8fe` 가 바꿨어요. 노트 11244 는 종료 코드를 고른 것이고 scope 변경은 아니었어요. 사용자가 2026-11-29 에 "범위에 넣고 인정"을 골랐어요(노트 11279): `src/main.rs` 의 종료 코드 부분은 개정 3 의 쓰기 범위이고 `2abc74a8fe` 의 변경은 인정됐어요.
 - read-only: `src/state_root.rs`, `src/home_root.rs`, `src/home_state.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`
 - forbidden: `src/key_vault.rs`, `src/update_keys.rs`
 
@@ -181,6 +186,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 읽지 못한 쓰기(`worktree_move`, `worktree_gc` 안쪽, `layout::switched_dir_checked` 호출자, `tidy`)는 `unknown` 행으로 두어 놓치지 않게 하되, 안 읽은 것을 안전하다고 적지 않아요(D-15).
 - 계획 에이전트가 새로 찾은 사실: `home_state_retire`(`home-archive-*`)는 `classify_home` 을 아예 부르지 않고 `~/.moai/archive` 에 써요(D-3). 모델 단계는 미리보기 뒤에도 터미널에서 열려 키 금고와 `launcher.yaml` 에 써요(`update.rs:3043`).
 - (개정 3) 이 변경 전에 Go HOME 에서 만든 정리 보관은 `~/.moai-cli/cleanup` 에 있어요. `cleanup-revert` 는 `~/.moai/cleanup` 과 지금의 상태 폴더만 보고(REQ-26), 거절 HOME 에서는 이제 멈추며, 정리 단계를 마친 HOME 에서는 해석기가 `.moai` 를 가리켜 `.moai-cli` 의 옛 보관을 못 볼 수 있어요. 그런 보관은 보관 폴더의 `manifest.tsv`(원래 경로와 보관 경로)를 보고 손으로 옮겨야 해요. 해석기 부분은 코드를 읽은 것이고 실행하지 않았어요.
+- (개정 3, 후속) 사용자 항목이 남은 Go HOME 은 정리 단계 뒤 상태 폴더가 `.moai-cli` 라서 `moai update --confirm` 의 영수증 같은 상태 쓰기가 `~/.moai-cli` 를 새로 만들어요(코드 읽기, 안 돌림). `~/.moai-cli` 를 새로 만들지 않는다는 사용자 원칙과 어긋나요. 이 카드에서는 고치지 않고 후속으로 둬요: 상태 폴더를 정하는 것은 해석기이고, 해석기를 `~/.moai` 로 고정하는 C-199 가 이 결과를 이미 목표로 해요. 이 카드에서 영수증 위치를 바꾸려면 새 요구사항과 승인이 필요해요. 정리 보관만은 이 카드가 `<HOME>/.moai/cleanup` 으로 고정해요(D-25).
 - (개정 3) 거절 HOME 의 미리보기는 지금처럼 정리 목록과 토큰을 보여요(D-22). 그 토큰을 바로 치면 거절돼요.
 - (개정 3) 정리 단계 뒤에 Go 도구를 다시 실행하면 레지스트리가 새로 생겨 HOME 이 다시 `mixed` 가 되고, 그 세션을 닫은 뒤 정리 단계를 한 번 더 해야 해요.
 - (개정 3) 은퇴 폴더를 사용자가 지우면 은퇴 목록이 없어져 Go 스킬·에이전트는 `unrecorded` 로 남아요(지우지 않아요).
@@ -232,11 +238,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q10: 정리에 검사를 걸면 Go 스킬·에이전트 정리가 돌 수 없는데 어떻게 하나요? → A: 검사를 걸고 은퇴 기록의 Go 목록도 읽어요. 사용자가 골랐어요(2026-11-29, 노트 11273). 순서는 `--confirm-home` → `--confirm-cleanup` → `--confirm`.
 - Q11: `mixed` 의 막다른 길은 어떻게 푸나요? → A: Go 세션이 살아 있지 않을 때 정리 단계가 `state/active-sessions.json` 도 은퇴 폴더로 옮기고 기존 되돌리기로 되돌려요. 사용자가 골랐어요(2026-11-29, 노트 11273).
 - Q12: 부분 거절의 종료 코드는요? → A: 0 이 아닌 종료예요. 사용자가 골랐어요(2026-11-29, 노트 11244).
-- Q13: D-21~D-25 는 누가 정했나요? → A: 이 레인의 기본값이에요. 개정 3 승인 때 확인이 필요해요.
+- Q13: D-21~D-25 는 누가 정했나요? → A: 이 레인이 기본값으로 적었고, 사용자가 2026-11-29 에 개정 3 승인과 함께 확인했어요(노트 11279). D-25 는 "항상 `~/.moai/cleanup`", D-21~D-24 와 D-18 의 남은 차이(tidy 를 고른 실행의 종료 0)는 "모두 그대로"예요. 그래서 위 결정 표의 "승인 때 확인"은 끝났어요(표의 줄은 승인 digest 에 들어 있어 고치지 않았어요).
+- Q14: `--confirm` 영수증이 `.moai-cli` 로 가는 문제는 어디서 고치나요? → A: 이 카드가 아니라 후속이에요(위험 칸). 사용자가 승인 질문에서 "따로 고쳐야 한다"는 설명을 봤고(노트 11279), 맡을 곳으로 C-199 를 적은 것은 이 레인의 판단이에요.
 
 ## Result
 
-개정 3 은 승인 전이에요. 승인은 사용자가 리더를 거쳐 하고, 이 레인은 승인을 기록하지 않아요.
+개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279). 위 승인 블록은 그 선택을 이 레인이 옮겨 적은 것이에요.
 
 개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 중이에요. 조각 3~5 는 구현 전이고, AC 의 met 표시는 READY 때 줄마다 적어요. 개정 3 의 구현(AC-16~AC-22, AC-24)은 시작하지 않았어요.
 
