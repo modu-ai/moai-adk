@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261127-home-write-check
 title: "HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요"
-status: approved
-revision: 4
+status: draft
+revision: 5
 created: 2026-11-27
-approval:
-  by: user
-  at: 2026-11-29
-  basis: "C-199 노트 11326 의 선택 1(사용자가 2026-11-29 에 리더 세션의 질문 도구에서 직접 '못 찾는 대로 두기 (추천)'을 골랐고, 'C-613 AC-24 글은 C-613에서 고쳐요'가 함께 적혀 있어요)을 이 글에 옮겨 적었어요. 사용자는 개정 4 의 글이나 digest 를 직접 보지 않았어요. 글이 그 선택과 맞는지는 리더가 부모와의 diff 로 읽고 옮겨 적어도 된다고 했어요(C-613 노트 11360, 리더는 승인을 기록하지 않았어요). 이 레인은 그 선택을 직접 보지 않고 노트를 옮겨 적었어요. 개정 3 에서 승인한 나머지 글(노트 11279, digest sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd)은 바뀌지 않았어요"
-  digest: "sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c"
 ---
 
 # HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요
@@ -25,7 +20,9 @@ approval:
 
 **개정 3 (2026-11-29, 사용자 승인: 노트 11279).** 개정 2 의 승인 뒤에 두 가지가 실행으로 드러났어요. 하나, D-4 대로 정리 명령에 검사만 걸면 Go 스킬·에이전트 정리가 어느 HOME 에서도 돌 수 없어요: 정리는 `~/.moai/user-assets.json` 으로만 증명하는데 그 파일이 있으면 HOME 이 거절되고, `--confirm-home` 은 그 파일을 은퇴시켜요. 둘, `state/active-sessions.json` 이 있는 `mixed` HOME 은 정리 단계가 공유 이름 `state/` 를 통째로 남겨서 정리 뒤에도 `mixed` 이고, 안내하는 정리 토큰은 더 나오지 않아요(막다른 길). 사용자가 2026-11-29 에 고른 답(C-613 노트 11273)은 (1) 검사를 걸고 정리가 은퇴 기록의 Go 목록도 읽기, (2) Go 세션이 살아 있지 않을 때 정리 단계가 그 레지스트리 파일도 은퇴시키기예요. 같은 날 고른 종료 코드(노트 11244)도 REQ 로 적어요. 개정 3 이 바꾸는 것은 REQ-13~REQ-26, AC-16~AC-24, D-18~D-25 와 그 설계 문단이에요.
 
-**개정 4 (2026-11-29, 초안, 승인 전).** C-199 가 해석기를 `~/.moai` 하나로 고정하고 보관 명령 밖에서 `~/.moai-cli` 를 열지 않기로 해서, 개정 3 의 "상태 폴더의 옛 보관도 `cleanup-revert` 가 되돌린다"와 부딪혀요. 사용자가 2026-11-29 에 "못 찾는 대로 두기"를 골랐어요(C-199 노트 11326 의 선택 1): `cleanup-revert` 는 `~/.moai-cli/cleanup` 의 앞선 보관을 거절하고 아무것도 옮기지 않으며, 파일은 남고 `manifest.tsv` 를 보고 손으로 옮겨요. 이 수정은 이 카드가 해요(C-613 노트 11357). 개정 4 가 바꾸는 것은 REQ-26, AC-24, D-25, 위험 칸의 한 줄이에요.
+**개정 4 (2026-11-29, 승인 근거: C-199 노트 11326, C-613 노트 11360).** C-199 가 해석기를 `~/.moai` 하나로 고정하고 보관 명령 밖에서 `~/.moai-cli` 를 열지 않기로 해서, 개정 3 의 "상태 폴더의 옛 보관도 `cleanup-revert` 가 되돌린다"와 부딪혀요. 사용자가 2026-11-29 에 "못 찾는 대로 두기"를 골랐어요(C-199 노트 11326 의 선택 1): `cleanup-revert` 는 `~/.moai-cli/cleanup` 의 앞선 보관을 거절하고 아무것도 옮기지 않으며, 파일은 남고 `manifest.tsv` 를 보고 손으로 옮겨요. 이 수정은 이 카드가 해요(C-613 노트 11357). 개정 4 가 바꾸는 것은 REQ-26, AC-24, D-25, 위험 칸의 한 줄이에요.
+
+**개정 5 (2026-11-29, 초안, 승인 전).** AC-5 의 거절 HOME 가운데 `~/.moai` 가 파일인 HOME 에서 `ledger-status` 가 종료 1 이에요(남은 임시 파일 찾기가 "폴더가 아님" 오류를 그대로 올려요. 이 SPEC 의 변경 때문이 아니에요, C-613 노트 11407). 사용자가 2026-11-29 에 "한 줄 고치기, 범위 추가"를 골랐어요(C-613 노트 11410). 개정 5 가 바꾸는 것은 Scope 의 한 줄뿐이고 요구와 기준 글은 그대로예요.
 
 ## Non-goals
 
@@ -111,6 +108,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: 위 파일을 읽는 기존 테스트 중 거절 HOME 에서 쓰기 명령을 돌리던 것(`tests/update_conflict_baseline_cli.rs` 의 ac12 등)은 AC-12 의 `check affected` 가 고른 만큼만.
 - write (개정 3, 승인 뒤): `src/update_cleanup.rs`(검사, 은퇴 기록의 목록 읽기, 이 빌드가 설치하는 것 남기기), `src/home_retire.rs`(레지스트리 파일 한 항목), `src/move_journal.rs`(한 단계 안쪽 파일을 옮기고 되돌리는 데 고칠 것이 있을 때만), `tests/update_cleanup_cli.rs`, `tests/home_retire_cli.rs`, `tests/update_user_layer_cli.rs`("the way out" 주석과 정리 테스트), `tests/update_switch_cli.rs`, `tests/home_write_cli.rs`(AC-15·AC-16, 그리고 레지스트리가 남는다고 적은 `mixed_with_a_go_asset_list` 주석), 연산 문서 `docs/design-review/appendix/operations/{cleanup_plan,cleanup_apply,cleanup_revert,home_retire_plan,home_retire_apply,home_retire_revert}.md`(있는 파일만, 바뀐 동작 한 문단)
 - write (개정 3, 사용자 선택 노트 11244): `src/main.rs`(`moai update` 의 종료 코드 두 곳), `src/update.rs`. 어긋남을 적어 둬요: 승인된 개정 2 의 scope 는 `src/main.rs` 를 금지로 적었는데 head `2abc74a8fe` 가 바꿨어요. 노트 11244 는 종료 코드를 고른 것이고 scope 변경은 아니었어요. 사용자가 2026-11-29 에 "범위에 넣고 인정"을 골랐어요(노트 11279): `src/main.rs` 의 종료 코드 부분은 개정 3 의 쓰기 범위이고 `2abc74a8fe` 의 변경은 인정됐어요.
+- write (개정 5, 사용자 선택 노트 11410): `src/ledger/recover.rs` — `stale_temp` 에서 "폴더가 아님"(`NotADirectory`) 오류를 빈 목록으로 보는 그 한 줄만이에요. 이 파일의 다른 줄은 바꾸지 않아요.
 - read-only: `src/state_root.rs`, `src/home_root.rs`, `src/home_state.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`
 - forbidden: `src/key_vault.rs`, `src/update_keys.rs`
 
@@ -241,12 +239,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q11: `mixed` 의 막다른 길은 어떻게 푸나요? → A: Go 세션이 살아 있지 않을 때 정리 단계가 `state/active-sessions.json` 도 은퇴 폴더로 옮기고 기존 되돌리기로 되돌려요. 사용자가 골랐어요(2026-11-29, 노트 11273).
 - Q12: 부분 거절의 종료 코드는요? → A: 0 이 아닌 종료예요. 사용자가 골랐어요(2026-11-29, 노트 11244).
 - Q13: D-21~D-25 는 누가 정했나요? → A: 이 레인이 기본값으로 적었고, 사용자가 2026-11-29 에 개정 3 승인과 함께 확인했어요(노트 11279). D-25 는 "항상 `~/.moai/cleanup`", D-21~D-24 와 D-18 의 남은 차이(tidy 를 고른 실행의 종료 0)는 "모두 그대로"예요. 그래서 위 결정 표의 "승인 때 확인"은 끝났어요(표의 줄은 승인 digest 에 들어 있어 고치지 않았어요).
+- Q16: `~/.moai` 가 파일인 HOME 에서 `ledger-status` 가 종료 1 인 것은요? → A: 남은 임시 파일 찾기의 한 줄을 고치고 그 파일을 범위에 더해요. 사용자가 골랐어요(2026-11-29, 노트 11410). AC-5 글은 그대로예요.
 - Q15: 앞선 빌드가 `~/.moai-cli/cleanup` 에 만든 보관은 어떻게 하나요? → A: 못 찾는 대로 둬요. 사용자가 골랐어요(2026-11-29, C-199 노트 11326 의 선택 1). 코드와 단언 수정은 이 카드가 해요(C-613 노트 11357).
 - Q14: `--confirm` 영수증이 `.moai-cli` 로 가는 문제는 어디서 고치나요? → A: 이 카드가 아니라 후속이에요(위험 칸). 사용자가 승인 질문에서 "따로 고쳐야 한다"는 설명을 봤고(노트 11279), 맡을 곳으로 C-199 를 적은 것은 이 레인의 판단이에요.
 
 ## Result
 
-개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 위 노트들을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest). 그 코드와 단언은 그 뒤 커밋이에요. 조각 3 은 개정 3 에서 승인된 범위 그대로예요.
+개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)는 초안이고 승인 전이라 `src/ledger/recover.rs` 는 승인 뒤에 커밋해요. 그 코드와 단언은 그 뒤 커밋이에요. 조각 3 은 개정 3 에서 승인된 범위 그대로예요.
 
 개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3~5 는 구현 전이에요.
 
