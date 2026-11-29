@@ -325,14 +325,35 @@ fn a_fixed_trigger_and_no_regression_is_accepted() {
     let (verdict, reasons) = w.verdict(
         &results(vec![
             entry("keep", pass3(), pass3()),
-            // Already failing before: the change did not turn it red.
-            entry("other", fail3(), fail3()),
+            // Failing before and passing after is no reason against the change.
+            entry("other", fail3(), pass3()),
             entry("slip", fail3(), pass3()),
         ]),
         Some(&trigger),
     );
     assert_eq!(verdict, "accept", "{reasons:?}");
     assert!(reasons.is_empty(), "{reasons:?}");
+}
+
+/// `accept` says that cases were judged and none of them fails after the change.
+#[test]
+fn nothing_judged_or_a_case_still_failing_is_never_accepted() {
+    let empty = World::new();
+    let (verdict, reasons) = empty.verdict(&results(vec![]), None);
+    assert_eq!(verdict, "needs_human", "{reasons:?}");
+    assert!(has(&reasons, "no_case"), "{reasons:?}");
+
+    // Failing before and after is no regression, and no pass either.
+    let w = World::two_regressions();
+    let (verdict, reasons) = w.verdict(
+        &results(vec![
+            entry("keep", pass3(), pass3()),
+            entry("other", fail3(), fail3()),
+        ]),
+        None,
+    );
+    assert_eq!(verdict, "needs_human", "{reasons:?}");
+    assert_eq!(reasons, ["still_failing: other"]);
 }
 
 #[test]
