@@ -531,8 +531,11 @@ impl Fixture {
     /// only that such a path exists before it starts `python3` on it, so these make it do so
     /// without any Python file.
     fn python_bait(&self) {
+        // The removed tool stood beside the script. Its path is built at run time: it names no
+        // file of the checkout.
+        let tool = Path::new(SCRIPT).with_file_name("source_manifest.py");
         for rel in [
-            "tools/source_manifest.py",
+            tool.to_str().unwrap(),
             "tests/source_manifest_test.py",
             "tests/repo_scans_test.py",
         ] {

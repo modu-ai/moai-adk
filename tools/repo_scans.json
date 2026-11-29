@@ -975,19 +975,15 @@
     {
       "id": "source-manifest-tool-output",
       "tests": [
-        "tests/source_manifest_facts.rs::this_repository_manifest_is_what_the_tool_writes",
-        "tests/source_manifest_test.py::test_this_repository_manifest_is_what_the_tool_writes"
+        "tests/source_manifest_facts.rs::this_repository_manifest_is_what_the_tool_writes"
       ],
       "test_targets": [
         "source_manifest_facts"
       ],
-      "checks": [
-        "python3 -m unittest tests.source_manifest_test"
-      ],
       "rules": [
         "tests/source_manifest_facts.rs",
-        "tests/source_manifest_test.py",
-        "tools/source_manifest.py",
+        "src/skill_manifest.rs",
+        "src/manifest_merge.rs",
         "skills/moai/references/source-manifest.json"
       ],
       "scope": [
@@ -995,7 +991,7 @@
           "prefix": "skills/moai/"
         }
       ],
-      "rejects": "a skill package manifest other than what tools/source_manifest.py write produces from the package files (#2837)"
+      "rejects": "a skill package manifest other than what moai skill-manifest write produces from the package files (#2837)"
     },
     {
       "id": "skill-core-rules",
@@ -2845,9 +2841,6 @@
           "prefix": "tools/atlas_baseline.py"
         },
         {
-          "prefix": "tools/build_folder.py"
-        },
-        {
           "prefix": "tools/ci_scope.py"
         },
         {
@@ -2869,13 +2862,77 @@
           "prefix": "tools/smoke"
         },
         {
-          "prefix": "tools/source_manifest.py"
-        },
-        {
           "prefix": "tools/test_home_guard.sh"
         }
       ],
       "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-self-check-script",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "repo_scans_table",
+        "self_check_script"
+      ],
+      "rules": [
+        "tests/repo_scans_table.rs",
+        "tests/self_check_script.rs",
+        "tools/self_check.sh"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "Cargo.lock"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "build.rs"
+        },
+        {
+          "prefix": "docs/e2e-matrix.md"
+        },
+        {
+          "prefix": "docs/lane-loop-contract.md"
+        },
+        {
+          "prefix": "docs/message-test-isolation.md"
+        },
+        {
+          "prefix": "docs/protocol-v1.md"
+        },
+        {
+          "prefix": "skills/moai/SKILL.md"
+        },
+        {
+          "prefix": "skills/moai/references/source-manifest.json"
+        },
+        {
+          "prefix": "skills/moai/workflows"
+        },
+        {
+          "prefix": "src/ops"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        }
+      ],
+      "rejects": "a change to tools/self_check.sh or to a checked-in file tests/self_check_script.rs reads that the test did not re-run on the merge tree (SPEC-20261129-manifest-python-removal REQ-5)"
     },
     {
       "id": "test-home-guard-scratch-crate-lib",

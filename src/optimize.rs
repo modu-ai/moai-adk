@@ -341,8 +341,8 @@ fn build_folder_rows(
     Ok(rows)
 }
 
-/// C-82: the owner record that `tools/build_folder.py env` (and, until 2026-11-23, `lane-env`)
-/// wrote into an agent build folder (`<HOME>/.moai/build/<project>-<worktree>/`):
+/// C-82: the owner record that the removed `tools/build_folder.py env` (and, until 2026-11-23,
+/// `lane-env`) wrote into an agent build folder (`<HOME>/.moai/build/<project>-<worktree>/`):
 /// `schema_version` 1, the repository's `git_common_dir` and the `worktree` the folder builds,
 /// both absolute. Only read now: builds run in each worktree's own `target/`, and the folders
 /// that remain are listed here for the user to pick from.

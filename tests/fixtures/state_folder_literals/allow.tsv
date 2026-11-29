@@ -22,7 +22,6 @@ tests/bin_names_cli.rs	3	0
 tests/binary_state_cli.rs	4	0
 tests/boundary_output_scope.rs	1	0
 tests/boundary_repro.rs	2	0
-tests/build_folder_test.py	0	11
 tests/bundle_body_cli.rs	0	2
 tests/bundle_build_cli.rs	0	7
 tests/bundle_check_cli.rs	0	2
@@ -212,7 +211,6 @@ tests/revert_twice_cli.rs	1	0
 tests/review_section_cli.rs	5	0
 tests/scope_handed_off_cli.rs	1	0
 tests/scope_symlink_cli.rs	1	0
-tests/self_check_test.py	0	3
 tests/session_check_language_cli.rs	5	0
 tests/session_current_cli.rs	0	2
 tests/session_registry_cli.rs	2	0

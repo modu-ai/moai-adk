@@ -1,10 +1,11 @@
 //! SPEC-20261129-skill-manifest-command: `moai skill-manifest check|write`, the check and the
 //! rewrite of the skill source manifest.
 //!
-//! The cases of `tests/source_manifest_test.py` live here. Every case builds a temporary package
-//! under `skills/moai/`, runs every git and `moai` child with a clean environment and a temporary
-//! HOME, and reads or writes no real HOME. The five name prefixes are the selectors of the SPEC's
-//! verify commands: `check_`, `write_`, `joined_`, `person_` and `guard_`.
+//! The cases of the removed `tests/source_manifest_test.py` live here. Every case builds a
+//! temporary package under `skills/moai/`, runs every git and `moai` child with a clean
+//! environment and a temporary HOME, and reads or writes no real HOME. The five name prefixes are
+//! the selectors of the SPEC's verify commands: `check_`, `write_`, `joined_`, `person_` and
+//! `guard_`.
 #![cfg(unix)]
 
 mod common;
