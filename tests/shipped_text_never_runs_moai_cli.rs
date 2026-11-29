@@ -9,9 +9,10 @@
 //! command of the SPEC counts one passing test.
 //!
 //! SPEC-20261129-retire-moai-cli-name AC-3 (REQ-2, REQ-3, D-4, D-8): the living guides listed in
-//! `GUIDES` are read too, but only for command forms: `moai-cli` followed by a word or an option,
-//! `--bin moai-cli`, and a built binary under `debug/` or `release/`. Their paths and history keep
-//! the old name; a command form that records an earlier run is an allow list row.
+//! `GUIDES` are read too, but only for command forms: `moai-cli` followed by a word, a `<…>`
+//! placeholder or an option, `--bin moai-cli`, and a built binary under `debug/` or `release/`.
+//! Their paths and history keep the old name; a command form that records an earlier run, or the
+//! version signature line, is an allow list row.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -95,16 +96,17 @@ fn leftover(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> bool {
     remaining(path, line, rows, used).contains(WORD)
 }
 
-/// Whether `text` writes the word as something to run (D-8).
+/// Whether `text` writes the word as something to run (D-8). A `<…>` placeholder stands for a
+/// subcommand, so it counts as an argument too.
 fn command_form(text: &str) -> bool {
     text.match_indices(WORD).any(|(at, _)| {
         let before = &text[..at];
         let built = ["--bin ", "debug/", "release/"]
             .iter()
             .any(|p| before.ends_with(p));
-        let argument = text[at + WORD.len()..]
-            .strip_prefix(' ')
-            .is_some_and(|a| a.starts_with(|c: char| c.is_ascii_lowercase() || c == '-'));
+        let argument = text[at + WORD.len()..].strip_prefix(' ').is_some_and(|a| {
+            a.starts_with(|c: char| c.is_ascii_lowercase() || c == '-' || c == '<')
+        });
         built || argument
     })
 }
@@ -204,6 +206,7 @@ fn shipped_text_never_runs_moai_cli() {
     // The guide matcher: each command form is found; a path, a test id and a mention are not.
     for found in [
         "run `moai-cli update-plan <H>`",
+        "operations answer as `moai-cli <subcommand>`",
         "`moai-cli --version`",
         "cargo build --bin moai-cli",
         "BIN=target/release/moai-cli",
