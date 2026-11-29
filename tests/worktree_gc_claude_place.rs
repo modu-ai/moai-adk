@@ -299,6 +299,9 @@ fn trim_takes_only_the_build_folders_of_a_landed_worktree() {
         json!(["target/debug", "target/sep/debug"]),
         "{e}"
     );
+    // REQ-8: the sizes are measured after the decisions.
+    assert!(e["trim_bytes"].as_u64().unwrap() > 0, "{e}");
+    assert!(plan["totals"]["trim_bytes"].as_u64().unwrap() > 0, "{plan}");
     let applied = fx.apply_with(&plan, "empty");
     assert_eq!(applied["ok"], json!(true), "{applied}");
     assert!(!wt.join("target/debug").exists());
@@ -340,6 +343,8 @@ fn trim_never_becomes_a_removal_and_a_merge_commit_counts_as_work() {
     assert_eq!(plan["totals"]["remove"], json!(0), "{plan}");
 }
 
+/// The dangerous path itself: the real binary deletes in a throwaway with links in `target/`
+/// and the machine's real process and open-file tables (`real` injects none).
 #[test]
 fn trim_follows_no_link_to_a_build_folder() {
     let fx = fixture();
@@ -349,13 +354,21 @@ fn trim_follows_no_link_to_a_build_folder() {
     std::os::unix::fs::symlink(&outside, wt.join("target/away")).unwrap();
     fs::create_dir_all(wt.join("target/own")).unwrap();
     std::os::unix::fs::symlink(outside.join("debug"), wt.join("target/own/debug")).unwrap();
-    let plan = fx.plan();
+    write(&wt.join("target/hana/note.md"), "lane note\n");
+    let plan = fx.plan_with("real", &[]);
     let e = entry(&plan, &wt);
     assert_eq!(e["action"], json!("trim"), "{e}");
     assert_eq!(e["trim_paths"], json!(["target/debug"]), "{e}");
-    fx.apply_with(&plan, "empty");
+    let applied = fx.apply_with(&plan, "real");
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
     assert!(!wt.join("target/debug").exists());
     assert!(outside.join("debug/.cargo-lock").is_file());
+    assert!(outside.join("debug/deps/lib0.rlib").is_file());
+    assert!(wt.join("target/away").exists());
+    assert!(wt.join("target/own/debug").exists());
+    assert!(wt.join("target/hana/note.md").is_file());
+    assert!(fx.registered(&wt));
+    assert!(!git(&fx.project, &["branch", "--list", "lane/linked"]).is_empty());
 }
 
 // ---- REQ-3, REQ-4, REQ-10: what keeps a worktree
