@@ -26,6 +26,7 @@ parent: SPEC-20261119-lane-screen-scan
 - Q5: 시간대 없는 GLM 시각이 UTC+8 이라는 근거는요? → A: 2026-11-19 의 관측과 사용자 정정(그때 17:30:55 를 한국 시각 18:31 로 바로잡았어요)뿐이에요. Z.ai 공식 오류표는 1308·1310 의 글 꼴만 적고 `next_flush_time` 의 시간대는 적지 않아요(https://docs.z.ai/api-reference/api-code.md, 2026-11-29T08:26:58Z 읽음, sha256 863aaf0d8a7b3309e71056a5ea786a2c889d985fb65a607459a12771291446f5). 공식 문서로는 확인되지 않은 가정이에요.
 - Q6: 레인에 글은 누가 어떻게 보내나요? → A: 배포되는 `skills/moai/workflows/leader.md` 3단계는 호스트의 메시지 도구를 먼저 쓰고, `lane-send` 는 그 채널이 없거나 거절될 때만 써요. `moai` 명령은 교차 세션 메시지를 보내지 못해요.
 - Q7: 누가 이 명령을 돌리나요? → A: 리더 라운드예요. 한도에 멈춘 레인은 스스로 깨어날 수 없어요.
+- Q8: 화면을 읽은 터미널과 메시지를 받을 세션은 어떻게 잇나요? → A: 2026-11-29 에 `orca terminal list --json` 의 필드만 읽었어요(화면은 읽지 않았어요). `branch` 는 레인이 모두 primary checkout 에서 시작해 같은 값이라 쓸 수 없고, 이름 붙은 세션(리더 1개와 레인 6개)은 `title` 이 세션 이름과 같았어요. 이름 없는 세션의 `title` 은 작업 요약이었어요. 제목이 늘 세션 이름인지는 확인하지 않았어요.
 
 ## Non-goals
 
@@ -46,10 +47,10 @@ parent: SPEC-20261119-lane-screen-scan
 - REQ-6: When `--claim` is given with `--terminal` and that terminal is `due`, the command shall record the pair of terminal and reset instant and answer `claimed`.
 - REQ-7 (REQ-6): IF the pair of terminal and reset instant is already recorded, THEN `moai lane-limit-resume` shall answer `already_claimed` with the recorded time and not `claimed`, with or without `--claim`.
 - REQ-8 (REQ-6): IF `--claim` is given without `--terminal`, THEN `moai lane-limit-resume` shall refuse before any `orca` call and record nothing.
-- REQ-9 (REQ-6): The command `moai lane-limit-resume` shall create each record as a new file under the project state folder `state/lane-limit-resume/` of the repository's primary checkout, deleting and overwriting no file.
+- REQ-9 (REQ-6): The command `moai lane-limit-resume` shall create each record as a new file under the project state folder `local/state/lane-limit-resume/` of the repository's primary checkout, deleting and overwriting no file.
 - REQ-10: The command `moai lane-limit-resume` shall call `orca` only as `terminal list` and `terminal read`.
 - REQ-11 (REQ-1): IF a terminal cannot be read, or its limit row has no full date or an unknown zone, THEN `moai lane-limit-resume` shall name it as skipped with the reason and go on with the others.
-- REQ-12: The leader workflow shall run the command in each round, claim a due lane of its own project before it sends the resume line with the host's message tool, and report due, waiting and claimed lanes in the round.
+- REQ-12: Where a lane-terminal manager is configured, the leader workflow shall, in each round, run the command, send the resume line with the host's message tool only to a due lane whose terminal title is exactly one listed session name that passes the lane check, claim that terminal before the send, and report due, waiting, claimed and unmatched lanes in the round.
 
 ## Acceptance
 
@@ -65,13 +66,13 @@ parent: SPEC-20261119-lane-screen-scan
   verify: `cargo test --locked --offline --test lane_limit_resume_cli skip_`
 - AC-6 (REQ-8, REQ-9): `--terminal` 없는 `--claim` 은 `orca` 를 부르지 않고 거절돼요. 링크 워크트리에서 부른 `--claim` 의 기록은 primary checkout 의 상태 폴더에 생기고, 있던 파일은 바이트가 그대로예요.
   verify: `cargo test --locked --offline --test lane_limit_resume_cli claim_`
-- AC-7 (REQ-12): `leader.md` 의 라운드가 명령, 보내기 전 claim, 라운드 보고를 말해요. 바이트 상한은 올리지 않아요.
+- AC-7 (REQ-12): `leader.md` 의 라운드가 터미널 관리자가 있을 때의 명령, 제목과 세션 이름의 일치, 보내기 전 claim, 라운드 보고를 말해요. 바이트 상한은 올리지 않아요.
   verify: `cargo test --locked --offline --test lane_limit_resume_cli leader_`
 - AC-8 (REQ-1): 새 명령이 도움말 표와 예시 규칙을 지켜요.
   verify: `cargo test --locked --offline --bin moai-cli help_table_names_every_command_once`
 - AC-9 (REQ-1): 모든 명령이 예시를 가져요.
   verify: `cargo test --locked --offline --bin moai-cli every_command_has_examples`
-- AC-10 (REQ-10): `orca` 를 이름 부르는 파일 목록에 새 파일이 올라 있어요.
+- AC-10 (REQ-10, REQ-12): `orca` 를 이름 부르는 소스 목록에 새 파일이 올라 있고, 패키지 글(`leader.md` 포함)에는 그 단어가 늘지 않아요.
   verify: `cargo test --locked --offline --test orca_optional_3005`
 
 ## Decisions
@@ -83,6 +84,9 @@ D-1 과 D-2 는 승인할 때 정해야 해요. 아래 본문은 각각의 제�
 - D-3 이름은 `lane-limit-resume` 이에요. `lane-resume-check`·`lane-resume-note` 는 `/clear` 뒤 RESUME 노트의 명령이라 헷갈려요.
 - D-4 한 번만의 기록은 프로젝트 상태 폴더에 둬요. 터미널 목록에는 다른 저장소의 레인도 있어서, 홈에 두면 다른 프로젝트의 리더가 먼저 가져갈 수 있어요. 그래서 `--claim` 은 터미널 하나를 이름해야 하고, 리더는 자기 레인만 claim 해요.
 - D-5 기록은 보내기 전에 해요. 보내기가 실패하면 다시 넘겨지지 않고 `already_claimed` 로 보여요. 두 번 보내는 것보다 안 보내진 것이 보이는 쪽을 골랐어요.
+- D-6 D-1 제안에서 터미널과 세션은 터미널 `title` 이 호스트 목록의 세션 이름 하나와 똑같을 때만 이어요. 그렇지 않으면 아무것도 보내지 않고 알려요. 이름 없이 시작한 레인은 자동 재시작 대상이 되지 않아요. D-1 의 대안은 터미널에 직접 보내서 이 대응이 필요 없어요.
+- D-7 시각은 `lane-screen` 과 같은 `--now YYYY-MM-DDTHH:MM:SSZ`(기본: 시계)로 받아요. 테스트는 이 옵션으로 해제 전후를 만들어요.
+- D-8 기록 위치는 `state_root` 의 쓰기 경로(`local/state/lane-limit-resume/`)예요. `state` 는 이미 있는 local 종류라 `src/state_root.rs` 는 바꾸지 않아요.
 
 ## Scope
 
@@ -101,11 +105,11 @@ D-1 과 D-2 는 승인할 때 정해야 해요. 아래 본문은 각각의 제�
 1. RED: `tests/lane_limit_resume_cli.rs` 를 가짜 `orca`(`MOAI_ORCA_BIN`, `lane_send_cli.rs` 와 같은 틀)로 쓰고 실패를 확인해요. 실제 세션은 읽지도 쓰지도 않아요.
 2. `src/ops/lane_limit_resume.rs`: `lane_status::lane_screen` 의 `classify`·`parse_reset` 와 `lane_status::lane_send` 의 `Orca`·`ProcessOrca`·`read_checked`·`check_handle` 를 부르기만 해요. 상태 폴더 경로는 `state_root` 로 만들어요.
 3. 도움말 표·예시·골든(라인 리스), `orca` 파일 목록, 문서 조각, `leader.md` 와 manifest. `leader.md` 는 10228/10240 바이트라 규칙을 빼지 않고 설명 문장을 줄여야 해요.
-4. 새 가드 테스트마다 뮤턴트 한 번, `check affected --card`, READY.
+4. 새 가드 테스트마다 뮤턴트 한 번, `check affected --card`, READY. 명령이 프로세스를 시작하므로 READY 에 임시 HOME·임시 저장소·가짜 `orca` 로 명령을 실제로 돌린 결과(받은 호출 목록과 생긴 파일)를 적어요. 바뀌는 경로는 `references/audit.md` 의 tier-2 목록에 없어서 floor 는 1 이에요(D-1 제안 기준, 구현 뒤 `bundle check` 로 확인). `leader.md` 에는 `orca` 단어를 쓰지 않아요.
 
 ## Risks
 
-- R1: 실제 429 화면을 녹화한 것이 저장소에 없어요. 픽스처는 관측한 한 줄로 만든 합성 화면이에요. 줄 바꿈으로 코드와 시각이 다른 줄에 놓이면 `skipped` 가 돼요(보내지 않는 쪽). 다음 실제 멈춤에서 화면 꼴을 확인해야 해요.
+- R1: 실제 429 화면을 녹화한 것이 저장소에 없어요. 픽스처는 관측한 한 줄로 만든 합성 화면이에요. 줄 바꿈으로 코드와 시각이 다른 줄에 놓이면 `skipped` 가 돼요(보내지 않는 쪽). `[1310]` 이 대괄호로 찍히는 꼴은 화면에서 본 적이 없고 오류표의 코드에서 미룬 것이에요. 다음 실제 멈춤에서 화면 꼴을 확인해야 해요.
 - R2: 한도에 멈춘 세션에 해제 뒤 보낸 교차 세션 메시지가 새 턴을 시작하는지는 확인하지 않았어요.
 - R3: 화면에 인용된 429 줄(예: 이 일을 하는 레인의 출력)이 입력 대기 화면 아래쪽에 있으면 `due` 가 될 수 있어요. 영향은 한 터미널·한 해제 시각에 이어서 한 줄 한 번이에요.
 - R4: UTC+8 가정이 틀리면 보내는 시각이 어긋나요. 답에 가정을 적어 보이게 해요.
