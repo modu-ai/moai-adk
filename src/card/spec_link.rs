@@ -15,11 +15,13 @@
 use super::command::{actor, open_for_write};
 use super::input::{self, CardRef};
 use crate::docs_capture::{self, UserDocs};
+use crate::landcore;
 use crate::ledger;
 use crate::spec_doc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
+use std::process::Output;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -252,11 +254,11 @@ fn docs_problem(
     })
 }
 
-/// What git printed for `args` in the project folder, or an error when it failed.
-fn git_bytes(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = super::landed::git(project, args)?;
+/// What a git operation printed, or `failed` as the error when it did not succeed.
+fn printed(out: Result<Output>, failed: &str) -> Result<Vec<u8>> {
+    let out = out?;
     if !out.status.success() {
-        return Err(format!("git {} failed", args[0]));
+        return Err(failed.to_string());
     }
     Ok(out.stdout)
 }
@@ -264,20 +266,15 @@ fn git_bytes(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
 /// Whether every path `base..head` changes is below the project's SPEC folder. Renames are not
 /// followed, so a file moved into the folder counts by the path it left too.
 fn changes_only_specs(project: &Path, base: &str, head: &str) -> Result<bool> {
-    let prefix = git_bytes(project, &["rev-parse", "--show-prefix"])?;
+    let prefix = printed(
+        landcore::worktree::show_prefix(project),
+        "git rev-parse failed",
+    )?;
     let mut below = prefix.strip_suffix(b"\n").unwrap_or(&prefix).to_vec();
     below.extend_from_slice(format!("{}/", spec_doc::SPECS_DIR).as_bytes());
-    let changed = git_bytes(
-        project,
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--no-relative",
-            "-z",
-            base,
-            head,
-        ],
+    let changed = printed(
+        landcore::changed_names_from_top(project, base, head),
+        "git diff failed",
     )?;
     Ok(changed
         .split(|b| *b == 0)
@@ -288,8 +285,10 @@ fn changes_only_specs(project: &Path, base: &str, head: &str) -> Result<bool> {
 /// The entry `commit` holds at `path` (relative to the project folder): `None` when it has none,
 /// `Some(None)` when it is not a regular file, else the file's bytes.
 fn file_at(project: &Path, commit: &str, path: &str) -> Result<Option<Option<Vec<u8>>>> {
-    let at = format!("./{path}");
-    let listed = git_bytes(project, &["ls-tree", "-z", commit, "--", &at])?;
+    let listed = printed(
+        landcore::tree_entry(project, commit, path),
+        "git ls-tree failed",
+    )?;
     let line = String::from_utf8_lossy(&listed);
     let mut words = line.split_whitespace();
     let (Some(mode), Some(_), Some(object)) = (words.next(), words.next(), words.next()) else {
@@ -298,9 +297,9 @@ fn file_at(project: &Path, commit: &str, path: &str) -> Result<Option<Option<Vec
     if !matches!(mode, "100644" | "100755") {
         return Ok(Some(None));
     }
-    Ok(Some(Some(git_bytes(
-        project,
-        &["cat-file", "blob", object],
+    Ok(Some(Some(printed(
+        landcore::blob(project, object),
+        "git cat-file failed",
     )?)))
 }
 
