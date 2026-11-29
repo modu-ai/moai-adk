@@ -27,7 +27,7 @@ approval:
 
 **개정 4 (2026-11-29, 승인 근거: C-199 노트 11326, C-613 노트 11360).** C-199 가 해석기를 `~/.moai` 하나로 고정하고 보관 명령 밖에서 `~/.moai-cli` 를 열지 않기로 해서, 개정 3 의 "상태 폴더의 옛 보관도 `cleanup-revert` 가 되돌린다"와 부딪혀요. 사용자가 2026-11-29 에 "못 찾는 대로 두기"를 골랐어요(C-199 노트 11326 의 선택 1): `cleanup-revert` 는 `~/.moai-cli/cleanup` 의 앞선 보관을 거절하고 아무것도 옮기지 않으며, 파일은 남고 `manifest.tsv` 를 보고 손으로 옮겨요. 이 수정은 이 카드가 해요(C-613 노트 11357). 개정 4 가 바꾸는 것은 REQ-26, AC-24, D-25, 위험 칸의 한 줄이에요.
 
-**개정 5 (2026-11-29, 초안, 승인 전).** AC-5 의 거절 HOME 가운데 `~/.moai` 가 파일인 HOME 에서 `ledger-status` 가 종료 1 이에요(남은 임시 파일 찾기가 "폴더가 아님" 오류를 그대로 올려요. 이 SPEC 의 변경 때문이 아니에요, C-613 노트 11407). 사용자가 2026-11-29 에 "한 줄 고치기, 범위 추가"를 골랐어요(C-613 노트 11410). 개정 5 가 바꾸는 것은 Scope 의 한 줄뿐이고 요구와 기준 글은 그대로예요.
+**개정 5 (2026-11-29, 승인 근거: C-613 노트 11410·11414).** AC-5 의 거절 HOME 가운데 `~/.moai` 가 파일인 HOME 에서 `ledger-status` 가 종료 1 이에요(남은 임시 파일 찾기가 "폴더가 아님" 오류를 그대로 올려요. 이 SPEC 의 변경 때문이 아니에요, C-613 노트 11407). 사용자가 2026-11-29 에 "한 줄 고치기, 범위 추가"를 골랐어요(C-613 노트 11410). 개정 5 가 바꾸는 것은 Scope 의 한 줄뿐이고 요구와 기준 글은 그대로예요.
 
 ## Non-goals
 
@@ -250,32 +250,46 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)의 승인 블록은 노트 11410·11414 를 근거로 이 레인이 옮겨 적었어요. `src/ledger/recover.rs` 는 그 뒤 커밋이에요. 그 코드와 단언은 그 뒤 커밋이에요. 조각 3 은 개정 3 에서 승인된 범위 그대로예요.
+개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)의 승인 블록은 노트 11410·11414 를 근거로 이 레인이 옮겨 적었어요. 개정 4 의 코드와 단언은 `30f8c6941f` 에 있고, 개정 5 의 `src/ledger/recover.rs` 수정(`NotADirectory` 를 빈 목록으로 보기)은 `7344db12c5` 에 있어요.
 
-개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3~5 는 구현 전이에요.
+개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3 은 구현했고(`7344db12c5`, 리뷰와 랜딩 전), 조각 4~5 는 구현 전이에요.
 
-확인해 둔 빈틈(2026-11-29, `grep` 으로 verify 의 테스트 함수 이름을 셈): AC-1~AC-14 가운데 그 이름의 함수가 있는 것은 AC-4, AC-9, AC-10 뿐이에요(AC-1 의 `home_write` 는 이름 필터라 함수 수로는 판단하지 않았어요). AC-2, 3, 5~8, 11, 13, 14 는 그 이름의 테스트가 없어 verify 를 적힌 대로 돌리면 고를 테스트가 없어요. 이 가운데 랜딩된 조각의 동작은 다른 이름의 테스트가 확인한 부분이 있지만, AC 별 대응은 아직 확인하지 않았어요(not_run).
+확인해 둔 빈틈(2026-11-29, `7344db12c5`, `grep` 으로 verify 의 테스트 함수 이름을 찾음): verify 가 부르는 테스트 함수가 없는 것은 AC-11(`the_dangerous_path_runs_stop_and_change_nothing`) 하나예요. AC-1 의 `home_write` 는 이름 필터이고, AC-12 의 verify 는 테스트가 아니라 `moai check affected` 예요.
 
 ### 개정 3 구현 (2026-11-29)
 
 커밋: RED `bb6daac6ad` → 구현 `f3b222dd81` → 옛 테스트 이전 `38df95e738` → operation 문서 `ba72939f79` → 토큰 둘의 거절 글 `5b5349b927` → 설치 게이트 RED `26b9eb8eab` → 수정 `41c3e66544`. AC-15~AC-24 의 verify 명령을 `41c3e66544` 에서 적힌 그대로 heavy slot 안에서 돌렸고 모두 종료 0 이에요(AC-23 은 6개, 나머지는 각 1개 테스트).
 
-이 조각이 판정한 것은 AC-15~AC-24 예요. AC-1~AC-14 는 이 조각에서 판정하지 않았어요.
+이 조각이 판정한 것은 AC-15~AC-24 예요. AC-1~AC-14 는 이 조각에서 판정하지 않았어요. 기준별 지금 상태는 아래 "조각 3 구현" 절에 있어요.
 
-- AC-1: not_run — 개정 3 조각의 범위 밖
-- AC-2: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
-- AC-3: not_run — 조각 3~5 전, verify 가 고를 테스트 없음
-- AC-4: not_run — 개정 3 조각의 범위 밖
-- AC-5: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
-- AC-6: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
-- AC-7: not_run — 조각 3~5 전, verify 가 고를 테스트 없음
-- AC-8: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
-- AC-9: not_run — 개정 3 조각의 범위 밖
-- AC-10: not_run — 개정 3 조각의 범위 밖
-- AC-11: not_run — 조각 3~5 전, verify 가 고를 테스트 없음
-- AC-12: not_run — 카드 전체의 마지막 판정, 조각 3~5 전
-- AC-13: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
-- AC-14: not_run — 개정 3 조각의 범위 밖, verify 가 고를 테스트 없음
+구현하며 드러난 것:
+
+- 정리의 `~/.moai` 잔여 항목(`moai_leftover`)은 판정이 `go` 일 때만 나오는데, `go` HOME 은 이제 정리 적용이 거절돼요. 그래서 이 항목(`cache`·`scratch`·`tmp-*` 와 빈 폴더)은 `cleanup-apply` 로는 옮겨지지 않아요(미리보기에는 보여요). `cache`·`scratch`·`tmp-*` 는 홈 이름 표에서 Go 은퇴 대상이라(`src/home_layout.rs` `GoRetires`) 홈 단계가 맡는 이름이에요(이 경로를 따로 실행해 확인하지는 않았어요, not_run). 지워지는 것은 없어요.
+- Rust 표식이 있는 `mixed` HOME 에서 홈 단계를 끝내면 판정이 `rust` 쪽이 되어 상태 폴더가 `<HOME>/.moai-cli` 에서 `<HOME>/.moai` 로 바뀌어요. 임시 HOME 으로 재 보니, 그 뒤의 미리보기에는 `switch` 부분이 없고 `.moai-cli/path/moai` 의 옛 스크립트는 그대로 남았어요. 레지스트리가 없는 `mixed` HOME 도 같게 나와서 상태 폴더 판정의 기존 동작이고, REQ-18 때문에 레지스트리가 있던 HOME 에도 적용돼요. 이 SPEC 의 AC 에는 없는 경우라 여기서 고치지 않았어요.
+- `tests/update_switch_cli.rs` 의 "홈 단계 뒤 switch 거절" 두 테스트(`a_switch_refused_after_the_home_part_*`)는 레지스트리가 남는다는 전제가 REQ-18 로 사라져, Go 항목 하나를 쓰는 프로그램을 띄워 HOME 이 거절로 남게 픽스처를 바꿨어요(단언은 그대로예요).
+- `moai update --confirm-cleanup` 은 토큰 비교 전에 검사를 해요(AC-16). 그래서 앞선 "정리 + switch 일 때만 먼저 검사" 줄은 없앴어요. `--confirm-home` 과 함께 주면 검사를 건너뛰어요: 그 실행은 아무것도 쓰기 전에 "한 번에 하나씩" 거절로 끝나고, 그 글을 그대로 보여요.
+- **사용자 선택(2026-11-29, 노트 11307): 설치 동작은 그대로 둬요.** REQ-18 로 retire 미리보기에 레지스트리 항목이 생겨, 세대 표식과 레지스트리만 있는 `mixed` HOME 의 `home-install-plan` 이 `go_items_not_retired:1` 로 막혔어요(기존 테스트 `the_install_move_recheck_runs_its_own_scan` 실패). 사용자가 "설치를 막는 계산에서 Go 세션 파일 항목만 빼기"를 골랐고 `src/home_install.rs` 를 개정 3 쓰기 범위에 더했어요(위 승인 블록과 scope 글은 고치지 않았어요). 프로그램이 레지스트리를 쥐어 다른 표지 항목이 `marker_waits_for_in_use` 로 기다리면 그 항목은 여전히 설치를 막아요(`the_install_waits_for_go_items_but_not_for_the_session_registry`).
+
+### 조각 3 구현 (2026-11-29)
+
+커밋: RED `bc6d17f4d9` → 개정 5 초안 `155f62f738` → 개정 5 승인 기록 `357bb36c41` → 구현 `7344db12c5`. 각 AC 의 verify 명령을 `7344db12c5` 에서 적힌 그대로 heavy slot 안에서 돌렸어요: AC-1 은 9개, AC-2~AC-10, AC-13~AC-22, AC-24 는 각 1개, AC-23 은 6개 테스트가 통과했어요. AC-11 은 그 이름의 테스트가 없어 0개를 돌렸어요(종료 4). `moai check affected` 결과는 카드의 READY 노트에 적어요.
+
+`7344db12c5` 의 기준별 상태:
+
+- AC-1: met
+- AC-2: met
+- AC-3: not_met — 조각 4 의 명령은 아직 다루지 않았어요. 또 결정대로 레저는 제 거절 글을 그대로 쓰고(D-16) `star-ask --dismiss` 는 종료 0 이라(D-10) AC-3 의 글과 달라요
+- AC-4: met
+- AC-5: not_met — verify 테스트(호출 14개)는 통과해요. 하지만 `ledger-recover-plan` 은 거절 HOME 에서 기존 레저 거절로 멈춰요(이 SPEC 전부터의 동작이에요. `src/ledger_recover.rs` 의 `gather` 가 먼저 부르는 `src/ledger/recover.rs` 의 `queries` 와 그 뒤의 `prepare` 가 둘 다 `check_ready` 를 불러요. 코드로 읽었고 안 돌렸어요). 다른 `*-plan` 명령 대부분은 테스트 행이 아니에요. 질문은 카드에 있어요(노트 11454)
+- AC-6: met
+- AC-7: not_met — 조각 4 의 명령은 아직 다루지 않았어요
+- AC-8: met — 거절 글은 그대로이고 기존 `ledger_open` 테스트 26개가 통과해요(커밋 전 작업 트리에서 돌린 기록). `tests/card/ledger_open.rs` 의 단언 한 곳은 의도해서 바꿨어요(아래)
+- AC-9: met
+- AC-10: met
+- AC-11: not_run — 그 이름의 테스트가 아직 없어요
+- AC-12: not_run — 카드 전체의 마지막 판정이고 조각 4~5 가 남았어요
+- AC-13: met
+- AC-14: met
 - AC-15: met
 - AC-16: met
 - AC-17: met
@@ -285,12 +299,24 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-21: met
 - AC-22: met
 - AC-23: met
-- AC-24: not_run — 개정 4 승인 전이라 코드와 단언을 아직 바꾸지 않았어요(개정 3 글의 AC-24 는 `41c3e66544` 에서 통과했어요)
+- AC-24: met — 개정 4(`30f8c6941f`): 앞선 보관은 거절하고 아무것도 옮기지 않아요
 
-구현하며 드러난 것:
+의도해서 고친 기존 테스트(AC-12):
 
-- 정리의 `~/.moai` 잔여 항목(`moai_leftover`)은 판정이 `go` 일 때만 나오는데, `go` HOME 은 이제 정리 적용이 거절돼요. 그래서 이 항목(`cache`·`scratch`·`tmp-*` 와 빈 폴더)은 `cleanup-apply` 로는 옮겨지지 않아요(미리보기에는 보여요). `cache`·`scratch`·`tmp-*` 는 홈 이름 표에서 Go 은퇴 대상이라(`src/home_layout.rs` `GoRetires`) 홈 단계가 맡는 이름이에요(이 경로를 따로 실행해 확인하지는 않았어요, not_run). 지워지는 것은 없어요.
-- Rust 표식이 있는 `mixed` HOME 에서 홈 단계를 끝내면 판정이 `rust` 쪽이 되어 상태 폴더가 `<HOME>/.moai-cli` 에서 `<HOME>/.moai` 로 바뀌어요. 임시 HOME 으로 재 보니, 그 뒤의 미리보기에는 `switch` 부분이 없고 `.moai-cli/path/moai` 의 옛 스크립트는 그대로 남았어요. 레지스트리가 없는 `mixed` HOME 도 같게 나와서 상태 폴더 판정의 기존 동작이고, REQ-18 때문에 레지스트리가 있던 HOME 에도 적용돼요. 이 SPEC 의 AC 에는 없는 경우라 여기서 고치지 않았어요.
-- `tests/update_switch_cli.rs` 의 "홈 단계 뒤 switch 거절" 두 테스트(`a_switch_refused_after_the_home_part_*`)는 레지스트리가 남는다는 전제가 REQ-18 로 사라져, Go 항목 하나를 쓰는 프로그램을 띄워 HOME 이 거절로 남게 픽스처를 바꿨어요(단언은 그대로예요).
-- `moai update --confirm-cleanup` 은 토큰 비교 전에 검사를 해요(AC-16). 그래서 앞선 "정리 + switch 일 때만 먼저 검사" 줄은 없앴어요. `--confirm-home` 과 함께 주면 검사를 건너뛰어요: 그 실행은 아무것도 쓰기 전에 "한 번에 하나씩" 거절로 끝나고, 그 글을 그대로 보여요.
-- **사용자 선택(2026-11-29, 노트 11307): 설치 동작은 그대로 둬요.** REQ-18 로 retire 미리보기에 레지스트리 항목이 생겨, 세대 표식과 레지스트리만 있는 `mixed` HOME 의 `home-install-plan` 이 `go_items_not_retired:1` 로 막혔어요(기존 테스트 `the_install_move_recheck_runs_its_own_scan` 실패). 사용자가 "설치를 막는 계산에서 Go 세션 파일 항목만 빼기"를 골랐고 `src/home_install.rs` 를 개정 3 쓰기 범위에 더했어요(위 승인 블록과 scope 글은 고치지 않았어요). 프로그램이 레지스트리를 쥐어 다른 표지 항목이 `marker_waits_for_in_use` 로 기다리면 그 항목은 여전히 설치를 막아요(`the_install_waits_for_go_items_but_not_for_the_session_registry`).
+- `tests/card/ledger_open.rs`: 레저가 없는 거절 HOME 에서 쓰기용 열기가 `absent`·`io` 대신 `home_not_ready` 로 답해요. 읽기 전용 열기와 "아무것도 만들지 않아요" 단언은 그대로예요. 근거는 D-16 과 Scope 의 기존 테스트 줄이에요.
+- `tests/language_set_cli.rs`: Go `~/.moai` 경우가 이제 쓰기 검사의 거절 글과 0 이 아닌 종료를 기대해요.
+- `tests/key_vault_cli.rs`: 상태 폴더가 링크인 경우에 Go 표식을 쓰지 않아요. 그래서 거절하는 것은 링크예요.
+
+조각 3 에서 드러난 것과 빈틈:
+
+- 레저가 없는 거절 HOME 이나 HOME 폴더가 없을 때, card 쓰기가 이제 등록 안내 대신 `home_not_ready` 로 답해요. 어느 쪽이든 아무것도 쓰지 않아요. `.moai` 가 링크면 전처럼 링크 거절이 먼저예요.
+- `moai card sweep --dry-run` 은 레저를 쓰기용으로 열어서 거절 HOME 에서는 이제 거절돼요(D-16). 따로 테스트로 돌리지는 않았어요.
+- claim 저널은 HOME 으로 옮겨진 것만 검사해요. 클론 쪽 저널은 검사하지 않아요.
+- `--yes` 없는 `key-remove` 는 검사 없는 미리보기로 남고, 검사는 yes 뒤에 돌아요. `key-set` 은 이제 터미널 검사와 `--prompt` 검사보다 먼저 거절 HOME 을 거절해요.
+- 거절 HOME 에서 `ReportConsent::store`, `key-remove` 의 대화형 yes, `key-set --prompt` 를 돌리는 테스트는 없어요.
+- 설치 스크립트: Go HOME 같은 거절 HOME 에서 `install/install.sh`(약 204~206줄)와 `install/install.ps1`(약 578~583줄)은 이 moai 에 `language-set` 이 없거나 코드를 받지 않는다고 경고해서 원인을 잘못 말해요. 설치 스크립트를 맡는 쪽의 후속이에요.
+- `docs/design-review/appendix/operations/language_set.md` 와 `install/README.md` 는 거절 HOME 을 말하지 않아요. 이 SPEC 의 문서 목록 밖이에요.
+- `docs/design-review/appendix/operations/cleanup_revert_plan.md:5` 는 아직 영수증을 `<상태 폴더>/cleanup` 아래에서 읽는다고 적어요(개정 4 부터 맞지 않아요). 문서 목록 밖이에요(C-613 노트 11414).
+- Windows 와 Linux 는 안 돌렸어요(not_run).
+- 설치 주의: 이 변경을 설치하면 `go` 나 `mixed` 로 판정되는 실제 HOME 은 정리 단계를 돌릴 때까지 모든 card 쓰기를 거절해요. 리더는 설치하기 전에 HOME 판정을 읽어요.
+- 위험한 길: AC-3, AC-13, AC-14 테스트가 실제 바이너리를 임시 HOME 에서 거절 상태 넷과 링크인 상태 폴더(HOME 안 폴더를 가리킴)에 돌렸어요. AC-11 자체의 다섯 경우는 안 돌렸어요(not_run).
