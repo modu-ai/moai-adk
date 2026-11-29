@@ -671,9 +671,15 @@ fn lay_bin_names(home: &TempHome) -> PathBuf {
     exe
 }
 
-/// A private legacy key file in the earlier folder, for the key import and the keys layer.
-fn legacy_key(home: &TempHome) {
-    let path = home.path().join(HOME_STATE_DIR).join(".env.glm");
+/// A private legacy key file in the state folder `dir`, for the key import and the keys layer.
+///
+/// A ready HOME gets it in `MOAI_DIR`, the one place every build reads it from; that turns a
+/// `none` or `empty` HOME into `unknown` before the command runs, and the rows of these two
+/// commands assert nothing that depends on the generation. A refused HOME gets it in the
+/// earlier folder, which leaves its generation as it is (`MOAI_DIR` may be a file or absent
+/// there); the check refuses before any key is read.
+fn legacy_key(home: &TempHome, dir: &str) {
+    let path = home.path().join(dir).join(".env.glm");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "GLM_API_KEY=DUMMY-VALUE-1\n").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -991,7 +997,7 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
             step(package, &["key-remove", "glm", "--yes", "--shared"])
         }
         "key-import-apply" => {
-            legacy_key(home);
+            legacy_key(home, if ready { MOAI_DIR } else { HOME_STATE_DIR });
             let plan = result_of(home, &package.exe, &["key-import-plan", "glm", "--shared"]);
             step(
                 package,
@@ -1008,7 +1014,7 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
         }
         "keys-revert" => {
             let receipt = if ready {
-                legacy_key(home);
+                legacy_key(home, MOAI_DIR);
                 let preview = result_of(home, &package.exe, &["update"]);
                 let digest = text_of(&preview["plan_digest"]);
                 let applied = result_of(home, &package.exe, &["update", "--confirm", &digest]);
@@ -1256,7 +1262,7 @@ fn plan_and_preview_commands_still_answer_on_a_refused_home() {
         let home = refused_home(name, make);
         let h = home_str(&home);
         let project = home.project(PROJECT_ID).to_str().unwrap().to_string();
-        legacy_key(&home);
+        legacy_key(&home, HOME_STATE_DIR);
         assert_eq!(classify_home(home.path()).generation, name);
         let mut gate = strings(&["gate-schedule-plan"]);
         gate.extend(gate_entry(&home));
