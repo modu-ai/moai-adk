@@ -41,17 +41,13 @@ pub const MOAI_DIR: &str = ".moai";
 /// The Rust generation marker inside `.moai/` that every writer writes (decision D1), with
 /// `"generation": "moai"` ([`NEW_GENERATION`]). #2871 marker rename (leader decision 6886824285
 /// item 2): the writers flipped to this name after the readers learned both; an existing
-/// [`LEGACY_MARKER`] is read, never rewritten, renamed or deleted. The one exception (leader
-/// audit 6900128841 B1): `home-install-apply` and `home-install-revert` of an install an
-/// earlier build began write, find and move the marker under the name that goes with the
-/// `generation` in its saved bytes, so a resumed install ends with `moai-cli.json` and its
-/// revert takes that file into the journal folder.
+/// [`LEGACY_MARKER`] is read, never rewritten, renamed or deleted.
 pub const RUST_MARKER: &str = NEW_MARKER;
 /// The marker name of this generation, paired with [`NEW_GENERATION`].
 pub const NEW_MARKER: &str = "moai.json";
-/// The earlier marker name, paired with [`LEGACY_GENERATION`]. Read by every reader; written
-/// or moved only by `home-install-apply`/`home-install-revert` for an install an earlier build
-/// began (see [`RUST_MARKER`]).
+/// The earlier marker name, paired with [`LEGACY_GENERATION`]. Read by every reader; no command
+/// writes it. The mover that still did, for an install an earlier build began, was removed
+/// (SPEC-20261123-home-state-retire, REQ-24).
 pub const LEGACY_MARKER: &str = "moai-cli.json";
 /// `"generation"` inside [`LEGACY_MARKER`].
 pub const LEGACY_GENERATION: &str = "moai-cli";
@@ -1316,8 +1312,8 @@ mod tests {
         out
     }
 
-    /// #2871 U3c: the marker `home-install-apply` writes is the schema-2 marker the HOME verdict
-    /// reads, and it carries the install stamp; a project root refuses it as `newer`.
+    /// #2871 U3c: the marker an earlier build's HOME install wrote is the schema-2 marker the HOME
+    /// verdict reads, and it carries the install stamp; a project root refuses it as `newer`.
     #[test]
     fn the_home_marker_bytes_make_a_home_rust_first() {
         let bytes = home_marker_bytes("home-install-apply", "20261114T120000Z");

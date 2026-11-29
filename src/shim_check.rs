@@ -135,7 +135,8 @@ fn line_sets_oneshot(line: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// `~/go/bin/moai` on the author's machine (the name-switch shim), verbatim.
+    /// `~/go/bin/moai` on the author's machine (the name-switch shim), verbatim except for two
+    /// folder names: its two `path/` lines named the earlier state folder and say `.moai` here.
     const REAL_SHIM: &str = r####"#!/bin/sh
 # MoAI name-switch shim, installed 2026-11-10 by the ADK leader on the user's instruction
 # ("use the name moai for the Rust build, keep Go as moai.old").
