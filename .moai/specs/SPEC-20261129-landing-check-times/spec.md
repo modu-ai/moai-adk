@@ -2,7 +2,7 @@
 id: SPEC-20261129-landing-check-times
 title: "land-batch records the slot wait and the test step time of each wide check"
 status: draft
-revision: 1
+revision: 2
 created: 2026-11-29
 ---
 
@@ -19,6 +19,8 @@ created: 2026-11-29
 - REQ-3: `test_step_sec` shall be the whole seconds, rounded down, of the wall time of the `test` step, the build of the test binaries included, and null when that step did not run.
 - REQ-4 (REQ-1): If the record cannot be written, then the `land-batch` command shall give the same check result and land the same heads as it does without the record.
 - REQ-5: The `land-batch` command shall leave the bytes of the `.log`, the answer of `moai check affected`, its summary line, `summary.txt` and its step logs as they are.
+- REQ-6: The `flow-measure` command shall report `slot_wait` and `test` of a landing, outside the sum of the four parts, from `slot_wait_sec` and `test_step_sec` of the time record that shares the stem of the batch log it takes as the end of that landing's check.
+- REQ-7 (REQ-6): If the record is missing, cannot be read, holds null for a part or is older than its log, then the `flow-measure` command shall answer that part as not read with the reason and never as zero.
 
 ## Acceptance
 
@@ -28,12 +30,14 @@ created: 2026-11-29
 - AC-4 (REQ-1, REQ-2, REQ-3): a part the run did not reach is null and every run has its own record · verify: `cargo test --locked --offline --test card card_land_batch_cli::times_a_run_that_stops_early_records_null_for_what_it_did_not_reach`
 - AC-5 (REQ-4): a record that cannot be written changes nothing · verify: `cargo test --locked --offline --test card card_land_batch_cli::times_a_record_that_cannot_be_written_changes_nothing`
 - AC-6 (REQ-5): the answer and the step entries of `check affected` hold no timing key · verify: `cargo test --locked --offline --test check_affected_one_slot the_answer_and_step_keys_of_a_run_hold_no_timing`
+- AC-7 (REQ-6): a landing with a record reports both parts and a window summarises them, and the four parts still add up · verify: `cargo test --locked --offline --test flow_measure_cli landing_parts_time_record_is_read_beside_the_log`
+- AC-8 (REQ-7): a missing, unreadable, null or older record gives not read with the reason · verify: `cargo test --locked --offline --test flow_measure_cli landing_parts_time_record_that_cannot_be_used_is_not_read`
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261129-landing-check-times/`, `src/check_affected.rs`, `src/card/land/batch.rs`, `tests/card/card_land_batch_cli.rs`, `tests/check_affected_one_slot.rs`
-- read-only: `src/heavy_slot.rs`, `src/card/land/sync.rs`, `src/ops/check.rs`, `src/flow_measure.rs`
-- forbidden: 체크가 돌리는 것이나 판정의 변경, 랜딩 동작 변경, `.log` 형식 변경, 새 명령이나 옵션, 파일 삭제
+- write: `.moai/specs/SPEC-20261129-landing-check-times/`, `src/check_affected.rs`, `src/card/land/batch.rs`, `tests/card/card_land_batch_cli.rs`, `tests/check_affected_one_slot.rs`, `src/flow_measure.rs`, `src/ops/flow_measure.rs`, `tests/flow_measure_cli.rs`, `docs/design-review/appendix/operations/flow_measure.md`
+- read-only: `src/heavy_slot.rs`, `src/card/land/sync.rs`, `src/ops/check.rs`
+- forbidden: 체크가 돌리는 것이나 판정의 변경, 랜딩 동작 변경, `.log` 형식 변경, 새 명령이나 옵션, 파일 삭제, `flow-measure` 의 쓰기
 
 ## Plan
 
@@ -41,7 +45,7 @@ created: 2026-11-29
 2. `check affected` 응답의 키를 고정하는 characterization 테스트를 먼저 커밋해요(지금 코드에서 통과).
 3. RED: AC-1 ~ AC-5 의 테스트. AC-5 는 변경 전에도 통과하는 guard 테스트예요.
 4. GREEN: `check_affected::run_timed` 가 시간을 프로세스 안에서만 돌려주고, `land-batch` 의 `run_check` 가 파일을 써요. `check_affected::run` 은 그 호출 하나뿐이라 지워요.
-5. 읽는 쪽(`moai flow-measure`)은 그 명령의 랜딩 구간 코드가 통합 브랜치에 들어온 뒤 revision 을 올려 이 SPEC 에 더해요.
+5. 읽는 쪽(revision 2): 랜딩 구간 코드가 통합 브랜치에 들어와 그 tip 을 머지한 뒤, RED 로 AC-7·AC-8 을 쓰고 `flow-measure` 가 기록을 읽게 해요. 도움말과 문서에 `test` 가 테스트 바이너리 빌드를 포함한다고 적어요.
 6. 확인: `moai check affected --card`.
 
 ## Interview
@@ -71,6 +75,8 @@ created: 2026-11-29
 | D-2 | `heavy_slot.rs` 를 바꾸지 않고 슬롯을 잡는 호출의 앞뒤로 재요 | 대기 코드를 건드리지 않아요. 한도와 리더 등록을 읽는 시간이 들어가지만 초 단위에서는 보이지 않을 것으로 봐요(재지 않음) | `hold_ordered` 안에서 재요 |
 | D-3 | 초는 내림이에요 | 0 이 실제로 잰 값으로 남아요 | 반올림 |
 | D-4 | 기록 쓰기 실패는 무시해요 | 측정이 게이트를 바꾸면 안 돼요 | 경고를 더해요 |
+| D-5 | `flow-measure` 는 로그보다 오래된 기록을 쓰지 않아요 | 같은 stem 을 다시 쓴 실행에서 쓰기가 실패하면 옛 기록이 남아요 | 확인을 빼요 |
+| D-6 | SPEC-20261129-flow-measure-landing-parts 의 REQ-4(`slot_wait`·`test` 는 못 읽음)를 기록이 있는 랜딩에 한해 바꿔요 | 이제 기록이 있어요 | 이 SPEC 을 되돌려요 |
 
 ## Result
 
