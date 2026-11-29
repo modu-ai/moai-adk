@@ -30,6 +30,7 @@ use crate::card::drift::{self, SyncRow};
 use crate::card::follow;
 use crate::card::guard;
 use crate::card::landed::{self, Containment, RefMove};
+use crate::landcore;
 use crate::ledger::workflow::LEADER_BY;
 use crate::ledger::WriteLedger;
 use crate::spec_doc;
@@ -194,11 +195,8 @@ fn make_merge(
     tip: &str,
     from_tip: &str,
 ) -> Result<String> {
-    let out = landed::git(
-        project,
-        &["merge-tree", "--write-tree", "--no-messages", tip, from_tip],
-    )
-    .map_err(|why| unchanged(format!("join_failed: {why}")))?;
+    let out = landcore::merge_tree(project, tip, from_tip)
+        .map_err(|why| unchanged(format!("join_failed: {why}")))?;
     match out.status.code() {
         Some(0) => {}
         Some(1) => {
@@ -227,20 +225,7 @@ fn make_merge(
         from_tip,
         &batch::trailers(project, req.session, req.spec),
     );
-    let made = super::check::git_text(
-        project,
-        &[
-            "commit-tree",
-            tree,
-            "-p",
-            tip,
-            "-p",
-            from_tip,
-            "-m",
-            &message,
-        ],
-    )
-    .map_err(|why| {
+    let made = landcore::commit_tree(project, tree, tip, from_tip, &message).map_err(|why| {
         unchanged(format!(
             "join_failed: the merge commit cannot be made: {why}"
         ))
@@ -346,7 +331,7 @@ fn answer(f: &Facts<'_>) -> Value {
 /// `git rev-list --count <branch>..<from>` read now (`None` when git cannot say).
 fn behind_count(project: &Path, full: &str, from: &str) -> Option<u64> {
     let range = format!("{full}..refs/heads/{from}");
-    let out = landed::git(project, &["rev-list", "--count", &range]).ok()?;
+    let out = landcore::commit_count(project, &range).ok()?;
     if !out.status.success() {
         return None;
     }

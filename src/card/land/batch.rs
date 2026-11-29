@@ -29,6 +29,7 @@
 use super::LandRequest;
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
+use crate::landcore;
 use crate::ledger::workflow::LEADER_BY;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -316,16 +317,7 @@ fn join(
             });
             continue;
         }
-        let tree = match super::check::git_text(
-            project,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--no-messages",
-                &cursor,
-                &item.head,
-            ],
-        ) {
+        let tree = match landcore::merge_tree_text(project, &cursor, &item.head) {
             Ok(text) => text.lines().next().unwrap_or("").trim().to_string(),
             Err(why) => {
                 bad.push((item.clone(), format!("join_failed: {why}")));
@@ -338,27 +330,15 @@ fn join(
             short(&item.head),
             trailers(project, session, &item.spec)
         );
-        let commit = super::check::git_text(
-            project,
-            &[
-                "commit-tree",
-                &tree,
-                "-p",
-                &cursor,
-                "-p",
-                &item.head,
-                "-m",
-                &message,
-            ],
-        )
-        .map_err(|why| {
-            format!(
-                "join_failed: the merge commit of {} cannot be made: {why}",
-                item.name
-            )
-        })?
-        .trim()
-        .to_string();
+        let commit = landcore::commit_tree(project, &tree, &cursor, &item.head, &message)
+            .map_err(|why| {
+                format!(
+                    "join_failed: the merge commit of {} cannot be made: {why}",
+                    item.name
+                )
+            })?
+            .trim()
+            .to_string();
         cursor = commit.clone();
         out.push(Candidate {
             item: item.clone(),
@@ -392,7 +372,7 @@ pub(super) fn run_check(
     let work = base.join(format!("{}-{number}", short(last)));
     let log = base.join(format!("{}-{number}.log", short(last)));
     let work_text = work.to_string_lossy().to_string();
-    super::check::git_text(project, &["worktree", "add", "--detach", &work_text, last])
+    landcore::worktree::add_detached(project, &work_text, last)
         .map_err(|why| format!("check_not_started: the private worktree cannot be made: {why}"))?;
     let range = format!("{tip}..{last}");
     let result = match check {
@@ -442,8 +422,8 @@ pub(super) fn run_check(
         && matches!(result, Ok(0))
         && read_run_receipt(&work, last).is_some_and(|line| receipt_covers(&line, last));
     // The worktree is the run's own: git removes it with its checkout.
-    let _ = super::check::git_text(project, &["worktree", "remove", "--force", &work_text]);
-    let _ = super::check::git_text(project, &["worktree", "prune"]);
+    let _ = landcore::worktree::remove(project, &work_text);
+    let _ = landcore::worktree::prune(project);
     result.map(|exit| Run {
         exit,
         log,

@@ -14,7 +14,7 @@ use common::home::TempHome;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Read as _;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -546,4 +546,318 @@ fn the_mover_commands_are_gone() {
     let v = envelope_of(&out);
     assert_eq!(v["ok"], json!(true), "{v}");
     assert_eq!(v["result"]["action"], json!("register"), "{v}");
+}
+
+// ---- 7. the backup folder a recovery's receipt records (REQ-18) -------------------------------
+
+/// A HOME whose Claude skill folder a confirmed update backed up and replaced.
+///
+/// Every command gets the canonical HOME: the update records the backup folder under it, so a
+/// folder planted under another spelling of the same HOME would read as unknown for the wrong
+/// reason.
+struct Replaced {
+    h: TempHome,
+    home: PathBuf,
+    /// This build's installation id.
+    id: String,
+    /// The backup folder the receipt records.
+    backup: PathBuf,
+}
+
+/// The `result` of one command run with `home` as HOME and `stdin` as its standard input.
+fn result_in(h: &TempHome, home: &Path, args: &[&str], stdin: Option<&Value>) -> Value {
+    let mut child = h
+        .command(args)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir(home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let bytes = stdin.map(Value::to_string).unwrap_or_default();
+    common::feed_stdin(&mut child, bytes.as_bytes());
+    let envelope = envelope_of(&child.wait_with_output().unwrap());
+    assert_eq!(envelope["ok"], json!(true), "{args:?}: {envelope}");
+    envelope["result"].clone()
+}
+
+/// The `claude` row of a plan's `hosts`.
+fn claude_host(plan: &Value) -> Value {
+    plan["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["host"] == json!("claude"))
+        .unwrap_or_else(|| panic!("no claude host: {plan}"))
+        .clone()
+}
+
+fn replaced_by_an_update() -> Replaced {
+    let (h, _) = home_with_earlier_folder();
+    let home = fs::canonicalize(h.path()).unwrap();
+    let stage_dir = tempfile::tempdir().unwrap();
+    let stage = fs::canonicalize(stage_dir.path()).unwrap();
+    plant(
+        &stage.join("SKILL.md"),
+        "---\nname: moai\ndescription: fixture package\n---\n# MoAI\nrust\n",
+    );
+    plant(&stage.join("references/routes.json"), "{\"routes\":1}\n");
+    let skill = home.join(".claude/skills/moai");
+    plant(
+        &skill.join("SKILL.md"),
+        "---\nname: moai\n---\n# Go-era MoAI\n",
+    );
+    plant(&skill.join("modules/run.md"), "go run module\n");
+
+    let (home_s, stage_s) = (home.to_str().unwrap(), stage.to_str().unwrap());
+    let plan = result_in(&h, &home, &["update-plan", home_s, stage_s], None);
+    let token = claude_host(&plan)["backup_then_replace"]["confirm_token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no replace offer: {plan}"))
+        .to_string();
+    result_in(
+        &h,
+        &home,
+        &[
+            "update-apply",
+            home_s,
+            stage_s,
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+            "--confirm-backup-replace",
+            &token,
+        ],
+        Some(&plan),
+    );
+
+    let installations = moai_cli::home_root::path(&home).join("installations");
+    let mut ids: Vec<String> = fs::read_dir(&installations)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let id = ids.remove(0);
+    let mut r = Replaced {
+        h,
+        home,
+        id,
+        backup: PathBuf::new(),
+    };
+    let receipt = r.receipt(&r.id);
+    r.backup = PathBuf::from(
+        receipt["backup"]["dir"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no backup in the receipt: {receipt}")),
+    );
+    assert!(r.backup.join("MANIFEST.json").is_file());
+    r
+}
+
+impl Replaced {
+    fn installation(&self, id: &str) -> PathBuf {
+        moai_cli::home_root::path(&self.home)
+            .join("installations")
+            .join(id)
+    }
+
+    fn receipt_path(&self, id: &str) -> PathBuf {
+        self.installation(id).join("hosts/moai/claude.json")
+    }
+
+    fn receipt(&self, id: &str) -> Value {
+        serde_json::from_slice(&fs::read(self.receipt_path(id)).unwrap()).unwrap()
+    }
+
+    fn save_receipt(&self, id: &str, receipt: &Value) {
+        let path = self.receipt_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec_pretty(receipt).unwrap()).unwrap();
+    }
+
+    fn recovery_plan(&self) -> Value {
+        let home_s = self.home.to_str().unwrap();
+        result_in(&self.h, &self.home, &["recovery-plan", home_s], None)
+    }
+
+    /// The restore row of the `claude` host, `null` when the plan lists none.
+    fn offer(&self) -> Value {
+        claude_host(&self.recovery_plan())["restore_backup"].clone()
+    }
+
+    /// Every entry under the HOME's `top` folder, bytes and modification times included.
+    fn entries_under(&self, top: &str) -> Vec<common::home::Entry> {
+        let mut entries = self.h.snapshot();
+        entries.retain(|e| Path::new(&e.path).starts_with(top));
+        assert!(!entries.is_empty(), "nothing under {top}");
+        entries
+    }
+}
+
+// SPEC-20261123-home-state-retire AC-13
+#[test]
+fn never_reads_the_earlier_folder_recovery_backup() {
+    let r = replaced_by_an_update();
+    // The backup is complete and usable where the update made it.
+    let usable = r.offer();
+    assert_eq!(usable["action"], json!("restore_backup"), "{usable}");
+
+    // The same backup, now under the earlier folder. The receipt still names the folder that
+    // is gone: this is the answer for a missing folder.
+    let moved = earlier(&r.home)
+        .join("backups")
+        .join(r.backup.file_name().unwrap());
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&r.backup, &moved).unwrap();
+    let missing = r.offer();
+    assert_eq!(missing["action"], json!("none"), "{missing}");
+    assert_eq!(missing["reason"], json!("backup_unavailable"), "{missing}");
+
+    let mut receipt = r.receipt(&r.id);
+    receipt["backup"]["dir"] = json!(moved.to_str().unwrap());
+    r.save_receipt(&r.id, &receipt);
+    let before = r.entries_under(moai_cli::HOME_STATE_DIR);
+    let installed = r.entries_under(".claude");
+    let plan = r.recovery_plan();
+    let row = claude_host(&plan)["restore_backup"].clone();
+    assert_eq!(row["action"], missing["action"], "{plan}");
+    assert_eq!(row["reason"], missing["reason"], "{plan}");
+    assert_eq!(row["original_at"], missing["original_at"], "{plan}");
+
+    // Applying that plan moves nothing either.
+    let home_s = r.home.to_str().unwrap();
+    result_in(
+        &r.h,
+        &r.home,
+        &[
+            "recovery-apply",
+            home_s,
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+        ],
+        Some(&plan),
+    );
+    assert_eq!(r.entries_under(moai_cli::HOME_STATE_DIR), before);
+    assert_eq!(r.entries_under(".claude"), installed);
+}
+
+// SPEC-20261123-home-state-retire AC-13: an earlier installation's backup folder that is not
+// looked into does not make the plan fall back to an older installation's backup.
+#[test]
+fn never_reads_the_earlier_folder_recovery_prior_backup() {
+    let r = replaced_by_an_update();
+    // The receipt becomes an earlier installation's, so this build holds no backup of its own.
+    let older = "a".repeat(64);
+    fs::rename(r.installation(&r.id), r.installation(&older)).unwrap();
+    let mut receipt = r.receipt(&older);
+    receipt["install_id"] = json!(older);
+    r.save_receipt(&older, &receipt);
+    let offered = r.offer();
+    assert_eq!(offered["action"], json!("restore_backup"), "{offered}");
+    assert_eq!(offered["from_install"], json!(older), "{offered}");
+
+    // A newer earlier installation whose backup folder is under the earlier folder and carries
+    // the record of a used backup. Reading that record would drop this receipt from the
+    // candidates and offer the older one.
+    let newer = "b".repeat(64);
+    let used = earlier(&r.home).join("backups/used-claude");
+    plant(&used.join("RESTORED.json"), "{}\n");
+    receipt["install_id"] = json!(newer);
+    receipt["finished_at"] = json!("2999-01-01T00:00:00Z");
+    receipt["backup"]["dir"] = json!(used.to_str().unwrap());
+    r.save_receipt(&newer, &receipt);
+
+    let before = r.entries_under(moai_cli::HOME_STATE_DIR);
+    let row = r.offer();
+    assert!(
+        row.is_null(),
+        "the plan fell back to an older backup: {row}"
+    );
+    assert_eq!(r.entries_under(moai_cli::HOME_STATE_DIR), before);
+}
+
+// SPEC-20261123-home-state-retire AC-13: a folder at a known place that is a link into the
+// earlier folder is not followed.
+#[test]
+fn never_reads_the_earlier_folder_recovery_linked_backup() {
+    let r = replaced_by_an_update();
+    // The backup moves under the earlier folder and the place the receipt names becomes a link to
+    // it, so the receipt stays as the update wrote it.
+    let moved = earlier(&r.home)
+        .join("backups")
+        .join(r.backup.file_name().unwrap());
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&r.backup, &moved).unwrap();
+    symlink(&moved, &r.backup).unwrap();
+    // A read that follows the link would find the manifest.
+    assert!(fs::symlink_metadata(&r.backup).unwrap().is_symlink());
+    assert!(r.backup.join("MANIFEST.json").is_file());
+
+    let row = r.offer();
+    assert_eq!(row["action"], json!("none"), "{row}");
+    assert_eq!(row["reason"], json!("backup_unavailable"), "{row}");
+}
+
+// SPEC-20261123-home-state-retire AC-13: a manifest that is a link into the earlier folder is not
+// followed, so the answer does not depend on whether the link's target exists.
+#[test]
+fn never_reads_the_earlier_folder_recovery_linked_manifest() {
+    let r = replaced_by_an_update();
+    let manifest = r.backup.join("MANIFEST.json");
+    let target = earlier(&r.home).join("backups/linked/MANIFEST.json");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::rename(&manifest, &target).unwrap();
+    symlink(&target, &manifest).unwrap();
+    // A read that follows the link would find the manifest.
+    assert!(manifest.is_file());
+
+    let present = r.offer();
+    fs::remove_file(&target).unwrap();
+    assert!(!manifest.exists());
+    let missing = r.offer();
+    for (what, row) in [("target there", present), ("target gone", missing)] {
+        assert_eq!(row["action"], json!("none"), "{what}: {row}");
+        assert_eq!(row["reason"], json!("manifest_mismatch"), "{what}: {row}");
+    }
+}
+
+// SPEC-20261123-home-state-retire AC-13: the record of a used backup behind such a link is not
+// looked at.
+#[test]
+fn never_reads_the_earlier_folder_recovery_linked_prior_backup() {
+    let r = replaced_by_an_update();
+    let older = "a".repeat(64);
+    fs::rename(r.installation(&r.id), r.installation(&older)).unwrap();
+    let mut receipt = r.receipt(&older);
+    receipt["install_id"] = json!(older);
+    r.save_receipt(&older, &receipt);
+    let offered = r.offer();
+    assert_eq!(offered["action"], json!("restore_backup"), "{offered}");
+    assert_eq!(offered["from_install"], json!(older), "{offered}");
+
+    // A newer earlier installation whose backup folder is at a known place but links to a folder
+    // under the earlier folder that carries the record of a used backup.
+    let newer = "b".repeat(64);
+    let used = earlier(&r.home).join("backups/used-claude");
+    plant(&used.join("RESTORED.json"), "{}\n");
+    let linked = r.backup.parent().unwrap().join("used-claude");
+    symlink(&used, &linked).unwrap();
+    assert!(linked.join("RESTORED.json").is_file());
+    receipt["install_id"] = json!(newer);
+    receipt["finished_at"] = json!("2999-01-01T00:00:00Z");
+    receipt["backup"]["dir"] = json!(linked.to_str().unwrap());
+    r.save_receipt(&newer, &receipt);
+
+    let row = r.offer();
+    assert!(
+        row.is_null(),
+        "the plan fell back to an older backup: {row}"
+    );
 }

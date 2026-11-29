@@ -42,6 +42,7 @@ use super::guard;
 use super::input::{self, CardRef};
 use super::landed::{self, Containment, RefMove, Standing};
 use super::spec_link;
+use crate::landcore;
 use crate::ledger::workflow::{self, FinishEvidence, WorkflowError, LEADER_BY};
 use crate::ledger::LedgerError;
 use rusqlite::OptionalExtension;
@@ -77,7 +78,7 @@ fn audited_refusal(project: &Path, candidate: &str, audited: &str) -> Option<Str
     if !crate::gate::is_full_sha(audited) {
         return Some("the audited head must be 40 lowercase hex".to_string());
     }
-    let line = match check::git_text(project, &["rev-list", "--parents", "-n", "1", candidate]) {
+    let line = match landcore::parents_line(project, candidate) {
         Ok(line) => line,
         Err(why) => return Some(format!("the candidate's parents cannot be read: {why}")),
     };
@@ -101,7 +102,7 @@ fn audited_refusal(project: &Path, candidate: &str, audited: &str) -> Option<Str
 /// the commit the join was made on, so a first parent beyond the tip would carry commits nobody
 /// landed.
 fn first_parent_refusal(project: &Path, candidate: &str, want: &str) -> Option<String> {
-    let line = match check::git_text(project, &["rev-list", "--parents", "-n", "1", candidate]) {
+    let line = match landcore::parents_line(project, candidate) {
         Ok(line) => line,
         Err(why) => return Some(format!("the candidate's parents cannot be read: {why}")),
     };
@@ -142,7 +143,7 @@ fn covering(
     if events.iter().any(|e| e.head == head) {
         return Ok(Covering::Own);
     }
-    let Ok(line) = check::git_text(project, &["rev-list", "--parents", "-n", "1", head]) else {
+    let Ok(line) = landcore::parents_line(project, head) else {
         return Ok(Covering::Own);
     };
     let ids: Vec<&str> = line.split_whitespace().collect();
@@ -287,17 +288,7 @@ pub fn land(project: &Path, home: &Path, reference: &str, req: &LandRequest<'_>)
 /// The top folder of the linked worktree that holds `folder`, as git names it. `None` in the
 /// primary checkout, outside a work tree and on any git failure: the answer only warns.
 fn linked_worktree_of(folder: &Path) -> Option<String> {
-    let named = check::git_text(
-        folder,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-dir",
-            "--git-common-dir",
-            "--show-toplevel",
-        ],
-    )
-    .ok()?;
+    let named = landcore::worktree::folders(folder).ok()?;
     let mut lines = named.lines();
     let (own, common, top) = (lines.next()?, lines.next()?, lines.next()?);
     (own != common).then(|| top.to_string())

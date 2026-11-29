@@ -1,6 +1,6 @@
 # NeXT-Flow
 
-When to read: before you take, run, audit or land a card (card session: `workflows/work.md`). The config folder's flow rule points here; this is the one full description.
+When to read: before you take, run, audit or land a card (card session: `workflows/work.md`).
 
 ## The name
 
@@ -17,7 +17,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 
 - Work in a worktree under the project's `.claude/worktrees`, on its own branch; never in the primary checkout.
 - A lane only commits: no push, no pull request and no merge of a moved integration tip.
-- A lane submits two things and nothing else: its head commit and the base its checks ran on, by `moai card submit <card> --generation <g>`. Its note starts `LANE-READY-INTEGRATION <card> head=<40 hex>` and names the base below it.
+- A lane submits two things and nothing else: its head commit and the base its checks ran on, by `moai card submit <card> --generation <g>`. Its note starts `LANE-READY-INTEGRATION <card> head=<40 hex>` and names the base below it. Before checks, run the `format_command` of `moai check affected --list <range>`.
 - At tier 2 the READY note carries one line per new guard test: `guard-mutant: <test> | <code removed or flipped> | exit <n>`, where `<n>` is the non-zero exit code the test gave on a copy that lacks the guarded code, or `guard-mutant: none | <reason>` when the change adds no guard test; the lane runs that mutant once per new guard test before READY. Below tier 2 none is asked for. `moai bundle check` lists a missing, unreadable or `exit 0` line as a warning.
 - Work cap: cards in work and awaiting a check at most twice the lanes; at the cap take no new card, help check and land; the leader opens none above it.
 - A decision the lane cannot make goes on the card as a blocked note (`workflows/work.md`); with no registered leader the lane takes the next card, and with a registered leader it waits for that leader's dispatch.
@@ -56,6 +56,6 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a receipt step `scan:<id>` of the PASS for `moai card land`.
 - The protection hook is git's `reference-transaction` hook, which runs `moai card guard`. It refuses every create, move and delete of the integration branch that the landing command did not announce, a rename or copy onto its name included. Land with `moai card land`; never look for a way around the hook.
 - `guard_record_stale` in a landing answer, or the notice of `moai update`, says the guard record names another branch than the profile; RC1 only reports it. Preview with `moai card guard-repoint`; only the leader runs `--apply --plan-digest <digest> --permission-reference <ref>`, after the user's yes; `--revert <stamp>` undoes it. The old branch is unguarded afterwards.
-- After a landing the landing command pushes the integration branch to the remote, fast-forward only, and only when the user has turned the remote copy on: the `remote_copy` setting, off by default. While it is off nothing is pushed and the remote is not read. A copy that could not finish waits for the next landing; a diverged remote is held as it is.
+- After a landing the landing command pushes the integration branch to the remote, fast-forward only, and only when the user has turned the remote copy on: the `remote_copy` setting, off by default, and then the remote is not read. A copy that could not finish waits for the next landing; a diverged remote is held as it is.
 - Remote checks never block a landing; a failed remote run becomes one line of `docs/later.md`.
 - Nobody moves the integration branch by hand, by a reset or by a push to it, and a landing never names a head nobody audited.
