@@ -434,7 +434,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("card-summary-apply", &["card-summary-apply --card C-1 --to github --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-recover-plan", &["ledger-recover-plan --source <copy> .", "ledger-recover-apply --source <copy> --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-recover-apply", &["ledger-recover-apply --source <copy> --plan-digest <digest> --permission-reference <ref> ."]),
-    ("update", &["update"]),
+    ("update", &["update", "update --confirm-tidy <digest> --tidy-pick <path>"]),
     ("go-state-plan", &["go-state-plan .", "go-state-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-state-apply", &["go-state-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-state-revert-plan", &["go-state-revert-plan --backup <UTC> ."]),
@@ -1978,6 +1978,18 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "미리 보기의 `home.confirm_token`: 거기 적힌 Go 세대 `~/.moai` 항목을 \
          `~/.moai-go-retired/<UTC>/` 로 옮김. --confirm 이 없으면 나머지는 미리 보기로 남고, \
          --confirm-cleanup 과 같이 못 씀",
+    ),
+    (
+        "update",
+        "confirm_tidy",
+        "미리 보기의 `tidy.digest`: --tidy-pick 으로 고른 tidy 계획 항목만 실행함. 파일은 보관한 뒤에 \
+         지우고 `tidy-restore` 로 되돌림. 24시간 안에 바뀐 항목은 보류(`recent_change`)라 고를 수 없음. \
+         --confirm 이 없으면 나머지는 미리 보기로 남고, --confirm-cleanup·--confirm-home 과 같이 못 씀",
+    ),
+    (
+        "update",
+        "tidy_pick",
+        "실행할 미리 보기 `tidy.items` 항목 하나의 경로. 여러 번 쓸 수 있고 --confirm-tidy 와 함께만 씀",
     ),
     (
         "update",
