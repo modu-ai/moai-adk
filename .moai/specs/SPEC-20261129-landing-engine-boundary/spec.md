@@ -69,3 +69,19 @@ parent: SPEC-20261129-agentic-flow-engine
 ## Docs
 
 none: 동작·명령·출력이 바뀌지 않는 내부 모듈 이동이라 사용자 문서가 달라지지 않아요.
+
+## Result
+
+2026-11-29(UTC), 코드 head `e3b5295439`(기준 NeXT `e07a7d2592`). AC 의 verify 명령은 임시 HOME 과 heavy-slot 안에서 적힌 그대로 돌렸고 모두 exit 0 이에요.
+
+- AC-1: met — `card_land_boundary` 14 passed. 옮기기 전 커밋 `d1b9fbe358` 에서 먼저 통과했고, 그 뒤 `tests/card/card_land_boundary_cli.rs` 와 골든 파일은 고치지 않았어요.
+- AC-2: met — `card_land_boundary_git_calls` 4 passed. 골든은 land, land_batch, land_sync, shared 네 개예요.
+- AC-3: met — `landcore_boundary_scan` 4 passed. `git(` 호출 규칙을 지운 뮤턴트는 exit 101 이었어요.
+- AC-4: met — `card_land` 225 passed. `moai check affected --card e07a7d2592..e3b5295439` 는 result=PASS(4818 passed, 1 skipped), `moai bundle check` 의 audit_floor 는 1 이에요.
+
+테스트가 보지 못하는 것:
+
+- 골든: `MOAI_GIT_BIN` 이 없을 때의 프로그램 선택, `GIT_CONFIG_KEY_0`·`LC_ALL` 말고의 환경 변수, `cat-file --batch-check` 말고의 표준 입력. 이 부분은 실행기 코드를 글자 그대로 옮긴 diff 로만 확인했어요.
+- scan: 재수출로 보이는 이름을 값으로 넘기는 코드(`let run = git;`)는 잡지 못해요. `//` 가 아닌 블록 주석은 건너뛰지 않아요.
+- 경계 밖에 남긴 모양: `rev_list_not` 은 리비전 목록을 받고, `regular_file_text` 의 인자 목록은 `src/gate.rs` 가 만들어요.
+- Linux·Windows 에서는 돌리지 않았어요.
