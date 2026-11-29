@@ -41,19 +41,19 @@ parent: null
 - REQ-1: Where a linked worktree sits directly in the primary checkout's `.claude/worktrees/` folder and is no fixed slot, the commands `worktree-gc-plan` and `worktree-gc-apply` shall answer it only `trim` or `skip` and never `remove`.
 - REQ-2: When such a worktree is merged into the integration ref, has a commit of its own, is free of tracked changes, claims, locks, nesting, processes and open files, is unchanged within the recent-change window and holds a cargo build folder, the plan shall answer `trim` with no reason and with only its cargo build folders in `trim_paths`, a cargo build folder being a real folder that holds a `.cargo-lock` file at `target/<name>` or `target/<name>/<name>` with no link on the way.
 - REQ-3 (REQ-2): If a live reservation names such a worktree by its path or by its checked-out branch, or it has a process working inside it, a file held open inside it, a tracked change or a HEAD the integration ref does not contain, then the plan shall answer `skip` with the reason of each condition that held.
-- REQ-4: If the process table, the open-file table, the claim ledger, the ignored-file census, the HEAD log or the first-parent line cannot be read, then the plan shall answer `skip` for such a worktree and name which check was unavailable.
+- REQ-4: If the process table, the open-file table, the claim ledger, the ignored-file census or the HEAD log cannot be read, then the plan shall answer `skip` for such a worktree and name which check was unavailable.
 - REQ-5: The plan shall keep answering `preserved_location` for every other worktree under a `.claude/worktrees/` path (a deeper path, a nested one or another folder's), for fixed slots, for the Go generation folder and for Codex worktrees.
 - REQ-6: The landing cleanup shall keep answering `preserved_location` for every worktree under `.claude/worktrees/` and delete nothing there.
 - REQ-7: While one run cannot examine every worktree, the commands `worktree-gc-plan` and `worktree-gc-apply` shall examine first the worktrees that hold a cargo build folder, the oldest change in whole days first and, within one day, the one with more entries in its `deps` folders first, keeping the listing order among equals.
 - REQ-8: The commands `worktree-gc-plan` and `worktree-gc-apply` shall decide every worktree they examine before they measure any `trim_bytes`, so that measuring sizes never turns a worktree into `budget_spent`.
 - REQ-9: Where a worktree in that place holds no cargo build folder, the plan shall answer `skip` with `no_build_output` without counting it against `--max-checked`.
 - REQ-10: The worktree clean-up shall read a relative worktree path of a reservation against the primary checkout.
-- REQ-11 (REQ-2): If the HEAD log of such a worktree records no commit made in it, or its HEAD lies on the first-parent line of the integration ref, then the plan shall answer `skip` with `no_own_commit`.
+- REQ-11 (REQ-2): If the last line of the HEAD log of such a worktree that moved HEAD to another commit does not record a commit made in that worktree, then the plan shall answer `skip` with `no_own_commit`.
 - REQ-12: The command `worktree-gc-apply` shall read the claims of such a worktree by its path and by its branch again right before it acts on it.
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2): in a temporary repository, a landed, idle, unreserved worktree directly in `.claude/worktrees/` that made its own commit is planned `trim` with its cargo build folders only, also when it holds nothing else; the apply removes those folders and leaves a `target/<name>/` note, a note beside the build folder of a separate target folder, `target/tmp`, the top-level files of `target/`, an untracked file, the worktree and its branch · verify: `cargo nextest run --locked --offline --test worktree_gc_claude_place -E 'test(/^trim_/)'`
+- AC-1 (REQ-1, REQ-2): in a temporary repository, a landed, idle, unreserved worktree directly in `.claude/worktrees/` that made its own commit is planned `trim` with its cargo build folders only, also when it holds nothing else and also when the integration ref took its head by a fast-forward; the apply removes those folders and leaves a `target/<name>/` note, a note beside the build folder of a separate target folder, `target/tmp`, the top-level files of `target/`, an untracked file, the worktree and its branch · verify: `cargo nextest run --locked --offline --test worktree_gc_claude_place -E 'test(/^trim_/)'`
 - AC-2 (REQ-3, REQ-4, REQ-10): in a temporary repository, each of a reservation that names the path (also recorded as a relative path, with the plan run from another folder), a reservation that names only the branch, a process inside, an open file, a tracked change, an unmerged HEAD and an unreadable process, open-file or claim table gives `skip` with its reason, and the apply deletes nothing there · verify: `cargo nextest run --locked --offline --test worktree_gc_claude_place -E 'test(/^skip_/)'`
 - AC-3 (REQ-5): a deeper path under `.claude/worktrees/`, a fixed slot and a worktree under another folder's `.claude/worktrees/` stay `preserved_location` · verify: `cargo nextest run --locked --offline --test worktree_gc_claude_place -E 'test(/^keep_/)'`
 - AC-4 (REQ-6): the three existing landing-cleanup tests of the preserved place pass unchanged · verify: `cargo nextest run --locked --offline --test card --test worktree_cleanup_triggers --test card_cleanup_outbox_cli -E 'test(/preserved_place|the_safe_criteria_keep/)'`
@@ -76,7 +76,7 @@ parent: null
 
 ## Risks
 
-- 덜 지우는 쪽의 한계: 커밋을 만든 적 없는 체크아웃(리뷰용으로 랜딩된 head 를 받아 빌드만 한 워크트리 등), 통합 브랜치를 fast-forward 로 따라간 head, HEAD 로그가 만료되거나 꺼진 워크트리는 `trim` 후보가 되지 않아요. 그 빌드 결과물은 손으로 지워야 해요.
+- 덜 지우는 쪽의 한계: 커밋을 만든 적 없는 체크아웃(리뷰용으로 랜딩된 head 를 받아 빌드만 한 워크트리 등), 마지막으로 HEAD 를 옮긴 것이 `cherry-pick`·`rebase`·fast-forward `merge`·`checkout`·`reset` 인 워크트리, HEAD 로그가 만료되거나 꺼진 워크트리는 `trim` 후보가 되지 않아요. 그 빌드 결과물은 손으로 지워야 해요.
 - 예약에 워크트리도 브랜치도 없으면 알아볼 수 없어요. 2026-11-29 에 읽은 살아 있는 예약 29개는 모두 워크트리가 있었고 브랜치가 없는 것이 1개였어요.
 - 커밋을 만든 뒤 랜딩된 워크트리에서 레인이 새 커밋 없이 다음 일을 시작하면, 예약이 없고 120분 넘게 그대로일 때 후보가 될 수 있어요. 잃는 것은 다시 빌드할 수 있는 빌드 폴더예요.
 - `.cargo-lock` 이 있는 폴더 안에 사람이 둔 파일은 같이 지워져요. cargo 의 profile 폴더 안이에요.
@@ -92,10 +92,10 @@ parent: null
 - D-2: 새 동작(trim 전용 규칙, 빌드 폴더 목록, 커밋 확인, 브랜치 예약 확인, 열린 파일 확인, 보는 순서, 크기 재기를 뒤로 미루기, 빌드 폴더가 없는 자리를 검사 수에서 빼기)은 계획의 선택 값(`Pace`) 하나 뒤에 두고 기본은 꺼짐이에요. `worktree-gc-plan` 과 `worktree-gc-apply` 두 명령만 켜서, 같은 계획을 부르는 랜딩 정리, `optimize`, `hygiene` 은 지금 그대로예요. 예약의 상대 경로 읽기(REQ-10)만 모든 호출에 적용해요. 건너뛰는 경우를 더할 뿐이에요.
 - D-3: 대상은 primary checkout 의 `.claude/worktrees/` 바로 아래(분류 `claude`)뿐이에요. 그 밖의 `.claude/worktrees` 경로는 지금처럼 보존해요.
 - D-4: "큰 것 먼저"는 파일 크기를 다 재지 않고 `deps` 폴더의 항목 수로 정해요. 826GiB 를 다 걷으면 예산을 크기 재기에 다 써요. 나이는 날 단위로 묶어야 크기가 순서에 영향을 줘요.
-- D-5: 최근 변경 판정의 입력은 줄이지 않아요. 지금 보는 cargo 항목에 새 빌드 폴더를 더해 보고, 잃어도 되는 ignored 파일의 최신 시각도 지금처럼 세요. 그 조사는 비싸서, 앞의 확인(예약, 잠금, 병합, 커밋, 추적 변경, 프로세스, 빌드 폴더)을 모두 통과한 워크트리에만 해요. 조사에 실패하면 `skip` 이에요. untracked·ignored 파일 개수는 `remove` 를 가르는 데 쓰는 값이라 이 자리의 판정과 이유에는 넣지 않아요.
+- D-5: 최근 변경 판정의 입력은 줄이지 않아요. 지금 보는 cargo 항목에 새 빌드 폴더를 더해 보고, 잃어도 되는 ignored 파일의 최신 시각도 지금처럼 세요. 그 조사는 비싸서, 앞의 확인(예약, 잠금, 병합, 자기 커밋, 추적 변경, 프로세스, 빌드 폴더)을 모두 통과한 워크트리에만 해요. 조사에 실패하면 `skip` 이에요. untracked·ignored 파일 개수는 `remove` 를 가르는 데 쓰는 값이라 이 자리의 판정과 이유에는 넣지 않아요.
 - D-6: 확인은 지금 규칙(`recent_change` 120분)과 같고, 랜딩 정리의 "settled" 완화는 이 자리에 쓰지 않아요.
 - D-7: `--cursor` 는 그 실행의 순서를 먼저 정한 뒤 그 경로 다음부터 돌려 봐요. 순서는 실행마다 다시 계산해서, 사이에 빌드 폴더나 나이가 바뀐 워크트리는 두 번 보거나 뒤 실행에서 볼 수 있어요. `trim` 한 워크트리는 빌드 폴더가 없어져 순서의 앞에서 빠지므로, cursor 없이 계획과 적용을 되풀이해도 다음 것으로 넘어가요.
-- D-8: "커밋이 없는 새 워크트리"는 두 조건 중 하나라도 맞으면 건너뛰어요. (1) 그 워크트리의 HEAD 로그에 커밋을 만든 줄(`commit` 으로 시작하거나 `Merge made by` 를 담은 줄)이 없어요. (2) HEAD 가 통합 ref 의 first-parent 줄 위에 있어요. (1)만으로는 커밋한 적 있는 워크트리가 새 브랜치를 팁에서 다시 딴 경우를 놓치고, (2)만으로는 팁이 아닌 곳에서 딴 새 워크트리를 놓쳐요.
+- D-8: "커밋이 없는 새 워크트리"는 그 워크트리 자신의 HEAD 로그로 판정해요. HEAD 를 다른 커밋으로 옮긴 마지막 줄이 커밋을 만든 줄(`commit` 으로 시작하거나 `Merge made by` 를 담은 줄)이 아니면 건너뛰어요. 새로 만든 워크트리, 팁이나 남의 head 로 `checkout`·`reset` 한 워크트리가 걸려요. 랜딩은 레인의 HEAD 로그에 아무것도 쓰지 않아서, fast-forward 랜딩이든 머지 랜딩이든 커밋한 워크트리는 후보로 남아요. 통합 줄(first-parent)로 판정하지 않는 이유는 fast-forward 로 랜딩된 head 도 그 줄에 올라가기 때문이에요(2026-11-29 읽음: 11-21 이후 통합 줄의 머지 아닌 커밋 78개).
 - D-9: 브랜치 예약은 살아 있는 예약(`held`, `expired_candidate`, `held_for_review`)의 `branch` 를 워크트리에 체크아웃된 브랜치와 비교해요. detached 워크트리는 브랜치로는 알아볼 수 없고 경로 비교만 해요.
 - D-10: "cargo 가 만든 하위 폴더"는 `.cargo-lock` 이 든 profile 폴더(`debug`, `release`, 따로 만든 profile)로 읽어요. `target/<name>` 과 `target/<name>/<name>`(triple 이나 `--target-dir` 폴더 안)까지예요. `CACHEDIR.TAG` 만으로 폴더 전체를 지우지 않고, `target/tmp` 와 `target/` 바로 아래 파일은 남겨요.
 
