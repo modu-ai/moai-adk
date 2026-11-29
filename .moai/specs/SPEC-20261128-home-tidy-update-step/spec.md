@@ -112,7 +112,7 @@ approval:
 - 개정 2: 화면은 홈 상태 폴더의 파일 이름을 터미널에 써요. 완화: 이미 있는 보이는 표기 함수를 거쳐요(REQ-17).
 - 개정 2: 후보가 많으면 화면이 길어져요(D-7). 계획의 항목 수는 실제 HOME 에서 재지 않았어요.
 - 개정 2: 화면에 나온 `digest` 는 그 뒤 폴더가 바뀌면 낡아요. 그때 명령은 어떤 쓰기보다 먼저 거절해요(REQ-4).
-- 개정 2: 화면이 켜진 실제 터미널을 테스트에서 띄우지는 않아요. 테스트는 실제 `update` 함수의 결과를 화면 함수로 그려요.
+- 개정 2: 테스트 대부분은 실제 `update` 함수의 결과를 화면 함수로 그려요. 두 테스트(`screen_result_on_a_terminal_…`)만 임시 HOME 과 비운 환경에서 실제 바이너리를 가상 터미널(pty)로 돌려요. 사람이 쓰는 터미널의 폭과 색 지원은 확인하지 않아요.
 
 ## Decisions
 
@@ -163,10 +163,32 @@ approval:
 
 남은 것:
 
-- 일반 터미널 화면(`src/update_tux.rs`, 이 SPEC 의 forbidden)은 tidy 미리 보기도 `tidy_result` 도 보여 주지 않아요. 미리 보기는 파이프·`--json` 답과 화면을 끈 터미널의 `tidy` 요약 줄에서, `tidy_result` 는 파이프·`--json` 답에서 보여요. 위 Risks 의 터미널 화면 "미확인"은 이 결과로 바뀌었어요.
-- 실행 기록(`src/update/run_receipt.rs`)은 tidy 를 담지 않아서, `--confirm` 과 함께 돌 때의 tidy 오류는 답의 `tidy_result` 에만 남아요.
-- 개정 1 은 NeXT `9ad78de077` 에 랜딩했고 카드 기준 3 은 열려 있어요. 화면은 사용자가 개정 2 로 더하기로 골랐어요(노트 11242). AC-8~AC-11 은 아직 구현하지 않았어요.
+- 개정 1 은 NeXT `9ad78de077` 에 랜딩했고 카드 기준 3 은 열려 있어요. 개정 1 에서 화면과 실행 기록이 tidy 를 담지 않던 것은 아래 개정 2 가 바꿨어요(사용자 선택 노트 11242).
 - 계획을 계산할 수 없을 때 키를 더하지 않는 동작(REQ-1 의 failure 절)은 테스트가 없어요.
+
+### 개정 2 (화면과 실행 기록)
+
+2026-11-29, macOS, 레인 `moai-adk-agent-jared`. 위 개정 1 의 "`src/update_tux.rs` 는 바뀌지 않았어요" 줄은 개정 1 구간만 말해요. 실제 HOME 에는 실행하지 않았어요.
+
+- 커밋: `f719ca3c1c`(RED), `93e4a3fa00`(구현), `a7090494d3`(manifest 해시).
+- 바뀐 곳: 새 파일 `src/update_tux/tidy.rs`, `src/update_tux.rs` 의 호출 줄, `src/update/run_receipt.rs`(`tidy` 부분, 이유, `not_written` 제외, 단위 테스트 1개), 새 테스트 `tests/update_tux_tidy.rs`(21개), `tidy_apply.md` 와 `skills/moai/workflows/update.md` 의 한 문장, 라인 리스로 쓴 `skills/moai/references/source-manifest.json`. `src/update_tidy.rs`, `src/update.rs`, `src/tidy/` 는 바뀌지 않았어요.
+- TDD: RED 는 `f719ca3c1c` 에서 기록했어요(21개 중 19개가 단언에서 실패, 바뀌지 않음을 지키는 2개는 통과). GREEN 은 `93e4a3fa00` 에서 기록했어요.
+
+- AC-8: met — `cargo test --locked --offline --test update_tux_tidy screen_preview_` 통과(`tdd green`, 5개 테스트)
+- AC-9: met — `cargo test --locked --offline --test update_tux_tidy screen_result_` 통과(`tdd green`, 12개 테스트. 두 개는 가상 터미널)
+- AC-10: met — `cargo test --locked --offline --test update_tux_tidy screen_text_` 통과(`tdd green`, 2개 테스트)
+- AC-11: met — `--test update_tux_golden` 21개, `--test update_tux_git_hooks` 6개, `--test update_tux_tidy screen_unchanged_` 2개 통과(`a7090494d3`)
+
+- 가드 뮤턴트 7개(뮤턴트마다 소스 수정 하나, 테스트 target 전체 실행): 새 테스트 22개가 하나 이상의 뮤턴트에서 실패했어요. 뮤턴트는 `tidy` 행 없음, 후보 목록 없음, 모두 보류인 목록의 명령 숨김 없음, 결과 없음 검사 없음, 결과 블록 없음, 실행 기록의 `tidy` 부분 없음, 보이는 표기 없음이에요.
+
+개정 2 에서 남은 것(테스트로 고정하지 않았거나 코드 읽기만 한 것):
+
+- 터미널에서 질문에 yes 한 뒤의 결과에는 `tidy` 키가 없어서 그 화면에는 후보 목록이 없어요(`src/update.rs` 는 읽기 전용).
+- (코드 읽기) `--confirm` 없는 실행에서 tidy 가 일부만 되거나 실패해도, 다른 열린 줄이 없으면 머리말은 "모두 최신" 그대로이고 결과 줄이 그 아래에 나와요.
+- (코드 읽기) 복원 명령의 `<HOME>` 은 따옴표 없이 실제 경로로 바꿔요. 이미 있는 되돌리기 줄과 같은 방식이라, 경로에 공백이 있으면 복사해 실행할 때 따옴표가 필요해요.
+- (코드 읽기) `--confirm` 실행의 "부분 적용" 머리말은 화면 판정(`tidy::ok`)과 실행 기록 두 곳이 함께 만들어요. 하나만 빼면 테스트가 잡지 못해요.
+- 보류 표시가 있는 `keep` 항목을 "유지"로 세는 순서와, `--confirm` 없는 실행의 복원 줄 아래 `<reference>` 설명 줄은 테스트가 고정하지 않아요.
+- Windows 와 Linux 실행, 사람이 쓰는 실제 터미널의 폭과 색은 확인하지 않았어요.
 - `--confirm-switch` 와 함께 쓰는 조합은 테스트가 없어요(not_run).
 - `--confirm` 없는 `moai update` 는 쓰기를 거절하는 HOME 이 아니면 미리 보기를 만들 때 상태 폴더를 걸어요(상한 항목 200,000개, 30초). 큰 실제 HOME 에서의 비용은 재지 않았어요.
 - Windows·Linux 는 not_run 이에요.
