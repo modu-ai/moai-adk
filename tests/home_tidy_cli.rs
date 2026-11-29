@@ -2796,6 +2796,43 @@ fn update_apply_reports_a_later_git_hooks_failure_beside_the_tidy_result() {
     assert_eq!(whole(&hooks), before);
 }
 
+#[test]
+fn update_apply_reports_a_tidy_error_beside_the_applied_layer() {
+    let up = ready();
+    let digest = default_digest(&up);
+    // `archive` as a link out of HOME leaves the plan as it was, so the pick passes the check
+    // before the first write; the apply of the pick is what refuses.
+    let elsewhere = fs::canonicalize(up.tmp.path()).unwrap().join("elsewhere");
+    put(&elsewhere.join("kept"), 7);
+    let link = up.moai.join("archive");
+    symlink(&elsewhere, &link).unwrap();
+    assert_eq!(
+        default_digest(&up),
+        digest,
+        "fixture: the link is out of the digest"
+    );
+    let layer = layer_digest(&preview(&up));
+    let cache = whole(&up.moai.join("cache"));
+    let away = whole(&elsewhere);
+    let mut args = vec!["--confirm", layer.as_str()];
+    args.extend(picks(&digest, &["cache"]));
+    let r = update(&up, &args).answer();
+    assert_eq!(r["mode"], "applied", "{r}");
+    assert_eq!(r["applied"], Value::Bool(true), "{r}");
+    assert!(
+        up.home.join(".claude/skills/moai/SKILL.md").is_file(),
+        "the layer was applied: {r}"
+    );
+    let done = tidy_result(&r);
+    assert_eq!(done["state"], "error", "{r}");
+    let said = format!("{}` is a link", Path::new(MOAI).join("archive").display());
+    assert!(text(&done["message"]).contains(&said), "{r}");
+    assert!(r["revert"]["tidy"].is_null(), "{r}");
+    assert_eq!(whole(&up.moai.join("cache")), cache);
+    assert_eq!(fs::read_link(&link).unwrap(), elsewhere);
+    assert_eq!(whole(&elsewhere), away, "the link's target");
+}
+
 // ---- update_protected_ (AC-5)
 
 /// The three protected items: a secret name, a link out of HOME and a pipe.
@@ -2978,6 +3015,76 @@ fn update_outside_nothing_beyond_the_home_state_folder_changes() {
     assert!(!up.moai.join("cache").exists());
     assert_eq!(outside_state(&up), before);
     assert_eq!(snap(up.tmp.path()), package, "the package folder");
+}
+
+/// Every entry of HOME outside the state folder: its path, its kind and its bytes (a link's
+/// target). The two folders of this fixture's own run are written alike in the bytes, so two
+/// fixtures compare.
+fn outside_tree(up: &Up) -> Vec<(PathBuf, &'static str, Vec<u8>)> {
+    let package = fs::canonicalize(up.tmp.path()).unwrap();
+    let alike = |bytes: Vec<u8>| match String::from_utf8(bytes) {
+        Ok(s) => s
+            .replace(up.home.to_str().unwrap(), "<HOME>")
+            .replace(package.to_str().unwrap(), "<PACKAGE>")
+            .into_bytes(),
+        Err(e) => e.into_bytes(),
+    };
+    let mut out = Vec::new();
+    let mut left = vec![up.home.clone()];
+    while let Some(p) = left.pop() {
+        if p == up.moai {
+            continue;
+        }
+        let kind = fs::symlink_metadata(&p).unwrap().file_type();
+        let (kind, bytes) = if kind.is_dir() {
+            left.extend(fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            ("folder", Vec::new())
+        } else if kind.is_symlink() {
+            let target = fs::read_link(&p).unwrap().display().to_string();
+            ("link", alike(target.into_bytes()))
+        } else {
+            ("file", alike(fs::read(&p).unwrap()))
+        };
+        out.push((p.strip_prefix(&up.home).unwrap().to_path_buf(), kind, bytes));
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn update_outside_with_confirm_the_pick_changes_no_other_file_outside_the_state_folder() {
+    // One run on a HOME of its own: the layer, with or without the pick.
+    let go = |tidy: bool| {
+        let up = ready_with_user_files();
+        let layer = layer_digest(&preview(&up));
+        let digest = default_digest(&up);
+        let own = || ["notes.txt", "work/repo/file"].map(|p| snap(&up.home.join(p)));
+        let before = own();
+        let mut args = vec!["--confirm", layer.as_str()];
+        if tidy {
+            args.extend(picks(&digest, &["cache"]));
+        }
+        let r = update(&up, &args).answer();
+        assert_eq!(r["applied"], Value::Bool(true), "{r}");
+        if tidy {
+            assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
+            assert!(!up.moai.join("cache").exists());
+            assert_eq!(own(), before, "the user's own files");
+        } else {
+            assert!(r.get("tidy_result").is_none(), "{r}");
+            assert!(up.moai.join("cache").exists());
+        }
+        outside_tree(&up)
+    };
+    let alone = go(false);
+    assert!(
+        alone
+            .iter()
+            .any(|(p, _, _)| p == Path::new(".claude/skills/moai/SKILL.md")),
+        "fixture: the layer wrote outside the state folder"
+    );
+    assert_eq!(go(false), alone, "control: two runs of the layer alone");
+    assert_eq!(go(true), alone, "the pick changed something else");
 }
 
 // ---- update_help_ (AC-7)
