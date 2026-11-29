@@ -621,6 +621,31 @@ fn go_cleanup_leftover(home: &Path) {
     put_go(home, "state/active-sessions.json", "[]");
 }
 
+/// [`go_cleanup_leftover`] after the home part, which retired the asset list: the write check
+/// takes this HOME, so its clean-up runs.
+fn retired_cleanup_leftover(home: &Path) {
+    go_cleanup_leftover(home);
+    let exe = Path::new(EXE);
+    let h = home.to_str().unwrap();
+    let now = "2026-11-13T00:00:00Z";
+    let args = ["home-retire-plan", "--home", h, "--now", now];
+    let plan = result(&run(exe, home, &args));
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let args = [
+        "home-retire-apply",
+        "--home",
+        h,
+        "--now",
+        now,
+        "--plan-digest",
+        digest,
+        "--permission-reference",
+        "fixture",
+    ];
+    result(&run(exe, home, &args));
+    assert!(!home.join(".moai/user-assets.json").exists());
+}
+
 /// Every file and link under HOME except the version folders, with its bytes or target.
 fn snapshot(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
@@ -881,7 +906,7 @@ fn a_git_hooks_error_after_the_switch_keeps_the_switch_result_and_the_undo() {
 
 #[test]
 fn a_git_hooks_error_after_the_cleanup_keeps_the_cleanup_result_and_the_undo() {
-    let r = hooks_fail_after("--confirm-cleanup", "cleanup", go_cleanup_leftover);
+    let r = hooks_fail_after("--confirm-cleanup", "cleanup", retired_cleanup_leftover);
     assert!(r["cleanup_result"]["stamp"].as_str().is_some(), "{r}");
     assert!(r["revert"]["cleanup"].as_str().is_some(), "{r}");
 }

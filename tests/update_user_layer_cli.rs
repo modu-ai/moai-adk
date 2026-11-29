@@ -772,6 +772,35 @@ fn go_leftovers_are_previewed_outside_the_digest_and_a_confirm_stops_and_moves_n
     assert!(!home.join(".moai-cli/cleanup").exists());
 }
 
+/// The home part, run by its operations: it retires the Go asset list and registry, and after it
+/// the write check takes the HOME, so the clean-up can run (SPEC-20261127-home-write-check).
+fn retire_go_items(exe: &Path, home: &Path) {
+    let h = home.to_str().unwrap();
+    let now = "2026-11-13T00:00:00Z";
+    let plan = result(&run(
+        exe,
+        home,
+        &["home-retire-plan", "--home", h, "--now", now],
+    ));
+    let digest = plan["plan_digest"].as_str().unwrap();
+    result(&run(
+        exe,
+        home,
+        &[
+            "home-retire-apply",
+            "--home",
+            h,
+            "--now",
+            now,
+            "--plan-digest",
+            digest,
+            "--permission-reference",
+            "fixture",
+        ],
+    ));
+    assert!(!home.join(".moai/user-assets.json").exists());
+}
+
 /// #2872 stage 2: a wrong or stale cleanup token is refused before any write, with or without
 /// `--confirm`; the right one alone archives the leftovers while the layer stays a preview, and
 /// `cleanup-revert` puts the bytes back.
@@ -779,6 +808,7 @@ fn go_leftovers_are_previewed_outside_the_digest_and_a_confirm_stops_and_moves_n
 fn the_cleanup_token_alone_archives_and_cleanup_revert_restores() {
     let (_t, home, exe, _) = setup();
     go_leftovers(&home);
+    retire_go_items(&exe, &home);
     let p = result(&run(&exe, &home, &["update"]));
     let token = p["cleanup"]["confirm_token"].as_str().unwrap().to_string();
     let top = p["plan_digest"].as_str().unwrap().to_string();
@@ -812,7 +842,7 @@ fn the_cleanup_token_alone_archives_and_cleanup_revert_restores() {
     );
     // The cleanup's revert is in the list the agent and the screen follow (AUDIT #3133 B2).
     assert_eq!(r["revert_order"], json!(["cleanup"]), "{r}");
-    let archive = home.join(".moai-cli/cleanup").join(stamp);
+    let archive = home.join(".moai/cleanup").join(stamp);
     assert!(archive.join("receipt.json").is_file());
     assert_eq!(
         fs::read(archive.join(".claude/skills/moai-proven/refs/x.md")).unwrap(),
@@ -854,7 +884,7 @@ fn the_cleanup_token_alone_archives_and_cleanup_revert_restores() {
 
 /// #2872 stage 2, changed by SPEC-20261127-home-write-check: `--confirm` and `--confirm-cleanup`
 /// together stop as a whole on a HOME that still holds Go files; nothing is applied or archived.
-/// The clean-up token on its own is the way out and is tested above.
+/// The way out is the home part first, then the clean-up token, as tested above.
 #[test]
 fn confirm_with_the_cleanup_token_stops_as_a_whole_on_a_go_home() {
     let (_t, home, exe, _) = setup();

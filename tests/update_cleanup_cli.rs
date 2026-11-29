@@ -120,6 +120,27 @@ impl Fixture {
     fn plan(&self) -> Value {
         ok(&self.home, &["cleanup-plan", self.h(), self.s()], None)
     }
+    /// Runs the home part, which retires the Go items (the asset list among them): the write
+    /// check lets the clean-up move files only after it.
+    fn retire(&self) {
+        let now = "2026-11-13T00:00:00Z";
+        let args = ["home-retire-plan", "--home", self.h(), "--now", now];
+        let plan = ok(&self.home, &args, None);
+        let digest = plan["plan_digest"].as_str().unwrap();
+        let args = [
+            "home-retire-apply",
+            "--home",
+            self.h(),
+            "--now",
+            now,
+            "--plan-digest",
+            digest,
+            "--permission-reference",
+            REF,
+        ];
+        ok(&self.home, &args, None);
+        assert!(!self.home.join(".moai/user-assets.json").exists());
+    }
     fn apply(&self, token: &str, env: &[(&str, &str)]) -> (Value, bool) {
         run(
             &self.home,
@@ -161,7 +182,7 @@ impl Fixture {
         )
     }
     fn snapshot(&self) -> BTreeMap<String, String> {
-        tree(&self.home, &[".moai-cli/cleanup"])
+        tree(&self.home, &[".moai/cleanup"])
     }
 }
 
@@ -324,6 +345,15 @@ const ARCHIVED: [&str; 7] = [
     ".moai/tmp-123",
 ];
 
+/// What the clean-up still archives after the home part, which has retired the `~/.moai`
+/// leftovers itself.
+const ARCHIVED_AFTER: [&str; 4] = [
+    ".claude/agents/moai-a.md",
+    ".claude/skills/moai-proven",
+    ".claude/skills/moai/b.md",
+    ".claude/skills/moai/legacy.md",
+];
+
 #[test]
 fn the_plan_archives_only_proven_items_and_writes_nothing() {
     let f = fixture();
@@ -413,6 +443,7 @@ fn the_plan_archives_only_proven_items_and_writes_nothing() {
 #[test]
 fn apply_needs_the_fresh_token_and_a_permission_reference() {
     let f = fixture();
+    f.retire();
     let before = tree(&f.home, &[]);
     let token = f.plan()["confirm_token"].as_str().unwrap().to_string();
     let (v, success) = f.apply("cleanup:0000000000000000", &[]);
@@ -443,17 +474,23 @@ fn apply_needs_the_fresh_token_and_a_permission_reference() {
     );
     assert!(!success && v["ok"] == json!(false), "{v}");
     // A change after the plan changes the token: the old one refuses.
-    write(&f.home, ".moai/tmp-123/part", "partial, later\n");
+    write(
+        &f.home,
+        ".claude/skills/moai-proven/SKILL.md",
+        "edited later\n",
+    );
     let before = tree(&f.home, &[]);
     let (v, success) = f.apply(&token, &[]);
     assert!(!success, "{v}");
+    assert!(v["error"].to_string().contains("confirm"), "{v}");
     assert_eq!(tree(&f.home, &[]), before);
-    assert!(!f.home.join(".moai-cli/cleanup").exists());
+    assert!(!f.home.join(".moai/cleanup").exists());
 }
 
 #[test]
 fn apply_refuses_across_file_systems_before_moving() {
     let f = fixture();
+    f.retire();
     let before = tree(&f.home, &[]);
     let token = f.plan()["confirm_token"].as_str().unwrap().to_string();
     let (v, success) = f.apply(&token, &[("MOAI_TEST_CLEANUP_DEVICE", "other")]);
@@ -468,6 +505,7 @@ fn apply_refuses_across_file_systems_before_moving() {
 #[test]
 fn apply_moves_the_archive_items_and_revert_restores_them_byte_for_byte() {
     let f = fixture();
+    f.retire();
     let before = f.snapshot();
     let plan = f.plan();
     let token = plan["confirm_token"].as_str().unwrap();
@@ -476,10 +514,10 @@ fn apply_moves_the_archive_items_and_revert_restores_them_byte_for_byte() {
     let r = &v["result"];
     assert_eq!(r["state"], json!("committed"));
     assert_eq!(r["stamp"], json!(STAMP));
-    assert_eq!(r["moved"], json!(ARCHIVED.len()));
-    let archive = f.home.join(".moai-cli/cleanup").join(STAMP);
+    assert_eq!(r["moved"], json!(ARCHIVED_AFTER.len()));
+    let archive = f.home.join(".moai/cleanup").join(STAMP);
     let manifest = fs::read_to_string(archive.join("manifest.tsv")).unwrap();
-    let mut want: Vec<String> = ARCHIVED
+    let mut want: Vec<String> = ARCHIVED_AFTER
         .iter()
         .map(|p| {
             format!(
@@ -501,7 +539,7 @@ fn apply_moves_the_archive_items_and_revert_restores_them_byte_for_byte() {
         .unwrap()
         .iter()
         .all(|i| i["moved"] == json!(true)));
-    for p in ARCHIVED {
+    for p in ARCHIVED_AFTER {
         assert!(!f.home.join(p).exists(), "{p} still in place");
         assert!(
             fs::symlink_metadata(archive.join(p)).is_ok(),
@@ -511,7 +549,7 @@ fn apply_moves_the_archive_items_and_revert_restores_them_byte_for_byte() {
     // Everything else is where it was.
     let after = f.snapshot();
     let moved = |k: &String| {
-        ARCHIVED
+        ARCHIVED_AFTER
             .iter()
             .any(|p| k == p || k.starts_with(&format!("{p}/")))
     };
@@ -527,11 +565,11 @@ fn apply_moves_the_archive_items_and_revert_restores_them_byte_for_byte() {
 
     let rp = f.revert_plan(STAMP);
     assert_eq!(rp["writes"], json!(false));
-    assert_eq!(rp["counts"]["restore"], json!(ARCHIVED.len()));
+    assert_eq!(rp["counts"]["restore"], json!(ARCHIVED_AFTER.len()));
     assert_eq!(rp["action"], json!("restore"));
     let (v, success) = f.revert(STAMP);
     assert!(success, "{v}");
-    assert_eq!(v["result"]["restored"], json!(ARCHIVED.len()));
+    assert_eq!(v["result"]["restored"], json!(ARCHIVED_AFTER.len()));
     assert_eq!(f.snapshot(), before, "the revert is not byte-identical");
     let receipt: Value =
         serde_json::from_slice(&fs::read(archive.join("receipt.json")).unwrap()).unwrap();
@@ -540,16 +578,17 @@ fn apply_moves_the_archive_items_and_revert_restores_them_byte_for_byte() {
     let (v, success) = f.revert(STAMP);
     assert!(success, "{v}");
     assert_eq!(v["result"]["restored"], json!(0));
-    assert_eq!(v["result"]["counts"]["done"], json!(ARCHIVED.len()));
+    assert_eq!(v["result"]["counts"]["done"], json!(ARCHIVED_AFTER.len()));
     assert_eq!(f.snapshot(), before);
 }
 
 #[test]
 fn revert_refuses_as_a_whole_on_a_conflict_or_a_missing_item() {
     let f = fixture();
+    f.retire();
     let token = f.plan()["confirm_token"].as_str().unwrap().to_string();
     assert!(f.apply(&token, &[]).1);
-    let archive = f.home.join(".moai-cli/cleanup").join(STAMP);
+    let archive = f.home.join(".moai/cleanup").join(STAMP);
 
     // Something new at an original path.
     write(&f.home, ".claude/agents/moai-a.md", "a new agent\n");
@@ -567,7 +606,11 @@ fn revert_refuses_as_a_whole_on_a_conflict_or_a_missing_item() {
     fs::remove_file(f.home.join(".claude/agents/moai-a.md")).unwrap();
 
     // An archived copy changed.
-    write(&archive, ".moai/tmp-123/part", "tampered\n");
+    write(
+        &archive,
+        ".claude/skills/moai-proven/refs/x.md",
+        "tampered\n",
+    );
     let rp = f.revert_plan(STAMP);
     assert_eq!(rp["counts"]["missing"], json!(1), "{rp:#}");
     let before = tree(&f.home, &[]);
@@ -599,6 +642,7 @@ fn revert_refuses_as_a_whole_on_a_conflict_or_a_missing_item() {
 #[test]
 fn revert_refuses_when_a_parent_became_a_link_outside_home() {
     let f = fixture();
+    f.retire();
     let token = f.plan()["confirm_token"].as_str().unwrap().to_string();
     assert!(f.apply(&token, &[]).1);
     // After the apply, `.claude/agents` is swapped for a link to a folder outside HOME.
@@ -633,9 +677,11 @@ fn revert_refuses_when_a_parent_became_a_link_outside_home() {
 #[test]
 fn a_second_apply_in_the_same_second_takes_the_next_folder() {
     let f = fixture();
+    f.retire();
     let token = f.plan()["confirm_token"].as_str().unwrap().to_string();
     assert!(f.apply(&token, &[]).1);
-    write(&f.home, ".moai/tmp-new/x", "new\n");
+    // The file the receipt owns is back, so there is one item to archive again.
+    write(&f.home, ".claude/skills/moai/b.md", "b\n");
     let plan = f.plan();
     assert_eq!(plan["counts"]["archive"], json!(1), "{plan:#}");
     let (v, success) = f.apply(plan["confirm_token"].as_str().unwrap(), &[]);
@@ -644,9 +690,9 @@ fn a_second_apply_in_the_same_second_takes_the_next_folder() {
     assert_eq!(v["result"]["stamp"], json!(second));
     assert!(f
         .home
-        .join(".moai-cli/cleanup")
+        .join(".moai/cleanup")
         .join(&second)
-        .join(".moai/tmp-new/x")
+        .join(".claude/skills/moai/b.md")
         .is_file());
 }
 
@@ -712,9 +758,10 @@ fn an_unreadable_go_session_state_keeps_every_go_item() {
 #[test]
 fn revert_skips_an_item_the_stopped_apply_never_moved() {
     let f = fixture();
+    f.retire();
     let token = f.plan()["confirm_token"].as_str().unwrap().to_string();
     assert!(f.apply(&token, &[]).1);
-    let archive = f.home.join(".moai-cli/cleanup").join(STAMP);
+    let archive = f.home.join(".moai/cleanup").join(STAMP);
     let receipt_path = archive.join("receipt.json");
     let mut receipt: Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
     receipt["status"] = json!("pending");
@@ -741,7 +788,7 @@ fn revert_skips_an_item_the_stopped_apply_never_moved() {
         "changed during the apply\n"
     );
     assert!(
-        f.home.join(".moai/cache").exists(),
+        f.home.join(".claude/skills/moai-proven").exists(),
         "a moved item was not restored"
     );
 }
@@ -802,6 +849,7 @@ fn a_linked_agents_skills_folder_is_not_looked_at() {
 #[test]
 fn the_codex_agents_folder_stays_byte_identical_after_the_cleanup() {
     let f = fixture();
+    f.retire();
     let before = fs::read(f.home.join(".codex/agents/moai-c.toml")).unwrap();
     let plan = f.plan();
     let token = plan["confirm_token"].as_str().unwrap();
@@ -812,7 +860,7 @@ fn the_codex_agents_folder_stays_byte_identical_after_the_cleanup() {
         Some(before),
         "the cleanup moved the Codex agent file"
     );
-    let archive = f.home.join(".moai-cli/cleanup").join(STAMP);
+    let archive = f.home.join(".moai/cleanup").join(STAMP);
     assert!(!archive.join(".codex").exists(), "the archive holds .codex");
 }
 
@@ -827,6 +875,7 @@ fn the_shared_agents_skills_folder_stays_byte_identical_after_the_cleanup() {
     let key = format!("{}/moai-proven/SKILL.md", ["agents", "skills"].join("-"));
     m["files"][key] = json!({"sha256": sha(b"proven\n"), "bundle": "core"});
     fs::write(&manifest_path, serde_json::to_vec(&m).unwrap()).unwrap();
+    f.retire();
     let before = fs::read(f.home.join(".agents/skills/moai-proven/SKILL.md")).unwrap();
     let plan = f.plan();
     assert_eq!(plan["go_manifest"], json!("valid"));
@@ -838,7 +887,7 @@ fn the_shared_agents_skills_folder_stays_byte_identical_after_the_cleanup() {
         Some(before),
         "the cleanup moved the shared agents skill folder"
     );
-    let archive = f.home.join(".moai-cli/cleanup").join(STAMP);
+    let archive = f.home.join(".moai/cleanup").join(STAMP);
     assert!(
         !archive.join(".agents").exists(),
         "the archive holds .agents"
