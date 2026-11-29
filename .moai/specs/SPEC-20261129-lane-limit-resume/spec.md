@@ -121,3 +121,26 @@ D-1 과 D-2 는 사용자가 골랐어요(Q9·Q10). SPEC 승인 전에는 구현
 - R3: 화면에 인용된 429 줄(예: 이 일을 하는 레인의 출력)이 입력 대기 화면 아래쪽에 있으면 `due` 가 될 수 있어요. 영향은 한 터미널·한 해제 시각에 이어서 한 줄 한 번이에요.
 - R4: UTC+8 가정이 틀리면 보내는 시각이 어긋나요. 답에 가정을 적어 보이게 해요.
 - R5: 입력줄에 치다 만 글이 있어도 `idle` 이에요. 이 명령은 입력줄에 쓰지 않아 영향이 없어요.
+
+## Result
+
+2026-11-29, 코드 head `ac84cacb8d`(base `f95d60fcd1`). AC 의 verify 명령은 적힌 그대로 돌렸고 모두 exit 0 이에요.
+
+- AC-1: met — `reset_` 2 passed. 시간대 없는 1308 줄이 `2026-11-19T09:30:55Z`·`UTC+8`, 1310 줄이 `2026-11-19T16:00:00Z`, `(UTC)` 줄은 가정 없이 `2026-11-19T17:30:55Z`.
+- AC-2: met — `once_` 3 passed. 해제 전 `waiting`(기록 0), 첫 claim 만 `claimed`, 뒤에는 `already_claimed`, 새 해제 시각은 다시 `claimed`(기록 2).
+- AC-3: met — `prompt_` 1 passed. 여섯 화면(Yes/No, 커서 선택 창, `esc to cancel`, 아래쪽 질문, 실행 중, 입력줄 없음) 모두 상태 이름이고 기록 0.
+- AC-4: met — `reads_only` 1 passed. 일곱 화면에서 claim 두 번의 호출이 `terminal list --json`, `terminal read --terminal term_a --screen --json` 의 되풀이 4줄뿐이에요.
+- AC-5: met — `skip_` 2 passed. 읽기 실패·날짜 없는 줄·모르는 시간대는 `skipped`, 12줄보다 위의 줄은 목록에 없고, 12번째 줄은 `due`.
+- AC-6: met — `claim_` 2 passed. `--terminal` 없는 claim 과 `-x` 는 `orca` 호출 0 으로 거절, 링크 워크트리의 claim 기록은 primary checkout 에 생기고 있던 파일은 그대로예요.
+- AC-7: met — `leader_` 1 passed. `leader.md` 10210 바이트(상한 10240 그대로).
+- AC-8: met — `help_table_names_every_command_once` 1 passed.
+- AC-9: met — `every_command_has_examples` 1 passed.
+- AC-10: met — `orca_optional_3005` 4 passed.
+
+실행 확인: 위 CLI 테스트가 실제 바이너리를 임시 HOME·임시 저장소·가짜 `orca`(`MOAI_ORCA_BIN`)로 돌려요. 받은 호출은 AC-4 의 두 가지 형태뿐이고, 생긴 파일은 임시 저장소 상태 폴더의 `lane-limit-resume/` 기록이에요. 실제 터미널과 세션은 읽지도 쓰지도 않았어요.
+
+하지 않은 것과 확인되지 않은 것:
+
+- `docs/rust-product-path.md` 는 고치지 않았어요. 파일·화면 계열 operation 은 조각 문서(`docs/design-review/appendix/operations/`)로 적고, `lane-send`·`lane-screen` 도 그 표에 행이 없어요.
+- 위험 R1(실제 429 화면 녹화 없음, `[1310]` 대괄호 꼴 미관측), R2(멈춘 세션이 해제 뒤 메시지로 다시 시작하는지), R4(UTC+8 가정)는 그대로 확인되지 않았어요.
+- 같은 터미널을 두 프로세스가 동시에 claim 하는 경우는 테스트하지 않았어요. 기록을 새 파일로만 만드는 코드(`create_new`)에 기대요.
