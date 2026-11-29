@@ -963,22 +963,26 @@ mod tests {
         );
     }
 
-    /// REQ-11: whatever git counts — ahead, behind, both, changed files — the first line carries
-    /// no `↑`, no `↓` and no `+N`; the branch item is the branch name alone.
+    /// Revision 2 of SPEC-20261122-statusline-where: the integration item carries the commits of
+    /// the local integration ref ahead of and behind its upstream, and a zero is not written.
     #[test]
-    fn the_first_line_has_no_ahead_behind_or_uncommitted_mark() {
-        for porcelain in [
-            "## main...origin/main [behind 2]\n M a\nA  b\n?? c\n",
-            "## main...origin/main [ahead 4]\n M a\n?? b\n",
-            "## main...origin/main [ahead 5, behind 2]\n M a\nA  b\n?? c\n",
-        ] {
+    fn the_first_line_writes_each_upstream_count_only_when_it_is_not_zero() {
+        for (ahead, behind, marks) in [(2, 0, " ↑2"), (0, 3, " ↓3"), (2, 3, " ↑2 ↓3"), (0, 0, "")]
+        {
             let mut status = full_status();
-            status.git = Some(segments::parse_porcelain(porcelain));
+            status.integration = Some("next".into());
+            status.integration_tip = "b3ba2b3".into();
+            status.git = Some(segments::GitStatus {
+                branch: "main".into(),
+                ahead,
+                behind,
+                ..Default::default()
+            });
             let line = plain(&status, &[]).lines().next().unwrap().to_string();
-            assert_eq!(line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main");
-            for mark in ['↑', '↓', '+', '🧭'] {
-                assert!(!line.contains(mark), "{mark} in {line}");
-            }
+            assert_eq!(
+                line,
+                format!("🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3){marks} | 🌳 main")
+            );
         }
     }
 
@@ -2863,13 +2867,20 @@ mod line_one_form_tests {
         }
     }
 
-    /// REQ-11: no distance item, no ahead or behind mark and no uncommitted mark, whatever the
-    /// numbers are, in every form of the line.
+    /// Revision 2 of SPEC-20261122-statusline-where: the counts of the integration item stand
+    /// behind its tip in the widest form only, and they are the first thing a narrower form drops:
+    /// one column less gives exactly L0.
     #[test]
-    fn the_first_line_has_no_distance_and_no_marks_in_any_form() {
-        let status = lane_session();
-        assert!(status.git.as_ref().is_some_and(|g| g.ahead == 3));
-        for budget in [None, Some(126), Some(104), Some(85), Some(62), Some(0)] {
+    fn the_counts_are_dropped_before_anything_else() {
+        let mut status = lane_session();
+        status.git.as_mut().unwrap().behind = 1;
+        let counted = L[0].0.replace("(🏷️ b3ba2b3)", "(🏷️ b3ba2b3) ↑3 ↓1");
+        let cols = L[0].1 + " ↑3 ↓1".chars().count();
+        assert_eq!(width::display_width(&counted), cols, "{counted}");
+        assert_eq!(plain(&status, None), counted);
+        assert_eq!(plain(&status, Some(cols)), counted);
+        assert_eq!(plain(&status, Some(cols - 1)), L[0].0);
+        for budget in [Some(126), Some(104), Some(85), Some(62), Some(0)] {
             let line = plain(&status, budget);
             for mark in ['↑', '↓', '+', '🧭'] {
                 assert!(!line.contains(mark), "{mark} in {line}");

@@ -37,6 +37,13 @@ impl Repo {
         let project = home.project("demo");
         common::git::git_in(&project, &["init", "-q", "-b", INTEGRATION]);
         let repo = Repo { home, project };
+        // The state folder is not a changed file of these fixtures.
+        std::fs::create_dir_all(repo.project.join(".git/info")).unwrap();
+        std::fs::write(
+            repo.project.join(".git/info/exclude"),
+            format!("/{}/\n", moai_cli::PROJECT_STATE_DIR),
+        )
+        .unwrap();
         repo.commit("base");
         std::fs::write(
             moai_cli::state_root::path(&repo.project, "project.yaml"),
@@ -264,11 +271,12 @@ fn an_integration_branch_without_a_local_ref_says_n_a() {
     );
 }
 
-/// AC-14: a lane that is ahead of the integration branch and behind it at once, with a staged, a
-/// modified and an untracked file, shows no `🧭`, `↑`, `↓` or `+N` on the first line, and keeps
-/// the repository counts and the request.
+/// AC-14 and revision 2 of SPEC-20261122-statusline-where: a lane that is ahead of the
+/// integration branch and behind it at once shows no distance (`🧭`, `↑`, `↓`, as the integration
+/// branch has no upstream here), counts its changed files behind the checked-out branch — a file
+/// staged and changed again once — and keeps the repository counts and the request.
 #[test]
-fn the_first_line_has_no_distance_and_no_ahead_behind_or_uncommitted_mark() {
+fn the_lane_shows_its_changed_files_and_no_distance_to_the_integration_branch() {
     let repo = Repo::new();
     repo.git(&["checkout", "-q", "-b", LANE, INTEGRATION]);
     repo.git(&["checkout", "-q", INTEGRATION]);
@@ -282,8 +290,8 @@ fn the_first_line_has_no_distance_and_no_ahead_behind_or_uncommitted_mark() {
     std::fs::write(repo.project.join("untracked.txt"), "u\n").unwrap();
     let tip = repo.tip();
     let line = repo.first_line(true, None);
-    assert_eq!(line, lane_line(&tip, LANE), "{line}");
-    for mark in ["🧭", "↑", "↓", "+"] {
+    assert_eq!(line, lane_line(&tip, &format!("{LANE} +2")), "{line}");
+    for mark in ["🧭", "↑", "↓"] {
         assert!(!line.contains(mark), "{mark} in {line}");
     }
     assert!(line.contains("⬇️ 1 🔀 0"), "the repository counts: {line}");

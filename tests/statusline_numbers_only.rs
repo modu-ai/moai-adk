@@ -141,15 +141,17 @@ fn the_statusline_doc_describes_the_bars_and_the_line_order() {
             "the doc does not say `{wanted}`"
         );
     }
-    // The first line (SPEC-20261123-statusline-order-bars REQ-8 to REQ-12): the integration item
-    // with the tip of its local ref, the checked-out branch, no distance and no marks.
+    // The first line (SPEC-20261123-statusline-order-bars REQ-8 to REQ-12 and revision 2 of
+    // SPEC-20261122-statusline-where): the integration item with the tip of its local ref and its
+    // counts against the upstream ref, the checked-out branch with its changed files, no distance.
     for wanted in [
-        "`🅱️ <integration>(🏷️ <tip>)`",
+        "`🅱️ <integration>(🏷️ <tip>) ↑N ↓N`",
         "never from `HEAD`",
         "`(🏷️ n/a)`",
-        "`🌳 <branch>`",
+        "`🌳 <branch> +N`",
         "no `🧭` item",
-        "no ahead, behind or uncommitted mark",
+        "A zero is not written",
+        "nothing is fetched",
     ] {
         assert!(
             statusline.contains(wanted),
@@ -162,6 +164,7 @@ fn the_statusline_doc_describes_the_bars_and_the_line_order() {
         "The branch shows `↑N`",
         "shows the short SHA in the branch slot",
         "The branch's `+N` is the only change",
+        "no ahead, behind or uncommitted mark",
     ] {
         assert!(!statusline.contains(stale), "the doc still holds `{stale}`");
     }

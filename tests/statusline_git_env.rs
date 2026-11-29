@@ -93,8 +93,8 @@ fn an_inherited_git_dir_cannot_change_the_rendered_branch_or_counts() {
     let clean = render(&home, &project, &[], WITHIN);
     assert!(clean.contains("🌳 main"), "{clean}");
     // SPEC-20261123-statusline-order-bars: the checked-out branch is on the first line, after the
-    // model, and no number is: neither the project's own change nor the other repository's three
-    // would show as `+N`; there is no `💾` segment (leader decision 6862179411). The input names
+    // model, with no number, as the project's work tree is clean: the other repository's three
+    // changes would show as `+3`; there is no `💾` segment (leader decision 6862179411). The input names
     // no repository, so the repository item is left out with its separator (REQ-8): no
     // `📡 n/a`; no integration branch is known, so no `🅱️` item.
     let first_line = clean.lines().next().unwrap();
@@ -122,8 +122,7 @@ const WITHIN: u64 = 3_600_000;
 
 /// The over-budget path, deterministically: with an already expired budget no git is started,
 /// so the numbers git gives (here one untracked file) are missing and nothing else moves; the
-/// branch comes from the `HEAD` file, which costs no process. The first line shows no number
-/// either way (SPEC-20261123-statusline-order-bars REQ-11), so it is the same line.
+/// branch comes from the `HEAD` file, which costs no process.
 #[test]
 fn an_expired_render_budget_drops_the_git_numbers() {
     let tmp = tempfile::tempdir().unwrap();
@@ -136,7 +135,11 @@ fn an_expired_render_budget_drops_the_git_numbers() {
     fs::write(project.join("new.txt"), "n\n").unwrap();
 
     let within = render(&home, &project, &[], WITHIN);
-    assert_eq!(within.lines().next(), Some("🧠 Opus | 🌳 main"), "{within}");
+    assert_eq!(
+        within.lines().next(),
+        Some("🧠 Opus | 🌳 main +1"),
+        "{within}"
+    );
     for _ in 0..5 {
         let over = render(&home, &project, &[], 0);
         assert_eq!(over.lines().next(), Some("🧠 Opus | 🌳 main"), "{over}");
@@ -168,6 +171,8 @@ const T: i64 = 1_700_000_000;
 /// A made-up commit.
 const SHA_A: &str = "0123456789abcdef0123456789abcdef01234567";
 const SHA_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
+/// A made-up commit of the upstream ref.
+const SHA_UP: &str = "1111111111111111111111111111111111111111";
 /// What the scripted `git status` says: a branch nobody checked out, one changed file.
 const CANNED: &str = "## elsewhere\n M a.txt\n";
 /// What the scripted `git rev-list --left-right --count` says: 1 behind, 2 ahead.
@@ -211,6 +216,7 @@ impl Scripted {
              echo \"$*\" >> '{log}'\n\
              for a in \"$@\"; do\n\
              \x20 if [ \"$a\" = status ]; then cat '{canned}'; exit 0; fi\n\
+             \x20 if [ \"$a\" = rev-list ] && [ -e '{hang}' ]; then exec sleep 30; fi\n\
              \x20 if [ \"$a\" = rev-list ]; then cat '{canned_distance}'; exit \"$(cat '{distance_exit}')\"; fi\n\
              done\n\
              exit 1\n",
@@ -218,6 +224,7 @@ impl Scripted {
             canned = root.join("canned.txt").display(),
             canned_distance = root.join("canned-distance.txt").display(),
             distance_exit = root.join("distance-exit.txt").display(),
+            hang = root.join("distance-hangs").display(),
         );
         fs::write(root.join("canned.txt"), CANNED).unwrap();
         fs::write(root.join("canned-distance.txt"), CANNED_DISTANCE).unwrap();
@@ -267,6 +274,13 @@ impl Scripted {
             format!("{sha}\n"),
         )
         .unwrap();
+    }
+
+    /// The remote tracking ref `origin/<name>` holds `sha`.
+    fn upstream(&self, name: &str, sha: &str) {
+        let dir = self.git_dir().join("refs/remotes/origin");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(name), format!("{sha}\n")).unwrap();
     }
 
     /// The arguments of each start of `git`, in order.
@@ -381,10 +395,9 @@ fn head_file_and_process_count_branch() {
         !out.contains("elsewhere"),
         "the branch name came from git's output, not from the HEAD file: {out}"
     );
-    assert!(line.ends_with("🌳 main"), "the HEAD file's branch: {out}");
     assert!(
-        !line.contains("+1"),
-        "the dirty count of the one process is no mark on the line: {out}"
+        line.ends_with("🌳 main +1"),
+        "the HEAD file's branch with the changed file of the one process: {out}"
     );
     assert_eq!(s.starts().len(), 1, "one process: {:?}", s.starts());
     assert!(s.starts()[0].contains("status"), "{:?}", s.starts());
@@ -477,55 +490,91 @@ fn head_file_and_process_count_refuses_links_pipes_and_folders() {
     }
 }
 
-/// The lane branch is measured against the integration branch by a second process of its own,
-/// `rev-list`, which reads no setting of the branch; the `status` call carries no `-c` override
-/// and no branch header. SPEC-20261123-statusline-integration-distance REQ-1, REQ-4, REQ-6; the
-/// numbers are not on the line any more (SPEC-20261123-statusline-order-bars REQ-11), which shows
-/// the integration item and the checked-out branch instead.
+/// Revision 2 of SPEC-20261122-statusline-where: a render starts `status` and one `rev-list`,
+/// which compares the two commits the local ref files name — the upstream of the integration
+/// branch and the integration branch itself — whatever branch is checked out. The arguments name
+/// no remote, so nothing is fetched or asked of one, and hold no `-c` override and no `--branch`.
 #[test]
-fn head_file_and_process_count_lane_branch_is_measured_against_the_integration_branch() {
-    let s = Scripted::new("ref: refs/heads/lane\n");
-    s.integration("next", SHA_A);
-    let out = s.run(T, "s-lane");
-    assert_eq!(
-        s.starts(),
-        vec![
-            "--no-optional-locks status --porcelain".to_string(),
-            "rev-list --left-right --count refs/heads/next...HEAD --".to_string(),
-        ]
-    );
-    assert!(
-        !out.contains("🧭") && !out.contains('↑'),
-        "no distance: {out}"
-    );
-    assert_eq!(
-        out.lines().next(),
-        Some("🧠 Opus | 🅱️ next(🏷️ 0123456) | 🌳 lane"),
-        "the integration tip is the commit of its ref file: {out}"
-    );
-    // On the integration branch itself git's own numbers: one `status` call with the header.
-    let s = Scripted::new("ref: refs/heads/next\n");
-    s.integration("next", SHA_A);
-    s.run(T, "s-next");
-    assert_eq!(
-        s.starts(),
-        vec!["--no-optional-locks status --porcelain --branch".to_string()]
-    );
+fn head_file_and_process_count_the_integration_ref_is_counted_against_its_upstream() {
+    for branch in ["lane", "next"] {
+        let s = Scripted::new(&format!("ref: refs/heads/{branch}\n"));
+        s.integration("next", SHA_A);
+        s.upstream("next", SHA_UP);
+        let out = s.run(T, "s-lane");
+        assert_eq!(
+            s.starts(),
+            vec![
+                "--no-optional-locks status --porcelain".to_string(),
+                format!("rev-list --left-right --count {SHA_UP}...{SHA_A} --"),
+            ],
+            "{branch}"
+        );
+        assert!(!out.contains("🧭"), "no distance item: {out}");
+        assert_eq!(
+            out.lines().next(),
+            Some(format!("🧠 Opus | 🅱️ next(🏷️ 0123456) ↑2 ↓1 | 🌳 {branch} +1").as_str()),
+            "left of the range is behind, right is ahead: {out}"
+        );
+    }
 }
 
-/// A `rev-list` that fails shows zeros for the distance, keeps the dirty count of the `status`
-/// call and writes no cache record, so the next render asks git again (REQ-2).
+/// The same commit on both sides is zero ahead and zero behind: no second process is started and
+/// no count is written. Without an upstream ref there is nothing to count either.
+#[test]
+fn equal_or_missing_upstream_starts_no_count_process() {
+    for upstream in [Some(SHA_A), None] {
+        let s = Scripted::new("ref: refs/heads/lane\n");
+        s.integration("next", SHA_A);
+        if let Some(sha) = upstream {
+            s.upstream("next", sha);
+        }
+        let out = s.run(T, "s-equal");
+        assert_eq!(
+            s.starts(),
+            vec!["--no-optional-locks status --porcelain".to_string()],
+            "{upstream:?}"
+        );
+        assert_eq!(
+            out.lines().next(),
+            Some("🧠 Opus | 🅱️ next(🏷️ 0123456) | 🌳 lane +1"),
+            "{upstream:?}: {out}"
+        );
+    }
+}
+
+/// A count call that does not answer is stopped at the render's budget: the render ends, writes
+/// no count and no cache record.
+#[test]
+fn a_hanging_count_call_stays_inside_the_render_budget() {
+    let s = Scripted::new("ref: refs/heads/lane\n");
+    s.integration("next", SHA_A);
+    s.upstream("next", SHA_UP);
+    fs::write(s.project.parent().unwrap().join("distance-hangs"), "").unwrap();
+    let started = Instant::now();
+    let out = s.run_with(T, Some("s-hang"), 2_000);
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!out.contains('↑') && !out.contains('↓'), "{out}");
+    assert!(!s.cache_dir().join("s-hang.json").exists(), "{out}");
+}
+
+/// A `rev-list` that fails writes no `↑ ↓`, keeps the changed files of the `status` call and
+/// writes no cache record, so the next render asks git again (REQ-2).
 #[test]
 fn a_failed_distance_call_shows_zeros_and_writes_no_cache() {
     let s = Scripted::new("ref: refs/heads/lane\n");
     s.integration("next", SHA_A);
+    s.upstream("next", SHA_UP);
     fs::write(s.project.parent().unwrap().join("distance-exit.txt"), "1").unwrap();
     fs::write(s.project.parent().unwrap().join("canned-distance.txt"), "").unwrap();
     let out = s.run(T, "s-failed-distance");
-    assert!(!out.contains("🧭"), "{out}");
-    assert!(
-        !branch_line(&out).contains('+'),
-        "no count is on the line: {out}"
+    assert_eq!(
+        out.lines().next(),
+        Some("🧠 Opus | 🅱️ next(🏷️ 0123456) | 🌳 lane +1"),
+        "{out}"
     );
     assert!(
         !s.cache_dir().join("s-failed-distance.json").exists(),
@@ -541,13 +590,14 @@ fn a_distance_answer_that_is_no_pair_of_numbers_shows_zeros() {
     for text in ["", "x\ty\n", "1\n", "1\t2\t3\n", "-1\t2\n"] {
         let s = Scripted::new("ref: refs/heads/lane\n");
         s.integration("next", SHA_A);
+        s.upstream("next", SHA_UP);
         fs::write(
             s.project.parent().unwrap().join("canned-distance.txt"),
             text,
         )
         .unwrap();
         let out = s.run(T, "s-bad-distance");
-        assert!(!out.contains("🧭"), "{text:?}: {out}");
+        assert!(!out.contains('↑') && !out.contains('↓'), "{text:?}: {out}");
         assert!(
             !s.cache_dir().join("s-bad-distance.json").exists(),
             "{text:?}: no cache"
@@ -561,6 +611,7 @@ fn a_distance_answer_that_is_no_pair_of_numbers_shows_zeros() {
 fn a_missing_integration_ref_starts_no_distance_process() {
     let s = Scripted::new("ref: refs/heads/lane\n");
     s.integration("next", SHA_A);
+    s.upstream("next", SHA_UP);
     fs::remove_file(s.git_dir().join("refs/heads/next")).unwrap();
     let out = s.run(T, "s-missing-ref");
     assert_eq!(
@@ -571,7 +622,7 @@ fn a_missing_integration_ref_starts_no_distance_process() {
     assert!(!out.contains("🧭"), "{out}");
     assert_eq!(
         out.lines().next(),
-        Some("🧠 Opus | 🅱️ next(🏷️ n/a) | 🌳 lane"),
+        Some("🧠 Opus | 🅱️ next(🏷️ n/a) | 🌳 lane +1"),
         "no local ref: `n/a`, never a guessed commit: {out}"
     );
 }
@@ -652,8 +703,7 @@ fn session_cache_a_changed_head_starts_one_git() {
 
 /// REQ-5, REQ-6: the key holds the folder too. Two checkouts whose `HEAD` files read the same,
 /// rendered for one session id within ten seconds, are two keys: the second render starts one
-/// git of its own instead of reading the first folder's cache (the counts are not on the line
-/// any more, so the process count is what shows it).
+/// git of its own instead of reading the first folder's cache.
 #[test]
 fn session_cache_another_folder_with_the_same_head_starts_one_git() {
     let first = Scripted::new("ref: refs/heads/main\n");
@@ -667,7 +717,7 @@ fn session_cache_another_folder_with_the_same_head_starts_one_git() {
     )
     .unwrap();
     let one = first.run(T, "s-moves");
-    assert!(!branch_line(&one).contains('+'), "{one}");
+    assert!(branch_line(&one).ends_with("🌳 main +1"), "{one}");
     assert_eq!(first.starts().len(), 1, "{:?}", first.starts());
     let other = second.run(T + 1, "s-moves");
     assert_eq!(
@@ -676,20 +726,21 @@ fn session_cache_another_folder_with_the_same_head_starts_one_git() {
         "another folder asks git once: {:?}",
         second.starts()
     );
-    assert!(!branch_line(&other).contains('+'), "{other}");
+    assert!(branch_line(&other).ends_with("🌳 main +3"), "{other}");
     // The cache now holds the second folder: the same folder within ten seconds starts no git.
     let again = second.run(T + 2, "s-moves");
     assert_eq!(second.starts().len(), 1, "{:?}", second.starts());
     assert_eq!(again, other);
 }
 
-/// REQ-6: a changed commit of the integration branch starts git again (the `status` call and the
-/// distance call of a lane branch, two processes per miss), from a loose ref and from
+/// REQ-6: a changed commit of the integration branch or of its upstream starts git again (the
+/// `status` call and the count call, two processes per miss), from a loose ref and from
 /// `packed-refs` alike.
 #[test]
 fn session_cache_a_changed_integration_commit_starts_git_again() {
     let s = Scripted::new("ref: refs/heads/lane\n");
     s.integration("next", SHA_A);
+    s.upstream("next", SHA_UP);
     s.run(T, "s-int");
     s.run(T + 1, "s-int");
     assert_eq!(s.starts().len(), 2, "{:?}", s.starts());
@@ -698,9 +749,14 @@ fn session_cache_a_changed_integration_commit_starts_git_again() {
     assert_eq!(s.starts().len(), 4, "{:?}", s.starts());
     s.run(T + 3, "s-int");
     assert_eq!(s.starts().len(), 4, "{:?}", s.starts());
+    // The upstream moves, as a fetch moves it: another key.
+    s.upstream("next", SHA_A);
+    s.run(T + 4, "s-int");
+    assert_eq!(s.starts().len(), 6, "{:?}", s.starts());
 
     let s = Scripted::new("ref: refs/heads/lane\n");
     s.integration("next", SHA_A);
+    s.upstream("next", SHA_UP);
     fs::remove_file(s.git_dir().join("refs/heads/next")).unwrap();
     let packed = |sha: &str| {
         format!("# pack-refs with: peeled fully-peeled sorted \n{sha} refs/heads/next\n")
