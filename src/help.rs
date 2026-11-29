@@ -218,6 +218,7 @@ pub const GROUPS: &[Group] = &[
             ("lane-status", false),
             ("lane-screen", false),
             ("lane-send", false),
+            ("lane-limit-resume", false),
             ("lane-handoff-check", false),
             ("lane-safe-to-reset", false),
             ("close-check", false),
@@ -603,6 +604,13 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         &[
             "lane-send --terminal term_123 --text <one-line-text>",
             "lane-send --terminal term_123 --text <one-line-text> --enter",
+        ],
+    ),
+    (
+        "lane-limit-resume",
+        &[
+            "lane-limit-resume",
+            "lane-limit-resume --claim --terminal term_123",
         ],
     ),
     ("lane-handoff-check", &["lane-handoff-check . < request.json"]),
