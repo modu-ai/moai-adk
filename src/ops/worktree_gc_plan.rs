@@ -6,7 +6,9 @@ use std::path::PathBuf;
 /// Preview removing or trimming merged worktrees
 ///
 /// Read-only removal plan (WT-4, #2380): per linked worktree `remove`, `trim` (cargo
-/// build output only) or `skip` with reasons, and a digest. Deletes nothing.
+/// build output only) or `skip` with reasons, and a digest. A worktree directly in
+/// `.claude/worktrees/` is only `trim` (its cargo build folders) or `skip`, never
+/// `remove`. Deletes nothing.
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,
@@ -53,6 +55,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             cursor: args.cursor,
             only: args.only,
             max_worktrees: Some(args.max_worktrees),
+            trim_place: true,
         },
     )
 }

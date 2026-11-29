@@ -219,9 +219,9 @@ fn a_recent_change_keeps_every_worktree() {
     assert_eq!(r["totals"]["trim"], 0);
 }
 
-/// Pre-audit FAIL 6777336338 B1 (X1): a worktree under `.claude/worktrees/` is preserved
-/// state (Q8) — merged, clean and holding only cargo output, it is still `skip` with
-/// `preserved_location` as its only reason.
+/// Pre-audit FAIL 6777336338 B1 (X1): a worktree under `.claude/worktrees/` is never removed.
+/// SPEC-20261129-worktree-build-trim lets its build output be trimmed once it has a commit of
+/// its own; this one, merged, clean and holding only cargo output, has none and is `skip`.
 #[test]
 fn a_worktree_under_claude_worktrees_is_preserved() {
     let fx = fixture();
@@ -241,7 +241,7 @@ fn a_worktree_under_claude_worktrees_is_preserved() {
     let r = plan(&fx, Some(later()));
     let e = entry(&r, ".claude/worktrees/g");
     assert_eq!(e["action"], "skip", "{e}");
-    assert_eq!(reasons(e), ["preserved_location"]);
+    assert_eq!(reasons(e), ["no_own_commit"]);
 }
 
 /// Pre-audit FAIL 6777336338 B1 (X2): the worktree the plan runs in is never a candidate.

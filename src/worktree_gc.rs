@@ -27,15 +27,21 @@
 //! its top folder, its `target/` and the cargo folders inside — commits, checkouts, builds
 //! and new files show there; an uncommitted edit shows as a tracked change instead.
 //!
+//! The place (SPEC-20261129-worktree-build-trim): under [`Pace::trim_place`], which only the
+//! two commands turn on, a worktree directly in the primary checkout's `.claude/worktrees/`
+//! that is no fixed slot is `trim` (its cargo build folders, [`build_folders`]) or `skip`,
+//! never `remove`. It must be merged and idle as above, have made the commit its HEAD last
+//! moved to, be named by no reservation by path or branch, and have no file held open inside.
+//!
 //! What the plan does not check, against design §D5 and the WT-4 card row (audit FAIL
 //! 6811382861 B2). `worktree.gc.apply` (#2498) re-checks open files right before it deletes;
 //! claim leases still need the network and stay unchecked by both:
 //! - claim leases: §D5 counts a live claim lease as "in use", but the plan uses no network and
 //!   cannot read Issue comments, so a worktree with a live lease and no other sign can still
 //!   be a candidate;
-//! - open files: §D5 also counts a process holding a file open inside the worktree, but only
-//!   working directories are read; a process working elsewhere with a file open inside (the
-//!   audit's `tail -f` on `target/debug/deps/blob`) is not seen;
+//! - open files: §D5 also counts a process holding a file open inside the worktree, but
+//!   outside the place above only working directories are read; a process working elsewhere
+//!   with a file open inside (the audit's `tail -f` on `target/debug/deps/blob`) is not seen;
 //! - "pushed": the card's push condition is replaced by "HEAD is contained in the local
 //!   integration ref" (`merged`), which needs no network and implies the commits already sit
 //!   on the integration branch; a pushed but unmerged worktree is `skip` with `not_merged`.
@@ -43,6 +49,7 @@
 use crate::identity::scrub_git_env;
 use crate::worktree_report::{bytes_under, parse_worktree_list};
 use serde_json::{json, Value};
+use std::cmp::Reverse;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -95,6 +102,16 @@ pub struct Facts {
     /// says nothing more about whether a lane is still at work: the recent-change window and the
     /// empty-worktree guard do not apply. Every other reason still does.
     pub settled: bool,
+    /// A worktree directly in the primary checkout's `.claude/worktrees/` under
+    /// [`Pace::trim_place`] (SPEC-20261129-worktree-build-trim): `trim` or `skip`, never
+    /// `remove`; `has_build_output` then means a cargo build folder ([`build_folders`]).
+    pub build_only: bool,
+    /// A process holds a file open inside (read only when `build_only`).
+    pub open_files: Option<bool>,
+    /// The worktree made the commit its HEAD last moved to (read only when `build_only`).
+    pub own_commit: Option<bool>,
+    /// The ignored-file census, a change-age input, could not be read (`build_only`).
+    pub census_failed: bool,
 }
 
 /// True when a change `age_secs` old falls inside the window.
@@ -136,14 +153,38 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
         Some(true) => reasons.push("process_in_use"),
         None => reasons.push("process_check_unavailable"),
     }
+    if f.build_only {
+        match f.open_files {
+            Some(false) => {}
+            Some(true) => reasons.push("file_open_in_use"),
+            None => reasons.push("open_file_check_unavailable"),
+        }
+    }
     match f.change_age_secs {
         _ if f.settled => {}
         Some(age) if is_recent(age, window_secs) => reasons.push("recent_change"),
         Some(_) => {}
         None => reasons.push("change_age_unknown"),
     }
+    if f.build_only {
+        match f.own_commit {
+            Some(true) => {}
+            Some(false) => reasons.push("no_own_commit"),
+            None => reasons.push("own_commit_unknown"),
+        }
+        if f.census_failed {
+            reasons.push("file_census_unknown");
+        }
+        if !f.has_build_output {
+            reasons.push("no_build_output");
+        }
+    }
     if !reasons.is_empty() {
         return ("skip", reasons);
+    }
+    // The place is never removed, whatever else the worktree holds (REQ-1).
+    if f.build_only {
+        return ("trim", reasons);
     }
     match (f.untracked, f.ignored_outside_build) {
         // #2498 N3: a worktree with nothing in it but its checkout — never built, no files
@@ -225,6 +266,79 @@ pub fn split_target(target: &Path) -> (Vec<PathBuf>, Vec<String>) {
     cargo.sort();
     other.sort();
     (cargo, other)
+}
+
+/// The cargo build folders of `wt` (SPEC-20261129-worktree-build-trim D-10): real folders that
+/// hold a real `.cargo-lock` file at `target/<name>` or `target/<name>/<name>`, with no link on
+/// the way. `target/tmp` is never looked into, and a `CACHEDIR.TAG` alone makes no build folder:
+/// a separate `--target-dir` folder may hold notes beside its build.
+fn build_folders(wt: &Path) -> Vec<PathBuf> {
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let locked = |p: &Path| fs::symlink_metadata(p.join(".cargo-lock")).is_ok_and(|m| m.is_file());
+    let folders = |p: &Path| -> Vec<PathBuf> {
+        fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|c| real_dir(c))
+            .collect()
+    };
+    let target = wt.join("target");
+    if !real_dir(&target) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for dir in folders(&target) {
+        if dir.file_name().is_some_and(|n| n == "tmp") {
+            continue;
+        }
+        if locked(&dir) {
+            found.push(dir);
+        } else {
+            found.extend(folders(&dir).into_iter().filter(|c| locked(c)));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Whether the last line of `wt`'s own HEAD log that moved HEAD to another commit records a
+/// commit made in `wt` (D-8): a new worktree, or one moved to a tip or another head by a
+/// checkout, reset, rebase or fast-forward, has none. `None` when the log cannot be read.
+fn own_commit(wt: &Path) -> Option<bool> {
+    let gitdir = git_out(wt, &["rev-parse", "--absolute-git-dir"])?;
+    let log = fs::read(Path::new(gitdir.trim()).join("logs/HEAD")).ok()?;
+    let log = String::from_utf8_lossy(&log);
+    let last_move = log.lines().rev().find_map(|line| {
+        let (head, message) = line.split_once('\t').unwrap_or((line, ""));
+        let mut ids = head.split(' ');
+        let (old, new) = (ids.next()?, ids.next()?);
+        (old != new).then(|| message.starts_with("commit") || message.contains("Merge made by"))
+    });
+    Some(last_move.unwrap_or(false))
+}
+
+/// The order a [`Pace::trim_place`] run examines linked worktrees in (REQ-7): those with a cargo
+/// build folder first, the oldest change in whole days first, within a day more entries in the
+/// `deps` folders first. A stable sort keeps the listing order among equals. Only file times and
+/// folder listings are read; the ignored-file census waits for the examination.
+fn examination_key(wt: &Path, now: u64) -> (bool, Reverse<u64>, Reverse<usize>) {
+    let build = build_folders(wt);
+    if build.is_empty() {
+        return (true, Reverse(0), Reverse(0));
+    }
+    let target = wt.join("target");
+    let (mut cargo, _) = split_target(&target);
+    cargo.extend(build.iter().cloned());
+    let days = newest_change(wt, &target, &cargo, None)
+        .map_or(0, |changed| now.saturating_sub(changed) / 86_400);
+    let deps = build
+        .iter()
+        .filter_map(|folder| fs::read_dir(folder.join("deps")).ok())
+        .map(Iterator::count)
+        .sum();
+    (false, Reverse(days), Reverse(deps))
 }
 
 pub(crate) fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
@@ -580,8 +694,8 @@ pub fn process_cwds() -> Option<Vec<PathBuf>> {
 /// Paths of the files the processes this user can see hold open (`/proc/*/fd` on Linux,
 /// `lsof` elsewhere), canonicalised; `None` without a source. Read only when a caller asks
 /// for open files, once per command (the command cache answers a later question of the same
-/// command). Only `apply` reads this, right before it deletes (#2498; the plan reads working
-/// directories only).
+/// command). `apply` reads the files again right before it deletes (#2498); the plan reads them
+/// only for a worktree of the place ([`Pace::trim_place`]).
 pub(crate) fn open_file_paths() -> Option<Vec<PathBuf>> {
     let pair = OPEN_CACHE.get(read_open)?;
     let (open, cwds) = &*pair;
@@ -841,6 +955,12 @@ pub struct Pace {
     /// The worktree cap the `cap` block reports against; `None` is
     /// [`crate::worktree_slot::MAX_WORKTREES`].
     pub max_worktrees: Option<usize>,
+    /// SPEC-20261129-worktree-build-trim (D-2): a worktree directly in the primary checkout's
+    /// `.claude/worktrees/` that is no fixed slot may have its build folders trimmed (never be
+    /// removed); worktrees with a build folder are examined first and every decision is made
+    /// before sizes are measured. Off by default: only `worktree-gc-plan` and
+    /// `worktree-gc-apply` turn it on, so `card land`, `optimize` and `hygiene` stay as before.
+    pub trim_place: bool,
 }
 
 /// The home worktree folder and the Go generation's folder (#2811), each as written and as
@@ -988,29 +1108,53 @@ fn lifecycle(
     })
 }
 
-/// The worktrees active card reservations name, resolved (SPEC-20261123-worktree-slots REQ-8).
-/// A project without a profile or without a ledger has none. A profile or a ledger that exists
-/// but cannot be read is `Err`, and every linked worktree is then kept as
-/// `claim_check_unavailable`. The ledger is the one of `home` (`$HOME` when `None`).
-fn claimed_worktrees(top: &Path, home: Option<&Path>) -> std::result::Result<Vec<PathBuf>, ()> {
+/// What active card reservations name: worktree paths, resolved, and branches.
+#[derive(Default)]
+struct Claims {
+    worktrees: Vec<PathBuf>,
+    branches: Vec<String>,
+}
+
+impl Claims {
+    /// Whether a reservation records `branch` (a short name or a full `refs/heads/` one).
+    fn names_branch(&self, branch: &str) -> bool {
+        let short = |b: &str| b.strip_prefix("refs/heads/").unwrap_or(b).to_string();
+        let wanted = short(branch);
+        self.branches.iter().any(|b| short(b) == wanted)
+    }
+}
+
+/// The claims of active card reservations (SPEC-20261123-worktree-slots REQ-8). A relative
+/// worktree path is read against the `primary` checkout, whatever the current directory is
+/// (SPEC-20261129-worktree-build-trim REQ-10). A project without a profile or without a ledger
+/// has none. A profile or a ledger that exists but cannot be read is `Err`, and every linked
+/// worktree is then kept as `claim_check_unavailable`. The ledger is the one of `home`
+/// (`$HOME` when `None`).
+fn read_claims(top: &Path, primary: &Path, home: Option<&Path>) -> std::result::Result<Claims, ()> {
     let real = fs::canonicalize(top).map_err(|_| ())?;
     let Some(id) = crate::project_id::read(&real).map_err(|_| ())? else {
-        return Ok(Vec::new());
+        return Ok(Claims::default());
     };
     let home = crate::ledger::command::resolve_home(home.map(Path::to_path_buf)).map_err(|_| ())?;
     let file = crate::ledger::ledger_path(&home, &id).map_err(|_| ())?;
     if !file.is_file() {
-        return Ok(Vec::new());
+        return Ok(Claims::default());
     }
     let read = crate::ledger::open_read_only(&home, &id).map_err(|_| ())?;
     let rows = crate::ledger::reservation::active_worktrees(read.conn()).map_err(|_| ())?;
-    Ok(rows
+    let worktrees = rows
         .into_iter()
         .map(|(_, w)| {
-            let p = PathBuf::from(w);
+            // `join` keeps an absolute path as it is.
+            let p = primary.join(w);
             fs::canonicalize(&p).unwrap_or(p)
         })
-        .collect())
+        .collect();
+    let branches = crate::ledger::reservation::active_branches(read.conn()).map_err(|_| ())?;
+    Ok(Claims {
+        worktrees,
+        branches,
+    })
 }
 
 /// The `cap` block (REQ-10): the linked worktree count against the cap, the `remove`
@@ -1036,6 +1180,23 @@ fn cap_block(linked: usize, limit: usize, candidates: &[Value]) -> Value {
         "needed": over.min(removable.len()),
         "enough": removable.len() >= over,
     })
+}
+
+/// The reasons of a worktree of the place that holds no build folder (REQ-9): what is known
+/// without examining it, then `no_build_output`.
+fn without_build_reasons(f: &Facts) -> Vec<&'static str> {
+    [
+        (f.current_directory, "current_directory"),
+        (f.locked, "locked"),
+        (f.prunable, "prunable"),
+        (f.nested, "nested_worktree"),
+        (f.live_claim, "live_claim"),
+        (f.claim_unknown, "claim_check_unavailable"),
+        (true, "no_build_output"),
+    ]
+    .into_iter()
+    .filter_map(|(hit, why)| hit.then_some(why))
+    .collect()
 }
 
 /// Builds the plan. `now_unix` overrides the clock (tests); `None` uses the system time.
@@ -1156,7 +1317,7 @@ pub fn plan_settled(
     // #2811: the home work folders, as written and resolved, so a linked `~/.moai` still
     // names its worktrees. The Go generation's `worktrees/projects` is never touched (D8a).
     let (home_roots, go_roots) = work_roots();
-    let claims = claimed_worktrees(&top, home);
+    let claims = read_claims(&top, &primary, home);
     let slot_dir = primary.join(crate::worktree_slot::SLOT_DIR);
     let entry_paths: Vec<PathBuf> = entries
         .iter()
@@ -1164,6 +1325,11 @@ pub fn plan_settled(
         .collect();
 
     let mut candidates = Vec::new();
+    let only: Vec<PathBuf> = pace
+        .only
+        .iter()
+        .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect();
     // #2879 D2: the primary first, then the linked worktrees starting after the cursor.
     let shown_of = |e: &crate::worktree_report::WorktreeEntry| {
         shown(
@@ -1172,6 +1338,17 @@ pub fn plan_settled(
         )
     };
     let mut order: Vec<usize> = (1..entries.len()).collect();
+    if pace.trim_place {
+        // REQ-7: the budget goes first to the worktrees that hold the most build output.
+        order.sort_by_cached_key(|&i| {
+            let path = &entry_paths[i];
+            if only.is_empty() || only.contains(path) {
+                examination_key(path, now)
+            } else {
+                (true, Reverse(0), Reverse(0))
+            }
+        });
+    }
     if let Some(c) = pace.cursor.as_deref() {
         if let Some(at) = order.iter().position(|&i| shown_of(&entries[i]) == c) {
             order.rotate_left(at + 1);
@@ -1181,11 +1358,10 @@ pub fn plan_settled(
         order.insert(0, 0);
     }
     let (mut checked, mut remaining, mut last_checked) = (0usize, 0usize, None::<String>);
-    let only: Vec<PathBuf> = pace
-        .only
-        .iter()
-        .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
-        .collect();
+    // Read at most once, and only for a worktree of the place: a machine-wide scan is slow.
+    let mut open_list: Option<Option<Vec<PathBuf>>> = None;
+    // REQ-8: under `trim_place`, sizes are measured after every worktree is decided.
+    let mut unmeasured: Vec<(usize, Vec<PathBuf>)> = Vec::new();
     let settled_paths: Vec<PathBuf> = settled
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
@@ -1220,6 +1396,21 @@ pub fn plan_settled(
                 l => l,
             }
         };
+        let fixed_slot = i != 0
+            && path.parent() == Some(slot_dir.as_path())
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(crate::worktree_slot::is_slot);
+        // REQ-1, D-3: only a direct child of the primary's `.claude/worktrees/` that is no slot.
+        let place = pace.trim_place && location == "claude" && !fixed_slot;
+        let build = if place {
+            build_folders(&path)
+        } else {
+            Vec::new()
+        };
+        // REQ-9: with nothing to trim there is nothing to examine, and no examination is used.
+        let nothing_to_trim = place && build.is_empty();
         let mut f = Facts {
             primary: i == 0,
             // Without a known home the Go folder's shape alone still keeps it (fail-safe).
@@ -1228,29 +1419,32 @@ pub fn plan_settled(
                 || path
                     .to_string_lossy()
                     .contains("/.moai/worktrees/projects/")
-                || (path.components().any(|c| c.as_os_str() == ".claude")
+                || (!place
+                    && path.components().any(|c| c.as_os_str() == ".claude")
                     && path.to_string_lossy().contains("/.claude/worktrees/")),
             current_directory: cwd.as_ref().is_some_and(|c| c.starts_with(&path)) && i != 0,
             locked: e.locked,
             prunable: e.prunable,
-            has_build_output: !cargo.is_empty(),
+            has_build_output: if place {
+                !build.is_empty()
+            } else {
+                !cargo.is_empty()
+            },
             install_dir: has_install_dir(&path),
             nested: i != 0
                 && entry_paths
                     .iter()
                     .any(|q| q != &path && q.starts_with(&path)),
+            // D-9: in the place a reservation of the checked-out branch counts too.
             live_claim: i != 0
-                && claims
-                    .as_ref()
-                    .is_ok_and(|list| list.iter().any(|c| c == &path)),
+                && claims.as_ref().is_ok_and(|c| {
+                    c.worktrees.contains(&path)
+                        || (place && e.branch.as_deref().is_some_and(|b| c.names_branch(b)))
+                }),
             claim_unknown: i != 0 && claims.is_err(),
-            fixed_slot: i != 0
-                && path.parent() == Some(slot_dir.as_path())
-                && path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(crate::worktree_slot::is_slot),
+            fixed_slot,
             settled: i != 0 && settled_paths.contains(&path),
+            build_only: place,
             ..Default::default()
         };
         let mut merged_by: Option<&str> = None;
@@ -1258,7 +1452,9 @@ pub fn plan_settled(
         let mut ignored_kept: Vec<String> = Vec::new();
         let mut safe_newest: Option<u64> = None;
         let over_count = i != 0 && pace.max_checked.is_some_and(|m| checked >= m);
-        if Instant::now() >= deadline || over_count {
+        if nothing_to_trim {
+            // Answered below from the facts already read.
+        } else if Instant::now() >= deadline || over_count {
             f.budget_spent = true;
             if i != 0 {
                 remaining += 1;
@@ -1291,27 +1487,60 @@ pub fn plan_settled(
                     f.untracked = Some(u);
                     f.ignored_outside_build = Some(ign + preserved.len());
                 }
-            } else if let (Some((u, _, _)), Some((safe, kept, newest))) =
-                (census(&path), ignored_split(&path, &primary, &preserved))
-            {
-                f.untracked = Some(u);
-                f.ignored_outside_build = Some(kept.len());
-                ignored_safe = Some(safe);
-                ignored_kept = kept;
-                safe_newest = newest;
+            } else if !place {
+                if let (Some((u, _, _)), Some((safe, kept, newest))) =
+                    (census(&path), ignored_split(&path, &primary, &preserved))
+                {
+                    f.untracked = Some(u);
+                    f.ignored_outside_build = Some(kept.len());
+                    ignored_safe = Some(safe);
+                    ignored_kept = kept;
+                    safe_newest = newest;
+                }
             }
             f.in_use = cwds
                 .as_ref()
                 .map(|list| list.iter().any(|c| c.starts_with(&path)));
-            f.change_age_secs =
-                newest_change(&path, &target, &cargo, safe_newest).map(|t| now.saturating_sub(t));
+            if place {
+                f.open_files = open_list
+                    .get_or_insert_with(open_file_paths)
+                    .as_ref()
+                    .map(|list| list.iter().any(|p| p.starts_with(&path)));
+                f.own_commit = own_commit(&path);
+                // D-5: the ignored files are a change-age input and the dearest one, so only a
+                // worktree that every other check passed is walked.
+                let mut other_checks = f.clone();
+                other_checks.change_age_secs = Some(u64::MAX);
+                if decide(&other_checks, window).1.is_empty() {
+                    match ignored_split(&path, &primary, &preserved) {
+                        Some((safe, kept, newest)) => {
+                            ignored_safe = Some(safe);
+                            ignored_kept = kept;
+                            safe_newest = newest;
+                        }
+                        None => f.census_failed = true,
+                    }
+                }
+            }
+            let mut change_inputs = cargo.clone();
+            change_inputs.extend(build.iter().cloned());
+            f.change_age_secs = newest_change(&path, &target, &change_inputs, safe_newest)
+                .map(|t| now.saturating_sub(t));
         }
-        let (action, reasons) = decide(&f, window);
-        let (trim_bytes, partial) = if action == "skip" {
+        let (action, reasons) = if nothing_to_trim {
+            ("skip", without_build_reasons(&f))
+        } else {
+            decide(&f, window)
+        };
+        let trim_paths = if place { &build } else { &cargo };
+        let (trim_bytes, partial) = if action == "skip" || pace.trim_place {
             (0, false)
         } else {
-            bytes_under(&cargo, deadline)
+            bytes_under(trim_paths, deadline)
         };
+        if pace.trim_place && action != "skip" {
+            unmeasured.push((candidates.len(), trim_paths.clone()));
+        }
         candidates.push(json!({
             "path": shown(&path, &primary),
             "location": location,
@@ -1320,7 +1549,7 @@ pub fn plan_settled(
             "action": action,
             "reasons": reasons,
             "merged_by": merged_by,
-            "trim_paths": cargo.iter().map(|c| shown(c, &path)).collect::<Vec<_>>(),
+            "trim_paths": trim_paths.iter().map(|c| shown(c, &path)).collect::<Vec<_>>(),
             "preserved_in_target": preserved,
             "untracked": f.untracked,
             "ignored_outside_build": f.ignored_outside_build,
@@ -1338,6 +1567,11 @@ pub fn plan_settled(
                 now,
             ),
         }));
+    }
+    for (at, paths) in unmeasured {
+        let (bytes, partial) = bytes_under(&paths, deadline);
+        candidates[at]["trim_bytes"] = json!(bytes);
+        candidates[at]["bytes_partial"] = json!(partial);
     }
     candidates.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     // The digest binds what a later apply acts on: path, head, action, reasons and the exact
@@ -1457,11 +1691,44 @@ fn recheck_claims_and_nesting(
     if worktrees.iter().any(|q| q != wt && q.starts_with(wt)) {
         return Some("nested_worktree");
     }
-    match claimed_worktrees(top, home) {
-        Ok(list) if list.iter().any(|c| c == wt) => Some("live_claim"),
+    let primary = worktrees.first().map_or(top, PathBuf::as_path);
+    match read_claims(top, primary, home) {
+        Ok(claims) if claims.worktrees.iter().any(|c| c == wt) => Some("live_claim"),
         Ok(_) => None,
         Err(()) => Some("claim_check_unavailable"),
     }
+}
+
+/// SPEC-20261129-worktree-build-trim REQ-12: for a worktree of the place, a reservation of the
+/// branch checked out in it right now refuses too.
+fn recheck_branch_claim(
+    wt: &Path,
+    top: &Path,
+    primary: &Path,
+    home: Option<&Path>,
+) -> Option<&'static str> {
+    let head = git_out(wt, &["rev-parse", "--symbolic-full-name", "HEAD"]);
+    let (Some(head), Ok(claims)) = (head, read_claims(top, primary, home)) else {
+        return Some("claim_check_unavailable");
+    };
+    // A detached HEAD reads as `HEAD`, which no reservation records.
+    claims.names_branch(head.trim()).then_some("live_claim")
+}
+
+/// The delete of a worktree of the place: each listed path must still be one of its cargo build
+/// folders ([`build_folders`], which follows no link) right before it goes.
+fn trim_build_folders(wt: &Path, trim_paths: &[String]) -> std::result::Result<(), String> {
+    let build = build_folders(wt);
+    for rel in trim_paths {
+        let path = wt.join(rel);
+        if !build.contains(&path) {
+            return Err(format!(
+                "{rel} is no longer a cargo build folder under target/"
+            ));
+        }
+        fs::remove_dir_all(&path).map_err(|_| format!("{rel} could not be removed"))?;
+    }
+    Ok(())
 }
 
 /// Deletes the cargo-owned trim paths of `wt` that the plan listed. Each path must still sit
@@ -1509,9 +1776,16 @@ fn act_on(
 ) -> std::result::Result<&'static str, String> {
     let wt =
         fs::canonicalize(primary.join(shown_path)).unwrap_or_else(|_| primary.join(shown_path));
+    // A `claude` entry that is acted on is one of the place: the plan keeps every other one.
+    let place = c["location"] == "claude";
     if wt == primary || !worktrees.contains(&wt) {
         Err("not a linked worktree of this repository".to_string())
     } else if let Some(why) = recheck_claims_and_nesting(&wt, top, worktrees, home)
+        .or_else(|| {
+            place
+                .then(|| recheck_branch_claim(&wt, top, primary, home))
+                .flatten()
+        })
         .or_else(|| recheck_entry(&wt, action, primary))
     {
         Err(format!("refused: {why}"))
@@ -1522,7 +1796,12 @@ fn act_on(
             .flatten()
             .filter_map(|p| p.as_str().map(str::to_string))
             .collect();
-        trim(&wt, &paths).map(|()| "trimmed")
+        let trimmed = if place {
+            trim_build_folders(&wt, &paths)
+        } else {
+            trim(&wt, &paths)
+        };
+        trimmed.map(|()| "trimmed")
     } else {
         let mut cmd = Command::new("git");
         scrub_git_env(&mut cmd);
@@ -2571,6 +2850,157 @@ mod tests {
             Err("refused: live_claim".to_string())
         );
         assert!(wt.is_dir(), "a refused entry leaves the worktree whole");
+    }
+
+    /// A primary checkout with a registered ledger and one worktree in its `.claude/worktrees/`
+    /// holding a build folder, and the HOME that holds the ledger.
+    #[cfg(unix)]
+    fn place_fixture(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(primary.join(".gitignore"), "target/\n.claude/\n").unwrap();
+        fs::write(primary.join("a.txt"), "a\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore", "a.txt"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let state = primary.join(crate::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .unwrap();
+        let home = base.join("home");
+        fs::create_dir_all(&home).unwrap();
+        crate::ledger::register(&home, "demo").unwrap();
+        let wt = primary.join(".claude/worktrees/x");
+        gc_git(
+            &primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "lane/x",
+                wt.to_str().unwrap(),
+            ],
+        );
+        fs::create_dir_all(wt.join("target/debug")).unwrap();
+        fs::write(wt.join("target/debug/.cargo-lock"), "").unwrap();
+        (primary, wt, home)
+    }
+
+    /// The entry `apply` acts on for `wt` in the place, listing `trim_paths`.
+    #[cfg(unix)]
+    fn act_on_place(
+        primary: &Path,
+        wt: &Path,
+        home: &Path,
+        trim_paths: &[&str],
+    ) -> std::result::Result<&'static str, String> {
+        let path = wt.to_string_lossy().to_string();
+        let entry = json!({
+            "path": path,
+            "location": "claude",
+            "action": "trim",
+            "trim_paths": trim_paths,
+        });
+        let worktrees = vec![primary.to_path_buf(), wt.to_path_buf()];
+        act_on(
+            &entry,
+            "trim",
+            &path,
+            primary,
+            primary,
+            &worktrees,
+            Some(home),
+        )
+    }
+
+    /// SPEC-20261129-worktree-build-trim REQ-12: right before it acts on a worktree of the place,
+    /// `apply` reads the claims by the checked-out branch too. A card reserved with only that
+    /// branch refuses the entry; the same entry of a ledger with no such card is trimmed.
+    #[cfg(unix)]
+    #[test]
+    fn a_place_entry_reads_the_branch_claim_again_right_before_it_acts() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let (primary, wt, home) = place_fixture(&fs::canonicalize(d.path()).unwrap());
+        let scope = vec!["apps/one/".to_string()];
+        crate::card::command::add(
+            &primary,
+            &home,
+            &crate::card::command::AddRequest {
+                title: "t",
+                body: "",
+                kind: None,
+                priority: None,
+                scope: &scope,
+                criteria: &["fixture".to_string()],
+                by: None,
+            },
+        )
+        .unwrap();
+        crate::card::dispatch::ready(&primary, &home, "C-1", None).unwrap();
+        crate::card::dispatch::take(
+            &primary,
+            &home,
+            "C-1",
+            &crate::card::dispatch::TakeRequest {
+                holder: "holder-b",
+                lease_secs: Some(3600),
+                scope: &[],
+                worktree: None,
+                branch: Some("lane/x"),
+                require_approved_spec: false,
+                running_dir: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            act_on_place(&primary, &wt, &home, &["target/debug"]),
+            Err("refused: live_claim".to_string())
+        );
+        assert!(wt.join("target/debug/.cargo-lock").is_file());
+        let empty = primary.join("empty-home");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            act_on_place(&primary, &wt, &empty, &["target/debug"]),
+            Ok("trimmed")
+        );
+        assert!(!wt.join("target/debug").exists());
+    }
+
+    /// SPEC-20261129-worktree-build-trim REQ-2: the delete of a place entry takes a cargo build
+    /// folder one or two folders under `target/` and nothing reached through a link, whatever
+    /// the entry lists.
+    #[cfg(unix)]
+    #[test]
+    fn a_place_entry_deletes_a_deep_build_folder_and_nothing_through_a_link() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt, home) = place_fixture(&base);
+        let outside = base.join("outside");
+        fs::create_dir_all(outside.join("debug")).unwrap();
+        fs::write(outside.join("debug/.cargo-lock"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join("target/away")).unwrap();
+        fs::create_dir_all(wt.join("target/tagged")).unwrap();
+        fs::write(wt.join("target/tagged/CACHEDIR.TAG"), "Signature\n").unwrap();
+        fs::create_dir_all(wt.join("target/sep/debug")).unwrap();
+        fs::write(wt.join("target/sep/debug/.cargo-lock"), "").unwrap();
+        for listed in ["target/away/debug", "target/tagged"] {
+            let err = act_on_place(&primary, &wt, &home, &[listed]).unwrap_err();
+            assert!(err.contains("no longer a cargo build folder"), "{err}");
+        }
+        assert!(outside.join("debug/.cargo-lock").is_file());
+        assert!(wt.join("target/tagged/CACHEDIR.TAG").is_file());
+        assert_eq!(
+            act_on_place(&primary, &wt, &home, &["target/sep/debug"]),
+            Ok("trimmed")
+        );
+        assert!(!wt.join("target/sep/debug").exists());
+        assert!(wt.join("target/sep").is_dir());
     }
 
     /// Audit F1 on #3058: `decide` keeps a worktree with an install folder out of `remove` even
