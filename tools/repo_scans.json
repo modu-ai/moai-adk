@@ -3329,9 +3329,42 @@
         },
         {
           "prefix": "tests/fixtures/help/"
+        },
+        {
+          "prefix": "SECURITY.md"
+        },
+        {
+          "prefix": "docs/ci-rc-ci-spec.md"
+        },
+        {
+          "prefix": "docs/claude-owned-update.md"
+        },
+        {
+          "prefix": "docs/e2e-matrix.md"
+        },
+        {
+          "prefix": "docs/hooks-generation.md"
+        },
+        {
+          "prefix": "docs/local-rc1-kit.md"
+        },
+        {
+          "prefix": "docs/release-attestation.md"
+        },
+        {
+          "prefix": "docs/release-notes/2026.11.0-rc.1.md"
+        },
+        {
+          "prefix": "docs/rust-product-path.md"
+        },
+        {
+          "prefix": "docs/support-matrix.md"
+        },
+        {
+          "prefix": "docs/user-entry-draft.md"
         }
       ],
-      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10)"
+      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run, or a living guide that writes a moai-cli command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3)"
     }
   ]
 }
