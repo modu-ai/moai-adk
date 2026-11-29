@@ -1,15 +1,10 @@
 ---
 id: SPEC-20261129-retire-moai-cli-name
 title: "남은 moai-cli 이름 없애기: 안내 글, Cargo 패키지와 실행 파일, crate 경로를 moai 하나로"
-status: approved
-revision: 2
+status: draft
+revision: 3
 created: 2026-11-29
 parent: SPEC-20261121-moai-name
-approval:
-  by: user
-  at: 2026-11-30
-  basis: "리더 노트 11461 과 11468. 사용자가 2026-11-29 리더 세션의 질문 도구에서 \"옛 기록도 읽게 고치기\"를 직접 골랐고, 그 선택지에는 \"글이 오면 리더가 이 선택과 맞는지 확인해요(다시 여쭤보지 않아요)\"가 들어 있어요. 리더가 초안 head 2811a1f01a 를 읽고 맞다고 확인했어요(11468, 2026-11-30). 사용자가 개정 2 의 글을 직접 읽지는 않았어요. 개정 1 의 내용과 D-1~D-8 은 노트 11443 의 승인이에요. 조각 B 랜딩 뒤 설치 빌드를 올리는 일은 이 승인에 들어 있지 않아요. 레인 hana 가 리더의 요청으로 옮겨 적었어요."
-  digest: "sha256:4228904cdc4dbd3fcdd40cfd2fa528788498ed1d5c24a1a2b6bdc5bb8c3746bd"
 ---
 
 # 남은 moai-cli 이름 없애기: 안내 글, Cargo 패키지와 실행 파일, crate 경로를 moai 하나로
@@ -19,6 +14,8 @@ approval:
 사용자 결정: "moai-cli는 더이상 사용하지 않는다"(원장 노트 10487), 그리고 "지금 시작, 패키지 이름까지"(노트 11428). 설치 모양은 자식 SPEC `SPEC-20261127-installed-binary-name-moai` 가 이미 바꿨어요. 이 SPEC 은 그 SPEC 이 Non-goals 로 남긴 것을 맡아요: 부모 `SPEC-20261121-moai-name` 의 조각 5(패키지·실행 파일), 조각 6 의 아카이브 이름, 조각 10(crate 경로), 그리고 개발 문서의 명령 이름이에요. 두 SPEC 은 고치지 않아요.
 
 개정 2(2026-11-30 초안)는 요구 하나를 더해요: `moai` 로 실행할 때 같은 폴더의 `moai-cli` 경로 설치 기록도 읽어요(REQ-11, 조각 B). 조각 B 쓰기 목록도 넓혀요. 개정 1 은 사용자가 승인했고(노트 11443) 조각 A 는 그 승인으로 구현했어요.
+
+개정 3(2026-11-30 초안)은 요구 하나를 더해요: Go 설정 정리가 상태줄을 바꿀 때 `path/moai` 런처도 인정해요(REQ-12, 조각 B, 카드 기준 4). 조각 A 감사가 찾았어요(원장 노트 11481). 조각 B 쓰기 목록에는 그 파일들과, 기준 2 를 닫기 전에 고칠 릴리스 노트 한 줄과 스캔 테스트를 더해요.
 
 ### 지금 상태 (base `ea20f28f24`, 2026-11-29 에 코드와 파일을 읽어서 확인; 테스트는 이 초안에서 실행하지 않았어요)
 
@@ -33,6 +30,7 @@ approval:
 | 설치 스크립트의 내려받는 이름 | `moai-cli-<target>.tar.xz` / `.zip` |
 | 원격 릴리스 | 2026-11-29T10:49:12Z 에 GET 으로 읽기: 태그 `moai-adk-v*` 0 개, `moai-cli-v*` 0 개. `release.yml` 은 아무것도 올리지 않아요 |
 | 설치 기록(host receipt) | 위치는 `installations/<install_id>` 이고 `install_id` 는 실행 파일 canonical 경로의 sha256 이에요. 버전 폴더 밖의 빌드(`target/debug`, `target/release`, `cargo install`)는 자기 경로의 기록만 읽어요(`src/update.rs` `resolve_host_receipt`). `moai` 와 `moai-cli` 의 바이트가 다르거나 `moai-cli` 가 없으면 `moai` 는 옛 기록을 찾지 못해요. 코드로 확인했고 재현은 하지 않았어요(원장 노트 11446, 11447) |
+| Go 설정 정리의 상태줄 교체 | `path/moai-cli` 런처만 인정해요(`src/go_settings_clean.rs` `launcher_path`, `launcher_shown`). 새 설치는 `path/moai` 링크만 만들어서(`install/install.sh` `link_commands`) `held` 가 될 것으로 읽혀요. 2026-11-30 에 코드로 읽었고 재현은 하지 않았어요(원장 노트 11481) |
 
 따라서 카드 기준 1 은 지금 동작이 이미 맞아 보이고(기존 테스트로 확인해요, AC-1·AC-2), 남은 일은 기준 2 의 `docs/` 와 기준 3 이에요.
 
@@ -43,7 +41,7 @@ approval:
 | 조각 | 내용 | 요구 | 충돌 |
 | --- | --- | --- | --- |
 | A | 안내 문서의 명령 이름과 스캔 범위, 기준 1 확인 | REQ-1, 2, 3 | 작아요 |
-| B | Cargo 패키지·실행 파일 이름, 그 이름을 읽는 도구·CI·설치 스크립트, `bundle verify` 의 옵션, 옛 이름 설치 기록 읽기 | REQ-4, 5, 6, 7, 10, 11 | 중간 (도구와 CI) |
+| B | Cargo 패키지·실행 파일 이름, 그 이름을 읽는 도구·CI·설치 스크립트, `bundle verify` 의 옵션, 옛 이름 설치 기록 읽기, Go 설정 정리의 `path/moai` 런처 | REQ-4, 5, 6, 7, 10, 11, 12 | 중간 (도구와 CI) |
 | C | crate 경로 `moai_cli` → `moai` | REQ-8, 9 | 커요: 열린 가지 대부분과 부딪쳐요. 리더가 레인을 멈춘 때에만 해요 |
 
 ## Interview
@@ -56,11 +54,14 @@ approval:
 - Q6: `moai card bundle verify` 의 `--moai-cli` 옵션 이름도 `--moai` 로 바꿀까요? → A: "--moai로 바꾸기" (D-7, 노트 11443).
 - Q7: 이 SPEC 초안(head `c5661aa645`, 개정 1)을 승인할까요? → A: "승인, 기본값 그대로" (노트 11443, 리더가 사용자 말을 옮김).
 - Q8: `moai-cli` 로 설치해 온 환경이 `moai` 로 바꾸면 설치 기록을 못 찾아 업데이트가 막혀요. 어떻게 할까요? → A: "옛 기록도 읽게 고치기 (추천)" — 조각 B 에 요구와 기준 하나를 더해요 (노트 11461, 리더가 사용자 말을 옮김).
+- Q9: Go 설정 정리가 `path/moai-cli` 런처가 있어야만 상태줄을 바꿔서, 새 설치에서 Go 사용자의 교체가 보류될 것으로 보여요. 어떻게 할까요? → A: "조각 B에 넣기 (추천)" — 이 코드가 `path/moai` 도 런처로 인정하게 해요(실패하는 Rust 테스트부터). 카드 기준도 하나 더해요. 조각 A 는 그대로 랜딩해요 (노트 11491, 리더가 사용자 말을 옮김).
 
 ## Non-goals
 
 - 이미 사용자 기계에 있는 `bin/moai-cli`, `path/moai-cli` 링크: 지우거나 옮기거나 다시 만들지 않아요. 보고만 해요.
-- 옛 설치를 알아보고 읽는 코드의 `moai-cli` 는 남겨요: `bin_names.rs` 의 남은 파일 목록, `update.rs` 의 옛 영수증 찾기, `install.rs` 의 세대 판별과 PATH 확인(결과의 `path_resolution.moai_cli` 키 포함), `switch.rs` 의 옛 대상, `go_settings_clean.rs`, `hooks.rs` `LEGACY_BINARY`, `status_line.rs` 의 옛 값, `tools/claude-statusline.sh` 의 옛 링크 읽기, 설치 스크립트가 아카이브 안의 `moai-cli` 를 받는 줄.
+- 옛 설치를 알아보고 읽는 코드의 `moai-cli` 는 남겨요: `bin_names.rs` 의 남은 파일 목록, `update.rs` 의 옛 영수증 찾기, `install.rs` 의 세대 판별과 PATH 확인(결과의 `path_resolution.moai_cli` 키 포함), `switch.rs` 의 옛 대상, `go_settings_clean.rs` 의 둘째 런처 후보 `path/moai-cli`(REQ-12), `hooks.rs` `LEGACY_BINARY`, `status_line.rs` 의 옛 값, `tools/claude-statusline.sh` 의 옛 링크 읽기, 설치 스크립트가 아카이브 안의 `moai-cli` 를 받는 줄.
+- 이미 써 둔 Rust 상태줄(`path/moai-cli` 를 부르는 명령)은 다시 쓰지 않아요. REQ-12 는 Go 가 만든 값을 바꿀 때만 걸려요.
+- Windows 의 `path\moai.exe` 를 런처로 찾는 일. 지금 코드는 확장자를 붙이지 않아서 Windows 에서는 `path\moai-cli.exe` 도 찾지 못해요(코드로 읽었고 Windows 에서 실행하지 않았어요). REQ-12 는 이 동작을 바꾸지 않아요.
 - 기록·식별 문자열: 영수증 `product` 값(D-1), `update.rs` 의 `PERMISSION`, 표식 `.moai/moai-cli.json`, 보관 폴더 `moai-cli-<UTC>`, 임시 폴더 접두사, 옛 heavy-slot 캐시 폴더 읽기 (부모 SPEC 의 D-8, D-10, D-17).
 - 키 볼트 유도선: 바꾸지 않고 볼트 내용을 열지 않아요 (부모 D-4, guarded).
 - 상태 폴더 `.moai-cli/` (부모 조각 7).
@@ -81,6 +82,7 @@ approval:
 - REQ-9: When slice C replaces the crate path, it shall change only path forms of that identifier · failure: none — every other changed line is listed with its reason in the submission and judged by the audit.
 - REQ-10: When `moai card bundle verify` takes the built binary, it shall take it by the option `--moai` with the default `<target>/debug/moai` · failure: none — the earlier option name is refused as an unknown argument.
 - REQ-11: When MoAI picks the baseline host receipt as `moai`, it shall also read the receipt recorded under the `moai-cli` path of the same folder · failure: none — a sibling receipt that is unreadable or names another installation or host or is the newest pending one blocks that host with nothing adopted.
+- REQ-12: When MoAI replaces a Go-made `statusLine`, it shall write the first launcher shown to be the Rust build, trying `path/moai` as a symbolic link into a version folder and then `path/moai-cli` under the HOME state folder · failure: none — a `path/moai` that is not such a link is never run, and when neither launcher is shown the plan is held with nothing written.
 
 ## Acceptance
 
@@ -94,23 +96,24 @@ approval:
 - AC-8 (REQ-4, REQ-5, REQ-6, REQ-7): `release.yml`, `ci.yml`, `tools/self_check.sh`, `tools/smoke/run.sh`, `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `tools/repo_scans.json` 이 옛 실행 파일 이름으로 빌드하거나 실행하지 않아요 · verify: `cargo test --locked --test shipped_text_never_runs_moai_cli build_tools_name_moai -- --nocapture`
 - AC-9 (REQ-8): 추적하는 `src/`, `tests/`(Python 제외), `Cargo.toml`, `build.rs`, 안내 문서에 허용 목록 밖의 `moai_cli` 가 없어요. 허용 줄은 이유를 달아요(옛 이름 트리를 흉내 내는 픽스처, `path_resolution.moai_cli` 키처럼 옛 파일을 보고하는 이름) · verify: `cargo test --locked --test shipped_text_never_runs_moai_cli crate_path_is_moai -- --nocapture`
 - AC-10 (REQ-9): 조각 C 의 diff 는 경로 꼴(`moai_cli::`, `use moai_cli`, `extern crate moai_cli`)의 치환과 `Cargo.toml` 의 `[lib]` 고정 삭제뿐이고, 그 밖에 바뀐 줄은 제출 노트에 이유와 함께 적혀 있어요 · manual: 감사자가 base 에 같은 치환만 한 결과와 head 를 비교해요.
-- AC-11 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-5, REQ-6, REQ-7, REQ-8, REQ-9, REQ-10, REQ-11): SPEC 검사를 통과해요 · verify: `moai spec check SPEC-20261129-retire-moai-cli-name`
+- AC-11 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-5, REQ-6, REQ-7, REQ-8, REQ-9, REQ-10, REQ-11, REQ-12): SPEC 검사를 통과해요 · verify: `moai spec check SPEC-20261129-retire-moai-cli-name`
 - AC-12 (REQ-10): `--moai` 로 준 바이너리를 쓰고 `--moai-cli` 는 거절해요 · verify: `cargo test --locked --test bundle_verify_cli -- --nocapture`
 - AC-13 (REQ-11): 임시 HOME 에서 버전 폴더 밖의 한 폴더에 `moai-cli` 로 설치한 뒤 그 파일을 지우고 같은 빌드를 `moai` 로 복사하면, plan 이 막지 않고 옛 기록을 baseline 으로 써요. apply 는 새 기록을 `moai` 의 id 에 쓰고 옛 기록 파일은 바이트 그대로예요. 두 기록이 다 있으면 늦게 끝난 것을 써요. 옛 기록이 읽을 수 없거나, 다른 설치를 가리키거나, 가장 새 pending 이면 그 host 는 blocked 이고 아무것도 넘겨받지 않아요. 첫 경우의 테스트는 고치기 전에 실패해야 해요 · verify: `cargo test --locked --test update_version_folders sibling_name_ -- --nocapture`
+- AC-14 (REQ-12): 임시 HOME 의 Go 세대 프로젝트에서 (a) Rust 런처가 `path/moai` 링크(버전 폴더의 `bin/moai` 를 가리킴)에만 있으면 plan 이 `replace` 이고, `launcher.path` 와 apply 가 쓴 상태줄 명령이 `path/moai` 를 불러요. (b) 둘 다 Rust 면 `path/moai` 를 써요. (c) `path/moai` 링크가 Rust 가 아니고 `path/moai-cli` 가 Rust 면 `path/moai-cli` 를 써요. (d) `path/moai` 가 일반 파일이거나 버전 폴더 밖을 가리키는 링크면 실행하지 않아요(실행되면 남는 표식 파일이 없어요). (e) Rust 로 보인 것이 없으면 `held` 이고 아무것도 쓰지 않으며 안내가 두 경로를 말해요. (a) 의 테스트는 고치기 전에 실패해야 해요. `path/moai-cli` 만 있는 설치는 이 파일의 기존 테스트가 지켜요 · verify: `cargo test --locked --test go_settings_cli launcher_named_moai_ -- --nocapture`
 
 ## Scope
 
 - write (조각 A): 이 SPEC 폴더, `docs/rust-product-path.md`, `docs/local-rc1-kit.md`, `docs/hooks-generation.md`, `docs/claude-owned-update.md`, `docs/support-matrix.md`, `docs/e2e-matrix.md`, `docs/ci-rc-ci-spec.md`, `docs/release-attestation.md`, `docs/release-notes/2026.11.0-rc.1.md`, `docs/user-entry-draft.md`, `SECURITY.md`, `tests/shipped_text_never_runs_moai_cli.rs`, `tests/fixtures/shipped_text_moai_cli/allow.tsv`
 - write (조각 A, 고친 문서를 읽는 테스트의 기대가 어긋날 때만): `tests/profile_apply_engine.rs`, `tests/archive_privacy_suite.rs`, `tests/go_state_classes_cli.rs`, `tests/worktree_place_cli.rs`, `tests/ops_table_gen_cli.rs`, `tests/statusline_numbers_only.rs`, `tests/launcher_retire_role_flags.rs`, `tests/launcher_role_flags.rs`, `tests/retired_host_words.rs`, `tests/e2e_host_fixture.rs`, `tests/card/release_suite.rs`, `tests/fixtures/atlas/source_snapshot.json`
-- write (조각 B): `Cargo.toml`, `Cargo.lock`, `src/ops/bundle.rs`, `tests/bundle_verify_cli.rs`, `src/bin/moai.rs`(삭제), `src/check_affected.rs`, `src/check_flaky.rs`, `src/bundle/verify.rs`, `tests/common/mod.rs`, `MOAI_CLI_BIN` 을 쓰는 `tests/**`, `tests/install_cli.rs`, `install/install.sh`, `install/install.ps1`, `install/README.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `tools/self_check.sh`, `tools/smoke/run.sh`, `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.config/nextest.toml`, `.cargo/config.toml`(주석), `src/update.rs`, `tests/update_version_folders.rs`, `docs/ci-rc-ci-spec.md`, `tests/fixtures/shipped_text_moai_cli/allow.tsv`
+- write (조각 B): `Cargo.toml`, `Cargo.lock`, `src/ops/bundle.rs`, `tests/bundle_verify_cli.rs`, `src/bin/moai.rs`(삭제), `src/check_affected.rs`, `src/check_flaky.rs`, `src/bundle/verify.rs`, `tests/common/mod.rs`, `MOAI_CLI_BIN` 을 쓰는 `tests/**`, `tests/install_cli.rs`, `install/install.sh`, `install/install.ps1`, `install/README.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `tools/self_check.sh`, `tools/smoke/run.sh`, `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.config/nextest.toml`, `.cargo/config.toml`(주석), `src/update.rs`, `tests/update_version_folders.rs`, `docs/ci-rc-ci-spec.md`, `tests/fixtures/shipped_text_moai_cli/allow.tsv`, `src/go_settings_clean.rs`, `tests/go_settings_cli.rs`, `tests/path_root_direct_sites.rs`, `tests/home_write_scan.rs`, `docs/rust-product-path.md`, `docs/design-review/appendix/operations/go_settings_plan.md`, `docs/release-notes/2026.11.0-rc.1.md`, `tests/shipped_text_never_runs_moai_cli.rs`
 - write (조각 C): `src/**`, `tests/**`(Python 제외), `Cargo.toml`, `docs/rust-product-path.md`
-- forbidden: `.py` 파일, 승인된 두 SPEC, `.moai-cli/`, `.moai/specs/` 의 다른 SPEC, `docs/design-review/`, 지난 기록 문서(D-4), 키 볼트 코드, 실제 HOME
+- forbidden: `.py` 파일, 승인된 두 SPEC, `.moai-cli/`, `.moai/specs/` 의 다른 SPEC, `docs/design-review/`(조각 B 의 `appendix/operations/go_settings_plan.md` 한 파일은 빼고), 지난 기록 문서(D-4), 키 볼트 코드, 실제 HOME
 - 공유 파일(`tools/repo_scans.json`, `src/lib.rs`, `src/help.rs`, `tests/areas.toml`, `tests/fixtures/help/*.txt`, source manifest 등)은 카드 범위에 넣지 않고 `card line-lease` 로 써요.
 
 ## Plan
 
 1. 조각 A: 스캔이 읽는 파일에 안내 문서를 더해 먼저 실패를 보고(RED), 문서를 고치고 허용 줄에 이유를 달아요. AC-1·AC-2 는 기존 테스트를 실행해서 기록해요.
-2. 조각 B: 먼저 REQ-11 의 실패하는 테스트를 보고(RED) `resolve_host_receipt` 를 고쳐요. 버전 폴더 안팎 모두에 걸리도록 `layout_folder` 이른 반환보다 앞에서 같은 폴더의 `moai-cli` 경로 id 를 읽어요(그 파일은 없을 수 있어서 canonicalize 하지 않아요). 실행 파일이 하나가 되는 커밋보다 늦지 않게 해요. 그다음 `[lib] name = "moai_cli"` 를 고정한 채 패키지와 실행 파일 이름을 바꿔요. 이름을 읽는 도구(REQ-5, REQ-6)를 먼저 고치고, 그다음 `Cargo.toml`·`Cargo.lock` 과 CI·설치 스크립트를 한 커밋에 담아요. 설치 스크립트의 아카이브 이름은 패키지 이름과 같은 커밋이에요.
+2. 조각 B: 먼저 REQ-11 의 실패하는 테스트를 보고(RED) `resolve_host_receipt` 를 고쳐요. 버전 폴더 안팎 모두에 걸리도록 `layout_folder` 이른 반환보다 앞에서 같은 폴더의 `moai-cli` 경로 id 를 읽어요(그 파일은 없을 수 있어서 canonicalize 하지 않아요). 실행 파일이 하나가 되는 커밋보다 늦지 않게 해요. 이어서 REQ-12 의 실패하는 테스트를 보고(RED) Go 설정 정리의 런처 후보를 고치고, 그 동작을 적은 두 문서를 함께 고쳐요. 릴리스 노트 9 줄의 `moai-cli <subcommand>` 를 고치기 전에 스캔의 명령 꼴(D-8)이 `<…>` 자리의 하위 명령도 잡게 해서 실패를 먼저 봐요. 버전 서명 줄(`moai-cli <버전> (rust)`)은 명령이 아니라서 이유를 단 허용 줄로 남겨요. 이 일이 끝나기 전에는 카드 기준 2 를 met 로 적지 않아요. 그다음 `[lib] name = "moai_cli"` 를 고정한 채 패키지와 실행 파일 이름을 바꿔요. 이름을 읽는 도구(REQ-5, REQ-6)를 먼저 고치고, 그다음 `Cargo.toml`·`Cargo.lock` 과 CI·설치 스크립트를 한 커밋에 담아요. 설치 스크립트의 아카이브 이름은 패키지 이름과 같은 커밋이에요.
 3. 조각 B 의 체크 결과는 그 트리에서 빌드한 `target/debug/moai` 로 받아요(설치된 빌드는 옛 이름을 불러요).
 4. 조각 C: 리더가 레인을 멈춘 때에, 그때의 tip 에서 새 워크트리를 만들어요. 먼저 경로 꼴이 아닌 `moai_cli` 를 모두 뽑아 하나씩 정해요. 테스트 HOME 가드의 바이너리 이름처럼 라이브러리 이름인 것은 바꾸고, 옛 파일을 보고하는 이름과 옛 트리 픽스처는 남겨요. 그다음 셸 `sed` 로 경로 꼴만 바꾸고 `[lib]` 고정을 지운 뒤 전체 체크를 한 번 돌려요. Python 은 쓰지 않아요.
 5. 착지 뒤 리더가 설치된 빌드를 새 tip 으로 올려요.
@@ -124,6 +127,8 @@ approval:
 - 중간 조각만 착지할 때 SPEC 닫힘 검사(`--closure`)가 안 한 AC 때문에 거절하면, 리더가 조각을 자식 SPEC 으로 나눠요.
 - 옛 이름의 기록이 pending 이면 REQ-11 은 막기만 해요. `recovery-plan` 은 자기 경로의 기록만 읽어서(`src/recovery.rs` `recovery_plan`) `moai` 로는 복구하지 못하고, 안내는 "그 버전의 실행 파일로 복구"예요. 조각 B 뒤에는 `moai-cli` 를 더 빌드하지 않으므로 빌드 폴더에 남은 옛 파일이 없으면 길이 막혀요. 코드로 읽었고 재현은 하지 않았어요. 복구를 넓히는 일은 이 개정에 넣지 않았어요.
 - 다른 폴더로 옮긴 경우(`target/debug` → `target/release`)는 개정 2 뒤에도 옛 기록을 읽지 않아요.
+- 승인된 `SPEC-20261121-path-root-moai-default` 의 AC-6 은 상태줄이 `path/moai-cli` 를 부른다고 적어요. 그 SPEC 은 고치지 않아요. `path/moai-cli` 만 있는 HOME 에서는 계속 맞지만, 런처가 하나도 없을 때 보여 주는 이름은 `path/moai` 로 바뀌어서 그 AC 의 테스트(`tests/path_root_direct_sites.rs`) 기대를 고쳐요.
+- `INSTALL_DIR` 로 링크를 다른 폴더에 둔 설치는 상태 폴더의 `path/` 에 런처가 없어서 지금처럼 `held` 예요.
 
 ## Decisions
 
@@ -138,6 +143,7 @@ approval:
 | D-7 | `moai card bundle verify` 의 `--moai-cli` 옵션은 `--moai` 로 바꾸고 별칭을 두지 않아요 (선택지: (a) 바꾸기 / (b) 옛 이름도 받기 / (c) 그대로). 기본값: (a) | 저장소에서 이 옵션을 쓰는 곳은 `tests/bundle_verify_cli.rs` 한 곳이에요 | 옛 이름을 별칭으로 더하기 |
 | D-8 | 안내 문서의 스캔은 명령 꼴만 봐요: `moai-cli` 뒤에 하위 명령이나 `--` 옵션이 오는 것, `--bin moai-cli`, 빌드 폴더의 `debug/moai-cli` 와 `release/moai-cli`. 스킬·README·도움말의 지금 스캔은 그대로 모든 표기를 봐요 | 안내 문서에는 상태 폴더를 뺀 뒤에도 이름이 90 줄 넘게 남아 있고 대부분 경로와 기록이에요. 카드 기준 2 는 실행할 명령으로 적지 않는 것이에요 | 안내 문서도 모든 표기를 보게 하기 |
 | D-9 | `moai` 는 같은 폴더의 `moai-cli` 경로 설치 기록도 baseline 후보로 읽어요 (선택지: (a) 읽기 / (b) 코드 그대로 두고 위험으로만 적기). 사용자 선택: (a). 규칙은 이전 버전 폴더 기록과 같아요: 늦게 끝난 것을 쓰고, 같은 초면 자기 기록을 쓰고, 옛 기록은 읽기만 해요 | 사용자가 "옛 기록도 읽게 고치기"를 골랐어요(노트 11461). 버전 폴더 밖 설치가 다른 설치의 기록을 읽지 않는 규칙(#2521)에는 같은 폴더의 옛 이름 하나만 예외예요 | REQ-11 과 그 코드를 빼기 |
+| D-10 | Go 설정 정리는 `path/moai` 를 먼저, `path/moai-cli` 를 다음에 보고 처음 Rust 로 보인 것을 써요. `path/moai` 는 버전 폴더의 파일을 가리키는 심볼릭 링크일 때만 실행해요 (선택지: (a) 그런 링크만 / (b) 어떤 파일이든 `statusline --help` 로 확인). 기본값: (a). 보인 것이 없으면 `launcher.path` 와 `state` 는 파일이 있는 첫 후보를, 둘 다 없으면 `path/moai` 를 말해요 | 사용자가 `path/moai` 도 런처로 인정하기를 골랐어요(노트 11491). 순서와 링크 조건은 `moai update` 가 실행 링크를 읽는 규칙(`src/update.rs` `execution_link_version`)과 같아요. 설치는 `path/moai` 링크만 갱신해서 남은 `moai-cli` 링크는 옛 버전을 가리킬 수 있어요. Go 세대 기계의 `path/moai` 는 `statusline` 을 Go 빌드로 보내는 일반 파일 스크립트일 수 있어서 실행하지 않아요(`src/shim_check.rs` 에 있는 스크립트 글을 읽었어요) | 순서를 바꾸거나 조건을 풀기 |
 
 ## Result
 
@@ -145,7 +151,7 @@ approval:
 
 - AC-1: met — `cargo test --locked --test install_cli` 16 passed (`ac1_an_archive_with_both_files_installs_bin_moai_alone` 포함)
 - AC-2: met — `cargo test --locked --test bin_names_cli` 14 passed (`ac5_only_moai_…`, `ac8_a_name_left_in_place_is_listed_and_never_touched` 포함)
-- AC-3: met — `cargo test --locked --test shipped_text_never_runs_moai_cli` 1 passed. RED 는 커밋 `cbfb2e37c6` 에서 실패로 기록했어요. 뮤턴트 둘 모두 exit 101
+- AC-3: not met — `cargo test --locked --test shipped_text_never_runs_moai_cli` 는 1 passed 였지만(RED 커밋 `cbfb2e37c6`, 뮤턴트 둘 모두 exit 101) `docs/release-notes/2026.11.0-rc.1.md` 9 줄에 `moai-cli <subcommand>` 가 남아 있어요. 스캔이 `<…>` 자리의 하위 명령을 놓쳐요(감사 노트 11481). 조각 B 에서 고쳐요
 - AC-4: not_run — 조각 B
 - AC-5: not_run — 조각 B
 - AC-6: not_run — 조각 B
@@ -156,5 +162,6 @@ approval:
 - AC-11: met — `moai spec check SPEC-20261129-retire-moai-cli-name` 오류 0, 경고 0
 - AC-12: not_run — 조각 B
 - AC-13: not_run — 조각 B
+- AC-14: not_run — 조각 B
 
 카드 기준 1 의 "런처가 `bin/moai` 만으로 돌아요" 는 `cargo test --locked --test update_switch_cli ac9_` 1 passed 로도 확인했어요.
