@@ -80,4 +80,43 @@ created: 2026-11-29
 
 ## Result
 
-초안이에요. 구현 뒤 이 자리에 AC 별 결과, Python 테스트 사례와 Rust 테스트의 대응표, 남은 불일치를 적어요.
+구현 head `1a431e15de` 에서 verify 명령을 적힌 그대로 돌렸어요(모두 종료 0).
+
+- AC-1: met — `check_` 2개 통과.
+- AC-2: met — `write_` 4개 통과.
+- AC-3: met — `manifest_merge::tests::render_` 1개 통과.
+- AC-4: met — `joined_` 6개 통과.
+- AC-5: met — `person_` 5개 통과.
+- AC-6: met — `guard_` 3개 통과.
+- AC-7: met — `the_two_web_pages_copies_say_the_same` 통과.
+
+그 밖의 확인: `source_manifest_facts` 8개, `help_rules`·`operations_doc_matches_code` 17개 통과. 이 저장소에서 빌드한 바이너리의 `skill-manifest check` 는 `PASS` 였어요. RED 는 `558a8cb5d0` 에서 CLI 테스트 19개가 `unrecognized subcommand` 로 실패했어요.
+
+Python 테스트 사례 19개와 Rust 테스트의 대응이에요. Rust 이름은 따로 적지 않으면 `tests/skill_manifest_cli.rs` 에 있어요.
+
+| Python 사례 | Rust 테스트 |
+| --- | --- |
+| `test_check_names_a_stale_entry_and_write_fixes_it` | `check_names_a_stale_entry_and_a_gone_file_and_writes_nothing`, `write_recomputes_sorts_drops_and_writes_only_a_change` |
+| `test_ac1_different_skill_files_on_each_side` | `joined_different_skill_files_on_each_side_check_clean_after_write` |
+| `test_ac1_same_skill_file_conflicts_only_in_its_hash_and_one_write_resolves_it` | `joined_a_conflict_only_in_the_hash_is_resolved_by_one_write` |
+| `test_an_unmerged_manifest_is_read_from_the_index_stages` | `joined_an_unmerged_manifest_is_read_from_the_index_stages` |
+| `test_an_origin_changed_on_one_side_is_kept_three_way` | `joined_an_origin_changed_on_one_side_is_kept` |
+| `test_an_origin_changed_on_both_sides_is_left_to_a_person` | `person_an_origin_changed_on_both_sides_is_not_chosen` |
+| `test_a_skill_file_still_in_conflict_stops_the_write` | `person_a_skill_file_still_in_conflict_stops_the_write` |
+| `test_entries_added_on_both_sides_are_joined` | `joined_entries_added_on_both_sides_are_both_kept` |
+| `test_a_new_file_without_an_entry_and_a_deleted_file` | `person_a_file_without_an_entry_is_named`, 삭제는 `write_recomputes_sorts_drops_and_writes_only_a_change` |
+| `test_a_link_in_the_package_is_refused` | `guard_a_link_in_the_package_is_refused` |
+| `test_a_fifo_in_the_package_is_refused_without_reading_it` | `guard_a_fifo_is_refused_without_reading_it` |
+| `test_a_linked_path_to_the_manifest_is_refused_and_nothing_outside_is_written` | `guard_a_linked_path_to_the_manifest_changes_nothing_outside` |
+| `test_write_keeps_the_manifest_mode` | `write_keeps_the_manifest_mode_and_leaves_no_other_file` |
+| `test_a_markdown_heading_underline_is_not_a_conflict` | `write_does_not_read_a_heading_underline_as_a_conflict` |
+| `test_diff3_markers_without_a_git_index_are_joined_three_way` | `joined_diff3_markers_without_a_repository_are_chosen_three_way` |
+| `test_this_repository_manifest_is_what_the_tool_writes` | `tests/source_manifest_facts.rs` 의 `this_repository_manifest_is_what_the_tool_writes` (전부터 있어요) |
+| `test_files_are_written_in_sorted_order_and_check_wants_it` | `check_wants_the_sorted_key_order`, `write_recomputes_sorts_drops_and_writes_only_a_change` |
+| `test_a_duplicate_key_fails_check_and_names_the_key` | `person_a_key_written_twice_is_named` |
+| `test_render_is_idempotent_and_permutation_invariant` (`prop_manifest_test.py`) | `src/manifest_merge.rs` 의 `render_is_stable_under_any_entry_order_and_its_own_output` |
+
+남은 것과 도구와의 차이예요.
+
+- 종료 코드와 답 모양이 달라요(Risks 참고). 답은 글 대신 `moai` 의 JSON 이에요.
+- `tools/source_manifest.py` 와 그 Python 테스트는 남아 있어요. 지우고 호출처(`tools/self_check.sh` 등)를 바꾸는 일은 다음 조각이에요. 그 전까지는 같은 일을 하는 도구가 둘이에요.
