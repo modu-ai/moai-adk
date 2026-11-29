@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261129-windows-type-check
 title: "The crate type-checks and passes clippy for the Windows target without changing Unix behaviour"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-29
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문에서 고른 답(리더의 카드 노트 11280): \"승인 (추천)\", 대상 SPEC-20261129-windows-type-check head 9877238e84(파일 sha256 de3357937856), 기본값 셋과 세 조각 순서 포함. smoke 기준은 \"not_run으로 두고 열어 두기 (추천)\". 레인 moai-adk-agent-kenan 이 리더 요청으로 그 노트를 옮겨 적었어요"
+  digest: "sha256:7b4385979b2b4601c53492729475ca86d851291ba5f638b6bcc1f54ca4fbfbac"
 ---
 
 # The crate type-checks and passes clippy for the Windows target without changing Unix behaviour
