@@ -405,9 +405,10 @@ fn compare(files: &[(String, String)], rows: &[Row], floor: usize) -> Vec<String
         .collect();
     for (file, function, _, class, note) in rows {
         let key = (file.to_string(), function.to_string());
-        let present = found.uses.contains_key(&key);
         match class {
-            Class::Entry | Class::BestEffort if present && !found.gated.contains(&key) => {
+            // An entry row is held to the check whether or not the function resolves a root
+            // itself: the root is often resolved further down.
+            Class::Entry | Class::BestEffort if !found.gated.contains(&key) => {
                 lines.push(format!("{file} fn {function}: no call of the write check"));
             }
             Class::Under if !entries.contains(*note) => {
@@ -584,6 +585,14 @@ fn an_entry_row_without_the_check_is_reported_and_the_other_classes_hold_their_r
         }
     }
 
+    // An entry row that holds no root use of its own is held to the check all the same.
+    let zero = [("src/demo.rs", "write", 0, Class::Entry, "pending")];
+    let no_root = "fn write(h: &Path) { helper(h); }\n";
+    let lines = compare(&planted("src/demo.rs", no_root), &zero, 0);
+    assert_eq!(lines, ["src/demo.rs fn write: no call of the write check"]);
+    let gated = "fn write(h: &Path) { home_write::check(h)?; helper(h); }\n";
+    assert!(compare(&planted("src/demo.rs", gated), &zero, 0).is_empty());
+
     let under = [("src/demo.rs", "write", 1, Class::Under, "src/other.rs::run")];
     let lines = compare(&planted("src/demo.rs", without), &under, 1);
     assert_eq!(
@@ -706,7 +715,8 @@ const ROWS: &[Row] = &[
     ("src/hook_config.rs", "load", 1, Class::Read, "loads the hook configuration"),
     ("src/hooks.rs", "home_area_dir", 2, Class::BestEffort, "hook receipts must not fail the host call"),
     ("src/hooks.rs", "project_root", 3, Class::Unknown, "not read yet"),
-    ("src/identity.rs", "identity_in", 1, Class::Unknown, "not read yet"),
+    ("src/identity.rs", "identity_in_from", 1, Class::Read, "answers whether the project folder has a usable git identity and asks git; writes nothing"),
+    ("src/recovery.rs", "prior_candidate", 1, Class::Read, "finds an earlier installation's receipt for the restore plan; reads only"),
     ("src/install.rs", "inspect", 1, Class::Read, "install-inspect; writes nothing"),
     ("src/install.rs", "installations_dir", 1, Class::Resolver, "returns the installations folder"),
     ("src/install.rs", "read_receipts", 1, Class::Read, "reads receipts"),
@@ -738,17 +748,24 @@ const ROWS: &[Row] = &[
     ("src/update_cleanup.rs", "plan_json", 1, Class::Unknown, "not read yet"),
     ("src/update_models.rs", "revert", 1, Class::Entry, "restores the model settings and receipts under HOME"),
     ("src/update_models.rs", "settings_path", 1, Class::Resolver, "returns the settings path"),
-    ("src/update.rs", "cross_filesystem", 1, Class::Unknown, "not read yet"),
-    ("src/update.rs", "execution_link_version", 1, Class::Unknown, "not read yet"),
-    ("src/update.rs", "host_receipt_path", 1, Class::Resolver, "update helper; apply_update_in gets the check"),
-    ("src/update.rs", "known_good_copies", 1, Class::Unknown, "not read yet"),
-    ("src/update.rs", "refuse_backup_roots", 1, Class::Unknown, "not read yet"),
-    ("src/update.rs", "resolve_host_receipt", 1, Class::Resolver, "update helper; reads"),
-    ("src/update/extra_skill.rs", "known_good_copies", 1, Class::Unknown, "not read yet"),
-    ("src/update/extra_skill.rs", "receipt_path", 1, Class::Unknown, "not read yet"),
-    ("src/update/extra_skill.rs", "resolve_receipt", 1, Class::Unknown, "not read yet"),
-    ("src/update/run_receipt.rs", "write_record", 1, Class::Unknown, "not read yet"),
+    ("src/update.rs", "apply_update_in", 0, Class::Entry, "the apply of `update-apply` and of `update --confirm`: the check comes before the plan is recomputed"),
+    ("src/update.rs", "update_command_core", 0, Class::Entry, "the apply of `update --confirm`: the check comes before the layer is verified, so a clean-up token beside the digest stops too"),
+    ("src/update.rs", "cross_filesystem", 1, Class::Read, "compares the device of the state folder with another folder; reads only"),
+    ("src/update.rs", "execution_link_version", 1, Class::Read, "reads the execution link to find the installed version; reads only"),
+    ("src/update.rs", "host_receipt_path", 1, Class::Resolver, "returns the host receipt path, creating its folder only when asked by the apply"),
+    ("src/update.rs", "known_good_copies", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update.rs", "refuse_backup_roots", 1, Class::Read, "refuses a link on the way to the backup and state folders; reads only"),
+    ("src/update.rs", "resolve_host_receipt", 1, Class::Resolver, "finds the host receipt; reads only"),
+    ("src/update/extra_skill.rs", "known_good_copies", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update/extra_skill.rs", "receipt_path", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update/extra_skill.rs", "resolve_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update/run_receipt.rs", "write_record", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update/switch.rs", "apply_for", 0, Class::Entry, "replaces the name-switch script of `update --confirm-switch`"),
+    ("src/update/switch.rs", "revert", 0, Class::Entry, "puts the saved name-switch script back (`update --revert-switch`)"),
     ("src/update/switch.rs", "link_dir", 1, Class::Resolver, "returns the link folder; reads"),
+    ("src/update/switch.rs", "target_of", 1, Class::Read, "computes the link target of the name switch from the state folder; reads only"),
+    ("src/ops/bin_names_apply.rs", "run", 0, Class::Entry, "makes the previewed moai hard link of `bin-names-apply`"),
+    ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "the model step of `moai update`: a refused HOME gets no question and no write"),
     ("src/worktree_gc.rs", "work_roots", 1, Class::Unknown, "not read yet"),
     ("src/worktree_move.rs", "plan", 1, Class::Unknown, "not read yet"),
     ("src/worktree_move.rs", "refuse_linked_move_root", 1, Class::Unknown, "not read yet"),

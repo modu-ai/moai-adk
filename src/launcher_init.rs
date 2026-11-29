@@ -473,9 +473,15 @@ fn instruction_file(top: &Path) -> Option<&'static str> {
 /// `generation-plan`/`generation-apply` with the workflow under `.moai-cli/workflows/moai/`.
 /// A plan with any conflict (a user file already on a generated path) is not applied.
 fn agents(top: &Path) -> Result<Vec<String>, String> {
+    // The first `CLAUDE.md` is written in the conversation language the install recorded when it
+    // is a supported one, else in English (SPEC-20261128-instruction-file-languages REQ-5).
+    let language = crate::key_vault::home()
+        .ok()
+        .and_then(|home| crate::language::home_conversation_supported(&home))
+        .unwrap_or_else(|| "en".into());
     let request = GenerationRequest {
         protocol_version: 1,
-        language: "en".into(),
+        language,
         workflow_reference: format!("{}/workflows/{WORKFLOW_ID}/", crate::state_root::dir(top)),
         local_file: "none".into(),
         workflow_id: WORKFLOW_ID.into(),

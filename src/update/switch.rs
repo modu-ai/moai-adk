@@ -543,6 +543,7 @@ pub fn apply(home: &Path, token: &str, now: &str) -> Result<Value> {
 
 /// [`apply`] for the build whose binary is `exe`.
 pub fn apply_for(home: &Path, exe: &Path, token: &str, now: &str) -> Result<Value> {
+    crate::home_write::check(home)?;
     if !links_here() {
         return Err(NO_LINK_HERE.into());
     }
@@ -640,6 +641,7 @@ pub fn apply_for(home: &Path, exe: &Path, token: &str, now: &str) -> Result<Valu
 /// script, only over the link this step makes, by one rename. Every other case changes nothing
 /// and says why.
 pub fn revert(home: &Path, stamp: &str) -> Result<Value> {
+    crate::home_write::check(home)?;
     if !stamp_ok(stamp) {
         return Err("the stamp must look like 20261119T074722Z; nothing changed".into());
     }

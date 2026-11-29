@@ -282,7 +282,7 @@ pub struct GenerationPlan {
 
 fn validate(r: &GenerationRequest) -> Result<()> {
     if r.protocol_version != 1
-        || !(r.language == "en" || r.language == "ko")
+        || !crate::language::is_code(&r.language)
         || !["none", "ignored", "tracked"].contains(&r.local_file.as_str())
         || !valid_skill_name(&r.workflow_id)
         || r.workflow_reference.trim().is_empty()

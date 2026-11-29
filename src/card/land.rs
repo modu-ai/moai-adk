@@ -608,6 +608,17 @@ fn land_inner(
         Value::Null
     };
 
+    // The Docs check (SPEC-20261128-docs-capture REQ-9 to REQ-12): the last check before the
+    // first write, so every refusal above keeps its place. Only a landing that moves the branch is
+    // judged, over what it brings: from the tip, or in a batch's preflight from the commit of the
+    // head before it.
+    let docs_would_refuse = if standing == Standing::OnTip {
+        let base = preflight.unwrap_or(&tip);
+        spec_link::docs_check(project, &name, spec.as_deref(), base, req.head).map_err(unchanged)?
+    } else {
+        None
+    };
+
     // The batch's preflight stops here: every check above is read only.
     if preflight.is_some() {
         return Ok(json!({
@@ -769,6 +780,9 @@ fn land_inner(
     }
     if let Some(refusal) = would_refuse {
         answer["would_refuse"] = refusal;
+    }
+    if let Some(docs) = docs_would_refuse {
+        answer["docs_would_refuse"] = json!({"code": docs.code, "why": docs.why});
     }
     if !holds.is_empty() {
         answer["held"] = holds
