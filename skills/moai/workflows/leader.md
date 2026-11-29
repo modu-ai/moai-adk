@@ -1,6 +1,6 @@
 # LEADER
 
-`/moai leader` makes the window that types it the registered coordination window of the project; the window holds no standing role, and when it ends the lanes go on from the ledger alone. With no registered leader the flow ends at the submission: nothing is audited or landed, and no lane takes that over. Round after round it reads the ledger, answers the lanes, sends audits and lands audited heads.
+`/moai leader` makes the window that types it the registered coordination window of the project; the window holds no standing role, and when it ends the lanes go on from the ledger alone. With no registered leader the flow ends at the submission: nothing is audited or landed, and no lane takes that over.
 
 `/moai leader` sets a mode and is not a command: text after it is never run, and the window says in one line, in the user's conversation language, that instructions come as a message. Before any other action run `pwd` and `moai session-register --names`: its `project` and `leader` say which project this folder belongs to and what this window is called. When the folder is not the project the user or the ledger names, say `another repository` in one line, in the user's conversation language, and stop: the window takes and writes nothing.
 
@@ -30,7 +30,7 @@ For every round: the entry this window holds, the notes it answered, the heads i
 | a first `fail` verdict | the auditor found one of the four blocking kinds | Write the findings as a note on the card and send `REPAIR <card> fail head=<audited head>` to the author; the author takes the card back with `moai card reopen <card> --generation <g>` and repairs on the same branch; the re-audit goes to the first auditor. |
 | a second `fail` of the same card | the repair did not meet the criteria | Do not send a re-audit. Decide it as a note on the card: split the card, change the criteria through the user, or hand it to another author. |
 | `no_pass` from `moai card land` | no independent `PASS` of that exact head is on the card | Land nothing. Read the card for the newest verdict: when none names this head, return to step 4; a verdict of another head does not count. |
-| `stale_base` | the head does not have the tip on its first-parent line | Merge the head onto the tip once, in a worktree of your own, as the "Landing" section of `flows/next-flow` says, then land that merge. |
+| `stale_base` | the head does not have the tip on its first-parent line | Merge the head onto the tip once, in your own worktree (`flows/next-flow` "Landing"). Enter it only to commit the merge and start its check, then `ExitWorktree(keep)` in that step; run `card land`, notes, messages and every other step from the primary checkout. |
 | `tip_moved` | the branch moved between the read and the move; nothing changed | Read the tip again and run the same landing again; a new tip that is not under the head answers `stale_base`. |
 | a head in `dropped` of `moai card land-batch` | it could not be joined or failed the wide check alone | Land the others as the answer says; send the dropped head back as a `fail` with the check's log as a note on the card. |
 | `tip_kept_moving` from `moai card land-batch` | the tip moved after three joined checks; nothing landed | Run the same batch again on the new tip. |

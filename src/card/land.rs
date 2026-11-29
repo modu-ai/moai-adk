@@ -275,7 +275,43 @@ fn no_pass_reason(would_refuse: Option<&Value>) -> String {
 
 /// `card land C-n`: see the module comment.
 pub fn land(project: &Path, home: &Path, reference: &str, req: &LandRequest<'_>) -> Result<Value> {
-    land_inner(project, home, reference, req, None, false)
+    let mut answer = land_inner(project, home, reference, req, None, false)?;
+    warn_in_linked_worktree(&mut answer);
+    Ok(answer)
+}
+
+/// The top folder of the linked worktree that holds `folder`, as git names it. `None` in the
+/// primary checkout, outside a work tree and on any git failure: the answer only warns.
+fn linked_worktree_of(folder: &Path) -> Option<String> {
+    let named = check::git_text(
+        folder,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+        ],
+    )
+    .ok()?;
+    let mut lines = named.lines();
+    let (own, common, top) = (lines.next()?, lines.next()?, lines.next()?);
+    (own != common).then(|| top.to_string())
+}
+
+/// Warns a caller whose working folder is still inside a linked worktree: the lander enters its
+/// merge worktree only to merge and to start the check (`flows/next-flow`, "Landing"). Never a
+/// refusal, and the landing is already made when this runs.
+fn warn_in_linked_worktree(answer: &mut Value) {
+    let top = std::env::current_dir()
+        .ok()
+        .and_then(|folder| linked_worktree_of(&folder));
+    if let Some(top) = top {
+        answer["warnings"] = json!([format!(
+            "this call ran inside the linked worktree {top}: leave it with ExitWorktree(keep) and \
+             run landings, notes and messages from the primary checkout"
+        )]);
+    }
 }
 
 /// [`land`] for a head of a batch. `scans_by_run` says that the batch's own wide run passed on a
