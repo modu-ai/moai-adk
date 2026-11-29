@@ -2640,8 +2640,9 @@ fn update_command_core(
         || layer.hooks.writes()
         || layer.keys.writes();
     // The cleanup moves files: a refused HOME stops here, before its token is compared and before
-    // any other part writes.
-    if confirm_cleanup.is_some() {
+    // any other part writes. Beside the home token the run stops below with nothing written, and
+    // that message (one at a time) is the one to show.
+    if confirm_cleanup.is_some() && confirm_home.is_none() {
         crate::home_write::check(home)?;
     }
     let cleanup = cleanup_token(&layer, confirm_cleanup)?;
