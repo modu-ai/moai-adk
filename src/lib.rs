@@ -74,7 +74,6 @@ pub mod headver;
 pub mod heavy_slot;
 pub mod help;
 pub mod home_install;
-pub mod home_install_apply;
 pub mod home_layout;
 pub mod home_retire;
 pub mod home_root;

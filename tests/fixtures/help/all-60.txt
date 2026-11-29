@@ -156,13 +156,6 @@ Update and move
                                    ~/.moai/archive
   home-archive-revert              Undo the archiving of the
                                    earlier HOME state folder
-  home-install-plan                Preview moving
-                                   ~/.moai-cli items to
-                                   ~/.moai
-  home-install-apply               Move the ~/.moai-cli
-                                   items to ~/.moai
-  home-install-revert              Undo a ~/.moai-cli to
-                                   ~/.moai move
   host-wake                        One wake through the host
                                    adapter
   star-ask                         The polite star ask
