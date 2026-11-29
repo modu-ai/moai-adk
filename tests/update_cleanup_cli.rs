@@ -1222,8 +1222,8 @@ fn the_clean_up_keeps_what_this_build_installs() {
 
 /// AC-24: a Go HOME that keeps a user entry resolves its state to the earlier folder after the
 /// home part; the clean-up archive still goes under the state folder of this generation and the
-/// earlier one is not made. An archive that is already in the state folder is still reverted, and
-/// a linked archive folder stops the apply.
+/// earlier one is not made. An archive that stands only in the earlier folder is refused and left
+/// as it is, and a linked archive folder stops the apply.
 #[test]
 fn the_clean_up_archive_stays_under_the_moai_folder() {
     let ready = || {
@@ -1247,10 +1247,27 @@ fn the_clean_up_archive_stays_under_the_moai_folder() {
     let earlier = u.home.join(".moai-cli/cleanup");
     fs::create_dir_all(&earlier).unwrap();
     fs::rename(&here, earlier.join(&stamp)).unwrap();
-    u.revert(&stamp);
+    let before = tree(&earlier.join(&stamp), &[]);
+    let out = u.run(&[
+        "cleanup-revert",
+        u.h(),
+        "--stamp",
+        &stamp,
+        "--permission-reference",
+        REF,
+    ]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("no readable cleanup receipt"), "{said}");
+    assert!(!u.home.join(PROVEN_SKILL).exists(), "{said}");
     assert_eq!(
-        text(&u.home.join(PROVEN_SKILL).join("SKILL.md")),
-        "proven\n"
+        tree(&earlier.join(&stamp), &[]),
+        before,
+        "the earlier archive changed"
     );
 
     let u = ready();
