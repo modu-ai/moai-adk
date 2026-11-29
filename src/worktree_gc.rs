@@ -2573,6 +2573,157 @@ mod tests {
         assert!(wt.is_dir(), "a refused entry leaves the worktree whole");
     }
 
+    /// A primary checkout with a registered ledger and one worktree in its `.claude/worktrees/`
+    /// holding a build folder, and the HOME that holds the ledger.
+    #[cfg(unix)]
+    fn place_fixture(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(primary.join(".gitignore"), "target/\n.claude/\n").unwrap();
+        fs::write(primary.join("a.txt"), "a\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore", "a.txt"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let state = primary.join(crate::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .unwrap();
+        let home = base.join("home");
+        fs::create_dir_all(&home).unwrap();
+        crate::ledger::register(&home, "demo").unwrap();
+        let wt = primary.join(".claude/worktrees/x");
+        gc_git(
+            &primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "lane/x",
+                wt.to_str().unwrap(),
+            ],
+        );
+        fs::create_dir_all(wt.join("target/debug")).unwrap();
+        fs::write(wt.join("target/debug/.cargo-lock"), "").unwrap();
+        (primary, wt, home)
+    }
+
+    /// The entry `apply` acts on for `wt` in the place, listing `trim_paths`.
+    #[cfg(unix)]
+    fn act_on_place(
+        primary: &Path,
+        wt: &Path,
+        home: &Path,
+        trim_paths: &[&str],
+    ) -> std::result::Result<&'static str, String> {
+        let path = wt.to_string_lossy().to_string();
+        let entry = json!({
+            "path": path,
+            "location": "claude",
+            "action": "trim",
+            "trim_paths": trim_paths,
+        });
+        let worktrees = vec![primary.to_path_buf(), wt.to_path_buf()];
+        act_on(
+            &entry,
+            "trim",
+            &path,
+            primary,
+            primary,
+            &worktrees,
+            Some(home),
+        )
+    }
+
+    /// SPEC-20261129-worktree-build-trim REQ-12: right before it acts on a worktree of the place,
+    /// `apply` reads the claims by the checked-out branch too. A card reserved with only that
+    /// branch refuses the entry; the same entry of a ledger with no such card is trimmed.
+    #[cfg(unix)]
+    #[test]
+    fn a_place_entry_reads_the_branch_claim_again_right_before_it_acts() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let (primary, wt, home) = place_fixture(&fs::canonicalize(d.path()).unwrap());
+        let scope = vec!["apps/one/".to_string()];
+        crate::card::command::add(
+            &primary,
+            &home,
+            &crate::card::command::AddRequest {
+                title: "t",
+                body: "",
+                kind: None,
+                priority: None,
+                scope: &scope,
+                criteria: &["fixture".to_string()],
+                by: None,
+            },
+        )
+        .unwrap();
+        crate::card::dispatch::ready(&primary, &home, "C-1", None).unwrap();
+        crate::card::dispatch::take(
+            &primary,
+            &home,
+            "C-1",
+            &crate::card::dispatch::TakeRequest {
+                holder: "holder-b",
+                lease_secs: Some(3600),
+                scope: &[],
+                worktree: None,
+                branch: Some("lane/x"),
+                require_approved_spec: false,
+                running_dir: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            act_on_place(&primary, &wt, &home, &["target/debug"]),
+            Err("refused: live_claim".to_string())
+        );
+        assert!(wt.join("target/debug/.cargo-lock").is_file());
+        let empty = primary.join("empty-home");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            act_on_place(&primary, &wt, &empty, &["target/debug"]),
+            Ok("trimmed")
+        );
+        assert!(!wt.join("target/debug").exists());
+    }
+
+    /// SPEC-20261129-worktree-build-trim REQ-2: the delete of a place entry takes a cargo build
+    /// folder one or two folders under `target/` and nothing reached through a link, whatever
+    /// the entry lists.
+    #[cfg(unix)]
+    #[test]
+    fn a_place_entry_deletes_a_deep_build_folder_and_nothing_through_a_link() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt, home) = place_fixture(&base);
+        let outside = base.join("outside");
+        fs::create_dir_all(outside.join("debug")).unwrap();
+        fs::write(outside.join("debug/.cargo-lock"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join("target/away")).unwrap();
+        fs::create_dir_all(wt.join("target/tagged")).unwrap();
+        fs::write(wt.join("target/tagged/CACHEDIR.TAG"), "Signature\n").unwrap();
+        fs::create_dir_all(wt.join("target/sep/debug")).unwrap();
+        fs::write(wt.join("target/sep/debug/.cargo-lock"), "").unwrap();
+        for listed in ["target/away/debug", "target/tagged"] {
+            let err = act_on_place(&primary, &wt, &home, &[listed]).unwrap_err();
+            assert!(err.contains("no longer a cargo build folder"), "{err}");
+        }
+        assert!(outside.join("debug/.cargo-lock").is_file());
+        assert!(wt.join("target/tagged/CACHEDIR.TAG").is_file());
+        assert_eq!(
+            act_on_place(&primary, &wt, &home, &["target/sep/debug"]),
+            Ok("trimmed")
+        );
+        assert!(!wt.join("target/sep/debug").exists());
+        assert!(wt.join("target/sep").is_dir());
+    }
+
     /// Audit F1 on #3058: `decide` keeps a worktree with an install folder out of `remove` even
     /// when every other fact says it is free to go; it does not change a decision that was not
     /// `remove`.
