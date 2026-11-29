@@ -1089,23 +1089,13 @@ fn load_receipt(home: &Path, stamp: &str) -> Result<(PathBuf, Value)> {
             "stamp `{stamp}` is not YYYYMMDDTHHMMSSZ or YYYYMMDDTHHMMSSZ.N"
         ));
     }
-    // The archive is under `~/.moai`; one an earlier build made is in the state folder.
-    let states: Vec<PathBuf> = [home.join(MOAI_DIR), crate::home_root::path(home)]
-        .into_iter()
-        .filter(|s| fs::symlink_metadata(s).is_ok_and(|m| m.is_dir()))
-        .collect();
-    if states.is_empty() {
-        return Err(format!(
-            "{} is not a folder",
-            crate::home_root::path(home).display()
-        ));
+    // Only `~/.moai/cleanup` is read; an archive in the earlier state folder is not looked for.
+    let state = home.join(MOAI_DIR);
+    if !fs::symlink_metadata(&state).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{} is not a folder", state.display()));
     }
-    let (state, bytes) = states
-        .into_iter()
-        .find_map(|s| {
-            read_limited(&s, &[ARCHIVE_DIR, stamp, RECEIPT], RECEIPT_LIMIT).map(|b| (s, b))
-        })
-        .ok_or_else(|| {
+    let bytes =
+        read_limited(&state, &[ARCHIVE_DIR, stamp, RECEIPT], RECEIPT_LIMIT).ok_or_else(|| {
             format!(
                 "no readable cleanup receipt for {stamp} (a link or an oversized file is refused)"
             )

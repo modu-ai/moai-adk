@@ -247,16 +247,24 @@ fn a_home_without_a_state_folder_is_not_written() {
     assert!(tree(&h).is_empty(), "no folder was created: {:?}", tree(&h));
 }
 
-/// The Go generation's `~/.moai` is not this generation's: it is never written into.
+/// The Go generation's `~/.moai` is not this generation's: it is never written into, and the
+/// command stops with the refusal of the HOME write check (SPEC-20261127-home-write-check AC-3).
 #[test]
 fn the_go_generations_moai_folder_is_never_written() {
     let (_d, h) = home();
     fs::create_dir_all(h.join(".moai/state")).unwrap();
     fs::write(h.join(".moai/state/active-sessions.json"), "{}").unwrap();
+    let refusal = moai_cli::home_write::check(&h).unwrap_err().to_string();
     let before = tree(&h);
     let (status, json) = set(&h, "ko");
-    assert_eq!(status, 0, "{json}");
-    assert_eq!(result(&json)["reason"], json!("no_home_state"), "{json}");
+    assert_ne!(status, 0, "{json}");
+    assert_eq!(json["ok"], json!(false), "{json}");
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&refusal)),
+        "{json}"
+    );
     assert_eq!(tree(&h), before);
 }
 

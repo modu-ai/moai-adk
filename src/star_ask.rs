@@ -69,6 +69,9 @@ pub fn star_ask_dismissed(home: &Path) -> bool {
 /// for a new home; refuse to create anything under the retired folder; say
 /// the truth when the write fails.
 fn write_state_marker(home: &Path, name: &str) -> WriteOutcome {
+    if let Err(r) = crate::home_write::check(home) {
+        return WriteOutcome::WriteRefused(r.to_string());
+    }
     let _ = crate::home_root::adopt_new(home, name);
     let path = crate::home_root::path(home).join(name);
     // When the resolver answers the retired folder, nothing new is ever
@@ -143,6 +146,9 @@ impl ReportConsent {
     /// Store the choice; changeable by the same command later. The same
     /// rules as the dismissal marker apply.
     pub fn store(self, home: &Path) -> WriteOutcome {
+        if let Err(r) = crate::home_write::check(home) {
+            return WriteOutcome::WriteRefused(r.to_string());
+        }
         let _ = crate::home_root::adopt_new(home, "report-consent");
         let path = Self::file(home);
         if crate::home_root::dir(home) != crate::home_root::MOAI_DIR {

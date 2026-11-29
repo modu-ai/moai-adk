@@ -207,16 +207,21 @@ fn register_is_refused_in_every_unfinished_or_refused_home_state_and_creates_not
             !home.path().join(".moai/projects").exists(),
             "{state}: no ledger folder"
         );
-        // The opens find no ledger (`absent`; with `.moai` a file the path cannot be examined,
-        // which is `io`), and they create nothing either.
-        for error in open_errors(&home, "demo") {
-            let expected = if state == "refuse" {
-                matches!(error, LedgerError::Io(_))
-            } else {
-                error == LedgerError::Absent
-            };
-            assert!(expected, "{state}: {error:?}");
-        }
+        // The read open finds no ledger (`absent`; with `.moai` a file the path cannot be
+        // examined, which is `io`). The write open looks at the HOME first and answers the same
+        // refusal as register (SPEC-20261127-home-write-check D-16). Neither creates anything.
+        let read = ledger::open_read_only(home.path(), "demo").err().unwrap();
+        let expected = if state == "refuse" {
+            matches!(read, LedgerError::Io(_))
+        } else {
+            read == LedgerError::Absent
+        };
+        assert!(expected, "{state}: {read:?}");
+        let write = ledger::open_write(home.path(), "demo").err().unwrap();
+        assert!(
+            matches!(write, LedgerError::HomeNotReady(_)),
+            "{state}: {write:?}"
+        );
         assert_eq!(home.snapshot(), before, "{state}: after the opens");
     }
 }
