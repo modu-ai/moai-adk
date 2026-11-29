@@ -90,21 +90,32 @@ fn closing_commit_lists_marks_and_warns() {
     );
 }
 
+/// SPEC-20261120-closing-commit-branch AC-3: the step asks `work-flow-plan` whether the
+/// integration branch is checked out, so both names of the local flow are covered.
 #[test]
-fn m_flow_commits_on_a_branch_of_its_own() {
+fn integration_branch_is_read_from_work_flow_plan() {
     let t = update();
     has(
         &t,
         &[
-            "On an m-flow project (`work_flow.flow` is `m-flow` in `project.yaml`) whose current branch is its `integration_branch`, never commit on that branch",
-            "first `git switch -c spec/<slug>-<yyyymmdd>`",
+            "`moai work-flow-plan --project <project>`",
+            "`result.on_integration_branch`",
+            "When it is `false`, ask one selection: \"Commit these changes (recommended)\" or \"Leave them uncommitted\"",
+            "When it is `true`",
+            "never commit on that branch",
+            "\"Commit on a new branch (recommended)\" or \"Leave them uncommitted\"",
+            "`git switch -c spec/<slug>-<yyyymmdd>`",
             "no card number",
-            "which keeps the work tree as it is",
-            "or leave the changes uncommitted",
+            "from the current commit",
+            "keeps the work tree as it is",
+            "when the switch fails, show git's message and commit nothing",
+            "say that the checkout stays on the new branch and that the integration branch is unchanged",
+            "When it is `null` or the command fails, ask nothing, leave the changes uncommitted and say why",
         ],
     );
-    // `moai spec take` refuses a work tree that changed outside the SPEC's folder: not the way here.
-    lacks(&t, &["moai spec take"]);
+    // `moai spec take` refuses a work tree that changed outside the SPEC's folder: not the way
+    // here. And no condition names one spelling of the local flow only.
+    lacks(&t, &["moai spec take", "On an m-flow project"]);
 }
 
 #[test]
