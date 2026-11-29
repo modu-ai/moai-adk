@@ -2639,6 +2639,11 @@ fn update_command_core(
         || layer.extra_skills.writes()
         || layer.hooks.writes()
         || layer.keys.writes();
+    // The cleanup moves files: a refused HOME stops here, before its token is compared and before
+    // any other part writes.
+    if confirm_cleanup.is_some() {
+        crate::home_write::check(home)?;
+    }
     let cleanup = cleanup_token(&layer, confirm_cleanup)?;
     let home_token = crate::update_home::check_token(&layer.home, confirm_home)?;
     // The switch part: its own token, like the home part; the file it writes (`path/moai`) is no
@@ -2740,11 +2745,6 @@ fn update_command_core(
             layer.plan_digest.clone()
         }
         None => {
-            // The switch refuses a HOME the write check refuses, and the cleanup moves no file of
-            // the state folder that would change that answer: stop before the cleanup writes.
-            if cleanup.is_some() && switch_token.is_some() {
-                crate::home_write::check(home)?;
-            }
             let mut out = preview();
             if let Some(t) = cleanup {
                 let r = run_cleanup(home, &staged, t, PERMISSION)?;

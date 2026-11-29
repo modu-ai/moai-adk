@@ -665,16 +665,43 @@ fn a_cleanup_token_beside_a_switch_token_stops_before_the_cleanup_on_a_go_home()
     assert_eq!(snapshot(&home), before, "the refused run wrote something");
 }
 
-#[test]
-fn a_switch_refused_after_the_home_part_reports_what_was_written_and_the_undo() {
-    // The clean-up keeps the shared `state` name, so this mixed HOME is still refused after it.
-    let (_t, home, exe) = setup();
-    go_home_items(&home);
+/// A program started in a folder, stopped when the test drops it.
+struct Held(std::process::Child);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A mixed HOME that is still refused after its home part: a program holds `~/.moai/cache`, so
+/// that entry stays and the Go markers wait with it, while `run` still retires. `cat` waits on a
+/// pipe nobody writes to, and the later commands of the test read the real process table.
+fn hold_a_go_entry(home: &Path) -> Held {
+    go_home_items(home);
     put_go(
-        &home,
+        home,
         "moai.json",
         r#"{"schema_version":1,"generation":"moai","created_by":"moai test","project_id":"p"}"#,
     );
+    put_go(home, "run/a.pid", "x");
+    common::use_real_process_table();
+    Held(
+        Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .current_dir(home.join(".moai/cache"))
+            .spawn()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn a_switch_refused_after_the_home_part_reports_what_was_written_and_the_undo() {
+    let (_t, home, exe) = setup();
+    let _busy = hold_a_go_entry(&home);
     let p = preview(&exe, &home);
     let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
     let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
@@ -728,12 +755,7 @@ fn partial(out: &Output) -> Value {
 #[test]
 fn a_switch_refused_after_the_home_part_exits_non_zero_on_the_screen() {
     let (_t, home, exe) = setup();
-    go_home_items(&home);
-    put_go(
-        &home,
-        "moai.json",
-        r#"{"schema_version":1,"generation":"moai","created_by":"moai test","project_id":"p"}"#,
-    );
+    let _busy = hold_a_go_entry(&home);
     let p = preview(&exe, &home);
     let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
     let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
