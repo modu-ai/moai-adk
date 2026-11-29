@@ -858,6 +858,13 @@ fn a_git_hooks_error_after_the_switch_keeps_the_switch_result_and_the_undo() {
 }
 
 #[test]
+fn a_git_hooks_error_after_the_cleanup_keeps_the_cleanup_result_and_the_undo() {
+    let r = hooks_fail_after("--confirm-cleanup", "cleanup", go_cleanup_leftover);
+    assert!(r["cleanup_result"]["stamp"].as_str().is_some(), "{r}");
+    assert!(r["revert"]["cleanup"].as_str().is_some(), "{r}");
+}
+
+#[test]
 fn a_git_hooks_error_after_the_home_part_keeps_the_home_result_and_the_undo() {
     let r = hooks_fail_after("--confirm-home", "home", go_home_items);
     assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
