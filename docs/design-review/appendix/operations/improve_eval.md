@@ -33,10 +33,10 @@ operation `improve.eval` · 코드 `src/ops/improve_eval.rs` · SPEC-20261121-se
 |------|----|
 | `blocked` | 평가 폴더나 케이스가 링크·일반 파일 아님·64 KiB 초과·JSON 아님·모르는 검사 종류거나, `eval_digest` 가 다름. 결과 파일은 읽지 않는다 |
 | `reject` | `regression` 케이스가 전에는 통과하고 후에는 실패했거나(`regression: <id>`), 트리거가 후에 통과로 확인되지 않음(`trigger_not_passed: <id>`). 다른 것이 미정이어도 거절하고 해당하는 이유를 모두 적는다 |
-| `needs_human` | 위가 없고, 어느 단계가 미정이거나(`undecided: <id> <before|after>`) 어느 실행에 값이 빠짐(`missing_observation: …`) |
-| `accept` | 모든 케이스의 두 단계가 값 빠짐 없이 결정되었고 위 거절 사유가 없음 |
+| `needs_human` | 위가 없고, 판정한 케이스가 하나도 없거나(`no_case: …`), 어느 단계가 미정이거나(`undecided: <id> <before\|after>`), 어느 실행에 값이 빠졌거나(`missing_observation: …`), `regression` 케이스가 전에도 후에도 실패함(`still_failing: <id>`) |
+| `accept` | 케이스가 하나 이상이고, 모든 케이스의 두 단계가 값 빠짐 없이 결정되었고, 후에 실패한 케이스가 없음 |
 
-`--trigger` 파일은 평가 폴더 밖의 케이스 파일 하나이고, 종류 필드와 무관하게 트리거로 본다. `eval_digest` 에 들어가지 않으며 sha-256 을 함께 보여 준다. 폴더 안의 `kind:"trigger"` 케이스도 트리거 규칙으로 판정한다. 트리거는 후 단계만 통과를 요구하므로 `undecided` 나 결과 누락도 `reject` 다. 전에도 실패한 `regression` 케이스는 회귀가 아니다.
+`--trigger` 파일은 평가 폴더 밖의 케이스 파일 하나이고, 종류 필드와 무관하게 트리거로 본다. `eval_digest` 에 들어가지 않으며 sha-256 을 함께 보여 준다. 폴더 안의 `kind:"trigger"` 케이스도 트리거 규칙으로 판정한다. 트리거는 후 단계만 통과를 요구하므로 `undecided` 나 결과 누락도 `reject` 다. 전에도 실패한 `regression` 케이스는 회귀가 아니어서 `reject` 는 아니지만, 후에도 실패하면 `accept` 도 아니다.
 
 **`blocked` 사유 코드.** `link`·`not_a_folder`·`not_a_file`·`case_too_large`·`invalid_case`(id 중복 포함)·`unknown_check`·`eval_digest_differs`. 파일을 고치거나 더하거나 지운 경우는 모두 `eval_digest_differs` 하나다. 결과 없이 목록만 볼 때 폴더가 이런 상태면 판정이 없으므로 `invalid_input` 으로 거절한다.
 
