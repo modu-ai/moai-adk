@@ -67,8 +67,9 @@ pub fn is_marker_name(name: &str) -> bool {
 pub const MARKER_SCHEMA: u64 = 1;
 /// #2871 I2 R1: a HOME marker with this schema makes the HOME this generation's first
 /// (`rust-first`, user decision D-M1 6876633358), Go markers or not. Only
-/// [`classify_home`] reads it; projects and older builds refuse it as `newer`. Only
-/// `home-install-apply` writes it ([`home_marker_bytes`]), as the last step of the move.
+/// [`classify_home`] reads it; projects and older builds refuse it as `newer`. No command
+/// writes it now: `home-install-apply`, which wrote it as the last step of its move, was removed
+/// (SPEC-20261123-home-state-retire, REQ-24), so a HOME carries it only from an earlier build.
 pub const HOME_MARKER_SCHEMA: u64 = 2;
 /// The earlier generation's project root folder, for the one place that states it as a leftover
 /// and for the workflow reference that still names it (#2936 L2b).
@@ -811,8 +812,10 @@ pub fn marker_bytes(created_by: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     bytes
 }
 
-/// The schema-2 marker `home-install-apply` writes last (#2871 U3c, user decision D-M1): the
-/// two fields [`classify_home`] reads, who wrote it and the stamp of the install it closes.
+/// The bytes of a schema-2 HOME marker (#2871 U3c, user decision D-M1): the two fields
+/// [`classify_home`] reads, who wrote it and the stamp of the install it closes. No production
+/// code calls this since the mover was removed (SPEC-20261123-home-state-retire, REQ-24); the
+/// tests use it to build the HOME an earlier build's install left.
 pub fn home_marker_bytes(created_by: &str, stamp: &str) -> Vec<u8> {
     let mut map = serde_json::Map::new();
     map.insert("schema_version".into(), json!(HOME_MARKER_SCHEMA));

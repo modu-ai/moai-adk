@@ -194,7 +194,7 @@ An earlier build's HOME install renamed this generation's top-level items from `
 | Left in `~/.moai-cli` | Why it stays | Who still reads it |
 |---|---|---|
 | `home-install/` (journal, `install-manifest-*.json`, `apply.lock`) | An earlier install's journal lives there | no command reads it any more |
-| `worktrees/<project key>/<name>` | `worktree-move` only reports where a worktree sits; it never moves one | `worktree-move-plan` / `-apply` recognise it as the earlier common root and keep it (`location`) |
+| `worktrees/<project key>/<name>` | Moving the folder would break the checkouts registered in it, so the install left it | `worktree-move-plan` / `-apply` do not recognise this folder as a root: a worktree git has registered there is an ordinary `other` one (`location`), a candidate to move |
 | `projects/`, `bin/` | The install does not move them | no reader was checked for this note |
 | the earlier marker `moai-cli.json`, unknown files, links | Unknown or linked items are never moved | none |
 

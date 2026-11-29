@@ -145,8 +145,8 @@ mod tests {
 # running Claude Code sessions call. Without this routing the Rust binary would answer
 # `moai hook ...` with exit 2, which Claude Code treats as "block this tool call".
 #
-# Undo: mv "$HOME/go/bin/moai.old" "$HOME/go/bin/moai"  (and remove ~/.moai-cli/path/moai)
-RUST="${MOAI_RUST_BIN:-$HOME/.moai-cli/path/moai-cli}"
+# Undo: mv "$HOME/go/bin/moai.old" "$HOME/go/bin/moai"  (and remove ~/.moai/path/moai)
+RUST="${MOAI_RUST_BIN:-$HOME/.moai/path/moai-cli}"
 GO="${MOAI_GO_BIN:-$HOME/go/bin/moai.old}"
 
 case "${1:-}" in
