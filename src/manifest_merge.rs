@@ -797,4 +797,52 @@ mod tests {
         assert!(done.is_ok());
         assert_eq!(fallbacks, 0);
     }
+
+    /// 1000 seeded cases: the same entries in any order give the same bytes, and the bytes
+    /// rendered again do not change (moved from `tests/prop_manifest_test.py`).
+    #[test]
+    fn render_is_stable_under_any_entry_order_and_its_own_output() {
+        const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789-_.";
+        let mut state = 0x0C10_2026_1119_u64;
+        let mut next = move |below: usize| {
+            // xorshift64: a fixed seed, so a failure replays at the same case number.
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        for case in 0..1000 {
+            let mut names: Vec<String> = (0..1 + next(8))
+                .map(|_| {
+                    let stem: String = (0..1 + next(8))
+                        .map(|_| ALPHABET[next(ALPHABET.len())] as char)
+                        .collect();
+                    format!("{stem}.md")
+                })
+                .collect();
+            names.sort();
+            names.dedup();
+            let manifest = |order: &[String]| {
+                let files: Map<String, Value> = order
+                    .iter()
+                    .map(|n| (n.clone(), serde_json::json!({"sha256": n, "origin": {}})))
+                    .collect();
+                let mut data = Map::new();
+                data.insert("schema_version".to_string(), Value::from(1));
+                data.insert("files".to_string(), Value::Object(files));
+                data
+            };
+            let mut shuffled = names.clone();
+            for i in (1..shuffled.len()).rev() {
+                shuffled.swap(i, next(i + 1));
+            }
+            let once = render(manifest(&names)).unwrap();
+            assert_eq!(render(manifest(&shuffled)).unwrap(), once, "case {case}");
+            let again = parse(&once, "the output").unwrap();
+            assert_eq!(render(again).unwrap(), once, "case {case}");
+            let value: Value = serde_json::from_str(&once).unwrap();
+            let keys: Vec<&String> = value["files"].as_object().unwrap().keys().collect();
+            assert_eq!(keys, names.iter().collect::<Vec<_>>(), "case {case}");
+        }
+    }
 }
