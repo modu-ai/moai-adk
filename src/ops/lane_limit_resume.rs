@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// Report lanes a GLM usage limit stopped
 ///
 /// Reads `orca terminal list --json` and each listed screen (`orca terminal read`, at most 200
-/// screens within 120 seconds). A terminal whose last 12 non-blank rows hold a GLM usage-limit
+/// screens, none started after 120 seconds). A terminal whose last 12 non-blank rows hold a GLM usage-limit
 /// row (`[1308]` or `[1310]` with `reset at YYYY-MM-DD HH:MM:SS`) is listed with its handle,
 /// title, branch, status and reset instant in UTC; a time with no zone is read as UTC+8 and the
 /// answer says so. The status is `waiting` before that instant. From that instant it is `due`

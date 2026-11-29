@@ -4,7 +4,7 @@ operation `lane.limit_resume`(SPEC-20261129-lane-limit-resume). 코드: `src/ops
 
 `lane-limit-resume [--claim --terminal HANDLE] [--now YYYY-MM-DDTHH:MM:SSZ] [--project DIR]` 는 GLM 사용 한도로 멈춘 레인을 찾아 해제 순간을 UTC 로 알려 주고, 해제가 지난 레인을 리더에게 한 번만 넘겨 줘요. **어떤 터미널에도 글을 넣지 않고 메시지도 보내지 않아요.** 이어서 하라는 한 줄은 리더가 호스트의 메시지 도구로 보내요.
 
-- **부르는 것**: `orca terminal list --json` 과 각 터미널의 `orca terminal read --terminal HANDLE --screen --json` 뿐이에요. 화면은 최대 200개를 120초 안에 읽고, 남은 터미널은 `skipped` 예요.
+- **부르는 것**: `orca terminal list --json` 과 각 터미널의 `orca terminal read --terminal HANDLE --screen --json` 뿐이에요. 화면은 최대 200개를 읽고, 120초가 지나면 새 읽기를 시작하지 않아요(마지막 읽기는 호출 제한 15초까지 넘길 수 있어요). 읽지 않은 터미널은 `skipped` 예요.
 - **한도 줄**: 화면 아래쪽의 비어 있지 않은 12줄 안에서 `[1308]`·`[1310]` 코드가 있는 가장 새 줄이에요. `reset at` 뒤에 `YYYY-MM-DD HH:MM:SS` 가 있어야 해요. 이런 줄이 없는 터미널은 목록에 나오지 않아요.
 - **시간대**: 시간대가 없는 시각은 UTC+8 로 읽고 `reset.assumed_zone` 에 `UTC+8` 을 적어요. 2026-11-19 에 한 번 관측한 가정이고 Z.ai 공식 오류표는 시간대를 적지 않아요. 시간대가 적혀 있으면 그대로 읽고 `assumed_zone` 은 `null` 이에요. `lane-screen` 은 이 가정을 쓰지 않아서 같은 화면에 계속 해제 시각을 `unknown` 으로 답해요.
 - **상태**: 해제 전이면 `waiting`, 해제 순간부터는 화면의 `limit` 낱말을 가리고 분류해서 입력 줄에서 기다릴 때만 `due` 예요. 확인 창, 선택 창, 아래쪽 질문, 실행 중, 입력 줄 없음은 그 상태 이름(`permission_prompt`·`input_pending`·`unknown`·`working`)이 `status` 예요. `state` 에는 가리고 분류한 상태가 늘 있어요.

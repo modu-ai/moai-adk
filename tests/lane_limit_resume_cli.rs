@@ -10,6 +10,7 @@
 #![cfg(unix)]
 mod common;
 
+use common::git::git_in;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,28 +99,6 @@ impl Run {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 impl Fake {
     /// A fake Orca with no terminal, and a fresh repository for the project.
     fn new() -> Fake {
@@ -127,8 +106,8 @@ impl Fake {
         let bin = dir.path().join("orca");
         common::write_executable(&bin, FAKE_ORCA);
         let project = tempfile::tempdir().unwrap();
-        git(project.path(), &["init", "-q"]);
-        git(
+        git_in(project.path(), &["init", "-q"]);
+        git_in(
             project.path(),
             &["commit", "-q", "--allow-empty", "-m", "seed"],
         );
@@ -540,7 +519,7 @@ fn claim_from_a_linked_worktree_records_in_the_primary_checkout_and_changes_no_f
     fs::write(&kept, "left as it was\n").unwrap();
     let outer = tempfile::tempdir().unwrap();
     let linked = outer.path().join("lane");
-    git(
+    git_in(
         fake.project.path(),
         &[
             "worktree",
