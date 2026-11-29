@@ -141,4 +141,120 @@ approval:
 
 ## Result
 
-초안이에요. 승인과 구현 뒤 이 자리에 AC 별 결과, 사례 대응표, 뮤턴트 줄, 남은 불일치를 적어요.
+구현 head `edf15d8b100336c084bf3948bfd49cec86c5c2c0`, base `3eb983940ec21b6d49e12a97f328892879797edd`(승인 개정 2). 스크립트와 `tests/self_check_script.rs` 는 `52eac6a6eea0` 뒤로 바뀌지 않았어요. RED 는 `5671f133c9` 에서 확인했어요: `self_check_script`·`skill_manifest_cli` 85개 가운데 68개 통과, 17개 실패(모두 `manifest_`·`no_python_`).
+
+- AC-1: met — `git ls-files` 7개 경로에서 출력이 없어요.
+- AC-2: met — `manifest_` 12개 통과.
+- AC-3: met — `no_python_` 5개 통과.
+- AC-4: met — `self_check_script` 64개 통과.
+- AC-5: met — 타깃 6개의 75개 통과.
+- AC-6: met — 남은 줄을 읽었어요. 지운 도구를 부르라고 말하는 곳은 없어요. 남은 줄은 지웠다고 적었거나 과거형으로 적은 주석(`src/lane_env.rs`, `src/optimize.rs`, `tests/agent_defs_package.rs`, `tests/optimize_plan_cli.rs`), 픽스처 문자열(`src/check_affected.rs`, `tests/card/card_take_scope_cli.rs`), 배포 글에 개발 도구 이름이 나오면 막는 목록(`tests/skill_text_citations.rs`, `tests/cli_text_citations.rs`)이에요.
+- AC-7: met — 게이트 파일 diff 는 `tools/local_check.sh` 의 주석 두 줄뿐이에요.
+- AC-8: met — `edf15d8b10` 의 `moai check affected --card --full`: `check-affected base=3eb983940ec2 head=edf15d8b1003 targets=254 scans=listed:199 test-threads=5 diff_check=0 fmt=0 bash_n=0 test_tables=0 ledger=0 clippy=0 test=0 result=PASS`(테스트 6000개 통과, 1307개 건너뜀). 이 Result 를 담은 최종 head 의 확인 줄은 READY 노트에 있어요.
+- AC-9: met — `check_without_a_manifest` 1개 통과.
+
+### 구현에서 정한 것
+
+- `tools/repo_scans.json` 에 스캔 `reads-self-check-script` 하나를 더했어요(`always`, 타깃 `repo_scans_table`·`self_check_script`, 규칙 파일 3개, 범위 16줄). 새 테스트 파일이 저장소 파일을 읽어서 `every_file_reader_has_an_always_scan_or_an_exemption` 이 실패했고, 위 "바꾸는 방법"은 다른 규칙의 조건·범위를 바꾸지 않는다고 정했기 때문이에요. 기존 규칙은 SPEC 에 적은 두 곳만 바꿨어요. `FILE_READ_EXEMPT` 는 쓰기 범위 밖이라 쓰지 않았고, 픽스처 안에서만 쓰는 이름도 범위에 넣었어요(실행이 늘 뿐이에요). `tools/self_check.sh` 가 규칙 파일이라 스크립트를 바꾸면 이 테스트가 골라져요.
+- `tests/skill_text_citations.rs`·`tests/cli_text_citations.rs` 는 쓰기 목록에 있지만 바꾸지 않았어요. 지운 도구 이름을 `DEV_WORDS` 에서 빼면 배포 글을 막는 범위가 좁아져요.
+- `tools/review_checklist.json` 은 명령과 함께 종료 코드도 2 → 1 로 고쳤어요. 새 명령은 사람이 골라야 할 때 1 로 끝나요(`tests/skill_manifest_cli.rs` 의 `refused`).
+- `py-source-manifest` 의 전제 파일은 `tests/skill_manifest_cli.rs`, `py-repo-scans` 의 전제 파일은 `tests/repo_scans_table.rs` 예요. 빌드한 `moai-cli` 는 `spec-check` 만 읽어요.
+- 새 테스트의 `python_bait` 는 지운 도구 경로를 글자로 적지 않고 스크립트 옆 경로로 만들어요.
+- 뮤턴트가 빈틈 두 곳을 찾아 테스트를 강화했어요(`52eac6a6ee`): dry-run 두 테스트는 로그 폴더가 있는 상태에서 항목 줄이 `dry-run` 인지 보고, 옵션 모양 base 테스트는 `--octopus` 도 넣어요.
+- `tests/areas.toml` 은 바꾸지 않았어요(필요 없었어요).
+- 개정 2: 첫 카드 체크(head `52eac6a6eea0`)에서 `rule_history_guard` 의 `every_test_file_named_in_the_history_exists` 가 실패했어요. `docs/rule-history.md` 의 `pins:` 두 줄(L63, L64)이 지운 테스트를 적고 있었는데 승인 범위 밖이었어요. 사용자가 SPEC 개정을 골랐고(카드 노트 11495), 두 이름만 뺐어요. `(+9 more)`·`(+13 more)` 는 다시 재지 않았어요: 가드는 숨은 이름을 읽지 않아서, 그 안에 지운 파일이 있는지는 확인하지 않았어요.
+- 개정 2 뒤 첫 카드 체크는 디스크 여유가 하한 15% 아래라서 42개가 실패했어요(카드 노트 11511). 리더가 사용자 선택으로 공간을 비운 뒤 같은 head 에서 다시 돌려 통과했어요. 하한과 테스트는 바꾸지 않았어요.
+
+### 사례 대응
+
+`tests/self_check_test.py` 65개:
+
+| 원본 묶음(개수) | 옮긴 곳 |
+| --- | --- |
+| `SelfCheckTest`(11) | 같은 이름. `test_package_file_bound_passes_at_65536_and_fails_at_65537_bytes` → `the_package_file_bound_passes_at_the_limit_and_fails_one_byte_over` |
+| `FmtOpsTest`(3) | 같은 이름 |
+| `DiffCheckTest`(5) | 같은 이름. 공백 두 사례는 `…_fails_the_diff_check` |
+| `HeavySlotTest`(5) | 같은 이름. `test_the_name_can_be_set` → `the_slot_name_can_be_set` |
+| `PreReadyTest`(17) | `pre_ready_` 접두어의 테스트. 낡은 binary 두 사례는 `pre_ready_every_source_of_the_stale_rule_makes_the_binary_stale` 하나, Python 슬롯 항목 사례는 `manifest_pre_ready_cargo_items_run_in_the_heavy_slot_and_a_refusal_is_not_run`, `--full-python` 과 함께 쓰는 사례는 `no_python_full_python_is_a_usage_error` |
+| `SelfCheckSourcesTest`(3) | 앞의 2개는 같은 이름. `test_the_reference_names_the_runner_and_every_item` 은 옮기지 않아요(위 "게이트가 약해지지 않는 근거") |
+| `PythonItemTest`(5), `PythonSlotTest`(10), `SkillDocsNameThePythonSlotTest`(6) | 옮기지 않아요: 없어지는 기능과 본문에 없는 말 |
+
+- `tests/agents_local_build_folder_test.py` 5개: `CLAUDE.md` 의 없어진 두 줄을 읽던 2개 → `claude_md_says_not_to_set_cargo_target_dir`; 나머지 3개 → `no_rule_in_claude_md_assigns_a_per_session_target_dir`, `the_lane_loop_contract_row_names_the_worktree_target`, `the_how_to_commands_set_no_target_dir`.
+- `tests/build_folder_test.py` 42개: `ScriptsTest` 1개 → `the_check_scripts_turn_incremental_output_off`. `env`·`clean`·`remove`·`seed` 의 41개는 없어지는 도구의 기능이라 옮기지 않아요(`env` 의 이름 규칙은 `tests/lane_env_cli.rs`).
+- `tests/source_manifest_test.py`·`tests/prop_manifest_test.py`: 앞 조각 SPEC 의 Result 에 대응표가 있어요.
+- 원본에 없던 단정: `the_check_scripts_set_no_cargo_target_dir`, `cargo_gets_incremental_off_and_no_target_dir_from_the_script`, `manifest_`·`no_python_` 17개.
+
+### 뮤턴트
+
+`tools/self_check.sh` 를 한 번에 한 곳씩 바꾸고 `self_check_script` 전체를 돌린 뒤 되돌렸어요. 처음 47개는 `33ee7028ec` 에서, 다시 돌린 3개(07c·12c·17c)는 `52eac6a6ee` 에서 돌렸어요. 처음 47개 가운데 3개가 살아남았어요. 2개(dry-run 분기, 옵션 모양 base)는 테스트의 빈틈이라 강화한 뒤 다시 잡았고, 1개(`fmt-ops` 의 폴더 없음 분기 제거)는 `item` 의 같은 확인이 같은 줄을 찍는 동등한 변경이라 "폴더가 없는데 통과로 보고"하는 변경으로 바꿔 잡았어요. 테스트별 줄:
+
+```text
+guard-mutant: every_item_runs_in_order_with_one_line_and_the_run_passes | bin-moai-cli command gets a test filter | exit 100
+guard-mutant: whole_bin_runs_carry_no_test_name_filter | bin-moai-cli command gets a test filter | exit 100
+guard-mutant: a_failing_item_is_reported_and_every_later_item_still_runs | item stops the run at the first failure | exit 100
+guard-mutant: two_failures_are_both_named | item no longer records a failure | exit 100
+guard-mutant: the_package_file_bound_passes_at_the_limit_and_fails_one_byte_over | package size bound plus one | exit 100
+guard-mutant: an_empty_package_folder_is_a_skip_not_a_pass | package_size needs only the folder itself | exit 100
+guard-mutant: an_item_whose_input_is_missing_is_skipped_with_the_reason | item need check removed | exit 100
+guard-mutant: without_cargo_toml_every_cargo_item_is_skipped | Cargo.toml need line removed | exit 100
+guard-mutant: dry_run_runs_nothing_and_never_passes | item dry-run branch never taken | exit 100
+guard-mutant: an_uncommitted_change_is_flagged_on_the_last_line | dirty flag removed | exit 100
+guard-mutant: an_unknown_argument_is_a_usage_error | unknown argument accepted | exit 100
+guard-mutant: every_operation_file_is_checked_in_name_order | rustfmt gets only the first operation file | exit 100
+guard-mutant: a_badly_formatted_operation_file_fails_the_run | rustfmt gets only the first operation file | exit 100
+guard-mutant: no_operation_folder_is_a_skip | missing operation folder reported as a pass | exit 100
+guard-mutant: a_committed_trailing_space_fails_the_diff_check | diff check compares with HEAD only | exit 100
+guard-mutant: an_uncommitted_trailing_space_fails_the_diff_check | diff check stops at HEAD | exit 100
+guard-mutant: a_trailing_space_already_in_the_base_does_not_count | diff check compares with the empty tree | exit 100
+guard-mutant: a_base_that_does_not_resolve_is_not_run_never_a_pass | no_base no longer marks not_run | exit 100
+guard-mutant: an_option_shaped_base_is_never_passed_to_git | option-shaped base guard removed | exit 100
+guard-mutant: heavy_items_run_in_the_slot_under_a_per_run_name | per-run suffix of the slot name removed | exit 100
+guard-mutant: the_slot_name_can_be_set | MOAI_HEAVY_SLOT_NAME ignored | exit 100
+guard-mutant: a_slot_refusal_is_not_run_and_not_a_failure | slot refusal code no longer recognised | exit 100
+guard-mutant: a_failure_beside_a_refusal_is_still_a_fail | not_run result overrides fail | exit 100
+guard-mutant: a_command_failure_inside_the_slot_is_a_failure | item no longer records a failure | exit 100
+guard-mutant: pre_ready_runs_only_its_items_in_order_and_passes | manifest item removed from pre-ready | exit 100
+guard-mutant: pre_ready_without_a_built_binary_spec_check_is_not_run | built binary presence check removed | exit 100
+guard-mutant: pre_ready_every_source_of_the_stale_rule_makes_the_binary_stale | stale rule reads src only | exit 100
+guard-mutant: pre_ready_the_binary_path_can_be_named | MOAI_CLI_BIN ignored | exit 100
+guard-mutant: pre_ready_a_draft_specs_closure_status_alone_passes_spec_check | closure_status exemption removed | exit 100
+guard-mutant: pre_ready_any_other_code_fails_spec_check_even_beside_closure_status | exemption widened to every closure code | exit 100
+guard-mutant: pre_ready_a_refusal_with_no_readable_code_fails_spec_check | empty code list no longer fails | exit 100
+guard-mutant: pre_ready_no_changed_spec_is_a_skip_that_needs_no_binary | binary asked for before the SPEC list | exit 100
+guard-mutant: pre_ready_a_base_that_does_not_resolve_is_not_run_for_diff_and_spec_checks | no_base no longer marks not_run | exit 100
+guard-mutant: pre_ready_a_missing_test_file_is_a_skip_with_the_reason | item need check removed | exit 100
+guard-mutant: pre_ready_a_failing_item_is_named_and_the_later_items_still_run | item stops the run at the first failure | exit 100
+guard-mutant: pre_ready_dry_run_lists_the_items_and_runs_nothing | item dry-run branch never taken | exit 100
+guard-mutant: pre_ready_a_new_uncommitted_spec_is_checked_too | untracked files left out of the SPEC list | exit 100
+guard-mutant: pre_ready_one_failing_spec_among_two_fails_the_item_and_both_are_checked | loop stops after the first passing SPEC | exit 100
+guard-mutant: the_bound_is_the_profile_limit | limit changed to 65535 | exit 100
+guard-mutant: the_refusal_code_is_the_slot_busy_code | refusal code changed to 76 | exit 100
+guard-mutant: the_check_scripts_turn_incremental_output_off | CARGO_INCREMENTAL set to 1 | exit 100
+guard-mutant: the_check_scripts_set_no_cargo_target_dir | CARGO_TARGET_DIR export added | exit 100
+guard-mutant: cargo_gets_incremental_off_and_no_target_dir_from_the_script | CARGO_INCREMENTAL set to 1 | exit 100
+guard-mutant: manifest_runs_the_check_of_the_checked_tree_in_its_place | manifest item needs the manifest file | exit 100
+guard-mutant: manifest_failure_fails_the_run_and_the_later_items_still_run | manifest item removed from the full run | exit 100
+guard-mutant: manifest_failure_fails_the_pre_ready_run | manifest item removed from pre-ready | exit 100
+guard-mutant: manifest_is_not_skipped_when_the_manifest_file_is_missing | manifest item needs the manifest file | exit 100
+guard-mutant: manifest_is_skipped_only_without_a_skill_package_or_a_cargo_project | manifest item needs no skill package | exit 100
+guard-mutant: manifest_runs_in_a_heavy_slot | manifest item made light | exit 100
+guard-mutant: manifest_refused_slot_is_not_run_never_a_pass | manifest item made light | exit 100
+guard-mutant: manifest_pre_ready_runs_its_items_and_commands_in_order | py-source-manifest command replaced by true | exit 100
+guard-mutant: manifest_pre_ready_cargo_items_run_in_the_heavy_slot_and_a_refusal_is_not_run | manifest item made light | exit 100
+guard-mutant: manifest_pre_ready_a_failing_source_or_scan_test_fails_the_run | py-source-manifest command replaced by true | exit 100
+guard-mutant: manifest_pre_ready_the_repo_scan_test_needs_no_built_binary | py-repo-scans asks for the built binary | exit 100
+guard-mutant: manifest_pre_ready_a_missing_repo_scan_test_file_is_a_skip | py-repo-scans needs no test file | exit 100
+guard-mutant: no_python_in_the_default_run | python item added to the full run | exit 100
+guard-mutant: no_python_in_the_pre_ready_run | python item added to pre-ready | exit 100
+guard-mutant: no_python_full_python_is_a_usage_error | --full-python accepted again | exit 100
+guard-mutant: no_python_item_or_command_is_listed_by_a_dry_run | python item added to the full run | exit 100
+guard-mutant: no_python_item_waits_for_a_base | a python item waits for a base again | exit 100
+guard-mutant: none | claude_md_says_not_to_set_cargo_target_dir, no_rule_in_claude_md_assigns_a_per_session_target_dir, the_lane_loop_contract_row_names_the_worktree_target and the_how_to_commands_set_no_target_dir read checked-in documents outside the write scope
+guard-mutant: none | check_without_a_manifest_fails_and_writes_nothing pins src/skill_manifest.rs, which this SPEC does not change and the card may not write
+```
+
+### 남은 것
+
+- `tools/self_check.sh` 를 진짜 명령으로 돌린 것은 `--pre-ready` 한 번이에요(head `52eac6a6eea0`): 항목 6개가 exit 0, `spec-check` 만 exit 1(그때 Result 를 아직 안 썼어요), 마지막 줄은 `result=fail`. Result 를 적은 뒤 그 항목의 명령(`moai-cli spec check <id> --closure`)만 다시 돌리면 `closure_status` 오류 하나만 남아요(상태가 `completed` 가 아니라서). 최종 head 의 `--pre-ready` 결과는 READY 노트에 적어요. 일반 실행은 가짜 `cargo` 로 도는 테스트만 했고 진짜 명령으로는 not_run 이에요.
+- Windows·Linux 는 확인하지 않았어요(새 테스트 파일은 `cfg(unix)`).
+- CI 의 unittest 는 남은 Python 테스트를 계속 돌려요. CI 조각과 `check_guard`(D6 은 사용자 몫)는 따로예요.
