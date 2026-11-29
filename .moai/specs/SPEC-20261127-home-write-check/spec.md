@@ -251,7 +251,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ### 개정 3 구현 (2026-11-29)
 
-커밋: RED `bb6daac6ad` → 구현 `f3b222dd81` → 옛 테스트 이전 `38df95e738` → operation 문서 `ba72939f79`. AC-15~AC-24 의 verify 명령을 `ba72939f79` 에서 적힌 그대로 heavy slot 안에서 돌렸고 모두 종료 0 이에요(AC-23 은 6개, 나머지는 각 1개 테스트).
+커밋: RED `bb6daac6ad` → 구현 `f3b222dd81` → 옛 테스트 이전 `38df95e738` → operation 문서 `ba72939f79` → 토큰 둘의 거절 글 `5b5349b927` → 설치 게이트 RED `26b9eb8eab` → 수정 `41c3e66544`. AC-15~AC-24 의 verify 명령을 `41c3e66544` 에서 적힌 그대로 heavy slot 안에서 돌렸고 모두 종료 0 이에요(AC-23 은 6개, 나머지는 각 1개 테스트).
 
 이 조각이 판정한 것은 AC-15~AC-24 예요. AC-1~AC-14 는 이 조각에서 판정하지 않았어요.
 
@@ -285,4 +285,5 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 정리의 `~/.moai` 잔여 항목(`moai_leftover`)은 판정이 `go` 일 때만 나오는데, `go` HOME 은 이제 정리 적용이 거절돼요. 그래서 이 항목(`cache`·`scratch`·`tmp-*` 와 빈 폴더)은 `cleanup-apply` 로는 옮겨지지 않아요(미리보기에는 보여요). `cache`·`scratch`·`tmp-*` 는 홈 이름 표에서 Go 은퇴 대상이라(`src/home_layout.rs` `GoRetires`) 홈 단계가 맡는 이름이에요(이 경로를 따로 실행해 확인하지는 않았어요, not_run). 지워지는 것은 없어요.
 - Rust 표식이 있는 `mixed` HOME 에서 홈 단계를 끝내면 판정이 `rust` 쪽이 되어 상태 폴더가 `<HOME>/.moai-cli` 에서 `<HOME>/.moai` 로 바뀌어요. 임시 HOME 으로 재 보니, 그 뒤의 미리보기에는 `switch` 부분이 없고 `.moai-cli/path/moai` 의 옛 스크립트는 그대로 남았어요. 레지스트리가 없는 `mixed` HOME 도 같게 나와서 상태 폴더 판정의 기존 동작이고, REQ-18 때문에 레지스트리가 있던 HOME 에도 적용돼요. 이 SPEC 의 AC 에는 없는 경우라 여기서 고치지 않았어요.
 - `tests/update_switch_cli.rs` 의 "홈 단계 뒤 switch 거절" 두 테스트(`a_switch_refused_after_the_home_part_*`)는 레지스트리가 남는다는 전제가 REQ-18 로 사라져, Go 항목 하나를 쓰는 프로그램을 띄워 HOME 이 거절로 남게 픽스처를 바꿨어요(단언은 그대로예요).
-- `moai update --confirm-cleanup` 은 토큰 비교 전에 검사를 해요(AC-16). 그래서 앞선 "정리 + switch 일 때만 먼저 검사" 줄은 없앴어요.
+- `moai update --confirm-cleanup` 은 토큰 비교 전에 검사를 해요(AC-16). 그래서 앞선 "정리 + switch 일 때만 먼저 검사" 줄은 없앴어요. `--confirm-home` 과 함께 주면 검사를 건너뛰어요: 그 실행은 아무것도 쓰기 전에 "한 번에 하나씩" 거절로 끝나고, 그 글을 그대로 보여요.
+- **사용자 선택(2026-11-29, 노트 11307): 설치 동작은 그대로 둬요.** REQ-18 로 retire 미리보기에 레지스트리 항목이 생겨, 세대 표식과 레지스트리만 있는 `mixed` HOME 의 `home-install-plan` 이 `go_items_not_retired:1` 로 막혔어요(기존 테스트 `the_install_move_recheck_runs_its_own_scan` 실패). 사용자가 "설치를 막는 계산에서 Go 세션 파일 항목만 빼기"를 골랐고 `src/home_install.rs` 를 개정 3 쓰기 범위에 더했어요(위 승인 블록과 scope 글은 고치지 않았어요). 프로그램이 레지스트리를 쥐어 다른 표지 항목이 `marker_waits_for_in_use` 로 기다리면 그 항목은 여전히 설치를 막아요(`the_install_waits_for_go_items_but_not_for_the_session_registry`).
