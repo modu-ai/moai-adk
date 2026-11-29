@@ -1,0 +1,89 @@
+---
+id: SPEC-20261130-windows-target-check
+title: "check affected lints the Windows target when a project declares it and the range changes Rust"
+status: draft
+revision: 1
+created: 2026-11-30
+---
+
+# check affected lints the Windows target when a project declares it and the range changes Rust
+
+## Intent
+
+Windows 에서만 드러나는 오류가 랜딩 뒤에 발견돼요. unix 전용 코드가 컴파일 오류를 냈고(SPEC-20261129-windows-type-check 가 고쳐요), `src/session.rs` 의 clippy 오류가 랜딩 뒤에 들어왔어요(`db16de3979` 가 고쳤어요). `moai check affected` 가 그 범위를 Windows 대상으로도 lint 하게 해서 랜딩 전에 잡아요.
+
+이 단계가 말해 주는 것은 `x86_64-pc-windows-msvc` 설정의 타입 체크와 clippy 뿐이에요. C 코드는 가짜 C 도구로 건너뛰어요. C 컴파일, 링크, 실행은 `not_run` 이고 원격 Windows 잡이 마지막 확인이에요.
+
+## Requirements
+
+- REQ-1: When the checked tree declares the `x86_64-pc-windows-msvc` target and the range changes a Rust path, the `check affected` command shall plan one heavy step labelled `windows_clippy` after `clippy` and before `test`, in the card set, the full set, `--list` and the wide check of `card land-batch`.
+- REQ-2: The `windows_clippy` step shall run `cargo clippy --locked --offline --all-targets --target x86_64-pc-windows-msvc -- -D warnings` as a step whose non-zero exit makes the run `FAIL`. · failure: the step log holds the cargo output
+- REQ-3 (REQ-1): If the tree declares no Windows target, the range changes no Rust path or the host is Windows, then the `check affected` command shall plan no such step and answer the same keys and summary words as before.
+- REQ-4: While the host is not Windows, the `windows_clippy` step shall give its own process `CC_x86_64_pc_windows_msvc` and `AR_x86_64_pc_windows_msvc` that name two stand-in programs at one fixed path under the build folder.
+- REQ-5 (REQ-4): If a value for that target is already set in the environment, then the `check affected` command shall leave that value as it is.
+- REQ-6: If the standard library of the target cannot be found, then the `check affected` command shall report the step as `windows_clippy=not_run` with the reason, starting no cargo for it and giving it no exit status.
+- REQ-7: If a stand-in path or its folder is a link or is not the expected kind of file, then the `check affected` command shall report the step as failed with the reason, writing nothing through that path.
+- REQ-8: The stand-in programs shall create the object named by `-Fo<path>` and the library named by `-out:<path>`, and do nothing else.
+
+정의(판정에 쓰는 말):
+
+- Windows 대상 선언: `dist-workspace.toml` 의 `[dist] targets` 에 `x86_64-pc-windows-msvc` 가 있거나, `.moai/project.yaml` 의 `ci.systems` 에 `windows` 가 있어요.
+- Rust 경로: `.rs` 파일, `Cargo.toml`, `Cargo.lock`, `.cargo/` 아래, `rust-toolchain`, `rust-toolchain.toml`.
+- 대상 확인: `rustc --print target-libdir --target x86_64-pc-windows-msvc` 가 답한 폴더가 실제로 있어야 해요. 이 명령은 대상이 없어도 경로를 답해요. `rustc` 를 실행할 수 없어도 `not_run` 이에요.
+
+## Acceptance
+
+- AC-1 (REQ-1): the step is planned after clippy and before test for a declared Windows target · verify: `cargo test --locked --offline --test check_affected_windows windows_step_is_planned_between_clippy_and_test`
+- AC-2 (REQ-3): no step for an undeclared project or a range without a Rust path · verify: `cargo test --locked --offline --test check_affected_windows windows_step_is_absent_without_a_declaration_or_rust`
+- AC-3 (REQ-2, REQ-4): the step passes the stand-in variables to cargo, and its failure fails the run · verify: `cargo test --locked --offline --test check_affected_windows windows_step_runs_with_stand_ins_and_its_failure_fails_the_run`
+- AC-4 (REQ-5): a value the user set is kept · verify: `cargo test --locked --offline --test check_affected_windows windows_step_keeps_a_compiler_the_user_set`
+- AC-5 (REQ-6): a missing standard library gives not_run with the reason and cargo is not started for the target · verify: `cargo test --locked --offline --test check_affected_windows windows_step_without_the_target_is_not_run`
+- AC-6 (REQ-7): a link at a stand-in path is not followed · verify: `cargo test --locked --offline --test check_affected_windows windows_stand_in_link_is_not_followed`
+- AC-7 (REQ-8): the stand-ins create the named files · verify: `cargo test --locked --offline --test check_affected_windows windows_stand_ins_create_the_named_files`
+- AC-8 (REQ-2): a type error inside `cfg(windows)` in a real small crate fails the step; on a machine without the target the test asserts `not_run` and prints `not_run:` · verify: `cargo test --locked --offline --test check_affected_windows windows_only_type_error_fails_the_step`
+
+## Scope
+
+- write: `.moai/specs/SPEC-20261130-windows-target-check/`, `src/check_affected.rs`, `src/check_affected/`, `src/ops/check.rs`, `tests/check_affected_windows.rs`, `docs/design-review/appendix/operations/check.md`
+- read-only: `dist-workspace.toml`, `.moai/project.yaml`, `src/profile.rs`, `src/card/land/batch.rs`
+- forbidden: 있던 단계의 명령이나 판정을 바꾸는 것, 대상이나 도구를 설치하는 것, `rust-toolchain.toml` 에 `targets` 추가, Python, 실제 HOME 쓰기, push·태그·릴리스
+
+## Plan
+
+1. 이 초안을 커밋하고 아래 Interview 의 세 질문을 사용자에게 여쭤요. 승인 전에는 코드를 쓰지 않아요.
+2. SPEC-20261129-windows-type-check 의 수리(head `7bd3d749`)와 `check affected` 를 고치는 다른 열린 작업이 랜딩한 tip 을 머지해요. 그 수리 없이는 지금 tip 의 Windows lint 가 실패해요.
+3. RED: AC-1 ~ AC-8 의 테스트(새 파일 `tests/check_affected_windows.rs`).
+4. GREEN: 새 모듈 `src/check_affected/windows.rs` 에 선언·대상 확인·가짜 도구를 두고, `plan_steps()` 와 실행 루프에 잇는 부분만 `src/check_affected.rs` 를 고쳐요. 도움말과 문서를 고쳐요.
+5. 가드 뮤턴트: 계획에서 단계를 빼면 AC-8 이 실패해야 해요.
+6. 단계가 더하는 시간을 처음 실행과 다시 실행에서 재서 Result 에 적어요.
+7. 확인: `moai check affected --card`. 위험한 길(링크, 사용자 환경 변수)은 임시 폴더에서 실행해 보여요.
+
+## Interview
+
+- Q1: Windows 표준 라이브러리가 없는 기계에서 실행 전체의 `result=` 는 어떻게 하나요? → A: 아직 답을 받지 않았어요. 기본안은 다른 단계로 정하는 것이에요. 요약에 `windows_clippy=not_run` 이 남고 리뷰의 receipt 단계에는 넣지 않아요. 다른 안은 실행 전체를 `not_run` 으로 하는 것이에요. 그러면 대상이 없는 기계에서는 랜딩할 수 있는 체크 결과를 만들 수 없어요.
+- Q2: 이 단계는 어떤 프로젝트에 붙나요? → A: 아직 답을 받지 않았어요. 기본안은 Windows 대상을 선언한 프로젝트만이에요(위 정의). 이 저장소는 `dist-workspace.toml` 에 이미 선언돼 있어요. 다른 안은 모든 Rust 프로젝트인데, Windows 를 지원하지 않는 프로젝트의 체크가 실패하게 돼요.
+- Q3: 제품이 가짜 C 도구를 스스로 만들어 써도 되나요? → A: 아직 답을 받지 않았어요. 기본안은 "돼요"예요. 빌드 폴더의 고정 경로에 적고, 그 단계의 프로세스에만 대상 이름이 붙은 환경 변수로 알려요. SPEC-20261119-windows-unix-gate 의 D-1("가짜 C 도구가 있어야 해서 매 PR 검사로 둘 수 없어요")을 뒤집는 결정이에요. 다른 안은 만들지 않고 사용자가 환경 변수를 둔 기계에서만 돌리는 것인데, 지금 이 Mac 에서는 늘 `not_run` 이 돼요.
+
+## Non-goals
+
+- `moai check fast` 의 단계.
+- `aarch64` 와 `-gnu` Windows 대상, 링크, 실행, C 코드 확인.
+- 대상 설치(`rustup target add`).
+- 손으로 Windows 체크를 하라고 적은 곳의 정리(`docs/ci-rc-ci-spec.md`, `tools/review_checklist.json`, `skills/moai/references/internal/shell-guards.md`). 뒤의 둘은 체크 목록 파일과 스킬 사본이라 따로 해요.
+
+## Risks
+
+- 이 단계가 `test` 앞에서 실패하면 다음 실행의 재실행은 전체 테스트로 돌아가요.
+- 가짜 도구가 만든 빈 라이브러리가 `target/x86_64-pc-windows-msvc/` 에 남아요. 그 폴더로 실제 링크를 하려면 진짜 컴파일러를 환경 변수로 줘야 해요(값이 바뀌면 cargo 가 빌드 스크립트를 다시 돌려요).
+- 호스트 clippy 에 더해 한 번 더 lint 해서 체크가 길어져요.
+- Windows 전용 의존성이 로컬에 내려받아 있지 않으면 `--offline` 때문에 단계가 실패해요.
+- 대상이 없는 기계(예: Linux CI)에서 AC-8 은 `not_run` 쪽만 확인해요.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | `check` 가 아니라 `clippy -D warnings` 를 돌려요 | 같은 트리에서 Windows `cargo check` 는 통과하고 clippy 는 실패한 일이 있었어요(`src/session.rs`) | 명령을 바꿔요 |
+| D-2 | 단계 이름은 `windows_clippy` 예요 | 요약 키는 `:` 앞까지이고, 테스트 로그는 `-test` 접미사로 찾아요 | 이름을 바꿔요 |
+| D-3 | `rustup` 을 부르지 않고 `rustc` 로 대상을 확인해요 | rustup 이 아닌 툴체인에서도 답해요 | `rustup target list` 를 써요 |
+| D-4 | 선언은 검사하는 트리에서 읽어요 | 다른 단계 선택과 같아요. 선언을 지우는 변경은 리뷰가 봐요 | base 와 head 를 합쳐 읽어요 |
