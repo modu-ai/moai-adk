@@ -3465,6 +3465,8 @@ fn run_measured(
     // SPEC-20261126-heavy-slot-cpu-free REQ-7: how long the slot waited for CPU headroom, read
     // before the slot is let go; `None` when it did not wait.
     let slot_wait = held.as_ref().and_then(|(h, _)| h.cpu_waited_secs());
+    // The guard off unix holds nothing and has no `Drop`.
+    #[cfg(unix)]
     drop(held);
     // Nothing verified a repository without Rust code that declares no check: that is `not_run`,
     // unless a step failed (REQ-3, REQ-4).

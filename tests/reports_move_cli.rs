@@ -373,6 +373,7 @@ fn the_two_operations_move_through_the_cli_and_refuse_a_wrong_digest() {
 // ---- tier 2 audit repair: links in the path, linked worktrees, the HOME, the limits ----
 
 /// A second repository whose tracked report file a link must never reach.
+#[cfg(unix)]
 fn other_repo_with_tracked_report(parent: &Path) -> (PathBuf, PathBuf) {
     let other = parent.join("other");
     fs::create_dir_all(&other).unwrap();
@@ -682,6 +683,7 @@ fn a_linked_worktrees_home_inside_the_primary_checkout_blocks_the_move() {
 
 /// `moai ARGS` in `h` with its HOME replaced by `home` and the working folder `cwd`; the parsed
 /// envelope (success or error) and the exit status.
+#[cfg(unix)]
 fn run_op_with(
     h: &TempHome,
     args: &[&str],

@@ -4259,7 +4259,7 @@ mod tests {
         let allowed = root.join("allowed/x").to_string_lossy().into_owned();
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("outside"), repo.join("link")).unwrap();
-        let mut cases = vec![
+        let cases = vec![
             ("src/a.rs".to_string(), None),
             (repo.join("src/b.rs").to_string_lossy().into_owned(), None),
             ("new/dir/file".to_string(), None),
@@ -4269,6 +4269,8 @@ mod tests {
             ("nothere/../../outside/x".to_string(), Some(OUTSIDE_PROJECT)),
             ("../repo-twin/x".to_string(), Some(OUTSIDE_PROJECT)),
         ];
+        #[cfg(unix)]
+        let mut cases = cases;
         #[cfg(unix)]
         cases.push(("link/x".to_string(), Some(OUTSIDE_PROJECT)));
         for (path, want) in cases {

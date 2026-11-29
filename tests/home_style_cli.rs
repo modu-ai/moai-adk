@@ -1971,6 +1971,7 @@ fn ac8_the_old_file_follows_the_link_rules_of_the_style_file() {
     }
 }
 
+#[cfg(unix)]
 fn write_at_path(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();

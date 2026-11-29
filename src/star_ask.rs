@@ -298,6 +298,7 @@ mod tests {
         // Create the folder and its marker, then remove the marker and make
         // the folder read-only: the second write must be refused.
         dismiss_star_ask(home.path()); // creates the folder and the marker
+        #[cfg(unix)]
         let state = crate::home_root::path(home.path());
         #[cfg(unix)]
         {

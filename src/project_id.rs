@@ -280,6 +280,7 @@ mod tests {
         assert_eq!(read(&linked).unwrap(), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_worktree_entry_that_is_a_link_is_not_followed() {
         let t = tempfile::tempdir().unwrap();
