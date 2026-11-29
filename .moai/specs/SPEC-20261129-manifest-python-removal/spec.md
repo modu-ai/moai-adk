@@ -2,12 +2,12 @@
 id: SPEC-20261129-manifest-python-removal
 title: "The manifest and build-folder Python tools and their tests are removed, and self_check runs no Python"
 status: approved
-revision: 1
+revision: 2
 created: 2026-11-29
 approval:
   by: user
   at: 2026-11-29
-  basis: "카드 결정 노트 11436(리더 기록, 2026-11-29T10:39:15Z): 사용자가 리더 세션의 질문 도구로 직접 골랐어요. 질문 1 \"승인 (추천)\"(head 03ac16eb98, digest sha256:6399992865ee…), 질문 2(D-2) \"남기고 Python만 빼기 (추천)\". 레인은 그 노트를 옮겨 적었고 승인을 스스로 정하지 않았어요. 승인 뒤 바꾼 곳은 이 frontmatter 와 Interview Q3 의 답뿐이에요. D-2 행은 기본안이 곧 고른 답이라 그대로 두었고, approval_digest 는 head 03ac16eb98 의 값과 같아요."
+  basis: "개정 2: 카드 결정 노트 11495(리더 기록, 시각 정정 노트 11498): 사용자가 리더 세션의 질문 도구로 직접 \"SPEC 고쳐 범위에 넣기 (추천)\"을 골랐고, 그 설명에 이 선택을 개정의 승인으로 기록하고 레인이 승인 블록을 옮겨 적는다고 적혀 있었어요. 사용자가 고른 것은 노트에 적힌 변경 설명이고, 개정 2 본문은 그 뒤 레인이 적었어요(개정 번호, Interview Q4, Non-goals 한 줄, Scope write 한 줄). 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요. approval_digest 는 요구·인수 기준·forbidden·Decisions 만 덮어서 개정 1 과 같은 값이에요. 개정 1 의 승인: 카드 결정 노트 11436(리더 기록, 2026-11-29T10:39:15Z), 질문 1 \"승인 (추천)\"(head 03ac16eb98, digest sha256:6399992865ee…), 질문 2(D-2) \"남기고 Python만 빼기 (추천)\"."
   digest: "sha256:450487aeec04bfb5ecceedf0d192a8f77b3901fe73fa71542f23b8f6fcfada28"
 ---
 
@@ -61,6 +61,7 @@ approval:
 - Q1: `tools/build_folder.py` 는 `moai` 명령으로 옮기나요? → A: 옮기지 않고 지워요(리더 결정 2026-11-29, 카드 노트 11417 의 답). `env` 의 일은 `moai lane-env` 가 하고, `clean`·`seed`·`remove` 는 더 쓰지 않는 `~/.moai/build/` 용이에요.
 - Q2: CI(`.github/workflows/**`)의 Python 도 이 조각에서 걷나요? → A: 아니에요. 따로 해요(리더 2026-11-29).
 - Q3: `tools/self_check.sh` 를 고칠까요, 폐기할까요? → A: 남기고 Python 만 빼요(D-2 의 기본안). 사용자가 2026-11-29 에 직접 골랐어요(카드 결정 노트 11436). 폐기는 하지 않아요.
+- Q4: 조각 1b에서 지운 테스트 두 개의 이름이 `docs/rule-history.md` 의 `pins:` 에 남아 `rule_history_guard` 가 실패해요. 이 파일은 승인 SPEC 범위 밖인데 어떻게 할까요? → A: "SPEC 고쳐 범위에 넣기 (추천)". 고른 답의 설명: "SPEC을 개정해 수정 범위에 docs/rule-history.md를 넣고 지운 테스트 두 이름만 빼요. 같은 일을 하는 테스트 파일의 주석 한 줄(tests/optimize_plan_cli.rs:859)도 함께 고쳐요. 이번 질문에서 고르시면 그 개정의 승인으로 기록하고, 레인이 승인 블록을 옮겨 적어요." 사용자가 리더 세션의 질문 도구에서 직접 골랐어요(카드 결정 노트 11495, 시각 정정 11498).
 
 ## Non-goals
 
@@ -68,7 +69,7 @@ approval:
 - 남는 다른 Python 파일(`mutate`, `smoke`, `check_guard`, `ci_scope`, GitHub 설정 테스트 등)은 다음 조각들이에요.
 - `~/.moai/build/` 의 남은 폴더를 지우지 않아요.
 - 배포 스킬 글(`skills/**`)을 바꾸지 않아요.
-- 과거 SPEC, `docs/rule-history.md`, `docs/claude-md-rule-provenance.md` 의 기록 문장은 고치지 않아요.
+- 과거 SPEC, `docs/rule-history.md`, `docs/claude-md-rule-provenance.md` 의 기록 문장은 고치지 않아요. `docs/rule-history.md` 에서 바꾸는 것은 `pins:` 칸 두 줄(L63, L64)에서 지운 테스트 두 이름 `build_folder_test.py`, `agents_local_build_folder_test.py` 를 빼는 것뿐이에요(개정 2).
 
 ## Requirements
 
@@ -109,6 +110,7 @@ approval:
 - write: `tests/skill_text_citations.rs`, `tests/cli_text_citations.rs`, `tests/fixtures/state_folder_literals/allow.tsv`
 - write: `tests/agent_defs_package.rs`, `tests/manifest_merge_driver_cli.rs`, `tests/source_manifest_facts.rs`, `src/lane_env.rs`, `src/optimize.rs`
 - write: `tools/repo_scans.json`, `tests/areas.toml`
+- write: `docs/rule-history.md`, `tests/optimize_plan_cli.rs`
 - write: `.moai/specs/SPEC-20261129-manifest-python-removal/`
 - forbidden: `.github/**`, `tools/protected_checks.json`, `tools/ci_scope.py`, `tools/check_guard.py`, `src/gate.rs`, `skills/**`
 
