@@ -570,3 +570,142 @@ fn held_a_build_outside_a_versions_folder_names_its_bin_moai() {
     assert_eq!(fs::read(state.join("path/moai")).unwrap(), V1);
     assert_eq!(state_names(&state), vec!["moai"]);
 }
+
+// SPEC-20261127-home-write-check: the switch checks the HOME before it writes, so a call that
+// puts another part before it must not report "Nothing was written." after that part wrote.
+
+fn put(home: &Path, rel: &str, body: &str) {
+    let path = home.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, body).unwrap();
+}
+
+/// A file of the Go state folder under HOME.
+fn put_go(home: &Path, rel: &str, body: &str) {
+    put(
+        home,
+        &format!("{}/{rel}", moai_cli::home_root::MOAI_DIR),
+        body,
+    );
+}
+
+/// A Go state folder with items the home part retires.
+fn go_home_items(home: &Path) {
+    put_go(
+        home,
+        "user-assets.json",
+        r#"{"schema_version": 1, "files": {}}"#,
+    );
+    put_go(home, "state/active-sessions.json", "[]");
+    put_go(home, "cache/a.bin", "x");
+}
+
+/// A Go skill leftover the cleanup archives, listed in the Go asset list.
+fn go_cleanup_leftover(home: &Path) {
+    use sha2::{Digest, Sha256};
+    // Joined at run time: a literal `…-skills/<path>` reads as a repository skill path to
+    // tests/skill_references_scan.rs.
+    let slug = "claude-skills";
+    let body = "proven\n";
+    put(home, ".claude/skills/moai-proven/SKILL.md", body);
+    let mut files = serde_json::Map::new();
+    files.insert(
+        format!("{slug}/moai-proven/SKILL.md"),
+        json!({"sha256": format!("{:x}", Sha256::digest(body.as_bytes())), "bundle": "core"}),
+    );
+    put_go(
+        home,
+        "user-assets.json",
+        &json!({"schema_version": 1, "bundles": {}, "files": files, "collisions": []}).to_string(),
+    );
+    put_go(home, "state/active-sessions.json", "[]");
+}
+
+/// Every file and link under HOME except the version folders, with its bytes or target.
+fn snapshot(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("versions") {
+                continue;
+            }
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.file_type().is_symlink() {
+                let target = fs::read_link(&path).unwrap();
+                out.push((path, target.display().to_string().into_bytes()));
+            } else if meta.is_dir() {
+                walk(&path, out);
+                out.push((path, Vec::new()));
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                out.push((path, bytes));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(home, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn a_cleanup_token_beside_a_switch_token_stops_before_the_cleanup_on_a_go_home() {
+    let (_t, home, exe) = setup();
+    go_cleanup_leftover(&home);
+    let p = preview(&exe, &home);
+    let c = p["cleanup"]["confirm_token"].as_str().unwrap().to_string();
+    let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
+    let before = snapshot(&home);
+    let message = refused(&run(
+        &exe,
+        &home,
+        &["update", "--confirm-cleanup", &c, "--confirm-switch", &s],
+    ));
+    assert!(message.starts_with("Nothing was written."), "{message}");
+    assert_eq!(snapshot(&home), before, "the refused run wrote something");
+}
+
+#[test]
+fn a_switch_refused_after_the_home_part_reports_what_was_written_and_the_undo() {
+    // The clean-up keeps the shared `state` name, so this mixed HOME is still refused after it.
+    let (_t, home, exe) = setup();
+    go_home_items(&home);
+    put_go(
+        &home,
+        "moai.json",
+        r#"{"schema_version":1,"generation":"moai","created_by":"moai test","project_id":"p"}"#,
+    );
+    let p = preview(&exe, &home);
+    let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
+    let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
+    let r = result(&run(
+        &exe,
+        &home,
+        &["update", "--confirm-home", &h, "--confirm-switch", &s],
+    ));
+    assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
+    assert!(r["revert"]["home"].as_str().is_some(), "{r}");
+    assert_eq!(r["switch_result"]["state"], json!("refused"), "{r}");
+    let reason = r["switch_result"]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("The switch was not made"), "{reason}");
+    assert!(!reason.contains("Nothing was written"), "{reason}");
+    assert_eq!(fs::read(moai_file(&home)).unwrap(), V1);
+}
+
+#[test]
+fn the_home_part_and_the_switch_together_still_apply_on_a_go_home() {
+    // The home part is the way out of a refused HOME: once it ran, the switch may write.
+    let (_t, home, exe) = setup();
+    go_home_items(&home);
+    let p = preview(&exe, &home);
+    let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
+    let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
+    let r = result(&run(
+        &exe,
+        &home,
+        &["update", "--confirm-home", &h, "--confirm-switch", &s],
+    ));
+    assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
+    assert_eq!(r["switch_result"]["state"], json!("applied"), "{r}");
+    assert!(is_the_link(&home));
+}
