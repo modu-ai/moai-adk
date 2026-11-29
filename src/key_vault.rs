@@ -658,6 +658,44 @@ pub fn read_here_from(
     read(home, project.as_ref(), provider)
 }
 
+/// `key-helper` (SPEC-20261122-glm-profile REQ-8, REQ-9): the key Claude Code's `apiKeyHelper`
+/// reads from stdout. It resolves the entry through [`read_here_from`], the read the launcher
+/// makes, so the two cannot name different entries for one folder. The key goes only to a
+/// stdout that is not a terminal. A refusal is one plain line that holds no key, no length and
+/// no fingerprint, and never the provider argument as typed (a key typed there stays unechoed).
+pub fn helper_value(
+    provider: &str,
+    stdout_is_terminal: bool,
+) -> std::result::Result<String, String> {
+    if stdout_is_terminal {
+        return Err(
+            "key-helper: refusing to print a key to a terminal; Claude Code runs this command with a pipe"
+                .into(),
+        );
+    }
+    check_provider(provider)
+        .map_err(|_| "key-helper: the provider name is not valid".to_string())?;
+    let home = home().map_err(|e| format!("key-helper: {e}"))?;
+    let process_home = crate::layout::environment_home();
+    match read_here_from(&home, provider, process_home.as_deref()) {
+        Ok(Some((value, _))) => Ok(value),
+        Ok(None) => Err(
+            "key-helper: no usable key for this provider in the vault; store one with: moai key-set <provider> --shared"
+                .into(),
+        ),
+        // The read's reason and advice name the provider as given. Only the provider the
+        // launcher itself passes is repeated; any other argument gets the code alone.
+        Err(b) if provider == crate::glm_settings::PROVIDER => Err(format!(
+            "key-helper: blocked: {}: {} (next: {})",
+            b.code, b.reason, b.next
+        )),
+        Err(b) => Err(format!(
+            "key-helper: blocked: {} (next: moai key-status <provider>)",
+            b.code
+        )),
+    }
+}
+
 /// `key-status`: whether the scope's entry exists, passes the safety rules and decrypts.
 /// Never the value, its length or a fingerprint.
 pub fn status(home: &Path, scope: &Scope, provider: &str) -> Result<Value> {

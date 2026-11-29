@@ -151,8 +151,10 @@ fn host_token(home: &Path) -> String {
     }
     let record = fs::read_to_string(&seen).unwrap();
     let (a, b) = record.split_once('|').unwrap();
-    assert_eq!(a, b, "both names carry the same key");
-    a.to_string()
+    // A vault key (every caller here) reaches Claude Code through the apiKeyHelper, so the
+    // lane gets no auth token (SPEC-20261122-glm-profile REQ-2); the MCP name carries it.
+    assert_eq!(a, "", "a vault key gives the lane no auth token");
+    b.to_string()
 }
 
 /// Decision 4: variable, then project, then shared; the legacy file is never reached.

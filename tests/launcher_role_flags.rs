@@ -79,7 +79,7 @@ impl Fixture {
         let mut all = args.to_vec();
         all.push("--dry-run");
         let out = self.command(&all).output().unwrap();
-        let v = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let v = without_settings(serde_json::from_slice(&out.stdout).unwrap_or(Value::Null));
         (out.status.code().unwrap_or(-1), v, text(&out))
     }
 
@@ -100,6 +100,17 @@ impl Fixture {
     fn hold(&self, name: &str) -> fs::File {
         moai_cli::session::lock_named_live(&self.sessions(), name).unwrap()
     }
+}
+
+/// A GLM lane's argv carries one inline `--settings` object (SPEC-20261122-glm-profile). These
+/// tests judge the rest of the command, so the pair is taken out of the answer's argv.
+fn without_settings(mut v: Value) -> Value {
+    if let Some(argv) = v["argv"].as_array_mut() {
+        if let Some(at) = argv.iter().position(|a| a == "--settings") {
+            argv.drain(at..=at + 1);
+        }
+    }
+    v
 }
 
 fn text(out: &Output) -> String {

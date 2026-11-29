@@ -269,6 +269,8 @@ Keys
                                    without showing it
   key-remove                       Remove a provider key
                                    from the vault
+  key-helper                       Print the stored provider
+                                   key for Claude Code
   key-import-plan                  Preview importing an old
                                    key file
   key-import-apply                 Import a previewed old

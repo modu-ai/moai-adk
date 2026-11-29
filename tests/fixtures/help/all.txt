@@ -129,6 +129,7 @@ Keys
   key-set                          Store a provider key in the vault
   key-status                       Check a provider key without showing it
   key-remove                       Remove a provider key from the vault
+  key-helper                       Print the stored provider key for Claude Code
   key-import-plan                  Preview importing an old key file
   key-import-apply                 Import a previewed old key file
   keys-revert                      Undo the keys one update imported
