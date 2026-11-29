@@ -272,9 +272,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ### 조각 3 구현 (2026-11-29)
 
-커밋: RED `bc6d17f4d9` → 개정 5 초안 `155f62f738` → 개정 5 승인 기록 `357bb36c41` → 구현 `7344db12c5`. 각 AC 의 verify 명령을 `7344db12c5` 에서 적힌 그대로 heavy slot 안에서 돌렸어요: AC-1 은 9개, AC-2~AC-10, AC-13~AC-22, AC-24 는 각 1개, AC-23 은 6개 테스트가 통과했어요. AC-11 은 그 이름의 테스트가 없어 0개를 돌렸어요(종료 4). `moai check affected` 결과는 카드의 READY 노트에 적어요.
+커밋: RED `bc6d17f4d9` → 개정 5 초안 `155f62f738` → 개정 5 승인 기록 `357bb36c41` → 구현 `7344db12c5` → 기록 `24afb2f628` → 키 픽스처 수정 `83ff9d79b1`. 각 AC 의 verify 명령을 `83ff9d79b1` 에서 적힌 그대로 heavy slot 안에서 돌렸어요: AC-1 은 9개, AC-2~AC-10, AC-13~AC-22, AC-24 는 각 1개, AC-23 은 6개 테스트가 통과했어요. AC-11 은 그 이름의 테스트가 없어 0개를 돌렸어요(종료 4). `moai check affected` 결과는 카드의 READY 노트에 적어요.
 
-`7344db12c5` 의 기준별 상태:
+`83ff9d79b1` 의 기준별 상태:
 
 - AC-1: met
 - AC-2: met
@@ -305,7 +305,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - `tests/card/ledger_open.rs`: 레저가 없는 거절 HOME 에서 쓰기용 열기가 `absent`·`io` 대신 `home_not_ready` 로 답해요. 읽기 전용 열기와 "아무것도 만들지 않아요" 단언은 그대로예요. 근거는 D-16 과 Scope 의 기존 테스트 줄이에요.
 - `tests/language_set_cli.rs`: Go `~/.moai` 경우가 이제 쓰기 검사의 거절 글과 0 이 아닌 종료를 기대해요.
-- `tests/key_vault_cli.rs`: 상태 폴더가 링크인 경우에 Go 표식을 쓰지 않아요. 그래서 거절하는 것은 링크예요.
+- `tests/key_vault_cli.rs`: 상태 폴더가 링크인 경우에 Go 표식을 쓰지 않아요. 그래서 거절하는 것은 링크예요. 이 테스트는 해석기가 `<HOME>/.moai-cli` 를 상태 폴더로 답한다는 것에 기대요. C-199 가 해석기를 고정하면 함께 고쳐야 해요.
+
+통합 tip 과 맞춘 것: 조각 3 의 기준 `f95d60fcd1` 뒤에 tip 이 앞선 HOME 폴더를 읽지 않는 변경(C-199)을 받았어요. 그 tip 에서는 `.moai-cli/.env.glm` 을 키로 읽지 않아서, `tests/home_write_cli.rs` 의 통과 HOME 행은 키 픽스처를 `<HOME>/.moai/.env.glm` 에 두게 고쳤어요(거절 HOME 행은 그대로예요). 머지한 트리에서 돌려 보지는 않았어요(not_run).
 
 조각 3 에서 드러난 것과 빈틈:
 
