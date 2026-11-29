@@ -143,7 +143,8 @@ use tempfile::TempDir;
 
 /// A HOME that holds this generation's marker and Go files the clean-up step takes away: the
 /// Go asset list is one of the Go markers and the step moves it out of the state folder (the
-/// shared mixed fixture keeps only the session registry, a name the step leaves where it is).
+/// shared mixed fixture holds the session registry instead, the one file the step takes out of
+/// the shared `state` folder).
 fn mixed_with_a_go_asset_list(home: &TempHome) {
     home.make_rust_generation();
     write(
@@ -453,4 +454,103 @@ fn a_ready_home_still_takes_update_apply() {
         "{}",
         said(&out)
     );
+}
+
+/// AC-16: the clean-up commands take the write check before their first write.
+#[test]
+fn the_clean_up_commands_stop_on_a_refused_home() {
+    let package = installed();
+    let stage = package.package.to_str().unwrap();
+    let token = "0".repeat(64);
+    for (name, make) in REFUSED {
+        let home = TempHome::new();
+        make(&home);
+        let refusal = home_write::check(home.path()).unwrap_err().text(Lang::En);
+        let h = home.path().to_str().unwrap();
+        let calls: [&[&str]; 3] = [
+            &[
+                "cleanup-apply",
+                h,
+                stage,
+                "--confirm-cleanup",
+                &token,
+                "--permission-reference",
+                PERMISSION,
+                "--now",
+                "2026-11-29T00:00:00Z",
+            ],
+            &[
+                "cleanup-revert",
+                h,
+                "--stamp",
+                "20261129T000000Z",
+                "--permission-reference",
+                PERMISSION,
+            ],
+            &["update", "--confirm-cleanup", &token],
+        ];
+        for args in calls {
+            let before = home.snapshot();
+            let out = run(&home, &package.exe, args, None);
+            assert!(!out.status.success(), "{name} {args:?}: {}", said(&out));
+            let v = envelope(out);
+            assert!(
+                v["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains(&refusal)),
+                "{name} {args:?}: {v}"
+            );
+            assert_eq!(home.snapshot(), before, "{name} {args:?}");
+        }
+    }
+}
+
+/// AC-15: on a Go or mixed HOME the preview shows the clean-up token, the call that also confirms
+/// the layer stops before any write, the token alone applies and a fresh `--confirm` passes.
+#[test]
+fn a_go_home_update_runs_the_clean_up_first_and_then_confirms() {
+    let package = installed();
+    let shapes: [(&str, Fixture); 3] = [
+        ("go", TempHome::make_go_generation),
+        ("mixed with a Go asset list", mixed_with_a_go_asset_list),
+        (
+            "mixed with the session registry",
+            TempHome::make_mixed_generation,
+        ),
+    ];
+    for (name, make) in shapes {
+        let home = TempHome::new();
+        make(&home);
+        let preview = envelope(run(&home, &package.exe, &["update"], None));
+        let token = preview["result"]["home"]["confirm_token"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: no clean-up token: {preview}"));
+        let digest = preview["result"]["plan_digest"].as_str().unwrap();
+        let before = home.snapshot();
+        let out = run(
+            &home,
+            &package.exe,
+            &["update", "--confirm", digest, "--confirm-home", token],
+            None,
+        );
+        assert_refused(&out, name);
+        assert_eq!(home.snapshot(), before, "{name}: nothing was written");
+
+        let out = run(
+            &home,
+            &package.exe,
+            &["update", "--confirm-home", token],
+            None,
+        );
+        assert!(out.status.success(), "{name}: {}", said(&out));
+        let preview = envelope(run(&home, &package.exe, &["update"], None));
+        let digest = preview["result"]["plan_digest"].as_str().unwrap();
+        let out = run(&home, &package.exe, &["update", "--confirm", digest], None);
+        assert!(out.status.success(), "{name}: {}", said(&out));
+        assert!(
+            !said(&out).contains("Nothing was written."),
+            "{name}: {}",
+            said(&out)
+        );
+    }
 }

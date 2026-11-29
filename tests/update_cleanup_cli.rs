@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 mod common;
+use common::CleanEnv;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -842,4 +843,385 @@ fn the_shared_agents_skills_folder_stays_byte_identical_after_the_cleanup() {
         !archive.join(".agents").exists(),
         "the archive holds .agents"
     );
+}
+
+// ---- the clean-up after the home part (SPEC-20261127-home-write-check revision 3) ----
+
+#[path = "update_adopt_cli/trees.rs"]
+#[allow(dead_code)] // this file copies a tree and uses none of the other helpers
+mod trees;
+
+// The slugs stay apart from their paths: a literal `…-skills/<path>` reads as a repository skill
+// path to tests/skill_references_scan.rs.
+const SKILL_SLUG: &str = "claude-skills";
+const AGENT_SLUG: &str = "claude-agents";
+const PROVEN_SKILL: &str = ".claude/skills/moai-proven";
+
+/// A temporary HOME beside this build laid out as an installed version folder, so `moai update`
+/// finds its package and agents from the binary's place and the earlier state folder is absent.
+struct Update {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    exe: PathBuf,
+    stage: PathBuf,
+}
+
+fn update_home() -> Update {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let home = root.join("home");
+    let build = root.join("versions/v1");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(build.join("bin")).unwrap();
+    let exe = build.join("bin/moai");
+    common::copy_executable(Path::new(BIN), &exe);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let stage = build.join("skills/moai");
+    trees::copy_tree(&repo.join("skills/moai"), &stage);
+    trees::copy_tree(&repo.join("agents"), &build.join("agents"));
+    Update {
+        _dir: dir,
+        home,
+        exe,
+        stage,
+    }
+}
+
+impl Update {
+    fn h(&self) -> &str {
+        self.home.to_str().unwrap()
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        Command::new(&self.exe)
+            .args(args)
+            .clean_env()
+            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("HOME", &self.home)
+            .env("LC_ALL", "C")
+            .current_dir(&self.home)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> Value {
+        let out = self.run(args);
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!("{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        });
+        assert!(
+            out.status.success() && v["ok"] == json!(true),
+            "{args:?}: {v}"
+        );
+        v["result"].clone()
+    }
+
+    /// Applies one part of the preview alone with the token that preview shows for it.
+    fn confirm(&self, flag: &str, key: &str) -> Value {
+        let p = self.ok(&["update"]);
+        let token = p[key]["confirm_token"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no {key} token: {p}"));
+        self.ok(&["update", flag, token])
+    }
+
+    fn plan(&self) -> BTreeMap<String, (String, String)> {
+        actions(&self.ok(&["cleanup-plan", self.h(), self.stage.to_str().unwrap()]))
+    }
+
+    fn revert(&self, stamp: &str) -> Value {
+        self.ok(&[
+            "cleanup-revert",
+            self.h(),
+            "--stamp",
+            stamp,
+            "--permission-reference",
+            REF,
+        ])
+    }
+}
+
+/// Writes each `(slug, path, body)` where the Go install put it and records it in the Go asset
+/// list.
+fn lay_go_assets(home: &Path, assets: &[(&str, &str, &str)]) {
+    let mut files = serde_json::Map::new();
+    for (slug, rel, body) in assets {
+        let root = if *slug == SKILL_SLUG {
+            ".claude/skills"
+        } else {
+            ".claude/agents"
+        };
+        write(home, &format!("{root}/{rel}"), body);
+        files.insert(
+            format!("{slug}/{rel}"),
+            json!({"sha256": sha(body.as_bytes()), "bundle": "core"}),
+        );
+    }
+    write(
+        home,
+        ".moai/user-assets.json",
+        &json!({"schema_version": 1, "bundles": {}, "files": files, "collisions": []}).to_string(),
+    );
+}
+
+fn is_archived(plan: &BTreeMap<String, (String, String)>, path: &str) -> bool {
+    plan.get(path).is_some_and(|(act, _)| act == "archive")
+}
+
+fn text(p: &Path) -> String {
+    fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// AC-17: the home part retires the Go asset list; the clean-up then proves the Go skill and
+/// agent with the retired copy, the layer applies, and the revert puts both back byte for byte.
+#[test]
+fn after_the_home_part_the_clean_up_reads_the_retired_go_list() {
+    let u = update_home();
+    lay_go_assets(
+        &u.home,
+        &[
+            (SKILL_SLUG, "moai-proven/SKILL.md", "proven\n"),
+            (AGENT_SLUG, "moai-a.md", "agent a\n"),
+        ],
+    );
+    write(&u.home, ".moai/cache/a.bin", "x");
+
+    u.confirm("--confirm-home", "home");
+    assert!(!u.home.join(".moai/user-assets.json").exists());
+
+    let applied = u.confirm("--confirm-cleanup", "cleanup");
+    assert!(!u.home.join(PROVEN_SKILL).exists(), "{applied}");
+    assert!(
+        !u.home.join(".claude/agents/moai-a.md").exists(),
+        "{applied}"
+    );
+    let stamp = applied["cleanup_result"]["stamp"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let p = u.ok(&["update"]);
+    u.ok(&["update", "--confirm", p["plan_digest"].as_str().unwrap()]);
+
+    u.revert(&stamp);
+    assert_eq!(
+        text(&u.home.join(PROVEN_SKILL).join("SKILL.md")),
+        "proven\n"
+    );
+    assert_eq!(text(&u.home.join(".claude/agents/moai-a.md")), "agent a\n");
+}
+
+/// A Go HOME whose home part has run, so the only Go asset list is the retired one. Returns the
+/// dated folder that holds it.
+fn retired_list() -> (Update, PathBuf) {
+    let u = update_home();
+    lay_go_assets(&u.home, &[(SKILL_SLUG, "moai-proven/SKILL.md", "proven\n")]);
+    u.confirm("--confirm-home", "home");
+    let folder = fs::read_dir(u.home.join(".moai-go-retired"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert!(folder.join("user-assets.json").is_file(), "{folder:?}");
+    (u, folder)
+}
+
+/// A way to spoil the retired list or its record; it returns the files outside the retire folder
+/// that a link now points at.
+type Spoil = fn(&Update, &Path) -> Vec<PathBuf>;
+
+fn move_out_and_link(u: &Update, from: &Path, read: &str) -> Vec<PathBuf> {
+    let outside = u.home.parent().unwrap().join("outside");
+    fs::rename(from, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, from).unwrap();
+    vec![if read.is_empty() {
+        outside
+    } else {
+        outside.join(read)
+    }]
+}
+
+fn reverted(u: &Update, folder: &Path) -> Vec<PathBuf> {
+    let list = text(&folder.join("user-assets.json"));
+    u.ok(&[
+        "home-retire-revert",
+        "--home",
+        u.h(),
+        "--permission-reference",
+        REF,
+    ]);
+    // The list is back in the state folder; leave only a copy where the reverted retire had it.
+    fs::remove_file(u.home.join(".moai/user-assets.json")).unwrap();
+    write(folder, "user-assets.json", &list);
+    Vec::new()
+}
+
+fn other_home(u: &Update, folder: &Path) -> Vec<PathBuf> {
+    let stamp = folder.file_name().unwrap().to_str().unwrap();
+    let record = u
+        .home
+        .join(".moai-go-retired")
+        .join(format!("retire-manifest-{stamp}.json"));
+    let mut v: Value = serde_json::from_str(&text(&record)).unwrap();
+    v["home"] = json!("/nonexistent/other-home");
+    fs::write(&record, v.to_string()).unwrap();
+    Vec::new()
+}
+
+fn linked_root(u: &Update, _: &Path) -> Vec<PathBuf> {
+    let root = u.home.join(".moai-go-retired");
+    move_out_and_link(u, &root, "")
+}
+
+fn linked_folder(u: &Update, folder: &Path) -> Vec<PathBuf> {
+    move_out_and_link(u, folder, "user-assets.json")
+}
+
+fn linked_list(u: &Update, folder: &Path) -> Vec<PathBuf> {
+    move_out_and_link(u, &folder.join("user-assets.json"), "")
+}
+
+fn oversized(_: &Update, folder: &Path) -> Vec<PathBuf> {
+    let list = folder.join("user-assets.json");
+    let mut v: Value = serde_json::from_str(&text(&list)).unwrap();
+    v["padding"] = json!("x".repeat(17 * 1024 * 1024));
+    fs::write(&list, v.to_string()).unwrap();
+    Vec::new()
+}
+
+fn not_json(_: &Update, folder: &Path) -> Vec<PathBuf> {
+    fs::write(folder.join("user-assets.json"), "not json").unwrap();
+    Vec::new()
+}
+
+fn no_permission(_: &Update, folder: &Path) -> Vec<PathBuf> {
+    chmod(&folder.join("user-assets.json"), 0o000);
+    Vec::new()
+}
+
+/// AC-18: a retired list is evidence only as a plain file of this HOME's retire that is still in
+/// place.
+#[test]
+fn a_retired_list_that_cannot_be_trusted_proves_nothing() {
+    let (u, _) = retired_list();
+    assert!(
+        is_archived(&u.plan(), PROVEN_SKILL),
+        "the trusted retired list proves the skill"
+    );
+    let cases: [(&str, Spoil); 8] = [
+        ("reverted retire", reverted),
+        ("another HOME's record", other_home),
+        ("linked retire root", linked_root),
+        ("linked dated folder", linked_folder),
+        ("linked list", linked_list),
+        ("oversized list", oversized),
+        ("list that is not JSON", not_json),
+        ("unreadable list", no_permission),
+    ];
+    for (label, spoil) in cases {
+        let (u, folder) = retired_list();
+        let outside = spoil(&u, &folder);
+        let before: Vec<_> = outside
+            .iter()
+            .map(|p| p.is_file().then(|| fs::read(p).unwrap()))
+            .collect();
+        let plan = u.plan();
+        assert!(!is_archived(&plan, PROVEN_SKILL), "{label}: {plan:?}");
+        let after: Vec<_> = outside
+            .iter()
+            .map(|p| p.is_file().then(|| fs::read(p).unwrap()))
+            .collect();
+        assert_eq!(after, before, "{label}: the link target changed");
+        assert_eq!(
+            text(&u.home.join(PROVEN_SKILL).join("SKILL.md")),
+            "proven\n",
+            "{label}"
+        );
+    }
+}
+
+/// AC-19: what the running build installs stays, whichever list records the same bytes.
+#[test]
+fn the_clean_up_keeps_what_this_build_installs() {
+    let u = update_home();
+    lay_go_assets(
+        &u.home,
+        &[
+            (SKILL_SLUG, "moai-html-report/SKILL.md", "report\n"),
+            (AGENT_SLUG, "moai-plan.md", "plan\n"),
+            (SKILL_SLUG, "moai-proven/SKILL.md", "proven\n"),
+            (AGENT_SLUG, "moai-zz.md", "zz\n"),
+        ],
+    );
+    let check = |label: &str| {
+        let plan = u.plan();
+        for gone in [PROVEN_SKILL, ".claude/agents/moai-zz.md"] {
+            assert!(is_archived(&plan, gone), "{label} {gone}: {plan:?}");
+        }
+        for kept in [
+            ".claude/skills/moai-html-report",
+            ".claude/agents/moai-plan.md",
+        ] {
+            assert!(!is_archived(&plan, kept), "{label} {kept}: {plan:?}");
+        }
+    };
+    check("list in the state folder");
+    u.confirm("--confirm-home", "home");
+    check("retired list");
+}
+
+/// AC-24: a Go HOME that keeps a user entry resolves its state to the earlier folder after the
+/// home part; the clean-up archive still goes under the state folder of this generation and the
+/// earlier one is not made. An archive that is already in the state folder is still reverted, and
+/// a linked archive folder stops the apply.
+#[test]
+fn the_clean_up_archive_stays_under_the_moai_folder() {
+    let ready = || {
+        let u = update_home();
+        lay_go_assets(&u.home, &[(SKILL_SLUG, "moai-proven/SKILL.md", "proven\n")]);
+        write(&u.home, ".moai/claude-profiles/p/x", "x");
+        write(&u.home, ".moai/notes.txt", "mine\n");
+        u.confirm("--confirm-home", "home");
+        u
+    };
+    let u = ready();
+    let applied = u.confirm("--confirm-cleanup", "cleanup");
+    let stamp = applied["cleanup_result"]["stamp"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let here = u.home.join(".moai/cleanup").join(&stamp);
+    assert!(here.is_dir(), "{applied}");
+    assert!(!u.home.join(".moai-cli").exists(), "{applied}");
+
+    let earlier = u.home.join(".moai-cli/cleanup");
+    fs::create_dir_all(&earlier).unwrap();
+    fs::rename(&here, earlier.join(&stamp)).unwrap();
+    u.revert(&stamp);
+    assert_eq!(
+        text(&u.home.join(PROVEN_SKILL).join("SKILL.md")),
+        "proven\n"
+    );
+
+    let u = ready();
+    let outside = u.home.parent().unwrap().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, u.home.join(".moai/cleanup")).unwrap();
+    let p = u.ok(&["update"]);
+    let out = u.run(&[
+        "update",
+        "--confirm-cleanup",
+        p["cleanup"]["confirm_token"].as_str().unwrap(),
+    ]);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(
+        text(&u.home.join(PROVEN_SKILL).join("SKILL.md")),
+        "proven\n"
+    );
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
