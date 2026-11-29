@@ -14,7 +14,7 @@ use common::home::TempHome;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Read as _;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -781,4 +781,83 @@ fn never_reads_the_earlier_folder_recovery_prior_backup() {
         "the plan fell back to an older backup: {row}"
     );
     assert_eq!(r.entries_under(moai_cli::HOME_STATE_DIR), before);
+}
+
+// SPEC-20261123-home-state-retire AC-13: a folder at a known place that is a link into the
+// earlier folder is not followed.
+#[test]
+fn never_reads_the_earlier_folder_recovery_linked_backup() {
+    let r = replaced_by_an_update();
+    // The backup moves under the earlier folder and the place the receipt names becomes a link to
+    // it, so the receipt stays as the update wrote it.
+    let moved = earlier(&r.home)
+        .join("backups")
+        .join(r.backup.file_name().unwrap());
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&r.backup, &moved).unwrap();
+    symlink(&moved, &r.backup).unwrap();
+    // A read that follows the link would find the manifest.
+    assert!(fs::symlink_metadata(&r.backup).unwrap().is_symlink());
+    assert!(r.backup.join("MANIFEST.json").is_file());
+
+    let row = r.offer();
+    assert_eq!(row["action"], json!("none"), "{row}");
+    assert_eq!(row["reason"], json!("backup_unavailable"), "{row}");
+}
+
+// SPEC-20261123-home-state-retire AC-13: a manifest that is a link into the earlier folder is not
+// followed, so the answer does not depend on whether the link's target exists.
+#[test]
+fn never_reads_the_earlier_folder_recovery_linked_manifest() {
+    let r = replaced_by_an_update();
+    let manifest = r.backup.join("MANIFEST.json");
+    let target = earlier(&r.home).join("backups/linked/MANIFEST.json");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::rename(&manifest, &target).unwrap();
+    symlink(&target, &manifest).unwrap();
+    // A read that follows the link would find the manifest.
+    assert!(manifest.is_file());
+
+    let present = r.offer();
+    fs::remove_file(&target).unwrap();
+    assert!(!manifest.exists());
+    let missing = r.offer();
+    for (what, row) in [("target there", present), ("target gone", missing)] {
+        assert_eq!(row["action"], json!("none"), "{what}: {row}");
+        assert_eq!(row["reason"], json!("manifest_mismatch"), "{what}: {row}");
+    }
+}
+
+// SPEC-20261123-home-state-retire AC-13: the record of a used backup behind such a link is not
+// looked at.
+#[test]
+fn never_reads_the_earlier_folder_recovery_linked_prior_backup() {
+    let r = replaced_by_an_update();
+    let older = "a".repeat(64);
+    fs::rename(r.installation(&r.id), r.installation(&older)).unwrap();
+    let mut receipt = r.receipt(&older);
+    receipt["install_id"] = json!(older);
+    r.save_receipt(&older, &receipt);
+    let offered = r.offer();
+    assert_eq!(offered["action"], json!("restore_backup"), "{offered}");
+    assert_eq!(offered["from_install"], json!(older), "{offered}");
+
+    // A newer earlier installation whose backup folder is at a known place but links to a folder
+    // under the earlier folder that carries the record of a used backup.
+    let newer = "b".repeat(64);
+    let used = earlier(&r.home).join("backups/used-claude");
+    plant(&used.join("RESTORED.json"), "{}\n");
+    let linked = r.backup.parent().unwrap().join("used-claude");
+    symlink(&used, &linked).unwrap();
+    assert!(linked.join("RESTORED.json").is_file());
+    receipt["install_id"] = json!(newer);
+    receipt["finished_at"] = json!("2999-01-01T00:00:00Z");
+    receipt["backup"]["dir"] = json!(linked.to_str().unwrap());
+    r.save_receipt(&newer, &receipt);
+
+    let row = r.offer();
+    assert!(
+        row.is_null(),
+        "the plan fell back to an older backup: {row}"
+    );
 }
