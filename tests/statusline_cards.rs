@@ -209,8 +209,9 @@ impl Fixture {
 }
 
 /// The first line of the fixture: the project names no integration branch, so only the checked-out
-/// branch follows the repository; the project's untracked state folder is no mark on the line.
-const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0 | 🌳 main";
+/// branch follows the repository, with the project's untracked state folder as its one changed
+/// file.
+const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0 | 🌳 main +1";
 /// The flow line of the [`MIX`] ledger with the note of [`Fixture::with_mix`]: 3 submitted (2
 /// review, 1 by its note), 2 stale, 5 on hold, 20 draft, 25 ready, 12 done today, no card of
 /// mine (the session holds none). The drafts are not on the line, the 2 stale cards are drawn
@@ -283,15 +284,15 @@ fn the_flow_line_keeps_its_place_without_fresh_forge_counts() {
     // never a zero and never a hidden segment.
     assert_eq!(
         f.line1(),
-        "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ n/a 🔀 n/a | 🌳 main",
+        "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ n/a 🔀 n/a | 🌳 main +1",
         "without fresh forge counts the slots say unknown, with the comma kept"
     );
     assert_eq!(f.flow_line(), flow_mix());
 }
 
-/// SPEC-20261123-statusline-order-bars REQ-11 (it replaces the ahead count of
-/// SPEC-20261120-statusline-ahead on the first line): a branch ahead of its upstream shows its name
-/// alone, with no `↑`, and no zero is shown either.
+/// The `↑ ↓` of the line belong to the integration branch and its upstream: the checked-out
+/// branch's own upstream is not counted. Here no integration branch is known, so a branch ahead of
+/// its upstream shows its name and its one changed file (the state folder) alone, and no zero.
 #[test]
 fn the_branch_shows_no_ahead_count_against_the_upstream() {
     let f = fixture();
@@ -302,8 +303,8 @@ fn the_branch_shows_no_ahead_count_against_the_upstream() {
     common::git::git_in(&f.project, &["branch", "base", "HEAD~1"]);
     common::git::git_in(&f.project, &["branch", "--set-upstream-to=base"]);
     let line = f.line1();
-    assert!(line.ends_with(" | 🌳 main"), "the branch alone: {line}");
-    for mark in ['↑', '↓', '+'] {
+    assert!(line.ends_with(" | 🌳 main +1"), "the branch: {line}");
+    for mark in ['↑', '↓'] {
         assert!(!line.contains(mark), "{mark} on the first line: {line}");
     }
 }
@@ -590,18 +591,21 @@ fn write_the_golden_ledger_fixture() {
 // Each case is a real repository in a temporary HOME and the real binary; `COLUMNS` is unset, so
 // the widest form is written. The strings are the ones of the Layouts section of the SPEC.
 
-/// The first line of the worktree session (form L0, 111 columns): the integration branch `next`
-/// with the first seven characters of its tip, then the checked-out branch, no distance and no mark
-/// although the lane is three commits ahead with two changed files.
+/// The first line of the worktree session (114 columns): the integration branch `next` with the
+/// first seven characters of its tip, then the checked-out branch with its two changed files. No
+/// distance to the integration branch although the lane is three commits ahead, and no `↑ ↓` as
+/// `next` has no upstream here.
 fn line_worktree(tip: &str) -> String {
-    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 statusline-flow | 🔗 #12 pending")
+    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 statusline-flow +2 | 🔗 #12 pending")
 }
-/// The first line of the main checkout on the integration branch: both items name `next`.
+/// The first line of the main checkout on the integration branch: both items name `next`, two
+/// commits ahead of its upstream, with one changed file.
 fn line_main(tip: &str) -> String {
-    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 next | 🔗 #12 pending")
+    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) ↑2 | 🌳 next +1 | 🔗 #12 pending")
 }
-/// The first line of a project without an integration branch: the checked-out branch alone.
-const LINE_GENERIC: &str = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🌳 feature/login | 🔗 #88 approved";
+/// The first line of a project without an integration branch: the checked-out branch with its
+/// changed files, and no count against its own upstream.
+const LINE_GENERIC: &str = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🌳 feature/login +4 | 🔗 #88 approved";
 
 /// One session: a HOME, the folder it runs in and the JSON the host would write on stdin.
 struct Session {
@@ -860,7 +864,7 @@ fn line_one_items_generic_project() {
 fn line_one_items_merge_request() {
     let mut s = generic_session();
     s.stdin["pr"] = serde_json::json!({"number": 31, "review_state": "pending", "kind": "mr"});
-    let want = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🌳 feature/login | 🔗 !31 pending";
+    let want = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🌳 feature/login +4 | 🔗 !31 pending";
     assert_eq!(s.first_line(&[]), want);
     assert_eq!(s.first_line_colored().1, want);
     for kind in [
@@ -876,7 +880,7 @@ fn line_one_items_merge_request() {
     s.stdin["pr"] = serde_json::Value::Null;
     assert_eq!(
         s.first_line(&[]),
-        "🧠 Sonnet 5.5 | 📡 acme/webapp | 🌳 feature/login",
+        "🧠 Sonnet 5.5 | 📡 acme/webapp | 🌳 feature/login +4",
         "no request: no item and no separator"
     );
 }
@@ -886,7 +890,7 @@ fn line_one_items_merge_request() {
 #[test]
 fn line_one_items_missing_model() {
     let mut s = generic_session();
-    let rest = "📡 acme/webapp | 🌳 feature/login | 🔗 #88 approved";
+    let rest = "📡 acme/webapp | 🌳 feature/login +4 | 🔗 #88 approved";
     s.stdin["model"] = serde_json::Value::Null;
     assert_eq!(s.first_line(&[]), rest);
     s.stdin["model"] = serde_json::json!({});
@@ -921,21 +925,32 @@ fn line_one_items_empty_input_has_no_first_line() {
     assert!(!out.contains("🧠"), "{out:?}");
 }
 
-/// REQ-12: the widest form that fits `COLUMNS` − 2, in the binary: L0 at 113 columns (111 wide),
-/// L1 at 112, L2 at 101, L3 at 79, L4 at 60.
+/// REQ-12: the widest form that fits `COLUMNS` − 2, in the binary: the counts at 116 columns
+/// (114 wide) and gone first at 115 (revision 2 of SPEC-20261122-statusline-where), then L0 at
+/// 113 (111 wide), L1 at 112, L2 at 101, L3 at 79, L4 at 60.
 #[test]
 fn line_one_items_follow_columns() {
     let s = worktree_session();
     let t = s.tip("next");
-    let l0 = line_worktree(&t);
+    let counted = line_worktree(&t);
+    let l0 = counted.replace(" +2", "");
     let l1 = format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ next(🏷️ {t}) | 🌳 statusline-flow | 🔗 #12 pending");
     let l2 = format!("🧠 Opus high | 📡 moai-adk | 🅱️ next(🏷️ {t}) | 🌳 statusline-flow | 🔗 #12");
     let l3 = format!("🧠 Opus | 🅱️ next(🏷️ {t}) | 🌳 statusline-flow | 🔗 #12");
     let l4 = "🧠 Opus | 🅱️ next | 🌳 statusline-flow".to_string();
-    for (text, columns) in [(&l0, 113), (&l1, 102), (&l2, 80), (&l3, 61), (&l4, 40)] {
+    for (text, columns) in [
+        (&counted, 116),
+        (&l0, 113),
+        (&l1, 102),
+        (&l2, 80),
+        (&l3, 61),
+        (&l4, 40),
+    ] {
         assert_eq!(display_width(text) + 2, columns, "{text}");
     }
     for (columns, want) in [
+        ("116", &counted),
+        ("115", &l0),
         ("113", &l0),
         ("112", &l1),
         ("102", &l1),
@@ -945,7 +960,7 @@ fn line_one_items_follow_columns() {
         ("61", &l3),
         ("60", &l4),
         ("10", &l4),
-        ("abc", &l0),
+        ("abc", &counted),
     ] {
         assert_eq!(
             &s.first_line(&[("COLUMNS", columns)]),

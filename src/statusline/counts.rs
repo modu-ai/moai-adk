@@ -127,7 +127,7 @@ fn git_config_path(anchor: &Path) -> Option<PathBuf> {
 
 /// A git config value as git reads it: double quotes removed, `\"` and `\\` unescaped,
 /// and an unquoted `;` or `#` starting a comment.
-fn config_value(raw: &str) -> String {
+pub(super) fn config_value(raw: &str) -> String {
     let mut out = String::new();
     let mut quoted = false;
     let mut chars = raw.trim().chars();

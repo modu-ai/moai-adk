@@ -535,18 +535,18 @@
         "implementation": "Rust moai-cli",
         "variants": {
           "plain": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "pipe"
           },
           "ansi": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           },
           "ansi256": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           }
         }
@@ -832,18 +832,18 @@
         "implementation": "Rust moai-cli",
         "variants": {
           "plain": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "pipe"
           },
           "ansi": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           },
           "ansi256": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           }
         }
@@ -880,18 +880,18 @@
         "implementation": "Rust moai-cli",
         "variants": {
           "plain": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "pipe"
           },
           "ansi": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           },
           "ansi256": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           }
         }
@@ -939,18 +939,18 @@
         "implementation": "Rust moai-cli",
         "variants": {
           "plain": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "pipe"
           },
           "ansi": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           },
           "ansi256": {
-            "version": "4.2648.0",
-            "sha256": "669252e2a098b8cc05b3878ceca2e8ac20b7c84f91445b8be04c972d373fd1a9",
+            "version": "4.2648.0-dev",
+            "sha256": "f0813e2c1842d5fe53936a4ba6e0fea3829f9b48cde26c81c55726a95abe0536",
             "stdout": "PTY"
           }
         }

@@ -17,13 +17,14 @@
 //! `$HOME/.moai/projects/<project_id>/`, opened read-only through `crate::ledger` with a short
 //! wait, in four statements (see [`read_flow`]).
 //!
-//! The only subprocess is `git`, at most one `git status` and, on a lane branch, one
-//! `git rev-list --left-right --count` per render, and only when a `.git` entry is found above
-//! the directory Go would open and the cache of the session does not answer; both run read-only
-//! under the render deadline (SPEC-20261123-statusline-integration-distance). The branch name
-//! and the short commit of a detached HEAD come from the `HEAD` file, never from a process. No
-//! network here: the counts refresh child is started by `statusline::run` after the render
-//! (#2588).
+//! The only subprocess is `git`, at most one `git status` and, when the integration ref and its
+//! upstream name different commits, one `git rev-list --left-right --count` per render, and only
+//! when a `.git` entry is found above the directory Go would open and the cache of the session
+//! does not answer; both run read-only under the render deadline (revision 2 of
+//! SPEC-20261122-statusline-where). The branch name, the commits of both refs, the upstream
+//! setting and the short commit of a detached HEAD come from files, never from a process. No
+//! network here: nothing is fetched, and the counts refresh child is started by
+//! `statusline::run` after the render (#2588).
 
 use super::config::{self, Node};
 use super::icons;
@@ -915,8 +916,11 @@ const CACHE_FOLDER: &str = "moai-statusline";
 const CACHE_FILE_CAP: u64 = 64 * 1024;
 /// A `HEAD` file, a ref file or a `.git` file larger than this is not read.
 const SMALL_FILE_CAP: u64 = 4096;
-/// `packed-refs` is searched only when the loose ref of the integration branch is missing.
+/// `packed-refs` is searched only when a loose ref file is missing.
 const PACKED_REFS_CAP: u64 = 8 * 1024 * 1024;
+/// A repository config file larger than this is not searched for an upstream. A repository with
+/// many pushed branches has a config of a hundred kilobytes and more.
+const CONFIG_CAP: u64 = PACKED_REFS_CAP;
 /// How many characters of the integration commit the first line shows.
 const INTEGRATION_TIP_CHARS: usize = 7;
 
@@ -962,69 +966,72 @@ pub fn integration_from(profile: Option<&str>, origin_head: Option<&str>) -> Opt
     })
 }
 
-/// How a render gets the commits ahead of and behind (SPEC-20261123-statusline-integration-distance).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Measure<'a> {
-    /// git's own numbers from the `## branch...upstream` header of `git status --branch`: the
-    /// integration branch itself, no integration branch known, a name git must not be given.
-    Upstream,
-    /// The branch against the local integration branch, by a second git call that reads no
-    /// setting of the branch.
-    Integration(&'a str),
-    /// The integration branch has no local ref: nothing to measure, no second process, zeros.
-    Missing,
-}
+/// The arguments of the `git status` call of a render, after the program name: the changed files
+/// of the work tree, with no branch header and no `-c` override.
+const STATUS_ARGS: [&str; 3] = ["--no-optional-locks", "status", "--porcelain"];
 
-/// What [`read_git`] measures: the lane branch against the integration branch, only when both
-/// names are safe to hand to git and the branch is not the integration branch itself.
-/// `have_commit` says that the local ref of the integration branch exists.
-pub fn measure<'a>(
-    branch: Option<&str>,
-    integration: Option<&'a str>,
-    have_commit: bool,
-) -> Measure<'a> {
-    match (branch, integration) {
-        (Some(branch), Some(integration))
-            if branch != integration
-                && crate::profile::branch_name(branch)
-                && crate::profile::branch_name(integration) =>
-        {
-            if have_commit {
-                Measure::Integration(integration)
-            } else {
-                Measure::Missing
-            }
-        }
-        _ => Measure::Upstream,
-    }
-}
-
-/// The arguments of the `git status` call of a render, after the program name. There is no `-c`
-/// override of a `branch.<name>.*` key: those keys can hold several values, and an override is
-/// added to the ones the branch has. The `--branch` header is asked for only when its upstream
-/// numbers are the ones shown.
-pub fn status_args(measure: &Measure) -> Vec<String> {
-    let mut args = ["--no-optional-locks", "status", "--porcelain"]
-        .map(String::from)
-        .to_vec();
-    if *measure == Measure::Upstream {
-        args.push("--branch".to_string());
-    }
-    args
-}
-
-/// The arguments of the second git call: the commits only the integration branch has (behind)
-/// and only `HEAD` has (ahead), from the full ref of the integration branch. The `--` after the
-/// range says that no path follows: a work tree file named like the range would otherwise stop
-/// git with "ambiguous argument".
-pub fn distance_args(integration: &str) -> Vec<String> {
+/// The arguments of the second git call: the commits only `upstream` has (behind) and only
+/// `integration` has (ahead). Both are commit hashes read from the local ref files, so no ref
+/// name and no setting reaches git and nothing is asked of a remote. The `--` after the range
+/// says that no path follows: a work tree file named like the range would otherwise stop git with
+/// "ambiguous argument".
+pub fn distance_args(upstream: &str, integration: &str) -> Vec<String> {
     vec![
         "rev-list".to_string(),
         "--left-right".to_string(),
         "--count".to_string(),
-        format!("refs/heads/{integration}...HEAD"),
+        format!("{upstream}...{integration}"),
         "--".to_string(),
     ]
+}
+
+/// The upstream the repository `config` text gives the local branch `branch`, as the full name
+/// of the local ref that holds it: `refs/remotes/<remote>/<name>` (the default fetch refspec), or
+/// `refs/heads/<name>` for the remote `.`. As git does, the last `remote` and the first `merge`
+/// value count, section and key names ignore letter case and the branch name does not. `include`
+/// files are not followed. A name that could leave the ref folders is no upstream.
+fn configured_upstream(config: &str, branch: &str) -> Option<String> {
+    let mut ours = false;
+    let (mut remote, mut merge) = (None::<String>, None::<String>);
+    for line in config.lines() {
+        let mut line = line.trim();
+        if let Some(header) = line.strip_prefix('[') {
+            // A subsection name that matches holds no quote and no `]`.
+            let (inside, rest) = header.split_once(']').unwrap_or((header, ""));
+            ours = inside.split_once(' ').is_some_and(|(section, name)| {
+                section.eq_ignore_ascii_case("branch")
+                    && name
+                        .trim()
+                        .strip_prefix('"')
+                        .and_then(|n| n.strip_suffix('"'))
+                        == Some(branch)
+            });
+            // git also reads a key written on the header's own line.
+            line = rest.trim();
+        }
+        if !ours {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("remote") {
+            remote = Some(super::counts::config_value(value));
+        } else if key.eq_ignore_ascii_case("merge") && merge.is_none() {
+            merge = Some(super::counts::config_value(value));
+        }
+    }
+    let (remote, merge) = (remote?, merge?);
+    let name = merge.strip_prefix("refs/heads/")?;
+    if !crate::profile::branch_name(name) {
+        return None;
+    }
+    if remote == "." {
+        Some(format!("refs/heads/{name}"))
+    } else {
+        crate::profile::branch_name(&remote).then(|| format!("refs/remotes/{remote}/{name}"))
+    }
 }
 
 /// `<behind>\t<ahead>` of a `rev-list --left-right --count`; `None` for anything else.
@@ -1149,8 +1156,9 @@ pub fn cache_is_fresh(
 
 // ---- git ----
 
-/// The numbers of one render's git calls (`git status` and, on a lane branch, `git rev-list`),
-/// the facts the cache keeps.
+/// The numbers of one render's git calls (`git status` and, when the integration branch and its
+/// upstream differ, `git rev-list`), the facts the cache keeps. `ahead` and `behind` are of the
+/// local integration ref against its upstream; `changed` counts each changed file once.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Counts {
     ahead: i64,
@@ -1158,12 +1166,13 @@ struct Counts {
     staged: i64,
     modified: i64,
     untracked: i64,
+    changed: i64,
 }
 
 /// What the cache file holds (REQ-5): the key (the canonical git directory that holds the `HEAD`
-/// file, the work state of [`work_state`], the `HEAD` text and the integration commit), the time
-/// it was written, and the parsed git facts. A record without a folder or a work state (an older
-/// file) never matches.
+/// file, the work state of [`work_state`], the `HEAD` text, the integration commit and the
+/// upstream commit), the time it was written, and the parsed git facts. A record without a
+/// folder, a work state or an upstream (an older file) never matches.
 #[derive(Debug, Serialize, Deserialize)]
 struct CacheRecord {
     #[serde(default)]
@@ -1172,6 +1181,8 @@ struct CacheRecord {
     state: String,
     head: String,
     integration: String,
+    /// Empty when there is no upstream. A record without the field does not parse.
+    upstream: String,
     written_at: i64,
     counts: Counts,
 }
@@ -1232,24 +1243,33 @@ fn is_commit(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The commit of the local branch `name` (a name that passed `profile::branch_name`): its loose
-/// ref file, else its line of `packed-refs`; empty when neither says. Read for the cache key and
-/// for the integration item of the first line.
-fn ref_commit(common: &Path, name: &str) -> String {
-    if let Some(text) = read_small(&common.join("refs/heads").join(name), SMALL_FILE_CAP) {
+/// The commit of the local ref `full` (`refs/...`, its branch parts passed
+/// `profile::branch_name`): its loose ref file, else its line of `packed-refs`; empty when
+/// neither says. Read for the cache key, the counts and the integration item of the first line.
+fn ref_commit(common: &Path, full: &str) -> String {
+    if let Some(text) = read_small(&common.join(full), SMALL_FILE_CAP) {
         if is_commit(text.trim()) {
             return text.trim().to_string();
         }
     }
-    let want = format!("refs/heads/{name}");
     read_small(&common.join("packed-refs"), PACKED_REFS_CAP)
         .and_then(|packed| {
             packed.lines().find_map(|line| {
                 let (hash, name) = line.split_once(' ')?;
-                (name == want && is_commit(hash)).then(|| hash.to_string())
+                (name == full && is_commit(hash)).then(|| hash.to_string())
             })
         })
         .unwrap_or_default()
+}
+
+/// The commit the local branch `name` is compared with: the upstream its config names, else the
+/// remote tracking ref `origin/<name>`; empty when neither ref is there. Local files only.
+fn upstream_commit(common: &Path, name: &str) -> String {
+    read_small(&common.join("config"), CONFIG_CAP)
+        .and_then(|config| configured_upstream(&config, name))
+        .map(|full| ref_commit(common, &full))
+        .filter(|commit| !commit.is_empty())
+        .unwrap_or_else(|| ref_commit(common, &format!("refs/remotes/origin/{name}")))
 }
 
 /// The git facts of the checkout above `dir`: the branch or the short commit from the `HEAD`
@@ -1274,9 +1294,9 @@ fn read_git(
     // alone (a loose ref file, else `packed-refs`): a detached or unreadable `HEAD` shows the same
     // seven characters as a branch does, and `HEAD` never stands in for it (REQ-9 of
     // SPEC-20261123-statusline-order-bars).
-    let commit = integration
-        .as_deref()
-        .map_or_else(String::new, |name| ref_commit(&dirs.common, name));
+    let commit = integration.as_deref().map_or_else(String::new, |name| {
+        ref_commit(&dirs.common, &format!("refs/heads/{name}"))
+    });
     let integration_tip: String = commit.chars().take(INTEGRATION_TIP_CHARS).collect();
     let mut git = GitStatus::default();
     let head_text = read_small(&dirs.git_dir.join("HEAD"), SMALL_FILE_CAP).unwrap_or_default();
@@ -1289,7 +1309,7 @@ fn read_git(
             git.head_sha = commit.to_string();
             None
         }
-        // Nothing to measure: no branch, no distance and no process.
+        // Nothing to read: no branch, no count and no process.
         Head::Unreadable => {
             return Some(GitRead {
                 git,
@@ -1304,6 +1324,11 @@ fn read_git(
         .to_string_lossy()
         .into_owned();
     let state = work_state(&dirs, branch);
+    // Without a local integration ref there is nothing to compare.
+    let upstream = integration
+        .as_deref()
+        .filter(|_| !commit.is_empty())
+        .map_or_else(String::new, |name| upstream_commit(&dirs.common, name));
     let counts = git_counts(
         dir,
         ctx,
@@ -1313,7 +1338,7 @@ fn read_git(
         },
         &head_text,
         &commit,
-        &measure(branch, integration.as_deref(), !commit.is_empty()),
+        &upstream,
         SessionCache::open(ctx, session_id),
     );
     git.ahead = counts.ahead;
@@ -1321,6 +1346,7 @@ fn read_git(
     git.staged = counts.staged;
     git.modified = counts.modified;
     git.untracked = counts.untracked;
+    git.changed = counts.changed;
     Some(GitRead {
         git,
         integration,
@@ -1337,17 +1363,17 @@ struct CacheKey<'a> {
 }
 
 /// The numbers for one render: the cache when it is fresh for this git directory, work state,
-/// `HEAD` text and integration commit, else the output of the `git status` call and, for a lane
-/// branch, the `rev-list` call of [`distance_args`], which then rewrite the cache. A git that
-/// cannot answer (a spent budget, a failure) gives zeros for what it could not say and writes
-/// nothing.
+/// `HEAD` text, integration commit and upstream commit, else the output of the `git status` call
+/// and, when the two commits differ, the `rev-list` call of [`distance_args`], which then rewrite
+/// the cache. A git that cannot answer (a spent budget, a failure) gives zeros for what it could
+/// not say and writes nothing.
 fn git_counts(
     dir: &Path,
     ctx: &Context,
     key: &CacheKey<'_>,
     head_text: &str,
     commit: &str,
-    measure: &Measure<'_>,
+    upstream: &str,
     cache: Option<SessionCache>,
 ) -> Counts {
     if let Some(record) = cache.as_ref().and_then(SessionCache::read) {
@@ -1356,6 +1382,7 @@ fn git_counts(
         // work state, so it asks git once too.
         if record.folder == key.folder
             && record.state == key.state
+            && record.upstream == upstream
             && cache_is_fresh(
                 record.written_at,
                 ctx.now,
@@ -1368,42 +1395,28 @@ fn git_counts(
             return record.counts;
         }
     }
-    let status = status_args(measure);
-    let status: Vec<&str> = status.iter().map(String::as_str).collect();
-    let Some(out) = run_git(dir, &status, ctx) else {
+    let Some(out) = run_git(dir, &STATUS_ARGS, ctx) else {
         return Counts::default();
     };
     let parsed = segments::parse_porcelain(&out);
     let mut counts = Counts {
-        ahead: parsed.ahead,
-        behind: parsed.behind,
         staged: parsed.staged,
         modified: parsed.modified,
         untracked: parsed.untracked,
+        changed: parsed.changed,
+        ..Counts::default()
     };
-    // The distance of a lane branch is its own call: it reads no setting of the branch, so an
-    // upstream the branch has cannot change it.
-    let mut answered = true;
-    match measure {
-        Measure::Upstream => {}
-        Measure::Missing => (counts.ahead, counts.behind) = (0, 0),
-        Measure::Integration(integration) => {
-            let distance = distance_args(integration);
-            let distance: Vec<&str> = distance.iter().map(String::as_str).collect();
-            match run_git(dir, &distance, ctx)
-                .as_deref()
-                .and_then(parse_distance)
-            {
-                Some((behind, ahead)) => (counts.ahead, counts.behind) = (ahead, behind),
-                None => {
-                    (counts.ahead, counts.behind) = (0, 0);
-                    answered = false;
-                }
-            }
+    // The same commit on both sides is zero ahead and zero behind: no process is needed.
+    if !upstream.is_empty() && upstream != commit {
+        let range = distance_args(upstream, commit);
+        let range: Vec<&str> = range.iter().map(String::as_str).collect();
+        match run_git(dir, &range, ctx)
+            .as_deref()
+            .and_then(parse_distance)
+        {
+            Some((behind, ahead)) => (counts.ahead, counts.behind) = (ahead, behind),
+            None => return counts,
         }
-    }
-    if !answered {
-        return counts;
     }
     if let Some(cache) = cache {
         let record = CacheRecord {
@@ -1411,6 +1424,7 @@ fn git_counts(
             state: key.state.to_string(),
             head: head_text.to_string(),
             integration: commit.to_string(),
+            upstream: upstream.to_string(),
             written_at: ctx.now,
             counts,
         };
@@ -1541,7 +1555,9 @@ fn shared_tmp_folder_name() -> String {
 /// of the checked-out branch (none for a detached `HEAD`, whose text is the commit) and the size
 /// and modified time of the checkout's index file. Read from disk, no process.
 fn work_state(dirs: &GitDirs, branch: Option<&str>) -> String {
-    let commit = branch.map_or_else(String::new, |name| ref_commit(&dirs.common, name));
+    let commit = branch.map_or_else(String::new, |name| {
+        ref_commit(&dirs.common, &format!("refs/heads/{name}"))
+    });
     let index = std::fs::symlink_metadata(dirs.git_dir.join("index"))
         .ok()
         .filter(std::fs::Metadata::is_file)
@@ -5097,59 +5113,102 @@ mod where_tests {
         }
     }
 
-    fn upstream_status_args() -> Vec<String> {
-        ["--no-optional-locks", "status", "--porcelain", "--branch"]
-            .map(String::from)
-            .to_vec()
-    }
-
-    fn lane_status_args() -> Vec<String> {
-        ["--no-optional-locks", "status", "--porcelain"]
-            .map(String::from)
-            .to_vec()
-    }
-
-    /// REQ-1, REQ-3, REQ-4: a lane branch is measured by the second call, the `status` call has
-    /// no override of a `branch.<name>.*` key, and every other case keeps git's own numbers.
+    /// The two git calls of a render: `status` with no branch header and no override, and the
+    /// count of the commits between the upstream and the integration commit, with nothing a
+    /// remote or a setting could change.
     #[test]
-    fn a_lane_branch_is_measured_against_the_integration_branch_by_its_own_call() {
-        for (branch, integration) in [
-            ("lane", "next"),
-            ("spec-impl/20261122-statusline-where", "v2026.11.0"),
+    fn the_git_calls_name_commits_and_no_ref_setting_or_remote() {
+        assert_eq!(
+            STATUS_ARGS,
+            ["--no-optional-locks", "status", "--porcelain"]
+        );
+        assert_eq!(
+            distance_args("1111", "2222"),
+            ["rev-list", "--left-right", "--count", "1111...2222", "--"]
+        );
+    }
+
+    /// The upstream of a branch as its config text names it, with git's rules for letter case,
+    /// quotes, comments and repeated keys.
+    #[test]
+    fn the_configured_upstream_is_the_local_ref_of_the_remote_and_merge_keys() {
+        let config = |body: &str| format!("[core]\n\tbare = false\n{body}");
+        for (body, want) in [
+            (
+                "[branch \"next\"]\n\tremote = origin\n\tmerge = refs/heads/next\n",
+                Some("refs/remotes/origin/next"),
+            ),
+            (
+                "[Branch \"next\"]\n\tREMOTE = a\n\tRemote = \"fork\" # c\n\tMerge=refs/heads/a/b ;c\n",
+                Some("refs/remotes/fork/a/b"),
+            ),
+            // The first `merge` counts, the last `remote`.
+            (
+                "[branch \"next\"]\n remote = one\n merge = refs/heads/x\n merge = refs/heads/y\n[branch \"next\"]\n remote = two\n",
+                Some("refs/remotes/two/x"),
+            ),
+            (
+                "[branch \"next\"] remote = .\n\tmerge = refs/heads/release\n",
+                Some("refs/heads/release"),
+            ),
+            // Another branch, another letter case of the name, another section.
+            (
+                "[branch \"Next\"]\n\tremote = origin\n\tmerge = refs/heads/next\n",
+                None,
+            ),
+            (
+                "[branch \"next-2\"]\n\tremote = origin\n\tmerge = refs/heads/next\n",
+                None,
+            ),
+            (
+                "[remote \"next\"]\n\tremote = origin\n\tmerge = refs/heads/next\n",
+                None,
+            ),
+            // A key that stands under the next section is not this branch's.
+            (
+                "[branch \"next\"]\n\tremote = origin\n[branch \"other\"]\n\tmerge = refs/heads/next\n",
+                None,
+            ),
+            ("[branch \"next\"]\n\tmerge = refs/heads/next\n", None),
+            ("[branch \"next\"]\n\tremote = origin\n", None),
+            // Only a branch of the remote.
+            (
+                "[branch \"next\"]\n\tremote = origin\n\tmerge = refs/tags/v1\n",
+                None,
+            ),
+            ("", None),
         ] {
-            let m = measure(Some(branch), Some(integration), true);
-            assert_eq!(m, Measure::Integration(integration));
-            let args = status_args(&m);
-            assert_eq!(args, lane_status_args());
-            assert!(
-                !args.iter().any(|a| a == "-c" || a.contains("branch.")),
-                "{args:?}"
-            );
             assert_eq!(
-                distance_args(integration),
-                vec![
-                    "rev-list".to_string(),
-                    "--left-right".into(),
-                    "--count".into(),
-                    format!("refs/heads/{integration}...HEAD"),
-                    "--".into(),
-                ]
+                configured_upstream(&config(body), "next").as_deref(),
+                want,
+                "{body:?}"
             );
         }
-        // Without a local ref of the integration branch: nothing to measure, no second call.
-        let missing = measure(Some("lane"), Some("next"), false);
-        assert_eq!(missing, Measure::Missing);
-        assert_eq!(status_args(&missing), lane_status_args());
-        // On the integration branch, with no integration branch, detached or unreadable: git's
-        // own numbers.
-        for m in [
-            measure(Some("next"), Some("next"), true),
-            measure(Some("lane"), None, true),
-            measure(None, Some("next"), true),
-            measure(None, None, false),
+    }
+
+    /// A configured name that could leave the ref folders or be read as an option is no upstream.
+    #[test]
+    fn an_unsafe_configured_name_is_no_upstream() {
+        for (remote, name) in [
+            ("origin", "../../../evil"),
+            ("origin", "a..b"),
+            ("origin", "-x"),
+            ("origin", "/etc"),
+            ("origin", ""),
+            ("../..", "evil"),
+            ("/abs", "evil"),
+            ("-x", "evil"),
+            ("a b", "evil"),
+            ("", "evil"),
+            (".", "../../evil"),
         ] {
-            assert_eq!(m, Measure::Upstream);
-            assert_eq!(status_args(&m), upstream_status_args());
+            let config =
+                format!("[branch \"next\"]\n\tremote = {remote}\n\tmerge = refs/heads/{name}\n");
+            assert_eq!(
+                configured_upstream(&config, "next"),
+                None,
+                "{remote:?} {name:?}"
+            );
         }
     }
 
@@ -5175,58 +5234,6 @@ mod where_tests {
         ] {
             assert_eq!(parse_distance(bad), None, "{bad:?}");
         }
-    }
-
-    /// A name that git could take as an option, as a revision range or as a config value is
-    /// never handed to it; a name of exactly 100 bytes is, and one of 101 is not.
-    #[test]
-    fn a_name_git_could_misread_is_never_passed() {
-        for bad in [
-            "",
-            "-x",
-            "--upload-pack=x",
-            "a b",
-            "a\tb",
-            "a..b",
-            "a=b",
-            "HEAD",
-            "é",
-            "a\nb",
-            "-c core.pager=x",
-        ] {
-            assert_eq!(
-                measure(Some(bad), Some("next"), true),
-                Measure::Upstream,
-                "{bad:?}"
-            );
-            assert_eq!(
-                measure(Some("lane"), Some(bad), true),
-                Measure::Upstream,
-                "{bad:?}"
-            );
-        }
-        let hundred = "a".repeat(100);
-        assert_eq!(
-            measure(Some(&hundred), Some("next"), true),
-            Measure::Integration("next"),
-            "100 bytes"
-        );
-        assert_eq!(
-            measure(Some("lane"), Some(&hundred), true),
-            Measure::Integration(&hundred),
-            "100 bytes"
-        );
-        let over = "a".repeat(101);
-        assert_eq!(
-            measure(Some(&over), Some("next"), true),
-            Measure::Upstream,
-            "101 bytes"
-        );
-        assert_eq!(
-            measure(Some("lane"), Some(&over), true),
-            Measure::Upstream,
-            "101 bytes"
-        );
     }
 
     fn collect_pr(pr: serde_json::Value) -> Option<PrInfo> {
