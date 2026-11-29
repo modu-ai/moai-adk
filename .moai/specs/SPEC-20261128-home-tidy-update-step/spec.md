@@ -119,9 +119,9 @@ approval:
 - AC-4: met — `home_tidy_cli update_held_` 2개 통과
 - AC-5: met — `home_tidy_cli update_protected_` 2개 통과
 - AC-6: met — `home_tidy_cli update_outside_` 3개 통과
-- AC-7: met — `home_tidy_cli update_help_` 1개, `--bin moai-cli help_rules` 16개, `--bin moai-cli operations_doc` 6개, `source_manifest_facts` 8개 통과, `moai spec check` 오류 0·경고 0. 연산 문서와 스킬 워크플로의 새 언급(`--confirm-tidy`, `--tidy-pick`, 보류 `recent_change`, `tidy-restore`)은 읽어서 확인했어요(그 언급을 읽는 테스트는 없어요).
+- AC-7: met — `home_tidy_cli update_help_` 1개, `--bin moai-cli help_rules` 16개, `--bin moai-cli operations_doc` 6개, `source_manifest_facts` 8개 통과, `moai spec check` 오류 0·경고 0. 연산 문서와 스킬 워크플로의 새 언급(`--confirm-tidy`, `--tidy-pick`, 보류 `recent_change`, `tidy-restore`)은 단위 테스트 `--lib the_operation_document_and_the_skill_name_the_tidy_flags` 1개가 읽고 통과했어요. 두 문서에서 그 문단을 지우면 각각 exit 101 로 실패해요.
 
-- 가드 뮤턴트 16개(뮤턴트마다 소스 수정 하나와 이름을 지정한 테스트 하나): 첫 실행에서 15개가 죽었고, `keep` 갈래 뮤턴트 1개는 살아남았어요. 테스트를 고친 뒤(`c609dfe863`)에는 그 뮤턴트에서 테스트가 exit 100 으로 실패해 뮤턴트가 죽었어요.
+- 가드 뮤턴트 16개(뮤턴트마다 소스 수정 하나와 이름을 지정한 테스트 하나): 첫 실행에서 15개가 죽었고, `keep` 갈래 뮤턴트 1개는 살아남았어요. 테스트를 고친 뒤(`c609dfe863`)에는 그 뮤턴트에서 테스트가 exit 100 으로 실패해 뮤턴트가 죽었어요. 문서 테스트의 뮤턴트 2개(문서마다 문단 삭제)도 죽었어요.
 - 위험 경로 실행: 보관, 빈 폴더 삭제, 복원은 임시 HOME 에서 실제 바이너리를 돌리는 테스트로 실행했어요(리더 결정 10013).
 
 레인이 범위 안에서 정한 것(노트 11230):

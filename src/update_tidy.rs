@@ -188,4 +188,36 @@ mod tests {
         // A change dated after the plan time is held too.
         assert!(held(0, 5));
     }
+
+    // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here.
+    #[test]
+    fn the_operation_document_and_the_skill_name_the_tidy_flags() {
+        let documents = [
+            (
+                "docs/design-review/appendix/operations/tidy_apply.md",
+                include_str!("../docs/design-review/appendix/operations/tidy_apply.md"),
+            ),
+            (
+                "skills/moai/workflows/update.md",
+                include_str!("../skills/moai/workflows/update.md"),
+            ),
+        ];
+        for (name, text) in documents {
+            // Only the paragraphs about the update's tidy step count, so a mention elsewhere in
+            // the file does not satisfy this. With no such paragraph the joined text is empty
+            // and the first term fails.
+            let step = text
+                .replace("\r\n", "\n")
+                .split("\n\n")
+                .filter(|paragraph| paragraph.contains("--confirm-tidy"))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            for term in ["--confirm-tidy", "--tidy-pick", HELD, "tidy-restore"] {
+                assert!(
+                    step.contains(term),
+                    "{name}: the tidy step paragraph does not mention `{term}`"
+                );
+            }
+        }
+    }
 }
