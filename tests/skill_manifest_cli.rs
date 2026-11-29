@@ -308,6 +308,20 @@ fn check_names_a_stale_entry_and_a_gone_file_and_writes_nothing() {
     assert_eq!(p.text(), before, "check writes nothing");
 }
 
+// SPEC-20261129-manifest-python-removal AC-9: `tools/self_check.sh` runs `check` on a package
+// whose manifest may be gone, and that must not pass.
+#[test]
+fn check_without_a_manifest_fails_and_writes_nothing() {
+    let p = Package::new();
+    fs::remove_file(p.file(IN_PACKAGE)).unwrap();
+    let files = bytes_under(&p.root);
+    let home = p.home.snapshot();
+    // `refused` asserts exit 1, an error answer and a manifest that is still not there.
+    p.refused("check", &[MANIFEST]);
+    assert_eq!(bytes_under(&p.root), files);
+    assert_eq!(p.home.snapshot(), home);
+}
+
 #[test]
 fn check_wants_the_sorted_key_order() {
     let p = Package::new();
