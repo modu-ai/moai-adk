@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261129-retire-moai-cli-name
 title: "남은 moai-cli 이름 없애기: 안내 글, Cargo 패키지와 실행 파일, crate 경로를 moai 하나로"
-status: draft
+status: approved
 revision: 2
 created: 2026-11-29
 parent: SPEC-20261121-moai-name
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "리더 노트 11461 과 11468. 사용자가 2026-11-29 리더 세션의 질문 도구에서 \"옛 기록도 읽게 고치기\"를 직접 골랐고, 그 선택지에는 \"글이 오면 리더가 이 선택과 맞는지 확인해요(다시 여쭤보지 않아요)\"가 들어 있어요. 리더가 초안 head 2811a1f01a 를 읽고 맞다고 확인했어요(11468, 2026-11-30). 사용자가 개정 2 의 글을 직접 읽지는 않았어요. 개정 1 의 내용과 D-1~D-8 은 노트 11443 의 승인이에요. 조각 B 랜딩 뒤 설치 빌드를 올리는 일은 이 승인에 들어 있지 않아요. 레인 hana 가 리더의 요청으로 옮겨 적었어요."
+  digest: "sha256:4228904cdc4dbd3fcdd40cfd2fa528788498ed1d5c24a1a2b6bdc5bb8c3746bd"
 ---
 
 # 남은 moai-cli 이름 없애기: 안내 글, Cargo 패키지와 실행 파일, crate 경로를 moai 하나로
