@@ -45,14 +45,14 @@ impl Fixture {
             project,
         };
         f.commit("base");
+        let state = moai_cli::state_root::path(&f.project, "");
         // The state folder is not a changed file of these fixtures.
         fs::create_dir_all(f.project.join(".git/info")).unwrap();
         fs::write(
             f.project.join(".git/info/exclude"),
-            format!("/{}/\n", moai_cli::PROJECT_STATE_DIR),
+            format!("/{}/\n", state.file_name().unwrap().to_str().unwrap()),
         )
         .unwrap();
-        let state = moai_cli::state_root::path(&f.project, "");
         fs::create_dir_all(&state).unwrap();
         fs::write(
             state.join("project.yaml"),
