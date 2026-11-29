@@ -128,3 +128,22 @@ approval:
 | D-6 | 테스트 상수 `MOAI_CLI_BIN` 과 `CARGO_BIN_EXE_moai-cli` 는 `MOAI_BIN` / `CARGO_BIN_EXE_moai` 로 바꿔요. 셸 스크립트의 환경 변수도 `MOAI_BIN` 이에요 | 부모 D-21 이 조각 5 에서 옮기기로 했어요 | 이름 되돌리기 |
 | D-7 | `moai card bundle verify` 의 `--moai-cli` 옵션은 `--moai` 로 바꾸고 별칭을 두지 않아요 (선택지: (a) 바꾸기 / (b) 옛 이름도 받기 / (c) 그대로). 기본값: (a) | 저장소에서 이 옵션을 쓰는 곳은 `tests/bundle_verify_cli.rs` 한 곳이에요 | 옛 이름을 별칭으로 더하기 |
 | D-8 | 안내 문서의 스캔은 명령 꼴만 봐요: `moai-cli` 뒤에 하위 명령이나 `--` 옵션이 오는 것, `--bin moai-cli`, 빌드 폴더의 `debug/moai-cli` 와 `release/moai-cli`. 스킬·README·도움말의 지금 스캔은 그대로 모든 표기를 봐요 | 안내 문서에는 상태 폴더를 뺀 뒤에도 이름이 90 줄 넘게 남아 있고 대부분 경로와 기록이에요. 카드 기준 2 는 실행할 명령으로 적지 않는 것이에요 | 안내 문서도 모든 표기를 보게 하기 |
+
+## Result
+
+조각 A 만 구현했어요 (base `ea20f28f24`). 조각 B 와 C 의 AC 는 아직 하지 않았어요.
+
+- AC-1: met — `cargo test --locked --test install_cli` 16 passed (`ac1_an_archive_with_both_files_installs_bin_moai_alone` 포함)
+- AC-2: met — `cargo test --locked --test bin_names_cli` 14 passed (`ac5_only_moai_…`, `ac8_a_name_left_in_place_is_listed_and_never_touched` 포함)
+- AC-3: met — `cargo test --locked --test shipped_text_never_runs_moai_cli` 1 passed. RED 는 커밋 `cbfb2e37c6` 에서 실패로 기록했어요. 뮤턴트 둘 모두 exit 101
+- AC-4: not_run — 조각 B
+- AC-5: not_run — 조각 B
+- AC-6: not_run — 조각 B
+- AC-7: not_run — 조각 B
+- AC-8: not_run — 조각 B
+- AC-9: not_run — 조각 C
+- AC-10: not_run — 조각 C
+- AC-11: met — `moai spec check SPEC-20261129-retire-moai-cli-name` 오류 0, 경고 0
+- AC-12: not_run — 조각 B
+
+카드 기준 1 의 "런처가 `bin/moai` 만으로 돌아요" 는 `cargo test --locked --test update_switch_cli ac9_` 1 passed 로도 확인했어요.
