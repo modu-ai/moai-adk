@@ -1013,7 +1013,12 @@ fn the_install_waits_for_go_items_but_not_for_the_session_registry() {
         r#"{"schema_version":1,"generation":"moai-cli"}"#,
     );
     write(&home, REGISTRY, "[]");
-    write(&home, ".moai-cli/receipts/r.json", "{}\n");
+    // The earlier state folder, so the install has something to move.
+    write(
+        &home.join(moai_cli::HOME_STATE_DIR),
+        "receipts/r.json",
+        "{}\n",
+    );
     let install = || {
         let h = home.to_str().unwrap();
         let v = call(&["home-install-plan", "--home", h, "--now", NOW], &[]);
@@ -1024,7 +1029,11 @@ fn the_install_waits_for_go_items_but_not_for_the_session_registry() {
     assert_eq!(p["action"], json!("install"), "{p}");
 
     // Another Go marker is a Go item still to retire.
-    write(&home, ".moai/user-assets.json", "{}\n");
+    write(
+        &home,
+        ".moai/user-assets.json",
+        r#"{"schema_version": 1, "files": {}}"#,
+    );
     let p = install();
     assert_eq!(p["blocks"], json!(["go_items_not_retired:1"]), "{p}");
 

@@ -130,7 +130,7 @@ tests/home_install_apply_cli.rs	38	28
 tests/home_install_go_retire.rs	19	26
 tests/home_install_plan_cli.rs	75	22
 tests/home_isolation_scan.rs	0	1
-tests/home_retire_cli.rs	0	73
+tests/home_retire_cli.rs	0	75
 tests/home_state_apply.rs	0	26
 tests/home_state_plan.rs	0	28
 tests/home_state_retire_cli.rs	30	20
