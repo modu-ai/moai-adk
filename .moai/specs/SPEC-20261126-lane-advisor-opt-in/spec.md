@@ -93,8 +93,8 @@ branch: spec/lane-advisor-opt-in-20261126
 - AC-2: met — 같은 명령 exit 0(`advisor_option_without_a_model_means_opus`: 모델 없는 `--advisor` 다섯 꼴이 `opus`, `--model fable` 과 함께면 거절되고 host 시작 없음)
 - AC-3: met — `launcher_advisor_setting` exit 0, 8개 통과(새 테스트 `a_lane_follows_the_setting_and_a_bare_option_keeps_the_rules` 포함)
 - AC-4: met — `launcher_role_flags advisor_` exit 0, `--bin moai-cli help_rules` exit 0 16개 통과, `--test help_layout` exit 0 11개 통과(골든 다시 씀)
-- AC-5: not met — `repo_claude_md` exit 0 27개 통과, 도움말·문서 네 곳과 결정 로그 행은 고쳤어요. `CLAUDE.md` 31행의 "`-a` on `cc` also passes `--advisor opus`" 는 아직 그대로예요. 이 레인은 사용자 본인의 입력을 받기 전에 `CLAUDE.md` 를 고치지 않아요(리더가 사용자의 답을 옮긴 노트 10452 는 이 세션이 직접 받은 사용자 지시가 아니에요).
+- AC-5: met — `repo_claude_md` exit 0 27개 통과(2026-11-29, `NeXT` 헤드 `1b0bdffc92` 위에서 다시 실행). 도움말·문서 네 곳과 결정 로그 행은 먼저 랜딩됐고, `CLAUDE.md` 31행은 사용자가 이 레인 창에 직접 "CLAUDE.md 고쳐라"라고 입력한 뒤 옛 문장 하나만 새 규칙 문장으로 바꿨어요.
 
 - 가드 뮤턴트 4개는 모두 해당 테스트 1개가 exit 101 이었어요. 값 없는 `--advisor` 의 기본 모델을 바꾸면, `value_name` 을 지우면, `-a` 기본 advisor 를 되살리면, `--advisor` 와 `--no-advisor` 의 거절을 지우면 각각 새 테스트 하나가 실패해요.
 - not_run: 실제 `claude` 호스트 시작(대역으로만), 요청 한도(429)가 실제로 줄어드는지, Linux·Windows, 승인된 SPEC 밖의 파일.
-- 남은 일: `CLAUDE.md` 한 줄(카드 기준 3). 사용자가 이 창에 직접 입력하면 고치고, 그때 AC-5 와 기준 3 을 닫아요.
+- 남은 일: 없어요. `CLAUDE.md` 한 줄은 2026-11-29 에 고쳤어요(그 전의 head `6e3d05c2d1` 은 기준 3 을 연 채 먼저 랜딩됐어요).
