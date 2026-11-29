@@ -493,3 +493,117 @@ fn a_remove_never_follows_a_link_or_a_recorded_path_of_another_kind() {
     assert!(!apply(r, &p).status.success());
     assert_eq!(fs::read_to_string(r.join("notes.md")).unwrap(), "keep me\n");
 }
+
+fn verify_skill() -> Value {
+    json!([{"id": "prj-verify", "purpose": "How to run this project and see that it works"}])
+}
+
+const VERIFY: &str = ".claude/skills/moai-prj-verify/SKILL.md";
+
+/// The closing sentence of a `prj-verify` body that holds a run check.
+const EVIDENCE: &str = "Run it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot start, record `blocked`, never a pass.";
+
+/// Like `cli`, in a HOME of its own: the commands read no decoy of the guarded test HOME.
+fn cli_in_home(args: &[&str], input: &Value, home: &Path) -> std::process::Output {
+    let mut child = Command::new(crate::common::MOAI_BIN)
+        .args(args)
+        .env("HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed_stdin(&mut child, input.to_string().as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+/// The generated `prj-verify` of a profile with these decisions, after a plan and an apply.
+fn generated_verify(decisions: Vec<Value>) -> (String, String) {
+    let root = project();
+    let home = TempDir::new().unwrap();
+    let r = root.path();
+    write_profile(r, decisions);
+    let dir = r.to_str().unwrap();
+    let p = result(&cli_in_home(
+        &["generation-plan", dir],
+        &request(verify_skill()),
+        home.path(),
+    ));
+    assert_eq!(action(&p, VERIFY).as_deref(), Some("create"));
+    result(&cli_in_home(
+        &[
+            "generation-apply",
+            dir,
+            "--plan-digest",
+            p["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+        ],
+        &p,
+        home.path(),
+    ));
+    // The profile the skill names as its source: the state folder the profile was written to.
+    let source = state(r)
+        .strip_prefix(r)
+        .unwrap()
+        .join("project.yaml")
+        .display()
+        .to_string();
+    (fs::read_to_string(r.join(VERIFY)).unwrap(), source)
+}
+
+/// SPEC-20261128-run-check-recipe AC-3: the answer to `run_check` becomes the body of the project
+/// skill with the closing evidence sentence; a detected command and a typed answer read alike, and
+/// a changed `done` is written too.
+#[test]
+fn run_check_answers_become_the_body_of_the_verify_skill() {
+    let head = "---\nname: moai-prj-verify\ndescription: \"How to run this project and see that it works\"\n---\n\n# prj-verify\n\nProject skill built from the `/moai project` interview answers; the source is";
+    let (detected, source) = generated_verify(vec![
+        decision("test_command", "cargo test --locked", "user"),
+        decision("run_check", "npm run e2e", "repo"),
+    ]);
+    assert_eq!(
+        detected,
+        format!("{head} `{source}`.\n\n- Run the tests: cargo test --locked\n- Run the app and check it: npm run e2e\n\n{EVIDENCE}\n")
+    );
+    let (typed, source) = generated_verify(vec![
+        decision("test_command", "cargo test --locked", "user"),
+        decision(
+            "run_check",
+            "start it with `make serve`, open the health page and look for status ok",
+            "user",
+        ),
+        decision(
+            "done",
+            "the tests pass and the run check shows status ok",
+            "user",
+        ),
+    ]);
+    assert_eq!(
+        typed,
+        format!("{head} `{source}`.\n\n- Run the tests: cargo test --locked\n- Run the app and check it: start it with `make serve`, open the health page and look for status ok\n- Done means: the tests pass and the run check shows status ok\n\n{EVIDENCE}\n")
+    );
+}
+
+/// AC-4: `prj-verify` is only built from an answer; `none`, no answer and an unanswered default
+/// all refuse the request and write nothing. Another skill is never refused for it.
+#[test]
+fn a_verify_skill_needs_a_run_check_answer() {
+    for decisions in [
+        vec![decision("run_check", "none", "user")],
+        vec![],
+        vec![decision("run_check", "HOLD", "default")],
+    ] {
+        let root = project();
+        let r = root.path();
+        write_profile(r, decisions);
+        let out = plan(r, &request(verify_skill()));
+        assert!(!out.status.success(), "the plan must refuse");
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("run_check"), "names the answer: {text}");
+        assert!(!r.join(VERIFY).exists());
+        // The same profile still plans another project skill.
+        result(&plan(r, &request(checks())));
+    }
+}
