@@ -378,7 +378,120 @@ fn never_reads_the_earlier_folder_install_aliases() {
     );
 }
 
-// ---- 5. the mover commands are gone (AC-18) ---------------------------------------------------
+// ---- 5. the dangerous path through the real binary (REQ-18) -----------------------------------
+
+/// Every entry under `root` as (relative path, kind, size), sorted. Nothing is opened: reading a
+/// FIFO with no writer would block this test itself.
+fn listing(root: &Path) -> Vec<(PathBuf, &'static str, u64)> {
+    use std::os::unix::fs::FileTypeExt as _;
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let kind = meta.file_type();
+            let kind = if kind.is_dir() {
+                dirs.push(path.clone());
+                "dir"
+            } else if kind.is_fifo() {
+                "fifo"
+            } else if kind.is_file() {
+                "file"
+            } else {
+                "other"
+            };
+            out.push((
+                path.strip_prefix(root).unwrap().to_path_buf(),
+                kind,
+                meta.len(),
+            ));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn dangerous_path_real_binary_never_opens_the_earlier_folder() {
+    let (h, folder) = home_with_earlier_folder();
+    // A FIFO with no writer where a removed or an old read would open a file.
+    for rel in [
+        ".env.glm",
+        ".env.openai",
+        "home-install/20260101T000000Z.json",
+        "vault/shared/glm",
+        "vault/_shared/glm.key",
+        "vault/.master.key",
+        "backups/x",
+    ] {
+        let path = folder.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let made = Command::new("mkfifo").arg(&path).status().unwrap();
+        assert!(made.success(), "mkfifo {rel} failed");
+    }
+    plant(
+        &folder.join(".env.mistral"),
+        &format!("MISTRAL_API_KEY={BAIT_KEY}\n"),
+    );
+    let planted = listing(&folder);
+
+    let project = h.project("demo");
+    git(&project, &["init", "-q", "-b", "main"]);
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-q", "-m", "init"]);
+    let launch = git_project();
+    let root = h.path().join("common-root");
+    let project_arg = project.to_str().unwrap();
+    let root_arg = root.to_str().unwrap();
+
+    let runs: [(&Path, &[&str]); 7] = [
+        (&project, &["install-inspect"]),
+        (&project, &["key-status", "glm"]),
+        (&project, &["key-import-plan", "glm", "--shared"]),
+        (launch.path(), &["glm", "--dry-run"]),
+        (
+            &project,
+            &["worktree-move-plan", project_arg, "--root", root_arg],
+        ),
+        (&project, &["ledger-register-plan", project_arg]),
+        (&project, &["help", "--all"]),
+    ];
+    let needle = format!("{}{}", moai_cli::HOME_STATE_DIR, std::path::MAIN_SEPARATOR);
+    for (cwd, args) in runs {
+        let mut cmd = h.command(args);
+        cmd.current_dir(cwd)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CEILING_DIRECTORIES", h.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        let what = args.join(" ");
+        let out = finish_within(&mut cmd, Duration::from_secs(60), &what);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // A usage error would end the command before it reads anything.
+        assert_ne!(out.status.code(), Some(2), "{what}: {text}");
+        assert!(
+            !text.contains(BAIT_KEY),
+            "{what} shows the key value: {text}"
+        );
+        assert!(
+            !text.contains(&needle),
+            "{what} names a path under the earlier folder: {text}"
+        );
+    }
+
+    assert_eq!(
+        listing(&folder),
+        planted,
+        "a command created, removed or rewrote an entry of the earlier folder"
+    );
+}
+
+// ---- 6. the mover commands are gone (AC-18) ---------------------------------------------------
 
 #[test]
 fn the_mover_commands_are_gone() {

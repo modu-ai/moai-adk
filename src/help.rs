@@ -1641,7 +1641,7 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
         "이 클론의 linked worktree 를 `<root>/<project>-<name>` 으로 옮기는 일을 미리 봐요 — \
          `--root` 가 없으면 root 는 primary 체크아웃의 `.claude/worktrees`(`worktree-plan` 이 새 \
          worktree 를 만드는 자리)예요. worktree 마다 `location` 과 \
-         `move`·`keep`(이미 root 안, 앞서의 `~/.moai-cli/worktrees/<key>/` 또는 Go 세대의 \
+         `move`·`keep`(이미 root 안 또는 Go 세대의 \
          `~/.moai/worktrees/projects/` 안, `--root` 가 없으면 `.claude/worktrees` 와 홈 worktree \
          폴더 안의 것도)·`blocked` 와 그 까닭을 보여 줘요: main worktree, 없음, \
          잠김, submodule, 커밋 안 한·추적 안 하는 파일, push 안 한 커밋, 그 가지의 stash, 안에서 \
