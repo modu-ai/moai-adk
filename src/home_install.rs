@@ -48,8 +48,8 @@ pub fn registration_blocked(home: &Path) -> Option<String> {
     (others > 0).then(|| {
         format!(
             "~/.moai holds {others} entries other than the ledger folder but no generation marker \
-             and no finished Go retire on record; the ledger waits until `moai update` has \
-             cleaned up the HOME (its `--confirm-home` step)"
+             and no finished Go retire on record; move the other entries out of ~/.moai (keep \
+             `projects`) and run the command again"
         )
     })
 }
