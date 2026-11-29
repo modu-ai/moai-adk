@@ -249,6 +249,82 @@ fn closing_commit_step_lists_by_apply_stages_only_those_paths_and_never_pushes()
     );
 }
 
+/// SPEC-20261120-closing-commit-branch AC-2: step 8 asks `work-flow-plan` before any selection
+/// and says what each of its three answers does.
+#[test]
+fn integration_branch_gets_no_project_closing_commit() {
+    let all = closing_commit_step();
+    // Step 8 is one paragraph; step 9 below it reads `work-flow-plan` too.
+    let step = all.lines().next().unwrap();
+    for text in [
+        "`moai work-flow-plan --project <project>`",
+        "`result.on_integration_branch`",
+        "When it is `false`, ask one selection: \"Commit these changes (recommended)\" or \"Leave them uncommitted\"",
+        "When it is `true`",
+        "never commit on that branch",
+        "\"Commit on a new branch (recommended)\" or \"Leave them uncommitted\"",
+        "`git switch -c spec/<slug>-<yyyymmdd>`",
+        "no card number",
+        "from the current commit",
+        "when the switch fails, show git's message and commit nothing",
+        "say that the checkout stays on the new branch and that the integration branch is unchanged",
+        "When it is `null` or the command fails, ask nothing, leave the changes uncommitted and say why",
+    ] {
+        assert!(step.contains(text), "{text:?} is missing from: {step}");
+    }
+    assert!(
+        position(step, "`moai work-flow-plan")
+            < position(step, "Commit these changes (recommended)"),
+        "the branch is read before the selection: {step}"
+    );
+}
+
+/// AC-4 (REQ-4, REQ-5): the commands step 8 names for the new branch, run on the integration
+/// branch, leave that branch where it was; with the name taken the switch fails and nothing is
+/// committed.
+#[test]
+fn new_branch_commands_leave_the_integration_branch_untouched() {
+    const NEW: &str = "spec/project-setup-20261129";
+    let fx = fresh_repo_with_one_commit();
+    let dir = fx.path();
+    let integration = git(dir, &["branch", "--show-current"]).trim().to_string();
+    let before = git(dir, &["rev-parse", "HEAD"]);
+
+    write_file(dir, PROFILE, "schema_version: 2\n");
+    git_ok(dir, &["switch", "-q", "-c", NEW]);
+    git_ok(dir, &["add", "--", PROFILE]);
+    git_ok(
+        dir,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "route",
+            "--",
+            PROFILE,
+        ],
+    );
+    assert_eq!(git(dir, &["rev-parse", &integration]), before);
+    let range = format!("{integration}..{NEW}");
+    assert_eq!(git(dir, &["rev-list", "--count", &range]).trim(), "1");
+
+    git_ok(dir, &["switch", "-q", &integration]);
+    write_file(dir, "notes.txt", "second\n");
+    let (c, _, err) = code(dir, &["switch", "-c", NEW]);
+    assert!(c != 0, "a taken name must fail");
+    assert!(!err.is_empty(), "and git says why, which the step shows");
+    assert_eq!(
+        git(dir, &["branch", "--show-current"]).trim(),
+        integration.as_str()
+    );
+    assert_eq!(git(dir, &["rev-parse", "HEAD"]), before);
+    assert!(dir.join("notes.txt").exists(), "the file stays");
+}
+
 /// The paragraph that starts with `Closing-commit snapshots` (under `## Procedure`, before
 /// step 1): where the status lists are read and how each path is given to a step.
 fn snapshot_paragraph() -> String {
