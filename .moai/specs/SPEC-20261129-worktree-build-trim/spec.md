@@ -90,6 +90,8 @@ parent: null
 - digest 는 모든 후보의 판정과 이유를 묶어요. 레인이 많이 움직이는 기계에서는 계획과 적용 사이에 어느 한 워크트리만 바뀌어도 적용이 `stale` 로 거절해요. `--worktree` 로 좁혀 다시 할 수 있어요. 이 확인은 약하게 하지 않아요.
 - 시간 예산이 계획과 적용에서 다르게 끊기면 digest 가 달라져요. 테스트는 시간이 아니라 `--max-checked` 로 확인해요.
 - 빌드 폴더가 있는 워크트리를 먼저 보므로, 빌드한 적 없는 빈 워크트리의 `remove` 후보는 예산이 모자라면 뒤 실행(`--cursor`)에서 나와요.
+- 보는 순서를 정하는 일(빌드 폴더가 있는 워크트리마다 git 한 번, 파일 시각, `deps` 목록)은 시간 예산 안에서 돌지만 예산에 맞춰 끊지 않아요. 실제 저장소 규모에서 걸리는 시간은 재지 않았어요.
+- `.claude/worktrees` 바로 아래에서 빌드 폴더가 없는 워크트리는 git 검사 없이 `no_build_output` 으로 답해요(REQ-9). 함께 알려 주는 이유는 현재 폴더, 잠금, prunable, 중첩, 예약뿐이에요.
 
 ## Decisions
 
@@ -106,4 +108,14 @@ parent: null
 
 ## Result
 
-아직 코드가 없어요. 모든 기준은 `not_run` 이에요.
+코드는 `cde28ab18c`(구현)이고, 테스트를 보탠 커밋이 그 다음에 하나 있어요. 실패하는 테스트는 `177afccf11` 에 먼저 커밋했어요(32개 중 12개 실패, 보강한 뒤 새 테스트는 `keep_` 하나만 통과). 아래 명령은 Acceptance 에 적힌 그대로 슬롯에서 돌렸어요.
+
+- AC-1: met — `trim_` 3개 통과. `trim_follows_no_link_to_a_build_folder` 는 실제 process·열린 파일 표로 실제 바이너리를 돌려요(링크 너머, 노트, 워크트리, 브랜치가 남아요). 단위 테스트 `a_place_entry_deletes_a_deep_build_folder_and_nothing_through_a_link` 도 통과.
+- AC-2: met — `skip_` 8개 통과.
+- AC-3: met — `keep_` 1개 통과.
+- AC-4: met — 세 테스트 타깃의 기존 테스트 3개 통과, 파일은 바꾸지 않았어요.
+- AC-5: met — `apply_` 1개 통과(계획 뒤에 생긴 것은 digest 가 달라져 전체가 거절돼요). 지우기 직전의 브랜치 예약 재확인은 단위 테스트 `a_place_entry_reads_the_branch_claim_again_right_before_it_acts` 가 확인해요.
+- AC-6: met — `budget_` 1개 통과.
+- AC-7: met — `own_` 4개 통과.
+
+새 테스트 20개마다 코드를 하나씩 빼거나 바꾼 mutant 가 그 테스트를 실패시켰고(모두 exit 100), 크기 재기를 빼는 mutant 하나도 `trim_` 테스트를 실패시켰어요. clippy 경고 없음. 저장소 스캔 테스트 통과. Windows·Linux 에서는 돌리지 않았어요. 실제 저장소에 대고 계획이나 적용을 돌리지 않았어요.
