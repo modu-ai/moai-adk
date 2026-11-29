@@ -200,8 +200,8 @@ a contract (S2 among them, flagged). 3 + 12 + 15 = 30.
 - L60 #2592,2899,3005 — 4. **session-id** — Make sure the session id is unique among live sess · pins: mode_workflow_steps.rs, ac_verify_required.rs, card_criterion_add_cli.rs, card_dispatch_cli.rs (+11 more)
 - L61 #2345,2401,2515,3005 — 5. **claim** — Run `moai card next` and take the card its `next` names · pins: mode_workflow_steps.rs, claim_renew_doc_3042.rs, claim_verify_cli.rs, lane_rules_2879.rs (+2 more)
 - L62 #2581,2592 — 6. **claim-verify** — Before every commit and every push, and before ` · pins: mode_workflow_steps.rs, claim_verify_cli.rs, claim_verify_flags_2838.rs, claude_settings_cli.rs (+27 more)
-- L63 #2401,2515,2677,2836 — 7. **heavy-checks** — Run only the checks that target the change local · pins: mode_workflow_steps.rs, agent_defs_package.rs, build_folder_test.py, ci_smoke_step_test.py (+9 more)
-- L64 #1975,2401,2515,2612,2840,2880 — 8. **pr-gate** — Before opening a pull request, count the open pull re · pins: mode_workflow_steps.rs, agent_defs_package.rs, agents_local_build_folder_test.py, build_folder_test.py (+13 more)
+- L63 #2401,2515,2677,2836 — 7. **heavy-checks** — Run only the checks that target the change local · pins: mode_workflow_steps.rs, agent_defs_package.rs, ci_smoke_step_test.py (+9 more)
+- L64 #1975,2401,2515,2612,2840,2880 — 8. **pr-gate** — Before opening a pull request, count the open pull re · pins: mode_workflow_steps.rs, agent_defs_package.rs (+13 more)
 - L65 #2515,2859 — 9. **merge-train** — Integration gate (user decision U6, Issue #2515): · pins: mode_workflow_steps.rs, check_pr_self_audit_test.py, mode_cards_53.rs
 - L66 #2879,2903 — 10. **hand-off** — Before `card review`, mark each criterion of the ca · pins: mode_workflow_steps.rs, agent_defs_package.rs, bin_names_cli.rs, close_step_2903.rs (+4 more)
 - L67 #2515,2904 — 11. **goal-lines** — The goal is the round, not one card (Issue #2515) · pins: mode_workflow_steps.rs, agents_apply_linkage.rs, agents_choices_step_cli.rs, agents_conflict_choices_cli.rs (+108 more)
