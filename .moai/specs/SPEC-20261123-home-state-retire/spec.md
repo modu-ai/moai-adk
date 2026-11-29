@@ -289,6 +289,19 @@ Not in this slice: the HOME resolver change, the `state_root` helper removal, th
 
 개정 9 는 Scope 글만 바꿔요(원장 노트 11338). 코드는 바꾸지 않았어요. 조각 1 의 head `a61bb07b94` 는 배치 랜딩에서 `check_failed` 로 빠졌고(원장 노트 11335), `old_root` 단언을 고치는 일(원장 노트 11331; `tests/worktree_place_oldest_cli.rs` 는 Scope 의 "빠진 것은 `card scope` 로 더해요" 안내대로 카드 범위에만 더했어요)과 이 개정의 삭제 둘은 C-613 이 랜딩된 tip 을 병합할 때 해요. 병합, 테스트, `check affected` 는 `not_run` 이에요. 개정 8 의 승인 블록은 커밋 `ea93327aca` 에 있어요.
 
-### 개정 10 — 초안, 2026-11-29
+### 개정 10 — 승인(원장 노트 11465)과 조각 2a, 2026-11-29
 
-개정 10 은 AC-20 을 빼고 Scope, Plan, Risks, Decisions 를 고쳐요. 조각 2a 의 코드 커밋(`9aea4edf5c`, `c5671a72b2`, `e2a8e16be3`, `b59688b09b`)은 개정 9 가 승인된 동안 했어요. `tests/update_conflict_baseline_cli.rs` 의 뒤집은 테스트는 워크트리에만 있고 이 개정이 승인된 뒤에 커밋해요. 그래서 지금 head 만으로는 옛 ac13 테스트 둘이 실패해요. 조각 2a 의 `check affected` 는 `not_run` 이고 READY 가 아니에요. 개정 9 의 승인 블록은 커밋 `926d5291d5` 에 있어요.
+개정 10 은 AC-20 을 빼고 Scope, Plan, Risks, Decisions 를 고쳐요. 승인 블록은 커밋 `42f42b8d4b` 에서 넣었고, 개정 9 의 승인 블록은 커밋 `926d5291d5` 에 있어요.
+
+조각 2a 의 커밋은 `9aea4edf5c`(unknown HOME 거절 문구), `c5671a72b2`(주석, `shim_check.rs` 테스트 문자열, 문서 두 곳), `e2a8e16be3`(recovery 가 옛 폴더의 백업을 읽지 않음), `b59688b09b`(주석), `f70d3b9248`(뒤집은 ac13 테스트), `b8b2117507`(알려진 백업 위치의 링크로도 옛 폴더를 따라가지 않음)이에요. 마지막 것은 승인 뒤 확인에서 찾은 틈이에요: 링크 거절이 manifest 를 읽는 길에만 있어서 `MANIFEST.json`·`RESTORED.json` 을 보는 길은 링크를 따라갔어요.
+
+아래 확인은 코드 head `b8b2117507` 의 워크트리에서 heavy slot 안에서 했고 모두 종료 0 이에요: AC-13 의 verify 네 명령(12/12, 1/1, 16/16, 1/1), `update_conflict_baseline_cli` 19/19(`f70d3b9248` 와, 에이전트의 커밋 전 최종 바이트에서), `update_backup_replace`·`update_cli`·`migrate_cli`·`plan_input_limit_cli`·`update_unmanaged_failclosed` 69/69, `help_layout`·`home_install_go_retire` 18/18, `card` 의 원장 모듈 153/153. `check affected` 의 결과와 head 는 READY 노트에 적어요.
+
+- AC-13: met — verify 네 명령이 `b8b2117507` 에서 종료 0(`home_earlier_folder_unread` 12/12, 소스의 옛 폴더 글자 수 표 단위 테스트 1/1, `state_folder_literal_scan` 16/16, `worktree_move` 의 지정 테스트 1/1).
+- AC-18: met — `the_mover_commands_are_gone`, `help_layout` 와 `ledger-register-` 를 밟는 테스트(`home_install_go_retire`, `card` 의 원장 모듈)가 통과해요.
+- AC-12: not_run — 리졸버 고정은 조각 2b 이고 C-613 이 랜딩된 뒤예요.
+- AC-14: not_run — `moai update` 의 보관 층은 조각 3 이에요.
+- AC-15: not_run — 픽스처 이동은 조각 2b 예요.
+- AC-16: not_run — 보관 층이 있어야 돌릴 수 있어요(조각 3).
+- AC-17: not_run — 조각 2 전체(REQ-16..REQ-22)의 기준이라 2b 와 3 뒤에 판정해요.
+- AC-19: not_run — 이 head 에는 리졸버 고정과 픽스처 이동이 없어요. 2b 를 랜딩할 때 확인해요.
