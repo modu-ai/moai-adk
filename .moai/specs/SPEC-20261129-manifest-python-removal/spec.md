@@ -80,7 +80,8 @@ created: 2026-11-29
 - AC-1 (REQ-1): 지운 7개 경로에 대해 아무것도 나오지 않아요.
   verify: `git ls-files tools/source_manifest.py tools/build_folder.py tests/source_manifest_test.py tests/prop_manifest_test.py tests/build_folder_test.py tests/agents_local_build_folder_test.py tests/self_check_test.py`
 - AC-2 (REQ-2, REQ-3): 스크립트를 임시 저장소와 가짜 `cargo` 로 돌려, `manifest` 항목이 그 명령을 부르고, 명령이 실패하면(매니페스트가 낡음·없음) 마지막 줄이 `fail` 이며, 매니페스트가 없어도 `skip` 이 아니며, cargo 슬롯이 거절하면 `not_run` 이에요.
-  verify: `cargo nextest run --locked --offline --test self_check_script -E 'test(/^manifest_/)'`- AC-3 (REQ-4): 세 가지 호출(기본, `--pre-ready`, 모르는 인자 `--full-python`)에서 `python3` 가 한 번도 불리지 않고, `--full-python` 은 사용법 오류(종료 2)예요.
+  verify: `cargo nextest run --locked --offline --test self_check_script -E 'test(/^manifest_/)'`
+- AC-3 (REQ-4): 세 가지 호출(기본, `--pre-ready`, 모르는 인자 `--full-python`)에서 `python3` 가 한 번도 불리지 않고, `--full-python` 은 사용법 오류(종료 2)예요.
   verify: `cargo nextest run --locked --offline --test self_check_script -E 'test(/^no_python_/)'`
 - AC-4 (REQ-5): 항목 순서·한 줄씩 보고·실패해도 계속·65536 바이트 경계·`skip`·`dry-run`·`dirty`·`fmt-ops`·`diff-check`·cargo 슬롯 거절은 not_run·`--pre-ready`·검사 스크립트의 `CARGO_INCREMENTAL=0`·검사 스크립트와 문서가 `CARGO_TARGET_DIR` 를 정하지 않기를 Rust 테스트가 확인해요.
   verify: `cargo nextest run --locked --offline --test self_check_script`
@@ -97,21 +98,19 @@ created: 2026-11-29
 
 ## Scope
 
-- write(삭제): 위 표의 7개 파일
-- write: `tools/self_check.sh`, `tools/local_check.sh`(빌드 폴더 주석), `tools/review_checklist.json`(manifest 충돌 항목의 명령), `tests/self_check_script.rs`(새 파일), `tests/skill_manifest_cli.rs`(테스트 1개)
+- write: `tools/source_manifest.py`, `tools/build_folder.py`, `tests/source_manifest_test.py`, `tests/prop_manifest_test.py`, `tests/build_folder_test.py`, `tests/agents_local_build_folder_test.py`, `tests/self_check_test.py`
+- write: `tools/self_check.sh`, `tools/local_check.sh`, `tools/review_checklist.json`, `tests/self_check_script.rs`, `tests/skill_manifest_cli.rs`
 - write: `docs/ci-rc-ci-spec.md`, `docs/design-review/appendix/operations/manifest_merge_driver.md`, `docs/design-review/appendix/operations/skill_manifest.md`
 - write: `tests/skill_text_citations.rs`, `tests/cli_text_citations.rs`, `tests/fixtures/state_folder_literals/allow.tsv`
-- write(주석만): `tests/agent_defs_package.rs`, `tests/manifest_merge_driver_cli.rs`, `tests/source_manifest_facts.rs`, `src/lane_env.rs`, `src/optimize.rs`
-- write(줄 리스): `tools/repo_scans.json`, 필요하면 `tests/areas.toml`
+- write: `tests/agent_defs_package.rs`, `tests/manifest_merge_driver_cli.rs`, `tests/source_manifest_facts.rs`, `src/lane_env.rs`, `src/optimize.rs`
+- write: `tools/repo_scans.json`, `tests/areas.toml`
 - write: `.moai/specs/SPEC-20261129-manifest-python-removal/`
 - forbidden: `.github/**`, `tools/protected_checks.json`, `tools/ci_scope.py`, `tools/check_guard.py`, `src/gate.rs`, `skills/**`
-- tier: 2(`tools/self_check.sh`·`tools/repo_scans.json`·`tools/review_checklist.json` 은 보호 목록에 있어요)
-- 전제: 앞 조각이 랜딩돼 있어야 해요(`moai skill-manifest` 와 `tests/skill_manifest_cli.rs`)
 
 ## Plan
 
-1. 사용자 승인.
-2. 앞 조각이 들어간 tip 에서 워크트리를 만들어요.
+1. 사용자 승인. tier 2 예요(`tools/self_check.sh`, `tools/repo_scans.json`, `tools/review_checklist.json` 은 보호 목록에 있어요).
+2. 앞 조각이 랜딩돼 `moai skill-manifest` 와 `tests/skill_manifest_cli.rs` 가 들어간 tip 에서 워크트리를 만들어요. 쓰기 범위의 첫 줄 7개는 삭제이고, `local_check.sh` 는 빌드 폴더 주석만, `review_checklist.json` 은 매니페스트 충돌 항목의 명령만, `agent_defs_package.rs`·`manifest_merge_driver_cli.rs`·`source_manifest_facts.rs`·`lane_env.rs`·`optimize.rs` 는 주석만 바꿔요. `tools/repo_scans.json` 과 `tests/areas.toml` 은 공유 파일이라 줄 리스로 써요(`areas.toml` 은 새 테스트 파일에 필요할 때만).
 3. RED: `tests/self_check_script.rs` 를 써요. 새 동작을 읽는 테스트(`manifest_`, `no_python_`)는 지금 스크립트에서 실패해야 해요. 옮기는 테스트는 지금도 통과해야 해요.
 4. `self_check.sh` 를 고치고, 파일을 지우고, 표·목록·문서를 고쳐요.
 5. 새 guard 테스트마다 뮤턴트를 돌려 READY 에 `guard-mutant:` 줄을 적어요.
