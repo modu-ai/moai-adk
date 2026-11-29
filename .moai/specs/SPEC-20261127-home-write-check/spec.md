@@ -283,9 +283,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-5: not_met — verify 테스트(호출 14개)는 통과해요. 하지만 `ledger-recover-plan` 은 거절 HOME 에서 기존 레저 거절로 멈춰요(이 SPEC 전부터의 동작이에요. `src/ledger_recover.rs` 의 `gather` 가 먼저 부르는 `src/ledger/recover.rs` 의 `queries` 와 그 뒤의 `prepare` 가 둘 다 `check_ready` 를 불러요. 코드로 읽었고 안 돌렸어요). 다른 `*-plan` 명령 대부분은 테스트 행이 아니에요. 질문은 카드에 있어요(노트 11454)
 - AC-6: met
 - AC-7: not_met — 조각 4 의 명령은 아직 다루지 않았어요
-- AC-8: met — 거절 글은 그대로이고 기존 `ledger_open` 테스트 26개가 통과해요(커밋 전 작업 트리에서 돌린 기록). `tests/card/ledger_open.rs` 의 단언 한 곳은 의도해서 바꿨어요(아래)
+- AC-8: met — 거절 글은 그대로이고 기존 `ledger_open` 테스트 26개가 통과해요(`6f99068490` 의 `check affected` 로그). `tests/card/ledger_open.rs` 의 단언 한 곳은 의도해서 바꿨어요(아래)
 - AC-9: met
-- AC-10: met
+- AC-10: not_met — verify 테스트는 통과하고 스캔은 레지스트리에 있어요. 하지만 체크인된 소스가 표와 같지 않아요: `6f99068490` 에서 `--no-capture` 로 돌리면 관찰 줄이 36개예요(아래)
 - AC-11: not_run — 그 이름의 테스트가 아직 없어요
 - AC-12: not_run — 카드 전체의 마지막 판정이고 조각 4~5 가 남았어요
 - AC-13: met
@@ -311,6 +311,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 조각 3 에서 드러난 것과 빈틈:
 
+- 소스 스캔의 관찰 줄(`6f99068490`): 36개예요. 검사를 부르지 않는 입구 행 4개(enforce 였다면 막았을 수: `edit_diagnostics.rs lock_dir`, `home_state_retire.rs apply`·`revert`, `hooks.rs home_area_dir`), 아직 읽지 않은 행 30개, 표에 없는 사용 1개(`hook_config.rs load_in`)와 소스에 없는 표 행 1개(`hook_config.rs load`)예요. 뒤의 둘은 표의 함수 이름이 틀린 것으로 보여요. 나머지의 오탐 분류는 하지 않았어요. 조각 4~5 가 맡아요.
 - 레저가 없는 거절 HOME 이나 HOME 폴더가 없을 때, card 쓰기가 이제 등록 안내 대신 `home_not_ready` 로 답해요. 어느 쪽이든 아무것도 쓰지 않아요. `.moai` 가 링크면 전처럼 링크 거절이 먼저예요.
 - `moai card sweep --dry-run` 은 레저를 쓰기용으로 열어서 거절 HOME 에서는 이제 거절돼요(D-16). 따로 테스트로 돌리지는 않았어요.
 - claim 저널은 HOME 으로 옮겨진 것만 검사해요. 클론 쪽 저널은 검사하지 않아요.
