@@ -108,6 +108,7 @@ fn said(out: &std::process::Output) -> String {
 /// SPEC revision 3 REQ-2, REQ-5: `generation-apply` plans again before it writes, so a link made
 /// after the plan is refused as a stale plan (or, when it appears later, as a link conflict);
 /// either way nothing is written through it.
+#[cfg(unix)]
 fn assert_refused_for_the_link(out: &std::process::Output) {
     let text = said(out);
     assert!(

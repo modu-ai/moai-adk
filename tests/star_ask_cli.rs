@@ -38,6 +38,8 @@ fn make_executable(path: &Path) {
         perms.set_mode(0o755);
         fs::set_permissions(path, perms).unwrap();
     }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn star_ask(home: &TempHome, gh: &Path) -> Value {
@@ -193,6 +195,7 @@ fn dismiss_on_a_read_only_home_reports_the_refused_write() {
     let home = TempHome::new();
     let v = dismiss(&home);
     assert_eq!(v["dismissed"]["written"], json!(true), "{v}");
+    #[cfg(unix)]
     let state = home.path().join(moai_cli::home_root::MOAI_DIR);
     #[cfg(unix)]
     {

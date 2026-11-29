@@ -271,6 +271,8 @@ fn build(slot: &Path, rel: &str, o: &Prep) -> Result<Value> {
     let status = child
         .wait()
         .map_err(|e| format!("audit-prep: waiting for cargo failed ({e})"))?;
+    // The guard off unix holds nothing and has no `Drop`.
+    #[cfg(unix)]
     drop(held);
     let code = status.code().unwrap_or(-1);
     let count = |keep: &dyn Fn(&Value) -> bool| units.iter().filter(|u| keep(u)).count();

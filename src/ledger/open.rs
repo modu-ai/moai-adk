@@ -142,10 +142,10 @@ pub fn open_read_only_within(
 /// Opens an existing ledger for writing. Creates no folder and no ledger file. A ledger made
 /// before the `card.landed` exception of the done guard is first given the current trigger, with
 /// a backup copy beside it ([`migrate::upgrade_done_guard`]); the open fails, and the ledger is
-/// left as it was, when that cannot be done.
+/// left as it was, when that cannot be done. A HOME that [`check_ready`] refuses is not opened.
 pub fn open_write(home: &Path, project_id: &str) -> Result<WriteLedger, LedgerError> {
     let path = location::ledger_path(home, project_id)?;
-    super::folders::refuse_links(home, project_id)?;
+    check_ready(home, project_id)?;
     let (mut conn, _) = open_at(&path, project_id, true)?;
     let done_guard_upgrade =
         migrate::upgrade_done_guard(&mut conn, &path)?.map(|upgraded| upgraded.backup);

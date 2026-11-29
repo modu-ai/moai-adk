@@ -58,6 +58,7 @@ pub fn run(input: &Value, cwd: &Path, rule: &EditRule) -> Option<String> {
     let argv = &rule.checkers.iter().find(|(e, _)| *e == ext)?.1;
     let name = checker_name(&argv[0]);
     let shown = rel.to_string_lossy().into_owned();
+    #[cfg(unix)]
     let _lock = match lock(&root) {
         Lock::Busy => {
             return Some(format!(
@@ -68,6 +69,8 @@ pub fn run(input: &Value, cwd: &Path, rule: &EditRule) -> Option<String> {
         Lock::Held(f) => Some(f),
         Lock::None => None,
     };
+    #[cfg(not(unix))]
+    let _lock = lock(&root);
     let ran = run_checker(argv, &root, &rel, Duration::from_secs(rule.timeout_secs));
     Some(render(&ran, &name, &shown, &root, rule)).filter(|s| !s.is_empty())
 }
@@ -137,7 +140,9 @@ fn checker_name(program: &str) -> String {
 }
 
 enum Lock {
+    #[cfg(unix)]
     Held(std::fs::File),
+    #[cfg(unix)]
     Busy,
     /// No lock could be made (not unix, or the lock file could not be opened): run anyway.
     None,
@@ -147,6 +152,7 @@ enum Lock {
 /// audit N3: not the shared temporary folder), made with mode 0700 when the state folder is
 /// there. `None` when HOME is unset, the state folder is missing or not a real folder, or a link
 /// or a non-folder stands at either place: then the check runs without a lock.
+#[cfg(unix)]
 fn lock_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
     let state = crate::home_root::path(&home);

@@ -1234,6 +1234,7 @@ pub fn apply_for(
     plan_digest: &str,
     permission: &str,
 ) -> Result<Value> {
+    crate::home_write::check(home)?;
     validate_permission(permission)?;
     let fresh = plan_for(home, package, only)?;
     if fresh.plan_digest != plan_digest {
@@ -1494,6 +1495,7 @@ pub fn revert_in(
     receipt_id: &str,
     permission: &str,
 ) -> Result<Value> {
+    crate::home_write::check(home)?;
     validate_permission(permission)?;
     if !receipt_id_ok(receipt_id) {
         return Err("unknown style receipt id".into());

@@ -455,6 +455,7 @@ pub fn apply_with(
     plan_digest: &str,
     permission: &str,
 ) -> Result<serde_json::Value> {
+    crate::home_write::check(home)?;
     validate_permission(permission)?;
     let (fresh, folders) = plan_inner(home, package, only, opts)?;
     if fresh.plan_digest != plan_digest {
@@ -532,6 +533,7 @@ pub fn revert_in(
     receipt_id: &str,
     permission: &str,
 ) -> Result<serde_json::Value> {
+    crate::home_write::check(home)?;
     validate_permission(permission)?;
     if !receipt_id_ok(receipt_id) {
         return Err("unknown routing receipt id".into());

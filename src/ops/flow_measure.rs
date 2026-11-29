@@ -16,7 +16,11 @@ use std::path::PathBuf;
 /// Both modes also split each landing into the parts `join`, `slot_wait`, `check`, `test`,
 /// `preflight`, `ledger_write` and `push`, from the ledger, git and the summary logs `card
 /// land-batch` left under `target/land-batch/` of the primary checkout. A part with no source gives
-/// `not_read` with the reason; `slot_wait` and `test` are recorded nowhere and are inside `check`.
+/// `not_read` with the reason. `slot_wait` (queue wait plus CPU headroom wait) and `test` (wall
+/// time of the test step, the build of the test binaries included) come from the time record
+/// `<stem>.times.json` beside the batch log taken as the end of the check; both lie inside `check`
+/// and are not part of the sum of `join`, `check`, `preflight` and `ledger_write`. They are not read
+/// when that record is missing, cannot be read, holds null for the part or is older than its log.
 /// A window summarises each part, with percentiles only for five samples or more.
 ///
 /// The answer is JSON; its `table` lines are the same numbers for a person

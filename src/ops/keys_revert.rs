@@ -22,5 +22,6 @@ pub struct Args {
 pub const OPERATION: &str = "keys.revert";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
+    moai_cli::home_write::check(&args.home)?;
     moai_cli::update_keys::revert(&args.home, &args.receipt, &args.permission_reference)
 }

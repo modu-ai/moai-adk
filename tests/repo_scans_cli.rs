@@ -8,6 +8,9 @@
 //! cases of that module (they read `tools/repo_scans.json` and scan the repository's test files)
 //! are in `tests/repo_scans_table.rs`, because they test the table, not the binary.
 
+// Uses the Unix-only `common::pty` helpers.
+#![cfg(unix)]
+
 mod common;
 use common::git::git_in;
 use common::pty::{env_with, piped_with, Env, Seen};

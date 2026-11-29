@@ -477,7 +477,10 @@ pub fn plan(home: &Path, moai_home: Option<&str>, now: &str) -> Result<Value, St
 }
 
 fn make_dir(p: &Path) -> Result<(), String> {
+    #[cfg(unix)]
     let mut b = fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let b = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(p).map_err(|e| format!("{}: {e}", p.display()))

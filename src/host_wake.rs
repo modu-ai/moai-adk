@@ -410,6 +410,7 @@ mod tests {
     }
 
     /// One config root whose single session names the given socket path.
+    #[cfg(unix)]
     fn one_peer_config(socket: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join("sessions");

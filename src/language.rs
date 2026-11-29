@@ -340,6 +340,7 @@ pub fn set_home_if_absent(home: &std::path::Path, code: &str) -> Result<Value> {
 fn set_home_mode(home: &std::path::Path, code: &str, replace: bool) -> Result<Value> {
     use std::fs;
     use std::io::ErrorKind::{AlreadyExists, NotFound};
+    crate::home_write::check(home)?;
     if !is_code(code) {
         return Err(INVALID.into());
     }

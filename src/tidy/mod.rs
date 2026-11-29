@@ -9,11 +9,14 @@
 //! archives or deletes the picked items of a fresh plan, the second puts archived files back.
 //! Both follow no link, start no command and change nothing outside the folder.
 
+#[cfg(unix)]
 pub mod apply;
+#[cfg(unix)]
 pub mod archive;
 pub mod inventory;
 pub mod memory;
 pub mod plan;
+#[cfg(unix)]
 pub mod restore;
 pub mod rules;
 
@@ -21,6 +24,41 @@ use inventory::Limits;
 use rules::Thresholds;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+/// What `tidy-apply`, `tidy-restore` and the update's tidy step answer where they are not
+/// supported (every target but Unix): the writing modules are not built there at all.
+pub const UNSUPPORTED: &str = "tidy writes are not supported on this system; nothing changed";
+
+/// The apply of a target without the writing modules: it refuses before reading or writing.
+#[cfg(not(unix))]
+pub mod apply {
+    use super::{Options, UNSUPPORTED};
+    use serde_json::Value;
+    use std::path::Path;
+
+    pub struct Request<'a> {
+        pub picks: &'a [String],
+        pub confirm: &'a str,
+        pub permission: &'a str,
+    }
+
+    pub fn apply(_: &Path, _: &Options, request: &Request) -> Result<Value, String> {
+        let _ = (request.picks, request.confirm, request.permission);
+        Err(UNSUPPORTED.into())
+    }
+}
+
+/// The restore of a target without the writing modules: it refuses before reading or writing.
+#[cfg(not(unix))]
+pub mod restore {
+    use super::UNSUPPORTED;
+    use serde_json::Value;
+    use std::path::Path;
+
+    pub fn restore(_: &Path, _: &str, _: &[String], _: &str) -> Result<Value, String> {
+        Err(UNSUPPORTED.into())
+    }
+}
 
 /// Default entries visited below one top-level entry.
 pub const DEFAULT_ENTRY_LIMIT: usize = 200_000;
@@ -71,6 +109,7 @@ fn scan(home: &Path, opts: &Options) -> Result<inventory::Scan, String> {
 
 /// The path and a directory handle of `<home>/.moai` itself; a link there is refused. The
 /// operations that write go through this handle, so no link below it is followed.
+#[cfg(unix)]
 fn open_moai(home: &Path) -> Result<(PathBuf, cap_std::fs::Dir), String> {
     use cap_fs_ext::DirExt;
     let path = home.join(crate::home_root::MOAI_DIR);

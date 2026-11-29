@@ -92,7 +92,10 @@ pub fn fits(root: &Path, work: &Path) -> Result<PathBuf, String> {
 /// `mkdir` with mode 0700 that fails when the name exists, whatever it is (a folder, a file or a
 /// link, a dangling one too).
 fn make_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
     let mut b = std::fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let b = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
