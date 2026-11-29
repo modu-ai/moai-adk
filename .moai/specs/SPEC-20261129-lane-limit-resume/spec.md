@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261129-lane-limit-resume
 title: "A lane stopped by a GLM usage limit is handed to the leader once, after the reset instant, and never while its screen asks for a choice"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-29
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문에서 직접 고른 답(리더의 카드 decision 노트 11376, ref note:191:5c95bf40204b3e91c7e8caa67bbb2a86): \"승인 (추천)\" — \"이 digest의 글대로 구현해요. 테스트는 가짜 orca와 화면 픽스처로만 하고, 실제 세션에는 보내지 않아요.\" 레인 moai-adk-agent-hana 가 리더 요청으로 그 노트를 옮겨 적었어요"
+  digest: "sha256:40427d5d472b7b74fcf8dc5da5a6ff6205766af52c17d0311875652f10eee532"
 parent: SPEC-20261119-lane-screen-scan
 ---
 
