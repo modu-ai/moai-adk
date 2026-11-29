@@ -595,3 +595,394 @@ fn a_bad_argument_is_refused_by_name_and_writes_nothing() {
     }
     assert_eq!(w.home.snapshot(), before, "a refusal wrote something");
 }
+
+// ---- landing parts (SPEC-20261129-flow-measure-landing-parts) ------------------------------
+
+/// The start of the git fixtures: a time git reads as an epoch.
+const T: i64 = 1_700_000_000;
+
+const FLOW_PROFILE: &str = r#"{"schema_version": 1, "project_id": "demo", "purpose": "fixture", "tools": ["rust"], "development_methods": ["sdd"], "hosts": ["claude"], "work_flow": {"flow": "next-flow", "integration_branch": "integ"}}"#;
+
+const IDENT: [&str; 4] = [
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+];
+
+fn write_profile(project: &std::path::Path) {
+    let state = project.join(moai_cli::PROJECT_STATE_DIR);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("project.yaml"), FLOW_PROFILE).unwrap();
+}
+
+/// A project whose profile names the integration branch `integ`.
+fn flow_world() -> World {
+    let w = world();
+    write_profile(&w.project);
+    git(&w.project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
+    w
+}
+
+impl World {
+    /// A commit with the empty tree, these parents and this committer time.
+    fn commit(&self, at: i64, message: &str, parents: &[&str]) -> String {
+        let tree = git(&self.project, &["hash-object", "-t", "tree", "/dev/null"]);
+        let mut cmd = common::git::command();
+        cmd.args(IDENT)
+            .args(["commit-tree", tree.as_str(), "-m", message]);
+        for parent in parents {
+            cmd.args(["-p", parent]);
+        }
+        cmd.current_dir(&self.project)
+            .env("GIT_AUTHOR_DATE", format!("{at} +0000"))
+            .env("GIT_COMMITTER_DATE", format!("{at} +0000"));
+        let out = cmd.output().expect("spawn git");
+        assert!(out.status.success(), "{}", text(&out));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// One ref update with a reflog line of this time and this reason.
+    fn update_ref(&self, at: i64, name: &str, sha: &str, reason: &str) {
+        let mut args = IDENT.to_vec();
+        args.extend_from_slice(&["update-ref", "--create-reflog", "-m", reason, name, sha]);
+        common::git::git_pinned(&self.project, &args, Some(&at.to_string()));
+    }
+
+    /// The summary log `card land-batch` leaves: named by the last join, written at `end`.
+    fn batch_log(&self, base: &str, last: &str, number: u32, end: i64, result: &str) {
+        let dir = self.project.join("target/land-batch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{}-{number}.log", &last[..12]));
+        std::fs::write(
+            &path,
+            format!(
+                "check-affected base={} head={} targets=3 test=0 result={result}\n",
+                &base[..12],
+                &last[..12]
+            ),
+        )
+        .unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(end as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    fn land_started(&self, card: i64, at: i64, tip: &str, head: &str) {
+        self.event(
+            Some(card),
+            "card.land_started",
+            "leader",
+            at,
+            &json!({"branch": "integ", "tip": tip, "head": head, "by": "leader"}),
+        );
+    }
+
+    /// `card.landed` as the product writes it: `tip` is the tip after the move.
+    fn landed_head(&self, card: i64, at: i64, head: &str) {
+        self.event(
+            Some(card),
+            "card.landed",
+            "leader",
+            at,
+            &json!({"head": head, "tip": head, "via": "finish"}),
+        );
+    }
+
+    fn window(&self) -> Value {
+        let now = (T + 10_000).to_string();
+        result(&self.run(&["--hours", "24", "--now", &now]))
+    }
+}
+
+/// The two heads of the batch fixture, in landing order.
+struct Batch {
+    tip: String,
+    first: String,
+    second: String,
+}
+
+/// C-1 passed at T+100, C-2 at T+200; both were joined at T+300, the batch check ended at T+900,
+/// C-1 landed T+920..T+923 and C-2 T+930..T+931.
+fn batch_fixture(w: &World) -> Batch {
+    let tip = w.commit(T - 1000, "base", &[]);
+    let a = w.commit(T - 500, "lane a", &[&tip]);
+    let b = w.commit(T - 400, "lane b", &[&tip]);
+    let first = w.commit(T + 300, "join a", &[&tip, &a]);
+    let second = w.commit(T + 300, "join b", &[&first, &b]);
+    w.update_ref(T + 931, "refs/heads/integ", &second, "landing");
+    for (card, head, pass) in [(1, &a, T + 100), (2, &b, T + 200)] {
+        w.card(card, "done");
+        w.verdict(card, true, head, pass);
+    }
+    w.batch_log(&tip, &second, 1, T + 900, "PASS");
+    w.land_started(1, T + 920, &tip, &first);
+    w.landed_head(1, T + 923, &first);
+    w.land_started(2, T + 930, &first, &second);
+    w.landed_head(2, T + 931, &second);
+    Batch { tip, first, second }
+}
+
+/// The landing row of `card` in a list of landing rows.
+fn row<'a>(landings: &'a Value, card: &str) -> &'a Value {
+    landings
+        .as_array()
+        .expect("landings")
+        .iter()
+        .find(|l| l["card"] == json!(card))
+        .unwrap_or_else(|| panic!("no landing of {card}: {landings}"))
+}
+
+fn secs(row: &Value, part: &str) -> Value {
+    assert!(row["parts"][part].is_object(), "no part `{part}`: {row}");
+    row["parts"][part]["sec"].clone()
+}
+
+/// The reason of a part that must not carry a number.
+fn not_read(row: &Value, part: &str) -> String {
+    assert_eq!(secs(row, part), Value::Null, "`{part}` has a number: {row}");
+    row["parts"][part]["not_read"]
+        .as_str()
+        .unwrap_or_else(|| panic!("`{part}` gives no reason: {row}"))
+        .to_string()
+}
+
+#[test]
+fn landing_parts_of_a_batch_add_up_to_pass_to_landed() {
+    let w = flow_world();
+    let batch = batch_fixture(&w);
+
+    let r = w.window();
+    let landings = &r["window"]["landings"];
+    for (card, head, want, total) in [
+        ("C-1", &batch.first, [200, 600, 20, 3], 823),
+        ("C-2", &batch.second, [100, 600, 30, 1], 731),
+    ] {
+        let l = row(landings, card);
+        assert_eq!(l["head"], json!(head), "{l}");
+        assert_eq!(l["pass_to_landed_sec"], json!(total), "{l}");
+        let names = ["join", "check", "preflight", "ledger_write"];
+        let got: Vec<Value> = names.iter().map(|p| secs(l, p)).collect();
+        assert_eq!(got, want.map(|s| json!(s)).to_vec(), "{l}");
+        assert_eq!(want.iter().sum::<i64>(), total, "{l}");
+        for part in ["slot_wait", "test"] {
+            let why = not_read(l, part);
+            assert!(
+                why.contains("not recorded") && why.contains("check"),
+                "{part}: {why}"
+            );
+        }
+    }
+
+    // The named cards carry the same rows, and the table lines name them.
+    let r = result(&w.run(&["C-1"]));
+    let mine = &r["cards"][0]["landings"];
+    assert_eq!(secs(row(mine, "C-1"), "check"), json!(600), "{r}");
+    let table = r["table"].to_string();
+    assert!(
+        table.contains("join 200 s") && table.contains("slot_wait -"),
+        "{table}"
+    );
+}
+
+#[test]
+fn landing_parts_push_ends_at_the_first_push_that_holds_the_head() {
+    let w = flow_world();
+    let batch = batch_fixture(&w);
+    let remote = "refs/remotes/origin/integ";
+    let side = w.commit(T + 10, "elsewhere", &[&batch.tip]);
+    w.update_ref(T + 800, remote, &batch.tip, "update by push");
+    // A push that does not hold the head and a fetch that does are not the push of the landing.
+    w.update_ref(T + 924, remote, &side, "update by push");
+    w.update_ref(T + 925, remote, &batch.second, "fetch: fast-forward");
+    w.update_ref(T + 926, remote, &batch.tip, "fetch: forced-update");
+    w.update_ref(T + 940, remote, &batch.second, "update by push");
+
+    let r = w.window();
+    let landings = &r["window"]["landings"];
+    assert_eq!(secs(row(landings, "C-1"), "push"), json!(17), "{r}");
+    assert_eq!(secs(row(landings, "C-2"), "push"), json!(9), "{r}");
+
+    // No remote-tracking ref at all: the push is not read.
+    let w = flow_world();
+    batch_fixture(&w);
+    let r = w.window();
+    let why = not_read(row(&r["window"]["landings"], "C-1"), "push");
+    assert!(why.contains("update by push"), "{why}");
+}
+
+#[test]
+fn landing_parts_not_read_say_why_and_are_never_zero() {
+    let w = flow_world();
+    let tip = w.commit(T - 1000, "base", &[]);
+    let heads: Vec<String> = (1..=4)
+        .map(|n| w.commit(T - 500 + n, &format!("lane {n}"), &[&tip]))
+        .collect();
+    for (card, head) in (1..=4).zip(&heads) {
+        w.card(card, "done");
+        w.verdict(card, true, head, T + 100);
+    }
+    // C-1: joined, but its check left only a FAIL line.
+    let join1 = w.commit(T + 300, "join 1", &[&tip, &heads[0]]);
+    w.batch_log(&tip, &join1, 1, T + 900, "FAIL");
+    w.land_started(1, T + 920, &tip, &join1);
+    w.landed_head(1, T + 921, &join1);
+    // C-2: the audited head stood on the tip, so no join commit was made.
+    w.batch_log(&tip, &heads[1], 1, T + 900, "PASS");
+    w.land_started(2, T + 910, &tip, &heads[1]);
+    w.landed_head(2, T + 911, &heads[1]);
+    // C-3: joined and checked, but the ledger has no `card.land_started`.
+    let join3 = w.commit(T + 300, "join 3", &[&tip, &heads[2]]);
+    w.batch_log(&tip, &join3, 1, T + 900, "PASS");
+    w.landed_head(3, T + 930, &join3);
+    // C-4: the log was written after the landing started.
+    let join4 = w.commit(T + 300, "join 4", &[&tip, &heads[3]]);
+    w.batch_log(&tip, &join4, 1, T + 5000, "PASS");
+    w.land_started(4, T + 940, &tip, &join4);
+    w.landed_head(4, T + 941, &join4);
+
+    let r = w.window();
+    let landings = &r["window"]["landings"];
+    let c1 = row(landings, "C-1");
+    assert_eq!(secs(c1, "join"), json!(200), "{c1}");
+    assert_eq!(secs(c1, "ledger_write"), json!(1), "{c1}");
+    for part in ["check", "preflight"] {
+        let why = not_read(c1, part);
+        assert!(why.contains("no passing batch log"), "{part}: {why}");
+    }
+    let c2 = row(landings, "C-2");
+    assert!(not_read(c2, "join").contains("no join commit"), "{c2}");
+    assert!(not_read(c2, "check").contains("no join commit"), "{c2}");
+    assert_eq!(secs(c2, "preflight"), json!(10), "{c2}");
+    let c3 = row(landings, "C-3");
+    assert_eq!(secs(c3, "check"), json!(600), "{c3}");
+    for part in ["preflight", "ledger_write"] {
+        let why = not_read(c3, part);
+        assert!(why.contains("card.land_started"), "{part}: {why}");
+    }
+    let c4 = row(landings, "C-4");
+    for part in ["check", "preflight"] {
+        let why = not_read(c4, part);
+        assert!(why.contains("out of order"), "{part}: {why}");
+    }
+
+    // A folder git does not know: the ledger parts stay, the git parts give the reason.
+    let w = {
+        let home = TempHome::new();
+        let project = home.project("demo");
+        write_profile(&project);
+        ledger::register(home.path(), "demo").unwrap();
+        World {
+            home,
+            project,
+            events: Cell::new(0),
+        }
+    };
+    let head = head_of(7, 1);
+    w.card(7, "done");
+    w.verdict(7, true, &head, T + 100);
+    w.land_started(7, T + 200, &head_of(0, 0), &head);
+    w.landed_head(7, T + 203, &head);
+    let r = w.window();
+    let c7 = row(&r["window"]["landings"], "C-7");
+    assert_eq!(secs(c7, "ledger_write"), json!(3), "{c7}");
+    assert_eq!(c7["pass_to_landed_sec"], json!(103), "{c7}");
+    for part in ["join", "check", "preflight", "push"] {
+        assert!(not_read(c7, part).contains("git"), "{part}: {c7}");
+    }
+}
+
+#[test]
+fn landing_parts_summary_gives_percentiles_only_for_five_samples() {
+    let w = flow_world();
+    let tip = w.commit(T - 1000, "base", &[]);
+    for card in 1..=5i64 {
+        let lane = w.commit(T - 500 + card, &format!("lane {card}"), &[&tip]);
+        w.card(card, "done");
+        w.verdict(card, true, &lane, T + 100);
+        // The fifth head lands without a join commit: `join` has four samples.
+        let head = if card < 5 {
+            w.commit(T + 100 + 10 * card, &format!("join {card}"), &[&tip, &lane])
+        } else {
+            lane.clone()
+        };
+        w.land_started(card, T + 1000, &tip, &head);
+        w.landed_head(card, T + 1000 + card, &head);
+    }
+
+    let r = w.window();
+    let parts = &r["window"]["parts"];
+    let write = &parts["ledger_write"];
+    assert_eq!(
+        (&write["n"], &write["p50_sec"], &write["p90_sec"]),
+        (&json!(5), &json!(3), &json!(5)),
+        "{parts}"
+    );
+    assert!(write.get("too_few").is_none(), "{write}");
+    for (name, n) in [("join", 4), ("check", 0), ("slot_wait", 0), ("push", 0)] {
+        let s = &parts[name];
+        assert_eq!(s["n"], json!(n), "{name}: {parts}");
+        assert_eq!(s["p50_sec"], Value::Null, "{name}: {s}");
+        assert_eq!(s["p90_sec"], Value::Null, "{name}: {s}");
+        assert!(
+            s["too_few"].as_str().is_some_and(|t| t.contains('5')),
+            "{name}: {s}"
+        );
+    }
+    let table = r["table"].to_string();
+    assert!(
+        table.contains("ledger_write  n=5  P50 3 s  P90 5 s"),
+        "{table}"
+    );
+    assert!(table.contains("join  n=4  too few"), "{table}");
+}
+
+#[test]
+fn landing_parts_from_a_linked_worktree_read_the_primary_logs_and_write_nothing() {
+    let w = flow_world();
+    let batch = batch_fixture(&w);
+    w.update_ref(
+        T + 940,
+        "refs/remotes/origin/integ",
+        &batch.second,
+        "update by push",
+    );
+    let linked = w.home.path().join("work/linked");
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+            &batch.second,
+        ],
+    );
+    write_profile(&linked);
+
+    let before = w.home.snapshot();
+    let out = w
+        .home
+        .command(&[
+            "flow-measure",
+            "--project",
+            linked.to_str().unwrap(),
+            "--hours",
+            "24",
+            "--now",
+            &(T + 10_000).to_string(),
+        ])
+        .output()
+        .unwrap();
+    let r = result(&out);
+    let c1 = row(&r["window"]["landings"], "C-1");
+    assert_eq!(secs(c1, "check"), json!(600), "{c1}");
+    assert_eq!(secs(c1, "push"), json!(17), "{c1}");
+    assert_eq!(r["writes"], json!(false));
+    assert_eq!(w.home.snapshot(), before, "the measure changed a file");
+}
