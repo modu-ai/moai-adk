@@ -18,6 +18,8 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod tidy;
+
 /// What happened to the question on this run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -1446,6 +1448,8 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
         );
         rows.push(row(Mark::Update, w(lang, W::GitHooks).into(), text));
     }
+    // SPEC-20261128-home-tidy-update-step: what `--confirm-tidy` can run (never by the y).
+    rows.extend(tidy::check_row(v, lang));
     rows
 }
 
@@ -2412,6 +2416,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
             o.status(Mark::Skip, w(lang, W::NotWritten));
             o.cleanup_next(result);
             o.home_next(result);
+            o.tidy_next(result);
             o.switch_next(result);
             o.git_hooks_next(result);
             o.conflict_next(result);
@@ -2477,6 +2482,8 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         o.cleanup_next(result);
         o.home_done(result, true);
         o.home_next(result);
+        o.tidy_done(result, true);
+        o.tidy_next(result);
         o.switch_done(result, true);
         o.switch_next(result);
         o.git_hooks_done(result, true);
@@ -2510,6 +2517,8 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
     o.cleanup_next(result);
     o.home_done(result, true);
     o.home_next(result);
+    o.tidy_done(result, true);
+    o.tidy_next(result);
     o.switch_done(result, true);
     o.switch_next(result);
     o.git_hooks_done(result, true);
@@ -2721,6 +2730,7 @@ fn applied(v: &Value, view: &View) -> String {
     bad |= !home_ok(v);
     bad |= !switch_ok(v);
     bad |= !git_hooks_ok(v);
+    bad |= !tidy::ok(v);
     // The run receipt has the last word on the head: a part left open or a file that does not
     // read back as written ends the run partly applied.
     if run.is_object() {
@@ -2776,6 +2786,8 @@ fn applied(v: &Value, view: &View) -> String {
     // A switch the update did not confirm still waits for its own token.
     o.switch_next(v);
     o.git_hooks_done(v, false);
+    // Its restore command is already among the revert lines above.
+    o.tidy_done(v, false);
     o.flow_rule_done(v);
     o.host_backup_done(v);
     o.models_done(v);

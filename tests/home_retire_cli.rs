@@ -6,6 +6,7 @@
 mod common;
 #[path = "common/spawn_cap.rs"]
 mod spawn_cap;
+use common::CleanEnv;
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -856,5 +857,282 @@ fn retire_preview_warns_that_the_markers_wait_only_while_an_entry_is_in_use() {
             .count(),
         1,
         "{busy}"
+    );
+}
+
+// ---- the Go session registry of a mixed HOME (SPEC-20261127-home-write-check revision 3) ----
+
+#[path = "update_adopt_cli/trees.rs"]
+#[allow(dead_code)] // this file copies a tree and uses none of the other helpers
+mod trees;
+
+const REGISTRY: &str = ".moai/state/active-sessions.json";
+const REGISTRY_ENTRY: &str = "state/active-sessions.json";
+const LOCK: &str = ".moai/state/active-sessions.json.lock";
+const OTHER_STATE: &str = ".moai/state/statusline.json";
+
+/// A `mixed` HOME whose only Go marker is the session registry, with its lock file (held by
+/// nobody) and another file in the shared `state` folder.
+fn mixed_registry_home() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    write(
+        &home,
+        ".moai/moai-cli.json",
+        r#"{"schema_version":1,"generation":"moai-cli"}"#,
+    );
+    write(&home, REGISTRY, "[]");
+    write(&home, LOCK, "");
+    write(&home, OTHER_STATE, "mine\n");
+    write(&home, ".moai/cache/a.bin", "x");
+    (dir, home)
+}
+
+fn read(p: &Path) -> String {
+    fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+fn lists_for_retire(plan: &Value, name: &str) -> bool {
+    plan["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == name && e["action"] == "retire")
+}
+
+/// AC-20: `moai update --confirm-home` moves the registry file alone out of the shared `state`
+/// folder, and the HOME then takes `moai update --confirm`.
+#[test]
+fn the_home_part_retires_the_go_session_registry_of_a_mixed_home() {
+    let (_d, home) = mixed_registry_home();
+    let build = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(build.path()).unwrap().join("versions/v1");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    let exe = root.join("bin/moai");
+    common::copy_executable(Path::new(BIN), &exe);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    trees::copy_tree(&repo.join("skills/moai"), &root.join("skills/moai"));
+    trees::copy_tree(&repo.join("agents"), &root.join("agents"));
+    let update = |args: &[&str]| -> Value {
+        let _permit = spawn_cap::acquire();
+        let out = Command::new(&exe)
+            .args(args)
+            .clean_env()
+            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("HOME", &home)
+            .env("LC_ALL", "C")
+            .current_dir(&home)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        assert!(
+            out.status.success() && v["ok"] == json!(true),
+            "{args:?}: {v}"
+        );
+        v["result"].clone()
+    };
+
+    let p = update(&["update"]);
+    let token = p["home"]["confirm_token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no home token: {p}"));
+    update(&["update", "--confirm-home", token]);
+
+    let folder = fs::read_dir(retired(&home))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert_eq!(read(&folder.join(REGISTRY_ENTRY)), "[]");
+    assert!(!home.join(REGISTRY).exists());
+    assert_eq!(read(&home.join(LOCK)), "");
+    assert_eq!(read(&home.join(OTHER_STATE)), "mine\n");
+
+    let p = update(&["update"]);
+    update(&["update", "--confirm", p["plan_digest"].as_str().unwrap()]);
+}
+
+/// AC-21: a live Go session and one that cannot be judged stop the home part as a whole; while
+/// another entry is in use the registry waits with the other marker holders.
+#[test]
+fn a_live_or_unjudged_go_session_keeps_the_registry() {
+    let (_d, home) = mixed_registry_home();
+    let quiet = plan(&home);
+    assert!(lists_for_retire(&quiet, REGISTRY_ENTRY), "{quiet}");
+    assert_eq!(act(&quiet, "state"), ("keep".into(), "shared_name".into()));
+
+    for label in ["live pid", "held lock", "registry that is not JSON"] {
+        let (_d, home) = mixed_registry_home();
+        let mut held = None;
+        match label {
+            "live pid" => write(
+                &home,
+                REGISTRY,
+                &format!(r#"[{{"pid":{}}}]"#, std::process::id()),
+            ),
+            "held lock" => {
+                let lock = fs::File::open(home.join(LOCK)).unwrap();
+                lock.lock().unwrap();
+                held = Some(lock);
+            }
+            _ => write(&home, REGISTRY, "not json"),
+        }
+        let p = plan(&home);
+        assert_eq!(p["action"], json!("blocked"), "{label}: {p}");
+        let before = tree(&home);
+        let a = apply(&home, p["plan_digest"].as_str().unwrap());
+        assert_eq!(a["ok"], json!(false), "{label}: {a}");
+        assert_eq!(tree(&home), before, "{label}");
+        drop(held);
+    }
+
+    let (_d, home) = mixed_registry_home();
+    write(&home, ".moai/run/x.pid", "1\n");
+    let _busy = in_use(home.join(".moai/run"));
+    let p = plan(&home);
+    assert_eq!(act(&p, "run").0, "skip-in-use", "{p}");
+    assert_eq!(
+        act(&p, REGISTRY_ENTRY),
+        ("keep".into(), "marker_waits_for_in_use".into()),
+        "{p}"
+    );
+}
+
+/// The user's pick for revision 3 (card note 11307): the session registry alone never holds back
+/// `home-install`; only the home part of `moai update` retires it. A registry a program holds
+/// open makes the other marker holders wait, and those still hold the install back.
+#[test]
+fn the_install_waits_for_go_items_but_not_for_the_session_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    write(
+        &home,
+        ".moai/moai-cli.json",
+        r#"{"schema_version":1,"generation":"moai-cli"}"#,
+    );
+    write(&home, REGISTRY, "[]");
+    // The earlier state folder, so the install has something to move.
+    write(
+        &home.join(moai_cli::HOME_STATE_DIR),
+        "receipts/r.json",
+        "{}\n",
+    );
+    let install = || {
+        let h = home.to_str().unwrap();
+        let v = call(&["home-install-plan", "--home", h, "--now", NOW], &[]);
+        assert_eq!(v["ok"], json!(true), "{v}");
+        v["result"].clone()
+    };
+    let p = install();
+    assert_eq!(p["action"], json!("install"), "{p}");
+
+    // Another Go marker is a Go item still to retire.
+    write(
+        &home,
+        ".moai/user-assets.json",
+        r#"{"schema_version": 1, "files": {}}"#,
+    );
+    let p = install();
+    assert_eq!(p["blocks"], json!(["go_items_not_retired:1"]), "{p}");
+
+    // It waits while a program holds the registry open, and still holds the install back.
+    common::use_real_process_table();
+    let _tail = Kill(
+        Command::new("tail")
+            .arg("-f")
+            .arg(home.join(REGISTRY))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let retire = plan(&home);
+    assert_eq!(act(&retire, REGISTRY_ENTRY).0, "skip-in-use", "{retire}");
+    assert_eq!(
+        act(&retire, "user-assets.json"),
+        ("keep".into(), "marker_waits_for_in_use".into()),
+        "{retire}"
+    );
+    let p = install();
+    assert_eq!(p["blocks"], json!(["go_items_not_retired:1"]), "{p}");
+}
+
+/// AC-22: the revert puts the registry back, overwrites nothing and writes through no link; the
+/// home part moves nothing through a linked `state` folder or a linked registry.
+#[test]
+fn the_retire_revert_puts_the_registry_back_and_follows_no_link() {
+    use std::os::unix::fs::symlink;
+    let applied = || {
+        let (d, home) = mixed_registry_home();
+        let p = plan(&home);
+        let a = apply(&home, p["plan_digest"].as_str().unwrap());
+        assert_eq!(a["ok"], json!(true), "{a}");
+        assert!(!home.join(REGISTRY).exists(), "{a}");
+        assert!(retired(&home).join(STAMP).join(REGISTRY_ENTRY).is_file());
+        (d, home)
+    };
+    let not_put_back = |r: &Value| {
+        r["ok"] == json!(true)
+            && r["result"]["items"].as_array().unwrap().iter().any(|i| {
+                i["name"]
+                    .as_str()
+                    .is_some_and(|n| n.ends_with("active-sessions.json"))
+                    && i["outcome"] != "reverted"
+            })
+    };
+
+    let (_d, home) = applied();
+    let r = revert(&home, &[]);
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(read(&home.join(REGISTRY)), "[]");
+
+    let (_d, home) = applied();
+    write(&home, REGISTRY, "newer");
+    let r = revert(&home, &[]);
+    assert_eq!(read(&home.join(REGISTRY)), "newer", "{r}");
+    assert!(not_put_back(&r), "{r}");
+
+    let (_d, home) = applied();
+    let outside = tempfile::tempdir().unwrap();
+    fs::rename(home.join(".moai/state"), home.join(".moai/state.away")).unwrap();
+    symlink(outside.path(), home.join(".moai/state")).unwrap();
+    let r = revert(&home, &[]);
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0, "{r}");
+    assert!(not_put_back(&r), "{r}");
+
+    // A `state` folder that is a link to a folder outside HOME.
+    let (_d, home) = mixed_registry_home();
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "active-sessions.json", "[]");
+    fs::remove_dir_all(home.join(".moai/state")).unwrap();
+    symlink(outside.path(), home.join(".moai/state")).unwrap();
+    let p = plan(&home);
+    assert!(!lists_for_retire(&p, REGISTRY_ENTRY), "{p}");
+    let a = apply(&home, p["plan_digest"].as_str().unwrap());
+    assert_eq!(
+        read(&outside.path().join("active-sessions.json")),
+        "[]",
+        "{a}"
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1, "{a}");
+
+    // A registry that is a link to a file outside HOME.
+    let (_d, home) = mixed_registry_home();
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "sessions.json", "[]");
+    fs::remove_file(home.join(REGISTRY)).unwrap();
+    symlink(outside.path().join("sessions.json"), home.join(REGISTRY)).unwrap();
+    let p = plan(&home);
+    assert!(!lists_for_retire(&p, REGISTRY_ENTRY), "{p}");
+    let a = apply(&home, p["plan_digest"].as_str().unwrap());
+    assert_eq!(read(&outside.path().join("sessions.json")), "[]", "{a}");
+    assert!(
+        fs::symlink_metadata(home.join(REGISTRY))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "{a}"
     );
 }

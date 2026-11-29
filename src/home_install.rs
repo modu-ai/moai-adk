@@ -13,7 +13,8 @@
 //!
 //! The user's order is retire the Go items first, then install: while Go items remain in
 //! `~/.moai` the preview is blocked (`go_items_not_retired`), and a name that is still taken
-//! there blocks the move (`destination_taken`), ignoring case.
+//! there blocks the move (`destination_taken`), ignoring case. The session registry of a shared
+//! `state` folder does not count as such an item.
 
 use crate::home_layout::{self, Entry, Rule, RustUse};
 use crate::home_retire::{class_str, kind_of, rule_str};
@@ -366,6 +367,32 @@ pub fn registration_blocked(home: &Path) -> Option<String> {
     })
 }
 
+/// The Go items of a retire preview the install waits for. The session registry of a shared
+/// `state` folder is not one: only the home part of `moai update` retires it (the user's pick for
+/// revision 3 of SPEC-20261127-home-write-check). A registry a program holds open makes the other
+/// marker holders wait, so a waiting holder counts when nothing else does.
+fn go_items_pending(retire: &Value) -> usize {
+    let others: Vec<&Value> = retire["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            !crate::home_retire::is_session_registry(e["name"].as_str().unwrap_or_default())
+        })
+        .collect();
+    let pending = others
+        .iter()
+        .filter(|e| e["action"] == "retire" || e["action"] == "skip-in-use")
+        .count();
+    if pending > 0 {
+        return pending;
+    }
+    others
+        .iter()
+        .filter(|e| e["reason"] == "marker_waits_for_in_use")
+        .count()
+}
+
 /// The preview for the HOME at `home`. `moai_home` is the `MOAI_HOME` value, `now` the clock as
 /// `YYYY-MM-DDTHH:MM:SSZ` (names the journal). Writes nothing.
 pub fn plan(home: &Path, moai_home: Option<&str>, now: &str) -> Result<Value, String> {
@@ -479,10 +506,7 @@ pub fn plan(home: &Path, moai_home: Option<&str>, now: &str) -> Result<Value, St
         }
         if matches!(c.generation, "go" | "mixed") {
             let retire = crate::home_retire::plan(home, moai_home, now)?;
-            let pending = ["retire", "skip-in-use"]
-                .iter()
-                .map(|k| retire["counts"][*k].as_u64().unwrap_or(0))
-                .sum::<u64>();
+            let pending = go_items_pending(&retire);
             if pending > 0 {
                 blocks.push(format!("go_items_not_retired:{pending}"));
             } else if retire["action"] == "blocked" {

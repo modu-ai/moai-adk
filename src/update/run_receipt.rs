@@ -225,7 +225,7 @@ fn parts_of(out: &Value) -> Vec<Part> {
     }
     // The parts with their own token end the way the end screen reads them: a cleanup is done
     // when it committed, the home part when it applied and its journal committed, the switch and
-    // the git-hook part when they applied.
+    // the git-hook part when they applied, the picked tidy items when their step committed.
     parts.extend(state_part("cleanup", &out["cleanup_result"], |r| {
         r["state"].as_str() == Some("committed")
     }));
@@ -237,6 +237,10 @@ fn parts_of(out: &Value) -> Vec<Part> {
     }));
     parts.extend(state_part("git_hooks", &out["git_hooks_result"], |r| {
         r["state"].as_str() == Some("applied")
+    }));
+    // SPEC-20261128-home-tidy-update-step D-8.
+    parts.extend(state_part("tidy", &out["tidy_result"], |r| {
+        r["state"].as_str() == Some("committed")
     }));
     // A part the run did not start because the skill copy of its host did not apply.
     for s in out["skipped"].as_array().into_iter().flatten() {
@@ -370,6 +374,7 @@ fn why_not_compared(part: &str) -> &'static str {
         "bin_names" => "no digest to compare: it only links bin/moai and moves a copy aside",
         "cleanup" => "no digest to compare: it only moves files into an archive",
         "home" => "no digest to compare: it only moves entries into a dated folder",
+        "tidy" => "no digest to compare: it only archives or deletes the picked items",
         "switch" => {
             "no digest to compare: it puts a link in place of the old script, and this record \
              does not read the kept copy back"
@@ -414,7 +419,9 @@ fn not_compared(out: &Value, parts: &[Part], checks: &[Value]) -> Vec<Value> {
         } else {
             v["reason"] = json!(why_not_compared(p.part));
             let result = &out[format!("{}_result", p.part)];
-            if let Some(r) = text(&result["receipt"]).or_else(|| text(&result["stamp"])) {
+            // The tidy result says `not_written` under `receipt` when there is none.
+            let receipt = text(&result["receipt"]).filter(|r| r != "not_written");
+            if let Some(r) = receipt.or_else(|| text(&result["stamp"])) {
                 v["receipt"] = json!(r);
             }
         }
@@ -598,6 +605,31 @@ mod tests {
         });
         let run = build(Path::new("/nonexistent-home"), &out);
         assert_eq!(run["remaining"], json!(["skills", "agents"]), "{run}");
+    }
+
+    // SPEC-20261128-home-tidy-update-step AC-9 (D-8)
+    #[test]
+    fn a_tidy_step_is_done_only_when_committed_and_not_written_is_no_receipt() {
+        let ran = |tidy: Value| {
+            let out = json!({
+                "applied": true,
+                "result": {"hosts": [{"host": "claude", "status": "applied", "files": []}]},
+                "tidy_result": tidy,
+            });
+            build(Path::new("/nonexistent-home"), &out)
+        };
+        let run = ran(done("committed"));
+        assert_eq!(run["status"], json!("complete"), "{run}");
+        assert_eq!(run["parts"][1]["part"], json!("tidy"), "{run}");
+        for state in ["partial", "error"] {
+            let run = ran(json!({"state": state, "receipt": "not_written"}));
+            assert_eq!(run["remaining"], json!(["tidy"]), "{run}");
+            let entry = &run["not_compared"][0];
+            assert_eq!(entry["part"], json!("tidy"), "{run}");
+            assert_eq!(entry["reason"], json!(why_not_compared("tidy")), "{run}");
+            assert_ne!(entry["reason"], json!(why_not_compared("agents")), "{run}");
+            assert!(entry["receipt"].is_null(), "{run}");
+        }
     }
 
     #[test]
