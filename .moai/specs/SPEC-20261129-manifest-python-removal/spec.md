@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261129-manifest-python-removal
 title: "The manifest and build-folder Python tools and their tests are removed, and self_check runs no Python"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-29
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "카드 결정 노트 11436(리더 기록, 2026-11-29T10:39:15Z): 사용자가 리더 세션의 질문 도구로 직접 골랐어요. 질문 1 \"승인 (추천)\"(head 03ac16eb98, digest sha256:6399992865ee…), 질문 2(D-2) \"남기고 Python만 빼기 (추천)\". 레인은 그 노트를 옮겨 적었고 승인을 스스로 정하지 않았어요. 승인 뒤 바꾼 곳은 이 frontmatter 와 Interview Q3 의 답뿐이에요. D-2 행은 기본안이 곧 고른 답이라 그대로 두었고, approval_digest 는 head 03ac16eb98 의 값과 같아요."
+  digest: "sha256:450487aeec04bfb5ecceedf0d192a8f77b3901fe73fa71542f23b8f6fcfada28"
 ---
 
 # The manifest and build-folder Python tools and their tests are removed, and self_check runs no Python
@@ -55,7 +60,7 @@ created: 2026-11-29
 
 - Q1: `tools/build_folder.py` 는 `moai` 명령으로 옮기나요? → A: 옮기지 않고 지워요(리더 결정 2026-11-29, 카드 노트 11417 의 답). `env` 의 일은 `moai lane-env` 가 하고, `clean`·`seed`·`remove` 는 더 쓰지 않는 `~/.moai/build/` 용이에요.
 - Q2: CI(`.github/workflows/**`)의 Python 도 이 조각에서 걷나요? → A: 아니에요. 따로 해요(리더 2026-11-29).
-- Q3: `tools/self_check.sh` 를 고칠까요, 폐기할까요? → A: 열린 질문이에요. 기본값은 고치기예요(D-2). 승인할 때 골라 주세요.
+- Q3: `tools/self_check.sh` 를 고칠까요, 폐기할까요? → A: 남기고 Python 만 빼요(D-2 의 기본안). 사용자가 2026-11-29 에 직접 골랐어요(카드 결정 노트 11436). 폐기는 하지 않아요.
 
 ## Non-goals
 
