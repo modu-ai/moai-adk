@@ -698,6 +698,20 @@ fn project_profile_rel(root: &Path) -> String {
     crate::profile::read_rel(root)
 }
 
+/// The project skill that is built from the `run_check` answer (SPEC-20261128-run-check-recipe).
+pub(crate) const VERIFY_SKILL: &str = "prj-verify";
+
+/// The `run_check` answers that name something to run: `none` ("not yet") and an answer left at
+/// its default name nothing.
+pub(crate) fn run_checks(profile: &crate::Profile) -> Vec<String> {
+    profile
+        .decisions
+        .iter()
+        .filter(|d| d.id == "run_check" && d.source != "default" && d.value != "none")
+        .map(|d| d.value.clone())
+        .collect()
+}
+
 fn render_project_skill(
     skill: &ProjectSkill,
     language: &str,
@@ -713,13 +727,8 @@ fn render_project_skill(
             .map(|d| d.value.clone())
             .collect::<Vec<_>>()
     };
-    // The run check answers that name something to run: `none` ("not yet") and an answer left
-    // at its default name nothing (SPEC-20261128-run-check-recipe).
-    let run_checks: Vec<String> = answer("run_check")
-        .into_iter()
-        .filter(|v| v != "none")
-        .collect();
-    if skill.id == "prj-verify" && run_checks.is_empty() {
+    let run_checks = run_checks(profile);
+    if skill.id == VERIFY_SKILL && run_checks.is_empty() {
         return Err(
             "prj-verify needs a run_check answer that names a command or a way to run the app; \
              the profile holds none"
@@ -760,9 +769,9 @@ fn render_project_skill(
     }
     if !run_checks.is_empty() {
         body.push_str(if ko {
-            "\n\n테스트와 빌드 뒤에 돌려요. 명령, 종료 코드와 본 것을 증거로 남기고, 돌릴 수 없으면 통과가 아니라 `not_run` 으로 남겨요."
+            "\n\n테스트와 빌드 뒤에 돌린다. 명령, 종료 코드와 본 것을 증거로 남기고, 시작할 수 없으면 통과가 아니라 `blocked` 로 남긴다."
         } else {
-            "\n\nRun it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot be run, record `not_run`, never a pass."
+            "\n\nRun it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot start, record `blocked`, never a pass."
         });
     }
     body.push('\n');

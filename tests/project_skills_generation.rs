@@ -501,7 +501,7 @@ fn verify_skill() -> Value {
 const VERIFY: &str = ".claude/skills/moai-prj-verify/SKILL.md";
 
 /// The closing sentence of a `prj-verify` body that holds a run check.
-const EVIDENCE: &str = "Run it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot be run, record `not_run`, never a pass.";
+const EVIDENCE: &str = "Run it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot start, record `blocked`, never a pass.";
 
 /// Like `cli`, in a HOME of its own: the commands read no decoy of the guarded test HOME.
 fn cli_in_home(args: &[&str], input: &Value, home: &Path) -> std::process::Output {

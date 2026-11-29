@@ -39,6 +39,8 @@ created: 2026-11-28
 - REQ-7: When VERIFY runs in a project whose profile holds a usable `run_check` answer, the quality text shall make the run check the `run` kind after the build check and record its command, source, exit code and what was seen.
 - REQ-8 (REQ-7): IF the profile holds no usable `run_check` answer, THEN the quality text shall record the `run` check as `not_run` with the reason that no run check is configured, and never as passed.
 - REQ-9: The PROJECT workflow shall propose the project skill `prj-verify` only when the profile holds a usable `run_check` answer. · failure: none — without an answer the workflow proposes nothing, so no step can fail
+- REQ-10: When `project-update-plan` rebuilds a recorded request whose `prj-verify` has no usable `run_check` answer, the rebuilt request shall leave that skill out, so the plan removes the unedited generated file.
+- REQ-11 (REQ-10): IF the generated `prj-verify` file was edited by hand, THEN the plan shall keep it as a conflict.
 
 ## Acceptance
 
@@ -48,12 +50,13 @@ created: 2026-11-28
 - AC-4 (REQ-6): a request for `prj-verify` with the answer `none`, with no answer and with an unanswered default is refused and nothing is written · verify: `cargo test --locked --test project_skills_generation a_verify_skill_needs_a_run_check_answer`
 - AC-5 (REQ-7, REQ-8): the quality text names the `run` kind after build, the profile source and the `not_run` case · verify: `cargo test --locked --test versioning_release_texts the_run_check_row_`
 - AC-6 (REQ-4): the `project` area of the smoke harness has one step for the run check · verify: `unknown: tools/smoke/smoke.py is Python and cannot be edited here; the step waits for the Python move (Python 이관 카드). The AC-3 test reads the same generated result in a temporary project.`
+- AC-7 (REQ-10, REQ-11): after the answer changes to `none` or is removed, the update's generation step is `ready` and removes the generated `prj-verify` while the other skill stays; an edited file is a conflict and keeps its bytes · verify: `cargo test --locked --test generation_request_record verify_skill`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261128-run-check-recipe/**`
-- write: `skills/moai/references/internal/interview.md`, `skills/moai/references/internal/quality.md`, `skills/moai/workflows/project.md`, `src/generation.rs`, `src/project_detect.rs`
-- write (tests): `tests/project_detect_cli.rs`, `tests/project_skills_generation.rs`, `tests/versioning_release_texts.rs`
+- write: `skills/moai/references/internal/interview.md`, `skills/moai/references/internal/quality.md`, `skills/moai/workflows/project.md`, `src/generation.rs`, `src/project_detect.rs`, `src/project_update.rs` (the rebuilt request only)
+- write (tests): `tests/project_detect_cli.rs`, `tests/project_skills_generation.rs`, `tests/versioning_release_texts.rs`, `tests/generation_request_record.rs`, `tests/agent_defs_package.rs` (the interview id list), `tests/fixtures/home_isolation/binary_without_home.txt` (one line leaves)
 - write (shared file, by `moai card line-lease`, one line): `skills/moai/references/source-manifest.json` (the hashes of the changed skill files)
 - read-only: `CLAUDE.md`, `tools/smoke/**`
 - forbidden: Python, the real HOME, any push, tag or release, `src/generation.rs` apply paths (only the renderer and the plan check change), the project-move code
@@ -82,10 +85,13 @@ created: 2026-11-28
 | D-2 | 스모크 단계는 Python 이관 뒤로 미룬다 | 사용자 명령 2026-11-25(Python 금지)와 `smoke.py` 가 Python 이라는 사실 | Python 이관 뒤에 단계를 더해요 |
 | D-3 | `commands.run` 은 비면 키를 뺀다 | 기존 시험이 `commands` 전체를 같음으로 고정해요; 키를 늘리면 그 시험들을 모두 고쳐야 해요 | 항상 키를 내고 시험을 고쳐요 |
 | D-4 | `prj-verify` 요청은 답이 없으면 거절한다 | 카드 기준 "답이 없으면 스킬이 없다"를 글만이 아니라 코드로 지켜요 | 거절을 빼고 글 규칙만 남겨요 |
+| D-5 | 기록에서 다시 만드는 요청은 답이 없어진 `prj-verify` 를 빼고, 새 요청의 거절은 그대로 둔다 | 첫 리뷰의 막는 지적: 거절이 업데이트의 생성 단계 전체를 `blocked` 로 만들고 옛 명령을 담은 스킬을 남겼어요. 빼면 기존의 "더 요청하지 않는 파일" 규칙(손대지 않은 파일은 영수증에 남기고 지움, 손댄 파일은 충돌)이 그대로 적용돼요. 이 변경 전에 `prj-verify` 라는 이름으로 만든 스킬이 답 없이 기록돼 있으면 같은 길로 삭제가 계획돼요 | 빼기를 지우면 다시 막혀요 |
 
 ## Result
 
 가지 `spec/run-check-recipe-20261128`, 기준 `b662181ea9`(통합 가지 끝점). 구현 커밋은 `2db716d8a7` 과 그 뒤 시험·매니페스트 고침들이고 head 는 READY 노트가 적어요. 이 SPEC 은 초안이에요(tier 1: 새 프로세스 시작·권한·HOME 쓰기 없음, 승인 블록 없음). 첫 실행의 `check affected` 두 번이 `test_tables` 와 HOME-GUARD 로 FAIL 이어서 시험을 고쳤고(스캔 표가 읽는 경로 글자, 시험 자식 프로세스의 HOME), 마지막 PASS 는 그 실행의 다시 돌림이에요.
+
+수리(첫 리뷰 FAIL 뒤): 답을 `none` 으로 바꾸거나 지우면 업데이트의 생성 단계가 `blocked` 가 되던 것을 고쳤어요(D-5). 생성 스킬의 닫는 문장도 `quality.md` 와 같이 "시작할 수 없으면 `blocked`" 로 맞췄어요.
 
 - AC-1: met. `cargo test --locked --test project_detect_cli run_commands_` 통과(패키지 스크립트 `e2e`·`test:e2e`·`smoke`·`test:smoke` 와 Makefile `e2e`·`smoke` 가 `commands.run` 에 나오고, 이름이 없는 프로젝트는 옛 `commands` 객체 그대로예요).
 - AC-2: met. `cargo test --locked --test versioning_release_texts the_run_check_row_` 통과, 인터뷰 줄 id 목록 시험(`agent_defs_package`)도 통과해요.
@@ -93,5 +99,6 @@ created: 2026-11-28
 - AC-4: met. `a_verify_skill_needs_a_run_check_answer` 통과(답 `none`, 답 없음, 기본값 그대로 모두 거절하고 아무것도 쓰지 않아요).
 - AC-5: met. 위 AC-2 의 시험이 `quality.md` 의 `run` 종류와 `not_run` 문장을 지켜요.
 - AC-6: not_run. `tools/smoke/smoke.py` 가 Python 이라 고치지 않았어요. 스모크 `project` 영역의 단계 하나는 Python 이관 뒤에 더해요(D-2).
+- AC-7: met. `cargo nextest run --locked --test generation_request_record --test project_skills_generation` 37개 통과(새 두 시험은 고치기 전에 `blocked` 로 실패하는 것을 봤어요).
 
 남은 일: 스모크 단계(AC-6), `project.md` 문장은 시험으로 지키지 않아요(스캔 표 줄이 필요해서 뺐고 `interview.md` 줄의 같은 문장이 시험으로 지켜져요). 하지 않은 것: 전체 `cargo test`(리더 몫), Windows·Linux, 원문(claude.dev 글, HN) 다시 읽기.
