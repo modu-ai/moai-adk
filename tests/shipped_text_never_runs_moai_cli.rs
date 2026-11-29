@@ -7,6 +7,11 @@
 //! finding, so a command added to an allowed line is not hidden by the row. The state folder name
 //! is taken out first (it holds the same letters). The checks sit in one test so the verify
 //! command of the SPEC counts one passing test.
+//!
+//! SPEC-20261129-retire-moai-cli-name AC-3 (REQ-2, REQ-3, D-4, D-8): the living guides listed in
+//! `GUIDES` are read too, but only for command forms: `moai-cli` followed by a word or an option,
+//! `--bin moai-cli`, and a built binary under `debug/` or `release/`. Their paths and history keep
+//! the old name; a command form that records an earlier run is an allow list row.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,9 +61,25 @@ fn parse(text: &str) -> Result<Vec<Row>, String> {
     Ok(rows)
 }
 
-/// Whether `line` of `path` still spells the word after each allowed phrase of that file and the
-/// state folder name are taken out. `used` marks the rows that matched.
-fn leftover(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> bool {
+/// The guides a person reads and follows today (D-4). The other documents keep the name they were
+/// written with.
+const GUIDES: [&str; 11] = [
+    "SECURITY.md",
+    "docs/ci-rc-ci-spec.md",
+    "docs/claude-owned-update.md",
+    "docs/e2e-matrix.md",
+    "docs/hooks-generation.md",
+    "docs/local-rc1-kit.md",
+    "docs/release-attestation.md",
+    "docs/release-notes/2026.11.0-rc.1.md",
+    "docs/rust-product-path.md",
+    "docs/support-matrix.md",
+    "docs/user-entry-draft.md",
+];
+
+/// `line` of `path` after each allowed phrase of that file and the state folder name are taken
+/// out. `used` marks the rows that matched.
+fn remaining(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> String {
     let mut rest = line.to_string();
     for (i, row) in rows.iter().enumerate() {
         if row.path == path && rest.contains(&row.phrase) {
@@ -66,7 +87,26 @@ fn leftover(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> bool {
             used[i] = true;
         }
     }
-    rest.replace(moai_cli::HOME_STATE_DIR, "").contains(WORD)
+    rest.replace(moai_cli::HOME_STATE_DIR, "")
+}
+
+/// Whether `line` of `path` still spells the word.
+fn leftover(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> bool {
+    remaining(path, line, rows, used).contains(WORD)
+}
+
+/// Whether `text` writes the word as something to run (D-8).
+fn command_form(text: &str) -> bool {
+    text.match_indices(WORD).any(|(at, _)| {
+        let before = &text[..at];
+        let built = ["--bin ", "debug/", "release/"]
+            .iter()
+            .any(|p| before.ends_with(p));
+        let argument = text[at + WORD.len()..]
+            .strip_prefix(' ')
+            .is_some_and(|a| a.starts_with(|c: char| c.is_ascii_lowercase() || c == '-'));
+        built || argument
+    })
 }
 
 fn root() -> PathBuf {
@@ -161,6 +201,27 @@ fn shipped_text_never_runs_moai_cli() {
     );
     assert!(parse("a.md\tonly two columns\n").is_err());
 
+    // The guide matcher: each command form is found; a path, a test id and a mention are not.
+    for found in [
+        "run `moai-cli update-plan <H>`",
+        "`moai-cli --version`",
+        "cargo build --bin moai-cli",
+        "BIN=target/release/moai-cli",
+        "${CARGO_TARGET_DIR:-target}/debug/moai-cli",
+    ] {
+        assert!(command_form(found), "a command form: {found}");
+    }
+    for free in [
+        "the earlier file `moai-cli` stays",
+        "`moai-cli` 를 지우지 않아요",
+        "path/moai-cli",
+        "PASS moai-cli::lib_test",
+        "moai-cli 2026.11.0-rc.1",
+    ] {
+        assert!(!command_form(free), "not a command form: {free}");
+    }
+    assert!(!command_form(&state_line));
+
     // The repository.
     let rows = parse(&fs::read_to_string(root().join(ALLOW)).expect("the allow list")).unwrap();
     let mut used = vec![false; rows.len()];
@@ -179,6 +240,20 @@ fn shipped_text_never_runs_moai_cli() {
         findings.is_empty(),
         "a shipped text names `{WORD}` outside the allow list ({ALLOW}):\n{}",
         findings.join("\n")
+    );
+    let mut commands = Vec::new();
+    for rel in GUIDES {
+        let text = fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        for (n, line) in text.lines().enumerate() {
+            if command_form(&remaining(rel, line, &rows, &mut used)) {
+                commands.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        commands.is_empty(),
+        "a living guide runs `{WORD}` outside the allow list ({ALLOW}):\n{}",
+        commands.join("\n")
     );
     let stale: Vec<String> = rows
         .iter()
