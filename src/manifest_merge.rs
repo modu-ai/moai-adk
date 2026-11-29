@@ -384,7 +384,7 @@ fn merged_hashes(package: &str, todo: &[Todo]) -> Result<Vec<String>> {
     Ok(hashes)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -465,7 +465,7 @@ impl<'de> Visitor<'de> for NoKeyTwice {
 }
 
 /// One side of the merge: a JSON object with a `files` object, no key twice.
-fn parse(text: &str, label: &str) -> Result<Map<String, Value>> {
+pub(crate) fn parse(text: &str, label: &str) -> Result<Map<String, Value>> {
     let mut reader = serde_json::Deserializer::from_str(text);
     let value = NoKeyTwice
         .deserialize(&mut reader)
@@ -484,7 +484,7 @@ fn parse(text: &str, label: &str) -> Result<Map<String, Value>> {
 }
 
 /// The keys of `first`, then the keys only `second` has.
-fn joined_keys<'a>(
+pub(crate) fn joined_keys<'a>(
     first: &'a Map<String, Value>,
     second: &'a Map<String, Value>,
 ) -> impl Iterator<Item = &'a String> {
@@ -495,7 +495,10 @@ fn joined_keys<'a>(
 
 /// What the common version holds under `key`: the outer `None` when it is not known (no common
 /// object, or `null` there), the inner `None` when the key is absent.
-fn common<'a>(base: Option<&'a Map<String, Value>>, key: &str) -> Option<Option<&'a Value>> {
+pub(crate) fn common<'a>(
+    base: Option<&'a Map<String, Value>>,
+    key: &str,
+) -> Option<Option<&'a Value>> {
     match base?.get(key) {
         Some(Value::Null) => None,
         found => Some(found),
@@ -504,7 +507,7 @@ fn common<'a>(base: Option<&'a Map<String, Value>>, key: &str) -> Option<Option<
 
 /// Three-way choice of one value (`None` is an absent key): equal sides, or the side that changed
 /// from the common version. Without a known common version only equal sides are accepted.
-fn pick<'a>(
+pub(crate) fn pick<'a>(
     what: &str,
     base: Option<Option<&'a Value>>,
     ours: Option<&'a Value>,
@@ -526,7 +529,7 @@ fn pick<'a>(
 
 /// One `files` entry both sides hold: every key but `sha256` chosen three-way, an object value
 /// (`origin`) one key at a time. The `sha256` is decided by [`merge_files`].
-fn merge_entry(
+pub(crate) fn merge_entry(
     rel: &str,
     base: Option<&Value>,
     ours: &Value,
@@ -747,7 +750,8 @@ fn merged_manifest(texts: &[String; 3], path: &str) -> Result<String> {
 /// non-ASCII kept, one newline.
 // @cc:careful: these are the bytes `check_fix::render_manifest` (`moai check fix`) writes for the
 // same tree. Change both together; `tests/manifest_merge_driver_cli.rs` compares them.
-fn render(mut data: Map<String, Value>) -> Result<String> {
+// `moai skill-manifest` (`crate::skill_manifest`) renders with this function.
+pub(crate) fn render(mut data: Map<String, Value>) -> Result<String> {
     if let Some(Value::Object(files)) = data.get_mut("files") {
         let mut entries: Vec<(String, Value)> = std::mem::take(files).into_iter().collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));

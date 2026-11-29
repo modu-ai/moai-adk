@@ -175,6 +175,7 @@ pub mod session;
 pub mod session_current;
 pub mod settings_write;
 pub mod shim_check;
+pub mod skill_manifest;
 pub mod skills_legacy;
 pub mod spec;
 pub mod spec_close;

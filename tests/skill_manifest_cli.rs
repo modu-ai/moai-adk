@@ -96,7 +96,10 @@ impl Package {
             (B, lines("b")),
         ] {
             package.put(rel, &content);
-            files.insert(rel.to_string(), json!({"sha256": "0", "origin": origin(rel)}));
+            files.insert(
+                rel.to_string(),
+                json!({"sha256": "0", "origin": origin(rel)}),
+            );
         }
         package.save(&json!({
             "schema_version": 1,
@@ -327,7 +330,11 @@ fn write_recomputes_sorts_drops_and_writes_only_a_change() {
     let p = Package::new();
     p.put(A, &(lines("a") + "more\n"));
     p.add("references/m.md");
-    assert_eq!(p.keys().last().unwrap(), "references/m.md", "appended by hand");
+    assert_eq!(
+        p.keys().last().unwrap(),
+        "references/m.md",
+        "appended by hand"
+    );
     fs::remove_file(p.file(B)).unwrap();
     let before = p.text();
     let report = p.ok("write");
@@ -406,6 +413,19 @@ fn joined_a_conflict_only_in_the_hash_is_resolved_by_one_write() {
 }
 
 #[test]
+fn joined_different_skill_files_on_each_side_check_clean_after_write() {
+    let p = Package::repository();
+    let merge = p.merge(
+        |p| p.edit_line(A, 1, "ours"),
+        |p| p.edit_line(B, 20, "theirs"),
+    );
+    if !merge.status.success() {
+        p.ok("write");
+    }
+    p.ok("check");
+}
+
+#[test]
 fn joined_an_unmerged_manifest_is_read_from_the_index_stages() {
     let p = Package::repository();
     p.merge(
@@ -423,7 +443,11 @@ fn joined_an_unmerged_manifest_is_read_from_the_index_stages() {
     assert_eq!(report["conflicted"], true);
     assert!(p.keys().contains(&"references/t.md".to_string()));
     p.git(&["add", MANIFEST]);
-    assert_eq!(p.ok("check")["conflicted"], false, "a resolved manifest has no stages");
+    assert_eq!(
+        p.ok("check")["conflicted"],
+        false,
+        "a resolved manifest has no stages"
+    );
 }
 
 #[test]
