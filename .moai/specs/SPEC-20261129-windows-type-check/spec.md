@@ -89,4 +89,18 @@ base `1b0bdffc92` 에서 Windows 타입 체크가 실패해요(`cargo check --te
 
 ## Result
 
-초안이에요. 구현과 결과는 승인 뒤에 적어요.
+2026-11-29, macOS, 레인 `moai-adk-agent-kenan`, 브랜치 `spec/windows-type-check-20261129`, base `1b0bdffc92`. 승인 뒤에 조각 1(`54ec7eab61`)과 조각 2(`641815ec0f`)를 먼저 제출해요(리더 결정: 조각 2 가 파일 48개를 건드려 머지 충돌이 커지기 전에 랜딩). 조각 3(REQ-5)은 `src/update_tidy.rs` 를 쓰는 작업이 랜딩한 뒤에 해요.
+
+바뀐 것
+- 조각 1: `tidy` 의 `apply`·`archive`·`restore` 는 unix 에서만 빌드하고 다른 타깃에는 "지원하지 않음" 으로 거절하는 `apply`·`restore` 를 뒀어요. hook 영수증 로그는 unix 밖에서 안 쓰고, session start 는 unix 밖에서 실행 비트를 보고하지 않아요. 사용자 잠금은 `std::fs::File::try_lock` 이에요. unix 전용 테스트에 `cfg(unix)` 를 붙였어요.
+- 조각 2: unix 에서만 쓰는 항목·import·테스트 도우미에 `cfg(unix)` 를 붙이고, 한 타깃에서만 바꾸는 바인딩은 그 갈래에서만 `mut` 예요. `allow` 는 더하지 않았어요. `tidy::open_moai`(`src/tidy/**`)도 이때 붙였어요. `tests/audit_prep_cli.rs` 는 파일 전체가 unix 전용이 됐어요(그 파일의 테스트는 원래 모두 unix·macOS 전용이었어요). unix 빌드에서 빠진 테스트는 없어요.
+
+Windows 결과는 이 Mac 에서 가짜 `CC`/`AR` 로 한 타입 체크와 clippy 뿐이에요. Windows 의 링크·실행은 not_run 이고 push 뒤 원격 CI 가 확인해요.
+
+- AC-1: met — `cargo check --locked --all-targets --target x86_64-pc-windows-msvc` exit 0
+- AC-2: met — `cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings` exit 0, diff 에 새 `allow` 없음
+- AC-3: met — `cargo test --locked --test home_tidy_cli` exit 0, 83개 통과
+- AC-4: not met — REQ-5(update 의 tidy 단계가 check 에서 거절)가 조각 3 으로 남아 있어요. REQ-4·6·7 의 비 unix 갈래는 읽기와 타입 체크가 근거예요
+- AC-5: not_run — smoke harness 는 Python 이라 고치지 않아요(사용자 결정, 카드 노트 11280)
+
+남은 일: 조각 3(`src/update_tidy.rs`, REQ-5), 원격 Windows 실행, smoke harness 의 Rust 이관 뒤 AC-5.
