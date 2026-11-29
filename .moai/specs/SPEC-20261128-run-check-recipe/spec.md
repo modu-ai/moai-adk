@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261128-run-check-recipe
 title: "A project that names how to run its app gets a verify skill and VERIFY runs that check"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-28
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문에서 고른 답(리더의 카드 노트 11243): \"tier 2로 SPEC 승인 (추천)\", 대상 SPEC-20261128-run-check-recipe, 삭제 계획 포함. 레인 moai-adk-agent-hana 가 리더 요청으로 그 노트를 옮겨 적었어요"
+  digest: "sha256:b5c59202a2275b3c73cc6750b1b2bbc681972f390ecf386070460f37c3cd1468"
 ---
 
 # A project that names how to run its app gets a verify skill and VERIFY runs that check
@@ -26,7 +31,7 @@ created: 2026-11-28
 - Codex·OMP 경로와 `.agents/` 폴더.
 - `tools/smoke/smoke.py` 를 고치는 일(Python).
 - 실행 확인 명령을 도구가 직접 실행하는 일. 도구는 후보를 보여 주고 답을 기록하고 스킬 글을 쓸 뿐, 명령을 시작하지 않아요. 실행은 VERIFY 를 하는 에이전트가 프로젝트의 권한 규칙 안에서 해요.
-- 프로젝트 이전(Go 상태 이동) 코드. 건드리지 않으면 tier 1 이고, 건드리면 tier 2 예요.
+- 프로젝트 이전(Go 상태 이동) 코드. 건드리지 않아요(이 SPEC 이 tier 2 인 것은 이전 코드가 아니라 update 의 삭제 계획 때문이에요, REQ-10).
 
 ## Requirements
 
@@ -89,7 +94,7 @@ created: 2026-11-28
 
 ## Result
 
-가지 `spec/run-check-recipe-20261128`, 기준 `b662181ea9`(통합 가지 끝점). 구현 커밋은 `2db716d8a7` 과 그 뒤 시험·매니페스트 고침들이고 head 는 READY 노트가 적어요. 이 SPEC 은 초안이에요(tier 1: 새 프로세스 시작·권한·HOME 쓰기 없음, 승인 블록 없음). 첫 실행의 `check affected` 두 번이 `test_tables` 와 HOME-GUARD 로 FAIL 이어서 시험을 고쳤고(스캔 표가 읽는 경로 글자, 시험 자식 프로세스의 HOME), 마지막 PASS 는 그 실행의 다시 돌림이에요.
+가지 `spec/run-check-recipe-20261128`, 기준 `b662181ea9`(통합 가지 끝점). 구현 커밋은 `2db716d8a7` 과 그 뒤 시험·매니페스트 고침들이고 head 는 READY 노트가 적어요. 이 SPEC 은 tier 2 예요: 답이 없어진 `prj-verify` 의 삭제를 update 가 계획해요(REQ-10). 사용자가 2026-11-29 에 삭제 계획을 포함해 승인했어요(카드 노트 11243). 첫 구현 때의 tier 1 판단은 이 수리로 바뀌었고, 새 프로세스 시작·권한·HOME 쓰기는 지금도 없어요. 첫 실행의 `check affected` 두 번이 `test_tables` 와 HOME-GUARD 로 FAIL 이어서 시험을 고쳤고(스캔 표가 읽는 경로 글자, 시험 자식 프로세스의 HOME), 마지막 PASS 는 그 실행의 다시 돌림이에요.
 
 수리(첫 리뷰 FAIL 뒤): 답을 `none` 으로 바꾸거나 지우면 업데이트의 생성 단계가 `blocked` 가 되던 것을 고쳤어요(D-5). 생성 스킬의 닫는 문장도 `quality.md` 와 같이 "시작할 수 없으면 `blocked`" 로 맞췄어요.
 
