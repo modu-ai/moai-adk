@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261129-worktree-build-trim
 title: "The worktree clean-up trims the build folders of landed worktrees under .claude/worktrees and never removes them"
-status: draft
+status: approved
 revision: 2
 created: 2026-11-29
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문에서 직접 고른 답(리더의 카드 노트 11319): \"승인, 위험 세 가지는 막기\", 대상 SPEC-20261129-worktree-build-trim. 위험 세 가지를 막도록 고친 revision 2 가 그 선택을 담았음을 리더가 확인했어요(카드 노트 11322). 레인 moai-adk-agent-hana 가 리더 요청으로 옮겨 적었어요"
+  digest: "sha256:196dbbc54bf58fd2796766d3660297780608b93ca50f058ff3bfe4ed12075276"
 parent: null
 ---
 
