@@ -21,9 +21,11 @@ pub struct Args {
 pub const OPERATION: &str = "key.import_apply";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
+    let home = moai_cli::key_vault::home()?;
+    moai_cli::home_write::check(&home)?;
     let scope = moai_cli::key_vault::scope_here(args.shared)?;
     moai_cli::key_vault::import_apply(
-        &moai_cli::key_vault::home()?,
+        &home,
         &scope,
         &args.provider,
         &args.plan_digest,
