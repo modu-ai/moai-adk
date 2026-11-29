@@ -887,6 +887,17 @@ enum Command {
         /// not combinable with --confirm-cleanup.
         #[arg(long, value_name = "TOKEN")]
         confirm_home: Option<String>,
+        /// The preview's `tidy.digest` (SPEC-20261128-home-tidy-update-step): run the tidy plan
+        /// items named with --tidy-pick; files are archived before removal and `tidy-restore`
+        /// puts an archive back. An item changed in the last 24 hours is held and cannot be
+        /// picked. Without --confirm the rest stays a preview; not combinable with
+        /// --confirm-cleanup or --confirm-home.
+        #[arg(long, value_name = "DIGEST")]
+        confirm_tidy: Option<String>,
+        /// The path of one item of the preview's `tidy.items` to run. Repeatable; applied
+        /// together with --confirm-tidy, never alone.
+        #[arg(long, value_name = "PATH")]
+        tidy_pick: Vec<String>,
         /// The preview's `switch.confirm_token`: replace the name-switch script
         /// `<state home>/path/moai` with a link to this build's `bin/moai` in its version
         /// folder, after saving the old script next to it as `moai.before-<UTC>`. Without
@@ -2073,6 +2084,8 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             confirm,
             confirm_cleanup,
             confirm_home,
+            confirm_tidy,
+            tidy_pick,
             confirm_switch,
             confirm_git_hooks,
             confirm_conflict_replace,
@@ -2096,6 +2109,8 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
                 confirm_switch.as_deref(),
                 confirm_git_hooks.as_deref(),
                 &confirm_conflict_replace,
+                confirm_tidy.as_deref(),
+                &tidy_pick,
                 revert_switch.as_deref(),
                 allow_older,
                 Some(&home),

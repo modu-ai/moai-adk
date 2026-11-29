@@ -2313,11 +2313,13 @@ fn run_cleanup(
 /// The keys of a result's `revert` object, in the one order the commands are safe to run: last
 /// applied first (#2936 E1). The apply order is agents, routing, style, command names, hooks,
 /// keys, then the confirmed cleanup, then the confirmed home part, then the confirmed switch
-/// script (C-33 S3: `path/moai`, which no other part touches). A file two layers changed
+/// script (C-33 S3: `path/moai`, which no other part touches). The picked tidy items stand first:
+/// their archive is put back before anything else. A file two layers changed
 /// (such as `~/.claude/settings.json`) is only given back in this order: reverting an earlier
 /// layer first is skipped as `user_changed_since_apply`. Only the commands that exist are listed. The terminal screen and
 /// the JSON result both take the order from here.
-pub const REVERT_ORDER: [&str; 9] = [
+pub const REVERT_ORDER: [&str; 10] = [
+    "tidy",
     "git_hooks",
     "switch",
     "home",
@@ -2569,6 +2571,11 @@ pub fn layer_summary(p: &UserLayerPlan) -> String {
 /// Card C-67 (audit N1): `allow_older` (`--allow-older`) plans this build over a newer
 /// installed version instead of blocking it; each such host carries a `going_back` warning,
 /// and the digest binds the choice, so the confirm needs the flag again.
+///
+/// SPEC-20261128-home-tidy-update-step: the preview carries `tidy` (`update_tidy::preview`) when
+/// the tidy plan can archive or delete something. Only `confirm_tidy` (`--confirm-tidy`, the
+/// preview's `tidy.digest`) with `tidy_pick` runs the picked items, after the layer or alone; a
+/// refused pick stops the update before any write.
 #[allow(clippy::too_many_arguments)]
 fn update_command_core(
     home: &Path,
@@ -2578,6 +2585,8 @@ fn update_command_core(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_tidy: Option<&str>,
+    tidy_pick: &[String],
     allow_older: bool,
     process_home: Option<&Path>,
     ask: impl FnOnce(&str, &serde_json::Value) -> Result<bool>,
@@ -2587,6 +2596,11 @@ fn update_command_core(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
+    let tidy_pick = crate::update_tidy::pick(
+        confirm_tidy,
+        tidy_pick,
+        confirm_cleanup.is_some() || confirm_home.is_some(),
+    )?;
     const PERMISSION: &str = "moai-cli update confirmation";
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
@@ -2625,6 +2639,15 @@ fn update_command_core(
             "the home token and the cleanup token both move items of ~/.moai and would make each other's preview stale; confirm one at a time, nothing applied".into(),
         );
     }
+    // The tidy pick is checked against a fresh plan before the first write of any part.
+    if let Some(pick) = tidy_pick {
+        crate::update_tidy::check(home, pick)?;
+    }
+    // Only a run that can still end as a preview walks the home state folder for the tidy plan.
+    let tidy = confirm
+        .is_none()
+        .then(|| crate::update_tidy::preview(home))
+        .flatten();
     // The preview value: what a pipe gets as the envelope result and what the terminal question
     // shows (#2894).
     let preview = || {
@@ -2677,14 +2700,30 @@ fn update_command_core(
         if let Some(g) = layer.git_hooks.to_json() {
             out["git_hooks"] = g.clone();
         }
+        if let Some(t) = &tidy {
+            out["tidy"] = t.clone();
+        }
         out
+    };
+    // After a part has written, a later part's error is reported beside its result instead of
+    // hiding it (audit 6847256437 note 3).
+    let part = |r: Result<serde_json::Value>| {
+        r.unwrap_or_else(|e| json!({"state": "error", "message": e}))
     };
     let digest = match confirm {
         Some(d) => d.to_string(),
         // A cleanup or home run without `--confirm` leaves the layer a preview: a yes at the
         // question never applies a part with its own token.
-        None if layer_asks(cleanup, home_token, switch_token, git_hooks_token, writes)
-            && ask(&layer_summary(&layer), &preview())? =>
+        None if layer_asks(
+            cleanup.or(confirm_tidy),
+            home_token,
+            switch_token,
+            git_hooks_token,
+            writes,
+        ) && ask(
+            &(layer_summary(&layer) + &crate::update_tidy::summary(tidy.as_ref())),
+            &preview(),
+        )? =>
         {
             layer.plan_digest.clone()
         }
@@ -2707,6 +2746,16 @@ fn update_command_core(
                 out["revert_order"] = json!(revert_order(&out["revert"]));
                 out["home_result"] = r;
             }
+            // The picked tidy items run before the switch and the git hooks. Once they ran, a
+            // later failure is reported in its own result, so the way back is not lost.
+            if let Some(pick) = tidy_pick {
+                let r = crate::update_tidy::apply(home, pick, PERMISSION)?;
+                if let Some(command) = crate::update_tidy::revert(&r) {
+                    out["revert"]["tidy"] = json!(command);
+                    out["revert_order"] = json!(revert_order(&out["revert"]));
+                }
+                out["tidy_result"] = r;
+            }
             if let Some(t) = switch_token {
                 match crate::home_write::check(home) {
                     // The home part is the way out of a refused HOME, so it runs unchecked. When
@@ -2716,7 +2765,8 @@ fn update_command_core(
                         out["switch_result"] = switch_not_made(&refused.to_string());
                     }
                     _ => {
-                        let r = switch::apply(home, t, &crate::audit::utc_now())?;
+                        let r = switch::apply(home, t, &crate::audit::utc_now());
+                        let r = if tidy_pick.is_some() { part(r) } else { r? };
                         out["revert"]["switch"] = r["revert"].clone();
                         out["revert_order"] = json!(revert_order(&out["revert"]));
                         out["switch_result"] = r;
@@ -2724,9 +2774,10 @@ fn update_command_core(
                 }
             }
             if let Some(t) = git_hooks_token {
-                let cwd = std::env::current_dir()
-                    .map_err(|_| "current directory unavailable".to_string())?;
-                let r = apply_git_hooks(&cwd, t, &crate::audit::utc_now())?;
+                let r = std::env::current_dir()
+                    .map_err(|_| "current directory unavailable".to_string())
+                    .and_then(|cwd| apply_git_hooks(&cwd, t, &crate::audit::utc_now()));
+                let r = if tidy_pick.is_some() { part(r) } else { r? };
                 out["revert"]["git_hooks"] = r["revert"].clone();
                 out["revert_order"] = json!(revert_order(&out["revert"]));
                 out["git_hooks_result"] = r;
@@ -2766,11 +2817,7 @@ fn update_command_core(
     let agent_hosts: Vec<&str> = gate.agents.iter().map(String::as_str).collect();
     let routing_hosts: Vec<&str> = gate.routing.iter().map(String::as_str).collect();
     let style_hosts: Vec<&str> = gate.style.iter().map(String::as_str).collect();
-    // From here the skills are written: a later part's error is reported beside the skills
-    // result instead of hiding it (audit 6847256437 note 3).
-    let part = |r: Result<serde_json::Value>| {
-        r.unwrap_or_else(|e| json!({"state": "error", "message": e}))
-    };
+    // From here the skills are written: every later part goes through `part`.
     let agents = part((|| {
         // Test seam: `MOAI_TEST_FAULT=update_part_agents` fails this part after the skills
         // landed (the run receipt names it as remaining). Debug builds only.
@@ -2886,6 +2933,9 @@ fn update_command_core(
             apply_git_hooks(&cwd, t, &crate::audit::utc_now())
         })())
     });
+    // SPEC-20261128-home-tidy-update-step: the picked tidy items, after the layer parts; an
+    // error is reported beside the rest.
+    let tidy_part = tidy_pick.map(|p| part(crate::update_tidy::apply(home, p, PERMISSION)));
     let revert = |op: &str, r: &serde_json::Value| {
         r["receipt"]
             .as_str()
@@ -2955,6 +3005,12 @@ fn update_command_core(
         out["revert"]["git_hooks"] = g["revert"].clone();
         out["git_hooks_result"] = g;
     }
+    if let Some(t) = tidy_part {
+        if let Some(command) = crate::update_tidy::revert(&t) {
+            out["revert"]["tidy"] = json!(command);
+        }
+        out["tidy_result"] = t;
+    }
     out["revert_order"] = json!(revert_order(&out["revert"]));
     // C-513 S7: one record of the whole run, built from the parts above, with the written skill
     // files read back; the end screen is drawn from it.
@@ -2985,6 +3041,8 @@ pub fn update_command(
         confirm_cleanup,
         confirm_home,
         None,
+        None,
+        &[],
         None,
         &[],
         None,
@@ -3020,6 +3078,8 @@ pub fn update_command_switch(
         confirm_switch,
         confirm_git_hooks,
         &[],
+        None,
+        &[],
         revert_switch,
         allow_older,
         None,
@@ -3029,7 +3089,8 @@ pub fn update_command_switch(
 
 /// [`update_command_switch`] with the conflict replacement tokens
 /// (SPEC-20261125-update-conflict-baseline revision 2): `confirm_conflict_replace` carries the
-/// `--confirm-conflict-replace` tokens, applied together with `confirm` only.
+/// `--confirm-conflict-replace` tokens, applied together with `confirm` only. `confirm_tidy` and
+/// `tidy_pick` are the tidy flags (SPEC-20261128-home-tidy-update-step).
 #[allow(clippy::too_many_arguments)]
 pub fn update_command_full(
     home: &Path,
@@ -3039,6 +3100,8 @@ pub fn update_command_full(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_tidy: Option<&str>,
+    tidy_pick: &[String],
     revert_switch: Option<&str>,
     allow_older: bool,
     process_home: Option<&Path>,
@@ -3051,6 +3114,8 @@ pub fn update_command_full(
             || confirm_switch.is_some()
             || confirm_git_hooks.is_some()
             || !confirm_conflict_replace.is_empty()
+            || confirm_tidy.is_some()
+            || !tidy_pick.is_empty()
         {
             return Err(
                 "--revert-switch cannot be combined with a confirming flag; nothing changed".into(),
@@ -3064,7 +3129,9 @@ pub fn update_command_full(
         || confirm_home.is_some()
         || confirm_switch.is_some()
         || confirm_git_hooks.is_some()
-        || !confirm_conflict_replace.is_empty();
+        || !confirm_conflict_replace.is_empty()
+        || confirm_tidy.is_some()
+        || !tidy_pick.is_empty();
     let mut out = update_command_core(
         home,
         confirm,
@@ -3073,6 +3140,8 @@ pub fn update_command_full(
         confirm_switch,
         confirm_git_hooks,
         confirm_conflict_replace,
+        confirm_tidy,
+        tidy_pick,
         allow_older,
         process_home,
         ask,

@@ -197,6 +197,7 @@ pub mod update_home;
 pub mod update_hooks;
 pub mod update_keys;
 pub mod update_models;
+pub mod update_tidy;
 pub mod update_tux;
 pub mod usage_limit;
 pub mod user_assets;

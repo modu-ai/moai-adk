@@ -1,0 +1,223 @@
+//! The tidy step of `moai update` (SPEC-20261128-home-tidy-update-step): the tidy plan of the
+//! home state folder, with the default thresholds, as the preview's `tidy` key, and the tidy
+//! apply for the items the user picked with the plan's digest. This module writes and deletes
+//! nothing itself: `tidy::apply` does both, with its own safety fences.
+
+use crate::home_write::REFUSED;
+use crate::tidy::{self, Options};
+use serde_json::{json, Value};
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// An item changed less than this before the plan time is held: it cannot be picked.
+const HELD_SECS: u64 = 24 * 60 * 60;
+const HELD: &str = "recent_change";
+
+/// The user's pick: the digest of the plan and the paths of the items picked from it.
+#[derive(Clone, Copy)]
+pub struct Pick<'a> {
+    confirm: &'a str,
+    paths: &'a [String],
+}
+
+/// `--confirm-tidy` and `--tidy-pick` on their own, before anything is read; `None` without
+/// either. `moves_beside` says that `--confirm-cleanup` or `--confirm-home` was also given.
+pub fn pick<'a>(
+    confirm: Option<&'a str>,
+    paths: &'a [String],
+    moves_beside: bool,
+) -> Result<Option<Pick<'a>>> {
+    let Some(confirm) = confirm else {
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        return Err(
+            "--tidy-pick is applied with --confirm-tidy <digest>, the preview's tidy.digest; nothing applied".into(),
+        );
+    };
+    if paths.is_empty() {
+        return Err(
+            "--confirm-tidy needs one --tidy-pick <path> for each item to run; nothing applied"
+                .into(),
+        );
+    }
+    if moves_beside {
+        return Err(
+            "--confirm-tidy cannot be combined with --confirm-cleanup or --confirm-home: each moves items of the home state folder and would make the other's preview stale; confirm one at a time, nothing applied".into(),
+        );
+    }
+    Ok(Some(Pick { confirm, paths }))
+}
+
+fn options() -> Result<Options> {
+    Options::new(
+        &[],
+        Vec::new(),
+        tidy::DEFAULT_ENTRY_LIMIT,
+        tidy::DEFAULT_TIME_LIMIT_SECS,
+    )
+}
+
+/// Whether an item whose newest change is `newest` is held at the plan time `now`.
+fn held(now: u64, newest: u64) -> bool {
+    now.saturating_sub(newest) < HELD_SECS
+}
+
+/// The tidy plan, each held item marked. A time the plan does not give holds the item.
+fn plan(home: &Path) -> Result<Value> {
+    let mut plan = tidy::run_plan(home, &options()?)?;
+    let now = plan["now"].as_u64().unwrap_or(0);
+    for item in plan["items"].as_array_mut().into_iter().flatten() {
+        if held(now, item["newest"].as_u64().unwrap_or(now)) {
+            item["held"] = json!(HELD);
+        }
+    }
+    Ok(plan)
+}
+
+/// The preview's `tidy` key: `None` on a HOME that takes no write, when the plan cannot be
+/// computed, or when it has nothing to archive or delete. Reads only.
+pub fn preview(home: &Path) -> Option<Value> {
+    // A preview asks the classifier, not the write check (SPEC-20261127-home-write-check REQ-7).
+    if REFUSED.contains(&crate::state_root::classify_home(home).generation) {
+        return None;
+    }
+    let plan = plan(home).ok()?;
+    let mut items = plan["items"].as_array()?.clone();
+    if items.iter().all(|i| i["action"] == "keep") {
+        return None;
+    }
+    for item in &mut items {
+        if let Some(fields) = item.as_object_mut() {
+            fields.remove("kind");
+        }
+    }
+    let digest = plan["digest"].as_str()?;
+    Some(json!({
+        "items": items,
+        "digest": digest,
+        "confirm_with": format!("moai update --confirm-tidy {digest} --tidy-pick <path>"),
+    }))
+}
+
+/// The pick against the HOME and the plan as it is now, before the update writes anything.
+pub fn check(home: &Path, pick: Pick) -> Result<()> {
+    crate::home_write::check(home)?;
+    let plan = plan(home).map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
+    if plan["digest"] != pick.confirm {
+        return Err(
+            "--confirm-tidy differs from the digest of the tidy plan now; preview again, nothing applied".into(),
+        );
+    }
+    for path in pick.paths {
+        let item = plan["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|i| i["path"] == path.as_str());
+        let cause = match item {
+            None => "names no item of the tidy plan".to_string(),
+            Some(i) if i["action"] == "keep" => format!(
+                "is kept by the tidy plan ({})",
+                i["reason"].as_str().unwrap_or("")
+            ),
+            Some(i) if i["held"].is_string() => {
+                format!("is held ({HELD}): it changed less than 24 hours ago")
+            }
+            Some(_) => continue,
+        };
+        return Err(format!("--tidy-pick `{path}` {cause}; nothing applied"));
+    }
+    Ok(())
+}
+
+/// Runs the picked items through `tidy::apply`, which computes the plan again and refuses one
+/// that moved since [`check`].
+pub fn apply(home: &Path, pick: Pick, permission: &str) -> Result<Value> {
+    let request = tidy::apply::Request {
+        picks: pick.paths,
+        confirm: pick.confirm,
+        permission,
+    };
+    tidy::apply::apply(home, &options()?, &request)
+}
+
+/// The command that puts back what a run archived; `None` when the run archived nothing.
+pub fn revert(result: &Value) -> Option<String> {
+    let archived = result["items"]
+        .as_array()?
+        .iter()
+        .any(|i| i["archive_item"].is_string());
+    let stamp = result["archive"].as_str().filter(|_| archived)?;
+    Some(format!(
+        "moai tidy-restore <HOME> --archive {stamp} --permission-reference <reference>"
+    ))
+}
+
+/// The tidy block of the terminal summary; empty without a `tidy` key.
+pub fn summary(tidy: Option<&Value>) -> String {
+    let Some(t) = tidy else {
+        return String::new();
+    };
+    let count = |action: &str| {
+        t["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|i| i["action"] == action)
+            .count()
+    };
+    format!(
+        "tidy\n  archive {} · delete {} · keep {} · confirm with: {}\n",
+        count("archive"),
+        count("delete"),
+        count("keep"),
+        t["confirm_with"].as_str().unwrap_or("")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_is_held_until_24_hours_have_passed() {
+        assert!(held(HELD_SECS - 1, 0));
+        assert!(!held(HELD_SECS, 0));
+        // A change dated after the plan time is held too.
+        assert!(held(0, 5));
+    }
+
+    // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here.
+    #[test]
+    fn the_operation_document_and_the_skill_name_the_tidy_flags() {
+        let documents = [
+            (
+                "docs/design-review/appendix/operations/tidy_apply.md",
+                include_str!("../docs/design-review/appendix/operations/tidy_apply.md"),
+            ),
+            (
+                "skills/moai/workflows/update.md",
+                include_str!("../skills/moai/workflows/update.md"),
+            ),
+        ];
+        for (name, text) in documents {
+            // Only the paragraphs about the update's tidy step count, so a mention elsewhere in
+            // the file does not satisfy this. With no such paragraph the joined text is empty
+            // and the first term fails.
+            let step = text
+                .replace("\r\n", "\n")
+                .split("\n\n")
+                .filter(|paragraph| paragraph.contains("--confirm-tidy"))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            for term in ["--confirm-tidy", "--tidy-pick", HELD, "tidy-restore"] {
+                assert!(
+                    step.contains(term),
+                    "{name}: the tidy step paragraph does not mention `{term}`"
+                );
+            }
+        }
+    }
+}
