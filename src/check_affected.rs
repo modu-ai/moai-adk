@@ -3665,6 +3665,68 @@ pub fn summary_line_full(p: &SummaryParts<'_>, verdict: Verdict, card_by: Option
     line
 }
 
+/// Throwaway repositories for the tests that read a tree's crate names
+/// (SPEC-20261129-retire-moai-cli-name REQ-5, REQ-6).
+#[cfg(test)]
+pub(crate) mod name_fixture {
+    use std::path::Path;
+    use std::process::Command;
+
+    /// The manifest before the rename: two binaries, the second without tests of its own.
+    pub(crate) const OLD: &str = "[package]\nname = \"moai-cli\"\nversion = \"0.1.0\"\n\n\
+        [[bin]]\nname = \"moai-cli\"\npath = \"src/main.rs\"\n\n\
+        [[bin]]\nname = \"moai\"\npath = \"src/bin/moai.rs\"\ntest = false\n";
+    /// A manifest after the rename, with the library name left to follow the package.
+    pub(crate) const NEW: &str = "[package]\nname = \"moai\"\nversion = \"0.1.0\"\n\n\
+        [[bin]]\nname = \"moai\"\npath = \"src/main.rs\"\n";
+
+    fn git(root: &Path, home: &Path, args: &[&str]) -> String {
+        let mut cmd = Command::new("git");
+        crate::identity::scrub_git_env(&mut cmd);
+        let out = cmd
+            .env("HOME", home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("run git");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {err}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn put(root: &Path, path: &str, text: &str) {
+        let at = root.join(path);
+        std::fs::create_dir_all(at.parent().expect("a parent folder")).expect("make the folder");
+        std::fs::write(at, text).expect("write the file");
+    }
+
+    /// A repository at `<dir>/p` with `manifest` and `files`, and the range of its second commit,
+    /// which changes `src/widget.rs`.
+    pub(crate) fn repo(manifest: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let (root, home) = (dir.path().join("p"), dir.path().join("home"));
+        std::fs::create_dir_all(&home).expect("make the home");
+        crate::layout::home_arg_tests::init_repo(&root);
+        put(&root, "Cargo.toml", manifest);
+        put(&root, "src/lib.rs", "pub mod widget;\n");
+        put(&root, "src/main.rs", "fn main() {}\n");
+        put(&root, "src/widget.rs", "\n");
+        for (path, text) in files {
+            put(&root, path, text);
+        }
+        git(&root, &home, &["add", "-A"]);
+        git(&root, &home, &["commit", "-q", "-m", "base"]);
+        let base = git(&root, &home, &["rev-parse", "HEAD"]);
+        put(&root, "src/widget.rs", "pub fn w() {}\n");
+        git(&root, &home, &["commit", "-q", "-a", "-m", "head"]);
+        let head = git(&root, &home, &["rev-parse", "HEAD"]);
+        (dir, format!("{base}..{head}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5176,6 +5238,60 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         assert_eq!(got[0].area.as_deref(), Some("card"));
         assert_eq!(got[0].modules, ["common", "ready_receipt"]);
         assert_eq!(got[0].os, ["linux"]);
+    }
+
+    /// SPEC-20261129-retire-moai-cli-name AC-5 (REQ-5): the binary and library names of the plan
+    /// come from the checked tree's `Cargo.toml`, before and after the rename, and a tree whose
+    /// names cannot be read says why and runs every target.
+    #[test]
+    fn binary_name_follows_the_checked_tree() {
+        let callers = [
+            (
+                "tests/calls_widget.rs",
+                "fn t() { moai_cli::widget::w(); }\n",
+            ),
+            ("tests/other_widget.rs", "fn t() { moai::widget::w(); }\n"),
+        ];
+        let list_of = |manifest: &str| {
+            let (dir, range) = super::name_fixture::repo(manifest, &callers);
+            let answer = list(&dir.path().join("p"), &range, Pick::Full, None).unwrap();
+            let steps = answer["steps"].as_array().unwrap();
+            let test = steps.iter().find(|s| s["label"] == "test").unwrap();
+            let command: Vec<String> = test["command"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w.as_str().unwrap().to_string())
+                .collect();
+            (answer, command)
+        };
+        let bins = |command: &[String]| -> Vec<String> {
+            command
+                .windows(2)
+                .filter(|w| w[0] == "--bin")
+                .map(|w| w[1].clone())
+                .collect()
+        };
+
+        let (old, command) = list_of(super::name_fixture::OLD);
+        assert_eq!(bins(&command), ["moai-cli"], "{command:?}");
+        assert_eq!(old["rust_targets"], serde_json::json!(["calls_widget"]));
+        assert!(old["names_unreadable"].is_null(), "{old}");
+
+        let (new, command) = list_of(super::name_fixture::NEW);
+        assert_eq!(bins(&command), ["moai"], "{command:?}");
+        assert_eq!(new["rust_targets"], serde_json::json!(["other_widget"]));
+        assert!(new["names_unreadable"].is_null(), "{new}");
+
+        let (broken, command) = list_of("[workspace]\nmembers = []\n");
+        let why = broken["names_unreadable"].as_str().unwrap_or_default();
+        assert!(why.contains("[package]"), "{broken}");
+        assert!(
+            !command
+                .iter()
+                .any(|w| matches!(w.as_str(), "--bin" | "--lib" | "--test")),
+            "every target runs: {command:?}"
+        );
     }
 
     #[test]
