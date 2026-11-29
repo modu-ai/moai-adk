@@ -2463,9 +2463,19 @@ fn update_refuse_an_unknown_pick() {
 #[test]
 fn update_refuse_a_kept_pick() {
     let up = ready();
+    // Old enough not to be held, so only the keep rule can refuse it.
+    age_tree(&up.moai.join("backups"), 3);
     assert_eq!(item(&default_plan(&up), "backups")["action"], "keep");
+    let p = preview(&up);
+    let kept = item(tidy_key(&p), "backups");
+    assert_eq!(kept["action"], "keep", "{kept}");
+    assert!(kept["held"].is_null(), "{kept}");
     let digest = default_digest(&up);
-    pick_refused(&up, &picks(&digest, &["cache", "backups"]), &["backups"]);
+    pick_refused(
+        &up,
+        &picks(&digest, &["cache", "backups"]),
+        &["backups", "is kept by the tidy plan"],
+    );
 }
 
 #[test]
