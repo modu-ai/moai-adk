@@ -9,7 +9,7 @@ parent: SPEC-20261122-home-tidy
 
 # moai update 가 홈 moai 폴더 정리 계획을 미리 보여 주고, 사용자가 고른 항목만 적용해요
 
-개정 2 의 이유: 개정 1 은 터미널 화면(`src/update_tux.rs`)을 고치지 않기로 했어요(D-6). 그래서 화면이 켜진 터미널에서는 `tidy` 미리 보기도 실행 결과도 오류도 보이지 않아요. 리뷰어가 임시 HOME 에서 확인했듯이, 고른 항목을 보관한 뒤 지워도 화면에는 `tidy-restore` 명령이 나오지 않아요(카드 노트 11239 의 N1). 사용자가 2026-11-29 에 화면의 `tidy` 줄을 "SPEC 개정 2로 추가"로 골랐어요(노트 11242). 그 선택은 개정 2 글의 승인이 아니에요. 개정 2 는 REQ-12~REQ-18, AC-8~AC-11, D-6~D-9 와 Scope 의 화면 파일을 바꾸고, 개정 1 의 REQ-1~REQ-11 과 AC-1~AC-7 은 그대로예요. 개정 1 의 승인(2026-11-29, 리더 노트 11151, digest `sha256:97b7253614d1fcdba78f346f86d227b5992be27642abdba26161a9e6f05b9fde`)은 개정 1 의 글에만 해당해요. 개정 1 의 구현은 NeXT `9ad78de077` 에 랜딩했어요. 승인 전에는 이 개정이 draft 이고 코드를 시작하지 않아요.
+개정 2 의 이유: 개정 1 은 터미널 화면(`src/update_tux.rs`)을 고치지 않기로 했어요(D-6). 그래서 화면이 켜진 터미널에서는 `tidy` 미리 보기도 실행 결과도 오류도 보이지 않아요. 리뷰어가 임시 HOME 에서 확인했듯이, `--confirm` 없이 실행하면 고른 항목을 보관한 뒤 지워도 화면에는 `tidy-restore` 명령이 나오지 않아요(카드 노트 11239 의 N1). 사용자가 2026-11-29 에 화면의 `tidy` 줄을 "SPEC 개정 2로 추가"로 골랐어요(노트 11242). 그 선택은 개정 2 글의 승인이 아니에요. 개정 2 는 REQ-12~REQ-18, AC-8~AC-11, D-6~D-9 와 Scope 의 화면 파일을 바꾸고, 개정 1 의 REQ-1~REQ-11 과 AC-1~AC-7 은 그대로예요. 개정 1 의 승인(2026-11-29, 리더 노트 11151, digest `sha256:97b7253614d1fcdba78f346f86d227b5992be27642abdba26161a9e6f05b9fde`)은 개정 1 의 글에만 해당해요. 개정 1 의 구현은 NeXT `9ad78de077` 에 랜딩했어요. 승인 전에는 이 개정이 draft 이고 코드를 시작하지 않아요.
 
 ## Interview
 
@@ -50,7 +50,7 @@ parent: SPEC-20261122-home-tidy
 - REQ-10: When the update applies picked items, the update command shall start no command and change nothing outside `<home>/.moai` except what the confirmed layer parts of the same run write · failure: none — a stand-in `git` and `claude` on the path records no call from the tidy step.
 - REQ-11: The update command shall name `--confirm-tidy`, `--tidy-pick`, the held rule and `tidy-restore` as the way back in its help text, its operation document and the update workflow of the skill · failure: none — a missing mention fails the help and document tests.
 - REQ-12: When the check rows of a `moai update` screen are drawn from a result that carries `tidy` and no `tidy_result`, the update screen shall show one `tidy` row with the numbers of items it can pick to archive, items it can pick to delete, held items and kept items, as information that does not count as an open row. · failure: none — a result without `tidy` has no such row.
-- REQ-13: When a run that applied no tidy item ends on a screen with `tidy` in its result, also after a declined question, the update screen shall list each `archive` or `delete` item with its path, action and size, mark each held item with the 24-hour reason, and show the command `moai update --confirm-tidy <digest> --tidy-pick <path>` whole. · failure: none — when every such item is held, the list stands and no command is shown.
+- REQ-13: When a run that applied no tidy item ends on a screen with `tidy` in its result, also after a declined question, the update screen shall list each `archive` or `delete` item with its whole path, action and size, mark each held item with the 24-hour reason, and show the command `moai update --confirm-tidy <digest> --tidy-pick <path>` whole. · failure: none — when every such item is held, the list stands and no command is shown.
 - REQ-14: When a result carries `tidy_result`, the update screen shall show whether the tidy step ended committed, partial or in error, each picked item with its path and state, the reason of each item that was skipped or left partly in place, the message of a failed step and that a receipt was not written, in place of the pick command of that run. · failure: none — a result without `tidy_result` shows none of these.
 - REQ-15: When a result carries `revert.tidy`, the update screen shall show that command whole and exactly once, with `<HOME>` replaced by the real home folder. · failure: none — a run that archived nothing shows no restore command.
 - REQ-16 (REQ-14): IF the `tidy_result` of a run that applied the layer is not `committed`, THEN the update screen shall end with the partly applied headline. · failure: none — the applied rows of the layer are shown as they were.
@@ -101,6 +101,7 @@ parent: SPEC-20261122-home-tidy
 - 새 파일 `src/update_tidy.rs` 는 `src/update` 접두사 아래라 tier 2 바닥(`src/gate.rs` 의 `TIER2_PREFIXES`)에 들어가 전체 리뷰를 받아요. 또 SPEC-20261127-home-write-check 의 `tests/home_write_scan.rs` 가 HOME 루트 함수의 새 사용마다 표 행을 요구해요. 이 모듈이 파일 쓰기를 `tidy::apply` 에만 맡기면 새 행이 필요 없다고 읽었어요(미확인: 구현 때 스캔을 돌려 확인해요).
 - 터미널 화면(`src/update_tux.rs`)이 `tidy` 블록을 보이는지는 읽지 않았어요(미확인). D-6 의 기본값은 그 파일을 건드리지 않는 것이에요.
 - 이 SPEC 은 라인 번호를 적지 않았어요: `src/update.rs` 는 세 카드가 같은 때에 고쳐서 라인이 움직여요. 구현 때 이름(`UserLayerPlan`, `update_command_core`, `cleanup_token`, `layer_asks`)으로 찾아요.
+- 개정 2: `--confirm` 실행의 끝 화면은 `revert_order` 를 도는 줄에서 `revert.tidy` 를 이미 출력해요(`tidy` 가 맨 앞). 복원 명령이 없는 것은 `--confirm` 없는 실행(`mode: preview`)의 화면이에요. 구현은 같은 명령을 두 번 출력하지 않아야 해요(REQ-15, AC-9 의 "한 번만").
 - 개정 2: 화면은 홈 상태 폴더의 파일 이름을 터미널에 써요. 완화: 이미 있는 보이는 표기 함수를 거쳐요(REQ-17).
 - 개정 2: 후보가 많으면 화면이 길어져요(D-7). 계획의 항목 수는 실제 HOME 에서 재지 않았어요.
 - 개정 2: 화면에 나온 `digest` 는 그 뒤 폴더가 바뀌면 낡아요. 그때 명령은 어떤 쓰기보다 먼저 거절해요(REQ-4).
