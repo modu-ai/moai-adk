@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261127-home-write-check
 title: "HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요"
-status: approved
-revision: 6
+status: draft
+revision: 7
 created: 2026-11-27
-approval:
-  by: user
-  at: 2026-11-29
-  basis: "C-613 노트 11514(사용자가 리더 세션의 질문 도구에서 직접 'SPEC 개정 6, 한 줄 더하기 (추천)'을 골랐고 설명에 '이번에 고르시면 그 개정의 승인으로 기록'이 있어요), 노트 11517 의 2)('예외로 적기, 개정 6에 포함 (추천)'), 노트 11519('네 상태 모두 상태별 안내 한 줄 (추천)', 11517 의 1)을 대신함)를 근거로 이 레인이 옮겨 적었어요(11517·11519 가 레인에게 옮겨 적으라고 적어요). 이 레인은 그 선택을 직접 보지 않았고, 사용자는 개정 6 의 글이나 digest 를 직접 보지 않았어요. 레저의 안내에 영어판을 쓰는 것과 링크인 `~/.moai` 의 path_link 뒤에도 붙이는 것은 선택의 글에 없고 이 레인이 정했어요. 앞선 개정의 승인 근거는 개정 5 가 노트 11410·11414, 개정 4 가 C-199 노트 11326 과 C-613 노트 11360, 개정 3 이 노트 11279 예요"
-  digest: "sha256:2aec241a6a3acdafc0384ec9aebc2985f3f4883329f1955462a0407fc3baad7b"
 ---
 
 # HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요
@@ -31,8 +26,11 @@ approval:
 
 **개정 6 (2026-11-29 UTC, 승인 근거: C-613 노트 11514·11517·11519).** 거절 HOME 에서 `moai card` 쓰기의 거절 글이 그 상태를 푸는 방법을 말하지 않아, 카드 기준 1("names the moai update step")과 부딪혀요(C-613 노트 11512·11518). D-16 과 REQ-10 이 그 글을 고정했어요. 사용자의 선택은 셋이에요. (1) "SPEC 개정 6, 한 줄 더하기": 거절 동작은 그대로 두고 앞서 정한 예외 둘(D-8, D-10)을 분명히 적어요(노트 11514). (2) `ledger-recover-plan` 을 AC-5 의 예외로 적어요(노트 11517 의 2). (3) "네 상태 모두 상태별 안내 한 줄": 레저의 기존 거절 문장은 그대로 두고, 네 상태 모두 그 뒤에 `home_write` 의 상태별 안내(AC-2 의 글)를 한 줄로 붙여요(노트 11519, 11517 의 1 을 대신함). 개정 6 이 바꾸는 것은 Non-goals 한 줄, REQ-4, REQ-10, REQ-27, REQ-28, REQ-29, AC-3, AC-5, AC-8, AC-25, D-26, D-27 과 그 설계 문단, Scope 한 줄이에요.
 
+**개정 7 (2026-11-30 UTC, 초안, 승인 전).** 조각 4 를 코드로 다시 읽어 검사가 빠지거나 글과 다른 곳을 찾았어요(C-613 노트 11523·11524). 사용자의 선택은 다섯이에요. (1) `tidy-apply`·`tidy-restore` 를 쓰기 범위에 넣고 검사를 걸어요(노트 11525 의 ①). (2) 저장소를 HOME 으로 전환한 프로젝트의 apply 영수증과 forge outbox 도 검사를 걸어요(②). (3) `worktree-gc-apply`·`worktree-move-apply` 는 HOME 아래를 바꾸게 될 때만 거절해요(③). (4) `card sweep --dry-run` 은 AC-5 의 예외예요(④). (5) `bundle add`·`bundle remove` 는 이름 붙인 예외이고 판정을 고치는 일은 카드 C-630 이 해요(노트 11526). 개정 7 이 바꾸는 것은 Non-goals 한 줄, REQ-3, REQ-4, REQ-30~REQ-38, AC-3, AC-5, AC-26~AC-30, D-28~D-32 와 그 설계 문단, Scope, Risks 예요.
+
 ## Non-goals
 
+- `bundle add`·`bundle remove` 에 검사를 거는 일과, 이 두 명령이 쓰는 `~/.moai/user-assets.json` 을 Go 표식으로 읽는 판정(`home_state`)을 고치는 일. 판정 수정은 카드 C-630 이 해요(개정 7, D-32).
 - 해석기를 `~/.moai` 로 고정하는 일(C-199)과 이동기 `home-install-*` 삭제. 이 SPEC 은 그 카드가 쓸 검사만 먼저 놓아요.
 - `moai update` 정리 단계(`--confirm-home`, `home-retire-*`)에 검사를 거는 일. 이 단계는 막지 않아요. 동작 변경은 개정 3 의 한 가지(세션 레지스트리 파일 하나를 함께 은퇴, REQ-18~REQ-21)뿐이고, 공유 이름 `state/` 의 다른 파일은 그대로 둬요.
 - 은퇴한 Go 목록으로 정리의 대상 종류를 넓히는 일. 정리가 보는 자리와 판정(바이트가 목록과 같을 때만 보관)은 그대로예요.
@@ -51,8 +49,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 <!-- This check starts in observe: record the would-block count and the false positives in the Result, and leave the switch to enforce to a recorded decision. -->
 - REQ-1: The `home_write::check` function shall classify the HOME it is given with `state_root::classify_home` and refuse the generations `go`, `mixed`, `interrupted` and `refuse` and no other.
 - REQ-2: The refusal of `home_write::check` shall say that nothing was written, name the way out that clears the refused state for its generation and its reason, and use no internal term.
-- REQ-3: When a command in the write-point table writes HOME state, the command shall call `home_write::check` before its first write.
-- REQ-4 (REQ-3): IF `home_write::check` refuses, THEN the command shall stop with a non-zero exit before it writes anything under HOME, except for the writes REQ-28 names.
+- REQ-3: When a command in the write-point table other than those REQ-38 names writes HOME state, the command shall call `home_write::check` before its first write.
+- REQ-4 (REQ-3): IF `home_write::check` refuses, THEN the command shall stop with a non-zero exit before it writes anything under HOME, except for the writes REQ-28 and REQ-38 name.
 - REQ-5: When `moai update` is applied, the update shall call `home_write::check` once before its first write of any kind.
 - REQ-6 (REQ-5): IF `home_write::check` refuses, THEN the update shall stop as a whole with a non-zero exit before it writes under HOME or in the Claude settings folder.
 - REQ-7: A plan command or a preview command or a read-only command shall not call `home_write::check`.
@@ -78,14 +76,23 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-27: When `check_home_ready` refuses a HOME of generation `go`, `mixed`, `interrupted` or `refuse`, the refusal shall add one line after its existing sentence that holds the `home_write::check` text of that HOME · failure: none — the line is part of a refusal and changes neither what is refused nor what is written.
 - REQ-28 (REQ-3): IF `home_write::check` refuses a hook receipt write, an edit diagnostics write or the `star-ask --dismiss` write, THEN that caller shall skip the HOME write and keep its exit code.
 - REQ-29: When a ledger write is refused for a link on a HOME that `home_write::check` refuses, the refusal shall add the same line after its existing sentence · failure: none — the line changes neither what is refused nor what is written.
+- REQ-30: When `tidy-apply` or `tidy-restore` runs, the command shall call `home_write::check` before its first write.
+- REQ-31 (REQ-30): IF `home_write::check` refuses, THEN the tidy command shall stop with a non-zero exit before it moves, deletes or records anything.
+- REQ-32: When a project command would write an apply receipt, a receipt backup or a forge outbox entry to a store switched into HOME, the command shall call `home_write::check` before its first change of any kind.
+- REQ-33 (REQ-32): IF `home_write::check` refuses, THEN the command shall stop with a non-zero exit before it changes a project file, writes under HOME or sends a remote write.
+- REQ-34: While a project keeps its receipt store and its outbox on the project side, these commands shall not call `home_write::check`.
+- REQ-35: When `worktree-gc-apply` or `worktree-move-apply` would add, move or remove a path under a HOME state folder, the command shall call `home_write::check` before its first change.
+- REQ-36 (REQ-35): IF `home_write::check` refuses, THEN the worktree command shall stop with a non-zero exit before it changes anything.
+- REQ-37: When the landing cleanup meets the refusal of REQ-36, the cleanup shall report it in its own answer and leave the landing unaffected · failure: none — this line is itself the failure path of the cleanup.
+- REQ-38: The commands `bundle add` and `bundle remove` shall write without calling `home_write::check`.
 
 ## Acceptance
 
 - AC-1 (REQ-1): 아홉 세대 각각의 임시 HOME 에서 `check` 가 거절 넷만 `Err` 로 답하고, `backup_root` 와 `check_home_ready` 가 같은 열 가지 HOME 에서 같은 거절 집합을 내요. · verify: `cargo nextest run --offline --locked --lib -E 'test(home_write)'`
 - AC-2 (REQ-2): 거절 글이 "아무것도 쓰지 않았어요"로 시작하고, `go`·`mixed` 는 `moai update` 의 Go 정리 단계(`--confirm-home`)를, `interrupted` 는 옛 폴더를 손으로 되돌리는 길(HOME 단계에 풀어 주는 명령이 없어요, Plan 의 표)을, `refuse` 는 이유 다섯(링크, 폴더가 아닌 것, 더 새로운 표식, 읽을 수 없는 표식, 폴더 모양 오류)마다 그 이유가 고칠 것을 말하고, "verdict" 같은 내부 말이 없어요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(the_refusal_text_names_the_way_out_per_class)'`
-- AC-3 (REQ-3, REQ-4, REQ-28): 표의 명령이 `go`, `mixed`, `interrupted`, `refuse` 임시 HOME 에서 모두 0 이 아닌 종료 코드로 멈추고, 실행 전후 `TempHome::snapshot` 이 같고(새 `.moai-cli` 폴더가 없어요), 거절 글이 AC-2 의 글이에요. 예외는 셋이고 셋 다 HOME 에 아무것도 쓰지 않아요: `moai card` 같은 레저 쓰기는 레저의 기존 거절 문장으로 답하고 그 뒤 줄에 AC-2 의 글(영어판)이 붙어요(D-16, D-26, REQ-27, REQ-29). `star-ask --dismiss` 는 종료 0 으로 `written: false` 와 거절 사유를 답해요(D-10). 훅 영수증과 편집 진단은 HOME 쓰기만 건너뛰고 그 명령의 종료 코드는 그대로예요(D-8). · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_refused_home_stops_every_listed_write_command_before_its_first_write)'`
+- AC-3 (REQ-3, REQ-4, REQ-28): 표의 명령이 `go`, `mixed`, `interrupted`, `refuse` 임시 HOME 에서 모두 0 이 아닌 종료 코드로 멈추고, 실행 전후 `TempHome::snapshot` 이 같고(새 `.moai-cli` 폴더가 없어요), 거절 글이 AC-2 의 글이에요. 예외는 셋이고 셋 다 HOME 에 아무것도 쓰지 않아요: `moai card` 같은 레저 쓰기는 레저의 기존 거절 문장으로 답하고 그 뒤 줄에 AC-2 의 글(영어판)이 붙어요(D-16, D-26, REQ-27, REQ-29). `star-ask --dismiss` 는 종료 0 으로 `written: false` 와 거절 사유를 답해요(D-10). 훅 영수증과 편집 진단은 HOME 쓰기만 건너뛰고 그 명령의 종료 코드는 그대로예요(D-8). (개정 7) `bundle add`·`bundle remove` 는 이 기준의 명령에서 빠지는 이름 붙인 예외이고 거절 HOME 에서도 지금처럼 HOME 에 써요(REQ-38, D-32). 전환한 저장소에 쓰는 명령과 worktree 두 명령은 HOME 에 쓰게 되는 경우에만 거절하고 AC-27~AC-29 가 판정해요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_refused_home_stops_every_listed_write_command_before_its_first_write)'`
 - AC-4 (REQ-5, REQ-6): 거절 HOME 에서 `moai update --confirm <digest>` 가 통째로 멈춰 HOME 과 Claude 설정 폴더(`.claude`)에 아무것도 쓰지 않고, 모델 단계(`update_models::stage_with`)도 같은 글로 멈춰요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(update_confirm_stops_as_a_whole_on_a_refused_home)'`
-- AC-5 (REQ-7): 같은 임시 HOME 에서 계획·미리보기·읽기 명령(`moai update` 확인 없이, `*-plan`, `ledger-status`, `key-status`)이 종료 0 으로 답하고 snapshot 이 같아요. 예외는 하나예요: `ledger-recover-plan` 은 레저 자체 거절을 따라 거절 HOME 에서 멈춰요(이 SPEC 전부터의 동작이고 바꾸지 않아요, D-27). 그때도 snapshot 은 같아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(plan_and_preview_commands_still_answer_on_a_refused_home)'`
+- AC-5 (REQ-7): 같은 임시 HOME 에서 계획·미리보기·읽기 명령(`moai update` 확인 없이, `*-plan`, `ledger-status`, `key-status`)이 종료 0 으로 답하고 snapshot 이 같아요. 예외는 둘이에요: `ledger-recover-plan`(D-27)과 `card sweep --dry-run`(개정 7, D-31)은 레저 자체 거절을 따라 거절 HOME 에서 멈춰요(둘 다 이 SPEC 전부터의 동작이고 바꾸지 않아요). 그때도 snapshot 은 같아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(plan_and_preview_commands_still_answer_on_a_refused_home)'`
 - AC-6 (REQ-8): Go HOME 에서 `home-retire-plan` 과 `home-retire-apply` 가 거절 없이 돌고, 그 뒤 같은 `key-set` 이 통과해요(정리 뒤 `unknown` 이나 `empty` 가 통과함을 같이 보여요). · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_go_home_can_use_the_clean_up_step_and_then_write)'`
 - AC-7 (REQ-9): `none`, `empty`, `unknown`, `rust`, `rust-first` HOME 에서 표의 명령이 이 변경 전과 같은 종료 코드와 같은 파일을 만들어요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_ready_home_is_written_as_before_by_every_listed_command)'`
 - AC-8 (REQ-10): `backup_root` 의 거절 글은 바이트 단위로 그대로예요. `check_home_ready` 의 기존 문장도 바이트 단위로 그대로이고, 거절 네 세대 모두 그 뒤에 REQ-27 의 한 줄이 붙어요. 기존 레저 테스트가 통과해요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(the_four_existing_refusals_keep_their_exact_text)'`
@@ -106,6 +113,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-23 (REQ-23): switch 가 검사에 거절되거나 switch·git hooks 가 실패한 부분 실행이 앞 결과와 되돌리기 명령을 출력하고 종료 1 이에요(JSON 과 화면). · verify: `cargo nextest run --offline --locked --test update_switch_cli -E 'test(/^a_switch_|^a_git_hooks_error_/)'`
 - AC-24 (REQ-24, REQ-25, REQ-26): 사용자 항목이 남은 Go HOME 에서 `--confirm-home` → `--confirm-cleanup` 의 보관이 `<HOME>/.moai/cleanup` 에 놓이고 그 단계까지 `<HOME>/.moai-cli` 가 생기지 않고, `<HOME>/.moai-cli/cleanup` 에만 있는 앞선 보관은 `cleanup-revert` 가 거절하고 아무것도 옮기지 않고(보관 파일은 그대로 남아요), `<HOME>/.moai/cleanup` 이 링크면 아무것도 옮기지 않아요. · verify: `cargo nextest run --offline --locked --test update_cleanup_cli -E 'test(the_clean_up_archive_stays_under_the_moai_folder)'`
 - AC-25 (REQ-27, REQ-29): `go`, `mixed`, `interrupted`, `refuse` 임시 HOME 과 `.moai` 가 링크인 HOME 에서 `moai card add` 의 거절이 기존 문장 다음 줄에 그 HOME 의 `home_write::check` 영어 글을 그대로 담고(`go`·`mixed` 는 그 줄이 `moai update` 와 `--confirm-home` 을 말해요), 종료 코드가 0 이 아니고, HOME 의 snapshot 이 같아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_refused_card_write_names_the_step_for_its_state)'`
+- AC-26 (REQ-30, REQ-31): `go`, `mixed`, `interrupted`, `refuse` 임시 HOME 에서 `tidy-apply` 와 `tidy-restore` 가 0 이 아닌 종료 코드로 멈추고, HOME 의 snapshot 이 같고, 거절 글이 AC-2 의 글이에요. 통과하는 HOME 에서는 기존 `home_tidy_cli` 테스트가 통과해요(거절 세대로 판정되던 픽스처는 의도해서 고치고 Result 에 적어요). · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(the_tidy_commands_stop_on_a_refused_home)'`
+- AC-27 (REQ-32, REQ-33, REQ-34): 저장소를 HOME 으로 전환한 임시 프로젝트(`claim-release` 행과 같은 방식)와 거절 네 세대의 HOME 에서 `project-apply`, `agents-apply`, `generation-apply`, `github-apply`, `project-ci-apply` 가 0 이 아닌 종료 코드로 멈추고, 프로젝트 파일과 HOME 의 snapshot 이 같아요. 전환하지 않은 프로젝트에서는 같은 HOME 에서도 전처럼 돌아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_switched_project_on_a_refused_home_changes_nothing)'`
+- AC-28 (REQ-32, REQ-33): 같은 전환 프로젝트에서 `forge-report` 가 0 이 아닌 종료 코드로 멈추고, 원격에 쓰기 요청이 0건이고 HOME 의 snapshot 이 같아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_switched_outbox_on_a_refused_home_sends_no_write)'`
+- AC-29 (REQ-35, REQ-36, REQ-37): 거절 HOME 의 상태 폴더 아래 worktree 가 걸린 `worktree-gc-apply`(지우기)와 `worktree-move-apply`(옮겨 넣기, 옮겨 내기)가 아무것도 바꾸기 전에 0 이 아닌 종료 코드로 멈추고, HOME 아래를 바꾸지 않는 계획은 같은 HOME 에서 전처럼 돌고, 랜딩 정리는 그 거절을 답에 적고 랜딩 결과는 그대로예요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_worktree_command_that_would_write_home_stops_on_a_refused_home)'`
+- AC-30 (REQ-38): `bundle add`·`bundle remove` 는 검사를 부르지 않고 이 개정 전과 같이 돌아요. · verify: `cargo nextest run --offline --locked --test bundle_user_assets_cli`
 
 ## Scope
 
@@ -115,12 +127,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/lib.rs`(`pub mod home_write;` 한 줄), `tools/repo_scans.json`(항목 하나): 공유 파일이라 `card line-lease` 로 짧게 쓰고 커밋 뒤 바로 돌려줘요.
 - write (조각 2, 업데이트 묶음): `src/update.rs`(`apply_update_in` 의 `adopt_new` 앞, `switch::apply` 호출, `revert_switch` 호출), `src/update_models.rs`, `src/ops/bin_names_apply.rs`
 - write (조각 3, 설정·영수증·레저·키 쓰기): `src/agent_install.rs`, `src/home_style.rs`, `src/home_routing.rs`, `src/home_routing/rules.rs`, `src/language.rs`, `src/star_ask.rs`, `src/gate_schedule.rs`, `src/claim.rs`, `src/ledger/open.rs`, `src/ops/key_set.rs`, `src/ops/key_remove.rs`, `src/ops/key_import_apply.rs`, `src/ops/keys_revert.rs`
-- write (조각 4, 나머지): `src/user_assets.rs`, `src/hygiene.rs`, `src/session/machine_names.rs`, `src/build_number.rs`, `src/reports_move.rs`, `src/worktree_gc.rs`, `src/home_state_retire.rs`, `src/layout.rs`, `src/hooks.rs`, `src/edit_diagnostics.rs`, `src/recovery.rs`, `src/worktree_move.rs`. 파일마다 잡은 카드가 있어서, 조각이 시작할 때 `moai card check` 를 다시 하고 잡은 카드에 먼저 물어요(Plan 의 순서).
+- write (조각 4, 나머지. 개정 7 로 `src/user_assets.rs` 는 목록에서 빠져요, REQ-38): `src/hygiene.rs`, `src/session/machine_names.rs`, `src/build_number.rs`, `src/reports_move.rs`, `src/worktree_gc.rs`, `src/home_state_retire.rs`, `src/layout.rs`, `src/hooks.rs`, `src/edit_diagnostics.rs`, `src/recovery.rs`, `src/worktree_move.rs`. 파일마다 잡은 카드가 있어서, 조각이 시작할 때 `moai card check` 를 다시 하고 잡은 카드에 먼저 물어요(Plan 의 순서).
 - write: 위 파일을 읽는 기존 테스트 중 거절 HOME 에서 쓰기 명령을 돌리던 것(`tests/update_conflict_baseline_cli.rs` 의 ac12 등)은 AC-12 의 `check affected` 가 고른 만큼만.
 - write (개정 3, 승인 뒤): `src/update_cleanup.rs`(검사, 은퇴 기록의 목록 읽기, 이 빌드가 설치하는 것 남기기), `src/home_retire.rs`(레지스트리 파일 한 항목), `src/move_journal.rs`(한 단계 안쪽 파일을 옮기고 되돌리는 데 고칠 것이 있을 때만), `tests/update_cleanup_cli.rs`, `tests/home_retire_cli.rs`, `tests/update_user_layer_cli.rs`("the way out" 주석과 정리 테스트), `tests/update_switch_cli.rs`, `tests/home_write_cli.rs`(AC-15·AC-16, 그리고 레지스트리가 남는다고 적은 `mixed_with_a_go_asset_list` 주석), 연산 문서 `docs/design-review/appendix/operations/{cleanup_plan,cleanup_apply,cleanup_revert,home_retire_plan,home_retire_apply,home_retire_revert}.md`(있는 파일만, 바뀐 동작 한 문단)
 - write (개정 3, 사용자 선택 노트 11244): `src/main.rs`(`moai update` 의 종료 코드 두 곳), `src/update.rs`. 어긋남을 적어 둬요: 승인된 개정 2 의 scope 는 `src/main.rs` 를 금지로 적었는데 head `2abc74a8fe` 가 바꿨어요. 노트 11244 는 종료 코드를 고른 것이고 scope 변경은 아니었어요. 사용자가 2026-11-29 에 "범위에 넣고 인정"을 골랐어요(노트 11279): `src/main.rs` 의 종료 코드 부분은 개정 3 의 쓰기 범위이고 `2abc74a8fe` 의 변경은 인정됐어요.
 - write (개정 5, 사용자 선택 노트 11410): `src/ledger/recover.rs` — `stale_temp` 에서 "폴더가 아님"(`NotADirectory`) 오류를 빈 목록으로 보는 그 한 줄만이에요. 이 파일의 다른 줄은 바꾸지 않아요.
 - write (개정 6, 사용자 선택 노트 11514·11519): `src/ledger/open.rs`(`check_home_ready` 와 `check_ready` 의 거절 글에 안내 한 줄), `src/ledger/mod.rs`(링크 거절 문장 뒤에 그 줄을 보이는 데 필요한 만큼). 거절 대상, 오류 코드, 종료 코드는 바꾸지 않아요. 테스트는 `tests/home_write_cli.rs`.
+- write (개정 7, 사용자 선택 노트 11525): `src/tidy/apply.rs`, `src/tidy/restore.rs`(검사), `tests/home_tidy_cli.rs`(거절 세대로 판정되는 픽스처를 의도해서 고침), `src/apply.rs`, `src/agents.rs`, `src/profile.rs`, `src/generation.rs`, `src/github_templates.rs`, `src/project_ci_plan.rs`(전환 저장소에 쓰는 apply 의 첫 변경 앞 검사), `src/forge/outbox.rs`(쓰기 길의 검사). 사용자가 고른 것은 "영수증과 outbox 에 검사"이고 파일 목록은 이 레인이 코드를 읽어 정했어요.
 - read-only: `src/state_root.rs`, `src/home_root.rs`, `src/home_state.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`
 - forbidden: `src/key_vault.rs`, `src/update_keys.rs`
 
@@ -180,6 +193,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 판정(어느 HOME 을 거절하는지), 오류 코드(`home_not_ready`, `path_link`), 종료 코드는 바꾸지 않아요. HOME 폴더가 없을 때의 글도 그대로예요.
 - 기존 글을 그대로 비교하던 `tests/home_write_cli.rs` 의 두 곳은 기대값에 그 줄을 더해 의도해서 고쳐요.
 
+**개정 7 의 설계** (2026-11-30, head `8ffc883999` 의 코드를 읽었어요. 실행하지는 않았어요).
+
+- `tidy`: `tidy::apply` 와 `tidy::restore` 의 첫 쓰기 앞에 `home_write::check(home)` 를 둬요. `moai update` 로 도는 길은 이미 업데이트 입구가 검사해요. 계획(`tidy-inventory`, `tidy-plan`)은 막지 않아요. `~/.moai/archive` 는 `--confirm-home` 이 옮기지 않아서(판정표에 없는 이름은 남겨요, `home_retire.rs` 의 `decide`) 정리 단계 뒤에 `tidy-restore` 를 할 수 있어요.
+- 지금과 달라지는 경우(tidy): Rust 표식 없이 `.moai/credentials.yaml` 이나 `state/active-sessions.json` 이 있는 HOME 은 `go`, 표식과 함께면 `mixed` 예요. 지금은 `tidy-apply` 가 그 HOME 에서 돌며 비밀 파일을 보호하고 살아 있는 Go 세션의 항목만 건너뛰어요. 개정 7 뒤에는 `--confirm-home` 을 마치기 전까지 명령 전체가 거절돼요. `tests/home_tidy_cli.rs` 의 공통 픽스처가 이 모양이라 의도해서 고쳐요.
+- 전환 저장소: HOME 으로 전환되는 저장소는 `receipts`, `outbox`, `claims` 셋이에요(`layout.rs` 의 `KINDS`). `claims` 는 `Journal::open` 이 이미 검사해요. 실행 기준선(`run.rs`)은 클론 폴더에 있어 HOME 에 쓰지 않아요.
+- 검사 자리(영수증): `agents_apply` 는 새 파일을 먼저 내고 영수증을 뒤에 저장해요. 영수증 폴더 해석에만 검사를 두면 프로젝트 파일을 바꾼 뒤에 멈춰 되돌릴 기록이 남지 않아요. 그래서 `project-apply`·`agents-apply`·`generation-apply`·`github-apply`·`project-ci-apply` 의 첫 변경 앞에서 확인해요(순서를 직접 읽은 것은 `agents_apply` 이고 나머지는 구현 때 읽어요). `apply-recover` 는 HOME 에서 영수증을 읽기만 해서 막지 않아요.
+- 검사 자리(outbox): `outbox_dir` 의 만들기 길(`create`)에 둬요. `report.rs` 의 원격 쓰기 앞에 `outbox::save` 가 있어요.
+- HOME 을 얻는 법: 환경 읽기를 새로 더하지 않고 전환 경로나 `layout.rs` 의 기존 읽기에서 얻어요(`tests/home_env_readers.rs` 가 읽는 자리를 세요).
+- worktree: 이번에 바꾸는 항목 가운데 원래 자리나 새 자리가 HOME 의 상태 폴더 아래인 것이 하나라도 있으면 첫 변경 전에 확인해요. 옮겨 넣기, 옮겨 내기, 지우기가 모두 해당해요. 그런 항목이 없으면 확인하지 않아요. 랜딩 정리(`worktree_cleanup.rs`)는 문제를 자기 답의 `error` 에 적고 부른 명령을 실패시키지 않아요(그 파일의 설명, 바꾸지 않아요).
+
 **조각과 순서**
 0-b. 개정 3 승인(사용자) 뒤에 개정 3 의 구현을 한 조각으로 해요: RED(AC-16~AC-22) → 정리 검사와 은퇴 목록 → 레지스트리 은퇴. AC-23 의 코드는 이미 커밋돼 리뷰 중이에요. 이 조각은 조각 3 앞이에요. 구현 전에 `moai card check` 로 `src/update_cleanup.rs`, `src/home_retire.rs`, `src/move_journal.rs` 를 잡은 카드가 없는지 봐요.
 1. 조각 0: 이 SPEC 승인(사용자).
@@ -209,6 +232,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - (개정 3) 거절 HOME 의 미리보기는 지금처럼 정리 목록과 토큰을 보여요(D-22). 그 토큰을 바로 치면 거절돼요.
 - (개정 3) 정리 단계 뒤에 Go 도구를 다시 실행하면 레지스트리가 새로 생겨 HOME 이 다시 `mixed` 가 되고, 그 세션을 닫은 뒤 정리 단계를 한 번 더 해야 해요.
 - (개정 3) 은퇴 폴더를 사용자가 지우면 은퇴 목록이 없어져 Go 스킬·에이전트는 `unrecorded` 로 남아요(지우지 않아요).
+
+- (개정 7) `bundle add` 를 한 번 하면 그 명령이 쓰는 `~/.moai/user-assets.json` 때문에 HOME 이 `mixed`·`go` 로 판정돼 검사를 거는 명령이 모두 거절될 수 있어요(코드 읽기, 안 돌림, C-613 노트 11523). 이 SPEC 은 판정을 고치지 않아요. 카드 C-630 이 고치기 전까지 설치 전 점검에 남겨요.
+- (개정 7) `credentials.yaml` 이나 Go 세션 레지스트리가 남은 HOME 의 사용자는 정리 단계(`--confirm-home`) 전까지 `tidy-apply`·`tidy-restore` 를 못 써요.
+- (개정 7) 거절 HOME 에서는 랜딩 정리가 HOME 아래 옛 worktree 를 지우지 못하고 남겨요. 랜딩 자체는 그대로예요.
 
 ## Decisions
 
@@ -244,6 +271,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-25 | 정리 보관은 백업처럼 항상 `<HOME>/.moai/cleanup` 에 두고 되돌리기도 거기만 읽어요. 앞선 빌드가 `~/.moai-cli/cleanup` 에 만든 보관은 못 찾는 대로 두고 `manifest.tsv` 를 보고 손으로 옮겨요 (대안: `cleanup-revert` 가 옛 폴더도 열기. 개정 3 의 값이고 사용자가 고르지 않았어요) | 위치는 임시 HOME 실행에서 드러났어요(`.moai-cli` 에는 새 것을 쓰지 않는 백업의 규칙, SPEC-20261125-update-conflict-baseline REQ-17). 옛 보관은 사용자 선택이에요(2026-11-29, C-199 노트 11326 의 선택 1, 개정 4). 영수증 같은 다른 상태 쓰기는 바꾸지 않아서 `--confirm` 은 그런 HOME 에서 여전히 `.moai-cli` 에 써요(코드 읽기, 해석기 고정은 C-199) | `load_receipt` 에 상태 폴더 후보를 다시 넣으면 옛 보관도 읽어요 |
 | D-26 | D-16 의 레저 거절 문장은 그대로 두고, 거절 네 세대 모두 그 뒤에 `home_write::check` 의 상태별 안내(AC-2 의 영어 글)를 한 줄로 붙여요. 링크인 `~/.moai` 의 `path_link` 문장 뒤에도 같아요. 거절하는 대상, 오류 코드, 종료 코드, 아무것도 쓰지 않는 동작은 그대로예요 (대안: `go`·`mixed` 만 붙임, 또는 레저 글을 안내 글로 바꿈) | 사용자 선택(2026-11-29, 노트 11514·11519): "SPEC 개정 6, 한 줄 더하기"와 "네 상태 모두 상태별 안내 한 줄" | 더한 줄을 지움 |
 | D-27 | `ledger-recover-plan` 은 AC-5 의 예외예요. 레저 자체 거절을 따르고 동작은 바꾸지 않아요 (대안: 거절 HOME 에서도 계획이 답하게 고치기) | 사용자 선택(2026-11-29, 노트 11517): "예외로 적기, 개정 6에 포함". 레저 복구의 계획은 전부터 `check_ready` 를 거쳐요(코드 읽기) | 복구 계획이 거절 HOME 에서 답하게 고치고 예외를 지움 |
+| D-28 | `tidy-apply`·`tidy-restore` 에 검사를 걸어요. 비밀 파일 보호와 Go 세션 건너뛰기는 통과하는 HOME 에서 그대로예요 (대안: 예외로 적기) | 사용자 선택(2026-11-30 UTC, 노트 11525 의 ①): "①② 범위에 넣고 검사 걸기". 거절 HOME 에서 명령 전체가 멈추는 결과는 이 레인이 코드를 읽어 적었어요 | 두 검사를 지움 |
+| D-29 | 저장소를 HOME 으로 전환한 프로젝트에서만, apply 명령과 `forge-report` 가 첫 변경 전에 검사해요 (대안: 영수증을 프로젝트 쪽에 대신 쓰기) | 사용자 선택(노트 11525 의 ②). 전환한 경우에만과 파일 목록은 이 레인이 읽은 것이에요 | 검사를 지움 |
+| D-30 | worktree 두 명령은 HOME 의 상태 폴더 아래를 바꾸게 될 때만 거절해요. 옮겨 내기와 지우기도 HOME 을 바꾸는 것으로 읽어요 (대안: 옮겨 넣기만) | 사용자 선택(노트 11525 의 ③): "HOME 아래로 옮길 때만 거절". 옮겨 내기와 지우기를 넣은 것은 이 레인의 읽는 법이고 확인이 필요해요 | 조건을 옮겨 넣기만으로 좁힘 |
+| D-31 | `card sweep --dry-run` 은 AC-5 의 예외예요. 동작은 바꾸지 않아요 | 사용자 선택(노트 11525 의 ④) | 미리보기가 답하게 `src/card/command.rs` 를 고침 |
+| D-32 | `bundle add`·`bundle remove` 는 검사를 걸지 않는 이름 붙인 예외예요. 판정 수정은 카드 C-630 이 해요 (대안: C-630 랜딩까지 이 카드의 완료를 미루기) | 사용자 선택(2026-11-30 UTC, 노트 11526): "따로 카드, 개정 7에는 예외로" | C-630 뒤에 두 명령에 검사를 걸고 예외를 지움 |
 
 ## Interview
 
@@ -263,12 +295,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q16: `~/.moai` 가 파일인 HOME 에서 `ledger-status` 가 종료 1 인 것은요? → A: 남은 임시 파일 찾기의 한 줄을 고치고 그 파일을 범위에 더해요. 사용자가 골랐어요(2026-11-29, 노트 11410). AC-5 글은 그대로예요.
 - Q17: 거절 HOME 의 `moai card` 거절 글이 그 상태를 푸는 방법을 말하지 않는 것은요? → A: 개정 6 으로 네 상태 모두 안내 한 줄을 더해요. 사용자가 "SPEC 개정 6, 한 줄 더하기"(노트 11514)와 "네 상태 모두 상태별 안내 한 줄"(노트 11519)을 골랐어요. 앞선 예외 D-8·D-10 도 AC-3 에 적어요. enforce 순서는 D-13 그대로예요(노트 11514 의 리더 결정).
 - Q18: `ledger-recover-plan` 이 거절 HOME 에서 멈추는 것은 AC-5 에 어긋나나요? → A: 예외로 적어요. 사용자가 골랐어요(2026-11-29, 노트 11517). 나머지 계획·읽기 명령으로 AC-5 를 확인해요.
+- Q19: 검사가 빠진 네 곳(tidy, 전환한 프로젝트의 영수증과 outbox, worktree 두 명령, `card sweep --dry-run`)은 어떻게 하나요? → A: 사용자가 "추천대로 개정 7 승인"을 골랐어요(2026-11-30 UTC, 노트 11525): ①② 범위에 넣고 검사, ③ HOME 아래로 옮길 때만 거절하고 읽는 법을 기준에 적기, ④ 예외.
+- Q20: `bundle add`·`bundle remove` 는요? → A: 따로 카드를 열고 개정 7 에는 예외로 적어요. 사용자가 골랐어요(2026-11-30 UTC, 노트 11526). 새 카드는 C-630 이에요.
 - Q15: 앞선 빌드가 `~/.moai-cli/cleanup` 에 만든 보관은 어떻게 하나요? → A: 못 찾는 대로 둬요. 사용자가 골랐어요(2026-11-29, C-199 노트 11326 의 선택 1). 코드와 단언 수정은 이 카드가 해요(C-613 노트 11357).
 - Q14: `--confirm` 영수증이 `.moai-cli` 로 가는 문제는 어디서 고치나요? → A: 이 카드가 아니라 후속이에요(위험 칸). 사용자가 승인 질문에서 "따로 고쳐야 한다"는 설명을 봤고(노트 11279), 맡을 곳으로 C-199 를 적은 것은 이 레인의 판단이에요.
 
 ## Result
 
-개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)의 승인 블록은 노트 11410·11414 를 근거로 이 레인이 옮겨 적었어요. 개정 4 의 코드와 단언은 `30f8c6941f` 에 있고, 개정 5 의 `src/ledger/recover.rs` 수정(`NotADirectory` 를 빈 목록으로 보기)은 `7344db12c5` 에 있어요. 개정 6(REQ-27~29·AC-25·D-26·D-27)의 승인 블록은 노트 11514·11517·11519 를 근거로 이 레인이 옮겨 적었어요. 개정 6 의 코드(`src/ledger/open.rs`)는 아직 바꾸지 않았어요(AC-25 는 not_run).
+개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)의 승인 블록은 노트 11410·11414 를 근거로 이 레인이 옮겨 적었어요. 개정 4 의 코드와 단언은 `30f8c6941f` 에 있고, 개정 5 의 `src/ledger/recover.rs` 수정(`NotADirectory` 를 빈 목록으로 보기)은 `7344db12c5` 에 있어요. 개정 6(REQ-27~29·AC-25·D-26·D-27)의 승인 블록은 노트 11514·11517·11519 를 근거로 이 레인이 옮겨 적었어요. 개정 6 의 코드(`src/ledger/open.rs`)는 아직 바꾸지 않았어요(AC-25 는 not_run). 개정 7(REQ-30~38·AC-26~30·D-28~32)은 초안이고 승인 전이라 코드와 테스트가 없어요.
 
 개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3 은 구현했고(`7344db12c5`, 리뷰와 랜딩 전), 조각 4~5 는 구현 전이에요.
 
@@ -319,6 +353,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-23: met
 - AC-24: met — 개정 4(`30f8c6941f`): 앞선 보관은 거절하고 아무것도 옮기지 않아요
 - AC-25: not_run — 개정 6 의 코드와 테스트가 아직 없어요
+- AC-26: not_run — 개정 7 초안이고 승인 전이라 코드와 테스트가 없어요
+- AC-27: not_run — 개정 7 초안이고 승인 전이라 코드와 테스트가 없어요
+- AC-28: not_run — 개정 7 초안이고 승인 전이라 코드와 테스트가 없어요
+- AC-29: not_run — 개정 7 초안이고 승인 전이라 코드와 테스트가 없어요
+- AC-30: not_run — 개정 7 초안이고 승인 전이에요
 
 의도해서 고친 기존 테스트(AC-12):
 
