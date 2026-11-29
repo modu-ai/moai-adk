@@ -764,6 +764,8 @@ pub fn run(dir: &Path, range: &str, opts: &Options) -> Result<serde_json::Value>
             failures.push(failure);
         }
     }
+    // The guard off unix holds nothing and has no `Drop`.
+    #[cfg(unix)]
     drop(held);
     let pass = failures.is_empty();
     let mut words = vec![

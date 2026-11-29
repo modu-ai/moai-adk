@@ -932,6 +932,8 @@ fn ac1_a_broken_or_mismatched_entry_is_still_an_error_and_is_kept() {
                     fs::write(&other, "keep").unwrap();
                     std::os::unix::fs::symlink(&other, fx.sessions.join(&file)).unwrap();
                 }
+                #[cfg(not(unix))]
+                unreachable!("the symlink case is listed on unix only");
             }
         }
         for args in [

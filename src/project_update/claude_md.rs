@@ -2047,7 +2047,10 @@ fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
 
 /// Creates a folder that must not exist yet, its owner's alone from the start.
 fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
     let mut builder = fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

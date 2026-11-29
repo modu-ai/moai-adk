@@ -20,6 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 pub const DEFAULT_TIMEOUT_SECS: u64 = 1800;
 /// The last bytes kept of each of a step's two output streams: the answer holds the standard
 /// output's last bytes and then the standard error's.
+#[cfg(unix)]
 const OUTPUT_TAIL: usize = 4096;
 /// How long the output of a stopped step may take to close before the run stops waiting for
 /// it. Only a child that left the step's process group can hold it that long.

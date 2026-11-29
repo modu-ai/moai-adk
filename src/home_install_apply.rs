@@ -230,7 +230,10 @@ fn not_found(e: &std::io::Error) -> bool {
 /// Create a folder with these permission bits exactly (the umask would narrow the mode of the
 /// create call alone).
 fn make_dir(p: &Path, mode: u32) -> Res<()> {
+    #[cfg(unix)]
     let mut b = fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let b = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, mode);
     b.create(p).map_err(|e| io(p, e))?;

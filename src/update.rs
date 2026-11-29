@@ -4258,6 +4258,8 @@ fn host_outcome_fields(o: &HostOutcome) -> serde_json::Value {
 
 #[cfg(test)]
 mod version_folder_tests {
+    // Every item of this module is unix only.
+    #[cfg(unix)]
     use super::*;
 
     /// #2543: a version folder whose name is not UTF-8 cannot form an install id; it lends

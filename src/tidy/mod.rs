@@ -109,6 +109,7 @@ fn scan(home: &Path, opts: &Options) -> Result<inventory::Scan, String> {
 
 /// The path and a directory handle of `<home>/.moai` itself; a link there is refused. The
 /// operations that write go through this handle, so no link below it is followed.
+#[cfg(unix)]
 fn open_moai(home: &Path) -> Result<(PathBuf, cap_std::fs::Dir), String> {
     use cap_fs_ext::DirExt;
     let path = home.join(crate::home_root::MOAI_DIR);

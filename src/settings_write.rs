@@ -6,6 +6,7 @@
 use crate::claude::shown_value;
 use crate::go_settings_clean::{numbers_that_change, repeats_a_key};
 use serde_json::{json, Map, Value};
+#[cfg(unix)]
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -1,5 +1,5 @@
-use crate::common;
-use common::CleanEnv;
+#[cfg(unix)]
+use crate::common::CleanEnv;
 use moai_cli::{
     digest,
     forge::{
