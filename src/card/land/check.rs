@@ -24,12 +24,12 @@
 
 use crate::audit_gate::sessions_of;
 use crate::gate;
+use crate::landcore;
 use crate::ledger::workflow::{self, VerdictEvent};
 use crate::trailers;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -401,7 +401,7 @@ pub fn held(conn: &Connection, card_id: i64, heads: &[&str]) -> Result<Vec<Hold>
 
 /// The second parent of `commit` when it is a merge of two parents.
 pub(crate) fn second_parent(project: &Path, commit: &str) -> Result<Option<String>> {
-    let line = git_text(project, &["rev-list", "--parents", "-n", "1", commit])?;
+    let line = landcore::parents_line(project, commit)?;
     let ids: Vec<&str> = line.split_whitespace().collect();
     Ok((ids.len() == 3).then(|| ids[2].to_string()))
 }
@@ -427,39 +427,14 @@ pub(crate) struct Authors {
     pub(crate) any_trailer: bool,
 }
 
-/// One git command in `project`, through the program `MOAI_GIT_BIN` names and the environment
-/// scrub every card command uses.
-fn git(project: &Path, args: &[&str]) -> Result<Output> {
-    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string());
-    let mut cmd = Command::new(program);
-    crate::identity::scrub_git_env(&mut cmd);
-    cmd.arg("--no-optional-locks")
-        .arg("-C")
-        .arg(project)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("git could not run: {e}"))
-}
-
-pub(crate) fn git_text(project: &Path, args: &[&str]) -> Result<String> {
-    let out = git(project, args)?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {} failed: {}",
-            args.first().copied().unwrap_or(""),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
-}
+/// The text runner for the commands outside the landing files.
+pub(crate) use crate::landcore::git_text;
 
 /// The commits of `base..head` that count as authored and their sessions. A merge commit counts
 /// as authored unless it is a clean join ([`is_clean_join`]).
 pub(crate) fn authors_of(project: &Path, base: &str, head: &str) -> Result<Authors> {
     let range = format!("{base}..{head}");
-    let log = git_text(project, &["log", "--format=%H%x1f%P%x1f%B%x1e", &range])?;
+    let log = landcore::log_messages(project, &range)?;
     let mut authors = Authors::default();
     for record in log.split('\u{1e}') {
         let record = record.trim_start_matches('\n');
@@ -487,17 +462,13 @@ pub(crate) fn authors_of(project: &Path, base: &str, head: &str) -> Result<Autho
 /// --write-tree` makes of its two parents. A conflicting merge, an edited one and a git that
 /// cannot compute the tree are not joins.
 pub(crate) fn is_clean_join(project: &Path, commit: &str, first: &str, second: &str) -> bool {
-    let Ok(merged) = git_text(
-        project,
-        &["merge-tree", "--write-tree", "--no-messages", first, second],
-    ) else {
+    let Ok(merged) = landcore::merge_tree_text(project, first, second) else {
         return false;
     };
     let Some(merged) = merged.lines().next().map(str::trim) else {
         return false;
     };
-    let own = format!("{commit}^{{tree}}");
-    git_text(project, &["rev-parse", &own]).is_ok_and(|tree| tree.trim() == merged)
+    landcore::tree_of(project, commit).is_ok_and(|tree| tree.trim() == merged)
 }
 
 /// The paths of a merge commit that [`join_of`] names before it adds "and N more".
@@ -519,10 +490,7 @@ pub(crate) enum Join {
 
 /// Reads how `commit`, a merge of `first` and `second`, stands against their clean merge.
 pub(crate) fn join_of(project: &Path, commit: &str, first: &str, second: &str) -> Join {
-    let out = match git(
-        project,
-        &["merge-tree", "--write-tree", "--no-messages", first, second],
-    ) {
+    let out = match landcore::merge_tree(project, first, second) {
         Ok(out) => out,
         Err(why) => return Join::Unreadable(why),
     };
@@ -545,25 +513,14 @@ pub(crate) fn join_of(project: &Path, commit: &str, first: &str, second: &str) -
     else {
         return Join::Unreadable("git merge-tree named no tree".to_string());
     };
-    let own = match git_text(project, &["rev-parse", &format!("{commit}^{{tree}}")]) {
+    let own = match landcore::tree_of(project, commit) {
         Ok(tree) => tree.trim().to_string(),
         Err(why) => return Join::Unreadable(why),
     };
     if own == merged {
         return Join::Clean;
     }
-    match git_text(
-        project,
-        &[
-            "diff-tree",
-            "-r",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            merged,
-            &own,
-        ],
-    ) {
+    match landcore::tree_diff_names(project, merged, &own) {
         Ok(text) => {
             let paths: Vec<String> = text
                 .split('\0')
@@ -583,12 +540,12 @@ pub(crate) fn join_of(project: &Path, commit: &str, first: &str, second: &str) -
 /// rule `moai bundle check` and the `audit-gate` job read
 /// (SPEC-20261124-registry-line-add-tier REQ-7).
 pub fn floor_tier(project: &Path, range_base: &str, head: &str, stated: u8) -> Result<u8> {
-    let files_base = git_text(project, &["merge-base", range_base, head])
+    let files_base = landcore::merge_base_text(project, range_base, head)
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| range_base.to_string());
     let paths = changed_paths(project, &files_base, head)?;
     let files = gate::changed_files_with_text(paths, Some(&files_base), head, |rev, path| {
-        gate::regular_file_text(|args| git_text(project, args).ok(), rev, path)
+        landcore::regular_file_text(project, rev, path)
     });
     Ok(gate::tier_of_changes(Some(stated), &files))
 }
@@ -596,10 +553,7 @@ pub fn floor_tier(project: &Path, range_base: &str, head: &str, stated: u8) -> R
 /// The paths `base..head` changes, for the floor of the tier: without rename detection, so a
 /// renamed file is listed by its old and its new name (REQ-10).
 fn changed_paths(project: &Path, base: &str, head: &str) -> Result<Vec<String>> {
-    let out = git_text(
-        project,
-        &["diff", "--name-only", "--no-renames", "-z", base, head],
-    )?;
+    let out = landcore::changed_names(project, base, head)?;
     Ok(out
         .split('\0')
         .filter(|p| !p.is_empty())

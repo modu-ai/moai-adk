@@ -135,7 +135,8 @@ fn line_sets_oneshot(line: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// `~/go/bin/moai` on the author's machine (the name-switch shim), verbatim.
+    /// `~/go/bin/moai` on the author's machine (the name-switch shim), verbatim except for two
+    /// folder names: its two `path/` lines named the earlier state folder and say `.moai` here.
     const REAL_SHIM: &str = r####"#!/bin/sh
 # MoAI name-switch shim, installed 2026-11-10 by the ADK leader on the user's instruction
 # ("use the name moai for the Rust build, keep Go as moai.old").
@@ -145,8 +146,8 @@ mod tests {
 # running Claude Code sessions call. Without this routing the Rust binary would answer
 # `moai hook ...` with exit 2, which Claude Code treats as "block this tool call".
 #
-# Undo: mv "$HOME/go/bin/moai.old" "$HOME/go/bin/moai"  (and remove ~/.moai-cli/path/moai)
-RUST="${MOAI_RUST_BIN:-$HOME/.moai-cli/path/moai-cli}"
+# Undo: mv "$HOME/go/bin/moai.old" "$HOME/go/bin/moai"  (and remove ~/.moai/path/moai)
+RUST="${MOAI_RUST_BIN:-$HOME/.moai/path/moai-cli}"
 GO="${MOAI_GO_BIN:-$HOME/go/bin/moai.old}"
 
 case "${1:-}" in

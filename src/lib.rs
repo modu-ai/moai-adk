@@ -104,6 +104,7 @@ pub mod instruction_text;
 pub mod key_prompt;
 pub mod key_vault;
 pub mod labels_check;
+pub(crate) mod landcore;
 pub mod lane_duty;
 pub mod lane_env;
 pub mod lane_handoff;
