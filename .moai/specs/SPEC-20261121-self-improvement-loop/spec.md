@@ -281,16 +281,16 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 - AC-16: met — `a_link_or_a_special_file_on_the_way_is_refused_and_never_followed`: 실제 바이너리를 임시 프로젝트에서 돌려 `improve/` 링크, `improve/notes.jsonl` 링크와 이름 붙은 파이프, 상태 폴더 링크가 모두 거절되고 링크 대상과 그 밖의 파일이 그대로예요. 단위 `improve_note_a_link_and_a_pipe_are_refused_by_name` 외 5개(`cargo nextest run --locked --offline --bin moai-cli improve_note` 6개 통과).
 - AC-17: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3개 통과, `cargo nextest run --locked --offline --test help_layout` 11개 통과(골든 4개를 `MOAI_HELP_GOLDEN_WRITE=1` 로 머지된 트리에서 다시 만들었어요). `the_command_is_listed_in_the_help_and_has_an_example`, `the_command_is_listed_in_the_help_and_has_its_operations_document`.
 - AC-18: met — 뮤턴트 26개를 하나씩 걸고 이름 붙은 테스트를 슬롯에서 돌린 뒤 `git restore` 로 되돌렸고 마지막에 `git status --short` 가 비어 있어요. 아래 표에 요약했고 줄 단위 기록은 READY 노트에 있어요.
-- AC-19: not_run — 개정 3 초안이고 승인 전이라 코드가 없어요(조각 S3).
-- AC-20: not_run — 개정 3 초안(조각 S3).
-- AC-21: not_run — 개정 3 초안(조각 S3).
-- AC-22: not_run — 개정 3 초안(조각 S3).
-- AC-23: not_run — 개정 3 초안(조각 S3).
-- AC-24: not_run — 개정 3 초안(조각 S3).
-- AC-25: not_run — 개정 3 초안(조각 S3).
-- AC-26: not_run — 개정 3 초안(조각 S3).
-- AC-27: not_run — 개정 3 초안(조각 S3).
-- AC-28: not_run — 개정 3 초안(조각 S3).
+- AC-19: met — `cargo nextest run --locked --offline --test improve_eval_cli` 20개 통과(exit 0). `listing_prints_every_case_and_one_digest_for_the_same_bytes`(id·종류·검사 수·sha-256, 같은 바이트의 다른 폴더에서 같은 `eval_digest`, 한 바이트가 바뀌면 다른 값, `TempHome::snapshot` 전후 같음. 스냅숏은 파일 바이트와 목록을 비교해요), `an_absent_folder_lists_no_case`, `twenty_cases_list_and_decide_and_twenty_one_are_refused`.
+- AC-20: met — 같은 20개 중 `a_regression_that_passed_before_and_fails_after_is_rejected_by_name`, `a_trigger_that_still_fails_is_rejected_and_every_reason_is_named`, `a_fixed_trigger_and_no_regression_is_accepted`.
+- AC-21: met — `a_missing_observation_or_a_short_phase_needs_a_human_and_never_accepts`(`exit_code` 없는 실행, 두 번뿐인 단계, 통과 1·실패 1·값 빠짐 1, 전 단계도 같음; 각 경우에 회귀를 더하면 `reject`), `a_listed_case_without_results_needs_a_human`.
+- AC-22: met — `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read`: 아홉 가지 변조가 모두 없는 결과 파일을 줘도 `blocked` 예요. 사유 코드는 `link`·`invalid_case`·`unknown_check`·`case_too_large`·`not_a_file` 이고, 파일 바이트 변경·추가·삭제 셋은 digest 값 하나로는 서로 구분할 수 없어서 `eval_digest_differs` 를 함께 써요(사유 글에 지금 케이스 수와 digest 가 들어가요). `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked`, `a_case_file_of_64_kib_is_read_and_one_byte_more_is_blocked`.
+- AC-23: met — `cargo nextest run --locked --offline --bin moai-cli improve_eval` 5개 통과(exit 0)와 CLI 의 `three_runs_decide_and_four_are_refused`, `twenty_cases_list_and_decide_and_twenty_one_are_refused`, `a_results_file_of_another_shape_is_refused`.
+- AC-24: met — 단위 `improve_eval_each_check_kind_passes_fails_and_is_undecided`(21행 표). 검사 함수 `check_run` 은 기록한 `Run` 값만 받아요.
+- AC-25: met — `advice_never_changes_the_verdict_and_is_cut_and_redacted`.
+- AC-26: met — `a_trigger_outside_the_folder_is_judged_and_not_part_of_the_digest`, `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused`.
+- AC-27: met — `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples` 3개 통과, `cargo nextest run --locked --offline --test help_layout` 11개 통과. 골든은 `MOAI_HELP_GOLDEN_WRITE=1` 로 다시 만들었어요(`all*` 4개만 바뀜).
+- AC-28: met — 뮤턴트 33개를 Edit 으로 하나씩 걸고 이름 붙은 테스트를 슬롯에서 돌린 뒤 `git restore` 로 되돌렸어요. 모두 exit 100(테스트 1개 실패)이고 마지막에 `git status --short` 가 비어 있어요. 아래 S3 표.
 
 | 뮤턴트 | 빨갛게 만든 테스트 | 종료 코드 |
 | --- | --- | --- |
@@ -322,3 +322,50 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 | `O_NOFOLLOW` 제거 | 단위 `improve_note_a_link_and_a_pipe_are_refused_by_name` | 101 |
 
 알려진 한계와 알려 둘 것: 변이를 걸지 않은 테스트는 단순 성공 경로와 도움말·운영 문서 목록 테스트예요(가드가 아니에요). `improve-note` 의 `kind` 허용 목록과 `by` 한도는 같은 테스트(`the_kind_the_key_the_text_and_the_observer_are_held_to_their_limits`)가 지키지만 이 둘만 따로 변이를 걸지는 않았어요. 뮤턴트 9 는 통합 테스트 대상을 걸지 않고 단위 테스트로만 확인했어요. `source` 신호 id 는 모양(1~120자, 한 줄)만 검사하고 장부에 있는지는 보지 않아요. SPEC 개정 2 의 `generation-plan` 미리보기 말은 구현하지 않았고 매니페스트의 `owned_files` 로만 대상을 가려요(매니페스트가 정본이라서요). Windows·Linux 는 `not_run`(두 테스트 대상이 unix 전용이에요).
+
+조각 S3 에서 정한 해석(개정 3 의 D13~D18 안):
+
+- 파일 변경·추가·삭제는 `eval_digest_differs` 하나예요. 입력이 digest 값 하나뿐이라서요.
+- 결과 없이 목록만 볼 때 폴더가 믿을 수 없는 상태면 판정이 없으므로 `blocked` 가 아니라 `invalid_input` 거절이에요.
+- `blocked` 출력에는 결과를 읽지 않았으므로 케이스 결과와 `plan_digest` 가 없어요.
+- 트리거는 후 단계 통과를 요구해서, 미정이거나 결과가 없으면 `reject` 예요(REQ-39 의 "does not pass after"). 폴더의 `kind:"trigger"` 케이스도 같은 규칙이고, `--trigger` 파일은 `kind` 값과 무관하게 트리거예요.
+- 전에도 실패한 `regression` 케이스는 회귀가 아니에요.
+- `--trigger` 는 폴더 판정보다 먼저 읽어서, 잘못된 트리거는 `blocked` 보다 먼저 거절돼요.
+
+| S3 뮤턴트 | 빨갛게 만든 테스트 | 종료 코드 |
+| --- | --- | --- |
+| 회귀 게이트 끔 | `a_regression_that_passed_before_and_fails_after_is_rejected_by_name` | 100 |
+| 트리거 미통과 게이트 끔 | `a_trigger_that_still_fails_is_rejected_and_every_reason_is_named` | 100 |
+| 값 없는 검사를 통과로 봄 | 단위 `improve_eval_each_check_kind_passes_fails_and_is_undecided` | 100 |
+| 값 빠짐을 `needs_human` 에서 뺌 | `a_missing_observation_or_a_short_phase_needs_a_human_and_never_accepts` | 100 |
+| digest 비교 끔 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| 폴더 링크 거절 끔 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| 케이스 링크 거절 끔 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| `O_NOFOLLOW` 제거 | `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused` | 100 |
+| 잘못된 케이스를 조용히 건너뜀 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| 모르는 검사 종류를 `invalid_case` 로 | `tampering_with_the_evaluation_folder_blocks_before_the_results_are_read` | 100 |
+| id 중복 허용 | `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked` | 100 |
+| 크기 상한 N+1 | `a_case_file_of_64_kib_is_read_and_one_byte_more_is_blocked` | 100 |
+| 실행 상한 3 → 4 | `three_runs_decide_and_four_are_refused` | 100 |
+| 실행 상한 3 → 2 | `three_runs_decide_and_four_are_refused` | 100 |
+| 케이스 상한 20 → 21 | `twenty_cases_list_and_decide_and_twenty_one_are_refused` | 100 |
+| 케이스 상한 20 → 19 | `twenty_cases_list_and_decide_and_twenty_one_are_refused` | 100 |
+| 한 번 통과를 다수로 봄 | `three_runs_decide_and_four_are_refused` | 100 |
+| 광고가 판정을 바꿈 | `advice_never_changes_the_verdict_and_is_cut_and_redacted` | 100 |
+| 광고 비밀 가리기 끔 | `advice_never_changes_the_verdict_and_is_cut_and_redacted` | 100 |
+| 광고 자르기 200 → 201 | `advice_never_changes_the_verdict_and_is_cut_and_redacted` | 100 |
+| 트리거 id 충돌 허용 | `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused` | 100 |
+| 목록에 없는 결과 케이스 허용 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 결과의 같은 id 두 번 허용 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 출력 줄 상한 200 → 201 | `a_results_file_past_a_limit_is_refused` | 100 |
+| 검사 경로의 `..` 허용 | 단위 `improve_eval_a_case_of_another_shape_is_named_for_what_it_is` | 100 |
+| 목록 모드의 깨진 폴더를 `blocked` 로 답함 | `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked` | 100 |
+| 폴더 자리의 파일 허용 | `a_shared_id_and_a_folder_that_is_no_plain_folder_are_blocked` | 100 |
+| 일반 파일 확인 끔 | `a_trigger_that_clashes_or_is_not_a_small_regular_file_is_refused` | 100 |
+| `plan_digest` 형식 확인 끔 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 결과의 모르는 필드 허용 | `a_results_file_of_another_shape_is_refused` | 100 |
+| 결과 파일 상한 4 MiB → 8 MiB | `a_results_file_past_a_limit_is_refused` | 100 |
+| 3번이 아닌 단계도 결정 | `a_missing_observation_or_a_short_phase_needs_a_human_and_never_accepts` | 100 |
+| 폴더의 트리거 케이스를 회귀로 판정 | `a_folder_case_of_the_trigger_kind_is_judged_as_a_trigger` | 100 |
+
+S3 의 알려진 한계: 실행 결과의 재생(모델 실행)은 이 조각의 범위가 아니라서 `not_run` 이에요(S4 의 워크플로 몫). 비UTF-8 파일 이름 케이스는 macOS 에서 만들 수 없어 테스트가 없어요. Windows·Linux 는 `not_run`(CLI 테스트가 unix 전용이에요).
