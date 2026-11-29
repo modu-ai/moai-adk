@@ -131,12 +131,13 @@ fn both_web_pages_copies_keep_every_rule_sentence() {
 #[test]
 fn the_two_web_pages_copies_say_the_same() {
     // AUDIT states the condition in its first sentence; the reference states it in `When to read`.
-    let audit = audit_copy().replacen(
-        "When a step needs to look at a web page, use the browser",
-        "Use the browser",
-        1,
+    let condition = "When a step needs to look at a web page, use the browser";
+    let audit = audit_copy();
+    assert!(
+        audit.starts_with(condition),
+        "{AUDIT} no longer opens `## Web pages` with `{condition}`"
     );
-    assert_eq!(audit, run_copy());
+    assert_eq!(audit.replacen(condition, "Use the browser", 1), run_copy());
 }
 
 #[test]

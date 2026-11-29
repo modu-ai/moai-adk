@@ -103,7 +103,11 @@ pub fn render_manifest(root: &Path) -> Result<String> {
 /// Write `bytes` over the existing regular file `rel` of `root`: into a temporary file in the same
 /// folder, then a rename. Every component below `root`, the file included, is looked at without
 /// following links; a link or a file that is not regular is refused. `Err` is the line to print.
-fn write_safely(root: &Path, rel: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+pub(crate) fn write_safely(
+    root: &Path,
+    rel: &str,
+    bytes: &[u8],
+) -> std::result::Result<(), String> {
     use std::io::Write;
     let parts: Vec<&str> = rel.split('/').collect();
     let mut at = root.to_path_buf();
