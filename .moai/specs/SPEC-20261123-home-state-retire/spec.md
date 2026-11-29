@@ -1,19 +1,24 @@
 ---
 id: SPEC-20261123-home-state-retire
 title: "The earlier HOME state folder <home>/.moai-cli is archived whole under <home>/.moai/archive by one confirmed step, and every command then resolves <home>/.moai and never reads the earlier folder"
-status: approved
-revision: 9
+status: draft
+revision: 10
 created: 2026-11-23
-approval:
-  by: user
-  at: 2026-11-29
-  basis: "리더 노트 11338(사용자 선택, 2026-11-29, 리더 세션의 질문 도구): 사용자가 직접 골랐어요 — 'SPEC 개정 9로 고치기 (추천)', 설명은 '그 파일은 이 함수 삭제만, 테스트 파일은 그 테스트 삭제만' 쓸 수 있다고 적고 글이 바뀌면 리더가 읽고 이 선택과 맞는지 확인한다(다시 묻지 않는다)는 것이에요. 리더 노트 11341(2026-11-29): 리더가 ea93327aca 와의 diff 를 읽어 그 선택과 맞고 요구·기준 글은 그대로라고 확인했어요. 노트가 적은 사용자의 행동은 그 선택이고, 개정 9 글 전체를 사용자가 읽었다는 기록은 없어요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. digest 는 SPEC-READY 노트 11340 의 커밋 6b6f14adf1 에서 moai spec show 로 읽은 approval_digest 예요."
-  digest: "sha256:04360342b192510412c1689caea1c9b0537cf420696a906f0ff084068434ca08"
 ---
 
 # 옛 HOME 상태 폴더 `<home>/.moai-cli` 는 읽지 않고, 확인 한 번으로 `<home>/.moai/archive/` 아래에 통째로 치워요
 
 ## Intent
+
+### 개정 10(2026-11-29) — AC-20 은 C-613 에 두고, 조각 2a 가 고친 파일 셋을 Scope 에 넣어요
+
+개정 9 의 승인 블록은 커밋 `926d5291d5` 에 있어요. 이 개정이 바꾸는 것은 셋이에요.
+
+1. AC-20(옛 정리 보관을 `cleanup-revert` 가 거절)을 이 SPEC 에서 빼요. 리더 결정(C-613 노트 11357)에 따라 그 코드와 검증은 C-613 이 해요. C-613 SPEC-20261127-home-write-check 개정 4 의 REQ-26·AC-24·D-25 가 같은 동작과 같은 이름의 테스트를 갖고 있고, 그 브랜치의 커밋 `30f8c6941f` 에 코드가 있어요(2026-11-29 읽음, 랜딩 전). AC-20 의 Scope 줄(`src/update_cleanup.rs`)과 Plan 2b 항목도 빼요. AC 번호 20 은 다시 쓰지 않아요. 사용자 선택(노트 11326, Q7, D-19)은 그대로이고 C-613 의 AC-24 로 확인해요. REQ-18 의 글은 그대로라서 이 길도 REQ-18 에 속해요.
+2. Scope 에 `tests/update_conflict_baseline_cli.rs`(ac13 테스트 둘을 "제시하지 않음"으로 뒤집기)를 더해요. SPEC-20261125-update-conflict-baseline REQ-21/AC-13은 노트 10937 ②·D-16에 의해 대체됨(리더 결정 노트 11430, D-21). 그 SPEC 의 글은 고치지 않아요.
+3. Scope 에 조각 2a 가 고친 문서 둘(`docs/rust-product-path.md`, `docs/design-review/appendix/operations/worktree_move_plan.md`)을 더해요. 두 문서는 지운 `old_root` 분류를 말하던 곳이고, 지금까지는 `card scope` 로만 더해져 있었어요.
+
+새로 생긴 것은 D-21, D-22 이고, 나머지 요구와 기준의 글은 개정 9 그대로예요. 이 초안은 draft 이고 승인 블록이 없어요: 사용자의 답을 적은 리더 노트가 온 뒤에만 넣어요.
 
 ### 개정 9(2026-11-29) — 병합에 필요한 삭제 둘을 Scope 에 넣어요
 
@@ -147,7 +152,6 @@ approval:
 - AC-17 (REQ-16..REQ-22): 이웃 — 바뀐 파일이 저장소 스캔·도움말·소스 목록 시험을 통과해요 · verify: `cargo nextest run --locked --offline --test help_layout --test state_folder_literal_scan --test source_manifest_facts --test next_flow_skill_scan` 와 `moai spec check SPEC-20261123-home-state-retire`
 - AC-18 (REQ-24): `moai home-install-plan`, `moai home-install-apply`, `moai home-install-revert` 는 모르는 명령으로 거절돼요. 도움말과 도움말 골든에 그 줄이 없고, `registration_blocked` 를 부르는 `ledger-register-plan/apply` 를 밟는 테스트(RED 단계가 `rg -l 'ledger-register-' tests` 로 찾아 이름을 확정해요)는 그대로 통과해요 · verify: 새 테스트 `cargo nextest run --locked --offline --test home_earlier_folder_unread -E 'test(the_mover_commands_are_gone)'`, `cargo nextest run --locked --offline --test help_layout` 와 RED 단계가 확정한 `ledger-register-` 테스트
 - AC-19 (REQ-16, REQ-22): 순서 게이트 — 리졸버 고정(REQ-16)과 픽스처 이동(REQ-22)을 담은 head 는 공통 쓰기 검사 카드가 통합 가지에 랜딩된 뒤에만 랜딩해요. 읽기 제거(REQ-18)와 이동기 삭제(REQ-24, REQ-25)는 그 전에 따로 제출해도 돼요 · verify: `moai card show C-613` 의 상태가 `done` 이고 그 카드의 랜딩 head 가 통합 가지의 조상이에요(리더가 랜딩 전에 읽어요)
-- AC-20 (REQ-18): 해석기 고정과 같은 조각의 기준이에요. 보관이 `<home>/.moai-cli/cleanup/<stamp>` 에만 있는 임시 HOME 에서 `cleanup-revert-plan` 과 `cleanup-revert` 는 거절하고 아무것도 옮기지 않아요(앞뒤 HOME snapshot 이 같아요) · verify: `cargo nextest run --locked --offline --test update_cleanup_cli -E 'test(the_clean_up_archive_stays_under_the_moai_folder)'`(C-613 이 랜딩한 테스트의 옛 보관 되돌리기 단언을 바꿔요. 이름은 RED 단계가 확정해요)
 
 ## Scope
 
@@ -157,7 +161,8 @@ approval:
 - write: `src/home_install_apply.rs`, `src/ops/home_install_plan.rs`, `src/ops/home_install_apply.rs`, `src/ops/home_install_revert.rs`
 - write: `src/recovery.rs`
 - write: `src/update.rs`
-- write: `src/update_cleanup.rs`
+- write: `tests/update_conflict_baseline_cli.rs`
+- write: `docs/rust-product-path.md`, `docs/design-review/appendix/operations/worktree_move_plan.md`
 - write: `tests/home_state_retire_cli.rs`, `tests/path_root_default.rs`, `tests/update_home_archive_cli.rs`, `tests/state_folder_literal_scan.rs`, `tests/home_earlier_folder_unread.rs`
 - write: `tests/home_install_plan_cli.rs`, `tests/home_install_apply_cli.rs`, `tests/home_install_go_retire.rs`, `tests/update_moved_receipts.rs`, `tests/process_scan_snapshot_cli.rs`, `tests/process_table_default.rs`, `tests/check_affected_card_areas.rs`, `tests/common/home.rs`, `tests/worktree_move.rs`, `tests/worktree_place_cli.rs`, `tests/key_vault_cli.rs`, `tests/home_env_readers.rs`
 - write: `tests/cli_diagnose.rs`, `tests/codex_home_update_removed.rs`, `tests/commit_identity_guard_2878.rs`, `tests/e2e_host_fixture.rs`, `tests/edit_diagnostics_cli.rs`, `tests/gate_schedule_cli.rs`, `tests/go_settings_cli.rs`, `tests/install_no_dead_ends.rs`, `tests/key_import_cli.rs`, `tests/language_set_cli.rs`, `tests/language_setting.rs`, `tests/language_three_questions.rs`, `tests/launcher_advisor_setting.rs`, `tests/launcher_key_vault.rs`, `tests/launcher_permissions_setting.rs`, `tests/path_root_direct_sites.rs`, `tests/recovery_cli.rs`, `tests/revert_twice_cli.rs`, `tests/session_check_language_cli.rs`, `tests/statusline_home_state.rs`
@@ -176,7 +181,8 @@ approval:
 - 개정 7 이 더한 목록: HOME 상태 픽스처 46개 파일(REQ-22; 연구가 `allow.tsv` 의 185개 파일을 읽어 H 42개와 P 쪽 H 부분 4개로 가렸어요, 2026-11-27 읽음, 실행으로 재지 않았어요)과 이동기 삭제(REQ-24)에 딸려 고칠 파일(`tests/process_scan_snapshot_cli.rs`, `tests/process_table_default.rs`, `tests/check_affected_card_areas.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`, 도움말 골든 네 개와 이동기 도움말 문서 셋; `src/help.rs`·`src/lib.rs` 의 해당 줄은 공유 파일이라 `card line-lease` 로 고쳐요). 파일 이름은 2026-11-28 에 `rg` 로 읽어 모은 값이고, RED 단계가 빠진 것을 찾으면 이유를 적어 `card scope` 로 더해요.
 - 다른 카드가 쥔 파일은 그 카드가 랜딩된 뒤에만 써요: `src/recovery.rs`·`tests/update_backup_replace.rs`(C-575), `src/update.rs`·`tests/bin_names_cli.rs`·`tests/install_cli.rs`(C-604), `tests/hook_dispatch_cli.rs`(C-557), `tests/update_end_to_end_cli.rs`(C-299), `tests/cli_diagnose.rs`·`tests/home_env_readers.rs`(C-409). 랜딩 순서는 리더가 맞춰요.
 - `tests/install_script_test.py` 는 옛 리졸버 규칙을 파이썬으로 흉내 내요. 이 저장소는 파이썬을 쓰거나 고치지 않으므로 이 SPEC 의 쓰기 목록에 없고, 리졸버 고정 뒤 그 테스트가 어떻게 되는지는 READY 노트에 적어 리더가 정해요.
-- `src/update_cleanup.rs` 는 C-613 이 쥐고 있어요. 그 카드가 `done` 이 된 뒤, 해석기 고정과 같은 조각에서 `load_receipt` 의 상태 폴더 후보를 지워요(D-19, AC-20).
+- `tests/update_conflict_baseline_cli.rs` 에는 ac13 테스트 둘(과 그 둘이 함께 쓰는 도우미)을 "recovery 가 옛 상태 폴더의 백업을 제시하지 않음"으로 뒤집는 것만 써요. SPEC-20261125-update-conflict-baseline REQ-21/AC-13은 노트 10937 ②·D-16에 의해 대체됨(D-21). 이 파일은 이 개정이 승인된 뒤에 커밋해요.
+- `docs/rust-product-path.md` 와 `docs/design-review/appendix/operations/worktree_move_plan.md` 는 지운 옛 워크트리 루트 분류를 말하는 글만 고쳐요.
 - `src/home_retire.rs` 에는 `is_session_registry` 함수(그 문서 주석 포함)를 지우는 것만 써요. `tests/home_retire_cli.rs` 에는 `the_install_waits_for_go_items_but_not_for_the_session_registry` 테스트(그 문서 주석 포함) 하나를 지우는 것만 써요. 두 파일의 다른 줄은 바꾸지 않아요. C-613 이 랜딩된 통합 브랜치 tip 을 병합할 때 해요(D-20).
 - `tests/update_home_archive_cli.rs` 는 새 파일이에요. `tests/fixtures/help/all.txt` 는 `all-60.txt`·`all-80.txt`·`all-dumb.txt` 와 함께 도움말 골든이에요(공유 파일이면 `card line-lease`).
 
@@ -188,8 +194,8 @@ approval:
    1. 이 개정을 커밋하고 카드에 SPEC-READY 로 알려요. 승인 기록은 사용자 선택을 인용한 리더 노트로만 와요.
    2. RED: `tests/path_root_default.rs` 의 뒤집을 테스트를 `.moai` 단언으로 바꾸고, `tests/home_earlier_folder_unread.rs`(`never_reads_the_earlier_folder_*`, `the_mover_commands_are_gone`)를 쓰고, 픽스처 목록을 확정해요. 팁에서 실패하는 것을 봐요(`moai tdd red`).
    3. 제출 조각 1 (쓰기 검사 카드를 기다리지 않아요): 읽기 제거(REQ-18: `update_keys`, `key_vault`, `session`, `worktree_move`, 그리고 `recovery` 는 C-575 랜딩 뒤), 이동기 삭제(REQ-24), `committed_aliases` 비우기(REQ-25), `classify_home` 의 옛 폴더 `lstat` 제거. 이 조각의 픽스처는 이동기·읽기 테스트의 삭제·수정뿐이에요.
-   4. 제출 조각 2a (개정 8, 조각 1 랜딩 뒤, 쓰기 검사 카드를 기다리지 않아요): `recovery` 의 옛 백업 읽기 제거(REQ-18), unknown HOME 거절 문구에서 나오지 않는 `--confirm-home` 안내 고치기, `state_root.rs` 의 지운 이동기를 말하는 주석 고치기.
-   5. 제출 조각 2b (공통 쓰기 검사 카드가 통합 가지에 랜딩된 뒤에만, AC-19): 리졸버 고정(REQ-16, REQ-17), 픽스처 이동(REQ-22), 옛 정리 보관 후보 제거(AC-20)를 한 가지에서 해요. 전체 Rust 테스트가 초록일 때만 READY 예요(노트 7377). 리졸버 고정은 그 전에 브랜치에서 준비해 둘 수 있지만 제출하지 않아요. 다른 카드가 쥔 파일은 그 카드 랜딩 뒤에 NeXT 위에서 고쳐요.
+   4. 제출 조각 2a (개정 8, 조각 1 랜딩 뒤, 쓰기 검사 카드를 기다리지 않아요): `recovery` 의 옛 백업 읽기 제거(REQ-18)와 그에 따라 뒤집는 ac13 테스트 둘(D-21, 개정 10 승인 뒤 커밋), unknown HOME 거절 문구에서 나오지 않는 `--confirm-home` 안내 고치기, `state_root.rs` 의 지운 이동기를 말하는 주석 고치기, `shim_check.rs` 테스트 문자열 두 줄(AC-13), 문서 두 곳.
+   5. 제출 조각 2b (공통 쓰기 검사 카드가 통합 가지에 랜딩된 뒤에만, AC-19): 리졸버 고정(REQ-16, REQ-17)과 픽스처 이동(REQ-22)을 한 가지에서 해요. 옛 정리 보관의 후보 제거는 C-613 몫이고(D-22), 2b 의 head 에서 `src/update_cleanup.rs` 의 `load_receipt` 가 상태 폴더 후보를 읽지 않는지 확인해요. 전체 Rust 테스트가 초록일 때만 READY 예요(노트 7377). 리졸버 고정은 그 전에 브랜치에서 준비해 둘 수 있지만 제출하지 않아요. 다른 카드가 쥔 파일은 그 카드 랜딩 뒤에 NeXT 위에서 고쳐요.
    6. 제출 조각 3: `moai update` 의 보관 층(REQ-19..REQ-21, REQ-23). `src/update.rs` 를 쥔 카드가 착지한 뒤에 해요.
    7. 위험한 길(AC-16)과 가드 뮤턴트(새 가드 테스트마다 하나), 같은 head 의 `check affected` 영수증, 조각마다 READY.
 4. Dangerous path: build the binary in the worktree and run preview, apply with a held-open child, revert in a throwaway HOME.
@@ -210,7 +216,8 @@ approval:
 - 이동기 삭제(REQ-24)는 세 명령과 그 테스트(단위 17개, 통합 약 87개를 읽은 값)와 도움말 골든을 지워서 변경이 크고, 공유 파일 `src/help.rs`·`src/lib.rs` 와 도움말 골든을 건드려요. 지우기 전에 `rg` 로 부르는 곳을 다시 세고, 지운 뒤 `help_layout` 과 `ledger-register-` 테스트로 이웃을 봐요(AC-18). `committed_aliases` 를 비우면(REQ-25) 이전 설치 id 로 남은 영수증을 새 id 의 빌드가 이어받지 못해 `install-inspect` 가 `self` 대신 `stale_receipt` 를 보일 수 있어요(코드를 읽고 추정한 것, 실행으로 재현하지 않았어요).
 - `worktree_move.rs` 의 옛 루트를 지워서 `<home>/.moai-cli/worktrees/…` 의 등록 워크트리는 "keep" 이 아니라 `other`(옮길 후보)예요(`tests/worktree_move.rs` 가 단언해요). 개정 8 은 사용자 선택에 따라 이 동작을 남겨요(D-18).
 - `src/home_state_retire.rs` 에는 워크트리 검사가 없어요(`git grep -i worktree` 0줄). 옮기지 않은 등록 워크트리가 옛 폴더에 있으면 조각 3 의 보관이 git 모르게 폴더 이름을 바꿔 그 워크트리의 연결이 끊길 수 있어요. D-18 은 보관 전에 밖으로 옮길 길을 남길 뿐 이것을 막지 않아요. 코드를 읽은 것이고 실행하지 않았어요.
-- 해석기를 고정하면 앞선 빌드가 `<home>/.moai-cli/cleanup` 에 만든 정리 보관을 `cleanup-revert` 가 못 찾아요(D-19). 파일은 남고 그 보관의 `manifest.tsv` 를 보고 손으로 옮겨요. C-613 의 AC-24 글은 그 카드에서 고쳐요.
+- 해석기를 고정하면 앞선 빌드가 `<home>/.moai-cli/cleanup` 에 만든 정리 보관을 `cleanup-revert` 가 못 찾아요(D-19). 파일은 남고 그 보관의 `manifest.tsv` 를 보고 손으로 옮겨요. 이 동작과 검증은 C-613 의 REQ-26·AC-24 에 있어요(D-22). C-613 이 그 변경 없이 닫히면 이 SPEC 의 REQ-18 이 이 길에서 충족되지 않아요.
+- `recovery` 는 옛 상태 폴더 아래 백업을 되돌리기에 올리지 않아요(D-21). 앞선 빌드가 `<home>/.moai-cli/backups` 에 만든 백업이 있는 사용자는 `recovery-plan` 에서 `backup_unavailable` 을 보고, `recovery` 로는 원래 폴더를 되살릴 수 없어요. 백업 폴더는 옮기지도 지우지도 않아서 그 안의 `MANIFEST.json` 을 보고 손으로 옮겨야 해요("제시하지 않음"과 백업 바이트가 그대로인 것은 조각 2a 의 커밋 전 테스트가 임시 HOME 에서 통과했고, 손으로 옮기는 길은 돌려 보지 않았어요).
 - 픽스처 이동은 파일 185개 · 글자 1,658번에 닿아요(`allow.tsv` 읽음). 이 가운데 다른 카드가 쥔 파일이 있어요: C-299(`src/main.rs`, `tests/update_end_to_end_cli.rs`, `tests/project_update_*`), C-330(`tests/project_ci_*`), C-409(`src/home_state.rs`, `src/apply.rs`, `src/identity.rs`, `tests/home_env_readers.rs`), C-557(`src/hooks.rs`), C-575(`src/recovery.rs`, `tests/recovery_cli.rs`, `tests/update_backup_replace.rs`), C-604(`src/update.rs`, `src/bin_names.rs`, `src/install.rs`, `tests/install_cli.rs`). 지금 예약 범위를 읽은 값이고 시간이 지나면 달라져요. 6507 이 말한 "다른 레인이 그 파일을 쥐지 않는 창"이 필요해요. 창 없이 시작하면 한 파일을 두 카드가 써요.
 - 전체 Rust 테스트가 초록이어야 착지할 수 있다는 규칙 때문에(노트 7377), 픽스처 이동이 하나라도 빠지면 이 조각은 READY 가 안 돼요. 첫 시도가 `check affected` 에서 28개, 전체에서 약 200개를 빨갛게 했어요.
 - 이 기계의 실제 `~/.moai-cli` 와 `~/.moai` 는 읽지도 옮기지도 않아요(리더 노트 10871). 그래서 실제 HOME 에서의 동작은 모두 `not_run` 이고 임시 HOME 의 Rust 테스트와 위험한 길 실행만 증거예요.
@@ -239,6 +246,8 @@ approval:
 | D-18 | git 에 등록된 워크트리는 `<home>/.moai-cli` 아래에 있어도 git 의 목록으로 일하는 명령이 올리고 읽고 옮길 수 있어요. 지금 동작이에요 | 사용자가 직접 골랐어요(원장 노트 11326: "지금 동작 유지, 글 고치기 (추천)"). 노트 11325·11326 에 적힌 예외 문장은 "계획에 올리고 읽는다"까지였고, 계획의 적용이 옮기는 것과 목록으로 일하는 다른 명령까지 적은 것은 "지금 동작"의 풀이예요: 리더가 diff 를 볼 때 확인해요 | 예외를 지우고 동작을 고치려면 새 결정 |
 | D-19 | 해석기를 고정한 뒤 `cleanup-revert` 는 `<home>/.moai-cli/cleanup` 의 옛 보관을 찾지 않고 거절해요. 파일은 남고 `manifest.tsv` 를 보고 손으로 옮겨요 | 사용자가 직접 골랐어요(원장 노트 11326: "못 찾는 대로 두기 (추천)"). C-613 승인 SPEC 의 D-25·AC-24 가운데 옛 보관 되돌리기 절과 어긋나서 그 글은 C-613 에서 고쳐요 | REQ-18 에 `cleanup-revert` 예외를 넣는 새 결정 |
 | D-20 | `src/home_retire.rs` 에는 `is_session_registry` 삭제만, `tests/home_retire_cli.rs` 에는 설치 게이트 테스트 하나의 삭제만 써요 | 사용자가 직접 골랐어요(원장 노트 11338: "SPEC 개정 9로 고치기 (추천)"). 함수를 부르는 곳과 테스트가 부르는 명령이 REQ-24 로 없어져요 | 그 레지스트리 판정을 다른 곳에서 쓰게 하는 새 결정 |
+| D-21 | `recovery` 는 옛 상태 폴더 아래 백업을 읽지도 되돌리기에 올리지도 않아요. SPEC-20261125-update-conflict-baseline REQ-21/AC-13은 노트 10937 ②·D-16에 의해 대체됨. 그 SPEC 의 글은 고치지 않고, `tests/update_conflict_baseline_cli.rs` 의 ac13 테스트 둘을 "제시하지 않음"으로 뒤집어요. 옛 백업 폴더는 옮기지도 지우지도 않아요 | 동작은 사용자 선택이에요(원장 노트 10937 의 ②, "recovery 의 옛 백업"도 없앰; D-16). 그 선택이 REQ-21 의 테스트를 뒤집는다는 것은 조각 2a 구현에서 드러났고(원장 노트 11429), 리더가 범위와 이 줄을 이 개정에 넣으라고 답했어요(원장 노트 11430, 사용자 승인이 아니에요) | `recovery` 가 옛 폴더의 백업을 다시 읽게 하는 새 결정 |
+| D-22 | 옛 정리 보관의 상태 폴더 후보를 지우는 코드와 그 기준(옛 AC-20)은 C-613 이 해요. 이 SPEC 은 AC-20 을 두지 않고 `src/update_cleanup.rs` 를 쓰지 않아요 | 리더 결정(C-613 노트 11357): 한 변경을 두 카드가 쓰지 않아요. C-613 승인 SPEC 개정 4 의 AC-24 가 같은 검증이에요. 사용자 선택(노트 11326)은 그대로예요 | C-613 이 그 변경 없이 닫히면 새 개정으로 기준을 되살려요 |
 
 ## Result
 
@@ -273,3 +282,7 @@ Not in this slice: the HOME resolver change, the `state_root` helper removal, th
 ### 개정 9 — 초안, 2026-11-29
 
 개정 9 는 Scope 글만 바꿔요(원장 노트 11338). 코드는 바꾸지 않았어요. 조각 1 의 head `a61bb07b94` 는 배치 랜딩에서 `check_failed` 로 빠졌고(원장 노트 11335), `old_root` 단언을 고치는 일(원장 노트 11331; `tests/worktree_place_oldest_cli.rs` 는 Scope 의 "빠진 것은 `card scope` 로 더해요" 안내대로 카드 범위에만 더했어요)과 이 개정의 삭제 둘은 C-613 이 랜딩된 tip 을 병합할 때 해요. 병합, 테스트, `check affected` 는 `not_run` 이에요. 개정 8 의 승인 블록은 커밋 `ea93327aca` 에 있어요.
+
+### 개정 10 — 초안, 2026-11-29
+
+개정 10 은 AC-20 을 빼고 Scope, Plan, Risks, Decisions 를 고쳐요. 조각 2a 의 코드 커밋(`9aea4edf5c`, `c5671a72b2`, `e2a8e16be3`, `b59688b09b`)은 개정 9 가 승인된 동안 했어요. `tests/update_conflict_baseline_cli.rs` 의 뒤집은 테스트는 워크트리에만 있고 이 개정이 승인된 뒤에 커밋해요. 그래서 지금 head 만으로는 옛 ac13 테스트 둘이 실패해요. 조각 2a 의 `check affected` 는 `not_run` 이고 READY 가 아니에요. 개정 9 의 승인 블록은 커밋 `926d5291d5` 에 있어요.
