@@ -7,6 +7,7 @@ use moai_cli::forge::policy::format_utc;
 use moai_cli::redact;
 use moai_cli::state_root;
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,7 @@ pub struct Args {
 pub const OPERATION: &str = "improve.note";
 
 /// The read limit of `improve-signals` for the notes file.
+#[cfg(any(unix, test))]
 const FILE_BYTES: u64 = 1024 * 1024;
 const KEY_CHARS: usize = 80;
 const TEXT_CHARS: usize = 200;
@@ -253,6 +255,7 @@ fn ends_with_newline(file: &std::fs::File) -> Result<bool, String> {
 }
 
 /// A file of `size` bytes takes `add` more bytes and stays at or under the limit.
+#[cfg(any(unix, test))]
 fn fits(size: u64, add: u64) -> bool {
     size.checked_add(add)
         .is_some_and(|total| total <= FILE_BYTES)

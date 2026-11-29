@@ -382,7 +382,6 @@ const LOCK_WAIT: Duration = Duration::from_secs(120);
 const LOCK_STALE: Duration = Duration::from_secs(30 * 60);
 
 fn flock_exclusive(path: &Path, deadline: SystemTime) -> Result<std::fs::File> {
-    use std::os::unix::io::AsRawFd;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -391,9 +390,10 @@ fn flock_exclusive(path: &Path, deadline: SystemTime) -> Result<std::fs::File> {
         .open(path)
         .map_err(|e| format!("user-assets: open guard {}: {e}", path.display()))?;
     loop {
-        let code = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if code == 0 {
-            // The guard holds for the File's lifetime; closing it releases the flock.
+        // `try_lock` is `flock(LOCK_EX | LOCK_NB)` on Linux and macOS, the lock Go takes, and
+        // `LockFileEx` on Windows.
+        if file.try_lock().is_ok() {
+            // The guard holds for the File's lifetime; closing it releases the lock.
             return Ok(file);
         }
         if SystemTime::now() >= deadline {

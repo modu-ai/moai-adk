@@ -26,8 +26,10 @@ pub struct Args {
 pub const OPERATION: &str = "key.set";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
+    let home = moai_cli::key_vault::home()?;
+    moai_cli::home_write::check(&home)?;
     if args.prompt {
-        return prompt(&args);
+        return prompt(&args, &home);
     }
     if std::io::stdin().is_terminal() {
         return Err(
@@ -38,18 +40,13 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     }
     let scope = moai_cli::key_vault::scope_here(args.shared)?;
     let value = moai_cli::key_vault::read_value(std::io::stdin())?;
-    moai_cli::key_vault::set(
-        &moai_cli::key_vault::home()?,
-        &scope,
-        &args.provider,
-        &value,
-    )
+    moai_cli::key_vault::set(&home, &scope, &args.provider, &value)
 }
 
 /// `--prompt`: the value is typed at the terminal with echo off. Everything that can refuse
 /// without the value (the system, the terminal on stdin and on stderr, the provider name, the
 /// scope) is checked before anything is asked; stdin that is not a terminal is never read.
-fn prompt(args: &Args) -> Result<serde_json::Value, String> {
+fn prompt(args: &Args, home: &std::path::Path) -> Result<serde_json::Value, String> {
     if !cfg!(unix) {
         return Err(moai_cli::key_prompt::UNSUPPORTED.into());
     }
@@ -73,7 +70,6 @@ fn prompt(args: &Args) -> Result<serde_json::Value, String> {
     }
     moai_cli::key_vault::check_provider(&args.provider)?;
     let scope = moai_cli::key_vault::scope_here(args.shared)?;
-    let home = moai_cli::key_vault::home()?;
     let value = moai_cli::key_prompt::read_hidden(&args.provider)?;
-    moai_cli::key_vault::set(&home, &scope, &args.provider, &value)
+    moai_cli::key_vault::set(home, &scope, &args.provider, &value)
 }

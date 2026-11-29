@@ -17,6 +17,7 @@
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -282,6 +283,28 @@ fn failure(name: &str, reason: &str, project: &Project, env: &Env, now_ms: u128)
     }
 }
 
+/// Opens the receipt log for appending, private to the owner, following no link and never
+/// waiting on a FIFO.
+#[cfg(unix)]
+fn open_receipt(path: &std::path::Path) -> Result<fs::File, String> {
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP) => "the receipt path is a link".to_owned(),
+            _ => "the receipt log cannot be opened".to_owned(),
+        })
+}
+
+/// Without a no-follow open the receipt log is not written.
+#[cfg(not(unix))]
+fn open_receipt(_: &std::path::Path) -> Result<fs::File, String> {
+    Err("the receipt log is not written on this system".to_owned())
+}
+
 fn append_receipt(project: &Project, env: &Env, line: &str) -> Result<(), String> {
     let home = env.home.as_deref().ok_or("HOME is not set")?;
     let id = project
@@ -299,16 +322,7 @@ fn append_receipt(project: &Project, env: &Env, line: &str) -> Result<(), String
     }
     // The receipt file is opened without following a link (and without waiting on a FIFO), then
     // judged by what was opened, so a swap after a check cannot lead the write elsewhere.
-    let mut out = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(dir.join(RECEIPT_FILE))
-        .map_err(|e| match e.raw_os_error() {
-            Some(libc::ELOOP) => "the receipt path is a link".to_owned(),
-            _ => "the receipt log cannot be opened".to_owned(),
-        })?;
+    let mut out = open_receipt(&dir.join(RECEIPT_FILE))?;
     let meta = out
         .metadata()
         .map_err(|_| "the receipt path cannot be read".to_owned())?;

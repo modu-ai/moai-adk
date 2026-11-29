@@ -4,8 +4,8 @@
 //! `json.dumps(indent=2, ensure_ascii=False)` plus a newline gives, and `.gitattributes` names
 //! the merge driver for it.
 //!
-//! The tool's own behaviour (check/write on temporary repositories) stays in the Python module
-//! until the tool itself is a `moai` command, and the merge driver is a `moai` command tested in
+//! The check and write behaviour on temporary repositories is `moai skill-manifest`, tested in
+//! `skill_manifest_cli.rs`, and the merge driver is `moai manifest-merge-driver`, tested in
 //! `manifest_merge_driver_cli.rs`; this file reads only the checked-in tree and runs no tool, no
 //! shell and no git.
 //!

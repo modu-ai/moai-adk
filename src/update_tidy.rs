@@ -77,8 +77,17 @@ fn plan(home: &Path) -> Result<Value> {
 }
 
 /// The preview's `tidy` key: `None` on a HOME that takes no write, when the plan cannot be
-/// computed, or when it has nothing to archive or delete. Reads only.
+/// computed, or when it has nothing to archive or delete. Reads only. Also `None` on a target
+/// without the tidy writes (SPEC-20261129-windows-type-check REQ-5).
 pub fn preview(home: &Path) -> Option<Value> {
+    preview_on(cfg!(unix), home)
+}
+
+/// [`preview`] on a target that has the tidy writes (`writes`) or lacks them.
+fn preview_on(writes: bool, home: &Path) -> Option<Value> {
+    if !writes {
+        return None;
+    }
     // A preview asks the classifier, not the write check (SPEC-20261127-home-write-check REQ-7).
     if REFUSED.contains(&crate::state_root::classify_home(home).generation) {
         return None;
@@ -101,8 +110,17 @@ pub fn preview(home: &Path) -> Option<Value> {
     }))
 }
 
-/// The pick against the HOME and the plan as it is now, before the update writes anything.
+/// The pick against the HOME and the plan as it is now, before the update writes anything. A
+/// target without the tidy writes refuses here, reading nothing.
 pub fn check(home: &Path, pick: Pick) -> Result<()> {
+    check_on(cfg!(unix), home, pick)
+}
+
+/// [`check`] on a target that has the tidy writes (`writes`) or lacks them.
+fn check_on(writes: bool, home: &Path, pick: Pick) -> Result<()> {
+    if !writes {
+        return Err(tidy::UNSUPPORTED.into());
+    }
     crate::home_write::check(home)?;
     let plan = plan(home).map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
     if plan["digest"] != pick.confirm {
@@ -187,6 +205,36 @@ mod tests {
         assert!(!held(HELD_SECS, 0));
         // A change dated after the plan time is held too.
         assert!(held(0, 5));
+    }
+
+    // SPEC-20261129-windows-type-check AC-4 (REQ-5): the answers of a target without the tidy
+    // writes, run here with the flag off. The HOME is built with Unix calls.
+    #[cfg(unix)]
+    #[test]
+    fn a_target_without_tidy_writes_shows_no_step_and_refuses_the_pick() {
+        let home = tempfile::tempdir().unwrap();
+        let old = home.path().join(crate::home_root::MOAI_DIR).join("rescue");
+        std::fs::create_dir_all(&old).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * HELD_SECS);
+        std::fs::File::open(&old)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+
+        // The same HOME has a step and takes the pick where the writes exist.
+        let shown = preview_on(true, home.path()).expect("a tidy step");
+        let paths = [shown["items"][0]["path"].as_str().unwrap().to_string()];
+        let pick = Pick {
+            confirm: shown["digest"].as_str().unwrap(),
+            paths: &paths,
+        };
+        assert_eq!(check_on(true, home.path(), pick), Ok(()));
+
+        assert_eq!(preview_on(false, home.path()), None);
+        assert_eq!(
+            check_on(false, home.path(), pick),
+            Err(tidy::UNSUPPORTED.to_string())
+        );
     }
 
     // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here.

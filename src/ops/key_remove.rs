@@ -24,7 +24,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let provider = args.provider;
     let scope = moai_cli::key_vault::scope_here(args.shared)?;
     let home = moai_cli::key_vault::home()?;
+    // The write check stands before each removal and not first: the preview below writes nothing
+    // and answers on every HOME.
     if args.yes {
+        moai_cli::home_write::check(&home)?;
         return moai_cli::key_vault::remove(&home, &scope, &provider, true);
     }
     // Without `--yes`: the preview removes nothing. On a terminal (stdin and stderr)
@@ -51,6 +54,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         )
     };
     if moai_cli::progress::ask_terminal(what, Msg::RemoveIt)? {
+        moai_cli::home_write::check(&home)?;
         moai_cli::key_vault::remove(&home, &scope, &provider, true)
     } else {
         let lang = moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stderr);

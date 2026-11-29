@@ -6,6 +6,7 @@
 use super::rules::{self, Class, ItemMode, Measure, Thresholds};
 use serde_json::{json, Value};
 use std::fs::{self, Metadata};
+#[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -85,13 +86,25 @@ fn file_type_name(md: &Metadata) -> &'static str {
         "dir"
     } else if t.is_file() {
         "file"
-    } else if t.is_fifo() {
+    } else {
+        special_type_name(&t)
+    }
+}
+
+#[cfg(unix)]
+fn special_type_name(t: &fs::FileType) -> &'static str {
+    if t.is_fifo() {
         "fifo"
     } else if t.is_socket() {
         "socket"
     } else {
         "device"
     }
+}
+
+#[cfg(not(unix))]
+fn special_type_name(_: &fs::FileType) -> &'static str {
+    "device"
 }
 
 struct Ctx {

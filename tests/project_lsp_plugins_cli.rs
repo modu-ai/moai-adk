@@ -4,16 +4,21 @@
 //! binary sees is always a temporary folder the test builds; the real PATH is never read.
 
 mod common;
+#[cfg(unix)]
 use common::home::TempHome;
+#[cfg(unix)]
 use common::CleanEnv;
+#[cfg(unix)]
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
-    fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Output, Stdio},
 };
+use std::{fs, path::Path};
+#[cfg(unix)]
 use tempfile::TempDir;
 
 fn package(rel: &str) -> String {
@@ -25,6 +30,7 @@ fn package(rel: &str) -> String {
     .unwrap()
 }
 
+#[cfg(unix)]
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -32,6 +38,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 }
 
 /// Runs `project-detect` on `root` with `PATH` set to `path` (`None` removes the variable).
+#[cfg(unix)]
 fn detect_with_path(root: &Path, path: Option<&OsStr>) -> Value {
     // The clean environment of a TempHome child holds no PATH; the test adds the one it wants.
     let home = TempHome::new();
@@ -67,6 +74,7 @@ fn fake_server(dir: &Path, name: &str, marker: &Path) {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(unix)]
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, base: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
@@ -85,6 +93,7 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+#[cfg(unix)]
 fn row<'a>(result: &'a Value, plugin: &str) -> &'a Value {
     result["lsp_plugins"]
         .as_array()

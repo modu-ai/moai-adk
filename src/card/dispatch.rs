@@ -1482,6 +1482,7 @@ mod tests {
     /// AC-17 (REQ-22): what a lane really records is judged by itself and not refused: a linked
     /// worktree made by `git worktree add` beside the checkout and one inside it (the layout of
     /// `.claude/worktrees`), and a link to a checkout, whose path git spells through the real one.
+    #[cfg(unix)]
     #[test]
     fn a_linked_worktree_and_a_link_to_a_checkout_are_judged_by_themselves() {
         let tmp = tempfile::tempdir().unwrap();

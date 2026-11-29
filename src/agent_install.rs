@@ -577,6 +577,7 @@ pub fn apply_with_choices(
     permission: &str,
     use_moais: &[String],
 ) -> Result<serde_json::Value> {
+    crate::home_write::check(home)?;
     validate_permission(permission)?;
     let fresh = plan_for(home, package, agents, hosts)?;
     if fresh.plan_digest != plan_digest {
@@ -933,6 +934,7 @@ pub fn revert_in(
     receipt_id: &str,
     permission: &str,
 ) -> Result<serde_json::Value> {
+    crate::home_write::check(home)?;
     validate_permission(permission)?;
     if !receipt_id_ok(receipt_id) {
         return Err("unknown agent receipt id".into());

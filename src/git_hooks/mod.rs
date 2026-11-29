@@ -150,6 +150,8 @@ fn create_new_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> 
         use std::os::unix::fs::PermissionsExt;
         f.set_permissions(fs::Permissions::from_mode(mode))?;
     }
+    #[cfg(not(unix))]
+    let _ = mode;
     f.sync_all()
 }
 

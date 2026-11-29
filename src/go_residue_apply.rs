@@ -491,6 +491,7 @@ mod tests {
 
     /// REQ-3 (the apply's own guard): a candidate that leaves the project, in every shape, is
     /// refused before anything is created, even when the plan that named it was doctored.
+    #[cfg(unix)]
     #[test]
     fn the_apply_refuses_a_candidate_that_leaves_the_project() {
         let (tmp, root) = project();

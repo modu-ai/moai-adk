@@ -513,6 +513,7 @@ fn new_receipt_dir(home: &Path) -> Result<(String, PathBuf)> {
 /// Writes a previewed entry: `plan_digest` must equal a fresh plan's digest. The previous
 /// bytes go into the receipt first. Runs no scheduler command.
 pub fn apply(req: &Request, plan_digest: &str, permission: &str) -> Result<Value> {
+    crate::home_write::check(&req.home)?;
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
     }

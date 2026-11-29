@@ -1,5 +1,8 @@
 //! `moai flow-measure` (SPEC-20261125-flow-measure): how long the stages of the card flow took,
-//! read from the ledger and never written.
+//! read and never written. The stages come from the ledger; the parts of each landing
+//! (SPEC-20261129-flow-measure-landing-parts) also read git, the summary logs `card
+//! land-batch` leaves and the time record beside each (SPEC-20261129-landing-check-times). A part
+//! with no source says why instead of carrying a number.
 //!
 //! The definitions are those of the workflow audit report. A submit is the newest hand-back note
 //! (`LANE-READY-INTEGRATION`, `REPAIRED` or `READY `, judged by [`marker_of_line`], not written by
@@ -10,15 +13,17 @@
 //! The one way it reads: open the ledger read-only with a short wait, run the statements below
 //! inside one read transaction, close it, and only then compute. An open read transaction holds a
 //! writer's commit for as long as it lives, so nothing is sorted or rendered while it is open.
-//! [`compute`] is a function of plain rows, so its edges are tested without a ledger.
+//! Git and the batch logs are read after that, into plain rows too. [`compute`] is a function of
+//! plain rows, so its edges are tested without a ledger.
 
 use crate::card::input::{self, CardRef};
 use crate::card::ready_receipt::marker_of_line;
 use crate::ledger::{self, LedgerError};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
-use std::time::Duration;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -28,11 +33,11 @@ pub const WAIT: Duration = Duration::from_millis(250);
 pub const MAX_HOURS: i64 = 24 * 365 * 10;
 
 /// The events the measure reads. `event` has no `card_id` index, so one read filters by kind; only
-/// a verdict's payload is read.
+/// the payloads of a verdict and of the two landing events are read.
 const EVENTS_SQL: &str = "SELECT event_id, at, actor, card_id, kind, \
-        CASE WHEN kind = 'card.verdict' THEN payload END \
+        CASE WHEN kind IN ('card.verdict', 'card.landed', 'card.land_started') THEN payload END \
     FROM event \
-    WHERE kind IN ('card.add', 'card.landed', 'card.finish', 'card.verdict') \
+    WHERE kind IN ('card.add', 'card.landed', 'card.land_started', 'card.finish', 'card.verdict') \
     ORDER BY event_id";
 
 /// The notes the measure reads: hand-back notes and blocks, by the start of the body (a superset:
@@ -121,6 +126,15 @@ struct Stamp {
     at: i64,
 }
 
+/// A `card.landed` or `card.land_started` event; `head` is the commit that landed or was about
+/// to.
+#[derive(Debug, Clone)]
+struct Landing {
+    card: i64,
+    at: i64,
+    head: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct Submit {
     card: i64,
@@ -147,7 +161,8 @@ struct Reservation {
 #[derive(Debug, Default)]
 struct Data {
     added: Vec<i64>,
-    landed: Vec<Stamp>,
+    landed: Vec<Landing>,
+    started: Vec<Landing>,
     finished: Vec<Stamp>,
     verdicts: Vec<Verdict>,
     unreadable_verdicts: usize,
@@ -171,7 +186,8 @@ pub fn measure(project: &Path, home: &Path, request: &Request) -> Result<Value> 
     };
     let now = request.now.unwrap_or(clock);
     let present = data.is_some();
-    let data = data.unwrap_or_default();
+    let mut data = data.unwrap_or_default();
+    data.landed.sort_by_key(|l| l.at);
     if present {
         for card in &request.cards {
             if !data.cards.contains_key(card) {
@@ -182,7 +198,8 @@ pub fn measure(project: &Path, home: &Path, request: &Request) -> Result<Value> 
             }
         }
     }
-    let mut answer = compute(&data, request, now)?;
+    let outside = read_outside(project, &data, request, now);
+    let mut answer = compute(&data, &outside, request, now)?;
     answer["project_id"] = json!(id);
     answer["ledger"] = json!(if present { "present" } else { "absent" });
     Ok(answer)
@@ -230,7 +247,16 @@ fn read(ledger: &ledger::ReadLedger) -> Result<(i64, Data)> {
         let (id, at, actor, card, kind, payload) = row.map_err(db)?;
         match (kind.as_str(), card) {
             ("card.add", _) => data.added.push(at),
-            ("card.landed", Some(card)) => data.landed.push(Stamp { card, at }),
+            ("card.landed", Some(card)) => data.landed.push(Landing {
+                card,
+                at,
+                head: head_of_payload(payload.as_deref()),
+            }),
+            ("card.land_started", Some(card)) => data.started.push(Landing {
+                card,
+                at,
+                head: head_of_payload(payload.as_deref()),
+            }),
             ("card.finish", Some(card)) => data.finished.push(Stamp { card, at }),
             ("card.verdict", Some(card)) => match verdict_of(payload.as_deref()) {
                 Some((pass, head)) => data.verdicts.push(Verdict {
@@ -307,6 +333,339 @@ fn verdict_of(payload: Option<&str>) -> Option<(bool, Option<String>)> {
     };
     let head = v.get("head").and_then(Value::as_str).map(str::to_string);
     Some((pass, head))
+}
+
+/// The `head` of a landing payload.
+fn head_of_payload(payload: Option<&str>) -> Option<String> {
+    let v: Value = serde_json::from_str(payload?).ok()?;
+    v.get("head").and_then(Value::as_str).map(str::to_string)
+}
+
+/// What git and the batch logs say about one landing: each side is a time, or the reason there
+/// is none.
+#[derive(Debug, Clone)]
+struct Outside {
+    /// The committer time of the join commit that landed.
+    joined_at: Result<i64>,
+    /// Each passing batch log that covers the landed head.
+    check_ends: Result<Vec<CheckEnd>>,
+    /// When the push that brought the head to the remote ran, as [`push_time`] reads it.
+    pushed_at: Result<i64>,
+}
+
+impl Outside {
+    fn unread(why: &str) -> Self {
+        Outside {
+            joined_at: Err(why.to_string()),
+            check_ends: Err(why.to_string()),
+            pushed_at: Err(why.to_string()),
+        }
+    }
+}
+
+/// One read-only git call with the scrubbed environment; `Err` carries git's first error line.
+fn git(project: &Path, args: &[&str]) -> Result<String> {
+    // `MOAI_GIT_BIN` names the git program for a runner whose child carries no `PATH`.
+    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string());
+    let mut cmd = Command::new(program);
+    crate::identity::scrub_git_env(&mut cmd);
+    let out = cmd
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(project)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git could not run: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let why = stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default();
+    Err(format!("git {} failed: {}", args[0], why.trim()))
+}
+
+fn short_sha(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
+/// The primary checkout of the clone: the first entry of `git worktree list`.
+fn primary_checkout(project: &Path) -> Result<PathBuf> {
+    git(project, &["worktree", "list", "--porcelain"])?
+        .lines()
+        .find_map(|l| l.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .ok_or_else(|| "git names no primary checkout".to_string())
+}
+
+/// One passing batch log: when it was written and what the time record beside it says.
+#[derive(Debug, Clone)]
+struct CheckEnd {
+    at: i64,
+    /// The modification time at full precision and the path: they pick among logs of one second,
+    /// whatever order the folder lists them in.
+    written: SystemTime,
+    path: PathBuf,
+    slot_wait: Result<i64>,
+    test: Result<i64>,
+}
+
+/// The most bytes a time record may have; `card land-batch` writes under a hundred.
+const MAX_RECORD_BYTES: u64 = 4096;
+const NO_RECORD: &str =
+    "not recorded: there is no time record beside the batch log; the time is inside `check`";
+const BAD_RECORD: &str =
+    "not recorded: the time record beside the batch log cannot be read; the time is inside `check`";
+const NOT_MEASURED: &str =
+    "not recorded: the check did not measure it (null in the time record); the time is inside \
+     `check`";
+const OLD_RECORD: &str =
+    "not recorded: the time record is older than its batch log; the time is inside `check`";
+
+/// The time record of the log written at `log_written`: the file of the same stem. A link, a FIFO
+/// or an oversized file is not opened; a record older than its log is of an earlier run.
+fn time_record(log: &Path, log_written: SystemTime) -> Result<Value> {
+    let path = log.with_extension("times.json");
+    let bad = |_| BAD_RECORD.to_string();
+    let meta = std::fs::symlink_metadata(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => NO_RECORD.to_string(),
+        _ => BAD_RECORD.to_string(),
+    })?;
+    if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
+        return Err(BAD_RECORD.to_string());
+    }
+    if meta.modified().map_err(bad)? < log_written {
+        return Err(OLD_RECORD.to_string());
+    }
+    let text = std::fs::read_to_string(&path).map_err(bad)?;
+    serde_json::from_str(&text).map_err(|_| BAD_RECORD.to_string())
+}
+
+/// The whole seconds `key` of a time record holds, or why there is no number.
+fn recorded_seconds(record: &Result<Value>, key: &str) -> Result<i64> {
+    match record.as_ref().map_err(Clone::clone)?.get(key) {
+        Some(Value::Null) => Err(NOT_MEASURED.to_string()),
+        value => value
+            .and_then(Value::as_u64)
+            .and_then(|n| i64::try_from(n).ok())
+            .ok_or_else(|| BAD_RECORD.to_string()),
+    }
+}
+
+/// `(base, head, written)` of a summary line of a passing run.
+fn passing_log(path: &Path) -> Option<(String, String, SystemTime)> {
+    if path.extension().and_then(|e| e.to_str()) != Some("log") {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let line = text.lines().find(|l| l.starts_with("check-affected "))?;
+    let word = |key: &str| line.split_whitespace().find_map(|w| w.strip_prefix(key));
+    if word("result=") != Some("PASS") {
+        return None;
+    }
+    let sha = |key: &str| {
+        word(key)
+            .filter(|s| s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_string)
+    };
+    let written = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some((sha("base=")?, sha("head=")?, written))
+}
+
+/// Which commits each passing batch log covers (the first-parent chain from its head down to its
+/// base), with when it was written and its time record.
+fn batch_logs(project: &Path) -> Result<HashMap<String, Vec<CheckEnd>>> {
+    let dir = primary_checkout(project)?.join("target/land-batch");
+    let mut covered: HashMap<String, Vec<CheckEnd>> = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(covered);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some((base, head, written)) = passing_log(&path) else {
+            continue;
+        };
+        let since_epoch = written.duration_since(std::time::UNIX_EPOCH);
+        let Some(at) = since_epoch
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+        else {
+            continue;
+        };
+        // A log whose commits git no longer knows covers nothing.
+        let range = format!("{base}..{head}");
+        let Ok(list) = git(project, &["rev-list", "--first-parent", &range, "--"]) else {
+            continue;
+        };
+        let record = time_record(&path, written);
+        let end = CheckEnd {
+            at,
+            written,
+            path: path.clone(),
+            slot_wait: recorded_seconds(&record, "slot_wait_sec"),
+            test: recorded_seconds(&record, "test_step_sec"),
+        };
+        for commit in list.lines() {
+            covered
+                .entry(commit.to_string())
+                .or_default()
+                .push(end.clone());
+        }
+    }
+    Ok(covered)
+}
+
+/// One reflog entry of a remote-tracking ref.
+#[derive(Debug)]
+struct RefEntry {
+    at: i64,
+    sha: String,
+    pushed: bool,
+}
+
+/// The reflogs of the integration branch's remote-tracking refs, each oldest first.
+struct RemoteLogs {
+    branch: String,
+    refs: Vec<Vec<RefEntry>>,
+}
+
+fn remote_logs(project: &Path) -> Result<RemoteLogs> {
+    let branch = crate::card::landed::integration_branch(project)?;
+    let pattern = format!("refs/remotes/*/{branch}");
+    let names = git(project, &["for-each-ref", "--format=%(refname)", &pattern])?;
+    let mut refs = Vec::new();
+    for name in names.lines() {
+        let log = git(
+            project,
+            &[
+                "log",
+                "-g",
+                "--date=unix",
+                "--format=%H%x09%gd%x09%gs",
+                name,
+                "--",
+            ],
+        )?;
+        let mut entries: Vec<RefEntry> = log
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let sha = fields.next()?.to_string();
+                let (_, time) = fields.next()?.split_once("@{")?;
+                let at = time.trim_end_matches('}').parse().ok()?;
+                let pushed = fields.next() == Some("update by push");
+                Some(RefEntry { at, sha, pushed })
+            })
+            .collect();
+        entries.reverse();
+        refs.push(entries);
+    }
+    Ok(RemoteLogs { branch, refs })
+}
+
+/// The committer time of `head` when it is a join of the audited head onto a tip.
+fn join_time(project: &Path, head: &str, audited: Option<&str>) -> Result<i64> {
+    let line = git(project, &["log", "-1", "--format=%ct %P", head, "--"])?;
+    let mut words = line.split_whitespace();
+    let at = words.next().and_then(|w| w.parse::<i64>().ok());
+    let parents: Vec<&str> = words.collect();
+    let Some(audited) = audited else {
+        return Err("no pass verdict before the landing names an audited head".to_string());
+    };
+    match (at, parents.as_slice()) {
+        (Some(at), [_, second]) if *second == audited => Ok(at),
+        _ => Err(format!(
+            "no join commit: {} is not a join of the audited head",
+            short_sha(head)
+        )),
+    }
+}
+
+/// The time of the push that brought `head` to a remote-tracking ref. The first entry since the
+/// landing that holds the head counts only when it is a push and the entry before it does not hold
+/// the head; otherwise the time of the push is unknown, and a later push is not it.
+fn push_time(project: &Path, logs: &Result<RemoteLogs>, head: &str, landed_at: i64) -> Result<i64> {
+    let logs = logs.as_ref().map_err(Clone::clone)?;
+    let holds = |e: &RefEntry| git(project, &["merge-base", "--is-ancestor", head, &e.sha]).is_ok();
+    logs.refs
+        .iter()
+        .filter_map(|entries| {
+            let i = entries.iter().position(|e| e.at >= landed_at && holds(e))?;
+            let before = &entries[i.checked_sub(1)?];
+            (entries[i].pushed && !holds(before)).then_some(entries[i].at)
+        })
+        .min()
+        .ok_or_else(|| {
+            format!(
+                "no `update by push` is seen bringing the head to a remote-tracking `{}` since \
+                 the landing",
+                logs.branch
+            )
+        })
+}
+
+/// The positions in `data.landed` the request reports.
+fn wanted_landings(data: &Data, request: &Request, now: i64) -> BTreeSet<usize> {
+    let since = request
+        .hours
+        .map(|h| now.saturating_sub(h.saturating_mul(3600)));
+    data.landed
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            request.cards.contains(&l.card) || since.is_some_and(|s| l.at >= s && l.at <= now)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Reads git and the batch logs for the wanted landings. Runs with no ledger transaction open.
+fn read_outside(
+    project: &Path,
+    data: &Data,
+    request: &Request,
+    now: i64,
+) -> HashMap<usize, Outside> {
+    let wanted = wanted_landings(data, request, now);
+    let mut outside = HashMap::new();
+    if wanted.is_empty() {
+        return outside;
+    }
+    if let Err(why) = git(project, &["rev-parse", "--git-dir"]) {
+        for i in wanted {
+            outside.insert(i, Outside::unread(&why));
+        }
+        return outside;
+    }
+    let index = Index::new(data);
+    let logs = batch_logs(project);
+    let remotes = remote_logs(project);
+    for i in wanted {
+        let landing = &data.landed[i];
+        let one = match landing.head.as_deref() {
+            Some(head) if crate::gate::is_full_sha(head) => {
+                let audited = index
+                    .pass_before(landing.card, landing.at)
+                    .and_then(|p| p.head.as_deref());
+                Outside {
+                    joined_at: join_time(project, head, audited),
+                    check_ends: logs.as_ref().map_err(Clone::clone).and_then(|l| {
+                        match l.get(head) {
+                            Some(ends) => Ok(ends.clone()),
+                            None => Err("no passing batch log covers the head".to_string()),
+                        }
+                    }),
+                    pushed_at: push_time(project, &remotes, head, landing.at),
+                }
+            }
+            _ => Outside::unread("the landing names no head"),
+        };
+        outside.insert(i, one);
+    }
+    outside
 }
 
 /// The `kind=<word>` of a `LANE-BLOCKED` line, or `unspecified`.
@@ -544,9 +903,154 @@ fn window_report(data: &Data, index: &Index<'_>, hours: i64, now: i64) -> Value 
     })
 }
 
+/// The parts of a landing, in the order they happen; `slot_wait` and `test` lie inside `check`.
+const PARTS: [&str; 7] = [
+    "join",
+    "slot_wait",
+    "check",
+    "test",
+    "preflight",
+    "ledger_write",
+    "push",
+];
+/// The fewest samples a part needs before it gets a percentile.
+pub const MIN_SAMPLES: usize = 5;
+const NO_START: &str = "no card.land_started event for the landing";
+
+/// The seconds from one end to the other, or why there is no number. Never a made-up zero.
+fn part(from: Result<i64>, to: Result<i64>) -> Value {
+    match (from, to) {
+        (Ok(a), Ok(b)) if b >= a => json!({"sec": b - a}),
+        (Ok(_), Ok(_)) => unread("its ends are out of order"),
+        (Err(why), _) | (_, Err(why)) => unread(&why),
+    }
+}
+
+fn unread(why: &str) -> Value {
+    json!({"sec": Value::Null, "not_read": why})
+}
+
+/// One landing split into its parts.
+fn landing_row(data: &Data, index: &Index<'_>, landing: &Landing, outside: &Outside) -> Value {
+    let pass = index
+        .pass_before(landing.card, landing.at)
+        .map(|p| p.at)
+        .ok_or_else(|| "no pass verdict before the landing".to_string());
+    let started = data
+        .started
+        .iter()
+        .filter(|s| s.card == landing.card && s.head == landing.head && s.at <= landing.at)
+        .map(|s| s.at)
+        .max()
+        .ok_or_else(|| NO_START.to_string());
+    // The end of the check is the newest passing log written before the landing began; its time
+    // record, and no other, gives `slot_wait` and `test`.
+    let latest = *started.as_ref().unwrap_or(&landing.at);
+    let chosen = outside.check_ends.as_ref().map_err(Clone::clone);
+    let chosen = chosen.and_then(|ends| {
+        ends.iter()
+            .filter(|end| end.at <= latest)
+            .max_by_key(|end| (end.written, &end.path))
+            .ok_or_else(|| {
+                "its ends are out of order: the batch log is newer than the landing".to_string()
+            })
+    });
+    let recorded = |value: fn(&CheckEnd) -> &Result<i64>| match &chosen {
+        Ok(end) => match value(end) {
+            Ok(sec) => json!({"sec": sec}),
+            Err(why) => unread(why),
+        },
+        Err(why) => unread(&format!(
+            "not recorded: no batch log to read a time record beside ({why}); the time is inside \
+             `check`"
+        )),
+    };
+    let check_end = chosen.as_ref().map(|end| end.at).map_err(Clone::clone);
+    let joined = outside.joined_at.clone();
+    let parts = json!({
+        "join": part(pass.clone(), joined.clone()),
+        "slot_wait": recorded(|end| &end.slot_wait),
+        "check": part(joined, check_end.clone()),
+        "test": recorded(|end| &end.test),
+        "preflight": part(check_end, started.clone()),
+        "ledger_write": part(started, Ok(landing.at)),
+        "push": part(Ok(landing.at), outside.pushed_at.clone()),
+    });
+    json!({
+        "card": input::card_name(landing.card),
+        "head": landing.head,
+        "landed_at": landing.at,
+        "pass_to_landed_sec": pass.ok().map(|p| landing.at - p),
+        "parts": parts,
+    })
+}
+
+/// `{n, p50_sec, p90_sec}` of one part; below [`MIN_SAMPLES`] it says so instead of a number.
+fn part_summary(landings: &[Value], name: &str) -> Value {
+    let mut sorted: Vec<i64> = landings
+        .iter()
+        .filter_map(|l| l["parts"][name]["sec"].as_i64())
+        .collect();
+    sorted.sort_unstable();
+    let n = sorted.len();
+    if n < MIN_SAMPLES {
+        return json!({
+            "n": n,
+            "p50_sec": Value::Null,
+            "p90_sec": Value::Null,
+            "too_few": format!("{n} of the {MIN_SAMPLES} samples a percentile needs"),
+        });
+    }
+    summary(&sorted, false)
+}
+
+fn seconds(v: &Value) -> String {
+    v.as_i64()
+        .map_or_else(|| "-".to_string(), |s| format!("{s} s"))
+}
+
+fn landing_line(l: &Value) -> String {
+    let parts: Vec<String> = PARTS
+        .iter()
+        .map(|p| format!("{p} {}", seconds(&l["parts"][*p]["sec"])))
+        .collect();
+    format!(
+        "{} {}  {}",
+        short(&l["card"], 12),
+        short(&l["head"], 12),
+        parts.join(" · ")
+    )
+}
+
+fn part_line(name: &str, s: &Value) -> String {
+    match s["too_few"].as_str() {
+        Some(why) => format!("part {name}  n={}  too few samples: {why}", s["n"]),
+        None => format!(
+            "part {name}  n={}  P50 {}  P90 {}",
+            s["n"],
+            seconds(&s["p50_sec"]),
+            seconds(&s["p90_sec"])
+        ),
+    }
+}
+
 /// The answer for plain rows: the named cards and the window, and the table lines of both.
-fn compute(data: &Data, request: &Request, now: i64) -> Result<Value> {
+fn compute(
+    data: &Data,
+    outside: &HashMap<usize, Outside>,
+    request: &Request,
+    now: i64,
+) -> Result<Value> {
     let index = Index::new(data);
+    let rows = |keep: &dyn Fn(&Landing) -> bool| -> Vec<Value> {
+        let missing = Outside::unread("the landing was not read");
+        data.landed
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| keep(l))
+            .map(|(i, l)| landing_row(data, &index, l, outside.get(&i).unwrap_or(&missing)))
+            .collect()
+    };
     let mut table: Vec<String> = Vec::new();
     let mut answer = json!({
         "action": "measure",
@@ -561,7 +1065,11 @@ fn compute(data: &Data, request: &Request, now: i64) -> Result<Value> {
         let cards: Vec<Value> = request
             .cards
             .iter()
-            .map(|c| card_report(data, &index, *c))
+            .map(|c| {
+                let mut card = card_report(data, &index, *c);
+                card["landings"] = json!(rows(&|l| l.card == *c));
+                card
+            })
             .collect();
         let samples: Vec<i64> = cards
             .iter()
@@ -569,12 +1077,30 @@ fn compute(data: &Data, request: &Request, now: i64) -> Result<Value> {
             .collect();
         let overall = summary(&samples, true);
         table.extend(card_table(&cards, &overall));
+        table.extend(
+            cards
+                .iter()
+                .filter_map(|c| c["landings"].as_array())
+                .flatten()
+                .map(landing_line),
+        );
         answer["cards"] = json!(cards);
         answer["pass_to_done"] = overall;
     }
     if let Some(hours) = request.hours {
-        let window = window_report(data, &index, hours, now);
+        let mut window = window_report(data, &index, hours, now);
         table.extend(window_table(&window));
+        let since = now.saturating_sub(hours.saturating_mul(3600));
+        let landings = rows(&|l| l.at >= since && l.at <= now);
+        let mut parts = Map::new();
+        for name in PARTS {
+            let s = part_summary(&landings, name);
+            table.push(part_line(name, &s));
+            parts.insert(name.to_string(), s);
+        }
+        table.extend(landings.iter().map(landing_line));
+        window["landings"] = json!(landings);
+        window["parts"] = Value::Object(parts);
         answer["window"] = window;
     }
     answer["table"] = json!(table);
