@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261129-agentic-flow-engine
 title: "Agentic Git Flow 1단계: 범위 L, 배치 C′, 증거 방식과 마일스톤"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-29
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문 도구에서 직접 고른 답(리더의 카드 노트 11398): \"승인 (추천)\" — \"이 digest의 글대로 방향을 확정해요. 코드는 없고, 2단계부터는 카드를 하나씩 열며 tier 2는 SPEC마다 따로 여쭤봐요.\", 대상 SPEC-20261129-agentic-flow-engine, head ea07010712 의 approval_digest. 레인 agent-enos 가 리더 요청으로 노트를 옮겨 적었고 사용자의 답을 직접 보지는 않았어요"
+  digest: "sha256:ea766e94b9af3db96cf3284c60404af010c1f677deb979dba2d3ea56c35398e3"
 ---
 
 # Agentic Git Flow 1단계: 범위 L, 배치 C′, 증거 방식과 마일스톤
@@ -100,7 +105,7 @@ created: 2026-11-29
 
 ## Result
 
-`92f9a18efc` 에서 AC 의 verify 명령을 적힌 그대로 실행했어요. 문서만 바꿨고 코드와 테스트는 바꾸지 않았어요. 승인은 아직 기록하지 않았어요.
+`92f9a18efc` 에서 AC 의 verify 명령을 적힌 그대로 실행했어요. 문서만 바꿨고 코드와 테스트는 바꾸지 않았어요. 승인 블록은 그 뒤에 리더의 카드 노트를 옮겨 적었고, 승인 대상 digest 는 그대로예요.
 
 - AC-1: met — `grep -c` 가 2(두 선택의 줄 하나씩)를 답했어요.
 - AC-2: met — D-1~D-5 다섯 줄이 나왔어요. D-4 에 두 증거 방식의 비교, 권고, 바뀌는 조건이 있어요.
