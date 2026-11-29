@@ -12,6 +12,7 @@ use moai_cli::ledger::{self, LedgerError};
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -135,8 +136,7 @@ fn guard_line(root: &Path, git_dir: &Path) -> Option<String> {
         None => missing.push("the hook reference-transaction is missing"),
         Some(meta) if !meta.is_file() => missing.push("the hook reference-transaction is missing"),
         Some(meta) => {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o111 == 0 {
+            if !executable(&meta) {
                 missing.push("the hook reference-transaction is not executable");
             }
         }
@@ -152,6 +152,18 @@ fn guard_line(root: &Path, git_dir: &Path) -> Option<String> {
         clean(&branch, BRANCH_LIMIT),
         missing.join(" and ")
     ))
+}
+
+#[cfg(unix)]
+fn executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+/// Without a mode there is no executable bit to miss.
+#[cfg(not(unix))]
+fn executable(_: &fs::Metadata) -> bool {
+    true
 }
 
 /// The nearest folder at or above `from` that holds a `.git` entry: a folder (a plain checkout)
@@ -183,11 +195,11 @@ fn find_checkout(from: &Path) -> Option<Checkout> {
 /// Up to `limit` bytes of a regular file as text. A file of more bytes, a file that is not
 /// regular (a FIFO opens without waiting and is refused) and a read error are `None`.
 fn read_small(path: &Path, limit: u64) -> Option<String> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+    let file = options.open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }

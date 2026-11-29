@@ -3,6 +3,8 @@
 //! `cargo test --no-run` of the named test targets; `audit-done <card>` finishes the card's slot
 //! and never discards or forces. The binary runs on temporary repositories and a temporary
 //! crate in a clean environment; no test builds the real repository.
+// Every test in this file is unix only (audit slots need flock).
+#![cfg(unix)]
 mod common;
 
 use common::git::{git, git_raw};

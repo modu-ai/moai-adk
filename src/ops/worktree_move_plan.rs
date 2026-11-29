@@ -8,7 +8,7 @@ use std::path::PathBuf;
 /// Preview moving this clone's linked worktrees into `<root>/<project>-<name>` (#2723, #2835);
 /// without `--root` the root is the primary checkout's `.claude/worktrees`, where
 /// `worktree-plan` creates new ones. Lists every worktree with its `location`, `move`, `keep`
-/// (already in the root, in the earlier `~/.moai-cli/worktrees/<key>/` root or in the Go
+/// (already in the root or in the Go
 /// generation's `~/.moai/worktrees/projects/`; without `--root` also anything in the project's
 /// `.claude/worktrees` or the home worktree folder, and a worktree holding one of those places)
 /// or `blocked` and its reasons: main worktree, missing, locked, submodules, uncommitted or

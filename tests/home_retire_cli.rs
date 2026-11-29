@@ -1000,65 +1000,6 @@ fn a_live_or_unjudged_go_session_keeps_the_registry() {
     );
 }
 
-/// The user's pick for revision 3 (card note 11307): the session registry alone never holds back
-/// `home-install`; only the home part of `moai update` retires it. A registry a program holds
-/// open makes the other marker holders wait, and those still hold the install back.
-#[test]
-fn the_install_waits_for_go_items_but_not_for_the_session_registry() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(dir.path()).unwrap();
-    write(
-        &home,
-        ".moai/moai-cli.json",
-        r#"{"schema_version":1,"generation":"moai-cli"}"#,
-    );
-    write(&home, REGISTRY, "[]");
-    // The earlier state folder, so the install has something to move.
-    write(
-        &home.join(moai_cli::HOME_STATE_DIR),
-        "receipts/r.json",
-        "{}\n",
-    );
-    let install = || {
-        let h = home.to_str().unwrap();
-        let v = call(&["home-install-plan", "--home", h, "--now", NOW], &[]);
-        assert_eq!(v["ok"], json!(true), "{v}");
-        v["result"].clone()
-    };
-    let p = install();
-    assert_eq!(p["action"], json!("install"), "{p}");
-
-    // Another Go marker is a Go item still to retire.
-    write(
-        &home,
-        ".moai/user-assets.json",
-        r#"{"schema_version": 1, "files": {}}"#,
-    );
-    let p = install();
-    assert_eq!(p["blocks"], json!(["go_items_not_retired:1"]), "{p}");
-
-    // It waits while a program holds the registry open, and still holds the install back.
-    common::use_real_process_table();
-    let _tail = Kill(
-        Command::new("tail")
-            .arg("-f")
-            .arg(home.join(REGISTRY))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let retire = plan(&home);
-    assert_eq!(act(&retire, REGISTRY_ENTRY).0, "skip-in-use", "{retire}");
-    assert_eq!(
-        act(&retire, "user-assets.json"),
-        ("keep".into(), "marker_waits_for_in_use".into()),
-        "{retire}"
-    );
-    let p = install();
-    assert_eq!(p["blocks"], json!(["go_items_not_retired:1"]), "{p}");
-}
-
 /// AC-22: the revert puts the registry back, overwrites nothing and writes through no link; the
 /// home part moves nothing through a linked `state` folder or a linked registry.
 #[test]

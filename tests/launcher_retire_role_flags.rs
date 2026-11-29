@@ -10,7 +10,9 @@
 mod common;
 use common::CleanEnv;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 /// Each form the launcher still refuses: both role flags, or a PROMPT beside one.
@@ -108,6 +110,7 @@ fn stub_path(stub: &Path) -> String {
 
 /// Every file and folder under `dir`, relative, sorted; `.git` is listed as one entry only
 /// when it holds something this test did not create, so the git folder's own files are skipped.
+#[cfg(unix)]
 fn tree(dir: &Path) -> Vec<PathBuf> {
     fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(dir).unwrap() {

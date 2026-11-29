@@ -15,8 +15,8 @@ SETUP이 끝나면 같은 진입으로 READ → PLAN → RUN → VERIFY → AUDI
 ### 설치
 
 ```sh
-# RC1 게시 후 — GitHub Releases의 `moai-cli-v<version>` prerelease 자산
-# (installer가 ~/.moai-cli/bin/moai-cli 설치와 PATH 안내를 담당합니다)
+# RC1 게시 후 — GitHub Releases의 `moai-adk-v<version>` prerelease 자산
+# (installer가 버전 폴더의 bin/moai 설치와 PATH 안내를 담당합니다)
 ```
 
 - 기존 Go 세대(`moai` 3.x) 사용자: `~/.moai/` 작업 데이터는 그대로 보존되며 두 세대는 서로의 업데이트 대상이 아닙니다. 전환 절차는 별도 안내(04-D)가 제공될 때까지 기존 대로 `moai`를 쓰면 됩니다.
@@ -47,7 +47,7 @@ SETUP이 끝나면 같은 진입으로 READ → PLAN → RUN → VERIFY → AUDI
 
 `-l|-a`는 다시 쓰입니다(사용자 결정 2026-11-25, SPEC-20261125-agent-team-session-names; 2026-11-09의 D-1 폐기 결정을 뒤집습니다). 역할 플래그가 없는 실행의 기본 권한 모드는 호스트마다 다릅니다: `moai cc`는 auto mode, `moai glm`은 bypass(`--dangerously-skip-permissions`)입니다(사용자 결정 2026-11-23의 auto 기본값을 `cc`에 남기고, `glm`은 사용자 결정 2026-11-24, SPEC-20261124-launcher-retire-role-flags D-7). 기본값은 사용자 전용 파일 `~/.moai-cli/config/launcher.yaml`의 `launcher.role_access` 키(`auto|full|prompt`)로 바꿀 수 있다(Issue #2413, 아래). 아래 표는 오늘 기준 동작을 기록합니다.
 
-`moai`(호환 별칭 `moai-cli`)는 저장소 개발 세션을 띄우는 론처를 갖고 있다. 사용자 진입(`/moai`)과는 별개인 개발 도구다. 아래 표는 `src/main.rs`의 `Cli`(45–56행), `LaunchOpts`(58–79행), `HostLaunch`(81–96행), `Command::Cc|Glm`(519–524행)와 `src/session.rs` 머리말을 기준으로 한다. 2026-11-09에 base `604792666` 빌드로 처음 확인했고, 권한·이름 규칙은 2026-11-10 #2359 빌드의 `--dry-run`과 시험으로 다시 확인했다.
+`moai`는 저장소 개발 세션을 띄우는 론처를 갖고 있다. 사용자 진입(`/moai`)과는 별개인 개발 도구다. 아래 표는 `src/main.rs`의 `Cli`(45–56행), `LaunchOpts`(58–79행), `HostLaunch`(81–96행), `Command::Cc|Glm`(519–524행)와 `src/session.rs` 머리말을 기준으로 한다. 2026-11-09에 base `604792666` 빌드로 처음 확인했고, 권한·이름 규칙은 2026-11-10 #2359 빌드의 `--dry-run`과 시험으로 다시 확인했다.
 
 | 형태 | 동작 |
 | --- | --- |

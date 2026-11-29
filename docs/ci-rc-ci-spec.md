@@ -43,7 +43,7 @@
 | `fmt` | `cargo fmt --check` | 없음 |
 | `fmt-ops` | `rustfmt --check --edition 2021 src/ops/*.rs` | 없음 |
 | `manifest` | `python3 -I tools/source_manifest.py check` | 없음 |
-| `spec-check` | 바뀐 SPEC 마다 빌드한 `moai-cli spec check <SPEC-ID> --closure --project .` (초안 SPEC 은 승인이 사용자 몫이라 항상 나오는 `closure_status` 하나만 통과로 읽고, `## Result` 없음(`closure_result`)이나 읽히지 않는 요구사항은 실패) | 없음 |
+| `spec-check` | 바뀐 SPEC 마다 빌드한 바이너리의 `moai spec check <SPEC-ID> --closure --project .` (초안 SPEC 은 승인이 사용자 몫이라 항상 나오는 `closure_status` 하나만 통과로 읽고, `## Result` 없음(`closure_result`)이나 읽히지 않는 요구사항은 실패) | 없음 |
 | `py-source-manifest` | `python3 -m unittest tests.source_manifest_test` | 파이썬 슬롯 |
 | `py-repo-scans` | `python3 -m unittest tests.repo_scans_test` | 파이썬 슬롯 |
 | `skill-package` | `cargo test --offline --locked --test product_cli skill_package` | heavy 슬롯 |

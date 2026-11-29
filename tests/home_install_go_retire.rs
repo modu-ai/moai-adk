@@ -1,13 +1,14 @@
-//! SPEC-20261118-home-install-go-retire (card C-50): the install preview after the Go retire,
-//! the refusal that stays without a retire record, one answer for the ledger registration, and
-//! the reads after the move. Temporary HOME folders only: the real HOME is never read or
-//! written, every case passes `--home <tempdir>`, secrets are synthetic placeholders.
+//! SPEC-20261118-home-install-go-retire (card C-50), after the mover commands were removed
+//! (SPEC-20261123-home-state-retire, REQ-24): the refusal of an unknown `~/.moai` without a
+//! finished Go retire on record, now seen through `ledger-register-plan` and
+//! `ledger-register-apply`, which call `registration_blocked`. Temporary HOME folders only: the
+//! real HOME is never read or written, every case passes `--home <tempdir>`, secrets are
+//! synthetic placeholders.
 #![cfg(unix)]
 
 mod common;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,7 +16,6 @@ use std::process::{Command, Stdio};
 const BIN: &str = crate::common::MOAI_BIN;
 const RETIRE_NOW: &str = "2026-11-14T12:00:00Z";
 const RETIRE_STAMP: &str = "20261114T120000Z";
-const NOW: &str = "2026-11-14T13:00:00Z";
 /// One setup step of a refusal case, and one row of a tree listing.
 type Setup = Box<dyn Fn(&Fx)>;
 type Row = (String, String, Vec<u8>);
@@ -27,8 +27,8 @@ fn write(root: &Path, rel: &str, body: &str) {
     fs::write(p, body).unwrap();
 }
 
-/// A temporary HOME and a temporary git project that carries a project profile (the install
-/// reads its session registry, the ledger registration reads its project id).
+/// A temporary HOME and a temporary git project that carries a project profile (the ledger
+/// registration reads its project id).
 struct Fx {
     _home: tempfile::TempDir,
     home: PathBuf,
@@ -149,34 +149,6 @@ fn retire(f: &Fx) {
     assert_eq!(r["journal_state"], json!("committed"), "{r}");
 }
 
-fn install_plan(f: &Fx) -> Value {
-    result(call(&[
-        "home-install-plan",
-        "--home",
-        f.home.to_str().unwrap(),
-        "--now",
-        NOW,
-        "--project",
-        f.project.to_str().unwrap(),
-    ]))
-}
-
-fn install_apply(f: &Fx, digest: &str) -> Value {
-    call(&[
-        "home-install-apply",
-        "--home",
-        f.home.to_str().unwrap(),
-        "--project",
-        f.project.to_str().unwrap(),
-        "--now",
-        NOW,
-        "--plan-digest",
-        digest,
-        "--permission-reference",
-        PERM,
-    ])
-}
-
 fn ledger_plan(f: &Fx) -> Value {
     result(call(&[
         "ledger-register-plan",
@@ -186,13 +158,32 @@ fn ledger_plan(f: &Fx) -> Value {
     ]))
 }
 
-fn blocks(p: &Value) -> Vec<String> {
-    p["blocks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|b| b.as_str().unwrap().to_string())
-        .collect()
+/// The refusal `registration_blocked` gives: the action, the problem and a message that names no
+/// removed command and the real way out (the other entries leave `~/.moai`). `moai update` and
+/// its `--confirm-home` step are no way out: that step is not shown for an `unknown` HOME.
+fn assert_blocked(label: &str, p: &Value) {
+    assert_eq!(p["action"], json!("blocked"), "{label}: {p}");
+    assert_eq!(p["problem"], json!("home_not_ready"), "{label}: {p}");
+    let message = p["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{label}: {p}"));
+    assert!(
+        message.contains("no finished Go retire"),
+        "{label}: {message}"
+    );
+    assert!(
+        message.contains("move the other entries out of ~/.moai (keep `projects`)")
+            && message.contains("run the command again"),
+        "{label}: the message names no way out: {message}"
+    );
+    assert!(
+        !message.contains("--confirm-home") && !message.contains("moai update"),
+        "{label}: the message names a way out that does not clear the refusal: {message}"
+    );
+    assert!(
+        !message.contains("home-install"),
+        "{label}: the message names a removed command: {message}"
+    );
 }
 
 /// Every entry under `root`: relative path, kind and, for a file, its bytes; links by target.
@@ -225,61 +216,6 @@ fn tree(root: &Path) -> Vec<Row> {
 
 fn generation(f: &Fx) -> &'static str {
     moai_cli::state_root::classify_home(&f.home).generation
-}
-
-#[test]
-fn a_retired_go_home_gets_a_movable_install_preview_and_the_move_reverts() {
-    let f = fx(true);
-    assert_eq!(generation(&f), "go");
-    retire(&f);
-    // The retire took every Go marker away; what stays has no generation marker.
-    assert_eq!(generation(&f), "unknown");
-    let before_old = tree(&f.home.join(".moai-cli"));
-
-    let p = install_plan(&f);
-    assert_eq!(p["action"], json!("install"), "{p}");
-    assert_eq!(blocks(&p), Vec::<String>::new(), "{p}");
-    assert!(p["confirm_token"].as_str().unwrap().starts_with("install:"));
-    assert_eq!(p["writes"], json!(false));
-    assert_eq!(
-        tree(&f.home.join(".moai-cli")),
-        before_old,
-        "the preview wrote"
-    );
-
-    let a = install_apply(&f, p["plan_digest"].as_str().unwrap());
-    let r = result(a);
-    assert_eq!(r["state"], json!("applied"), "{r}");
-    // The Rust items moved, the marker is there, the kept entries are untouched.
-    for n in ["vault", "versions", "path", "config", "state"] {
-        assert!(
-            fs::symlink_metadata(f.home.join(".moai").join(n)).is_ok(),
-            "{n}"
-        );
-        assert!(
-            fs::symlink_metadata(f.home.join(".moai-cli").join(n)).is_err(),
-            "{n} stayed behind"
-        );
-    }
-    assert_eq!(generation(&f), "rust-first");
-    assert!(f.home.join(".moai/my notes/n.txt").is_file());
-    assert!(f.home.join(".moai/specs/SPEC-1/spec.md").is_file());
-
-    let rv = result(call(&[
-        "home-install-revert",
-        "--home",
-        f.home.to_str().unwrap(),
-        "--permission-reference",
-        PERM,
-    ]));
-    assert!(rv.is_object(), "{rv}");
-    for n in ["vault", "versions", "path", "config", "state"] {
-        assert!(
-            fs::symlink_metadata(f.home.join(".moai-cli").join(n)).is_ok(),
-            "{n} not restored"
-        );
-    }
-    assert_eq!(generation(&f), "unknown");
 }
 
 #[test]
@@ -341,106 +277,10 @@ fn an_unknown_home_without_a_retire_record_is_still_refused() {
         setup(&f);
         assert_eq!(generation(&f), "unknown", "{label}");
         let before = tree(&f.home);
-        let p = install_plan(&f);
-        assert_eq!(p["action"], json!("blocked"), "{label}: {p}");
-        assert!(
-            blocks(&p).contains(&"generation_unknown".to_string()),
-            "{label}: {p}"
-        );
-        assert!(p["confirm_token"].is_null(), "{label}: {p}");
-        let help = p["help"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{label}: {p}"));
-        assert!(
-            help.iter()
-                .any(|h| h.as_str().is_some_and(|t| t.contains("retire"))),
-            "{label}: the help line names no way out: {p}"
-        );
+        let p = ledger_plan(&f);
+        assert_blocked(label, &p);
         assert_eq!(tree(&f.home), before, "{label}: the preview wrote");
     }
-}
-
-#[test]
-fn after_the_install_readers_resolve_under_moai_and_moai_cli_stays_untouched() {
-    let f = fx(true);
-    retire(&f);
-    let home = f.home.clone();
-    let run = |args: &[&str], stdin: Option<&str>| {
-        let mut child = Command::new(BIN)
-            .args(args)
-            .arg("--shared")
-            .current_dir(&home)
-            .env("HOME", &home)
-            .env("GIT_CEILING_DIRECTORIES", &home)
-            .envs([crate::common::process_table()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        {
-            let mut pipe = child.stdin.take().unwrap();
-            if let Some(t) = stdin {
-                pipe.write_all(t.as_bytes()).unwrap();
-            }
-        }
-        let out = child.wait_with_output().unwrap();
-        serde_json::from_slice::<Value>(&out.stdout)
-            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
-    };
-    let key = format!("moai-test-key-{}", std::process::id());
-    let set = run(&["key-set", "glm"], Some(&key));
-    assert_eq!(set["result"]["written"], json!(true), "{set}");
-
-    let p = install_plan(&f);
-    let r = result(install_apply(&f, p["plan_digest"].as_str().unwrap()));
-    assert_eq!(r["state"], json!("applied"), "{r}");
-
-    assert_eq!(moai_cli::home_root::dir(&f.home), ".moai");
-    let status = run(&["key-status", "glm"], None);
-    assert_eq!(status["result"]["entry"], json!("present"), "{status}");
-    // The `path` stub follows the move: its link points into the new versions folder.
-    let target = fs::read_link(f.home.join(".moai/path/moai-cli")).unwrap();
-    assert!(
-        target.starts_with(f.home.join(".moai/versions")),
-        "{}",
-        target.display()
-    );
-    // Reading again, and previewing again, writes nothing into the earlier folder.
-    let old = f.home.join(".moai-cli");
-    let before = tree(&old);
-    let _ = run(&["key-status", "glm"], None);
-    let again = install_plan(&f);
-    assert_eq!(again["action"], json!("none"), "{again}");
-    assert_eq!(tree(&old), before, "something wrote into ~/.moai-cli");
-}
-
-#[test]
-fn ledger_register_and_install_agree_on_home_readiness() {
-    // With a finished retire on record: both offer.
-    let f = fx(true);
-    retire(&f);
-    let i = install_plan(&f);
-    let l = ledger_plan(&f);
-    assert_eq!(i["action"], json!("install"), "{i}");
-    assert_eq!(l["action"], json!("register"), "{l}");
-    // Once installed: the install has nothing left, the registration is offered.
-    result(install_apply(&f, i["plan_digest"].as_str().unwrap()));
-    assert_eq!(install_plan(&f)["action"], json!("none"));
-    assert_eq!(ledger_plan(&f)["action"], json!("register"));
-
-    // An unknown `~/.moai` with no record: both refuse, the ledger says why.
-    let g = fx(false);
-    let i = install_plan(&g);
-    assert!(
-        blocks(&i).contains(&"generation_unknown".to_string()),
-        "{i}"
-    );
-    let l = ledger_plan(&g);
-    assert_eq!(l["action"], json!("blocked"), "{l}");
-    let before = tree(&g.home);
-    let _ = ledger_plan(&g);
-    assert_eq!(tree(&g.home), before, "the preview wrote");
 }
 
 /// The journal of the retire the fixture ran.
@@ -460,6 +300,12 @@ fn retire_journal(f: &Fx) -> PathBuf {
 fn a_retire_that_did_not_finish_does_not_unlock_the_install() {
     // Codex review P2 on #3199: the manifest is written before the first rename, so it is not
     // the proof; the journal beside it must be committed with every item moved.
+    // The finished retire itself unlocks the registration, so a block below is the edit's doing.
+    let done = fx(true);
+    retire(&done);
+    assert_eq!(generation(&done), "unknown");
+    let ready = ledger_plan(&done);
+    assert_eq!(ready["action"], json!("register"), "{ready}");
     for (label, edit) in [
         (
             "pending",
@@ -481,19 +327,13 @@ fn a_retire_that_did_not_finish_does_not_unlock_the_install() {
         assert!(text.contains(edit.0), "{label}: {text}");
         fs::write(&journal, text.replacen(edit.0, edit.1, 1)).unwrap();
         assert_eq!(generation(&f), "unknown", "{label}");
-        let p = install_plan(&f);
-        assert_eq!(p["action"], json!("blocked"), "{label}: {p}");
-        assert!(
-            blocks(&p).contains(&"generation_unknown".to_string()),
-            "{label}: {p}"
-        );
+        assert_blocked(label, &ledger_plan(&f));
     }
     // And with the journal gone.
     let f = fx(true);
     retire(&f);
     fs::remove_file(retire_journal(&f)).unwrap();
-    let p = install_plan(&f);
-    assert_eq!(p["action"], json!("blocked"), "{p}");
+    assert_blocked("the journal gone", &ledger_plan(&f));
 }
 
 fn ledger_apply(f: &Fx, digest: &str) -> Value {
@@ -507,6 +347,30 @@ fn ledger_apply(f: &Fx, digest: &str) -> Value {
         "--permission-reference",
         PERM,
     ])
+}
+
+#[test]
+fn moving_the_other_entries_aside_clears_the_refusal() {
+    // The way out the refusal names: every entry but `projects` leaves `~/.moai`, and nothing is
+    // deleted. The verdict stays `unknown`, so the move alone is what clears the refusal.
+    let f = fx(false);
+    write(&f.home, ".moai/projects/other/note.txt", "x\n");
+    let blocked = ledger_plan(&f);
+    assert_eq!(blocked["action"], json!("blocked"), "{blocked}");
+    let aside = f.home.join("aside");
+    fs::create_dir(&aside).unwrap();
+    let others: Vec<_> = fs::read_dir(f.home.join(".moai"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != "projects")
+        .collect();
+    assert!(!others.is_empty(), "the fixture holds nothing to move");
+    for n in others {
+        fs::rename(f.home.join(".moai").join(&n), aside.join(&n)).unwrap();
+    }
+    assert_eq!(generation(&f), "unknown");
+    let ready = ledger_plan(&f);
+    assert_eq!(ready["action"], json!("register"), "{ready}");
 }
 
 #[test]
@@ -592,23 +456,19 @@ fn a_manifest_that_names_its_home_as_a_relative_path_is_not_evidence() {
     fs::write(&manifest, serde_json::to_vec(&v).unwrap()).unwrap();
     let out = Command::new(BIN)
         .args([
-            "home-install-plan",
+            "ledger-register-plan",
+            f.project.to_str().unwrap(),
             "--home",
             f.home.to_str().unwrap(),
-            "--now",
-            NOW,
-            "--project",
-            f.project.to_str().unwrap(),
         ])
         .current_dir(&f.home)
         .env_remove("MOAI_HOME")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .envs([crate::common::process_table()])
         .stdin(Stdio::null())
         .output()
         .unwrap();
     let p = result(serde_json::from_slice(&out.stdout).unwrap());
-    assert_eq!(p["action"], json!("blocked"), "{p}");
-    assert!(
-        blocks(&p).contains(&"generation_unknown".to_string()),
-        "{p}"
-    );
+    assert_blocked("a relative home in the manifest", &p);
 }

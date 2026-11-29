@@ -52,7 +52,8 @@ pub fn path(home: &Path) -> PathBuf {
 /// The folder every backup of an update is made in: `<HOME>/.moai/backups`, whichever folder
 /// [`path`] gives for the state (SPEC-20261125-update-conflict-baseline revision 3, REQ-17).
 /// The earlier `~/.moai-cli` was retired by the user, so nothing new is written there; a backup it
-/// already holds stays and is only read ([`crate::recovery`]). The folder is not created here.
+/// already holds stays where it is, and the recovery ([`crate::recovery`]) neither reads nor
+/// offers it (SPEC-20261123-home-state-retire REQ-18). The folder is not created here.
 /// `Err` says why this HOME cannot take a backup: its `.moai` is a link or holds another
 /// generation's state (verdict `go`, `mixed`, `interrupted` or `refuse`), which is never written
 /// into. Reads only.
@@ -206,11 +207,6 @@ mod tests {
                 "the unit test creates the retired folder for the retired-folder refusal; the code asks home_root::dir/path",
             ),
             (
-                "home_install.rs",
-                3,
-                "the install reads the earlier folder whatever generation the HOME is in (one use in `old_root`, which the plan, apply and revert ask, one in the install-journal lookup that tells the readers an earlier install id (R5), one in the unit-test fixture)",
-            ),
-            (
                 "home_state_retire.rs",
                 2,
                 "the one place that names the earlier folder on purpose: the archive step's source path and one unit-test fixture",
@@ -229,11 +225,6 @@ mod tests {
                 "statusline/render.rs",
                 1,
                 "unit-test fixture of the earlier layout",
-            ),
-            (
-                "update_keys.rs",
-                1,
-                "the keys layer lists legacy key files under either HOME state root",
             ),
             (
                 "usage_limit.rs",

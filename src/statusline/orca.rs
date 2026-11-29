@@ -52,6 +52,7 @@ const PAYLOAD_LIMIT: usize = 16 * 1024;
 /// Seconds a wrapper may run before its `SIGALRM`; Orca's own posts give up after 1.5 s.
 pub const TIME_LIMIT_SECS: u32 = 10;
 /// The lock file in the cache folder that a running wrapper holds.
+#[cfg(unix)]
 const LOCK_FILE: &str = "orca-wrapper.lock";
 
 /// The wrapper to start for this render: `None` without the hook variables (all three, or the

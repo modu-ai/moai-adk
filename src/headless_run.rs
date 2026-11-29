@@ -327,7 +327,10 @@ pub fn run_with_limit(built: &BuiltRun, cwd: &Path, limit: std::time::Duration) 
     let mut timed_out = false;
     // M-1: a child reaped elsewhere must skip the group kill (the group id may already be
     // recycled).
+    #[cfg(unix)]
     let mut skip_group_kill = false;
+    #[cfg(not(unix))]
+    let skip_group_kill = false;
     loop {
         // L-2 (unix): poll WITHOUT reaping, so the group kill below can never hit a
         // recycled process group after the leader was reaped.

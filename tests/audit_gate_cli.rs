@@ -347,6 +347,7 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
             ),
         )
         .unwrap();
+        #[cfg(unix)]
         for exe in [bin.join("gh"), bin.join("python3"), target.join("moai")] {
             #[cfg(unix)]
             {

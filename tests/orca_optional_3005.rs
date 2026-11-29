@@ -64,7 +64,7 @@ fn mentions_orca(text: &str) -> bool {
 /// (`leader_round.rs`, `ops/leader_round.rs`). None of those starts the program; the one file
 /// that does is `lane_send.rs` (`ProcessOrca`, see its entry below), which the rows for
 /// `lane-screen` and `lane-send` of C-120 add.
-const SRC_ORCA_FILES: [&str; 16] = [
+const SRC_ORCA_FILES: [&str; 17] = [
     "src/claude.rs",
     "src/go_hooks.rs",
     // The `session_cwd` example of `lane-safe-to-reset` names the source `orca` (#3015 C1); the
@@ -83,6 +83,10 @@ const SRC_ORCA_FILES: [&str; 16] = [
     // `orca terminal send` it guards in a doc comment.
     "src/lane_send.rs",
     "src/lane_status.rs",
+    // `lane-limit-resume` (SPEC-20261129-lane-limit-resume) reads the terminal list and screens
+    // through `ProcessOrca` only when a user runs it; it calls no `terminal send`
+    // (`lane_limit_resume_cli` records every call the fake receives).
+    "src/ops/lane_limit_resume.rs",
     "src/ops/lane_send.rs",
     // `leader-pulse` (#3015 C5) builds the `orca terminal send` argument list and prints it; it
     // never starts the program (`leader_pulse_cli` puts a recording `orca` first on PATH).

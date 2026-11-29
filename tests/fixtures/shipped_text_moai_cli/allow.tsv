@@ -26,3 +26,22 @@ src/help.rs	archive/moai-cli-<UTC>/	the name of the folder the retire step moves
 src/help.rs	"/x/moai-cli",	test data for the argv zero rule, not text the help prints
 src/help.rs	"moai-cli",	test data for the argv zero rule, not text the help prints
 src/help.rs	path/moai-cli.exe",	test data for the argv zero rule, not text the help prints
+# Living guides (SPEC-20261129-retire-moai-cli-name): only command forms are read there.
+docs/local-rc1-kit.md	`moai-cli --version` → `moai-cli 2026.11.0-rc.1`	the version output measured on the 2026-11-09 staging build, kept as a record
+docs/local-rc1-kit.md	`$CARGO_TARGET_DIR/release/moai-cli`, 이번 빌드는 `/tmp/moai-rc-target-agent-9/release/moai-cli`	the binary path of the 2026-11-09 staging build, kept as a record
+docs/local-rc1-kit.md	`moai-cli project-plan <P>`	the command the 2026-11-09 isolation run measured, kept with its result
+docs/local-rc1-kit.md	`moai-cli generation-plan <P>`	the command the 2026-11-09 isolation run measured, kept with its result
+docs/local-rc1-kit.md	`moai-cli agents-plan <P>`	the command the 2026-11-09 isolation run measured, kept with its result
+docs/local-rc1-kit.md	`moai-cli update-plan <H> <repo>/skills/moai`	the command the 2026-11-09 isolation run measured, kept with its result
+docs/local-rc1-kit.md	`moai-cli update-apply <H> <repo>/skills/moai	the command the 2026-11-09 isolation run measured, kept with its result
+docs/local-rc1-kit.md	`moai-cli recovery-plan <H>`	the command the 2026-11-09 isolation run measured, kept with its result
+docs/release-notes/2026.11.0-rc.1.md	역할 옵션 없는 moai-cli cc	the title of a merged pull request, quoted as it was written
+docs/rust-product-path.md	`moai-cli vault v1\|<folder>\|<provider>`	the literal associated data of a vault entry, which the code still uses
+docs/rust-product-path.md	it wrote `moai-cli statusline`	the earlier status line value that releases wrote and the code still replaces
+docs/claude-owned-update.md	`moai-cli statusline` before	the earlier status line value, named as what came before the present one
+docs/hooks-generation.md	옛 값은 `moai-cli statusline`	the earlier status line value, named as what came before the present one
+docs/hooks-generation.md	N moai-cli hook entries become moai	quotes the summary text the program prints for an earlier hook set
+docs/hooks-generation.md	`moai-cli lane-stop-hook	an entry an earlier release wrote that a user may still hold
+docs/ci-rc-ci-spec.md	${CARGO_TARGET_DIR:-target}/debug/moai-cli	tools/self_check.sh reads this path until the package rename of slice B
+docs/ci-rc-ci-spec.md	--bin moai-cli	the build target tools/self_check.sh needs until the package rename of slice B
+docs/ci-rc-ci-spec.md	`moai-cli not built`	quotes the failure text of the repository scan test as it prints today

@@ -690,7 +690,10 @@ pub(crate) fn make_private_dirs(dir: &Path, base: &Path) -> std::result::Result<
             Ok(_) => return Err("receipts path is not a directory"),
             Err(_) => {}
         }
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

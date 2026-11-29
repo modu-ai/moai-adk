@@ -35,12 +35,6 @@ const MANIFEST_PREFIX: &str = "retire-manifest-";
 /// The Go session registry inside `state`.
 const REGISTRY: &str = "active-sessions.json";
 
-/// Whether a plan entry is the Go session registry of a shared `state` folder.
-pub(crate) fn is_session_registry(name: &str) -> bool {
-    name.split_once('/')
-        .is_some_and(|(top, file)| top.eq_ignore_ascii_case("state") && file == REGISTRY)
-}
-
 /// The stamp of the newest finished Go retire on record for `home` (SPEC-20261118-home-install-go-retire,
 /// card C-50): a regular `retire-manifest-<stamp>.json` of kind [`KIND`] whose `home` is this
 /// HOME, under `~/.moai-go-retired/`, with its journal committed and every item moved. Read by `lstat` and size-bounded; a link, a folder, a file
@@ -483,7 +477,10 @@ pub fn plan(home: &Path, moai_home: Option<&str>, now: &str) -> Result<Value, St
 }
 
 fn make_dir(p: &Path) -> Result<(), String> {
+    #[cfg(unix)]
     let mut b = fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let b = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(p).map_err(|e| format!("{}: {e}", p.display()))

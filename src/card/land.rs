@@ -42,6 +42,7 @@ use super::guard;
 use super::input::{self, CardRef};
 use super::landed::{self, Containment, RefMove, Standing};
 use super::spec_link;
+use crate::landcore;
 use crate::ledger::workflow::{self, FinishEvidence, WorkflowError, LEADER_BY};
 use crate::ledger::LedgerError;
 use rusqlite::OptionalExtension;
@@ -77,7 +78,7 @@ fn audited_refusal(project: &Path, candidate: &str, audited: &str) -> Option<Str
     if !crate::gate::is_full_sha(audited) {
         return Some("the audited head must be 40 lowercase hex".to_string());
     }
-    let line = match check::git_text(project, &["rev-list", "--parents", "-n", "1", candidate]) {
+    let line = match landcore::parents_line(project, candidate) {
         Ok(line) => line,
         Err(why) => return Some(format!("the candidate's parents cannot be read: {why}")),
     };
@@ -101,7 +102,7 @@ fn audited_refusal(project: &Path, candidate: &str, audited: &str) -> Option<Str
 /// the commit the join was made on, so a first parent beyond the tip would carry commits nobody
 /// landed.
 fn first_parent_refusal(project: &Path, candidate: &str, want: &str) -> Option<String> {
-    let line = match check::git_text(project, &["rev-list", "--parents", "-n", "1", candidate]) {
+    let line = match landcore::parents_line(project, candidate) {
         Ok(line) => line,
         Err(why) => return Some(format!("the candidate's parents cannot be read: {why}")),
     };
@@ -142,7 +143,7 @@ fn covering(
     if events.iter().any(|e| e.head == head) {
         return Ok(Covering::Own);
     }
-    let Ok(line) = check::git_text(project, &["rev-list", "--parents", "-n", "1", head]) else {
+    let Ok(line) = landcore::parents_line(project, head) else {
         return Ok(Covering::Own);
     };
     let ids: Vec<&str> = line.split_whitespace().collect();
@@ -275,42 +276,62 @@ fn no_pass_reason(would_refuse: Option<&Value>) -> String {
 
 /// `card land C-n`: see the module comment.
 pub fn land(project: &Path, home: &Path, reference: &str, req: &LandRequest<'_>) -> Result<Value> {
-    let mut answer = land_inner(project, home, reference, req, None, false)?;
-    warn_in_linked_worktree(&mut answer);
-    Ok(answer)
+    match land_inner(project, home, reference, req, None, false) {
+        Ok(mut answer) => {
+            warn_in_linked_worktree(&mut answer);
+            Ok(answer)
+        }
+        Err(why) => Err(warn_refusal(why)),
+    }
 }
 
 /// The top folder of the linked worktree that holds `folder`, as git names it. `None` in the
 /// primary checkout, outside a work tree and on any git failure: the answer only warns.
 fn linked_worktree_of(folder: &Path) -> Option<String> {
-    let named = check::git_text(
-        folder,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-dir",
-            "--git-common-dir",
-            "--show-toplevel",
-        ],
-    )
-    .ok()?;
+    let named = landcore::worktree::folders(folder).ok()?;
     let mut lines = named.lines();
     let (own, common, top) = (lines.next()?, lines.next()?, lines.next()?);
     (own != common).then(|| top.to_string())
 }
 
-/// Warns a caller whose working folder is still inside a linked worktree: the lander enters its
-/// merge worktree only to merge and to start the check (`flows/next-flow`, "Landing"). Never a
-/// refusal, and the landing is already made when this runs.
-fn warn_in_linked_worktree(answer: &mut Value) {
-    let top = std::env::current_dir()
+/// The linked worktree the caller's working folder is in, if it is in one.
+fn callers_linked_worktree() -> Option<String> {
+    std::env::current_dir()
         .ok()
-        .and_then(|folder| linked_worktree_of(&folder));
-    if let Some(top) = top {
-        answer["warnings"] = json!([format!(
-            "this call ran inside the linked worktree {top}: leave it with ExitWorktree(keep) and \
-             run landings, notes and messages from the primary checkout"
-        )]);
+        .and_then(|folder| linked_worktree_of(&folder))
+}
+
+/// What a caller still inside a linked worktree is told: the lander enters its merge worktree only
+/// to merge and to start the check (`flows/next-flow`, "Landing").
+fn linked_warning(worktree: &str) -> String {
+    format!(
+        "this call ran inside {worktree}: leave it with ExitWorktree(keep) and run landings, notes \
+         and messages from the primary checkout"
+    )
+}
+
+/// Warns on an answer that is not a refusal: the landing is already made when this runs.
+fn warn_in_linked_worktree(answer: &mut Value) {
+    if let Some(top) = callers_linked_worktree() {
+        answer["warnings"] = json!([linked_warning(&format!("the linked worktree {top}"))]);
+    }
+}
+
+/// The same warning at the end of a refusal, which has no `warnings` key. The error kind is read
+/// from the words of the message (`contract::classify`) and a folder name can hold such a word:
+/// then the path is left out, so the kind is what it would be from anywhere else.
+fn warn_refusal(why: String) -> String {
+    let Some(top) = callers_linked_worktree() else {
+        return why;
+    };
+    let named = format!(
+        "{why}; warning: {}",
+        linked_warning(&format!("the linked worktree {top}"))
+    );
+    if crate::contract::classify(&named) == crate::contract::classify(&why) {
+        named
+    } else {
+        format!("{why}; warning: {}", linked_warning("a linked worktree"))
     }
 }
 

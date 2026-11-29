@@ -267,6 +267,29 @@
       "rejects": "a git subprocess in src/ without scrub_git_env"
     },
     {
+      "id": "landcore-boundary",
+      "always": true,
+      "tests": [
+        "tests/landcore_boundary_scan.rs::landing_files_start_no_process_and_hand_git_no_argument_list",
+        "tests/landcore_boundary_scan.rs::landcore_imports_no_card_or_ledger_code_and_scrubs_every_spawn"
+      ],
+      "test_targets": [
+        "landcore_boundary_scan"
+      ],
+      "rules": [
+        "tests/landcore_boundary_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/card/"
+        },
+        {
+          "prefix": "src/landcore/"
+        }
+      ],
+      "rejects": "a landing file that starts a process other than the batch check program or reaches a git runner itself, or a src/landcore file that names card or ledger code, spawns without scrub_git_env or re-exports more of run than git and git_text (SPEC-20261129-landing-engine-boundary REQ-4, REQ-5)"
+    },
+    {
       "id": "git-fixture-helper",
       "tests": [
         "tests/ac_command_lint.rs::git_fixture_calls_live_in_the_shared_helper"
@@ -2248,6 +2271,7 @@
         "host_home_cli",
         "html_report_skill",
         "lane_completion_handshake",
+        "lane_limit_resume_cli",
         "lane_next_rules",
         "lane_rules_2401",
         "lane_rules_2836",
@@ -2371,6 +2395,7 @@
         "tests/host_home_cli.rs",
         "tests/html_report_skill.rs",
         "tests/lane_completion_handshake.rs",
+        "tests/lane_limit_resume_cli.rs",
         "tests/lane_next_rules.rs",
         "tests/lane_rules_2401.rs",
         "tests/lane_rules_2836.rs",
@@ -3329,9 +3354,42 @@
         },
         {
           "prefix": "tests/fixtures/help/"
+        },
+        {
+          "prefix": "SECURITY.md"
+        },
+        {
+          "prefix": "docs/ci-rc-ci-spec.md"
+        },
+        {
+          "prefix": "docs/claude-owned-update.md"
+        },
+        {
+          "prefix": "docs/e2e-matrix.md"
+        },
+        {
+          "prefix": "docs/hooks-generation.md"
+        },
+        {
+          "prefix": "docs/local-rc1-kit.md"
+        },
+        {
+          "prefix": "docs/release-attestation.md"
+        },
+        {
+          "prefix": "docs/release-notes/2026.11.0-rc.1.md"
+        },
+        {
+          "prefix": "docs/rust-product-path.md"
+        },
+        {
+          "prefix": "docs/support-matrix.md"
+        },
+        {
+          "prefix": "docs/user-entry-draft.md"
         }
       ],
-      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10)"
+      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run, or a living guide that writes a moai-cli command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3)"
     }
   ]
 }

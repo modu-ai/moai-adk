@@ -18,7 +18,7 @@ Only the maintainers and you can see the report. We will work with you on a fix 
 
 | Generation | Branch | State |
 | --- | --- | --- |
-| Rust release candidate `moai-cli 2026.11.0-rc.1` | `v2026.11.0` | prerelease, not yet released |
+| Rust release candidate `moai 2026.11.0-rc.1` | `v2026.11.0` | prerelease, not yet released |
 | Go 3.x (`moai`) | `main` | latest release `v3.1.2` |
 
 Which versions receive security fixes is [PENDING MAINTAINER DECISION].
@@ -27,7 +27,7 @@ Which versions receive security fixes is [PENDING MAINTAINER DECISION].
 
 In scope:
 
-- the `moai` binary, its alias `moai-cli`, and their commands;
+- the `moai` binary and its commands (also a `moai-cli` file an earlier build left);
 - files MoAI generates or applies into a project or a host configuration;
 - hooks that MoAI generates;
 - the installer and release artifacts, once they are published.

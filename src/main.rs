@@ -3001,6 +3001,7 @@ pub(crate) fn main() -> ExitCode {
                 || (op == "trailers.check" && result["ok"] == false)
                 || (op == "check.affected"
                     && result["result"].as_str().is_some_and(|r| r != "PASS"))
+                || (op == "skill.manifest" && result["result"] == "FAIL")
             {
                 ExitCode::from(1)
             } else {

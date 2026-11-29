@@ -499,6 +499,21 @@ pub fn active_worktrees(conn: &Connection) -> Result<Vec<(i64, String)>, LedgerE
     Ok(rows)
 }
 
+/// The branches that active reservations record (the same statuses as [`active_worktrees`]),
+/// ordered by card. The cleanup that trims build folders keeps a worktree whose checked-out
+/// branch is one of them (SPEC-20261129-worktree-build-trim D-9): a reservation taken without
+/// a worktree names only its branch. Read-only.
+pub fn active_branches(conn: &Connection) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT branch FROM reservation \
+         WHERE status IN {ACTIVE_STATUSES} AND branch IS NOT NULL ORDER BY card_id"
+    ))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
 /// Every worktree a reservation of the card named, in any generation and status, each once and
 /// sorted. A released reservation still names the worktree the card was worked in, which is what
 /// the cleanup after a landing needs (SPEC-20261123-worktree-slots REQ-12). Read-only.

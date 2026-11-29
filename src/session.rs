@@ -354,7 +354,7 @@ pub const GLM_TOKEN_VAR: &str = "ANTHROPIC_AUTH_TOKEN";
 /// list with `key-import-*`. The launcher never opens or reads them (user decision, Issue
 /// #2393 comment 6778150969): only their presence is checked, to point at the move into the
 /// vault (`legacy_key_only`). Only `key-import-plan`/`key-import-apply` read them, on request.
-pub const GLM_KEY_FILES: [&str; 2] = crate::key_vault::LEGACY_GLM_FILES;
+pub const GLM_KEY_FILES: [&str; 1] = crate::key_vault::LEGACY_GLM_FILES;
 
 /// The first legacy key file present at all (any kind of entry). Only `symlink_metadata` is
 /// used, so a FIFO, an unreadable file or a symlink is never opened.
@@ -1112,32 +1112,6 @@ fn glm_lane_env(
     command.env_remove(CALLER_API_KEY_VAR);
 }
 
-#[cfg(test)]
-mod glm_lane_env_tests {
-    use super::{glm_lane_env, KeySource, GLM_TOKEN_VAR};
-    use crate::glm_settings::Shell;
-
-    /// What the command does with the token variable: `Some(None)` is a removal.
-    fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
-        let mut command = std::process::Command::new("unused");
-        glm_lane_env(&mut command, "synthetic", source, shell);
-        let found = command
-            .get_envs()
-            .find(|(name, _)| *name == GLM_TOKEN_VAR)
-            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
-        found
-    }
-
-    #[test]
-    fn on_cmd_a_vault_key_lane_keeps_the_token_variable() {
-        let vault = KeySource::Vault(crate::key_vault::Scope::Shared);
-        let kept = Some(Some("synthetic".to_string()));
-        assert_eq!(token_of(&vault, Shell::Cmd), kept);
-        assert_eq!(token_of(&vault, Shell::Posix), Some(None), "REQ-2");
-        assert_eq!(token_of(&KeySource::Env, Shell::Posix), kept);
-    }
-}
-
 /// Composes and, unless `dry_run`, starts the host and waits for it to exit.
 pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
@@ -1187,5 +1161,31 @@ mod home_arg_claim_group_tests {
                 assert!(dir.ends_with("sessions"), "{}", dir.display());
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod glm_lane_env_tests {
+    use super::{glm_lane_env, KeySource, GLM_TOKEN_VAR};
+    use crate::glm_settings::Shell;
+
+    /// What the command does with the token variable: `Some(None)` is a removal.
+    fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
+        let mut command = std::process::Command::new("unused");
+        glm_lane_env(&mut command, "synthetic", source, shell);
+        let found = command
+            .get_envs()
+            .find(|(name, _)| *name == GLM_TOKEN_VAR)
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+        found
+    }
+
+    #[test]
+    fn on_cmd_a_vault_key_lane_keeps_the_token_variable() {
+        let vault = KeySource::Vault(crate::key_vault::Scope::Shared);
+        let kept = Some(Some("synthetic".to_string()));
+        assert_eq!(token_of(&vault, Shell::Cmd), kept);
+        assert_eq!(token_of(&vault, Shell::Posix), Some(None), "REQ-2");
+        assert_eq!(token_of(&KeySource::Env, Shell::Posix), kept);
     }
 }

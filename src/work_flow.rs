@@ -4,7 +4,9 @@
 //! recommended branch with its reason — the recorded `work_flow.integration_branch` on a
 //! re-run, else the remote's default branch, else the current branch — the recorded
 //! work-flow state, and, when the recorded target is missing or occupied by another
-//! worktree, the state with the safe choices. It creates no branch, worktree, file or ref.
+//! worktree, the state with the safe choices. It also answers whether the checked-out branch is
+//! the integration branch of a local flow (`on_integration_branch`, read by the closing-commit
+//! steps of the project and update routes). It creates no branch, worktree, file or ref.
 
 use serde_json::{json, Value};
 use std::path::Path;
@@ -173,6 +175,13 @@ pub fn plan(project: &Path) -> Result<Value, String> {
     let occupied = recorded
         .as_deref()
         .and_then(|b| occupied_worktree(&project, b));
+    // SPEC-20261120-closing-commit-branch: the closing-commit steps read this. An unreadable
+    // profile is `null`, never a "no".
+    let on_integration = match &profile_unreadable {
+        Some(_) => Value::Null,
+        None => Value::Bool(on_integration_branch(work_flow.as_ref(), &current)),
+    };
+
     let state = if let Some(e) = profile_unreadable {
         json!({
             "kind": "profile-unreadable",
@@ -217,8 +226,22 @@ pub fn plan(project: &Path) -> Result<Value, String> {
         "recommendation": recommendation,
         "candidates": candidates,
         "profile": work_flow.map(|w| json!({"flow": w.flow, "integration_branch": w.integration_branch})),
+        "on_integration_branch": on_integration,
         "state": state,
     }))
+}
+
+/// Whether `current`, the checked-out branch (empty when detached), is the integration branch of
+/// a local work flow: the one case where a commit made here must go to a branch of its own.
+fn on_integration_branch(
+    work_flow: Option<&crate::profile::WorkFlowSettings>,
+    current: &str,
+) -> bool {
+    work_flow.is_some_and(|w| {
+        crate::profile::is_local_flow(&w.flow)
+            && !current.is_empty()
+            && w.integration_branch.as_deref() == Some(current)
+    })
 }
 
 #[cfg(test)]

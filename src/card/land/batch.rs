@@ -29,6 +29,7 @@
 use super::LandRequest;
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
+use crate::landcore;
 use crate::ledger::workflow::LEADER_BY;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -213,7 +214,7 @@ pub(super) fn receipt_covers(line: &str, last: &str) -> bool {
 
 /// Writes the summary line of an in-process run where `moai check affected` writes it for its
 /// caller (`<out>/summary.txt`), so that [`read_run_receipt`] finds it. The command line does this
-/// after `check_affected::run` returns; a direct call of `run` does not.
+/// after the run returns; a direct call of `check_affected::run_timed` does not.
 /// The options of the wide check of a batch: the full selection, and no earlier run is read —
 /// the wide check is the safety net (SPEC-20261125-check-affected-rerun REQ-11).
 pub(super) fn wide_options() -> crate::check_affected::RunOptions {
@@ -232,6 +233,17 @@ pub(super) fn record_summary(answer: &Value) {
     if let (Some(out), Some(summary)) = (answer["out"].as_str(), answer["summary"].as_str()) {
         let _ = crate::card::ready_receipt::write_summary(Path::new(out), summary);
     }
+}
+
+/// Writes what an in-process run measured beside its log, under the same stem
+/// (SPEC-20261129-landing-check-times). A write error is ignored: a measurement never changes a
+/// landing, so a reader cannot count on a record, nor on it belonging to the log beside it.
+fn record_times(log: &Path, times: crate::check_affected::Times) {
+    let record = json!({
+        "slot_wait_sec": times.slot_wait_sec,
+        "test_step_sec": times.test_step_sec,
+    });
+    let _ = std::fs::write(log.with_extension("times.json"), format!("{record}\n"));
 }
 
 /// The summary line a wide run left in its private worktree `work` for the join `last`, or
@@ -305,16 +317,7 @@ fn join(
             });
             continue;
         }
-        let tree = match super::check::git_text(
-            project,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--no-messages",
-                &cursor,
-                &item.head,
-            ],
-        ) {
+        let tree = match landcore::merge_tree_text(project, &cursor, &item.head) {
             Ok(text) => text.lines().next().unwrap_or("").trim().to_string(),
             Err(why) => {
                 bad.push((item.clone(), format!("join_failed: {why}")));
@@ -327,27 +330,15 @@ fn join(
             short(&item.head),
             trailers(project, session, &item.spec)
         );
-        let commit = super::check::git_text(
-            project,
-            &[
-                "commit-tree",
-                &tree,
-                "-p",
-                &cursor,
-                "-p",
-                &item.head,
-                "-m",
-                &message,
-            ],
-        )
-        .map_err(|why| {
-            format!(
-                "join_failed: the merge commit of {} cannot be made: {why}",
-                item.name
-            )
-        })?
-        .trim()
-        .to_string();
+        let commit = landcore::commit_tree(project, &tree, &cursor, &item.head, &message)
+            .map_err(|why| {
+                format!(
+                    "join_failed: the merge commit of {} cannot be made: {why}",
+                    item.name
+                )
+            })?
+            .trim()
+            .to_string();
         cursor = commit.clone();
         out.push(Candidate {
             item: item.clone(),
@@ -381,7 +372,7 @@ pub(super) fn run_check(
     let work = base.join(format!("{}-{number}", short(last)));
     let log = base.join(format!("{}-{number}.log", short(last)));
     let work_text = work.to_string_lossy().to_string();
-    super::check::git_text(project, &["worktree", "add", "--detach", &work_text, last])
+    landcore::worktree::add_detached(project, &work_text, last)
         .map_err(|why| format!("check_not_started: the private worktree cannot be made: {why}"))?;
     let range = format!("{tip}..{last}");
     let result = match check {
@@ -413,11 +404,12 @@ pub(super) fn run_check(
         }
         None => {
             let opts = wide_options();
-            match crate::check_affected::run(&work, &range, &opts) {
-                Ok(answer) => {
+            match crate::check_affected::run_timed(&work, &range, &opts) {
+                Ok((answer, times)) => {
                     let summary = answer["summary"].as_str().unwrap_or_default();
                     let _ = std::fs::write(&log, format!("{summary}\n"));
                     record_summary(&answer);
+                    record_times(&log, times);
                     Ok(i32::from(answer["result"] != "PASS"))
                 }
                 Err(why) => Err(format!("check_not_started: {why}")),
@@ -430,8 +422,8 @@ pub(super) fn run_check(
         && matches!(result, Ok(0))
         && read_run_receipt(&work, last).is_some_and(|line| receipt_covers(&line, last));
     // The worktree is the run's own: git removes it with its checkout.
-    let _ = super::check::git_text(project, &["worktree", "remove", "--force", &work_text]);
-    let _ = super::check::git_text(project, &["worktree", "prune"]);
+    let _ = landcore::worktree::remove(project, &work_text);
+    let _ = landcore::worktree::prune(project);
     result.map(|exit| Run {
         exit,
         log,
@@ -770,7 +762,7 @@ mod tests {
         record_summary(&json!({"out": out.to_string_lossy()}));
     }
 
-    /// The default check of the batch runs `check_affected::run` in process and records its
+    /// The default check of the batch runs `check_affected::run_timed` in process and records its
     /// summary right after (a real run needs a Rust project and the whole test set, which no unit
     /// test starts), so the call is pinned in the text: the line after the run is the record.
     #[test]
@@ -779,7 +771,7 @@ mod tests {
         let lines: Vec<&str> = source.lines().collect();
         let run = lines
             .iter()
-            .position(|l| l.contains("crate::check_affected::run(&work, &range, &opts)"))
+            .position(|l| l.contains("crate::check_affected::run_timed(&work, &range, &opts)"))
             .expect("the default check runs check affected in process");
         let after = lines[run + 1..run + 8].join("\n");
         assert!(

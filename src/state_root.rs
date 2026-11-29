@@ -41,17 +41,13 @@ pub const MOAI_DIR: &str = ".moai";
 /// The Rust generation marker inside `.moai/` that every writer writes (decision D1), with
 /// `"generation": "moai"` ([`NEW_GENERATION`]). #2871 marker rename (leader decision 6886824285
 /// item 2): the writers flipped to this name after the readers learned both; an existing
-/// [`LEGACY_MARKER`] is read, never rewritten, renamed or deleted. The one exception (leader
-/// audit 6900128841 B1): `home-install-apply` and `home-install-revert` of an install an
-/// earlier build began write, find and move the marker under the name that goes with the
-/// `generation` in its saved bytes, so a resumed install ends with `moai-cli.json` and its
-/// revert takes that file into the journal folder.
+/// [`LEGACY_MARKER`] is read, never rewritten, renamed or deleted.
 pub const RUST_MARKER: &str = NEW_MARKER;
 /// The marker name of this generation, paired with [`NEW_GENERATION`].
 pub const NEW_MARKER: &str = "moai.json";
-/// The earlier marker name, paired with [`LEGACY_GENERATION`]. Read by every reader; written
-/// or moved only by `home-install-apply`/`home-install-revert` for an install an earlier build
-/// began (see [`RUST_MARKER`]).
+/// The earlier marker name, paired with [`LEGACY_GENERATION`]. Read by every reader; no command
+/// writes it. The mover that still did, for an install an earlier build began, was removed
+/// (SPEC-20261123-home-state-retire, REQ-24).
 pub const LEGACY_MARKER: &str = "moai-cli.json";
 /// `"generation"` inside [`LEGACY_MARKER`].
 pub const LEGACY_GENERATION: &str = "moai-cli";
@@ -67,8 +63,9 @@ pub fn is_marker_name(name: &str) -> bool {
 pub const MARKER_SCHEMA: u64 = 1;
 /// #2871 I2 R1: a HOME marker with this schema makes the HOME this generation's first
 /// (`rust-first`, user decision D-M1 6876633358), Go markers or not. Only
-/// [`classify_home`] reads it; projects and older builds refuse it as `newer`. Only
-/// `home-install-apply` writes it ([`home_marker_bytes`]), as the last step of the move.
+/// [`classify_home`] reads it; projects and older builds refuse it as `newer`. No command
+/// writes it now: `home-install-apply`, which wrote it as the last step of its move, was removed
+/// (SPEC-20261123-home-state-retire, REQ-24), so a HOME carries it only from an earlier build.
 pub const HOME_MARKER_SCHEMA: u64 = 2;
 /// The earlier generation's project root folder, for the one place that states it as a leftover
 /// and for the workflow reference that still names it (#2936 L2b).
@@ -553,7 +550,10 @@ fn classify_inner(
         Ok(m) if m.is_dir() => "folder",
         Ok(_) => "other",
     };
-    let legacy_root = regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
+    // @cc:careful `specs_as_absent` is true only for the project verdict ([`classify`]); the HOME
+    // verdicts must make no call on the earlier folder (SPEC-20261123-home-state-retire REQ-18).
+    let legacy_root = specs_as_absent
+        && regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
     let (go, found, entries) = if moai_dir == "folder" {
         let entries = fs::read_dir(&moai).map(|rd| rd.count() as u64).unwrap_or(0);
         (go_markers(&moai), rust_marker(&moai, accept), entries)
@@ -808,8 +808,10 @@ pub fn marker_bytes(created_by: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     bytes
 }
 
-/// The schema-2 marker `home-install-apply` writes last (#2871 U3c, user decision D-M1): the
-/// two fields [`classify_home`] reads, who wrote it and the stamp of the install it closes.
+/// The bytes of a schema-2 HOME marker (#2871 U3c, user decision D-M1): the two fields
+/// [`classify_home`] reads, who wrote it and the stamp of the install it closes. No production
+/// code calls this since the mover was removed (SPEC-20261123-home-state-retire, REQ-24); the
+/// tests use it to build the HOME an earlier build's install left.
 pub fn home_marker_bytes(created_by: &str, stamp: &str) -> Vec<u8> {
     let mut map = serde_json::Map::new();
     map.insert("schema_version".into(), json!(HOME_MARKER_SCHEMA));
@@ -1310,8 +1312,8 @@ mod tests {
         out
     }
 
-    /// #2871 U3c: the marker `home-install-apply` writes is the schema-2 marker the HOME verdict
-    /// reads, and it carries the install stamp; a project root refuses it as `newer`.
+    /// #2871 U3c: the marker an earlier build's HOME install wrote is the schema-2 marker the HOME
+    /// verdict reads, and it carries the install stamp; a project root refuses it as `newer`.
     #[test]
     fn the_home_marker_bytes_make_a_home_rust_first() {
         let bytes = home_marker_bytes("home-install-apply", "20261114T120000Z");
@@ -1986,6 +1988,35 @@ mod tests {
         assert!(c.legacy_root);
         assert_eq!(c.to_json()["legacy_root"], json!(crate::PROJECT_STATE_DIR));
         assert_eq!(verdict(|_| {}).to_json()["legacy_root"], Value::Null);
+    }
+
+    /// SPEC-20261123-home-state-retire REQ-16/REQ-18 (AC-13): the HOME verdict never looks at the
+    /// earlier HOME folder, so it makes no `lstat` call on `<home>/<earlier folder>/project.yaml`.
+    /// The project-level verdict ([`classify`]) keeps reporting that same folder.
+    #[test]
+    fn the_home_verdict_makes_no_call_on_the_earlier_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let h = tmp.path();
+        // `legacy_root` is judged on this folder name (the one `PROJECT_STATE_DIR` names); the
+        // HOME constant is not spelled here, so `home_state_paths_are_resolved_per_home` keeps
+        // counting only the places that mean the earlier HOME folder.
+        write(
+            h,
+            &format!("{}/project.yaml", crate::PROJECT_STATE_DIR),
+            "{}",
+        );
+        assert!(
+            classify(h).legacy_root,
+            "the project verdict still reports the folder"
+        );
+        assert!(
+            !classify_home(h).legacy_root,
+            "the HOME verdict reads nothing under the earlier folder"
+        );
+        assert!(
+            !classify_with(h, crate::home_state::home_go_markers).legacy_root,
+            "the HOME verdict table makes no call on the earlier folder either"
+        );
     }
 
     /// SPEC-20261127-state-kept-narrowing AC-1: the narrow list is a second list; every folder in

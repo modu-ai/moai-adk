@@ -892,8 +892,10 @@ pub fn remove(home: &Path, scope: &Scope, provider: &str, confirmed: bool) -> Re
 // ---- stage 3: moving a legacy key file into the vault (design §4) ----
 
 /// The legacy GLM key files under HOME, in the launcher's order (#2359). Read only; the
-/// import never changes, renames or removes them (Q7: after the Go tool is gone, #2383).
-pub const LEGACY_GLM_FILES: [&str; 2] = [".moai/.env.glm", crate::fixed_state!(".env.glm")];
+/// import never changes, renames or removes them (Q7: after the Go tool is gone, #2383). The
+/// earlier HOME state folder holds none: it is never opened (SPEC-20261123-home-state-retire
+/// REQ-18).
+pub const LEGACY_GLM_FILES: [&str; 1] = [".moai/.env.glm"];
 /// Names a legacy key file may use for the token.
 pub const LEGACY_KEY_NAMES: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "GLM_API_KEY"];
 
@@ -1388,6 +1390,7 @@ mod tests {
     /// SPEC-20261124-glm-key-scope AC-1 (REQ-1): the project scope of a git work tree comes
     /// from the HOME that is passed; the folder is `<primary folder>-<8 hex of clone_id>`, the
     /// name `folder_name` makes from the same identity fields.
+    #[cfg(unix)]
     #[test]
     fn project_scope_in_names_the_project_of_a_work_tree_from_the_given_home() {
         let dir = tempfile::tempdir().unwrap();

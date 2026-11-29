@@ -521,6 +521,8 @@ mod real_clock {
                     move |_, wt| {
                         #[cfg(unix)]
                         std::os::unix::fs::symlink(&outside, wt.join("target")).unwrap();
+                        #[cfg(not(unix))]
+                        let _ = (&outside, wt);
                     }
                 }),
             ),

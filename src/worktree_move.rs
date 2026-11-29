@@ -9,14 +9,14 @@
 //! (#2835 D3, user instruction #1975 6866725877); `--root` names another absolute folder. Two
 //! worktrees that map to the same destination name never merge. The project key (`<repository
 //! folder name>-<first 12 hex of clone_id>`) is still reported to name the clone. Without a
-//! root, a worktree in the project's `.claude/worktrees`, in the home worktree folder, in the
-//! earlier common root `<HOME>/.moai-cli/worktrees` or in the Go generation's
-//! `<HOME>/.moai/worktrees/projects/` is kept, and so is one that holds any of those folders
-//! (REQ-21); HOME is read only to recognise those places, and a call without a root is refused
-//! when it cannot be read (REQ-22). With `--root`, worktrees already in the root, in the
-//! earlier common root `<HOME>/.moai-cli/worktrees/<project key>/<name>` and in the Go
-//! generation's folder are kept. `location` names the place of each, and a kept one is never
-//! moved.
+//! root, a worktree in the project's `.claude/worktrees`, in the home worktree folder or in the
+//! Go generation's `<HOME>/.moai/worktrees/projects/` is kept, and so is one that holds any of
+//! those folders (REQ-21); HOME is read only to recognise those places, and a call without a
+//! root is refused when it cannot be read (REQ-22). With `--root`, worktrees already in the
+//! root and in the Go generation's folder are kept. `location` names the place of each, and a
+//! kept one is never moved. The earlier HOME state folder is never opened or followed
+//! (SPEC-20261123-home-state-retire REQ-18): a worktree that lives under it is an ordinary
+//! `other` one.
 //!
 //! A root inside a worktree is refused; the one exception is the primary checkout's own
 //! `.claude/worktrees` folder, compared after links are resolved. When the root is that place
@@ -199,17 +199,6 @@ fn refuse_root(root: &Path) -> Result<()> {
     crate::worktree::refuse_in_build_folder(root, "--root")
 }
 
-/// The earlier common root `<HOME>/.moai-cli/worktrees` (#2723 before #2835): its worktrees
-/// are recognised and kept, never moved again.
-fn old_root() -> Option<PathBuf> {
-    crate::home_workdir::home()
-        .ok()
-        // The historical name (`fixed_state!`, which does not follow HOME_STATE_DIR): when
-        // the HOME state folder becomes `.moai` (#2725) this must not turn into the new root
-        // (#2846 audit N1).
-        .map(|h| h.join(crate::fixed_state!("worktrees")))
-}
-
 /// The plan for the clone holding `project`; without `root` it is the primary checkout's
 /// `.claude/worktrees`.
 pub fn plan(project: &Path, root: Option<&Path>, obs: &Observations) -> Result<Value> {
@@ -315,7 +304,6 @@ pub fn plan(project: &Path, root: Option<&Path>, obs: &Observations) -> Result<V
         )
         .flat_map(|p| [fs::canonicalize(&p).unwrap_or_else(|_| p.clone()), p])
         .collect();
-    let old = old_root().map(|p| fs::canonicalize(&p).unwrap_or(p));
     // REQ-21: without a root, nothing in these folders moves, and neither does a worktree that
     // holds one of them. With a root the list is empty.
     let never_moved: Vec<PathBuf> = match &default_home {
@@ -323,7 +311,6 @@ pub fn plan(project: &Path, root: Option<&Path>, obs: &Observations) -> Result<V
         Some(_) => std::iter::once(place.clone())
             .chain(home_roots.iter().cloned())
             .chain(go_roots.iter().cloned())
-            .chain(old_root())
             .flat_map(|p| [crate::worktree::resolve_existing(&p), p])
             .collect(),
     };
@@ -350,11 +337,6 @@ pub fn plan(project: &Path, root: Option<&Path>, obs: &Observations) -> Result<V
         );
         let location = if i == 0 {
             "primary"
-        } else if old.as_ref().is_some_and(|o| {
-            path.strip_prefix(o)
-                .is_ok_and(|r| r.components().count() == 2)
-        }) {
-            "old_root"
         } else {
             crate::home_workdir::location_in(&path, &home_roots, &go_roots, &primary)
         };
@@ -365,7 +347,7 @@ pub fn plan(project: &Path, root: Option<&Path>, obs: &Observations) -> Result<V
         } else if i == 0 {
             reasons.push("main_worktree".into());
         } else if path == destination
-            || matches!(location, "home" | "go" | "old_root")
+            || matches!(location, "home" | "go")
             || never_moved
                 .iter()
                 .any(|p| path.starts_with(p) || p.starts_with(&path))

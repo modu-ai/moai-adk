@@ -1227,17 +1227,13 @@ fn replaced_with_backup_moved_to(
     (h, skill, original, old_root, made[0].clone())
 }
 
-/// A backup an earlier update left under the earlier state folder is still read by the recovery,
-/// and what the recovery only reads of it is the same afterwards.
-#[test]
-fn ac13_recovery_reads_an_earlier_backup_under_the_earlier_state_folder() {
-    let (h, skill, original, old_root, name) =
-        replaced_with_backup_moved_to(&format!("{EARLIER}/backups"));
-    let new_root = h.home.join(NEWER).join("backups");
+/// `recovery-plan` offers no restore from the backup under `old_root`, and applying that plan
+/// leaves the backup and the installed skill folder byte for byte as they were.
+fn assert_no_restore_from(h: &Home, skill: &Path, old_root: &Path) {
     let exe = Path::new(EXE);
     let home_s = h.home.to_str().unwrap();
-    let before = tree(&old_root);
-
+    let installed = tree(skill);
+    let before = tree(old_root);
     let rp = result(&run(exe, &h.home, &["recovery-plan", home_s]));
     let rb = rp["hosts"]
         .as_array()
@@ -1246,8 +1242,9 @@ fn ac13_recovery_reads_an_earlier_backup_under_the_earlier_state_folder() {
         .find(|x| x["host"] == json!("claude"))
         .expect("host row")["restore_backup"]
         .clone();
-    assert_eq!(rb["action"], json!("restore_backup"), "{rp}");
-    let r = result(&run_stdin(
+    assert_eq!(rb["action"], json!("none"), "{rp}");
+    assert_eq!(rb["reason"], json!("backup_unavailable"), "{rp}");
+    result(&run_stdin(
         exe,
         &h.home,
         &[
@@ -1260,36 +1257,32 @@ fn ac13_recovery_reads_an_earlier_backup_under_the_earlier_state_folder() {
         ],
         &rp,
     ));
-    assert_eq!(r["status"], json!("success"), "{r}");
-    assert_eq!(tree(&skill), original, "the original folder is back");
-    // The recovery moves the original tree out of its backup by design; what it only reads (the
-    // manifest, the file list) is as it was, the folder is where it was, and nothing was made
-    // under the new state folder.
-    let after = tree(&old_root);
+    assert_eq!(tree(skill), installed, "the installed package is untouched");
+    assert_eq!(tree(old_root), before, "the earlier backup is untouched");
+}
+
+/// A backup an earlier update left under the earlier state folder is not read by the recovery,
+/// also while the HOME's state still resolves to that folder. SPEC-20261123-home-state-retire
+/// REQ-18 replaced the earlier behaviour, in which the recovery restored from it.
+#[test]
+fn ac13_recovery_does_not_read_a_backup_under_the_earlier_state_folder() {
+    let (h, skill, _original, old_root, name) =
+        replaced_with_backup_moved_to(&format!("{EARLIER}/backups"));
+    assert_no_restore_from(&h, &skill, &old_root);
     assert!(old_root.join(&name).is_dir(), "the backup folder stays");
-    let manifest = format!("{name}/MANIFEST.json");
-    assert_eq!(
-        after.get(&manifest),
-        before.get(&manifest),
-        "manifest bytes"
-    );
-    for (path, bytes) in &before {
-        if !path.contains("/moai/") {
-            assert_eq!(after.get(path), Some(bytes), "{path} is as it was");
-        }
-    }
     assert!(
-        !new_root.exists(),
+        !h.home.join(NEWER).join("backups").exists(),
         "nothing was made under the new state folder"
     );
 }
 
 /// The case the retirement of the earlier folder makes real: the HOME's state has since moved to the
 /// new folder (a valid marker, the receipts there), while the backup an earlier update made still
-/// stands under the earlier folder. The recovery reads it from there.
+/// stands under the earlier folder. The recovery does not read it there:
+/// SPEC-20261123-home-state-retire REQ-18 replaced the earlier behaviour, in which it did.
 #[test]
-fn ac13_recovery_reads_the_earlier_backup_once_the_state_is_the_new_folder() {
-    let (h, skill, original, old_root, name) =
+fn ac13_recovery_does_not_read_the_earlier_backup_once_the_state_is_the_new_folder() {
+    let (h, skill, _original, old_root, name) =
         replaced_with_backup_moved_to(&format!("{EARLIER}/backups"));
     let (earlier, newer) = (h.home.join(EARLIER), h.home.join(NEWER));
     fs::create_dir_all(&newer).unwrap();
@@ -1301,32 +1294,7 @@ fn ac13_recovery_reads_the_earlier_backup_once_the_state_is_the_new_folder() {
     .unwrap();
     assert_eq!(moai_cli::home_root::path(&h.home), newer, "the state moved");
     assert!(old_root.join(&name).is_dir());
-    let exe = Path::new(EXE);
-    let home_s = h.home.to_str().unwrap();
-    let rp = result(&run(exe, &h.home, &["recovery-plan", home_s]));
-    let rb = rp["hosts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["host"] == json!("claude"))
-        .expect("host row")["restore_backup"]
-        .clone();
-    assert_eq!(rb["action"], json!("restore_backup"), "{rp}");
-    let r = result(&run_stdin(
-        exe,
-        &h.home,
-        &[
-            "recovery-apply",
-            home_s,
-            "--plan-digest",
-            rp["plan_digest"].as_str().unwrap(),
-            "--permission-reference",
-            "fixture-approved",
-        ],
-        &rp,
-    ));
-    assert_eq!(r["status"], json!("success"), "{r}");
-    assert_eq!(tree(&skill), original, "the original folder is back");
+    assert_no_restore_from(&h, &skill, &old_root);
     assert!(old_root.join(&name).is_dir(), "the backup folder stays");
 }
 
