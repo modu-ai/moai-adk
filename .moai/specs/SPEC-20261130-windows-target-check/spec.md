@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261130-windows-target-check
 title: "check affected lints the Windows target when a project declares it and the range changes Rust"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 리더 대화의 질문 도구에서 직접 고른 답(리더의 카드 decision 노트 11494, ref note:628:534ea1dcff1705e0f905073f2a05311e, 시각 정정 노트 11497: 2026-11-29T22:40:15Z 무렵): \"승인, 기본값 그대로 (추천)\", 가짜 C 도구는 \"허용 (추천)\". 대상은 커밋 a640fd14107f 의 글(파일 sha256:ef8bf5589e38fbeb6ac08e2cb67d2b829555033948978f613f9bec5e99bb0578). 레인 agent-enos 가 리더 요청으로 그 노트를 옮겨 적었어요"
+  digest: "sha256:dab86c2e63d466be619de65218035c94116de4f0cf6109303f9fe420dde7f52f"
 ---
 
 # check affected lints the Windows target when a project declares it and the range changes Rust
@@ -60,9 +65,9 @@ Windows 에서만 드러나는 오류가 랜딩 뒤에 발견돼요. unix 전용
 
 ## Interview
 
-- Q1: Windows 표준 라이브러리가 없는 기계에서 실행 전체의 `result=` 는 어떻게 하나요? → A: 아직 답을 받지 않았어요. 기본안은 다른 단계로 정하는 것이에요. 요약에 `windows_clippy=not_run` 이 남고 리뷰의 receipt 단계에는 넣지 않아요. 다른 안은 실행 전체를 `not_run` 으로 하는 것이에요. 그러면 대상이 없는 기계에서는 랜딩할 수 있는 체크 결과를 만들 수 없어요.
-- Q2: 이 단계는 어떤 프로젝트에 붙나요? → A: 아직 답을 받지 않았어요. 기본안은 Windows 대상을 선언한 프로젝트만이에요(위 정의). 이 저장소는 `dist-workspace.toml` 에 이미 선언돼 있어요. 다른 안은 모든 Rust 프로젝트인데, Windows 를 지원하지 않는 프로젝트의 체크가 실패하게 돼요.
-- Q3: 제품이 가짜 C 도구를 스스로 만들어 써도 되나요? → A: 아직 답을 받지 않았어요. 기본안은 "돼요"예요. 빌드 폴더의 고정 경로에 적고, 그 단계의 프로세스에만 대상 이름이 붙은 환경 변수로 알려요. SPEC-20261119-windows-unix-gate 의 D-1("가짜 C 도구가 있어야 해서 매 PR 검사로 둘 수 없어요")을 뒤집는 결정이에요. 다른 안은 만들지 않고 사용자가 환경 변수를 둔 기계에서만 돌리는 것인데, 지금 이 Mac 에서는 늘 `not_run` 이 돼요.
+- Q1: Windows 표준 라이브러리가 없는 기계에서 실행 전체의 `result=` 는 어떻게 하나요? → A: 다른 단계로 정해요(사용자 선택, 리더의 카드 노트 11494). 요약에 `windows_clippy=not_run` 이 남고 리뷰의 receipt 단계에는 넣지 않아요. 고르지 않은 안은 실행 전체를 `not_run` 으로 하는 것이었어요.
+- Q2: 이 단계는 어떤 프로젝트에 붙나요? → A: Windows 대상을 선언한 프로젝트만이에요(위 정의, 사용자 선택, 노트 11494). 이 저장소는 `dist-workspace.toml` 에 이미 선언돼 있어요. 고르지 않은 안은 모든 Rust 프로젝트였어요.
+- Q3: 제품이 가짜 C 도구를 스스로 만들어 써도 되나요? → A: 허용이에요(사용자 선택, 노트 11494). 빌드 폴더의 고정 경로에 적고, 그 단계의 프로세스에만 대상 이름이 붙은 환경 변수로 알려요. 사용자가 이미 지정한 값은 그대로 둬요. SPEC-20261119-windows-unix-gate 의 D-1("가짜 C 도구가 있어야 해서 매 PR 검사로 둘 수 없어요")을 뒤집는 결정이에요.
 
 ## Non-goals
 
