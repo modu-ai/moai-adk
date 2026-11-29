@@ -637,6 +637,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     if let Some(stale) = crate::card::guard::repoint::observation(project) {
         answer["guard_record_stale"] = stale;
     }
+    super::warn_in_linked_worktree(&mut answer);
     Ok(answer)
 }
 
