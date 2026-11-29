@@ -1,6 +1,7 @@
 //! The keys layer of `moai update` (#2871 I2 S3): a legacy `.env.<provider>` key file under HOME
-//! — the Go generation's `~/.moai/` or the earlier `~/.moai-cli/` — is previewed beside the rest
-//! of the user layer and, once confirmed, copied into the vault's `_shared` folder.
+//! — the Go generation's `~/.moai/` — is previewed beside the rest of the user layer and, once
+//! confirmed, copied into the vault's `_shared` folder. The earlier HOME state folder is never
+//! opened or listed (SPEC-20261123-home-state-retire REQ-18).
 //!
 //! Leader decisions (PLAN 6876533944 Q5–Q7, survey 6876590509 R8): the key is copied and the
 //! original file is kept exactly as it was; only `glm` is imported (what the launcher reads,
@@ -105,10 +106,10 @@ impl Layer {
     }
 }
 
-/// The `.env.<provider>` files of one HOME state folder, `.env.glm` left out (it is planned
-/// first, in the launcher's order). A folder that is a symlink or not a folder is not listed.
-fn other_sources(home: &Path, dir: &str) -> Vec<(String, PathBuf)> {
-    let root = home.join(dir);
+/// The `.env.<provider>` files of the HOME state folder, `.env.glm` left out (it is planned
+/// first). A folder that is a symlink or not a folder is not listed.
+fn other_sources(home: &Path) -> Vec<(String, PathBuf)> {
+    let root = home.join(crate::state_root::MOAI_DIR);
     if !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
         return Vec::new();
     }
@@ -177,16 +178,14 @@ pub fn plan(home: &Path) -> Result<Layer> {
         }
         rows.push(row);
     }
-    for dir in [crate::state_root::MOAI_DIR, crate::HOME_STATE_DIR] {
-        for (provider, source) in other_sources(home, dir) {
-            rows.push(Row {
-                provider,
-                source,
-                action: "keep",
-                reason: Some("unknown provider: only glm is imported".into()),
-                identity: Value::Null,
-            });
-        }
+    for (provider, source) in other_sources(home) {
+        rows.push(Row {
+            provider,
+            source,
+            action: "keep",
+            reason: Some("unknown provider: only glm is imported".into()),
+            identity: Value::Null,
+        });
     }
     let digest_input = json!({
         "schema_version": 1,

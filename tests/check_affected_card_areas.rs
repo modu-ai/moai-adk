@@ -122,7 +122,7 @@ impl Fixture {
             "src/state_root.rs",
             "src/agent_install.rs",
             "src/go_state.rs",
-            "src/ops/home_install_apply.rs",
+            "src/ops/home_retire_revert.rs",
             "src/ops/home_style_revert.rs",
         ] {
             put(p, src, "// a\n");
@@ -562,7 +562,7 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
         "src/state_root.rs",
         "src/agent_install.rs",
         "src/go_state.rs",
-        "src/ops/home_install_apply.rs",
+        "src/ops/home_retire_revert.rs",
         "src/ops/home_style_revert.rs",
     ] {
         let fx = Fixture::with(&[path]);

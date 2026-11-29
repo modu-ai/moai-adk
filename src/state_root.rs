@@ -553,7 +553,10 @@ fn classify_inner(
         Ok(m) if m.is_dir() => "folder",
         Ok(_) => "other",
     };
-    let legacy_root = regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
+    // @cc:careful `specs_as_absent` is true only for the project verdict ([`classify`]); the HOME
+    // verdicts must make no call on the earlier folder (SPEC-20261123-home-state-retire REQ-18).
+    let legacy_root = specs_as_absent
+        && regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
     let (go, found, entries) = if moai_dir == "folder" {
         let entries = fs::read_dir(&moai).map(|rd| rd.count() as u64).unwrap_or(0);
         (go_markers(&moai), rust_marker(&moai, accept), entries)
@@ -1986,6 +1989,35 @@ mod tests {
         assert!(c.legacy_root);
         assert_eq!(c.to_json()["legacy_root"], json!(crate::PROJECT_STATE_DIR));
         assert_eq!(verdict(|_| {}).to_json()["legacy_root"], Value::Null);
+    }
+
+    /// SPEC-20261123-home-state-retire REQ-16/REQ-18 (AC-13): the HOME verdict never looks at the
+    /// earlier HOME folder, so it makes no `lstat` call on `<home>/<earlier folder>/project.yaml`.
+    /// The project-level verdict ([`classify`]) keeps reporting that same folder.
+    #[test]
+    fn the_home_verdict_makes_no_call_on_the_earlier_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let h = tmp.path();
+        // `legacy_root` is judged on this folder name (the one `PROJECT_STATE_DIR` names); the
+        // HOME constant is not spelled here, so `home_state_paths_are_resolved_per_home` keeps
+        // counting only the places that mean the earlier HOME folder.
+        write(
+            h,
+            &format!("{}/project.yaml", crate::PROJECT_STATE_DIR),
+            "{}",
+        );
+        assert!(
+            classify(h).legacy_root,
+            "the project verdict still reports the folder"
+        );
+        assert!(
+            !classify_home(h).legacy_root,
+            "the HOME verdict reads nothing under the earlier folder"
+        );
+        assert!(
+            !classify_with(h, crate::home_state::home_go_markers).legacy_root,
+            "the HOME verdict table makes no call on the earlier folder either"
+        );
     }
 
     /// SPEC-20261127-state-kept-narrowing AC-1: the narrow list is a second list; every folder in

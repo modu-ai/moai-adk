@@ -26,13 +26,11 @@ fn a_clean_env_child_skips_the_process_table() {
 }
 
 /// The slow test files whose own command helper sets the switch (named, no directory walk).
-const NAMED: [&str; 11] = [
-    "tests/home_install_apply_cli.rs",
+const NAMED: [&str; 9] = [
     "tests/home_retire_cli.rs",
     "tests/home_state_apply.rs",
     "tests/home_state_plan.rs",
     "tests/home_install_go_retire.rs",
-    "tests/home_install_plan_cli.rs",
     "tests/update_home_layer_cli.rs",
     "tests/hygiene_apply_cli.rs",
     "tests/hygiene_cli.rs",

@@ -1,8 +1,9 @@
 //! SPEC-20261122-worktree-place REQ-8 / AC-6, the two places `worktree_place_older_cli.rs` leaves
 //! out: the hooks command's home refusal (`src/hooks.rs`) has an exception for the worktree
 //! folder of this generation's `~/.moai`, and the earlier common root
-//! `<HOME>/.moai-cli/worktrees/<key>/<name>` (`old_root` in the move preview) is a fourth old
-//! place. Everything runs in a temporary project with a temporary HOME marked as this generation's.
+//! `<HOME>/.moai-cli/worktrees/<key>/<name>` (no known root: `other` in the move preview) is a
+//! fourth old place. Everything runs in a temporary project with a temporary HOME marked as this
+//! generation's.
 
 mod common;
 use common::git::{git, git_ok};
@@ -111,9 +112,10 @@ fn found<'a>(result: &'a Value, list: &str, path: &str) -> &'a Value {
 /// worktree in the home place and in the Go place of a HOME whose `~/.moai` is this generation's
 /// (the exception of the home refusal in `src/hooks.rs`), and still refuses the state folder
 /// beside them. (2) A worktree in the earlier common root `<HOME>/.moai-cli/worktrees/<key>/<name>`
-/// is listed by the space report and the clean-up plan, kept with the place named `old_root` by
-/// the move preview, and none of the commands changes anything. What the hooks command says about
-/// the earlier root is not pinned here: it refuses it today (a leader question, see the card).
+/// is listed by the space report and the clean-up plan, named a move candidate of the place
+/// `other` by the move preview, and none of the commands changes anything. What the hooks command
+/// says about the earlier root is not pinned here: it refuses it today (a leader question, see the
+/// card).
 #[test]
 fn worktree_place_old_places_hooks_exception_and_the_earlier_root() {
     let w = world();
@@ -190,9 +192,9 @@ fn worktree_place_old_places_hooks_exception_and_the_earlier_root() {
         ],
     );
     let item = found(&moves, "items", old);
-    assert_eq!(item["action"], json!("keep"), "{moves}");
-    assert_eq!(item["location"], json!("old_root"), "{moves}");
-    assert_eq!(moves["totals"]["move"], json!(0), "{moves}");
+    assert_eq!(item["action"], json!("move"), "{moves}");
+    assert_eq!(item["location"], json!("other"), "{moves}");
+    assert_eq!(moves["totals"]["move"], json!(1), "{moves}");
 
     for path in [&home_wt, &go_wt, &old_wt] {
         assert!(path.join("README.md").is_file(), "{}", path.display());

@@ -109,7 +109,7 @@ impl TempHome {
         fs::write(state.join("active-sessions.json"), "[]").unwrap();
     }
 
-    /// The Rust marker `home-install-apply` of an earlier build wrote: `.moai/moai.json`,
+    /// The Rust marker an earlier build's HOME install wrote: `.moai/moai.json`,
     /// schema 1, generation `moai`. Without a Go marker beside it the HOME is `rust`, the ready
     /// state.
     pub fn make_rust_generation(&self) {

@@ -1,9 +1,9 @@
 //! Issue #2359, changed by #2393 (user decision, Issue #2393 comment 6778150969): `glm` takes
 //! `ANTHROPIC_AUTH_TOKEN` from the environment, then from the moai-cli vault. The legacy key
-//! files `~/.moai/.env.glm` and `~/.moai-cli/.env.glm` are never opened or read: with no
-//! vault entry, the presence of one ends `blocked: legacy_key_only`, naming the file and the
-//! way to move the key, and the file is left as it is. The value reaches the host process
-//! only and never appears in the launcher's own output.
+//! file `~/.moai/.env.glm` is never opened or read: with no vault entry, its presence ends
+//! `blocked: legacy_key_only`, naming the file and the way to move the key, and the file is
+//! left as it is. The earlier `~/.moai-cli/` folder is not looked at. The value reaches the
+//! host process only and never appears in the launcher's own output.
 mod common;
 use serde_json::{json, Value};
 use std::{
@@ -103,28 +103,27 @@ fn snapshot(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 fn a_legacy_key_file_is_named_and_never_read() {
     let mut big = format!("GLM_API_KEY={TOKEN}\n#").into_bytes();
     big.resize(65_537, b'x');
-    for file in [".moai/.env.glm", ".moai-cli/.env.glm"] {
-        for bytes in [
-            format!("GLM_API_KEY={TOKEN}\n").into_bytes(),
-            format!("export ANTHROPIC_AUTH_TOKEN=\"{TOKEN}\"\n").into_bytes(),
-            b"GLM_API_KEY=\n".to_vec(),
-            b"OTHER_KEY=value\n".to_vec(),
-            b"GLM_API_KEY=\xff\xfebad\n".to_vec(),
-            format!("GLM_API_KEY={TOKEN}\x1bx\n").into_bytes(),
-            big.clone(),
-        ] {
-            let h = home(&[(file, &bytes)]);
-            let before = snapshot(h.path());
-            let (code, v, text) = dry(h.path(), None);
-            assert_eq!(code, 1, "{file}: {text}");
-            assert_eq!(v, Value::Null, "{file}");
-            assert!(text.contains("blocked: legacy_key_only"), "{file}: {text}");
-            assert!(text.contains(file), "{file}: {text}");
-            assert!(text.contains("moai key-set glm"), "{text}");
-            assert!(!text.contains(TOKEN), "value shown for {file}");
-            assert!(!text.contains("panicked"), "{text}");
-            assert_eq!(snapshot(h.path()), before, "{file} changed");
-        }
+    let file = ".moai/.env.glm";
+    for bytes in [
+        format!("GLM_API_KEY={TOKEN}\n").into_bytes(),
+        format!("export ANTHROPIC_AUTH_TOKEN=\"{TOKEN}\"\n").into_bytes(),
+        b"GLM_API_KEY=\n".to_vec(),
+        b"OTHER_KEY=value\n".to_vec(),
+        b"GLM_API_KEY=\xff\xfebad\n".to_vec(),
+        format!("GLM_API_KEY={TOKEN}\x1bx\n").into_bytes(),
+        big.clone(),
+    ] {
+        let h = home(&[(file, &bytes)]);
+        let before = snapshot(h.path());
+        let (code, v, text) = dry(h.path(), None);
+        assert_eq!(code, 1, "{file}: {text}");
+        assert_eq!(v, Value::Null, "{file}");
+        assert!(text.contains("blocked: legacy_key_only"), "{file}: {text}");
+        assert!(text.contains(file), "{file}: {text}");
+        assert!(text.contains("moai key-set glm"), "{text}");
+        assert!(!text.contains(TOKEN), "value shown for {file}");
+        assert!(!text.contains("panicked"), "{text}");
+        assert_eq!(snapshot(h.path()), before, "{file} changed");
     }
 }
 
@@ -135,7 +134,7 @@ fn a_legacy_key_file_is_named_and_never_read() {
 fn an_unreadable_entry_at_the_legacy_path_is_named_without_opening_it() {
     use std::os::unix::fs::PermissionsExt;
     let h = tempfile::tempdir().unwrap();
-    fs::create_dir_all(h.path().join(".moai-cli/.env.glm")).unwrap();
+    fs::create_dir_all(h.path().join(".moai/.env.glm")).unwrap();
     let (code, _, text) = dry(h.path(), None);
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("blocked: legacy_key_only"), "{text}");
@@ -180,18 +179,6 @@ fn an_unreadable_entry_at_the_legacy_path_is_named_without_opening_it() {
     assert_eq!(status.code(), Some(1));
 }
 
-/// With both legacy files present, the Go tool's global one is named.
-#[test]
-fn the_global_file_is_named_first() {
-    let h = home(&[
-        (".moai-cli/.env.glm", b"GLM_API_KEY=a\n"),
-        (".moai/.env.glm", b"GLM_API_KEY=b\n"),
-    ]);
-    let (_, _, text) = dry(h.path(), None);
-    assert!(text.contains("~/.moai/.env.glm"), "{text}");
-    assert!(!text.contains(".moai-cli/.env.glm"), "{text}");
-}
-
 /// No variable, no vault entry and no legacy file: `key_absent`, naming the vault command.
 #[test]
 fn no_key_anywhere_is_blocked() {
@@ -206,7 +193,7 @@ fn no_key_anywhere_is_blocked() {
 
 #[test]
 fn the_variable_wins_and_the_legacy_file_is_not_touched() {
-    let h = home(&[(".moai-cli/.env.glm", b"GLM_API_KEY=file-value-unused\n")]);
+    let h = home(&[(".moai/.env.glm", b"GLM_API_KEY=file-value-unused\n")]);
     let before = snapshot(h.path());
     let (code, v, text) = dry(h.path(), Some(ENV_TOKEN));
     assert_eq!(code, 0, "{text}");
@@ -296,13 +283,12 @@ fn an_empty_or_blank_variable_is_no_token_and_one_character_is_one() {
 /// A blank variable is no token, and a legacy file behind it is still only named.
 #[test]
 fn a_blank_variable_with_a_legacy_file_is_legacy_key_only() {
-    for file in [".moai/.env.glm", ".moai-cli/.env.glm"] {
-        let h = home(&[(file, b"GLM_API_KEY=from-file\n")]);
-        for value in ["", "   "] {
-            let (code, _, text) = dry(h.path(), Some(value));
-            assert_eq!(code, 1, "{file} env {value:?}: {text}");
-            assert!(text.contains("blocked: legacy_key_only"), "{text}");
-        }
+    let file = ".moai/.env.glm";
+    let h = home(&[(file, b"GLM_API_KEY=from-file\n")]);
+    for value in ["", "   "] {
+        let (code, _, text) = dry(h.path(), Some(value));
+        assert_eq!(code, 1, "{file} env {value:?}: {text}");
+        assert!(text.contains("blocked: legacy_key_only"), "{text}");
     }
 }
 

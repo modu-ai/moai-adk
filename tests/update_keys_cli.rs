@@ -1,5 +1,5 @@
-//! #2871 I2 S3: the `keys` layer of `moai update`. A legacy `.env.glm` (the Go `~/.moai/` one or
-//! the earlier `~/.moai-cli/` one) is offered as an import into the vault's `_shared` folder,
+//! #2871 I2 S3: the `keys` layer of `moai update`. A legacy `.env.glm` (the Go `~/.moai/` one;
+//! the earlier `~/.moai-cli/` folder is never read) is offered as an import into the vault's `_shared` folder,
 //! inside the same preview and `plan_digest` as the rest of the user layer. The confirmed apply
 //! copies the key, keeps the original file as it was and writes a receipt; `keys-revert` removes
 //! only the entry the layer imported. Unsafe sources (symlink, FIFO, folder, over 64 KiB, mode
@@ -268,7 +268,6 @@ fn keys_layer_never_prints_the_value() {
 fn keys_preview_writes_nothing() {
     let f = setup();
     key_file(&f, GO_GLM, &glm_text(KEY));
-    key_file(&f, ".moai-cli/.env.glm", &glm_text(OTHER_KEY));
     let before = snapshot(&f.home);
     let p = preview(&f);
     assert_eq!(row_for(&p, &f.home.join(GO_GLM))["action"], json!("import"));
@@ -278,17 +277,13 @@ fn keys_preview_writes_nothing() {
 
 /// AC: the confirmed apply copies the key into the vault (sealed, `0600` in `0700` folders,
 /// readable back), keeps the original byte-, mode- and time-identical, and records a receipt.
-/// The second legacy file is kept, not imported over the first.
 #[test]
 fn keys_apply_copies_and_keeps_original() {
     let f = setup();
     let glm = key_file(&f, GO_GLM, &glm_text(KEY));
-    let rust = key_file(&f, ".moai-cli/.env.glm", &glm_text(OTHER_KEY));
     let before = fs::symlink_metadata(&glm).unwrap();
     let p = preview(&f);
     assert_eq!(row_for(&p, &glm)["action"], json!("import"), "{p}");
-    let second = row_for(&p, &rust);
-    assert_eq!(second["action"], json!("keep"), "{second}");
     let r = confirm(&f, p["plan_digest"].as_str().unwrap());
     assert_eq!(r["applied"], json!(true), "{r}");
     let k = &r["keys_result"];
@@ -314,8 +309,7 @@ fn keys_apply_copies_and_keeps_original() {
             before.mtime_nsec()
         )
     );
-    assert_eq!(fs::read_to_string(&rust).unwrap(), glm_text(OTHER_KEY));
-    // The entry is sealed, private, and holds the first file's key.
+    // The entry is sealed, private, and holds the file's key.
     let entry = shared_entry(&f);
     assert!(fs::read(&entry).unwrap().starts_with(b"MOAIKV1\n"));
     assert_eq!(fs::metadata(&entry).unwrap().mode() & 0o777, 0o600);
