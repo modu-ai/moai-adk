@@ -1,19 +1,18 @@
 ---
 id: SPEC-20261123-home-state-retire
 title: "The earlier HOME state folder <home>/.moai-cli is archived whole under <home>/.moai/archive by one confirmed step, and every command then resolves <home>/.moai and never reads the earlier folder"
-status: approved
-revision: 8
+status: draft
+revision: 9
 created: 2026-11-23
-approval:
-  by: user
-  at: 2026-11-29
-  basis: "리더 노트 11326(사용자 선택, 2026-11-29, 리더 세션의 질문 도구): 사용자가 직접 골랐어요 — 옛 정리 보관은 '못 찾는 대로 두기 (추천)', 옛 폴더 아래 git 워크트리는 '지금 동작 유지, 글 고치기 (추천)'. 리더 노트 11329(2026-11-29): 리더가 개정 7 대비 diff 를 읽어 그 선택과 맞는다고 확인했고, 넓게 적은 워크트리 예외는 사용자가 고른 선택지의 설명('git에 등록된 워크트리는 계속 읽고 옮길 후보로 보여 줘요' 와 밖으로 옮길 길이 남는다는 말)에 든다고 답했어요. 두 노트가 적은 사용자의 행동은 그 두 선택이고, 개정 8 글 전체를 사용자가 읽었다는 기록은 없어요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. digest 는 SPEC-READY 노트 11328 의 커밋 94fef6edc9 에서 moai spec show 로 읽은 approval_digest 예요."
-  digest: "sha256:8737200e8cf04d25fb00716ed459adb0f341f3e043ea14ccb06a869e7b0cda7f"
 ---
 
 # 옛 HOME 상태 폴더 `<home>/.moai-cli` 는 읽지 않고, 확인 한 번으로 `<home>/.moai/archive/` 아래에 통째로 치워요
 
 ## Intent
+
+### 개정 9(2026-11-29) — 병합에 필요한 삭제 둘을 Scope 에 넣어요
+
+개정 8 의 승인 블록은 커밋 `ea93327aca` 에 있어요(근거: 원장 노트 11326, 11329). 먼저 랜딩하는 C-613 이 `home_retire::is_session_registry` 와 그 테스트 하나를 넣는데, 둘 다 이 SPEC 이 지우는 `home-install`(REQ-24)에만 걸려 있어요. C-613 의 head `768320bc76` 을 읽으면(2026-11-29) 그 함수를 부르는 곳은 `src/home_install.rs` 의 `go_items_pending` 하나이고, 테스트 `the_install_waits_for_go_items_but_not_for_the_session_registry` 는 `home-install-plan` 을 불러요(원장 노트 11323, 11336). 사용자가 직접 골랐어요(원장 노트 11338). C-613 의 선택(원장 노트 11307, 설치 게이트가 세션 레지스트리를 기다리지 않음)은 뒤집히는 것이 아니라 대상 명령이 없어져요. 바뀐 글은 Scope 이고 새로 생긴 것은 Q8, D-20 이에요. 요구와 기준의 글은 개정 8 그대로예요. 이 초안은 draft 이고 승인 블록이 없어요: 리더가 digest 와 개정 8 대비 diff 를 확인한 뒤에 승인 블록을 넣어요.
 
 ### 개정 8(2026-11-29) — 두 가지 선택을 글에 옮겨요
 
@@ -81,6 +80,7 @@ approval:
 - Q5: 카드 기준 2 의 "old paths are still read" 절은 어떻게 읽나요? → A: 결정 6504 와 이 승인에 따라 "옛 폴더는 읽지 않는다(REQ-18)"로 읽어요(노트 10910, D-14 의 요청에 대한 리더의 답). 기준 2 는 "모든 명령이 `~/.moai` 로 풀리고, `~/.moai-cli` 는 읽지도 만들지도 않으며, `PATH` 안내를 보이고 셸 파일은 건드리지 않는다"예요.
 - Q6: 승인 뒤 연구가 찾은 어긋남(원장 노트 10926)은 어떻게 할까요? → A: 사용자가 직접 골랐어요(2026-11-27~28, 리더 세션의 질문 도구, 원장 노트 10937). E(Go 세대·mixed·interrupted·refuse HOME 의 쓰기, 검사 없는 쓰기 약 20곳): "쓰기 검사를 먼저 넣음 (Recommended)" — 개정 6 의 D-7 (a)는 이 답으로 바뀌고, 리졸버 고정은 쓰기 검사 카드가 랜딩되기 전에 랜딩하지 않아요. B(이동기): "이동 명령을 지움 (Recommended)". A·C·D·G(REQ-18 에 보관 명령 제외, 목록 밖의 직접 읽기 셋, `worktree_move` 옛 루트, AC-13 정정): "정정 승인 (Recommended)". F(`classify_home` 의 옛 폴더 `lstat` 제거)는 본문이 그대로인 코드 변경이라 승인된 REQ-16 안이에요(리더 답).
 - Q7: 옛 정리 보관과 옛 폴더 아래 git 워크트리(원장 노트 11325)는 어떻게 할까요? → A: 사용자가 직접 골랐어요(2026-11-29, 리더 세션의 질문 도구, 원장 노트 11326). 옛 정리 보관은 "못 찾는 대로 두기 (추천)", git 워크트리는 "지금 동작 유지, 글 고치기 (추천)"예요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. Q5 의 "`~/.moai-cli` 는 읽지도 만들지도 않으며" 라는 읽기에도 이 워크트리 예외가 붙어요. 카드 기준 2 의 문구는 리더 몫이에요(D-14).
+- Q8: 승인된 Scope 가 읽기 전용으로 적은 `src/home_retire.rs` 를 병합에서 고쳐야 하면(원장 노트 11336) 어떻게 허용할까요? → A: 사용자가 직접 골랐어요(2026-11-29, 리더 세션의 질문 도구, 원장 노트 11338): "SPEC 개정 9로 고치기 (추천)". 선택지의 설명은 "그 파일은 이 함수 삭제만, 테스트 파일은 그 테스트 삭제만" 쓸 수 있다고 적는 것이고, 글이 바뀌면 리더가 읽고 이 선택과 맞는지 확인해요(사용자에게 다시 묻지 않아요). 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요.
 
 ## Non-goals
 
@@ -160,7 +160,8 @@ approval:
 - write: `tests/bin_names_cli.rs`, `tests/install_cli.rs`, `tests/hook_dispatch_cli.rs`, `tests/update_backup_replace.rs`, `tests/update_end_to_end_cli.rs`
 - write: `docs/design-review/appendix/operations/home_install_plan.md`, `docs/design-review/appendix/operations/home_install_apply.md`, `docs/design-review/appendix/operations/home_install_revert.md`, `tests/fixtures/help/all-60.txt`, `tests/fixtures/help/all-80.txt`, `tests/fixtures/help/all-dumb.txt`
 - write: `docs/design-review/appendix/operations/home_archive_plan.md`, `docs/design-review/appendix/operations/home_archive_apply.md`, `docs/design-review/appendix/operations/home_archive_revert.md`, `tests/fixtures/help/all.txt`, `tests/fixtures/state_folder_literals/allow.tsv`
-- read-only: `src/bin_names.rs`, `src/install.rs`, `src/hooks.rs`, `src/host_home.rs`, `src/home_retire.rs`, `src/move_journal.rs`, `src/home_state.rs`, `src/home_layout.rs`
+- write: `src/home_retire.rs`, `tests/home_retire_cli.rs`
+- read-only: `src/bin_names.rs`, `src/install.rs`, `src/hooks.rs`, `src/host_home.rs`, `src/move_journal.rs`, `src/home_state.rs`, `src/home_layout.rs`
 - forbidden: the real HOME and anything under `<home>/.moai-cli`, shell profile files, the Go repository, a card number in a file name, SPEC id, branch or commit
 
 쓰기 목록의 설명(목록 안에 두면 `card take` 가 항목을 경로로 읽지 못해 거절해요; 2026-11-27 의 거절 글):
@@ -171,6 +172,7 @@ approval:
 - 다른 카드가 쥔 파일은 그 카드가 랜딩된 뒤에만 써요: `src/recovery.rs`·`tests/update_backup_replace.rs`(C-575), `src/update.rs`·`tests/bin_names_cli.rs`·`tests/install_cli.rs`(C-604), `tests/hook_dispatch_cli.rs`(C-557), `tests/update_end_to_end_cli.rs`(C-299), `tests/cli_diagnose.rs`·`tests/home_env_readers.rs`(C-409). 랜딩 순서는 리더가 맞춰요.
 - `tests/install_script_test.py` 는 옛 리졸버 규칙을 파이썬으로 흉내 내요. 이 저장소는 파이썬을 쓰거나 고치지 않으므로 이 SPEC 의 쓰기 목록에 없고, 리졸버 고정 뒤 그 테스트가 어떻게 되는지는 READY 노트에 적어 리더가 정해요.
 - `src/update_cleanup.rs` 는 C-613 이 쥐고 있어요. 그 카드가 `done` 이 된 뒤, 해석기 고정과 같은 조각에서 `load_receipt` 의 상태 폴더 후보를 지워요(D-19, AC-20).
+- `src/home_retire.rs` 에는 `is_session_registry` 함수(그 문서 주석 포함)를 지우는 것만 써요. `tests/home_retire_cli.rs` 에는 `the_install_waits_for_go_items_but_not_for_the_session_registry` 테스트(그 문서 주석 포함) 하나를 지우는 것만 써요. 두 파일의 다른 줄은 바꾸지 않아요. C-613 이 랜딩된 통합 브랜치 tip 을 병합할 때 해요(D-20).
 - `tests/update_home_archive_cli.rs` 는 새 파일이에요. `tests/fixtures/help/all.txt` 는 `all-60.txt`·`all-80.txt`·`all-dumb.txt` 와 함께 도움말 골든이에요(공유 파일이면 `card line-lease`).
 
 ## Plan
@@ -231,6 +233,7 @@ approval:
 | D-17 | REQ-18 은 보관 명령 `home-archive-plan/apply/revert` 를 뺀다. AC-13 은 `shim_check.rs` 를 검증 대상에서 빼고 표를 `home_state_paths_are_resolved_per_home` 로 바로잡는다 | 사용자가 직접 골랐어요(원장 노트 10937, 질문의 ①, ④ 항목) | 없음 |
 | D-18 | git 에 등록된 워크트리는 `<home>/.moai-cli` 아래에 있어도 git 의 목록으로 일하는 명령이 올리고 읽고 옮길 수 있어요. 지금 동작이에요 | 사용자가 직접 골랐어요(원장 노트 11326: "지금 동작 유지, 글 고치기 (추천)"). 노트 11325·11326 에 적힌 예외 문장은 "계획에 올리고 읽는다"까지였고, 계획의 적용이 옮기는 것과 목록으로 일하는 다른 명령까지 적은 것은 "지금 동작"의 풀이예요: 리더가 diff 를 볼 때 확인해요 | 예외를 지우고 동작을 고치려면 새 결정 |
 | D-19 | 해석기를 고정한 뒤 `cleanup-revert` 는 `<home>/.moai-cli/cleanup` 의 옛 보관을 찾지 않고 거절해요. 파일은 남고 `manifest.tsv` 를 보고 손으로 옮겨요 | 사용자가 직접 골랐어요(원장 노트 11326: "못 찾는 대로 두기 (추천)"). C-613 승인 SPEC 의 D-25·AC-24 가운데 옛 보관 되돌리기 절과 어긋나서 그 글은 C-613 에서 고쳐요 | REQ-18 에 `cleanup-revert` 예외를 넣는 새 결정 |
+| D-20 | `src/home_retire.rs` 에는 `is_session_registry` 삭제만, `tests/home_retire_cli.rs` 에는 설치 게이트 테스트 하나의 삭제만 써요 | 사용자가 직접 골랐어요(원장 노트 11338: "SPEC 개정 9로 고치기 (추천)"). 함수를 부르는 곳과 테스트가 부르는 명령이 REQ-24 로 없어져요 | 그 레지스트리 판정을 다른 곳에서 쓰게 하는 새 결정 |
 
 ## Result
 
@@ -260,4 +263,8 @@ Not in this slice: the HOME resolver change, the `state_root` helper removal, th
 
 ### 개정 8 — 초안, 2026-11-29
 
-개정 8 은 글만 바꿔요(원장 노트 11326 의 두 선택). 코드는 바꾸지 않았어요. 개정 7 의 조각 1 은 head `a61bb07b94` 로 리뷰 PASS(원장 노트 11308, `--open 2`)이고 이 글을 쓸 때 통합 가지에 랜딩되기 전이에요. AC-13 은 `not_met` 이에요(`recovery` 의 옛 백업 확인과 `shim_check.rs` 테스트 문자열 두 줄이 남았어요). AC-20 은 `not_run` 이에요. 개정 8 은 승인 전이라 `status: draft` 이고 승인 블록이 없어요; 개정 7 의 승인 블록은 커밋 `4768583852` 에 있어요.
+개정 8 은 글만 바꿔요(원장 노트 11326 의 두 선택). 코드는 바꾸지 않았어요. 개정 7 의 조각 1 은 head `a61bb07b94` 로 리뷰 PASS(원장 노트 11308, `--open 2`)이고 이 글을 쓸 때 통합 가지에 랜딩되기 전이에요. AC-13 은 `not_met` 이에요(`recovery` 의 옛 백업 확인과 `shim_check.rs` 테스트 문자열 두 줄이 남았어요). AC-20 은 `not_run` 이에요. 개정 8 은 승인 전이라 `status: draft` 이고 승인 블록이 없어요; 개정 7 의 승인 블록은 커밋 `4768583852` 에 있어요. (개정 8 은 그 뒤 승인됐어요, 아래 개정 9 참고.)
+
+### 개정 9 — 초안, 2026-11-29
+
+개정 9 는 Scope 글만 바꿔요(원장 노트 11338). 코드는 바꾸지 않았어요. 조각 1 의 head `a61bb07b94` 는 배치 랜딩에서 `check_failed` 로 빠졌고(원장 노트 11335), `old_root` 단언을 고치는 일(원장 노트 11331; `tests/worktree_place_oldest_cli.rs` 는 Scope 의 "빠진 것은 `card scope` 로 더해요" 안내대로 카드 범위에만 더했어요)과 이 개정의 삭제 둘은 C-613 이 랜딩된 tip 을 병합할 때 해요. 병합, 테스트, `check affected` 는 `not_run` 이에요. 개정 8 의 승인 블록은 커밋 `ea93327aca` 에 있어요.
