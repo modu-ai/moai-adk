@@ -753,6 +753,11 @@ fn unrelated_tracked_changes_are_kept_and_the_landing_follows() {
 
 /// `card land` of `cand` as the lander session, run with `folder` as the working folder.
 fn land_from(w: &World, folder: &Path, card: &str, cand: &str) -> Value {
+    result(&land_call(w, folder, card, cand, "leader"))
+}
+
+/// The same call with `--by <by>`, its output as it came.
+fn land_call(w: &World, folder: &Path, card: &str, cand: &str, by: &str) -> Output {
     let mut cmd = w.home.command(&[
         "card",
         "land",
@@ -762,7 +767,7 @@ fn land_from(w: &World, folder: &Path, card: &str, cand: &str) -> Value {
         "--met",
         "1=the test",
         "--by",
-        "leader",
+        by,
         "--project",
         &w.p,
     ]);
@@ -770,16 +775,13 @@ fn land_from(w: &World, folder: &Path, card: &str, cand: &str) -> Value {
         .env(SESSION_VAR, S_LEAD)
         .stdin(Stdio::null())
         .current_dir(folder);
-    result(&cmd.output().expect("run moai"))
+    cmd.output().expect("run moai")
 }
 
-/// A lander that is still inside a linked worktree, in a folder below its top, lands as asked and
-/// the answer warns with the path of that worktree.
-#[test]
-fn a_landing_from_inside_a_linked_worktree_lands_and_warns_with_its_path() {
-    let w = World::new();
-    let (card, cand) = w.ready_to_land();
-    let linked = w.dir.path().join("lander-worktree");
+/// A detached linked worktree of the project at the tip, in a folder named `name`, and its top as
+/// git names it.
+fn linked_worktree(w: &World, name: &str) -> (std::path::PathBuf, String) {
+    let linked = w.dir.path().join(name);
     git(
         &w.project,
         &[
@@ -792,6 +794,69 @@ fn a_landing_from_inside_a_linked_worktree_lands_and_warns_with_its_path() {
         ],
     );
     let top = git(&linked, &["rev-parse", "--show-toplevel"]);
+    (linked, top)
+}
+
+/// The `error` of a call that was refused.
+fn refusal_of(out: &Output) -> Value {
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    envelope(out)["error"].clone()
+}
+
+/// A refusal given inside a linked worktree is the refusal of the primary checkout with the same
+/// warning at its end: same kind, `nothing was changed` once, nothing written.
+#[test]
+fn a_refusal_from_inside_a_linked_worktree_ends_with_the_warning() {
+    let w = World::new();
+    let (card, cand) = w.ready_editing(&[], &[("a.txt", "lane edit\n")]);
+    fs::write(w.project.join("a.txt"), "edited\n").unwrap();
+    let (linked, top) = linked_worktree(&w, "lander-worktree");
+    let before = w.before();
+
+    let primary = refusal_of(&land_call(&w, &w.project.join("d"), &card, &cand, "leader"));
+    let inside = refusal_of(&land_call(&w, &linked.join("d"), &card, &cand, "leader"));
+
+    let plain = primary["message"].as_str().unwrap();
+    let warned = inside["message"].as_str().unwrap();
+    assert!(!plain.contains("linked worktree"), "{plain}");
+    let added = warned
+        .strip_prefix(plain)
+        .unwrap_or_else(|| panic!("the refusal itself changed: {warned}"));
+    assert!(added.starts_with("; warning: "), "{warned}");
+    assert!(added.contains(&top), "{warned}");
+    assert!(added.contains("primary checkout"), "{warned}");
+    assert_eq!(inside["kind"], primary["kind"], "{inside}");
+    assert_eq!(warned.matches("nothing was changed").count(), 1, "{warned}");
+    assert_eq!(w.integ(), w.tip);
+    assert_eq!(&w.dump(), &before.0);
+}
+
+/// The kind of a refusal is read from the words of its message, so a worktree folder whose name
+/// holds such a word is left out of the warning instead of changing the kind.
+#[test]
+fn a_refusal_keeps_its_kind_whatever_the_worktree_is_called() {
+    let w = World::new();
+    let (card, cand) = w.ready_to_land();
+    let (linked, top) = linked_worktree(&w, "temporary-lander");
+
+    let primary = refusal_of(&land_call(&w, &w.project, &card, &cand, "someone"));
+    let inside = refusal_of(&land_call(&w, &linked, &card, &cand, "someone"));
+
+    assert_eq!(primary["kind"], json!("invalid_input"), "{primary}");
+    assert_eq!(inside["kind"], primary["kind"], "{inside}");
+    assert_eq!(inside["retryable"], primary["retryable"], "{inside}");
+    let warned = inside["message"].as_str().unwrap();
+    assert!(warned.contains("a linked worktree"), "{warned}");
+    assert!(!warned.contains(&top), "{warned}");
+}
+
+/// A lander that is still inside a linked worktree, in a folder below its top, lands as asked and
+/// the answer warns with the path of that worktree.
+#[test]
+fn a_landing_from_inside_a_linked_worktree_lands_and_warns_with_its_path() {
+    let w = World::new();
+    let (card, cand) = w.ready_to_land();
+    let (linked, top) = linked_worktree(&w, "lander-worktree");
     let got = land_from(&w, &linked.join("d"), &card, &cand);
     assert_eq!(got["moved"], json!(true), "{got}");
     assert_eq!(got["closed"], json!(true), "{got}");
