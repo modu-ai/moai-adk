@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261127-home-write-check
 title: "HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요"
-status: approved
-revision: 3
+status: draft
+revision: 4
 created: 2026-11-27
-approval:
-  by: user
-  at: 2026-11-29
-  basis: "승인 노트 11279(리더가 원장에 옮긴 사용자 선택): 사용자가 2026-11-29 에 리더 세션의 질문 도구에서 직접 '개정 3 승인 (추천)'을 골랐어요(대상 커밋 90a513abef, digest 는 아래 값). 함께 고른 답: D-25 는 항상 <HOME>/.moai/cleanup, D-18 의 남은 차이와 D-21~D-24 는 모두 그대로, src/main.rs(종료 코드 부분)를 쓰기 범위에 넣고 2abc74a8fe 의 변경을 인정. 이 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요. digest 는 그 커밋의 파일에서 moai spec show 로 읽은 approval_digest 예요"
-  digest: "sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd"
 ---
 
 # HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요
@@ -24,6 +19,8 @@ approval:
 이 SPEC 은 tier 2(HOME, 게이트)이고 코드 전에 사용자의 승인이 필요해요. 이 초안은 코드를 바꾸지 않아요.
 
 **개정 3 (2026-11-29, 사용자 승인: 노트 11279).** 개정 2 의 승인 뒤에 두 가지가 실행으로 드러났어요. 하나, D-4 대로 정리 명령에 검사만 걸면 Go 스킬·에이전트 정리가 어느 HOME 에서도 돌 수 없어요: 정리는 `~/.moai/user-assets.json` 으로만 증명하는데 그 파일이 있으면 HOME 이 거절되고, `--confirm-home` 은 그 파일을 은퇴시켜요. 둘, `state/active-sessions.json` 이 있는 `mixed` HOME 은 정리 단계가 공유 이름 `state/` 를 통째로 남겨서 정리 뒤에도 `mixed` 이고, 안내하는 정리 토큰은 더 나오지 않아요(막다른 길). 사용자가 2026-11-29 에 고른 답(C-613 노트 11273)은 (1) 검사를 걸고 정리가 은퇴 기록의 Go 목록도 읽기, (2) Go 세션이 살아 있지 않을 때 정리 단계가 그 레지스트리 파일도 은퇴시키기예요. 같은 날 고른 종료 코드(노트 11244)도 REQ 로 적어요. 개정 3 이 바꾸는 것은 REQ-13~REQ-26, AC-16~AC-24, D-18~D-25 와 그 설계 문단이에요.
+
+**개정 4 (2026-11-29, 초안, 승인 전).** C-199 가 해석기를 `~/.moai` 하나로 고정하고 보관 명령 밖에서 `~/.moai-cli` 를 열지 않기로 해서, 개정 3 의 "상태 폴더의 옛 보관도 `cleanup-revert` 가 되돌린다"와 부딪혀요. 사용자가 2026-11-29 에 "못 찾는 대로 두기"를 골랐어요(C-199 노트 11326 의 선택 1): `cleanup-revert` 는 `~/.moai-cli/cleanup` 의 앞선 보관을 거절하고 아무것도 옮기지 않으며, 파일은 남고 `manifest.tsv` 를 보고 손으로 옮겨요. 이 수정은 이 카드가 해요(C-613 노트 11357). 개정 4 가 바꾸는 것은 REQ-26, AC-24, D-25, 위험 칸의 한 줄이에요.
 
 ## Non-goals
 
@@ -68,7 +65,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-23: When a `moai update` run without `--confirm` and without a tidy pick has applied one part and cannot do a later switch or git hooks part, the update shall print the answer with the results and undo commands of what ran and exit non-zero · failure: none — the printed answer is the report of the part that was not done.
 - REQ-24: When the clean-up apply writes its archive, the apply shall place it under `<HOME>/.moai/cleanup` whatever folder the state resolver gives.
 - REQ-25 (REQ-24): IF `<HOME>/.moai` or its `cleanup` entry is a link or not a folder, THEN the apply shall stop before any move.
-- REQ-26: When `cleanup-revert` looks for an archive, the revert shall read both `<HOME>/.moai/cleanup` and the `cleanup` folder of the state folder · failure: none — a stamp found in neither keeps the existing refusal.
+- REQ-26: When `cleanup-revert` looks for an archive, the revert shall read only the `<HOME>/.moai/cleanup` folder · failure: none — a stamp not found there keeps the existing refusal, also where an earlier archive of that stamp stands in `<HOME>/.moai-cli/cleanup`.
 
 ## Acceptance
 
@@ -95,7 +92,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-21 (REQ-19, REQ-20): 살아 있는 pid, 잠긴 레지스트리, 읽을 수 없는 레지스트리에서는 아무것도 옮기지 않고, 다른 항목이 사용 중이면 레지스트리가 남아요. · verify: `cargo nextest run --offline --locked --test home_retire_cli -E 'test(a_live_or_unjudged_go_session_keeps_the_registry)'`
 - AC-22 (REQ-21, REQ-22): `home-retire-revert` 가 레지스트리를 같은 바이트로 되돌리고, 그 자리에 새 파일이 있거나 `state` 가 링크면 아무것도 덮어쓰지 않고 되돌리지 못한 항목으로 알려요. 같은 테스트가 위험한 길을 실제 바이너리로 돌려요: `state` 가 HOME 밖 폴더를 가리키는 링크, 레지스트리가 밖의 파일을 가리키는 링크인 HOME 에서 링크 대상이 그대로예요. · verify: `cargo nextest run --offline --locked --test home_retire_cli -E 'test(the_retire_revert_puts_the_registry_back_and_follows_no_link)'`
 - AC-23 (REQ-23): switch 가 검사에 거절되거나 switch·git hooks 가 실패한 부분 실행이 앞 결과와 되돌리기 명령을 출력하고 종료 1 이에요(JSON 과 화면). · verify: `cargo nextest run --offline --locked --test update_switch_cli -E 'test(/^a_switch_|^a_git_hooks_error_/)'`
-- AC-24 (REQ-24, REQ-25, REQ-26): 사용자 항목이 남은 Go HOME 에서 `--confirm-home` → `--confirm-cleanup` 의 보관이 `<HOME>/.moai/cleanup` 에 놓이고 그 단계까지 `<HOME>/.moai-cli` 가 생기지 않고, 상태 폴더에 있는 옛 보관도 `cleanup-revert` 가 되돌리고, `<HOME>/.moai/cleanup` 이 링크면 아무것도 옮기지 않아요. · verify: `cargo nextest run --offline --locked --test update_cleanup_cli -E 'test(the_clean_up_archive_stays_under_the_moai_folder)'`
+- AC-24 (REQ-24, REQ-25, REQ-26): 사용자 항목이 남은 Go HOME 에서 `--confirm-home` → `--confirm-cleanup` 의 보관이 `<HOME>/.moai/cleanup` 에 놓이고 그 단계까지 `<HOME>/.moai-cli` 가 생기지 않고, `<HOME>/.moai-cli/cleanup` 에만 있는 앞선 보관은 `cleanup-revert` 가 거절하고 아무것도 옮기지 않고(보관 파일은 그대로 남아요), `<HOME>/.moai/cleanup` 이 링크면 아무것도 옮기지 않아요. · verify: `cargo nextest run --offline --locked --test update_cleanup_cli -E 'test(the_clean_up_archive_stays_under_the_moai_folder)'`
 
 ## Scope
 
@@ -185,7 +182,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 스캔은 낱말 단위라서 `home` 이 아닌 이름의 변수에 든 HOME 과 맨 이름 이음을 놓칠 수 있어요. `Under` 행은 사람의 주장이고 실행 표가 확인해요. 관찰 모드가 오탐을 기록하고 enforce 전에 표를 다듬어요.
 - 읽지 못한 쓰기(`worktree_move`, `worktree_gc` 안쪽, `layout::switched_dir_checked` 호출자, `tidy`)는 `unknown` 행으로 두어 놓치지 않게 하되, 안 읽은 것을 안전하다고 적지 않아요(D-15).
 - 계획 에이전트가 새로 찾은 사실: `home_state_retire`(`home-archive-*`)는 `classify_home` 을 아예 부르지 않고 `~/.moai/archive` 에 써요(D-3). 모델 단계는 미리보기 뒤에도 터미널에서 열려 키 금고와 `launcher.yaml` 에 써요(`update.rs:3043`).
-- (개정 3) 이 변경 전에 Go HOME 에서 만든 정리 보관은 `~/.moai-cli/cleanup` 에 있어요. `cleanup-revert` 는 `~/.moai/cleanup` 과 지금의 상태 폴더만 보고(REQ-26), 거절 HOME 에서는 이제 멈추며, 정리 단계를 마친 HOME 에서는 해석기가 `.moai` 를 가리켜 `.moai-cli` 의 옛 보관을 못 볼 수 있어요. 그런 보관은 보관 폴더의 `manifest.tsv`(원래 경로와 보관 경로)를 보고 손으로 옮겨야 해요. 해석기 부분은 코드를 읽은 것이고 실행하지 않았어요.
+- (개정 4) 이 변경 전에 Go HOME 에서 만든 정리 보관은 `~/.moai-cli/cleanup` 에 있을 수 있어요. `cleanup-revert` 는 `~/.moai/cleanup` 만 보고(REQ-26) 그 보관은 거절해요. 파일은 지워지지 않고 남아요. 되돌리려면 보관 폴더의 `manifest.tsv`(원래 경로와 보관 경로)를 보고 손으로 옮겨야 해요(사용자 선택, C-199 노트 11326).
 - (개정 3, 후속) 사용자 항목이 남은 Go HOME 은 정리 단계 뒤 상태 폴더가 `.moai-cli` 라서 `moai update --confirm` 의 영수증 같은 상태 쓰기가 `~/.moai-cli` 를 새로 만들어요(코드 읽기, 안 돌림). `~/.moai-cli` 를 새로 만들지 않는다는 사용자 원칙과 어긋나요. 이 카드에서는 고치지 않고 후속으로 둬요: 상태 폴더를 정하는 것은 해석기이고, 해석기를 `~/.moai` 로 고정하는 C-199 가 이 결과를 이미 목표로 해요. 이 카드에서 영수증 위치를 바꾸려면 새 요구사항과 승인이 필요해요. 정리 보관만은 이 카드가 `<HOME>/.moai/cleanup` 으로 고정해요(D-25).
 - (개정 3) 거절 HOME 의 미리보기는 지금처럼 정리 목록과 토큰을 보여요(D-22). 그 토큰을 바로 치면 거절돼요.
 - (개정 3) 정리 단계 뒤에 Go 도구를 다시 실행하면 레지스트리가 새로 생겨 HOME 이 다시 `mixed` 가 되고, 그 세션을 닫은 뒤 정리 단계를 한 번 더 해야 해요.
@@ -222,7 +219,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-22 | 거절 HOME 의 미리보기는 정리 목록과 토큰을 지금처럼 보여요 (대안: 거절 HOME 에서는 토큰을 숨겨요) | D-2(미리보기 키를 바꾸지 않음)와 같아요. 거절 글이 순서를 알려 줘요. 이 레인의 기본값, 승인 때 확인 | 미리보기에서 토큰을 뺌 |
 | D-23 | 레지스트리 파일 하나만 옮기고 `active-sessions.json.lock` 은 두어요 (대안: 잠금 파일도 옮김) | 잠금 파일은 판정 표식이 아니에요. 이 레인의 앞선 제안(노트 11267)은 `.lock` 도 적었지만 옮기는 것을 줄였어요. 승인 때 확인 | 항목 하나 더함 |
 | D-24 | 은퇴 목록은 "그 목록 항목이 옮겨졌고 되돌려지지 않은 가장 새 은퇴"에서 읽어요 (대안: `finished_retire` 의 가장 새 완료 은퇴) | Go 세션이 있던 은퇴는 표식 항목을 남기고 다음 은퇴에 옮겨서, 가장 새 은퇴에 목록이 없을 수 있어요 | 고르는 기준을 바꿈 |
-| D-25 | 정리 보관은 백업처럼 항상 `<HOME>/.moai/cleanup` 에 두고 되돌리기는 옛 상태 폴더도 읽어요 (대안: 지금처럼 `<state>/cleanup`. 사용자 항목이 남은 HOME 에서는 `~/.moai-cli/cleanup` 이 새로 생겨요) | 임시 HOME 실행에서 드러났어요. `.moai-cli` 에는 새 것을 쓰지 않는다는 백업의 규칙(SPEC-20261125-update-conflict-baseline REQ-17)을 따라요. 영수증 같은 다른 상태 쓰기는 바꾸지 않아서 `--confirm` 은 그런 HOME 에서 여전히 `.moai-cli` 에 써요(코드 읽기, 해석기 고정은 C-199). 이 레인의 기본값, 승인 때 확인 | REQ-24~26 을 빼면 지금 위치 |
+| D-25 | 정리 보관은 백업처럼 항상 `<HOME>/.moai/cleanup` 에 두고 되돌리기도 거기만 읽어요. 앞선 빌드가 `~/.moai-cli/cleanup` 에 만든 보관은 못 찾는 대로 두고 `manifest.tsv` 를 보고 손으로 옮겨요 (대안: `cleanup-revert` 가 옛 폴더도 열기. 개정 3 의 값이고 사용자가 고르지 않았어요) | 위치는 임시 HOME 실행에서 드러났어요(`.moai-cli` 에는 새 것을 쓰지 않는 백업의 규칙, SPEC-20261125-update-conflict-baseline REQ-17). 옛 보관은 사용자 선택이에요(2026-11-29, C-199 노트 11326 의 선택 1, 개정 4). 영수증 같은 다른 상태 쓰기는 바꾸지 않아서 `--confirm` 은 그런 HOME 에서 여전히 `.moai-cli` 에 써요(코드 읽기, 해석기 고정은 C-199) | `load_receipt` 에 상태 폴더 후보를 다시 넣으면 옛 보관도 읽어요 |
 
 ## Interview
 
@@ -239,11 +236,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q11: `mixed` 의 막다른 길은 어떻게 푸나요? → A: Go 세션이 살아 있지 않을 때 정리 단계가 `state/active-sessions.json` 도 은퇴 폴더로 옮기고 기존 되돌리기로 되돌려요. 사용자가 골랐어요(2026-11-29, 노트 11273).
 - Q12: 부분 거절의 종료 코드는요? → A: 0 이 아닌 종료예요. 사용자가 골랐어요(2026-11-29, 노트 11244).
 - Q13: D-21~D-25 는 누가 정했나요? → A: 이 레인이 기본값으로 적었고, 사용자가 2026-11-29 에 개정 3 승인과 함께 확인했어요(노트 11279). D-25 는 "항상 `~/.moai/cleanup`", D-21~D-24 와 D-18 의 남은 차이(tidy 를 고른 실행의 종료 0)는 "모두 그대로"예요. 그래서 위 결정 표의 "승인 때 확인"은 끝났어요(표의 줄은 승인 digest 에 들어 있어 고치지 않았어요).
+- Q15: 앞선 빌드가 `~/.moai-cli/cleanup` 에 만든 보관은 어떻게 하나요? → A: 못 찾는 대로 둬요. 사용자가 골랐어요(2026-11-29, C-199 노트 11326 의 선택 1). 코드와 단언 수정은 이 카드가 해요(C-613 노트 11357).
 - Q14: `--confirm` 영수증이 `.moai-cli` 로 가는 문제는 어디서 고치나요? → A: 이 카드가 아니라 후속이에요(위험 칸). 사용자가 승인 질문에서 "따로 고쳐야 한다"는 설명을 봤고(노트 11279), 맡을 곳으로 C-199 를 적은 것은 이 레인의 판단이에요.
 
 ## Result
 
-개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279). 위 승인 블록은 그 선택을 이 레인이 옮겨 적은 것이에요.
+개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)는 초안이고 승인 전이에요. 그 코드와 단언은 승인 뒤에 커밋해요. 조각 3 은 개정 3 에서 승인된 범위 그대로예요.
 
 개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3~5 는 구현 전이에요.
 
@@ -278,7 +276,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-21: met
 - AC-22: met
 - AC-23: met
-- AC-24: met
+- AC-24: not_run — 개정 4 승인 전이라 코드와 단언을 아직 바꾸지 않았어요(개정 3 글의 AC-24 는 `41c3e66544` 에서 통과했어요)
 
 구현하며 드러난 것:
 
