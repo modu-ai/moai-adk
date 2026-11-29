@@ -50,7 +50,6 @@ tests/profile_scopes_cli.rs
 tests/project_detect_cli.rs
 tests/project_id_cli.rs
 tests/project_skill_apply_gate_cli.rs
-tests/project_skills_generation.rs
 tests/question_bank_hosts.rs
 tests/recovery_cli.rs
 tests/revert_twice_cli.rs
