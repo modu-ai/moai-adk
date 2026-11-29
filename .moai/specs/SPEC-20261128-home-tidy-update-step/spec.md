@@ -102,3 +102,43 @@ approval:
 | D-6 | 터미널 화면(기본): 터미널 요약에는 `cleanup_summary` 를 본뜬 `tidy` 줄 하나만 더해요(개수와 `--confirm-tidy` 형태). `src/update_tux.rs` 는 건드리지 않아요. 대안: TUI 에도 행을 더해요(`update_tux_golden` 이 바뀌고 `src/update_tux.rs` 가 범위에 들어와요) | `src/update_tux.rs` 는 읽지 않았어요(미확인). 이 SPEC 을 작게 두려고 따로 후속이에요 | 줄을 지워요 |
 
 열린 질문과 기본값: 위 D-1~D-6 의 기본값이 곧 질문의 기본값이에요. 승인할 때 사용자가 뒤집을 수 있는 것은: (1) 고른 것만 적용할지, 보이는 것 전부를 적용할지(D-1, 후자는 카드 결정을 바꿔요), (2) 24시간 보류를 둘지(D-2), (3) 임계값을 프로필로 바꿀 때 지금 할지(D-3), (4) `cleanup` 과 함께 쓰기를 열지(D-4), (5) TUI 행을 이번에 할지(D-6)예요. 이 SPEC 을 쓰는 동안 사용자에게 새로 물은 것은 없어요.
+
+## Result
+
+2026-11-29, macOS, 레인 `moai-adk-agent-jared`. 아래 커밋과 그 앞에서 본 것이에요. 실제 HOME 에는 실행하지 않았어요.
+
+- 커밋: `cfdd6177d3`(RED), `8d3d0fa4c5`(구현), `aeb1df407a`(manifest 해시), `269dac5dea`(테스트 2개 추가), `46f3c13428`(`keep` 고름 테스트 수리). base 는 NeXT `6fba4af9fc` 를 가져온 머지 `f1c69c6994` 예요. 커밋 메시지의 트레일러를 고치려고 같은 트리를 다시 커밋했어요. 원래 커밋은 `bbbdb9029a`, `61aa5bf3f2`, `de484e9358`, `78da698859`, `c609dfe863` 이고 위의 실행과 `tdd` 기록은 그 커밋에서 했어요.
+- 바뀐 곳: 새 모듈 `src/update_tidy.rs`, `src/update.rs`·`src/main.rs` 의 연결 줄, 라인 리스로 쓴 공유 파일 `src/lib.rs`·`src/help.rs`·`skills/moai/references/source-manifest.json`, 연산 문서 `docs/design-review/appendix/operations/tidy_apply.md`, 스킬 `skills/moai/workflows/update.md`, 테스트 `tests/home_tidy_cli.rs`. Scope 는 manifest 를 `skills/moai/source-manifest.json` 으로 적었지만 실제 경로에는 `references/` 가 있어요. `src/tidy/`, `src/update_cleanup.rs`, `src/profile.rs`, `src/update_tux.rs` 는 바뀌지 않았어요.
+- TDD: RED 는 `bbbdb9029a` 에서 기록했어요(테스트 27개가 단언에서 실패). GREEN 은 `de484e9358` 뒤에 기록했어요. 뒤에 더한 테스트 2개는 이미 동작하던 것을 적은 것이라 처음부터 통과했고, 그 뒤 테스트 잠금을 다시 열었어요.
+
+확인 명령은 적힌 그대로 실행했고 모두 exit 0 이에요.
+
+- AC-1: met — `home_tidy_cli update_preview_` 4개, `update_user_layer_cli` 29개 통과
+- AC-2: met — `home_tidy_cli update_refuse_` 10개 통과. 리뷰 참고: update 쪽의 `keep`·모르는 고름·digest 거절을 빼도 `--confirm` 없는 실행에서는 `tidy::apply` 가 쓰기 전에 거절해요.
+- AC-3: met — `home_tidy_cli update_apply_` 7개 통과
+- AC-4: met — `home_tidy_cli update_held_` 2개 통과
+- AC-5: met — `home_tidy_cli update_protected_` 2개 통과
+- AC-6: met — `home_tidy_cli update_outside_` 3개 통과
+- AC-7: met — `home_tidy_cli update_help_` 1개, `--bin moai-cli help_rules` 16개, `--bin moai-cli operations_doc` 6개, `source_manifest_facts` 8개 통과, `moai spec check` 오류 0·경고 0. 연산 문서와 스킬 워크플로의 새 언급(`--confirm-tidy`, `--tidy-pick`, 보류 `recent_change`, `tidy-restore`)은 읽어서 확인했어요(그 언급을 읽는 테스트는 없어요).
+
+- 가드 뮤턴트 16개(뮤턴트마다 소스 수정 하나와 이름을 지정한 테스트 하나): 첫 실행에서 15개가 죽었고, `keep` 갈래 뮤턴트 1개는 살아남았어요. 테스트를 고친 뒤(`c609dfe863`)에는 그 뮤턴트에서 테스트가 exit 100 으로 실패해 뮤턴트가 죽었어요.
+- 위험 경로 실행: 보관, 빈 폴더 삭제, 복원은 임시 HOME 에서 실제 바이너리를 돌리는 테스트로 실행했어요(리더 결정 10013).
+
+레인이 범위 안에서 정한 것(노트 11230):
+
+- 미리 보기는 `keep` 을 포함한 계획 항목 전부를 보여요. 항목에는 `path`·`action`·`rule`·`reason`·`bytes`·`newest` 가 있고 보류 항목에는 `held: "recent_change"` 가 더해져요. `kind` 는 싣지 않아요.
+- 미리 보기는 `home_write::check` 를 부르지 않고(SPEC-20261127-home-write-check REQ-7) 분류한 세대를 `home_write::REFUSED` 와 비교해요. 적용 쪽은 그 검사를 불러요.
+- `--confirm-tidy` 없는 `--tidy-pick` 은 거절해요.
+- `revert.tidy` 는 보관한 것이 있을 때만 있고, `revert_order` 에서 `tidy` 가 맨 앞이에요.
+- `--confirm` 없는 실행에서 tidy 를 돌린 뒤에 switch·git hooks 단계가 실패하면 답의 그 항목에 `state: error` 로 적어요.
+
+남은 것:
+
+- 일반 터미널 화면(`src/update_tux.rs`, 이 SPEC 의 forbidden)은 tidy 미리 보기도 `tidy_result` 도 보여 주지 않아요. 미리 보기는 파이프·`--json` 답과 화면을 끈 터미널의 `tidy` 요약 줄에서, `tidy_result` 는 파이프·`--json` 답에서 보여요. 위 Risks 의 터미널 화면 "미확인"은 이 결과로 바뀌었어요.
+- 실행 기록(`src/update/run_receipt.rs`)은 tidy 를 담지 않아서, `--confirm` 과 함께 돌 때의 tidy 오류는 답의 `tidy_result` 에만 남아요.
+- 사용자의 선택이 열려 있어요(노트 11230): (a) SPEC 개정으로 화면 행을 더해요(실행 기록에 tidy 를 넣을지도 같은 개정에서 정해요). (b) 승인된 SPEC 그대로 랜딩하고 화면은 후속 카드로 해요. 기본값은 (b) 이고, (b) 면 카드 기준 3 은 연 채로 랜딩을 요청해요.
+- 계획을 계산할 수 없을 때 키를 더하지 않는 동작(REQ-1 의 failure 절)은 테스트가 없어요.
+- `--confirm-switch` 와 함께 쓰는 조합은 테스트가 없어요(not_run).
+- `--confirm` 없는 `moai update` 는 쓰기를 거절하는 HOME 이 아니면 미리 보기를 만들 때 상태 폴더를 걸어요(상한 항목 200,000개, 30초). 큰 실제 HOME 에서의 비용은 재지 않았어요.
+- Windows·Linux 는 not_run 이에요.
+- 랜딩 뒤에 랜딩 담당이 `~/.claude/skills/moai` 의 스킬 복사본을 `moai update` 로 맞추고 `diff -rq` 로 확인해야 해요.
