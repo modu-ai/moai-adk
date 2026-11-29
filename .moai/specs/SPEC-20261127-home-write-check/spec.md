@@ -245,6 +245,28 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279). 위 승인 블록은 그 선택을 이 레인이 옮겨 적은 것이에요.
 
-개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 중이에요. 조각 3~5 는 구현 전이고, AC 의 met 표시는 READY 때 줄마다 적어요. 개정 3 의 구현(AC-16~AC-22, AC-24)은 시작하지 않았어요.
+개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3~5 는 구현 전이에요.
 
-확인해 둔 빈틈(2026-11-29, `grep` 으로 verify 의 테스트 함수 이름을 셈): AC-1~AC-15 가운데 그 이름의 함수가 있는 것은 AC-4, AC-9, AC-10 뿐이에요(AC-1 의 `home_write` 는 이름 필터라 함수 수로는 판단하지 않았어요). AC-2, 3, 5~8, 11, 13~15 는 그 이름의 테스트가 없어 verify 를 적힌 대로 돌리면 고를 테스트가 없어요. 이 가운데 랜딩된 조각의 동작은 다른 이름의 테스트가 확인한 부분이 있지만, AC 별 대응은 아직 확인하지 않았어요(not_run).
+확인해 둔 빈틈(2026-11-29, `grep` 으로 verify 의 테스트 함수 이름을 셈): AC-1~AC-14 가운데 그 이름의 함수가 있는 것은 AC-4, AC-9, AC-10 뿐이에요(AC-1 의 `home_write` 는 이름 필터라 함수 수로는 판단하지 않았어요). AC-2, 3, 5~8, 11, 13, 14 는 그 이름의 테스트가 없어 verify 를 적힌 대로 돌리면 고를 테스트가 없어요. 이 가운데 랜딩된 조각의 동작은 다른 이름의 테스트가 확인한 부분이 있지만, AC 별 대응은 아직 확인하지 않았어요(not_run).
+
+### 개정 3 구현 (2026-11-29)
+
+커밋: RED `bb6daac6ad` → 구현 `f3b222dd81` → 옛 테스트 이전 `38df95e738` → operation 문서 `ba72939f79`. AC-15~AC-24 의 verify 명령을 `ba72939f79` 에서 적힌 그대로 heavy slot 안에서 돌렸고 모두 종료 0 이에요(AC-23 은 6개, 나머지는 각 1개 테스트).
+
+- AC-15: met
+- AC-16: met
+- AC-17: met
+- AC-18: met
+- AC-19: met
+- AC-20: met
+- AC-21: met
+- AC-22: met
+- AC-23: met
+- AC-24: met
+
+구현하며 드러난 것:
+
+- 정리의 `~/.moai` 잔여 항목(`moai_leftover`)은 판정이 `go` 일 때만 나오는데, `go` HOME 은 이제 정리 적용이 거절돼요. 그래서 이 항목(`cache`·`scratch`·`tmp-*` 와 빈 폴더)은 `cleanup-apply` 로는 옮겨지지 않아요(미리보기에는 보여요). `cache`·`scratch`·`tmp-*` 는 홈 이름 표에서 Go 은퇴 대상이라(`src/home_layout.rs` `GoRetires`) 홈 단계가 맡는 이름이에요(이 경로를 따로 실행해 확인하지는 않았어요, not_run). 지워지는 것은 없어요.
+- Rust 표식이 있는 `mixed` HOME 에서 홈 단계를 끝내면 판정이 `rust` 쪽이 되어 상태 폴더가 `<HOME>/.moai-cli` 에서 `<HOME>/.moai` 로 바뀌어요. 임시 HOME 으로 재 보니, 그 뒤의 미리보기에는 `switch` 부분이 없고 `.moai-cli/path/moai` 의 옛 스크립트는 그대로 남았어요. 레지스트리가 없는 `mixed` HOME 도 같게 나와서 상태 폴더 판정의 기존 동작이고, REQ-18 때문에 레지스트리가 있던 HOME 에도 적용돼요. 이 SPEC 의 AC 에는 없는 경우라 여기서 고치지 않았어요.
+- `tests/update_switch_cli.rs` 의 "홈 단계 뒤 switch 거절" 두 테스트(`a_switch_refused_after_the_home_part_*`)는 레지스트리가 남는다는 전제가 REQ-18 로 사라져, Go 항목 하나를 쓰는 프로그램을 띄워 HOME 이 거절로 남게 픽스처를 바꿨어요(단언은 그대로예요).
+- `moai update --confirm-cleanup` 은 토큰 비교 전에 검사를 해요(AC-16). 그래서 앞선 "정리 + switch 일 때만 먼저 검사" 줄은 없앴어요.
