@@ -651,10 +651,14 @@ struct Judged {
 
 /// The verdict over every case. A trigger case (the `--trigger` file, or a folder case of that
 /// kind) has to pass after; a regression case must not turn from passing to failing. Without such
-/// a reason, anything undecided or unobserved needs a person; only then is it `accept`.
+/// a reason, a person is needed when no case was judged, when anything is undecided or
+/// unobserved, or when a case still fails after; only then is it `accept`.
 fn judge(cases: &[(&Case, bool)], recorded: &BTreeMap<String, Recorded>) -> Judged {
     let none = Recorded::default();
     let (mut rejects, mut human, mut shown) = (Vec::new(), Vec::new(), Vec::new());
+    if cases.is_empty() {
+        human.push("no_case: nothing was judged".to_string());
+    }
     for (case, given) in cases {
         let runs = recorded.get(&case.id).unwrap_or(&none);
         let before = phase(&case.checks, &runs.before);
@@ -665,6 +669,8 @@ fn judge(cases: &[(&Case, bool)], recorded: &BTreeMap<String, Recorded>) -> Judg
             }
         } else if before.outcome == Outcome::Pass && after.outcome == Outcome::Fail {
             rejects.push(format!("regression: {}", case.id));
+        } else if before.outcome == Outcome::Fail && after.outcome == Outcome::Fail {
+            human.push(format!("still_failing: {}", case.id));
         }
         for (name, seen) in [("before", before), ("after", after)] {
             if seen.outcome == Outcome::Undecided {
