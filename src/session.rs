@@ -1016,7 +1016,8 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     let mut key_source: Option<&str> = None;
     let argv = match r.host.as_str() {
         "glm" => {
-            match glm_token() {
+            let shell = crate::glm_settings::Shell::host();
+            let token_variable = match glm_token() {
                 Err(b) => return Err(blocked_line(&b)),
                 Ok(None) => {
                     return Err(format!(
@@ -1025,11 +1026,23 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                 }
                 Ok(Some((_, source))) => {
                     key_source = Some(source.name());
-                    match source {
-                        KeySource::Vault(_) => notes.push("ANTHROPIC_AUTH_TOKEN comes from the moai key vault; it is passed to the host process only"),
-                        KeySource::Env => {}
-                    }
+                    // REQ-2, REQ-7: with a vault key the helper is the credential (not yet
+                    // under cmd); a token the caller exported is passed on and named as
+                    // outranking it.
+                    let from_env = source == KeySource::Env;
+                    let kept = crate::glm_settings::token_variable(from_env, shell);
+                    notes.push(if from_env {
+                        "ANTHROPIC_AUTH_TOKEN in this environment outranks the apiKeyHelper; it is passed to the host process only (unset it to use the vault key)"
+                    } else if kept {
+                        "the key comes from the moai key vault: on Windows it is also passed to the host process as ANTHROPIC_AUTH_TOKEN, because no Windows run has confirmed the apiKeyHelper; Z_AI_API_KEY is passed the same way, for the z.ai MCP server"
+                    } else {
+                        "the key comes from the moai key vault: Claude Code reads it through the apiKeyHelper, no ANTHROPIC_AUTH_TOKEN is set; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"
+                    });
+                    kept
                 }
+            };
+            if std::env::var_os(CALLER_API_KEY_VAR).is_some_and(|v| !v.is_empty()) {
+                notes.push("ANTHROPIC_API_KEY in this environment is not passed to the lane: the launcher removes it, so it never reaches the GLM endpoint");
             }
             let mut plain = r.clone();
             if plain.advisor.take().is_some() {
@@ -1037,9 +1050,32 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
             }
             notes.push("model aliases map to z.ai models for this session: opus, sonnet and fable to glm-5.4[1m], haiku to glm-5.3-flash, with the 1M context window declared");
             env_keys.extend(GLM_ENV.iter().map(|(k, _)| *k));
-            env_keys.push(GLM_TOKEN_VAR);
+            if token_variable {
+                env_keys.push(GLM_TOKEN_VAR);
+            }
             env_keys.push(GLM_MCP_KEY_VAR);
-            claude_argv(&plain, &mut notes)?
+            let mut argv = claude_argv(&plain, &mut notes)?;
+            // SPEC-20261122-glm-profile REQ-1: this lane alone gets one inline settings object
+            // (the pair list and the key-helper command, no credential value); the user's
+            // settings files and every other lane stay as they are. It goes right after the
+            // program, ahead of any positional input.
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("cannot find the running moai program: {e}"))?;
+            let helper =
+                crate::glm_settings::helper_command(&exe, crate::glm_settings::PROVIDER, shell);
+            notes.push(if helper.is_some() {
+                "--settings: one inline object holds the GLM pair list and an apiKeyHelper that runs `moai key-helper glm`; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)"
+            } else {
+                "--settings: one inline object holds the GLM pair list and no apiKeyHelper, because cmd cannot quote the path of this program safely; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)"
+            });
+            argv.splice(
+                1..1,
+                [
+                    "--settings".to_string(),
+                    crate::glm_settings::argument(&GLM_ENV, &exe, shell),
+                ],
+            );
+            argv
         }
         _ => claude_argv(r, &mut notes)?,
     };
@@ -1051,6 +1087,55 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         out["key_source"] = json!(source);
     }
     Ok(out)
+}
+
+/// The caller's own Anthropic API key variable. A GLM lane does not use it, and an inherited one
+/// is sent to the gateway with the lane's requests (SPEC-20261122-glm-profile REQ-11).
+const CALLER_API_KEY_VAR: &str = "ANTHROPIC_API_KEY";
+
+/// The environment of a GLM lane: the pair list, the token variable where the lane gets one
+/// (not even a caller's empty one otherwise), the MCP name, which carries the value as before,
+/// and never the caller's API key variable.
+fn glm_lane_env(
+    command: &mut std::process::Command,
+    token: &str,
+    source: &KeySource,
+    shell: crate::glm_settings::Shell,
+) {
+    command.envs(GLM_ENV);
+    if crate::glm_settings::token_variable(*source == KeySource::Env, shell) {
+        command.env(GLM_TOKEN_VAR, token);
+    } else {
+        command.env_remove(GLM_TOKEN_VAR);
+    }
+    command.env(GLM_MCP_KEY_VAR, token);
+    command.env_remove(CALLER_API_KEY_VAR);
+}
+
+#[cfg(test)]
+mod glm_lane_env_tests {
+    use super::{glm_lane_env, KeySource, GLM_TOKEN_VAR};
+    use crate::glm_settings::Shell;
+
+    /// What the command does with the token variable: `Some(None)` is a removal.
+    fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
+        let mut command = std::process::Command::new("unused");
+        glm_lane_env(&mut command, "synthetic", source, shell);
+        let found = command
+            .get_envs()
+            .find(|(name, _)| *name == GLM_TOKEN_VAR)
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+        found
+    }
+
+    #[test]
+    fn on_cmd_a_vault_key_lane_keeps_the_token_variable() {
+        let vault = KeySource::Vault(crate::key_vault::Scope::Shared);
+        let kept = Some(Some("synthetic".to_string()));
+        assert_eq!(token_of(&vault, Shell::Cmd), kept);
+        assert_eq!(token_of(&vault, Shell::Posix), Some(None), "REQ-2");
+        assert_eq!(token_of(&KeySource::Env, Shell::Posix), kept);
+    }
 }
 
 /// Composes and, unless `dry_run`, starts the host and waits for it to exit.
@@ -1068,14 +1153,15 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     let mut command = std::process::Command::new(program);
     command.args(&argv[1..]);
     if r.host == "glm" {
-        command.envs(GLM_ENV);
-        // The same rule as `compose`: both names carry the trimmed token, so an empty variable
-        // is replaced by the key file value and never reaches the host.
-        let (token, _) = glm_token()
+        let (token, source) = glm_token()
             .map_err(|b| blocked_line(&b))?
             .ok_or("blocked: the key changed")?;
-        command.env(GLM_TOKEN_VAR, &token);
-        command.env(GLM_MCP_KEY_VAR, &token);
+        glm_lane_env(
+            &mut command,
+            &token,
+            &source,
+            crate::glm_settings::Shell::host(),
+        );
     }
     let status = command
         .status()

@@ -242,6 +242,12 @@ pub fn resume(path: &Path, env: &MoveEnv) -> Result<Report> {
 
 /// Move the items of the journal at `path` back, last first (see the module comment).
 pub fn revert(path: &Path) -> Result<Report> {
+    revert_guarded(path, &|_| true)
+}
+
+/// [`revert`] that also asks `allowed` about each item's old place: a refused item stays where
+/// it is, is reported as a conflict and can be put back by a later revert.
+pub(crate) fn revert_guarded(path: &Path, allowed: &dyn Fn(&Path) -> bool) -> Result<Report> {
     let mut j = read_journal(path)?;
     if j.state == JournalState::Reverted {
         return Ok(report(path, &j, false));
@@ -265,7 +271,12 @@ pub fn revert(path: &Path) -> Result<Report> {
                 && entry_kind(p) == j.items[i].entry
         };
         // Ok(true): moved back; Ok(false): the rename never happened, nothing to do.
-        let back = if recorded(&to) {
+        let back = if recorded(&to) && !allowed(&from) {
+            Err((
+                ItemStatus::Conflict,
+                "destination_folder_not_allowed".into(),
+            ))
+        } else if recorded(&to) {
             destination_free(&from)
                 .and_then(|()| rename_exclusive(&to, &from))
                 .map(|()| true)

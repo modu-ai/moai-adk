@@ -104,7 +104,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "477969ab4559a5fdfcfa574bdcac00f5dddf792ab00f7475d6ac825085a3ef2a",
+      "sha256": "a731de97887561658e6c99df39f71c44f04390a057edaa3d48b108ffe91b2976",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -266,7 +266,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "8efe0a4fd011d157070777bd5f671d5670644ed5749a7c23a27485069a8642c4",
+      "sha256": "12b2b9bcd37ea745dbd740cfb0ed24937817898457ed1f807dd231afdb36cf99",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -293,7 +293,7 @@
       }
     },
     "references/internal/quality.md": {
-      "sha256": "ccdaa44ddd8d2f4019a1b420cfeeccce451096c19f6dcd635e2c44d833e69b58",
+      "sha256": "a2f0636a1451142334164d97296e01f92a1fcfacd75227ec19e0ae394d575844",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-quality",
@@ -503,7 +503,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`."
       },
-      "sha256": "047f56375f89cfb8b9e3baaccc37ce15da0ddbfdf30be133fd6b3fa6acd8b040"
+      "sha256": "826bd0a3c738e1d8a003d54d2b50f5400ec749080c524836ac1d9f035127743f"
     },
     "workflows/plan.md": {
       "sha256": "10c9373b81fc549fd178f556643af750166fb1850f27d76d8637ab7089138876",
@@ -515,7 +515,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "327d50ba2bbe1447f004c5d3cc3a45825f0430435e6a0efc536b339ea560bb8d",
+      "sha256": "2432c85a8c938372147c10dbbd652a461085684b753976a615afdf21d8564aba",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
@@ -551,7 +551,7 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "a9a394bb9bbb8b600348e05b7432fd764f625af51ac748f3fc1b7e3f81de47e1",
+      "sha256": "f56b26a297c31764330b63eee3b273408aa3a47a5600993e7b286fc2a415e0ca",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",

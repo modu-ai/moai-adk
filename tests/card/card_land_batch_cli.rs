@@ -494,6 +494,65 @@ fn batch_three_passing_heads_run_one_check_and_land_in_order() {
     assert!(join.contains(&format!("parent {}", cards[2].1)), "{join}");
 }
 
+/// `card land-batch` as the leader session, run with `folder` as the working folder.
+fn batch_in(w: &World, folder: &Path, pairs: &[(&str, &str)], check: &Path) -> Value {
+    let joined: Vec<String> = pairs.iter().map(|(c, h)| format!("{c}={h}")).collect();
+    let mut args = vec!["card", "land-batch"];
+    args.extend(joined.iter().map(String::as_str));
+    args.extend(["--by", "leader", "--project", &w.p]);
+    let mut cmd: Command = w.home.command(&args);
+    cmd.env("MOAI_GIT_BIN", &w.git_bin)
+        .env("BATCH_LOG", w.log())
+        .env("MOAI_TEST_LAND_BATCH_CHECK", check)
+        .env(SESSION_VAR, S_LEAD)
+        .stdin(Stdio::null())
+        .current_dir(folder);
+    result(&cmd.output().expect("run moai"))
+}
+
+/// A batch called from inside a linked worktree lands as asked and warns once, in the batch answer,
+/// with the path of that worktree.
+#[test]
+fn batch_from_inside_a_linked_worktree_lands_and_warns_once() {
+    let w = World::new();
+    let cards = w.two();
+    let check = w.script("check.sh", CHECK);
+    let linked = w.scripts.path().join("lander-worktree");
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+            &w.c0,
+        ],
+    );
+    let top = git(&linked, &["rev-parse", "--show-toplevel"]);
+    let r = batch_in(&w, &linked, &pairs(&cards), &check);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let warnings = r["warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no warnings: {r}"));
+    assert_eq!(warnings.len(), 1, "{r}");
+    assert!(warnings[0].as_str().unwrap().contains(&top), "{r}");
+    for head in r["landed"].as_array().unwrap() {
+        assert!(head.get("warnings").is_none(), "{r}");
+    }
+}
+
+/// From the primary checkout the batch answer carries no warning.
+#[test]
+fn batch_from_the_primary_checkout_warns_nothing() {
+    let w = World::new();
+    let cards = w.two();
+    let check = w.script("check.sh", CHECK);
+    let r = batch_in(&w, &w.project, &pairs(&cards), &check);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(r.get("warnings").is_none(), "{r}");
+}
+
 #[test]
 fn batch_a_tip_that_moved_during_the_check_is_not_reused() {
     let w = World::new();

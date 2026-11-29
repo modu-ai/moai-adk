@@ -921,8 +921,14 @@ fn generation_request(
         .unwrap_or_else(|| "project".into());
     // The project agents and skills the last generation apply recorded; a manifest without a
     // record plans none (its owned files are caught before this by `generation_step`).
-    let (native_roles, skill_projections, project_skills) =
+    let (native_roles, skill_projections, mut project_skills) =
         generation::recorded_request_lists(manifest)?.unwrap_or_default();
+    // A recorded verify skill whose run check is gone is no longer requested: the plan removes
+    // the file it wrote (an edited one stays as a conflict) instead of refusing the whole step
+    // (SPEC-20261128-run-check-recipe REQ-10).
+    if generation::run_checks(profile).is_empty() {
+        project_skills.retain(|s| s.id != generation::VERIFY_SKILL);
+    }
     Ok(GenerationRequest {
         protocol_version: 1,
         language,

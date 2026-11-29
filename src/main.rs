@@ -713,6 +713,17 @@ enum Command {
         #[arg(long)]
         read_only: bool,
     },
+    /// Print the stored provider key for Claude Code
+    ///
+    /// Print the key of the project's vault entry, else the shared one, as the one thing on
+    /// stdout (SPEC-20261122-glm-profile): the command Claude Code runs as `apiKeyHelper`.
+    /// Raw text, not the envelope. Only to a stdout that is not a terminal; a terminal, a
+    /// missing entry or a blocked entry prints nothing on stdout, one plain line on stderr
+    /// and exits 1. Never the key's length or a fingerprint.
+    KeyHelper {
+        /// The provider whose key is printed (`glm`).
+        provider: String,
+    },
     /// Print a lane's cargo folders
     ///
     /// Print a lane's build environment as shell lines (#2841): `unset CARGO_TARGET_DIR`, so
@@ -1299,6 +1310,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         | Glm(_)
         | Session { .. }
         | Statusline { .. }
+        | KeyHelper { .. }
         | LaneEnv { .. }
         | PrSelfAuditCheck { .. } => return None,
         Op(op) => op.operation(),
@@ -2621,6 +2633,30 @@ const HOOK_NON_BLOCKING_ERROR: u8 = 1;
 
 /// `pr-self-audit-check` (#2708): the Python checker's text and exit codes. With no `--file`,
 /// the body comes from stdin; a terminal on stdin is a usage error, as before.
+/// `key-helper` (SPEC-20261122-glm-profile): the key and nothing else on a stdout that is not a
+/// terminal, or one plain line on stderr, nothing on stdout and exit 1.
+fn key_helper(provider: &str) -> ExitCode {
+    use std::io::{IsTerminal as _, Write as _};
+    match moai_cli::key_vault::helper_value(provider, std::io::stdout().is_terminal()) {
+        Ok(key) => {
+            let mut out = std::io::stdout().lock();
+            if out
+                .write_all(key.as_bytes())
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                eprintln!("key-helper: the key could not be written to stdout");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(line) => {
+            eprintln!("{line}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// `lane-env` (#2841): the export lines on stdout, or the refusal on stderr with exit 1 and
 /// nothing on stdout, so the documented `e=$(…) && eval "$e"` stops and nothing is exported.
 fn lane_env(lane: &str, base: Option<&std::path::Path>) -> ExitCode {
@@ -2839,6 +2875,9 @@ pub(crate) fn main() -> ExitCode {
     if let Some(Command::PrSelfAuditCheck { reaudit, file }) = &cli.command {
         return pr_self_audit_check(*reaudit, file.as_deref());
     }
+    if let Some(Command::KeyHelper { provider }) = &cli.command {
+        return key_helper(provider);
+    }
     if let Some(Command::LaneEnv { lane, base }) = &cli.command {
         return lane_env(lane, base.as_deref());
     }
@@ -2942,7 +2981,12 @@ pub(crate) fn main() -> ExitCode {
                 "{}",
                 moai_cli::update_tux::screen(&result, moai_cli::update_tux::asked(), &view)
             );
-            ExitCode::SUCCESS
+            // The screen shows what was done and how to undo it; a part left undone exits 1.
+            if moai_cli::update::part_left_undone(&result) {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Ok(result) => {
             // A computed delta is evidence, not audit admission; only a pure replay exits 0.
@@ -2950,7 +2994,10 @@ pub(crate) fn main() -> ExitCode {
             // (SPEC-20261117-session-trailer, audit B1). A check affected answer whose `result`
             // is not PASS (FAIL or not_run) exits 1 with the answer printed as before; a
             // `--list` answer has no `result` and exits 0 (SPEC-20261125-check-affected-exit-code).
+            // An update that did one confirmed part and could not do a later one prints both and
+            // exits 1.
             let exit = if (op == "audit.delta" && result["status"] != "pure_merge")
+                || (op == "update.run" && moai_cli::update::part_left_undone(&result))
                 || (op == "trailers.check" && result["ok"] == false)
                 || (op == "check.affected"
                     && result["result"].as_str().is_some_and(|r| r != "PASS"))
@@ -3111,7 +3158,12 @@ mod tests {
         }
     }
     /// Raw-text subcommands outside the envelope (#2350); documented in interfaces.md.
-    const RAW_OUTPUT: [&str; 3] = ["statusline", "pr-self-audit-check", "lane-env"];
+    const RAW_OUTPUT: [&str; 4] = [
+        "statusline",
+        "pr-self-audit-check",
+        "lane-env",
+        "key-helper",
+    ];
 
     /// Card C-67 S1 (SPEC-20261117-headver-version AC-3): the build version is HeadVer
     /// `{head}.{yearweek}.{build}` — head from `HEADVER`, four yearweek digits, the

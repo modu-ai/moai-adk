@@ -698,6 +698,20 @@ fn project_profile_rel(root: &Path) -> String {
     crate::profile::read_rel(root)
 }
 
+/// The project skill that is built from the `run_check` answer (SPEC-20261128-run-check-recipe).
+pub(crate) const VERIFY_SKILL: &str = "prj-verify";
+
+/// The `run_check` answers that name something to run: `none` ("not yet") and an answer left at
+/// its default name nothing.
+pub(crate) fn run_checks(profile: &crate::Profile) -> Vec<String> {
+    profile
+        .decisions
+        .iter()
+        .filter(|d| d.id == "run_check" && d.source != "default" && d.value != "none")
+        .map(|d| d.value.clone())
+        .collect()
+}
+
 fn render_project_skill(
     skill: &ProjectSkill,
     language: &str,
@@ -713,9 +727,18 @@ fn render_project_skill(
             .map(|d| d.value.clone())
             .collect::<Vec<_>>()
     };
-    let sections: [(&str, &str, &str); 4] = [
+    let run_checks = run_checks(profile);
+    if skill.id == VERIFY_SKILL && run_checks.is_empty() {
+        return Err(
+            "prj-verify needs a run_check answer that names a command or a way to run the app; \
+             the profile holds none"
+                .into(),
+        );
+    }
+    let sections: [(&str, &str, &str); 6] = [
         ("test_command", "Run the tests", "시험 실행"),
         ("build_command", "Build", "빌드"),
+        ("run_check", "Run the app and check it", "앱을 돌려 확인"),
         (
             "review_blocks",
             "Review always stops",
@@ -726,6 +749,7 @@ fn render_project_skill(
             "Never change without asking first",
             "먼저 묻지 않고 바꾸지 않는 것",
         ),
+        ("done", "Done means", "끝났다는 기준"),
     ];
     let mut body = if ko {
         format!("# {}\n\n`/moai project` 인터뷰 답으로 만든 프로젝트 스킬이다. 원본은 `{source}`이다.\n", skill.id)
@@ -733,10 +757,22 @@ fn render_project_skill(
         format!("# {}\n\nProject skill built from the `/moai project` interview answers; the source is `{source}`.\n", skill.id)
     };
     for (id, en, kr) in sections {
-        for value in answer(id) {
+        let values = if id == "run_check" {
+            run_checks.clone()
+        } else {
+            answer(id)
+        };
+        for value in values {
             render_safe(&value)?;
             body.push_str(&format!("\n- {}: {value}", if ko { kr } else { en }));
         }
+    }
+    if !run_checks.is_empty() {
+        body.push_str(if ko {
+            "\n\n테스트와 빌드 뒤에 돌린다. 명령, 종료 코드와 본 것을 증거로 남기고, 시작할 수 없으면 통과가 아니라 `blocked` 로 남긴다."
+        } else {
+            "\n\nRun it after the tests and the build. Record the command, its exit code and what you saw as the evidence; when it cannot start, record `blocked`, never a pass."
+        });
     }
     body.push('\n');
     Ok(format!(

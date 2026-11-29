@@ -1054,8 +1054,15 @@ fn launched(out: &std::process::Output) -> Value {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["executed"], json!(false));
+    // A GLM lane's argv carries one inline `--settings` object (SPEC-20261122-glm-profile);
+    // the launcher tests below judge the rest of the command, so the pair is taken out.
+    if let Some(argv) = v["argv"].as_array_mut() {
+        if let Some(at) = argv.iter().position(|a| a == "--settings") {
+            argv.drain(at..=at + 1);
+        }
+    }
     v
 }
 #[test]

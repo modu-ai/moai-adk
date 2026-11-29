@@ -643,6 +643,8 @@ fn interview_question_bank_covers_the_project_axes() {
             "stack",
             "test_command",
             "build_command",
+            // How the project is run and checked; `prj-verify` is built from the answer.
+            "run_check",
             "method",
             "hosts",
             // C-69: the versioning scheme, then the one detail the pick may need.

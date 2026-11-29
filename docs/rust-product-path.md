@@ -920,19 +920,32 @@ no value is left out together with its separator.
    slash, and every icon is followed by one space (user instruction 2026-11-19,
    SPEC-20261120-statusline-line2-order; exactly one space also after the icons written with a
    variation selector, `🅱️`, `⬇️`, `🏷️` and `⏸️`, SPEC-20261122-statusline-limits-left and
-   SPEC-20261124-card-flow-icons). The first
-   line has no ahead, behind or uncommitted mark and no `🧭` item (SPEC-20261123-statusline-order-bars
-   REQ-11, the user instruction of 2026-11-23, which replaces the `↑N ↓N +N` marks and the
-   distance of SPEC-20261120-statusline-ahead and SPEC-20261123-statusline-integration-distance
-   on the screen; the git calls and the cache that count them are kept). There is no
+   SPEC-20261124-card-flow-icons). The two
+   items carry counts (revision 2 of SPEC-20261122-statusline-where, the user instruction of
+   2026-11-29): `🅱️ <integration>(🏷️ <tip>) ↑N ↓N`, where `↑N` is the commits the local
+   integration ref has and its upstream ref does not, and `↓N` the commits only the upstream ref
+   has, and `🌳 <branch> +N`, where `N` is the lines of `git status --porcelain` in the session's
+   working tree (an untracked folder is one). A zero is not written, so a clean worktree on an
+   integration branch level with its upstream shows the line without any count. The upstream is the
+   one the integration branch's `remote` and `merge` keys name in the common git directory's
+   `config` (read as a file, so included files and `config.worktree` are not followed, and a remote
+   is taken to map its branches to `refs/remotes/<remote>/<branch>`; `remote = .` names a local
+   branch); when none is configured, or its ref is missing, it is
+   `refs/remotes/origin/<integration>`, and when that ref is missing too there is no `↑↓`. Both
+   refs are read from the local repository as they are: nothing is fetched and no network is used,
+   so the counts are as new as the last fetch somebody else ran. A detached `HEAD` shows the
+   `↑↓` of the integration item and has no branch item to carry `+N`; an unreadable `HEAD` shows no
+   count. There is no `🧭` item and no distance between the checked-out branch and the integration
+   branch (SPEC-20261123-statusline-order-bars, whose REQ-11 ban on the marks the revision
+   replaces). There is no
    `💾` file-change segment (leader decision 6862179411 on #2756; the `git_status`
    option is still accepted). Forge counts that cannot be read say `⬇️ n/a 🔀 n/a`, never a zero,
    and a repository whose name the host did not give leaves the repository item out with its
    separator (SPEC-20261122-statusline-where). When the line is wider than the width budget it
-   drops the forge counts first, then the repository owner, the model version, the thinking mark
-   and the request state, then the effort and the repository, then the commit of the integration
-   item and the request; the model, the integration name and the checked-out branch stay in every
-   form. The `git_branch` option turns the repository, the integration item and the checked-out
+   drops the `↑N ↓N +N` counts first, then the forge counts, then the repository owner, the model
+   version, the thinking mark and the request state, then the effort and the repository, then the
+   commit of the integration item and the request; the model, the integration name and the
+   checked-out branch stay in every form. The `git_branch` option turns the repository, the integration item and the checked-out
    item off, and the `worktree` option turns the checked-out item off.
    The `pr` option turns its segment off.
    `▶️` and `🔃` split the cards in `active` or `review`: a card in `review` is waiting, and
@@ -1003,8 +1016,10 @@ no value is left out together with its separator.
        🤖 2.1.90 | 🗿 4.2648.0 | 📋 25 → 🔨 2 → 👀 3 → ✅ 12 | 🙋 5
        🔋 CW ░░░░░░░░░░ 8% | 🔋 7D ████░░░░░░ 41% (4d 23h)
 
-   Tests: `tests/statusline_first_line.rs` (the integration tip, the detached leader, `n/a`, no
-   marks), `tests/statusline_worktree_label.rs` (the branch and never the host name, a released
+   Tests: `tests/statusline_first_line.rs` (the integration tip, the detached leader, `n/a`),
+   `tests/statusline_counts.rs` (ahead, behind, both, changed files, all zero, no upstream, the
+   upstream order and that the counts come from local refs),
+   `tests/statusline_worktree_label.rs` (the branch and never the host name, a released
    reservation is no holder, the main checkout, the `worktree` option, the line) and the golden
    cases `a02-doc-full` and `b14-card-counts-waiting`. With both windows off and no card counts the line is empty and
    omitted like any empty line. The five-hour window stands between the two as `<battery> 5H <used>%` with its
@@ -1057,13 +1072,15 @@ main input degrades to the normal nonempty fallback; the input ceiling is 4 MiB,
 including when an oversized stream begins with otherwise valid JSON.
 
 Rendering is not read-only any more (SPEC-20261122-statusline-where). The status line
-starts `git` at most once in a render (the branch, or the short commit of a detached
-HEAD, is read from the `HEAD` file with no process), starts the detached `gh` refresh of
+starts `git` at most twice in a render: one `git status` for the changed files, and one
+`git rev-list` for the integration counts only when the integration ref and its upstream
+name different commits (the branch, the commits of both refs and the upstream setting are
+read from files with no process). It starts the detached `gh` refresh of
 the issue and pull request counts when their numbers are old, and writes a
 cache under `$TMPDIR`: `moai-statusline/<session_id>.json`, named only by the stdin
-session id, in a folder of mode 0700 and a file of mode 0600. While the cache holds the same `HEAD` text
-and the same integration branch commit and is less than ten seconds old, no `git`
-process is started; the render that writes a new file removes files older than a day, at
+session id, in a folder of mode 0700 and a file of mode 0600. While the cache holds the same `HEAD` text,
+the same integration branch commit and the same upstream commit and is less than ten seconds old,
+no `git` process is started; the render that writes a new file removes files older than a day, at
 most ten per render. The render itself waits for no network. Local git retains its
 800 ms render budget; the forge counts and their refresh are unchanged. Other
 configuration/cache sources are unchanged, and this command does not change Claude

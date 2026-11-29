@@ -621,6 +621,31 @@ fn go_cleanup_leftover(home: &Path) {
     put_go(home, "state/active-sessions.json", "[]");
 }
 
+/// [`go_cleanup_leftover`] after the home part, which retired the asset list: the write check
+/// takes this HOME, so its clean-up runs.
+fn retired_cleanup_leftover(home: &Path) {
+    go_cleanup_leftover(home);
+    let exe = Path::new(EXE);
+    let h = home.to_str().unwrap();
+    let now = "2026-11-13T00:00:00Z";
+    let args = ["home-retire-plan", "--home", h, "--now", now];
+    let plan = result(&run(exe, home, &args));
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let args = [
+        "home-retire-apply",
+        "--home",
+        h,
+        "--now",
+        now,
+        "--plan-digest",
+        digest,
+        "--permission-reference",
+        "fixture",
+    ];
+    result(&run(exe, home, &args));
+    assert!(!home.join(".moai/user-assets.json").exists());
+}
+
 /// Every file and link under HOME except the version folders, with its bytes or target.
 fn snapshot(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
@@ -665,20 +690,47 @@ fn a_cleanup_token_beside_a_switch_token_stops_before_the_cleanup_on_a_go_home()
     assert_eq!(snapshot(&home), before, "the refused run wrote something");
 }
 
-#[test]
-fn a_switch_refused_after_the_home_part_reports_what_was_written_and_the_undo() {
-    // The clean-up keeps the shared `state` name, so this mixed HOME is still refused after it.
-    let (_t, home, exe) = setup();
-    go_home_items(&home);
+/// A program started in a folder, stopped when the test drops it.
+struct Held(std::process::Child);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A mixed HOME that is still refused after its home part: a program holds `~/.moai/cache`, so
+/// that entry stays and the Go markers wait with it, while `run` still retires. `cat` waits on a
+/// pipe nobody writes to, and the later commands of the test read the real process table.
+fn hold_a_go_entry(home: &Path) -> Held {
+    go_home_items(home);
     put_go(
-        &home,
+        home,
         "moai.json",
         r#"{"schema_version":1,"generation":"moai","created_by":"moai test","project_id":"p"}"#,
     );
+    put_go(home, "run/a.pid", "x");
+    common::use_real_process_table();
+    Held(
+        Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .current_dir(home.join(".moai/cache"))
+            .spawn()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn a_switch_refused_after_the_home_part_reports_what_was_written_and_the_undo() {
+    let (_t, home, exe) = setup();
+    let _busy = hold_a_go_entry(&home);
     let p = preview(&exe, &home);
     let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
     let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
-    let r = result(&run(
+    let r = partial(&run(
         &exe,
         &home,
         &["update", "--confirm-home", &h, "--confirm-switch", &s],
@@ -700,12 +752,168 @@ fn the_home_part_and_the_switch_together_still_apply_on_a_go_home() {
     let p = preview(&exe, &home);
     let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
     let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
-    let r = result(&run(
+    let out = run(
+        &exe,
+        &home,
+        &["update", "--confirm-home", &h, "--confirm-switch", &s],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let r = result(&out);
+    assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
+    assert_eq!(r["switch_result"]["state"], json!("applied"), "{r}");
+    assert!(is_the_link(&home));
+}
+
+/// The result of a run that did not do all it was asked: the answer is printed as usual and the
+/// exit code is 1.
+fn partial(out: &Output) -> Value {
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    result(out)
+}
+
+#[test]
+fn a_switch_refused_after_the_home_part_exits_non_zero_on_the_screen() {
+    let (_t, home, exe) = setup();
+    let _busy = hold_a_go_entry(&home);
+    let p = preview(&exe, &home);
+    let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
+    let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
+    let seen = common::pty::Terminal::new(&exe)
+        .args(["update", "--confirm-home", &h, "--confirm-switch", &s])
+        .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+        .env("HOME", &home)
+        .env("LC_ALL", "C")
+        .cwd(&home)
+        .run();
+    assert_eq!(seen.code, Some(1), "{}", seen.text);
+    assert!(!seen.text.contains("\"ok\""), "not a screen: {}", seen.text);
+    assert!(
+        seen.text.contains("The switch was not made"),
+        "{}",
+        seen.text
+    );
+    assert_eq!(fs::read(moai_file(&home)).unwrap(), V1);
+}
+
+/// Gives a folder its write permission back when the test ends.
+struct Unlock(PathBuf);
+
+impl Drop for Unlock {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+fn lock(folder: PathBuf) -> Unlock {
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    Unlock(folder)
+}
+
+#[test]
+fn a_switch_error_after_the_home_part_keeps_the_home_result_and_the_undo() {
+    let (_t, home, exe) = setup();
+    go_home_items(&home);
+    let p = preview(&exe, &home);
+    let h = p["home"]["confirm_token"].as_str().unwrap().to_string();
+    let s = p["switch"]["confirm_token"].as_str().unwrap().to_string();
+    // The token still matches; the switch cannot write beside the script.
+    let _unlock = lock(moai_file(&home).parent().unwrap().to_path_buf());
+    let r = partial(&run(
         &exe,
         &home,
         &["update", "--confirm-home", &h, "--confirm-switch", &s],
     ));
     assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
+    assert!(r["revert"]["home"].as_str().is_some(), "{r}");
+    assert_eq!(r["switch_result"]["state"], json!("error"), "{r}");
+    assert!(r["switch_result"]["message"].as_str().is_some(), "{r}");
+    assert_eq!(fs::read(moai_file(&home)).unwrap(), V1);
+}
+
+/// A repository beside HOME whose pre-commit hook is the Go one, so the preview offers a
+/// `git_hooks` token from inside it.
+fn go_hook_repo(home: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let hook = "#!/bin/sh\n\
+# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + opt-in heavy gate (moai gate)\n\
+# Bypass via: SKIP_MOAI_PRECOMMIT=1 git commit\n\
+if ! MOAI_PRECOMMIT=1 moai gate; then\n    exit 1\nfi\nexit 0\n";
+    let repo = home.parent().unwrap().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    common::git::git_ok(&repo, &["init"]);
+    let hooks = repo.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(hooks.join("pre-commit"), hook).unwrap();
+    fs::set_permissions(hooks.join("pre-commit"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        hooks.join(".moai-pre-commit.sha256"),
+        format!("{:x}  pre-commit\n", Sha256::digest(hook.as_bytes())),
+    )
+    .unwrap();
+    repo
+}
+
+fn run_in(exe: &Path, home: &Path, cwd: &Path, args: &[&str]) -> Output {
+    Command::new(exe)
+        .args(args)
+        .clean_env()
+        .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+        .env("HOME", home)
+        .env("LC_ALL", "C")
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// Gives `first`, the flag of a part that runs before the git hooks, beside the git hooks token
+/// in a repository whose hooks folder takes no new entry. `key` is the preview key that holds
+/// the token of `first`.
+fn hooks_fail_after(first: &str, key: &str, prepare: fn(&Path)) -> Value {
+    let (_t, home, exe) = setup();
+    prepare(&home);
+    let repo = go_hook_repo(&home);
+    let p = result(&run_in(&exe, &home, &repo, &["update"]));
+    let t = p[key]["confirm_token"].as_str().unwrap().to_string();
+    let g = p["git_hooks"]["confirm_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _unlock = lock(repo.join(".git/hooks"));
+    let r = partial(&run_in(
+        &exe,
+        &home,
+        &repo,
+        &["update", first, &t, "--confirm-git-hooks", &g],
+    ));
+    assert_eq!(r["git_hooks_result"]["state"], json!("error"), "{r}");
+    assert!(r["git_hooks_result"]["message"].as_str().is_some(), "{r}");
+    r
+}
+
+#[test]
+fn a_git_hooks_error_after_the_switch_keeps_the_switch_result_and_the_undo() {
+    let r = hooks_fail_after("--confirm-switch", "switch", |_| {});
     assert_eq!(r["switch_result"]["state"], json!("applied"), "{r}");
-    assert!(is_the_link(&home));
+    assert!(r["revert"]["switch"].as_str().is_some(), "{r}");
+}
+
+#[test]
+fn a_git_hooks_error_after_the_cleanup_keeps_the_cleanup_result_and_the_undo() {
+    let r = hooks_fail_after("--confirm-cleanup", "cleanup", retired_cleanup_leftover);
+    assert!(r["cleanup_result"]["stamp"].as_str().is_some(), "{r}");
+    assert!(r["revert"]["cleanup"].as_str().is_some(), "{r}");
+}
+
+#[test]
+fn a_git_hooks_error_after_the_home_part_keeps_the_home_result_and_the_undo() {
+    let r = hooks_fail_after("--confirm-home", "home", go_home_items);
+    assert_eq!(r["home_result"]["state"], json!("applied"), "{r}");
+    assert!(r["revert"]["home"].as_str().is_some(), "{r}");
 }
