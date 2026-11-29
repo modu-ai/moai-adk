@@ -267,6 +267,29 @@
       "rejects": "a git subprocess in src/ without scrub_git_env"
     },
     {
+      "id": "landcore-boundary",
+      "always": true,
+      "tests": [
+        "tests/landcore_boundary_scan.rs::landing_files_start_no_process_and_hand_git_no_argument_list",
+        "tests/landcore_boundary_scan.rs::landcore_imports_no_card_or_ledger_code_and_scrubs_every_spawn"
+      ],
+      "test_targets": [
+        "landcore_boundary_scan"
+      ],
+      "rules": [
+        "tests/landcore_boundary_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/card/"
+        },
+        {
+          "prefix": "src/landcore/"
+        }
+      ],
+      "rejects": "a landing file that starts a process other than the batch check program or reaches a git runner itself, or a src/landcore file that names card or ledger code, spawns without scrub_git_env or re-exports more of run than git and git_text (SPEC-20261129-landing-engine-boundary REQ-4, REQ-5)"
+    },
+    {
       "id": "git-fixture-helper",
       "tests": [
         "tests/ac_command_lint.rs::git_fixture_calls_live_in_the_shared_helper"
