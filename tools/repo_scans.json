@@ -2,6 +2,24 @@
   "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai-cli repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
   "scans": [
     {
+      "id": "base-roles-are-the-agent-sources",
+      "tests": [
+        "src/update_cleanup.rs::tests::the_base_roles_are_the_agent_sources_of_this_build"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib the_base_roles_are_the_agent_sources_of_this_build"
+      ],
+      "rules": [
+        "src/update_cleanup.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "an agent source added or removed without the keep list of the clean-up (SPEC-20261127-home-write-check REQ-17)"
+    },
+    {
       "id": "clone-state-dir-resolved-per-clone",
       "tests": [
         "src/clone_root.rs::tests::clone_state_paths_are_resolved_per_clone"
@@ -2222,6 +2240,7 @@
         "generation_request_record",
         "generic_flow_questions",
         "go_local_reference_cli",
+        "home_retire_cli",
         "home_routing_cli",
         "home_style_cli",
         "home_style_ownership_cli",
@@ -2286,6 +2305,7 @@
         "ui_summary_terminal_cli",
         "update_adopt_cli",
         "update_always_asks",
+        "update_cleanup_cli",
         "update_closing_commit",
         "update_conflict_baseline_cli",
         "update_flat_agents_tty",
@@ -2343,6 +2363,7 @@
         "tests/generation_request_record.rs",
         "tests/generic_flow_questions.rs",
         "tests/go_local_reference_cli.rs",
+        "tests/home_retire_cli.rs",
         "tests/home_routing_cli.rs",
         "tests/home_style_cli.rs",
         "tests/home_style_ownership_cli.rs",
@@ -2404,6 +2425,7 @@
         "tests/ui_summary_terminal_cli.rs",
         "tests/update_adopt_cli.rs",
         "tests/update_always_asks.rs",
+        "tests/update_cleanup_cli.rs",
         "tests/update_closing_commit.rs",
         "tests/update_conflict_baseline_cli.rs",
         "tests/update_flat_agents_tty.rs",
