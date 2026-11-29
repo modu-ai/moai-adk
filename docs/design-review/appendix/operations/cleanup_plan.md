@@ -12,4 +12,7 @@ operation `cleanup.plan` · 코드 `src/ops/cleanup_plan.rs`, `src/update_cleanu
 - 옮기지 않는 것: 비밀 이름(`credentials*`·`.env*`·`secrets`·`gateway-auth`, 바이트를 읽지도 해시하지도 않음, `secret`), Go 실행 데이터(`claude-profiles`·`backups`·`state`·`releases`·`db`·`handoffs`·`gpt-appserver`·`backup`, `go_runtime`), 링크·특수 파일(따라가지 않음), Go 세션이 살아 있거나 판단할 수 없을 때의 모든 Go 항목(`in_use`·`in_use_unknown`). 읽을 수 없거나 망가진 manifest 는 `go_manifest_unreadable`.
 - 보지 않는 곳: `~/.codex` 와 `~/.agents` 는 나열·유지·보관 어느 것도 하지 않는다(사용자 결정 2026-11-22). 그 안의 옛 moai 파일은 홈 업데이트의 "더는 관리하지 않음" 안내만 받고, 사용자가 원하면 직접 지운다.
 - 상한: 항목 2048, 폴더 하나의 항목 4096·바이트 64 MiB·깊이 32. 넘으면 그 무리는 `over_limit` 로 남긴다(항목 상한을 넘으면 `truncated` 이고 아무것도 옮기지 않는다).
+- 홈 단계가 Go 목록을 은퇴시킨 뒤에는(`~/.moai/user-assets.json` 없음), 이 HOME 의 은퇴 기록 중 그 목록을 옮기고 되돌리지 않은 가장 새 것의 사본(`~/.moai-go-retired/<stamp>/user-assets.json`)으로 증명한다. 링크·크기 초과·읽을 수 없는 사본은 아무것도 증명하지 않는다.
+- 이 빌드가 설치하는 skill 폴더(`moai-html-report`)와 에이전트(`moai-{audit,docs,impl,plan,research}.md`)는 목록이 무엇이라 하든 `installed_by_this_build` 로 남긴다.
+- 미리보기는 거절 HOME 에서도 목록과 토큰을 보여 준다. 적용은 거절된다(`cleanup-apply`).
 - `confirm_token`: `cleanup:` 과 archive 항목의 `path\tdigest\n`(경로 순) sha256 앞 16자. archive 항목이 없으면 `null`.
