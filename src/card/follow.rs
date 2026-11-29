@@ -24,10 +24,12 @@
 //! is not caught (SPEC-20261125-land-checked-out-branch, Risks).
 
 use super::landed;
+use crate::landcore::worktree as ops;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -83,9 +85,9 @@ fn refusal(reason: impl std::fmt::Display, next: &str) -> String {
     format!("{reason}; {next}")
 }
 
-/// `git` in `tree`: the stdout on success, git's message on failure.
-fn run(tree: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = landed::git(tree, args)?;
+/// A git operation's stdout on success, git's message on failure.
+fn run(out: Result<Output>) -> Result<Vec<u8>> {
+    let out = out?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -93,15 +95,13 @@ fn run(tree: &Path, args: &[&str]) -> Result<Vec<u8>> {
     }
 }
 
-fn text(tree: &Path, args: &[&str]) -> Result<String> {
-    Ok(String::from_utf8_lossy(&run(tree, args)?)
-        .trim()
-        .to_string())
+fn text(out: Result<Output>) -> Result<String> {
+    Ok(String::from_utf8_lossy(&run(out)?).trim().to_string())
 }
 
-/// Whether a git command that answers by its exit code (`--quiet`) exits 0.
-fn quiet(tree: &Path, args: &[&str]) -> Result<bool> {
-    Ok(landed::git(tree, args)?.status.success())
+/// Whether a git operation that answers by its exit code (`--quiet`) exits 0.
+fn quiet(out: Result<Output>) -> Result<bool> {
+    Ok(out?.status.success())
 }
 
 /// `a, b, c and 2 more` for the paths of a refusal.
@@ -150,7 +150,7 @@ const PENDING: [&str; 9] = [
 /// checkout and entries git is told not to look at.
 fn check_state(tree: &Path, tip: &str, branch: &str) -> Result<()> {
     let at = tree.display();
-    let head = text(tree, &["rev-parse", "HEAD"]).map_err(|why| {
+    let head = text(ops::head(tree)).map_err(|why| {
         refusal(
             format!("HEAD of {at} cannot be read ({why})"),
             "repair that worktree and run the call again",
@@ -162,7 +162,7 @@ fn check_state(tree: &Path, tip: &str, branch: &str) -> Result<()> {
             "read the tip again and run the call again",
         ));
     }
-    let git_dir = text(tree, &["rev-parse", "--absolute-git-dir"]).map_err(|why| {
+    let git_dir = text(ops::git_dir(tree)).map_err(|why| {
         refusal(
             format!("the git folder of {at} cannot be read ({why})"),
             "repair that worktree and run the call again",
@@ -179,7 +179,7 @@ fn check_state(tree: &Path, tip: &str, branch: &str) -> Result<()> {
             "finish or abort it there (merge, rebase, cherry-pick, revert or bisect --abort/--reset, or remove a stale index.lock), then run the call again",
         ));
     }
-    if text(tree, &["config", "--get", "core.sparseCheckout"]).is_ok_and(|v| v == "true") {
+    if text(ops::sparse_checkout(tree)).is_ok_and(|v| v == "true") {
         return Err(refusal(
             format!("{at} uses a sparse checkout"),
             "the follow step does not support it: run `git sparse-checkout disable` there and run the call again",
@@ -192,7 +192,7 @@ fn check_state(tree: &Path, tip: &str, branch: &str) -> Result<()> {
 /// a skip-worktree entry (`S`), an assume-unchanged entry (a lower-case tag) and any other state.
 fn check_entry_tags(tree: &Path) -> Result<()> {
     let at = tree.display();
-    let tagged = run(tree, &["ls-files", "-v", "-z"])?;
+    let tagged = run(ops::entry_tags(tree))?;
     let (mut unmerged, mut skipped, mut assumed, mut other) = (vec![], vec![], vec![], vec![]);
     for entry in tagged.split(|b| *b == 0).filter(|e| e.len() > 2) {
         let path = String::from_utf8_lossy(&entry[2..]).into_owned();
@@ -240,16 +240,7 @@ fn check_entry_tags(tree: &Path) -> Result<()> {
 /// The tracked changes of the worktree: a staged change, an unstaged change or a deleted tracked
 /// file, one path each (untracked files are not counted).
 fn tracked_changes(tree: &Path) -> Result<Vec<String>> {
-    let out = run(
-        tree,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=no",
-            "--no-renames",
-        ],
-    )?;
+    let out = run(ops::tracked_status(tree))?;
     Ok(out
         .split(|b| *b == 0)
         .filter(|entry| entry.len() > 3)
@@ -261,10 +252,7 @@ fn tracked_changes(tree: &Path) -> Result<Vec<String>> {
 /// each. `git diff` compares content for an entry whose stat data differs (a file rewritten with
 /// the same bytes); the plumbing `diff-files` would call it changed and never refreshes.
 fn unstaged_changes(tree: &Path) -> Result<Vec<String>> {
-    let out = run(
-        tree,
-        &["diff", "--name-only", "-z", "--no-ext-diff", "--no-renames"],
-    )?;
+    let out = run(ops::unstaged_names(tree))?;
     Ok(out
         .split(|b| *b == 0)
         .filter(|path| !path.is_empty())
@@ -325,19 +313,7 @@ struct Change {
 
 /// The paths `from..to` changes, without rename detection.
 fn changes(tree: &Path, from: &str, to: &str) -> Result<Vec<Change>> {
-    let out = run(
-        tree,
-        &[
-            "diff-tree",
-            "-r",
-            "--raw",
-            "-z",
-            "--no-renames",
-            "--no-abbrev",
-            from,
-            to,
-        ],
-    )?;
+    let out = run(ops::raw_changes(tree, from, to))?;
     let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
     let mut found = Vec::new();
     while let Some(meta) = fields.next() {
@@ -370,7 +346,7 @@ fn changes(tree: &Path, from: &str, to: &str) -> Result<Vec<Change>> {
 
 /// Every path the commit `from` tracks.
 fn tracked_paths(tree: &Path, from: &str) -> Result<Vec<String>> {
-    let out = run(tree, &["ls-tree", "-r", "--name-only", "-z", from])?;
+    let out = run(ops::tracked_names(tree, from))?;
     Ok(out
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
@@ -437,16 +413,8 @@ fn in_the_way(
             )));
         }
         let mut strangers: Vec<String> = Vec::new();
-        for flags in [&["--others"][..], &["--others", "--ignored"][..]] {
-            let mut args = vec![
-                "--literal-pathspecs",
-                "ls-files",
-                "-z",
-                "--exclude-standard",
-            ];
-            args.extend_from_slice(flags);
-            args.extend_from_slice(&["--", path]);
-            let out = run(tree, &args)?;
+        for ignored in [false, true] {
+            let out = run(ops::untracked_under(tree, path, ignored))?;
             strangers.extend(
                 out.split(|b| *b == 0)
                     .filter(|p| !p.is_empty())
@@ -534,7 +502,7 @@ fn stands_on_added_paths(tree: &Path, all: &[Change], from: &str) -> Result<Vec<
 /// The dry run of the two-tree merge the follow step makes: git's own refusal of a local file at
 /// an added path or of a changed path that is not up to date.
 fn dry_run(tree: &Path, from: &str, to: &str) -> Result<()> {
-    run(tree, &["read-tree", "-m", "-u", "-n", from, to])
+    run(ops::read_tree_dry_run(tree, from, to))
         .map(|_| ())
         .map_err(|why| {
             refusal(
@@ -577,7 +545,7 @@ pub fn apply(plan: &Plan) -> Result<()> {
     // `read-tree` overwrites an ignored file at an added path without a word, and the ledger
     // rows, the scans and the branch move came after the plan: read the added paths again now.
     check_paths(&plan.tree, &plan.from, &plan.to)?;
-    run(&plan.tree, &["read-tree", "-m", "-u", &plan.from, &plan.to]).map_err(|why| {
+    run(ops::read_tree(&plan.tree, &plan.from, &plan.to)).map_err(|why| {
         format!(
             "the worktree {at} could not follow the move from {} to {} ({why})",
             plan.from, plan.to
@@ -602,17 +570,7 @@ pub fn apply(plan: &Plan) -> Result<()> {
 
 /// The paths where the index differs from the tree of `commit`.
 fn staged_differences(tree: &Path, commit: &str) -> Result<Vec<String>> {
-    let out = run(
-        tree,
-        &[
-            "diff-index",
-            "--cached",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            commit,
-        ],
-    )?;
+    let out = run(ops::staged_names(tree, commit))?;
     Ok(out
         .split(|b| *b == 0)
         .filter(|path| !path.is_empty())
@@ -676,10 +634,10 @@ pub fn rerun_from(
         return Ok(Rerun::Nothing(none()));
     };
     let tip = landed::tip_of(project, branch)?;
-    if old == tip || quiet(&tree, &["diff-index", "--cached", "--quiet", &tip])? {
+    if old == tip || quiet(ops::index_equals(&tree, &tip))? {
         return Ok(Rerun::Nothing(answer(Some(&tree), "none", old, &tip, None)));
     }
-    if !quiet(&tree, &["diff-index", "--cached", "--quiet", old])? {
+    if !quiet(ops::index_equals(&tree, old))? {
         // The branch moved and the landing is done, so the card closes; the worktree is left as
         // it is and the answer says how its owner brings it along (REQ-13).
         // `git reset --hard` also overwrites a file no commit tracks (ignored or not) that stands

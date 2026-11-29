@@ -52,7 +52,8 @@ pub fn path(home: &Path) -> PathBuf {
 /// The folder every backup of an update is made in: `<HOME>/.moai/backups`, whichever folder
 /// [`path`] gives for the state (SPEC-20261125-update-conflict-baseline revision 3, REQ-17).
 /// The earlier `~/.moai-cli` was retired by the user, so nothing new is written there; a backup it
-/// already holds stays and is only read ([`crate::recovery`]). The folder is not created here.
+/// already holds stays where it is, and the recovery ([`crate::recovery`]) neither reads nor
+/// offers it (SPEC-20261123-home-state-retire REQ-18). The folder is not created here.
 /// `Err` says why this HOME cannot take a backup: its `.moai` is a link or holds another
 /// generation's state (verdict `go`, `mixed`, `interrupted` or `refuse`), which is never written
 /// into. Reads only.

@@ -17,19 +17,19 @@
 //! The git proofs need the integration branch ([`integration_branch`]: the record in the common
 //! git folder, then the profile's NeXT-Flow value). Without it (or when git cannot read it) only the
 //! recorded proofs are used and the answer says so in `landing`. Every git
-//! command runs through `scrub_git_env` and takes its program from `MOAI_GIT_BIN` when that is
-//! set, like the other card commands; all of them are read-only except [`move_branch`], the one
-//! reference update of `card land` (SPEC-20261121-card-land).
+//! command is an operation of `crate::landcore`, whose runner goes through `scrub_git_env` and
+//! takes its program from `MOAI_GIT_BIN` when that is set; all of them are read-only except
+//! [`move_branch`], the one reference update of `card land` (SPEC-20261121-card-land).
 
 use super::input;
 use super::spec_link;
+use crate::landcore;
 use crate::ledger::workflow::{self, Next, SkipReason};
 use crate::ledger::LedgerError;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
 
 /// The most commits one trailer pass reads from the tip.
 pub const COMMIT_LIMIT: usize = 20_000;
@@ -103,20 +103,8 @@ pub fn absent_json() -> Value {
 
 // ---- git ---------------------------------------------------------------------------------------
 
-/// One read-only git command in `project`.
-pub(super) fn git(project: &Path, args: &[&str]) -> Result<Output, String> {
-    // `MOAI_GIT_BIN` names the git program for a runner whose child carries no `PATH`.
-    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string());
-    let mut cmd = Command::new(program);
-    crate::identity::scrub_git_env(&mut cmd);
-    cmd.arg("--no-optional-locks")
-        .arg("-C")
-        .arg(project)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("git could not run: {e}"))
-}
+/// The runner for the card commands outside the landing files.
+pub(super) use crate::landcore::git;
 
 /// The integration branch of the repository, or the reason there is none: the record in the
 /// common git folder first (one value for every worktree, SPEC-20261121-ref-guard), and for a
@@ -165,7 +153,7 @@ pub fn branch_ref(branch: &str) -> Result<String, String> {
 pub fn tip_of(project: &Path, branch: &str) -> Result<String, String> {
     let full = branch_ref(branch)?;
     let spec = format!("{full}^{{commit}}");
-    let out = git(project, &["rev-parse", "--verify", "--quiet", &spec])?;
+    let out = landcore::verify(project, &spec)?;
     let tip = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() && crate::gate::is_full_sha(&tip) {
         Ok(tip)
@@ -191,7 +179,7 @@ pub enum TipOverlap {
 pub fn tip_overlap(project: &Path, head: &str) -> TipOverlap {
     let names = |from: &str, to: &str| -> Result<Vec<String>, String> {
         let range = format!("{from}..{to}");
-        let out = git(project, &["diff", "--name-only", &range])?;
+        let out = landcore::diff_names(project, &range)?;
         if !out.status.success() {
             return Err(format!("git diff {range} failed"));
         }
@@ -203,7 +191,7 @@ pub fn tip_overlap(project: &Path, head: &str) -> TipOverlap {
     let run = || -> Result<Vec<String>, String> {
         let branch = integration_branch(project)?;
         let tip = tip_of(project, &branch)?;
-        let out = git(project, &["merge-base", &tip, head])?;
+        let out = landcore::merge_base(project, &tip, head)?;
         let base = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !out.status.success() || !crate::gate::is_full_sha(&base) {
             return Err(format!("no merge base of {head} and the tip of {branch}"));
@@ -224,8 +212,7 @@ pub fn tip_overlap(project: &Path, head: &str) -> TipOverlap {
 /// The text of `path` (relative to the project folder) as `commit` holds it, or `None` when the
 /// commit has no such file.
 pub fn show_at(project: &Path, commit: &str, path: &str) -> Result<Option<String>, String> {
-    let spec = format!("{commit}:./{path}");
-    let out = git(project, &["show", &spec])?;
+    let out = landcore::show_file(project, commit, path)?;
     if out.status.success() {
         Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
     } else {
@@ -248,11 +235,11 @@ pub fn contained(project: &Path, head: &str, tip: &str) -> Result<Containment, S
         return Ok(Containment::NotACommit);
     }
     let spec = format!("{head}^{{commit}}");
-    let known = git(project, &["rev-parse", "--verify", "--quiet", &spec])?;
+    let known = landcore::verify(project, &spec)?;
     if !known.status.success() {
         return Ok(Containment::NotACommit);
     }
-    let out = git(project, &["merge-base", "--is-ancestor", head, tip])?;
+    let out = landcore::is_ancestor(project, head, tip)?;
     match out.status.code() {
         Some(0) => Ok(Containment::Inside),
         Some(1) => Ok(Containment::Outside),
@@ -261,31 +248,6 @@ pub fn contained(project: &Path, head: &str, tip: &str) -> Result<Containment, S
             String::from_utf8_lossy(&out.stderr).trim()
         )),
     }
-}
-
-/// One read-only git command in `project` that reads `input` on its standard input.
-fn git_with_stdin(project: &Path, args: &[&str], input: &str) -> Result<Output, String> {
-    use std::io::Write;
-    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string());
-    let mut cmd = Command::new(program);
-    crate::identity::scrub_git_env(&mut cmd);
-    let mut child = cmd
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(project)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("git could not run: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // A write error means git has exited; its status says why.
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    child
-        .wait_with_output()
-        .map_err(|e| format!("git could not run: {e}"))
 }
 
 /// [`contained`] for many heads in two git commands instead of two per head: one
@@ -316,7 +278,7 @@ pub fn contained_many(
         return Ok(answer);
     }
     let input: String = asked.iter().map(|h| format!("{h}^{{commit}}\n")).collect();
-    let checked = git_with_stdin(project, &["cat-file", "--batch-check"], &input)?;
+    let checked = landcore::batch_check(project, &input)?;
     if !checked.status.success() {
         return Err(format!(
             "git could not tell which heads are commits: {}",
@@ -337,10 +299,7 @@ pub fn contained_many(
     if known.is_empty() {
         return Ok(answer);
     }
-    let mut args: Vec<&str> = vec!["rev-list"];
-    args.extend(known.iter().copied());
-    args.extend(["--not", tip]);
-    let listed = git(project, &args)?;
+    let listed = landcore::rev_list_not(project, &known, tip)?;
     if !listed.status.success() {
         return Err(format!(
             "git could not tell which heads are inside {tip}: {}",
@@ -376,7 +335,7 @@ pub enum Standing {
 /// ancestor of the candidate, the oldest commit of `git rev-list --first-parent <tip>..<candidate>`
 /// has the tip as its first parent exactly when the tip is on the first-parent line.
 pub fn standing(project: &Path, candidate: &str, tip: &str) -> Result<Standing, String> {
-    let inside = git(project, &["merge-base", "--is-ancestor", candidate, tip])?;
+    let inside = landcore::is_ancestor(project, candidate, tip)?;
     match inside.status.code() {
         Some(0) => return Ok(Standing::Inside),
         Some(1) => {}
@@ -388,7 +347,7 @@ pub fn standing(project: &Path, candidate: &str, tip: &str) -> Result<Standing, 
         }
     }
     let range = format!("{tip}..{candidate}");
-    let listed = git(project, &["rev-list", "--first-parent", &range])?;
+    let listed = landcore::first_parent_list(project, &range)?;
     if !listed.status.success() {
         return Err(format!(
             "git could not list {range}: {}",
@@ -399,10 +358,7 @@ pub fn standing(project: &Path, candidate: &str, tip: &str) -> Result<Standing, 
     let Some(oldest) = text.lines().last().map(str::trim).filter(|l| !l.is_empty()) else {
         return Ok(Standing::Stale);
     };
-    let parent = git(
-        project,
-        &["rev-parse", "--verify", "--quiet", &format!("{oldest}^1")],
-    )?;
+    let parent = landcore::verify(project, &format!("{oldest}^1"))?;
     let parent = String::from_utf8_lossy(&parent.stdout).trim().to_string();
     Ok(if parent == tip {
         Standing::OnTip
@@ -413,7 +369,7 @@ pub fn standing(project: &Path, candidate: &str, tip: &str) -> Result<Standing, 
 
 /// The paths of the worktrees that have `full_ref` (a `refs/heads/…` name) checked out.
 pub fn checked_out_at(project: &Path, full_ref: &str) -> Result<Vec<String>, String> {
-    let out = git(project, &["worktree", "list", "--porcelain"])?;
+    let out = landcore::worktree::list(project)?;
     if !out.status.success() {
         return Err(format!(
             "git could not list the worktrees: {}",
@@ -452,7 +408,7 @@ pub fn move_branch(
     old: &str,
     message: &str,
 ) -> Result<RefMove, String> {
-    let out = git(project, &["update-ref", "-m", message, full_ref, new, old])?;
+    let out = landcore::update_ref(project, message, full_ref, new, old)?;
     if out.status.success() {
         Ok(RefMove::Moved)
     } else {
@@ -470,19 +426,7 @@ pub fn dropped_by(
     base: &str,
     limit: usize,
 ) -> Result<Vec<String>, String> {
-    let max = format!("--max-count={limit}");
-    let out = git(
-        project,
-        &[
-            "log",
-            &max,
-            "--format=%H %s",
-            "--end-of-options",
-            tip,
-            &format!("^{base}"),
-            "--",
-        ],
-    )?;
+    let out = landcore::log_subjects(project, tip, base, limit)?;
     if !out.status.success() {
         return Err(format!(
             "git could not list the commits of {tip} that are not in {base}: {}",
@@ -499,18 +443,7 @@ pub fn dropped_by(
 /// The `Moai-Spec` trailers of the commits reachable from `tip`, newest first, in one pass: each
 /// SPEC id with the newest commit that names it, and whether the pass stopped at the limit.
 fn trailer_commits(project: &Path, tip: &str) -> Result<(BTreeMap<String, String>, bool), String> {
-    let limit = format!("--max-count={COMMIT_LIMIT}");
-    let out = git(
-        project,
-        &[
-            "log",
-            &limit,
-            "--format=%H%x1f%(trailers:key=Moai-Spec,valueonly,separator=%x1e)",
-            "--end-of-options",
-            tip,
-            "--",
-        ],
-    )?;
+    let out = landcore::log_spec_trailers(project, tip, COMMIT_LIMIT)?;
     if !out.status.success() {
         return Err(format!(
             "git could not read the history of {tip}: {}",

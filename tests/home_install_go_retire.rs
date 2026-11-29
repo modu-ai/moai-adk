@@ -159,7 +159,8 @@ fn ledger_plan(f: &Fx) -> Value {
 }
 
 /// The refusal `registration_blocked` gives: the action, the problem and a message that names no
-/// removed command and the real way out.
+/// removed command and the real way out (the other entries leave `~/.moai`). `moai update` and
+/// its `--confirm-home` step are no way out: that step is not shown for an `unknown` HOME.
 fn assert_blocked(label: &str, p: &Value) {
     assert_eq!(p["action"], json!("blocked"), "{label}: {p}");
     assert_eq!(p["problem"], json!("home_not_ready"), "{label}: {p}");
@@ -171,8 +172,13 @@ fn assert_blocked(label: &str, p: &Value) {
         "{label}: {message}"
     );
     assert!(
-        message.contains("moai update") && message.contains("--confirm-home"),
+        message.contains("move the other entries out of ~/.moai (keep `projects`)")
+            && message.contains("run the command again"),
         "{label}: the message names no way out: {message}"
+    );
+    assert!(
+        !message.contains("--confirm-home") && !message.contains("moai update"),
+        "{label}: the message names a way out that does not clear the refusal: {message}"
     );
     assert!(
         !message.contains("home-install"),
@@ -341,6 +347,30 @@ fn ledger_apply(f: &Fx, digest: &str) -> Value {
         "--permission-reference",
         PERM,
     ])
+}
+
+#[test]
+fn moving_the_other_entries_aside_clears_the_refusal() {
+    // The way out the refusal names: every entry but `projects` leaves `~/.moai`, and nothing is
+    // deleted. The verdict stays `unknown`, so the move alone is what clears the refusal.
+    let f = fx(false);
+    write(&f.home, ".moai/projects/other/note.txt", "x\n");
+    let blocked = ledger_plan(&f);
+    assert_eq!(blocked["action"], json!("blocked"), "{blocked}");
+    let aside = f.home.join("aside");
+    fs::create_dir(&aside).unwrap();
+    let others: Vec<_> = fs::read_dir(f.home.join(".moai"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != "projects")
+        .collect();
+    assert!(!others.is_empty(), "the fixture holds nothing to move");
+    for n in others {
+        fs::rename(f.home.join(".moai").join(&n), aside.join(&n)).unwrap();
+    }
+    assert_eq!(generation(&f), "unknown");
+    let ready = ledger_plan(&f);
+    assert_eq!(ready["action"], json!("register"), "{ready}");
 }
 
 #[test]
