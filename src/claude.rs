@@ -49,7 +49,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_GROUP_KILLER: &str = "/bin/kill";
 
 /// Outcome of the `claude --version` probe.
-enum VersionProbe {
+pub(crate) enum VersionProbe {
     Found((u32, u32, u32)),
     NoVersion,
     TimedOut { group_signal_sent: bool },
@@ -72,6 +72,13 @@ fn stop_version_probe(child: &mut std::process::Child, _group_kill_program: &Pat
     group_signal_sent
 }
 
+/// Stops a child that was started in its own process group (`process_group(0)`) and has run out
+/// of time: the group is signalled before the leader is reaped, as the version probe does, so a
+/// descendant does not outlive it. Returns whether the signal command acknowledged the request.
+pub(crate) fn stop_process_group(child: &mut std::process::Child) -> bool {
+    stop_version_probe(child, Path::new(VERSION_GROUP_KILLER))
+}
+
 fn timeout_reason(group_signal_sent: bool) -> &'static str {
     if group_signal_sent {
         "claude --version timed out after 5 s; process-group SIGKILL was acknowledged"
@@ -80,11 +87,166 @@ fn timeout_reason(group_signal_sent: bool) -> &'static str {
     }
 }
 
+/// The native install command of Claude Code for Windows PowerShell (https://code.claude.com/docs/en/setup.md,
+/// "Install Claude Code", read 2026-11-28).
+pub const WINDOWS_INSTALL_COMMAND: &str = "irm https://claude.ai/install.ps1 | iex";
+
+/// The last part of a path as text, split at `/` and at `\`, so a Windows path is read the same
+/// way on every platform.
+fn leaf(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// The endings a path's last part can have for Windows, lower-cased: Windows drops the trailing
+/// dots and spaces of a file name (`claude.cmd.` is `claude.cmd`), and a data stream
+/// (`claude.cmd:s`, `claude.cmd::$DATA`) names the file before the colon, so the part is read
+/// both whole and cut at its first colon.
+fn endings(path: &str) -> [Option<String>; 2] {
+    let leaf = leaf(path);
+    let read = |part: &str| {
+        part.trim_end_matches(['.', ' '])
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+    };
+    [read(leaf), read(leaf.split(':').next().unwrap_or(leaf))]
+}
+
+/// What a name is on Windows: a shim when any reading of it ends in `.cmd` or `.bat` (a shim
+/// wins over an `.exe` ending, as in `x.exe:y.cmd`), a native executable when one ends in
+/// `.exe`, anything else otherwise.
+#[derive(PartialEq)]
+enum Kind {
+    Shim,
+    Exe,
+    Other,
+}
+
+fn kind(path: &str) -> Kind {
+    let read = endings(path);
+    let any = |wanted: &[&str]| read.iter().flatten().any(|e| wanted.contains(&e.as_str()));
+    if any(&["cmd", "bat"]) {
+        Kind::Shim
+    } else if any(&["exe"]) {
+        Kind::Exe
+    } else {
+        Kind::Other
+    }
+}
+
+fn refuse_quote(shown: &str) -> String {
+    format!(
+        "refusing to start {shown}: the name holds a quote, which cmd.exe would read again; use \
+         the path of a native claude.exe, installed with `{WINDOWS_INSTALL_COMMAND}`"
+    )
+}
+
+fn refuse_shim(shown: &str) -> String {
+    format!(
+        "refusing to start {shown}: Windows runs .bat and .cmd files through cmd.exe, which cannot \
+         escape arguments safely; install Claude Code natively with `{WINDOWS_INSTALL_COMMAND}` \
+         (https://code.claude.com/docs/en/agent-sdk/troubleshooting.md, \"Refusing to execute batch \
+         script\")"
+    )
+}
+
+/// The program moai starts for Claude Code (SPEC-20261122-host-small-fixes REQ-1, REQ-2).
+///
+/// On Windows only a native `claude.exe` is started, never a `.cmd` or `.bat` file: a name that
+/// holds a quote is refused; a name that ends in `.cmd` or `.bat`, read as Windows reads it (see
+/// [`endings`]), is refused; a name that ends in `.exe` is kept; for any other name
+/// `files` (what it resolves to, in search order, see [`candidates_in`]) decides: the first
+/// `.exe` wins whatever shims come before it, a list with only shims is refused, and an empty
+/// list leaves the name to the start itself, whose error names it. On every other target the
+/// name is returned as given. The target is an argument so every branch runs on every platform.
+pub fn choose_program(name: &str, windows: bool, files: &[PathBuf]) -> Result<PathBuf> {
+    if !windows {
+        return Ok(PathBuf::from(name));
+    }
+    if name.contains('"') {
+        return Err(refuse_quote(name));
+    }
+    match kind(name) {
+        Kind::Shim => return Err(refuse_shim(name)),
+        Kind::Exe => return Ok(PathBuf::from(name)),
+        Kind::Other => {}
+    }
+    let mut shim: Option<&PathBuf> = None;
+    for file in files {
+        match kind(&file.to_string_lossy()) {
+            Kind::Exe => return Ok(file.clone()),
+            Kind::Shim => shim = shim.or(Some(file)),
+            Kind::Other => {}
+        }
+    }
+    match shim {
+        Some(file) => Err(refuse_shim(&file.to_string_lossy())),
+        None => Ok(PathBuf::from(name)),
+    }
+}
+
+/// The files `name` can resolve to, in search order, that exist: for a bare name each folder of
+/// `dirs` in turn, for a name with a folder part the folder it names; in each place `.exe`, then
+/// `.cmd`, then `.bat` is tried (the official pages do not state the order Windows uses, so this
+/// is moai's own: a native executable first). A longer name that only starts like `name` is not
+/// mistaken for it, and a folder named like a file does not count.
+pub fn candidates_in(dirs: &[PathBuf], name: &str) -> Vec<PathBuf> {
+    let bases: Vec<String> = if name.contains(['/', '\\']) {
+        vec![name.to_string()]
+    } else {
+        dirs.iter()
+            .map(|d| d.join(name).to_string_lossy().into_owned())
+            .collect()
+    };
+    let mut found = Vec::new();
+    for base in bases {
+        for ending in ["exe", "cmd", "bat"] {
+            let candidate = PathBuf::from(format!("{base}.{ending}"));
+            if candidate.is_file() {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+/// The folders of a `PATH` value, in order, without the empty entries (`;;`, a trailing `;`):
+/// an empty entry is not a folder, would read as the current folder, and `resolve_program` of
+/// `src/headless_run.rs` skips it too. A relative entry such as `.` stays, as on Windows.
+pub fn path_dirs(path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .collect()
+}
+
+/// [`start_program`] with the target and the `PATH` value as arguments, so every branch runs on
+/// every platform: off Windows the name as given; on Windows [`choose_program`] over the files
+/// the `PATH` folders hold for the name.
+pub fn start_program_in(
+    name: &str,
+    windows: bool,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf> {
+    if !windows {
+        return Ok(PathBuf::from(name));
+    }
+    let dirs = path.map(path_dirs).unwrap_or_default();
+    choose_program(name, true, &candidates_in(&dirs, name))
+}
+
+/// What both places that start Claude Code call: the program for `name` on this platform.
+pub fn start_program(name: &str) -> Result<PathBuf> {
+    start_program_in(name, cfg!(windows), std::env::var_os("PATH").as_deref())
+}
+
 /// `claude --version` with a fixed argv, bounded by `VERSION_TIMEOUT`. The probe runs in
 /// its own process group; timeout cleanup signals the group before reaping its
 /// leader and reports whether the system signal command acknowledged the request.
-fn claude_version() -> VersionProbe {
-    let mut cmd = Command::new("claude");
+pub(crate) fn claude_version() -> VersionProbe {
+    // On Windows a `.cmd` or `.bat` file is never started (REQ-1, REQ-2): no version is read.
+    let Ok(program) = start_program("claude") else {
+        return VersionProbe::NoVersion;
+    };
+    let mut cmd = Command::new(program);
     cmd.arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

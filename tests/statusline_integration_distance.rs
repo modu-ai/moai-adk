@@ -1,8 +1,9 @@
-//! The lane branch is still measured against the integration branch, whatever upstream the
-//! checked-out branch has configured itself (SPEC-20261123-statusline-integration-distance), but the
-//! numbers are not on the screen since SPEC-20261123-statusline-order-bars REQ-11: the first line
-//! holds the integration item with its tip and the checked-out branch, and no `🧭`, `↑`, `↓` or
-//! `+N`. The cases run the real binary against a real repository in a temporary folder with the
+//! The checked-out branch is not measured against the integration branch, and its own upstream
+//! changes nothing: the first line holds the integration item with its tip and the checked-out
+//! branch, and no `🧭`. The `↑ ↓` of the line belong to the integration ref and its upstream
+//! (revision 2 of SPEC-20261122-statusline-where, which supersedes the lane distance of
+//! SPEC-20261123-statusline-integration-distance), so a repository without that upstream shows
+//! none. The cases run the real binary against a real repository in a temporary folder with the
 //! real `git`.
 #![cfg(unix)]
 
@@ -45,6 +46,13 @@ impl Fixture {
         };
         f.commit("base");
         let state = moai_cli::state_root::path(&f.project, "");
+        // The state folder is not a changed file of these fixtures.
+        fs::create_dir_all(f.project.join(".git/info")).unwrap();
+        fs::write(
+            f.project.join(".git/info/exclude"),
+            format!("/{}/\n", state.file_name().unwrap().to_str().unwrap()),
+        )
+        .unwrap();
         fs::create_dir_all(&state).unwrap();
         fs::write(
             state.join("project.yaml"),
@@ -244,24 +252,29 @@ fn the_integration_branch_itself_shows_both_items() {
     assert_first_line(&f, &out, Some(INTEGRATION), INTEGRATION);
 }
 
-/// The distance call hands git the range `refs/heads/<integration>...HEAD`; a file of the work
-/// tree with that very name must not make git stop with "ambiguous argument". The line shows no
-/// number, so the proof is the session cache record, which a failed distance call never writes:
-/// it holds the real 2 ahead and 1 behind.
+/// The count call hands git a range of two commits, `<upstream>...<integration>`; a file of the
+/// work tree with that very name must not make git stop with "ambiguous argument".
 #[test]
-fn a_file_named_like_the_range_does_not_stop_the_distance_call() {
+fn a_file_named_like_the_range_does_not_stop_the_count_call() {
     let f = Fixture::new();
     lane_two_ahead_one_behind(&f, "lane");
-    let range = f.project.join("refs").join("heads");
-    fs::create_dir_all(&range).unwrap();
-    fs::write(range.join(format!("{INTEGRATION}...HEAD")), "").unwrap();
+    // The upstream is the lane: `next` is 1 ahead of it and 2 behind it.
+    f.git(&["update-ref", "refs/remotes/origin/next", "lane"]);
+    let rev = |name: &str| common::git::git(&f.project, &["rev-parse", name]);
+    let range = format!(
+        "{}...{}",
+        rev("refs/remotes/origin/next"),
+        rev("refs/heads/next")
+    );
+    fs::write(f.project.join(range), "").unwrap();
     let out = f.render_as(Some("s-range-file"));
-    assert_first_line(&f, &out, Some(INTEGRATION), "lane");
+    let line = first_line(&out);
+    assert!(line.contains(") ↑1 ↓2 | 🌳 lane +1"), "{out}");
     let counts = f
         .cached_counts("s-range-file")
-        .expect("the distance call answered, so the render wrote its cache record");
-    assert_eq!(counts["ahead"], 2, "{counts}");
-    assert_eq!(counts["behind"], 1, "{counts}");
+        .expect("the count call answered, so the render wrote its cache record");
+    assert_eq!(counts["ahead"], 1, "{counts}");
+    assert_eq!(counts["behind"], 2, "{counts}");
 }
 
 /// When the integration branch is not a local branch, nothing is measured and the commit part says

@@ -241,18 +241,17 @@ fn a_branch_named_like_the_worktree_shows_the_branch_item_alone() {
 }
 
 #[test]
-fn the_main_checkout_shows_its_own_branch_without_marks() {
+fn the_main_checkout_shows_its_own_branch_with_its_changed_files() {
     let f = fixture();
     let out = f.plain(None);
-    // The project's untracked state folder is a change, and it is no mark on the line.
-    assert_eq!(line(&out, 0), "🧠 Opus | 🌳 main", "{out}");
+    // The project's untracked state folder is its one changed file.
+    assert_eq!(line(&out, 0), "🧠 Opus | 🌳 main +1", "{out}");
     assert_eq!(
         line(&out, 1),
         moai(),
         "an empty ledger shows no flow: {out}"
     );
     assert!(is_windows(&line(&out, 2)), "{out}");
-    assert!(!line(&out, 0).contains('+'), "{out}");
 }
 
 #[test]

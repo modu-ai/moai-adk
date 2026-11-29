@@ -7,8 +7,9 @@
 #![cfg(unix)]
 
 mod common;
-use common::CleanEnv;
+use common::{home::TempHome, pty::Terminal, CleanEnv};
 
+use moai_cli::state_root::RUST_MARKER;
 use moai_cli::tidy::apply::{apply_with, Request, Step};
 use serde_json::Value;
 use std::{
@@ -1997,5 +1998,1149 @@ fn inuse_a_held_session_lock_or_a_linked_state_folder_keeps_the_retired_items() 
         assert_eq!(item(&r, "run")["reason"], reason, "{case}: {r}");
         assert!(fx.moai.join("run/pid").exists(), "{case}");
         drop(lock);
+    }
+}
+
+// -------------------------------------- update_ (SPEC-20261128-home-tidy-update-step)
+//
+// `moai update` shows the tidy plan as a `tidy` key and applies only the items picked with its
+// digest. Every run is the real binary, copied into a package folder outside a temporary HOME.
+// A test runs what already works before its first assertion about the new step, so a fixture
+// mistake does not pass for a missing behaviour.
+
+/// The keys of a preview without any optional part, in order: a copy of `PREVIEW_KEYS` of
+/// `tests/update_user_layer_cli.rs`.
+const PREVIEW_KEYS: [&str; 14] = [
+    "mode",
+    "applied",
+    "nothing_to_apply",
+    "package",
+    "plan_digest",
+    "plan",
+    "agents",
+    "routing",
+    "style",
+    "bin_names",
+    "hooks",
+    "skipped",
+    "notices",
+    "confirm_with",
+];
+const SEARCH: &str = "/usr/bin:/bin";
+/// The home part of the update asks `lsof`, which lives in `/usr/sbin`, whether an item is in use.
+const SEARCH_WITH_LSOF: &str = "/usr/sbin:/usr/bin:/bin:/sbin";
+const RUST_FIRST_MARKER: &str = r#"{"schema_version":2,"generation":"moai","created_by":"test"}"#;
+// The Go-generation hook text, as `tests/update_git_hooks_cli.rs` holds it.
+const GO_PRE_COMMIT: &str = "#!/bin/sh\n\
+# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + opt-in heavy gate (moai gate)\n\
+# Bypass via: SKIP_MOAI_PRECOMMIT=1 git commit\n\
+if ! MOAI_PRECOMMIT=1 moai gate; then\n    exit 1\nfi\nexit 0\n";
+
+/// A package outside HOME and a temporary HOME.
+struct Up {
+    tmp: TempDir,
+    exe: PathBuf,
+    pkg: PathBuf,
+    temp: TempHome,
+    home: PathBuf,
+    moai: PathBuf,
+}
+
+/// The package (both names of the binary, no agent sources, a three-file skill) and an empty HOME.
+fn bare() -> Up {
+    let tmp = TempDir::new().unwrap();
+    let folder = fs::canonicalize(tmp.path()).unwrap().join("versions/a");
+    fs::create_dir_all(folder.join("bin")).unwrap();
+    fs::create_dir_all(folder.join("agents")).unwrap();
+    let cli = folder.join("bin/moai-cli");
+    common::copy_executable(Path::new(BIN), &cli);
+    let exe = folder.join("bin/moai");
+    fs::hard_link(&cli, &exe).unwrap();
+    let pkg = folder.join("skills/moai");
+    for (rel, body) in [
+        (
+            "SKILL.md",
+            "---\nname: moai\ndescription: fixture package\n---\n# MoAI\nbody v1\n",
+        ),
+        ("workflows/update.md", "# UPDATE\nv1\n"),
+        ("references/routes.json", "{\"routes\":1}\n"),
+    ] {
+        let p = pkg.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    }
+    let temp = TempHome::new();
+    let home = fs::canonicalize(temp.path()).unwrap();
+    let moai = home.join(MOAI);
+    Up {
+        tmp,
+        exe,
+        pkg,
+        temp,
+        home,
+        moai,
+    }
+}
+
+/// The two candidates of the fixtures, last changed three days ago (folder times included).
+fn candidates(up: &Up) {
+    put(&up.moai.join("cache/a"), 64);
+    put(&up.moai.join("run/b"), 32);
+    age_tree(&up.moai.join("cache"), 3);
+    age_tree(&up.moai.join("run"), 3);
+}
+
+/// A ready HOME: two candidates and one item the plan keeps.
+fn ready() -> Up {
+    let up = bare();
+    up.temp.make_rust_generation();
+    candidates(&up);
+    put(&up.moai.join("backups/b.tar"), 9);
+    up
+}
+
+/// A Go HOME with the same candidates.
+fn go_home() -> Up {
+    let up = bare();
+    up.temp.make_go_generation();
+    candidates(&up);
+    up
+}
+
+/// A rust-first HOME: the marker beside a Go session registry that holds `registry`.
+fn rust_first(registry: &str) -> Up {
+    let up = bare();
+    fs::create_dir_all(up.moai.join("state")).unwrap();
+    fs::write(up.moai.join(RUST_MARKER), RUST_FIRST_MARKER).unwrap();
+    fs::write(up.moai.join("state/active-sessions.json"), registry).unwrap();
+    candidates(&up);
+    assert!(
+        moai_cli::home_write::check(&up.home).is_ok(),
+        "fixture: this HOME takes writes"
+    );
+    up
+}
+
+/// What one command did.
+struct Ran {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Ran {
+    fn all(&self) -> String {
+        format!("exit {:?}\n{}{}", self.code, self.stdout, self.stderr)
+    }
+
+    /// The envelope on stdout; `Null` when there is none (an argument error prints none).
+    fn envelope(&self) -> Value {
+        serde_json::from_str(&self.stdout).unwrap_or(Value::Null)
+    }
+
+    /// The `result` of a run that has to succeed.
+    fn answer(&self) -> Value {
+        assert_eq!(self.code, Some(0), "failed: {}", self.all());
+        let v = self.envelope();
+        assert_eq!(v["ok"], Value::Bool(true), "{}", self.all());
+        v["result"].clone()
+    }
+}
+
+/// `<package>/bin/moai ARGS` in `cwd`, on a clean environment whose HOME is the fixture's.
+fn moai_in(up: &Up, cwd: &Path, search: &str, args: &[&str]) -> Ran {
+    let mut cmd = Command::new(&up.exe);
+    cmd.args(args)
+        .clean_env()
+        .env("PATH", search)
+        .env("HOME", &up.home)
+        .env("LC_ALL", "C")
+        .current_dir(cwd);
+    let out = common::pty::output_within(&mut cmd, None);
+    Ran {
+        code: out.status.code(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// `moai update ARGS` in the HOME.
+fn update(up: &Up, args: &[&str]) -> Ran {
+    let mut all = vec!["update"];
+    all.extend_from_slice(args);
+    moai_in(up, &up.home, SEARCH, &all)
+}
+
+fn preview(up: &Up) -> Value {
+    update(up, &[]).answer()
+}
+
+fn layer_digest(preview: &Value) -> String {
+    let digest = text(&preview["plan_digest"]).to_string();
+    assert!(!digest.is_empty(), "no plan_digest: {preview}");
+    digest
+}
+
+/// The tidy plan of the fixture's HOME with the default thresholds.
+fn default_plan(up: &Up) -> Value {
+    result(&run(&["tidy-plan", up.home.to_str().unwrap()]))
+}
+
+/// The digest of that plan. `cache` has to be a candidate of it, so a refusal or an apply never
+/// rests on a fixture mistake.
+fn default_digest(up: &Up) -> String {
+    let p = default_plan(up);
+    assert_eq!(item(&p, "cache")["action"], "archive", "fixture: {p}");
+    text(&p["digest"]).to_string()
+}
+
+/// `--confirm-tidy <digest>` and one `--tidy-pick` per path.
+fn picks<'a>(digest: &'a str, paths: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["--confirm-tidy", digest];
+    for p in paths {
+        args.extend(["--tidy-pick", *p]);
+    }
+    args
+}
+
+/// Everything under `p`: the metadata of `snap` and the bytes of `contents`.
+fn whole(p: &Path) -> (Vec<String>, Vec<(PathBuf, Vec<u8>)>) {
+    (snap(p), contents(p))
+}
+
+fn preview_keys(v: &Value) -> Vec<String> {
+    v.as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// The `tidy` key of a preview, which has to be there.
+fn tidy_key(preview: &Value) -> &Value {
+    assert!(
+        preview["tidy"].is_object(),
+        "no tidy key in the preview, keys: {:?}",
+        preview_keys(preview)
+    );
+    &preview["tidy"]
+}
+
+/// The `tidy_result` of an answer, which has to be there.
+fn tidy_result(answer: &Value) -> &Value {
+    assert!(
+        answer["tidy_result"].is_object(),
+        "no tidy_result: {answer}"
+    );
+    &answer["tidy_result"]
+}
+
+fn revert_order_names_tidy(answer: &Value) -> usize {
+    answer["revert_order"]
+        .as_array()
+        .map_or(0, |a| a.iter().filter(|k| *k == "tidy").count())
+}
+
+/// Runs `moai update ARGS`, which has to be refused: exit 1, an error envelope and a HOME as it
+/// was. Returns the message.
+fn refusal(up: &Up, cwd: &Path, search: &str, args: &[&str]) -> String {
+    let before = whole(&up.home);
+    let mut all = vec!["update"];
+    all.extend_from_slice(args);
+    let out = moai_in(up, cwd, search, &all);
+    assert_eq!(out.code, Some(1), "{args:?} was not refused: {}", out.all());
+    let v = out.envelope();
+    assert_eq!(v["ok"], Value::Bool(false), "{args:?}: {}", out.all());
+    assert_eq!(whole(&up.home), before, "{args:?}: the HOME changed");
+    text(&v["error"]["message"]).to_string()
+}
+
+/// The refusal message names each of `causes` and ends with "nothing applied".
+fn assert_names(message: &str, causes: &[&str], args: &[&str]) {
+    for cause in causes {
+        assert!(
+            message.contains(cause),
+            "{args:?} does not name {cause}: {message}"
+        );
+    }
+    assert!(
+        message
+            .trim_end_matches(['.', ' ', '\n'])
+            .ends_with("nothing applied"),
+        "{args:?}: {message}"
+    );
+}
+
+fn assert_names_a_tidy_flag(message: &str, args: &[&str]) {
+    assert!(
+        message.contains("--confirm-tidy") || message.contains("--tidy-pick"),
+        "{args:?} names no tidy flag: {message}"
+    );
+}
+
+/// A refused pick or digest, run alone and beside the layer's own `--confirm`.
+fn pick_refused(up: &Up, args: &[&str], causes: &[&str]) {
+    let layer = layer_digest(&preview(up));
+    let mut beside = vec!["--confirm", layer.as_str()];
+    beside.extend_from_slice(args);
+    for args in [args.to_vec(), beside] {
+        let message = refusal(up, &up.home, SEARCH, &args);
+        assert_names_a_tidy_flag(&message, &args);
+        assert_names(&message, causes, &args);
+    }
+}
+
+/// `moai update` on a person's terminal with the screens off (stdout is a pipe).
+fn update_at_terminal(up: &Up) -> Terminal {
+    Terminal::new(&up.exe)
+        .args(["update"])
+        .env("PATH", SEARCH)
+        .env("HOME", &up.home)
+        .env("LC_ALL", "C")
+        .env("TERM", "xterm-256color")
+        .env("NO_COLOR", "1")
+        .env("COLUMNS", "80")
+        .env("MOAI_LANG", "en")
+        .cwd(&up.home)
+        .stdout_not_a_terminal()
+}
+
+/// Gives `p` and everything under it the age `hours` (children first, so a folder keeps it).
+fn age_hours(p: &Path, hours: u64) {
+    if fs::symlink_metadata(p).unwrap().is_dir() {
+        for e in fs::read_dir(p).unwrap() {
+            age_hours(&e.unwrap().path(), hours);
+        }
+    }
+    let t = SystemTime::now() - Duration::from_secs(hours * 3_600);
+    fs::File::open(p).unwrap().set_modified(t).unwrap();
+}
+
+/// A repository outside HOME with a Go `pre-commit` hook and its hash file.
+fn go_hook_repo(up: &Up) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let repo = fs::canonicalize(up.tmp.path()).unwrap().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    common::git::git_ok(&repo, &["init"]);
+    let hooks = repo.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(hooks.join("pre-commit"), GO_PRE_COMMIT).unwrap();
+    fs::set_permissions(hooks.join("pre-commit"), fs::Permissions::from_mode(0o755)).unwrap();
+    let sum: String = Sha256::digest(GO_PRE_COMMIT.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    fs::write(
+        hooks.join(".moai-pre-commit.sha256"),
+        format!("{sum}  pre-commit\n"),
+    )
+    .unwrap();
+    repo
+}
+
+/// The preview from inside `repo`, with the git hooks token it offers.
+fn hooks_preview(up: &Up, repo: &Path) -> (Value, String) {
+    let p = moai_in(up, repo, SEARCH, &["update"]).answer();
+    let token = text(&p["git_hooks"]["confirm_token"]).to_string();
+    assert!(token.starts_with("git-hooks:"), "fixture: {p}");
+    (p, token)
+}
+
+// ---- update_preview_ (AC-1)
+
+#[test]
+fn update_preview_shows_the_candidate_the_digest_and_the_command_form_and_writes_nothing() {
+    let up = ready();
+    let plan = default_plan(&up);
+    for (path, action) in [
+        ("cache", "archive"),
+        ("run", "archive"),
+        ("backups", "keep"),
+    ] {
+        assert_eq!(item(&plan, path)["action"], action, "fixture: {plan}");
+    }
+    let before = whole(&up.home);
+    let p = preview(&up);
+    assert_eq!(whole(&up.home), before, "a preview writes nothing");
+    let tidy = tidy_key(&p);
+    assert_eq!(tidy["digest"], plan["digest"], "{tidy}");
+    let planned = plan["items"].as_array().unwrap();
+    assert_eq!(
+        tidy["items"].as_array().map(Vec::len),
+        Some(planned.len()),
+        "every item of the plan, the kept ones too: {tidy}"
+    );
+    for want in planned {
+        let got = item(tidy, text(&want["path"]));
+        for field in ["path", "action", "rule", "reason", "bytes", "newest"] {
+            assert_eq!(got[field], want[field], "{field}: {got}");
+        }
+    }
+    for path in ["cache", "run"] {
+        assert!(item(tidy, path)["held"].is_null(), "{path}: {tidy}");
+    }
+    let form = text(&tidy["confirm_with"]);
+    let confirm = format!("--confirm-tidy {}", text(&plan["digest"]));
+    for part in ["moai update", confirm.as_str(), "--tidy-pick"] {
+        assert!(form.contains(part), "confirm_with lacks {part}: {form}");
+    }
+    let others: Vec<String> = preview_keys(&p)
+        .into_iter()
+        .filter(|k| k != "tidy")
+        .collect();
+    assert_eq!(others, PREVIEW_KEYS, "{p}");
+}
+
+#[test]
+fn update_preview_has_no_tidy_key_without_a_candidate_and_keeps_the_pinned_keys() {
+    let up = bare();
+    up.temp.make_rust_generation();
+    put(&up.moai.join("backups/b.tar"), 9);
+    let plan = default_plan(&up);
+    assert!(
+        plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["action"] == "keep"),
+        "fixture: {plan}"
+    );
+    let p = preview(&up);
+    assert!(p.get("tidy").is_none(), "{p}");
+    assert_eq!(preview_keys(&p), PREVIEW_KEYS, "{p}");
+    // An empty folder to delete counts as much as one to archive.
+    fs::create_dir_all(up.moai.join("rescue")).unwrap();
+    age_tree(&up.moai.join("rescue"), 3);
+    assert_eq!(item(&default_plan(&up), "rescue")["action"], "delete");
+    tidy_key(&preview(&up));
+}
+
+#[test]
+fn update_preview_has_no_tidy_key_on_a_go_home() {
+    let up = go_home();
+    // The plan itself offers `cache` here too: only the HOME's generation keeps it out.
+    default_digest(&up);
+    let p = preview(&up);
+    assert!(p.get("tidy").is_none(), "{p}");
+    tidy_key(&preview(&ready()));
+}
+
+#[test]
+fn update_preview_terminal_question_carries_one_tidy_line() {
+    let up = ready();
+    default_digest(&up);
+    let before = whole(&up.home);
+    let screen = update_at_terminal(&up).answer("n\n").run();
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert!(
+        screen.text.contains("[y/N]"),
+        "no question: {}",
+        screen.text
+    );
+    assert_eq!(whole(&up.home), before, "a refused question writes nothing");
+    let lines = screen
+        .text
+        .lines()
+        .filter(|l| l.contains("--confirm-tidy"))
+        .count();
+    assert_eq!(lines, 1, "one tidy line: {}", screen.text);
+}
+
+// ---- update_refuse_ (AC-2)
+
+#[test]
+fn update_refuse_a_digest_without_a_pick() {
+    let up = ready();
+    let digest = default_digest(&up);
+    pick_refused(&up, &["--confirm-tidy", &digest], &["--tidy-pick"]);
+}
+
+#[test]
+fn update_refuse_an_unknown_pick() {
+    let up = ready();
+    let digest = default_digest(&up);
+    pick_refused(&up, &picks(&digest, &["cache", "nope"]), &["nope"]);
+}
+
+#[test]
+fn update_refuse_a_kept_pick() {
+    let up = ready();
+    // Old enough not to be held, so only the keep rule can refuse it.
+    age_tree(&up.moai.join("backups"), 3);
+    assert_eq!(item(&default_plan(&up), "backups")["action"], "keep");
+    let p = preview(&up);
+    let kept = item(tidy_key(&p), "backups");
+    assert_eq!(kept["action"], "keep", "{kept}");
+    assert!(kept["held"].is_null(), "{kept}");
+    let digest = default_digest(&up);
+    pick_refused(
+        &up,
+        &picks(&digest, &["cache", "backups"]),
+        &["backups", "is kept by the tidy plan"],
+    );
+}
+
+#[test]
+fn update_refuse_a_digest_from_before_a_folder_changed() {
+    let up = ready();
+    let old = default_digest(&up);
+    put(&up.moai.join("run/later"), 5);
+    age_tree(&up.moai.join("run"), 3);
+    assert_ne!(default_digest(&up), old, "fixture: the plan changed");
+    pick_refused(&up, &picks(&old, &["cache"]), &["digest"]);
+}
+
+#[test]
+fn update_refuse_beside_confirm_cleanup_or_confirm_home() {
+    // A real clean-up token: a file the receipt owns has left the package.
+    let up = ready();
+    let extra = up.pkg.join("workflows/extra.md");
+    fs::write(&extra, "# EXTRA\n").unwrap();
+    let layer = layer_digest(&preview(&up));
+    update(&up, &["--confirm", &layer]).answer();
+    fs::remove_file(&extra).unwrap();
+    let p = preview(&up);
+    let cleanup = text(&p["cleanup"]["confirm_token"]).to_string();
+    assert!(cleanup.starts_with("cleanup:"), "fixture: {p}");
+    let digest = default_digest(&up);
+    let layer = layer_digest(&p);
+    for confirm in [vec![], vec!["--confirm", layer.as_str()]] {
+        let mut args = confirm;
+        args.extend(["--confirm-cleanup", cleanup.as_str()]);
+        args.extend(picks(&digest, &["cache"]));
+        let message = refusal(&up, &up.home, SEARCH, &args);
+        assert_names(&message, &["--confirm-tidy", "cleanup"], &args);
+    }
+    // A real home token: a rust-first HOME has Go items to retire.
+    let up = rust_first("[]");
+    let p = moai_in(&up, &up.home, SEARCH_WITH_LSOF, &["update"]).answer();
+    let home_token = text(&p["home"]["confirm_token"]).to_string();
+    assert!(home_token.starts_with("home:"), "fixture: {p}");
+    let digest = default_digest(&up);
+    let layer = layer_digest(&p);
+    for confirm in [vec![], vec!["--confirm", layer.as_str()]] {
+        let mut args = confirm;
+        args.extend(["--confirm-home", home_token.as_str()]);
+        args.extend(picks(&digest, &["cache"]));
+        let message = refusal(&up, &up.home, SEARCH_WITH_LSOF, &args);
+        assert_names(&message, &["--confirm-tidy", "home"], &args);
+    }
+}
+
+#[test]
+fn update_refuse_a_pick_without_the_digest() {
+    let up = ready();
+    default_digest(&up);
+    pick_refused(&up, &["--tidy-pick", "cache"], &["--confirm-tidy"]);
+}
+
+#[test]
+fn update_refuse_before_the_git_hooks_step_writes() {
+    let up = ready();
+    let repo = go_hook_repo(&up);
+    let hooks = repo.join(".git/hooks");
+    let (p, token) = hooks_preview(&up, &repo);
+    let layer = layer_digest(&p);
+    let digest = default_digest(&up);
+    let before = whole(&hooks);
+    for confirm in [vec![], vec!["--confirm", layer.as_str()]] {
+        let mut args = confirm;
+        args.extend(["--confirm-git-hooks", token.as_str()]);
+        args.extend(picks(&digest, &["nope"]));
+        let message = refusal(&up, &repo, SEARCH, &args);
+        assert_names_a_tidy_flag(&message, &args);
+        assert_names(&message, &["nope"], &args);
+        assert_eq!(whole(&hooks), before, "{args:?}: a hook changed");
+    }
+}
+
+#[test]
+fn update_refuse_a_go_home_with_nothing_written() {
+    let up = go_home();
+    let digest = default_digest(&up);
+    let layer = layer_digest(&preview(&up));
+    for confirm in [vec![], vec!["--confirm", layer.as_str()]] {
+        let mut args = confirm;
+        args.extend(picks(&digest, &["cache"]));
+        let message = refusal(&up, &up.home, SEARCH, &args);
+        assert!(
+            message.contains("Nothing was written."),
+            "{args:?}: {message}"
+        );
+    }
+}
+
+#[test]
+fn update_refuse_beside_revert_switch() {
+    let up = ready();
+    let digest = default_digest(&up);
+    let mut args = vec!["--revert-switch", "20261101T000000Z"];
+    args.extend(picks(&digest, &["cache"]));
+    let message = refusal(&up, &up.home, SEARCH, &args);
+    // The tidy flags join the flags `--revert-switch` already refuses, with its own wording.
+    assert!(
+        message.contains("--revert-switch cannot be combined")
+            && message.contains("nothing changed"),
+        "{args:?}: {message}"
+    );
+}
+
+#[test]
+fn update_refuse_confirm_or_a_terminal_yes_alone_archives_nothing() {
+    let up = ready();
+    let digest = default_digest(&up);
+    let kept = |up: &Up| (whole(&up.moai.join("cache")), whole(&up.moai.join("run")));
+    let before = kept(&up);
+    let layer = layer_digest(&preview(&up));
+    let r = update(&up, &["--confirm", &layer]).answer();
+    assert_eq!(r["applied"], Value::Bool(true), "{r}");
+    assert!(r.get("tidy_result").is_none(), "{r}");
+    assert_eq!(kept(&up), before, "--confirm alone moved a candidate");
+    assert!(!up.moai.join("archive").exists());
+    assert_eq!(
+        default_digest(&up),
+        digest,
+        "the layer's own writes change no candidate"
+    );
+
+    let yes = ready();
+    let before = kept(&yes);
+    let screen = update_at_terminal(&yes).answer("y\n").run();
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    let v: Value = serde_json::from_str(&screen.stdout).unwrap_or(Value::Null);
+    assert_eq!(v["result"]["applied"], Value::Bool(true), "{v}");
+    assert!(v["result"].get("tidy_result").is_none(), "{v}");
+    assert_eq!(kept(&yes), before, "a terminal yes moved a candidate");
+    assert!(!yes.moai.join("archive").exists());
+
+    // The candidates were on offer all along.
+    tidy_key(&preview(&up));
+}
+
+// ---- update_held_ (AC-4)
+
+#[test]
+fn update_held_a_recent_item_is_marked_and_its_pick_refused() {
+    let up = ready();
+    // One hour inside the 24 hours.
+    age_hours(&up.moai.join("cache"), 23);
+    let digest = default_digest(&up);
+    let p = preview(&up);
+    let tidy = tidy_key(&p);
+    let cache = item(tidy, "cache");
+    assert_eq!(cache["held"], "recent_change", "{cache}");
+    assert_eq!(
+        cache["action"], "archive",
+        "it stays listed with its action"
+    );
+    assert!(item(tidy, "run")["held"].is_null(), "{tidy}");
+    pick_refused(
+        &up,
+        &picks(&digest, &["cache"]),
+        &["cache", "recent_change"],
+    );
+}
+
+#[test]
+fn update_held_the_same_item_made_old_can_be_picked() {
+    let up = ready();
+    age_hours(&up.moai.join("cache"), 23);
+    let p = preview(&up);
+    assert_eq!(item(tidy_key(&p), "cache")["held"], "recent_change", "{p}");
+    // One hour past the 24 hours.
+    age_hours(&up.moai.join("cache"), 25);
+    let p = preview(&up);
+    assert!(item(tidy_key(&p), "cache")["held"].is_null(), "{p}");
+    let digest = default_digest(&up);
+    let r = update(&up, &picks(&digest, &["cache"])).answer();
+    assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
+    assert!(!up.moai.join("cache").exists());
+}
+
+// ---- update_apply_ (AC-3)
+
+#[test]
+fn update_apply_archives_only_the_pick_and_leaves_the_layer_a_preview() {
+    let up = ready();
+    let digest = default_digest(&up);
+    let other = whole(&up.moai.join("run"));
+    let r = update(&up, &picks(&digest, &["cache"])).answer();
+    assert_eq!(r["mode"], "preview", "{r}");
+    assert_eq!(r["applied"], Value::Bool(false), "{r}");
+    let done = tidy_result(&r);
+    assert_eq!(done["state"], "committed", "{r}");
+    assert_eq!(done["items"].as_array().map(Vec::len), Some(1), "{r}");
+    assert_eq!(item(done, "cache")["state"], "archived", "{r}");
+    assert!(!up.moai.join("cache").exists());
+    assert_eq!(whole(&up.moai.join("run")), other, "the unpicked candidate");
+    assert!(
+        !up.home.join(".claude").exists(),
+        "the layer stays a preview"
+    );
+    assert!(r["revert"]["tidy"].is_string(), "{r}");
+}
+
+#[test]
+fn update_apply_revert_command_restores_bytes_modes_and_times() {
+    let up = ready();
+    let cache = up.moai.join("cache");
+    put(&cache.join("deep/tool.sh"), 300);
+    fs::create_dir_all(cache.join("deep/empty")).unwrap();
+    for (p, mode) in [("deep/tool.sh", 0o750), ("a", 0o600), ("deep/empty", 0o750)] {
+        fs::set_permissions(cache.join(p), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    age_tree(&cache, 3);
+    let before = whole(&cache);
+    let digest = default_digest(&up);
+    let r = update(&up, &picks(&digest, &["cache"])).answer();
+    let stamp = text(&tidy_result(&r)["archive"]).to_string();
+    assert!(!cache.exists());
+    let command = text(&r["revert"]["tidy"]);
+    let words: Vec<&str> = command.split_whitespace().collect();
+    assert_eq!(
+        words,
+        [
+            "moai",
+            "tidy-restore",
+            "<HOME>",
+            "--archive",
+            stamp.as_str(),
+            "--permission-reference",
+            "<reference>"
+        ],
+        "{command}"
+    );
+    let home = up.home.to_str().unwrap();
+    let args: Vec<&str> = words[1..]
+        .iter()
+        .map(|w| match *w {
+            "<HOME>" => home,
+            "<reference>" => PERMIT,
+            other => other,
+        })
+        .collect();
+    let back = moai_in(&up, &up.home, SEARCH, &args).answer();
+    assert_eq!(back["state"], "restored", "{back}");
+    assert_eq!(whole(&cache), before);
+}
+
+#[test]
+fn update_apply_with_confirm_writes_the_layer_then_the_pick() {
+    let up = ready();
+    let layer = layer_digest(&preview(&up));
+    let digest = default_digest(&up);
+    let other = whole(&up.moai.join("run"));
+    let mut args = vec!["--confirm", layer.as_str()];
+    args.extend(picks(&digest, &["cache"]));
+    let r = update(&up, &args).answer();
+    assert_eq!(r["mode"], "applied", "{r}");
+    assert_eq!(r["applied"], Value::Bool(true), "{r}");
+    let skill = up.home.join(".claude/skills/moai/SKILL.md");
+    assert!(skill.is_file(), "the layer was applied: {r}");
+    let done = tidy_result(&r);
+    assert_eq!(item(done, "cache")["state"], "archived", "{r}");
+    assert!(!up.moai.join("cache").exists());
+    assert_eq!(whole(&up.moai.join("run")), other);
+    assert!(r["revert"]["tidy"].is_string(), "{r}");
+    // The layer's skill file is no newer than the receipt of the tidy run.
+    let receipt = PathBuf::from(text(&done["archive_root"])).join("receipt.json");
+    let changed = |p: &Path| fs::metadata(p).unwrap().modified().unwrap();
+    assert!(
+        changed(&skill) <= changed(&receipt),
+        "the layer comes first"
+    );
+}
+
+#[test]
+fn update_apply_names_no_restore_command_when_nothing_was_archived() {
+    let up = ready();
+    fs::create_dir_all(up.moai.join("rescue")).unwrap();
+    age_tree(&up.moai.join("rescue"), 3);
+    assert_eq!(item(&default_plan(&up), "rescue")["action"], "delete");
+    let digest = default_digest(&up);
+    let r = update(&up, &picks(&digest, &["rescue"])).answer();
+    assert_eq!(item(tidy_result(&r), "rescue")["state"], "deleted", "{r}");
+    assert!(!up.moai.join("rescue").exists());
+    assert!(r["revert"]["tidy"].is_null(), "{r}");
+    assert_eq!(revert_order_names_tidy(&r), 0, "{r}");
+}
+
+#[test]
+fn update_apply_revert_order_lists_tidy() {
+    let up = ready();
+    let digest = default_digest(&up);
+    let r = update(&up, &picks(&digest, &["cache"])).answer();
+    assert!(r["revert"]["tidy"].is_string(), "{r}");
+    assert_eq!(revert_order_names_tidy(&r), 1, "{r}");
+}
+
+#[test]
+fn update_apply_reports_a_later_git_hooks_failure_beside_the_tidy_result() {
+    let up = ready();
+    let repo = go_hook_repo(&up);
+    let hooks = repo.join(".git/hooks");
+    let (_, token) = hooks_preview(&up, &repo);
+    let digest = default_digest(&up);
+    // A hooks folder that takes no new entry: the token still matches, the first write fails.
+    let _unlock = Unlock(hooks.clone());
+    fs::set_permissions(&hooks, fs::Permissions::from_mode(0o500)).unwrap();
+    let before = whole(&hooks);
+    let alone = moai_in(
+        &up,
+        &repo,
+        SEARCH,
+        &["update", "--confirm-git-hooks", &token],
+    );
+    assert_eq!(alone.code, Some(1), "fixture: {}", alone.all());
+    assert!(
+        text(&alone.envelope()["error"]["message"]).contains("nothing written"),
+        "fixture: {}",
+        alone.all()
+    );
+    assert_eq!(whole(&hooks), before, "fixture: the failed step wrote");
+
+    let mut args = vec!["update", "--confirm-git-hooks", token.as_str()];
+    args.extend(picks(&digest, &["cache"]));
+    let r = moai_in(&up, &repo, SEARCH, &args).answer();
+    assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
+    assert!(r["revert"]["tidy"].is_string(), "{r}");
+    assert_eq!(r["git_hooks_result"]["state"], "error", "{r}");
+    assert_eq!(whole(&hooks), before);
+}
+
+#[test]
+fn update_apply_reports_a_tidy_error_beside_the_applied_layer() {
+    let up = ready();
+    let digest = default_digest(&up);
+    // `archive` as a link out of HOME leaves the plan as it was, so the pick passes the check
+    // before the first write; the apply of the pick is what refuses.
+    let elsewhere = fs::canonicalize(up.tmp.path()).unwrap().join("elsewhere");
+    put(&elsewhere.join("kept"), 7);
+    let link = up.moai.join("archive");
+    symlink(&elsewhere, &link).unwrap();
+    assert_eq!(
+        default_digest(&up),
+        digest,
+        "fixture: the link is out of the digest"
+    );
+    let layer = layer_digest(&preview(&up));
+    let cache = whole(&up.moai.join("cache"));
+    let away = whole(&elsewhere);
+    let mut args = vec!["--confirm", layer.as_str()];
+    args.extend(picks(&digest, &["cache"]));
+    let r = update(&up, &args).answer();
+    assert_eq!(r["mode"], "applied", "{r}");
+    assert_eq!(r["applied"], Value::Bool(true), "{r}");
+    assert!(
+        up.home.join(".claude/skills/moai/SKILL.md").is_file(),
+        "the layer was applied: {r}"
+    );
+    let done = tidy_result(&r);
+    assert_eq!(done["state"], "error", "{r}");
+    let said = format!("{}` is a link", Path::new(MOAI).join("archive").display());
+    assert!(text(&done["message"]).contains(&said), "{r}");
+    assert!(r["revert"]["tidy"].is_null(), "{r}");
+    assert_eq!(whole(&up.moai.join("cache")), cache);
+    assert_eq!(fs::read_link(&link).unwrap(), elsewhere);
+    assert_eq!(whole(&elsewhere), away, "the link's target");
+}
+
+// ---- update_protected_ (AC-5)
+
+/// The three protected items: a secret name, a link out of HOME and a pipe.
+const PROTECTED: [&str; 3] = ["cache", "run", "scratch"];
+
+/// A ready HOME whose candidates are `PROTECTED`, and the folder the link points into.
+fn protected_home() -> (Up, PathBuf) {
+    let up = bare();
+    up.temp.make_rust_generation();
+    let outside = fs::canonicalize(up.tmp.path()).unwrap().join("outside");
+    put(&outside.join("key.txt"), 16);
+    put(&up.moai.join("cache/deep/.env"), 5);
+    fs::set_permissions(
+        up.moai.join("cache/deep/.env"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    put(&up.moai.join("run/b"), 5);
+    symlink(outside.join("key.txt"), up.moai.join("run/link")).unwrap();
+    put(&up.moai.join("scratch/c"), 5);
+    assert!(Command::new("mkfifo")
+        .arg(up.moai.join("scratch/pipe"))
+        .status()
+        .unwrap()
+        .success());
+    // `age_tree` cannot open mode 000, blocks on a pipe and skips links; `touch -h` does none
+    // of that. Children first, so a folder keeps its time.
+    for rel in [
+        "cache/deep/.env",
+        "cache/deep",
+        "cache",
+        "run/b",
+        "run/link",
+        "run",
+        "scratch/c",
+        "scratch/pipe",
+        "scratch",
+    ] {
+        let done = Command::new("touch")
+            .args(["-h", "-t", "202001010000"])
+            .arg(up.moai.join(rel))
+            .status()
+            .unwrap();
+        assert!(done.success(), "fixture: touch {rel}");
+    }
+    (up, outside)
+}
+
+#[test]
+fn update_protected_secret_link_and_pipe_items_are_skipped_and_left() {
+    let (up, outside) = protected_home();
+    let items = PROTECTED;
+    let plan = default_plan(&up);
+    let yesterday = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - DAY;
+    for name in items {
+        let i = item(&plan, name);
+        assert_eq!(i["action"], "archive", "fixture: {i}");
+        assert!(i["newest"].as_u64().unwrap() < yesterday, "fixture: {i}");
+    }
+    preview(&up);
+    let kept = |up: &Up| items.map(|p| snap(&up.moai.join(p)));
+    let before = kept(&up);
+    let away = whole(&outside);
+    let r = update(&up, &picks(text(&plan["digest"]), &items)).answer();
+    let done = tidy_result(&r);
+    for (path, reason) in [
+        ("cache", "secret_name"),
+        ("run", "link"),
+        ("scratch", "special_file"),
+    ] {
+        let i = item(done, path);
+        assert_eq!(i["state"], "skipped", "{path}: {i}");
+        assert!(text(&i["reason"]).starts_with(reason), "{path}: {i}");
+    }
+    assert_eq!(kept(&up), before);
+    assert_eq!(whole(&outside), away);
+    assert!(r["revert"]["tidy"].is_null(), "nothing was archived: {r}");
+}
+
+#[test]
+fn update_protected_a_live_session_keeps_the_retired_item_in_use() {
+    let up = rust_first(&format!("[{{\"pid\": {}}}]", std::process::id()));
+    let digest = default_digest(&up);
+    preview(&up);
+    let before = whole(&up.moai.join("cache"));
+    let r = update(&up, &picks(&digest, &["cache"])).answer();
+    let i = item(tidy_result(&r), "cache");
+    assert_eq!(i["state"], "skipped", "{r}");
+    assert_eq!(i["reason"], "in_use", "{r}");
+    assert_eq!(whole(&up.moai.join("cache")), before);
+    assert!(r["revert"]["tidy"].is_null(), "nothing was archived: {r}");
+}
+
+// ---- update_outside_ (AC-6)
+
+#[test]
+fn update_outside_the_tidy_flags_add_no_git_or_claude_call() {
+    // `git` and `claude` stand-ins that record every call.
+    let tools = TempDir::new().unwrap();
+    let bin = fs::canonicalize(tools.path()).unwrap();
+    let log = bin.join("calls.log");
+    for name in ["claude", "git"] {
+        common::write_executable(
+            &bin.join(name),
+            &format!(
+                "#!/bin/sh\necho \"{name} $*\" >> \"{}\"\nexit 0\n",
+                log.display()
+            ),
+        );
+    }
+    let search = format!("{}:{SEARCH}", bin.display());
+    // One run on a HOME of its own; the calls it made, with the fixture's folders named alike.
+    let go = |confirm: bool, tidy: bool| -> (Value, Vec<String>) {
+        let up = ready();
+        let layer = layer_digest(&preview(&up));
+        let digest = default_digest(&up);
+        let mut args = vec!["update"];
+        if confirm {
+            args.extend(["--confirm", layer.as_str()]);
+        }
+        if tidy {
+            args.extend(picks(&digest, &["cache"]));
+        }
+        let _ = fs::remove_file(&log);
+        let r = moai_in(&up, &up.home, &search, &args).answer();
+        let package = fs::canonicalize(up.tmp.path()).unwrap();
+        let mut calls: Vec<String> = fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|l| {
+                l.replace(up.home.to_str().unwrap(), "<HOME>")
+                    .replace(package.to_str().unwrap(), "<PACKAGE>")
+            })
+            .collect();
+        calls.sort();
+        (r, calls)
+    };
+    for confirm in [false, true] {
+        let (_, without) = go(confirm, false);
+        assert_eq!(go(confirm, false).1, without, "fixture: the log is stable");
+        let (r, with) = go(confirm, true);
+        assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
+        assert_eq!(with, without, "--confirm {confirm}: the tidy step called");
+    }
+}
+
+/// A ready HOME with some files of the user outside the state folder.
+fn ready_with_user_files() -> Up {
+    let up = ready();
+    put(&up.home.join("notes.txt"), 12);
+    put(&up.home.join("work/repo/file"), 3);
+    fs::create_dir_all(up.home.join(".claude")).unwrap();
+    fs::write(up.home.join(".claude/settings.json"), "{}\n").unwrap();
+    up
+}
+
+/// `whole` of HOME without the state folder and what is under it.
+fn outside_state(up: &Up) -> (Vec<String>, Vec<(PathBuf, Vec<u8>)>) {
+    let state = up.moai.display().to_string();
+    let (inside, itself) = (format!("{state}/"), format!("{state} "));
+    let (mut meta, mut bytes) = whole(&up.home);
+    meta.retain(|l| !l.starts_with(&inside) && !l.starts_with(&itself));
+    // `contents` names its files relative to the folder it was given.
+    bytes.retain(|(p, _)| !p.starts_with(MOAI));
+    (meta, bytes)
+}
+
+#[test]
+fn update_outside_nothing_beyond_the_home_state_folder_changes() {
+    let up = ready_with_user_files();
+    let digest = default_digest(&up);
+    let before = outside_state(&up);
+    let package = snap(up.tmp.path());
+    let r = update(&up, &picks(&digest, &["cache"])).answer();
+    assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
+    assert!(!up.moai.join("cache").exists());
+    assert_eq!(outside_state(&up), before);
+    assert_eq!(snap(up.tmp.path()), package, "the package folder");
+}
+
+/// Every entry of HOME outside the state folder: its path, its kind and its bytes (a link's
+/// target). The two folders of this fixture's own run are written alike in the bytes, so two
+/// fixtures compare.
+fn outside_tree(up: &Up) -> Vec<(PathBuf, &'static str, Vec<u8>)> {
+    let package = fs::canonicalize(up.tmp.path()).unwrap();
+    let alike = |bytes: Vec<u8>| match String::from_utf8(bytes) {
+        Ok(s) => s
+            .replace(up.home.to_str().unwrap(), "<HOME>")
+            .replace(package.to_str().unwrap(), "<PACKAGE>")
+            .into_bytes(),
+        Err(e) => e.into_bytes(),
+    };
+    let mut out = Vec::new();
+    let mut left = vec![up.home.clone()];
+    while let Some(p) = left.pop() {
+        if p == up.moai {
+            continue;
+        }
+        let kind = fs::symlink_metadata(&p).unwrap().file_type();
+        let (kind, bytes) = if kind.is_dir() {
+            left.extend(fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            ("folder", Vec::new())
+        } else if kind.is_symlink() {
+            let target = fs::read_link(&p).unwrap().display().to_string();
+            ("link", alike(target.into_bytes()))
+        } else {
+            ("file", alike(fs::read(&p).unwrap()))
+        };
+        out.push((p.strip_prefix(&up.home).unwrap().to_path_buf(), kind, bytes));
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn update_outside_with_confirm_the_pick_changes_no_other_file_outside_the_state_folder() {
+    // One run on a HOME of its own: the layer, with or without the pick.
+    let go = |tidy: bool| {
+        let up = ready_with_user_files();
+        let layer = layer_digest(&preview(&up));
+        let digest = default_digest(&up);
+        let own = || ["notes.txt", "work/repo/file"].map(|p| snap(&up.home.join(p)));
+        let before = own();
+        let mut args = vec!["--confirm", layer.as_str()];
+        if tidy {
+            args.extend(picks(&digest, &["cache"]));
+        }
+        let r = update(&up, &args).answer();
+        assert_eq!(r["applied"], Value::Bool(true), "{r}");
+        if tidy {
+            assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
+            assert!(!up.moai.join("cache").exists());
+            assert_eq!(own(), before, "the user's own files");
+        } else {
+            assert!(r.get("tidy_result").is_none(), "{r}");
+            assert!(up.moai.join("cache").exists());
+        }
+        outside_tree(&up)
+    };
+    let alone = go(false);
+    assert!(
+        alone
+            .iter()
+            .any(|(p, _, _)| p == Path::new(".claude/skills/moai/SKILL.md")),
+        "fixture: the layer wrote outside the state folder"
+    );
+    assert_eq!(go(false), alone, "control: two runs of the layer alone");
+    assert_eq!(go(true), alone, "the pick changed something else");
+}
+
+// ---- update_help_ (AC-7)
+
+#[test]
+fn update_help_names_both_flags_once_with_an_example_the_held_rule_and_tidy_restore() {
+    for args in [&["update", "--help"][..], &["help", "update"][..]] {
+        let out = run(args);
+        assert!(out.ok, "{args:?}: {}", out.stderr);
+        // An option's own line is indented less than the lines that describe it.
+        let defines = |flag: &str| {
+            out.stdout
+                .lines()
+                .filter(|l| {
+                    let t = l.trim_start();
+                    l.len() - t.len() <= 6 && t.split_whitespace().next() == Some(flag)
+                })
+                .count()
+        };
+        assert_eq!(
+            defines("--confirm-cleanup"),
+            1,
+            "this reading of the help text: {}",
+            out.stdout
+        );
+        for flag in ["--confirm-tidy", "--tidy-pick"] {
+            assert_eq!(defines(flag), 1, "{args:?} {flag}: {}", out.stdout);
+        }
+        let examples = out
+            .stdout
+            .lines()
+            .filter(|l| {
+                l.trim_start().starts_with("moai update ")
+                    && l.contains("--confirm-tidy")
+                    && l.contains("--tidy-pick")
+            })
+            .count();
+        assert_eq!(examples, 1, "{args:?}: {}", out.stdout);
+        let flat = out.stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            ["24 hours", "24-hour", "recent_change"]
+                .iter()
+                .any(|w| flat.contains(w)),
+            "{args:?} does not name the held rule: {}",
+            out.stdout
+        );
+        assert!(flat.contains("tidy-restore"), "{args:?}: {}", out.stdout);
     }
 }

@@ -1230,3 +1230,45 @@ fn nested_manifests_feed_the_tools_fact() {
     detect(&root);
     assert_eq!(tree(r), before);
 }
+
+/// SPEC-20261128-run-check-recipe AC-1: a package script or Makefile target named like a run
+/// check is listed as a fixed template under `commands.run`; a project without one keeps the old
+/// `commands` object, so no `run` key appears.
+#[test]
+fn run_commands_are_listed_only_when_a_script_or_target_names_one() {
+    let npm = TempDir::new().unwrap();
+    write(
+        npm.path(),
+        "package.json",
+        r#"{"scripts": {"test": "jest", "test:e2e": "playwright test", "smoke": "node smoke.js", "start": "node ."}}"#,
+    );
+    write(npm.path(), "pnpm-lock.yaml", "");
+    let found = detect(&npm);
+    assert_eq!(
+        found["commands"]["run"],
+        json!(["pnpm run smoke", "pnpm run test:e2e"])
+    );
+    // A script body never enters the output.
+    assert!(!found.to_string().contains("playwright"), "{found}");
+    let make = TempDir::new().unwrap();
+    write(
+        make.path(),
+        "Makefile",
+        "test:\n\techo\nsmoke:\n\techo\ne2e:\n\techo\nrun:\n\techo\n",
+    );
+    assert_eq!(
+        detect(&make)["commands"]["run"],
+        json!(["make e2e", "make smoke"])
+    );
+    // A plain `start` or `run` is not a check: the object keeps its old shape.
+    let plain = TempDir::new().unwrap();
+    write(
+        plain.path(),
+        "package.json",
+        r#"{"scripts": {"test": "jest", "start": "node ."}}"#,
+    );
+    assert_eq!(
+        detect(&plain)["commands"],
+        json!({"build": [], "test": ["npm test"], "lint": [], "format": [], "ci_files": []})
+    );
+}

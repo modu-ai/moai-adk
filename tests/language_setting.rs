@@ -475,8 +475,10 @@ fn managed_section_states_each_projects_setting() {
     });
     plan_then_apply(&japanese, "generation", &generation);
     let text = claude_md(&japanese);
-    let block = "Checks: `moai check affected`.
-Writing language: Conversation with the user: Japanese (`ja`); Code comments: Chinese (`zh`); everything else English.
+    // `user_chat` is `ja`, so the section is written in Japanese
+    // (SPEC-20261128-instruction-file-languages).
+    let block = "チェック: `moai check affected`。
+作成言語: ユーザーとの会話: 日本語 (`ja`); コードコメント: 中国語 (`zh`); それ以外は英語。
 ";
     assert!(text.contains(block), "{text}");
     assert!(!claude_md(&korean).contains("Writing language"));
@@ -486,14 +488,13 @@ Writing language: Conversation with the user: Japanese (`ja`); Code comments: Ch
     profile["language"]["code_comments"] = json!("ja");
     apply_profile(&japanese, &profile);
     plan_then_apply(&japanese, "agents", &agents_request("en"));
-    assert!(claude_md(&japanese)
-        .contains("; Code comments: Japanese (`ja`); everything else English.\n"));
+    assert!(claude_md(&japanese).contains("; コードコメント: 日本語 (`ja`); それ以外は英語。\n"));
 }
 
 /// #2706: the stored `instruction_files` language decides the managed section, ahead of the
 /// request language; a re-run with the stored setting is unchanged and text outside the
-/// markers survives; a code without managed-section text (`ja`) falls back to the request
-/// language with a warning.
+/// markers survives; a code with its own text (`ja`) is written in it, not in the request
+/// language, and nothing is reported.
 #[test]
 fn the_stored_instruction_language_writes_the_managed_section() {
     // Stored the way `/moai project` stores it: through project-apply (a baseline exists).
@@ -539,14 +540,16 @@ fn the_stored_instruction_language_writes_the_managed_section() {
     );
     assert!(text.ends_with("## Our notes\n\nkeep me\n"));
 
-    // `ja` has no managed-section text: the request language, with a warning.
+    // `ja` has its own managed-section text (SPEC-20261128-instruction-file-languages): it wins
+    // over the request language and nothing is reported.
     let japanese = project(Some(json!({"instruction_files": "ja"})));
     let plan = plan_then_apply(&japanese, "agents", &agents_request("ko"));
-    assert!(claude_md(&japanese).contains("## MoAI 프로젝트 사실 (관리 구간)"));
+    assert!(claude_md(&japanese).contains("## MoAI プロジェクト情報(管理ブロック)"));
+    assert!(!claude_md(&japanese).contains("## MoAI 프로젝트 사실 (관리 구간)"));
     assert!(
-        plan["warnings"]
+        !plan["warnings"]
             .to_string()
-            .contains("no managed-section text in profile language.instruction_files `ja`"),
+            .contains("no managed-section text"),
         "{plan}"
     );
 }

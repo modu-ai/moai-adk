@@ -75,8 +75,9 @@ const KNOWN_KEYS: [&str; 8] = [
     "id", "title", "status", "revision", "created", "parent", "approval", "branch",
 ];
 const APPROVAL_KEYS: [&str; 4] = ["by", "at", "basis", "digest"];
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "Intent",
+    "Docs",
     "Interview",
     "Non-goals",
     "Requirements",
@@ -92,6 +93,9 @@ const SECTIONS: [&str; 10] = [
 const INTERVIEW_FROM: &str = "2026-11-19";
 /// The shortest reason of a `- none: <reason>` interview entry, in characters.
 const INTERVIEW_REASON_CHARS: usize = 10;
+/// A SPEC created on or after this date is warned when its `## Docs` section holds no text for the
+/// user (SPEC-20261128-docs-capture REQ-2); an older one is not asked.
+pub(crate) const DOCS_FROM: &str = "2026-11-29";
 const REQUIRED: [&str; 5] = ["Intent", "Requirements", "Acceptance", "Scope", "Plan"];
 const FULL_ONLY: [&str; 2] = ["Non-goals", "Risks"];
 /// The codes that stay errors in a Go-generation SPEC; every other one is a warning there.
@@ -274,9 +278,17 @@ pub struct SpecDoc {
     /// The `## Decisions` lines the approval digest covers.
     #[serde(skip)]
     decisions: Vec<String>,
+    /// The lines of the `## Docs` section as written, when the SPEC has one.
+    #[serde(skip)]
+    docs: Option<Vec<String>>,
 }
 
 impl SpecDoc {
+    /// The lines of the `## Docs` section as written (fences included), `None` without one.
+    pub fn docs_lines(&self) -> Option<&[String]> {
+        self.docs.as_deref()
+    }
+
     pub fn errors(&self) -> usize {
         self.count(Severity::Error)
     }
@@ -1480,6 +1492,7 @@ fn body(lines: &[&str], start: usize, doc: &mut SpecDoc) {
             "Scope" => scope(doc, *at, content),
             "Result" => result(doc, content),
             "Interview" => interview(doc, *at, content),
+            "Docs" => doc.docs = Some(content.iter().map(|(_, l)| l.to_string()).collect()),
             "Decisions" => {
                 doc.decisions = content
                     .iter()
@@ -1499,6 +1512,51 @@ fn body(lines: &[&str], start: usize, doc: &mut SpecDoc) {
                 "an approved SPEC created on or after {INTERVIEW_FROM} needs an `## Interview` \
                  section: `- Q<n>: <question> → A: <answer>` lines, or `- none: <reason>`"
             ),
+        );
+    }
+    docs_notices(doc, sections.iter().find(|(s, _, _)| s == "Docs"));
+}
+
+/// The non-blank lines, trimmed, that the `spec new` templates write under `## Docs`: the
+/// guidance to the writer, which is never text for the user (SPEC-20261128-docs-capture).
+pub fn docs_guidance() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for template in [FULL_TEMPLATE, MINIMAL_TEMPLATE] {
+        let lines = template
+            .lines()
+            .skip_while(|l| l.trim() != "## Docs")
+            .skip(1);
+        for line in lines.take_while(|l| !l.starts_with("## ")) {
+            let line = line.trim();
+            if !line.is_empty() && !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+/// SPEC-20261128-docs-capture REQ-2 and REQ-3, warnings only: `docs_missing` for a SPEC created on
+/// or after [`DOCS_FROM`] whose `## Docs` is absent or blank, and `docs_card_number` for a card
+/// number inside that section on any date (the user reads it, and a card is personal).
+fn docs_notices(doc: &mut SpecDoc, section: Option<&(String, usize, Numbered)>) {
+    let content = section.map_or(&[][..], |(_, _, c)| c.as_slice());
+    let blank = content.iter().all(|(_, l)| l.trim().is_empty());
+    if blank && doc.created.as_deref().is_some_and(|c| c >= DOCS_FROM) {
+        doc.warn(
+            "docs_missing",
+            section.map(|(_, at, _)| *at),
+            format!(
+                "a SPEC created on or after {DOCS_FROM} says in `## Docs` what changes for the \
+                 user, or `none:` and why nothing does"
+            ),
+        );
+    }
+    if let Some((line, _)) = content.iter().find(|(_, l)| card_numbers_in(l) > 0) {
+        doc.warn(
+            "docs_card_number",
+            Some(*line),
+            "a card number in `## Docs`; the user reads this section and a card is personal",
         );
     }
 }

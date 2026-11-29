@@ -14,6 +14,7 @@
 
 use super::command::{actor, open_for_write};
 use super::input::{self, CardRef};
+use crate::docs_capture::{self, UserDocs};
 use crate::ledger;
 use crate::spec_doc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -129,6 +130,178 @@ pub fn done_refusal_at_tip(
             judge(card, id, &spec_doc::parse(&text, &opts))
         }
     }
+}
+
+/// The shortest reason after `none:` in `## Docs` that exempts a landing, in characters.
+const DOCS_REASON_CHARS: usize = 20;
+
+/// What the Docs check of a landing finds wrong: a code, and the reason with the way out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocsProblem {
+    pub code: &'static str,
+    pub why: String,
+}
+
+impl DocsProblem {
+    fn new(code: &'static str, why: String) -> Self {
+        DocsProblem { code, why }
+    }
+}
+
+/// The Docs check of a landing (SPEC-20261128-docs-capture REQ-9 to REQ-12) that brings
+/// `base..head` for card `card` (`C-n`). Under `work_flow.docs_gate: enforce` a problem is the
+/// `Err` that refuses the landing; under `observe`, or with no such key, it is returned for the
+/// answer and the landing goes on. It reads objects and the profile, and writes nothing.
+pub fn docs_check(
+    project: &Path,
+    card: &str,
+    spec: Option<&str>,
+    base: &str,
+    head: &str,
+) -> Result<Option<DocsProblem>> {
+    let Some(id) = spec else {
+        return Ok(None);
+    };
+    let problem = docs_problem(project, card, id, base, head).unwrap_or_else(|why| {
+        Some(DocsProblem::new(
+            "docs_unreadable",
+            format!("{card}: the Docs of {id} cannot be read at the head: {why}"),
+        ))
+    });
+    let Some(problem) = problem else {
+        return Ok(None);
+    };
+    let (profile, _) = crate::profile::read_profile(project)
+        .map_err(|_| "the project profile cannot be read".to_string())?;
+    match profile.work_flow.and_then(|w| w.docs_gate).as_deref() {
+        Some("enforce") => Err(format!("{}: {}", problem.code, problem.why)),
+        _ => Ok(Some(problem)),
+    }
+}
+
+/// What is wrong with the Docs of SPEC `id` as `head` holds them, or `None` when nothing is or
+/// the check does not apply (REQ-12): the SPEC was created before the date, every changed path is
+/// below the SPEC folder, or `## Docs` is `none:` with a long enough reason. `Err` when git does
+/// not answer.
+fn docs_problem(
+    project: &Path,
+    card: &str,
+    id: &str,
+    base: &str,
+    head: &str,
+) -> Result<Option<DocsProblem>> {
+    if spec_doc::id_form(id).is_none() {
+        return Err("it is not a SPEC id".into());
+    }
+    let path = format!("{}/{id}/spec.md", spec_doc::SPECS_DIR);
+    let text = super::landed::show_at(project, head, &path)?.ok_or_else(|| format!("no {path}"))?;
+    let opts = spec_doc::Options {
+        folder: Some(id.to_string()),
+        closure: false,
+    };
+    let spec = docs_capture::from_doc(id, spec_doc::parse(&text, &opts));
+    let dated = spec
+        .created
+        .as_deref()
+        .is_some_and(|c| c >= spec_doc::DOCS_FROM);
+    if !dated || changes_only_specs(project, base, head)? {
+        return Ok(None);
+    }
+    let command = format!("run `moai docs-inbox {id}` and commit the file");
+    let user_text = match &spec.docs {
+        UserDocs::NoChange(reason) if reason.chars().count() >= DOCS_REASON_CHARS => {
+            return Ok(None)
+        }
+        UserDocs::NoChange(_) => {
+            return Ok(Some(DocsProblem::new(
+                "docs_reason_short",
+                format!(
+                    "{card}: {id} says `none:` in `## Docs` with a reason under \
+                     {DOCS_REASON_CHARS} characters; give the whole reason, or write what \
+                     changes for the user and {command}"
+                ),
+            )))
+        }
+        UserDocs::Missing => {
+            return Ok(Some(DocsProblem::new(
+                "docs_missing",
+                format!(
+                    "{card}: {id} says nothing for the user in `## Docs`; write the section and \
+                     {command}, or write `none:` and the reason"
+                ),
+            )))
+        }
+        UserDocs::Text(user_text) => user_text,
+    };
+    let wanted = docs_capture::inbox_file(&spec, user_text)?;
+    let file = docs_capture::inbox_path(id);
+    let short = &head[..head.len().min(12)];
+    Ok(match file_at(project, head, &file)? {
+        None => Some(DocsProblem::new(
+            "docs_inbox_absent",
+            format!("{card}: the head {short} has no {file}; {command}"),
+        )),
+        Some(found) if found != Some(wanted.into_bytes()) => Some(DocsProblem::new(
+            "docs_inbox_differs",
+            format!(
+                "{card}: {file} at the head {short} is not the file the `## Docs` of {id} gives; \
+                 {command}"
+            ),
+        )),
+        Some(_) => None,
+    })
+}
+
+/// What git printed for `args` in the project folder, or an error when it failed.
+fn git_bytes(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = super::landed::git(project, args)?;
+    if !out.status.success() {
+        return Err(format!("git {} failed", args[0]));
+    }
+    Ok(out.stdout)
+}
+
+/// Whether every path `base..head` changes is below the project's SPEC folder. Renames are not
+/// followed, so a file moved into the folder counts by the path it left too.
+fn changes_only_specs(project: &Path, base: &str, head: &str) -> Result<bool> {
+    let prefix = git_bytes(project, &["rev-parse", "--show-prefix"])?;
+    let mut below = prefix.strip_suffix(b"\n").unwrap_or(&prefix).to_vec();
+    below.extend_from_slice(format!("{}/", spec_doc::SPECS_DIR).as_bytes());
+    let changed = git_bytes(
+        project,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-relative",
+            "-z",
+            base,
+            head,
+        ],
+    )?;
+    Ok(changed
+        .split(|b| *b == 0)
+        .filter(|path| !path.is_empty())
+        .all(|path| path.starts_with(&below)))
+}
+
+/// The entry `commit` holds at `path` (relative to the project folder): `None` when it has none,
+/// `Some(None)` when it is not a regular file, else the file's bytes.
+fn file_at(project: &Path, commit: &str, path: &str) -> Result<Option<Option<Vec<u8>>>> {
+    let at = format!("./{path}");
+    let listed = git_bytes(project, &["ls-tree", "-z", commit, "--", &at])?;
+    let line = String::from_utf8_lossy(&listed);
+    let mut words = line.split_whitespace();
+    let (Some(mode), Some(_), Some(object)) = (words.next(), words.next(), words.next()) else {
+        return Ok(None);
+    };
+    if !matches!(mode, "100644" | "100755") {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(git_bytes(
+        project,
+        &["cat-file", "blob", object],
+    )?)))
 }
 
 /// What `card done` asks of a SPEC that was read: no error finding and a check for every
@@ -291,6 +464,13 @@ pub fn link_at(
             if from.as_deref() == spec {
                 return Ok(Ok((from, false, rev(tx)?)));
             }
+            // An open card (not `done`, not `hold`) is not linked to a SPEC that already has
+            // another open card; `--unlink` and the link of a closed or withdrawn card are free.
+            if let Some(spec_id) = spec {
+                if let Some(why) = link_conflict(tx, card_id, spec_id)? {
+                    return Ok(Err(why));
+                }
+            }
             tx.execute(
                 "UPDATE card SET updated_at = ?2 WHERE card_id = ?1",
                 params![card_id, now],
@@ -429,6 +609,72 @@ pub fn add_conflict(spec_id: &str, relation: Relation<'_>, open: &[OpenCard]) ->
             ))
         }
     }
+}
+
+/// The refusal of `card ready` (`verb` is `ready`) and `card spec` (`verb` is `spec`) when the card
+/// would become an open card of `spec_id` that already has the open cards `others`, or `None`
+/// when `others` is empty. A card made open this way carries no relation, so the way out is a
+/// new card with `--follow-up` or a criterion of the open card
+/// (SPEC-20261124-card-help-gates REQ-8, REQ-9). The `conflict in ` prefix gives it the
+/// `conflict` kind (`contract::classify`).
+pub fn open_card_conflict(verb: &str, spec_id: &str, others: &[OpenCard]) -> Option<String> {
+    let first = others.first()?;
+    let names: Vec<String> = others.iter().map(|c| input::card_name(c.card_id)).collect();
+    let first = input::card_name(first.card_id);
+    Some(format!(
+        "card {verb} conflict in spec: {spec_id} already has another open card ({}); a card with \
+         no relation would be a second open card of it. Add a new card with `moai card add \
+         --spec {spec_id} --follow-up`, or add the work as a criterion of {first} with `moai \
+         card criterion-add {first} --ac <text>`; nothing was changed",
+        names.join(", "),
+    ))
+}
+
+/// The refusal of `card spec` when it links `card_id` to `spec_id`, or `None`: the card already
+/// names that SPEC, the card is `done` or `hold` (not an open card), the card does not exist, or
+/// the SPEC has no other open card. Read only, so `spec take --card` asks it before it changes
+/// anything (SPEC-20261124-card-help-gates REQ-9, REQ-13).
+pub fn link_conflict(
+    conn: &Connection,
+    card_id: i64,
+    spec_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    let Some((_, linked)) = kind_and_spec(conn, card_id)? else {
+        return Ok(None);
+    };
+    if linked.as_deref() == Some(spec_id) {
+        return Ok(None);
+    }
+    let state: String = conn.query_row(
+        "SELECT state FROM card WHERE card_id = ?1",
+        [card_id],
+        |r| r.get(0),
+    )?;
+    if state == "done" || state == "hold" {
+        return Ok(None);
+    }
+    let others: Vec<OpenCard> = open_cards_of(conn, spec_id)?
+        .into_iter()
+        .filter(|c| c.card_id != card_id)
+        .collect();
+    Ok(open_card_conflict("spec", spec_id, &others))
+}
+
+/// The refusal of `card ready` for a `hold` card: it names a SPEC with no relation and that SPEC
+/// has another open card; `None` for a card with no SPEC, with a relation, or with no other open
+/// card on its SPEC (SPEC-20261124-card-help-gates REQ-8).
+pub fn ready_conflict(conn: &Connection, card_id: i64) -> rusqlite::Result<Option<String>> {
+    let Some((_, Some(spec_id))) = kind_and_spec(conn, card_id)? else {
+        return Ok(None);
+    };
+    if !link_json(conn, card_id)?["relation"].is_null() {
+        return Ok(None);
+    }
+    let others: Vec<OpenCard> = open_cards_of(conn, &spec_id)?
+        .into_iter()
+        .filter(|c| c.card_id != card_id)
+        .collect();
+    Ok(open_card_conflict("ready", &spec_id, &others))
 }
 
 #[cfg(test)]

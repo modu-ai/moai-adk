@@ -2012,7 +2012,7 @@ fn user_layer_plan(
     agents: &Path,
     staged: &StagedPackage,
 ) -> Result<UserLayerPlan> {
-    user_layer_plan_in(home, package, agents, staged, false)
+    user_layer_plan_in(home, package, agents, staged, false, None)
 }
 
 /// [`user_layer_plan`] with `allow_older` passed to [`plan_update_in`] (audit N1).
@@ -2022,6 +2022,7 @@ fn user_layer_plan_in(
     agents: &Path,
     staged: &StagedPackage,
     allow_older: bool,
+    process_home: Option<&Path>,
 ) -> Result<UserLayerPlan> {
     let skills = plan_update_in(home, staged, allow_older)?;
     let skill_ok = |h: &str| {
@@ -2073,7 +2074,7 @@ fn user_layer_plan_in(
     // write: notices only, read-only and outside every digest (install-checks SPEC).
     let mut notices = crate::home_style::notices(&style, &cwd);
     notices.extend(claude_folders_notice(home, &style));
-    let hooks = crate::update_hooks::plan(home, &cwd)?;
+    let hooks = crate::update_hooks::plan(home, &cwd, process_home)?;
     let keys = crate::update_keys::plan(home)?;
     let home_layer = crate::update_home::plan(home)?;
     let switch_layer = switch::plan(home)?;
@@ -2287,6 +2288,30 @@ fn layer_asks(
     asks(cleanup, home.or(switch).or(git_hooks), writes)
 }
 
+/// Whether a run without `--confirm` reports a confirmed part it could not do beside the parts
+/// it did: the command prints that answer as it is and exits 1. A run with picked tidy items
+/// keeps exit 0 for a later part's error (SPEC-20261128-home-tidy-update-step), and so does a run
+/// with `--confirm`, whose answer is not a preview.
+pub fn part_left_undone(out: &serde_json::Value) -> bool {
+    out["mode"] == json!("preview")
+        && out["tidy_result"].is_null()
+        && ["switch_result", "git_hooks_result"]
+            .iter()
+            .any(|k| matches!(out[*k]["state"].as_str(), Some("refused" | "error")))
+}
+
+/// The `switch_result` of a switch the write check refused after the home part had run: the
+/// refusal without its "nothing was written" opening, which would be false by then.
+fn switch_not_made(refusal: &str) -> serde_json::Value {
+    let way = refusal
+        .strip_prefix("Nothing was written. ")
+        .unwrap_or(refusal);
+    json!({
+        "state": "refused",
+        "reason": format!("The switch was not made; the home part above was applied. {way}"),
+    })
+}
+
 /// Archive the cleanup items (`update_cleanup::apply` re-plans and checks the token again).
 fn run_cleanup(
     home: &Path,
@@ -2300,11 +2325,13 @@ fn run_cleanup(
 /// The keys of a result's `revert` object, in the one order the commands are safe to run: last
 /// applied first (#2936 E1). The apply order is agents, routing, style, command names, hooks,
 /// keys, then the confirmed cleanup, then the confirmed home part, then the confirmed switch
-/// script (C-33 S3: `path/moai`, which no other part touches). A file two layers changed
+/// script (C-33 S3: `path/moai`, which no other part touches). The picked tidy items stand first:
+/// their archive is put back before anything else. A file two layers changed
 /// (such as `~/.claude/settings.json`) is only given back in this order: reverting an earlier
 /// layer first is skipped as `user_changed_since_apply`. Only the commands that exist are listed. The terminal screen and
 /// the JSON result both take the order from here.
-pub const REVERT_ORDER: [&str; 9] = [
+pub const REVERT_ORDER: [&str; 10] = [
+    "tidy",
     "git_hooks",
     "switch",
     "home",
@@ -2556,6 +2583,11 @@ pub fn layer_summary(p: &UserLayerPlan) -> String {
 /// Card C-67 (audit N1): `allow_older` (`--allow-older`) plans this build over a newer
 /// installed version instead of blocking it; each such host carries a `going_back` warning,
 /// and the digest binds the choice, so the confirm needs the flag again.
+///
+/// SPEC-20261128-home-tidy-update-step: the preview carries `tidy` (`update_tidy::preview`) when
+/// the tidy plan can archive or delete something. Only `confirm_tidy` (`--confirm-tidy`, the
+/// preview's `tidy.digest`) with `tidy_pick` runs the picked items, after the layer or alone; a
+/// refused pick stops the update before any write.
 #[allow(clippy::too_many_arguments)]
 fn update_command_core(
     home: &Path,
@@ -2565,7 +2597,10 @@ fn update_command_core(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_tidy: Option<&str>,
+    tidy_pick: &[String],
     allow_older: bool,
+    process_home: Option<&Path>,
     ask: impl FnOnce(&str, &serde_json::Value) -> Result<bool>,
 ) -> Result<serde_json::Value> {
     if !confirm_conflict_replace.is_empty() && confirm.is_none() {
@@ -2573,11 +2608,23 @@ fn update_command_core(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
+    let tidy_pick = crate::update_tidy::pick(
+        confirm_tidy,
+        tidy_pick,
+        confirm_cleanup.is_some() || confirm_home.is_some(),
+    )?;
     const PERMISSION: &str = "moai-cli update confirmation";
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
     let staged = stage_package(&package)?;
-    let layer = user_layer_plan_in(home, &package, &agents_dir, &staged, allow_older)?;
+    let layer = user_layer_plan_in(
+        home,
+        &package,
+        &agents_dir,
+        &staged,
+        allow_older,
+        process_home,
+    )?;
     let package_text = package
         .to_str()
         .ok_or("non UTF-8 package path")?
@@ -2592,6 +2639,12 @@ fn update_command_core(
         || layer.extra_skills.writes()
         || layer.hooks.writes()
         || layer.keys.writes();
+    // The cleanup moves files: a refused HOME stops here, before its token is compared and before
+    // any other part writes. Beside the home token the run stops below with nothing written, and
+    // that message (one at a time) is the one to show.
+    if confirm_cleanup.is_some() && confirm_home.is_none() {
+        crate::home_write::check(home)?;
+    }
     let cleanup = cleanup_token(&layer, confirm_cleanup)?;
     let home_token = crate::update_home::check_token(&layer.home, confirm_home)?;
     // The switch part: its own token, like the home part; the file it writes (`path/moai`) is no
@@ -2604,6 +2657,15 @@ fn update_command_core(
             "the home token and the cleanup token both move items of ~/.moai and would make each other's preview stale; confirm one at a time, nothing applied".into(),
         );
     }
+    // The tidy pick is checked against a fresh plan before the first write of any part.
+    if let Some(pick) = tidy_pick {
+        crate::update_tidy::check(home, pick)?;
+    }
+    // Only a run that can still end as a preview walks the home state folder for the tidy plan.
+    let tidy = confirm
+        .is_none()
+        .then(|| crate::update_tidy::preview(home))
+        .flatten();
     // The preview value: what a pipe gets as the envelope result and what the terminal question
     // shows (#2894).
     let preview = || {
@@ -2656,14 +2718,30 @@ fn update_command_core(
         if let Some(g) = layer.git_hooks.to_json() {
             out["git_hooks"] = g.clone();
         }
+        if let Some(t) = &tidy {
+            out["tidy"] = t.clone();
+        }
         out
+    };
+    // After a part has written, a later part's error is reported beside its result instead of
+    // hiding it (audit 6847256437 note 3).
+    let part = |r: Result<serde_json::Value>| {
+        r.unwrap_or_else(|e| json!({"state": "error", "message": e}))
     };
     let digest = match confirm {
         Some(d) => d.to_string(),
         // A cleanup or home run without `--confirm` leaves the layer a preview: a yes at the
         // question never applies a part with its own token.
-        None if layer_asks(cleanup, home_token, switch_token, git_hooks_token, writes)
-            && ask(&layer_summary(&layer), &preview())? =>
+        None if layer_asks(
+            cleanup.or(confirm_tidy),
+            home_token,
+            switch_token,
+            git_hooks_token,
+            writes,
+        ) && ask(
+            &(layer_summary(&layer) + &crate::update_tidy::summary(tidy.as_ref())),
+            &preview(),
+        )? =>
         {
             layer.plan_digest.clone()
         }
@@ -2681,16 +2759,44 @@ fn update_command_core(
                 out["revert_order"] = json!(revert_order(&out["revert"]));
                 out["home_result"] = r;
             }
+            // The picked tidy items run before the switch and the git hooks.
+            if let Some(pick) = tidy_pick {
+                let r = crate::update_tidy::apply(home, pick, PERMISSION)?;
+                if let Some(command) = crate::update_tidy::revert(&r) {
+                    out["revert"]["tidy"] = json!(command);
+                    out["revert_order"] = json!(revert_order(&out["revert"]));
+                }
+                out["tidy_result"] = r;
+            }
+            // Once a part has run, a later part's error is reported in its own result, so the way
+            // back is not lost; `part_left_undone` says which of these runs still exit 1.
+            let ran = cleanup.is_some() || home_token.is_some() || tidy_pick.is_some();
             if let Some(t) = switch_token {
-                let r = switch::apply(home, t, &crate::audit::utc_now())?;
-                out["revert"]["switch"] = r["revert"].clone();
-                out["revert_order"] = json!(revert_order(&out["revert"]));
-                out["switch_result"] = r;
+                match crate::home_write::check(home) {
+                    // The home part is the way out of a refused HOME, so it runs unchecked. When
+                    // it leaves the HOME refused, an error here would drop its result and its
+                    // undo command and say that nothing was written.
+                    Err(refused) if home_token.is_some() => {
+                        out["switch_result"] = switch_not_made(&refused.to_string());
+                    }
+                    _ => {
+                        let r = switch::apply(home, t, &crate::audit::utc_now());
+                        let r = if ran { part(r) } else { r? };
+                        out["revert"]["switch"] = r["revert"].clone();
+                        out["revert_order"] = json!(revert_order(&out["revert"]));
+                        out["switch_result"] = r;
+                    }
+                }
             }
             if let Some(t) = git_hooks_token {
-                let cwd = std::env::current_dir()
-                    .map_err(|_| "current directory unavailable".to_string())?;
-                let r = apply_git_hooks(&cwd, t, &crate::audit::utc_now())?;
+                let r = std::env::current_dir()
+                    .map_err(|_| "current directory unavailable".to_string())
+                    .and_then(|cwd| apply_git_hooks(&cwd, t, &crate::audit::utc_now()));
+                let r = if ran || switch_token.is_some() {
+                    part(r)
+                } else {
+                    r?
+                };
                 out["revert"]["git_hooks"] = r["revert"].clone();
                 out["revert_order"] = json!(revert_order(&out["revert"]));
                 out["git_hooks_result"] = r;
@@ -2698,8 +2804,19 @@ fn update_command_core(
             return Ok(out);
         }
     };
+    // The one write check of HOME before the first write of the apply: a refused HOME stops the
+    // whole update here, also when `--confirm-home` comes beside `--confirm` (the clean-up step is
+    // run on its own first).
+    crate::home_write::check(home)?;
     // Verify the whole layer before any write.
-    let fresh = user_layer_plan_in(home, &package, &agents_dir, &staged, allow_older)?;
+    let fresh = user_layer_plan_in(
+        home,
+        &package,
+        &agents_dir,
+        &staged,
+        allow_older,
+        process_home,
+    )?;
     if fresh.plan_digest != digest {
         return Err("stale or altered plan; re-preview required".into());
     }
@@ -2719,11 +2836,7 @@ fn update_command_core(
     let agent_hosts: Vec<&str> = gate.agents.iter().map(String::as_str).collect();
     let routing_hosts: Vec<&str> = gate.routing.iter().map(String::as_str).collect();
     let style_hosts: Vec<&str> = gate.style.iter().map(String::as_str).collect();
-    // From here the skills are written: a later part's error is reported beside the skills
-    // result instead of hiding it (audit 6847256437 note 3).
-    let part = |r: Result<serde_json::Value>| {
-        r.unwrap_or_else(|e| json!({"state": "error", "message": e}))
-    };
+    // From here the skills are written: every later part goes through `part`.
     let agents = part((|| {
         // Test seam: `MOAI_TEST_FAULT=update_part_agents` fails this part after the skills
         // landed (the run receipt names it as remaining). Debug builds only.
@@ -2839,6 +2952,9 @@ fn update_command_core(
             apply_git_hooks(&cwd, t, &crate::audit::utc_now())
         })())
     });
+    // SPEC-20261128-home-tidy-update-step: the picked tidy items, after the layer parts; an
+    // error is reported beside the rest.
+    let tidy_part = tidy_pick.map(|p| part(crate::update_tidy::apply(home, p, PERMISSION)));
     let revert = |op: &str, r: &serde_json::Value| {
         r["receipt"]
             .as_str()
@@ -2908,6 +3024,12 @@ fn update_command_core(
         out["revert"]["git_hooks"] = g["revert"].clone();
         out["git_hooks_result"] = g;
     }
+    if let Some(t) = tidy_part {
+        if let Some(command) = crate::update_tidy::revert(&t) {
+            out["revert"]["tidy"] = json!(command);
+        }
+        out["tidy_result"] = t;
+    }
     out["revert_order"] = json!(revert_order(&out["revert"]));
     // C-513 S7: one record of the whole run, built from the parts above, with the written skill
     // files read back; the end screen is drawn from it.
@@ -2921,24 +3043,30 @@ fn update_command_core(
 /// update that wrote files, the stage asks the tool pick and the model and
 /// effort questions and saves them after a yes; in every other run `models` reports the values
 /// each tool and role would use and nothing is asked. A stage problem is reported inside
-/// `models` and never turns an update result into an error.
+/// `models` and never turns an update result into an error. `process_home` is the process's own
+/// HOME as the command edge read it, or `None` (SPEC-20261124-identity-home-arg REQ-36).
 pub fn update_command(
     home: &Path,
     confirm: Option<&str>,
     confirm_cleanup: Option<&str>,
     confirm_home: Option<&str>,
     allow_older: bool,
+    process_home: Option<&Path>,
     ask: impl FnOnce(&str, &serde_json::Value) -> Result<bool>,
 ) -> Result<serde_json::Value> {
-    update_command_switch(
+    update_command_full(
         home,
         confirm,
         confirm_cleanup,
         confirm_home,
         None,
         None,
+        &[],
+        None,
+        &[],
         None,
         allow_older,
+        process_home,
         ask,
     )
 }
@@ -2969,15 +3097,19 @@ pub fn update_command_switch(
         confirm_switch,
         confirm_git_hooks,
         &[],
+        None,
+        &[],
         revert_switch,
         allow_older,
+        None,
         ask,
     )
 }
 
 /// [`update_command_switch`] with the conflict replacement tokens
 /// (SPEC-20261125-update-conflict-baseline revision 2): `confirm_conflict_replace` carries the
-/// `--confirm-conflict-replace` tokens, applied together with `confirm` only.
+/// `--confirm-conflict-replace` tokens, applied together with `confirm` only. `confirm_tidy` and
+/// `tidy_pick` are the tidy flags (SPEC-20261128-home-tidy-update-step).
 #[allow(clippy::too_many_arguments)]
 pub fn update_command_full(
     home: &Path,
@@ -2987,8 +3119,11 @@ pub fn update_command_full(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_tidy: Option<&str>,
+    tidy_pick: &[String],
     revert_switch: Option<&str>,
     allow_older: bool,
+    process_home: Option<&Path>,
     ask: impl FnOnce(&str, &serde_json::Value) -> Result<bool>,
 ) -> Result<serde_json::Value> {
     if let Some(stamp) = revert_switch {
@@ -2998,6 +3133,8 @@ pub fn update_command_full(
             || confirm_switch.is_some()
             || confirm_git_hooks.is_some()
             || !confirm_conflict_replace.is_empty()
+            || confirm_tidy.is_some()
+            || !tidy_pick.is_empty()
         {
             return Err(
                 "--revert-switch cannot be combined with a confirming flag; nothing changed".into(),
@@ -3011,7 +3148,9 @@ pub fn update_command_full(
         || confirm_home.is_some()
         || confirm_switch.is_some()
         || confirm_git_hooks.is_some()
-        || !confirm_conflict_replace.is_empty();
+        || !confirm_conflict_replace.is_empty()
+        || confirm_tidy.is_some()
+        || !tidy_pick.is_empty();
     let mut out = update_command_core(
         home,
         confirm,
@@ -3020,7 +3159,10 @@ pub fn update_command_full(
         confirm_switch,
         confirm_git_hooks,
         confirm_conflict_replace,
+        confirm_tidy,
+        tidy_pick,
         allow_older,
+        process_home,
         ask,
     )?;
     // A preview keeps exactly the keys it had (#2872 stage 2); only an applied result is
@@ -3040,7 +3182,12 @@ pub fn update_command_full(
     }
     out["models"] = if opens {
         let stdin = std::io::stdin();
-        crate::update_models::stage(home, &mut stdin.lock(), &mut std::io::stderr())
+        crate::update_models::stage_from(
+            home,
+            &mut stdin.lock(),
+            &mut std::io::stderr(),
+            process_home,
+        )
     } else {
         crate::update_models::report(home)
     };
@@ -3198,6 +3345,9 @@ fn apply_update_in(
     allow_older: bool,
 ) -> Result<serde_json::Value> {
     validate_permission(permission_reference)?;
+    // The one write check of HOME: the update stops as a whole here, before it writes under HOME
+    // or in the Claude settings folder.
+    crate::home_write::check(home)?;
     let fresh = plan_update_in(home, staged, allow_older)?;
     // The whole plan BODY must equal a fresh recompute (a tampered body with a stolen
     // digest field is still refused), and the caller's digest must bind both.
@@ -4398,6 +4548,40 @@ mod user_layer_tests {
             "{text}"
         );
         assert!(!text.contains("  skipped style claude"), "{text}");
+    }
+
+    /// SPEC-20261127-installed-binary-name-moai AC-8: the terminal summary names a command name
+    /// an earlier install left in place on a line of its own after the `command names` state,
+    /// one line per name, and none when nothing was left.
+    #[test]
+    fn the_summary_names_each_command_name_left_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pkg = root.join("skills/moai");
+        let agents = root.join(crate::agent_defs::SOURCE_DIR);
+        let mut layer =
+            user_layer_plan(&home, &pkg, &agents, &stage_package(&pkg).unwrap()).unwrap();
+        layer.bin_names.left_in_place = Vec::new();
+        assert!(
+            !layer_summary(&layer).contains("left in place"),
+            "{}",
+            layer_summary(&layer)
+        );
+        let names = [
+            PathBuf::from("/home/u/state/versions/a/bin/moai-cli"),
+            PathBuf::from("/home/u/state/path/moai-cli"),
+        ];
+        layer.bin_names.left_in_place = names.to_vec();
+        let text = layer_summary(&layer);
+        let state = format!("command names\n  moai: {}\n", layer.bin_names.state);
+        let expected = format!(
+            "{state}  left in place: {}\n  left in place: {}\n",
+            names[0].display(),
+            names[1].display()
+        );
+        assert!(text.contains(&expected), "{text}");
     }
 
     /// #2872 stage 2: the terminal summary gets a cleanup block only when the cleanup plan

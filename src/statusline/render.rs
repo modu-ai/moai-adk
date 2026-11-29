@@ -10,8 +10,8 @@ use super::width;
 use std::collections::BTreeMap;
 
 const SEPARATOR: &str = " | ";
-/// The forms of line 1, from the widest (step 0) to the narrowest (step 4).
-const LINE_ONE_STEPS: usize = 5;
+/// The forms of line 1, from the widest (step 0, with the counts) to the narrowest (step 5).
+const LINE_ONE_STEPS: usize = 6;
 /// The forms of line 3, from the widest (Z0) to the narrowest (Z3).
 const LINE_THREE_STEPS: usize = 4;
 /// The cells of the bar that shows the share used of a limit window
@@ -280,12 +280,24 @@ impl Renderer {
     /// One form of line 1 (SPEC-20261123-statusline-order-bars REQ-8 to REQ-12): the model with its
     /// effort, the repository with its forge counts, the integration branch with the tip of its
     /// local ref, the checked-out branch and the request. Each step drops more than the one before
-    /// it, in the order of the Layouts section of the SPEC: the issue and pull request counts
-    /// (step 1), the repository owner, the model version, the thinking mark and the request state
-    /// (step 2), the effort and the repository (step 3), the commit of the integration item and
-    /// the request (step 4). The model, the integration name and the checked-out branch stay in
-    /// every form.
+    /// it, in the order of the Layouts section of the SPEC. The git counts (`↑ ↓` of the
+    /// integration item and `+N` of the checked-out branch) are in step 0 alone: they go first.
+    /// Then the issue and pull request counts (step 2), the repository owner, the model version,
+    /// the thinking mark and the request state (step 3), the effort and the repository (step 4),
+    /// the commit of the integration item and the request (step 5). The model, the integration
+    /// name and the checked-out branch stay in every form.
     fn line_one_form(&self, s: &Status, step: usize) -> Vec<Group> {
+        // A zero is not written.
+        let counted = step == 0;
+        let count = |mark: char, n: i64| {
+            if counted && n > 0 {
+                format!(" {mark}{n}")
+            } else {
+                String::new()
+            }
+        };
+        // The steps below are the ones without the git counts.
+        let step = step.saturating_sub(1);
         let t = &self.theme;
         let piece = |color, text: String| Piece {
             color,
@@ -366,18 +378,19 @@ impl Renderer {
                     };
                     text.push_str(&format!("({})", width::icon_text("🏷️", tip)));
                 }
+                if let Some(git) = &s.git {
+                    text.push_str(&count('↑', git.ahead));
+                    text.push_str(&count('↓', git.behind));
+                }
                 form.push(vec![piece(t.branch, text)]);
             }
             // REQ-10: the branch the `HEAD` file names, never the name of the working folder; a
             // detached or unreadable `HEAD` has none and no name is invented.
             if self.enabled("worktree") {
-                if let Some(branch) = s
-                    .git
-                    .as_ref()
-                    .map(|g| g.branch.as_str())
-                    .filter(|b| !b.is_empty())
-                {
-                    form.push(vec![piece(t.branch, width::icon_text("🌳", branch))]);
+                if let Some(git) = s.git.as_ref().filter(|g| !g.branch.is_empty()) {
+                    let mut text = width::icon_text("🌳", &git.branch);
+                    text.push_str(&count('+', git.changed));
+                    form.push(vec![piece(t.branch, text)]);
                 }
             }
         }
@@ -949,36 +962,40 @@ mod tests {
     /// the MoAI version with the update arrow naming the template, then the build.
     const FULL_VERSIONS: &str = "🤖 2.1.293 | 🗿 2.0 -> 3.0";
 
-    /// SPEC-20261123-statusline-order-bars REQ-8 and REQ-11: line 1 is the model with its effort,
-    /// the repository with its forge counts and the checked-out branch, with no ahead, behind or
-    /// uncommitted mark; line 2 opens with the Claude Code version and the MoAI version (REQ-1) and
-    /// the last line is the limits. With no integration branch known there is no `🅱️` item.
+    /// SPEC-20261123-statusline-order-bars REQ-8: line 1 is the model with its effort, the
+    /// repository with its forge counts and the checked-out branch with its changed files; line 2
+    /// opens with the Claude Code version and the MoAI version (REQ-1) and the last line is the
+    /// limits. With no integration branch known there is no `🅱️` item, so no `↑ ↓`.
     #[test]
     fn full_layout_has_the_place_line_then_the_windows_with_ahead_before_behind() {
         assert_eq!(
             plain(&full_status(), &[]),
             format!(
-                "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main\n{FULL_VERSIONS}\n{FULL_WINDOWS}"
+                "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3\n{FULL_VERSIONS}\n{FULL_WINDOWS}"
             )
         );
     }
 
-    /// REQ-11: whatever git counts — ahead, behind, both, changed files — the first line carries
-    /// no `↑`, no `↓` and no `+N`; the branch item is the branch name alone.
+    /// Revision 2 of SPEC-20261122-statusline-where: the integration item carries the commits of
+    /// the local integration ref ahead of and behind its upstream, and a zero is not written.
     #[test]
-    fn the_first_line_has_no_ahead_behind_or_uncommitted_mark() {
-        for porcelain in [
-            "## main...origin/main [behind 2]\n M a\nA  b\n?? c\n",
-            "## main...origin/main [ahead 4]\n M a\n?? b\n",
-            "## main...origin/main [ahead 5, behind 2]\n M a\nA  b\n?? c\n",
-        ] {
+    fn the_first_line_writes_each_upstream_count_only_when_it_is_not_zero() {
+        for (ahead, behind, marks) in [(2, 0, " ↑2"), (0, 3, " ↓3"), (2, 3, " ↑2 ↓3"), (0, 0, "")]
+        {
             let mut status = full_status();
-            status.git = Some(segments::parse_porcelain(porcelain));
+            status.integration = Some("next".into());
+            status.integration_tip = "b3ba2b3".into();
+            status.git = Some(segments::GitStatus {
+                branch: "main".into(),
+                ahead,
+                behind,
+                ..Default::default()
+            });
             let line = plain(&status, &[]).lines().next().unwrap().to_string();
-            assert_eq!(line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main");
-            for mark in ['↑', '↓', '+', '🧭'] {
-                assert!(!line.contains(mark), "{mark} in {line}");
-            }
+            assert_eq!(
+                line,
+                format!("🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3){marks} | 🌳 main")
+            );
         }
     }
 
@@ -1076,7 +1093,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 0 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 v2026.11.0\n\
+                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 0 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) ↑207 | 🌳 v2026.11.0 +11\n\
                  {flow}\n\
                  🪫 CW █████████░ 97% | 🔋 7D ██░░░░░░░░ 21% (6d 21h)",
                 flow = p0_with_versions()
@@ -1125,7 +1142,7 @@ mod tests {
         status.github.available = false;
         let line = plain(&status, &[]).lines().next().unwrap().to_string();
         assert_eq!(
-            line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ n/a 🔀 n/a | 🌳 main",
+            line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ n/a 🔀 n/a | 🌳 main +3",
             "{line}"
         );
         assert!(
@@ -1134,7 +1151,7 @@ mod tests {
         );
         status.repo = None;
         let line = plain(&status, &[]).lines().next().unwrap().to_string();
-        assert_eq!(line, "🧠 Opus high·t | 🌳 main", "{line}");
+        assert_eq!(line, "🧠 Opus high·t | 🌳 main +3", "{line}");
         assert!(!line.contains("n/a") && !line.contains('📡'), "{line}");
     }
 
@@ -1167,7 +1184,7 @@ mod tests {
     }
 
     /// #2756 leader decision 6862179411 item 2: no `💾` file-change segment, even with its
-    /// `git_status` option left enabled; the branch keeps its `+N` changes. The five-hour window
+    /// `git_status` option left enabled; the branch carries its `+N` changes. The five-hour window
     /// the input carries is shown at any level (SPEC-20261122-statusline-limits-left REQ-3,
     /// `window_tests`).
     #[test]
@@ -1189,8 +1206,9 @@ mod tests {
         let out = Renderer::new(&config, None).render(&status);
         assert!(out.contains("🔋 5H ██░░░░░░░░ 25%"), "{out}");
         assert!(!out.contains('💾'), "{out}");
-        assert!(out.contains("🌳 main"), "{out}");
-        assert!(!out.contains("↑5") && !out.contains("+3"), "{out}");
+        // No integration branch is known here, so the `5` ahead is not on the line.
+        assert!(out.contains("🌳 main +3"), "{out}");
+        assert!(!out.contains("↑5"), "{out}");
     }
 
     #[test]
@@ -1443,7 +1461,7 @@ mod tests {
         let full = line(&status, &[]);
         assert_eq!(
             full,
-            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) | 🌳 main | 🔗 #42 pending"
+            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3 | 🔗 #42 pending"
         );
         assert!(
             !full.replace("owner/repo", "").contains('/'),
@@ -1466,7 +1484,7 @@ mod tests {
         // Without the forge counts the repository name stands alone, with no comma.
         assert_eq!(
             line(&status, &["github"]),
-            "🧠 Opus high·t | 📡 owner/repo | 🅱️ next(🏷️ b3ba2b3) | 🌳 main | 🔗 #42 pending"
+            "🧠 Opus high·t | 📡 owner/repo | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3 | 🔗 #42 pending"
         );
         // The `cards` switch hides the flow items and nothing else: the versions stay on line 2.
         assert_eq!(
@@ -1477,7 +1495,7 @@ mod tests {
         // The pull request keeps the last place of line 1.
         assert_eq!(
             line(&status, &["pr"]),
-            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) | 🌳 main"
+            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3"
         );
     }
 
@@ -1502,7 +1520,7 @@ mod tests {
         // branch follows the model, the flow line comes next and the windows are last.
         let out = plain(&status, &[]);
         assert_eq!(out.lines().count(), 3, "{out}");
-        assert_eq!(out.lines().next().unwrap(), "🧠 Opus high·t | 🌳 main");
+        assert_eq!(out.lines().next().unwrap(), "🧠 Opus high·t | 🌳 main +3");
         assert_eq!(out.lines().nth(1).unwrap(), with_versions);
         // No git: line 1 keeps the model, the flow line stays second.
         status.git = None;
@@ -1601,7 +1619,10 @@ mod tests {
         let line1 = |s: &Status, off: &[&str]| plain(s, off).lines().next().unwrap().to_string();
         let mut status = full_status();
         let base = line1(&status, &[]);
-        assert_eq!(base, "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main");
+        assert_eq!(
+            base,
+            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3"
+        );
         for name in ["host-name", "main", "wt"] {
             status.worktree = name.into();
             assert_eq!(line1(&status, &[]), base, "{name}");
@@ -1636,7 +1657,7 @@ mod tests {
         let out = plain(&status, &[]);
         let lines: Vec<_> = out.lines().collect();
         assert_eq!(
-            lines[0], "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main | 🔗 #42 pending",
+            lines[0], "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3 | 🔗 #42 pending",
             "no cache segment: {}",
             lines[0]
         );
@@ -1668,7 +1689,7 @@ mod tests {
         status.worktree.clear();
         assert_eq!(
             plain(&status, &[]).lines().next(),
-            Some("🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main"),
+            Some("🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3"),
             "no empty `| |`"
         );
     }
@@ -1806,7 +1827,7 @@ mod tests {
                     (t.repo, "📡 owner/repo,"),
                     (t.issues, "⬇️ 7"),
                     (t.prs, "🔀 3"),
-                    (t.branch, "🌳 main"),
+                    (t.branch, "🌳 main +3"),
                 ] {
                     assert!(
                         out.contains(&profile.paint(hex, text)),
@@ -2660,8 +2681,8 @@ mod line_one_form_tests {
         })
     }
 
-    /// A lane branch checked out in a linked worktree, three commits ahead of the integration
-    /// branch with two changed files (none of that is on the line), and a pull request.
+    /// A lane branch checked out in a linked worktree with a clean work tree, no count against an
+    /// upstream, and a pull request.
     fn lane_session() -> Status {
         Status {
             model: "Sonnet 5.5".into(),
@@ -2677,9 +2698,6 @@ mod line_one_form_tests {
             worktree: "statusline-flow".into(),
             git: Some(GitStatus {
                 branch: "spec/ready-mutant-line-20261123".into(),
-                ahead: 3,
-                modified: 1,
-                untracked: 1,
                 ..Default::default()
             }),
             integration: Some("v2026.11.0".into()),
@@ -2863,13 +2881,24 @@ mod line_one_form_tests {
         }
     }
 
-    /// REQ-11: no distance item, no ahead or behind mark and no uncommitted mark, whatever the
-    /// numbers are, in every form of the line.
+    /// Revision 2 of SPEC-20261122-statusline-where: the counts of the integration item stand
+    /// behind its tip and the changed files behind the checked-out branch, in the widest form
+    /// only. They are the first thing a narrower form drops: one column less gives exactly L0.
     #[test]
-    fn the_first_line_has_no_distance_and_no_marks_in_any_form() {
-        let status = lane_session();
-        assert!(status.git.as_ref().is_some_and(|g| g.ahead == 3));
-        for budget in [None, Some(126), Some(104), Some(85), Some(62), Some(0)] {
+    fn the_counts_are_dropped_before_anything_else() {
+        let mut status = lane_session();
+        let git = status.git.as_mut().unwrap();
+        (git.ahead, git.behind, git.changed) = (3, 1, 2);
+        let counted = L[0]
+            .0
+            .replace("(🏷️ b3ba2b3)", "(🏷️ b3ba2b3) ↑3 ↓1")
+            .replace("20261123 |", "20261123 +2 |");
+        let cols = L[0].1 + " ↑3 ↓1 +2".chars().count();
+        assert_eq!(width::display_width(&counted), cols, "{counted}");
+        assert_eq!(plain(&status, None), counted);
+        assert_eq!(plain(&status, Some(cols)), counted);
+        assert_eq!(plain(&status, Some(cols - 1)), L[0].0);
+        for budget in [Some(126), Some(104), Some(85), Some(62), Some(0)] {
             let line = plain(&status, budget);
             for mark in ['↑', '↓', '+', '🧭'] {
                 assert!(!line.contains(mark), "{mark} in {line}");

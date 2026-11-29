@@ -1142,3 +1142,80 @@ fn a_first_launch_never_applies_the_removal_of_an_owned_file() {
     assert_eq!(fs::read(fx.root.join(ROLE_FILE)).unwrap(), role, "{said}");
     assert_eq!(fs::read(fx.root.join(SKILL_FILE)).unwrap(), skill, "{said}");
 }
+
+// SPEC-20261128-run-check-recipe: a recorded `prj-verify` whose answer is gone.
+
+const VERIFY_FILE: &str = ".claude/skills/moai-prj-verify/SKILL.md";
+
+/// Decisions that hold `run_check` as `value`.
+fn run_check(value: &str) -> Value {
+    json!([{"id": "run_check", "topic": "run_check", "value": value,
+            "source": "user", "scope": "project"}])
+}
+
+/// A project that generated `prj-checks` and `prj-verify` from a run check, with every other
+/// printed step applied.
+fn verify_project() -> Fx {
+    let fx = Fx::new();
+    fx.with_profile(json!({"decisions": run_check("npm run e2e")}));
+    let verify = json!({"id": "prj-verify", "hosts": [], "purpose": "How to run and check it"});
+    let request = request_with(&fx, Vec::new(), vec![skill(), verify]);
+    fx.generate(&request);
+    for s in steps(&fx.plan())
+        .into_iter()
+        .filter(|s| s["state"] == "ready")
+    {
+        assert_eq!(fx.apply_step(s)["ok"], json!(true), "{s}");
+    }
+    let text = fs::read_to_string(fx.root.join(VERIFY_FILE)).unwrap();
+    assert!(text.contains("npm run e2e"), "{text}");
+    fx
+}
+
+/// The answer changed to `none`, or removed: the update does not stop, it plans the removal of
+/// the generated verify skill, keeps the other skill, and settles after the apply.
+#[test]
+fn a_recorded_verify_skill_without_a_run_check_is_planned_for_removal() {
+    for decisions in [run_check("none"), json!([])] {
+        let fx = verify_project();
+        fx.with_profile(json!({"decisions": decisions}));
+        let plan = fx.plan();
+        let generation = step(&plan, "generation");
+        assert_eq!(generation["state"], "ready", "{decisions}: {generation}");
+        let files = &generation["preview"]["files"];
+        let action = |path: &str| {
+            files
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["path"] == path)
+                .unwrap_or_else(|| panic!("no row {path}: {files}"))["action"]
+                .clone()
+        };
+        assert_eq!(action(VERIFY_FILE), "remove", "{decisions}: {files}");
+        assert_ne!(action(SKILL_FILE), "remove", "{decisions}: {files}");
+        assert!(fx.root.join(VERIFY_FILE).exists(), "a plan writes nothing");
+        assert_eq!(fx.apply_step(generation)["ok"], json!(true));
+        assert!(!fx.root.join(VERIFY_FILE).exists(), "{decisions}");
+        assert!(fx.root.join(SKILL_FILE).exists(), "{decisions}");
+        let record = fx.manifest()["generation_request"]["project_skills"].to_string();
+        assert!(!record.contains("prj-verify"), "{decisions}: {record}");
+        let again = fx.plan();
+        assert_eq!(step(&again, "generation")["state"], "unchanged", "{again}");
+    }
+}
+
+/// A verify skill the user edited by hand is kept: a conflict, never a removal.
+#[test]
+fn an_edited_verify_skill_without_a_run_check_is_a_conflict_and_is_kept() {
+    let fx = verify_project();
+    let mut text = fs::read_to_string(fx.root.join(VERIFY_FILE)).unwrap();
+    text.push_str("\nmy own note\n");
+    fs::write(fx.root.join(VERIFY_FILE), &text).unwrap();
+    fx.with_profile(json!({"decisions": run_check("none")}));
+    let plan = fx.plan();
+    let generation = step(&plan, "generation");
+    assert_eq!(generation["state"], "conflict", "{generation}");
+    assert_eq!(generation["apply"], Value::Null, "{generation}");
+    assert_eq!(fs::read_to_string(fx.root.join(VERIFY_FILE)).unwrap(), text);
+}

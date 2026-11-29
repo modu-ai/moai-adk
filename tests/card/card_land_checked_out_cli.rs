@@ -749,6 +749,70 @@ fn unrelated_tracked_changes_are_kept_and_the_landing_follows() {
     assert!(!w.project.join("d/x").exists());
 }
 
+// ---- the caller's working folder (card C-617) ----------------------------------------------------
+
+/// `card land` of `cand` as the lander session, run with `folder` as the working folder.
+fn land_from(w: &World, folder: &Path, card: &str, cand: &str) -> Value {
+    let mut cmd = w.home.command(&[
+        "card",
+        "land",
+        card,
+        "--head",
+        cand,
+        "--met",
+        "1=the test",
+        "--by",
+        "leader",
+        "--project",
+        &w.p,
+    ]);
+    cmd.env("MOAI_GIT_BIN", &*w.git_bin.borrow())
+        .env(SESSION_VAR, S_LEAD)
+        .stdin(Stdio::null())
+        .current_dir(folder);
+    result(&cmd.output().expect("run moai"))
+}
+
+/// A lander that is still inside a linked worktree, in a folder below its top, lands as asked and
+/// the answer warns with the path of that worktree.
+#[test]
+fn a_landing_from_inside_a_linked_worktree_lands_and_warns_with_its_path() {
+    let w = World::new();
+    let (card, cand) = w.ready_to_land();
+    let linked = w.dir.path().join("lander-worktree");
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+            &w.tip,
+        ],
+    );
+    let top = git(&linked, &["rev-parse", "--show-toplevel"]);
+    let got = land_from(&w, &linked.join("d"), &card, &cand);
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(w.integ(), cand);
+    let warnings = got["warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no warnings: {got}"));
+    assert_eq!(warnings.len(), 1, "{got}");
+    assert!(warnings[0].as_str().unwrap().contains(&top), "{got}");
+}
+
+/// From the primary checkout, also from a folder below its top, the answer carries no warning.
+#[test]
+fn a_landing_from_the_primary_checkout_warns_nothing() {
+    let w = World::new();
+    let (card, cand) = w.ready_to_land();
+    let got = land_from(&w, &w.project.join("d"), &card, &cand);
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert!(got.get("warnings").is_none(), "{got}");
+}
+
 /// A candidate that edits `a.txt` and a checkout with two unrelated edits besides one change of
 /// `a.txt` itself (staged, unstaged or deleted): each refuses, counts, and changes nothing. A
 /// deleted file at a changed path matters most: git itself restores it without a word.

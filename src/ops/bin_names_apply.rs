@@ -33,6 +33,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             .map(PathBuf::from)
             .ok_or("HOME is not set; pass --home")?,
     };
+    moai_cli::home_write::check(&home)?;
     let exe = std::env::current_exe().map_err(|_| "current executable unavailable")?;
     let now = args.now.unwrap_or_else(moai_cli::audit::utc_now);
     moai_cli::bin_names::apply_for(

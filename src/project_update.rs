@@ -16,6 +16,7 @@ use crate::claude::{self, SettingsScope};
 use crate::claude_settings_merge;
 use crate::generation::{self, GenerationRequest};
 use crate::github_templates::{self, GithubRequest};
+use crate::project_ci_plan::{self, CiRequest};
 use crate::{
     go_settings_clean, go_state, home_workdir, profile, project_detect, project_hosts,
     reports_move, state_root, status_line, Profile,
@@ -23,6 +24,7 @@ use crate::{
 use serde_json::{json, Map, Value};
 use std::{fs, path::Path};
 
+pub mod claude_md;
 /// The choice steps the user declined (SPEC-20261125-update-declined-steps).
 pub mod declined;
 pub mod guide;
@@ -57,6 +59,10 @@ pub const AFTER_GO_SETTINGS: &str = "re-run after the go-settings apply";
 /// changes what the go-state plan lists under the report folders, so a digest made before it
 /// would be stale.
 pub const AFTER_REPORTS: &str = "re-run after the reports apply";
+/// Why the `claude-md` step waits while the go-settings step has a command or the go-state step
+/// has a move to make: those two rewrite settings and move the Go state files, so the instruction
+/// files are read after them. No other backup step holds it.
+pub const AFTER_GO_BACKUP: &str = "re-run after the go-settings and go-state backup steps";
 
 const BACKUP_REASON: &str = "the Go-generation .moai/ and the earlier .moai-cli/ state, the \
      Go tool files under .claude/ and .agents/, settings and instruction files \
@@ -74,8 +80,13 @@ pub const AFTER_INSTALL: &str = "re-run after the install phase";
 /// reason has another meaning for one step, by its name too. A reason without a row here reads
 /// as a step that waits for nothing. Only the steps of the table that can run in this preview are
 /// named by the plan.
-const BEHIND: [(&str, Option<&str>, &[&str]); 7] = [
+const BEHIND: [(&str, Option<&str>, &[&str]); 8] = [
     (AFTER_BACKUP, None, &["go-settings", "go-state", "reports"]),
+    (
+        AFTER_GO_BACKUP,
+        None,
+        &["go-settings", "go-state", "reports"],
+    ),
     (AFTER_PROFILE, None, &["profile"]),
     (AFTER_SETTINGS, None, &["claude-settings"]),
     (AFTER_GO_SETTINGS, None, &["go-settings"]),
@@ -90,7 +101,8 @@ const BEHIND: [(&str, Option<&str>, &[&str]); 7] = [
     (AFTER_INSTALL, None, &["generation"]),
 ];
 
-const MERGE_REASON: &str = "AGENTS.md and AGENTS.local.md move into CLAUDE.md and \
+const MERGE_REASON: &str = "a Go-generation CLAUDE.md is replaced by a new one or left, as the \
+     user picks (claude-md); AGENTS.md and AGENTS.local.md move into CLAUDE.md and \
      CLAUDE.local.md or are left, and once their text is there the user may delete the \
      originals, as the user picks (agents-picks); the text of \
      AGENTS.local.md alone merges into CLAUDE.local.md (#2936 R10); the user's earlier \
@@ -180,13 +192,15 @@ impl Step {
         )
     }
 
-    /// The id of the recommended choice of a step that asks, when that choice needs no
-    /// confirmation word.
+    /// The id of the recommended choice of a step that asks, when that choice prints its own
+    /// command and the command needs no confirmation word: only such a choice can be run by the
+    /// plan's one question.
     fn pick(&self) -> Option<String> {
         self.choices()
             .iter()
             .find(|c| {
                 c["recommended"] == json!(true)
+                    && c["apply"].is_object()
                     && !confirms(
                         c["apply"]["argv"]
                             .as_array()
@@ -894,7 +908,7 @@ fn generation_request(
         .language
         .as_ref()
         .and_then(|l| l.get("instruction_files"))
-        .filter(|code| *code == "en" || *code == "ko")
+        .filter(|code| crate::language::is_code(code))
         .cloned()
         .unwrap_or_else(|| "en".into());
     let workflow_reference = manifest["workflow_reference"]
@@ -907,8 +921,14 @@ fn generation_request(
         .unwrap_or_else(|| "project".into());
     // The project agents and skills the last generation apply recorded; a manifest without a
     // record plans none (its owned files are caught before this by `generation_step`).
-    let (native_roles, skill_projections, project_skills) =
+    let (native_roles, skill_projections, mut project_skills) =
         generation::recorded_request_lists(manifest)?.unwrap_or_default();
+    // A recorded verify skill whose run check is gone is no longer requested: the plan removes
+    // the file it wrote (an edited one stays as a conflict) instead of refusing the whole step
+    // (SPEC-20261128-run-check-recipe REQ-10).
+    if generation::run_checks(profile).is_empty() {
+        project_skills.retain(|s| s.id != generation::VERIFY_SKILL);
+    }
     Ok(GenerationRequest {
         protocol_version: 1,
         language,
@@ -1075,10 +1095,24 @@ fn planned_step(
         .iter()
         .map(|f| json!({"path": f.path, "action": f.action, "detail": f.detail}))
         .collect();
+    // The row of a Go-generation `CLAUDE.md` reads `skip` in every plan until the `claude-md`
+    // step has replaced the file, so it is no file to write.
+    let go_file = claude_md::go_claude_md(root).is_some();
+    let kept = |path: &str, action: &str| go_file && path == "CLAUDE.md" && action == "skip";
     let (state, reason) = if plan.files.iter().any(|f| f.action == "conflict") {
         ("conflict", "a managed part was edited by hand; it is kept")
-    } else if plan.files.iter().any(|f| f.action != "unchanged") {
+    } else if plan
+        .files
+        .iter()
+        .any(|f| f.action != "unchanged" && !kept(&f.path, &f.action))
+    {
         ("ready", "managed files to write")
+    } else if go_file {
+        (
+            "unchanged",
+            "every managed file this step writes is current; the claude-md step decides about \
+             CLAUDE.md",
+        )
     } else {
         ("unchanged", "every managed file is current")
     };
@@ -1610,6 +1644,113 @@ fn github_step(root: &Path, shown: &str) -> Result<Step> {
     })
 }
 
+/// `ci` (SPEC-20261122-project-ci-design REQ-6, REQ-7): the CI workflow files of the project's
+/// saved answers and declared checks. It is shown only once the profile holds CI answers, right
+/// after `github`, and its printed command is `project-ci-apply` with the plan's digest. A file
+/// MoAI wrote that the answers no longer produce is listed (`stale`) and kept; it never makes
+/// the step `ready` by itself, since only the user's pick removes it.
+fn ci_step(root: &Path, shown: &str) -> Result<Step> {
+    let request = |language: Option<&str>| CiRequest {
+        protocol_version: 1,
+        runs_per_month: None,
+        language: language.map(String::from),
+        remove: Vec::new(),
+    };
+    let mut plan = project_ci_plan::ci_plan(root, request(None))?;
+    // The update asks nothing, so it keeps the language the files were written in: a file that
+    // differs from the English rendering and carries Korean comments is planned again in Korean.
+    if plan
+        .files
+        .iter()
+        .any(|f| f.action == "merge" && has_korean_text(&root.join(&f.path)))
+    {
+        plan = project_ci_plan::ci_plan(root, request(Some("ko")))?;
+    }
+    let files: Vec<Value> = plan
+        .files
+        .iter()
+        .map(|f| json!({"path": f.path, "action": f.action, "jobs": f.jobs, "detail": f.detail}))
+        .collect();
+    let writes = |a: &str| matches!(a, "create" | "merge" | "remove");
+    let (state, reason) = if plan.files.is_empty() {
+        ("skip", "nothing is planned; the notes say why")
+    } else if plan.files.iter().any(|f| f.action == "conflict") {
+        ("conflict", "a workflow file was edited by hand; it is kept")
+    } else if plan
+        .files
+        .iter()
+        .any(|f| writes(&f.action) || f.adopt_baseline)
+    {
+        ("ready", "workflow files to write or record")
+    } else if plan.files.iter().any(|f| f.action == "stale") {
+        (
+            "unchanged",
+            "a workflow file is no longer generated and is kept until you pick its removal",
+        )
+    } else {
+        ("unchanged", "every workflow file is current")
+    };
+    let apply = (state == "ready")
+        .then(|| {
+            Ok::<_, String>((
+                argv("project-ci-apply", shown, &plan.plan_digest),
+                encode(&plan)?,
+            ))
+        })
+        .transpose()?;
+    Ok(Step {
+        name: "ci",
+        state,
+        reason: reason.into(),
+        preview: json!({
+            "files": files,
+            "notes": plan.notes,
+            "estimate": plan.estimate,
+            "preserved": plan.preserved,
+        }),
+        plan_digest: Some(plan.plan_digest),
+        apply,
+    })
+}
+
+/// Whether the regular file at `path` (never a link, at most 256 KiB) holds a Hangul syllable.
+/// The file is opened once, without following a link, and the opened file itself is judged, so a
+/// link put in the place of the file after any earlier look is never followed.
+fn has_korean_text(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = open_without_following(path) else {
+        return false;
+    };
+    let regular = file
+        .metadata()
+        .is_ok_and(|m| m.file_type().is_file() && m.len() <= 256 * 1024);
+    let mut text = String::new();
+    regular
+        && file.take(256 * 1024).read_to_string(&mut text).is_ok()
+        && text.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c))
+}
+
+/// Opens `path` for reading; a link at `path` is refused by the open itself, and a named pipe does
+/// not block it.
+#[cfg(unix)]
+fn open_without_following(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Opens `path` for reading after a look that it is no link; a host without `O_NOFOLLOW` keeps
+/// that one look.
+#[cfg(not(unix))]
+fn open_without_following(path: &Path) -> std::io::Result<std::fs::File> {
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("a link is not read"));
+    }
+    std::fs::File::open(path)
+}
+
 /// The install steps that wait for the profile or for the backup phase, in the order they are
 /// printed and applied; `hooks` follows `claude-settings` (#2936 R-B). The retired-hosts step
 /// is not one of them: it reads no file content, so nothing makes it stale (see [`host_steps`]).
@@ -1674,6 +1815,10 @@ fn install_steps(
         or_blocked("hooks", hooks_step(root, shown, claude)),
         or_blocked("github", github_step(root, shown)),
     ];
+    // The `ci` step follows `github` once the profile holds CI answers.
+    if profile.ci.is_some() {
+        steps.push(or_blocked("ci", ci_step(root, shown)));
+    }
     hooks_after_settings(&mut steps);
     steps
 }
@@ -1710,6 +1855,22 @@ fn backup_pending(backup: &[Step], pick_only: bool) -> bool {
     })
 }
 
+/// Whether the `claude-md` step has to wait: the go-settings step has a command, or the go-state
+/// step has a move to make, also while that move waits behind the go-settings or `reports` apply
+/// (it then prints no command of its own). The `reports` and `go-residue` commands never change
+/// what the step reads, so they do not hold it. A go-state step that only offers the local
+/// settings pick (`pick_only`) has no move to make and holds nothing.
+fn claude_md_waits(backup: &[Step], pick_only: bool) -> bool {
+    backup_pending(backup, pick_only)
+        || backup.iter().any(|s| {
+            s.name == "go-state"
+                && !pick_only
+                && (s.apply.is_some()
+                    || (s.state == "blocked"
+                        && (s.reason == AFTER_GO_SETTINGS || s.reason == AFTER_REPORTS)))
+        })
+}
+
 /// The merge phase (#2936 R10): `AGENTS.local.md` into `AGENTS.md`. It waits while the backup
 /// phase has a move to make, and while the generation step has files to write.
 fn merge_steps(
@@ -1724,14 +1885,24 @@ fn merge_steps(
     // A project without `AGENTS.md` and `AGENTS.local.md` has no pick to wait for.
     let holds_agents = fs::symlink_metadata(root.join("AGENTS.md")).is_ok()
         || fs::symlink_metadata(root.join("AGENTS.local.md")).is_ok();
+    // While `CLAUDE.md` is a Go-generation instruction file the `claude-md` step asks about it,
+    // and neither step that writes instruction files runs or waits to run.
+    let held = claude_md::go_claude_md(root)
+        .is_some()
+        .then_some(agents_local_merge::HELD_BY_CLAUDE_MD);
     if backup_pending(backup, pick_only) {
         let mut steps = Vec::new();
-        if holds_agents {
-            steps.push(Step::waiting(PICKS, "blocked", AFTER_BACKUP));
+        if let Some(reason) = held {
+            steps.push(Step::waiting(PICKS, "skip", reason));
+            steps.push(Step::waiting(NAME, "skip", reason));
         } else {
-            steps.push(picks_none(root));
+            if holds_agents {
+                steps.push(Step::waiting(PICKS, "blocked", AFTER_BACKUP));
+            } else {
+                steps.push(picks_none(root));
+            }
+            steps.push(Step::waiting(NAME, "blocked", AFTER_BACKUP));
         }
-        steps.push(Step::waiting(NAME, "blocked", AFTER_BACKUP));
         steps.push(Step::waiting(SETTINGS, "blocked", AFTER_BACKUP));
         return steps;
     }
@@ -1743,7 +1914,9 @@ fn merge_steps(
     let state_of = |step: &str| install.iter().find(|s| s.name == step).map(|s| s.state);
     // The pick plans the generation writer, whose digest binds the profile and every file the
     // generation step is still to write: with either to run, its digest would be stale.
-    let picks = if !holds_agents {
+    let picks = if let Some(reason) = held {
+        Step::waiting(PICKS, "skip", reason)
+    } else if !holds_agents {
         picks_none(root)
     } else if state_of("generation") == Some("ready") {
         Step::waiting(PICKS, "blocked", AFTER_INSTALL)
@@ -1755,7 +1928,9 @@ fn merge_steps(
     // A declined pick still reads as pending below: declining it must not open a new question
     // about the same file, so the merge decision follows the pick as it was before the record.
     let picks_pending = matches!(picks.state, "needs_decision" | "conflict");
-    let agents = if install
+    let agents = if let Some(reason) = held {
+        Step::waiting(NAME, "skip", reason)
+    } else if install
         .iter()
         .any(|s| s.name == "generation" && s.state == "ready")
     {
@@ -2157,6 +2332,9 @@ fn undo_order_rows() -> Value {
     json!({
         "rule": "undo the step applied last first; every command needs its own permission reference",
         "steps": [
+            {"step": "claude-md", "commands": [
+                "moai claude-md-revert <PROJECT> --receipt <receipt of the claude-md step> --permission-reference <reference>",
+            ], "note": "only when a claude-md-apply ran (the user picked replace); it puts the moved instruction files back from their backup and keeps a new file changed since as a conflict"},
             {"step": "hooks", "commands": [
                 "moai go-hooks-revert --receipt <receipt of the hooks step> --permission-reference <reference> <PROJECT>",
             ], "note": "for a hooks step that ran go-hooks-apply (the Go hook set); a hooks step that ran hooks-apply --host claude over an existing settings file printed its own `revert` (moai hooks-revert <PROJECT> --receipt <id> --permission-reference <reference>), and a first install has nothing to revert"},
@@ -2278,6 +2456,90 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
     })
 }
 
+/// The `claude-md` step, the merge phase's first: a `CLAUDE.md` of the Go generation (see
+/// [`claude_md::go_claude_md`]) is replaced by a new one, its text moved into a backup, or left
+/// as it is. Nothing here writes, and the step never carries a command of its own: `replace`
+/// starts at the `claude-md-plan` preview, which takes the picks and prints the apply, and
+/// `leave` records the decline.
+///
+/// - `unchanged`: the root `CLAUDE.md` is no Go-generation file; nothing more is read.
+/// - `blocked`: the go-settings step has a command or the go-state step has a move to make (see
+///   [`claude_md_waits`]); the other backup steps, `reports` and `go-residue` included, never hold it.
+/// - `needs_decision`: the user picks. `replace` is offered only while the preview prints an apply
+///   command; otherwise it is listed under `blocked` with every reason. `leave` is offered only
+///   while every file the step would move can be read.
+/// - `skip`: the user declined the step for the bytes those files have now.
+fn claude_md_step(root: &Path, shown: &str, backup: &[Step], pick_only: bool) -> Result<Step> {
+    const NAME: &str = declined::CLAUDE_MD;
+    if claude_md::go_claude_md(root).is_none() {
+        return Ok(Step::waiting(
+            NAME,
+            "unchanged",
+            "the root CLAUDE.md is not a Go-generation instruction file",
+        ));
+    }
+    if claude_md_waits(backup, pick_only) {
+        return Ok(Step::waiting(NAME, "blocked", AFTER_GO_BACKUP));
+    }
+    let plan = claude_md::plan(root, &[])?;
+    let reasons: Vec<&str> = plan["apply_blocked"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let source = claude_md::source_digest(root);
+    let mut choices = Vec::new();
+    let mut blocked = Vec::new();
+    let reason = if reasons.is_empty() {
+        choices.push(json!({
+            "id": "replace",
+            "recommended": true,
+            "effect": "move the listed instruction files into a backup and write a new CLAUDE.md \
+                       from the project profile; run the plan command, adding --keep \
+                       <id>=shared|personal for each hunk to keep, then the apply command it \
+                       prints",
+            "plan": {"argv": ["moai", "claude-md-plan", shown], "stdin": Value::Null},
+        }));
+        "the root CLAUDE.md is a Go-generation instruction file; the user picks replace \
+         (recommended) or leave"
+            .to_string()
+    } else {
+        blocked.push(json!({"id": "replace", "blocked": reasons}));
+        format!(
+            "the root CLAUDE.md is a Go-generation instruction file; replace prints no command: {}",
+            reasons.join("; ")
+        )
+    };
+    if let Some(sha) = &source {
+        choices.push(json!({
+            "id": "leave",
+            "recommended": false,
+            "effect": declined::decline_object(shown, NAME, sha, false)["effect"],
+            "apply": {"argv": declined::decline_argv(shown, NAME, sha), "stdin": Value::Null},
+        }));
+    }
+    let step = Step {
+        name: NAME,
+        state: "needs_decision",
+        reason,
+        preview: json!({
+            "go_claude_md": plan["go_claude_md"],
+            "go_manifest": plan["go_manifest"],
+            "sources": plan["sources"],
+            "refused": plan["refused"],
+            "warnings": plan["warnings"],
+            "blocked": blocked,
+            "choices": choices,
+        }),
+        plan_digest: None,
+        apply: None,
+    };
+    // A record that cannot be read changes nothing.
+    let record = declined::read(root).unwrap_or_default();
+    Ok(declined::read_step(shown, &record, step, source))
+}
+
 /// The whole preview. Writes nothing.
 pub fn plan(project: &Path) -> Result<Value> {
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
@@ -2328,7 +2590,14 @@ pub fn plan(project: &Path) -> Result<Value> {
     };
     // The retired hosts are always in the preview, whatever the profile or the backup phase says.
     install.extend(host_steps(&root));
-    let merge = merge_steps(&root, &shown, &backup, pick_only, &install);
+    let mut merge = merge_steps(&root, &shown, &backup, pick_only, &install);
+    // The old instruction files come first in the merge phase, whatever the install steps read;
+    // they wait only while a backup step prints a command.
+    let instructions = or_blocked(
+        declined::CLAUDE_MD,
+        claude_md_step(&root, &shown, &backup, pick_only),
+    );
+    merge.insert(0, instructions);
     // SPEC-20261127-update-leftovers-action: the leftovers of the five kinds, each with an archive
     // action or a keep reason. One that is neither archived nor kept for its current source holds
     // `all_unchanged` false (`CLAUDE.md` is no such kind). A record that cannot be read changes
@@ -2411,6 +2680,32 @@ mod tests {
         }
     }
 
+    /// SPEC-20261126-claude-md-fresh-merge REQ-1 with SPEC-20261126-go-local-settings-reference
+    /// D-8: a go-state step that only offers the local settings pick moves nothing and holds
+    /// nothing, also when it prints a command; with a move to make it holds the `claude-md`
+    /// step, and so does a go-settings command, pick or no pick.
+    #[test]
+    fn a_go_state_step_that_only_offers_the_settings_pick_does_not_hold_claude_md() {
+        let command = || Some((vec!["moai".to_string()], Value::Null));
+        let state = |apply| Step {
+            apply,
+            ..Step::waiting("go-state", "needs_decision", "")
+        };
+        let settings = |apply| Step {
+            apply,
+            ..Step::waiting("go-settings", "ready", "")
+        };
+        // The pick: a printed command and no move.
+        let pick = [settings(None), state(command())];
+        assert!(!claude_md_waits(&pick, true));
+        // The same step with a move to make holds the step.
+        assert!(claude_md_waits(&pick, false));
+        // A go-settings command holds it whatever go-state offers.
+        let both = [settings(command()), state(command())];
+        assert!(claude_md_waits(&both, true));
+        assert!(claude_md_waits(&both, false));
+    }
+
     #[test]
     fn a_phase_takes_its_worst_step() {
         let s = |state| Step::waiting("x", state, "");
@@ -2488,6 +2783,33 @@ mod tests {
         assert_eq!(choice["apply"]["argv"][1], "claude-settings-apply");
         assert_eq!(choice["apply"]["argv"][4], "sha256:d");
         assert_eq!(choice["apply"]["stdin"], json!(stdin));
+    }
+
+    /// A link at the path is never read for its language, whatever it points at: the open itself
+    /// refuses it, so a link swapped in for a file after an earlier look is not followed either.
+    /// The file the link points at, a named pipe and a file over the size limit are each judged
+    /// on the opened file.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_korean_file_is_not_read_for_its_language() {
+        let tmp = tempfile::tempdir().unwrap();
+        let korean = "# 한국어 주석\nname: ci\n";
+        let real = tmp.path().join("real.yml");
+        fs::write(&real, korean).unwrap();
+        let link = tmp.path().join("link.yml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(has_korean_text(&real), "the file itself holds Hangul");
+        assert!(!has_korean_text(&link), "a link is never followed");
+        let english = tmp.path().join("english.yml");
+        fs::write(&english, "name: ci\n").unwrap();
+        assert!(!has_korean_text(&english));
+        let big = tmp.path().join("big.yml");
+        fs::write(&big, format!("{}\n{korean}", "a".repeat(256 * 1024))).unwrap();
+        assert!(
+            !has_korean_text(&big),
+            "over the size limit counts as no text"
+        );
+        assert!(!has_korean_text(&tmp.path().join("missing.yml")));
     }
 
     #[test]

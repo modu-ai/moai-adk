@@ -14,3 +14,5 @@ operation `tidy.apply` · 코드 `src/ops/tidy_apply.rs`, `src/tidy/apply.rs`, `
 - 영수증 `receipt.json` 은 첫 삭제 전에 `pending` 이고, 항목마다 상태를 남기며 `committed` 또는 `partial` 로 끝나요.
 - 답: `archive`(보관 이름), `archive_root`, `state`(`committed`·`partial`), `items`, `free_bytes`(앞·뒤, 읽을 수 없으면 `not_checked`).
 - 명령을 시작하지 않고 `HOME/.moai` 밖은 바꾸지 않아요. 보관본은 이 연산이 지우지 않아요.
+
+`moai update` 의 `tidy` 단계(SPEC-20261128-home-tidy-update-step, 코드 `src/update_tidy.rs`)도 이 연산을 불러요. 미리 보기는 HOME 이 쓰기를 받고 기본 임계값의 계획에 `archive`·`delete` 항목이 있을 때만 `tidy`(`items`, `digest`, `confirm_with`)를 보여 주고 아무것도 쓰지 않아요. `--confirm-tidy <digest>` 와 `--tidy-pick <path>`(여러 번)를 함께 줘야 고른 항목만 실행하고, `--confirm` 이나 터미널 yes 로는 실행하지 않아요. 계획 시각보다 24시간 안에 바뀐 항목은 `held`(`recent_change`)로 보이고 고를 수 없어요. 고름 없음, digest 없는 고름, 모르는 항목·`keep` 항목·`held` 항목, 달라진 digest, `--confirm-cleanup`·`--confirm-home` 과 함께 쓰기, 쓰기를 받지 않는 HOME 은 어떤 쓰기보다 먼저 거절해요. `--confirm` 을 함께 주면 층을 먼저 적용한 뒤에 실행해요. 답에는 `tidy_result` 가 있고, 보관한 것이 있을 때만 되돌리는 명령 `revert.tidy`(`moai tidy-restore <HOME> --archive <UTC> --permission-reference <reference>`)가 있어요. 터미널 화면(`src/update_tux/tidy.rs`)은 `tidy` 행, 후보 목록과 고름 명령, 실행 결과, 복원 명령(`tidy-restore`)을 보여 줘요.

@@ -108,13 +108,15 @@ pub(crate) fn failure_summary(stderr: &[u8]) -> String {
 /// reconfigure git are removed and the locale is fixed. stderr is read only to classify a
 /// failure; what reaches the caller is `failure_summary`, never a path.
 ///
-/// With a `home` that is not the process's own HOME the child runs with that HOME and without
-/// `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL`, so git reads that HOME's `.gitconfig` and
-/// `.config/git/config` and neither the environment's files nor the file the environment names. A
-/// `home` equal to the process's own HOME, and no `home` at all, leave the child the process's own
-/// environment, so a user's `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` keep working
-/// (SPEC-20261124-home-env-readers D-8; git(1), FILES and ENVIRONMENT).
-fn rev_parse(dir: &Path, args: &[&str], home: Option<&Path>) -> Git {
+/// With a `home` that is not `process_home` (the process's own HOME, given by the caller; none
+/// counts as another) the child runs with that HOME and without `XDG_CONFIG_HOME` and
+/// `GIT_CONFIG_GLOBAL`, so git reads that HOME's `.gitconfig` and `.config/git/config` and neither
+/// the environment's files nor the file the environment names. A `home` equal to `process_home`,
+/// and no `home` at all, leave the child the process's own environment, so a user's
+/// `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` keep working (SPEC-20261124-home-env-readers D-8;
+/// SPEC-20261124-identity-home-arg REQ-32..34; git(1), FILES and ENVIRONMENT). No environment
+/// variable named HOME is read here.
+fn rev_parse(dir: &Path, args: &[&str], home: Option<&Path>, process_home: Option<&Path>) -> Git {
     let mut cmd = Command::new("git");
     cmd.arg("--no-optional-locks")
         .arg("-C")
@@ -123,7 +125,7 @@ fn rev_parse(dir: &Path, args: &[&str], home: Option<&Path>) -> Git {
         .args(args);
     scrub_git_env(&mut cmd);
     if let Some(home) = home.filter(|h| !h.as_os_str().is_empty()) {
-        if crate::layout::environment_home().as_deref() != Some(home) {
+        if process_home != Some(home) {
             cmd.env("HOME", home)
                 .env_remove("XDG_CONFIG_HOME")
                 .env_remove("GIT_CONFIG_GLOBAL");
@@ -201,8 +203,9 @@ fn empty(status: &str, reason: &str, home: Value) -> Value {
     })
 }
 
-/// The `ok` answers kept inside one [`with_memo`] scope, by the path asked and the HOME given.
-type Memo = HashMap<(PathBuf, Option<PathBuf>), Value>;
+/// The `ok` answers kept inside one [`with_memo`] scope, by the path asked, the HOME given and the
+/// process HOME given with it (the last decides the environment of the git children).
+type Memo = HashMap<(PathBuf, Option<PathBuf>, Option<PathBuf>), Value>;
 
 thread_local! {
     static MEMO: RefCell<Option<Memo>> = const { RefCell::new(None) };
@@ -237,11 +240,29 @@ pub fn with_memo<T>(f: impl FnOnce() -> T) -> T {
 ///
 /// `home_state_root` is the home state root of `home`, or `null` for `None` (and for an empty
 /// HOME, which counts as none), for which no home state root is resolved; no other field depends
-/// on it. `home_state_root` is found from no environment variable. The `git` children read the
-/// global git configuration of `home` when one is given and, with `None`, keep the process's own
-/// lookup, so the environment HOME's configuration reaches them only through the caller that
-/// passes no HOME (SPEC-20261124-home-env-readers D-8).
+/// on it. `home_state_root` is found from no environment variable.
+///
+/// This is [`identity_in_from`] with no process HOME (SPEC-20261124-identity-home-arg REQ-35): no
+/// environment variable named HOME is read, so a `home` that is given is always another HOME to
+/// it, and its `git` children read the global git configuration of that `home` alone. With `None`
+/// they keep the process's own lookup, so the environment HOME's configuration reaches them
+/// through a caller that passes no HOME, or through [`identity_in_from`] with the process HOME
+/// (SPEC-20261124-home-env-readers D-8).
 pub fn identity_in(path: &Path, home: Option<&Path>) -> Result<Value> {
+    identity_in_from(path, home, None)
+}
+
+/// [`identity_in`] with the process's own HOME given as an argument (SPEC-20261124-identity-home-arg
+/// D-17). It reads no environment variable named HOME: `process_home` is the HOME the process runs
+/// with, as the caller's command edge read it, and it alone decides the environment of the git
+/// children. A `home` equal to `process_home` leaves them the process's own environment (the user's
+/// `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` keep working); a `home` that differs, or no
+/// `process_home`, makes `home` the only source of the global git configuration.
+pub fn identity_in_from(
+    path: &Path,
+    home: Option<&Path>,
+    process_home: Option<&Path>,
+) -> Result<Value> {
     let meta = fs::symlink_metadata(path).map_err(|_| "path unavailable")?;
     if meta.file_type().is_symlink() {
         return Err("path is a symlink; refused".into());
@@ -260,11 +281,15 @@ pub fn identity_in(path: &Path, home: Option<&Path>) -> Result<Value> {
         }
         None => Value::Null,
     };
-    let key = (path.to_path_buf(), given.map(Path::to_path_buf));
+    let key = (
+        path.to_path_buf(),
+        given.map(Path::to_path_buf),
+        process_home.map(Path::to_path_buf),
+    );
     if let Some(known) = MEMO.with(|m| m.borrow().as_ref().and_then(|m| m.get(&key).cloned())) {
         return Ok(known);
     }
-    let answer = ask_git(path, given, home)?;
+    let answer = ask_git(path, given, process_home, home)?;
     if answer["identity_status"] == "ok" {
         MEMO.with(|m| {
             if let Some(m) = m.borrow_mut().as_mut() {
@@ -275,9 +300,15 @@ pub fn identity_in(path: &Path, home: Option<&Path>) -> Result<Value> {
     Ok(answer)
 }
 
-/// The part of [`identity_in`] that asks git, after the checks of the given path and HOME. `given`
-/// is the HOME of the caller and `home` the `home_state_root` field made from it.
-fn ask_git(path: &Path, given: Option<&Path>, home: Value) -> Result<Value> {
+/// The part of [`identity_in_from`] that asks git, after the checks of the given path and HOME.
+/// `given` is the HOME of the caller, `process_home` the process HOME it gave with it and `home`
+/// the `home_state_root` field made from `given`.
+fn ask_git(
+    path: &Path,
+    given: Option<&Path>,
+    process_home: Option<&Path>,
+    home: Value,
+) -> Result<Value> {
     let lines = match rev_parse(
         path,
         &[
@@ -288,6 +319,7 @@ fn ask_git(path: &Path, given: Option<&Path>, home: Value) -> Result<Value> {
             "--is-inside-work-tree",
         ],
         given,
+        process_home,
     ) {
         Git::Unavailable => return Ok(empty("git_unavailable", "git was not found on PATH", home)),
         Git::Failed(summary) => return failed(&summary, home),
@@ -299,7 +331,12 @@ fn ask_git(path: &Path, given: Option<&Path>, home: Value) -> Result<Value> {
     let bare = lines[2] == "true";
     let in_work_tree = lines[3] == "true";
     let work_tree = if in_work_tree {
-        match rev_parse(path, &["--path-format=absolute", "--show-toplevel"], given) {
+        match rev_parse(
+            path,
+            &["--path-format=absolute", "--show-toplevel"],
+            given,
+            process_home,
+        ) {
             Git::Lines(l) if l.len() == 1 => Some(canonical(&l[0])?),
             Git::Unavailable => {
                 return Ok(empty("git_unavailable", "git was not found on PATH", home))
@@ -792,7 +829,7 @@ mod home_arg_tests {
 /// test changes this process's environment and none reads the real HOME.
 #[cfg(all(test, unix))]
 mod git_config_tests {
-    use super::identity_in;
+    use super::{identity_in, identity_in_from};
     use crate::layout::home_arg_tests::{child_var, init_repo, run_in_child_of};
     use std::{
         ffi::OsString,
@@ -965,17 +1002,22 @@ mod git_config_tests {
         // The environment HOME handed over, as a command's edge hands it.
         let env_home = crate::layout::environment_home();
         if case == Path::new("none") {
-            refused(identity_in(&work, env_home.as_deref()));
+            refused(identity_in_from(
+                &work,
+                env_home.as_deref(),
+                env_home.as_deref(),
+            ));
         } else {
             assert_eq!(
-                identity_in(&work, env_home.as_deref()).unwrap()["identity_status"],
+                identity_in_from(&work, env_home.as_deref(), env_home.as_deref()).unwrap()
+                    ["identity_status"],
                 "ok",
                 "{case:?}"
             );
             // The same HOME given by hand is the environment HOME: nothing is replaced.
             let home = PathBuf::from(std::env::var_os("HOME").unwrap());
             assert_eq!(
-                identity_in(&work, Some(&home)).unwrap()["identity_status"],
+                identity_in_from(&work, Some(&home), Some(&home)).unwrap()["identity_status"],
                 "ok",
                 "{case:?}"
             );
@@ -1022,9 +1064,130 @@ mod git_config_tests {
         // The control: the environment really trusts the repository.
         let env_home = crate::layout::environment_home();
         assert_eq!(
-            identity_in(&work, env_home.as_deref()).unwrap()["identity_status"],
+            identity_in_from(&work, env_home.as_deref(), env_home.as_deref()).unwrap()
+                ["identity_status"],
             "ok"
         );
         refused(identity_in(&work, Some(&plain)));
+    }
+
+    /// The child of the `identity_in_from` tests (SPEC-20261124-identity-home-arg REQ-32..34). Its
+    /// HOME is a folder without any git configuration, one environment route (`case`: `xdg` or
+    /// `global`) trusts every repository, and git counts the repository as owned by another user.
+    /// The parent runs the child once per route and gets `None`; the child gets the repository,
+    /// a second HOME without configuration and the route.
+    fn from_child(test: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+        const WORK: &str = "MOAI_IDENTITY_FROM_TEST_WORK";
+        const OTHER: &str = "MOAI_IDENTITY_FROM_TEST_OTHER_HOME";
+        const CASE: &str = "MOAI_IDENTITY_FROM_TEST_CASE";
+        if let (Some(work), Some(other), Some(case)) =
+            (child_var(WORK), child_var(OTHER), child_var(CASE))
+        {
+            return Some((work, other, case));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        fs::create_dir(&work).unwrap();
+        init_repo(&work);
+        let env_home = dir.path().join("env_home");
+        fs::create_dir(&env_home).unwrap();
+        let other = dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let xdg = dir.path().join("xdg");
+        trusting_config(&xdg.join("git/config"));
+        let global = dir.path().join("trusting.gitconfig");
+        trusting_config(&global);
+        for (case, route) in [
+            ("xdg", ("XDG_CONFIG_HOME", &xdg)),
+            ("global", ("GIT_CONFIG_GLOBAL", &global)),
+        ] {
+            let case_name = PathBuf::from(case);
+            let mut extra: Vec<(&str, &Path)> = vec![
+                (WORK, &work),
+                (OTHER, &other),
+                (CASE, &case_name),
+                (route.0, route.1.as_path()),
+            ];
+            extra.extend(OWNER_SWITCHES.iter().map(|(k, v)| (*k, Path::new(*v))));
+            run_in_child_of(
+                module_path!(),
+                test,
+                Some(&OsString::from(env_home.as_os_str())),
+                &extra,
+            );
+        }
+        None
+    }
+
+    /// AC-25 (REQ-33), child side: a `home` equal to the `process_home` given leaves the git child
+    /// the process's own environment, so the trust that `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL`
+    /// names counts.
+    #[test]
+    fn identity_in_from_keeps_the_process_environment_for_the_process_home() {
+        let test = "identity_in_from_keeps_the_process_environment_for_the_process_home";
+        let Some((work, _other, case)) = from_child(test) else {
+            return;
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(
+            identity_in_from(&work, Some(&home), Some(&home)).unwrap()["identity_status"],
+            "ok",
+            "{case:?}"
+        );
+    }
+
+    /// AC-25 (REQ-32, REQ-34), child side: a `home` that is not the `process_home` given decides
+    /// alone, whatever the environment HOME holds: another folder, and the environment HOME
+    /// itself when the `process_home` handed over is another folder (no HOME variable is read).
+    #[test]
+    fn identity_in_from_uses_only_the_given_home_for_another_one() {
+        let test = "identity_in_from_uses_only_the_given_home_for_another_one";
+        let Some((work, other, case)) = from_child(test) else {
+            return;
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        refused(identity_in_from(&work, Some(&other), Some(&home)));
+        refused(identity_in_from(&work, Some(&home), Some(&other)));
+        // The control: the same route trusts the repository when the HOMEs are the same.
+        assert_eq!(
+            identity_in_from(&work, Some(&home), Some(&home)).unwrap()["identity_status"],
+            "ok",
+            "{case:?}"
+        );
+    }
+
+    /// AC-25 (REQ-34), child side: no `process_home` means the `home` given is another HOME.
+    #[test]
+    fn identity_in_from_without_a_process_home_treats_the_home_as_another_one() {
+        let test = "identity_in_from_without_a_process_home_treats_the_home_as_another_one";
+        let Some((work, _other, case)) = from_child(test) else {
+            return;
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        refused(identity_in_from(&work, Some(&home), None));
+        assert_eq!(
+            identity_in_from(&work, Some(&home), Some(&home)).unwrap()["identity_status"],
+            "ok",
+            "{case:?}"
+        );
+    }
+
+    /// AC-27 (REQ-35), child side: `identity_in` answers as `identity_in_from` with no
+    /// `process_home`, so a `home` equal to the environment HOME is another HOME to it and its git
+    /// child does not keep the environment's `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL`.
+    #[test]
+    fn identity_in_treats_the_home_it_is_given_as_another_home() {
+        let test = "identity_in_treats_the_home_it_is_given_as_another_home";
+        let Some((work, _other, case)) = from_child(test) else {
+            return;
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        refused(identity_in(&work, Some(&home)));
+        // The control: the same route trusts the repository when the process HOME is given.
+        assert_eq!(
+            identity_in_from(&work, Some(&home), Some(&home)).unwrap()["identity_status"],
+            "ok",
+            "{case:?}"
+        );
     }
 }

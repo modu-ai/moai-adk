@@ -2,6 +2,24 @@
   "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai-cli repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
   "scans": [
     {
+      "id": "base-roles-are-the-agent-sources",
+      "tests": [
+        "src/update_cleanup.rs::tests::the_base_roles_are_the_agent_sources_of_this_build"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib the_base_roles_are_the_agent_sources_of_this_build"
+      ],
+      "rules": [
+        "src/update_cleanup.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "an agent source added or removed without the keep list of the clean-up (SPEC-20261127-home-write-check REQ-17)"
+    },
+    {
       "id": "clone-state-dir-resolved-per-clone",
       "tests": [
         "src/clone_root.rs::tests::clone_state_paths_are_resolved_per_clone"
@@ -465,6 +483,7 @@
         "tests/update_headver.rs (package copy)",
         "tests/update_switch_cli.rs (package copy)",
         "tests/update_git_hooks_cli.rs (package copy)",
+        "tests/home_write_cli.rs (package copy)",
         "tests/host_home_cli.rs (plans hash skills/moai and agents/)",
         "tests/update_run_receipt_cli.rs (package copy)",
         "tests/update_closing_commit.rs (all 4)"
@@ -472,6 +491,7 @@
       "test_targets": [
         "agent_defs_package",
         "agents_home_cli",
+        "home_write_cli",
         "host_home_cli",
         "project_update_plan_cli",
         "update_closing_commit",
@@ -498,6 +518,7 @@
         "tests/update_switch_cli.rs",
         "tests/update_git_hooks_cli.rs",
         "tests/update_run_receipt_cli.rs",
+        "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
         "tests/update_closing_commit.rs"
       ],
@@ -1639,6 +1660,8 @@
         "check_pipeline_config",
         "cli_text_citations",
         "hot_file_ops_merge",
+        "improve_note_cli",
+        "improve_plan_cli",
         "integration_guard_install",
         "integration_guard_repoint",
         "lane_next_rules",
@@ -1686,6 +1709,8 @@
         "tests/card/decision_append_cli.rs",
         "tests/card/followup_per_spec_rules.rs",
         "tests/hot_file_ops_merge.rs",
+        "tests/improve_note_cli.rs",
+        "tests/improve_plan_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/integration_guard_repoint.rs",
         "tests/lane_next_rules.rs",
@@ -1937,6 +1962,7 @@
         "e2e_temp_home_cli",
         "home_style_ownership_cli",
         "host_small_fixes_cli",
+        "improve_plan_cli",
         "lane_completion_handshake",
         "lane_next_rules",
         "launcher_retire_role_flags",
@@ -1983,6 +2009,7 @@
         "tests/home_style_ownership_cli.rs",
         "tests/card/followup_per_spec_rules.rs",
         "tests/host_small_fixes_cli.rs",
+        "tests/improve_plan_cli.rs",
         "tests/lane_completion_handshake.rs",
         "tests/lane_next_rules.rs",
         "tests/launcher_retire_role_flags.rs",
@@ -2213,9 +2240,11 @@
         "generation_request_record",
         "generic_flow_questions",
         "go_local_reference_cli",
+        "home_retire_cli",
         "home_routing_cli",
         "home_style_cli",
         "home_style_ownership_cli",
+        "home_write_cli",
         "host_home_cli",
         "html_report_skill",
         "lane_completion_handshake",
@@ -2235,6 +2264,7 @@
         "orca_optional_3005",
         "plan_output_sections",
         "product_cli",
+        "project_ci_interview_skill",
         "project_decide_model",
         "project_flow_closing",
         "project_harness_label",
@@ -2275,6 +2305,7 @@
         "ui_summary_terminal_cli",
         "update_adopt_cli",
         "update_always_asks",
+        "update_cleanup_cli",
         "update_closing_commit",
         "update_conflict_baseline_cli",
         "update_flat_agents_tty",
@@ -2290,6 +2321,7 @@
         "versioning_release_texts",
         "workflow_size_budget",
         "worktree_include_guard",
+        "worktree_new_cli",
         "worktree_place_cli"
       ],
       "checks": [
@@ -2331,9 +2363,11 @@
         "tests/generation_request_record.rs",
         "tests/generic_flow_questions.rs",
         "tests/go_local_reference_cli.rs",
+        "tests/home_retire_cli.rs",
         "tests/home_routing_cli.rs",
         "tests/home_style_cli.rs",
         "tests/home_style_ownership_cli.rs",
+        "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
         "tests/html_report_skill.rs",
         "tests/lane_completion_handshake.rs",
@@ -2353,6 +2387,7 @@
         "tests/orca_optional_3005.rs",
         "tests/plan_output_sections.rs",
         "tests/product_cli.rs",
+        "tests/project_ci_interview_skill.rs",
         "tests/project_decide_model.rs",
         "tests/project_flow_closing.rs",
         "tests/project_harness_label.rs",
@@ -2390,6 +2425,7 @@
         "tests/ui_summary_terminal_cli.rs",
         "tests/update_adopt_cli.rs",
         "tests/update_always_asks.rs",
+        "tests/update_cleanup_cli.rs",
         "tests/update_closing_commit.rs",
         "tests/update_conflict_baseline_cli.rs",
         "tests/update_flat_agents_tty.rs",
@@ -2404,6 +2440,7 @@
         "tests/update_run_receipt_cli.rs",
         "tests/workflow_size_budget.rs",
         "tests/worktree_include_guard.rs",
+        "tests/worktree_new_cli.rs",
         "tests/build_number_texts.rs",
         "tests/skill_generalization_scan.rs",
         "tests/versioning_release_texts.rs",
@@ -2461,6 +2498,7 @@
         "repo_scans_table",
         "retired_host_words",
         "retired_hosts_layer",
+        "review_names_floor",
         "style_banner_scan",
         "test_weakening",
         "worktree_cli",
@@ -2498,6 +2536,7 @@
         "tests/repo_scans_cli.rs",
         "tests/retired_host_words.rs",
         "tests/retired_hosts_layer.rs",
+        "tests/review_names_floor.rs",
         "tests/test_weakening.rs",
         "tests/worktree_cli.rs",
         "tests/style_banner_scan.rs",
@@ -2689,6 +2728,9 @@
           "prefix": "src/recovery.rs"
         },
         {
+          "prefix": "src/review_names.rs"
+        },
+        {
           "prefix": "src/session.rs"
         },
         {
@@ -2765,6 +2807,7 @@
         "repo_scans_cli",
         "repo_scans_table",
         "review_checklist_cli",
+        "review_names_floor",
         "search_atlas",
         "skill_text_citations",
         "style_banner_scan",
@@ -2784,6 +2827,7 @@
         "tests/protected_paths_one_list.rs",
         "tests/repo_scans_cli.rs",
         "tests/review_checklist_cli.rs",
+        "tests/review_names_floor.rs",
         "tests/search_atlas.rs",
         "tests/skill_text_citations.rs",
         "tests/style_banner_scan.rs",
@@ -3142,6 +3186,25 @@
       "rejects": "Reports, and fails only with MOAI_HOME_READERS=enforce: a product source under src/ whose direct HOME reads or HOME adapter calls differ from the list in tests/home_env_readers.rs (SPEC-20261124-home-env-readers REQ-13, REQ-14)"
     },
     {
+      "id": "home-write-check",
+      "always": true,
+      "tests": [
+        "tests/home_write_scan.rs::every_home_root_use_in_product_code_is_classified"
+      ],
+      "test_targets": [
+        "home_write_scan"
+      ],
+      "rules": [
+        "tests/home_write_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/"
+        }
+      ],
+      "rejects": "Reports, and fails only with MOAI_HOME_WRITE_CHECK=enforce: a product source under src/ with a module-qualified call that resolves a HOME state folder that the rows of tests/home_write_scan.rs do not list, a write entry or best-effort row whose function does not call the write check, an under row that names no entry row, a read, clean-up or resolver row without a reason, a row nobody has read yet, or a bare import of a resolving function."
+    },
+    {
       "id": "check-affected-binary-picks",
       "always": true,
       "tests": [
@@ -3200,6 +3263,75 @@
         }
       ],
       "rejects": "A change after which check affected misses one of the binary tests this repository is known to need, a src/ops file named after no listed command, or a when-changed line of a test that names no file (SPEC-20261126-affected-binary-tests)"
+    },
+    {
+      "id": "audit-texts-enter-no-other-worktree",
+      "always": true,
+      "tests": [
+        "tests/audit_reads_by_object_id.rs::ac2_the_checked_in_audit_texts_hold_only_the_baseline_cd_and_git_c"
+      ],
+      "test_targets": [
+        "audit_reads_by_object_id"
+      ],
+      "rules": [
+        "tests/audit_reads_by_object_id.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "docs/lane-rules.md"
+        },
+        {
+          "prefix": "docs/leader-rules.md"
+        },
+        {
+          "prefix": "docs/design-review/appendix/operations/"
+        }
+      ],
+      "rejects": "a cd or git -C in an audit text under skills/, agents/ or docs/ that the baseline of tests/audit_reads_by_object_id.rs does not cover"
+    },
+    {
+      "id": "shipped-text-never-runs-moai-cli",
+      "always": true,
+      "tests": [
+        "tests/shipped_text_never_runs_moai_cli.rs::shipped_text_never_runs_moai_cli"
+      ],
+      "test_targets": [
+        "shipped_text_never_runs_moai_cli"
+      ],
+      "rules": [
+        "tests/shipped_text_never_runs_moai_cli.rs",
+        "tests/fixtures/shipped_text_moai_cli/allow.tsv"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "install/README.md"
+        },
+        {
+          "prefix": "README"
+        },
+        {
+          "prefix": "src/help.rs"
+        },
+        {
+          "prefix": "tests/fixtures/help/"
+        }
+      ],
+      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10)"
     }
   ]
 }

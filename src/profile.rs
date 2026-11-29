@@ -307,6 +307,12 @@ pub struct WorkFlowSettings {
     /// only after the installed binary is updated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_sources: Option<Vec<String>>,
+    /// Whether a landing refuses code whose SPEC lacks its `## Docs` section or inbox file
+    /// (SPEC-20261128-docs-capture REQ-10, REQ-11): one of [`DOCS_GATE_MODES`]; no key means
+    /// `observe`. As with `sync_sources`, an installed moai older than this field refuses a
+    /// profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs_gate: Option<String>,
 }
 
 impl WorkFlowSettings {
@@ -345,6 +351,10 @@ fn sync_sources_problem(w: &WorkFlowSettings) -> Option<String> {
 /// The two words of `work_flow.land_verdict`: `observe` reports the refusal a landing would get
 /// and lands, `enforce` refuses.
 pub const LAND_VERDICT_MODES: &[&str] = &["observe", "enforce"];
+
+/// The two words of `work_flow.docs_gate`: `observe` reports the refusal the Docs check would
+/// give and lands, `enforce` refuses.
+pub const DOCS_GATE_MODES: &[&str] = &["observe", "enforce"];
 
 /// The two values of a lane-run pick (SPEC-20261122-nonstop-lane).
 pub const LANE_RUNS: &[&str] = &["nonstop", "single"];
@@ -679,6 +689,15 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: land_verdict must be {}; no values were logged",
                 LAND_VERDICT_MODES.join(" or ")
+            ));
+        }
+        if w.docs_gate
+            .as_deref()
+            .is_some_and(|m| !DOCS_GATE_MODES.contains(&m))
+        {
+            return Err(format!(
+                "invalid work_flow setting: docs_gate must be {}; no values were logged",
+                DOCS_GATE_MODES.join(" or ")
             ));
         }
         if let Some(why) = sync_sources_problem(w) {
@@ -1783,6 +1802,7 @@ mod tests {
                 land_verdict: None,
                 wip_limit: None,
                 sync_sources: None,
+                docs_gate: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
@@ -2207,6 +2227,35 @@ mod tests {
     /// SPEC-20261123-landing-reads-verdict REQ-22 and REQ-23: `work_flow.land_verdict` is
     /// `observe` or `enforce`, loads from a hand-edited file and is kept when the profile is
     /// written back; another word is refused as an invalid work_flow setting.
+    #[test]
+    fn docs_gate_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |word: &str| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] =
+                json!({"flow": "m-flow", "integration_branch": "main", "docs_gate": word});
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        for word in ["observe", "enforce"] {
+            write(word);
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            assert_eq!(profile.work_flow.unwrap().docs_gate.as_deref(), Some(word));
+        }
+        write("sentinel-word");
+        let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+        let why = why.expect("an unknown word is refused");
+        assert!(
+            why.contains("docs_gate") && why.contains("observe or enforce"),
+            "{why}"
+        );
+        assert!(!why.contains("sentinel"), "{why}");
+    }
+
     #[test]
     fn land_verdict_key_is_validated() {
         let tmp = tempfile::tempdir().unwrap();

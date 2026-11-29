@@ -10,6 +10,10 @@
 //! The moves are the per-item journal of [`crate::move_journal`]: written before the first
 //! rename, resumable, and reversible only for the entry that was moved.
 //!
+//! One file retires from inside a folder that stays: where `state` is kept as a name both
+//! generations write, its Go session registry moves alone, since it makes the HOME read as
+//! holding Go state. The revert puts it back only into a real folder.
+//!
 //! Only a HOME the verdict table calls `go`, `mixed` or `rust-first` has anything to retire. A
 //! name both generations write (`state`, `config`, `backups`) retires only on a pure `go` HOME:
 //! elsewhere the folder may hold this generation's files too.
@@ -28,6 +32,8 @@ pub const RETIRED_DIR: &str = ".moai-go-retired";
 /// The journal `kind` of a retire.
 pub const KIND: &str = "go-retire";
 const MANIFEST_PREFIX: &str = "retire-manifest-";
+/// The Go session registry inside `state`.
+const REGISTRY: &str = "active-sessions.json";
 
 /// The stamp of the newest finished Go retire on record for `home` (SPEC-20261118-home-install-go-retire,
 /// card C-50): a regular `retire-manifest-<stamp>.json` of kind [`KIND`] whose `home` is this
@@ -35,6 +41,32 @@ const MANIFEST_PREFIX: &str = "retire-manifest-";
 /// that is not such a manifest or one written for another HOME gives nothing. It proves only that
 /// a retire ran: the install preview still judges every entry itself.
 pub fn finished_retire(home: &Path) -> Option<String> {
+    // The manifest is written before the first rename, so it alone proves nothing: the journal
+    // beside it must be committed with every item moved (Codex review P2 on #3199).
+    newest_retire(home, |j| {
+        j.state == move_journal::JournalState::Committed
+            && j.items
+                .iter()
+                .all(|i| i.status == move_journal::ItemStatus::Moved)
+    })
+}
+
+/// The stamp of the newest retire of `home` whose journal shows the entry `name` as moved and
+/// not put back: where a reader finds the retired copy. A retire that left the entry (it waited
+/// for a program in use) or reverted it does not count.
+pub(crate) fn retire_that_moved(home: &Path, name: &str) -> Option<String> {
+    newest_retire(home, |j| {
+        let to = Path::new(RETIRED_DIR).join(&j.stamp).join(name);
+        j.items
+            .iter()
+            .any(|i| i.status == move_journal::ItemStatus::Moved && Path::new(&i.to).ends_with(&to))
+    })
+}
+
+/// The newest stamp among the retire records of `home` whose journal `counts` accepts. A record
+/// is a regular, size-bounded manifest of kind [`KIND`] naming this HOME, in a retire folder that
+/// is no link, with a journal of the same kind and stamp.
+fn newest_retire(home: &Path, counts: impl Fn(&move_journal::Journal) -> bool) -> Option<String> {
     const MANIFEST_LIMIT: u64 = 1024 * 1024;
     let root = home.join(RETIRED_DIR);
     if !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
@@ -71,17 +103,8 @@ pub fn finished_retire(home: &Path) -> Option<String> {
         else {
             continue;
         };
-        // The manifest is written before the first rename, so it alone proves nothing: the
-        // journal beside it must be committed with every item moved (Codex review P2 on #3199).
-        let done =
-            move_journal::read_journal(&move_journal::journal_path(&root, stamp)).is_ok_and(|j| {
-                j.kind == KIND
-                    && j.stamp == stamp
-                    && j.state == move_journal::JournalState::Committed
-                    && j.items
-                        .iter()
-                        .all(|i| i.status == move_journal::ItemStatus::Moved)
-            });
+        let done = move_journal::read_journal(&move_journal::journal_path(&root, stamp))
+            .is_ok_and(|j| j.kind == KIND && j.stamp == stamp && counts(&j));
         if !done {
             continue;
         }
@@ -186,12 +209,27 @@ fn hold_markers_while_in_use(generation: &str, markers: &[String], entries: &mut
     let holders = marker_holders(markers);
     for e in entries.iter_mut() {
         let name = e["name"].as_str().unwrap_or_default().to_ascii_lowercase();
-        if e["action"] == "retire" && holders.contains(&name) {
+        let top = name.split('/').next().unwrap_or_default().to_string();
+        if e["action"] == "retire" && holders.contains(&top) {
             e["action"] = json!("keep");
             e["reason"] = json!("marker_waits_for_in_use");
             e["destination"] = Value::Null;
         }
     }
+}
+
+/// The Go session registry of a `state` folder that stays as a name both generations write: the
+/// one file in it that makes a HOME read as holding Go state, reached through no link. Its name
+/// is the entry name of the plan.
+fn shared_registry(moai: &Path, entries: &[Value]) -> Option<String> {
+    let state = entries.iter().find_map(|e| {
+        e["name"]
+            .as_str()
+            .filter(|n| n.eq_ignore_ascii_case("state") && e["reason"] == "shared_name")
+    })?;
+    crate::state_root::regular_file(moai, &[state, REGISTRY])
+        .is_some()
+        .then(|| format!("{state}/{REGISTRY}"))
 }
 
 /// The preview for the HOME at `home`. `moai_home` is the `MOAI_HOME` value, `now` the clock
@@ -315,6 +353,32 @@ pub fn plan(home: &Path, moai_home: Option<&str>, now: &str) -> Result<Value, St
             })
         })
         .collect();
+    if let Some(registry) = shared_registry(&moai, &entries) {
+        let (mut action, mut reason) = ("retire", "go_session_registry");
+        if let Some(in_use) = &in_use {
+            if let Ok(Some(why)) | Err(why) =
+                in_use.uses(&moai.join(&registry), &canon_moai.join(&registry))
+            {
+                action = "skip-in-use";
+                reason = why;
+            }
+        }
+        let row = home_layout::lookup("state");
+        entries.push(json!({
+            "name": registry,
+            "kind": "file",
+            "class": row.map_or("unknown", |e| class_str(e.class)),
+            "rule": row.map_or("none", |e| rule_str(e.rule)),
+            "merge_candidate": false,
+            "action": action,
+            "reason": reason,
+            "destination": if action == "retire" {
+                Value::from(folder.join(&registry).display().to_string())
+            } else {
+                Value::Null
+            },
+        }));
+    }
     hold_markers_while_in_use(c.generation, &c.go_markers, &mut entries);
 
     let count = |a: &str| entries.iter().filter(|e| e["action"] == a).count();
@@ -511,6 +575,12 @@ fn apply_checked(
         Err(_) => make_dir(&root).map_err(|e| format!("{e}; nothing was written"))?,
     }
     make_dir(&folder).map_err(|e| format!("{e}; nothing was written"))?;
+    // An item below a kept folder needs its folder in the backup; the journal makes none.
+    for p in items.iter().filter_map(|i| i.to.parent()) {
+        if p != folder {
+            make_dir(p).map_err(|e| format!("{e}; nothing was moved"))?;
+        }
+    }
 
     let manifest_path = root.join(format!("{MANIFEST_PREFIX}{stamp}.json"));
     let kept: Vec<Value> = fresh["entries"]
@@ -683,7 +753,13 @@ pub fn revert(
             path.display()
         ));
     }
-    let report = move_journal::revert(&path)?;
+    // An item below a kept folder (the session registry in `state`) goes back only while that
+    // folder is a real one: a link there would take the file to wherever it points.
+    let report = move_journal::revert_guarded(&path, &|from| {
+        from.parent()
+            .and_then(|p| fs::symlink_metadata(p).ok())
+            .is_none_or(|m| m.is_dir())
+    })?;
     Ok(json!({
         "schema_version": 1,
         "state": report.state,

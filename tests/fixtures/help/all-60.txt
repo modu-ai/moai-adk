@@ -44,6 +44,13 @@ Project
   spec                             Write, check, list, show,
                                    take and close the
                                    project's SPECs
+  docs-inbox                       Write a SPEC's Docs
+                                   section to the guide
+                                   inbox
+  docs-status                      List inbox items and SPEC
+                                   docs not yet in the guide
+  docs-collect                     Print each SPEC's user
+                                   docs for the guide writer
   tdd                              Record the TDD cycle that
                                    locks the RED tests
                                    during GREEN
@@ -79,6 +86,12 @@ Project
                                    GitHub templates
   github-apply                     Write previewed GitHub
                                    templates
+  project-ci-plan                  Preview the project's CI
+                                   workflow files
+  project-ci-apply                 Write previewed CI
+                                   workflow files
+  project-check                    Run the commands the
+                                   project declares
   labels-plan                      Preview syncing the
                                    project's GitHub labels
   labels-apply                     Sync previewed GitHub
@@ -123,6 +136,14 @@ Project
                                    into CLAUDE.local.md
   agents-merge-revert              Undo an AGENTS.local.md
                                    merge
+  claude-md-plan                   Preview the old
+                                   instruction files and
+                                   their project lines
+  claude-md-apply                  Replace the old
+                                   instruction files with
+                                   new ones
+  claude-md-revert                 Undo a replacement of the
+                                   instruction files
 Update and move
   update                           Update MoAI from the
                                    installed package
@@ -210,8 +231,9 @@ Update and move
                                    migration apply made
   skills-legacy                    List legacy moai-* skill
                                    folders
-  bin-names-plan                   Preview the moai link
-                                   beside moai-cli
+  bin-names-plan                   Preview the moai file in
+                                   this build's version
+                                   folder
   bin-names-apply                  Make the previewed moai
                                    link
   agents-home-plan                 Preview installing the
@@ -240,6 +262,8 @@ Keys
                                    without showing it
   key-remove                       Remove a provider key
                                    from the vault
+  key-helper                       Print the stored provider
+                                   key for Claude Code
   key-import-plan                  Preview importing an old
                                    key file
   key-import-apply                 Import a previewed old
@@ -251,6 +275,8 @@ Keys
 Diagnose
   claude-doctor                    Check that Claude Code
                                    reads your own AGENTS.md
+  doctor                           Diagnose the moai layer
+                                   of your Claude Code setup
   install-inspect                  Show the installed MoAI
                                    binaries
   identity                         Show where a path sits in
@@ -264,6 +290,15 @@ Diagnose
   improve-signals                  Read the observed
                                    problems of a project as
                                    counted classes
+  improve-plan                     Plan lessons for a
+                                   project skill or agent
+                                   file
+  improve-note                     Append one observed
+                                   problem to the project's
+                                   notes file
+  improve-eval                     Judge recorded runs
+                                   against the evaluation
+                                   cases
 Lane and leader
   claim-acquire                    Claim a task with one
                                    Issue comment
@@ -518,6 +553,9 @@ Internal
                                    local branches
   worktree-slot                    Fixed worktree slots,
                                    warmed from the seed
+  worktree-new                     Make a lane worktree in
+                                   the primary checkout and
+                                   verify it
   worktree-install-plan            Preview a scoped package
                                    install
   hygiene-plan                     Preview what may move to

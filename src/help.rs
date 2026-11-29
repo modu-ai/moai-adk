@@ -47,6 +47,9 @@ pub const GROUPS: &[Group] = &[
             ("ledger-status", false),
             ("card", false),
             ("spec", false),
+            ("docs-inbox", false),
+            ("docs-status", false),
+            ("docs-collect", false),
             ("tdd", false),
             ("ledger-register-plan", false),
             ("ledger-register-apply", false),
@@ -62,6 +65,9 @@ pub const GROUPS: &[Group] = &[
             ("generation-apply", false),
             ("github-plan", false),
             ("github-apply", false),
+            ("project-ci-plan", false),
+            ("project-ci-apply", false),
+            ("project-check", false),
             ("labels-plan", false),
             ("labels-apply", false),
             ("claude-settings-plan", false),
@@ -83,6 +89,9 @@ pub const GROUPS: &[Group] = &[
             ("agents-merge-plan", false),
             ("agents-merge-apply", false),
             ("agents-merge-revert", false),
+            ("claude-md-plan", false),
+            ("claude-md-apply", false),
+            ("claude-md-revert", false),
         ],
     },
     Group {
@@ -151,6 +160,7 @@ pub const GROUPS: &[Group] = &[
             ("key-set", true),
             ("key-status", true),
             ("key-remove", true),
+            ("key-helper", false),
             ("key-import-plan", true),
             ("key-import-apply", true),
             ("keys-revert", false),
@@ -162,12 +172,16 @@ pub const GROUPS: &[Group] = &[
         heading_ko: "진단",
         commands: &[
             ("claude-doctor", true),
+            ("doctor", true),
             ("install-inspect", true),
             ("identity", true),
             ("worktree-report", true),
             ("optimize-plan", true),
             ("baseline-inventory", true),
             ("improve-signals", false),
+            ("improve-plan", false),
+            ("improve-note", false),
+            ("improve-eval", false),
         ],
     },
     Group {
@@ -308,6 +322,7 @@ pub const GROUPS: &[Group] = &[
             ("branch-gc-plan", false),
             ("branch-gc-apply", false),
             ("worktree-slot", false),
+            ("worktree-new", false),
             ("worktree-install-plan", false),
             ("hygiene-plan", false),
             ("hygiene-apply", false),
@@ -349,6 +364,9 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("generation-apply", &["generation-apply --plan-digest <digest> --permission-reference <ref> . < plan.json"]),
     ("github-plan", &["github-plan . < request.json", "github-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
     ("github-apply", &["github-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
+    ("project-ci-plan", &["project-ci-plan . < request.json", "project-ci-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
+    ("project-ci-apply", &["project-ci-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
+    ("project-check", &["project-check .", "project-check . --timeout-secs 600"]),
     ("labels-plan", &["labels-plan . < request.json", "labels-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
     ("labels-apply", &["labels-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
     ("claude-settings-plan", &["claude-settings-plan . < request.json", "claude-settings-apply --plan-digest <digest> --permission-reference <ref> . < request.json"]),
@@ -370,6 +388,9 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("agents-merge-plan", &["agents-merge-plan .", "agents-merge-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("agents-merge-apply", &["agents-merge-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("agents-merge-revert", &["agents-merge-revert --receipt <id> --permission-reference <ref> ."]),
+    ("claude-md-plan", &["claude-md-plan .", "claude-md-plan --keep CLAUDE.md:12=shared ."]),
+    ("claude-md-apply", &["claude-md-apply --keep CLAUDE.md:12=shared --plan-digest <digest> --permission-reference <ref> ."]),
+    ("claude-md-revert", &["claude-md-revert --receipt <UTC> --permission-reference <ref> ."]),
     ("ledger-status", &["ledger-status ."]),
     (
         "card",
@@ -388,6 +409,15 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "docs-inbox",
+        &["docs-inbox SPEC-20261129-login-fix --project ."],
+    ),
+    ("docs-status", &["docs-status --project ."]),
+    (
+        "docs-collect",
+        &["docs-collect --spec SPEC-20261129-login-fix --project ."],
+    ),
+    (
         "tdd",
         &[
             "tdd red --check ./test-login.sh --project .",
@@ -403,7 +433,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("card-summary-apply", &["card-summary-apply --card C-1 --to github --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-recover-plan", &["ledger-recover-plan --source <copy> .", "ledger-recover-apply --source <copy> --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-recover-apply", &["ledger-recover-apply --source <copy> --plan-digest <digest> --permission-reference <ref> ."]),
-    ("update", &["update"]),
+    ("update", &["update", "update --confirm-tidy <digest> --tidy-pick <path>"]),
     ("go-state-plan", &["go-state-plan .", "go-state-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-state-apply", &["go-state-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-state-revert-plan", &["go-state-revert-plan --backup <UTC> ."]),
@@ -459,17 +489,28 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("key-set", &["key-set glm < key.txt", "key-set glm --prompt"]),
     ("key-status", &["key-status glm"]),
     ("key-remove", &["key-remove glm"]),
+    ("key-helper", &["key-helper glm"]),
     ("key-import-plan", &["key-import-plan glm", "key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("keys-revert", &["keys-revert --receipt <keys-id> --permission-reference <ref> ~"]),
     ("models-revert", &["models-revert --receipt <models-id> --permission-reference <ref> ~"]),
     ("claude-doctor", &["claude-doctor ."]),
+    ("doctor", &["doctor", "doctor --auth-status"]),
     ("install-inspect", &["install-inspect"]),
     ("identity", &["identity ."]),
     ("worktree-report", &["worktree-report ."]),
     ("optimize-plan", &["optimize-plan --integration-ref origin/main ."]),
     ("baseline-inventory", &["baseline-inventory ."]),
     ("improve-signals", &["improve-signals ."]),
+    (
+        "improve-plan",
+        &["improve-plan --target .claude/agents/moai/prj-x.md --item '{\"op\":\"retire\",\"id\":\"old\"}' ."],
+    ),
+    (
+        "improve-note",
+        &["improve-note --kind failure --key cargo --text check-was-red ."],
+    ),
+    ("improve-eval", &["improve-eval ."]),
     ("claim-acquire", &["claim-acquire . < request.json"]),
     ("claim-verify", &["claim-verify . < request.json"]),
     (
@@ -667,6 +708,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("branch-gc-plan", &["branch-gc-plan --integration-ref v2026.11.0 .", "branch-gc-apply --integration-ref v2026.11.0 --plan-digest <digest> --permission-reference <ref> ."]),
     ("branch-gc-apply", &["branch-gc-apply --integration-ref v2026.11.0 --plan-digest <digest> --permission-reference <ref> ."]),
     ("worktree-slot", &["worktree-slot plan","worktree-slot ensure lane-01 --at origin/main"]),
+    ("worktree-new", &["worktree-new lane-a --branch spec/<slug>-<yyyymmdd>"]),
     ("worktree-install-plan", &["worktree-install-plan --scope web ."]),
     ("hygiene-plan", &["hygiene-plan --integration-ref origin/main ."]),
     ("hygiene-apply", &["hygiene-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
@@ -964,6 +1006,7 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
         "claude-doctor",
         "Claude Code 가 기존 AGENTS.md 를 읽는지 확인",
     ),
+    ("doctor", "Claude Code 설정에서 moai 층을 읽기만 하고 진단"),
     ("install-inspect", "설치된 MoAI 실행 파일 보기"),
     ("identity", "경로가 클론 안 어디에 있는지 보기"),
     ("worktree-report", "worktree 가 쓰는 공간 보고"),
@@ -1676,6 +1719,10 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
         "Claude Code 를 읽기만 하고 확인해요: PROJECT 에서 시작한 세션이 기존 AGENTS.md 를 읽는지.",
     ),
     (
+        "doctor",
+        "Claude Code 설정에서 moai 층만 읽기 전용으로 진단해요: 설정 폴더, Claude Code 버전과 moai 가 쓰는 기능의 최소 버전, 로그인 출처, 로그인을 덮는 API 키, 관리 설정의 잠금, 세션 간 메시지 수신 값, 호스트별 기능 표. 변수 이름과 상태만 보이고 값은 나오지 않아요. Claude Code 자체의 점검(`claude doctor`, `/status`)은 대신 하지 않고 알려 주기만 해요.",
+    ),
+    (
         "install-inspect",
         "설치를 읽기만 하고 살펴봐요: PATH 의 세대, `~/.moai-cli/installations/` 의 \
          영수증, Go 세대 경로가 있는지. 아무것도 쓰지 않아요.",
@@ -1720,6 +1767,13 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
          값·길이·지문은 절대 보이지 않아요.",
     ),
     (
+        "key-helper",
+        "금고의 공급자 키(지금 프로젝트의 항목, 없으면 공유 항목)를 stdout 에 그대로 출력해요. \
+         Claude Code 가 `apiKeyHelper` 로 실행하는 명령이라 JSON envelope 이 아니라 키만 나가요. \
+         터미널 stdout 이거나 항목이 없거나 막혀 있으면 stdout 은 비우고 stderr 에 한 줄만 쓰고 \
+         종료 코드 1 이에요. 값·길이·지문은 한 줄에도 넣지 않아요.",
+    ),
+    (
         "key-remove",
         "금고에서 공급자 키를 지워요: 지금 프로젝트의 항목, 또는 `--shared` 면 공유 항목. \
          `--yes` 가 없으면 지울 것만 알려 줘요. 기계 키와 옛 키 파일은 절대 건드리지 않아요.",
@@ -1747,6 +1801,21 @@ const LAUNCHER_ABOUT_KO: &[(&str, &str)] = &[
 /// command for an argument id every command shares.
 const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ("", "project", "프로젝트 루트"),
+    (
+        "doctor",
+        "auth_status",
+        "`claude auth status` 를 한 번 더 돌려 로그인 방식·설정 폴더·만료만 남겨요",
+    ),
+    (
+        "doctor",
+        "table",
+        "호스트별 기능 표 전체를 함께 보여요: 칸마다 값, 문서 쪽, 줄, 읽은 때",
+    ),
+    (
+        "doctor",
+        "managed_dir",
+        "관리 설정 파일을 플랫폼 기본 폴더 대신 이 폴더에서 읽어요",
+    ),
     (
         "cc|glm",
         "prompt",
@@ -1887,9 +1956,21 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     (
         "update",
+        "confirm_tidy",
+        "미리 보기의 `tidy.digest`: --tidy-pick 으로 고른 tidy 계획 항목만 실행함. 파일은 보관한 뒤에 \
+         지우고 `tidy-restore` 로 되돌림. 24시간 안에 바뀐 항목은 보류(`recent_change`)라 고를 수 없음. \
+         --confirm 이 없으면 나머지는 미리 보기로 남고, --confirm-cleanup·--confirm-home 과 같이 못 씀",
+    ),
+    (
+        "update",
+        "tidy_pick",
+        "실행할 미리 보기 `tidy.items` 항목 하나의 경로. 여러 번 쓸 수 있고 --confirm-tidy 와 함께만 씀",
+    ),
+    (
+        "update",
         "confirm_switch",
         "미리 보기의 `switch.confirm_token`: 이름 전환 스크립트 `<상태 폴더>/path/moai` 를 \
-         옆의 Rust 런처 `path/moai-cli` 를 가리키는 링크로 바꿈. 옛 파일은 옆에 \
+         이 빌드의 버전 폴더에 있는 `bin/moai` 를 가리키는 링크로 바꿈. 옛 파일은 옆에 \
          `moai.before-<UTC>` 로 보관됨. --confirm 이 없으면 나머지는 미리 보기로 남음",
     ),
     (

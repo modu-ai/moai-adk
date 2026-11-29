@@ -991,7 +991,9 @@ fn interview_is_required() {
         for created in ["2026-11-19", "2026-11-20", "2027-01-01"] {
             let d = doc(&approved_on(created, status, ""));
             assert_eq!(errors(&d), vec!["interview_missing"], "{status} {created}");
-            let ok = doc(&approved_on(created, status, GOOD_INTERVIEW));
+            // A new SPEC also carries user text in `## Docs` (SPEC-20261128-docs-capture).
+            let with_docs = format!("{GOOD_INTERVIEW}## Docs\n\nThe login works again.\n\n");
+            let ok = doc(&approved_on(created, status, &with_docs));
             assert!(
                 errors(&ok).is_empty() && warnings(&ok).is_empty(),
                 "{status} {created}: {:?}",

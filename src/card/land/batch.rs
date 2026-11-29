@@ -598,6 +598,15 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         e["candidate"] = json!(cand.commit);
                         e["moved"] = done["moved"].clone();
                         e["closed"] = done["closed"].clone();
+                        // A held head stays open: the batch says which verdicts hold it.
+                        if let Some(held) = done.get("held") {
+                            e["held"] = held.clone();
+                            e["open_criteria"] = done["open_criteria"].clone();
+                        }
+                        // What the Docs check would have refused under `enforce`.
+                        if let Some(docs) = done.get("docs_would_refuse") {
+                            e["docs_would_refuse"] = docs.clone();
+                        }
                         landed_cards.push(e);
                         pending.retain(|p| p.name != cand.item.name);
                     }
@@ -628,6 +637,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     if let Some(stale) = crate::card::guard::repoint::observation(project) {
         answer["guard_record_stale"] = stale;
     }
+    super::warn_in_linked_worktree(&mut answer);
     Ok(answer)
 }
 

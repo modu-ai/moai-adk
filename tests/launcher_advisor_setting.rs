@@ -91,7 +91,18 @@ fn dry(f: &Fixture, args: &[&str]) -> Value {
         "{args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    serde_json::from_slice(&out.stdout).unwrap()
+    without_settings(serde_json::from_slice(&out.stdout).unwrap())
+}
+
+/// A GLM lane's argv carries one inline `--settings` object (SPEC-20261122-glm-profile). These
+/// tests judge the rest of the command, so the pair is taken out of the answer's argv.
+fn without_settings(mut v: Value) -> Value {
+    if let Some(argv) = v["argv"].as_array_mut() {
+        if let Some(at) = argv.iter().position(|a| a == "--settings") {
+            argv.drain(at..=at + 1);
+        }
+    }
+    v
 }
 
 fn argv(v: &Value) -> Vec<String> {

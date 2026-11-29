@@ -11,6 +11,7 @@ When to read: at VERIFY, and at RUN before the first check run, in a project MoA
    - else nothing: record the check as `not_run: no <kind> configured in this project`.
 3. Never install a tool, never change a tool's configuration to make a check pass, and never put a tool on PATH for the run. A configured tool that is missing on the machine is `blocked: <tool> not installed`, not a pass.
 4. The kinds, in this order: format, lint, type check, test, build. Record each run as kind, command, source, exit code and the counts it prints. A test run that selected no test (`0 passed`, `no tests ran`, `[no test files]`) is `not_run`.
+5. The `run` kind comes after the build, from the profile's `run_check` decision (the project skill `prj-verify` states the same answer) and not from a language guide. Run it the way the answer says, inside the project's own permission rules, and record its command, source, exit code and what you saw. With no `run_check` answer, or the answer `none`, record `not_run: no run check configured in this project`; a run check that cannot start is `blocked`, never a pass.
 
 | Detected language | Guide |
 | --- | --- |

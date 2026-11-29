@@ -122,8 +122,28 @@ pub fn preview_text(v: &Value) -> String {
     ] {
         out.push_str(&format!("  {label:<8} {value}\n"));
     }
-    let command: Vec<String> = words("argv").iter().map(|w| shell_word(w)).collect();
+    // The inline `--settings` object of a GLM lane is one long JSON word: the summary leaves it
+    // out of the command line and names it on a line of its own.
+    let mut command: Vec<String> = Vec::new();
+    // `Some(true)` when the object names the helper.
+    let mut settings = None;
+    let all = words("argv");
+    let mut rest = all.iter();
+    while let Some(word) = rest.next() {
+        if word == "--settings" {
+            settings = Some(rest.next().is_some_and(|v| v.contains("apiKeyHelper")));
+        } else {
+            command.push(shell_word(word));
+        }
+    }
     out.push_str(&wrap(&command, "  command  ", "             ", " \\"));
+    if let Some(helper) = settings {
+        out.push_str(if helper {
+            "  settings one inline object: GLM pair list + key-helper command (not shown)\n"
+        } else {
+            "  settings one inline object: GLM pair list only (not shown)\n"
+        });
+    }
     let names = words("env_keys");
     if !names.is_empty() {
         let last = names.len() - 1;
@@ -226,6 +246,32 @@ mod tests {
             "env_keys": ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"],
             "notes": ["first note", "second note"],
             "host_loaded": false, "executed": false, "key_source": "vault:shared:glm"})
+    }
+
+    #[test]
+    fn the_preview_names_the_settings_object_and_leaves_its_json_out() {
+        let mut v = dry_run();
+        v["argv"] = json!([
+            "claude",
+            "--settings",
+            "{\"env\":{\"A\":\"b\"},\"apiKeyHelper\":\"/x/moai key-helper glm\"}",
+            "--name",
+            "lane-1"
+        ]);
+        let text = preview_text(&v);
+        assert!(!text.contains('{') && !text.contains('"'), "{text}");
+        assert!(text.contains("claude --name lane-1"), "{text}");
+        assert!(text.contains("settings one inline object"), "{text}");
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+    }
+
+    #[test]
+    fn on_cmd_the_preview_names_no_helper_it_left_out() {
+        let mut v = dry_run();
+        v["argv"] = json!(["claude", "--settings", "{\"env\":{\"A\":\"b\"}}"]);
+        let text = preview_text(&v);
+        assert!(text.contains("settings one inline object"), "{text}");
+        assert!(!text.contains("key-helper"), "{text}");
     }
 
     #[test]

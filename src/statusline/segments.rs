@@ -187,7 +187,9 @@ pub fn session_time(ms: i64) -> String {
     }
 }
 
-/// What `git --no-optional-locks status --porcelain --branch` reports (manager.go).
+/// The git facts of the status line. [`parse_porcelain`] reads them from `git status
+/// --porcelain` (manager.go); a render then sets `ahead` and `behind` to the counts of the local
+/// integration ref against its upstream (revision 2 of SPEC-20261122-statusline-where).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitStatus {
     pub branch: String,
@@ -197,6 +199,9 @@ pub struct GitStatus {
     pub staged: i64,
     pub modified: i64,
     pub untracked: i64,
+    /// The changed files, each once: a file staged and changed again counts as one, and an
+    /// untracked folder is one entry, as git lists it.
+    pub changed: i64,
     pub behind: i64,
     pub ahead: i64,
 }
@@ -216,6 +221,7 @@ pub fn parse_porcelain(out: &str) -> GitStatus {
         if bytes.len() < 3 {
             continue;
         }
+        status.changed += 1;
         let (x, y) = (bytes[0], bytes[1]);
         if x == b'?' && y == b'?' {
             status.untracked += 1;

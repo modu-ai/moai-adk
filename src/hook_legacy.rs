@@ -30,6 +30,9 @@ pub struct Subject<'a> {
     pub before: Option<&'a [u8]>,
     /// The plan's `action`: `create`, `update`, `unchanged` or `conflict`.
     pub action: &'a str,
+    /// The HOME the plan was made for: the set it is compared with is generated from its hook
+    /// configuration. `None` reads the process environment's HOME (SPEC-20261124-identity-home-arg).
+    pub home: Option<&'a Path>,
 }
 
 /// One hook group of a `hooks` object: where it is and what it holds.
@@ -112,7 +115,7 @@ fn hooks_file(sub: &Subject, before: &[u8], out: &mut Value) {
     };
     let (Ok(old), Ok(new)) = (
         hooks::legacy_hooks(sub.host),
-        hooks::current_hooks(sub.host),
+        hooks::current_hooks_in(sub.host, sub.home),
     ) else {
         return;
     };

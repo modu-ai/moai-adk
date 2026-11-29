@@ -1142,11 +1142,12 @@ fn tool_observe_spawns_no_git_without_a_state_dir() {
     assert!(text.contains("0123456789abcdef0123456789abcdef01234567"));
 }
 
-/// Cost (#2391 stage 4, measured): a lane commit that carries its token is decided after one
-/// `git` call (the branch); only a commit without it pays the two `rev-parse` calls of the
-/// local-record lookup. Counted, not timed: a logging `git` wrapper execs the real one.
+/// Cost (#2391 stage 4, measured): a lane commit that carries its token is decided after two
+/// `git` calls (the staged reports query and the branch); only a commit without it pays the two
+/// `rev-parse` calls of the local-record lookup and the two of the session registry. Counted,
+/// not timed: a logging `git` wrapper execs the real one.
 #[test]
-fn a_commit_with_its_token_spawns_one_git_and_one_without_spawns_three() {
+fn a_commit_with_its_token_spawns_two_git_and_one_without_spawns_six() {
     let (_d, root) = repo("issue/77-k");
     let real = String::from_utf8(
         Command::new("sh")
@@ -1183,14 +1184,17 @@ fn a_commit_with_its_token_spawns_one_git_and_one_without_spawns_three() {
     };
     let (n, r) = calls("git commit -m 'x\n\nMoai-Claim: 77#5'");
     assert_allow(&r);
-    assert_eq!(n, 1, "token present: the branch lookup only");
+    assert_eq!(
+        n, 2,
+        "token present: the staged reports query and the branch lookup only"
+    );
     let (n, r) = calls("git commit -m x");
     assert_deny(&r);
     // SPEC-20261117-commit-guard-users: a refusal also reads the clone's session registry,
     // located by the same two rev-parse calls; the token path above is unchanged.
     assert_eq!(
-        n, 5,
-        "no token: branch + two rev-parse for the journal + two for the session registry"
+        n, 6,
+        "no token: the staged reports query + branch + two rev-parse for the journal + two for the session registry"
     );
     let (n, r) = calls("ls");
     assert_allow(&r);
