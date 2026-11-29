@@ -83,4 +83,15 @@ created: 2026-11-20
 
 ## Result
 
-구현 전이에요.
+커밋: 테스트(RED) 다음에 구현 `7eac027316`, 매니페스트 해시 `77b20a0127`. AC 의 verify 명령은 `77b20a0127` 에서 적힌 그대로 슬롯 안에서 돌렸어요(2026-11-29).
+
+- AC-1: met — 3 tests run, 3 passed (13 skipped).
+- AC-2: met — 1 test run, 1 passed (`integration_branch_gets_no_project_closing_commit`).
+- AC-3: met — 1 test run, 1 passed (`integration_branch_is_read_from_work_flow_plan`).
+- AC-4: met — 1 test run, 1 passed (`new_branch_commands_leave_the_integration_branch_untouched`).
+
+RED 확인: 구현 전에 새 테스트 6개 중 5개가 실패했고(필드 없음, 8단계 글 없음), git 동작을 못 박는 AC-4 만 통과했어요.
+
+바뀐 것: `work-flow-plan` 의 `on_integration_branch`, `project.md`·`update.md` 8단계, `docs/design-review/appendix/operations/work_flow_plan.md`, 매니페스트의 두 해시. `docs/rust-product-path.md` 는 `work-flow-plan` 행이 없어 바꾸지 않았어요.
+
+남은 것: 커밋이 하나도 없는 저장소에서 통합 브랜치 이름이 체크아웃 상태면 `on_integration_branch` 가 true 가 될 수 있어요(코드로 읽은 것이고 실행 확인은 안 했어요). 그때는 새 브랜치가 첫 커밋을 갖고, 통합 브랜치는 9단계의 `missing-target` 선택에서 만들어져요. 글을 읽는 세션이 8단계를 따르는지는 글 테스트까지만 확인했고 실제 `/moai project` 실행은 안 했어요.
