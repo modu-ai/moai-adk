@@ -221,7 +221,9 @@ pub fn run(args: Args) -> Result<Value, String> {
         listed["result"]["terminals"].as_array(),
         scanned["terminals"].as_array(),
     ) else {
-        return Err(lane_screen::list_error("the answer holds no `terminals` list"));
+        return Err(lane_screen::list_error(
+            "the answer holds no `terminals` list",
+        ));
     };
 
     let mut terminals = Vec::new();
@@ -234,7 +236,8 @@ pub fn run(args: Args) -> Result<Value, String> {
             Some(h) => json!(h),
             None => row["handle"].clone(),
         };
-        let skip = |reason: Value| json!({"handle": handle, "title": row["title"], "reason": reason});
+        let skip =
+            |reason: Value| json!({"handle": handle, "title": row["title"], "reason": reason});
         let Some((raw, out)) = raw.and_then(|h| screens.get(h).map(|out| (h, out))) else {
             skipped.push(skip(row["reason"].clone()));
             continue;

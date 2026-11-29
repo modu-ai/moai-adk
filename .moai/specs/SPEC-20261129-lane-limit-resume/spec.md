@@ -124,7 +124,7 @@ D-1 과 D-2 는 사용자가 골랐어요(Q9·Q10). SPEC 승인 전에는 구현
 
 ## Result
 
-2026-11-29, 코드 head `ac84cacb8d`(base `f95d60fcd1`). AC 의 verify 명령은 적힌 그대로 돌렸고 모두 exit 0 이에요.
+2026-11-29, 코드 head `ac84cacb8d`(base `f95d60fcd1`). AC 의 verify 명령은 적힌 그대로 돌렸고 모두 exit 0 이에요. 그 뒤의 코드 변경은 `src/ops/lane_limit_resume.rs` 의 `rustfmt` 줄바꿈뿐이에요.
 
 - AC-1: met — `reset_` 2 passed. 시간대 없는 1308 줄이 `2026-11-19T09:30:55Z`·`UTC+8`, 1310 줄이 `2026-11-19T16:00:00Z`, `(UTC)` 줄은 가정 없이 `2026-11-19T17:30:55Z`.
 - AC-2: met — `once_` 3 passed. 해제 전 `waiting`(기록 0), 첫 claim 만 `claimed`, 뒤에는 `already_claimed`, 새 해제 시각은 다시 `claimed`(기록 2).
