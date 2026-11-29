@@ -10,11 +10,12 @@
 //! character is the user's and is never touched — and plans, applies and reverts their removal
 //! (`go-settings-plan`, `go-settings-apply`, `go-settings-revert`; the shape follows
 //! [`crate::go_hooks`]). `plansDirectory` and `subagentStatusLine` go; `statusLine` becomes a
-//! command that runs the Rust launcher by its direct path (`"$HOME/.moai/path/moai-cli"
-//! statusline`, or `.moai-cli` for a HOME that keeps the earlier folder, [`launcher_shown`]; not
-//! the PATH name `moai`, which a routing shim may send to the Go build). That
-//! write is planned only after the launcher is shown to be the Rust build; when it cannot be
-//! shown the plan is `held`, writes nothing and says what to check.
+//! command that runs the Rust launcher by its direct path (`"$HOME/.moai/path/moai"
+//! statusline`, or `.moai-cli` for a HOME that keeps the earlier folder; not the PATH name
+//! `moai`, which a routing shim may send to the Go build). [`chosen_launcher`] picks it:
+//! `path/moai` as the link an install makes into a version folder, then the earlier
+//! `path/moai-cli`. That write is planned only after one of them is shown to be the Rust build;
+//! when neither can be shown the plan is `held`, writes nothing and says what to check.
 //!
 //! Only a project whose state is the Go generation's (`state_root` verdict `go`) has Go-made
 //! keys: once `.moai/` is this generation's folder, a `plansDirectory` naming it is not a
@@ -34,10 +35,14 @@ const PLANS_DIR: &str = ".moai/plans";
 
 /// The launcher as a preview shows it when no HOME is known (the status line is then never
 /// written: the plan is blocked on `home_unavailable`).
-pub const LAUNCHER_SHOWN: &str = "$HOME/.moai-cli/path/moai-cli";
+pub const LAUNCHER_SHOWN: &str = "$HOME/.moai-cli/path/moai";
 
-/// The Rust launcher as the status line command spells it (Claude Code's shell expands `$HOME`)
-/// and as every preview shows it: under the folder the HOME resolves to
+/// The launcher names under `path/`: the one an install links today, then the earlier one.
+const LAUNCHER_NAME: &str = "moai";
+const EARLIER_LAUNCHER_NAME: &str = "moai-cli";
+
+/// `path/moai` as the status line command spells it (Claude Code's shell expands `$HOME`) and
+/// as a preview shows it when no launcher is there: under the folder the HOME resolves to
 /// ([`crate::home_root::path`], SPEC-20261121-path-root-moai-default REQ-11).
 pub fn launcher_shown(home: &Path) -> String {
     let root = crate::home_root::path(home);
@@ -45,7 +50,14 @@ pub fn launcher_shown(home: &Path) -> String {
         .strip_prefix(home)
         .map(|r| r.to_string_lossy().into_owned())
         .unwrap_or_else(|_| crate::home_root::dir(home).to_string());
-    format!("$HOME/{rel}/path/moai-cli")
+    format!("$HOME/{rel}/path/{LAUNCHER_NAME}")
+}
+
+/// The same spelling for the launcher called `name`.
+fn shown_as(home: &Path, name: &str) -> String {
+    let current = launcher_shown(home);
+    let folder = current.strip_suffix(LAUNCHER_NAME).unwrap_or(&current);
+    format!("{folder}{name}")
 }
 
 /// The most directory entries the `.moai/plans` count looks at (#2936 L2a, D1 condition 2): the
@@ -339,11 +351,11 @@ pub fn classify(map: &Map<String, Value>) -> (Vec<GoKey>, Vec<String>) {
     (go, kept)
 }
 
-/// The status line object a project gets: the Rust launcher by its direct path.
-pub fn rust_status_line(home: &Path) -> Value {
+/// The status line object a project gets: the Rust launcher by its direct path `shown`.
+pub fn rust_status_line(shown: &str) -> Value {
     json!({
         "type": "command",
-        "command": format!("\"{}\" {}", launcher_shown(home), crate::status_line::SUBCOMMAND),
+        "command": format!("\"{shown}\" {}", crate::status_line::SUBCOMMAND),
     })
 }
 
@@ -356,7 +368,8 @@ pub enum LauncherState {
     Missing,
     /// It ran and printed another first line.
     NotRust,
-    /// It printed nothing within the probe limit, or it lies inside the project (never run).
+    /// It printed nothing within the probe limit, or it was not run: it lies inside the project,
+    /// or it is a `path/moai` that is not the link an install makes.
     Unprobed,
     /// No Go-made `statusLine` is to be replaced, so the launcher was not looked at.
     NotNeeded,
@@ -374,19 +387,58 @@ impl LauncherState {
     }
 }
 
-fn launcher_path(home: &Path) -> PathBuf {
-    crate::home_root::path(home).join("path").join("moai-cli")
+fn launcher_path(home: &Path, name: &str) -> PathBuf {
+    crate::home_root::path(home).join("path").join(name)
 }
 
-/// Looks at `path/moai-cli` under the folder the HOME resolves to (REQ-12): it must be a file, or a link that resolves to one,
-/// with an execute bit; it is then run as `statusline --help` by the safe probe the status line
-/// gate uses (HOME the only variable, a fixed PATH, the system temporary folder as working
-/// folder, stdin closed, output capped, killed on time-out) and must print
-/// [`crate::status_line::RUST_HELP_LINE`] as its first line. A launcher that resolves to a path
-/// inside the project is never run.
+/// Whether `path` is the link an install makes: a symbolic link that resolves to a file in the
+/// `bin/` of a version folder. Anything else at `path/moai` may be the Go-era switch script or
+/// the user's own file, so it is not run (SPEC-20261129-retire-moai-cli-name REQ-12).
+fn links_into_a_version(home: &Path, path: &Path) -> bool {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    let (Ok(home), Ok(target)) = (fs::canonicalize(home), fs::canonicalize(path)) else {
+        return false;
+    };
+    target
+        .parent()
+        .is_some_and(|bin| crate::bin_names::versions_dir_of(&home, bin).is_some())
+}
+
+/// The launcher the status line is to run, as a preview shows it, and what it is: the first of
+/// `path/moai` and `path/moai-cli` shown to be the Rust build; when neither is, the first of
+/// them where something is, else `path/moai`.
+pub fn chosen_launcher(root: &Path, home: &Path) -> (String, LauncherState) {
+    let mut there = None;
+    for name in [LAUNCHER_NAME, EARLIER_LAUNCHER_NAME] {
+        let path = launcher_path(home, name);
+        if fs::symlink_metadata(&path).is_err() {
+            continue;
+        }
+        let may_run = name == EARLIER_LAUNCHER_NAME || links_into_a_version(home, &path);
+        let found = (shown_as(home, name), look_at(root, home, &path, may_run));
+        if found.1 == LauncherState::Rust {
+            return found;
+        }
+        there.get_or_insert(found);
+    }
+    there.unwrap_or_else(|| (launcher_shown(home), LauncherState::Missing))
+}
+
+/// What [`chosen_launcher`] found.
 pub fn launcher_state(root: &Path, home: &Path) -> LauncherState {
-    let path = launcher_path(home);
-    let Ok(meta) = fs::metadata(&path) else {
+    chosen_launcher(root, home).1
+}
+
+/// Looks at one launcher under the folder the HOME resolves to (REQ-12): it must be a file, or a
+/// link that resolves to one, with an execute bit; when it `may_run` it is then run as
+/// `statusline --help` by the safe probe the status line gate uses (HOME the only variable, a
+/// fixed PATH, the system temporary folder as working folder, stdin closed, output capped,
+/// killed on time-out) and must print [`crate::status_line::RUST_HELP_LINE`] as its first line.
+/// A launcher that resolves to a path inside the project is never run.
+fn look_at(root: &Path, home: &Path, path: &Path, may_run: bool) -> LauncherState {
+    let Ok(meta) = fs::metadata(path) else {
         return LauncherState::Missing;
     };
     if !meta.is_file() {
@@ -399,12 +451,12 @@ pub fn launcher_state(root: &Path, home: &Path) -> LauncherState {
             return LauncherState::Missing;
         }
     }
-    match fs::canonicalize(&path) {
-        Ok(real) if !real.starts_with(root) => {}
+    match fs::canonicalize(path) {
+        Ok(real) if may_run && !real.starts_with(root) => {}
         _ => return LauncherState::Unprobed,
     }
     match crate::install::probe_args_env(
-        &path,
+        path,
         &[crate::status_line::SUBCOMMAND, "--help"],
         &[("HOME", home)],
     ) {
@@ -531,11 +583,11 @@ fn plan_inner(project: &Path, home: Option<&Path>) -> Result<Planned> {
         (Some(b), false) => numbers_that_change(b),
         _ => Vec::new(),
     };
-    let shown = home.map_or_else(|| LAUNCHER_SHOWN.to_string(), launcher_shown);
-    let launcher = match (needs_launcher, home) {
-        (false, _) => LauncherState::NotNeeded,
-        (true, Some(h)) => launcher_state(&root, h),
-        (true, None) => LauncherState::Unprobed,
+    let not_looked_at = || home.map_or_else(|| LAUNCHER_SHOWN.to_string(), launcher_shown);
+    let (shown, launcher) = match (needs_launcher, home) {
+        (false, _) => (not_looked_at(), LauncherState::NotNeeded),
+        (true, Some(h)) => chosen_launcher(&root, h),
+        (true, None) => (not_looked_at(), LauncherState::Unprobed),
     };
 
     let mut blocks: Vec<&str> = Vec::new();
@@ -564,22 +616,32 @@ fn plan_inner(project: &Path, home: Option<&Path>) -> Result<Planned> {
             ),
         ));
     } else if needs_launcher && launcher != LauncherState::Rust {
-        let why = match launcher {
-            LauncherState::Missing => {
-                format!("the Rust launcher {shown} is missing or is not an executable file")
-            }
+        let both = home.map_or_else(
+            || LAUNCHER_SHOWN.to_string(),
+            |h| {
+                format!(
+                    "{} or {}",
+                    launcher_shown(h),
+                    shown_as(h, EARLIER_LAUNCHER_NAME)
+                )
+            },
+        );
+        let detail = match launcher {
+            LauncherState::Missing => format!("{shown} is missing or is not an executable file"),
             LauncherState::NotRust => format!(
                 "{shown} answers `statusline --help` as something other than the Rust build"
             ),
             _ => format!(
-                "{shown} did not answer `statusline --help` within the probe limit (or \
-                 lies inside the project, where it is never run)"
+                "{shown} did not answer `statusline --help` within the probe limit, or was not \
+                 run (it lies inside the project, or it is a `path/moai` that is not the link \
+                 an install makes)"
             ),
         };
+        let why = format!("no Rust launcher is shown at {both}: {detail}");
         let next = format!(
             "run `\"{shown}\" statusline --help`: its first line must read \"{}\"; \
-             install or repair the Rust launcher if it does not, then run `moai go-settings-plan \
-             <project>` again; nothing was written and the Go keys stay",
+             install or repair the Rust launcher at {both} if it does not, then run \
+             `moai go-settings-plan <project>` again; nothing was written and the Go keys stay",
             crate::status_line::RUST_HELP_LINE
         );
         held = Some((why, next));
@@ -596,7 +658,7 @@ fn plan_inner(project: &Path, home: Option<&Path>) -> Result<Planned> {
 
     let after = match (&map, action) {
         (Some(m), "replace") => match home {
-            Some(h) => Some(rewrite(m, &go, &rust_status_line(h))?),
+            Some(_) => Some(rewrite(m, &go, &rust_status_line(&shown))?),
             None => None,
         },
         _ => None,
@@ -1041,14 +1103,14 @@ mod tests {
         let (go, _) = classify(&m);
         // A HOME with no state resolves to `.moai` (SPEC-20261121-path-root-moai-default).
         let home = tempfile::tempdir().unwrap();
-        let line = rust_status_line(home.path());
+        let line = rust_status_line(&launcher_shown(home.path()));
         let out: Value = serde_json::from_slice(&rewrite(&m, &go, &line).unwrap()).unwrap();
         let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["a", "b", "statusLine", "c", "d"]);
         assert_eq!(out["statusLine"], line);
         assert_eq!(
             line["command"],
-            json!("\"$HOME/.moai/path/moai-cli\" statusline")
+            json!("\"$HOME/.moai/path/moai\" statusline")
         );
         assert_eq!(out["b"], m["b"]);
     }
