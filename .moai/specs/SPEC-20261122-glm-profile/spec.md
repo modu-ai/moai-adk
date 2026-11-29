@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261122-glm-profile
 title: "The GLM profile: a start-time settings object for GLM lanes only, the key only through the key-helper command, the real window, the not-available list"
-status: draft
+status: approved
 revision: 5
 created: 2026-11-22
 parent: null
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "사용자가 직접 골랐어요(2026-11-29, 리더 세션의 선택 질문에서 \"개정 5 승인 (추천)\" — 선택지 설명: \"글 그대로 승인해요. helper는 넣을 수 있는 곳에 남겨요. Windows에서 실제로 돌려 본 뒤 REQ-2를 Windows에도 적용할지 정해요.\"; 리더 노트 11291, 2026-11-29T05:14:34Z, 레인은 그 노트를 인용해 옮겨 적었어요): 개정 5 초안(SPEC-READY 노트 11290, head d9dac3abdc)을 승인"
+  digest: "sha256:48c5740c63f515f0047847b3c275c4e6ddf2ee074858e4f80fa830f0a8d8ecf6"
 ---
 
 # GLM profile: one start-time settings object for GLM lanes, never a key value
@@ -21,7 +26,7 @@ GLM 레인은 지금 게이트웨이 값을 실행기 환경으로만 받아요(
 
 베타 끄기(`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`)는 tip 의 `GLM_ENV` 가 기본으로 켜 둬요(2026-11-10 사용자 결정, `src/session.rs:331`). 이 SPEC 은 그 기본을 바꾸지 않고, 바꿀지는 열린 질문 Q2 예요. 안 되는 기능 목록은 프로필 글에, 상태줄 5H·7D 는 GLM 페이로드에서 absent 로 나오는 golden 으로 고정해요.
 
-개정 5(2026-11-29)가 바꾸는 것은 둘이에요. 첫째, 개정 4 코드가 Windows 에서만 REQ-1·REQ-2 와 다르게 동작하는 것을 요구사항에 적어요(사용자가 "예외 승인" 을 골랐어요, 카드 C-340 노트 11245). 둘째, GLM 레인 프로세스가 호출자의 `ANTHROPIC_API_KEY` 를 물려받지 않게 해요(REQ-11, 카드 C-340 기준 4). 개정 4 의 승인 블록(승인 노트 11125, digest `sha256:065ba633…`)은 이 파일의 이전 커밋에 남아 있어요.
+개정 5(2026-11-29)가 바꾸는 것은 둘이에요. 첫째, 개정 4 코드가 Windows 에서만 REQ-1·REQ-2 와 다르게 동작하는 것을 요구사항에 적어요(사용자가 "예외 승인" 을 골랐어요, 원장 노트 11245). 둘째, GLM 레인 프로세스가 호출자의 `ANTHROPIC_API_KEY` 를 물려받지 않게 해요(REQ-11, 원장 노트 11288). 개정 4 의 승인 블록(승인 노트 11125, digest `sha256:065ba633…`)은 이 파일의 이전 커밋에 남아 있어요.
 
 ### What exists (tip `b662181ea9`)
 
@@ -145,7 +150,7 @@ Not stated in any page read: that `apiKeyHelper` may be given through `--setting
 **Windows 예외(개정 5 의 REQ-1·REQ-2, D-12):** Windows 에서는 보관소 키여도 토큰을 같이 줘요. helper 가 `cmd` 에서 동작하는지 실제 Windows 실행으로 확인하지 않았기 때문이에요(Q3 기본값 (a), 리더 노트 11182; 사용자 선택 노트 11245). helper 경로는 `cmd` 용 큰따옴표로 감싸고, `%`, `!`, `"` 가 든 경로면 helper 를 넣지 않아요. macOS 와 Linux 동작은 그대로예요. Windows 실행은 not_run 이고, Mac 에서는 셸 인자를 `cmd` 로 준 단위 테스트(`on_cmd_`)만 확인했어요.
 
 - AC-1: met — `cargo test --locked --offline --test glm_profile_cli ac1_` exit 0, 2 passed.
-- AC-2: met — `cargo test --locked --offline --test glm_profile_cli ac2_` exit 0, 4 passed. 보관소 키면 레인에 `ANTHROPIC_AUTH_TOKEN` 이 없고(호출자의 빈 값도 지워요), 호출자가 내보낸 토큰은 그대로 가고 안내가 helper 보다 우선한다고 말하며, 키가 어디에도 없으면 `key_absent` 예요.
+- AC-2: met — `cargo test --locked --offline --test glm_profile_cli ac2_` exit 0, 4 passed (개정 5 코드 커밋 `b269fbc87a` 뒤에 다시 실행). 보관소 키면 레인에 `ANTHROPIC_AUTH_TOKEN` 이 없고(호출자의 빈 값도 지워요), 호출자가 내보낸 토큰은 그대로 가고 안내가 helper 보다 우선한다고 말하며, 키가 어디에도 없으면 `key_absent` 예요.
 - AC-7: met — `cargo test --locked --offline --test glm_profile_cli ac7_` exit 0, 1 passed (개정 5 코드 커밋 `b269fbc87a`). 제거 줄을 뺀 사본에서는 exit 101("vault key: inherited")이었어요.
 - AC-8: met — `cargo test --locked --offline --lib on_cmd_` exit 0, 4 passed (`b269fbc87a`). Windows 실행은 not_run 이고, Mac 에서 셸 인자를 `cmd` 로 준 단위 테스트예요.
 - AC-3: not_run — Plan 4단계(프로필 글)는 이 조각에 없어요.
