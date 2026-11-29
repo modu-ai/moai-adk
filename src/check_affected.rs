@@ -2270,6 +2270,37 @@ fn plan(in_process: &[Step], mut planned: Vec<Step>) -> Vec<Step> {
     planned
 }
 
+/// The changed operation files, which `cargo fmt` does not reach: `src/ops/mod.rs` takes them in
+/// with `include!`.
+fn ops_files(present: &[String]) -> Vec<&String> {
+    present
+        .iter()
+        .filter(|p| p.starts_with("src/ops/") && p.ends_with(".rs"))
+        .collect()
+}
+
+/// The one command that formats what the `fmt` and `ops_rustfmt` steps check. A person or agent
+/// runs it; no step rewrites a file. A path the shell would read is quoted.
+fn format_command(present: &[String]) -> String {
+    let mut command = "cargo fmt --all".to_string();
+    let ops = ops_files(present);
+    if !ops.is_empty() {
+        command.push_str(" && rustfmt --edition 2021");
+        for path in ops {
+            let plain = path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b));
+            command.push(' ');
+            if plain {
+                command.push_str(path);
+            } else {
+                command.push_str(&crate::lane_env::quote(Path::new(path)));
+            }
+        }
+    }
+    command
+}
+
 /// The steps of a selection, in the order the summary names them (REQ-4, REQ-7). `present` are
 /// the changed paths that exist in the checkout; `runner` runs the one `test` step. `threads` is
 /// the test-thread cap of that step and of no other (SPEC-20261120-test-parallelism-cap REQ-1):
@@ -2286,10 +2317,7 @@ pub fn steps(
         step("diff_check", "git", &["diff", "--check", range], false),
         step("fmt", "cargo", &["fmt", "--all", "--", "--check"], false),
     ];
-    let ops: Vec<&String> = present
-        .iter()
-        .filter(|p| p.starts_with("src/ops/") && p.ends_with(".rs"))
-        .collect();
+    let ops = ops_files(present);
     if !ops.is_empty() {
         let mut s = step(
             "ops_rustfmt",
@@ -2931,6 +2959,9 @@ pub fn list(
         ),
         "writes": false,
     });
+    if planned.iter().any(|s| s.label == "fmt") {
+        answer["format_command"] = serde_json::json!(format_command(&facts.present));
+    }
     card_fields(&chosen, &mut answer);
     if let Stack::Undeclared(_) = &facts.stack {
         answer["not_run"] = not_run_note(&facts.stack);
@@ -3428,9 +3459,19 @@ pub fn run_with(
         let mut words = vec![s.program.clone()];
         words.extend(s.args.iter().cloned());
         results.push((s.label.clone(), code));
-        records.push(serde_json::json!({
+        let mut record = serde_json::json!({
             "label": s.label, "exit": code, "log": log.to_string_lossy(), "command": words,
-        }));
+        });
+        // A failed format step names the command that fixes it, in its log and its record.
+        if code != 0 && matches!(s.label.as_str(), "fmt" | "ops_rustfmt") {
+            use std::io::Write as _;
+            let fix = format_command(&facts.present);
+            if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&log) {
+                let _ = writeln!(file, "\nfix: {fix}");
+            }
+            record["fix"] = serde_json::json!(fix);
+        }
+        records.push(record);
     }
     // SPEC-20261126-heavy-slot-cpu-free REQ-7: how long the slot waited for CPU headroom, read
     // before the slot is let go; `None` when it did not wait.

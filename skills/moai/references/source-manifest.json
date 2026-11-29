@@ -104,12 +104,12 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "a731de97887561658e6c99df39f71c44f04390a057edaa3d48b108ffe91b2976",
+      "sha256": "fa7bb3949ad380d00b0f1b4c1a4a53d20db8e46ba1c96f300bb99ab0e137077a",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
         "adoption": "new",
-        "reason": "Written for SPEC-20261122-next-flow-skills-agents (REQ-5, text slice B; decisions D-2, D-8, D-9): the one full description of the flow, at most 6144 bytes. It explains the name once, describes the four technical rules as how the flow runs, and states the worktree place, that a lane submits its head and base only, the landing command, the protection hook, the fast-forward push only when the user has turned the remote copy on, and that remote checks never block a landing. Each landing and hook statement was checked against src/card/land.rs and src/card/guard.rs. The flow rule file in the config folder points here (REQ-11)."
+        "reason": "Written for SPEC-20261122-next-flow-skills-agents (REQ-5, text slice B; decisions D-2, D-8, D-9): the one full description of the flow, at most 6144 bytes. It explains the name once, describes the four technical rules as how the flow runs, and states the worktree place, that a lane submits its head and base only, the landing command, the protection hook, the fast-forward push only when the user has turned the remote copy on, and that remote checks never block a landing. Each landing and hook statement was checked against src/card/land.rs and src/card/guard.rs. The flow rule file in the config folder points here (REQ-11). Fix for the formatting miss of 2026-11-29: a lane runs the `format_command` that `check affected --list` answers before its checks (src/check_affected.rs); the intro sentences saying the flow rule points here and that this is the one full description were removed, and the remark that nothing is pushed while the remote copy is off was shortened."
       }
     },
     "references/flows/team-messages.md": {
