@@ -358,6 +358,8 @@ Lane and leader
   lane-send                        Send a text to a lane
                                    terminal if its screen
                                    allows it
+  lane-limit-resume                Report lanes a GLM usage
+                                   limit stopped
   lane-handoff-check               Check that a worktree is
                                    safe to leave
   lane-safe-to-reset               Check that a lane's
