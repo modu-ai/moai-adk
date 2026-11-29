@@ -36,7 +36,7 @@ Removed from the Korean command descriptions (each was a parenthesis or a clause
 - `project-detect` `(#2496)`, `language-setup` `(#2293)`, `index-build` `(C6 #2182)`, `update` `(#2522)`.
 - `go-state-plan` `(#2561)`, `go-state-apply` `(#2561, #2696)` and the words "#2561 2단계" (now "파일 이동 단계"), `go-state-revert-plan` `(#2561 2단계)`, `go-state-revert` `(#2561, #2696)`.
 - `home-state-plan` `(#2723)`, `home-state-apply` `(#2723)`, `home-state-revert` `(#2723)`.
-- `home-retire-plan`, `home-retire-apply`, `home-retire-revert` `(#2871)`; `home-install-plan` `(#2871 U3a)`, `home-install-apply` `(#2871 U3c)`, `home-install-revert` `(#2871 U3c)`.
+- `home-retire-plan`, `home-retire-apply`, `home-retire-revert` `(#2871)`. The commands `home-install-plan`, `home-install-apply` and `home-install-revert` (#2871 U3) were removed by SPEC-20261123-home-state-retire (REQ-24), so their words no longer appear in the help.
 - `ledger-status` `(#3068)`, `card` `(#3070)`, `ledger-register-plan` and `ledger-register-apply` `(#3068)`, `card-import-plan` and `card-import-apply` `(#3071)`, `card-summary-plan` and `card-summary-apply` `(#3071)`, `ledger-recover-plan` and `ledger-recover-apply` `(#3068)`.
 - `worktree-move-plan` `(#2723, #2835)`, `worktree-move-apply` `(#2723)`.
 - `install-inspect` `(04-A #1998)`, `worktree-report` `(WT-1, #2380)`, `worktree-install-plan` `(#3010 P6a)`, `optimize-plan` `(#2724)`.

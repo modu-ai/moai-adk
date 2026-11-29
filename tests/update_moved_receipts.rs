@@ -171,24 +171,6 @@ fn host<'a>(plan: &'a Value, name: &str) -> &'a Value {
         .unwrap()
 }
 
-fn all_unchanged(plan: &Value) {
-    for h in HOSTS {
-        let hp = host(plan, h);
-        assert_eq!(hp["preflight"], json!("ok"), "{h}: {plan}");
-        // The baseline came from a receipt: a folder whose bytes merely equal the package is
-        // adopted instead (SPEC-20261123-update-adopt-unowned), which shows as `adopt`.
-        assert!(hp.get("adopt").is_none(), "{h}: {plan}");
-        assert!(
-            hp["files"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|f| f["action"] == "unchanged"),
-            "{h}: {plan}"
-        );
-    }
-}
-
 /// No receipt was lent: the folder is blocked as unmanaged, or its bytes equal the package and
 /// it is adopted (`adopt`, no `receipt_from`) instead of owned.
 fn blocked_unmanaged(plan: &Value) {
@@ -284,10 +266,11 @@ fn set_state(journal: &Path, state: &str) {
 }
 
 // The folder's own receipt: installed under the old id, planned by the same build after it
-// moved. With the committed journal the baseline is found and nothing changes; without it the
-// old id means nothing and the unmanaged-package protection blocks, as before.
+// moved. The alias table is empty (SPEC-20261123-home-state-retire, REQ-25): the committed
+// journal under the earlier folder lends nothing, so the old id means nothing and the
+// unmanaged-package protection blocks, whatever state or kind the journal has.
 #[test]
-fn a_moved_folder_finds_its_own_receipt_through_the_committed_journal() {
+fn a_moved_folder_does_not_inherit_its_own_receipt_through_a_committed_journal() {
     let f = fixture();
     let old = f.home.join(".moai-cli");
     let a = version_exe(&old, "a");
@@ -297,25 +280,25 @@ fn a_moved_folder_finds_its_own_receipt_through_the_committed_journal() {
     let moved = f.home.join(".moai/versions/a/bin/moai-cli");
     assert!(moved.is_file());
 
-    let p = plan(&moved, &f.home, &f.v1);
-    all_unchanged(&p);
+    // A committed journal lends nothing.
+    blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
 
-    // A journal that is not committed lends nothing.
+    // Neither does a journal in any other state.
     for state in ["pending", "reverted", "revert_partial"] {
         set_state(&journal, state);
         blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
     }
     set_state(&journal, "committed");
-    all_unchanged(&plan(&moved, &f.home, &f.v1));
+    blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
 
-    // A journal of another kind lends nothing either.
+    // Nor a journal of another kind, nor one of the right kind again.
     let mut v: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
     v["kind"] = json!("something-else");
     fs::write(&journal, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
     blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
     v["kind"] = json!(moai_cli::home_install::KIND);
     fs::write(&journal, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
-    all_unchanged(&plan(&moved, &f.home, &f.v1));
+    blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
 
     // An old-id receipt that names another installation is not this folder's, journal or not.
     for h in HOSTS {
@@ -332,40 +315,39 @@ fn a_moved_folder_finds_its_own_receipt_through_the_committed_journal() {
 }
 
 // Going back and forth across the move: an earlier folder's receipt, written under its old id,
-// is adopted by the build in another folder, and the newest of them wins.
+// is not adopted by the build in another folder (the alias table is empty, REQ-25), however new
+// the receipt is.
 #[test]
-fn an_earlier_moved_folders_receipts_are_adopted_and_the_newest_wins() {
+fn an_earlier_moved_folders_receipts_are_not_adopted_by_another_folder() {
     let f = fixture();
     let old = f.home.join(".moai-cli");
     let a = version_exe(&old, "a");
     let b = version_exe(&old, "b");
     install(&a, &f.home, &f.v1);
     install(&b, &f.home, &f.v2);
-    let b_old = id_of(&b);
     move_home(&f.home, &["a", "b"]);
     let a2 = f.home.join(".moai/versions/a/bin/moai-cli");
     let b2 = f.home.join(".moai/versions/b/bin/moai-cli");
 
-    // b's receipt is the newest: a (its own receipt is the older one) reads b's state, from the
-    // receipt b wrote under its old id.
+    // b's receipt is the newest, written under its old id: a does not read b's state from it.
     let p = plan(&a2, &f.home, &f.v2);
-    all_unchanged(&p);
+    blocked_unmanaged(&p);
     for h in HOSTS {
-        assert_eq!(host(&p, h)["receipt_from"], json!(b_old), "{h}: {p}");
+        assert!(host(&p, h).get("receipt_from").is_none(), "{h}: {p}");
     }
-    // b itself finds its own receipt: nothing was adopted from elsewhere.
+    // b does not find its own old-id receipt either: nothing is lent.
     let own = plan(&b2, &f.home, &f.v2);
-    all_unchanged(&own);
+    blocked_unmanaged(&own);
     for h in HOSTS {
         assert!(host(&own, h).get("receipt_from").is_none(), "{h}: {own}");
     }
 }
 
 // One folder, two receipts: the old-id one written before the move and a newer one the moved
-// build wrote under its new id. The newest stands for the folder, so another build reads the
-// newer state and the folder never ties with itself.
+// build wrote under its new id. Only the new-id one stands for the folder (the alias table is
+// empty, REQ-25), so another build reads the newer state and never the old-id receipt.
 #[test]
-fn of_one_folders_old_and_new_receipts_the_newest_stands_for_it() {
+fn of_one_folders_old_and_new_receipts_only_the_new_id_one_stands_for_it() {
     let f = fixture();
     let v3 = f.home.parent().unwrap().join("stage-v3");
     write_pkg(
@@ -385,7 +367,11 @@ fn of_one_folders_old_and_new_receipts_the_newest_stands_for_it() {
     let a2 = f.home.join(".moai/versions/a/bin/moai-cli");
     let b2 = f.home.join(".moai/versions/b/bin/moai-cli");
 
-    // b, now at its new place, installs v3 under its new id; its old-id receipt (v2) stays.
+    // b, now at its new place, has no receipt of its own: its old-id one is not lent, so the
+    // package on disk (v2, equal to the stage) is adopted. Then it installs v3 under its new id;
+    // its old-id receipt (v2) stays where it is.
+    blocked_unmanaged(&plan(&b2, &f.home, &f.v2));
+    install(&b2, &f.home, &f.v2);
     install(&b2, &f.home, &v3);
     let p = plan(&a2, &f.home, &v3);
     for h in HOSTS {
@@ -399,6 +385,7 @@ fn of_one_folders_old_and_new_receipts_the_newest_stands_for_it() {
             b_old,
             hp["receipt_from"]
         );
+        assert_ne!(hp["receipt_from"], json!(b_old), "{h}: {p}");
         assert!(
             hp["files"]
                 .as_array()
@@ -410,10 +397,11 @@ fn of_one_folders_old_and_new_receipts_the_newest_stands_for_it() {
     }
 }
 
-// install-inspect: a receipt recorded for the build before the move is `self` after it, through
-// the committed journal; without one it is no longer this binary's (its path is gone).
+// install-inspect: a receipt recorded for the build before the move is not `self` after it, even
+// with a committed journal (the alias table is empty, REQ-25): its path is gone and nothing
+// lends the old id to the moved build.
 #[test]
-fn install_inspect_knows_a_receipt_recorded_before_the_move() {
+fn install_inspect_does_not_know_a_receipt_recorded_before_the_move() {
     let f = fixture();
     let old = f.home.join(".moai-cli");
     let a = version_exe(&old, "a");
@@ -424,12 +412,12 @@ fn install_inspect_knows_a_receipt_recorded_before_the_move() {
     let moved = f.home.join(".moai/versions/a/bin/moai-cli");
 
     let with = ok(&run(&moved, &f.home, &["install-inspect", "--json"], None));
-    assert_eq!(with["self"]["state"], json!("self"), "{with}");
+    assert_eq!(with["self"]["state"], json!("unrecorded"), "{with}");
     let listed = with["installations"].as_array().unwrap();
     assert_eq!(listed.len(), 1, "{with}");
-    assert_eq!(listed[0]["match_state"], json!("self"), "{with}");
+    assert_eq!(listed[0]["match_state"], json!("foreign"), "{with}");
 
-    // The id is the journal's word for the path; the digest still has to match the binary.
+    // Whatever the receipt's digest says, the old id still lends nothing.
     let file = f
         .home
         .join(".moai/installations")
@@ -439,7 +427,7 @@ fn install_inspect_knows_a_receipt_recorded_before_the_move() {
     r["binary_sha256"] = json!(format!("sha256:{}", "0".repeat(64)));
     fs::write(&file, serde_json::to_vec_pretty(&r).unwrap()).unwrap();
     let stale = ok(&run(&moved, &f.home, &["install-inspect", "--json"], None));
-    assert_eq!(stale["self"]["state"], json!("stale_receipt"), "{stale}");
+    assert_eq!(stale["self"]["state"], json!("unrecorded"), "{stale}");
     fs::write(&file, original).unwrap();
 
     set_state(&journal, "reverted");
@@ -468,114 +456,12 @@ fn host_receipt_file(state: &Path, id: &str, host: &str) -> PathBuf {
         .join(format!("hosts/moai/{host}.json"))
 }
 
-// Audit 6884416142 B1: an alias is a path part under `installations/`. A journal edited (or
-// written by a bad build) to name `../../elsewhere` must not make `update` read a receipt
-// outside the store and take it as the baseline.
+// Audit B3, flipped by REQ-25: a journal that names two earlier ids for a folder lends neither.
+// The older id sorts first and its receipt is an interrupted (pending) write, the newer one a
+// finished copy; neither is read, so the plan neither stops on the pending receipt nor takes
+// the newer one as its baseline.
 #[test]
-fn a_journal_alias_shaped_like_a_path_lends_nothing_for_the_own_receipt() {
-    let f = fixture();
-    let old = f.home.join(".moai-cli");
-    let a = version_exe(&old, "a");
-    install(&a, &f.home, &f.v1);
-    let a_old = id_of(&a);
-    let journal = move_home(&f.home, &["a"]);
-    let moved = f.home.join(".moai/versions/a/bin/moai-cli");
-    let a_new = id_of(&moved);
-    all_unchanged(&plan(&moved, &f.home, &f.v1));
-
-    let state = f.home.join(".moai");
-    for h in HOSTS {
-        let src = host_receipt_file(&state, &a_old, h);
-        let mut r: Value = serde_json::from_slice(&fs::read(&src).unwrap()).unwrap();
-        r["install_id"] = json!("../../elsewhere");
-        let dst = f.home.join(format!("elsewhere/hosts/moai/{h}.json"));
-        fs::create_dir_all(dst.parent().unwrap()).unwrap();
-        fs::write(&dst, serde_json::to_vec_pretty(&r).unwrap()).unwrap();
-    }
-    fs::remove_dir_all(state.join("installations").join(&a_old)).unwrap();
-    set_aliases(&journal, &[("../../elsewhere", &a_new)]);
-    blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
-}
-
-// The same through the other reader: an earlier folder's receipts, looked up by the ids the
-// journal lends it.
-#[test]
-fn a_journal_alias_shaped_like_a_path_lends_nothing_for_an_earlier_folder() {
-    let f = fixture();
-    let old = f.home.join(".moai-cli");
-    let a = version_exe(&old, "a");
-    let b = version_exe(&old, "b");
-    install(&a, &f.home, &f.v1);
-    install(&b, &f.home, &f.v2);
-    let (a_old, b_old) = (id_of(&a), id_of(&b));
-    let journal = move_home(&f.home, &["a", "b"]);
-    let a2 = f.home.join(".moai/versions/a/bin/moai-cli");
-    let b_new = id_of(&f.home.join(".moai/versions/b/bin/moai-cli"));
-    let a_new = id_of(&a2);
-
-    let state = f.home.join(".moai");
-    for h in HOSTS {
-        let src = host_receipt_file(&state, &b_old, h);
-        let mut r: Value = serde_json::from_slice(&fs::read(&src).unwrap()).unwrap();
-        r["install_id"] = json!("../../elsewhere");
-        let dst = f.home.join(format!("elsewhere/hosts/moai/{h}.json"));
-        fs::create_dir_all(dst.parent().unwrap()).unwrap();
-        fs::write(&dst, serde_json::to_vec_pretty(&r).unwrap()).unwrap();
-    }
-    fs::remove_dir_all(state.join("installations").join(&b_old)).unwrap();
-    set_aliases(&journal, &[(&a_old, &a_new), ("../../elsewhere", &b_new)]);
-    // a keeps its own (older) receipt as the baseline; the outside file, newer and written for
-    // the other package, is not read. The disk holds b's package (installed last), so a's v1
-    // baseline shows as `preserved`; an adopted v2 baseline would equal the disk instead.
-    let p = plan(&a2, &f.home, &f.v1);
-    for h in HOSTS {
-        let hp = host(&p, h);
-        assert_eq!(hp["preflight"], json!("ok"), "{h}: {p}");
-        assert!(hp.get("receipt_from").is_none(), "{h}: {p}");
-        for file in hp["files"].as_array().unwrap() {
-            assert_eq!(file["baseline_sha256"], file["new_sha256"], "{h}: {p}");
-            assert_ne!(file["baseline_sha256"], file["current_sha256"], "{h}: {p}");
-        }
-    }
-}
-
-// Audit B2: an alias counts for `install-inspect` only when it leads to THIS build's id. A
-// receipt that another moved build wrote is that build's: its old path is gone, so from here it
-// is foreign (the digest alone, equal for two copies of one binary, must not make it `self`).
-#[test]
-fn install_inspect_does_not_take_another_builds_moved_receipt_for_itself() {
-    let f = fixture();
-    let old = f.home.join(".moai-cli");
-    let a = version_exe(&old, "a");
-    let b = version_exe(&old, "b");
-    for exe in [&a, &b] {
-        let receipt = plan_receipt(exe, &f.home, InstallerOwner::Unknown).unwrap();
-        record_receipt(&f.home, &receipt).unwrap();
-    }
-    let (a_old, b_old) = (id_of(&a), id_of(&b));
-    move_home(&f.home, &["a", "b"]);
-    let b2 = f.home.join(".moai/versions/b/bin/moai-cli");
-
-    let out = ok(&run(&b2, &f.home, &["install-inspect", "--json"], None));
-    let state_of = |id: &str| {
-        out["installations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["install_id"] == json!(id))
-            .map(|e| e["match_state"].clone())
-            .unwrap_or_else(|| panic!("{id} not listed: {out}"))
-    };
-    assert_eq!(state_of(&b_old), json!("self"), "{out}");
-    assert_eq!(state_of(&a_old), json!("foreign"), "{out}");
-    assert_eq!(out["self"]["state"], json!("self"), "{out}");
-}
-
-// Audit B3: when the journal lends a folder two earlier ids, the receipt that finished last is
-// the baseline. The older id sorts first and its receipt is an interrupted (pending) write; if
-// the comparison picked the older one the plan would stop on that pending receipt.
-#[test]
-fn of_two_earlier_ids_of_this_folder_the_newer_receipt_is_the_baseline() {
+fn of_two_earlier_ids_of_this_folder_neither_receipt_is_the_baseline() {
     let f = fixture();
     let old = f.home.join(".moai-cli");
     let a = version_exe(&old, "a");
@@ -605,5 +491,5 @@ fn of_two_earlier_ids_of_this_folder_the_newer_receipt_is_the_baseline() {
         fs::write(&src, serde_json::to_vec_pretty(&older).unwrap()).unwrap();
     }
     set_aliases(&journal, &[(&a_old, &a_new), (&x2, &a_new)]);
-    all_unchanged(&plan(&moved, &f.home, &f.v1));
+    blocked_unmanaged(&plan(&moved, &f.home, &f.v1));
 }

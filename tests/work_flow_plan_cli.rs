@@ -139,9 +139,21 @@ impl World {
         if let Some(wf) = work_flow {
             profile["work_flow"] = wf;
         }
+        self.write_profile_text(&profile.to_string());
+    }
+
+    fn write_profile_text(&self, text: &str) {
         let path = self.project.join(".moai-cli").join("project.yaml");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, profile.to_string()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// `on_integration_branch` of the answer; the key must be there.
+    fn on_integration_branch(&self) -> Value {
+        let v = self.plan();
+        v.get("on_integration_branch")
+            .unwrap_or_else(|| panic!("no on_integration_branch: {v}"))
+            .clone()
     }
 
     /// `origin/HEAD` points at `origin/main` (the local symbolic ref, no network).
@@ -428,4 +440,54 @@ fn a_missing_profile_file_is_ok_not_unreadable() {
         v["recommendation"]["branch"], "main",
         "the discovery answers: {v}"
     );
+}
+
+/// SPEC-20261120-closing-commit-branch AC-1: with the integration branch checked out, the local
+/// flow says so under either of its names.
+#[test]
+fn on_integration_branch_is_true_under_both_names_of_the_local_flow() {
+    for flow in ["next-flow", "m-flow"] {
+        let w = World::new();
+        w.write_profile(Some(json!({"flow": flow, "integration_branch": "main"})));
+        assert_eq!(w.on_integration_branch(), json!(true), "{flow}");
+    }
+}
+
+/// AC-1: another branch, a detached checkout, another flow, a profile with no integration
+/// branch or no work flow, and no profile at all are all `false`.
+#[test]
+fn on_integration_branch_is_false_everywhere_else() {
+    let w = World::new();
+    assert_eq!(w.on_integration_branch(), json!(false), "no profile");
+    w.write_profile(None);
+    assert_eq!(w.on_integration_branch(), json!(false), "no work_flow");
+    w.write_profile(Some(json!({"flow": "next-flow"})));
+    assert_eq!(
+        w.on_integration_branch(),
+        json!(false),
+        "no branch recorded"
+    );
+    w.write_profile(Some(
+        json!({"flow": "github-flow", "integration_branch": "main"}),
+    ));
+    assert_eq!(w.on_integration_branch(), json!(false), "another flow");
+    w.write_profile(Some(
+        json!({"flow": "next-flow", "integration_branch": "integration"}),
+    ));
+    w.branch("integration");
+    assert_eq!(w.on_integration_branch(), json!(false), "another branch");
+    w.write_profile(Some(
+        json!({"flow": "next-flow", "integration_branch": "main"}),
+    ));
+    git(&w.project, &["switch", "-q", "--detach"]);
+    assert_eq!(w.on_integration_branch(), json!(false), "detached");
+}
+
+/// AC-1 (REQ-2): a profile that cannot be read cannot answer, so the field is `null`.
+#[test]
+fn on_integration_branch_is_null_when_the_profile_cannot_be_read() {
+    let w = World::new();
+    w.write_profile_text("not a profile");
+    assert_eq!(w.plan()["state"]["kind"], "profile-unreadable");
+    assert_eq!(w.on_integration_branch(), Value::Null);
 }

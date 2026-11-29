@@ -50,6 +50,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             cursor: args.cursor,
             only: args.only,
             max_worktrees: None,
+            trim_place: true,
         },
         &args.plan_digest,
         &args.permission_reference,

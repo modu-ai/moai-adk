@@ -206,11 +206,6 @@ mod tests {
                 "the unit test creates the retired folder for the retired-folder refusal; the code asks home_root::dir/path",
             ),
             (
-                "home_install.rs",
-                3,
-                "the install reads the earlier folder whatever generation the HOME is in (one use in `old_root`, which the plan, apply and revert ask, one in the install-journal lookup that tells the readers an earlier install id (R5), one in the unit-test fixture)",
-            ),
-            (
                 "home_state_retire.rs",
                 2,
                 "the one place that names the earlier folder on purpose: the archive step's source path and one unit-test fixture",
@@ -229,11 +224,6 @@ mod tests {
                 "statusline/render.rs",
                 1,
                 "unit-test fixture of the earlier layout",
-            ),
-            (
-                "update_keys.rs",
-                1,
-                "the keys layer lists legacy key files under either HOME state root",
             ),
             (
                 "usage_limit.rs",

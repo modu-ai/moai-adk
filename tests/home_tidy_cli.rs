@@ -124,11 +124,10 @@ struct Fx {
 
 impl Drop for Fx {
     fn drop(&mut self) {
-        // Let the temporary folder be removed: the test made these unreadable.
-        let _ = fs::set_permissions(
-            self.moai.join("locked-dir"),
-            fs::Permissions::from_mode(0o755),
-        );
+        // Let the temporary folder be removed: the test made these folders unreadable.
+        for name in ["locked-dir", "secrets"] {
+            let _ = fs::set_permissions(self.moai.join(name), fs::Permissions::from_mode(0o755));
+        }
     }
 }
 
@@ -202,6 +201,30 @@ fn fixture() -> Fx {
         home,
         moai,
     }
+}
+
+/// A folder the fixture made unreadable stops the removal of its temporary folder without a word,
+/// so dropping the fixture has to give every such folder its mode back first.
+#[test]
+fn the_fixture_leaves_no_temporary_folder_behind() {
+    let fx = fixture();
+    let secrets = fx.moai.join("secrets");
+    // A runner that lists a mode-000 folder (root) removes it too: nothing to observe there.
+    if fs::read_dir(&secrets).is_ok() {
+        return;
+    }
+    let root = fx._tmp.path().to_path_buf();
+    drop(fx);
+    let left = root.exists();
+    if left {
+        // The failing run must not add to what it reports.
+        let _ = fs::set_permissions(
+            root.join("home").join(MOAI).join("secrets"),
+            fs::Permissions::from_mode(0o755),
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+    assert!(!left, "the fixture left {} behind", root.display());
 }
 
 fn inventory(fx: &Fx, extra: &[&str]) -> Value {

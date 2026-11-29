@@ -515,7 +515,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "2432c85a8c938372147c10dbbd652a461085684b753976a615afdf21d8564aba",
+      "sha256": "a30cee28bd9d71ceed85fbf0c3d38413487ace5357814e4780f09b8aebee8e01",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
@@ -551,7 +551,7 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "f56b26a297c31764330b63eee3b273408aa3a47a5600993e7b286fc2a415e0ca",
+      "sha256": "a29c8fbd72b5b1259e6631ab7a7c1ce32e5b5b7b302e16acda56ef8bd9f76e41",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",
