@@ -674,3 +674,59 @@ fn cpu_ac5_a_run_that_did_not_wait_adds_no_word() {
     let log = r.slot_log();
     assert!(log.contains("; cpu free 90% (limit 20%)"), "{log}");
 }
+
+/// The keys of a JSON object, sorted here so the map's own order does not matter.
+fn sorted_keys(v: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = v
+        .as_object()
+        .unwrap_or_else(|| panic!("not an object: {v}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// SPEC-20261129-landing-check-times AC-6 (REQ-5): the answer of a bare run and each of its step
+/// entries hold exactly these keys, so no timing key is among them.
+#[test]
+fn the_answer_and_step_keys_of_a_run_hold_no_timing() {
+    let fx = Fixture::rust_target();
+    let r = Run::new(true, 4);
+    let v = run(r.command(&fx, &[]));
+    let line = v["summary"].as_str().unwrap();
+    assert!(line.ends_with(" clippy=0 test=0 result=PASS"), "{line}");
+    assert_eq!(
+        sorted_keys(&v),
+        [
+            "action",
+            "base_given",
+            "flaky",
+            "mode",
+            "out",
+            "range_note",
+            "refresh",
+            "rerun_of",
+            "result",
+            "runner",
+            "selection",
+            "skipped",
+            "steps",
+            "stopped_at",
+            "summary",
+            "test_tmpdir",
+            "writes"
+        ],
+        "{v}"
+    );
+    let steps = v["steps"].as_array().unwrap();
+    // The test step ran, so the loop below covers the entry of the step that takes the time.
+    assert!(steps.iter().any(|s| s["label"] == "test"), "{v}");
+    for step in steps {
+        assert_eq!(
+            sorted_keys(step),
+            ["command", "exit", "label", "log"],
+            "{step}"
+        );
+    }
+}

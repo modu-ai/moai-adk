@@ -793,6 +793,17 @@ fn post_claim<T: Transport, C: Clock>(
 
 // ---- Journal I/O ----
 
+/// The HOME of a journal folder of the switched shape `<HOME>/<state>/projects/<id>/claims`,
+/// `<state>` being either state folder name. A journal anywhere else (the clone side one) has
+/// no HOME and gives `None`. Reads the path only.
+fn switched_journal_home(root: &Path) -> Option<&Path> {
+    let name = |up: usize| root.ancestors().nth(up).and_then(Path::file_name);
+    let switched = name(0)? == "claims"
+        && name(2)? == "projects"
+        && crate::home_root::is_state_dir_name(name(3)?);
+    switched.then(|| root.ancestors().nth(4)).flatten()
+}
+
 fn refuse_symlink(path: &Path) -> Result<()> {
     if fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
@@ -822,8 +833,12 @@ impl Journal {
 
     /// Opens (creating directories and `.lock`) for a writing command; [`Journal::try_lock`]
     /// follows. Symlinked paths are refused (REQ-06A-07); a symlink swap between the check and
-    /// the open is a documented residual risk of the advisory local model.
+    /// the open is a documented residual risk of the advisory local model. A journal switched to
+    /// a HOME that must not be written is refused before anything is made.
     pub fn open(root: &Path) -> Result<Journal> {
+        if let Some(home) = switched_journal_home(root) {
+            crate::home_write::check(home)?;
+        }
         refuse_symlink(root)?;
         if root.exists() && !root.is_dir() {
             return Err("journal path is not a directory".into());

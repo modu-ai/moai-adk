@@ -1865,7 +1865,14 @@ pub fn stale_temp(home: &Path, project_id: &str) -> Result<Vec<StaleTemp>, Ledge
     let dir = location::project_dir(home, project_id)?;
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(Vec::new())
+        }
         Err(e) => return Err(LedgerError::Io(e.to_string())),
     };
     let mut out: Vec<StaleTemp> = entries

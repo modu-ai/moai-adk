@@ -432,15 +432,16 @@ fn contents(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 fn home_arg_rest_key_commands_refuse_a_linked_home_state_root() {
     let (_d, home) = home();
     let key = synthetic();
-    // A Go generation marker makes the earlier state folder the state root: a link at that place
-    // keeps being the state root, the resolver's answer is read back below.
-    let go = home.join(moai_cli::home_root::MOAI_DIR);
-    fs::create_dir_all(&go).unwrap();
-    fs::write(
-        go.join("user-assets.json"),
-        br#"{"schema_version": 1, "files": {}}"#,
-    )
-    .unwrap();
+    // A HOME that already has the earlier state folder keeps it as the state root and takes
+    // writes (a Go marker would have the write check stop the commands before the link is looked
+    // at): a link at that place keeps being the state root, the resolver's answer is read back
+    // here and below.
+    fs::create_dir(home.join(moai_cli::HOME_STATE_DIR)).unwrap();
+    assert_eq!(
+        moai_cli::home_root::dir(&home),
+        moai_cli::HOME_STATE_DIR,
+        "the earlier folder is the state root"
+    );
     let repo = home.join("repo");
     fs::create_dir(&repo).unwrap();
     let init = common::git::command()
@@ -457,6 +458,11 @@ fn home_arg_rest_key_commands_refuse_a_linked_home_state_root() {
     fs::rename(&state, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &state).unwrap();
     assert_eq!(moai_cli::home_root::path(&home), state);
+    assert_eq!(
+        moai_cli::home_write::check(&home),
+        Ok(()),
+        "the link, not the write check, is what refuses here"
+    );
     let before = contents(&moved);
 
     let other = format!("{key}-2");
