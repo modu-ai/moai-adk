@@ -727,9 +727,14 @@ fn without_cargo_toml_every_cargo_item_is_skipped() {
 #[test]
 fn dry_run_runs_nothing_and_never_passes() {
     let f = Fixture::new();
+    // A log folder left by an earlier run: a command started by mistake could write its log.
+    fs::create_dir_all(f.path(LOG_DIR)).unwrap();
     let run = f.run_with(&[], &[("SELF_CHECK_DRY_RUN", "1")]);
     assert_eq!(run.code, Some(1), "{}", run.show());
     assert_eq!(labels_without_python(&run), strings(&LABELS));
+    for label in LABELS {
+        assert!(run.rest(label).starts_with("dry-run "), "{}", run.show());
+    }
     assert!(f.recorded().is_empty(), "{:?}", f.recorded());
     let last = run.last();
     assert_eq!(last.result, "fail");
@@ -848,14 +853,17 @@ fn a_base_that_does_not_resolve_is_not_run_never_a_pass() {
 #[test]
 fn an_option_shaped_base_is_never_passed_to_git() {
     let f = Fixture::new();
-    let run = f.run_with(&[], &[("SELF_CHECK_BASE", "--all")]);
-    assert!(
-        run.rest("diff-check")
-            .starts_with("not_run (no base: '--all'"),
-        "{}",
-        run.show()
-    );
-    assert_eq!(without_changed(&run.last().not_run), ["diff-check"]);
+    // `git merge-base --all HEAD` fails by itself; `--octopus HEAD` would answer a commit.
+    for base in ["--all", "--octopus"] {
+        let run = f.run_with(&[], &[("SELF_CHECK_BASE", base)]);
+        assert!(
+            run.rest("diff-check")
+                .starts_with(&format!("not_run (no base: '{base}'")),
+            "{}",
+            run.show()
+        );
+        assert_eq!(without_changed(&run.last().not_run), ["diff-check"]);
+    }
 }
 
 // AC-4: the heavy slot. Its refusal means not run, never failed and never passed.
@@ -1130,9 +1138,13 @@ fn pre_ready_a_failing_item_is_named_and_the_later_items_still_run() {
 #[test]
 fn pre_ready_dry_run_lists_the_items_and_runs_nothing() {
     let f = pre_ready_fixture();
+    fs::create_dir_all(f.path(LOG_DIR)).unwrap();
     let run = f.run_with(&["--pre-ready"], &[("SELF_CHECK_DRY_RUN", "1")]);
     assert_eq!(run.code, Some(1), "{}", run.show());
     assert_eq!(run.labels(), strings(&PRE_READY_LABELS));
+    for label in PRE_READY_LABELS {
+        assert!(run.rest(label).starts_with("dry-run "), "{}", run.show());
+    }
     assert!(f.recorded().is_empty(), "{:?}", f.recorded());
     assert!(run.last().dry_run, "{}", run.show());
 }
