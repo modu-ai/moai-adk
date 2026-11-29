@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261123-home-state-retire
 title: "The earlier HOME state folder <home>/.moai-cli is archived whole under <home>/.moai/archive by one confirmed step, and every command then resolves <home>/.moai and never reads the earlier folder"
-status: draft
+status: approved
 revision: 8
 created: 2026-11-23
+approval:
+  by: user
+  at: 2026-11-29
+  basis: "리더 노트 11326(사용자 선택, 2026-11-29, 리더 세션의 질문 도구): 사용자가 직접 골랐어요 — 옛 정리 보관은 '못 찾는 대로 두기 (추천)', 옛 폴더 아래 git 워크트리는 '지금 동작 유지, 글 고치기 (추천)'. 리더 노트 11329(2026-11-29): 리더가 개정 7 대비 diff 를 읽어 그 선택과 맞는다고 확인했고, 넓게 적은 워크트리 예외는 사용자가 고른 선택지의 설명('git에 등록된 워크트리는 계속 읽고 옮길 후보로 보여 줘요' 와 밖으로 옮길 길이 남는다는 말)에 든다고 답했어요. 두 노트가 적은 사용자의 행동은 그 두 선택이고, 개정 8 글 전체를 사용자가 읽었다는 기록은 없어요. 선택은 리더가 옮긴 글이고 이 레인이 직접 보지는 않았어요. digest 는 SPEC-READY 노트 11328 의 커밋 94fef6edc9 에서 moai spec show 로 읽은 approval_digest 예요."
+  digest: "sha256:8737200e8cf04d25fb00716ed459adb0f341f3e043ea14ccb06a869e7b0cda7f"
 ---
 
 # 옛 HOME 상태 폴더 `<home>/.moai-cli` 는 읽지 않고, 확인 한 번으로 `<home>/.moai/archive/` 아래에 통째로 치워요
