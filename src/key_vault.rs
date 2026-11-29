@@ -1350,6 +1350,7 @@ mod tests {
     /// SPEC-20261124-glm-key-scope AC-1 (REQ-1): the project scope of a git work tree comes
     /// from the HOME that is passed; the folder is `<primary folder>-<8 hex of clone_id>`, the
     /// name `folder_name` makes from the same identity fields.
+    #[cfg(unix)]
     #[test]
     fn project_scope_in_names_the_project_of_a_work_tree_from_the_given_home() {
         let dir = tempfile::tempdir().unwrap();

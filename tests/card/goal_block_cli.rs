@@ -5,6 +5,9 @@
 //! Moved here from the Python module `goal_block_test.py`
 //! (SPEC-20261120-python-binary-tests-to-rust); the snapshot texts are the ones that module held.
 
+// Uses the Unix-only `common::pty` helpers.
+#![cfg(unix)]
+
 use crate::common;
 use common::pty::{env_with, piped_with};
 use serde_json::{json, Value};
