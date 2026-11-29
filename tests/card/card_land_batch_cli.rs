@@ -9,10 +9,12 @@ use common::home::TempHome;
 use moai_cli::ledger;
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -235,6 +237,45 @@ impl World {
         env.push(("FAKE_CARGO_CALLS", calls.clone().into_os_string()));
         env.push(("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0".into()));
         calls
+    }
+
+    /// Rewrites the fake cargo of [`World::fake_cargo`]: it still logs its arguments, then runs
+    /// `body` and exits 0 unless the body ended it.
+    fn fake_cargo_doing(&self, body: &str) {
+        let script = self.scripts.path().join("fakes").join("cargo");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\necho \"cargo $*\" >> \"$FAKE_CARGO_CALLS\"\n{body}\nexit 0\n"),
+        )
+        .unwrap();
+    }
+
+    /// The default slot folder of this world's HOME, with a limits file of `max` slots and no
+    /// machine limit.
+    fn slots(&self, max: usize) -> PathBuf {
+        let dir = self
+            .home
+            .path()
+            .join(".cache")
+            .join("moai")
+            .join("heavy-slots");
+        fs::create_dir_all(&dir).unwrap();
+        let limits = json!({
+            "max": max, "min_free_gb": 0, "max_swap_pct": 100, "min_mem_free_pct": 0,
+        });
+        fs::write(
+            dir.join(moai_cli::heavy_slot::LIMITS_FILE),
+            limits.to_string(),
+        )
+        .unwrap();
+        dir
+    }
+
+    /// `card land-batch` of `cards` as the leader session with this program's own wide check.
+    fn batch_wide(&self, cards: &[(String, String)]) -> Value {
+        let args = wide_args(cards);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        result(&self.card(Some(S_LEAD), &args))
     }
 
     /// `session-register --name leader` as the host session `session`, in mode `leader` or with no
@@ -996,6 +1037,184 @@ fn scans_a_replaced_check_program_covers_no_scan_even_with_a_full_pass_summary()
     assert_eq!(w.integ(), before);
 }
 
+/// The words after `card` of a leader's `land-batch` of `cards`.
+fn wide_args(cards: &[(String, String)]) -> Vec<String> {
+    let mut args = vec!["land-batch".to_string()];
+    args.extend(cards.iter().map(|(c, h)| format!("{c}={h}")));
+    args.extend(["--by".to_string(), "leader".to_string()]);
+    args
+}
+
+/// The time record of run `i` of a batch answer: beside its log, with the same stem.
+fn record_path(r: &Value, i: usize) -> PathBuf {
+    Path::new(r["runs"][i]["log"].as_str().unwrap()).with_extension("times.json")
+}
+
+/// The time record of run `i`, which holds exactly the two keys.
+fn times_of(r: &Value, i: usize) -> Value {
+    let path = record_path(r, i);
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("no time record {}: {e}", path.display()));
+    let times: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    let mut keys: Vec<&str> = times
+        .as_object()
+        .unwrap_or_else(|| panic!("not an object: {text}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["slot_wait_sec", "test_step_sec"], "{text}");
+    times
+}
+
+/// The log of run `i` is the one summary line of a passing wide run and its newline.
+fn assert_log_is_the_pass_line(r: &Value, i: usize) {
+    let log = Path::new(r["runs"][i]["log"].as_str().unwrap());
+    let text = fs::read_to_string(log).unwrap_or_else(|e| panic!("{}: {e}", log.display()));
+    let line = text.trim();
+    assert!(!line.contains('\n'), "{text:?}");
+    assert_eq!(text, format!("{line}\n"));
+    assert!(line.starts_with("check-affected base="), "{line}");
+    assert!(line.ends_with("result=PASS"), "{line}");
+}
+
+/// SPEC-20261129-landing-check-times AC-2: a run that waits in the queue records the wait.
+#[test]
+fn times_a_queued_run_records_the_wait_for_the_slot() {
+    let w = World::new();
+    let cards = w.two();
+    w.fake_cargo();
+    let slots = w.slots(1);
+    // The test holds the only slot until the batch is in the queue, and a while longer.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(slots.join("slot-0"))
+        .unwrap();
+    held.try_lock().unwrap();
+    let waiting = slots.join("waiting");
+    let (queued, r) = std::thread::scope(|scope| {
+        let holder = scope.spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let queued = loop {
+                if fs::read_dir(&waiting).is_ok_and(|mut d| d.next().is_some()) {
+                    break true;
+                }
+                if Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            if queued {
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+            drop(held);
+            queued
+        });
+        let r = w.batch_wide(&cards);
+        (holder.join().unwrap(), r)
+    });
+    assert!(queued, "the batch never queued for the slot: {r}");
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let times = times_of(&r, 0);
+    assert!(
+        times["slot_wait_sec"].as_u64().is_some_and(|s| s >= 1),
+        "{times}"
+    );
+}
+
+/// SPEC-20261129-landing-check-times AC-3: an inherited slot records a null wait.
+#[test]
+fn times_an_inherited_slot_records_no_slot_wait() {
+    let w = World::new();
+    let cards = w.two();
+    w.fake_cargo();
+    // The slot folder the batch resolves by itself, so its check finds the outer slot there.
+    let slots = w.slots(2);
+    let mut args: Vec<String> = ["heavy-slot-acquire", "--dir", slots.to_str().unwrap()]
+        .iter()
+        .chain(&[
+            "--max",
+            "2",
+            "--name",
+            "outer",
+            "--",
+            common::MOAI_BIN,
+            "card",
+        ])
+        .map(|a| a.to_string())
+        .collect();
+    args.extend(wide_args(&cards));
+    args.extend(["--project".to_string(), w.p.clone()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut cmd: Command = w.home.command(&args);
+    cmd.env("MOAI_GIT_BIN", &w.git_bin)
+        .env("BATCH_LOG", w.log())
+        .env(SESSION_VAR, S_LEAD)
+        .stdin(Stdio::null());
+    for (key, value) in w.extra_env.borrow().iter() {
+        cmd.env(key, value);
+    }
+    let r = result(&cmd.output().expect("run moai"));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let times = times_of(&r, 0);
+    assert_eq!(times["slot_wait_sec"], Value::Null, "{times}");
+    assert!(times["test_step_sec"].is_u64(), "{times}");
+}
+
+/// SPEC-20261129-landing-check-times AC-4: a part the run did not reach is null, and every run of
+/// a split batch has its own record. A failing `fmt` never asks for the slot; a failing `clippy`
+/// holds it and stops before the test step.
+#[test]
+fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
+    for (step, slot_held) in [("fmt", false), ("clippy", true)] {
+        let w = World::new();
+        let cards = w.two();
+        w.fake_cargo();
+        w.fake_cargo_doing(&format!("if [ \"$1\" = {step} ]; then exit 1; fi"));
+        let r = w.batch_wide(&cards);
+        assert!(r["landed"].as_array().unwrap().is_empty(), "{step}: {r}");
+        let runs = r["runs"].as_array().unwrap().len();
+        assert!(runs > 1, "{step}: the batch did not split: {r}");
+        let mut records = BTreeSet::new();
+        for i in 0..runs {
+            let times = times_of(&r, i);
+            if slot_held {
+                assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
+            } else {
+                assert_eq!(times["slot_wait_sec"], Value::Null, "{step} {i}: {times}");
+            }
+            assert_eq!(times["test_step_sec"], Value::Null, "{step} {i}: {times}");
+            records.insert(record_path(&r, i));
+        }
+        assert_eq!(records.len(), runs, "{step}: {records:?}");
+    }
+}
+
+/// SPEC-20261129-landing-check-times AC-5: a record that cannot be written changes nothing. A
+/// folder sits where the record goes, made by the first cargo step in the private worktree.
+#[test]
+fn times_a_record_that_cannot_be_written_changes_nothing() {
+    let w = enforcing();
+    let cards = w.two();
+    w.fake_cargo();
+    w.fake_cargo_doing("if [ \"$1\" = fmt ]; then mkdir -p \"$(pwd -P).times.json\"; fi");
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(r["checks_run"], 1, "{r}");
+    assert_eq!(r["runs"][0]["scans_covered"], json!(true), "{r}");
+    for (card, head) in &cards {
+        assert_eq!(w.state(card), "done", "{card}");
+        assert!(w.is_ancestor(head, &w.integ()), "{head}");
+    }
+    assert!(record_path(&r, 0).is_dir(), "{r}");
+    assert_log_is_the_pass_line(&r, 0);
+}
+
 /// SPEC revision 5, REQ-19, REQ-25 (audit R3 of the follow-up): the road of criterion 7 end to end,
 /// with no check program: this program's own wide `check affected` runs in process on the last
 /// join, its summary line is written by the real writer and recorded by the batch, read back as
@@ -1007,11 +1226,9 @@ fn scans_the_wide_run_of_this_program_covers_the_scans_and_lands_every_head() {
     let w = enforcing();
     let cards = w.three(None);
     let calls = w.fake_cargo();
-    let joined: Vec<String> = cards.iter().map(|(c, h)| format!("{c}={h}")).collect();
-    let mut args = vec!["land-batch"];
-    args.extend(joined.iter().map(String::as_str));
-    args.extend(["--by", "leader"]);
-    let r = result(&w.card(Some(S_LEAD), &args));
+    // The test step takes at least a second, for the time record.
+    w.fake_cargo_doing("if [ \"$1 $2\" = \"nextest run\" ]; then sleep 1; fi");
+    let r = w.batch_wide(&cards);
     assert_eq!(names(&r["landed"]).len(), 3, "{r}");
     assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
     assert!(r["stopped"].is_null(), "{r}");
@@ -1042,6 +1259,16 @@ fn scans_the_wide_run_of_this_program_covers_the_scans_and_lands_every_head() {
     assert!(line.contains(&format!("head={}", &join[..12])), "{line}");
     assert!(line.ends_with("result=PASS"), "{line}");
     assert!(!line.contains("selection="), "{line}");
+    // SPEC-20261129-landing-check-times AC-1: the log stays that one line, and the two times of
+    // the run stand beside it.
+    assert_eq!(text, format!("{line}\n"));
+    assert_log_is_the_pass_line(&r, 0);
+    let times = times_of(&r, 0);
+    assert!(times["slot_wait_sec"].is_u64(), "{times}");
+    assert!(
+        times["test_step_sec"].as_u64().is_some_and(|s| s >= 1),
+        "{times}"
+    );
 }
 
 /// REQ-20: a check that leaves no summary, a summary of a part run (`selection=card`) and a

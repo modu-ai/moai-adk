@@ -672,6 +672,26 @@ impl World {
             .unwrap();
     }
 
+    /// Where the time record of that log goes: the same stem (SPEC-20261129-landing-check-times).
+    fn time_record_path(&self, last: &str, number: u32) -> PathBuf {
+        self.project
+            .join("target/land-batch")
+            .join(format!("{}-{number}.times.json", &last[..12]))
+    }
+
+    /// The time record beside a batch log, written at `at`.
+    fn time_record(&self, last: &str, number: u32, at: i64, body: &str) {
+        let path = self.time_record_path(last, number);
+        std::fs::write(&path, body).unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
     fn land_started(&self, card: i64, at: i64, tip: &str, head: &str) {
         self.event(
             Some(card),
@@ -951,6 +971,225 @@ fn landing_parts_summary_gives_percentiles_only_for_five_samples() {
         "{table}"
     );
     assert!(table.contains("join  n=4  too few"), "{table}");
+}
+
+/// SPEC-20261129-landing-check-times AC-7
+#[test]
+fn landing_parts_time_record_is_read_beside_the_log() {
+    // A record written in the same second as its log is not older than it; zero is a number.
+    for (slot_wait, test, written) in [(12, 345, T + 900), (0, 0, T + 901)] {
+        let w = flow_world();
+        let batch = batch_fixture(&w);
+        w.time_record(
+            &batch.second,
+            1,
+            written,
+            &format!("{{\"slot_wait_sec\":{slot_wait},\"test_step_sec\":{test}}}\n"),
+        );
+
+        let r = w.window();
+        for card in ["C-1", "C-2"] {
+            let l = row(&r["window"]["landings"], card);
+            assert_eq!(l["parts"]["slot_wait"], json!({"sec": slot_wait}), "{l}");
+            assert_eq!(l["parts"]["test"], json!({"sec": test}), "{l}");
+            // The two lie inside `check`: the four parts alone make the whole span.
+            let sum: i64 = ["join", "check", "preflight", "ledger_write"]
+                .iter()
+                .map(|p| secs(l, p).as_i64().expect("a number"))
+                .sum();
+            assert_eq!(l["pass_to_landed_sec"], json!(sum), "{l}");
+        }
+        for part in ["slot_wait", "test"] {
+            assert_eq!(r["window"]["parts"][part]["n"], json!(2), "{part}: {r}");
+        }
+
+        let r = result(&w.run(&["C-1"]));
+        let mine = row(&r["cards"][0]["landings"], "C-1");
+        assert_eq!(secs(mine, "slot_wait"), json!(slot_wait), "{r}");
+        assert_eq!(secs(mine, "test"), json!(test), "{r}");
+        let table = r["table"].to_string();
+        assert!(
+            table.contains(&format!("slot_wait {slot_wait} s"))
+                && table.contains(&format!("test {test} s")),
+            "{table}"
+        );
+    }
+}
+
+/// What one of the two parts must answer: a number, or the words of its reason.
+type Want = std::result::Result<i64, &'static str>;
+
+fn assert_recorded(l: &Value, part: &str, want: Want, case: &str) {
+    match want {
+        Ok(n) => assert_eq!(l["parts"][part], json!({"sec": n}), "{case} {part}: {l}"),
+        Err(words) => {
+            let why = not_read(l, part);
+            for needle in [words, "not recorded", "`check`"] {
+                assert!(
+                    why.contains(needle),
+                    "{case} {part} lacks `{needle}`: {why}"
+                );
+            }
+        }
+    }
+}
+
+/// SPEC-20261129-landing-check-times AC-8
+#[test]
+fn landing_parts_time_record_that_cannot_be_used_is_not_read() {
+    const GOOD: &str = r#"{"slot_wait_sec":5,"test_step_sec":7}"#;
+    const UNREAD: Want = Err("cannot be read");
+    // The most bytes a record may have; the writer's is under a hundred.
+    const CAP: usize = 4096;
+    let padded = |len: usize| format!("{GOOD}{}", " ".repeat(len - GOOD.len()));
+
+    // One record beside the only log (written at T+900): (case, record, its time, wanted).
+    let cases: Vec<(&str, Option<String>, i64, Want, Want)> = vec![
+        (
+            "no record",
+            None,
+            0,
+            Err("no time record"),
+            Err("no time record"),
+        ),
+        ("empty", Some(String::new()), T + 900, UNREAD, UNREAD),
+        ("not JSON", Some("12 s".into()), T + 900, UNREAD, UNREAD),
+        (
+            "not an object",
+            Some("[5,7]".into()),
+            T + 900,
+            UNREAD,
+            UNREAD,
+        ),
+        (
+            "negative",
+            Some(r#"{"slot_wait_sec":-1,"test_step_sec":7}"#.into()),
+            T + 900,
+            UNREAD,
+            Ok(7),
+        ),
+        (
+            "not an integer",
+            Some(r#"{"slot_wait_sec":5,"test_step_sec":1.5}"#.into()),
+            T + 900,
+            Ok(5),
+            UNREAD,
+        ),
+        (
+            "text and no key",
+            Some(r#"{"slot_wait_sec":"5"}"#.into()),
+            T + 900,
+            UNREAD,
+            UNREAD,
+        ),
+        (
+            "null slot wait",
+            Some(r#"{"slot_wait_sec":null,"test_step_sec":7}"#.into()),
+            T + 900,
+            Err("not measure"),
+            Ok(7),
+        ),
+        (
+            "null test",
+            Some(r#"{"slot_wait_sec":5,"test_step_sec":null}"#.into()),
+            T + 900,
+            Ok(5),
+            Err("not measure"),
+        ),
+        (
+            "older than the log",
+            Some(GOOD.into()),
+            T + 899,
+            Err("older than"),
+            Err("older than"),
+        ),
+        ("at the size cap", Some(padded(CAP)), T + 900, Ok(5), Ok(7)),
+        (
+            "over the size cap",
+            Some(padded(CAP + 1)),
+            T + 900,
+            UNREAD,
+            UNREAD,
+        ),
+    ];
+    for (case, body, written, slot_wait, test) in cases {
+        let w = flow_world();
+        let batch = batch_fixture(&w);
+        if let Some(body) = body {
+            w.time_record(&batch.second, 1, written, &body);
+        }
+        let r = w.window();
+        let l = row(&r["window"]["landings"], "C-1");
+        assert_eq!(secs(l, "check"), json!(600), "{case}: {l}");
+        assert_recorded(l, "slot_wait", slot_wait, case);
+        assert_recorded(l, "test", test, case);
+    }
+
+    // A link is not followed and a FIFO is not opened.
+    for case in ["a link", "a FIFO"] {
+        let w = flow_world();
+        let batch = batch_fixture(&w);
+        let path = w.time_record_path(&batch.second, 1);
+        if case == "a link" {
+            let elsewhere = w.project.join("target/elsewhere.json");
+            std::fs::write(&elsewhere, GOOD).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        } else {
+            let made = std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo");
+        }
+        let r = w.window();
+        let l = row(&r["window"]["landings"], "C-1");
+        assert_recorded(l, "slot_wait", UNREAD, case);
+        assert_recorded(l, "test", UNREAD, case);
+    }
+
+    // Two passing logs cover the head: the newest one before the landing decides, and the record
+    // of another log is not borrowed. Log 2 is written at T+910, log 3 after the landings.
+    for chosen_has_a_record in [false, true] {
+        let w = flow_world();
+        let batch = batch_fixture(&w);
+        w.batch_log(&batch.tip, &batch.second, 2, T + 910, "PASS");
+        w.batch_log(&batch.tip, &batch.second, 3, T + 5000, "PASS");
+        w.time_record(&batch.second, 1, T + 900, GOOD);
+        w.time_record(
+            &batch.second,
+            3,
+            T + 5000,
+            r#"{"slot_wait_sec":90,"test_step_sec":91}"#,
+        );
+        let (slot_wait, test): (Want, Want) = if chosen_has_a_record {
+            w.time_record(
+                &batch.second,
+                2,
+                T + 910,
+                r#"{"slot_wait_sec":30,"test_step_sec":31}"#,
+            );
+            (Ok(30), Ok(31))
+        } else {
+            (Err("no time record"), Err("no time record"))
+        };
+        let r = w.window();
+        let l = row(&r["window"]["landings"], "C-1");
+        assert_eq!(secs(l, "check"), json!(610), "{l}");
+        assert_recorded(l, "slot_wait", slot_wait, "two logs");
+        assert_recorded(l, "test", test, "two logs");
+    }
+
+    // No passing log to read a record beside: the reason still says why, and neither the record
+    // of a FAIL log nor a record with no log is used.
+    let w = flow_world();
+    let batch = batch_fixture(&w);
+    w.batch_log(&batch.tip, &batch.second, 1, T + 900, "FAIL");
+    w.time_record(&batch.second, 1, T + 900, GOOD);
+    w.time_record(&batch.second, 2, T + 900, GOOD);
+    let r = w.window();
+    let l = row(&r["window"]["landings"], "C-1");
+    assert_recorded(l, "slot_wait", Err("no passing batch log"), "no log");
+    assert_recorded(l, "test", Err("no passing batch log"), "no log");
 }
 
 #[test]

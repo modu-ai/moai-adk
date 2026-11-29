@@ -2938,7 +2938,17 @@ pub fn list(
     Ok(answer)
 }
 
-/// How `run` holds the one heavy slot of its cargo steps.
+/// What a run measured, in whole seconds rounded down (SPEC-20261129-landing-check-times). It is
+/// no part of the answer, the summary or a step log.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Times {
+    /// From asking for the heavy slot until holding it; `None` when inherited or never held.
+    pub slot_wait_sec: Option<u64>,
+    /// Wall time of the `test` step, its build included; `None` when it did not run.
+    pub test_step_sec: Option<u64>,
+}
+
+/// How a run holds the one heavy slot of its cargo steps.
 pub struct RunOptions {
     pub slot_dir: Option<std::path::PathBuf>,
     pub max: u32,
@@ -3242,11 +3252,6 @@ fn summary_words(results: &[(String, i32)]) -> Vec<(String, i32)> {
     words
 }
 
-/// `check affected <range>` with the default stop: [`run_with`] without `--keep-going`.
-pub fn run(dir: &Path, range: &str, opts: &RunOptions) -> Result<serde_json::Value> {
-    run_with(dir, range, opts, false)
-}
-
 /// `check affected <range>`: refuse unless the checkout is the range's head and clean, then run
 /// every cheap step, then the heavy steps in order, and give one summary line (REQ-8 to REQ-11 of
 /// the earlier SPEC). Without `keep_going`, no step starts after a failed one (the cheap steps all
@@ -3262,6 +3267,23 @@ pub fn run_with(
     range: &str,
     opts: &RunOptions,
     keep_going: bool,
+) -> Result<serde_json::Value> {
+    run_measured(dir, range, opts, keep_going, &mut Times::default())
+}
+
+/// [`run_with`] without `--keep-going`, with what the run measured.
+pub fn run_timed(dir: &Path, range: &str, opts: &RunOptions) -> Result<(serde_json::Value, Times)> {
+    let mut times = Times::default();
+    let answer = run_measured(dir, range, opts, false, &mut times)?;
+    Ok((answer, times))
+}
+
+fn run_measured(
+    dir: &Path,
+    range: &str,
+    opts: &RunOptions,
+    keep_going: bool,
+    times: &mut Times,
 ) -> Result<serde_json::Value> {
     let mut facts = read_facts(dir, range)?;
     command_rules_readable(&facts)?;
@@ -3367,8 +3389,12 @@ pub fn run_with(
         }
         if planned[i].heavy && !tried {
             tried = true;
+            let asked = std::time::Instant::now();
             match hold_slot(opts, &out, dir) {
                 Ok(h) => {
+                    if !h.0.inherited() {
+                        times.slot_wait_sec = Some(asked.elapsed().as_secs());
+                    }
                     let r = runner_in(dir);
                     planned = tuned(plan(
                         &in_process,
@@ -3410,7 +3436,11 @@ pub fn run_with(
                         Err(why) => test_tmpdir = tmp::inherited(&why),
                     }
                 }
+                let started = std::time::Instant::now();
                 let code = run_step(dir, s, &log, &extra);
+                if s.label == "test" {
+                    times.test_step_sec = Some(started.elapsed().as_secs());
+                }
                 if let Some(p) = private {
                     test_tmpdir = tmp::finish(p, code);
                 }

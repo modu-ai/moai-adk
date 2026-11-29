@@ -1,7 +1,8 @@
 //! `moai flow-measure` (SPEC-20261125-flow-measure): how long the stages of the card flow took,
 //! read and never written. The stages come from the ledger; the parts of each landing
-//! (SPEC-20261129-flow-measure-landing-parts) also read git and the summary logs `card
-//! land-batch` leaves. A part with no source says why instead of carrying a number.
+//! (SPEC-20261129-flow-measure-landing-parts) also read git, the summary logs `card
+//! land-batch` leaves and the time record beside each (SPEC-20261129-landing-check-times). A part
+//! with no source says why instead of carrying a number.
 //!
 //! The definitions are those of the workflow audit report. A submit is the newest hand-back note
 //! (`LANE-READY-INTEGRATION`, `REPAIRED` or `READY `, judged by [`marker_of_line`], not written by
@@ -22,7 +23,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -346,8 +347,8 @@ fn head_of_payload(payload: Option<&str>) -> Option<String> {
 struct Outside {
     /// The committer time of the join commit that landed.
     joined_at: Result<i64>,
-    /// When each passing batch log that covers the landed head was written.
-    check_ends: Result<Vec<i64>>,
+    /// Each passing batch log that covers the landed head.
+    check_ends: Result<Vec<CheckEnd>>,
     /// When the push that brought the head to the remote ran, as [`push_time`] reads it.
     pushed_at: Result<i64>,
 }
@@ -400,8 +401,62 @@ fn primary_checkout(project: &Path) -> Result<PathBuf> {
         .ok_or_else(|| "git names no primary checkout".to_string())
 }
 
-/// `(base, head, written at)` of a summary line of a passing run.
-fn passing_log(path: &Path) -> Option<(String, String, i64)> {
+/// One passing batch log: when it was written and what the time record beside it says.
+#[derive(Debug, Clone)]
+struct CheckEnd {
+    at: i64,
+    /// The modification time at full precision and the path: they pick among logs of one second,
+    /// whatever order the folder lists them in.
+    written: SystemTime,
+    path: PathBuf,
+    slot_wait: Result<i64>,
+    test: Result<i64>,
+}
+
+/// The most bytes a time record may have; `card land-batch` writes under a hundred.
+const MAX_RECORD_BYTES: u64 = 4096;
+const NO_RECORD: &str =
+    "not recorded: there is no time record beside the batch log; the time is inside `check`";
+const BAD_RECORD: &str =
+    "not recorded: the time record beside the batch log cannot be read; the time is inside `check`";
+const NOT_MEASURED: &str =
+    "not recorded: the check did not measure it (null in the time record); the time is inside \
+     `check`";
+const OLD_RECORD: &str =
+    "not recorded: the time record is older than its batch log; the time is inside `check`";
+
+/// The time record of the log written at `log_written`: the file of the same stem. A link, a FIFO
+/// or an oversized file is not opened; a record older than its log is of an earlier run.
+fn time_record(log: &Path, log_written: SystemTime) -> Result<Value> {
+    let path = log.with_extension("times.json");
+    let bad = |_| BAD_RECORD.to_string();
+    let meta = std::fs::symlink_metadata(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => NO_RECORD.to_string(),
+        _ => BAD_RECORD.to_string(),
+    })?;
+    if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
+        return Err(BAD_RECORD.to_string());
+    }
+    if meta.modified().map_err(bad)? < log_written {
+        return Err(OLD_RECORD.to_string());
+    }
+    let text = std::fs::read_to_string(&path).map_err(bad)?;
+    serde_json::from_str(&text).map_err(|_| BAD_RECORD.to_string())
+}
+
+/// The whole seconds `key` of a time record holds, or why there is no number.
+fn recorded_seconds(record: &Result<Value>, key: &str) -> Result<i64> {
+    match record.as_ref().map_err(Clone::clone)?.get(key) {
+        Some(Value::Null) => Err(NOT_MEASURED.to_string()),
+        value => value
+            .and_then(Value::as_u64)
+            .and_then(|n| i64::try_from(n).ok())
+            .ok_or_else(|| BAD_RECORD.to_string()),
+    }
+}
+
+/// `(base, head, written)` of a summary line of a passing run.
+fn passing_log(path: &Path) -> Option<(String, String, SystemTime)> {
     if path.extension().and_then(|e| e.to_str()) != Some("log") {
         return None;
     }
@@ -417,23 +472,27 @@ fn passing_log(path: &Path) -> Option<(String, String, i64)> {
             .map(str::to_string)
     };
     let written = std::fs::metadata(path).ok()?.modified().ok()?;
-    let at = written
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    Some((sha("base=")?, sha("head=")?, i64::try_from(at).ok()?))
+    Some((sha("base=")?, sha("head=")?, written))
 }
 
 /// Which commits each passing batch log covers (the first-parent chain from its head down to its
-/// base) and when each was written.
-fn batch_logs(project: &Path) -> Result<HashMap<String, Vec<i64>>> {
+/// base), with when it was written and its time record.
+fn batch_logs(project: &Path) -> Result<HashMap<String, Vec<CheckEnd>>> {
     let dir = primary_checkout(project)?.join("target/land-batch");
-    let mut covered: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut covered: HashMap<String, Vec<CheckEnd>> = HashMap::new();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(covered);
     };
     for entry in entries.flatten() {
-        let Some((base, head, at)) = passing_log(&entry.path()) else {
+        let path = entry.path();
+        let Some((base, head, written)) = passing_log(&path) else {
+            continue;
+        };
+        let since_epoch = written.duration_since(std::time::UNIX_EPOCH);
+        let Some(at) = since_epoch
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+        else {
             continue;
         };
         // A log whose commits git no longer knows covers nothing.
@@ -441,8 +500,19 @@ fn batch_logs(project: &Path) -> Result<HashMap<String, Vec<i64>>> {
         let Ok(list) = git(project, &["rev-list", "--first-parent", &range, "--"]) else {
             continue;
         };
+        let record = time_record(&path, written);
+        let end = CheckEnd {
+            at,
+            written,
+            path: path.clone(),
+            slot_wait: recorded_seconds(&record, "slot_wait_sec"),
+            test: recorded_seconds(&record, "test_step_sec"),
+        };
         for commit in list.lines() {
-            covered.entry(commit.to_string()).or_default().push(at);
+            covered
+                .entry(commit.to_string())
+                .or_default()
+                .push(end.clone());
         }
     }
     Ok(covered)
@@ -845,10 +915,6 @@ const PARTS: [&str; 7] = [
 ];
 /// The fewest samples a part needs before it gets a percentile.
 pub const MIN_SAMPLES: usize = 5;
-const SLOT_WAIT_UNREAD: &str =
-    "not recorded: the heavy slot queue wait is written nowhere; it is inside `check`";
-const TEST_UNREAD: &str =
-    "not recorded: the test time goes with the check's private worktree; it is inside `check`";
 const NO_START: &str = "no card.land_started event for the landing";
 
 /// The seconds from one end to the other, or why there is no number. Never a made-up zero.
@@ -877,24 +943,35 @@ fn landing_row(data: &Data, index: &Index<'_>, landing: &Landing, outside: &Outs
         .map(|s| s.at)
         .max()
         .ok_or_else(|| NO_START.to_string());
-    // The end of the check is the newest passing log written before the landing began.
+    // The end of the check is the newest passing log written before the landing began; its time
+    // record, and no other, gives `slot_wait` and `test`.
     let latest = *started.as_ref().unwrap_or(&landing.at);
-    let check_end = outside.check_ends.as_ref().map_err(Clone::clone);
-    let check_end = check_end.and_then(|ends| {
+    let chosen = outside.check_ends.as_ref().map_err(Clone::clone);
+    let chosen = chosen.and_then(|ends| {
         ends.iter()
-            .copied()
-            .filter(|at| *at <= latest)
-            .max()
+            .filter(|end| end.at <= latest)
+            .max_by_key(|end| (end.written, &end.path))
             .ok_or_else(|| {
                 "its ends are out of order: the batch log is newer than the landing".to_string()
             })
     });
+    let recorded = |value: fn(&CheckEnd) -> &Result<i64>| match &chosen {
+        Ok(end) => match value(end) {
+            Ok(sec) => json!({"sec": sec}),
+            Err(why) => unread(why),
+        },
+        Err(why) => unread(&format!(
+            "not recorded: no batch log to read a time record beside ({why}); the time is inside \
+             `check`"
+        )),
+    };
+    let check_end = chosen.as_ref().map(|end| end.at).map_err(Clone::clone);
     let joined = outside.joined_at.clone();
     let parts = json!({
         "join": part(pass.clone(), joined.clone()),
-        "slot_wait": unread(SLOT_WAIT_UNREAD),
+        "slot_wait": recorded(|end| &end.slot_wait),
         "check": part(joined, check_end.clone()),
-        "test": unread(TEST_UNREAD),
+        "test": recorded(|end| &end.test),
         "preflight": part(check_end, started.clone()),
         "ledger_write": part(started, Ok(landing.at)),
         "push": part(Ok(landing.at), outside.pushed_at.clone()),
