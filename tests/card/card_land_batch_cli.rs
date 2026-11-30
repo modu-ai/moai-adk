@@ -1028,6 +1028,43 @@ fn specless_head_whose_floor_cannot_be_read_is_dropped() {
     assert_specless_head_is_dropped(&w, &card, head);
 }
 
+/// SPEC-20261129-batch-lands-specless-heads REQ-4: a SPEC-less head with no verdict joins, and the
+/// preflight refuses it as any other unaudited head; the rest is rechecked and lands.
+#[test]
+fn specless_head_with_no_verdict_is_refused_at_preflight_and_the_rest_land() {
+    let w = World::new();
+    let first = w.review_card("apps/first/");
+    let card = w.review_card_linked("apps/unaudited/", None);
+    let last = w.review_card("apps/last/");
+    let h_first = w.lane("notes/first.md", "ok\n");
+    let head = w.lane("notes/unaudited.md", "ok\n");
+    let h_last = w.lane("notes/last.md", "ok\n");
+    w.pass(&first, &h_first);
+    w.pass(&last, &h_last);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&first, &h_first), (&card, &head), (&last, &h_last)],
+        &check,
+    ));
+    assert_eq!(names(&r["dropped"]), vec![card.clone()], "{r}");
+    assert!(
+        r["dropped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("land_refused: card land refused: no_pass"),
+        "{r}"
+    );
+    assert_eq!(
+        names(&r["landed"]),
+        vec![first.clone(), last.clone()],
+        "{r}"
+    );
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(r["checks_run"], 2, "{r}");
+    assert_ne!(w.state(&card), "done");
+    assert!(!w.is_ancestor(&head, &w.integ()));
+}
+
 #[test]
 fn refuse_a_call_that_is_not_two_to_four_pairs_by_the_leader() {
     let w = World::new();
