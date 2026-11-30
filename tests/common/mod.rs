@@ -15,6 +15,13 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)] // every test crate includes this module; not every one runs the binary
 pub const MOAI_BIN: &str = env!("CARGO_BIN_EXE_moai");
 
+/// The `Cargo.toml` of a `check affected` fixture project. The check reads the crate's names from
+/// the checked tree (SPEC-20261129-retire-moai-cli-name REQ-5) and runs every target of a tree
+/// without readable names.
+#[allow(dead_code)] // only the check fixtures write it
+pub const FIXTURE_MANIFEST: &str =
+    "[package]\nname = \"moai-cli\"\n\n[[bin]]\nname = \"moai-cli\"\npath = \"src/main.rs\"\n";
+
 /// Registers a live lane session (`agent-1`) in the clone of the repository at `root`, the way
 /// MODE-AGENT does at start (`session-register`). The `issue/<n>` commit guard applies only in a
 /// clone with a live lane session (SPEC-20261117-commit-guard-users), so a lane fixture calls this.

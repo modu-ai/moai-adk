@@ -37,6 +37,7 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "README.md", "x\n");
+        put(p, "Cargo.toml", common::FIXTURE_MANIFEST);
         put(
             p,
             "tests/areas.toml",
