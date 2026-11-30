@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261130-board-open-lines
 title: "출력 스타일의 진행 보드는 남은 일만 보여 줘요"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
 parent: SPEC-20261124-card-flow-icons
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "레저 노트 11784(리더 기록: 사용자가 리더 세션의 질문 도구에서 head 975cf7c8f3 와 digest sha256:1adb0ec5…2c10 을 적은 질문에 '승인 (추천)'을 골랐어요)을 근거로 이 레인이 옮겨 적었어요. 이 레인은 그 선택을 직접 보지 않았고, 사용자는 이 SPEC 의 글을 직접 보지 않았어요. 질문에 적힌 것은 끝난 일에 보드 줄이 없고 글에서 한 번 말하며 막대에는 세는 것, 대기 중인 일이 셋을 넘으면 한 줄로 묶는 것, 상태줄과 아이콘은 그대로인 것, 설치본이 직전 배포본과 같으면 갱신하고 직접 고친 파일은 충돌로 남기는 것이에요. 보드 줄의 순서(REQ-1), AC 의 명령, Decisions 의 대안은 질문에 따로 적히지 않았고, 승인한 digest 에 들어 있어요"
+  digest: "sha256:1adb0ec5680ebeb401551a46a8fe145340d11a65fa6a392bbe7cc3b8b9fe2c10"
 ---
 
 # 출력 스타일의 진행 보드는 남은 일만 보여 줘요
@@ -52,6 +57,7 @@ parent: SPEC-20261124-card-flow-icons
 - write: `.moai/specs/SPEC-20261130-board-open-lines/spec.md`
 - write: `.moai/specs/SPEC-20261124-card-flow-icons/spec.md` 의 Result 한 줄
 - write: `skills/moai/references/source-manifest.json` 의 해시 한 줄(공유 파일이라 `card line-lease` 로 써요)
+- write: `docs/later.md` 의 한 줄(범위 경로 오탐 기록)
 - forbidden: `templates/`
 
 ## Plan
@@ -86,7 +92,7 @@ parent: SPEC-20261124-card-flow-icons
 ## Interview
 
 - Q1: 진행 보드에 무엇을 원하나요? → A: "남은 작업 리스트 중에 완료된 것들이 이렇게 길게 나오지 않도록 하자. 너무 길고 불필요한 토큰 소모가 많다. 꼭 필요한 만큼 보여주자" (2026-11-30 사용자 요청)
-- Q2: D-1~D-4 의 기본값으로 이 SPEC 을 승인하나요? → A: [NEEDS CLARIFICATION: 승인(추천)과 대기 줄을 묶는 기준 바꾸기 가운데 어느 것인가요]
+- Q2: D-1~D-4 의 기본값으로 이 SPEC 을 승인하나요? → A: "승인 (추천)" (2026-11-30, 레저 노트 11784)
 
 ## Result
 
