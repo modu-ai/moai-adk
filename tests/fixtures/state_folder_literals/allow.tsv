@@ -109,8 +109,6 @@ tests/generation_own_reference.rs	3	10
 tests/generation_receipt_order.rs	5	0
 tests/generation_ref_slash.rs	2	0
 tests/git_hooks_cli.rs	0	1
-tests/github_inventory_collect.py	1	0
-tests/github_inventory_test.py	1	0
 tests/gitignore_block_cli.rs	272	92
 tests/go_hooks_migrate.rs	2	1
 tests/go_project_real_run_cli.rs	1	6

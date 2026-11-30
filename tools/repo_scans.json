@@ -673,41 +673,85 @@
       "rejects": "a docs/ path read by tests, tools or src that tools/ci_scope.py does not deny"
     },
     {
-      "id": "github-templates",
+      "id": "github-repo-settings",
       "tests": [
-        "tests/github_templates_test.py (6)"
+        "tests/card/github_repo_settings.rs (19)"
       ],
       "checks": [
-        "python3 -m unittest tests.github_templates_test"
+        "cargo test --offline --locked --test card github_repo_settings:: -- github_yaml_read::"
       ],
       "rules": [
-        "tests/github_templates_test.py",
-        "templates/github/manifest.json"
-      ],
-      "scope": [
-        {
-          "prefix": "templates/github/"
-        }
-      ],
-      "rejects": "a template set other than the manifest, form schema, language or label rules"
-    },
-    {
-      "id": "github-assets",
-      "tests": [
-        "tests/github_assets_test.py (form set + WorkflowTest 8)"
-      ],
-      "checks": [
-        "python3 -m unittest tests.github_assets_test"
-      ],
-      "rules": [
-        "tests/github_assets_test.py"
+        "tests/card/github_repo_settings.rs",
+        "tests/card/github_yaml_read.rs"
       ],
       "scope": [
         {
           "prefix": ".github/"
+        },
+        {
+          "prefix": "agents/audit.md"
+        },
+        {
+          "prefix": "tests/fixtures/github/"
         }
       ],
-      "rejects": "a form set other than the decided four, a workflow set other than candidate-target.yml, candidate.yml, ci.yml and moai-label-sync.yml, unpinned actions"
+      "rejects": "an Issue form, chooser config, label manifest, pull request template, removed-path list, audit instruction or GitHub fixture that breaks its rule"
+    },
+    {
+      "id": "github-product-templates",
+      "tests": [
+        "tests/card/github_product_templates.rs (11)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_product_templates:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_product_templates.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "templates/github/"
+        },
+        {
+          "prefix": ".github/ISSUE_TEMPLATE/"
+        },
+        {
+          "prefix": ".github/moai/labels.yml"
+        }
+      ],
+      "rejects": "a product template, manifest entry or product label list that breaks its rule"
+    },
+    {
+      "id": "github-workflow-rules",
+      "tests": [
+        "tests/card/github_workflow_rules.rs (37)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_workflow_rules:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_workflow_rules.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": "src/flow.rs"
+        },
+        {
+          "prefix": "tools/candidate_summary.py"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/protected_checks.json"
+        }
+      ],
+      "rejects": "a workflow, check set script, candidate target list or protected path list that breaks its workflow rule, or a jq that cannot be started"
     },
     {
       "id": "design-review-fixes",
@@ -730,24 +774,6 @@
         }
       ],
       "rejects": "a fix file set other than the applied.md table, a missing tip-recheck section"
-    },
-    {
-      "id": "github-fixtures-private-shapes",
-      "tests": [
-        "tests/github_inventory_test.py::test_fixtures_carry_no_secret_or_personal_shapes"
-      ],
-      "checks": [
-        "python3 -m unittest tests.github_inventory_test"
-      ],
-      "rules": [
-        "tests/github_inventory_test.py"
-      ],
-      "scope": [
-        {
-          "prefix": "tests/fixtures/github/"
-        }
-      ],
-      "rejects": "a token, /Users/ or email shape in a GitHub fixture"
     },
     {
       "id": "no-shipped-worktreeinclude",
@@ -2125,7 +2151,7 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2139,6 +2165,9 @@
         "tests/git_hooks_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/card/github_cli.rs",
+        "tests/card/github_product_templates.rs",
+        "tests/card/github_repo_settings.rs",
+        "tests/card/github_workflow_rules.rs",
         "tests/card/labels_check.rs",
         "tests/card/labels_sync.rs",
         "tests/launcher_reads_models.rs",
@@ -2835,10 +2864,14 @@
         "test_home_guard",
         "test_weakening"
       ],
+      "checks": [
+        "cargo test --offline --locked --test card github_workflow_rules:: -- github_yaml_read::"
+      ],
       "rules": [
         "tests/ac_command_lint.rs",
         "tests/atlas_three_arm.rs",
         "tests/audit_gate_cli.rs",
+        "tests/card/github_workflow_rules.rs",
         "tests/check_affected_modes_cli.rs",
         "tests/check_pipeline_config.rs",
         "tests/claude_python_adapter_removed.rs",

@@ -9,15 +9,17 @@
 | `.moai-cli/manifests/github-settings-inventory.json` | labels(축 분류·동의어 묶음), org issue types, milestones, Issue·PR 집계, sub-issue·dependency, manifest 대조, 양식·label 파일 sha256, 요청 로그 |
 | `.moai-cli/manifests/github-duplicate-map.json` | 열린 Issue의 논리 키 매핑, 닫힌 Issue 중복 후보(사람 판단용 `candidate`), 후보 규칙과 관측값 |
 | `.moai-cli/manifests/github-forms.sha256` | 양식 8개 경로의 sha256(`shasum -a 256 -c` 형식) |
-| `tests/github_inventory_collect.py` | 수집기(표준 라이브러리만 사용, GET 전용, `python3 -I`로 실행 가능) |
-| `tests/github_inventory_test.py` | 오프라인 테스트 17개(네트워크·`gh` 호출 없음) |
 | `tests/fixtures/github/*.json` | 기록·편집된 원격 응답(필드 화이트리스트만 남김) |
 | `tests/fixtures/github/forms-primary.sha256` | 기본 checkout에서 기록한 양식·label 파일 sha256 |
 
+Python 수집기와 그 오프라인 테스트는 2026-11-30에 대신하는 도구 없이 지웠다(`SPEC-20261130-github-settings-python-removal` D-2). 아래에서 "수집기"를 말하는 문장은 2026-11-08 수집의 기록이다. 위 산출물과 fixture를 통째로 다시 수집하는 도구는 이제 없다.
+
 ## 수집 방법
 
-- 원격 모드: `python3 -I tests/github_inventory_collect.py --repo modu-ai/moai-adk --record tests/fixtures/github --out .moai-cli/manifests --forms-sha256 tests/fixtures/github/forms-primary.sha256`
-- 오프라인 모드: `--repo … --record …` 대신 `--fixtures tests/fixtures/github`. 산출물은 fixture만의 순수 함수라서, 같은 원격 상태를 두 번 기록하면 `fetched_at`만 다르다.
+- label fixture만 다시 받는 방법(저장소 루트에서 실행, 이 줄은 실행해 보지 않았다): `gh api repos/<owner>/<repo>/labels --paginate --slurp | jq -S '[.[][] | {id, name, color, description, default}] | sort_by(.name)' > tests/fixtures/github/labels.json`
+
+2026-11-08 수집 때 지운 수집기의 방식은 다음과 같았다.
+
 - 모든 원격 호출은 `gh api -X GET`으로 고정되고, 요청 본문을 보내거나 메서드를 바꾸는 인자(`-f`, `-F`, `--input`, `--method` 등)는 실행 전에 거부된다. 이번 수집의 요청 46건은 모두 GET이었다(`requests` 필드).
 - Issue 목록은 `issues?state=all` 한 번으로 받고 `pull_request` 키가 있는 항목을 PR로 분리했다. 합계 2,000건(Issue 464 + PR 1,536)이 우연히 정수라 상한에 걸린 것인지 따로 확인했는데, search API 집계(`is:issue` 464, `is:pr` 1,536)와 일치했다.
 - API 버전: `X-GitHub-Api-Version` 헤더를 보내지 않았다(gh 2.92.0 기본). 이 상태에서도 `sub_issues_summary`, `issue_dependencies_summary`, `type` 필드가 응답에 있었다. 버전 고정 여부는 HOLD-00B-2로 남긴다.
@@ -73,7 +75,7 @@
 | `.github/PULL_REQUEST_TEMPLATE/agentic-factory-11-handoff.md` | untracked | 미채택-보존 | `aa6bc438d509` |
 | `.github/workflows/label-sync.yml` | untracked | 미채택-보존 | `8dc3fd482b8c` |
 
-label 파일 3종(`.github/moai/labels.yml` 채택, `.github/labels.yml`·`.github/agentic-factory/labels.proposed.yml` 미채택-보존)도 `label_files`에 같은 방식으로 기록했다. 채택 양식 3종은 `tests/github_assets_test.py`가 검사하는 목록과 같다(테스트로 확인).
+label 파일 3종(`.github/moai/labels.yml` 채택, `.github/labels.yml`·`.github/agentic-factory/labels.proposed.yml` 미채택-보존)도 `label_files`에 같은 방식으로 기록했다. 기록 당시 채택 양식 3종은 그때의 Python 테스트(지금은 지움)가 검사하던 목록과 같았다(테스트로 확인). 지금은 `tests/card/github_repo_settings.rs`가 후속 양식을 더한 4종을 검사한다.
 
 untracked 5개는 공유 기본 checkout에만 있고 Issue worktree에는 없다. 그래서 sha256은 worktree에 들어가기 전에 기본 checkout에서 `shasum -a 256`으로 기록해 `forms-primary.sha256`에 담았다. tracked 3종은 작업 당시 worktree에서 다시 계산해 같은 값임을 확인했다. 이 양식들은 00-C(#1974)가 고칠 수 있으므로 상시 테스트로 고정하지 않는다. `shasum -c`(00B-AC-6)는 이 작업 전후 무변경을 보는 일회성 검사이고, 기본 checkout 루트에서 실행해야 8개 모두 검사된다.
 
