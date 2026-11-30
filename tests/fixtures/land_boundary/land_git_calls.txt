@@ -178,6 +178,8 @@
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","log","--format=%H%x1f%P%x1f%B%x1e","<id2>..<id3>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","<id2>","<id3>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","diff","--name-only","--no-renames","-z","<id4>","<id3>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","<id1>^1","<id1>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","diff","--name-only","--no-renames","-z","<id2>","<id1>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-parse","--git-common-dir"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","worktree","list","--porcelain"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","for-each-ref","--format=%(refname)","refs/heads"]
