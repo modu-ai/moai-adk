@@ -318,6 +318,50 @@ pub(crate) fn numbers_that_change(bytes: &[u8]) -> Vec<String> {
     scan.hits
 }
 
+/// Whether `command` is, as a whole and letter for letter, a status line command the apply
+/// writes: it runs the launcher under HOME, so its `.moai/` is not the project's Go folder.
+fn is_written_launcher_command(command: &str) -> bool {
+    [LAUNCHER_NAME, EARLIER_LAUNCHER_NAME].iter().any(|name| {
+        let shown = format!("$HOME/{}/path/{name}", crate::home_root::MOAI_DIR);
+        rust_status_line(&shown)["command"] == command
+    })
+}
+
+/// `value`, the value of the top-level key `key`, as the folder reference checks read it: the
+/// command of a `statusLine` that the apply wrote is blanked, everything else stays.
+fn without_launcher_command(key: &str, value: &Value) -> Value {
+    let mut value = value.clone();
+    let written = key == "statusLine"
+        && value["command"]
+            .as_str()
+            .is_some_and(is_written_launcher_command);
+    if written {
+        value["command"] = json!("");
+    }
+    value
+}
+
+/// Whether the project settings `text` names `reference`, the project's Go folder. The status
+/// line command the apply writes does not count. Text that is not one JSON object with each key
+/// once is judged as it is written.
+pub(crate) fn settings_name_folder(text: &str, reference: &str) -> bool {
+    if !text.contains(reference) {
+        return false;
+    }
+    if repeats_a_key(text.as_bytes()) {
+        return true;
+    }
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
+        return true;
+    };
+    map.iter().any(|(k, v)| {
+        k.contains(reference)
+            || without_launcher_command(k, v)
+                .to_string()
+                .contains(reference)
+    })
+}
+
 /// The Go-made keys of a settings object (sorted by key name) and, as `kept`, the names of the
 /// other top-level keys whose value still names `.moai/` — the user's own values, never touched.
 pub fn classify(map: &Map<String, Value>) -> (Vec<GoKey>, Vec<String>) {
@@ -343,7 +387,10 @@ pub fn classify(map: &Map<String, Value>) -> (Vec<GoKey>, Vec<String>) {
     let mut kept: Vec<String> = map
         .iter()
         .filter(|(k, v)| {
-            !go.iter().any(|g| g.key == k.as_str()) && v.to_string().contains(".moai/")
+            !go.iter().any(|g| g.key == k.as_str())
+                && without_launcher_command(k, v)
+                    .to_string()
+                    .contains(".moai/")
         })
         .map(|(k, _)| k.clone())
         .collect();
@@ -1087,6 +1134,38 @@ mod tests {
         let (go, kept) = classify(&m);
         assert!(go.is_empty());
         assert_eq!(kept, ["other"]);
+    }
+
+    /// The commands the apply writes run the launcher under HOME, so they are not a reference to
+    /// the project's Go folder.
+    #[test]
+    fn the_launcher_the_apply_writes_is_not_a_folder_reference() {
+        for name in ["moai", "moai-cli"] {
+            let line = rust_status_line(&format!("$HOME/.moai/path/{name}"));
+            let (go, kept) = classify(&map(json!({"statusLine": line})));
+            assert!(go.is_empty() && kept.is_empty(), "{name}: {kept:?}");
+        }
+    }
+
+    /// Only the whole command, exactly as written, is left out: any other value or place that
+    /// names `.moai/` is still counted.
+    #[test]
+    fn other_folder_references_are_still_counted() {
+        let written = "\"$HOME/.moai/path/moai\" statusline";
+        for value in [
+            status(&format!("{written} --x")),
+            status(&format!(" {written}")),
+            status("$HOME/.moai/path/moai statusline"),
+            status("\"$HOME/.moai/bin/moai\" statusline"),
+            status("\".moai/path/moai\" statusline"),
+            status("$CLAUDE_PROJECT_DIR/.moai/hooks/x.sh"),
+            json!({"type": "command", "command": written, "padding": ".moai/x"}),
+        ] {
+            let (_, kept) = classify(&map(json!({"statusLine": value})));
+            assert_eq!(kept, ["statusLine"], "{value}");
+        }
+        let (_, kept) = classify(&map(json!({"subagentStatusLine": status(written)})));
+        assert_eq!(kept, ["subagentStatusLine"]);
     }
 
     #[test]
