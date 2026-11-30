@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// SPEC-20261130-land-floor-merge-bases: heads whose tip and head have two merge bases.
+#[path = "card_land_floor_bases_cli.rs"]
+mod floor_bases;
+
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_AUD: &str = "cccccccc-0000-4000-8000-00000000000c";
