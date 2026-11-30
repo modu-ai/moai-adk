@@ -3,8 +3,10 @@
 //! the candidate summary script and the protected path list they rely on. Each rule takes a file
 //! name and its text and names the file when it refuses; each test runs it on the checked-in files
 //! and on broken copies. Everything is read offline: nothing here shows how GitHub evaluates an
-//! expression, what a token may do or how a run ends. Tests ending in `_pinned_text` hold script
-//! text that later changes to those scripts edit.
+//! expression, what a token may do or how a run ends. Text that later changes to the workflows
+//! and scripts edit sits in the tests ending in `_pinned_text`, and in two whole tests without
+//! that ending: `every_scope_step_has_the_commit_it_diffs_against` and
+//! `candidate_summary_script_judges_the_same_three_targets`.
 
 use crate::github_yaml_read::{read, Yaml};
 use moai_cli::flow::is_candidate_check;
