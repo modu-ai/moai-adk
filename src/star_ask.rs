@@ -40,21 +40,16 @@ fn dismissal_file(home: &Path) -> PathBuf {
 /// The write outcome of a state write: done, or refused with its reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOutcome {
-    /// The marker landed in the current-generation home folder.
+    /// The marker landed in the HOME state folder.
     Written,
-    /// The resolver answers the retired folder (`.moai-cli`): nothing new is
-    /// ever created there and nothing was written.
-    RetiredFolder,
-    /// The folder exists but the write failed (a read-only folder): nothing
-    /// was written and the run that asked is never blocked.
+    /// The write was refused (the HOME may not take it, or the folder is
+    /// read-only): nothing was written and the run that asked is never blocked.
     WriteRefused(String),
 }
 
 /// Remember the dismissal (REQ-3): one empty marker file in the home moai
-/// state — the current-generation folder only. A new HOME adopts `~/.moai`
-/// first (the marker), so the state file's name cannot flip the folder
-/// classification; a home whose resolver answers the retired folder writes
-/// nothing and says why.
+/// state. A new HOME adopts `~/.moai` first (the marker), so the state file's
+/// name cannot flip the folder classification.
 pub fn dismiss_star_ask(home: &Path) -> WriteOutcome {
     write_state_marker(home, "star-ask-dismissed")
 }
@@ -65,20 +60,14 @@ pub fn star_ask_dismissed(home: &Path) -> bool {
 }
 
 /// The shared state-write path: write one empty marker file into
-/// the current-generation home folder, creating the folder and its marker
-/// for a new home; refuse to create anything under the retired folder; say
-/// the truth when the write fails.
+/// the HOME state folder, creating the folder and its marker for a new home;
+/// say the truth when the write fails.
 fn write_state_marker(home: &Path, name: &str) -> WriteOutcome {
     if let Err(r) = crate::home_write::check(home) {
         return WriteOutcome::WriteRefused(r.to_string());
     }
     let _ = crate::home_root::adopt_new(home, name);
     let path = crate::home_root::path(home).join(name);
-    // When the resolver answers the retired folder, nothing new is ever
-    // created there — write nothing and say why.
-    if crate::home_root::dir(home) != crate::home_root::MOAI_DIR {
-        return WriteOutcome::RetiredFolder;
-    }
     if let Some(parent) = path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             return WriteOutcome::WriteRefused(format!("the state folder cannot be created: {e}"));
@@ -151,9 +140,6 @@ impl ReportConsent {
         }
         let _ = crate::home_root::adopt_new(home, "report-consent");
         let path = Self::file(home);
-        if crate::home_root::dir(home) != crate::home_root::MOAI_DIR {
-            return WriteOutcome::RetiredFolder;
-        }
         if let Some(parent) = path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 return WriteOutcome::WriteRefused(format!(
@@ -277,18 +263,17 @@ mod tests {
         assert!(star_line(StarState::Unknown, home.path(), crate::ui_text::Lang::En).is_none());
     }
 
-    /// On a home whose resolver answers the retired folder, the marker
-    /// is not written and the outcome says why.
+    /// SPEC-20261123-home-state-retire REQ-17: on a home that still has the
+    /// earlier folder, the marker goes to `.moai` and nothing is made in it.
     #[test]
-    fn a_retired_folder_home_writes_nothing() {
+    fn an_earlier_folder_takes_no_marker() {
         let home = home();
-        std::fs::create_dir_all(home.path().join(crate::HOME_STATE_DIR)).unwrap();
-        assert_eq!(
-            dismiss_star_ask(home.path()),
-            WriteOutcome::RetiredFolder,
-            "nothing is created under the retired folder"
-        );
-        assert!(!star_ask_dismissed(home.path()));
+        let earlier = home.path().join(crate::HOME_STATE_DIR);
+        std::fs::create_dir_all(&earlier).unwrap();
+        assert_eq!(dismiss_star_ask(home.path()), WriteOutcome::Written);
+        assert!(star_ask_dismissed(home.path()));
+        assert!(home.path().join(".moai/star-ask-dismissed").is_file());
+        assert_eq!(std::fs::read_dir(&earlier).unwrap().count(), 0);
     }
 
     /// A read-only home reports the write refusal with its reason.

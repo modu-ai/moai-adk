@@ -736,7 +736,7 @@ fn the_write_switch_form_is_sorted_and_judges_clean() {
 }
 
 /// SPEC-20261125-state-folder-test-helpers REQ-1, REQ-2: the two `TempHome` helpers give the
-/// folder the resolvers name, so a test never spells the folder itself.
+/// folder the resolvers name and the earlier one, so a test never spells a folder itself.
 #[test]
 fn the_state_folder_helpers_agree_with_the_resolver() {
     let fresh = TempHome::new();
@@ -751,8 +751,8 @@ fn the_state_folder_helpers_agree_with_the_resolver() {
     assert!(earlier_dir.is_dir(), "{earlier_dir:?} is created");
     assert_eq!(
         moai_cli::home_root::dir(old.path()),
-        moai_cli::HOME_STATE_DIR,
-        "the resolver names the earlier folder for a HOME built that way"
+        moai_cli::home_root::MOAI_DIR,
+        "the resolver does not answer the earlier folder"
     );
 }
 

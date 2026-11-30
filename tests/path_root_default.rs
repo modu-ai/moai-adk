@@ -238,35 +238,41 @@ fn home_empty_resolves_to_moai() {
     );
 }
 
-#[test]
-fn home_with_only_its_earlier_folder_stays_on_it() {
-    let h = TempHome::new();
-    earlier(h.path());
-    assert_eq!(home_root::dir(h.path()), EARLIER);
-    assert_eq!(home_root::path(h.path()), h.path().join(".moai-cli"));
+// SPEC-20261123-home-state-retire REQ-16: every HOME resolves to the new folder, whatever it
+// holds. What a writer then does under a Go, mixed, interrupted or refused one is the one write
+// check of `home_write`, not the resolver.
+
+fn assert_home_is_moai(h: &TempHome, shape: &str) {
+    assert_eq!(home_root::dir(h.path()), NOW, "{shape}");
+    assert_eq!(home_root::path(h.path()), h.path().join(NOW), "{shape}");
 }
 
 #[test]
-fn home_with_both_folders_and_no_marker_stays_on_the_earlier_one() {
+fn home_with_only_its_earlier_folder_resolves_to_moai() {
+    let h = TempHome::new();
+    earlier(h.path());
+    assert_home_is_moai(&h, "only the earlier folder");
+}
+
+#[test]
+fn home_with_both_folders_and_no_marker_resolves_to_moai() {
     let h = TempHome::new();
     earlier(h.path());
     write(h.path(), ".moai/reports/r.md", "# r\n");
-    assert_eq!(home_root::dir(h.path()), EARLIER);
+    assert_home_is_moai(&h, "both folders");
     let go = TempHome::new();
     earlier(go.path());
     go.make_go_generation();
-    assert_eq!(home_root::dir(go.path()), EARLIER);
+    assert_home_is_moai(&go, "the earlier folder beside Go files");
 }
 
 #[test]
-fn home_with_unrecognised_files_in_moai_and_no_earlier_folder_stays_on_the_earlier_name() {
-    // A Go-like HOME whose items the HOME Go markers do not list: not ours to write into.
+fn home_with_unrecognised_files_in_moai_resolves_to_moai() {
     let h = TempHome::new();
     write(h.path(), ".moai/config.yaml", "generation: go\n");
     write(h.path(), ".moai/cache/blob", "go state bytes");
     assert_eq!(state_root::classify_home(h.path()).generation, "unknown");
-    assert_eq!(home_root::dir(h.path()), EARLIER);
-    assert_eq!(home_root::path(h.path()), h.path().join(".moai-cli"));
+    assert_home_is_moai(&h, "unrecognised names");
 }
 
 #[test]
@@ -279,35 +285,95 @@ fn home_with_only_names_this_generation_writes_in_moai_resolves_to_moai() {
     write(h.path(), ".moai/build/b", "x");
     write(h.path(), ".moai/edit-diagnostics/e", "x");
     assert_eq!(state_root::classify_home(h.path()).generation, "unknown");
-    assert_eq!(home_root::dir(h.path()), NOW);
-    assert_eq!(home_root::path(h.path()), h.path().join(".moai"));
-    // One name that is not this generation's is enough to leave it alone.
-    write(h.path(), ".moai/kanban/k", "x");
-    assert_eq!(home_root::dir(h.path()), EARLIER);
+    assert_home_is_moai(&h, "names this generation writes");
 }
 
 #[test]
-fn home_with_a_go_state_folder_and_no_earlier_folder_stays_on_the_earlier_name() {
-    let h = TempHome::new();
-    h.make_go_generation();
-    assert_eq!(
-        home_root::dir(h.path()),
-        EARLIER,
-        "Go's ~/.moai is never written"
-    );
+fn home_with_a_go_mixed_interrupted_or_refused_moai_resolves_to_moai() {
+    let go = TempHome::new();
+    go.make_go_generation();
+    assert_eq!(state_root::classify_home(go.path()).generation, "go");
+    assert_home_is_moai(&go, "go");
     let mixed = TempHome::new();
     mixed.make_mixed_generation();
-    assert_eq!(
-        home_root::dir(mixed.path()),
-        EARLIER,
-        "schema 1 beside Go files is mixed"
-    );
+    assert_eq!(state_root::classify_home(mixed.path()).generation, "mixed");
+    assert_home_is_moai(&mixed, "schema 1 beside Go files");
     let stopped = TempHome::new();
     stopped.make_interrupted_generation();
-    assert_eq!(home_root::dir(stopped.path()), EARLIER);
+    assert_eq!(
+        state_root::classify_home(stopped.path()).generation,
+        "interrupted"
+    );
+    assert_home_is_moai(&stopped, "interrupted");
     let file = TempHome::new();
     file.make_refused_generation();
-    assert_eq!(home_root::dir(file.path()), EARLIER);
+    assert_eq!(state_root::classify_home(file.path()).generation, "refuse");
+    assert_home_is_moai(&file, "a file at .moai");
+}
+
+#[test]
+fn home_with_an_unreadable_earlier_folder_resolves_to_moai() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let h = TempHome::new();
+    earlier(h.path());
+    let old = h.path().join(EARLIER);
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o000)).unwrap();
+    let answer = (home_root::dir(h.path()), home_root::path(h.path()));
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(answer, (NOW, h.path().join(NOW)));
+}
+
+/// REQ-16 and decision D-8 (a): the earlier folder is neither touched nor recognised, so a HOME
+/// that has only it is a new HOME. Without the marker the first write would leave a state folder
+/// that reads as `unknown`.
+#[test]
+fn home_with_only_the_earlier_folder_is_adopted_as_a_new_home() {
+    let h = TempHome::new();
+    earlier(h.path());
+    assert!(home_root::is_new_home(h.path()));
+    assert_eq!(home_root::adopt_new(h.path(), "test"), Ok(true));
+    assert_eq!(state_root::classify_home(h.path()).generation, "rust");
+    assert_eq!(
+        fs::read_to_string(h.path().join(".moai-cli/project.yaml")).unwrap(),
+        "{\"schema_version\":2,\"project_id\":\"p\"}\n",
+        "the earlier folder is left as it was"
+    );
+    assert_eq!(
+        TempHome::names_in(&h.path().join(EARLIER)),
+        vec!["project.yaml".to_string()]
+    );
+}
+
+/// REQ-17: a command that writes HOME state makes no earlier folder.
+#[test]
+fn home_key_set_in_an_empty_temporary_home_makes_no_earlier_folder() {
+    use std::io::Write as _;
+    let h = TempHome::new();
+    let work = h.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let mut child = h
+        .command_for(env!("CARGO_BIN_EXE_moai"), &["key-set", "glm", "--shared"])
+        .current_dir(&work)
+        .env("GIT_CEILING_DIRECTORIES", h.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"moai-test-key-synthetic-value")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let json: serde_json::Value = serde_json::from_str(text.trim()).unwrap_or_else(|e| {
+        panic!("{e}: {text} {}", String::from_utf8_lossy(&out.stderr));
+    });
+    assert_eq!(json["result"]["written"], true, "{json}");
+    assert!(h.path().join(NOW).join("vault").is_dir(), "{json}");
+    assert!(!exists(&h.path().join(EARLIER)));
 }
 
 #[test]
@@ -336,10 +402,15 @@ fn home_with_a_marker_resolves_to_moai() {
 }
 
 #[test]
-fn home_link_as_the_earlier_folder_counts_as_present() {
+fn home_link_as_the_earlier_folder_resolves_to_moai() {
     let h = TempHome::new();
     symlink(h.path().join("nowhere"), h.path().join(EARLIER)).unwrap();
-    assert_eq!(home_root::dir(h.path()), EARLIER);
+    assert_home_is_moai(&h, "a dangling link as the earlier folder");
+    let target = TempHome::new();
+    earlier(target.path());
+    let linked = TempHome::new();
+    symlink(target.path().join(EARLIER), linked.path().join(EARLIER)).unwrap();
+    assert_home_is_moai(&linked, "a link to an earlier folder");
 }
 
 #[test]
