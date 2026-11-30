@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261130-github-settings-python-removal
 title: "The GitHub settings checks are Rust tests and the four Python files are removed"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "카드 결정 노트 11590(리더 기록, 2026-11-30T04:33:45Z): 리더가 AskUserQuestion으로 \"… GitHub 설정 조각 SPEC(SPEC-20261130-github-settings-python-removal, head 1a835a2684, digest sha256:23798d8de247…)을 승인할까요? …\" 라고 물었고 답은 \"승인 (추천)\"이에요. 선택지 설명은 \"D-1~D-9 기본안(위 ①~⑥)으로 이 SPEC을 승인해요. 다른 카드와 겹치는 파일이 없어 바로 구현해요\"였어요. 질문의 ①~⑥은 모르는 YAML 모양은 실패, 수집기와 그 테스트 16건은 대신 없이 버림, jq 가 없으면 실패, check-guard 판정 절반은 남는 Python 테스트가 덮음, 워크플로는 안 바꾸고 바뀌는 .github 파일은 .github/moai/README.md 글뿐, 다른 카드가 잡은 파일은 안 건드림이에요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:23798d8de247974335f8a7f6989a88fe99fc0e3e555fd6af2c0ab08725308129"
 ---
 
 # The GitHub settings checks are Rust tests and the four Python files are removed
