@@ -583,6 +583,19 @@ fn an_entry_row_without_the_check_is_reported_and_the_other_classes_hold_their_r
             let lines = compare(&planted("src/demo.rs", good), &rows, 1);
             assert!(lines.is_empty(), "{class:?}: {lines:?}");
         }
+        // The check of a store switched into HOME, and the two helpers that only make it.
+        for call in [
+            "home_write::check_store(&d, \"receipts\")",
+            "apply::check_switched_receipts(h)",
+            "outbox::check_switched(h)",
+        ] {
+            let good = format!("fn write(h: &Path) {{ let d = home_root::path(h); {call}?; }}\n");
+            let lines = compare(&planted("src/demo.rs", &good), &rows, 1);
+            assert!(lines.is_empty(), "{class:?} {call}: {lines:?}");
+        }
+        let other = "fn write(h: &Path) { let d = home_root::path(h); other::check_store(&d)?; }\n";
+        let lines = compare(&planted("src/demo.rs", other), &rows, 1);
+        assert_eq!(lines.len(), 1, "{class:?}: {lines:?}");
     }
 
     // An entry row that holds no root use of its own is held to the check all the same.
