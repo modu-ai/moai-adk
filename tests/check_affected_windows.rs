@@ -65,10 +65,13 @@ const LIB_CHANGED: (&str, &str) = ("src/lib.rs", "// b\n");
 /// A profile that declares `windows` in `ci.systems` and no other Windows declaration.
 const PROFILE: &str = r#"{"schema_version":2,"project_id":"demo","purpose":"Build a small editor","tools":["Rust"],"development_methods":["TDD"],"hosts":["claude"],"ci":{"kind":"cli","systems":["linux","windows"],"deploy":{"enabled":false},"visibility":"public","strict":"report"}}"#;
 
-/// Fake cargo: one line per call with the target-named compiler variables it saw. The call for the
-/// Windows target prints a marker and exits `FAKE_WIN_EXIT`.
+/// Fake cargo: one line per call with the target-named compiler variables it saw, and in a second
+/// log (`$PROBE_OUT.wrappers`) one line per call with the rustc wrapper variables, each as
+/// `set:<value>` when set (`set:` is set and empty) and `:` when unset. The call for the Windows
+/// target prints a marker and exits `FAKE_WIN_EXIT`.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 echo "$* | CC=${CC_x86_64_pc_windows_msvc-unset} AR=${AR_x86_64_pc_windows_msvc-unset}" >> "$PROBE_OUT"
+echo "$* | RUSTC_WRAPPER=${RUSTC_WRAPPER+set}:$RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER=${CARGO_BUILD_RUSTC_WRAPPER+set}:$CARGO_BUILD_RUSTC_WRAPPER" >> "$PROBE_OUT.wrappers"
 case " $* " in
   *" --target x86_64-pc-windows-msvc "*)
     echo FAKE-WINDOWS-CLIPPY
@@ -288,6 +291,19 @@ impl Run {
             .into_iter()
             .filter(|l| !l.contains("--target"))
             .collect()
+    }
+
+    /// The `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` states of the one fake cargo call whose
+    /// line `pick` selects, read from the second log.
+    fn wrappers_of(&self, pick: impl Fn(&str) -> bool) -> (String, String) {
+        let mut log = self.probe().into_os_string();
+        log.push(".wrappers");
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        let calls: Vec<&str> = text.lines().filter(|l| pick(l)).collect();
+        assert_eq!(calls.len(), 1, "not one matching call: {text}");
+        let (_, env) = calls[0].rsplit_once(" | RUSTC_WRAPPER=").unwrap();
+        let (rustc, build) = env.split_once(" CARGO_BUILD_RUSTC_WRAPPER=").unwrap();
+        (rustc.to_string(), build.to_string())
     }
 }
 
@@ -604,6 +620,69 @@ fn windows_step_keeps_a_compiler_the_user_set() {
         );
         assert_eq!(seen(&windows[0]), want, "{name} set: {windows:?}");
     }
+}
+
+// SPEC-20261130-windows-target-check REQ-4 repair: no rustc wrapper in the step
+#[test]
+fn windows_step_runs_without_a_rustc_wrapper() {
+    const RUSTC_VALUE: &str = "/opt/user/rustc-wrapper/sccache";
+    const BUILD_VALUE: &str = "/opt/user/build-wrapper/sccache";
+    const USER_CC: &str = "/opt/user/cc";
+    // The control values are read in every case first; the Windows call is judged last, so a
+    // failure there shows that the runs passed and the other calls saw what the caller had.
+    let mut windows = Vec::new();
+    for (case, wrapped, user_cc) in [
+        ("the caller sets the wrappers", true, false),
+        ("the caller sets neither", false, false),
+        ("the caller sets the wrappers and a compiler", true, true),
+    ] {
+        let fx = Fixture::declared();
+        let r = Run::new();
+        let mut cmd = r.command(&fx);
+        // The process that runs this test may carry wrapper variables of its own.
+        if wrapped {
+            cmd.env("RUSTC_WRAPPER", RUSTC_VALUE)
+                .env("CARGO_BUILD_RUSTC_WRAPPER", BUILD_VALUE);
+        } else {
+            cmd.env_remove("RUSTC_WRAPPER")
+                .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+        }
+        if user_cc {
+            cmd.env(CC, USER_CC);
+        }
+        let v = answer(cmd.output().unwrap());
+        let line = summary(&v);
+        assert!(line.ends_with(" result=PASS"), "{case}: {line}");
+
+        let callers = if wrapped {
+            (format!("set:{RUSTC_VALUE}"), format!("set:{BUILD_VALUE}"))
+        } else {
+            (":".to_string(), ":".to_string())
+        };
+        let host = r.wrappers_of(|l| l.starts_with("clippy ") && !l.contains("--target"));
+        assert_eq!(host, callers, "{case}: host clippy");
+        let tests = r.wrappers_of(|l| l.starts_with("nextest run "));
+        assert_eq!(tests, callers, "{case}: nextest run");
+
+        let calls = r.target_calls();
+        assert_eq!(calls.len(), 1, "{case}: {:?}", r.cargo_calls());
+        let cc = if user_cc {
+            USER_CC.to_string()
+        } else {
+            fx.stand_in("cc")
+        };
+        assert_eq!(seen(&calls[0]), (cc, fx.stand_in("ar")), "{case}");
+        windows.push((case, r.wrappers_of(|l| l.contains("--target"))));
+    }
+    let empty = ("set:".to_string(), "set:".to_string());
+    let want: Vec<_> = windows
+        .iter()
+        .map(|(case, _)| (*case, empty.clone()))
+        .collect();
+    assert_eq!(
+        windows, want,
+        "the Windows call must see both wrapper variables set and empty"
+    );
 }
 
 // SPEC-20261130-windows-target-check AC-5
