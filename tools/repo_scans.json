@@ -735,6 +735,31 @@
       "rejects": "an Issue form, chooser config, label manifest, pull request template, removed-path list, audit instruction or GitHub fixture that breaks its rule"
     },
     {
+      "id": "github-product-templates",
+      "tests": [
+        "tests/card/github_product_templates.rs (11)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_product_templates:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_product_templates.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "templates/github/"
+        },
+        {
+          "prefix": ".github/ISSUE_TEMPLATE/"
+        },
+        {
+          "prefix": ".github/moai/labels.yml"
+        }
+      ],
+      "rejects": "a product template, manifest entry or product label list that breaks its rule"
+    },
+    {
       "id": "design-review-fixes",
       "tests": [
         "tests/space_applied_record_test.py (3)"
@@ -2150,7 +2175,7 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- github_repo_settings:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2164,6 +2189,7 @@
         "tests/git_hooks_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/card/github_cli.rs",
+        "tests/card/github_product_templates.rs",
         "tests/card/github_repo_settings.rs",
         "tests/card/labels_check.rs",
         "tests/card/labels_sync.rs",

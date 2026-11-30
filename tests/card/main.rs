@@ -91,6 +91,7 @@ mod forge_cli;
 mod forge_links_cli;
 mod forge_report_cli;
 mod github_cli;
+mod github_product_templates;
 mod github_profile_cli;
 mod github_repo_settings;
 mod github_yaml_read;
