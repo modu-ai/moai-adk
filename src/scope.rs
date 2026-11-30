@@ -110,9 +110,30 @@ fn segments_compatible(a: &str, b: &str) -> bool {
         (false, false) => a == b,
         (true, false) => segment_match(a, b),
         (false, true) => segment_match(b, a),
-        // Two wildcard segments: assume some name matches both (conservative).
-        (true, true) => true,
+        // Two wildcard segments share a name exactly when their literal starts agree and their
+        // literal ends agree (SPEC-20261130-card-scope-cap REQ-6): the longer start, then every
+        // inner literal of both, then the longer end is such a name.
+        (true, true) => {
+            let (start_a, end_a) = literal_ends(a);
+            let (start_b, end_b) = literal_ends(b);
+            (start_a.starts_with(start_b) || start_b.starts_with(start_a))
+                && (end_a.ends_with(end_b) || end_b.ends_with(end_a))
+        }
     }
+}
+
+/// The literal text before the first `*` and after the last one.
+fn literal_ends(pattern: &str) -> (&str, &str) {
+    let start = pattern.split('*').next().unwrap_or("");
+    let end = pattern.rsplit('*').next().unwrap_or("");
+    (start, end)
+}
+
+/// Whether the disk inspection reaches the entry `name` through the pattern segment `pattern`.
+/// A file name is literal text, not a pattern: one that holds `*` stays reached by any wildcard
+/// segment, so the inspection never reads less than before.
+fn name_reached(pattern: &str, name: &str) -> bool {
+    (pattern.contains('*') && name.contains('*')) || segments_compatible(pattern, name)
 }
 
 // @MX:ANCHOR: [AUTO] write_scope overlap interface owned by 06-C #2007
@@ -126,7 +147,8 @@ fn segments_compatible(a: &str, b: &str) -> bool {
 //   scope on disk and blocks any link it reaches (#2392 F6, `physical_findings`)
 // @MX:UPGRADE: adopt a standard glob matcher once a dependency decision allows one
 /// True when some path could be written under both `a` and `b`. A plain path also covers
-/// everything below it (as 05-B's prefix rule does), and `**` covers everything below. Paths
+/// everything below it (as 05-B's prefix rule does), and `**` covers everything below. Two
+/// segments that both hold `*` are compatible only when one name matches both. Paths
 /// are compared case-insensitively with `.` and `..` resolved; a `..` that leaves the
 /// repository overlaps everything, because the path it names is unknown.
 pub fn overlap(a: &str, b: &str) -> bool {
@@ -493,7 +515,7 @@ fn inspect_entry(root: &std::path::Path, pattern: &str, budget: usize) -> Vec<Va
                 return ins.findings;
             };
             for (name, entry) in entries {
-                if !segments_compatible(&wanted, &name.to_lowercase()) {
+                if !name_reached(&wanted, &name.to_lowercase()) {
                     continue;
                 }
                 let child = join_rel(rel, &name);
@@ -817,6 +839,98 @@ mod tests {
         ] {
             assert!(!card_overlap(spelled, "skills/moai/**"), "{spelled}");
         }
+    }
+
+    /// `overlap` never misses a real one: when some path is covered by both patterns
+    /// (`workflow::covers`, the check `card check` writes by), the two patterns overlap.
+    #[test]
+    fn a_pair_that_covers_one_path_always_overlaps() {
+        use crate::ledger::workflow::covers;
+        let segments = ["a", "b", "*", "a*", "*a", "a*b", "**"];
+        let names = ["a", "b", "ab", "aa", "ba", "aab", "abb"];
+        let join = |list: &[&str], prefix: &str| -> Vec<String> {
+            list.iter().map(|s| format!("{prefix}/{s}")).collect()
+        };
+        let mut patterns: Vec<String> = segments.iter().map(|s| s.to_string()).collect();
+        for first in segments {
+            patterns.extend(join(&segments, first));
+        }
+        let mut paths: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let mut deeper = paths.clone();
+        for _ in 0..2 {
+            deeper = deeper.iter().flat_map(|p| join(&names, p)).collect();
+            paths.extend(deeper.iter().cloned());
+        }
+        let covered: Vec<Vec<bool>> = patterns
+            .iter()
+            .map(|p| paths.iter().map(|path| covers(p, path)).collect())
+            .collect();
+        let mut shared_pairs = 0;
+        for (i, a) in patterns.iter().enumerate() {
+            for (j, b) in patterns.iter().enumerate() {
+                if covered[i].iter().zip(&covered[j]).any(|(x, y)| *x && *y) {
+                    shared_pairs += 1;
+                    assert!(overlap(a, b), "{a} and {b} cover one path");
+                }
+            }
+        }
+        assert!(shared_pairs > patterns.len(), "the paths reach no pair");
+    }
+
+    /// Every word of 1 to `max` characters over `alphabet`.
+    fn words(alphabet: &[char], max: usize) -> Vec<String> {
+        let mut all = Vec::new();
+        let mut last = vec![String::new()];
+        for _ in 0..max {
+            last = last
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    /// AC-5: over every pair of short segment patterns, `overlap` is true exactly when one name
+    /// is covered by both. A common name of two patterns of 4 characters needs at most 6.
+    #[test]
+    fn two_wildcard_segments_overlap_exactly_when_one_name_fits_both() {
+        use crate::ledger::workflow::covers;
+        let patterns = words(&['a', 'b', '*'], 4);
+        let names = words(&['a', 'b'], 6);
+        let fits: Vec<Vec<bool>> = patterns
+            .iter()
+            .map(|p| names.iter().map(|n| covers(p, n)).collect())
+            .collect();
+        let mut wrong = Vec::new();
+        for (i, a) in patterns.iter().enumerate() {
+            for (j, b) in patterns.iter().enumerate() {
+                let shared = fits[i].iter().zip(&fits[j]).any(|(x, y)| *x && *y);
+                if overlap(a, b) != shared {
+                    wrong.push(format!("{a} {b} shared={shared}"));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} pairs answered wrong, first: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
+        assert!(!overlap("tests/*.py", "tests/update_*.rs"));
+        assert!(overlap("tests/*.rs", "tests/update_*.rs"));
+    }
+
+    /// The disk inspection matches a file name literally: a link whose name holds `*` is still
+    /// reached by a wildcard entry, whatever the two would be as patterns.
+    #[cfg(unix)]
+    #[test]
+    fn inspection_still_reaches_a_link_whose_name_holds_a_star() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("safe")).unwrap();
+        std::os::unix::fs::symlink("/", root.join("safe/*.md")).unwrap();
+        assert_eq!(reasons(root, "safe/*.rs", 100), ["symlink:safe/*.md"]);
     }
 
     /// `overlap` itself keeps folding case: two spellings of one path overlap, in both orders,
