@@ -39,14 +39,14 @@ approval:
 | --- | --- | --- |
 | `ls website-handoff-a` (`ls` 사고 유형) | 허용. boundary 는 `ls` 의 인자를 보지 않아요 | 거절(`forbidden-path`) |
 | `ls`, `ls ..` | 허용 | 허용 |
-| `ls \| grep -v website-handoff` (`grep -v` 사고 유형) | 허용. `grep` 의 인자를 보지 않아요 | 거절(`forbidden-path`): 제외하려는 낱말도 일치해요 |
+| `git ls-files \| grep -v 'website-handoff-a'` (`grep -v` 사고 유형) | 허용. `grep` 의 인자를 보지 않아요 | 거절(`forbidden-path`): 제외하려는 낱말도 일치해요 |
 | `grep -rv x .` | 허용 | 허용(이름을 부르지 않아요) |
-| `du target/` (`du` 사고 유형, 패턴 `target/migration-reports`) | 허용. 사전 스캔에 `du` 가 없어요 | 거절(`ancestor-walk`): 질문 3 |
-| `find /` (`find` 사고 유형) | 허용. 시작 경로는 `-delete` 나 지우는 `-exec` 가 있을 때만 봐요 | 거절(`outside-walk`) |
+| `du -sh .next target` (`du` 사고 유형, 패턴 `target/migration-reports`) | 허용. 사전 스캔에 `du` 가 없어요 | 거절(`ancestor-walk`): 질문 3 |
+| `find / -name core-rules.md 2>/dev/null` (`find` 사고 유형) | 허용. 시작 경로는 `-delete` 나 지우는 `-exec` 가 있을 때만 봐요 | 거절(`outside-walk`) |
 | `Read`·`Grep`·`Glob` 의 금지 경로 | 허용. preflight matcher 에 세 도구가 없어요(`src/hooks.rs:77`) | 거절(`forbidden-path`) |
 | 읽기 deny 규칙 `Read(...)` 를 둔 경우의 `find`·`du`·`ls` | 문서가 말하는 Bash 범위는 `cat`·`head`·`tail`·`sed`·`tee` 같은 명령과 리다이렉션뿐이에요 | (질문 2) |
 
-네 사고의 정확한 명령줄은 카드에 없어요. 위 모양은 가정이에요.
+네 사고의 명령 모양은 FINPC 리더의 답을 옮긴 리더 노트 11622(2026-11-30)에서 왔어요. 전체 문자열은 FINPC 기록에도 없고, 실제 폴더 이름은 가려져 있어 `website-handoff-a` 로 대신해요. 사고 테스트는 이 모양을 그대로 넣어요.
 
 읽는 형태: Read 의 `file_path`, Grep 의 `path`·`glob`, Glob 의 `path`·`pattern`, Bash 명령을 boundary 렉서가 나눈 모든 명령의 낱말과 리다이렉션 대상의 글자(낱말의 첫 `=` 뒤, 글자로 쓴 `sh -c`·`eval`·치환 안의 명령 포함), 걷는 명령 `find`·`du`·`ls -R`·`ls --recursive` 의 시작 경로. 안 읽는 형태는 Non-goals 에 있어요.
 
@@ -145,7 +145,9 @@ approval:
 
 - 워크트리에서 훅이 실리지 않을 수 있어요. 문서는 프로젝트 설정을 현재 작업 폴더의 `.claude/` 에서 읽고 부모로 올라가지 않는다고 해요. 추적하지 않는 설정이면 레인 워크트리의 하위 에이전트가 빠질 수 있어요. 실제 호스트에서 확인하지 않았어요.
 - fail-open: 훅 충돌, 타임아웃, 옛 바이너리에서는 조용히 통과해요. 관리 설정이 없는 환경에서는 mod 가 훅의 거절을 뒤집을 수 있다고 문서가 말해요.
-- 훅 세트가 설치되지 않은 프로젝트에는 아무 효과가 없어요. `hooks-apply` 만 설치하고 `update` 는 설치하지 않으며, 사용자가 고친 `hooks` 는 conflict 예요. FINPC 에 설치돼 있는지는 확인하지 않았어요.
+- 훅 세트가 설치되지 않은 프로젝트에는 아무 효과가 없어요. `hooks-apply` 만 설치하고 `update` 는 설치하지 않으며, 사용자가 고친 `hooks` 는 conflict 예요. FINPC 에는 지금 MoAI 훅이 없고 FINPC 사용자는 설정을 바꾸지 않기로 했어요(리더 노트 11622). 훅을 설치하기 전까지 FINPC 에는 효과가 없어요.
+- FINPC 의 재귀 `grep -r` 사고 유형(금지 이름 없이 상위 폴더를 훑음)은 막지 못해요. Q3 기본안의 걷는 명령은 `find`·`du`·`ls -R` 뿐이에요.
+- FINPC 가 후보로 낸 `website-handoff*/**` 같은 `/**` 꼬리는 REQ-2 가 거절해요. `website-handoff*`, `target/migration-reports` 로 적어야 해요.
 - 새 바이너리와 옛 설정이면 Bash 판정만 바로 적용되고 Read·Grep·Glob 은 설정을 다시 써야 해요. 옛 바이너리는 새 matcher 의 Read·Grep·Glob 호출을 막지 않고 통과시켜요(`src/hook_guards.rs:971`).
 - macOS·Linux 에서는 Grep·Glob 이 기본 도구가 아니어서 검색이 Bash 의 `grep`·`find` 로 온다고 문서가 말해요.
 - 오탐: `grep -v <이름>`, `--exclude=<이름>`, `find -path <이름> -prune` 처럼 피하려는 명령도 걸리고, `du target/` 과 `find "$dir"` 도 걸려요. observe 기록으로 세요.
