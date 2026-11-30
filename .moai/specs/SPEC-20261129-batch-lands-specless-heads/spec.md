@@ -76,6 +76,9 @@ tier 0/1 카드는 SPEC 을 쓰지 않는데(`plan.md` Card branches), `moai car
 - verdict 가 없는 SPEC 없는 head 는 이제 join 과 wide check 를 거친 뒤 preflight 에서 `land_refused: … no_pass` 로 빠지고, 남은 head 는 다시 join 해 체크하고 랜딩해요(SPEC 있는 head 와 같아요). 묶음은 멈추지 않지만 wide check 가 한 번 더 들어요. 지금은 시작할 때 빠져요. (승인 뒤 2026-11-30 에 코드를 읽고 "묶음이 멈춰요"라는 틀린 문장을 바로잡았어요. 승인 digest 가 덮는 글은 바뀌지 않았어요.)
 - 쌓인 head(다른 head 의 커밋을 포함)는 floor 를 처음 tip 에서 재므로 더 넓게 보고 뺄 수 있어요. 안전한 쪽이에요.
 - join 제목에 SPEC 이 없으면 그 랜딩을 SPEC 이름으로 찾을 수 없어요. head 12자리와 레저의 `landed` 이벤트로 찾아요.
+- tip 이 이미 가진 SPEC 없는 head 는 floor 를 읽을 수 없는 것(REQ-2)으로 보고 빼요. tip 에서 그 head 까지의 범위가 비어서 바뀐 경로가 없는 것처럼 읽혀요(감사 노트 11573, 2026-11-30). verdict 의 base 로 다시 재는 방법은 reviewer 가 적는 base 에 기대서 고르지 않았어요. floor 를 바꾸지 않은 head 도 함께 빠져요.
+- head 의 커밋 가운데 일부만 tip 에 이미 있으면 floor 는 head 가 tip 에 더하는 것으로 재요(`card land`, `bundle check` 와 같은 계산). 이미 들어간 커밋이 바꾼 경로는 세지 않아요.
+- 묶음이 SPEC 없는 head 의 join 을 옮긴 뒤 카드를 닫기 전에 멈추면, 다시 돌린 묶음은 그 head 를 `no_spec` 으로 빼요. 이 경우의 마무리(`card land`)는 실행해 보지 않았어요.
 
 ## Docs
 
@@ -91,9 +94,10 @@ tier 0/1 카드는 SPEC 을 쓰지 않는데(`plan.md` Card branches), `moai car
 
 ## Result
 
-- AC-1: met — `specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head` 가 구현 전에 실패했고(`3b25599f6c`), 지금 `card_land_batch` 31개가 통과해요.
-- AC-2: met — floor 경로, tier 2 verdict, 읽을 수 없는 verdict 행, 읽을 수 없는 floor 네 테스트가 통과해요. 이 넷은 옛 코드에서도 통과했고(SPEC 없는 head 를 모두 뺐어요), 지키는 것은 guard 뮤턴트(모두 exit 101)로 확인했어요.
-- AC-3: met — `card_land_boundary` 14개가 통과해요. 골든은 테스트의 쓰기 모드로 다시 만들어 id 번호가 새로 매겨졌고, id 를 빼고 비교하면 늘어난 것은 floor 읽기 git 호출 세 줄뿐이에요.
+- AC-1: met — `specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head` 가 구현 전에 실패했고(`3b25599f6c`), 지금 `card_land_batch` 32개가 통과해요.
+- AC-2: met — floor 경로, tier 2 verdict, 읽을 수 없는 verdict 행, 읽을 수 없는 floor, tip 이 이미 가진 head 다섯 테스트가 통과해요. 앞의 넷은 옛 코드에서도 통과했고(SPEC 없는 head 를 모두 뺐어요), 지키는 것은 guard 뮤턴트(모두 exit 101)로 확인했어요.
+- 첫 리뷰는 FAIL 이었어요(감사 노트 11573): tip 이 이미 가진, floor 경로를 바꾼 SPEC 없는 head 를 `moved:false` 로 랜딩하고 카드를 닫았어요. `specless_head_the_tip_already_holds_is_dropped` 가 고치기 전에 실패했고(`f1da4ef96d`), `82ef51765b` 에서 고쳤어요.
+- AC-3: met — `card_land_boundary` 14개가 통과해요. 골든은 테스트의 쓰기 모드로 다시 만들어 id 번호가 새로 매겨졌고, id 를 빼고 base 와 비교하면 늘어난 것은 git 호출 다섯 줄(floor 읽기 셋, tip 포함 여부 읽기 둘)뿐이에요.
 - AC-4: met — `sdd_guidance card_branch` 4개가 통과해요.
 - 확인하지 않은 것: verdict 조회 쿼리 자체가 실패하는 경로는 테스트가 강제하지 않고 코드로만 읽었어요. Linux·Windows 는 돌리지 않았어요.
 - 후속: `docs/later.md:34` 가 적은 문제를 이 변경이 풀어요(쓰기 범위 밖이라 고치지 않았어요).
