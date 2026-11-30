@@ -225,11 +225,17 @@ pub fn register_with_report(
     Ok((made?, report))
 }
 
-/// [`check_home_ready`] and no symbolic link at `.moai`, `projects` or `<id>`.
+/// [`check_home_ready`] and no symbolic link at `.moai`, `projects` or `<id>`. On a HOME the
+/// write check refuses, either refusal carries that check's text on the line after its sentence.
 pub(crate) fn check_ready(home: &Path, project_id: &str) -> Result<(), LedgerError> {
     // The link check comes first: a link at `.moai` would otherwise be reported as a HOME that
     // is not ready.
-    super::folders::refuse_links(home, project_id)?;
+    super::folders::refuse_links(home, project_id).map_err(
+        |error| match crate::home_write::check(home) {
+            Err(refused) => error.followed_by(&refused.to_string()),
+            Ok(()) => error,
+        },
+    )?;
     check_home_ready(home)
 }
 
@@ -247,10 +253,16 @@ pub(crate) fn check_home_ready(home: &Path) -> Result<(), LedgerError> {
         verdict.generation,
         "go" | "mixed" | "interrupted" | "refuse"
     ) {
-        return Err(LedgerError::HomeNotReady(format!(
+        let mut why = format!(
             "~/.moai is `{}`; the ledger waits for the HOME move",
             verdict.generation
-        )));
+        );
+        // The line after the sentence names the way out of this state.
+        if let Err(refused) = crate::home_write::check(home) {
+            why.push('\n');
+            why.push_str(&refused.to_string());
+        }
+        return Err(LedgerError::HomeNotReady(why));
     }
     Ok(())
 }

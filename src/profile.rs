@@ -1443,6 +1443,14 @@ pub fn apply_in(
     {
         return Err("stale or altered plan; re-preview required".into());
     }
+    // SPEC-20261127-home-write-check REQ-32: asked before the first change, so a refused HOME
+    // behind a switched receipt store leaves the project as it was.
+    crate::apply::check_switched_receipts(root)?;
+    // The receipt of a create or an update goes to the store the new profile names, which the
+    // profile on disk may not name yet.
+    if matches!(p.action.as_str(), "create" | "update") {
+        crate::apply::check_switched_receipts_of_id(&p.profile.project_id)?;
+    }
     // #2696 C2b: the first profile of a project with no state makes `.moai/` and its marker
     // first, so the paths below and every later writer resolve to `.moai`.
     if p.action == "create" {

@@ -589,6 +589,11 @@ fn the_archive_move_recheck_runs_its_own_scan() {
     for (rel, body) in [
         (".moai-cli/state/usage-limits.json", "{}\n"),
         (".moai-cli/receipts/r.json", "{}\n"),
+        // This generation's marker: the Go file beside it stays, and the write check passes.
+        (
+            ".moai/moai.json",
+            r#"{"schema_version":2,"generation":"moai","created_by":"test"}"#,
+        ),
         (".moai/state/active-sessions.json", "[]\n"),
     ] {
         let p = home.path().join(rel);

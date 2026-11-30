@@ -207,6 +207,50 @@ pub fn check(home: &Path) -> Result<(), HomeWriteRefused> {
     })
 }
 
+/// [`check`] of the HOME a switched store lies in, `<HOME>/<state>/projects/<id>/<store>`,
+/// `<state>` being either state folder name. A folder of any other shape is a project's own store
+/// and asks nothing. Reads only.
+pub(crate) fn check_store(dir: &Path, store: &str) -> Result<(), HomeWriteRefused> {
+    let depth = Path::new(store).components().count();
+    let up = |n: usize| dir.ancestors().nth(n);
+    let name = |n: usize| up(n).and_then(Path::file_name);
+    let switched = dir.ends_with(store)
+        && name(depth + 1).is_some_and(|n| n == "projects")
+        && name(depth + 2).is_some_and(crate::home_root::is_state_dir_name);
+    match up(depth + 3) {
+        Some(home) if switched => check(home),
+        _ => Ok(()),
+    }
+}
+
+/// True when `path` is at or below a state folder of `home`: below one of its names, whether that
+/// folder exists yet or not, or below where a `.moai` that is a link leads. Reads only, and never
+/// lists the HOME: a caller asks this of every HOME it knows, also of one it has no business in.
+pub(crate) fn under_state_folder(home: &Path, path: &Path) -> bool {
+    use crate::home_root::is_state_dir_name;
+    use crate::worktree::resolve_existing;
+    let paths = [path.to_path_buf(), resolve_existing(path)];
+    let named = [home.to_path_buf(), resolve_existing(home)]
+        .iter()
+        .any(|home| {
+            paths.iter().any(|p| {
+                p.strip_prefix(home)
+                    .ok()
+                    .and_then(|rest| rest.components().next())
+                    .is_some_and(|first| is_state_dir_name(first.as_os_str()))
+            })
+        });
+    if named {
+        return true;
+    }
+    let state = home.join(crate::state_root::MOAI_DIR);
+    if !std::fs::symlink_metadata(&state).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    let target = resolve_existing(&state);
+    paths.iter().any(|p| p.starts_with(&target))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

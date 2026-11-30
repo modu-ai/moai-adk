@@ -482,6 +482,7 @@ pub fn apply(
     if !contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
     }
+    crate::home_write::check(home)?;
     let current = plan(root, home)?;
     if approved.protocol_version != 1
         || confirmed != approved.plan_digest

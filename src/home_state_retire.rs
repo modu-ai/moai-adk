@@ -386,6 +386,7 @@ pub fn apply(
     if !crate::contract::permission_reference_ok(permission_reference) {
         return Err("permission reference required".into());
     }
+    crate::home_write::check(home)?;
     let stamp = stamp(now)?;
     let n = names(home, &stamp);
     let old = earlier(home);
@@ -563,6 +564,7 @@ pub fn revert(
     if !home.is_absolute() {
         return Err("HOME is not an absolute path".into());
     }
+    crate::home_write::check(home)?;
     let root = home.join(MOAI_DIR).join(ARCHIVE_DIR);
     if !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
         return Err(format!(

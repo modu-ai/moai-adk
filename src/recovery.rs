@@ -741,6 +741,7 @@ pub fn recovery_apply(
     permission_reference: &str,
 ) -> Result<Value> {
     validate_permission(permission_reference)?;
+    crate::home_write::check(home)?;
     let fresh = recovery_plan(home)?;
     if *plan != fresh || fresh.plan_digest != plan_digest {
         return Err("stale or altered plan; re-preview required".into());

@@ -347,6 +347,55 @@ pub fn github_plan(root: &Path, request: GithubRequest) -> Result<GithubPlan> {
     Ok(plan)
 }
 
+/// The file actions an apply publishes.
+fn publishes(f: &GithubFilePlan) -> bool {
+    f.action == "create" || f.action == "merge"
+}
+
+/// The manifest an apply records, beside the bytes on disk now.
+struct ManifestWrite {
+    path: std::path::PathBuf,
+    before: Option<Vec<u8>>,
+    /// `None`: there is no manifest to record.
+    after: Option<Vec<u8>>,
+}
+
+impl ManifestWrite {
+    fn changes(&self) -> bool {
+        self.after.is_some() && self.after != self.before
+    }
+}
+
+/// Reads only, so that an apply can tell before its first change whether it writes anything.
+fn manifest_write(root: &Path, rel: &str, p: &GithubPlan) -> Result<ManifestWrite> {
+    let path = target(root, rel)?;
+    let before = read_opt(&path)?;
+    let owned: Vec<Value> = p
+        .files
+        .iter()
+        .map(|f| json!({"path": f.path, "baseline_sha256": f.rendered_sha256}))
+        .collect();
+    let mut manifest = json!({"schema_version": 1, "template_set": "github", "owned_files": owned});
+    if p.files.is_empty() {
+        manifest = match &before {
+            Some(b) => serde_json::from_slice(b).map_err(|_| "github manifest unreadable")?,
+            None => Value::Null,
+        };
+    }
+    let after = if manifest.is_null() {
+        None
+    } else {
+        let mut out = serde_json::to_vec_pretty(&manifest).map_err(|_| "encode failed")?;
+        out.push(b'\n');
+        Some(out)
+    };
+    Ok(ManifestWrite {
+        path,
+        before,
+        after,
+    })
+}
+
 /// `github-apply`: publish the approved plan, then record baselines. A failure after a
 /// file and before the manifest leaves files equal to the rendering, which the next plan
 /// adopts as baselines (REQ-08B-07).
@@ -383,14 +432,18 @@ pub fn github_apply(
             "conflict in {path}: unresolved template placeholder; nothing applied"
         ));
     }
+    // SPEC-20261127-home-write-check REQ-32: only a run that publishes something leaves a
+    // receipt, so only that run asks, before its first change. A manifest that cannot be built
+    // is answered where it is recorded, after the files.
+    let manifest_rel = manifest_rel(&root);
+    let manifest = manifest_write(&root, &manifest_rel, &p);
+    if p.files.iter().any(publishes) || manifest.as_ref().is_ok_and(ManifestWrite::changes) {
+        crate::apply::check_switched_receipts(&root)?;
+    }
     let request_id = new_request_id("github.apply", &p.plan_digest);
     let mut receipt = Receipt::new(&request_id, "github.apply", &root);
     let mut written: Vec<String> = Vec::new();
-    for f in p
-        .files
-        .iter()
-        .filter(|f| f.action == "create" || f.action == "merge")
-    {
+    for f in p.files.iter().filter(|f| publishes(f)) {
         let text = templates(language)
             .iter()
             .find(|(t, _)| *t == f.path)
@@ -444,32 +497,17 @@ pub fn github_apply(
         written.push(f.path.clone());
     }
     // Baselines last: every planned file that is now equal to its rendering.
-    let manifest_rel = manifest_rel(&root);
-    let manifest_path = target(&root, &manifest_rel)?;
-    let before = read_opt(&manifest_path)?;
-    let owned: Vec<Value> = p
-        .files
-        .iter()
-        .map(|f| json!({"path": f.path, "baseline_sha256": f.rendered_sha256}))
-        .collect();
-    let mut manifest = json!({"schema_version": 1, "template_set": "github", "owned_files": owned});
-    if p.files.is_empty() {
-        manifest = match &before {
-            Some(b) => serde_json::from_slice(b).map_err(|_| "github manifest unreadable")?,
-            None => Value::Null,
-        };
-    }
+    let manifest = manifest?;
+    let before = manifest.before.as_deref();
     let mut adopted = Vec::new();
-    if !manifest.is_null() {
-        let mut out = serde_json::to_vec_pretty(&manifest).map_err(|_| "encode failed")?;
-        out.push(b'\n');
-        if before.as_deref() != Some(out.as_slice()) {
-            if let Some(b) = before.as_deref() {
+    if let Some(out) = manifest.after.as_deref() {
+        if manifest.changes() {
+            if let Some(b) = before {
                 save_before_bytes(&root, &request_id, &manifest_rel, b)?;
             }
-            match before.as_deref() {
-                None => publish_exclusive(&manifest_path, &out),
-                Some(b) => publish_replace(&manifest_path, Some(b), &out),
+            match before {
+                None => publish_exclusive(&manifest.path, out),
+                Some(b) => publish_replace(&manifest.path, Some(b), out),
             }
             .map_err(|e| {
                 format!(
@@ -480,8 +518,8 @@ pub fn github_apply(
             receipt.entry(
                 &manifest_rel,
                 if before.is_none() { "create" } else { "merge" },
-                before.as_deref().map(digest).as_deref(),
-                Some(&digest(&out)),
+                before.map(digest).as_deref(),
+                Some(&digest(out)),
                 true,
                 None,
             );

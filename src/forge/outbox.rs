@@ -204,6 +204,10 @@ fn outbox_dir(project: &Path, create: bool) -> Result<PathBuf, ForgeError> {
         crate::layout::switched_dir_checked(project, "forge/outbox").map_err(ForgeError::invalid)?
     {
         if create {
+            // SPEC-20261127-home-write-check REQ-33: an entry is saved before its remote write,
+            // so a refused HOME stops the operation here.
+            crate::home_write::check_store(&home, "forge/outbox")
+                .map_err(|refused| ForgeError::invalid(refused.to_string()))?;
             std::fs::create_dir_all(&home)
                 .map_err(|_| ForgeError::io("outbox directory unavailable"))?;
         }
@@ -228,6 +232,19 @@ fn outbox_dir(project: &Path, create: bool) -> Result<PathBuf, ForgeError> {
         }
     }
     Ok(dir)
+}
+
+/// SPEC-20261127-home-write-check REQ-32: for a caller that changes the project before it saves
+/// its first entry. Only an outbox switched into HOME has a HOME to ask about. Reads only.
+///
+/// `Ok(Some(_))` is the refusal of that HOME, for the caller to answer once it knows that it
+/// would save an entry. An outbox the resolver itself refuses is an `Err` at once.
+pub(crate) fn check_switched(project: &Path) -> Result<Option<ForgeError>, ForgeError> {
+    Ok(
+        crate::home_write::check_store(&outbox_dir(project, false)?, "forge/outbox")
+            .err()
+            .map(|refused| ForgeError::invalid(refused.to_string())),
+    )
 }
 
 pub fn load(project: &Path, op_id: &str) -> Result<Option<OutboxEntry>, ForgeError> {

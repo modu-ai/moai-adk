@@ -524,21 +524,55 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), ForgeError> 
     })
 }
 
+/// The checked local artifacts of one report, read and not yet copied.
+struct LocalCopies<'a> {
+    project: &'a Path,
+    run: &'a str,
+    /// The reference, the bytes read and whether a source is copied.
+    copies: Vec<(&'a ArtifactRef, Vec<u8>, bool)>,
+}
+
+impl LocalCopies<'_> {
+    /// The artifacts of the answer, as they stand once kept.
+    fn listed(&self) -> Vec<Value> {
+        let state_dir = crate::state_root::dir(self.project);
+        self.copies
+            .iter()
+            .map(|(a, _, _)| {
+                json!({"location": evidence_rel(state_dir, self.run, &a.location), "digest": a.digest, "size_bytes": a.size_bytes})
+            })
+            .collect()
+    }
+
+    /// The project-side write of the copies.
+    fn keep(&self) -> Result<(), ForgeError> {
+        if self.copies.is_empty() {
+            return Ok(());
+        }
+        let dir = evidence_dir(self.project, self.run)?;
+        for (a, bytes, copy) in &self.copies {
+            if *copy {
+                write_atomic(&dir, &a.location, bytes)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Checks every `kind: local` reference, then copies the sources (REQ-REPORT-010). A file
 /// that does not hash to its declared digest or size is refused before anything is copied.
 pub fn preserve_local(project: &Path, p: &ReportPayload) -> Result<Vec<Value>, ForgeError> {
+    let local = check_local(project, p)?;
+    local.keep()?;
+    Ok(local.listed())
+}
+
+/// The checking half of [`preserve_local`]: reads only.
+fn check_local<'a>(project: &'a Path, p: &'a ReportPayload) -> Result<LocalCopies<'a>, ForgeError> {
     let bad = |why: &str| ForgeError::invalid(format!("invalid artifact reference: {why}"));
-    let local: Vec<&ArtifactRef> = p
-        .artifacts
-        .iter()
-        .filter(|a| a.kind == ArtifactKind::Local)
-        .collect();
-    if local.is_empty() {
-        return Ok(Vec::new());
-    }
     let target_dir = crate::state_root::path(project, "evidence").join(&p.stable_run_id);
     let mut copies = Vec::new();
-    for a in &local {
+    for a in p.artifacts.iter().filter(|a| a.kind == ArtifactKind::Local) {
         let from = match &a.source {
             Some(s) => {
                 let sp = Path::new(s);
@@ -565,15 +599,11 @@ pub fn preserve_local(project: &Path, p: &ReportPayload) -> Result<Vec<Value>, F
         }
         copies.push((a, bytes, a.source.is_some()));
     }
-    let dir = evidence_dir(project, &p.stable_run_id)?;
-    let mut out = Vec::new();
-    for (a, bytes, copy) in copies {
-        if copy {
-            write_atomic(&dir, &a.location, &bytes)?;
-        }
-        out.push(json!({"location": evidence_rel(crate::state_root::dir(project), &p.stable_run_id, &a.location), "digest": a.digest, "size_bytes": a.size_bytes}));
-    }
-    Ok(out)
+    Ok(LocalCopies {
+        project,
+        run: &p.stable_run_id,
+        copies,
+    })
 }
 
 /// The publication history of one run on one Issue, oldest first.
@@ -672,137 +702,69 @@ fn publish_with<T: Transport, C: Clock>(
     let body_digest = crate::digest(body.as_bytes());
     let run = payload.stable_run_id.as_str();
     let marker = outbox::report_marker(run);
-    let preserved = preserve_local(project, payload)?;
-
-    // Re-read the Issue and repository: the number alone is never a key (07-A).
+    // SPEC-20261127-home-write-check REQ-32, REQ-33: asked before the first project-side write
+    // of this path, the copy of a local artifact. A switched outbox on a refused HOME has
+    // nothing written until it is known whether this run saves an entry.
+    let refused = outbox::check_switched(project)?;
+    let local = check_local(project, payload)?;
+    if refused.is_none() {
+        local.keep()?;
+    }
+    let preserved = local.listed();
     let repo_url = format!("{API}/repos/{}/{}", issue.owner, issue.repo);
-    let repo = client.get(&repo_url, None)?.body.unwrap_or(Value::Null);
-    let got = client
-        .get(&format!("{repo_url}/issues/{}", issue.number), None)?
-        .body
-        .unwrap_or(Value::Null);
-    if repo["id"].as_i64() != Some(issue.repository_id)
-        || got["id"].as_i64() != Some(issue.id)
-        || got["node_id"].as_str() != Some(issue.node_id.as_str())
-    {
-        return Err(ForgeError::of(
-            "conflict",
-            "conflict in issue reference: the repository or Issue no longer matches the ExternalRef; nothing published",
-        ));
+    let decided = decide(
+        project,
+        &issue,
+        &repo_url,
+        &marker,
+        &body_digest,
+        client,
+        ignored,
+    );
+    if let Some(refusal) = refused {
+        if matches!(&decided, Ok(d) if d.saves_entry()) {
+            return Err(refusal);
+        }
+        // No entry is saved: keep what a passing HOME keeps, and answer as there.
+        local.keep()?;
     }
-
-    // Every comment page, without `since` (REQ-REPORT-004); bodies reduced to digests at once.
-    let project_page = |r: &HttpResponse| {
-        let items: Vec<Value> = r
-            .body
-            .as_ref()
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .map(|c| {
-                        let b = c["body"].as_str().unwrap_or("");
-                        let is_marker = b.lines().next() == Some(marker.as_str());
-                        // The body stays a digest; only the marker line itself is kept, so a
-                        // comment a non-member wrote can be named (Issue #3052).
-                        json!({"id": c["id"], "node_id": c["node_id"], "html_url": c["html_url"],
-                               "updated_at": c["updated_at"],
-                               "author_association": c["author_association"],
-                               "body": if is_marker { b.lines().next().unwrap_or("") } else { "" },
-                               "marker": is_marker,
-                               "body_digest": crate::digest(b.as_bytes())})
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        json!({"items": items, "next": next_link(r.header("link"))})
-    };
-    let (mut comments, _) = client.pages(
-        format!("{repo_url}/issues/{}/comments?per_page=100", issue.number),
-        &project_page,
-    )?;
-    ignored.merge(crate::comment_authority::retain_rest(&mut comments));
-    let marked: Vec<&Value> = comments
-        .iter()
-        .filter(|c| c["marker"] == json!(true))
-        .collect();
-    if marked.len() > 1 {
-        return Err(ForgeError::of(
-            "conflict",
-            "conflict in report comment: more than one comment carries this run marker; nothing changed",
-        ));
-    }
-
-    let scope = format!("{}.{}", issue.owner, issue.repo);
-    let number = issue.number.to_string();
-    let hist = history(project, &scope, &number)?;
-    let confirmed = last_confirmed(&hist);
-    let unknown_digest = pending(&hist);
+    let Decision { landed, next } = decided?;
     let now = || format_utc(client.clock.now());
-
-    // Decide PATCH, POST or nothing. With a write of unknown outcome pending, the remote body
-    // tells which happened: the intended body (it landed: confirm it), the last confirmed body
-    // (it did not land: write again), or anything else (someone edited it: conflict).
-    let mut deleted: Option<i64> = None;
-    let mut superseded: Option<String> = None;
-    let remote_digest = marked
-        .first()
-        .and_then(|c| c["body_digest"].as_str())
-        .map(str::to_string);
-    let current: Option<String> = match (&remote_digest, &unknown_digest, &confirmed) {
-        (Some(r), Some(p), _) if r == p => {
-            if let Some(mut e) = hist.last().cloned() {
-                e.advance(OutboxState::Confirmed, Phase {
-                    at: now(),
-                    detail: json!({"comment_id": marked[0]["id"], "body_digest": p, "via": "marker"}),
-                })?;
-                outbox::save(project, &e)?;
-            }
-            Some(p.clone())
+    if let Some(e) = &landed {
+        outbox::save(project, e)?;
+    }
+    let (target, deleted, superseded, op_id) = match next {
+        Next::Unchanged(c) => {
+            return Ok(
+                json!({"schema_version": 1, "stable_run_id": run, "action": "unchanged",
+                "comment": {"id": c["id"], "node_id": c["node_id"], "html_url": c["html_url"]},
+                "body_digest": body_digest, "body_chars": body.chars().count(), "limits": limits(payload), "artifacts": preserved}),
+            );
         }
-        (Some(r), Some(_), Some((_, d))) if r == d => {
-            superseded = hist.last().map(|e| e.op_id.clone());
-            Some(d.clone())
-        }
-        (Some(r), None, Some((_, d))) if r == d => Some(d.clone()),
-        _ => None,
-    };
-    let target: Option<&Value> = match (marked.first(), &current, &confirmed) {
-        (Some(c), Some(d), _) => {
-            if d == &body_digest {
-                return Ok(
-                    json!({"schema_version": 1, "stable_run_id": run, "action": "unchanged",
-                    "comment": {"id": c["id"], "node_id": c["node_id"], "html_url": c["html_url"]},
-                    "body_digest": body_digest, "body_chars": body.chars().count(), "limits": limits(payload), "artifacts": preserved}),
-                );
-            }
-            Some(c)
-        }
-        (Some(_), None, _) => {
+        Next::Edited => {
             let proposal = save_proposal(project, run, &body)?;
             return Err(ForgeError::of(
                 "conflict",
                 format!("conflict in report comment: it was edited since this machine last published it (or was never published from here); nothing overwritten, proposal saved at {proposal}"),
             ));
         }
-        (None, _, Some((id, _))) if unknown_digest.is_none() => {
-            // Someone deleted the comment: record that, then create it again.
-            deleted = *id;
-            None
-        }
-        (None, _, _) => None,
+        Next::Send {
+            target,
+            deleted,
+            superseded,
+            op_id,
+        } => (target, deleted, superseded, op_id),
     };
 
-    let attempt = hist.len() as u32 + 1;
-    let op_id = outbox::op_id(OPERATION, &scope, &number, attempt)?;
     let mut entry = OutboxEntry::new(&op_id, &marker);
     entry.advance(OutboxState::Publishing, Phase {
         at: now(),
-        detail: json!({"body_digest": body_digest, "comment_id": target.map(|c| c["id"].clone()),
+        detail: json!({"body_digest": body_digest, "comment_id": target.as_ref().map(|c| c["id"].clone()),
                        "observed_deleted": deleted, "supersedes": superseded,
                        "method": if target.is_some() { "PATCH" } else { "POST" }}),
     })?;
     outbox::save(project, &entry)?;
-    let request = match target {
+    let request = match &target {
         Some(c) => HttpRequest::new("PATCH", format!("{repo_url}/issues/comments/{}", c["id"]))
             .with_body(json!({"body": body})),
         None => HttpRequest::new(
@@ -903,6 +865,154 @@ fn publish_with<T: Transport, C: Clock>(
         "comment": {"id": confirm["id"], "node_id": confirm["node_id"], "html_url": confirm["html_url"]},
         "body_digest": body_digest, "body_chars": body.chars().count(), "limits": limits(payload), "op_id": op_id,
         "observed_deleted": deleted, "artifacts": preserved}))
+}
+
+/// What one report has to do, found without writing anything.
+struct Decision {
+    /// A write of unknown outcome that the remote shows as landed: its entry, to be saved.
+    landed: Option<OutboxEntry>,
+    next: Next,
+}
+
+enum Next {
+    /// The comment already says this.
+    Unchanged(Value),
+    /// The comment is not what this machine published: a proposal is saved instead.
+    Edited,
+    /// A new entry, then a PATCH of `target` or a POST.
+    Send {
+        target: Option<Value>,
+        deleted: Option<i64>,
+        superseded: Option<String>,
+        op_id: String,
+    },
+}
+
+impl Decision {
+    fn saves_entry(&self) -> bool {
+        self.landed.is_some() || matches!(self.next, Next::Send { .. })
+    }
+}
+
+/// Re-reads the Issue, its comments and the outbox. Reads only.
+fn decide<T: Transport, C: Clock>(
+    project: &Path,
+    issue: &IssueRef,
+    repo_url: &str,
+    marker: &str,
+    body_digest: &str,
+    client: &Client<'_, T, C>,
+    ignored: &mut crate::comment_authority::Dropped,
+) -> Result<Decision, ForgeError> {
+    // Re-read the Issue and repository: the number alone is never a key (07-A).
+    let repo = client.get(repo_url, None)?.body.unwrap_or(Value::Null);
+    let got = client
+        .get(&format!("{repo_url}/issues/{}", issue.number), None)?
+        .body
+        .unwrap_or(Value::Null);
+    if repo["id"].as_i64() != Some(issue.repository_id)
+        || got["id"].as_i64() != Some(issue.id)
+        || got["node_id"].as_str() != Some(issue.node_id.as_str())
+    {
+        return Err(ForgeError::of(
+            "conflict",
+            "conflict in issue reference: the repository or Issue no longer matches the ExternalRef; nothing published",
+        ));
+    }
+
+    // Every comment page, without `since` (REQ-REPORT-004); bodies reduced to digests at once.
+    let project_page = |r: &HttpResponse| {
+        let items: Vec<Value> = r
+            .body
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|c| {
+                        let b = c["body"].as_str().unwrap_or("");
+                        let is_marker = b.lines().next() == Some(marker);
+                        // The body stays a digest; only the marker line itself is kept, so a
+                        // comment a non-member wrote can be named (Issue #3052).
+                        json!({"id": c["id"], "node_id": c["node_id"], "html_url": c["html_url"],
+                               "updated_at": c["updated_at"],
+                               "author_association": c["author_association"],
+                               "body": if is_marker { b.lines().next().unwrap_or("") } else { "" },
+                               "marker": is_marker,
+                               "body_digest": crate::digest(b.as_bytes())})
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        json!({"items": items, "next": next_link(r.header("link"))})
+    };
+    let (mut comments, _) = client.pages(
+        format!("{repo_url}/issues/{}/comments?per_page=100", issue.number),
+        &project_page,
+    )?;
+    ignored.merge(crate::comment_authority::retain_rest(&mut comments));
+    let marked: Vec<&Value> = comments
+        .iter()
+        .filter(|c| c["marker"] == json!(true))
+        .collect();
+    if marked.len() > 1 {
+        return Err(ForgeError::of(
+            "conflict",
+            "conflict in report comment: more than one comment carries this run marker; nothing changed",
+        ));
+    }
+
+    let scope = format!("{}.{}", issue.owner, issue.repo);
+    let number = issue.number.to_string();
+    let hist = history(project, &scope, &number)?;
+    let confirmed = last_confirmed(&hist);
+    let unknown_digest = pending(&hist);
+    let now = || format_utc(client.clock.now());
+
+    // Decide PATCH, POST or nothing. With a write of unknown outcome pending, the remote body
+    // tells which happened: the intended body (it landed: confirm it), the last confirmed body
+    // (it did not land: write again), or anything else (someone edited it: conflict).
+    let mut superseded: Option<String> = None;
+    let mut landed: Option<OutboxEntry> = None;
+    let remote_digest = marked
+        .first()
+        .and_then(|c| c["body_digest"].as_str())
+        .map(str::to_string);
+    let current: Option<String> = match (&remote_digest, &unknown_digest, &confirmed) {
+        (Some(r), Some(p), _) if r == p => {
+            if let Some(mut e) = hist.last().cloned() {
+                e.advance(OutboxState::Confirmed, Phase {
+                    at: now(),
+                    detail: json!({"comment_id": marked[0]["id"], "body_digest": p, "via": "marker"}),
+                })?;
+                landed = Some(e);
+            }
+            Some(p.clone())
+        }
+        (Some(r), Some(_), Some((_, d))) if r == d => {
+            superseded = hist.last().map(|e| e.op_id.clone());
+            Some(d.clone())
+        }
+        (Some(r), None, Some((_, d))) if r == d => Some(d.clone()),
+        _ => None,
+    };
+    let next = match (marked.first(), &current, &confirmed) {
+        (Some(c), Some(d), _) if d == body_digest => Next::Unchanged((*c).clone()),
+        (Some(_), None, _) => Next::Edited,
+        (first, _, last) => {
+            // Someone deleted the comment: record that, then create it again.
+            let deleted = match (first, last, &unknown_digest) {
+                (None, Some((id, _)), None) => *id,
+                _ => None,
+            };
+            Next::Send {
+                target: first.map(|c| (*c).clone()),
+                deleted,
+                superseded,
+                op_id: outbox::op_id(OPERATION, &scope, &number, hist.len() as u32 + 1)?,
+            }
+        }
+    };
+    Ok(Decision { landed, next })
 }
 
 /// CLI entry (`forge.report`): errors are their messages.
