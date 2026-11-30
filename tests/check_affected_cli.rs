@@ -37,6 +37,12 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "README.md", "x\n");
+        // The check reads the crate's names from the checked tree.
+        put(
+            p,
+            "Cargo.toml",
+            "[package]\nname = \"moai-cli\"\n\n[[bin]]\nname = \"moai-cli\"\npath = \"src/main.rs\"\n",
+        );
         put(p, "src/update_models.rs", "// a\n");
         put(p, "src/ops/alpha.rs", "// a\n");
         put(p, "tests/update_command_cli.rs", "fn main() {}\n");

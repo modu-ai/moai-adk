@@ -249,15 +249,15 @@ fn spaced(why: &str) -> String {
 const EVER: [&str; 2] = ["moai", "moai-cli"];
 
 /// `t` under the names the checked tree declares now: its binary id is `<package>`,
-/// `<package>::<target>` or `<package>::bin/<binary>`. `None` for an id of another package.
-fn current_id(t: &TestName, names: &CrateNames) -> Option<TestName> {
+/// `<package>::<target>` or `<package>::bin/<binary>`. An id of another package stays as it is.
+fn current_id(t: &TestName, names: &CrateNames) -> TestName {
     let same = |was: &str, now: &str| was == now || (EVER.contains(&was) && EVER.contains(&now));
     let (package, target) = match t.binary.split_once("::") {
         Some((package, target)) => (package, Some(target)),
         None => (t.binary.as_str(), None),
     };
     if !same(package, &names.package) {
-        return None;
+        return t.clone();
     }
     let mut binary = names.package.clone();
     if let Some(target) = target {
@@ -270,10 +270,10 @@ fn current_id(t: &TestName, names: &CrateNames) -> Option<TestName> {
             _ => binary.push_str(target),
         }
     }
-    Some(TestName {
+    TestName {
         binary,
         name: t.name.clone(),
-    })
+    }
 }
 
 /// Decide what this run does about the earlier run. `pick` is the selection the run uses, `full`
@@ -316,7 +316,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
         .iter()
         .map(|t| {
             let plain = plain_name(&t.name) && plain_binary(&t.binary);
-            current_id(t, &names).filter(|_| plain)
+            plain.then(|| current_id(t, &names))
         })
         .collect();
     let Some(failed) = failed else {
