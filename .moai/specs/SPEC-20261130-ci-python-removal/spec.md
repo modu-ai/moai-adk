@@ -21,8 +21,8 @@ created: 2026-11-30
 | 파일 | 하는 일 | 대신하는 것 |
 | --- | --- | --- |
 | `tools/ci_scope.py` | 일반 PR 의 macOS 생략과 docs-only 생략을 판정해요 | 판정을 없애요: 늘 전체 matrix, 전체 검사(D-2) |
-| `tools/ci_superseded.py` | 취소된 push run 이 새 run 에 밀려난 것인지 판정해요 | `moai ci-superseded` |
-| `tools/candidate_summary.py` | candidate 의 세 타깃 판정이에요 | `moai candidate-summary` |
+| `tools/ci_superseded.py` | 취소된 push run 이 새 run 에 밀려난 것인지 판정해요 | `moai gate-ci-superseded` |
+| `tools/candidate_summary.py` | candidate 의 세 타깃 판정이에요 | `moai gate-candidate-summary` |
 | `tests/ci_scope_test.py` (47) | 분류표·matrix 결정 스크립트·워크플로 모양 | 남는 보호는 `tests/card/release_pr_three_os.rs`. 분류표 사례는 기능과 함께 버려요 |
 | `tests/ci_superseded_test.py` (13) | 위 도구의 테스트 | `tests/workflow_ci_steps.rs` |
 | `tests/candidate_summary_test.py` (12) | 위 도구의 테스트 | `tests/workflow_ci_steps.rs` |
@@ -34,8 +34,8 @@ created: 2026-11-30
 
 - `ci.yml` `targets`: 파일 목록 API 와 분류기를 부르는 분기를 없애고 matrix 는 늘 전체예요. `release` 출력은 남아요.
 - `ci.yml` `check`·`windows-build`: "Scope (docs-only detection)" 단계를 없애고 `CI_SCOPE` 는 `full` 이에요. `tests/local_check_test.py` 가 "Check set" 의 `docs-only` 분기를 글로 고정해서 그 분기는 남아요(Python 파일은 고치지 않아요).
-- `ci.yml` `ci-verdict`: `python3 -I tools/ci_superseded.py` → checkout 한 트리에서 빌드한 `moai ci-superseded`.
-- `candidate.yml` Verdict: `python3 tools/candidate_summary.py` → 같은 방식의 `moai candidate-summary`.
+- `ci.yml` `ci-verdict`: `python3 -I tools/ci_superseded.py` → checkout 한 트리에서 빌드한 `moai gate-ci-superseded`.
+- `candidate.yml` Verdict: `python3 tools/candidate_summary.py` → 같은 방식의 `moai gate-candidate-summary`.
 - `audit-gate.yml`: `python3 -c` 두 줄 → `jq`. 이 job 은 이미 base 커밋의 `moai` 를 빌드해요.
 - `ci.yml`, `candidate-target.yml`: 요약 줄의 `python --version` 을 빼요.
 
@@ -58,12 +58,12 @@ created: 2026-11-30
 - REQ-3: The workflow `ci.yml` shall run the full target matrix and the full check scope on every run.
 - REQ-4: When the audit gate step reads the gate's answer, the step shall post the same commit status and end with the same exit code as before.
 - REQ-5 (REQ-4): IF the gate's answer is empty, is not JSON, is not `ok` or names no state, THEN the audit gate step shall post a failure status and exit non-zero.
-- REQ-6: When the candidate verdict job runs, `moai candidate-summary` shall report the same verdict as the removed script for the same inputs.
-- REQ-7 (REQ-6): IF the needs record is missing or unreadable, or a target is not a success with tests run on the expected commit, THEN `moai candidate-summary` shall report FAIL and exit 1.
-- REQ-8: When the `ci-verdict` job reads a cancelled push run, `moai ci-superseded` shall write `state=superseded` only in the replaced-wait case that the removed script accepts.
-- REQ-9 (REQ-8): IF the jobs or their annotations cannot be read, THEN `moai ci-superseded` shall write no state and exit 2.
+- REQ-6: When the candidate verdict job runs, `moai gate-candidate-summary` shall report the same verdict as the removed script for the same inputs.
+- REQ-7 (REQ-6): IF the needs record is missing or unreadable, or a target is not a success with tests run on the expected commit, THEN `moai gate-candidate-summary` shall report FAIL and exit 1.
+- REQ-8: When the `ci-verdict` job reads a cancelled push run, `moai gate-ci-superseded` shall write `state=superseded` only in the replaced-wait case that the removed script accepts.
+- REQ-9 (REQ-8): IF the jobs or their annotations cannot be read, THEN `moai gate-ci-superseded` shall write no state and exit 2.
 - REQ-10: The Rust tests shall hold every protection of the deleted tests that still applies after this change.
-- REQ-11: The gate lists `gate::TIER2_PREFIXES` and `tools/protected_checks.json` shall name the Rust sources that make the two verdicts while keeping every entry they have.
+- REQ-11: The change shall cover every new source file of the two verdicts in all three checker lists while keeping every entry those lists have.
 - REQ-12: The change shall leave `check-guard.yml`, `tools/check_guard.py`, `moai-label-sync.yml`, `release.yml` and `tools/local_check.sh` as they are.
 
 ## Acceptance
@@ -82,7 +82,7 @@ created: 2026-11-30
   verify: `cargo nextest run --locked --offline --test workflow_ci_steps -E 'test(/^superseded_/)'`
 - AC-7 (REQ-10): smoke 단계 보호를 Rust 테스트가 확인하고, Result 에 삭제 테스트의 사례별 대응표(Rust 테스트 또는 버린 이유)가 있어요.
   verify: `cargo nextest run --locked --offline --test workflow_ci_steps -E 'test(/^smoke_/)'`
-- AC-8 (REQ-11): 새 판정 소스가 두 게이트 목록에 있고 지금 있는 항목은 그대로예요.
+- AC-8 (REQ-11): 새 소스 네 파일(`src/gate_ci_superseded.rs`, `src/gate_candidate_summary.rs`, `src/ops/gate_ci_superseded.rs`, `src/ops/gate_candidate_summary.rs`)이 보호 목록, tier 2 접두어, `checker-changes` 트리거에 모두 덮이고, 세 목록의 지금 항목은 그대로예요.
   verify: `cargo nextest run --locked --offline --test protected_paths_one_list --test workflow_ci_steps -E 'binary(protected_paths_one_list) | test(/^gate_/)'`
 - AC-9 (REQ-12): 다섯 파일의 diff 가 비어 있어요.
   verify: manual: `git diff <base>..<head> -- .github/workflows/check-guard.yml tools/check_guard.py .github/workflows/moai-label-sync.yml .github/workflows/release.yml tools/local_check.sh`
@@ -95,8 +95,8 @@ created: 2026-11-30
 
 - write: `.github/workflows/ci.yml`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-target.yml`, `.github/workflows/audit-gate.yml`
 - write: `tools/ci_scope.py`, `tools/ci_superseded.py`, `tools/candidate_summary.py`, `tests/ci_scope_test.py`, `tests/ci_superseded_test.py`, `tests/candidate_summary_test.py`, `tests/ci_smoke_step_test.py`
-- write: `src/ci_superseded.rs`, `src/candidate_summary.rs`, `src/ops/ci_superseded.rs`, `src/ops/candidate_summary.rs`, `src/main.rs`, `src/gate.rs`
-- write: `docs/design-review/appendix/operations/ci_superseded.md`, `docs/design-review/appendix/operations/candidate_summary.md`, `docs/design-review/appendix/operations/check.md`, `docs/ci-rc-ci-spec.md`
+- write: `src/gate_ci_superseded.rs`, `src/gate_candidate_summary.rs`, `src/ops/gate_ci_superseded.rs`, `src/ops/gate_candidate_summary.rs`
+- write: `docs/design-review/appendix/operations/gate_ci_superseded.md`, `docs/design-review/appendix/operations/gate_candidate_summary.md`, `docs/design-review/appendix/operations/check.md`, `docs/ci-rc-ci-spec.md`
 - write: `tests/workflow_ci_steps.rs`, `tests/audit_gate_cli.rs`, `tests/card/release_pr_three_os.rs`, `tests/test_area_layout.rs`, `tests/review_checklist_cli.rs`, `tests/fixtures/ci_superseded/`
 - write: `tools/protected_checks.json`, `tools/review_checklist.json`, `docs/rule-history.md`
 - write: `.moai/specs/SPEC-20261130-ci-python-removal/`
@@ -106,9 +106,9 @@ created: 2026-11-30
 ## Plan
 
 1. 사용자 승인(tier 2).
-2. 선행 두 가지를 확인해요: GitHub 설정 테스트 조각이 랜딩됐고(D-1), `ci.yml` 을 잡고 있는 다른 카드(이름 `moai-cli` 제거 작업)가 놓았어요. 그 tip 에서 워크트리를 새로 만들고 줄 번호를 다시 읽어요. 선행 조각이 만든 Rust 설정 테스트가 이 조각이 바꾸는 문자열을 고정하면 Scope 의 write 에 그 파일을 더해요.
+2. 선행 두 가지를 확인해요: GitHub 설정 테스트 조각이 랜딩됐고(D-1), `ci.yml` 과 `docs/ci-rc-ci-spec.md` 를 잡고 있는 다른 카드(이름 `moai-cli` 제거 작업)가 놓았어요. 그 tip 에서 워크트리를 새로 만들고 줄 번호를 다시 읽어요. 선행 조각이 만든 Rust 설정 테스트가 이 조각이 바꾸는 문자열을 고정하면 Scope 의 write 에 그 파일을 더해요.
 3. RED: `tests/workflow_ci_steps.rs` 를 써요. 워크플로의 `run:` 블록을 읽어 가짜 `gh` 와 실제 `jq` 로 돌려요. `tests/audit_gate_cli.rs` 의 `real_python3()` 는 "불리면 실패" 가짜로 바꿔요. `audit-gate.yml` 의 `jq` 는 `jq -r` 이어야 해요. `-r` 이 없으면 state 가 따옴표 붙은 `"pass"` 가 되어 통과한 head 에도 failure 가 올라가요. 값이 없으면 빈 줄이 되게 `// empty` 를 쓰고 `|| true` 를 남겨요.
-4. `moai ci-superseded`·`moai candidate-summary` 를 더해요(도움말·운영 문서·게이트 목록 포함).
+4. `moai gate-ci-superseded`·`moai gate-candidate-summary` 를 더해요(도움말·운영 문서·게이트 목록 포함).
 5. 워크플로를 바꾸고 7개 파일을 지우고 표·목록·문서·핀을 고쳐요(`rule-history.md` 의 지운 테스트 이름, `review_checklist.json`, `repo_scans.json` 의 `ci-scope-docs-paths` 규칙).
 6. 낡아 보이는 `ci_scope_test.py` 두 사례(L851, L859-861 이 지금 `ci.yml` 글과 달라요. 실행하지 않았어요)는 그대로 옮기지 않고 지금 글에 맞춰 대응표에 적어요.
 7. 새 guard 테스트마다 뮤턴트를 돌려 `guard-mutant:` 줄을 적고, fail-closed 위험 경로(깨진 입력, 읽기 실패)를 실제 단계 스크립트로 돌린 기록을 READY 에 적어요.
@@ -118,13 +118,13 @@ created: 2026-11-30
 
 ## Risks
 
-- `ci.yml` 은 지금 다른 카드(C 번호는 카드 노트에 적었어요)가 잡고 있어요. 놓기 전에는 구현을 시작할 수 없고 줄 번호가 바뀔 수 있어요.
+- `ci.yml` 과 `docs/ci-rc-ci-spec.md` 는 지금 다른 카드(번호는 카드 노트에 적었어요)가 잡고 있어요. 놓기 전에는 구현을 시작할 수 없고 줄 번호가 바뀔 수 있어요.
+- `docs/design-review/appendix/operations/check.md` 는 검토 중인 다른 카드가 고쳤을 수 있어 구현 전 tip 에서 다시 읽어요.
 - D-2: 일반 PR 도 macOS 까지 돌고 docs-only 커밋도 전체 검사를 해요. CI 사용 시간이 늘 수 있어요(얼마인지는 재지 않았어요).
 - D-3: 저장소 전용 판정 두 개가 배포되는 `moai` 바이너리에 들어가요. `ci-verdict` 와 candidate Verdict job 에 toolchain 과 `cargo build` 가 생겨요. 두 job 은 push run 이 취소됐을 때와 `candidate/**` push 때만 돌아요.
 - 새 테스트는 `jq` 가 필요해요. 이 Mac 에는 `/usr/bin/jq` 가 있고, runner 이미지 목록에도 있어요(읽기만). Unix 전용 테스트로 둬요.
 - 이 head 가 배포 PR 에 들어가면 PR 본문에 `audit-tier: 2` 를 적어야 해요.
 - 워크플로 변경은 다음 릴리스 PR 의 실제 run 에서 처음 확인돼요.
-- D-2 기본안이면 "Check set" 의 `docs-only` 분기는 닿지 않는 코드로 남아요. `tests/local_check_test.py` 가 그 글을 고정해서예요. 그 테스트를 지우는 마지막 조각에서 분기도 같이 지워야 해요.
 
 ## Decisions
 
@@ -132,12 +132,13 @@ created: 2026-11-30
 | --- | --- | --- | --- |
 | D-1 | 기본안: GitHub 설정 테스트 조각을 이 조각보다 먼저 해요. 다른 안: 그 테스트 이식을 이 SPEC 에 합쳐요 | `tests/github_assets_test.py` 가 이 조각이 바꾸는 워크플로 줄을 글로 고정하고 `candidate_summary.py` 를 import 해요. Python 파일은 고치지 않고 지우기만 해요. 먼저 하는 조각은 `ci.yml` 을 안 고쳐서 지금 막혀 있지 않아요. 앞서 정한 "CI 조각 먼저" 순서의 일부를 바꿔서 리더가 정해요 | 합치기로 하면 이 SPEC 의 범위와 인수 기준을 늘려 다시 승인받아요 |
 | D-2 | 기본안: `ci_scope` 분류를 없애고 늘 전체 matrix 와 전체 검사를 해요. 다른 안: (가) `moai ci-scope` 를 job 마다 빌드해서 써요 (나) 그 명령이 든 릴리스 바이너리를 내려받아 써요 (다) `jq` 와 데이터 파일로 판정해요 | 분류는 일반 PR 과 docs-only 커밋에서만 일을 줄여요. `v2026.11.0` 대상 PR 은 2026-11-20 이후 없어요(`gh pr list`, 2026-11-30). (가) 는 `targets`(제한 5분, 빌드 없음)와 검사 job 의 앞부분에 빌드가 필요하고, (나) 는 릴리스가 한 번 먼저 나가야 하고, (다) 는 도구를 Rust 로 두라는 지시와 맞지 않아요. 없애면 게이트는 더 엄격해져요. 앞서 정한 docs-only 생략(#2527)과 플랫폼 matrix(#2554 U10)를 되돌리는 선택이라 사용자가 골라요 | 도구·테스트·워크플로를 git 에서 되살려요 |
-| D-3 | 기본안: `ci_superseded` 와 `candidate_summary` 는 `moai` 명령으로 옮겨요. 다른 안: 워크플로 안의 `gh api`+`jq` 로 바꿔요 | 목록의 판정(inventory)과 리더 결정 8794 가 `moai` 명령이고, 사용자 지시는 Rust 로 바꾸는 거예요. `jq` 안은 빌드와 제품 명령이 늘지 않지만 판정 로직이 Rust 밖에 남아요 | 명령을 지우고 단계를 되돌려요 |
+| D-3 | 기본안: `ci_superseded` 와 `candidate_summary` 는 `moai` 명령으로 옮겨요. 다른 안: 워크플로 안의 `gh api`+`jq` 로 바꿔요 | 목록의 판정(inventory)과 리더 결정 8794 가 `moai` 명령이고, 사용자 지시는 Rust 로 바꾸는 거예요. `jq` 안은 빌드와 제품 명령이 늘지 않지만 판정 로직이 Rust 밖에 남아요. 이름이 `gate-` 로 시작하면 소스가 기존 보호(`src/gate*.rs`, `src/gate`, `src/ops/gate`) 아래라 `gate.rs` 와 skill 문서를 안 고쳐요. 명령 파일 두 개는 보호 목록에, 네 파일은 `checker-changes` 트리거에 더해요 | 명령을 지우고 단계를 되돌려요 |
 | D-4 | `audit-gate.yml` 의 JSON 읽기는 `jq` 로 해요 | 필드 두 개를 꺼내는 셸 연결이에요. 이 job 이 빌드하는 `moai` 는 base 커밋이라 새 선택지를 넣어도 다음 릴리스까지 없어요 | 두 줄을 되돌려요 |
 | D-5 | 기본안: `moai-label-sync.yml` 은 뒤 조각에서 해요. 다른 안: 지금 옮기거나 워크플로를 없애요 | `labels.yml` 은 `jq` 로 못 읽어요. `moai labels-apply` 는 PATCH 도 해서 만들기만 하는 이 워크플로와 같지 않아요. `labels-plan` 출력과 비교는 하지 않았어요 | 이 SPEC 은 그 파일을 건드리지 않아요 |
-| D-6 | 지우는 `tools/ci_scope.py` 의 게이트 목록 항목(`gate.rs`, `protected_checks.json`)은 남겨요 | 게이트 목록을 줄이지 않아요 | 항목을 지워요 |
+| D-6 | 지우는 `tools/ci_scope.py` 의 목록 항목(`gate.rs`, `protected_checks.json`, `checker-changes` 트리거)은 남겨요 | 게이트 목록을 줄이지 않아요. 항목의 파일이 있는지 보는 검사는 `protected_paths_one_list` 에 없어요(읽어 확인) | 항목을 지워요 |
 | D-7 | 기본안: `review_checklist.json` 의 머지 차단 규칙 "docs/ 를 읽는 테스트는 `ci_scope.py` 에 deny" 를 지워요. 다른 안: 문구만 바꿔 남겨요 | D-2 를 고르면 docs-only 생략이 없어져 규칙이 지키는 것이 없어져요. 차단 규칙을 빼는 일이라 승인에 넣어요 | 규칙 한 줄을 되살려요 |
-| D-8 | SPEC 하나, 랜딩 한 번이에요. 다른 안: `audit-gate.yml` 만 다루는 SPEC 을 먼저 나눠요 | `sdd` 규칙은 SPEC 하나가 랜딩 하나예요. 나누면 `audit-gate.yml` 은 선행 없이 갈 수 있지만 승인이 두 번이에요 | SPEC 을 나눠 다시 승인받아요 |
+| D-8 | SPEC 하나, 랜딩 한 번이에요. 다른 안: `audit-gate.yml` 만 다루는 SPEC 을 먼저 나눠요(`parent` 로 연결) | `internal/sdd.md` 1항: "One SPEC = one branch … = one landing". `audit-gate.yml` 만 D-1 과 `ci.yml` 보유자를 안 기다려요. 나누면 먼저 갈 수 있지만 승인이 두 번이에요 | SPEC 을 나눠 다시 승인받아요 |
+| D-9 | D-2 기본안이면 "Check set" 의 `docs-only` 분기를 닿지 않는 코드로 남기고, `tests/local_check_test.py` 를 지우는 마지막 조각에서 같이 지워요 | 그 Python 테스트가 분기 글을 고정하고, Python 파일은 고치지 않아요 | 그 테스트를 이 조각에서 지우고 보호를 옮기면 분기도 지울 수 있어요 |
 
 ## Interview
 
