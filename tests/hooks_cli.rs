@@ -1300,10 +1300,11 @@ fn claude_runs_the_preflight_guard() {
         .as_str()
         .unwrap()
         .contains("claim-verify"));
-    // The tools the engine guards (hook_engine::capabilities("claude")).
+    // The tools the engine guards: the command and write guards, and the three read tools of the
+    // forbidden_paths judgment (SPEC-20261130-forbidden-path-hook AC-21).
     assert_eq!(
         pre[1]["matcher"],
-        json!("Bash|Write|Edit|MultiEdit|NotebookEdit")
+        json!("Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob")
     );
     let command = pre[1]["hooks"][0]["command"].as_str().unwrap();
     assert_eq!(

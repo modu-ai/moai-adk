@@ -1611,3 +1611,197 @@ fn fp_incident_grep_v() {
         ],
     );
 }
+
+// ---- the generated hook set (AC-23 to AC-25) ----
+
+const SETTINGS: &str = ".claude/settings.json";
+
+/// A PATH whose first `moai` is this build, which a plan that rewrites an installed set needs.
+fn path_with_this_build() -> String {
+    let dir = Path::new(common::MOAI_BIN).parent().unwrap();
+    format!("{}:/usr/bin:/bin", dir.display())
+}
+
+fn hooks_command(home: &TempHome, project: &Path, verb: &str, more: &[&str]) -> Output {
+    let mut args = vec![verb, project.to_str().unwrap(), "--host", "claude"];
+    args.extend(more);
+    home.command(&args)
+        .current_dir(project)
+        .env("PATH", path_with_this_build())
+        .output()
+        .unwrap()
+}
+
+fn hooks_plan(home: &TempHome, project: &Path) -> Value {
+    let out = hooks_command(home, project, "hooks-plan", &[]);
+    assert!(out.status.success(), "hooks-plan refused: {}", said(&out));
+    common::cli::ok_result(&out)
+}
+
+fn hooks_apply(home: &TempHome, project: &Path, plan: &Value) -> Output {
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let more = [
+        "--plan-digest",
+        digest,
+        "--permission-reference",
+        "fixture-approved",
+    ];
+    hooks_command(home, project, "hooks-apply", &more)
+}
+
+fn receipt_file(project: &Path) -> PathBuf {
+    moai_cli::state_root::path(project, "manifests").join("claude-settings.json")
+}
+
+/// A git project that holds the hook set with the matcher of the releases before this change:
+/// the settings `hooks` and the ownership receipt, as such a release left them. The earlier
+/// matcher is the one the legacy generator still writes.
+fn earlier_install(home: &TempHome) -> PathBuf {
+    let project = project(home);
+    common::git::git_ok(&project, &["init", "-q"]);
+    write_profile(&project, None);
+    let set = moai_cli::hooks::current_hooks_in("claude", Some(home.path())).unwrap();
+    let mut hooks = Value::Object(set);
+    let legacy = moai_cli::hooks::legacy_hooks("claude").unwrap();
+    hooks["PreToolUse"][1]["matcher"] = legacy["PreToolUse"][1]["matcher"].clone();
+    let settings = serde_json::to_vec_pretty(&json!({ "hooks": hooks })).unwrap();
+    let receipt = json!({"schema_version": 1, "settings_path": SETTINGS,
+        "owned": {"hooks": hooks}, "settings_sha256": moai_cli::digest(&settings)});
+    fs::create_dir_all(project.join(".claude")).unwrap();
+    fs::write(project.join(SETTINGS), &settings).unwrap();
+    fs::create_dir_all(receipt_file(&project).parent().unwrap()).unwrap();
+    fs::write(receipt_file(&project), receipt.to_string()).unwrap();
+    project
+}
+
+fn installed_matcher(project: &Path) -> Value {
+    let settings: Value =
+        serde_json::from_slice(&fs::read(project.join(SETTINGS)).unwrap()).unwrap();
+    settings["hooks"]["PreToolUse"][1]["matcher"].clone()
+}
+
+/// The one host of the hook layer `moai update` previews for `project`.
+fn update_layer(home: &TempHome, project: &Path) -> moai_cli::update_hooks::HostPlan {
+    let path = path_with_this_build();
+    let layer = moai_cli::update_hooks::plan_in(home.path(), project, &path, None).unwrap();
+    assert_eq!(layer.hosts.len(), 1, "{layer:?}");
+    layer.hosts[0].clone()
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-23 (REQ-23): an installed set MoAI owns, with the
+/// earlier matcher, is planned as an update by `hooks-plan` and by the hook layer of
+/// `moai update`, and the update writes the new matcher.
+#[test]
+fn fp_update_plans_the_new_matcher() {
+    let home = TempHome::new();
+    let project = earlier_install(&home);
+    let plan = hooks_plan(&home, &project);
+    assert_eq!(plan["action"], json!("update"), "{plan}");
+    assert_eq!(plan["conflicts"], json!([]), "{plan}");
+    let layer = update_layer(&home, &project);
+    assert_eq!(layer.action, "update", "{layer:?}");
+    assert!(layer.plan_digest.is_some(), "{layer:?}");
+
+    let out = hooks_apply(&home, &project, &plan);
+    assert!(out.status.success(), "hooks-apply refused: {}", said(&out));
+    let new = json!(moai_cli::hooks::CLAUDE_PREFLIGHT_MATCHER);
+    assert_eq!(installed_matcher(&project), new);
+    let again = hooks_plan(&home, &project);
+    assert_eq!(again["action"], json!("unchanged"), "{again}");
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-24 (REQ-24): the same installed set with a `hooks` key
+/// the user changed is a conflict, nothing is planned for writing and nothing is written.
+#[test]
+fn fp_edited_hooks_stay_a_conflict() {
+    let home = TempHome::new();
+    let project = earlier_install(&home);
+    let mut settings: Value =
+        serde_json::from_slice(&fs::read(project.join(SETTINGS)).unwrap()).unwrap();
+    settings["hooks"]["PreToolUse"][1]["matcher"] = json!("Bash");
+    fs::write(project.join(SETTINGS), settings.to_string()).unwrap();
+    let files =
+        || [project.join(SETTINGS), receipt_file(&project)].map(|file| fs::read(file).unwrap());
+    let before = files();
+
+    let plan = hooks_plan(&home, &project);
+    assert_eq!(plan["action"], json!("conflict"), "{plan}");
+    assert_eq!(plan["conflicts"], json!(["hooks"]), "{plan}");
+    assert_eq!(plan["planned_sha256"], Value::Null, "{plan}");
+    let layer = update_layer(&home, &project);
+    assert_eq!(layer.action, "conflict", "{layer:?}");
+    assert_eq!(layer.plan_digest, None, "{layer:?}");
+
+    let out = hooks_apply(&home, &project, &plan);
+    assert!(!out.status.success(), "applied a conflict: {}", said(&out));
+    assert!(said(&out).contains("conflict in"), "{}", said(&out));
+    assert_eq!(files(), before);
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-25 (REQ-25): the `engine_capabilities` answer of
+/// `hooks-plan` adds one sentence for what the path judgment reads and one for what it does not,
+/// and keeps the sentences it had.
+#[test]
+fn fp_capabilities_name_what_is_read() {
+    let home = TempHome::new();
+    let project = project(&home);
+    write_profile(&project, None);
+    let plan = hooks_plan(&home, &project);
+    let had = moai_cli::hook_engine::capabilities("claude");
+    let added = |list: &str| -> String {
+        let now = plan["engine_capabilities"]["tool-preflight"][list]
+            .as_array()
+            .unwrap();
+        let before = had["tool-preflight"][list].as_array().unwrap();
+        assert_eq!(now.len(), before.len() + 1, "{list}: {now:?}");
+        assert_eq!(now[..before.len()], before[..], "{list}");
+        now[before.len()].as_str().unwrap().to_string()
+    };
+    let read = added("guards");
+    for part in [
+        "forbidden_paths",
+        "enforce",
+        "observe",
+        "Read file_path",
+        "Grep path and glob",
+        "not a ! glob",
+        "Glob pattern and path",
+        "every word and redirection target",
+        "after the first =",
+        "sh -c",
+        "eval",
+        "substitution",
+        "find",
+        "du",
+        "ls -R",
+        "ls --recursive",
+        "literal cd",
+        "~",
+    ] {
+        assert!(read.contains(part), "{part}: {read}");
+    }
+    let open = added("not_guarded");
+    for part in [
+        "forbidden_paths",
+        "expansion",
+        "literal text only",
+        "glob or brace",
+        "here-document",
+        "here-string",
+        "script files",
+        "inside a longer word",
+        "MCP and other tools",
+        "Write, Edit, MultiEdit and NotebookEdit",
+        "xargs",
+        "env -C",
+        "sudo -D",
+        "pushd",
+        "popd",
+        "cd the text does not hold",
+        "cannot be split",
+        "no finding",
+        "grep -r and rg are not walks",
+    ] {
+        assert!(open.contains(part), "{part}: {open}");
+    }
+}
