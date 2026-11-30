@@ -367,6 +367,11 @@ impl World {
 
     /// A card with its own scope, taken by the lane and sent to review; returns its name.
     fn review_card(&self, scope: &str) -> String {
+        self.review_card_linked(scope, Some(SPEC))
+    }
+
+    /// [`World::review_card`] with the SPEC the card names, or none.
+    fn review_card_linked(&self, scope: &str, spec: Option<&str>) -> String {
         let added = result(&self.card(
             None,
             &[
@@ -382,7 +387,9 @@ impl World {
             ],
         ));
         let name = added["name"].as_str().unwrap().to_string();
-        self.link_spec(&name, SPEC);
+        if let Some(spec) = spec {
+            self.link_spec(&name, spec);
+        }
         result(&self.card(None, &["ready", &name]));
         result(&self.card(Some(S_A), &["take", &name]));
         result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
@@ -423,15 +430,27 @@ impl World {
 
     /// A PASS of `head` by the independent reviewer, written as `card verdict` writes it.
     fn pass(&self, card: &str, head: &str) {
+        self.verdict_row(card, &self.verdict(head, "pass", 0));
+    }
+
+    /// The payload of a verdict of the independent reviewer on `head` that states `tier`, with a
+    /// check receipt of that head (a landing of tier 1 or more asks for one).
+    fn verdict(&self, head: &str, verdict: &str, tier: u8) -> Value {
+        json!({
+            "head": head, "base": self.c0, "verdict": verdict, "tier": tier,
+            "evidence": "the fixture's evidence",
+            "receipt": {"head": head, "steps": [{"name": "fixture", "exit": 0}]},
+            "reviewer": S_AUD,
+        })
+    }
+
+    /// One `card.verdict` row of `card` with `payload`, readable or not.
+    fn verdict_row(&self, card: &str, payload: &Value) {
         let conn =
             Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
         let rows: i64 = conn
             .query_row("SELECT count(*) FROM event", [], |r| r.get(0))
             .unwrap();
-        let payload = json!({
-            "head": head, "base": self.c0, "verdict": "pass", "tier": 0,
-            "evidence": "the fixture's evidence", "receipt": null, "reviewer": S_AUD,
-        });
         conn.execute(
             "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
              VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
@@ -881,6 +900,389 @@ fn a_join_commit_names_the_spec_and_no_card_number() {
             "{m}"
         );
     }
+}
+
+/// The drop reason of a card with no SPEC that a batch does not take.
+const NO_SPEC: &str = "no_spec: the card names no SPEC, so its join commit cannot name one";
+
+/// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1, REQ-3): heads of tier 0 and tier 1 whose
+/// cards name no SPEC land with a SPEC head after one wide check, and their join commits are named
+/// for the head alone.
+#[test]
+fn specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head() {
+    let w = World::new();
+    let named = w.review_card("apps/0/");
+    let docs = w.review_card_linked("apps/1/", None);
+    let code = w.review_card_linked("apps/2/", None);
+    let h_named = w.lane("notes/0.md", "ok\n");
+    // A note is tier 0; any other file under `apps/` is tier 1.
+    let h_docs = w.lane("notes/1.md", "ok\n");
+    let h_code = w.lane("apps/2/code.txt", "ok\n");
+    w.pass(&named, &h_named);
+    w.pass(&docs, &h_docs);
+    w.verdict_row(&code, &w.verdict(&h_code, "pass", 1));
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&named, &h_named), (&docs, &h_docs), (&code, &h_code)],
+        &check,
+    ));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![named.clone(), docs.clone(), code.clone()],
+        "{r}"
+    );
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(r["checks_run"], 1, "{r}");
+    assert_eq!(w.ranges().len(), 1, "{:?}", w.ranges());
+    for (card, head) in [(&named, &h_named), (&docs, &h_docs), (&code, &h_code)] {
+        assert_eq!(w.state(card), "done", "{card}");
+        assert!(w.is_ancestor(head, &w.integ()), "{head}");
+    }
+    let key = moai_cli::trailers::worktree_key(&w.project).expect("a worktree key");
+    for (i, head) in [(1, &h_docs), (2, &h_code)] {
+        let candidate = r["landed"][i]["candidate"].as_str().unwrap();
+        assert_ne!(candidate, head.as_str(), "the head is joined: {r}");
+        let message = git(&w.project, &["log", "-1", "--format=%B", candidate]);
+        assert_eq!(
+            message.trim_end(),
+            format!(
+                "merge(next-flow): head {} into integ\n\n\
+                 Moai-Session: {S_LEAD}:{key}\nMoai-Verified: none",
+                &head[..12]
+            )
+        );
+    }
+}
+
+/// Runs a batch of a SPEC head, the SPEC-less `card` with `head` and another SPEC head, and
+/// asserts that only the SPEC-less one is dropped, as `no_spec`, while the other two land.
+fn assert_specless_head_is_dropped(w: &World, card: &str, head: &str) {
+    let first = w.review_card("apps/first/");
+    let last = w.review_card("apps/last/");
+    let h_first = w.lane("notes/first.md", "ok\n");
+    let h_last = w.lane("notes/last.md", "ok\n");
+    w.pass(&first, &h_first);
+    w.pass(&last, &h_last);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&first, &h_first), (card, head), (&last, &h_last)],
+        &check,
+    ));
+    assert_eq!(
+        r["dropped"],
+        json!([{"card": card, "head": head, "reason": NO_SPEC}]),
+        "{r}"
+    );
+    assert_eq!(
+        names(&r["landed"]),
+        vec![first.clone(), last.clone()],
+        "{r}"
+    );
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_ne!(w.state(card), "done");
+    assert_eq!(w.state(&first), "done");
+    assert_eq!(w.state(&last), "done");
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a SPEC-less head that changes a tier 2
+/// floor path is dropped, though its verdict states tier 0.
+#[test]
+fn specless_head_that_changes_a_floor_path_is_dropped() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/floor/", None);
+    let head = w.lane("src/gate_fixture.rs", "ok\n");
+    w.pass(&card, &head);
+    assert_specless_head_is_dropped(&w, &card, &head);
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2, D-3): one verdict record that states
+/// tier 2 drops the card, even a FAIL on another head that a later tier 0 PASS follows.
+#[test]
+fn specless_head_of_a_card_a_verdict_judged_tier_two_is_dropped() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/judged/", None);
+    let older = w.lane("notes/older.md", "ok\n");
+    let head = w.lane("notes/judged.md", "ok\n");
+    w.verdict_row(&card, &w.verdict(&older, "fail", 2));
+    w.pass(&card, &head);
+    assert_specless_head_is_dropped(&w, &card, &head);
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a `card.verdict` row that does not read
+/// might state tier 2, so the card is dropped.
+#[test]
+fn specless_head_of_a_card_with_an_unreadable_verdict_row_is_dropped() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/unread/", None);
+    let head = w.lane("notes/unread.md", "ok\n");
+    w.verdict_row(&card, &json!({"verdict": "pass"}));
+    w.pass(&card, &head);
+    assert_specless_head_is_dropped(&w, &card, &head);
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a head whose changed paths cannot be
+/// read (here no commit of the repository) is dropped as `no_spec`.
+#[test]
+fn specless_head_whose_floor_cannot_be_read_is_dropped() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/gone/", None);
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    w.pass(&card, head);
+    assert_specless_head_is_dropped(&w, &card, head);
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): the paths a SPEC-less head changed cannot
+/// be read from a tip that already holds it, so it is dropped, whether it changed a tier 2 floor
+/// path or not; without the drop the batch closes the card without moving the branch.
+#[test]
+fn specless_head_the_tip_already_holds_is_dropped() {
+    let w = World::new();
+    let plain = w.review_card_linked("apps/plain/", None);
+    let floor = w.review_card_linked("apps/floor/", None);
+    let named = w.review_card("apps/named/");
+    let h_plain = w.lane("notes/plain.md", "ok\n");
+    let h_floor = put_on(
+        &w.project,
+        &h_plain,
+        "src/gate_fixture.rs",
+        "ok\n",
+        &signed("the lane change", S_A),
+    );
+    let h_named = w.lane("notes/named.md", "ok\n");
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_floor]);
+    w.pass(&plain, &h_plain);
+    w.pass(&floor, &h_floor);
+    w.pass(&named, &h_named);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&plain, &h_plain), (&floor, &h_floor), (&named, &h_named)],
+        &check,
+    ));
+    assert_eq!(
+        r["dropped"],
+        json!([
+            {"card": &plain, "head": &h_plain, "reason": NO_SPEC},
+            {"card": &floor, "head": &h_floor, "reason": NO_SPEC},
+        ]),
+        "{r}"
+    );
+    assert_eq!(names(&r["landed"]), vec![named.clone()], "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_ne!(w.state(&plain), "done");
+    assert_ne!(w.state(&floor), "done");
+    assert_eq!(w.state(&named), "done");
+}
+
+/// A commit with the tree of `tree_of` on `parents`; no ref moves.
+fn commit_tree_of(w: &World, tree_of: &str, parents: &[&str], subject: &str) -> String {
+    let tree = git(&w.project, &["rev-parse", &format!("{tree_of}^{{tree}}")]);
+    let message = signed(subject, S_A);
+    let mut args = vec!["commit-tree", tree.as_str()];
+    for parent in parents {
+        args.extend(["-p", parent]);
+    }
+    args.extend(["-m", message.as_str()]);
+    git(&w.project, &args)
+}
+
+/// A commit that merges `side` into `ours` the way git does it cleanly; no ref moves.
+fn clean_merge(w: &World, ours: &str, side: &str) -> String {
+    let tree = git(&w.project, &["merge-tree", "--write-tree", ours, side]);
+    let message = signed("the lane merge", S_A);
+    git(
+        &w.project,
+        &[
+            "commit-tree",
+            tree.lines().next().unwrap(),
+            "-p",
+            ours,
+            "-p",
+            side,
+            "-m",
+            &message,
+        ],
+    )
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a SPEC-less head that holds a floor
+/// change of another head of the batch and takes it back changes a floor path, though the range
+/// from the tip to it shows none. It is dropped in either order, whether it stands on the head of
+/// the other card or on an earlier commit of it, and the other card's file lands.
+#[test]
+fn specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped() {
+    let mut problems = Vec::new();
+    for on_the_head in [true, false] {
+        for specless_first in [false, true] {
+            let label = format!("on_the_head={on_the_head} specless_first={specless_first}");
+            let w = World::new();
+            let a = w.review_card("apps/a/");
+            let b = w.review_card_linked("apps/b/", None);
+            let other = w.review_card("apps/other/");
+            let floor = w.lane("src/gate_fixture.rs", "ok\n");
+            let h_a = put_on(
+                &w.project,
+                &floor,
+                "notes/a.md",
+                "ok\n",
+                &signed("the lane change", S_A),
+            );
+            let stood_on = if on_the_head { &h_a } else { &floor };
+            let undo = commit_tree_of(&w, &w.c0, &[stood_on], "take the floor change back");
+            let h_b = put_on(
+                &w.project,
+                &undo,
+                "notes/b.md",
+                "ok\n",
+                &signed("the lane change", S_A),
+            );
+            let h_other = w.lane("notes/other.md", "ok\n");
+            w.pass(&a, &h_a);
+            w.pass(&b, &h_b);
+            w.pass(&other, &h_other);
+            let check = w.script("check.sh", CHECK);
+            let mut pairs = vec![(a.as_str(), h_a.as_str()), (b.as_str(), h_b.as_str())];
+            if specless_first {
+                pairs.reverse();
+            }
+            pairs.push((other.as_str(), h_other.as_str()));
+            let r = result(&w.batch(&pairs, &check));
+            let dropped = json!([{"card": &b, "head": &h_b, "reason": NO_SPEC}]);
+            let files = git(&w.project, &["ls-tree", "-r", "--name-only", &w.integ()]);
+            if r["dropped"] != dropped {
+                problems.push(format!("{label}: dropped {}", r["dropped"]));
+            }
+            if !files.lines().any(|f| f == "src/gate_fixture.rs") {
+                problems.push(format!("{label}: the floor file is not on the branch"));
+            }
+            if w.state(&b) == "done" {
+                problems.push(format!("{label}: the card with no SPEC was closed"));
+            }
+            if w.state(&a) != "done" || w.state(&other) != "done" {
+                problems.push(format!("{label}: a card with a SPEC did not land: {r}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1): a SPEC-less head whose branch merged an
+/// older tip cleanly still joins, though that tip brought a floor path in: the change is the
+/// tip's, not the head's.
+#[test]
+fn specless_head_that_merged_an_older_tip_joins() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/synced/", None);
+    let named = w.review_card("apps/named/");
+    let older = w.lane("src/gate_fixture.rs", "ok\n");
+    let tip = put_on(
+        &w.project,
+        &older,
+        "notes/tip.md",
+        "ok\n",
+        &signed("the lane change", S_A),
+    );
+    let own = w.lane("notes/own.md", "ok\n");
+    let head = clean_merge(&w, &own, &older);
+    git(&w.project, &["update-ref", "refs/heads/integ", &tip]);
+    let h_named = w.lane("notes/named.md", "ok\n");
+    w.pass(&card, &head);
+    w.pass(&named, &h_named);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&card, &head), (&named, &h_named)], &check));
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![card.clone(), named.clone()],
+        "{r}"
+    );
+    assert_eq!(w.state(&card), "done");
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1): a SPEC-less head whose branch resolved
+/// a conflict outside the floor while it merged the tip changes no floor path, so it joins.
+#[test]
+fn specless_head_that_resolved_a_conflicting_merge_joins() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/resolved/", None);
+    let named = w.review_card("apps/named/");
+    let tip = w.lane("notes/shared.md", "tip\n");
+    let own = w.lane("notes/shared.md", "own\n");
+    let both = put_on(&w.project, &tip, "notes/shared.md", "both\n", "the tree");
+    let head = commit_tree_of(&w, &both, &[&own, &tip], "merge and resolve");
+    git(&w.project, &["update-ref", "refs/heads/integ", &tip]);
+    let h_named = w.lane("notes/named.md", "ok\n");
+    w.pass(&card, &head);
+    w.pass(&named, &h_named);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&card, &head), (&named, &h_named)], &check));
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![card.clone(), named.clone()],
+        "{r}"
+    );
+    assert_eq!(w.state(&card), "done");
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): what a merge changes against the clean
+/// merge of its parents is its own change and counts: here one merge adds a floor path and a
+/// second takes it back, and the SPEC-less head is dropped.
+#[test]
+fn specless_head_with_an_edited_merge_is_dropped() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/merged/", None);
+    let x = w.lane("notes/x.md", "ok\n");
+    let y = w.lane("notes/y.md", "ok\n");
+    let both = put_on(&w.project, &x, "notes/y.md", "ok\n", "the clean tree");
+    let with_floor = put_on(
+        &w.project,
+        &both,
+        "src/gate_fixture.rs",
+        "ok\n",
+        "the edited tree",
+    );
+    let added = commit_tree_of(&w, &with_floor, &[&x, &y], "merge and add");
+    let head = commit_tree_of(&w, &both, &[&added, &y], "merge and take back");
+    w.pass(&card, &head);
+    assert_specless_head_is_dropped(&w, &card, &head);
+}
+
+/// SPEC-20261129-batch-lands-specless-heads REQ-4: a SPEC-less head with no verdict joins, and the
+/// preflight refuses it as any other unaudited head; the rest is rechecked and lands.
+#[test]
+fn specless_head_with_no_verdict_is_refused_at_preflight_and_the_rest_land() {
+    let w = World::new();
+    let first = w.review_card("apps/first/");
+    let card = w.review_card_linked("apps/unaudited/", None);
+    let last = w.review_card("apps/last/");
+    let h_first = w.lane("notes/first.md", "ok\n");
+    let head = w.lane("notes/unaudited.md", "ok\n");
+    let h_last = w.lane("notes/last.md", "ok\n");
+    w.pass(&first, &h_first);
+    w.pass(&last, &h_last);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&first, &h_first), (&card, &head), (&last, &h_last)],
+        &check,
+    ));
+    assert_eq!(names(&r["dropped"]), vec![card.clone()], "{r}");
+    assert!(
+        r["dropped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("land_refused: card land refused: no_pass"),
+        "{r}"
+    );
+    assert_eq!(
+        names(&r["landed"]),
+        vec![first.clone(), last.clone()],
+        "{r}"
+    );
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(r["checks_run"], 2, "{r}");
+    assert_ne!(w.state(&card), "done");
+    assert!(!w.is_ancestor(&head, &w.integ()));
 }
 
 #[test]
