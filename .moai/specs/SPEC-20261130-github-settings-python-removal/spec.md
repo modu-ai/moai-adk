@@ -137,6 +137,10 @@ CI 조각(`SPEC-20261130-ci-python-removal`)보다 먼저 해요. `tests/github_
 - Q3: 수집기를 대신할 도구를 만드나요? → A: 만들지 않아요. "drop 17개는 그대로 지워요"(리더 결정 D2, 카드 노트 8794).
 - Q4: YAML 크레이트를 넣나요? → A: 새 크레이트 없이 줄 단위 점검이에요(D4, 카드 노트 8794).
 
+## Docs
+
+none: 저장소 내부 테스트를 Rust 로 옮기는 일이라 제품의 동작·명령·출력은 바뀌지 않아요. 고친 저장소 문서는 `.github/moai/README.md`(로컬 확인이 `cargo test --test card` 명령을 안내해요), `docs/github-inventory-rc1.md`(수집기를 지운 기록), `docs/rule-history.md`(핀의 파일 이름), `docs/later.md`(한 줄)예요.
+
 ## Result
 
 아래 테스트 결과는 head `06ab28ebb5a489a373a69f77cf4ed3ed8119d9d6` 에서 이 SPEC 의 verify 명령을 적힌 그대로 heavy slot(`moai heavy-slot-acquire`) 안에서 돌려 확인한 거예요. 통합 브랜치 tip `c2b2d8ad498e` 를 머지했고(커밋 `7e3123e4e0`), 그 tip 이 `ci.yml` 의 바이너리 이름을 바꿔서 빌드 단계를 고정하는 단정은 이제 `moai` 예요(커밋 `06ab28ebb5`).
