@@ -236,9 +236,15 @@ fn outbox_dir(project: &Path, create: bool) -> Result<PathBuf, ForgeError> {
 
 /// SPEC-20261127-home-write-check REQ-32: for a caller that changes the project before it saves
 /// its first entry. Only an outbox switched into HOME has a HOME to ask about. Reads only.
-pub(crate) fn check_switched(project: &Path) -> Result<(), ForgeError> {
-    crate::home_write::check_store(&outbox_dir(project, false)?, "forge/outbox")
-        .map_err(|refused| ForgeError::invalid(refused.to_string()))
+///
+/// `Ok(Some(_))` is the refusal of that HOME, for the caller to answer once it knows that it
+/// would save an entry. An outbox the resolver itself refuses is an `Err` at once.
+pub(crate) fn check_switched(project: &Path) -> Result<Option<ForgeError>, ForgeError> {
+    Ok(
+        crate::home_write::check_store(&outbox_dir(project, false)?, "forge/outbox")
+            .err()
+            .map(|refused| ForgeError::invalid(refused.to_string())),
+    )
 }
 
 pub fn load(project: &Path, op_id: &str) -> Result<Option<OutboxEntry>, ForgeError> {
