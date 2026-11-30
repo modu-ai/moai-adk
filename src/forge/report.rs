@@ -672,6 +672,8 @@ fn publish_with<T: Transport, C: Clock>(
     let body_digest = crate::digest(body.as_bytes());
     let run = payload.stable_run_id.as_str();
     let marker = outbox::report_marker(run);
+    // Before the first project-side write of this path, the copy of a local artifact.
+    outbox::check_switched(project)?;
     let preserved = preserve_local(project, payload)?;
 
     // Re-read the Issue and repository: the number alone is never a key (07-A).

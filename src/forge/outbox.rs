@@ -234,6 +234,13 @@ fn outbox_dir(project: &Path, create: bool) -> Result<PathBuf, ForgeError> {
     Ok(dir)
 }
 
+/// SPEC-20261127-home-write-check REQ-32: for a caller that changes the project before it saves
+/// its first entry. Only an outbox switched into HOME has a HOME to ask about. Reads only.
+pub(crate) fn check_switched(project: &Path) -> Result<(), ForgeError> {
+    crate::home_write::check_store(&outbox_dir(project, false)?, "forge/outbox")
+        .map_err(|refused| ForgeError::invalid(refused.to_string()))
+}
+
 pub fn load(project: &Path, op_id: &str) -> Result<Option<OutboxEntry>, ForgeError> {
     let path = outbox_dir(project, false)?.join(format!("{op_id}.json"));
     match fs::read(&path) {
