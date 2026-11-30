@@ -1,13 +1,16 @@
-//! SPEC-20261130-forbidden-path-hook: the `forbidden_paths` key of the project profile. Real
-//! binary against a temporary project; HOME is set only on the child processes, never on this
-//! process.
+//! SPEC-20261130-forbidden-path-hook: the `forbidden_paths` key of the project profile and the
+//! path judgment of `tool-preflight`. Real binary against a temporary project; HOME is set only
+//! on the child processes, never on this process.
 #![cfg(unix)]
 
 mod common;
 
 use common::home::TempHome;
+use moai_cli::hook_engine::ENGINE_LOG;
+use moai_cli::hook_path_boundary::{BAD_LIST, FORBIDDEN_PATH};
 use serde_json::{json, Value};
 use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -148,15 +151,13 @@ fn fp_profile_accepts_the_key() {
     }
 }
 
-/// SPEC-20261130-forbidden-path-hook AC-2 (REQ-2): both a plan input and a hand-edited file are
-/// refused with the key named and no value shown.
-#[test]
-fn fp_profile_refuses_a_bad_list() {
+/// Every `forbidden_paths` value the profile refuses, with what is wrong about it.
+fn bad_lists() -> Vec<(&'static str, Value)> {
     let one = |pattern: &str| json!({"patterns": [pattern]});
     let marked = |tail: &str| one(&format!("{MARKER}{tail}"));
     let sixty_five: Vec<String> = (0..65).map(|i| format!("{MARKER}{i}")).collect();
     let too_long = format!("{MARKER}{}", "x".repeat(513 - MARKER.len()));
-    let cases = [
+    vec![
         (
             "another field",
             json!({"patterns": [MARKER], "other": MARKER}),
@@ -194,8 +195,14 @@ fn fp_profile_refuses_a_bad_list() {
             "a bad pattern after a good one",
             json!({"patterns": [MARKER, format!("/{MARKER}")]}),
         ),
-    ];
-    for (why, forbidden) in cases {
+    ]
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-2 (REQ-2): both a plan input and a hand-edited file are
+/// refused with the key named and no value shown.
+#[test]
+fn fp_profile_refuses_a_bad_list() {
+    for (why, forbidden) in bad_lists() {
         let input = profile_with(Some(&forbidden));
 
         // The value written by hand is refused on read.
@@ -231,4 +238,893 @@ fn fp_profile_refuses_a_bad_list() {
             "{why}: a refused plan wrote a profile"
         );
     }
+}
+
+// ------------------------------------------------------------------ the judgment
+
+const SESSION: &str = "fp-session";
+
+/// The fixture list with `mode`, or with no `mode` at all.
+fn list(mode: Option<&str>) -> Value {
+    let mut list = json!({ "patterns": PATTERNS });
+    if let Some(mode) = mode {
+        list["mode"] = json!(mode);
+    }
+    list
+}
+
+fn enforce() -> Value {
+    list(Some("enforce"))
+}
+
+/// An enforcing list of `patterns`.
+fn enforcing(patterns: &[&str]) -> Value {
+    json!({"patterns": patterns, "mode": "enforce"})
+}
+
+fn write_profile(folder: &Path, forbidden: Option<&Value>) {
+    fs::create_dir_all(profile_file(folder).parent().unwrap()).unwrap();
+    fs::write(profile_file(folder), profile_with(forbidden).to_string()).unwrap();
+}
+
+/// A checkout (a folder with a `.git` entry) at `<home>/<rel>` with a profile.
+fn checkout_at(home: &TempHome, rel: &str, forbidden: Option<&Value>) -> PathBuf {
+    let dir = home.path().join(rel);
+    fs::create_dir_all(dir.join(".git")).unwrap();
+    write_profile(&dir, forbidden);
+    dir
+}
+
+fn call_of(tool: &str, tool_input: Value, cwd: &Path) -> Value {
+    json!({"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": tool,
+           "tool_use_id": "t1", "tool_input": tool_input, "cwd": cwd})
+}
+
+fn bash(command: &str, cwd: &Path) -> Value {
+    call_of("Bash", json!({ "command": command }), cwd)
+}
+
+/// The stdout of one real tool-preflight run in `folder`. The child's environment is the clean
+/// one of the temporary HOME plus `env`.
+fn preflight_env(home: &TempHome, folder: &Path, input: &Value, env: &[(&str, &str)]) -> String {
+    let mut command = home.command(&[
+        "hook-dispatch",
+        "--host",
+        "claude",
+        "--event",
+        "tool-preflight",
+    ]);
+    command
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let mut child = command.spawn().unwrap();
+    common::feed_stdin(&mut child, input.to_string().as_bytes());
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "the hook failed for {input}: {}",
+        said(&out)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn preflight(home: &TempHome, folder: &Path, input: &Value) -> String {
+    preflight_env(home, folder, input, &[])
+}
+
+/// Whether the answer is the path deny. Silence is an allow; any other answer fails the test.
+fn is_path_deny(out: &str, why: &Value) -> bool {
+    if out.is_empty() {
+        return false;
+    }
+    let answer: Value = serde_json::from_str(out).unwrap();
+    assert_eq!(
+        answer,
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+               "permissionDecision": "deny", "permissionDecisionReason": FORBIDDEN_PATH}}),
+        "{why}"
+    );
+    true
+}
+
+fn refused(home: &TempHome, folder: &Path, input: &Value) -> bool {
+    is_path_deny(&preflight(home, folder, input), input)
+}
+
+/// Asserts for each command, run as a Bash call from `folder`, whether it is refused.
+fn assert_commands(home: &TempHome, folder: &Path, cases: &[(&str, bool)]) {
+    for (command, expected) in cases {
+        assert_eq!(
+            refused(home, folder, &bash(command, folder)),
+            *expected,
+            "{command:?}"
+        );
+    }
+}
+
+/// The lines of the observe log of `folder`; none when there is no log.
+fn log_lines(folder: &Path) -> Vec<Value> {
+    let file = moai_cli::state_root::path(folder, "receipts").join(ENGINE_LOG);
+    match fs::read_to_string(&file) {
+        Ok(text) => text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("{}: {e}", file.display()),
+    }
+}
+
+fn of_kind(folder: &Path, kind: &str) -> usize {
+    log_lines(folder)
+        .iter()
+        .filter(|line| line["kind"] == kind)
+        .count()
+}
+
+fn session_key() -> String {
+    moai_cli::digest(SESSION.as_bytes()).trim_start_matches("sha256:")[..16].to_owned()
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-3 (REQ-3, D-11).
+#[test]
+fn fp_list_comes_from_the_project_folder() {
+    let home = TempHome::new();
+    let listed = checkout_at(&home, "work/listed", Some(&enforce()));
+    let bare = checkout_at(&home, "work/bare", None);
+    let other = checkout_at(&home, "work/other", Some(&enforcing(&["elsewhere"])));
+    let call = |folder: &Path, cwd: &Path, project_dir: Option<&Path>| {
+        let input = bash("cat website-handoff-a", cwd);
+        let env: Vec<(&str, &str)> = project_dir
+            .iter()
+            .map(|dir| ("CLAUDE_PROJECT_DIR", dir.to_str().unwrap()))
+            .collect();
+        is_path_deny(&preflight_env(&home, folder, &input, &env), &input)
+    };
+    // The hook's working folder when no project folder is named.
+    assert!(call(&listed, &listed, None));
+    assert!(!call(&bare, &bare, None));
+    assert!(!call(&other, &other, None));
+    // The folder `CLAUDE_PROJECT_DIR` names wins over the working folder.
+    assert!(call(&bare, &bare, Some(&listed)));
+    assert!(!call(&listed, &listed, Some(&bare)));
+    assert!(!call(&listed, &listed, Some(&other)));
+    // An empty value names no folder.
+    let input = bash("cat website-handoff-a", &listed);
+    let empty = [("CLAUDE_PROJECT_DIR", "")];
+    assert!(is_path_deny(
+        &preflight_env(&home, &listed, &input, &empty),
+        &input
+    ));
+    // The input's `cwd` is not where the list is read.
+    assert!(!call(&bare, &listed, None));
+    assert!(call(&listed, &bare, None));
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-4 (REQ-4, D-10).
+#[test]
+fn fp_unreadable_list_finds_nothing() {
+    let home = TempHome::new();
+    let call = |folder: &Path| refused(&home, folder, &bash("cat website-handoff-a", folder));
+    // The last profile that is read (64 KiB), then one that is not.
+    let padded = |length: usize| {
+        let mut profile = profile_with(Some(&enforce()));
+        profile["padding"] = json!("");
+        let used = profile.to_string().len();
+        profile["padding"] = json!("x".repeat(length - used));
+        profile.to_string()
+    };
+    let limit = usize::try_from(moai_cli::profile::LIMIT).unwrap();
+    let fresh = |name: &str| checkout_at(&home, &format!("work/{name}"), Some(&enforce()));
+
+    let readable = fresh("readable");
+    assert!(call(&readable), "the control list is not enforced");
+    fs::write(profile_file(&readable), padded(limit)).unwrap();
+    assert!(call(&readable), "a profile at the size limit is not read");
+    fs::write(profile_file(&readable), padded(limit + 1)).unwrap();
+    assert!(!call(&readable), "a profile over the size limit was read");
+
+    let missing = fresh("missing");
+    fs::remove_file(profile_file(&missing)).unwrap();
+    assert!(!call(&missing), "no profile");
+
+    let folder = fresh("folder");
+    fs::remove_file(profile_file(&folder)).unwrap();
+    fs::create_dir(profile_file(&folder)).unwrap();
+    assert!(!call(&folder), "the profile is a folder");
+
+    let yaml = fresh("yaml");
+    fs::write(
+        profile_file(&yaml),
+        "forbidden_paths:\n  patterns: [website-handoff*]\n  mode: enforce\n",
+    )
+    .unwrap();
+    assert!(!call(&yaml), "the profile is not JSON");
+
+    let closed = fresh("closed");
+    let mode = |bits| fs::set_permissions(profile_file(&closed), PermissionsExt::from_mode(bits));
+    mode(0o000).unwrap();
+    let answered = call(&closed);
+    mode(0o644).unwrap();
+    assert!(!answered, "the profile cannot be opened");
+
+    // A list that is not valid is no list either, whatever its mode says.
+    for (name, bad) in [
+        ("mode", json!({"patterns": PATTERNS, "mode": "block"})),
+        (
+            "field",
+            json!({"patterns": PATTERNS, "mode": "enforce", "x": 1}),
+        ),
+        (
+            "pattern",
+            json!({"patterns": ["website-handoff*", "/x"], "mode": "enforce"}),
+        ),
+    ] {
+        let project = checkout_at(&home, &format!("work/bad-{name}"), Some(&bad));
+        assert!(!call(&project), "{name}");
+        // Not even recorded: there is no finding to record.
+        assert_eq!(of_kind(&project, "would_block"), 0, "{name}");
+    }
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-5 (REQ-5): the profile's own refusals are the source of
+/// which lists are bad.
+#[test]
+fn fp_bad_list_logs_config_error() {
+    let mut cases = bad_lists();
+    // `null` is a present key that holds no list.
+    cases.push(("null", Value::Null));
+    for (why, bad) in cases {
+        let home = TempHome::new();
+        let project = checkout_at(&home, "work/demo", Some(&bad));
+        if !bad.is_null() {
+            assert!(moai_cli::profile::read_profile(&project).is_err(), "{why}");
+        }
+        // Names what the patterns of the cases would name if one of them were taken.
+        let long = format!("{MARKER}{}", "x".repeat(513 - MARKER.len()));
+        let command = format!("ls {MARKER} {MARKER}0 {long}");
+        assert_eq!(
+            preflight(&home, &project, &bash(&command, &project)),
+            "",
+            "{why}"
+        );
+
+        let lines = log_lines(&project);
+        assert_eq!(lines.len(), 1, "{why}: {lines:?}");
+        let line = &lines[0];
+        assert_eq!(line["kind"], "config_error", "{why}: {line}");
+        assert_eq!(line["reason"], BAD_LIST, "{why}: {line}");
+        assert_eq!(line["host"], "claude", "{why}: {line}");
+        assert_eq!(line["session"], session_key(), "{why}: {line}");
+        assert!(line["unix_ms"].is_u64(), "{why}: {line}");
+        assert!(!line.to_string().contains(MARKER), "{why}: {line}");
+    }
+
+    // One line per judged call; a tool the judgment does not read leaves none.
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&json!({"patterns": []})));
+    let write = call_of(
+        "Write",
+        json!({"file_path": project.join("a.txt"), "content": "a"}),
+        &project,
+    );
+    assert_eq!(preflight(&home, &project, &write), "");
+    assert_eq!(log_lines(&project).len(), 0);
+    for tool in ["Bash", "Read", "Grep", "Glob"] {
+        let input = call_of(
+            tool,
+            json!({"command": "ls", "file_path": "a", "pattern": "a"}),
+            &project,
+        );
+        assert_eq!(preflight(&home, &project, &input), "", "{tool}");
+    }
+    assert_eq!(of_kind(&project, "config_error"), 4);
+
+    // The last lists that are valid are read as lists, not reported.
+    let sixty_four: Vec<String> = (0..64).map(|i| format!("folder{i}")).collect();
+    let longest = "\u{e9}".repeat(512);
+    let near_misses = [
+        "a..b", "..a", "a..", "a/~b", "a!", "*", "?x", "a*/*b", ".env",
+    ];
+    for (name, patterns, word) in [
+        ("sixty-four", json!(sixty_four), "folder63".to_owned()),
+        ("longest", json!([longest]), longest.clone()),
+        ("near-misses", json!(near_misses), ".env".to_owned()),
+    ] {
+        let project = checkout_at(
+            &home,
+            &format!("work/{name}"),
+            Some(&json!({ "patterns": patterns })),
+        );
+        let input = bash(&format!("cat {word}"), &project);
+        assert_eq!(preflight(&home, &project, &input), "", "{name}");
+        assert_eq!(of_kind(&project, "would_block"), 1, "{name}");
+        assert_eq!(of_kind(&project, "config_error"), 0, "{name}");
+    }
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-6 (REQ-6, D-7).
+#[test]
+fn fp_pattern_segments() {
+    let home = TempHome::new();
+    let patterns = [
+        "website-handoff*",
+        "target/migration-reports",
+        "key?.pem",
+        "a*b*c",
+        "exact",
+        "trail/",
+        // Holds no segment, so it names nothing.
+        ".",
+        "caf\u{e9}",
+    ];
+    let project = checkout_at(&home, "work/demo", Some(&enforcing(&patterns)));
+    assert_commands(
+        &home,
+        &project,
+        &[
+            // A pattern without `/` matches any one segment; `*` may be empty.
+            ("cat website-handoff", true),
+            ("cat website-handoff-a", true),
+            ("cat WEBSITE-Handoff-A", true),
+            ("cat x/y/website-handoff-a/z", true),
+            ("cat mywebsite-handoff", false),
+            ("cat website", false),
+            // A pattern with `/` matches consecutive segments.
+            ("cat target/migration-reports", true),
+            ("cat a/Target/Migration-Reports/x", true),
+            ("cat ./target//./migration-reports/", true),
+            ("cat target/x/migration-reports", false),
+            ("cat xtarget/migration-reports", false),
+            ("cat target/migration-reports2", false),
+            ("cat target", false),
+            ("cat migration-reports", false),
+            // `?` is one character and neither wildcard crosses `/`.
+            ("cat key1.pem", true),
+            ("cat key\u{e9}.pem", true),
+            ("cat key.pem", false),
+            ("cat key12.pem", false),
+            ("cat key/.pem", false),
+            ("cat abc", true),
+            ("cat aXXbYYc", true),
+            ("cat aXbXbXc", true),
+            ("cat a/b/c", false),
+            ("cat abcd", false),
+            // A whole segment, never a part of one.
+            ("cat exact", true),
+            ("cat exactly", false),
+            ("cat inexact", false),
+            ("cat trail", true),
+            ("cat .", false),
+            // ASCII letter case only.
+            ("cat CAF\u{e9}", true),
+            ("cat caf\u{c9}", false),
+        ],
+    );
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-7 (REQ-7).
+#[test]
+fn fp_checkout_relative_match() {
+    let home = TempHome::new();
+    // The checkout lies under a folder the list names.
+    let project = checkout_at(&home, "website-handoff-outer/demo", Some(&enforce()));
+    let real = fs::canonicalize(&project).unwrap();
+    let read = |folder: &Path, cwd: &Path, file: PathBuf| {
+        let input = call_of("Read", json!({ "file_path": file }), cwd);
+        refused(&home, folder, &input)
+    };
+    // As the fixture spells the paths and as the file system resolves them (`/var` on macOS).
+    for cwd in [&project, &real] {
+        for base in [&project, &real] {
+            assert!(!read(&project, cwd, base.join("src/a.rs")), "{base:?}");
+            assert!(
+                read(&project, cwd, base.join("website-handoff-a/x")),
+                "{base:?}"
+            );
+            assert!(
+                read(&project, cwd, base.join("target/migration-reports/r.md")),
+                "{base:?}"
+            );
+            // A path that climbs out is not inside.
+            assert!(
+                read(&project, cwd, base.join("src/../../other.txt")),
+                "{base:?}"
+            );
+        }
+    }
+    let outer = home.path().join("website-handoff-outer");
+    assert!(read(&project, &project, outer.join("other.txt")));
+    assert!(!read(&project, &project, home.path().join("plain.txt")));
+
+    // The nearest `.git` above `cwd` is the checkout, a `.git` file included.
+    let nested = project.join("website-handoff-pkg");
+    fs::create_dir_all(nested.join("src")).unwrap();
+    let inside_nested = nested.join("src/a.rs");
+    assert!(read(&project, &project, inside_nested.clone()));
+    assert!(read(&project, &nested.join("src"), outer.join("other.txt")));
+    fs::write(nested.join(".git"), "gitdir: /nowhere\n").unwrap();
+    assert!(!read(&project, &nested.join("src"), inside_nested));
+
+    // With no `.git` above `cwd`, the project folder is the checkout.
+    let loose = home.path().join("website-handoff-loose/demo");
+    write_profile(&loose, Some(&enforce()));
+    assert!(!read(&loose, &loose, loose.join("src/a.rs")));
+    assert!(read(&loose, &loose, loose.join("website-handoff-a")));
+    assert!(read(
+        &loose,
+        &loose,
+        home.path().join("website-handoff-loose/other.txt")
+    ));
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-8 (REQ-8, D-7).
+#[test]
+fn fp_symlink_target_is_matched() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "website-handoff-outer/demo", Some(&enforce()));
+    fs::create_dir_all(project.join("website-handoff-a")).unwrap();
+    fs::write(project.join("website-handoff-a/secret.txt"), "s").unwrap();
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(project.join("src/a.rs"), "a").unwrap();
+    symlink("website-handoff-a", project.join("plain")).unwrap();
+    symlink("website-handoff-a/secret.txt", project.join("note.txt")).unwrap();
+    symlink("src", project.join("inner")).unwrap();
+    symlink("website-handoff-gone", project.join("dangling")).unwrap();
+
+    let read = |file: &str| {
+        let input = call_of("Read", json!({"file_path": project.join(file)}), &project);
+        refused(&home, &project, &input)
+    };
+    assert!(read("plain"));
+    assert!(read("plain/secret.txt"));
+    assert!(read("note.txt"));
+    // A resolved target inside the checkout is matched below it, as the written path is.
+    assert!(!read("inner/a.rs"));
+    // What cannot be resolved is matched as written.
+    assert!(!read("plain/missing"));
+    assert!(!read("dangling"));
+
+    assert_commands(
+        &home,
+        &project,
+        &[
+            ("cat note.txt", true),
+            ("cat plain/secret.txt", true),
+            ("ls plain", true),
+            ("cat --file=note.txt", true),
+            ("cat < note.txt", true),
+            ("cat inner/a.rs", false),
+            ("cat dangling", false),
+            // A word with an expansion is matched as its literal text only.
+            ("cat plain$X", false),
+            ("cat \"$X\"note.txt", false),
+            ("cat ''", false),
+        ],
+    );
+    // Resolved against the call's `cwd`.
+    let from_src = |command: &str| {
+        let input = bash(command, &project.join("src"));
+        refused(&home, &project, &input)
+    };
+    assert!(from_src("cat ../note.txt"));
+    assert!(!from_src("cat note.txt"));
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-9 (REQ-9).
+#[test]
+fn fp_file_tool_fields() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    fs::create_dir_all(project.join("website-handoff-a")).unwrap();
+    fs::create_dir_all(project.join("dir")).unwrap();
+    symlink("../website-handoff-a", project.join("dir/link")).unwrap();
+    for (tool, tool_input, expected) in [
+        ("Read", json!({"file_path": "website-handoff-a/x"}), true),
+        ("Read", json!({"file_path": "src/a.rs"}), false),
+        ("Read", json!({"path": "website-handoff-a"}), false),
+        ("Read", json!({"file_path": 7}), false),
+        ("Read", json!({}), false),
+        (
+            "Grep",
+            json!({"pattern": "x", "path": "website-handoff-a"}),
+            true,
+        ),
+        (
+            "Grep",
+            json!({"pattern": "x", "glob": "website-handoff*/*"}),
+            true,
+        ),
+        // What Grep searches for is no path, and an excluding glob opens nothing.
+        ("Grep", json!({"pattern": "website-handoff-a"}), false),
+        (
+            "Grep",
+            // The `!` stands in another segment than the closed name.
+            json!({"pattern": "x", "glob": "!**/website-handoff-a/**"}),
+            false,
+        ),
+        (
+            "Grep",
+            json!({"pattern": "x", "path": ["website-handoff-a"]}),
+            false,
+        ),
+        ("Grep", json!({"pattern": "x", "glob": 1}), false),
+        ("Glob", json!({"pattern": "**/website-handoff*/**"}), true),
+        (
+            "Glob",
+            json!({"pattern": "*", "path": "website-handoff-a"}),
+            true,
+        ),
+        ("Glob", json!({"pattern": "**/*"}), false),
+        ("Glob", json!({"pattern": 1, "path": 1}), false),
+        // A relative glob is resolved below the `path` it is searched from.
+        ("Glob", json!({"path": "dir", "pattern": "link"}), true),
+        (
+            "Grep",
+            json!({"pattern": "x", "path": "dir", "glob": "link"}),
+            true,
+        ),
+        // Writing tools are not read by this judgment.
+        (
+            "Write",
+            json!({"file_path": "website-handoff-a/x", "content": "a"}),
+            false,
+        ),
+    ] {
+        let input = call_of(tool, tool_input, &project);
+        assert_eq!(refused(&home, &project, &input), expected, "{input}");
+    }
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-10 (REQ-10), with the literal half of REQ-12.
+#[test]
+fn fp_bash_words() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    assert_commands(
+        &home,
+        &project,
+        &[
+            // Words and redirection targets of every command.
+            ("cat website-handoff-a/x", true),
+            ("true && (cat x; ls website-handoff-a)", true),
+            ("ls src | sort website-handoff-a", true),
+            ("echo x > website-handoff-a/out", true),
+            ("echo x >>website-handoff-a", true),
+            ("sort < website-handoff-a/in", true),
+            ("make 2> website-handoff-a", true),
+            ("cat 'website'-handoff-a", true),
+            ("cat website\\-handoff-a", true),
+            // After the first `=`.
+            ("tool --exclude=website-handoff-a", true),
+            ("DIR=website-handoff-a make", true),
+            // A literal shell string, also behind another command.
+            ("sh -c 'ls website-handoff-a'", true),
+            ("sudo bash -lc 'cat x; ls website-handoff-a'", true),
+            ("env A=1 timeout 5 zsh -e -c 'ls website-handoff-a'", true),
+            ("bash -o pipefail -c 'ls website-handoff-a'", true),
+            ("if sh -c 'ls website-handoff-a'; then :; fi", true),
+            ("find . -exec sh -c 'ls website-handoff-a' \\;", true),
+            ("ls | xargs -n 1 sh -c 'ls website-handoff-a'", true),
+            (
+                "moai heavy-slot-acquire -- sh -c 'ls website-handoff-a'",
+                true,
+            ),
+            // `eval` and substitutions.
+            ("eval 'ls website-handoff-a'", true),
+            ("command eval 'ls' 'website-handoff-a;'", true),
+            ("echo \"$(ls website-handoff-a)\"", true),
+            ("echo `ls website-handoff-a`", true),
+            ("diff <(ls website-handoff-a) b", true),
+            ("echo x > \"$(cat website-handoff-a)\"", true),
+            // A word with an expansion is matched as its literal text.
+            ("cat \"$X/website-handoff-a\"", true),
+            ("cat $ROOT/target/migration-reports/r.md", true),
+            ("cat \"$website\"", false),
+            // Not read.
+            ("ls", false),
+            ("echo website handoff", false),
+            ("cat <<'EOF'\nls website-handoff-a\nEOF", false),
+            ("cat <<< website-handoff-a", false),
+            ("ls # website-handoff-a", false),
+            ("echo 'sh -c \"ls website-handoff-a\"'", false),
+            ("node -e 'open(\"website-handoff-a\")'", false),
+            ("sh script.sh 'ls website-handoff-a'", false),
+            ("sh -c \"ls website-handoff-a; echo $X\"", false),
+        ],
+    );
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-11 (REQ-11).
+#[test]
+fn fp_unsplittable_finds_nothing() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    assert_commands(
+        &home,
+        &project,
+        &[
+            ("ls website-handoff-a; echo ok", true),
+            ("ls website-handoff-a; echo 'open", false),
+            ("ls website-handoff-a ;; true", false),
+            // Only the part that cannot be read is dropped.
+            ("cat website-handoff-a; sh -c \"echo 'open\"", true),
+            ("sh -c \"ls website-handoff-a 'open\"", false),
+        ],
+    );
+
+    // 256 KiB is the longest command that is read.
+    let sized = |length: usize| {
+        let head = "ls website-handoff-a #";
+        format!("{head}{}", "x".repeat(length - head.len()))
+    };
+    assert_commands(
+        &home,
+        &project,
+        &[
+            (&sized(256 * 1024), true),
+            (&sized(256 * 1024 + 1), false),
+            ("", false),
+        ],
+    );
+
+    // Eight levels of substitution are read, the ninth is not.
+    let nested = |levels: usize| {
+        format!(
+            "{}ls website-handoff-a{}",
+            "echo $(".repeat(levels),
+            ")".repeat(levels)
+        )
+    };
+    let top = format!("ls website-handoff-a; {}", nested(9));
+    assert_commands(
+        &home,
+        &project,
+        &[
+            (&nested(8), true),
+            (&nested(9), false),
+            // The levels that were read are still judged.
+            (&top, true),
+        ],
+    );
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-16 (REQ-16, D-6).
+#[test]
+fn fp_enforce_denies_with_fixed_reason() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    let word = format!("website-handoff-{MARKER}");
+    assert!(FORBIDDEN_PATH.starts_with("moai-paths/forbidden-path: "));
+    for input in [
+        bash(&format!("cat {word}/{MARKER}"), &project),
+        bash(&format!("cat target/migration-reports/{MARKER}"), &project),
+        call_of("Read", json!({ "file_path": word }), &project),
+        call_of("Grep", json!({"pattern": MARKER, "path": word}), &project),
+        call_of("Glob", json!({ "pattern": word }), &project),
+    ] {
+        let out = preflight(&home, &project, &input);
+        assert!(is_path_deny(&out, &input), "{input}");
+        for part in [MARKER, "website-handoff", "migration-reports", "work/demo"] {
+            assert!(!out.contains(part), "{part} is shown: {out}");
+        }
+    }
+    let lines = log_lines(&project);
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    for line in &lines {
+        assert_eq!(line["kind"], "deny", "{line}");
+        assert_eq!(line["reason"], FORBIDDEN_PATH, "{line}");
+        assert!(!line.to_string().contains(MARKER), "{line}");
+    }
+
+    // A call an earlier guard denies keeps that guard's sentence.
+    let plain = checkout_at(&home, "work/plain", None);
+    let guarded = |folder: &Path, command: &str| preflight(&home, folder, &bash(command, folder));
+    let dangerous = "rm -rf / website-handoff-a";
+    let before = guarded(&plain, dangerous);
+    assert!(before.contains("\"deny\""), "{before}");
+    assert_eq!(guarded(&project, dangerous), before);
+    // A path deny wins over a confirmation.
+    let confirm = "git reset --hard website-handoff-a";
+    let before = guarded(&plain, confirm);
+    assert!(before.contains("\"ask\""), "{before}");
+    assert!(is_path_deny(
+        &guarded(&project, confirm),
+        &bash(confirm, &project)
+    ));
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-17 (REQ-17).
+#[test]
+fn fp_observe_logs_and_allows() {
+    for mode in [Some("observe"), None] {
+        let home = TempHome::new();
+        let project = checkout_at(&home, "work/demo", Some(&list(mode)));
+        let word = format!("website-handoff-{MARKER}");
+        let calls = [
+            bash(&format!("cat {word}"), &project),
+            call_of("Read", json!({ "file_path": word }), &project),
+        ];
+        for input in &calls {
+            assert_eq!(preflight(&home, &project, input), "", "{mode:?} {input}");
+        }
+        let lines = log_lines(&project);
+        assert_eq!(lines.len(), 2, "{mode:?}: {lines:?}");
+        for (line, tool) in lines.iter().zip(["Bash", "Read"]) {
+            assert_eq!(line["kind"], "would_block", "{line}");
+            assert_eq!(line["rule"], "forbidden_paths", "{line}");
+            assert_eq!(line["class"], "forbidden-path", "{line}");
+            assert_eq!(line["tool"], tool, "{line}");
+            assert_eq!(line["session"], session_key(), "{line}");
+            assert!(line["unix_ms"].is_u64(), "{line}");
+            for part in [MARKER, "website-handoff", "work/demo"] {
+                assert!(!line.to_string().contains(part), "{part}: {line}");
+            }
+        }
+
+        // A finding that is only observed is answered as before.
+        let confirm = bash("git reset --hard website-handoff-a", &project);
+        let out = preflight(&home, &project, &confirm);
+        assert!(out.contains("\"ask\""), "{out}");
+
+        // A line that cannot be appended is dropped and nothing is refused.
+        let receipts = moai_cli::state_root::path(&project, "receipts");
+        fs::remove_dir_all(&receipts).unwrap();
+        fs::write(&receipts, "not a folder").unwrap();
+        assert_eq!(preflight(&home, &project, &calls[0]), "", "{mode:?}");
+        assert_eq!(fs::read_to_string(&receipts).unwrap(), "not a folder");
+    }
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-18 (REQ-18).
+#[test]
+fn fp_no_key_changes_nothing() {
+    let home = TempHome::new();
+    let plain = checkout_at(&home, "work/plain", None);
+    let listed = checkout_at(&home, "work/listed", Some(&enforce()));
+    let inputs = |folder: &Path| {
+        vec![
+            bash("cat website-handoff-a", folder),
+            call_of("Read", json!({"file_path": "website-handoff-a"}), folder),
+            call_of(
+                "Grep",
+                json!({"pattern": "x", "path": "website-handoff-a"}),
+                folder,
+            ),
+            call_of("Glob", json!({"pattern": "website-handoff*"}), folder),
+        ]
+    };
+    for input in inputs(&plain) {
+        assert_eq!(preflight(&home, &plain, &input), "", "{input}");
+    }
+    assert!(
+        log_lines(&plain).is_empty(),
+        "a project without the key logs"
+    );
+    // The same calls are judged once the project lists the paths.
+    for input in inputs(&listed) {
+        assert!(refused(&home, &listed, &input), "{input}");
+    }
+
+    // A call with no finding is answered as in a project without the key.
+    let quiet = checkout_at(&home, "work/quiet", Some(&enforce()));
+    for command in [
+        "ls src",
+        "git reset --hard",
+        "rm -rf /",
+        "git commit --no-verify -m x",
+    ] {
+        let before = preflight(&home, &plain, &bash(command, &plain));
+        let after = preflight(&home, &quiet, &bash(command, &quiet));
+        assert_eq!(after, before, "{command}");
+    }
+    let read = |folder: &Path| call_of("Read", json!({"file_path": "src/a.rs"}), folder);
+    assert_eq!(preflight(&home, &quiet, &read(&quiet)), "");
+    assert_eq!(of_kind(&quiet, "would_block"), 0);
+    assert_eq!(of_kind(&quiet, "config_error"), 0);
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-19 (REQ-19).
+#[test]
+fn fp_every_mode_and_subagent() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    let modes = [
+        None,
+        Some("default"),
+        Some("plan"),
+        Some("acceptEdits"),
+        Some("auto"),
+        Some("dontAsk"),
+        Some("bypassPermissions"),
+    ];
+    for mode in modes {
+        for agent in [None, Some("agent-1")] {
+            let with = |mut input: Value| {
+                if let Some(mode) = mode {
+                    input["permission_mode"] = json!(mode);
+                }
+                if let Some(agent) = agent {
+                    input["agent_id"] = json!(agent);
+                }
+                input
+            };
+            let named = with(bash("cat website-handoff-a", &project));
+            assert!(refused(&home, &project, &named), "{named}");
+            let read = with(call_of(
+                "Read",
+                json!({"file_path": "website-handoff-a"}),
+                &project,
+            ));
+            assert!(refused(&home, &project, &read), "{read}");
+            let other = with(bash("ls src", &project));
+            assert!(!refused(&home, &project, &other), "{other}");
+        }
+    }
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-20 (REQ-20): no program can be found, so none is started
+/// by name.
+#[test]
+fn fp_decides_with_an_empty_path() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    fs::create_dir_all(project.join("website-handoff-a")).unwrap();
+    symlink("website-handoff-a", project.join("plain")).unwrap();
+    let no_path = [("PATH", "")];
+    for (input, expected) in [
+        (bash("cat website-handoff-a", &project), true),
+        (bash("ls plain", &project), true),
+        (
+            call_of("Read", json!({"file_path": "plain/x"}), &project),
+            false,
+        ),
+        (
+            call_of("Read", json!({"file_path": "plain"}), &project),
+            true,
+        ),
+        (bash("ls src", &project), false),
+    ] {
+        let out = preflight_env(&home, &project, &input, &no_path);
+        assert_eq!(is_path_deny(&out, &input), expected, "{input}");
+    }
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-28 (REQ-10): the reported `ls` incident.
+#[test]
+fn fp_incident_ls_by_name() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    fs::create_dir_all(project.join("website-handoff-a")).unwrap();
+    assert_commands(
+        &home,
+        &project,
+        &[
+            ("ls website-handoff-a", true),
+            ("ls", false),
+            ("ls ..", false),
+        ],
+    );
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-29 (REQ-10): the reported `grep -v` incident.
+#[test]
+fn fp_incident_grep_v() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    assert_commands(
+        &home,
+        &project,
+        &[
+            ("git ls-files | grep -v 'website-handoff-a'", true),
+            ("ls | grep -v website-handoff", true),
+            ("grep -rv x .", false),
+            ("git ls-files | grep -v x", false),
+        ],
+    );
 }

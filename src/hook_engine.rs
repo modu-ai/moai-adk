@@ -556,7 +556,16 @@ fn tool_preflight(
     fixed_reason: &mut Option<&'static str>,
 ) -> Verdict {
     let verdict = tool_preflight_deny(input, cwd, config, fixed_reason);
-    if verdict != Verdict::Allow || input["tool_name"] != json!("Bash") {
+    if verdict != Verdict::Allow {
+        return verdict;
+    }
+    // SPEC-20261130-forbidden-path-hook (D-1): in every permission mode, after the guards above,
+    // so a call they deny keeps their sentence, and for the file tools too.
+    if let Some(reason) = path_boundary_deny(input, cwd, host, now_unix_ms) {
+        *fixed_reason = Some(reason);
+        return Verdict::Deny(reason.to_string());
+    }
+    if input["tool_name"] != json!("Bash") {
         return verdict;
     }
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
@@ -625,6 +634,63 @@ fn bypass_boundary_deny(input: &Value, cwd: &Path) -> Option<String> {
     verdict["hookSpecificOutput"]["permissionDecisionReason"]
         .as_str()
         .map(str::to_owned)
+}
+
+/// The deny of the path judgment (`hook_path_boundary`) for this call, or `None`. The list is
+/// read from the project folder (`CLAUDE_PROJECT_DIR`, or else the hook's working folder). With
+/// no `forbidden_paths` nothing happens. A list that is not valid leaves one `config_error` line.
+/// In `observe` mode, and with no mode, a finding leaves one `would_block` line (rule, class,
+/// tool, host, session, call, time) and the call goes on. Neither line carries the command, a
+/// path or a pattern; a line that cannot be appended is dropped.
+fn path_boundary_deny(
+    input: &Value,
+    cwd: &Path,
+    host: Host,
+    now_unix_ms: u128,
+) -> Option<&'static str> {
+    use crate::hook_path_boundary::{self as paths, Listed};
+    let tool = input["tool_name"]
+        .as_str()
+        .filter(|t| paths::judged_tool(t))?;
+    let project_dir = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let project = project_dir.as_deref().unwrap_or(cwd);
+    let log = |line: Value| {
+        let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, &line);
+    };
+    match paths::read_list(project) {
+        Listed::Nothing => None,
+        Listed::Invalid => {
+            log(json!({
+                "schema_version": 1,
+                "kind": "config_error",
+                "host": host.name(),
+                "session": session_key(input),
+                "reason": paths::BAD_LIST,
+                "unix_ms": now_unix_ms as u64,
+            }));
+            None
+        }
+        Listed::List(list) => {
+            let class = paths::judge(input, &list, project, cwd)?;
+            if paths::enforced(&list) {
+                return Some(class.reason());
+            }
+            log(json!({
+                "schema_version": 1,
+                "kind": "would_block",
+                "rule": paths::RULE,
+                "class": class.word(),
+                "tool": tool,
+                "host": host.name(),
+                "session": session_key(input),
+                "call": call_key(input),
+                "unix_ms": now_unix_ms as u64,
+            }));
+            None
+        }
+    }
 }
 
 /// The rule id of the direct-merge confirmation in `[hooks.modes]` and in the engine log.
