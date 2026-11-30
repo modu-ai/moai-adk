@@ -44,8 +44,13 @@ fn run_in(home: &Path, cwd: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// The vault of the HOME state folder.
+fn vault(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home).join("vault")
+}
+
 fn shared_entry(home: &Path) -> PathBuf {
-    home.join(".moai-cli/vault/_shared/glm.key")
+    vault(home).join("_shared/glm.key")
 }
 
 /// Sealed, private, and without the key text.
@@ -214,9 +219,10 @@ fn apply_needs_the_preview_digest_and_a_permission_reference() {
     fs::write(h.join(".moai/.env.glm"), format!("GLM_API_KEY={KEY}-new\n")).unwrap();
     let a = apply(&h, &digest, "user-ok");
     assert_eq!(a["ok"], false, "{a}");
+    assert!(!vault(&h).exists(), "nothing written by a refused apply");
     assert!(
         !h.join(".moai-cli/vault").exists(),
-        "nothing written by a refused apply"
+        "nothing written under the earlier folder"
     );
 }
 
@@ -252,7 +258,7 @@ fn the_destination_is_the_project_folder_without_shared() {
         ],
     ));
     assert_eq!(a["ok"], true, "{a}");
-    assert_sealed(&h.join(".moai-cli/vault").join(&folder).join("glm.key"));
+    assert_sealed(&vault(&h).join(&folder).join("glm.key"));
     assert!(!shared_entry(&h).exists());
 }
 
@@ -277,9 +283,9 @@ fn nothing_to_import_and_blocked_states_write_nothing() {
     // An unusable vault entry (a plain-text file from before the format) blocks instead of
     // being overwritten.
     let (_d4, h4) = home(Some(&format!("GLM_API_KEY={KEY}\n")));
-    fs::create_dir_all(h4.join(".moai-cli/vault/_shared")).unwrap();
-    for dir in [".moai-cli/vault", ".moai-cli/vault/_shared"] {
-        fs::set_permissions(h4.join(dir), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir_all(vault(&h4).join("_shared")).unwrap();
+    for dir in [vault(&h4), vault(&h4).join("_shared")] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fs::write(shared_entry(&h4), "x\n").unwrap();
     fs::set_permissions(shared_entry(&h4), fs::Permissions::from_mode(0o600)).unwrap();

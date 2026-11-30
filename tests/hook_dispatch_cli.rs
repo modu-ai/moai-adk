@@ -1304,11 +1304,16 @@ fn a_deny_on_the_same_line_wins_over_a_confirmation() {
     assert_eq!(decision(&r).0, "ask");
 }
 
-// ---- stage 7: opt-in rules from ~/.moai-cli/config (B3, B9) ----
+// ---- stage 7: opt-in rules from `config` in the HOME state folder (B3, B9) ----
+
+/// The HOME state folder, as the product resolves it.
+fn home_state(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home)
+}
 
 fn config(home: &Path, text: &str) {
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
-    fs::write(home.join(".moai-cli/config"), text).unwrap();
+    fs::create_dir_all(home_state(home)).unwrap();
+    fs::write(home_state(home).join("config"), text).unwrap();
 }
 
 fn write_input(path: &Path, cwd: &Path) -> Vec<u8> {
@@ -1422,7 +1427,7 @@ fn a_config_of_65536_bytes_is_read_and_65537_bytes_is_off() {
         .join(format!("moai-b9-size-{}", std::process::id()));
     let input = write_input(&outside.join("x.txt"), &root);
     let env = [("HOME", home.to_str().unwrap())];
-    let path = home.join(".moai-cli/config");
+    let path = home_state(&home).join("config");
     config(&home, &padded_b9_config(65_536));
     assert_eq!(fs::metadata(&path).unwrap().len(), 65_536);
     let reason = assert_deny(&dispatch("tool-preflight", &root, &input, &env));
@@ -1447,7 +1452,7 @@ fn a_symlinked_config_is_off() {
     let text = "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\"]\n";
     config(&home, text);
     assert_deny(&dispatch("tool-preflight", &root, &input, &env));
-    let path = home.join(".moai-cli/config");
+    let path = home_state(&home).join("config");
     let target = home.join("elsewhere.toml");
     fs::write(&target, text).unwrap();
     fs::remove_file(&path).unwrap();
@@ -1489,8 +1494,8 @@ fn an_unusable_config_is_off_and_logged_once_with_its_reason() {
         .join(format!("moai-b9-n1-{}", std::process::id()));
     let input = write_input(&outside.join("x.txt"), &root);
     let env = [("HOME", home.to_str().unwrap())];
-    let path = home.join(".moai-cli/config");
-    let new_path = home.join(".moai-cli/hook-config.toml");
+    let path = home_state(&home).join("config");
+    let new_path = home_state(&home).join("hook-config.toml");
     let text = "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\"]\n";
 
     assert_allow(&dispatch("tool-preflight", &root, &input, &env));
@@ -1599,14 +1604,14 @@ fn hook_config_toml_is_read_and_wins_over_the_older_name() {
     let env = [("HOME", home.to_str().unwrap())];
     let on = "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\"]\n";
     let off = "[hooks.outside_project_writes]\nenabled = false\n";
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
-    fs::write(home.join(".moai-cli/hook-config.toml"), on).unwrap();
+    fs::create_dir_all(home_state(&home)).unwrap();
+    fs::write(home_state(&home).join("hook-config.toml"), on).unwrap();
     assert_deny(&dispatch("tool-preflight", &root, &input, &env));
     // The old name says off, the new name says on: the new name wins.
     config(&home, off);
     assert_deny(&dispatch("tool-preflight", &root, &input, &env));
     // The new name says off, the old name says on: still the new name.
-    fs::write(home.join(".moai-cli/hook-config.toml"), off).unwrap();
+    fs::write(home_state(&home).join("hook-config.toml"), off).unwrap();
     config(&home, on);
     assert_allow(&dispatch("tool-preflight", &root, &input, &env));
     assert!(config_errors(&root).is_empty());
@@ -1625,13 +1630,13 @@ fn a_config_folder_is_the_launcher_folder_and_no_problem() {
         .join(format!("moai-hcf-{}", std::process::id()));
     let input = write_input(&outside.join("x.txt"), &root);
     let env = [("HOME", home.to_str().unwrap())];
-    fs::create_dir_all(home.join(".moai-cli/config")).unwrap();
-    fs::write(home.join(".moai-cli/config/launcher.yaml"), "{}").unwrap();
+    fs::create_dir_all(home_state(&home).join("config")).unwrap();
+    fs::write(home_state(&home).join("config/launcher.yaml"), "{}").unwrap();
     assert_allow(&dispatch("tool-preflight", &root, &input, &env));
     assert!(config_errors(&root).is_empty(), "a folder is not a problem");
     // The rules turn on through the new name next to the folder.
     fs::write(
-        home.join(".moai-cli/hook-config.toml"),
+        home_state(&home).join("hook-config.toml"),
         "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\"]\n",
     )
     .unwrap();
@@ -1774,7 +1779,7 @@ fn session_check_names_the_conversation_language() {
     }
     // The language the user recorded in HOME (the installer's choice); `language-set` writes
     // only into an existing HOME state folder, as an installed HOME has.
-    fs::create_dir_all(root.join("home/.moai-cli")).unwrap();
+    fs::create_dir_all(home_state(&root.join("home"))).unwrap();
     let set = run_program(
         Path::new(BIN),
         &["language-set", "--home", "ja"],
