@@ -149,6 +149,7 @@ approval:
 - `docs/design-review/appendix/operations/go_settings_plan.md` 는 상태줄이 `path/moai-cli` 를 부른다고 적어요. D-4 가 `docs/design-review/` 를 그대로 두기로 해서 고치지 않고, 조각 B 뒤에는 그 글이 코드와 어긋나요.
 - `docs/design-review/appendix/operations/bundle.md` 는 `bundle verify` 의 옵션을 `--moai-cli` 로, 빌드 명령을 `--bin moai-cli` 로 적어요. D-4 와 forbidden 대로 고치지 않고(`tests/bundle_verify_cli.rs` 의 문서 테스트도 그 글을 읽어요), 조각 B 뒤에는 그 글이 코드와 어긋나요.
 - `docs/release-checklist.md` 는 개정 4 에서 D-4 의 고칠 목록에 들어갔어요. SBOM 파일 이름 `moai-cli.cdx.xml` 이 남은 줄(69·70·100·101·109·131행 부근)은 명령 꼴(D-8)이 아니라 고치지 않았어요. 패키지 이름을 바꾼 뒤의 산출 파일 이름은 확인하지 않았고(`cargo cyclonedx` 미설치), 맞다면 재현 블록의 `mv moai-cli.cdx.xml …` 단계가 실패해요. 2026-11-09 의 실행 기록은 `moai-cli.cdx.xml` 이고 cargo-cyclonedx 0.5.10 README 는 기본 산출이 `bom.xml` 이라고 적어서 두 출처가 서로 달라요. 태그 이름 줄은 부모 SPEC 의 조각 11 에 남아요.
+- 개정 4 조각에서 `tests/fixtures/home_isolation/binary_without_home.txt` 의 `tests/update_version_folders.rs` 한 줄을 지웠어요. AC-13 의 새 도우미가 임시 HOME 을 설정해 스캔이 줄을 지우라고 했고, 목록은 줄기만 해요. 파일 단위 판정이라 줄만 지우면 기존 `run()` 의 HOME 없는 실행이 빠져서 `run()` 에도 같은 임시 HOME 을 줬어요. SPEC 쓰기 목록 밖이라 리더가 카드 범위를 넓혔어요(노트 11654).
 - `INSTALL_DIR` 로 링크를 다른 폴더에 둔 설치는 상태 폴더의 `path/` 에 런처가 없어서 지금처럼 `held` 예요.
 - 조각 B 뒤에 착지한 `SPEC-20261130-windows-target-check` 의 tip 을 머지할 때 두 가지를 고쳤어요. `tests/check_affected_windows.rs` 의 픽스처는 `Cargo.toml` 이 없어서 요약에 `names=unreadable` 이 붙었고, `Fixture::new` 가 없을 때 `[package]` 만 있는 파일을 넣게 했어요(단언은 그대로, 리더가 카드 범위를 넓힘). 조각 B 의 테스트 픽스처 `name_fixture`(`src/check_affected.rs`)는 unix 전용 도우미를 불러 Windows 대상 lint 가 컴파일에서 실패했고, 자기 `git` 도우미로 저장소를 만들게 했어요.
 
