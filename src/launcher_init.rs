@@ -178,7 +178,11 @@ fn prepare_project(cwd: &Path, host: &str, dry_run: bool) -> Result<Prepared, St
                     git_pending: true,
                 });
             }
-            check_first_receipts(&dir.join(".git"), host)?;
+            // Settings already there get no new profile and so no receipt; without `.git` there is
+            // no `.init-pending` marker either, so nothing goes under HOME.
+            if !exists(&crate::state_root::path(&dir, "project.yaml")) {
+                check_first_receipts(&dir.join(".git"), host)?;
+            }
             git_init(&dir, raw_home.as_deref(), process_home.as_deref())?;
             let mut done = vec!["git init".to_string()];
             done.extend(settings(&dir, &dir.join(".git"), host)?);
