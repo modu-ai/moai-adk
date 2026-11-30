@@ -212,6 +212,24 @@ fn card_land_refuses_a_floor_change_a_tip_rename_carries() {
     assert_eq!(w.state(&card), "review");
 }
 
+/// What a batch writes for a head is read from the commit it is joined onto, so a floor change of
+/// the head before it does not count for the next one.
+#[test]
+fn land_batch_does_not_judge_a_head_by_the_head_before_it() {
+    let w = World::new();
+    let gate = w.review_card("src/");
+    let note = w.review_card("apps/named/");
+    let floored = w.lane(FLOOR, "g\n");
+    let noted = w.lane("notes/named.md", "ok\n");
+    w.pass(&gate, &floored);
+    pass_without_receipt(&w, &note, &noted);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&gate, &floored), (&note, &noted)], &check));
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(w.state(&gate), "done", "{r}");
+    assert_eq!(w.state(&note), "done", "{r}");
+}
+
 /// A head that goes on after an earlier one landed has two merge bases and adds no floor change.
 /// What the floor answers for it depends on the base git names; both answers are recorded here.
 #[test]

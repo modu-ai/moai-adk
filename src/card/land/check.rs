@@ -305,7 +305,15 @@ fn judge_pass(
             ),
         )));
     }
-    let tier = floor_tier(input.project, range_base, input.verdict_head, event.tier)?;
+    let mut tier = floor_tier(input.project, range_base, input.verdict_head, event.tier)?;
+    // A landing that writes a join also writes what the merge made of the head's changes (a tip
+    // rename, another merge base), so that range raises the tier too
+    // (SPEC-20261130-land-floor-merge-bases REQ-1). Its first parent, not the tip: in a batch the
+    // heads before this one are on that side.
+    if input.on_tip && input.head != input.verdict_head {
+        let first_parent = format!("{}^1", input.head);
+        tier = floor_tier(input.project, &first_parent, input.head, tier)?;
+    }
     if tier >= 1
         && input
             .lander
