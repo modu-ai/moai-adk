@@ -66,12 +66,13 @@ const DESCRIPTION: &str = "Plain words, four steps (understand, plan, do, check)
 /// eleven flow icons, and that text before its board took the one icon set of the status line
 /// and the lane reports, and that text before its board took the card-flow icons of
 /// `statusline::icons` (SPEC-20261124-card-flow-icons), and that text, named MoAI-Easy, before
-/// the rename and the wording principle (SPEC-20261127-output-style-moai-style). A style file
-/// equal to one of them is a text MoAI shipped, so it is updated and not left as a conflict, and
-/// an old `MoAI-Easy.md` equal to one of them is MoAI's own and is retired. When the template or
-/// the frontmatter changes, the render this module made until then is appended here (the test
+/// the rename and the wording principle (SPEC-20261127-output-style-moai-style), and the text
+/// under the current name whose board still listed done lines. A style file equal to one of them
+/// is a text MoAI shipped, so it is updated and not left as a conflict, and an old
+/// `MoAI-Easy.md` equal to one of them is MoAI's own and is retired. When the template or the
+/// frontmatter changes, the render this module made until then is appended here (the test
 /// `the_earlier_renders_are_pinned_and_never_hold_the_current_one` fails until it is).
-pub const EARLIER_RENDERS: [&str; 8] = [
+pub const EARLIER_RENDERS: [&str; 9] = [
     "93e53607dd194da86abfbe7ea993303fff1d17af1a1a1ae6868788938ed785d2",
     "d4e1851a65eb0ed21d16de888925dc6ae8a7bcebcae45973e1b8cce884d75e67",
     "690c534220f9bb1614e27d608e56306da973e2fe7b53e2bc1a4d42d7d2b9c65e",
@@ -80,6 +81,7 @@ pub const EARLIER_RENDERS: [&str; 8] = [
     "5f6b5fd1d93f3b0a4553ba74df113bba99bb018ca819120e1a25926fe242d006",
     "8468a4c95c48ab62975d13bac3041e60a393b2ba368f36c09544ef96df810847",
     "0c66f9d0662a8a2d6bb7aa73f6e2c623c33d43d27fe800abc51a230ae35389f3",
+    "0fe1ffc214757da192091abf5954c02db7fc139ff35e7a0a06450c946640f935",
 ];
 
 /// One write target of one host.

@@ -104,6 +104,53 @@ mod style_banner {
         }
     }
 
+    /// The progress board of the shipped output style lists open work only: no done line, finished
+    /// work named once in the text, a to-do backlog above three grouped into one counted line, and
+    /// a bar that still counts every finished step.
+    #[test]
+    fn the_progress_board_lists_open_work_only() {
+        use moai_cli::statusline::icons;
+        let rel = "skills/moai/references/home/output-style.md";
+        let text = fs::read_to_string(Path::new(ROOT).join(rel)).unwrap();
+        let start = text.find("## Progress board").expect("the board section");
+        let rest = &text[start + 2..];
+        let section = &rest[..rest.find("\n## ").expect("a section after the board")];
+
+        let template: Vec<&str> = section
+            .lines()
+            .filter_map(|line| line.strip_prefix('['))
+            .filter_map(|line| line.split_once(']').map(|(icon, _)| icon))
+            .collect();
+        assert!(
+            !template.contains(&icons::DONE),
+            "{rel}: the board template still has a done line: {template:?}"
+        );
+        assert_eq!(
+            template,
+            icons::BOARD_ORDER,
+            "{rel}: the board template shows the open lines only, in order"
+        );
+        let order = icons::BOARD_ORDER;
+        for want in [
+            "The board lists open work only: a finished step gets no line.".to_string(),
+            "Name what finished in this turn once, in the text around the board.".to_string(),
+            format!(
+                "When more than three steps wait their turn, show them as one line that gives their number: `[{}] <count> to do · <the next one>`.",
+                icons::TODO
+            ),
+            format!(
+                "Order the lines so the eye lands on what matters: first what needs the user ({}, {}), then from nearest to done ({}), and {} last.",
+                order[0],
+                order[1],
+                order[2..8].join(" "),
+                order[8]
+            ),
+            "the bar counts done over total from real counts: the finished steps over every tracked step, the ones without a line included.".to_string(),
+        ] {
+            assert!(section.contains(&want), "{rel} does not say `{want}`");
+        }
+    }
+
     /// The card-flow icon set of the progress board, the status line and the lane reports is the
     /// table `moai_cli::statusline::icons` (SPEC-20261124-card-flow-icons): the three templates
     /// spell the flow sentence and the beside sentence the table builds, and carry none of the
