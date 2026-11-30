@@ -817,7 +817,8 @@ fn batch_world() -> Batch {
     let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
     w.point("integ", &tip);
     let cards: Vec<(String, String)> = [
-        ("apps/0/", None, "notes/0.md"),
+        // A tier 2 floor path: a head with no SPEC that changes one is still dropped.
+        ("apps/0/", None, "src/gate_fixture.rs"),
         ("apps/1/", Some(PLAIN_SPEC), "notes/1.md"),
         ("apps/2/", Some(PLAIN_SPEC), "notes/2.md"),
         ("apps/3/", Some(PLAIN_SPEC), "notes/poison.md"),
