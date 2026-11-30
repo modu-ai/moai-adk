@@ -753,20 +753,13 @@ fn updated_under_the_earlier_name() -> (Fixture, PathBuf, String) {
     let f = fixture();
     fs::create_dir_all(installations(&f.home).parent().unwrap()).unwrap();
     let old = copy_at(&f.root, "elsewhere/bin", "moai-cli");
-    // `moai update` reads the moai skill and the base agents of the release; the agents name
-    // files of the skill, so both are the repository's own.
-    for rel in ["skills/moai", "agents"] {
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
-        for (file, bytes) in tree_bytes(&from) {
-            let to = f
-                .root
-                .join("elsewhere")
-                .join(rel)
-                .join(file.strip_prefix(&from).unwrap());
-            fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::write(to, bytes).unwrap();
-        }
-    }
+    // `moai update` reads the moai skill and an `agents` folder of the release. Both are small
+    // fixtures: an empty agent folder holds no agents, and no checked-in file is read.
+    write_pkg(
+        &f.root.join("elsewhere/skills/moai"),
+        &[("SKILL.md", skill_md("body v1"))],
+    );
+    fs::create_dir_all(f.root.join("elsewhere/agents")).unwrap();
     html_report_pkg(&f.root, "v1");
     let r = confirm_update(&old, &f.home);
     assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
