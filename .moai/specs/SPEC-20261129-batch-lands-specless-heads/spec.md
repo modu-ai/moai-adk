@@ -88,3 +88,12 @@ tier 0/1 카드는 SPEC 을 쓰지 않는데(`plan.md` Card branches), `moai car
 | D-1 | 이 변경은 tier 2 로 다뤄요. | floor 경로만 보면 1 이지만(`src/card/` 는 `gate::TIER2_PREFIXES` 에 없어요) 랜딩 명령의 거절 하나를 일부 head 에서 없애는 게이트 동작 변경이에요. 사용자가 tier 2 로 승인했어요(카드 결정 노트 11537) | 다른 tier 로 바꾸려면 SPEC 을 고쳐 다시 승인받아요 |
 | D-2 | SPEC 없는 head 의 join 제목은 `merge(next-flow): head <12 hex> into <branch>` | 카드 번호는 커밋 메시지에 쓰지 않아요. `src` 에서 join 제목을 해석하는 곳은 없어요 | 제목 형식 한 줄과 테스트를 바꿔요 |
 | D-3 | SPEC 없는 head 는 tier 2 floor 경로를 바꾸거나, 카드의 verdict 기록 가운데 하나라도(head·리뷰어·PASS/FAIL 을 가리지 않고) tier 2 를 말하면 빼요. | 사용자 선택 "승인, 더 엄격하게"(카드 결정 노트 11537). `batch.rs` 가 레저의 verdict 기록을 직접 읽으므로 `card land` 의 답과 키는 바뀌지 않아요 | floor 경로만 보도록 바꾸려면 SPEC 을 고쳐 다시 승인받아요 |
+
+## Result
+
+- AC-1: met — `specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head` 가 구현 전에 실패했고(`3b25599f6c`), 지금 `card_land_batch` 31개가 통과해요.
+- AC-2: met — floor 경로, tier 2 verdict, 읽을 수 없는 verdict 행, 읽을 수 없는 floor 네 테스트가 통과해요. 이 넷은 옛 코드에서도 통과했고(SPEC 없는 head 를 모두 뺐어요), 지키는 것은 guard 뮤턴트(모두 exit 101)로 확인했어요.
+- AC-3: met — `card_land_boundary` 14개가 통과해요. 골든은 테스트의 쓰기 모드로 다시 만들어 id 번호가 새로 매겨졌고, id 를 빼고 비교하면 늘어난 것은 floor 읽기 git 호출 세 줄뿐이에요.
+- AC-4: met — `sdd_guidance card_branch` 4개가 통과해요.
+- 확인하지 않은 것: verdict 조회 쿼리 자체가 실패하는 경로는 테스트가 강제하지 않고 코드로만 읽었어요. Linux·Windows 는 돌리지 않았어요.
+- 후속: `docs/later.md:34` 가 적은 문제를 이 변경이 풀어요(쓰기 범위 밖이라 고치지 않았어요).
