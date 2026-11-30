@@ -174,7 +174,7 @@ approval:
 
 ### 인수 기준
 
-head `ef86bc6372e6bca25208a6789ceeb1558cff4988`(NeXT `bfb7d7e8b388` 머지 뒤)에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. 이 head 뒤의 커밋은 이 문서만 바꿔요.
+head `afb85227d88d1f8e42754cad200ac3c873cd7a9d`(NeXT `bfb7d7e8b388` 머지 뒤)에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. 이 head 뒤의 커밋은 이 문서만 바꿔요. 앞선 head `e3f92a5fd6` 의 카드 체크는 FAIL 이었어요: 새 테스트가 자식 프로세스 환경을 직접 비워 `cargo_env_developer_dir` 검사 하나가 실패했고, `afb85227d8` 에서 `clean_env` 로 바꿨어요.
 
 - AC-1: met — `git ls-files` 의 출력이 비었어요.
 - AC-2: met — 남는 줄은 `setup-python`·PyYAML 설치와 주석이에요.
