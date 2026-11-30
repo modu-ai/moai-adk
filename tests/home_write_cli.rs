@@ -3839,13 +3839,8 @@ fn the_tidy_commands_stop_on_a_refused_home() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A project below the HOME with a profile every project command reads. With `switched` its
-/// stores are switched into the HOME, the way `claim-release` projects are.
-fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
-    let project = home.path().join("work").join(id);
-    let state = project.join(moai_cli::PROJECT_STATE_DIR);
-    fs::create_dir_all(&state).unwrap();
-    fs::create_dir_all(project.join("skills/moai/workflows")).unwrap();
+/// A profile every project command reads, naming the project `id`.
+fn profile_text(id: &str) -> String {
     let profile = r#"{
         "schema_version": 2, "project_id": "__ID__", "purpose": "Build a small tool",
         "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
@@ -3860,19 +3855,43 @@ fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
             {"id": "test", "command": "cargo test"}
         ]
     }"#;
-    fs::write(state.join("project.yaml"), profile.replace("__ID__", id)).unwrap();
+    profile.replace("__ID__", id)
+}
+
+/// A project below the HOME with that profile. With `switched` its stores are switched into the
+/// HOME, the way `claim-release` projects are.
+fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
+    let project = home.path().join("work").join(id);
+    let state = project.join(moai_cli::PROJECT_STATE_DIR);
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(project.join("skills/moai/workflows")).unwrap();
+    fs::write(state.join("project.yaml"), profile_text(id)).unwrap();
     if switched {
         switch_stores(home, &project, id);
     }
     project
 }
 
-/// Switches the stores of `project` into the state folder the HOME resolves to now, which is
-/// another one once a ready HOME turns refused.
-fn switch_stores(home: &TempHome, project: &Path, id: &str) {
+/// Writes the pointer that switches the stores of project `id`.
+fn lay_pointer(home: &TempHome, id: &str) {
     let pointer = fixture_state(home).join("projects").join(id);
     fs::create_dir_all(&pointer).unwrap();
     fs::write(pointer.join("layout.json"), "{}").unwrap();
+}
+
+/// The step that applies the first profile, naming `id`, of a project that has none yet.
+fn first_apply(home: &TempHome, package: &Installed, id: &str) -> Step {
+    let project = home.path().join("work").join(id);
+    fs::create_dir_all(project.join("skills/moai/workflows")).unwrap();
+    let profile = serde_json::from_str(&profile_text(id)).unwrap();
+    let change = ("project-plan", "project-apply", Some(profile));
+    planned(home, package, change, &project)
+}
+
+/// Switches the stores of `project` into the state folder the HOME resolves to now, which is
+/// another one once a ready HOME turns refused.
+fn switch_stores(home: &TempHome, project: &Path, id: &str) {
+    lay_pointer(home, id);
     for store in ["receipts", "forge/outbox"] {
         assert!(
             moai_cli::layout::switched_dir_in(project, store, Some(home.path())).is_some(),
@@ -4020,6 +4039,7 @@ fn outside_projects(home: &TempHome) -> Vec<common::home::Entry> {
 /// is changed by none of the project commands, also when its state folder is a link or its store
 /// is one; a project that keeps its stores is changed as before. The pick `move` is one of them
 /// while its block is still to be written, and runs when it writes nothing under HOME (REQ-32).
+/// A first profile is one of them when its id already has a pointer, and runs when it has none.
 #[test]
 fn a_switched_project_on_a_refused_home_changes_nothing() {
     let package = installed();
@@ -4071,6 +4091,15 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
         let out = move_pick(&home, &package, &keepers).1.run(&home);
         if !out.status.success() {
             failures.push(format!("{label} on the project side: {}", said(&out)));
+        }
+        // No profile names a store before the first apply: the id the new one holds does.
+        lay_pointer(&home, "firsts");
+        let apply = first_apply(&home, &package, "firsts");
+        let label = format!("{name} first project-apply");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+        let out = first_apply(&home, &package, "newcomers").run(&home);
+        if !out.status.success() {
+            failures.push(format!("{label} with no pointer: {}", said(&out)));
         }
     }
     // A pick whose block is already written writes nothing under HOME, so it runs. The linked
