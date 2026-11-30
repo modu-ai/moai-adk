@@ -136,7 +136,7 @@ approval:
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261130-forbidden-path-hook/`, `src/hook_path_boundary.rs`(새 파일), `src/hook_bash_boundary.rs`(가시성만: 렉서, wrapper 표, 임시 루트와 경로 도우미), `src/hook_engine.rs`, `src/hooks.rs`, `tests/hook_path_boundary_cli.rs`(새 파일), `tests/hooks_cli.rs`(matcher 기대값), `src/profile.rs`, `src/lib.rs`(둘은 shared 파일이라 라인 리스로 짧게), `docs/rust-product-path.md`, `docs/hooks-generation.md`
+- write: `.moai/specs/SPEC-20261130-forbidden-path-hook/`, `src/hook_path_boundary.rs`(새 파일), `src/hook_bash_boundary.rs`(가시성만: 렉서, wrapper 표, 임시 루트와 경로 도우미), `src/hook_engine.rs`, `src/hooks.rs`, `tests/hook_path_boundary_cli.rs`(새 파일), `tests/hooks_cli.rs`(matcher 기대값), `src/profile.rs`, `src/lib.rs`(둘은 shared 파일이라 라인 리스로 짧게), `docs/rust-product-path.md`, `docs/hooks-generation.md`, `docs/guide/_inbox/SPEC-20261130-forbidden-path-hook.md`(docs-inbox 명령이 만든 파일)
 - read-only: `src/hook_guards.rs`, `src/claim_verify.rs`, `src/hook_config.rs`, `src/hook_entry.rs`, `src/hook_legacy.rs`, `src/update_hooks.rs`, `src/claude.rs`, `src/secret_deny.rs`, `src/ops/project_plan.rs`, `tests/fixtures/`
 - forbidden: `.claude/` 의 설정 파일과 설치된 훅을 쓰는 것, 실제 HOME 쓰기, 이 저장소의 `.moai/project.yaml` 에 목록 넣기, 기존 guard 의 거절을 약하게 하는 것, `tests/no_moai_on_path.rs` 와 `tests/repo_scans_table.rs` 수정, 네트워크, Python, push·태그·릴리스
 
