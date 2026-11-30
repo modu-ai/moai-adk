@@ -16,6 +16,10 @@
 //! batch at that head and the heads after it are reported as not run. A join candidate is landed
 //! with its audited head named, so the verdict of the audited head covers it.
 //!
+//! A head whose card names no SPEC takes part only below tier 2 and while the tip does not hold it
+//! ([`below_tier_two`], SPEC-20261129-batch-lands-specless-heads); its join commit is named for the
+//! head alone.
+//!
 //! Who may call it, what a run covers and when it gives up (SPEC revision 3):
 //!
 //! - the calling session must be the session of the live `leader` entry of the lane registry
@@ -30,7 +34,8 @@ use super::LandRequest;
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
 use crate::landcore;
-use crate::ledger::workflow::LEADER_BY;
+use crate::ledger::workflow::{self, LEADER_BY};
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -61,8 +66,8 @@ pub struct BatchRequest<'a> {
 struct Item {
     name: String,
     head: String,
-    /// The SPEC the card names: the join commit of its head is named for it.
-    spec: String,
+    /// The SPEC the card names, or none: the join commit of its head is named for it.
+    spec: Option<String>,
 }
 
 /// One head of a set after the join: the commit that lands for it.
@@ -110,37 +115,130 @@ fn parse_pairs(pairs: &[String]) -> Result<Vec<Item>> {
         items.push(Item {
             name,
             head: head.to_string(),
-            spec: String::new(),
+            spec: None,
         });
     }
     Ok(items)
 }
 
-/// Fill each item's SPEC from the ledger. A card that names none is dropped with the reason: the
-/// join commit of its head is named for the SPEC and carries it as `Moai-Spec`, never a card number.
-fn attach_specs(project: &Path, home: &Path, items: Vec<Item>) -> Result<(Vec<Item>, Vec<Value>)> {
+/// Fill each item's SPEC from the ledger. A card that names none stays in the batch only below
+/// tier 2 ([`below_tier_two`]); otherwise it is dropped with the reason, since a tier 2 change
+/// lands under a SPEC.
+fn attach_specs(
+    project: &Path,
+    home: &Path,
+    branch: &str,
+    items: Vec<Item>,
+) -> Result<(Vec<Item>, Vec<Value>)> {
     let (_, ledger) = crate::card::command::open_for_write(project, home).map_err(refused)?;
     let mut kept = Vec::new();
     let mut dropped = Vec::new();
+    // One tip, read for the first card with no SPEC, measures the floor of every such head.
+    let mut start_tip: Option<String> = None;
     for mut item in items {
         let CardRef::Id(id) = input::parse_ref(&item.name).map_err(refused)? else {
             return Err(refused("name each card by its C-number"));
         };
-        let spec = crate::card::spec_link::kind_and_spec(ledger.conn(), id)
+        item.spec = crate::card::spec_link::kind_and_spec(ledger.conn(), id)
             .map_err(|e| refused(e.to_string()))?
             .and_then(|(_, spec)| spec);
-        match spec {
-            Some(spec) => {
-                item.spec = spec;
-                kept.push(item);
+        if item.spec.is_none() {
+            let tip = match start_tip.take() {
+                Some(tip) => tip,
+                None => landed::tip_of(project, branch).map_err(refused)?,
+            };
+            let joins = below_tier_two(project, ledger.conn(), id, &tip, &item.head);
+            start_tip = Some(tip);
+            if !joins {
+                dropped.push(entry(
+                    &item,
+                    Some("no_spec: the card names no SPEC, so its join commit cannot name one"),
+                ));
+                continue;
             }
-            None => dropped.push(entry(
-                &item,
-                Some("no_spec: the card names no SPEC, so its join commit cannot name one"),
-            )),
         }
+        kept.push(item);
     }
     Ok((kept, dropped))
+}
+
+/// Whether the head of a card with no SPEC may join a batch: `tip` does not hold it yet, no verdict
+/// record of the card states tier 2 (whatever its head, reviewer or answer), and the head changes no
+/// tier 2 floor path, by the floor rule of the landing: neither all it changed since it left `tip`
+/// nor any commit it brings in ([`every_commit_below_tier_two`]). A verdict row, a commit or a
+/// changed path that cannot be read answers no.
+// @cc:careful read once, when the batch starts: a tier 2 verdict recorded while the check runs is
+// not seen (a new FAIL still stops the landing). A head the tip already holds is refused because the
+// range from the tip to it is empty, so a floor path it changed would read as no change at all.
+fn below_tier_two(project: &Path, conn: &Connection, card_id: i64, tip: &str, head: &str) -> bool {
+    if matches!(
+        landed::contained(project, head, tip),
+        Ok(Containment::Inside) | Err(_)
+    ) {
+        return false;
+    }
+    let rows = conn.query_row(
+        "SELECT count(*) FROM event WHERE card_id = ?1 AND kind = ?2",
+        rusqlite::params![card_id, workflow::VERDICT_KIND],
+        |r| r.get::<_, i64>(0),
+    );
+    let (Ok(rows), Ok(verdicts)) = (rows, workflow::verdict_events(conn, card_id)) else {
+        return false;
+    };
+    // `verdict_events` leaves unreadable rows out without a word, so the counts must agree.
+    if usize::try_from(rows) != Ok(verdicts.len()) {
+        return false;
+    }
+    let stated = verdicts.iter().map(|v| v.tier).max().unwrap_or(0);
+    super::check::floor_tier(project, tip, head, stated).is_ok_and(|tier| tier < 2)
+        && every_commit_below_tier_two(project, tip, head, stated)
+}
+
+/// Whether each commit `head` brings in beyond `tip` stays below the tier 2 floor by itself. A
+/// merge of two parents is judged by what it changes itself ([`merge_below_tier_two`]); a merge of
+/// more parents, a commit with no parent and a log that cannot be read answer no.
+// @cc:careful the range from the tip to the head shows the net change only. A head that holds a
+// floor change of another card and takes it back shows none there, yet landing both drops that
+// card's file, so every commit is read.
+fn every_commit_below_tier_two(project: &Path, tip: &str, head: &str, stated: u8) -> bool {
+    let Ok(log) = landcore::log_messages(project, &format!("{tip}..{head}")) else {
+        return false;
+    };
+    log.split('\u{1e}')
+        .map(|record| record.trim_start_matches('\n'))
+        .filter(|record| !record.trim().is_empty())
+        .all(|record| {
+            let mut fields = record.splitn(3, '\u{1f}');
+            let (Some(commit), Some(parents)) = (fields.next(), fields.next()) else {
+                return false;
+            };
+            match parents.split_whitespace().collect::<Vec<_>>()[..] {
+                [parent] => super::check::floor_tier(project, parent, commit, stated)
+                    .is_ok_and(|tier| tier < 2),
+                [first, second] => merge_below_tier_two(project, commit, [first, second], stated),
+                _ => false,
+            }
+        })
+}
+
+/// Whether what the merge `commit` changes itself stays below the tier 2 floor: the paths where its
+/// tree differs from the tree git makes of its two parents, conflicted or not. A merge that took a
+/// side over a change of the other differs there. A merge git cannot compute answers no.
+// @cc:careful never compare with the parents: a merge that picks one parent's file takes the other's
+// change back and equals a parent. [`super::check::floor_tier`] takes the tree as its range base,
+// as no merge base of a tree exists.
+fn merge_below_tier_two(project: &Path, commit: &str, parents: [&str; 2], stated: u8) -> bool {
+    let Ok(out) = landcore::merge_tree(project, parents[0], parents[1]) else {
+        return false;
+    };
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(merged) = text.lines().next().map(str::trim).filter(|l| !l.is_empty()) else {
+        return false;
+    };
+    super::check::floor_tier(project, merged, commit, stated).is_ok_and(|tier| tier < 2)
 }
 
 pub(super) fn short(sha: &str) -> &str {
@@ -262,12 +360,33 @@ pub(super) fn read_run_receipt(work: &Path, last: &str) -> Option<String> {
 
 /// The trailers of a join commit: its SPEC, the lander's session and no verification kind.
 pub(super) fn trailers(project: &Path, session: Option<&str>, spec: &str) -> String {
-    let mut text = format!("Moai-Spec: {spec}\n");
+    format!("Moai-Spec: {spec}\n{}", session_trailers(project, session))
+}
+
+/// The trailers of a join commit that names no SPEC: the lander's session and no verification kind.
+fn session_trailers(project: &Path, session: Option<&str>) -> String {
+    let mut text = String::new();
     if let (Some(id), Some(key)) = (session, crate::trailers::worktree_key(project)) {
         text.push_str(&format!("Moai-Session: {id}:{key}\n"));
     }
     text.push_str("Moai-Verified: none\n");
     text
+}
+
+/// The message of the join commit of `item`: named for the SPEC of its card, or for the head
+/// alone when the card names none. Never a card number.
+fn join_message(project: &Path, session: Option<&str>, branch: &str, item: &Item) -> String {
+    let head = short(&item.head);
+    match &item.spec {
+        Some(spec) => format!(
+            "merge(next-flow): {spec} into {branch}, head {head}\n\n{}",
+            trailers(project, session, spec)
+        ),
+        None => format!(
+            "merge(next-flow): head {head} into {branch}\n\n{}",
+            session_trailers(project, session)
+        ),
+    }
 }
 
 /// The heads that joined and the heads that did not, each with its reason.
@@ -324,12 +443,7 @@ fn join(
                 continue;
             }
         };
-        let message = format!(
-            "merge(next-flow): {} into {branch}, head {}\n\n{}",
-            item.spec,
-            short(&item.head),
-            trailers(project, session, &item.spec)
-        );
+        let message = join_message(project, session, branch, item);
         let commit = landcore::commit_tree(project, &tree, &cursor, &item.head, &message)
             .map_err(|why| {
                 format!(
@@ -455,7 +569,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             "a landing is made on the integration branch, and the profile gives none ({why})"
         ))
     })?;
-    let (mut pending, mut dropped) = attach_specs(project, home, parsed)?;
+    let (mut pending, mut dropped) = attach_specs(project, home, &branch, parsed)?;
 
     let mut landed_cards: Vec<Value> = Vec::new();
     let mut runs: Vec<Value> = Vec::new();
