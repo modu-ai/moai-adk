@@ -1,7 +1,7 @@
 //! `check affected` (SPEC-20261120-check-affected): from the paths a range changes, pick the
-//! tests the change can break and the steps that check it. [`select`] and [`steps`] are pure
-//! (changed paths, test file facts, the scan list text and the host name in; a selection and
-//! a step list out); [`read_facts`] is the one place that reads git and the files.
+//! tests the change can break and the steps that check it. [`select`] is pure (changed paths, test
+//! file facts, the scan list text and the host name in; a selection out); [`read_facts`] reads git
+//! and the files, and [`crate_names`] the names the tree declares.
 
 use crate::project_ci::CheckEntry;
 use std::collections::BTreeSet;
@@ -9,8 +9,74 @@ use std::path::Path;
 use std::process::Command;
 
 mod tmp;
+mod windows;
 
 type Result<T> = std::result::Result<T, String>;
+
+/// The library crate name of this build's own tree, for the callers that read no checkout.
+const THIS_CRATE: &str = env!("CARGO_CRATE_NAME");
+
+/// The names a checked tree's `Cargo.toml` declares (SPEC-20261129-retire-moai-cli-name REQ-5):
+/// the package, which prefixes the nextest binary ids; the library crate, by whose path tests call
+/// it; and the one binary that runs tests, `None` for a package without one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrateNames {
+    pub package: String,
+    pub lib: String,
+    pub bin: Option<String>,
+}
+
+/// The names of the tree at `root`, or why they cannot be read. Nothing is guessed.
+pub fn crate_names(root: &Path) -> Result<CrateNames> {
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml"))
+        .map_err(|e| format!("Cargo.toml cannot be read ({e})"))?;
+    let doc: toml_edit::DocumentMut = manifest
+        .parse()
+        .map_err(|e| format!("Cargo.toml cannot be parsed ({e})"))?;
+    let (Some(package), Some(lib)) = (
+        doc.get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(|n| n.as_str()),
+        crate::code_refs::lib_name(&manifest),
+    ) else {
+        return Err("Cargo.toml has no [package] name".to_string());
+    };
+    // The binaries that run tests: each `[[bin]]` without `test = false`, and the one cargo makes
+    // from `src/main.rs` when no entry claims it.
+    let (mut tested, mut claimed) = (Vec::new(), false);
+    for bin in doc
+        .get("bin")
+        .and_then(|b| b.as_array_of_tables())
+        .into_iter()
+        .flatten()
+    {
+        let text = |key: &str| bin.get(key).and_then(|v| v.as_str());
+        claimed |= text("path") == Some("src/main.rs") || text("name") == Some(package);
+        if bin.get("test").and_then(|v| v.as_bool()) != Some(false) {
+            tested.extend(text("name").map(str::to_string));
+        }
+    }
+    if !claimed && root.join("src/main.rs").is_file() {
+        tested.push(package.to_string());
+    }
+    if tested.len() > 1 {
+        return Err(format!(
+            "Cargo.toml has more than one binary that runs tests ({})",
+            tested.join(", ")
+        ));
+    }
+    Ok(CrateNames {
+        package: package.to_string(),
+        lib,
+        bin: tested.pop(),
+    })
+}
+
+/// The library name to select by. A tree without readable names runs every target, so which name
+/// the selection then reads makes no difference to what runs.
+pub(crate) fn lib_of(names: &Result<CrateNames>) -> &str {
+    names.as_ref().map_or(THIS_CRATE, |n| n.lib.as_str())
+}
 
 /// One Rust test target of `tests/` as the caller read it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -324,7 +390,11 @@ fn binary_rules(changed: &[String], tests: &[TestFile]) -> BTreeSet<String> {
 /// its own command (REQ-3). A changed library file reaches each command file that names its module
 /// path and is named after its stem, or after the stem without its trailing `s` and then `_`
 /// (REQ-4).
-fn command_names(root: &Path, changed: &[String]) -> (Vec<(String, String)>, Option<String>) {
+fn command_names(
+    root: &Path,
+    changed: &[String],
+    lib: &str,
+) -> (Vec<(String, String)>, Option<String>) {
     let (mut out, mut unread) = (Vec::new(), None);
     let command = |name: &str| name.replace('_', "-");
     for path in changed {
@@ -337,7 +407,7 @@ fn command_names(root: &Path, changed: &[String]) -> (Vec<(String, String)>, Opt
             }
             continue;
         }
-        let Some((_, Some(key))) = module_of(path) else {
+        let Some((_, Some(key))) = module_of(path, lib) else {
             continue;
         };
         let own = stem(path.rsplit('/').next().unwrap_or(path)).replace('-', "_");
@@ -400,7 +470,8 @@ fn note_commands(tests: &mut [TestFile], commands: &[(String, String)]) {
 /// REQ-6: stop a selection whose command rules cannot read a command file or, when they reach a
 /// command, a `#[path]` helper of a test. The error names the file.
 fn command_rules_readable(facts: &Facts) -> Result<()> {
-    let (commands, unread) = command_names(&facts.root, &facts.changed);
+    let names = crate_names(&facts.root);
+    let (commands, unread) = command_names(&facts.root, &facts.changed, lib_of(&names));
     if let Some(why) = unread {
         return Err(format!("check affected refused: {why}"));
     }
@@ -541,6 +612,18 @@ pub fn select_pick(
     scan_list: Option<&str>,
     host_os: &str,
 ) -> Selection {
+    select_pick_in(THIS_CRATE, pick, changed, tests, scan_list, host_os)
+}
+
+/// [`select_pick`] for a tree whose library crate is `lib`.
+fn select_pick_in(
+    lib: &str,
+    pick: Pick,
+    changed: &[String],
+    tests: &[TestFile],
+    scan_list: Option<&str>,
+    host_os: &str,
+) -> Selection {
     // The card set is made by `select_card`; asked here, it is the lane set.
     let pick = if pick == Pick::Card { Pick::Lane } else { pick };
     let mut rust = BTreeSet::new();
@@ -554,7 +637,11 @@ pub fn select_pick(
         }
         // SPEC-20261126-affected-card-readers REQ-1 to REQ-3: the tests that read a changed
         // module join the full set and the lane set.
-        rust.extend(source_readers(path, tests).into_iter().map(String::from));
+        rust.extend(
+            source_readers(path, tests, lib)
+                .into_iter()
+                .map(String::from),
+        );
         if let Some(a) = area(path) {
             let word = first_word(&a);
             for t in tests {
@@ -838,9 +925,9 @@ fn narrowed_floor(path: &str) -> bool {
 }
 
 /// The module a changed source path names: its leaf word and the path a test names it by
-/// (`moai_cli::<leaf>` for a top-level file, `<dir>::<leaf>` below one). `mod.rs`, `lib.rs`,
+/// (`<lib>::<leaf>` for a top-level file, `<dir>::<leaf>` below one). `mod.rs`, `lib.rs`,
 /// `main.rs` and the binary's `src/ops/` name no module a test can call.
-fn module_of(path: &str) -> Option<(String, Option<String>)> {
+fn module_of(path: &str, lib: &str) -> Option<(String, Option<String>)> {
     let rest = path.strip_prefix("src/")?.strip_suffix(".rs")?;
     let parts: Vec<&str> = rest.split('/').collect();
     let leaf = *parts.last()?;
@@ -852,7 +939,7 @@ fn module_of(path: &str) -> Option<(String, Option<String>)> {
     // `src/card/sweep.rs`), the leaf alone for a top-level file.
     let (word, key) = match parts.as_slice() {
         ["ops", _] => (leaf, None),
-        [_] => (leaf.clone(), Some(format!("moai_cli::{leaf}"))),
+        [_] => (leaf.clone(), Some(format!("{lib}::{leaf}"))),
         [.., dir, _] => {
             let dir = dir.replace('-', "_");
             (format!("{dir}_{leaf}"), Some(format!("{dir}::{leaf}")))
@@ -922,7 +1009,7 @@ fn names_module(text: &str, key: &str) -> bool {
 /// an underscore (`state_root`) as a whole string literal, such as the key of a command's answer.
 /// A selection only adds these; `mod.rs`, `lib.rs`, `main.rs` and a path that is no
 /// `src/**/*.rs` file name none.
-fn source_readers<'a>(path: &str, tests: &'a [TestFile]) -> Vec<&'a str> {
+fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a str> {
     let Some(rest) = path
         .strip_prefix("src/")
         .and_then(|p| p.strip_suffix(".rs"))
@@ -935,7 +1022,7 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile]) -> Vec<&'a str> {
     }
     let literal = file.contains('_').then(|| format!("\"{file}\""));
     let word = file.replace('-', "_");
-    let key = module_of(path).and_then(|(_, key)| key);
+    let key = module_of(path, lib).and_then(|(_, key)| key);
     tests
         .iter()
         .filter(|t| {
@@ -966,7 +1053,9 @@ pub fn select_card(
     areas_text: Option<&str>,
     host_os: &str,
 ) -> CardPick {
-    select_card_with_registry(changed, tests, scan_list, areas_text, None, host_os)
+    select_card_with_registry(
+        THIS_CRATE, changed, tests, scan_list, areas_text, None, host_os,
+    )
 }
 
 /// The text of the scan registry at the range's merge base and at its head, read only when the
@@ -1014,8 +1103,9 @@ fn added_targets(old: &str, new: &str) -> BTreeSet<String> {
 /// (SPEC-20261125-registry-add-check-set). A change that only grows the registry keeps the card
 /// set and adds the targets it lists (REQ-1, REQ-2); any other change of it, a text that cannot be
 /// read and a range with no registry text (`None`) are an audit floor path, so the full set runs
-/// (REQ-3).
+/// (REQ-3). `lib` is the library crate name of the tree the range belongs to.
 pub fn select_card_with_registry(
+    lib: &str,
     changed: &[String],
     tests: &[TestFile],
     scan_list: Option<&str>,
@@ -1039,7 +1129,7 @@ pub fn select_card_with_registry(
         .filter(|p| p.starts_with("tests/") || p.starts_with("skills/") || p.starts_with("docs/"))
         .cloned()
         .collect();
-    let mut rust = select_pick(Pick::Lane, &own, tests, None, host_os).rust;
+    let mut rust = select_pick_in(lib, Pick::Lane, &own, tests, None, host_os).rust;
     let table = read_area_table(areas_text);
     let mut ignored = BTreeSet::new();
     let mut units = BTreeSet::new();
@@ -1074,7 +1164,7 @@ pub fn select_card_with_registry(
         }
         // The targets that carry the module's name word or name its path in their source;
         // `mod.rs`, `lib.rs` and `main.rs` name no module a test can call.
-        let module = module_of(path);
+        let module = module_of(path, lib);
         let reached: BTreeSet<&str> = match &module {
             Some((word, key)) => tests
                 .iter()
@@ -1119,14 +1209,14 @@ pub fn select_card_with_registry(
                 }
             }
         }
-        // A submodule is mostly called through its folder's module (`moai_cli::home_routing::apply`
+        // A submodule is mostly called through its folder's module (`<lib>::home_routing::apply`
         // is a re-export of `home_routing/rules.rs`): the tests that name that folder module as a
         // whole path join the pick, never replacing one, and only while few targets name it
         // (SPEC-20261125-flow-receipt-revert-slot REQ-5, REQ-6).
         if let Some(folder) = folder_module(path) {
             let named: Vec<&str> = tests
                 .iter()
-                .filter(|t| names_path(&t.text, &format!("moai_cli::{folder}")))
+                .filter(|t| names_path(&t.text, &format!("{lib}::{folder}")))
                 .map(|t| t.name.as_str())
                 .collect();
             if !named.is_empty() && named.len() <= COMMON_WORD_CAP {
@@ -1139,7 +1229,7 @@ pub fn select_card_with_registry(
         }
         // The tests that read the module join whatever the cap or the area decided, never
         // replacing a pick (SPEC-20261126-affected-card-readers REQ-1, REQ-2, REQ-5).
-        let readers = source_readers(path, tests);
+        let readers = source_readers(path, tests, lib);
         if !readers.is_empty() {
             rust.extend(readers.iter().map(|s| s.to_string()));
             if let Some((word, _)) = &module {
@@ -1262,13 +1352,17 @@ pub fn choose(
     areas_text: Option<&str>,
     host_os: &str,
 ) -> Chosen {
-    choose_with_registry(pick, changed, tests, scan_list, areas_text, None, host_os)
+    choose_with_registry(
+        THIS_CRATE, pick, changed, tests, scan_list, areas_text, None, host_os,
+    )
 }
 
 /// [`choose`] for a range whose registry change is read from its texts (see
 /// [`select_card_with_registry`]); `list` and a run call it with the facts of one range, so both
 /// give the same selection (SPEC-20261125-registry-add-check-set REQ-6).
+#[allow(clippy::too_many_arguments)]
 pub fn choose_with_registry(
+    lib: &str,
     pick: Pick,
     changed: &[String],
     tests: &[TestFile],
@@ -1280,16 +1374,18 @@ pub fn choose_with_registry(
     if pick != Pick::Card {
         return Chosen {
             pick,
-            selection: select_pick(pick, changed, tests, scan_list, host_os),
+            selection: select_pick_in(lib, pick, changed, tests, scan_list, host_os),
             card: None,
             picks: Vec::new(),
         };
     }
-    let card = select_card_with_registry(changed, tests, scan_list, areas_text, registry, host_os);
+    let card = select_card_with_registry(
+        lib, changed, tests, scan_list, areas_text, registry, host_os,
+    );
     if card.wide.is_some() {
         return Chosen {
             pick: Pick::Full,
-            selection: select_pick(Pick::Full, changed, tests, scan_list, host_os),
+            selection: select_pick_in(lib, Pick::Full, changed, tests, scan_list, host_os),
             card: Some((card.wide, card.ignored_words)),
             picks: Vec::new(),
         };
@@ -2105,8 +2201,8 @@ fn other_steps(checks: &[CheckEntry], present: &[String], range: &str) -> Vec<St
     out
 }
 
-/// The steps of a range for the repository's stack: [`steps`] for a Rust repository, the declared
-/// checks otherwise.
+/// The steps of a range for the repository's stack: [`steps_for`] for a Rust repository, the
+/// declared checks otherwise.
 pub fn plan_steps(
     facts: &Facts,
     sel: &Selection,
@@ -2116,7 +2212,9 @@ pub fn plan_steps(
 ) -> Vec<Step> {
     match &facts.stack {
         Stack::Rust => {
-            let mut planned = steps(sel, &facts.present, range, runner, threads);
+            let names = crate_names(&facts.root);
+            let mut planned = steps_for(&names, sel, &facts.present, range, runner, threads);
+            windows::plan(&mut planned, facts);
             // The ledger tests are the first heavy step, so a hand-kept table that was not
             // updated stops the run before `clippy` and `test` (SPEC-20261125-check-fast-and-fix
             // REQ-5, REQ-7). An end-line violation is a cheap step before it.
@@ -2270,12 +2368,45 @@ fn plan(in_process: &[Step], mut planned: Vec<Step>) -> Vec<Step> {
     planned
 }
 
-/// The steps of a selection, in the order the summary names them (REQ-4, REQ-7). `present` are
-/// the changed paths that exist in the checkout; `runner` runs the one `test` step. `threads` is
-/// the test-thread cap of that step and of no other (SPEC-20261120-test-parallelism-cap REQ-1):
-/// `-j <n>` right after `run` for nextest, `RUST_TEST_THREADS=<n>` in the step env for libtest;
-/// `None` adds nothing (the caller set the knob, or nothing was asked).
-pub fn steps(
+/// The changed operation files, which `cargo fmt` does not reach: `src/ops/mod.rs` takes them in
+/// with `include!`.
+fn ops_files(present: &[String]) -> Vec<&String> {
+    present
+        .iter()
+        .filter(|p| p.starts_with("src/ops/") && p.ends_with(".rs"))
+        .collect()
+}
+
+/// The one command that formats what the `fmt` and `ops_rustfmt` steps check. A person or agent
+/// runs it; no step rewrites a file. A path the shell would read is quoted.
+fn format_command(present: &[String]) -> String {
+    let mut command = "cargo fmt --all".to_string();
+    let ops = ops_files(present);
+    if !ops.is_empty() {
+        command.push_str(" && rustfmt --edition 2021");
+        for path in ops {
+            let plain = path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b));
+            command.push(' ');
+            if plain {
+                command.push_str(path);
+            } else {
+                command.push_str(&crate::lane_env::quote(Path::new(path)));
+            }
+        }
+    }
+    command
+}
+
+/// The steps of a selection, in the order the summary names them (REQ-4, REQ-7). `names` are the
+/// checked tree's, or why they cannot be read; `present` are the changed paths that exist in the
+/// checkout; `runner` runs the one `test` step. `threads` is the test-thread cap of that step and
+/// of no other (SPEC-20261120-test-parallelism-cap REQ-1): `-j <n>` right after `run` for
+/// nextest, `RUST_TEST_THREADS=<n>` in the step env for libtest; `None` adds nothing (the caller
+/// set the knob, or nothing was asked).
+fn steps_for(
+    names: &Result<CrateNames>,
     sel: &Selection,
     present: &[String],
     range: &str,
@@ -2286,10 +2417,7 @@ pub fn steps(
         step("diff_check", "git", &["diff", "--check", range], false),
         step("fmt", "cargo", &["fmt", "--all", "--", "--check"], false),
     ];
-    let ops: Vec<&String> = present
-        .iter()
-        .filter(|p| p.starts_with("src/ops/") && p.ends_with(".rs"))
-        .collect();
+    let ops = ops_files(present);
     if !ops.is_empty() {
         let mut s = step(
             "ops_rustfmt",
@@ -2315,28 +2443,32 @@ pub fn steps(
     ));
     // The library, binary and selected target tests in one call (SPEC-20261122-check-affected-
     // one-slot REQ-3): one build graph and, with nextest, the binaries run side by side. The
-    // binary tests are `--bin moai-cli` alone: `--bins` would also build and run the harness of
-    // every other binary, even one whose `[[bin]]` says `test = false` (D-5).
-    let mut rest = vec![
-        "--no-fail-fast".to_string(),
-        "--lib".to_string(),
-        "--bin".to_string(),
-        "moai-cli".to_string(),
-    ];
-    // A selected name that is a module of an area crate runs through that crate, built once
-    // (SPEC-20261123-test-area-crates REQ-5). Nextest narrows the crate to the selected modules
-    // with one filterset; `cargo test` has no per-binary filter and runs the whole crate.
-    let mut built: BTreeSet<&str> = BTreeSet::new();
-    for t in &sel.rust {
-        let target = sel.areas.get(t).unwrap_or(t);
-        if built.insert(target.as_str()) {
-            rest.push("--test".to_string());
-            rest.push(target.clone());
+    // binary tests are the one binary that runs tests: `--bins` would also build and run the
+    // harness of every other binary, even one whose `[[bin]]` says `test = false` (D-5). A tree
+    // whose names cannot be read runs every target, so nothing is picked by a guessed name.
+    let mut rest = vec!["--no-fail-fast".to_string()];
+    if let Ok(names) = names {
+        rest.push("--lib".to_string());
+        if let Some(bin) = &names.bin {
+            rest.push("--bin".to_string());
+            rest.push(bin.clone());
         }
-    }
-    if runner == Runner::Nextest && (!sel.areas.is_empty() || !sel.units.is_empty()) {
-        rest.push("-E".to_string());
-        rest.push(area_filterset(sel));
+        // A selected name that is a module of an area crate runs through that crate, built once
+        // (SPEC-20261123-test-area-crates REQ-5). Nextest narrows the crate to the selected
+        // modules with one filterset; `cargo test` has no per-binary filter and runs the whole
+        // crate.
+        let mut built: BTreeSet<&str> = BTreeSet::new();
+        for t in &sel.rust {
+            let target = sel.areas.get(t).unwrap_or(t);
+            if built.insert(target.as_str()) {
+                rest.push("--test".to_string());
+                rest.push(target.clone());
+            }
+        }
+        if runner == Runner::Nextest && (!sel.areas.is_empty() || !sel.units.is_empty()) {
+            rest.push("-E".to_string());
+            rest.push(area_filterset(sel));
+        }
     }
     let refs: Vec<&str> = rest.iter().map(String::as_str).collect();
     let mut test = cargo_step("test", runner.sub(), &refs);
@@ -2560,7 +2692,8 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
     tests.extend(area_modules);
     tests.sort_by(|a, b| a.name.cmp(&b.name));
     // A file these rules cannot read stops `list` and a run, not every reader of the facts.
-    note_commands(&mut tests, &command_names(dir, &changed).0);
+    let names = crate_names(dir);
+    note_commands(&mut tests, &command_names(dir, &changed, lib_of(&names)).0);
     let mut unreadable = Vec::new();
     // The scan list is `None` when it cannot be read, as it always was for the selection; the
     // table step reads the reason from `unreadable`. A check that names a module of an area crate
@@ -2884,7 +3017,9 @@ pub fn list(
     let mut facts = read_facts(dir, range)?;
     command_rules_readable(&facts)?;
     fork_point(&mut facts);
+    let names = crate_names(&facts.root);
     let chosen = choose_with_registry(
+        lib_of(&names),
         pick,
         &facts.changed,
         &facts.tests,
@@ -2931,7 +3066,15 @@ pub fn list(
         ),
         "writes": false,
     });
+    if planned.iter().any(|s| s.label == "fmt") {
+        answer["format_command"] = serde_json::json!(format_command(&facts.present));
+    }
     card_fields(&chosen, &mut answer);
+    if let Err(why) = &names {
+        if rust {
+            answer["names_unreadable"] = serde_json::json!(why);
+        }
+    }
     if let Stack::Undeclared(_) = &facts.stack {
         answer["not_run"] = not_run_note(&facts.stack);
     }
@@ -3308,7 +3451,9 @@ fn run_measured(
     // last build (SPEC-20261124-check-affected-touch).
     let refresh = refresh_changed(dir, &facts.present);
     let threads = DEFAULT_TEST_THREADS;
+    let names = crate_names(&facts.root);
     let chosen = choose_with_registry(
+        lib_of(&names),
         opts.pick,
         &facts.changed,
         &facts.tests,
@@ -3378,6 +3523,7 @@ fn run_measured(
     let mut runner: Option<Runner> = None;
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
+    let mut windows_not_run = false;
     for i in 0..planned.len() {
         // A refused slot gives its code to every heavy step, so no stop lies between them (REQ-7).
         if !keep_going && i >= cheap && refused.is_none() {
@@ -3417,10 +3563,27 @@ fn run_measured(
             i + 1,
             s.label.replace([':', '/'], "_")
         ));
+        // With the slot held, the Windows lint asks for its target and writes its stand-ins
+        // before it starts; a refused slot keeps the arm below and asks nothing.
+        let mut stand_ins = Vec::new();
+        let mut stand_ins_refused = false;
+        if s.label == windows::LABEL && held.is_some() {
+            match windows::prepare(dir, &target, &log) {
+                windows::Prepared::Ready(vars) => stand_ins = vars,
+                windows::Prepared::Refused => stand_ins_refused = true,
+                windows::Prepared::NotRun(reason) => {
+                    records.push(windows::not_run_record(s, &log, &reason));
+                    windows_not_run = true;
+                    continue;
+                }
+            }
+        }
         let code = match (&s.report, s.heavy, &held, refused) {
             (Some(lines), _, _, _) => run_report(lines, &log),
+            (None, true, Some(_), _) if stand_ins_refused => 1,
             (None, true, Some((h, slots)), _) => {
                 let mut extra = vec![(crate::heavy_slot::SLOT_FD_ENV, h.env_value())];
+                extra.extend(stand_ins);
                 if let Some(jobs) = build_jobs(*slots) {
                     extra.push(("CARGO_BUILD_JOBS", jobs));
                 }
@@ -3458,9 +3621,19 @@ fn run_measured(
         let mut words = vec![s.program.clone()];
         words.extend(s.args.iter().cloned());
         results.push((s.label.clone(), code));
-        records.push(serde_json::json!({
+        let mut record = serde_json::json!({
             "label": s.label, "exit": code, "log": log.to_string_lossy(), "command": words,
-        }));
+        });
+        // A failed format step names the command that fixes it, in its log and its record.
+        if code != 0 && matches!(s.label.as_str(), "fmt" | "ops_rustfmt") {
+            use std::io::Write as _;
+            let fix = format_command(&facts.present);
+            if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&log) {
+                let _ = writeln!(file, "\nfix: {fix}");
+            }
+            record["fix"] = serde_json::json!(fix);
+        }
+        records.push(record);
     }
     // SPEC-20261126-heavy-slot-cpu-free REQ-7: how long the slot waited for CPU headroom, read
     // before the slot is let go; `None` when it did not wait.
@@ -3494,6 +3667,11 @@ fn run_measured(
         ),
         base_given.as_deref(),
     );
+    let line = if windows_not_run {
+        windows::with_not_run(line)
+    } else {
+        line
+    };
     // SPEC-20261125-check-affected-rerun REQ-7, REQ-9, REQ-12: the FLAKY names of this run's test
     // step go to `flaky.txt` and the ledger, and the summary names what the run continued.
     let flaky = if results.iter().any(|(label, _)| label == "test") {
@@ -3510,6 +3688,11 @@ fn run_measured(
     }
     if let Some(secs) = slot_wait {
         extra.push(format!("slot_wait={secs}"));
+    }
+    // A tree without readable names ran every target; the answer says why.
+    let names_why = names.as_ref().err().filter(|_| rust);
+    if names_why.is_some() {
+        extra.push("names=unreadable".to_string());
     }
     let line = crate::check_flaky::with_words(&line, &extra);
     let mut answer = serde_json::json!({
@@ -3530,6 +3713,9 @@ fn run_measured(
         "writes": true,
     });
     card_fields(&chosen, &mut answer);
+    if let Some(why) = names_why {
+        answer["names_unreadable"] = serde_json::json!(why);
+    }
     answer["flaky"] = serde_json::json!(flaky
         .iter()
         .map(crate::check_flaky::TestName::text)
@@ -3624,9 +3810,89 @@ pub fn summary_line_full(p: &SummaryParts<'_>, verdict: Verdict, card_by: Option
     line
 }
 
+/// Throwaway repositories for the tests that read a tree's crate names
+/// (SPEC-20261129-retire-moai-cli-name REQ-5, REQ-6).
+#[cfg(test)]
+pub(crate) mod name_fixture {
+    use std::path::Path;
+    use std::process::Command;
+
+    /// The manifest before the rename: two binaries, the second without tests of its own.
+    pub(crate) const OLD: &str = "[package]\nname = \"moai-cli\"\nversion = \"0.1.0\"\n\n\
+        [[bin]]\nname = \"moai-cli\"\npath = \"src/main.rs\"\n\n\
+        [[bin]]\nname = \"moai\"\npath = \"src/bin/moai.rs\"\ntest = false\n";
+    /// A manifest after the rename, with the library name left to follow the package.
+    pub(crate) const NEW: &str = "[package]\nname = \"moai\"\nversion = \"0.1.0\"\n\n\
+        [[bin]]\nname = \"moai\"\npath = \"src/main.rs\"\n";
+
+    fn git(root: &Path, home: &Path, args: &[&str]) -> String {
+        let mut cmd = Command::new("git");
+        crate::identity::scrub_git_env(&mut cmd);
+        let out = cmd
+            .env("HOME", home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("run git");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {err}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn put(root: &Path, path: &str, text: &str) {
+        let at = root.join(path);
+        std::fs::create_dir_all(at.parent().expect("a parent folder")).expect("make the folder");
+        std::fs::write(at, text).expect("write the file");
+    }
+
+    /// A repository at `<dir>/p` with `manifest` and `files`, and the range of its second commit,
+    /// which changes `src/widget.rs`.
+    pub(crate) fn repo(manifest: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let (root, home) = (dir.path().join("p"), dir.path().join("home"));
+        std::fs::create_dir_all(&home).expect("make the home");
+        std::fs::create_dir_all(&root).expect("make the repository folder");
+        git(&root, &home, &["init", "-q"]);
+        put(&root, "Cargo.toml", manifest);
+        put(&root, "src/lib.rs", "pub mod widget;\n");
+        put(&root, "src/main.rs", "fn main() {}\n");
+        put(&root, "src/widget.rs", "\n");
+        for (path, text) in files {
+            put(&root, path, text);
+        }
+        git(&root, &home, &["add", "-A"]);
+        git(&root, &home, &["commit", "-q", "-m", "base"]);
+        let base = git(&root, &home, &["rev-parse", "HEAD"]);
+        put(&root, "src/widget.rs", "pub fn w() {}\n");
+        git(&root, &home, &["commit", "-q", "-a", "-m", "head"]);
+        let head = git(&root, &home, &["rev-parse", "HEAD"]);
+        (dir, format!("{base}..{head}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`steps_for`] with this repository's names before the rename, so the step expectations
+    /// below read as written.
+    fn steps(
+        sel: &Selection,
+        present: &[String],
+        range: &str,
+        runner: Runner,
+        threads: Option<usize>,
+    ) -> Vec<Step> {
+        let names = Ok(CrateNames {
+            package: "moai-cli".to_string(),
+            lib: "moai_cli".to_string(),
+            bin: Some("moai-cli".to_string()),
+        });
+        steps_for(&names, sel, present, range, runner, threads)
+    }
 
     #[test]
     fn base_from_goes_right_before_the_result_word() {
@@ -5135,6 +5401,60 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         assert_eq!(got[0].area.as_deref(), Some("card"));
         assert_eq!(got[0].modules, ["common", "ready_receipt"]);
         assert_eq!(got[0].os, ["linux"]);
+    }
+
+    /// SPEC-20261129-retire-moai-cli-name AC-5 (REQ-5): the binary and library names of the plan
+    /// come from the checked tree's `Cargo.toml`, before and after the rename, and a tree whose
+    /// names cannot be read says why and runs every target.
+    #[test]
+    fn binary_name_follows_the_checked_tree() {
+        let callers = [
+            (
+                "tests/calls_widget.rs",
+                "fn t() { moai_cli::widget::w(); }\n",
+            ),
+            ("tests/other_widget.rs", "fn t() { moai::widget::w(); }\n"),
+        ];
+        let list_of = |manifest: &str| {
+            let (dir, range) = super::name_fixture::repo(manifest, &callers);
+            let answer = list(&dir.path().join("p"), &range, Pick::Full, None).unwrap();
+            let steps = answer["steps"].as_array().unwrap();
+            let test = steps.iter().find(|s| s["label"] == "test").unwrap();
+            let command: Vec<String> = test["command"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w.as_str().unwrap().to_string())
+                .collect();
+            (answer, command)
+        };
+        let bins = |command: &[String]| -> Vec<String> {
+            command
+                .windows(2)
+                .filter(|w| w[0] == "--bin")
+                .map(|w| w[1].clone())
+                .collect()
+        };
+
+        let (old, command) = list_of(super::name_fixture::OLD);
+        assert_eq!(bins(&command), ["moai-cli"], "{command:?}");
+        assert_eq!(old["rust_targets"], serde_json::json!(["calls_widget"]));
+        assert!(old["names_unreadable"].is_null(), "{old}");
+
+        let (new, command) = list_of(super::name_fixture::NEW);
+        assert_eq!(bins(&command), ["moai"], "{command:?}");
+        assert_eq!(new["rust_targets"], serde_json::json!(["other_widget"]));
+        assert!(new["names_unreadable"].is_null(), "{new}");
+
+        let (broken, command) = list_of("[workspace]\nmembers = []\n");
+        let why = broken["names_unreadable"].as_str().unwrap_or_default();
+        assert!(why.contains("[package]"), "{broken}");
+        assert!(
+            !command
+                .iter()
+                .any(|w| matches!(w.as_str(), "--bin" | "--lib" | "--test")),
+            "every target runs: {command:?}"
+        );
     }
 
     #[test]

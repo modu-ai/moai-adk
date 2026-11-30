@@ -19,4 +19,4 @@ git 호출은 git 이 드라이버에 준 환경(`GIT_DIR`, `GITHEAD_*`, `GIT_CO
 
 답: 성공하면 `path`, `merged: true`. 등록한 줄은 표준 출력을 버린다.
 
-하지 않는 것: 매니페스트 검사와 다시 쓰기(`moai check fix`, `tools/source_manifest.py`), git 설정 쓰기, `git merge -X…` 옵션 감지(드라이버에 전달되지 않음), GitHub 서버의 머지(커스텀 드라이버를 돌리지 않음). 각 쪽의 `sha256` 은 믿으므로 매니페스트를 다시 쓰지 않고 커밋한 쪽은 틀린 해시를 남기고, 저장소의 `tests/source_manifest_facts.rs` 가 그것을 잡는다.
+하지 않는 것: 매니페스트 검사와 다시 쓰기(`moai check fix`, `moai skill-manifest check|write`), git 설정 쓰기, `git merge -X…` 옵션 감지(드라이버에 전달되지 않음), GitHub 서버의 머지(커스텀 드라이버를 돌리지 않음). 각 쪽의 `sha256` 은 믿으므로 매니페스트를 다시 쓰지 않고 커밋한 쪽은 틀린 해시를 남기고, 저장소의 `tests/source_manifest_facts.rs` 가 그것을 잡는다.

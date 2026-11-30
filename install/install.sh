@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 #
-# Downloads the release archive for this machine (`moai-cli-<target>.tar.xz`), verifies its
+# Downloads the release archive for this machine (`moai-<target>.tar.xz`), verifies its
 # SHA-256 before anything is written (a missing, malformed or different checksum stops the
 # install), and places its binary in the version folder the binary itself names:
 #
@@ -339,7 +339,7 @@ sha256_of() {
 }
 
 download_and_verify() {
-    asset="moai-cli-$TARGET.tar.xz"
+    asset="moai-$TARGET.tar.xz"
     url="$RELEASE_BASE/$TAG_PREFIX$VERSION/$asset"
     ARCHIVE="$TMP_DIR/$asset"
     print_info "Downloading from: $url"

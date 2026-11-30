@@ -346,7 +346,7 @@ fn home_link_as_the_earlier_folder_counts_as_present() {
 fn home_install_inspect_in_an_empty_temporary_home_reports_moai() {
     let h = TempHome::new();
     let out = h
-        .command_for(env!("CARGO_BIN_EXE_moai-cli"), &["install-inspect"])
+        .command_for(env!("CARGO_BIN_EXE_moai"), &["install-inspect"])
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();

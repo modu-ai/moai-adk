@@ -15,7 +15,7 @@ pub struct Options<'a> {
     pub branch: &'a str,
     pub out: Option<&'a Path>,
     pub self_audit: Option<&'a Path>,
-    pub moai_cli: Option<&'a Path>,
+    pub moai: Option<&'a Path>,
     pub python: &'a str,
     pub slot_dir: Option<&'a Path>,
     pub max: Option<u32>,
@@ -23,7 +23,7 @@ pub struct Options<'a> {
 }
 
 /// One command of the list: its check key (none for a changed test or a SPEC target), the name
-/// a failure goes by, the words it runs, and whether it needs the built `moai-cli`.
+/// a failure goes by, the words it runs, and whether it needs the built binary.
 struct Cmd {
     key: Option<&'static str>,
     label: String,
@@ -269,9 +269,10 @@ fn read_int(path: &Path) -> Option<i64> {
 /// The list as data: the ten keys of [`CHECKS`] in one order, with the commands of the table of
 /// SPEC-20261119-bundle-verify, the targets of changed tests and of SPEC `verify:` lines in
 /// place after `product_cli`, and one `result_coverage` per SPEC id. `not_run` gets the targets
-/// that have no file.
+/// that have no file. `cli` is the built binary the checks run, `binary` the name it is built by.
 fn the_list(
     cli: &str,
+    binary: &str,
     python: &str,
     tip: &str,
     spec_ids: &[String],
@@ -288,7 +289,7 @@ fn the_list(
     };
     list.push(plain(
         "build",
-        cargo(&["build", "--locked", "--offline", "--bin", "moai-cli"]),
+        cargo(&["build", "--locked", "--offline", "--bin", binary]),
         false,
     ));
     list.push(plain(
@@ -396,8 +397,8 @@ fn script(worktree: &Path, out: &Path, bin: &str, list: &[Cmd]) -> String {
         );
         if c.needs_binary {
             s.push_str(&format!(
-                "if [ \"$(cat \"$OUT/01-build.exit\" 2>/dev/null)\" != \"0\" ]; then\n  printf '%s' \"the build failed (exit $(cat \"$OUT/01-build.exit\" 2>/dev/null)), so there is no built moai-cli\" > \"$OUT/{n}.skip\"\n\
-                 elif [ ! -x \"$BIN\" ]; then\n  printf '%s' \"no executable moai-cli at $BIN\" > \"$OUT/{n}.skip\"\nelse\n{run}fi\n"
+                "if [ \"$(cat \"$OUT/01-build.exit\" 2>/dev/null)\" != \"0\" ]; then\n  printf '%s' \"the build failed (exit $(cat \"$OUT/01-build.exit\" 2>/dev/null)), so there is no built binary\" > \"$OUT/{n}.skip\"\n\
+                 elif [ ! -x \"$BIN\" ]; then\n  printf '%s' \"no executable binary at $BIN\" > \"$OUT/{n}.skip\"\nelse\n{run}fi\n"
             ));
         } else {
             s.push_str(&run);
@@ -519,6 +520,18 @@ pub fn verify(
             }
         },
     };
+    // The binary is the checked tree's own (SPEC-20261129-retire-moai-cli-name REQ-5, REQ-10).
+    let mut binary = String::new();
+    if let Some(worktree) = &worktree {
+        match crate::check_affected::crate_names(worktree) {
+            Ok(names) => match names.bin {
+                Some(bin) => binary = bin,
+                None => problems
+                    .push("the branch's Cargo.toml declares no binary that runs tests".to_string()),
+            },
+            Err(why) => problems.push(format!("the branch's binary name cannot be read: {why}")),
+        }
+    }
     let (Some(pinned), Some(worktree)) = (pinned, worktree) else {
         return Err(refused(&problems));
     };
@@ -568,17 +581,23 @@ pub fn verify(
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(|d| worktree.join(d))
         .unwrap_or_else(|| worktree.join("target"));
-    let bin: String = match opts.moai_cli {
+    let bin: String = match opts.moai {
         Some(p) => absolute(p).to_string_lossy().into_owned(),
         None => target_dir
             .join("debug")
-            .join("moai-cli")
+            .join(&binary)
             .to_string_lossy()
             .into_owned(),
     };
-    let (list, mut not_run) = the_list(&bin, opts.python, &tip.name, &spec_ids, &targets, |n| {
-        target_exists(&tests_dir, n)
-    });
+    let (list, mut not_run) = the_list(
+        &bin,
+        &binary,
+        opts.python,
+        &tip.name,
+        &spec_ids,
+        &targets,
+        |n| target_exists(&tests_dir, n),
+    );
     debug_assert!(CHECKS
         .iter()
         .all(|k| list.iter().any(|c| c.key == Some(*k)) || not_run.iter().any(|n| n.0 == *k)));
@@ -855,7 +874,8 @@ mod tests {
     #[test]
     fn the_list_has_the_ten_checks_in_one_order() {
         let (list, not_run) = the_list(
-            "moai-cli",
+            "target/debug/moai",
+            "moai",
             "python3",
             "origin/x",
             &["SPEC-1".to_string()],

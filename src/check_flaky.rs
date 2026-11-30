@@ -7,7 +7,7 @@
 //! nothing else is trusted. Anything that cannot be read, or that names no failed test, gives the
 //! full set and says why (`rerun=full reason=<why>`): the full set is the safe default.
 
-use crate::check_affected::{Facts, Pick, Selection, Step};
+use crate::check_affected::{CrateNames, Facts, Pick, Selection, Step};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -244,6 +244,38 @@ fn spaced(why: &str) -> String {
     why.replace(' ', "_")
 }
 
+/// The names the package and its binary have had, so a log from before the rename and one from
+/// after it name the same tests (SPEC-20261129-retire-moai-cli-name REQ-6).
+const EVER: [&str; 2] = ["moai", "moai-cli"];
+
+/// `t` under the names the checked tree declares now: its binary id is `<package>`,
+/// `<package>::<target>` or `<package>::bin/<binary>`. An id of another package stays as it is.
+fn current_id(t: &TestName, names: &CrateNames) -> TestName {
+    let same = |was: &str, now: &str| was == now || (EVER.contains(&was) && EVER.contains(&now));
+    let (package, target) = match t.binary.split_once("::") {
+        Some((package, target)) => (package, Some(target)),
+        None => (t.binary.as_str(), None),
+    };
+    if !same(package, &names.package) {
+        return t.clone();
+    }
+    let mut binary = names.package.clone();
+    if let Some(target) = target {
+        binary.push_str("::");
+        match (target.strip_prefix("bin/"), &names.bin) {
+            (Some(was), Some(now)) if same(was, now) => {
+                binary.push_str("bin/");
+                binary.push_str(now);
+            }
+            _ => binary.push_str(target),
+        }
+    }
+    TestName {
+        binary,
+        name: t.name.clone(),
+    }
+}
+
 /// Decide what this run does about the earlier run. `pick` is the selection the run uses, `full`
 /// is `--full` or a wide check (REQ-11: no earlier run is read), `out` is the check folder of this
 /// run.
@@ -277,14 +309,19 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     if failed.is_empty() {
         return Mode::Full("no_failed_test".to_string());
     }
-    let readable = failed.iter().all(|t| {
-        plain_name(&t.name)
-            && plain_binary(&t.binary)
-            && (t.binary == "moai-cli" || t.binary.starts_with("moai-cli::"))
-    });
-    if !readable {
+    let Ok(names) = crate::check_affected::crate_names(&facts.root) else {
+        return Mode::Full("crate_names_unreadable".to_string());
+    };
+    let failed: Option<BTreeSet<TestName>> = failed
+        .iter()
+        .map(|t| {
+            let plain = plain_name(&t.name) && plain_binary(&t.binary);
+            plain.then(|| current_id(t, &names))
+        })
+        .collect();
+    let Some(failed) = failed else {
         return Mode::Full("unreadable_name".to_string());
-    }
+    };
     let failed: Vec<TestName> = failed.into_iter().collect();
     if earlier.head == short(&facts.head) {
         return Mode::Same {
@@ -324,12 +361,14 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     {
         return Mode::Full(format!("wide_{}", spaced(class)));
     }
-    let chosen = crate::check_affected::choose(
+    let chosen = crate::check_affected::choose_with_registry(
+        &names.lib,
         pick,
         &diff.changed,
         &diff.tests,
         diff.scan_list.as_deref(),
         diff.areas_text.as_deref(),
+        None,
         crate::check_affected::host_os(),
     );
     if chosen.pick != pick {
@@ -388,6 +427,15 @@ pub fn tune(step: &mut Step, mode: &Mode) {
         Mode::Moved { failed, .. } => (failed, true),
         _ => return,
     };
+    // `plan` gave every failed id the package name of the checked tree.
+    let Some(package) = failed
+        .first()
+        .and_then(|t| t.binary.split("::").next())
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let prefix = format!("{package}::");
     let mut args = std::mem::take(&mut step.args);
     let old_filter = remove_pairs(&mut args, "-E").pop();
     let mut targets: Vec<String> = Vec::new();
@@ -404,7 +452,7 @@ pub fn tune(step: &mut Step, mode: &Mode) {
     }
     let present = targets.clone();
     for t in failed {
-        if let Some(target) = t.binary.strip_prefix("moai-cli::") {
+        if let Some(target) = t.binary.strip_prefix(&prefix) {
             if !target.starts_with("bin/") && !targets.iter().any(|x| x == target) {
                 targets.push(target.to_string());
             }
@@ -418,7 +466,7 @@ pub fn tune(step: &mut Step, mode: &Mode) {
     let filter = if keep {
         let base = old_filter.unwrap_or_else(|| {
             let mut parts = vec!["kind(lib)".to_string(), "kind(bin)".to_string()];
-            parts.extend(present.iter().map(|t| format!("binary_id(=moai-cli::{t})")));
+            parts.extend(present.iter().map(|t| format!("binary_id(={prefix}{t})")));
             parts.join(" | ")
         });
         format!("({base}) | {wanted}")
@@ -692,6 +740,77 @@ mod tests {
             line.ends_with("-E (binary_id(=moai-cli::a) & test(=t_b))"),
             "{line}"
         );
+    }
+
+    /// SPEC-20261129-retire-moai-cli-name AC-6 (REQ-6): a nextest id of either package name is
+    /// read, and the rerun filters by the name the checked tree declares now.
+    #[test]
+    fn nextest_ids_of_both_names() {
+        use crate::check_affected::name_fixture;
+        let log = |p: &str| {
+            format!(
+                "        PASS [   0.010s] ( 1/4) {p}::a t_a\n\
+                 \x20       FAIL [   0.010s] ( 2/4) {p}::a t_b\n\
+                 \x20      FLAKY 2/3 [   0.010s] ( 3/4) {p}::b t_c\n\
+                 \x20       FAIL [   0.010s] ( 4/4) {p}::bin/{p} t_d\n"
+            )
+        };
+        // The earlier run ran at `earlier_head`; the rerun checks the range's head.
+        let rerun = |earlier: &str, now: &str, moved: bool| {
+            let manifest = if now == "moai" {
+                name_fixture::NEW
+            } else {
+                name_fixture::OLD
+            };
+            let (dir, range) = name_fixture::repo(manifest, &[]);
+            let root = dir.path().join("p");
+            let facts = crate::check_affected::read_facts(&root, &range).unwrap();
+            let (base, head) = (&facts.base[..12], &facts.head[..12]);
+            let earlier_head = if moved { base } else { head };
+            let out = dir.path().join("check-affected-earlier");
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::write(
+                out.join("summary.txt"),
+                format!("check-affected base={base} head={earlier_head} test=101 result=FAIL\n"),
+            )
+            .unwrap();
+            std::fs::write(out.join("05-test.log"), log(earlier)).unwrap();
+            plan(&root, &facts, Pick::Full, false, &out)
+        };
+        let filter = |mode: &Mode, args: &[&str]| {
+            let mut step = test_step(args);
+            tune(&mut step, mode);
+            step.args.join(" ")
+        };
+        let text = |failed: &[TestName]| failed.iter().map(TestName::text).collect::<Vec<_>>();
+
+        for earlier in ["moai-cli", "moai"] {
+            for now in ["moai-cli", "moai"] {
+                let mode = rerun(earlier, now, false);
+                let Mode::Same { failed, .. } = &mode else {
+                    panic!("{earlier} then {now}: {mode:?}")
+                };
+                assert_eq!(
+                    text(failed),
+                    [format!("{now}::a t_b"), format!("{now}::bin/{now} t_d")],
+                    "{earlier} then {now}"
+                );
+                let line = filter(&mode, &["nextest", "run", "--lib", "-E", "kind(lib)"]);
+                assert!(line.contains("--test a"), "{line}");
+                assert!(
+                    line.contains(&format!("(binary_id(={now}::a) & test(=t_b))")),
+                    "{line}"
+                );
+            }
+        }
+        let mode = rerun("moai-cli", "moai", true);
+        let Mode::Moved { .. } = &mode else {
+            panic!("{mode:?}")
+        };
+        let line = filter(&mode, &["nextest", "run", "--lib", "--test", "kept"]);
+        assert!(line.contains("binary_id(=moai::kept)"), "{line}");
+        assert!(line.contains("--test a"), "{line}");
+        assert!(!line.contains("moai-cli"), "{line}");
     }
 
     #[test]

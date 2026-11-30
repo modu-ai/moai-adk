@@ -1,5 +1,5 @@
 {
-  "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai-cli repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
+  "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
   "scans": [
     {
       "id": "base-roles-are-the-agent-sources",
@@ -452,7 +452,7 @@
         "hot_file_ops_merge"
       ],
       "checks": [
-        "cargo test --offline --locked --bin moai-cli -- operations_doc_matches_code fragment_mutations_are_detected"
+        "cargo test --offline --locked --bin moai -- operations_doc_matches_code fragment_mutations_are_detected"
       ],
       "rules": [
         "build.rs",
@@ -998,19 +998,15 @@
     {
       "id": "source-manifest-tool-output",
       "tests": [
-        "tests/source_manifest_facts.rs::this_repository_manifest_is_what_the_tool_writes",
-        "tests/source_manifest_test.py::test_this_repository_manifest_is_what_the_tool_writes"
+        "tests/source_manifest_facts.rs::this_repository_manifest_is_what_the_tool_writes"
       ],
       "test_targets": [
         "source_manifest_facts"
       ],
-      "checks": [
-        "python3 -m unittest tests.source_manifest_test"
-      ],
       "rules": [
         "tests/source_manifest_facts.rs",
-        "tests/source_manifest_test.py",
-        "tools/source_manifest.py",
+        "src/skill_manifest.rs",
+        "src/manifest_merge.rs",
         "skills/moai/references/source-manifest.json"
       ],
       "scope": [
@@ -1018,7 +1014,7 @@
           "prefix": "skills/moai/"
         }
       ],
-      "rejects": "a skill package manifest other than what tools/source_manifest.py write produces from the package files (#2837)"
+      "rejects": "a skill package manifest other than what moai skill-manifest write produces from the package files (#2837)"
     },
     {
       "id": "skill-core-rules",
@@ -2868,9 +2864,6 @@
           "prefix": "tools/atlas_baseline.py"
         },
         {
-          "prefix": "tools/build_folder.py"
-        },
-        {
           "prefix": "tools/ci_scope.py"
         },
         {
@@ -2892,13 +2885,77 @@
           "prefix": "tools/smoke"
         },
         {
-          "prefix": "tools/source_manifest.py"
-        },
-        {
           "prefix": "tools/test_home_guard.sh"
         }
       ],
       "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-self-check-script",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "repo_scans_table",
+        "self_check_script"
+      ],
+      "rules": [
+        "tests/repo_scans_table.rs",
+        "tests/self_check_script.rs",
+        "tools/self_check.sh"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "Cargo.lock"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "build.rs"
+        },
+        {
+          "prefix": "docs/e2e-matrix.md"
+        },
+        {
+          "prefix": "docs/lane-loop-contract.md"
+        },
+        {
+          "prefix": "docs/message-test-isolation.md"
+        },
+        {
+          "prefix": "docs/protocol-v1.md"
+        },
+        {
+          "prefix": "skills/moai/SKILL.md"
+        },
+        {
+          "prefix": "skills/moai/references/source-manifest.json"
+        },
+        {
+          "prefix": "skills/moai/workflows"
+        },
+        {
+          "prefix": "src/ops"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        }
+      ],
+      "rejects": "a change to tools/self_check.sh or to a checked-in file tests/self_check_script.rs reads that the test did not re-run on the merge tree (SPEC-20261129-manifest-python-removal REQ-5)"
     },
     {
       "id": "test-home-guard-scratch-crate-lib",
@@ -3324,7 +3381,9 @@
       "id": "shipped-text-never-runs-moai-cli",
       "always": true,
       "tests": [
-        "tests/shipped_text_never_runs_moai_cli.rs::shipped_text_never_runs_moai_cli"
+        "tests/shipped_text_never_runs_moai_cli.rs::shipped_text_never_runs_moai_cli",
+        "tests/shipped_text_never_runs_moai_cli.rs::cargo_names_are_moai",
+        "tests/shipped_text_never_runs_moai_cli.rs::build_tools_name_moai"
       ],
       "test_targets": [
         "shipped_text_never_runs_moai_cli"
@@ -3387,9 +3446,39 @@
         },
         {
           "prefix": "docs/user-entry-draft.md"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/bin/"
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": ".github/workflows/release.yml"
+        },
+        {
+          "prefix": ".github/workflows/ci.yml"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        },
+        {
+          "prefix": "tools/smoke/run.sh"
+        },
+        {
+          "prefix": "scripts/benchmark.sh"
+        },
+        {
+          "prefix": "tools/local-rc1-isolation.sh"
+        },
+        {
+          "prefix": "tools/repo_scans.json"
         }
       ],
-      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run, or a living guide that writes a moai-cli command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3)"
+      "rejects": "a shipped text, README, help text or help golden that names `moai-cli` as a command to run, or a living guide that writes a `moai-cli` command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3), a Cargo manifest that declares more than the one package and binary `moai`, or a build tool that builds or runs the earlier name (AC-4, AC-8)"
     }
   ]
 }

@@ -41,6 +41,7 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "README.md", "x\n");
+        put(p, "Cargo.toml", common::FIXTURE_MANIFEST);
         put(p, "src/update_models.rs", "// a\n");
         put(p, "tests/update_command_cli.rs", "fn main() {}\n");
         put(p, "tests/bundle_ops_test.py", "#\n");

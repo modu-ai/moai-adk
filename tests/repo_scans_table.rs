@@ -439,7 +439,7 @@ fn assert_checks_name_real_targets(scan: &Value) {
                             .map(|p| read_lossy(p)),
                     );
                     i += 1;
-                } else if words[i..].starts_with(&["--bin", "moai-cli"]) {
+                } else if words[i..].starts_with(&["--bin", "moai"]) {
                     sources.push(read_lossy(&root().join("src/main.rs")));
                     i += 2;
                 } else if words[i] == "--" {
@@ -698,6 +698,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/audit_prep_cli.rs",
         &[".gitignore", "Cargo.toml", "src/lib.rs"],
         "writes them into the temporary project and names them in the build it runs",
+    ),
+    (
+        "tests/bin_test_once.rs",
+        &["src/main.rs"],
+        "the [[bin]] path text it compares with Cargo.toml, never opened",
     ),
     (
         "tests/boundary_repro.rs",

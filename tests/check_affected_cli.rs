@@ -37,6 +37,7 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "README.md", "x\n");
+        put(p, "Cargo.toml", common::FIXTURE_MANIFEST);
         put(p, "src/update_models.rs", "// a\n");
         put(p, "src/ops/alpha.rs", "// a\n");
         put(p, "tests/update_command_cli.rs", "fn main() {}\n");
@@ -84,7 +85,7 @@ impl Tools {
         let dir = tempfile::tempdir().unwrap();
         for n in names {
             let script = format!(
-                "#!/bin/sh\necho \"{n} $*\" >> \"$FAKE_CALLS\"\necho \"{n} env CTD=$CARGO_TARGET_DIR MB=$MOAI_CLI_BIN RTT=$RUST_TEST_THREADS\" >> \"$FAKE_CALLS\"\ncase \"$FAKE_FAIL\" in\n  '') ;;\n  *) case \" $* \" in *\" $FAKE_FAIL \"*) exit 3 ;; esac ;;\nesac\nexit 0\n"
+                "#!/bin/sh\necho \"{n} $*\" >> \"$FAKE_CALLS\"\necho \"{n} env CTD=$CARGO_TARGET_DIR MB=$MOAI_BIN RTT=$RUST_TEST_THREADS\" >> \"$FAKE_CALLS\"\ncase \"$FAKE_FAIL\" in\n  '') ;;\n  *) case \" $* \" in *\" $FAKE_FAIL \"*) exit 3 ;; esac ;;\nesac\nexit 0\n"
             );
             let path = dir.path().join(n);
             fs::write(&path, script).unwrap();
@@ -743,6 +744,133 @@ fn a_checkout_that_is_not_the_head_runs_nothing() {
         "{v}"
     );
     assert_eq!(tools.calls_text(), "", "no step may have run");
+}
+
+/// Fake `cargo` and `rustfmt` where formatting has an effect: `rustfmt --check` exits 1 while a
+/// file it is given holds `UNFORMATTED`, and a run without `--check` rewrites that file. The fake
+/// `cargo` rewrites nothing, as `cargo fmt` does not reach the `src/ops/` files.
+fn formatting_tools() -> Tools {
+    let tools = Tools::new(&["cargo", "rustfmt"]);
+    let script = r#"#!/bin/sh
+echo "rustfmt $*" >> "$FAKE_CALLS"
+check=0
+for a in "$@"; do [ "$a" = --check ] && check=1; done
+rc=0
+for a in "$@"; do
+  case "$a" in
+  *.rs)
+    if grep -q UNFORMATTED "$a"; then
+      if [ "$check" = 1 ]; then echo "Diff in $a"; rc=1; else echo '// formatted' > "$a"; fi
+    fi
+    ;;
+  esac
+done
+exit $rc
+"#;
+    fs::write(tools.dir.path().join("rustfmt"), script).unwrap();
+    tools
+}
+
+/// Runs a printed command in the repository with the fakes first on PATH.
+fn shell(fx: &Fixture, tools: &Tools, command: &str) {
+    let status = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(fx.root())
+        .env("PATH", tools.path())
+        .env("FAKE_CALLS", tools.calls())
+        .env("FAKE_FAIL", "")
+        .status()
+        .unwrap();
+    assert!(status.success(), "{command}");
+}
+
+fn step_of<'a>(result: &'a Value, label: &str) -> &'a Value {
+    result["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == label)
+        .unwrap_or_else(|| panic!("no step {label}: {result}"))
+}
+
+const OPS_FIX: &str = "cargo fmt --all && rustfmt --edition 2021 src/ops/alpha.rs";
+
+/// The one command `--list` names formats the changed `src/ops` files too, so a lane that ran it
+/// once passes `ops_rustfmt` on its first run.
+#[test]
+fn the_listed_format_command_passes_ops_rustfmt_on_the_first_run() {
+    let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// UNFORMATTED\n")]);
+    let tools = formatting_tools();
+    let (ok, r) = affected(&fx, &["--list"], Some((&tools, "")));
+    assert!(ok, "{r}");
+    assert_eq!(r["format_command"], OPS_FIX, "{r}");
+
+    shell(&fx, &tools, r["format_command"].as_str().unwrap());
+    let fx = then(fx, |_| {});
+    let slots = slot_dir();
+    let slot = slots.path().to_string_lossy().to_string();
+    let (ok, r) = affected(&fx, &["--slot-dir", slot.as_str()], Some((&tools, "")));
+    assert!(ok, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.contains(" ops_rustfmt=0 "), "{line}");
+    assert!(line.ends_with(" result=PASS"), "{line}");
+}
+
+/// An unformatted `src/ops` file still fails `ops_rustfmt`; the step's log and record name the
+/// command that fixes it, and the check itself changes no file.
+#[test]
+fn an_unformatted_ops_file_still_fails_and_the_log_names_the_fix() {
+    let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// UNFORMATTED\n")]);
+    let tools = formatting_tools();
+    let slots = slot_dir();
+    let slot = slots.path().to_string_lossy().to_string();
+    let (ok, r) = affected(&fx, &["--slot-dir", slot.as_str()], Some((&tools, "")));
+    assert!(ok, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.contains(" ops_rustfmt=1 "), "{line}");
+    assert!(line.ends_with(" result=FAIL"), "{line}");
+    let ops = step_of(&r, "ops_rustfmt");
+    assert_eq!(ops["fix"], OPS_FIX, "{r}");
+    let log = fs::read_to_string(ops["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains(&format!("\nfix: {OPS_FIX}\n")), "{log}");
+    assert!(log.contains("Diff in src/ops/alpha.rs"), "{log}");
+    assert_eq!(
+        fs::read_to_string(fx.root().join("src/ops/alpha.rs")).unwrap(),
+        "// UNFORMATTED\n",
+        "the check rewrites nothing"
+    );
+    assert!(step_of(&r, "fmt").get("fix").is_none(), "{r}");
+}
+
+/// A failed `fmt` step names the command too, and without a changed operation file it is
+/// `cargo fmt` alone.
+#[test]
+fn a_failed_fmt_step_names_the_fix() {
+    let fx = Fixture::new(false, &[("src/update_models.rs", "// b\n")]);
+    let tools = Tools::new(&["cargo", "rustfmt"]);
+    let slots = slot_dir();
+    let slot = slots.path().to_string_lossy().to_string();
+    let (ok, r) = affected(&fx, &["--slot-dir", slot.as_str()], Some((&tools, "fmt")));
+    assert!(ok, "{r}");
+    assert_eq!(step_of(&r, "fmt")["fix"], "cargo fmt --all", "{r}");
+}
+
+/// A changed path the shell would read is quoted, so the printed command runs nothing else.
+#[test]
+fn the_format_command_quotes_a_path_the_shell_would_read() {
+    let odd = "src/ops/a'$(touch pwned).rs";
+    let fx = Fixture::new(false, &[(odd, "// UNFORMATTED\n")]);
+    let tools = formatting_tools();
+    let (ok, r) = affected(&fx, &["--list"], Some((&tools, "")));
+    assert!(ok, "{r}");
+    let command = r["format_command"].as_str().expect("a format command");
+    shell(&fx, &tools, command);
+    assert!(!fx.root().join("pwned").exists(), "{command}");
+    assert_eq!(
+        fs::read_to_string(fx.root().join(odd)).unwrap(),
+        "// formatted\n",
+        "{command}"
+    );
 }
 
 /// SPEC-20261120-test-parallelism-cap REQ-1: the summary names the cap (4 without a limit), the

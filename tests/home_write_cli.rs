@@ -667,7 +667,7 @@ fn lay_bin_names(home: &TempHome) -> PathBuf {
     let bin = fixture_state(home).join("versions/a/bin");
     fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("moai-cli");
-    common::copy_executable(Path::new(common::MOAI_CLI_BIN), &exe);
+    common::copy_executable(Path::new(common::MOAI_BIN), &exe);
     exe
 }
 

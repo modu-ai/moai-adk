@@ -78,6 +78,7 @@ impl Repo {
         git_ok(p, &["config", "user.name", "t"]);
         git_ok(p, &["config", "core.excludesFile", "/dev/null"]);
         repo.put("tests/areas.toml", AREAS);
+        repo.put("Cargo.toml", common::FIXTURE_MANIFEST);
         repo
     }
 

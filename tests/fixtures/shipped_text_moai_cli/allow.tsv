@@ -2,7 +2,6 @@
 # Columns, separated by a tab: path, the allowed phrase as it stands in the line, the reason.
 # The phrase is taken out of the line; a `moai-cli` left over on the line is a finding. A row that
 # matches no line is stale and fails the test. A phrase never allows `moai-cli` as a command to run.
-install/README.md	`moai-cli-<target>.tar.xz`	the release asset keeps its name, which the SPEC leaves alone as a build target name
 install/README.md	no `bin/moai-cli` is made	says what the installer no longer creates, as a negative statement about the earlier file
 install/README.md	holds only `moai-cli` (an earlier release)	names the file name an earlier release archive carries so the install can still read it
 install/README.md	A `moai-cli` that an earlier install	reports a file an earlier install left in a version folder, as something that is left alone
@@ -42,6 +41,5 @@ docs/claude-owned-update.md	`moai-cli statusline` before	the earlier status line
 docs/hooks-generation.md	옛 값은 `moai-cli statusline`	the earlier status line value, named as what came before the present one
 docs/hooks-generation.md	N moai-cli hook entries become moai	quotes the summary text the program prints for an earlier hook set
 docs/hooks-generation.md	`moai-cli lane-stop-hook	an entry an earlier release wrote that a user may still hold
-docs/ci-rc-ci-spec.md	${CARGO_TARGET_DIR:-target}/debug/moai-cli	tools/self_check.sh reads this path until the package rename of slice B
-docs/ci-rc-ci-spec.md	--bin moai-cli	the build target tools/self_check.sh needs until the package rename of slice B
-docs/ci-rc-ci-spec.md	`moai-cli not built`	quotes the failure text of the repository scan test as it prints today
+docs/hooks-generation.md	`moai-cli <버전> (rust)` 또는	the version line a build from before the rename prints, which the reader still accepts
+docs/release-attestation.md	`moai-cli <버전> (rust)`	a version line the release build job accepts from either name, not a command to run

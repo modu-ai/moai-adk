@@ -114,7 +114,7 @@
           }
         ]
       },
-      "check": "Manifest after a conflict (WF-OBS #30): when a merge conflicts in a package's `source-manifest.json`, take neither side's sha256 — recompute it from the merged file, then check every entry of the manifest against its file. In the moai-adk repository, resolve the skill files first, then use the `write` command of its `tools/source_manifest.py` (Issue #2837): it joins both sides three-way against the common version, recomputes every sha256 and stops (exit 2, nothing written) when a person must choose. An entry's `origin.reason` says where the file came from; keep per-change notes in the commit message, because two branches appending to the same `reason` is the one conflict the tool leaves to a person.",
+      "check": "Manifest after a conflict (WF-OBS #30): when a merge conflicts in a package's `source-manifest.json`, take neither side's sha256 — recompute it from the merged file, then check every entry of the manifest against its file. In the moai-adk repository, resolve the skill files first, then use `moai skill-manifest write` (Issue #2837): it joins both sides three-way against the common version, recomputes every sha256 and stops (exit 1, nothing written) when a person must choose. An entry's `origin.reason` says where the file came from; keep per-change notes in the commit message, because two branches appending to the same `reason` is the one conflict the tool leaves to a person.",
       "source": "Issue #2401",
       "added": "2026-11-13"
     },
