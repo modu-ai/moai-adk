@@ -183,7 +183,7 @@ approval:
 - AC-10: not_run — 조각 C
 - AC-11: met — `moai spec check SPEC-20261129-retire-moai-cli-name` 오류 0, 경고 0
 - AC-12: met — `cargo test --locked --test bundle_verify_cli -- --nocapture` 19 passed
-- AC-13: met — `cargo test --locked --test update_version_folders sibling_name_ -- --nocapture` 6 passed (head `0e077d4c24`). 조각 B 에서는 본 스킬 기록만 읽었고 `moai-html-report` 기록은 빠져 있었어요(원장 노트 11623·11631). 실패하는 테스트를 먼저 보고 고쳤어요(`81a5961bc9`)
+- AC-13: met — `cargo test --locked --test update_version_folders sibling_name_ -- --nocapture` 6 passed (head `e7a448a23e`). 조각 B 에서는 본 스킬 기록만 읽었고 `moai-html-report` 기록은 빠져 있었어요(원장 노트 11623·11631). 실패하는 테스트를 먼저 보고 고쳤어요(`81a5961bc9`)
 - AC-14: met — `cargo test --locked --test go_settings_cli launcher_named_moai_ -- --nocapture` 5 passed
 
 카드 기준 1 의 "런처가 `bin/moai` 만으로 돌아요" 는 `cargo test --locked --test update_switch_cli ac9_` 1 passed 로도 확인했어요.
