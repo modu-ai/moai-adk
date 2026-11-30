@@ -137,6 +137,9 @@ fn fixture() -> Fx {
     let home = fs::canonicalize(tmp.path()).unwrap().join("home");
     let moai = home.join(MOAI);
     fs::create_dir_all(&moai).unwrap();
+    // A HOME of this generation: without its marker `credentials.yaml` below is judged the Go
+    // generation's, where `tidy-apply` and `tidy-restore` stop (SPEC-20261127-home-write-check).
+    fs::write(moai.join(RUST_MARKER), RUST_FIRST_MARKER).unwrap();
     // owned, live: a report changed 5 days ago next to two old ones.
     put(&moai.join("reports/projA/new.md"), 1024);
     put(&moai.join("reports/projA/old1.md"), 2048);
