@@ -999,7 +999,8 @@ fn git_safety_tells_each_host_how_to_work_in_a_worktree() {
 /// `--test git_env_scrub`, `--test home_isolation_scan` and `--test ac_command_lint` items and
 /// `rustfmt --check src/ops` (the receipt of RUN step 7 is the one set before READY), the
 /// in-repository runner `tools/self_check.sh` with `--full-python` and its `exit=75` line, the
-/// Python `tools/source_manifest.py` pair (the manifest hash is `shasum -a 256`), the
+/// Python `tools/source_manifest.py` pair (that tool and that option are since removed; the
+/// manifest hash is `shasum -a 256`), the
 /// `profile::LIMIT` wording of the size item (the bound itself is still read from the code
 /// below), and "at most 5 for audit tier 1 and 12 for tier 2" (mutants are asked for at audit
 /// tier 2 only).

@@ -9,7 +9,7 @@
 //! `manifest_merge_driver_cli.rs`; this file reads only the checked-in tree and runs no tool, no
 //! shell and no git.
 //!
-//! Moved here from `source_manifest_test.py` (SPEC-20261123-rust-scans-before-ready).
+//! Moved here from the removed `source_manifest_test.py` (SPEC-20261123-rust-scans-before-ready).
 
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
