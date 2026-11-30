@@ -21,6 +21,14 @@ pub fn path(home: &Path) -> PathBuf {
     crate::home_layout::rust_path(home, "")
 }
 
+/// Whether something that is neither a folder nor a link sits where the state root goes. Nothing
+/// can be below it, so a plan or read path treats the state below as absent
+/// (SPEC-20261127-home-write-check AC-5); a write is still refused by `home_write::check`. A link
+/// is not covered: it is never followed and keeps its own refusal.
+pub(crate) fn is_not_a_folder(home: &Path) -> bool {
+    std::fs::symlink_metadata(path(home)).is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink())
+}
+
 /// The folder every backup of an update is made in: `<HOME>/.moai/backups`
 /// (SPEC-20261125-update-conflict-baseline revision 3, REQ-17).
 /// The earlier `~/.moai-cli` was retired by the user, so nothing new is written there; a backup it

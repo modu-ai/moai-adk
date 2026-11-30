@@ -216,6 +216,25 @@ fn plan_writes_nothing() {
     assert_eq!(tree(&home), before);
 }
 
+/// SPEC-20261127-home-write-check AC-5 under SPEC-20261123-home-state-retire REQ-16: nothing is
+/// below a state root that is a file, so the preview answers, and apply still writes nothing.
+#[test]
+fn a_state_root_that_is_a_file_previews_and_apply_writes_nothing() {
+    let (_d, home) = temp_home();
+    fs::write(moai_cli::home_root::path(&home), "mine\n").unwrap();
+    let before = tree(&home);
+    for os in ["macos", "linux"] {
+        let p = plan(&home, os, &[]);
+        assert_eq!(p["action"], "create", "{p}");
+        let digest = p["plan_digest"].as_str().unwrap();
+        let (code, env) = apply(&home, os, digest, PERM, &[]);
+        assert_ne!(code, 0, "{env}");
+        let message = env["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("Nothing was written"), "{env}");
+        assert_eq!(tree(&home), before, "{os}");
+    }
+}
+
 /// AC4: no write without a permission reference or with a stale or altered digest; the same
 /// digest from a fresh plan writes exactly the planned bytes.
 #[test]
