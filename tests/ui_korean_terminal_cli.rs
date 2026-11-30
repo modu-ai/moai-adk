@@ -22,7 +22,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-const BIN: &str = common::MOAI_CLI_BIN;
+const BIN: &str = common::MOAI_BIN;
 const PACKAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/skills/moai");
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ui");
 const KOREAN: [(&str, &str); 1] = [("MOAI_LANG", "ko")];

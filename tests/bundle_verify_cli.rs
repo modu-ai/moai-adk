@@ -1,9 +1,10 @@
 //! `moai bundle verify` (SPEC-20261119-bundle-verify, card C-119 slice 4): the check list run on
 //! the pinned bundle branch under one heavy slot, the run record `bundle body` reads, the heads
 //! named for a failure. Every command runs against a temporary HOME, a temporary repository with a
-//! bare `origin` and a temporary slot folder; `cargo`, `python3` and `moai-cli` are stub scripts
-//! that log their folder and arguments, so nothing real is built or tested and the real `~/.moai`
-//! and the real repository are not read or written.
+//! bare `origin` and a temporary slot folder; `cargo`, `python3` and `moai` are stub scripts that
+//! log their folder and arguments, so nothing real is built or tested and the real `~/.moai` and
+//! the real repository are not read or written. The crate's names come from the fixture tree's own
+//! `Cargo.toml` (SPEC-20261129-retire-moai-cli-name REQ-5, REQ-10).
 #![cfg(unix)]
 
 mod common;
@@ -63,6 +64,11 @@ fn spec_text(id: &str, tests: &[&str]) -> String {
          ## Decisions\n\n| Id | Decision | Basis | Undo |\n| --- | --- | --- | --- |\n| D-1 | None | fixture | none |\n\n\
          ## Result\n\n- AC-1: met — ran it.\n- AC-2: met — ran it.\n"
     )
+}
+
+/// The crate manifest of a fixture tree: one package and its one binary, both `name`.
+fn manifest(name: &str) -> String {
+    format!("[package]\nname = \"{name}\"\n\n[[bin]]\nname = \"{name}\"\npath = \"src/main.rs\"\n")
 }
 
 /// What a head adds: files, and a SPEC (its id and the `--test` targets of its `verify:` line).
@@ -128,6 +134,7 @@ impl World {
         w.git(&["config", "user.email", "test@example.invalid"]);
         w.git(&["config", "merge.moai-manifest.driver", "true"]);
         w.put("README.md", "tip\n");
+        w.put("Cargo.toml", &manifest("moai"));
         w.put(
             ".gitattributes",
             &format!("{MANIFEST} merge=moai-manifest\n"),
@@ -148,7 +155,7 @@ impl World {
         self.root.path().join("stubs")
     }
 
-    /// `cargo`, `python3` and `moai-cli`: each logs `<folder>|<name> <arguments>` to `STUB_LOG`,
+    /// `cargo`, `python3` and `moai`: each logs `<folder>|<name> <arguments>` to `STUB_LOG`,
     /// then answers by the first line of `STUB_RULES` (`pattern|exit|output`, `\n` in the output
     /// is a line break) whose pattern is in the arguments, and otherwise prints its own success
     /// line and exits 0.
@@ -158,7 +165,7 @@ impl World {
         for (name, ok) in [
             ("cargo", "test result: ok. 3 passed; 0 failed; 0 ignored"),
             ("python3", "Ran 4 tests in 0.010s\\n\\nOK"),
-            ("moai-cli", "ok"),
+            ("moai", "ok"),
         ] {
             let script = format!(
                 "#!/bin/sh\necho \"$(pwd -P)|$(basename \"$0\") $*\" >> \"$STUB_LOG\"\n\
@@ -361,17 +368,22 @@ impl World {
     }
 
     /// `moai bundle verify <args>` with the stub programs first on `PATH`, the temporary slot
-    /// folder and the stub `moai-cli` unless `cli` names another path.
+    /// folder and the stub `moai` unless `cli` names another path.
     fn verify_cli(&self, args: &[&str], cli: Option<&Path>) -> (Value, i32) {
-        let stub_cli = self.stub_dir().join("moai-cli");
+        let stub_cli = self.stub_dir().join("moai");
         let cli = cli.unwrap_or(&stub_cli).to_str().unwrap().to_string();
+        let mut all = args.to_vec();
+        all.extend_from_slice(&["--moai", &cli]);
+        self.verify_with_default_binary(&all)
+    }
+
+    /// The same run without `--moai`: the binary is the default one of the checked tree.
+    fn verify_with_default_binary(&self, args: &[&str]) -> (Value, i32) {
         let slots = self.root.path().join("slots");
         let free = self.min_free.get().to_string();
         let mut all = vec!["verify"];
         all.extend_from_slice(args);
         all.extend_from_slice(&[
-            "--moai-cli",
-            &cli,
             "--slot-dir",
             slots.to_str().unwrap(),
             "--min-free-gb",
@@ -524,11 +536,11 @@ fn every_command_of_the_list_runs_in_the_branch_worktree() {
     assert_eq!(r["writes"], true);
 
     // One slot hold for the whole list, the commands in the table's order, in the worktree.
-    let cli = w.stub_dir().join("moai-cli").display().to_string();
+    let cli = w.stub_dir().join("moai").display().to_string();
     let wanted = [
         (
             "build",
-            "cargo build --locked --offline --bin moai-cli".to_string(),
+            "cargo build --locked --offline --bin moai".to_string(),
         ),
         (
             "lib_tests",
@@ -865,10 +877,10 @@ fn a_failed_command_does_not_stop_the_list_and_a_missing_binary_is_not_run() {
         serde_json::from_str(&fs::read_to_string(out.join("run.json")).unwrap()).unwrap();
     assert_eq!(record["not_run"].as_array().unwrap().len(), 3);
 
-    // A `moai-cli` path with nothing at it: the same three are not run.
+    // A binary path with nothing at it: the same three are not run.
     fs::write(w.root.path().join("stub.log"), "").unwrap();
     w.rules(&[]);
-    let nothing = w.root.path().join("no-such-moai-cli");
+    let nothing = w.root.path().join("no-such-binary");
     let out = w.out();
     let (v, code) = w.verify_cli(
         &[
@@ -1017,10 +1029,10 @@ fn the_list_is_the_documented_data() {
         out.to_str().unwrap(),
     ]);
     assert_eq!(code, 0, "{v}");
-    let cli = w.stub_dir().join("moai-cli").display().to_string();
+    let cli = w.stub_dir().join("moai").display().to_string();
     let texts: Vec<String> = commands_of(&v).into_iter().map(|c| c.1).collect();
     let want = vec![
-        "cargo build --locked --offline --bin moai-cli".to_string(),
+        "cargo build --locked --offline --bin moai".to_string(),
         "cargo test --locked --offline --lib".to_string(),
         "cargo test --locked --offline --test home_isolation_scan".to_string(),
         "cargo test --locked --offline --test product_cli".to_string(),
@@ -1254,12 +1266,15 @@ fn the_help_and_the_ops_doc_name_what_verify_does() {
         "not_run",
         "--self-audit",
         "--out",
+        "--moai <",
     ] {
         assert!(
             text.contains(word),
             "the verify help lacks `{word}`: {text}"
         );
     }
+    // The page is a frozen design record (SPEC-20261129-retire-moai-cli-name leaves
+    // docs/design-review as written), so it still spells the build command with the earlier name.
     let doc = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("docs/design-review/appendix/operations/bundle.md"),
@@ -1279,6 +1294,118 @@ fn the_help_and_the_ops_doc_name_what_verify_does() {
     ] {
         assert!(doc.contains(word), "the operations page lacks `{word}`");
     }
+}
+
+/// The check list of a bundle whose first head holds these files, run without `--moai`: the build
+/// command, and the reason the binary checks did not run (the stub build makes no binary).
+fn default_binary_of(files: Vec<(&str, &str)>) -> (String, String) {
+    let w = World::new();
+    let b = w.built(
+        &Head {
+            files,
+            spec: Some((SPEC, vec![])),
+        },
+        &Head {
+            files: vec![("notes/b.md", "b\n")],
+            spec: Some((SPEC, vec![])),
+        },
+    );
+    let out = w.out();
+    let (v, code) = w.verify_with_default_binary(&[
+        &b.cards[0],
+        &b.cards[1],
+        "--branch",
+        &b.branch,
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{v}");
+    let build = commands_of(&v)
+        .into_iter()
+        .find(|c| c.0 == "build")
+        .unwrap()
+        .1;
+    let reason = not_run_of(&v)
+        .into_iter()
+        .find(|n| n.0 == "trailer_check")
+        .unwrap_or_else(|| panic!("trailer_check ran: {v}"))
+        .1;
+    (build, reason)
+}
+
+#[test]
+fn the_default_binary_is_the_one_the_checked_tree_declares() {
+    // The tip's tree declares `moai`.
+    let (build, reason) = default_binary_of(vec![("notes/a.md", "a\n")]);
+    assert_eq!(build, "cargo build --locked --offline --bin moai");
+    assert!(reason.ends_with("/target/debug/moai"), "{reason}");
+
+    // A branch cut before the rename declares the earlier name: one installed build checks both.
+    let earlier = manifest("moai-cli");
+    let (build, reason) = default_binary_of(vec![("Cargo.toml", &earlier)]);
+    assert_eq!(build, "cargo build --locked --offline --bin moai-cli");
+    assert!(reason.ends_with("/target/debug/moai-cli"), "{reason}");
+}
+
+#[test]
+fn a_tree_whose_names_cannot_be_read_is_refused_with_the_reason() {
+    let w = World::new();
+    let b = w.built(
+        &Head {
+            files: vec![("Cargo.toml", "[package]\n")],
+            spec: Some((SPEC, vec![])),
+        },
+        &Head {
+            files: vec![("notes/b.md", "b\n")],
+            spec: Some((SPEC, vec![])),
+        },
+    );
+    let out = w.out();
+    let (v, code) = w.verify(&[
+        &b.cards[0],
+        &b.cards[1],
+        "--branch",
+        &b.branch,
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "{v}");
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("Cargo.toml has no [package] name"),
+        "{message}"
+    );
+    assert!(w.log().is_empty(), "no command ran: {:?}", w.log());
+    assert!(!out.exists(), "no output folder was made");
+}
+
+#[test]
+fn the_earlier_option_name_is_an_unknown_argument() {
+    let w = World::new();
+    let out = w
+        .home
+        .command(&[
+            "bundle",
+            "verify",
+            "C-1",
+            "--branch",
+            "x",
+            "--moai-cli",
+            "p",
+        ])
+        .current_dir(w.root.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    let v: Value = serde_json::from_str(said.lines().next().unwrap_or("")).unwrap();
+    assert_eq!(v["error"]["kind"], "usage", "{v}");
+    assert_eq!(
+        v["error"]["message"], "unexpected argument; see --help",
+        "{v}"
+    );
+    assert!(w.log().is_empty(), "no command ran: {:?}", w.log());
 }
 
 #[test]
@@ -1304,7 +1431,7 @@ fn a_relative_path_is_the_callers_own_not_the_worktrees() {
             "--out",
             "outs/relative",
         ],
-        Some(Path::new("stubs/moai-cli")),
+        Some(Path::new("stubs/moai")),
     );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["result"]["ok"], true, "{v}");

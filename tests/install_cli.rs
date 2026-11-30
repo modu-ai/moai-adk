@@ -903,7 +903,7 @@ fn install_sh_names_the_moai_adk_tag_in_the_download_address_and_writes_nothing_
     let text = text_of(&out);
     let base = fx.root.join("base");
     let address = format!(
-        "Downloading from: file://{}/moai-adk-v4.2649.0/moai-cli-{target}.tar.xz",
+        "Downloading from: file://{}/moai-adk-v4.2649.0/moai-{target}.tar.xz",
         base.display()
     );
     assert!(text.contains(&address), "{text}");
@@ -963,7 +963,7 @@ fn install_ps1_reads_the_same_tag_family_when_pwsh_exists() {
     let out = run(&fx, &["--version", "moai-adk-v4.2649.0"]);
     let text = text_of(&out);
     let address = format!(
-        "Downloading from: file://{}/moai-adk-v4.2649.0/moai-cli-{target}.tar.xz",
+        "Downloading from: file://{}/moai-adk-v4.2649.0/moai-{target}.tar.xz",
         fx.root.join("base").display()
     );
     assert!(text.contains(&address), "{text}");
@@ -983,15 +983,21 @@ fn install_ps1_reads_the_same_tag_family_when_pwsh_exists() {
 // not supported, or whose `tar` cannot write xz, reports `not_run`.
 
 const RELEASE_VERSION: &str = "4.2649.0";
-/// The earlier binary of the build, which an archive may still carry under its earlier name.
-const CLI_FILE: &str = crate::common::MOAI_CLI_BIN;
 
-/// Builds `base/moai-adk-v<version>/moai-cli-<target>.tar.xz` and its `.sha256` from `files`
+/// A stand-in for the earlier binary, which an archive may still carry under its earlier name: it
+/// behaves like this build's `moai` and holds other bytes, so a copy of the wrong file shows.
+fn earlier_binary(fx: &ReleaseFixture) -> String {
+    let path = fx.root.join("earlier-binary");
+    common::write_executable(&path, &format!("#!/bin/sh\nexec '{EXE}' \"$@\"\n"));
+    path.to_str().unwrap().to_string()
+}
+
+/// Builds `base/moai-adk-v<version>/moai-<target>.tar.xz` and its `.sha256` from `files`
 /// (archive name, source binary); the archive holds them under one top folder like the
 /// release archives. Returns `false` when this host cannot write the archive (`not_run`).
 fn put_archive(fx: &ReleaseFixture, target: &str, files: &[(&str, &str)]) -> bool {
     use sha2::{Digest, Sha256};
-    let top = format!("moai-cli-{target}");
+    let top = format!("moai-{target}");
     let stage = fx.root.join("stage");
     let folder = stage.join(&top);
     fs::create_dir_all(&folder).unwrap();
@@ -1049,6 +1055,29 @@ fn installed_bin(fx: &ReleaseFixture) -> PathBuf {
         .join("bin")
 }
 
+// SPEC-20261129-retire-moai-cli-name AC-7 (REQ-7): the installer asks for `moai-<target>` and
+// installs it.
+#[test]
+fn archive_is_named_moai() {
+    let Some(target) = installer_target() else {
+        eprintln!("not_run: unsupported platform");
+        return;
+    };
+    let fx = release_fixture(&[(tag("moai-adk-v", RELEASE_VERSION), false)], true);
+    if !put_archive(&fx, target, &[("moai", EXE)]) {
+        eprintln!("not_run: this tar cannot write xz");
+        return;
+    }
+    let out = run_install_sh(&fx, &["--version", RELEASE_VERSION]);
+    let text = text_of(&out);
+    assert!(text.contains(&format!("/moai-{target}.tar.xz")), "{text}");
+    assert!(out.status.success(), "{text}");
+    assert!(
+        fs::read(installed_bin(&fx).join("moai")).unwrap() == fs::read(EXE).unwrap(),
+        "bin/moai does not hold the archive's moai bytes\n{text}"
+    );
+}
+
 // AC-1 (REQ-1, REQ-3): an archive that holds both files gives a regular `bin/moai` with the
 // bytes of the archive's `moai` and no `bin/moai-cli`; the same command again says the version
 // is installed and writes nothing.
@@ -1059,7 +1088,8 @@ fn ac1_an_archive_with_both_files_installs_bin_moai_alone() {
         return;
     };
     let fx = release_fixture(&[(tag("moai-adk-v", RELEASE_VERSION), false)], true);
-    if !put_archive(&fx, target, &[("moai", EXE), ("moai-cli", CLI_FILE)]) {
+    let earlier = earlier_binary(&fx);
+    if !put_archive(&fx, target, &[("moai", EXE), ("moai-cli", &earlier)]) {
         eprintln!("not_run: this tar cannot write xz");
         return;
     }
@@ -1103,7 +1133,8 @@ fn ac2_an_archive_with_moai_cli_only_installs_it_as_bin_moai() {
         return;
     };
     let fx = release_fixture(&[(tag("moai-adk-v", RELEASE_VERSION), false)], true);
-    if !put_archive(&fx, target, &[("moai-cli", CLI_FILE)]) {
+    let earlier = earlier_binary(&fx);
+    if !put_archive(&fx, target, &[("moai-cli", &earlier)]) {
         eprintln!("not_run: this tar cannot write xz");
         return;
     }
@@ -1114,7 +1145,7 @@ fn ac2_an_archive_with_moai_cli_only_installs_it_as_bin_moai() {
     let moai = lstat_kind(&bin.join("moai")).unwrap_or_else(|| panic!("no bin/moai\n{text}"));
     assert!(moai.is_file(), "{text}");
     assert!(
-        fs::read(bin.join("moai")).unwrap() == fs::read(CLI_FILE).unwrap(),
+        fs::read(bin.join("moai")).unwrap() == fs::read(&earlier).unwrap(),
         "bin/moai does not hold the archive's moai-cli bytes\n{text}"
     );
     assert!(
@@ -1162,7 +1193,8 @@ fn ac4_the_link_folder_gets_moai_only_and_keeps_an_earlier_moai_cli_link() {
     let state = fs::canonicalize(moai_cli::home_root::path(&fx.home)).unwrap();
     let earlier_bin = state.join("versions/3.0.0/bin");
     fs::create_dir_all(&earlier_bin).unwrap();
-    common::copy_executable(Path::new(CLI_FILE), &earlier_bin.join("moai-cli"));
+    let earlier = earlier_binary(&fx);
+    common::copy_executable(Path::new(&earlier), &earlier_bin.join("moai-cli"));
     let links = fx.home.join("links");
     fs::create_dir_all(&links).unwrap();
     let old_target = earlier_bin.join("moai-cli");
@@ -1242,7 +1274,8 @@ fn ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exis
     };
 
     let fx = release_fixture(&[(tag("moai-adk-v", RELEASE_VERSION), false)], true);
-    if !put_archive(&fx, target, &[("moai", EXE), ("moai-cli", CLI_FILE)]) {
+    let earlier = earlier_binary(&fx);
+    if !put_archive(&fx, target, &[("moai", EXE), ("moai-cli", &earlier)]) {
         eprintln!("not_run: this tar cannot write xz");
         return;
     }
@@ -1250,7 +1283,7 @@ fn ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exis
     let state = fs::canonicalize(moai_cli::home_root::path(&fx.home)).unwrap();
     let earlier_bin = state.join("versions/3.0.0/bin");
     fs::create_dir_all(&earlier_bin).unwrap();
-    common::copy_executable(Path::new(CLI_FILE), &earlier_bin.join("moai-cli"));
+    common::copy_executable(Path::new(&earlier), &earlier_bin.join("moai-cli"));
     let links = fx.home.join("links");
     fs::create_dir_all(&links).unwrap();
     let old_target = earlier_bin.join("moai-cli");

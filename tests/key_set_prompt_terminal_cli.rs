@@ -38,7 +38,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-const BIN: &str = common::MOAI_CLI_BIN;
+const BIN: &str = common::MOAI_BIN;
 const PROMPT_END: &[u8] = b": ";
 /// The signals a terminal sends and the stand-in shell handles itself.
 const TERMINAL_SIGNALS: [libc::c_int; 5] = [

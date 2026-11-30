@@ -17,7 +17,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-const EXE: &str = common::MOAI_CLI_BIN;
+const EXE: &str = common::MOAI_BIN;
 
 fn repo_file(rel: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()

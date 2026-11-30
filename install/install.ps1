@@ -3,7 +3,7 @@
 #   irm https://adk.mo.ai.kr/install.ps1 | iex
 #
 # Same contract as install.sh: download the release archive for this machine
-# (`moai-cli-<target>`), verify its SHA-256 before anything is written (a missing, malformed or
+# (`moai-<target>`), verify its SHA-256 before anything is written (a missing, malformed or
 # different checksum stops the install), and place its binary in the version folder the binary
 # itself names (`moai install-inspect` -> `home_state_root`):
 #
@@ -447,7 +447,7 @@ function Main {
 
     # Download and verify: nothing outside the temporary folder is written before this passes.
     $ext = if ($IsWin) { "zip" } else { "tar.xz" }
-    $asset = "moai-cli-$target.$ext"
+    $asset = "moai-$target.$ext"
     $url = "$ReleaseBase/$TagPrefix$Version/$asset"
     $archive = Join-Path $script:TmpDir $asset
     Print-Info "Downloading from: $url"

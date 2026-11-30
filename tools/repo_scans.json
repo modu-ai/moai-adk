@@ -1,5 +1,5 @@
 {
-  "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai-cli repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
+  "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
   "scans": [
     {
       "id": "base-roles-are-the-agent-sources",
@@ -452,7 +452,7 @@
         "hot_file_ops_merge"
       ],
       "checks": [
-        "cargo test --offline --locked --bin moai-cli -- operations_doc_matches_code fragment_mutations_are_detected"
+        "cargo test --offline --locked --bin moai -- operations_doc_matches_code fragment_mutations_are_detected"
       ],
       "rules": [
         "build.rs",
@@ -3414,7 +3414,9 @@
       "id": "shipped-text-never-runs-moai-cli",
       "always": true,
       "tests": [
-        "tests/shipped_text_never_runs_moai_cli.rs::shipped_text_never_runs_moai_cli"
+        "tests/shipped_text_never_runs_moai_cli.rs::shipped_text_never_runs_moai_cli",
+        "tests/shipped_text_never_runs_moai_cli.rs::cargo_names_are_moai",
+        "tests/shipped_text_never_runs_moai_cli.rs::build_tools_name_moai"
       ],
       "test_targets": [
         "shipped_text_never_runs_moai_cli"
@@ -3477,9 +3479,39 @@
         },
         {
           "prefix": "docs/user-entry-draft.md"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/bin/"
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": ".github/workflows/release.yml"
+        },
+        {
+          "prefix": ".github/workflows/ci.yml"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        },
+        {
+          "prefix": "tools/smoke/run.sh"
+        },
+        {
+          "prefix": "scripts/benchmark.sh"
+        },
+        {
+          "prefix": "tools/local-rc1-isolation.sh"
+        },
+        {
+          "prefix": "tools/repo_scans.json"
         }
       ],
-      "rejects": "a shipped text, README, help text or help golden that names moai-cli as a command to run, or a living guide that writes a moai-cli command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3)"
+      "rejects": "a shipped text, README, help text or help golden that names `moai-cli` as a command to run, or a living guide that writes a `moai-cli` command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3), a Cargo manifest that declares more than the one package and binary `moai`, or a build tool that builds or runs the earlier name (AC-4, AC-8)"
     }
   ]
 }

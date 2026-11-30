@@ -1,7 +1,7 @@
 #!/bin/bash
 # #2262 local RC1 kit — isolation rehearsal. Everything happens under a fresh
 # temporary HOME and a fresh temporary project; the real HOME is never passed.
-# Usage: bash tools/local-rc1-isolation.sh <moai-cli binary> <repo root (for skills/moai)> <out dir>
+# Usage: bash tools/local-rc1-isolation.sh <moai binary> <repo root (for skills/moai)> <out dir>
 # Project leg order (#2291): project -> generation (creates .moai-cli/workflows/<id>/ itself,
 # #2274) -> agents with the same workflow_reference. No WF_REF workaround is needed or
 # accepted any more. Results: docs/local-rc1-kit.md §2.
@@ -32,7 +32,7 @@ snap "$H" > "$OUT/home-before.sha256"; snap "$P" > "$OUT/proj-before.sha256"
 run() { local name="$1"; shift; "$BIN" "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"; echo "$name exit=$?"; }
 
 # --- project leg: project-plan -> project-apply (SETUP, profile) ---
-printf '{"schema_version":2,"project_id":"kit-demo","purpose":"Try moai-cli rc.1 locally","tools":["Rust"],"development_methods":["TDD"],"hosts":["claude","codex"],"interview_revision":"kit-1"}' > "$OUT/project-request.json"
+printf '{"schema_version":2,"project_id":"kit-demo","purpose":"Try moai rc.1 locally","tools":["Rust"],"development_methods":["TDD"],"hosts":["claude","codex"],"interview_revision":"kit-1"}' > "$OUT/project-request.json"
 run project-plan project-plan "$P" < "$OUT/project-request.json"
 python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); json.dump(v["result"],open(sys.argv[2],"w"))' "$OUT/project-plan.json" "$OUT/project-plan.result.json" 2>/dev/null
 PD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_digest"])' "$OUT/project-plan.result.json" 2>/dev/null)"

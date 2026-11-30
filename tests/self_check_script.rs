@@ -28,13 +28,12 @@ use tempfile::TempDir;
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const SCRIPT: &str = "tools/self_check.sh";
 const LOG_DIR: &str = "target/self-check";
-const BUILT_CLI: &str = "target/debug/moai-cli";
+const BUILT_CLI: &str = "target/debug/moai";
 const SKILL: &str = "skills/moai/SKILL.md";
 
 /// The items of an ordinary run, in order.
-const LABELS: [&str; 12] = [
+const LABELS: [&str; 11] = [
     "bin-moai",
-    "bin-moai-cli",
     "clippy",
     "fmt",
     "fmt-ops",
@@ -60,9 +59,8 @@ const PRE_READY_LABELS: [&str; 8] = [
 ];
 
 /// The heavy items of an ordinary run that this SPEC does not change.
-const HEAVY: [&str; 6] = [
+const HEAVY: [&str; 5] = [
     "bin-moai",
-    "bin-moai-cli",
     "clippy",
     "git-env-scrub",
     "home-isolation",
@@ -70,7 +68,6 @@ const HEAVY: [&str; 6] = [
 ];
 
 const BIN_MOAI: &str = "cargo test --offline --locked --bin moai";
-const BIN_MOAI_CLI: &str = "cargo test --offline --locked --bin moai-cli";
 const CLIPPY: &str = "cargo clippy --offline --locked --all-targets -- -D warnings";
 const FMT: &str = "cargo fmt --check";
 const FMT_OPS: &str = "rustfmt --check --edition 2021 src/ops/a.rs src/ops/b.rs";
@@ -88,9 +85,8 @@ const SKILL_PACKAGE: &str = "cargo test --offline --locked --test product_cli sk
 
 /// The commands of an ordinary run through the fakes, in order. `package-size` is built in and
 /// `diff-check` runs the real git.
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 9] = [
     BIN_MOAI,
-    BIN_MOAI_CLI,
     CLIPPY,
     FMT,
     FMT_OPS,
@@ -472,7 +468,7 @@ impl Fixture {
     }
 
     /// Adds what the `--pre-ready` items need: their test files, one changed SPEC and a fake
-    /// built `moai-cli` that is newer than every source file. The fake records its arguments and
+    /// built `moai` that is newer than every source file. The fake records its arguments and
     /// answers `STUB_SPEC_OUT` with exit `STUB_SPEC_EXIT`.
     fn pre_ready(&self, spec: bool, binary: bool) {
         for name in [
@@ -497,7 +493,7 @@ impl Fixture {
                 &built,
                 &format!(
                     "#!/bin/sh\n\
-                     echo \"moai-cli $*\" >> '{calls}'\n\
+                     echo \"built-moai $*\" >> '{calls}'\n\
                      if [ -n \"${{STUB_SPEC_ONLY:-}}\" ]; then\n\
                      case \"$*\" in *\"$STUB_SPEC_ONLY\"*) ;; *) exit 0 ;; esac\n\
                      fi\n\
@@ -623,7 +619,7 @@ fn whole_bin_runs_carry_no_test_name_filter() {
     f.run(&[]);
     let mut bins = f.recorded();
     bins.retain(|line| line.starts_with("cargo test ") && line.contains(" --bin "));
-    assert_eq!(bins, [BIN_MOAI, BIN_MOAI_CLI]);
+    assert_eq!(bins, [BIN_MOAI]);
 }
 
 #[test]
@@ -649,10 +645,10 @@ fn a_failing_item_is_reported_and_every_later_item_still_runs() {
 #[test]
 fn two_failures_are_both_named() {
     let f = Fixture::new();
-    // Only the two whole `--bin` test runs hold these words.
-    let run = f.run_with(&[], &[("STUB_FAIL", "test --offline --locked --bin moai")]);
+    // Only the two `cargo run` items hold these words.
+    let run = f.run_with(&[], &[("STUB_FAIL", "--bin moai -- ")]);
     assert_eq!(run.code, Some(1), "{}", run.show());
-    assert_eq!(run.last().failed, ["bin-moai", "bin-moai-cli"]);
+    assert_eq!(run.last().failed, ["package-inspect", "manifest"]);
 }
 
 #[test]
@@ -960,7 +956,7 @@ fn pre_ready_fixture() -> Fixture {
 }
 
 fn spec_check_call(id: &str) -> String {
-    format!("moai-cli spec check {id} --closure --project .")
+    format!("built-moai spec check {id} --closure --project .")
 }
 
 #[test]
@@ -991,7 +987,7 @@ fn pre_ready_without_a_built_binary_spec_check_is_not_run() {
     assert_eq!(run.code, Some(1), "{}", run.show());
     assert_eq!(
         run.rest("spec-check"),
-        format!("not_run (no built moai-cli: {BUILT_CLI})")
+        format!("not_run (no built moai: {BUILT_CLI})")
     );
     let last = run.last();
     assert_eq!(last.result, "not_run");
@@ -1013,7 +1009,7 @@ fn pre_ready_every_source_of_the_stale_rule_makes_the_binary_stale() {
         let run = f.run(&["--pre-ready"]);
         assert_eq!(
             run.rest("spec-check"),
-            format!("not_run (stale moai-cli: {BUILT_CLI} is older than {name})"),
+            format!("not_run (stale moai: {BUILT_CLI} is older than {name})"),
             "{name}"
         );
         assert_eq!(without_changed(&run.last().not_run), ["spec-check"]);
@@ -1031,11 +1027,11 @@ fn pre_ready_every_source_of_the_stale_rule_makes_the_binary_stale() {
 #[test]
 fn pre_ready_the_binary_path_can_be_named() {
     let f = pre_ready_fixture();
-    let elsewhere = f.record("elsewhere-moai-cli");
+    let elsewhere = f.record("elsewhere-moai");
     fs::rename(f.path(BUILT_CLI), &elsewhere).unwrap();
     let run = f.run_with(
         &["--pre-ready"],
-        &[("MOAI_CLI_BIN", elsewhere.to_str().unwrap())],
+        &[("MOAI_BIN", elsewhere.to_str().unwrap())],
     );
     run.clean_pass();
     run.passed("spec-check");
@@ -1183,7 +1179,7 @@ fn pre_ready_one_failing_spec_among_two_fails_the_item_and_both_are_checked() {
     let calls = f.recorded();
     let checks = calls
         .iter()
-        .filter(|l| l.starts_with("moai-cli spec check "))
+        .filter(|l| l.starts_with("built-moai spec check "))
         .count();
     assert_eq!(checks, 2, "{calls:?}");
 }

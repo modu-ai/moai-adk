@@ -488,7 +488,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moai-cli"
+name = "moai"
 version = "2026.11.0-rc.1"
 dependencies = [
  "anstyle",

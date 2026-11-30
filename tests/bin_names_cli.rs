@@ -18,7 +18,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-const EXE: &str = common::MOAI_CLI_BIN;
+const EXE: &str = common::MOAI_BIN;
 const MOAI: &str = common::MOAI_BIN;
 const NOW: &str = "2026-11-13T21:00:00Z";
 
@@ -300,7 +300,7 @@ fn a_separate_copy_of_this_build_is_moved_aside_never_deleted() {
     let (_d, home, exe) = layout();
     let bin = exe.parent().unwrap().to_path_buf();
     let alias = bin.join("moai");
-    common::copy_executable(Path::new(MOAI), &alias);
+    common::other_bytes_of_this_build(&alias);
     let copy_bytes = fs::read(&alias).unwrap();
     assert_ne!(
         copy_bytes,

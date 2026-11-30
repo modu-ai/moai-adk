@@ -21,7 +21,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-const BIN: &str = common::MOAI_CLI_BIN;
+const BIN: &str = common::MOAI_BIN;
 
 struct Fx {
     tmp: TempDir,

@@ -1,7 +1,7 @@
 #!/bin/bash
 # RC1 benchmark harness (#2190, REQ-D4-01).
 #
-# Measures moai-cli internal operations on a fixed fixture with fixed conditions:
+# Measures moai internal operations on a fixed fixture with fixed conditions:
 #   - the binary from $CARGO_TARGET_DIR (built by the caller; debug/release is
 #     recorded by the caller in the report)
 #   - WARMUP discarded runs, then SAMPLES timed runs per operation
@@ -14,14 +14,14 @@
 # Comparisons are allowed only against this baseline (no reduction-rate claims).
 #
 # Usage: benchmark.sh [SAMPLES] [WARMUP]   (defaults: 12 2)
-# Requires: the binary built at ${CARGO_TARGET_DIR:-target}/debug/moai-cli.
+# Requires: the binary built at ${CARGO_TARGET_DIR:-target}/debug/moai.
 
 set -euo pipefail
 
 SAMPLES="${1:-12}"
 WARMUP="${2:-2}"
 REPO="$(git rev-parse --show-toplevel)"
-BIN="${CARGO_TARGET_DIR:-target}/debug/moai-cli"
+BIN="${CARGO_TARGET_DIR:-target}/debug/moai"
 FIXTURE="$(mktemp -d /tmp/moai-bench-fixture.XXXXXX)"
 export FIXTURE
 
