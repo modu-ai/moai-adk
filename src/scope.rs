@@ -819,6 +819,54 @@ mod tests {
         }
     }
 
+    /// `overlap` never misses a real one: when some path is covered by both patterns
+    /// (`workflow::covers`, the check `card check` writes by), the two patterns overlap.
+    #[test]
+    fn a_pair_that_covers_one_path_always_overlaps() {
+        use crate::ledger::workflow::covers;
+        let segments = ["a", "b", "*", "a*", "*a", "a*b", "**"];
+        let names = ["a", "b", "ab", "aa", "ba", "aab", "abb"];
+        let join = |list: &[&str], prefix: &str| -> Vec<String> {
+            list.iter().map(|s| format!("{prefix}/{s}")).collect()
+        };
+        let mut patterns: Vec<String> = segments.iter().map(|s| s.to_string()).collect();
+        for first in segments {
+            patterns.extend(join(&segments, first));
+        }
+        let mut paths: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let mut deeper = paths.clone();
+        for _ in 0..2 {
+            deeper = deeper.iter().flat_map(|p| join(&names, p)).collect();
+            paths.extend(deeper.iter().cloned());
+        }
+        let covered: Vec<Vec<bool>> = patterns
+            .iter()
+            .map(|p| paths.iter().map(|path| covers(p, path)).collect())
+            .collect();
+        let mut shared_pairs = 0;
+        for (i, a) in patterns.iter().enumerate() {
+            for (j, b) in patterns.iter().enumerate() {
+                if covered[i].iter().zip(&covered[j]).any(|(x, y)| *x && *y) {
+                    shared_pairs += 1;
+                    assert!(overlap(a, b), "{a} and {b} cover one path");
+                }
+            }
+        }
+        assert!(shared_pairs > patterns.len(), "the paths reach no pair");
+    }
+
+    /// The disk inspection matches a file name literally: a link whose name holds `*` is still
+    /// reached by a wildcard entry, whatever the two would be as patterns.
+    #[cfg(unix)]
+    #[test]
+    fn inspection_still_reaches_a_link_whose_name_holds_a_star() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("safe")).unwrap();
+        std::os::unix::fs::symlink("/", root.join("safe/*.md")).unwrap();
+        assert_eq!(reasons(root, "safe/*.rs", 100), ["symlink:safe/*.md"]);
+    }
+
     /// `overlap` itself keeps folding case: two spellings of one path overlap, in both orders,
     /// for a file, a folder pattern and a prefix.
     #[test]
