@@ -775,8 +775,8 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     ),
     (
         "tests/home_write_cli.rs",
-        &["HEADVER"],
-        "`build_number_inputs` writes HEADVER into the temporary project the build number command reads",
+        &["HEADVER", ".github/moai/labels.yml", "src/worktree.rs"],
+        "HEADVER and the labels file are written into temporary projects; src/worktree.rs is a write-scope text in a record handed to `worktree-plan`, never opened",
     ),
     (
         "tests/ops_table_gen_cli.rs",
