@@ -142,7 +142,7 @@ fn session_check_names_the_home_recorded_language_only() {
         assert!(!ctx.contains("Conversation language"), "{source}: {ctx}");
     }
     // The installer's record, written the way the install does it.
-    fs::create_dir_all(root.join("home/.moai-cli")).unwrap();
+    fs::create_dir_all(moai_cli::home_root::path(&root.join("home"))).unwrap();
     let (code, out) = run(&["language-set", "--home", "ja"], &root, b"");
     assert_eq!(code, 0, "{out}");
     let home_line = home_sentence("Japanese", "ja");
@@ -178,7 +178,7 @@ fn session_check_names_the_home_recorded_language_only() {
 #[test]
 fn session_check_sentence_names_home_as_its_source() {
     let (_d, root) = repo();
-    fs::create_dir_all(root.join("home/.moai-cli")).unwrap();
+    fs::create_dir_all(moai_cli::home_root::path(&root.join("home"))).unwrap();
     let (code, out) = run(&["language-set", "--home", "ko"], &root, b"");
     assert_eq!(code, 0, "{out}");
     let ctx = session_context(&root, "startup");

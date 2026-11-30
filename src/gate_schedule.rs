@@ -449,10 +449,16 @@ pub fn plan(req: &Request) -> Result<Plan> {
             )
         }
     };
-    folders_plain(&home, &target)?;
-    let receipts = schedule_dir(&home).join("receipts").join("x");
-    folders_plain(&home, &receipts)?;
-    let before = current_file(&target)?;
+    // A state root that is not a folder holds no entry; `apply` is refused by the write check
+    // before it gets here.
+    let before = if crate::home_root::is_not_a_folder(&home) {
+        None
+    } else {
+        folders_plain(&home, &target)?;
+        let receipts = schedule_dir(&home).join("receipts").join("x");
+        folders_plain(&home, &receipts)?;
+        current_file(&target)?
+    };
     let action = match &before {
         None => "create",
         Some(b) if b.as_slice() == entry.as_bytes() => "unchanged",

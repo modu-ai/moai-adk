@@ -42,13 +42,13 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// A temporary HOME with `~/.moai-cli/versions/a/bin/moai-cli`, the real package beside it and
-/// the agent sources next to `skills/`.
+/// A temporary HOME whose state folder holds `versions/a/bin/moai-cli`, the real package beside
+/// it and the agent sources next to `skills/`.
 fn setup() -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     let exe = folder.join("bin/moai-cli");
     common::copy_executable(Path::new(EXE), &exe);

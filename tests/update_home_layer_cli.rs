@@ -36,12 +36,13 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// A temporary HOME with `~/.moai-cli/versions/a/bin/moai-cli` and the real package beside it.
+/// A temporary HOME whose state folder holds `versions/a/bin/moai-cli` and the real package
+/// beside it.
 fn setup() -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     let exe = folder.join("bin/moai-cli");
     common::copy_executable(Path::new(EXE), &exe);
@@ -126,7 +127,12 @@ fn state(home: &Path) -> Vec<(String, String, Vec<u8>)> {
         }
     }
     let mut out = Vec::new();
-    walk(home, home, &home.join(".moai-cli/versions"), &mut out);
+    walk(
+        home,
+        home,
+        &moai_cli::home_root::path(home).join("versions"),
+        &mut out,
+    );
     out
 }
 

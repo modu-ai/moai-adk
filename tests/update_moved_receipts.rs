@@ -203,6 +203,18 @@ fn id_of(exe: &Path) -> String {
 fn move_home(home: &Path, names: &[&str]) -> PathBuf {
     let old = home.join(".moai-cli");
     let new = home.join(".moai");
+    // The earlier layout is built here on purpose. This build's installs wrote their receipts
+    // and its marker into the state folder; an earlier build kept the receipts under the earlier
+    // folder and left no such marker, so put the receipts there and drop the marker.
+    let state = moai_cli::home_root::path(home);
+    let receipts = state.join("installations");
+    if receipts.is_dir() {
+        fs::rename(&receipts, old.join("installations")).unwrap();
+    }
+    let marker = state.join(moai_cli::state_root::RUST_MARKER);
+    if marker.exists() {
+        fs::remove_file(marker).unwrap();
+    }
     fs::create_dir_all(&new).unwrap();
     fs::write(
         new.join("moai-cli.json"),

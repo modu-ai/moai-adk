@@ -404,7 +404,8 @@ fn identity_refuses_symlinks_and_bad_paths_without_echo() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("symlink"));
         fs::remove_file(repo.join(".moai-cli")).unwrap();
         // So is a symlinked home state root.
-        std::os::unix::fs::symlink(elsewhere.path(), home.path().join(".moai-cli")).unwrap();
+        let root = moai_cli::home_root::path(home.path());
+        std::os::unix::fs::symlink(elsewhere.path(), root).unwrap();
         let (out, _) = ident(&repo, home.path(), None);
         assert!(!out.status.success());
     }

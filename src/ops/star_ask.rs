@@ -2,12 +2,12 @@
 //! A dismissed home makes no network call — the dismissal is checked before
 //! the transport is built. The line comes from the shared UI text table in
 //! the stream's language, like every other screen. `--dismiss` records the
-//! marker in the current-generation home folder and answers one shape on
-//! every outcome — an object with `written` and `reason` (null when the
-//! marker landed), exit 0 always, so a state write never blocks a run; the
-//! retired folder and a refused write are named in `reason`. The one
-//! read-only GET goes to `api.github.com/user/starred/modu-ai/moai-adk`
-//! through the user's gh login, only when this command runs explicitly.
+//! marker in the HOME state folder and answers one shape on every outcome —
+//! an object with `written` and `reason` (null when the marker landed), exit
+//! 0 always, so a state write never blocks a run; a refused write is named in
+//! `reason`. The one read-only GET goes to
+//! `api.github.com/user/starred/modu-ai/moai-adk` through the user's gh login,
+//! only when this command runs explicitly.
 
 /// The polite star ask
 #[derive(clap::Args)]
@@ -30,18 +30,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     }
     if args.dismiss {
         // One shape on every outcome (SPEC D-6): an object with `written`
-        // and `reason` — null when the marker landed, the retired folder or
-        // the refusal named otherwise. Exit 0 always: a state write never
-        // blocks a run.
+        // and `reason` — null when the marker landed, the refusal named
+        // otherwise. Exit 0 always: a state write never blocks a run.
         let (written, reason) = match moai_cli::star_ask::dismiss_star_ask(&home) {
             moai_cli::star_ask::WriteOutcome::Written => (true, None),
-            moai_cli::star_ask::WriteOutcome::RetiredFolder => (
-                false,
-                Some(
-                    "the home answers the retired folder (.moai-cli): nothing new is ever created there"
-                        .to_string(),
-                ),
-            ),
             moai_cli::star_ask::WriteOutcome::WriteRefused(reason) => (false, Some(reason)),
         };
         return Ok(serde_json::json!({

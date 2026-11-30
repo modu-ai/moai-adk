@@ -1,6 +1,6 @@
 //! Known-good copies + `version_before` (04-B #2089). `update-apply` preserves the
 //! exact bytes of every overwritten file under
-//! `~/.moai-cli/installations/<id>/hosts/moai/<host>/known-good/<sha256-hex>` before the
+//! `<HOME state folder>/installations/<id>/hosts/moai/<host>/known-good/<sha256-hex>` before the
 //! apply transaction starts (REQ-04C-03 recovery input), and each receipt carries the
 //! previous receipt's `package_version` as `version_before` (REQ-04C-06). New-file
 //! discipline: existing test files are untouched. Packages are built at RUNTIME inside
@@ -169,7 +169,7 @@ fn host<'a>(result: &'a Value, name: &str) -> &'a Value {
 
 /// The single fixture installation's committed host receipt.
 fn receipt_json(home: &Path) -> Value {
-    let installations = home.join(".moai-cli").join("installations");
+    let installations = moai_cli::home_root::path(home).join("installations");
     let mut ids = fs::read_dir(&installations).unwrap();
     let id = ids.next().expect("one installation").unwrap().file_name();
     let bytes = fs::read(
@@ -184,7 +184,7 @@ fn receipt_json(home: &Path) -> Value {
 }
 
 fn known_good_dir(home: &Path, install_id: &str) -> PathBuf {
-    home.join(".moai-cli")
+    moai_cli::home_root::path(home)
         .join("installations")
         .join(install_id)
         .join("hosts")

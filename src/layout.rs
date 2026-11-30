@@ -746,26 +746,12 @@ pub(crate) mod home_arg_tests {
         fs::write(marker_dir.join("layout.json"), b"{}").unwrap();
     }
 
-    /// A home whose state folder is a symlink to a folder beside it: a read of it is refused. A
-    /// Go generation marker under `.moai` makes the earlier state folder the HOME's state root,
-    /// and that is where the link goes; the state root is read back to prove the link is on it.
+    /// A home whose state folder is a symlink to a folder beside it: a read of it is refused.
     pub(crate) fn symlinked_home(dir: &Path) -> PathBuf {
         let home = dir.join("home");
-        let go = home.join(crate::home_root::MOAI_DIR);
-        fs::create_dir_all(&go).unwrap();
-        fs::write(
-            go.join("user-assets.json"),
-            br#"{"schema_version": 1, "files": {}}"#,
-        )
-        .unwrap();
-        fs::create_dir(home.join("elsewhere")).unwrap();
+        fs::create_dir_all(home.join("elsewhere")).unwrap();
         let link = crate::home_root::path(&home);
         std::os::unix::fs::symlink(home.join("elsewhere"), &link).unwrap();
-        assert_eq!(
-            crate::home_root::path(&home),
-            link,
-            "the link is the state root"
-        );
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         home
     }

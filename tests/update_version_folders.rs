@@ -1,5 +1,5 @@
 //! #2521: the decided layout installs each build in its own folder,
-//! `~/.moai-cli/versions/<version>/bin/moai-cli` (decisions L165), and `install_id` comes
+//! `<HOME state folder>/versions/<version>/bin/moai-cli` (decisions L165), and `install_id` comes
 //! from that path. A newer build must keep updating the skill an earlier build in the same
 //! layout installed, without weakening the unmanaged-folder protection (#2268/#2483).
 //! Every case runs copies of the built binary inside a temporary HOME; the real HOME and
@@ -80,9 +80,14 @@ fn fixture() -> Fixture {
     }
 }
 
-/// A copy of the built binary at `~/.moai-cli/versions/<version>/bin/moai-cli`.
+/// The version folders of the HOME's state folder.
+fn versions_dir(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home).join("versions")
+}
+
+/// A copy of the built binary at `<HOME state folder>/versions/<version>/bin/moai-cli`.
 fn version_exe(home: &Path, version: &str) -> PathBuf {
-    let bin = home.join(".moai-cli/versions").join(version).join("bin");
+    let bin = versions_dir(home).join(version).join("bin");
     fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("moai-cli");
     common::copy_executable(Path::new(EXE), &exe);
@@ -210,7 +215,7 @@ fn assert_blocked_unmanaged(plan: &Value) {
 }
 
 fn installations(home: &Path) -> PathBuf {
-    home.join(".moai-cli/installations")
+    moai_cli::home_root::path(home).join("installations")
 }
 
 fn receipt_dirs(home: &Path) -> Vec<String> {
@@ -337,7 +342,7 @@ fn links_in_the_layout_or_the_receipts_lend_nothing() {
     let b = version_exe(&f.home, "b");
 
     // versions/a replaced by a link to the same folder moved elsewhere.
-    let versions = f.home.join(".moai-cli/versions");
+    let versions = versions_dir(&f.home);
     let moved = f.root.join("moved-a");
     fs::rename(versions.join("a"), &moved).unwrap();
     symlink(&moved, versions.join("a")).unwrap();
@@ -540,7 +545,7 @@ fn a_binary_outside_the_bin_folder_of_a_version_adopts_nothing() {
     let f = fixture();
     let a = version_exe(&f.home, "a");
     install(&a, &f.home, &f.v1);
-    let libexec = f.home.join(".moai-cli/versions/b/libexec");
+    let libexec = versions_dir(&f.home).join("b/libexec");
     fs::create_dir_all(&libexec).unwrap();
     let b = libexec.join("moai-cli");
     common::copy_executable(Path::new(EXE), &b);
@@ -558,9 +563,7 @@ fn a_version_folder_named_in_bytes_that_are_not_utf8_lends_nothing() {
     let a = version_exe(&f.home, "2026.11.0-rc.1+a");
     install(&a, &f.home, &f.v1);
     let [a_id]: [String; 1] = receipt_dirs(&f.home).try_into().unwrap();
-    let bad = f
-        .home
-        .join(".moai-cli/versions")
+    let bad = versions_dir(&f.home)
         .join(std::ffi::OsStr::from_bytes(b"\xff\xfe-not-utf8"))
         .join("bin");
     fs::create_dir_all(&bad).unwrap();
@@ -586,7 +589,7 @@ fn copy_at(root: &Path, folder: &str, name: &str) -> PathBuf {
 }
 
 /// A HOME where `elsewhere/bin/moai-cli` installed v1; the id its receipt sits under. The HOME
-/// keeps the earlier state folder, which is where `installations` looks.
+/// already has its state folder, which is where `installations` looks.
 fn installed_under_the_earlier_name() -> (Fixture, PathBuf, String) {
     let f = fixture();
     fs::create_dir_all(installations(&f.home).parent().unwrap()).unwrap();

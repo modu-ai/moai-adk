@@ -499,15 +499,7 @@ fn home_arg_rest_update_layer_refuses_a_linked_given_home() {
     let w = update_world(CLAUDE);
     let elsewhere = w.root.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
-    // A Go generation marker makes the earlier state folder the state root; the link goes there
-    // and the state root is read back to prove it.
-    let go = w.home.join(moai_cli::home_root::MOAI_DIR);
-    fs::create_dir_all(&go).unwrap();
-    fs::write(
-        go.join("user-assets.json"),
-        br#"{"schema_version": 1, "files": {}}"#,
-    )
-    .unwrap();
+    // The state root itself is the link; it is read back to prove it.
     let link = moai_cli::home_root::path(&w.home);
     std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
     assert_eq!(moai_cli::home_root::path(&w.home), link);

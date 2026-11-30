@@ -1,56 +1,36 @@
-//! #2696 C4b: which folder under HOME holds this generation's state — the HOME twin of
-//! [`crate::state_root::dir`]. `~/.moai` once [`crate::state_root::classify_with`] with the
-//! HOME's Go markers says `rust` (a valid marker `~/.moai/moai.json`, or the earlier name
-//! `~/.moai/moai-cli.json`, [`crate::state_root::LEGACY_MARKER`]), otherwise the earlier
-//! `~/.moai-cli` ([`crate::HOME_STATE_DIR`]). Read both, one writes: a HOME that has `~/.moai-cli`
-//! and no marker keeps exactly the paths it had, a HOME with neither (or with a `~/.moai` that
-//! holds no files at all) resolves to `~/.moai`, and the Go generation's `~/.moai` is
-//! never written here ([`crate::state_root::resolves_to_moai`],
-//! SPEC-20261121-path-root-moai-default).
-//! A schema-2 marker (#2871 I2 R1, [`crate::state_root::classify_home`]) makes the HOME
-//! `rust-first`: `~/.moai` is this generation's even beside Go markers, laid out by
-//! [`crate::home_layout`]. Reads only.
+//! Which folder under HOME holds this generation's state: always `~/.moai`
+//! (SPEC-20261123-home-state-retire REQ-16). The earlier `~/.moai-cli` ([`crate::HOME_STATE_DIR`])
+//! is neither asked about nor written; [`crate::home_state_retire`] is what moves it aside. What a
+//! writer does under a Go, mixed, interrupted or refused `~/.moai` is the answer of
+//! [`crate::home_write::check`], not of the resolver. A schema-2 marker (#2871 I2 R1,
+//! [`crate::state_root::classify_home`]) keeps the layout of [`crate::home_layout`].
 
 use std::path::{Path, PathBuf};
 
-/// This generation's HOME state folder name once the marker is there (#2696 C4).
+/// This generation's HOME state folder name (#2696 C4).
 pub const MOAI_DIR: &str = crate::state_root::MOAI_DIR;
 
-/// `.moai` when `home/.moai` is this generation's (verdict `rust`, or `rust-first` for a
-/// schema-2 marker, #2871 I2 R1), else `.moai-cli`.
-pub fn dir(home: &Path) -> &'static str {
-    if crate::state_root::resolves_to_moai(
-        crate::state_root::classify_home(home).generation,
-        home,
-        crate::HOME_STATE_DIR,
-        crate::state_root::Unknown::OnlyRustNames,
-    ) {
-        MOAI_DIR
-    } else {
-        crate::HOME_STATE_DIR
-    }
+/// `.moai`, for every HOME. Makes no file-system call.
+pub fn dir(_home: &Path) -> &'static str {
+    MOAI_DIR
 }
 
-/// `home/<dir(home)>`; a `rust-first` HOME resolves to the layout's root
-/// ([`crate::home_layout::rust_path`], user decision D-M1).
+/// The layout's root under `home` ([`crate::home_layout::rust_path`], user decision D-M1):
+/// `home/.moai`, for every HOME. Makes no file-system call.
 pub fn path(home: &Path) -> PathBuf {
-    let generation = crate::state_root::classify_home(home).generation;
-    if generation == "rust-first" {
-        crate::home_layout::rust_path(home, "")
-    } else if crate::state_root::resolves_to_moai(
-        generation,
-        home,
-        crate::HOME_STATE_DIR,
-        crate::state_root::Unknown::OnlyRustNames,
-    ) {
-        home.join(MOAI_DIR)
-    } else {
-        home.join(crate::HOME_STATE_DIR)
-    }
+    crate::home_layout::rust_path(home, "")
 }
 
-/// The folder every backup of an update is made in: `<HOME>/.moai/backups`, whichever folder
-/// [`path`] gives for the state (SPEC-20261125-update-conflict-baseline revision 3, REQ-17).
+/// Whether something that is neither a folder nor a link sits where the state root goes. Nothing
+/// can be below it, so a plan or read path treats the state below as absent
+/// (SPEC-20261127-home-write-check AC-5); a write is still refused by `home_write::check`. A link
+/// is not covered: it is never followed and keeps its own refusal.
+pub(crate) fn is_not_a_folder(home: &Path) -> bool {
+    std::fs::symlink_metadata(path(home)).is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink())
+}
+
+/// The folder every backup of an update is made in: `<HOME>/.moai/backups`
+/// (SPEC-20261125-update-conflict-baseline revision 3, REQ-17).
 /// The earlier `~/.moai-cli` was retired by the user, so nothing new is written there; a backup it
 /// already holds stays where it is, and the recovery ([`crate::recovery`]) neither reads nor
 /// offers it (SPEC-20261123-home-state-retire REQ-18). The folder is not created here.
@@ -68,26 +48,19 @@ pub fn backup_root(home: &Path) -> Result<PathBuf, String> {
             verdict.generation, verdict.reason
         ));
     }
-    // A `rust-first` HOME keeps its layout's root; every other HOME uses `<HOME>/.moai`.
-    let root = if dir(home) == MOAI_DIR {
-        path(home)
-    } else {
-        home.join(MOAI_DIR)
-    };
-    Ok(root.join("backups"))
+    Ok(path(home).join("backups"))
 }
 
-/// #2696 C4b2: a HOME with no MoAI state at all — no earlier `~/.moai-cli` and verdict `none`
-/// (no `~/.moai` of any kind, Go's included) — starts on `~/.moai`.
+/// #2696 C4b2: a HOME with verdict `none` (no `~/.moai` of any kind, Go's included) is new. The
+/// earlier `~/.moai-cli` is not looked at (decision D-8 (a) of SPEC-20261123-home-state-retire),
+/// so a HOME that has only it starts on `~/.moai` like an empty one.
 pub fn is_new_home(home: &Path) -> bool {
-    std::fs::symlink_metadata(home.join(crate::HOME_STATE_DIR)).is_err()
-        && crate::state_root::classify_home(home).generation == "none"
+    crate::state_root::classify_home(home).generation == "none"
 }
 
-/// Make a new HOME's `~/.moai/` and its marker, so every later read and write resolves to
-/// `~/.moai`. Does nothing for any other HOME (an earlier `~/.moai-cli`, a Go `~/.moai`) and says
-/// whether it wrote. The folder is created exclusively and the marker published without
-/// overwriting.
+/// Make a new HOME's `~/.moai/` and its marker, so the HOME is classified as this generation's.
+/// Does nothing for any other HOME (a Go `~/.moai` included) and says whether it wrote. The folder
+/// is created exclusively and the marker published without overwriting.
 pub fn adopt_new(home: &Path, created_by: &str) -> Result<bool, String> {
     if !is_new_home(home) {
         return Ok(false);
@@ -112,30 +85,13 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn the_marker_alone_moves_home_state_to_moai() {
+    fn home_state_is_always_moai_and_both_names_are_state_folders() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        assert_eq!(dir(h), MOAI_DIR, "an empty HOME starts on .moai");
         fs::create_dir(h.join(crate::HOME_STATE_DIR)).unwrap();
-        assert_eq!(
-            dir(h),
-            crate::HOME_STATE_DIR,
-            "a HOME with the earlier folder keeps it"
-        );
-        fs::remove_dir(h.join(crate::HOME_STATE_DIR)).unwrap();
-        // The Go generation's `~/.moai` is not this generation's.
-        fs::create_dir_all(h.join(".moai/state")).unwrap();
-        fs::write(h.join(".moai/state/active-sessions.json"), "{}").unwrap();
-        assert_eq!(dir(h), crate::HOME_STATE_DIR);
-        let fresh = tempfile::tempdir().unwrap();
-        fs::create_dir(fresh.path().join(".moai")).unwrap();
-        fs::write(
-            fresh.path().join(".moai/moai-cli.json"),
-            r#"{"schema_version":1,"generation":"moai-cli"}"#,
-        )
-        .unwrap();
-        assert_eq!(dir(fresh.path()), ".moai");
-        assert_eq!(path(fresh.path()), fresh.path().join(".moai"));
+        assert_eq!(dir(h), MOAI_DIR);
+        assert_eq!(path(h), h.join(".moai"));
+        assert_eq!(backup_root(h), Ok(h.join(".moai/backups")));
         assert!(is_state_dir_name(std::ffi::OsStr::new(".moai")));
         assert!(is_state_dir_name(std::ffi::OsStr::new(
             crate::HOME_STATE_DIR
@@ -144,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_home_with_no_state_is_adopted() {
+    fn only_a_home_with_no_moai_folder_is_adopted() {
         // New HOME: `.moai` and a marker that `dir` then reads.
         let home = tempfile::tempdir().unwrap();
         assert!(is_new_home(home.path()));
@@ -155,12 +111,18 @@ mod tests {
         assert!(written.contains(r#""generation": "moai""#), "{written}");
         assert!(!home.path().join(".moai/moai-cli.json").exists());
         assert_eq!(adopt_new(home.path(), "test"), Ok(false), "only once");
-        // An earlier `~/.moai-cli`: kept, nothing written.
+        // Only an earlier `~/.moai-cli`: a new HOME, and the earlier folder stays empty.
         let earlier = tempfile::tempdir().unwrap();
         fs::create_dir(earlier.path().join(crate::HOME_STATE_DIR)).unwrap();
-        assert!(!is_new_home(earlier.path()));
-        assert_eq!(adopt_new(earlier.path(), "test"), Ok(false));
-        assert!(!earlier.path().join(MOAI_DIR).exists());
+        assert!(is_new_home(earlier.path()));
+        assert_eq!(adopt_new(earlier.path(), "test"), Ok(true));
+        assert!(earlier.path().join(".moai/moai.json").is_file());
+        assert_eq!(
+            fs::read_dir(earlier.path().join(crate::HOME_STATE_DIR))
+                .unwrap()
+                .count(),
+            0
+        );
         // A Go `~/.moai`: not ours, nothing written into it.
         let go = tempfile::tempdir().unwrap();
         fs::create_dir_all(go.path().join(".moai/state")).unwrap();
@@ -172,7 +134,8 @@ mod tests {
     }
 
     /// #2871 I2 R1 (D-M1): a schema-2 marker resolves HOME paths to the layout's root even
-    /// beside Go markers; a schema-1 marker beside Go markers stays `mixed` → the earlier root.
+    /// beside Go markers. A schema-1 marker beside Go markers resolves there too; it stays `mixed`,
+    /// which the write check refuses.
     #[test]
     fn a_schema_2_home_resolves_to_the_layout_root() {
         let v2 = r#"{"schema_version":2,"generation":"moai-cli"}"#;
@@ -192,8 +155,10 @@ mod tests {
         assert!(!is_new_home(h));
         assert_eq!(adopt_new(h, "test"), Ok(false));
         let mixed = home(v1);
-        assert_eq!(dir(mixed.path()), crate::HOME_STATE_DIR);
-        assert_eq!(path(mixed.path()), mixed.path().join(crate::HOME_STATE_DIR));
+        assert_eq!(dir(mixed.path()), MOAI_DIR);
+        assert_eq!(path(mixed.path()), mixed.path().join(".moai"));
+        assert!(backup_root(mixed.path()).is_err(), "mixed takes no backup");
+        assert!(!is_new_home(mixed.path()));
     }
 
     /// Production code asks [`dir`]/[`path`]; the earlier name is spelled only where both
@@ -204,7 +169,7 @@ mod tests {
             (
                 "star_ask.rs",
                 1,
-                "the unit test creates the retired folder for the retired-folder refusal; the code asks home_root::dir/path",
+                "the unit test creates the earlier folder to show nothing is written in it; the code asks home_root::path",
             ),
             (
                 "home_state_retire.rs",
@@ -218,13 +183,8 @@ mod tests {
             ),
             (
                 "project_home.rs",
-                2,
-                "unit-test fixtures of the earlier layout (the expected folder of a HOME with no marker); the code asks home_root::path",
-            ),
-            (
-                "statusline/render.rs",
                 1,
-                "unit-test fixture of the earlier layout",
+                "the unit test creates the earlier folder to show it is not answered; the code asks home_root::path",
             ),
             (
                 "usage_limit.rs",

@@ -881,19 +881,18 @@ fn screen_facts_ac4_the_headline_follows_the_rows() {
 
 // ---- revision 3: backups go under the new state folder; the emptied rules folder is removed ----
 
-/// A HOME whose state folder resolves to the earlier one (it has that folder and no marker), the
-/// way a real HOME that also holds another tool's folder of the new name does. A plain `home()`
-/// resolves to the new one, which hid the defect.
-fn earlier_home() -> Home {
-    let tmp = TempDir::new().unwrap();
-    let home = fs::canonicalize(tmp.path()).unwrap().join("home");
-    fs::create_dir_all(home.join(EARLIER)).unwrap();
-    assert_eq!(moai_cli::home_root::path(&home), home.join(EARLIER));
-    Home { _tmp: tmp, home }
+/// `home()` that still has the earlier state folder with a file in it. `home_root::path` does
+/// not look at that folder (SPEC-20261123-home-state-retire REQ-16).
+fn home_beside_earlier_folder() -> Home {
+    let h = home();
+    fs::create_dir_all(h.home.join(EARLIER)).unwrap();
+    fs::write(h.home.join(EARLIER).join("note.txt"), b"left\n").unwrap();
+    assert_eq!(moai_cli::home_root::path(&h.home), h.home.join(NEWER));
+    h
 }
 
-/// One backup folder with this suffix stands under the new state folder's backups, nothing was made under the
-/// earlier state folder, and the HOME's state folder did not move.
+/// One backup folder with this suffix stands under the state folder's backups, nothing was made
+/// under the earlier state folder, and `home_root::path` still answers the same state folder.
 fn only_new_root(h: &Home, suffix: &str) {
     let made: Vec<String> = names_in(&h.home.join(NEWER).join("backups"))
         .into_iter()
@@ -910,18 +909,22 @@ fn only_new_root(h: &Home, suffix: &str) {
     );
     assert_eq!(
         moai_cli::home_root::path(&h.home),
-        h.home.join(EARLIER),
-        "the state folder did not move"
+        h.home.join(NEWER),
+        "the state folder is the new one"
     );
 }
 
 #[test]
 fn ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses() {
     let want = |h: &Home| json!(h.home.join(NEWER).join("backups").to_string_lossy());
-    // A conflict replacement, on a plain earlier HOME and on one whose new-name folder holds another
-    // tool's files, which stay as they are.
-    for foreign in [false, true] {
-        let h = earlier_home();
+    // A conflict replacement, on a plain HOME, on one whose state folder holds another tool's
+    // files and on one that still has the earlier folder; those files stay as they are.
+    for (foreign, earlier) in [(false, false), (true, false), (false, true)] {
+        let h = if earlier {
+            home_beside_earlier_folder()
+        } else {
+            home()
+        };
         let theirs = h.home.join(NEWER).join("other-tool/data.txt");
         if foreign {
             fs::create_dir_all(theirs.parent().unwrap()).unwrap();
@@ -946,10 +949,15 @@ fn ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home
         if foreign {
             assert_eq!(fs::read(&theirs).unwrap(), b"theirs\n");
         }
+        if earlier {
+            let left = tree(&h.home.join(EARLIER));
+            assert_eq!(left.keys().collect::<Vec<_>>(), ["note.txt"]);
+            assert_eq!(left["note.txt"], b"left\n");
+        }
     }
 
     // An adoption.
-    let h = earlier_home();
+    let h = home_beside_earlier_folder();
     let exe = install(&h.home, "a", |_| {});
     copy_tree(&package(), &skill_dir(&h.home));
     let preview = result(&run(&exe, &h.home, &["update"]));
@@ -966,7 +974,7 @@ fn ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home
     only_new_root(&h, "-claude-adopt");
 
     // The removal of the earlier flow rule.
-    let h = earlier_home();
+    let h = home_beside_earlier_folder();
     let exe = install(&h.home, "a", |_| {});
     write_old_flow_rule(&h.home, b"flow rule of an earlier build\n");
     write_flow_receipt(&h.home, b"flow rule of an earlier build\n");
@@ -984,26 +992,24 @@ fn ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home
     only_new_root(&h, "-claude-flow-rule");
 }
 
-/// An earlier HOME whose new-name folder cannot take a backup: a link leading out, or a folder that holds
-/// a Go marker.
+/// A HOME whose state folder cannot take a backup: a link leading out, or a folder that holds a
+/// Go marker.
 fn blocked_home(kind: &str) -> Home {
-    let h = earlier_home();
+    let h = home();
     block(&h, kind);
     h
 }
 
-/// Makes the state folder of `h` a link (`link`) or a Go state folder (anything else).
+/// Makes the state folder of `h` a link (`link`: the folder moves out of HOME and a link takes its
+/// place) or a Go state folder (anything else).
 fn block(h: &Home, kind: &str) {
     match kind {
         "link" => {
             let elsewhere = h.home.parent().unwrap().join("elsewhere");
-            fs::create_dir_all(&elsewhere).unwrap();
+            fs::rename(h.home.join(NEWER), &elsewhere).unwrap();
             std::os::unix::fs::symlink(&elsewhere, h.home.join(NEWER)).unwrap();
         }
-        _ => {
-            fs::create_dir_all(h.home.join(NEWER)).unwrap();
-            fs::write(h.home.join(NEWER).join("credentials.yaml"), b"x: 1\n").unwrap();
-        }
+        _ => fs::write(h.home.join(NEWER).join("credentials.yaml"), b"x: 1\n").unwrap(),
     }
 }
 
@@ -1012,23 +1018,30 @@ fn has_step(list: &Value, step: &str) -> bool {
         .is_some_and(|l| l.iter().any(|b| b["step"] == json!(step)))
 }
 
-fn nothing_made(h: &Home) {
-    assert!(!h.home.join(EARLIER).join("backups").exists());
-    let outside = h.home.parent().unwrap().join("elsewhere");
-    assert!(names_in(&outside).is_empty(), "no write through the link");
+/// The state folder (through the link, for a linked one) is as `before`, holds no backup, and no
+/// earlier state folder was made.
+fn nothing_made(h: &Home, before: &std::collections::BTreeMap<String, Vec<u8>>) {
+    let state = h.home.join(NEWER);
+    assert!(!state.join("backups").exists(), "no backup");
+    assert_eq!(&tree(&state), before, "the state folder is unchanged");
+    assert!(!h.home.join(EARLIER).exists(), "no earlier state folder");
 }
 
 #[test]
 fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone() {
     for kind in ["link", "go"] {
-        // A conflict stays as it is: no offer, a named reason, bytes kept.
-        let (h, exe, preview) = user_edited_state_in(earlier_home(), |h| block(h, kind));
+        // A conflict stays as it is: no offer, a named reason, bytes kept. Behind a linked state
+        // folder the install receipts are not read, so that host reads as unmanaged and the step
+        // that is left undone is the backup-then-replace.
+        let (h, exe, preview) = user_edited_state_in(home(), |h| block(h, kind));
         let host = &preview["plan"]["hosts"][0];
         assert!(host["conflict_replace"].is_null(), "{kind}: {preview}");
-        assert!(
-            has_step(&host["backup_blocked"], "conflict-replace"),
-            "{kind}: {preview}"
-        );
+        assert!(host["backup_then_replace"].is_null(), "{kind}: {preview}");
+        let step = match kind {
+            "link" => "backup-replace",
+            _ => "conflict-replace",
+        };
+        assert!(has_step(&host["backup_blocked"], step), "{kind}: {preview}");
         for (lang, line) in [
             (Lang::En, "Backup folder unusable"),
             (Lang::Ko, "백업 폴더를 쓸 수 없어요"),
@@ -1038,6 +1051,7 @@ fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone()
         }
         // The write check stops the whole update on such a HOME (SPEC-20261127-home-write-check);
         // the conflict file below stays for that reason, and nothing is made.
+        let before = tree(&h.home.join(NEWER));
         let out = run(
             &exe,
             &h.home,
@@ -1056,13 +1070,14 @@ fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone()
             "the user's own words\n",
             "{kind}: the conflict file is kept"
         );
-        nothing_made(&h);
+        nothing_made(&h, &before);
 
         // An adoption is not made.
         let h = blocked_home(kind);
         let exe = install(&h.home, "a", |_| {});
         copy_tree(&package(), &skill_dir(&h.home));
         let before = tree(&skill_dir(&h.home));
+        let state = tree(&h.home.join(NEWER));
         let preview = result(&run(&exe, &h.home, &["update"]));
         let host = &preview["plan"]["hosts"][0];
         assert!(host["adopt"].is_null(), "{kind}: {preview}");
@@ -1080,20 +1095,32 @@ fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone()
             before,
             "{kind}: no skill byte changed"
         );
-        nothing_made(&h);
+        nothing_made(&h, &state);
 
-        // The earlier flow rule stays.
+        // The earlier flow rule stays. With a linked state folder the whole rules step of that
+        // host is refused before any removal is considered.
         let h = blocked_home(kind);
         let exe = install(&h.home, "a", |_| {});
         let file = write_old_flow_rule(&h.home, b"flow rule of an earlier build\n");
         write_flow_receipt(&h.home, b"flow rule of an earlier build\n");
+        let state = tree(&h.home.join(NEWER));
         let preview = result(&run(&exe, &h.home, &["update"]));
         let routing = &preview["routing"]["hosts"][0];
         assert!(routing["legacy_flow"].is_null(), "{kind}: {preview}");
-        assert!(
-            has_step(&routing["backup_blocked"], "flow-rule-removal"),
-            "{kind}: {preview}"
-        );
+        if kind == "link" {
+            assert_eq!(routing["preflight"], json!("blocked"), "{preview}");
+            assert!(
+                routing["blocked_reason"]
+                    .as_str()
+                    .is_some_and(|r| r.ends_with("is a symlink; refused")),
+                "{preview}"
+            );
+        } else {
+            assert!(
+                has_step(&routing["backup_blocked"], "flow-rule-removal"),
+                "{kind}: {preview}"
+            );
+        }
         let _ = run(
             &exe,
             &h.home,
@@ -1104,7 +1131,7 @@ fn ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone()
             "flow rule of an earlier build\n",
             "{kind}: the flow rule file stays"
         );
-        nothing_made(&h);
+        nothing_made(&h, &state);
     }
 }
 
@@ -1159,7 +1186,7 @@ fn replaced_with_backup_moved_to(
     PathBuf,
     String,
 ) {
-    let h = earlier_home();
+    let h = home();
     let stage = h.home.parent().unwrap().join("stage");
     fs::create_dir_all(stage.join("references")).unwrap();
     fs::write(
@@ -1219,7 +1246,7 @@ fn replaced_with_backup_moved_to(
     fs::rename(new_root.join(&made[0]), old_root.join(&made[0])).unwrap();
     fs::remove_dir(&new_root).unwrap();
     let moved = rewrite_in_tree(
-        &h.home.join(EARLIER).join("installations"),
+        &moai_cli::home_root::path(&h.home).join("installations"),
         &new_root.to_string_lossy(),
         &old_root.to_string_lossy(),
     );
@@ -1261,9 +1288,9 @@ fn assert_no_restore_from(h: &Home, skill: &Path, old_root: &Path) {
     assert_eq!(tree(old_root), before, "the earlier backup is untouched");
 }
 
-/// A backup an earlier update left under the earlier state folder is not read by the recovery,
-/// also while the HOME's state still resolves to that folder. SPEC-20261123-home-state-retire
-/// REQ-18 replaced the earlier behaviour, in which the recovery restored from it.
+/// A backup an earlier update left under the earlier state folder is not read by the recovery.
+/// SPEC-20261123-home-state-retire REQ-18 replaced the earlier behaviour, in which the recovery
+/// restored from it.
 #[test]
 fn ac13_recovery_does_not_read_a_backup_under_the_earlier_state_folder() {
     let (h, skill, _original, old_root, name) =
@@ -1276,23 +1303,29 @@ fn ac13_recovery_does_not_read_a_backup_under_the_earlier_state_folder() {
     );
 }
 
-/// The case the retirement of the earlier folder makes real: the HOME's state has since moved to the
-/// new folder (a valid marker, the receipts there), while the backup an earlier update made still
+/// The case the retirement of the earlier folder makes real: the HOME's state is in the new
+/// folder (a valid marker, the receipts there), while the backup an earlier update made still
 /// stands under the earlier folder. The recovery does not read it there:
 /// SPEC-20261123-home-state-retire REQ-18 replaced the earlier behaviour, in which it did.
 #[test]
 fn ac13_recovery_does_not_read_the_earlier_backup_once_the_state_is_the_new_folder() {
     let (h, skill, _original, old_root, name) =
         replaced_with_backup_moved_to(&format!("{EARLIER}/backups"));
-    let (earlier, newer) = (h.home.join(EARLIER), h.home.join(NEWER));
-    fs::create_dir_all(&newer).unwrap();
-    fs::rename(earlier.join("installations"), newer.join("installations")).unwrap();
+    let newer = h.home.join(NEWER);
+    assert!(
+        newer.join("installations").is_dir(),
+        "the receipts are there"
+    );
     fs::write(
         newer.join(moai_cli::state_root::RUST_MARKER),
         moai_cli::state_root::marker_bytes("test", &[]),
     )
     .unwrap();
-    assert_eq!(moai_cli::home_root::path(&h.home), newer, "the state moved");
+    assert_eq!(
+        moai_cli::home_root::path(&h.home),
+        newer,
+        "the state is there"
+    );
     assert!(old_root.join(&name).is_dir());
     assert_no_restore_from(&h, &skill, &old_root);
     assert!(old_root.join(&name).is_dir(), "the backup folder stays");

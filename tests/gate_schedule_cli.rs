@@ -216,6 +216,25 @@ fn plan_writes_nothing() {
     assert_eq!(tree(&home), before);
 }
 
+/// SPEC-20261127-home-write-check AC-5 under SPEC-20261123-home-state-retire REQ-16: nothing is
+/// below a state root that is a file, so the preview answers, and apply still writes nothing.
+#[test]
+fn a_state_root_that_is_a_file_previews_and_apply_writes_nothing() {
+    let (_d, home) = temp_home();
+    fs::write(moai_cli::home_root::path(&home), "mine\n").unwrap();
+    let before = tree(&home);
+    for os in ["macos", "linux"] {
+        let p = plan(&home, os, &[]);
+        assert_eq!(p["action"], "create", "{p}");
+        let digest = p["plan_digest"].as_str().unwrap();
+        let (code, env) = apply(&home, os, digest, PERM, &[]);
+        assert_ne!(code, 0, "{env}");
+        let message = env["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("Nothing was written"), "{env}");
+        assert_eq!(tree(&home), before, "{os}");
+    }
+}
+
 /// AC4: no write without a permission reference or with a stale or altered digest; the same
 /// digest from a fresh plan writes exactly the planned bytes.
 #[test]
@@ -598,7 +617,7 @@ fn symlinked_target_folder_is_refused() {
     let (_d, home) = temp_home();
     let elsewhere = home.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, home.join(".moai-cli")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, moai_cli::home_root::path(&home)).unwrap();
     let (code, env) = run(&home, "gate-schedule-plan", "macos", &[]);
     assert_ne!(code, 0, "{env}");
     assert!(env.to_string().contains("symlink"), "{env}");
@@ -610,8 +629,9 @@ fn symlinked_target_folder_is_refused() {
     let (_d2, home) = temp_home();
     let elsewhere = home.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, home.join(".moai-cli/schedule")).unwrap();
+    let state = moai_cli::home_root::path(&home);
+    fs::create_dir_all(&state).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, state.join("schedule")).unwrap();
     let (code, env) = run(&home, "gate-schedule-plan", "linux", &[]);
     assert_ne!(code, 0, "{env}");
     assert!(env.to_string().contains("symlink"), "{env}");

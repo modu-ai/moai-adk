@@ -644,7 +644,7 @@ fn skill_md(body: &str) -> String {
 }
 
 fn install_version(home: &Path) -> PathBuf {
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(home).join("versions/a");
     let bin = folder.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(folder.join("agents")).unwrap();

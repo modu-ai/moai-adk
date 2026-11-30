@@ -235,13 +235,13 @@ mod tests {
         assert!(ph
             .dir
             .starts_with(plain.path().join(crate::state_root::MOAI_DIR)));
-        // A HOME that has the earlier folder keeps it.
+        // A HOME that has the earlier folder: `.moai` all the same.
         let legacy = tempfile::tempdir().unwrap();
         fs::create_dir(legacy.path().join(crate::HOME_STATE_DIR)).unwrap();
         let ph = resolve(legacy.path(), project.path()).unwrap();
         assert!(ph
             .dir
-            .starts_with(legacy.path().join(crate::HOME_STATE_DIR)));
+            .starts_with(legacy.path().join(crate::state_root::MOAI_DIR)));
         // A HOME with this generation's marker: `.moai`, and the same as `home_root::path`.
         for schema in [1u64, crate::state_root::HOME_MARKER_SCHEMA] {
             let home = tempfile::tempdir().unwrap();

@@ -426,22 +426,13 @@ fn contents(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 }
 
 /// SPEC-20261124-identity-home-arg AC-14 (REQ-12): with a symlinked home state root every key
-/// command refuses the project scope before it reads, writes or removes the entry behind the
-/// link.
+/// command refuses before it reads, writes or removes the entry behind the link: `key-set` by
+/// the HOME write check (SPEC-20261127-home-write-check), which runs first there, the others by
+/// the project scope.
 #[test]
 fn home_arg_rest_key_commands_refuse_a_linked_home_state_root() {
     let (_d, home) = home();
     let key = synthetic();
-    // A HOME that already has the earlier state folder keeps it as the state root and takes
-    // writes (a Go marker would have the write check stop the commands before the link is looked
-    // at): a link at that place keeps being the state root, the resolver's answer is read back
-    // here and below.
-    fs::create_dir(home.join(moai_cli::HOME_STATE_DIR)).unwrap();
-    assert_eq!(
-        moai_cli::home_root::dir(&home),
-        moai_cli::HOME_STATE_DIR,
-        "the earlier folder is the state root"
-    );
     let repo = home.join("repo");
     fs::create_dir(&repo).unwrap();
     let init = common::git::command()
@@ -458,18 +449,21 @@ fn home_arg_rest_key_commands_refuse_a_linked_home_state_root() {
     fs::rename(&state, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &state).unwrap();
     assert_eq!(moai_cli::home_root::path(&home), state);
-    assert_eq!(
-        moai_cli::home_write::check(&home),
-        Ok(()),
-        "the link, not the write check, is what refuses here"
-    );
+    let checked = moai_cli::home_write::check(&home)
+        .expect_err("a linked state root is refused")
+        .to_string();
+    let linked = "home state root is a symlink; refused";
     let before = contents(&moved);
 
     let other = format!("{key}-2");
-    for (args, stdin) in [
-        (vec!["key-status", "glm"], None),
-        (vec!["key-set", "glm"], Some(other.as_str())),
-        (vec!["key-remove", "glm", "--yes"], None),
+    for (args, stdin, refusal) in [
+        (vec!["key-status", "glm"], None, linked),
+        (
+            vec!["key-set", "glm"],
+            Some(other.as_str()),
+            checked.as_str(),
+        ),
+        (vec!["key-remove", "glm", "--yes"], None, linked),
     ] {
         let out = run_in(&home, &repo, &args, stdin);
         let v = envelope(&out, &key);
@@ -477,7 +471,7 @@ fn home_arg_rest_key_commands_refuse_a_linked_home_state_root() {
         assert!(
             v["error"]["message"]
                 .as_str()
-                .is_some_and(|m| m.contains("home state root is a symlink; refused")),
+                .is_some_and(|m| m.contains(refusal)),
             "{args:?}: {v}"
         );
         assert_eq!(

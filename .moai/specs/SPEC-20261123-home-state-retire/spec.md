@@ -299,9 +299,16 @@ Not in this slice: the HOME resolver change, the `state_root` helper removal, th
 
 - AC-13: met — verify 네 명령이 `b8b2117507` 에서 종료 0(`home_earlier_folder_unread` 12/12, 소스의 옛 폴더 글자 수 표 단위 테스트 1/1, `state_folder_literal_scan` 16/16, `worktree_move` 의 지정 테스트 1/1).
 - AC-18: met — `the_mover_commands_are_gone`, `help_layout` 와 `ledger-register-` 를 밟는 테스트(`home_install_go_retire`, `card` 의 원장 모듈)가 통과해요.
-- AC-12: not_run — 리졸버 고정은 조각 2b 이고 C-613 이 랜딩된 뒤예요.
 - AC-14: not_run — `moai update` 의 보관 층은 조각 3 이에요.
-- AC-15: not_run — 픽스처 이동은 조각 2b 예요.
 - AC-16: not_run — 보관 층이 있어야 돌릴 수 있어요(조각 3).
-- AC-17: not_run — 조각 2 전체(REQ-16..REQ-22)의 기준이라 2b 와 3 뒤에 판정해요.
-- AC-19: not_run — 이 head 에는 리졸버 고정과 픽스처 이동이 없어요. 2b 를 랜딩할 때 확인해요.
+
+AC-12, AC-15, AC-17, AC-19 의 판정은 아래 조각 2b 에 있어요.
+
+### 조각 2b — 리졸버 고정과 픽스처 이동, 2026-11-30
+
+공통 쓰기 검사가 랜딩된 통합 브랜치 tip `bfb7d7e8b3` 를 합친 브랜치에서 REQ-16, REQ-17, REQ-22 를 했어요. `home_root::dir`·`path` 는 모든 HOME 에서 `<home>/.moai` 를 답하고 옛 폴더를 보지 않아요. 같이 고친 것은 넷이에요: statusline 은 판정이 `rust`·`rust-first` 이고 Go 표식이 없는 HOME 의 `state/` 만 읽어요(원장 노트 11734), `go-settings-apply` 가 쓰는 status line 명령 문자열은 전체가 같을 때만 프로젝트 Go 폴더 참조에서 빼요(원장 노트 11732), `.moai` 가 폴더가 아닌 파일이면 계획과 읽기 길은 상태가 없는 것으로 읽고 쓰기는 그대로 거절해요(원장 노트 11718), `moai update --confirm-switch` 는 토큰을 비교하기 전에 쓰기 검사를 불러요(원장 노트 11751). 아래 확인은 head `5107f0d415` 의 워크트리에서 했고, 최종 head 의 체크 결과는 READY 노트에 적어요.
+
+- AC-12: met — verify 명령이 종료 0(`path_root_default` 의 `home_` 테스트 12/12). D-13 의 네 테스트는 이름과 단언이 `.moai` 로 뒤집혔어요.
+- AC-15: not_run — 레인 몫은 통과했어요: `check affected --card` 가 전체 선택(targets 630)으로 `10433 tests run: 10433 passed, 68 skipped`, `result=PASS` 였고 `tests/fixtures/state_folder_literals/allow.tsv` 는 바뀌지 않았어요. verify 에 있는 리더의 전체 `cargo nextest run --locked --offline` 은 돌리지 않았어요.
+- AC-17: not_run — verify 명령은 통과했어요(저장소 스캔·도움말·소스 목록 115/115, `moai spec check` errors 0). 조각 2 전체(REQ-16..REQ-22)의 기준이라 조각 3 뒤에 판정해요.
+- AC-19: met — C-613 은 `done` 이고 랜딩 head `bfb7d7e8b3` 는 통합 브랜치 tip `a6cc2ea8cf` 의 조상이에요(`git merge-base --is-ancestor` 종료 0). 리더가 랜딩 전에 다시 읽어요.

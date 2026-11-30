@@ -70,8 +70,9 @@ fn project() -> tempfile::TempDir {
 }
 
 fn config(home: &Path, text: &str) {
-    fs::create_dir_all(home.join(".moai-cli/config")).unwrap();
-    fs::write(home.join(".moai-cli/config/launcher.yaml"), text).unwrap();
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("launcher.yaml"), text).unwrap();
 }
 
 /// The skill copies of both hosts, so a launch prints no missing-skill warning: that line names
@@ -339,7 +340,8 @@ fn the_refusal_names_auto_full_and_prompt() {
 fn nonregular_user_config_is_refused() {
     let p = project();
     let home = tempfile::tempdir().unwrap();
-    fs::create_dir_all(home.path().join(".moai-cli/config/launcher.yaml")).unwrap();
+    let file = moai_cli::home_root::path(home.path()).join("config/launcher.yaml");
+    fs::create_dir_all(file).unwrap();
     for host in HOSTS {
         for args in [vec![host, "--name", "lane-1"], vec![host, "--permissions"]] {
             rejected(

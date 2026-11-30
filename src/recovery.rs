@@ -101,19 +101,13 @@ const REPLACED_TREE: &str = "replaced";
 
 /// The backup folder a receipt records, only when recovery knows its place and no symlink is on
 /// the way to it; every filesystem touch of a recorded folder goes through here, so a folder that
-/// is refused is not opened, nothing inside it is stat'ed and it reads like a missing one. Known
-/// places are `<HOME>/.moai/backups`, also while the HOME's state still resolves to the earlier
-/// folder, and the `backups` of the resolved root when that is this generation's. A folder under
-/// the earlier state folder is never one, and a link at a known place could lead into it
-/// (SPEC-20261123-home-state-retire REQ-18).
+/// is refused is not opened, nothing inside it is stat'ed and it reads like a missing one. The
+/// known place is `<HOME>/.moai/backups`. A folder under the earlier state folder is never one,
+/// and a link at the known place could lead into it (SPEC-20261123-home-state-retire REQ-18).
 fn known_backup_dir(home: &Path, recorded: &str) -> Option<PathBuf> {
     let dir = PathBuf::from(recorded);
     let parent = dir.parent()?;
-    let new = crate::home_root::MOAI_DIR;
-    let known = parent == home.join(new).join("backups")
-        || (crate::home_root::dir(home) == new
-            && parent == crate::home_root::path(home).join("backups"));
-    if !known {
+    if parent != crate::home_root::path(home).join("backups") {
         return None;
     }
     // From HOME down, stopping at the first link: a look that starts at the folder would pass

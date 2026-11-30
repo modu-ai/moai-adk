@@ -639,8 +639,7 @@ fn project_log(fx: &Fixture) -> PathBuf {
 }
 
 fn home_log(fx: &Fixture, id: &str) -> PathBuf {
-    fx.home
-        .join(moai_cli::HOME_STATE_DIR)
+    moai_cli::home_root::path(&fx.home)
         .join("projects")
         .join(id)
         .join("receipts")

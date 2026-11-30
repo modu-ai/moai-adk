@@ -267,7 +267,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// Stages the installed package into a temporary HOME the way `tests/update_switch_cli.rs`
 /// does, so `moai update` has a version folder to plan from.
 fn stage_home(home: &Path) -> PathBuf {
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).expect("versions folder");
     common::copy_executable(Path::new(common::MOAI_BIN), &folder.join("bin/moai-cli"));
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -283,8 +283,7 @@ fn update_json_part_carries_git_hooks() {
     let tmp = TempDir::new().expect("home");
     let home = tmp.path().join("home");
     fs::create_dir_all(&home).expect("home folder");
-    stage_home(&home);
-    let exe = home.join(".moai-cli/versions/a/bin/moai-cli");
+    let exe = stage_home(&home);
     let out = Command::new(&exe)
         .args(["update", "--json"])
         .current_dir(&root)
@@ -313,8 +312,7 @@ fn update_applies_the_hook_step_with_the_token_alone() {
     let tmp = TempDir::new().expect("home");
     let home = tmp.path().join("home");
     fs::create_dir_all(&home).expect("home folder");
-    stage_home(&home);
-    let exe = home.join(".moai-cli/versions/a/bin/moai-cli");
+    let exe = stage_home(&home);
     let run = |args: &[&str]| -> Value {
         let out = Command::new(&exe)
             .args(args)
@@ -353,8 +351,7 @@ fn update_applies_the_hook_step_with_both_confirm_flags() {
     let tmp = TempDir::new().expect("home");
     let home = tmp.path().join("home");
     fs::create_dir_all(&home).expect("home folder");
-    stage_home(&home);
-    let exe = home.join(".moai-cli/versions/a/bin/moai-cli");
+    let exe = stage_home(&home);
     let run = |args: &[&str]| -> Value {
         let out = Command::new(&exe)
             .args(args)

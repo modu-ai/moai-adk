@@ -3,7 +3,7 @@
 //!
 //! End to end through the binary, in temporary projects and temporary HOME folders only; the real
 //! HOME is never read or written. The installer's saved conversation language is a file in the
-//! temporary HOME (`.moai-cli/config/language.yaml`).
+//! temporary HOME (`config/language.yaml` in its state folder).
 
 mod common;
 use serde_json::{json, Value};
@@ -43,7 +43,7 @@ fn project(language: Option<Value>) -> TempDir {
 fn home(saved: Option<&str>) -> TempDir {
     let home = TempDir::new().unwrap();
     if let Some(code) = saved {
-        let dir = home.path().join(".moai-cli/config");
+        let dir = moai_cli::home_root::path(home.path()).join("config");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("language.yaml"),

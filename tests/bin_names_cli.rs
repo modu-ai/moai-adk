@@ -22,11 +22,12 @@ const EXE: &str = common::MOAI_BIN;
 const MOAI: &str = common::MOAI_BIN;
 const NOW: &str = "2026-11-13T21:00:00Z";
 
-/// A temporary HOME with `~/.moai-cli/versions/a/bin/moai-cli`; returns (guard, home, exe).
+/// A temporary HOME whose state folder holds `versions/a/bin/moai-cli`; returns
+/// (guard, home, exe).
 fn layout() -> (TempDir, PathBuf, PathBuf) {
     let d = TempDir::new().unwrap();
     let home = fs::canonicalize(d.path()).unwrap();
-    let bin = home.join(".moai-cli/versions/a/bin");
+    let bin = moai_cli::home_root::path(&home).join("versions/a/bin");
     fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("moai-cli");
     common::copy_executable(Path::new(EXE), &exe);
@@ -365,8 +366,11 @@ fn outside_the_version_folder_nothing_is_linked() {
     let home = root.join("home");
     fs::create_dir_all(&home).unwrap();
     // `bin/` but not under `versions/<v>/`, and a `versions/<v>/` folder not named `bin`.
-    for rel in ["elsewhere/bin", "home/.moai-cli/versions/a/other"] {
-        let dir = root.join(rel);
+    for dir in [
+        root.join("elsewhere/bin"),
+        moai_cli::home_root::path(&home).join("versions/a/other"),
+    ] {
+        let rel = dir.display();
         fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("moai-cli");
         common::copy_executable(Path::new(EXE), &exe);
