@@ -120,10 +120,11 @@ pub const RETIRED_FLOW: [&str; 7] = ["🗂️", "🟡", "📨", "🛬", "🚧", 
 /// Every icon that left the board: [`RETIRED_FLOW`] and the earlier board's `⬜ 🟢 🔵`.
 pub const RETIRED: [&str; 10] = ["🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁", "⬜", "🟢", "🔵"];
 
-/// The lines of the sample board in the order the board keeps them: what needs the user, what is
-/// finished, the rest from the nearest to done, then what failed.
-pub const BOARD_ORDER: [&str; 10] = [
-    QUESTION, RISK, DONE, READY, CHECK, WORK, BLOCKED, PAUSED, TODO, FAILED,
+/// The lines of the sample board in the order the board keeps them: what needs the user, the open
+/// work from the nearest to done, then what failed. The board lists open work only, so [`DONE`]
+/// has no line there.
+pub const BOARD_ORDER: [&str; 9] = [
+    QUESTION, RISK, READY, CHECK, WORK, BLOCKED, PAUSED, TODO, FAILED,
 ];
 
 /// The icons that carry a count on the status line: the road and what stands beside it.
@@ -226,15 +227,17 @@ mod tests {
         assert_eq!(by_key("nothing"), None);
     }
 
-    /// The board lists every icon of the table once, in the order the board keeps.
+    /// The board lists every open icon of the table once, in the order the board keeps, and no
+    /// line for finished work.
     #[test]
-    fn the_board_order_names_every_icon_once() {
+    fn the_board_order_names_every_open_icon_once() {
         let lines = board_lines();
-        assert_eq!(lines.len(), 10);
+        assert_eq!(lines.len(), 9);
         let set: HashSet<&str> = BOARD_ORDER.iter().copied().collect();
-        assert_eq!(set.len(), 10);
+        assert_eq!(set.len(), 9);
+        assert!(!set.contains(DONE));
         assert_eq!(lines[0], "[🙋] <step> · <the pick it needs from you>");
-        assert_eq!(lines[2], "[✅] <step> · <done: landed or closed>");
+        assert_eq!(lines[2], "[🚀] <step> · <check passed, waiting to land>");
     }
 
     /// The two sentences the style texts spell.

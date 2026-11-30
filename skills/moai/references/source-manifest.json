@@ -131,7 +131,7 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "7bc69e135f1b4206c5b3ae173e4e1608ccaa5c746cc35b3df12c2d4cf90f4db8",
+      "sha256": "c547da722e4e49d5de5aa7d3ec55750b4026b47923d7dfc9b15e398b6d2ef7c6",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
