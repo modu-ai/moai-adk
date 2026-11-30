@@ -87,6 +87,8 @@ enum Action {
     /// `windows_clippy=not_run`, its step record has `state` `not_run`, no exit status and the
     /// reason, and `result=` follows the other steps. C compiling, linking and running are not
     /// checked.
+    /// That step also gets `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` set and empty, so no
+    /// rustc wrapper (environment or cargo config) runs in it and it uses no wrapper cache.
     Affected {
         /// The range, `<base>..<head>`.
         range: String,

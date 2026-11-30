@@ -118,3 +118,13 @@ Windows 에서만 드러나는 오류가 랜딩 뒤에 발견돼요. unix 전용
 - 읽거나 파싱할 수 없는 `dist-workspace.toml`·profile 은 선언하지 않은 것으로 봐요. `.cargo/` 는 최상위만 Rust 경로예요. `--lane` 에도 단계가 붙어요.
 
 확인하지 않은 것: Windows·Linux 호스트에서의 실행, 표준 라이브러리가 실제로 없는 기계, C 컴파일·링크·실행.
+
+리뷰에서 나온 수리:
+
+- 독립 리뷰는 head `39dbd49557` 을 통과시키면서, `RUSTC_WRAPPER=sccache` 이면 코드와 상관없이 이 단계가 실패하는 것을 찾았어요. 리더가 랜딩 전에 고치라고 지시했어요(카드 노트 11593).
+- 그 head 에서 제품 명령으로 재현했어요: `windows_clippy=101`, `result=FAIL`, `libsqlite3-sys` 빌드가 "sccache: caused by: Compiler not supported".
+- 실패하는 테스트 `windows_step_runs_without_a_rustc_wrapper` 를 `457e66490b` 에 먼저 커밋했고(exit 101), `755dee4ed7` 에서 고쳤어요.
+- `755dee4ed7` 에서 테스트 파일의 9개와 모듈 테스트 7개가 통과했고, 가드 뮤턴트 하나(두 변수를 빼기)는 exit 101 이었어요.
+- 승인된 요구사항 안에서 더한 것이에요: REQ-4 의 가짜 도구 변수는 그대로이고, 이 단계에 빈 값의 `RUSTC_WRAPPER` 와 `CARGO_BUILD_RUSTC_WRAPPER` 를 더했어요. 이 단계는 wrapper 의 캐시 없이 컴파일해요.
+- 그 대상의 컴파일러를 사용자가 지정했어도 이 단계에서는 wrapper 없이 돌아요.
+- wrapper 를 지정하고 수리한 head 에서 돌리는 카드 확인은 카드의 수리 노트에 기록해요.
