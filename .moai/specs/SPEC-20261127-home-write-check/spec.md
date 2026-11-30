@@ -501,10 +501,10 @@ would-block 개수(enforce 였다면 실패했을 관찰 줄):
 
 ### 조각 5 후속: 문자열 join 탐지 (2026-11-30 UTC, 리더 결정 노트 11726)
 
-스캔이 상수뿐 아니라 상태 폴더 이름을 적은 문자열(`.moai`, `.moai/...`)을 `home` 이 든 이름의 값에 join 한 곳도 HOME 해석으로 세요(커밋 `d387204bcc`). `-backup` 처럼 이름이 앞만 같은 폴더와 `home` 이 안 든 값은 세지 않아요. 위 설계 문단의 "`MOAI_DIR`·`HOME_STATE_DIR` 직접 이음" 에 문자열이 더해진 것이고 요구사항과 수용 기준은 안 바뀌었어요.
+스캔이 상수뿐 아니라 상태 폴더 이름을 적은 문자열(`.moai`, `.moai/...`)을 `home` 이 든 이름의 값에 join 한 곳도 HOME 해석으로 세요(커밋 `d387204bcc`). `-backup` 처럼 이름이 앞만 같은 폴더와 `home` 이 안 든 값은 세지 않아요. 위 설계 문단의 "`MOAI_DIR`·`HOME_STATE_DIR` 직접 이음" 에 문자열이 더해진 것이라 그 문단의 "문자열은 건너뛰어요" 는 이런 join 의 인자에는 해당하지 않아요. 요구사항과 수용 기준은 안 바뀌었어요.
 
 - 순서: 바꾸지 않은 탐지기에서 새 테스트 `a_state_folder_literal_joined_onto_a_home_is_a_root_use` 가 실패하고(RED), 탐지기를 바꾸자 실제 소스에서 8줄이 새로 잡혔어요(would-block 8, 오탐 0).
 - 새 행: `user_assets.rs` 의 `manifest_path`·`lock_path`·`guard_path`·`journal_path`(Resolver, `bundle add`·`remove` 가 검사 없이 여기에 써요. D-32 예외이고 C-630 이 없애요), `hygiene.rs holding_root`(Resolver, 쓰는 `apply` 행에 검사가 있어요), `lane_env.rs build_folder`(Resolver, 부르는 곳이 없어요), `optimize.rs agent_build_rows`(Read). `install.rs inspect` 행은 사용 수가 1에서 2가 됐어요.
 - bundle 예외 행은 쓰는 함수(`add`·`remove`)가 아니라 경로 함수 네 행이에요. 스캔이 잡는 곳이 거기라서 그 note 에 D-32 와 C-630 을 적었어요.
 - 확인: 문자열 비교를 뺀 뮤턴트를 새 테스트가 잡고, 앞의 두 뮤턴트도 이 코드에서 다시 잡혀요.
-- 남는 한계(Risks 에 적힌 낱말 단위 스캔의 한계): `home` 이 안 든 이름의 값, Resolver 행 함수를 부르는 새 쓰기, Read 행 함수에 더한 쓰기.
+- 남는 한계: `home` 이 안 든 이름의 값에 든 HOME 과 맨 이름 이음(Risks 에 적힌 낱말 단위 스캔의 한계), 정의 모듈 안의 맨 이름 호출, `ROOT_CALLS` 에 없는 Resolver 행 함수를 부르는 새 쓰기, Read 행 함수에 해석 호출을 늘리지 않고 더한 쓰기. 뒤의 둘은 Risks 글에는 없어요. 스캔이 HOME 루트 해석 함수의 사용을 세는 정의(REQ-11, AC-9)에서 나오는 한계예요.
