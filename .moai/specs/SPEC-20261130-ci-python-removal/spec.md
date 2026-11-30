@@ -172,6 +172,24 @@ approval:
 - 표의 파일 7개를 지우고 목록·핀·문서를 고쳤어요. `review_checklist.json` 의 `test-reads-docs` 규칙은 D-7 대로 지웠어요.
 - `tools/repo_scans.json` 에서 `ci-scope-docs-paths` 규칙을 지우고, `tests/workflow_ci_steps.rs` 가 읽는 파일이 바뀌면 그 테스트를 고르는 `reads-workflow-ci-steps` 행을 더했어요.
 
+### 인수 기준
+
+head `3be10d36d264dbb0997df9d91cbcac4facffdbd9` 에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. NeXT 를 머지하기 전 결과예요.
+
+- AC-1: met — `git ls-files` 의 출력이 비었어요.
+- AC-2: met — 남는 줄은 `setup-python`·PyYAML 설치와 주석이에요.
+- AC-3: met — exit 0, 14 passed.
+- AC-4: met — exit 0, 7 passed.
+- AC-5: met — exit 0, 17 passed.
+- AC-6: met — exit 0, 18 passed.
+- AC-7: met — exit 0, 14 passed. 대응표는 아래에 있어요.
+- AC-8: met — exit 0, 9 passed.
+- AC-9: met — base `97dd7933a025` 부터의 diff 가 비었어요.
+- AC-10: met — exit 0, 79 passed.
+- AC-11: not_run — `moai check affected --card` 는 리더가 NeXT 머지 뒤 최종 head 에서 돌려요.
+
+가짜 `gh`·`moai` 로 돌린 것이고, GitHub runner 에서의 워크플로 실행(`if:`·`needs`·matrix 식, token 권한, runner 의 `jq`·toolchain, 실제 API 응답)은 not_run 이에요.
+
 ### 삭제 테스트 대응표
 
 `W` 는 `tests/workflow_ci_steps.rs`, `R` 은 `tests/card/release_pr_three_os.rs`, `G` 는 `tests/card/github_workflow_rules.rs` 예요.
