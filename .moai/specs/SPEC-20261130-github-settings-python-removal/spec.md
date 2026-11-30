@@ -136,3 +136,146 @@ CI 조각(`SPEC-20261130-ci-python-removal`)보다 먼저 해요. `tests/github_
 - Q2: 조각 순서는? → A: GitHub 설정 조각을 CI 조각보다 먼저 해요(리더 결정, 카드 노트 11580).
 - Q3: 수집기를 대신할 도구를 만드나요? → A: 만들지 않아요. "drop 17개는 그대로 지워요"(리더 결정 D2, 카드 노트 8794).
 - Q4: YAML 크레이트를 넣나요? → A: 새 크레이트 없이 줄 단위 점검이에요(D4, 카드 노트 8794).
+
+## Result
+
+아래 테스트 결과는 head `06ab28ebb5a489a373a69f77cf4ed3ed8119d9d6` 에서 이 SPEC 의 verify 명령을 적힌 그대로 heavy slot(`moai heavy-slot-acquire`) 안에서 돌려 확인한 거예요. 통합 브랜치 tip `c2b2d8ad498e` 를 머지했고(커밋 `7e3123e4e0`), 그 tip 이 `ci.yml` 의 바이너리 이름을 바꿔서 빌드 단계를 고정하는 단정은 이제 `moai` 예요(커밋 `06ab28ebb5`).
+
+- AC-1: met — 4개 경로에 대해 `git ls-files` 가 아무것도 출력하지 않아요.
+- AC-2: met — 19 passed.
+- AC-3: met — 11 passed.
+- AC-4: met — 37 passed.
+- AC-5: met — 7 passed.
+- AC-6: met — 7 passed.
+- AC-7: met — 1 passed.
+- AC-8: met — 새 테스트 74개 모두 뮤턴트 하나씩이 exit 100 으로 실패했고 살아남은 뮤턴트는 없어요. 구현한 에이전트가 돌렸고 `guard-mutant:` 줄은 READY 노트에 있어요.
+- AC-9: met — 34 passed.
+- AC-10: met — `git grep` 이 아무것도 찾지 않아요(exit 1).
+- AC-11: met — 51 passed.
+- AC-12: met — 아래 대응표예요. 감사자가 지운 파일의 테스트 이름과 대조해요.
+- AC-13: met — 최종 head 의 카드 체크 `summary.txt` 를 READY 노트에 그대로 적어요
+
+### 사례 대응표
+
+Python 테스트 이름은 `c2b2d8ad498e` 의 지운 파일에서, Rust 테스트 이름은 `tests/card/` 의 소스에서 확인했어요. A·T 번호는 `cases.md` 의 번호예요.
+
+`tests/github_assets_test.py` 의 저장소 설정 사례는 `tests/card/github_repo_settings.rs` 에 있어요.
+
+| 번호 | Rust 테스트 | 비고 |
+| --- | --- | --- |
+| A1 | `forms_parse_and_follow_the_form_schema` | |
+| A2 | `redaction_checkbox_is_required_in_every_form` | |
+| A3 | `checklist_starts_unchecked_and_decisions_start_on_hold` | |
+| A4 | `form_set_is_exactly_the_decided_four` | |
+| A5 | `each_form_sets_at_most_its_one_decided_type_label` | |
+| A6 | `forms_carry_the_agent_ready_fields` | |
+| A7 | `boundary_behaviour_is_asked_for_code_changes` | |
+| A8 | `followup_form_links_the_original_work` | |
+| A9 | `config_disables_blank_issues_and_links_https_only` | |
+| A10 | `label_manifest_is_consistent` | |
+| A11 | `rc_axes_follow_the_decided_taxonomy` | |
+| A12 | `label_manifest_matches_the_recorded_remote` | |
+| A13 | `label_scheme_decisions_hold` | Python 이름은 `test_label_scheme_decisions_44_to_49` |
+| A38 | `template_carries_the_rc1_pr_contract` | |
+| A39 | `template_names_the_rust_checker` | |
+| A40 | `previous_generation_files_are_not_recreated` | |
+| A41 | `readme_records_the_same_removed_paths` | |
+| A46 | `audit_instructions_read_the_review_rules_from_the_base_ref` | |
+
+`tests/github_assets_test.py` 의 워크플로 사례는 `tests/card/github_workflow_rules.rs` 에 있어요. 뒤 변경이 고칠 글은 `_pinned_text` 테스트와 A21·A34 에 모았어요.
+
+| 번호 | Rust 테스트 | 비고 |
+| --- | --- | --- |
+| A14 | `permissions_are_least_privilege` | |
+| A15 | `ci_builds_carry_the_run_number_on_the_first_attempt_only` | |
+| A16 | `ci_targets_decide_scope_from_the_base_commit`, `ci_targets_decide_scope_from_the_base_commit_pinned_text` | |
+| A17 | `audit_gate_reads_verdicts_with_a_read_only_token` | |
+| A18 | `every_action_is_pinned_to_a_commit_sha` | |
+| A19 | `rc_ci_moves_the_full_matrix_after_merge_without_cancelling_it` | |
+| A20 | `rc_ci_post_merge_macos_waits_are_replaced_by_a_newer_merge` | |
+| A21 | `every_scope_step_has_the_commit_it_diffs_against` | |
+| A22 | `rc_ci_dependency_cache_is_written_only_by_post_merge_runs` | |
+| A23 | `rc_ci_runs_tests_with_pinned_nextest_and_doc_tests_separately` | `tools/local_check.sh` 도 읽어요 |
+| A24 | `rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg`, `rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg_pinned_text` | |
+| A25 | `rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch`, `rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch_pinned_text` | |
+| A26 | `rc_ci_runs_the_supported_targets_and_fails_when_any_fails` | |
+| A27 | `rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict`, `rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict_pinned_text` | |
+| A28 | `label_sync_is_a_dry_run_unless_applied_by_hand` | |
+| A29 | `no_workflow_names_a_dropped_platform` | |
+| A30 | `candidate_verification_starts_only_from_a_push_to_a_candidate_branch` | |
+| A31 | `candidate_values_reach_scripts_through_env_only` | |
+| A32 | `candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them`, `candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them_pinned_text` | |
+| A33 | `candidate_check_names_are_the_ones_the_tip_gate_ignores` | `flow::is_candidate_check` 에 job 이름을 넣어요 |
+| A34 | `candidate_summary_script_judges_the_same_three_targets` | Python 은 모듈을 불러 `TARGETS` 를 읽었고, Rust 는 한 줄로 쓴 `TARGETS = (...)` 를 글로 읽어요 |
+| A35 | `candidate_target_checks_out_the_pinned_commit_and_counts_the_tests` | |
+| A36 | `candidate_windows_tools_are_checksummed_before_they_are_unpacked` | |
+| A37 | `candidate_path_has_no_release_publish_secret_or_write_scope` | |
+| A42 | `check_guard_workflow_judges_from_the_base_checkout`, `check_guard_workflow_judges_from_the_base_checkout_pinned_text` | |
+| A43 | `check_guard_files_step_json_fields_are_valid_gh_names` | |
+| A44 | `check_guard_files_step_jq_yields_old_and_new_names`, `check_guard_list_protects_the_workflows`, `check_guard_fails_when_jq_cannot_be_started` | `tools/check_guard.py` 를 돌리던 판정 절반은 `tests/check_guard_test.py` 에 남아요(D-6) |
+| A45 | `check_guard_reads_files_and_body_from_the_api` | |
+| (번호 없음) | `workflow_set_is_exactly_the_decided_seven` | Python 의 `workflows()` 도우미에 있던 파일 목록 단정을 따로 테스트로 뒀어요 |
+
+`tests/github_templates_test.py` 의 사례는 `tests/card/github_product_templates.rs` 에 있어요.
+
+| 번호 | Rust 테스트 |
+| --- | --- |
+| T1 | `every_template_file_is_listed_once_with_all_fields` |
+| T2 | `template_sha256_is_the_template_itself` |
+| T3 | `derived_forms_keep_the_structure_of_their_repository_form` |
+| T4 | `no_unresolved_placeholder` |
+| T5 | `four_forms_are_promoted_in_each_language` |
+| T6 | `each_variant_is_written_in_its_language` |
+| T7 | `forms_follow_the_form_schema` |
+| T8 | `label_template_is_secret_free` |
+| T9 | `no_template_carries_this_repository` |
+| T10 | `product_labels_are_one_list_without_remote_state_or_area_seeds` |
+| T11 | `form_labels_exist_and_product_labels_are_this_repository_labels` |
+
+`tests/github_inventory_test.py` 의 17건 중 1건은 `tests/card/github_repo_settings.rs` 로 옮겼고, 16건은 수집기와 함께 버렸어요(D-2). `tests/github_inventory_collect.py` 에는 테스트가 없어요.
+
+| Python 테스트 | Rust 테스트 또는 버린 이유 |
+| --- | --- |
+| `test_fixtures_carry_no_secret_or_personal_shapes` | `fixtures_carry_no_secret_or_personal_shapes` |
+| `test_argv_is_always_an_explicit_get` | 수집기와 함께 버림(D-2) |
+| `test_body_or_method_arguments_are_refused` | 수집기와 함께 버림(D-2) |
+| `test_recorded_request_log_is_get_only` | 수집기와 함께 버림(D-2) |
+| `test_source_names_no_writing_method_flag` | 수집기와 함께 버림(D-2) |
+| `test_pull_request_key_separates_prs` | 수집기와 함께 버림(D-2) |
+| `test_issue_redaction_keeps_only_the_whitelist` | 수집기와 함께 버림(D-2) |
+| `test_axes_and_unknown` | 수집기와 함께 버림(D-2) |
+| `test_inventory_counts_every_remote_label` | 수집기와 함께 버림(D-2) |
+| `test_build_is_deterministic` | 수집기와 함께 버림(D-2) |
+| `test_schema_fields_and_projects` | 수집기와 함께 버림(D-2) |
+| `test_manifest_reconciliation_is_reported` | 수집기와 함께 버림(D-2) |
+| `test_projects_unavailable_without_scope` | 수집기와 함께 버림(D-2) |
+| `test_eight_form_paths_are_hashed` | 수집기와 함께 버림(D-2) |
+| `test_adopted_forms_match_the_assets_test` | 수집기와 함께 버림(D-2) |
+| `test_every_open_issue_is_mapped` | 수집기와 함께 버림(D-2) |
+| `test_candidates_need_a_reason` | 수집기와 함께 버림(D-2) |
+
+### Python 규칙과 다른 점
+
+모두 Python 보다 엄격하고, 지금의 실제 파일은 통과해요.
+
+- 양식의 `required` 는 YAML `true` 여야 해요.
+- 빈 manifest 목록과 빈 양식 목록은 거절해요.
+- `derived_from: ""` 는 거절해요.
+- 해시는 정확히 64자여야 해요.
+- 이름으로 찾는 워크플로 단계는 정확히 하나 있어야 해요.
+- 값의 타입을 확인해요.
+- `--jq` 로 다시 읽지 않는 `--json` 호출은 실패해요.
+- `jq` 가 없으면 건너뛰지 않고 실패해요.
+- 모르는 YAML 모양은 실패해요.
+
+### 남은 것
+
+- 저장소 설정 검사의 하위 규칙 몇 개는 단정은 있지만 전용 깨진 입력이 없어요: 매핑이 아닌 양식, 빈 체크리스트, `outcome` 필수, scope 칸의 `비범위:` 줄, 빈 contact link `name`.
+- `tools/check_guard.py` 를 돌리는 check-guard 테스트 절반은 `tests/check_guard_test.py` 에 남아요(D-6).
+- 낡은 이름이 `docs/rust-product-path.md` 와 `src/github_templates.rs` 에 남아요(`docs/later.md` 한 줄).
+- `ci.yml` 의 단계 이름 하나, `candidate-target.yml` 의 주석 하나와 단계 이름 하나에도 낡은 이름이 남아요(CI 조각, D-7).
+- `docs/github-inventory-rc1.md` 의 HOLD-00B-3 행은 아직 수집기를 나중에 Rust 로 옮긴다고 적어요.
+- 같은 문서에 적은 라벨 픽스처 갱신 한 줄 명령은 실행해 보지 않았어요(그 `jq` 부분은 픽스처를 그대로 재현해요).
+- 전체 `cargo test`, Windows, Linux 는 not_run 이에요.
+
+작업 중 기록: 구현 에이전트 하나가 명령을 하나씩 실행하는 규칙을 어기고 읽기 전용 git 명령을 파이프라인 안에서 돌렸고 거절된 것은 없어요. 다른 명령 하나는 워크트리 가드가 거절해서("split it into plain, separate commands") 평범한 명령으로 나눠 다시 실행했어요.
