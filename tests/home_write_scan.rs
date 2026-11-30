@@ -9,10 +9,12 @@
 //! `Resolver` rows say why they pass without it; an `Unknown` row marks a function nobody has
 //! read yet and is itself a difference.
 //!
-//! The detector reads source text: comments, string contents and `#[cfg(test)]` modules that
-//! start in the first column are skipped. It sees only module-qualified calls, so a call made
-//! inside the module that defines the function, a function brought in under another name and a
-//! HOME held in a variable whose name has no `home` in it are not seen.
+//! The detector reads source text. A resolving use is a module-qualified call of a function in
+//! `ROOT_CALLS`, or a join of the state folder, as a constant or a string, onto a value whose
+//! name holds `home`. Comments, `#[cfg(test)]` modules that start in the first column and every
+//! other string are skipped. A call made inside the module that defines the function, a function
+//! brought in under another name and a HOME held in a variable whose name has no `home` in it
+//! are not seen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
