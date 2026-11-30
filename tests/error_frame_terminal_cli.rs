@@ -46,11 +46,11 @@ impl Fx {
     }
 
     fn piped(&self, args: &[&str], extra: &[(&str, &str)]) -> Seen {
-        piped(common::MOAI_CLI_BIN, &self.home, &self.env(extra), args)
+        piped(common::MOAI_BIN, &self.home, &self.env(extra), args)
     }
 
     fn framed(&self, args: &[&str], extra: &[(&str, &str)]) -> Seen {
-        stderr_on_terminal(common::MOAI_CLI_BIN, &self.home, &self.env(extra), args)
+        stderr_on_terminal(common::MOAI_BIN, &self.home, &self.env(extra), args)
     }
 }
 

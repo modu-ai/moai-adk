@@ -168,6 +168,7 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "notes.txt", "x\n");
+        put(p, "Cargo.toml", common::FIXTURE_MANIFEST);
         put(p, "docs/guide.md", "# a checked-in document\n");
         put(p, "src/zz_stub.rs", "// a\n");
         put(p, "tests/card_cli.rs", "fn main() {}\n");

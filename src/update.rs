@@ -1294,19 +1294,41 @@ fn folder_receipt_ids(
     ids
 }
 
+/// The ids a receipt of the same folder's `moai-cli` may sit under, for a build that runs as
+/// `moai` (SPEC-20261129-retire-moai-cli-name REQ-11): the id of that path, which need not
+/// exist any more, and the ids the install journal says it had before. Empty for another name.
+fn earlier_name_ids(canonical_home: &Path, exe: &Path) -> Vec<String> {
+    let ext = exe.extension().and_then(|e| e.to_str());
+    if exe.file_stem().and_then(|s| s.to_str()) != Some("moai")
+        || !matches!(ext, None | Some("exe"))
+    {
+        return Vec::new();
+    }
+    let suffix = ext.map(|e| format!(".{e}")).unwrap_or_default();
+    let earlier = exe.with_file_name(format!("{}{suffix}", crate::install::PRODUCT));
+    let Ok(id) = crate::install::install_id(&earlier) else {
+        return Vec::new();
+    };
+    let mut ids = vec![id.clone()];
+    ids.extend(crate::home_install::earlier_ids_of(canonical_home, &id));
+    ids
+}
+
 /// Picks the host receipt that supplies the baseline (#2521).
 ///
-/// Only a build inside the layout looks beyond its own receipt: it also reads the host
-/// receipts of the other folders under `versions/` — each id derived from the same path
-/// shape this build has — and takes the one that finished last, its own included (so going
-/// back A → B → A reads B's newer state, not A's stale receipt). Card C-67 (audit N1): when
-/// that receipt names a version newer than this build, [`plan_update_in`] blocks the host
-/// unless the user asked for the older build with `moai update --allow-older`. A folder or receipt
-/// directory that is a symlink lends nothing; a build outside the layout neither adopts nor
-/// lends. The adopted receipt is only read: apply writes the new receipt under this
-/// installation's id. Own pending → returned as is (the existing pending block applies);
-/// an earlier folder's pending receipt that is newer than every finished one, an unreadable
-/// one, or two different folders finishing in the same second → blocked, never guessed.
+/// Beyond its own receipt a build reads two kinds of other installation. A build that runs as
+/// `moai` reads the one recorded under the `moai-cli` path of its own folder, wherever it sits.
+/// A build inside the layout also reads the host receipts of the other folders under
+/// `versions/`, each id derived from the same path shape this build has. The one that finished
+/// last is taken, its own included (so going back A → B → A reads B's newer state, not A's
+/// stale receipt). Card C-67 (audit N1): when that receipt names a version newer than this
+/// build, [`plan_update_in`] blocks the host unless the user asked for the older build with
+/// `moai update --allow-older`. A folder or receipt directory that is a symlink lends nothing;
+/// a build outside the layout adopts from no other folder and lends to none. The adopted
+/// receipt is only read: apply writes the new receipt under this installation's id. Own
+/// pending → returned as is (the existing pending block applies); another installation's
+/// pending receipt that is newer than every finished one, an unreadable one, or two of them
+/// finishing in the same second → blocked, never guessed.
 pub(crate) fn resolve_host_receipt(
     canonical_home: &Path,
     install_id: &str,
@@ -1342,10 +1364,48 @@ pub(crate) fn resolve_host_receipt(
     let exe = fs::canonicalize(exe).map_err(|_| "binary path unavailable".to_string())?;
     // `moai` beside the same build's `moai-cli` reads the receipts under the canonical name.
     let exe = crate::install::identity_exe(exe);
-    let Some((versions, own_folder)) = layout_folder(canonical_home, &exe) else {
-        return Ok(plain(own));
-    };
-    let exe_name = exe.file_name().ok_or("binary path unavailable")?.to_owned();
+    // The other installations, each as the ids its receipt may sit under.
+    let mut others: Vec<Vec<String>> = Vec::new();
+    let beside = earlier_name_ids(canonical_home, &exe);
+    if !beside.is_empty() {
+        others.push(beside);
+    }
+    if let Some((versions, own_folder)) = layout_folder(canonical_home, &exe) {
+        let exe_name = exe.file_name().ok_or("binary path unavailable")?.to_owned();
+        if let Ok(entries) = fs::read_dir(&versions) {
+            let mut folders: Vec<PathBuf> = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|_| "versions directory unreadable".to_string())?;
+                let name = PathBuf::from(entry.file_name());
+                if name == own_folder {
+                    continue;
+                }
+                match fs::symlink_metadata(entry.path()) {
+                    Ok(m) if m.is_dir() => folders.push(name),
+                    _ => continue, // a link or a file lends nothing
+                }
+            }
+            folders.sort();
+            for (folder, folder_id) in earlier_install_ids(&versions, &folders, &exe_name)? {
+                if folder_id == install_id {
+                    continue;
+                }
+                // R5 (#2871 U3b): a folder that moved with `~/.moai-cli` may hold its receipts
+                // under the id it had before (the committed install journal says which), and a
+                // receipt may sit under either executable name of the build. The folder's own id
+                // comes first; of the finished receipts it holds, the newest stands for the
+                // folder, so one folder never ties with itself. With no journal and one name this
+                // is the folder's own id alone.
+                others.push(folder_receipt_ids(
+                    canonical_home,
+                    &versions,
+                    &folder,
+                    &folder_id,
+                    &exe_name,
+                ));
+            }
+        }
+    }
     let installations = crate::home_root::path(canonical_home).join("installations");
     let blocked = |reason: String| ReceiptSource {
         receipt: None,
@@ -1360,33 +1420,7 @@ pub(crate) fn resolve_host_receipt(
     let mut newest_pending: Option<(String, String)> = None;
     let mut tie = false;
 
-    let entries = match fs::read_dir(&versions) {
-        Ok(e) => e,
-        Err(_) => return Ok(plain(best.map(|(_, _, r)| r))),
-    };
-    let mut folders: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|_| "versions directory unreadable".to_string())?;
-        let name = PathBuf::from(entry.file_name());
-        if name == own_folder {
-            continue;
-        }
-        match fs::symlink_metadata(entry.path()) {
-            Ok(m) if m.is_dir() => folders.push(name),
-            _ => continue, // a link or a file lends nothing
-        }
-    }
-    folders.sort();
-    for (folder, folder_id) in earlier_install_ids(&versions, &folders, &exe_name)? {
-        if folder_id == install_id {
-            continue;
-        }
-        // R5 (#2871 U3b): a folder that moved with `~/.moai-cli` may hold its receipts under the
-        // id it had before (the committed install journal says which), and a receipt may sit
-        // under either executable name of the build. The folder's own id comes first; of the
-        // finished receipts it holds, the newest stands for the folder, so one folder never ties
-        // with itself. With no journal and one name this is the folder's own id alone.
-        let ids = folder_receipt_ids(canonical_home, &versions, &folder, &folder_id, &exe_name);
+    for ids in others {
         let mut chosen: Option<(String, HostReceipt)> = None;
         for id in ids {
             if id == install_id {
