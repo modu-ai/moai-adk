@@ -30,7 +30,7 @@ skill frontmatter의 `hooks` 필드 거부(`src/claude.rs` `CLAUDE_FIELDS`)는 �
 | --- | --- | --- |
 | `SessionStart` | 없음 | `moai hook-dispatch --host <host> --event session-check`, timeout 10초(#2936 R9 S1: 이전의 `hook-receipt` 대신 세션 점검 답을 냄). 입력의 `source` 가 정확히 `compact`(압축 뒤)이면 답에 고정 안내를 더한다: 훅은 댓글·claim·PR 을 읽지 않아 지시가 끝났는지 알 수 없으므로 “끝났다”고 말하지 않고, 보이는 사용자 지시는 댓글·claim·PR 이 끝났음을 보이는지 먼저 확인하고 아무것도 없을 때만 다시 실행하라, 상시 지시는 계속 유효하다, 레인 가지(`issue/<n>-…`)면 “Issue #n 이 당신의 카드라면” 그 최신 `moai-resume:` 댓글에서 이어 가라(레인 가지가 아니면 카드를 전제하지 않는 문장)고 알린다(Codex 는 활성 `/goal` 확인 한 줄도; OMP 도 입력에 `source: "compact"` 가 오면 같은 안내를 받지만 지금 생성되는 OMP 모듈은 `source` 를 보내지 않는다). 그 밖의 `source` 는 이전과 같다. `PreCompact`·`PostCompact` 는 어느 호스트에서도 문맥에 글을 넣지 못해 쓰지 않는다(#3015 C6) |
 | `PreToolUse` | `Bash` | `moai claim-verify . --hook`, timeout 10초(#2255 claim 쓰기 경계, 차단 exit 2) |
-| `PreToolUse`(Claude Code 만) | `Bash\|Write\|Edit\|MultiEdit\|NotebookEdit` | `moai hook-dispatch --host claude --event tool-preflight`, timeout 10초 — 훅 엔진의 위험 Bash·`.git`·자격 증명 폴더·개인 키·토큰 쓰기 가드, 문서화된 PreToolUse `deny` 로만 답함(#2877 리더 Q1: Go 세대 hook 을 바꾼 뒤에도 그 보호가 남게) |
+| `PreToolUse`(Claude Code 만) | `Bash\|Write\|Edit\|MultiEdit\|NotebookEdit\|Read\|Grep\|Glob` | `moai hook-dispatch --host claude --event tool-preflight`, timeout 10초 — 훅 엔진의 위험 Bash·`.git`·자격 증명 폴더·개인 키·토큰 쓰기 가드와 아래의 금지 경로 판정, 문서화된 PreToolUse `deny` 로만 답함(#2877 리더 Q1: Go 세대 hook 을 바꾼 뒤에도 그 보호가 남게). 옛 `moai-cli` 세트의 matcher 는 이전 값(`Bash\|Write\|Edit\|MultiEdit\|NotebookEdit`) 그대로다 |
 | `PostToolUse` | `Bash` | `moai hook-receipt --host <host>`, timeout 10초 |
 
 - 두 호스트가 모두 받는 교집합만 쓴다: 이벤트 3개(`SessionStart`·`PreToolUse`·`PostToolUse`)와 handler 필드 `type: "command"`·`command`·`timeout`. `PreToolUse`는 두 호스트 모두 matcher `Bash`, stdin `tool_name`·`tool_input.command`·`cwd`, exit 2 + stderr 사유로 차단한다(§5 출처). guard의 `.`은 project다. 두 호스트 모두 command 훅을 세션의 작업 디렉터리에서 실행한다.
@@ -47,6 +47,7 @@ skill frontmatter의 `hooks` 필드 거부(`src/claude.rs` `CLAUDE_FIELDS`)는 �
     - 스크립트 파일 안의 git, 두 단계 이상 중첩된 셸
     - git을 스스로 부르는 다른 프로그램
   - 그래서 이 guard는 경계가 아니라 guardrail이다.
+- 금지 경로 판정(SPEC-20261130-forbidden-path-hook, preflight guard 안): 프로젝트 프로필에 `forbidden_paths: {patterns, mode}` 가 있으면 두 가지를 본다. 패턴에 맞는 경로를 부르는 `Read`·`Grep`·`Glob`·`Bash` 호출, 그리고 `find`·`du`·재귀 `ls` 중 시작 경로가 세션 체크아웃과 임시 폴더 밖이거나, 패턴에 맞는 경로로 가는 길목이거나, 읽을 수 없는(확장이 들었거나 `~` 를 풀 수 없는) 것이다. `mode` 가 `observe`(기본값)면 `would_block` 줄로 기록만 하고, `enforce` 면 거부한다. 명령 글만 읽으므로 모든 접근을 막지 못한다. 키가 없는 프로젝트의 답은 이전과 같다.
 - `timeout`은 모든 handler에 명시한다. 호스트 기본값(Claude command 600초, Codex 대부분 600초)에 기대지 않는다.
 - `command`는 bare 이름이다. 개인 절대 경로가 들어가지 않는다.
 - PATH 해석(#2348, #3004 P4-2): 생성 훅은 `moai`를 부른다(#3004 P4-2 이전에는 `moai-cli`였다). 호스트가 훅 프로세스에 주는 PATH에서 `moai`를 찾지 못하면 그 훅은 실패한다. Go 세대 `moai`가 PATH에서 먼저면 `moai claim-verify …`를 Go가 받아 exit 1로 끝나고, 호스트는 그것을 막지 않는 오류로 읽어 claim 가드가 조용히 꺼지기 때문이다(감사 6868377245 B1, 리더 결정 6868439066). 그래서 아래 "게이트"가 PATH의 첫 `moai`가 Rust 빌드일 때만 옛 `moai-cli` 훅을 `moai`로 바꿔 쓴다.

@@ -19,6 +19,17 @@ approval:
 
 이 검사는 명령 글을 읽는 검사라서 모든 접근을 막지 못해요. 읽는 형태와 안 읽는 형태를 아래에 적고, 요구사항은 읽는 형태에만 걸려요.
 
+## Docs
+
+랜딩한 뒤 사용자가 읽는 내용이에요.
+
+- 프로젝트 프로필(`.moai/project.yaml`)에 `forbidden_paths` 를 적으면 Claude Code 의 도구 실행 전 훅이 그 경로를 부르는 `Read`·`Grep`·`Glob`·`Bash` 호출을 잡아요. `find`·`du`·재귀 `ls` 가 세션 체크아웃과 임시 폴더 밖이나 금지 경로로 가는 길목에서 시작하거나, 시작 경로를 읽을 수 없을 때도 잡아요.
+- `mode` 가 `observe`(적지 않으면 이 값)면 `would_block` 줄로 기록만 하고 통과시켜요. `enforce` 면 거절해요.
+- 예: `"forbidden_paths": {"patterns": ["website-handoff*", "target/migration-reports"], "mode": "enforce"}`
+- 명령 글만 읽어서 모든 접근을 막지는 못해요. 키가 없는 프로젝트의 답은 전과 같아요.
+- 훅을 이미 설치한 프로젝트는 `moai update`(또는 `hooks-plan` 뒤 `hooks-apply`)로 설정을 다시 써야 `Read`·`Grep`·`Glob` 까지 잡아요. `moai update` 는 훅을 새로 설치하지 않아요.
+- 속하는 개념: 호스트 훅.
+
 ## Non-goals
 
 - 변수의 값과 치환의 출력. 값을 따라가지 않아요.
@@ -125,8 +136,7 @@ approval:
 
 ## Scope
 
-- write(승인 뒤): `.moai/specs/SPEC-20261130-forbidden-path-hook/`, `src/hook_path_boundary.rs`(새 파일), `src/hook_bash_boundary.rs`(렉서와 wrapper 표의 가시성만), `src/hook_engine.rs`, `src/hooks.rs`, `tests/hook_path_boundary_cli.rs`(새 파일), `tests/hooks_cli.rs`(matcher 기대값), `src/profile.rs` 와 `src/lib.rs`(shared 파일: `card line-lease` 로 짧게), `docs/rust-product-path.md`(다른 작업의 예약이 풀린 뒤)
-- 이 초안 단계의 쓰기 범위는 SPEC 폴더뿐이에요.
+- write: `.moai/specs/SPEC-20261130-forbidden-path-hook/`, `src/hook_path_boundary.rs`(새 파일), `src/hook_bash_boundary.rs`(가시성만: 렉서, wrapper 표, 임시 루트와 경로 도우미), `src/hook_engine.rs`, `src/hooks.rs`, `tests/hook_path_boundary_cli.rs`(새 파일), `tests/hooks_cli.rs`(matcher 기대값), `src/profile.rs`, `src/lib.rs`(둘은 shared 파일이라 라인 리스로 짧게), `docs/rust-product-path.md`, `docs/hooks-generation.md`
 - read-only: `src/hook_guards.rs`, `src/claim_verify.rs`, `src/hook_config.rs`, `src/hook_entry.rs`, `src/hook_legacy.rs`, `src/update_hooks.rs`, `src/claude.rs`, `src/secret_deny.rs`, `src/ops/project_plan.rs`, `tests/fixtures/`
 - forbidden: `.claude/` 의 설정 파일과 설치된 훅을 쓰는 것, 실제 HOME 쓰기, 이 저장소의 `.moai/project.yaml` 에 목록 넣기, 기존 guard 의 거절을 약하게 하는 것, `tests/no_moai_on_path.rs` 와 `tests/repo_scans_table.rs` 수정, 네트워크, Python, push·태그·릴리스
 
@@ -151,9 +161,17 @@ approval:
 - 새 바이너리와 옛 설정이면 Bash 판정만 바로 적용되고 Read·Grep·Glob 은 설정을 다시 써야 해요. 옛 바이너리는 새 matcher 의 Read·Grep·Glob 호출을 막지 않고 통과시켜요(`src/hook_guards.rs:971`).
 - macOS·Linux 에서는 Grep·Glob 이 기본 도구가 아니어서 검색이 Bash 의 `grep`·`find` 로 온다고 문서가 말해요.
 - 오탐: `grep -v <이름>`, `--exclude=<이름>`, `find -path <이름> -prune` 처럼 피하려는 명령도 걸리고, `du target/` 과 `find "$dir"` 도 걸려요. observe 기록으로 세요.
-- observe 기록은 `cwd` 의 상태 폴더에 남아 워크트리마다 나뉘어요.
+- observe 기록은 프로젝트에 고정 id 가 있고 HOME 상태 루트가 실제 폴더면 HOME 의 프로젝트 receipts 폴더에 남아 모든 워크트리가 한 로그를 써요. 그 밖에는 `<cwd>/<상태 폴더>/receipts/` 에 남아요. 어느 쪽이든 작업 폴더에 상태 폴더가 있어야 하고, 없으면 그 줄은 버려요.
 - 목록은 `CLAUDE_PROJECT_DIR` 의 프로필에서 읽어 레인 브랜치의 프로필과 다를 수 있어요.
 - 목록이 없는 프로젝트에서도 Read·Grep·Glob 마다 `moai` 프로세스가 하나 떠요(D-12).
+- 만들면서 확인한 한계: 글에서 읽지 못한 `cd`(`cd "$D"`, `cd -`, glob, `pushd`·`popd`)는 따라가지 않아요. 그 뒤의 상대 시작 경로는 글자만으로 판정하고 "밖"으로는 보지 않아요.
+- `xargs` 가 돌리는 걷기와 `env -C`·`sudo -D` 로 바꾼 폴더는 읽지 않아요.
+- boundary 렉서가 나누지 못하는 명령 글은 읽을 수 있는 부분까지 finding 이 하나도 없어요.
+- 4096바이트를 넘는 시작 경로는 판정하지 않아요.
+- wrapper 의 옵션을 읽지 못하면 뒤의 낱말 중 처음 나오는 셸·`eval`·`find`·`du`·`ls` 를 실행되는 명령으로 보고, 그게 `find`·`du`·`ls` 면 걷기로 판정해요(`command` 뒤에서는 걷기를 찾지 않아요).
+- 오탐: `ls -I<R 이 든 패턴>` 은 재귀로 세요.
+- capabilities 의 두 문장은 `hooks-plan` 이 자기 답에 더해요. `hook_engine::capabilities` 만으로는 담기지 않아요(`@cc:later`).
+- 옛 matcher 설치본에서 `moai update` 요약 줄이 이 변경을 `moai-cli` 이전 항목으로 잘못 셀 가능성이 커요. `src/update_hooks.rs:103-107` 과 `src/hook_legacy.rs:173-183` 을 읽은 것이고 실행해 확인하지 않았어요.
 
 ## Decisions
 
@@ -197,3 +215,52 @@ approval:
 - `@` 참조는 PreToolUse 를 거치지 않고 `Read` deny 규칙이 막아요(hooks). `Read` deny 규칙의 Grep·Glob 적용은 "best-effort" 이고, 이름 없이 읽는 명령과 하위 프로세스는 막지 못해요(permissions).
 - `Grep(...)`·`Glob(...)` 경로 규칙은 맞춰지지 않아요(permissions).
 - sandbox 의 `denyRead` 는 셸 명령과 그 자식에만 걸리고 기본은 꺼져 있어요(sandboxing).
+
+## Result
+
+2026-11-30, 레인 `agent-enos`, 브랜치 `spec/forbidden-path-hook-20261130`. AC-1~AC-31 의 `verify:` 명령 31개를 head `a5e9b2da13` 에서 적힌 그대로 돌렸고, 각각 exit 0, 1개 통과예요.
+
+바뀐 것
+- `9436607c86`: 프로필 키 `forbidden_paths`
+- `075f0df8c0`: 경로 판정
+- `90def42225`: 걷는 명령(`find`·`du`·재귀 `ls`)의 시작 경로 판정
+- `87ba2c2b1d`: tip `c2b2d8ad49` 머지. 설치된 check 가 `--bin moai` 를 빌드해서 필요했고 다른 이유는 없어요.
+- `a5e9b2da13`: preflight matcher 와 capabilities
+
+지연(D-12): 이 Mac 의 release 빌드, load average 약 75, Read preflight 를 각각 200회 돌렸어요. 목록 없음은 p50 8.0 ms, p90 9.5 ms, max 28.0 ms 이고 목록 있음은 p50 9.0 ms, p90 11.4 ms, max 23.1 ms 예요. 이 변경 전에는 Read 가 `moai` 프로세스를 띄우지 않았으므로 이 시간 전체가 새로 더해져요.
+
+위험한 길(심볼릭 링크, 평범한 폴더, 복합 명령)은 테스트가 임시 프로젝트에서 실제 바이너리로 돌려요(`fp_symlink_target_is_matched`, `fp_file_tool_fields`, `fp_bash_words`).
+
+not_run: 새 matcher 를 쓰는 실제 Claude Code 호스트 세션, Windows, Linux, 전체 `cargo test`.
+
+- AC-1: met · `hook_path_boundary_cli fp_profile_accepts_the_key` exit 0, 1개 통과
+- AC-2: met · `hook_path_boundary_cli fp_profile_refuses_a_bad_list` exit 0, 1개 통과
+- AC-3: met · `hook_path_boundary_cli fp_list_comes_from_the_project_folder` exit 0, 1개 통과
+- AC-4: met · `hook_path_boundary_cli fp_unreadable_list_finds_nothing` exit 0, 1개 통과
+- AC-5: met · `hook_path_boundary_cli fp_bad_list_logs_config_error` exit 0, 1개 통과
+- AC-6: met · `hook_path_boundary_cli fp_pattern_segments` exit 0, 1개 통과
+- AC-7: met · `hook_path_boundary_cli fp_checkout_relative_match` exit 0, 1개 통과
+- AC-8: met · `hook_path_boundary_cli fp_symlink_target_is_matched` exit 0, 1개 통과
+- AC-9: met · `hook_path_boundary_cli fp_file_tool_fields` exit 0, 1개 통과
+- AC-10: met · `hook_path_boundary_cli fp_bash_words` exit 0, 1개 통과
+- AC-11: met · `hook_path_boundary_cli fp_unsplittable_finds_nothing` exit 0, 1개 통과
+- AC-12: met · `hook_path_boundary_cli fp_unread_word` exit 0, 1개 통과
+- AC-13: met · `hook_path_boundary_cli fp_outside_walk` exit 0, 1개 통과
+- AC-14: met · `hook_path_boundary_cli fp_start_path_resolution` exit 0, 1개 통과
+- AC-15: met · `hook_path_boundary_cli fp_ancestor_walk` exit 0, 1개 통과
+- AC-16: met · `hook_path_boundary_cli fp_enforce_denies_with_fixed_reason` exit 0, 1개 통과
+- AC-17: met · `hook_path_boundary_cli fp_observe_logs_and_allows` exit 0, 1개 통과
+- AC-18: met · `hook_path_boundary_cli fp_no_key_changes_nothing` exit 0, 1개 통과
+- AC-19: met · `hook_path_boundary_cli fp_every_mode_and_subagent` exit 0, 1개 통과
+- AC-20: met · `hook_path_boundary_cli fp_decides_with_an_empty_path` exit 0, 1개 통과
+- AC-21: met · `hooks_cli claude_runs_the_preflight_guard` exit 0, 1개 통과
+- AC-22: met · `hooks_pre_p4_fixtures claude_project_settings_and_receipt_match_the_legacy_generator` exit 0, 1개 통과
+- AC-23: met · `hook_path_boundary_cli fp_update_plans_the_new_matcher` exit 0, 1개 통과
+- AC-24: met · `hook_path_boundary_cli fp_edited_hooks_stay_a_conflict` exit 0, 1개 통과
+- AC-25: met · `hook_path_boundary_cli fp_capabilities_name_what_is_read` exit 0, 1개 통과
+- AC-26: met · `no_moai_on_path generated_hooks_run_and_never_block_a_harmless_call_without_moai_on_path` exit 0, 1개 통과
+- AC-27: met · `hooks_reports_guard_cli capabilities_name_the_reports_guard` exit 0, 1개 통과
+- AC-28: met · `hook_path_boundary_cli fp_incident_ls_by_name` exit 0, 1개 통과
+- AC-29: met · `hook_path_boundary_cli fp_incident_grep_v` exit 0, 1개 통과
+- AC-30: met · `hook_path_boundary_cli fp_incident_du_target` exit 0, 1개 통과
+- AC-31: met · `hook_path_boundary_cli fp_incident_find_root` exit 0, 1개 통과
