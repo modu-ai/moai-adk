@@ -2,14 +2,14 @@
 id: SPEC-20261129-retire-moai-cli-name
 title: "남은 moai-cli 이름 없애기: 안내 글, Cargo 패키지와 실행 파일, crate 경로를 moai 하나로"
 status: approved
-revision: 3
+revision: 4
 created: 2026-11-29
 parent: SPEC-20261121-moai-name
 approval:
   by: user
   at: 2026-11-30
-  basis: "리더 노트 11491 과 11506. 사용자가 리더 세션의 질문 도구에서 \"조각 B에 넣기\"를 직접 골랐고, 그 선택지에는 \"글이 오면 리더가 이 선택과 맞는지 확인해요(다시 여쭤보지 않아요)\"가 들어 있어요. 리더가 초안 head e6f94ebf6e 를 읽고 맞다고 확인했어요(11506). 사용자가 개정 3 의 글을 직접 읽지는 않았어요. D-10 의 순서와 링크 조건, AC-3 정정, path_root_direct_sites 기대 변경은 레인이 정하고 리더가 받아들인 것이에요(11506). 카드 기준 4 를 macOS·Linux 로 읽는 것도 리더의 판단이고 Windows 런처 찾기는 리더가 따로 카드를 열었어요. 개정 1·2 의 내용은 노트 11443 과 11461·11468 의 승인이에요. 레인 hana 가 리더의 요청으로 옮겨 적었어요."
-  digest: "sha256:ec02985f9cb6c6554143afae0b11a9a5dd1f9a4d22b5d301788058b8245f7a8d"
+  basis: "리더 노트 11491 과 11506. 사용자가 리더 세션의 질문 도구에서 \"조각 B에 넣기\"를 직접 골랐고, 그 선택지에는 \"글이 오면 리더가 이 선택과 맞는지 확인해요(다시 여쭤보지 않아요)\"가 들어 있어요. 리더가 초안 head e6f94ebf6e 를 읽고 맞다고 확인했어요(11506). 사용자가 개정 3 의 글을 직접 읽지는 않았어요. D-10 의 순서와 링크 조건, AC-3 정정, path_root_direct_sites 기대 변경은 레인이 정하고 리더가 받아들인 것이에요(11506). 카드 기준 4 를 macOS·Linux 로 읽는 것도 리더의 판단이고 Windows 런처 찾기는 리더가 따로 카드를 열었어요. 개정 1·2 의 내용은 노트 11443 과 11461·11468 의 승인이에요. 레인 hana 가 리더의 요청으로 옮겨 적었어요. 개정 4 는 리더 노트 11638 이에요: 사용자가 리더 세션의 질문 도구에서 \"SPEC-20261129-retire-moai-cli-name 개정 4를 어느 안으로 승인할까요?\"에 \"(a) 고칠 목록에 추가하고 승인 (추천)\"을 직접 골랐고, 선택지 (a) 설명은 이 digest 를 적어요(노트에는 \"개정 4를 digest sha256:3690d7591f5b923aaeaa2166d7cc8450adea7430201dd1407ed356164210caa0로 승인해요. …\"까지 인용돼 있어요). 개정 4 는 D-4 한 줄만 바꿔요. 이 블록은 레인 hana 가 리더의 요청으로 옮겨 적었고, 리더와 레인은 승인을 대신하지 않았어요."
+  digest: "sha256:3690d7591f5b923aaeaa2166d7cc8450adea7430201dd1407ed356164210caa0"
 ---
 
 # 남은 moai-cli 이름 없애기: 안내 글, Cargo 패키지와 실행 파일, crate 경로를 moai 하나로
@@ -21,6 +21,8 @@ approval:
 개정 2(2026-11-30 초안)는 요구 하나를 더해요: `moai` 로 실행할 때 같은 폴더의 `moai-cli` 경로 설치 기록도 읽어요(REQ-11, 조각 B). 조각 B 쓰기 목록도 넓혀요. 개정 1 은 사용자가 승인했고(노트 11443) 조각 A 는 그 승인으로 구현했어요.
 
 개정 3(2026-11-30 초안)은 요구 하나를 더해요: Go 설정 정리가 상태줄을 바꿀 때 `path/moai` 런처도 인정해요(REQ-12, 조각 B, 카드 기준 4). 조각 A 감사가 찾았어요(원장 노트 11481). 조각 B 쓰기 목록에는 그 파일들과, 기준 2 를 닫기 전에 고칠 릴리스 노트 한 줄과 스캔 테스트를 더해요.
+
+개정 4(2026-11-30)는 D-4 의 고칠 목록에 `docs/release-checklist.md` 를 더해요(카드 기준 2). 같은 조각에서, REQ-11 의 옛 이름 설치 기록 읽기가 `moai-html-report` 기록에는 걸리지 않던 것도 고쳐요(AC-13, 조각 B 리뷰가 찾았어요: 원장 노트 11623). 요구와 기준 글은 그대로예요.
 
 ### 지금 상태 (base `ea20f28f24`, 2026-11-29 에 코드와 파일을 읽어서 확인; 테스트는 이 초안에서 실행하지 않았어요)
 
@@ -60,6 +62,7 @@ approval:
 - Q7: 이 SPEC 초안(head `c5661aa645`, 개정 1)을 승인할까요? → A: "승인, 기본값 그대로" (노트 11443, 리더가 사용자 말을 옮김).
 - Q8: `moai-cli` 로 설치해 온 환경이 `moai` 로 바꾸면 설치 기록을 못 찾아 업데이트가 막혀요. 어떻게 할까요? → A: "옛 기록도 읽게 고치기 (추천)" — 조각 B 에 요구와 기준 하나를 더해요 (노트 11461, 리더가 사용자 말을 옮김).
 - Q9: Go 설정 정리가 `path/moai-cli` 런처가 있어야만 상태줄을 바꿔서, 새 설치에서 Go 사용자의 교체가 보류될 것으로 보여요. 어떻게 할까요? → A: "조각 B에 넣기 (추천)" — 이 코드가 `path/moai` 도 런처로 인정하게 해요(실패하는 Rust 테스트부터). 카드 기준도 하나 더해요. 조각 A 는 그대로 랜딩해요 (노트 11491, 리더가 사용자 말을 옮김).
+- Q10: `docs/release-checklist.md` 가 D-4 의 두 목록 어디에도 없어서 조각 B 뒤에도 "binary 두 개" 설명이 남아요. SPEC-20261129-retire-moai-cli-name 개정 4를 어느 안으로 승인할까요? → A: "(a) 고칠 목록에 추가하고 승인 (추천)" — D-4 의 고칠 목록에 `release-checklist` 를 더해요. 태그 이름 줄(16·17·131행)은 어느 안이든 부모 SPEC 의 조각 11 에서 다뤄요 (노트 11638, 리더가 사용자 말을 옮김).
 
 ## Non-goals
 
@@ -111,6 +114,7 @@ approval:
 - write (조각 A): 이 SPEC 폴더, `docs/rust-product-path.md`, `docs/local-rc1-kit.md`, `docs/hooks-generation.md`, `docs/claude-owned-update.md`, `docs/support-matrix.md`, `docs/e2e-matrix.md`, `docs/ci-rc-ci-spec.md`, `docs/release-attestation.md`, `docs/release-notes/2026.11.0-rc.1.md`, `docs/user-entry-draft.md`, `SECURITY.md`, `tests/shipped_text_never_runs_moai_cli.rs`, `tests/fixtures/shipped_text_moai_cli/allow.tsv`
 - write (조각 A, 고친 문서를 읽는 테스트의 기대가 어긋날 때만): `tests/profile_apply_engine.rs`, `tests/archive_privacy_suite.rs`, `tests/go_state_classes_cli.rs`, `tests/worktree_place_cli.rs`, `tests/ops_table_gen_cli.rs`, `tests/statusline_numbers_only.rs`, `tests/launcher_retire_role_flags.rs`, `tests/launcher_role_flags.rs`, `tests/retired_host_words.rs`, `tests/e2e_host_fixture.rs`, `tests/card/release_suite.rs`, `tests/fixtures/atlas/source_snapshot.json`
 - write (조각 B): `Cargo.toml`, `Cargo.lock`, `src/ops/bundle.rs`, `tests/bundle_verify_cli.rs`, `src/bin/moai.rs`(삭제), `src/check_affected.rs`, `src/check_flaky.rs`, `src/bundle/verify.rs`, `tests/common/mod.rs`, `MOAI_CLI_BIN` 을 쓰는 `tests/**`, `tests/install_cli.rs`, `install/install.sh`, `install/install.ps1`, `install/README.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `tools/self_check.sh`, `tools/smoke/run.sh`, `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.config/nextest.toml`, `.cargo/config.toml`(주석), `src/update.rs`, `tests/update_version_folders.rs`, `docs/ci-rc-ci-spec.md`, `tests/fixtures/shipped_text_moai_cli/allow.tsv`, `src/go_settings_clean.rs`, `tests/go_settings_cli.rs`, `tests/path_root_direct_sites.rs`, `tests/home_write_scan.rs`, `docs/rust-product-path.md`, `docs/release-notes/2026.11.0-rc.1.md`, `tests/shipped_text_never_runs_moai_cli.rs`
+- write (개정 4, 조각 B 랜딩 뒤): `src/update/extra_skill.rs`, `tests/update_version_folders.rs`, `docs/release-checklist.md`, `tests/shipped_text_never_runs_moai_cli.rs`, `tests/fixtures/shipped_text_moai_cli/allow.tsv`
 - write (조각 C): `src/**`, `tests/**`(Python 제외), `Cargo.toml`, `docs/rust-product-path.md`
 - forbidden: `.py` 파일, 승인된 두 SPEC, `.moai-cli/`, `.moai/specs/` 의 다른 SPEC, `docs/design-review/`, 지난 기록 문서(D-4), 키 볼트 코드, 실제 HOME
 - 공유 파일(`tools/repo_scans.json`, `src/lib.rs`, `src/help.rs`, `tests/areas.toml`, `tests/fixtures/help/*.txt`, source manifest 등)은 카드 범위에 넣지 않고 `card line-lease` 로 써요.
@@ -122,6 +126,11 @@ approval:
 3. 조각 B 의 체크 결과는 그 트리에서 빌드한 `target/debug/moai` 로 받아요(설치된 빌드는 옛 이름을 불러요).
 4. 조각 C: 리더가 레인을 멈춘 때에, 그때의 tip 에서 새 워크트리를 만들어요. 먼저 경로 꼴이 아닌 `moai_cli` 를 모두 뽑아 하나씩 정해요. 테스트 HOME 가드의 바이너리 이름처럼 라이브러리 이름인 것은 바꾸고, 옛 파일을 보고하는 이름과 옛 트리 픽스처는 남겨요. 그다음 셸 `sed` 로 경로 꼴만 바꾸고 `[lib]` 고정을 지운 뒤 전체 체크를 한 번 돌려요. Python 은 쓰지 않아요.
 5. 착지 뒤 리더가 설치된 빌드를 새 tip 으로 올려요.
+
+## Docs
+
+- 사용자에게 바뀌는 것: 실행 파일·패키지·릴리스 아카이브 이름이 `moai` 하나예요. 셸 환경 변수는 `MOAI_BIN`, `bundle verify` 옵션은 `--moai` 예요. 같은 폴더의 `moai-cli` 설치 기록은 `moai` 가 이어받고, Go 설정 정리는 `path/moai` 런처도 써요.
+- 고치는 문서: D-4 의 안내 문서(개정 4 에서 `docs/release-checklist.md` 포함)와 `install/README.md`.
 
 ## Risks
 
@@ -150,7 +159,7 @@ approval:
 | D-1 | 영수증의 `product` 값과 `install::PRODUCT` 는 그대로 둬요 (선택지: (a) 그대로 / (b) `moai` 로 쓰고 두 값을 받기). 기본값: (a) | 사람이 실행하는 이름이 아니라 영수증의 식별 값이에요. (b) 로 새 값을 쓰면 되돌린(known-good) 옛 빌드가 새 영수증을 `invalid` 로 거절해요. 이 상수는 옛 설치의 형제 파일 이름(`identity_exe`, 남은 파일 목록)도 가리켜서 Cargo 패키지 이름을 따라 바꾸면 안 돼요 | 값을 바꾸고 두 값을 받는 코드를 더하기 |
 | D-2 | crate 경로는 이 SPEC 의 마지막 조각이에요 (선택지: 지금 함께 / 마지막에 조용한 창 / 하지 않기). 기본값: 마지막 | 카드 기준 3 이 `moai_cli::` 가 남지 않기를 요구해요. `moai_cli::` 가 2985 곳이라 열린 가지와 부딪쳐요. 부모 SPEC 도 조각 10 을 레인이 멈춘 뒤로 정했어요 | 조각 C 만 빼고 카드 기준 3 을 고치기 |
 | D-3 | 아카이브 이름은 `moai-<target>` 이에요 (선택지: 바꾸기 / `moai-cli-<target>` 유지). 기본값: 바꾸기 | 아카이브 이름은 패키지 이름을 따라요(부모 D-23). 공개된 릴리스와 태그가 없어서 옛 이름을 읽는 설치본이 없어요 | 설치 스크립트의 이름 두 줄 되돌리기 |
-| D-4 | 고치는 안내 문서는 `docs/` 의 `rust-product-path`, `local-rc1-kit`, `hooks-generation`, `claude-owned-update`, `support-matrix`, `e2e-matrix`, `ci-rc-ci-spec`, `release-attestation`, `release-notes/2026.11.0-rc.1`, `user-entry-draft` 와 `SECURITY.md` 예요. 그대로 두는 것은 `decisions-2026-11-08`, `later`, `rule-history`, `release-rehearsal-2026-11-12`, `product-naming-inventory`, `p02-decision`, `key-vault-design-2026-11-10`, `2383-statusline-switch-design`, `worktree-strategy-2026-11-10`, `zcode-support`, `rc-isolation-decision`, `github-inventory-rc1`, `docs/design-review/` 예요 | 앞의 것은 지금 읽고 따라 하는 안내이고, 뒤의 것은 그때의 이름이 사실인 기록과 설계예요. `support-matrix` 와 `release-attestation` 의 `tag-namespace` 표기는 부모 D-25 대로 조각 11 에 남겨요 | 목록에 문서를 더하거나 빼기 |
+| D-4 | 고치는 안내 문서는 `docs/` 의 `rust-product-path`, `local-rc1-kit`, `hooks-generation`, `claude-owned-update`, `support-matrix`, `e2e-matrix`, `ci-rc-ci-spec`, `release-attestation`, `release-notes/2026.11.0-rc.1`, `user-entry-draft`, `release-checklist` 와 `SECURITY.md` 예요. 그대로 두는 것은 `decisions-2026-11-08`, `later`, `rule-history`, `release-rehearsal-2026-11-12`, `product-naming-inventory`, `p02-decision`, `key-vault-design-2026-11-10`, `2383-statusline-switch-design`, `worktree-strategy-2026-11-10`, `zcode-support`, `rc-isolation-decision`, `github-inventory-rc1`, `docs/design-review/` 예요 | 앞의 것은 지금 읽고 따라 하는 안내이고, 뒤의 것은 그때의 이름이 사실인 기록과 설계예요. `support-matrix` 와 `release-attestation` 의 `tag-namespace` 표기는 부모 D-25 대로 조각 11 에 남겨요 | 목록에 문서를 더하거나 빼기 |
 | D-5 | 새 테스트 파일은 만들지 않고 `shipped_text_never_runs_moai_cli.rs` 에 더해요 | 테스트 영역 표와 스캔 표를 덜 건드려요 | 파일을 나누기 |
 | D-6 | 테스트 상수 `MOAI_CLI_BIN` 과 `CARGO_BIN_EXE_moai-cli` 는 `MOAI_BIN` / `CARGO_BIN_EXE_moai` 로 바꿔요. 셸 스크립트의 환경 변수도 `MOAI_BIN` 이에요 | 부모 D-21 이 조각 5 에서 옮기기로 했어요 | 이름 되돌리기 |
 | D-7 | `moai card bundle verify` 의 `--moai-cli` 옵션은 `--moai` 로 바꾸고 별칭을 두지 않아요 (선택지: (a) 바꾸기 / (b) 옛 이름도 받기 / (c) 그대로). 기본값: (a) | 저장소에서 이 옵션을 쓰는 곳은 `tests/bundle_verify_cli.rs` 한 곳이에요 | 옛 이름을 별칭으로 더하기 |
