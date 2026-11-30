@@ -73,6 +73,18 @@ pub(crate) fn file_text(file: &str, text: &str) -> Result<String, String> {
 /// The value of one document, or the first line that is not of a known shape.
 pub(crate) fn read(text: &str) -> Result<Yaml, String> {
     let text = lf_text(text)?;
+    // The reader trims with `str::trim`, which takes every Unicode whitespace. YAML takes only
+    // space and TAB and keeps the others as part of a scalar, so each other one is refused.
+    for (index, line) in text.lines().enumerate() {
+        let kept = |c: char| c.is_whitespace() && !matches!(c, ' ' | '\t');
+        if let Some(c) = line.chars().find(|&c| kept(c)) {
+            let what = format!(
+                "U+{:04X} is not allowed: only space and TAB are spaces",
+                u32::from(c)
+            );
+            return Err(fail(index, &what));
+        }
+    }
     let mut reader = Reader {
         lines: text.lines().map(str::to_string).collect(),
         at: 0,
@@ -523,6 +535,34 @@ fn the_reader_refuses_a_hidden_line_break_and_reads_a_crlf_copy() {
         hidden_breaks_are_refused("f.yml", text, place, |broken| {
             read(broken).map(|_| ()).map_err(|e| format!("f.yml: {e}"))
         });
+    }
+}
+
+#[test]
+fn the_reader_refuses_whitespace_that_yaml_keeps() {
+    // Each listed code point and both ends of the one range.
+    for c in [
+        '\u{a0}', '\u{1680}', '\u{2000}', '\u{200a}', '\u{202f}', '\u{205f}', '\u{3000}',
+    ] {
+        let why = format!(
+            "line 2: U+{:04X} is not allowed: only space and TAB are spaces",
+            u32::from(c)
+        );
+        // After a value and in a comment.
+        for text in [format!("a: 1\nb: false{c}\n"), format!("a: 1\n# x{c}y\n")] {
+            assert_eq!(read(&text), Err(why.clone()), "U+{:04X}", u32::from(c));
+            // A rule on lines still sees the text as it is.
+            assert_eq!(file_text("f.yml", &text).as_deref(), Ok(text.as_str()));
+        }
+    }
+    // The neighbours that are not whitespace are part of the value.
+    for c in ['\u{180e}', '\u{200b}', '\u{feff}'] {
+        assert_eq!(
+            read(&format!("b: x{c}\n")).unwrap(),
+            map(&[("b", s(&format!("x{c}")))]),
+            "U+{:04X}",
+            u32::from(c)
+        );
     }
 }
 

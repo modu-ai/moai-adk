@@ -3057,6 +3057,24 @@ fn a_step_hidden_behind_a_lone_cr_is_refused() {
     );
 }
 
+/// `str::trim` takes a no-break space, YAML keeps it: `false` with one behind it is a non-empty
+/// string, not the boolean.
+#[test]
+fn a_no_break_space_after_persist_credentials_false_is_refused() {
+    let text = repo(CHECK_GUARD);
+    check_guard_judges_from_the_base(CHECK_GUARD, &text).unwrap();
+    for (file, text) in all_workflows() {
+        load(&file, &text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let at = "persist-credentials: false";
+    let line = text[..text.find(at).unwrap()].matches('\n').count() + 1;
+    refused(
+        check_guard_judges_from_the_base(CHECK_GUARD, &broken(&text, at, &format!("{at}\u{a0}"))),
+        CHECK_GUARD,
+        &format!("line {line}: U+00A0"),
+    );
+}
+
 /// A rule on one text, and the file that text is.
 type TextRule = (&'static str, Box<dyn Fn(&str) -> Checked>);
 
