@@ -74,7 +74,8 @@ tier 0/1 카드는 SPEC 을 쓰지 않는데(`plan.md` Card branches), `moai car
 - 게이트 동작을 바꾸지만 floor 경로를 바꾸지 않고 리뷰어도 tier 2 로 판정하지 않은 head 는 SPEC 없이도 묶음에 들어가요. 지금도 `card land` 단독으로는 들어가요.
 - verdict 기록은 묶음을 시작할 때 한 번 읽어요. wide check 가 도는 동안 새로 기록된 tier 2 는 이 판정에 들어가지 않아요(새 FAIL 은 지금처럼 랜딩이 거절해요).
 - verdict 가 없는 SPEC 없는 head 는 이제 join 과 wide check 를 거친 뒤 preflight 에서 `land_refused: … no_pass` 로 빠지고, 남은 head 는 다시 join 해 체크하고 랜딩해요(SPEC 있는 head 와 같아요). 묶음은 멈추지 않지만 wide check 가 한 번 더 들어요. 지금은 시작할 때 빠져요. (승인 뒤 2026-11-30 에 코드를 읽고 "묶음이 멈춰요"라는 틀린 문장을 바로잡았어요. 승인 digest 가 덮는 글은 바뀌지 않았어요.)
-- 쌓인 head(다른 head 의 커밋을 포함)는 floor 를 처음 tip 에서 재므로 더 넓게 보고 뺄 수 있어요. 안전한 쪽이에요.
+- floor 는 tip 에서 head 까지의 전체 변화에 더해, head 가 새로 넣는 커밋마다 재요(감사 노트 11601, 2026-11-30). 전체 변화만 보면 묶음의 다른 head 가 더한 floor 파일을 되돌리는 head 가 아무것도 바꾸지 않은 것으로 보여요. 그래서 자기 브랜치에서 floor 파일을 고쳤다가 되돌린 head 도 함께 빠져요.
+- 머지 커밋은 두 부모를 git 이 머지한 tree 와 다른 부분을 그 커밋의 변화로 재요. 부모가 셋 이상인 머지, 부모 없는 커밋, git 이 머지를 계산하지 못한 커밋이 있으면 빠져요. 줄 더하기만 floor 에서 빼는 scan registry 파일의 충돌을 머지 커밋에서 푼 head 는 충돌 표시 줄이 지워진 것으로 읽혀 빠질 거예요(코드로만 읽었어요).
 - join 제목에 SPEC 이 없으면 그 랜딩을 SPEC 이름으로 찾을 수 없어요. head 12자리와 레저의 `landed` 이벤트로 찾아요.
 - tip 이 이미 가진 SPEC 없는 head 는 floor 를 읽을 수 없는 것(REQ-2)으로 보고 빼요. tip 에서 그 head 까지의 범위가 비어서 바뀐 경로가 없는 것처럼 읽혀요(감사 노트 11573, 2026-11-30). verdict 의 base 로 다시 재는 방법은 reviewer 가 적는 base 에 기대서 고르지 않았어요. floor 를 바꾸지 않은 head 도 함께 빠져요.
 - head 의 커밋 가운데 일부만 tip 에 이미 있으면 floor 는 head 가 tip 에 더하는 것으로 재요(`card land`, `bundle check` 와 같은 계산). 이미 들어간 커밋이 바꾼 경로는 세지 않아요.
@@ -94,9 +95,10 @@ tier 0/1 카드는 SPEC 을 쓰지 않는데(`plan.md` Card branches), `moai car
 
 ## Result
 
-- AC-1: met — `specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head` 가 구현 전에 실패했고(`3b25599f6c`), 지금 `card_land_batch` 32개가 통과해요.
-- AC-2: met — floor 경로, tier 2 verdict, 읽을 수 없는 verdict 행, 읽을 수 없는 floor, tip 이 이미 가진 head 다섯 테스트가 통과해요. 앞의 넷은 옛 코드에서도 통과했고(SPEC 없는 head 를 모두 뺐어요), 지키는 것은 guard 뮤턴트(모두 exit 101)로 확인했어요.
+- AC-1: met — `specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head` 가 구현 전에 실패했고(`3b25599f6c`), 지금 `card_land_batch` 36개가 통과해요. tip 을 깨끗이 머지한 head 와 floor 밖의 충돌을 푼 head 도 묶음에 들어가요.
+- AC-2: met — floor 경로, tier 2 verdict, 읽을 수 없는 verdict 행, 읽을 수 없는 floor, tip 이 이미 가진 head, 묶음의 floor 변화를 되돌리는 head, 머지 커밋이 따로 고친 head 일곱 테스트가 통과해요. 앞의 넷은 옛 코드에서도 통과했고(SPEC 없는 head 를 모두 뺐어요), 지키는 것은 guard 뮤턴트(모두 실패로 잡혔어요)로 확인했어요.
 - 첫 리뷰는 FAIL 이었어요(감사 노트 11573): tip 이 이미 가진, floor 경로를 바꾼 SPEC 없는 head 를 `moved:false` 로 랜딩하고 카드를 닫았어요. `specless_head_the_tip_already_holds_is_dropped` 가 고치기 전에 실패했고(`f1da4ef96d`), `82ef51765b` 에서 고쳤어요.
+- 두 번째 리뷰도 FAIL 이었어요(감사 노트 11601): 같은 묶음에서 SPEC 있는 head 가 더한 floor 파일을 SPEC 없는 head 가 되돌리면 랜딩돼 그 파일이 사라졌어요. `specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped`(순서 둘 × 쌓은 커밋 둘)와 `specless_head_with_an_edited_merge_is_dropped` 가 고치기 전에 실패했고(`408fa18ef0`), `7bed74b9ae` 에서 고쳤어요. 그 수정은 floor 밖의 충돌을 푼 머지까지 빼서 REQ-1 과 어긋났어요. `specless_head_that_resolved_a_conflicting_merge_joins` 로 먼저 확인하고(`2cd2b355f1`) `a8868c3c8c` 에서 고쳤어요.
 - AC-3: met — `card_land_boundary` 14개가 통과해요. 골든은 테스트의 쓰기 모드로 다시 만들어 id 번호가 새로 매겨졌고, id 를 빼고 base 와 비교하면 늘어난 것은 git 호출 다섯 줄(floor 읽기 셋, tip 포함 여부 읽기 둘)뿐이에요.
 - AC-4: met — `sdd_guidance card_branch` 4개가 통과해요.
 - 확인하지 않은 것: verdict 조회 쿼리 자체가 실패하는 경로는 테스트가 강제하지 않고 코드로만 읽었어요. Linux·Windows 는 돌리지 않았어요.
