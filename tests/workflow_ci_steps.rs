@@ -8,7 +8,7 @@ mod common;
 #[path = "card/github_yaml_read.rs"]
 mod github_yaml_read;
 
-use github_yaml_read::{file_text, not_allowed, read, Yaml};
+use github_yaml_read::{crlf, file_text, not_allowed, read, Yaml};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -307,6 +307,9 @@ fn scope_a_hidden_lone_cr_is_refused_by_this_loader() {
         load(CI, &broken).map(|_| ()),
         Err(not_allowed(CI, line, '\r'))
     );
+    // `read` refuses the same break on its own. The text this loader gives back for a CRLF
+    // checkout is what shows that it reads through `file_text`.
+    assert_eq!(load(CI, &crlf(&text)).map(|(text, _)| text), Ok(text));
 }
 
 // --- candidate: the three-target verdict -----------------------------------------------------
