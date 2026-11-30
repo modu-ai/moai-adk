@@ -8,7 +8,9 @@
 //! that ending: `every_scope_step_has_the_commit_it_diffs_against` and
 //! `candidate_summary_script_judges_the_same_three_targets`.
 
-use crate::github_yaml_read::{crlf, file_text, hidden_breaks_are_refused, read, Yaml};
+use crate::github_yaml_read::{
+    crlf, file_text, hidden_breaks_are_refused, not_allowed, read, Yaml,
+};
 use moai_cli::flow::is_candidate_check;
 use serde_json::Value;
 use std::{
@@ -3019,7 +3021,7 @@ fn a_permission_hidden_behind_a_lone_cr_is_refused() {
     let hidden = broken(&text, at, &format!("{at}#\r{grant}"));
     // The two lines of `at` come first, then the line that holds the CR.
     let line = text[..text.find(at).unwrap()].lines().count() + 3;
-    let why = format!("line {line}: U+000D");
+    let why = not_allowed(AUDIT_GATE, line, '\r');
     refused(least_privilege(AUDIT_GATE, &hidden), AUDIT_GATE, &why);
     refused(
         audit_gate_is_read_only(AUDIT_GATE, &hidden, &ci),
@@ -3048,7 +3050,7 @@ fn a_step_hidden_behind_a_lone_cr_is_refused() {
 
     let hidden = broken(&text, at, &format!("#\r{step}{at}"));
     let line = text[..text.find(at).unwrap()].lines().count() + 1;
-    let why = format!("line {line}: U+000D");
+    let why = not_allowed(CANDIDATE, line, '\r');
     refused(actions_pinned(CANDIDATE, &hidden), CANDIDATE, &why);
     refused(
         three_targets_one_verdict(CANDIDATE, &hidden, &ci),
