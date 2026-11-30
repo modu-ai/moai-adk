@@ -42,8 +42,37 @@ impl Yaml {
     }
 }
 
+/// `text` with CRLF read as LF. A character that another reader may take as a line break, or that
+/// YAML does not allow, is refused with its line: a lone CR, a control character other than TAB
+/// and LF, U+2028, U+2029, U+FFFE and U+FFFF. It is refused and not translated, so nothing is
+/// judged as one line that another reader sees as two.
+fn lf_text(text: &str) -> Result<String, String> {
+    let text = text.replace("\r\n", "\n");
+    let mut line = 1;
+    for c in text.chars() {
+        if c == '\n' {
+            line += 1;
+        } else if (c.is_control() && c != '\t')
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}')
+        {
+            return Err(format!(
+                "line {line}: U+{:04X} is not allowed: only TAB, LF and CRLF",
+                u32::from(c)
+            ));
+        }
+    }
+    Ok(text)
+}
+
+/// `lf_text` with the file named. Every rule that looks at the text of a file itself reads it
+/// through this first; a rule that only reads YAML gets the same refusal from `read`.
+pub(crate) fn file_text(file: &str, text: &str) -> Result<String, String> {
+    lf_text(text).map_err(|e| format!("{file}: {e}"))
+}
+
 /// The value of one document, or the first line that is not of a known shape.
 pub(crate) fn read(text: &str) -> Result<Yaml, String> {
+    let text = lf_text(text)?;
     let mut reader = Reader {
         lines: text.lines().map(str::to_string).collect(),
         at: 0,
@@ -428,6 +457,118 @@ impl Reader {
         }
         Ok(Yaml::Str(text))
     }
+}
+
+#[test]
+fn a_character_another_reader_may_break_a_line_at_is_refused_with_its_line() {
+    // The edges of the control ranges, the Unicode separators and the two non-characters.
+    for c in [
+        '\0', '\u{8}', '\u{b}', '\u{c}', '\r', '\u{1c}', '\u{1e}', '\u{1f}', '\u{7f}', '\u{85}',
+        '\u{9f}', '\u{2028}', '\u{2029}', '\u{fffe}', '\u{ffff}',
+    ] {
+        assert_eq!(
+            file_text("f.yml", &format!("a: 1\nb: x{c}y\n")),
+            Err(not_allowed("f.yml", 2, c)),
+            "U+{:04X}",
+            u32::from(c)
+        );
+    }
+    // TAB, LF, the characters next to the refused ones and an empty text pass unchanged.
+    for text in [
+        "",
+        "\n",
+        "a\tb",
+        " ~\u{a0}",
+        "\u{2027}\u{202a}\u{fffd}\u{10000}",
+    ] {
+        assert_eq!(file_text("f.yml", text).as_deref(), Ok(text));
+    }
+}
+
+#[test]
+fn crlf_is_read_as_lf_and_no_other_cr_is_read() {
+    assert_eq!(
+        file_text("f.yml", "a\r\n\r\nb\r\n").as_deref(),
+        Ok("a\n\nb\n")
+    );
+    // A CR before a CRLF, a CR at the end and a CR after an LF are each lone.
+    for (text, line) in [("a\r\r\nb", 1), ("a\nb\r", 2), ("a\n\rb", 2)] {
+        assert_eq!(
+            file_text("f.yml", text),
+            Err(not_allowed("f.yml", line, '\r')),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn the_reader_refuses_a_hidden_line_break_and_reads_a_crlf_copy() {
+    let text = "a:\n- b\nc: |\n  d\ne: 'f\n  g'\n";
+    assert_eq!(
+        read(&crlf(text)).unwrap(),
+        map(&[
+            ("a", Yaml::Seq(vec![s("b")])),
+            ("c", s("d\n")),
+            ("e", s("f g")),
+        ])
+    );
+    // In a comment, a plain value, a block scalar and a quoted one; something follows each break,
+    // so no CR ends up in front of an LF.
+    for place in [
+        ("a:\n", "#", "  h: 1\n"),
+        ("- b", "", "c"),
+        ("  d", "", "d"),
+        ("'f", "", "f"),
+    ] {
+        hidden_breaks_are_refused("f.yml", text, place, |broken| {
+            read(broken).map(|_| ()).map_err(|e| format!("f.yml: {e}"))
+        });
+    }
+}
+
+// ---- helpers for the tests of every module that reads file text ----
+
+/// A CR, the Unicode line separator and NEL: another reader may break a line at each of them,
+/// `str::lines` does not.
+const HIDDEN_BREAKS: [char; 3] = ['\r', '\u{2028}', '\u{85}'];
+
+/// The whole refusal of `c` on `line` of `file`.
+pub(crate) fn not_allowed(file: &str, line: usize, c: char) -> String {
+    format!(
+        "{file}: line {line}: U+{:04X} is not allowed: only TAB, LF and CRLF",
+        u32::from(c)
+    )
+}
+
+/// `rule` refuses every copy of `text` that has `before`, one of the hidden breaks and `hidden`
+/// put in after the first `after`, and names `file` and the line of the break.
+pub(crate) fn hidden_breaks_are_refused(
+    file: &str,
+    text: &str,
+    (after, before, hidden): (&str, &str, &str),
+    rule: impl Fn(&str) -> Result<(), String>,
+) {
+    let at = text
+        .find(after)
+        .unwrap_or_else(|| panic!("{file}: no {after:?} to put a break after"))
+        + after.len();
+    let (head, tail) = text.split_at(at);
+    let line = head.matches('\n').count() + before.matches('\n').count() + 1;
+    for c in HIDDEN_BREAKS {
+        let broken = format!("{head}{before}{c}{hidden}{tail}");
+        assert_eq!(
+            rule(&broken),
+            Err(not_allowed(file, line, c)),
+            "{file}: U+{:04X} after {after:?}",
+            u32::from(c)
+        );
+    }
+}
+
+/// `text`, which has LF ends only, as a CRLF checkout writes it.
+pub(crate) fn crlf(text: &str) -> String {
+    assert!(text.contains('\n') && !text.contains('\r'), "{text:?}");
+    text.replace('\n', "\r\n")
 }
 
 fn s(text: &str) -> Yaml {

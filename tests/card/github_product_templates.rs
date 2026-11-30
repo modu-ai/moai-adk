@@ -3,7 +3,7 @@
 //! name and its text and names the file when it refuses; each test runs it on the checked-in
 //! files and on broken input. Nothing here shows how GitHub renders a form.
 
-use crate::github_yaml_read::{read, Yaml};
+use crate::github_yaml_read::{crlf, file_text, hidden_breaks_are_refused, read, Yaml};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -39,8 +39,10 @@ fn repo_bytes(rel: &str) -> Vec<u8> {
     fs::read(Path::new(ROOT).join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
+/// A repository file with `\n` line ends whatever the checkout wrote.
 fn repo(rel: &str) -> String {
-    String::from_utf8(repo_bytes(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    let text = String::from_utf8(repo_bytes(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    file_text(rel, &text).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The names in a folder with whether each is a folder, in name order.
@@ -144,6 +146,7 @@ fn no_secret(file: &str, text: &str) -> Checked {
 // ---- manifest ----
 
 fn manifest_doc(file: &str, text: &str) -> Result<Value, String> {
+    let text = &file_text(file, text)?;
     serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))
 }
 
@@ -342,7 +345,7 @@ fn each_listed_file(
 ) -> Checked {
     for entry in entries(file, text)? {
         let path = field(file, &entry, "template_path")?;
-        rule(path, &open(path))?;
+        rule(path, &file_text(path, &open(path))?)?;
     }
     Ok(())
 }
@@ -386,6 +389,7 @@ fn is_hangul(c: char) -> bool {
 }
 
 fn written_in(file: &str, text: &str, lang: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let form = load(file, text)?;
     if lang == "en" {
         return match text.chars().find(|c| is_hangul(*c)) {
@@ -403,6 +407,7 @@ fn written_in(file: &str, text: &str, lang: &str) -> Checked {
 }
 
 fn form_schema(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let form = load(file, text)?;
     for key in ["name", "description", "body"] {
         need(form.get(key).is_some(), file, format!("missing `{key}`"))?;
@@ -464,6 +469,7 @@ fn form_schema(file: &str, text: &str) -> Checked {
 // ---- labels and leaks ----
 
 fn label_template(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let doc = load(file, text)?;
     need(
         doc.get("schema_version") == Some(&Yaml::Int(2)),
@@ -495,6 +501,7 @@ fn repository_leak(text: &str) -> Option<String> {
 }
 
 fn carries_nothing_of_this_repository(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     match repository_leak(text) {
         Some(leak) => need(false, file, format!("carries `{leak}`")),
         None => Ok(()),
@@ -1132,6 +1139,175 @@ fn product_labels_are_one_list_without_remote_state_or_area_seeds() {
             PRODUCT_LABELS,
             rule,
         );
+    }
+}
+
+// ---- line breaks another reader sees ----
+
+/// A rule on one text: the file that text is, where a break hides content in it
+/// (`(after, before, hidden)`) and the rule.
+type TextRule = (
+    String,
+    (&'static str, &'static str, &'static str),
+    Box<dyn Fn(&str) -> Checked>,
+);
+
+/// Every rule that takes file text, once for each text it takes, the files a rule opens by the
+/// manifest included. `hash_is_the_template` takes the raw bytes; `four_forms`, `form_languages`
+/// and `product_labels_are_repository_labels` take names.
+fn text_rules() -> Vec<TextRule> {
+    let (en, _) = feature();
+    let ko = format!("{TEMPLATES}/ko/ISSUE_TEMPLATE/moai-feature.yml");
+    // The first manifest entry, a derived form, and the repository form behind one.
+    let first = listed_paths()[0].clone();
+    let origin = ".github/ISSUE_TEMPLATE/moai-feature.yml".to_string();
+    let json = ("{\n", "", "");
+    let form = ("\n", "#", "assignees: x\n");
+    let labels = ("\n", "#", "reused: {}\n");
+    let count = forms().len();
+    let mut disk = Vec::new();
+    walk(TEMPLATES, &mut disk);
+    disk.retain(|p| p != MANIFEST);
+    let product = product_names(PRODUCT_LABELS, &repo(PRODUCT_LABELS)).unwrap();
+
+    let mut rules: Vec<TextRule> = vec![
+        (
+            MANIFEST.into(),
+            json,
+            Box::new(move |text| manifest_lists_every_file(MANIFEST, text, &disk)),
+        ),
+        (
+            MANIFEST.into(),
+            json,
+            Box::new(move |text| derived_forms_keep_structure(MANIFEST, text, count, &repo)),
+        ),
+        (
+            MANIFEST.into(),
+            json,
+            Box::new(|text| no_unresolved(MANIFEST, text, &repo)),
+        ),
+        (
+            MANIFEST.into(),
+            json,
+            Box::new(|text| {
+                each_listed_file(MANIFEST, text, &repo, &carries_nothing_of_this_repository)
+            }),
+        ),
+    ];
+    // The files a rule opens by the manifest.
+    for path in [first.clone(), origin] {
+        let opened = path.clone();
+        rules.push((
+            path,
+            form,
+            Box::new(move |text| {
+                let open = planted(&opened, text.to_string());
+                derived_forms_keep_structure(MANIFEST, &repo(MANIFEST), count, &open)
+            }),
+        ));
+    }
+    let opened = first.clone();
+    rules.push((
+        first.clone(),
+        form,
+        Box::new(move |text| {
+            let open = planted(&opened, text.to_string());
+            no_unresolved(MANIFEST, &repo(MANIFEST), &open)
+        }),
+    ));
+    let opened = first.clone();
+    rules.push((
+        first,
+        form,
+        Box::new(move |text| {
+            let open = planted(&opened, text.to_string());
+            let rule = &carries_nothing_of_this_repository;
+            each_listed_file(MANIFEST, &repo(MANIFEST), &open, rule)
+        }),
+    ));
+    let name = en.clone();
+    rules.push((
+        en.clone(),
+        form,
+        Box::new(move |text| written_in(&name, text, "en")),
+    ));
+    let name = ko.clone();
+    rules.push((
+        ko,
+        form,
+        Box::new(move |text| written_in(&name, text, "ko")),
+    ));
+    let name = en.clone();
+    rules.push((
+        en.clone(),
+        form,
+        Box::new(move |text| form_schema(&name, text)),
+    ));
+    let name = en.clone();
+    rules.push((
+        en.clone(),
+        ("\n", "#", " modu-ai\n"),
+        Box::new(move |text| carries_nothing_of_this_repository(&name, text)),
+    ));
+    let name = en.clone();
+    rules.push((
+        en,
+        ("labels:\n- type:feature\n", "#", "- type:none\n"),
+        Box::new(move |text| form_labels_exist(&name, text, &product)),
+    ));
+    let more: [TextRule; 4] = [
+        (
+            PRODUCT_LABELS.into(),
+            labels,
+            Box::new(|text| label_template(PRODUCT_LABELS, text)),
+        ),
+        (
+            PRODUCT_LABELS.into(),
+            labels,
+            Box::new(|text| product_label_list(PRODUCT_LABELS, text)),
+        ),
+        (
+            PRODUCT_LABELS.into(),
+            labels,
+            Box::new(|text| product_names(PRODUCT_LABELS, text).map(|_| ())),
+        ),
+        (
+            REPO_LABELS.into(),
+            labels,
+            Box::new(|text| repository_names(REPO_LABELS, text).map(|_| ())),
+        ),
+    ];
+    rules.extend(more);
+    rules
+}
+
+#[test]
+fn every_template_rule_refuses_a_hidden_line_break() {
+    for (file, place, rule) in text_rules() {
+        hidden_breaks_are_refused(&file, &repo(&file), place, rule);
+    }
+}
+
+#[test]
+fn every_template_rule_accepts_a_crlf_copy() {
+    for (file, _, rule) in text_rules() {
+        rule(&crlf(&repo(&file))).unwrap_or_else(|e| panic!("CRLF {file}: {e}"));
+    }
+    // A checkout with CRLF ends everywhere; the hash alone is of the bytes.
+    let open = |path: &str| crlf(&repo(path));
+    let manifest = open(MANIFEST);
+    derived_forms_keep_structure(MANIFEST, &manifest, forms().len(), &open).unwrap();
+    no_unresolved(MANIFEST, &manifest, &open).unwrap();
+    each_listed_file(
+        MANIFEST,
+        &manifest,
+        &open,
+        &carries_nothing_of_this_repository,
+    )
+    .unwrap();
+    for (lang, path) in forms() {
+        written_in(&path, &open(&path), &lang).unwrap();
+        form_schema(&path, &open(&path)).unwrap();
     }
 }
 

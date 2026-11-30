@@ -8,7 +8,7 @@
 //! that ending: `every_scope_step_has_the_commit_it_diffs_against` and
 //! `candidate_summary_script_judges_the_same_three_targets`.
 
-use crate::github_yaml_read::{read, Yaml};
+use crate::github_yaml_read::{crlf, file_text, hidden_breaks_are_refused, read, Yaml};
 use moai_cli::flow::is_candidate_check;
 use serde_json::Value;
 use std::{
@@ -68,11 +68,9 @@ const EXIT_KEPT: &str = "exit \"${PIPESTATUS[0]}\"";
 
 /// A repository file with `\n` line ends whatever the checkout wrote.
 fn repo(rel: &str) -> String {
-    fs::read_to_string(Path::new(ROOT).join(rel))
-        .unwrap_or_else(|e| panic!("{rel}: {e}"))
-        .lines()
-        .map(|line| format!("{line}\n"))
-        .collect()
+    let text =
+        fs::read_to_string(Path::new(ROOT).join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    file_text(rel, &text).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn workflow_names() -> Vec<String> {
@@ -977,6 +975,7 @@ fn nextest_is_pinned(file: &str, text: &str) -> Checked {
 }
 
 fn check_set_runs_nextest_and_doc_tests(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for start in [
         "step heavy test bash -c 'RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ",
         "step heavy doctest bash -c 'RUST_MIN_STACK=8388608 cargo test --offline --locked --doc ",
@@ -1258,6 +1257,7 @@ fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg_pinned_text() {
 }
 
 fn integration_branch_check(ci: &str, text: &str, script: &str) -> Checked {
+    let script = &file_text(LOCAL_CHECK, script)?;
     let flow = load(ci, text)?;
     is(
         ci,
@@ -1329,6 +1329,7 @@ fn rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch() {
 }
 
 fn check_set_runs_the_python_tests(ci: &str, text: &str, script: &str) -> Checked {
+    let script = &file_text(LOCAL_CHECK, script)?;
     let flow = load(ci, text)?;
     let runs = joined_runs(seq_at(ci, &flow, "jobs.check.steps")?);
     has(
@@ -1599,6 +1600,7 @@ fn rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict_pinned_
 // ---- audit gate ----
 
 fn audit_gate_is_read_only(file: &str, text: &str, ci_text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
     keys_are(file, &flow, "on", &["pull_request"])?;
@@ -1748,6 +1750,7 @@ fn audit_gate_reads_verdicts_with_a_read_only_token() {
 // ---- label sync and platforms ----
 
 fn label_sync_is_a_dry_run(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let flow = load(file, text)?;
     is(
         file,
@@ -1806,6 +1809,7 @@ fn label_sync_is_a_dry_run_unless_applied_by_hand() {
 }
 
 fn no_dropped_platform(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for gone in [
         "macos-15-intel",
         "macos-x86_64",
@@ -1821,6 +1825,7 @@ fn no_dropped_platform(file: &str, text: &str) -> Checked {
 
 /// `text` is `ci.yml` followed by `candidate.yml`.
 fn supported_platforms_named(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for kept in ["linux-x86_64", "macos-arm64", "windows-2025"] {
         has(file, text, kept)?;
     }
@@ -1998,6 +2003,7 @@ fn candidate_values_reach_scripts_through_env_only() {
 }
 
 fn three_targets_one_verdict(file: &str, text: &str, ci_text: &str) -> Checked {
+    let ci_text = &file_text(CI, ci_text)?;
     let flow = load(file, text)?;
     let mut jobs = vec!["pin", "candidate"];
     jobs.extend(TARGETS.map(|(target, _)| target));
@@ -2065,9 +2071,10 @@ fn three_targets_one_verdict(file: &str, text: &str, ci_text: &str) -> Checked {
     )?;
     let steps = seq_at(file, summary, "steps")?;
     need(steps.len() == 2, file, "the verdict job is not two steps")?;
+    let (_, verdict) = step(file, steps, "Verdict")?;
     is_map(
         file,
-        &steps[1],
+        verdict,
         "env",
         &[("NEEDS", s("${{ toJSON(needs) }}"))],
     )
@@ -2147,6 +2154,13 @@ fn candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them() {
                 "NEEDS: ${{ toJSON(needs) }}",
                 "NEEDS: ${{ toJSON(github) }}",
                 "`env`",
+            ),
+            // The checkout takes the name `Verdict` and the second step, which holds `env`, loses
+            // it: the script rule reads the step by its name, so `env` is read there too.
+            (
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: Verdict\n",
+                "      - name: Verdict\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: Summary\n",
+                "nothing at `env`",
             ),
         ],
     );
@@ -2233,6 +2247,7 @@ fn candidate_check_names_are_the_ones_the_tip_gate_ignores() {
 
 /// The one-line `TARGETS = (...)` tuple of the summary script, read as text.
 fn summary_judges_the_targets(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| line.trim_start().starts_with("TARGETS"))
@@ -2290,6 +2305,7 @@ fn candidate_summary_script_judges_the_same_three_targets() {
 }
 
 fn target_checks_out_the_pinned_commit(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let flow = load(file, text)?;
     let job = at(file, &flow, "jobs.check")?;
     let steps = seq_at(file, job, "steps")?;
@@ -2504,6 +2520,7 @@ fn candidate_windows_tools_are_checksummed_before_they_are_unpacked() {
 }
 
 fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let after = |key: &str, next: &str| {
         text.split(key)
             .skip(1)
@@ -2624,6 +2641,7 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
 // ---- check-guard ----
 
 fn check_guard_judges_from_the_base(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
     is(
@@ -2763,6 +2781,7 @@ fn check_guard_workflow_judges_from_the_base_checkout_pinned_text() {
 /// gh refuses an unknown `--json` field name before anything is judged, and each `--jq` that
 /// follows must read that field back.
 fn gh_json_fields_are_known(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut pairs = 0;
     for (at, flag) in text.match_indices("--json") {
@@ -2829,6 +2848,7 @@ fn check_guard_files_step_json_fields_are_valid_gh_names() {
 /// Runs the files step's `--jq` expression with `program` on a files API page that holds a
 /// rename. A program that cannot be started is a refusal, never a skip.
 fn files_step_jq_yields_names(program: &str, file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let expression = text
         .split_once("--jq '")
         .and_then(|(_, rest)| rest.split_once('\''))
@@ -2882,6 +2902,7 @@ fn files_step_jq_yields_names(program: &str, file: &str, text: &str) -> Checked 
 
 /// The guard reads the protected list; a change to a workflow must stay on it.
 fn list_protects_the_workflows(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let doc: Value = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     need(
         doc["protected"]
@@ -2943,6 +2964,7 @@ fn check_guard_fails_when_jq_cannot_be_started() {
 }
 
 fn check_guard_reads_the_api(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     // `previous_filename`: the old name of a rename is judged too. `changedFiles`: a truncated
     // files list fails safe.
     for needle in [
@@ -2969,4 +2991,193 @@ fn check_guard_reads_files_and_body_from_the_api() {
             ("changedFiles", "files", "no `changedFiles`"),
         ],
     );
+}
+
+// ---- line breaks another reader sees ----
+
+/// `str::lines` does not break at a lone CR, so a line that starts with `#` and holds one was
+/// skipped as a comment, with all that another reader finds after the CR.
+#[test]
+fn a_permission_hidden_behind_a_lone_cr_is_refused() {
+    let text = repo(AUDIT_GATE);
+    let ci = repo(CI);
+    let at = "permissions:\n  contents: read\n";
+    let grant = "  packages: write\n";
+    // With a line break everyone reads, the same grant is refused.
+    let seen = broken(&text, at, &format!("{at}#\n{grant}"));
+    refused(
+        least_privilege(AUDIT_GATE, &seen),
+        AUDIT_GATE,
+        "`permissions`",
+    );
+    refused(
+        audit_gate_is_read_only(AUDIT_GATE, &seen, &ci),
+        AUDIT_GATE,
+        "`permissions`",
+    );
+
+    let hidden = broken(&text, at, &format!("{at}#\r{grant}"));
+    // The two lines of `at` come first, then the line that holds the CR.
+    let line = text[..text.find(at).unwrap()].lines().count() + 3;
+    let why = format!("line {line}: U+000D");
+    refused(least_privilege(AUDIT_GATE, &hidden), AUDIT_GATE, &why);
+    refused(
+        audit_gate_is_read_only(AUDIT_GATE, &hidden, &ci),
+        AUDIT_GATE,
+        &why,
+    );
+}
+
+#[test]
+fn a_step_hidden_behind_a_lone_cr_is_refused() {
+    let text = repo(CANDIDATE);
+    let ci = repo(CI);
+    let at = "      - name: Verdict\n";
+    let step = "      - uses: someone/action@main\n";
+    let seen = broken(&text, at, &format!("#\n{step}{at}"));
+    refused(
+        actions_pinned(CANDIDATE, &seen),
+        CANDIDATE,
+        "not a commit SHA",
+    );
+    refused(
+        three_targets_one_verdict(CANDIDATE, &seen, &ci),
+        CANDIDATE,
+        "not two steps",
+    );
+
+    let hidden = broken(&text, at, &format!("#\r{step}{at}"));
+    let line = text[..text.find(at).unwrap()].lines().count() + 1;
+    let why = format!("line {line}: U+000D");
+    refused(actions_pinned(CANDIDATE, &hidden), CANDIDATE, &why);
+    refused(
+        three_targets_one_verdict(CANDIDATE, &hidden, &ci),
+        CANDIDATE,
+        &why,
+    );
+}
+
+/// A rule on one text, and the file that text is.
+type TextRule = (&'static str, Box<dyn Fn(&str) -> Checked>);
+
+fn on(file: &'static str, rule: fn(&str, &str) -> Checked) -> TextRule {
+    (file, Box::new(move |text| rule(file, text)))
+}
+
+/// Every rule that takes file text, once for each text it takes; `decided_set` takes names and
+/// `no_concurrency` a read value.
+fn text_rules() -> Vec<TextRule> {
+    let mut rules = vec![
+        on(AUDIT_GATE, least_privilege),
+        on(AUDIT_GATE, actions_pinned),
+        on(CI, ci_build_numbers),
+        on(CI, targets_checkout_and_check_name),
+        on(CI, decide_script_text),
+        on(CI, full_matrix_after_merge),
+        on(CI, macos_waits_are_replaced),
+        on(CI, scope_steps_have_their_base),
+        on(CI, cache_is_written_after_merge),
+        on(CI, nextest_is_pinned),
+        on(LOCAL_CHECK, check_set_runs_nextest_and_doc_tests),
+        on(CI, two_legs_per_target),
+        on(CI, rest_leg_build_and_summary_rows),
+        on(CI, supported_targets_all_count),
+        on(CI, superseded_verdict),
+        on(CI, superseded_script_text),
+        on(LABEL_SYNC, label_sync_is_a_dry_run),
+        on(CI, no_dropped_platform),
+        on(CANDIDATE, candidate_starts_from_its_branch),
+        on(CANDIDATE_TARGET, candidate_target_is_only_called),
+        on(CANDIDATE, values_reach_scripts_through_env),
+        on(CANDIDATE, verdict_script_text),
+        on(CANDIDATE, candidate_job_names_are_ignored),
+        on(CANDIDATE_TARGET, reusable_job_is_named_check),
+        on(SUMMARY_SCRIPT, summary_judges_the_targets),
+        on(CANDIDATE_TARGET, target_checks_out_the_pinned_commit),
+        on(CANDIDATE_TARGET, windows_tools_are_checksummed_first),
+        on(CANDIDATE, no_release_secret_or_write),
+        on(CHECK_GUARD, check_guard_judges_from_the_base),
+        on(CHECK_GUARD, check_guard_runs_its_script_once),
+        on(CHECK_GUARD, gh_json_fields_are_known),
+        on(PROTECTED, list_protects_the_workflows),
+        on(CHECK_GUARD, check_guard_reads_the_api),
+    ];
+    // The rules with another shape, and the second text of a rule that takes two.
+    let more: [TextRule; 10] = [
+        (CI, Box::new(|text| matrices(CI, text).map(|_| ()))),
+        (
+            CI,
+            Box::new(|text| integration_branch_check(CI, text, &repo(LOCAL_CHECK))),
+        ),
+        (
+            LOCAL_CHECK,
+            Box::new(|script| integration_branch_check(CI, &repo(CI), script)),
+        ),
+        (
+            CI,
+            Box::new(|text| check_set_runs_the_python_tests(CI, text, &repo(LOCAL_CHECK))),
+        ),
+        (
+            LOCAL_CHECK,
+            Box::new(|script| check_set_runs_the_python_tests(CI, &repo(CI), script)),
+        ),
+        (
+            AUDIT_GATE,
+            Box::new(|text| audit_gate_is_read_only(AUDIT_GATE, text, &repo(CI))),
+        ),
+        (
+            CI,
+            Box::new(|ci| audit_gate_is_read_only(AUDIT_GATE, &repo(AUDIT_GATE), ci)),
+        ),
+        (
+            CANDIDATE,
+            Box::new(|text| three_targets_one_verdict(CANDIDATE, text, &repo(CI))),
+        ),
+        (
+            CI,
+            Box::new(|ci| three_targets_one_verdict(CANDIDATE, &repo(CANDIDATE), ci)),
+        ),
+        (
+            CHECK_GUARD,
+            Box::new(|text| files_step_jq_yields_names("jq", CHECK_GUARD, text)),
+        ),
+    ];
+    rules.extend(more);
+    // The platform rule reads `ci.yml` with `candidate.yml` behind it.
+    rules.push((
+        CI,
+        Box::new(|text| supported_platforms_named(CI, &format!("{text}{}", repo(CANDIDATE)))),
+    ));
+    rules
+}
+
+#[test]
+fn every_workflow_rule_refuses_a_hidden_line_break() {
+    for (file, rule) in text_rules() {
+        let place = match file {
+            LOCAL_CHECK => ("#!/usr/bin/env bash\n", "#", "step heavy test x\n"),
+            SUMMARY_SCRIPT => ("#!/usr/bin/env python3\n", "#", "TARGETS = ()\n"),
+            PROTECTED => ("{\n", "", ""),
+            // A grant behind a comment mark, under the `permissions` every workflow has.
+            _ => (
+                "permissions:\n  contents: read\n",
+                "#",
+                "  packages: write\n",
+            ),
+        };
+        hidden_breaks_are_refused(file, &repo(file), place, rule);
+    }
+}
+
+#[test]
+fn every_workflow_rule_accepts_a_crlf_copy() {
+    for (file, rule) in text_rules() {
+        rule(&crlf(&repo(file))).unwrap_or_else(|e| panic!("CRLF {file}: {e}"));
+    }
+    for (file, text) in all_workflows() {
+        let text = crlf(&text);
+        least_privilege(&file, &text).unwrap();
+        actions_pinned(&file, &text).unwrap();
+        no_dropped_platform(&file, &text).unwrap();
+    }
 }

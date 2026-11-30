@@ -1,11 +1,15 @@
 //! This repository's GitHub settings: the Issue forms and their chooser config, the label
 //! manifest, the pull request template, the previous-generation file list, the audit
 //! instructions and the recorded GitHub fixtures. Each rule takes a file name and its text and
-//! names the file when it refuses; each test runs it on the checked-in file and on broken input.
-//! Everything is read offline: nothing here shows how GitHub renders a form or what the remote
-//! labels are now.
+//! names the file when it refuses; each test runs it on the checked-in file, and most rules also
+//! on a broken input. Some sub-rules have no broken input, among them: a form that is not a
+//! mapping, an empty checklist, `outcome` not required, a scope without its non-scope line, an
+//! empty contact link `name`, and refusals of a missing or wrongly typed value (a missing block,
+//! a label group that is not a list, a name that is not text, a label without a name, a record
+//! that is not an object, invalid JSON). Everything is read offline: nothing here shows how
+//! GitHub renders a form or what the remote labels are now.
 
-use crate::github_yaml_read::{read, Yaml};
+use crate::github_yaml_read::{crlf, file_text, hidden_breaks_are_refused, read, Yaml};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -49,8 +53,11 @@ const ISSUE_FIELDS: [&str; 9] = [
 ];
 const PR_FIELDS: [&str; 5] = ["number", "id", "node_id", "state", "merged"];
 
+/// A repository file with `\n` line ends whatever the checkout wrote.
 fn repo(rel: &str) -> String {
-    fs::read_to_string(Path::new(ROOT).join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    let text =
+        fs::read_to_string(Path::new(ROOT).join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    file_text(rel, &text).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn form_path(name: &str) -> String {
@@ -130,6 +137,7 @@ fn required(file: &str, blocks: &[Yaml], id: &str) -> Checked {
 }
 
 fn form_schema(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let form = load(file, text)?;
     need(form.map().is_some(), file, "the form is not a mapping")?;
     for key in ["name", "description", "body"] {
@@ -404,6 +412,7 @@ fn links_original_work(file: &str, text: &str) -> Checked {
 }
 
 fn chooser_config(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     let config = load(file, text)?;
     let keys = |node: &Yaml| -> BTreeSet<String> {
         node.map()
@@ -610,6 +619,7 @@ fn taxonomy(file: &str, text: &str) -> Checked {
 
 /// The recorded remote labels by name.
 fn remote_labels(file: &str, text: &str) -> Result<BTreeMap<String, Value>, String> {
+    let text = &file_text(file, text)?;
     let list: Vec<Value> = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     list.into_iter()
         .map(|item| match item["name"].as_str() {
@@ -709,6 +719,7 @@ fn label_scheme(file: &str, text: &str, remote: &str) -> Checked {
 }
 
 fn readme_defines_labels(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for sentence in [
         "`P1` (must ship in this RC)",
         "`P2` (this RC's scope, may move to the next rc)",
@@ -731,6 +742,7 @@ fn readme_defines_labels(file: &str, text: &str) -> Checked {
 // ---- pull request template, previous generation, audit instructions ----
 
 fn pr_contract(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for field in [
         "Refs #",
         "Moai-Claim:",
@@ -758,6 +770,7 @@ fn pr_contract(file: &str, text: &str) -> Checked {
 }
 
 fn pr_names_rust_checker(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     need(
         !text.contains("tools/check_pr_self_audit.py"),
         file,
@@ -777,6 +790,7 @@ fn removed_paths(text: &str) -> Vec<&str> {
 }
 
 fn not_recreated(file: &str, text: &str, exists: &dyn Fn(&str) -> bool) -> Checked {
+    let text = &file_text(file, text)?;
     let removed = removed_paths(text);
     need(
         removed.len() == 23,
@@ -794,6 +808,8 @@ fn not_recreated(file: &str, text: &str, exists: &dyn Fn(&str) -> bool) -> Check
 }
 
 fn readme_records_removed(file: &str, text: &str, list: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let list = &file_text(REMOVED, list)?;
     let recorded = text
         .split_once("Removed paths:\n\n```text\n")
         .and_then(|(_, rest)| rest.split_once("\n```"))
@@ -811,6 +827,7 @@ fn readme_records_removed(file: &str, text: &str, list: &str) -> Checked {
 }
 
 fn audit_reads_base(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for sentence in [
         "git show <base-sha>:REVIEW.md",
         "git show <base-sha>:agents/audit.md",
@@ -844,6 +861,7 @@ fn mail_shape(text: &str) -> bool {
 }
 
 fn fixture_shapes(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
     for needle in [
         ["gh", "p_"].concat(),
         ["github", "_pat_"].concat(),
@@ -860,6 +878,7 @@ fn fixture_shapes(file: &str, text: &str) -> Checked {
 }
 
 fn fixture_fields(file: &str, text: &str, fields: &[&str]) -> Checked {
+    let text = &file_text(file, text)?;
     let items: Vec<Value> = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     let wanted: BTreeSet<&str> = fields.iter().copied().collect();
     for item in &items {
@@ -1517,6 +1536,173 @@ fn audit_instructions_read_the_review_rules_from_the_base_ref() {
             AUDIT_AGENT,
             sentence,
         );
+    }
+}
+
+// ---- line breaks another reader sees ----
+
+/// A rule on one text: the file that text is, where a break hides content in it
+/// (`(after, before, hidden)`) and the rule.
+type TextRule = (
+    String,
+    (&'static str, &'static str, &'static str),
+    Box<dyn Fn(&str) -> Checked>,
+);
+
+fn on(
+    file: &str,
+    place: (&'static str, &'static str, &'static str),
+    rule: fn(&str, &str) -> Checked,
+) -> TextRule {
+    let name = file.to_string();
+    (name.clone(), place, Box::new(move |text| rule(&name, text)))
+}
+
+/// Every rule that takes file text, once for each text it takes; `form_set` takes names.
+fn text_rules() -> Vec<TextRule> {
+    let feature = form_path("moai-feature.yml");
+    let followup = form_path("moai-followup.yml");
+    let mut rules = vec![
+        on(&feature, ("\n", "#", "assignees: x\n"), form_schema),
+        on(
+            &feature,
+            ("  id: redaction\n", "#", "  required: false\n"),
+            redaction_required,
+        ),
+        // The break would join an unchecked item and a checked one into one line.
+        on(
+            &feature,
+            ("value: '- [ ] ", "a", "- [x] b "),
+            unchecked_and_on_hold,
+        ),
+        on(
+            &feature,
+            ("  id: outcome\n", "#", "  id: non-goals\n"),
+            agent_ready_fields,
+        ),
+        on(
+            &feature,
+            ("  id: acceptance\n", "#", "  extra: x\n"),
+            asks_boundary_behaviour,
+        ),
+        on(
+            &followup,
+            ("  id: origin\n", "#", "  extra: x\n"),
+            links_original_work,
+        ),
+        on(
+            CONFIG,
+            (
+                "blank_issues_enabled: false\n",
+                "#",
+                "blank_issues_enabled: true\n",
+            ),
+            chooser_config,
+        ),
+        on(
+            LABELS,
+            ("    - bug\n", "#", "    - status:x\n"),
+            labels_consistent,
+        ),
+        on(
+            LABELS,
+            ("    - priority:P3\n", "#", "    - priority:P4\n"),
+            taxonomy,
+        ),
+        on(
+            LABELS_README,
+            ("\n", "", "(current queue)"),
+            readme_defines_labels,
+        ),
+        // The break would put the keyword at the start of a line.
+        on(PR_TEMPLATE, ("\n", "see", "Closes #1"), pr_contract),
+        on(
+            PR_TEMPLATE,
+            ("\n", "#", "tools/check_pr_self_audit.py"),
+            pr_names_rust_checker,
+        ),
+        on(AUDIT_AGENT, ("\n", "#", "x"), audit_reads_base),
+        on(REMOTE_LABELS, ("[\n", "", ""), fixture_shapes),
+    ];
+
+    let label_place = ("    - bug\n", "#", "    - no-such\n");
+    let json_place = ("[\n", "", "");
+    let more: [TextRule; 9] = [
+        (
+            feature.clone(),
+            ("labels:\n- type:feature\n", "#", "- type:fix\n"),
+            Box::new(move |text| {
+                let known = BTreeSet::from(["type:feature".to_string()]);
+                type_label(&feature, text, Some("type:feature"), &known)
+            }),
+        ),
+        (
+            LABELS.to_string(),
+            label_place,
+            Box::new(|text| matches_remote(LABELS, text, &repo(REMOTE_LABELS))),
+        ),
+        (
+            REMOTE_LABELS.to_string(),
+            json_place,
+            Box::new(|remote| matches_remote(LABELS, &repo(LABELS), remote)),
+        ),
+        (
+            LABELS.to_string(),
+            label_place,
+            Box::new(|text| label_scheme(LABELS, text, &repo(REMOTE_LABELS))),
+        ),
+        (
+            REMOTE_LABELS.to_string(),
+            json_place,
+            Box::new(|remote| label_scheme(LABELS, &repo(LABELS), remote)),
+        ),
+        // The break would hide a second path inside the line of the first.
+        (
+            REMOVED.to_string(),
+            ("\n", "x", ".github/other"),
+            Box::new(|text| not_recreated(REMOVED, text, &|_| false)),
+        ),
+        (
+            LABELS_README.to_string(),
+            ("Removed paths:\n\n```text\n", "", "x"),
+            Box::new(|text| readme_records_removed(LABELS_README, text, &repo(REMOVED))),
+        ),
+        (
+            REMOVED.to_string(),
+            ("\n", "", "x"),
+            Box::new(|list| readme_records_removed(LABELS_README, &repo(LABELS_README), list)),
+        ),
+        (
+            format!("{FIXTURES}/prs.json"),
+            json_place,
+            Box::new(|text| fixture_fields(&format!("{FIXTURES}/prs.json"), text, &PR_FIELDS)),
+        ),
+    ];
+    rules.extend(more);
+    rules
+}
+
+#[test]
+fn every_settings_rule_refuses_a_hidden_line_break() {
+    for (file, place, rule) in text_rules() {
+        hidden_breaks_are_refused(&file, &repo(&file), place, rule);
+    }
+}
+
+#[test]
+fn every_settings_rule_accepts_a_crlf_copy() {
+    for (file, _, rule) in text_rules() {
+        rule(&crlf(&repo(&file))).unwrap_or_else(|e| panic!("CRLF {file}: {e}"));
+    }
+    for (name, expected) in FORMS {
+        let path = form_path(name);
+        let text = crlf(&repo(&path));
+        form_schema(&path, &text).unwrap();
+        redaction_required(&path, &text).unwrap();
+        unchecked_and_on_hold(&path, &text).unwrap();
+        agent_ready_fields(&path, &text).unwrap();
+        let known = expected.iter().map(|label| label.to_string()).collect();
+        type_label(&path, &text, expected, &known).unwrap();
     }
 }
 
