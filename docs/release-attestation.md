@@ -121,7 +121,7 @@ shasum -a 256 -c sha256.sum
   2. **터미널:** **4.1의 `gh attestation verify`가 통과한 뒤에만** 그 파일 하나에서 속성을 지운다.
 
      ```sh
-     xattr -d com.apple.quarantine ~/.moai-cli/bin/moai-cli
+     xattr -d com.apple.quarantine ~/.moai/path/moai
      ```
 
 - 하지 말 것:
