@@ -760,6 +760,37 @@
       "rejects": "a product template, manifest entry or product label list that breaks its rule"
     },
     {
+      "id": "github-workflow-rules",
+      "tests": [
+        "tests/card/github_workflow_rules.rs (37)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_workflow_rules:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_workflow_rules.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": "src/flow.rs"
+        },
+        {
+          "prefix": "tools/candidate_summary.py"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/protected_checks.json"
+        }
+      ],
+      "rejects": "a workflow, check set script, candidate target list or protected path list that breaks its workflow rule, or a jq that cannot be started"
+    },
+    {
       "id": "design-review-fixes",
       "tests": [
         "tests/space_applied_record_test.py (3)"
@@ -2175,7 +2206,7 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2191,6 +2222,7 @@
         "tests/card/github_cli.rs",
         "tests/card/github_product_templates.rs",
         "tests/card/github_repo_settings.rs",
+        "tests/card/github_workflow_rules.rs",
         "tests/card/labels_check.rs",
         "tests/card/labels_sync.rs",
         "tests/launcher_reads_models.rs",
@@ -2887,10 +2919,14 @@
         "test_home_guard",
         "test_weakening"
       ],
+      "checks": [
+        "cargo test --offline --locked --test card github_workflow_rules:: -- github_yaml_read::"
+      ],
       "rules": [
         "tests/ac_command_lint.rs",
         "tests/atlas_three_arm.rs",
         "tests/audit_gate_cli.rs",
+        "tests/card/github_workflow_rules.rs",
         "tests/check_affected_modes_cli.rs",
         "tests/check_pipeline_config.rs",
         "tests/claude_python_adapter_removed.rs",

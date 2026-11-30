@@ -94,6 +94,7 @@ mod github_cli;
 mod github_product_templates;
 mod github_profile_cli;
 mod github_repo_settings;
+mod github_workflow_rules;
 mod github_yaml_read;
 mod gitlab_forge_contract;
 mod goal_block_cli;
