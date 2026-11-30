@@ -1,10 +1,11 @@
 //! SPEC-20261126-manifest-merge-driver-rust: `moai manifest-merge-driver %O %A %B %P`, the git
 //! merge driver of the skill source manifest.
 //!
-//! The driver cases of `tests/source_manifest_test.py` live here. Every case builds a temporary
-//! repository with a small package under `skills/moai/`, runs every git and `moai` child with a
-//! clean environment and a temporary HOME, and reads or writes no real HOME. The expected hashes
-//! come from `check_fix::render_manifest`, the function `moai check fix` writes the manifest with.
+//! The driver cases of the removed `tests/source_manifest_test.py` live here. Every case builds
+//! a temporary repository with a small package under `skills/moai/`, runs every git and `moai`
+//! child with a clean environment and a temporary HOME, and reads or writes no real HOME. The
+//! expected hashes come from `check_fix::render_manifest`, the function `moai check fix` writes
+//! the manifest with.
 //!
 //! The five name prefixes are the selectors of the SPEC's verify commands: `merged_`, `refused_`,
 //! `registered_`, `order_` and `text_`.

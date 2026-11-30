@@ -46,4 +46,3 @@ docs/hooks-generation.md	`moai-cli <버전> (rust)` 또는	the version line a bu
 docs/release-attestation.md	`moai-cli <버전> (rust)`	a version line the release build job accepts from either name, not a command to run
 docs/ci-rc-ci-spec.md	${CARGO_TARGET_DIR:-target}/debug/moai-cli	tools/self_check.sh reads this path until the package rename of slice B
 docs/ci-rc-ci-spec.md	--bin moai-cli	the build target tools/self_check.sh needs until the package rename of slice B
-docs/ci-rc-ci-spec.md	`moai-cli not built`	quotes the failure text of the repository scan test as it prints today

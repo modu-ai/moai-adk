@@ -84,8 +84,8 @@
 #                           so a whole discover never holds a cargo slot. Without `moai
 #                           heavy-slot-acquire` it runs directly, as before.
 #   CARGO_INCREMENTAL is always 0 here (card C-82: incremental output was 2.9 of a 4.2 GiB test
-#                           build); CARGO_TARGET_DIR is the caller's, normally the worktree's
-#                           build folder from `tools/build_folder.py env`.
+#                           build); CARGO_TARGET_DIR is the caller's, normally unset, so a build
+#                           uses the checked folder's own `target/`.
 set -eu
 export CARGO_INCREMENTAL=0
 
