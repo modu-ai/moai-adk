@@ -45,7 +45,7 @@ impl Fixture {
         for d in [&home, &project, &bin, &decoy] {
             fs::create_dir_all(d).unwrap();
         }
-        let cli = Path::new(common::MOAI_CLI_BIN);
+        let cli = Path::new(common::MOAI_BIN);
         std::os::unix::fs::symlink(cli, bin.join("moai-cli")).unwrap();
         let rust = root.join("rust");
         fs::create_dir_all(&rust).unwrap();
@@ -197,7 +197,7 @@ fn event_input(event: &str, tool: &str, project: &Path) -> Value {
 #[test]
 fn generated_hooks_run_and_never_block_a_harmless_call_without_moai_on_path() {
     let f = Fixture::new();
-    let out = Command::new(common::MOAI_CLI_BIN)
+    let out = Command::new(common::MOAI_BIN)
         .args(["hooks-plan", "--host", "claude"])
         .arg(&f.project)
         .clean_env()

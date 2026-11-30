@@ -89,10 +89,11 @@ fn version_exe(home: &Path, version: &str) -> PathBuf {
     exe
 }
 
-fn run(exe: &Path, args: &[&str], stdin: Option<&Value>) -> Output {
+fn run(exe: &Path, home: &Path, args: &[&str], stdin: Option<&Value>) -> Output {
     let mut child = Command::new(exe)
         .args(args)
         .clean_env()
+        .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
@@ -123,6 +124,7 @@ fn ok(out: &Output) -> Value {
 fn plan(exe: &Path, home: &Path, stage: &Path) -> Value {
     ok(&run(
         exe,
+        home,
         &[
             "update-plan",
             home.to_str().unwrap(),
@@ -136,6 +138,7 @@ fn apply(exe: &Path, home: &Path, stage: &Path, plan: &Value) -> Value {
     let digest = plan["plan_digest"].as_str().unwrap().to_string();
     ok(&run(
         exe,
+        home,
         &[
             "update-apply",
             home.to_str().unwrap(),
@@ -567,5 +570,264 @@ fn a_version_folder_named_in_bytes_that_are_not_utf8_lends_nothing() {
     assert_ok_for_both(&p);
     for h in HOSTS {
         assert_eq!(host(&p, h)["receipt_from"], json!(a_id), "{h}: {p}");
+    }
+}
+
+// SPEC-20261129-retire-moai-cli-name AC-13 (REQ-11, D-9): `moai` also reads the receipt that
+// `moai-cli` of the same folder recorded, wherever the build sits.
+
+/// A copy of the built binary at `<root>/<folder>/<name>`.
+fn copy_at(root: &Path, folder: &str, name: &str) -> PathBuf {
+    let dir = root.join(folder);
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(name);
+    common::copy_executable(Path::new(EXE), &exe);
+    exe
+}
+
+/// A HOME where `elsewhere/bin/moai-cli` installed v1; the id its receipt sits under. The HOME
+/// keeps the earlier state folder, which is where `installations` looks.
+fn installed_under_the_earlier_name() -> (Fixture, PathBuf, String) {
+    let f = fixture();
+    fs::create_dir_all(installations(&f.home).parent().unwrap()).unwrap();
+    let old = copy_at(&f.root, "elsewhere/bin", "moai-cli");
+    install(&old, &f.home, &f.v1);
+    let [old_id]: [String; 1] = receipt_dirs(&f.home).try_into().unwrap();
+    (f, old, old_id)
+}
+
+#[test]
+fn sibling_name_receipt_is_the_baseline() {
+    // The earlier file is gone, or is another build with other bytes.
+    for gone in [true, false] {
+        let (f, old, old_id) = installed_under_the_earlier_name();
+        let new = copy_at(&f.root, "elsewhere/bin", "moai");
+        if gone {
+            fs::remove_file(&old).unwrap();
+        } else {
+            fs::write(&old, b"another build").unwrap();
+        }
+        let before = tree_bytes(&installations(&f.home).join(&old_id));
+
+        let p = plan(&new, &f.home, &f.v2);
+        assert_ok_for_both(&p);
+        for h in HOSTS {
+            assert_eq!(host(&p, h)["receipt_from"], json!(old_id), "{p}");
+            assert!(
+                actions(&p, h).contains(&("SKILL.md".into(), "update".into())),
+                "{p}"
+            );
+        }
+        let r = apply(&new, &f.home, &f.v2, &p);
+        assert_eq!(r["hosts"][0]["status"], json!("applied"), "{r}");
+        assert_eq!(receipt_dirs(&f.home).len(), 2);
+        assert_eq!(tree_bytes(&installations(&f.home).join(&old_id)), before);
+    }
+}
+
+#[test]
+fn sibling_name_the_later_receipt_wins_and_a_tie_keeps_the_own_one() {
+    let (f, old, old_id) = installed_under_the_earlier_name();
+    let new = copy_at(&f.root, "elsewhere/bin", "moai");
+    fs::remove_file(&old).unwrap();
+    install(&new, &f.home, &f.v2);
+    let new_id = receipt_dirs(&f.home)
+        .into_iter()
+        .find(|id| *id != old_id)
+        .unwrap();
+
+    let own_is_later = plan(&new, &f.home, &f.v2);
+    for h in HOSTS {
+        assert!(
+            host(&own_is_later, h).get("receipt_from").is_none(),
+            "{own_is_later}"
+        );
+        let own: Value =
+            serde_json::from_slice(&fs::read(host_receipt(&f.home, &new_id, h)).unwrap()).unwrap();
+        edit_receipt(&f.home, &old_id, h, |v| {
+            v["finished_at"] = own["finished_at"].clone()
+        });
+    }
+    let tie = plan(&new, &f.home, &f.v2);
+    for h in HOSTS {
+        assert!(host(&tie, h).get("receipt_from").is_none(), "{tie}");
+        edit_receipt(&f.home, &old_id, h, |v| {
+            v["finished_at"] = json!("2999-01-01T00:00:00Z")
+        });
+    }
+    let old_is_later = plan(&new, &f.home, &f.v2);
+    for h in HOSTS {
+        assert_eq!(
+            host(&old_is_later, h)["receipt_from"],
+            json!(old_id),
+            "{old_is_later}"
+        );
+    }
+}
+
+#[test]
+fn sibling_name_a_receipt_that_cannot_be_trusted_blocks() {
+    type Break = fn(&Path, &str, &str);
+    let cases: [(Break, &str); 3] = [
+        (
+            |home, id, h| fs::write(host_receipt(home, id, h), b"{ not json").unwrap(),
+            "is unreadable",
+        ),
+        (
+            |home, id, h| edit_receipt(home, id, h, |v| v["install_id"] = json!("0".repeat(64))),
+            "names another installation or host",
+        ),
+        (
+            |home, id, h| edit_receipt(home, id, h, |v| v["status"] = json!("pending")),
+            "is pending",
+        ),
+    ];
+    for (spoil, needle) in cases {
+        let (f, old, old_id) = installed_under_the_earlier_name();
+        let new = copy_at(&f.root, "elsewhere/bin", "moai");
+        fs::remove_file(&old).unwrap();
+        for h in HOSTS {
+            spoil(&f.home, &old_id, h);
+        }
+        let p = plan(&new, &f.home, &f.v2);
+        for h in HOSTS {
+            assert_blocked_with(&p, h, needle);
+        }
+    }
+}
+
+#[test]
+fn sibling_name_another_folder_lends_nothing() {
+    let (f, _old, _old_id) = installed_under_the_earlier_name();
+    let far = copy_at(&f.root, "other/bin", "moai");
+    assert_blocked_unmanaged(&plan(&far, &f.home, &f.v2));
+}
+
+// SPEC-20261129-retire-moai-cli-name AC-13 (REQ-11, D-9) holds for the other skill folder of a
+// release too: its receipt is read beside the main one.
+
+/// The skill folder a release carries beside `skills/moai` (SPEC-20261122-html-report-install).
+const HTML_REPORT: &str = moai_cli::update::extra_skill::SKILLS[0];
+
+/// Writes `<root>/elsewhere/skills/<the other skill>` with `body`.
+fn html_report_pkg(root: &Path, body: &str) {
+    let skill = format!("---\nname: {HTML_REPORT}\ndescription: fixture\n---\n{body}\n");
+    write_pkg(
+        &root.join("elsewhere/skills").join(HTML_REPORT),
+        &[("SKILL.md", skill)],
+    );
+}
+
+/// `moai update` as a user runs it from the installed package, with the temporary HOME.
+fn update(exe: &Path, home: &Path, args: &[&str]) -> Value {
+    let out = Command::new(exe)
+        .arg("update")
+        .args(args)
+        .clean_env()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("LC_ALL", "C")
+        .current_dir(home)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    ok(&out)
+}
+
+/// Previews and confirms one update; the confirmed result.
+fn confirm_update(exe: &Path, home: &Path) -> Value {
+    let preview = update(exe, home, &[]);
+    let digest = preview["plan_digest"].as_str().unwrap().to_string();
+    update(exe, home, &["--confirm", &digest])
+}
+
+fn html_report_receipt(home: &Path, id: &str) -> PathBuf {
+    installations(home)
+        .join(id)
+        .join("hosts")
+        .join(HTML_REPORT)
+        .join("claude.json")
+}
+
+/// A HOME where `elsewhere/bin/moai-cli` confirmed one update of a release with both skill
+/// folders, the old file then removed; the `moai` copy beside it and the id of the old receipts.
+/// The release now holds the second text of the other skill.
+fn updated_under_the_earlier_name() -> (Fixture, PathBuf, String) {
+    let f = fixture();
+    fs::create_dir_all(installations(&f.home).parent().unwrap()).unwrap();
+    let old = copy_at(&f.root, "elsewhere/bin", "moai-cli");
+    // `moai update` reads the moai skill and an `agents` folder of the release. Both are small
+    // fixtures: an empty agent folder holds no agents, and no checked-in file is read.
+    write_pkg(
+        &f.root.join("elsewhere/skills/moai"),
+        &[("SKILL.md", skill_md("body v1"))],
+    );
+    fs::create_dir_all(f.root.join("elsewhere/agents")).unwrap();
+    html_report_pkg(&f.root, "v1");
+    let r = confirm_update(&old, &f.home);
+    assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
+    let [old_id]: [String; 1] = receipt_dirs(&f.home).try_into().unwrap();
+    assert!(html_report_receipt(&f.home, &old_id).is_file());
+    // Receipts carry second-resolution timestamps; keep the order of installs observable.
+    sleep(Duration::from_millis(1100));
+    let new = copy_at(&f.root, "elsewhere/bin", "moai");
+    fs::remove_file(&old).unwrap();
+    html_report_pkg(&f.root, "v2");
+    (f, new, old_id)
+}
+
+#[test]
+fn sibling_name_extra_skill_receipt_is_the_baseline() {
+    let (f, new, old_id) = updated_under_the_earlier_name();
+    let before = fs::read(html_report_receipt(&f.home, &old_id)).unwrap();
+
+    let p = update(&new, &f.home, &[]);
+    let part = &p["extra_skills"]["parts"][0];
+    assert_eq!(part["preflight"], json!("ok"), "{p}");
+    assert_eq!(part["receipt_from"], json!(old_id), "{p}");
+    assert_eq!(part["files"][0]["path"], json!("SKILL.md"), "{p}");
+    assert_eq!(part["files"][0]["action"], json!("update"), "{p}");
+
+    let r = confirm_update(&new, &f.home);
+    assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
+    assert_eq!(
+        fs::read(html_report_receipt(&f.home, &old_id)).unwrap(),
+        before
+    );
+    let new_id = receipt_dirs(&f.home)
+        .into_iter()
+        .find(|id| *id != old_id)
+        .unwrap();
+    assert!(html_report_receipt(&f.home, &new_id).is_file());
+}
+
+#[test]
+fn sibling_name_extra_skill_receipt_that_cannot_be_trusted_blocks() {
+    type Break = fn(&mut Value);
+    let cases: [(Option<Break>, &str); 3] = [
+        (None, "is unreadable"),
+        (
+            Some(|v| v["install_id"] = json!("0".repeat(64))),
+            "names another installation or host",
+        ),
+        (Some(|v| v["status"] = json!("pending")), "is pending"),
+    ];
+    for (spoil, needle) in cases {
+        let (f, new, old_id) = updated_under_the_earlier_name();
+        let path = html_report_receipt(&f.home, &old_id);
+        match spoil {
+            None => fs::write(&path, b"{ not json").unwrap(),
+            Some(edit) => {
+                let mut v: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                edit(&mut v);
+                fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+            }
+        }
+        let p = update(&new, &f.home, &[]);
+        let part = &p["extra_skills"]["parts"][0];
+        assert_eq!(part["preflight"], json!("blocked"), "{needle}: {p}");
+        let reason = part["blocked_reason"].as_str().unwrap();
+        assert!(reason.contains(needle), "{needle}: {reason}");
+        assert!(part.get("receipt_from").is_none(), "{p}");
     }
 }

@@ -113,7 +113,7 @@ fn run_rust(home: &Home, args: &[&str], stdin: &str, cwd: &Path, table: &Path) -
         table.to_str().unwrap(),
     ];
     all.extend_from_slice(args);
-    piped_with(common::MOAI_CLI_BIN, cwd, &home.env(&[]), &all, Some(stdin))
+    piped_with(common::MOAI_BIN, cwd, &home.env(&[]), &all, Some(stdin))
 }
 
 /// The report (the envelope's `result`); the judge always exits 0.

@@ -7,9 +7,9 @@
 #   tools/self_check.sh --pre-ready           only the whole-tree checks a head passes before READY
 #   SELF_CHECK_DRY_RUN=1 tools/self_check.sh  print the items and the last line, run nothing
 #
-# Items, in order: bin-moai, bin-moai-cli (whole `cargo test --bin`, never filtered: the help
-# rules live there), clippy, fmt, fmt-ops (`rustfmt` on src/ops/*.rs: build.rs generates their
-# module list, so `cargo fmt` never sees them), git-env-scrub, home-isolation,
+# Items, in order: bin-moai (whole `cargo test --bin`, never filtered: the help rules live
+# there), clippy, fmt, fmt-ops (`rustfmt` on src/ops/*.rs: build.rs generates their module
+# list, so `cargo fmt` never sees them), git-env-scrub, home-isolation,
 # ac-command-lint, package-inspect, package-size (no file under skills/moai over 65536 bytes,
 # the LIMIT of src/profile.rs that install, update and package-inspect read each package file
 # through), manifest (`moai skill-manifest check`, built from the checked tree; it fails when
@@ -18,14 +18,14 @@
 #
 # --pre-ready runs only these items, fast ones first, the whole-tree checks that held pull
 # requests back before READY: diff-check, fmt, fmt-ops, manifest, spec-check (`spec check
-# --closure` of the built moai-cli for each SPEC the change touched; a draft SPEC's
+# --closure` of the built moai for each SPEC the change touched; a draft SPEC's
 # `closure_status` alone passes), py-source-manifest (`cargo test --test skill_manifest_cli
 # --test source_manifest_facts`), py-repo-scans (`cargo test --test repo_scans_table`) and
 # skill-package (`cargo test --test product_cli skill_package`). The `py-` labels are older
-# than their Rust commands. spec-check reads the built moai-cli (`MOAI_CLI_BIN`, else
-# `${CARGO_TARGET_DIR:-target}/debug/moai-cli`) and is not_run while it is missing or older
+# than their Rust commands. spec-check reads the built moai (`MOAI_BIN`, else
+# `${CARGO_TARGET_DIR:-target}/debug/moai`) and is not_run while it is missing or older
 # than `src/`, `build.rs`, `Cargo.toml` or `Cargo.lock`: build it first with `cargo build
-# --offline --locked --bin moai-cli`. A Windows type check is not an item: see
+# --offline --locked --bin moai`. A Windows type check is not an item: see
 # docs/ci-rc-ci-spec.md.
 #
 # The base of diff-check is SELF_CHECK_BASE (default: the local branch v2026.11.0, not its
@@ -208,29 +208,29 @@ touched_specs() {
   done | sort -u
 }
 
-# needs_bin <label>: sets cli_bin to the built moai-cli and returns 0, or prints a not_run line
+# needs_bin <label>: sets cli_bin to the built moai and returns 0, or prints a not_run line
 # and returns 1 when it is missing or older than the sources it was built from. A dry run
 # only names the path.
 cli_bin=""
 needs_bin() {
   local label="$1" newer
-  cli_bin="${MOAI_CLI_BIN:-${CARGO_TARGET_DIR:-target}/debug/moai-cli}"
+  cli_bin="${MOAI_BIN:-${CARGO_TARGET_DIR:-target}/debug/moai}"
   [ "$dry_run" != 1 ] || return 0
   if [ ! -x "$cli_bin" ]; then
-    echo "self-check: $label not_run (no built moai-cli: $cli_bin)"
+    echo "self-check: $label not_run (no built moai: $cli_bin)"
     mark_not_run "$label"
     return 1
   fi
   newer="$(find src build.rs Cargo.toml Cargo.lock -type f -newer "$cli_bin" 2>/dev/null | head -n 1)"
   if [ -n "$newer" ]; then
-    echo "self-check: $label not_run (stale moai-cli: $cli_bin is older than $newer)"
+    echo "self-check: $label not_run (stale moai: $cli_bin is older than $newer)"
     mark_not_run "$label"
     return 1
   fi
   return 0
 }
 
-# spec-check: `spec check --closure` of the built moai-cli for each SPEC the change touched.
+# spec-check: `spec check --closure` of the built moai for each SPEC the change touched.
 # A draft SPEC always answers `closure_status` (approval is the user's), so that code alone
 # passes; any other code (a requirement that does not parse, a missing `## Result`) fails.
 spec_check() {
@@ -264,7 +264,7 @@ spec_check() {
 }
 
 # --pre-ready: the whole-tree checks that held pull requests back before READY, fast ones
-# first. The built moai-cli that spec-check reads is the caller's (`cargo build --bin moai-cli`).
+# first. The built moai that spec-check reads is the caller's (`cargo build --bin moai`).
 if [ "$pre_ready" = 1 ]; then
   diff_check
   item fmt light Cargo.toml cargo fmt --check
@@ -279,7 +279,6 @@ if [ "$pre_ready" = 1 ]; then
     cargo test --offline --locked --test product_cli skill_package
 else
   item bin-moai heavy Cargo.toml cargo test --offline --locked --bin moai
-  item bin-moai-cli heavy Cargo.toml cargo test --offline --locked --bin moai-cli
   item clippy heavy Cargo.toml cargo clippy --offline --locked --all-targets -- -D warnings
   item fmt light Cargo.toml cargo fmt --check
   fmt_ops

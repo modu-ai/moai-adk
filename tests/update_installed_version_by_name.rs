@@ -21,7 +21,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-const CLI: &str = common::MOAI_CLI_BIN;
+const CLI: &str = common::MOAI_BIN;
 const MOAI: &str = common::MOAI_BIN;
 const HOST: &str = "claude";
 /// The version the earlier folder's receipt is rewritten to, as if an earlier build wrote it.

@@ -54,7 +54,7 @@ fn invoke(fixture: &Value) -> Result<Value, Failed> {
         &[],
     );
     let seen = piped_with(
-        common::MOAI_CLI_BIN,
+        common::MOAI_BIN,
         home.path(),
         &env,
         &["goal-block"],

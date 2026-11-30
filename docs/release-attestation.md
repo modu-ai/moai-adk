@@ -121,7 +121,7 @@ shasum -a 256 -c sha256.sum
   2. **터미널:** **4.1의 `gh attestation verify`가 통과한 뒤에만** 그 파일 하나에서 속성을 지운다.
 
      ```sh
-     xattr -d com.apple.quarantine ~/.moai-cli/bin/moai-cli
+     xattr -d com.apple.quarantine ~/.moai/path/moai
      ```
 
 - 하지 말 것:
@@ -184,7 +184,7 @@ shasum -a 256 -c sha256.sum
 
 - 시작: 사람이 `git push origin <40자 sha>:refs/heads/release/v{head}.{yearweek}.{n}`(후보는 `release/rc/v{head}.{yearweek}.{n}`)를 push 할 때만. 예: 2026-11-25 에 만들어 월요일 2026-11-30 에 내보내는 첫 릴리스는 `release/v4.2649.0`. 옛 `release/<40자 sha>` 모양은 받지 않는다. `workflow_dispatch` 는 기본 브랜치에 파일이 있어야 해서 쓰지 않는다(`candidate.yml` 과 같은 이유).
 - `plan` job: `{head}` 는 push 한 commit 의 `HEADVER`, `{yearweek}` 는 UTC 시계 한 번 뒤의 첫 월요일이 속한 ISO 주(월요일에 push 해도 그 다음 월요일; 연말은 그 월요일의 ISO 주-연도: 2026-12-28 은 `2653`, 2027-01-04 는 `2701`), `{n}` 은 같은 head·주의 `moai-adk-v*` tag 가 쓰지 않은 가장 낮은 번호(없으면 0)다. 브랜치 이름이 이 버전과 정확히 같지 않으면(다른 head·주·번호, 이미 쓰인 번호 포함) 거절하고, push 한 commit 이 원격 `NeXT` 에 없으면(또는 클론에 원격 `NeXT` 가 없으면) 빌드 전에 멈춘다.
-- `build` job: 그 버전(`MOAI_RELEASE_VERSION`)으로 빌드해 `moai-cli`·`moai` 의 `--version` 이 `moai-cli <버전> (rust)` 와 `release build <번호> (MOAI_RELEASE_VERSION), built …` 이고 tag 가 `moai-adk-v<버전>`, 브랜치가 `release/v<버전>`(또는 `release/rc/v<버전>`)인지 확인한 뒤 릴리스 노트를 job 요약에 쓴다.
+- `build` job: 그 버전(`MOAI_RELEASE_VERSION`)으로 빌드해 `moai` 의 `--version` 첫 줄이 `moai <버전> (rust)`(이전 이름의 `moai-cli <버전> (rust)` 도 받는다), 둘째 줄이 `release build <번호> (MOAI_RELEASE_VERSION), built …` 이고 tag 가 `moai-adk-v<버전>`, 브랜치가 `release/v<버전>`(또는 `release/rc/v<버전>`)인지 확인한 뒤 릴리스 노트를 job 요약에 쓴다.
 - 하지 않는 일: tag 만들기·push, 릴리스 만들기·게시, 산출물 업로드, API 호출, secret 읽기. token 은 읽기 전용이다.
 
 ### 7.2 사람이 하는 순서 (매번 사용자 확인)

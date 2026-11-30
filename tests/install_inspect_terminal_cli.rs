@@ -47,8 +47,8 @@ fn fx() -> Fx {
     fs::write(&shim, "#!/bin/sh\necho 'moai 3.1.5 (go)'\n").unwrap();
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
     let target = rust.join("moai");
-    if fs::hard_link(common::MOAI_CLI_BIN, &target).is_err() {
-        common::copy_executable(Path::new(common::MOAI_CLI_BIN), &target);
+    if fs::hard_link(common::MOAI_BIN, &target).is_err() {
+        common::copy_executable(Path::new(common::MOAI_BIN), &target);
     }
     Fx {
         _tmp: tmp,
@@ -87,7 +87,7 @@ const ARGS: [&str; 2] = ["install-inspect", "--json"];
 
 /// stdout and stderr both pipes.
 fn piped(fx: &Fx, first: &Path, extra: &[(&str, &str)]) -> Run {
-    let mut cmd = Command::new(common::MOAI_CLI_BIN);
+    let mut cmd = Command::new(common::MOAI_BIN);
     cmd.args(ARGS)
         .clean_env()
         .current_dir(&fx.proj)
@@ -105,7 +105,7 @@ fn piped(fx: &Fx, first: &Path, extra: &[(&str, &str)]) -> Run {
 
 /// stderr on a terminal, stdout a pipe.
 fn stderr_on_terminal(fx: &Fx, first: &Path, extra: &[(&str, &str)]) -> Run {
-    let mut term = Terminal::new(common::MOAI_CLI_BIN)
+    let mut term = Terminal::new(common::MOAI_BIN)
         .args(ARGS)
         .cwd(&fx.proj)
         .stdin_not_a_terminal()

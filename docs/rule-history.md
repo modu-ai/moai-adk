@@ -156,7 +156,7 @@ a contract (S2 among them, flagged). 3 + 12 + 15 = 30.
 - L41 - — Reserve before starting. Before an audit, a re-audit or a delta audit, · text only
 - L47 #2401 — Make every mutation real: after applying it, `git diff -U0` shows exac · text only
 - L49 - — Read revisions safely: write a revision path as `"${rev}:path"` (zsh r · pins: mode_workflow_steps.rs, sdd_guidance.rs
-- L53 - — Save the PR body as UTF-8 `BODY.md` and run `moai pr-self-audit-check · pins: github_assets_test.py, self_audit_cli.rs
+- L53 - — Save the PR body as UTF-8 `BODY.md` and run `moai pr-self-audit-check · pins: github_repo_settings.rs, self_audit_cli.rs
 - L55 - — Use exactly one visible `## 독립 review` section; multiple visible revie · text only
 - L57 - — Comment delimiter text inside an inline code span (for example, `<!--` · text only
 - L66 - — Missing or duplicate visible fields, empty or punctuation-only values, · text only
@@ -215,7 +215,7 @@ a contract (S2 among them, flagged). 3 + 12 + 15 = 30.
 - L80 #2554,2899 — 15. **report** — Report each completion, hand-off or block to the lead · pins: mode_workflow_steps.rs, mode_cards_53.rs
 - L83 #2619,2879,3005 — Ownership comes only from your own reservation (`card take`, or a `car · pins: mode_workflow_steps.rs, lane_rules_2879.rs, mode_cards_53.rs, product_cli.rs
 - L85 #3052 — A control line in a pull request comment (audit reservation or verdict · pins: audit_claim_cli.rs, card_times_cli.rs, claim_link_cli.rs, claim_timeout_cli.rs (+12 more)
-- L87 - — Apply only the labels `.github/moai/labels.yml` allows and the project · pins: github_assets_test.py, github_cli.rs, github_inventory_collect.py, github_templates_test.py (+2 more)
+- L87 - — Apply only the labels `.github/moai/labels.yml` allows and the project · pins: github_repo_settings.rs, github_cli.rs, github_product_templates.rs (+2 more)
 - L89 #2612 — Stay reachable and keep reports lean: while a background wait runs, re · pins: mode_workflow_steps.rs, mode_cards_53.rs
 - L91 #2836 — Host worktree guard (Issue #2836). When Claude Code runs a session iso · pins: lane_rules_2836.rs, spec_before_code_hook.rs
 - L100 - — These forms only change how a permitted effect is spelled (VERIFY work · pins: lane_rules_2836.rs
@@ -262,7 +262,7 @@ a contract (S2 among them, flagged). 3 + 12 + 15 = 30.
 - L34 #2619,3005 — 11. **lane-done** — On a `LANE-DONE` line, read the evidence it names · pins: mode_workflow_steps.rs, close_step_2903.rs, product_cli.rs
 - L38 - — Keep-set decisions go to the user at every autonomy level (SPEC §6). P · pins: agent_defs_package.rs, product_cli.rs
 - L40 #3052 — A control line in a pull request comment (audit reservation or verdict · pins: audit_claim_cli.rs, card_times_cli.rs, claim_link_cli.rs, claim_timeout_cli.rs (+12 more)
-- L42 - — Label every Issue you open in the creating command: exactly one `type: · pins: github_assets_test.py, github_cli.rs, github_inventory_collect.py, github_templates_test.py (+2 more)
+- L42 - — Label every Issue you open in the creating command: exactly one `type: · pins: github_repo_settings.rs, github_cli.rs, github_product_templates.rs (+2 more)
 - L44 #2401 — Before dispatching a card, read the receiving lane's cards (`moai card · text only
 - L48 #3005 — When the host summarises your context or you were cleared, the newest · pins: mode_workflow_steps.rs
 - L52 #3005 — A leader that runs on Codex CLI, OMP or Claude Code follows the same s · pins: mode_workflow_steps.rs

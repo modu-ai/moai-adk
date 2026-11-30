@@ -46,7 +46,7 @@ fn env_of(fx: &Fx, extra: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// stdout on a terminal, stderr a pipe: `(stdout text, exit)`.
 fn on_a_terminal(fx: &Fx, args: &[&str], extra: &[(&str, &str)]) -> (String, Option<i32>) {
-    let mut term = Terminal::new(common::MOAI_CLI_BIN)
+    let mut term = Terminal::new(common::MOAI_BIN)
         .args(args)
         .cwd(&fx.home)
         .stdin_not_a_terminal()
@@ -60,7 +60,7 @@ fn on_a_terminal(fx: &Fx, args: &[&str], extra: &[(&str, &str)]) -> (String, Opt
 
 /// All three streams pipes: `(stdout, exit)`.
 fn on_a_pipe(fx: &Fx, args: &[&str], extra: &[(&str, &str)]) -> (String, Option<i32>) {
-    let mut cmd = Command::new(common::MOAI_CLI_BIN);
+    let mut cmd = Command::new(common::MOAI_BIN);
     cmd.args(args)
         .clean_env()
         .current_dir(&fx.home)

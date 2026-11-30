@@ -6,8 +6,8 @@
 //! has no `hook` command, and clap's usage error would exit 2 — "block this tool call" to the
 //! host. Every event must exit 0 with an empty stdout and one stderr line.
 //!
-//! R1: the binaries `moai` and `moai-cli` run one `main` and print the same output, and
-//! `--version` reads `moai <ver> (rust)` from both.
+//! R1: run as `moai` or under the earlier file name `moai-cli`, the binary prints the same
+//! output, and `--version` reads `moai <ver> (rust)` from both.
 //!
 //! Every process runs with a throwaway HOME; the real HOME and PATH are never touched.
 
@@ -17,7 +17,6 @@ use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
 const MOAI: &str = common::MOAI_BIN;
-const MOAI_CLI: &str = common::MOAI_CLI_BIN;
 
 /// The events the Go templates' hook scripts `exec moai hook <event>` with (moai-adk-go
 /// `4fa2aa9db2`, `internal/template/templates/.claude/hooks/moai/*.sh`, 34 scripts).
@@ -85,7 +84,8 @@ fn text(b: &[u8]) -> String {
 fn every_go_hook_event_exits_zero_with_an_empty_stdout() {
     assert_eq!(GO_HOOK_EVENTS.len(), 34);
     let payload = br#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
-    for bin in [MOAI, MOAI_CLI] {
+    let (_earlier, moai_cli) = common::earlier_named_bin();
+    for bin in [MOAI, moai_cli.as_str()] {
         for event in GO_HOOK_EVENTS {
             let mut args = vec!["hook", event];
             if event == "agent" {
@@ -191,9 +191,10 @@ fn both_names_print_the_same_output() {
         format!("moai {}\n", moai_cli::VERSION_SIGNATURE)
     );
     // `--version` is printed by both names as it is (D3 decision 2).
+    let (_earlier, moai_cli) = common::earlier_named_bin();
     assert_eq!(
         text(&run(MOAI, &["--version"], b"").stdout),
-        text(&run(MOAI_CLI, &["--version"], b"").stdout)
+        text(&run(&moai_cli, &["--version"], b"").stdout)
     );
     for args in [
         vec!["--help"],
@@ -202,7 +203,7 @@ fn both_names_print_the_same_output() {
         vec!["pr-self-audit-check"],
     ] {
         let a = run(MOAI, &args, b"");
-        let b = run(MOAI_CLI, &args, b"");
+        let b = run(&moai_cli, &args, b"");
         assert_eq!(a.status.code(), b.status.code(), "{args:?}");
         // Since #3004 P1 the two names print the very same bytes, no name swapped.
         assert_eq!(text(&a.stdout), text(&b.stdout), "{args:?} stdout");
@@ -211,7 +212,7 @@ fn both_names_print_the_same_output() {
     // The usage line names `moai` whichever name ran (#3004 AC-1).
     let help = text(&run(MOAI, &["--help"], b"").stdout);
     assert!(help.contains("Usage: moai <command>"), "{help}");
-    let help = text(&run(MOAI_CLI, &["--help"], b"").stdout);
+    let help = text(&run(&moai_cli, &["--help"], b"").stdout);
     assert!(help.contains("Usage: moai <command>"), "{help}");
     assert!(!help.contains("moai-cli"), "{help}");
 }
@@ -252,9 +253,9 @@ fn moai_beside_the_same_build_reads_the_moai_cli_receipt() {
         "the hard link is the same installation"
     );
 
-    // A different build named `moai` beside it keeps its own identity.
+    // A `moai` of other bytes beside it keeps its own identity.
     std::fs::remove_file(&moai).unwrap();
-    common::copy_executable(std::path::Path::new(MOAI), &moai);
+    common::other_bytes_of_this_build(&moai);
     assert_ne!(std::fs::read(&moai).unwrap(), std::fs::read(&cli).unwrap());
     assert_eq!(inspect(&moai)["self"]["state"], "unrecorded");
 }
@@ -288,7 +289,7 @@ fn a_go_moai_first_on_path_is_the_wrong_generation_and_no_hook_is_written() {
             go_log.display()
         ),
     );
-    common::copy_executable(std::path::Path::new(MOAI_CLI), &rust.join("moai"));
+    common::copy_executable(std::path::Path::new(MOAI), &rust.join("moai"));
     let go_first = format!("{}:{}:/usr/bin:/bin", go.display(), rust.display());
     let rust_first = format!("{}:{}:/usr/bin:/bin", rust.display(), go.display());
 

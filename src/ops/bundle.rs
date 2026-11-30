@@ -194,10 +194,11 @@ enum Action {
         /// `host`, `receipt`), copied into `run.json`.
         #[arg(long)]
         self_audit: Option<PathBuf>,
-        /// The built `moai-cli` for the trailer, spec and closure checks (default
-        /// `<CARGO_TARGET_DIR or the worktree's target>/debug/moai-cli`).
+        /// The built binary for the trailer, spec and closure checks (default
+        /// `<CARGO_TARGET_DIR or the worktree's target>/debug/<name>`, the binary the branch's
+        /// `Cargo.toml` declares: `moai`).
         #[arg(long)]
-        moai_cli: Option<PathBuf>,
+        moai: Option<PathBuf>,
         /// The Python for the unittest discovery.
         #[arg(long, default_value = "python3")]
         python: String,
@@ -349,7 +350,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             branch,
             out,
             self_audit,
-            moai_cli,
+            moai,
             python,
             slot_dir,
             max,
@@ -368,7 +369,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 branch: &branch,
                 out: out.as_deref(),
                 self_audit: self_audit.as_deref(),
-                moai_cli: moai_cli.as_deref(),
+                moai: moai.as_deref(),
                 python: &python,
                 slot_dir: slot_dir.as_deref(),
                 max,
