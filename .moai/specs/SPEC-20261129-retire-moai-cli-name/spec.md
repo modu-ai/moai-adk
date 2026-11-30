@@ -148,7 +148,7 @@ approval:
 - 승인된 `SPEC-20261121-path-root-moai-default` 의 AC-6 은 상태줄이 `path/moai-cli` 를 부른다고 적어요. 그 SPEC 은 고치지 않아요. `path/moai-cli` 만 있는 HOME 에서는 계속 맞지만, 런처가 하나도 없을 때 보여 주는 이름은 `path/moai` 로 바뀌어서 그 AC 의 테스트(`tests/path_root_direct_sites.rs`) 기대를 고쳐요.
 - `docs/design-review/appendix/operations/go_settings_plan.md` 는 상태줄이 `path/moai-cli` 를 부른다고 적어요. D-4 가 `docs/design-review/` 를 그대로 두기로 해서 고치지 않고, 조각 B 뒤에는 그 글이 코드와 어긋나요.
 - `docs/design-review/appendix/operations/bundle.md` 는 `bundle verify` 의 옵션을 `--moai-cli` 로, 빌드 명령을 `--bin moai-cli` 로 적어요. D-4 와 forbidden 대로 고치지 않고(`tests/bundle_verify_cli.rs` 의 문서 테스트도 그 글을 읽어요), 조각 B 뒤에는 그 글이 코드와 어긋나요.
-- `docs/release-checklist.md` 는 D-4 의 두 목록 어디에도 없어요. 릴리스 workflow 가 실행 파일 두 개를 확인한다고 적고, 지난 확인 기록에 `release/moai-cli` 명령이 남아 있어요. 이 SPEC 의 쓰기 목록 밖이라 고치지 않았고, 조각 B 뒤에는 앞의 설명이 코드와 어긋나요.
+- `docs/release-checklist.md` 는 개정 4 에서 D-4 의 고칠 목록에 들어갔어요. SBOM 파일 이름 `moai-cli.cdx.xml` 이 남은 줄(69·70·100·101·109·131행 부근)은 명령 꼴(D-8)이 아니라 고치지 않았어요. 패키지 이름을 바꾼 뒤의 산출 파일 이름은 확인하지 않았고(`cargo cyclonedx` 미설치), 맞다면 재현 블록의 `mv moai-cli.cdx.xml …` 단계가 실패해요. 2026-11-09 의 실행 기록은 `moai-cli.cdx.xml` 이고 cargo-cyclonedx 0.5.10 README 는 기본 산출이 `bom.xml` 이라고 적어서 두 출처가 서로 달라요. 태그 이름 줄은 부모 SPEC 의 조각 11 에 남아요.
 - `INSTALL_DIR` 로 링크를 다른 폴더에 둔 설치는 상태 폴더의 `path/` 에 런처가 없어서 지금처럼 `held` 예요.
 - 조각 B 뒤에 착지한 `SPEC-20261130-windows-target-check` 의 tip 을 머지할 때 두 가지를 고쳤어요. `tests/check_affected_windows.rs` 의 픽스처는 `Cargo.toml` 이 없어서 요약에 `names=unreadable` 이 붙었고, `Fixture::new` 가 없을 때 `[package]` 만 있는 파일을 넣게 했어요(단언은 그대로, 리더가 카드 범위를 넓힘). 조각 B 의 테스트 픽스처 `name_fixture`(`src/check_affected.rs`)는 unix 전용 도우미를 불러 Windows 대상 lint 가 컴파일에서 실패했고, 자기 `git` 도우미로 저장소를 만들게 했어요.
 
@@ -173,7 +173,7 @@ approval:
 
 - AC-1: met — `cargo test --locked --test install_cli ac1_ -- --nocapture` 1 passed
 - AC-2: met — `cargo test --locked --test bin_names_cli -- --nocapture` 14 passed
-- AC-3: met — `cargo test --locked --test shipped_text_never_runs_moai_cli -- --nocapture` 3 passed. 조각 A 에서 놓친 `<…>` 자리의 하위 명령(감사 노트 11481)은 실패하는 테스트를 먼저 보고(RED 커밋 `9121bb7c4c`) 릴리스 노트와 함께 고쳤어요
+- AC-3: met — `cargo test --locked --test shipped_text_never_runs_moai_cli -- --nocapture` 3 passed. 조각 A 에서 놓친 `<…>` 자리의 하위 명령(감사 노트 11481)은 실패하는 테스트를 먼저 보고(RED 커밋 `9121bb7c4c`) 릴리스 노트와 함께 고쳤어요. 개정 4 에서 `docs/release-checklist.md` 를 스캔에 더했고(RED 커밋 `74ab9e3152`, 네 줄 실패), head `0e077d4c24` 에서 다시 3 passed
 - AC-4: met — `cargo test --locked --test shipped_text_never_runs_moai_cli cargo_names_are_moai -- --nocapture` 1 passed
 - AC-5: met — `cargo test --locked --lib binary_name_follows_the_checked_tree -- --nocapture` 1 passed
 - AC-6: met — `cargo test --locked --lib nextest_ids_of_both_names -- --nocapture` 1 passed
@@ -183,7 +183,7 @@ approval:
 - AC-10: not_run — 조각 C
 - AC-11: met — `moai spec check SPEC-20261129-retire-moai-cli-name` 오류 0, 경고 0
 - AC-12: met — `cargo test --locked --test bundle_verify_cli -- --nocapture` 19 passed
-- AC-13: met — `cargo test --locked --test update_version_folders sibling_name_ -- --nocapture` 4 passed
+- AC-13: met — `cargo test --locked --test update_version_folders sibling_name_ -- --nocapture` 6 passed (head `0e077d4c24`). 조각 B 에서는 본 스킬 기록만 읽었고 `moai-html-report` 기록은 빠져 있었어요(원장 노트 11623·11631). 실패하는 테스트를 먼저 보고 고쳤어요(`81a5961bc9`)
 - AC-14: met — `cargo test --locked --test go_settings_cli launcher_named_moai_ -- --nocapture` 5 passed
 
 카드 기준 1 의 "런처가 `bin/moai` 만으로 돌아요" 는 `cargo test --locked --test update_switch_cli ac9_` 1 passed 로도 확인했어요.
