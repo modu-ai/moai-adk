@@ -142,6 +142,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write (개정 6, 사용자 선택 노트 11514·11519): `src/ledger/open.rs`(`check_home_ready` 와 `check_ready` 의 거절 글에 안내 한 줄), `src/ledger/mod.rs`(링크 거절 문장 뒤에 그 줄을 보이는 데 필요한 만큼). 거절 대상, 오류 코드, 종료 코드는 바꾸지 않아요. 테스트는 `tests/home_write_cli.rs`.
 - write (개정 7, 사용자 선택 노트 11525): `src/tidy/apply.rs`, `src/tidy/restore.rs`(검사), `tests/home_tidy_cli.rs`(거절 세대로 판정되는 픽스처를 의도해서 고침), `src/apply.rs`, `src/agents.rs`, `src/profile.rs`, `src/generation.rs`, `src/github_templates.rs`, `src/project_ci_plan.rs`(전환 저장소에 쓰는 apply 의 첫 변경 앞 검사), `src/forge/outbox.rs`(쓰기 길의 검사). 사용자가 고른 것은 "영수증과 outbox 에 검사"이고 파일 목록은 이 레인이 코드를 읽어 정했어요.
 - write (조각 4 와 개정 7 을 구현하며 더함): `src/forge/report.rs`(REQ-32·REQ-33: 첫 outbox 저장 전에 프로젝트 파일을 써요), `tests/worktree_gc_apply.rs`(REQ-35·REQ-36)는 카드 범위를 넓혔고 리더가 노트 11581 에서 확인했어요. 거절 HOME 이 되는 픽스처와 읽기 스캔 예외 행 때문에 `tests/home_state_retire_cli.rs`, `tests/process_scan_snapshot_cli.rs`, `tests/reports_move_cli.rs`, `tests/repo_scans_table.rs` 도 카드 범위에 더했어요.
+- write (재리뷰 FAIL 수리, 리더 결정 노트 11649): `src/launcher_init.rs`(첫 실행 영수증 저장소를 첫 쓰기 앞에서 검사), `src/main.rs`(`launch` 의 role flag 이름 선점을 초기화 앞에서 검사). `tests/home_write_cli.rs` 는 위 줄에 있어요. D-9 와 REQ-32·REQ-33 을 지키려는 파일 추가이고 요구사항·AC·Decisions·forbidden 은 바꾸지 않았어요.
 - read-only: `src/state_root.rs`, `src/home_root.rs`, `src/home_state.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`
 - forbidden: `src/key_vault.rs`, `src/update_keys.rs`
 
