@@ -80,8 +80,18 @@ jobs:
           # -e a failing parse would stop the step before the failure is posted (B1). `-s`
           # reads the whole file and only exactly one document is an answer: without it jq
           # prints the first document's value even when more or garbage follows.
-          state=$(jq -rs 'if length == 1 and .[0].ok == true then .[0].result.state // empty else empty end' "$result_file") || true
-          comment=$(jq -rs 'if length == 1 then (.[0].result.comment // empty) | select(. != 0 and . != "") | "#issuecomment-\(.)" else empty end' "$result_file") || true
+          # jq alone also reads a pass out of an answer that holds a NUL byte, starts with a
+          # byte order mark or is not UTF-8, so such an answer is not handed to it.
+          readable() {
+            [ "$(LC_ALL=C tr -d '\000' < "$result_file" | wc -c)" -eq "$(wc -c < "$result_file")" ] &&
+              [ "$(head -c 3 "$result_file")" != $'\xef\xbb\xbf' ] &&
+              iconv -f UTF-8 -t UTF-8 "$result_file" > /dev/null 2>&1
+          }
+          state="" comment=""
+          if readable; then
+            state=$(jq -rs 'if length == 1 and .[0].ok == true then .[0].result.state // empty else empty end' "$result_file") || true
+            comment=$(jq -rs 'if length == 1 then (.[0].result.comment // empty) | select(. != 0 and . != "") | "#issuecomment-\(.)" else empty end' "$result_file") || true
+          fi
           if [ -z "$state" ]; then
             gh api -X POST "repos/$REPO/statuses/$PR_HEAD" -f state=failure -f context=moai/audit -f "target_url=https://github.com/$REPO/pull/$PR_NUMBER" -f description="audit gate error"
             echo "audit-gate run failed; moai/audit failure posted" >&2

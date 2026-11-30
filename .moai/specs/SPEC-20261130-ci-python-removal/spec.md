@@ -259,10 +259,11 @@ head `afb85227d88d1f8e42754cad200ac3c873cd7a9d`(NeXT `bfb7d7e8b388` 머지 뒤)�
 | WorkflowContractTest: scope_steps_pass_rename_sources (1) | 버렸어요: diff 로 범위를 정하는 단계가 없어요 |
 | CiDecideScriptTest: push_and_dispatch_get_the_full_matrix (1) | R `push_and_dispatch_keep_the_full_matrix` |
 | CiDecideScriptTest: a_platform_sensitive_pr_gets_macos, a_plain_pr_stays_linux_only, a_broken_classifier_falls_back_to_the_full_matrix, a_truncated_files_api_answer_falls_back_to_the_full_matrix, an_empty_files_api_answer_falls_back_to_the_full_matrix, a_broken_files_api_falls_back_to_the_full_matrix, a_rename_serves_both_paths_from_the_jq, the_truncation_guard_counts_api_items_not_path_lines, a_failed_files_call_falls_back_in_the_runner_shell, a_failed_item_count_call_falls_back_in_the_runner_shell, a_failed_total_call_falls_back_in_the_runner_shell (11) | 버렸어요: PR 은 늘 전체 matrix 이고 API 를 부르지 않아요. R `an_ordinary_pull_request_gets_the_full_matrix_and_no_windows_flag`, W `scope_the_targets_job_asks_no_classifier` |
-| CiWorkflowMatrixContractTest: targets_job_decides_the_matrix, check_consumes_the_targets_output, full_matrix_literal_lives_in_targets (3) | G `rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg`, `rc_ci_runs_the_supported_targets_and_fails_when_any_fails`, `ci_targets_decide_scope_from_the_base_commit_pinned_text` |
-| CiWorkflowMatrixContractTest: aggregate_ci_name_and_needs_unchanged (1) | G `rc_ci_runs_the_supported_targets_and_fails_when_any_fails`, `rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict`. 지운 사례의 `needs` 는 지금 글보다 낡았어요 |
+| CiWorkflowMatrixContractTest: targets_job_decides_the_matrix, check_consumes_the_targets_output, full_matrix_literal_lives_in_targets (3) | G `rc_ci_hands_the_decided_matrix_from_targets_to_check`(job 출력 `matrix` 가 decide 단계 출력, 그 출력을 읽는 곳 1번, 전체 목록 1번), `rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg`(`include` 식과 전체 목록 내용), `rc_ci_runs_the_supported_targets_and_fails_when_any_fails`(`needs: [targets]`). 버렸어요: `macos_needed` 라는 글(D-2) |
+| CiWorkflowMatrixContractTest: aggregate_ci_name_and_needs_unchanged (1) | G `rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch`(`ci` job 이름), `rc_ci_runs_the_supported_targets_and_fails_when_any_fails`, `rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict`. 지운 사례의 `needs` 는 지금 글보다 낡았어요 |
 | CiWorkflowMatrixContractTest: windows_build_still_push_only (1) | G `rc_ci_moves_the_full_matrix_after_merge_without_cancelling_it`, R `the_build_job_runs_on_a_release_pull_request_and_as_before_after_a_merge`. 지운 사례의 `if` 는 지금 글보다 낡았어요 |
-| CiWorkflowMatrixContractTest: targets_paths_come_from_the_files_api, decide_script_classifies_only_pull_requests (2) | 버렸어요: 경로를 읽지도 분류하지도 않아요 |
+| CiWorkflowMatrixContractTest: targets_paths_come_from_the_files_api (1) | 버렸어요: 경로를 읽지 않아요 |
+| CiWorkflowMatrixContractTest: decide_script_classifies_only_pull_requests (1) | 분류는 버렸어요. 남는 보호: R `push_and_dispatch_keep_the_full_matrix`(이벤트가 release 판정을 갈라요), G `ci_targets_decide_scope_from_the_base_commit_pinned_text`(`github.event_name`), G `rc_ci_hands_the_decided_matrix_from_targets_to_check`(`targets` 가 base 커밋을 체크아웃) |
 | CiWorkflowMatrixContractTest: decide_script_pins_its_fail_safe_branches (1) | G `ci_targets_decide_scope_from_the_base_commit_pinned_text`: `matrix` 대입은 `matrix="$full"` 하나뿐이에요 |
 
 ### 지운 스크립트와 다른 점
@@ -271,6 +272,6 @@ head `afb85227d88d1f8e42754cad200ac3c873cd7a9d`(NeXT `bfb7d7e8b388` 머지 뒤)�
 - 후보 요약은 문자열이 아닌 값을 JSON 표기로 적어요(Python 은 `True`·`{'a': 1}` 같은 Python 표기). 판정은 같아요.
 - superseded: 라이브 API 답의 job 이 객체가 아니거나 이름이 문자열이 아니면 종료 2 예요(Python 은 비정상 종료). 정수가 아닌 job id 도 종료 2 예요. `--jobs-file` 의 같은 입력은 `state=fail`, 종료 0 이에요.
 - `--jobs-file` 의 `NaN` 같은 JSON 이 아닌 값은 읽기 실패예요.
-- `audit-gate.yml` 은 `ok` 가 JSON `true` 이고 문서가 정확히 하나일 때만 state 를 읽어요.
+- `audit-gate.yml` 은 `ok` 가 JSON `true` 이고 문서가 정확히 하나일 때만 state 를 읽어요. NUL 바이트가 있거나 BOM 으로 시작하거나 UTF-8 이 아닌 답은 `jq` 에 넘기지 않고 failure 예요(`jq` 만으로는 셋 다 pass 가 읽혀요).
 - 후보 판정이 FAIL 이면 `moai` 의 실패 봉투 메시지에 Markdown 이 담겨요.
 - API 는 `gh api -X GET -i <url>` 꼴로 읽어요(`GhTransport`).

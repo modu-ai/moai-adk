@@ -1182,6 +1182,62 @@ fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg() {
     );
 }
 
+/// The one matrix the decide step writes reaches `check`: the job output is that step's output,
+/// the full list is written once in the file and the output is read once.
+fn matrix_handed_to_check(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    is_text(
+        file,
+        &flow,
+        "jobs.targets.outputs.matrix",
+        "${{ steps.decide.outputs.matrix }}",
+    )?;
+    full_matrix(file, text)?;
+    for once in [
+        "fromJSON(needs.targets.outputs.matrix)",
+        "{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"}",
+    ] {
+        let found = text.matches(once).count();
+        need(
+            found == 1,
+            file,
+            format!("{found} times, not once: `{once}`"),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn rc_ci_hands_the_decided_matrix_from_targets_to_check() {
+    holds(
+        CI,
+        &repo(CI),
+        matrix_handed_to_check,
+        &[
+            (
+                "matrix: ${{ steps.decide.outputs.matrix }}",
+                "matrix: '[{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"}]'",
+                "`jobs.targets.outputs.matrix`",
+            ),
+            (
+                "runs-on: ${{ matrix.runner }}",
+                "runs-on: ${{ matrix.runner }} # fromJSON(needs.targets.outputs.matrix)",
+                "2 times, not once: `fromJSON",
+            ),
+            (
+                "release=false\n",
+                "release=false\n          # {\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"}\n",
+                "2 times, not once: `{",
+            ),
+            (
+                "ref: ${{ github.event.pull_request.base.sha }}",
+                "ref: ${{ github.event.pull_request.head.sha }}",
+                "lost its base checkout",
+            ),
+        ],
+    );
+}
+
 fn rest_leg_build_and_summary_rows(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.check.steps")?;
@@ -3069,6 +3125,7 @@ fn text_rules() -> Vec<TextRule> {
         on(CI, nextest_is_pinned),
         on(LOCAL_CHECK, check_set_runs_nextest_and_doc_tests),
         on(CI, two_legs_per_target),
+        on(CI, matrix_handed_to_check),
         on(CI, rest_leg_build_and_summary_rows),
         on(CI, supported_targets_all_count),
         on(CI, superseded_verdict),

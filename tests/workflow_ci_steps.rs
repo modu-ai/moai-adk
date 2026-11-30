@@ -1414,14 +1414,16 @@ fn smoke_problems(text: &str) -> Vec<&'static str> {
     let smoke = &all[own];
     let run = script_of(smoke);
     let mut found = Vec::new();
-    // "After the check set" is read by order, not by one step's name.
-    let sets: Vec<usize> = (0..all.len())
-        .filter(|&i| {
-            step_name(&all[i]).starts_with("Check set")
-                || script_of(&all[i]).contains("bash tools/local_check.sh")
-        })
-        .collect();
-    if sets.is_empty() || sets.iter().any(|&i| i > own) {
+    // "After the check set" is read by order, not by one step's name: a check set step comes
+    // before this one, and no later step is named so or names the check set script in any form.
+    let named = |s: &Yaml| step_name(s).starts_with("Check set");
+    let before = all[..own]
+        .iter()
+        .any(|s| named(s) || script_of(s).contains("bash tools/local_check.sh"));
+    let after = all[own + 1..]
+        .iter()
+        .any(|s| named(s) || script_of(s).contains("tools/local_check.sh"));
+    if !before || after {
         found.push("smoke step is not after the check set");
     }
     if word(smoke, &["if"]) != Some(FULL_ONLY) {
@@ -1525,15 +1527,18 @@ fn smoke_the_place_is_read_by_order_not_by_one_name() {
     let renamed = text.replace("      - name: Check set\n", "      - name: Bridge\n");
     assert_ne!(renamed, text);
     assert_eq!(smoke_problems(&renamed), Vec::<&str>::new());
-    let late = format!(
-        "{}      - name: Late bridge\n        run: |\n          bash tools/local_check.sh\n{}",
-        &text[..at.end],
-        &text[at.end..]
-    );
-    assert_eq!(
-        smoke_problems(&late),
-        ["smoke step is not after the check set"]
-    );
+    for call in ["bash tools/local_check.sh", "./tools/local_check.sh"] {
+        let late = format!(
+            "{}      - name: Late bridge\n        run: |\n          {call}\n{}",
+            &text[..at.end],
+            &text[at.end..]
+        );
+        assert_eq!(
+            smoke_problems(&late),
+            ["smoke step is not after the check set"],
+            "{call}"
+        );
+    }
     let none = renamed.replace("bash tools/local_check.sh || failed=1", "true || failed=1");
     assert_ne!(none, renamed);
     assert_eq!(

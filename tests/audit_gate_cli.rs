@@ -215,7 +215,8 @@ fn the_result_names_the_comment_and_the_workflow_posts_the_status() {
 /// to post (state, comment anchor of the target URL, description) and the step's exit code.
 struct Scenario {
     name: &'static str,
-    envelope: &'static str,
+    /// What the gate prints, as bytes: an answer that is not UTF-8 text is a case too.
+    envelope: &'static [u8],
     gate_exit: i32,
     state: &'static str,
     anchor: &'static str,
@@ -228,7 +229,7 @@ const PASS: &str = r#"{"ok":true,"result":{"state":"pass","comment":6822993459}}
 fn posts(name: &'static str, envelope: &'static str, anchor: &'static str) -> Scenario {
     Scenario {
         name,
-        envelope,
+        envelope: envelope.as_bytes(),
         gate_exit: 0,
         state: "success",
         anchor,
@@ -241,7 +242,7 @@ fn posts(name: &'static str, envelope: &'static str, anchor: &'static str) -> Sc
 fn unread(name: &'static str, envelope: &'static str, gate_exit: i32) -> Scenario {
     Scenario {
         name,
-        envelope,
+        envelope: envelope.as_bytes(),
         gate_exit,
         state: "failure",
         anchor: "",
@@ -287,7 +288,7 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
         posts("pass", PASS, "#issuecomment-6822993459"),
         Scenario {
             name: "fail",
-            envelope: r#"{"ok":true,"result":{"state":"fail","comment":6}}"#,
+            envelope: br#"{"ok":true,"result":{"state":"fail","comment":6}}"#,
             gate_exit: 1,
             state: "failure",
             anchor: "#issuecomment-6",
@@ -296,7 +297,7 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
         },
         Scenario {
             name: "missing",
-            envelope: r#"{"ok":true,"result":{"state":"missing","comment":null}}"#,
+            envelope: br#"{"ok":true,"result":{"state":"missing","comment":null}}"#,
             gate_exit: 1,
             state: "failure",
             anchor: "",
@@ -347,6 +348,21 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
             "{\"ok\":true,\"result\":{\"state\":\"pass\"}}\n{\"ok\":true,\"result\":{\"state\":\"pass\"}}",
             0,
         ),
+        // `jq` alone reads a pass out of each of the three answers below.
+        unread(
+            "a NUL byte and more after the answer",
+            "{\"ok\":true,\"result\":{\"state\":\"pass\",\"comment\":5}}\0garbage",
+            0,
+        ),
+        unread(
+            "a byte order mark",
+            "\u{feff}{\"ok\":true,\"result\":{\"state\":\"pass\",\"comment\":5}}",
+            0,
+        ),
+        Scenario {
+            envelope: b"{\"ok\":true,\"result\":{\"state\":\"pass\",\"note\":\"\xff\"}}",
+            ..unread("bytes that are not UTF-8", "", 0)
+        },
     ];
     for Scenario {
         name,
