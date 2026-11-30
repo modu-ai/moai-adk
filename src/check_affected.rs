@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 mod tmp;
+mod windows;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -2117,6 +2118,7 @@ pub fn plan_steps(
     match &facts.stack {
         Stack::Rust => {
             let mut planned = steps(sel, &facts.present, range, runner, threads);
+            windows::plan(&mut planned, facts);
             // The ledger tests are the first heavy step, so a hand-kept table that was not
             // updated stops the run before `clippy` and `test` (SPEC-20261125-check-fast-and-fix
             // REQ-5, REQ-7). An end-line violation is a cheap step before it.
@@ -3409,6 +3411,7 @@ fn run_measured(
     let mut runner: Option<Runner> = None;
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
+    let mut windows_not_run = false;
     for i in 0..planned.len() {
         // A refused slot gives its code to every heavy step, so no stop lies between them (REQ-7).
         if !keep_going && i >= cheap && refused.is_none() {
@@ -3448,10 +3451,27 @@ fn run_measured(
             i + 1,
             s.label.replace([':', '/'], "_")
         ));
+        // With the slot held, the Windows lint asks for its target and writes its stand-ins
+        // before it starts; a refused slot keeps the arm below and asks nothing.
+        let mut stand_ins = Vec::new();
+        let mut stand_ins_refused = false;
+        if s.label == windows::LABEL && held.is_some() {
+            match windows::prepare(dir, &target, &log) {
+                windows::Prepared::Ready(vars) => stand_ins = vars,
+                windows::Prepared::Refused => stand_ins_refused = true,
+                windows::Prepared::NotRun(reason) => {
+                    records.push(windows::not_run_record(s, &log, &reason));
+                    windows_not_run = true;
+                    continue;
+                }
+            }
+        }
         let code = match (&s.report, s.heavy, &held, refused) {
             (Some(lines), _, _, _) => run_report(lines, &log),
+            (None, true, Some(_), _) if stand_ins_refused => 1,
             (None, true, Some((h, slots)), _) => {
                 let mut extra = vec![(crate::heavy_slot::SLOT_FD_ENV, h.env_value())];
+                extra.extend(stand_ins);
                 if let Some(jobs) = build_jobs(*slots) {
                     extra.push(("CARGO_BUILD_JOBS", jobs));
                 }
@@ -3535,6 +3555,11 @@ fn run_measured(
         ),
         base_given.as_deref(),
     );
+    let line = if windows_not_run {
+        windows::with_not_run(line)
+    } else {
+        line
+    };
     // SPEC-20261125-check-affected-rerun REQ-7, REQ-9, REQ-12: the FLAKY names of this run's test
     // step go to `flaky.txt` and the ledger, and the summary names what the run continued.
     let flaky = if results.iter().any(|(label, _)| label == "test") {
