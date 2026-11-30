@@ -16,8 +16,9 @@
 //! batch at that head and the heads after it are reported as not run. A join candidate is landed
 //! with its audited head named, so the verdict of the audited head covers it.
 //!
-//! A head whose card names no SPEC takes part only below tier 2 ([`below_tier_two`],
-//! SPEC-20261129-batch-lands-specless-heads); its join commit is named for the head alone.
+//! A head whose card names no SPEC takes part only below tier 2 and while the tip does not hold it
+//! ([`below_tier_two`], SPEC-20261129-batch-lands-specless-heads); its join commit is named for the
+//! head alone.
 //!
 //! Who may call it, what a run covers and when it gives up (SPEC revision 3):
 //!
@@ -161,14 +162,20 @@ fn attach_specs(
     Ok((kept, dropped))
 }
 
-/// Whether the head of a card with no SPEC may join a batch: no verdict record of the card states
-/// tier 2 (whatever its head, reviewer or answer), and the head changes no tier 2 floor path since
-/// it left `tip`, by the floor rule of the landing. A verdict row or a changed path that cannot be
-/// read answers no.
+/// Whether the head of a card with no SPEC may join a batch: `tip` does not hold it yet, no verdict
+/// record of the card states tier 2 (whatever its head, reviewer or answer), and the head changes no
+/// tier 2 floor path since it left `tip`, by the floor rule of the landing. A verdict row or a
+/// changed path that cannot be read answers no.
 // @cc:careful read once, when the batch starts: a tier 2 verdict recorded while the check runs is
-// not seen (a new FAIL still stops the landing), and a head the tip already holds changes no path
-// since the tip.
+// not seen (a new FAIL still stops the landing). A head the tip already holds is refused because the
+// range from the tip to it is empty, so a floor path it changed would read as no change at all.
 fn below_tier_two(project: &Path, conn: &Connection, card_id: i64, tip: &str, head: &str) -> bool {
+    if matches!(
+        landed::contained(project, head, tip),
+        Ok(Containment::Inside) | Err(_)
+    ) {
+        return false;
+    }
     let rows = conn.query_row(
         "SELECT count(*) FROM event WHERE card_id = ?1 AND kind = ?2",
         rusqlite::params![card_id, workflow::VERDICT_KIND],
