@@ -54,6 +54,13 @@ fn set_integ(w: &World, tip: &str) {
     git(&w.project, &["update-ref", "refs/heads/integ", tip]);
 }
 
+/// A tier 0 PASS of `head` that cites no receipt: [`World::pass`] with the receipt taken out.
+fn pass_without_receipt(w: &World, card: &str, head: &str) {
+    let mut payload = w.verdict(head, "pass", 0);
+    payload["receipt"] = Value::Null;
+    w.verdict_row(card, &payload);
+}
+
 fn file_on_integ(w: &World, path: &str) -> String {
     git(&w.project, &["show", &format!("{}:{path}", w.integ())])
 }
@@ -159,7 +166,7 @@ fn card_land_refuses_a_floor_change_one_merge_base_hides() {
         let w = World::new();
         let card = w.review_card("apps/two/");
         let (tip, head) = criss_cross(&w, hidden);
-        w.pass(&card, &head);
+        pass_without_receipt(&w, &card, &head);
         let (code, answer) = land(&w, &card, &tip, &head);
         assert_ne!(code, Some(0), "hidden={hidden}: {answer}");
         assert!(answer.contains("tier 2"), "hidden={hidden}: {answer}");
@@ -178,7 +185,7 @@ fn land_batch_drops_a_floor_change_one_merge_base_hides() {
         let named = w.review_card("apps/named/");
         let (_tip, head) = criss_cross(&w, hidden);
         let other = w.lane("notes/named.md", "ok\n");
-        w.pass(&card, &head);
+        pass_without_receipt(&w, &card, &head);
         w.pass(&named, &other);
         let check = w.script("check.sh", CHECK);
         let r = result(&w.batch(&[(&card, &head), (&named, &other)], &check));
@@ -197,7 +204,7 @@ fn card_land_refuses_a_floor_change_a_tip_rename_carries() {
     let w = World::new();
     let card = w.review_card("apps/two/");
     let (tip, head) = renamed_to_floor(&w);
-    w.pass(&card, &head);
+    pass_without_receipt(&w, &card, &head);
     let (code, answer) = land(&w, &card, &tip, &head);
     assert_ne!(code, Some(0), "{answer}");
     assert!(answer.contains("tier 2"), "{answer}");
@@ -213,7 +220,7 @@ fn a_continuation_head_is_judged_by_the_merge_base_git_names() {
         let w = World::new();
         let card = w.review_card("apps/two/");
         let (tip, head) = continuation(&w, names_t1);
-        w.pass(&card, &head);
+        pass_without_receipt(&w, &card, &head);
         let (code, answer) = land(&w, &card, &tip, &head);
         if names_t1 {
             assert_eq!(code, Some(0), "{answer}");
