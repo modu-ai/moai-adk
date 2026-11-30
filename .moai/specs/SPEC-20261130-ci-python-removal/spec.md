@@ -103,10 +103,17 @@ approval:
 - write: `src/gate_ci_superseded.rs`, `src/gate_candidate_summary.rs`, `src/ops/gate_ci_superseded.rs`, `src/ops/gate_candidate_summary.rs`
 - write: `docs/design-review/appendix/operations/gate_ci_superseded.md`, `docs/design-review/appendix/operations/gate_candidate_summary.md`, `docs/design-review/appendix/operations/check.md`, `docs/ci-rc-ci-spec.md`
 - write: `tests/workflow_ci_steps.rs`, `tests/audit_gate_cli.rs`, `tests/card/release_pr_three_os.rs`, `tests/test_area_layout.rs`, `tests/review_checklist_cli.rs`, `tests/fixtures/ci_superseded/`
+- write: `src/main.rs`(새 gate 명령의 종료 코드 매핑), `tests/fixtures/state_folder_literals/allow.tsv`(지우는 테스트의 행)
+- write: `tests/card/github_workflow_rules.rs`, `tests/card/github_yaml_read.rs`(선행 조각 테스트의 핀과 뮤턴트 후속), `docs/later.md`
 - write: `tools/protected_checks.json`, `tools/review_checklist.json`, `docs/rule-history.md`
 - write: `.moai/specs/SPEC-20261130-ci-python-removal/`
 - write (line lease): `src/lib.rs`, `src/help.rs`, `tests/fixtures/help/*.txt`, `tools/repo_scans.json`
 - forbidden: `.github/workflows/check-guard.yml`, `tools/check_guard.py`, `.github/workflows/moai-label-sync.yml`, `.github/workflows/release.yml`, `tools/local_check.sh`, `skills/**`
+
+## Docs
+
+- `moai` 에 `gate-ci-superseded`·`gate-candidate-summary` 두 명령이 더해져요(이 저장소의 CI 가 불러요). 운영 문서는 `docs/design-review/appendix/operations/` 의 두 파일이에요.
+- CI 는 늘 전체 matrix 와 전체 검사를 해요. `docs/ci-rc-ci-spec.md` 를 고쳐요.
 
 ## Plan
 
