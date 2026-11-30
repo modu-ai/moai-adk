@@ -139,7 +139,7 @@ CI 조각(`SPEC-20261130-ci-python-removal`)보다 먼저 해요. `tests/github_
 
 ## Docs
 
-none: 저장소 내부 테스트를 Rust 로 옮기는 일이라 제품의 동작·명령·출력은 바뀌지 않아요. 고친 저장소 문서는 `.github/moai/README.md`(로컬 확인이 `cargo test --test card` 명령을 안내해요), `docs/github-inventory-rc1.md`(수집기를 지운 기록), `docs/rule-history.md`(핀의 파일 이름), `docs/later.md`(한 줄)예요.
+none: 저장소 내부 테스트를 Rust 로 옮기는 일이라 제품의 동작·명령·출력은 바뀌지 않아요. 고친 저장소 문서는 `.github/moai/README.md`(로컬 확인이 `cargo test --test card` 명령을 안내해요), `docs/github-inventory-rc1.md`(수집기를 지운 기록), `docs/rule-history.md`(핀의 파일 이름), `docs/later.md`(두 줄: 낡은 테스트 이름, D-6 틈)예요.
 
 ## Result
 
