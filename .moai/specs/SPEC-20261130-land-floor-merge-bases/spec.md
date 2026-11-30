@@ -95,3 +95,23 @@ Rule 1: exactly one `shall` per requirement line.
 | D-2 | `floor_tier` 함수의 뜻은 바꾸지 않고 `judge_pass` 에서 더해요 | 레인 결정. `card submit`, specless 배치 판정, `tests/gate_registry_tier.rs` 가 같은 함수를 써요 | 해당 없음 |
 | D-3 | `card submit`, `bundle check`, CI audit-gate, SPEC 없는 head 의 배치 통과 판정은 이 SPEC 에서 바꾸지 않아요. tip 의 파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 도 `no_spec` 으로 빼지 않아요 | 승인 질문에 함께 밝힌 기본값. `card land` 는 지금도 SPEC 이 없다는 이유로는 tier 2 head 도 거절하지 않아요(`src/card/spec_link.rs:114`, receipt·리뷰어 규칙은 그대로) | 후속 카드로 넓혀요 |
 | D-4 | `release-audit-summary` 는 랜딩과 같은 판정을 계속 써요. 지난 랜딩 가운데 랜딩이 쓴 변경 때문에 새로 거절되는 것은 요약에 `NONE` 으로 나오고, 그 릴리스의 audit-gate 가 멈춰요 | 승인 질문에 함께 밝힌 기본값. 요약은 `card land` 의 규칙으로 판정해요(`src/release_audit_summary.rs:799`) | 요약이 옛 규칙을 쓰게 갈라요 |
+
+## Result
+
+구현 커밋 `e349483ecf`(2026-11-30 UTC). `judge_pass` 가 브랜치를 옮기고 후보가 audited head 가 아닐 때, 후보의 첫 부모에서 후보까지를 `floor_tier` 로 한 번 더 재요.
+
+- AC-1: met — `card_land_refuses_a_floor_change_one_merge_base_hides` 통과(1 passed). 수리 전에는 실패했어요.
+- AC-2: met — `land_batch_drops_a_floor_change_one_merge_base_hides` 통과(1 passed). 수리 전에는 실패했어요.
+- AC-3: met — `card_land_refuses_a_floor_change_a_tip_rename_carries` 통과(1 passed). 수리 전에는 실패했어요.
+- AC-4: met — `a_continuation_head_is_judged_by_the_merge_base_git_names` 통과(1 passed). 사례 3 과 4 의 답이 수리 전과 같아요.
+- AC-5: met — `land_batch_does_not_judge_a_head_by_the_head_before_it` 통과(1 passed). 측정 기준을 tip 으로 바꾼 뮤턴트에서 실패해요.
+- AC-6: met — `card_land_boundary` 14 passed. 골든 파일 두 개는 id 번호를 빼면 줄이 늘기만 했어요(`land_git_calls.txt` 2줄, `land_batch_git_calls.txt` 8줄).
+- AC-7: met — `gate_registry_tier` 31 passed, 고친 줄 없음.
+
+남은 빈틈:
+
+- `card submit`, `bundle check`, CI audit-gate, SPEC 없는 head 의 배치 통과 판정은 merge base 하나로 재는 그대로예요(D-3).
+- tip 의 파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 는 랜딩 판정에서 tier 2 로 재져 receipt 와 다른 리뷰어가 필요해요(코드 읽기, 이 모양의 SPEC 없는 head 테스트는 없어요).
+- `release-audit-summary` 에서 새로 거절될 지난 랜딩의 수는 재지 않았어요.
+- merge base 가 둘 이상인 head 의 실제 빈도는 확인하지 못했어요(워크트리 가드 거절, 카드 노트 11642).
+- Windows 와 Linux 는 안 돌렸어요(not_run).
