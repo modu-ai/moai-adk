@@ -138,6 +138,7 @@ approval:
 - 승인된 `SPEC-20261121-path-root-moai-default` 의 AC-6 은 상태줄이 `path/moai-cli` 를 부른다고 적어요. 그 SPEC 은 고치지 않아요. `path/moai-cli` 만 있는 HOME 에서는 계속 맞지만, 런처가 하나도 없을 때 보여 주는 이름은 `path/moai` 로 바뀌어서 그 AC 의 테스트(`tests/path_root_direct_sites.rs`) 기대를 고쳐요.
 - `docs/design-review/appendix/operations/go_settings_plan.md` 는 상태줄이 `path/moai-cli` 를 부른다고 적어요. D-4 가 `docs/design-review/` 를 그대로 두기로 해서 고치지 않고, 조각 B 뒤에는 그 글이 코드와 어긋나요.
 - `docs/design-review/appendix/operations/bundle.md` 는 `bundle verify` 의 옵션을 `--moai-cli` 로, 빌드 명령을 `--bin moai-cli` 로 적어요. D-4 와 forbidden 대로 고치지 않고(`tests/bundle_verify_cli.rs` 의 문서 테스트도 그 글을 읽어요), 조각 B 뒤에는 그 글이 코드와 어긋나요.
+- `docs/release-checklist.md` 는 D-4 의 두 목록 어디에도 없어요. 릴리스 workflow 가 실행 파일 두 개를 확인한다고 적고, 지난 확인 기록에 `release/moai-cli` 명령이 남아 있어요. 이 SPEC 의 쓰기 목록 밖이라 고치지 않았고, 조각 B 뒤에는 앞의 설명이 코드와 어긋나요.
 - `INSTALL_DIR` 로 링크를 다른 폴더에 둔 설치는 상태 폴더의 `path/` 에 런처가 없어서 지금처럼 `held` 예요.
 
 ## Decisions
@@ -157,21 +158,21 @@ approval:
 
 ## Result
 
-조각 A 만 구현했어요 (base `ea20f28f24`). 조각 B 와 C 의 AC 는 아직 하지 않았어요.
+조각 A(base `ea20f28f24`)와 조각 B(base `a41be39e4f`)를 구현했어요. 조각 C 의 AC 는 아직 하지 않았어요. 아래는 head `20e73fda98` 에서 각 AC 의 verify 명령을 적힌 그대로 macOS 에서 실행한 결과예요. Windows 와 Linux 에서는 실행하지 않았어요.
 
-- AC-1: met — `cargo test --locked --test install_cli` 16 passed (`ac1_an_archive_with_both_files_installs_bin_moai_alone` 포함)
-- AC-2: met — `cargo test --locked --test bin_names_cli` 14 passed (`ac5_only_moai_…`, `ac8_a_name_left_in_place_is_listed_and_never_touched` 포함)
-- AC-3: not met — `cargo test --locked --test shipped_text_never_runs_moai_cli` 는 1 passed 였지만(RED 커밋 `cbfb2e37c6`, 뮤턴트 둘 모두 exit 101) `docs/release-notes/2026.11.0-rc.1.md` 9 줄에 `moai-cli <subcommand>` 가 남아 있어요. 스캔이 `<…>` 자리의 하위 명령을 놓쳐요(감사 노트 11481). 조각 B 에서 고쳐요
-- AC-4: not_run — 조각 B
-- AC-5: not_run — 조각 B
-- AC-6: not_run — 조각 B
-- AC-7: not_run — 조각 B
-- AC-8: not_run — 조각 B
+- AC-1: met — `cargo test --locked --test install_cli ac1_ -- --nocapture` 1 passed
+- AC-2: met — `cargo test --locked --test bin_names_cli -- --nocapture` 14 passed
+- AC-3: met — `cargo test --locked --test shipped_text_never_runs_moai_cli -- --nocapture` 3 passed. 조각 A 에서 놓친 `<…>` 자리의 하위 명령(감사 노트 11481)은 실패하는 테스트를 먼저 보고(RED 커밋 `9121bb7c4c`) 릴리스 노트와 함께 고쳤어요
+- AC-4: met — `cargo test --locked --test shipped_text_never_runs_moai_cli cargo_names_are_moai -- --nocapture` 1 passed
+- AC-5: met — `cargo test --locked --lib binary_name_follows_the_checked_tree -- --nocapture` 1 passed
+- AC-6: met — `cargo test --locked --lib nextest_ids_of_both_names -- --nocapture` 1 passed
+- AC-7: met — `cargo test --locked --test install_cli archive_is_named_moai -- --nocapture` 1 passed
+- AC-8: met — `cargo test --locked --test shipped_text_never_runs_moai_cli build_tools_name_moai -- --nocapture` 1 passed
 - AC-9: not_run — 조각 C
 - AC-10: not_run — 조각 C
 - AC-11: met — `moai spec check SPEC-20261129-retire-moai-cli-name` 오류 0, 경고 0
-- AC-12: not_run — 조각 B
-- AC-13: not_run — 조각 B
-- AC-14: not_run — 조각 B
+- AC-12: met — `cargo test --locked --test bundle_verify_cli -- --nocapture` 19 passed
+- AC-13: met — `cargo test --locked --test update_version_folders sibling_name_ -- --nocapture` 4 passed
+- AC-14: met — `cargo test --locked --test go_settings_cli launcher_named_moai_ -- --nocapture` 5 passed
 
 카드 기준 1 의 "런처가 `bin/moai` 만으로 돌아요" 는 `cargo test --locked --test update_switch_cli ac9_` 1 passed 로도 확인했어요.
