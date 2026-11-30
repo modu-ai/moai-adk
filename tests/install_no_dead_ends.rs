@@ -34,11 +34,13 @@ fn fx() -> Fx {
     Fx { _tmp: tmp, home }
 }
 
-/// `~/.moai-cli/versions/<version>/bin/moai-cli` with its package beside it, and an empty
+/// `<HOME state folder>/versions/<version>/bin/moai-cli` with its package beside it, and an empty
 /// agent source folder `agents/` — the layout an installed version folder has, so `update`
 /// sees the staged package the same way it would after a real install.
 fn install_version(home: &Path, version: &str) -> PathBuf {
-    let folder = home.join(".moai-cli/versions").join(version);
+    let folder = moai_cli::home_root::path(home)
+        .join("versions")
+        .join(version);
     let bin = folder.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(folder.join("agents")).unwrap();
@@ -245,7 +247,7 @@ fn dry_run_reports_pending_role_access_pick() {
         "a fresh HOME reports the pending guarded pick: {v}"
     );
 
-    let config = home.join(".moai-cli/config/launcher.yaml");
+    let config = moai_cli::home_root::path(&home).join("config/launcher.yaml");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(&config, "launcher:\n  role_access: prompt\n").unwrap();
 

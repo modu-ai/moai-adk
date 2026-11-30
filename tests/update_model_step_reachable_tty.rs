@@ -35,12 +35,12 @@ struct Fx {
     exe: PathBuf,
 }
 
-/// A temporary HOME holding `~/.moai-cli/versions/a/bin/moai-cli` with its package beside it
-/// (the release layout), after the installer's scripted `--confirm` has applied everything.
+/// A temporary HOME whose state folder holds `versions/a/bin/moai-cli` with its package beside
+/// it (the release layout), after the installer's scripted `--confirm` has applied everything.
 fn installed_like_the_installer() -> Fx {
     let tmp = TempDir::new().unwrap();
     let home = fs::canonicalize(tmp.path()).unwrap().join("home");
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     fs::create_dir_all(folder.join("agents")).unwrap();
     let exe = folder.join("bin/moai-cli");

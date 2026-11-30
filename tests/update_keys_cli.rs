@@ -273,7 +273,7 @@ fn keys_preview_writes_nothing() {
     assert_eq!(row_for(&p, &f.home.join(GO_GLM))["action"], json!("import"));
     assert_eq!(snapshot(&f.home), before, "the preview wrote under HOME");
     assert!(!shared_entry(&f).exists());
-    assert!(!f.home.join(".moai-cli/vault").exists());
+    assert!(!moai_cli::home_root::path(&f.home).join("vault").exists());
 }
 
 /// AC: the confirmed apply copies the key into the vault (sealed, `0600` in `0700` folders,

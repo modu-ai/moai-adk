@@ -34,13 +34,13 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// A temporary HOME with `~/.moai-cli/versions/a/bin/moai-cli`, the real package beside it and
-/// the agent sources in `agents/` next to `skills/` (#2721).
+/// A temporary HOME whose state folder holds `versions/a/bin/moai-cli`, the real package beside
+/// it and the agent sources in `agents/` next to `skills/` (#2721).
 fn setup() -> (TempDir, PathBuf, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     let exe = folder.join("bin/moai-cli");
     common::copy_executable(Path::new(EXE), &exe);
@@ -209,7 +209,11 @@ fn state(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         }
     }
     let mut out = Vec::new();
-    walk(home, &home.join(".moai-cli/versions"), &mut out);
+    walk(
+        home,
+        &moai_cli::home_root::path(home).join("versions"),
+        &mut out,
+    );
     out.sort();
     out
 }
@@ -769,7 +773,7 @@ fn go_leftovers_are_previewed_outside_the_digest_and_a_confirm_stops_and_moves_n
     );
     assert_eq!(state(&home), before, "the refused update wrote something");
     assert!(home.join(".claude/skills/moai-proven/SKILL.md").is_file());
-    assert!(!home.join(".moai-cli/cleanup").exists());
+    assert!(!moai_cli::home_root::path(&home).join("cleanup").exists());
 }
 
 /// The home part, run by its operations: it retires the Go asset list and registry, and after it

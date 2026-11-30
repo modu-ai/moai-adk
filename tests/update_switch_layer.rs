@@ -76,7 +76,7 @@ impl Home {
     }
 
     fn dir(&self) -> PathBuf {
-        self.root.join(".moai-cli/path")
+        moai_cli::home_root::path(&self.root).join("path")
     }
 
     fn moai(&self) -> PathBuf {
@@ -418,10 +418,10 @@ impl Home {
 #[test]
 fn plan_is_held_for_a_build_not_in_this_state_folders_versions() {
     let _g = gate();
-    // The script's own state folder is the earlier one; `MOAI_DIR` is the other state folder.
+    // The script lies in the HOME state folder; `HOME_STATE_DIR` is the earlier state folder.
     for rel in [
-        format!("{}/versions/a/bin", moai_cli::home_root::MOAI_DIR),
-        format!("{}/other/a/bin", moai_cli::HOME_STATE_DIR),
+        format!("{}/versions/a/bin", moai_cli::HOME_STATE_DIR),
+        format!("{}/other/a/bin", moai_cli::home_root::MOAI_DIR),
     ] {
         let h = Home::new();
         let bin = h.root.join(&rel);
@@ -651,7 +651,7 @@ fn apply_checks_everything_before_the_first_write() {
     let h = Home::new();
     h.rust_launcher();
     let token = h.token();
-    let real = h.root.join(".moai-cli/path-real");
+    let real = h.dir().with_file_name("path-real");
     fs::rename(h.dir(), &real).unwrap();
     symlink(&real, h.dir()).unwrap();
     let e = switch::apply_for(&h.root, &h.exe(), &token, NOW).unwrap_err();
