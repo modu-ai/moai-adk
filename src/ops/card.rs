@@ -1161,7 +1161,10 @@ enum Action {
     /// The command's standard output goes to standard error, so the answer stays one
     /// JSON envelope. A command that exits non-zero or cannot start is refused with its status
     /// named, after the lease gives the paths back. A path given back is free for any card at
-    /// once. If this process is killed while the command runs, the leased paths stay in the
+    /// once. During a lease the scope cap of 64 counts no shared file of the profile (a path
+    /// without `*` that `shared_files` covers); every other path counts, so a full card makes
+    /// room for such a path first with `card give-back`.
+    /// If this process is killed while the command runs, the leased paths stay in the
     /// reservation until `card give-back` frees them. A reopened card widens its scope again
     /// with `card scope` and a reason.
     LineLease {

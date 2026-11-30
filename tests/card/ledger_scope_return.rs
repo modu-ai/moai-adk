@@ -159,7 +159,7 @@ fn review_keeping_refuses_a_keep_path_not_held_and_a_card_not_active() {
 fn a_line_lease_adds_a_path_and_gives_back_exactly_what_it_added() {
     let (_home, mut w) = setup();
     let (a, g) = taken(&mut w, A, &["src/a.rs"]);
-    let leased = scope_return::lease_take(&mut w, a, A, g, &paths(&["src/lib.rs"])).unwrap();
+    let leased = scope_return::lease_take(&mut w, a, A, g, &paths(&["src/lib.rs"]), &[]).unwrap();
     assert_eq!(leased.added, ["src/lib.rs"]);
     assert_eq!(scope_of(&w, a), ["src/a.rs", "src/lib.rs"]);
     let released = scope_return::lease_release(&mut w, a, A, g, &leased.added)
@@ -168,7 +168,7 @@ fn a_line_lease_adds_a_path_and_gives_back_exactly_what_it_added() {
     assert_eq!(released.given_back, ["src/lib.rs"]);
     assert_eq!(scope_of(&w, a), ["src/a.rs"]);
     // A path the reservation already holds is neither added nor given back.
-    let held = scope_return::lease_take(&mut w, a, A, g, &paths(&["src/a.rs"])).unwrap();
+    let held = scope_return::lease_take(&mut w, a, A, g, &paths(&["src/a.rs"]), &[]).unwrap();
     assert!(held.added.is_empty());
     assert!(scope_return::lease_release(&mut w, a, A, g, &held.added)
         .unwrap()
@@ -182,7 +182,7 @@ fn a_line_lease_on_a_path_another_card_holds_is_made_and_leaves_that_card_alone(
     let (owner, _) = taken(&mut w, B, &["src/lib.rs"]);
     let (a, g) = taken(&mut w, A, &["src/a.rs"]);
     // SPEC-20261125-card-no-file-locks: another card's reservation of the path is no refusal.
-    let leased = scope_return::lease_take(&mut w, a, A, g, &paths(&["src/lib.rs"])).unwrap();
+    let leased = scope_return::lease_take(&mut w, a, A, g, &paths(&["src/lib.rs"]), &[]).unwrap();
     assert_eq!(leased.added, ["src/lib.rs"]);
     assert_eq!(scope_of(&w, a), ["src/a.rs", "src/lib.rs"]);
     assert_eq!(

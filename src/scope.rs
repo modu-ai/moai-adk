@@ -110,9 +110,30 @@ fn segments_compatible(a: &str, b: &str) -> bool {
         (false, false) => a == b,
         (true, false) => segment_match(a, b),
         (false, true) => segment_match(b, a),
-        // Two wildcard segments: assume some name matches both (conservative).
-        (true, true) => true,
+        // Two wildcard segments share a name exactly when their literal starts agree and their
+        // literal ends agree (SPEC-20261130-card-scope-cap REQ-6): the longer start, then every
+        // inner literal of both, then the longer end is such a name.
+        (true, true) => {
+            let (start_a, end_a) = literal_ends(a);
+            let (start_b, end_b) = literal_ends(b);
+            (start_a.starts_with(start_b) || start_b.starts_with(start_a))
+                && (end_a.ends_with(end_b) || end_b.ends_with(end_a))
+        }
     }
+}
+
+/// The literal text before the first `*` and after the last one.
+fn literal_ends(pattern: &str) -> (&str, &str) {
+    let start = pattern.split('*').next().unwrap_or("");
+    let end = pattern.rsplit('*').next().unwrap_or("");
+    (start, end)
+}
+
+/// Whether the disk inspection reaches the entry `name` through the pattern segment `pattern`.
+/// A file name is literal text, not a pattern: one that holds `*` stays reached by any wildcard
+/// segment, so the inspection never reads less than before.
+fn name_reached(pattern: &str, name: &str) -> bool {
+    (pattern.contains('*') && name.contains('*')) || segments_compatible(pattern, name)
 }
 
 // @MX:ANCHOR: [AUTO] write_scope overlap interface owned by 06-C #2007
@@ -126,7 +147,8 @@ fn segments_compatible(a: &str, b: &str) -> bool {
 //   scope on disk and blocks any link it reaches (#2392 F6, `physical_findings`)
 // @MX:UPGRADE: adopt a standard glob matcher once a dependency decision allows one
 /// True when some path could be written under both `a` and `b`. A plain path also covers
-/// everything below it (as 05-B's prefix rule does), and `**` covers everything below. Paths
+/// everything below it (as 05-B's prefix rule does), and `**` covers everything below. Two
+/// segments that both hold `*` are compatible only when one name matches both. Paths
 /// are compared case-insensitively with `.` and `..` resolved; a `..` that leaves the
 /// repository overlaps everything, because the path it names is unknown.
 pub fn overlap(a: &str, b: &str) -> bool {
@@ -493,7 +515,7 @@ fn inspect_entry(root: &std::path::Path, pattern: &str, budget: usize) -> Vec<Va
                 return ins.findings;
             };
             for (name, entry) in entries {
-                if !segments_compatible(&wanted, &name.to_lowercase()) {
+                if !name_reached(&wanted, &name.to_lowercase()) {
                     continue;
                 }
                 let child = join_rel(rel, &name);
