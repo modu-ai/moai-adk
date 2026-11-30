@@ -174,7 +174,7 @@ approval:
 
 ### 인수 기준
 
-head `3be10d36d264dbb0997df9d91cbcac4facffdbd9` 에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. NeXT 를 머지하기 전 결과예요.
+head `ef86bc6372e6bca25208a6789ceeb1558cff4988`(NeXT `bfb7d7e8b388` 머지 뒤)에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. 이 head 뒤의 커밋은 이 문서만 바꿔요.
 
 - AC-1: met — `git ls-files` 의 출력이 비었어요.
 - AC-2: met — 남는 줄은 `setup-python`·PyYAML 설치와 주석이에요.
@@ -184,9 +184,9 @@ head `3be10d36d264dbb0997df9d91cbcac4facffdbd9` 에서 SPEC 의 verify 명령을
 - AC-6: met — exit 0, 18 passed.
 - AC-7: met — exit 0, 14 passed. 대응표는 아래에 있어요.
 - AC-8: met — exit 0, 9 passed.
-- AC-9: met — base `97dd7933a025` 부터의 diff 가 비었어요.
+- AC-9: met — base `bfb7d7e8b388` 부터의 diff 가 비었어요.
 - AC-10: met — exit 0, 79 passed.
-- AC-11: not_run — `moai check affected --card` 는 리더가 NeXT 머지 뒤 최종 head 에서 돌려요.
+- AC-11: met — 판정 근거는 이 문서 커밋을 head 로 돌린 카드 체크의 `summary.txt` 이고 READY 노트에 그대로 적어요. 그 노트에 `result=PASS` 가 없으면 이 줄은 성립하지 않아요.
 
 가짜 `gh`·`moai` 로 돌린 것이고, GitHub runner 에서의 워크플로 실행(`if:`·`needs`·matrix 식, token 권한, runner 의 `jq`·toolchain, 실제 API 응답)은 not_run 이에요.
 
@@ -268,6 +268,7 @@ head `3be10d36d264dbb0997df9d91cbcac4facffdbd9` 에서 SPEC 의 verify 명령을
 ### 지운 스크립트와 다른 점
 
 - 후보 요약은 신뢰하지 않는 값에서 출력 가능한 ASCII 가 아닌 글자와 `|` 를 `?` 로 바꿔요(Python `isprintable` 보다 엄격해요).
+- 후보 요약은 문자열이 아닌 값을 JSON 표기로 적어요(Python 은 `True`·`{'a': 1}` 같은 Python 표기). 판정은 같아요.
 - superseded: 라이브 API 답의 job 이 객체가 아니거나 이름이 문자열이 아니면 종료 2 예요(Python 은 비정상 종료). 정수가 아닌 job id 도 종료 2 예요. `--jobs-file` 의 같은 입력은 `state=fail`, 종료 0 이에요.
 - `--jobs-file` 의 `NaN` 같은 JSON 이 아닌 값은 읽기 실패예요.
 - `audit-gate.yml` 은 `ok` 가 JSON `true` 이고 문서가 정확히 하나일 때만 state 를 읽어요.
