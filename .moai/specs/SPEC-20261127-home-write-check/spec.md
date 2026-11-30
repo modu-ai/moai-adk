@@ -496,5 +496,15 @@ would-block 개수(enforce 였다면 실패했을 관찰 줄):
 - 관찰 동작을 보던 테스트 `observe_mode_reports_and_passes` 는 그 동작이 없어져 지웠어요. AC-10 글의 "관찰 모드는 보고하고 통과" 는 이 전환 뒤에는 해당이 없어요.
 - `tools/repo_scans.json` 의 `home-write-check` 설명에서 enforce 환경 변수 글을 뺐어요.
 - 확인: 전환 전에는 표에서 한 행을 빼도 기본 실행이 관찰 줄 하나를 남기고 통과했고, 전환 뒤에는 `MOAI_HOME_WRITE_CHECK=observe` 를 줘도 그 줄로 실패해요. `judge` 가 늘 통과하게 한 뮤턴트는 `enforce_mode_fails_on_a_difference` 가 잡아요.
-- 카드 기준 3 의 증거는 이 head 예요. AC-10 은 verify 명령과 "enforce 는 다르면 실패"·레지스트리 등록으로 met 이고, 관찰 통과 문구는 리더 결정(노트 11714, 환경 변수 분기 제거)으로 대상이 없어졌어요.
+- 카드 기준 3 은 이 조각에서 met 로 적지 않았어요. 상태 폴더 이름을 문자열로 join 하는 새 쓰기를 스캔이 통과시켜서, 리더 결정(노트 11726)에 따라 아래 후속이 랜딩되면 met 예요. AC-10 은 verify 명령과 "enforce 는 다르면 실패"·레지스트리 등록으로 met 이고, 관찰 통과 문구는 리더 결정(노트 11714, 환경 변수 분기 제거)으로 대상이 없어졌어요.
 - 랜딩 뒤로 `src/` 에 HOME 상태 폴더를 푸는 호출을 더하는 변경은 표에 행이 없으면 체크에서 실패해요.
+
+### 조각 5 후속: 문자열 join 탐지 (2026-11-30 UTC, 리더 결정 노트 11726)
+
+스캔이 상수뿐 아니라 상태 폴더 이름을 적은 문자열(`.moai`, `.moai/...`)을 `home` 이 든 이름의 값에 join 한 곳도 HOME 해석으로 세요(커밋 `d387204bcc`). `-backup` 처럼 이름이 앞만 같은 폴더와 `home` 이 안 든 값은 세지 않아요. 위 설계 문단의 "`MOAI_DIR`·`HOME_STATE_DIR` 직접 이음" 에 문자열이 더해진 것이고 요구사항과 수용 기준은 안 바뀌었어요.
+
+- 순서: 바꾸지 않은 탐지기에서 새 테스트 `a_state_folder_literal_joined_onto_a_home_is_a_root_use` 가 실패하고(RED), 탐지기를 바꾸자 실제 소스에서 8줄이 새로 잡혔어요(would-block 8, 오탐 0).
+- 새 행: `user_assets.rs` 의 `manifest_path`·`lock_path`·`guard_path`·`journal_path`(Resolver, `bundle add`·`remove` 가 검사 없이 여기에 써요. D-32 예외이고 C-630 이 없애요), `hygiene.rs holding_root`(Resolver, 쓰는 `apply` 행에 검사가 있어요), `lane_env.rs build_folder`(Resolver, 부르는 곳이 없어요), `optimize.rs agent_build_rows`(Read). `install.rs inspect` 행은 사용 수가 1에서 2가 됐어요.
+- bundle 예외 행은 쓰는 함수(`add`·`remove`)가 아니라 경로 함수 네 행이에요. 스캔이 잡는 곳이 거기라서 그 note 에 D-32 와 C-630 을 적었어요.
+- 확인: 문자열 비교를 뺀 뮤턴트를 새 테스트가 잡고, 앞의 두 뮤턴트도 이 코드에서 다시 잡혀요.
+- 남는 한계(Risks 에 적힌 낱말 단위 스캔의 한계): `home` 이 안 든 이름의 값, Resolver 행 함수를 부르는 새 쓰기, Read 행 함수에 더한 쓰기.
