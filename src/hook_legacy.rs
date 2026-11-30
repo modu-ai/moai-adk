@@ -68,15 +68,25 @@ fn command_of(group: &Value) -> Value {
     group["hooks"][0]["command"].clone()
 }
 
-/// Whether any handler command of `group` names a MoAI binary (`moai-cli` anywhere in it, or
-/// `moai` as its first word).
-fn mentions_moai(group: &Value) -> bool {
+/// The handler commands of `group`.
+fn handler_commands(group: &Value) -> impl Iterator<Item = &str> {
     group["hooks"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|h| h["command"].as_str())
+}
+
+/// Whether any handler command of `group` names a MoAI binary (`moai-cli` anywhere in it, or
+/// `moai` as its first word).
+fn mentions_moai(group: &Value) -> bool {
+    handler_commands(group)
         .any(|c| c.contains(LEGACY_BINARY) || c.split_whitespace().next() == Some(HOOK_BINARY))
+}
+
+/// Whether any handler command of `group` runs the old binary (it is the command's first word).
+fn runs_legacy(group: &Value) -> bool {
+    handler_commands(group).any(|c| c.split_whitespace().next() == Some(LEGACY_BINARY))
 }
 
 fn same_position(set: &Map<String, Value>, g: &Group) -> Option<Value> {
@@ -136,9 +146,10 @@ fn hooks_file(sub: &Subject, before: &[u8], out: &mut Value) {
             "current"
         } else if updating {
             // The whole key is MoAI's (it equals its ownership receipt) and is replaced.
+            // A flag, not the command: the preview does not print a replaced group's command.
             replaced.push(
                 json!({"file": sub.file, "event": g.event, "matcher": matcher,
-                "reason": "earlier_moai_set"}),
+                "reason": "earlier_moai_set", "runs_legacy": runs_legacy(g.value)}),
             );
             continue;
         } else if mentions_moai(g.value) {
@@ -170,16 +181,21 @@ fn hooks_file(sub: &Subject, before: &[u8], out: &mut Value) {
     out["entries"] = json!(entries);
 }
 
-/// How many entries a plan's `binary_migration` rewrites.
-pub fn rewrite_count(plan: &Value) -> usize {
+/// How many hook groups a plan's `binary_migration` rewrites, as two numbers: those that run the
+/// old binary (the old-set entries and the replaced groups that run it), and the other earlier
+/// MoAI groups it replaces (SPEC-20261130-forbidden-path-gaps REQ-1, REQ-8).
+pub fn rewrite_counts(plan: &Value) -> (usize, usize) {
     let m = &plan["binary_migration"];
     if m["state"] != json!("rewrite") {
-        return 0;
+        return (0, 0);
     }
-    ["entries", "replaced"]
+    let entries = m["entries"].as_array().map_or(0, Vec::len);
+    let replaced = m["replaced"].as_array().map_or(&[][..], Vec::as_slice);
+    let legacy = replaced
         .iter()
-        .map(|k| m[*k].as_array().map_or(0, Vec::len))
-        .sum()
+        .filter(|group| group["runs_legacy"] == json!(true))
+        .count();
+    (entries + legacy, replaced.len() - legacy)
 }
 
 /// Puts the gate's verdict into a plan's `binary_migration.blocked_by` and a top-level `gate`

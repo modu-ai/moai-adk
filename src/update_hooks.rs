@@ -33,8 +33,11 @@ pub struct HostPlan {
     pub reason: Option<String>,
     /// The host's own plan digest; `None` for a conflict, which is never applied.
     pub plan_digest: Option<String>,
-    /// How many entries of the old `moai-cli` set the plan rewrites to `moai` (#3004 P4-2).
+    /// How many hook groups that run `moai-cli` the plan rewrites to `moai` (#3004 P4-2).
     pub migration: usize,
+    /// How many other earlier MoAI hook groups the plan replaces
+    /// (SPEC-20261130-forbidden-path-gaps REQ-8).
+    pub replaced: usize,
 }
 
 impl HostPlan {
@@ -50,6 +53,7 @@ impl HostPlan {
             "reason": self.reason,
             "plan_digest": self.plan_digest,
             "migration": self.migration,
+            "replaced": self.replaced,
         })
     }
 }
@@ -104,6 +108,12 @@ impl Layer {
                 detail.push_str(&format!(
                     " ({} moai-cli hook entries become moai)",
                     h.migration
+                ));
+            }
+            if h.replaced > 0 {
+                detail.push_str(&format!(
+                    " ({} earlier MoAI hook entries are replaced)",
+                    h.replaced
                 ));
             }
             out.push_str(&format!("  {}: {}{detail}\n", h.host, h.action));
@@ -192,6 +202,7 @@ fn conflict(host: &'static str, reason: String) -> HostPlan {
         reason: Some(reason),
         plan_digest: None,
         migration: 0,
+        replaced: 0,
     }
 }
 
@@ -219,13 +230,15 @@ fn host_plan(root: &Path, home: &Path, host: &'static str, path_env: &str) -> Ho
     let plan_digest = (action != "conflict")
         .then(|| v["plan_digest"].as_str().map(str::to_string))
         .flatten();
+    let (migration, replaced) = crate::hook_legacy::rewrite_counts(&v);
     HostPlan {
         host,
         action,
         conflicts,
         reason: None,
         plan_digest,
-        migration: crate::hook_legacy::rewrite_count(&v),
+        migration,
+        replaced,
     }
 }
 
