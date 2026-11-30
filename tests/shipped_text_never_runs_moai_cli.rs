@@ -67,7 +67,7 @@ fn parse(text: &str) -> Result<Vec<Row>, String> {
 
 /// The guides a person reads and follows today (D-4). The other documents keep the name they were
 /// written with.
-const GUIDES: [&str; 11] = [
+const GUIDES: [&str; 12] = [
     "SECURITY.md",
     "docs/ci-rc-ci-spec.md",
     "docs/claude-owned-update.md",
@@ -75,6 +75,7 @@ const GUIDES: [&str; 11] = [
     "docs/hooks-generation.md",
     "docs/local-rc1-kit.md",
     "docs/release-attestation.md",
+    "docs/release-checklist.md",
     "docs/release-notes/2026.11.0-rc.1.md",
     "docs/rust-product-path.md",
     "docs/support-matrix.md",
