@@ -77,10 +77,10 @@ Rule 1: exactly one `shall` per requirement line.
 ## Risks
 
 - merge base 가 둘 이상인 head 의 실제 빈도: unverified(워크트리 가드 거절, 카드 노트 11642).
-- `release audit summary`(`src/release_audit_summary.rs:815`)는 같은 `check::judge` 를 지난 랜딩에 다시 돌려요. 지난 랜딩의 요약이 달라질 수 있어요. 미측정이에요.
+- `release-audit-summary`(`src/release_audit_summary.rs:815`)는 같은 `check::judge` 를 지난 랜딩에 다시 돌리고, 릴리스 PR 의 audit-gate 가 그 요약을 읽어요(`src/audit_gate.rs:24`). 새로 거절되는 지난 랜딩이 몇 개인지는 미측정이에요.
 - `tests/card/card_land_boundary_cli.rs:38` 의 `@cc:careful` 은 코드를 옮길 때 골든 파일을 다시 쓰지 말라는 주의예요. 이번 변경은 git 호출을 더하는 동작 변경이라 줄이 늘어요. 그 밖의 차이가 나오면 멈추고 알려요.
 - specless 배치 작업이 `tests/card/card_land_batch_cli.rs` 를 함께 고쳐요. 커밋 `d390cf9d88` 과 그 head `ab18f9a408` 은 `git merge-tree` 에서 충돌이 없었어요.
-- Non-goals 에 적은 곳은 같은 이력에서 여전히 낮게 잴 수 있어요. 랜딩에서는 REQ-1 이 막아요.
+- Non-goals 에 적은 곳은 같은 이력에서 여전히 낮게 잴 수 있어요. REQ-1 이 랜딩에서 올리는 tier 는 receipt 와 lander 규칙에만 닿아요. SPEC 없는 head 를 tier 2 미만일 때만 받는 배치 판정은 `check::floor_tier(tip, head)` 를 쓰므로, 교차 이력의 SPEC 없는 head 는 receipt 가 있으면 실제 tier 2 인데도 배치에 들 수 있어요.
 
 ## Decisions
 
@@ -89,3 +89,4 @@ Rule 1: exactly one `shall` per requirement line.
 | D-1 | floor 는 지금 값에 랜딩이 쓰는 변경(후보의 첫 부모에서 후보까지)을 더해 높은 tier 를 써요. merge base 를 늘려 읽거나 개수로 거절하지 않아요 | 사용자 선택(Interview Q1). 사례 1 과 5 를 막고, 사례 3 을 새로 거절하지 않아요 | `judge_pass` 의 더한 측정을 지워요 |
 | D-2 | `floor_tier` 함수의 뜻은 바꾸지 않고 `judge_pass` 에서 더해요 | 레인 결정. `card submit`, specless 배치 판정, `tests/gate_registry_tier.rs` 가 같은 함수를 써요 | 해당 없음 |
 | D-3 | `card submit`, `bundle check`, CI audit-gate, SPEC 없는 head 판정은 이 SPEC 에서 바꾸지 않아요 | 승인 질문에 함께 밝힌 기본값. 랜딩 게이트가 통합 브랜치에 쓰기 전 마지막 확인이에요 | 후속 카드로 넓혀요 |
+| D-4 | `release-audit-summary` 는 랜딩과 같은 판정을 계속 써요. 지난 랜딩 가운데 랜딩이 쓴 변경 때문에 새로 거절되는 것은 요약에 `NONE` 으로 나오고, 그 릴리스의 audit-gate 가 멈춰요 | 승인 질문에 함께 밝힌 기본값. 요약은 `card land` 의 규칙으로 판정해요(`src/release_audit_summary.rs:799`) | 요약이 옛 규칙을 쓰게 갈라요 |
