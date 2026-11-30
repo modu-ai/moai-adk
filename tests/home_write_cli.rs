@@ -3523,7 +3523,7 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
         }
     }
 
-    // A HOME on the earlier layout keeps its stores there when `.moai` turns up beside it.
+    // A HOME on the earlier layout keeps its stores there when the other folder turns up.
     let home = TempHome::new();
     let state = home.make_earlier_state_dir();
     let switched = store_project(&home, "widgets", true);
