@@ -34,6 +34,8 @@ docs/local-rc1-kit.md	`moai-cli agents-plan <P>`	the command the 2026-11-09 isol
 docs/local-rc1-kit.md	`moai-cli update-plan <H> <repo>/skills/moai`	the command the 2026-11-09 isolation run measured, kept with its result
 docs/local-rc1-kit.md	`moai-cli update-apply <H> <repo>/skills/moai	the command the 2026-11-09 isolation run measured, kept with its result
 docs/local-rc1-kit.md	`moai-cli recovery-plan <H>`	the command the 2026-11-09 isolation run measured, kept with its result
+docs/release-checklist.md	/tmp/moai-rc-target-agent-7/release/moai-cli	the command and result of the recorded 2026-11 checksum run, kept as a record
+docs/release-checklist.md	<target>/release/moai-cli	the command of the recorded checksum row, kept with its stale value mark
 docs/release-notes/2026.11.0-rc.1.md	역할 옵션 없는 moai-cli cc	the title of a merged pull request, quoted as it was written
 docs/rust-product-path.md	`moai-cli vault v1\|<folder>\|<provider>`	the literal associated data of a vault entry, which the code still uses
 docs/rust-product-path.md	it wrote `moai-cli statusline`	the earlier status line value that releases wrote and the code still replaces
