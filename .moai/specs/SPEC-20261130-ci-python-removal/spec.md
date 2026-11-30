@@ -174,7 +174,7 @@ approval:
 
 ### 인수 기준
 
-head `afb85227d88d1f8e42754cad200ac3c873cd7a9d`(NeXT `bfb7d7e8b388` 머지 뒤)에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. 이 head 뒤의 커밋은 이 문서만 바꿔요. 앞선 head `e3f92a5fd6` 의 카드 체크는 FAIL 이었어요: 새 테스트가 자식 프로세스 환경을 직접 비워 `cargo_env_developer_dir` 검사 하나가 실패했고, `afb85227d8` 에서 `clean_env` 로 바꿨어요.
+head `e23ef30d22db8020f08f65caa9b46607f601d679`(두 번째 수리 뒤, base 는 NeXT `bfb7d7e8b388`)에서 SPEC 의 verify 명령을 적힌 대로(heavy 슬롯 안에서) 돌렸어요. 이 head 뒤의 커밋은 이 문서만 바꿔요. 앞선 head 두 개의 실패와 수리는 이래요: `e3f92a5fd6` 의 카드 체크 FAIL 은 `afb85227d8` 에서 `clean_env` 로 바꿔 고쳤고, 리뷰 FAIL 은 아래 "두 번째 수리" 예요.
 
 - AC-1: met — `git ls-files` 의 출력이 비었어요.
 - AC-2: met — 남는 줄은 `setup-python`·PyYAML 설치와 주석이에요.
@@ -189,6 +189,12 @@ head `afb85227d88d1f8e42754cad200ac3c873cd7a9d`(NeXT `bfb7d7e8b388` 머지 뒤)�
 - AC-11: met — 판정 근거는 이 문서 커밋을 head 로 돌린 카드 체크의 `summary.txt` 이고 READY 노트에 그대로 적어요. 그 노트에 `result=PASS` 가 없으면 이 줄은 성립하지 않아요.
 
 가짜 `gh`·`moai` 로 돌린 것이고, GitHub runner 에서의 워크플로 실행(`if:`·`needs`·matrix 식, token 권한, runner 의 `jq`·toolchain, 실제 API 응답)은 not_run 이에요.
+
+### 두 번째 수리
+
+- 리뷰 FAIL: `ci.yml` 의 `targets` job 출력 `matrix: ${{ steps.decide.outputs.matrix }}` 를 지키던 단정이 Rust 에 없었어요. `rc_ci_hands_the_decided_matrix_from_targets_to_check` 를 더했어요.
+- 대응표를 지운 파일과 다시 대조해 둘을 더 고쳤어요: smoke 단계 뒤의 단계가 검사 스크립트를 `bash tools/local_check.sh` 가 아닌 꼴로 불러도 거절해요. `ci_scope` 표의 행 둘(`aggregate_ci_name_and_needs_unchanged`, `decide_script_classifies_only_pull_requests`)에 남는 보호를 적었어요. 후보 12·superseded 13 사례는 빠진 단정을 찾지 못했어요(읽어 대조).
+- `audit-gate.yml` 은 NUL 바이트가 든 답, BOM 으로 시작하는 답, UTF-8 이 아닌 답을 failure 로 올려요. NUL 사례는 고치기 전 단계 스크립트에서 `state=success` 로 올라가는 것을 테스트로 확인했어요(exit 100).
 
 ### 삭제 테스트 대응표
 
