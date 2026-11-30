@@ -476,6 +476,34 @@ fn a_ready_home_still_takes_update_apply() {
     );
 }
 
+/// A HOME that takes writes answers a switch token that is not the preview's as before: the
+/// write check passes and the token comparison answers, with the switch on offer.
+#[test]
+fn a_ready_home_answers_a_wrong_switch_token_as_before() {
+    let home = TempHome::new();
+    home.make_rust_generation();
+    let exe = lay_switch(&home);
+    let preview = result_of(&home, &exe, &["update"]);
+    assert!(
+        preview["switch"]["confirm_token"].is_string(),
+        "no switch token: {preview}"
+    );
+    let before = home.snapshot();
+    let out = run(
+        &home,
+        &exe,
+        &["update", "--confirm-switch", "switch:0000000000000000"],
+        None,
+    );
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains("the switch token differs from the preview's"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(home.snapshot(), before, "nothing was written");
+}
+
 /// AC-16: the clean-up commands take the write check before their first write.
 #[test]
 fn the_clean_up_commands_stop_on_a_refused_home() {
