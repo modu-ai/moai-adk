@@ -107,7 +107,7 @@ created: 2026-11-30
 
 1. 사용자 승인(tier 2).
 2. 선행 두 가지를 확인해요: GitHub 설정 테스트 조각이 랜딩됐고(D-1), `ci.yml` 을 잡고 있는 다른 카드(이름 `moai-cli` 제거 작업)가 놓았어요. 그 tip 에서 워크트리를 새로 만들고 줄 번호를 다시 읽어요. 선행 조각이 만든 Rust 설정 테스트가 이 조각이 바꾸는 문자열을 고정하면 Scope 의 write 에 그 파일을 더해요.
-3. RED: `tests/workflow_ci_steps.rs` 를 써요. 워크플로의 `run:` 블록을 읽어 가짜 `gh` 와 실제 `jq` 로 돌려요. `tests/audit_gate_cli.rs` 의 `real_python3()` 는 "불리면 실패" 가짜로 바꿔요.
+3. RED: `tests/workflow_ci_steps.rs` 를 써요. 워크플로의 `run:` 블록을 읽어 가짜 `gh` 와 실제 `jq` 로 돌려요. `tests/audit_gate_cli.rs` 의 `real_python3()` 는 "불리면 실패" 가짜로 바꿔요. `audit-gate.yml` 의 `jq` 는 `jq -r` 이어야 해요. `-r` 이 없으면 state 가 따옴표 붙은 `"pass"` 가 되어 통과한 head 에도 failure 가 올라가요. 값이 없으면 빈 줄이 되게 `// empty` 를 쓰고 `|| true` 를 남겨요.
 4. `moai ci-superseded`·`moai candidate-summary` 를 더해요(도움말·운영 문서·게이트 목록 포함).
 5. 워크플로를 바꾸고 7개 파일을 지우고 표·목록·문서·핀을 고쳐요(`rule-history.md` 의 지운 테스트 이름, `review_checklist.json`, `repo_scans.json` 의 `ci-scope-docs-paths` 규칙).
 6. 낡아 보이는 `ci_scope_test.py` 두 사례(L851, L859-861 이 지금 `ci.yml` 글과 달라요. 실행하지 않았어요)는 그대로 옮기지 않고 지금 글에 맞춰 대응표에 적어요.
@@ -124,6 +124,7 @@ created: 2026-11-30
 - 새 테스트는 `jq` 가 필요해요. 이 Mac 에는 `/usr/bin/jq` 가 있고, runner 이미지 목록에도 있어요(읽기만). Unix 전용 테스트로 둬요.
 - 이 head 가 배포 PR 에 들어가면 PR 본문에 `audit-tier: 2` 를 적어야 해요.
 - 워크플로 변경은 다음 릴리스 PR 의 실제 run 에서 처음 확인돼요.
+- D-2 기본안이면 "Check set" 의 `docs-only` 분기는 닿지 않는 코드로 남아요. `tests/local_check_test.py` 가 그 글을 고정해서예요. 그 테스트를 지우는 마지막 조각에서 분기도 같이 지워야 해요.
 
 ## Decisions
 
