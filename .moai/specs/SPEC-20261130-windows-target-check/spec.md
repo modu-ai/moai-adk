@@ -92,3 +92,29 @@ Windows 에서만 드러나는 오류가 랜딩 뒤에 발견돼요. unix 전용
 | D-2 | 단계 이름은 `windows_clippy` 예요 | 요약 키는 `:` 앞까지이고, 테스트 로그는 `-test` 접미사로 찾아요 | 이름을 바꿔요 |
 | D-3 | `rustup` 을 부르지 않고 `rustc` 로 대상을 확인해요 | rustup 이 아닌 툴체인에서도 답해요 | `rustup target list` 를 써요 |
 | D-4 | 선언은 검사하는 트리에서 읽어요 | 다른 단계 선택과 같아요. 선언을 지우는 변경은 리뷰가 봐요 | base 와 head 를 합쳐 읽어요 |
+
+## Result
+
+실패하는 테스트는 `6473974a9b` 에 먼저 커밋했어요(8개 모두 단계가 없어서 실패, exit 101). 구현은 `249e64a1ff`, 운영 문서는 `f49f83f9c8` 이에요. 아래 명령은 Acceptance 에 적힌 그대로 `f49f83f9c8` 에서 슬롯으로 하나씩 돌렸어요(macOS).
+
+- AC-1: met — `windows_step_is_planned_between_clippy_and_test` 1 passed.
+- AC-2: met — `windows_step_is_absent_without_a_declaration_or_rust` 1 passed. Windows 호스트 조건은 모듈 테스트 `a_windows_host_or_a_missing_condition_plans_nothing` 만 확인해요.
+- AC-3: met — `windows_step_runs_with_stand_ins_and_its_failure_fails_the_run` 1 passed.
+- AC-4: met — `windows_step_keeps_a_compiler_the_user_set` 1 passed.
+- AC-5: met — `windows_step_without_the_target_is_not_run` 1 passed(가짜 `rustc`).
+- AC-6: met — `windows_stand_in_link_is_not_followed` 1 passed(폴더 링크, `cc` 링크, 폴더가 파일, `cc` 가 폴더, `ar` 링크).
+- AC-7: met — `windows_stand_ins_create_the_named_files` 1 passed.
+- AC-8: met — `windows_only_type_error_fails_the_step` 1 passed. 이 기계에는 Windows 표준 라이브러리가 있어서 실제 도구로 타입 오류를 잡는 쪽이에요.
+
+새 테스트 15개(통합 8, 모듈 7)마다 코드를 하나씩 빼거나 바꾼 뮤턴트가 그 테스트를 실패시켰어요(AC-6 은 두 개, 모두 16개, 전부 exit 101). 계획에서 단계를 빼면 AC-8 이 실패해요.
+
+시간(이 저장소, 이 기계): Windows 대상의 첫 clippy 는 47.72초, 바뀐 것 없이 다시 돌리면 0.24초, `src/lib.rs` 의 수정 시각을 갱신한 뒤에는 37.15초였어요(cargo 가 말한 시간, 슬롯 대기 제외, 임시 가짜 도구).
+
+승인된 글에 없어서 구현하며 정한 것(요구사항 안):
+
+- 가짜 도구의 자리는 `<빌드 폴더>/windows-stand-ins/{cc,ar}` 예요. 새 파일을 쓰고 이름을 바꿔 넣어서 링크나 하드 링크를 거쳐 쓰지 않아요.
+- REQ-5 의 "그 대상의 값"은 대상 이름이 붙은 두 철자만이에요. `TARGET_CC`·`CC`(`AR`)만 있으면 이 단계에서는 가짜 도구가 우선해요.
+- 대상 확인은 슬롯을 잡은 뒤에 해요. 슬롯을 못 얻으면 다른 cargo 단계처럼 슬롯의 코드예요.
+- 읽거나 파싱할 수 없는 `dist-workspace.toml`·profile 은 선언하지 않은 것으로 봐요. `.cargo/` 는 최상위만 Rust 경로예요. `--lane` 에도 단계가 붙어요.
+
+확인하지 않은 것: Windows·Linux 호스트에서의 실행, 표준 라이브러리가 실제로 없는 기계, C 컴파일·링크·실행.
