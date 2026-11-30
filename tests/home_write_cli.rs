@@ -3736,9 +3736,11 @@ fn landing_cleanup_problems() -> Vec<String> {
     home.make_go_generation();
     let refusal = refusal_of(&home);
     let kept = tree(&worktree);
-    // The cleanup is a library call, and its plan reads the HOME of this process. nextest runs
-    // each test in a process of its own, and every command of this file clears the environment.
-    std::env::set_var("HOME", home.path());
+    // The cleanup is a library call, and its plan reads the HOME of this process: another one
+    // here, so the refusal comes from the HOME the cleanup is given. nextest runs each test in a
+    // process of its own, and every command of this file clears the environment.
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::env::set_var("HOME", elsewhere.path());
     let (key, value) = common::process_table();
     std::env::set_var(key, value);
     let answer = worktree_cleanup::run(

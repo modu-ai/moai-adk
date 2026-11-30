@@ -140,6 +140,10 @@ fn plan(fx: &Fixture, now: u64) -> Value {
 }
 
 fn apply(fx: &Fixture, now: u64, digest: &str) -> Value {
+    envelope(&apply_output(fx, now, digest))
+}
+
+fn apply_output(fx: &Fixture, now: u64, digest: &str) -> Output {
     let args = [
         "worktree-gc-apply",
         fx.root.to_str().unwrap(),
@@ -152,7 +156,7 @@ fn apply(fx: &Fixture, now: u64, digest: &str) -> Value {
         "--permission-reference",
         "fixture-approved",
     ];
-    envelope(&run(fx, &args))
+    run(fx, &args)
 }
 
 fn entry<'a>(r: &'a Value, path: &str) -> &'a Value {
@@ -504,12 +508,67 @@ fn add_merged(fx: &Fixture, wt: &Path, name: &str) {
     cargo_output(wt, "debug");
 }
 
-/// A new-place worktree (`<HOME>/.moai/worktrees/repo-1-h`) is cleaned like an old-place one,
-/// while a worktree in the Go generation's folder — reached through a `~/.moai` that is a
-/// symbolic link to another folder — is planned `skip preserved_location` and the apply
-/// leaves it, its cargo output and the link's target folder exactly as they were.
+/// The marker of a state folder that is this generation's even beside the earlier one's files.
+const RUST_FIRST_MARKER: &str = r#"{"schema_version":2,"generation":"moai","created_by":"test"}"#;
+
+/// The plan names the new place `home` and removable, the Go generation's folder `go` and
+/// preserved, and keeps naming the old place and the primary checkout. `new_path` and `go_path`
+/// are the paths as git lists them (resolved).
+fn assert_places(r: &Value, new_path: &Path, go_path: &Path) {
+    let new_e = entry(r, new_path.to_str().unwrap());
+    assert_eq!(new_e["location"], "home", "{new_e}");
+    assert_eq!(new_e["action"], "remove", "{new_e}");
+    let go_e = entry(r, go_path.to_str().unwrap());
+    assert_eq!(go_e["location"], "go", "{go_e}");
+    assert_eq!(go_e["action"], "skip", "{go_e}");
+    assert_eq!(go_e["reasons"], serde_json::json!(["preserved_location"]));
+    assert_eq!(entry(r, ".moai-cli/worktrees/a")["location"], "project");
+    assert_eq!(entry(r, ".")["location"], "primary");
+}
+
+/// A new-place worktree (`<HOME>/.moai/worktrees/repo-1-h`) is cleaned like an old-place one on
+/// a HOME that passes the write check, while a worktree in the Go generation's folder is planned
+/// `skip preserved_location` and the apply leaves it, its cargo output and the other files of the
+/// state folder exactly as they were.
 #[test]
 fn new_place_worktrees_are_cleaned_and_go_place_ones_never_touched() {
+    let fx = fixture();
+    let state = fx.home.join(".moai");
+    fs::create_dir_all(state.join("worktrees/projects/repo")).unwrap();
+    fs::write(
+        state.join(moai_cli::state_root::RUST_MARKER),
+        RUST_FIRST_MARKER,
+    )
+    .unwrap();
+    fs::write(state.join("settings.yaml"), "go: true\n").unwrap();
+    let new_wt = state.join("worktrees/repo-1-h");
+    let go_wt = state.join("worktrees/projects/repo/feat");
+    add_merged(&fx, &new_wt, "h");
+    add_merged(&fx, &go_wt, "go");
+    let before_go = tree(&state.join("worktrees/projects"));
+
+    let now = later();
+    let r = plan(&fx, now);
+    assert_places(&r, &new_wt, &go_wt);
+
+    let v = apply(&fx, now, r["plan_digest"].as_str().unwrap());
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(!new_wt.exists(), "{v}");
+    assert!(!fx.wt("a").exists(), "old place cleaned the same way: {v}");
+    // The Go folder: same files, same cargo output, and the other files intact.
+    assert_eq!(tree(&state.join("worktrees/projects")), before_go);
+    assert!(go_wt.join("target/debug").is_dir());
+    assert_eq!(
+        fs::read_to_string(state.join("settings.yaml")).unwrap(),
+        "go: true\n"
+    );
+}
+
+/// SPEC-20261127-home-write-check REQ-35: a `~/.moai` that is a symbolic link to another folder
+/// is still planned the same way, but an apply that would remove a worktree behind it stops with
+/// the check's text and changes nothing, in either place or in the repository.
+#[test]
+fn a_linked_state_folder_is_planned_but_its_apply_changes_nothing() {
     let fx = fixture();
     let real = fx.home.parent().unwrap().join("real-moai");
     fs::create_dir_all(real.join("worktrees/projects/repo")).unwrap();
@@ -519,39 +578,33 @@ fn new_place_worktrees_are_cleaned_and_go_place_ones_never_touched() {
     let go_wt = fx.home.join(".moai/worktrees/projects/repo/feat");
     add_merged(&fx, &new_wt, "h");
     add_merged(&fx, &go_wt, "go");
-    let before_real = tree(&real.join("worktrees/projects"));
 
     let now = later();
     let r = plan(&fx, now);
     // git lists the resolved path; the plan still names both places.
-    let new_e = entry(&r, real.join("worktrees/repo-1-h").to_str().unwrap());
-    assert_eq!(new_e["location"], "home", "{new_e}");
-    assert_eq!(new_e["action"], "remove", "{new_e}");
-    let go_e = entry(
+    assert_places(
         &r,
-        real.join("worktrees/projects/repo/feat").to_str().unwrap(),
+        &real.join("worktrees/repo-1-h"),
+        &real.join("worktrees/projects/repo/feat"),
     );
-    assert_eq!(go_e["location"], "go", "{go_e}");
-    assert_eq!(go_e["action"], "skip", "{go_e}");
-    assert_eq!(go_e["reasons"], serde_json::json!(["preserved_location"]));
-    assert_eq!(entry(&r, ".moai-cli/worktrees/a")["location"], "project");
-    assert_eq!(entry(&r, ".")["location"], "primary");
 
-    let v = apply(&fx, now, r["plan_digest"].as_str().unwrap());
-    assert_eq!(v["ok"], true, "{v}");
-    assert!(!real.join("worktrees/repo-1-h").exists(), "{v}");
-    assert!(!fx.wt("a").exists(), "old place cleaned the same way: {v}");
-    // The Go folder: same files, same cargo output, link and its other files intact.
-    assert_eq!(tree(&real.join("worktrees/projects")), before_real);
+    let listed = || git(&fx.root, &["worktree", "list", "--porcelain"]);
+    let before = (tree(&real), tree(&fx.root), listed());
+    let out = apply_output(&fx, now, r["plan_digest"].as_str().unwrap());
+    assert!(!out.status.success());
+    let v = envelope(&out);
+    assert_eq!(v["ok"], false, "{v}");
+    let refused = moai_cli::home_write::check(&fx.home).unwrap_err();
+    assert_eq!(v["error"]["message"], refused.to_string(), "{v}");
+    assert_eq!((tree(&real), tree(&fx.root), listed()), before);
+    assert!(new_wt.join("target/debug").is_dir());
     assert!(go_wt.join("target/debug").is_dir());
+    assert!(fx.wt("a").join("target/debug").is_dir());
     assert_eq!(
         fs::read_to_string(real.join("settings.yaml")).unwrap(),
         "go: true\n"
     );
-    assert!(fs::symlink_metadata(fx.home.join(".moai"))
-        .unwrap()
-        .file_type()
-        .is_symlink());
+    assert_eq!(fs::read_link(fx.home.join(".moai")).unwrap(), real);
 }
 
 /// Without any home in the environment the Go folder's shape alone keeps its worktree.

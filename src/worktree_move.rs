@@ -510,6 +510,28 @@ fn verify(
     }
 }
 
+/// SPEC-20261127-home-write-check REQ-35: nothing is moved into or out of a HOME state folder
+/// while that HOME is refused. Asked for the whole plan before its first move; without a usable
+/// HOME there is none to ask about.
+fn check_home_touched(plan: &Value) -> Result<()> {
+    let Ok(home) = home_for_default_root() else {
+        return Ok(());
+    };
+    let below = |it: &Value, key: &str| {
+        let path = Path::new(it[key].as_str().unwrap_or_default());
+        crate::home_write::under_state_folder(&home, path)
+    };
+    let touches = plan["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|it| it["action"] == "move" && (below(it, "path") || below(it, "destination")));
+    if touches {
+        crate::home_write::check(&home)?;
+    }
+    Ok(())
+}
+
 /// Act on a plan: recompute, compare digests, then move each `move` item.
 pub fn apply(
     project: &Path,
@@ -532,6 +554,7 @@ pub fn apply(
         .and_then(|it| it["path"].as_str())
         .map(PathBuf::from)
         .ok_or("no primary worktree")?;
+    check_home_touched(&fresh)?;
     let mut results = Vec::new();
     let mut not_done = 0usize;
     // Every destination git moved a worktree to, verified or not.
