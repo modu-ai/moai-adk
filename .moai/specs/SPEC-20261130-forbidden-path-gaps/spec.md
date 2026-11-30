@@ -133,4 +133,14 @@ SPEC-20261130-forbidden-path-hook 은 `observe` 가 기본인 채로 랜딩됐�
 
 ## Result
 
-아직 없어요(초안).
+틈 2·3·4 는 고쳤고, 틈 1·5 는 승인한 Risks 줄 그대로 알려진 놓침이에요. 새 테스트 네 개는 `54849bcd1e`(테스트만 더한 커밋)에서 실패했고 `b8f2b0805d` 에서 고쳤어요. 아래 verify 명령은 `ad169cddab` 에서 적힌 그대로 돌려 모두 exit 0 이에요. 가드 뮤턴트 줄과 `moai check affected` 결과는 카드의 READY 노트에 있어요.
+
+- AC-1: met — `fp_update_summary_counts_cli_entries_only` 1 passed
+- AC-2: met — `fp_link_after_cd` 1 passed
+- AC-3: met — `fp_split_glob` 1 passed
+- AC-4: met — `hook_path_boundary_cli` 31 passed, 이 파일의 기존 줄은 고치지 않았어요
+- AC-5: met — `hook_legacy_cli` 11 passed, 파일은 고치지 않았어요
+- AC-6: met — `fp_capabilities_name_the_split_forms` 1 passed
+- AC-7: met — `fp_observe_logs_and_allows` 1 passed
+
+승인 뒤에 레인이 Risks 에 한 줄을 더했어요: `path` 아래에 이은 glob 은 글자로만 맞춘다는 알려진 놓침이에요. 다섯 가지 틈에는 들지 않아요.
