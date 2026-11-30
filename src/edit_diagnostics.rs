@@ -150,11 +150,13 @@ enum Lock {
 
 /// The folder that holds the locks: `edit-diagnostics/` in the user's HOME state folder (S1
 /// audit N3: not the shared temporary folder), made with mode 0700 when the state folder is
-/// there. `None` when HOME is unset, the state folder is missing or not a real folder, or a link
-/// or a non-folder stands at either place: then the check runs without a lock.
+/// there. `None` when HOME is unset or the write check refuses it, the state folder is missing or
+/// not a real folder, or a link or a non-folder stands at either place: then the check runs
+/// without a lock.
 #[cfg(unix)]
 fn lock_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
+    crate::home_write::check(&home).ok()?;
     let state = crate::home_root::path(&home);
     let real_dir = |p: &Path| {
         std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())

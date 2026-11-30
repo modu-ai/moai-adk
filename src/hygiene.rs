@@ -341,6 +341,7 @@ pub fn apply(inp: &Inputs, plan_digest: &str, permission_reference: &str) -> Res
     if !crate::contract::permission_reference_ok(permission_reference) {
         return Err("permission reference required".into());
     }
+    crate::home_write::check(inp.home)?;
     let fresh = plan(inp)?;
     if fresh["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan: the recomputed digest differs; re-preview required, nothing was written".into());

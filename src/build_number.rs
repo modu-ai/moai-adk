@@ -245,6 +245,7 @@ pub fn next_at(
     session: Option<&str>,
     epoch_secs: i64,
 ) -> Result<Value> {
+    crate::home_write::check(home)?;
     let place = place(project, home)?;
     let _lock = lock(&place.dir)?;
     // The record is read under the lock, so the number below is above every line another run

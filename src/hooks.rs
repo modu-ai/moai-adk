@@ -441,12 +441,24 @@ fn receipt_lines(root: &Path, file: &str) -> Vec<Value> {
 }
 
 /// The lines of one receipt log, oldest first: the project side (where every earlier hook
-/// wrote) and then the HOME side (where a project with a fixed id writes, #3009 S4b). Each file
-/// is bounded and read on its own; nothing is copied or removed.
+/// wrote, and where a hook writes while the HOME is refused) and the HOME side (where a project
+/// with a fixed id writes, #3009 S4b), ordered by their `unix_ms`. A line without a time keeps
+/// its place after the line before it in its file, and equal times keep the project side first.
+/// Each file is bounded and read on its own; nothing is copied or removed.
 pub(crate) fn receipt_lines_in(home: Option<&Path>, root: &Path, file: &str) -> Vec<Value> {
     let mut paths = vec![crate::state_root::path(root, "receipts").join(file)];
     paths.extend(home_receipts_dir(home, root).map(|d| d.join(file)));
-    paths.iter().flat_map(|p| log_lines(p)).collect()
+    let mut lines: Vec<(u64, Value)> = Vec::new();
+    for path in &paths {
+        let mut time = 0;
+        for line in log_lines(path) {
+            time = line["unix_ms"].as_u64().unwrap_or(time);
+            lines.push((time, line));
+        }
+    }
+    // A stable sort: lines of one time stay in the order they were read.
+    lines.sort_by_key(|(time, _)| *time);
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 fn log_lines(path: &Path) -> Vec<Value> {
@@ -622,7 +634,9 @@ pub fn append_receipt_line(
 /// project writes one log; in every other case it goes to `<cwd>/<state folder>/receipts/` as
 /// before.
 /// The working directory must be a project with a state folder either way. The HOME side is
-/// created private (folders 0700, the log 0600) and is never reached through a link.
+/// created private (folders 0700, the log 0600) and is never reached through a link. A HOME the
+/// write check refuses is not written: the line goes to the project side, so the hook that
+/// counts on it (the stop gate) answers as before.
 pub(crate) fn append_receipt_line_in(
     home: Option<&Path>,
     cwd: &Path,
@@ -634,7 +648,8 @@ pub(crate) fn append_receipt_line_in(
         Ok(m) if m.is_dir() => {}
         _ => return Err("no state folder in the working directory"),
     }
-    let home_dir = home_receipts_dir(home, cwd);
+    let writable = home.filter(|h| crate::home_write::check(h).is_ok());
+    let home_dir = home_receipts_dir(writable, cwd);
     let dir = match &home_dir {
         Some(dir) => {
             let state = home

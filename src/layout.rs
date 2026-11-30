@@ -484,6 +484,10 @@ pub fn apply_cli(
     permission: &str,
 ) -> std::result::Result<Value, crate::contract::OpError> {
     let home_root = default_home_root().ok_or("home root unavailable; HOME is not set")?;
+    // The check judges the HOME, the folder the state root stands in.
+    if let Some(home) = home_root.parent() {
+        crate::home_write::check(home).map_err(String::from)?;
+    }
     apply_at(project, &home_root, confirmed, permission)
 }
 
