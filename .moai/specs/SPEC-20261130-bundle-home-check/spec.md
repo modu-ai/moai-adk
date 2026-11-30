@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261130-bundle-home-check
 title: "bundle 두 명령에 HOME 쓰기 확인을 걸고, 그 기록이 Go 표식이 되지 않게 해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
 parent: SPEC-20261127-home-write-check
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "카드 결정 노트 11785(리더 기록, 2026-11-30T21:44:04Z): 사용자가 리더 세션의 질문 도구에서 'SPEC-20261130-bundle-home-check를 추천안 여덟 개 그대로 승인할까요?' 에 '모두 추천안으로 승인 (추천)' 을 골랐어요. 선택지 설명: 'enos가 승인 블록을 옮기고, 앞선 두 카드가 랜딩된 뒤 구현해요'. 인용한 질문 글에는 digest 가 없고, 노트가 승인 대상을 아래 approval_digest(head 0c22ee676d)로 적었어요. 레인은 옮기기 전에 moai spec show 로 같은 값을 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:50a9a2f7e364371db8317624cd44043de92dce9c3270e972b6dd4482cd4ed5de"
 ---
 
 # bundle 두 명령에 HOME 쓰기 확인을 걸고, 그 기록이 Go 표식이 되지 않게 해요
@@ -52,14 +57,14 @@ parent: SPEC-20261127-home-write-check
 
 ## Interview
 
-- Q1: 판정은 어떻게 고칠까요? 지금: Rust 와 Go 의 기록은 일부러 같은 모양이고, 빈 기록은 내용으로 구별할 수 없어요. 선택지: (추천) Rust 의 파일 이름을 `bundle-assets*` 로 바꾸고 Go 표식 규칙은 그대로 둬요. 고치는 곳은 `src/user_assets.rs`, `src/home_layout.rs`, bundle 테스트의 파일 이름이에요. 앞선 기록이 있는 HOME 은 그대로이고 Go 도구와 기록을 함께 쓰지 않아요 / 작성자 필드를 더해 내용으로 구별해요. `home_state`, `update_cleanup`, 두 쪽 테스트를 고치고, 이름 기준 은퇴 행은 남고, Go 도구가 다시 쓴 파일에도 필드가 남을 수 있고, 표식 규칙이 약해져요 / 올바른 Rust 표식이 있으면 `user-assets.json` 을 Go 표식으로 세지 않아요. `none`·`empty`·`unknown` 이 `go` 가 되는 것은 남고, 실제 `mixed` HOME 이 `rust` 로 읽혀 정리 안내를 잃어요. -> A: [NEEDS CLARIFICATION: Q1 판정을 고치는 방식]
-- Q2: 저널·잠금·가드 이름은요? 선택지: (추천) 네 파일을 모두 `bundle-assets` 이름으로 바꿔 HOME 표 한 줄로 덮어요 / 잠금과 가드는 앞 이름을 두어 Go 도구와 서로 막아요(가드 이름은 은퇴에서 Go 항목이에요) / `~/.moai/bundles/` 하위 폴더로 옮겨요(링크를 검사할 곳이 하나 늘어요). -> A: [NEEDS CLARIFICATION: Q2 저널·잠금·가드 이름]
-- Q3: `~/.moai` 가 없거나 빈 HOME 은요? 지금: 판정만 고치면 `unknown` 이 남아요. 선택지: (추천) `none` 만 `home_root::adopt_new` 로 표식을 만들고 `empty`·`unknown` 은 그대로 둬요. HOME 폴더 자체가 없으면 지금은 만들지만 이 선택에서는 실패해요 / `empty` 에도 표식을 만들어요(새 함수가 필요해요) / 표식을 만들지 않아요(새 HOME 은 `rust` 가 아니에요). -> A: [NEEDS CLARIFICATION: Q3 새 HOME 의 표식]
-- Q4: 앞선 빌드가 만든 `user-assets.json` 은요? 선택지: (추천) 옮기지 않고 Docs 에 손으로 이름을 바꾸는 조건을 적어요. 거절 HOME 에서는 이전도 쓰기라서 확인에 걸려요 / 이전 명령을 별도 후속 작업으로 만들어요 / `rust-first` HOME 에서만 앞 이름을 읽어 옮겨요. -> A: [NEEDS CLARIFICATION: Q4 앞선 기록의 처리]
-- Q5: 확인은 어디에 둘까요? 선택지: (추천) `add`·`remove` 에서 팩 이름 확인 뒤에 부르고 그다음 표식을 만들어요 / `add_with`·`remove_with` 안 / `src/ops/bundle.rs`(다른 호출자가 확인 없이 쓸 수 있어요). -> A: [NEEDS CLARIFICATION: Q5 확인의 위치]
-- Q6: `cleanup-plan` 이 Rust 기록을 Go 증거로 읽는 유실 경로는 어디서 닫을까요? 지금: 이름을 바꾸면 새 설치에는 닫혀요. 앞선 기록이 있는 HOME, 그리고 내용이 같은 파일을 Go 목록이 증명하는 경우는 남고, 보관은 `cleanup-revert` 로 되돌릴 수 있는 이동이에요. 선택지: (추천) 남는 경우는 후속 작업으로 하고 Risks 에 적어요 / 여기서 닫아요(`src/update_cleanup.rs` 와 테스트가 늘어요). -> A: [NEEDS CLARIFICATION: Q6 남는 유실 경로]
-- Q7: "스캔의 bundle 예외 행이 없어진다"는 어떤 모양일까요? 지금: 경로 함수 네 개는 상태 폴더를 푸는 함수라 스캔에 행이 있어야 해요. 선택지: (추천) 네 행은 예외 문구 없는 보통 `Resolver` 행으로 남기고 `add`·`remove` 의 `Entry` 행을 더해요 / 경로 함수 네 개를 하나로 합쳐 네 행을 없애요(형제 SPEC 의 호출 목록도 바뀌어요). -> A: [NEEDS CLARIFICATION: Q7 예외 행 제거의 모양]
-- Q8: 두 명령의 새 확인을 observe 단계 없이 바로 막게 할까요? 지금: 새로 막는 검사는 observe 부터 시작하는 것이 이 저장소의 규칙이에요. 이 확인은 다른 쓰기 명령에서 이미 막고 있어요. 선택지: (추천) 바로 막아요. 카드 기준이 첫 쓰기 전의 중단을 요구해요 / observe 로 먼저 랜딩해 걸린 횟수를 기록하고 결정 뒤에 막아요(그동안 거절 HOME 에서도 계속 써요). -> A: [NEEDS CLARIFICATION: Q8 observe 단계]
+- Q1: 판정은 어떻게 고칠까요? 지금: Rust 와 Go 의 기록은 일부러 같은 모양이고, 빈 기록은 내용으로 구별할 수 없어요. 선택지: (추천) Rust 의 파일 이름을 `bundle-assets*` 로 바꾸고 Go 표식 규칙은 그대로 둬요. 고치는 곳은 `src/user_assets.rs`, `src/home_layout.rs`, bundle 테스트의 파일 이름이에요. 앞선 기록이 있는 HOME 은 그대로이고 Go 도구와 기록을 함께 쓰지 않아요 / 작성자 필드를 더해 내용으로 구별해요. `home_state`, `update_cleanup`, 두 쪽 테스트를 고치고, 이름 기준 은퇴 행은 남고, Go 도구가 다시 쓴 파일에도 필드가 남을 수 있고, 표식 규칙이 약해져요 / 올바른 Rust 표식이 있으면 `user-assets.json` 을 Go 표식으로 세지 않아요. `none`·`empty`·`unknown` 이 `go` 가 되는 것은 남고, 실제 `mixed` HOME 이 `rust` 로 읽혀 정리 안내를 잃어요. -> A: 추천안. Rust 의 파일 이름을 `bundle-assets*` 로 바꾸고 Go 표식 규칙은 그대로 둬요(노트 11785)
+- Q2: 저널·잠금·가드 이름은요? 선택지: (추천) 네 파일을 모두 `bundle-assets` 이름으로 바꿔 HOME 표 한 줄로 덮어요 / 잠금과 가드는 앞 이름을 두어 Go 도구와 서로 막아요(가드 이름은 은퇴에서 Go 항목이에요) / `~/.moai/bundles/` 하위 폴더로 옮겨요(링크를 검사할 곳이 하나 늘어요). -> A: 추천안. 네 파일을 모두 `bundle-assets` 이름으로 바꾸고 HOME 표 한 줄로 덮어요(노트 11785)
+- Q3: `~/.moai` 가 없거나 빈 HOME 은요? 지금: 판정만 고치면 `unknown` 이 남아요. 선택지: (추천) `none` 만 `home_root::adopt_new` 로 표식을 만들고 `empty`·`unknown` 은 그대로 둬요. HOME 폴더 자체가 없으면 지금은 만들지만 이 선택에서는 실패해요 / `empty` 에도 표식을 만들어요(새 함수가 필요해요) / 표식을 만들지 않아요(새 HOME 은 `rust` 가 아니에요). -> A: 추천안. `none` 만 `home_root::adopt_new` 로 표식을 만들어요(노트 11785)
+- Q4: 앞선 빌드가 만든 `user-assets.json` 은요? 선택지: (추천) 옮기지 않고 Docs 에 손으로 이름을 바꾸는 조건을 적어요. 거절 HOME 에서는 이전도 쓰기라서 확인에 걸려요 / 이전 명령을 별도 후속 작업으로 만들어요 / `rust-first` HOME 에서만 앞 이름을 읽어 옮겨요. -> A: 추천안. 자동으로 옮기지 않고 Docs 에 손으로 이름을 바꾸는 조건을 적어요(노트 11785)
+- Q5: 확인은 어디에 둘까요? 선택지: (추천) `add`·`remove` 에서 팩 이름 확인 뒤에 부르고 그다음 표식을 만들어요 / `add_with`·`remove_with` 안 / `src/ops/bundle.rs`(다른 호출자가 확인 없이 쓸 수 있어요). -> A: 추천안. `add`·`remove` 에서 팩 이름 확인 뒤에 부르고 그다음 표식을 만들어요(노트 11785)
+- Q6: `cleanup-plan` 이 Rust 기록을 Go 증거로 읽는 유실 경로는 어디서 닫을까요? 지금: 이름을 바꾸면 새 설치에는 닫혀요. 앞선 기록이 있는 HOME, 그리고 내용이 같은 파일을 Go 목록이 증명하는 경우는 남고, 보관은 `cleanup-revert` 로 되돌릴 수 있는 이동이에요. 선택지: (추천) 남는 경우는 후속 작업으로 하고 Risks 에 적어요 / 여기서 닫아요(`src/update_cleanup.rs` 와 테스트가 늘어요). -> A: 추천안. 남는 경우는 후속 작업으로 하고 Risks 에 적어요(노트 11785)
+- Q7: "스캔의 bundle 예외 행이 없어진다"는 어떤 모양일까요? 지금: 경로 함수 네 개는 상태 폴더를 푸는 함수라 스캔에 행이 있어야 해요. 선택지: (추천) 네 행은 예외 문구 없는 보통 `Resolver` 행으로 남기고 `add`·`remove` 의 `Entry` 행을 더해요 / 경로 함수 네 개를 하나로 합쳐 네 행을 없애요(형제 SPEC 의 호출 목록도 바뀌어요). -> A: 추천안. 네 행은 예외 문구 없는 보통 `Resolver` 행으로 남기고 `add`·`remove` 의 `Entry` 행을 더해요(노트 11785)
+- Q8: 두 명령의 새 확인을 observe 단계 없이 바로 막게 할까요? 지금: 새로 막는 검사는 observe 부터 시작하는 것이 이 저장소의 규칙이에요. 이 확인은 다른 쓰기 명령에서 이미 막고 있어요. 선택지: (추천) 바로 막아요. 카드 기준이 첫 쓰기 전의 중단을 요구해요 / observe 로 먼저 랜딩해 걸린 횟수를 기록하고 결정 뒤에 막아요(그동안 거절 HOME 에서도 계속 써요). -> A: 추천안. observe 단계 없이 바로 막아요(노트 11785)
 
 ## Requirements
 
