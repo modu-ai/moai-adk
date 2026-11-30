@@ -710,6 +710,31 @@
       "rejects": "a form set other than the decided four, a workflow set other than candidate-target.yml, candidate.yml, ci.yml and moai-label-sync.yml, unpinned actions"
     },
     {
+      "id": "github-repo-settings",
+      "tests": [
+        "tests/card/github_repo_settings.rs (19)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_repo_settings:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_repo_settings.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": "agents/audit.md"
+        },
+        {
+          "prefix": "tests/fixtures/github/"
+        }
+      ],
+      "rejects": "an Issue form, chooser config, label manifest, pull request template, removed-path list, audit instruction or GitHub fixture that breaks its rule"
+    },
+    {
       "id": "design-review-fixes",
       "tests": [
         "tests/space_applied_record_test.py (3)"
@@ -2125,7 +2150,7 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_repo_settings:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2139,6 +2164,7 @@
         "tests/git_hooks_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/card/github_cli.rs",
+        "tests/card/github_repo_settings.rs",
         "tests/card/labels_check.rs",
         "tests/card/labels_sync.rs",
         "tests/launcher_reads_models.rs",
