@@ -617,7 +617,7 @@ fn symlinked_target_folder_is_refused() {
     let (_d, home) = temp_home();
     let elsewhere = home.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, home.join(".moai-cli")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, moai_cli::home_root::path(&home)).unwrap();
     let (code, env) = run(&home, "gate-schedule-plan", "macos", &[]);
     assert_ne!(code, 0, "{env}");
     assert!(env.to_string().contains("symlink"), "{env}");
@@ -629,8 +629,9 @@ fn symlinked_target_folder_is_refused() {
     let (_d2, home) = temp_home();
     let elsewhere = home.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, home.join(".moai-cli/schedule")).unwrap();
+    let state = moai_cli::home_root::path(&home);
+    fs::create_dir_all(&state).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, state.join("schedule")).unwrap();
     let (code, env) = run(&home, "gate-schedule-plan", "linux", &[]);
     assert_ne!(code, 0, "{env}");
     assert!(env.to_string().contains("symlink"), "{env}");

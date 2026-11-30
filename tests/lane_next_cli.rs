@@ -2512,15 +2512,8 @@ mod idle_limit {
             if linked {
                 let elsewhere = home.join("elsewhere");
                 std::fs::create_dir(&elsewhere).unwrap();
-                // A Go generation marker makes the earlier state folder the state root; the link
-                // goes there and the state root is read back to prove it.
-                let go = home.join(moai_cli::home_root::MOAI_DIR);
-                std::fs::create_dir_all(&go).unwrap();
-                std::fs::write(
-                    go.join("user-assets.json"),
-                    br#"{"schema_version": 1, "files": {}}"#,
-                )
-                .unwrap();
+                // The link goes where the state root is, and the state root is read back to
+                // prove it.
                 let link = moai_cli::home_root::path(&home);
                 std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
                 assert_eq!(moai_cli::home_root::path(&home), link);
