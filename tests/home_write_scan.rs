@@ -1,13 +1,13 @@
 //! The places under `src/` that resolve a HOME state folder, and what each of them does about
-//! the one write check (`home_write::check`), are listed below. The comparison reports every
-//! difference. By default (observe) it only reports; `MOAI_HOME_WRITE_CHECK=enforce` fails the
-//! run of the checked-in sources on a difference.
+//! the one write check (`home_write::check`), are listed below. The run of the checked-in sources
+//! fails with every difference, one line each (enforce, switched on by decision D-13 of
+//! SPEC-20261127-home-write-check).
 //!
 //! A row names one function and how many resolving uses it holds. `Entry` and `BestEffort` rows
 //! must call the check (or one of the older refusals, or the check of a switched store) in the
 //! function body; `Under` rows name the entry row whose call covers them; `Read`, `WayOut` and
-//! `Resolver` rows say why they pass without it; `Unknown` rows are functions nobody has read
-//! yet and must be gone before the switch to enforce.
+//! `Resolver` rows say why they pass without it; an `Unknown` row marks a function nobody has
+//! read yet and is itself a difference.
 //!
 //! The detector reads source text: comments, string contents and `#[cfg(test)]` modules that
 //! start in the first column are skipped. It sees only module-qualified calls, so a call made
@@ -16,11 +16,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
-const MODE_VARIABLE: &str = "MOAI_HOME_WRITE_CHECK";
-const PREFIX: &str = "home-write-check observe:";
 /// Fewer resolving uses than this means the scan reads fewer files than it should.
 const FLOOR: usize = 60;
 
@@ -432,19 +429,13 @@ fn compare(files: &[(String, String)], rows: &[Row], floor: usize) -> Vec<String
     lines
 }
 
-/// `enforce` fails with the lines; any other mode writes them to `out` and passes.
-fn judge(lines: &[String], mode: Option<&str>, out: &mut dyn Write) -> Result<(), String> {
-    if mode == Some("enforce") {
-        return if lines.is_empty() {
-            Ok(())
-        } else {
-            Err(lines.join("\n"))
-        };
+/// Fails with every difference line.
+fn judge(lines: &[String]) -> Result<(), String> {
+    if lines.is_empty() {
+        Ok(())
+    } else {
+        Err(lines.join("\n"))
     }
-    for line in lines {
-        writeln!(out, "{PREFIX} {line}").map_err(|e| e.to_string())?;
-    }
-    Ok(())
 }
 
 fn rust_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
@@ -473,9 +464,7 @@ fn every_home_root_use_in_product_code_is_classified() {
     let mut files = Vec::new();
     rust_files(root, &root.join("src"), &mut files);
     let lines = compare(&files, ROWS, FLOOR);
-    let mode = std::env::var(MODE_VARIABLE).ok();
-    // Written to the process's stderr, not through `eprintln!`, so a passing run shows it.
-    if let Err(differences) = judge(&lines, mode.as_deref(), &mut std::io::stderr().lock()) {
+    if let Err(differences) = judge(&lines) {
         panic!("HOME root uses differ from the rows in tests/home_write_scan.rs:\n{differences}");
     }
 }
@@ -563,8 +552,7 @@ mod unix_tests {
         ["the scan found 0 resolving uses, fewer than the floor of 3"]
     );
 
-    let mut out = Vec::new();
-    let failure = judge(&lines, Some("enforce"), &mut out).unwrap_err();
+    let failure = judge(&lines).unwrap_err();
     assert!(failure.contains(&lines[0]), "{failure}");
 }
 
@@ -659,30 +647,17 @@ fn one_difference() -> Vec<String> {
 
 #[test]
 fn enforce_mode_fails_on_a_difference() {
-    let lines = one_difference();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    let mut out = Vec::new();
-    let failure = judge(&lines, Some("enforce"), &mut out).unwrap_err();
-    assert!(failure.contains(&lines[0]), "{failure}");
-    assert_eq!(judge(&[], Some("enforce"), &mut out), Ok(()));
-}
-
-#[test]
-fn observe_mode_reports_and_passes() {
     let mut lines = one_difference();
+    assert_eq!(lines.len(), 1, "{lines:?}");
     lines.push("a second line".to_string());
-    for mode in [None, Some(""), Some("observe")] {
-        let mut out = Vec::new();
-        assert_eq!(judge(&lines, mode, &mut out), Ok(()), "{mode:?}");
-        let shown = String::from_utf8(out).unwrap();
-        let expected: Vec<String> = lines.iter().map(|l| format!("{PREFIX} {l}")).collect();
-        assert_eq!(shown.lines().collect::<Vec<_>>(), expected, "{mode:?}");
-    }
+    let failure = judge(&lines).unwrap_err();
+    assert_eq!(failure.lines().collect::<Vec<_>>(), lines, "{failure}");
+    assert_eq!(judge(&[]), Ok(()));
 }
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
-/// `cli: <command>` where that file has one.
+/// `cli: <command>`, or says why there is none as `no_runtime: <reason>`.
 const ROWS: &[Row] = &[
     ("src/agent_install.rs", "apply_with_choices", 0, Class::Entry, "cli: agents-home-apply"),
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
@@ -788,11 +763,15 @@ const ROWS: &[Row] = &[
     ("src/update_cleanup.rs", "plan_json", 1, Class::Read, "writes the clean-up plan as JSON; writes no file"),
     ("src/update_cleanup.rs", "revert", 0, Class::Entry, "cli: cleanup-revert"),
     ("src/update_keys.rs", "other_sources", 1, Class::Read, "lists the other key files in the state folder; reads only"),
-    ("src/update_tidy.rs", "check_on", 0, Class::Entry, "the pick check of `update --confirm-tidy`"),
-    ("src/update_models.rs", "revert", 1, Class::Entry, "restores the model settings and receipts under HOME"),
+    // The pick check.
+    ("src/update_tidy.rs", "check_on", 0, Class::Entry, "cli: update --confirm-tidy"),
+    // Restores the model settings and receipts under HOME.
+    ("src/update_models.rs", "revert", 1, Class::Entry, "cli: models-revert"),
     ("src/update_models.rs", "settings_path", 1, Class::Resolver, "returns the settings path"),
-    ("src/update.rs", "apply_update_in", 0, Class::Entry, "the apply of `update-apply` and of `update --confirm`: the check comes before the plan is recomputed"),
-    ("src/update.rs", "update_command_core", 0, Class::Entry, "the apply of `update --confirm`: the check comes before the layer is verified, so a clean-up token beside the digest stops too"),
+    // Also the apply of `update --confirm`: the check comes before the plan is recomputed.
+    ("src/update.rs", "apply_update_in", 0, Class::Entry, "cli: update-apply"),
+    // The check comes before the layer is verified, so a clean-up token beside the digest stops too.
+    ("src/update.rs", "update_command_core", 0, Class::Entry, "cli: update --confirm"),
     ("src/update.rs", "cross_filesystem", 1, Class::Read, "compares the device of the state folder with another folder; reads only"),
     ("src/update.rs", "execution_link_version", 1, Class::Read, "reads the execution link to find the installed version; reads only"),
     ("src/update.rs", "host_receipt_path", 1, Class::Resolver, "returns the host receipt path, creating its folder only when asked by the apply"),
@@ -803,16 +782,19 @@ const ROWS: &[Row] = &[
     ("src/update/extra_skill.rs", "receipt_path", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update/extra_skill.rs", "resolve_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update/run_receipt.rs", "write_record", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/switch.rs", "apply_for", 0, Class::Entry, "replaces the name-switch script of `update --confirm-switch`"),
-    ("src/update/switch.rs", "revert", 0, Class::Entry, "puts the saved name-switch script back (`update --revert-switch`)"),
+    // Replaces the name-switch script, and puts the saved one back.
+    ("src/update/switch.rs", "apply_for", 0, Class::Entry, "cli: update --confirm-switch"),
+    ("src/update/switch.rs", "revert", 0, Class::Entry, "cli: update --revert-switch"),
     ("src/update/switch.rs", "link_dir", 1, Class::Resolver, "returns the link folder; reads"),
     ("src/update/switch.rs", "target_of", 1, Class::Read, "computes the link target of the name switch from the state folder; reads only"),
-    ("src/ops/bin_names_apply.rs", "run", 0, Class::Entry, "makes the previewed moai hard link of `bin-names-apply`"),
+    // Makes the previewed moai hard link.
+    ("src/ops/bin_names_apply.rs", "run", 0, Class::Entry, "cli: bin-names-apply"),
     ("src/ops/key_import_apply.rs", "run", 0, Class::Entry, "cli: key-import-apply"),
     ("src/ops/key_remove.rs", "run", 0, Class::Entry, "cli: key-remove"),
     ("src/ops/key_set.rs", "run", 0, Class::Entry, "cli: key-set"),
     ("src/ops/keys_revert.rs", "run", 0, Class::Entry, "cli: keys-revert"),
-    ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "the model step of `moai update`: a refused HOME gets no question and no write"),
+    // The model step of `moai update`: a refused HOME gets no question and no write.
+    ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "cli: models stage"),
     ("src/worktree_gc.rs", "check_homes_touched", 0, Class::Entry, "cli: worktree-gc-apply"),
     ("src/worktree_gc.rs", "work_roots", 1, Class::Resolver, "returns the folders worktrees are looked for in"),
     ("src/worktree_move.rs", "check_home_touched", 0, Class::Entry, "cli: worktree-move-apply"),

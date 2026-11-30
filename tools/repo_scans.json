@@ -3317,7 +3317,7 @@
           "prefix": "src/"
         }
       ],
-      "rejects": "Reports, and fails only with MOAI_HOME_WRITE_CHECK=enforce: a product source under src/ with a module-qualified call that resolves a HOME state folder that the rows of tests/home_write_scan.rs do not list, a write entry or best-effort row whose function does not call the write check, an under row that names no entry row, a read, clean-up or resolver row without a reason, a row nobody has read yet, or a bare import of a resolving function."
+      "rejects": "A product source under src/ with a module-qualified call that resolves a HOME state folder that the rows of tests/home_write_scan.rs do not list, a write entry or best-effort row whose function does not call the write check, an under row that names no entry row, a read, clean-up or resolver row without a reason, a row nobody has read yet, or a bare import of a resolving function (SPEC-20261127-home-write-check D-13)."
     },
     {
       "id": "check-affected-binary-picks",
