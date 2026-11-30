@@ -43,8 +43,8 @@ fn folder_exists(dir: &Path) -> Result<bool, String> {
         )),
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        // The state folder is a file: there is no names folder. `claim` has refused that HOME
-        // with the write check's own text before it looks here.
+        // The state folder is a file: there is no names folder. A probe passes here so that a
+        // launch reaches `claim`, which refuses that HOME with the write check's own text.
         Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => Ok(false),
         Err(e) => Err(format!(
             "session names folder {} cannot be read: {e}",
