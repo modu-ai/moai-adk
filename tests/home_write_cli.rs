@@ -3888,6 +3888,16 @@ fn first_apply(home: &TempHome, package: &Installed, id: &str) -> Step {
     planned(home, package, change, &project)
 }
 
+/// The step that applies `profile` to the project in `work/<folder>`, whose preview is an update.
+fn update_apply(home: &TempHome, package: &Installed, folder: &str, profile: &Value) -> Step {
+    let project = home.path().join("work").join(folder);
+    let change = ("project-plan", "project-apply", Some(profile.clone()));
+    let apply = planned(home, package, change, &project);
+    let plan: Value = serde_json::from_str(apply.stdin.as_deref().unwrap()).unwrap();
+    assert_eq!(plan["action"], json!("update"), "{plan}");
+    apply
+}
+
 /// Switches the stores of `project` into the state folder the HOME resolves to now, which is
 /// another one once a ready HOME turns refused.
 fn switch_stores(home: &TempHome, project: &Path, id: &str) {
@@ -4039,7 +4049,8 @@ fn outside_projects(home: &TempHome) -> Vec<common::home::Entry> {
 /// is changed by none of the project commands, also when its state folder is a link or its store
 /// is one; a project that keeps its stores is changed as before. The pick `move` is one of them
 /// while its block is still to be written, and runs when it writes nothing under HOME (REQ-32).
-/// A first profile is one of them when its id already has a pointer, and runs when it has none.
+/// A first profile or an update is one of them when the id it names already has a pointer, and
+/// runs when that id has none.
 #[test]
 fn a_switched_project_on_a_refused_home_changes_nothing() {
     let package = installed();
@@ -4101,6 +4112,30 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
         if !out.status.success() {
             failures.push(format!("{label} with no pointer: {}", said(&out)));
         }
+        // An update's receipt goes to the store the new profile names.
+        let mut profile: Value = serde_json::from_str(&profile_text("newcomers")).unwrap();
+        profile["purpose"] = json!("Build a better tool");
+        let out = update_apply(&home, &package, "newcomers", &profile).run(&home);
+        if !out.status.success() {
+            failures.push(format!("{name} update with no pointer: {}", said(&out)));
+        }
+        lay_pointer(&home, "targets");
+        profile["project_id"] = json!("targets");
+        let apply = update_apply(&home, &package, "newcomers", &profile);
+        let label = format!("{name} project-apply to a switched id");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+        // So does an update of a profile no store can be read from yet.
+        let partial = home.path().join("work/partials");
+        let state = partial.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        let text = r#"{"schema_version": 2, "project_id": "partials"}"#;
+        fs::write(state.join("project.yaml"), text).unwrap();
+        assert!(moai_cli::profile::read_profile(&partial).is_err());
+        lay_pointer(&home, "partials");
+        let profile = serde_json::from_str(&profile_text("partials")).unwrap();
+        let apply = update_apply(&home, &package, "partials", &profile);
+        let label = format!("{name} project-apply over an unreadable profile");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
     }
     // A pick whose block is already written writes nothing under HOME, so it runs. The linked
     // state folder has no such row: `turn_refused` cannot turn a ready HOME into it.
