@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::CleanEnv;
 use serde_json::{json, Value};
 use std::fs;
 use std::process::{Command, Output, Stdio};
@@ -407,7 +408,7 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
         let out = std::process::Command::new("/bin/bash")
             .args(["--noprofile", "--norc", "-eo", "pipefail"])
             .arg(&script)
-            .env_clear()
+            .clean_env()
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("GH_TOKEN", "fixture-token")
             .env("PR_NUMBER", "9")

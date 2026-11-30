@@ -8,6 +8,7 @@ mod common;
 #[path = "card/github_yaml_read.rs"]
 mod github_yaml_read;
 
+use common::CleanEnv;
 use github_yaml_read::{crlf, file_text, not_allowed, read, Yaml};
 use serde_json::{json, Value};
 use std::fs;
@@ -104,7 +105,7 @@ fn run_step(dir: &Path, step: &Yaml, env: &[(&str, &str)]) -> Output {
         .args(flags)
         .arg(&file)
         .current_dir(dir)
-        .env_clear()
+        .clean_env()
         .env(
             "PATH",
             format!("{}:/usr/bin:/bin", dir.join("bin").display()),
@@ -143,7 +144,7 @@ fn moai(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Done {
     let out = Command::new(common::MOAI_BIN)
         .args(args)
         .current_dir(dir)
-        .env_clear()
+        .clean_env()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", dir)
         .env("GITHUB_STEP_SUMMARY", &summary)
