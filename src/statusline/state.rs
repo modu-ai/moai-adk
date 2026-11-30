@@ -7,11 +7,12 @@
 //! The forge counts cache is written by the detached refresh child in [`super::counts`]
 //! (#2588), never by the render path.
 //!
-//! HOME state (#2455, user decision 2026-11-11): `last-model.txt` is read from
-//! `$HOME/.moai-cli/state/` only, never from the Go folder `$HOME/.moai/`, and `MOAI_HOME` is
-//! not consulted. No Rust command writes it yet, so "nothing to read" is the normal state. The
-//! session task (`last-session-state.json`, 📋) is not read at all since the three-line layout
-//! (#2376, user decision 3: the task is never shown).
+//! HOME state (#2455, user decision 2026-11-11): Go's files are never read. `last-model.txt` is
+//! read from `$HOME/.moai/state/` only when that HOME is this generation's with no Go marker
+//! (`Context::home_state`), and `MOAI_HOME` is not consulted. No Rust command writes it yet, so
+//! "nothing to read" is the normal state. The session task (`last-session-state.json`, 📋) is
+//! not read at all since the three-line layout (#2376, user decision 3: the task is never
+//! shown).
 //!
 //! The cards by stage are the one read under `$HOME/.moai/`: the project's local ledger in
 //! `$HOME/.moai/projects/<project_id>/`, opened read-only through `crate::ledger` with a short
@@ -121,12 +122,15 @@ impl Context {
         self.vars.iter()
     }
 
-    /// The HOME state folder `$HOME/.moai-cli/state` (Issue #2455, user decision
-    /// 2026-11-11). The Go folder `$HOME/.moai` is never read, and `MOAI_HOME` — the Go
-    /// tool's variable — is not consulted, so a Go setting cannot point back at it.
+    /// The HOME state folder `$HOME/.moai/state`, only when that HOME is this generation's: the
+    /// verdict is `rust` or `rust-first` and no Go marker is there, so Go's files are never read
+    /// (Issue #2455, user decision 2026-11-11). `MOAI_HOME` — the Go tool's variable — is not
+    /// consulted, so a Go setting cannot point back at them.
     fn home_state(&self) -> Option<PathBuf> {
-        self.home()
-            .map(|h| crate::home_root::path(&h).join("state"))
+        let home = self.home()?;
+        let found = crate::state_root::classify_home(&home);
+        (matches!(found.generation, "rust" | "rust-first") && found.go_markers.is_empty())
+            .then(|| crate::home_root::path(&home).join("state"))
     }
 
     pub fn no_color(&self) -> bool {
@@ -634,8 +638,8 @@ pub(crate) fn find_dot_git(start: &Path) -> Option<(PathBuf, PathBuf)> {
 // ---- model ----
 
 /// `CollectMetrics` model resolution: display name, shortened id or name, then the
-/// `MOAI_LAST_MODEL` / `$HOME/.moai-cli/state/last-model.txt` fallback (Go read
-/// `$HOME/.moai/state/`; #2455 moved it), then the GLM mapping.
+/// `MOAI_LAST_MODEL` / `$HOME/.moai/state/last-model.txt` fallback (only in a HOME of this
+/// generation, [`Context::home_state`]), then the GLM mapping.
 fn collect_model(input: Option<&Input>, ctx: &Context) -> String {
     let mut name = String::new();
     if let Some(m) = input.and_then(|i| i.model.as_ref()) {
