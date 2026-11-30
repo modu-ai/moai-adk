@@ -1805,3 +1805,189 @@ fn fp_capabilities_name_what_is_read() {
         assert!(open.contains(part), "{part}: {open}");
     }
 }
+
+// ---- the gaps left before enforce (SPEC-20261130-forbidden-path-gaps) ----
+
+/// The one host of the hook layer `moai update` previews, as its JSON, and the layer's summary.
+fn update_preview(home: &TempHome, project: &Path) -> (Value, String) {
+    let path = path_with_this_build();
+    let layer = moai_cli::update_hooks::plan_in(home.path(), project, &path, None).unwrap();
+    let hosts = layer.to_json()["hosts"].clone();
+    assert_eq!(hosts.as_array().unwrap().len(), 1, "{hosts}");
+    (hosts[0].clone(), layer.summary())
+}
+
+/// [`earlier_install`] with a preflight group that runs the old binary and is not in the legacy
+/// set: the current matcher with the legacy command, owned by the receipt like the rest.
+fn earlier_install_of_the_old_binary(home: &TempHome) -> PathBuf {
+    let project = earlier_install(home);
+    let mut settings: Value =
+        serde_json::from_slice(&fs::read(project.join(SETTINGS)).unwrap()).unwrap();
+    let legacy = moai_cli::hooks::legacy_hooks("claude").unwrap();
+    let group = &mut settings["hooks"]["PreToolUse"][1];
+    group["matcher"] = json!(moai_cli::hooks::CLAUDE_PREFLIGHT_MATCHER);
+    group["hooks"][0]["command"] = legacy["PreToolUse"][1]["hooks"][0]["command"].clone();
+    let bytes = serde_json::to_vec_pretty(&settings).unwrap();
+    let receipt = json!({"schema_version": 1, "settings_path": SETTINGS,
+        "owned": {"hooks": settings["hooks"]}, "settings_sha256": moai_cli::digest(&bytes)});
+    fs::write(project.join(SETTINGS), &bytes).unwrap();
+    fs::write(receipt_file(&project), receipt.to_string()).unwrap();
+    project
+}
+
+/// SPEC-20261130-forbidden-path-gaps AC-1 (REQ-1, REQ-2, REQ-8).
+#[test]
+fn fp_update_summary_counts_cli_entries_only() {
+    let old = moai_cli::hooks::LEGACY_BINARY;
+
+    // Only the matcher is earlier: no entry runs the old binary.
+    let home = TempHome::new();
+    let project = earlier_install(&home);
+    let (host, summary) = update_preview(&home, &project);
+    assert_eq!(host["action"], json!("update"), "{host}");
+    assert!(!summary.contains(old), "{summary}");
+    assert!(
+        summary.contains("(1 earlier MoAI hook entries are replaced)"),
+        "{summary}"
+    );
+    assert_eq!(host["migration"], json!(0), "{host}");
+    assert_eq!(host["replaced"], json!(1), "{host}");
+
+    // A replaced group that runs the old binary is counted with the old-set entries.
+    let home = TempHome::new();
+    let project = earlier_install_of_the_old_binary(&home);
+    let (host, summary) = update_preview(&home, &project);
+    assert_eq!(host["action"], json!("update"), "{host}");
+    assert!(
+        summary.contains(&format!("(1 {old} hook entries become moai)")),
+        "{summary}"
+    );
+    assert!(!summary.contains("earlier MoAI hook entries"), "{summary}");
+    assert_eq!(host["migration"], json!(1), "{host}");
+    assert_eq!(host["replaced"], json!(0), "{host}");
+}
+
+/// SPEC-20261130-forbidden-path-gaps AC-2 (REQ-3, REQ-5).
+#[test]
+fn fp_link_after_cd() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    for folder in ["website-handoff-a", "sub", "src"] {
+        fs::create_dir_all(project.join(folder)).unwrap();
+    }
+    fs::write(project.join("website-handoff-a/secret.txt"), "s").unwrap();
+    fs::write(project.join("src/a.rs"), "a").unwrap();
+    symlink("../website-handoff-a/secret.txt", project.join("sub/link")).unwrap();
+    symlink("../src/a.rs", project.join("sub/open")).unwrap();
+    symlink("website-handoff-a/secret.txt", project.join("top")).unwrap();
+
+    assert_commands(
+        &home,
+        &project,
+        &[
+            ("cd sub && cat link", true),
+            ("cd sub && cat < link", true),
+            ("cd sub && echo x >> link", true),
+            ("cd sub && sh -c 'cat link'", true),
+            ("sh -c 'cd sub && cat link'", true),
+            ("cd sub && eval 'cat link'", true),
+            ("eval 'cd sub'; cat link", true),
+            ("cd sub && echo \"$(cat link)\"", true),
+            ("cd sub && tool --file=link", true),
+            // What does not lead to a closed path from either folder.
+            ("cd sub && cat open", false),
+            ("cd src && cat a.rs", false),
+            ("cat link", false),
+            ("(cd sub); cat link", false),
+            ("sh -c 'cd sub'; cat link", false),
+            ("cd sub && cat link$X", false),
+            // A link the call's own folder resolves stays judged after a `cd`.
+            ("cd sub && cat top", true),
+        ],
+    );
+}
+
+/// SPEC-20261130-forbidden-path-gaps AC-3 (REQ-4).
+#[test]
+fn fp_split_glob() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    for (tool, tool_input, expected) in [
+        (
+            "Glob",
+            json!({"path": "target", "pattern": "migration-reports/*"}),
+            true,
+        ),
+        (
+            "Grep",
+            json!({"pattern": "x", "path": "target", "glob": "migration-reports/**"}),
+            true,
+        ),
+        (
+            "Glob",
+            json!({"pattern": "target/**/migration-reports/*"}),
+            true,
+        ),
+        (
+            "Grep",
+            json!({"pattern": "x", "glob": "target/**/migration-reports/*.md"}),
+            true,
+        ),
+        (
+            "Glob",
+            json!({"path": project.join("target"), "pattern": "**/migration-reports/*"}),
+            true,
+        ),
+        (
+            "Glob",
+            json!({"path": "targets", "pattern": "migration-reports/*"}),
+            false,
+        ),
+        (
+            "Glob",
+            json!({"path": "target", "pattern": "migration-notes/*"}),
+            false,
+        ),
+        ("Glob", json!({"pattern": "migration-reports/*"}), false),
+        (
+            "Glob",
+            json!({"pattern": "target/**/migration-notes/*"}),
+            false,
+        ),
+        (
+            "Glob",
+            json!({"pattern": "target/sub/migration-reports/*"}),
+            false,
+        ),
+        (
+            "Grep",
+            json!({"pattern": "x", "path": "target", "glob": "!migration-reports/**"}),
+            false,
+        ),
+    ] {
+        let input = call_of(tool, tool_input, &project);
+        assert_eq!(refused(&home, &project, &input), expected, "{input}");
+    }
+}
+
+/// SPEC-20261130-forbidden-path-gaps AC-6 (REQ-6): the sentence of the path judgment also names
+/// the two forms this SPEC adds.
+#[test]
+fn fp_capabilities_name_the_split_forms() {
+    let home = TempHome::new();
+    let project = project(&home);
+    write_profile(&project, None);
+    let plan = hooks_plan(&home, &project);
+    let guards = plan["engine_capabilities"]["tool-preflight"]["guards"]
+        .as_array()
+        .unwrap();
+    let read = guards.last().unwrap().as_str().unwrap();
+    for part in [
+        "forbidden_paths",
+        "from the folder a literal cd earlier in the text led to",
+        "** segment read as no folder",
+        "joined below path",
+    ] {
+        assert!(read.contains(part), "{part}: {read}");
+    }
+}
