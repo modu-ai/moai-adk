@@ -89,10 +89,11 @@ fn version_exe(home: &Path, version: &str) -> PathBuf {
     exe
 }
 
-fn run(exe: &Path, args: &[&str], stdin: Option<&Value>) -> Output {
+fn run(exe: &Path, home: &Path, args: &[&str], stdin: Option<&Value>) -> Output {
     let mut child = Command::new(exe)
         .args(args)
         .clean_env()
+        .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
@@ -123,6 +124,7 @@ fn ok(out: &Output) -> Value {
 fn plan(exe: &Path, home: &Path, stage: &Path) -> Value {
     ok(&run(
         exe,
+        home,
         &[
             "update-plan",
             home.to_str().unwrap(),
@@ -136,6 +138,7 @@ fn apply(exe: &Path, home: &Path, stage: &Path, plan: &Value) -> Value {
     let digest = plan["plan_digest"].as_str().unwrap().to_string();
     ok(&run(
         exe,
+        home,
         &[
             "update-apply",
             home.to_str().unwrap(),
