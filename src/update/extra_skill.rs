@@ -569,9 +569,10 @@ fn save_receipt(home: &Path, install_id: &str, skill: &str, receipt: &HostReceip
 }
 
 /// `update::resolve_host_receipt` for the receipts of `skill`: this installation's own receipt
-/// (or one it moved from), else in the version layout the receipt of another version folder that
-/// finished last. A pending receipt of an earlier folder that is newer than every finished one, an
-/// unreadable one, or two folders finishing in the same second block the part.
+/// (or one it moved from), the one the `moai-cli` of the same folder recorded when this build runs
+/// as `moai`, and in the version layout those of the other version folders; the one that finished
+/// last is taken. A pending receipt of another installation that is newer than every finished one,
+/// an unreadable one, or two of them finishing in the same second block the part.
 fn resolve_receipt(canonical_home: &Path, install_id: &str, skill: &str) -> Result<ReceiptSource> {
     let mut own = load_host_receipt(&receipt_path(canonical_home, install_id, skill, false)?)?;
     if own.is_none() {
@@ -599,10 +600,43 @@ fn resolve_receipt(canonical_home: &Path, install_id: &str, skill: &str) -> Resu
     let exe = std::env::current_exe().map_err(|_| "current executable unavailable".to_string())?;
     let exe = fs::canonicalize(exe).map_err(|_| "binary path unavailable".to_string())?;
     let exe = crate::install::identity_exe(exe);
-    let Some((versions, own_folder)) = layout_folder(canonical_home, &exe) else {
-        return Ok(plain(own));
-    };
-    let exe_name = exe.file_name().ok_or("binary path unavailable")?.to_owned();
+    // The other installations, each as the ids its receipt may sit under: the `moai-cli` path of
+    // this folder first (SPEC-20261129-retire-moai-cli-name REQ-11), then the version folders.
+    let mut others: Vec<Vec<String>> = Vec::new();
+    let beside = super::earlier_name_ids(canonical_home, &exe);
+    if !beside.is_empty() {
+        others.push(beside);
+    }
+    if let Some((versions, own_folder)) = layout_folder(canonical_home, &exe) {
+        let exe_name = exe.file_name().ok_or("binary path unavailable")?.to_owned();
+        if let Ok(entries) = fs::read_dir(&versions) {
+            let mut folders: Vec<PathBuf> = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|_| "versions directory unreadable".to_string())?;
+                let name = PathBuf::from(entry.file_name());
+                if name == own_folder {
+                    continue;
+                }
+                match fs::symlink_metadata(entry.path()) {
+                    Ok(m) if m.is_dir() => folders.push(name),
+                    _ => continue,
+                }
+            }
+            folders.sort();
+            for (folder, folder_id) in earlier_install_ids(&versions, &folders, &exe_name)? {
+                if folder_id == install_id {
+                    continue;
+                }
+                others.push(folder_receipt_ids(
+                    canonical_home,
+                    &versions,
+                    &folder,
+                    &folder_id,
+                    &exe_name,
+                ));
+            }
+        }
+    }
     let installations = crate::home_root::path(canonical_home).join("installations");
     let blocked = |reason: String| ReceiptSource {
         receipt: None,
@@ -614,28 +648,7 @@ fn resolve_receipt(canonical_home: &Path, install_id: &str, skill: &str) -> Resu
         own.map(|r| (finished_key(&r), None, r));
     let mut newest_pending: Option<(String, String)> = None;
     let mut tie = false;
-    let entries = match fs::read_dir(&versions) {
-        Ok(e) => e,
-        Err(_) => return Ok(plain(best.map(|(_, _, r)| r))),
-    };
-    let mut folders: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|_| "versions directory unreadable".to_string())?;
-        let name = PathBuf::from(entry.file_name());
-        if name == own_folder {
-            continue;
-        }
-        match fs::symlink_metadata(entry.path()) {
-            Ok(m) if m.is_dir() => folders.push(name),
-            _ => continue,
-        }
-    }
-    folders.sort();
-    for (folder, folder_id) in earlier_install_ids(&versions, &folders, &exe_name)? {
-        if folder_id == install_id {
-            continue;
-        }
-        let ids = folder_receipt_ids(canonical_home, &versions, &folder, &folder_id, &exe_name);
+    for ids in others {
         let mut chosen: Option<(String, HostReceipt)> = None;
         for id in ids {
             if id == install_id {
