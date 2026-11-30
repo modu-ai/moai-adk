@@ -2718,16 +2718,21 @@ fn layout_project(home: &TempHome, case: &mut Case) -> PathBuf {
 /// An initialized git project outside the HOME and a stub `claude` on PATH, so that a launcher
 /// row starts no real host.
 fn launcher_inputs(home: &TempHome, case: &mut Case) {
-    let bin = case.folder();
-    common::write_executable(
-        &bin.join("claude"),
-        "#!/bin/sh\nprintf started > \"$MOAI_TEST_HOST_MARKER\"\nexit 0\n",
-    );
     let project = case.folder();
     git(home, &project, &["init", "-q"]);
     let settings = moai_cli::state_root::path(&project, "project.yaml");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(settings, "{}\n").unwrap();
+    stub_host(case, project);
+}
+
+/// A launcher case in `project`, left as it is: the host is a stub that notes that it started.
+fn stub_host(case: &mut Case, project: PathBuf) {
+    let bin = case.folder();
+    common::write_executable(
+        &bin.join("claude"),
+        "#!/bin/sh\nprintf started > \"$MOAI_TEST_HOST_MARKER\"\nexit 0\n",
+    );
     case.envs.extend([
         (
             "PATH".to_string(),
@@ -4165,6 +4170,153 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A folder below the HOME that no launch has initialized; `repository` makes it a git
+/// repository already.
+fn bare_folder(home: &TempHome, name: &str, repository: bool) -> PathBuf {
+    let folder = home.path().join("work").join(name);
+    fs::create_dir_all(&folder).unwrap();
+    if repository {
+        git(home, &folder, &["init", "-q"]);
+    }
+    folder
+}
+
+/// Runs the launcher with `args` in `folder`: its output, and whether the host started.
+fn launched(home: &TempHome, package: &Installed, folder: &Path, args: &[&str]) -> (Output, bool) {
+    let mut case = Case::new(home);
+    stub_host(&mut case, folder.to_path_buf());
+    case.set(args);
+    let out = case.run(home, package);
+    (out, case.host_marker().is_some_and(|m| m.is_file()))
+}
+
+/// What is wrong with a launch that had to refuse and leave `folder` and the HOME as they were.
+fn refused_launch(
+    home: &TempHome,
+    package: &Installed,
+    folder: &Path,
+    args: &[&str],
+    label: &str,
+) -> Vec<String> {
+    let before = tree(folder);
+    let mut started = false;
+    let mut problems = stopped(home, label, || {
+        let (out, ran) = launched(home, package, folder, args);
+        started = ran;
+        out
+    });
+    let new: Vec<String> = tree(folder)
+        .into_iter()
+        .filter(|entry| !before.contains(entry))
+        .take(6)
+        .collect();
+    if !new.is_empty() {
+        problems.push(format!("{label}: the project changed: {new:?}"));
+    }
+    if started {
+        problems.push(format!("{label}: the host was started"));
+    }
+    problems
+}
+
+/// What is wrong with a launch that had to initialize `folder` as project `id` and start.
+fn initialized_launch(
+    home: &TempHome,
+    package: &Installed,
+    folder: &Path,
+    args: &[&str],
+    label: &str,
+) -> Vec<String> {
+    let (out, started) = launched(home, package, folder, args);
+    let id = moai_cli::profile::read_profile(folder).map(|(profile, _)| profile.project_id);
+    let named = folder.file_name().and_then(|n| n.to_str()).unwrap();
+    if out.status.success() && started && id.as_deref().ok() == Some(named) {
+        return Vec::new();
+    }
+    vec![format!(
+        "{label}: started {started}, id {id:?}: {}",
+        said(&out)
+    )]
+}
+
+/// SPEC-20261127-home-write-check REQ-32, REQ-33, D-9: a first launch that is refused is refused
+/// before it initializes anything: where the id its new profile takes already has a pointer, and
+/// where a role flag's name cannot be claimed. A first launch with neither initializes and starts
+/// as before, and so does a role flag on a ready HOME.
+#[test]
+fn a_first_launch_on_a_refused_home_writes_nothing() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        for (kind, repository) in [("empty folder", false), ("repository", true)] {
+            let home = refused_home(name, make);
+            let folder = bare_folder(&home, "widgets", repository);
+            lay_pointer(&home, "widgets");
+            let label = format!("{name} cc in a pointed {kind}");
+            failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+            for flag in ["-l", "-a"] {
+                let home = refused_home(name, make);
+                let folder = bare_folder(&home, "gadgets", repository);
+                let label = format!("{name} cc {flag} in a new {kind}");
+                failures.extend(refused_launch(
+                    &home,
+                    &package,
+                    &folder,
+                    &["cc", flag],
+                    &label,
+                ));
+            }
+            // No pointer and no role flag: the launch writes nothing under the HOME, so it runs.
+            let home = refused_home(name, make);
+            let folder = bare_folder(&home, "widgets", repository);
+            let label = format!("{name} cc in a new {kind}");
+            failures.extend(initialized_launch(
+                &home,
+                &package,
+                &folder,
+                &["cc"],
+                &label,
+            ));
+        }
+        // A first launch that stopped before CLAUDE.md is finished by the next one, whose receipt
+        // goes to the switched store.
+        let home = refused_home(name, make);
+        let folder = bare_folder(&home, "widgets", true);
+        let state = folder.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("project.yaml"), profile_text("widgets")).unwrap();
+        let sessions = folder
+            .join(".git")
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join(".init-lock"), "").unwrap();
+        fs::write(sessions.join(".init-pending"), "").unwrap();
+        lay_pointer(&home, "widgets");
+        let label = format!("{name} cc finishing an interrupted first launch");
+        failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+    }
+    for flag in ["-l", "-a"] {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let folder = bare_folder(&home, "gadgets", false);
+        let label = format!("ready cc {flag} in a new folder");
+        failures.extend(initialized_launch(
+            &home,
+            &package,
+            &folder,
+            &["cc", flag],
+            &label,
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "{} problems:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 /// A `gh` in `dir` that answers the reads `forge-report` makes and notes every other request in
