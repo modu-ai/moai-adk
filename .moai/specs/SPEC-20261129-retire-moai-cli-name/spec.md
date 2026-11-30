@@ -134,6 +134,7 @@ approval:
 - 다른 폴더로 옮긴 경우(`target/debug` → `target/release`)는 개정 2 뒤에도 옛 기록을 읽지 않아요.
 - 승인된 `SPEC-20261121-path-root-moai-default` 의 AC-6 은 상태줄이 `path/moai-cli` 를 부른다고 적어요. 그 SPEC 은 고치지 않아요. `path/moai-cli` 만 있는 HOME 에서는 계속 맞지만, 런처가 하나도 없을 때 보여 주는 이름은 `path/moai` 로 바뀌어서 그 AC 의 테스트(`tests/path_root_direct_sites.rs`) 기대를 고쳐요.
 - `docs/design-review/appendix/operations/go_settings_plan.md` 는 상태줄이 `path/moai-cli` 를 부른다고 적어요. D-4 가 `docs/design-review/` 를 그대로 두기로 해서 고치지 않고, 조각 B 뒤에는 그 글이 코드와 어긋나요.
+- `docs/design-review/appendix/operations/bundle.md` 는 `bundle verify` 의 옵션을 `--moai-cli` 로, 빌드 명령을 `--bin moai-cli` 로 적어요. D-4 와 forbidden 대로 고치지 않고(`tests/bundle_verify_cli.rs` 의 문서 테스트도 그 글을 읽어요), 조각 B 뒤에는 그 글이 코드와 어긋나요.
 - `INSTALL_DIR` 로 링크를 다른 폴더에 둔 설치는 상태 폴더의 `path/` 에 런처가 없어서 지금처럼 `held` 예요.
 
 ## Decisions
