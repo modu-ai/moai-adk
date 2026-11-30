@@ -96,4 +96,12 @@ approval:
 
 ## Result
 
-아직 없어요.
+2026-11-30, head `5129f39e6a` 에서 각 AC 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸어요. 코드와 배포하는 글은 `8742458901` 이후 바뀌지 않았어요.
+
+- AC-1: met — `the_progress_board_lists_open_work_only` 1 passed. 고치기 전 글(`bfb7d7e8b3`)에서는 같은 테스트가 exit 100 으로 실패했어요.
+- AC-2: met — `the_board_order_names_every_open_icon_once` 1 passed.
+- AC-3: met — `a_style_file_equal_to_an_earlier_shipped_text_is_updated` 1 passed(임시 HOME).
+- AC-4: met — `a_real_user_edit_stays_a_conflict_on_every_known_text` 1 passed(임시 HOME).
+- AC-5: met — `the_earlier_renders_are_pinned_and_never_hold_the_current_one` 1 passed.
+
+아직 확인하지 않은 것: 랜딩 뒤 `moai update` 로 설치한 `~/.claude/output-styles/MoAI-Style.md` 와 원본의 `diff`. 세션이 새 보드 규칙을 따르는지는 테스트로 보지 않아요.
