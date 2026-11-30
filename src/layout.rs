@@ -105,7 +105,12 @@ pub fn switched_dir_checked(project: &Path, subdir: &str) -> Result<Option<PathB
         return Ok(None);
     };
     if let Some(root) = default_home_root_in(home.as_deref()) {
-        refuse_linked_home_path(&root, &dir)?;
+        if let Err(linked) = refuse_linked_home_path(&root, &dir) {
+            // SPEC-20261127-home-write-check REQ-33: on a refused HOME the check's answer comes
+            // before the link's, for the writers that stop here before their first change.
+            crate::home_write::check_store(&dir, subdir).map_err(String::from)?;
+            return Err(linked);
+        }
     }
     Ok(Some(dir))
 }

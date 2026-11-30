@@ -399,11 +399,8 @@ fn receipts_dir(root: &Path) -> Result<PathBuf> {
 /// changed while that HOME is refused. Each apply asks before its first change: a receipt is
 /// saved after files are already written, so asking there would be too late.
 pub(crate) fn check_switched_receipts(root: &Path) -> Result<()> {
-    match receipts_dir(root) {
-        Ok(dir) => crate::home_write::check_store(&dir, "receipts").map_err(String::from),
-        // A store the resolver itself refuses keeps the answer its writer gives.
-        Err(_) => Ok(()),
-    }
+    // A switched store the resolver itself refuses stops the apply here too, with its answer.
+    crate::home_write::check_store(&receipts_dir(root)?, "receipts").map_err(String::from)
 }
 
 pub fn receipt_path(root: &Path, request_id: &str) -> Result<PathBuf> {
