@@ -3463,8 +3463,29 @@ fn with_local_artifact(case: &mut Case, project: &Path) {
     case.stdin = Some(payload.to_string());
 }
 
+/// Puts a `gh` in front of the one of `case` that leaves a Go session registry in `go_folder`
+/// before it answers, so the HOME is refused from the first remote read on.
+fn turn_go_on_read(case: &mut Case, go_folder: &Path) {
+    let (_, gh) = case
+        .envs
+        .iter_mut()
+        .find(|(name, _)| name == "MOAI_FORGE_GH_BIN")
+        .unwrap();
+    let front = Path::new(gh.as_str()).with_file_name("gh-turning");
+    let marks = go_folder.join("state").display().to_string();
+    common::write_executable(
+        &front,
+        &format!(
+            "#!/bin/sh\n/bin/mkdir -p '{marks}'\necho '[]' > '{marks}/active-sessions.json'\nexec '{gh}' \"$@\"\n"
+        ),
+    );
+    *gh = front.to_str().unwrap().to_string();
+}
+
 /// SPEC-20261127-home-write-check AC-28: `forge-report` of a project whose outbox is switched into
 /// a refused HOME stops before any remote write, and before it keeps a local artifact (REQ-32).
+/// A HOME that turns refused only while the remote is read is stopped by the save of the outbox
+/// entry, still before the remote write (REQ-33).
 #[test]
 fn a_switched_outbox_on_a_refused_home_sends_no_write() {
     let package = installed();
@@ -3500,6 +3521,21 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
         {
             failures.push(format!("{name} project side: no write: {}", said(&out)));
         }
+    }
+
+    // A HOME on the earlier layout keeps its stores there when `.moai` turns up beside it.
+    let home = TempHome::new();
+    let state = home.make_earlier_state_dir();
+    let switched = store_project(&home, "widgets", true);
+    let (mut case, log) = report_case(&home, &switched);
+    turn_go_on_read(&mut case, &home.path().join(MOAI_DIR));
+    let out = case.run(&home, &package);
+    assert_eq!(classify_home(home.path()).generation, "go");
+    if out.status.success() || !said(&out).contains(&refusal_of(&home)) {
+        failures.push(format!("turned go: no refusal: {}", said(&out)));
+    }
+    if log.exists() || state.join("projects/widgets/forge").exists() {
+        failures.push("turned go: wrote before it stopped".to_string());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
