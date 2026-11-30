@@ -143,16 +143,18 @@ none: 저장소 내부 테스트를 Rust 로 옮기는 일이라 제품의 동�
 
 ## Result
 
-아래 테스트 결과는 head `06ab28ebb5a489a373a69f77cf4ed3ed8119d9d6` 에서 이 SPEC 의 verify 명령을 적힌 그대로 heavy slot(`moai heavy-slot-acquire`) 안에서 돌려 확인한 거예요. 통합 브랜치 tip `c2b2d8ad498e` 를 머지했고(커밋 `7e3123e4e0`), 그 tip 이 `ci.yml` 의 바이너리 이름을 바꿔서 빌드 단계를 고정하는 단정은 이제 `moai` 예요(커밋 `06ab28ebb5`).
+아래 테스트 결과는 head `752c13cb0f5eb323796a89ec77a809274daa7ad8` 에서 이 SPEC 의 verify 명령을 적힌 그대로 heavy slot(`moai heavy-slot-acquire`) 안에서 돌려 확인한 거예요. 통합 브랜치 tip `3e3877ee29ac` 를 머지했어요(커밋 `4459da4097`). 그 앞 tip `c2b2d8ad498e` 가 `ci.yml` 의 바이너리 이름을 바꿔서 빌드 단계를 고정하는 단정은 `moai` 예요(커밋 `06ab28ebb5`).
+
+첫 리뷰는 FAIL 이었어요. 옮긴 규칙이 홑 CR 을 줄바꿈으로 보지 않아, 그 뒤에 숨은 키나 step 이 통과했어요(지운 Python 은 거절했어요). 커밋 `bd494e21c4` 와 `752c13cb0f` 에서 고쳤어요.
 
 - AC-1: met — 4개 경로에 대해 `git ls-files` 가 아무것도 출력하지 않아요.
-- AC-2: met — 19 passed.
-- AC-3: met — 11 passed.
-- AC-4: met — 37 passed.
-- AC-5: met — 7 passed.
+- AC-2: met — 21 passed.
+- AC-3: met — 13 passed.
+- AC-4: met — 42 passed.
+- AC-5: met — 11 passed.
 - AC-6: met — 7 passed.
 - AC-7: met — 1 passed.
-- AC-8: met — 새 테스트 74개 모두 뮤턴트 하나씩이 exit 100 으로 실패했고 살아남은 뮤턴트는 없어요. 구현한 에이전트가 돌렸고 `guard-mutant:` 줄은 READY 노트에 있어요.
+- AC-8: met — 새 테스트 87개 모두 뮤턴트 하나씩이 exit 100 으로 실패했고 살아남은 뮤턴트는 없어요. 구현한 에이전트가 돌렸고 `guard-mutant:` 줄은 READY 노트에 있어요.
 - AC-9: met — 34 passed.
 - AC-10: met — `git grep` 이 아무것도 찾지 않아요(exit 1).
 - AC-11: met — 51 passed.
@@ -216,7 +218,7 @@ Python 테스트 이름은 `c2b2d8ad498e` 의 지운 파일에서, Rust 테스�
 | A37 | `candidate_path_has_no_release_publish_secret_or_write_scope` | |
 | A42 | `check_guard_workflow_judges_from_the_base_checkout`, `check_guard_workflow_judges_from_the_base_checkout_pinned_text` | |
 | A43 | `check_guard_files_step_json_fields_are_valid_gh_names` | |
-| A44 | `check_guard_files_step_jq_yields_old_and_new_names`, `check_guard_list_protects_the_workflows`, `check_guard_fails_when_jq_cannot_be_started` | `tools/check_guard.py` 를 돌리던 판정 절반은 `tests/check_guard_test.py` 에 남아요(D-6) |
+| A44 | `check_guard_files_step_jq_yields_old_and_new_names`, `check_guard_list_protects_the_workflows`, `check_guard_fails_when_jq_cannot_be_started` | `tools/check_guard.py` 를 실제 목록으로 돌리던 판정 절반은 옮기지 못했고 대신하는 검사가 없어요. Rust 로 옮기려면 Python 을 돌려야 해요. D-6 의 근거는 틀렸어요(아래 "남은 것") |
 | A45 | `check_guard_reads_files_and_body_from_the_api` | |
 | (번호 없음) | `workflow_set_is_exactly_the_decided_seven` | Python 의 `workflows()` 도우미에 있던 파일 목록 단정을 따로 테스트로 뒀어요 |
 
@@ -243,7 +245,7 @@ Python 테스트 이름은 `c2b2d8ad498e` 의 지운 파일에서, Rust 테스�
 | `test_fixtures_carry_no_secret_or_personal_shapes` | `fixtures_carry_no_secret_or_personal_shapes` |
 | `test_argv_is_always_an_explicit_get` | 수집기와 함께 버림(D-2) |
 | `test_body_or_method_arguments_are_refused` | 수집기와 함께 버림(D-2) |
-| `test_recorded_request_log_is_get_only` | 수집기와 함께 버림(D-2) |
+| `test_recorded_request_log_is_get_only` | 버림(D-2). 이 사례는 남아 있는 `tests/fixtures/github/meta.json` 의 요청 기록을 판정했어요. 지금은 그 기록이 GET 이 아니게 바뀌어도 실패하는 검사가 없어요 |
 | `test_source_names_no_writing_method_flag` | 수집기와 함께 버림(D-2) |
 | `test_pull_request_key_separates_prs` | 수집기와 함께 버림(D-2) |
 | `test_issue_redaction_keeps_only_the_whitelist` | 수집기와 함께 버림(D-2) |
@@ -260,7 +262,10 @@ Python 테스트 이름은 `c2b2d8ad498e` 의 지운 파일에서, Rust 테스�
 
 ### Python 규칙과 다른 점
 
-모두 Python 보다 엄격하고, 지금의 실제 파일은 통과해요.
+아래는 Python 보다 엄격한 점이고, 지금의 실제 파일은 통과해요.
+
+- CRLF 는 LF 로 읽고, 홑 CR, TAB·LF 가 아닌 제어 문자, U+2028, U+2029, U+FFFE, U+FFFF 는 파일과 줄을 대며 거절해요.
+- YAML 판독기는 space·TAB 이 아닌 공백 문자(U+00A0, U+3000 등)를 거절해요. 인용문이나 주석 안이라 PyYAML 이 읽던 경우도 거절해요.
 
 - 양식의 `required` 는 YAML `true` 여야 해요.
 - 빈 manifest 목록과 빈 양식 목록은 거절해요.
@@ -275,7 +280,10 @@ Python 테스트 이름은 `c2b2d8ad498e` 의 지운 파일에서, Rust 테스�
 ### 남은 것
 
 - 저장소 설정 검사의 하위 규칙 몇 개는 단정은 있지만 전용 깨진 입력이 없어요: 매핑이 아닌 양식, 빈 체크리스트, `outcome` 필수, scope 칸의 `비범위:` 줄, 빈 contact link `name`.
-- `tools/check_guard.py` 를 돌리는 check-guard 테스트 절반은 `tests/check_guard_test.py` 에 남아요(D-6).
+- D-6 근거가 틀렸음: 남는 테스트(`tests/check_guard_test.py`)는 자기 목록만 씀. D6 조각까지 `check_guard.py` 를 실제 목록으로 돌리는 확인이 없음. Rust 는 목록에 `.github/workflows/**` 가 있는지와 `jq` 출력을 따로 확인해요. 사용자는 이 틈을 기록하고 네 파일을 지우는 쪽을 골랐고(2026-11-30), D-6 의 승인 문장은 고치지 않았어요.
+- `docs/github-plan-proposal.md` 14행, `tests/ci_scope_test.py` 890행과 `tests/ci_smoke_step_test.py` 209행의 주석에 지운 파일 이름이 남아요. 첫 것은 이 SPEC 의 write 범위 밖이고, 뒤의 둘은 CI 조각이 파일째 지워요.
+- 워크플로 규칙 모듈이 띄우는 `jq` 에는 시간 제한이 없어요.
+- 파일 text 를 받지 않는 규칙(`form_set`, `decided_set`, `no_concurrency`, `four_forms`, `form_languages`, `product_labels_are_repository_labels`)은 파일 text 를 인자로 받지 않아서 숨은 줄바꿈 주입 테스트가 없어요.
 - 낡은 이름이 `docs/rust-product-path.md` 와 `src/github_templates.rs` 에 남아요(`docs/later.md` 한 줄).
 - `ci.yml` 의 단계 이름 하나, `candidate-target.yml` 의 주석 하나와 단계 이름 하나에도 낡은 이름이 남아요(CI 조각, D-7).
 - `docs/github-inventory-rc1.md` 의 HOLD-00B-3 행은 아직 수집기를 나중에 Rust 로 옮긴다고 적어요.
