@@ -68,6 +68,7 @@ const PROFILE_KEYS: &[(&str, bool)] = &[
     ("ci", true),
     ("checks", true),
     ("shared_files", true),
+    ("forbidden_paths", true),
 ];
 
 fn managed_keys() -> impl Iterator<Item = &'static str> {
@@ -217,6 +218,56 @@ pub struct Profile {
     /// written before this key reads unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_files: Option<Vec<String>>,
+    /// Paths the project closes to tool calls (SPEC-20261130-forbidden-path-hook), see
+    /// [`ForbiddenPaths`]. Absent means no path is closed; a profile written before this key
+    /// reads unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forbidden_paths: Option<ForbiddenPaths>,
+}
+
+/// The `forbidden_paths` key (SPEC-20261130-forbidden-path-hook REQ-1): the path patterns and
+/// what a call that touches one gets. `mode` is one of [`FORBIDDEN_PATHS_MODES`]; no mode means
+/// `observe`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ForbiddenPaths {
+    pub patterns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// The two words of `forbidden_paths.mode`: `observe` records the call and lets it through,
+/// `enforce` refuses it.
+pub const FORBIDDEN_PATHS_MODES: &[&str] = &["observe", "enforce"];
+
+/// The most patterns `forbidden_paths` may list.
+const FORBIDDEN_PATHS_MAX: usize = 64;
+
+/// The longest `forbidden_paths` pattern, in characters.
+const FORBIDDEN_PATTERN_MAX: usize = 512;
+
+/// REQ-2 of SPEC-20261130-forbidden-path-hook: at least one pattern, each non-empty and relative
+/// (no leading `/`, `~` or `!`) without `**`, a `..` segment or a control character, within
+/// both limits, and a known mode word. A failure names the key and no value.
+fn validate_forbidden_paths(list: &ForbiddenPaths) -> Result<()> {
+    let pattern_ok = |p: &String| {
+        !p.is_empty()
+            && p.chars().count() <= FORBIDDEN_PATTERN_MAX
+            && !p.starts_with(['/', '~', '!'])
+            && !p.contains("**")
+            && !p.split('/').any(|segment| segment == "..")
+            && !p.chars().any(char::is_control)
+    };
+    let mode_ok = list
+        .mode
+        .as_deref()
+        .is_none_or(|m| FORBIDDEN_PATHS_MODES.contains(&m));
+    let count_ok = (1..=FORBIDDEN_PATHS_MAX).contains(&list.patterns.len());
+    if count_ok && mode_ok && list.patterns.iter().all(pattern_ok) {
+        Ok(())
+    } else {
+        Err(refused("forbidden_paths"))
+    }
 }
 
 /// The most entries `shared_files` may list: the limit of one reservation's scope.
@@ -735,6 +786,9 @@ fn validate(p: &Profile) -> Result<()> {
     }
     if let Some(files) = &p.shared_files {
         validate_shared_files(files)?;
+    }
+    if let Some(list) = &p.forbidden_paths {
+        validate_forbidden_paths(list)?;
     }
     let texts = |v: &[String]| !v.is_empty() && v.len() <= 32 && v.iter().all(|s| portable(s));
     let hosts_ok = !p.hosts.is_empty()
@@ -1670,6 +1724,11 @@ pub fn read_profile_in(active: &[&str], root: &Path) -> Result<(Profile, Vec<u8>
     if map.get("package_pin").is_some_and(Value::is_null) {
         return Err("explicit null pin is invalid".into());
     }
+    // REQ-2 of SPEC-20261130-forbidden-path-hook: a shape the type refuses (another field, no
+    // `patterns`) names the key on a read too, not only a refused value.
+    if let Some(value) = map.get("forbidden_paths") {
+        Option::<ForbiddenPaths>::deserialize(value).map_err(|_| refused("forbidden_paths"))?;
+    }
     let filtered: serde_json::Map<String, Value> = map
         .iter()
         .filter(|(k, _)| managed_keys().any(|m| m == k.as_str()))
@@ -1725,6 +1784,7 @@ mod tests {
             ci: None,
             checks: None,
             shared_files: None,
+            forbidden_paths: None,
         }
     }
 
@@ -1828,6 +1888,10 @@ mod tests {
                 command: "cargo test".into(),
             }]),
             shared_files: Some(vec!["src/lib.rs".into()]),
+            forbidden_paths: Some(ForbiddenPaths {
+                patterns: vec!["target/migration-reports".into()],
+                mode: Some("observe".into()),
+            }),
             ..v2()
         };
         let fields: Vec<String> = serde_json::to_value(&full)
@@ -1867,7 +1931,8 @@ mod tests {
                 "test_paths",
                 "ci",
                 "checks",
-                "shared_files"
+                "shared_files",
+                "forbidden_paths"
             ]
         );
     }
