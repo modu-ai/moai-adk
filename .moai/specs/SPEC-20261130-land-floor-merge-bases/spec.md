@@ -61,7 +61,7 @@ Rule 1: exactly one `shall` per requirement line.
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261130-land-floor-merge-bases/`, `src/card/land/check.rs`, `tests/card/card_land_batch_cli.rs`, `tests/card/card_land_floor_bases_cli.rs`, `tests/fixtures/land_boundary/land_git_calls.txt`, `tests/fixtures/land_boundary/land_batch_git_calls.txt`
+- write: `.moai/specs/SPEC-20261130-land-floor-merge-bases/`, `src/card/land/check.rs`, `tests/card/card_land_batch_cli.rs`, `tests/fixtures/land_boundary/land_git_calls.txt`, `tests/fixtures/land_boundary/land_batch_git_calls.txt`
 - read-only: `src/card/land.rs`, `src/card/land/batch.rs`, `src/landcore/mod.rs`, `src/card/submit.rs`, `src/release_audit_summary.rs`, `src/gate.rs`
 - forbidden: 지금 거절되는 head 가 랜딩되게 되는 변경, floor 경로 목록의 변경, 기존 테스트의 기대 약화, Python, push·태그·릴리스
 
