@@ -1422,7 +1422,7 @@ fn smoke_problems(text: &str) -> Vec<&'static str> {
         .any(|s| named(s) || script_of(s).contains("bash tools/local_check.sh"));
     let after = all[own + 1..]
         .iter()
-        .any(|s| named(s) || script_of(s).contains("tools/local_check.sh"));
+        .any(|s| named(s) || script_of(s).contains("local_check.sh"));
     if !before || after {
         found.push("smoke step is not after the check set");
     }
@@ -1527,7 +1527,7 @@ fn smoke_the_place_is_read_by_order_not_by_one_name() {
     let renamed = text.replace("      - name: Check set\n", "      - name: Bridge\n");
     assert_ne!(renamed, text);
     assert_eq!(smoke_problems(&renamed), Vec::<&str>::new());
-    for call in ["bash tools/local_check.sh", "./tools/local_check.sh"] {
+    for call in ["bash tools/local_check.sh", "cd tools && ./local_check.sh"] {
         let late = format!(
             "{}      - name: Late bridge\n        run: |\n          {call}\n{}",
             &text[..at.end],
