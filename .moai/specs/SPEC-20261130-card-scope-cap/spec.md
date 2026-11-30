@@ -100,3 +100,21 @@ approval:
 | D-3 | 상한에서 빼는 것은 line-lease 안에서만이에요 | `card scope` 는 공유 파일을 어차피 받지 않아요. 남은 임차 행은 give-back 이 풀어요 | 넓히기에도 같은 규칙 |
 | D-4 | 카드 연산 문서의 line-lease 칸과 scope 칸에서 겹치면 기다리거나 거절한다는 낡은 문장을 같이 고쳐요 | 쓰기 잠금을 없앤 SPEC-20261125-card-no-file-locks 뒤의 코드와 어긋나요 | 문서는 상한 문장만 |
 | D-5 | 안 쓰는 항목을 빼는 새 명령은 만들지 않아요 | `card give-back` 이 이미 해요 | Q1 의 (다) |
+
+## Result
+
+2026-11-30(UTC), 코드 head `b031f608f3`(기준 NeXT `bfb7d7e8b3`), macOS. AC 의 verify 명령 6개는 heavy-slot 안에서 적힌 그대로 14:25:37Z 부터 돌렸고 14:27:32Z 에 결과를 확인했어요. 모두 exit 0 이고 각각 1 passed 예요. 고치기 전의 실패는 RED 커밋 `5616a94d58` 의 `moai tdd red` 기록이고 6개 모두 예상한 이유로 실패했어요. mutant 1~5 와 7 은 `baed5979df` 에서, mutant 6 은 `b031f608f3` 에서도 돌렸고 모두 exit 100 이었으며 돌린 뒤 파일을 되돌렸어요. 두 head 사이에서 바뀐 것은 AC-2 테스트의 비교 순서, AC-6 테스트의 문장 하나, 카드 연산 문서의 같은 문장이에요.
+
+- AC-1: met — `a_full_card_leases_a_shared_file_past_the_scope_cap` 1 passed. 고치기 전에는 `65 patterns` 상한 거절로 실패했어요. 상한을 셀 때 공유 파일을 빼지 않으면 다시 실패해요.
+- AC-2: met — `a_shared_lease_past_the_cap_is_seen_by_the_overlap_read` 1 passed. 상한을 넘긴 임차의 행을 저장하지 않으면 임차 중 겹침 읽기 비교가 `[]` 라서 실패해요.
+- AC-3: met — `a_full_card_is_refused_a_lease_that_counts_and_told_how_to_make_room` 1 passed. 공유 파일 판정에서 `*` 조건을 빼면 `docs/help/*.txt` 임차가 통과해 버려 실패해요.
+- AC-4: met — `a_left_over_lease_row_is_freed_and_the_scope_refusal_names_the_way` 1 passed. `card scope` 거절 글의 안내를 빼면 `lacks card give-back` 으로 실패해요.
+- AC-5: met — `two_wildcard_segments_overlap_exactly_when_one_name_fits_both` 1 passed. `{a,b,*}` 4글자 이하의 모든 패턴 쌍을 `{a,b}` 6글자 이하 이름과 `workflow::covers` 로 대조해요. 고치기 전에는 2644쌍, 끝 글자 조건을 빼면 1242쌍의 답이 틀려요. 겹침을 놓치지 않는 것은 `a_pair_that_covers_one_path_always_overlaps` 도 보고(고치기 전 `4207ac6532` 에서 통과), 판정을 `a == b` 로 좁히면 실패해요. 디스크 검사가 이름에 `*` 가 든 링크에 계속 닿는 것은 `inspection_still_reaches_a_link_whose_name_holds_a_star` 가 보고, 그 조건을 빼면 실패해요.
+- AC-6: met — `help_names_the_rules_of_the_three_commands` 1 passed. 고치기 전에는 도움말에 `cap of 64` 가 없어 실패했어요.
+
+테스트가 보지 못하는 것:
+
+- `card take` 가 빈 범위를 마지막 예약에서 채울 때는 공유 파일을 빼기 전에 상한 64 를 봐요(`src/card/take_scope.rs` 의 `choose`). 남은 임차 행으로 64개를 넘긴 채 반납된 카드는 `--scope` 없이는 다시 잡히지 않을 수 있어요. 코드를 읽은 것이고 돌려 보지 않았어요.
+- 카드 연산 문서의 `card take` 칸에는 겹치면 `conflict` 라는 낡은 문장이 남아 있어요(D-4 는 scope·line-lease 칸만).
+- 공유 파일 목록은 명령이 읽는 워크트리의 프로필에서 와요(Risks).
+- Windows·Linux 에서는 돌리지 않았어요.
