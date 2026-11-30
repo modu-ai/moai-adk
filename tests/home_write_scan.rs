@@ -4,10 +4,10 @@
 //! run of the checked-in sources on a difference.
 //!
 //! A row names one function and how many resolving uses it holds. `Entry` and `BestEffort` rows
-//! must call the check (or one of the older refusals) in the function body; `Under` rows name the
-//! entry row whose call covers them; `Read`, `WayOut` and `Resolver` rows say why they pass
-//! without it; `Unknown` rows are functions nobody has read yet and must be gone before the
-//! switch to enforce.
+//! must call the check (or one of the older refusals, or the check of a switched store) in the
+//! function body; `Under` rows name the entry row whose call covers them; `Read`, `WayOut` and
+//! `Resolver` rows say why they pass without it; `Unknown` rows are functions nobody has read
+//! yet and must be gone before the switch to enforce.
 //!
 //! The detector reads source text: comments, string contents and `#[cfg(test)]` modules that
 //! start in the first column are skipped. It sees only module-qualified calls, so a call made
@@ -70,6 +70,10 @@ const FOLDER_NAMES: [&str; 2] = ["MOAI_DIR", "HOME_STATE_DIR"];
 
 /// Calls that stand for the check besides `home_write::check`: the two older refusals.
 const OLDER_GATES: [&str; 3] = ["check_ready", "check_home_ready", "backup_root"];
+
+/// The helpers that only make the check of a store switched into HOME
+/// (`home_write::check_store`).
+const SWITCHED_GATES: [&str; 2] = ["check_switched_receipts", "check_switched"];
 
 #[derive(Debug, PartialEq)]
 enum Token {
@@ -307,7 +311,9 @@ fn scan(file: &str, source: &str, found: &mut Found) {
                     *found.uses.entry(here()).or_insert(0) += 1;
                 }
             }
-            if (word(i) == "check" && qualified(i, "home_write")) || OLDER_GATES.contains(&word(i))
+            if (matches!(word(i), "check" | "check_store") && qualified(i, "home_write"))
+                || OLDER_GATES.contains(&word(i))
+                || SWITCHED_GATES.contains(&word(i))
             {
                 found.gated.insert(here());
             }
@@ -674,34 +680,34 @@ fn observe_mode_reports_and_passes() {
     }
 }
 
-/// The rows of the checked-in sources; the next slices fill in the `Unknown` ones as they read
-/// them and give each `Entry` its runtime check in `tests/home_write_cli.rs`.
+/// The rows of the checked-in sources. A new resolving use gets a row after its function has
+/// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
+/// `cli: <command>` where that file has one.
 const ROWS: &[Row] = &[
     ("src/agent_install.rs", "apply_with_choices", 0, Class::Entry, "cli: agents-home-apply"),
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
     ("src/agent_install.rs", "revert_in", 0, Class::Entry, "cli: agents-home-revert"),
     ("src/agent_install.rs", "state_root", 1, Class::Resolver, "returns the agents state root"),
+    ("src/agents.rs", "agents_apply_amended_for", 0, Class::Entry, "cli: agents-apply"),
+    ("src/apply.rs", "check_switched_receipts", 0, Class::Entry, "cli: project-apply"),
     ("src/apply.rs", "receipts_dir", 1, Class::Resolver, "returns the project receipts folder through the layout"),
-    ("src/bin_names.rs", "versions_dir_of", 1, Class::Unknown, "not read yet"),
-    ("src/build_number.rs", "place", 1, Class::Unknown, "not read yet"),
-    ("src/card/command.rs", "export", 1, Class::Unknown, "not read yet"),
-    ("src/card/finish.rs", "report_path", 1, Class::Unknown, "not read yet"),
+    ("src/bin_names.rs", "versions_dir_of", 1, Class::Read, "answers whether a bin folder is a version folder of the state folder; reads only"),
+    ("src/build_number.rs", "next_at", 0, Class::Entry, "cli: build-number next"),
+    ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
+    ("src/card/command.rs", "export", 1, Class::Read, "resolves the state folder only to refuse an output file inside it"),
+    ("src/card/finish.rs", "report_path", 1, Class::Read, "resolves the report file a finished card names; writes nothing"),
     ("src/claim.rs", "journal_root_in", 1, Class::Resolver, "returns the claim journal folder"),
     ("src/claim.rs", "open", 0, Class::Entry, "cli: claim-release"),
     ("src/edit_diagnostics.rs", "lock_dir", 1, Class::BestEffort, "the edit lock must not fail the host call"),
-    ("src/forge/outbox.rs", "outbox_dir", 1, Class::Resolver, "returns the outbox folder through the layout"),
+    ("src/forge/outbox.rs", "check_switched", 0, Class::Entry, "cli: forge-report"),
+    ("src/forge/outbox.rs", "outbox_dir", 1, Class::Entry, "cli: forge-report"),
+    ("src/forge/report.rs", "publish_with", 0, Class::Entry, "cli: forge-report"),
     ("src/gate_schedule.rs", "apply", 0, Class::Entry, "cli: gate-schedule-apply"),
     ("src/gate_schedule.rs", "plan", 1, Class::Read, "schedule preview; writes nothing"),
     ("src/gate_schedule.rs", "schedule_dir", 1, Class::Resolver, "returns the schedule folder"),
-    ("src/go_settings_clean.rs", "launcher_path", 1, Class::Unknown, "not read yet"),
-    ("src/go_settings_clean.rs", "launcher_shown", 2, Class::Unknown, "not read yet"),
-    ("src/home_install_apply.rs", "move_items", 1, Class::WayOut, "exempt until the move command is deleted; writes inside the state folder"),
-    ("src/home_install_apply.rs", "new_target", 1, Class::WayOut, "exempt until the move command is deleted; names the new folder"),
-    ("src/home_install_apply.rs", "of", 1, Class::WayOut, "exempt until the move command is deleted; names a path"),
-    ("src/home_install.rs", "alias_table", 1, Class::Unknown, "not read yet"),
-    ("src/home_install.rs", "committed_aliases", 1, Class::Unknown, "not read yet"),
-    ("src/home_install.rs", "old_root", 1, Class::Unknown, "not read yet"),
-    ("src/home_install.rs", "plan", 2, Class::Read, "move preview; writes nothing"),
+    ("src/github_templates.rs", "github_apply", 0, Class::Entry, "cli: github-apply"),
+    ("src/go_settings_clean.rs", "launcher_path", 1, Class::Resolver, "returns the launcher path"),
+    ("src/go_settings_clean.rs", "launcher_shown", 2, Class::Read, "writes the launcher path as text; writes nothing"),
     ("src/home_install.rs", "registration_blocked", 1, Class::Read, "answers whether the ledger may register; writes nothing"),
     ("src/home_layout.rs", "root_in", 1, Class::Resolver, "pure layout root of a HOME"),
     ("src/home_retire.rs", "apply_checked", 1, Class::WayOut, "go clean-up apply: renames Go items out of the state folder into a dated folder beside HOME, so it writes outside as well as inside; stops itself on interrupted and refuse"),
@@ -717,11 +723,11 @@ const ROWS: &[Row] = &[
     ("src/home_routing.rs", "revert_in", 1, Class::Entry, "cli: home-routing-revert"),
     ("src/home_routing.rs", "state_root", 1, Class::Resolver, "returns the routing state root"),
     ("src/home_routing/rules.rs", "read_rules_state", 1, Class::Read, "reads the routing state of a config folder; writes nothing"),
-    ("src/home_state_retire.rs", "apply", 1, Class::Entry, "archive apply writes inside the state folder with no generation check today"),
-    ("src/home_state_retire.rs", "earlier", 1, Class::Unknown, "not read yet"),
-    ("src/home_state_retire.rs", "names", 1, Class::Unknown, "not read yet"),
+    ("src/home_state_retire.rs", "apply", 1, Class::Entry, "cli: home-archive-apply"),
+    ("src/home_state_retire.rs", "earlier", 1, Class::Resolver, "names a folder of the earlier state folder"),
+    ("src/home_state_retire.rs", "names", 1, Class::Resolver, "returns the state folder names the archive looks at"),
     ("src/home_state_retire.rs", "plan", 1, Class::Read, "archive preview; writes nothing"),
-    ("src/home_state_retire.rs", "revert", 2, Class::Entry, "archive revert renames inside the state folder with no generation check today"),
+    ("src/home_state_retire.rs", "revert", 2, Class::Entry, "cli: home-archive-revert"),
     ("src/home_state.rs", "apply", 1, Class::WayOut, "moves the Go state folder aside and makes a new one; checks the generation itself (go only)"),
     ("src/home_state.rs", "plan", 1, Class::Read, "home-state preview; writes nothing"),
     ("src/home_state.rs", "plan_selective", 1, Class::Read, "home-state preview; writes nothing"),
@@ -731,9 +737,12 @@ const ROWS: &[Row] = &[
     ("src/home_style.rs", "read_state", 1, Class::Read, "reads the style state record; writes nothing"),
     ("src/home_style.rs", "revert_in", 1, Class::Entry, "cli: home-style-revert"),
     ("src/home_style.rs", "state_root", 1, Class::Resolver, "returns the style state root"),
-    ("src/hook_config.rs", "load", 1, Class::Read, "loads the hook configuration"),
-    ("src/hooks.rs", "home_area_dir", 2, Class::BestEffort, "hook receipts must not fail the host call"),
-    ("src/hooks.rs", "project_root", 3, Class::Unknown, "not read yet"),
+    ("src/home_write.rs", "under_state_folder", 1, Class::Read, "answers whether a path lies in a state folder of HOME; reads only"),
+    ("src/hook_config.rs", "load_in", 1, Class::Read, "loads the hook configuration; writes nothing"),
+    ("src/hooks.rs", "append_receipt_line_in", 0, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
+    ("src/hooks.rs", "home_area_dir", 2, Class::Read, "names the HOME receipt folder and creates nothing; its writer passes a HOME only when the check passes"),
+    ("src/hooks.rs", "project_root", 3, Class::Read, "refuses a project inside a config or state folder of HOME; reads only"),
+    ("src/hygiene.rs", "apply", 0, Class::Entry, "cli: hygiene-apply"),
     ("src/identity.rs", "identity_in_from", 1, Class::Read, "answers whether the project folder has a usable git identity and asks git; writes nothing"),
     ("src/recovery.rs", "prior_candidate", 1, Class::Read, "finds an earlier installation's receipt for the restore plan; reads only"),
     ("src/install.rs", "inspect", 1, Class::Read, "install-inspect; writes nothing"),
@@ -742,30 +751,44 @@ const ROWS: &[Row] = &[
     ("src/key_vault.rs", "state_dir", 1, Class::Resolver, "returns the vault root; the key commands get their check at the command"),
     ("src/language.rs", "home_conversation", 1, Class::Read, "reads the recorded conversation language; writes nothing"),
     ("src/language.rs", "set_home_mode", 1, Class::Entry, "cli: language-set"),
-    ("src/ledger/folders.rs", "components", 2, Class::Unknown, "not read yet"),
-    ("src/ledger/folders.rs", "modes", 1, Class::Unknown, "not read yet"),
+    ("src/layout.rs", "apply_cli", 0, Class::Entry, "cli: layout-apply"),
+    ("src/ledger/folders.rs", "components", 2, Class::Resolver, "names the ledger folder chain for the folder walks"),
+    ("src/ledger/folders.rs", "modes", 1, Class::Read, "reads the permission modes of the ledger folders; writes nothing"),
     ("src/ledger/location.rs", "project_dir", 1, Class::Resolver, "returns the ledger folder; the ledger writers check the generation themselves"),
     ("src/ledger/open.rs", "open_write", 0, Class::Entry, "cli: card add"),
-    ("src/optimize.rs", "plan", 1, Class::Unknown, "not read yet"),
-    ("src/project_home.rs", "resolve", 1, Class::Unknown, "not read yet"),
-    ("src/recovery.rs", "backup_manifest", 1, Class::Unknown, "not read yet"),
-    ("src/recovery.rs", "known_good", 1, Class::Unknown, "not read yet"),
+    ("src/ledger/open.rs", "register_with_report", 0, Class::Entry, "cli: ledger-register-apply"),
+    ("src/ledger/recover.rs", "lock_recovery", 0, Class::Entry, "cli: ledger-recover-apply"),
+    ("src/optimize.rs", "plan", 1, Class::Read, "optimize preview; writes nothing"),
+    ("src/profile.rs", "apply_in", 0, Class::Entry, "cli: project-apply"),
+    ("src/project_ci_plan.rs", "ci_apply", 0, Class::Entry, "cli: project-ci-apply"),
+    ("src/project_home.rs", "resolve", 1, Class::Resolver, "returns the project folder in HOME"),
+    ("src/recovery.rs", "known_backup_dir", 2, Class::Read, "answers whether a recorded backup folder is one of HOME's backup folders; reads only"),
+    ("src/recovery.rs", "known_good", 1, Class::Read, "reads a known-good copy for the recovery; writes nothing"),
+    ("src/recovery.rs", "recovery_apply", 0, Class::Entry, "cli: recovery-apply"),
+    ("src/reports_move.rs", "apply", 0, Class::Entry, "cli: reports-move-apply"),
     ("src/reports_move.rs", "plan", 3, Class::Read, "reports move preview; writes nothing"),
-    ("src/session.rs", "user_launcher", 1, Class::Unknown, "not read yet"),
+    ("src/session.rs", "user_launcher", 1, Class::Read, "reads the user's launcher configuration; writes nothing"),
+    ("src/session/machine_names.rs", "claim", 0, Class::Entry, "cli: cc -l"),
     ("src/session/machine_names.rs", "folder", 1, Class::Resolver, "returns the session names folder"),
     ("src/star_ask.rs", "dismissal_file", 1, Class::Resolver, "returns the marker path"),
     ("src/star_ask.rs", "file", 1, Class::Resolver, "returns a state file path"),
     ("src/star_ask.rs", "store", 1, Class::Entry, "no_runtime: no product caller"),
     ("src/star_ask.rs", "write_state_marker", 2, Class::Entry, "cli: star-ask --dismiss"),
-    ("src/statusline/state.rs", "home_state", 1, Class::Unknown, "not read yet"),
-    ("src/tidy/mod.rs", "open_moai", 1, Class::Unknown, "not read yet"),
-    ("src/tidy/mod.rs", "scan", 1, Class::Unknown, "not read yet"),
+    ("src/statusline/state.rs", "home_state", 1, Class::Read, "names the state folder the status line reads the last model from; reads only"),
+    ("src/tidy/apply.rs", "apply_with", 0, Class::Entry, "cli: tidy-apply"),
+    ("src/tidy/mod.rs", "open_moai", 1, Class::Resolver, "opens the state folder without following a link and writes nothing; the tidy writers check"),
+    ("src/tidy/mod.rs", "scan", 1, Class::Read, "lists the state folder for the tidy preview; reads only"),
+    ("src/tidy/restore.rs", "restore", 0, Class::Entry, "cli: tidy-restore"),
+    ("src/update_cleanup.rs", "apply", 0, Class::Entry, "cli: cleanup-apply"),
     ("src/update_cleanup.rs", "archive_base", 1, Class::Resolver, "returns the clean-up archive folder; the clean-up commands get the check"),
-    ("src/update_cleanup.rs", "go_manifest", 1, Class::Unknown, "not read yet"),
-    ("src/update_cleanup.rs", "in_use", 1, Class::Unknown, "not read yet"),
-    ("src/update_cleanup.rs", "load_receipt", 1, Class::Unknown, "not read yet"),
-    ("src/update_cleanup.rs", "moai_items", 1, Class::Unknown, "not read yet"),
-    ("src/update_cleanup.rs", "plan_json", 1, Class::Unknown, "not read yet"),
+    ("src/update_cleanup.rs", "go_manifest", 1, Class::Read, "reads the Go asset list; writes nothing"),
+    ("src/update_cleanup.rs", "in_use", 1, Class::Read, "asks whether a session holds the state folder; writes nothing"),
+    ("src/update_cleanup.rs", "load_receipt", 1, Class::Read, "reads a clean-up receipt; writes nothing"),
+    ("src/update_cleanup.rs", "moai_items", 1, Class::Read, "lists the state folder for the clean-up plan; reads only"),
+    ("src/update_cleanup.rs", "plan_json", 1, Class::Read, "writes the clean-up plan as JSON; writes no file"),
+    ("src/update_cleanup.rs", "revert", 0, Class::Entry, "cli: cleanup-revert"),
+    ("src/update_keys.rs", "other_sources", 1, Class::Read, "lists the other key files in the state folder; reads only"),
+    ("src/update_tidy.rs", "check_on", 0, Class::Entry, "the pick check of `update --confirm-tidy`"),
     ("src/update_models.rs", "revert", 1, Class::Entry, "restores the model settings and receipts under HOME"),
     ("src/update_models.rs", "settings_path", 1, Class::Resolver, "returns the settings path"),
     ("src/update.rs", "apply_update_in", 0, Class::Entry, "the apply of `update-apply` and of `update --confirm`: the check comes before the plan is recomputed"),
@@ -790,7 +813,9 @@ const ROWS: &[Row] = &[
     ("src/ops/key_set.rs", "run", 0, Class::Entry, "cli: key-set"),
     ("src/ops/keys_revert.rs", "run", 0, Class::Entry, "cli: keys-revert"),
     ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "the model step of `moai update`: a refused HOME gets no question and no write"),
-    ("src/worktree_gc.rs", "work_roots", 1, Class::Unknown, "not read yet"),
-    ("src/worktree_move.rs", "plan", 1, Class::Unknown, "not read yet"),
-    ("src/worktree_move.rs", "refuse_linked_move_root", 1, Class::Unknown, "not read yet"),
+    ("src/worktree_gc.rs", "check_homes_touched", 0, Class::Entry, "cli: worktree-gc-apply"),
+    ("src/worktree_gc.rs", "work_roots", 1, Class::Resolver, "returns the folders worktrees are looked for in"),
+    ("src/worktree_move.rs", "check_home_touched", 0, Class::Entry, "cli: worktree-move-apply"),
+    ("src/worktree_move.rs", "plan", 1, Class::Read, "worktree move preview; writes nothing"),
+    ("src/worktree_move.rs", "refuse_linked_move_root", 1, Class::Read, "refuses a linked destination below the state folder; reads only"),
 ];
