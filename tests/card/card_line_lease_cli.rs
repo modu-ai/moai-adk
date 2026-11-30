@@ -875,11 +875,12 @@ fn a_shared_lease_past_the_cap_is_seen_by_the_overlap_read() {
     let child = held_lease(&w, S_A, &a, &["src/lib.rs"], &go);
     let during = overlaps();
     fs::write(&go, "").unwrap();
-    result(&child.wait_with_output().unwrap());
+    let out = child.wait_with_output().unwrap();
     assert_eq!(
         during,
         json!([{"path": "src/lib.rs", "card": a, "pattern": "src/lib.rs", "holder": S_A}])
     );
+    result(&out);
     assert_eq!(overlaps(), json!([]));
 }
 
@@ -1025,7 +1026,7 @@ fn help_names_the_rules_of_the_three_commands() {
         .find(|l| l.starts_with("| `card line-lease "))
         .expect("the line-lease row");
     assert!(
-        row.contains("상한 64 는 공유 파일이 아닌 패턴만 세요"),
+        row.contains("상한 64 는 공유 파일이 아닌 패턴만 센다"),
         "the line-lease row does not state what the cap counts: {row}"
     );
     // A lease no longer waits for another card (SPEC-20261125-card-no-file-locks).
