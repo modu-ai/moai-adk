@@ -774,6 +774,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "names of files in the temporary projects it builds; its one read of the checkout is the source scan, covered by the reads-gitignore-block-cli scan",
     ),
     (
+        "tests/home_write_cli.rs",
+        &["HEADVER"],
+        "`build_number_inputs` writes HEADVER into the temporary project the build number command reads",
+    ),
+    (
         "tests/ops_table_gen_cli.rs",
         &["src/main.rs", "src/lib.rs"],
         "the shared file names it looks for in the research table text",
