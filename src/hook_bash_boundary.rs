@@ -34,8 +34,8 @@ pub struct Env<'a> {
     pub process_cwd: &'a Path,
 }
 
-const MAX_BYTES: usize = 256 * 1024;
-const MAX_DEPTH: usize = 8;
+pub(crate) const MAX_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_DEPTH: usize = 8;
 const MAX_COMMANDS: usize = 2048;
 const MAX_BRACE: usize = 64;
 /// The most bytes read from `.moai/project.yaml` (the real file is a few KiB). A file over the
@@ -277,17 +277,17 @@ struct Checkout {
     primary: bool,
 }
 
-struct World {
+pub(crate) struct World {
     cwd: Option<PathBuf>,
     own: Option<Checkout>,
     home: Option<PathBuf>,
     protected: Vec<String>,
     /// Resolved boundary roots that are never a target themselves.
-    roots: Vec<PathBuf>,
+    pub(crate) roots: Vec<PathBuf>,
 }
 
 impl World {
-    fn build(input: &Map<String, Value>, env: &Env) -> World {
+    pub(crate) fn build(input: &Map<String, Value>, env: &Env) -> World {
         let cwd = session_folder(input, env.process_cwd);
         let own = own_checkout(cwd.as_deref(), env.project_dir);
         let mut protected = vec!["main".to_owned(), "master".to_owned()];
@@ -536,7 +536,7 @@ fn session_moves(src: &str, depth: usize) -> Vec<DirMove> {
 /// The words from the command word on: assignments, the reserved words that may stand in front,
 /// `time`, `builtin` and `command` are passed over. `command -v` only names a command, so
 /// nothing is left of it.
-fn command_words(mut words: &[Word]) -> &[Word] {
+pub(crate) fn command_words(mut words: &[Word]) -> &[Word] {
     while let Some((first, after)) = words.split_first() {
         if split_assign(first).is_some() {
             words = after;
@@ -586,7 +586,7 @@ fn integration_branch(project_root: &Path) -> Option<String> {
 
 /// Resolves links component by component, as the kernel does for an absolute path. The last
 /// component is followed only when `follow_last` is set (`rm link` removes the link itself).
-fn resolve(path: &Path, follow_last: bool) -> Option<PathBuf> {
+pub(crate) fn resolve(path: &Path, follow_last: bool) -> Option<PathBuf> {
     let mut links = 0u32;
     resolve_inner(path, follow_last, &mut links)
 }
@@ -694,7 +694,7 @@ fn all_checkouts(common: &Path) -> Vec<PathBuf> {
 }
 
 /// The root of a per-user temporary folder (`/private/var/folders/<a>/<b>/T`) holding `path`.
-fn folders_root(path: &Path) -> Option<PathBuf> {
+pub(crate) fn folders_root(path: &Path) -> Option<PathBuf> {
     let comps: Vec<_> = path.components().collect();
     if comps.len() < 7 {
         return None;
@@ -713,20 +713,20 @@ fn folders_root(path: &Path) -> Option<PathBuf> {
 // ------------------------------------------------------------------ lexer
 
 #[derive(Clone, Default)]
-struct Word {
+pub(crate) struct Word {
     /// Each character with whether it is bare (not quoted, not escaped).
-    chars: Vec<(char, bool)>,
+    pub(crate) chars: Vec<(char, bool)>,
     /// The value is decided by an expansion the text does not hold.
-    dynamic: bool,
+    pub(crate) dynamic: bool,
     /// Scripts run by a substitution inside the word.
-    subs: Vec<String>,
+    pub(crate) subs: Vec<String>,
     /// The word as the command text spells it (quotes and expansions included), for the part an
     /// `unreadable` reason names. A word made by the walk itself has none.
     raw: String,
 }
 
 impl Word {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.chars.iter().map(|&(c, _)| c).collect()
     }
 
@@ -750,25 +750,25 @@ struct Heredoc {
 }
 
 #[derive(Default)]
-struct Cmd {
-    words: Vec<Word>,
-    herestr: Vec<Word>,
-    redirs: Vec<Word>,
+pub(crate) struct Cmd {
+    pub(crate) words: Vec<Word>,
+    pub(crate) herestr: Vec<Word>,
+    pub(crate) redirs: Vec<Word>,
     heredocs: Vec<usize>,
     stdin_redirect: bool,
     piped_in: bool,
 }
 
-enum Item {
+pub(crate) enum Item {
     Cmd(Cmd),
     Open,
     Close,
 }
 
-struct Script {
-    items: Vec<Item>,
+pub(crate) struct Script {
+    pub(crate) items: Vec<Item>,
     bodies: Vec<Heredoc>,
-    unsupported: bool,
+    pub(crate) unsupported: bool,
 }
 
 struct Lexer {
@@ -784,7 +784,7 @@ struct Lexer {
     word: Option<Word>,
 }
 
-fn lex(src: &str) -> Script {
+pub(crate) fn lex(src: &str) -> Script {
     let mut lx = Lexer {
         s: src.chars().collect(),
         i: 0,
@@ -1739,7 +1739,7 @@ fn script_string(args: &[Word]) -> Result<Option<String>, Class> {
 }
 
 /// Splits `NAME=value` off the front of the words.
-fn split_assign(w: &Word) -> Option<(String, Word)> {
+pub(crate) fn split_assign(w: &Word) -> Option<(String, Word)> {
     let eq = w.chars.iter().position(|&(c, b)| c == '=' && b)?;
     let name: String = w.chars[..eq].iter().map(|&(c, _)| c).collect();
     let name = name.strip_suffix('+').unwrap_or(&name).to_owned();
@@ -1764,11 +1764,11 @@ fn value_of(w: &Word) -> Option<String> {
     (!w.dynamic).then(|| w.text())
 }
 
-fn basename(text: &str) -> &str {
+pub(crate) fn basename(text: &str) -> &str {
     text.rsplit('/').next().unwrap_or(text)
 }
 
-const SHELLS: &[&str] = &[
+pub(crate) const SHELLS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "csh", "tcsh", "fish",
 ];
 const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred"];
@@ -1780,7 +1780,7 @@ const RUNNERS: &[&str] = &[
 ];
 const RUNNERS_MORE: &[&str] = &["parallel", "watch", "busybox", "setsid", "stdbuf"];
 /// Reserved words that may stand in front of a command word and are skipped to find it.
-const RESERVED_BEFORE_COMMAND: &[&str] = &[
+pub(crate) const RESERVED_BEFORE_COMMAND: &[&str] = &[
     "if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done",
 ];
 
@@ -3234,18 +3234,18 @@ fn brace_expand(chars: &[(char, bool)], budget: &mut usize) -> Option<Vec<Vec<(c
 
 // ------------------------------------------------------------------ wrappers
 
-struct WrapSpec {
+pub(crate) struct WrapSpec {
     flags: &'static [&'static str],
     valued: &'static [&'static str],
     positional: usize,
 }
 
-enum Peel {
+pub(crate) enum Peel {
     Dynamic,
     Unknown,
 }
 
-fn wrap_spec(name: &str) -> Option<WrapSpec> {
+pub(crate) fn wrap_spec(name: &str) -> Option<WrapSpec> {
     let (flags, valued, positional): (&[&str], &[&str], usize) = match name {
         "sudo" => (
             &[
@@ -3402,7 +3402,7 @@ fn wrap_spec(name: &str) -> Option<WrapSpec> {
 }
 
 /// The index in `args` where the wrapped command starts.
-fn peel(spec: &WrapSpec, args: &[Word]) -> Result<usize, Peel> {
+pub(crate) fn peel(spec: &WrapSpec, args: &[Word]) -> Result<usize, Peel> {
     let mut i = 0;
     let mut positional = spec.positional;
     while i < args.len() {
