@@ -442,6 +442,17 @@ head `33add55259` 의 리뷰가 막은 것은 하나예요. 전환 저장소 프
 - 검사는 통과하지만 전환한 receipts 저장소가 링크인 HOME 에서 `--pick move` 는 `failed at block: …` 와 `failed` 영수증 대신, 영수증 없이 같은 링크 오류로 멈춰요(다른 apply 와 같아요).
 - 위 "동작이 달라진 것"에 없던 것: 통과 HOME 이라도 전환 outbox 가 링크면 `forge-report` 는 로컬 복사와 원격 읽기 전에 실패해요(`src/forge/report.rs`, 리뷰 비차단 지적).
 
+### 재리뷰 FAIL 수리 (2026-11-30 UTC, 리뷰 노트 11647, 리더 결정 노트 11649)
+
+head `c2d51db171` 의 재리뷰가 막은 것은 첫 실행 두 경우예요. 둘 다 거절하기는 했지만 폴더를 초기화한 뒤였어요(REQ-32, REQ-33, D-9 (a)).
+
+- 새 profile 의 id 에 pointer 가 있는 첫 `moai cc`: `git init` 과 `.init-lock`·`.init-pending` 이 남았어요. 이제 `git_init` 과 `settings()` 앞에서 그 id 의 영수증 저장소를 검사해요(`src/launcher_init.rs` 의 `check_first_receipts`, git 저장소가 아닌 폴더와 저장소인 폴더 두 곳).
+- 초기화 안 된 폴더의 `moai cc -l`·`-a`: `project.yaml`, `CLAUDE.md`, 영수증까지 쓴 뒤 이름 선점에서 거절했어요. 이제 이름을 정한 직후, 초기화 전에 같은 문장으로 거절해요(`src/main.rs`). `--dry-run` 과 레지스트리 규칙에 안 맞아 잠그지 않는 이름은 전과 같아요.
+- 테스트: `a_first_launch_on_a_refused_home_writes_nothing`(`tests/home_write_cli.rs`). 거절 네 세대 × 빈 폴더·git 저장소에서 HOME snapshot, 프로젝트 트리, host 실행 여부를 봐요. 대조 행(pointer 없는 `cc`, 준비된 HOME 의 `cc -l`·`-a`)은 전처럼 초기화하고 시작해요. `.init-pending` 이 남은 첫 실행을 이어 가는 경우는 수리 전에도 아무것도 안 쓰고 거절했고, 행만 더했어요.
+- RED: 수리 전 `745a47bf05` 에서 48건 실패. 수리 뒤 통과. 검사 하나씩 지운 뮤턴트 3개는 모두 exit 100.
+- 동작이 달라진 것: 거절 HOME 에서 `-l`·`-a` 거절이 빨라져요. 문장은 같고, 사용자 설정 `launcher.yaml` 이 잘못된 경우에도 HOME 거절 문장이 먼저 나와요.
+- 빈틈: `moai glm` 행은 없어요(같은 `launch` 경로, 코드 읽기). Windows 와 Linux 는 안 돌렸어요(not_run).
+
 남은 빈틈(고치지 않음):
 
 - project id 가 바뀌는 갱신은 `project.yaml` 백업은 이전 id 의 저장소에, baseline 백업과 영수증은 새 id 의 저장소에 남겨요. 이 변경 전부터의 동작이고, `apply recover` 가 그 상태를 다루는지는 안 봤어요.
