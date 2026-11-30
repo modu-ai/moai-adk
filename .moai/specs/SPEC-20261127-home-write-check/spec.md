@@ -428,3 +428,22 @@ D 부분(`02d9b5cde5`, `60d0a26af6`): 구현 뒤에 다시 읽어 보니 `github
 - `card_cleanup_outbox_cli` 의 `ac3_a_preserved_branch_and_a_branch_checked_out_elsewhere_stay` 는 같은 코드에서 통과와 실패가 갈려요(이 변경 밖).
 - `tests/home_write_cli.rs`·`tests/home_write_scan.rs`·`tests/repo_scans_table.rs` 는 C-589 범위와 겹쳐요(리더: 나중에 랜딩하는 쪽이 맞춰요).
 - Windows 와 Linux 는 안 돌렸어요(not_run).
+
+### 리뷰 FAIL 수리 (2026-11-30 UTC, 리뷰 노트 11607)
+
+head `33add55259` 의 리뷰가 막은 것은 하나예요. 전환 저장소 프로젝트의 `agents-merge-apply --pick move` 가 거절 HOME 에서 pick 영수증(`<프로젝트>/.moai-cli/receipts/agents-pick-*`)을 먼저 쓰고 거절했어요(REQ-32, REQ-33). 같은 계열을 찾다가 `project-apply` 의 두 경우도 고쳤어요. 첫 profile 을 만들거나(`create`) project id 가 바뀌는 갱신(`update`)에서, 검사는 디스크의 profile 로 저장소를 찾는데 영수증은 새 profile 의 id 가 가리키는 저장소로 가요. HOME 에 그 id 의 pointer 가 남아 있으면 거절 HOME 에 영수증을 쓰고 종료 0 이었어요(테스트로 재현).
+
+- pick: block 부분이 실제로 쓰게 될 때만, pick 영수증을 만들기 전에 검사해요(`6b7ecd8a42` RED, `d6080d0b70`). `leave` 와 `remove-originals`, 쓸 것이 없는 `move` 는 그대로예요.
+- `project-apply`: `create`·`update` 에서 새 profile 의 id 로 pointer 를 찾아 검사해요(`558bbcb0b6`·`10e68ec223`, `389fd4920f`·`b880609724`).
+- 새 행은 AC-27 의 테스트 `a_switched_project_on_a_refused_home_changes_nothing` 에 있어요. AC 와 요구사항 글은 그대로예요. 실행: `home_write_cli`, `project_update_claude_md_cli`, `project_update_plan_cli` 197개 통과(`b880609724`). 전체 체크 결과는 READY 노트에 있어요.
+
+동작이 달라진 것:
+
+- 검사는 통과하지만 전환한 receipts 저장소가 링크인 HOME 에서 `--pick move` 는 `failed at block: …` 와 `failed` 영수증 대신, 영수증 없이 같은 링크 오류로 멈춰요(다른 apply 와 같아요).
+- 위 "동작이 달라진 것"에 없던 것: 통과 HOME 이라도 전환 outbox 가 링크면 `forge-report` 는 로컬 복사와 원격 읽기 전에 실패해요(`src/forge/report.rs`, 리뷰 비차단 지적).
+
+남은 빈틈(고치지 않음):
+
+- project id 가 바뀌는 갱신은 `project.yaml` 백업은 이전 id 의 저장소에, baseline 백업과 영수증은 새 id 의 저장소에 남겨요. 이 변경 전부터의 동작이고, `apply recover` 가 그 상태를 다루는지는 안 봤어요.
+- 통과할 때 HOME 에 적은 pointer 는 그 HOME 이 거절 상태가 되면 더는 찾지 못해, 그 프로젝트는 전환하지 않은 것으로 읽혀요(코드 읽기와 테스트 픽스처).
+- 거절 HOME 에 같은 이름의 pointer 가 남은 첫 실행(`moai cc`)은 그 `project-apply` 에서 실패하고, 그 앞에 만든 lock 과 pending 표시는 남아요(코드 읽기, 실행 안 함).
