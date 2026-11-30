@@ -162,3 +162,96 @@ approval:
 - Q6: 두 판정 도구는 `moai` 명령인가요, 워크플로 `jq` 인가요(D-3)? → A: "moai 명령으로 (추천)", 이름은 `gate-*` 예요(사용자 선택, 카드 노트 11580).
 - Q7: label 동기화 워크플로와 검토 목록의 차단 규칙(D-5, D-7)은 기본안대로 하나요? → A: "이번엔 안 바꾸기 (추천)", "D-2 따라 지우기 (추천)"(사용자 선택, 카드 노트 11580).
 - Q8: 닿지 않는 `docs-only` 분기(D-9)는 어떻게 하나요? → A: "남겨두고 마지막 조각에서 지우기 (추천)"(사용자 선택, 카드 노트 11580).
+
+## Result
+
+### 바뀐 것
+
+- `moai gate-ci-superseded`·`moai gate-candidate-summary` 두 명령을 더했어요. 워크플로 단계는 빌드한 바이너리를 바로 불러요. 요약은 명령이 `GITHUB_STEP_SUMMARY` 에, `state=` 는 `GITHUB_OUTPUT` 에 직접 덧붙여요.
+- `ci.yml` 은 분류 분기와 "Scope" 단계를 없앴고 `check`·`windows-build` job 의 `env` 에 `CI_SCOPE: full` 을 뒀어요. `audit-gate.yml` 은 `jq -rs` 로 읽어요.
+- 표의 파일 7개를 지우고 목록·핀·문서를 고쳤어요. `review_checklist.json` 의 `test-reads-docs` 규칙은 D-7 대로 지웠어요.
+- `tools/repo_scans.json` 에서 `ci-scope-docs-paths` 규칙을 지우고, `tests/workflow_ci_steps.rs` 가 읽는 파일이 바뀌면 그 테스트를 고르는 `reads-workflow-ci-steps` 행을 더했어요.
+
+### 삭제 테스트 대응표
+
+`W` 는 `tests/workflow_ci_steps.rs`, `R` 은 `tests/card/release_pr_three_os.rs`, `G` 는 `tests/card/github_workflow_rules.rs` 예요.
+
+`tests/ci_superseded_test.py` (13):
+
+| Python 사례 | Rust 테스트 (W) |
+| --- | --- |
+| every_leg_of_every_target_passed_but_one_wait_is_superseded | superseded_one_wait_among_passed_legs_is_superseded |
+| a_failed_leg_beside_the_superseded_one_fails | superseded_a_failed_leg_beside_the_wait_fails |
+| a_wait_with_the_target_only_group_fails | superseded_a_wait_with_the_target_only_group_fails |
+| a_cancel_for_any_other_reason_fails | superseded_a_cancel_for_any_other_reason_fails |
+| a_cancelled_job_that_started_fails | superseded_a_cancelled_job_that_started_fails |
+| only_a_macos_target_can_be_superseded | superseded_only_a_macos_target_can_be_superseded |
+| only_a_push_run_can_be_superseded | superseded_only_a_push_run_can_be_superseded |
+| the_aggregate_result_must_be_cancelled | superseded_the_matrix_result_must_be_cancelled |
+| no_target_or_no_superseded_target_fails | superseded_no_target_or_no_replaced_wait_fails |
+| unreadable_jobs_fail_instead_of_raising | superseded_unreadable_job_entries_fail_instead_of_crashing |
+| the_state_line_goes_to_the_step_output | superseded_the_state_line_is_appended_to_the_step_output |
+| the_read_is_attempt_scoped_and_annotations_are_read_only_for_cancelled_targets | superseded_the_read_is_scoped_to_the_attempt_and_reads_cancelled_targets_only |
+| a_failed_read_writes_no_state_and_exits_2 | superseded_a_failed_read_writes_no_state |
+
+`tests/candidate_summary_test.py` (12):
+
+| Python 사례 | Rust 테스트 (W) |
+| --- | --- |
+| three_targets_on_the_pinned_sha_with_tests_run_pass | candidate_three_targets_on_the_pinned_commit_pass |
+| a_missing_target_fails | candidate_a_missing_target_fails |
+| any_result_other_than_success_fails | candidate_a_result_other_than_success_fails |
+| a_target_that_checked_out_another_sha_fails | candidate_a_target_on_another_commit_fails |
+| zero_or_unreadable_tests_never_pass_windows_included | candidate_zero_or_unreadable_test_counts_never_pass |
+| passed_must_equal_run | candidate_passed_must_equal_run |
+| skipped_is_reported_and_may_be_zero | candidate_skipped_is_reported_and_may_be_zero |
+| the_pin_job_must_agree_with_the_expected_sha | candidate_the_pin_job_must_agree_with_the_runs_commit |
+| a_malformed_expected_sha_fails | candidate_a_malformed_run_commit_fails |
+| unknown_shapes_fail_instead_of_raising | candidate_unknown_shapes_fail_instead_of_crashing |
+| cli_exit_code_follows_the_verdict | candidate_the_exit_follows_the_verdict |
+| cli_without_inputs_fails_closed | candidate_missing_or_unreadable_inputs_fail_closed |
+
+`tests/ci_smoke_step_test.py` (16). 지운 파일은 빌드 대상을 `moai-cli` 로 적고 있어서 지금 `ci.yml`(`moai`)과 달랐어요(실행하지 않았어요). Rust 테스트는 지금 글에 맞췄어요.
+
+| Python 사례 | Rust 테스트 (W) |
+| --- | --- |
+| a_whole_step_has_no_problem, the_check_job_runs_the_smoke_harness_for_install_and_update | smoke_the_check_job_runs_the_harness_for_install_and_update |
+| a_workflow_without_the_step_says_so_and_nothing_else | smoke_a_workflow_without_the_step_says_so_and_nothing_else |
+| the_step_in_another_job_is_not_the_check_job_step | smoke_the_step_in_another_job_is_not_the_check_job_step |
+| the_step_before_check_set_is_refused | smoke_the_step_before_the_check_set_is_refused |
+| the_place_is_read_by_order_not_by_one_name | smoke_the_place_is_read_by_order_not_by_one_name |
+| continue_on_error_is_refused | smoke_continue_on_error_is_refused |
+| each_missing_part_is_named, failing_exit_needs_the_exit_and_the_flag | smoke_each_missing_part_is_named |
+| the_build_after_the_harness_is_refused | smoke_the_build_after_the_harness_is_refused |
+| the_smoke_step_comes_after_the_dependency_cache | smoke_the_step_comes_after_the_dependency_cache |
+| both_pass_exits_zero | smoke_both_areas_passing_exits_zero |
+| a_failing_first_area_still_runs_the_second_and_exits_one | smoke_a_failing_first_area_still_runs_the_second_and_exits_one |
+| a_failing_second_area_exits_one | smoke_a_failing_second_area_exits_one |
+| both_failing_exits_one | smoke_both_areas_failing_exits_one |
+| a_break_exit_or_continue_on_error_would_be_seen | smoke_a_break_after_a_failure_is_seen_by_the_run |
+
+`tests/ci_scope_test.py` (47):
+
+| Python 사례 (묶음, 수) | 대응 |
+| --- | --- |
+| CiScopeTest: all_docs_is_docs_only, one_src_file_is_full, exact_deny_files_are_full, e2e_receipts_prefix_is_full, space_applied_record_alone_is_full, design_review_fixes_prefix_is_full, non_doc_suffix_is_full, rename_from_src_is_full, docs_deletion_only_is_docs_only, reports_path_is_docs_only, empty_input_is_full, single_blank_line_is_full, garbage_input_is_full, script_exit_zero_and_json, script_src_file_full (15) | 버렸어요: 분류기를 없앴어요(D-2). 늘 전체 검사라는 보호는 W `scope_*` 와 G `every_full_scope_job_sets_the_scope_and_keeps_the_diff_base` |
+| MainExceptionPathTest: internal_error_fails_safe_to_full (1) | 버렸어요(D-2) |
+| DocumentationDriftTest: fragmented_docs_paths_are_denied, every_referenced_docs_path_is_denied (2) | 버렸어요: deny 목록이 없어요(D-2, D-7) |
+| CiScopePlatformTest: platform_sensitive_paths_need_macos, non_platform_paths_stay_linux_only, platform_prefix_does_not_leak_outside_the_family, empty_input_needs_macos, unusable_path_fails_safe_to_macos, json_carries_platform_keys, internal_error_fails_safe_to_macos, historical_failed_merge_file_lists (8) | 버렸어요: 모든 실행에 macOS 가 있어요(D-2). R `an_ordinary_pull_request_gets_the_full_matrix_and_no_windows_flag` |
+| WorkflowContractTest: scope_steps_pass_rename_sources (1) | 버렸어요: diff 로 범위를 정하는 단계가 없어요 |
+| CiDecideScriptTest: push_and_dispatch_get_the_full_matrix (1) | R `push_and_dispatch_keep_the_full_matrix` |
+| CiDecideScriptTest: a_platform_sensitive_pr_gets_macos, a_plain_pr_stays_linux_only, a_broken_classifier_falls_back_to_the_full_matrix, a_truncated_files_api_answer_falls_back_to_the_full_matrix, an_empty_files_api_answer_falls_back_to_the_full_matrix, a_broken_files_api_falls_back_to_the_full_matrix, a_rename_serves_both_paths_from_the_jq, the_truncation_guard_counts_api_items_not_path_lines, a_failed_files_call_falls_back_in_the_runner_shell, a_failed_item_count_call_falls_back_in_the_runner_shell, a_failed_total_call_falls_back_in_the_runner_shell (11) | 버렸어요: PR 은 늘 전체 matrix 이고 API 를 부르지 않아요. R `an_ordinary_pull_request_gets_the_full_matrix_and_no_windows_flag`, W `scope_the_targets_job_asks_no_classifier` |
+| CiWorkflowMatrixContractTest: targets_job_decides_the_matrix, check_consumes_the_targets_output, full_matrix_literal_lives_in_targets (3) | G `rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg`, `rc_ci_runs_the_supported_targets_and_fails_when_any_fails`, `ci_targets_decide_scope_from_the_base_commit_pinned_text` |
+| CiWorkflowMatrixContractTest: aggregate_ci_name_and_needs_unchanged (1) | G `rc_ci_runs_the_supported_targets_and_fails_when_any_fails`, `rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict`. 지운 사례의 `needs` 는 지금 글보다 낡았어요 |
+| CiWorkflowMatrixContractTest: windows_build_still_push_only (1) | G `rc_ci_moves_the_full_matrix_after_merge_without_cancelling_it`, R `the_build_job_runs_on_a_release_pull_request_and_as_before_after_a_merge`. 지운 사례의 `if` 는 지금 글보다 낡았어요 |
+| CiWorkflowMatrixContractTest: targets_paths_come_from_the_files_api, decide_script_classifies_only_pull_requests (2) | 버렸어요: 경로를 읽지도 분류하지도 않아요 |
+| CiWorkflowMatrixContractTest: decide_script_pins_its_fail_safe_branches (1) | G `ci_targets_decide_scope_from_the_base_commit_pinned_text`: `matrix` 대입은 `matrix="$full"` 하나뿐이에요 |
+
+### 지운 스크립트와 다른 점
+
+- 후보 요약은 신뢰하지 않는 값에서 출력 가능한 ASCII 가 아닌 글자와 `|` 를 `?` 로 바꿔요(Python `isprintable` 보다 엄격해요).
+- superseded: 라이브 API 답의 job 이 객체가 아니거나 이름이 문자열이 아니면 종료 2 예요(Python 은 비정상 종료). 정수가 아닌 job id 도 종료 2 예요. `--jobs-file` 의 같은 입력은 `state=fail`, 종료 0 이에요.
+- `--jobs-file` 의 `NaN` 같은 JSON 이 아닌 값은 읽기 실패예요.
+- `audit-gate.yml` 은 `ok` 가 JSON `true` 이고 문서가 정확히 하나일 때만 state 를 읽어요.
+- 후보 판정이 FAIL 이면 `moai` 의 실패 봉투 메시지에 Markdown 이 담겨요.
+- API 는 `gh api -X GET -i <url>` 꼴로 읽어요(`GhTransport`).

@@ -198,7 +198,7 @@ jobs:
             echo
             echo "- runner: \`${RUNNER_LABEL}\` · \`$(uname -sm)\` · rust host \`$(rustc -vV | sed -n 's/^host: //p')\`"
             echo "- commit: \`$(git rev-parse HEAD)\`"
-            echo "- toolchain: \`$(rustc --version)\` · \`$(cargo --version)\` · \`$(python --version)\`"
+            echo "- toolchain: \`$(rustc --version)\` · \`$(cargo --version)\`"
             echo "- dependency cache hit: \`${CACHE_HIT:-none}\` (restore only)"
             echo "- test threads: \`RUST_MIN_STACK=8388608\` (#2452)"
             echo

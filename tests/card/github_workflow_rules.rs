@@ -1,12 +1,11 @@
 //! The workflows under `.github/workflows/`: permissions, pinned actions, the `ci` matrix and its
-//! caches, the candidate verification, label sync and check-guard, with the check set script,
-//! the candidate summary script and the protected path list they rely on. Each rule takes a file
-//! name and its text and names the file when it refuses; each test runs it on the checked-in files
-//! and on broken copies. Everything is read offline: nothing here shows how GitHub evaluates an
-//! expression, what a token may do or how a run ends. Text that later changes to the workflows
-//! and scripts edit sits in the tests ending in `_pinned_text`, and in two whole tests without
-//! that ending: `every_scope_step_has_the_commit_it_diffs_against` and
-//! `candidate_summary_script_judges_the_same_three_targets`.
+//! caches, the candidate verification, label sync and check-guard, with the check set script and
+//! the protected path list they rely on. Each rule takes a file name and its text and names the
+//! file when it refuses; each test runs it on the checked-in files and on broken copies.
+//! Everything is read offline: nothing here shows how GitHub evaluates an expression, what a
+//! token may do or how a run ends. Text that later changes to the workflows and scripts edit
+//! sits in the tests ending in `_pinned_text`, and in one whole test without that ending:
+//! `every_full_scope_job_sets_the_scope_and_keeps_the_diff_base`.
 
 use crate::github_yaml_read::{
     crlf, file_text, hidden_breaks_are_refused, not_allowed, read, Yaml,
@@ -33,7 +32,6 @@ const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
 const CI: &str = ".github/workflows/ci.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
 const LOCAL_CHECK: &str = "tools/local_check.sh";
-const SUMMARY_SCRIPT: &str = "tools/candidate_summary.py";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
@@ -64,7 +62,8 @@ const TARGETS: [(&str, &str); 3] = [
 const BASE_SHA: &str = "${{ github.event.pull_request.base.sha }}";
 const CHECK_NAME: &str = "ci / ${{ matrix.target }} / ${{ matrix.leg }}";
 const NEXTEST_STEP: &str = "cargo-nextest (pinned, sha256-checked)";
-const EXIT_KEPT: &str = "exit \"${PIPESTATUS[0]}\"";
+const SUPERSEDED_RUN: &str = "./target/debug/moai gate-ci-superseded";
+const CANDIDATE_RUN: &str = "./target/debug/moai gate-candidate-summary";
 
 // ---- reading ----
 
@@ -502,19 +501,22 @@ fn decide_script_text(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.targets.steps")?;
     let script = run_of(file, step(file, steps, "Decide check matrix")?.1)?;
-    for needle in [
-        "gh api \"repos/$REPO/pulls/$PR_NUMBER/files",
-        "previous_filename",
-        // The truncation guard reads the true total.
-        "changedFiles",
-        "tools/ci_scope.py",
-        "matrix=\"$full\"",
-        "github.event_name",
-    ] {
+    for needle in ["matrix=\"$full\"", "github.event_name"] {
         has(file, script, needle)?;
     }
-    // The paths come from the files API.
-    lacks(file, script, "git diff --name-only")
+    // No path is read or classified: nothing may narrow the matrix.
+    for gone in ["ci_scope", "git diff", "python"] {
+        lacks(file, script, gone)?;
+    }
+    // `gh` as a word of its own: `through` ends in the same two letters.
+    need(
+        !script
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .any(|word| word == "gh"),
+        file,
+        "the decide script calls gh",
+    )?;
+    full_matrix(file, text).map(|_| ())
 }
 
 #[test]
@@ -524,18 +526,6 @@ fn ci_targets_decide_scope_from_the_base_commit_pinned_text() {
         &repo(CI),
         decide_script_text,
         &[
-            (
-                "gh api \"repos/$REPO/pulls/$PR_NUMBER/files",
-                "gh api \"repos/$REPO/pulls/$PR_NUMBER/commits",
-                "pulls/$PR_NUMBER/files",
-            ),
-            ("previous_filename", "old_name", "no `previous_filename`"),
-            ("changedFiles", "changed_files", "no `changedFiles`"),
-            (
-                "python3 tools/ci_scope.py < ",
-                "python3 scope.py < ",
-                "no `tools/ci_scope.py`",
-            ),
             (
                 "matrix=\"$full\"",
                 "matrix=\"$linux\"",
@@ -547,25 +537,44 @@ fn ci_targets_decide_scope_from_the_base_commit_pinned_text() {
                 "no `github.event_name`",
             ),
             (
-                "ok=0\n",
-                "ok=0\n            git diff --name-only\n",
-                "holds `git diff --name-only`",
+                "release=false\n",
+                "release=false\n          gh api x\n",
+                "the decide script calls gh",
+            ),
+            (
+                "release=false\n",
+                "release=false\n          python3 x.py\n",
+                "holds `python`",
+            ),
+            (
+                "release=false\n",
+                "release=false\n          git diff --name-only\n",
+                "holds `git diff`",
+            ),
+            (
+                "release=false\n",
+                "release=false\n          matrix='[]'\n",
+                "the matrix is not assigned the full list only",
             ),
         ],
     );
 }
 
-/// The two include lists of the ci matrix as `(pull request without a platform path, full)`.
-fn matrices(file: &str, text: &str) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// The include list every run of the ci matrix gets: the one list `full`, assigned to `matrix`
+/// by the only assignment the decide script has.
+fn full_matrix(file: &str, text: &str) -> Result<Vec<Value>, String> {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.targets.steps")?;
     let run = run_of(file, step_with_id(file, steps, "decide")?)?;
-    // Only a pull request enters the classifier: a negated or constant condition would let a
-    // push be classified by its paths with the same matrix literals.
+    let assigned: Vec<&str> = run
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("matrix="))
+        .collect();
     need(
-        run.contains("elif [ \"${{ github.event_name }}\" = \"pull_request\" ]; then"),
+        assigned == ["matrix=\"$full\""],
         file,
-        "the decide script lost its pull_request guard",
+        format!("the matrix is not assigned the full list only: {assigned:?}"),
     )?;
     let first = steps
         .first()
@@ -579,18 +588,14 @@ fn matrices(file: &str, text: &str) -> Result<(Vec<Value>, Vec<Value>), String> 
         file,
         "the targets job lost its base checkout",
     )?;
-    let include = |name: &str| -> Result<Vec<Value>, String> {
-        let prefix = format!("{name}='");
-        let found: Vec<&str> = run
-            .lines()
-            .filter_map(|line| line.strip_prefix(&prefix)?.strip_suffix('\''))
-            .collect();
-        match found[..] {
-            [one] => serde_json::from_str(one).map_err(|e| format!("{file}: `{name}` list: {e}")),
-            _ => Err(format!("{file}: {} `{name}` lists", found.len())),
-        }
-    };
-    Ok((include("linux")?, include("full")?))
+    let found: Vec<&str> = run
+        .lines()
+        .filter_map(|line| line.strip_prefix("full='")?.strip_suffix('\''))
+        .collect();
+    match found[..] {
+        [one] => serde_json::from_str(one).map_err(|e| format!("{file}: `full` list: {e}")),
+        _ => Err(format!("{file}: {} `full` lists", found.len())),
+    }
 }
 
 fn field<'a>(file: &str, entry: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -709,7 +714,7 @@ fn macos_waits_are_replaced(file: &str, text: &str) -> Checked {
         file,
         "`jobs.check.concurrency.group` is not the per macOS target and leg group",
     )?;
-    let (_, after_merge) = matrices(file, text)?;
+    let after_merge = full_matrix(file, text)?;
     let mut shared = Vec::new();
     for entry in &after_merge {
         let target = field(file, entry, "target")?;
@@ -771,74 +776,84 @@ fn rc_ci_post_merge_macos_waits_are_replaced_by_a_newer_merge() {
     );
 }
 
-fn scope_steps_have_their_base(file: &str, text: &str) -> Checked {
+/// Every run is a full run (SPEC-20261130-ci-python-removal): the jobs whose steps hang on the
+/// scope set it to `full` themselves and no step changes it, and the diff check of `check` keeps
+/// its base commit.
+fn full_scope_jobs(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let mut seen = Vec::new();
     for (name, job) in map_at(file, &flow, "jobs")? {
         let steps = job_steps(file, job)?;
-        let Some(scope) = steps.iter().position(|step| {
-            step.get("name")
+        for step in steps {
+            let writes = step
+                .get("run")
                 .and_then(Yaml::str)
-                .is_some_and(|n| n.starts_with("Scope (docs-only"))
-        }) else {
-            continue;
-        };
-        seen.push(name.as_str());
-        need(
-            run_of(file, &steps[scope])?.contains("HEAD~1"),
-            file,
-            format!("job `{name}`: the scope step does not diff against HEAD~1"),
-        )?;
-        let checkout = steps
-            .iter()
-            .position(|step| uses_of(step).starts_with("actions/checkout@"))
-            .filter(|checkout| *checkout < scope)
-            .ok_or_else(|| format!("{file}: job `{name}`: no checkout before the scope step"))?;
-        let depth = steps[checkout]
-            .get("with")
-            .and_then(|with| with.get("fetch-depth"));
-        need(
-            matches!(depth, Some(Yaml::Int(n)) if *n == 0 || *n >= 2),
-            file,
-            format!("job `{name}`: fetch-depth {depth:?}"),
-        )?;
+                .is_some_and(|run| run.contains("CI_SCOPE="));
+            need(
+                !writes && step.get("env").and_then(|e| e.get("CI_SCOPE")).is_none(),
+                file,
+                format!("job `{name}`: a step changes the scope"),
+            )?;
+        }
+        if steps.iter().any(|step| {
+            step.get("if")
+                .and_then(Yaml::str)
+                .is_some_and(|c| c.contains("env.CI_SCOPE"))
+        }) {
+            seen.push(name.as_str());
+        }
     }
     seen.sort_unstable();
     need(
         seen == ["check", "windows-build"],
         file,
-        format!("the jobs with a scope step are {seen:?}"),
+        format!("the jobs whose steps hang on the scope are {seen:?}"),
+    )?;
+    for name in seen {
+        is_text(file, &flow, &format!("jobs.{name}.env.CI_SCOPE"), "full")?;
+    }
+    let checkout = seq_at(file, &flow, "jobs.check.steps")?
+        .first()
+        .filter(|step| uses_of(step).starts_with("actions/checkout@"))
+        .ok_or_else(|| format!("{file}: job `check` does not start with a checkout"))?;
+    let depth = checkout
+        .get("with")
+        .and_then(|with| with.get("fetch-depth"));
+    need(
+        matches!(depth, Some(Yaml::Int(0))),
+        file,
+        format!("job `check`: fetch-depth {depth:?}"),
     )
 }
 
 #[test]
-fn every_scope_step_has_the_commit_it_diffs_against() {
+fn every_full_scope_job_sets_the_scope_and_keeps_the_diff_base() {
     holds(
         CI,
         &repo(CI),
-        scope_steps_have_their_base,
+        full_scope_jobs,
         &[
             (
-                "|| 'HEAD~1' }}\"\n          # --no-renames",
-                "|| 'HEAD' }}\"\n          # --no-renames",
-                "does not diff against HEAD~1",
-            ),
-            ("fetch-depth: 2", "fetch-depth: 1", "fetch-depth Some"),
-            (
-                "          fetch-depth: 2\n",
-                "          clean: true\n",
-                "fetch-depth None",
+                "      CI_SCOPE: full\n      PYTHONDONTWRITEBYTECODE",
+                "      PYTHONDONTWRITEBYTECODE",
+                "nothing at `jobs.check.env.CI_SCOPE`",
             ),
             (
-                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          # The scope step",
-                "      - uses: other/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          # The scope step",
-                "no checkout before the scope step",
+                "CI_SCOPE: full\n      # SPEC-20261117",
+                "CI_SCOPE: docs-only\n      # SPEC-20261117",
+                "`jobs.windows-build.env.CI_SCOPE`",
             ),
             (
-                "      - name: Scope (docs-only detection)\n        shell: bash\n        run: |\n          CI_SCOPE=full\n          base=\"${{ github.event.pull_request.base.sha || 'HEAD~1' }}\"\n          # --no-renames (#2538 B1): a rename must reach the classifier as\n          # delete(old)+add(new) so renaming or deleting a test-consumed doc still\n          # exposes the denied source path; plain --name-only omits the source.\n          if paths=\"$(git diff --name-only --no-renames \"${base}...${GITHUB_SHA}\" 2>/dev/null)\"; then\n            result=\"$(printf '%s\\n' \"$paths\" | python3 tools/ci_scope.py)\"",
-                "      - name: Other\n        shell: bash\n        run: |\n          CI_SCOPE=full\n          if true; then\n            result=x",
-                "the jobs with a scope step are",
+                "run: cargo fetch --locked\n",
+                "run: echo CI_SCOPE=docs-only >> \"$GITHUB_ENV\"\n",
+                "a step changes the scope",
             ),
+            (
+                "      - name: Build the verdict command\n",
+                "      - name: Build the verdict command\n        if: ${{ env.CI_SCOPE == 'full' }}\n",
+                "the jobs whose steps hang on the scope are",
+            ),
+            ("fetch-depth: 0", "fetch-depth: 1", "fetch-depth Some"),
         ],
     );
 }
@@ -951,7 +966,7 @@ fn nextest_is_pinned(file: &str, text: &str) -> Checked {
     let script = run_of(file, install)?;
     has(file, script, "version=0.9.151")?;
     has(file, script, "releases/download/cargo-nextest-${version}/")?;
-    let (_, after_merge) = matrices(file, text)?;
+    let after_merge = full_matrix(file, text)?;
     for entry in &after_merge {
         let target = field(file, entry, "target")?;
         need(
@@ -1074,18 +1089,13 @@ fn two_legs_per_target(file: &str, text: &str) -> Checked {
         "strategy.matrix.include",
         "${{ fromJSON(needs.targets.outputs.matrix) }}",
     )?;
-    let (on_pr, after_merge) = matrices(file, text)?;
+    let after_merge = full_matrix(file, text)?;
     let want = |targets: &[&str]| -> BTreeSet<(String, String)> {
         targets
             .iter()
             .flat_map(|t| ["nextest", "rest"].map(|leg| (t.to_string(), leg.to_string())))
             .collect()
     };
-    need(
-        legs(file, &on_pr)? == want(&["linux-x86_64"]),
-        file,
-        "the pull request matrix is not linux-x86_64 times the two legs",
-    )?;
     need(
         legs(file, &after_merge)? == want(&["linux-x86_64", "macos-arm64"]),
         file,
@@ -1131,11 +1141,6 @@ fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg() {
                 "include: ${{ fromJSON(needs.targets.outputs.matrix) }}",
                 "include: []",
                 "`strategy.matrix.include`",
-            ),
-            (
-                "linux='[{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"},",
-                "linux='[",
-                "the pull request matrix",
             ),
             (
                 "{\"target\":\"macos-arm64\",\"runner\":\"macos-15\",\"timeout\":45,\"leg\":\"nextest\"},",
@@ -1359,7 +1364,7 @@ fn supported_targets_all_count(file: &str, text: &str) -> Checked {
     let check = at(file, &flow, "jobs.check")?;
     is(file, check, "strategy.fail-fast", &Yaml::Bool(false))?;
     is(file, check, "needs", &list(&["targets"]))?;
-    let (on_pr, after_merge) = matrices(file, text)?;
+    let after_merge = full_matrix(file, text)?;
     let want: BTreeMap<String, String> = TARGETS[..2]
         .iter()
         .map(|(t, r)| (t.to_string(), r.to_string()))
@@ -1368,15 +1373,6 @@ fn supported_targets_all_count(file: &str, text: &str) -> Checked {
         runners(file, &after_merge)? == want,
         file,
         "the full matrix does not name the supported targets and runners",
-    )?;
-    let linux: Vec<&Value> = after_merge
-        .iter()
-        .filter(|e| e["target"] == "linux-x86_64")
-        .collect();
-    need(
-        on_pr.iter().collect::<Vec<_>>() == linux,
-        file,
-        "the pull request matrix is not the linux entries of the full one",
     )?;
     is_text(file, check, "runs-on", "${{ matrix.runner }}")?;
     let mut caps = BTreeMap::new();
@@ -1449,11 +1445,6 @@ fn rc_ci_runs_the_supported_targets_and_fails_when_any_fails() {
                 "\"runner\":\"macos-15\"",
                 "\"runner\":\"macos-14\"",
                 "supported targets and runners",
-            ),
-            (
-                "linux='[{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,",
-                "linux='[{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":31,",
-                "not the linux entries",
             ),
             (
                 "runs-on: ${{ matrix.runner }}",
@@ -1577,9 +1568,13 @@ fn rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict() {
 fn superseded_script_text(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.ci-verdict.steps")?;
-    let run = run_of(file, step_with_id(file, steps, "verdict")?)?;
-    has(file, run, "python3 -I tools/ci_superseded.py")?;
-    has(file, run, EXIT_KEPT)
+    // The step runs the command and nothing else, so its exit code is the step's.
+    is_text(
+        file,
+        step_with_id(file, steps, "verdict")?,
+        "run",
+        SUPERSEDED_RUN,
+    )
 }
 
 #[test]
@@ -1590,11 +1585,15 @@ fn rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict_pinned_
         superseded_script_text,
         &[
             (
-                "python3 -I tools/ci_superseded.py",
-                "python3 tools/ci_superseded.py",
-                "no `python3 -I tools/ci_superseded.py`",
+                "moai gate-ci-superseded\n",
+                "moai gate-candidate-summary\n",
+                "`run` is",
             ),
-            (EXIT_KEPT, "exit 0", "no `exit"),
+            (
+                "moai gate-ci-superseded\n",
+                "moai gate-ci-superseded || true\n",
+                "`run` is",
+            ),
         ],
     );
 }
@@ -2010,7 +2009,7 @@ fn three_targets_one_verdict(file: &str, text: &str, ci_text: &str) -> Checked {
     let mut jobs = vec!["pin", "candidate"];
     jobs.extend(TARGETS.map(|(target, _)| target));
     keys_are(file, &flow, "jobs", &jobs)?;
-    let (_, after_merge) = matrices(CI, ci_text)?;
+    let after_merge = full_matrix(CI, ci_text)?;
     for (key, runner) in TARGETS {
         let job = at(file, &flow, &format!("jobs.{key}"))?;
         is_text(
@@ -2072,13 +2071,30 @@ fn three_targets_one_verdict(file: &str, text: &str, ci_text: &str) -> Checked {
         "the verdict does not need pin and all targets",
     )?;
     let steps = seq_at(file, summary, "steps")?;
-    need(steps.len() == 2, file, "the verdict job is not two steps")?;
     let (_, verdict) = step(file, steps, "Verdict")?;
     is_map(
         file,
         verdict,
         "env",
         &[("NEEDS", s("${{ toJSON(needs) }}"))],
+    )?;
+    // The checkout, the build of the command and the verdict, and nothing else.
+    let names: Vec<&str> = steps
+        .iter()
+        .map(|step| step.get("name").and_then(Yaml::str).unwrap_or(""))
+        .collect();
+    need(
+        names
+            == [
+                "",
+                "Toolchain (rust-toolchain.toml)",
+                "Dependency cache (restore only)",
+                "Build the verdict command",
+                "Verdict",
+            ]
+            && uses_of(&steps[0]).starts_with("actions/checkout@"),
+        file,
+        "the verdict job is not its five steps",
     )
 }
 
@@ -2150,18 +2166,18 @@ fn candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them() {
             (
                 "      - name: Verdict\n",
                 "      - run: true\n      - name: Verdict\n",
-                "not two steps",
+                "not its five steps",
             ),
             (
                 "NEEDS: ${{ toJSON(needs) }}",
                 "NEEDS: ${{ toJSON(github) }}",
                 "`env`",
             ),
-            // The checkout takes the name `Verdict` and the second step, which holds `env`, loses
+            // The build step takes the name `Verdict` and the last step, which holds `env`, loses
             // it: the script rule reads the step by its name, so `env` is read there too.
             (
-                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: Verdict\n",
-                "      - name: Verdict\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: Summary\n",
+                "      - name: Build the verdict command\n        shell: bash\n        run: cargo build --locked --bin moai\n      - name: Verdict\n",
+                "      - name: Verdict\n        shell: bash\n        run: cargo build --locked --bin moai\n      - name: Summary\n",
                 "nothing at `env`",
             ),
         ],
@@ -2179,9 +2195,8 @@ fn verdict_script_text(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.candidate.steps")?;
     let (_, verdict) = step(file, steps, "Verdict")?;
-    let run = run_of(file, verdict)?;
-    has(file, run, "python3 tools/candidate_summary.py")?;
-    has(file, run, EXIT_KEPT)
+    // The step runs the command and nothing else, so its exit code is the step's.
+    is_text(file, verdict, "run", CANDIDATE_RUN)
 }
 
 #[test]
@@ -2192,11 +2207,15 @@ fn candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them_pinned_tex
         verdict_script_text,
         &[
             (
-                "python3 tools/candidate_summary.py |",
-                "python3 other.py |",
-                "no `python3 tools/candidate_summary.py`",
+                "run: ./target/debug/moai gate-candidate-summary\n",
+                "run: ./target/debug/moai gate-ci-superseded\n",
+                "`run` is",
             ),
-            (EXIT_KEPT, "exit 0", "no `exit"),
+            (
+                "run: ./target/debug/moai gate-candidate-summary\n",
+                "run: ./target/debug/moai gate-candidate-summary || true\n",
+                "`run` is",
+            ),
         ],
     );
 }
@@ -2247,62 +2266,12 @@ fn candidate_check_names_are_the_ones_the_tip_gate_ignores() {
     );
 }
 
-/// The one-line `TARGETS = (...)` tuple of the summary script, read as text.
-fn summary_judges_the_targets(file: &str, text: &str) -> Checked {
-    let text = &file_text(file, text)?;
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| line.trim_start().starts_with("TARGETS"))
-        .collect();
-    need(
-        lines.len() == 1,
-        file,
-        format!("{} lines start with `TARGETS`", lines.len()),
-    )?;
-    let items = lines[0]
-        .strip_prefix("TARGETS = (")
-        .and_then(|rest| rest.strip_suffix(')'))
-        .ok_or_else(|| format!("{file}: `TARGETS` is not a one-line tuple"))?;
-    let mut found = BTreeSet::new();
-    for item in items.split(',').map(str::trim).filter(|i| !i.is_empty()) {
-        let name = item
-            .strip_prefix('"')
-            .and_then(|i| i.strip_suffix('"'))
-            .ok_or_else(|| format!("{file}: `{item}` is not a quoted target"))?;
-        found.insert(name);
-    }
-    need(
-        found == TARGETS.iter().map(|(target, _)| *target).collect(),
-        file,
-        format!("judges {found:?}, not the candidate targets"),
-    )
-}
-
+/// The verdict command judges exactly the targets the workflow runs.
 #[test]
-fn candidate_summary_script_judges_the_same_three_targets() {
-    holds(
-        SUMMARY_SCRIPT,
-        &repo(SUMMARY_SCRIPT),
-        summary_judges_the_targets,
-        &[
-            (", \"windows-x86_64\")", ")", "not the candidate targets"),
-            (
-                "\"windows-x86_64\")",
-                "\"windows-x86_64\", \"linux-arm\")",
-                "not the candidate targets",
-            ),
-            (
-                "\"windows-x86_64\")",
-                "\"windows-x86_64\") + EXTRA",
-                "not a one-line tuple",
-            ),
-            ("\"linux-x86_64\", ", "LINUX, ", "is not a quoted target"),
-            (
-                "_SHA = ",
-                "TARGETS += (\"x\",)\n_SHA = ",
-                "2 lines start with `TARGETS`",
-            ),
-        ],
+fn candidate_summary_command_judges_the_same_three_targets() {
+    assert_eq!(
+        moai_cli::gate_candidate_summary::TARGETS,
+        TARGETS.map(|(target, _)| target)
     );
 }
 
@@ -3045,7 +3014,7 @@ fn a_step_hidden_behind_a_lone_cr_is_refused() {
     refused(
         three_targets_one_verdict(CANDIDATE, &seen, &ci),
         CANDIDATE,
-        "not two steps",
+        "not its five steps",
     );
 
     let hidden = broken(&text, at, &format!("#\r{step}{at}"));
@@ -3095,7 +3064,7 @@ fn text_rules() -> Vec<TextRule> {
         on(CI, decide_script_text),
         on(CI, full_matrix_after_merge),
         on(CI, macos_waits_are_replaced),
-        on(CI, scope_steps_have_their_base),
+        on(CI, full_scope_jobs),
         on(CI, cache_is_written_after_merge),
         on(CI, nextest_is_pinned),
         on(LOCAL_CHECK, check_set_runs_nextest_and_doc_tests),
@@ -3112,7 +3081,6 @@ fn text_rules() -> Vec<TextRule> {
         on(CANDIDATE, verdict_script_text),
         on(CANDIDATE, candidate_job_names_are_ignored),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
-        on(SUMMARY_SCRIPT, summary_judges_the_targets),
         on(CANDIDATE_TARGET, target_checks_out_the_pinned_commit),
         on(CANDIDATE_TARGET, windows_tools_are_checksummed_first),
         on(CANDIDATE, no_release_secret_or_write),
@@ -3124,7 +3092,7 @@ fn text_rules() -> Vec<TextRule> {
     ];
     // The rules with another shape, and the second text of a rule that takes two.
     let more: [TextRule; 10] = [
-        (CI, Box::new(|text| matrices(CI, text).map(|_| ()))),
+        (CI, Box::new(|text| full_matrix(CI, text).map(|_| ()))),
         (
             CI,
             Box::new(|text| integration_branch_check(CI, text, &repo(LOCAL_CHECK))),
@@ -3176,7 +3144,6 @@ fn every_workflow_rule_refuses_a_hidden_line_break() {
     for (file, rule) in text_rules() {
         let place = match file {
             LOCAL_CHECK => ("#!/usr/bin/env bash\n", "#", "step heavy test x\n"),
-            SUMMARY_SCRIPT => ("#!/usr/bin/env python3\n", "#", "TARGETS = ()\n"),
             PROTECTED => ("{\n", "", ""),
             // A grant behind a comment mark, under the `permissions` every workflow has.
             _ => (

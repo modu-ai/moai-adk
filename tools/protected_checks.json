@@ -7,6 +7,8 @@
     "tools/check_guard.py",
     "tools/protected_checks.json",
     "src/gate*.rs",
+    "src/ops/gate_ci_superseded.rs",
+    "src/ops/gate_candidate_summary.rs",
     "src/test_weakening.rs",
     "src/audit_gate.rs",
     "src/review_names.rs",
