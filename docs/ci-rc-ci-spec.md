@@ -48,7 +48,7 @@
 | `py-repo-scans` | `cargo test --offline --locked --test repo_scans_table` | heavy 슬롯 |
 | `skill-package` | `cargo test --offline --locked --test product_cli skill_package` | heavy 슬롯 |
 
-- `spec-check` 는 빌드한 `moai` 를 읽는다(`MOAI_CLI_BIN`, 없으면 `${CARGO_TARGET_DIR:-target}/debug/moai`). 없거나 `src/`·`build.rs`·`Cargo.toml`·`Cargo.lock` 의 어느 파일보다 오래됐으면 `not_run (no built moai: …)` 또는 `not_run (stale moai: …)` 이고 통과로 세지 않는다. 먼저 `cargo build --offline --locked --bin moai` 를 돌린다(heavy 슬롯 안에서). 다른 항목은 빌드한 `moai` 가 필요 없다(cargo 항목은 스스로 빌드한다).
+- `spec-check` 는 빌드한 `moai` 를 읽는다(`MOAI_BIN`, 없으면 `${CARGO_TARGET_DIR:-target}/debug/moai`). 없거나 `src/`·`build.rs`·`Cargo.toml`·`Cargo.lock` 의 어느 파일보다 오래됐으면 `not_run (no built moai: …)` 또는 `not_run (stale moai: …)` 이고 통과로 세지 않는다. 먼저 `cargo build --offline --locked --bin moai` 를 돌린다(heavy 슬롯 안에서). 다른 항목은 빌드한 `moai` 가 필요 없다(cargo 항목은 스스로 빌드한다).
 - `py-` 로 시작하는 두 항목의 이름은 예전 그대로이고 돌리는 것은 Rust 테스트다.
 - 바뀐 SPEC 이 없으면 `spec-check` 는 `skip (no changed SPEC)` 이다. merge base 가 없으면 `diff-check` 와 `spec-check` 는 `not_run (no base: …)` 이다(`SELF_CHECK_BASE`).
 - windows 게이트는 항목이 아니다. 플랫폼 코드(unix 전용 호출, `std::os::unix`)를 건드린 변경만 직접 `cargo check --offline --locked --tests --target x86_64-pc-windows-msvc` 로 형을 확인하고(맥에서는 `libsqlite3-sys` 빌드가 C 컴파일러를 요구해 흉내 낸 `CC_`/`AR_` 환경이 있어야 하고, 링크와 실행은 하지 않는다), 확정은 병합 뒤 `windows-build` run 이다.

@@ -1031,7 +1031,7 @@ fn pre_ready_the_binary_path_can_be_named() {
     fs::rename(f.path(BUILT_CLI), &elsewhere).unwrap();
     let run = f.run_with(
         &["--pre-ready"],
-        &[("MOAI_CLI_BIN", elsewhere.to_str().unwrap())],
+        &[("MOAI_BIN", elsewhere.to_str().unwrap())],
     );
     run.clean_pass();
     run.passed("spec-check");

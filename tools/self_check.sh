@@ -22,7 +22,7 @@
 # `closure_status` alone passes), py-source-manifest (`cargo test --test skill_manifest_cli
 # --test source_manifest_facts`), py-repo-scans (`cargo test --test repo_scans_table`) and
 # skill-package (`cargo test --test product_cli skill_package`). The `py-` labels are older
-# than their Rust commands. spec-check reads the built moai (`MOAI_CLI_BIN`, else
+# than their Rust commands. spec-check reads the built moai (`MOAI_BIN`, else
 # `${CARGO_TARGET_DIR:-target}/debug/moai`) and is not_run while it is missing or older
 # than `src/`, `build.rs`, `Cargo.toml` or `Cargo.lock`: build it first with `cargo build
 # --offline --locked --bin moai`. A Windows type check is not an item: see
@@ -214,7 +214,7 @@ touched_specs() {
 cli_bin=""
 needs_bin() {
   local label="$1" newer
-  cli_bin="${MOAI_CLI_BIN:-${CARGO_TARGET_DIR:-target}/debug/moai}"
+  cli_bin="${MOAI_BIN:-${CARGO_TARGET_DIR:-target}/debug/moai}"
   [ "$dry_run" != 1 ] || return 0
   if [ ! -x "$cli_bin" ]; then
     echo "self-check: $label not_run (no built moai: $cli_bin)"
