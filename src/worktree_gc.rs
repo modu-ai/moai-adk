@@ -1861,9 +1861,9 @@ pub fn apply(
     )
 }
 
-/// SPEC-20261127-home-write-check REQ-34: nothing below a HOME state folder is trimmed or removed
-/// while that HOME is refused. Asked for the whole plan before its first entry, of the HOME the
-/// caller gave and of this process's own; a plan that touches neither asks nothing.
+/// SPEC-20261127-home-write-check REQ-35, REQ-36: nothing below a HOME state folder is trimmed or
+/// removed while that HOME is refused. Asked for the whole plan before its first entry, of the
+/// HOME the caller gave and of this process's own; a plan that touches neither asks nothing.
 fn check_homes_touched(plan: &Value, primary: &Path, given: Option<&Path>) -> Result<()> {
     let touched: Vec<PathBuf> = plan["candidates"]
         .as_array()

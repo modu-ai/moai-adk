@@ -510,9 +510,9 @@ fn verify(
     }
 }
 
-/// SPEC-20261127-home-write-check REQ-35: nothing is moved into or out of a HOME state folder
-/// while that HOME is refused. Asked for the whole plan before its first move; without a usable
-/// HOME there is none to ask about.
+/// SPEC-20261127-home-write-check REQ-35, REQ-36: nothing is moved into or out of a HOME state
+/// folder while that HOME is refused. Asked for the whole plan before its first move; without a
+/// usable HOME there is none to ask about.
 fn check_home_touched(plan: &Value) -> Result<()> {
     let Ok(home) = home_for_default_root() else {
         return Ok(());
