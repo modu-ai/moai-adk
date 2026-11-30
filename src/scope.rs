@@ -855,6 +855,50 @@ mod tests {
         assert!(shared_pairs > patterns.len(), "the paths reach no pair");
     }
 
+    /// Every word of 1 to `max` characters over `alphabet`.
+    fn words(alphabet: &[char], max: usize) -> Vec<String> {
+        let mut all = Vec::new();
+        let mut last = vec![String::new()];
+        for _ in 0..max {
+            last = last
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    /// AC-5: over every pair of short segment patterns, `overlap` is true exactly when one name
+    /// is covered by both. A common name of two patterns of 4 characters needs at most 6.
+    #[test]
+    fn two_wildcard_segments_overlap_exactly_when_one_name_fits_both() {
+        use crate::ledger::workflow::covers;
+        let patterns = words(&['a', 'b', '*'], 4);
+        let names = words(&['a', 'b'], 6);
+        let fits: Vec<Vec<bool>> = patterns
+            .iter()
+            .map(|p| names.iter().map(|n| covers(p, n)).collect())
+            .collect();
+        let mut wrong = Vec::new();
+        for (i, a) in patterns.iter().enumerate() {
+            for (j, b) in patterns.iter().enumerate() {
+                let shared = fits[i].iter().zip(&fits[j]).any(|(x, y)| *x && *y);
+                if overlap(a, b) != shared {
+                    wrong.push(format!("{a} {b} shared={shared}"));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} pairs answered wrong, first: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
+        assert!(!overlap("tests/*.py", "tests/update_*.rs"));
+        assert!(overlap("tests/*.rs", "tests/update_*.rs"));
+    }
+
     /// The disk inspection matches a file name literally: a link whose name holds `*` is still
     /// reached by a wildcard entry, whatever the two would be as patterns.
     #[cfg(unix)]

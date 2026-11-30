@@ -14,8 +14,9 @@ use moai_cli::ledger;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
@@ -139,6 +140,37 @@ impl World {
                 "event",
             ],
         )
+    }
+
+    /// Writes the profile with `shared_files`.
+    fn shared(&self, list: &[&str]) {
+        fs::write(
+            Path::new(&self.project)
+                .join(moai_cli::PROJECT_STATE_DIR)
+                .join("project.yaml"),
+            json!({"schema_version": 2, "project_id": "demo", "shared_files": list}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// `card line-lease <card> --generation 1 --path <p>… -- <command…>`.
+    fn lease_all(&self, session: &str, card: &str, paths: &[&str], command: &[&str]) -> Output {
+        let mut args = vec!["line-lease", card, "--generation", "1"];
+        for path in paths {
+            args.extend_from_slice(&["--path", path]);
+        }
+        args.push("--");
+        args.extend_from_slice(command);
+        self.card(Some(session), &args)
+    }
+
+    /// `card scope <card> --scope <p>… --by leader --reason …`.
+    fn widen(&self, card: &str, scope: &[String]) -> Output {
+        let mut args = vec!["scope", card, "--by", "leader", "--reason", "one more file"];
+        for entry in scope {
+            args.extend_from_slice(&["--scope", entry]);
+        }
+        self.card(None, &args)
     }
 
     /// `card line-lease <card> --generation 1 --path <path> [--wait-secs n] -- <command…>`.
@@ -736,6 +768,202 @@ fn line_lease_sends_the_command_output_to_standard_error() {
     );
 }
 
+// ---- the scope cap (SPEC-20261130-card-scope-cap) ----------------------------------------------
+
+/// `count` distinct file paths under `folder`, in the order the reservation lists them.
+fn numbered(folder: &str, count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("{folder}/f{i:02}.rs")).collect()
+}
+
+/// A command that marks `started` and waits, at most a minute, for `go`.
+fn hold_command(started: &Path, go: &Path) -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        format!(
+            "touch '{}'; i=0; while [ ! -f '{}' ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done",
+            started.display(),
+            go.display()
+        ),
+    ]
+}
+
+/// Starts a lease whose command holds until `go` exists, and returns once the command runs.
+fn held_lease(w: &World, session: &str, card: &str, paths: &[&str], go: &Path) -> Child {
+    let started = go.with_extension("started");
+    let cmd = hold_command(&started, go);
+    let mut args = vec!["line-lease", card, "--generation", "1"];
+    for path in paths {
+        args.extend_from_slice(&["--path", path]);
+    }
+    args.push("--");
+    args.extend(cmd.iter().map(String::as_str));
+    let mut child = w
+        .command(Some(session), &args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run moai");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !started.exists() {
+        if let Some(status) = child.try_wait().unwrap() {
+            let mut answer = String::new();
+            if let Some(out) = child.stdout.as_mut() {
+                out.read_to_string(&mut answer).unwrap();
+            }
+            panic!("the lease ended before its command ran: {status} {answer}");
+        }
+        assert!(Instant::now() < deadline, "the lease never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child
+}
+
+/// AC-1: a card at the cap leases a shared file, commits through the lease and keeps its scope.
+#[test]
+fn a_full_card_leases_a_shared_file_past_the_scope_cap() {
+    let w = world();
+    w.shared(&["src/lib.rs", "docs/help/*.txt"]);
+    let full = numbered("src", 64);
+    let a = w.held(S_A, "full", &as_refs(&full));
+    // A file under a shared glob is a shared file as well.
+    let done = result(&w.lease(S_A, &a, "docs/help/a.txt", None, &["true"]));
+    assert_eq!(strings(&done["added"]), ["docs/help/a.txt"], "{done}");
+    assert_eq!(w.scope_of(&a), full);
+    // 63 patterns that count leave room for one more next to a shared file.
+    let almost = numbered("tests", 63);
+    let b = w.held(S_B, "almost full", &as_refs(&almost));
+    let done = result(&w.lease_all(S_B, &b, &["src/lib.rs", "src/other.rs"], &["true"]));
+    assert_eq!(
+        strings(&done["given_back"]),
+        ["src/lib.rs", "src/other.rs"],
+        "{done}"
+    );
+    assert_eq!(w.scope_of(&b), almost);
+    // The leased command commits the shared file.
+    let commit = format!(
+        "cd '{}' && git init -q && printf 'pub mod a;\\n' >> lib.rs && git add lib.rs && \
+         git -c user.name=t -c user.email=t@example.invalid commit -qm one-line && \
+         git log --format=%s > log.txt",
+        w.project
+    );
+    let done = result(&w.lease(S_A, &a, "src/lib.rs", None, &["sh", "-c", &commit]));
+    assert_eq!(strings(&done["added"]), ["src/lib.rs"], "{done}");
+    assert_eq!(strings(&done["given_back"]), ["src/lib.rs"], "{done}");
+    assert_eq!(w.scope_of(&a), full);
+    let log = fs::read_to_string(Path::new(&w.project).join("log.txt")).unwrap();
+    assert_eq!(log, "one-line\n");
+}
+
+/// AC-2: while the shared file is leased past the cap, another card's overlap read names it.
+#[test]
+fn a_shared_lease_past_the_cap_is_seen_by_the_overlap_read() {
+    let w = world();
+    // Taken before the profile lists the file, so `card check` reads the overlaps of that path.
+    let other = w.held(S_B, "other", &["src/lib.rs"]);
+    w.shared(&["src/lib.rs"]);
+    let full = numbered("src", 64);
+    let a = w.held(S_A, "full", &as_refs(&full));
+    let overlaps = || {
+        result(&w.card(
+            Some(S_B),
+            &["check", &other, "--generation", "1", "--path", "src/lib.rs"],
+        ))["overlaps"]
+            .clone()
+    };
+    let go = Path::new(&w.project).join("go");
+    let child = held_lease(&w, S_A, &a, &["src/lib.rs"], &go);
+    let during = overlaps();
+    fs::write(&go, "").unwrap();
+    result(&child.wait_with_output().unwrap());
+    assert_eq!(
+        during,
+        json!([{"path": "src/lib.rs", "card": a, "pattern": "src/lib.rs", "holder": S_A}])
+    );
+    assert_eq!(overlaps(), json!([]));
+}
+
+/// AC-3: a path that counts is still refused at the cap, with the way to make room, and nothing
+/// is written or run.
+#[test]
+fn a_full_card_is_refused_a_lease_that_counts_and_told_how_to_make_room() {
+    let w = world();
+    w.shared(&["src/lib.rs", "docs/help/*.txt"]);
+    let full = numbered("src", 64);
+    let a = w.held(S_A, "full", &as_refs(&full));
+    let ran = Path::new(&w.project).join("ran");
+    let touch = format!("touch '{}'", ran.display());
+    let before = w.dump();
+    for paths in [
+        // A file the profile does not share.
+        &["src/other.rs"][..],
+        // A shared file next to one that counts.
+        &["src/lib.rs", "src/other.rs"][..],
+        // A pattern is no shared file, even one the profile lists as written.
+        &["docs/help/*.txt"][..],
+        // Nor is a folder above a shared file.
+        &["docs"][..],
+    ] {
+        let (kind, message) = refusal(&w.lease_all(S_A, &a, paths, &["sh", "-c", &touch]));
+        assert_eq!(kind, "invalid_input", "{paths:?}: {message}");
+        for phrase in ["65", "at most 64", "card give-back", "covering glob"] {
+            assert!(
+                message.contains(phrase),
+                "{paths:?} lacks `{phrase}`: {message}"
+            );
+        }
+    }
+    assert!(!ran.exists(), "the command ran");
+    assert_unchanged(&before, &w.dump(), "a refused lease writes nothing");
+}
+
+/// AC-4: `card scope` names the way to make room, and the paths a killed lease left behind are
+/// freed by `card give-back`, after which the card widens again.
+#[test]
+fn a_left_over_lease_row_is_freed_and_the_scope_refusal_names_the_way() {
+    let w = world();
+    let almost = numbered("src", 63);
+    let a = w.held(S_A, "almost full", &as_refs(&almost));
+    let mut wanted = almost.clone();
+    wanted.extend(["tests/one.rs".to_string(), "tests/two.rs".to_string()]);
+    let (_, message) = refusal(&w.widen(&a, &wanted));
+    for phrase in ["65 entries, at most 64", "card give-back", "covering glob"] {
+        assert!(message.contains(phrase), "lacks `{phrase}`: {message}");
+    }
+    assert_eq!(w.scope_of(&a), almost);
+    // A lease that is killed while its command runs leaves its rows in the reservation.
+    w.shared(&["docs/one.md", "docs/two.md"]);
+    let go = Path::new(&w.project).join("go");
+    let mut child = held_lease(&w, S_A, &a, &["docs/one.md", "docs/two.md"], &go);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    fs::write(&go, "").unwrap();
+    let left = w.scope_of(&a);
+    assert_eq!(left.len(), 65, "{left:?}");
+    let mut wider = left.clone();
+    wider.push("tests/one.rs".to_string());
+    let (_, message) = refusal(&w.widen(&a, &wider));
+    assert!(message.contains("card give-back"), "{message}");
+    result(&w.card(
+        Some(S_A),
+        &[
+            "give-back",
+            &a,
+            "--generation",
+            "1",
+            "--path",
+            "docs/one.md",
+            "--path",
+            "docs/two.md",
+        ],
+    ));
+    assert_eq!(w.scope_of(&a), almost);
+    let mut room = almost.clone();
+    room.push("tests/one.rs".to_string());
+    result(&w.widen(&a, &room));
+    assert_eq!(w.scope_of(&a), room);
+}
+
 // ---- help --------------------------------------------------------------------------------------
 
 fn help(w: &World, sub: &str) -> String {
@@ -772,6 +1000,9 @@ fn help_names_the_rules_of_the_three_commands() {
         "status",
         "is killed",
         "card scope",
+        "cap of 64",
+        "shared file",
+        "card give-back",
     ] {
         assert!(
             lease.contains(phrase),
@@ -789,6 +1020,16 @@ fn help_names_the_rules_of_the_three_commands() {
             "the card operations document lacks `{phrase}`"
         );
     }
+    let row = doc
+        .lines()
+        .find(|l| l.starts_with("| `card line-lease "))
+        .expect("the line-lease row");
+    assert!(
+        row.contains("상한 64 는 공유 파일이 아닌 패턴만 세요"),
+        "the line-lease row does not state what the cap counts: {row}"
+    );
+    // A lease no longer waits for another card (SPEC-20261125-card-no-file-locks).
+    assert!(!row.contains("다시 시도해"), "{row}");
 }
 
 /// AC-6 (SPEC-20261124-shared-files-profile REQ-7): with the profile listing `src/lib.rs`, two
