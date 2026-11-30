@@ -104,7 +104,8 @@ fn help_matches_its_goldens() {
 /// the pointers).
 #[test]
 fn the_root_help_is_short_and_fits_sixty_and_eighty_columns() {
-    for bin in [common::MOAI_BIN, common::MOAI_CLI_BIN] {
+    let (_earlier, moai_cli) = common::earlier_named_bin();
+    for bin in [common::MOAI_BIN, moai_cli.as_str()] {
         let wide = String::from_utf8(run(bin, &["--help"], &[]).stdout).unwrap();
         assert!(
             wide.lines().count() <= 60,
@@ -132,7 +133,8 @@ fn the_root_help_is_short_and_fits_sixty_and_eighty_columns() {
 #[test]
 fn every_name_prints_moai_and_the_version_line_is_unchanged() {
     let reference = |args: &[&str]| run(common::MOAI_BIN, args, &[]);
-    for bin in [common::MOAI_BIN, common::MOAI_CLI_BIN] {
+    let (_earlier, moai_cli) = common::earlier_named_bin();
+    for bin in [common::MOAI_BIN, moai_cli.as_str()] {
         let help = String::from_utf8(run(bin, &["--help"], &[]).stdout).unwrap();
         assert!(
             help.contains("Usage: moai <command> [options]"),
@@ -204,9 +206,10 @@ fn moai_cli_help_names_no_command_moai_cli() {
         }
         hits
     };
+    let (_earlier, moai_cli) = common::earlier_named_bin();
     let mut found = Vec::new();
     for args in [&["-h"][..], &["--help"][..], &["help", "--all"][..]] {
-        let out = run(common::MOAI_CLI_BIN, args, &[]);
+        let out = run(&moai_cli, args, &[]);
         let text = String::from_utf8(out.stdout).unwrap();
         for hit in as_command(&text) {
             found.push(format!("{args:?}: {hit}"));
@@ -215,7 +218,7 @@ fn moai_cli_help_names_no_command_moai_cli() {
     for g in moai_cli::help::GROUPS {
         for (word, _) in g.commands {
             for flag in ["-h", "--help"] {
-                let out = run(common::MOAI_CLI_BIN, &[*word, flag], &[]);
+                let out = run(&moai_cli, &[*word, flag], &[]);
                 let text = String::from_utf8(out.stdout).unwrap();
                 for hit in as_command(&text) {
                     found.push(format!("{word} {flag}: {hit}"));
@@ -225,7 +228,7 @@ fn moai_cli_help_names_no_command_moai_cli() {
     }
     // A usage error names `moai` too, on stderr and in the envelope.
     for args in [&[][..], &["no-such-command"][..], &["identity"][..]] {
-        let out = run(common::MOAI_CLI_BIN, args, &[]);
+        let out = run(&moai_cli, args, &[]);
         for text in [
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
@@ -303,9 +306,10 @@ fn the_getting_started_and_example_commands_are_real() {
 /// envelope bytes under both names.
 #[test]
 fn a_usage_error_envelope_is_byte_identical_under_both_names() {
+    let (_earlier, moai_cli) = common::earlier_named_bin();
     for args in [&["identity"][..], &["go-state-plan", "--nope", "."][..]] {
         let a = run(common::MOAI_BIN, args, &[]);
-        let b = run(common::MOAI_CLI_BIN, args, &[]);
+        let b = run(&moai_cli, args, &[]);
         assert_eq!(a.status.code(), Some(2), "{args:?}");
         assert_eq!(a.stdout, b.stdout, "{args:?}");
         let envelope: serde_json::Value = serde_json::from_slice(&a.stdout).unwrap();

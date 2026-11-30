@@ -89,7 +89,8 @@ fn the_recogniser_flags_commands_and_passes_names_of_things() {
 
 /// Both binary names print the same sentences, and none tells the person to run `moai-cli`.
 fn each_name(args: &[&str]) -> Vec<(String, String)> {
-    [common::MOAI_BIN, common::MOAI_CLI_BIN]
+    let (_earlier, moai_cli) = common::earlier_named_bin();
+    [common::MOAI_BIN, moai_cli.as_str()]
         .iter()
         .map(|bin| ((*bin).to_string(), output_of(bin, args)))
         .collect()
@@ -160,7 +161,8 @@ fn project_detect_with_a_profile_suggests_moai_project_plan() {
 /// `language-setup` hands its profile on to `project-plan`.
 #[test]
 fn language_setup_next_actions_say_moai() {
-    for bin in [common::MOAI_BIN, common::MOAI_CLI_BIN] {
+    let (_earlier, moai_cli) = common::earlier_named_bin();
+    for bin in [common::MOAI_BIN, moai_cli.as_str()] {
         let dir = TempDir::new().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();

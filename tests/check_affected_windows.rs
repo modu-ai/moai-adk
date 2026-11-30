@@ -120,6 +120,11 @@ impl Fixture {
         for (rel, text) in base_files {
             put(p, rel, text);
         }
+        // The summary line says `names=unreadable` for a tree whose crate names cannot be read
+        // (SPEC-20261129-retire-moai-cli-name REQ-5), so a fixture that gives no manifest gets one.
+        if !base_files.iter().any(|(rel, _)| *rel == "Cargo.toml") {
+            put(p, "Cargo.toml", "[package]\nname = \"demo\"\n");
+        }
         git_ok(p, &["add", "-A"]);
         git_ok(p, &["commit", "-q", "-m", "base"]);
         let base = git(p, &["rev-parse", "HEAD"]).trim().to_string();

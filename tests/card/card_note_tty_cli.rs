@@ -24,7 +24,7 @@ fn run(stdin_on_terminal: bool, args: &[&str]) -> common::pty::Screen {
     let tmp = TempDir::new().unwrap();
     let home = std::fs::canonicalize(tmp.path()).unwrap();
     let folder = home.to_str().unwrap();
-    let mut term = Terminal::new(common::MOAI_CLI_BIN)
+    let mut term = Terminal::new(common::MOAI_BIN)
         .args(args)
         .args(["--project", folder, "--home", folder])
         .env("PATH", "/usr/bin:/bin")

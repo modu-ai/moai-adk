@@ -569,3 +569,133 @@ fn a_version_folder_named_in_bytes_that_are_not_utf8_lends_nothing() {
         assert_eq!(host(&p, h)["receipt_from"], json!(a_id), "{h}: {p}");
     }
 }
+
+// SPEC-20261129-retire-moai-cli-name AC-13 (REQ-11, D-9): `moai` also reads the receipt that
+// `moai-cli` of the same folder recorded, wherever the build sits.
+
+/// A copy of the built binary at `<root>/<folder>/<name>`.
+fn copy_at(root: &Path, folder: &str, name: &str) -> PathBuf {
+    let dir = root.join(folder);
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(name);
+    common::copy_executable(Path::new(EXE), &exe);
+    exe
+}
+
+/// A HOME where `elsewhere/bin/moai-cli` installed v1; the id its receipt sits under. The HOME
+/// keeps the earlier state folder, which is where `installations` looks.
+fn installed_under_the_earlier_name() -> (Fixture, PathBuf, String) {
+    let f = fixture();
+    fs::create_dir_all(installations(&f.home).parent().unwrap()).unwrap();
+    let old = copy_at(&f.root, "elsewhere/bin", "moai-cli");
+    install(&old, &f.home, &f.v1);
+    let [old_id]: [String; 1] = receipt_dirs(&f.home).try_into().unwrap();
+    (f, old, old_id)
+}
+
+#[test]
+fn sibling_name_receipt_is_the_baseline() {
+    // The earlier file is gone, or is another build with other bytes.
+    for gone in [true, false] {
+        let (f, old, old_id) = installed_under_the_earlier_name();
+        let new = copy_at(&f.root, "elsewhere/bin", "moai");
+        if gone {
+            fs::remove_file(&old).unwrap();
+        } else {
+            fs::write(&old, b"another build").unwrap();
+        }
+        let before = tree_bytes(&installations(&f.home).join(&old_id));
+
+        let p = plan(&new, &f.home, &f.v2);
+        assert_ok_for_both(&p);
+        for h in HOSTS {
+            assert_eq!(host(&p, h)["receipt_from"], json!(old_id), "{p}");
+            assert!(
+                actions(&p, h).contains(&("SKILL.md".into(), "update".into())),
+                "{p}"
+            );
+        }
+        let r = apply(&new, &f.home, &f.v2, &p);
+        assert_eq!(r["hosts"][0]["status"], json!("applied"), "{r}");
+        assert_eq!(receipt_dirs(&f.home).len(), 2);
+        assert_eq!(tree_bytes(&installations(&f.home).join(&old_id)), before);
+    }
+}
+
+#[test]
+fn sibling_name_the_later_receipt_wins_and_a_tie_keeps_the_own_one() {
+    let (f, old, old_id) = installed_under_the_earlier_name();
+    let new = copy_at(&f.root, "elsewhere/bin", "moai");
+    fs::remove_file(&old).unwrap();
+    install(&new, &f.home, &f.v2);
+    let new_id = receipt_dirs(&f.home)
+        .into_iter()
+        .find(|id| *id != old_id)
+        .unwrap();
+
+    let own_is_later = plan(&new, &f.home, &f.v2);
+    for h in HOSTS {
+        assert!(
+            host(&own_is_later, h).get("receipt_from").is_none(),
+            "{own_is_later}"
+        );
+        let own: Value =
+            serde_json::from_slice(&fs::read(host_receipt(&f.home, &new_id, h)).unwrap()).unwrap();
+        edit_receipt(&f.home, &old_id, h, |v| {
+            v["finished_at"] = own["finished_at"].clone()
+        });
+    }
+    let tie = plan(&new, &f.home, &f.v2);
+    for h in HOSTS {
+        assert!(host(&tie, h).get("receipt_from").is_none(), "{tie}");
+        edit_receipt(&f.home, &old_id, h, |v| {
+            v["finished_at"] = json!("2999-01-01T00:00:00Z")
+        });
+    }
+    let old_is_later = plan(&new, &f.home, &f.v2);
+    for h in HOSTS {
+        assert_eq!(
+            host(&old_is_later, h)["receipt_from"],
+            json!(old_id),
+            "{old_is_later}"
+        );
+    }
+}
+
+#[test]
+fn sibling_name_a_receipt_that_cannot_be_trusted_blocks() {
+    type Break = fn(&Path, &str, &str);
+    let cases: [(Break, &str); 3] = [
+        (
+            |home, id, h| fs::write(host_receipt(home, id, h), b"{ not json").unwrap(),
+            "is unreadable",
+        ),
+        (
+            |home, id, h| edit_receipt(home, id, h, |v| v["install_id"] = json!("0".repeat(64))),
+            "names another installation or host",
+        ),
+        (
+            |home, id, h| edit_receipt(home, id, h, |v| v["status"] = json!("pending")),
+            "is pending",
+        ),
+    ];
+    for (spoil, needle) in cases {
+        let (f, old, old_id) = installed_under_the_earlier_name();
+        let new = copy_at(&f.root, "elsewhere/bin", "moai");
+        fs::remove_file(&old).unwrap();
+        for h in HOSTS {
+            spoil(&f.home, &old_id, h);
+        }
+        let p = plan(&new, &f.home, &f.v2);
+        for h in HOSTS {
+            assert_blocked_with(&p, h, needle);
+        }
+    }
+}
+
+#[test]
+fn sibling_name_another_folder_lends_nothing() {
+    let (f, _old, _old_id) = installed_under_the_earlier_name();
+    let far = copy_at(&f.root, "other/bin", "moai");
+    assert_blocked_unmanaged(&plan(&far, &f.home, &f.v2));
+}

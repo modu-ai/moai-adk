@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use moai_cli::go_settings_clean::{
-    launcher_shown, launcher_state, rust_status_line, LauncherState,
+    chosen_launcher, launcher_shown, launcher_state, rust_status_line, LauncherState,
 };
 use moai_cli::project_detect::detect;
 use std::fs;
@@ -40,19 +40,45 @@ fn earlier_home() -> tempfile::TempDir {
 fn launcher_status_line_and_shown_path_name_the_folder_the_home_resolves_to() {
     let empty = tempfile::tempdir().unwrap();
     let cases = [
-        (new_home(), "$HOME/.moai/path/moai-cli"),
-        (earlier_home(), "$HOME/.moai-cli/path/moai-cli"),
+        (new_home(), "$HOME/.moai/path/moai"),
+        (earlier_home(), "$HOME/.moai-cli/path/moai"),
         // A HOME with no state at all resolves to `.moai` too (the first launch adopts it).
-        (empty, "$HOME/.moai/path/moai-cli"),
+        (empty, "$HOME/.moai/path/moai"),
     ];
     for (home, shown) in cases {
         assert_eq!(launcher_shown(home.path()), shown);
         assert_eq!(
-            rust_status_line(home.path())["command"],
+            rust_status_line(shown)["command"],
             format!("\"{shown}\" statusline"),
             "{shown}"
         );
-        assert_eq!(rust_status_line(home.path())["type"], "command");
+        assert_eq!(rust_status_line(shown)["type"], "command");
+    }
+}
+
+/// A HOME whose only launcher is the earlier `path/moai-cli` still gets that name written,
+/// under whichever folder it resolves to (SPEC-20261121-path-root-moai-default AC-6).
+#[test]
+fn launcher_earlier_name_is_the_one_chosen_where_it_alone_answers() {
+    let project = tempfile::tempdir().unwrap();
+    let cases = [
+        (new_home(), moai_cli::state_root::MOAI_DIR),
+        (earlier_home(), moai_cli::HOME_STATE_DIR),
+    ];
+    for (home, folder) in cases {
+        let shown = format!("$HOME/{folder}/path/moai-cli");
+        let path = home.path().join(folder).join("path/moai-cli");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = format!(
+            "#!/bin/sh\necho '{}'\n",
+            moai_cli::status_line::RUST_HELP_LINE
+        );
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            chosen_launcher(project.path(), home.path()),
+            (shown, LauncherState::Rust)
+        );
     }
 }
 

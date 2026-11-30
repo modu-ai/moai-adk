@@ -42,6 +42,7 @@ fn commit_all(p: &Path, message: &str) -> String {
 /// `update_command_cli`, so the run plans `diff_check`, `fmt`, `clippy` and `test`.
 fn rust_files(p: &Path, text: &str) {
     put(p, "README.md", "x\n");
+    put(p, "Cargo.toml", common::FIXTURE_MANIFEST);
     put(p, "src/update_models.rs", text);
     put(p, "tests/update_command_cli.rs", "fn main() {}\n");
 }

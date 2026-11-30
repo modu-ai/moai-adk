@@ -1,7 +1,7 @@
 # cargo-nextest configuration (CI runs `cargo nextest run`, .github/workflows/ci.yml).
 #
 # tests/ac_command_lint.rs once took every test thread (#2661), because its lint ran
-# `cargo test --test <name> -- --list` and that call re-copied target/debug/moai-cli under
+# `cargo test --test <name> -- --list` and that call re-copied target/debug/moai under
 # the tests running beside it. The lint now reads test names from the sources and starts no
 # cargo (SPEC-20261122-ac-lint-no-cargo), so it runs beside the others.
 #

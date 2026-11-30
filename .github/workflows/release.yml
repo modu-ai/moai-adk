@@ -220,7 +220,7 @@ jobs:
             "release/v${VERSION}"|"release/rc/v${VERSION}") ;;
             *) fail "the branch ${REF_NAME} does not spell release/v${VERSION}" ;;
           esac
-          for name in moai-cli moai; do
+          for name in moai; do
             path="target/release/${name}"
             [ -x "$path" ] || fail "${path} is missing"
             out="$("$path" --version)" || fail "${path} --version failed"
