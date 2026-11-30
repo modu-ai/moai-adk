@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # The machine items of the pre-PR self-check (card C-77,
-# skills/moai/references/internal/self-check.md) from one command; tests/self_check_test.py
+# skills/moai/references/internal/self-check.md) from one command; tests/self_check_script.rs
 # pins the item list.
 #
 #   tools/self_check.sh                       run every item in this working folder
-#   tools/self_check.sh --full-python         the same, with CI's whole Python unittest discover
 #   tools/self_check.sh --pre-ready           only the whole-tree checks a head passes before READY
 #   SELF_CHECK_DRY_RUN=1 tools/self_check.sh  print the items and the last line, run nothing
 #
@@ -13,33 +12,26 @@
 # module list, so `cargo fmt` never sees them), git-env-scrub, home-isolation,
 # ac-command-lint, package-inspect, package-size (no file under skills/moai over 65536 bytes,
 # the LIMIT of src/profile.rs that install, update and package-inspect read each package file
-# through), manifest (the source manifest check), diff-check (`git diff --check` from the merge
-# base to the working folder, as CI's diff-check step), python (the unittest files the change
-# touched: a changed tests/*_test.py, and tests/<name>_test.py of a changed tools/<name>.py or
-# .sh, plus tests/skill_references_test.py; with --full-python, CI's
-# `python3 -m unittest discover -s tests -p '*_test.py'` instead).
+# through), manifest (`moai skill-manifest check`, built from the checked tree; it fails when
+# the manifest of the skill package is missing or stale), diff-check (`git diff --check` from
+# the merge base to the working folder, as CI's diff-check step).
 #
 # --pre-ready runs only these items, fast ones first, the whole-tree checks that held pull
 # requests back before READY: diff-check, fmt, fmt-ops, manifest, spec-check (`spec check
 # --closure` of the built moai-cli for each SPEC the change touched; a draft SPEC's
-# `closure_status` alone passes), py-source-manifest (`tests.source_manifest_test`),
-# py-repo-scans (`tests.repo_scans_test`) and skill-package (`cargo test --test product_cli
-# skill_package`). The two items that read the built moai-cli (`MOAI_CLI_BIN`, else
-# `${CARGO_TARGET_DIR:-target}/debug/moai-cli`) are not_run while it is missing or older than
-# `src/`, `build.rs`, `Cargo.toml` or `Cargo.lock`: build it first with `cargo build --offline
-# --locked --bin moai-cli`. It cannot be combined with --full-python. A Windows type check is
-# not an item: see docs/ci-rc-ci-spec.md.
+# `closure_status` alone passes), py-source-manifest (`cargo test --test skill_manifest_cli
+# --test source_manifest_facts`), py-repo-scans (`cargo test --test repo_scans_table`) and
+# skill-package (`cargo test --test product_cli skill_package`). The `py-` labels are older
+# than their Rust commands. spec-check reads the built moai-cli (`MOAI_CLI_BIN`, else
+# `${CARGO_TARGET_DIR:-target}/debug/moai-cli`) and is not_run while it is missing or older
+# than `src/`, `build.rs`, `Cargo.toml` or `Cargo.lock`: build it first with `cargo build
+# --offline --locked --bin moai-cli`. A Windows type check is not an item: see
+# docs/ci-rc-ci-spec.md.
 #
-# Whole Python runs (--full-python and the py-* items) run in a python slot of their own, a
-# slot folder `MOAI_PYTHON_SLOT_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/moai-cli/
-# python-slots`) with at most `MOAI_PYTHON_SLOT_MAX` (default 2) runs at a time, so a 38-minute
-# discover never holds one of the cargo slots.
-#
-# The base of diff-check and python is SELF_CHECK_BASE (default: the local branch v2026.11.0,
-# not its remote copy, which stays behind until someone pushes); the change
-# is everything from its merge base with HEAD to the working folder, untracked files included.
-# A base that does not resolve makes diff-check and python not_run (with --pre-ready:
-# diff-check and spec-check).
+# The base of diff-check is SELF_CHECK_BASE (default: the local branch v2026.11.0, not its
+# remote copy, which stays behind until someone pushes); the change is everything from its
+# merge base with HEAD to the working folder, untracked files included. A base that does not
+# resolve makes diff-check not_run (with --pre-ready: diff-check and spec-check).
 #
 # It is not the merge evidence: tools/local_check.sh checks the committed head merged with the
 # base tip and prints the line the merge gate reads. This one runs in place, before or after a
@@ -65,25 +57,19 @@
 # one of the machine's heavy slots, as in tools/local_check.sh.
 set -u
 # Card C-82: incremental output is off for every build here; CARGO_TARGET_DIR is the caller's,
-# normally the worktree's build folder from `tools/build_folder.py env`.
+# normally unset, so a build uses the worktree's own `target/`.
 export CARGO_INCREMENTAL=0
 
-full_python=0
 pre_ready=0
 for arg in "$@"; do
   case "$arg" in
-    --full-python) full_python=1 ;;
     --pre-ready) pre_ready=1 ;;
     *)
-      echo "usage: tools/self_check.sh [--full-python | --pre-ready] (SELF_CHECK_DRY_RUN=1 lists the items)" >&2
+      echo "usage: tools/self_check.sh [--pre-ready] (SELF_CHECK_DRY_RUN=1 lists the items)" >&2
       exit 2
       ;;
   esac
 done
-if [ "$full_python" = 1 ] && [ "$pre_ready" = 1 ]; then
-  echo "usage: tools/self_check.sh [--full-python | --pre-ready] (SELF_CHECK_DRY_RUN=1 lists the items)" >&2
-  exit 2
-fi
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 2
@@ -96,17 +82,6 @@ slot_max="${MOAI_HEAVY_SLOT_MAX:-3}"
 slot_min_free="${MOAI_HEAVY_SLOT_MIN_FREE_GB:-50}"
 folder="$(printf '%s' "$(basename "$root")" | tr -c 'A-Za-z0-9._-' '_')"
 slot_name="${MOAI_HEAVY_SLOT_NAME:-self-check-${folder}-$$}"
-# Whole Python runs (a discover over every test file, 38 minutes under load) wait in a slot
-# folder of their own, so one of them never holds one of the cargo slots (SPEC-20261119-python-slot-pre-ready).
-py_slot_max="${MOAI_PYTHON_SLOT_MAX:-2}"
-py_slot_dir="${MOAI_PYTHON_SLOT_DIR:-}"
-if [ -z "$py_slot_dir" ]; then
-  if [ -n "${XDG_CACHE_HOME:-}" ]; then
-    py_slot_dir="$XDG_CACHE_HOME/moai-cli/python-slots"
-  elif [ -n "${HOME:-}" ]; then
-    py_slot_dir="$HOME/.cache/moai-cli/python-slots"
-  fi
-fi
 base_ref="${SELF_CHECK_BASE:-v2026.11.0}"
 head="$(git rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null || echo unknown)"
 failed=""
@@ -155,19 +130,9 @@ item() {
     return 0
   fi
   log="$log_dir/$label.log"
-  if [ "$weight" = python ] && [ "$use_slot" = 1 ] && [ -z "$py_slot_dir" ]; then
-    # No folder can be named (no MOAI_PYTHON_SLOT_DIR, XDG_CACHE_HOME or HOME): never fall back
-    # to the cargo slot folder; say so and run directly.
-    echo "tools/self_check.sh: no python slot folder (MOAI_PYTHON_SLOT_DIR, XDG_CACHE_HOME and HOME are all empty); $label runs without a slot" >&2
-    "$@" >"$log" 2>&1 || code=$?
-  elif [ "$use_slot" = 1 ] && { [ "$weight" = heavy ] || [ "$weight" = python ]; }; then
-    if [ "$weight" = python ]; then
-      moai heavy-slot-acquire --dir "$py_slot_dir" --max "$py_slot_max" \
-        --min-free-gb "$slot_min_free" --name "${slot_name}-py" -- "$@" >"$log" 2>&1 || code=$?
-    else
-      moai heavy-slot-acquire --max "$slot_max" --min-free-gb "$slot_min_free" \
-        --name "$slot_name" -- "$@" >"$log" 2>&1 || code=$?
-    fi
+  if [ "$use_slot" = 1 ] && [ "$weight" = heavy ]; then
+    moai heavy-slot-acquire --max "$slot_max" --min-free-gb "$slot_min_free" \
+      --name "$slot_name" -- "$@" >"$log" 2>&1 || code=$?
     if [ "$code" -eq "$slot_refused" ]; then
       echo "self-check: $label exit=$code slot-refused (not run) log=$log"
       mark_not_run "$label"
@@ -225,45 +190,11 @@ diff_check() {
   item diff-check light . git diff --check "$merge_base"
 }
 
-# The unittest files of the change, one per line, sorted: changed tests/*_test.py and the
-# tests/<name>_test.py of a changed tools/<name>.py or tools/<name>.sh, when the file exists.
-touched_python_tests() {
-  { git diff --name-only "$merge_base" -- 2>/dev/null
-    git ls-files --others --exclude-standard 2>/dev/null; } | while IFS= read -r p; do
-    case "$p" in
-      tests/*_test.py) t="$p" ;;
-      tools/*.py | tools/*.sh)
-        t="${p#tools/}"
-        t="tests/${t%.*}_test.py"
-        ;;
-      *) continue ;;
-    esac
-    [ -f "$t" ] && printf '%s\n' "$t"
-  done | sort -u
-}
-
-python_item() {
-  local list t
-  if [ "$full_python" = 1 ]; then
-    item python python tests python3 -m unittest discover -s tests -p '*_test.py'
-    return 0
-  fi
-  if [ -z "$merge_base" ]; then
-    no_base python
-    return 0
-  fi
-  list=""
-  [ -f tests/skill_references_test.py ] && list="tests/skill_references_test.py"
-  for t in $(touched_python_tests); do
-    [ "$t" = tests/skill_references_test.py ] || list="${list:+$list }$t"
-  done
-  if [ -z "$list" ]; then
-    echo "self-check: python skip (no changed Python test and no tests/skill_references_test.py)"
-    return 0
-  fi
-  # shellcheck disable=SC2086 # test paths hold no spaces
-  set -- $list
-  item python light "$1" python3 -m unittest "$@"
+# The check is built from the checked tree, never the installed `moai`. It needs the skill
+# package, not the manifest: a missing manifest must fail, not skip.
+manifest_item() {
+  item manifest heavy skills/moai/SKILL.md \
+    cargo run --offline --locked --quiet --bin moai -- skill-manifest check
 }
 
 # The SPEC folders the change touched, one id per line, sorted: SPEC-*/spec.md changed from the
@@ -332,28 +263,18 @@ spec_check() {
   [ "$code" -eq 0 ] || fail "$label"
 }
 
-# A whole-file Python test item that reads the built moai-cli.
-bin_python_item() {
-  local label="$1" file="$2" module="$3"
-  if [ ! -e "$file" ]; then
-    echo "self-check: $label skip (no $file)"
-    return 0
-  fi
-  needs_bin "$label" || return 0
-  item "$label" python "$file" python3 -m unittest "$module"
-}
-
 # --pre-ready: the whole-tree checks that held pull requests back before READY, fast ones
-# first. The cargo build the two binary items need is the caller's (`cargo build --bin moai-cli`).
+# first. The built moai-cli that spec-check reads is the caller's (`cargo build --bin moai-cli`).
 if [ "$pre_ready" = 1 ]; then
   diff_check
   item fmt light Cargo.toml cargo fmt --check
   fmt_ops
-  item manifest light tools/source_manifest.py python3 -I tools/source_manifest.py check
+  manifest_item
   spec_check
-  item py-source-manifest python tests/source_manifest_test.py \
-    python3 -m unittest tests.source_manifest_test
-  bin_python_item py-repo-scans tests/repo_scans_test.py tests.repo_scans_test
+  item py-source-manifest heavy tests/skill_manifest_cli.rs \
+    cargo test --offline --locked --test skill_manifest_cli --test source_manifest_facts
+  item py-repo-scans heavy tests/repo_scans_table.rs \
+    cargo test --offline --locked --test repo_scans_table
   item skill-package heavy tests/product_cli.rs \
     cargo test --offline --locked --test product_cli skill_package
 else
@@ -370,9 +291,8 @@ else
   item package-inspect light skills/moai/SKILL.md \
     cargo run --offline --locked --quiet --bin moai -- package-inspect skills/moai
   package_size
-  item manifest light tools/source_manifest.py python3 -I tools/source_manifest.py check
+  manifest_item
   diff_check
-  python_item
 fi
 
 result=pass

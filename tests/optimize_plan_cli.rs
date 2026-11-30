@@ -856,7 +856,7 @@ fn agent_dir(fx: &Fixture, name: &str) -> PathBuf {
 }
 
 /// One agent build folder under the fixture HOME: cargo output and, when `owner` is given, the
-/// owner record `tools/build_folder.py env` writes (`.moai-build.json`).
+/// owner record the removed `tools/build_folder.py env` used to write (`.moai-build.json`).
 fn agent_build(fx: &Fixture, name: &str, owner: Option<(&Path, &Path)>) -> PathBuf {
     let dir = agent_dir(fx, name);
     cargo_output(&dir);
