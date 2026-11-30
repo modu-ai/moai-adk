@@ -1179,19 +1179,19 @@ fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg() {
 fn rest_leg_build_and_summary_rows(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.check.steps")?;
-    let (build_at, build) = step(file, steps, "Build moai-cli (unittest input)")?;
+    let (build_at, build) = step(file, steps, "Build moai (unittest input)")?;
     is_text(
         file,
         build,
         "if",
         "${{ env.CI_SCOPE == 'full' && matrix.leg == 'rest' }}",
     )?;
-    is_text(file, build, "run", "cargo build --locked --bin moai-cli")?;
+    is_text(file, build, "run", "cargo build --locked --bin moai")?;
     let (check_at, check_set) = step(file, steps, "Check set")?;
     need(
         build_at < check_at,
         file,
-        "moai-cli is built after the check set",
+        "moai is built after the check set",
     )?;
     // Each leg's job summary keeps its own macOS-only rows.
     let run = run_of(file, check_set)?;
@@ -1219,13 +1219,13 @@ fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg_pinned_text() {
                 "`if`",
             ),
             (
-                "run: cargo build --locked --bin moai-cli",
+                "run: cargo build --locked --bin moai",
                 "run: cargo check",
                 "`run`",
             ),
             (
-                "      - name: Build moai-cli (unittest input)\n",
-                "      - name: Check set\n        run: x\n      - name: Build moai-cli (unittest input)\n",
+                "      - name: Build moai (unittest input)\n",
+                "      - name: Check set\n        run: x\n      - name: Build moai (unittest input)\n",
                 "2 steps named `Check set`",
             ),
             (
