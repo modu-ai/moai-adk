@@ -1195,9 +1195,35 @@ fn specless_head_that_merged_an_older_tip_joins() {
     assert_eq!(w.state(&card), "done");
 }
 
-/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a merge that is not the clean merge of
-/// its parents may carry a change of its own, so a SPEC-less head that holds one is dropped, here
-/// one merge that adds a floor path and a second that takes it back.
+/// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1): a SPEC-less head whose branch resolved
+/// a conflict outside the floor while it merged the tip changes no floor path, so it joins.
+#[test]
+fn specless_head_that_resolved_a_conflicting_merge_joins() {
+    let w = World::new();
+    let card = w.review_card_linked("apps/resolved/", None);
+    let named = w.review_card("apps/named/");
+    let tip = w.lane("notes/shared.md", "tip\n");
+    let own = w.lane("notes/shared.md", "own\n");
+    let both = put_on(&w.project, &tip, "notes/shared.md", "both\n", "the tree");
+    let head = commit_tree_of(&w, &both, &[&own, &tip], "merge and resolve");
+    git(&w.project, &["update-ref", "refs/heads/integ", &tip]);
+    let h_named = w.lane("notes/named.md", "ok\n");
+    w.pass(&card, &head);
+    w.pass(&named, &h_named);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&card, &head), (&named, &h_named)], &check));
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![card.clone(), named.clone()],
+        "{r}"
+    );
+    assert_eq!(w.state(&card), "done");
+}
+
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): what a merge changes against the clean
+/// merge of its parents is its own change and counts: here one merge adds a floor path and a
+/// second takes it back, and the SPEC-less head is dropped.
 #[test]
 fn specless_head_with_an_edited_merge_is_dropped() {
     let w = World::new();
