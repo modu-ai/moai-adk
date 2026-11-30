@@ -195,8 +195,8 @@ fn below_tier_two(project: &Path, conn: &Connection, card_id: i64, tip: &str, he
 }
 
 /// Whether each commit `head` brings in beyond `tip` stays below the tier 2 floor by itself. A
-/// merge of two parents has no change of its own only when it is their clean merge; any other
-/// merge, a commit with no parent and a log that cannot be read answer no.
+/// merge of two parents is judged by what it changes itself ([`merge_below_tier_two`]); a merge of
+/// more parents, a commit with no parent and a log that cannot be read answer no.
 // @cc:careful the range from the tip to the head shows the net change only. A head that holds a
 // floor change of another card and takes it back shows none there, yet landing both drops that
 // card's file, so every commit is read.
@@ -215,10 +215,30 @@ fn every_commit_below_tier_two(project: &Path, tip: &str, head: &str, stated: u8
             match parents.split_whitespace().collect::<Vec<_>>()[..] {
                 [parent] => super::check::floor_tier(project, parent, commit, stated)
                     .is_ok_and(|tier| tier < 2),
-                [first, second] => super::check::is_clean_join(project, commit, first, second),
+                [first, second] => merge_below_tier_two(project, commit, [first, second], stated),
                 _ => false,
             }
         })
+}
+
+/// Whether what the merge `commit` changes itself stays below the tier 2 floor: the paths where its
+/// tree differs from the tree git makes of its two parents, conflicted or not. A merge that took a
+/// side over a change of the other differs there. A merge git cannot compute answers no.
+// @cc:careful never compare with the parents: a merge that picks one parent's file takes the other's
+// change back and equals a parent. [`super::check::floor_tier`] takes the tree as its range base,
+// as no merge base of a tree exists.
+fn merge_below_tier_two(project: &Path, commit: &str, parents: [&str; 2], stated: u8) -> bool {
+    let Ok(out) = landcore::merge_tree(project, parents[0], parents[1]) else {
+        return false;
+    };
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(merged) = text.lines().next().map(str::trim).filter(|l| !l.is_empty()) else {
+        return false;
+    };
+    super::check::floor_tier(project, merged, commit, stated).is_ok_and(|tier| tier < 2)
 }
 
 pub(super) fn short(sha: &str) -> &str {
