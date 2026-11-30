@@ -573,9 +573,10 @@ fn a_linked_state_folder_is_planned_but_its_apply_changes_nothing() {
     let real = fx.home.parent().unwrap().join("real-moai");
     fs::create_dir_all(real.join("worktrees/projects/repo")).unwrap();
     fs::write(real.join("settings.yaml"), "go: true\n").unwrap();
-    std::os::unix::fs::symlink(&real, fx.home.join(".moai")).unwrap();
-    let new_wt = fx.home.join(".moai/worktrees/repo-1-h");
-    let go_wt = fx.home.join(".moai/worktrees/projects/repo/feat");
+    let link = fx.home.join(".moai");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let new_wt = link.join("worktrees/repo-1-h");
+    let go_wt = link.join("worktrees/projects/repo/feat");
     add_merged(&fx, &new_wt, "h");
     add_merged(&fx, &go_wt, "go");
 
@@ -604,7 +605,7 @@ fn a_linked_state_folder_is_planned_but_its_apply_changes_nothing() {
         fs::read_to_string(real.join("settings.yaml")).unwrap(),
         "go: true\n"
     );
-    assert_eq!(fs::read_link(fx.home.join(".moai")).unwrap(), real);
+    assert_eq!(fs::read_link(&link).unwrap(), real);
 }
 
 /// Without any home in the environment the Go folder's shape alone keeps its worktree.
