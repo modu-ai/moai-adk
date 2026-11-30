@@ -3436,6 +3436,9 @@
           "prefix": "docs/release-attestation.md"
         },
         {
+          "prefix": "docs/release-checklist.md"
+        },
+        {
           "prefix": "docs/release-notes/2026.11.0-rc.1.md"
         },
         {
