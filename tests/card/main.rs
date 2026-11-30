@@ -92,6 +92,7 @@ mod forge_links_cli;
 mod forge_report_cli;
 mod github_cli;
 mod github_profile_cli;
+mod github_yaml_read;
 mod gitlab_forge_contract;
 mod goal_block_cli;
 mod goal_cli;
