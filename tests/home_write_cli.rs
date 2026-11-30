@@ -3786,7 +3786,8 @@ fn tidy_apply(home: &TempHome, package: &Installed) -> Step {
 }
 
 /// SPEC-20261127-home-write-check AC-26: `tidy-apply` and `tidy-restore` stop on the four refused
-/// generations before they move, delete or record anything.
+/// generations before they move, delete or record anything. So does the tidy step of the update
+/// (`update --confirm-tidy`, REQ-3, REQ-4).
 #[test]
 fn the_tidy_commands_stop_on_a_refused_home() {
     let package = installed();
@@ -3819,6 +3820,21 @@ fn the_tidy_commands_stop_on_a_refused_home() {
         failures.extend(stopped(&home, &format!("{name} tidy-restore"), || {
             restore.run(&home)
         }));
+
+        // The update's tidy step, confirmed with the digest previewed while the HOME was ready.
+        let home = tidy_home();
+        let preview = result_of(&home, &package.exe, &["update"]);
+        let digest = text_of(&preview["tidy"]["digest"]);
+        turn_refused(&home, name);
+        let confirm = step(
+            &package,
+            &["update", "--confirm-tidy", &digest, "--tidy-pick", "cache"],
+        );
+        failures.extend(stopped(
+            &home,
+            &format!("{name} update --confirm-tidy"),
+            || confirm.run(&home),
+        ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
