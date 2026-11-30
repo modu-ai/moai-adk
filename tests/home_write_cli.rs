@@ -1284,9 +1284,9 @@ fn command_words(case: &Case) -> String {
         .join(" ")
 }
 
-/// Previews that do not answer on one of the fresh refused HOMEs, each with what they say. They
-/// are not among the approved exceptions: their reader meets a HOME without the folder it reads,
-/// they leave the HOME as it was, and they were reported for a decision.
+/// Previews that do not answer on one of the fresh refused HOMEs, each with what they say: the
+/// five rows AC-5 names as exceptions (D-33). Their reader meets a HOME without the folder it
+/// reads, and they leave the HOME as it was.
 const UNANSWERED: [(&str, &str, &str); 5] = [
     ("interrupted", "tidy-plan", NO_FOLDER),
     ("interrupted", "tidy-inventory", NO_FOLDER),
@@ -1741,8 +1741,8 @@ fn previews_of_earlier_writes(
     (home, project, cases, go_project)
 }
 
-/// The two approved exceptions: the ledger answers with its own refusal. Called after the other
-/// previews ran, because the recovery's fixture damages the ledger.
+/// The two ledger exceptions of AC-5: the ledger answers with its own refusal. Called after the
+/// other previews ran, because the recovery's fixture damages the ledger.
 fn ledger_exceptions(home: &TempHome, project: &str) -> [Case; 2] {
     let mut kept = Case::new(home);
     let source = ledger_copy(home, &mut kept);
@@ -1807,8 +1807,8 @@ fn unanswered_problems(
 }
 
 /// AC-5: the plan, preview and read-only commands still answer on a refused HOME and leave it
-/// as it was. `ledger-recover-plan` and `card sweep --dry-run` are the approved exceptions;
-/// [`UNANSWERED`] lists what else did not answer.
+/// as it was. The approved exceptions are `ledger-recover-plan`, `card sweep --dry-run` and the
+/// rows of [`UNANSWERED`].
 #[test]
 fn plan_and_preview_commands_still_answer_on_a_refused_home() {
     let package = installed();

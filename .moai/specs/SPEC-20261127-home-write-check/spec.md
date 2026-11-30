@@ -2,13 +2,13 @@
 id: SPEC-20261127-home-write-check
 title: "HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요"
 status: approved
-revision: 7
+revision: 8
 created: 2026-11-27
 approval:
   by: user
-  at: 2026-11-29
-  basis: "C-613 노트 11525(사용자가 리더 세션의 질문 도구에서 직접 '추천대로 개정 7 승인 (추천)'을 골랐고 설명에 '글이 오면 리더가 이 선택과 맞는지 확인하고, 다시 여쭤보지 않아요. 이번에 고르시면 그 개정의 승인으로 기록해요'가 있어요), 노트 11526('따로 카드, 개정 7에는 예외로 (추천)', 그 선택이 11525 의 승인에 함께 들어가요), 노트 11530(LEADER-CHECK: 리더가 head aaa33f7f8f 의 초안이 선택과 맞는지 확인)을 근거로 이 레인이 옮겨 적었어요. 이 레인은 그 선택을 직접 보지 않았고, 사용자는 개정 7 의 글이나 digest 를 직접 보지 않았어요. 선택의 글에 없고 이 레인이 정한 것은 go·mixed 에서 tidy-apply 전체 거절, 영수증 검사에 필요한 파일 목록, ③을 옮겨 넣기·옮겨 내기·지우기로 읽기, 랜딩 정리가 error 로만 남기기이고, 리더가 노트 11530 에서 받아들였어요. D-28 과 D-32 의 '2026-11-30 UTC' 는 현지 날짜를 잘못 적은 것이고 UTC 로는 2026-11-29 예요(확인받은 글을 바꾸지 않으려고 남겼어요). 앞선 개정의 승인 근거는 개정 6 이 노트 11514·11517 의 2)·11519, 개정 5 가 노트 11410·11414, 개정 4 가 C-199 노트 11326 과 C-613 노트 11360, 개정 3 이 노트 11279 예요"
-  digest: "sha256:26a297c51f2c7be08bc08ecb1dfb3dd44eabdf8ba5a08a8aa6f050e099551d98"
+  at: 2026-11-30
+  basis: "개정 8: C-613 노트 11581(리더 기록: 사용자가 리더 세션의 AskUserQuestion 에서 'SPEC 개정 8, 예외로 적기 (추천)'을 골랐고 제품 코드는 바꾸지 않아요. 질문의 내용은 노트 11576)을 근거로 이 레인이 옮겨 적었어요. 이 레인은 그 선택을 직접 보지 않았고, 사용자는 개정 8 의 글이나 digest 를 직접 보지 않았어요. 선택의 글에 없고 이 레인이 정한 것은 AC-5 와 D-33 의 문장이에요. 개정 7 의 근거: C-613 노트 11525(사용자가 리더 세션의 질문 도구에서 직접 '추천대로 개정 7 승인 (추천)'을 골랐고 설명에 '글이 오면 리더가 이 선택과 맞는지 확인하고, 다시 여쭤보지 않아요. 이번에 고르시면 그 개정의 승인으로 기록해요'가 있어요), 노트 11526('따로 카드, 개정 7에는 예외로 (추천)', 그 선택이 11525 의 승인에 함께 들어가요), 노트 11530(LEADER-CHECK: 리더가 head aaa33f7f8f 의 초안이 선택과 맞는지 확인)을 근거로 이 레인이 옮겨 적었어요. 이 레인은 그 선택을 직접 보지 않았고, 사용자는 개정 7 의 글이나 digest 를 직접 보지 않았어요. 선택의 글에 없고 이 레인이 정한 것은 go·mixed 에서 tidy-apply 전체 거절, 영수증 검사에 필요한 파일 목록, ③을 옮겨 넣기·옮겨 내기·지우기로 읽기, 랜딩 정리가 error 로만 남기기이고, 리더가 노트 11530 에서 받아들였어요. D-28 과 D-32 의 '2026-11-30 UTC' 는 현지 날짜를 잘못 적은 것이고 UTC 로는 2026-11-29 예요(확인받은 글을 바꾸지 않으려고 남겼어요). 앞선 개정의 승인 근거는 개정 6 이 노트 11514·11517 의 2)·11519, 개정 5 가 노트 11410·11414, 개정 4 가 C-199 노트 11326 과 C-613 노트 11360, 개정 3 이 노트 11279 예요"
+  digest: "sha256:faeaabc7758ddec9f6d74e978038c478cca66ecdf9338ab225ed71eb7b250813"
 ---
 
 # HOME 상태에 쓰는 모든 명령이 공통 쓰기 검사 하나를 거쳐요
@@ -32,6 +32,8 @@ approval:
 **개정 6 (2026-11-29 UTC, 승인 근거: C-613 노트 11514·11517·11519).** 거절 HOME 에서 `moai card` 쓰기의 거절 글이 그 상태를 푸는 방법을 말하지 않아, 카드 기준 1("names the moai update step")과 부딪혀요(C-613 노트 11512·11518). D-16 과 REQ-10 이 그 글을 고정했어요. 사용자의 선택은 셋이에요. (1) "SPEC 개정 6, 한 줄 더하기": 거절 동작은 그대로 두고 앞서 정한 예외 둘(D-8, D-10)을 분명히 적어요(노트 11514). (2) `ledger-recover-plan` 을 AC-5 의 예외로 적어요(노트 11517 의 2). (3) "네 상태 모두 상태별 안내 한 줄": 레저의 기존 거절 문장은 그대로 두고, 네 상태 모두 그 뒤에 `home_write` 의 상태별 안내(AC-2 의 글)를 한 줄로 붙여요(노트 11519, 11517 의 1 을 대신함). 개정 6 이 바꾸는 것은 Non-goals 한 줄, REQ-4, REQ-10, REQ-27, REQ-28, REQ-29, AC-3, AC-5, AC-8, AC-25, D-26, D-27 과 그 설계 문단, Scope 한 줄이에요.
 
 **개정 7 (2026-11-29 UTC, 승인 근거: C-613 노트 11525·11526·11530).** 조각 4 를 코드로 다시 읽어 검사가 빠지거나 글과 다른 곳을 찾았어요(C-613 노트 11523·11524). 사용자의 선택은 다섯이에요. (1) `tidy-apply`·`tidy-restore` 를 쓰기 범위에 넣고 검사를 걸어요(노트 11525 의 ①). (2) 저장소를 HOME 으로 전환한 프로젝트의 apply 영수증과 forge outbox 도 검사를 걸어요(②). (3) `worktree-gc-apply`·`worktree-move-apply` 는 HOME 아래를 바꾸게 될 때만 거절해요(③). (4) `card sweep --dry-run` 은 AC-5 의 예외예요(④). (5) `bundle add`·`bundle remove` 는 이름 붙인 예외이고 판정을 고치는 일은 카드 C-630 이 해요(노트 11526). 개정 7 이 바꾸는 것은 Non-goals 한 줄, REQ-3, REQ-4, REQ-30~REQ-38, AC-3, AC-5, AC-26~AC-30, D-28~D-32 와 그 설계 문단, Scope, Risks 예요.
+
+**개정 8 (2026-11-30 UTC, 승인 근거: C-613 노트 11581).** AC-5 의 계획·미리보기 명령을 모두 테스트 행으로 채워 보니 다섯 행이 거절 HOME 에서 0 이 아닌 종료로 답해요(C-613 노트 11576). 이 SPEC 전부터의 답이고 HOME 은 그대로예요. 사용자의 선택은 "SPEC 개정 8, 예외로 적기"예요. 제품 코드는 바꾸지 않아요. 개정 8 이 바꾸는 것은 AC-5, D-33, Interview 한 줄이에요.
 
 ## Non-goals
 
@@ -97,7 +99,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-2 (REQ-2): 거절 글이 "아무것도 쓰지 않았어요"로 시작하고, `go`·`mixed` 는 `moai update` 의 Go 정리 단계(`--confirm-home`)를, `interrupted` 는 옛 폴더를 손으로 되돌리는 길(HOME 단계에 풀어 주는 명령이 없어요, Plan 의 표)을, `refuse` 는 이유 다섯(링크, 폴더가 아닌 것, 더 새로운 표식, 읽을 수 없는 표식, 폴더 모양 오류)마다 그 이유가 고칠 것을 말하고, "verdict" 같은 내부 말이 없어요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(the_refusal_text_names_the_way_out_per_class)'`
 - AC-3 (REQ-3, REQ-4, REQ-28): 표의 명령이 `go`, `mixed`, `interrupted`, `refuse` 임시 HOME 에서 모두 0 이 아닌 종료 코드로 멈추고, 실행 전후 `TempHome::snapshot` 이 같고(새 `.moai-cli` 폴더가 없어요), 거절 글이 AC-2 의 글이에요. 예외는 셋이고 셋 다 HOME 에 아무것도 쓰지 않아요: `moai card` 같은 레저 쓰기는 레저의 기존 거절 문장으로 답하고 그 뒤 줄에 AC-2 의 글(영어판)이 붙어요(D-16, D-26, REQ-27, REQ-29). `star-ask --dismiss` 는 종료 0 으로 `written: false` 와 거절 사유를 답해요(D-10). 훅 영수증과 편집 진단은 HOME 쓰기만 건너뛰고 그 명령의 종료 코드는 그대로예요(D-8). (개정 7) `bundle add`·`bundle remove` 는 이 기준의 명령에서 빠지는 이름 붙인 예외이고 거절 HOME 에서도 지금처럼 HOME 에 써요(REQ-38, D-32). 전환한 저장소에 쓰는 명령과 worktree 두 명령은 HOME 에 쓰게 되는 경우에만 거절하고 AC-27~AC-29 가 판정해요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_refused_home_stops_every_listed_write_command_before_its_first_write)'`
 - AC-4 (REQ-5, REQ-6): 거절 HOME 에서 `moai update --confirm <digest>` 가 통째로 멈춰 HOME 과 Claude 설정 폴더(`.claude`)에 아무것도 쓰지 않고, 모델 단계(`update_models::stage_with`)도 같은 글로 멈춰요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(update_confirm_stops_as_a_whole_on_a_refused_home)'`
-- AC-5 (REQ-7): 같은 임시 HOME 에서 계획·미리보기·읽기 명령(`moai update` 확인 없이, `*-plan`, `ledger-status`, `key-status`)이 종료 0 으로 답하고 snapshot 이 같아요. 예외는 둘이에요: `ledger-recover-plan`(D-27)과 `card sweep --dry-run`(개정 7, D-31)은 레저 자체 거절을 따라 거절 HOME 에서 멈춰요(둘 다 이 SPEC 전부터의 동작이고 바꾸지 않아요). 그때도 snapshot 은 같아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(plan_and_preview_commands_still_answer_on_a_refused_home)'`
+- AC-5 (REQ-7): 같은 임시 HOME 에서 계획·미리보기·읽기 명령(`moai update` 확인 없이, `*-plan`, `ledger-status`, `key-status`)이 종료 0 으로 답하고 snapshot 이 같아요. 예외는 둘이에요: `ledger-recover-plan`(D-27)과 `card sweep --dry-run`(개정 7, D-31)은 레저 자체 거절을 따라 거절 HOME 에서 멈춰요(둘 다 이 SPEC 전부터의 동작이고 바꾸지 않아요). 그때도 snapshot 은 같아요. (개정 8, D-33) 다음 다섯 행도 예외예요: `interrupted` HOME 과 `.moai` 가 파일인 `refuse` HOME 에서 `tidy-plan` 과 `tidy-inventory` 는 "no `.moai` folder under <home>" 로, 같은 `refuse` HOME 에서 `card orchestrate plan` 은 "ledger file write failed: Not a directory (os error 20)" 로 0 이 아닌 종료예요. 다섯 다 지금의 답을 바꾸지 않고, snapshot 은 같아요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(plan_and_preview_commands_still_answer_on_a_refused_home)'`
 - AC-6 (REQ-8): Go HOME 에서 `home-retire-plan` 과 `home-retire-apply` 가 거절 없이 돌고, 그 뒤 같은 `key-set` 이 통과해요(정리 뒤 `unknown` 이나 `empty` 가 통과함을 같이 보여요). · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_go_home_can_use_the_clean_up_step_and_then_write)'`
 - AC-7 (REQ-9): `none`, `empty`, `unknown`, `rust`, `rust-first` HOME 에서 표의 명령이 이 변경 전과 같은 종료 코드와 같은 파일을 만들어요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(a_ready_home_is_written_as_before_by_every_listed_command)'`
 - AC-8 (REQ-10): `backup_root` 의 거절 글은 바이트 단위로 그대로예요. `check_home_ready` 의 기존 문장도 바이트 단위로 그대로이고, 거절 네 세대 모두 그 뒤에 REQ-27 의 한 줄이 붙어요. 기존 레저 테스트가 통과해요. · verify: `cargo nextest run --offline --locked --test home_write_cli -E 'test(the_four_existing_refusals_keep_their_exact_text)'`
@@ -139,6 +141,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write (개정 5, 사용자 선택 노트 11410): `src/ledger/recover.rs` — `stale_temp` 에서 "폴더가 아님"(`NotADirectory`) 오류를 빈 목록으로 보는 그 한 줄만이에요. 이 파일의 다른 줄은 바꾸지 않아요.
 - write (개정 6, 사용자 선택 노트 11514·11519): `src/ledger/open.rs`(`check_home_ready` 와 `check_ready` 의 거절 글에 안내 한 줄), `src/ledger/mod.rs`(링크 거절 문장 뒤에 그 줄을 보이는 데 필요한 만큼). 거절 대상, 오류 코드, 종료 코드는 바꾸지 않아요. 테스트는 `tests/home_write_cli.rs`.
 - write (개정 7, 사용자 선택 노트 11525): `src/tidy/apply.rs`, `src/tidy/restore.rs`(검사), `tests/home_tidy_cli.rs`(거절 세대로 판정되는 픽스처를 의도해서 고침), `src/apply.rs`, `src/agents.rs`, `src/profile.rs`, `src/generation.rs`, `src/github_templates.rs`, `src/project_ci_plan.rs`(전환 저장소에 쓰는 apply 의 첫 변경 앞 검사), `src/forge/outbox.rs`(쓰기 길의 검사). 사용자가 고른 것은 "영수증과 outbox 에 검사"이고 파일 목록은 이 레인이 코드를 읽어 정했어요.
+- write (조각 4 와 개정 7 을 구현하며 더함): `src/forge/report.rs`(REQ-32·REQ-33: 첫 outbox 저장 전에 프로젝트 파일을 써요), `tests/worktree_gc_apply.rs`(REQ-35·REQ-36)는 카드 범위를 넓혔고 리더가 노트 11581 에서 확인했어요. 거절 HOME 이 되는 픽스처와 읽기 스캔 예외 행 때문에 `tests/home_state_retire_cli.rs`, `tests/process_scan_snapshot_cli.rs`, `tests/reports_move_cli.rs`, `tests/repo_scans_table.rs` 도 카드 범위에 더했어요.
 - read-only: `src/state_root.rs`, `src/home_root.rs`, `src/home_state.rs`, `tests/common/home.rs`, `tests/home_env_readers.rs`
 - forbidden: `src/key_vault.rs`, `src/update_keys.rs`
 
@@ -282,6 +285,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-30 | worktree 두 명령은 HOME 의 상태 폴더 아래를 바꾸게 될 때만 거절해요. 옮겨 내기와 지우기도 HOME 을 바꾸는 것으로 읽어요 (대안: 옮겨 넣기만) | 사용자 선택(노트 11525 의 ③): "HOME 아래로 옮길 때만 거절". 옮겨 내기와 지우기를 넣은 것은 이 레인의 읽는 법이고 확인이 필요해요 | 조건을 옮겨 넣기만으로 좁힘 |
 | D-31 | `card sweep --dry-run` 은 AC-5 의 예외예요. 동작은 바꾸지 않아요 | 사용자 선택(노트 11525 의 ④) | 미리보기가 답하게 `src/card/command.rs` 를 고침 |
 | D-32 | `bundle add`·`bundle remove` 는 검사를 걸지 않는 이름 붙인 예외예요. 판정 수정은 카드 C-630 이 해요 (대안: C-630 랜딩까지 이 카드의 완료를 미루기) | 사용자 선택(2026-11-30 UTC, 노트 11526): "따로 카드, 개정 7에는 예외로" | C-630 뒤에 두 명령에 검사를 걸고 예외를 지움 |
+| D-33 | AC-5 에 미리보기 다섯 행(`tidy-plan`·`tidy-inventory` 의 두 HOME, `card orchestrate plan` 의 한 HOME)을 예외로 적고 제품 코드는 바꾸지 않아요 (대안: 다섯 행이 종료 0 으로 답하게 고치기) | 사용자 선택(2026-11-30 UTC, 노트 11581): "SPEC 개정 8, 예외로 적기". 현재 답은 테스트 실행으로 확인했고, 이 SPEC 전부터의 답이라는 것은 코드 읽기예요 | 예외를 지우고 tidy 미리보기와 orchestrate plan 의 읽기를 고침 |
 
 ## Interview
 
@@ -303,12 +307,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q18: `ledger-recover-plan` 이 거절 HOME 에서 멈추는 것은 AC-5 에 어긋나나요? → A: 예외로 적어요. 사용자가 골랐어요(2026-11-29, 노트 11517). 나머지 계획·읽기 명령으로 AC-5 를 확인해요.
 - Q19: 검사가 빠진 네 곳(tidy, 전환한 프로젝트의 영수증과 outbox, worktree 두 명령, `card sweep --dry-run`)은 어떻게 하나요? → A: 사용자가 "추천대로 개정 7 승인"을 골랐어요(2026-11-29 UTC, 노트 11525): ①② 범위에 넣고 검사, ③ HOME 아래로 옮길 때만 거절하고 읽는 법을 기준에 적기, ④ 예외.
 - Q20: `bundle add`·`bundle remove` 는요? → A: 따로 카드를 열고 개정 7 에는 예외로 적어요. 사용자가 골랐어요(2026-11-29 UTC, 노트 11526). 새 카드는 C-630 이에요.
+- Q21: 거절 HOME 에서 답하지 않는 미리보기 다섯 행은요? → A: 개정 8 로 AC-5 의 예외에 적고 제품 코드는 바꾸지 않아요. 사용자가 골랐어요(2026-11-30 UTC, 노트 11581, 질문 내용은 노트 11576).
 - Q15: 앞선 빌드가 `~/.moai-cli/cleanup` 에 만든 보관은 어떻게 하나요? → A: 못 찾는 대로 둬요. 사용자가 골랐어요(2026-11-29, C-199 노트 11326 의 선택 1). 코드와 단언 수정은 이 카드가 해요(C-613 노트 11357).
 - Q14: `--confirm` 영수증이 `.moai-cli` 로 가는 문제는 어디서 고치나요? → A: 이 카드가 아니라 후속이에요(위험 칸). 사용자가 승인 질문에서 "따로 고쳐야 한다"는 설명을 봤고(노트 11279), 맡을 곳으로 C-199 를 적은 것은 이 레인의 판단이에요.
 
 ## Result
 
-개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)의 승인 블록은 노트 11410·11414 를 근거로 이 레인이 옮겨 적었어요. 개정 4 의 코드와 단언은 `30f8c6941f` 에 있고, 개정 5 의 `src/ledger/recover.rs` 수정(`NotADirectory` 를 빈 목록으로 보기)은 `7344db12c5` 에 있어요. 개정 6(REQ-27~29·AC-25·D-26·D-27)의 승인 블록은 노트 11514·11517·11519 를 근거로 이 레인이 옮겨 적었어요. 개정 6 의 코드(`src/ledger/open.rs`)는 아직 바꾸지 않았어요(AC-25 는 not_run). 개정 7(REQ-30~38·AC-26~30·D-28~32)의 승인 블록은 노트 11525·11526·11530 을 근거로 이 레인이 옮겨 적었어요. 개정 7 의 코드와 테스트는 아직 없어요.
+개정 3 은 사용자가 2026-11-29 에 승인했어요(노트 11279, digest `sha256:c950c254482c7f58c4e52ced42fa65e5c722d6f1ab5b0f9aba80350aa6d838dd`). 개정 4(REQ-26·AC-24·D-25)의 승인 블록은 노트 11326·11360 을 근거로 이 레인이 옮겨 적었어요(head `354cfbd2fa` 의 digest `sha256:3a29c838398d4c918573903e070d250b99dbc03dea63080928b2881c53b2c50c`). 개정 5(Scope 한 줄)의 승인 블록은 노트 11410·11414 를 근거로 이 레인이 옮겨 적었어요. 개정 4 의 코드와 단언은 `30f8c6941f` 에 있고, 개정 5 의 `src/ledger/recover.rs` 수정(`NotADirectory` 를 빈 목록으로 보기)은 `7344db12c5` 에 있어요. 개정 6(REQ-27~29·AC-25·D-26·D-27)의 승인 블록은 노트 11514·11517·11519 를 근거로 이 레인이 옮겨 적었어요. 개정 7(REQ-30~38·AC-26~30·D-28~32)의 승인 블록은 노트 11525·11526·11530 을 근거로 이 레인이 옮겨 적었어요. 개정 8(AC-5·D-33)의 승인 블록은 노트 11581 을 근거로 이 레인이 옮겨 적었어요. 개정 6·7 의 코드와 테스트는 아래 "조각 4와 개정 6·7 구현" 절에 있고, 기준별 지금 상태도 그 절이에요.
 
 개정 2 의 구현 상태(2026-11-29): 조각 1 과 조각 2 와 조각 2 의 수리가 랜딩됐어요(조각 2 머지 `6fba4af9fc`, 수리 head `30c6a57f62`). 종료 코드 head `2abc74a8fe`(AC-23)는 리뷰 PASS(노트 11283)이고 랜딩 순서는 리더가 정했어요(노트 11284). 조각 3 은 구현했고(`7344db12c5`, 리뷰와 랜딩 전), 조각 4~5 는 구현 전이에요.
 
@@ -332,38 +337,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 커밋: RED `bc6d17f4d9` → 개정 5 초안 `155f62f738` → 개정 5 승인 기록 `357bb36c41` → 구현 `7344db12c5` → 기록 `24afb2f628` → 키 픽스처 수정 `83ff9d79b1`. 각 AC 의 verify 명령을 `83ff9d79b1` 에서 적힌 그대로 heavy slot 안에서 돌렸어요: AC-1 은 9개, AC-2~AC-10, AC-13~AC-22, AC-24 는 각 1개, AC-23 은 6개 테스트가 통과했어요. AC-11 은 그 이름의 테스트가 없어 0개를 돌렸어요(종료 4). `moai check affected` 결과는 카드의 READY 노트에 적어요.
 
-`83ff9d79b1` 의 기준별 상태:
-
-- AC-1: met
-- AC-2: met
-- AC-3: not_met — 조각 4 의 명령은 아직 다루지 않았어요. 또 결정대로 레저는 제 거절 글을 그대로 쓰고(D-16) `star-ask --dismiss` 는 종료 0 이라(D-10) AC-3 의 글과 달라요
-- AC-4: met
-- AC-5: not_met — verify 테스트(호출 14개)는 통과해요. 하지만 `ledger-recover-plan` 은 거절 HOME 에서 기존 레저 거절로 멈춰요(이 SPEC 전부터의 동작이에요. `src/ledger_recover.rs` 의 `gather` 가 먼저 부르는 `src/ledger/recover.rs` 의 `queries` 와 그 뒤의 `prepare` 가 둘 다 `check_ready` 를 불러요. 코드로 읽었고 안 돌렸어요). 다른 `*-plan` 명령 대부분은 테스트 행이 아니에요. 질문은 카드에 있어요(노트 11454)
-- AC-6: met
-- AC-7: not_met — 조각 4 의 명령은 아직 다루지 않았어요
-- AC-8: met — 거절 글은 그대로이고 기존 `ledger_open` 테스트 26개가 통과해요(`6f99068490` 의 `check affected` 로그). `tests/card/ledger_open.rs` 의 단언 한 곳은 의도해서 바꿨어요(아래)
-- AC-9: met
-- AC-10: not_met — verify 테스트는 통과하고 스캔은 레지스트리에 있어요. 하지만 체크인된 소스가 표와 같지 않아요: `6f99068490` 에서 `--no-capture` 로 돌리면 관찰 줄이 36개예요(아래)
-- AC-11: not_run — 그 이름의 테스트가 아직 없어요
-- AC-12: not_run — 카드 전체의 마지막 판정이고 조각 4~5 가 남았어요
-- AC-13: met
-- AC-14: met
-- AC-15: met
-- AC-16: met
-- AC-17: met
-- AC-18: met
-- AC-19: met
-- AC-20: met
-- AC-21: met
-- AC-22: met
-- AC-23: met
-- AC-24: met — 개정 4(`30f8c6941f`): 앞선 보관은 거절하고 아무것도 옮기지 않아요
-- AC-25: not_run — 개정 6 의 코드와 테스트가 아직 없어요
-- AC-26: not_run — 개정 7 의 코드와 테스트가 아직 없어요
-- AC-27: not_run — 개정 7 의 코드와 테스트가 아직 없어요
-- AC-28: not_run — 개정 7 의 코드와 테스트가 아직 없어요
-- AC-29: not_run — 개정 7 의 코드와 테스트가 아직 없어요
-- AC-30: not_run — 이 개정 뒤의 head 에서 아직 돌리지 않았어요
+`83ff9d79b1` 때의 상태(그때의 기록이고 지금 판정은 아래 절이에요): 3번·5번·7번·10번 기준은 not_met, 11번·12번·25~30번 기준은 not_run, 나머지는 met 이었어요. 5번의 이유는 `ledger-recover-plan` 이 거절 HOME 에서 기존 레저 거절로 멈추는 것(그 뒤 개정 6 의 예외, 노트 11454), 8번은 기존 `ledger_open` 테스트 26개가 통과(`6f99068490` 의 `check affected` 로그, `tests/card/ledger_open.rs` 의 단언 한 곳은 의도해서 바꿈), 24번은 개정 4(`30f8c6941f`)였어요.
 
 의도해서 고친 기존 테스트(AC-12):
 
