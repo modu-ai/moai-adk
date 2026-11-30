@@ -105,6 +105,7 @@ SPEC-20261130-forbidden-path-hook 은 `observe` 가 기본인 채로 랜딩됐�
 - `cd` 로 나눠 적은 경로는 파일이 있을 때만 걸려요. 없는 경로(`cd target && ls migration-reports` 에서 그 폴더가 아직 없음)는 이어 붙여 맞추지 않아요.
 - `~/` 로 시작하는 낱말의 링크는 풀지 않아요(코드 읽기: `cwd` 아래의 `~` 폴더로 찾아요). 글자 맞춤은 그대로예요.
 - glob 의 brace(`{a,b}`)와, 이름 대신 쓴 와일드카드 구간(`migration-*`)은 펼치지 않아요.
+- `path` 아래에 이은 glob 은 글자로만 맞춰요. `path` 가 금지 경로(`target`)를 가리키는 링크이고 glob 에 와일드카드가 있으면(`path: link`, `pattern: migration-reports/*`) 걸리지 않아요(지금도 그래요).
 - 틈 3 의 수정은 `cwd` 에서 풀던 것을 남겨서, `cd other && cat link` 에서 `cwd` 의 동명 링크가 금지 경로를 가리키면 실제로는 안 읽어도 걸려요(지금도 그래요).
 - `append_receipt_line_in` 의 다른 로그에도 틈 5 와 같은 위치 규칙이 있어요. 이 SPEC 은 바꾸지 않아요.
 
