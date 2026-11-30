@@ -120,3 +120,19 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | 랜딩에 함께 쓰이는 다른 파일(`src/landcore/`, `src/card/follow.rs`, `src/card/spec_link.rs` 등)은 이번에 floor 에 넣지 않아요 | 이 SPEC 의 기준은 랜딩 코드 셋이에요. 남는 틈은 따로 정해요 | 목록에 항목을 더해요 |
 | D-5 | 이 목록 확장은 observe 단계 없이 바로 적용해요 | 새 검사가 아니라 이미 막는 검사(`card submit` 의 `--mutants`, 배치의 `no_spec`, `bundle check`)가 읽는 목록에 항목을 더하는 일이에요 | 항목을 되돌려요 |
 | D-6 | `audit.md` 의 자리는 목록 단락의 "(`moai bundle check` uses it too)" 를 지워서 내요 | 같은 사실을 앞 단락이 이미 말하고, 이 문장을 고정하는 테스트를 찾지 못했어요 | 문장을 되살려요 |
+
+## Result
+
+2026-11-30(UTC), 코드 head `a6fbd86a2a`(기준 NeXT `7d9bf60626`), macOS. AC 의 verify 명령은 heavy-slot 안에서 적힌 그대로 돌렸고 모두 exit 0 이에요. mutant 는 모두 이 코드에서 돌렸고 exit 100 이었으며, 돌린 뒤 파일을 되돌렸어요.
+
+- AC-1: met — `a_landing_file_change_has_the_tier_2_floor` 1 passed. floor 항목 `src/card/land` 를 빼면(변경 전 상태) `audit_floor` 가 [1,1,1,1] 로 나와 실패해요(기대 [2,2,2,1]).
+- AC-2: met — `refs_audit_tiers_match_the_code_floor`·`refs_audit_contract_holds_each_stated_item` 2 passed, `source_manifest_facts` 8 passed. `audit.md` 는 8174 바이트(한도 8192)이고 manifest 는 `card line-lease` 로 쓴 `audit.md` 해시 한 줄만 바뀌었어요.
+- AC-3: met — `narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests` 1 passed, `the_named_floor_files_are_narrowed_and_their_siblings_stay_wide` 1 passed. 폴더 좁힘을 빼거나 접두사 `src/card/land` 로 넓히면 각각 실패해요.
+- AC-4: met — `a_land_boundary_golden_selects_its_boundary_test`·`every_declared_path_names_a_file` 2 passed. 선언을 넣기 전에는 골든 네 개의 card·full·lane 12건이 모두 빠져 실패했고, 선언 한 줄(`shared_git_calls.txt`)을 빼면 3건이 빠져 실패해요.
+- AC-5: met — `land_batch_drops_a_floor_change_a_tip_rename_carries` 1 passed. `src/card/land/check.rs` 를 `f6ec762201` 의 것으로 되돌리면 두 head 가 모두 랜딩돼 실패해요. 앞 SPEC 랜딩 전 tip `ad7f52632e` 의 그 파일은 `f6ec762201` 의 것과 같아요(diff 없음).
+
+테스트가 보지 못하는 것:
+
+- `card submit` 의 `--mutants` 요구와 배치의 `no_spec`, 릴리스 audit summary 의 tier 는 랜딩 파일 경로로 따로 재는 테스트가 없어요. 같은 floor 목록을 읽는 기존 코드예요.
+- 사례 5 모양의 SPEC 없는 head 테스트는 없어요(Non-goals).
+- `tests/fixtures/` 의 다른 폴더에 있는 같은 선택 틈은 그대로예요(Non-goals).
