@@ -361,3 +361,70 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Windows 와 Linux 는 안 돌렸어요(not_run).
 - 설치 주의: 이 변경을 설치하면 `go` 나 `mixed` 로 판정되는 실제 HOME 은 정리 단계를 돌릴 때까지 모든 card 쓰기를 거절해요. 리더는 설치하기 전에 HOME 판정을 읽어요.
 - 위험한 길: AC-3, AC-13, AC-14 테스트가 실제 바이너리를 임시 HOME 에서 거절 상태 넷과 링크인 상태 폴더(HOME 안 폴더를 가리킴)에 돌렸어요. AC-11 자체의 다섯 경우는 안 돌렸어요(not_run).
+
+### 조각 4와 개정 6·7 구현 (2026-11-30 UTC)
+
+기준은 NeXT `32dc8718d2` 를 머지한 `f13c1aebdc` 예요. 코드 head 는 `a890978c51` 이고, 이 Result 커밋은 문서만 바꿔요. 구현 에이전트 넷이 나눠 했고(A: 레저 안내 줄과 조각 4, B: 개정 7, C: 소스 스캔과 미리보기 행, D: 전환 저장소는 쓸 때만 거절), 리뷰는 아직이에요. 위 "조각 3" 절의 빈틈 가운데 관찰 줄 36개와 AC-11 not_run 은 이 조각에서 풀렸어요.
+
+- 검증: `a890978c51` 에서 `moai check affected --card 32dc8718d2..a890978c51` 가 `result=PASS`(selection=full, 테스트 6755개 모두 통과)예요. 그 로그에서 verify 가 가리키는 테스트가 모두 PASS 인 것을 이름으로 확인했어요(이름 붙은 테스트 26개 각 1개, AC-1 필터 9개, AC-23 6개, AC-30 6개).
+- 소스 스캔(AC-10, D-13): 표를 모두 읽어 분류했고 관찰 줄 0개예요. `MOAI_HOME_WRITE_CHECK=enforce` 실행도 `60d0a26af6` 에서 종료 0 이에요. 기본값은 observe 그대로예요. enforce 전환은 D-13 대로 이 head 가 랜딩된 뒤 통합 tip 에서 0줄을 두 번 확인하고 리더 결정을 기록한 다음의 다른 head 예요. 카드 기준 3 은 그 head 가 랜딩돼야 충족이에요.
+- 위험한 길: AC-11, AC-26, AC-29 테스트가 실제 바이너리를 임시 HOME 에서 돌려요(거절 네 세대, 링크인 `.moai` 두 가지, 열린 파일이 있는 Go HOME, worktree 지우기와 옮기기).
+- 뮤턴트는 각 테스트를 들여온 커밋에서 돌렸고 마지막 head 에서 다시 돌리지 않았어요.
+
+D 부분(`02d9b5cde5`, `60d0a26af6`): 구현 뒤에 다시 읽어 보니 `github-apply`·`project-ci-apply` 의 게시 없는 재실행과, outbox 에 쓰지 않고 끝나는 `forge-report` 도 거절하고 있었어요. AC-3 의 "HOME 에 쓰게 되는 경우에만 거절"대로 고쳤어요. AC-27·AC-28 의 "0 이 아닌 종료"는 그 기준의 픽스처처럼 쓰게 되는 실행의 말이에요.
+
+동작이 달라진 것(알려 둘 것):
+
+- `.moai` 가 링크인 HOME 에서 `worktree-gc-apply` 는 HOME 아래 worktree 가 계획에 있으면 전체를 거절해요(REQ-35, REQ-36). 앞서는 지웠어요.
+- 거절 HOME 이고 전환한 저장소 길에 링크가 있으면, `apply recover` 도 링크 글 대신 검사 글로 답해요(전에도 실패였어요).
+- 거절 HOME 의 전환 outbox 에서 `forge-report` 는 답하기 전에 원격 읽기와 outbox 이력 읽기를 해요. artifact 검증 오류가 검사 거절보다 먼저 나와요. outbox 에 쓰게 되는 실행은 프로젝트 파일과 원격을 바꾸기 전에 거절해요.
+- 쓸 것이 없는 `github-apply`·`project-ci-apply` 는 전환한 receipts 저장소가 링크여도 검사를 부르지 않아요.
+- 훅 영수증은 거절 HOME 에서 프로젝트 쪽에만 쓰고, 읽을 때 두 쪽을 시간순으로 합쳐요(`src/hooks.rs`).
+- `.moai` 가 파일인 HOME 에서 `cc -l --dry-run` 류의 이름 조회는 통과하고, 실제 실행은 검사 글로 거절해요.
+
+의도해서 고친 기존 테스트(AC-12): `tests/home_state_retire_cli.rs`, `tests/process_scan_snapshot_cli.rs`, `tests/home_tidy_cli.rs`(픽스처 HOME 에 이 세대 표식, 단언 그대로), `tests/reports_move_cli.rs`(`state` 가 링크인 경우의 apply 글), `tests/worktree_gc_apply.rs`(링크 `.moai` 적용은 거절, 지우는 증명은 통과 HOME 으로), `tests/home_write_cli.rs`(레저 문장 고정값), `tests/repo_scans_table.rs`(임시 프로젝트 이름 예외 행).
+
+기준별 상태(코드 head `a890978c51`):
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met — 예외 일곱 행(D-27, D-31, D-33)
+- AC-6: met
+- AC-7: met
+- AC-8: met
+- AC-9: met
+- AC-10: met
+- AC-11: met
+- AC-12: met
+- AC-13: met
+- AC-14: met
+- AC-15: met
+- AC-16: met
+- AC-17: met
+- AC-18: met
+- AC-19: met
+- AC-20: met
+- AC-21: met
+- AC-22: met
+- AC-23: met
+- AC-24: met
+- AC-25: met
+- AC-26: met
+- AC-27: met
+- AC-28: met
+- AC-29: met
+- AC-30: met
+
+이 조각의 빈틈:
+
+- `update --confirm-tidy` 거절 행은 `src/update_tidy.rs` 의 검사를 지우는 뮤턴트를 안 돌렸어요(그 파일이 예약 밖, not_run).
+- `migrate-apply`·`migrate-recover` 는 표식 파일이 있는 임시 HOME 만 받아 쓰기 지점 표에 없어요(코드 읽기).
+- 빌드한 바이너리의 `moai --help` 확인은 not_run 이에요(워크트리 가드 거절, 노트 11577). 명령 목록은 `tests/fixtures/help/all.txt` 에서 읽었어요.
+- 링크인 `.moai-cli` 너머의 worktree 는 이름으로만 판정하고 따라가지 않아요.
+- `project-ci-apply` 의 `remove` 항만 따로 보는 테스트는 없어요(삭제는 manifest 도 바꿔요).
+- 커밋 `d8796e942f` 는 그 tree 그대로 빌드·테스트하지 않았어요.
+- `card_cleanup_outbox_cli` 의 `ac3_a_preserved_branch_and_a_branch_checked_out_elsewhere_stay` 는 같은 코드에서 통과와 실패가 갈려요(이 변경 밖).
+- `tests/home_write_cli.rs`·`tests/home_write_scan.rs`·`tests/repo_scans_table.rs` 는 C-589 범위와 겹쳐요(리더: 나중에 랜딩하는 쪽이 맞춰요).
+- Windows 와 Linux 는 안 돌렸어요(not_run).
