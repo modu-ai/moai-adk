@@ -1028,6 +1028,48 @@ fn specless_head_whose_floor_cannot_be_read_is_dropped() {
     assert_specless_head_is_dropped(&w, &card, head);
 }
 
+/// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): the paths a SPEC-less head changed cannot
+/// be read from a tip that already holds it, so it is dropped, whether it changed a tier 2 floor
+/// path or not; without the drop the batch closes the card without moving the branch.
+#[test]
+fn specless_head_the_tip_already_holds_is_dropped() {
+    let w = World::new();
+    let plain = w.review_card_linked("apps/plain/", None);
+    let floor = w.review_card_linked("apps/floor/", None);
+    let named = w.review_card("apps/named/");
+    let h_plain = w.lane("notes/plain.md", "ok\n");
+    let h_floor = put_on(
+        &w.project,
+        &h_plain,
+        "src/gate_fixture.rs",
+        "ok\n",
+        &signed("the lane change", S_A),
+    );
+    let h_named = w.lane("notes/named.md", "ok\n");
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_floor]);
+    w.pass(&plain, &h_plain);
+    w.pass(&floor, &h_floor);
+    w.pass(&named, &h_named);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&plain, &h_plain), (&floor, &h_floor), (&named, &h_named)],
+        &check,
+    ));
+    assert_eq!(
+        r["dropped"],
+        json!([
+            {"card": &plain, "head": &h_plain, "reason": NO_SPEC},
+            {"card": &floor, "head": &h_floor, "reason": NO_SPEC},
+        ]),
+        "{r}"
+    );
+    assert_eq!(names(&r["landed"]), vec![named.clone()], "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_ne!(w.state(&plain), "done");
+    assert_ne!(w.state(&floor), "done");
+    assert_eq!(w.state(&named), "done");
+}
+
 /// SPEC-20261129-batch-lands-specless-heads REQ-4: a SPEC-less head with no verdict joins, and the
 /// preflight refuses it as any other unaudited head; the rest is rechecked and lands.
 #[test]
