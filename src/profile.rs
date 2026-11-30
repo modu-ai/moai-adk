@@ -249,7 +249,7 @@ const FORBIDDEN_PATTERN_MAX: usize = 512;
 /// REQ-2 of SPEC-20261130-forbidden-path-hook: at least one pattern, each non-empty and relative
 /// (no leading `/`, `~` or `!`) without `**`, a `..` segment or a control character, within
 /// both limits, and a known mode word. A failure names the key and no value.
-fn validate_forbidden_paths(list: &ForbiddenPaths) -> Result<()> {
+pub(crate) fn validate_forbidden_paths(list: &ForbiddenPaths) -> Result<()> {
     let pattern_ok = |p: &String| {
         !p.is_empty()
             && p.chars().count() <= FORBIDDEN_PATTERN_MAX

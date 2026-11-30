@@ -673,7 +673,8 @@ fn path_boundary_deny(
             None
         }
         Listed::List(list) => {
-            let class = paths::judge(input, &list, project, cwd)?;
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            let class = paths::judge(input, &list, project, cwd, home.as_deref())?;
             if paths::enforced(&list) {
                 return Some(class.reason());
             }

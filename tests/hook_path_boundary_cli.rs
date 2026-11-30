@@ -7,7 +7,9 @@ mod common;
 
 use common::home::TempHome;
 use moai_cli::hook_engine::ENGINE_LOG;
-use moai_cli::hook_path_boundary::{BAD_LIST, FORBIDDEN_PATH};
+use moai_cli::hook_path_boundary::{
+    ANCESTOR_WALK, BAD_LIST, FORBIDDEN_PATH, OUTSIDE_WALK, UNREAD_WALK,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -1093,6 +1095,487 @@ fn fp_decides_with_an_empty_path() {
         let out = preflight_env(&home, &project, &input, &no_path);
         assert_eq!(is_path_deny(&out, &input), expected, "{input}");
     }
+}
+
+// ------------------------------------------------------------------ walking commands
+
+const FORBIDDEN: Option<&str> = Some("forbidden-path");
+const OUTSIDE: Option<&str> = Some("outside-walk");
+const ANCESTOR: Option<&str> = Some("ancestor-walk");
+const UNREAD: Option<&str> = Some("unread-walk");
+
+/// The class of the path deny one real run answers; silence is an allow, and any other answer
+/// fails the test. The answer is compared whole, so it carries nothing but the fixed reason.
+fn class_of(
+    home: &TempHome,
+    folder: &Path,
+    input: &Value,
+    env: &[(&str, &str)],
+) -> Option<&'static str> {
+    let out = preflight_env(home, folder, input, env);
+    if out.is_empty() {
+        return None;
+    }
+    let answer: Value = serde_json::from_str(&out).unwrap();
+    let reason = answer["hookSpecificOutput"]["permissionDecisionReason"].clone();
+    let (class, fixed) = [
+        ("forbidden-path", FORBIDDEN_PATH),
+        ("outside-walk", OUTSIDE_WALK),
+        ("ancestor-walk", ANCESTOR_WALK),
+        ("unread-walk", UNREAD_WALK),
+    ]
+    .into_iter()
+    .find(|(_, fixed)| reason == *fixed)
+    .unwrap_or_else(|| panic!("not a path deny for {input}: {out}"));
+    assert!(
+        fixed.starts_with(&format!("moai-paths/{class}: ")),
+        "{fixed}"
+    );
+    assert_eq!(
+        answer,
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+               "permissionDecision": "deny", "permissionDecisionReason": fixed}}),
+        "{input}"
+    );
+    Some(class)
+}
+
+/// Asserts the class of each command, run as a Bash call whose `cwd` is `cwd`, in the project at
+/// `folder`.
+fn assert_walks(home: &TempHome, folder: &Path, cwd: &Path, cases: &[(&str, Option<&str>)]) {
+    for (command, expected) in cases {
+        assert_eq!(
+            class_of(home, folder, &bash(command, cwd), &[]),
+            *expected,
+            "{command:?} in {}",
+            cwd.display()
+        );
+    }
+}
+
+/// A checkout that lies under no temporary root, so that "outside" can be told from "temporary":
+/// a HOME of a test may itself be a temporary folder. It is in cargo's own temporary folder of
+/// this build and is removed with the returned guard. The folder above it is not in the fixture's
+/// checkout.
+fn lasting_checkout(home: &TempHome, forbidden: &Value) -> (tempfile::TempDir, PathBuf) {
+    let base = tempfile::Builder::new()
+        .prefix("fp-walk-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap();
+    let dir = fs::canonicalize(base.path()).unwrap().join("demo");
+    for temporary in ["/tmp", "/private/tmp", "/var", "/private/var"] {
+        assert!(
+            !dir.starts_with(temporary),
+            "the build folder is a temporary folder: {}",
+            dir.display()
+        );
+    }
+    let dir = checkout_at(home, dir.to_str().unwrap(), Some(forbidden));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    (base, dir)
+}
+
+/// A finding that is only observed leaves one line with its class and none of the command.
+fn assert_observed(command: &str, class: &str) {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&list(Some("observe"))));
+    assert_eq!(preflight(&home, &project, &bash(command, &project)), "");
+    let lines = log_lines(&project);
+    assert_eq!(lines.len(), 1, "{command}: {lines:?}");
+    assert_eq!(lines[0]["kind"], "would_block", "{}", lines[0]);
+    assert_eq!(lines[0]["rule"], "forbidden_paths", "{}", lines[0]);
+    assert_eq!(lines[0]["class"], class, "{}", lines[0]);
+    assert!(!lines[0].to_string().contains(command), "{}", lines[0]);
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-12 (REQ-12, D-9).
+#[test]
+fn fp_unread_word() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            // Only the literal text is matched, and a closed name outranks the walk.
+            ("cat $X/website-handoff-a", FORBIDDEN),
+            ("find \"$D/website-handoff-a\"", FORBIDDEN),
+            ("find \"$D\"; ls website-handoff-a", FORBIDDEN),
+            // An unread start path of a walking command.
+            ("find \"$D\"", UNREAD),
+            ("find $D -name x", UNREAD),
+            ("find . \"$D\"", UNREAD),
+            ("find ./$D", UNREAD),
+            ("find /usr/$D", UNREAD),
+            ("du -sh $D", UNREAD),
+            ("du \"$(pwd)\"", UNREAD),
+            ("ls -R `pwd`", UNREAD),
+            ("ls --recursive $'a\\nb'", UNREAD),
+            ("find ~someone", UNREAD),
+            ("sudo du \"$D\"", UNREAD),
+            // A `cd` the text does not hold makes no finding by itself: a relative start path
+            // is then judged by its text only.
+            ("cd \"$D\" && find .", None),
+            ("cd \"$D\"; du", None),
+            ("cd - && ls -R src", None),
+            ("cd \"$D\" && du -sh target", ANCESTOR),
+            ("cd \"$D\" && du target/migration-reports", FORBIDDEN),
+            ("cd \"$D\" && find /", OUTSIDE),
+            ("cd \"$D\" && du $X", UNREAD),
+            // Not the start path of a walking command.
+            ("cat \"$D\"", None),
+            ("ls \"$D\"", None),
+            ("find . -name \"$D\"", None),
+            ("find . -newer \"$D\"", None),
+            ("du --exclude=$D .", None),
+            ("du -d $D src", None),
+            ("du -X \"$D\" src", None),
+            ("echo find $D", None),
+        ],
+    );
+    assert_observed("find \"$D\"", "unread-walk");
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-13 (REQ-13, D-8).
+#[test]
+fn fp_outside_walk() {
+    let home = TempHome::new();
+    let (_base, project) = lasting_checkout(&home, &enforce());
+    symlink("/usr", project.join("out")).unwrap();
+    let inside = format!("find {}", project.display());
+    let inside_src = format!("du -sh {}/src", project.display());
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            ("find /", OUTSIDE),
+            ("find /usr -name x", OUTSIDE),
+            ("/usr/bin/find /usr", OUTSIDE),
+            ("du -sh /etc", OUTSIDE),
+            ("du src /usr", OUTSIDE),
+            ("ls -R /usr", OUTSIDE),
+            ("ls -lR /", OUTSIDE),
+            ("ls --recursive /", OUTSIDE),
+            ("ls /usr -R", OUTSIDE),
+            ("find ..", OUTSIDE),
+            ("ls -R src/../..", OUTSIDE),
+            ("du out/", OUTSIDE),
+            ("find -L /usr", OUTSIDE),
+            ("find -E /usr -regex x", OUTSIDE),
+            ("find -O3 /usr", OUTSIDE),
+            ("find -f /usr -name x", OUTSIDE),
+            ("find -- /usr", OUTSIDE),
+            ("du -- /usr", OUTSIDE),
+            // The first walk found names the class.
+            ("du /usr; du $D", OUTSIDE),
+            ("du $D; du /usr", UNREAD),
+            // Behind a wrapper of the boundary table, and in the texts the commands run.
+            ("sudo find /usr", OUTSIDE),
+            ("sudo -EH du /usr", OUTSIDE),
+            ("timeout 5 du /usr", OUTSIDE),
+            ("env A=1 ls -R /usr", OUTSIDE),
+            ("nice -n 5 nohup find /usr", OUTSIDE),
+            ("command du /usr", OUTSIDE),
+            ("moai heavy-slot-acquire -- find /usr", OUTSIDE),
+            ("if true; then find /usr; fi", OUTSIDE),
+            ("sh -c 'find /usr'", OUTSIDE),
+            ("eval 'du /usr'", OUTSIDE),
+            ("echo $(find /usr)", OUTSIDE),
+            ("find . -exec du /usr \\;", OUTSIDE),
+            // Not outside.
+            ("find .", None),
+            ("find src -type f", None),
+            ("du -sh src", None),
+            ("ls -R .", None),
+            (&inside, None),
+            (&inside_src, None),
+            // The temporary roots, themselves included.
+            ("find /tmp", None),
+            ("du /private/tmp/x", None),
+            ("ls -R /var/tmp", None),
+            ("find /private/var/folders/aa/bb/T/x", None),
+            ("find /private/var/folders/aa/bb", OUTSIDE),
+            // Not a walking command.
+            ("ls /", None),
+            ("ls -l /usr", None),
+            ("ls -r /usr", None),
+            ("cat /etc/hosts", None),
+            ("grep -r x /usr", None),
+            ("command -v find", None),
+            ("echo find /usr", None),
+            ("which du", None),
+        ],
+    );
+
+    // The scratch folder the host names is a temporary root.
+    let scratch = |named: bool| {
+        let mut input = bash("find /fp-scratch/x", &project);
+        if named {
+            input["scratchpad_dir"] = json!("/fp-scratch");
+        }
+        class_of(&home, &project, &input, &[])
+    };
+    assert_eq!(scratch(true), None);
+    assert_eq!(scratch(false), OUTSIDE);
+
+    // Only a Bash command walks.
+    let glob = call_of("Glob", json!({"pattern": "*", "path": "/usr"}), &project);
+    assert_eq!(class_of(&home, &project, &glob, &[]), None);
+
+    assert_observed("find /usr", "outside-walk");
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-14 (REQ-14).
+#[test]
+fn fp_start_path_resolution() {
+    let home = TempHome::new();
+    let (_base, project) = lasting_checkout(&home, &enforce());
+    fs::create_dir_all(project.join("target")).unwrap();
+
+    // A literal `cd` earlier in the command.
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            ("cd /usr && find .", OUTSIDE),
+            ("cd /usr; du", OUTSIDE),
+            ("cd .. && du", OUTSIDE),
+            ("cd src && find ..", None),
+            ("cd src && find ../..", OUTSIDE),
+            ("cd src && cd .. && find .", None),
+            ("cd -P /usr; find .", OUTSIDE),
+            ("command cd /usr; find .", OUTSIDE),
+            ("cd target && du", ANCESTOR),
+            ("cd target && find", ANCESTOR),
+            ("cd target; sh -c 'ls -R'", ANCESTOR),
+            // A subshell keeps its folder to itself; a group and `eval` do not.
+            ("(cd /usr); find .", None),
+            ("(cd /usr && find .)", OUTSIDE),
+            ("{ cd /usr; }; find .", OUTSIDE),
+            ("echo $(cd /usr); find .", None),
+            ("sh -c 'cd /usr'; find .", None),
+            ("sh -c 'cd /usr; find .'", OUTSIDE),
+            ("eval 'cd /usr'; find .", OUTSIDE),
+            // Another program's `cd` moves no shell.
+            ("env cd /usr; find .", None),
+            // An absolute start path needs no folder.
+            ("cd \"$D\" && find /usr", OUTSIDE),
+            ("cd \"$D\" && cd /usr && find .", OUTSIDE),
+            // After a folder the text does not hold, a relative start path is not placed: it is
+            // not taken from the folder before, and only its text can lead to a closed path.
+            ("cd /us?; find ..", None),
+            ("cd - && find ..", None),
+            ("pushd /usr; find ..", None),
+            ("popd; find ..", None),
+            ("cd \"$D\" && find ..", None),
+            ("cd \"$D\" && find ../*", None),
+            ("cd \"$D\" && du ../target", ANCESTOR),
+            ("cd \"$D\" && du target/*", ANCESTOR),
+            // A path with a glob is taken by the folders before the first glob segment.
+            ("find /*", OUTSIDE),
+            ("du /usr/*/x", OUTSIDE),
+            ("find ../*", OUTSIDE),
+            ("du src/*", None),
+            ("find ./*/x", None),
+            ("du target/*", ANCESTOR),
+            ("ls -R targe?/x", None),
+            ("du /tmp/*", None),
+            // A quoted glob character is part of the name.
+            ("du '/usr/*'", OUTSIDE),
+            ("du 'target/*'", None),
+        ],
+    );
+
+    // 4096 bytes is the longest start path that is judged; a longer one gets no walk finding,
+    // and a `cd` to a longer one leaves the folder unknown.
+    let longest = format!("find /{}", "x".repeat(4095));
+    let over = format!("find /{}", "x".repeat(4096));
+    let over_leading = format!("du /{}/target", "x".repeat(4096));
+    let over_cd = format!("cd /{}; find ..", "x".repeat(4096));
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            (&longest, OUTSIDE),
+            (&over, None),
+            (&over_leading, None),
+            (&over_cd, None),
+            ("find ''", None),
+        ],
+    );
+
+    // A command with no start path walks `.`, here the hook input's `cwd`.
+    let usr = Path::new("/usr");
+    assert_walks(
+        &home,
+        &project,
+        usr,
+        &[
+            ("find", OUTSIDE),
+            ("find -name x", OUTSIDE),
+            ("du -sh", OUTSIDE),
+            ("ls -R", OUTSIDE),
+            ("ls", None),
+        ],
+    );
+    assert_walks(
+        &home,
+        &project,
+        &project.join("src"),
+        &[("find ..", None), ("find ../..", OUTSIDE)],
+    );
+    // The value of an option is no start path.
+    assert_walks(
+        &home,
+        &project,
+        &project.join("target"),
+        &[
+            ("du -d 1", ANCESTOR),
+            ("du -shd 1", ANCESTOR),
+            ("du --max-depth 1", ANCESTOR),
+            ("du -t 1M ../src", None),
+            ("find -D tree", ANCESTOR),
+        ],
+    );
+
+    // `~` is the HOME of the hook; a bare `cd` goes there.
+    let target = project.join("target");
+    let at_home = |command: &str, value: &str| {
+        let env = [("HOME", value)];
+        class_of(&home, &project, &bash(command, &project), &env)
+    };
+    let own = target.to_str().unwrap();
+    for (command, expected) in [
+        ("du ~", ANCESTOR),
+        ("du ~/", ANCESTOR),
+        ("cd ~ && du", ANCESTOR),
+        ("cd && du", ANCESTOR),
+        ("find ~/..", None),
+        ("find ~/../..", OUTSIDE),
+        // `~` needs no folder from an earlier `cd`.
+        ("cd \"$D\" && du ~", ANCESTOR),
+        // A quoted tilde is a name.
+        ("du '~'", None),
+    ] {
+        assert_eq!(at_home(command, own), expected, "{command}");
+    }
+    assert_eq!(at_home("find ~", "/usr"), OUTSIDE);
+    assert_eq!(at_home("find ~", ""), UNREAD);
+    assert_eq!(at_home("cd; find .", ""), None);
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-15 (REQ-15).
+#[test]
+fn fp_ancestor_walk() {
+    let home = TempHome::new();
+    let patterns = ["website-handoff*", "target/migration-reports", "a/b?/c"];
+    let (base, project) = lasting_checkout(&home, &enforcing(&patterns));
+    fs::create_dir_all(project.join("target")).unwrap();
+    symlink("target", project.join("build")).unwrap();
+    let absolute = format!("du {}/target", project.display());
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            ("du target", ANCESTOR),
+            ("du ./target/", ANCESTOR),
+            ("du TARGET", ANCESTOR),
+            (&absolute, ANCESTOR),
+            ("find target -name x", ANCESTOR),
+            ("ls -R target", ANCESTOR),
+            ("du x/target", ANCESTOR),
+            ("du target/x/..", ANCESTOR),
+            // Through a link.
+            ("du build/", ANCESTOR),
+            // A temporary folder is not outside, and still leads there.
+            ("du /tmp/x/target", ANCESTOR),
+            // Each leading run of a longer pattern, with its wildcards.
+            ("du a", ANCESTOR),
+            ("du a/b1", ANCESTOR),
+            ("du b1", None),
+            ("du a/x", None),
+            // The whole pattern is a closed path, however the start path is put together.
+            ("du target/migration-reports", FORBIDDEN),
+            ("cd target && du migration-reports", FORBIDDEN),
+            ("cd a && cd b1 && du c", FORBIDDEN),
+            // Outside comes first.
+            ("du /usr/target", OUTSIDE),
+            // No leading run.
+            ("find .", None),
+            ("du", None),
+            ("du src", None),
+            ("du targets", None),
+            ("du target/debug", None),
+            ("du migration-reports", None),
+            ("ls target", None),
+            ("cat target", None),
+        ],
+    );
+
+    // A checkout that itself is called `target` is judged below itself.
+    let named = checkout_at(
+        &home,
+        fs::canonicalize(base.path())
+            .unwrap()
+            .join("target")
+            .to_str()
+            .unwrap(),
+        Some(&enforcing(&patterns)),
+    );
+    assert_walks(&home, &named, &named, &[("du", None), ("find .", None)]);
+
+    assert_observed("du target", "ancestor-walk");
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-30 (REQ-15): the reported `du` incident.
+#[test]
+fn fp_incident_du_target() {
+    let home = TempHome::new();
+    let project = checkout_at(
+        &home,
+        "work/demo",
+        Some(&enforcing(&["target/migration-reports"])),
+    );
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            ("du -sh .next target", ANCESTOR),
+            ("du target/", ANCESTOR),
+            ("du -sh .next", None),
+        ],
+    );
+    // With names that hold no `/`, nothing leads to a closed path.
+    let names = checkout_at(&home, "work/names", Some(&enforcing(&["website-handoff*"])));
+    assert_walks(
+        &home,
+        &names,
+        &names,
+        &[("du -sh .next target", None), ("du target/", None)],
+    );
+}
+
+/// SPEC-20261130-forbidden-path-hook AC-31 (REQ-13): the reported `find` incident.
+#[test]
+fn fp_incident_find_root() {
+    let home = TempHome::new();
+    let project = checkout_at(&home, "work/demo", Some(&enforce()));
+    assert_walks(
+        &home,
+        &project,
+        &project,
+        &[
+            ("find / -name core-rules.md 2>/dev/null", OUTSIDE),
+            ("find /", OUTSIDE),
+            ("find . -name core-rules.md 2>/dev/null", None),
+        ],
+    );
 }
 
 /// SPEC-20261130-forbidden-path-hook AC-28 (REQ-10): the reported `ls` incident.
