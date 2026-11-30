@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261130-landing-floor-followups
 title: "랜딩 코드를 tier 2 floor 에 넣고 골든 파일 선택과 배치 테스트를 채워요"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
 parent: SPEC-20261130-land-floor-merge-bases
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "카드 결정 노트 11723(리더 기록): 사용자가 리더 세션의 질문 도구(2026-11-30T11:19:28Z 직전)에서 답했어요. floor 질문에 '(가) 두 파일과 폴더 모두 (추천)', 골든 선택 질문에 '(a) 테스트 파일에 선언 네 줄 (추천)', 'SPEC-20261130-landing-floor-followups 초안(head 980044c007, digest sha256:1a053771…)을 추천안 (가)·(a)의 글 그대로 승인할까요?' 질문에 '이 digest로 승인 (추천)'. 승인 질문이 함께 정해지는 것으로 말한 것은 D-4·D-5·D-6 이고, D-1 은 그 질문에 따로 적히지 않았으며 승인 digest 가 담아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:1a053771a25cd7c130c932d0c554f6ba5eb2ccbaf96b0c1b4788c19625e1120b"
 ---
 
 # 랜딩 코드를 tier 2 floor 에 넣고 골든 파일 선택과 배치 테스트를 채워요
@@ -102,8 +107,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: floor 에 넣는 접두사는 무엇이고 `--card` 선택은 어떻게 하나요? 선택지: (가) `src/card/land` — `land.rs`·`landed.rs`·`land/` 를 floor 에 넣고, `--card` 는 `land/` 폴더만 지금처럼 영역 세트(추천, 이 초안의 글. 두 파일의 제출 검사는 전체 세트가 돼요), (나) 같은 floor 에 `land.rs`·`landed.rs` 도 영역 세트로 좁힘 — 제출 검사 시간은 안 늘지만, 승인된 좁힘의 조건 "게이트·훅·설치·비밀 코드는 그대로 넓게" 와 어긋나요, (다) `src/card/land/` 폴더만 floor 에 넣음 — 랜딩의 거절·브랜치 이동 코드(`land.rs`)는 tier 1 로 남아요. → A: [NEEDS CLARIFICATION: 사용자 선택]
-- Q2: 골든 파일 선택은 어떻게 고치나요? 선택지: (a) `card_land_boundary_cli.rs` 에 선언 네 줄(추천, 이 초안의 글. 선택 코드는 안 바뀜. 새 골든에 선언을 빠뜨리면 다시 놓침), (b) 선택 규칙을 늘려 픽스처 폴더 경로를 소스에 쓴 테스트를 모두 고름(다른 폴더의 같은 틈도 메워지고 선택이 넓어짐), (c) 픽스처 폴더 이름을 테스트 이름에 맞게 바꿈(이 폴더 하나만 고쳐짐). → A: [NEEDS CLARIFICATION: 사용자 선택]
+- Q1: floor 에 넣는 접두사는 무엇이고 `--card` 선택은 어떻게 하나요? 선택지: (가) `src/card/land` — `land.rs`·`landed.rs`·`land/` 를 floor 에 넣고, `--card` 는 `land/` 폴더만 지금처럼 영역 세트(추천, 이 초안의 글. 두 파일의 제출 검사는 전체 세트가 돼요), (나) 같은 floor 에 `land.rs`·`landed.rs` 도 영역 세트로 좁힘 — 제출 검사 시간은 안 늘지만, 승인된 좁힘의 조건 "게이트·훅·설치·비밀 코드는 그대로 넓게" 와 어긋나요, (다) `src/card/land/` 폴더만 floor 에 넣음 — 랜딩의 거절·브랜치 이동 코드(`land.rs`)는 tier 1 로 남아요. → A: (가). 사용자 선택은 "(가) 두 파일과 폴더 모두 (추천)"이에요(카드 노트 11723).
+- Q2: 골든 파일 선택은 어떻게 고치나요? 선택지: (a) `card_land_boundary_cli.rs` 에 선언 네 줄(추천, 이 초안의 글. 선택 코드는 안 바뀜. 새 골든에 선언을 빠뜨리면 다시 놓침), (b) 선택 규칙을 늘려 픽스처 폴더 경로를 소스에 쓴 테스트를 모두 고름(다른 폴더의 같은 틈도 메워지고 선택이 넓어짐), (c) 픽스처 폴더 이름을 테스트 이름에 맞게 바꿈(이 폴더 하나만 고쳐짐). → A: (a). 사용자 선택은 "(a) 테스트 파일에 선언 네 줄 (추천)"이에요(카드 노트 11723).
 
 ## Decisions
 
