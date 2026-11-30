@@ -178,6 +178,7 @@ fn prepare_project(cwd: &Path, host: &str, dry_run: bool) -> Result<Prepared, St
                     git_pending: true,
                 });
             }
+            check_first_receipts(&dir.join(".git"), host)?;
             git_init(&dir, raw_home.as_deref(), process_home.as_deref())?;
             let mut done = vec!["git init".to_string()];
             done.extend(settings(&dir, &dir.join(".git"), host)?);
@@ -256,6 +257,7 @@ fn prepare_project(cwd: &Path, host: &str, dry_run: bool) -> Result<Prepared, St
             let anchor = id["clone_anchor"]
                 .as_str()
                 .map_or_else(|| top.join(".git"), PathBuf::from);
+            check_first_receipts(&anchor, host)?;
             let done = settings(&top, &anchor, host)?;
             Ok(Prepared {
                 note: (!done.is_empty())
@@ -265,6 +267,15 @@ fn prepare_project(cwd: &Path, host: &str, dry_run: bool) -> Result<Prepared, St
         }
         _ => Ok(Prepared::default()),
     }
+}
+
+/// SPEC-20261127-home-write-check REQ-32, REQ-33: the receipt of a first launch goes to the store
+/// of the id its new profile takes. Where that store is switched into a refused HOME, nothing is
+/// initialized: `profile::apply` would only refuse after `git init` and the markers of
+/// [`settings`].
+fn check_first_receipts(anchor: &Path, host: &str) -> Result<(), String> {
+    let id = default_profile(&primary_name(anchor), host)?.project_id;
+    crate::apply::check_switched_receipts_of_id(&id)
 }
 
 /// `Some(description)` when `dir` (canonical) is a file-system root or `home` (HOME, already
