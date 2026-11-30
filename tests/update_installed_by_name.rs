@@ -372,6 +372,7 @@ fn of_both_names_of_one_folder_the_newer_receipt_is_the_baseline() {
     bytes.push(0);
     fs::write(&cli, bytes).unwrap();
     let moai = put(&f.home, "a", "moai");
+    fs::write(f.stage.join("workflows/update.md"), "# UPDATE\nv2\n").unwrap();
     install(&moai, &f);
     set_version(&f.home, &id_of(&moai), LATER);
     assert_ne!(id_of(&cli), id_of(&moai));

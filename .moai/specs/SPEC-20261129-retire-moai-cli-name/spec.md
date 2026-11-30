@@ -130,6 +130,7 @@ approval:
 - 조각 B 의 쓰기 목록에 없는 테스트 8개(`tests/check_affected_one_slot.rs`, `check_affected_scans_cli.rs`, `check_affected_tables_cli.rs`, `check_affected_exit_code.rs`, `check_affected_card_areas.rs`, `check_affected_binary_tests.rs`, `check_affected_tmpdir.rs`, `tests/heavy_slot_front_cli.rs`)의 픽스처에 `Cargo.toml` 을 더했어요. REQ-5 의 이름 읽기가 이름 없는 트리를 전체 실행으로 돌려서 실패하던 것이고, 단언은 그대로예요. 사용자가 카드 범위만 넓히기를 골랐고 SPEC 쓰기 목록은 그대로예요.
 - 이름 변경 때문에만 깨진 `tests/bin_test_once.rs`(SPEC-20261122-bin-test-false)는 같은 뜻으로 고쳐 썼어요. 실행 파일 두 개를 전제로 하던 단언이 "`[[bin]]` 은 `moai`(`src/main.rs`) 하나이고 테스트 대상"이 됐고, `main.rs` 의 테스트를 한 번만 돌린다는 점은 같아요. SPEC 쓰기 목록 밖이고, 사용자가 범위를 넓혀 같은 뜻으로 고치기를 골랐어요.
 - 같은 이유로 `tests/repo_scans_table.rs` 도 두 곳만 고쳤어요. `--bin moai-cli` 를 읽던 줄이 `--bin moai` 를 읽고, `bin_test_once.rs` 의 `src/main.rs` 는 열지 않고 비교만 하는 경로 글이라 파일 읽기 예외에 한 줄을 더했어요. 단언은 그대로예요. SPEC 쓰기 목록 밖이고, 같은 사용자 선택에 따라 리더가 카드 범위만 넓혔어요.
+- D-9 는 사용자에게 보이는 답 하나를 바꿔요. 같은 폴더에서 `moai-cli` 가 설치한 것과 같은 패키지를 `moai` 로 apply 하면, 전에는 `applied` 였고 지금은 파일을 쓰지 않는 `unchanged` 예요. 승인된 동작이라 그대로 둬요. 앞의 답을 가정하던 `tests/update_installed_by_name.rs`(SPEC-20261124-installed-version-by-name AC-3)의 준비 단계에는 두 번째 설치 앞에 stage 파일을 바꾸는 한 줄만 더했고 마지막 단언은 그대로예요. 이름 변경만 때문이 아니라서 리더에게 물어 카드 범위를 넓혔고, SPEC 쓰기 목록 밖이에요.
 - 라이브러리와 실행 파일의 이름이 둘 다 `moai` 일 때 `cargo doc` 이 출력 파일 충돌 경고를 낼 수 있어요(미확인). 조각 C 에서 실행해 보고, 문제면 라이브러리 이름을 정하는 일을 다시 물어요.
 - 조각 C 는 열린 가지마다 같은 치환을 다시 해야 해요. 그래서 마지막이고 레인이 멈춘 때예요.
 - 중간 조각만 착지할 때 SPEC 닫힘 검사(`--closure`)가 안 한 AC 때문에 거절하면, 리더가 조각을 자식 SPEC 으로 나눠요.
