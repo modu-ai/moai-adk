@@ -22,7 +22,7 @@ parent: SPEC-20261127-home-write-check
 
 ### 모양별 비용
 
-head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것이에요. 컴파일러나 탐지기로 잰 값이 아니에요. `Read` 행 45개, `Resolver` 행 37개, 모양 4의 직접 join 52곳은 검색으로 다시 확인했고, 호출자 수와 실행 테스트가 닿는 수는 조사 결과를 그대로 적었어요.
+head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것이에요. 컴파일러나 탐지기로 잰 값이 아니에요. `Read` 행 45개와 `Resolver` 행 37개는 검색으로 다시 확인했고, 모양 4의 직접 join 52곳은 검색으로 50곳을 다시 세고 나머지 2곳(`ops/spec.rs:322`, `project_update/leftovers.rs:328`)은 읽어서 확인했어요. 호출자 수와 실행 테스트가 닿는 수는 조사 결과를 그대로 적었어요.
 
 - 모양 1: 호출 지점 171곳, 부르는 함수 132개(행 있음 75, 없음 57). 없는 57개 가운데 쓰는 함수는 24개(받은 경로에 쓰기 21, 부른 함수가 쓰기 3), 쓰지 않는 함수는 33개(58%)예요. 값으로 넘기는 곳을 세면 하나가 늘어요. 호출 표는 이미 행이 있는 75개 함수에 더한 호출도 잡고, 표에 없는 호출자만 보는 대안은 그것을 놓쳐요.
 - 모양 2: 표준 라이브러리 쓰기를 본문에 직접 둔 `Read` 함수는 0개예요. 도우미를 거쳐 파일을 쓰는 것은 `card export` 하나(`--out` 폴더)이고, 프로세스를 시작하는 것은 9개예요. HOME 스냅숏을 비교하는 실행 테스트는 45행 가운데 39행이 닿는 명령을 돌려요(함수 진입은 안 봤어요).
@@ -66,7 +66,7 @@ head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것�
 - AC-6 (REQ-6): 비교용 `fs::write` 는 줄이 나오고, `state_root::create_dir`, `.write_area`, 읽기만 하는 `OpenOptions`, 문자열, 주석은 줄이 없어요. · verify: `cargo nextest run --offline --locked --test home_write_scan -E 'test(a_write_look_alike_in_a_read_function_is_not_reported)'`
 - AC-7 (REQ-8, REQ-9): `Path::new(home)`, `PathBuf::from(user_home)`, `"HOME"` 문자열이 든 호출 결과에 상태 폴더를 join 한 심은 소스는 줄이 나와요. `Path::new(root)` 의 join 은 줄이 없어요. · verify: `cargo nextest run --offline --locked --test home_write_scan -E 'test(a_state_folder_join_on_a_home_call_result_is_counted)'`
 - AC-8 (REQ-10, REQ-11): 전환값이 꺼진 판정에 기존 규칙의 차이 하나와 새 규칙의 차이 하나를 주면 기존 줄만으로 실패하고, 새 줄은 알림 목록에 있어요. · verify: `cargo nextest run --offline --locked --test home_write_scan -E 'test(new_rule_lines_are_observed_while_earlier_lines_fail)'`
-- AC-9 (REQ-10, REQ-12): 체크인된 소스의 실행이 통과하고 알림 줄 수를 보여 주며, 그 수가 0 이에요. · verify: `cargo nextest run --offline --locked --test home_write_scan -E 'test(every_home_root_use_in_product_code_is_classified)' --success-output immediate`
+- AC-9 (REQ-10, REQ-12): 체크인된 소스의 실행이 통과하고 알림 줄 수를 출력해요. 그 수가 0 인 것은 출력에서 읽어 Result 에 적어요. · verify: `cargo nextest run --offline --locked --test home_write_scan -E 'test(every_home_root_use_in_product_code_is_classified)' --success-output immediate`
 - AC-10 (REQ-12): 전환값이 켜지면 새 규칙의 차이 하나로 판정이 실패하고, 체크인된 전환값이 켜져 있어요. · verify: `cargo nextest run --offline --locked --test home_write_scan -E 'test(the_new_rules_fail_the_run_after_the_switch)'`
 
 ## Scope
