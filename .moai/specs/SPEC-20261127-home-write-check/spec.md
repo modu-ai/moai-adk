@@ -454,8 +454,16 @@ head `c2d51db171` 의 재리뷰가 막은 것은 첫 실행 두 경우예요. �
 - 동작이 달라진 것: 거절 HOME 에서 `-l`·`-a` 거절이 빨라져요. 문장은 같고, 사용자 설정 `launcher.yaml` 이 잘못된 경우에도 HOME 거절 문장이 먼저 나와요.
 - 빈틈: `moai glm` 행은 없어요(같은 `launch` 경로, 코드 읽기). Windows 와 Linux 는 안 돌렸어요(not_run).
 
+### 세 번째 FAIL 수리 (2026-11-30 UTC, 리뷰 노트 11669·11671, 리더 결정 노트 11670)
+
+head `ae30a9fb26` 의 리뷰가 막은 것은 하나예요. 위 수리가 너무 많이 막았어요. `.git` 은 없고 `project.yaml` 은 있는 폴더에 같은 이름의 pointer 가 있으면, 거절 HOME 의 `moai cc` 가 HOME 에 쓰는 것이 없는데도 거절됐어요(AC-3 "HOME 에 쓰게 되는 경우에만 거절"). 새 profile 을 만들지 않으니 영수증이 없어요.
+
+- 수리: git 저장소가 아닌 갈래는 `project.yaml` 이 없을 때만 `check_first_receipts` 를 불러요(`src/launcher_init.rs`). `.git` 이 없으면 `.init-pending` 표시도 없어요.
+- 같은 계열("쓰지 않는 실행을 거절")을 막는 표 테스트 `a_first_launch_is_refused_only_where_it_would_write_under_home`: 폴더 모양 다섯(빈 폴더, 저장소, `.git` 없이 설정만, 저장소와 설정, 중단된 첫 실행) × pointer 유무 × 거절 네 세대와 준비된 HOME. 행마다 거절하는지, 시작하면서 HOME 에 쓰는지를 단정해요. 쓰는 행은 pointer 가 있고 첫 profile 이나 중단된 실행의 CLAUDE.md 를 쓸 것이 남은 경우뿐이에요.
+- RED: 수리 전 코드에서 `.git` 없이 설정만 있고 pointer 가 있는 거절 네 세대 행만 실패했어요(4건). 가드 뮤턴트(`git_init` 앞 검사를 끔): 8건 실패, exit 100.
+- 남은 빈틈: 표는 이름 없는 `moai cc` 만 돌아요. `moai glm` 과, 레지스트리 규칙에 안 맞는 이름의 role flag 행은 없어요.
+
 남은 빈틈(고치지 않음):
 
 - project id 가 바뀌는 갱신은 `project.yaml` 백업은 이전 id 의 저장소에, baseline 백업과 영수증은 새 id 의 저장소에 남겨요. 이 변경 전부터의 동작이고, `apply recover` 가 그 상태를 다루는지는 안 봤어요.
 - 통과할 때 HOME 에 적은 pointer 는 그 HOME 이 거절 상태가 되면 더는 찾지 못해, 그 프로젝트는 전환하지 않은 것으로 읽혀요(코드 읽기와 테스트 픽스처).
-- 거절 HOME 에 같은 이름의 pointer 가 남은 첫 실행(`moai cc`)은 그 `project-apply` 에서 실패하고, 그 앞에 만든 lock 과 pending 표시는 남아요(코드 읽기, 실행 안 함).
