@@ -1207,29 +1207,8 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
         let home = TempHome::new();
         home.make_rust_generation();
         let project = register_ledger(&home, &package);
-        match name {
-            "go" | "mixed" => {
-                write(
-                    home.path(),
-                    &format!("{MOAI_DIR}/user-assets.json"),
-                    r#"{"schema_version": 1, "files": {}}"#,
-                );
-                if name == "go" {
-                    fs::remove_file(home.path().join(MOAI_DIR).join(RUST_MARKER)).unwrap();
-                }
-            }
-            "interrupted" => {
-                // A marker of this generation outweighs the record of an unfinished move.
-                fs::remove_file(home.path().join(MOAI_DIR).join(RUST_MARKER)).unwrap();
-                unfinished_move_record(&home);
-            }
-            _ => newer_marker(&home),
-        }
-        assert_eq!(classify_home(home.path()).generation, name, "card add");
-        let expected = format!(
-            "ledger blocked: home_not_ready: ~/{MOAI_DIR} is `{name}`; \
-             the ledger waits for the HOME move"
-        );
+        turn_refused(&home, name);
+        let expected = ledger_refusal(&home, name);
         let before = home.snapshot();
         let out = run(
             &home,
@@ -1240,8 +1219,42 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
         note(
             "card add",
             name,
-            refusal_problems(&home, &before, &out, &expected),
+            ledger_refusal_problems(&home, &before, &out, &expected),
         );
+
+        // The writers of slice 4 answer with the check's own text.
+        for label in SLICE4_ROWS {
+            let (home, case) = refused_case(label, name, make, &package);
+            assert_eq!(classify_home(home.path()).generation, name, "{label}");
+            let expected = refusal_of(&home);
+            let before = home.snapshot();
+            let out = case.run(&home, &package);
+            let mut problems = refusal_problems(&home, &before, &out, &expected);
+            if case.host_marker().is_some_and(|m| m.exists()) {
+                problems.push("the host was started".to_string());
+            }
+            note(label, name, problems);
+        }
+
+        // The ledger writers keep the ledger's sentence and add the check's text below it.
+        for label in LEDGER_ROWS {
+            let (home, case) = refused_case(label, name, make, &package);
+            assert_eq!(classify_home(home.path()).generation, name, "{label}");
+            let expected = ledger_refusal(&home, name);
+            let before = home.snapshot();
+            let out = case.run(&home, &package);
+            note(
+                label,
+                name,
+                ledger_refusal_problems(&home, &before, &out, &expected),
+            );
+        }
+
+        // Hook receipts and edit diagnostics skip the HOME write and nothing else (D-8).
+        let home = refused_home(name, make);
+        note("hook receipt", name, hook_receipt_problems(&home));
+        let home = refused_home(name, make);
+        note("edit diagnostics", name, edit_diagnostics_problems(&home));
     }
     assert!(
         failures.is_empty(),
@@ -1251,50 +1264,601 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
     );
 }
 
-/// AC-5: the plan, preview and read-only commands still answer on a refused HOME.
+/// A plan or preview command of AC-5 with the words it runs; the caller adds its input.
+fn asked(home: &TempHome, args: &[&str]) -> Case {
+    let mut case = Case::new(home);
+    case.envs
+        .push(("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()));
+    case.set(args);
+    case
+}
+
+/// The command words of a case, without its paths and flags; a launch preview has only flags.
+fn command_words(case: &Case) -> String {
+    let launch = case.args.first().is_some_and(|a| a == "cc");
+    case.args
+        .iter()
+        .take_while(|a| launch || (!a.starts_with('-') && !a.starts_with('/')))
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Previews that do not answer on one of the fresh refused HOMEs, each with what they say: the
+/// five rows AC-5 names as exceptions (D-33). Their reader meets a HOME without the folder it
+/// reads, and they leave the HOME as it was.
+const UNANSWERED: [(&str, &str, &str); 5] = [
+    ("interrupted", "tidy-plan", NO_FOLDER),
+    ("interrupted", "tidy-inventory", NO_FOLDER),
+    ("refuse", "tidy-plan", NO_FOLDER),
+    ("refuse", "tidy-inventory", NO_FOLDER),
+    // A file stands where the state folder belongs, and the read is named a write failure.
+    ("refuse", "card orchestrate plan", "Not a directory"),
+];
+
+/// What the tidy previews say of a HOME that has no state folder.
+const NO_FOLDER: &str = "folder under";
+
+/// A repository with one commit of `files`, the branch `integ` and a remote-tracking `main`.
+fn committed_repo(home: &TempHome, repo: &Path, files: &[(String, &str)]) {
+    fs::create_dir_all(repo).unwrap();
+    git(home, repo, &["init", "-q", "-b", "main"]);
+    for (rel, body) in files {
+        write(repo, rel, body);
+    }
+    git(home, repo, &["add", "."]);
+    git(home, repo, &["commit", "-q", "-m", "base"]);
+    git(home, repo, &["branch", "integ"]);
+    git(
+        home,
+        repo,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+}
+
+fn head_of(home: &TempHome, repo: &Path) -> String {
+    let out = home
+        .command_for("git", &["rev-parse", "HEAD"])
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A synthetic migration HOME below a temporary folder, with the request its preview reads.
+/// The commands accept such a folder only; the process HOME stays the one of the row.
+fn synthetic_migration(case: &mut Case) -> (PathBuf, PathBuf, Value) {
+    const CONFIG: &str = "{\"language\":\"ko\"}";
+    let tmp = case.folder();
+    let synthetic = tmp.join("synthetic");
+    let source = format!("{MOAI_DIR}/config/language.json");
+    write(&synthetic, &source, CONFIG);
+    fs::write(
+        synthetic.join(moai_cli::migrate::SYNTHETIC_MARKER),
+        moai_cli::migrate::SYNTHETIC_MARKER_TEXT,
+    )
+    .unwrap();
+    let request = json!({
+        "hosts": ["Claude"],
+        "mode": "Default",
+        "go_release": {"version": "v3.2.1", "sha256": [moai_cli::migrate::hash(CONFIG.as_bytes())]},
+        "selections": [{
+            "source": source,
+            "target": format!("{HOME_STATE_DIR}/imports/language.json"),
+            "recorded_sha256": moai_cli::migrate::hash(CONFIG.as_bytes()),
+            "project_current": Value::Null,
+        }],
+    });
+    (tmp, synthetic, request)
+}
+
+/// The previews that need no earlier write into the HOME. Project files sit in the HOME, so a
+/// preview that wrote one would show in the snapshot; the repositories sit outside it, because
+/// git itself may refresh an index it only reads.
+fn previews(home: &TempHome, package: &Installed, keep: &mut Case) -> Vec<Case> {
+    let h = home_str(home);
+    let package_dir = package_str(package);
+    let state = moai_cli::PROJECT_STATE_DIR;
+    let mut cases = Vec::new();
+
+    let mut gate = strings(&["gate-schedule-plan"]);
+    gate.extend(gate_entry(home));
+    let gate: Vec<&str> = gate.iter().map(String::as_str).collect();
+    let agents = agents_str(package);
+    let registered = home.project(PROJECT_ID);
+    let registered = registered.to_str().unwrap();
+    for args in [
+        &["update"][..],
+        &["update-plan", &h, &package_dir],
+        &["bin-names-plan", "--home", &h],
+        &["agents-home-plan", &h, &package_dir, &agents],
+        &["home-style-plan", &h, &package_dir],
+        &["home-routing-plan", &h, &package_dir],
+        &gate,
+        &["key-import-plan", "glm", "--shared"],
+        &["cleanup-plan", &h, &package_dir],
+        &["home-retire-plan", "--home", &h],
+        &["home-state-plan", "--home", &h],
+        &["home-archive-plan", "--home", &h],
+        &["tidy-plan", &h],
+        &["tidy-inventory", &h],
+        &["recovery-plan", &h],
+        &["ledger-register-plan", registered],
+        &["ledger-status", registered],
+        &["key-status", "glm", "--shared"],
+        &["key-remove", "glm", "--shared"],
+    ] {
+        cases.push(asked(home, args));
+    }
+
+    let store = store_project(home, "preview", false);
+    let s = store.to_str().unwrap();
+    let profile = fs::read_to_string(store.join(state).join("project.yaml")).unwrap();
+    for (plan, _, request) in project_changes() {
+        let mut case = asked(home, &[plan, s]);
+        case.stdin = Some(request.map_or_else(|| profile.clone(), |r| r.to_string()));
+        cases.push(case);
+    }
+    let mut settings = asked(home, &["claude-settings-plan", s]);
+    settings.stdin = Some(json!({"outputStyle": "MoAI-Style"}).to_string());
+    cases.push(settings);
+    for launch in [&["cc", "--dry-run"][..], &["cc", "-l", "--dry-run"]] {
+        let mut case = asked(home, &[]);
+        launcher_inputs(home, &mut case);
+        case.set(launch);
+        cases.push(case);
+    }
+    for args in [
+        &["project-update-plan", s][..],
+        &["secret-deny-plan", s],
+        &["hooks-plan", s, "--host", "claude"],
+        &["go-hooks-plan", s],
+        &["go-settings-plan", s],
+        &["go-state-plan", s],
+        &["card", "orchestrate", "plan", s],
+    ] {
+        cases.push(asked(home, args));
+    }
+    let mut skill = asked(home, &["project-skill-plan", s]);
+    skill.stdin = Some(
+        json!({"protocol_version": 1, "opt_in": true, "project_root": "ignored", "home": null,
+               "hosts": ["claude"], "source_dir": package_dir})
+        .to_string(),
+    );
+    cases.push(skill);
+    let mut import = asked(
+        home,
+        &[
+            "card-import-plan",
+            s,
+            "--from",
+            "github",
+            "--repo",
+            "acme/widgets",
+        ],
+    );
+    issue_host(&mut import);
+    cases.push(import);
+
+    let scoped = store_project(home, "preview-scoped", false);
+    let scoped_profile = scoped.join(state).join("project.yaml");
+    let mut value: Value = serde_json::from_slice(&fs::read(&scoped_profile).unwrap()).unwrap();
+    value["scopes"] = json!([{"name": "web", "paths": ["apps/web"]}]);
+    fs::write(&scoped_profile, value.to_string()).unwrap();
+    write(&scoped, "pnpm-lock.yaml", "");
+    write(&scoped, "apps/web/package.json", "{}");
+    cases.push(asked(
+        home,
+        &[
+            "worktree-install-plan",
+            scoped.to_str().unwrap(),
+            "--scope",
+            "web",
+        ],
+    ));
+
+    let outside = keep.folder();
+    let repo = outside.join("repo");
+    let git_profile = profile.replace("\"preview\"", "\"preview-git\"");
+    committed_repo(
+        home,
+        &repo,
+        &[
+            (format!("{state}/project.yaml"), git_profile.as_str()),
+            (format!("{state}/reports/sub/a.md"), "a"),
+            ("AGENTS.md".to_string(), "# Notes\n"),
+            ("AGENTS.local.md".to_string(), "mine\n"),
+        ],
+    );
+    let r = repo.to_str().unwrap();
+    for args in [
+        &["work-flow-plan", "--project", r][..],
+        &["agents-merge-plan", r],
+        &["claude-md-plan", r],
+        &["git-hooks-plan", r],
+        &["reports-move-plan", r],
+        &["layout-plan", r],
+        &["worktree-gc-plan", r, "--integration-ref", "integ"],
+        &["branch-gc-plan", r, "--integration-ref", "integ"],
+        &["optimize-plan", r, "--integration-ref", "integ"],
+        &["hygiene-plan", r, "--integration-ref", "integ"],
+        &["worktree-move-plan", r],
+        &["worktree-slot", "plan", "--project", r],
+        &["card", "guard-repoint", "--project", r],
+        &["baseline-inventory", r],
+    ] {
+        cases.push(asked(home, args));
+    }
+
+    let goal = outside.join("goal.json");
+    fs::write(
+        &goal,
+        json!({"schema_version": 1, "action": "set", "text": "Land the open cards",
+               "end_condition": "no startable card", "exclusions": [], "source": "user"})
+        .to_string(),
+    )
+    .unwrap();
+    cases.push(asked(
+        home,
+        &["goal-plan", r, "--request", goal.to_str().unwrap()],
+    ));
+
+    let head = head_of(home, &repo);
+    let record = outside.join("record.json");
+    fs::write(
+        &record,
+        json!({"schema_version": 1,
+               "task_ref": {"provider": "github", "host": "github.com", "owner": "acme",
+                            "repo": "widgets", "repository_id": 101, "issue_id": 7001,
+                            "issue_number": 1},
+               "task_key": "aaaaaaaaaaaaaaaa", "logical_key": "06-C",
+               "owner": {"kind": "session", "id": "agent-1-0dd806"}, "epoch": 1,
+               "base_revision": head,
+               "worktree": {"common_dir": "/x/.git", "git_dir": "/x/.git", "path": "/x",
+                            "head": head},
+               "write_scope": ["src/worktree.rs"],
+               "spec_ref": {"id": "SPEC-RC1-06-C", "revision": "proposed", "digest": "sha256:abc"},
+               "comment_id": 6_721_450_649_i64,
+               "claim_token": "Moai-Claim: 1#6721450649",
+               "lease_until": "2026-11-08T15:25:00Z", "state": "running", "effects": [],
+               "last_observed_at": "2026-11-08T12:00:00Z"})
+        .to_string(),
+    )
+    .unwrap();
+    let comment = outside.join("comment.json");
+    fs::write(
+        &comment,
+        json!({"id": 6_721_450_649_i64,
+               "body": "> relay\n\nmoai-claim: session=agent-1-0dd806 epoch=1 \
+                        lease_until=2026-11-08T15:25:00Z"})
+        .to_string(),
+    )
+    .unwrap();
+    cases.push(asked(
+        home,
+        &[
+            "worktree-plan",
+            r,
+            "--branch-prefix",
+            "topic",
+            "--record",
+            record.to_str().unwrap(),
+            "--claim-comment",
+            comment.to_str().unwrap(),
+        ],
+    ));
+
+    let archive = outside.join("archive");
+    committed_repo(
+        home,
+        &archive,
+        &[(
+            format!("{state}/specs/SPEC-CLI/spec.md"),
+            "---\nstatus: completed\n---\n# SPEC-CLI\n",
+        )],
+    );
+    cases.push(asked(home, &["archive-plan", archive.to_str().unwrap()]));
+
+    let skill_file = ".claude/skills/moai-prj-demo/SKILL.md";
+    let body = "---\nname: moai-prj-demo\ndescription: demo\n---\n# Demo\n";
+    let improve = outside.join("improve");
+    write(&improve, skill_file, body);
+    write(
+        &improve,
+        &format!("{state}/manifests/generation.json"),
+        &json!({"owned_files": [{"path": skill_file, "kind": "x",
+                "section_id": "generation:project-skill:claude:demo",
+                "baseline_sha256": format!("{:x}", Sha256::digest(body.as_bytes()))}]})
+        .to_string(),
+    );
+    let item = json!({"op": "add", "id": "run-check", "rule": "Run the check first.",
+                      "reason": "A skipped check was claimed.", "source": ["note 1"]})
+    .to_string();
+    cases.push(asked(
+        home,
+        &[
+            "improve-plan",
+            improve.to_str().unwrap(),
+            "--target",
+            skill_file,
+            "--item",
+            &item,
+        ],
+    ));
+
+    let bare = outside.join("bare.git");
+    let work = outside.join("work-clone");
+    committed_repo(home, &work, &[("a.txt".to_string(), "a\n")]);
+    git(home, &work, &["switch", "-q", "-c", "issue/1-x"]);
+    write(&work, "x.txt", "x\n");
+    git(home, &work, &["add", "x.txt"]);
+    git(home, &work, &["commit", "-q", "-m", "head"]);
+    let pr_head = head_of(home, &work);
+    let (w, b) = (work.to_str().unwrap(), bare.to_str().unwrap());
+    git(home, &outside, &["clone", "-q", "--bare", w, b]);
+    let clone = outside.join("clone");
+    let c = clone.to_str().unwrap();
+    git(home, &outside, &["clone", "-q", b, c]);
+    let tmp_root = keep.folder();
+    cases.push(asked(
+        home,
+        &[
+            "audit-clone-plan",
+            c,
+            "--pr",
+            "1",
+            "--head",
+            &pr_head,
+            "--head-branch",
+            "issue/1-x",
+            "--base-branch",
+            "main",
+            "--tmp-root",
+            tmp_root.to_str().unwrap(),
+        ],
+    ));
+
+    let labelled = outside.join("labelled");
+    write(
+        &labelled,
+        ".github/moai/labels.yml",
+        "schema_version: 2\nlabels:\n- name: type:feature\n  color: a2eeef\n  \
+         description: New feature or behaviour\n",
+    );
+    let mut labels = asked(home, &["labels-plan", labelled.to_str().unwrap()]);
+    let gh = keep.folder().join("gh-stub");
+    common::write_executable(&gh, "#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n[]'\n");
+    labels
+        .envs
+        .push(("MOAI_FORGE_GH_BIN".to_string(), gh.display().to_string()));
+    labels.stdin =
+        Some(json!({"schema_version": 1, "owner": "acme", "repo": "widgets"}).to_string());
+    cases.push(labels);
+
+    let mut migration = asked(home, &[]);
+    let (tmp, synthetic, request) = synthetic_migration(&mut migration);
+    migration.set(&["migrate-plan", synthetic.to_str().unwrap()]);
+    migration
+        .envs
+        .push(("TMPDIR".to_string(), tmp.display().to_string()));
+    migration.stdin = Some(request.to_string());
+    cases.push(migration);
+
+    cases
+}
+
+/// The previews that read something in the HOME: it takes the earlier commands' writes while it
+/// is ready and is then turned into the refused generation, which keeps a state folder. Also
+/// returns the registered project and the folder of the moved project.
+fn previews_of_earlier_writes(
+    package: &Installed,
+    name: &str,
+) -> (TempHome, String, Vec<Case>, TempHome) {
+    let home = TempHome::new();
+    home.make_rust_generation();
+    let h = home_str(&home);
+    let project = register_ledger(&home, package);
+    let mut import = Case::new(&home);
+    import_command(&home, package, &mut import, &project);
+    let out = import.run(&home, package);
+    assert!(out.status.success(), "{}", said(&out));
+    let stamp = "20261129T000000Z";
+    write(
+        home.path(),
+        &format!(
+            "{MOAI_DIR}/{}/{stamp}/{}",
+            moai_cli::update_cleanup::ARCHIVE_DIR,
+            moai_cli::update_cleanup::RECEIPT
+        ),
+        r#"{"schema_version": 1, "operation": "cleanup", "items": []}"#,
+    );
+
+    let mut migration = asked(&home, &[]);
+    let (tmp, synthetic, request) = synthetic_migration(&mut migration);
+    let m = synthetic.to_str().unwrap().to_string();
+    migration
+        .envs
+        .push(("TMPDIR".to_string(), tmp.display().to_string()));
+    migration.stdin = Some(request.to_string());
+    migration.set(&["migrate-plan", &m]);
+    let plan = envelope(migration.run(&home, package))["result"].clone();
+    let digest = text_of(&plan["plan_digest"]);
+    migration.stdin = Some(plan["plan"].to_string());
+    migration.set(&[
+        "migrate-apply",
+        &m,
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        APPROVAL,
+    ]);
+    let out = migration.run(&home, package);
+    assert!(out.status.success(), "{}", said(&out));
+    migration.stdin = None;
+    migration.set(&["migrate-recovery-plan", &m, "--backup", &digest]);
+
+    let go_project = go_project_home();
+    let g = home_str(&go_project);
+    let plan = result_of(&home, &package.exe, &["go-state-plan", &g]);
+    let applied = result_of(
+        &home,
+        &package.exe,
+        &[
+            "go-state-apply",
+            &g,
+            "--plan-digest",
+            &text_of(&plan["plan_digest"]),
+            "--permission-reference",
+            PERMISSION,
+        ],
+    );
+    let backup = text_of(&applied["backup"]);
+
+    turn_refused(&home, name);
+    let mut summary = asked(
+        &home,
+        &[
+            "card-summary-plan",
+            &project,
+            "--card",
+            "C-1",
+            "--to",
+            "github",
+        ],
+    );
+    issue_host(&mut summary);
+    let cases = vec![
+        asked(&home, &["cleanup-revert-plan", &h, "--stamp", stamp]),
+        asked(&home, &["go-state-revert-plan", &g, "--backup", &backup]),
+        migration,
+        summary,
+        asked(&home, &["card", "orchestrate", "plan", &project]),
+        asked(&home, &["tidy-plan", &h]),
+        asked(&home, &["tidy-inventory", &h]),
+    ];
+    (home, project, cases, go_project)
+}
+
+/// The two ledger exceptions of AC-5: the ledger answers with its own refusal. Called after the
+/// other previews ran, because the recovery's fixture damages the ledger.
+fn ledger_exceptions(home: &TempHome, project: &str) -> [Case; 2] {
+    let mut kept = Case::new(home);
+    let source = ledger_copy(home, &mut kept);
+    let mut recover = asked(
+        home,
+        &[
+            "ledger-recover-plan",
+            project,
+            "--source",
+            &source,
+            "--now",
+            ROW_TIME,
+        ],
+    );
+    recover.kept.append(&mut kept.kept);
+    let sweep = asked(
+        home,
+        &[
+            "card",
+            "sweep",
+            "--dry-run",
+            "--by",
+            "leader",
+            "--project",
+            project,
+        ],
+    );
+    [recover, sweep]
+}
+
+/// What is wrong with a preview that had to answer and leave the HOME alone.
+fn preview_problems(home: &TempHome, package: &Installed, name: &str, case: &Case) -> Vec<String> {
+    let words = command_words(case);
+    let mut problems = Vec::new();
+    let before = home.snapshot();
+    let out = case.run(home, package);
+    if !out.status.success() {
+        let shown: String = said(&out).chars().take(400).collect();
+        problems.push(format!("{name} {words}: {}", shown.trim()));
+    }
+    if home.snapshot() != before {
+        problems.push(format!("{name} {words}: the HOME changed"));
+    }
+    problems
+}
+
+/// What is wrong with a preview of [`UNANSWERED`]: it must still say the same and leave the
+/// HOME alone.
+fn unanswered_problems(
+    home: &TempHome,
+    package: &Installed,
+    name: &str,
+    case: &Case,
+    said_before: &str,
+) -> Vec<String> {
+    let before = home.snapshot();
+    let out = case.run(home, package);
+    refusal_problems(home, &before, &out, said_before)
+        .into_iter()
+        .map(|p| format!("{name} {}: {p}", command_words(case)))
+        .collect()
+}
+
+/// AC-5: the plan, preview and read-only commands still answer on a refused HOME and leave it
+/// as it was. The approved exceptions are `ledger-recover-plan`, `card sweep --dry-run` and the
+/// rows of [`UNANSWERED`].
 #[test]
 fn plan_and_preview_commands_still_answer_on_a_refused_home() {
     let package = installed();
-    let p = package_str(&package);
-    let agents = agents_str(&package);
     let mut failures: Vec<String> = Vec::new();
     for (name, make) in REFUSED {
         let home = refused_home(name, make);
-        let h = home_str(&home);
-        let project = home.project(PROJECT_ID).to_str().unwrap().to_string();
         legacy_key(&home, HOME_STATE_DIR);
+        let mut keep = Case::new(&home);
+        let cases = previews(&home, &package, &mut keep);
         assert_eq!(classify_home(home.path()).generation, name);
-        let mut gate = strings(&["gate-schedule-plan"]);
-        gate.extend(gate_entry(&home));
-        let calls: Vec<Vec<String>> = vec![
-            strings(&["update"]),
-            strings(&["update-plan", &h, &p]),
-            strings(&["bin-names-plan", "--home", &h]),
-            strings(&["agents-home-plan", &h, &p, &agents]),
-            strings(&["home-style-plan", &h, &p]),
-            strings(&["home-routing-plan", &h, &p]),
-            gate,
-            strings(&["key-import-plan", "glm", "--shared"]),
-            strings(&["cleanup-plan", &h, &p]),
-            strings(&["home-retire-plan", "--home", &h]),
-            strings(&["ledger-register-plan", &project]),
-            strings(&["ledger-status", &project]),
-            strings(&["key-status", "glm", "--shared"]),
-            strings(&["key-remove", "glm", "--shared"]),
-        ];
-        for call in calls {
-            let args: Vec<&str> = call.iter().map(String::as_str).collect();
-            let before = home.snapshot();
-            let out = run(&home, &package.exe, &args, None);
-            if !out.status.success() {
-                failures.push(format!("{name} {}: {}", args[0], said(&out)));
-            }
-            if home.snapshot() != before {
-                failures.push(format!("{name} {}: the HOME changed", args[0]));
+        for case in &cases {
+            let words = command_words(case);
+            let unanswered = UNANSWERED
+                .iter()
+                .find(|(g, command, _)| *g == name && *command == words);
+            failures.extend(match unanswered {
+                Some((_, _, text)) => unanswered_problems(&home, &package, name, case, text),
+                None => preview_problems(&home, &package, name, case),
+            });
+        }
+
+        let (turned, project, cases, _moved) = previews_of_earlier_writes(&package, name);
+        for case in &cases {
+            failures.extend(preview_problems(&turned, &package, name, case));
+        }
+        let expected = ledger_refusal(&turned, name);
+        for case in &ledger_exceptions(&turned, &project) {
+            let before = turned.snapshot();
+            let out = case.run(&turned, &package);
+            for problem in ledger_refusal_problems(&turned, &before, &out, &expected) {
+                failures.push(format!("{name} {}: {problem}", command_words(case)));
             }
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // A ready HOME without a state folder gets the same answer from the tidy previews, so that
+    // answer is not the write check's.
+    let none = TempHome::new();
+    let h = home_str(&none);
+    for command in ["tidy-plan", "tidy-inventory"] {
+        let case = asked(&none, &[command, &h]);
+        failures.extend(unanswered_problems(
+            &none, &package, "none", &case, NO_FOLDER,
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "{} problems:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 /// AC-6: the clean-up step of a Go HOME runs, and the key command passes after it.
@@ -1598,13 +2162,24 @@ fn a_ready_home_is_written_as_before_by_every_listed_command() {
     let mut failures: Vec<String> = Vec::new();
     let mut labels = PLAIN_ROWS.to_vec();
     labels.extend(["models stage", "star-ask --dismiss", "card add"]);
+    labels.extend(SLICE4_ROWS);
+    labels.extend(LEDGER_ROWS);
+    labels.extend(["hook receipt", "edit diagnostics"]);
     for (name, make) in READY {
         for label in &labels {
             let home = TempHome::new();
             make(&home);
             assert_eq!(classify_home(home.path()).generation, name);
             let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                ready_row(label, &home, &package)
+                if SLICE4_ROWS.contains(label) || LEDGER_ROWS.contains(label) {
+                    ready_slice4_row(label, &home, &package)
+                } else if *label == "hook receipt" {
+                    ready_hook_receipt(&home)
+                } else if *label == "edit diagnostics" {
+                    ready_edit_diagnostics(&home)
+                } else {
+                    ready_row(label, &home, &package)
+                }
             }));
             match done {
                 Ok(Ok(())) => {}
@@ -1621,7 +2196,8 @@ fn a_ready_home_is_written_as_before_by_every_listed_command() {
     );
 }
 
-/// AC-8: the two older refusals keep their exact text on the four refused generations.
+/// AC-8: the two older refusals keep their exact text on the four refused generations; the
+/// ledger's sentence is followed by the check's own line (REQ-27).
 #[test]
 fn the_four_existing_refusals_keep_their_exact_text() {
     for (name, make) in REFUSED {
@@ -1637,14 +2213,7 @@ fn the_four_existing_refusals_keep_their_exact_text() {
             "{name}"
         );
         let ledger = moai_cli::ledger::register(home.path(), PROJECT_ID).unwrap_err();
-        assert_eq!(
-            ledger.to_string(),
-            format!(
-                "ledger blocked: home_not_ready: ~/{MOAI_DIR} is `{name}`; \
-                 the ledger waits for the HOME move"
-            ),
-            "{name}"
-        );
+        assert_eq!(ledger.to_string(), ledger_refusal(&home, name), "{name}");
         assert_eq!(home.snapshot(), before, "{name}: nothing was written");
     }
 }
@@ -1885,4 +2454,2626 @@ fn each_refuse_reason_names_what_to_fix_and_the_fix_clears_it() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// Revision 6 and slice 4 of SPEC-20261127-home-write-check: the ledger's added line, the
+// remaining writers of HOME, and the dangerous path.
+
+/// The slice-4 commands that answer a refused HOME with the check's own text.
+const SLICE4_ROWS: [&str; 9] = [
+    "build-number next",
+    "hygiene-apply",
+    "reports-move-apply",
+    "recovery-apply",
+    "home-archive-apply",
+    "home-archive-revert",
+    "layout-apply",
+    "cc -l",
+    "cc -a",
+];
+
+/// The ledger writers with no row of their own before: the ledger's sentence, then the check's
+/// text.
+const LEDGER_ROWS: [&str; 3] = [
+    "card-import-apply",
+    "ledger-register-apply",
+    "ledger-recover-apply",
+];
+
+/// The time the archive and ledger recovery rows name.
+const ROW_TIME: &str = "2026-11-23T12:00:00Z";
+/// A digest of the right shape that no plan has.
+const NO_DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// The ledger's refusal of a HOME that is not ready: its sentence, then the check's text.
+fn ledger_refusal(home: &TempHome, generation: &str) -> String {
+    format!(
+        "ledger blocked: home_not_ready: ~/{MOAI_DIR} is `{generation}`; \
+         the ledger waits for the HOME move\n{}",
+        refusal_of(home)
+    )
+}
+
+/// What is wrong with a refused ledger write: it exits non-zero, its message holds `expected`
+/// and the HOME is unchanged.
+fn ledger_refusal_problems(
+    home: &TempHome,
+    before: &[common::home::Entry],
+    out: &Output,
+    expected: &str,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if out.status.success() {
+        problems.push("exit 0".to_string());
+    }
+    let answer = serde_json::from_slice::<Value>(&out.stdout).unwrap_or(Value::Null);
+    if !answer["error"]["message"]
+        .as_str()
+        .is_some_and(|m| m.contains(expected))
+    {
+        let shown: String = said(out).chars().take(400).collect();
+        problems.push(format!("no ledger refusal: {}", shown.trim()));
+    }
+    if home.snapshot() != before {
+        problems.push("HOME changed".to_string());
+    }
+    problems
+}
+
+/// Turns a HOME of this generation into one of the four refused generations by adding what that
+/// generation is judged by; what a fixture wrote before stays.
+fn turn_refused(home: &TempHome, name: &str) {
+    let marker = home.path().join(MOAI_DIR).join(RUST_MARKER);
+    match name {
+        "go" | "mixed" => {
+            write(
+                home.path(),
+                &format!("{MOAI_DIR}/user-assets.json"),
+                r#"{"schema_version": 1, "files": {}}"#,
+            );
+            if name == "go" {
+                fs::remove_file(marker).unwrap();
+            }
+        }
+        "interrupted" => {
+            // A marker of this generation outweighs the record of an unfinished move.
+            fs::remove_file(marker).unwrap();
+            unfinished_move_record(home);
+        }
+        _ => newer_marker(home),
+    }
+    assert_eq!(classify_home(home.path()).generation, name);
+}
+
+/// A command of a slice-4 row with the folder it runs from, its extra environment and the
+/// temporary folders its inputs live in, which are outside the HOME.
+struct Case {
+    args: Vec<String>,
+    stdin: Option<String>,
+    cwd: PathBuf,
+    envs: Vec<(String, String)>,
+    kept: Vec<TempDir>,
+}
+
+impl Case {
+    fn new(home: &TempHome) -> Case {
+        let (name, value) = common::process_table();
+        Case {
+            args: Vec::new(),
+            stdin: None,
+            cwd: home.path().to_path_buf(),
+            envs: vec![(name.to_string(), value.to_string())],
+            kept: Vec::new(),
+        }
+    }
+
+    /// A temporary folder that lives as long as the case.
+    fn folder(&mut self) -> PathBuf {
+        let tmp = tempfile::Builder::new()
+            .prefix("moai-test-host-")
+            .tempdir()
+            .unwrap();
+        let path = fs::canonicalize(tmp.path()).unwrap();
+        self.kept.push(tmp);
+        path
+    }
+
+    fn set(&mut self, args: &[&str]) {
+        self.args = strings(args);
+    }
+
+    fn command(&self, home: &TempHome, exe: &Path, args: &[&str]) -> std::process::Command {
+        let mut cmd = home.command_for(exe, args);
+        cmd.env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .envs(self.envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .current_dir(&self.cwd);
+        cmd
+    }
+
+    /// Any other command of the same package in the same surroundings, for a fixture.
+    fn ask(&self, home: &TempHome, package: &Installed, args: &[&str]) -> Output {
+        self.command(home, &package.exe, args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, home: &TempHome, package: &Installed) -> Output {
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        let mut child = self
+            .command(home, &package.exe, &args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        if let Some(text) = &self.stdin {
+            let _ = pipe.write_all(text.as_bytes());
+        }
+        drop(pipe);
+        child.wait_with_output().unwrap()
+    }
+
+    /// The `plan_digest` of a preview, or a digest no plan has where the preview does not
+    /// answer on this HOME.
+    fn digest_of(&self, home: &TempHome, package: &Installed, preview: &[&str]) -> String {
+        let out = self.ask(home, package, preview);
+        serde_json::from_slice::<Value>(&out.stdout)
+            .ok()
+            .and_then(|v| v["result"]["plan_digest"].as_str().map(str::to_string))
+            .unwrap_or_else(|| NO_DIGEST.to_string())
+    }
+
+    /// The file the stub host leaves when a launcher row starts it.
+    fn host_marker(&self) -> Option<PathBuf> {
+        self.envs
+            .iter()
+            .find(|(k, _)| k == "MOAI_TEST_HOST_MARKER")
+            .map(|(_, v)| PathBuf::from(v))
+    }
+}
+
+/// A repository with one commit and one merged, clean worktree beside it, and a temporary folder
+/// with one tagged build output: what the hygiene apply moves into the HOME.
+fn hygiene_inputs(home: &TempHome, case: &mut Case) -> (PathBuf, PathBuf) {
+    let root = case.folder();
+    let repo = root.join("repo");
+    let tmp = root.join("tmp");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(tmp.join("build-idle/debug/deps")).unwrap();
+    git(home, &repo, &["init", "-q", "-b", "main"]);
+    git(
+        home,
+        &repo,
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    let worktree = root.join("wt-merged");
+    git(
+        home,
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "merged",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    fs::write(
+        tmp.join("build-idle/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    fs::write(tmp.join("build-idle/debug/deps/lib.rlib"), [7u8; 4096]).unwrap();
+    (repo, tmp)
+}
+
+/// A repository with one untracked report file in the earlier project folder.
+fn report_repo(home: &TempHome, case: &mut Case) -> PathBuf {
+    let repo = case.folder();
+    git(home, &repo, &["init", "-q", "-b", "main"]);
+    git(
+        home,
+        &repo,
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    write(
+        &repo,
+        &format!("{}/reports/sub/a.md", moai_cli::PROJECT_STATE_DIR),
+        "a",
+    );
+    repo
+}
+
+/// A git project with a profile and one receipt file: what the layout apply copies to the HOME.
+fn layout_project(home: &TempHome, case: &mut Case) -> PathBuf {
+    let project = case.folder();
+    git(home, &project, &["init", "-q", "-b", "main"]);
+    write(
+        &project,
+        &format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR),
+        &format!(
+            r#"{{"schema_version": 1, "project_id": "{PROJECT_ID}", "purpose": "layout fixture", "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"]}}"#
+        ),
+    );
+    write(
+        &project,
+        &format!("{}/receipts/req-1.json", moai_cli::PROJECT_STATE_DIR),
+        "{\"r\":1}",
+    );
+    // The apply locks the claim journal; without the folder that lock changes the plan.
+    fs::create_dir_all(
+        project
+            .join(".git")
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("claims"),
+    )
+    .unwrap();
+    project
+}
+
+/// An initialized git project outside the HOME and a stub `claude` on PATH, so that a launcher
+/// row starts no real host.
+fn launcher_inputs(home: &TempHome, case: &mut Case) {
+    let project = case.folder();
+    git(home, &project, &["init", "-q"]);
+    let settings = moai_cli::state_root::path(&project, "project.yaml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, "{}\n").unwrap();
+    stub_host(case, project);
+}
+
+/// A launcher case in `project`, left as it is: the host is a stub that notes that it started.
+fn stub_host(case: &mut Case, project: PathBuf) {
+    let bin = case.folder();
+    common::write_executable(
+        &bin.join("claude"),
+        "#!/bin/sh\nprintf started > \"$MOAI_TEST_HOST_MARKER\"\nexit 0\n",
+    );
+    case.envs.extend([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        ),
+        (
+            "MOAI_TEST_HOST_MARKER".to_string(),
+            project.join("host-started").display().to_string(),
+        ),
+        (
+            "ANTHROPIC_AUTH_TOKEN".to_string(),
+            "moai-test-dummy-not-real".to_string(),
+        ),
+    ]);
+    case.cwd = project;
+}
+
+/// A project whose build number the command records in the HOME. The project's state folder is
+/// made only where `with_record_folder` says the HOME keeps its generation with it.
+fn build_number_inputs(home: &TempHome, case: &mut Case, with_record_folder: bool) -> PathBuf {
+    let project = case.folder();
+    write(
+        &project,
+        &format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR),
+        &format!("{{\"schema_version\":2,\"project_id\":\"{PROJECT_ID}\"}}\n"),
+    );
+    fs::write(project.join("HEADVER"), "4\n").unwrap();
+    if with_record_folder {
+        let record = moai_cli::ledger::location::project_dir(home.path(), PROJECT_ID).unwrap();
+        fs::create_dir_all(record).unwrap();
+    }
+    project
+}
+
+/// An installed Claude package at v1 whose next apply stopped midway: the file already holds the
+/// new bytes and the receipt is still pending. Returns the installed file.
+fn crashed_install(home: &TempHome, package: &Installed, case: &mut Case) -> PathBuf {
+    const OLD: &str = "---\nname: moai\ndescription: fixture package\n---\n# MoAI\nbody v1\n";
+    const NEW: &str = "---\nname: moai\ndescription: fixture package\n---\n# MoAI\nbody v2\n";
+    let stage = case.folder();
+    fs::write(stage.join("SKILL.md"), OLD).unwrap();
+    let h = home_str(home);
+    let s = stage.to_str().unwrap();
+    let plan = result_of(home, &package.exe, &["update-plan", &h, s]);
+    let digest = text_of(&plan["plan_digest"]);
+    let applied = envelope(run(
+        home,
+        &package.exe,
+        &[
+            "update-apply",
+            &h,
+            s,
+            "--plan-digest",
+            &digest,
+            "--permission-reference",
+            APPROVAL,
+        ],
+        Some(&plan.to_string()),
+    ));
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    let installed = home.path().join(".claude/skills/moai/SKILL.md");
+    let hosts: Vec<PathBuf> = fs::read_dir(home_root::path(home.path()).join("installations"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("hosts/moai/claude.json"))
+        .filter(|p| p.is_file())
+        .collect();
+    assert_eq!(hosts.len(), 1, "{hosts:?}");
+    let mut receipt: Value = serde_json::from_slice(&fs::read(&hosts[0]).unwrap()).unwrap();
+    receipt["status"] = json!("pending");
+    receipt["operation"] = json!("update.apply");
+    receipt["finished_at"] = Value::Null;
+    receipt["version_before"] = receipt["package_version"].clone();
+    receipt["entries"] = json!([{
+        "path": "SKILL.md", "action": "update",
+        "before_sha256": moai_cli::digest(OLD.as_bytes()),
+        "after_sha256": moai_cli::digest(NEW.as_bytes()),
+        "published": true, "error": null
+    }]);
+    fs::write(&hosts[0], serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
+    // The copy of the earlier bytes the recovery restores from.
+    let digest = moai_cli::digest(OLD.as_bytes());
+    let known = hosts[0].with_extension("").join("known-good");
+    fs::create_dir_all(&known).unwrap();
+    fs::write(known.join(digest.trim_start_matches("sha256:")), OLD).unwrap();
+    fs::write(&installed, NEW).unwrap();
+    installed
+}
+
+/// The `recovery-apply` command for the preview of this HOME, the plan on stdin. Where the
+/// preview does not answer, a plan of a clean HOME stands in.
+fn recovery_command(home: &TempHome, package: &Installed, case: &mut Case) {
+    let h = home_str(home);
+    let preview = |home: &TempHome| {
+        let h = home_str(home);
+        serde_json::from_slice::<Value>(
+            &run(home, &package.exe, &["recovery-plan", &h], None).stdout,
+        )
+        .ok()
+        .map(|v| v["result"].clone())
+        .filter(|r| r.is_object())
+    };
+    let plan = preview(home)
+        .or_else(|| preview(&TempHome::new()))
+        .expect("recovery-plan answers on a clean HOME");
+    case.set(&[
+        "recovery-apply",
+        &h,
+        "--plan-digest",
+        &text_of(&plan["plan_digest"]),
+        "--permission-reference",
+        APPROVAL,
+    ]);
+    case.stdin = Some(plan.to_string());
+}
+
+/// The `home-archive-apply` command for the preview of this HOME.
+fn archive_command(home: &TempHome, package: &Installed, case: &mut Case) {
+    let h = home_str(home);
+    let digest = case.digest_of(
+        home,
+        package,
+        &["home-archive-plan", "--home", &h, "--now", ROW_TIME],
+    );
+    case.set(&[
+        "home-archive-apply",
+        "--home",
+        &h,
+        "--now",
+        ROW_TIME,
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        APPROVAL,
+    ]);
+}
+
+fn earlier_file(home: &TempHome) {
+    write(home.path(), &format!("{HOME_STATE_DIR}/note.txt"), "mine\n");
+}
+
+/// A stub `gh` outside the HOME that serves one open issue with an acceptance table.
+fn issue_host(case: &mut Case) {
+    let dir = case.folder();
+    let issues = json!([{
+        "number": 1, "title": "Add login",
+        "body": "Why\n\n| # | criterion | check |\n|---|---|---|\n| AC1 | it works | run it |\n",
+        "labels": [], "user": {"login": "alice"}, "author_association": "OWNER",
+        "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z"
+    }]);
+    fs::write(dir.join("issues.json"), issues.to_string()).unwrap();
+    let gh = dir.join("gh-stub");
+    common::write_executable(
+        &gh,
+        &format!(
+            "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\ncase \"$last\" in\n\
+             */issues/*/comments*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[]';;\n\
+             *issues?state=open*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat '{dir}/issues.json';;\n\
+             *) printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{{}}'; exit 1;;\nesac\n",
+            dir = dir.display()
+        ),
+    );
+    case.envs
+        .push(("MOAI_FORGE_GH_BIN".to_string(), gh.display().to_string()));
+}
+
+fn import_command(home: &TempHome, package: &Installed, case: &mut Case, project: &str) {
+    issue_host(case);
+    let source = ["--from", "github", "--repo", "acme/widgets"];
+    let mut preview = vec!["card-import-plan", project];
+    preview.extend(source);
+    let digest = case.digest_of(home, package, &preview);
+    let mut args = vec!["card-import-apply", project];
+    args.extend(source);
+    args.extend(["--plan-digest", &digest, "--permission-reference", APPROVAL]);
+    case.set(&args);
+}
+
+fn register_command(home: &TempHome, package: &Installed, case: &mut Case, project: &str) {
+    let digest = case.digest_of(home, package, &["ledger-register-plan", project]);
+    case.set(&[
+        "ledger-register-apply",
+        project,
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        APPROVAL,
+    ]);
+}
+
+/// A copy of the registered ledger of `PROJECT_ID`, outside the HOME; the ledger itself is then
+/// damaged, which is what a recovery is for. Without a ledger the copy names no file.
+fn ledger_copy(home: &TempHome, case: &mut Case) -> String {
+    let copy = case.folder().join("ledger-copy.db");
+    let ledger = moai_cli::ledger::ledger_path(home.path(), PROJECT_ID).unwrap();
+    if ledger.is_file() {
+        fs::copy(&ledger, &copy).unwrap();
+        let mut file = fs::OpenOptions::new().write(true).open(&ledger).unwrap();
+        file.write_all(b"NOT A DATABASE!!").unwrap();
+    }
+    copy.display().to_string()
+}
+
+fn recover_command(home: &TempHome, package: &Installed, case: &mut Case, project: &str) {
+    let source = ledger_copy(home, case);
+    let inputs = ["--source", source.as_str(), "--now", ROW_TIME];
+    let mut preview = vec!["ledger-recover-plan", project];
+    preview.extend(inputs);
+    let digest = case.digest_of(home, package, &preview);
+    let mut args = vec!["ledger-recover-apply", project];
+    args.extend(inputs);
+    args.extend(["--plan-digest", &digest, "--permission-reference", APPROVAL]);
+    case.set(&args);
+}
+
+/// A slice-4 or ledger row on a refused HOME. What the command would write is there, so that a
+/// run without the check changes something. Two rows need the HOME to have taken a write first;
+/// they start from a HOME of this generation and turn it into the refused one.
+fn refused_case(label: &str, name: &str, make: Fixture, package: &Installed) -> (TempHome, Case) {
+    if matches!(label, "home-archive-revert" | "ledger-recover-apply") {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let mut case = Case::new(&home);
+        if label == "home-archive-revert" {
+            earlier_file(&home);
+            archive_command(&home, package, &mut case);
+            let out = case.run(&home, package);
+            assert!(out.status.success(), "{}", said(&out));
+            turn_refused(&home, name);
+            case.set(&[
+                "home-archive-revert",
+                "--home",
+                &home_str(&home),
+                "--permission-reference",
+                APPROVAL,
+            ]);
+        } else {
+            let project = register_ledger(&home, package);
+            recover_command(&home, package, &mut case, &project);
+            turn_refused(&home, name);
+        }
+        return (home, case);
+    }
+    let home = refused_home(name, make);
+    let mut case = Case::new(&home);
+    let h = home_str(&home);
+    match label {
+        "build-number next" => {
+            let record = matches!(name, "go" | "mixed");
+            let project = build_number_inputs(&home, &mut case, record);
+            case.set(&[
+                "build-number",
+                "next",
+                "--project",
+                project.to_str().unwrap(),
+                "--home",
+                &h,
+            ]);
+        }
+        "hygiene-apply" => {
+            let (repo, tmp) = hygiene_inputs(&home, &mut case);
+            hygiene_command(&home, package, &mut case, &repo, &tmp);
+        }
+        "reports-move-apply" => {
+            let repo = report_repo(&home, &mut case);
+            reports_command(&home, package, &mut case, &repo);
+        }
+        "recovery-apply" => recovery_command(&home, package, &mut case),
+        "home-archive-apply" => {
+            earlier_file(&home);
+            archive_command(&home, package, &mut case);
+        }
+        "layout-apply" => {
+            let project = layout_project(&home, &mut case);
+            layout_command(&home, package, &mut case, &project);
+        }
+        "cc -l" | "cc -a" => {
+            launcher_inputs(&home, &mut case);
+            case.set(&["cc", &label[3..]]);
+        }
+        "card-import-apply" => {
+            let project = home.project(PROJECT_ID);
+            import_command(&home, package, &mut case, project.to_str().unwrap());
+        }
+        "ledger-register-apply" => {
+            let project = home.project(PROJECT_ID);
+            register_command(&home, package, &mut case, project.to_str().unwrap());
+        }
+        other => panic!("no such row: {other}"),
+    }
+    (home, case)
+}
+
+fn hygiene_command(home: &TempHome, package: &Installed, case: &mut Case, repo: &Path, tmp: &Path) {
+    let later = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 30 * 86_400;
+    let later = later.to_string();
+    let inputs = [
+        repo.to_str().unwrap(),
+        "--integration-ref",
+        "main",
+        "--tmp",
+        tmp.to_str().unwrap(),
+        "--now",
+        &later,
+    ];
+    let mut preview = vec!["hygiene-plan"];
+    preview.extend(inputs);
+    let digest = case.digest_of(home, package, &preview);
+    let mut args = vec!["hygiene-apply"];
+    args.extend(inputs);
+    args.extend(["--plan-digest", &digest, "--permission-reference", APPROVAL]);
+    case.set(&args);
+}
+
+fn reports_command(home: &TempHome, package: &Installed, case: &mut Case, repo: &Path) {
+    let project = repo.to_str().unwrap();
+    let preview = |home: &TempHome, case: &Case| {
+        let out = case.ask(home, package, &["reports-move-plan", project]);
+        serde_json::from_slice::<Value>(&out.stdout)
+            .ok()
+            .map(|v| v["result"].clone())
+            .filter(|r| r.is_object())
+    };
+    let plan = preview(home, case)
+        .or_else(|| preview(&TempHome::new(), case))
+        .expect("reports-move-plan answers on a clean HOME");
+    case.set(&[
+        "reports-move-apply",
+        project,
+        "--plan-digest",
+        &text_of(&plan["plan_digest"]),
+        "--permission-reference",
+        APPROVAL,
+    ]);
+    case.stdin = Some(plan.to_string());
+}
+
+fn layout_command(home: &TempHome, package: &Installed, case: &mut Case, project: &Path) {
+    let project = project.to_str().unwrap();
+    let digest = case.digest_of(home, package, &["layout-plan", project]);
+    case.set(&[
+        "layout-apply",
+        project,
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        APPROVAL,
+    ]);
+}
+
+/// AC-7 for one slice-4 or ledger row on a ready HOME: the command exits and writes as it did
+/// before the check. An `unknown` HOME holds entries this generation did not make, so the ledger
+/// is never registered there and the ledger rows stay refused by their own answers.
+fn ready_slice4_row(label: &str, home: &TempHome, package: &Installed) -> Result<(), String> {
+    let expect = |ok: bool, what: &str| {
+        if ok {
+            Ok(())
+        } else {
+            Err(what.to_string())
+        }
+    };
+    let h = home_str(home);
+    let mut case = Case::new(home);
+    let unknown = classify_home(home.path()).generation == "unknown";
+    // What to look at after the command, filled by the row's fixture.
+    let mut watched = PathBuf::new();
+    match label {
+        "build-number next" => {
+            let project = build_number_inputs(home, &mut case, true);
+            watched = moai_cli::ledger::location::project_dir(home.path(), PROJECT_ID)
+                .unwrap()
+                .join("build-number.log");
+            case.set(&[
+                "build-number",
+                "next",
+                "--project",
+                project.to_str().unwrap(),
+                "--home",
+                &h,
+            ]);
+        }
+        "hygiene-apply" => {
+            let (repo, tmp) = hygiene_inputs(home, &mut case);
+            watched = tmp.join("build-idle");
+            hygiene_command(home, package, &mut case, &repo, &tmp);
+        }
+        "reports-move-apply" => {
+            let repo = report_repo(home, &mut case);
+            watched = repo
+                .join(moai_cli::PROJECT_STATE_DIR)
+                .join("reports/sub/a.md");
+            reports_command(home, package, &mut case, &repo);
+        }
+        "recovery-apply" => {
+            watched = crashed_install(home, package, &mut case);
+            recovery_command(home, package, &mut case);
+        }
+        "home-archive-apply" | "home-archive-revert" => {
+            earlier_file(home);
+            watched = home.path().join(HOME_STATE_DIR).join("note.txt");
+            archive_command(home, package, &mut case);
+            if label == "home-archive-revert" {
+                let out = case.run(home, package);
+                expect(out.status.success() && !watched.exists(), &said(&out))?;
+                case.set(&[
+                    "home-archive-revert",
+                    "--home",
+                    &h,
+                    "--permission-reference",
+                    APPROVAL,
+                ]);
+            }
+        }
+        "layout-apply" => {
+            let project = layout_project(home, &mut case);
+            layout_command(home, package, &mut case, &project);
+        }
+        "cc -l" | "cc -a" => {
+            launcher_inputs(home, &mut case);
+            case.set(&["cc", &label[3..]]);
+        }
+        "card-import-apply" => {
+            let project = if unknown {
+                home.project(PROJECT_ID).display().to_string()
+            } else {
+                register_ledger(home, package)
+            };
+            import_command(home, package, &mut case, &project);
+        }
+        "ledger-register-apply" => {
+            let project = home.project(PROJECT_ID).display().to_string();
+            watched = moai_cli::ledger::ledger_path(home.path(), PROJECT_ID).unwrap();
+            register_command(home, package, &mut case, &project);
+        }
+        "ledger-recover-apply" => {
+            let project = if unknown {
+                home.project(PROJECT_ID).display().to_string()
+            } else {
+                register_ledger(home, package)
+            };
+            recover_command(home, package, &mut case, &project);
+        }
+        other => return Err(format!("no expectation for {other}")),
+    }
+
+    let before = home.snapshot();
+    let out = case.run(home, package);
+    if said(&out).contains("Nothing was written.") {
+        return Err(format!("refused: {}", said(&out)));
+    }
+    if unknown && LEDGER_ROWS.contains(&label) {
+        expect(
+            !out.status.success(),
+            &format!("passed without a ledger: {}", said(&out)),
+        )?;
+        return expect(home.snapshot() == before, "the HOME changed");
+    }
+    expect(
+        out.status.success(),
+        &format!("non-zero exit: {}", said(&out)),
+    )?;
+    match label {
+        "cc -l" | "cc -a" => {
+            expect(
+                case.host_marker().is_some_and(|m| m.is_file()),
+                "the host did not start",
+            )?;
+            let names = moai_cli::home_workdir::root(home.path()).join("session-names");
+            expect(
+                fs::read_dir(names).map(|d| d.count()).unwrap_or(0) == 1,
+                "no machine name lock",
+            )
+        }
+        _ => {
+            let result = serde_json::from_slice::<Value>(&out.stdout)
+                .map_err(|_| format!("no JSON answer: {}", said(&out)))?["result"]
+                .clone();
+            let what = result.to_string();
+            match label {
+                "build-number next" => expect(
+                    result["recorded"] == json!(true) && watched.is_file(),
+                    &what,
+                ),
+                "hygiene-apply" => expect(!watched.exists(), &what),
+                "reports-move-apply" => {
+                    expect(result["moved"] == json!(1) && !watched.exists(), &what)
+                }
+                "recovery-apply" => expect(
+                    fs::read_to_string(&watched).is_ok_and(|t| t.ends_with("body v1\n")),
+                    &what,
+                ),
+                "home-archive-apply" => expect(!watched.exists(), &what),
+                "home-archive-revert" => expect(watched.is_file(), &what),
+                "layout-apply" => expect(result["switched"] == json!(true), &what),
+                "card-import-apply" => expect(
+                    home.snapshot() != before,
+                    &format!("nothing written: {what}"),
+                ),
+                "ledger-register-apply" => expect(watched.is_file(), &what),
+                "ledger-recover-apply" => expect(result["state"] == json!("applied"), &what),
+                other => Err(format!("no expectation for {other}")),
+            }
+        }
+    }
+}
+
+/// A git project with a fixed id outside the HOME, and a HOME that has the state folder the
+/// hooks write below.
+fn hook_project(home: &TempHome) -> (TempDir, PathBuf) {
+    fs::create_dir_all(fixture_state(home)).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = fs::canonicalize(tmp.path()).unwrap();
+    git(home, &project, &["init", "-q", "-b", "main"]);
+    write(&project, "src/a.rs", "fn main() {}\n");
+    let profile = moai_cli::state_root::path(&project, "project.yaml");
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    fs::write(
+        profile,
+        format!("{{\"schema_version\":2,\"project_id\":\"{PROJECT_ID}\"}}\n"),
+    )
+    .unwrap();
+    (tmp, project)
+}
+
+/// One hook event of the host, run in the project with this HOME.
+fn dispatch(home: &TempHome, project: &Path, event: &str, input: &Value) -> Output {
+    let mut child = home
+        .command(&["hook-dispatch", "--host", "claude", "--event", event])
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .current_dir(project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// A finished write of the session `s`, as the host reports it.
+fn written(project: &Path) -> Value {
+    json!({"session_id": "s", "hook_event_name": "PostToolUse", "tool_name": "Write",
+           "tool_use_id": "t", "tool_input": {"file_path": project.join("src/a.rs"), "content": "x"},
+           "tool_response": {}, "cwd": project})
+}
+
+const HOOK_LOG: &str = "hook-engine.jsonl";
+
+fn project_log(project: &Path) -> PathBuf {
+    moai_cli::state_root::path(project, "receipts").join(HOOK_LOG)
+}
+
+fn home_log(home: &TempHome) -> PathBuf {
+    home_root::path(home.path())
+        .join("projects")
+        .join(PROJECT_ID)
+        .join("receipts")
+        .join(HOOK_LOG)
+}
+
+fn kinds(log: &Path) -> Vec<String> {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["kind"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect()
+}
+
+/// D-8 on a refused HOME: the hook exits as before, the HOME is unchanged and the line is on the
+/// project side.
+fn hook_receipt_problems(home: &TempHome) -> Vec<String> {
+    let (_tmp, project) = hook_project(home);
+    let before = home.snapshot();
+    let out = dispatch(home, &project, "tool-observe", &written(&project));
+    let mut problems = Vec::new();
+    if !out.status.success() || !out.stdout.is_empty() {
+        problems.push(format!("the hook answered: {}", said(&out)));
+    }
+    if home.snapshot() != before {
+        problems.push("HOME changed".to_string());
+    }
+    if kinds(&project_log(&project)) != ["observe"] {
+        problems.push("no line on the project side".to_string());
+    }
+    problems
+}
+
+fn ready_hook_receipt(home: &TempHome) -> Result<(), String> {
+    let (_tmp, project) = hook_project(home);
+    let out = dispatch(home, &project, "tool-observe", &written(&project));
+    if !out.status.success() {
+        return Err(said(&out));
+    }
+    if kinds(&home_log(home)) != ["observe"] || project_log(&project).exists() {
+        return Err("the line is not on the HOME side".to_string());
+    }
+    Ok(())
+}
+
+/// Turns edit diagnostics on in this HOME with a checker outside it, and runs it for one edit.
+fn diagnose(home: &TempHome, project: &Path, before_run: &mut Vec<common::home::Entry>) -> Output {
+    let checker = project.join("checker.sh");
+    common::write_executable(
+        &checker,
+        "#!/bin/sh\nfor f; do file=\"$f\"; done\nprintf '%s:1:1: error: bad\\n' \"$file\"\nexit 1\n",
+    );
+    fs::write(
+        home_root::path(home.path()).join("hook-config.toml"),
+        format!(
+            "[hooks.edit_diagnostics]\nenabled = true\ncheckers = {{ rs = [{:?}] }}\n",
+            checker.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    *before_run = home.snapshot();
+    dispatch(home, project, "edit-diagnostics", &written(project))
+}
+
+fn edit_diagnostics_problems(home: &TempHome) -> Vec<String> {
+    let (_tmp, project) = hook_project(home);
+    let mut before = Vec::new();
+    let out = diagnose(home, &project, &mut before);
+    let mut problems = Vec::new();
+    if !out.status.success() || !said(&out).contains("1 diagnostic line(s)") {
+        problems.push(format!("the checker did not answer: {}", said(&out)));
+    }
+    if home.snapshot() != before {
+        problems.push("HOME changed".to_string());
+    }
+    problems
+}
+
+fn ready_edit_diagnostics(home: &TempHome) -> Result<(), String> {
+    let (_tmp, project) = hook_project(home);
+    let out = diagnose(home, &project, &mut Vec::new());
+    if !out.status.success() || !said(&out).contains("1 diagnostic line(s)") {
+        return Err(said(&out));
+    }
+    let locks = home_root::path(home.path()).join("edit-diagnostics");
+    if fs::read_dir(locks).map(|d| d.count()).unwrap_or(0) != 1 {
+        return Err("no lock file in the HOME".to_string());
+    }
+    Ok(())
+}
+
+const STOP_SPEC: &str = "SPEC-20261119-ac-demo";
+
+/// A project on a SPEC work branch with one unrecorded verify command, and a HOME that has the
+/// stop rule in enforce mode.
+fn stop_project(home: &TempHome) -> (TempDir, PathBuf) {
+    let (tmp, project) = hook_project(home);
+    let branch = "spec/20261119-ac-demo";
+    fs::write(
+        project.join(".git/HEAD"),
+        format!("ref: refs/heads/{branch}\n"),
+    )
+    .unwrap();
+    write(
+        &project,
+        &format!(".git/refs/heads/{branch}"),
+        &format!("{}\n", "1".repeat(40)),
+    );
+    write(
+        &project,
+        &format!("{MOAI_DIR}/specs/{STOP_SPEC}/spec.md"),
+        &format!(
+            "---\nid: {STOP_SPEC}\ntitle: \"demo\"\nstatus: draft\nrevision: 1\n\
+             created: 2026-11-19\n---\n\n# demo\n\n## Acceptance\n\n\
+             - AC-1 (REQ-1): one · verify: `cargo test --test one`\n"
+        ),
+    );
+    fs::write(
+        home_root::path(home.path()).join("hook-config.toml"),
+        "[hooks.modes]\nac_verify_recorded = \"enforce\"\n",
+    )
+    .unwrap();
+    (tmp, project)
+}
+
+/// Whether the Stop hook keeps the session working.
+fn stop_blocks(home: &TempHome, project: &Path) -> bool {
+    // A later log line carries a later millisecond than the one before it.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let input = json!({"session_id": "s", "hook_event_name": "Stop",
+                       "stop_hook_active": false, "cwd": project});
+    let out = dispatch(home, project, "turn-validation", &input);
+    assert!(out.status.success(), "{}", said(&out));
+    serde_json::from_slice::<Value>(&out.stdout).is_ok_and(|v| v["decision"] == json!("block"))
+}
+
+fn observe(home: &TempHome, project: &Path) {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let out = dispatch(home, project, "tool-observe", &written(project));
+    assert!(out.status.success(), "{}", said(&out));
+}
+
+/// The stop gate is as strong on a refused HOME: the block is recorded on the project side and
+/// the session is kept working.
+#[test]
+fn a_stop_block_still_denies_on_a_refused_home() {
+    for (name, make) in REFUSED {
+        let home = refused_home(name, make);
+        let (_tmp, project) = stop_project(&home);
+        assert_eq!(classify_home(home.path()).generation, name);
+        let before = home.snapshot();
+        observe(&home, &project);
+        assert!(stop_blocks(&home, &project), "{name}: the first stop");
+        assert!(stop_blocks(&home, &project), "{name}: the second stop");
+        assert!(!stop_blocks(&home, &project), "{name}: the cap");
+        assert_eq!(home.snapshot(), before, "{name}: the HOME changed");
+        let log = kinds(&project_log(&project));
+        assert_eq!(
+            log.iter().filter(|k| *k == "stop_block").count(),
+            2,
+            "{name}: {log:?}"
+        );
+    }
+}
+
+/// The count of consecutive blocks reads the two logs by time: lines the HOME side took while
+/// the HOME was ready are older than the project-side lines written after it is refused.
+#[test]
+fn the_block_count_follows_time_when_the_home_turns_refused() {
+    let home = TempHome::new();
+    let (_tmp, project) = stop_project(&home);
+    observe(&home, &project);
+    assert!(stop_blocks(&home, &project), "first");
+    assert!(stop_blocks(&home, &project), "second");
+    let older = kinds(&home_log(&home));
+    assert_eq!(
+        older.iter().filter(|k| *k == "stop_block").count(),
+        2,
+        "{older:?}"
+    );
+
+    home.make_refused_generation();
+    assert_eq!(classify_home(home.path()).generation, "refuse");
+    let before = home.snapshot();
+    // A tool call resets the count, although the two older blocks stand in the HOME's log.
+    observe(&home, &project);
+    assert!(stop_blocks(&home, &project), "after a tool call");
+    assert!(stop_blocks(&home, &project), "the second after it");
+    assert!(
+        !stop_blocks(&home, &project),
+        "the cap counts the newer blocks"
+    );
+    assert_eq!(home.snapshot(), before, "the HOME changed");
+}
+
+/// AC-25: a refused card write says the ledger's own sentence and then the way out of the state.
+#[test]
+fn a_refused_card_write_names_the_step_for_its_state() {
+    let package = installed();
+    let linked: (&str, Fixture) = ("refuse", linked_state_folder);
+    for (name, make) in REFUSED.into_iter().chain([linked]) {
+        let home = refused_home(name, make);
+        let link = fs::symlink_metadata(home.path().join(MOAI_DIR))
+            .is_ok_and(|m| m.file_type().is_symlink());
+        let project = home.project(PROJECT_ID);
+        let refusal = refusal_of(&home);
+        if matches!(name, "go" | "mixed") {
+            for word in ["moai update", "--confirm-home"] {
+                assert!(refusal.contains(word), "{name}: {refusal}");
+            }
+        }
+        let sentence = if link {
+            format!(
+                "ledger blocked: path_link: {MOAI_DIR} ({}) is a symbolic link; \
+                 the ledger never follows one",
+                home.path().join(MOAI_DIR).display()
+            )
+        } else {
+            format!(
+                "ledger blocked: home_not_ready: ~/{MOAI_DIR} is `{name}`; \
+                 the ledger waits for the HOME move"
+            )
+        };
+        let before = home.snapshot();
+        let out = run(
+            &home,
+            &package.exe,
+            &[
+                "card",
+                "add",
+                "--title",
+                "t",
+                "--project",
+                project.to_str().unwrap(),
+            ],
+            None,
+        );
+        assert!(!out.status.success(), "{name}: {}", said(&out));
+        assert_eq!(home.snapshot(), before, "{name}: the HOME changed");
+        let answer = envelope(out);
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert_eq!(
+            message,
+            format!("{sentence}\n{refusal}"),
+            "{name}: {answer}"
+        );
+        if link {
+            assert_eq!(answer["error"]["kind"], json!("blocked"), "{answer}");
+        }
+    }
+}
+
+/// Stops the process group of a child however the test ends.
+struct Group(std::process::Child);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        common::kill_group(&mut self.0);
+    }
+}
+
+/// The commands the dangerous-path cases run: each would write below the HOME or through the
+/// state folder if it did not stop first.
+const DANGEROUS_ROWS: [&str; 5] = [
+    "key-set",
+    "update --confirm",
+    "build-number next",
+    "home-archive-apply",
+    "recovery-apply",
+];
+
+/// Runs the commands on one HOME and returns what went wrong; `outside` is looked at again
+/// after each of them.
+fn dangerous_problems(
+    case_name: &str,
+    home: &TempHome,
+    package: &Installed,
+    outside: &dyn Fn() -> Vec<String>,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    earlier_file(home);
+    // Read once: a command that does write may change the generation of the HOME.
+    let expected = refusal_of(home);
+    let target_before = outside();
+    for label in DANGEROUS_ROWS {
+        let mut case = Case::new(home);
+        let h = home_str(home);
+        match label {
+            "key-set" => {
+                case.set(&["key-set", "glm", "--shared"]);
+                case.stdin = Some("dummy-value\n".to_string());
+            }
+            "update --confirm" => case.set(&["update", "--confirm", NO_DIGEST]),
+            "build-number next" => {
+                let project = build_number_inputs(home, &mut case, false);
+                case.set(&[
+                    "build-number",
+                    "next",
+                    "--project",
+                    project.to_str().unwrap(),
+                    "--home",
+                    &h,
+                ]);
+            }
+            "home-archive-apply" => archive_command(home, package, &mut case),
+            _ => recovery_command(home, package, &mut case),
+        }
+        let before = home.snapshot();
+        let out = case.run(home, package);
+        for problem in refusal_problems(home, &before, &out, &expected) {
+            failures.push(format!("{case_name} {label}: {problem}"));
+        }
+        if outside() != target_before {
+            failures.push(format!("{case_name} {label}: the link target changed"));
+        }
+    }
+    // A card write and a launcher that names its session.
+    let project = home.project(PROJECT_ID);
+    let before = home.snapshot();
+    let out = run(
+        home,
+        &package.exe,
+        &[
+            "card",
+            "add",
+            "--title",
+            "t",
+            "--project",
+            project.to_str().unwrap(),
+        ],
+        None,
+    );
+    for problem in ledger_refusal_problems(home, &before, &out, &expected) {
+        failures.push(format!("{case_name} card add: {problem}"));
+    }
+    let mut case = Case::new(home);
+    launcher_inputs(home, &mut case);
+    case.set(&["cc", "-l"]);
+    let before = home.snapshot();
+    let out = case.run(home, package);
+    for problem in refusal_problems(home, &before, &out, &expected) {
+        failures.push(format!("{case_name} cc -l: {problem}"));
+    }
+    if outside() != target_before {
+        failures.push(format!("{case_name}: the link target changed"));
+    }
+    failures
+}
+
+/// Every path below `root` with its bytes or link target.
+fn tree(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let name = path.strip_prefix(root).unwrap().display().to_string();
+            if meta.is_dir() {
+                found.push(format!("{name}/"));
+                stack.push(path);
+            } else if meta.is_file() {
+                found.push(format!(
+                    "{name} {}",
+                    moai_cli::digest(&fs::read(&path).unwrap())
+                ));
+            } else {
+                found.push(format!("{name} -> {:?}", fs::read_link(&path).unwrap()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// AC-11: the real binary on the dangerous paths stops, changes nothing and leaves every link
+/// target as it was.
+#[test]
+fn the_dangerous_path_runs_stop_and_change_nothing() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let home = refused_home(name, make);
+        failures.extend(dangerous_problems(name, &home, &package, &Vec::new));
+    }
+
+    // A state folder that is a link to a folder inside the HOME.
+    let home = TempHome::new();
+    write(home.path(), "elsewhere/sentinel.txt", "keep\n");
+    std::os::unix::fs::symlink(home.path().join("elsewhere"), home.path().join(MOAI_DIR)).unwrap();
+    assert_eq!(classify_home(home.path()).generation, "refuse");
+    let inside = home.path().join("elsewhere");
+    failures.extend(dangerous_problems("link inside", &home, &package, &|| {
+        tree(&inside)
+    }));
+
+    // A state folder that is a link to a folder of another temporary tree.
+    let home = TempHome::new();
+    let other = TempHome::new();
+    write(other.path(), "sentinel.txt", "keep\n");
+    let link = home.path().join(MOAI_DIR);
+    std::os::unix::fs::symlink(other.path(), &link).unwrap();
+    assert_eq!(classify_home(home.path()).generation, "refuse");
+    let before = other.snapshot();
+    failures.extend(dangerous_problems("link outside", &home, &package, &|| {
+        tree(other.path())
+    }));
+    assert_eq!(other.snapshot(), before, "the link target changed");
+    assert_eq!(fs::read_link(&link).unwrap(), other.path());
+
+    // A Go HOME with a file a running process holds open.
+    let home = TempHome::new();
+    home.make_go_generation();
+    let open = home.path().join(MOAI_DIR).join("open.log");
+    let mut writer = home.command_for("/bin/sh", &["-c", "exec /bin/cat >> \"$1\"", "sh"]);
+    writer.arg(&open).stdin(Stdio::piped());
+    let mut writer = Group(common::spawn_group(&mut writer));
+    writer
+        .0
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"held\n")
+        .unwrap();
+    let started = std::time::Instant::now();
+    while fs::read(&open).unwrap_or_default() != b"held\n" {
+        // A hang guard, so the bound is generous.
+        assert!(started.elapsed().as_secs() < 60, "the writer never wrote");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    failures.extend(dangerous_problems("open file", &home, &package, &Vec::new));
+    assert!(
+        writer.0.try_wait().unwrap().is_none(),
+        "the process holding the file ended"
+    );
+    assert_eq!(fs::read(&open).unwrap(), b"held\n");
+
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What is wrong with a command that had to stop on this refused HOME, one line each.
+fn stopped(home: &TempHome, label: &str, run: impl FnOnce() -> Output) -> Vec<String> {
+    let expected = refusal_of(home);
+    let before = home.snapshot();
+    let out = run();
+    refusal_problems(home, &before, &out, &expected)
+        .into_iter()
+        .map(|problem| format!("{label}: {problem}"))
+        .collect()
+}
+
+/// A ready HOME holding a retired-tool folder old enough for `tidy-apply` to offer it.
+fn tidy_home() -> TempHome {
+    let home = TempHome::new();
+    home.make_rust_generation();
+    write(
+        home.path(),
+        &format!("{MOAI_DIR}/cache/v1/bin"),
+        "old build\n",
+    );
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(400 * 86_400);
+    // Children first, so a folder keeps its age.
+    for rel in ["cache/v1/bin", "cache/v1", "cache"] {
+        let at = home.path().join(MOAI_DIR).join(rel);
+        fs::File::open(at).unwrap().set_modified(past).unwrap();
+    }
+    home
+}
+
+/// `tidy-apply` of that folder with the digest of the plan the HOME answers now.
+fn tidy_apply(home: &TempHome, package: &Installed) -> Step {
+    let h = home_str(home);
+    let digest = text_of(&result_of(home, &package.exe, &["tidy-plan", &h])["digest"]);
+    step(
+        package,
+        &[
+            "tidy-apply",
+            &h,
+            "--confirm",
+            &digest,
+            "--permission-reference",
+            PERMISSION,
+            "--pick",
+            "cache",
+        ],
+    )
+}
+
+/// SPEC-20261127-home-write-check AC-26: `tidy-apply` and `tidy-restore` stop on the four refused
+/// generations before they move, delete or record anything. So does the tidy step of the update
+/// (`update --confirm-tidy`, REQ-3, REQ-4).
+#[test]
+fn the_tidy_commands_stop_on_a_refused_home() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, _) in REFUSED {
+        let home = tidy_home();
+        turn_refused(&home, name);
+        let apply = tidy_apply(&home, &package);
+        failures.extend(stopped(&home, &format!("{name} tidy-apply"), || {
+            apply.run(&home)
+        }));
+
+        // The archive to restore is made while the HOME is ready.
+        let home = tidy_home();
+        let applied = envelope(tidy_apply(&home, &package).run(&home));
+        assert_eq!(applied["ok"], json!(true), "{applied}");
+        let stamp = text_of(&applied["result"]["archive"]);
+        turn_refused(&home, name);
+        let restore = step(
+            &package,
+            &[
+                "tidy-restore",
+                &home_str(&home),
+                "--archive",
+                &stamp,
+                "--permission-reference",
+                PERMISSION,
+            ],
+        );
+        failures.extend(stopped(&home, &format!("{name} tidy-restore"), || {
+            restore.run(&home)
+        }));
+
+        // The update's tidy step, confirmed with the digest previewed while the HOME was ready.
+        let home = tidy_home();
+        let preview = result_of(&home, &package.exe, &["update"]);
+        let digest = text_of(&preview["tidy"]["digest"]);
+        turn_refused(&home, name);
+        let confirm = step(
+            &package,
+            &["update", "--confirm-tidy", &digest, "--tidy-pick", "cache"],
+        );
+        failures.extend(stopped(
+            &home,
+            &format!("{name} update --confirm-tidy"),
+            || confirm.run(&home),
+        ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A profile every project command reads, naming the project `id`.
+fn profile_text(id: &str) -> String {
+    let profile = r#"{
+        "schema_version": 2, "project_id": "__ID__", "purpose": "Build a small tool",
+        "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
+        "interview_revision": "rc1-fixture-1",
+        "work_flow": {"flow": "m-flow", "integration_branch": "trunk"},
+        "detected": {"project_kind": "existing", "manifests": [],
+                     "languages": ["rust"], "lsp": [], "mcp_servers": [], "databases": []},
+        "ci": {"kind": "cli", "systems": ["linux"], "deploy": {"enabled": false},
+               "visibility": "public", "strict": "report"},
+        "checks": [
+            {"id": "build", "command": "cargo build"},
+            {"id": "test", "command": "cargo test"}
+        ]
+    }"#;
+    profile.replace("__ID__", id)
+}
+
+/// A project below the HOME with that profile. With `switched` its stores are switched into the
+/// HOME, the way `claim-release` projects are.
+fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
+    let project = home.path().join("work").join(id);
+    let state = project.join(moai_cli::PROJECT_STATE_DIR);
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(project.join("skills/moai/workflows")).unwrap();
+    fs::write(state.join("project.yaml"), profile_text(id)).unwrap();
+    if switched {
+        switch_stores(home, &project, id);
+    }
+    project
+}
+
+/// Writes the pointer that switches the stores of project `id`.
+fn lay_pointer(home: &TempHome, id: &str) {
+    let pointer = fixture_state(home).join("projects").join(id);
+    fs::create_dir_all(&pointer).unwrap();
+    fs::write(pointer.join("layout.json"), "{}").unwrap();
+}
+
+/// The step that applies the first profile, naming `id`, of a project that has none yet.
+fn first_apply(home: &TempHome, package: &Installed, id: &str) -> Step {
+    let project = home.path().join("work").join(id);
+    fs::create_dir_all(project.join("skills/moai/workflows")).unwrap();
+    let profile = serde_json::from_str(&profile_text(id)).unwrap();
+    let change = ("project-plan", "project-apply", Some(profile));
+    planned(home, package, change, &project)
+}
+
+/// The step that applies `profile` to the project in `work/<folder>`, whose preview is an update.
+fn update_apply(home: &TempHome, package: &Installed, folder: &str, profile: &Value) -> Step {
+    let project = home.path().join("work").join(folder);
+    let change = ("project-plan", "project-apply", Some(profile.clone()));
+    let apply = planned(home, package, change, &project);
+    let plan: Value = serde_json::from_str(apply.stdin.as_deref().unwrap()).unwrap();
+    assert_eq!(plan["action"], json!("update"), "{plan}");
+    apply
+}
+
+/// Switches the stores of `project` into the state folder the HOME resolves to now, which is
+/// another one once a ready HOME turns refused.
+fn switch_stores(home: &TempHome, project: &Path, id: &str) {
+    lay_pointer(home, id);
+    for store in ["receipts", "forge/outbox"] {
+        assert!(
+            moai_cli::layout::switched_dir_in(project, store, Some(home.path())).is_some(),
+            "{store} is not switched"
+        );
+    }
+}
+
+/// The five project commands that write a receipt, each with the preview it applies and the
+/// request of that preview. `None` asks with the profile the project already has.
+fn project_changes() -> [(&'static str, &'static str, Option<Value>); 5] {
+    [
+        ("project-plan", "project-apply", None),
+        (
+            "agents-plan",
+            "agents-apply",
+            Some(json!({"protocol_version": 1, "language": "en",
+                "workflow_reference": "skills/moai/workflows/", "local_file": "none"})),
+        ),
+        (
+            "generation-plan",
+            "generation-apply",
+            Some(json!({"protocol_version": 1, "language": "en",
+                "workflow_reference": "skills/moai/workflows/", "local_file": "tracked",
+                "workflow_id": "review-flow", "native_roles": [], "skill_projections": []})),
+        ),
+        (
+            "github-plan",
+            "github-apply",
+            Some(json!({"protocol_version": 1, "github_issues": true, "language": "en"})),
+        ),
+        (
+            "project-ci-plan",
+            "project-ci-apply",
+            Some(json!({"protocol_version": 1})),
+        ),
+    ]
+}
+
+/// Runs the preview and returns the apply step that takes its result on stdin.
+fn planned(
+    home: &TempHome,
+    package: &Installed,
+    (plan, apply, request): (&str, &str, Option<Value>),
+    project: &Path,
+) -> Step {
+    let p = project.to_str().unwrap();
+    let request = request.unwrap_or_else(|| {
+        let path = project
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    });
+    let answer = envelope(run(
+        home,
+        &package.exe,
+        &[plan, p],
+        Some(&request.to_string()),
+    ));
+    assert_eq!(answer["ok"], json!(true), "{plan}: {answer}");
+    let result = &answer["result"];
+    let digest = text_of(&result["plan_digest"]);
+    Step {
+        exe: package.exe.clone(),
+        args: strings(&[
+            apply,
+            p,
+            "--plan-digest",
+            &digest,
+            "--permission-reference",
+            PERMISSION,
+        ]),
+        stdin: Some(result.to_string()),
+    }
+}
+
+/// What a store's own resolver says of a link between the state folder and the store.
+const LINKED_STORE: &str = "home state folder is a symlink; refused";
+
+/// Makes the switched `store` of project `id` a link to a folder of its own, which the store's
+/// resolver refuses.
+fn link_store(home: &TempHome, id: &str, store: &str) {
+    let elsewhere = home.path().join("linked-store");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let at = fixture_state(home).join("projects").join(id).join(store);
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &at).unwrap();
+}
+
+/// A refused HOME and one that passes, each with the text a command on a linked store of it must
+/// answer with: the check's own where the HOME is refused, the resolver's where only it fails.
+fn linked_store_homes() -> [(&'static str, TempHome, String); 2] {
+    let refused = refused_home("go", TempHome::make_go_generation);
+    let text = refusal_of(&refused);
+    let ready = TempHome::new();
+    ready.make_rust_generation();
+    [
+        ("go, linked store", refused, text),
+        ("ready, linked store", ready, LINKED_STORE.to_string()),
+    ]
+}
+
+/// A `store_project` that also holds an `AGENTS.md`, the file the pick `move` copies from.
+fn pick_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
+    let project = store_project(home, id, switched);
+    fs::write(
+        project.join("AGENTS.md"),
+        "# Notes\n\nKeep the build small.\n",
+    )
+    .unwrap();
+    project
+}
+
+/// The preview of the pick `move`, which is `ready`, and the step that applies it.
+fn move_pick(home: &TempHome, package: &Installed, project: &Path) -> (Value, Step) {
+    let p = project.to_str().unwrap();
+    let args = ["agents-merge-plan", p, "--pick", "move"];
+    let plan = result_of(home, &package.exe, &args);
+    assert_eq!(plan["state"], json!("ready"), "{plan}");
+    let digest = text_of(&plan["plan_digest"]);
+    let apply = step(
+        package,
+        &[
+            "agents-merge-apply",
+            p,
+            "--plan-digest",
+            &digest,
+            "--permission-reference",
+            PERMISSION,
+            "--pick",
+            "move",
+        ],
+    );
+    (plan, apply)
+}
+
+/// Every entry of the HOME that is not one of a project below `work/`.
+fn outside_projects(home: &TempHome) -> Vec<common::home::Entry> {
+    let mut entries = home.snapshot();
+    entries.retain(|e| !Path::new(&e.path).starts_with("work"));
+    entries
+}
+
+/// SPEC-20261127-home-write-check AC-27: a project whose stores are switched into a refused HOME
+/// is changed by none of the project commands, also when its state folder is a link or its store
+/// is one; a project that keeps its stores is changed as before. The pick `move` is one of them
+/// while its block is still to be written, and runs when it writes nothing under HOME (REQ-32).
+/// A first profile or an update is one of them when the id it names already has a pointer, and
+/// runs when that id has none.
+#[test]
+fn a_switched_project_on_a_refused_home_changes_nothing() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (label, home, expected) in linked_store_homes() {
+        let switched = store_project(&home, "widgets", true);
+        // Linked before the previews, the way a store that was already linked answers them.
+        link_store(&home, "widgets", "receipts");
+        for change in project_changes() {
+            let command = change.1;
+            let apply = planned(&home, &package, change, &switched);
+            let before = home.snapshot();
+            let out = apply.run(&home);
+            for problem in refusal_problems(&home, &before, &out, &expected) {
+                failures.push(format!("{label} {command}: {problem}"));
+            }
+        }
+        let pickers = pick_project(&home, "pickers", true);
+        link_store(&home, "pickers", "receipts");
+        let (_, apply) = move_pick(&home, &package, &pickers);
+        let before = home.snapshot();
+        let out = apply.run(&home);
+        for problem in refusal_problems(&home, &before, &out, &expected) {
+            failures.push(format!("{label} agents-merge-apply move: {problem}"));
+        }
+    }
+    let linked: Fixture = linked_state_folder;
+    for (name, make) in REFUSED.into_iter().chain([("refuse", linked)]) {
+        let home = refused_home(name, make);
+        let switched = store_project(&home, "widgets", true);
+        for change in project_changes() {
+            let label = format!("{name} {}", change.1);
+            let apply = planned(&home, &package, change, &switched);
+            failures.extend(stopped(&home, &label, || apply.run(&home)));
+        }
+        let plain = store_project(&home, "gadgets", false);
+        for change in project_changes() {
+            let label = format!("{name} {} on the project side", change.1);
+            let out = planned(&home, &package, change, &plain).run(&home);
+            if !out.status.success() {
+                failures.push(format!("{label}: {}", said(&out)));
+            }
+        }
+        let pickers = pick_project(&home, "pickers", true);
+        let (_, apply) = move_pick(&home, &package, &pickers);
+        let label = format!("{name} agents-merge-apply move");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+        let keepers = pick_project(&home, "keepers", false);
+        let out = move_pick(&home, &package, &keepers).1.run(&home);
+        if !out.status.success() {
+            failures.push(format!("{label} on the project side: {}", said(&out)));
+        }
+        // No profile names a store before the first apply: the id the new one holds does.
+        lay_pointer(&home, "firsts");
+        let apply = first_apply(&home, &package, "firsts");
+        let label = format!("{name} first project-apply");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+        let out = first_apply(&home, &package, "newcomers").run(&home);
+        if !out.status.success() {
+            failures.push(format!("{label} with no pointer: {}", said(&out)));
+        }
+        // An update's receipt goes to the store the new profile names.
+        let mut profile: Value = serde_json::from_str(&profile_text("newcomers")).unwrap();
+        profile["purpose"] = json!("Build a better tool");
+        let out = update_apply(&home, &package, "newcomers", &profile).run(&home);
+        if !out.status.success() {
+            failures.push(format!("{name} update with no pointer: {}", said(&out)));
+        }
+        lay_pointer(&home, "targets");
+        profile["project_id"] = json!("targets");
+        let apply = update_apply(&home, &package, "newcomers", &profile);
+        let label = format!("{name} project-apply to a switched id");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+        // So does an update of a profile no store can be read from yet.
+        let partial = home.path().join("work/partials");
+        let state = partial.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        let text = r#"{"schema_version": 2, "project_id": "partials"}"#;
+        fs::write(state.join("project.yaml"), text).unwrap();
+        assert!(moai_cli::profile::read_profile(&partial).is_err());
+        lay_pointer(&home, "partials");
+        let profile = serde_json::from_str(&profile_text("partials")).unwrap();
+        let apply = update_apply(&home, &package, "partials", &profile);
+        let label = format!("{name} project-apply over an unreadable profile");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+    }
+    // A pick whose block is already written writes nothing under HOME, so it runs. The linked
+    // state folder has no such row: `turn_refused` cannot turn a ready HOME into it.
+    for (name, _) in REFUSED {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let pickers = pick_project(&home, "pickers", true);
+        let first = envelope(move_pick(&home, &package, &pickers).1.run(&home));
+        assert_eq!(first["ok"], json!(true), "{first}");
+        // Personal text makes the pick ready again; the block stays as the first pick wrote it.
+        fs::write(pickers.join("AGENTS.local.md"), "My own note.\n").unwrap();
+        turn_refused(&home, name);
+        switch_stores(&home, &pickers, "pickers");
+        let (plan, apply) = move_pick(&home, &package, &pickers);
+        assert_eq!(plan["parts"][0]["part"], json!("block"), "{plan}");
+        assert_eq!(plan["parts"][0]["files"], json!([]), "{name}: {plan}");
+        let before = outside_projects(&home);
+        let out = apply.run(&home);
+        if !out.status.success() {
+            failures.push(format!(
+                "{name} move with its block written: {}",
+                said(&out)
+            ));
+        }
+        if outside_projects(&home) != before {
+            failures.push(format!("{name} move with its block written: HOME changed"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A folder below the HOME that no launch has initialized; `repository` makes it a git
+/// repository already.
+fn bare_folder(home: &TempHome, name: &str, repository: bool) -> PathBuf {
+    let folder = home.path().join("work").join(name);
+    fs::create_dir_all(&folder).unwrap();
+    if repository {
+        git(home, &folder, &["init", "-q"]);
+    }
+    folder
+}
+
+/// Runs the launcher with `args` in `folder`: its output, and whether the host started.
+fn launched(home: &TempHome, package: &Installed, folder: &Path, args: &[&str]) -> (Output, bool) {
+    let mut case = Case::new(home);
+    stub_host(&mut case, folder.to_path_buf());
+    case.set(args);
+    let out = case.run(home, package);
+    (out, case.host_marker().is_some_and(|m| m.is_file()))
+}
+
+/// What is wrong with a launch that had to refuse and leave `folder` and the HOME as they were.
+fn refused_launch(
+    home: &TempHome,
+    package: &Installed,
+    folder: &Path,
+    args: &[&str],
+    label: &str,
+) -> Vec<String> {
+    let before = tree(folder);
+    let mut started = false;
+    let mut problems = stopped(home, label, || {
+        let (out, ran) = launched(home, package, folder, args);
+        started = ran;
+        out
+    });
+    let new: Vec<String> = tree(folder)
+        .into_iter()
+        .filter(|entry| !before.contains(entry))
+        .take(6)
+        .collect();
+    if !new.is_empty() {
+        problems.push(format!("{label}: the project changed: {new:?}"));
+    }
+    if started {
+        problems.push(format!("{label}: the host was started"));
+    }
+    problems
+}
+
+/// What is wrong with a launch that had to initialize `folder` as project `id` and start.
+fn initialized_launch(
+    home: &TempHome,
+    package: &Installed,
+    folder: &Path,
+    args: &[&str],
+    label: &str,
+) -> Vec<String> {
+    let (out, started) = launched(home, package, folder, args);
+    let id = moai_cli::profile::read_profile(folder).map(|(profile, _)| profile.project_id);
+    let named = folder.file_name().and_then(|n| n.to_str()).unwrap();
+    if out.status.success() && started && id.as_deref().ok() == Some(named) {
+        return Vec::new();
+    }
+    vec![format!(
+        "{label}: started {started}, id {id:?}: {}",
+        said(&out)
+    )]
+}
+
+/// SPEC-20261127-home-write-check REQ-32, REQ-33, D-9: a first launch that is refused is refused
+/// before it initializes anything: where the id its new profile takes already has a pointer, and
+/// where a role flag's name cannot be claimed. A first launch with neither initializes and starts
+/// as before, and so does a role flag on a ready HOME.
+#[test]
+fn a_first_launch_on_a_refused_home_writes_nothing() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        for (kind, repository) in [("empty folder", false), ("repository", true)] {
+            let home = refused_home(name, make);
+            let folder = bare_folder(&home, "widgets", repository);
+            lay_pointer(&home, "widgets");
+            let label = format!("{name} cc in a pointed {kind}");
+            failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+            for flag in ["-l", "-a"] {
+                let home = refused_home(name, make);
+                let folder = bare_folder(&home, "gadgets", repository);
+                let label = format!("{name} cc {flag} in a new {kind}");
+                failures.extend(refused_launch(
+                    &home,
+                    &package,
+                    &folder,
+                    &["cc", flag],
+                    &label,
+                ));
+            }
+            // No pointer and no role flag: the launch writes nothing under the HOME, so it runs.
+            let home = refused_home(name, make);
+            let folder = bare_folder(&home, "widgets", repository);
+            let label = format!("{name} cc in a new {kind}");
+            failures.extend(initialized_launch(
+                &home,
+                &package,
+                &folder,
+                &["cc"],
+                &label,
+            ));
+        }
+        // A first launch that stopped before CLAUDE.md is finished by the next one, whose receipt
+        // goes to the switched store.
+        let home = refused_home(name, make);
+        let folder = bare_folder(&home, "widgets", true);
+        let state = folder.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("project.yaml"), profile_text("widgets")).unwrap();
+        let sessions = folder
+            .join(".git")
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join(".init-lock"), "").unwrap();
+        fs::write(sessions.join(".init-pending"), "").unwrap();
+        lay_pointer(&home, "widgets");
+        let label = format!("{name} cc finishing an interrupted first launch");
+        failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+    }
+    for flag in ["-l", "-a"] {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let folder = bare_folder(&home, "gadgets", false);
+        let label = format!("ready cc {flag} in a new folder");
+        failures.extend(initialized_launch(
+            &home,
+            &package,
+            &folder,
+            &["cc", flag],
+            &label,
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "{} problems:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// SPEC-20261127-home-write-check AC-3 (REQ-32, REQ-33): a launch with no role flag, in every
+/// shape a folder can be in, is refused on a refused HOME exactly where it would write under the
+/// HOME, and starts everywhere else. On a ready HOME every row starts, and the same rows write.
+#[test]
+fn a_first_launch_is_refused_only_where_it_would_write_under_home() {
+    // Shape: a git repository, its settings already written, an interrupted first launch.
+    const SHAPES: [(&str, bool, bool, bool); 5] = [
+        ("empty folder", false, false, false),
+        ("repository", true, false, false),
+        ("settings without .git", false, true, false),
+        ("settings in a repository", true, true, false),
+        ("interrupted first launch", true, true, true),
+    ];
+    let package = installed();
+    let mut failures = Vec::new();
+    for (shape, repository, settings, pending) in SHAPES {
+        for pointed in [false, true] {
+            // The one write under the HOME: the receipt of a first profile, or of the CLAUDE.md an
+            // interrupted launch still owes, where the project's pointer switches its store.
+            let writes = pointed && (!settings || pending);
+            let laid = |home: &TempHome| {
+                let folder = bare_folder(home, "widgets", repository);
+                if settings {
+                    let state = folder.join(moai_cli::PROJECT_STATE_DIR);
+                    fs::create_dir_all(&state).unwrap();
+                    fs::write(state.join("project.yaml"), profile_text("widgets")).unwrap();
+                }
+                if pending {
+                    let sessions = folder
+                        .join(".git")
+                        .join(moai_cli::PROJECT_STATE_DIR)
+                        .join("sessions");
+                    fs::create_dir_all(&sessions).unwrap();
+                    fs::write(sessions.join(".init-lock"), "").unwrap();
+                    fs::write(sessions.join(".init-pending"), "").unwrap();
+                }
+                if pointed {
+                    lay_pointer(home, "widgets");
+                }
+                folder
+            };
+            let point = if pointed { "pointed" } else { "unpointed" };
+            for (name, make) in REFUSED {
+                let home = refused_home(name, make);
+                let folder = laid(&home);
+                let label = format!("{name} {point} {shape}");
+                if writes {
+                    failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+                    continue;
+                }
+                let before = outside_projects(&home);
+                failures.extend(initialized_launch(
+                    &home,
+                    &package,
+                    &folder,
+                    &["cc"],
+                    &label,
+                ));
+                if outside_projects(&home) != before {
+                    failures.push(format!("{label}: HOME changed"));
+                }
+            }
+            let home = TempHome::new();
+            home.make_rust_generation();
+            let folder = laid(&home);
+            let label = format!("ready {point} {shape}");
+            let before = outside_projects(&home);
+            failures.extend(initialized_launch(
+                &home,
+                &package,
+                &folder,
+                &["cc"],
+                &label,
+            ));
+            if (outside_projects(&home) != before) != writes {
+                failures.push(format!("{label}: writes under HOME, expected {writes}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} problems:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// A `gh` in `dir` that answers the reads `forge-report` makes and notes every other request in
+/// `log`.
+fn fake_gh(dir: &Path, log: &Path) -> PathBuf {
+    let script = r#"#!/bin/sh
+method=$3
+url=
+for a in "$@"; do case $a in https://*) url=$a ;; esac; done
+if [ "$method" != GET ]; then
+  echo "$method $url" >> '__LOG__'
+  printf 'HTTP/2.0 201 Created\r\n\r\n{"id":9001}'
+  exit 0
+fi
+case $url in
+  */repos/acme/widgets) body='{"id":101}' ;;
+  */issues/7) body='{"id":7001,"node_id":"I_7001","number":7}' ;;
+  *) body='[]' ;;
+esac
+printf 'HTTP/2.0 200 OK\r\n\r\n%s' "$body"
+"#;
+    let path = dir.join("gh");
+    common::write_executable(&path, &script.replace("__LOG__", log.to_str().unwrap()));
+    path
+}
+
+/// `forge-report` of the not-run payload on `project` against the fake `gh`. Returns the command
+/// and the file its remote writes are noted in.
+fn report_case(home: &TempHome, project: &Path) -> (Case, PathBuf) {
+    let mut case = Case::new(home);
+    let dir = case.folder();
+    let log = dir.join("writes");
+    let gh = fake_gh(&dir, &log);
+    case.envs.push((
+        "MOAI_FORGE_GH_BIN".to_string(),
+        gh.to_str().unwrap().to_string(),
+    ));
+    case.stdin = Some(include_str!("fixtures/forge/report/payload_not_run.json").to_string());
+    case.set(&[
+        "forge-report",
+        project.to_str().unwrap(),
+        "--permission-reference",
+        PERMISSION,
+    ]);
+    (case, log)
+}
+
+/// The report of `case` with one local artifact of `project`, a file the publish path copies into
+/// the project's evidence folder before its first remote read.
+fn with_local_artifact(case: &mut Case, project: &Path) {
+    let log = b"line 1\nline 2\n";
+    fs::write(project.join("full.log"), log).unwrap();
+    let mut payload: serde_json::Value =
+        serde_json::from_str(case.stdin.as_deref().unwrap()).unwrap();
+    payload["artifacts"] = serde_json::json!([{
+        "kind": "local", "digest": moai_cli::digest(log), "size_bytes": log.len(),
+        "location": "full.log", "retention": "unknown", "access": "private", "redacted": true,
+        "source": "full.log",
+    }]);
+    case.stdin = Some(payload.to_string());
+}
+
+/// Puts a `gh` in front of the one of `case` that leaves a Go session registry in `go_folder`
+/// before it answers, so the HOME is refused from the first remote read on.
+fn turn_go_on_read(case: &mut Case, go_folder: &Path) {
+    let (_, gh) = case
+        .envs
+        .iter_mut()
+        .find(|(name, _)| name == "MOAI_FORGE_GH_BIN")
+        .unwrap();
+    let front = Path::new(gh.as_str()).with_file_name("gh-turning");
+    let marks = go_folder.join("state").display().to_string();
+    common::write_executable(
+        &front,
+        &format!(
+            "#!/bin/sh\n/bin/mkdir -p '{marks}'\necho '[]' > '{marks}/active-sessions.json'\nexec '{gh}' \"$@\"\n"
+        ),
+    );
+    *gh = front.to_str().unwrap().to_string();
+}
+
+/// SPEC-20261127-home-write-check AC-28: `forge-report` of a project whose outbox is switched into
+/// a refused HOME stops before any remote write, and before it keeps a local artifact (REQ-32).
+/// A HOME that turns refused only while the remote is read is stopped by the save of the outbox
+/// entry, still before the remote write (REQ-33).
+#[test]
+fn a_switched_outbox_on_a_refused_home_sends_no_write() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let home = refused_home(name, make);
+        let switched = store_project(&home, "widgets", true);
+        let (case, log) = report_case(&home, &switched);
+        failures.extend(stopped(&home, &format!("{name} forge-report"), || {
+            case.run(&home, &package)
+        }));
+        if let Ok(sent) = fs::read_to_string(&log) {
+            failures.push(format!("{name}: remote writes were sent: {sent}"));
+        }
+        let (mut case, log) = report_case(&home, &switched);
+        with_local_artifact(&mut case, &switched);
+        failures.extend(stopped(&home, &format!("{name} artifact report"), || {
+            case.run(&home, &package)
+        }));
+        if log.exists() || moai_cli::state_root::path(&switched, "evidence").exists() {
+            failures.push(format!(
+                "{name}: the artifact report wrote before it stopped"
+            ));
+        }
+
+        // The same report of a project that keeps its outbox reaches the remote.
+        let plain = store_project(&home, "gadgets", false);
+        let (mut case, log) = report_case(&home, &plain);
+        with_local_artifact(&mut case, &plain);
+        let out = case.run(&home, &package);
+        if !fs::read_to_string(&log).is_ok_and(|sent| sent.starts_with("POST "))
+            || !moai_cli::state_root::path(&plain, "evidence").is_dir()
+        {
+            failures.push(format!("{name} project side: no write: {}", said(&out)));
+        }
+    }
+
+    for (label, home, expected) in linked_store_homes() {
+        let switched = store_project(&home, "widgets", true);
+        let (mut case, log) = report_case(&home, &switched);
+        with_local_artifact(&mut case, &switched);
+        link_store(&home, "widgets", "forge/outbox");
+        let before = home.snapshot();
+        let out = case.run(&home, &package);
+        for problem in refusal_problems(&home, &before, &out, &expected) {
+            failures.push(format!("{label} forge-report: {problem}"));
+        }
+        if log.exists() {
+            failures.push(format!("{label} forge-report: a remote write was sent"));
+        }
+    }
+
+    // A HOME on the earlier layout keeps its stores there when the other folder turns up.
+    let home = TempHome::new();
+    let state = home.make_earlier_state_dir();
+    let switched = store_project(&home, "widgets", true);
+    let (mut case, log) = report_case(&home, &switched);
+    turn_go_on_read(&mut case, &home.path().join(MOAI_DIR));
+    let out = case.run(&home, &package);
+    assert_eq!(classify_home(home.path()).generation, "go");
+    if out.status.success() || !said(&out).contains(&refusal_of(&home)) {
+        failures.push(format!("turned go: no refusal: {}", said(&out)));
+    }
+    if log.exists() || state.join("projects/widgets/forge").exists() {
+        failures.push("turned go: wrote before it stopped".to_string());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The two project commands whose run can publish nothing and then leaves no receipt.
+fn quiet_changes() -> [(&'static str, &'static str, Option<Value>); 2] {
+    let [.., github, ci] = project_changes();
+    [github, ci]
+}
+
+/// A refused HOME with a project both commands of [`quiet_changes`] published into while it kept
+/// its stores, switched into the HOME since.
+fn applied_then_switched(package: &Installed, name: &str, make: Fixture) -> (TempHome, PathBuf) {
+    let home = refused_home(name, make);
+    let project = store_project(&home, "widgets", false);
+    for change in quiet_changes() {
+        let out = planned(&home, package, change, &project).run(&home);
+        assert!(out.status.success(), "{}", said(&out));
+    }
+    store_project(&home, "widgets", true);
+    (home, project)
+}
+
+/// Switches the stores of project `widgets` into the HOME and moves the outbox entries it already
+/// saved there, so a later report reads them from the switched store.
+fn switch_outbox(home: &TempHome, project: &Path) {
+    let kept = moai_cli::state_root::path(project, "forge/outbox");
+    store_project(home, "widgets", true);
+    let switched =
+        moai_cli::layout::switched_dir_in(project, "forge/outbox", Some(home.path())).unwrap();
+    fs::create_dir_all(switched.parent().unwrap()).unwrap();
+    fs::rename(kept, switched).unwrap();
+}
+
+/// SPEC-20261127-home-write-check REQ-32: a `github-apply` or `project-ci-apply` that publishes
+/// nothing writes nothing into a switched store, so a refused HOME does not stop it.
+#[test]
+fn a_switched_apply_that_publishes_nothing_runs_on_a_refused_home() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let (home, project) = applied_then_switched(&package, name, make);
+        for change in quiet_changes() {
+            let label = format!("{name} second {}", change.1);
+            let apply = planned(&home, &package, change, &project);
+            let before = home.snapshot();
+            let out = apply.run(&home);
+            if !out.status.success() {
+                failures.push(format!("{label}: {}", said(&out)));
+            }
+            if home.snapshot() != before {
+                failures.push(format!("{label}: something changed"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// SPEC-20261127-home-write-check REQ-32, REQ-33: a run with no file to write still leaves a
+/// receipt when it rewrites the manifest, so a refused HOME stops it.
+#[test]
+fn a_switched_apply_that_only_rewrites_the_manifest_stops_on_a_refused_home() {
+    let package = installed();
+    let manifests = [
+        moai_cli::github_templates::manifest_rel,
+        moai_cli::project_ci_plan::manifest_rel,
+    ];
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let (home, project) = applied_then_switched(&package, name, make);
+        for (change, manifest) in quiet_changes().into_iter().zip(manifests) {
+            // The same record in other bytes: no file differs, the manifest does.
+            let path = project.join(manifest(&project));
+            let record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            fs::write(&path, record.to_string()).unwrap();
+            let label = format!("{name} {} of the manifest", change.1);
+            let apply = planned(&home, &package, change, &project);
+            failures.extend(stopped(&home, &label, || apply.run(&home)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A `gh` in place of the one of `case` that keeps the one report comment: it answers it in the
+/// list and by its id with the body it was last sent. Returns its folder, outside the HOME:
+/// `writes` notes the remote writes, `sent` holds the last body, a file `lost` fails the read by
+/// id and a file `moved` makes the repository another one.
+fn comment_gh(case: &mut Case) -> PathBuf {
+    let dir = case.folder();
+    let script = r#"#!/bin/sh
+d='__DIR__'
+url=
+for a in "$@"; do case $a in https://*) url=$a ;; esac; done
+comment() {
+  printf '{"id":9001,"node_id":"C_9001","html_url":"https://github.com/acme/widgets/issues/7","author_association":"OWNER",'
+  /usr/bin/tail -c +2 "$d/sent"
+}
+if [ "$3" != GET ]; then
+  echo "$3 $url" >> "$d/writes"
+  /bin/cat > "$d/sent"
+  printf 'HTTP/2.0 201 Created\r\n\r\n{"id":9001}'
+  exit 0
+fi
+case $url in
+  */issues/comments/9001)
+    if [ -e "$d/lost" ]; then printf 'HTTP/2.0 404 Not Found\r\n\r\n{}'; exit 1; fi ;;
+esac
+printf 'HTTP/2.0 200 OK\r\n\r\n'
+case $url in
+  */repos/acme/widgets) if [ -e "$d/moved" ]; then printf '{"id":102}'; else printf '{"id":101}'; fi ;;
+  */issues/7) printf '{"id":7001,"node_id":"I_7001","number":7}' ;;
+  */issues/comments/9001) comment ;;
+  *) printf '['; if [ -e "$d/sent" ]; then comment; fi; printf ']' ;;
+esac
+"#;
+    let path = dir.join("gh");
+    common::write_executable(&path, &script.replace("__DIR__", dir.to_str().unwrap()));
+    for (name, value) in &mut case.envs {
+        if name == "MOAI_FORGE_GH_BIN" {
+            *value = path.to_str().unwrap().to_string();
+        }
+    }
+    dir
+}
+
+/// How many remote writes the `gh` of [`comment_gh`] was asked for.
+fn remote_writes(gh: &Path) -> usize {
+    fs::read_to_string(gh.join("writes")).map_or(0, |noted| noted.lines().count())
+}
+
+/// SPEC-20261127-home-write-check REQ-32: a `forge-report` of a switched outbox that saves no
+/// entry is answered on a refused HOME as on a ready one.
+#[test]
+fn a_switched_report_that_saves_no_entry_answers_as_on_a_ready_home() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        // The identical report again, published while the project kept its outbox.
+        let home = refused_home(name, make);
+        let kept = store_project(&home, "widgets", false);
+        let (mut case, _) = report_case(&home, &kept);
+        let gh = comment_gh(&mut case);
+        let first = case.run(&home, &package);
+        assert!(first.status.success(), "{}", said(&first));
+        switch_outbox(&home, &kept);
+        let before = home.snapshot();
+        let out = case.run(&home, &package);
+        if !out.status.success() || envelope(out.clone())["result"]["action"] != "unchanged" {
+            failures.push(format!("{name} unchanged: {}", said(&out)));
+        }
+        if home.snapshot() != before {
+            failures.push(format!("{name} unchanged: something changed"));
+        }
+        if remote_writes(&gh) != 1 {
+            failures.push(format!("{name} unchanged: a remote write was sent"));
+        }
+
+        // A comment this machine never published, and a repository that is another one.
+        for (label, answer) in [
+            (
+                "edited",
+                "it was edited since this machine last published it",
+            ),
+            ("moved", "conflict in issue reference"),
+        ] {
+            let home = refused_home(name, make);
+            let switched = store_project(&home, "widgets", true);
+            let (mut case, _) = report_case(&home, &switched);
+            with_local_artifact(&mut case, &switched);
+            let gh = comment_gh(&mut case);
+            if label == "moved" {
+                fs::write(gh.join("moved"), "").unwrap();
+            } else {
+                let edited = json!({"body": "<!-- moai:report run=rc1-07c-demo -->\nedited"});
+                fs::write(gh.join("sent"), edited.to_string()).unwrap();
+            }
+            let state = fixture_state(&home);
+            let before = tree(&state);
+            let out = case.run(&home, &package);
+            if out.status.success()
+                || !said(&out).contains(answer)
+                || said(&out).contains(&refusal_of(&home))
+            {
+                failures.push(format!("{name} {label}: {}", said(&out)));
+            }
+            if tree(&state) != before {
+                failures.push(format!("{name} {label}: the HOME state changed"));
+            }
+            if remote_writes(&gh) != 0 {
+                failures.push(format!("{name} {label}: a remote write was sent"));
+            }
+            // The artifact is kept, and the proposal saved, as on a ready HOME.
+            let evidence = moai_cli::state_root::path(&switched, "evidence").join("rc1-07c-demo");
+            if !evidence.join("full.log").is_file()
+                || evidence.join("proposed-comment.md").is_file() != (label == "edited")
+            {
+                failures.push(format!("{name} {label}: the evidence differs"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// SPEC-20261127-home-write-check REQ-33: a report that would save the confirmation of a write of
+/// unknown outcome stops on a refused HOME before it changes the project.
+#[test]
+fn a_switched_report_that_would_confirm_a_pending_write_stops_before_the_project() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let home = refused_home(name, make);
+        let kept = store_project(&home, "widgets", false);
+        let (mut case, _) = report_case(&home, &kept);
+        with_local_artifact(&mut case, &kept);
+        let gh = comment_gh(&mut case);
+        // The comment arrives, the read that confirms it does not.
+        fs::write(gh.join("lost"), "").unwrap();
+        let first = case.run(&home, &package);
+        assert!(
+            said(&first).contains("report publish outcome unknown"),
+            "{}",
+            said(&first)
+        );
+        fs::remove_file(gh.join("lost")).unwrap();
+        switch_outbox(&home, &kept);
+        failures.extend(stopped(&home, &format!("{name} pending report"), || {
+            case.run(&home, &package)
+        }));
+        if remote_writes(&gh) != 1 {
+            failures.push(format!("{name}: a second remote write was sent"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A command run from the HOME with an empty process table and no system git settings.
+fn worktree_case(home: &TempHome) -> Case {
+    let mut case = Case::new(home);
+    case.envs
+        .push(("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()));
+    case
+}
+
+/// A repository below the HOME with one pushed commit and the branch `integ` at it.
+fn pushed_repo(home: &TempHome, name: &str) -> PathBuf {
+    let repo = fs::canonicalize(home.path())
+        .unwrap()
+        .join("work")
+        .join(name);
+    fs::create_dir_all(&repo).unwrap();
+    git(home, &repo, &["init", "-q", "-b", "main"]);
+    // The exclude file of the repository, so every worktree of it ignores the same two folders.
+    let ignored = format!("{}/\ntarget/\n", moai_cli::PROJECT_STATE_DIR);
+    fs::create_dir_all(repo.join(".git/info")).unwrap();
+    fs::write(repo.join(".git/info/exclude"), ignored).unwrap();
+    fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(home, &repo, &["add", "a.txt"]);
+    git(home, &repo, &["commit", "-q", "-m", "init"]);
+    git(home, &repo, &["branch", "integ"]);
+    git(
+        home,
+        &repo,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    repo
+}
+
+/// Where a project keeps the worktree `name`, below its own state folder.
+fn near(repo: &Path, name: &str) -> PathBuf {
+    repo.join(moai_cli::PROJECT_STATE_DIR)
+        .join("worktrees")
+        .join(name)
+}
+
+/// A clean, merged, pushed worktree at `at` holding cargo output only: the clean-up removes it
+/// and the move takes it.
+fn merged_worktree(home: &TempHome, repo: &Path, at: &Path) {
+    let branch = format!("topic/{}", at.file_name().unwrap().to_str().unwrap());
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    git(
+        home,
+        repo,
+        &["worktree", "add", "-q", "-b", &branch, at.to_str().unwrap()],
+    );
+    fs::create_dir_all(at.join("target/debug/deps")).unwrap();
+    fs::write(
+        at.join("target/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    fs::write(at.join("target/debug/.cargo-lock"), "").unwrap();
+    fs::write(at.join("target/debug/deps/lib.rlib"), "x").unwrap();
+}
+
+/// The `result` of a preview a worktree row needs.
+fn preview(home: &TempHome, package: &Installed, args: &[&str]) -> Value {
+    let answer = envelope(worktree_case(home).ask(home, package, args));
+    assert_eq!(answer["ok"], json!(true), "{args:?}: {answer}");
+    answer["result"].clone()
+}
+
+/// The apply of `worktree-gc-plan` on `repo`, and the actions that plan names.
+fn gc_apply(home: &TempHome, package: &Installed, repo: &Path) -> (Case, Vec<String>) {
+    let later = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 86_400;
+    let (r, now) = (repo.to_str().unwrap(), later.to_string());
+    let read = [r, "--integration-ref", "integ", "--now-unix", &now];
+    let plan = preview(home, package, &[&["worktree-gc-plan"], &read[..]].concat());
+    let actions = plan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["action"] != "skip")
+        .map(|c| text_of(&c["action"]))
+        .collect();
+    let digest = text_of(&plan["plan_digest"]);
+    let tail = [
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        PERMISSION,
+    ];
+    let mut case = worktree_case(home);
+    case.set(&[&["worktree-gc-apply"], &read[..], &tail[..]].concat());
+    (case, actions)
+}
+
+/// The apply of `worktree-move-plan` from `repo` into `root`, with the number of moves it plans.
+fn move_apply(home: &TempHome, package: &Installed, repo: &Path, root: &Path) -> (Case, u64) {
+    let mut case = worktree_case(home);
+    let observations = case.folder().join("observations.json");
+    fs::write(
+        &observations,
+        json!({"schema_version": 1, "holds": {"source": "fixture", "branches": []}}).to_string(),
+    )
+    .unwrap();
+    let read = [
+        repo.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+        "--observations",
+        observations.to_str().unwrap(),
+    ];
+    let plan = preview(
+        home,
+        package,
+        &[&["worktree-move-plan"], &read[..]].concat(),
+    );
+    let moves = plan["totals"]["move"].as_u64().unwrap();
+    let digest = text_of(&plan["plan_digest"]);
+    let tail = [
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        PERMISSION,
+    ];
+    case.set(&[&["worktree-move-apply"], &read[..], &tail[..]].concat());
+    (case, moves)
+}
+
+/// SPEC-20261127-home-write-check AC-29: a worktree command that would remove, move in or move out
+/// something below a HOME state folder stops on a refused HOME before its first change; one that
+/// changes nothing there runs as before; the landing cleanup names the refusal in its answer.
+#[test]
+fn a_worktree_command_that_would_write_home_stops_on_a_refused_home() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, _) in REFUSED {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let state = fs::canonicalize(home.path()).unwrap().join(MOAI_DIR);
+
+        // Delete: a project-side worktree comes first in the plan, the HOME one second.
+        let gc = pushed_repo(&home, "gc");
+        merged_worktree(&home, &gc, &near(&gc, "near"));
+        merged_worktree(&home, &gc, &state.join("worktrees/gc-home"));
+        // Move in and move out.
+        let mover = pushed_repo(&home, "mover");
+        merged_worktree(&home, &mover, &near(&mover, "in"));
+        let leaver = pushed_repo(&home, "leaver");
+        merged_worktree(&home, &leaver, &state.join("worktrees/out"));
+        // Nothing below a HOME state folder.
+        let plain = pushed_repo(&home, "plain");
+        merged_worktree(&home, &plain, &near(&plain, "only"));
+        let moved = pushed_repo(&home, "moved");
+        merged_worktree(&home, &moved, &near(&moved, "aside"));
+        turn_refused(&home, name);
+
+        let (apply, actions) = gc_apply(&home, &package, &gc);
+        assert_eq!(actions, ["remove", "remove"], "{name}");
+        failures.extend(stopped(&home, &format!("{name} gc remove"), || {
+            apply.run(&home, &package)
+        }));
+        let into = state.join("worktrees");
+        for (what, repo, root) in [
+            ("move in", &mover, into.clone()),
+            ("move out", &leaver, leaver.join(".claude/worktrees")),
+        ] {
+            let (apply, moves) = move_apply(&home, &package, repo, &root);
+            assert_eq!(moves, 1, "{name} {what}");
+            failures.extend(stopped(&home, &format!("{name} {what}"), || {
+                apply.run(&home, &package)
+            }));
+        }
+
+        let (apply, actions) = gc_apply(&home, &package, &plain);
+        assert_eq!(actions, ["remove"], "{name}");
+        let out = apply.run(&home, &package);
+        if !out.status.success() || near(&plain, "only").exists() {
+            failures.push(format!("{name} gc outside the HOME: {}", said(&out)));
+        }
+        let mut scratch = worktree_case(&home);
+        let aside = scratch.folder().join("root");
+        let (apply, moves) = move_apply(&home, &package, &moved, &aside);
+        assert_eq!(moves, 1, "{name} move outside");
+        let out = apply.run(&home, &package);
+        if !out.status.success() || near(&moved, "aside").exists() {
+            failures.push(format!("{name} move outside the HOME: {}", said(&out)));
+        }
+    }
+    failures.extend(linked_state_folder_problems(&package));
+    failures.extend(landing_cleanup_problems());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A HOME whose state folder is a link: git lists a worktree below it where the link leads, and
+/// the clean-up still stops before it removes it.
+fn linked_state_folder_problems(package: &Installed) -> Vec<String> {
+    let home = TempHome::new();
+    let mut scratch = worktree_case(&home);
+    let target = fs::canonicalize(scratch.folder()).unwrap().join("state");
+    fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, home.path().join(MOAI_DIR)).unwrap();
+    let repo = pushed_repo(&home, "linked");
+    merged_worktree(
+        &home,
+        &repo,
+        &home.path().join(MOAI_DIR).join("worktrees/far"),
+    );
+    let (apply, actions) = gc_apply(&home, package, &repo);
+    assert_eq!(actions, ["remove"], "linked state folder");
+    let mut problems = stopped(&home, "linked state folder gc", || {
+        apply.run(&home, package)
+    });
+    if !target.join("worktrees/far").is_dir() {
+        problems.push("linked state folder gc: the worktree is gone".to_string());
+    }
+    problems
+}
+
+/// The landing cleanup of a card whose worktree lies below a HOME state folder, on a HOME that
+/// is refused by the time the cleanup runs: what it answers and what it left.
+fn landing_cleanup_problems() -> Vec<String> {
+    use moai_cli::worktree_cleanup::{self, Request, Trigger};
+    let home = TempHome::new();
+    let earlier = fs::canonicalize(home.make_earlier_state_dir()).unwrap();
+    let project = fs::canonicalize(home.project("demo")).unwrap();
+    moai_cli::ledger::register(home.path(), "demo").unwrap();
+    git(&home, &project, &["init", "-q", "-b", "integ"]);
+    fs::write(project.join("a.txt"), "a\n").unwrap();
+    git(&home, &project, &["add", "a.txt"]);
+    git(&home, &project, &["commit", "-q", "-m", "one"]);
+    let worktree = earlier.join("worktrees/landed");
+    fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+    let at = worktree.to_str().unwrap();
+    git(
+        &home,
+        &project,
+        &["worktree", "add", "-q", "--detach", at, "integ"],
+    );
+    let p = project.to_str().unwrap();
+    for args in [
+        &[
+            "card", "add", "--title", "t", "--ac", "done", "--scope", "apps/",
+        ][..],
+        &["card", "ready", "C-1"],
+        &["card", "take", "C-1", "--worktree", at],
+        &["card", "release", "C-1", "--generation", "1"],
+    ] {
+        let out = home
+            .command(&[args, &["--project", p]].concat())
+            .env(
+                "CLAUDE_CODE_SESSION_ID",
+                "aaaaaaaa-0000-4000-8000-00000000000a",
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", said(&out));
+    }
+    home.make_go_generation();
+    let refusal = refusal_of(&home);
+    let kept = tree(&worktree);
+    // The cleanup is a library call, and its plan reads the HOME of this process: another one
+    // here, so the refusal comes from the HOME the cleanup is given. nextest runs each test in a
+    // process of its own, and every command of this file clears the environment.
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::env::set_var("HOME", elsewhere.path());
+    let (key, value) = common::process_table();
+    std::env::set_var(key, value);
+    let answer = worktree_cleanup::run(
+        &project,
+        home.path(),
+        &Request {
+            card_id: 1,
+            integration_ref: "integ",
+            trigger: Trigger::Landing,
+        },
+    );
+    let mut problems = Vec::new();
+    if !answer["error"]
+        .as_str()
+        .is_some_and(|e| e.contains(&refusal))
+    {
+        problems.push(format!("landing cleanup: no refusal under error: {answer}"));
+    }
+    if !worktree.is_dir() || tree(&worktree) != kept {
+        problems.push("landing cleanup: the worktree changed".to_string());
+    }
+    problems
 }

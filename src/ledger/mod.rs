@@ -74,7 +74,8 @@ pub enum LedgerError {
     HomeNotReady(String),
     /// `<home>/.moai`, `<home>/.moai/projects` or `<home>/.moai/projects/<id>` is a symbolic link
     /// (also a dangling one) or was swapped for one while a step ran. Nothing is read, written or
-    /// created through it. The text names the component.
+    /// created through it. The text names the component; a line to print after the sentence may
+    /// follow it behind [`LINE_AFTER`] (a character no path holds).
     PathLink(String),
     /// `projects` or `projects/<id>` exists but another user owns it: this build neither
     /// changes its mode nor registers into it.
@@ -85,7 +86,20 @@ pub enum LedgerError {
     Sql(String),
 }
 
+/// Separates the component of [`LedgerError::PathLink`] from the line printed after its
+/// sentence.
+const LINE_AFTER: char = '\0';
+
 impl LedgerError {
+    /// A link refusal followed by `line` on a line of its own; the other errors stay as they are.
+    /// The code, the kind and the sentence do not change.
+    pub(crate) fn followed_by(self, line: &str) -> LedgerError {
+        match self {
+            LedgerError::PathLink(why) => LedgerError::PathLink(format!("{why}{LINE_AFTER}{line}")),
+            other => other,
+        }
+    }
+
     /// The stable machine word.
     pub fn code(&self) -> &'static str {
         match self {
@@ -138,10 +152,20 @@ impl std::fmt::Display for LedgerError {
                 f.write_str("invalid project id: use letters, digits, `-` and `_` (at most 80)")
             }
             LedgerError::HomeNotReady(why) => write!(f, "ledger blocked: home_not_ready: {why}"),
-            LedgerError::PathLink(why) => write!(
-                f,
-                "ledger blocked: path_link: {why} is a symbolic link; the ledger never follows one"
-            ),
+            LedgerError::PathLink(why) => {
+                let (component, line) = match why.split_once(LINE_AFTER) {
+                    Some((component, line)) => (component, Some(line)),
+                    None => (why.as_str(), None),
+                };
+                write!(
+                    f,
+                    "ledger blocked: path_link: {component} is a symbolic link; the ledger never follows one"
+                )?;
+                match line {
+                    Some(line) => write!(f, "\n{line}"),
+                    None => Ok(()),
+                }
+            }
             LedgerError::FolderNotOurs(why) => write!(
                 f,
                 "ledger blocked: folder_not_ours: {why} belongs to another user; nothing was changed"

@@ -567,7 +567,14 @@ fn a_destination_that_is_a_link_or_a_file_blocks_the_move() {
             p.reason
         );
         let err = apply_plan(&root, h.path(), &p).unwrap_err();
-        assert!(err.contains("blocked"), "{level}: {err}");
+        // A link at the state folder itself is a HOME the write check refuses, so the apply
+        // answers with that check's text before it reads the plan's block.
+        let refusal = if level == "state" {
+            "Nothing was written."
+        } else {
+            "blocked"
+        };
+        assert!(err.contains(refusal), "{level}: {err}");
         assert!(root.join(".moai-cli/reports/a.md").exists(), "{level}");
         assert_eq!(
             fs::read_dir(&aside).unwrap().count(),

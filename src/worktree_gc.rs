@@ -1861,6 +1861,31 @@ pub fn apply(
     )
 }
 
+/// SPEC-20261127-home-write-check REQ-35, REQ-36: nothing below a HOME state folder is trimmed or
+/// removed while that HOME is refused. Asked for the whole plan before its first entry, of the
+/// HOME the caller gave and of this process's own; a plan that touches neither asks nothing.
+fn check_homes_touched(plan: &Value, primary: &Path, given: Option<&Path>) -> Result<()> {
+    let touched: Vec<PathBuf> = plan["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["action"] == "trim" || c["action"] == "remove")
+        .map(|c| primary.join(c["path"].as_str().unwrap_or_default()))
+        .collect();
+    // `<HOME>/.moai/worktrees`, so the HOME is two folders up.
+    let (home_roots, _) = work_roots();
+    let own = home_roots.first().and_then(|root| root.ancestors().nth(2));
+    for home in given.into_iter().chain(own) {
+        if touched
+            .iter()
+            .any(|path| crate::home_write::under_state_folder(home, path))
+        {
+            crate::home_write::check(home)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`apply`] for a plan made by [`plan_settled`] with the same `settled` paths and `home`: the
 /// recomputed plan, and so its digest, is the one that treats those worktrees as settled, and the
 /// claims it reads again right before each entry come from the same `home`.
@@ -1907,6 +1932,7 @@ pub fn apply_settled(
         .map(|e| fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone()))
         .collect();
     let primary = worktrees.first().cloned().ok_or("no primary worktree")?;
+    check_homes_touched(&fresh, &primary, home)?;
 
     let mut results = Vec::new();
     let mut not_done = 0usize;

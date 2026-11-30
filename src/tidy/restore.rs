@@ -32,6 +32,8 @@ pub fn restore(
             "`{stamp}` is not the name of an archive (YYYYMMDDTHHMMSSZ, with .N)"
         ));
     }
+    // SPEC-20261127-home-write-check REQ-30, REQ-31: nothing is restored into a refused HOME.
+    crate::home_write::check(home)?;
     let (_, moai) = super::open_moai(home)?;
     let run = archive::sub_dir(&moai, "archive", "archive")
         .and_then(|all| archive::sub_dir(&all, stamp, stamp))

@@ -1202,6 +1202,13 @@ fn launch(
                 plan_lane(&home, moai_cli::session::agent_candidates(&here, now)?)?
             }
         };
+        // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME
+        // refuses the launch here, before the first launch initializes the folder. A preview and
+        // a name that takes no lock answer as before.
+        if !o.dry_run && moai_cli::lane_registry::valid_name(&plan.name) {
+            moai_cli::home_write::check(&home)
+                .map_err(|refused| format!("cannot start {}: {refused}", plan.name))?;
+        }
         o.name = Some(plan.name);
         alternatives = plan.alternatives;
     }
@@ -1233,7 +1240,7 @@ fn launch(
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
     // project initializes it (git init, settings, AGENTS.md). Options are composed first, so a
-    // launch refused anyway writes nothing.
+    // launch whose options are refused writes nothing.
     let init = match std::env::current_dir() {
         Ok(here) => {
             moai_cli::session::compose(&request)?;

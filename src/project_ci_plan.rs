@@ -393,6 +393,53 @@ pub fn ci_plan(root: &Path, request: CiRequest) -> Result<CiPlan> {
     Ok(plan)
 }
 
+/// The file actions an apply publishes or removes.
+fn publishes(f: &CiFilePlan) -> bool {
+    matches!(f.action.as_str(), "create" | "merge" | "remove")
+}
+
+/// The manifest an apply records, beside the bytes on disk now.
+struct ManifestWrite {
+    path: std::path::PathBuf,
+    before: Option<Vec<u8>>,
+    after: Vec<u8>,
+}
+
+impl ManifestWrite {
+    fn changes(&self) -> bool {
+        self.before.as_ref() != Some(&self.after)
+    }
+}
+
+/// Reads only, so that an apply can tell before its first change whether it writes anything.
+fn manifest_write(root: &Path, rel: &str, p: &CiPlan) -> Result<ManifestWrite> {
+    let path = target(root, rel)?;
+    let before = read_opt(&path)?;
+    // A planned file is recorded with the text this run publishes; a stale one keeps the
+    // baseline it had, so it stays visible; a removed one is forgotten.
+    let owned: Vec<Value> = p
+        .files
+        .iter()
+        .filter(|f| f.action != "remove")
+        .map(|f| {
+            let baseline = if f.action == "stale" {
+                f.baseline_sha256.as_deref().unwrap_or_default()
+            } else {
+                f.rendered_sha256.as_str()
+            };
+            json!({"path": f.path, "baseline_sha256": baseline})
+        })
+        .collect();
+    let manifest = json!({"schema_version": 1, "template_set": "ci", "owned_files": owned});
+    let mut after = serde_json::to_vec_pretty(&manifest).map_err(|_| "encode failed")?;
+    after.push(b'\n');
+    Ok(ManifestWrite {
+        path,
+        before,
+        after,
+    })
+}
+
 /// `project-ci-apply`: publish the approved plan, then record baselines. A failure after a file
 /// and before the manifest leaves files equal to the rendering, which the next plan adopts as
 /// baselines.
@@ -423,15 +470,19 @@ pub fn ci_apply(root: &Path, p: CiPlan, confirmed: &str, permission: &str) -> Re
         }));
     }
     let rendered = render(&root, &p.request)?;
+    // SPEC-20261127-home-write-check REQ-32: only a run that publishes or removes something
+    // leaves a receipt, so only that run asks, before its first change. A manifest that cannot
+    // be built is answered where it is recorded, after the files.
+    let manifest_rel = manifest_rel(&root);
+    let manifest = manifest_write(&root, &manifest_rel, &p);
+    if p.files.iter().any(publishes) || manifest.as_ref().is_ok_and(ManifestWrite::changes) {
+        crate::apply::check_switched_receipts(&root)?;
+    }
     let request_id = new_request_id("ci.apply", &p.plan_digest);
     let mut receipt = Receipt::new(&request_id, "ci.apply", &root);
     let mut written: Vec<String> = Vec::new();
     let mut removed: Vec<String> = Vec::new();
-    for f in p
-        .files
-        .iter()
-        .filter(|f| matches!(f.action.as_str(), "create" | "merge" | "remove"))
-    {
+    for f in p.files.iter().filter(|f| publishes(f)) {
         let removing = f.action == "remove";
         let text = if removing {
             ""
@@ -507,34 +558,16 @@ pub fn ci_apply(root: &Path, p: CiPlan, confirmed: &str, permission: &str) -> Re
         written.push(f.path.clone());
     }
     // Baselines last: every planned file is now equal to its rendering.
-    let manifest_rel = manifest_rel(&root);
-    let manifest_path = target(&root, &manifest_rel)?;
-    let before = read_opt(&manifest_path)?;
-    // A planned file is recorded with the text just published; a stale one keeps the baseline
-    // it had, so it stays visible; a removed one is forgotten.
-    let owned: Vec<Value> = p
-        .files
-        .iter()
-        .filter(|f| f.action != "remove")
-        .map(|f| {
-            let baseline = if f.action == "stale" {
-                f.baseline_sha256.as_deref().unwrap_or_default()
-            } else {
-                f.rendered_sha256.as_str()
-            };
-            json!({"path": f.path, "baseline_sha256": baseline})
-        })
-        .collect();
-    let manifest = json!({"schema_version": 1, "template_set": "ci", "owned_files": owned});
-    let mut out = serde_json::to_vec_pretty(&manifest).map_err(|_| "encode failed")?;
-    out.push(b'\n');
-    if before.as_deref() != Some(out.as_slice()) {
-        if let Some(b) = before.as_deref() {
+    let manifest = manifest?;
+    let before = manifest.before.as_deref();
+    let out = manifest.after.as_slice();
+    if manifest.changes() {
+        if let Some(b) = before {
             save_before_bytes(&root, &request_id, &manifest_rel, b)?;
         }
-        match before.as_deref() {
-            None => publish_exclusive(&manifest_path, &out),
-            Some(b) => publish_replace(&manifest_path, Some(b), &out),
+        match before {
+            None => publish_exclusive(&manifest.path, out),
+            Some(b) => publish_replace(&manifest.path, Some(b), out),
         }
         .map_err(|e| {
             format!(
@@ -545,8 +578,8 @@ pub fn ci_apply(root: &Path, p: CiPlan, confirmed: &str, permission: &str) -> Re
         receipt.entry(
             &manifest_rel,
             if before.is_none() { "create" } else { "merge" },
-            before.as_deref().map(digest).as_deref(),
-            Some(&digest(&out)),
+            before.map(digest).as_deref(),
+            Some(&digest(out)),
             true,
             None,
         );

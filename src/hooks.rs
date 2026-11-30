@@ -73,8 +73,20 @@ pub fn edit_diagnostics_timeout_in(binary: &str, host: &str, home: Option<&Path>
 }
 
 /// The tools the Claude preflight guard sees: the hook engine's Bash and write guards
-/// (`hook_engine::capabilities("claude")`).
-pub const CLAUDE_PREFLIGHT_MATCHER: &str = "Bash|Write|Edit|MultiEdit|NotebookEdit";
+/// (`hook_engine::capabilities("claude")`), and the `Read`, `Grep` and `Glob` calls the path
+/// judgment of [`crate::hook_path_boundary`] reads (SPEC-20261130-forbidden-path-hook REQ-21).
+pub const CLAUDE_PREFLIGHT_MATCHER: &str = "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob";
+
+/// The preflight matcher of the legacy set ([`LEGACY_BINARY`]): what those releases wrote, so
+/// their installs are still recognised (SPEC-20261130-forbidden-path-hook REQ-22).
+const LEGACY_PREFLIGHT_MATCHER: &str = "Bash|Write|Edit|MultiEdit|NotebookEdit";
+
+/// The `guards` sentence of the path judgment in the `engine_capabilities` answer of a plan
+/// (SPEC-20261130-forbidden-path-hook REQ-25): the forms it reads.
+const PATH_GUARD: &str = "Read/Grep/Glob/Bash, in a project whose profile lists forbidden_paths: a call that names a path a pattern matches, and a find, du, ls -R or ls --recursive that starts outside the session checkout and the temporary folders, on the way to such a path, or at a start path with an expansion or an unreadable ~ (refused with mode enforce; observe, the default, only records a would_block line). Read as text: Read file_path; Grep path and glob (not a ! glob); Glob pattern and path; in Bash every word and redirection target, the part of a word after the first =, and a literal sh -c string, eval argument or substitution, 8 levels deep; and the start paths of those walking commands, run directly or behind a known wrapper, with a literal cd and ~ followed";
+
+/// The `not_guarded` sentence of the path judgment: the forms it does not read.
+const PATH_OPEN: &str = "Not read by the forbidden_paths judgment: the value of an expansion (a word that holds one is matched as its literal text only), what a shell glob or brace list expands to, here-document bodies and here-string text, script files, a path inside a longer word such as interpreter code, MCP and other tools, Write, Edit, MultiEdit and NotebookEdit, a walk that xargs runs, and a folder changed by env -C, sudo -D, pushd, popd or a cd the text does not hold (never followed); a text that is over 256 KiB, nested deeper than 8 levels or cannot be split gives no finding for the part not read; grep -r and rg are not walks";
 
 /// The MoAI hook set: (event, matcher, handler). The session context at session start, one
 /// blocking guard before each Bash tool call (it refuses only an unverified claim's commit or
@@ -186,6 +198,19 @@ pub fn hook_set(host: &str) -> Vec<(&'static str, Option<&'static str>, Handler)
     set
 }
 
+/// [`hook_set`] as the set of `binary` writes it: the legacy set keeps its preflight matcher.
+fn hook_set_of(binary: &str, host: &str) -> Vec<(&'static str, Option<&'static str>, Handler)> {
+    let mut set = hook_set(host);
+    if binary == LEGACY_BINARY {
+        for (_, matcher, handler) in &mut set {
+            if *handler == Handler::Preflight {
+                *matcher = Some(LEGACY_PREFLIGHT_MATCHER);
+            }
+        }
+    }
+    set
+}
+
 /// The hook set as a host `hooks` object (event -> matcher groups -> handlers); two entries of
 /// one event are two matcher groups, in [`hook_set`] order.
 pub fn hooks_object(host: &str) -> Result<Map<String, Value>> {
@@ -206,7 +231,7 @@ pub fn hooks_object_with_home(
 ) -> Result<Map<String, Value>> {
     check_host(host)?;
     let mut out = Map::new();
-    for (event, matcher, handler) in hook_set(host) {
+    for (event, matcher, handler) in hook_set_of(binary, host) {
         let mut group = Map::new();
         if let Some(m) = matcher {
             group.insert("matcher".into(), json!(m));
@@ -258,7 +283,7 @@ pub fn current_hooks_in(host: &str, home: Option<&Path>) -> Result<Map<String, V
 
 /// The generated hook list a plan reports (no secrets: fixed strings only).
 fn hook_list_with(binary: &str, host: &str, home: Option<&Path>) -> Value {
-    let mut list: Vec<Value> = hook_set(host)
+    let mut list: Vec<Value> = hook_set_of(binary, host)
         .into_iter()
         .map(|(event, matcher, handler)| {
             json!({"event": event, "matcher": matcher, "command": command_with(binary, host, handler),
@@ -364,6 +389,14 @@ pub fn plan(project: &Path, host: &str, home: Option<&Path>) -> Result<Value> {
     out["hooks"] = hook_list_with(HOOK_BINARY, host, home);
     // Outside the plan digest: what the hook engine covers on this host (#2391 stage 3).
     out["engine_capabilities"] = crate::hook_engine::capabilities(host);
+    // @cc:later: the path judgment's two sentences are added to this answer only;
+    // `hook_engine::capabilities` alone does not hold them. Move them there with the other
+    // guard sentences when that function is next changed.
+    for (list, text) in [("guards", PATH_GUARD), ("not_guarded", PATH_OPEN)] {
+        if let Some(entries) = out["engine_capabilities"]["tool-preflight"][list].as_array_mut() {
+            entries.push(json!(text));
+        }
+    }
     // Outside the plan digest too: which entries of the old `moai-cli` set the plan rewrites.
     let action = out["action"].as_str().unwrap_or("").to_string();
     out["binary_migration"] = crate::hook_legacy::migration(&crate::hook_legacy::Subject {
@@ -441,12 +474,24 @@ fn receipt_lines(root: &Path, file: &str) -> Vec<Value> {
 }
 
 /// The lines of one receipt log, oldest first: the project side (where every earlier hook
-/// wrote) and then the HOME side (where a project with a fixed id writes, #3009 S4b). Each file
-/// is bounded and read on its own; nothing is copied or removed.
+/// wrote, and where a hook writes while the HOME is refused) and the HOME side (where a project
+/// with a fixed id writes, #3009 S4b), ordered by their `unix_ms`. A line without a time keeps
+/// its place after the line before it in its file, and equal times keep the project side first.
+/// Each file is bounded and read on its own; nothing is copied or removed.
 pub(crate) fn receipt_lines_in(home: Option<&Path>, root: &Path, file: &str) -> Vec<Value> {
     let mut paths = vec![crate::state_root::path(root, "receipts").join(file)];
     paths.extend(home_receipts_dir(home, root).map(|d| d.join(file)));
-    paths.iter().flat_map(|p| log_lines(p)).collect()
+    let mut lines: Vec<(u64, Value)> = Vec::new();
+    for path in &paths {
+        let mut time = 0;
+        for line in log_lines(path) {
+            time = line["unix_ms"].as_u64().unwrap_or(time);
+            lines.push((time, line));
+        }
+    }
+    // A stable sort: lines of one time stay in the order they were read.
+    lines.sort_by_key(|(time, _)| *time);
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 fn log_lines(path: &Path) -> Vec<Value> {
@@ -622,7 +667,9 @@ pub fn append_receipt_line(
 /// project writes one log; in every other case it goes to `<cwd>/<state folder>/receipts/` as
 /// before.
 /// The working directory must be a project with a state folder either way. The HOME side is
-/// created private (folders 0700, the log 0600) and is never reached through a link.
+/// created private (folders 0700, the log 0600) and is never reached through a link. A HOME the
+/// write check refuses is not written: the line goes to the project side, so the hook that
+/// counts on it (the stop gate) answers as before.
 pub(crate) fn append_receipt_line_in(
     home: Option<&Path>,
     cwd: &Path,
@@ -634,7 +681,8 @@ pub(crate) fn append_receipt_line_in(
         Ok(m) if m.is_dir() => {}
         _ => return Err("no state folder in the working directory"),
     }
-    let home_dir = home_receipts_dir(home, cwd);
+    let writable = home.filter(|h| crate::home_write::check(h).is_ok());
+    let home_dir = home_receipts_dir(writable, cwd);
     let dir = match &home_dir {
         Some(dir) => {
             let state = home

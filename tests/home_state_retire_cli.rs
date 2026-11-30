@@ -7,6 +7,7 @@
 mod common;
 #[path = "common/spawn_cap.rs"]
 mod spawn_cap;
+use moai_cli::state_root::{HOME_MARKER_SCHEMA, NEW_GENERATION};
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -32,8 +33,21 @@ fn chmod(p: &Path, mode: u32) {
     fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// The HOME marker of this generation: with it the Go files may stay beside it, and the HOME is
+/// one the write check passes.
+fn this_generation(home: &Path) {
+    write(
+        home,
+        ".moai/moai.json",
+        &json!({"schema_version": HOME_MARKER_SCHEMA, "generation": NEW_GENERATION,
+                "created_by": "test"})
+        .to_string(),
+    );
+}
+
 /// A HOME with the earlier folder (a vault with owner-only modes, a version folder, a PATH link,
-/// receipts, state, a loose file and a top-level link) beside a Go-generation `~/.moai`.
+/// receipts, state, a loose file and a top-level link) beside a `~/.moai` of this generation
+/// that still holds Go files.
 fn earlier_home() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let home = fs::canonicalize(dir.path()).unwrap();
@@ -60,6 +74,7 @@ fn earlier_home() -> (tempfile::TempDir, PathBuf) {
     write(&home, ".moai-cli/state/usage-limits.json", "{}\n");
     write(&home, ".moai-cli/note.txt", "a loose file\n");
     symlink("versions", home.join(".moai-cli/latest")).unwrap();
+    this_generation(&home);
     write(&home, ".moai/state/active-sessions.json", "[]\n");
     write(&home, ".moai/.env.glm", "GLM_API_KEY=PLACEHOLDER\n");
     write(
@@ -339,6 +354,7 @@ fn the_preview_lists_every_entry_plans_one_move_and_writes_nothing() {
 fn the_preview_of_a_home_without_the_earlier_folder_is_none() {
     let dir = tempfile::tempdir().unwrap();
     let home = fs::canonicalize(dir.path()).unwrap();
+    this_generation(&home);
     write(&home, ".moai/state/active-sessions.json", "[]\n");
     let p = plan(&home);
     assert_eq!(p["action"], json!("none"), "{p}");

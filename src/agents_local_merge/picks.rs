@@ -653,6 +653,20 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
     } else {
         Some(request?)
     };
+    // SPEC-20261127-home-write-check REQ-32: the pick receipt below is the first change, so a
+    // switched receipt store is asked about here when the block part of `run_parts` would write
+    // to it. A plan that fails or holds a conflict is left for `run_parts` to answer.
+    if let Some(request) = &request {
+        let mut picked = request.clone();
+        picked.picks = vec![pick.id().to_string()];
+        let _carried = crate::agents::CarriedByPicks::hold();
+        if generation::generation_plan(&root, picked).is_ok_and(|plan| {
+            plan.files.iter().all(|f| f.action != "conflict")
+                && plan.files.iter().any(|f| f.action != "unchanged")
+        }) {
+            crate::apply::check_switched_receipts(&root)?;
+        }
+    }
     let (id, dir) = new_receipt_dir_named(RECEIPT_PREFIX, &root)?;
     let mut receipt = PickReceipt {
         schema_version: 1,
