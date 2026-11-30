@@ -1052,7 +1052,11 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
         let name = case.name;
         assert_eq!(p["action"], json!("held"), "{name}: {p}");
         // With neither launcher there, the plan names the one an install links today.
-        let named = if name == "missing" { MOAI_SHOWN } else { SHOWN };
+        let named = if name == "missing" {
+            moai_shown()
+        } else {
+            SHOWN
+        };
         assert_eq!(
             p["launcher"],
             json!({"path": named, "state": case.state}),
@@ -1326,9 +1330,15 @@ fn a_big_plans_folder_is_reported_as_more_than_the_limit() {
 // SPEC-20261129-retire-moai-cli-name AC-14 (REQ-12, D-10): `path/moai`, as the link into a
 // version folder that an install makes, is a launcher too and comes before `path/moai-cli`.
 
-const MOAI_LINK: &str = ".moai-cli/path/moai";
-const MOAI_SHOWN: &str = "$HOME/.moai-cli/path/moai";
-const VERSION_BIN: &str = ".moai-cli/versions/4.2648.30/bin/moai";
+/// `path/moai`: the link beside the earlier launcher.
+fn moai_link(fx: &GoFx) -> std::path::PathBuf {
+    fx.home.join(LAUNCHER).with_file_name("moai")
+}
+
+/// How a status line names `path/moai`.
+fn moai_shown() -> &'static str {
+    SHOWN.strip_suffix("-cli").unwrap()
+}
 
 /// A launcher body that leaves `ran` in HOME when it is run, then answers like the Rust build.
 fn marking_launcher() -> String {
@@ -1337,12 +1347,14 @@ fn marking_launcher() -> String {
 
 /// `path/moai` as a link to `target` (the link text as given).
 fn link_moai(fx: &GoFx, target: &Path) {
-    std::os::unix::fs::symlink(target, fx.home.join(MOAI_LINK)).unwrap();
+    std::os::unix::fs::symlink(target, moai_link(fx)).unwrap();
 }
 
 /// The build of a version folder, answering with `body`; the absolute path to it.
 fn version_build(fx: &GoFx, body: &str) -> std::path::PathBuf {
-    let build = fx.home.join(VERSION_BIN);
+    let state = fx.home.join(LAUNCHER);
+    let state = state.parent().and_then(Path::parent).unwrap();
+    let build = state.join("versions/4.2648.30/bin/moai");
     fs::create_dir_all(build.parent().unwrap()).unwrap();
     common::write_executable(&build, body);
     build
@@ -1376,7 +1388,7 @@ fn launcher_named_moai_is_written_for_both_link_shapes() {
         } else {
             link_moai(&fx, &build);
         }
-        assert_writes(&fx, MOAI_SHOWN);
+        assert_writes(&fx, moai_shown());
     }
 }
 
@@ -1385,7 +1397,7 @@ fn launcher_named_moai_comes_before_the_earlier_name() {
     let fx = shape_g();
     let build = version_build(&fx, &rust_launcher());
     link_moai(&fx, &build);
-    assert_writes(&fx, MOAI_SHOWN);
+    assert_writes(&fx, moai_shown());
 }
 
 #[test]
@@ -1411,7 +1423,7 @@ fn launcher_named_moai_of_another_shape_is_never_run() {
                 common::write_executable(&other, &marking_launcher());
                 link_moai(&fx, &other);
             } else {
-                common::write_executable(&fx.home.join(MOAI_LINK), &marking_launcher());
+                common::write_executable(&moai_link(&fx), &marking_launcher());
             }
             let p = plan(&fx);
             if earlier {
@@ -1436,12 +1448,12 @@ fn launcher_named_moai_and_the_earlier_name_are_both_named_when_held() {
     assert_eq!(p["action"], json!("held"), "{p}");
     assert_eq!(
         p["launcher"],
-        json!({"path": MOAI_SHOWN, "state": "missing"}),
+        json!({"path": moai_shown(), "state": "missing"}),
         "{p}"
     );
     for text in [&p["reason"], &p["next"]] {
         let text = text.as_str().unwrap();
-        assert!(text.contains(MOAI_SHOWN) && text.contains(SHOWN), "{p}");
+        assert!(text.contains(moai_shown()) && text.contains(SHOWN), "{p}");
     }
     assert_eq!(settings(&fx), go_settings());
 }

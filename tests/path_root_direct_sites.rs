@@ -62,10 +62,11 @@ fn launcher_status_line_and_shown_path_name_the_folder_the_home_resolves_to() {
 fn launcher_earlier_name_is_the_one_chosen_where_it_alone_answers() {
     let project = tempfile::tempdir().unwrap();
     let cases = [
-        (new_home(), ".moai", "$HOME/.moai/path/moai-cli"),
-        (earlier_home(), ".moai-cli", "$HOME/.moai-cli/path/moai-cli"),
+        (new_home(), moai_cli::state_root::MOAI_DIR),
+        (earlier_home(), moai_cli::HOME_STATE_DIR),
     ];
-    for (home, folder, shown) in cases {
+    for (home, folder) in cases {
+        let shown = format!("$HOME/{folder}/path/moai-cli");
         let path = home.path().join(folder).join("path/moai-cli");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let body = format!(
@@ -76,7 +77,7 @@ fn launcher_earlier_name_is_the_one_chosen_where_it_alone_answers() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
             chosen_launcher(project.path(), home.path()),
-            (shown.to_string(), LauncherState::Rust)
+            (shown, LauncherState::Rust)
         );
     }
 }

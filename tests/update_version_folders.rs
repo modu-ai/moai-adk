@@ -586,7 +586,7 @@ fn copy_at(root: &Path, folder: &str, name: &str) -> PathBuf {
 /// keeps the earlier state folder, which is where `installations` looks.
 fn installed_under_the_earlier_name() -> (Fixture, PathBuf, String) {
     let f = fixture();
-    fs::create_dir_all(f.home.join(".moai-cli")).unwrap();
+    fs::create_dir_all(installations(&f.home).parent().unwrap()).unwrap();
     let old = copy_at(&f.root, "elsewhere/bin", "moai-cli");
     install(&old, &f.home, &f.v1);
     let [old_id]: [String; 1] = receipt_dirs(&f.home).try_into().unwrap();
