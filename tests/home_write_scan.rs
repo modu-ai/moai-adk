@@ -65,6 +65,13 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// Constants that name a state folder; joined onto a value whose name holds `home` they count.
 const FOLDER_NAMES: [&str; 2] = ["MOAI_DIR", "HOME_STATE_DIR"];
 
+/// A string that spells the state folder, alone or with a path below it: joined the same way it
+/// counts like a constant. A name that only starts the same does not.
+fn spells_state_folder(text: &str) -> bool {
+    text.strip_prefix(moai_cli::state_root::MOAI_DIR)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Calls that stand for the check besides `home_write::check`: the two older refusals.
 const OLDER_GATES: [&str; 3] = ["check_ready", "check_home_ready", "backup_root"];
 
@@ -314,7 +321,8 @@ fn scan(file: &str, source: &str, found: &mut Found) {
             {
                 found.gated.insert(here());
             }
-            // A state folder constant joined onto a value whose name holds `home`.
+            // A state folder, as a constant or a string, joined onto a value whose name holds
+            // `home`.
             if word(i) == "join"
                 && i >= 2
                 && mark(i - 1, '.')
@@ -332,7 +340,8 @@ fn scan(file: &str, source: &str, found: &mut Found) {
                             break;
                         }
                     } else {
-                        hit |= FOLDER_NAMES.contains(&word(j));
+                        hit |= FOLDER_NAMES.contains(&word(j))
+                            || matches!(&list[j].0, Token::Text(t) if spells_state_folder(t));
                     }
                     j += 1;
                 }
@@ -639,6 +648,42 @@ fn an_entry_row_without_the_check_is_reported_and_the_other_classes_hold_their_r
     assert_eq!(lines, ["src/demo.rs fn write: not read yet"]);
 }
 
+/// The state folder name spelled in a string and joined onto a value whose name holds `home`
+/// is a resolving use, alone or with a path below it. Another folder name that only starts the
+/// same, a receiver without `home`, a string outside a join and a test module are not.
+#[test]
+fn a_state_folder_literal_joined_onto_a_home_is_a_root_use() {
+    let state = moai_cli::state_root::MOAI_DIR;
+    let source = format!(
+        r#"
+fn exact(home: &Path) {{ home.join("{state}").join("file"); }}
+fn below(canonical_home: &Path) {{ canonical_home.join("{state}/projects"); }}
+fn chain(user_home: &Path) {{
+    user_home
+        .join(
+            "{state}",
+        );
+}}
+fn other_name(home: &Path) {{ home.join("{state}-backup"); home.join("x{state}"); }}
+fn project(root: &Path) {{ root.join("{state}"); }}
+fn text_only(home: &Path) {{ let shown = "{state}"; home.join("x"); }}
+#[cfg(test)]
+mod tests {{
+    fn fixture(home: &Path) {{ home.join("{state}"); }}
+}}
+"#
+    );
+    let lines = compare(&planted("src/demo.rs", &source), &[], 0);
+    assert_eq!(
+        lines,
+        [
+            "unlisted HOME root use in src/demo.rs fn below",
+            "unlisted HOME root use in src/demo.rs fn chain",
+            "unlisted HOME root use in src/demo.rs fn exact",
+        ]
+    );
+}
+
 /// A planted difference: one use the empty rows do not hold.
 fn one_difference() -> Vec<String> {
     let source = "fn added(h: &Path) { home_root::path(h); }\n";
@@ -718,9 +763,10 @@ const ROWS: &[Row] = &[
     ("src/hooks.rs", "home_area_dir", 2, Class::Read, "names the HOME receipt folder and creates nothing; its writer passes a HOME only when the check passes"),
     ("src/hooks.rs", "project_root", 3, Class::Read, "refuses a project inside a config or state folder of HOME; reads only"),
     ("src/hygiene.rs", "apply", 0, Class::Entry, "cli: hygiene-apply"),
+    ("src/hygiene.rs", "holding_root", 1, Class::Resolver, "returns the holding folder; hygiene apply writes there and has the check"),
     ("src/identity.rs", "identity_in_from", 1, Class::Read, "answers whether the project folder has a usable git identity and asks git; writes nothing"),
     ("src/recovery.rs", "prior_candidate", 1, Class::Read, "finds an earlier installation's receipt for the restore plan; reads only"),
-    ("src/install.rs", "inspect", 1, Class::Read, "install-inspect; writes nothing"),
+    ("src/install.rs", "inspect", 2, Class::Read, "install-inspect; writes nothing"),
     ("src/install.rs", "installations_dir", 1, Class::Resolver, "returns the installations folder"),
     ("src/install.rs", "read_receipts", 1, Class::Read, "reads receipts"),
     ("src/key_vault.rs", "state_dir", 1, Class::Resolver, "returns the vault root; the key commands get their check at the command"),
@@ -733,6 +779,8 @@ const ROWS: &[Row] = &[
     ("src/ledger/open.rs", "open_write", 0, Class::Entry, "cli: card add"),
     ("src/ledger/open.rs", "register_with_report", 0, Class::Entry, "cli: ledger-register-apply"),
     ("src/ledger/recover.rs", "lock_recovery", 0, Class::Entry, "cli: ledger-recover-apply"),
+    ("src/lane_env.rs", "build_folder", 1, Class::Resolver, "names a lane's build folder; nothing calls it"),
+    ("src/optimize.rs", "agent_build_rows", 1, Class::Read, "lists the agent build folders for the optimize preview; writes nothing"),
     ("src/optimize.rs", "plan", 1, Class::Read, "optimize preview; writes nothing"),
     ("src/profile.rs", "apply_in", 0, Class::Entry, "cli: project-apply"),
     ("src/project_ci_plan.rs", "ci_apply", 0, Class::Entry, "cli: project-ci-apply"),
@@ -795,6 +843,12 @@ const ROWS: &[Row] = &[
     ("src/ops/keys_revert.rs", "run", 0, Class::Entry, "cli: keys-revert"),
     // The model step of `moai update`: a refused HOME gets no question and no write.
     ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "cli: models stage"),
+    // The exception rows of `bundle add` and `bundle remove` (D-32): they write the record
+    // through these paths without the check until C-630 adds it.
+    ("src/user_assets.rs", "guard_path", 1, Class::Resolver, "returns the lock guard path; bundle add and remove write there without the check (D-32 exception, C-630)"),
+    ("src/user_assets.rs", "journal_path", 1, Class::Resolver, "returns the bundle journal path; bundle add and remove write there without the check (D-32 exception, C-630)"),
+    ("src/user_assets.rs", "lock_path", 1, Class::Resolver, "returns the bundle lock path; bundle add and remove write there without the check (D-32 exception, C-630)"),
+    ("src/user_assets.rs", "manifest_path", 1, Class::Resolver, "returns the bundle record path; bundle add and remove write there without the check (D-32 exception, C-630)"),
     ("src/worktree_gc.rs", "check_homes_touched", 0, Class::Entry, "cli: worktree-gc-apply"),
     ("src/worktree_gc.rs", "work_roots", 1, Class::Resolver, "returns the folders worktrees are looked for in"),
     ("src/worktree_move.rs", "check_home_touched", 0, Class::Entry, "cli: worktree-move-apply"),
