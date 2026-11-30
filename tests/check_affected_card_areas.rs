@@ -103,6 +103,8 @@ impl Fixture {
             "src/ledger/sweep.rs",
             "src/zzz/foo.rs",
             "src/card/land/check.rs",
+            "src/card/land.rs",
+            "src/card/landed.rs",
             "src/update_models.rs",
             "src/home_style.rs",
             "src/self_update.rs",
@@ -500,8 +502,9 @@ fn the_bare_and_lane_selections_are_unchanged() {
     }
 }
 
-/// AC-9 (REQ-13, REQ-14): the floor's ordinary source paths and the landing code take their area,
-/// the scan table pins the tests that name it, and the gate stays wide.
+/// AC-9 (REQ-13, REQ-14): the floor's ordinary source paths and the files under `src/card/land/`
+/// take their area, the landing files beside that folder stay wide, the scan table pins the tests
+/// that name it, and the gate stays wide.
 #[test]
 fn narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests() {
     let card_area: BTreeSet<String> = CARD_TARGETS
@@ -519,6 +522,23 @@ fn narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests() {
         assert_eq!(r["selection"], "card", "{path}: {r}");
         assert!(r["card_wide"].is_null(), "{path}: {r}");
         assert_eq!(names(&r["rust_targets"]), want, "{path}: {r}");
+    }
+    // Only that folder is narrowed: the two landing files beside it, and a file added later whose
+    // name starts the same way, stay on the audit floor.
+    for path in [
+        "src/card/land.rs",
+        "src/card/landed.rs",
+        "src/card/landing_new.rs",
+    ] {
+        let fx = Fixture::with(&[path]);
+        let r = affected(&fx, &["--list", "--card"]);
+        assert_eq!(r["selection"], "full", "{path}: {r}");
+        assert_eq!(r["card_wide"]["reason"], "audit floor", "{path}: {r}");
+        assert_eq!(
+            r["card_wide"]["paths"],
+            serde_json::json!([path]),
+            "{path}: {r}"
+        );
     }
     // The scan table, with a scan added to it: the tests that name it, as a pinned path, never the
     // full set. A change of it that is not growth is wide (SPEC-20261125-registry-add-check-set).

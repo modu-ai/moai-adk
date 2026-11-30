@@ -907,8 +907,10 @@ pub(crate) fn wide_class(path: &str) -> Option<&'static str> {
 /// `src/home_install*.rs`, `src/ops/home_install_*.rs`, `src/agent_install.rs` (install),
 /// `src/update_cleanup.rs`, `src/home_retire*.rs`, `src/ops/home_*_revert.rs` (HOME moves and
 /// undo), `src/state_root.rs`, `src/home_root.rs`, `src/go_state.rs` and every file added later stay
-/// on the audit floor. The landing code `src/card/land/` is no floor path: it was wide on its own
-/// and takes the area path now.
+/// on the audit floor. One folder is narrowed as a whole, by [`narrowed_floor`] and not by this
+/// list: the landing code under `src/card/land/`. The floor entry `src/card/land` also holds
+/// `src/card/land.rs`, `src/card/landed.rs` and any other path that starts the same way; those are
+/// not narrowed and stay on the audit floor.
 const NARROWED_FLOOR: [&str; 8] = [
     "src/update.rs",
     "src/update_models.rs",
@@ -921,7 +923,7 @@ const NARROWED_FLOOR: [&str; 8] = [
 ];
 
 fn narrowed_floor(path: &str) -> bool {
-    NARROWED_FLOOR.contains(&path)
+    NARROWED_FLOOR.contains(&path) || path.starts_with("src/card/land/")
 }
 
 /// The module a changed source path names: its leaf word and the path a test names it by
@@ -5312,9 +5314,9 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     }
 
     /// SPEC-20261125-check-affected-card-areas REQ-13: the audit floor is narrowed by exact file
-    /// names. The named files take their area; the secret, hook, install, HOME move and state
-    /// folder files that sit next to them in `src/` stay on the floor, and so does every file
-    /// that is not named.
+    /// names and by the one folder `src/card/land/`. The named files and the files of that folder
+    /// take their area; the secret, hook, install, HOME move and state folder files that sit next
+    /// to them in `src/` stay on the floor, and so does every other file that is not named.
     #[test]
     fn the_named_floor_files_are_narrowed_and_their_siblings_stay_wide() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -5322,7 +5324,17 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             assert!(root.join(named).is_file(), "{named} is named but missing");
             assert_eq!(wide_class(named), None, "{named} must take its area");
         }
+        for narrowed in [
+            "src/card/land/batch.rs",
+            "src/card/land/check.rs",
+            "src/card/land/new_file_added_later.rs",
+        ] {
+            assert_eq!(wide_class(narrowed), None, "{narrowed} must take its area");
+        }
         for wide in [
+            "src/card/land.rs",
+            "src/card/landed.rs",
+            "src/card/landing_new.rs",
             "src/update_keys.rs",
             "src/update_hooks.rs",
             "src/update_cleanup.rs",
