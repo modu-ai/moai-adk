@@ -164,7 +164,8 @@ fn attach_specs(
 
 /// Whether the head of a card with no SPEC may join a batch: `tip` does not hold it yet, no verdict
 /// record of the card states tier 2 (whatever its head, reviewer or answer), and the head changes no
-/// tier 2 floor path since it left `tip`, by the floor rule of the landing. A verdict row or a
+/// tier 2 floor path, by the floor rule of the landing: neither all it changed since it left `tip`
+/// nor any commit it brings in ([`every_commit_below_tier_two`]). A verdict row, a commit or a
 /// changed path that cannot be read answers no.
 // @cc:careful read once, when the batch starts: a tier 2 verdict recorded while the check runs is
 // not seen (a new FAIL still stops the landing). A head the tip already holds is refused because the
@@ -190,6 +191,34 @@ fn below_tier_two(project: &Path, conn: &Connection, card_id: i64, tip: &str, he
     }
     let stated = verdicts.iter().map(|v| v.tier).max().unwrap_or(0);
     super::check::floor_tier(project, tip, head, stated).is_ok_and(|tier| tier < 2)
+        && every_commit_below_tier_two(project, tip, head, stated)
+}
+
+/// Whether each commit `head` brings in beyond `tip` stays below the tier 2 floor by itself. A
+/// merge of two parents has no change of its own only when it is their clean merge; any other
+/// merge, a commit with no parent and a log that cannot be read answer no.
+// @cc:careful the range from the tip to the head shows the net change only. A head that holds a
+// floor change of another card and takes it back shows none there, yet landing both drops that
+// card's file, so every commit is read.
+fn every_commit_below_tier_two(project: &Path, tip: &str, head: &str, stated: u8) -> bool {
+    let Ok(log) = landcore::log_messages(project, &format!("{tip}..{head}")) else {
+        return false;
+    };
+    log.split('\u{1e}')
+        .map(|record| record.trim_start_matches('\n'))
+        .filter(|record| !record.trim().is_empty())
+        .all(|record| {
+            let mut fields = record.splitn(3, '\u{1f}');
+            let (Some(commit), Some(parents)) = (fields.next(), fields.next()) else {
+                return false;
+            };
+            match parents.split_whitespace().collect::<Vec<_>>()[..] {
+                [parent] => super::check::floor_tier(project, parent, commit, stated)
+                    .is_ok_and(|tier| tier < 2),
+                [first, second] => super::check::is_clean_join(project, commit, first, second),
+                _ => false,
+            }
+        })
 }
 
 pub(super) fn short(sha: &str) -> &str {
