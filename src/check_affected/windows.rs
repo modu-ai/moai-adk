@@ -120,7 +120,16 @@ pub(super) fn prepare(dir: &Path, build: &Path, log: &Path) -> Prepared {
         return Prepared::NotRun(why);
     }
     match stand_ins(build) {
-        Ok(folder) => Prepared::Ready(variables(&folder, |name| std::env::var_os(name).is_some())),
+        Ok(folder) => {
+            let mut vars = variables(&folder, |name| std::env::var_os(name).is_some());
+            // The cc crate wraps the C compiler with a `RUSTC_WRAPPER` named sccache, which
+            // refuses the stand-in. Set and empty, not removed: an empty value also overrides
+            // `build.rustc-wrapper` of a cargo config.
+            for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+                vars.push((name, OsString::new()));
+            }
+            Prepared::Ready(vars)
+        }
         Err(why) => {
             say(&why);
             Prepared::Refused
@@ -248,8 +257,8 @@ fn set_executable(file: &fs::File) -> std::io::Result<()> {
     }
 }
 
-/// The variables the step gets: each stand-in, unless either spelling of its variable is already
-/// set (REQ-5).
+/// The compiler and archiver variables the step gets: each stand-in, unless either spelling of its
+/// variable is already set (REQ-5).
 fn variables(folder: &Path, set: impl Fn(&str) -> bool) -> Vec<(&'static str, OsString)> {
     TOOLS
         .iter()
