@@ -63,12 +63,17 @@ fn fx() -> Fx {
     }
 }
 
-/// `~/.moai-cli/versions/<version>/bin/moai-cli` with its package beside it, and an empty
-/// agent source folder `agents/` (#2721: a release without agent sources installs none).
+/// The version folders of the HOME's state folder.
+fn versions(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home).join("versions")
+}
+
+/// `<HOME state folder>/versions/<version>/bin/moai-cli` with its package beside it, and an
+/// empty agent source folder `agents/` (#2721: a release without agent sources installs none).
 /// `bin/moai` is already the hard link an installed folder has (#2791), so these cases see
 /// only the user layer's own writes.
 fn install_version(home: &Path, version: &str, pkg: &[(&str, String)]) -> PathBuf {
-    let folder = home.join(".moai-cli/versions").join(version);
+    let folder = versions(home).join(version);
     let bin = folder.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(folder.join("agents")).unwrap();
@@ -118,7 +123,7 @@ fn state(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     while let Some(d) = stack.pop() {
         for e in fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();
-            if p.ends_with(".moai-cli/versions") {
+            if p == versions(home) {
                 continue;
             }
             if p.is_dir() {
@@ -183,10 +188,7 @@ fn update_previews_then_applies_on_confirmation_then_is_unchanged() {
     let f = fx();
     let a = install_version(&f.home, "a", &v1());
     let p = preview(&a, &f.home);
-    assert_eq!(
-        p["package"],
-        json!(f.home.join(".moai-cli/versions/a/skills/moai"))
-    );
+    assert_eq!(p["package"], json!(versions(&f.home).join("a/skills/moai")));
     assert!(p["confirm_with"]
         .as_str()
         .unwrap()
@@ -250,13 +252,12 @@ fn a_user_edit_is_preserved() {
     let edited = f.home.join(".claude/skills/moai/workflows/update.md");
     fs::write(&edited, "# UPDATE\nmy own notes\n").unwrap();
     fs::write(
-        f.home
-            .join(".moai-cli/versions/a/skills/moai/workflows/update.md"),
+        versions(&f.home).join("a/skills/moai/workflows/update.md"),
         "# UPDATE\nv2\n",
     )
     .unwrap();
     fs::write(
-        f.home.join(".moai-cli/versions/a/skills/moai/SKILL.md"),
+        versions(&f.home).join("a/skills/moai/SKILL.md"),
         skill_md("body v2"),
     )
     .unwrap();
@@ -644,7 +645,7 @@ fn a_yes_piped_without_a_terminal_writes_nothing() {
 fn a_linked_package_folder_is_refused() {
     let f = fx();
     let a = install_version(&f.home, "a", &v1());
-    let skills = f.home.join(".moai-cli/versions/a/skills");
+    let skills = versions(&f.home).join("a/skills");
     let moved = f.root.join("pkg-elsewhere");
     fs::rename(skills.join("moai"), &moved).unwrap();
     std::os::unix::fs::symlink(&moved, skills.join("moai")).unwrap();
@@ -756,8 +757,7 @@ fn a_preview_with_only_a_conflict_has_nothing_to_apply() {
     )
     .unwrap();
     fs::write(
-        f.home
-            .join(".moai-cli/versions/a/skills/moai/workflows/update.md"),
+        versions(&f.home).join("a/skills/moai/workflows/update.md"),
         "# UPDATE\nv2\n",
     )
     .unwrap();

@@ -60,16 +60,19 @@ fn fixture() -> Fixture {
     }
 }
 
-/// A copy of the built binary at `~/.moai-cli/versions/<version>/bin/moai-cli`.
+/// A copy of the built binary at `<HOME state folder>/versions/<version>/bin/moai-cli`.
 fn version_exe(home: &Path, version: &str) -> PathBuf {
-    let bin = home.join(".moai-cli/versions").join(version).join("bin");
+    let bin = moai_cli::home_root::path(home)
+        .join("versions")
+        .join(version)
+        .join("bin");
     fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("moai-cli");
     common::copy_executable(Path::new(EXE), &exe);
     exe
 }
 
-/// Runs a copy at `<home>/.moai-cli/versions/<v>/bin/moai-cli` with that temporary HOME.
+/// Runs a copy at `<HOME state folder>/versions/<v>/bin/moai-cli` with that temporary HOME.
 fn run(exe: &Path, args: &[&str], stdin: Option<&Value>) -> Output {
     let home = exe
         .ancestors()
@@ -144,11 +147,11 @@ fn host<'a>(v: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{name}: {v}"))
 }
 
-/// Every skill host receipt under `~/.moai-cli/installations/<id>/hosts/moai/` (the other
-/// layers' receipts are not the version the update compares).
+/// Every skill host receipt under `<HOME state folder>/installations/<id>/hosts/moai/` (the
+/// other layers' receipts are not the version the update compares).
 fn receipt_files(home: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut stack = vec![home.join(".moai-cli/installations")];
+    let mut stack = vec![moai_cli::home_root::path(home).join("installations")];
     while let Some(d) = stack.pop() {
         for e in fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();

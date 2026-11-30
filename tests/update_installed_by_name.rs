@@ -63,7 +63,7 @@ fn fixture() -> Fixture {
 }
 
 fn state(home: &Path) -> PathBuf {
-    home.join(".moai-cli")
+    moai_cli::home_root::path(home)
 }
 
 fn bin_dir(home: &Path, version: &str) -> PathBuf {

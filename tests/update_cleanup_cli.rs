@@ -212,9 +212,8 @@ fn fixture() -> Fixture {
     write(&stage, "a.md", "a\n");
 
     // The install comes first: a HOME that holds Go state is refused for writes, so the Go
-    // generation is laid after it. The install adopts `~/.moai` for Rust; that folder is then
-    // moved to the earlier state folder, where this fixture's tests read it, and the Go `~/.moai`
-    // takes the old place.
+    // generation is laid after it. The install adopts the state folder for Rust; its marker is
+    // then dropped, so the Go generation laid beside the install receipts reads as a Go HOME.
     let (h, s1) = (home.to_str().unwrap(), v1.to_str().unwrap());
     let plan = ok(&home, &["update-plan", h, s1], None);
     let digest = plan["plan_digest"].as_str().unwrap().to_string();
@@ -232,11 +231,8 @@ fn fixture() -> Fixture {
         Some(&plan.to_string()),
     );
     assert!(home.join(".claude/skills/moai/b.md").is_file());
-    fs::rename(
-        home.join(moai_cli::home_root::MOAI_DIR),
-        home.join(moai_cli::HOME_STATE_DIR),
-    )
-    .unwrap();
+    fs::remove_file(moai_cli::home_root::path(&home).join(moai_cli::state_root::RUST_MARKER))
+        .unwrap();
     write(&home, ".moai/state/active-sessions.json", "[]");
     // The update no longer writes the shared agents copy, so the Go-era cleanup finds none.
     assert!(!home.join(".agents/skills/moai").exists());
@@ -1220,10 +1216,10 @@ fn the_clean_up_keeps_what_this_build_installs() {
     check("retired list");
 }
 
-/// AC-24: a Go HOME that keeps a user entry resolves its state to the earlier folder after the
-/// home part; the clean-up archive still goes under the state folder of this generation and the
-/// earlier one is not made. An archive that stands only in the earlier folder is refused and left
-/// as it is, and a linked archive folder stops the apply.
+/// AC-24: on a Go HOME that keeps a user entry through the home part, the clean-up archive goes
+/// under the state folder of this generation and the earlier folder is not made. An archive that
+/// stands only in the earlier folder is refused and left as it is, and a linked archive folder
+/// stops the apply.
 #[test]
 fn the_clean_up_archive_stays_under_the_moai_folder() {
     let ready = || {

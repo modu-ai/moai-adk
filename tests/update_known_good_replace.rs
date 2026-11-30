@@ -41,9 +41,8 @@ fn setup() -> (TempDir, PathBuf, PathBuf, PathBuf) {
     let rootp = root.path().to_path_buf();
     let home = rootp.join("home");
     fs::create_dir_all(&home).unwrap();
-    // An earlier-root HOME: its state stays in `~/.moai-cli` (#2696 C4b2 gives a HOME with no
-    // state `~/.moai`; that layout is pinned by home_root tests and update_cli).
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
+    // A HOME that already has its state folder.
+    fs::create_dir_all(moai_cli::home_root::path(&home)).unwrap();
     let stage1 = rootp.join("stage-v1");
     let stage2 = rootp.join("stage-v2");
     write_pkg(
@@ -120,7 +119,7 @@ fn apply_ok(home: &Path, stage: &Path, plan: &Value) -> Value {
 }
 
 fn receipt_json(home: &Path) -> Value {
-    let installations = home.join(".moai-cli").join("installations");
+    let installations = moai_cli::home_root::path(home).join("installations");
     let mut ids = fs::read_dir(&installations).unwrap();
     let id = ids.next().expect("one installation").unwrap().file_name();
     let bytes = fs::read(
@@ -135,7 +134,7 @@ fn receipt_json(home: &Path) -> Value {
 }
 
 fn known_good_dir(home: &Path, install_id: &str) -> PathBuf {
-    home.join(".moai-cli")
+    moai_cli::home_root::path(home)
         .join("installations")
         .join(install_id)
         .join("hosts")
