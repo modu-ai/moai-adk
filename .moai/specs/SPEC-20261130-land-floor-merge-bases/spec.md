@@ -14,7 +14,7 @@ created: 2026-11-30
 
 지금 동작(통합 tip `3e3877ee29` 를 머지한 브랜치에서 실행, 테스트 커밋 `d390cf9d88`·`0c31e72804`):
 
-| 사례 | `card land` / `land-batch` 의 지금 답 |
+| 사례 | `card land` 의 지금 답(`land-batch` 는 같은 판정, 배치로 확인한 것은 1·2) |
 | --- | --- |
 | 1. 교차 머지 이력(merge base 둘), git 이 floor 변경이 안 보이는 base 를 고름 | tier 0 으로 랜딩. 게이트 파일이 "o" 에서 "e" 로 바뀜 |
 | 2. 같은 이력, git 이 floor 변경이 보이는 base 를 고름 | `receipt_missing` (tier 2) 로 거절 |
@@ -80,7 +80,7 @@ Rule 1: exactly one `shall` per requirement line.
 - `release-audit-summary`(`src/release_audit_summary.rs:815`)는 같은 `check::judge` 를 지난 랜딩에 다시 돌리고, 릴리스 PR 의 audit-gate 가 그 요약을 읽어요(`src/audit_gate.rs:24`). 새로 거절되는 지난 랜딩이 몇 개인지는 미측정이에요.
 - `tests/card/card_land_boundary_cli.rs:38` 의 `@cc:careful` 은 코드를 옮길 때 골든 파일을 다시 쓰지 말라는 주의예요. 이번 변경은 git 호출을 더하는 동작 변경이라 줄이 늘어요. 그 밖의 차이가 나오면 멈추고 알려요.
 - specless 배치 작업은 `3e3877ee29` 로 랜딩됐고 이 브랜치에 머지했어요(`c313774`). 그 뒤 테스트가 receipt 없는 PASS 를 직접 기록하게 고쳤어요(`0c31e72804`).
-- Non-goals 에 적은 곳은 같은 이력에서 여전히 낮게 잴 수 있어요. 교차 이력의 SPEC 없는 head 는 커밋 단위 판정이 잡아 `no_spec` 으로 빠져요. tip 의 파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 는 그 판정을 지나 배치로 랜딩돼요(둘 다 `3e3877ee29` 를 머지한 트리에서 임시 테스트로 확인, 커밋 안 함). 이 SPEC 뒤에는 랜딩 판정이 그 head 를 tier 2 로 재서 receipt 와 다른 리뷰어를 요구할 것으로 봐요(구현 전). SPEC 이 없다는 이유로 빼지는 않아요. `card land` 는 지금도 SPEC 없는 카드를 tier 와 상관없이 받아요(`src/card/spec_link.rs:114`).
+- Non-goals 에 적은 곳은 같은 이력에서 여전히 낮게 잴 수 있어요. 교차 이력의 SPEC 없는 head 는 커밋 단위 판정이 잡아 `no_spec` 으로 빠져요. tip 의 파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 는 그 판정을 지나 배치로 랜딩돼요(둘 다 `3e3877ee29` 를 머지한 트리에서 임시 테스트로 확인, 커밋 안 함). 이 SPEC 뒤에는 랜딩 판정이 그 head 를 tier 2 로 재서 receipt 와 다른 리뷰어를 요구할 것으로 봐요(구현 전). SPEC 이 없다는 이유로 빼지는 않아요. `card land` 는 지금도 SPEC 이 없다는 이유로는 tier 2 head 도 거절하지 않아요(`src/card/spec_link.rs:114`, receipt·리뷰어 규칙은 그대로).
 
 ## Decisions
 
@@ -88,5 +88,5 @@ Rule 1: exactly one `shall` per requirement line.
 | --- | --- | --- | --- |
 | D-1 | floor 는 지금 값에 랜딩이 쓰는 변경(후보의 첫 부모에서 후보까지)을 더해 높은 tier 를 써요. merge base 를 늘려 읽거나 개수로 거절하지 않아요 | 사용자 선택(Interview Q1). 사례 1 과 5 를 막고, 사례 3 을 새로 거절하지 않아요 | `judge_pass` 의 더한 측정을 지워요 |
 | D-2 | `floor_tier` 함수의 뜻은 바꾸지 않고 `judge_pass` 에서 더해요 | 레인 결정. `card submit`, specless 배치 판정, `tests/gate_registry_tier.rs` 가 같은 함수를 써요 | 해당 없음 |
-| D-3 | `card submit`, `bundle check`, CI audit-gate, SPEC 없는 head 의 배치 통과 판정은 이 SPEC 에서 바꾸지 않아요. tip 의 파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 도 `no_spec` 으로 빼지 않아요 | 승인 질문에 함께 밝힌 기본값. `card land` 는 지금도 SPEC 없는 카드를 tier 와 상관없이 받아요(`src/card/spec_link.rs:114`) | 후속 카드로 넓혀요 |
+| D-3 | `card submit`, `bundle check`, CI audit-gate, SPEC 없는 head 의 배치 통과 판정은 이 SPEC 에서 바꾸지 않아요. tip 의 파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 도 `no_spec` 으로 빼지 않아요 | 승인 질문에 함께 밝힌 기본값. `card land` 는 지금도 SPEC 이 없다는 이유로는 tier 2 head 도 거절하지 않아요(`src/card/spec_link.rs:114`, receipt·리뷰어 규칙은 그대로) | 후속 카드로 넓혀요 |
 | D-4 | `release-audit-summary` 는 랜딩과 같은 판정을 계속 써요. 지난 랜딩 가운데 랜딩이 쓴 변경 때문에 새로 거절되는 것은 요약에 `NONE` 으로 나오고, 그 릴리스의 audit-gate 가 멈춰요 | 승인 질문에 함께 밝힌 기본값. 요약은 `card land` 의 규칙으로 판정해요(`src/release_audit_summary.rs:799`) | 요약이 옛 규칙을 쓰게 갈라요 |
