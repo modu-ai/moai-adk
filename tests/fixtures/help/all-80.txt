@@ -235,6 +235,9 @@ Lane and leader
   gate-loop                        Run one pass of the leader merge loop
   gate-schedule-plan               Preview a scheduler entry for gate-loop
   gate-schedule-apply              Write a previewed gate-loop scheduler entry
+  gate-ci-superseded               Say whether a cancelled ci push run was
+                                   superseded
+  gate-candidate-summary           Judge the candidate run from the needs record
   wait                             Wait until a condition holds on GitHub
   scope-check                      Check a write scope (--task records it)
   worktree-plan                    Preview the branch and worktree of a claim
