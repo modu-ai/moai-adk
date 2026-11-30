@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261130-land-floor-merge-bases
 title: "랜딩 floor가 랜딩이 실제로 쓰는 변경도 재요"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "C-633 카드 결정 노트 11666(리더 기록, 2026-11-30T08:57:09Z): 사용자가 리더 세션의 질문 도구에서 두 질문에 한 번에 답했어요. 방식 질문에 '(가) 랜딩이 쓰는 변경도 재기 (추천)', 'SPEC-20261130-land-floor-merge-bases(head 6df47486f3)를 위에서 고른 안의 글로 승인할까요?' 질문(digest (가) sha256:289d7012864b1b16214b24a62078e1ce597eb58aa4ee85c87e585ec1b8a6892e 와 기본값 다섯 가지를 함께 물음)에 '승인'. 물은 ③ 은 레인 노트 11664 의 글보다 짧았고(파일 이름 변경으로 게이트 파일을 쓰는 SPEC 없는 head 문장이 빠짐), 그 문장은 D-3 에 있고 승인 digest 가 담아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:289d7012864b1b16214b24a62078e1ce597eb58aa4ee85c87e585ec1b8a6892e"
 ---
 
 # 랜딩 floor가 랜딩이 실제로 쓰는 변경도 재요
@@ -72,7 +77,7 @@ Rule 1: exactly one `shall` per requirement line.
 
 ## Interview
 
-- Q1: 랜딩 floor 를 어느 방식으로 고치나요? (가) 랜딩이 쓰는 변경도 재기, (나) 모든 merge base 읽기, (다) merge base 가 둘 이상이면 거절 → A: 답을 기다려요.
+- Q1: 랜딩 floor 를 어느 방식으로 고치나요? (가) 랜딩이 쓰는 변경도 재기, (나) 모든 merge base 읽기, (다) merge base 가 둘 이상이면 거절 → A: (가) 랜딩이 쓰는 변경도 재기, 그리고 SPEC 승인(2026-11-30, 카드 노트 11666).
 
 ## Risks
 
