@@ -3862,17 +3862,23 @@ fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
     }"#;
     fs::write(state.join("project.yaml"), profile.replace("__ID__", id)).unwrap();
     if switched {
-        let pointer = fixture_state(home).join("projects").join(id);
-        fs::create_dir_all(&pointer).unwrap();
-        fs::write(pointer.join("layout.json"), "{}").unwrap();
-        for store in ["receipts", "forge/outbox"] {
-            assert!(
-                moai_cli::layout::switched_dir_in(&project, store, Some(home.path())).is_some(),
-                "{store} is not switched"
-            );
-        }
+        switch_stores(home, &project, id);
     }
     project
+}
+
+/// Switches the stores of `project` into the state folder the HOME resolves to now, which is
+/// another one once a ready HOME turns refused.
+fn switch_stores(home: &TempHome, project: &Path, id: &str) {
+    let pointer = fixture_state(home).join("projects").join(id);
+    fs::create_dir_all(&pointer).unwrap();
+    fs::write(pointer.join("layout.json"), "{}").unwrap();
+    for store in ["receipts", "forge/outbox"] {
+        assert!(
+            moai_cli::layout::switched_dir_in(project, store, Some(home.path())).is_some(),
+            "{store} is not switched"
+        );
+    }
 }
 
 /// The five project commands that write a receipt, each with the preview it applies and the
@@ -3969,9 +3975,51 @@ fn linked_store_homes() -> [(&'static str, TempHome, String); 2] {
     ]
 }
 
+/// A `store_project` that also holds an `AGENTS.md`, the file the pick `move` copies from.
+fn pick_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
+    let project = store_project(home, id, switched);
+    fs::write(
+        project.join("AGENTS.md"),
+        "# Notes\n\nKeep the build small.\n",
+    )
+    .unwrap();
+    project
+}
+
+/// The preview of the pick `move`, which is `ready`, and the step that applies it.
+fn move_pick(home: &TempHome, package: &Installed, project: &Path) -> (Value, Step) {
+    let p = project.to_str().unwrap();
+    let args = ["agents-merge-plan", p, "--pick", "move"];
+    let plan = result_of(home, &package.exe, &args);
+    assert_eq!(plan["state"], json!("ready"), "{plan}");
+    let digest = text_of(&plan["plan_digest"]);
+    let apply = step(
+        package,
+        &[
+            "agents-merge-apply",
+            p,
+            "--plan-digest",
+            &digest,
+            "--permission-reference",
+            PERMISSION,
+            "--pick",
+            "move",
+        ],
+    );
+    (plan, apply)
+}
+
+/// Every entry of the HOME that is not one of a project below `work/`.
+fn outside_projects(home: &TempHome) -> Vec<common::home::Entry> {
+    let mut entries = home.snapshot();
+    entries.retain(|e| !Path::new(&e.path).starts_with("work"));
+    entries
+}
+
 /// SPEC-20261127-home-write-check AC-27: a project whose stores are switched into a refused HOME
 /// is changed by none of the project commands, also when its state folder is a link or its store
-/// is one; a project that keeps its stores is changed as before.
+/// is one; a project that keeps its stores is changed as before. The pick `move` is one of them
+/// while its block is still to be written, and runs when it writes nothing under HOME (REQ-32).
 #[test]
 fn a_switched_project_on_a_refused_home_changes_nothing() {
     let package = installed();
@@ -3988,6 +4036,14 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
             for problem in refusal_problems(&home, &before, &out, &expected) {
                 failures.push(format!("{label} {command}: {problem}"));
             }
+        }
+        let pickers = pick_project(&home, "pickers", true);
+        link_store(&home, "pickers", "receipts");
+        let (_, apply) = move_pick(&home, &package, &pickers);
+        let before = home.snapshot();
+        let out = apply.run(&home);
+        for problem in refusal_problems(&home, &before, &out, &expected) {
+            failures.push(format!("{label} agents-merge-apply move: {problem}"));
         }
     }
     let linked: Fixture = linked_state_folder;
@@ -4006,6 +4062,42 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
             if !out.status.success() {
                 failures.push(format!("{label}: {}", said(&out)));
             }
+        }
+        let pickers = pick_project(&home, "pickers", true);
+        let (_, apply) = move_pick(&home, &package, &pickers);
+        let label = format!("{name} agents-merge-apply move");
+        failures.extend(stopped(&home, &label, || apply.run(&home)));
+        let keepers = pick_project(&home, "keepers", false);
+        let out = move_pick(&home, &package, &keepers).1.run(&home);
+        if !out.status.success() {
+            failures.push(format!("{label} on the project side: {}", said(&out)));
+        }
+    }
+    // A pick whose block is already written writes nothing under HOME, so it runs. The linked
+    // state folder has no such row: `turn_refused` cannot turn a ready HOME into it.
+    for (name, _) in REFUSED {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let pickers = pick_project(&home, "pickers", true);
+        let first = envelope(move_pick(&home, &package, &pickers).1.run(&home));
+        assert_eq!(first["ok"], json!(true), "{first}");
+        // Personal text makes the pick ready again; the block stays as the first pick wrote it.
+        fs::write(pickers.join("AGENTS.local.md"), "My own note.\n").unwrap();
+        turn_refused(&home, name);
+        switch_stores(&home, &pickers, "pickers");
+        let (plan, apply) = move_pick(&home, &package, &pickers);
+        assert_eq!(plan["parts"][0]["part"], json!("block"), "{plan}");
+        assert_eq!(plan["parts"][0]["files"], json!([]), "{name}: {plan}");
+        let before = outside_projects(&home);
+        let out = apply.run(&home);
+        if !out.status.success() {
+            failures.push(format!(
+                "{name} move with its block written: {}",
+                said(&out)
+            ));
+        }
+        if outside_projects(&home) != before {
+            failures.push(format!("{name} move with its block written: HOME changed"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
