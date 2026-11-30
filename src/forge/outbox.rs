@@ -204,6 +204,10 @@ fn outbox_dir(project: &Path, create: bool) -> Result<PathBuf, ForgeError> {
         crate::layout::switched_dir_checked(project, "forge/outbox").map_err(ForgeError::invalid)?
     {
         if create {
+            // SPEC-20261127-home-write-check REQ-33: an entry is saved before its remote write,
+            // so a refused HOME stops the operation here.
+            crate::home_write::check_store(&home, "forge/outbox")
+                .map_err(|refused| ForgeError::invalid(refused.to_string()))?;
             std::fs::create_dir_all(&home)
                 .map_err(|_| ForgeError::io("outbox directory unavailable"))?;
         }

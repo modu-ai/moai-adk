@@ -3279,12 +3279,12 @@ fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
     let state = project.join(moai_cli::PROJECT_STATE_DIR);
     fs::create_dir_all(&state).unwrap();
     fs::create_dir_all(project.join("skills/moai/workflows")).unwrap();
-    let profile = json!({
-        "schema_version": 2, "project_id": id, "purpose": "Build a small tool",
+    let profile = r#"{
+        "schema_version": 2, "project_id": "__ID__", "purpose": "Build a small tool",
         "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
         "interview_revision": "rc1-fixture-1",
         "work_flow": {"flow": "m-flow", "integration_branch": "trunk"},
-        "detected": {"project_kind": "existing", "manifests": ["Cargo.toml"],
+        "detected": {"project_kind": "existing", "manifests": [],
                      "languages": ["rust"], "lsp": [], "mcp_servers": [], "databases": []},
         "ci": {"kind": "cli", "systems": ["linux"], "deploy": {"enabled": false},
                "visibility": "public", "strict": "report"},
@@ -3292,8 +3292,8 @@ fn store_project(home: &TempHome, id: &str, switched: bool) -> PathBuf {
             {"id": "build", "command": "cargo build"},
             {"id": "test", "command": "cargo test"}
         ]
-    });
-    fs::write(state.join("project.yaml"), profile.to_string()).unwrap();
+    }"#;
+    fs::write(state.join("project.yaml"), profile.replace("__ID__", id)).unwrap();
     if switched {
         let pointer = fixture_state(home).join("projects").join(id);
         fs::create_dir_all(&pointer).unwrap();
@@ -3438,9 +3438,7 @@ fn report_case(home: &TempHome, project: &Path) -> (Case, PathBuf) {
         "MOAI_FORGE_GH_BIN".to_string(),
         gh.to_str().unwrap().to_string(),
     ));
-    let payload = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/forge/report/payload_not_run.json");
-    case.stdin = Some(fs::read_to_string(payload).unwrap());
+    case.stdin = Some(include_str!("fixtures/forge/report/payload_not_run.json").to_string());
     case.set(&[
         "forge-report",
         project.to_str().unwrap(),
@@ -3494,9 +3492,12 @@ fn pushed_repo(home: &TempHome, name: &str) -> PathBuf {
         .join(name);
     fs::create_dir_all(&repo).unwrap();
     git(home, &repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join(".gitignore"), ".moai-cli/\ntarget/\n").unwrap();
+    // The exclude file of the repository, so every worktree of it ignores the same two folders.
+    let ignored = format!("{}/\ntarget/\n", moai_cli::PROJECT_STATE_DIR);
+    fs::create_dir_all(repo.join(".git/info")).unwrap();
+    fs::write(repo.join(".git/info/exclude"), ignored).unwrap();
     fs::write(repo.join("a.txt"), "a\n").unwrap();
-    git(home, &repo, &["add", ".gitignore", "a.txt"]);
+    git(home, &repo, &["add", "a.txt"]);
     git(home, &repo, &["commit", "-q", "-m", "init"]);
     git(home, &repo, &["branch", "integ"]);
     git(
@@ -3505,6 +3506,13 @@ fn pushed_repo(home: &TempHome, name: &str) -> PathBuf {
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
     );
     repo
+}
+
+/// Where a project keeps the worktree `name`, below its own state folder.
+fn near(repo: &Path, name: &str) -> PathBuf {
+    repo.join(moai_cli::PROJECT_STATE_DIR)
+        .join("worktrees")
+        .join(name)
 }
 
 /// A clean, merged, pushed worktree at `at` holding cargo output only: the clean-up removes it
@@ -3610,18 +3618,18 @@ fn a_worktree_command_that_would_write_home_stops_on_a_refused_home() {
 
         // Delete: a project-side worktree comes first in the plan, the HOME one second.
         let gc = pushed_repo(&home, "gc");
-        merged_worktree(&home, &gc, &gc.join(".moai-cli/worktrees/near"));
+        merged_worktree(&home, &gc, &near(&gc, "near"));
         merged_worktree(&home, &gc, &state.join("worktrees/gc-home"));
         // Move in and move out.
         let mover = pushed_repo(&home, "mover");
-        merged_worktree(&home, &mover, &mover.join(".moai-cli/worktrees/in"));
+        merged_worktree(&home, &mover, &near(&mover, "in"));
         let leaver = pushed_repo(&home, "leaver");
         merged_worktree(&home, &leaver, &state.join("worktrees/out"));
         // Nothing below a HOME state folder.
         let plain = pushed_repo(&home, "plain");
-        merged_worktree(&home, &plain, &plain.join(".moai-cli/worktrees/only"));
+        merged_worktree(&home, &plain, &near(&plain, "only"));
         let moved = pushed_repo(&home, "moved");
-        merged_worktree(&home, &moved, &moved.join(".moai-cli/worktrees/aside"));
+        merged_worktree(&home, &moved, &near(&moved, "aside"));
         turn_refused(&home, name);
 
         let (apply, actions) = gc_apply(&home, &package, &gc);
@@ -3644,7 +3652,7 @@ fn a_worktree_command_that_would_write_home_stops_on_a_refused_home() {
         let (apply, actions) = gc_apply(&home, &package, &plain);
         assert_eq!(actions, ["remove"], "{name}");
         let out = apply.run(&home, &package);
-        if !out.status.success() || plain.join(".moai-cli/worktrees/only").exists() {
+        if !out.status.success() || near(&plain, "only").exists() {
             failures.push(format!("{name} gc outside the HOME: {}", said(&out)));
         }
         let mut scratch = worktree_case(&home);
@@ -3652,12 +3660,38 @@ fn a_worktree_command_that_would_write_home_stops_on_a_refused_home() {
         let (apply, moves) = move_apply(&home, &package, &moved, &aside);
         assert_eq!(moves, 1, "{name} move outside");
         let out = apply.run(&home, &package);
-        if !out.status.success() || moved.join(".moai-cli/worktrees/aside").exists() {
+        if !out.status.success() || near(&moved, "aside").exists() {
             failures.push(format!("{name} move outside the HOME: {}", said(&out)));
         }
     }
+    failures.extend(linked_state_folder_problems(&package));
     failures.extend(landing_cleanup_problems());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A HOME whose state folder is a link: git lists a worktree below it where the link leads, and
+/// the clean-up still stops before it removes it.
+fn linked_state_folder_problems(package: &Installed) -> Vec<String> {
+    let home = TempHome::new();
+    let mut scratch = worktree_case(&home);
+    let target = fs::canonicalize(scratch.folder()).unwrap().join("state");
+    fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, home.path().join(MOAI_DIR)).unwrap();
+    let repo = pushed_repo(&home, "linked");
+    merged_worktree(
+        &home,
+        &repo,
+        &home.path().join(MOAI_DIR).join("worktrees/far"),
+    );
+    let (apply, actions) = gc_apply(&home, package, &repo);
+    assert_eq!(actions, ["remove"], "linked state folder");
+    let mut problems = stopped(&home, "linked state folder gc", || {
+        apply.run(&home, package)
+    });
+    if !target.join("worktrees/far").is_dir() {
+        problems.push("linked state folder gc: the worktree is gone".to_string());
+    }
+    problems
 }
 
 /// The landing cleanup of a card whose worktree lies below a HOME state folder, on a HOME that

@@ -395,6 +395,17 @@ fn receipts_dir(root: &Path) -> Result<PathBuf> {
         .unwrap_or_else(|| crate::state_root::path(root, "receipts")))
 }
 
+/// SPEC-20261127-home-write-check REQ-32: a project whose receipts are switched into HOME is not
+/// changed while that HOME is refused. Each apply asks before its first change: a receipt is
+/// saved after files are already written, so asking there would be too late.
+pub(crate) fn check_switched_receipts(root: &Path) -> Result<()> {
+    match receipts_dir(root) {
+        Ok(dir) => crate::home_write::check_store(&dir, "receipts").map_err(String::from),
+        // A store the resolver itself refuses keeps the answer its writer gives.
+        Err(_) => Ok(()),
+    }
+}
+
 pub fn receipt_path(root: &Path, request_id: &str) -> Result<PathBuf> {
     let dir = receipts_dir(root)?;
     match fs::symlink_metadata(&dir) {

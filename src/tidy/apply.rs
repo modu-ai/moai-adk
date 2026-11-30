@@ -120,6 +120,9 @@ pub fn apply_with(
     if request.picks.is_empty() {
         return Err("no item is picked; name each with --pick <plan item path>".into());
     }
+    // SPEC-20261127-home-write-check REQ-30, REQ-31: before anything is read for the apply, so a
+    // refused HOME gets this answer and nothing is moved, deleted or recorded.
+    crate::home_write::check(home)?;
     let scan = super::scan(home, opts)?;
     let (moai_path, moai) = super::open_moai(home)?;
     let archive_path = moai_path.join("archive");

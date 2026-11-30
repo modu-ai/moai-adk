@@ -2425,6 +2425,8 @@ pub(crate) fn agents_apply_amended_for(
     {
         return Err("stale or altered plan; re-preview required".into());
     }
+    // Also the check of `generation-apply`, whose first write happens in here.
+    apply::check_switched_receipts(root)?;
     if let Some(c) = p.files.iter().find(|f| f.action == "conflict") {
         // REQ-01B-01: a conflict writes no target byte; the refused outcome is recorded
         // so 04-C recovery tooling can see why nothing was applied.

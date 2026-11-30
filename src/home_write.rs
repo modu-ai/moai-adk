@@ -207,6 +207,22 @@ pub fn check(home: &Path) -> Result<(), HomeWriteRefused> {
     })
 }
 
+/// [`check`] of the HOME a switched store lies in, `<HOME>/<state>/projects/<id>/<store>`,
+/// `<state>` being either state folder name. A folder of any other shape is a project's own store
+/// and asks nothing. Reads only.
+pub(crate) fn check_store(dir: &Path, store: &str) -> Result<(), HomeWriteRefused> {
+    let depth = Path::new(store).components().count();
+    let up = |n: usize| dir.ancestors().nth(n);
+    let name = |n: usize| up(n).and_then(Path::file_name);
+    let switched = dir.ends_with(store)
+        && name(depth + 1).is_some_and(|n| n == "projects")
+        && name(depth + 2).is_some_and(crate::home_root::is_state_dir_name);
+    match up(depth + 3) {
+        Some(home) if switched => check(home),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

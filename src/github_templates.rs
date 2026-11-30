@@ -383,6 +383,7 @@ pub fn github_apply(
             "conflict in {path}: unresolved template placeholder; nothing applied"
         ));
     }
+    crate::apply::check_switched_receipts(&root)?;
     let request_id = new_request_id("github.apply", &p.plan_digest);
     let mut receipt = Receipt::new(&request_id, "github.apply", &root);
     let mut written: Vec<String> = Vec::new();

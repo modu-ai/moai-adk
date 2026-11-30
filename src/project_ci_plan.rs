@@ -423,6 +423,7 @@ pub fn ci_apply(root: &Path, p: CiPlan, confirmed: &str, permission: &str) -> Re
         }));
     }
     let rendered = render(&root, &p.request)?;
+    crate::apply::check_switched_receipts(&root)?;
     let request_id = new_request_id("ci.apply", &p.plan_digest);
     let mut receipt = Receipt::new(&request_id, "ci.apply", &root);
     let mut written: Vec<String> = Vec::new();
