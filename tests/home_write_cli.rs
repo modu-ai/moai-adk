@@ -3448,8 +3448,23 @@ fn report_case(home: &TempHome, project: &Path) -> (Case, PathBuf) {
     (case, log)
 }
 
+/// The report of `case` with one local artifact of `project`, a file the publish path copies into
+/// the project's evidence folder before its first remote read.
+fn with_local_artifact(case: &mut Case, project: &Path) {
+    let log = b"line 1\nline 2\n";
+    fs::write(project.join("full.log"), log).unwrap();
+    let mut payload: serde_json::Value =
+        serde_json::from_str(case.stdin.as_deref().unwrap()).unwrap();
+    payload["artifacts"] = serde_json::json!([{
+        "kind": "local", "digest": moai_cli::digest(log), "size_bytes": log.len(),
+        "location": "full.log", "retention": "unknown", "access": "private", "redacted": true,
+        "source": "full.log",
+    }]);
+    case.stdin = Some(payload.to_string());
+}
+
 /// SPEC-20261127-home-write-check AC-28: `forge-report` of a project whose outbox is switched into
-/// a refused HOME stops before any remote write.
+/// a refused HOME stops before any remote write, and before it keeps a local artifact (REQ-32).
 #[test]
 fn a_switched_outbox_on_a_refused_home_sends_no_write() {
     let package = installed();
@@ -3464,12 +3479,25 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
         if let Ok(sent) = fs::read_to_string(&log) {
             failures.push(format!("{name}: remote writes were sent: {sent}"));
         }
+        let (mut case, log) = report_case(&home, &switched);
+        with_local_artifact(&mut case, &switched);
+        failures.extend(stopped(&home, &format!("{name} artifact report"), || {
+            case.run(&home, &package)
+        }));
+        if log.exists() || moai_cli::state_root::path(&switched, "evidence").exists() {
+            failures.push(format!(
+                "{name}: the artifact report wrote before it stopped"
+            ));
+        }
 
         // The same report of a project that keeps its outbox reaches the remote.
         let plain = store_project(&home, "gadgets", false);
-        let (case, log) = report_case(&home, &plain);
+        let (mut case, log) = report_case(&home, &plain);
+        with_local_artifact(&mut case, &plain);
         let out = case.run(&home, &package);
-        if !fs::read_to_string(&log).is_ok_and(|sent| sent.starts_with("POST ")) {
+        if !fs::read_to_string(&log).is_ok_and(|sent| sent.starts_with("POST "))
+            || !moai_cli::state_root::path(&plain, "evidence").is_dir()
+        {
             failures.push(format!("{name} project side: no write: {}", said(&out)));
         }
     }
