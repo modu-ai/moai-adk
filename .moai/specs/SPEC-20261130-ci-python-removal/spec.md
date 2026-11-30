@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261130-ci-python-removal
 title: "The CI workflows run no Python of their own: classification is removed and the two verdict tools become moai commands"
-status: draft
+status: approved
 revision: 1
 created: 2026-11-30
+approval:
+  by: user
+  at: 2026-11-30
+  basis: "카드 결정 노트 11587(리더 기록, 2026-11-30T04:28:38Z): 리더가 AskUserQuestion으로 \"… CI 조각 SPEC(SPEC-20261130-ci-python-removal, head e4f2f69724, digest sha256:f3b8ebb1d174…)을 승인할까요?\" 라고 물었고 답은 \"승인 (추천)\"이에요. 선택지 설명은 \"고르신 다섯 가지와 D-4·D-6·D-8 기본안으로 이 SPEC을 승인해요\"였고, 질문에는 D-4·D-6·D-8 설명과 파일 7개 삭제·.github 워크플로 4개 변경(tier 2)이 들어 있었어요. 다섯 가지(D-2·D-3·D-5·D-7·D-9)의 선택은 카드 결정 노트 11580이에요. D-1은 리더 결정이에요(노트 11580). 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:f3b8ebb1d1745908dfcc05d9b07eb33b52b7cd47f287ff5552756ba91ab39fd2"
 ---
 
 # The CI workflows run no Python of their own: classification is removed and the two verdict tools become moai commands
@@ -12,7 +17,7 @@ created: 2026-11-30
 
 사용자 지시(2026-11-24T22:15:56Z, 카드 노트)는 `tools` 와 Python 코드를 지우고 Rust 로 바꾸는 거예요. 이 조각은 CI 워크플로가 직접 돌리는 Python 을 걷어요: `ci_scope`·`ci_superseded`·`candidate_summary` 도구와 인라인 `python3 -c` 예요. 삭제이고 `.github/**` 와 게이트 파일을 바꿔서 tier 2 예요. 사용자가 승인하기 전에는 코드를 쓰지 않아요.
 
-이 초안은 기본안으로 썼어요. `## Decisions` 의 열린 선택은 `## Interview` 의 Q4–Q8 에서 모두 기본안으로 정해졌어요. SPEC 자체의 승인은 아직 기록하지 않았어요. 요구·인수 기준·Decisions 를 바꾸면 다시 확인받아요.
+이 초안은 기본안으로 썼어요. `## Decisions` 의 열린 선택은 `## Interview` 의 Q4–Q8 에서 모두 기본안으로 정해졌어요. SPEC 승인은 머리글의 `approval` 에 적었어요. 요구·인수 기준·Decisions 를 바꾸면 다시 승인받아요.
 
 읽은 base 는 `a41be39e4f4edd19233e1681bdbac749ab703065` 예요. 아래 사실은 파일을 읽어 확인한 것이고 테스트와 CI 는 실행하지 않았어요.
 
