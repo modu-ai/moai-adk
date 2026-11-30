@@ -73,7 +73,7 @@ tier 0/1 카드는 SPEC 을 쓰지 않는데(`plan.md` Card branches), `moai car
 
 - 게이트 동작을 바꾸지만 floor 경로를 바꾸지 않고 리뷰어도 tier 2 로 판정하지 않은 head 는 SPEC 없이도 묶음에 들어가요. 지금도 `card land` 단독으로는 들어가요.
 - verdict 기록은 묶음을 시작할 때 한 번 읽어요. wide check 가 도는 동안 새로 기록된 tier 2 는 이 판정에 들어가지 않아요(새 FAIL 은 지금처럼 랜딩이 거절해요).
-- verdict 가 없는 SPEC 없는 head 는 이제 join 과 wide check 를 거친 뒤 랜딩이 거절하고, SPEC 있는 head 처럼 그 자리에서 묶음이 멈춰요. 지금은 시작할 때 빠져요.
+- verdict 가 없는 SPEC 없는 head 는 이제 join 과 wide check 를 거친 뒤 preflight 에서 `land_refused: … no_pass` 로 빠지고, 남은 head 는 다시 join 해 체크하고 랜딩해요(SPEC 있는 head 와 같아요). 묶음은 멈추지 않지만 wide check 가 한 번 더 들어요. 지금은 시작할 때 빠져요. (승인 뒤 2026-11-30 에 코드를 읽고 "묶음이 멈춰요"라는 틀린 문장을 바로잡았어요. 승인 digest 가 덮는 글은 바뀌지 않았어요.)
 - 쌓인 head(다른 head 의 커밋을 포함)는 floor 를 처음 tip 에서 재므로 더 넓게 보고 뺄 수 있어요. 안전한 쪽이에요.
 - join 제목에 SPEC 이 없으면 그 랜딩을 SPEC 이름으로 찾을 수 없어요. head 12자리와 레저의 `landed` 이벤트로 찾아요.
 
