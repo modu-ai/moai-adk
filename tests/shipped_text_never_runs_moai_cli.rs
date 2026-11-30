@@ -13,6 +13,9 @@
 //! placeholder or an option, `--bin moai-cli`, and a built binary under `debug/` or `release/`.
 //! Their paths and history keep the old name; a command form that records an earlier run, or the
 //! version signature line, is an allow list row.
+//!
+//! SPEC-20261129-retire-moai-cli-name AC-4 and AC-8: the Cargo manifest and the build tools name
+//! `moai` (`cargo_names_are_moai`, `build_tools_name_moai`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,6 +81,18 @@ const GUIDES: [&str; 11] = [
     "docs/user-entry-draft.md",
 ];
 
+/// The workflows, scripts and scan list that build or run the executable
+/// (SPEC-20261129-retire-moai-cli-name AC-8).
+const BUILD_TOOLS: [&str; 7] = [
+    ".github/workflows/release.yml",
+    ".github/workflows/ci.yml",
+    "tools/self_check.sh",
+    "tools/smoke/run.sh",
+    "scripts/benchmark.sh",
+    "tools/local-rc1-isolation.sh",
+    "tools/repo_scans.json",
+];
+
 /// `line` of `path` after each allowed phrase of that file and the state folder name are taken
 /// out. `used` marks the rows that matched.
 fn remaining(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> String {
@@ -101,7 +116,7 @@ fn leftover(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> bool {
 fn command_form(text: &str) -> bool {
     text.match_indices(WORD).any(|(at, _)| {
         let before = &text[..at];
-        let built = ["--bin ", "debug/", "release/"]
+        let built = ["--bin ", "--package ", "-p ", "debug/", "release/"]
             .iter()
             .any(|p| before.ends_with(p));
         let argument = text[at + WORD.len()..].strip_prefix(' ').is_some_and(|a| {
@@ -161,6 +176,67 @@ fn scanned() -> Vec<String> {
     out
 }
 
+// SPEC-20261129-retire-moai-cli-name AC-4 (REQ-4): one package and one binary, both `moai`.
+#[test]
+fn cargo_names_are_moai() {
+    let manifest: toml_edit::DocumentMut = fs::read_to_string(root().join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let text = |item: Option<&toml_edit::Item>| item.and_then(|i| i.as_str()).map(str::to_string);
+    let package = manifest.get("package");
+    assert_eq!(
+        text(package.and_then(|p| p.get("name"))).as_deref(),
+        Some("moai"),
+        "the package name"
+    );
+    let bins: Vec<(Option<String>, Option<String>)> = manifest
+        .get("bin")
+        .and_then(|b| b.as_array_of_tables())
+        .into_iter()
+        .flatten()
+        .map(|b| (text(b.get("name")), text(b.get("path"))))
+        .collect();
+    assert_eq!(
+        bins,
+        [(Some("moai".to_string()), Some("src/main.rs".to_string()))],
+        "the one binary target"
+    );
+    // The library keeps its name until slice C moves the crate path.
+    let lib = manifest.get("lib");
+    assert_eq!(
+        text(lib.and_then(|l| l.get("name"))).as_deref(),
+        Some("moai_cli"),
+        "the library name"
+    );
+    // Cargo makes a binary of its own from each file of `src/bin`.
+    let extra: Vec<PathBuf> = fs::read_dir(root().join("src/bin"))
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert!(extra.is_empty(), "src/bin holds {extra:?}");
+}
+
+// SPEC-20261129-retire-moai-cli-name AC-8: no build tool builds or runs the earlier name.
+#[test]
+fn build_tools_name_moai() {
+    let mut findings = Vec::new();
+    for rel in BUILD_TOOLS {
+        let text = fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        for (n, line) in text.lines().enumerate() {
+            if command_form(&line.replace(moai_cli::HOME_STATE_DIR, "")) {
+                findings.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        findings.is_empty(),
+        "a build tool builds or runs `{WORD}`:\n{}",
+        findings.join("\n")
+    );
+}
+
 #[test]
 fn shipped_text_never_runs_moai_cli() {
     // The matcher on made-up lines: a command is a finding, an allowed phrase is not, a command
@@ -209,6 +285,7 @@ fn shipped_text_never_runs_moai_cli() {
         "operations answer as `moai-cli <subcommand>`",
         "`moai-cli --version`",
         "cargo build --bin moai-cli",
+        "cargo build -p moai-cli",
         "BIN=target/release/moai-cli",
         "${CARGO_TARGET_DIR:-target}/debug/moai-cli",
     ] {
