@@ -4319,6 +4319,93 @@ fn a_first_launch_on_a_refused_home_writes_nothing() {
     );
 }
 
+/// SPEC-20261127-home-write-check AC-3 (REQ-32, REQ-33): a launch with no role flag, in every
+/// shape a folder can be in, is refused on a refused HOME exactly where it would write under the
+/// HOME, and starts everywhere else. On a ready HOME every row starts, and the same rows write.
+#[test]
+fn a_first_launch_is_refused_only_where_it_would_write_under_home() {
+    // Shape: a git repository, its settings already written, an interrupted first launch.
+    const SHAPES: [(&str, bool, bool, bool); 5] = [
+        ("empty folder", false, false, false),
+        ("repository", true, false, false),
+        ("settings without .git", false, true, false),
+        ("settings in a repository", true, true, false),
+        ("interrupted first launch", true, true, true),
+    ];
+    let package = installed();
+    let mut failures = Vec::new();
+    for (shape, repository, settings, pending) in SHAPES {
+        for pointed in [false, true] {
+            // The one write under the HOME: the receipt of a first profile, or of the CLAUDE.md an
+            // interrupted launch still owes, where the project's pointer switches its store.
+            let writes = pointed && (!settings || pending);
+            let laid = |home: &TempHome| {
+                let folder = bare_folder(home, "widgets", repository);
+                if settings {
+                    let state = folder.join(moai_cli::PROJECT_STATE_DIR);
+                    fs::create_dir_all(&state).unwrap();
+                    fs::write(state.join("project.yaml"), profile_text("widgets")).unwrap();
+                }
+                if pending {
+                    let sessions = folder
+                        .join(".git")
+                        .join(moai_cli::PROJECT_STATE_DIR)
+                        .join("sessions");
+                    fs::create_dir_all(&sessions).unwrap();
+                    fs::write(sessions.join(".init-lock"), "").unwrap();
+                    fs::write(sessions.join(".init-pending"), "").unwrap();
+                }
+                if pointed {
+                    lay_pointer(home, "widgets");
+                }
+                folder
+            };
+            let point = if pointed { "pointed" } else { "unpointed" };
+            for (name, make) in REFUSED {
+                let home = refused_home(name, make);
+                let folder = laid(&home);
+                let label = format!("{name} {point} {shape}");
+                if writes {
+                    failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+                    continue;
+                }
+                let before = outside_projects(&home);
+                failures.extend(initialized_launch(
+                    &home,
+                    &package,
+                    &folder,
+                    &["cc"],
+                    &label,
+                ));
+                if outside_projects(&home) != before {
+                    failures.push(format!("{label}: HOME changed"));
+                }
+            }
+            let home = TempHome::new();
+            home.make_rust_generation();
+            let folder = laid(&home);
+            let label = format!("ready {point} {shape}");
+            let before = outside_projects(&home);
+            failures.extend(initialized_launch(
+                &home,
+                &package,
+                &folder,
+                &["cc"],
+                &label,
+            ));
+            if (outside_projects(&home) != before) != writes {
+                failures.push(format!("{label}: writes under HOME, expected {writes}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} problems:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 /// A `gh` in `dir` that answers the reads `forge-report` makes and notes every other request in
 /// `log`.
 fn fake_gh(dir: &Path, log: &Path) -> PathBuf {
