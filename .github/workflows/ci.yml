@@ -302,17 +302,17 @@ jobs:
           tar xzf "$file" -C "$HOME/.cargo/bin" cargo-nextest
           cargo nextest --version
       # C-20 (SPEC-20261119-ci-check-set-legs): the rest leg's python unittest runs tests
-      # that execute ${CARGO_TARGET_DIR:-target}/debug/moai-cli (tests/self_audit_run.py,
+      # that execute ${CARGO_TARGET_DIR:-target}/debug/moai (tests/self_audit_run.py,
       # tests/heavy_check_slot_test.py and friends). The single check set relied on nextest
       # having linked that binary earlier in the same job; the rest leg never links one
       # (clippy checks, it does not codegen), so build it here — without `--offline`,
       # because on a cold dependency cache (a PR whose Cargo.lock moved past the base's
       # cache entry) the runner has fetched nothing yet. The nextest leg needs no build:
       # its own steps link every test binary.
-      - name: Build moai-cli (unittest input)
+      - name: Build moai (unittest input)
         if: ${{ env.CI_SCOPE == 'full' && matrix.leg == 'rest' }}
         shell: bash
-        run: cargo build --locked --bin moai-cli
+        run: cargo build --locked --bin moai
       - name: Check set
         shell: bash
         env:
@@ -381,7 +381,7 @@ jobs:
             echo "| --- | --- | --- |"
             if [ "${LOCAL_CHECK_LEG:-}" != rest ]; then
               for t in e2e_never_writes_outside_temp_home privacy_06_operations_need_no_network; do
-                # nextest line: `PASS [   0.282s] ( 1/25) moai-cli::<binary> <test>`; report its status word.
+                # nextest line: `PASS [   0.282s] ( 1/25) moai::<binary> <test>`; report its status word.
                 line=$({ grep -E "^ *[A-Z-]+ +\[[^]]*\] +(\([^)]*\) +)?[^ ]+ ${t}\$" ci-test.log || true; } | head -n 1 | awk '{print $1}')
                 echo "| \`${t}\` | \`#[cfg(target_os = \"macos\")]\` | ${line:-not compiled on this target} |"
               done
@@ -408,8 +408,8 @@ jobs:
         shell: bash
         run: |
           set -u
-          cargo build --offline --locked --bin moai-cli
-          bin="${CARGO_TARGET_DIR:-target}/debug/moai-cli"
+          cargo build --offline --locked --bin moai
+          bin="${CARGO_TARGET_DIR:-target}/debug/moai"
           failed=0
           for area in install update; do
             code=0

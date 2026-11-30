@@ -52,23 +52,42 @@ pub fn register_lane(root: &Path) {
     );
 }
 
-/// The `moai-cli` alias of the same `main` (#2790 R1). Only tests about the alias or about the
-/// two names side by side use it.
-#[allow(dead_code)] // only the alias tests run it
-pub const MOAI_CLI_BIN: &str = env!("CARGO_BIN_EXE_moai-cli");
-
-/// Installs both names of this build into `dir` the way the design installs them (#2725 R1 B2):
-/// a copy named `moai-cli` and a hard link `moai` to it, so the two are one file and `moai`
-/// identifies as its `moai-cli` sibling. Returns `(moai_cli, moai)`.
+/// Installs both names of this build into `dir` the way an earlier install laid them out (#2725
+/// R1 B2): a copy named `moai-cli` and a hard link `moai` to it, so the two are one file and
+/// `moai` identifies as its `moai-cli` sibling. Returns `(moai_cli, moai)`.
 #[allow(dead_code)] // only the two-name tests install both
 pub fn install_both_names(dir: &Path) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(dir).unwrap();
     let suffix = std::env::consts::EXE_SUFFIX;
     let cli = dir.join(format!("moai-cli{suffix}"));
     let moai = dir.join(format!("moai{suffix}"));
-    copy_executable(Path::new(MOAI_CLI_BIN), &cli);
+    copy_executable(Path::new(MOAI_BIN), &cli);
     std::fs::hard_link(&cli, &moai).unwrap();
     (cli, moai)
+}
+
+/// Writes to `path` a second file of this build with other bytes: its `moai` with one byte
+/// appended. A shell appends it, so no open handle of this process keeps the file busy when it
+/// runs.
+#[allow(dead_code)] // only the tests of a differing copy write one
+pub fn other_bytes_of_this_build(path: &Path) {
+    copy_executable(Path::new(MOAI_BIN), path);
+    let done = std::process::Command::new("sh")
+        .args(["-c", "printf x >> \"$1\"", "sh"])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(done.success(), "append to {path:?}");
+}
+
+/// This build's executable under the earlier file name `moai-cli`, which an earlier install may
+/// still call, in a temporary folder of its own. Keep the folder alive while the path is run.
+#[allow(dead_code)] // only the earlier-name tests run it
+pub fn earlier_named_bin() -> (tempfile::TempDir, String) {
+    let dir = tempfile::TempDir::new().unwrap();
+    let (cli, _) = install_both_names(dir.path());
+    let path = cli.to_str().unwrap().to_string();
+    (dir, path)
 }
 
 /// #2699: `Command::env_clear` for a test's child that keeps the developer folder the test

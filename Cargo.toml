@@ -1,5 +1,5 @@
 [package]
-name = "moai-cli"
+name = "moai"
 version = "2026.11.0-rc.1"
 edition = "2021"
 publish = false
@@ -10,21 +10,14 @@ license = "Apache-2.0"
 repository = "https://github.com/modu-ai/moai-adk"
 homepage = "https://adk.mo.ai.kr"
 
-# The public CLI name is `moai` (user RC2 instruction, Issue #1975 comment 6859326988); the
-# name `moai-cli` stays as an alias that existing hooks, skills and receipts call (#2790 R1,
-# design #2725 comment 6863726387). Both binaries run the one `main` of `src/main.rs`
-# (`src/bin/moai.rs` loads it as a module) and print the same output; the library crate
-# stays `moai_cli`.
-[[bin]]
-name = "moai-cli"
-path = "src/main.rs"
+# The one binary is `moai` (SPEC-20261129-retire-moai-cli-name REQ-4). The library crate keeps
+# the name `moai_cli` until the crate path moves.
+[lib]
+name = "moai_cli"
 
 [[bin]]
 name = "moai"
-path = "src/bin/moai.rs"
-# src/bin/moai.rs loads src/main.rs as a module; moai-cli already runs those tests once
-# (SPEC-20261122-bin-test-false).
-test = false
+path = "src/main.rs"
 
 [dependencies]
 # `wrap_help` (Issue #2805, leader decision 6866652365 (가)): help text wraps to the terminal
@@ -91,7 +84,7 @@ debug = false
 [profile.test.package."*"]
 debug = false
 
-# Debug builds hash the running moai-cli binary on every update/recovery operation
+# Debug builds hash the running moai binary on every update/recovery operation
 # (`update::current_install_id`, ~28 MB in debug). Unoptimized sha2 made that ~2.2 s of CPU
 # per launch, which a loaded machine stretched to minutes per test (Issue #2507). Optimizing
 # only this crate in dev builds changes no behavior and no lock entry; release is untouched.

@@ -54,7 +54,7 @@ struct Run {
 /// stdout is always a pipe; stderr is the terminal when `stderr_tty`, else a pipe.
 fn run(cwd: &Path, home: &Path, args: &[&str], extra: &[(&str, &str)], stderr_tty: bool) -> Run {
     if !stderr_tty {
-        let mut cmd = Command::new(common::MOAI_CLI_BIN);
+        let mut cmd = Command::new(common::MOAI_BIN);
         cmd.args(args)
             .clean_env()
             .current_dir(cwd)
@@ -69,7 +69,7 @@ fn run(cwd: &Path, home: &Path, args: &[&str], extra: &[(&str, &str)], stderr_tt
             code: out.status.code(),
         };
     }
-    let mut term = Terminal::new(common::MOAI_CLI_BIN)
+    let mut term = Terminal::new(common::MOAI_BIN)
         .args(args)
         .cwd(cwd)
         .stdin_not_a_terminal()
