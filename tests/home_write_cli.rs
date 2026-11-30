@@ -4163,6 +4163,237 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The two project commands whose run can publish nothing and then leaves no receipt.
+fn quiet_changes() -> [(&'static str, &'static str, Option<Value>); 2] {
+    let [.., github, ci] = project_changes();
+    [github, ci]
+}
+
+/// A refused HOME with a project both commands of [`quiet_changes`] published into while it kept
+/// its stores, switched into the HOME since.
+fn applied_then_switched(package: &Installed, name: &str, make: Fixture) -> (TempHome, PathBuf) {
+    let home = refused_home(name, make);
+    let project = store_project(&home, "widgets", false);
+    for change in quiet_changes() {
+        let out = planned(&home, package, change, &project).run(&home);
+        assert!(out.status.success(), "{}", said(&out));
+    }
+    store_project(&home, "widgets", true);
+    (home, project)
+}
+
+/// Switches the stores of project `widgets` into the HOME and moves the outbox entries it already
+/// saved there, so a later report reads them from the switched store.
+fn switch_outbox(home: &TempHome, project: &Path) {
+    let kept = moai_cli::state_root::path(project, "forge/outbox");
+    store_project(home, "widgets", true);
+    let switched =
+        moai_cli::layout::switched_dir_in(project, "forge/outbox", Some(home.path())).unwrap();
+    fs::create_dir_all(switched.parent().unwrap()).unwrap();
+    fs::rename(kept, switched).unwrap();
+}
+
+/// SPEC-20261127-home-write-check REQ-32: a `github-apply` or `project-ci-apply` that publishes
+/// nothing writes nothing into a switched store, so a refused HOME does not stop it.
+#[test]
+fn a_switched_apply_that_publishes_nothing_runs_on_a_refused_home() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let (home, project) = applied_then_switched(&package, name, make);
+        for change in quiet_changes() {
+            let label = format!("{name} second {}", change.1);
+            let apply = planned(&home, &package, change, &project);
+            let before = home.snapshot();
+            let out = apply.run(&home);
+            if !out.status.success() {
+                failures.push(format!("{label}: {}", said(&out)));
+            }
+            if home.snapshot() != before {
+                failures.push(format!("{label}: something changed"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// SPEC-20261127-home-write-check REQ-32, REQ-33: a run with no file to write still leaves a
+/// receipt when it rewrites the manifest, so a refused HOME stops it.
+#[test]
+fn a_switched_apply_that_only_rewrites_the_manifest_stops_on_a_refused_home() {
+    let package = installed();
+    let manifests = [
+        moai_cli::github_templates::manifest_rel,
+        moai_cli::project_ci_plan::manifest_rel,
+    ];
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let (home, project) = applied_then_switched(&package, name, make);
+        for (change, manifest) in quiet_changes().into_iter().zip(manifests) {
+            // The same record in other bytes: no file differs, the manifest does.
+            let path = project.join(manifest(&project));
+            let record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            fs::write(&path, record.to_string()).unwrap();
+            let label = format!("{name} {} of the manifest", change.1);
+            let apply = planned(&home, &package, change, &project);
+            failures.extend(stopped(&home, &label, || apply.run(&home)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A `gh` in place of the one of `case` that keeps the one report comment: it answers it in the
+/// list and by its id with the body it was last sent. Returns its folder, outside the HOME:
+/// `writes` notes the remote writes, `sent` holds the last body, a file `lost` fails the read by
+/// id and a file `moved` makes the repository another one.
+fn comment_gh(case: &mut Case) -> PathBuf {
+    let dir = case.folder();
+    let script = r#"#!/bin/sh
+d='__DIR__'
+url=
+for a in "$@"; do case $a in https://*) url=$a ;; esac; done
+comment() {
+  printf '{"id":9001,"node_id":"C_9001","html_url":"https://github.com/acme/widgets/issues/7","author_association":"OWNER",'
+  /usr/bin/tail -c +2 "$d/sent"
+}
+if [ "$3" != GET ]; then
+  echo "$3 $url" >> "$d/writes"
+  /bin/cat > "$d/sent"
+  printf 'HTTP/2.0 201 Created\r\n\r\n{"id":9001}'
+  exit 0
+fi
+case $url in
+  */issues/comments/9001)
+    if [ -e "$d/lost" ]; then printf 'HTTP/2.0 404 Not Found\r\n\r\n{}'; exit 1; fi ;;
+esac
+printf 'HTTP/2.0 200 OK\r\n\r\n'
+case $url in
+  */repos/acme/widgets) if [ -e "$d/moved" ]; then printf '{"id":102}'; else printf '{"id":101}'; fi ;;
+  */issues/7) printf '{"id":7001,"node_id":"I_7001","number":7}' ;;
+  */issues/comments/9001) comment ;;
+  *) printf '['; if [ -e "$d/sent" ]; then comment; fi; printf ']' ;;
+esac
+"#;
+    let path = dir.join("gh");
+    common::write_executable(&path, &script.replace("__DIR__", dir.to_str().unwrap()));
+    for (name, value) in &mut case.envs {
+        if name == "MOAI_FORGE_GH_BIN" {
+            *value = path.to_str().unwrap().to_string();
+        }
+    }
+    dir
+}
+
+/// How many remote writes the `gh` of [`comment_gh`] was asked for.
+fn remote_writes(gh: &Path) -> usize {
+    fs::read_to_string(gh.join("writes")).map_or(0, |noted| noted.lines().count())
+}
+
+/// SPEC-20261127-home-write-check REQ-32: a `forge-report` of a switched outbox that saves no
+/// entry is answered on a refused HOME as on a ready one.
+#[test]
+fn a_switched_report_that_saves_no_entry_answers_as_on_a_ready_home() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        // The identical report again, published while the project kept its outbox.
+        let home = refused_home(name, make);
+        let kept = store_project(&home, "widgets", false);
+        let (mut case, _) = report_case(&home, &kept);
+        let gh = comment_gh(&mut case);
+        let first = case.run(&home, &package);
+        assert!(first.status.success(), "{}", said(&first));
+        switch_outbox(&home, &kept);
+        let before = home.snapshot();
+        let out = case.run(&home, &package);
+        if !out.status.success() || envelope(out.clone())["result"]["action"] != "unchanged" {
+            failures.push(format!("{name} unchanged: {}", said(&out)));
+        }
+        if home.snapshot() != before {
+            failures.push(format!("{name} unchanged: something changed"));
+        }
+        if remote_writes(&gh) != 1 {
+            failures.push(format!("{name} unchanged: a remote write was sent"));
+        }
+
+        // A comment this machine never published, and a repository that is another one.
+        for (label, answer) in [
+            (
+                "edited",
+                "it was edited since this machine last published it",
+            ),
+            ("moved", "conflict in issue reference"),
+        ] {
+            let home = refused_home(name, make);
+            let switched = store_project(&home, "widgets", true);
+            let (mut case, _) = report_case(&home, &switched);
+            with_local_artifact(&mut case, &switched);
+            let gh = comment_gh(&mut case);
+            if label == "moved" {
+                fs::write(gh.join("moved"), "").unwrap();
+            } else {
+                let edited = json!({"body": "<!-- moai:report run=rc1-07c-demo -->\nedited"});
+                fs::write(gh.join("sent"), edited.to_string()).unwrap();
+            }
+            let state = fixture_state(&home);
+            let before = tree(&state);
+            let out = case.run(&home, &package);
+            if out.status.success()
+                || !said(&out).contains(answer)
+                || said(&out).contains(&refusal_of(&home))
+            {
+                failures.push(format!("{name} {label}: {}", said(&out)));
+            }
+            if tree(&state) != before {
+                failures.push(format!("{name} {label}: the HOME state changed"));
+            }
+            if remote_writes(&gh) != 0 {
+                failures.push(format!("{name} {label}: a remote write was sent"));
+            }
+            // The artifact is kept, and the proposal saved, as on a ready HOME.
+            let evidence = moai_cli::state_root::path(&switched, "evidence").join("rc1-07c-demo");
+            if !evidence.join("full.log").is_file()
+                || evidence.join("proposed-comment.md").is_file() != (label == "edited")
+            {
+                failures.push(format!("{name} {label}: the evidence differs"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// SPEC-20261127-home-write-check REQ-33: a report that would save the confirmation of a write of
+/// unknown outcome stops on a refused HOME before it changes the project.
+#[test]
+fn a_switched_report_that_would_confirm_a_pending_write_stops_before_the_project() {
+    let package = installed();
+    let mut failures = Vec::new();
+    for (name, make) in REFUSED {
+        let home = refused_home(name, make);
+        let kept = store_project(&home, "widgets", false);
+        let (mut case, _) = report_case(&home, &kept);
+        with_local_artifact(&mut case, &kept);
+        let gh = comment_gh(&mut case);
+        // The comment arrives, the read that confirms it does not.
+        fs::write(gh.join("lost"), "").unwrap();
+        let first = case.run(&home, &package);
+        assert!(
+            said(&first).contains("report publish outcome unknown"),
+            "{}",
+            said(&first)
+        );
+        fs::remove_file(gh.join("lost")).unwrap();
+        switch_outbox(&home, &kept);
+        failures.extend(stopped(&home, &format!("{name} pending report"), || {
+            case.run(&home, &package)
+        }));
+        if remote_writes(&gh) != 1 {
+            failures.push(format!("{name}: a second remote write was sent"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A command run from the HOME with an empty process table and no system git settings.
 fn worktree_case(home: &TempHome) -> Case {
     let mut case = Case::new(home);
