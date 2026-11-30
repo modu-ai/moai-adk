@@ -79,8 +79,20 @@ pub fn refuse_linked_home_path(home_root: &Path, path: &Path) -> Result<()> {
 /// project side stays authoritative (AC-2: the default paths are unchanged).
 pub fn active_home(project: &Path, home_root: &Path) -> Option<PathBuf> {
     let (profile, _) = read_profile(project).ok()?;
-    let dir = home_root.join("projects").join(&profile.project_id);
+    active_home_of_id(&profile.project_id, home_root)
+}
+
+/// The pointer rule of [`active_home`] for the project id itself.
+fn active_home_of_id(project_id: &str, home_root: &Path) -> Option<PathBuf> {
+    let dir = home_root.join("projects").join(project_id);
     dir.join("layout.json").is_file().then_some(dir)
+}
+
+/// [`switched_dir`] for a profile that is not written yet: the folder `subdir` resolves to once a
+/// profile names `project_id`. The id must already be validated. Reads only.
+pub(crate) fn switched_dir_of_id(project_id: &str, subdir: &str) -> Option<PathBuf> {
+    let home_root = default_home_root()?;
+    active_home_of_id(project_id, &home_root).map(|dir| dir.join(subdir))
 }
 
 /// The `$HOME/.moai-cli` wrapper store modules use: the directory a store kind resolves

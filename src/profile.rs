@@ -1449,6 +1449,8 @@ pub fn apply_in(
     // #2696 C2b: the first profile of a project with no state makes `.moai/` and its marker
     // first, so the paths below and every later writer resolve to `.moai`.
     if p.action == "create" {
+        // No profile names a store before the first one is written, so its id is asked here.
+        crate::apply::check_switched_receipts_of_id(&p.profile.project_id)?;
         crate::state_root::adopt_new(root, "project-apply")?;
     }
     // Writes follow reads in a mixed layout (the delta audit's B4): the receipt names the

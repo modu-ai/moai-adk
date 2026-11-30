@@ -403,6 +403,16 @@ pub(crate) fn check_switched_receipts(root: &Path) -> Result<()> {
     crate::home_write::check_store(&receipts_dir(root)?, "receipts").map_err(String::from)
 }
 
+/// SPEC-20261127-home-write-check REQ-32: [`check_switched_receipts`] for the first profile of a
+/// project. No profile names a store yet, so the store of the id the new one holds is asked. A
+/// passing HOME is answered as before: a linked store is still refused at the receipt save.
+pub(crate) fn check_switched_receipts_of_id(project_id: &str) -> Result<()> {
+    match crate::layout::switched_dir_of_id(project_id, "receipts") {
+        Some(dir) => crate::home_write::check_store(&dir, "receipts").map_err(String::from),
+        None => Ok(()),
+    }
+}
+
 pub fn receipt_path(root: &Path, request_id: &str) -> Result<PathBuf> {
     let dir = receipts_dir(root)?;
     match fs::symlink_metadata(&dir) {
