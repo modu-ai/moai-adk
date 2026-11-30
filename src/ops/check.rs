@@ -74,6 +74,19 @@ enum Action {
     /// `skills/` or `docs/` path selects the tests whose source names that path, in both sets.
     /// The answer's `selection` field says `lane` or `full`; with `--integration-ref <ref>` its
     /// `range_note` warns when the base lies behind the merge base with that ref.
+    ///
+    /// A Rust repository whose checked tree declares the Windows target (`x86_64-pc-windows-msvc`
+    /// in `[dist] targets` of `dist-workspace.toml`, or `windows` in `ci.systems` of the profile)
+    /// also gets a heavy `windows_clippy` step after `clippy` when the range changes a Rust path
+    /// and the host is not Windows: `cargo clippy --locked --offline --all-targets --target
+    /// x86_64-pc-windows-msvc -- -D warnings`. C code is not compiled: that step alone gets
+    /// `CC_x86_64_pc_windows_msvc` and `AR_x86_64_pc_windows_msvc`, which name two stand-ins under
+    /// `<build folder>/windows-stand-ins/` (a value already set for the target stays). A link or a
+    /// wrong kind of file there fails the step with nothing written through it. When `rustc` shows
+    /// no standard library of the target, the step does not run: the summary says
+    /// `windows_clippy=not_run`, its step record has `state` `not_run`, no exit status and the
+    /// reason, and `result=` follows the other steps. C compiling, linking and running are not
+    /// checked.
     Affected {
         /// The range, `<base>..<head>`.
         range: String,

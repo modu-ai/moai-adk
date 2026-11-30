@@ -679,6 +679,7 @@ fn windows_stand_in_link_is_not_followed() {
         "cc is a link",
         "the stand-in folder is a file",
         "cc is a directory",
+        "ar is a link",
     ] {
         let fx = Fixture::declared();
         let r = Run::new();
@@ -703,6 +704,13 @@ fn windows_stand_in_link_is_not_followed() {
             "the stand-in folder is a file" => {
                 victim_file(&folder);
                 folder.clone()
+            }
+            "ar is a link" => {
+                let victim = outside.path().join("victim");
+                victim_file(&victim);
+                fs::create_dir(&folder).unwrap();
+                symlink(&victim, folder.join("ar")).unwrap();
+                victim
             }
             _ => {
                 fs::create_dir_all(folder.join("cc")).unwrap();
