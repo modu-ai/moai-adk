@@ -52,6 +52,10 @@ const DECLARING: [&str; 4] = [
 /// The source file those tests drive from the commands above it.
 const DECLARED_PATH: &str = "src/card/work.rs";
 
+/// The folder of the landing git call golden files, and the test that compares them.
+const GOLDENS: &str = "tests/fixtures/land_boundary";
+const GOLDEN_TEST: &str = "card_land_boundary_cli";
+
 /// A temporary git repository and the temporary HOME its `check affected` runs under.
 struct Repo {
     dir: tempfile::TempDir,
@@ -860,6 +864,45 @@ fn a_declared_path_change_selects_the_test_that_names_it() {
                 misses.push(format!(
                     "{DECLARED_PATH} {pick} (answered {}): missing {name}",
                     got.selection
+                ));
+            }
+        }
+    }
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
+// SPEC-20261130-landing-floor-followups AC-4
+#[test]
+fn a_land_boundary_golden_selects_its_boundary_test() {
+    // The real folder is read, so a golden file added later is covered too.
+    let real = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut goldens: Vec<String> = fs::read_dir(real.join(GOLDENS))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| format!("{GOLDENS}/{}", entry.file_name().to_string_lossy()))
+        .collect();
+    goldens.sort();
+    assert!(!goldens.is_empty(), "{GOLDENS} holds no golden file");
+
+    // The temporary repository holds Rust sources only; the goldens are committed first, so each
+    // range below changes a file that is already there.
+    let repo = Repo::of_this_repository();
+    for golden in &goldens {
+        repo.put(golden, &fs::read_to_string(real.join(golden)).unwrap());
+    }
+    repo.commit();
+
+    let mut misses: Vec<String> = Vec::new();
+    for golden in &goldens {
+        let range = repo.change(&[golden.as_str()]);
+        for (pick, flags) in PICKS {
+            let got = repo.listed(&range, flags);
+            if got.selection != pick || !got.targets.contains(GOLDEN_TEST) {
+                misses.push(format!(
+                    "{golden} {pick} (answered {}): {GOLDEN_TEST} selected: {}",
+                    got.selection,
+                    got.targets.contains(GOLDEN_TEST)
                 ));
             }
         }

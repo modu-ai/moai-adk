@@ -2022,6 +2022,31 @@ mod floor_bases {
         assert_eq!(w.state(&card), "review");
     }
 
+    /// `card land-batch` drops that head for the same reason and lands the other one.
+    /// SPEC-20261130-landing-floor-followups AC-5
+    #[test]
+    fn land_batch_drops_a_floor_change_a_tip_rename_carries() {
+        let w = World::new();
+        let card = w.review_card("apps/two/");
+        let named = w.review_card("apps/named/");
+        let (tip, head) = renamed_to_floor(&w);
+        let other = w.lane("notes/named.md", "ok\n");
+        pass_without_receipt(&w, &card, &head);
+        w.pass(&named, &other);
+        let check = w.script("check.sh", CHECK);
+        let r = result(&w.batch(&[(&card, &head), (&named, &other)], &check));
+        assert_eq!(names(&r["dropped"]), vec![card.clone()], "{r}");
+        assert!(
+            r["dropped"][0]["reason"].to_string().contains("tier 2"),
+            "{r}"
+        );
+        assert_eq!(names(&r["landed"]), vec![named.clone()], "{r}");
+        let on_tip = git(&w.project, &["show", &format!("{tip}:{FLOOR}")]);
+        assert_eq!(file_on_integ(&w, FLOOR), on_tip, "{r}");
+        assert_eq!(w.state(&card), "review", "{r}");
+        assert_eq!(w.state(&named), "done", "{r}");
+    }
+
     /// What a batch writes for a head is read from the commit it is joined onto, so a floor change of
     /// the head before it does not count for the next one.
     #[test]

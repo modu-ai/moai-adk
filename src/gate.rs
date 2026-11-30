@@ -237,7 +237,9 @@ const MANIFEST: &str = "skills/moai/references/source-manifest.json";
 /// `src/migrate.rs`, `src/go_state.rs`, `src/go_settings.rs`, `src/state_root.rs` and their
 /// `src/ops/` commands), keys and tokens (`src/key_vault.rs`, `src/redact.rs`,
 /// `src/forge/audit_status.rs`, `src/forge/transport.rs`), hooks (`src/hook*.rs`,
-/// `src/go_hooks.rs`), the gate's tip judgment (`src/flow.rs`) and the worktree secret-copy
+/// `src/go_hooks.rs`), the gate's tip judgment (`src/flow.rs`), the landing code that refuses a
+/// head and moves the integration branch (`src/card/land.rs`, `src/card/landed.rs` and
+/// `src/card/land/`; one prefix, `src/card/land`, covers the three) and the worktree secret-copy
 /// rule (`src/worktree_include.rs` and the file that module reads; that file's name is joined
 /// at compile time because `tests/worktree_include_guard.rs` lets only that module spell it).
 /// The files that judge a pull request are here too, one entry per entry of
@@ -248,6 +250,7 @@ pub const TIER2_PREFIXES: &[&str] = &[
     "src/test_weakening",
     "src/ops/gate",
     "src/flow.rs",
+    "src/card/land",
     "src/hook",
     "src/ops/hook",
     "src/go_hooks",
