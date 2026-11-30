@@ -3376,14 +3376,55 @@ fn planned(
     }
 }
 
+/// What a store's own resolver says of a link between the state folder and the store.
+const LINKED_STORE: &str = "home state folder is a symlink; refused";
+
+/// Makes the switched `store` of project `id` a link to a folder of its own, which the store's
+/// resolver refuses.
+fn link_store(home: &TempHome, id: &str, store: &str) {
+    let elsewhere = home.path().join("linked-store");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let at = fixture_state(home).join("projects").join(id).join(store);
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &at).unwrap();
+}
+
+/// A refused HOME and one that passes, each with the text a command on a linked store of it must
+/// answer with: the check's own where the HOME is refused, the resolver's where only it fails.
+fn linked_store_homes() -> [(&'static str, TempHome, String); 2] {
+    let refused = refused_home("go", TempHome::make_go_generation);
+    let text = refusal_of(&refused);
+    let ready = TempHome::new();
+    ready.make_rust_generation();
+    [
+        ("go, linked store", refused, text),
+        ("ready, linked store", ready, LINKED_STORE.to_string()),
+    ]
+}
+
 /// SPEC-20261127-home-write-check AC-27: a project whose stores are switched into a refused HOME
-/// is changed by none of the project commands; a project that keeps its stores is changed as
-/// before.
+/// is changed by none of the project commands, also when its state folder is a link or its store
+/// is one; a project that keeps its stores is changed as before.
 #[test]
 fn a_switched_project_on_a_refused_home_changes_nothing() {
     let package = installed();
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
+    for (label, home, expected) in linked_store_homes() {
+        let switched = store_project(&home, "widgets", true);
+        // Linked before the previews, the way a store that was already linked answers them.
+        link_store(&home, "widgets", "receipts");
+        for change in project_changes() {
+            let command = change.1;
+            let apply = planned(&home, &package, change, &switched);
+            let before = home.snapshot();
+            let out = apply.run(&home);
+            for problem in refusal_problems(&home, &before, &out, &expected) {
+                failures.push(format!("{label} {command}: {problem}"));
+            }
+        }
+    }
+    let linked: Fixture = linked_state_folder;
+    for (name, make) in REFUSED.into_iter().chain([("refuse", linked)]) {
         let home = refused_home(name, make);
         let switched = store_project(&home, "widgets", true);
         for change in project_changes() {
@@ -3520,6 +3561,21 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
             || !moai_cli::state_root::path(&plain, "evidence").is_dir()
         {
             failures.push(format!("{name} project side: no write: {}", said(&out)));
+        }
+    }
+
+    for (label, home, expected) in linked_store_homes() {
+        let switched = store_project(&home, "widgets", true);
+        let (mut case, log) = report_case(&home, &switched);
+        with_local_artifact(&mut case, &switched);
+        link_store(&home, "widgets", "forge/outbox");
+        let before = home.snapshot();
+        let out = case.run(&home, &package);
+        for problem in refusal_problems(&home, &before, &out, &expected) {
+            failures.push(format!("{label} forge-report: {problem}"));
+        }
+        if log.exists() {
+            failures.push(format!("{label} forge-report: a remote write was sent"));
         }
     }
 
