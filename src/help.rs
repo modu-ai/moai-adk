@@ -1734,7 +1734,7 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
     ),
     (
         "install-inspect",
-        "설치를 읽기만 하고 살펴봐요: PATH 의 세대, `~/.moai-cli/installations/` 의 \
+        "설치를 읽기만 하고 살펴봐요: PATH 의 세대, `~/.moai/installations/` 의 \
          영수증, Go 세대 경로가 있는지. 아무것도 쓰지 않아요.",
     ),
     (
@@ -2221,17 +2221,17 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "",
         "shared",
-        "모든 프로젝트가 쓰는 키(`~/.moai-cli/vault/_shared/`)",
+        "모든 프로젝트가 쓰는 키(`~/.moai/vault/_shared/`)",
     ),
     (
         "key-import-plan",
         "shared",
-        "프로젝트 대신 `~/.moai-cli/vault/_shared/`(모든 프로젝트)로 가져오기",
+        "프로젝트 대신 `~/.moai/vault/_shared/`(모든 프로젝트)로 가져오기",
     ),
     (
         "key-import-apply",
         "shared",
-        "프로젝트 대신 `~/.moai-cli/vault/_shared/`(모든 프로젝트)로 가져오기",
+        "프로젝트 대신 `~/.moai/vault/_shared/`(모든 프로젝트)로 가져오기",
     ),
     (
         "key-set",
