@@ -531,6 +531,7 @@ fn card_branch_ac1_plan_has_a_branch_for_each_tier() {
         // SPEC-20261129-batch-lands-specless-heads AC-4
         "a batch takes a tier 0 or 1 card with no SPEC",
         "drops as `no_spec` one that changes a tier 2 floor path or that a verdict judged tier 2",
+        "one whose head the integration branch already holds the same way",
         "3. **Tier 2: SPEC and approval.**",
         "`## Interview`",
         "hand only the approved revision to RUN",

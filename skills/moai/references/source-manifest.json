@@ -506,7 +506,7 @@
       "sha256": "49f48640a0f793ca5333868fef8428720e763b7dd5c9b753f14dc8f00fdd19f5"
     },
     "workflows/plan.md": {
-      "sha256": "662dcc26e5b15336c6819fe88c1e4120dbe6301c11730a1f7b02635f8283c99a",
+      "sha256": "fce3632787efc059bb92d62deb9696565d5c9df74dffb0e8cf968bf5f6c8c889",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-plan",
