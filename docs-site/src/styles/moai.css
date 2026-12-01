@@ -48,6 +48,24 @@
 	overflow-wrap: anywhere;
 }
 
+/*
+ * The Korean theme names are longer than Starlight's theme select, which would cut them off.
+ * Widen that one select, in the header and in the mobile menu.
+ */
+:lang(ko) starlight-theme-select select {
+	--sl-select-width: 7.75em;
+}
+
+/*
+ * A home page keeps its sidebar, so its hero heads a documentation page: less space above
+ * the title and below the buttons than Starlight's landing page padding on wide screens.
+ */
+@media (min-width: 50rem) {
+	:root[data-has-sidebar] .hero {
+		padding-block: 1.5rem;
+	}
+}
+
 /* The block that src/components/Footer.astro renders below the default footer. */
 .moai-footer {
 	display: flex;
@@ -61,21 +79,26 @@
 }
 
 .moai-footer img {
-	width: 9rem;
 	max-width: 100%;
 	height: auto;
+}
+
+.moai-footer .moai-logo-light {
+	width: 9rem;
+}
+
+/*
+ * The dark theme file is a square whose mark fills the width and only the middle rows
+ * (108 to 190 of 300). Show the middle band, so the empty rows add no space to the footer.
+ */
+.moai-footer .moai-logo-dark {
+	width: 7.5rem;
+	aspect-ratio: 10 / 3;
+	object-fit: cover;
 }
 
 .moai-footer p {
 	margin: 0;
 	font-size: var(--sl-text-sm);
 	color: var(--sl-color-gray-2);
-}
-
-/*
- * Dark theme: show the dark logo in white (D-10). `brightness(0)` turns every opaque pixel
- * black first, so `invert(1)` gives white and not the complementary colour.
- */
-:root[data-theme='dark'] .moai-footer img {
-	filter: brightness(0) invert(1);
 }
