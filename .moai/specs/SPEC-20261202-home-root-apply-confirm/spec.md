@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261202-home-root-apply-confirm
 title: "HOME 이 루트일 때 apply 세 명령이 확인을 받아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
+approval:
+  by: user
+  at: 2026-12-02
+  basis: "원장 노트 12175(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. 첫 질문(홈 폴더 자체를 프로젝트 자리로 쓸 때 먼저 묻게 할 명령 범위, 합치기도 같이?)에 '세 가지만 (추천)', 둘째 질문(지금 설계대로 승인?)에 '승인 (추천)'. 묶는 값은 개정 1, head 5b0e766e15, 아래 digest 예요(레인 노트 12173). 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:fd2eb3aa437425ca8a317b98e6e50e8cba4f47e1486bf1e613e259c0c5134a02"
 ---
 
 # HOME 이 루트일 때 apply 세 명령이 확인을 받아요
@@ -123,8 +128,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 되돌리는 명령(`agents-merge-revert`)만 묻고 그 짝인 `agents-merge-apply`(HOME 에 `CLAUDE.local.md` 를 써요)는 묻지 않아도 될까요? → A: (사용자 답을 기다려요.)
-- Q2: 이 설계의 첫 번째 개정을 승인할까요? → A: (사용자 답을 기다려요.)
+- Q1: 되돌리는 명령(`agents-merge-revert`)만 묻고 그 짝인 `agents-merge-apply`(HOME 에 `CLAUDE.local.md` 를 써요)는 묻지 않아도 될까요? → A: 세 가지만(추천안, D-5). 원장 노트 12175(리더 기록)에 따르면 사용자가 '세 가지만 (추천)'을 골랐고, 합치기와 그 밖의 명령은 따로 카드로 이어요. 레인은 그 선택을 직접 보지 않았어요.
+- Q2: 이 설계의 첫 번째 개정을 승인할까요? → A: 승인(추천안). 같은 노트에 따른 것이에요.
 
 ## Result
 
