@@ -122,3 +122,28 @@ created: 2026-12-01
 - D-5: primary checkout 의 `target/`(11 GB).
   - (a) 기본값: 이 SPEC 은 건드리지 않아요. 리더나 사용자가 따로 정해요.
   - (b) 사용자가 직접 `cargo clean --profile dev` 를 primary 에서 한 번 돌려요.
+
+## Result
+
+검증한 코드 head 는 `d39d3928b3065e80ae401bb0f5514ad2601a660b` 이에요(2026-12-01 UTC, macOS, base `729693d93d`). 위 verify 명령을 적힌 그대로 heavy slot 안에서 돌렸어요.
+
+- AC-1: met — `only_` 테스트 3개 통과, exit 0.
+- AC-2: met — `rebuild_` 테스트 1개 통과, exit 0.
+- AC-3: met — `linked_` 테스트 1개 통과, exit 0.
+- AC-4: met — 테스트 파일 4개, 64개 통과, exit 0.
+- AC-5: met — `grep -c claude-place-only docs/lane-rules.md` 가 1, exit 0.
+- AC-6: not met — 리더의 실제 apply 는 랜딩 뒤의 일이라 아직 없어요. 위 verify 명령은 exit 0 으로 2 를 답하지만 인수 조건의 줄과 Plan 의 문장을 센 값이고 측정 줄이 아니에요.
+
+### 그 밖의 실행
+
+- TDD: `only_` 테스트를 먼저 커밋해 `moai tdd red` 로 실패(exit 100)를 기록하고(`25bdd04aeb`), 구현 커밋 `acbda1c1c1` 에서 `moai tdd green` 이 통과했어요. `rebuild_` 와 `linked_` 는 원래 있던 동작을 고정하는 테스트라 처음부터 통과해요.
+- 위험 경로: 위 테스트는 임시 저장소와 임시 HOME 에서 실제 바이너리의 `worktree-gc-apply --claude-place-only` 를 돌려요. 바깥 워크트리와 그 파일은 그대로였고(`only_`), 링크인 `target` 너머의 폴더는 바뀌지 않았고(`linked_`), 정리한 워크트리는 다시 빌드됐고 `target/` 과 빌드 폴더 밖의 노트는 남았어요(`rebuild_`).
+- 뮤턴트(코드를 잠깐 지우고 되돌림, head `c29bea008d` 의 코드): `retain` 필터 제거 → `only_` 3개 실패(exit 100). primary 제외 조건 제거 → `only_` 2개 실패, `--worktree` 테스트는 통과(exit 100). `build_folders` 의 `target` 링크 확인 제거 → `linked_` 실패(exit 100). `.cargo-lock` 조건 제거 → `rebuild_` 실패(exit 100).
+- 미리 돌린 저장소 스캔(`--lib`, `--bin moai`, 스캔 테스트 16개 파일): 2487개 통과, 2개 skip. 전체 `moai check affected --card` 의 결과는 READY 노트에 적어요.
+- 실제 저장소에는 `worktree-gc-plan --claude-place-only` 와 `worktree-gc-apply` 를 돌리지 않았어요. Windows 와 Linux 에서의 테스트 실행은 not_run 이에요.
+
+### 알아 둘 한계
+
+- `--claude-place-only` 없이 만든 계획과 후보가 같으면 digest 도 같아서, apply 에서 옵션을 빠뜨려도 거절되지 않아요. 후보가 같으니 바뀌는 대상은 같아요(코드를 읽어 확인, 실행하지 않음).
+- `.claude/worktrees` 자체가 링크이면 이 옵션은 아무 워크트리도 후보로 내지 않아요. 덜 지우는 쪽이에요(코드를 읽어 확인, 실행하지 않음).
+- 루트 `CLAUDE.md` 의 "the plan does not read claim leases or files held open elsewhere" 는 로컬 카드 예약에 대해서는 지금 코드와 달라요. 이 SPEC 의 쓰기 범위 밖이라 고치지 않았어요.
