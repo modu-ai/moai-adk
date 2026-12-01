@@ -8,6 +8,7 @@
 
 mod common;
 use common::pty::{env_with, piped, stdout_on_terminal, Env, Seen};
+use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -181,6 +182,139 @@ fn a_key_typed_as_the_argument_is_not_echoed() {
     let typed = "k3y-typed-by-mistake";
     let seen = piped(BIN, &work, &env(&home), &["key-helper", typed]);
     assert_refused(&seen, typed);
+}
+
+/// SPEC-20261201-key-vault-leaks AC-1 (REQ-1 to REQ-3): a key command line refused as a usage
+/// error says only the fixed text for its kind, since a stray word may be a key typed in the
+/// wrong place. The exit code and stdout stay what the line prints today. Every failure names
+/// the line by its label and replaces the sample with `<S>`.
+#[test]
+fn a_refused_key_command_line_quotes_no_argument() {
+    const ARGUMENT: &str = "unexpected argument; see --help";
+    const VALUE: &str = "invalid argument value; see --help";
+    const LINE: &str = "invalid command line; see --help";
+    const HOOK_ARGUMENT: &str = "moai hook: unexpected argument; see --help";
+
+    let (_d, home) = home();
+    let work = home.join("work");
+    let sample = synthetic("typed");
+    let s = sample.as_str();
+    let flag = format!("--{s}");
+    let color = format!("--color={s}");
+    let json_value = format!("--json={s}");
+    // Label, arguments, exit code, the stderr line, and the stdout usage envelope as
+    // (operation, message); `None` is an empty stdout.
+    let cases = [
+        (
+            "key-helper glm <S>",
+            vec!["key-helper", "glm", s],
+            2,
+            ARGUMENT,
+            None,
+        ),
+        (
+            "key-helper glm --<S>",
+            vec!["key-helper", "glm", flag.as_str()],
+            2,
+            ARGUMENT,
+            None,
+        ),
+        (
+            "key-helper glm <S> --hook",
+            vec!["key-helper", "glm", s, "--hook"],
+            1,
+            HOOK_ARGUMENT,
+            None,
+        ),
+        (
+            "--color=<S> key-helper glm",
+            vec![color.as_str(), "key-helper", "glm"],
+            2,
+            VALUE,
+            None,
+        ),
+        (
+            "help key-helper <S>",
+            vec!["help", "key-helper", s],
+            2,
+            LINE,
+            None,
+        ),
+        (
+            "key-set glm <S> --hook",
+            vec!["key-set", "glm", s, "--hook"],
+            1,
+            HOOK_ARGUMENT,
+            None,
+        ),
+        (
+            "<S> key-set",
+            vec![s, "key-set"],
+            2,
+            LINE,
+            Some(("cli", "unknown command; see --help")),
+        ),
+        (
+            "--json=<S> key-set glm",
+            vec![json_value.as_str(), "key-set", "glm"],
+            2,
+            LINE,
+            None,
+        ),
+        (
+            "--json key-helper glm <S>",
+            vec!["--json", "key-helper", "glm", s],
+            2,
+            LINE,
+            None,
+        ),
+        (
+            "--permissions key-status glm <S>",
+            vec!["--permissions", "key-status", "glm", s],
+            2,
+            LINE,
+            None,
+        ),
+        (
+            "key-set glm <S>",
+            vec!["key-set", "glm", s],
+            2,
+            ARGUMENT,
+            Some(("key.set", ARGUMENT)),
+        ),
+    ];
+
+    let mut wrong = Vec::new();
+    for (label, args, code, line, envelope) in cases {
+        let seen = piped(BIN, &work, &env(&home), &args);
+        if seen.stdout.contains(s) || seen.stderr.contains(s) {
+            wrong.push(format!("{label}: the output repeats the sample"));
+        }
+        if seen.code != Some(code) {
+            wrong.push(format!("{label}: exit {:?}, expected {code}", seen.code));
+        }
+        if seen.stderr != format!("{line}\n") {
+            let got = seen.stderr.replace(s, "<S>");
+            wrong.push(format!("{label}: stderr {got:?}, expected {line:?}"));
+        }
+        let stdout_as_today = match envelope {
+            None => seen.stdout.is_empty(),
+            Some((operation, message)) => {
+                serde_json::from_str::<Value>(&seen.stdout).ok()
+                    == Some(json!({
+                        "protocol_version": 1,
+                        "operation": operation,
+                        "ok": false,
+                        "error": {"kind": "usage", "message": message, "retryable": false}
+                    }))
+            }
+        };
+        if !stdout_as_today {
+            let got = seen.stdout.replace(s, "<S>");
+            wrong.push(format!("{label}: stdout {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
 #[test]
