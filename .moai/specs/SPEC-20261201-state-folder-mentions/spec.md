@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-state-folder-mentions
 title: "옛 HOME 상태 폴더 표기를 지금 위치 ~/.moai 로 고치고 새 표기를 막는 스캔 더하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 12027(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. 작업 번호만 빼고 적으면, '`~/.moai-cli`뿐 아니라 `$HOME/.moai-cli`, `<home>/.moai-cli`처럼 쓴 표기도 같은 기준으로 고칠까요?'에 '고치기 (추천)', '배포 전 릴리스 노트와, 지금 동작을 설명하는 문서 5개의 표기도 고칠까요?'에 '고치기 (추천)', 이어서 '위 Q1·Q2가 둘 다 고치기일 때 SPEC-20261201-state-folder-mentions 개정 1을 digest sha256:544a717c34b566a8dd16ec61679fb5284f92e6b955ec28dbae01daca0d9800e9 로 승인할까요?'에 '이 digest로 승인 (추천)'. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:544a717c34b566a8dd16ec61679fb5284f92e6b955ec28dbae01daca0d9800e9"
 ---
 
 # 옛 HOME 상태 폴더 표기를 지금 위치 ~/.moai 로 고치고 새 표기를 막는 스캔 더하기
@@ -135,4 +140,5 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 이 작업을 왜 열었나요? → A: 사용자가 2026-12-01 에 `~/.moai-cli` 표기를 모두 찾아 고치라고 지시했고, 리더가 부류 규칙을 노트 11986 에 정했어요. D-1 과 D-3 은 아직 사용자에게 묻지 않았어요.
+- Q1: 이 작업을 왜 열었나요? → A: 사용자가 2026-12-01 에 `~/.moai-cli` 표기를 모두 찾아 고치라고 지시했고, 리더가 부류 규칙을 노트 11986 에 정했어요.
+- Q2: D-1 과 D-3 은? → A: 원장 노트 12027(리더 기록)에 따르면 사용자가 둘 다 고치기를 골랐고 개정 1 을 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
