@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261201-agents-only-move
 title: "AGENTS 파일만 CLAUDE 파일로 옮기고 import 줄을 지우는 경로"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-01
-approval:
-  by: user
-  at: 2026-12-01
-  basis: "원장 노트 11947(리더 기록): 사용자가 리더 세션의 질문 도구에서 Q1·Q2·Q3 에 모두 (가)를 고르고, '… SPEC-20261201-agents-only-move 개정 1(head 4fa4032487, digest sha256:7d65165f…b540e)을 승인할까요?' 질문에 '이 digest로 승인 (추천)'을 골랐어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
-  digest: "sha256:7d65165f9ef5d9e7d95e9aaa9343f931f5b6d2f0f95daede1244706ffc7b540e"
 ---
 
 # AGENTS 파일만 CLAUDE 파일로 옮기고 import 줄을 지우는 경로
@@ -23,6 +18,7 @@ approval:
 - CLAUDE 파일: `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`.
 - import: 코드 펜스와 코드 스팬 밖의 낱말 `@<경로>` 로, 그 파일이 있는 폴더 기준으로 원본을 가리키는 것.
 - 지울 수 있는 import 줄: import 낱말만(목록 표시는 허용) 있는 줄.
+- 있는 원본: 지금 루트에 있는 원본. 없는 원본을 가리키는 줄은 `move` 가 지우지 않고, `remove-originals` 는 그 줄도 import 로 보고 거절해요.
 - Go 세대 `CLAUDE.md`: `SPEC-20261126-claude-md-fresh-merge` D-2 의 판정.
 
 지금 동작(base `39beac6436`, 임시 HOME 픽스처 5개, `cargo test` 5 passed):
@@ -36,10 +32,11 @@ approval:
 
 ## Docs
 
-- `CLAUDE.md` 가 AGENTS 파일을 import 하는 프로젝트에서 `move` 를 고르면, 원본 글이 `CLAUDE.md`·`CLAUDE.local.md` 로 복사되고 import 줄이 지워져요. 원본은 남아요.
+- `CLAUDE.md` 가 AGENTS 파일을 import 하는 프로젝트에서 `move` 를 고르면, 대상 파일이 아직 통째로 담지 않은 원본 글만 `CLAUDE.md`·`CLAUDE.local.md` 로 복사되고 import 줄이 지워져요. 원본은 남아요.
+- 없는 원본(예: `AGENTS.local.md` 가 없는 체크아웃)을 가리키는 줄은 남아요. 그 줄이 있으면 `remove-originals` 가 거절되니 직접 지워야 해요.
 - 원본 삭제는 지금처럼 따로 `remove-originals` 를 승인해야 해요. 지운 바이트는 receipt 에 남고 되돌릴 수 있어요.
 - import 가 다른 글과 한 줄에 있으면 `move` 가 그 파일과 줄을 알려 주고 아무것도 쓰지 않아요. 그 줄을 고친 뒤 다시 보면 돼요.
-- 옛 Go 도구가 만든 `CLAUDE.md` 에서는 직접 명령 `moai agents-merge-plan --pick move` 로 같은 일을 해요. `claude-md` 의 `replace`·`leave` 선택은 그대로 남고 local-rules 는 옮겨지지 않아요.
+- 옛 Go 도구가 만든 `CLAUDE.md` 에서는 CLAUDE 파일이 원본을 import 하는 동안 직접 명령 `moai agents-merge-plan --pick move` 로 보고 `moai agents-merge-apply` 로 적용해요. 관리 블록은 쓰지 않고, `AGENTS.md` 에 MoAI 관리 구간이 있으면 막혀요. `claude-md` 의 `replace`·`leave` 선택은 그대로 남고 local-rules 는 옮겨지지 않아요. `update.md` 는 update 가 여기서 아무것도 적용하지 않는다는 것만 말하고, 쓰는 법은 두 명령의 `--help` 에 있어요.
 - 예: `@AGENTS.md` 와 `@AGENTS.local.md` 두 줄이 있는 프로젝트에서 `move` 를 적용하면 두 줄이 없어지고, 이어서 `remove-originals` 를 승인하면 원본 둘이 지워져요.
 - 속하는 개념: `moai update` 의 AGENTS 파일 선택.
 
@@ -53,15 +50,15 @@ approval:
 
 ## Requirements
 
-- REQ-1: When the user applies the pick `move` to a project whose CLAUDE files hold a removable import line of an original, the updater shall copy into its CLAUDE file the text of each original that the file does not already hold whole and then remove those import lines, keeping every other byte of those files.
+- REQ-1: When the user applies the pick `move` to a project whose CLAUDE files hold a removable import line of an original that exists, the updater shall copy into its CLAUDE file the text of each original that the file does not already hold whole and then remove those import lines, keeping every other byte of those files.
 - REQ-2 (REQ-1): IF a write fails or a file changed after the preview, THEN the updater shall leave every file with the bytes it had before the pick.
 - REQ-3 (REQ-1): IF an import of an original is not a removable import line, the text it loads would not be whole in a CLAUDE file after the move, or the root `CLAUDE.md` is a Go-generation file and `AGENTS.md` holds MoAI's managed section, THEN the updater shall block `move`, name the file and the reason and write nothing.
 - REQ-4: The updater shall refuse `remove-originals` while a CLAUDE file imports either original. · failure: none — a refusal writes nothing
 - REQ-5: The `move` receipt shall hold, before any import line is removed, an owner-only copy of each file whose lines are removed and the hashes of that file before and after.
 - REQ-6: When the user reverts a `move` receipt, the updater shall restore the files in the reverse order of the writes and keep any file that changed since, naming it.
 - REQ-7 (REQ-6): IF an original that a restored import line points at is missing, THEN the updater shall refuse the whole revert, write nothing and name the removal receipt to revert first.
-- REQ-8: Where the root `CLAUDE.md` is no Go-generation file and a CLAUDE file imports an original, the update preview shall offer the picks `move` and `leave` instead of reading the project as settled. · failure: none — a preview writes nothing
-- REQ-9: Where the root `CLAUDE.md` is a Go-generation file, the direct merge commands shall offer `remove-originals` alone when its plan is ready, `move` alone when it is not ready and a CLAUDE file imports an original, and otherwise the held `claude-md` answer of today. · failure: none — every other write stays held
+- REQ-8: Where the root `CLAUDE.md` is no Go-generation file and a CLAUDE file imports an original that exists, the update preview shall offer the picks `move` and `leave` instead of reading the project as settled. · failure: none — a preview writes nothing
+- REQ-9: Where the root `CLAUDE.md` is a Go-generation file, the direct merge commands shall offer `remove-originals` alone when its plan is ready, `move` alone when it is not ready and a CLAUDE file imports an original that exists, and otherwise the held `claude-md` answer of today. · failure: none — every other write stays held
 - REQ-10: The updater shall write no managed block and run no generation writer for a `move` on a project whose root `CLAUDE.md` is a Go-generation file. · failure: none — nothing new is written
 - REQ-11: The updater shall leave a Go-generation `CLAUDE.md` reading as Go-generation, with the `claude-md` step still offering `replace` and `leave`, after `move`, its revert and `remove-originals`. · failure: none — the proof does not depend on the removed lines
 - REQ-12: The `claude-md` preview shall count no `moai:merged-` marker line as a project line and leave out of the new files every line that imports an original, also after that original is gone. · failure: none — the old bytes stay in the backup
@@ -126,6 +123,9 @@ approval:
 - 실제 프로젝트는 문장 중간 import, 원본 속 import, 자격 증명처럼 보이는 줄 때문에 `move` 가 막힐 수 있어요. 실제 템플릿 모양은 재지 않았어요(unverified).
 - 복사할 원본은 128 KiB, 합친 대상은 256 KiB 를 넘으면 막혀요.
 - `SPEC-20261126-claude-md-fresh-merge` Intent 에 적힌 실제 프로젝트(2026-11-26 읽기)는 `AGENTS.local.md` 와 `CLAUDE.local.md` 의 다른 줄이 2개뿐이에요. `move` 는 대상이 원본 글을 통째로 담지 않으면 덧붙이므로, 그런 프로젝트에서는 `CLAUDE.local.md` 에 거의 같은 글이 두 번 남고 줄이려면 사용자가 직접 정리해야 해요. 그 프로젝트의 지금 파일에 MoAI 관리 구간이나 표지가 있는지(있으면 `move` 가 막혀요), import 가 줄에 홀로 있는지는 확인하지 않았어요(unverified).
+- 없는 원본의 import 줄이 남는 체크아웃에서는 사용자가 그 줄을 직접 지우기 전까지 `remove-originals` 를 쓸 수 없어요. 지운 줄은 되돌리기가 원본 없이 되살릴 수 없어서 `move` 가 남겨요.
+- `.claude/CLAUDE.md` 의 `@AGENTS.md` 처럼 루트 원본을 가리키지 않는 낱말은 `move` 가 지우지 않지만, 남겨 둔 낱말 검사(D-4) 때문에 `remove-originals` 는 거절돼요.
+- `remove-originals` 는 CLAUDE 파일 경로가 링크·폴더이거나 읽기 한도를 넘어도 거절해요.
 - 없는 파일을 가리키는 import 의 호스트 동작, 실제 `claude` 세션, Linux, Windows 는 확인하지 않아요.
 
 ## Interview
@@ -133,10 +133,11 @@ approval:
 - Q1: moai 가 어떤 import 줄을 지워도 되나요? (가, 추천) import 만 있는 줄만 지우고, 다른 글과 섞인 줄·절대 경로는 `move` 를 막고 파일과 줄을 알려요. 그 줄은 사용자가 한 번 고쳐요. (나) 문장 안의 import 낱말만 잘라 내요. 사용자의 문장을 고쳐 써서 어색한 글이 남을 수 있어요. (다) import 가 든 줄 전체를 지워요. 그 줄의 다른 글은 receipt 로만 되찾아요. → A: "(가) import만 있는 줄만 (추천)"
 - Q2: import 줄 제거를 어느 선택에 넣을까요? (가, 추천) 지금의 `move` 에 넣고 삭제는 지금처럼 `remove-originals` 로 따로 승인해요. import 프로젝트는 답하기 전까지 최신이 아닌 것으로 보여요. (나) 새 선택 이름을 만들어요. 기존 승인 요구와 선택 스키마가 더 많이 바뀌어요. (다) 복사·import 제거·삭제를 한 번에 해요. 복사본을 보기 전에 파일이 지워지고 "삭제는 move 에 넣지 않음" 결정이 뒤집혀요. → A: "(가) move에 넣기 (추천)"
 - Q3: `SPEC-20261126-claude-md-fresh-merge` D-7(Go 세대 `CLAUDE.md` 에는 `move`·`remove-originals` 를 내지 않고 `claude-md` 의 새 설정 흐름만 씀)을 두 선택에 한해 뒤집을까요? D-7 의 근거는 "새로 설정 후 병합"이라는 사용자 방향이에요(그 파일은 `status: draft` 이고, Result 에는 리더가 사용자 선택에 따라 개정 2를 승인했다고 적혀 있어요). (가, 추천) 직접 명령에서만 열고 `update.md` 에 적어요. 이 요청을 낸 상황(Go 세대, local-rules 유지)이 풀려요. 옛 `CLAUDE.md` 에 AGENTS 글이 덧붙어요. (나) (가)에 더해 update 미리보기에도 보여요. 찾기 쉽지만 `replace` 와 겨루는 질문이 둘 생겨요. (다) 뒤집지 않고 후속 작업으로 미뤄요. REQ-9~REQ-12 와 AC-6~AC-9 가 빠지고, 이 요청을 낸 상황은 그대로 남아요. → A: "(가) 직접 명령에서만 (추천)"
+- Q4: 승인한 Q3 (가)는 `update.md` 에 직접 명령 `moai agents-merge-plan --pick move` 를 적는 것이었는데, 기존 테스트(`tests/secret_deny_cli.rs`)가 `update.md` 전체에서 `--pick` 을 금지해요(update 가 비밀 차단 적용 단계를 두지 않게 하려는 단언). 어떻게 할까요? → A: "사실만 적기 (추천)" (원장 노트 12028. `update.md` 에는 update 가 여기서 아무것도 적용하지 않고 직접 명령과 `--help` 가 설명한다고만 적고 테스트는 그대로 둬요)
 
 ## Decisions
 
-Q1~Q3 의 추천안을 전제로 한 초안이에요. 다른 답이면 요구를 고쳐 다시 승인받아요.
+Q1~Q4 의 답을 반영한 개정 2예요. 개정 1과 달라진 곳은 `update.md` 에 적는 내용(D-10, Q4)과, import 판정이 있는 원본만 본다는 것(REQ-1·REQ-8·REQ-9, D-12)이에요.
 
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
@@ -149,5 +150,6 @@ Q1~Q3 의 추천안을 전제로 한 초안이에요. 다른 답이면 요구를
 | D-7 | Go 세대 파일에서는 직접 명령에만 `move`·`remove-originals` 를 열고 나머지 쓰기는 보류해요. fresh-merge D-7 을 이 두 선택에 한해 대신해요 | Q3 추천안. 사용자 승인이 있어야 해요 | fresh-merge D-7 로 돌아가요 |
 | D-8 | Go 세대에서 `AGENTS.md` 에 MoAI 관리 구간이 있으면 `move` 를 막아요 | 블록을 쓰지 않으므로 그 글이 어디에도 실리지 않게 돼요 | 경고만 해요 |
 | D-9 | `claude-md` 미리보기가 병합 마커 줄과 원본 import 줄을 빼요 | 옮긴 뒤의 `replace` 가 짝 없는 마커나 끊긴 import 를 새 파일에 넣지 않아요 | 경고만 해요 |
-| D-10 | Go 세대에서 `move` 와 백업 단계의 순서는 `update.md` 에 적고 코드로 막지 않아요 | 좁은 변경. 실제 백업 단계와의 상호작용은 구현 때 픽스처로 확인해요 | 백업 단계가 남으면 거절해요 |
+| D-10 | Go 세대에서 `move` 와 백업 단계의 순서는 `moai agents-merge-apply --help` 에 적고 코드로 막지 않아요. `update.md` 에는 update 가 여기서 아무것도 적용하지 않고 직접 명령과 `--help` 가 설명한다고만 적어요 | Q4 답. `update.md` 에 적용 절차를 두지 않는 기존 단언을 지켜요 | `update.md` 에 명령을 적고 그 단언을 좁혀요 |
 | D-11 | 새 SPEC 이 대신하는 문장: `SPEC-20261122-claude-md-project-picks` REQ-3(Go 파일은 블록 없음)·REQ-6(지우는 import 줄은 예외)·REQ-10(import 부분), `SPEC-20261124-claude-md-product-next` REQ-2·REQ-3·REQ-7·D-9, `SPEC-20261126-claude-md-fresh-merge` REQ-2·AC-1(두 선택)·REQ-4(병합 마커 줄)·REQ-6(지워진 원본의 import 줄)·D-7. 옛 SPEC 파일은 고치지 않아요 | 옛 SPEC 의 승인 범위를 흔들지 않아요 | 옛 SPEC 을 고쳐 다시 승인받아요 |
+| D-12 | 없는 원본을 가리키는 import 줄은 `move` 가 남기고, 미리보기와 `move` 제안은 있는 원본의 import 만 세요 | 원본이 없으면 글이 통째인지 확인할 수 없고 지운 줄을 되돌릴 수 없어요. 개인 파일이 없는 체크아웃에서 공유 `CLAUDE.md` 의 줄을 지우지 않아요 | 없는 원본의 줄도 지우고 되돌리기 규칙을 바꿔요 |
