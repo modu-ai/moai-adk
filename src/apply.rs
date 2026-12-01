@@ -638,10 +638,9 @@ impl HomeFolders {
         if !fs::metadata(&home).ok()?.is_dir() {
             return None;
         }
-        let mut folders: Vec<PathBuf> = [crate::state_root::MOAI_DIR, crate::HOME_STATE_DIR]
-            .iter()
-            .chain(&HOME_TOOL_FOLDERS)
-            .map(|name| home.join(name))
+        let mut folders: Vec<PathBuf> = crate::home_root::both_state_dirs(&home)
+            .into_iter()
+            .chain(HOME_TOOL_FOLDERS.iter().map(|name| home.join(name)))
             .collect();
         for variable in TOOL_FOLDER_VARIABLES {
             if let Some(value) = std::env::var_os(variable).filter(|v| !v.is_empty()) {

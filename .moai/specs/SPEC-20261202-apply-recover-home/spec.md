@@ -76,6 +76,7 @@ HOME 파일은 두 가지예요. 하나는 프로젝트 루트가 HOME 이거나
 - write: `src/apply.rs`
 - write: `src/contract.rs`
 - write: `src/main.rs`
+- write: `src/home_root.rs`
 - write: `tests/apply_recover_home.rs`
 - write: `tests/home_write_scan.rs`
 - write: `tests/home_env_readers.rs`
