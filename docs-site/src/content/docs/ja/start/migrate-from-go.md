@@ -1,32 +1,61 @@
 ---
 title: Go 世代からの移行
-description: MoAI の Go 世代から移行します。
+description: プロジェクトとホームの状態を、MoAI の Go 世代から Rust 世代へ移します。
 sidebar:
   order: 3
-source_blob: "e803f6d56f92eb1fa62bdf27a786cd9476cc9bb8"
+source_blob: "ceb517e2974a7751a41b2a0a0fcc9d745e3c78b3"
 ---
 
-このページでは、MoAI の Go 世代からの移行方法を説明します。
+MoAI にはいまふたつの世代があります。**Go 世代**(Go 3.x。リポジトリの `main` ブランチにあるリリース版で、Go で書かれています)と **Rust 世代**(今回のリリース。Rust で書かれています)は、どちらも `moai` という名前のコマンドをインストールします。`moai --version` で見分けられます — Rust 世代のバージョン行は `(rust)` で終わります。ふたつの世代は互いを更新しないので、世代をまたいで移るマシンは、このページの移行(mover)コマンドで状態を運びます。
 
-## このページで扱う内容
+## 状態フォルダの規則
 
-- Go 世代からの移行
+ふつうの Rust 世代コマンドは、プロジェクトの状態をプロジェクトの `.moai/` フォルダに、ユーザーの状態をホームの `.moai/` フォルダ(`~/.moai/`)に置きます。`.moai/` の中を何か変える前には**マーカー**(フォルダの中に置かれた小さなファイルで、どちらの世代が所有しているかを記録します)を読み、それが Rust を指しているときだけ書き込みます — ふつうのコマンドが Go 世代の `~/.moai/` に書き込むことはありません。だから Go の状態がまだ残っているマシンで Rust 世代のコマンドを実行しても、何も変わりません。その線を越えて書くのは**移行コマンド**(下に挙げる移行コマンドのひとつで、Go 世代の状態を意図的に変換するもの)だけで、しかもチェックを通ったあとに限られます。
 
-## コマンド
+## plan、apply、revert — すべての移行コマンドが従う型
 
-- `go-state-plan`, `go-state-apply`, `go-state-revert-plan`, `go-state-revert`
-- `go-residue-apply`, `go-residue-revert`
-- `go-hooks-plan`, `go-hooks-apply`, `go-hooks-revert`
-- `go-settings-plan`, `go-settings-apply`, `go-settings-revert`
-- `home-state-plan`, `home-state-apply`, `home-state-revert`
-- `home-retire-plan`, `home-retire-apply`, `home-retire-revert`
-- `home-archive-plan`, `home-archive-apply`, `home-archive-revert`
-- `layout-plan`, `layout-apply`
-- `migrate-plan`, `migrate-apply`, `migrate-recovery-plan`, `migrate-recover`
-- `skills-legacy`
-- `agents-merge-plan`, `agents-merge-apply`, `agents-merge-revert`
-- `claude-md-plan`, `claude-md-apply`, `claude-md-revert`
+```mermaid
+flowchart LR
+    plan["Plan<br/>プレビューとダイジェストを表示し<br/>何も書き込まない"] --> read["プレビューを<br/>パスごとに読む"]
+    read --> apply["Apply<br/>ダイジェストを受け取り<br/>バイトを移す"]
+    apply --> receipt["Receipt<br/>何が移ったかを記録"]
+    receipt --> revert["Revert<br/>レシートから<br/>すべてのバイトを戻す"]
+```
 
-## 執筆状況
+すべての移行コマンドは **plan → apply** の組です。plan ステップはプレビューを読むところや移すところ、書き換えるところ — と、それぞれがどこへ行くかをすべて表示し、それに**ダイジェスト**(プレビュー全体のチェックサム)を付けます。apply ステップは plan のダイジェストなしでは実行を拒むので、適用されるものは常に、プレビューされたものそのものです。apply は**レシート**(実際に何が移ったかの記録。バックアップのそばに置かれます)を書き、revert ステップ — ほとんどの移行コマンドにあり、移動にひとつあるところでは独自の plan を先に取ります — はそのレシートを読んで、すべてのバイトを戻します。移行コマンドは何も削除しません。移された元ファイルはバックアップフォルダに行き、そこに留まります。
 
-このページの本文はこれから執筆します。
+## 移行コマンドの一覧(グループ別)
+
+### プロジェクトの状態
+
+- `moai go-state-plan`、`moai go-state-apply` — プロジェクトの Go 時代の `.moai/` フォルダを、その隣のバックアップへ(名前が既に使われていなければ `.moai-backup`、使われていれば `.moai-backup-<UTC>`)プレビューしてから移します。`moai go-state-revert-plan` と `moai go-state-revert` がフォルダ移動をプレビューして元に戻します。
+- `moai go-residue-apply`、`moai go-residue-revert` — 選んだ Go 世代の残り物(`go-state-plan` のプレビューが見つけた、ふたつの世代がどちらも使えるファイル)を `.moai/backups/` の下のバックアップへ移し、そして戻します。選ばれた集合の外は何も動きません。
+- `moai go-hooks-plan`、`moai go-hooks-apply`、`moai go-hooks-revert` — Go 時代のプロジェクト**フック**(古いセットアップがホストの設定に書き込み、ホストが決まったタイミングで実行する小さなスクリプト)をこの世代のセットで置き換え、その置き換えを元に戻します。
+- `moai go-settings-plan`、`moai go-settings-apply`、`moai go-settings-revert` — Go 時代の設定キー(Go 世代が書き込み、Rust 世代が読まない設定の項目)をプロジェクト設定から取り除き、その取り除きを元に戻します。
+
+### ホームの状態
+
+- `moai home-state-plan`、`moai home-state-apply`、`moai home-state-revert` — ホームの Go 時代の `~/.moai/` フォルダの移動をプレビューし、移し、元に戻します。
+- `moai home-retire-plan`、`moai home-retire-apply`、`moai home-retire-revert` — `~/.moai` の中の Go の項目を退かし(Go 世代がそこに残したものを脇へ置きます)、その退かしを元に戻します。
+- `moai home-archive-plan`、`moai home-archive-apply`、`moai home-archive-revert` — 以前の HOME 状態フォルダを `~/.moai/archive` の下にアーカイブし、そのアーカイブを元に戻します。
+- `moai layout-plan`、`moai layout-apply` — プロジェクトごとの保存場所(プロジェクトが溜める記録。レシート、forge — MoAI の GitHub 側 — へ送る永続メッセージのアウトボックス、そしてクレーム、つまりセッションが予約したタスクのジャーナル)をホームのレイアウトへ移します。コピーし、コピーを検証してから、切り替えます。元は削除されないので、この選択式の移行を実行するまでは、既定のままプロジェクト側に留まります。
+
+### データ
+
+- `moai migrate-plan`、`moai migrate-apply` — **テスト HOME**(リハーサル用のフィクスチャとして明示的に渡す一時的なホームディレクトリ)の上で Go の MoAI データを移行します。このコマンドは本当のホームを拒むので、移行のリハーサルが実データに触れることはありません。本当のホームに対する実行は、別の、確認済みのステップです。
+- `moai migrate-recovery-plan`、`moai migrate-recover` — ひとつの移行 apply が行った取り込みをプレビューして取り除きます。
+- `moai skills-legacy` — マシン上で見つかった古い `moai-*` スキルフォルダを一覧表示します。古いスキルのコピーを手作業で片付けるときに使います。
+
+### 指示ファイル
+
+**指示ファイル**とは、ホストがセッション開始時に読み込むファイルのことです — `CLAUDE.md`、`AGENTS.md` と、そのローカル版。
+
+- `moai agents-merge-plan`、`moai agents-merge-apply`、`moai agents-merge-revert` — `AGENTS.local.md` を `CLAUDE.local.md` にマージし、そのマージを元に戻します。
+- `moai claude-md-plan`、`moai claude-md-apply`、`moai claude-md-revert` — 古い指示ファイルとその中のプロジェクト行をプレビューし、新しいファイルと置き換え、その置き換えを元に戻します。
+
+## 安全のための注意
+
+- まず plan を実行し、名前のついたすべてのパスを読んでから apply します。apply は plan のダイジェストに束縛されるので、不注意に読んだプレビューでも、それがそのまま適用されます。
+- 移行コマンドは、状態が Go 世代のフォルダのとき、前の移動が中断されたままのとき、フォルダに書き込めないときに、書き込みを拒みます。触ろうとするパスがリンクのときも拒み、失敗した最初の書き込みで止まります。その先へ進みません。
+- すべてのバイトが残されます。移動はバックアップへ行き、apply はレシートを記録し、revert はレシートから復元します。移行コマンド自身が削除するものは何もありません。
+- データ移行は本当のホームをはねつけます — 自分で渡したテスト HOME の上でリハーサルします。
