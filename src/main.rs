@@ -171,6 +171,10 @@ enum Command {
         receipt: String,
         #[arg(long)]
         permission_reference: String,
+        /// Confirm a recovery that changes HOME files. It takes the token of the blocked
+        /// answer, and is passed only after the listed files were shown to the user.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_home: Option<String>,
     },
     /// Build the code map index
     ///
@@ -1818,7 +1822,13 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             project,
             receipt,
             permission_reference,
-        } => moai_cli::apply::recover(&project, &receipt, &permission_reference),
+            confirm_home,
+        } => moai_cli::apply::recover_confirmed(
+            &project,
+            &receipt,
+            &permission_reference,
+            confirm_home.as_deref(),
+        ),
         Command::IndexBuild { project } => serde_json::to_value(moai_cli::index::index_build(
             &project,
             &input::<moai_cli::index::IndexBuildRequest>()?,
