@@ -13,8 +13,14 @@
   - `mount(element, text)`는 브라우저 전용("renders into an element, reads fonts from CSS, and adapts the layout to the container width").
   - `pele/core` 하위 경로로 `register`·`render`를 내보내고 도형 종류는 `pele/diagrams/flowchart` 같은 모듈이에요. `pele/lazy`의 `renderAsync(text)`는 비동기 버전이에요.
   - 테마 CSS 변수(`.pele` 클래스나 부모에 둠): `--pele-bg`, `--pele-fg`, `--pele-muted`, `--pele-line`, `--pele-surface`, `--pele-surface-alt`, `--pele-border`, `--pele-accent`, `--pele-font`, `--pele-radius`, 차트는 `--pele-series-1`~`--pele-series-8`. README 예: `.pele { --pele-bg: #fffcf0; --pele-fg: #100f0f; --pele-accent: #205ea6; --pele-font: sans-serif; --pele-radius: 4px; }`
-  - 마크다운·HTML의 모든 mermaid 블록을 빌드 때 바꿔 주는 API는 문서에 없어요. 연동 방식은 이 SPEC에서 설계해요(D-1): Astro remark 단계에서 mermaid 펜스를 찾아 `render()`로 SVG를 만들어 넣어요.
+  - 마크다운·HTML의 모든 mermaid 블록을 빌드 때 바꿔 주는 API는 문서에 없어요. 연동 방식은 이 SPEC에서 설계해요(D-1).
   - 미검증: `render()`가 Node(빌드 과정)에서 그대로 돌아가는지, SVG에 `class="pele"`가 붙는지는 구현 첫 빌드에서 확인해요.
+- pele.run/api (2026-12-01 읽음, 개정 2의 페이지 렌더링 근거):
+  - `mount(element: HTMLElement, text: string, options?: MountOptions): Mounted` — "Renders a diagram into an element and adapts the layout when the container is resized". "mount() reads fonts from CSS and uses the container width as maxWidth". "Use a container whose width does not depend on the diagram, such as a block element".
+  - `update(text, options?)`가 소스를 바꾸고, `refresh()`는 "Re-renders if the container width or the fonts have changed since the last render", `destroy()`는 관찰을 멈춰요. 숨은 다이어그램은 "may wait until visible to redraw".
+  - 오류: "mount() and update() don't throw when the text can't be drawn." 대신 "The container shows the error instead: over the bottom edge of the last diagram, which is dimmed, or in place of a diagram if none could be drawn yet." 색은 `--pele-error` 변수. 돌려받은 객체의 `error` 멤버와 `onError` 콜백으로 읽어요.
+  - `sanitize` 옵션으로 SVG를 앱의 살균기를 통과시켜 넣을 수 있어요("Passes each SVG through your app's sanitizer before insertion").
+  - `render()`는 잘못된 입력에 `PeleError`(extends `Error`)를 던져요. 코드: `unsupported-diagram`, `syntax`, `semantic`, `limit`. 위치는 `line`·`column`·`snippet`. "Error messages include diagram source. Display them with `textContent`."
 
 ## Expressive Code (코드 블록 프레임)
 
