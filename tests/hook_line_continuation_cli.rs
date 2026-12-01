@@ -9,7 +9,7 @@
 #![cfg(unix)]
 mod common;
 
-use moai_cli::claim_verify::hook_cli;
+use moai_cli::claim_verify::{hook_cli, is_commit_or_push};
 use moai_cli::forge::policy::SystemClock;
 use moai_cli::forge::transport::RecordedTransport;
 use serde_json::{json, Value};
@@ -507,6 +507,8 @@ fn a_continuation_line_reaches_the_claim_check_under_every_reading() {
         "bash -c \"true # c \\\ngit push -f origin feature\"",
         "git \\\npush origin feature",
     ] {
+        // The command line asks this before it runs the check at all.
+        assert!(is_commit_or_push(command), "{command:?} stops at the gate");
         let transport = RecordedTransport::new(vec![]);
         let input = World::claim_input(&world.own, command);
         let verdict = hook_cli(&world.own, &input, &transport, &SystemClock).unwrap();
