@@ -19,6 +19,17 @@ use std::path::PathBuf;
 /// `CLAUDE.local.md`, `leave` writes nothing, `remove-originals` deletes the two originals once
 /// their text is whole in the CLAUDE files and keeps their bytes in the receipt. No other pick
 /// writes or deletes `AGENTS.md` or `AGENTS.local.md`.
+///
+/// Where a CLAUDE file (`CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`) imports an
+/// original, `move` copies only a text its CLAUDE file does not hold whole and then removes the
+/// lines that hold only such imports. It is refused when an import shares its line or is an
+/// absolute path, or when its text cannot be carried. `remove-originals` is refused while a CLAUDE
+/// file imports either original.
+///
+/// While the root `CLAUDE.md` is a Go-generation instruction file, an apply without `--pick` is
+/// refused and at most one pick is open: `remove-originals` when it is ready, otherwise `move`
+/// while a CLAUDE file imports an original. That `move` writes no managed block and runs no
+/// generation.
 #[derive(clap::Args)]
 pub struct Args {
     /// The `plan_digest` of the confirmed `agents-merge-plan`.
