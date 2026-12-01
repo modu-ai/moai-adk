@@ -116,7 +116,28 @@ const KEPT: [(&str, bool); 4] = [
 /// Lines where the backslash-newline stands in a comment, which the shell does not continue,
 /// each with the decision of the default mode and of the permission bypass. These are the
 /// decisions the same lines got before this SPEC.
-const COMMENTED: [(&str, &str, &str); 16] = [
+const COMMENTED: [(&str, &str, &str); 22] = [
+    // The shell sees a comment where a reader that follows quotes loses its place: after a
+    // `$'...'` word with an escaped quote, or after a quote inside a substitution.
+    ("git clean -fd -e $'\\'' # ' \\\n-n", "ask", "ask"),
+    (
+        "git clean -fd -e \"$(echo \"'\")\" # ' \\\n-n",
+        "ask",
+        "ask",
+    ),
+    (
+        "git push --force origin main 2>$'\\'' # ' \\\n-calias.push=status",
+        "deny",
+        "deny",
+    ),
+    ("eval : $'\\'\\'' # ' \\\nrm -rf /", "deny", "deny"),
+    // A comment inside a substitution that holds double quotes of its own.
+    ("eval \"$(echo \"a\" # \\\nrm -rf /)\"", "deny", "deny"),
+    (
+        "eval \"$(echo \"a\" # \\\ngit push -f origin feature)\"",
+        "ask",
+        "deny",
+    ),
     // A `#` directly after an unquoted redirection sign starts a comment.
     ("git clean -fd >#x \\\n-n", "ask", "ask"),
     // A quote that opens in a comment and runs past its end leaves every later line as before.
