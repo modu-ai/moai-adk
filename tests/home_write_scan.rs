@@ -1906,6 +1906,73 @@ fn every_home_root_use_in_product_code_is_classified() {
     }
 }
 
+/// SPEC-20261130-bundle-home-check AC-16: judged from the checked-in tables alone.
+#[test]
+fn bh_bundle_writers_are_entry_rows() {
+    const FILE: &str = "src/user_assets.rs";
+    // Each bundle writer with the entry functions of that file that reach it.
+    let writers: [(&str, &[&str]); 4] = [
+        ("save_manifest", &["add", "remove"]),
+        ("acquire_user_lock", &["add", "remove"]),
+        // `add` and `remove` call it themselves and through `reconcile_journal`.
+        ("clear_journal", &["add", "remove"]),
+        ("write_journal", &["add"]),
+    ];
+    let mut differences = Vec::new();
+
+    for entry in ["add", "remove"] {
+        let listed = ROWS
+            .iter()
+            .chain(CALL_ROWS)
+            .any(|r| r.0 == FILE && r.1 == entry && r.3 == Class::Entry);
+        if !listed {
+            differences.push(format!("{FILE} fn {entry}: no row of class Entry"));
+        }
+    }
+
+    // An `Under` note names one entry row, so a writer that both entries reach may name either.
+    for (writer, entries) in writers {
+        let allowed: Vec<String> = entries.iter().map(|e| format!("{FILE}::{e}")).collect();
+        let lines: Vec<&Row> = CALL_ROWS
+            .iter()
+            .chain(LATER_CALL_ROWS)
+            .filter(|r| r.0 == FILE && r.1 == writer)
+            .collect();
+        if lines.is_empty() {
+            differences.push(format!("{FILE} fn {writer}: no line in a call table"));
+        }
+        for (_, _, _, class, note) in lines {
+            if *class != Class::Under || !allowed.iter().any(|name| name == note) {
+                differences.push(format!(
+                    "{FILE} fn {writer}: classed {class:?} with note `{note}`, not Under {}",
+                    allowed.join(" or ")
+                ));
+            }
+        }
+    }
+
+    let exception_words = [
+        "exception",
+        "d-32",
+        "without the check",
+        "without the write check",
+    ];
+    for (_, function, _, _, note) in ROWS.iter().chain(CALL_ROWS).filter(|r| r.0 == FILE) {
+        let lower = note.to_lowercase();
+        if exception_words.iter().any(|words| lower.contains(words)) {
+            differences.push(format!(
+                "{FILE} fn {function}: the note speaks of an exception: `{note}`"
+            ));
+        }
+    }
+
+    assert!(
+        differences.is_empty(),
+        "the bundle rows in tests/home_write_scan.rs differ:\n{}",
+        differences.join("\n")
+    );
+}
+
 fn planted(file: &str, source: &str) -> Vec<(String, String)> {
     vec![(file.to_string(), source.to_string())]
 }
