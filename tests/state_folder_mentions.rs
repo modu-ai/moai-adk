@@ -29,6 +29,7 @@ const KEPT: &[(&str, usize)] = &[
     // fallback order, a rule that forbids touching it, and the tests of those.
     ("CLAUDE.md", 1),
     ("docs/host-live-session-checklist.md", 1),
+    ("docs/rust-product-path.md", 6),
     ("src/bin_names.rs", 1),
     ("src/help.rs", 1),
     ("src/home_root.rs", 4),
