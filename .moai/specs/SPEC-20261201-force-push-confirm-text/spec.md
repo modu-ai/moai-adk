@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-force-push-confirm-text
 title: "tool-preflight 의 force push 확인 문구가 확인 방법과 삭제를 바르게 말해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11823(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. Q1 에 해당하는 질문에 '(가) 새 카드로 (추천)', 이어서 '… SPEC-20261201-force-push-confirm-text 개정 1(head 157e610936, digest sha256:66b9564f…d13f1)을 승인할까요?' 질문에 '승인 (추천)'. 승인 질문은 권한 우회 거절 문구에 확인 방법을 덧붙이는 것, 명시적 삭제를 'rewrites' 대신 'deletes' 로 적는 것, 묻고 거절하는 범위는 그대로라는 것을 말했어요. 승인 대상 head 는 157e6109368a82afd3529a713cadd813002ee7b6 이에요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:66b9564ff4df9c6df1f96484eaa577fb76d4b7d4cf12499d296f1738dafd13f1"
 ---
 
 # tool-preflight 의 force push 확인 문구가 확인 방법과 삭제를 바르게 말해요
@@ -62,7 +67,7 @@ created: 2026-12-01
 
 ## Interview
 
-- Q1: 앞의 `reset --hard`/`clean` 때문에 권한 우회에서 뒤의 force push 가 거절되지 않는 빈틈을 이 SPEC 에서 함께 고칠까요? 선택지: (기본안 가) 이 SPEC 은 문구만 고치고 빈틈은 새 카드로 / (나) 이 SPEC 에 넣어요(거절 범위가 넓어지는 변경이라 요구와 승인 digest 가 바뀌어요). -> A:
+- Q1: 앞의 `reset --hard`/`clean` 때문에 권한 우회에서 뒤의 force push 가 거절되지 않는 빈틈을 이 SPEC 에서 함께 고칠까요? 선택지: (기본안 가) 이 SPEC 은 문구만 고치고 빈틈은 새 카드로 / (나) 이 SPEC 에 넣어요(거절 범위가 넓어지는 변경이라 요구와 승인 digest 가 바뀌어요). -> A: (가) 새 카드로 (원장 노트 11823, 리더 세션의 질문 도구에서 사용자가 답함). 리더가 새 카드를 열었어요.
 
 ## Decisions
 
