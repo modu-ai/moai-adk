@@ -1,7 +1,8 @@
-//! SPEC-20261201-docs-harness-v4 REQ-5 to REQ-7: `docs-sync` reports every documentation page as
+//! SPEC-20261201-docs-harness-v4 REQ-5 to REQ-9: `docs-sync` reports every documentation page as
 //! fresh, stale, missing, unstamped or orphaned against its English source, checks the section
-//! frame and the language links of the four READMEs, and writes nothing. Temporary projects and
-//! HOMEs only.
+//! frame and the language links of the four READMEs, and writes nothing. `docs-stamp` records the
+//! blob ID of that source in the front matter of one translation and writes nothing else.
+//! Temporary projects and HOMEs only.
 
 mod common;
 
@@ -162,6 +163,62 @@ impl Project {
         assert_eq!(v["ok"], json!(false), "{v}");
         assert_eq!(v["error"]["kind"], json!(kind), "{v}");
         v["error"]["message"].as_str().unwrap().to_string()
+    }
+
+    /// `docs-stamp PAGE --project <root>`, run from HOME so that only `--project` names the
+    /// project.
+    fn stamp_command(&self, page: &str) -> Command {
+        let root = self.root.to_str().unwrap();
+        let mut cmd = self.command(&["docs-stamp", page, "--project", root]);
+        cmd.current_dir(self.home.path());
+        cmd
+    }
+
+    /// The answer of a stamp of the page `rel` that succeeds: exit 0.
+    fn stamp(&self, rel: &str) -> Value {
+        let v = Self::envelope(self.stamp_command(&Self::at(rel)), 0);
+        assert_eq!(v["ok"], json!(true), "{v}");
+        assert_eq!(v["operation"], json!("docs.stamp"), "{v}");
+        v["result"].clone()
+    }
+
+    /// The message of a stamp of `page` that is refused, after checking that nothing below HOME,
+    /// the project included, was written.
+    fn stamp_refused(&self, page: &str) -> String {
+        let before = self.home.snapshot();
+        let v = Self::envelope(self.stamp_command(page), 1);
+        assert_eq!(v["ok"], json!(false), "{page}: {v}");
+        assert_eq!(v["operation"], json!("docs.stamp"), "{page}: {v}");
+        assert_eq!(v["error"]["kind"], json!("invalid_input"), "{page}: {v}");
+        let message = v["error"]["message"].as_str().unwrap().to_string();
+        assert!(
+            message.starts_with("docs stamp refused: "),
+            "{page}: {message}"
+        );
+        assert_eq!(self.home.snapshot(), before, "{page}: a refusal wrote");
+        message
+    }
+
+    /// Every entry below HOME that is not part of the project.
+    fn outside(&self) -> Vec<common::home::Entry> {
+        let mut entries = self.home.snapshot();
+        entries.retain(|e| !std::path::Path::new(&e.path).starts_with("proj"));
+        entries
+    }
+
+    /// Stamps the page `rel` holding `before` and checks that it then holds `after` and that no
+    /// other entry of the project, and nothing else below HOME, changed.
+    fn stamps(&self, rel: &str, before: &str, after: &str) -> Value {
+        self.write(rel, before);
+        let mut want = tree_state(&self.root);
+        let outside = self.outside();
+        let path = Self::at(rel);
+        let entry = want.iter_mut().find(|(at, _)| *at == path).unwrap();
+        entry.1 = after.as_bytes().to_vec();
+        let result = self.stamp(rel);
+        assert_eq!(tree_state(&self.root), want, "{rel}: {result}");
+        assert_eq!(self.outside(), outside, "{rel}: HOME changed");
+        result
     }
 }
 
@@ -778,5 +835,312 @@ fn readme_frame_and_links_are_checked() {
         );
         let detail = r["readmes"]["problems"][0]["detail"].as_str().unwrap();
         assert!(detail.contains("link"), "{detail}");
+    }
+}
+
+/// SPEC-20261201-docs-harness-v4 AC-18
+#[test]
+fn stamp_writes_only_that_page() {
+    let p = Project::new();
+    p.fresh("index.md", "# Home\n");
+    p.fresh("start/install.mdx", "# Install\n");
+    // The source changed and has CRLF line ends: the stamp is the ID of its LF form.
+    p.write("start/install.mdx", "# Install\r\n\r\nNew.\r\n");
+    let old = p.blob(b"# Install\n");
+    let new = p.blob(b"# Install\n\nNew.\n");
+    let rel = "ja/start/install.mdx";
+    let source = Project::at("start/install.mdx");
+
+    // Only the top-level source_blob line of the front matter is rewritten.
+    let around = |line: &str| {
+        format!(
+            "---\ntitle: t\nmeta:\n  source_blob: \"{old}\"\n{line}sidebar:\n  order: 2\n---\n\n\
+             source_blob: \"{old}\"\n---\nbody"
+        )
+    };
+    let result = p.stamps(
+        rel,
+        &around(&format!("source_blob: '{old}'  \n")),
+        &around(&format!("source_blob: \"{new}\"\n")),
+    );
+    assert_eq!(
+        result,
+        json!({"path": Project::at(rel), "source": source, "blob": new,
+            "changed": true, "writes": true}),
+    );
+
+    // A page that records the current ID, however it is written, is not written again: not even a
+    // folder time below HOME changes.
+    for value in [
+        format!("\"{new}\""),
+        format!("'{new}'"),
+        new.clone(),
+        new.to_uppercase(),
+    ] {
+        p.write(rel, &around(&format!("source_blob: {value}\n")));
+        let before = p.home.snapshot();
+        let result = p.stamp(rel);
+        assert_eq!(
+            result,
+            json!({"path": Project::at(rel), "source": source, "blob": new,
+                "changed": false, "writes": false}),
+            "{value}"
+        );
+        assert_eq!(p.home.snapshot(), before, "{value}: the page was written");
+    }
+    let r = p.fail();
+    assert_eq!(r["counts"], counts(4, 2, 0, 0, 0, 0), "{r}");
+
+    // A page without the line gets it just before the closing `---`, with the line end of its
+    // front matter; every other byte stays.
+    for (before, after) in [
+        (
+            "---\ntitle: t\n---\n\nbody\r\n".to_string(),
+            format!("---\ntitle: t\nsource_blob: \"{new}\"\n---\n\nbody\r\n"),
+        ),
+        (
+            "---\r\ntitle: t\r\n---\r\n\r\nbody\r\n".to_string(),
+            format!("---\r\ntitle: t\r\nsource_blob: \"{new}\"\r\n---\r\n\r\nbody\r\n"),
+        ),
+        (
+            "---\r\n---".to_string(),
+            format!("---\r\nsource_blob: \"{new}\"\r\n---"),
+        ),
+        (
+            format!("---\r\nsource_blob: {old}\r\ntitle: t\r\n--- \r\nbody"),
+            format!("---\r\nsource_blob: \"{new}\"\r\ntitle: t\r\n--- \r\nbody"),
+        ),
+        (
+            "---\nsource_blob:\n---\n".to_string(),
+            format!("---\nsource_blob: \"{new}\"\n---\n"),
+        ),
+    ] {
+        let result = p.stamps("ko/start/install.mdx", &before, &after);
+        assert_eq!(result["changed"], json!(true), "{before:?}: {result}");
+    }
+    p.stamps("zh/start/install.mdx", &page(&old), &page(&new));
+    // Every stamped page reads fresh.
+    let r = p.pass();
+    assert_eq!(r["counts"], counts(6, 0, 0, 0, 0, 0), "{r}");
+
+    // `--project` defaults to the current folder, and the answer names the page without a
+    // leading `./`.
+    let index = Project::at("ko/index.md");
+    for arg in [index.clone(), format!("./{index}")] {
+        p.write("ko/index.md", "---\n---\n");
+        let v = Project::envelope(p.command(&["docs-stamp", &arg]), 0);
+        assert_eq!(v["result"]["path"], json!(index), "{v}");
+        assert_eq!(v["result"]["changed"], json!(true), "{v}");
+    }
+    p.pass();
+
+    // The page keeps its permissions.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for bits in [0o640, 0o444] {
+            let at = p.path("ko/index.md");
+            let _ = fs::remove_file(&at);
+            p.write("ko/index.md", "---\n---\n");
+            fs::set_permissions(&at, fs::Permissions::from_mode(bits)).unwrap();
+            p.stamp("ko/index.md");
+            let mode = fs::metadata(&at).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, bits, "{mode:o}");
+        }
+    }
+}
+
+/// SPEC-20261201-docs-harness-v4 AC-19
+#[test]
+fn stamp_refuses_bad_targets() {
+    let old = "e".repeat(40);
+    let stale = page(&old);
+    // A project whose page `ko/start/a.md` can be stamped.
+    let fixture = || {
+        let p = Project::new();
+        p.fresh("start/a.md", "a\n");
+        p.write("ko/start/a.md", &stale);
+        p
+    };
+    let p = fixture();
+    let good = Project::at("ko/start/a.md");
+    let refused = |page: &str, why: &str| {
+        let message = p.stamp_refused(page);
+        assert!(message.contains(why), "{page}: {message}");
+    };
+
+    // Not a path below the project.
+    refused(p.path("ko/start/a.md").to_str().unwrap(), "relative");
+    refused(&Project::at("ko/../ko/start/a.md"), "`..`");
+    refused(&format!("../proj/{good}"), "`..`");
+
+    // Not a translation page, although there is a stampable file at the path.
+    for rel in ["fr/start/a.md", "guides/ko/start/a.md", "ko/start/a.txt"] {
+        p.write(rel, &stale);
+    }
+    for rel in ["copy.md", "ko/start/a.md", "docs-site/src/content/ko/a.md"] {
+        write_file(&p.root, rel, stale.as_bytes());
+    }
+    for path in [
+        Project::at("start/a.md"),
+        Project::at("fr/start/a.md"),
+        Project::at("guides/ko/start/a.md"),
+        Project::at("ko/start/a.txt"),
+        Project::at("ko"),
+        SITE.to_string(),
+        "copy.md".to_string(),
+        "ko/start/a.md".to_string(),
+        "docs-site/src/content/ko/a.md".to_string(),
+    ] {
+        refused(&path, "not a translation page");
+    }
+
+    // No such page, also when only the case of a name differs.
+    for rel in ["zh/start/none.md", "ko/start/A.md", "ko/Start/a.md"] {
+        refused(&Project::at(rel), "there is no page");
+    }
+    // A folder named like a page.
+    p.write("dir.md", "d\n");
+    fs::create_dir(p.path("ko/dir.md")).unwrap();
+    refused(&Project::at("ko/dir.md"), "regular file");
+
+    // What the page holds.
+    let two = format!("---\nsource_blob: \"{old}\"\nsource_blob: \"{old}\"\n---\n");
+    for (text, why) in [
+        ("body\n", "no front matter"),
+        ("", "no front matter"),
+        ("\u{feff}---\n---\n", "no front matter"),
+        (" ---\n---\n", "no front matter"),
+        ("---", "not closed"),
+        ("---\ntitle: t\n", "not closed"),
+        ("---\nsource_blob: x\n", "not closed"),
+        (two.as_str(), "more than one"),
+    ] {
+        p.write("ko/start/a.md", text);
+        refused(&good, why);
+    }
+    fs::write(p.path("ko/start/a.md"), b"---\n---\n\xff\n").unwrap();
+    refused(&good, "UTF-8");
+
+    // The size limit: of the page, of the page once stamped, and of the source.
+    p.write("ko/start/a.md", &padded(stale.clone(), LIMIT + 1));
+    refused(&good, "too large");
+    p.write("ko/start/a.md", &padded("---\n---\n".to_string(), LIMIT));
+    refused(&good, "too large");
+    p.write("ko/start/a.md", &stale);
+    p.write("start/a.md", &"x".repeat(LIMIT + 1));
+    refused(&good, "too large");
+    p.write("start/a.md", "a\n");
+
+    // No English source: none at that path, only one spelled differently, only one with another
+    // ending, and a page of a language folder, which is never a source.
+    p.write("b.md", "b\n");
+    p.write("c.md", "c\n");
+    for rel in ["ko/only.md", "ko/B.md", "ko/c.mdx", "ko/ko/start/a.md"] {
+        p.write(rel, &stale);
+        refused(&Project::at(rel), "no English source");
+    }
+    // A folder where the source belongs.
+    fs::create_dir(p.path("folder.md")).unwrap();
+    p.write("ko/folder.md", &stale);
+    refused(&Project::at("ko/folder.md"), "regular file");
+
+    // A project folder that is not there.
+    let nowhere = p.root.join("nowhere");
+    let before = p.home.snapshot();
+    let args = ["docs-stamp", &good, "--project", nowhere.to_str().unwrap()];
+    let v = Project::envelope(p.command(&args), 1);
+    assert_eq!(v["error"]["kind"], json!("not_found"), "{v}");
+    assert_eq!(p.home.snapshot(), before);
+
+    // After all of that, the page and a page of exactly the size limit are stamped.
+    let id = p.blob(b"a\n");
+    p.stamps(
+        "ko/start/a.md",
+        &padded(stale.clone(), LIMIT),
+        &padded(page(&id), LIMIT),
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        // A link at each step to the page and to its source, with everything behind it in order.
+        for rel in [
+            "docs-site".to_string(),
+            "docs-site/src".to_string(),
+            "docs-site/src/content".to_string(),
+            SITE.to_string(),
+            Project::at("ko"),
+            Project::at("ko/start"),
+            Project::at("ko/start/a.md"),
+            Project::at("start"),
+            Project::at("start/a.md"),
+        ] {
+            let p = fixture();
+            let moved = p.home.path().join("moved");
+            fs::rename(p.root.join(&rel), &moved).unwrap();
+            symlink(&moved, p.root.join(&rel)).unwrap();
+            let message = p.stamp_refused(&good);
+            assert!(message.contains("link"), "{rel}: {message}");
+        }
+
+        // A FIFO is never opened, so the run ends.
+        for rel in ["ko/start/a.md", "start/a.md"] {
+            let p = fixture();
+            p.remove(rel);
+            let before = tree_state(&p.root);
+            let made = Command::new("mkfifo").arg(p.path(rel)).status().unwrap();
+            assert!(made.success(), "mkfifo");
+            let v = Project::envelope(p.stamp_command(&good), 1);
+            p.remove(rel);
+            let message = v["error"]["message"].as_str().unwrap();
+            assert!(message.contains("regular file"), "{rel}: {message}");
+            assert_eq!(tree_state(&p.root), before, "{rel}");
+        }
+
+        // A folder that takes no new file: nothing is written. A user who may write there
+        // anyway (root) cannot build this case.
+        let p = fixture();
+        let folder = p.path("ko/start");
+        let mode = |bits: u32| {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(bits)).unwrap();
+        };
+        mode(0o555);
+        if fs::write(folder.join("probe"), "").is_err() {
+            let before = p.home.snapshot();
+            let out = p.stamp_command(&good).output().unwrap();
+            mode(0o755);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(v["error"]["kind"], json!("io"), "{v}");
+            let message = v["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with("docs stamp: write failed"), "{message}");
+            assert_eq!(p.home.snapshot(), before);
+        }
+        mode(0o755);
+    }
+
+    // A page that cannot be replaced: the temporary file is made and then removed again.
+    #[cfg(target_os = "macos")]
+    {
+        let p = fixture();
+        let flag = |flag: &str| {
+            let done = Command::new("chflags")
+                .arg(flag)
+                .arg(p.path("ko/start/a.md"))
+                .status()
+                .unwrap();
+            assert!(done.success(), "chflags {flag}");
+        };
+        let before = tree_state(&p.root);
+        flag("uchg");
+        let out = p.stamp_command(&good).output();
+        flag("nouchg");
+        let out = out.unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let message = v["error"]["message"].as_str().unwrap();
+        assert!(message.starts_with("docs stamp: write failed"), "{message}");
+        assert_eq!(tree_state(&p.root), before, "a file was left or changed");
     }
 }
