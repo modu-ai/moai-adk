@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-card-input-followups
 title: "카드 명령의 --project 통일, 비밀 검사의 자리표시 값 허용과 거절 위치 안내"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 12042(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. 'D-6: 비밀 값 자리표시(예: <redacted>) 뒤에 띄어 쓴 다른 낱말은 어떻게 할까요?' 질문(작업 번호만 빼고 적음)에 '지금처럼 낱말 단위 (추천)', 이어서 '위 D-6이 낱말 단위일 때 SPEC-20261201-card-input-followups 개정 2를 digest sha256:b8a4fd303e7611d580ad5ecc4baf1162b6eb4e11738c5e677d18842da0349a62 로 승인할까요?' 질문에 '이 digest로 승인 (추천)'. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:b8a4fd303e7611d580ad5ecc4baf1162b6eb4e11738c5e677d18842da0349a62"
 ---
 
 # 카드 명령의 --project 통일, 비밀 검사의 자리표시 값 허용과 거절 위치 안내
@@ -123,4 +128,4 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - Q1: 이 작업을 왜 열었나요? → A: 카드 본문에 따르면 사용자가 2026-11-21 에 카드 흐름의 문제를 모두 고치라고 지시했고, 이 작업은 inbox, `--project`, 비밀 검사 안내를 맡아요.
 - Q2: 개정 1 은 무엇이 승인됐나요? → A: 원장 노트 11965(리더 기록)에 따르면 사용자가 리더 세션의 질문 도구에서 자리표시는 좁게(D-2), inbox 는 `MERGE-READY`·`CANDIDATE` 도 보이게(D-4) 고르고, digest `sha256:e21f8b4df2f683318d52e11b4c06bcef95a1b7201c4e113e471550d945029893` 를 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
-- Q3: D-6(자리표시 뒤에 띄어 쓴 글)은? → A: 아직 묻지 않았어요. 개정 2 는 D-6 을 더한 것이고 새 승인이 필요해요.
+- Q3: D-6(자리표시 뒤에 띄어 쓴 글)은? → A: 원장 노트 12042(리더 기록)에 따르면 사용자가 낱말 단위로 두기로 고르고 개정 2 를 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
