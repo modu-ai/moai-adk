@@ -286,8 +286,8 @@ pub const PROJECT_STATE_DIR: &str = project_state!();
 pub const CLONE_STATE_DIR: &str = fixed_state!();
 /// Lane worktrees of the primary checkout, relative to it; they stay here until #2723 (#2725 D6).
 pub const WORKTREES_DIR: &str = fixed_state!("worktrees");
-/// The earlier user-home state root (`~/.moai-cli`). Production code asks
-/// [`home_root::dir`]/[`home_root::path`], which give `~/.moai` once its marker is there (#2696 C4b).
+/// The earlier user-home state root (`~/.moai-cli`). [`home_root::dir`]/[`home_root::path`] give
+/// `~/.moai` for every HOME and never this name (SPEC-20261123-home-state-retire REQ-16).
 pub const HOME_STATE_DIR: &str = ".moai-cli";
 
 pub fn digest(bytes: &[u8]) -> String {

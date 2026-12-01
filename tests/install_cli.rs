@@ -188,7 +188,9 @@ fn install_receipt_rerun_is_unchanged() {
     fs::create_dir_all(go_tree.join("cache")).unwrap();
     fs::write(go_tree.join("config.yaml"), "generation: go\n").unwrap();
     fs::write(go_tree.join("cache/x.bin"), b"go state bytes").unwrap();
-    let go_digest_before = tree_digest(&go_tree, &[]).unwrap();
+    // The receipt is recorded under `installations/` in the same folder, so that one entry is
+    // left out of the Go tree's digest.
+    let go_digest_before = tree_digest(&go_tree, &["installations"]).unwrap();
 
     let plan1 = plan_receipt(&exe, home, InstallerOwner::Unknown).unwrap();
     assert_eq!(plan1.receipt.channel, "rc"); // version contains -rc
@@ -197,8 +199,8 @@ fn install_receipt_rerun_is_unchanged() {
 
     let created = record_receipt(home, &plan1).unwrap();
     assert_eq!(created["state"], json!("created"));
-    let path = home
-        .join(".moai-cli/installations")
+    let path = moai_cli::home_root::path(home)
+        .join("installations")
         .join(format!("{}.json", plan1.install_id));
     let bytes_first = fs::read(&path).unwrap();
     let stored: InstallReceipt = serde_json::from_slice(&bytes_first).unwrap();
@@ -222,7 +224,18 @@ fn install_receipt_rerun_is_unchanged() {
     assert!(err.contains("conflict"), "{err}");
     assert_eq!(fs::read(&path).unwrap(), bytes_first);
 
-    assert_eq!(tree_digest(&go_tree, &[]).unwrap(), go_digest_before);
+    assert_eq!(
+        tree_digest(&go_tree, &["installations"]).unwrap(),
+        go_digest_before
+    );
+    assert_eq!(
+        fs::read(go_tree.join("config.yaml")).unwrap(),
+        b"generation: go\n"
+    );
+    assert_eq!(
+        fs::read(go_tree.join("cache/x.bin")).unwrap(),
+        b"go state bytes"
+    );
 }
 
 /// AC-04A-02: `install-inspect --json` distinguishes the fake PATH `moai` (Go imitation)
@@ -577,8 +590,9 @@ fn go_updater_feed_contamination_table() {
     assert_eq!(go_channel_of("dev"), "rc");
 }
 
-/// #2696 C4b: the HOME state root follows `home_root` — the earlier `~/.moai-cli` until
-/// `~/.moai` holds this generation's marker, the Go generation's `~/.moai` never.
+/// #2696 C4b, SPEC-20261123-home-state-retire REQ-16: the HOME state root is `home_root`'s
+/// answer for every HOME, a Go generation's (no marker) and one with this generation's marker
+/// alike, and `install-inspect` creates no earlier state folder.
 #[test]
 fn install_inspect_names_the_home_state_root_by_its_marker() {
     let root = TempDir::new().unwrap();
@@ -594,11 +608,19 @@ fn install_inspect_names_the_home_state_root_by_its_marker() {
             .unwrap()
             .to_string()
     };
-    // Go generation `~/.moai` (no marker): the earlier root.
+    // A Go generation's state folder (no marker): the same root as any other HOME.
     fs::create_dir_all(home.join(".moai/state")).unwrap();
     fs::write(home.join(".moai/state/active-sessions.json"), "{}").unwrap();
-    assert!(state_root(&home).ends_with("/.moai-cli"), "go HOME");
-    // This generation's marker alone: `~/.moai`.
+    let go = state_root(&home);
+    assert!(
+        Path::new(&go).ends_with(moai_cli::home_root::MOAI_DIR),
+        "go HOME: {go}"
+    );
+    assert!(
+        fs::symlink_metadata(home.join(moai_cli::HOME_STATE_DIR)).is_err(),
+        "go HOME: the earlier state folder was created"
+    );
+    // This generation's marker alone.
     let fresh = root.path().join("fresh");
     fs::create_dir_all(fresh.join(".moai")).unwrap();
     fs::write(

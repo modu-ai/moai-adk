@@ -244,8 +244,16 @@ pub(super) fn checked_scope(action: &str, entries: &[String]) -> Result<Vec<Stri
     let scope =
         input::validate_scope(entries).map_err(|e| format!("card {action} refused: {e}"))?;
     if scope.len() > reservation::MAX_SCOPE_PATTERNS {
+        // `card scope` is where a held card grows, so its refusal names the way to make room
+        // (SPEC-20261130-card-scope-cap REQ-4).
+        let way = if action == "scope" {
+            "; make room with `moai card give-back`: give back the paths the card no longer \
+             writes, or give one back, add one covering glob and give back the paths it covers"
+        } else {
+            ""
+        };
         return Err(format!(
-            "card {action} refused: the write scope has {} entries, at most {}",
+            "card {action} refused: the write scope has {} entries, at most {}{way}",
             scope.len(),
             reservation::MAX_SCOPE_PATTERNS
         ));

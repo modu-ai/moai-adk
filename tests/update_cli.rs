@@ -204,8 +204,20 @@ fn plan_action(plan: &Value, host_name: &str, path: &str) -> String {
         .unwrap_or_else(|| format!("missing {host_name}/{path}"))
 }
 
+/// The Go state of this HOME. Update records its receipts under `installations/` in the same
+/// folder, so that one entry is left out; the files the fixture wrote as Go state must still
+/// hold the bytes it wrote.
 fn go_digest(home: &Path) -> String {
-    tree_digest(&home.join(".moai"), &[]).unwrap()
+    let moai = home.join(".moai");
+    assert_eq!(
+        fs::read(moai.join("config.yaml")).unwrap(),
+        b"generation: go\n"
+    );
+    assert_eq!(
+        fs::read(moai.join("cache/blob")).unwrap(),
+        b"go state bytes"
+    );
+    tree_digest(&moai, &["installations"]).unwrap()
 }
 
 fn projection_digest(home: &Path, host: &str) -> String {
@@ -217,7 +229,7 @@ fn projection_digest(home: &Path, host: &str) -> String {
 }
 
 fn receipts_dir(home: &Path) -> PathBuf {
-    let installations = home.join(".moai-cli/installations");
+    let installations = moai_cli::home_root::path(home).join("installations");
     let mut entries: Vec<PathBuf> = fs::read_dir(&installations)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -760,8 +772,8 @@ fn legacy_receipts_do_not_own_a_go_era_moai_tree() {
 
 /// #2696 C4b2: the first install into a HOME with no MoAI state at all makes `~/.moai` and its
 /// marker before anything else; receipts live under `~/.moai`, no `~/.moai-cli` appears, and a
-/// re-run plans nothing new. (`setup()`'s HOME holds a foreign `~/.moai`, so it keeps
-/// `~/.moai-cli`, which the other tests pin.)
+/// re-run plans nothing new. (`setup()`'s HOME holds a foreign `~/.moai`, so this case makes
+/// an empty one of its own.)
 #[test]
 fn a_first_install_into_an_empty_home_starts_on_moai() {
     let (root, _home, stage1, _s2, _s3) = setup();

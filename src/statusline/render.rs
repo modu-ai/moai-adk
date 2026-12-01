@@ -1577,8 +1577,8 @@ mod tests {
     #[test]
     fn hidden_main_segments_cannot_be_enabled_by_configuration() {
         let home = tempfile::tempdir().unwrap();
-        // The HOME state folder since #2455 (`$HOME/.moai-cli/state`).
-        let state = home.path().join(crate::HOME_STATE_DIR).join("state");
+        // The HOME state folder, `$HOME/.moai/state`.
+        let state = crate::home_root::path(home.path()).join("state");
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(
             state.join("last-session-state.json"),

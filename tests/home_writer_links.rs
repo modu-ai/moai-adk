@@ -9,7 +9,9 @@ mod common;
 
 use moai_cli::apply::{recover, save_before_bytes, Receipt};
 use moai_cli::forge::outbox::{self, OutboxEntry};
+use moai_cli::home_write;
 use moai_cli::layout;
+use moai_cli::ui_text::Lang;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -116,6 +118,22 @@ impl At {
             _ => FOLDER_REFUSED,
         }
     }
+
+    /// The refusal of an outbox or receipt call on a switched store. These check the HOME first
+    /// (SPEC-20261127-home-write-check REQ-32), so a linked state root answers with that check's
+    /// text instead of the link sentence.
+    fn store_sentence(self, home: &Path) -> String {
+        match self {
+            At::Root => {
+                let text = home_write::check(home)
+                    .expect_err("a linked state root is refused")
+                    .text(Lang::En);
+                assert!(text.contains("is a link"), "{text}");
+                text
+            }
+            _ => self.sentence().to_string(),
+        }
+    }
 }
 
 impl Tree {
@@ -164,19 +182,13 @@ impl Tree {
         self.state_is_stable();
     }
 
-    /// The home state root becomes a link to `behind`. A link under the fixture's own root name
-    /// would lose that root's marker and the root would resolve to the earlier name, so the
-    /// fixture's empty root is removed and the earlier name is the link; the root must resolve
-    /// to that link.
+    /// The home state root becomes a link to `behind`: the fixture's empty root is removed and
+    /// the same path is the link.
     fn link_root(&self) {
         fs::remove_dir(&self.state).unwrap();
-        let link = self.home.join(moai_cli::HOME_STATE_DIR);
-        symlink(&self.behind, &link).unwrap();
-        assert_eq!(
-            moai_cli::home_root::path(&self.home),
-            link,
-            "the home state root does not resolve to the link"
-        );
+        symlink(&self.behind, &self.state).unwrap();
+        self.state_is_stable();
+        assert!(fs::symlink_metadata(&self.state).unwrap().is_symlink());
     }
 
     /// The pointer switches `store` to the home side on a tree with no link.
@@ -347,13 +359,14 @@ fn outbox_refused(test: &str, at: At) {
         |seen| {
             let before = snapshot(&seen.behind);
             let entry = OutboxEntry::new("op-1", "marker");
+            let refused = at.store_sentence(&seen.home);
             assert_eq!(
                 outbox::save(&seen.project, &entry).unwrap_err().message,
-                at.sentence()
+                refused
             );
             assert_eq!(
                 outbox::load(&seen.project, "op-1").unwrap_err().message,
-                at.sentence()
+                refused
             );
             assert_eq!(
                 snapshot(&seen.behind),
@@ -417,14 +430,15 @@ fn receipt_refused(test: &str, at: At) {
         |seen| {
             let before = snapshot(&seen.behind);
             let receipt = Receipt::new("req-1", "apply.test", &seen.project);
-            assert_eq!(receipt.save(&seen.project), Err(at.sentence().to_string()));
+            let refused = at.store_sentence(&seen.home);
+            assert_eq!(receipt.save(&seen.project), Err(refused.clone()));
             assert_eq!(
                 save_before_bytes(&seen.project, "req-1", "a.txt", b"x"),
-                Err(at.sentence().to_string())
+                Err(refused.clone())
             );
             assert_eq!(
                 recover(&seen.project, "req-1", "test:perm").unwrap_err(),
-                at.sentence()
+                refused
             );
             assert_eq!(
                 snapshot(&seen.behind),

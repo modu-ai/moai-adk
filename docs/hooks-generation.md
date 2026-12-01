@@ -48,6 +48,9 @@ skill frontmatter의 `hooks` 필드 거부(`src/claude.rs` `CLAUDE_FIELDS`)는 �
     - git을 스스로 부르는 다른 프로그램
   - 그래서 이 guard는 경계가 아니라 guardrail이다.
 - 금지 경로 판정(SPEC-20261130-forbidden-path-hook, preflight guard 안): 프로젝트 프로필에 `forbidden_paths: {patterns, mode}` 가 있으면 두 가지를 본다. 패턴에 맞는 경로를 부르는 `Read`·`Grep`·`Glob`·`Bash` 호출, 그리고 `find`·`du`·재귀 `ls` 중 시작 경로가 세션 체크아웃과 임시 폴더 밖이거나, 패턴에 맞는 경로로 가는 길목이거나, 읽을 수 없는(확장이 들었거나 `~` 를 풀 수 없는) 것이다. `mode` 가 `observe`(기본값)면 `would_block` 줄로 기록만 하고, `enforce` 면 거부한다. 명령 글만 읽으므로 모든 접근을 막지 못한다. 키가 없는 프로젝트의 답은 이전과 같다.
+  - 링크(SPEC-20261130-forbidden-path-gaps): Bash 인자가 이미 있는 경로이면 심볼릭 링크를 따라간 대상도 맞춰 본다. 호출의 `cwd` 에서 풀고, 앞에 글자로 쓴 `cd` 가 있으면 그 폴더에서도 푼다. 그래서 `cd sub && cat link` 는 `sub/link` 가 금지 경로를 가리키면 걸린다. 확장이 든 인자는 풀지 않는다.
+  - 나눠 적은 glob(같은 SPEC): `Glob` 의 `pattern` 과 `Grep` 의 `glob`(`!` 로 시작하지 않는 것)은 적은 그대로도 맞추고, `**` 구간을 폴더 0개로 읽은 모양으로 단독과 `path` 아래에 이은 것(`path` 가 있을 때)도 맞춘다. `**` 가 없는 glob 도 `path` 아래에 이어 맞춘다. 이어 붙인 모양은 글자로만 맞추므로, `path` 가 금지 경로를 가리키는 링크이고 glob 에 와일드카드가 있으면 걸리지 않는다.
+  - 기록 위치: `observe` 의 `would_block` 줄은 프로젝트에 고정 id 가 있고 HOME 상태 폴더가 실제 폴더이며 HOME 쓰기 확인을 통과하면 `<HOME 상태 루트>/projects/<project_id>/receipts/` 에, 아니면 작업 폴더의 `<상태 폴더>/receipts/` 에 남는다. 기록을 셀 때는 두 곳을 모두 읽는다.
 - `timeout`은 모든 handler에 명시한다. 호스트 기본값(Claude command 600초, Codex 대부분 600초)에 기대지 않는다.
 - `command`는 bare 이름이다. 개인 절대 경로가 들어가지 않는다.
 - PATH 해석(#2348, #3004 P4-2): 생성 훅은 `moai`를 부른다(#3004 P4-2 이전에는 `moai-cli`였다). 호스트가 훅 프로세스에 주는 PATH에서 `moai`를 찾지 못하면 그 훅은 실패한다. Go 세대 `moai`가 PATH에서 먼저면 `moai claim-verify …`를 Go가 받아 exit 1로 끝나고, 호스트는 그것을 막지 않는 오류로 읽어 claim 가드가 조용히 꺼지기 때문이다(감사 6868377245 B1, 리더 결정 6868439066). 그래서 아래 "게이트"가 PATH의 첫 `moai`가 Rust 빌드일 때만 옛 `moai-cli` 훅을 `moai`로 바꿔 쓴다.
@@ -69,6 +72,7 @@ skill frontmatter의 `hooks` 필드 거부(`src/claude.rs` `CLAUDE_FIELDS`)는 �
   - **`binary_migration`(#3004 P4-2)**: `hooks-plan` 결과에 더해지는 미리보기이고 `plan_digest` 밖이다. `{from: "moai-cli", to: "moai", state, entries, kept, replaced, blocked_by}`.
     - 알아보는 옛 항목은 옛 생성기(`hooks::LEGACY_BINARY`로 부른 같은 생성 코드)가 쓰는 그룹과 **정확히 같은** 것뿐이다. 인자·경로 접두·timeout·matcher·공백이 하나라도 다르면 MoAI의 옛 항목이 아니라 사용자가 고친 항목이므로 그대로 두고, 명령 문장은 미리보기에 싣지 않는다(event·matcher·이유 `edited`/`not_moai`/`current`만).
     - `state`: `none`(바꿀 것 없음), `rewrite`(`update`로 바뀜), `held`(`conflict`라 아무것도 쓰지 않음; `blocked_by`는 `mixed_entries`(사용자 항목이 섞임) 또는 `not_owned`(소유 영수증 없음, 결정 Q8)).
+    - `binary_migration.replaced` 는 새로 쓰는 앞선 MoAI 그룹의 목록이다. 항목마다 `runs_legacy`(참·거짓)가 있어 그 그룹의 command 가 옛 실행 파일을 첫 단어로 부르는지 알려 준다(SPEC-20261130-forbidden-path-gaps). command 문장은 싣지 않는다.
     - 쓰기는 이미 파일을 소유한 쓰기 경로가 한다. Claude는 `hooks` 키를 영수증과 3자 비교하고, Codex·OMP는 파일 전체 sha256을 영수증과 비교한다. 그래서 손대지 않은 옛 설치는 `update`, 고친 설치는 `conflict`이거나 "requires preservation review"로 파일이 그대로 남는다.
     - `hooks-apply`가 `update`를 쓰면 결과에 `receipt`와 `revert`(`moai hooks-revert <project> --receipt <id> --permission-reference <ref>`)가 붙는다. 앞 바이트가 `.moai-cli/receipts/hooks-<id>/`에 남아 host 파일과 소유 영수증을 되돌린다(§4a).
     - `hook_status.configured`는 옛 세트가 그대로 설치되어 있으면 `legacy_binary`다. 이 파일은 계속 동작하지만(`moai-cli`를 부름) 다음 `hooks-apply`가 바꾼다.
@@ -116,6 +120,7 @@ skill frontmatter의 `hooks` 필드 거부(`src/claude.rs` `CLAUDE_FIELDS`)는 �
 
 - 대상: `moai update` 를 실행한 폴더가 속한 git 작업 트리 하나, 그중 MoAI 훅 집합이 **이미 설치된** host 만(Claude 는 settings 영수증이 `hooks` 를 소유, Codex·OMP 는 소유 영수증이 있음). `update` 는 훅을 새로 설치하지 않는다 — 설치는 계속 `hooks-plan` → `hooks-apply`. 프로젝트 밖이거나 설치된 host 가 없으면 `hooks.skipped` 에 이유 한 줄.
 - 미리보기: host 마다 `hooks-plan` 과 같은 규칙으로 `create`·`update`·`unchanged`·`conflict`. 생성 명령은 `moai`(#3004 P4-2; 그 전에는 `moai-cli`, #2812 결정 (나)). 옛 `moai-cli` 세트가 그대로 설치되어 있으면 `update`이고 바꿀 항목 수가 `migration`(요약에는 "N moai-cli hook entries become moai")으로 보인다. PATH의 첫 `moai`가 Rust가 아니면 그 host는 이유와 함께 `conflict`(digest 없음)이고, 확인 때 PATH를 다시 읽어 바뀌었으면 그 host만 `error`로 건너뛴다. 사용자가 바꾼 항목은 덮지 않는다 — MoAI 가 바꿀 것이 없으면 그대로 두고(`unchanged`), 바꿀 것이 있으면 `conflict` 로 보고만 한다. Codex·OMP 파일을 손으로 바꿨으면 `conflict`(이유: preservation review).
+  - 개수(SPEC-20261130-forbidden-path-gaps): host 의 `migration` 은 옛 실행 파일을 부르는 훅 그룹만 센다. 그 밖의 앞선 MoAI 그룹(matcher 만 다른 설치본 등)을 새로 쓰는 수는 host 의 `replaced`(숫자)로 따로 보이고, 요약에는 "(N earlier MoAI hook entries are replaced)" 가 붙는다. 이 숫자는 `hooks-plan` 의 목록 `binary_migration.replaced` 와 다른 값이다(그 목록은 옛 실행 파일을 부르는 그룹도 담는다).
 - 확인: 훅 층의 digest 는 `moai update --confirm` 이 받는 하나의 `plan_digest` 에 들어간다. 확인 때 host 마다 `hooks-apply` 규칙으로 쓰고, 바꾼 두 파일(host 파일·소유 영수증)의 앞 바이트를 `.moai-cli/receipts/hooks-<id>/` 에 남긴다. 그 폴더들은 만들 때부터 소유자만(0700), 남긴 사본과 새 `receipt.json` 은 0600 이고 `receipts/.gitignore`(`*`)가 git 이 줍지 않게 한다(0600 으로 보호한 설정 파일에 키가 있을 수 있어서, #2985 감사 B1). 이미 있던 옛 영수증 폴더의 권한은 바꾸지 않는다. 결과는 `hooks_result`, 되돌리기 명령은 `revert.hooks`.
 - 되돌리기: `moai hooks-revert <PROJECT> --receipt <id> --permission-reference <ref>` — host 의 두 파일이 모두 update 가 쓴 바이트 그대로일 때만 앞 바이트로 되돌린다(만든 파일은 지움). 하나라도 바뀌었으면 그 host 는 `user_changed_since_apply` 로 건너뛴다. 영수증은 한 번만 되돌린다.
 

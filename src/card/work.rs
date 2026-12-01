@@ -792,8 +792,10 @@ pub fn line_lease(
     let (id, mut ledger) = open_for_write(project, home)?;
     // Another card's reservation of the same path no longer makes a lease wait or refuse
     // (SPEC-20261125-card-no-file-locks); `--wait-secs` stays accepted and is not needed.
-    let leased = scope_return::lease_take(&mut ledger, card_id, holder, generation, &paths)
-        .map_err(|e| e.to_string())?;
+    let shared = take_scope::shared_files(project);
+    let leased =
+        scope_return::lease_take(&mut ledger, card_id, holder, generation, &paths, &shared)
+            .map_err(|e| e.to_string())?;
     let waited_ms = started.elapsed().as_millis() as i64;
     // No handle is kept while the command runs: it may take a while and others write the ledger.
     drop(ledger);

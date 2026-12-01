@@ -14,6 +14,10 @@
 //! never as outside. A start path longer than `START_MAX` gets no walk finding (as REQ-11
 //! treats what is not read).
 //!
+//! SPEC-20261130-forbidden-path-gaps: a Bash word's links are resolved from the call's `cwd` and
+//! from the folder a literal `cd` led to, and a `Glob` pattern or `Grep` glob is also matched
+//! with its `**` segments read as no folder, alone and below the call's `path`.
+//!
 //! Not read: the value of an expansion (a word that holds one is matched as its literal text
 //! only), what a shell glob or brace list expands to, here-documents and here-strings, a script
 //! file, and a path inside a longer word such as interpreter code. A walking command that `xargs`
@@ -338,7 +342,21 @@ impl<'a> Judge<'a> {
         // A glob is searched from `path`.
         let base = path.map_or_else(|| self.cwd.clone(), |p| self.cwd.join(p));
         path.is_some_and(|p| self.names(p, here))
-            || glob.is_some_and(|g| self.names(g, Some(&base)))
+            || glob.is_some_and(|g| {
+                self.names(g, Some(&base)) || self.names_without_deep(g, path, &base)
+            })
+    }
+
+    /// A glob with each `**` segment read as no folder: alone, as its links resolve below `base`,
+    /// and joined below the `path` it is searched from (SPEC-20261130-forbidden-path-gaps REQ-4).
+    fn names_without_deep(&self, glob: &str, path: Option<&str>, base: &Path) -> bool {
+        let flat = glob
+            .split('/')
+            .filter(|segment| *segment != "**")
+            .collect::<Vec<_>>()
+            .join("/");
+        self.names(&flat, Some(base))
+            || path.is_some_and(|p| self.matches(&Path::new(p).join(&flat)))
     }
 
     /// Whether `path` ends with a leading run, but not all, of the segments of a pattern, so
@@ -389,7 +407,7 @@ impl<'a> Judge<'a> {
     /// a shell string it runs (REQ-10), and then where it leaves the shell.
     fn command(&self, cmd: &Cmd, depth: usize, folder: &mut Folder) -> bool {
         let named = cmd.words.iter().chain(&cmd.redirs);
-        let found = named.clone().any(|w| self.word(w))
+        let found = named.clone().any(|w| self.word(w, folder.as_deref()))
             || named
                 .chain(&cmd.herestr)
                 .flat_map(|w| &w.subs)
@@ -548,15 +566,19 @@ impl<'a> Judge<'a> {
         })
     }
 
-    /// The literal text of one word and the part after its first `=`. A word with an expansion
-    /// is not resolved on disk: its text is not the path the shell will use (REQ-12, D-9).
-    fn word(&self, word: &Word) -> bool {
+    /// The literal text of one word and the part after its first `=`, with links resolved from
+    /// the call's `cwd` and from `folder`, where a literal `cd` led
+    /// (SPEC-20261130-forbidden-path-gaps REQ-3). A word with an expansion is not resolved on
+    /// disk: its text is not the path the shell will use (REQ-12, D-9).
+    fn word(&self, word: &Word, folder: Option<&Path>) -> bool {
         let text = word.text();
         let base = (!word.dynamic).then_some(self.cwd.as_path());
-        self.names(&text, base)
-            || text
-                .split_once('=')
-                .is_some_and(|(_, value)| self.names(value, base))
+        // @cc:careful: `folder` is a second base, never a replacement for `cwd`: resolving from
+        // `folder` alone would drop findings that are reported today (REQ-5, D-1).
+        let after = folder.filter(|f| !word.dynamic && *f != self.cwd);
+        let named =
+            |text: &str| self.names(text, base) || after.is_some_and(|f| self.names(text, Some(f)));
+        named(&text) || text.split_once('=').is_some_and(|(_, value)| named(value))
     }
 
     /// What `words` runs, directly or behind another program: a walking command, and the

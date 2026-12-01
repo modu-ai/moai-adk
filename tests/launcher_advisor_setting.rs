@@ -1,6 +1,6 @@
 //! Issue #2476 (user decision 2026-11-12, replacing the 2026-11-08 "advisor fable" default):
-//! a Claude session gets no `--advisor` unless CLI `--advisor <model>` or the user-only
-//! `~/.moai-cli/config/launcher.yaml` key `launcher.advisor` asks for one. Precedence is
+//! a Claude session gets no `--advisor` unless CLI `--advisor <model>` or the user-only HOME
+//! state file `config/launcher.yaml` key `launcher.advisor` asks for one. Precedence is
 //! `--no-advisor` / `--advisor` > `launcher.advisor` > none. Every home is a temporary
 //! directory; real launches run a stub `claude` executable from a temporary PATH.
 #![cfg(unix)]
@@ -67,8 +67,9 @@ fn fixture() -> Fixture {
 }
 
 fn config(home: &Path, text: &str) {
-    fs::create_dir_all(home.join(".moai-cli/config")).unwrap();
-    fs::write(home.join(".moai-cli/config/launcher.yaml"), text).unwrap();
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("launcher.yaml"), text).unwrap();
 }
 
 fn command(f: &Fixture, args: &[&str]) -> Command {
@@ -440,4 +441,35 @@ fn real_launch_uses_the_setting() {
     assert_eq!(v["executed"], serde_json::json!(true));
     assert!(host_started(&f));
     assert!(live_file(&f).is_file());
+}
+
+/// SPEC-20261127-home-write-check AC-5 under SPEC-20261123-home-state-retire REQ-16: a state
+/// root that is a file holds no launcher setting, so the dry run answers; a launch writes nothing
+/// under HOME, and a role launch is refused by the write check.
+#[test]
+fn a_state_root_that_is_a_file_dry_runs_and_a_launch_writes_nothing_under_home() {
+    let f = fixture();
+    let root = moai_cli::home_root::path(f.home.path());
+    fs::write(&root, "mine\n").unwrap();
+    for host in HOSTS {
+        assert_eq!(dry(&f, &[host])["argv"], serde_json::json!(plain(host, 0)));
+    }
+    dry(&f, &["cc", "-l"]);
+    for args in [&["cc"][..], &["cc", "-l"]] {
+        let out = command(&f, args)
+            .env("MOAI_TEST_HOST_MARKER", f.bin.path().join("started"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(fs::read(&root).unwrap(), b"mine\n", "{args:?}: {stderr}");
+        let entries: Vec<_> = fs::read_dir(f.home.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, [root.file_name().unwrap()], "{args:?}: {stderr}");
+        if args.len() > 1 {
+            assert!(!out.status.success(), "{args:?}: {stderr}");
+            assert!(stderr.contains("Nothing was written"), "{args:?}: {stderr}");
+        }
+    }
 }

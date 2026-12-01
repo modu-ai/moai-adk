@@ -55,7 +55,7 @@ fn fx() -> Fx {
     let (proj, home) = (root.join("proj"), root.join("home"));
     fs::create_dir_all(proj.join("src")).unwrap();
     fs::create_dir_all(proj.join(".moai-cli")).unwrap();
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
+    fs::create_dir_all(moai_cli::home_root::path(&home)).unwrap();
     common::git::git(&proj, &["init", "-q", "-b", "main"]);
     fs::write(proj.join("src/a.rs"), "fn main() {}\n").unwrap();
     let checker = root.join("checker.sh");
@@ -70,8 +70,13 @@ fn fx() -> Fx {
 }
 
 impl Fx {
+    /// The HOME state folder of the fixture, as the product resolves it.
+    fn home_state(&self) -> PathBuf {
+        moai_cli::home_root::path(&self.home)
+    }
+
     fn config(&self, text: &str) {
-        fs::write(self.home.join(".moai-cli/hook-config.toml"), text).unwrap();
+        fs::write(self.home_state().join("hook-config.toml"), text).unwrap();
     }
 
     /// An enabled setting with `extra` lines and a `rs` checker.
@@ -291,10 +296,10 @@ fn a_malformed_setting_is_off_and_logged_and_its_bounds_hold() {
         assert_eq!(f.planned("claude").len(), 1, "{good}");
     }
     // An unusable file turns everything off with its own reason.
-    fs::remove_file(f.home.join(".moai-cli/hook-config.toml")).unwrap();
+    fs::remove_file(f.home_state().join("hook-config.toml")).unwrap();
     std::os::unix::fs::symlink(
         f.root.join("checker.sh"),
-        f.home.join(".moai-cli/hook-config.toml"),
+        f.home_state().join("hook-config.toml"),
     )
     .unwrap();
     assert_eq!(
@@ -626,7 +631,7 @@ fn the_lock_lives_in_the_private_home_state_folder() {
         f.edit("Write", &f.file(), &[("MODE", "clean")]),
         (0, String::new())
     );
-    let dir = f.home.join(".moai-cli/edit-diagnostics");
+    let dir = f.home_state().join("edit-diagnostics");
     let mode = fs::symlink_metadata(&dir).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
     let locks: Vec<_> = fs::read_dir(&dir)
@@ -653,7 +658,7 @@ fn the_lock_lives_in_the_private_home_state_folder() {
 fn one_lock_file_per_project_is_reused() {
     let f = fx();
     f.enable("");
-    let dir = f.home.join(".moai-cli/edit-diagnostics");
+    let dir = f.home_state().join("edit-diagnostics");
     let locks = || -> Vec<(String, u64)> {
         let mut v: Vec<_> = fs::read_dir(&dir)
             .unwrap()

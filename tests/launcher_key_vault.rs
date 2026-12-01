@@ -196,6 +196,7 @@ fn without_a_vault_entry_the_legacy_file_is_named_not_read() {
     // Untouched: same bytes, same time, and no vault was created.
     assert_eq!(fs::read(&file).unwrap(), before);
     assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), mtime);
+    assert!(!moai_cli::home_root::path(h.path()).join("vault").exists());
     assert!(!h.path().join(".moai-cli").exists());
     // With the key in the variable the legacy file does not matter.
     let (code, v, text) = dry(h.path(), Some(ENV_KEY));
@@ -220,7 +221,8 @@ fn an_unusable_project_entry_stops_the_launch_instead_of_falling_back() {
             std::os::unix::fs::symlink(home.join(".moai/.env.glm"), entry).unwrap();
         }),
         ("lost machine key", |_, home| {
-            fs::remove_file(home.join(".moai-cli/vault/.master.key")).unwrap()
+            let vault = moai_cli::home_root::path(home).join("vault");
+            fs::remove_file(vault.join(".master.key")).unwrap()
         }),
     ];
     for (what, break_it) in cases {
@@ -280,10 +282,8 @@ fn missing_git_stops_the_launch_even_with_a_shared_key() {
 #[test]
 fn an_identity_error_stops_the_launch_even_with_a_shared_key() {
     let h = home(false);
-    // The HOME state folder itself as a link: an earlier HOME's `.moai-cli`, the folder a link
-    // at that place keeps resolving to (a link named `.moai` is not adopted; the resolver falls
-    // back to the earlier name, which holds no vault).
-    fs::create_dir(h.path().join(".moai-cli")).unwrap();
+    // The HOME state folder itself as a link: the shared entry is stored while it is a real
+    // folder, then the folder is moved aside and a link takes its place.
     store(h.path(), true, SHARED_KEY);
     let state = moai_cli::home_root::path(h.path());
     let moved = h.path().join("state-fixture");

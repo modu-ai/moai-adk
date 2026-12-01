@@ -514,6 +514,9 @@ fn user_launcher() -> Result<Option<serde_json::Map<String, Value>>, String> {
     let Ok(home) = crate::key_vault::home() else {
         return Ok(None);
     };
+    if crate::home_root::is_not_a_folder(&home) {
+        return Ok(None);
+    }
     let path = crate::home_root::path(&home).join("config/launcher.yaml");
     // Check the entry before reading: directories, symlinks and special files (including
     // FIFOs, which could block a read) are not launcher configuration files.

@@ -202,16 +202,17 @@ fn dispatch(cwd: &Path, command: &str) -> (i32, String) {
     )
 }
 
-/// Off unless `~/.moai-cli/config` turns it on; then the hook answers with the documented
-/// PreToolUse deny object.
+/// Off unless `config` in the HOME state folder turns it on; then the hook answers with the
+/// documented PreToolUse deny object.
 #[test]
 fn the_hook_follows_the_config() {
     let (_d, root) = repo("fixture@example.invalid");
     let home = root.join("home");
     assert_eq!(dispatch(&root, "git merge lane"), (0, String::new()));
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
+    let state = moai_cli::home_root::path(&home);
+    fs::create_dir_all(&state).unwrap();
     fs::write(
-        home.join(".moai-cli/config"),
+        state.join("config"),
         "[hooks.commit_identity]\nenabled = true\n",
     )
     .unwrap();

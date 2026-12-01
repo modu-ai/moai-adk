@@ -94,7 +94,7 @@ impl TempHome {
     }
 
     /// An earlier layout built on purpose: the earlier state folder, made under this HOME and
-    /// returned. After it `moai_cli::home_root::dir(home)` names this folder.
+    /// returned. The resolvers do not answer it.
     pub fn make_earlier_state_dir(&self) -> PathBuf {
         let dir = self.path().join(moai_cli::HOME_STATE_DIR);
         fs::create_dir_all(&dir).unwrap();

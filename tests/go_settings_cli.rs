@@ -4,8 +4,8 @@
 //! the backup phase, before `go-state`.
 //!
 //! Every case builds a temporary Go-generation project with an empty temporary HOME and a fake
-//! Rust launcher at `HOME/.moai-cli/path/moai-cli` (a shell script); nothing outside the
-//! temporary folders is read or written. The shapes are the reproduction's G (the Go manifest
+//! Rust launcher at `path/moai-cli` under the HOME's state folder (a shell script); nothing
+//! outside the temporary folders is read or written. The shapes are the reproduction's G (the Go manifest
 //! does not record the settings file) and H (it does, and a Rust settings receipt owns a key).
 //! A preview leaves the whole tree byte for byte as it was.
 
@@ -23,12 +23,24 @@ use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+use std::sync::LazyLock;
 
 const SETTINGS: &str = ".claude/settings.json";
 const LOCAL: &str = ".claude/settings.local.json";
-const LAUNCHER: &str = ".moai-cli/path/moai-cli";
-const SHOWN: &str = "$HOME/.moai-cli/path/moai-cli";
 const PLACEHOLDER: &str = "<permission-reference>";
+
+/// The launcher under the HOME's state folder, relative to the HOME.
+fn launcher_rel() -> &'static str {
+    static REL: LazyLock<String> =
+        LazyLock::new(|| format!("{}/path/moai-cli", moai_cli::home_root::MOAI_DIR));
+    &REL
+}
+
+/// How a status line names that launcher.
+fn shown() -> &'static str {
+    static SHOWN: LazyLock<String> = LazyLock::new(|| format!("$HOME/{}", launcher_rel()));
+    &SHOWN
+}
 
 /// The probe limit the hanging launcher is cut at (debug builds only).
 const SHORT_PROBE: [(&str, &str); 1] = [("MOAI_TEST_PROBE_TIMEOUT_MS", "500")];
@@ -61,7 +73,7 @@ const LOCAL_BODY: &str = "{\"env\":{\"LOCAL\":\"1\"}}\n";
 const LOCAL_WITH_GO_REFS: &str = "{\"statusLine\":{\"type\":\"command\",\"command\":\"$CLAUDE_PROJECT_DIR/.moai/status_line.sh\"},\"plansDirectory\":\".moai/plans\"}\n";
 
 fn put_launcher(fx: &GoFx, body: &str) {
-    let path = fx.home.join(LAUNCHER);
+    let path = fx.home.join(launcher_rel());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     common::write_executable(&path, body);
 }
@@ -225,7 +237,7 @@ fn plan_apply_replan(fx: GoFx) {
     assert_eq!(p["kept"], json!([]), "{p}");
     assert_eq!(
         p["launcher"],
-        json!({"path": SHOWN, "state": "rust"}),
+        json!({"path": shown(), "state": "rust"}),
         "{p}"
     );
     assert_eq!(p["writes"], json!(false), "{p}");
@@ -297,7 +309,7 @@ fn plan_apply_replan(fx: GoFx) {
     let after = settings(&fx);
     assert_eq!(
         after["statusLine"],
-        json!({"type": "command", "command": format!("\"{SHOWN}\" statusline")}),
+        json!({"type": "command", "command": format!("\"{}\" statusline", shown())}),
         "{after}"
     );
     assert!(after.get("plansDirectory").is_none(), "{after}");
@@ -404,7 +416,7 @@ fn after_the_go_state_move_claude_settings_leaves_the_new_status_line() {
     }
     assert_eq!(
         settings(&fx)["statusLine"],
-        json!({"type": "command", "command": format!("\"{SHOWN}\" statusline")})
+        json!({"type": "command", "command": format!("\"{}\" statusline", shown())})
     );
 }
 
@@ -553,7 +565,7 @@ fn a_launcher_that_lies_inside_the_project_is_never_run() {
             marker.display()
         ),
     );
-    let home_launcher = fx.home.join(LAUNCHER);
+    let home_launcher = fx.home.join(launcher_rel());
     fs::remove_file(&home_launcher).unwrap();
     std::os::unix::fs::symlink(&script, &home_launcher).unwrap();
     let p = plan(&fx);
@@ -985,15 +997,18 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
         Case {
             name: "missing",
             state: "missing",
-            setup: |fx| fs::remove_file(fx.home.join(LAUNCHER)).unwrap(),
+            setup: |fx| fs::remove_file(fx.home.join(launcher_rel())).unwrap(),
             env: &[],
         },
         Case {
             name: "not executable",
             state: "missing",
             setup: |fx| {
-                fs::set_permissions(fx.home.join(LAUNCHER), fs::Permissions::from_mode(0o644))
-                    .unwrap()
+                fs::set_permissions(
+                    fx.home.join(launcher_rel()),
+                    fs::Permissions::from_mode(0o644),
+                )
+                .unwrap()
             },
             env: &[],
         },
@@ -1001,8 +1016,8 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
             name: "a folder",
             state: "missing",
             setup: |fx| {
-                fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
-                fs::create_dir(fx.home.join(LAUNCHER)).unwrap();
+                fs::remove_file(fx.home.join(launcher_rel())).unwrap();
+                fs::create_dir(fx.home.join(launcher_rel())).unwrap();
             },
             env: &[],
         },
@@ -1010,8 +1025,8 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
             name: "a dangling link",
             state: "missing",
             setup: |fx| {
-                fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
-                std::os::unix::fs::symlink("nowhere", fx.home.join(LAUNCHER)).unwrap();
+                fs::remove_file(fx.home.join(launcher_rel())).unwrap();
+                std::os::unix::fs::symlink("nowhere", fx.home.join(launcher_rel())).unwrap();
             },
             env: &[],
         },
@@ -1055,7 +1070,7 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
         let named = if name == "missing" {
             moai_shown()
         } else {
-            SHOWN
+            shown()
         };
         assert_eq!(
             p["launcher"],
@@ -1064,10 +1079,13 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
         );
         // The keys that would change are still named; the reason and the next command are given.
         assert_eq!(go_keys(&p), the_three(), "{name}: {p}");
-        assert!(p["reason"].as_str().unwrap().contains(SHOWN), "{name}: {p}");
+        assert!(
+            p["reason"].as_str().unwrap().contains(shown()),
+            "{name}: {p}"
+        );
         let next = p["next"].as_str().unwrap();
         assert!(
-            next.contains(SHOWN)
+            next.contains(shown())
                 && next.contains("statusline --help")
                 && next.contains(RUST_HELP_LINE)
                 && next.contains("nothing was written"),
@@ -1091,7 +1109,7 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
         assert_eq!(step["state"], "needs_decision", "{name}: {step}");
         assert_eq!(step["apply"], Value::Null, "{name}: {step}");
         assert!(
-            step["reason"].as_str().unwrap().contains(SHOWN),
+            step["reason"].as_str().unwrap().contains(shown()),
             "{name}: {step}"
         );
         let state = step_in(&up, 0, "go-state");
@@ -1113,8 +1131,8 @@ fn a_linked_launcher_that_runs_is_accepted() {
     let fx = shape_g();
     let real = fx.home.join("real-launcher");
     common::write_executable(&real, &rust_launcher());
-    fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
-    std::os::unix::fs::symlink(&real, fx.home.join(LAUNCHER)).unwrap();
+    fs::remove_file(fx.home.join(launcher_rel())).unwrap();
+    std::os::unix::fs::symlink(&real, fx.home.join(launcher_rel())).unwrap();
     let p = plan(&fx);
     assert_eq!(p["action"], json!("replace"), "{p}");
     assert_eq!(p["launcher"]["state"], json!("rust"), "{p}");
@@ -1125,7 +1143,7 @@ fn a_linked_launcher_that_runs_is_accepted() {
 fn no_launcher_is_needed_to_remove_the_other_keys() {
     let fx = base_fx();
     fx.manifest();
-    fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
+    fs::remove_file(fx.home.join(launcher_rel())).unwrap();
     let mut s = go_settings();
     s.as_object_mut().unwrap().remove("statusLine");
     fx.write(SETTINGS, &s.to_string());
@@ -1332,12 +1350,12 @@ fn a_big_plans_folder_is_reported_as_more_than_the_limit() {
 
 /// `path/moai`: the link beside the earlier launcher.
 fn moai_link(fx: &GoFx) -> std::path::PathBuf {
-    fx.home.join(LAUNCHER).with_file_name("moai")
+    fx.home.join(launcher_rel()).with_file_name("moai")
 }
 
 /// How a status line names `path/moai`.
 fn moai_shown() -> &'static str {
-    SHOWN.strip_suffix("-cli").unwrap()
+    shown().strip_suffix("-cli").unwrap()
 }
 
 /// A launcher body that leaves `ran` in HOME when it is run, then answers like the Rust build.
@@ -1352,7 +1370,7 @@ fn link_moai(fx: &GoFx, target: &Path) {
 
 /// The build of a version folder, answering with `body`; the absolute path to it.
 fn version_build(fx: &GoFx, body: &str) -> std::path::PathBuf {
-    let state = fx.home.join(LAUNCHER);
+    let state = fx.home.join(launcher_rel());
     let state = state.parent().and_then(Path::parent).unwrap();
     let build = state.join("versions/4.2648.30/bin/moai");
     fs::create_dir_all(build.parent().unwrap()).unwrap();
@@ -1381,7 +1399,7 @@ fn launcher_named_moai_is_written_for_both_link_shapes() {
     // The installer links the absolute path; the switch step links a relative one.
     for relative in [false, true] {
         let fx = shape_g();
-        fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
+        fs::remove_file(fx.home.join(launcher_rel())).unwrap();
         let build = version_build(&fx, &rust_launcher());
         if relative {
             link_moai(&fx, Path::new("../versions/4.2648.30/bin/moai"));
@@ -1405,7 +1423,7 @@ fn launcher_named_moai_that_is_not_rust_gives_way_to_the_earlier_name() {
     let fx = shape_g();
     let build = version_build(&fx, "#!/bin/sh\necho 'moai 3.2.1 (go)'\n");
     link_moai(&fx, &build);
-    assert_writes(&fx, SHOWN);
+    assert_writes(&fx, shown());
 }
 
 #[test]
@@ -1416,7 +1434,7 @@ fn launcher_named_moai_of_another_shape_is_never_run() {
         for earlier in [true, false] {
             let fx = shape_g();
             if !earlier {
-                fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
+                fs::remove_file(fx.home.join(launcher_rel())).unwrap();
             }
             if link_outside {
                 let other = fx.home.join("real-launcher");
@@ -1429,7 +1447,7 @@ fn launcher_named_moai_of_another_shape_is_never_run() {
             if earlier {
                 assert_eq!(
                     p["launcher"],
-                    json!({"path": SHOWN, "state": "rust"}),
+                    json!({"path": shown(), "state": "rust"}),
                     "{p}"
                 );
             } else {
@@ -1443,7 +1461,7 @@ fn launcher_named_moai_of_another_shape_is_never_run() {
 #[test]
 fn launcher_named_moai_and_the_earlier_name_are_both_named_when_held() {
     let fx = shape_g();
-    fs::remove_file(fx.home.join(LAUNCHER)).unwrap();
+    fs::remove_file(fx.home.join(launcher_rel())).unwrap();
     let p = plan(&fx);
     assert_eq!(p["action"], json!("held"), "{p}");
     assert_eq!(
@@ -1453,7 +1471,7 @@ fn launcher_named_moai_and_the_earlier_name_are_both_named_when_held() {
     );
     for text in [&p["reason"], &p["next"]] {
         let text = text.as_str().unwrap();
-        assert!(text.contains(moai_shown()) && text.contains(SHOWN), "{p}");
+        assert!(text.contains(moai_shown()) && text.contains(shown()), "{p}");
     }
     assert_eq!(settings(&fx), go_settings());
 }

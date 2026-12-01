@@ -234,9 +234,10 @@ fn claude_hooks_keep_other_owned_keys() {
 
 /// REQ-I1-01 isolation: the home directory itself, or a project inside a host's home
 /// configuration, is refused by plan and apply alike.
-/// #2696 C4b (audit #2848 B1): `~/.moai` is refused only when it is this generation's HOME
-/// state folder (marker present), and never under its worktree folder — where W2 creates
-/// worktrees and the Go generation keeps its own. A Go `~/.moai` (no marker) is not ours.
+/// #2696 C4b: `~/.moai` is the HOME state folder of every HOME, so a project inside it is
+/// refused, but never under its worktree folder — where W2 creates worktrees and the Go
+/// generation keeps its own. A Go `~/.moai` (no marker) is refused the same way
+/// (SPEC-20261123-home-state-retire REQ-16).
 #[test]
 fn home_moai_is_refused_only_as_this_generations_state_outside_worktrees() {
     let home = project();
@@ -245,16 +246,18 @@ fn home_moai_is_refused_only_as_this_generations_state_outside_worktrees() {
         fs::create_dir_all(&dir).unwrap();
         hooks::plan(&dir, "claude", Some(home.path()))
     };
-    // A Go `~/.moai` (no marker): nothing under it is refused.
+    // A Go `~/.moai` (no marker) is the home state folder too: only its worktree folder is
+    // allowed.
     fs::create_dir_all(home.path().join(".moai/state")).unwrap();
     fs::write(home.path().join(".moai/state/active-sessions.json"), "{}").unwrap();
     for rel in [
         ".moai/worktrees/demo-1",
         ".moai/worktrees/projects/demo/agent-1",
-        ".moai/other/p",
     ] {
         assert!(plan_at(rel).is_ok(), "go HOME, {rel}");
     }
+    let err = plan_at(".moai/other/p").unwrap_err();
+    assert!(err.contains("home directory refused"), "go HOME: {err}");
     // This generation's `~/.moai`: refused, except under its worktree folder.
     fs::remove_dir_all(home.path().join(".moai/state")).unwrap();
     fs::write(

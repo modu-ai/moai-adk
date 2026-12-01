@@ -101,7 +101,9 @@ fn a_second_routing_revert_is_a_conflict_and_changes_nothing() {
 fn a_second_agents_revert_is_a_conflict_and_changes_nothing() {
     let (_t, home) = home();
     let id = "agents-1-0";
-    let dir = home.join(".moai-cli/agents/receipts").join(id);
+    let dir = moai_cli::home_root::path(&home)
+        .join("agents/receipts")
+        .join(id);
     fs::create_dir_all(&dir).unwrap();
     let receipt = dir.join("receipt.json");
     fs::write(

@@ -43,7 +43,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// The folder of the installed versions under the HOME state folder.
 fn versions(home: &Path) -> PathBuf {
-    home.join(moai_cli::HOME_STATE_DIR).join("versions")
+    moai_cli::home_root::path(home).join("versions")
 }
 
 /// A temporary HOME with one installed version folder holding a copy of the binary, the real

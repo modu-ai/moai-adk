@@ -3367,6 +3367,15 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
     // Moving `.moai/` also moves every git worktree registered under it, and git then loses
     // them (their recorded paths no longer exist). Unreadable means "maybe": stay.
     let checked = version.is_some() && folder_is_dir;
+    // The status line command `go-settings-apply` writes into the project settings runs the
+    // launcher under HOME, so it does not name this folder.
+    let names_folder = |file: &str, text: &str| {
+        if file == SETTINGS {
+            crate::go_settings_clean::settings_name_folder(text, FOLDER_REFERENCE)
+        } else {
+            text.contains(FOLDER_REFERENCE)
+        }
+    };
     let local_references = settings
         .iter()
         .find(|(f, text)| checked && *f == SETTINGS_LOCAL && text.contains(FOLDER_REFERENCE))
@@ -3375,7 +3384,7 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             blocked.extend(
                 holding
                     .iter()
-                    .filter(|(f, t)| *f != SETTINGS_LOCAL && t.contains(FOLDER_REFERENCE))
+                    .filter(|(f, t)| *f != SETTINGS_LOCAL && names_folder(f, t))
                     .map(|(f, _)| format!("{f} also names the folder and keeps it")),
             );
             LocalReferences {
@@ -3392,9 +3401,8 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             .is_some_and(|l| l.blocked.is_empty());
     // The local settings the pick rewrites no longer hold the folder; they still hold every
     // other file they name.
-    let holds_folder = |file: &str, text: &str| {
-        text.contains(FOLDER_REFERENCE) && !(rewrites && file == SETTINGS_LOCAL)
-    };
+    let holds_folder =
+        |file: &str, text: &str| names_folder(file, text) && !(rewrites && file == SETTINGS_LOCAL);
     let referenced_by_settings = holding.iter().any(|(f, text)| holds_folder(f, text));
     let worktrees_inside = if checked {
         registered_worktrees_under(&project, MOAI_DIR)

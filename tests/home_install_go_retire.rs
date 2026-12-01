@@ -177,6 +177,10 @@ fn assert_blocked(label: &str, p: &Value) {
         "{label}: the message names no way out: {message}"
     );
     assert!(
+        message.contains("`git worktree move`") && message.contains("never by hand"),
+        "{label}: the refusal lets a git worktree be moved by hand: {message}"
+    );
+    assert!(
         !message.contains("--confirm-home") && !message.contains("moai update"),
         "{label}: the message names a way out that does not clear the refusal: {message}"
     );

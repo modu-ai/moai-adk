@@ -353,13 +353,22 @@ fn check_optional(what: &str, value: Option<&str>) -> Result<(), String> {
 /// [`MAX_PATTERN_LEN`] characters, sorted, duplicates dropped (the count limit applies to the
 /// list as given).
 fn check_scope(write_scope: &[String]) -> Result<Vec<String>, ReserveError> {
+    check_scope_counted(write_scope, write_scope.len())
+}
+
+/// [`check_scope`] with the number of patterns of `write_scope` that the cap counts given by
+/// the caller. Only a line lease counts fewer than all of them
+/// (SPEC-20261130-card-scope-cap REQ-1).
+fn check_scope_counted(
+    write_scope: &[String],
+    counted: usize,
+) -> Result<Vec<String>, ReserveError> {
     if write_scope.is_empty() {
         return Err(ReserveError::EmptyScope);
     }
-    if write_scope.len() > MAX_SCOPE_PATTERNS {
+    if counted > MAX_SCOPE_PATTERNS {
         return Err(ReserveError::InvalidInput(format!(
-            "write scope has {} patterns, at most {MAX_SCOPE_PATTERNS}",
-            write_scope.len()
+            "write scope has {counted} patterns, at most {MAX_SCOPE_PATTERNS}"
         )));
     }
     let mut out: Vec<String> = Vec::with_capacity(write_scope.len());
@@ -1277,7 +1286,21 @@ pub fn widen_in_tx(
     by: &str,
     reason: &str,
 ) -> Result<Result<Widened, WidenError>, LedgerError> {
-    let new = match check_scope(new_scope) {
+    widen_counted_in_tx(tx, now, card_id, new_scope, new_scope.len(), by, reason)
+}
+
+/// [`widen_in_tx`] with the number of patterns of `new_scope` that the cap counts
+/// ([`check_scope_counted`]); a line lease is the one caller that counts fewer than all.
+pub(super) fn widen_counted_in_tx(
+    tx: &Connection,
+    now: i64,
+    card_id: i64,
+    new_scope: &[String],
+    counted: usize,
+    by: &str,
+    reason: &str,
+) -> Result<Result<Widened, WidenError>, LedgerError> {
+    let new = match check_scope_counted(new_scope, counted) {
         Ok(scope) => scope,
         Err(ReserveError::InvalidInput(why)) => return Ok(Err(WidenError::InvalidInput(why))),
         Err(other) => return Ok(Err(WidenError::InvalidInput(other.to_string()))),
