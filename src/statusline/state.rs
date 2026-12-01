@@ -533,12 +533,12 @@ fn read_display_config(path: &Path) -> DisplayConfig {
 /// or the file of a linked worktree) is the last one searched, so a `.moai` above the
 /// repository never becomes the root and the git segments read the repository itself.
 fn find_project_root(ctx: &Context) -> Option<PathBuf> {
-    nearest_root(ctx, &[crate::state_root::MOAI_DIR])
+    nearest_root(ctx, |dir| dir.join(crate::state_root::MOAI_DIR).exists())
 }
 
-/// The nearest folder at or above the cwd that holds one of `names`, with the two stops
+/// The nearest folder at or above the cwd that `holds` accepts, with the two stops
 /// described at [`find_project_root`].
-fn nearest_root(ctx: &Context, names: &[&str]) -> Option<PathBuf> {
+fn nearest_root(ctx: &Context, holds: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut dir = ctx.cwd.clone()?;
     if let Ok(resolved) = std::fs::canonicalize(&dir) {
         dir = resolved;
@@ -548,7 +548,7 @@ fn nearest_root(ctx: &Context, names: &[&str]) -> Option<PathBuf> {
         if home.as_deref() == Some(dir.as_path()) {
             return None;
         }
-        if names.iter().any(|name| dir.join(name).exists()) {
+        if holds(&dir) {
             return Some(dir);
         }
         if dir.join(".git").exists() || !dir.pop() {
@@ -900,11 +900,12 @@ fn collect_version(ctx: &Context, binary: &str) -> Version {
 }
 
 /// The state folder of the session's project, when it holds a generation manifest in any
-/// form. The project is the nearest folder at or above the cwd with a state folder of either
-/// name. Reads only; no process is started.
+/// form. The project is the nearest folder at or above the cwd with a `.moai` or with the
+/// state folder the resolver names for it. Reads only; no process is started.
 fn applied_state(ctx: &Context) -> Option<PathBuf> {
-    let names = [crate::state_root::MOAI_DIR, crate::PROJECT_STATE_DIR];
-    let root = nearest_root(ctx, &names)?;
+    let root = nearest_root(ctx, |dir| {
+        dir.join(crate::state_root::MOAI_DIR).exists() || crate::state_root::path(dir, "").exists()
+    })?;
     let state = crate::state_root::path(&root, "");
     let manifest = state.join("manifests/generation.json");
     std::fs::symlink_metadata(manifest).is_ok().then_some(state)
