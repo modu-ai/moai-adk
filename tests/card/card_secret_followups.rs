@@ -361,6 +361,13 @@ fn only_a_whole_stand_in_value_passes_the_screen() {
         format!("run \"{tk}=<value>\" once"),
         format!("run `{tk} = <value>` once"),
         format!("{tk} = \"<value>\" once"),
+        format!("{pw} =\"<value>\" once"),
+        // Nested pairs: the name, the value and the whole assignment may each be wrapped.
+        format!("run \"{pw}\"=\"<value>\" once"),
+        format!("run '{pw}' = '<value>' once"),
+        format!("run {pw}=\"'<value>'\" once"),
+        format!("run \"'{pw}'=<value>\" once"),
+        format!("run `{pw}=\"<value>\"` once"),
     ];
     for text in &passing {
         for (surface, out) in on_five_surfaces(&home, &project, text) {
@@ -436,6 +443,19 @@ fn only_a_whole_stand_in_value_passes_the_screen() {
         format!("{pw} = \"<value> hunter2\""),
         format!("run \"{pw} = *** hunter2\""),
         format!("{pw}=\"<value>'"),
+        // A quote on the name side never closes the value's quote.
+        format!("\"admin {pw}\"=\"<value> hunter2\""),
+        format!("\"admin {pw}\" = \"<value> hunter2\""),
+        format!("user's_{pw}='<value> hunter2'"),
+        format!("\"{pw}=\"<value> hunter2\""),
+        format!("{pw}=\"\"<value> hunter2\"\""),
+        format!("`db {pw}`=`<value> hunter2`"),
+        format!("{pw}=\"'<value>\"' hunter2'"),
+        format!("{pw} =\"<value> hunter2\""),
+        // A wrap around the whole assignment that closes elsewhere, and a quote the name opens.
+        format!("'{pw}=\"<value>\" hunter2'"),
+        format!("\"admin {pw}\"=<value> hunter2"),
+        format!("user's_{pw}=<value> hunter2'"),
     ];
     for text in &refused {
         for (surface, out) in on_five_surfaces(&home, &project, text) {
