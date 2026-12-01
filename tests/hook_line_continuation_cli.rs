@@ -124,7 +124,7 @@ const COMMENTED: [(&str, &str, &str); 10] = [
         "deny",
     ),
     // A quote inside a comment, closed on the same line and on a later one.
-    ("git clean -fd # \"\\\n-n\"", "ask", "ask"),
+    ("git clean -fd # \"\\\n-n\"", "ask", "deny"),
     (
         "eval true # \"\nx # \"\\\ngit push -f origin feature",
         "ask",
