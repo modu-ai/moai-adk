@@ -131,4 +131,37 @@ head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것�
 
 ## Result
 
-아직 없어요.
+첫 랜딩(observe) 몫이에요. 2026-12-01(UTC)에 통합 tip `86f7ba4b11` 을 합친 브랜치의 head `392a6c28fd` 에서 각 AC 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸어요. 전환값 `NEW_RULES_ENFORCED` 는 꺼져 있고 `src/` 는 바꾸지 않았어요.
+
+- AC-1: met — `a_new_call_of_a_listed_resolver_is_reported` 1 passed.
+- AC-2: met — `every_spelling_of_a_resolver_call_is_counted` 1 passed.
+- AC-3: met — `the_resolver_call_table_holds_the_row_class_rules` 1 passed.
+- AC-4: met — `the_exception_class_is_refused_outside_the_named_functions` 1 passed.
+- AC-5: met — `a_direct_write_in_a_read_function_is_reported` 1 passed.
+- AC-6: met — `a_write_look_alike_in_a_read_function_is_not_reported` 1 passed.
+- AC-7: met — `a_state_folder_join_on_a_home_call_result_is_counted` 1 passed.
+- AC-8: met — `new_rule_lines_are_observed_while_earlier_lines_fail` 1 passed.
+- AC-9: open — `every_home_root_use_in_product_code_is_classified` 1 passed 이고 알림 줄 수를 출력해요. 그 수는 2 라서 0 은 아직 아니에요.
+- AC-10: open — 두 번째(전환) 랜딩의 몫이라 테스트를 쓰지 않았어요.
+
+### 센 값
+
+- 호출 목록은 이 tip 의 `Resolver` 함수 35개예요. 빈 호출 표에서 새 규칙의 줄(would-block)은 113개였고 모두 호출 표 규칙의 줄이었어요. `Read` 본문 쓰기와 호출 결과 join 은 0줄이에요.
+- 111개 사용을 88줄로 분류했어요: `Entry` 24, `Under` 16, `Read` 34, `Resolver` 9, `BestEffort` 1, 예외 4. 함수 본문 읽기는 구현 에이전트가 했고, 레인은 `Under` 줄의 일부 호출 경로(`save_before_bytes`, `open_locked_journal_in` 등)를 다시 확인했어요.
+- 오탐(실제 사용이 아닌데 센 것)은 0개로 보고됐어요.
+
+### D-4 로 멈춘 것
+
+쓰기 검사 없이 HOME 상태 폴더에 쓰는 곳을 두 곳 찾았고 줄을 주지 않았어요. 제품 작업이 따로 필요하고 전환은 그 뒤예요.
+
+- `src/hook_entry.rs` `append_receipt`: 훅 진입점이 실패 영수증을 `~/.moai/projects/<id>/hook-entry.jsonl` 에 덧붙여요.
+- `src/install.rs` `record_receipt`: 설치 영수증을 써요. `src/` 에는 부르는 곳이 없어요.
+
+### 설계에 적히지 않아 구현에서 정한 것
+
+- 전환값이 꺼진 동안 호출 결과 join 은 기존 `ROWS` 행을 채우지 않아요. 채우게 두면 행의 실제 사용을 join 으로 바꾼 경우가 기존 규칙의 줄 없이 지나가요(REQ-11). 그래서 전환 전에 새 join 이 생기면 행으로 덮을 수 없고 알림 줄이 남아요.
+- 값으로 넘기기(D-10)는 같은 함수가 그 이름을 스스로 묶으면 세지 않아요. `return 이름`, `이름 as F`, 본문이 이름 하나뿐인 클로저는 놓침이에요. 모듈 문서의 "Not seen" 에 적었어요.
+
+### 확인하지 않은 것
+
+두 HOME 쓰기의 실행 재현, `cli:` 사례의 실행(`tests/home_write_cli.rs` 의 이름만 읽었어요), Linux 와 Windows.
