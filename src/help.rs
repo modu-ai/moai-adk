@@ -50,6 +50,8 @@ pub const GROUPS: &[Group] = &[
             ("docs-inbox", false),
             ("docs-status", false),
             ("docs-collect", false),
+            ("docs-sync", false),
+            ("docs-stamp", false),
             ("tdd", false),
             ("ledger-register-plan", false),
             ("ledger-register-apply", false),
@@ -420,6 +422,11 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     (
         "docs-collect",
         &["docs-collect --spec SPEC-20261129-login-fix --project ."],
+    ),
+    ("docs-sync", &["docs-sync", "docs-sync --project ."]),
+    (
+        "docs-stamp",
+        &["docs-stamp docs-site/src/content/docs/ko/start/install.md"],
     ),
     (
         "tdd",
