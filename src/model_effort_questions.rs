@@ -693,8 +693,33 @@ fn glm_key_step_in<R: BufRead, W: Write>(
         )?;
         return Ok(());
     };
+    // A binding outranks every entry a typed key would be written to
+    // (SPEC-20261201-glm-key-modes REQ-14, REQ-15): the step says what is in use and writes
+    // nothing.
+    if let Some(crate::key_vault::Scope::Project(folder)) = &project {
+        match crate::key_vault::bound_key(home, folder) {
+            Ok(None) => {}
+            Ok(Some((_, scope))) => {
+                writeln!(
+                    out,
+                    "This project uses the GLM key named {}; change it with `moai key-use glm <name>`.",
+                    scope.key_name().unwrap_or_default()
+                )?;
+                return Ok(());
+            }
+            Err(b) => {
+                writeln!(
+                    out,
+                    "No glm key was asked for or written: {} (next: {})",
+                    b.reason, b.next
+                )?;
+                return Ok(());
+            }
+        }
+    }
     // What the two questions add when the answer goes to the shared scope.
-    let (shared_new, shared_kept) = if project.is_none() {
+    let outside_project = project.is_none();
+    let (shared_new, shared_kept) = if outside_project {
         (
             " This folder is not inside a project, so the key is shared by every project.",
             " This folder is not inside a project, so the key, old or new, is shared by every project.",
@@ -706,7 +731,13 @@ fn glm_key_step_in<R: BufRead, W: Write>(
     // The launcher's order (`key_vault::read`): the project's entry, then the shared one. A
     // project entry that exists but cannot be read (a broken file) ends the search there, as it
     // does for the launcher, and counts as no usable key: the answer then replaces it.
-    let stored = match crate::key_vault::read_entry(home, &scope, "glm") {
+    let read = crate::key_vault::read_entry(home, &scope, "glm");
+    // REQ-16: outside a project the answer would replace the key every project uses, so a shared
+    // entry that exists and cannot be read is told and asked about first.
+    let unreadable_shared = outside_project
+        && read.is_err()
+        && std::fs::symlink_metadata(crate::key_vault::entry_path(home, &scope, "glm")).is_ok();
+    let stored = match read {
         Ok(Some(value)) => crate::key_vault::usable_value(&value),
         Ok(None) => crate::key_vault::read_entry(home, &crate::key_vault::Scope::Shared, "glm")
             .ok()
@@ -714,11 +745,13 @@ fn glm_key_step_in<R: BufRead, W: Write>(
             .and_then(|value| crate::key_vault::usable_value(&value)),
         Err(_) => None,
     };
-    if stored.is_some() {
-        writeln!(
-            out,
-            "A GLM key is already in the key vault.{shared_kept} Press Enter to keep it, or type n to enter a new one."
-        )?;
+    let replace_question = if unreadable_shared {
+        Some("The shared GLM key in the key vault cannot be read. This folder is not inside a project, so the key is shared by every project. Press Enter to leave it as it is, or type n to enter a new one.".to_string())
+    } else {
+        stored.is_some().then(|| format!("A GLM key is already in the key vault.{shared_kept} Press Enter to keep it, or type n to enter a new one."))
+    };
+    if let Some(question) = replace_question {
+        writeln!(out, "{question}")?;
         let answer = read_line_bounded(input)?;
         let wants_new = answer.as_deref().is_some_and(|a| {
             let word = a.trim();

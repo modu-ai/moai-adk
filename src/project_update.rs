@@ -1996,12 +1996,14 @@ fn picks_none(root: &Path) -> Step {
 /// written here. A pick that would be refused (a link, a file that is not text, a conflict) is not
 /// printed as a command and is named under `blocked`.
 ///
-/// - `needs_decision`: the user picks one of the choices (`move` or `leave`).
+/// - `needs_decision`: the user picks one of the choices (`move` or `leave`), also in a project
+///   whose CLAUDE files import an original.
 /// - `conflict`: `move` is refused; only `leave` remains.
 /// - `optional`: the text is in the CLAUDE files and `remove-originals` is the only choice; the
 ///   preview still reads as up to date.
-/// - `unchanged`: `CLAUDE.md` already imports `AGENTS.md` or holds its text and no original can
-///   be deleted; nothing is offered.
+/// - `unchanged`: no CLAUDE file imports an original that is there, nothing is left to move and no
+///   original can be deleted (`CLAUDE.md` holds the text or names `@AGENTS.md`); nothing is
+///   offered.
 /// - `skip`: nothing to offer, or no generation request can be built (the generation step says
 ///   why).
 fn agents_picks_step(root: &Path, shown: &str) -> Result<Step> {
@@ -2050,6 +2052,7 @@ fn agents_picks_step(root: &Path, shown: &str) -> Result<Step> {
         choices.push(json!({
             "id": id,
             "recommended": c["recommended"],
+            "state": c["state"],
             "effect": c["effect"],
             "plan_digest": digest,
             "writes": c["writes"],

@@ -12,10 +12,15 @@ use std::path::PathBuf;
 /// generation, which wrote into `AGENTS.md`, still restores `AGENTS.md`.
 ///
 /// A receipt `agents-pick-…` of `agents-merge-apply --pick` is undone part by part in the reverse
-/// order of the apply: the personal text and its `.gitignore` line, the text of `AGENTS.md`, then
-/// the managed block; a `remove-originals` receipt writes each deleted original back with its
-/// bytes and mode. A file that changed after the apply, or that exists again at the path of a
-/// deleted original, is named under `kept` and left as it is; the other files still go back.
+/// order of the apply: the import lines a `move` removed, the personal text and its `.gitignore`
+/// line, the text of `AGENTS.md`, then the managed block, each where the pick wrote it; a
+/// `remove-originals` receipt writes each deleted original back with its bytes and mode. A file
+/// that changed after the apply, or that exists again at the path of a deleted original, is named
+/// under `kept` and left as it is; the other files still go back.
+///
+/// The revert of a `move` that removed import lines is refused, writing nothing, while an original
+/// that a restored line would import is missing; the refusal names the removal receipt to revert
+/// first when there is one.
 #[derive(clap::Args)]
 pub struct Args {
     /// The receipt id the apply printed (`agents-local-merge-…` or `agents-pick-…`).

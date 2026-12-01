@@ -115,11 +115,11 @@ pub fn verdict(
         ));
     }
     // The one card text screen: a verdict is kept for good and `card export` writes it out.
-    let words = input::secret_words(req.evidence);
-    if words > 0 {
+    let at = input::secret_positions(req.evidence);
+    if !at.is_empty() {
         return Err(refused(format!(
             "the evidence has {}",
-            input::secret_refusal(words)
+            input::secret_refusal(&at)
         )));
     }
     let receipt = match (req.receipt_head, req.steps.is_empty()) {
