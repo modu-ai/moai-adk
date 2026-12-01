@@ -1008,7 +1008,7 @@ fn a_plan_reports_a_stale_owned_entry_and_its_apply_drops_it() {
     let request = generation_request("none");
     let first: Value = ok_result(&generation_plan_cli(&root, &request));
     assert!(generation_apply_cli(&root, &first).status.success());
-    let manifest = root.path().join(".moai-cli/manifests/generation.json");
+    let manifest = moai_cli::state_root::path(root.path(), "manifests/generation.json");
     let clean = fs::read_to_string(&manifest).unwrap();
     // The same reference as the one the manifest records, so a re-plan has nothing to change.
     let agents = agents_request("en", "none");
@@ -1060,7 +1060,7 @@ fn a_plan_reports_a_stale_owned_entry_and_its_apply_drops_it() {
 #[test]
 fn entries_the_plan_still_uses_are_kept() {
     let kept = |root: &TempDir, request: &Value, entries: &[(&str, &str)]| {
-        let manifest = root.path().join(".moai-cli/manifests/generation.json");
+        let manifest = moai_cli::state_root::path(root.path(), "manifests/generation.json");
         let doctored = with_owned_entries(&fs::read_to_string(&manifest).unwrap(), entries);
         fs::write(&manifest, &doctored).unwrap();
         let plan: Value = ok_result(&agents_plan(root, request));
