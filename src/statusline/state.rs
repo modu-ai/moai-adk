@@ -192,6 +192,9 @@ pub struct PrInfo {
 pub struct Version {
     pub current: String,
     pub latest: Option<String>,
+    /// The project's apply record names an older build than the running one
+    /// (SPEC-20261201-statusline-update-mark).
+    pub behind: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -530,6 +533,12 @@ fn read_display_config(path: &Path) -> DisplayConfig {
 /// or the file of a linked worktree) is the last one searched, so a `.moai` above the
 /// repository never becomes the root and the git segments read the repository itself.
 fn find_project_root(ctx: &Context) -> Option<PathBuf> {
+    nearest_root(ctx, &[crate::state_root::MOAI_DIR])
+}
+
+/// The nearest folder at or above the cwd that holds one of `names`, with the two stops
+/// described at [`find_project_root`].
+fn nearest_root(ctx: &Context, names: &[&str]) -> Option<PathBuf> {
     let mut dir = ctx.cwd.clone()?;
     if let Ok(resolved) = std::fs::canonicalize(&dir) {
         dir = resolved;
@@ -539,7 +548,7 @@ fn find_project_root(ctx: &Context) -> Option<PathBuf> {
         if home.as_deref() == Some(dir.as_path()) {
             return None;
         }
-        if dir.join(".moai").exists() {
+        if names.iter().any(|name| dir.join(name).exists()) {
             return Some(dir);
         }
         if dir.join(".git").exists() || !dir.pop() {
@@ -856,16 +865,26 @@ fn llm_context_windows(ctx: &Context) -> Vec<(String, i64)> {
 
 // ---- version ----
 
+/// A project with a generation manifest shows the running build, marked when the manifest
+/// records an older one (SPEC-20261201-statusline-update-mark). Without a manifest this is
 /// `VersionCollector.CheckUpdate`: the nearest `system.yaml` above the cwd names the
 /// template version; a different binary version is shown as the update target, and only a
 /// newer one when both versions are ones `headver::compare` reads.
 fn collect_version(ctx: &Context, binary: &str) -> Version {
     let trim = |v: &str| v.strip_prefix('v').unwrap_or(v).to_string();
     let bv = trim(binary);
+    if let Some(state) = applied_state(ctx) {
+        return Version {
+            current: bv,
+            latest: None,
+            behind: crate::agents::project_apply_is_older(&state),
+        };
+    }
     let Some(template) = template_version(ctx) else {
         return Version {
             current: bv,
             latest: None,
+            behind: false,
         };
     };
     let tv = trim(&template);
@@ -876,7 +895,19 @@ fn collect_version(ctx: &Context, binary: &str) -> Version {
     Version {
         current: tv,
         latest,
+        behind: false,
     }
+}
+
+/// The state folder of the session's project, when it holds a generation manifest in any
+/// form. The project is the nearest folder at or above the cwd with a state folder of either
+/// name. Reads only; no process is started.
+fn applied_state(ctx: &Context) -> Option<PathBuf> {
+    let names = [crate::state_root::MOAI_DIR, crate::PROJECT_STATE_DIR];
+    let root = nearest_root(ctx, &names)?;
+    let state = crate::state_root::path(&root, "");
+    let manifest = state.join("manifests/generation.json");
+    std::fs::symlink_metadata(manifest).is_ok().then_some(state)
 }
 
 /// The nearest `system.yaml` above the cwd, below HOME only (see `project_config_dirs`).
@@ -2380,6 +2411,52 @@ mod tests {
         assert_eq!(context_window_override(&Context::for_test(&[], None)), 0);
     }
 
+    /// SPEC-20261201-statusline-update-mark REQ-8, run once by hand: the time to find the
+    /// project from a folder below it, name its state folder and judge the apply record.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn the_update_mark_cost_is_measured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let state = project.join(crate::state_root::MOAI_DIR);
+        let cwd = project.join("src/deep");
+        for dir in [&state.join("manifests"), &project.join(".git"), &cwd] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            state.join(crate::state_root::RUST_MARKER),
+            crate::state_root::marker_bytes("test", &[]),
+        )
+        .unwrap();
+        // About the size of the manifest an apply writes.
+        let manifest = serde_json::json!({
+            "generator_version": "1.2601.0",
+            "files": "x".repeat(1400),
+        });
+        std::fs::write(
+            state.join("manifests/generation.json"),
+            manifest.to_string(),
+        )
+        .unwrap();
+        let user = tmp.path().to_str().unwrap();
+        let ctx = Context::for_test(&[("HOME", user)], Some(&cwd));
+        let mut times: Vec<std::time::Duration> = (0..101)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let version = collect_version(&ctx, BINARY_VERSION);
+                let took = start.elapsed();
+                assert!(version.behind);
+                took
+            })
+            .collect();
+        times.sort();
+        println!(
+            "update-mark cost: median {:?}, max {:?}, 101 calls",
+            times[50], times[100]
+        );
+        assert!(times[50] <= std::time::Duration::from_millis(5));
+    }
+
     #[test]
     fn version_compares_template_with_binary() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2388,7 +2465,8 @@ mod tests {
             collect_version(&ctx, "v3.2.1"),
             Version {
                 current: "3.2.1".into(),
-                latest: None
+                latest: None,
+                behind: false
             }
         );
         let sections = tmp.path().join(".moai/config/sections");
@@ -2402,7 +2480,8 @@ mod tests {
             collect_version(&ctx, "3.2.1"),
             Version {
                 current: "2.0.0".into(),
-                latest: Some("3.2.1".into())
+                latest: Some("3.2.1".into()),
+                behind: false
             }
         );
         std::fs::write(sections.join("system.yaml"), "moai:\n  version: 3.2.1\n").unwrap();
