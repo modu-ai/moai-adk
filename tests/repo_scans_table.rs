@@ -33,7 +33,7 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const EXEMPT: &[(&str, &str)] = &[
     (
         "src/bundle/verify.rs",
-        "a unit test lists the one named folder .moai/specs and reads each spec.md to compare two readers of its verify lines; it scans no rule of the repository",
+        "a unit test lists the one named folder of SPEC documents and reads each spec.md to compare two readers of its verify lines; it scans no rule of the repository",
     ),
     (
         "tests/agents_flat_ownership.rs",
