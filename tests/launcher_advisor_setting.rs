@@ -142,24 +142,13 @@ fn plain(host: &str, named: usize) -> Vec<&'static str> {
         argv.extend(["--name", "lane-1"]);
     }
     // The host defaults (SPEC-20261124-launcher-retire-role-flags REQ-13, REQ-15): `cc` starts
-    // in auto mode at effort medium, `glm` in the bypass at effort high.
+    // in auto mode and `glm` in the bypass, both at effort medium
+    // (SPEC-20261201-launcher-role-defaults REQ-1).
+    argv.extend(["--model", "opus", "--effort", "medium"]);
     if host == "glm" {
-        argv.extend([
-            "--model",
-            "opus",
-            "--effort",
-            "high",
-            "--dangerously-skip-permissions",
-        ]);
+        argv.push("--dangerously-skip-permissions");
     } else {
-        argv.extend([
-            "--model",
-            "opus",
-            "--effort",
-            "medium",
-            "--permission-mode",
-            "auto",
-        ]);
+        argv.extend(["--permission-mode", "auto"]);
     }
     argv
 }

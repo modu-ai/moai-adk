@@ -171,7 +171,7 @@ fn without_a_saved_choice_nothing_changes() {
     assert!(has_pair(&bare.0, "--model", "opus"), "{:?}", bare.0);
     assert!(has_pair(&bare.0, "--effort", "medium"), "{:?}", bare.0);
     assert!(has_pair(&bare.1, "--model", "opus"), "{:?}", bare.1);
-    assert!(has_pair(&bare.1, "--effort", "high"), "{:?}", bare.1);
+    assert!(has_pair(&bare.1, "--effort", "medium"), "{:?}", bare.1);
     f.config(
         r#"{"launcher":{"models":{"codex":{"leader":{"model":"gpt-6.1-sol","effort":"high"}}}}}"#,
     );
@@ -234,7 +234,7 @@ fn an_unsupported_saved_entry_refuses_a_launch() {
             r#"{"launcher":{"models":{"claude":{"model":"SECRET-unknown-model","effort":"high"}}}}"#,
             "launcher.models.claude",
         ),
-        // An effort the model does not offer (the glm models take low, high and max only).
+        // An effort the model does not offer (the glm 5.3 models take low, high and max only).
         (
             r#"{"launcher":{"models":{"glm":{"model":"zai/glm-5.3","effort":"medium"}}}}"#,
             "launcher.models.glm",
@@ -372,7 +372,7 @@ fn old_role_entries_are_not_read() {
     let v = f.dry(&["glm"]);
     let a = argv(&v);
     assert!(has_pair(&a, "--model", "opus"), "{a:?}");
-    assert!(has_pair(&a, "--effort", "high"), "{a:?}");
+    assert!(has_pair(&a, "--effort", "medium"), "{a:?}");
     let all: Vec<String> = serde_json::from_value(v["notes"].clone()).unwrap();
     let ours: Vec<&String> = all
         .iter()

@@ -122,18 +122,14 @@ fn without_settings(mut v: Value) -> Value {
 // Literal complete host argv snapshots: order and defaults are part of the contract. Both hosts
 // start the same Claude Code argv shape (glm differs by its environment). `named` is 0 for an
 // unnamed launch and 1 for `--name lane-1`.
-fn expected(host: &str, named: usize, mode: Mode) -> Vec<&'static str> {
+fn expected(named: usize, mode: Mode) -> Vec<&'static str> {
     let mut argv = vec!["claude"];
     if named == 1 {
         argv.extend(["--name", "lane-1"]);
     }
-    // Effort: medium on `cc`, high on `glm` (REQ-15); the model alias is `opus` on both.
-    argv.extend([
-        "--model",
-        "opus",
-        "--effort",
-        if host == "glm" { "high" } else { "medium" },
-    ]);
+    // Effort medium and the model alias `opus` on both hosts
+    // (SPEC-20261201-launcher-role-defaults REQ-1).
+    argv.extend(["--model", "opus", "--effort", "medium"]);
     match mode {
         Mode::Auto => argv.extend(["--permission-mode", "auto"]),
         Mode::Full => argv.push("--dangerously-skip-permissions"),
@@ -164,7 +160,7 @@ fn access_matrix_and_cli_precedence_preserve_complete_host_argv() {
                     let v = dry(p.path(), home.path(), &args);
                     assert_eq!(
                         v["argv"],
-                        serde_json::json!(expected(host, role, mode_of(host, setting, cli))),
+                        serde_json::json!(expected(role, mode_of(host, setting, cli))),
                         "{args:?} {setting:?}"
                     );
                 }
@@ -278,7 +274,7 @@ fn project_setting_cannot_override_either_user_setting() {
                     args.extend_from_slice(flags);
                     assert_eq!(
                         dry(p.path(), home.path(), &args)["argv"],
-                        serde_json::json!(expected(host, role, mode_of(host, Some(user), false)))
+                        serde_json::json!(expected(role, mode_of(host, Some(user), false)))
                     );
                 }
             }

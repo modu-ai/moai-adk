@@ -65,8 +65,9 @@ fn model_and_effort_questions_offer_only_table_values_with_the_default_first() {
         // SPEC-20261121-model-defaults-one-table D-6: the screen default effort is the effort a
         // plain launch runs with, `medium` for claude.
         ("claude", "claude-opus-5-5", "medium"),
-        // SPEC-20261123-glm-54-followups D-3: the glm default is 5.4.
-        ("glm", "zai/glm-5.4[1m]", "high"),
+        // SPEC-20261123-glm-54-followups D-3: the glm default is 5.4; its effort is medium
+        // (SPEC-20261201-launcher-role-defaults REQ-5).
+        ("glm", "zai/glm-5.4[1m]", "medium"),
     ] {
         let q = model_question(tool).expect("known tool");
         assert_eq!(q.kind, Kind::One);
@@ -93,7 +94,7 @@ fn model_and_effort_questions_offer_only_table_values_with_the_default_first() {
     assert_eq!(e.options[e.defaults[0]].value, "high");
     let e = effort_question("claude", "claude-haiku-5-5").unwrap();
     assert_eq!(e.options[e.defaults[0]].value, "medium");
-    // The GLM default effort is high, which flash also offers.
+    // The 5.3 rows do not offer the GLM default effort medium, so the screen defaults to high.
     let e = effort_question("glm", "zai/glm-5.3-flash").unwrap();
     assert_eq!(e.options[e.defaults[0]].value, "high");
     // No question for a name the table does not know, or a model the tool does not list.
@@ -202,7 +203,7 @@ fn enter_everywhere_picks_the_defaults_of_the_installed_tools() {
         outcome,
         Outcome::Picks(vec![
             pick("claude", "claude-opus-5-5", "medium"),
-            pick("glm", "zai/glm-5.4[1m]", "high"),
+            pick("glm", "zai/glm-5.4[1m]", "medium"),
         ])
     );
     // A chosen model changes the effort question: the glm pick takes its default model
@@ -211,7 +212,7 @@ fn enter_everywhere_picks_the_defaults_of_the_installed_tools() {
     let outcome = run(&mut Cursor::new(input), &mut Vec::new(), &[]).unwrap();
     match outcome {
         Outcome::Picks(p) => {
-            assert_eq!(p[0], pick("glm", "zai/glm-5.4[1m]", "high"));
+            assert_eq!(p[0], pick("glm", "zai/glm-5.4[1m]", "medium"));
         }
         other => panic!("{other:?}"),
     }
@@ -266,7 +267,7 @@ fn the_screen_default_is_what_a_plain_launch_runs_with() {
     let claude = effort_question("claude", "claude-opus-5-5").unwrap();
     assert_eq!(claude.options[claude.defaults[0]].value, "medium");
     let glm = effort_question("glm", "zai/glm-5.4[1m]").unwrap();
-    assert_eq!(glm.options[glm.defaults[0]].value, "high");
+    assert_eq!(glm.options[glm.defaults[0]].value, "medium");
 }
 
 /// SPEC-20261123-glm-54-followups REQ-1..REQ-3 / AC-1: the glm model question offers the
@@ -280,10 +281,10 @@ fn the_glm_model_question_offers_54_first_and_keeps_a_saved_53() {
         ["zai/glm-5.4[1m]", "zai/glm-5.3", "zai/glm-5.3-flash"]
     );
     assert_eq!(q.defaults, [0]);
-    // The 5.4 row offers the efforts the table lists, with high as the default.
+    // The 5.4 row offers the efforts the table lists, with medium as the default.
     let e = effort_question("glm", "zai/glm-5.4[1m]").unwrap();
-    assert_eq!(values(&e), ["low", "high", "max"]);
-    assert_eq!(e.options[e.defaults[0]].value, "high");
+    assert_eq!(values(&e), ["low", "medium", "high", "max"]);
+    assert_eq!(e.options[e.defaults[0]].value, "medium");
     // A saved 5.3 choice: it is the default option, and the other two follow.
     let saved = Choice {
         model: "zai/glm-5.3".into(),

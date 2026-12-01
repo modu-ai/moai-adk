@@ -1230,8 +1230,9 @@ fn launcher_glm_requires_token_name_only() {
             "Z_AI_API_KEY"
         ])
     );
-    // The glm host starts in the bypass at effort high; the alias `opus` maps to glm-5.4[1m]
-    // through the environment (SPEC-20261124-launcher-retire-role-flags REQ-13, REQ-15).
+    // The glm host starts in the bypass at effort medium; the alias `opus` maps to glm-5.4[1m]
+    // through the environment (SPEC-20261124-launcher-retire-role-flags REQ-13, REQ-15;
+    // SPEC-20261201-launcher-role-defaults REQ-1).
     assert_eq!(
         v["argv"],
         json!([
@@ -1239,7 +1240,7 @@ fn launcher_glm_requires_token_name_only() {
             "--model",
             "opus",
             "--effort",
-            "high",
+            "medium",
             "--dangerously-skip-permissions"
         ])
     );
