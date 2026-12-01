@@ -119,7 +119,7 @@ struct LaunchOpts {
     /// Main model (default `opus`).
     #[arg(long)]
     model: Option<String>,
-    /// Effort (default `medium` on `cc`, `high` on `glm`).
+    /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
