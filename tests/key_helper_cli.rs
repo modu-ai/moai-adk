@@ -282,6 +282,13 @@ fn a_refused_key_command_line_quotes_no_argument() {
             ARGUMENT,
             Some(("key.set", ARGUMENT)),
         ),
+        (
+            "hook latency <S> key-set",
+            vec!["hook", "latency", s, "key-set"],
+            2,
+            "moai hook latency: invalid command line; see --help",
+            None,
+        ),
     ];
 
     let mut wrong = Vec::new();
