@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261201-merge-confirm-same-line
 title: "다른 확인이 있는 줄에서도 직접 PR 머지 확인을 판단해요"
-status: approved
+status: completed
 revision: 1
 created: 2026-12-01
 approval:
@@ -61,6 +61,7 @@ approval:
 - write: `.moai/specs/SPEC-20261201-merge-confirm-same-line/`
 - write: `src/hook_engine.rs`
 - write: `tests/hooks_cli.rs`
+- write: `docs/guide/_inbox/SPEC-20261201-merge-confirm-same-line.md`(`moai docs-inbox` 가 만드는 `## Docs` 사본)
 - read-only: `src/hook_guards.rs`, `src/hook_config.rs`, `src/claim_verify.rs`, `tests/hook_preflight_bypass_cli.rs`
 - forbidden: 어떤 settings 파일, 실제 HOME, 판단 대상 명령의 실행
 
@@ -97,9 +98,23 @@ approval:
 
 ## Result
 
-- 구현: not_run.
-- 고치기 전 재현(base `39beac6436` 위의 새 테스트, 소스 변경 없음): `cargo nextest run --offline --locked --no-fail-fast --test hooks_cli --test hook_preflight_bypass_cli --test state_folder_literal_scan --test windows_unix_gate_scan --test project_layer_follow_ups` → exit 100, 113개 중 109개 통과, 4개 실패.
-  - 실패: AC-1(84줄)·AC-4(36줄)는 `would_block` 이 늘지 않아요. AC-2(42줄)·AC-5(18줄)는 질문에 머지 문장이 없어요.
-  - 통과: AC-3, AC-6, AC-7 의 테스트.
-  - 위 `verify:` 명령을 글자 그대로 돌리는 것과 AC-8, AC-9 의 판정은 not_run.
-- 같은 상태에서 `cargo clippy --offline --locked --test hooks_cli -- -D warnings` exit 0, `cargo fmt --all -- --check` exit 0.
+구현은 `d285cf008f`(`src/hook_engine.rs`)예요. 아래 `verify:` 명령은 그 head 의 깨끗한 작업 트리에서 `moai heavy-slot-acquire --name moai-adk-agent-jade --max 2 --` 뒤에 글자 그대로 돌렸어요(2026-12-01).
+
+- AC-1: met — `moai tdd green` 이 RED 검증을 다시 돌려 통과(green 기록 unix 1796105655, `d285cf008f`).
+- AC-2: met — 같은 `moai tdd green` 에서 통과. 테스트는 "앞 문장 + 공백 + 머지 문장" 전체 일치를 요구해요(D-4).
+- AC-3: met — exit 0, 1 passed(06:27:39Z 까지 끝남).
+- AC-4: met — `moai tdd green` 에서 통과.
+- AC-5: met — `moai tdd green` 에서 통과.
+- AC-6: met — exit 0, 1 passed(06:27:39Z 까지 끝남).
+- AC-7: met — exit 0, 1 passed(06:27:39Z 까지 끝남).
+- AC-8: met — 06:26:18Z 에 시작, exit 0, 71 passed.
+- AC-9: met — exit 0, 10 passed(06:27:39Z 까지 끝남).
+
+고치기 전 재현:
+
+- base `39beac6436` 위의 새 테스트, 소스 변경 없음: `cargo nextest run --offline --locked --no-fail-fast --test hooks_cli --test hook_preflight_bypass_cli --test state_folder_literal_scan --test windows_unix_gate_scan --test project_layer_follow_ups` → exit 100, 113개 중 109개 통과. 실패 4개: AC-1(84줄)·AC-4(36줄)는 `would_block` 이 늘지 않았고, AC-2(42줄)·AC-5(18줄)는 질문에 머지 문장이 없었어요. AC-3·6·7 의 테스트는 그 실행에서 통과했어요.
+- RED 커밋 `e75c1dc9ad`: `moai tdd red` 가 AC-1·2·4·5 의 `verify:` 명령 넷이 실패하는 것을 기록했어요.
+
+가드 뮤턴트(`src/hook_engine.rs`, 각각 되돌림): 새 테스트 7개마다 하나씩 넣었고, 7개 모두 의도한 테스트의 assert 에서 exit 101 로 실패했어요. AC-7 뮤턴트의 실패에는 observe 설정의 잘못된 `merge_confirm` 줄만 나왔어요(`apply_rule_mode` 는 enforce 에서 기록 줄을 쓰지 않아요).
+
+확인하지 않은 것: 실제 `claude` 세션, 권한 우회에서 훅 `ask` 의 처리, Linux, Windows. `moai check affected` 는 이 절을 쓸 때까지 돌리지 않았어요.
