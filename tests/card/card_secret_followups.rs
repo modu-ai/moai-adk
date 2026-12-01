@@ -421,6 +421,9 @@ fn only_a_whole_stand_in_value_passes_the_screen() {
         format!("{pw}=<value>;{tk}=abc123"),
         format!("{tk}=abc123;{pw}=<value>"),
         format!("{tk}={pw}=<value>"),
+        // The same behind a name the shared screen does not know.
+        format!("{sec}=abc123;{pw}=<value>"),
+        format!("{sec}={pw}=<value>"),
         // The spaced forms.
         format!("{tk} = hunter2"),
         format!("{tk} =x"),
