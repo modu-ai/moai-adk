@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-force-push-line-continuation
 title: "backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-01
+approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 11992: Q3 'read it as before the change' and 'approve at this digest' for revision 2 as committed in 1854aef79d; revision 1 was approved in note 11889; quoted into this file by the lane that holds the card", digest: "sha256:6f1ffd369f5c5e83d06b4ae562848eca83d8079a4b66bea14a36efcc5f872817"}
 ---
 
 # backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요
@@ -75,7 +76,7 @@ shell 은 `#` 주석 안의 backslash 로는 줄을 잇지 않아요. 주석은 
 
 - Q1: 어디를 고칠까요? 선택지: (기본안 가) 명령 읽기 한 곳(`shell_segments`)을 고쳐서 이 읽기를 쓰는 모든 가드가 shell 처럼 읽어요 / (나) force push 확인과 거절만 고치고 `rm`, `reset --hard` 같은 다른 가드의 빈틈은 남겨요. -> A: (가) 명령 읽기 한 곳을 고쳐요(사용자 답, 카드 노트 11889).
 - Q2: 지금 잘못 읽은 덕에 질문되는 줄(한 줄로 쓰면 통과하는 명령)은 어떻게 할까요? 선택지: (기본안 가) 한 줄 명령과 같은 답(통과) — REQ-2 그대로예요 / (나) 지금처럼 질문을 남겨요 — 두 가지 읽기를 모두 판정하는 코드가 필요해서 요구와 설계가 바뀌어요. -> A: (가) 한 줄 명령과 같은 답이에요(사용자 답, 카드 노트 11889).
-- Q3: (개정 2) 주석 안의 backslash-newline 은 어떻게 읽을까요? 선택지: (기본안 가) 바꾸기 전처럼 읽어요 — 전에 거절·질문하던 줄은 그대로이고, 전에 통과하던 줄은 그대로 통과해요 / (나) shell 처럼 주석이 끝나는 개행에서 명령을 나눠요 — 지금 통과하는 줄도 거절·질문이 되고, 바꾸기 전에 거절하던 모양 일부가 통과할 수 있어 요구와 설계가 바뀌어요. -> A: 개정 2 의 승인 질문과 함께 사용자에게 물어요. 본문은 (가) 기준이에요.
+- Q3: (개정 2) 주석 안의 backslash-newline 은 어떻게 읽을까요? 선택지: (기본안 가) 바꾸기 전처럼 읽어요 — 전에 거절·질문하던 줄은 그대로이고, 전에 통과하던 줄은 그대로 통과해요 / (나) shell 처럼 주석이 끝나는 개행에서 명령을 나눠요 — 지금 통과하는 줄도 거절·질문이 되고, 바꾸기 전에 거절하던 모양 일부가 통과할 수 있어 요구와 설계가 바뀌어요. -> A: (가) 바꾸기 전처럼 읽어요(사용자 답, 카드 노트 11992).
 
 ## Decisions
 
