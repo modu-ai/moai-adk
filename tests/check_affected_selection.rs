@@ -274,3 +274,251 @@ fn the_two_missed_tests_of_this_repository_are_selected() {
     let full = pick(Pick::Full, "src/ledger/reservation.rs");
     assert!(full.selection.rust.contains("prop_reservation"));
 }
+
+// The rules below only add targets: the scan that reads every skill and test file, and the
+// targets the SPEC of the range names on its `verify:` lines.
+
+const SPEC_ID: &str = "SPEC-20261202-fixture";
+
+/// The path of a fixture SPEC inside the project.
+fn spec_path(id: &str) -> String {
+    format!("{}/{id}/spec.md", moai_cli::spec_doc::SPECS_DIR)
+}
+
+/// A SPEC text whose acceptance list has one criterion per entry of `lines`.
+fn spec_text(lines: &[&str]) -> String {
+    let mut text = format!("# {SPEC_ID}\n\n## Acceptance\n\n");
+    for (n, line) in lines.iter().enumerate() {
+        text.push_str(&format!("- AC-{} (REQ-1): some text. · {line}\n", n + 1));
+    }
+    text
+}
+
+/// A test target of the fixture: `tests/<name>.rs`, read for nothing.
+fn target(name: &str) -> (String, String) {
+    file(&format!("tests/{name}.rs"), "fn main() {}\n")
+}
+
+/// The base of a SPEC fixture: one source file whose only reader is `other_cli`, and three
+/// targets that nothing but a SPEC line reaches.
+fn spec_base() -> Vec<(String, String)> {
+    vec![
+        file("src/other.rs", "// a\n"),
+        target("other_cli"),
+        target("alpha_cli"),
+        target("beta_cli"),
+        target("gamma_cli"),
+    ]
+}
+
+/// The change of a SPEC fixture that no rule but the module name reads.
+fn other_changed() -> (String, String) {
+    file("src/other.rs", "// b\n")
+}
+
+/// A repository like [`Fixture::new`]: the files `base` in the base commit, then one commit that
+/// adds or replaces the files `change`; `trailer` is the last paragraph of that commit's message.
+fn build(base: &[(String, String)], change: &[(String, String)], trailer: Option<&str>) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git_ok(p, &["init", "-q", "-b", "main"]);
+    git_ok(p, &["config", "user.email", "t@example.invalid"]);
+    git_ok(p, &["config", "user.name", "t"]);
+    put(p, "notes.txt", "x\n");
+    put(p, "tests/areas.toml", AREAS);
+    for (rel, text) in base {
+        put(p, rel, text);
+    }
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "base"]);
+    let from = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    for (rel, text) in change {
+        put(p, rel, text);
+    }
+    git_ok(p, &["add", "-A"]);
+    match trailer {
+        Some(t) => git_ok(p, &["commit", "-q", "-m", "change", "-m", t]),
+        None => git_ok(p, &["commit", "-q", "-m", "change"]),
+    }
+    let to = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    Fixture {
+        dir,
+        range: format!("{from}..{to}"),
+    }
+}
+
+/// The SPEC fixture: the change also writes a SPEC whose criteria are `lines`.
+fn with_spec(lines: &[&str]) -> Fixture {
+    build(
+        &spec_base(),
+        &[
+            other_changed(),
+            file(&spec_path(SPEC_ID), &spec_text(lines)),
+        ],
+        None,
+    )
+}
+
+/// The same fixture with no SPEC in the change.
+fn without_spec() -> Fixture {
+    build(&spec_base(), &[other_changed()], None)
+}
+
+const ALPHA_BETA: &str =
+    "verify: `cargo nextest run --offline --locked --test alpha_cli --test beta_cli`";
+
+#[test]
+fn a_card_run_selects_the_targets_the_range_spec_names() {
+    let fx = with_spec(&[ALPHA_BETA]);
+    let card = fx.list(&["--card"]);
+    assert_eq!(card["selection"], "card", "{card}");
+    let got = targets(&card);
+    for want in ["alpha_cli", "beta_cli"] {
+        assert!(got.contains(&want.to_string()), "{want}: {card}");
+    }
+    // The SPEC names two targets; the third one is named by nothing.
+    assert!(!got.contains(&"gamma_cli".to_string()), "{card}");
+}
+
+#[test]
+fn the_bare_run_selects_the_targets_the_range_spec_names() {
+    let fx = with_spec(&[ALPHA_BETA]);
+    let full = fx.list(&[]);
+    assert_eq!(full["selection"], "full", "{full}");
+    let got = targets(&full);
+    for want in ["alpha_cli", "beta_cli"] {
+        assert!(got.contains(&want.to_string()), "{want}: {full}");
+    }
+    assert!(!got.contains(&"gamma_cli".to_string()), "{full}");
+}
+
+#[test]
+fn a_spec_named_only_by_a_trailer_is_read() {
+    // The SPEC is in the base commit and the change does not touch it; only the trailer names it.
+    let mut base = spec_base();
+    base.push(file(&spec_path(SPEC_ID), &spec_text(&[ALPHA_BETA])));
+    let trailer = format!("Moai-Spec: {SPEC_ID}");
+    let fx = build(&base, &[other_changed()], Some(&trailer));
+    for extra in [&["--card"][..], &[]] {
+        let answer = fx.list(extra);
+        let got = targets(&answer);
+        for want in ["alpha_cli", "beta_cli"] {
+            assert!(
+                got.contains(&want.to_string()),
+                "{want} {extra:?}: {answer}"
+            );
+        }
+    }
+    // The same range without the trailer reads no SPEC: the trailer is what names it.
+    let fx = build(&base, &[other_changed()], None);
+    for extra in [&["--card"][..], &[]] {
+        let answer = fx.list(extra);
+        assert_eq!(targets(&answer), ["other_cli"], "{extra:?}: {answer}");
+    }
+}
+
+#[test]
+fn the_equals_form_and_a_second_command_are_read() {
+    let fx = with_spec(&[
+        "verify: `cargo nextest run --offline --locked --test=alpha_cli && cargo nextest run --offline --locked --test beta_cli`",
+    ]);
+    for extra in [&["--card"][..], &[]] {
+        let answer = fx.list(extra);
+        let got = targets(&answer);
+        for want in ["alpha_cli", "beta_cli"] {
+            assert!(
+                got.contains(&want.to_string()),
+                "{want} {extra:?}: {answer}"
+            );
+        }
+        assert!(!got.contains(&"gamma_cli".to_string()), "{answer}");
+    }
+}
+
+#[test]
+fn a_name_that_is_no_target_adds_nothing() {
+    let plain = without_spec();
+    let fx = with_spec(&[
+        "verify: `cargo nextest run --offline --locked --test no_such_target`",
+        "manual: look at the screen, the old check was `cargo nextest run --test alpha_cli`",
+        "verify: `moai spec check SPEC-20261202-fixture`",
+        "verify: `cargo nextest run --offline --locked --lib`",
+    ]);
+    for extra in [&["--card"][..], &[]] {
+        let want = targets(&plain.list(extra));
+        assert_eq!(want, ["other_cli"], "{extra:?}");
+        assert_eq!(targets(&fx.list(extra)), want, "{extra:?}");
+    }
+}
+
+#[test]
+fn a_lane_run_does_not_take_the_spec_targets() {
+    let want = targets(&without_spec().list(&["--lane"]));
+    assert_eq!(want, ["other_cli"]);
+    let answer = with_spec(&[ALPHA_BETA]).list(&["--lane"]);
+    assert_eq!(targets(&answer), want, "{answer}");
+}
+
+#[test]
+fn a_test_file_or_a_skills_path_selects_the_skill_references_scan() {
+    let scan = "skill_references_scan".to_string();
+    let mut base = spec_base();
+    base.push(target("skill_references_scan"));
+    // The scan is reachable by no path of the fixture but the two kinds the rule names.
+    for (label, changed) in [
+        (
+            "a new test file",
+            file("tests/zz_new_scan.rs", "fn main() {}\n"),
+        ),
+        ("a skills path", file("skills/moai/x.md", "text\n")),
+        (
+            "a helper of the tests",
+            file("tests/common/helper.rs", "pub fn h() {}\n"),
+        ),
+    ] {
+        let fx = build(&base, &[changed], None);
+        for extra in [&["--card"][..], &[], &["--lane"]] {
+            let answer = fx.list(extra);
+            assert!(
+                targets(&answer).contains(&scan),
+                "{label} {extra:?}: {answer}"
+            );
+        }
+    }
+    for (label, changed) in [
+        ("a document", file("docs/x.md", "text\n")),
+        ("a source file", other_changed()),
+    ] {
+        let fx = build(&base, &[changed], None);
+        for extra in [&["--card"][..], &[], &["--lane"]] {
+            let answer = fx.list(extra);
+            assert!(
+                !targets(&answer).contains(&scan),
+                "{label} {extra:?}: {answer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_new_rules_only_add_targets() {
+    let with = with_spec(&[ALPHA_BETA]);
+    // The same change whose SPEC lines name no test target.
+    let without = with_spec(&["manual: look at the screen"]);
+    for extra in [&["--card"][..], &[], &["--lane"]] {
+        let more = targets(&with.list(extra));
+        let less = targets(&without.list(extra));
+        assert!(
+            less.iter().all(|t| more.contains(t)),
+            "{extra:?}: {more:?} / {less:?}"
+        );
+        if extra != ["--lane"] {
+            // The SPEC lines are what the added targets come from.
+            assert!(
+                more.contains(&"alpha_cli".to_string()),
+                "{extra:?}: {more:?}"
+            );
+            assert!(more.len() > less.len(), "{extra:?}: {more:?} / {less:?}");
+        }
+    }
+}
