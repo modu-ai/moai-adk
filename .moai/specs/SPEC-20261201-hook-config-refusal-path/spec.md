@@ -105,4 +105,4 @@ approval:
 - `grep -n -e hook-config -e moai-cli src/hook_guards.rs`: 설정 파일을 알려 주는 줄은 네 문구와 단위 테스트뿐이에요.
 - 남긴 것(D-3): `src/hook_engine.rs` 주석 네 곳(옛 경로의 `hook-config.toml`)과 `docs/rust-product-path.md` 의 옛 경로 문장.
 - 확인하지 않은 것: 실제 host 세션, Linux, Windows 실행.
-- 보수(`52db4ee9f9`): 고친 단위 테스트가 옛 폴더 이름을 글자로 적어 `project_state_dir_is_spelled_once` 가 실패했어요. 상수 `HOME_STATE_DIR` 로 바꿨고, 거절하는 글자는 같아요. 이 head 에서 AC-6 verify 명령 exit 0(1 passed), AC-7 verify 명령 exit 0(4 passed), `project_state_dir_is_spelled_once` 통과.
+- 보수(`892704614b`): 고친 단위 테스트의 "옛 폴더가 없다" 단언이 상태 폴더 가드 두 개에 차례로 걸렸어요(글자로 적으면 `project_state_dir_is_spelled_once`, 상수 `HOME_STATE_DIR` 로 적으면 `home_state_paths_are_resolved_per_home`). 옛 이름 없이 "문구가 적는 홈 경로(`~/`)는 모두 `~/.moai/` 아래" 라는 단언으로 바꿨어요. 앞선 단언이 거절하던 `~/.moai-cli/config` 도 거절해요. 네 문구 어디에도 옛 이름이 없다는 확인은 AC-3 의 테스트가 그대로 해요. 가드 허용 목록은 바꾸지 않았어요. 이 head 에서 AC-6 verify 명령 exit 0(1 passed), 위 두 가드 테스트 통과. 제품 코드는 `093bf2d506` 뒤로 바뀌지 않았어요.
