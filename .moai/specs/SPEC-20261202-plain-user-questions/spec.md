@@ -100,3 +100,25 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q1: 왜 이 작업을 여나요? → A: 카드 본문에 따르면 사용자가 2026-12-02 에 리더 대화에서, 질문은 쉽게 이해할 수 있게 내용과 설명을 분명히 하고 지침에 반영하라고 지시했어요. 레인은 그 대화를 직접 보지 않았어요.
 - Q2: D-1, D-2 와 개정 1 승인은? → A: 원장 노트 12082(리더 기록)에 따르면 사용자가 질문에 번호를 붙이지 않기, 처음부터 막기를 고르고 개정 1 을 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
 - Q3: 질문 문서 파일은 바꾸는 범위에 드나요? → A: 원장 노트 12081(리더 결정)에 따라 `references/internal/questions.md` 를 범위에 더했고 공유 파일 3개는 라인 리스로 써요.
+
+## Result
+
+확인한 커밋은 `6a289006ba5ae64e278e1a0cae2edfc2d426a315`(base `729693d93da9725b6818340ecc45e51f7b2f8bee`)예요. 명령은 빌드 슬롯 안에서 적힌 그대로 돌렸어요.
+
+- AC-1: met — 적힌 명령 exit 0(1 passed). 바꾸기 전 `a941c334b1` 에서는 `cargo test --offline --locked --test plain_question_scan` 이 exit 101(2 passed, 4 failed)이고 이 테스트가 실패 목록에 있었어요.
+- AC-2: met — 적힌 명령 exit 0(1 passed). 같은 RED 실행에서 실패했고, 기록 자리 문장을 테스트에 먼저 더한 실행은 exit 100(6개 중 이 테스트 1개 실패)이었어요.
+- AC-3: met — 적힌 명령 exit 0(1 passed). RED 실행에서 실패했어요.
+- AC-4: met — `cargo test --offline --locked --test spec_approval_digest` exit 0(18 passed). `src/spec_doc.rs` 와 `tests/spec_approval_digest.rs` 는 base 와 차이가 없어요(`git diff --stat` 출력 없음).
+- AC-5: met — 적힌 명령 exit 0(1 passed). 심은 문장 다섯 개를 세 파일 자리에서 알리고, 기록 문장과 미리보기 digest 문장은 조용해요.
+- AC-6: met — 적힌 명령 exit 0(1 passed).
+- AC-7: met — 적힌 명령 exit 0(1 passed). 목록은 18문장(기존 17, 새 묶음 문장 1)이에요.
+
+관측: 목록이 비어 있던 첫 실행은 기존 배포 글의 문장 17개를 알렸어요. 모두 읽어 보니 기록, 확인, 명령 인자, 에이전트에게 주는 입력이었고 digest 를 사용자 질문에 넣으라는 문장은 0건이었어요. D-2 에 따라 처음부터 실패시켜요.
+
+계획과 다른 점: 승인 항목의 묶음에 세 번째 문장 "That record is a note on the card, or the `## Interview` of the SPEC when there is no card ledger." 를 더하고 테스트에 고정했어요. D-4 가 정한 기록 자리가 지침에 없었어요.
+
+뮤턴트: 새 테스트 6개마다 하나씩 보호 코드를 지우면 모두 exit 100 이었고, 되돌린 뒤 작업 트리는 깨끗했어요.
+
+그 밖의 확인: 바뀐 글을 읽는 테스트 13개 타깃 282개와 `--test card` 의 두 모듈 14개가 통과했어요. 33개 타깃 491개는 `9aebddde04` 의 커밋 직전 작업 트리에서 통과했어요(그 뒤 바뀐 파일은 `sdd.md`, 해시 목록, 새 테스트). `cargo fmt --all --check` 와 새 타깃의 `cargo clippy -D warnings` 는 exit 0, `moai skill-manifest check` 는 PASS, `workflows/leader.md` 는 10238바이트(한도 10240)예요.
+
+남은 것: 세 스킬 복사본 동기화(카드 기준 1의 일부)는 랜딩 뒤 리더가 해요. 글자 스캔의 한계는 Risks 에 적은 그대로예요.
