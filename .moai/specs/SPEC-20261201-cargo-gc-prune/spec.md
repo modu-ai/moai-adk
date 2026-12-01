@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-cargo-gc-prune
 title: "Reclaim worktree build folders through the existing trim and do not adopt cargo-gc"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-02
+  basis: "원장 노트 12105(리더 기록): 사용자가 리더 세션의 질문 도구에서 '고친 문장은 \"정리할 때 빌드 폴더(target/debug 같은 곳)는 통째로 지우고, 그 안에 둔 메모 파일도 함께 지워져요. target 폴더 자체와 빌드 폴더 밖의 메모는 남겨요.\"예요. 코드와 나머지 내용은 그대로예요. 이 수정본으로 승인할까요?'에 '이 수정본으로 승인 (추천)'을 골랐어요. 노트가 묶은 값은 revision 2, head d39d3928b3065e80ae401bb0f5514ad2601a660b 와 아래 digest 예요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:84f8da2c3a0c51062a73317c7f70531f85b7fd3c1e0f3311e1c7f34c2144ea22"
 ---
 
 # Reclaim worktree build folders through the existing trim and do not adopt cargo-gc
