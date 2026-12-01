@@ -4612,7 +4612,7 @@ mod tests {
                 ),
                 "{text}"
             );
-            assert!(!text.contains(".moai-cli"), "{text}");
+            assert!(!text.contains(crate::HOME_STATE_DIR), "{text}");
         }
     }
 
