@@ -311,7 +311,7 @@
       }
     },
     "references/internal/sdd.md": {
-      "sha256": "b8adae41fcd8cde9fd3c40c40c29c5ba26cccefe430c91574e1f7feb6a5d1592",
+      "sha256": "85df0a0058012c603c30844aa893e539872d1c17c192f398ec000a0d38eee810",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-sdd",

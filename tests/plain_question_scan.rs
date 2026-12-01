@@ -33,10 +33,11 @@ const RULE: [&str; 3] = [
 /// The start of the approval item of the SDD reference.
 const APPROVAL_ITEM: &str = "6. **Approval.**";
 
-/// REQ-4, REQ-5: what the approval item adds, in this order on its own line.
-const BINDING: [&str; 2] = [
+/// REQ-4, REQ-5 and decision D-4: what the approval item adds, in this order on its own line.
+const BINDING: [&str; 3] = [
     "The question follows `internal/decide`.",
     "Before asking, write the `approval_digest` that `moai spec show` prints into the record of the asking; after the pick run it again and record the approval only while it still prints that value, else record nothing and ask again about the document as it now is.",
+    "That record is a note on the card, or the `## Interview` of the SPEC when there is no card ledger.",
 ];
 
 /// A place that asks the user and names the decide reference for the wording (REQ-6).
@@ -293,12 +294,12 @@ fn judge_rule(texts: &[Text]) -> Vec<String> {
     findings
 }
 
-/// What is wrong with the approval binding: its two sentences follow each other on the one
+/// What is wrong with the approval binding: its sentences follow each other on the one
 /// approval item line of the SDD reference and stand nowhere else.
 fn judge_binding(texts: &[Text]) -> Vec<String> {
     let mut findings = Vec::new();
     let items = lines_of(text_of(texts, SDD), APPROVAL_ITEM);
-    let bound = items.len() == 1 && items[0].windows(BINDING.len()).any(|pair| pair == BINDING);
+    let bound = items.len() == 1 && items[0].windows(BINDING.len()).any(|run| run == BINDING);
     if !bound {
         findings.push(format!(
             "{SDD}: the one line that starts `{APPROVAL_ITEM}` does not hold the binding: {}",
@@ -585,6 +586,10 @@ fn the_approval_item_binds_the_digest_in_the_record_of_the_asking() {
         (
             "without the pointer sentence",
             changed(&good, SDD, BINDING[0], ""),
+        ),
+        (
+            "without the place of the record",
+            changed(&good, SDD, BINDING[2], ""),
         ),
         (
             "on another line",
