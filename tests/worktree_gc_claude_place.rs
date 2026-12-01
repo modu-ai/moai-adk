@@ -183,23 +183,34 @@ impl Fx {
 
     /// The apply of `plan`: the whole envelope.
     fn apply_with(&self, plan: &Value, table: &str) -> Value {
+        self.apply_extra(plan, table, &[])
+    }
+
+    /// [`Fx::apply_with`] with `extra` arguments, as the plan was made with.
+    fn apply_extra(&self, plan: &Value, table: &str, extra: &[&str]) -> Value {
         let at = plan["now_unix"].as_u64().unwrap().to_string();
-        self.moai(
-            &[
-                "worktree-gc-apply",
-                self.project.to_str().unwrap(),
-                "--integration-ref",
-                "integ",
-                "--now-unix",
-                &at,
-                "--plan-digest",
-                plan["plan_digest"].as_str().unwrap(),
-                "--permission-reference",
-                "fixture-approved",
-            ],
-            table,
-            self.home.path(),
-        )
+        let mut args = vec![
+            "worktree-gc-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+        ];
+        args.extend_from_slice(extra);
+        self.moai(&args, table, self.home.path())
+    }
+
+    /// A landed worktree outside every `.claude/worktrees/` folder, with one build folder.
+    fn outside_with_build(&self, name: &str) -> PathBuf {
+        let home = fs::canonicalize(self.home.path()).unwrap();
+        let wt = self.landed_at(name, &home.join("elsewhere").join(name));
+        profile_folder(&wt.join("target/debug"), 1);
+        wt
     }
 
     /// Takes a new card; `extra` names what its reservation records.
@@ -637,4 +648,81 @@ fn budget_goes_to_the_oldest_build_folders_first_and_then_the_larger() {
     assert!(cursor.ends_with("n-big"), "{first}");
     let second = fx.plan_with("empty", &["--max-checked", "2", "--cursor", &cursor]);
     assert_eq!(examined(&second), ["b-new", "m-small"], "{second}");
+}
+
+// ---- SPEC-20261201-cargo-gc-prune REQ-1, REQ-2, REQ-3: `--claude-place-only`
+
+const PLACE_ONLY: &str = "--claude-place-only";
+
+/// The `path` of every candidate, in the plan's order.
+fn paths(plan: &Value) -> Vec<&str> {
+    plan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["path"].as_str().unwrap())
+        .collect()
+}
+
+// SPEC-20261201-cargo-gc-prune AC-1
+#[test]
+fn only_the_place_is_planned_and_applied_with_the_option() {
+    let fx = fixture();
+    let inside = fx.landed_with_build("inside");
+    let outside = fx.outside_with_build("outside");
+    // Without the option: the primary and both worktrees, as before.
+    let plain = fx.plan();
+    let all = [".", ".claude/worktrees/inside", outside.to_str().unwrap()];
+    assert_eq!(paths(&plain), all, "{plain}");
+    assert_eq!(entry(&plain, &inside)["action"], json!("trim"), "{plain}");
+    assert_eq!(
+        entry(&plain, &outside)["action"],
+        json!("remove"),
+        "{plain}"
+    );
+    let only = fx.plan_with("empty", &[PLACE_ONLY]);
+    assert_eq!(paths(&only), [".claude/worktrees/inside"], "{only}");
+    assert_eq!(entry(&only, &inside)["action"], json!("trim"), "{only}");
+    let applied = fx.apply_extra(&only, "empty", &[PLACE_ONLY]);
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert!(!inside.join("target/debug").exists());
+    assert!(outside.join("outside.txt").is_file());
+    assert!(outside.join("target/debug/.cargo-lock").is_file());
+    assert!(outside.join("target/debug/deps/lib0.rlib").is_file());
+    assert!(fx.registered(&outside));
+}
+
+// SPEC-20261201-cargo-gc-prune AC-1
+#[test]
+fn only_a_direct_child_of_the_place_is_a_candidate_with_the_option() {
+    let fx = fixture();
+    let outer = fx.landed_with_build("outer");
+    let deeper = fx.landed_at("deeper", &outer.join(".claude/worktrees/deeper"));
+    profile_folder(&deeper.join("target/debug"), 1);
+    let plain = fx.plan();
+    entry(&plain, &deeper);
+    let only = fx.plan_with("empty", &[PLACE_ONLY]);
+    assert_eq!(paths(&only), [".claude/worktrees/outer"], "{only}");
+}
+
+// SPEC-20261201-cargo-gc-prune AC-1
+#[test]
+fn only_the_place_even_when_a_worktree_outside_it_is_named() {
+    let fx = fixture();
+    let outside = fx.outside_with_build("named");
+    let named = ["--worktree", outside.to_str().unwrap()];
+    let plain = fx.plan_with("empty", &named);
+    assert_eq!(
+        entry(&plain, &outside)["action"],
+        json!("remove"),
+        "{plain}"
+    );
+    let extra = [PLACE_ONLY, named[0], named[1]];
+    let only = fx.plan_with("empty", &extra);
+    assert_eq!(paths(&only), Vec::<&str>::new(), "{only}");
+    let applied = fx.apply_extra(&only, "empty", &extra);
+    assert_eq!(applied["result"]["status"], json!("unchanged"), "{applied}");
+    assert!(outside.join("named.txt").is_file());
+    assert!(outside.join("target/debug/.cargo-lock").is_file());
+    assert!(fx.registered(&outside));
 }
