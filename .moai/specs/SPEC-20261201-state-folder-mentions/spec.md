@@ -135,6 +135,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `src/go_settings_clean.rs` 의 안내 경로를 바꾸면 HOME 을 보지 못했을 때 출력하는 글이 달라져요.
 - 이름 붙인 GLM 키 작업과 같은 파일을 고쳐요. 그 작업이 늦어지면 이 작업의 제출도 늦어져요.
 - 스캔의 상한은 파일 단위라서, 남긴 줄을 지우고 같은 파일에 새 줄을 더하면 통과해요.
+- 랜딩 직전의 head 단독 체크(`always` 항목)는 코드, 배포하는 글, 테스트가 이름을 적은 문서만 봐요. 그 밖의 새 파일만 더한 head 는 카드 체크와 배치 체크(`always` 가 아닌 항목)에서 잡혀요.
 
 ## Decisions
 
@@ -156,16 +157,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 통합 브랜치 tip `4c66103cdd` 를 한 번 머지한 뒤(이름 붙인 GLM 키 작업 포함) 남은 파일까지 고쳤어요. 코드가 해석하는 경로와 동작은 바꾸지 않았어요.
 
-- AC-1: met — `4e8fafe0ed` 에서 1개 통과. 처음 RED(`4e0ec20dd1`)에서는 실패했고, 남길 목록을 늘린 두 번째 RED(`58b4081ae0`) 뒤 green 이었어요.
-- AC-2: met — `4e8fafe0ed` 에서 1개 통과.
-- AC-3: met — `1cfacb26e6` 에서 2373개 통과, 2개 skip. 그 뒤에는 스캔 테스트와 이 문서만 바뀌었어요.
+- AC-1: met — `e20bd51aee` 의 스캔·위생 테스트 200개 실행에 포함돼 통과. 처음 RED(`4e0ec20dd1`)에서는 실패했고, 남길 목록을 늘린 두 번째 RED(`58b4081ae0`) 뒤 green 이었어요.
+- AC-2: met — 같은 실행에서 통과.
+- AC-3: met — `1cfacb26e6` 에서 2373개 통과, 2개 skip. 그 뒤에는 스캔 테스트, 스캔 표, 이 문서만 바뀌었어요.
 - AC-4: met — 아래 표.
 
 ### 테스트를 고친 것
 
 AC-2 테스트는 검사 대상인 표기 목록을 그대로 돌아서, `$HOME` 표기를 다른 값으로 바꿔도 두 테스트가 모두 통과했어요. 테스트가 세 표기를 직접 적게 고쳤어요(`b2e00f1487`). 더 엄격하게 만든 변경이라 새 RED 는 만들지 않았고, TDD 잠금은 사유를 남기고 다시 열었어요.
 
-테스트가 `git` 을 직접 띄우던 것은 저장소의 `git` 위생 검사가 거절해서 공용 헬퍼로 바꿨어요(`4e8fafe0ed`). 아래 뮤턴트는 그 head 에서 돌렸어요.
+테스트가 `git` 을 직접 띄우던 것은 저장소의 `git` 위생 검사가 거절해서 공용 헬퍼로 바꿨어요(`4e8fafe0ed`).
+
+모든 경로를 범위로 둔 `always` 스캔 항목은 관계없는 파일만 더한 head 에도 랜딩 체크를 요구해서 `tests/repo_scans_cli.rs` 3개가 실패했어요. `always` 항목의 범위를 코드, 배포하는 글, 테스트가 이름을 적은 문서로 좁히고, 모든 경로를 보는 `always` 가 아닌 항목을 하나 더 뒀어요. 예시 입력으로 적은 기록 파일 이름은 추적하지 않는 이름으로 바꿨어요(`e20bd51aee`). 아래 뮤턴트는 그 head 에서 돌렸어요.
 
 - guard-mutant: the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it | 고친 줄 하나(`src/claim.rs`)를 옛 표기로 되돌림 | exit 100
 - guard-mutant: a_new_mention_outside_the_kept_list_fails | 스캔의 `$HOME` 표기를 없는 값으로 바꿈 | exit 100
