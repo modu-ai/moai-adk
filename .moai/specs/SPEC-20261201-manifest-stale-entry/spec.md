@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-manifest-stale-entry
 title: "생성 manifest 에서 파일이 없고 아무 계획도 다루지 않는 관리 항목을 apply 가 빼요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11919(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. '(이 작업)(generation.json에 남은 항목 정리): … 어느 항목을 뺄까요?' 질문에 '기억이 아닌 것만 (추천)', 이어서 '(이 작업)의 SPEC-20261201-manifest-stale-entry 개정 1(head 1313324b53, digest sha256:7bd2f0dc…2d75b4)을 승인할까요?' 질문(작업 번호만 바꿔 적음)에 '이 digest로 승인 (추천)'. 승인 질문은 계획이 generation.json 에서 파일이 없고 지운 기억도 아닌 항목을 보여 주고 apply 가 그것만 빼는 것, 있는 파일의 항목과 지운 기억은 그대로인 것을 말했어요. 승인 대상 head 는 1313324b53 이에요. D-2~D-4 는 질문에 따로 적히지 않았고 승인 digest 가 담아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:7bd2f0dc8bbe7c169c4315ed3162d63e0637db1cae325cae1d6e727dba2d75b4"
 ---
 
 # 생성 manifest 에서 파일이 없고 아무 계획도 다루지 않는 관리 항목을 apply 가 빼요
