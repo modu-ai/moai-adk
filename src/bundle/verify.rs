@@ -60,20 +60,60 @@ fn cargo(args: &[&str]) -> Vec<String> {
     w
 }
 
-/// The `--test <name>` targets a `verify:` line of a SPEC names.
-fn verify_targets(spec_text: &str) -> Vec<String> {
+/// The punctuation that wraps a word in prose: cut off a name, never part of one.
+fn wrapping(c: char) -> bool {
+    "`'\";,.:()[]*|".contains(c)
+}
+
+/// The `--test <name>` and `--test=<name>` targets of the `verify:` lines of a SPEC, in the order
+/// written. Every `--test` of a line counts (two cargo commands on one line), and a value wrapped
+/// onto the indented lines under the `verify:` line is read with it. A line that names `manual:`
+/// before its `verify:`, and everything from a `manual:` on, is left out.
+pub(crate) fn verify_targets(spec_text: &str) -> Vec<String> {
+    let lines: Vec<&str> = spec_text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let labelled = |l: &str| {
+        let t = l.trim_start();
+        ["verify:", "manual:", "unknown:"]
+            .iter()
+            .any(|label| t.starts_with(label))
+            || t.starts_with("- ")
+            || t.starts_with("* ")
+            || t.starts_with("+ ")
+    };
     let mut out = Vec::new();
-    for line in spec_text.lines().filter(|l| l.contains("verify:")) {
-        let mut words = line.split_whitespace();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(at) = line.find("verify:") else {
+            continue;
+        };
+        if line[..at].contains("manual:") {
+            continue;
+        }
+        let mut text = line[at..].to_string();
+        // The lines that continue the value: indented under the label, not a new item or label.
+        let floor = indent(line).max(1);
+        for next in &lines[i + 1..] {
+            if next.trim().is_empty() || indent(next) < floor || labelled(next) {
+                break;
+            }
+            text.push(' ');
+            text.push_str(next.trim());
+        }
+        let text = text.split("manual:").next().unwrap_or_default();
+        let mut words = text.split_whitespace();
         while let Some(w) = words.next() {
-            if w == "--test" {
-                if let Some(name) = words.next() {
-                    // Only the punctuation that wraps a name in prose is cut off; a name with any
-                    // other character (`../x`, `a/b`, `a.b`) is no cargo target name and is left out.
-                    let name = name.trim_matches(|c: char| "`'\";,.:()[]*|".contains(c));
-                    if is_target_name(name) {
-                        out.push(name.to_string());
-                    }
+            let w = w.trim_matches(wrapping);
+            let name = match w.strip_prefix("--test=") {
+                Some(name) => Some(name),
+                None if w == "--test" => words.next(),
+                None => None,
+            };
+            if let Some(name) = name {
+                // Only the punctuation that wraps a name in prose is cut off; a name with any
+                // other character (`../x`, `a/b`, `a.b`) is no cargo target name and is left out.
+                let name = name.trim_matches(wrapping);
+                if is_target_name(name) {
+                    out.push(name.to_string());
                 }
             }
         }
@@ -831,6 +871,36 @@ mod tests {
         assert_eq!(test_target("tests/a.b.rs"), None);
         assert_eq!(test_target("tests/-x.rs"), None);
         assert_eq!(test_target("tests/ok_1-b.rs"), Some("ok_1-b"));
+    }
+
+    #[test]
+    fn the_equals_form_counts_as_the_two_word_form() {
+        let text = "  verify: `cargo test --test=alpha`; `cargo test --test beta`\n";
+        assert_eq!(verify_targets(text), vec!["alpha", "beta"]);
+        // The same wrapping and the same name rule as the two-word form.
+        let text = "  verify: `cargo test --test=../evil` and `cargo test --test=ok_1-b`.\n";
+        assert_eq!(verify_targets(text), vec!["ok_1-b"]);
+    }
+
+    #[test]
+    fn every_test_of_a_verify_line_counts() {
+        let text = "- AC-1 (REQ-1): x. verify: `cargo nextest run --test one --test=two && cargo nextest run --test three`\n";
+        assert_eq!(verify_targets(text), vec!["one", "two", "three"]);
+    }
+
+    #[test]
+    fn a_value_wrapped_onto_the_next_indented_line_is_read() {
+        let text = "- AC-1 (REQ-1): x.\n  verify: `cargo nextest run --offline\n    --test alpha\n    --test=beta`\n  manual: cargo test --test gamma\n- AC-2 (REQ-2): y. --test delta\n\n  --test epsilon\n";
+        assert_eq!(verify_targets(text), vec!["alpha", "beta"]);
+        // A value wrapped under a label on a bullet line stops at the next item.
+        let text = "- AC-1 (REQ-1): x. verify:\n  `cargo test --test alpha`\n- AC-2 (REQ-2): y. verify: `cargo test --test beta`\n";
+        assert_eq!(verify_targets(text), vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_manual_line_stays_out_of_the_targets() {
+        let text = "  manual: look at it, verify: `cargo test --test alpha`\n  verify: `cargo test --test beta`; manual: `cargo test --test gamma`\n  manual: `cargo test --test delta`\n";
+        assert_eq!(verify_targets(text), vec!["beta"]);
     }
 
     #[test]
