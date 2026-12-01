@@ -74,4 +74,7 @@ approval:
 
 ## Result
 
-아직 없어요.
+2026-12-01(UTC), 코드 head `9f35b36270`(기준 NeXT `6ccda9eef1`), macOS. AC 의 verify 명령 2개는 heavy-slot 안에서 적힌 그대로 돌렸고 각각 1 passed, exit 0 이에요. 고치기 전의 실패는 테스트 커밋 `43c2a678b3` 의 내용으로 돌려 2 failed 였고 이유는 두 단계에 문장이 없다는 것이었어요. 이 브랜치는 `fix/…` 라서 `moai tdd red` 는 기록을 거절했고 RED 기록은 남지 않았어요. mutant 1, 2 는 `9f35b36270` 에서 돌렸고 모두 exit 100 이었으며 돌린 뒤 파일을 되돌렸어요.
+
+- AC-1: met — `the_reservation_step_names_the_literal_author_read` 1 passed. SHA 를 전부 적는 문장을 빼면 실패해요.
+- AC-2: met — `the_worktree_step_says_where_the_audit_worktree_is_made` 1 passed. 공유 checkout 경로 문장을 빼면 실패해요.
