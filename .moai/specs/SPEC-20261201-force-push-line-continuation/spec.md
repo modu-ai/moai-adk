@@ -39,7 +39,7 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 - AC-1 (REQ-1, REQ-2): `--force` 바로 뒤, `:ref`·`+ref` 앞, `push` 앞, 옵션 중간, 큰따옴표 안에서 이은 force push 줄이 확인 모드와 권한 우회에서 한 줄 명령과 같은 답이에요. 고치기 전에 실패해요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_force_push_split_by_a_line_continuation_is_answered_like_one_line)'`
 - AC-2 (REQ-1, REQ-2): 같은 방식으로 이은, 한 줄이면 거절되는 줄(보호 브랜치 force push, `rm -rf /`)과 질문되는 줄(`reset --hard`, 강제 `clean`)이 같은 답이에요. 고치기 전에 실패해요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_refused_or_asked_command_split_by_a_line_continuation_keeps_its_answer)'`
 - AC-3 (REQ-3): 작은따옴표 안의 backslash-newline, escape 된 backslash 뒤의 개행, backslash 없는 개행의 답이 그대로예요(고치기 전에도 통과) · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_newline_the_shell_keeps_is_read_as_before)'`
-- AC-4 (REQ-3): 명령 읽기와 훅의 기존 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --lib -E 'test(claim_verify::) | test(hook_guards::)'`
+- AC-4 (REQ-3): 훅 가드의 단위 테스트와 명령 읽기를 쓰는 claim 확인의 기존 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --lib --test card -E 'test(hook_guards::) | test(claim_verify_cli::) | test(claim_verify_flags_2838::) | test(claim_link_cli::)'`
 - AC-5 (REQ-2, REQ-3): 훅 CLI 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --test hooks_cli --test hook_preflight_bypass_cli --test hook_dispatch_cli`
 
 ## Scope
@@ -59,7 +59,7 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 ## Risks
 
 - 명령 읽기는 deny 가드, 확인, PR 머지 확인, 커밋 계열 가드, claim 확인이 함께 써요. 모두 이은 줄을 한 줄로 읽게 돼요. 지금 통과하던 이은 명령이 거절이나 질문이 될 수 있어요.
-- 지금은 잘못 읽어서 질문되는 줄 가운데, 한 줄로 쓰면 통과하는 명령은 통과하게 돼요(Q2). 예: 로컬 폴더 원격 force push 를 경로 앞에서 이은 줄.
+- 지금은 잘못 읽어서 질문되는 줄 가운데, 한 줄로 쓰면 통과하는 명령은 통과하게 돼요(Q2). 예: 로컬 폴더 원격 force push 를 경로 앞에서 이은 줄(코드에서 읽은 것이고 실행하지 않았어요).
 - 파서가 원래 읽지 못하는 형태(스크립트 파일, 계산된 명령 낱말 등)는 이 SPEC 이 다루지 않아요.
 - 실제 `claude` 세션에서는 확인하지 않아요. 판단 대상 명령은 실행하지 않아요.
 
@@ -99,3 +99,5 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 | `git clean ⏎-fd` | 통과 | 통과 | 질문 |
 
 권한 우회의 보호 브랜치와 `rm` 은 backslash-newline 을 지우는 경계 판정 파서가 따로 잡아요. 확인 모드에는 그 판정이 없어요.
+
+고치기 전 기준선(같은 base 의 소스, heavy-slot 안): AC-4 의 명령은 104 passed(hook_guards 35, claim_verify_cli 37, claim_verify_flags_2838 4, claim_link_cli 28), AC-5 의 명령은 123 passed. 새 테스트 파일이 걸릴 수 있는 저장소 스캔(`--test` 12개)은 모두 통과했어요. 실패하는 재현 테스트는 커밋 `e483fa1d6c` 에 있고 `moai tdd red` 에 기록했어요(exit 100, test-failure).
