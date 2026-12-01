@@ -1064,6 +1064,15 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
             }
             step(package, &["key-remove", "glm", "--yes", "--shared"])
         }
+        "bundle add" => step(package, &["bundle", "add", "backend"]),
+        "bundle remove" => {
+            // A ready HOME gets the pack first, so that the removal has files to take.
+            if ready {
+                let out = step(package, &["bundle", "add", "backend"]).run(home);
+                assert!(out.status.success(), "{}", said(&out));
+            }
+            step(package, &["bundle", "remove", "backend"])
+        }
         "key-import-apply" => {
             legacy_key(home);
             let plan = result_of(home, &package.exe, &["key-import-plan", "glm", "--shared"]);
@@ -1119,7 +1128,7 @@ fn model_stage(home: &TempHome) -> (Value, String) {
 /// The commands of the table that answer a refused HOME with the check's own text and a
 /// non-zero exit. The model step, `star-ask --dismiss` and `card add` answer in their own way
 /// and are listed apart.
-const PLAIN_ROWS: [&str; 20] = [
+const PLAIN_ROWS: [&str; 22] = [
     "update --confirm",
     "update-apply",
     "update --confirm-switch",
@@ -1140,6 +1149,8 @@ const PLAIN_ROWS: [&str; 20] = [
     "key-remove",
     "key-import-apply",
     "keys-revert",
+    "bundle add",
+    "bundle remove",
 ];
 
 fn refusal_of(home: &TempHome) -> String {
@@ -2301,6 +2312,20 @@ fn ready_row(label: &str, home: &TempHome, package: &Installed) -> Result<(), St
                 r["reverted"].as_array().is_some_and(|a| !a.is_empty())
                     && !state.join("vault/_shared/glm.key").exists(),
                 &r.to_string(),
+            )
+        }
+        "bundle add" => {
+            answered(&out)?;
+            expect(
+                at(".claude/skills/moai-domain-backend/SKILL.md").is_file(),
+                "the pack skill was not installed",
+            )
+        }
+        "bundle remove" => {
+            answered(&out)?;
+            expect(
+                !at(".claude/skills/moai-domain-backend/SKILL.md").exists(),
+                "the pack skill was not removed",
             )
         }
         other => Err(format!("no expectation for {other}")),
