@@ -69,7 +69,7 @@
         ".moai/manifests/generation.json"
       ],
       "files_created": true,
-      "manifest_sha256": "sha256:7c20cf8a510d2dccdf100367168e30e778099fd81eb7d26837dcaf163aa25429",
+      "manifest_sha256": "<masked>",
       "host_loaded": false,
       "execution_verified": false,
       "host_notes": []
@@ -80,6 +80,7 @@
     "target_binding",
     "plan_digest",
     "collected_at",
-    "receipt"
+    "receipt",
+    "manifest_sha256"
   ]
 }

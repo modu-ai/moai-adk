@@ -1,7 +1,8 @@
 //! `moai flow-measure` (SPEC-20261125-flow-measure): the flow stage times, read from the ledger
 //! without writing. Per named card: submit to verdict, pass to done, the failed verdicts, the
 //! auditor, the head and the reservation. Per `--hours` window: the events counted apart, the
-//! stage percentiles, the share of first verdicts that failed and the `LANE-BLOCKED` kinds.
+//! stage percentiles, the share of first verdicts that failed, the `LANE-BLOCKED` kinds and the
+//! check receipts of the clone's worktrees by the step that failed.
 //!
 //! Every command runs against a temporary HOME and a temporary git project; the user's real state
 //! folder is not read or written. Ledger rows are inserted with SQL so every time is exactly what
@@ -12,11 +13,14 @@ mod common;
 
 use common::git::git;
 use common::home::TempHome;
+use moai_cli::check_affected::{summary_line_full, Pick, SummaryParts, Verdict};
+use moai_cli::check_flaky::with_words;
 use moai_cli::ledger;
 use serde_json::{json, Value};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const AUDITOR: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const LANE: &str = "22222222-0000-4000-8000-000000000002";
@@ -1233,4 +1237,466 @@ fn landing_parts_from_a_linked_worktree_read_the_primary_logs_and_write_nothing(
     assert_eq!(secs(c1, "push"), json!(17), "{c1}");
     assert_eq!(r["writes"], json!(false));
     assert_eq!(w.home.snapshot(), before, "the measure changed a file");
+}
+
+// ---- check receipts by the step that failed ------------------------------------------------
+
+/// A summary line as `moai check affected` writes it for these step results. The base and the
+/// head are all digits on purpose.
+fn summary(
+    pick: Pick,
+    verdict: Verdict,
+    steps: &[(&str, i32)],
+    stopped_at: Option<&str>,
+) -> String {
+    let results: Vec<(String, i32)> = steps.iter().map(|(l, c)| (l.to_string(), *c)).collect();
+    summary_line_full(
+        &SummaryParts {
+            base: "123456789012",
+            head: "210987654321",
+            targets: 3,
+            scans: "none",
+            pick,
+            threads: "4",
+            results: &results,
+            stopped_at,
+            pass: verdict == Verdict::Pass,
+        },
+        verdict,
+        None,
+    )
+}
+
+/// A bare run that failed in `step`, as its file holds it.
+fn failed_in(step: &str) -> String {
+    format!(
+        "{}\n",
+        summary(Pick::Full, Verdict::Fail, &[(step, 101)], None)
+    )
+}
+
+fn unix(secs: i64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs as u64)
+}
+
+fn set_written(path: &Path, at: SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// `<root>/target/<folder>/summary.txt` holding `body`, written at `at`.
+fn receipt(root: &Path, folder: &str, body: &str, at: SystemTime) -> PathBuf {
+    let dir = root.join("target").join(folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("summary.txt");
+    std::fs::write(&path, body).unwrap();
+    set_written(&path, at);
+    path
+}
+
+fn mkfifo(path: &Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
+}
+
+fn mode(path: &Path, bits: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+}
+
+fn table_lines(r: &Value) -> Vec<String> {
+    r["table"]
+        .as_array()
+        .expect("table")
+        .iter()
+        .map(|l| l.as_str().expect("a line").to_string())
+        .collect()
+}
+
+impl World {
+    /// A detached linked worktree of the project under the HOME.
+    fn linked(&self, name: &str, head: &str) -> PathBuf {
+        let path = self.home.path().join("work").join(name);
+        git(
+            &self.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                path.to_str().unwrap(),
+                head,
+            ],
+        );
+        path
+    }
+}
+
+#[test]
+fn receipts_are_counted_by_the_failed_step_over_every_worktree() {
+    let w = world();
+    let head = w.commit(T - 1000, "base", &[]);
+    let linked = w.linked("linked", &head);
+    // git still lists a worktree whose folder is gone; it contributes nothing.
+    let gone = w.linked("gone", &head);
+    std::fs::rename(&gone, w.home.path().join("work/moved-away")).unwrap();
+    write_profile(&linked);
+    w.card(1, "ready");
+
+    let at = unix(T + 100);
+    let put = |root: &Path, folder: &str, line: String| {
+        receipt(root, folder, &format!("{line}\n"), at);
+    };
+    let main = &w.project;
+    put(
+        main,
+        "check-affected-aaa",
+        summary(
+            Pick::Full,
+            Verdict::Pass,
+            &[("fmt", 0), ("clippy", 0), ("test", 0)],
+            None,
+        ),
+    );
+    put(
+        main,
+        "check-affected-bbb",
+        summary(
+            Pick::Card,
+            Verdict::Fail,
+            &[("fmt", 0), ("clippy", 101)],
+            Some("clippy"),
+        ),
+    );
+    // A kept earlier run, with two failed steps: it counts once under each.
+    put(
+        main,
+        "check-affected-bbb.run-1",
+        summary(
+            Pick::Full,
+            Verdict::Fail,
+            &[("fmt", 1), ("clippy", 101), ("test", 0)],
+            None,
+        ),
+    );
+    put(
+        main,
+        "check-affected-lane",
+        summary(Pick::Lane, Verdict::Fail, &[("clippy", 101)], None),
+    );
+    // Not a receipt folder, no summary file, and a file with the name of a folder.
+    put(
+        main,
+        "land-batch",
+        summary(Pick::Full, Verdict::Fail, &[("trailers", 1)], None),
+    );
+    std::fs::create_dir_all(main.join("target/check-affected-empty")).unwrap();
+    std::fs::write(main.join("target/check-affected-file"), "x").unwrap();
+
+    // The words beside the steps, all digits where they can be, are no step.
+    let words = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    put(
+        &linked,
+        "check-affected-ccc",
+        with_words(
+            &summary(
+                Pick::Full,
+                Verdict::Fail,
+                &[("clippy", 0), ("windows_clippy", 101)],
+                Some("windows_clippy"),
+            ),
+            &words(&["base_from=000000000001", "flaky=1", "slot_wait=3"]),
+        ),
+    );
+    put(
+        &linked,
+        "check-affected-ddd",
+        summary(Pick::Full, Verdict::NotRun, &[("diff_check", 0)], None),
+    );
+    put(
+        &linked,
+        "check-affected-eee",
+        summary(Pick::Full, Verdict::Fail, &[("test", 100)], None),
+    );
+    put(
+        &linked,
+        "check-affected-fff",
+        with_words(
+            &summary(Pick::Full, Verdict::Pass, &[("test", 0)], None),
+            &words(&["flaky=2", "slot_wait=7"]),
+        ),
+    );
+
+    let now = (T + 10_000).to_string();
+    let want = json!({
+        "worktrees": 3,
+        "read": 7,
+        "pass": 2,
+        "fail": 4,
+        "other": 1,
+        "lane_runs": 1,
+        "unreadable": 0,
+        "failed_steps": {"clippy": 2, "fmt": 1, "test": 1, "windows_clippy": 1},
+    });
+    let before = w.home.snapshot();
+    let r = result(&w.run(&["--hours", "24", "--now", &now]));
+    assert_eq!(r["window"]["receipts"], want, "{r}");
+    assert_eq!(r["writes"], json!(false));
+    // Asked from a linked worktree, the primary checkout is one of the sources too.
+    let out = w
+        .home
+        .command(&[
+            "flow-measure",
+            "--project",
+            linked.to_str().unwrap(),
+            "--hours",
+            "24",
+            "--now",
+            &now,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result(&out)["window"]["receipts"], want);
+    assert_eq!(w.home.snapshot(), before, "the measure changed a file");
+
+    // The two receipt lines come after the lines the window had.
+    let lines = table_lines(&r);
+    let (earlier, mine) = lines.split_at(lines.len() - 2);
+    assert_eq!(
+        mine,
+        [
+            "receipts  read 7 · PASS 2 · FAIL 4 · other 1 · lane runs 1 · unreadable 0 (summary \
+             files of the worktrees that exist now)",
+            "receipt failed steps  clippy 2, fmt 1, test 1, windows_clippy 1",
+        ],
+        "{lines:?}"
+    );
+    assert!(
+        earlier[0].starts_with("window 24 h")
+            && earlier.iter().any(|l| l.starts_with("part push"))
+            && !earlier.iter().any(|l| l.starts_with("receipt")),
+        "{lines:?}"
+    );
+
+    // Only the window mode reads receipts.
+    let r = result(&w.run(&["C-1"]));
+    assert_eq!(r["window"], Value::Null, "{r}");
+    assert!(
+        !table_lines(&r).iter().any(|l| l.starts_with("receipt")),
+        "{r}"
+    );
+}
+
+#[test]
+fn receipts_are_inside_the_window_from_since_to_now_both_included() {
+    let w = world();
+    let now = T + 10_000;
+    let since = now - 3600;
+    let milli = Duration::from_millis(1);
+    // Each file fails in its own step, so the answer names which ones were counted. The time is
+    // read in whole seconds.
+    for (step, at) in [
+        ("clippy", unix(since)),
+        ("fmt", unix(now)),
+        ("diff_check", unix(now) + milli * 999),
+        ("test", unix(since - 1)),
+        ("ledger", unix(since) - milli),
+        ("trailers", unix(now + 1)),
+    ] {
+        receipt(
+            &w.project,
+            &format!("check-affected-{step}"),
+            &failed_in(step),
+            at,
+        );
+    }
+    // A lane run and an unreadable file outside the window are not counted either.
+    let lane = summary(Pick::Lane, Verdict::Pass, &[], None);
+    receipt(
+        &w.project,
+        "check-affected-lane",
+        &format!("{lane}\n"),
+        unix(since - 1),
+    );
+    receipt(
+        &w.project,
+        "check-affected-two",
+        "check-affected result=PASS\nsecond\n",
+        unix(now + 1),
+    );
+
+    let r = result(&w.run(&["--hours", "1", "--now", &now.to_string()]));
+    assert_eq!(
+        r["window"]["receipts"],
+        json!({
+            "worktrees": 1,
+            "read": 3,
+            "pass": 0,
+            "fail": 3,
+            "other": 0,
+            "lane_runs": 0,
+            "unreadable": 0,
+            "failed_steps": {"clippy": 1, "diff_check": 1, "fmt": 1},
+        }),
+        "{r}"
+    );
+
+    // A window with no receipt in it: counts of zero and no step.
+    let r = result(&w.run(&["--hours", "1", "--now", &(T - 100_000).to_string()]));
+    assert_eq!(r["window"]["receipts"]["read"], json!(0), "{r}");
+    assert_eq!(r["window"]["receipts"]["failed_steps"], json!({}), "{r}");
+    let lines = table_lines(&r);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("receipt failed steps  none"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn receipts_that_are_not_plain_bounded_one_line_files_are_not_read() {
+    // The most bytes a summary file may have.
+    const CAP: usize = 4096;
+    let w = world();
+    let head = w.commit(T - 1000, "base", &[]);
+    let main = &w.project;
+    let linked = w.linked("linked-target", &head);
+    // A worktree with no `target/` contributes nothing.
+    w.linked("no-target", &head);
+    let old = unix(T);
+
+    // Real folders elsewhere, each holding a receipt that fails in `test`: none may show up.
+    let elsewhere = w.home.path().join("work/elsewhere");
+    let outside = receipt(
+        &elsewhere,
+        "check-affected-outside",
+        &failed_in("test"),
+        old,
+    );
+    std::fs::create_dir_all(main.join("target/check-affected-link")).unwrap();
+    // Refused as a followed link: the summary file is a link, the receipt folder is a link, and
+    // the `target` of a worktree is a link.
+    let link = main.join("target/check-affected-link/summary.txt");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    std::os::unix::fs::symlink(
+        outside.parent().unwrap(),
+        main.join("target/check-affected-linked-folder"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("target"), linked.join("target")).unwrap();
+    std::fs::create_dir_all(main.join("target/check-affected-fifo")).unwrap();
+    mkfifo(&main.join("target/check-affected-fifo/summary.txt"));
+    std::fs::create_dir_all(main.join("target/check-affected-dir/summary.txt")).unwrap();
+
+    // A link's time cannot be set with std, so every other file takes the link's own time and the
+    // window is put around it: nothing here depends on what the clock says.
+    let written = std::fs::symlink_metadata(&link)
+        .unwrap()
+        .modified()
+        .unwrap();
+    let anchor = written.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+
+    let pass = format!("{}\n", summary(Pick::Full, Verdict::Pass, &[], None));
+    receipt(main, "check-affected-good", &pass, written);
+    let line = failed_in("clippy");
+    let padded = |len: usize| {
+        let line = line.trim_end();
+        format!("{line}{}\n", " ".repeat(len - line.len() - 1))
+    };
+    assert_eq!(padded(CAP).len(), CAP);
+    receipt(main, "check-affected-cap", &padded(CAP), written);
+    for (folder, body) in [
+        ("over", padded(CAP + 1)),
+        ("two", format!("{}{}", failed_in("test"), failed_in("test"))),
+        ("blank-second", format!("{}\n", failed_in("test"))),
+        ("empty-file", String::new()),
+        ("first-word", format!("note {}", failed_in("test"))),
+    ] {
+        receipt(main, &format!("check-affected-{folder}"), &body, written);
+    }
+    let locked = receipt(main, "check-affected-locked", &failed_in("test"), written);
+    let closed = receipt(main, "check-affected-closed", &failed_in("test"), written);
+    let closed = closed.parent().unwrap().to_path_buf();
+    mode(&locked, 0o000);
+    mode(&closed, 0o000);
+
+    let around = w.run(&["--hours", "1", "--now", &(anchor + 60).to_string()]);
+    // Far from the link's time, although the file the link names was written then.
+    let at_the_target = w.run(&["--hours", "1", "--now", &(T + 60).to_string()]);
+    mode(&locked, 0o644);
+    mode(&closed, 0o755);
+
+    // Counted `unreadable`: the linked, FIFO and folder `summary.txt`, the oversized, two-line,
+    // blank-second-line, empty, wrong-first-word and unpermitted files, and the one in a folder
+    // without permission. Skipped, in no count: the linked receipt folder and the linked `target`.
+    let r = result(&around);
+    assert_eq!(
+        r["window"]["receipts"],
+        json!({
+            "worktrees": 3,
+            "read": 2,
+            "pass": 1,
+            "fail": 1,
+            "other": 0,
+            "lane_runs": 0,
+            "unreadable": 10,
+            "failed_steps": {"clippy": 1},
+        }),
+        "{r}"
+    );
+    // The folder without permission hides the time of its file, so every window counts it; the
+    // link is placed by its own time, not by that of the file it names.
+    let r = result(&at_the_target);
+    assert_eq!(r["window"]["receipts"]["read"], json!(0), "{r}");
+    assert_eq!(r["window"]["receipts"]["unreadable"], json!(1), "{r}");
+}
+
+#[test]
+fn receipts_say_not_read_when_git_cannot_list_the_worktrees() {
+    let home = TempHome::new();
+    let project = home.project("demo");
+    ledger::register(home.path(), "demo").unwrap();
+    let w = World {
+        home,
+        project,
+        events: Cell::new(0),
+    };
+    w.card(1, "ready");
+    w.added(Some(1), T);
+    receipt(
+        &w.project,
+        "check-affected-aaa",
+        &failed_in("clippy"),
+        unix(T),
+    );
+
+    // Exit 0 is checked by `result`.
+    let r = w.window();
+    let receipts = r["window"]["receipts"].as_object().expect("receipts");
+    assert_eq!(
+        receipts.keys().collect::<Vec<_>>(),
+        ["not_read"],
+        "no made-up count: {r}"
+    );
+    let why = receipts["not_read"].as_str().expect("a reason");
+    assert!(why.contains("git"), "{why}");
+    assert_eq!(r["window"]["issued"], json!(1), "{r}");
+    let lines = table_lines(&r);
+    assert_eq!(
+        lines.last(),
+        Some(&format!("receipts not read: {why}")),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("receipt")).count(),
+        1,
+        "{lines:?}"
+    );
 }

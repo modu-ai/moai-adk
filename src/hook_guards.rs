@@ -286,6 +286,9 @@ pub fn bypass_refusal(reason: &str) -> Option<&'static str> {
 /// refused. Read with the same parser, aliases, short-option clusters and long-option prefix
 /// rule ([`long_opt`]) as the deny guards.
 /// Only consulted when no deny applies to the line.
+/// One line gets one sentence: that of its first forced push wherever the push sits
+/// (SPEC-20261201-force-push-anywhere-on-line REQ-1), else that of the first command asked
+/// about.
 pub fn bash_confirm(command: &str) -> Option<&'static str> {
     bash_confirm_at(command, None)
 }
@@ -300,6 +303,7 @@ pub fn bash_confirm_at(command: &str, cwd: Option<&Path>) -> Option<&'static str
     // `git` command can name: a `cd`, an assignment or a pipe may move the push elsewhere.
     let lone_git = commands.len() == 1 && command.trim_start().starts_with("git ");
     let lookup_dir = cwd.filter(|_| lone_git);
+    let mut first = None;
     for (name, args) in commands {
         if name != "git" {
             continue;
@@ -346,12 +350,15 @@ pub fn bash_confirm_at(command: &str, cwd: Option<&Path>) -> Option<&'static str
                 }
                 _ => None,
             };
-            if reason.is_some() {
+            // A sentence with a refusal is a forced push's: it answers for the whole line,
+            // so that a session that skips permission prompts refuses the line.
+            if reason.and_then(bypass_refusal).is_some() {
                 return reason;
             }
+            first = first.or(reason);
         }
     }
-    None
+    first
 }
 
 /// SPEC-20261201-force-push-confirm-text REQ-2: the push names a deletion: `--delete` (or a
@@ -1738,9 +1745,9 @@ fn spec_before_code(paths: &[String], cwd: &Path) -> Option<&'static str> {
     })
 }
 
-const OUTSIDE_PROJECT: &str = "MoAI tool-preflight: a write outside the project is refused; add the folder to `allow` under [hooks.outside_project_writes] in ~/.moai-cli/hook-config.toml to permit it.";
-const PRIMARY_CHECKOUT: &str = "MoAI tool-preflight: this primary checkout is shared with linked worktrees; switching, resetting, stashing, rebasing, merging or changing its branches is refused (use a worktree; add the exact command to `allow_commands` under [hooks.primary_checkout] in ~/.moai-cli/hook-config.toml to permit it).";
-const PROTECTED_BRANCH_COMMIT: &str = "MoAI tool-preflight: this primary checkout is on a branch listed in `deny_commits_on` under [hooks.primary_checkout] in ~/.moai-cli/hook-config.toml; a commit, revert or cherry-pick there is refused (commit in a worktree on its own branch).";
+const OUTSIDE_PROJECT: &str = "MoAI tool-preflight: a write outside the project is refused; add the folder to `allow` under [hooks.outside_project_writes] in ~/.moai/hook-config.toml, or in the older file ~/.moai/config while only that one exists, to permit it.";
+const PRIMARY_CHECKOUT: &str = "MoAI tool-preflight: this primary checkout is shared with linked worktrees; switching, resetting, stashing, rebasing, merging or changing its branches is refused (use a worktree; add the exact command to `allow_commands` under [hooks.primary_checkout] in ~/.moai/hook-config.toml, or in the older file ~/.moai/config while only that one exists, to permit it).";
+const PROTECTED_BRANCH_COMMIT: &str = "MoAI tool-preflight: this primary checkout is on a branch listed in `deny_commits_on` under [hooks.primary_checkout] in ~/.moai/hook-config.toml, or in the older file ~/.moai/config while only that one exists; a commit, revert or cherry-pick there is refused (commit in a worktree on its own branch).";
 
 /// The folder holding the nearest `.git` (a folder or a file) at or above `dir`, resolved.
 /// Found from the file system only: no git process.
@@ -2099,7 +2106,7 @@ pub fn commit_identity_guard(
             for (role, email) in [("author", author), ("committer", committer)] {
                 if let Some(e) = email.filter(|e| denied(e)) {
                     return Some(format!(
-                        "MoAI tool-preflight: the {role} identity <{e}> is a test address; the commit is refused. Fix the identity git would use (git config user.email, or GIT_AUTHOR_EMAIL/GIT_COMMITTER_EMAIL) — a test's identity has leaked into this checkout ([hooks.commit_identity] in ~/.moai-cli/hook-config.toml)."
+                        "MoAI tool-preflight: the {role} identity <{e}> is a test address; the commit is refused. Fix the identity git would use (git config user.email, or GIT_AUTHOR_EMAIL/GIT_COMMITTER_EMAIL) — a test's identity has leaked into this checkout ([hooks.commit_identity] in ~/.moai/hook-config.toml, or in the older file ~/.moai/config while only that one exists)."
                     ));
                 }
             }
@@ -4592,13 +4599,25 @@ mod tests {
         );
     }
 
-    /// Codex review of #3019: every denial that points the user at the hook rules names the file
-    /// the loader reads (`hook-config.toml`), not the older name `config` (a folder now).
+    /// SPEC-20261201-hook-config-refusal-path AC-6 (first raised by the Codex review of #3019):
+    /// each of the three constant denials names the file the loader reads
+    /// (`~/.moai/hook-config.toml`), then says that the older file `~/.moai/config` takes the
+    /// setting while only that file exists, and every home path (`~/`) it names is under
+    /// `~/.moai/`.
     #[test]
     fn the_denials_name_the_hook_config_file() {
         for text in [OUTSIDE_PROJECT, PRIMARY_CHECKOUT, PROTECTED_BRANCH_COMMIT] {
-            assert!(text.contains("~/.moai-cli/hook-config.toml"), "{text}");
-            assert!(!text.contains("~/.moai-cli/config"), "{text}");
+            assert!(
+                text.contains(
+                    "~/.moai/hook-config.toml, or in the older file ~/.moai/config while only that one exists"
+                ),
+                "{text}"
+            );
+            assert_eq!(
+                text.matches("~/").count(),
+                text.matches("~/.moai/").count(),
+                "{text}"
+            );
         }
     }
 

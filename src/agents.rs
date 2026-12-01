@@ -1804,18 +1804,19 @@ fn ignore_negates_local(text: &str) -> bool {
 }
 
 /// What an apply carries over from the previous manifest: the generation linkage (#2127:
-/// it belongs to the last generation apply), the owned sections, and the personal files seen
-/// once (a legacy entry without a section becomes created-once).
+/// it belongs to the last generation apply), the owned sections, the personal files seen
+/// once (a legacy entry without a section becomes created-once), and the recorded build.
 type Carried = (
     Option<String>,
     Option<String>,
     Vec<OwnedFile>,
     Vec<String>,
     Option<Value>,
+    Option<String>,
 );
 fn carried(active: &[&str], previous: Option<Manifest>) -> Carried {
     let Some(m) = previous else {
-        return (None, None, Vec::new(), Vec::new(), None);
+        return (None, None, Vec::new(), Vec::new(), None, None);
     };
     let mut created = m.created_once;
     for legacy in m.owned_files.iter().filter(|f| f.section_id.is_none()) {
@@ -1838,7 +1839,46 @@ fn carried(active: &[&str], previous: Option<Manifest>) -> Carried {
         owned,
         created,
         m.generation_request,
+        Some(m.generator_version),
     )
+}
+
+/// The build an apply records in `generator_version` (SPEC-20261201-harness-behind-notice):
+/// the running build, unless the manifest already records a newer one.
+fn recorded_build(previous: Option<String>) -> String {
+    previous
+        .filter(|p| crate::headver::is_newer(p, crate::BUILD_VERSION))
+        .unwrap_or_else(|| crate::BUILD_VERSION.into())
+}
+
+/// The largest generation manifest [`project_apply_is_older`] reads.
+const BEHIND_READ_LIMIT: u64 = 1024 * 1024;
+
+/// Whether the generation manifest in the state folder `state_dir` records a build older than
+/// the running one (SPEC-20261201-harness-behind-notice). It reads that one file, starts no
+/// process and writes nothing. A missing file, a link, a file over [`BEHIND_READ_LIMIT`] and
+/// a value [`crate::headver::compare`] cannot order are all "not older".
+pub fn project_apply_is_older(state_dir: &Path) -> bool {
+    // `components` drops a trailing separator, which would follow a link.
+    let state: std::path::PathBuf = state_dir.components().collect();
+    let folder = state.join("manifests");
+    let file = folder.join("generation.json");
+    let real_folder = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let readable = real_folder(&state)
+        && real_folder(&folder)
+        && std::fs::symlink_metadata(&file)
+            .is_ok_and(|m| m.is_file() && m.len() <= BEHIND_READ_LIMIT);
+    if !readable {
+        return false;
+    }
+    std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|m| {
+            let recorded = m["generator_version"].as_str()?;
+            Some(crate::headver::is_newer(crate::BUILD_VERSION, recorded))
+        })
+        .unwrap_or(false)
 }
 
 /// Recovery after an interrupted apply, for an `unchanged` row whose file exists: a managed
@@ -1891,13 +1931,13 @@ fn compose_manifest(
     request: &AgentsRequest,
     carried: Carried,
 ) -> Manifest {
-    let (workflow_id, interview_revision, owned, created, generation_request) = carried;
+    let (workflow_id, interview_revision, owned, created, generation_request, recorded) = carried;
     // The manifest names no projection for a retired host (SPEC-20261121-remove-codex-project-layer).
     let mut projections = profile.hosts.clone();
     crate::retired_hosts::retire_hosts(&mut projections, &crate::generation::HOSTS);
     Manifest {
         schema_version: 1,
-        generator_version: env!("CARGO_PKG_VERSION").into(),
+        generator_version: recorded_build(recorded),
         template_version: TEMPLATE_VERSION.into(),
         project_id: profile.project_id.clone(),
         profile_sha256: digest(profile_bytes),
@@ -2461,7 +2501,7 @@ pub(crate) fn agents_apply_amended_for(
     let previous = read_manifest(&root, &profile.project_id)?;
     // #2127: the generation linkage belongs to the last generation apply; an
     // agents-only apply carries it forward instead of resetting it.
-    let (workflow_id, interview_revision, mut owned, mut created, generation_request) =
+    let (workflow_id, interview_revision, mut owned, mut created, generation_request, recorded) =
         carried(active, previous);
     let mut applied = Vec::new();
     let step = |applied: &[String], path: &str, e: String| {
@@ -2674,6 +2714,7 @@ pub(crate) fn agents_apply_amended_for(
             owned,
             created,
             generation_request,
+            recorded,
         ),
     );
     let manifest_path = target(&root, &manifest_rel)?;
@@ -2829,6 +2870,39 @@ thread_local! {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// SPEC-20261201-harness-behind-notice AC-5: the cost of the session check's added
+    /// decision on a manifest of an ordinary size, as the median of 101 calls.
+    #[test]
+    #[ignore = "a timing, measured once for the ready note"]
+    fn the_behind_line_cost_is_measured() {
+        let state = tempfile::TempDir::new().unwrap();
+        let owned: Vec<Value> = (0..8)
+            .map(|n| {
+                json!({"path": format!("folder/file-{n}.md"), "section_id": "generation:x",
+                            "baseline_sha256": "0".repeat(64)})
+            })
+            .collect();
+        let manifest = json!({"generator_version": "1.2601.0", "owned_files": owned});
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let bytes = serde_json::to_vec_pretty(&manifest).unwrap();
+        fs::write(state.path().join("manifests/generation.json"), &bytes).unwrap();
+        let mut spent: Vec<std::time::Duration> = (0..101)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert!(project_apply_is_older(state.path()));
+                start.elapsed()
+            })
+            .collect();
+        spent.sort();
+        let median = spent[50];
+        println!(
+            "behind-line cost: median {median:?}, max {:?}, 101 calls, {} bytes",
+            spent[100],
+            bytes.len()
+        );
+        assert!(median <= std::time::Duration::from_millis(5), "{median:?}");
+    }
 
     /// C-69: the managed section names the versioning scheme when the profile records one,
     /// in the section's language; a profile without the key renders byte for byte as before,
