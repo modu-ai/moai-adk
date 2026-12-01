@@ -377,6 +377,9 @@ const EXCEPTIONS: &[Row] = &[
     row(PICKS, r#""no AGENTS.md and no AGENTS.local.md in this project""#, MOVE),
     row(PICKS, "deletes AGENTS.md and AGENTS.local.md and keeps their bytes in the", MOVE),
     row(PICKS, "the project holds AGENTS.md or AGENTS.local.md; pick move or leave", MOVE),
+    row(PICKS, "copy the text you wrote in AGENTS.md into CLAUDE.md", MOVE),
+    row(PICKS, "you wrote in AGENTS.local.md into CLAUDE.local.md, each only when", MOVE),
+    row(PICKS, "{LEGACY_TARGET} holds MoAI's managed section", GUARD),
 
     row(CLAUDE_RS, r#"const AGENTS_FILES: [&str; 2] = ["AGENTS.md", ".claude/AGENTS.md"];"#, READ),
     row(CLAUDE_RS, r#"t.ends_with("AGENTS.md")"#, READ),
@@ -440,6 +443,8 @@ const EXCEPTIONS: &[Row] = &[
     row(MERGE_APPLY, "would stop reading `AGENTS.md`", ADVISE),
     row(MERGE_APPLY, "copies the text of `AGENTS.md` and `AGENTS.local.md`", MOVE),
     row(MERGE_APPLY, "writes or deletes `AGENTS.md` or `AGENTS.local.md`", GUARD),
+    // SPEC-20261201-agents-only-move: what keeps the direct `move` of a Go project blocked.
+    row(MERGE_APPLY, "it is refused while `AGENTS.md` holds MoAI's", GUARD),
     row(MERGE_PLAN, "/// Preview merging AGENTS.local.md into CLAUDE.local.md", MOVE),
     row(MERGE_PLAN, "merging the text of a project's `AGENTS.local.md`", MOVE),
     row(MERGE_PLAN, "no longer reading `AGENTS.md` once", ADVISE),
