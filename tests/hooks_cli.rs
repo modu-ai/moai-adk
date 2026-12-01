@@ -1005,6 +1005,374 @@ fn merge_confirm_capabilities_name_the_direct_merge() {
     }
 }
 
+// ---- SPEC-20261201-merge-confirm-same-line: a direct merge on a line that is already asked about
+
+// Every command below is only the text of a hook input; none of them is ever run.
+
+/// The permission modes a session reports that do not skip the permission prompts (`None`: the
+/// hook input holds no mode).
+const MIXED_PROMPTING_MODES: &[Option<&str>] = &[
+    None,
+    Some("default"),
+    Some("plan"),
+    Some("acceptEdits"),
+    Some("auto"),
+    Some("dontAsk"),
+];
+
+/// [`MIXED_PROMPTING_MODES`] and the mode that skips the permission prompts.
+const MIXED_ALL_MODES: &[Option<&str>] = &[
+    None,
+    Some("default"),
+    Some("plan"),
+    Some("acceptEdits"),
+    Some("auto"),
+    Some("dontAsk"),
+    Some("bypassPermissions"),
+];
+
+/// The two settings that read as observe: no config at all, and the word itself.
+const MIXED_OBSERVE: &[Option<&str>] = &[None, Some("observe")];
+
+/// (a line with a direct merge and a reset or a forced clean, the sentence the same line without
+/// the merge is asked with).
+fn mixed_reset_or_clean_rows() -> Vec<(&'static str, &'static str)> {
+    [
+        ("git reset --hard && gh pr merge 987654", "git reset --hard"),
+        ("gh pr merge 987654 && git reset --hard", "git reset --hard"),
+        (
+            "git reset --hard HEAD~1; gh api -X PUT repos/o/r/pulls/987654/merge",
+            "git reset --hard HEAD~1",
+        ),
+        (
+            "git clean -fd || gh pr merge 987654 --squash",
+            "git clean -fd",
+        ),
+        ("git clean -f\ngh pr merge 987654", "git clean -f"),
+        (
+            "if true; then gh pr merge 987654; fi; git reset --hard",
+            "git reset --hard",
+        ),
+    ]
+    .into_iter()
+    .map(|(line, without)| (line, mixed_earlier_sentence(without)))
+    .collect()
+}
+
+/// (a line with a direct merge and a forced push that is asked about, the sentence of that push).
+fn mixed_force_push_rows() -> Vec<(&'static str, &'static str)> {
+    use moai_cli::hook_guards::{CONFIRM_FORCE_DELETE, CONFIRM_FORCE_PUSH};
+    vec![
+        (
+            "git push -f origin feature && gh pr merge 987654",
+            CONFIRM_FORCE_PUSH,
+        ),
+        (
+            "gh pr merge 987654 && git push origin +:old",
+            CONFIRM_FORCE_DELETE,
+        ),
+        (
+            "git reset --hard && gh pr merge 987654 && git push --force origin feature",
+            CONFIRM_FORCE_PUSH,
+        ),
+    ]
+}
+
+/// The confirmation sentence the guard gives for `command`.
+fn mixed_earlier_sentence(command: &str) -> &'static str {
+    moai_cli::hook_guards::bash_confirm(command)
+        .unwrap_or_else(|| panic!("not asked about: {command:?}"))
+}
+
+/// The decision and reason of the real hook for `command` in the temporary project `root`. The
+/// project folder variable is emptied, so the real project is never read.
+fn mixed_preflight(root: &Path, command: &str, mode: Option<&str>) -> (String, String) {
+    force_push_preflight_env(root, command, mode, &[("CLAUDE_PROJECT_DIR", "")])
+}
+
+/// A temporary work tree with `merge_confirm` set to `setting`, or with no config for `None`.
+fn mixed_repo(moai: bool, setting: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, root) = merge_repo(moai);
+    match setting {
+        Some("enforce") => merge_enforce(&root),
+        Some(word) => merge_config(
+            &root,
+            &format!("[hooks.modes]\nmerge_confirm = \"{word}\"\n"),
+        ),
+        None => {}
+    }
+    (tmp, root)
+}
+
+/// The lines of the engine log that the direct-merge rule wrote.
+fn mixed_merge_lines(root: &Path) -> Vec<Value> {
+    merge_log(root)
+        .into_iter()
+        .filter(|l| l["rule"] == json!("merge_confirm"))
+        .collect()
+}
+
+/// Fails once, naming every wrong row.
+fn mixed_no_wrong_rows(wrong: &[String]) {
+    assert!(
+        wrong.is_empty(),
+        "{} wrong rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// In observe, each of `rows` in each of `modes` is asked with the earlier sentence, adds one
+/// `would_block` line of the direct-merge rule, and leaves no command, number or path in the log.
+fn mixed_check_observed(rows: &[(&str, &str)], modes: &[Option<&str>]) {
+    let mut wrong = Vec::new();
+    for setting in MIXED_OBSERVE {
+        let (_tmp, root) = mixed_repo(true, *setting);
+        let would_block = || -> Vec<Value> {
+            mixed_merge_lines(&root)
+                .into_iter()
+                .filter(|l| l["kind"] == json!("would_block"))
+                .collect()
+        };
+        for (command, earlier) in rows {
+            for mode in modes {
+                let row = format!("{setting:?} {mode:?} {command:?}");
+                let before = would_block().len();
+                let (decision, reason) = mixed_preflight(&root, command, *mode);
+                if decision != "ask" || reason != *earlier {
+                    wrong.push(format!("{row}: answered {decision:?} {reason:?}"));
+                }
+                let after = would_block();
+                if after.len() != before + 1 {
+                    wrong.push(format!(
+                        "{row}: would_block lines went from {before} to {}",
+                        after.len()
+                    ));
+                } else if !after[before]["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains("moai gate-merge"))
+                {
+                    wrong.push(format!("{row}: would_block line {}", after[before]));
+                }
+            }
+        }
+        // The string fields only: a time or a count may hold any digits by chance.
+        let text: String = merge_log(&root)
+            .iter()
+            .flat_map(|l| l.as_object().unwrap().values())
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for leak in ["gh pr", "987654", root.to_str().unwrap()] {
+            if text.contains(leak) {
+                wrong.push(format!("{setting:?}: {leak:?} is in the log: {text}"));
+            }
+        }
+    }
+    mixed_no_wrong_rows(&wrong);
+}
+
+/// Each of `rows` in each of `modes` is asked, with the rule's mode left as `root` has it, in the
+/// earlier sentence and nothing more, and the direct-merge rule writes no line.
+fn mixed_check_as_before(
+    label: &str,
+    root: &Path,
+    rows: &[(&str, &str)],
+    modes: &[Option<&str>],
+    wrong: &mut Vec<String>,
+) {
+    for (command, earlier) in rows {
+        for mode in modes {
+            let (decision, reason) = mixed_preflight(root, command, *mode);
+            if decision != "ask" || reason != *earlier {
+                wrong.push(format!(
+                    "{label} {mode:?} {command:?}: answered {decision:?} {reason:?}"
+                ));
+            }
+        }
+    }
+    let lines = mixed_merge_lines(root);
+    if !lines.is_empty() {
+        wrong.push(format!("{label}: merge_confirm lines {lines:?}"));
+    }
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-1
+#[test]
+fn mixed_line_merge_is_recorded_in_observe_after_reset_or_clean() {
+    mixed_check_observed(&mixed_reset_or_clean_rows(), MIXED_ALL_MODES);
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-2
+#[test]
+fn mixed_line_merge_is_asked_in_enforce_after_reset_or_clean() {
+    let (_tmp, root) = mixed_repo(true, Some("enforce"));
+    let mut wrong = Vec::new();
+    for (command, _) in mixed_reset_or_clean_rows() {
+        for mode in MIXED_ALL_MODES {
+            let (decision, reason) = mixed_preflight(&root, command, *mode);
+            if decision != "ask" || !reason.contains("moai gate-merge") {
+                wrong.push(format!(
+                    "{mode:?} {command:?}: answered {decision:?} {reason:?}"
+                ));
+            }
+        }
+    }
+    mixed_no_wrong_rows(&wrong);
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-3
+#[test]
+fn mixed_line_merge_question_keeps_the_reset_or_clean_warning() {
+    let (_tmp, root) = mixed_repo(true, Some("enforce"));
+    let mut wrong = Vec::new();
+    for (command, earlier) in mixed_reset_or_clean_rows() {
+        for mode in MIXED_ALL_MODES {
+            let (decision, reason) = mixed_preflight(&root, command, *mode);
+            if decision != "ask" || !reason.starts_with(earlier) {
+                wrong.push(format!(
+                    "{mode:?} {command:?}: answered {decision:?} {reason:?}"
+                ));
+            }
+        }
+    }
+    mixed_no_wrong_rows(&wrong);
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-4
+#[test]
+fn mixed_line_merge_is_recorded_in_observe_after_a_force_push() {
+    mixed_check_observed(&mixed_force_push_rows(), MIXED_PROMPTING_MODES);
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-5
+#[test]
+fn mixed_line_merge_is_added_to_the_force_push_question() {
+    let (_tmp, root) = mixed_repo(true, Some("enforce"));
+    let mut wrong = Vec::new();
+    for (command, earlier) in mixed_force_push_rows() {
+        for mode in MIXED_PROMPTING_MODES {
+            let (decision, reason) = mixed_preflight(&root, command, *mode);
+            if decision != "ask"
+                || !reason.starts_with(earlier)
+                || !reason.contains("moai gate-merge")
+            {
+                wrong.push(format!(
+                    "{mode:?} {command:?}: answered {decision:?} {reason:?}"
+                ));
+            }
+        }
+    }
+    mixed_no_wrong_rows(&wrong);
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-6
+#[test]
+fn mixed_line_without_an_applying_merge_answers_as_before() {
+    let reset_or_clean = mixed_reset_or_clean_rows();
+    let force_push = mixed_force_push_rows();
+    let no_merge = [
+        (
+            "git reset --hard && gh pr view 5",
+            mixed_earlier_sentence("git reset --hard"),
+        ),
+        (
+            "git clean -fd && echo gh pr merge 5",
+            mixed_earlier_sentence("git clean -fd"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    // The rule is off, or the work tree is no MoAI project.
+    for (moai, setting) in [(true, "off"), (false, "observe"), (false, "enforce")] {
+        let (_tmp, root) = mixed_repo(moai, Some(setting));
+        let label = format!("moai={moai} {setting}");
+        mixed_check_as_before(&label, &root, &reset_or_clean, MIXED_ALL_MODES, &mut wrong);
+        mixed_check_as_before(
+            &label,
+            &root,
+            &force_push,
+            MIXED_PROMPTING_MODES,
+            &mut wrong,
+        );
+    }
+    // The line runs no direct merge.
+    for setting in ["observe", "enforce"] {
+        let (_tmp, root) = mixed_repo(true, Some(setting));
+        let label = format!("no merge {setting}");
+        mixed_check_as_before(&label, &root, &no_merge, MIXED_ALL_MODES, &mut wrong);
+    }
+    // The log cannot be appended: a plain file stands where the engine makes its receipts folder.
+    // A control project shows first that this is the folder the log is written under.
+    let (_control_tmp, control) = mixed_repo(true, None);
+    mixed_preflight(&control, "gh pr merge 987654", None);
+    assert!(
+        moai_cli::state_root::path(&control, "receipts/hook-engine.jsonl").is_file(),
+        "the engine log is not where this test blocks it"
+    );
+    for setting in MIXED_OBSERVE {
+        let (_tmp, root) = mixed_repo(true, *setting);
+        let receipts = moai_cli::state_root::path(&root, "receipts");
+        fs::write(&receipts, "in the way").unwrap();
+        let label = format!("unwritable log {setting:?}");
+        mixed_check_as_before(&label, &root, &reset_or_clean, MIXED_ALL_MODES, &mut wrong);
+        mixed_check_as_before(
+            &label,
+            &root,
+            &force_push,
+            MIXED_PROMPTING_MODES,
+            &mut wrong,
+        );
+        assert_eq!(
+            fs::read_to_string(&receipts).unwrap(),
+            "in the way",
+            "{label}"
+        );
+    }
+    mixed_no_wrong_rows(&wrong);
+}
+
+/// SPEC-20261201-merge-confirm-same-line AC-7
+#[test]
+fn mixed_line_merge_writes_nothing_for_a_refused_line() {
+    const BYPASS: Option<&str> = Some("bypassPermissions");
+    let mut wrong = Vec::new();
+    for setting in ["observe", "enforce"] {
+        let (_tmp, root) = mixed_repo(true, Some(setting));
+        // (the line with the merge, the same line without it, the permission mode)
+        for (command, without, mode) in [
+            (
+                "git push -f origin main && gh pr merge 987654",
+                "git push -f origin main",
+                Some("default"),
+            ),
+            (
+                "git push -f origin main && gh pr merge 987654",
+                "git push -f origin main",
+                BYPASS,
+            ),
+            (
+                "git push -f origin feature && gh pr merge 987654",
+                "git push -f origin feature",
+                BYPASS,
+            ),
+        ] {
+            let today = mixed_preflight(&root, without, mode);
+            assert_eq!(today.0, "deny", "{setting} {mode:?} {without}: {}", today.1);
+            let answer = mixed_preflight(&root, command, mode);
+            if answer != today {
+                wrong.push(format!(
+                    "{setting} {mode:?} {command:?}: answered {answer:?}, not {today:?}"
+                ));
+            }
+        }
+        let lines = mixed_merge_lines(&root);
+        if !lines.is_empty() {
+            wrong.push(format!("{setting}: merge_confirm lines {lines:?}"));
+        }
+    }
+    mixed_no_wrong_rows(&wrong);
+}
+
 // ---- SPEC-20261125-preflight-safe-force-push: two force pushes that overwrite nothing ----------
 
 /// A temporary work tree `repo` (a real `git init`, so remote names resolve) next to a bare
