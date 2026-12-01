@@ -28,6 +28,14 @@
 //! `AGENTS.local.md` is left to move, it is offered `remove-originals` alone, or nothing when a
 //! text is not whole in its CLAUDE file or a CLAUDE file still names `@AGENTS.md`.
 //!
+//! While the root `CLAUDE.md` is a Go-generation instruction file the update preview asks nothing
+//! here (the `claude-md` step decides about that file), and the direct commands get at most one
+//! pick: `remove-originals` when its plan is ready, else `move` while a CLAUDE file imports an
+//! original; every other pick is held. That `move` runs no generation writer and writes no managed
+//! block, which would end the proof that the file is a Go-generation one: it copies the two texts
+//! and removes the import lines, and it is blocked while `AGENTS.md` holds MoAI's managed section,
+//! whose text would then load nowhere.
+//!
 //! The revert of a `move` that removed import lines is refused, writing nothing, while an original
 //! one of those lines would import again is missing; it names the removal receipt to revert first.
 
@@ -54,6 +62,13 @@ const MOVE_EFFECT: &str = "write the managed section into CLAUDE.md, copy the te
      way they are deleted. Where a CLAUDE file imports one of them, a text its CLAUDE file already \
      holds whole is not copied again, and the lines that hold only such imports are removed after \
      the text is in place (the preview lists each file and line)";
+/// What `move` does beside a Go-generation `CLAUDE.md`.
+const GO_MOVE_EFFECT: &str = "copy the text you wrote in AGENTS.md into CLAUDE.md and the text \
+     you wrote in AGENTS.local.md into CLAUDE.local.md, each only when its CLAUDE file does not \
+     hold it whole, then remove the lines that hold only imports of them (the preview lists each \
+     file and line); no managed section is written and no generation runs, so the claude-md step \
+     still asks about CLAUDE.md, and both originals stay unchanged unless you pick \
+     remove-originals after the move, the one way they are deleted";
 const REMOVE_EFFECT: &str = "delete the original AGENTS.md and AGENTS.local.md, whose text is \
      already in CLAUDE.md and CLAUDE.local.md; all or none are deleted, their bytes and modes stay \
      in the receipt of this pick and agents-merge-revert writes them back; a tracked AGENTS.md \
@@ -162,7 +177,8 @@ impl State {
         let imports = imports::Survey::read(root);
         let past_import = imports.importing();
         let mut merged = Vec::new();
-        // `offer` has asked about a Go-generation `CLAUDE.md` before it reads the state.
+        // `offer` reads the state of a project with a Go-generation `CLAUDE.md` only for its
+        // `move`, which takes these plans, so none of them is held.
         let mut plan = |kind: Kind, wanted: bool| -> Result<Option<Value>> {
             if !wanted {
                 return Ok(None);
@@ -244,6 +260,7 @@ impl State {
 /// One pick as the preview shows it.
 struct Candidate {
     pick: Pick,
+    effect: &'static str,
     blocked: Vec<Value>,
     plan_digest: String,
     writes: Vec<String>,
@@ -268,7 +285,7 @@ impl Candidate {
             "recommended": self.pick == Pick::Move,
             "state": self.state(),
             "blocked": self.blocked,
-            "effect": self.pick.effect(),
+            "effect": self.effect,
             "plan_digest": self.plan_digest,
             "writes": self.writes,
             "deletes": self.deletes,
@@ -286,10 +303,16 @@ const PERSONAL_TEXT: &str = "personal-text";
 /// ever undone.
 const LEGACY_IMPORT_PART: &str = "import-line";
 
-/// `move` or `leave` as the preview shows it; `remove-originals` has its own [`removal_candidate`].
-fn candidate(st: &State, request: &GenerationRequest, pick: Pick) -> Result<Candidate> {
+/// `move` or `leave` as the preview shows it; `remove-originals` has its own [`removal_choice`].
+/// `request` is `None` for the `move` beside a Go-generation `CLAUDE.md`, which plans nothing with
+/// the generation writer.
+fn candidate(st: &State, request: Option<&GenerationRequest>, pick: Pick) -> Result<Candidate> {
     let mut c = Candidate {
         pick,
+        effect: match request {
+            Some(_) => pick.effect(),
+            None => GO_MOVE_EFFECT,
+        },
         blocked: Vec::new(),
         plan_digest: String::new(),
         writes: Vec::new(),
@@ -303,9 +326,16 @@ fn candidate(st: &State, request: &GenerationRequest, pick: Pick) -> Result<Cand
             bound.push(plan["plan_digest"].clone());
         }
     } else {
-        block_part(st, request, &mut c, &mut bound);
+        if let Some(request) = request {
+            block_part(st, request, &mut c, &mut bound);
+        }
         if st.has_agents {
-            engine_part(AGENTS_TEXT, &st.guidance, &mut c, &mut bound);
+            let unwritten = request.is_none().then(|| unwritten_section(&st.root));
+            match unwritten.flatten() {
+                // No text part then: its note about the section says the generation writes it.
+                Some(reason) => c.blocked.push(reason),
+                None => engine_part(AGENTS_TEXT, &st.guidance, &mut c, &mut bound),
+            }
         }
         if st.has_local {
             engine_part(PERSONAL_TEXT, &st.local, &mut c, &mut bound);
@@ -323,6 +353,20 @@ fn candidate(st: &State, request: &GenerationRequest, pick: Pick) -> Result<Cand
         "bound": bound,
     }))?;
     Ok(c)
+}
+
+/// Why a `move` that writes no managed section is blocked by the one in `AGENTS.md`: once its
+/// import is gone, that text would load nowhere.
+fn unwritten_section(root: &Path) -> Option<Value> {
+    let bytes = read_checked(root, LEGACY_TARGET).ok()??;
+    let (begin, _) = crate::agents::markers(crate::agents::AGENTS_SECTION, "html");
+    String::from_utf8_lossy(&bytes).contains(&begin).then(|| {
+        json!({"part": AGENTS_TEXT, "reason": format!(
+            "{LEGACY_TARGET} holds MoAI's managed section, and a move beside a Go-generation \
+             {GUIDANCE_TARGET} writes no managed section, so that text would load nowhere; take \
+             the section out of that file and preview again"
+        )})
+    })
 }
 
 /// The generation writer's part: the plan of the whole generation request with the pick in it.
@@ -460,15 +504,65 @@ fn removal_choice(root: &Path, plan: &originals::Plan) -> Result<Value> {
     }))
 }
 
+/// The offer of `remove-originals` alone, from a plan that found every text in its CLAUDE file.
+fn originals_offer(root: &Path, plan: &originals::Plan, hidden: Vec<String>) -> Result<Value> {
+    let choice = removal_choice(root, plan)?;
+    Ok(json!({
+        "project": root.display().to_string(),
+        "offer": "originals",
+        "reason": "the text of the originals is in the CLAUDE files; remove-originals \
+                   deletes AGENTS.md and AGENTS.local.md and keeps their bytes in the \
+                   receipt",
+        "warnings": hidden.into_iter().chain(plan.warnings.iter().cloned()).collect::<Vec<_>>(),
+        "choices": [choice],
+    }))
+}
+
+/// The answer for a pick that is held beside a Go-generation `CLAUDE.md`.
+fn held_offer(root: &Path, warnings: &[String]) -> Value {
+    json!({
+        "project": root.display().to_string(),
+        "offer": "claude-md",
+        "reason": HELD_BY_CLAUDE_MD,
+        "warnings": warnings,
+        "choices": [],
+    })
+}
+
+/// The offer beside a Go-generation `CLAUDE.md`, which only the direct commands ask for
+/// (SPEC-20261201-agents-only-move REQ-9): `remove-originals` alone when its plan is ready, else
+/// `move` alone while a CLAUDE file imports an original, else the held answer. `beside_go` marks
+/// an offer of a pick: every other pick stays held. No generation request is needed.
+fn offer_beside_go_file(root: &Path, hidden: Vec<String>) -> Result<Value> {
+    let mut offered = if let originals::Planned::Ready(plan) = originals::plan(root) {
+        originals_offer(root, &plan, hidden)?
+    } else if imports::Survey::read(root).importing() {
+        let st = State::read(root)?;
+        let choice = candidate(&st, None, Pick::Move)?.to_json();
+        json!({
+            "project": root.display().to_string(),
+            "offer": "picks",
+            "reason": "a CLAUDE file imports an original; pick move",
+            "warnings": hidden.into_iter().chain(st.shadow_warnings()).collect::<Vec<_>>(),
+            "choices": [choice],
+        })
+    } else {
+        return Ok(held_offer(root, &hidden));
+    };
+    offered["beside_go"] = json!(true);
+    Ok(offered)
+}
+
 /// The preview of the picks of a project. Writes nothing. `request` builds the generation request
 /// the writer plans with; it is called only when `move` and `leave` are offered.
 ///
 /// `offer` is `claude-md` (the root `CLAUDE.md` is a Go-generation instruction file, which the
-/// `claude-md` step of the update preview decides about), `none` (no `AGENTS.md` and no
-/// `AGENTS.local.md`), `settled` (nothing left to pick), `unavailable` (the request cannot be
-/// built, so the writer cannot be planned), `originals` (the text is in the CLAUDE files;
-/// `choices` holds `remove-originals` alone) or `picks`, which carries `choices` in the order
-/// `move`, `leave` and the shadow `warnings`.
+/// `claude-md` step of the update preview decides about, and no pick is open beside it), `none`
+/// (no `AGENTS.md` and no `AGENTS.local.md`), `settled` (nothing left to pick), `unavailable` (the
+/// request cannot be built, so the writer cannot be planned), `originals` (the text is in the
+/// CLAUDE files; `choices` holds `remove-originals` alone) or `picks`, which carries `choices` in
+/// the order `move`, `leave` and the shadow `warnings`. Beside a Go-generation file `picks` holds
+/// `move` alone (see [`offer_beside_go_file`]); the update preview does not ask then.
 pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -> Result<Value> {
     let project = root.display().to_string();
     // The first CLAUDE file of the project hides `AGENTS.md` and `.claude/AGENTS.md` from Claude
@@ -485,9 +579,9 @@ pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -
             "choices": [],
         }))
     };
-    // Before anything reads the files: an import line of that file is no finished pick.
+    // Asked first: beside a Go-generation file the rules below do not apply.
     if held_by_claude_md(root) {
-        return other("claude-md", HELD_BY_CLAUDE_MD);
+        return offer_beside_go_file(root, hidden);
     }
     if !exists(root, LEGACY_TARGET) && !exists(root, LOCAL) {
         return other(
@@ -500,18 +594,7 @@ pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -
         // Nothing is left to move. The originals may go when every text of theirs is whole in its
         // CLAUDE file; otherwise nothing is offered.
         return match originals::plan(root) {
-            originals::Planned::Ready(plan) => {
-                let choice = removal_choice(root, &plan)?;
-                Ok(json!({
-                    "project": project,
-                    "offer": "originals",
-                    "reason": "the text of the originals is in the CLAUDE files; remove-originals \
-                               deletes AGENTS.md and AGENTS.local.md and keeps their bytes in the \
-                               receipt",
-                    "warnings": hidden.into_iter().chain(plan.warnings.iter().cloned()).collect::<Vec<_>>(),
-                    "choices": [choice],
-                }))
-            }
+            originals::Planned::Ready(plan) => originals_offer(root, &plan, hidden),
             originals::Planned::Refused(_) => other("settled", &reason),
         };
     }
@@ -521,7 +604,7 @@ pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -
     };
     let choices: Vec<Value> = [Pick::Move, Pick::Leave]
         .into_iter()
-        .map(|p| candidate(&st, &request, p).map(|c| c.to_json()))
+        .map(|p| candidate(&st, Some(&request), p).map(|c| c.to_json()))
         .collect::<Result<_>>()?;
     Ok(json!({
         "project": project,
@@ -539,7 +622,16 @@ fn plan_with(
     pick: Pick,
     request: impl FnOnce() -> Result<GenerationRequest>,
 ) -> Result<Value> {
-    let offered = offer(root, request)?;
+    let mut offered = offer(root, request)?;
+    // Beside a Go-generation file every pick that is not offered keeps the held answer.
+    let open = offered["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|c| c["id"] == pick.id());
+    if offered["beside_go"] == true && !open {
+        offered = held_offer(root, &[]);
+    }
     let none = |state: &str, reason: &Value| -> Result<Value> {
         Ok(json!({
             "project": offered["project"],
@@ -684,15 +776,23 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
     }
     let pick = Pick::parse(pick)?;
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
+    // Asked once, before the first part writes: the text a move copies into `CLAUDE.md` may hold
+    // a marker that proof reads. A move beside a Go-generation file runs no generation writer, so
+    // no request is built for it (SPEC-20261201-agents-only-move REQ-10).
+    let go_file = held_by_claude_md(&root);
+    let request = (!go_file).then(|| crate::project_update::rebuilt_request(&root));
+    let planned = plan_with(&root, pick, || {
+        request
+            .clone()
+            .unwrap_or_else(|| Err("no generation request was built".into()))
+    })?;
     // Asked before the digest, so a digest of an earlier preview gets the same answer.
-    if held_by_claude_md(&root) {
+    if planned["offer"] == "claude-md" {
         return Err(format!(
             "the pick {} is refused: {HELD_BY_CLAUDE_MD}; nothing was written",
             pick.id()
         ));
     }
-    let request = crate::project_update::rebuilt_request(&root);
-    let planned = plan_with(&root, pick, || request.clone())?;
     if planned["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan; re-preview required".into());
     }
@@ -718,11 +818,11 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
             "warnings": planned["shadow_warnings"],
         }));
     }
-    // `remove-originals` plans nothing with the generation writer.
-    let request = if pick == Pick::RemoveOriginals {
-        None
-    } else {
-        Some(request?)
+    // `remove-originals` plans nothing with the generation writer, and neither does a move beside
+    // a Go-generation file: no request.
+    let request = match request {
+        Some(request) if pick == Pick::Move => Some(request?),
+        _ => None,
     };
     // SPEC-20261127-home-write-check REQ-32: the pick receipt below is the first change, so a
     // switched receipt store is asked about here when the block part of `run_parts` would write
@@ -754,21 +854,8 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
     let mut writes: Vec<String> = Vec::new();
     let mut deletes: Vec<String> = Vec::new();
     let mut parts_out: Vec<Value> = Vec::new();
-    let outcome = match &request {
-        Some(request) => removals_of(&planned).and_then(|removals| {
-            run_parts(
-                &root,
-                pick,
-                request,
-                removals.as_deref(),
-                permission,
-                &mut receipt,
-                &dir,
-                &mut writes,
-                &mut parts_out,
-            )
-        }),
-        None => run_removal(
+    let outcome = if pick == Pick::RemoveOriginals {
+        run_removal(
             &root,
             plan_digest,
             &mut receipt,
@@ -777,7 +864,21 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
             &mut deletes,
             &mut parts_out,
             &mut |_| Ok(()),
-        ),
+        )
+    } else {
+        removals_of(&planned).and_then(|removals| {
+            run_parts(
+                &root,
+                pick,
+                request.as_ref(),
+                removals.as_deref(),
+                permission,
+                &mut receipt,
+                &dir,
+                &mut writes,
+                &mut parts_out,
+            )
+        })
     };
     if let Err(e) = outcome {
         return Err(fail_with_rollback(&root, &dir, &mut receipt, e, permission));
@@ -868,7 +969,7 @@ fn fail_with_rollback(
 fn run_parts(
     root: &Path,
     pick: Pick,
-    request: &GenerationRequest,
+    request: Option<&GenerationRequest>,
     removals: Option<&[imports::Removal]>,
     permission: &str,
     receipt: &mut PickReceipt,
@@ -876,36 +977,40 @@ fn run_parts(
     writes: &mut Vec<String>,
     parts_out: &mut Vec<Value>,
 ) -> Result<()> {
-    // 1. The managed block, through the generation writer with the pick in its request.
-    let mut picked = request.clone();
-    picked.picks = vec![pick.id().to_string()];
-    let _carried = crate::agents::CarriedByPicks::hold();
-    let plan = generation::generation_plan(root, picked)?;
-    if let Some(f) = plan.files.iter().find(|f| f.action == "conflict") {
-        return Err(format!(
-            "failed at {BLOCK}: conflict in {}: {}",
-            f.path,
-            f.detail.as_deref().unwrap_or("review required")
-        ));
-    }
-    if plan.files.iter().any(|f| f.action != "unchanged") {
-        let out = generation::generation_apply(root, plan.clone(), &plan.plan_digest, permission)
-            .map_err(|e| format!("failed at {BLOCK}: {e}"))?;
-        let written: Vec<String> = paths_of(&out["files_created"])
-            .chain(paths_of(&out["files_merged"]))
-            .collect();
-        let receipts: Vec<String> = ["agents_receipt", "receipt"]
-            .iter()
-            .filter_map(|k| out[*k].as_str().map(String::from))
-            .collect();
-        writes.append(&mut written.clone());
-        receipt.parts.push(PartRecord {
-            part: BLOCK.into(),
-            receipts: receipts.clone(),
-            ..PartRecord::default()
-        });
-        save(dir, receipt)?;
-        parts_out.push(json!({"part": BLOCK, "writes": written, "receipts": receipts}));
+    // 1. The managed block, through the generation writer with the pick in its request. No
+    // request: the move beside a Go-generation file, which writes no block.
+    if let Some(request) = request {
+        let mut picked = request.clone();
+        picked.picks = vec![pick.id().to_string()];
+        let _carried = crate::agents::CarriedByPicks::hold();
+        let plan = generation::generation_plan(root, picked)?;
+        if let Some(f) = plan.files.iter().find(|f| f.action == "conflict") {
+            return Err(format!(
+                "failed at {BLOCK}: conflict in {}: {}",
+                f.path,
+                f.detail.as_deref().unwrap_or("review required")
+            ));
+        }
+        if plan.files.iter().any(|f| f.action != "unchanged") {
+            let out =
+                generation::generation_apply(root, plan.clone(), &plan.plan_digest, permission)
+                    .map_err(|e| format!("failed at {BLOCK}: {e}"))?;
+            let written: Vec<String> = paths_of(&out["files_created"])
+                .chain(paths_of(&out["files_merged"]))
+                .collect();
+            let receipts: Vec<String> = ["agents_receipt", "receipt"]
+                .iter()
+                .filter_map(|k| out[*k].as_str().map(String::from))
+                .collect();
+            writes.append(&mut written.clone());
+            receipt.parts.push(PartRecord {
+                part: BLOCK.into(),
+                receipts: receipts.clone(),
+                ..PartRecord::default()
+            });
+            save(dir, receipt)?;
+            parts_out.push(json!({"part": BLOCK, "writes": written, "receipts": receipts}));
+        }
     }
     // 2. and 3. The text merges, each from a plan made after the part before it wrote.
     let past_import = removals.is_some();

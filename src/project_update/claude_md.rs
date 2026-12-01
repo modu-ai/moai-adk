@@ -390,6 +390,7 @@ fn compose(project: &Path, keep: &[String]) -> Result<Composed, String> {
     match &fresh {
         Ok(fresh) => {
             let composer = Composer {
+                root: &root,
                 sources: &preview.sources,
                 readings: &readings,
                 moved: &moved,
@@ -946,6 +947,8 @@ impl Resulting<'_> {
 }
 
 struct Composer<'a> {
+    /// The canonical project folder.
+    root: &'a Path,
     sources: &'a [Source],
     readings: &'a [Reading<'a>],
     moved: &'a [String],
@@ -955,10 +958,10 @@ struct Composer<'a> {
 
 impl<'a> Composer<'a> {
     /// `head` followed by the hunks picked for `to` in source order, one blank line before each.
-    /// A line that imports a moved file (in its source, or where it would now stand), a line that
-    /// holds a Go curator start or end marker and a line that holds a managed-block marker (also
-    /// inside a code block, where the markers are found as well) are left out; blank lines at a
-    /// hunk's ends are dropped.
+    /// A line that imports a moved file or a root original (in its source, or where it would now
+    /// stand), a line that holds a Go curator start or end marker and a line that holds a
+    /// managed-block marker (also inside a code block, where the markers are found as well) are
+    /// left out; blank lines at a hunk's ends are dropped.
     fn file(&self, path: &'static str, head: &'a str, to: Destination) -> Resulting<'a> {
         let head: Vec<&str> = head.lines().collect();
         let mut fence = Fence::default();
@@ -987,7 +990,8 @@ impl<'a> Composer<'a> {
                 } else if holds_block_marker(line) {
                     Some(BLOCK_MARKER)
                 } else if !(reading.code[n - 1] && code_here)
-                    && imports_moved(line, source, self.moved)
+                    && (imports_moved(line, source, self.moved)
+                        || agents_local_merge::line_imports_an_original(line, source, self.root))
                 {
                     Some(IMPORTS_MOVED)
                 } else {
@@ -1142,7 +1146,7 @@ fn compare(
 }
 
 /// The 1-based numbers of the lines that are absent from `known`, outside the `moai-workflow`
-/// managed block and no Go curator marker line.
+/// managed block and neither a Go curator marker line nor a marker line of a merged block.
 fn project_lines(text: &str, known: &HashSet<&str>) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().collect();
     let block = managed_block_lines(&lines);
@@ -1150,7 +1154,10 @@ fn project_lines(text: &str, known: &HashSet<&str>) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(i, line)| {
-            !block.contains(i) && !is_curator_marker_line(line) && !known.contains(*line)
+            !block.contains(i)
+                && !is_curator_marker_line(line)
+                && !agents_local_merge::is_merge_marker_line(line)
+                && !known.contains(*line)
         })
         .map(|(i, _)| i + 1)
         .collect()

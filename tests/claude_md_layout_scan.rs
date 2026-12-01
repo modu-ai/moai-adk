@@ -377,6 +377,9 @@ const EXCEPTIONS: &[Row] = &[
     row(PICKS, r#""no AGENTS.md and no AGENTS.local.md in this project""#, MOVE),
     row(PICKS, "deletes AGENTS.md and AGENTS.local.md and keeps their bytes in the", MOVE),
     row(PICKS, "the project holds AGENTS.md or AGENTS.local.md; pick move or leave", MOVE),
+    row(PICKS, "copy the text you wrote in AGENTS.md into CLAUDE.md", MOVE),
+    row(PICKS, "you wrote in AGENTS.local.md into CLAUDE.local.md, each only when", MOVE),
+    row(PICKS, "{LEGACY_TARGET} holds MoAI's managed section", GUARD),
 
     row(CLAUDE_RS, r#"const AGENTS_FILES: [&str; 2] = ["AGENTS.md", ".claude/AGENTS.md"];"#, READ),
     row(CLAUDE_RS, r#"t.ends_with("AGENTS.md")"#, READ),

@@ -39,6 +39,9 @@
 //! lines that hold only such imports (`imports`). A receipt that an earlier build wrote for the retired
 //! pick `import` (a `moai:merged-import` block holding one `@AGENTS.md` line, under the receipt
 //! prefix `agents-import-`) is still undone by [`revert_legacy_import`]; nothing writes one.
+//!
+//! While the root `CLAUDE.md` is a Go-generation instruction file the plain merge is held; the
+//! direct commands open a pick only where [`picks`] offers it beside such a file.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -69,6 +72,9 @@ pub const GUIDANCE_END: &str = "<!-- /moai:merged-agents -->";
 const GUIDANCE_PREFIX: &str = "agents-md-migrate-";
 /// The receipt prefix of the retired pick `import`: such a receipt is only ever undone.
 const LEGACY_IMPORT_PREFIX: &str = "agents-import-";
+/// The marker lines of the block that pick wrote; nothing writes them any more.
+const LEGACY_IMPORT_BEGIN: &str = "<!-- moai:merged-import sha256=";
+const LEGACY_IMPORT_END: &str = "<!-- /moai:merged-import -->";
 /// The start of this generation's managed-section markers (`agents.rs`); a source that holds it
 /// would be read as a second managed section.
 const MANAGED_MARKER: &str = "<!-- moai:managed";
@@ -444,6 +450,35 @@ pub(crate) fn secret_kind(line: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// `true` when `line`, a line of the project file `rel`, imports a root original of the project at
+/// `root` (`imports`), read from the folder of `rel` or from the root folder, where a line kept
+/// from `rel` would stand. Whether that original is still there does not matter.
+pub(crate) fn line_imports_an_original(line: &str, rel: &str, root: &Path) -> bool {
+    [rel, GUIDANCE_TARGET]
+        .iter()
+        .any(|rel| !imports::find(line, rel, root, &imports::ORIGINALS).is_empty())
+}
+
+/// `true` when `line` is one marker line of a merged block and nothing else: the start line with
+/// its sha256 or the end line, of either kind or of the retired pick `import`. A line that only
+/// mentions a marker is none.
+pub(crate) fn is_merge_marker_line(line: &str) -> bool {
+    let line = line.trim();
+    [
+        (BEGIN, END),
+        (GUIDANCE_BEGIN, GUIDANCE_END),
+        (LEGACY_IMPORT_BEGIN, LEGACY_IMPORT_END),
+    ]
+    .into_iter()
+    .any(|(begin, end)| {
+        line == end
+            || line
+                .strip_prefix(begin)
+                .and_then(|rest| rest.strip_suffix(BEGIN_TAIL))
+                .is_some_and(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
 }
 
 /// `true` when `text` imports `AGENTS.md` the way Claude Code reads an import: a word `@AGENTS.md`
@@ -1426,11 +1461,12 @@ fn clone_found(found: &Found) -> Found {
     }
 }
 
-/// Why no pick and no merge is offered or applied while the root `CLAUDE.md` is a Go-generation
-/// instruction file.
+/// Why a pick or a merge is held while the root `CLAUDE.md` is a Go-generation instruction file:
+/// every merge, every pick of the update preview, and each pick of the direct commands that
+/// `picks` does not offer beside such a file.
 pub(crate) const HELD_BY_CLAUDE_MD: &str = "the root CLAUDE.md is a Go-generation instruction \
-     file: the claude-md step of project-update-plan decides what happens to it, so no pick and no \
-     merge is offered or applied";
+     file: the claude-md step of project-update-plan decides what happens to it, so this pick or \
+     merge is held";
 
 /// `true` while the root `CLAUDE.md` is a Go-generation instruction file. The public previews and
 /// applies ask this before they start. A pick that has started does not ask again between its
@@ -1979,6 +2015,62 @@ mod tests {
     /// The text a block came out of, and how many lines the block held.
     fn removed(text: &str, b: &str, e: &str) -> Option<(String, usize)> {
         remove_block(text, b, e).map(|r| (r.joined, r.lines))
+    }
+
+    #[test]
+    fn only_an_exact_merge_marker_line_is_a_marker() {
+        let sha = "a".repeat(64);
+        for begin in [BEGIN, GUIDANCE_BEGIN, LEGACY_IMPORT_BEGIN] {
+            let line = format!("{begin}{sha}{BEGIN_TAIL}");
+            assert!(is_merge_marker_line(&line), "{line:?}");
+            assert!(is_merge_marker_line(&format!("  {line}  ")), "{line:?}");
+            for other in [
+                format!("{begin}{}{BEGIN_TAIL}", &sha[1..]),
+                format!("{begin}{sha}0{BEGIN_TAIL}"),
+                format!("{begin}{}{BEGIN_TAIL}", "z".repeat(64)),
+                format!("{line} text"),
+                format!("text {line}"),
+            ] {
+                assert!(!is_merge_marker_line(&other), "{other:?}");
+            }
+        }
+        for end in [END, GUIDANCE_END, LEGACY_IMPORT_END] {
+            assert!(is_merge_marker_line(end), "{end:?}");
+            assert!(!is_merge_marker_line(&format!("{end} text")), "{end:?}");
+            assert!(!is_merge_marker_line(&format!("text {end}")), "{end:?}");
+        }
+        assert!(!is_merge_marker_line(
+            "<!-- moai:merged-agents is only mentioned -->"
+        ));
+    }
+
+    /// The `claude-md` preview asks this about a line after the original may be gone.
+    #[test]
+    fn a_line_imports_an_original_whether_or_not_the_file_is_there() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        for (line, rel) in [
+            (format!("@{}/AGENTS.md", root.display()), "CLAUDE.md"),
+            (
+                format!("see @{}/AGENTS.local.md here", root.display()),
+                "CLAUDE.local.md",
+            ),
+            ("@../AGENTS.md".to_string(), ".claude/CLAUDE.md"),
+            // Read from the root folder, where the line would stand once kept.
+            ("@AGENTS.md".to_string(), ".claude/CLAUDE.md"),
+        ] {
+            assert!(line_imports_an_original(&line, rel, &root), "{line:?}");
+        }
+        for line in [
+            format!("@{}/docs/AGENTS.md", root.display()),
+            "`@AGENTS.md`".to_string(),
+            "@docs/AGENTS.md".to_string(),
+        ] {
+            assert!(
+                !line_imports_an_original(&line, "CLAUDE.md", &root),
+                "{line:?}"
+            );
+        }
     }
 
     #[test]

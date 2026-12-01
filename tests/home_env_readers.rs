@@ -150,6 +150,12 @@ const ADAPTER_CALLS: &[Call] = &[
     ("layout::default_home_root", "src/layout.rs", "plan_cli", 1),
     (
         "layout::environment_home",
+        "src/agents_local_merge/imports.rs",
+        "find",
+        1,
+    ),
+    (
+        "layout::environment_home",
         "src/apply.rs",
         "identity_fields",
         1,
