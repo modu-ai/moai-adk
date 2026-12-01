@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-force-push-anywhere-on-line
 title: "한 줄 어디에 있든 force push 는 force push 로 확인하고 권한 우회에서는 거절해요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-01
+approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 11873 (2026-12-01T04:14:20Z): 'approve at this digest' for revision 2 as committed in 68cc46ebb9, after the pick to keep the refusal in note 11869; revision 1 was approved in note 11829; quoted into this file by the lane that holds the card", digest: "sha256:23cfb112742e41521fde5abadd32dbc21fa4dc65c6aaef036a74bd8b15fb93b9"}
 ---
 
 # 한 줄 어디에 있든 force push 는 force push 로 확인하고 권한 우회에서는 거절해요
