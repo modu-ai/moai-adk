@@ -401,8 +401,10 @@ fn ac8_the_latency_of_an_allowed_and_a_denied_call_is_reported() {
 
 /// A line whose first confirmation is not the force push, with a force push later on the same
 /// line. The hook only reads the text; nothing on the line is executed. With two forced pushes
-/// the first one names the sentence.
-const PUSH_AFTER: [&str; 7] = [
+/// the first one names the sentence. A lease that can only create a ref counts here too: on a
+/// line with several commands no folder is read, so the confirmation asks about it.
+const PUSH_AFTER: [&str; 8] = [
+    "git reset --hard && git push --force-with-lease=refs/heads/feature: origin feature",
     "git reset --hard && git push -f origin feature",
     "git reset --hard HEAD~1; git push --force origin feature",
     "git clean -fd && git push origin +feature",
@@ -421,12 +423,13 @@ const DELETE_AFTER: [&str; 3] = [
 /// bypass mode because it cannot read it; the other modes reach the confirmation.
 const ALIAS_BEFORE_PUSH: &str = "git -c alias.rh='reset --hard' rh && git push -f origin feature";
 /// The force push first on the line: refused in bypass mode before and after.
-const PUSH_FIRST: [&str; 2] = [
+const PUSH_FIRST: [&str; 3] = [
+    "git push --force-with-lease=refs/heads/feature: origin feature && git reset --hard",
     "git push -f origin feature && git reset --hard",
     "git push origin +feature; git clean -fd",
 ];
 /// No forced push on the line, with the words the first confirmation names.
-const NO_FORCE: [(&str, &str); 5] = [
+const NO_FORCE: [(&str, &str); 4] = [
     (
         "git reset --hard && git push --delete origin feature",
         "git reset --hard",
@@ -435,10 +438,6 @@ const NO_FORCE: [(&str, &str); 5] = [
     ("git clean -fd && git status", "forced `git clean`"),
     (
         "git reset --hard && git push origin feature",
-        "git reset --hard",
-    ),
-    (
-        "git reset --hard && git push --force-with-lease=refs/heads/feature: origin feature",
         "git reset --hard",
     ),
 ];
