@@ -86,3 +86,39 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - Q1: 이 작업을 왜 열었나요? → A: HOME 파일 되돌리기 작업 중에 영수증 저장 경로 거절이 다른 철자로 지나가는 것이 측정됐고(원장 노트 12087), 리더가 별도 작업으로 배정했어요.
 - Q2: D-1 은? → A: 원장 노트 12133(리더 기록)에 따르면 사용자가 어디서나 막기를 골랐고 개정 1 을 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
+
+## Result
+
+되돌리기의 경로 검사(`src/apply.rs` 의 `guard_recoverable_path`)가 경로를 이름 부분으로 나눠 `.` 과 빈 부분을 빼고, 막는 폴더와 부분 단위로 대소문자 없이 비교한 다음, 이미 있는 부분마다 디스크가 말하는 폴더 식별값(Unix 는 장치 번호와 inode, 그 밖의 시스템은 정규화한 실제 경로)을 막는 폴더의 값과 비교해요. 링크인 부분은 그대로 두고 `target` 이 거절해요. 섞인 구조의 `project.yaml` 예외는 정리한 경로가 정확히 그 이름일 때만 적용돼요. 막는 폴더의 목록과 거절 문구는 그대로예요.
+
+시험한 디스크: 이 Mac(Darwin 27.2.0, APFS)만이에요. 대소문자와 긴 s 철자가 같은 폴더로 읽히는 것은 이 디스크에서 `ls -di` 와 테스트로 봤어요. 대소문자를 구분하는 디스크, Linux, Windows 는 실행하지 않았어요(not_run).
+
+- AC-1: met — 적힌 명령이 1개 통과(`target/c666/ac1.log`). 처음 RED(`0fde2edc67`)에서는 `./.moai-cli/receipts/kept.json` 이 `reverted` 로 끝나며 실패했어요.
+- AC-2: met — 적힌 명령이 1개 통과. RED 에서 `.MOAI-CLI/receipts/kept.json` 이 되돌려지며 실패했어요.
+- AC-3: met — 적힌 명령이 1개 통과. 이 디스크는 긴 s 를 같은 폴더로 읽어서 RED 에서 `receiptſ` 가 되돌려지며 실패했고, 실행 때 `not_run` 줄이 나오지 않았어요. 그런 디스크가 아니면 이 테스트는 아무것도 확인하지 못해요.
+- AC-4: met — 적힌 명령이 1개 통과. 바꾸기 전에도 통과해요(지금 동작을 지키는 테스트예요).
+- AC-5: met — 적힌 명령이 2개 통과(`recover_guard_blocks_go_and_receipt_paths`, `recover_guard_in_a_moai_state_project`).
+
+### 위험한 경로를 직접 돌린 것
+
+되돌리기가 만든 파일을 지우는 갈래는 영수증 저장 폴더 안의 영수증을 지울 수 있어서, 다섯 번째 테스트 `a_created_file_named_through_another_spelling_is_not_removed` 가 만든 파일의 삭제를 다른 철자로 시킨 영수증을 실제 `moai apply-recover` 로 돌려요. 임시 프로젝트와 임시 HOME 에서 돌고, 거절된 영수증은 영수증도 같이 만든 보통 파일도 지우지 않으며, 철자 없는 같은 영수증은 보통 파일을 지워요. 이 테스트는 검사를 끄면(아래 마지막 뮤턴트) 실패해요. 이 테스트는 SPEC 의 AC 밖에서 더했어요.
+
+### 한계
+
+- 읽지 못하는 부분(권한 없음 등)은 검사가 거절해요. `target` 도 같은 경우를 같은 영수증 처리 전에 거절하므로 이 갈래만 따로 시험하지 못했어요.
+- 8.3 짧은 이름과 끝에 붙은 점·공백(Windows)은 디스크 비교에 기대고, 막는 폴더가 아직 없으면 이름 비교로만 걸러요. 시험하지 않았어요.
+- 검사와 쓰기 사이에 다른 프로세스가 폴더를 바꾸는 경우는 지금처럼 막지 않아요.
+- TDD 잠금은 새 RED 없이 한 번 다시 열었어요: clippy 가 케이스 표의 타입을 너무 복잡하다고 해서 타입 별칭만 도입했어요. 그 뒤 삭제 테스트를 더했어요.
+- 범위 밖 발견: HOME 쪽으로 옮긴 영수증 저장 폴더는 막는 목록에 없어요(코드를 읽어 확인, 실행하지 않음). 후속 카드는 리더가 열었어요.
+
+### 뮤턴트
+
+- guard-mutant: a_path_with_dot_or_empty_parts_into_a_blocked_folder_is_refused | `.` 과 빈 부분을 빼는 필터를 없앰 | exit 100
+- guard-mutant: a_path_in_another_letter_case_into_a_blocked_folder_is_refused | 부분 비교에서 대소문자 무시를 없앰 | exit 100
+- guard-mutant: a_spelling_the_disk_folds_onto_a_blocked_folder_is_refused | 디스크 식별값 비교를 끔 | exit 100
+- guard-mutant: a_path_in_another_letter_case_into_a_blocked_folder_is_refused | 섞인 구조의 `project.yaml` 예외를 대소문자 무시로 넓힘 | exit 100
+- guard-mutant: a_created_file_named_through_another_spelling_is_not_removed | 막는 폴더 검사 전체를 끔 | exit 100
+
+### 영수증과 문서
+
+체크 결과와 `moai check affected --card` 영수증은 READY 노트에 있어요. 문서는 `docs/rust-product-path.md` 의 되돌리기 문장과 `docs/guide/_inbox/SPEC-20261202-receipt-save-path-guard.md` 예요. `tests/areas.toml` 은 새 테스트 파일이 기존 `apply` 영역 이름에 들어가서 바꾸지 않았어요(`test_area_layout` 통과).
