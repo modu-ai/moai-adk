@@ -120,4 +120,29 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-아직 없어요.
+2026-12-01(UTC)에 head `f6c70b5d58`(base `63426a25de`)에서 각 AC 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸어요. 위험 경로는 임시 HOME 을 쓰는 Rust 테스트로만 돌렸어요.
+
+- AC-1: met — `a_refused_home_gets_no_entry_receipt` 1 passed. 고치기 전에는 네 거절 상태 모두에서 HOME 이 바뀌고 stderr 가 비어 실패했어요.
+- AC-2: met — `a_refused_home_keeps_the_entry_answer` 1 passed. 고치기 전에도 통과하는 대조 테스트예요.
+- AC-3: met — `a_refused_home_gets_no_installation_receipt` 1 passed. 고치기 전에는 다섯 모양 모두 영수증이 써졌어요.
+- AC-4: met — `a_refused_home_as_the_working_folder_gets_no_log` 1 passed. 고치기 전에는 다섯 모양 모두 HOME 이 바뀌었어요.
+- AC-5: met — `hooks_run_inside_a_refused_home_leave_it_unchanged` 1 passed. 고치기 전에는 `turn-validation` 이 막고 HOME 의 영수증 로그가 바뀌었어요. `moai hook-receipt` 는 훅으로 돌 때 아무것도 출력하지 않아서, 명령은 종료 0, 빈 stdout, HOME 그대로로 보고 `recorded: false` 는 같은 테스트의 자식 실행이 명령이 부르는 함수(`hooks::receipt`)의 답에서 읽어요.
+- AC-6: met — `a_project_beside_a_refused_home_still_logs` 1 passed. 바깥 프로젝트, HOME 아래(상태 폴더 아래 포함) 프로젝트, 통과하는 HOME, 없는 HOME 을 봐요.
+- AC-7: met — `every_home_root_use_in_product_code_is_classified` 1 passed, 출력 `home-write-scan observe: 0 new-rule lines`.
+- AC-8: met — 91 tests run: 91 passed.
+
+### 뮤턴트
+
+새 테스트마다 새 검사를 빼거나 바꾼 소스에서 테스트가 실패하는 것(exit 100)을 구현 때 봤어요. AC-1·AC-3 은 검사 호출 삭제, AC-2 는 거절을 `expect` 로 바꿈, AC-4·AC-5 는 새 조건 삭제, AC-6 은 조건을 모든 거절 HOME 으로 넓힘이에요. 커밋 전 트리에서 돌렸고 되돌린 뒤 같은 소스인 것을 확인했어요.
+
+### 설계에 적히지 않아 구현에서 정한 것
+
+- "같은 폴더"는 unix 에서 장치 번호와 파일 번호로 비교해요. 경로 글자를 정규화해 비교하면 `/System/Volumes/Data` 를 거친 길에서 거절 HOME 이 써졌어요(바꿔 본 실행이 실패). unix 가 아니면 `worktree_slot::same` 을 써요(안 돌림).
+- 이 검사는 상태 폴더 확인보다 앞이에요. 상태 폴더가 없는 거절 HOME 이 작업 폴더면 기존 사유 대신 새 고정 사유를 답해요.
+- 대소문자가 다른 경로와 데이터 볼륨 경로의 사례는 이 Mac 에서 실행됐어요(Risks 의 대소문자 항목).
+
+### 남은 것
+
+- `src/settings_write.rs` 는 HOME 없이 이 함수를 불러요. 설정 적용 영수증 같은 다른 프로젝트 쪽 쓰기는 D-6 대로 바꾸지 않았어요.
+- HOME 쓰기 스캔의 전환값은 꺼 둔 채예요.
+- Linux 와 Windows 에서는 돌리지 않았어요.
