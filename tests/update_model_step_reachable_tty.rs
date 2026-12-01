@@ -494,9 +494,6 @@ fn write_binding(fx: &Fx, project: &Path, text: &str) {
 fn a_named_key_in_use_is_told_and_not_asked() {
     let fx = installed_like_the_installer();
     let project = git_project(&fx);
-    // The named reads refuse a state folder other users can read (REQ-13); this fixture makes
-    // it with the default mode.
-    set_mode(&moai_cli::home_root::path(&fx.home), 0o700);
     let scope = moai_cli::key_vault::project_scope_in(&project, Some(&fx.home))
         .unwrap()
         .expect("the project is a git work tree");
