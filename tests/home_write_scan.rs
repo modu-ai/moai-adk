@@ -38,22 +38,32 @@
 //!
 //! The later rules. A use that only they count is held by a line of their own tables,
 //! `LATER_CALL_ROWS` and `LATER_JOIN_ROWS`, which hold the class rules of the rows; no row or call
-//! table line holds it, so the judgements above are those of the earlier uses alone.
+//! table line holds it, so the judgements above are those of the earlier uses alone. A listed
+//! function is one of `RESOLVER_CALLS` or of the later list, `LATER_RESOLVER_CALLS`.
 //!
-//! - Values: a function of `RESOLVER_CALLS` named bare, in the defining file and in a file that
-//!   imports it, after `return`, before `as` or as the whole body of a closure, and, in a function
-//!   that binds the name, as a value outside every block of a binding of it. Inside such a block,
-//!   also before the binding, the name is the local value.
+//! - Resolver lines: a function that a line of any of the four tables classes `Resolver` is
+//!   listed, else it is a line.
+//! - Forwarders: every use of a function of `LATER_RESOLVER_CALLS`, spelled as a resolver call or
+//!   as one of the values below. A module that re-exports such a function under its name has an
+//!   entry of its own.
+//! - Values: a listed function named bare, in the defining file and in a file that imports it,
+//!   after `return`, before `as` or as the whole body of a closure, and, in a function that binds
+//!   the name, as a value outside every block of a binding of it. Inside such a block, also before
+//!   the binding, the name is the local value.
 //! - Aliases: a join onto a value whose name holds `home`, which the earlier rules do not count,
-//!   with an argument that names a `const` or `static` whose value spells the state folder, itself
-//!   or through other constants, or a `let` name of the same function bound to one. A name is that
-//!   of the function, else of the module, else of an import of the file.
+//!   with an argument that names a `const` or `static` whose value spells the state folder or is a
+//!   path to a name of `FOLDER_NAMES`, itself or through other constants, or a `let` name of the
+//!   same function bound to one or to such a path. A name is that of the function, else of the
+//!   module, else of an import of the file; a name of `FOLDER_NAMES` counts wherever it is
+//!   defined.
 //!
 //! Not seen:
 //!
-//! - a caller of a function that only hands on a path a listed resolver returned;
-//! - a function brought in under another name or by a glob import, and a listed function spelled
-//!   through a type name other than `Self`;
+//! - a caller of a function that hands on a path a listed resolver returned and that no table line
+//!   classes `Resolver`;
+//! - a function brought in under another name or by a glob import, a function reached through a
+//!   re-export that has no list entry of its own, and a listed function spelled through a type
+//!   name other than `Self`;
 //! - a listed function named bare anywhere else: as a value only after `(`, `,`, `=`, `[`, `&`,
 //!   `:`, `{`, `;`, `}` or `=>` and before `)`, `,`, `;`, `]` or `}`, besides the three forms of
 //!   the later rule;
@@ -63,10 +73,10 @@
 //!   builder that it did not make itself with `let` or in one chain;
 //! - a join onto a value whose name has no `home` in it and a join at the end of a longer chain
 //!   (`Path::new(home).as_ref()`);
-//! - a state folder alias that is a constant brought in under another name, by a glob import or
-//!   through a re-export, a constant named through a type other than `Self`, a constant whose value
-//!   a macro or a call makes, a `let` bound to another `let` name, a function parameter, and a
-//!   name captured inside a format string.
+//! - a state folder alias through a constant, not named in `FOLDER_NAMES`, that is brought in
+//!   under another name, by a glob import or through a re-export, that is named through a type
+//!   other than `Self`, or whose value a macro or a call makes; and one through a `let` bound to
+//!   another `let` name, a function parameter, or a name captured inside a format string.
 //!
 //! Rows and lines are matched by file and function name, so functions of one name in one file
 //! share them. A bare call is counted even where a local closure has a listed name, and so is a
@@ -162,6 +172,23 @@ const RESOLVER_CALLS: [(&str, &str); 35] = [
     ("src/user_assets.rs", "lock_path"),
     ("src/user_assets.rs", "manifest_path"),
     ("src/worktree_gc.rs", "work_roots"),
+];
+
+/// The later resolver call list: the functions that a table line classes `Resolver` and
+/// `RESOLVER_CALLS` does not hold, and one entry for each module that re-exports such a function
+/// under its name (D-1, D-2 of SPEC-20261201-home-scan-misses). Only the later rules count their
+/// uses, so the judgements of the earlier and the newer rules do not read this list.
+const LATER_RESOLVER_CALLS: [(&str, &str); 9] = [
+    ("src/apply.rs", "receipt_path"),
+    ("src/claim.rs", "journal_root"),
+    ("src/home_layout.rs", "rust_path_in"),
+    ("src/home_root.rs", "backup_root"),
+    ("src/key_vault.rs", "vault_dir"),
+    ("src/layout.rs", "default_home_root_in"),
+    ("src/ledger/location.rs", "ledger_path"),
+    // `pub use location::ledger_path` of `src/ledger/mod.rs`.
+    ("src/ledger/mod.rs", "ledger_path"),
+    ("src/recovery.rs", "known_good_path"),
 ];
 
 /// The bundle writers that may be classed `Exception`: `bundle add` and `bundle remove` write
@@ -638,7 +665,8 @@ fn is_closure_body(list: &[(Token, bool)], i: usize) -> bool {
 /// Counts the uses of the functions of `RESOLVER_CALLS` in one file: a call, or the function
 /// passed on as a value, by a module path, by `Self` or `super`, or by the bare name in the
 /// defining file and in a file that imports it. A call the earlier rule counts is left to it. A
-/// bare name that stands as a value only a later rule counts goes to the later uses.
+/// bare name that stands as a value only a later rule counts goes to the later uses, and so does
+/// every such use of a function of `LATER_RESOLVER_CALLS`. One name is counted once.
 fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: &mut Found) {
     let word = |i: usize| match list.get(i) {
         Some((Token::Word(w), _)) => w.as_str(),
@@ -664,7 +692,7 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
             let Some((last, module)) = path.split_last() else {
                 continue;
             };
-            for (definer, name) in RESOLVER_CALLS {
+            for (definer, name) in RESOLVER_CALLS.into_iter().chain(LATER_RESOLVER_CALLS) {
                 if name == *last && names_module(module, &inside, definer) {
                     imported.insert((definer, name));
                 }
@@ -675,9 +703,12 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
     for (i, place) in at.iter().enumerate() {
         let Some(place) = place else { continue };
         let used = word(i);
-        let listed = move || RESOLVER_CALLS.iter().filter(move |(_, name)| *name == used);
+        let mut either = RESOLVER_CALLS.iter().chain(&LATER_RESOLVER_CALLS);
         // A name followed by `::` is a module or a type on the way to another name.
-        if place.in_use || listed().next().is_none() || (mark(i + 1, ':') && mark(i + 2, ':')) {
+        if place.in_use
+            || !either.any(|(_, name)| *name == used)
+            || (mark(i + 1, ':') && mark(i + 2, ':'))
+        {
             continue;
         }
         let call = mark(i + 1, '(');
@@ -687,49 +718,60 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
             segments.insert(0, word(j - 3));
             j -= 3;
         }
-        let mut later = false;
-        let counted = if segments.is_empty() {
-            // `.name` is a method or a field (`..name` is not), `>::name` an item of a type.
-            let method = i >= 1 && mark(i - 1, '.') && !(i >= 2 && mark(i - 2, '.'));
-            let of_a_type = i >= 2 && mark(i - 1, ':') && mark(i - 2, ':');
-            // The tokens a value stands between: an argument, an item, the right side of `=`, a
-            // struct field, the value of a block or of a `match` arm.
-            let arm = i >= 2 && mark(i - 1, '>') && mark(i - 2, '=');
-            let ends = any(i + 1, "),;]}");
-            let stands = !place.signature && i >= 1 && (any(i - 1, "(,=[&:{;}") || arm) && ends;
-            let spans = bound.get(&(place.function.as_str(), used));
-            let passed = stands && spans.is_none();
-            let named = !method
-                && !of_a_type
-                && listed().any(|key| key.0 == file || imported.contains(key));
-            // The values only a later rule counts: after `return`, before `as`, as the whole
-            // body of a closure, and in a function that binds the name, outside every block of
-            // a binding of it. Inside such a block the name is the local value.
-            let cast = word(i + 1) == "as";
-            let value = stands && spans.is_some()
-                || !place.signature
-                    && (cast
-                        || i >= 1 && word(i - 1) == "return" && ends
-                        || ends && is_closure_body(list, i));
-            let local =
-                spans.is_some_and(|spans| spans.iter().any(|&(from, to)| from <= i && i <= to));
-            later = named && value && !local;
-            named && (call || passed)
-        } else if segments == ["Self"] {
-            listed().any(|(definer, _)| *definer == file)
-        } else {
-            let inside = here(place);
-            let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
-            let earlier = call
-                && ROOT_CALLS
-                    .iter()
-                    .any(|(module, name)| *name == used && segments.last() == Some(module));
-            !earlier && listed().any(|(definer, _)| names_module(&segments, &inside, definer))
+        // How the functions of one list take this name: as a call or a passed value, which the
+        // newer rule counts for `RESOLVER_CALLS`, or only as a value of a later rule.
+        let taken = |calls: &[(&str, &str)]| -> (bool, bool) {
+            let mut listed = calls.iter().filter(|(_, name)| *name == used);
+            if segments.is_empty() {
+                // `.name` is a method or a field (`..name` is not), `>::name` an item of a type.
+                let method = i >= 1 && mark(i - 1, '.') && !(i >= 2 && mark(i - 2, '.'));
+                let of_a_type = i >= 2 && mark(i - 1, ':') && mark(i - 2, ':');
+                // The tokens a value stands between: an argument, an item, the right side of
+                // `=`, a struct field, the value of a block or of a `match` arm.
+                let arm = i >= 2 && mark(i - 1, '>') && mark(i - 2, '=');
+                let ends = any(i + 1, "),;]}");
+                let stands = !place.signature && i >= 1 && (any(i - 1, "(,=[&:{;}") || arm) && ends;
+                let spans = bound.get(&(place.function.as_str(), used));
+                let passed = stands && spans.is_none();
+                let named = !method
+                    && !of_a_type
+                    && listed.any(|key| key.0 == file || imported.contains(key));
+                // The values only a later rule counts: after `return`, before `as`, as the whole
+                // body of a closure, and in a function that binds the name, outside every block
+                // of a binding of it. Inside such a block the name is the local value.
+                let cast = word(i + 1) == "as";
+                let value = stands && spans.is_some()
+                    || !place.signature
+                        && (cast
+                            || i >= 1 && word(i - 1) == "return" && ends
+                            || ends && is_closure_body(list, i));
+                let local =
+                    spans.is_some_and(|spans| spans.iter().any(|&(from, to)| from <= i && i <= to));
+                (named && (call || passed), named && value && !local)
+            } else if segments == ["Self"] {
+                (listed.any(|(definer, _)| *definer == file), false)
+            } else {
+                let inside = here(place);
+                let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
+                let earlier = call
+                    && ROOT_CALLS
+                        .iter()
+                        .any(|(module, name)| *name == used && segments.last() == Some(module));
+                let qualified =
+                    listed.any(|(definer, _)| names_module(&segments, &inside, definer));
+                (!earlier && qualified, false)
+            }
+        };
+        let (counted, value) = taken(&RESOLVER_CALLS);
+        // A function of the later list is a later use however it is taken.
+        let forwarded = || {
+            let (counted, value) = taken(&LATER_RESOLVER_CALLS);
+            counted || value
         };
         let key = || (file.to_string(), place.function.clone());
         if counted {
             *found.calls.entry(key()).or_insert(0) += 1;
-        } else if later {
+        } else if value || forwarded() {
             *found.later_calls.entry(key()).or_insert(0) += 1;
         }
     }
@@ -864,8 +906,9 @@ fn alias_sources(
 }
 
 /// Whether `path`, written at `from`, names a constant or static whose value spells the state
-/// folder, itself or through another constant. A bare name is one of the function, else of the
-/// module, else an import of the file. `seen` holds the constants already followed.
+/// folder or ends at a name of `FOLDER_NAMES`, itself or through another constant. A bare name is
+/// one of the function, else of the module, else an import of the file. `seen` holds the
+/// constants already followed.
 fn names_state_folder(
     found: &Found,
     from: &Spot,
@@ -875,6 +918,11 @@ fn names_state_folder(
     let Some((name, segments)) = path.split_last() else {
         return false;
     };
+    // A name the earlier rules take for the state folder stands for it wherever it is defined.
+    // A join that spells it is theirs, so a path that reaches it here comes through an alias.
+    if FOLDER_NAMES.contains(&name.as_str()) {
+        return true;
+    }
     let matching = |wanted: &dyn Fn(&Spot) -> bool| -> Vec<usize> {
         (0..found.constants.len())
             .filter(|&i| found.constants[i].name == *name && wanted(&found.constants[i].spot))
@@ -1526,6 +1574,20 @@ fn differences_with(
         for line in class_lines(table, &entries, &found.gated) {
             later.push(format!("{name}: {line}"));
         }
+    }
+    // A function that a line of any table classes `Resolver` hands on a path, so its callers
+    // are counted only when a resolver call list holds it.
+    let off_list: BTreeSet<(&str, &str)> = [rows, call_rows, later_rows.calls, later_rows.joins]
+        .into_iter()
+        .flatten()
+        .filter(|r| r.3 == Class::Resolver)
+        .map(|r| (r.0, r.1))
+        .filter(|key| !RESOLVER_CALLS.contains(key) && !LATER_RESOLVER_CALLS.contains(key))
+        .collect();
+    for (file, function) in off_list {
+        later.push(format!(
+            "Resolver function on no resolver call list: {file} fn {function}"
+        ));
     }
     // A function that only a later table classes `Read`.
     let later_reading: BTreeSet<Key> = later_rows
@@ -2810,6 +2872,64 @@ mod tests {{
         lines.later,
         unlisted_later(kind, "src/names/child.rs", &["from_parent"])
     );
+
+    // A constant or a `let` name that points at a name the earlier rules take for the state
+    // folder is an alias of it, whatever that name's value spells.
+    let root = format!(
+        "pub const HOME_STATE_DIR: &str = \"{}\";\n",
+        moai_cli::HOME_STATE_DIR
+    );
+    let pointing = r#"
+const OLD: &str = crate::HOME_STATE_DIR;
+static OLD_AGAIN: &str = OLD;
+const OLD_BORROWED: &str = &HOME_STATE_DIR;
+const FAR: &str = crate::elsewhere::MOAI_DIR;
+fn old_const(home: &Path) { home.join(OLD); home.join(OLD_BORROWED); }
+fn old_chain(home: &Path) { home.join(OLD_AGAIN); }
+fn old_let(home: &Path) { let name = crate::HOME_STATE_DIR; home.join(name); }
+fn old_let_bare(home: &Path) { let name = HOME_STATE_DIR; home.join(&name); }
+fn old_let_of_const(home: &Path) { let name = OLD; home.join(name); }
+fn old_inside(home: &Path) { const HERE: &str = HOME_STATE_DIR; home.join(HERE); }
+fn old_far(home: &Path) { home.join(FAR); }
+// The earlier rules count these, once.
+fn old_earlier(home: &Path) { home.join(HOME_STATE_DIR); }
+fn old_earlier_mixed(home: &Path) { home.join(pick(HOME_STATE_DIR, OLD)); }
+// None of these.
+fn old_project(root: &Path) { root.join(OLD); let name = HOME_STATE_DIR; root.join(name); }
+fn old_made(home: &Path) { let name = HOME_STATE_DIR.to_string(); home.join(name); }
+fn old_longer_name(home: &Path) { let name = HOME_STATE_DIRS; home.join(name); }
+fn old_segment(home: &Path) { let name = HOME_STATE_DIR::OTHER; home.join(name); }
+"#;
+    let files = vec![
+        ("src/lib.rs".to_string(), root),
+        ("src/pointing.rs".to_string(), pointing.to_string()),
+    ];
+    let lines = differences(&files, &[], &[], 0);
+    assert_eq!(
+        lines.earlier,
+        [
+            "unlisted HOME root use in src/pointing.rs fn old_earlier",
+            "unlisted HOME root use in src/pointing.rs fn old_earlier_mixed",
+        ]
+    );
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+    assert_eq!(
+        lines.later,
+        unlisted_later(
+            kind,
+            "src/pointing.rs",
+            &[
+                "old_chain",
+                "old_const",
+                "old_const",
+                "old_far",
+                "old_inside",
+                "old_let",
+                "old_let_bare",
+                "old_let_of_const",
+            ]
+        )
+    );
 }
 
 /// SPEC-20261201-home-scan-misses REQ-9 and REQ-10: a use that only a later rule counts is held by
@@ -2949,6 +3069,203 @@ fn a_later_use_is_held_by_its_later_table_alone() {
         assert_eq!(lines.newer, [write_line("show", "fs::write")]);
         assert!(lines.later.is_empty(), "{:?}", lines.later);
     }
+}
+
+/// The start of the later line of a function that a table line classes `Resolver` and neither
+/// resolver call list holds.
+const OFF_LIST: &str = "Resolver function on no resolver call list: ";
+
+/// That line for one function of `file`.
+fn off_list_line(file: &str, function: &str) -> String {
+    format!("{OFF_LIST}{file} fn {function}")
+}
+
+/// SPEC-20261201-home-scan-misses AC-1: every function that a line of any table classes
+/// `Resolver` is on the resolver call list or the later one; one that neither holds is one later
+/// line.
+#[test]
+fn a_resolver_row_outside_the_call_list_is_reported() {
+    let files = planted("src/demo.rs", "fn forward() {}\n");
+    let resolver = |file, function| (file, function, 0, Class::Resolver, "returns a path");
+    let forward = [resolver("src/demo.rs", "forward")];
+    let line = off_list_line("src/demo.rs", "forward");
+    let none: &[Row] = &[];
+    // A line of each table alone: (rows, call table, later call table, later join table).
+    for (rows, call_rows, calls, joins) in [
+        (&forward[..], none, none, none),
+        (none, &forward[..], none, none),
+        (none, none, &forward[..], none),
+        (none, none, none, &forward[..]),
+    ] {
+        for enforced in [false, true] {
+            let later = LaterRows { calls, joins };
+            let lines = differences_with(&files, rows, call_rows, later, 0, enforced);
+            assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+            assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+            assert_eq!(lines.later, std::slice::from_ref(&line));
+            assert!(judge_lines(&lines, true, false).0.is_ok());
+            assert_eq!(judge_lines(&lines, true, true).0, Err(line.clone()));
+        }
+    }
+
+    // One line for each function, however many tables hold it. A name that a list holds for
+    // another file is not on the list.
+    let both = [
+        resolver("src/demo.rs", "lock_path"),
+        resolver("src/demo.rs", "forward"),
+    ];
+    let later = LaterRows {
+        calls: &both,
+        joins: &both,
+    };
+    let lines = differences_with(&files, &both, &both, later, 0, true);
+    assert_eq!(
+        lines.later,
+        [line, off_list_line("src/demo.rs", "lock_path")]
+    );
+
+    // A function of either list, and a function of another class, are no line.
+    let listed = [
+        resolver("src/user_assets.rs", "lock_path"),
+        resolver("src/apply.rs", "receipt_path"),
+        resolver("src/ledger/location.rs", "ledger_path"),
+        ("src/demo.rs", "forward", 0, Class::Read, "reads only"),
+        ("src/demo.rs", "forward", 0, Class::WayOut, "why"),
+    ];
+    let lines = differences_with(&files, &listed, &listed, LaterRows::default(), 0, true);
+    assert!(lines.later.is_empty(), "{:?}", lines.later);
+
+    // The checked-in tables need no further entry, and no function is on both lists.
+    let tables = LaterRows {
+        calls: LATER_CALL_ROWS,
+        joins: LATER_JOIN_ROWS,
+    };
+    let lines = differences_with(&[], ROWS, CALL_ROWS, tables, 0, true);
+    let off: Vec<&String> = lines
+        .later
+        .iter()
+        .filter(|line| line.starts_with(OFF_LIST))
+        .collect();
+    assert!(off.is_empty(), "{off:#?}");
+    for entry in LATER_RESOLVER_CALLS {
+        assert!(!RESOLVER_CALLS.contains(&entry), "{entry:?}");
+    }
+}
+
+/// SPEC-20261201-home-scan-misses AC-2: a new use of a function of the later resolver call list,
+/// by its module or by the module that re-exports it, is one later resolver call.
+#[test]
+fn a_new_call_of_a_forwarding_function_is_reported() {
+    let kind = "later resolver call";
+    let later_alone = |file: &str, source: &str, functions: &[&str]| {
+        let lines = differences(&planted(file, source), &[], &[], 0);
+        assert!(lines.earlier.is_empty(), "{source}: {:?}", lines.earlier);
+        assert!(lines.newer.is_empty(), "{source}: {:?}", lines.newer);
+        assert_eq!(
+            lines.later,
+            unlisted_later(kind, file, functions),
+            "{source}"
+        );
+    };
+    // Every entry of the later list, under the module that its file is.
+    for (file, name) in LATER_RESOLVER_CALLS {
+        let module = module_of(file).join("::");
+        let source = format!("fn writer(h: &Path) {{ crate::{module}::{name}(h); }}\n");
+        later_alone("src/demo.rs", &source, &["writer"]);
+    }
+
+    // An added function through its own module, and through the module that re-exports it.
+    let qualified = r#"
+use crate::apply::receipt_path;
+use crate::ledger;
+fn imported(h: &Path) { receipt_path(h, "x"); }
+fn own_module(h: &Path) { ledger::location::ledger_path(h, "x"); }
+fn child_name(h: &Path) { location::ledger_path(h, "x"); }
+fn re_exported(h: &Path) { ledger::ledger_path(h, "x"); }
+fn re_exported_whole(h: &Path) { crate::ledger::ledger_path(h, "x"); }
+fn passed(h: Option<&Path>) { h.map(crate::recovery::known_good_path); }
+fn two(h: &Path) { ledger::ledger_path(h, "x"); crate::key_vault::vault_dir(h); }
+"#;
+    later_alone(
+        "src/demo.rs",
+        qualified,
+        &[
+            "child_name",
+            "imported",
+            "own_module",
+            "passed",
+            "re_exported",
+            "re_exported_whole",
+            "two",
+            "two",
+        ],
+    );
+
+    // Bare under an import of the re-export: a call and every value, each once.
+    let imported = r#"
+use crate::ledger::ledger_path;
+fn bare(h: &Path) { ledger_path(h, "x"); }
+fn handed(h: &Path) { apply_to(h, ledger_path); }
+fn returned() -> Pick { return ledger_path; }
+fn cast() { take(ledger_path as Pick); }
+fn lazy() { take(|| ledger_path); }
+"#;
+    later_alone(
+        "src/demo.rs",
+        imported,
+        &["bare", "cast", "handed", "lazy", "returned"],
+    );
+    // The re-exporting file names the function through its own entry and through its `use`.
+    let exporting =
+        "pub use location::ledger_path;\nfn here(h: &Path) { ledger_path(h, \"x\"); }\n";
+    later_alone("src/ledger/mod.rs", exporting, &["here"]);
+    // The defining file, bare and by `Self`.
+    let defining = "fn bare() { journal_root(); }\nfn own() { Self::journal_root(); }\n";
+    later_alone("src/claim.rs", defining, &["bare", "own"]);
+
+    // Another module's function of the same name, a bare name without an import, a method, a
+    // local value, text and tests.
+    let elsewhere = r#"
+use crate::key_vault::vault_dir;
+fn other(r: &Path) { crate::check_flaky::ledger_path(r); check_flaky::ledger_path(r); }
+fn unimported(r: &Path) { ledger_path(r); backup_root(r); }
+fn method(h: &Home) { h.vault_dir(); }
+fn local(h: &Path) { let vault_dir = h.join("x"); read(vault_dir); }
+fn text() { let a = "ledger::ledger_path(h)"; /* ledger::ledger_path(h) */ }
+#[cfg(test)]
+mod tests {
+    fn fixture(h: &Path) { crate::ledger::ledger_path(h, "x"); vault_dir(h); }
+}
+"#;
+    later_alone("src/demo.rs", elsewhere, &[]);
+
+    // A line of the later call table holds the use; a row or a call table line does not.
+    let files = planted(
+        "src/demo.rs",
+        "fn precheck(h: &Path) { crate::ledger::ledger_path(h, \"x\"); }\n",
+    );
+    let row = [read_row("precheck", 1)];
+    let later = LaterRows {
+        calls: &row,
+        joins: &[],
+    };
+    let lines = differences_with(&files, &[], &[], later, 0, true);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+    assert!(lines.later.is_empty(), "{:?}", lines.later);
+    let lines = differences_with(&files, &row, &row, LaterRows::default(), 0, true);
+    assert_eq!(
+        lines.earlier,
+        ["listed HOME root use not found in src/demo.rs fn precheck"]
+    );
+    assert_eq!(
+        lines.newer,
+        ["listed resolver call not found in src/demo.rs fn precheck"]
+    );
+    assert_eq!(
+        lines.later,
+        unlisted_later(kind, "src/demo.rs", &["precheck"])
+    );
 }
 
 /// The resolver call table of the checked-in sources: for each function that uses a function of
