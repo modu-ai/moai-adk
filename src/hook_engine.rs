@@ -559,6 +559,11 @@ fn session_check(input: &Value, cwd: &Path) -> Verdict {
 /// with a mode (`[hooks.modes]`, [`apply_rule_mode`]); the older confirmations are not. A line
 /// with both is asked once: the older sentence, and the merge sentence after it when the rule
 /// asks (SPEC-20261201-merge-confirm-same-line).
+///
+/// The call is judged under each reading of its command line
+/// ([`line_readings`](crate::claim_verify::line_readings)) and the strongest answer stands, a
+/// deny over an ask over an allow; among equal answers the first reading's stands. A rule writes
+/// at most one engine log line for the call (SPEC-20261201-force-push-line-continuation).
 fn tool_preflight(
     input: &Value,
     cwd: &Path,
@@ -567,13 +572,55 @@ fn tool_preflight(
     now_unix_ms: u128,
     fixed_reason: &mut Option<&'static str>,
 ) -> Verdict {
+    let command = input["tool_input"]["command"].as_str().unwrap_or("");
+    let mut log = CallLog {
+        host,
+        now_unix_ms,
+        written: Vec::new(),
+    };
+    let mut strongest = Verdict::Allow;
+    for &reading in crate::claim_verify::line_readings(command) {
+        let mut reason = None;
+        let verdict = crate::claim_verify::read_as(reading, || {
+            judge_preflight(input, cwd, config, &mut reason, &mut log)
+        });
+        if strength(&verdict) > strength(&strongest) {
+            strongest = verdict;
+            *fixed_reason = reason;
+        }
+        // Nothing is stronger than a deny.
+        if matches!(strongest, Verdict::Deny(_)) {
+            break;
+        }
+    }
+    strongest
+}
+
+/// How strong a preflight answer is: a deny over an ask over a call that goes on.
+fn strength(verdict: &Verdict) -> u8 {
+    match verdict {
+        Verdict::Deny(_) => 2,
+        Verdict::Ask(_) => 1,
+        Verdict::Allow | Verdict::Context(_) => 0,
+    }
+}
+
+/// [`tool_preflight`] under the reading the thread has now, writing its engine log lines
+/// through `log`.
+fn judge_preflight(
+    input: &Value,
+    cwd: &Path,
+    config: &crate::hook_config::HookConfig,
+    fixed_reason: &mut Option<&'static str>,
+    log: &mut CallLog,
+) -> Verdict {
     let verdict = tool_preflight_deny(input, cwd, config, fixed_reason);
     if verdict != Verdict::Allow {
         return verdict;
     }
     // SPEC-20261130-forbidden-path-hook (D-1): in every permission mode, after the guards above,
     // so a call they deny keeps their sentence, and for the file tools too.
-    if let Some(reason) = path_boundary_deny(input, cwd, host, now_unix_ms) {
+    if let Some(reason) = path_boundary_deny(input, cwd, log) {
         *fixed_reason = Some(reason);
         return Verdict::Deny(reason.to_string());
     }
@@ -606,15 +653,7 @@ fn tool_preflight(
         return Verdict::Deny(refusal.to_string());
     }
     let merge = match crate::hook_guards::merge_confirm(command, &dir) {
-        Some(reason) => apply_rule_mode(
-            MERGE_CONFIRM_RULE,
-            reason,
-            input,
-            cwd,
-            config,
-            host,
-            now_unix_ms,
-        ),
+        Some(reason) => apply_rule_mode(MERGE_CONFIRM_RULE, reason, input, cwd, config, log),
         None => Verdict::Allow,
     };
     match earlier {
@@ -667,12 +706,7 @@ fn bypass_boundary_deny(input: &Value, cwd: &Path) -> Option<String> {
 /// In `observe` mode, and with no mode, a finding leaves one `would_block` line (rule, class,
 /// tool, host, session, call, time) and the call goes on. Neither line carries the command, a
 /// path or a pattern; a line that cannot be appended is dropped.
-fn path_boundary_deny(
-    input: &Value,
-    cwd: &Path,
-    host: Host,
-    now_unix_ms: u128,
-) -> Option<&'static str> {
+fn path_boundary_deny(input: &Value, cwd: &Path, log: &mut CallLog) -> Option<&'static str> {
     use crate::hook_path_boundary::{self as paths, Listed};
     let tool = input["tool_name"]
         .as_str()
@@ -681,13 +715,12 @@ fn path_boundary_deny(
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from);
     let project = project_dir.as_deref().unwrap_or(cwd);
-    let log = |line: Value| {
-        let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, &line);
-    };
+    let (host, now_unix_ms) = (log.host, log.now_unix_ms);
+    let mut write = |line: Value| log.once(paths::RULE, cwd, &line);
     match paths::read_list(project) {
         Listed::Nothing => None,
         Listed::Invalid => {
-            log(json!({
+            write(json!({
                 "schema_version": 1,
                 "kind": "config_error",
                 "host": host.name(),
@@ -703,7 +736,7 @@ fn path_boundary_deny(
             if paths::enforced(&list) {
                 return Some(class.reason());
             }
-            log(json!({
+            write(json!({
                 "schema_version": 1,
                 "kind": "would_block",
                 "rule": paths::RULE,
@@ -715,6 +748,25 @@ fn path_boundary_deny(
                 "unix_ms": now_unix_ms as u64,
             }));
             None
+        }
+    }
+}
+
+/// What the engine log lines of one preflight call share, over every reading of the call.
+struct CallLog {
+    host: Host,
+    now_unix_ms: u128,
+    /// The rules that already wrote their line.
+    written: Vec<&'static str>,
+}
+
+impl CallLog {
+    /// Appends `line` to the engine log, unless `rule` already wrote its line for this call.
+    /// A line that cannot be appended is dropped.
+    fn once(&mut self, rule: &'static str, cwd: &Path, line: &Value) {
+        if !self.written.contains(&rule) {
+            self.written.push(rule);
+            let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, line);
         }
     }
 }
@@ -734,10 +786,10 @@ fn apply_rule_mode(
     input: &Value,
     cwd: &Path,
     config: &crate::hook_config::HookConfig,
-    host: Host,
-    now_unix_ms: u128,
+    log: &mut CallLog,
 ) -> Verdict {
     use crate::hook_config::RuleMode;
+    let (host, now_unix_ms) = (log.host, log.now_unix_ms);
     let line = |kind: &str| {
         json!({
             "schema_version": 1,
@@ -753,7 +805,7 @@ fn apply_rule_mode(
     match config.mode_of(rule) {
         RuleMode::Off => Verdict::Allow,
         RuleMode::Observe => {
-            let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, &line("would_block"));
+            log.once(rule, cwd, &line("would_block"));
             Verdict::Allow
         }
         RuleMode::Enforce => Verdict::Ask(reason.to_string()),
