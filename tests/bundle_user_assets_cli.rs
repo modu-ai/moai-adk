@@ -465,3 +465,34 @@ fn a_journal_of_an_interrupted_run_is_reconciled_as_a_collision() {
         "the run clears the reconciled journal"
     );
 }
+
+/// SPEC-20261130-bundle-home-check AC-1 (REQ-1, REQ-8): a HOME this generation owns stays
+/// `rust` after `bundle add` and after `bundle remove`, and the record carries the bundle name.
+#[test]
+fn bh_rust_home_stays_rust_after_add_and_remove() {
+    let home = TempHome::new();
+    home.make_rust_generation();
+    let verdict = || moai_cli::state_root::classify_home(home.path()).generation;
+    assert_eq!(verdict(), "rust", "the fixture HOME");
+    let state = moai_cli::home_root::path(home.path());
+
+    for action in ["add", "remove"] {
+        let out = run(&home, &["bundle", action, "backend"]);
+        assert!(
+            out.status.success(),
+            "bundle {action}: exit {:?}: {}{}",
+            out.status.code(),
+            stdout(&out),
+            stderr(&out)
+        );
+        assert_eq!(verdict(), "rust", "the verdict after bundle {action}");
+        assert!(
+            state.join("bundle-assets.json").is_file(),
+            "bundle {action} keeps its record under the bundle name"
+        );
+        assert!(
+            !state.join("user-assets.json").exists(),
+            "bundle {action} writes no record under the Go name"
+        );
+    }
+}
