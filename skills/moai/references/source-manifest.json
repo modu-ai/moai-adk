@@ -227,7 +227,7 @@
       }
     },
     "references/internal/decide.md": {
-      "sha256": "28b5fb778e27114b388cf6973c78b38f405a00efa2fe54759e766d3737fbbb50",
+      "sha256": "26159a63d63dc489f8edffcb2041baa818a2890019a60f561fa40a92e5efd07d",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-decide",
@@ -302,7 +302,7 @@
       }
     },
     "references/internal/questions.md": {
-      "sha256": "fb66712547ed0124b7c535f7f1b832b1ac6c9090af3e0eb29bbaf63bce678df3",
+      "sha256": "f94f2535750ae575d9a6ccd7f0985afb4b350a5b988ea6e49f0a2f56f1f661fb",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-questions",
@@ -311,7 +311,7 @@
       }
     },
     "references/internal/sdd.md": {
-      "sha256": "27156cafcf16e756cfa83bf9d70a8c0aa32fbe6124dbe367785553cdf94a3573",
+      "sha256": "b8adae41fcd8cde9fd3c40c40c29c5ba26cccefe430c91574e1f7feb6a5d1592",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-sdd",
@@ -503,10 +503,10 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "49f48640a0f793ca5333868fef8428720e763b7dd5c9b753f14dc8f00fdd19f5"
+      "sha256": "7c457e0efd137e6ffee1ea1ae914f80044cf07c052e227eabc9e29d7190f217b"
     },
     "workflows/plan.md": {
-      "sha256": "fce3632787efc059bb92d62deb9696565d5c9df74dffb0e8cf968bf5f6c8c889",
+      "sha256": "f5391486a1ec24d20803b8c3c55914c6e4ec34c8293b56e30a90f7be84134f53",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-plan",
