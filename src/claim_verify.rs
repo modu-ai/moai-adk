@@ -539,6 +539,10 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
     let mut comment = false;
     // Set for good once a quote opened in a comment ran past its end.
     let mut lost = false;
+    // Whether the last character of the word lets a `#` after it start a comment: an unquoted
+    // `<`, `>` or backtick, an escaped backtick, or a newline the word kept from a continuation.
+    // A quoted or otherwise escaped character does not.
+    let mut opens = false;
     let mut chars = command.chars();
     while let Some(c) = chars.next() {
         match c {
@@ -547,6 +551,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                 Some('\n') if !comment && !lost => {}
                 next => {
                     comment &= next != Some('\n');
+                    opens = matches!(next, Some('\n' | '`'));
                     word.extend(next);
                     in_word = true;
                 }
@@ -562,6 +567,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                     }
                     word.push(next);
                 }
+                opens = false;
                 in_word = true;
             }
             '"' => {
@@ -588,6 +594,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                         }
                     }
                 }
+                opens = false;
                 in_word = true;
             }
             ';' | '&' | '|' | '\n' | '(' | ')' => {
@@ -605,7 +612,8 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                 }
             }
             other => {
-                comment |= other == '#' && (!in_word || word.ends_with(['<', '>', '`', '\n']));
+                comment |= other == '#' && (!in_word || opens);
+                opens = matches!(other, '<' | '>' | '`');
                 word.push(other);
                 in_word = true;
             }
