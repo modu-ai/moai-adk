@@ -4787,12 +4787,12 @@ fn a_method_write_exception_holds_only_its_named_pair() {
 #[test]
 fn a_process_start_reached_from_a_read_function_is_reported() {
     let demo = r#"
-fn direct() { Command::new("git"); }
+fn direct() { Command::new("du"); }
 fn above_direct() { direct(); }
 fn via_one() { helper(); }
 fn via_two() { relay(); helper(); }
 fn relay() { helper(); }
-fn helper() { std::process::Command::new("git").arg("x"); }
+fn helper() { std::process::Command::new("du").arg("x"); }
 fn shared_a() { tool(); }
 fn shared_b() { tool(); }
 fn shared_c() { tool(); }
