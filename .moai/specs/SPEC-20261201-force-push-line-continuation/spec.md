@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-force-push-line-continuation
 title: "backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요"
-status: draft
+status: approved
 revision: 5
 created: 2026-12-01
+approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 12091: 'approve' for revision 5, which replaces one example line of AC-9, as committed in 814593caff; the note binds that head and this digest; revision 4 was approved in note 12077 and recorded in 1095bafc89; quoted into this file by the lane that holds the card", digest: "sha256:58b97085f724475b86acbc078d64566f7bbb9ec57ca9e58c50db6487245c5481"}
 ---
 
 # backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요
@@ -93,7 +94,7 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 - Q5: (개정 4) "…(force-push 줄 이음) 두 번째 리뷰 FAIL: 일부러 만든 따옴표·주석 모양(예: `$'\''`나 `$(… # ⏎ rm -rf /)`)에서, 바꾸기 전에는 거절하던 줄이 새 코드에서 통과해요. 어떻게 고칠까요?" -> A: "두 읽기 모두 판정 (추천)"(사용자 답, 카드 노트 12043).
 - Q6: (개정 4) 어느 읽기를 함께 판정할까요? 재어 보니 읽기 두 개로는 어느 묶음이든 한 줄보다 약한 줄이 남아요(`## Result` 의 표). 선택지: (기본안 가) 셋 — 바꾸기 전, 주석 자리는 안 잇기, 모두 잇기. 재어 본 줄에서 남는 약한 줄이 없고, 판정이 세 번이에요 / (나) 둘 — 바꾸기 전 + 주석 자리는 안 잇기(개정 3). 백틱·치환의 4줄이 계속 통과해요. AC-7 이 빠져요 / (다) 둘 — 바꾸기 전 + 모두 잇기. 개정 3 의 주석 추적 코드를 지울 수 있지만, 주석 다음 줄에서 다시 이은 2줄이 통과해요(바꾸기 전과 같은 답). AC-2 와 AC-8 에서 그 줄이 빠져요. -> A: (가) 셋이에요(사용자 답, 카드 노트 12077).
 - Q7: (개정 4) `bash -c "if true; then ⏎git push -f origin main; fi"` 처럼 shell 예약어 뒤의 명령은, 한 줄로 쓰면 바꾸기 전에도 확인 모드에서 통과해요(`command_index` 가 `then`·`do` 를 건너뛰지 않아요). 개정 4 에서 이은 형태는 바꾸기 전 답(거절·질문) 그대로예요. 한 줄 형태는 어떻게 할까요? 선택지: (기본안 가) 이 SPEC 은 고치지 않고 후속 카드로 올려요 — 한 줄 형태는 계속 통과해요 / (나) 이 SPEC 에서 예약어를 건너뛰게 해요 — 요구·테스트가 늘고, 지금 통과하는 한 줄 명령이 모든 가드에서 거절·질문이 될 수 있어요. -> A: (가) 따로 카드로 올려요(사용자 답, 카드 노트 12077).
-- Q8: (개정 5) 개정 4 의 AC-9 가 든 예시 `eval "$(echo "a" # ⏎git push -f origin feature)"` 는 바꾸기 전 읽기도 claim 확인에서 push 를 못 찾아요. 그래서 그 AC 는 적힌 대로 통과할 수 없어요(`## Result` 의 표). 어떻게 할까요? 선택지: (기본안 가) 예시를 바꾸기 전 읽기만 push 를 찾는 줄 `bash -c "true # c ⏎git push -f origin feature"` 로 바꿔요 — 훅의 동작은 개정 4 와 같아요 / (나) claim 확인 훅이 `eval` 의 인자를 읽게 해요 — 요구와 코드가 늘고, 지금 claim 확인을 지나가는 `eval` 의 commit·push 가 새로 검사돼요. -> A: 아직 답이 없어요. 기본안 (가)로 적었어요.
+- Q8: (개정 5) 개정 4 의 AC-9 가 든 예시 `eval "$(echo "a" # ⏎git push -f origin feature)"` 는 바꾸기 전 읽기도 claim 확인에서 push 를 못 찾아요. 그래서 그 AC 는 적힌 대로 통과할 수 없어요(`## Result` 의 표). 어떻게 할까요? 선택지: (기본안 가) 예시를 바꾸기 전 읽기만 push 를 찾는 줄 `bash -c "true # c ⏎git push -f origin feature"` 로 바꿔요 — 훅의 동작은 개정 4 와 같아요 / (나) claim 확인 훅이 `eval` 의 인자를 읽게 해요 — 요구와 코드가 늘고, 지금 claim 확인을 지나가는 `eval` 의 commit·push 가 새로 검사돼요. -> A: (가) 예시를 바꿔요(사용자 답, 카드 노트 12091).
 
 노트 11889 의 답과 부딪히는 곳(개정 3 의 문장 → 개정 4):
 
