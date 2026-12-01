@@ -3854,15 +3854,15 @@ const LATER_CALL_ROWS: &[Row] = &[
     ("src/home_workdir.rs", "reports_root", 1, Class::Resolver, "returns the reports folder of the state folder"),
     ("src/home_workdir.rs", "service_dir", 1, Class::Resolver, "returns the folder of a service below the state folder"),
     ("src/home_workdir.rs", "worktrees_root", 1, Class::Resolver, "returns the earlier worktrees folder of the state folder"),
-    // Only `write_entry` calls it, so its callers' check covers it: `key-set`,
-    // `key-import-apply`, the keys layer of `update_command_core` and the model stage of
-    // `src/update_models.rs`.
     // Its only product caller is `key-use`.
     ("src/key_vault.rs", "bind", 2, Class::Under, "src/ops/key_use.rs::run"),
     ("src/key_vault.rs", "binding", 2, Class::Read, "reads the binding record of a project under the private file rules; writes nothing"),
     ("src/key_vault.rs", "binding_path", 1, Class::Resolver, "returns the binding record path of a project folder"),
     ("src/key_vault.rs", "bound_projects", 2, Class::Read, "lists the vault folders for the records that name a key; writes nothing"),
     ("src/key_vault.rs", "check_named_folders", 1, Class::Read, "checks the state, vault and entry folders for a named read or write; writes nothing"),
+    // Only `write_entry` calls it, so its callers' check covers it: `key-set`,
+    // `key-import-apply`, the keys layer of `update_command_core` and the model stage of
+    // `src/update_models.rs`.
     ("src/key_vault.rs", "ensure_master", 2, Class::Under, "src/ops/key_set.rs::run"),
     ("src/key_vault.rs", "entry_digest", 3, Class::Read, "reads a vault entry under the private file rules and digests it; writes nothing"),
     ("src/key_vault.rs", "entry_path", 1, Class::Resolver, "returns the file path of a vault entry"),
@@ -3885,8 +3885,6 @@ const LATER_CALL_ROWS: &[Row] = &[
     ("src/key_vault.rs", "write_entry", 4, Class::Under, "src/ops/key_set.rs::run"),
     // It asks the check of the HOME before `apply_at`, which has no other product caller.
     ("src/layout.rs", "apply_cli", 1, Class::Entry, "cli: layout-apply"),
-    // The model step looks whether the shared entry is there before it asks about replacing it.
-    ("src/model_effort_questions.rs", "glm_key_step_in", 1, Class::Under, "src/update_models.rs::stage_with_from"),
     ("src/layout.rs", "default_home_root", 1, Class::Resolver, "returns the home state root of the environment HOME"),
     ("src/layout.rs", "plan_cli", 1, Class::Read, "measures the stores for the layout plan; writes nothing"),
     ("src/layout.rs", "switched_dir", 1, Class::Resolver, "returns the switched store folder of the environment HOME"),
@@ -3909,6 +3907,8 @@ const LATER_CALL_ROWS: &[Row] = &[
     // Takes the `RecoveryLock` that only `lock_recovery` builds.
     ("src/ledger/recover.rs", "set_aside_damaged", 1, Class::Under, "src/ledger/recover.rs::lock_recovery"),
     ("src/ledger_recover.rs", "gather", 1, Class::Read, "reads the claim journal, the reservations and the worktrees for the recovery plan; writes nothing"),
+    // The model step looks whether the shared entry is there before it asks about replacing it.
+    ("src/model_effort_questions.rs", "glm_key_step_in", 1, Class::Under, "src/update_models.rs::stage_with_from"),
     ("src/recovery.rs", "known_good", 1, Class::Read, "reads a known-good copy for the recovery; writes nothing"),
     ("src/update.rs", "adopt_backup", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update.rs", "plan_update_in", 1, Class::Read, "plans the update from the receipts and the folders; writes nothing"),

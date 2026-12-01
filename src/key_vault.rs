@@ -18,7 +18,8 @@
 //!
 //! The vault read picks the binding of the project, then the project's entry, then the shared
 //! one. A binding that cannot be used stops the read. The named reads and writes also refuse a
-//! state folder under HOME that is a link or open to other users.
+//! state folder under HOME that is a link, is not owned by the owner of HOME or is writable by
+//! group or other users; it may be readable by them.
 //!
 //! What this protects and what it does not: an entry copied, synced, pasted or backed up
 //! without `.master.key` cannot be read. A program running as the same user can read both
@@ -26,8 +27,8 @@
 //!
 //! Safety rules, checked on the opened handle so a path swapped between check and read is
 //! not followed: no symlink, a regular file; on Unix the owner is the owner of `HOME` and no
-//! group or other permission bits on the files and folders; bounded sizes. A write goes to a
-//! new `0600` file in the same folder, then is renamed over the entry.
+//! group or other permission bits on the vault's files and folders; bounded sizes. A write goes
+//! to a new `0600` file in the same folder, then is renamed over the entry.
 //!
 //! No value, length or fingerprint ever appears in an answer, error or log. A value comes in
 //! on stdin (never argv), and an interactive terminal is refused, since the value would be
@@ -471,9 +472,35 @@ fn check_dir(home: &Path, dir: &Path) -> std::result::Result<bool, Blocked> {
     }
 }
 
+/// The Unix rule of the state folder: the owner rule of [`unix_unsafe`], and no write bit for
+/// group or other users. They may read it.
+#[cfg(unix)]
+fn state_folder_unsafe(meta: &fs::Metadata, home: &Path, dir: &Path) -> Option<Blocked> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(home_meta) = fs::metadata(home) else {
+        return unix_unsafe(meta, home, dir, true);
+    };
+    // Of the group and other bits, only the write bits are held against this folder.
+    match owner_mode_problem(meta.uid(), meta.mode() & 0o022, home_meta.uid()) {
+        None => None,
+        Some(OwnerModeProblem::Owner) => unix_unsafe(meta, home, dir, true),
+        Some(OwnerModeProblem::Mode) => Some(Blocked::new(
+            "key_file_unsafe",
+            format!("{} is writable by other users", dir.display()),
+            format!("chmod go-w {}", dir.display()),
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn state_folder_unsafe(_: &fs::Metadata, _: &Path, _: &Path) -> Option<Blocked> {
+    // As in `unix_unsafe`: there are no mode bits to check.
+    None
+}
+
 /// The rule of the named reads and writes for the state folder under HOME (REQ-13 of
-/// SPEC-20261201-glm-key-modes): absent, or a real folder owned by the owner of HOME and closed
-/// to other users. The other reads do not ask.
+/// SPEC-20261201-glm-key-modes): absent, or a real folder owned by the owner of HOME that group
+/// and other users cannot write to. The other reads do not ask.
 fn check_state_folder(home: &Path) -> std::result::Result<(), Blocked> {
     let dir = state_dir(home);
     let refuse = |why: &str, next: &str| {
@@ -494,7 +521,7 @@ fn check_state_folder(home: &Path) -> std::result::Result<(), Blocked> {
             "replace it with a real folder",
         )),
         // The permission rule of the state folder.
-        Ok(m) => unix_unsafe(&m, home, &dir, true).map_or(Ok(()), Err),
+        Ok(m) => state_folder_unsafe(&m, home, &dir).map_or(Ok(()), Err),
     }
 }
 
