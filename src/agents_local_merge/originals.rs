@@ -618,4 +618,52 @@ mod tests {
         assert!(stage(&root, &dir, &plan).is_err());
         assert!(!dir.join(COPIES).exists());
     }
+
+    /// Only the import guard refuses these: each project is ready until the one import line is
+    /// added, and the check for the word `@AGENTS.md` matches none of the lines.
+    #[test]
+    fn the_plan_is_refused_for_an_import_the_word_check_does_not_catch() {
+        // The labels of the cases that are not refused with the importing file named.
+        let mut wrong = Vec::new();
+        for (label, rel, import) in [
+            ("control, no import", ".claude/CLAUDE.md", None),
+            (
+                "only the personal import",
+                "CLAUDE.md",
+                Some("@AGENTS.local.md"),
+            ),
+            (
+                "only a relative import in .claude/CLAUDE.md",
+                ".claude/CLAUDE.md",
+                Some("@../AGENTS.md"),
+            ),
+            ("an absolute path", "CLAUDE.md", Some("@<root>/AGENTS.md")),
+        ] {
+            let (_tmp, root) = project();
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let held = fs::read_to_string(&path).unwrap_or_default();
+            let held = format!("{held}Other text.\n");
+            fs::write(&path, &held).unwrap();
+            assert!(
+                matches!(plan(&root), Planned::Ready(_)),
+                "[{label}] the project is not ready without an import"
+            );
+            let Some(import) = import else {
+                continue;
+            };
+            let line = import.replace("<root>", root.to_str().unwrap());
+            assert!(
+                !imports_agents_md(&line),
+                "[{label}] the word check catches {line:?}"
+            );
+            fs::write(&path, format!("{held}{line}\n")).unwrap();
+            match plan(&root) {
+                Planned::Refused(reason) if reason.starts_with(&format!("{rel} line ")) => {}
+                Planned::Refused(reason) => wrong.push(format!("[{label}] refused: {reason}")),
+                Planned::Ready(_) => wrong.push(format!("[{label}] offered beside {line:?}")),
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }
