@@ -25,11 +25,16 @@ approval:
 
 ## Docs
 
-`apply-recover` 가 HOME 파일을 되돌리게 되는 경우에는 아무것도 쓰지 않고 멈춰요. 답에는 HOME 파일마다 할 일(되돌리기 또는 지우기)과 확인 토큰이 나와요. 파일 목록을 확인한 뒤 같은 명령에 `--confirm-home <토큰>` 을 붙여 다시 실행하면 되돌려요. 그 사이에 영수증이나 대상 파일이 바뀌면 토큰은 낡은 것이 되어 거절돼요.
+`apply-recover` 가 HOME 파일을 되돌리게 되는 경우에는 아무것도 쓰지 않고 멈춰요. 같은 영수증의 프로젝트 파일도 쓰지 않아요. 답에는 HOME 파일마다 할 일과 확인 토큰이 나와요. 할 일은 되돌리기(`restore`), 지우기(`remove`), apply 뒤에 바뀌어서 건너뛰기(`skipped`) 중 하나예요. 파일 목록을 사용자에게 보여 준 뒤 같은 명령에 `--confirm-home <토큰>` 을 붙여 다시 실행하면 되돌려요. 토큰은 프로젝트 루트, 영수증, 목록의 HOME 파일에 묶여 있어서, 그 사이에 하나라도 바뀌면 낡은 토큰으로 거절돼요.
 
-HOME 파일은 두 가지예요. 하나는 프로젝트 루트가 HOME 이거나 HOME 을 담은 폴더일 때 HOME 아래에 있는 대상이에요. 다른 하나는 HOME 의 상태 폴더나 도구 설정 폴더 안에 있는 대상이에요. HOME 아래에 둔 보통 프로젝트의 파일은 HOME 파일이 아니고, 전처럼 바로 되돌려요.
+HOME 파일은 두 가지예요. 하나는 프로젝트 루트가 HOME 이거나 HOME 을 담은 폴더일 때 HOME 아래에 있는 대상이에요. 다른 하나는 HOME 의 상태 폴더나 도구 설정 폴더(`.moai`, `.claude` 등과 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` 이 가리키는 폴더) 안에 있는 대상이에요. HOME 아래에 둔 보통 프로젝트에서 이런 대상이 없는 영수증은 전처럼 바로 되돌려요. HOME 이 없거나, 비었거나, 상대 경로인 경우처럼 HOME 을 알 수 없으면 되돌릴 대상을 모두 HOME 파일로 봐요.
 
-예: `moai apply-recover ~ --receipt <ID> --permission-reference <REF>` 는 목록과 토큰을 답해요. 확인한 뒤 `--confirm-home <토큰>` 을 더해 실행해요.
+알아 둘 한계가 두 가지예요.
+
+- 토큰은 실수로 쓰는 것을 막을 뿐이고, 사용자가 승인했다는 증명은 아니에요. 답에서 읽은 토큰을 그대로 넣을 수 있어요.
+- HOME 의 상태 폴더나 도구 설정 폴더 안의 링크(파일 하나나 하위 폴더)가 프로젝트 안을 가리키면, 그 프로젝트의 되돌리기에서는 알아내지 못해요.
+
+예: `moai apply-recover ~ --receipt <ID> --permission-reference <REF>` 는 목록과 토큰을 답해요. 목록을 보여 준 뒤 `--confirm-home <토큰>` 을 더해 실행해요.
 
 ## Non-goals
 
@@ -120,3 +125,44 @@ HOME 파일은 두 가지예요. 하나는 프로젝트 루트가 HOME 이거나
 - Q1: 홈 파일을 건드리기 전에 확인을 받을 때, 어느 파일을 확인이 필요한 홈 파일로 볼까요? → A: 홈 자체와 설정 폴더만(추천안, D-1). 2026-12-02 리더 세션의 선택 질문.
 - Q2: 확인은 어떻게 받을까요? → A: 미리보기 후 확인 코드(추천안, D-2 의 토큰).
 - Q3: 설계 문서의 첫 번째 개정을 승인할까요? → A: 승인(추천안).
+
+## Result
+
+아래 `verify:` 명령은 `7fc686f609` 에서 2026-12-01T18:11:13Z 부터 적힌 그대로 돌렸어요.
+
+- AC-1: met — `1 test run: 1 passed`, exit 0
+- AC-2: met — `1 test run: 1 passed`, exit 0
+- AC-3: met — `1 test run: 1 passed`, exit 0
+- AC-4: met — `1 test run: 1 passed`, exit 0
+- AC-5: met — `1 test run: 1 passed`, exit 0
+- AC-6: met — `1 test run: 1 passed`, exit 0
+- AC-7: met — `1 test run: 1 passed`, exit 0
+- AC-8: met — `1 test run: 1 passed`, exit 0
+- AC-9: met — `1 test run: 1 passed`, exit 0
+- AC-10: met — `145 tests run: 145 passed`, exit 0
+- AC-11: met — `1 test run: 1 passed`, exit 0
+
+RED 는 `46bc81f3a6` 이에요. `moai tdd red` 가 failure_class `test-failure`, exit 100 으로 기록했어요(테스트 9건 실패, AC-9 는 통과). GREEN 은 `37123b3eea` 에서 `moai tdd green` 이 통과했어요.
+
+뮤턴트는 `7fc686f609`·`37123b3eea` 에서 돌렸어요. 코드를 하나씩 뺀 11건에서 각각 해당 테스트가 실패했어요(exit 100). 끝에 구분자가 붙은 끊긴 링크의 단위 테스트도 경로를 다시 만드는 코드를 빼면 실패했어요(exit 100). `guard-mutant:` 줄 전체는 제출 노트에 적어요.
+
+위험 경로는 AC-2, AC-5, AC-6 테스트가 temp HOME 에서 실제 바이너리로 실행했어요: 링크인 HOME, 링크인 도구 설정 폴더, 링크를 거쳐 닿는 루트, 확인 뒤에 링크가 된 루트 아래 대상, 대상 자리와 보관한 바이트 자리의 폴더, 확인 뒤의 중간 실패. 이 테스트들은 실제 HOME 을 읽거나 쓰지 않았어요.
+
+Plan 과 다른 점이에요.
+
+- 다른 작업이 `src/main.rs` 를 잡고 있는 동안 이 파일을 썼어요. 리더가 겹침을 허용했고, 나중에 랜딩하는 쪽이 통합 tip을 머지해요.
+- 통합 tip은 구현 전에 한 번 머지했어요(`2271fe7fcd`).
+
+다루지 않았거나 돌리지 않은 것이에요(코드를 읽고 적었어요).
+
+- HOME 의 상태 폴더나 도구 설정 폴더 안의 링크가 프로젝트 안을 가리키는 경우는 알아내지 못해요. 하위 폴더 링크도 같고, bind mount 도 같게 동작해요.
+- `agents-merge-revert` 의 다른 단계는 이 확인을 거치지 않아요(D-7). 거절된 블록은 `kept` 에 남고 두 번째 revert 는 다시 시도하지 않아요. 토큰을 넣은 `apply-recover` 가 마저 되돌려요.
+- 확인과 쓰기 사이에 생긴 변경은 다루지 않아요.
+- Windows 에서 HOME 이 USERPROFILE 과 다르면 HOME 의 폴더만 판정해요.
+- 아직 없는 이름은 대소문자를 접어서 맞춰요. 폭 없는 문자를 무시하는 파일 시스템은 다루지 않아요.
+- 한 파일을 두 번 적은 손으로 쓴 영수증은 뒤의 할 일이 다르게 나올 수 있어요.
+- HOME 이 없는 폴더를 가리키거나 도구 설정 폴더를 확인할 수 없으면 보통 프로젝트의 되돌리기도 blocked 가 돼요.
+- Windows 와 Linux 에서는 실행하지 않았어요.
+- `apply-recover` 를 말하는 프로젝트 스킬 글에는 이 확인 설명이 없어요(이 작업의 범위 밖).
+
+`moai check affected` 는 이 커밋 뒤에 실행하고 결과는 제출 노트에 적어요.
