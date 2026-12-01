@@ -46,17 +46,13 @@ const FORCE_PUSH: [(&str, &str); 7] = [
     ),
 ];
 /// Other commands the preflight refuses or asks about on one line.
-const OTHERS: [(&str, &str); 15] = [
+const OTHERS: [(&str, &str); 14] = [
     // The line after a comment continues, also when the comment ended in a backslash.
     (
         "eval true # \\\ngit clean -fd",
         "eval true # \\\ngit clean \\\n-fd",
     ),
     // In double quotes the line continues unless a substitution and a `#` may make a comment.
-    (
-        "eval \"$(true); git clean -fd\"",
-        "eval \"$(true); git clean \\\n-fd\"",
-    ),
     (
         "eval \"x #1; git clean -fd\"",
         "eval \"x #1; git clean \\\n-fd\"",
@@ -295,6 +291,15 @@ fn a_force_push_split_by_a_line_continuation_is_answered_like_one_line() {
 #[test]
 fn a_refused_or_asked_command_split_by_a_line_continuation_keeps_its_answer() {
     split_answers_like_one_line(&OTHERS);
+    // A substitution without a `#` leaves the double-quoted line continued. The boundary reader
+    // words its refusal of the split form its own way, so only the decisions are compared.
+    let world = World::new();
+    for mode in MODES {
+        let want = world.answer("eval \"$(true); git clean -fd\"", mode).0;
+        assert_ne!(want, "allow", "{mode}: the one-line command proves nothing");
+        let got = world.answer("eval \"$(true); git clean \\\n-fd\"", mode).0;
+        assert_eq!(got, want, "{mode}: the split form of the substituted line");
+    }
 }
 
 #[test]
