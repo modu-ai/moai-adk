@@ -160,8 +160,45 @@ fn the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it() {
     );
 }
 
+/// The doc comment blocks of `source`, each joined into one text.
+fn doc_blocks(source: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut block = String::new();
+    for line in source.lines().chain([""]) {
+        match line.trim_start().strip_prefix("///") {
+            Some(text) => block.push_str(text),
+            None if block.is_empty() => {}
+            None => blocks.push(std::mem::take(&mut block)),
+        }
+    }
+    blocks
+}
+
+/// The help of an argument that takes the user home writes the folder name after those words, so
+/// none of the three spellings sees it.
+#[test]
+fn help_about_the_user_home_does_not_name_the_earlier_folder() {
+    let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs");
+    let source = std::fs::read_to_string(main).expect("the command source is readable");
+    let about_home: Vec<String> = doc_blocks(&source)
+        .into_iter()
+        .filter(|block| block.to_lowercase().contains("user home"))
+        .collect();
+    assert!(
+        about_home.len() >= 3,
+        "the scan found only {about_home:?} about the user home"
+    );
+    let wrong: Vec<&String> = about_home
+        .iter()
+        .filter(|block| block.contains(&earlier()))
+        .collect();
+    assert!(wrong.is_empty(), "help names the earlier folder: {wrong:?}");
+}
+
 #[test]
 fn a_new_mention_outside_the_kept_list_fails() {
+    // The name this file builds is the one the code holds.
+    assert_eq!(earlier(), moai_cli::HOME_STATE_DIR);
     let file = |path: &str, text: String| (path.to_string(), text);
     // Written out here, apart from [`spellings`], so a spelling dropped or changed there fails.
     for home in ["~", "$HOME", "<home>"] {
