@@ -156,14 +156,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 통합 브랜치 tip `4c66103cdd` 를 한 번 머지한 뒤(이름 붙인 GLM 키 작업 포함) 남은 파일까지 고쳤어요. 코드가 해석하는 경로와 동작은 바꾸지 않았어요.
 
-- AC-1: met — `b2e00f1487` 에서 1개 통과. 처음 RED(`4e0ec20dd1`)에서는 실패했고, 남길 목록을 늘린 두 번째 RED(`58b4081ae0`) 뒤 green 이었어요.
-- AC-2: met — `b2e00f1487` 에서 1개 통과.
+- AC-1: met — `4e8fafe0ed` 에서 1개 통과. 처음 RED(`4e0ec20dd1`)에서는 실패했고, 남길 목록을 늘린 두 번째 RED(`58b4081ae0`) 뒤 green 이었어요.
+- AC-2: met — `4e8fafe0ed` 에서 1개 통과.
 - AC-3: met — `1cfacb26e6` 에서 2373개 통과, 2개 skip. 그 뒤에는 스캔 테스트와 이 문서만 바뀌었어요.
 - AC-4: met — 아래 표.
 
 ### 테스트를 고친 것
 
 AC-2 테스트는 검사 대상인 표기 목록을 그대로 돌아서, `$HOME` 표기를 다른 값으로 바꿔도 두 테스트가 모두 통과했어요. 테스트가 세 표기를 직접 적게 고쳤어요(`b2e00f1487`). 더 엄격하게 만든 변경이라 새 RED 는 만들지 않았고, TDD 잠금은 사유를 남기고 다시 열었어요.
+
+테스트가 `git` 을 직접 띄우던 것은 저장소의 `git` 위생 검사가 거절해서 공용 헬퍼로 바꿨어요(`4e8fafe0ed`). 아래 뮤턴트는 그 head 에서 돌렸어요.
 
 - guard-mutant: the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it | 고친 줄 하나(`src/claim.rs`)를 옛 표기로 되돌림 | exit 100
 - guard-mutant: a_new_mention_outside_the_kept_list_fails | 스캔의 `$HOME` 표기를 없는 값으로 바꿈 | exit 100
