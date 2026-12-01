@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-force-push-anywhere-on-line
 title: "한 줄 어디에 있든 force push 는 force push 로 확인하고 권한 우회에서는 거절해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 11829 (2026-12-01T01:26:51Z): Q1 and Q2 the recommended option (a), then 'approve at this digest' for revision 1 as committed in c3f042915a; quoted into this file by the lane that holds the card", digest: "sha256:b20d0323499fe70d847c2536d08c351e783cf85a4a1912d640b09f917c30a6b7"}
 ---
 
 # 한 줄 어디에 있든 force push 는 force push 로 확인하고 권한 우회에서는 거절해요
@@ -72,8 +73,8 @@ NeXT `894c213c14` 에서 읽은 코드: `src/hook_guards.rs` 의 `bash_confirm_a
 
 ## Interview
 
-- Q1: 확인을 묻는 모드에서 한 줄에 `reset --hard`/`clean` 과 force push 가 함께 있으면 어느 문장으로 물을까요? 선택지: (기본안 가) 모든 모드에서 force push 문장 — 원격 이력을 덮는 쪽이 더 크고 고칠 곳이 확인 함수 하나예요 / (나) 확인 모드는 지금 답(앞선 문장) 그대로 두고 권한 우회 거절만 추가해요 — `src/hook_engine.rs` 도 바꿔야 하고, "reset 확인" 만 보고 승인하면 force push 도 실행돼요. -> A:
-- Q2: 같은 갈래의 이웃 빈틈을 이 SPEC 에 넣을까요? 확인 대상이 있는 줄에서는 `merge_confirm`(직접 PR 머지 확인)을 보지 않아요. `observe` 모드에서는 `would_block` 기록이 남지 않고, `enforce` 모드에서는 앞 확인 문장만 묻고 머지는 말하지 않아요. `merge_confirm` 은 거절하지 않으니 권한 우회의 답은 질문 그대로예요(코드에서 읽었고 실행하지 않았어요). 선택지: (기본안 가) 넣지 않고 새 카드나 `docs/later.md` 로 남겨요 / (나) 이 SPEC 에 넣어요(요구와 승인 digest 가 바뀌어요). -> A:
+- Q1: 확인을 묻는 모드에서 한 줄에 `reset --hard`/`clean` 과 force push 가 함께 있으면 어느 문장으로 물을까요? 선택지: (기본안 가) 모든 모드에서 force push 문장 — 원격 이력을 덮는 쪽이 더 크고 고칠 곳이 확인 함수 하나예요 / (나) 확인 모드는 지금 답(앞선 문장) 그대로 두고 권한 우회 거절만 추가해요 — `src/hook_engine.rs` 도 바꿔야 하고, "reset 확인" 만 보고 승인하면 force push 도 실행돼요. -> A: (가) 강제 push 문장 (사용자, 2026-12-01, 카드 노트 11829).
+- Q2: 같은 갈래의 이웃 빈틈을 이 SPEC 에 넣을까요? 확인 대상이 있는 줄에서는 `merge_confirm`(직접 PR 머지 확인)을 보지 않아요. `observe` 모드에서는 `would_block` 기록이 남지 않고, `enforce` 모드에서는 앞 확인 문장만 묻고 머지는 말하지 않아요. `merge_confirm` 은 거절하지 않으니 권한 우회의 답은 질문 그대로예요(코드에서 읽었고 실행하지 않았어요). 선택지: (기본안 가) 넣지 않고 새 카드나 `docs/later.md` 로 남겨요 / (나) 이 SPEC 에 넣어요(요구와 승인 digest 가 바뀌어요). -> A: (가) 넣지 않고 따로 (사용자, 2026-12-01, 카드 노트 11829). 리더가 새 카드로 열었어요.
 
 ## Decisions
 
