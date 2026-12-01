@@ -3,7 +3,7 @@ title: 命令
 description: 按帮助分组列出全部 moai 命令，从帮助列表誊录，并附上哪一页讲解什么的索引。
 sidebar:
   order: 2
-source_blob: "4441808f66a089537bd9dbd97f79140e7ac1f787"
+source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 ---
 
 本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致（同一份列表也以占位版本保存在仓库的 `tests/fixtures/help/all.txt`，因此页面与帮助不会互相漂移）。任何命令的选项和示例请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
@@ -148,6 +148,8 @@ source_blob: "4441808f66a089537bd9dbd97f79140e7ac1f787"
 | `key-set` | Store a provider key in the vault |
 | `key-status` | Check a provider key without showing it |
 | `key-remove` | Remove a provider key from the vault |
+| `key-use` | Choose the named glm key of this project |
+| `key-which` | Say which glm key a launch from this folder uses |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |

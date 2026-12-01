@@ -147,6 +147,8 @@ This page is the complete command listing, grouped exactly as `moai help --all` 
 | `key-set` | Store a provider key in the vault |
 | `key-status` | Check a provider key without showing it |
 | `key-remove` | Remove a provider key from the vault |
+| `key-use` | Choose the named glm key of this project |
+| `key-which` | Say which glm key a launch from this folder uses |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |

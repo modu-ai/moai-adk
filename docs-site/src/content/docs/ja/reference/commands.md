@@ -3,7 +3,7 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "4441808f66a089537bd9dbd97f79140e7ac1f787"
+source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 ---
 
 このページはコマンドの全一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています(同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にプレースホルダー版として並んで住んでいるので、ページとヘルプがずれることはあり得ません)。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます — 起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
@@ -148,6 +148,8 @@ source_blob: "4441808f66a089537bd9dbd97f79140e7ac1f787"
 | `key-set` | Store a provider key in the vault |
 | `key-status` | Check a provider key without showing it |
 | `key-remove` | Remove a provider key from the vault |
+| `key-use` | Choose the named glm key of this project |
+| `key-which` | Say which glm key a launch from this folder uses |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |

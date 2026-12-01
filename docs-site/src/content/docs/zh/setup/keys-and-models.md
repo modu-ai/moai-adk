@@ -3,10 +3,10 @@ title: 密钥与模型
 description: 把提供方密钥存入 vault，验证并移除它们，在项目间共享密钥，以及撤销一次更新对密钥所做的操作。
 sidebar:
   order: 2
-source_blob: "5320380d60048b60f23da7c612363fd824b1eb92"
+source_blob: "6918fbf94dea124753d0ec9778795eaf5f6a1300"
 ---
 
-一个**提供方密钥**（让会话向模型提供方认证的秘密，例如 z.ai GLM 密钥）只需在 **vault**（MoAI 位于 `~/.moai/vault` 的加密存储）里存一次，之后会话使用它，任何人都不必再看到值本身。本页介绍密钥的存储、检查和移除，密钥的挑选顺序，团队共享密钥，以及如何撤销一次更新对密钥所做的操作。
+一个**提供方密钥**（让会话向模型提供方认证的秘密，例如 z.ai GLM 密钥）只需在 **vault**（MoAI 位于 `~/.moai/vault` 的加密存储）里存一次，之后会话使用它，任何人都不必再看到值本身。本页介绍密钥的存储、检查和移除，密钥的挑选顺序，命名密钥，团队共享密钥，以及如何撤销一次更新对密钥所做的操作。
 
 ## 为什么需要 vault
 
@@ -47,7 +47,10 @@ moai key-remove glm
 ```mermaid
 flowchart LR
     env["环境里的<br/>ANTHROPIC_AUTH_TOKEN"] -->|"已设置"| run["使用那个值"]
-    env -->|"未设置"| proj["项目密钥<br/>本项目的 vault 条目"]
+    env -->|"未设置"| bound["绑定的名称<br/>本项目的命名密钥"]
+    bound -->|"找到"| run
+    bound -->|"缺失"| stop["启动就此停止<br/>不回退到其他密钥"]
+    bound -->|"未绑定"| proj["项目密钥<br/>本项目的 vault 条目"]
     proj -->|"找到"| run
     proj -->|"未找到"| shared["共享密钥<br/>vault 的共享条目"]
 ```
@@ -55,8 +58,9 @@ flowchart LR
 GLM 会话用哪个密钥运行，按一个顺序决定，先匹配者胜：
 
 1. **环境里的 `ANTHROPIC_AUTH_TOKEN`** — 提供方客户端读取的变量。若已设置，就用那个值，不查 vault。
-2. **项目密钥** — 为当前项目存储的条目（不带 `--shared` 的 `moai key-set glm`）。
-3. **共享密钥** — 每个项目都使用的条目（`--shared`）。
+2. **绑定到本项目的名称** — 本项目选择的命名密钥（`moai key-use glm <name>`）。密钥缺失或不可读时，启动就地停止 — 不回退到下一步。
+3. **项目密钥** — 为当前项目存储的条目（不带 `--shared` 的 `moai key-set glm`）。
+4. **共享密钥** — 每个项目都使用的条目（`--shared`）。
 
 ## 团队共享密钥
 
@@ -68,9 +72,23 @@ moai key-status glm --shared
 moai key-remove glm --shared --yes
 ```
 
+## 命名密钥
+
+一个项目可以保存多个带名字的密钥，并把自己绑定到其中一个。命名密钥的存储方式与普通密钥相同 — 隐藏提示、文件或管道：
+
+```sh
+moai key-set glm --name work --prompt
+```
+
+`moai key-use glm work` 把本项目绑定到命名密钥；`moai key-use glm --clear` 解除绑定。`moai key-which glm` 报告从这个文件夹启动会读取哪个来源。任何命令都不显示密钥值。
+
+有绑定时，挑选顺序在环境与项目条目之间多出一步：环境里的 `ANTHROPIC_AUTH_TOKEN`，然后是绑定到本项目的名称，然后是项目条目，最后是 `_shared` 条目 — 先匹配者胜。当绑定名称的密钥缺失或不可读时，启动就此停止 — 不回退到其他密钥。
+
+名称与绑定只保存在这台机器的 `~/.moai/vault` 里，从不提交到仓库。项目的 worktree 共享绑定；重命名或移动主文件夹后需要重新绑定。
+
 ## `moai cc` 对密钥做什么
 
-`moai cc` 不读 vault：它启动的是自己登录的 Claude Code。GLM 会话才需要存储的密钥 — 启动器需要环境里的 `ANTHROPIC_AUTH_TOKEN` 或一个密钥文件 — 而 vault 经宿主自己的辅助命令喂给它们：`moai key-helper glm` 把存储的密钥（本项目的条目，否则共享条目）作为标准输出的唯一内容打印出来，Claude Code 把它作为 `apiKeyHelper`（宿主需要密钥时调用的辅助命令）运行。它只在标准输出不是终端时打印；终端、缺失的条目或被阻塞的条目会在标准错误上打印一行纯文本并以 1 退出。
+`moai cc` 不读 vault：它启动的是自己登录的 Claude Code。GLM 会话才需要存储的密钥 — 启动器需要环境里的 `ANTHROPIC_AUTH_TOKEN` 或一个密钥文件 — 而 vault 经宿主自己的辅助命令喂给它们：`moai key-helper glm` 把存储的密钥（绑定名称的密钥，否则本项目条目，再否则共享条目）作为标准输出的唯一内容打印出来，Claude Code 把它作为 `apiKeyHelper`（宿主需要密钥时调用的辅助命令）运行。它只在标准输出不是终端时打印；终端、缺失的条目或被阻塞的条目会在标准错误上打印一行纯文本并以 1 退出。
 
 ## 把旧密钥文件迁入
 
@@ -86,8 +104,6 @@ moai key-remove glm --shared --yes
 ## 模型与 effort
 
 会话以哪个模型和 effort 启动是启动器的选择，不是密钥设置 — 各宿主和角色的默认值以及覆盖它们的参数，见[会话](/zh/setup/sessions/)。
-
-命名密钥 — 每项目多个命名密钥、按项目选择 — 已在规划中，尚未发布；如今每个项目对每个提供方只有一条条目，外加共享条目。
 
 ## 接下来该看哪里
 

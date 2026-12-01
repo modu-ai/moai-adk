@@ -3,7 +3,7 @@ title: 명령어
 description: 도움말 그룹별 전체 moai 명령어, 도움말 목록에서 옮겨 적음. 어느 페이지가 무엇을 설명하는지의 색인도 함께.
 sidebar:
   order: 2
-source_blob: "4441808f66a089537bd9dbd97f79140e7ac1f787"
+source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 ---
 
 이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다 — 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
@@ -148,6 +148,8 @@ source_blob: "4441808f66a089537bd9dbd97f79140e7ac1f787"
 | `key-set` | Store a provider key in the vault |
 | `key-status` | Check a provider key without showing it |
 | `key-remove` | Remove a provider key from the vault |
+| `key-use` | Choose the named glm key of this project |
+| `key-which` | Say which glm key a launch from this folder uses |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |
