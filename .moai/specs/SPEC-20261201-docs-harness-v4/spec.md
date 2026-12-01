@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-docs-harness-v4
 title: "moai-adk v4 문서 하네스: 4개 언어 Starlight 사이트, README 4개, 번역 동기 검사"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval: {by: user, at: 2026-12-01, basis: "리더 세션의 질문 도구에서 사용자가 head a420edb98f 와 digest sha256:af24b693…c59 를 적은 승인 질문에 '이 digest로 승인 (추천)'을 골랐어요. 같은 자리에서 npm 설치는 '허용 (추천)', 나머지 선택은 '모두 기본값 (추천)' (레저 노트 11866)", digest: "sha256:af24b6932dde3b24b6b07a1ffd514efc680af3ecd380b160fa558cc0a1c14c59"}
 ---
 
 # moai-adk v4 문서 하네스: 4개 언어 Starlight 사이트, README 4개, 번역 동기 검사
@@ -24,6 +25,8 @@ moai-adk v4의 온라인 문서와 README를 처음부터 다시 설계해요. �
 - Q2: 사이트 도구는요? → A: "Starlight 그대로 (추천)"
 - Q3: 번역은 어떻게 유지하나요? → A: "영어 원문 + 동기 검사 (추천)". 선택지 글: 영어가 원문이고 Rust 검사(moai 명령)가 빠진 쪽이나 영어 원문보다 오래된 번역을 잡아요.
 - Q4: 순서는요? → A: "하네스와 구조는 지금, 내용 완성은 […] (추천)" (생략한 부분은 릴리스 직전 문서 작업의 번호예요). 배포는 사용자가 고를 때까지 하지 않아요.
+- Q5: 문서 사이트를 빌드하려고 npm 패키지를 내려받아 설치해도 되나요(설치 스크립트 실행 포함, 워크트리 안, 캐시는 `target/` 아래, Node는 설치된 nvm v24를 그 셸에서만)? → A: "허용 (추천)"
+- Q6: D-8(문서 상태 명령과 사이트 연결은 본문 작업 때), D-6(README는 틀과 링크만, ja·zh 추천 링크는 본문 단계), D-2(중국어 간체)를 기본값으로 둘까요? → A: "모두 기본값 (추천)"
 
 ## Non-goals
 
