@@ -450,6 +450,16 @@ fn unstamped_and_orphaned_pages_fail() {
     );
     let one = problem(&r, "ko/gone.md");
     assert!(one["source"].is_null() && one["current"].is_null(), "{r}");
+
+    // A page of a language folder is no source of another translation.
+    p.write("ko/ko/p00.md", &page(&id));
+    let r = p.fail();
+    assert_eq!(r["counts"]["orphaned"], json!(4), "{r}");
+    assert_eq!(
+        problem(&r, "ko/ko/p00.md")["state"],
+        json!("orphaned"),
+        "{r}"
+    );
 }
 
 /// SPEC-20261201-docs-harness-v4 AC-16
