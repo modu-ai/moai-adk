@@ -305,6 +305,125 @@ fn the_leader_name_and_imported_notes_decide_what_counts() {
     assert_eq!(w.home.snapshot(), before, "a refusal writes nothing");
 }
 
+/// SPEC-20261201-card-input-followups REQ-11, REQ-12 (AC-5): every hand-back marker is a
+/// request of the family `ready_for_integration`, the two train words are families of their own,
+/// and a line that only holds such a word is no request.
+#[test]
+fn the_inbox_lists_every_hand_back_and_train_line() {
+    let w = world();
+    let lines = [
+        "LANE-READY-INTEGRATION C-1 head=abc",
+        "READY C-2 head=abc",
+        "REPAIRED C-3 head=abc",
+        "MERGE-READY C-4 head=abc",
+        "CANDIDATE C-5 head=abc",
+        "see MERGE-READY in the middle",
+        "candidate C-7 in lower case",
+        "CANDIDATES for the next round",
+        "MERGE-READYING C-9",
+        "READYING C-10",
+    ];
+    let titles: Vec<String> = (1..=lines.len()).map(|i| format!("card {i}")).collect();
+    w.cards(&titles.iter().map(String::as_str).collect::<Vec<_>>());
+    for (i, line) in lines.iter().enumerate() {
+        w.lane(i as i64 + 1, line, 100 + i as i64);
+    }
+    let r = result(&w.inbox(&[]));
+    assert_eq!(
+        rows(&r),
+        vec![
+            row("C-1", "ready_for_integration", 1),
+            row("C-2", "ready_for_integration", 2),
+            row("C-3", "ready_for_integration", 3),
+            row("C-4", "merge_ready", 4),
+            row("C-5", "candidate", 5),
+        ]
+    );
+}
+
+/// One command of the six that took the project folder as a positional word only.
+fn project_call(w: &World, head: &[&str], project: &[&str]) -> Output {
+    let mut args = vec!["card"];
+    args.extend_from_slice(head);
+    args.extend_from_slice(project);
+    let mut command = w.home.command(&args);
+    command.env(
+        "CLAUDE_CODE_SESSION_ID",
+        "aaaaaaaa-0000-4000-8000-00000000000a",
+    );
+    command.output().expect("run moai")
+}
+
+/// An answer without the fields the clock moves.
+fn without_clock(mut r: Value) -> Value {
+    if let Some(map) = r.as_object_mut() {
+        map.remove("now");
+    }
+    if let Some(items) = r.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            item.as_object_mut().unwrap().remove("age_secs");
+        }
+    }
+    r
+}
+
+/// SPEC-20261201-card-input-followups REQ-1, REQ-2 (AC-1): `--project` means what the positional
+/// word means, and both together are a usage error that touches nothing.
+#[test]
+fn the_six_commands_take_the_project_flag_like_the_others() {
+    let w = world();
+    w.cards(&["one", "two", "three"]);
+    w.lane(1, "LANE-BLOCKED agent-1 C-1", 100);
+    let project = w.project.as_str();
+    let flag = ["--project", project];
+
+    let readers: [&[&str]; 4] = [&["list"], &["next"], &["inbox"], &["orchestrate", "plan"]];
+    for head in readers {
+        let positional = without_clock(result(&project_call(&w, head, &[project])));
+        let flagged = without_clock(result(&project_call(&w, head, &flag)));
+        assert_eq!(flagged["project_id"], json!("demo"), "{head:?}");
+        assert_eq!(flagged, positional, "{head:?}");
+    }
+
+    let withdraw = [
+        "withdraw",
+        "C-2",
+        "--reason",
+        "not needed",
+        "--by",
+        "leader",
+    ];
+    let fold = [
+        "fold",
+        "C-3",
+        "--into",
+        "C-1",
+        "--reason",
+        "same work",
+        "--by",
+        "leader",
+    ];
+    let writers: [&[&str]; 2] = [&withdraw, &fold];
+    let all: Vec<&[&str]> = readers.iter().chain(writers.iter()).copied().collect();
+    let before = w.home.snapshot();
+    for head in all {
+        let out = project_call(&w, head, &[project, "--project", project]);
+        assert_eq!(out.status.code(), Some(2), "{head:?}: {}", text(&out));
+        assert!(
+            text(&out).contains("cannot be used with"),
+            "{head:?}: {}",
+            text(&out)
+        );
+    }
+    assert_eq!(w.home.snapshot(), before, "a usage error touches nothing");
+
+    for head in writers {
+        // `card` answers name their project, so a flag that was ignored cannot pass.
+        let r = result(&project_call(&w, head, &flag));
+        assert_eq!(r["project_id"], json!("demo"), "{head:?}: {r}");
+    }
+}
+
 #[test]
 fn the_inbox_reads_only_and_an_absent_ledger_is_empty() {
     let w = world();

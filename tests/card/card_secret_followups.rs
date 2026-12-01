@@ -299,6 +299,209 @@ fn reclaim_reason_shares_the_one_screen() {
     assert!(!message.contains("shape of a secret"), "{message}");
 }
 
+/// The five text surfaces: the four of [`on_every_surface`] and `card criterion-add`.
+fn on_five_surfaces(home: &TempHome, project: &str, text: &str) -> Vec<(&'static str, Output)> {
+    let mut all = on_every_surface(home, project, text);
+    all.push((
+        "criterion-add",
+        run(
+            home,
+            &[
+                "card",
+                "criterion-add",
+                "C-1",
+                "--ac",
+                text,
+                "--project",
+                project,
+            ],
+        ),
+    ));
+    all
+}
+
+/// SPEC-20261201-card-input-followups REQ-3..REQ-6 (AC-2): a secret-named assignment passes only
+/// when its value is one whole stand-in; real shapes and everything around a stand-in are refused.
+#[test]
+fn only_a_whole_stand_in_value_passes_the_screen() {
+    let (home, project) = with_seed_card();
+    let (tk, pw) = (words(&["to", "ken"]), words(&["pass", "word"]));
+    let (sec, ak) = (words(&["sec", "ret"]), words(&["api", "_", "key"]));
+    // Credential samples, each joined from pieces.
+    let aws = words(&["AK", "IA", "ABCDEFGHIJKLMNOP"]);
+    let github = words(&["gh", "p_", "Ab3dEfGh1jKlMn0pQrStUvWxYz012345"]);
+    let openai = words(&["s", "k-", "Ab3dEfGh1jKlMn0pQrSt"]);
+    let slack = words(&["xo", "xb-", "123456789012-abcdefghij"]);
+    let google = words(&["AI", "za", "SyA1234567890abcdefghijklmnopqrstu"]);
+    let jwt = words(&[
+        "ey",
+        "JhbGciOiJIUzI1NiJ9.",
+        "ey",
+        "JzdWIiOiIxIn0.c2lnbmF0dXJl",
+    ]);
+    let long = "a".repeat(41);
+
+    let passing = [
+        format!("{tk}=<value>"),
+        format!("{tk}=<{}>", "a".repeat(40)),
+        format!("{pw}=$DB_PASSWORD"),
+        format!("{sec}=${{API_KEY}}"),
+        format!("{sec}=$_A1"),
+        format!("{ak}=***"),
+        format!("{tk}=*****"),
+        format!("{tk}=..."),
+        format!("{tk}=…"),
+        format!("run --{tk}=\"<your-token>\" once"),
+        format!("run `{pw}=<value>` now"),
+        format!("{tk} = <value>"),
+        format!("{tk} =<value>"),
+        format!("{pw} = $DB_PASSWORD"),
+    ];
+    for text in &passing {
+        for (surface, out) in on_five_surfaces(&home, &project, text) {
+            let r = result(&out);
+            assert_eq!(r["writes"], json!(true), "{surface}: {text}: {r}");
+        }
+    }
+
+    let before = (
+        count(&home, "card"),
+        count(&home, "card_note"),
+        count(&home, "card_ac"),
+    );
+    let refused = [
+        // Real shapes, bare and as the value of a secret name.
+        aws.clone(),
+        github.clone(),
+        openai.clone(),
+        slack.clone(),
+        google.clone(),
+        jwt.clone(),
+        format!("{tk}={aws}"),
+        format!("{tk}={github}"),
+        format!("{tk}={openai}"),
+        format!("{tk}={slack}"),
+        format!("{tk}={google}"),
+        format!("{tk}={jwt}"),
+        // A real shape dressed as a stand-in.
+        format!("{tk}=<{github}>"),
+        format!("{pw}=${aws}"),
+        format!("{pw}=${{{aws}}}"),
+        // A real shape beside a stand-in, in the same word.
+        format!("{aws}.{tk}=<value>"),
+        format!("{github};{pw}=$DB_PASSWORD"),
+        // Values that are no stand-in.
+        format!("{pw}=hunter2"),
+        format!("{sec}=<Hunter2>"),
+        format!("{sec}=<hunter2>"),
+        format!("{pw}=$ecretPass"),
+        format!("{pw}=$2b$12$abcdefghijklmnopqrstuv"),
+        format!("{tk}=x"),
+        format!("{tk}=xxx"),
+        format!("{tk}="),
+        format!("{tk}=\"\""),
+        format!("{tk}=**"),
+        format!("{tk}=<>"),
+        format!("{tk}=<{long}>"),
+        format!("{tk}=$"),
+        format!("{tk}=${{A"),
+        format!("{tk}=$1ABC"),
+        format!("{tk}=.."),
+        // Something before or after the stand-in.
+        format!("{tk}=<value>abc"),
+        format!("{tk}=abc<value>"),
+        format!("{tk}=<value>,"),
+        format!("{tk}=<va\"lue>"),
+        // A second value that is real.
+        format!("{pw}=<value>;{tk}=abc123"),
+        format!("{tk}=abc123;{pw}=<value>"),
+        format!("{tk}={pw}=<value>"),
+        // The spaced forms.
+        format!("{tk} = hunter2"),
+        format!("{tk} =x"),
+        format!("{tk} == <value>"),
+        format!("{tk}= <value>"),
+    ];
+    for text in &refused {
+        for (surface, out) in on_five_surfaces(&home, &project, text) {
+            let (kind, message) = refusal(&out);
+            assert_eq!(kind, "invalid_input", "{surface}: {text}: {message}");
+            assert!(
+                message.contains("shape of a secret"),
+                "{surface}: {text}: {message}"
+            );
+        }
+    }
+    assert_eq!(
+        before,
+        (
+            count(&home, "card"),
+            count(&home, "card_note"),
+            count(&home, "card_ac")
+        ),
+        "a refused text is not stored"
+    );
+}
+
+/// SPEC-20261201-card-input-followups REQ-7..REQ-9 (AC-3): the refusal says where each refused
+/// word stands and how to reword it, and repeats none of the text.
+#[test]
+fn a_refusal_names_the_line_and_word_and_how_to_reword() {
+    let (home, project) = with_seed_card();
+    let (tk, pw) = (words(&["to", "ken"]), words(&["pass", "word"]));
+    let text = format!("a first line that is fine\nrun {tk}=hunter2 and {pw} = hunter3 now\n");
+    for (surface, out) in on_five_surfaces(&home, &project, &text) {
+        // A one-line field refuses the line breaks before the screen reads it.
+        if surface != "note" && surface != "body" {
+            continue;
+        }
+        let (_, message) = refusal(&out);
+        assert!(message.contains("2 word(s)"), "{surface}: {message}");
+        assert!(
+            message.contains("at line 2 word 2, line 2 word 4;"),
+            "{surface}: {message}"
+        );
+        for part in ["<value>", "$NAME", "name the field differently"] {
+            assert!(message.contains(part), "{surface}: {part}: {message}");
+        }
+        assert!(!message.contains("hunter"), "{surface}: {message}");
+        assert!(!message.contains("a first line"), "{surface}: {message}");
+    }
+
+    // Five places are named and the rest are counted.
+    let many = vec![format!("{tk}=hunter2"); 7].join("\n");
+    let (_, message) = refusal(&note_with(&home, &project, &many));
+    assert!(message.contains("7 word(s)"), "{message}");
+    assert!(
+        message.contains(
+            "at line 1 word 1, line 2 word 1, line 3 word 1, line 4 word 1, line 5 word 1 and 2 more;"
+        ),
+        "{message}"
+    );
+    assert!(!message.contains("line 6"), "{message}");
+
+    // A one-line field of another command names its place too.
+    held_card(&home, &project);
+    let evidence = format!("ran it with {pw}=hunter4");
+    let (_, message) = refusal(&card_as(
+        &home,
+        S_A,
+        &[
+            "criterion",
+            "C-2",
+            "1",
+            "--generation",
+            "1",
+            "--met",
+            "--evidence",
+            &evidence,
+            "--project",
+            &project,
+        ],
+    ));
+    assert!(message.contains("at line 1 word 4;"), "{message}");
+}
+
 /// AC-3 (REQ-6): a credential-shaped value after each separator beyond `= : ,` is refused on
 /// every surface, and ordinary separator prose passes.
 #[test]
