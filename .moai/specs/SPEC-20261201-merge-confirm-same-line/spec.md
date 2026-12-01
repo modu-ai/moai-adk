@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-merge-confirm-same-line
 title: "다른 확인이 있는 줄에서도 직접 PR 머지 확인을 판단해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11909(리더 기록, 2026-12-01 05:50:20 UTC): 사용자가 리더 세션의 질문 도구에서 개정 1(head 855bfb6be9, digest sha256:3e47ff25…fce52)을 승인할지 묻는 질문에 '이 digest로 승인 (추천)'을 골랐어요. 같은 노트의 Q1 답은 '(가) 두 문장 함께 (추천)', Q2 답은 '(가) 기록 + 두 문장 (추천)'이에요. 질문은 reset --hard·강제 clean·force push 확인과 PR 직접 머지가 한 줄에 있으면 머지 확인도 판단하는 것, 기록 모드는 질문 그대로에 기록 한 줄이 느는 것, enforce 는 앞 문장 뒤에 머지 문장을 붙여 한 번 묻는 것, 지금 거절·질문되는 줄은 그대로인 것, 고치는 소스는 src/hook_engine.rs 뿐인 것을 함께 말했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:3e47ff258351c93524efcc3c29f48896cbe7c7a1925a562b25cdeadfd20fce52"
 ---
 
 # 다른 확인이 있는 줄에서도 직접 PR 머지 확인을 판단해요
@@ -77,8 +82,8 @@ created: 2026-12-01
 
 ## Interview
 
-- Q1: `git reset --hard`(또는 강제 `git clean`)와 PR 직접 머지가 한 줄에 있고 머지 확인이 enforce 일 때, 질문에 어떤 문장을 넣을까요? (가, 추천) reset/clean 문장 뒤에 머지 문장을 붙여 두 위험을 함께 봐요. 질문이 길어져요. (나) 머지 문장만 물어요. 삭제 경고가 사라지고, 승인하면 reset/clean 도 실행돼요. 초안은 (가)예요. → A: [NEEDS CLARIFICATION: Q1 의 답]
-- Q2: force push 와 PR 직접 머지가 한 줄에 있으면 어떻게 할까요? 권한 우회 세션의 거절은 어느 답이든 그대로예요. (가, 추천) observe 는 기록을 남기고, enforce 질문은 force push 문장 뒤에 머지 문장을 붙여요. 승인된 force push SPEC 의 "force push 문장으로 답한다" 는 문장 시작으로 지켜요. (나) observe 기록만 더하고 enforce 질문은 지금 그대로예요. 질문에 머지가 안 보이고, 승인하면 머지도 실행돼요. (다) force push 줄은 이 SPEC 에서 빼요. 빈틈이 남아요. 초안은 (가)예요. → A: [NEEDS CLARIFICATION: Q2 의 답]
+- Q1: `git reset --hard`(또는 강제 `git clean`)와 PR 직접 머지가 한 줄에 있고 머지 확인이 enforce 일 때, 질문에 어떤 문장을 넣을까요? (가, 추천) reset/clean 문장 뒤에 머지 문장을 붙여 두 위험을 함께 봐요. 질문이 길어져요. (나) 머지 문장만 물어요. 삭제 경고가 사라지고, 승인하면 reset/clean 도 실행돼요. 초안은 (가)예요. → A: "(가) 두 문장 함께 (추천)" (원장 노트 11909)
+- Q2: force push 와 PR 직접 머지가 한 줄에 있으면 어떻게 할까요? 권한 우회 세션의 거절은 어느 답이든 그대로예요. (가, 추천) observe 는 기록을 남기고, enforce 질문은 force push 문장 뒤에 머지 문장을 붙여요. 승인된 force push SPEC 의 "force push 문장으로 답한다" 는 문장 시작으로 지켜요. (나) observe 기록만 더하고 enforce 질문은 지금 그대로예요. 질문에 머지가 안 보이고, 승인하면 머지도 실행돼요. (다) force push 줄은 이 SPEC 에서 빼요. 빈틈이 남아요. 초안은 (가)예요. → A: "(가) 기록 + 두 문장 (추천)" (원장 노트 11909)
 
 ## Decisions
 
@@ -92,7 +97,7 @@ created: 2026-12-01
 
 ## Result
 
-- 구현: not_run(승인 전).
+- 구현: not_run.
 - 고치기 전 재현(base `39beac6436` 위의 새 테스트, 소스 변경 없음): `cargo nextest run --offline --locked --no-fail-fast --test hooks_cli --test hook_preflight_bypass_cli --test state_folder_literal_scan --test windows_unix_gate_scan --test project_layer_follow_ups` → exit 100, 113개 중 109개 통과, 4개 실패.
   - 실패: AC-1(84줄)·AC-4(36줄)는 `would_block` 이 늘지 않아요. AC-2(42줄)·AC-5(18줄)는 질문에 머지 문장이 없어요.
   - 통과: AC-3, AC-6, AC-7 의 테스트.
