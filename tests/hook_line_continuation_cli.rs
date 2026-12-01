@@ -504,7 +504,7 @@ fn a_continuation_line_reaches_the_claim_check_under_every_reading() {
     // The first push only the earlier reading finds, the second only a joining one.
     // A pass of the hook prints nothing, so its reason is read through the library.
     for command in [
-        "eval \"$(echo \"a\" # \\\ngit push -f origin feature)\"",
+        "bash -c \"true # c \\\ngit push -f origin feature\"",
         "git \\\npush origin feature",
     ] {
         let transport = RecordedTransport::new(vec![]);
