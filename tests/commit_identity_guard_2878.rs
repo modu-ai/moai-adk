@@ -69,9 +69,16 @@ fn a_test_identity_in_the_repository_config_refuses_every_committing_verb() {
             reason.contains("<fixture@example.invalid> is a test address"),
             "{cmd}: {reason:?}"
         );
-        // Codex review of #3019: the denial names the file the loader reads.
+        // Codex review of #3019: the denial names the file the loader reads. The older-file
+        // clause follows the path (SPEC-20261201-hook-config-refusal-path D-2), so a comma
+        // ends the path and the parenthesis closes the sentence.
+        let named = format!(
+            "~/{}/{},",
+            moai_cli::home_root::MOAI_DIR,
+            moai_cli::hook_config::HOOK_CONFIG_FILE
+        );
         assert!(
-            reason.contains("~/.moai-cli/hook-config.toml)"),
+            reason.contains(&named) && reason.ends_with(")."),
             "{cmd}: {reason:?}"
         );
     }
@@ -202,16 +209,17 @@ fn dispatch(cwd: &Path, command: &str) -> (i32, String) {
     )
 }
 
-/// Off unless `~/.moai-cli/config` turns it on; then the hook answers with the documented
-/// PreToolUse deny object.
+/// Off unless `config` in the HOME state folder turns it on; then the hook answers with the
+/// documented PreToolUse deny object.
 #[test]
 fn the_hook_follows_the_config() {
     let (_d, root) = repo("fixture@example.invalid");
     let home = root.join("home");
     assert_eq!(dispatch(&root, "git merge lane"), (0, String::new()));
-    fs::create_dir_all(home.join(".moai-cli")).unwrap();
+    let state = moai_cli::home_root::path(&home);
+    fs::create_dir_all(&state).unwrap();
     fs::write(
-        home.join(".moai-cli/config"),
+        state.join("config"),
         "[hooks.commit_identity]\nenabled = true\n",
     )
     .unwrap();

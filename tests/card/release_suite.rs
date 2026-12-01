@@ -588,7 +588,7 @@ fn digest(dir: &Path) -> String {
 }
 
 fn hosts_dir(home: &Path) -> PathBuf {
-    let inst = home.join(".moai-cli/installations");
+    let inst = moai_cli::home_root::path(home).join("installations");
     let dirs: Vec<PathBuf> = fs::read_dir(&inst)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -646,7 +646,10 @@ fn crash_and_recover(k: usize) -> Sweep {
     );
     let claude = home.join(".claude/skills/moai");
     let user_skill = home.join(".claude/skills/my-skill");
-    let go_before = digest(&home.join(".moai"));
+    // The install and update commands write `installations/` beside the Go files, so that one
+    // entry is left out of the Go state's digest.
+    let go_state = moai_cli::home_root::path(&home);
+    let go_before = tree_digest(&go_state, &["installations"]).unwrap();
 
     plan_and_apply(&home, &stage1);
     let claude_v1 = digest(&claude);
@@ -748,9 +751,20 @@ fn crash_and_recover(k: usize) -> Sweep {
         "k={k}: unrelated user folder moved"
     );
     assert_eq!(
-        digest(&home.join(".moai")),
+        tree_digest(&go_state, &["installations"]).unwrap(),
         go_before,
         "k={k}: Go state moved"
+    );
+    assert_eq!(
+        fs::read(go_state.join("config.yaml")).unwrap(),
+        b"generation: go\n",
+        "k={k}: Go config changed"
+    );
+    // The digest does not count empty folders: the fixture's Go cache stays an empty folder.
+    assert_eq!(
+        fs::read_dir(go_state.join("cache")).unwrap().count(),
+        0,
+        "k={k}: Go cache changed"
     );
     Sweep {
         k,

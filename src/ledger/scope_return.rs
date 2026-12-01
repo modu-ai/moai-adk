@@ -19,7 +19,7 @@
 use super::reservation::{
     self, add_event, FenceError, Reservation, MAX_PATTERN_LEN, MAX_SCOPE_PATTERNS,
 };
-use super::workflow::{Moved, WorkflowError};
+use super::workflow::{covers, Moved, WorkflowError};
 use super::{LedgerError, WriteLedger};
 use rusqlite::{params, Connection};
 use serde_json::json;
@@ -364,9 +364,16 @@ pub fn review_keeping(
     inner
 }
 
+/// A shared file: one path (no `*`) that an entry of the profile's `shared_files` covers
+/// (SPEC-20261130-card-scope-cap REQ-1).
+fn is_shared_file(shared: &[String], path: &str) -> bool {
+    !path.contains('*') && shared.iter().any(|entry| covers(entry, path))
+}
+
 /// The first step of a line lease: adds the paths that the reservation does not hold yet, by the
 /// same check as a widening (another card's reservation of the same path no longer refuses it:
-/// SPEC-20261125-card-no-file-locks). A path the reservation already holds is
+/// SPEC-20261125-card-no-file-locks), except that the scope cap counts no shared file of
+/// `shared` (the profile's `shared_files`). A path the reservation already holds is
 /// left alone and is not part of `added`, so [`lease_release`] never gives it back.
 pub fn lease_take(
     w: &mut WriteLedger,
@@ -374,6 +381,7 @@ pub fn lease_take(
     holder: &str,
     generation: i64,
     paths: &[String],
+    shared: &[String],
 ) -> Result<Leased, LeaseError> {
     let paths = clean(paths).map_err(|e| LeaseError::Refused(e.to_string()))?;
     let inner = reservation::fenced(
@@ -397,7 +405,29 @@ pub fn lease_take(
             }
             let mut new_scope = row.write_scope.clone();
             new_scope.extend(added.iter().cloned());
-            match reservation::widen_in_tx(tx, now, card_id, &new_scope, holder, "line lease")? {
+            let counted = new_scope
+                .iter()
+                .filter(|p| !is_shared_file(shared, p))
+                .count();
+            if counted > MAX_SCOPE_PATTERNS {
+                return Ok(Err(LeaseError::Refused(format!(
+                    "invalid reservation input: the write scope would have {counted} patterns \
+                     that count, at most {MAX_SCOPE_PATTERNS} (a shared file of the profile \
+                     does not count); make room with `moai card give-back C-{card_id} \
+                     --generation {generation} --path <path>`, or give one path back, add one \
+                     covering glob with `card scope` and give back the paths it covers; \
+                     nothing was changed"
+                ))));
+            }
+            match reservation::widen_counted_in_tx(
+                tx,
+                now,
+                card_id,
+                &new_scope,
+                counted,
+                holder,
+                "line lease",
+            )? {
                 Ok(widened) => Ok(Ok(Leased {
                     added: widened.added,
                     reservation: widened.reservation,

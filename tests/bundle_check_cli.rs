@@ -548,6 +548,35 @@ fn the_audit_floor_decides_which_heads_need_a_pass() {
     assert!(r["audit_note"].as_str().unwrap().contains("cannot tell"));
 }
 
+/// A head that changes the landing code (the folder `src/card/land/` or one of the two files
+/// beside it) has audit floor 2; a head that changes another card command stays at 1.
+#[test]
+fn a_landing_file_change_has_the_tier_2_floor() {
+    let w = World::new();
+    let cards: Vec<String> = [
+        ("spec/land-check", "src/card/land/check.rs"),
+        ("spec/land-file", "src/card/land.rs"),
+        ("spec/landed-file", "src/card/landed.rs"),
+        ("spec/card-work", "src/card/work.rs"),
+    ]
+    .into_iter()
+    .map(|(branch, path)| {
+        let h = w.head(branch, TIP, &[(path, "fn f() {}\n")], SPEC, &[1, 2], true);
+        let c = w.new_card();
+        w.ready_note(&c, &h);
+        c
+    })
+    .collect();
+    let (v, _) = w.bundle(&["check", &cards[0], &cards[1], &cards[2], &cards[3]]);
+    let floors: Vec<u64> = v["result"]["heads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["audit_floor"].as_u64().unwrap())
+        .collect();
+    assert_eq!(floors, [2, 2, 2, 1], "{v}");
+}
+
 #[test]
 fn a_conflict_is_found_without_the_merge_driver() {
     let w = World::new();

@@ -561,8 +561,8 @@ impl Renderer {
     /// `moai_version` and `cards` each hide their own items.
     ///
     /// While the width budget is smaller than the form, the Claude Code version drops first, then
-    /// the MoAI version with its update arrow, then the leftmost item of the flow (`📋` first,
-    /// `✅` last); my card and `⛔ ⏸️ 🙋` stay in every form
+    /// the MoAI version with its update arrow or mark, then the leftmost item of the flow (`📋`
+    /// first, `✅` last); my card and `⛔ ⏸️ 🙋` stay in every form
     /// (SPEC-20261123-statusline-order-bars REQ-2, D-5).
     fn flow_forms(&self, s: &Status) -> Vec<Vec<Group>> {
         let t = &self.theme;
@@ -582,10 +582,15 @@ impl Renderer {
             .as_ref()
             .filter(|v| self.enabled("moai_version") && !v.current.is_empty())
             .map(|v| {
-                let text = match &v.latest {
+                let mut text = match &v.latest {
                     Some(build) => format!("{} -> {build}", v.current),
                     None => v.current.clone(),
                 };
+                if v.behind {
+                    // The mark is part of the version item, so the two show and drop together.
+                    let mark = width::icon_text("🔄", "need update!");
+                    text = format!("{text} ({mark})");
+                }
                 vec![Piece {
                     color: t.version,
                     text: width::icon_text("🗿", &text),
@@ -927,6 +932,7 @@ mod tests {
             version: Some(Version {
                 current: "2.0".into(),
                 latest: Some("3.0".into()),
+                behind: false,
             }),
             context: Some(50.0),
             five_hour: Some(RateWindow {
@@ -1014,6 +1020,7 @@ mod tests {
             version: Some(Version {
                 current: "4.2647.10".into(),
                 latest: None,
+                behind: false,
             }),
             context: Some(97.0),
             seven_day: Some(RateWindow {
@@ -1577,8 +1584,8 @@ mod tests {
     #[test]
     fn hidden_main_segments_cannot_be_enabled_by_configuration() {
         let home = tempfile::tempdir().unwrap();
-        // The HOME state folder since #2455 (`$HOME/.moai-cli/state`).
-        let state = home.path().join(crate::HOME_STATE_DIR).join("state");
+        // The HOME state folder, `$HOME/.moai/state`.
+        let state = crate::home_root::path(home.path()).join("state");
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(
             state.join("last-session-state.json"),
@@ -1948,6 +1955,7 @@ mod flow_line_tests {
             version: Some(Version {
                 current: "4.2648.20".into(),
                 latest: None,
+                behind: false,
             }),
             flow,
             ..Default::default()
@@ -2470,6 +2478,7 @@ mod flow_line_tests {
             version: Some(Version {
                 current: "4.2600.15".into(),
                 latest: Some("4.2648.20".into()),
+                behind: false,
             }),
             flow: Some(spec_flow()),
             ..Default::default()
@@ -2867,6 +2876,7 @@ mod line_one_form_tests {
         status.version = Some(crate::statusline::state::Version {
             current: "4.2647.16".into(),
             latest: Some("4.2648.1".into()),
+            behind: false,
         });
         let line = plain(&status, None);
         assert_eq!(line, L[0].0);

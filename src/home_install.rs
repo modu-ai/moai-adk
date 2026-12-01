@@ -49,7 +49,8 @@ pub fn registration_blocked(home: &Path) -> Option<String> {
         format!(
             "~/.moai holds {others} entries other than the ledger folder but no generation marker \
              and no finished Go retire on record; move the other entries out of ~/.moai (keep \
-             `projects`) and run the command again"
+             `projects`), moving each git worktree under `worktrees/` with `git worktree move` \
+             first and never by hand, and run the command again"
         )
     })
 }

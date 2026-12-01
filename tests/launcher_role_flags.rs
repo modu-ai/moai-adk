@@ -161,7 +161,7 @@ fn ac1_leader_names_the_session_bypasses_and_hands_the_first_input() {
     assert_eq!(code, 0, "{said}");
     let a = argv(&v);
     assert_eq!(value_after(&a, "--name").as_deref(), Some("leader-myproj"));
-    assert_eq!(value_after(&a, "--effort").as_deref(), Some("high"));
+    assert_eq!(value_after(&a, "--effort").as_deref(), Some("medium"));
     assert!(
         a.contains(&"--dangerously-skip-permissions".to_string()),
         "{a:?}"
@@ -577,7 +577,7 @@ fn ac3_role_flags_bypass_and_permissions_keeps_the_prompts() {
             "--model",
             "opus",
             "--effort",
-            "high",
+            "medium",
             "--dangerously-skip-permissions"
         ]
     );

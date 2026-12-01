@@ -187,7 +187,7 @@ fn key_set_refuses_a_terminal_stdin() {
         json(&s.stdout)["error"]["message"],
         "key-set reads the value from stdin and refuses a terminal (the value would be echoed); pipe it in instead"
     );
-    assert!(!f.home.join(".moai-cli").join("vault").exists());
+    assert!(!moai_cli::home_root::path(&f.home).join("vault").exists());
 }
 
 #[test]

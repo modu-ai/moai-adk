@@ -11,7 +11,7 @@
 //!   (not committed to git), an earlier `.moai-cli/` and a `.moai/.update.lock` of a dead pid.
 //!
 //! Every case uses a temporary project, an empty temporary HOME and one fake Rust launcher at
-//! `HOME/.moai-cli/path/moai-cli`; nothing outside the temporary folders is read or written.
+//! `<HOME state folder>/path/moai-cli`; nothing outside the temporary folders is read or written.
 
 // check-affected: every-source-change
 #![cfg(unix)]
@@ -30,7 +30,8 @@ use std::fs;
 
 const SETTINGS: &str = ".claude/settings.json";
 const LOCAL: &str = ".claude/settings.local.json";
-const LAUNCHER: &str = ".moai-cli/path/moai-cli";
+/// The fake launcher's place below the HOME state folder.
+const LAUNCHER: &str = "path/moai-cli";
 const LOCAL_BODY: &str = "{\"env\":{\"LOCAL\":\"1\"}}\n";
 /// More steps than any shape needs; a loop that reaches it has a cycle.
 const MAX_STEPS: usize = 14;
@@ -76,7 +77,7 @@ fn base_fx() -> GoFx {
     fx.write(".moai/plans/sub/b.md", "# b\n");
     fx.write("src/main.rs", "fn main() {}\n");
     fx.write(LOCAL, LOCAL_BODY);
-    let path = fx.home.join(LAUNCHER);
+    let path = moai_cli::home_root::path(&fx.home).join(LAUNCHER);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     common::write_executable(&path, &rust_launcher());
     fx
@@ -412,8 +413,13 @@ fn shape_g_reaches_all_unchanged() {
     }
     assert_eq!(after["model"], json!("opus"));
     assert_eq!(after["permissions"], before["permissions"]);
-    assert!(
-        !after["statusLine"].to_string().contains(".moai/"),
+    // Exactly the launcher in the HOME state folder, so the Go project script is gone.
+    assert_eq!(
+        after["statusLine"]["command"],
+        json!(format!(
+            "\"$HOME/{}/{LAUNCHER}\" statusline",
+            moai_cli::home_root::MOAI_DIR
+        )),
         "{after}"
     );
     // What the Go tool left behind is told as facts and still exists: the earlier state folder

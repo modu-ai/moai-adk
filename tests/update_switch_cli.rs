@@ -2,8 +2,8 @@
 //! of the name-switch routing script (`switch`), replaces the script by a link to the Rust
 //! launcher only with its own `--confirm-switch <token>`, and puts the kept copy back with
 //! `--revert-switch <stamp>`. Temporary HOME folders only; the real HOME and the real
-//! `~/.moai-cli/path/moai` are never read or written. The v1 and v2 scripts are read from the
-//! preserved copies of the v2 SPEC at build time.
+//! `path/moai` of its state folder are never read or written. The v1 and v2 scripts are read from
+//! the preserved copies of the v2 SPEC at build time.
 
 #![cfg(unix)]
 
@@ -40,21 +40,21 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// A temporary HOME with `~/.moai-cli/versions/a/bin/moai` (this build), the real package
-/// beside it, and `script` as `~/.moai-cli/path/moai`. No `path/moai-cli` is laid: the launcher
-/// is the running build's own `bin/moai`.
+/// A temporary HOME whose state folder holds `versions/a/bin/moai` (this build), the real package
+/// beside it, and `script` as `path/moai`, with no marker. No `path/moai-cli` is laid: the
+/// launcher is the running build's own `bin/moai`.
 fn setup_with(script: &[u8]) -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     let exe = folder.join("bin/moai");
     common::copy_executable(Path::new(EXE), &exe);
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     copy_tree(&manifest.join("skills/moai"), &folder.join("skills/moai"));
     copy_tree(&manifest.join("agents"), &folder.join("agents"));
-    let moai = home.join(".moai-cli/path/moai");
+    let moai = moai_file(&home);
     fs::create_dir_all(moai.parent().unwrap()).unwrap();
     fs::write(&moai, script).unwrap();
     fs::set_permissions(&moai, fs::Permissions::from_mode(0o755)).unwrap();
@@ -66,7 +66,7 @@ fn setup() -> (TempDir, PathBuf, PathBuf) {
 }
 
 fn moai_file(home: &Path) -> PathBuf {
-    home.join(".moai-cli/path/moai")
+    moai_cli::home_root::path(home).join("path/moai")
 }
 
 /// The launcher the step looks for: `bin/moai` of the build folder `a`.
@@ -119,14 +119,9 @@ fn preview(exe: &Path, home: &Path) -> Value {
     result(&run(exe, home, &["update"]))
 }
 
-/// The names in `~/.moai-cli/path/`, sorted.
+/// The names in the state folder's `path/`, sorted.
 fn names(home: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(home.join(".moai-cli/path"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    v.sort();
-    v
+    state_names(&moai_cli::home_root::path(home))
 }
 
 /// Whether `path/moai` is the relative link the confirmed run makes.
@@ -183,7 +178,7 @@ fn confirm_switch_alone_makes_the_link_and_keeps_the_old_script() {
     assert_eq!(r["switch_result"]["state"], json!("applied"), "{r}");
     let stamp = r["switch_result"]["stamp"].as_str().unwrap().to_string();
     assert!(is_the_link(&home), "moai is a relative link to bin/moai");
-    let saved = home.join(format!(".moai-cli/path/moai.before-{stamp}"));
+    let saved = moai_file(&home).with_file_name(format!("moai.before-{stamp}"));
     assert_eq!(
         fs::read(&saved).unwrap(),
         V1,
@@ -350,7 +345,7 @@ fn revert_switch_puts_the_kept_copy_back_without_the_package() {
     let stamp = r["switch_result"]["stamp"].as_str().unwrap().to_string();
 
     // A binary with no package beside it still reverts: only the kept copy and `moai` are read.
-    let bare = home.join(".moai-cli/versions/b/bin/moai-cli");
+    let bare = moai_cli::home_root::path(&home).join("versions/b/bin/moai-cli");
     fs::create_dir_all(bare.parent().unwrap()).unwrap();
     common::copy_executable(Path::new(EXE), &bare);
     let out = result(&run(&bare, &home, &["update", "--revert-switch", &stamp]));

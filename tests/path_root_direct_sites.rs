@@ -28,11 +28,15 @@ fn new_home() -> tempfile::TempDir {
     home
 }
 
-/// A HOME that keeps the earlier `.moai-cli`.
+/// A HOME that still has the earlier folder and nothing else; it resolves to the new one
+/// (SPEC-20261123-home-state-retire REQ-16).
 fn earlier_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     fs::create_dir(home.path().join(".moai-cli")).unwrap();
-    assert_eq!(moai_cli::home_root::dir(home.path()), ".moai-cli");
+    assert_eq!(
+        moai_cli::home_root::dir(home.path()),
+        moai_cli::state_root::MOAI_DIR
+    );
     home
 }
 
@@ -41,7 +45,7 @@ fn launcher_status_line_and_shown_path_name_the_folder_the_home_resolves_to() {
     let empty = tempfile::tempdir().unwrap();
     let cases = [
         (new_home(), "$HOME/.moai/path/moai"),
-        (earlier_home(), "$HOME/.moai-cli/path/moai"),
+        (earlier_home(), "$HOME/.moai/path/moai"),
         // A HOME with no state at all resolves to `.moai` too (the first launch adopts it).
         (empty, "$HOME/.moai/path/moai"),
     ];
@@ -57,15 +61,12 @@ fn launcher_status_line_and_shown_path_name_the_folder_the_home_resolves_to() {
 }
 
 /// A HOME whose only launcher is the earlier `path/moai-cli` still gets that name written,
-/// under whichever folder it resolves to (SPEC-20261121-path-root-moai-default AC-6).
+/// under the folder it resolves to (SPEC-20261121-path-root-moai-default AC-6).
 #[test]
 fn launcher_earlier_name_is_the_one_chosen_where_it_alone_answers() {
     let project = tempfile::tempdir().unwrap();
-    let cases = [
-        (new_home(), moai_cli::state_root::MOAI_DIR),
-        (earlier_home(), moai_cli::HOME_STATE_DIR),
-    ];
-    for (home, folder) in cases {
+    let folder = moai_cli::state_root::MOAI_DIR;
+    for home in [new_home(), earlier_home()] {
         let shown = format!("$HOME/{folder}/path/moai-cli");
         let path = home.path().join(folder).join("path/moai-cli");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -87,21 +88,12 @@ fn launcher_is_looked_for_under_the_folder_the_home_resolves_to() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
 
-    let home = new_home();
-    put_launcher(home.path(), ".moai");
-    assert_ne!(launcher_state(root, home.path()), LauncherState::Missing);
-
-    let home = new_home();
-    put_launcher(home.path(), ".moai-cli");
-    assert_eq!(launcher_state(root, home.path()), LauncherState::Missing);
-
-    let home = earlier_home();
-    put_launcher(home.path(), ".moai-cli");
-    assert_ne!(launcher_state(root, home.path()), LauncherState::Missing);
-
-    let home = earlier_home();
-    put_launcher(home.path(), ".moai");
-    assert_eq!(launcher_state(root, home.path()), LauncherState::Missing);
+    for home in [new_home(), earlier_home()] {
+        put_launcher(home.path(), ".moai-cli");
+        assert_eq!(launcher_state(root, home.path()), LauncherState::Missing);
+        put_launcher(home.path(), ".moai");
+        assert_ne!(launcher_state(root, home.path()), LauncherState::Missing);
+    }
 }
 
 // ---- SPEC-20261121-project-state-move REQ-10: no new direct spelling of the earlier folder ----

@@ -3,7 +3,7 @@
 //! write call), the line shows once when unknown or not starred, never when
 //! starred or dismissed — and a dismissed home makes no network call at all.
 //! `--dismiss` answers one shape on every outcome: an object with `written`
-//! and `reason`, the retired folder and a refused write named in the reason.
+//! and `reason`, a refused write named in the reason.
 //! The line comes from the shared UI text table in the stream's language.
 
 mod common;
@@ -164,28 +164,22 @@ fn ac2_the_line_comes_from_the_ui_text_table_in_both_languages() {
     assert_ne!(en, ko, "the two languages carry different text");
 }
 
-/// A home whose resolver answers the retired folder (an earlier-generation
-/// home folder exists): `--dismiss` writes nothing, exits 0, keeps the one
-/// shape and names the retired folder in the reason.
+/// A home that still has the earlier folder: `--dismiss` writes the marker
+/// under the new folder and nothing in the earlier one
+/// (SPEC-20261123-home-state-retire REQ-16, REQ-17).
 #[test]
-fn dismiss_on_a_retired_folder_home_names_the_reason_and_writes_nothing() {
+fn dismiss_on_a_home_with_the_earlier_folder_writes_under_moai_only() {
     let home = TempHome::new();
-    fs::create_dir_all(home.path().join(moai_cli::HOME_STATE_DIR)).unwrap();
+    let earlier = home.path().join(moai_cli::HOME_STATE_DIR);
+    fs::create_dir_all(&earlier).unwrap();
     let v = dismiss(&home);
-    assert_eq!(v["dismissed"]["written"], json!(false), "{v}");
-    let reason = v["dismissed"]["reason"].as_str().unwrap_or_default();
-    assert!(
-        reason.contains("retired"),
-        "the reason names the retired folder: {v}"
-    );
-    assert!(
-        !home
-            .path()
-            .join(moai_cli::HOME_STATE_DIR)
-            .join("star-ask-dismissed")
-            .exists(),
-        "nothing new is created under the retired folder"
-    );
+    assert_eq!(v["dismissed"]["written"], json!(true), "{v}");
+    assert!(home
+        .path()
+        .join(moai_cli::home_root::MOAI_DIR)
+        .join("star-ask-dismissed")
+        .is_file());
+    assert_eq!(fs::read_dir(&earlier).unwrap().count(), 0);
 }
 
 /// A read-only state folder: the write is refused, `--dismiss` exits 0,

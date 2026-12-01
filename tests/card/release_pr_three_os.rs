@@ -3,7 +3,8 @@
 //! SPEC-20261125-headver-weekly-release) runs the check set on Windows x86_64 before merge, and the `ci`
 //! aggregate fails unless that job succeeded; every other run is judged as before. The tests run
 //! the workflow's real step scripts in a temporary folder, with stand-in `gh` and `python3`
-//! programs that record what they were asked. Unix only: the stand-ins are sh scripts.
+//! programs that record what they were asked and fail: no decision asks either
+//! (SPEC-20261130-ci-python-removal). Unix only: the stand-ins are sh scripts.
 
 #![cfg(unix)]
 
@@ -18,33 +19,6 @@ use tempfile::TempDir;
 
 /// A commit id of 40 lowercase hex digits, the shape a release branch name carries.
 const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
-
-/// The stand-in for the files API: it answers the three calls of the decide step and fails on
-/// request.
-const GH: &str = r#"if [ "${STUB_API_FAIL:-0}" = 1 ]; then exit 1; fi
-case "$*" in
-  *"--jq length"*) printf '2\n' ;;
-  *changedFiles*) printf '2\n' ;;
-  *) printf 'README.md\nsrc/lib.rs\n' ;;
-esac
-"#;
-
-/// The stand-in for Python. A call whose first argument is not `-c` is the platform-sensitive
-/// classifier: it answers with the value of `STUB_MACOS_NEEDED` and fails on request. A `-c`
-/// call is one of the two lines that read that answer. The stand-in tells the calls apart by
-/// their first argument, so this file spells no path under `tools/` and the file-reader scan of
-/// the repository does not take it for a reader of the classifier it replaces. A `-c` call sits
-/// at the end of a pipe (`printf ... | python3 -c ...`) and the real Python reads all of its
-/// input, so the stand-in does too: a reader that exits first would hand the writer a SIGPIPE,
-/// and under `pipefail` and `-e` the decide step would fail or fall back at random under load.
-const PYTHON3: &str = r#"case "$1" in
-  -c) cat > /dev/null; printf '%s\n' "${STUB_MACOS_NEEDED:-False}" ;;
-  *)
-    if [ "${STUB_SCOPE_FAIL:-0}" = 1 ]; then exit 1; fi
-    printf '{"scope": "full", "macos_needed": "%s", "macos_reasons": []}\n' "${STUB_MACOS_NEEDED:-False}"
-    ;;
-esac
-"#;
 
 fn repo_file(rel: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
@@ -167,8 +141,8 @@ impl Folder {
         let dir = TempDir::new().unwrap();
         let bin = dir.path().join("bin");
         fs::create_dir(&bin).unwrap();
-        stand_in(&bin, "gh", GH);
-        stand_in(&bin, "python3", PYTHON3);
+        stand_in(&bin, "gh", "exit 1\n");
+        stand_in(&bin, "python3", "exit 1\n");
         let log = dir.path().join("calls.log");
         let out = dir.path().join("step-output.txt");
         fs::write(&out, "").unwrap();
@@ -209,31 +183,22 @@ struct Decision {
     stderr: String,
 }
 
-/// Runs the real decide step of the `ci` workflow for an event and a head branch name, with the
-/// given settings for the stand-ins.
-fn decide(event: &str, head_ref: &str, stubs: &[(&str, &str)]) -> Decision {
+/// Runs the real decide step of the `ci` workflow for an event and a head branch name.
+fn decide(event: &str, head_ref: &str) -> Decision {
     let script = step_script(&repo_file(".github/workflows/ci.yml"), "decide")
         .replace("${{ github.event_name }}", event);
     let f = Folder::with_stand_ins();
-    let temp = f.dir.path().join("runner-temp");
-    fs::create_dir(&temp).unwrap();
-    let (path, log, out, temp) = (
+    let (path, log, out) = (
         f.path(),
         f.log.to_string_lossy().into_owned(),
         f.out.to_string_lossy().into_owned(),
-        temp.to_string_lossy().into_owned(),
     );
-    let mut env: Vec<(&str, &str)> = vec![
+    let env: [(&str, &str); 4] = [
         ("PATH", path.as_str()),
         ("GITHUB_OUTPUT", out.as_str()),
-        ("GH_TOKEN", "x"),
-        ("PR_NUMBER", "7"),
-        ("REPO", "example/example"),
-        ("RUNNER_TEMP", temp.as_str()),
         ("STUB_LOG", log.as_str()),
         ("HEAD_REF", head_ref),
     ];
-    env.extend_from_slice(stubs);
     let ran = run(&script, f.dir.path(), &env);
     let matrix_text = f.output("matrix");
     Decision {
@@ -245,42 +210,14 @@ fn decide(event: &str, head_ref: &str, stubs: &[(&str, &str)]) -> Decision {
     }
 }
 
-/// The decide step pipes the classifier answer into the JSON-reader stand-in, so the stand-in
-/// reads all of its input as the real Python does: a reader that exits unread hands the writer a
-/// SIGPIPE, which `pipefail` turns into a failed step or a full matrix at random under load.
-#[test]
-fn the_json_reader_stand_in_reads_all_of_its_input() {
-    let f = Folder::with_stand_ins();
-    let (path, log) = (f.path(), f.log.to_string_lossy().into_owned());
-    // 1 MiB is far above the pipe buffer, so the writer cannot finish before the reader exits.
-    let ran = run(
-        "head -c 1048576 /dev/zero | python3 -c x",
-        f.dir.path(),
-        &[("PATH", path.as_str()), ("STUB_LOG", log.as_str())],
-    );
-    assert!(
-        ran.ok,
-        "the writer in front of the stand-in failed: {}",
-        ran.stderr
-    );
-}
-
-/// The matrix every run gets that is not narrowed: both targets of the support decision, each
-/// as a nextest leg and a rest leg.
+/// The matrix every run gets: both targets of the support decision, each as a nextest leg and a
+/// rest leg.
 fn full_matrix() -> Value {
     json!([
         {"target": "linux-x86_64", "runner": "ubuntu-24.04", "timeout": 30, "leg": "nextest"},
         {"target": "linux-x86_64", "runner": "ubuntu-24.04", "timeout": 30, "leg": "rest"},
         {"target": "macos-arm64", "runner": "macos-15", "timeout": 45, "leg": "nextest"},
         {"target": "macos-arm64", "runner": "macos-15", "timeout": 45, "leg": "rest"},
-    ])
-}
-
-/// The matrix a pull request with no platform-sensitive path gets: the two linux legs.
-fn linux_matrix() -> Value {
-    json!([
-        {"target": "linux-x86_64", "runner": "ubuntu-24.04", "timeout": 30, "leg": "nextest"},
-        {"target": "linux-x86_64", "runner": "ubuntu-24.04", "timeout": 30, "leg": "rest"},
     ])
 }
 
@@ -304,19 +241,15 @@ fn release_workflow_plan_accepts(name: &str) -> bool {
 }
 
 /// A pull request whose head branch is a release name runs the full matrix and reports a release
-/// pull request; the classifier and the files API are not asked for it.
+/// pull request; no program is asked for it.
 #[test]
 fn a_release_pull_request_gets_the_full_matrix_and_the_windows_flag() {
     for head in ["release/v4.2649.0", "release/rc/v4.2649.0"] {
-        let d = decide("pull_request", head, &[]);
+        let d = decide("pull_request", head);
         assert!(d.ok, "{head}: {}", d.stderr);
         assert_eq!(d.matrix, full_matrix(), "{head}");
         assert_eq!(d.release, "true", "{head}");
-        assert!(
-            d.calls.is_empty(),
-            "{head}: the classifier and the files API are not asked: {:?}",
-            d.calls
-        );
+        assert!(d.calls.is_empty(), "{head}: {:?}", d.calls);
     }
 }
 
@@ -340,7 +273,7 @@ fn the_decide_step_and_the_release_workflow_accept_the_same_branch_names() {
     ];
     let mut accepted = 0;
     for name in &names {
-        let d = decide("pull_request", name, &[]);
+        let d = decide("pull_request", name);
         let plan = release_workflow_plan_accepts(name);
         assert_eq!(
             d.release == "true",
@@ -361,59 +294,22 @@ fn the_decide_step_and_the_release_workflow_accept_the_same_branch_names() {
     );
 }
 
-/// An ordinary pull request keeps today's rule: the classifier narrows the matrix to linux when
-/// it answers not needed, the full matrix stays when it answers needed or fails, and a branch
-/// that only looks like a release is an ordinary pull request.
+/// An ordinary pull request runs the full matrix like every run, and a branch that only looks
+/// like a release is an ordinary pull request.
 #[test]
-fn an_ordinary_pull_request_keeps_the_classifier_rule() {
-    let d = decide(
-        "pull_request",
-        "feature/login-fix",
-        &[("STUB_MACOS_NEEDED", "False")],
-    );
-    assert!(d.ok, "{}", d.stderr);
-    assert_eq!(d.matrix, linux_matrix());
-    assert_eq!(d.release, "false");
-    assert!(
-        d.calls.iter().any(|c| c.contains("/pulls/7/files")),
-        "the files API is asked: {:?}",
-        d.calls
-    );
-    // A Python call that is not the JSON reader `-c` is the classifier.
-    assert!(
-        d.calls
-            .iter()
-            .any(|c| c.starts_with("python3 ") && !c.contains(" -c ")),
-        "the classifier is asked: {:?}",
-        d.calls
-    );
-
-    let d = decide(
-        "pull_request",
-        "feature/login-fix",
-        &[("STUB_MACOS_NEEDED", "True")],
-    );
-    assert!(d.ok, "{}", d.stderr);
-    assert_eq!(d.matrix, full_matrix());
-    assert_eq!(d.release, "false");
-
-    for stubs in [[("STUB_SCOPE_FAIL", "1")], [("STUB_API_FAIL", "1")]] {
-        let d = decide("pull_request", "feature/login-fix", &stubs);
-        assert!(d.ok, "{stubs:?}: {}", d.stderr);
-        assert_eq!(d.matrix, full_matrix(), "{stubs:?}");
-        assert_eq!(d.release, "false", "{stubs:?}");
-    }
-
+fn an_ordinary_pull_request_gets_the_full_matrix_and_no_windows_flag() {
     for head in [
+        "feature/login-fix".to_string(),
         format!("release/{}", &HEX[..39]),
         "release/v4.2648".to_string(),
         format!("release/{HEX}"),
         format!("Release/{HEX}"),
     ] {
-        let d = decide("pull_request", &head, &[("STUB_MACOS_NEEDED", "False")]);
+        let d = decide("pull_request", &head);
         assert!(d.ok, "{head}: {}", d.stderr);
         assert_eq!(d.release, "false", "{head}");
-        assert_eq!(d.matrix, linux_matrix(), "{head}");
+        assert_eq!(d.matrix, full_matrix(), "{head}");
+        assert!(d.calls.is_empty(), "{head}: {:?}", d.calls);
     }
 }
 
@@ -423,7 +319,7 @@ fn an_ordinary_pull_request_keeps_the_classifier_rule() {
 fn push_and_dispatch_keep_the_full_matrix() {
     for event in ["push", "workflow_dispatch"] {
         for head in ["", "release/v4.2649.0"] {
-            let d = decide(event, head, &[]);
+            let d = decide(event, head);
             assert!(d.ok, "{event} {head:?}: {}", d.stderr);
             assert_eq!(d.matrix, full_matrix(), "{event} {head:?}");
             assert_eq!(d.release, "false", "{event} {head:?}");
@@ -436,7 +332,7 @@ fn push_and_dispatch_keep_the_full_matrix() {
 /// calls, with its five Windows inputs unchanged, on the pull request's head commit, and only
 /// for a release pull request. Its name stays outside the shapes other readers take for jobs of
 /// the matrix: the merge gate (`src/gate.rs` `watched_check`) and the superseded verdict
-/// (`tools/ci_superseded.py`) read every check run named `ci / …` and count a skipped one as
+/// (`src/gate_ci_superseded.rs`) read every check run named `ci / …` and count a skipped one as
 /// failed, and this job is skipped on every ordinary run.
 #[test]
 fn the_windows_job_calls_the_candidate_target_with_the_candidates_windows_inputs() {

@@ -180,7 +180,7 @@ impl Fixture {
     }
 
     fn hosts_dir(&self) -> PathBuf {
-        let inst = self.home.join(".moai-cli/installations");
+        let inst = moai_cli::home_root::path(&self.home).join("installations");
         let dirs: Vec<PathBuf> = fs::read_dir(&inst)
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -195,8 +195,23 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The Go state of this HOME. The install and update commands write `installations/` into
+    /// the same folder, so that one entry is left out.
     fn go_digest(&self) -> String {
-        tree_digest(&self.home.join(".moai"), &[]).unwrap()
+        tree_digest(&self.home.join(".moai"), &["installations"]).unwrap()
+    }
+
+    /// The files the fixture wrote as Go state still hold the bytes it wrote.
+    fn assert_go_files_untouched(&self) {
+        let state = moai_cli::home_root::path(&self.home);
+        assert_eq!(
+            fs::read(state.join("config.yaml")).unwrap(),
+            b"generation: go\n"
+        );
+        assert_eq!(
+            fs::read(state.join("cache/blob")).unwrap(),
+            b"go state bytes"
+        );
     }
 
     fn plan_v2(&self) -> Value {
@@ -334,6 +349,7 @@ fn e2e_setup_update_interrupt_restore_preserves_user_edits() {
         go_before,
         "Go-generation state must not move"
     );
+    f.assert_go_files_untouched();
     // The updated package still reads as fresh for the user-edited file: v2's template
     // did not change it, so the plan keeps the user's edit as "preserved"
     // (AC-04B-03) — a rerun never overwrites user bytes.
@@ -483,6 +499,7 @@ fn e2e_never_writes_outside_temp_home() {
     );
     assert_eq!(f.receipt(HOST)["status"], json!("committed"));
     assert_eq!(f.go_digest(), go_before);
+    f.assert_go_files_untouched();
 }
 
 /// The current account's home directory from the password database (`getpwuid_r`),

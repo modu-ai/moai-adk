@@ -54,7 +54,7 @@ fn setup() -> Fixture {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     let exe = folder.join("bin/moai-cli");
     common::copy_executable(Path::new(EXE), &exe);
@@ -145,7 +145,7 @@ fn row_for(p: &Value, source: &Path) -> Value {
 }
 
 fn shared_entry(f: &Fixture) -> PathBuf {
-    f.home.join(".moai-cli/vault/_shared/glm.key")
+    moai_cli::home_root::path(&f.home).join("vault/_shared/glm.key")
 }
 
 fn revert(f: &Fixture, receipt: &str) -> Output {
@@ -187,7 +187,7 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>, u32)> {
 
 /// Every receipt file the keys layer wrote, as text.
 fn receipts_text(f: &Fixture) -> String {
-    let dir = f.home.join(".moai-cli/receipts");
+    let dir = moai_cli::home_root::path(&f.home).join("receipts");
     let mut text = String::new();
     for e in fs::read_dir(&dir).into_iter().flatten() {
         let p = e.unwrap().path();
@@ -272,7 +272,8 @@ fn keys_preview_writes_nothing() {
     let p = preview(&f);
     assert_eq!(row_for(&p, &f.home.join(GO_GLM))["action"], json!("import"));
     assert_eq!(snapshot(&f.home), before, "the preview wrote under HOME");
-    assert!(!f.home.join(".moai-cli/vault").exists());
+    assert!(!shared_entry(&f).exists());
+    assert!(!moai_cli::home_root::path(&f.home).join("vault").exists());
 }
 
 /// AC: the confirmed apply copies the key into the vault (sealed, `0600` in `0700` folders,

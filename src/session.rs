@@ -304,8 +304,9 @@ fn agent_pick_seed(now: i64) -> u64 {
 /// User decision 2026-11-08 (#2053 HOLD-L1 = A, #2062): a session without a role still gets the
 /// launcher's defaults of model and effort. False would pass no model or effort flag so the
 /// user's own Claude settings apply (option B, not chosen). The values are the host's own
-/// (`model_effort_settings::launcher_default`: `opus`, effort `medium` on `claude` and `high`
-/// on `glm`, SPEC-20261124-launcher-retire-role-flags D-8). The advisor is no longer a default
+/// (`model_effort_settings::launcher_default`: `opus` and effort `medium` on both hosts,
+/// SPEC-20261124-launcher-retire-role-flags D-8 as changed by
+/// SPEC-20261201-launcher-role-defaults). The advisor is no longer a default
 /// (user decision 2026-11-12, #2476, replacing the `--advisor fable` part of the 2026-11-08
 /// decision): see [`launch_settings`].
 pub const ROLELESS_LAUNCHER_DEFAULTS: bool = true;
@@ -452,7 +453,7 @@ pub struct SessionRequest {
     /// `None` uses the host default: `opus` on Claude hosts.
     #[serde(default)]
     pub model: Option<String>,
-    /// `None` uses the host default on Claude hosts: `medium` for `cc`, `high` for `glm`.
+    /// `None` uses the host default on Claude hosts: `medium` for `cc` and `glm`.
     #[serde(default)]
     pub effort: Option<String>,
     #[serde(default)]
@@ -514,6 +515,9 @@ fn user_launcher() -> Result<Option<serde_json::Map<String, Value>>, String> {
     let Ok(home) = crate::key_vault::home() else {
         return Ok(None);
     };
+    if crate::home_root::is_not_a_folder(&home) {
+        return Ok(None);
+    }
     let path = crate::home_root::path(&home).join("config/launcher.yaml");
     // Check the entry before reading: directories, symlinks and special files (including
     // FIFOs, which could block a read) are not launcher configuration files.
@@ -1003,7 +1007,7 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         } else {
             notes.push(if ROLELESS_LAUNCHER_DEFAULTS {
             if r.host == "glm" {
-                "launcher defaults of glm: model opus, effort high, unless --model, --effort or a choice saved by moai update say otherwise (user decisions 2026-11-08 and 2026-11-24); no advisor unless --advisor or launcher.advisor asks for one (user decision 2026-11-12, #2476)"
+                "launcher defaults of glm: model opus, effort medium, unless --model, --effort or a choice saved by moai update say otherwise (user decisions 2026-11-08, 2026-11-24 and 2026-11-30); no advisor unless --advisor or launcher.advisor asks for one (user decision 2026-11-12, #2476)"
             } else {
                 "launcher defaults of claude: model opus, effort medium, unless --model, --effort or a choice saved by moai update say otherwise (user decision 2026-11-08: A); no advisor unless --advisor or launcher.advisor asks for one (user decision 2026-11-12, #2476)"
             }

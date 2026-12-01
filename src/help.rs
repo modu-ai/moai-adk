@@ -235,6 +235,8 @@ pub const GROUPS: &[Group] = &[
             ("gate-loop", false),
             ("gate-schedule-plan", false),
             ("gate-schedule-apply", false),
+            ("gate-ci-superseded", false),
+            ("gate-candidate-summary", false),
             ("wait", false),
             ("scope-check", false),
             ("worktree-plan", false),
@@ -633,6 +635,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("gate-loop", &["gate-loop --permission-reference <ref>"]),
     ("gate-schedule-plan", &["gate-schedule-plan ~ --os macos", "gate-schedule-apply ~ --os macos --plan-digest <digest> --permission-reference <ref>"]),
     ("gate-schedule-apply", &["gate-schedule-apply ~ --os macos --plan-digest <digest> --permission-reference <ref>"]),
+    ("gate-ci-superseded", &["gate-ci-superseded --jobs-file jobs.json"]),
+    ("gate-candidate-summary", &["gate-candidate-summary"]),
     ("wait", &["wait --repo modu-ai/moai-adk ci"]),
     ("scope-check", &["scope-check ."]),
     ("worktree-plan", &["worktree-plan --branch-prefix issue/ .", "worktree-apply --branch-prefix issue/ --plan-digest <digest> ."]),
@@ -1734,7 +1738,7 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
     ),
     (
         "install-inspect",
-        "설치를 읽기만 하고 살펴봐요: PATH 의 세대, `~/.moai-cli/installations/` 의 \
+        "설치를 읽기만 하고 살펴봐요: PATH 의 세대, `~/.moai/installations/` 의 \
          영수증, Go 세대 경로가 있는지. 아무것도 쓰지 않아요.",
     ),
     (
@@ -2221,17 +2225,17 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "",
         "shared",
-        "모든 프로젝트가 쓰는 키(`~/.moai-cli/vault/_shared/`)",
+        "모든 프로젝트가 쓰는 키(`~/.moai/vault/_shared/`)",
     ),
     (
         "key-import-plan",
         "shared",
-        "프로젝트 대신 `~/.moai-cli/vault/_shared/`(모든 프로젝트)로 가져오기",
+        "프로젝트 대신 `~/.moai/vault/_shared/`(모든 프로젝트)로 가져오기",
     ),
     (
         "key-import-apply",
         "shared",
-        "프로젝트 대신 `~/.moai-cli/vault/_shared/`(모든 프로젝트)로 가져오기",
+        "프로젝트 대신 `~/.moai/vault/_shared/`(모든 프로젝트)로 가져오기",
     ),
     (
         "key-set",

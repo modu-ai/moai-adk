@@ -202,7 +202,7 @@ fn apply_profile(root: &TempDir, profile: &Value) -> Value {
 fn setup_answers_reach_the_profile_and_rerun_keeps_them() {
     let root = project(None);
     let home = tempfile::tempdir().unwrap();
-    fs::create_dir(home.path().join(".moai-cli")).unwrap();
+    fs::create_dir(moai_cli::home_root::path(home.path())).unwrap();
     let recorded = ok(&run_with_home(
         &["language-set", "--home", "ko"],
         b"",

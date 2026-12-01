@@ -30,10 +30,15 @@ fn home() -> (TempDir, PathBuf) {
     (d, h)
 }
 
-/// A HOME that already has the earlier state folder `~/.moai-cli`.
+/// The HOME state folder of `home`, as the product resolves it.
+fn state(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home)
+}
+
+/// A HOME that already has its state folder.
 fn home_with_state() -> (TempDir, PathBuf) {
     let (d, h) = home();
-    fs::create_dir(h.join(".moai-cli")).unwrap();
+    fs::create_dir(state(&h)).unwrap();
     (d, h)
 }
 
@@ -102,19 +107,20 @@ fn the_first_write_creates_config_and_one_file() {
     assert_eq!(r["written"], json!(true), "{json}");
     assert_eq!(r["code"], json!("ko"));
     assert_eq!(r["reason"], Value::Null);
-    let file = h.join(".moai-cli").join(FILE);
+    let file = state(&h).join(FILE);
     assert_eq!(r["path"], json!(file.to_string_lossy()));
     assert_eq!(
         fs::read(&file).unwrap(),
         b"language:\n  conversation_language: ko\n"
     );
     let names: Vec<String> = tree(&h).into_iter().map(|(n, _)| n).collect();
+    let dir = moai_cli::home_root::MOAI_DIR;
     assert_eq!(
         names,
         vec![
-            ".moai-cli/".to_string(),
-            ".moai-cli/config/".to_string(),
-            format!(".moai-cli/{FILE}")
+            format!("{dir}/"),
+            format!("{dir}/config/"),
+            format!("{dir}/{FILE}")
         ],
         "only config/ and the file are new; no staging file is left"
     );
@@ -134,7 +140,7 @@ fn a_second_run_replaces_the_value() {
         assert_eq!(r["reason"], json!("replaced"), "{json}");
         assert_eq!(r["code"], json!(code));
         assert_eq!(
-            fs::read(h.join(".moai-cli").join(FILE)).unwrap(),
+            fs::read(state(&h).join(FILE)).unwrap(),
             format!("language:\n  conversation_language: {code}\n").into_bytes(),
             "{code}: the file holds the new value"
         );
@@ -147,7 +153,7 @@ fn a_second_run_replaces_the_value() {
 #[test]
 fn if_absent_writes_once_and_keeps_the_recorded_value() {
     let (_d, h) = home_with_state();
-    let path = h.join(".moai-cli").join(FILE);
+    let path = state(&h).join(FILE);
     let (status, json, _) = call(&h, &["language-set", "--home", "--if-absent", "ja"]);
     assert_eq!(status, 0, "{json}");
     let r = result(&json);
@@ -192,24 +198,24 @@ fn if_absent_writes_once_and_keeps_the_recorded_value() {
 #[test]
 fn a_hand_written_file_is_replaced_by_a_valid_set() {
     let (_d, h) = home_with_state();
-    fs::create_dir(h.join(".moai-cli/config")).unwrap();
+    fs::create_dir(state(&h).join("config")).unwrap();
     let mine = b"# mine\nlanguage:\n  conversation_language: zh\n  code_comments: en\n";
-    fs::write(h.join(".moai-cli").join(FILE), mine).unwrap();
+    fs::write(state(&h).join(FILE), mine).unwrap();
     let (status, json) = set(&h, "ja");
     assert_eq!(status, 0, "{json}");
     assert_eq!(result(&json)["reason"], json!("replaced"), "{json}");
     assert_eq!(result(&json)["written"], json!(true), "{json}");
     assert_eq!(
-        fs::read(h.join(".moai-cli").join(FILE)).unwrap(),
+        fs::read(state(&h).join(FILE)).unwrap(),
         b"language:\n  conversation_language: ja\n"
     );
     // An empty file is a file too.
-    fs::write(h.join(".moai-cli").join(FILE), b"").unwrap();
+    fs::write(state(&h).join(FILE), b"").unwrap();
     let (status, json) = set(&h, "ko");
     assert_eq!(status, 0, "{json}");
     assert_eq!(result(&json)["written"], json!(true), "{json}");
     assert_eq!(
-        fs::read(h.join(".moai-cli").join(FILE)).unwrap(),
+        fs::read(state(&h).join(FILE)).unwrap(),
         b"language:\n  conversation_language: ko\n"
     );
 }
@@ -268,16 +274,22 @@ fn the_go_generations_moai_folder_is_never_written() {
     assert_eq!(tree(&h), before);
 }
 
-/// A dangling link where the state folder would be is not a folder either: nothing is created
-/// through it.
+/// A dangling link where the state folder would be is not a folder either: the HOME write check
+/// refuses it and nothing is created through it.
 #[test]
 fn a_dangling_state_folder_link_creates_nothing() {
     let (_d, h) = home();
-    symlink(h.join("nowhere"), h.join(".moai-cli")).unwrap();
+    symlink(h.join("nowhere"), moai_cli::home_root::path(&h)).unwrap();
+    let refusal = moai_cli::home_write::check(&h).unwrap_err().to_string();
     let before = tree(&h);
     let (status, json) = set(&h, "ko");
-    assert_eq!(status, 0, "{json}");
-    assert_eq!(result(&json)["written"], json!(false), "{json}");
+    assert_ne!(status, 0, "{json}");
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&refusal)),
+        "{json}"
+    );
     assert_eq!(tree(&h), before);
     assert!(!h.join("nowhere").exists());
 }
@@ -302,7 +314,7 @@ fn the_accepted_codes_are_stored_exactly_as_given_and_others_are_refused() {
         assert_eq!(r["written"], json!(true), "{code}");
         assert_eq!(r["code"], json!(code));
         assert_eq!(
-            fs::read(h.join(".moai-cli").join(FILE)).unwrap(),
+            fs::read(state(&h).join(FILE)).unwrap(),
             format!("language:\n  conversation_language: {code}\n").into_bytes(),
             "{code}: written as given"
         );
@@ -416,7 +428,7 @@ fn a_config_that_is_a_link_or_a_file_is_refused() {
     let (_d, h) = home_with_state();
     let elsewhere = h.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
-    symlink(&elsewhere, h.join(".moai-cli/config")).unwrap();
+    symlink(&elsewhere, state(&h).join("config")).unwrap();
     let before = tree(&h);
     let (status, json) = set(&h, "ko");
     assert_eq!(status, 1, "{json}");
@@ -426,13 +438,13 @@ fn a_config_that_is_a_link_or_a_file_is_refused() {
     assert!(!elsewhere.join("language.yaml").exists());
     // A dangling link.
     let (_d, h) = home_with_state();
-    symlink(h.join("nowhere"), h.join(".moai-cli/config")).unwrap();
+    symlink(h.join("nowhere"), state(&h).join("config")).unwrap();
     let before = tree(&h);
     assert_eq!(set(&h, "ko").0, 1);
     assert_eq!(tree(&h), before);
     // A plain file.
     let (_d, h) = home_with_state();
-    fs::write(h.join(".moai-cli/config"), "not a folder").unwrap();
+    fs::write(state(&h).join("config"), "not a folder").unwrap();
     let before = tree(&h);
     let (status, json) = set(&h, "ko");
     assert_eq!(status, 1, "{json}");
@@ -444,7 +456,7 @@ fn a_config_that_is_a_link_or_a_file_is_refused() {
 fn a_target_that_is_a_link_or_a_folder_is_refused() {
     for shape in ["file-link", "dangling-link", "folder"] {
         let (_d, h) = home_with_state();
-        let config = h.join(".moai-cli/config");
+        let config = state(&h).join("config");
         fs::create_dir(&config).unwrap();
         fs::write(
             h.join("real.yaml"),
@@ -469,7 +481,7 @@ fn a_target_that_is_a_link_or_a_folder_is_refused() {
 #[test]
 fn a_state_folder_that_is_a_file_is_refused() {
     let (_d, h) = home();
-    fs::write(h.join(".moai-cli"), "x").unwrap();
+    fs::write(state(&h), "x").unwrap();
     let before = tree(&h);
     let (status, json) = set(&h, "ko");
     assert_eq!(status, 1, "{json}");
@@ -508,8 +520,8 @@ fn conversation(home: &Path, project: &Path, extra: &[&str]) -> String {
 }
 
 fn home_file(h: &Path, bytes: &[u8]) {
-    fs::create_dir_all(h.join(".moai-cli/config")).unwrap();
-    fs::write(h.join(".moai-cli").join(FILE), bytes).unwrap();
+    fs::create_dir_all(state(h).join("config")).unwrap();
+    fs::write(state(h).join(FILE), bytes).unwrap();
 }
 
 /// The HOME value comes after the flag and before English; a profile's earlier `user_chat` is
@@ -592,9 +604,9 @@ fn a_hand_written_code_without_a_name_falls_through_without_a_panic() {
     .unwrap();
     for code in ["fr", "pt-BR", "es-419", "KO", "kor", "zh-Hant-TW"] {
         let (_h, h) = home_with_state();
-        fs::create_dir_all(h.join(".moai-cli/config")).unwrap();
+        fs::create_dir_all(state(&h).join("config")).unwrap();
         fs::write(
-            h.join(".moai-cli").join(FILE),
+            state(&h).join(FILE),
             format!("language:\n  conversation_language: {code}\n"),
         )
         .unwrap();
@@ -641,16 +653,16 @@ fn an_unusable_home_file_means_english() {
     let good = b"language:\n  conversation_language: ja\n";
     let (_h, h) = home_with_state();
     fs::write(h.join("good.yaml"), good).unwrap();
-    fs::create_dir(h.join(".moai-cli/config")).unwrap();
-    symlink(h.join("good.yaml"), h.join(".moai-cli").join(FILE)).unwrap();
+    fs::create_dir(state(&h).join("config")).unwrap();
+    symlink(h.join("good.yaml"), state(&h).join(FILE)).unwrap();
     assert_eq!(conversation(&h, &none, &[]), "en", "linked file");
     let (_h, h) = home_with_state();
-    fs::create_dir_all(h.join(".moai-cli").join(FILE)).unwrap();
+    fs::create_dir_all(state(&h).join(FILE)).unwrap();
     assert_eq!(conversation(&h, &none, &[]), "en", "folder");
     let (_h, h) = home_with_state();
     fs::create_dir(h.join("real-config")).unwrap();
     fs::write(h.join("real-config/language.yaml"), good).unwrap();
-    symlink(h.join("real-config"), h.join(".moai-cli/config")).unwrap();
+    symlink(h.join("real-config"), state(&h).join("config")).unwrap();
     assert_eq!(conversation(&h, &none, &[]), "en", "linked config");
 }
 

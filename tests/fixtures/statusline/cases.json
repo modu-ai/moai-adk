@@ -54,7 +54,7 @@
                 "content": "{\"active_task\": {\"command\": \"run\", \"spec_id\": \"SPEC-DEMO-001\", \"stage\": \"green\"}}\n"},
                {"kind": "write", "under": "cli_home", "path": "state/last-session-state.json",
                 "content": "{\"active_task\": {\"command\": \"run\", \"spec_id\": \"SPEC-DEMO-001\", \"stage\": \"green\"}}\n"}],
-     "covers": ["task segment from the HOME session state: Go recorded it from MOAI_HOME/state/, moai-cli reads HOME/.moai-cli/state/ (#2455)"]},
+     "covers": ["task segment from the HOME session state: Go recorded it from MOAI_HOME/state/, moai reads state/ of the HOME state folder (#2455)"]},
     {"name": "b06-goal-armed", "class": "b", "stdin": "stdin/b-goal.json",
      "setup": [{"kind": "write", "path": ".moai/state/goal/fixture-goal.json", "content": "{\"status\": \"armed\"}\n"}],
      "covers": ["armed goal suppresses the /clear marker (compare a04)"]},

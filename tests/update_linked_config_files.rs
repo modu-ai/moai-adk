@@ -164,8 +164,8 @@ fn is_link_to(path: &Path, to: &Path) -> bool {
     fs::read_link(path).is_ok_and(|t| t == to)
 }
 
-/// The Orca case: both profile targets are links into the default folder, on a HOME whose state
-/// folder is still the earlier generation's. The plan is made for the real files, the apply
+/// The Orca case: both profile targets are links into the default folder, on a HOME that still
+/// has the earlier generation's state folder. The plan is made for the real files, the apply
 /// writes them, the links stay, the owned-text record is the default folder's, and a revert puts
 /// the bytes back.
 #[test]
@@ -199,7 +199,7 @@ fn a_config_file_linked_into_the_default_folder_is_planned_and_written_there() {
         &profile.join("output-styles"),
         &f.default_dir().join("output-styles")
     ));
-    let records = f.home.join(moai_cli::HOME_STATE_DIR).join("home-style");
+    let records = moai_cli::home_root::path(&f.home).join("home-style");
     assert!(records.join("claude.json").is_file(), "the default record");
     let names: Vec<String> = fs::read_dir(&records)
         .unwrap()
@@ -552,23 +552,18 @@ fn a_blocked_style_target_gives_a_reason_and_a_next_step_in_detail_and_notices()
     );
 }
 
-/// The keys destination comes from the one HOME state folder function: below the earlier state
-/// folder while the HOME has no marker of this generation (the move belongs to the open card that merges the two state folders), below the
-/// current one once it has. The switch link folder comes from the same function
-/// (`src/update/switch.rs`, pinned by `update_switch_cli`).
+/// The keys destination comes from the one HOME state folder function, which answers the same
+/// folder for every HOME (SPEC-20261123-home-state-retire REQ-16): with only the earlier state
+/// folder there as with this generation's marker. The switch link folder comes from the same
+/// function (`src/update/switch.rs`, pinned by `update_switch_cli`).
 #[test]
 fn keys_follow_the_home_state_folder() {
     let scope = moai_cli::key_vault::Scope::Shared;
-    let f = earlier_home();
-    let dest = moai_cli::key_vault::entry_path(&f.home, &scope, "glm");
-    assert!(
-        dest.starts_with(f.home.join(moai_cli::HOME_STATE_DIR)),
-        "{dest:?}"
-    );
-    let f = current_home();
-    let dest = moai_cli::key_vault::entry_path(&f.home, &scope, "glm");
-    assert!(
-        dest.starts_with(f.home.join(moai_cli::home_root::MOAI_DIR)),
-        "{dest:?}"
-    );
+    for f in [earlier_home(), current_home()] {
+        let dest = moai_cli::key_vault::entry_path(&f.home, &scope, "glm");
+        assert!(
+            dest.starts_with(f.home.join(moai_cli::home_root::MOAI_DIR)),
+            "{dest:?}"
+        );
+    }
 }

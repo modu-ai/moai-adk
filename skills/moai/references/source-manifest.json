@@ -77,7 +77,7 @@
       }
     },
     "references/audit.md": {
-      "sha256": "8d1a6667dcb1b97093303ddc29ac20bf35597b2abd6300a20e765c8695cb1435",
+      "sha256": "d66543d16767351be7316da0f2fc439fbef3a53469e5e7f11e1b20f5df40f6f9",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
@@ -131,7 +131,7 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "7bc69e135f1b4206c5b3ae173e4e1608ccaa5c746cc35b3df12c2d4cf90f4db8",
+      "sha256": "c547da722e4e49d5de5aa7d3ec55750b4026b47923d7dfc9b15e398b6d2ef7c6",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
@@ -488,7 +488,7 @@
       }
     },
     "workflows/audit.md": {
-      "sha256": "66505996af47c984fa81549ff22f6494efe8f1091e8c09ff909bc84e9a76f802",
+      "sha256": "85a84a7fd50cb134c3858bc0e4e20c742033ac2e29ecb943699964732c4c634c",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",
@@ -566,7 +566,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins."
       },
-      "sha256": "15b3be5fb3c40f411222132fa96836a221466a924f6932c8e699a78b29c5668e"
+      "sha256": "c66385f1baaa318200e629ef60e35ab57ec45c14a04b5404de9306b353a13879"
     }
   }
 }

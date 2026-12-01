@@ -164,8 +164,9 @@ fn the_choice_is_written_through_the_digest_bound_apply_and_read_back() {
 }
 
 /// SPEC-20261123-glm-54-followups AC-1 and AC-2 (REQ-3, REQ-4), as changed by the one-pick-per-host
-/// screen: with the glm tool picked, Enter everywhere saves the 5.4 id at effort high as the one
-/// glm entry, and the report reads the same value back as saved.
+/// screen: with the glm tool picked, Enter everywhere saves the 5.4 id at effort medium
+/// (SPEC-20261201-launcher-role-defaults REQ-5) as the one glm entry, and the report reads the
+/// same value back as saved.
 #[test]
 fn enter_saves_glm_54_as_the_one_glm_entry() {
     let h = home();
@@ -182,7 +183,7 @@ fn enter_saves_glm_54_as_the_one_glm_entry() {
     assert_eq!(saved["launcher"]["advisor"], json!("x"));
     assert_eq!(
         saved["launcher"]["models"]["glm"],
-        json!({"model": "zai/glm-5.4[1m]", "effort": "high"})
+        json!({"model": "zai/glm-5.4[1m]", "effort": "medium"})
     );
     let reported = report(&h.path);
     let glm = reported["values"]
@@ -644,7 +645,7 @@ fn skill_md(body: &str) -> String {
 }
 
 fn install_version(home: &Path) -> PathBuf {
-    let folder = home.join(".moai-cli/versions/a");
+    let folder = moai_cli::home_root::path(home).join("versions/a");
     let bin = folder.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(folder.join("agents")).unwrap();
@@ -727,7 +728,7 @@ fn a_non_terminal_run_asks_nothing_and_reports_the_values() {
     // host effort), not a role row.
     assert_eq!(
         find("glm"),
-        json!({"tool": "glm", "model": "opus", "effort": "high", "source": "default"})
+        json!({"tool": "glm", "model": "opus", "effort": "medium", "source": "default"})
     );
     assert_eq!(models["unsupported"], json!(["launcher.models.glm.leader"]));
     assert_eq!(

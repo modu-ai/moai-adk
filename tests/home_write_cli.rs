@@ -169,6 +169,22 @@ const REFUSED: [(&str, Fixture); 4] = [
     ("refuse", TempHome::make_refused_generation),
 ];
 
+/// The four refused generations in a shape whose state folder can hold files. A switched store or
+/// a pointer cannot be placed in the `interrupted` and `refuse` shapes of [`REFUSED`]: the first
+/// has no state folder and the second has a file in its place.
+const REFUSED_WITH_STATE: [(&str, Fixture); 4] = [
+    ("go", TempHome::make_go_generation),
+    ("mixed", mixed_with_a_go_asset_list),
+    ("interrupted", unfinished_move_record),
+    ("refuse", newer_marker),
+];
+
+/// The two shapes of [`REFUSED`] that [`REFUSED_WITH_STATE`] replaces.
+const NO_STATE_FOLDER: [(&str, Fixture); 2] = [
+    ("interrupted", TempHome::make_interrupted_generation),
+    ("refuse", TempHome::make_refused_generation),
+];
+
 /// A copy of this build's binary with the package and the agent sources beside it, outside every
 /// HOME, the way an installed version folder is laid out: `moai update` finds both from the
 /// binary's own place.
@@ -460,6 +476,34 @@ fn a_ready_home_still_takes_update_apply() {
     );
 }
 
+/// A HOME that takes writes answers a switch token that is not the preview's as before: the
+/// write check passes and the token comparison answers, with the switch on offer.
+#[test]
+fn a_ready_home_answers_a_wrong_switch_token_as_before() {
+    let home = TempHome::new();
+    home.make_rust_generation();
+    let exe = lay_switch(&home);
+    let preview = result_of(&home, &exe, &["update"]);
+    assert!(
+        preview["switch"]["confirm_token"].is_string(),
+        "no switch token: {preview}"
+    );
+    let before = home.snapshot();
+    let out = run(
+        &home,
+        &exe,
+        &["update", "--confirm-switch", "switch:0000000000000000"],
+        None,
+    );
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains("the switch token differs from the preview's"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(home.snapshot(), before, "nothing was written");
+}
+
 /// AC-16: the clean-up commands take the write check before their first write.
 #[test]
 fn the_clean_up_commands_stop_on_a_refused_home() {
@@ -627,16 +671,23 @@ fn agents_str(package: &Installed) -> String {
     root.join("agents").to_str().unwrap().to_string()
 }
 
-/// The state folder a fixture places files in, as the resolver gives it. Where that is the
-/// state folder inside a HOME that has none yet (or an empty one), the earlier folder is made
-/// first, so the placed files do not change the generation the HOME is judged.
+/// The folder a fixture places state files in: the one the resolver answers. In a `none` or
+/// `empty` HOME the files make the verdict `unknown`, which still takes writes. A refused HOME
+/// with no state folder (`interrupted`) or with a file in its place (`refuse`) can hold no state,
+/// and making one would change its verdict: there the files go under the earlier folder name,
+/// where no command looks.
 fn fixture_state(home: &TempHome) -> PathBuf {
-    let state = home_root::path(home.path());
-    let generation = classify_home(home.path()).generation;
-    if state == home.path().join(MOAI_DIR) && matches!(generation, "none" | "empty") {
-        fs::create_dir_all(home.path().join(HOME_STATE_DIR)).unwrap();
+    let verdict = classify_home(home.path());
+    let holds = match verdict.moai_dir {
+        "folder" | "link" => true,
+        "absent" => verdict.generation == "none",
+        _ => false,
+    };
+    if holds {
+        home_root::path(home.path())
+    } else {
+        home.path().join(HOME_STATE_DIR)
     }
-    home_root::path(home.path())
 }
 
 /// An installed build inside the state folder with the earlier name-switch script beside it;
@@ -673,13 +724,12 @@ fn lay_bin_names(home: &TempHome) -> PathBuf {
 
 /// A private legacy key file in the state folder `dir`, for the key import and the keys layer.
 ///
-/// A ready HOME gets it in `MOAI_DIR`, the one place every build reads it from; that turns a
-/// `none` or `empty` HOME into `unknown` before the command runs, and the rows of these two
-/// commands assert nothing that depends on the generation. A refused HOME gets it in the
-/// earlier folder, which leaves its generation as it is (`MOAI_DIR` may be a file or absent
-/// there); the check refuses before any key is read.
-fn legacy_key(home: &TempHome, dir: &str) {
-    let path = home.path().join(dir).join(".env.glm");
+/// It goes where [`fixture_state`] puts state: the state folder, the one place the key import
+/// reads it from. That turns a `none` or `empty` HOME into `unknown` before the command runs, and
+/// the rows of these two commands assert nothing that depends on the generation. Where a refused
+/// HOME can hold no state folder, the check refuses before any key is looked for.
+fn legacy_key(home: &TempHome) {
+    let path = fixture_state(home).join(".env.glm");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "GLM_API_KEY=DUMMY-VALUE-1\n").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -708,9 +758,8 @@ fn git(home: &TempHome, dir: &Path, args: &[&str]) {
     );
 }
 
-/// A git project whose claim journal is switched to the HOME: `layout.json` in the project's
-/// folder below the state folder. Returns the project and the journal folder.
-fn switched_claim_project(home: &TempHome) -> (PathBuf, PathBuf) {
+/// A git project with a fixed id and one commit, its claim journal on the project side.
+fn claim_project(home: &TempHome) -> PathBuf {
     let project = home.path().join("work").join(PROJECT_ID);
     fs::create_dir_all(project.join(moai_cli::PROJECT_STATE_DIR)).unwrap();
     fs::write(
@@ -726,6 +775,13 @@ fn switched_claim_project(home: &TempHome) -> (PathBuf, PathBuf) {
         &project,
         &["commit", "-q", "--allow-empty", "-m", "base"],
     );
+    project
+}
+
+/// A [`claim_project`] whose claim journal is switched to the HOME: `layout.json` in the
+/// project's folder below the state folder. Returns the project and the journal folder.
+fn switched_claim_project(home: &TempHome) -> (PathBuf, PathBuf) {
+    let project = claim_project(home);
     let pointer = fixture_state(home).join("projects").join(PROJECT_ID);
     fs::create_dir_all(&pointer).unwrap();
     fs::write(pointer.join("layout.json"), "{}").unwrap();
@@ -947,8 +1003,8 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
             }
         }
         "language-set" => {
-            // The command writes only where the state folder is there, so the refused HOME has
-            // one: without it nothing would be written with or without the check.
+            // The command writes only where the state folder is there, so the refused HOME gets
+            // one where it can hold it; the folder shapes are what shows the check at work.
             if !ready {
                 fs::create_dir_all(fixture_state(home)).unwrap();
             }
@@ -997,7 +1053,7 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
             step(package, &["key-remove", "glm", "--yes", "--shared"])
         }
         "key-import-apply" => {
-            legacy_key(home, if ready { MOAI_DIR } else { HOME_STATE_DIR });
+            legacy_key(home);
             let plan = result_of(home, &package.exe, &["key-import-plan", "glm", "--shared"]);
             step(
                 package,
@@ -1014,7 +1070,7 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
         }
         "keys-revert" => {
             let receipt = if ready {
-                legacy_key(home, MOAI_DIR);
+                legacy_key(home);
                 let preview = result_of(home, &package.exe, &["update"]);
                 let digest = text_of(&preview["plan_digest"]);
                 let applied = result_of(home, &package.exe, &["update", "--confirm", &digest]);
@@ -1129,17 +1185,32 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
             failures.push(format!("{row} [{generation}]: {p}"));
         }
     };
-    for (name, make) in REFUSED {
+    // `interrupted` and `refuse` run a second time with a state folder, so that a command
+    // without the check would find there what it writes.
+    for (name, make) in REFUSED
+        .into_iter()
+        .chain(REFUSED_WITH_STATE.into_iter().skip(2))
+    {
         for label in PLAIN_ROWS {
             let home = refused_home(name, make);
+            // A claim journal is switched into the HOME by a file in the state folder: a shape
+            // without that folder has no HOME journal to refuse (the project side runs below).
+            if label == "claim-release" && !home.path().join(MOAI_DIR).is_dir() {
+                continue;
+            }
             let s = prepare(label, &home, &package, false);
             assert_eq!(classify_home(home.path()).generation, name, "{label}");
             let expected = refusal_of(&home);
             let before = home.snapshot();
             let out = s.run(&home);
+            let shape = if home.path().join(MOAI_DIR).is_dir() {
+                name.to_string()
+            } else {
+                format!("{name}, no state folder")
+            };
             note(
                 label,
-                name,
+                &shape,
                 refusal_problems(&home, &before, &out, &expected),
             );
 
@@ -1161,7 +1232,9 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
                 note("key-remove preview", name, problems);
             }
         }
+    }
 
+    for (name, make) in REFUSED {
         // The model step, in process.
         let home = refused_home(name, make);
         let expected = refusal_of(&home);
@@ -1253,8 +1326,64 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
         // Hook receipts and edit diagnostics skip the HOME write and nothing else (D-8).
         let home = refused_home(name, make);
         note("hook receipt", name, hook_receipt_problems(&home));
+    }
+
+    // Edit diagnostics are turned on by a config file in the state folder.
+    for (name, make) in REFUSED_WITH_STATE {
         let home = refused_home(name, make);
         note("edit diagnostics", name, edit_diagnostics_problems(&home));
+    }
+
+    // Without a state folder a claim stays on the project side and the diagnostics hook has no
+    // config; neither makes anything under the HOME.
+    for (name, make) in NO_STATE_FOLDER {
+        let home = refused_home(name, make);
+        let project = claim_project(&home);
+        // The project of this fixture lies under the HOME folder: its own files are left out.
+        let outside_project = |home: &TempHome| {
+            let mut entries = home.snapshot();
+            entries.retain(|e| e.path != "work" && !e.path.starts_with("work/"));
+            entries
+        };
+        let before = outside_project(&home);
+        let out = run(
+            &home,
+            &package.exe,
+            &[
+                "claim-release",
+                project.to_str().unwrap(),
+                "--task",
+                NO_TASK,
+                "--epoch",
+                "1",
+            ],
+            None,
+        );
+        let mut problems = Vec::new();
+        if !out.status.success() {
+            problems.push(format!("non-zero exit: {}", said(&out)));
+        }
+        if outside_project(&home) != before {
+            problems.push("HOME changed".to_string());
+        }
+        let journal = moai_cli::clone_root::path(&project.join(".git")).join("claims");
+        if !journal.join(".lock").is_file() {
+            problems.push("no journal lock on the project side".to_string());
+        }
+        note("claim-release on the project side", name, problems);
+
+        let home = refused_home(name, make);
+        let (_tmp, project) = hook_project(&home);
+        let before = home.snapshot();
+        let out = dispatch(&home, &project, "edit-diagnostics", &written(&project));
+        let mut problems = Vec::new();
+        if !out.status.success() {
+            problems.push(format!("non-zero exit: {}", said(&out)));
+        }
+        if home.snapshot() != before {
+            problems.push("HOME changed".to_string());
+        }
+        note("edit diagnostics without a config", name, problems);
     }
     assert!(
         failures.is_empty(),
@@ -1815,7 +1944,7 @@ fn plan_and_preview_commands_still_answer_on_a_refused_home() {
     let mut failures: Vec<String> = Vec::new();
     for (name, make) in REFUSED {
         let home = refused_home(name, make);
-        legacy_key(&home, HOME_STATE_DIR);
+        legacy_key(&home);
         let mut keep = Case::new(&home);
         let cases = previews(&home, &package, &mut keep);
         assert_eq!(classify_home(home.path()).generation, name);
@@ -3395,9 +3524,19 @@ fn ready_edit_diagnostics(home: &TempHome) -> Result<(), String> {
 
 const STOP_SPEC: &str = "SPEC-20261119-ac-demo";
 
-/// A project on a SPEC work branch with one unrecorded verify command, and a HOME that has the
-/// stop rule in enforce mode.
+/// A [`stop_work`] project, and a HOME that has the stop rule in enforce mode.
 fn stop_project(home: &TempHome) -> (TempDir, PathBuf) {
+    let (tmp, project) = stop_work(home);
+    fs::write(
+        home_root::path(home.path()).join("hook-config.toml"),
+        "[hooks.modes]\nac_verify_recorded = \"enforce\"\n",
+    )
+    .unwrap();
+    (tmp, project)
+}
+
+/// A project on a SPEC work branch with one unrecorded verify command.
+fn stop_work(home: &TempHome) -> (TempDir, PathBuf) {
     let (tmp, project) = hook_project(home);
     let branch = "spec/20261119-ac-demo";
     fs::write(
@@ -3410,8 +3549,14 @@ fn stop_project(home: &TempHome) -> (TempDir, PathBuf) {
         &format!(".git/refs/heads/{branch}"),
         &format!("{}\n", "1".repeat(40)),
     );
+    write_stop_spec(&project);
+    (tmp, project)
+}
+
+/// The SPEC of the stop fixtures, with one runnable verify command.
+fn write_stop_spec(root: &Path) {
     write(
-        &project,
+        root,
         &format!("{MOAI_DIR}/specs/{STOP_SPEC}/spec.md"),
         &format!(
             "---\nid: {STOP_SPEC}\ntitle: \"demo\"\nstatus: draft\nrevision: 1\n\
@@ -3419,12 +3564,6 @@ fn stop_project(home: &TempHome) -> (TempDir, PathBuf) {
              - AC-1 (REQ-1): one · verify: `cargo test --test one`\n"
         ),
     );
-    fs::write(
-        home_root::path(home.path()).join("hook-config.toml"),
-        "[hooks.modes]\nac_verify_recorded = \"enforce\"\n",
-    )
-    .unwrap();
-    (tmp, project)
 }
 
 /// Whether the Stop hook keeps the session working.
@@ -3448,7 +3587,19 @@ fn observe(home: &TempHome, project: &Path) {
 /// the session is kept working.
 #[test]
 fn a_stop_block_still_denies_on_a_refused_home() {
-    for (name, make) in REFUSED {
+    // Without a state folder there is no mode to read: the default lets the turn end, writes its
+    // line on the project side and nothing under the HOME.
+    for (name, make) in NO_STATE_FOLDER {
+        let home = refused_home(name, make);
+        let (_tmp, project) = stop_work(&home);
+        let before = home.snapshot();
+        observe(&home, &project);
+        assert!(!stop_blocks(&home, &project), "{name}: the default mode");
+        assert_eq!(home.snapshot(), before, "{name}: the HOME changed");
+        let log = kinds(&project_log(&project));
+        assert!(log.iter().any(|k| k == "would_block"), "{name}: {log:?}");
+    }
+    for (name, make) in REFUSED_WITH_STATE {
         let home = refused_home(name, make);
         let (_tmp, project) = stop_project(&home);
         assert_eq!(classify_home(home.path()).generation, name);
@@ -3483,7 +3634,9 @@ fn the_block_count_follows_time_when_the_home_turns_refused() {
         "{older:?}"
     );
 
-    home.make_refused_generation();
+    // The state folder holds the older lines, so the HOME turns refused by a marker of a newer
+    // build.
+    newer_marker(&home);
     assert_eq!(classify_home(home.path()).generation, "refuse");
     let before = home.snapshot();
     // A tool call resets the count, although the two older blocks stand in the HOME's log.
@@ -3495,6 +3648,121 @@ fn the_block_count_follows_time_when_the_home_turns_refused() {
         "the cap counts the newer blocks"
     );
     assert_eq!(home.snapshot(), before, "the HOME changed");
+}
+
+/// A HOME that is itself a git work tree on a SPEC work branch, holding the SPEC and the stop
+/// rule in enforce mode, so the hooks can run with the HOME as their working folder.
+fn spec_work_home() -> TempHome {
+    let home = TempHome::new();
+    let branch = "spec/20261119-ac-demo";
+    git(&home, home.path(), &["init", "-q", "-b", branch]);
+    git(
+        &home,
+        home.path(),
+        &["commit", "-q", "--allow-empty", "-m", "one"],
+    );
+    write_stop_spec(home.path());
+    fs::write(
+        home.state_dir()
+            .join(moai_cli::hook_config::HOOK_CONFIG_FILE),
+        "[hooks.modes]\nac_verify_recorded = \"enforce\"\n",
+    )
+    .unwrap();
+    home
+}
+
+/// Set in the child run of the test below, which only prints the receipt answer.
+const RECEIPT_CHILD: &str = "MOAI_TEST_REFUSED_HOME_RECEIPT_CHILD";
+const RECEIPT_ANSWER: &str = "receipt-answer: ";
+const RECEIPT_INPUT: &str = r#"{"hook_event_name":"Stop"}"#;
+
+/// SPEC-20261201-home-receipt-write-check AC-5
+#[test]
+fn hooks_run_inside_a_refused_home_leave_it_unchanged() {
+    // `moai hook-receipt` prints nothing when it runs as a hook, so its answer is read from the
+    // function the command calls, in a child whose HOME and working folder are the fixture.
+    if std::env::var_os(RECEIPT_CHILD).is_some() {
+        let cwd = std::env::current_dir().unwrap();
+        let answer = moai_cli::hooks::receipt("claude", RECEIPT_INPUT.as_bytes(), &cwd, 1);
+        println!("{RECEIPT_ANSWER}{answer}");
+        return;
+    }
+    let mut problems = Vec::new();
+    for case in ["no earlier log", "a log from before the refusal"] {
+        let home = spec_work_home();
+        if case != "no earlier log" {
+            // While the HOME passes, a write is observed and the rule keeps the session
+            // working: the fixture reaches the stop rule.
+            observe(&home, home.path());
+            assert!(stop_blocks(&home, home.path()), "{case}: the passing HOME");
+            let log = home_root::path(home.path()).join("receipts").join(HOOK_LOG);
+            assert_eq!(kinds(&log), ["observe", "stop_block"], "{case}");
+        }
+        home.make_go_generation();
+        assert_eq!(classify_home(home.path()).generation, "go", "{case}");
+        let before = home.snapshot();
+
+        let stop = json!({"session_id": "s", "hook_event_name": "Stop",
+                          "stop_hook_active": false, "cwd": home.path()});
+        for (event, input) in [
+            ("tool-observe", written(home.path())),
+            ("turn-validation", stop),
+        ] {
+            let out = dispatch(&home, home.path(), event, &input);
+            // An allow is exit 0 with nothing on stdout; a block prints its decision there.
+            if !out.status.success() || !out.stdout.is_empty() {
+                problems.push(format!("{case}, {event}: {}: {}", out.status, said(&out)));
+            }
+        }
+        let out = run(
+            &home,
+            Path::new(common::MOAI_BIN),
+            &["hook-receipt", "--host", "claude"],
+            Some(RECEIPT_INPUT),
+        );
+        if !out.status.success() || !out.stdout.is_empty() {
+            problems.push(format!(
+                "{case}, hook-receipt: {}: {}",
+                out.status,
+                said(&out)
+            ));
+        }
+        let child = home
+            .command_for(
+                std::env::current_exe().unwrap(),
+                &[
+                    "--exact",
+                    "hooks_run_inside_a_refused_home_leave_it_unchanged",
+                    "--nocapture",
+                    "--test-threads=1",
+                ],
+            )
+            .env(RECEIPT_CHILD, "1")
+            .current_dir(home.path())
+            .output()
+            .unwrap();
+        let text = said(&child);
+        let answer = text
+            .lines()
+            .find_map(|l| l.split_once(RECEIPT_ANSWER))
+            .map(|(_, answer)| serde_json::from_str::<Value>(answer).unwrap())
+            .unwrap_or_else(|| panic!("{case}: the child gave no answer: {text}"));
+        if answer["recorded"] != json!(false) {
+            problems.push(format!("{case}, hook-receipt answered {answer}"));
+        }
+
+        let after = home.snapshot();
+        let changed: std::collections::BTreeSet<&str> = after
+            .iter()
+            .filter(|e| !before.contains(e))
+            .chain(before.iter().filter(|e| !after.contains(e)))
+            .map(|e| e.path.as_str())
+            .collect();
+        if !changed.is_empty() {
+            problems.push(format!("{case}: the HOME changed: {changed:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// AC-25: a refused card write says the ledger's own sentence and then the way out of the state.
@@ -4050,6 +4318,45 @@ fn outside_projects(home: &TempHome) -> Vec<common::home::Entry> {
     entries
 }
 
+/// The project commands that write nothing under HOME, each of which must run: the five changes
+/// and the pick `move` of projects that keep their stores, then the first apply and an update of
+/// an id with no pointer. Returns the updated profile, whose project stands in `work/newcomers`,
+/// and what went wrong.
+fn project_side_problems(home: &TempHome, package: &Installed, name: &str) -> (Value, Vec<String>) {
+    let mut problems = Vec::new();
+    let plain = store_project(home, "gadgets", false);
+    for change in project_changes() {
+        let label = format!("{name} {} on the project side", change.1);
+        let out = planned(home, package, change, &plain).run(home);
+        if !out.status.success() {
+            problems.push(format!("{label}: {}", said(&out)));
+        }
+    }
+    let keepers = pick_project(home, "keepers", false);
+    let out = move_pick(home, package, &keepers).1.run(home);
+    if !out.status.success() {
+        problems.push(format!(
+            "{name} agents-merge-apply move on the project side: {}",
+            said(&out)
+        ));
+    }
+    let out = first_apply(home, package, "newcomers").run(home);
+    if !out.status.success() {
+        problems.push(format!(
+            "{name} first project-apply with no pointer: {}",
+            said(&out)
+        ));
+    }
+    // An update's receipt goes to the store the new profile names.
+    let mut profile: Value = serde_json::from_str(&profile_text("newcomers")).unwrap();
+    profile["purpose"] = json!("Build a better tool");
+    let out = update_apply(home, package, "newcomers", &profile).run(home);
+    if !out.status.success() {
+        problems.push(format!("{name} update with no pointer: {}", said(&out)));
+    }
+    (profile, problems)
+}
+
 /// SPEC-20261127-home-write-check AC-27: a project whose stores are switched into a refused HOME
 /// is changed by none of the project commands, also when its state folder is a link or its store
 /// is one; a project that keeps its stores is changed as before. The pick `move` is one of them
@@ -4083,7 +4390,7 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
         }
     }
     let linked: Fixture = linked_state_folder;
-    for (name, make) in REFUSED.into_iter().chain([("refuse", linked)]) {
+    for (name, make) in REFUSED_WITH_STATE.into_iter().chain([("refuse", linked)]) {
         let home = refused_home(name, make);
         let switched = store_project(&home, "widgets", true);
         for change in project_changes() {
@@ -4091,39 +4398,17 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
             let apply = planned(&home, &package, change, &switched);
             failures.extend(stopped(&home, &label, || apply.run(&home)));
         }
-        let plain = store_project(&home, "gadgets", false);
-        for change in project_changes() {
-            let label = format!("{name} {} on the project side", change.1);
-            let out = planned(&home, &package, change, &plain).run(&home);
-            if !out.status.success() {
-                failures.push(format!("{label}: {}", said(&out)));
-            }
-        }
         let pickers = pick_project(&home, "pickers", true);
         let (_, apply) = move_pick(&home, &package, &pickers);
         let label = format!("{name} agents-merge-apply move");
         failures.extend(stopped(&home, &label, || apply.run(&home)));
-        let keepers = pick_project(&home, "keepers", false);
-        let out = move_pick(&home, &package, &keepers).1.run(&home);
-        if !out.status.success() {
-            failures.push(format!("{label} on the project side: {}", said(&out)));
-        }
         // No profile names a store before the first apply: the id the new one holds does.
         lay_pointer(&home, "firsts");
         let apply = first_apply(&home, &package, "firsts");
         let label = format!("{name} first project-apply");
         failures.extend(stopped(&home, &label, || apply.run(&home)));
-        let out = first_apply(&home, &package, "newcomers").run(&home);
-        if !out.status.success() {
-            failures.push(format!("{label} with no pointer: {}", said(&out)));
-        }
-        // An update's receipt goes to the store the new profile names.
-        let mut profile: Value = serde_json::from_str(&profile_text("newcomers")).unwrap();
-        profile["purpose"] = json!("Build a better tool");
-        let out = update_apply(&home, &package, "newcomers", &profile).run(&home);
-        if !out.status.success() {
-            failures.push(format!("{name} update with no pointer: {}", said(&out)));
-        }
+        let (mut profile, problems) = project_side_problems(&home, &package, name);
+        failures.extend(problems);
         lay_pointer(&home, "targets");
         profile["project_id"] = json!("targets");
         let apply = update_apply(&home, &package, "newcomers", &profile);
@@ -4141,6 +4426,11 @@ fn a_switched_project_on_a_refused_home_changes_nothing() {
         let apply = update_apply(&home, &package, "partials", &profile);
         let label = format!("{name} project-apply over an unreadable profile");
         failures.extend(stopped(&home, &label, || apply.run(&home)));
+    }
+    // The shapes with no state folder take no switched store; the project side runs on them too.
+    for (name, make) in NO_STATE_FOLDER {
+        let home = refused_home(name, make);
+        failures.extend(project_side_problems(&home, &package, name).1);
     }
     // A pick whose block is already written writes nothing under HOME, so it runs. The linked
     // state folder has no such row: `turn_refused` cannot turn a ready HOME into it.
@@ -4249,54 +4539,66 @@ fn initialized_launch(
 fn a_first_launch_on_a_refused_home_writes_nothing() {
     let package = installed();
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
-        for (kind, repository) in [("empty folder", false), ("repository", true)] {
-            let home = refused_home(name, make);
-            let folder = bare_folder(&home, "widgets", repository);
-            lay_pointer(&home, "widgets");
-            let label = format!("{name} cc in a pointed {kind}");
-            failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
-            for flag in ["-l", "-a"] {
+    // A shape with no state folder holds no pointer: only the rows without one run there.
+    for (shapes, can_point) in [
+        (&REFUSED_WITH_STATE[..], true),
+        (&NO_STATE_FOLDER[..], false),
+    ] {
+        for &(name, make) in shapes {
+            for (kind, repository) in [("empty folder", false), ("repository", true)] {
+                if can_point {
+                    let home = refused_home(name, make);
+                    let folder = bare_folder(&home, "widgets", repository);
+                    lay_pointer(&home, "widgets");
+                    let label = format!("{name} cc in a pointed {kind}");
+                    failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
+                }
+                for flag in ["-l", "-a"] {
+                    let home = refused_home(name, make);
+                    let folder = bare_folder(&home, "gadgets", repository);
+                    let label = format!("{name} cc {flag} in a new {kind}");
+                    failures.extend(refused_launch(
+                        &home,
+                        &package,
+                        &folder,
+                        &["cc", flag],
+                        &label,
+                    ));
+                }
+                // No pointer and no role flag: the launch writes nothing under the HOME, so it
+                // runs.
                 let home = refused_home(name, make);
-                let folder = bare_folder(&home, "gadgets", repository);
-                let label = format!("{name} cc {flag} in a new {kind}");
-                failures.extend(refused_launch(
+                let folder = bare_folder(&home, "widgets", repository);
+                let label = format!("{name} cc in a new {kind}");
+                failures.extend(initialized_launch(
                     &home,
                     &package,
                     &folder,
-                    &["cc", flag],
+                    &["cc"],
                     &label,
                 ));
             }
-            // No pointer and no role flag: the launch writes nothing under the HOME, so it runs.
+            if !can_point {
+                continue;
+            }
+            // A first launch that stopped before CLAUDE.md is finished by the next one, whose
+            // receipt goes to the switched store.
             let home = refused_home(name, make);
-            let folder = bare_folder(&home, "widgets", repository);
-            let label = format!("{name} cc in a new {kind}");
-            failures.extend(initialized_launch(
-                &home,
-                &package,
-                &folder,
-                &["cc"],
-                &label,
-            ));
+            let folder = bare_folder(&home, "widgets", true);
+            let state = folder.join(moai_cli::PROJECT_STATE_DIR);
+            fs::create_dir_all(&state).unwrap();
+            fs::write(state.join("project.yaml"), profile_text("widgets")).unwrap();
+            let sessions = folder
+                .join(".git")
+                .join(moai_cli::PROJECT_STATE_DIR)
+                .join("sessions");
+            fs::create_dir_all(&sessions).unwrap();
+            fs::write(sessions.join(".init-lock"), "").unwrap();
+            fs::write(sessions.join(".init-pending"), "").unwrap();
+            lay_pointer(&home, "widgets");
+            let label = format!("{name} cc finishing an interrupted first launch");
+            failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
         }
-        // A first launch that stopped before CLAUDE.md is finished by the next one, whose receipt
-        // goes to the switched store.
-        let home = refused_home(name, make);
-        let folder = bare_folder(&home, "widgets", true);
-        let state = folder.join(moai_cli::PROJECT_STATE_DIR);
-        fs::create_dir_all(&state).unwrap();
-        fs::write(state.join("project.yaml"), profile_text("widgets")).unwrap();
-        let sessions = folder
-            .join(".git")
-            .join(moai_cli::PROJECT_STATE_DIR)
-            .join("sessions");
-        fs::create_dir_all(&sessions).unwrap();
-        fs::write(sessions.join(".init-lock"), "").unwrap();
-        fs::write(sessions.join(".init-pending"), "").unwrap();
-        lay_pointer(&home, "widgets");
-        let label = format!("{name} cc finishing an interrupted first launch");
-        failures.extend(refused_launch(&home, &package, &folder, &["cc"], &label));
     }
     for flag in ["-l", "-a"] {
         let home = TempHome::new();
@@ -4361,7 +4663,12 @@ fn a_first_launch_is_refused_only_where_it_would_write_under_home() {
                 folder
             };
             let point = if pointed { "pointed" } else { "unpointed" };
-            for (name, make) in REFUSED {
+            // A shape with no state folder holds no pointer.
+            let mut refused = REFUSED_WITH_STATE.to_vec();
+            if !pointed {
+                refused.extend(NO_STATE_FOLDER);
+            }
+            for (name, make) in refused {
                 let home = refused_home(name, make);
                 let folder = laid(&home);
                 let label = format!("{name} {point} {shape}");
@@ -4485,6 +4792,17 @@ fn turn_go_on_read(case: &mut Case, go_folder: &Path) {
     *gh = front.to_str().unwrap().to_string();
 }
 
+/// The same report of a project that keeps its outbox reaches the remote.
+fn kept_outbox_problems(home: &TempHome, package: &Installed, name: &str) -> Option<String> {
+    let plain = store_project(home, "gadgets", false);
+    let (mut case, log) = report_case(home, &plain);
+    with_local_artifact(&mut case, &plain);
+    let out = case.run(home, package);
+    let wrote = fs::read_to_string(&log).is_ok_and(|sent| sent.starts_with("POST "))
+        && moai_cli::state_root::path(&plain, "evidence").is_dir();
+    (!wrote).then(|| format!("{name} project side: no write: {}", said(&out)))
+}
+
 /// SPEC-20261127-home-write-check AC-28: `forge-report` of a project whose outbox is switched into
 /// a refused HOME stops before any remote write, and before it keeps a local artifact (REQ-32).
 /// A HOME that turns refused only while the remote is read is stopped by the save of the outbox
@@ -4493,7 +4811,12 @@ fn turn_go_on_read(case: &mut Case, go_folder: &Path) {
 fn a_switched_outbox_on_a_refused_home_sends_no_write() {
     let package = installed();
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
+    // The shapes with no state folder take no switched outbox; the project side runs on them too.
+    for (name, make) in NO_STATE_FOLDER {
+        let home = refused_home(name, make);
+        failures.extend(kept_outbox_problems(&home, &package, name));
+    }
+    for (name, make) in REFUSED_WITH_STATE {
         let home = refused_home(name, make);
         let switched = store_project(&home, "widgets", true);
         let (case, log) = report_case(&home, &switched);
@@ -4514,16 +4837,7 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
             ));
         }
 
-        // The same report of a project that keeps its outbox reaches the remote.
-        let plain = store_project(&home, "gadgets", false);
-        let (mut case, log) = report_case(&home, &plain);
-        with_local_artifact(&mut case, &plain);
-        let out = case.run(&home, &package);
-        if !fs::read_to_string(&log).is_ok_and(|sent| sent.starts_with("POST "))
-            || !moai_cli::state_root::path(&plain, "evidence").is_dir()
-        {
-            failures.push(format!("{name} project side: no write: {}", said(&out)));
-        }
+        failures.extend(kept_outbox_problems(&home, &package, name));
     }
 
     for (label, home, expected) in linked_store_homes() {
@@ -4541,12 +4855,12 @@ fn a_switched_outbox_on_a_refused_home_sends_no_write() {
         }
     }
 
-    // A HOME on the earlier layout keeps its stores there when the other folder turns up.
+    // A HOME that turns Go while the remote is read: the save of the outbox entry stops.
     let home = TempHome::new();
-    let state = home.make_earlier_state_dir();
     let switched = store_project(&home, "widgets", true);
+    let state = home.path().join(MOAI_DIR);
     let (mut case, log) = report_case(&home, &switched);
-    turn_go_on_read(&mut case, &home.path().join(MOAI_DIR));
+    turn_go_on_read(&mut case, &state);
     let out = case.run(&home, &package);
     assert_eq!(classify_home(home.path()).generation, "go");
     if out.status.success() || !said(&out).contains(&refusal_of(&home)) {
@@ -4594,7 +4908,7 @@ fn switch_outbox(home: &TempHome, project: &Path) {
 fn a_switched_apply_that_publishes_nothing_runs_on_a_refused_home() {
     let package = installed();
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
+    for (name, make) in REFUSED_WITH_STATE {
         let (home, project) = applied_then_switched(&package, name, make);
         for change in quiet_changes() {
             let label = format!("{name} second {}", change.1);
@@ -4622,7 +4936,7 @@ fn a_switched_apply_that_only_rewrites_the_manifest_stops_on_a_refused_home() {
         moai_cli::project_ci_plan::manifest_rel,
     ];
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
+    for (name, make) in REFUSED_WITH_STATE {
         let (home, project) = applied_then_switched(&package, name, make);
         for (change, manifest) in quiet_changes().into_iter().zip(manifests) {
             // The same record in other bytes: no file differs, the manifest does.
@@ -4690,7 +5004,7 @@ fn remote_writes(gh: &Path) -> usize {
 fn a_switched_report_that_saves_no_entry_answers_as_on_a_ready_home() {
     let package = installed();
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
+    for (name, make) in REFUSED_WITH_STATE {
         // The identical report again, published while the project kept its outbox.
         let home = refused_home(name, make);
         let kept = store_project(&home, "widgets", false);
@@ -4763,7 +5077,7 @@ fn a_switched_report_that_saves_no_entry_answers_as_on_a_ready_home() {
 fn a_switched_report_that_would_confirm_a_pending_write_stops_before_the_project() {
     let package = installed();
     let mut failures = Vec::new();
-    for (name, make) in REFUSED {
+    for (name, make) in REFUSED_WITH_STATE {
         let home = refused_home(name, make);
         let kept = store_project(&home, "widgets", false);
         let (mut case, _) = report_case(&home, &kept);

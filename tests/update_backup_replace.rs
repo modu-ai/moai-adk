@@ -32,8 +32,6 @@ use tempfile::TempDir;
 const EXE: &str = crate::common::MOAI_BIN;
 /// The HOME state folder of the new name, where every backup is made.
 const NEWER: &str = ".moai";
-/// The state folder the fixture HOME starts with, so its receipts and version folders sit there.
-const EARLIER_STATE: &str = ".moai-cli";
 const ROOTS: [(&str, &str); 1] = [("claude", ".claude/skills/moai")];
 
 fn write_pkg(dir: &Path) {
@@ -87,9 +85,8 @@ fn fixture() -> Fixture {
     for (host, rel) in ROOTS {
         write_go_skill(&home.join(rel), host);
     }
-    // An earlier-root HOME: its state stays in `~/.moai-cli` (#2696 C4b2 puts a HOME with no
-    // state on the new state folder; that layout is pinned by home_root tests and update_cli).
-    fs::create_dir_all(home.join(EARLIER_STATE)).unwrap();
+    // A HOME that already has its state folder, where the receipts and version folders sit.
+    fs::create_dir_all(state_dir(&home)).unwrap();
     let home = fs::canonicalize(&home).unwrap();
     Fixture {
         _tmp: tmp,
@@ -641,7 +638,7 @@ fn assert_symlinked_state_path_is_refused(link_rel: &str) {
     fs::create_dir_all(&outside).unwrap();
     let link = f.home.join(link_rel);
     fs::create_dir_all(link.parent().unwrap()).unwrap();
-    // The fixture's empty earlier root gives way to the link under test.
+    // An existing empty folder at the link's path gives way to the link under test.
     let _ = fs::remove_dir(&link);
     std::os::unix::fs::symlink(&outside, &link).unwrap();
     let before = originals(&f);
@@ -680,10 +677,62 @@ fn a_symlinked_backups_directory_is_refused() {
     assert_symlinked_state_path_is_refused(&format!("{NEWER}/backups"));
 }
 
-/// B1 (audit 6812528075): `~/.moai-cli` itself is a symlink leading out of HOME.
+/// B1 (audit 6812528075): the HOME state folder itself is a symlink leading out of HOME. A
+/// preview of such a HOME offers no confirm token and names the link; an apply confirmed
+/// from a preview made while it was still a real folder refuses too. Neither writes through the
+/// link or changes the original folder.
 #[test]
 fn a_symlinked_state_directory_is_refused() {
-    assert_symlinked_state_path_is_refused(".moai-cli");
+    let link_state = |f: &Fixture| -> PathBuf {
+        let outside = f._tmp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let link = state_dir(&f.home);
+        // The fixture's state folder is empty: it gives way to the link.
+        fs::remove_dir(&link).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        outside
+    };
+
+    // Linked before the preview.
+    let f = fixture();
+    let outside = link_state(&f);
+    let before = originals(&f);
+    let p = plan(&f);
+    let h = host(&p, "claude");
+    assert_eq!(h["preflight"], json!("blocked"), "{p}");
+    assert!(h.get("backup_then_replace").is_none(), "{p}");
+    assert!(
+        h["backup_blocked"]
+            .to_string()
+            .contains(&format!("{NEWER} is a link")),
+        "{p}"
+    );
+    assert_eq!(originals(&f), before, "preview: original folders unchanged");
+    assert_eq!(entries(&outside), Vec::<PathBuf>::new(), "preview");
+
+    // Linked between the preview and the confirmed apply.
+    let f = fixture();
+    let p = plan(&f);
+    let tok = token(&p, "claude");
+    let outside = link_state(&f);
+    let before = originals(&f);
+    let out = envelope(&apply(&f, &p, &[&tok], None));
+    assert_eq!(out["ok"], json!(false), "{out}");
+    let refusal = moai_cli::home_write::check(&f.home)
+        .expect_err("a linked state folder is refused")
+        .to_string();
+    assert!(
+        out["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&refusal)),
+        "{out}"
+    );
+    assert_eq!(originals(&f), before, "apply: original folders unchanged");
+    assert_eq!(
+        entries(&outside),
+        Vec::<PathBuf>::new(),
+        "apply: no write through the link"
+    );
 }
 
 /// A user edit to the installed package blocks the restore (never overwritten).
@@ -982,7 +1031,7 @@ fn a_failed_move_into_place_puts_the_original_back() {
 const EARLIER_VERSION: &str = "2026.11.0-rc.2+local.4";
 
 fn state_dir(home: &Path) -> PathBuf {
-    home.join(EARLIER_STATE)
+    moai_cli::home_root::path(home)
 }
 
 fn version_dir(home: &Path, version: &str) -> PathBuf {

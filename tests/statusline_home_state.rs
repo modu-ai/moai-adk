@@ -1,12 +1,13 @@
-//! Issue #2455 (user decision 2026-11-11): the statusline reads its HOME state files
-//! only from `$HOME/.moai-cli/state/`, never from the Go folder `$HOME/.moai/`, and
-//! `MOAI_HOME` (the Go tool's variable) no longer redirects it. `MOAI_LAST_MODEL` is an
-//! environment value, not a file read, and keeps its precedence over the model file.
+//! Issue #2455 (user decision 2026-11-11): the statusline never reads Go's HOME state files,
+//! and `MOAI_HOME` (the Go tool's variable) no longer redirects it. The one HOME state folder is
+//! `$HOME/.moai` (SPEC-20261123-home-state-retire REQ-16), so its `state/` files are read only
+//! when the HOME is this generation's: verdict `rust` or `rust-first` with no Go marker.
+//! `MOAI_LAST_MODEL` is an environment value, not a file read, and keeps its precedence over the
+//! model file.
 //!
 //! Every case runs the real binary with a cleared environment and a temporary HOME; the
-//! working directory is a separate temporary folder outside that HOME. Paths are spelled
-//! literally on purpose: a test that went through the product constant would follow a
-//! regression instead of catching it.
+//! working directory is a separate temporary folder outside that HOME. This generation's
+//! state files are built through the HOME resolver (REQ-22); Go's paths are spelled literally.
 
 mod common;
 use common::CleanEnv;
@@ -83,14 +84,41 @@ const RC_TASK: &[u8] =
     br#"{"active_task": {"command": "rcmarker", "spec_id": "SPEC-RC-1", "stage": "green"}}"#;
 
 fn write_go_state(f: &Fixture) {
-    std::fs::create_dir_all(f.home.join(".moai-cli")).unwrap();
     write(&f.home, ".moai/state/last-model.txt", GO_MODEL);
     write(&f.home, ".moai/state/last-session-state.json", GO_TASK);
 }
 
+/// One of the items that mark a HOME's `.moai` as the Go generation's.
+fn write_go_marker(f: &Fixture) {
+    write(&state_root(f), "state/active-sessions.json", b"{}");
+}
+
+/// The HOME state folder of the fixture, as the product resolves it.
+fn state_root(f: &Fixture) -> PathBuf {
+    moai_cli::home_root::path(&f.home)
+}
+
+/// Mark a new fixture HOME as this generation's (verdict `rust`), as `moai update` does.
+fn mark_rust(f: &Fixture) {
+    assert_eq!(moai_cli::home_root::adopt_new(&f.home, "test"), Ok(true));
+}
+
+/// The schema-2 HOME marker an earlier build's install left (verdict `rust-first`).
+fn mark_rust_first(f: &Fixture) {
+    write(
+        &state_root(f),
+        moai_cli::state_root::RUST_MARKER,
+        &moai_cli::state_root::home_marker_bytes("test", "20261130T000000Z"),
+    );
+}
+
+fn verdict(f: &Fixture) -> &'static str {
+    moai_cli::state_root::classify_home(&f.home).generation
+}
+
 fn write_rc_state(f: &Fixture) {
-    write(&f.home, ".moai-cli/state/last-model.txt", RC_MODEL);
-    write(&f.home, ".moai-cli/state/last-session-state.json", RC_TASK);
+    write(&state_root(f), "state/last-model.txt", RC_MODEL);
+    write(&state_root(f), "state/last-session-state.json", RC_TASK);
 }
 
 fn assert_no_go_markers(out: &str) {
@@ -123,45 +151,70 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-/// AC-1: only the Go files exist — neither marker appears, with or without `MOAI_HOME`
-/// pointing at the Go folder, and the Go folder is left byte for byte as it was.
+/// AC-1: Go's files never reach the output — in a `.moai` with no marker, with a Go item, and
+/// beside either generation marker while a Go item is there — with or without `MOAI_HOME`
+/// pointing at that folder, and the HOME is left byte for byte as it was.
 #[test]
 fn go_home_state_files_are_never_read() {
-    let f = fixture();
-    write_go_state(&f);
-    let before = snapshot(&f.home);
+    type Mark = fn(&Fixture);
+    let cases: [(&str, Option<Mark>, bool); 4] = [
+        ("unknown", None, false),
+        ("go", None, true),
+        ("mixed", Some(mark_rust), true),
+        ("rust-first", Some(mark_rust_first), true),
+    ];
+    for (want, mark, go_item) in cases {
+        let f = fixture();
+        if let Some(mark) = mark {
+            mark(&f);
+        }
+        write_go_state(&f);
+        if go_item {
+            write_go_marker(&f);
+        }
+        assert_eq!(verdict(&f), want, "fixture");
+        let before = snapshot(&f.home);
 
-    let out = render(&f, &[]);
-    assert_no_go_markers(&out);
-    assert!(!out.contains("🧠"), "{out}");
-    assert!(!out.contains("📋"), "{out}");
+        let go_home = state_root(&f);
+        for extra in [vec![], vec![("MOAI_HOME", go_home.to_str().unwrap())]] {
+            let out = render(&f, &extra);
+            assert_no_go_markers(&out);
+            assert!(!out.contains("🧠"), "{want}: {out}");
+            assert!(!out.contains("📋"), "{want}: {out}");
+        }
 
-    let go_home = f.home.join(".moai");
-    let out = render(&f, &[("MOAI_HOME", go_home.to_str().unwrap())]);
-    assert_no_go_markers(&out);
-    assert!(!out.contains("📋"), "{out}");
-
-    assert_eq!(snapshot(&f.home), before, "HOME changed during render");
+        assert_eq!(
+            snapshot(&f.home),
+            before,
+            "{want}: HOME changed during render"
+        );
+    }
 }
 
-/// AC-2: the same files under `.moai-cli/state/` are read. With both locations filled the
-/// RC files win and the Go markers stay out. The session task (📋) is never shown since the new
-/// three-line layout (#2376, user decision 3), even when its state file is present.
+/// AC-2: in a HOME of this generation the model file under the state folder is read, and
+/// `MOAI_HOME` pointing at a Go folder does not redirect it. The session task (📋) is never shown
+/// since the new three-line layout (#2376, user decision 3), even when its state file is present.
 #[test]
 fn moai_cli_home_state_files_are_read() {
-    let f = fixture();
-    write_rc_state(&f);
-    let out = render(&f, &[]);
-    assert!(out.contains("🧠 rc-marker-model"), "{out}");
-    assert!(!out.contains("📋") && !out.contains("rcmarker"), "{out}");
-
-    write_go_state(&f);
-    let go_home = f.home.join(".moai");
-    for extra in [vec![], vec![("MOAI_HOME", go_home.to_str().unwrap())]] {
-        let out = render(&f, &extra);
-        assert!(out.contains("🧠 rc-marker-model"), "{out}");
-        assert!(!out.contains("📋") && !out.contains("rcmarker"), "{out}");
-        assert_no_go_markers(&out);
+    type Mark = fn(&Fixture);
+    let cases: [(&str, Mark); 2] = [("rust", mark_rust), ("rust-first", mark_rust_first)];
+    for (want, mark) in cases {
+        let f = fixture();
+        mark(&f);
+        write_rc_state(&f);
+        assert_eq!(verdict(&f), want, "fixture");
+        let go_home = f.work.join("go-home");
+        write(&go_home, "state/last-model.txt", GO_MODEL);
+        write(&go_home, "state/last-session-state.json", GO_TASK);
+        for extra in [vec![], vec![("MOAI_HOME", go_home.to_str().unwrap())]] {
+            let out = render(&f, &extra);
+            assert!(out.contains("🧠 rc-marker-model"), "{want}: {out}");
+            assert!(
+                !out.contains("📋") && !out.contains("rcmarker"),
+                "{want}: {out}"
+            );
+            assert_no_go_markers(&out);
+        }
     }
 }
 
@@ -169,6 +222,7 @@ fn moai_cli_home_state_files_are_read() {
 #[test]
 fn moai_last_model_still_overrides_the_model_file() {
     let f = fixture();
+    mark_rust(&f);
     write_rc_state(&f);
     let out = render(&f, &[("MOAI_LAST_MODEL", "env-marker-model")]);
     assert!(out.contains("🧠 env-marker-model"), "{out}");
@@ -180,16 +234,17 @@ fn moai_last_model_still_overrides_the_model_file() {
 #[test]
 fn model_file_boundaries() {
     let f = fixture();
+    mark_rust(&f);
     let out = render(&f, &[]);
     assert!(!out.contains("🧠"), "absent: {out}");
 
     for (case, bytes) in [("empty", &b""[..]), ("whitespace", &b" \n\t\n"[..])] {
-        write(&f.home, ".moai-cli/state/last-model.txt", bytes);
+        write(&state_root(&f), "state/last-model.txt", bytes);
         let out = render(&f, &[]);
         assert!(!out.contains("🧠"), "{case}: {out}");
     }
 
-    write(&f.home, ".moai-cli/state/last-model.txt", b"m");
+    write(&state_root(&f), "state/last-model.txt", b"m");
     let out = render(&f, &[]);
     assert!(out.contains("🧠 m"), "one character: {out}");
 }
@@ -200,6 +255,7 @@ fn model_file_boundaries() {
 #[test]
 fn session_state_boundaries() {
     let f = fixture();
+    mark_rust(&f);
     let out = render(&f, &[]);
     assert!(!out.contains("📋"), "absent: {out}");
 
@@ -209,14 +265,14 @@ fn session_state_boundaries() {
         ("no active_task", &br#"{"current_branch": "main"}"#[..]),
         ("empty command", &br#"{"active_task": {"command": ""}}"#[..]),
     ] {
-        write(&f.home, ".moai-cli/state/last-session-state.json", bytes);
+        write(&state_root(&f), "state/last-session-state.json", bytes);
         let out = render(&f, &[]);
         assert!(!out.contains("📋"), "{case}: {out}");
     }
 
     write(
-        &f.home,
-        ".moai-cli/state/last-session-state.json",
+        &state_root(&f),
+        "state/last-session-state.json",
         br#"{"active_task": {"command": "r"}}"#,
     );
     let out = render(&f, &[]);

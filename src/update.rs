@@ -2673,10 +2673,12 @@ fn update_command_core(
         || layer.extra_skills.writes()
         || layer.hooks.writes()
         || layer.keys.writes();
-    // The cleanup moves files: a refused HOME stops here, before its token is compared and before
-    // any other part writes. Beside the home token the run stops below with nothing written, and
-    // that message (one at a time) is the one to show.
-    if confirm_cleanup.is_some() && confirm_home.is_none() {
+    // The cleanup moves files and the switch writes under the state folder: a refused HOME stops
+    // here, before either token is compared and before any other part writes. A refused HOME may
+    // offer no switch token at all, and the way out is the answer it needs. Beside the home token,
+    // the way out, this check is left out: the cleanup then stops below with its one-at-a-time
+    // message, and the switch is checked again after the home part.
+    if (confirm_cleanup.is_some() || confirm_switch.is_some()) && confirm_home.is_none() {
         crate::home_write::check(home)?;
     }
     let cleanup = cleanup_token(&layer, confirm_cleanup)?;

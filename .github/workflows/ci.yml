@@ -46,21 +46,19 @@ jobs:
   # C-76 (SPEC-20261119-macos-on-pr): decide the `check` matrix before it runs.
   # #2554 (U10) made a PR run linux-x86_64 only, so a change that breaks only on
   # macOS reached the tip: 47 of the 68 post-merge push failures were macOS-only
-  # (.moai/cards-pending/pr-history-analysis-20261117.md). tools/ci_scope.py now
-  # answers macos_needed for the PR's merged diff, so a platform-sensitive PR
-  # runs macos-arm64 before merge and the aggregate `ci` requires it (it is a
-  # `check` matrix entry, like on a push). push and workflow_dispatch keep the
-  # full matrix whatever the paths say. Fail-safe: a diff, classifier or parse
-  # failure keeps the full matrix; if this job itself fails, `check` is skipped
-  # and `ci` goes red — never silently linux-only. A release pull request never
-  # reaches the classifier: the release block of the decide script answers first.
+  # (.moai/cards-pending/pr-history-analysis-20261117.md). Since
+  # SPEC-20261130-ci-python-removal no path is classified: every pull request,
+  # push and workflow_dispatch runs the full matrix, so linux-x86_64 and
+  # macos-arm64 both run before a merge and the aggregate `ci` requires them
+  # (they are `check` matrix entries). If this job itself fails, `check` is
+  # skipped and `ci` goes red — never silently linux-only. The release block of
+  # the decide script only says whether the Windows check set also runs.
   targets:
     name: targets
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       matrix: ${{ steps.decide.outputs.matrix }}
       release: ${{ steps.decide.outputs.release }}
@@ -73,9 +71,6 @@ jobs:
         id: decide
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
           set -u
@@ -83,57 +78,22 @@ jobs:
           # two legs of the check set, so the check job runs the set as two parallel jobs
           # per target — `ci / <target> / nextest` (fetch, test, doctest) and
           # `ci / <target> / rest` (fetch, clippy, fmt, fmt-ops, unittest, diff-check).
-          # nextest and the python unittest were 94–97% of the check set's wall time (card
+          # nextest and the unittest step were 94–97% of the check set's wall time (card
           # note 2833); the split turns linux ≈15m→9m, macOS ≈36m→20m. Runner and timeout
           # stay per target: the nextest leg is each target's longest pole, and a slow day
           # must not turn into a timeout failure.
           full='[{"target":"linux-x86_64","runner":"ubuntu-24.04","timeout":30,"leg":"nextest"},{"target":"linux-x86_64","runner":"ubuntu-24.04","timeout":30,"leg":"rest"},{"target":"macos-arm64","runner":"macos-15","timeout":45,"leg":"nextest"},{"target":"macos-arm64","runner":"macos-15","timeout":45,"leg":"rest"}]'
-          linux='[{"target":"linux-x86_64","runner":"ubuntu-24.04","timeout":30,"leg":"nextest"},{"target":"linux-x86_64","runner":"ubuntu-24.04","timeout":30,"leg":"rest"}]'
           matrix="$full"
           # A release pull request (SPEC-20261120-release-pr-three-os): the head branch is
           # `release/v{head}.{yearweek}.{n}` or `release/rc/v{head}.{yearweek}.{n}`, the two
-          # names the release workflow numbers, so this pull request is the release unit. It runs the full matrix, and the
-          # `windows-check` job below runs the check set on Windows. The classifier is not
-          # asked and the files API is not read. The head branch name is the pull request
-          # author's text: it reaches this script through env only.
+          # names the release workflow numbers, so this pull request is the release unit and
+          # the `windows-check` job below runs the check set on Windows. The head branch name
+          # is the pull request author's text: it reaches this script through env only.
           release=false
           if [ "${{ github.event_name }}" = "pull_request" ] \
             && [[ "${HEAD_REF:-}" =~ ^release/(rc/)?v(0|[1-9][0-9]{0,3})\.[0-9]{4}\.(0|[1-9][0-9]{0,9})$ ]]; then
             release=true
             echo "release pull request: full matrix and the Windows check set"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            ok=0
-            # The scope tool is the base checkout's copy (the job checks out the base
-            # commit), so a PR never executes its own copy of the rule — the check-guard
-            # precedent. Changed paths come from the files API — filename AND
-            # previous_filename, so renames and deletions are judged. The API serves at
-            # most 3000 files; the truncation guard compares API items (`--jq length`,
-            # summed over the pages) with the true total — never the path lines, which a
-            # rename serves two of for one item (audit B1). A truncated list keeps the
-            # fail-safe full matrix instead of judging a partial one, as does an empty
-            # one, a failed API call or a failed total — the runner shell runs this step
-            # with -e and pipefail, so every failing call is caught here, not fatal.
-            if ! gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate \
-              --jq '.[] | (.filename, (.previous_filename // empty))' \
-              | sort -u > "$RUNNER_TEMP/ci-scope-files.txt"; then
-              echo "ci-scope: the files API failed; full matrix (fail-safe)" >&2
-            elif ! listed="$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate --jq 'length' | awk '{s += $1} END { print s + 0 }')"; then
-              echo "ci-scope: the files API item count failed; full matrix (fail-safe)" >&2
-            elif ! total="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json changedFiles --jq .changedFiles)"; then
-              echo "ci-scope: the changed-file total failed; full matrix (fail-safe)" >&2
-            elif [ "${listed:-0}" -lt "${total:-0}" ]; then
-              echo "ci-scope: the files API served $listed of $total changed files; full matrix (fail-safe)" >&2
-            elif [ -s "$RUNNER_TEMP/ci-scope-files.txt" ] \
-               && result="$(python3 tools/ci_scope.py < "$RUNNER_TEMP/ci-scope-files.txt")" \
-               && macos="$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["macos_needed"])')"; then
-              ok=1
-              printf '%s\n' "$result" | python3 -c 'import json,sys; [print("target-reason:", r) for r in json.load(sys.stdin)["macos_reasons"]]'
-            fi
-            if [ "$ok" = 1 ] && [ "$macos" = "False" ]; then
-              matrix="$linux"
-            fi
-            # ok=0 (truncated or empty listing, API failure, classifier or parse failure)
-            # or macos=True: full matrix.
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
@@ -171,15 +131,17 @@ jobs:
     strategy:
       # Every target is a measurement: one failure must not cancel the others.
       fail-fast: false
-      # C-76: the `targets` job above decides the list — linux-x86_64 only for a
-      # PR with no platform-sensitive path (#2554 U10), linux-x86_64 and
-      # macos-arm64 for a platform-sensitive PR and for every push and
-      # workflow_dispatch (SPEC-20261117-supported-platforms). C-20: each entry also
-      # names its leg of the split check set (SPEC-20261119-ci-check-set-legs).
+      # The `targets` job above gives the list: linux-x86_64 and macos-arm64 for every
+      # pull request, push and workflow_dispatch (SPEC-20261117-supported-platforms,
+      # SPEC-20261130-ci-python-removal). C-20: each entry also names its leg of the split
+      # check set (SPEC-20261119-ci-check-set-legs).
       matrix:
         include: ${{ fromJSON(needs.targets.outputs.matrix) }}
     env:
       CARGO_TERM_COLOR: never
+      # Every run is a full run (SPEC-20261130-ci-python-removal). The steps below hang on
+      # this value: without it they would all be skipped and the job would pass.
+      CI_SCOPE: full
       PYTHONDONTWRITEBYTECODE: "1"
       # SPEC-20261117-headver-ci-number: HeadVer's build number is the run number on the
       # first attempt only; a re-run keeps run_number, so it builds unnumbered instead.
@@ -189,26 +151,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # `git diff --check` compares against the PR base commit
-      # Docs-only light CI (#2527, design comment 6822993459): classify the diff and
-      # skip the heavy steps when every changed path is under a verified-safe doc root.
-      # Fail-safe: any git or parse failure, or an unrecognized path, keeps scope "full".
-      - name: Scope (docs-only detection)
-        shell: bash
-        run: |
-          CI_SCOPE=full
-          base="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
-          # --no-renames (#2538 B1): a rename must reach the classifier as
-          # delete(old)+add(new) so renaming or deleting a test-consumed doc still
-          # exposes the denied source path; plain --name-only omits the source.
-          if paths="$(git diff --name-only --no-renames "${base}...${GITHUB_SHA}" 2>/dev/null)"; then
-            result="$(printf '%s\n' "$paths" | python3 tools/ci_scope.py)"
-            CI_SCOPE="$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["scope"])')"
-            printf '%s\n' "$result" | python3 -c 'import json,sys; [print("scope-reason:", r) for r in json.load(sys.stdin)["reasons"]]'
-          else
-            echo "scope-reason: git diff failed; defaulting to full"
-          fi
-          echo "CI_SCOPE=$CI_SCOPE" >> "$GITHUB_ENV"
-          echo "scope: $CI_SCOPE"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -343,7 +285,7 @@ jobs:
             echo
             echo "- runner: \`${{ matrix.runner }}\` · \`$(uname -sm)\` · rust host \`$(rustc -vV | sed -n 's/^host: //p')\`"
             echo "- tree: \`${{ github.event.pull_request.head.sha || github.sha }}\` (head) · merge ref \`$GITHUB_SHA\`"
-            echo "- toolchain: \`$(rustc --version)\` · \`$(cargo --version)\` · \`$(python --version)\`"
+            echo "- toolchain: \`$(rustc --version)\` · \`$(cargo --version)\`"
             # The dependency cache above only saves the download and dependency build; the
             # set fetches once against Cargo.lock and then runs offline.
             echo "- dependencies: rust-cache hit \`${{ steps.cache.outputs.cache-hit }}\` (saved by push runs only); fetched with \`cargo fetch --locked\` before the offline steps"
@@ -423,15 +365,16 @@ jobs:
   # C-83 (SPEC-20261117-ci-superseded-neutral, design D6 "superseded cancels are neutral"): on a
   # push, a macOS target replaced while waiting by a newer merge (D8 (a) above) leaves the matrix
   # result `cancelled` with no failed test; 40 of 80 push runs read red for that alone. Only
-  # then this job asks tools/ci_superseded.py (tests/ci_superseded_test.py) whether every target
-  # passed or was superseded; `state=superseded` skips `ci` (a neutral check), anything else
-  # lets `ci` run and fail. Pull requests never run it, so `ci` behaves there as before.
+  # then this job asks `moai gate-ci-superseded` (src/gate_ci_superseded.rs, built from the
+  # pushed tree; tests/workflow_ci_steps.rs) whether every target passed or was superseded;
+  # `state=superseded` skips `ci` (a neutral check), anything else lets `ci` run and fail.
+  # Pull requests never run it, so `ci` behaves there as before.
   ci-verdict:
     name: ci-verdict
     if: ${{ !cancelled() && github.event_name == 'push' && needs.check.result == 'cancelled' }}
     needs: [check]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
       actions: read
       checks: read
@@ -442,15 +385,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show
+          rustc -V
+      - name: Dependency cache (restore only)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the verdict command
+        shell: bash
+        run: cargo build --locked --bin moai
+      # The command appends its report to the step summary and the state to the step output
+      # itself; it exits 2 and writes no state when it cannot read the run's jobs.
       - name: Superseded or failed
         id: verdict
+        shell: bash
         env:
           EVENT: ${{ github.event_name }}
           CHECK_RESULT: ${{ needs.check.result }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 -I tools/ci_superseded.py | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "${PIPESTATUS[0]}"
+        run: ./target/debug/moai gate-ci-superseded
 
   # A release pull request runs the full check set on Windows x86_64 before merge (user
   # decision 2026-11-20, SPEC-20261120-release-pr-three-os): the same reusable target workflow
@@ -458,7 +414,7 @@ jobs:
   # — the commit the release workflow builds and the tag names. Every other run reports no
   # release pull request and skips this job; the `ci` aggregate accepts a skipped job only then.
   # The name keeps clear of `ci / …`: the merge gate (src/gate.rs `watched_check`) and the
-  # superseded verdict (tools/ci_superseded.py) read every check run of that shape as a job of
+  # superseded verdict (src/gate_ci_superseded.rs) read every check run of that shape as a job of
   # the matrix and count a skipped one as failed, and this job is skipped on every ordinary run.
   windows-x86_64:
     name: windows-check
@@ -534,6 +490,9 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: never
+      # Every run is a full run (SPEC-20261130-ci-python-removal). The steps below hang on
+      # this value: without it they would all be skipped and the job would pass.
+      CI_SCOPE: full
       # SPEC-20261117-headver-ci-number: HeadVer's build number is the run number on the
       # first attempt only; a re-run keeps run_number, so it builds unnumbered instead.
       MOAI_BUILD_NUMBER: ${{ github.run_attempt == '1' && github.run_number || '' }}
@@ -541,29 +500,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The scope step below diffs against HEAD~1; with the default depth of 1 that
-          # commit is absent, the diff fails and every push ran full (#2554 comment
-          # 6860912842, decision 6861024531). Two commits are enough for a push.
-          fetch-depth: 2
-      # Docs-only light CI (#2527, design comment 6822993459): same classifier as the
-      # check job; fail-safe to full on any git or parse failure.
-      - name: Scope (docs-only detection)
-        shell: bash
-        run: |
-          CI_SCOPE=full
-          base="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
-          # --no-renames (#2538 B1): a rename must reach the classifier as
-          # delete(old)+add(new) so renaming or deleting a test-consumed doc still
-          # exposes the denied source path; plain --name-only omits the source.
-          if paths="$(git diff --name-only --no-renames "${base}...${GITHUB_SHA}" 2>/dev/null)"; then
-            result="$(printf '%s\n' "$paths" | python3 tools/ci_scope.py)"
-            CI_SCOPE="$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["scope"])')"
-            printf '%s\n' "$result" | python3 -c 'import json,sys; [print("scope-reason:", r) for r in json.load(sys.stdin)["reasons"]]'
-          else
-            echo "scope-reason: git diff failed; defaulting to full"
-          fi
-          echo "CI_SCOPE=$CI_SCOPE" >> "$GITHUB_ENV"
-          echo "scope: $CI_SCOPE"
       - name: Toolchain (rust-toolchain.toml)
         if: ${{ env.CI_SCOPE == 'full' }}
         shell: bash

@@ -119,7 +119,7 @@ struct LaunchOpts {
     /// Main model (default `opus`).
     #[arg(long)]
     model: Option<String>,
-    /// Effort (default `medium` on `cc`, `high` on `glm`).
+    /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
@@ -3038,7 +3038,8 @@ pub(crate) fn main() -> ExitCode {
             // every other error was classified at the dispatch boundary.
             println!("{}", contract::failure(op, e.kind, &e.message));
             print_operation_error(e.kind, &e.message);
-            ExitCode::from(1)
+            // `gate-ci-superseded` exits 2 when it wrote no state (SPEC-20261130-ci-python-removal).
+            ExitCode::from(if op == "gate.ci_superseded" { 2 } else { 1 })
         }
     }
 }

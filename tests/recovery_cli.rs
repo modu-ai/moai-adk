@@ -124,7 +124,7 @@ impl Fixture {
         self.home.join(".claude/skills/moai")
     }
     fn hosts_dir(&self) -> PathBuf {
-        let inst = self.home.join(".moai-cli/installations");
+        let inst = moai_cli::home_root::path(&self.home).join("installations");
         let dirs: Vec<PathBuf> = fs::read_dir(&inst)
             .unwrap()
             .map(|e| e.unwrap().path())

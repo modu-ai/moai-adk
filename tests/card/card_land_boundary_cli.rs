@@ -8,6 +8,10 @@
 //! `MOAI_LAND_BOUNDARY_WRITE=1` writes them instead.
 #![cfg(unix)]
 
+// check-affected: when-changed tests/fixtures/land_boundary/land_batch_git_calls.txt
+// check-affected: when-changed tests/fixtures/land_boundary/land_git_calls.txt
+// check-affected: when-changed tests/fixtures/land_boundary/land_sync_git_calls.txt
+// check-affected: when-changed tests/fixtures/land_boundary/shared_git_calls.txt
 use crate::common;
 use common::home::TempHome;
 use moai_cli::ledger;

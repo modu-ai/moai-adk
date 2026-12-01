@@ -147,10 +147,9 @@ fn apply_setup(step: &Value, root: &Path, project: &Path, moai_home: &Path) -> R
         "write" => {
             let base = match text("under") {
                 Some("moai_home") => moai_home.to_path_buf(),
-                Some("cli_home") => moai_home
-                    .parent()
-                    .ok_or("moai_home has no parent")?
-                    .join(moai_cli::HOME_STATE_DIR),
+                Some("cli_home") => {
+                    moai_cli::home_root::path(moai_home.parent().ok_or("moai_home has no parent")?)
+                }
                 None => project.to_path_buf(),
                 Some(other) => return Err(format!("unknown write base {other:?}")),
             };
@@ -962,7 +961,7 @@ fn a_write_step_lands_under_the_base_it_names() {
         (Some("moai_home"), moai_home.clone()),
         (
             Some("cli_home"),
-            root.join("home").join(moai_cli::HOME_STATE_DIR),
+            moai_cli::home_root::path(&root.join("home")),
         ),
     ] {
         let mut step = json!({"kind": "write", "path": "a/b.txt", "content": "text"});

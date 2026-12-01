@@ -43,12 +43,13 @@ struct Home {
     home: PathBuf,
 }
 
-/// A temporary HOME whose state folder is the earlier one (kept by a HOME that has it and no
-/// marker), with the skill folder of the host `claude` left absent.
+/// A temporary HOME with its state folder, with the skill folder of the host `claude` left
+/// absent. A case that installs under [`EARLIER`] runs a build whose version folder still sits
+/// there; its state is written in the state folder all the same.
 fn home() -> Home {
     let tmp = TempDir::new().unwrap();
     let home = fs::canonicalize(tmp.path()).unwrap().join("home");
-    fs::create_dir_all(home.join(EARLIER)).unwrap();
+    fs::create_dir_all(moai_cli::home_root::path(&home)).unwrap();
     Home { _tmp: tmp, home }
 }
 
@@ -111,14 +112,14 @@ fn actions(host: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The backup folders: always under the HOME's new state folder, whichever folder holds the state
+/// The backup folders: always under the HOME's new state folder, wherever the running build sits
 /// (SPEC-20261125-update-conflict-baseline revision 3, REQ-17).
 fn backups(home: &Path) -> Vec<String> {
     names_in(&home.join(NEWER).join("backups"))
 }
 
 fn host_receipts(home: &Path) -> Vec<Value> {
-    let dir = home.join(EARLIER).join("installations");
+    let dir = moai_cli::home_root::path(home).join("installations");
     let mut out = Vec::new();
     for id in names_in(&dir) {
         if let Ok(bytes) = fs::read(dir.join(id).join("hosts/moai/claude.json")) {
