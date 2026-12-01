@@ -1,31 +1,60 @@
 ---
 title: Move from the Go generation
-description: Move from the Go generation of MoAI.
+description: Move your project and home state from the Go generation of MoAI to the Rust generation.
 sidebar:
   order: 3
 ---
 
-This page explains how to move from the Go generation of MoAI.
+MoAI today has two generations. The **Go generation** (Go 3.x, the released edition on the repository's `main` branch, written in Go) and the **Rust generation** (this release, written in Rust) both install a command named `moai`; `moai --version` tells them apart — the Rust generation's version line ends with `(rust)`. The generations do not update each other, so a machine moving from one to the other moves its state with the mover commands on this page.
 
-## What this page covers
+## The state folder rule
 
-- Moving from the Go generation
+A plain Rust-generation command keeps project state in the project's `.moai/` folder and user state in the `.moai/` folder of your home (`~/.moai/`). Before it changes anything in a `.moai/`, it reads the **markers** (small files inside the folder that record which generation owns it) and writes only when they say Rust — a plain command never writes into a Go generation's `~/.moai/`, so running Rust-generation commands on a machine that still has Go state changes nothing. A **mover** (one of the migration commands below, which deliberately convert Go-generation state) does write across that line, and only after its checks pass.
 
-## Commands
+## Plan, apply, revert — the pattern every mover follows
 
-- `go-state-plan`, `go-state-apply`, `go-state-revert-plan`, `go-state-revert`
-- `go-residue-apply`, `go-residue-revert`
-- `go-hooks-plan`, `go-hooks-apply`, `go-hooks-revert`
-- `go-settings-plan`, `go-settings-apply`, `go-settings-revert`
-- `home-state-plan`, `home-state-apply`, `home-state-revert`
-- `home-retire-plan`, `home-retire-apply`, `home-retire-revert`
-- `home-archive-plan`, `home-archive-apply`, `home-archive-revert`
-- `layout-plan`, `layout-apply`
-- `migrate-plan`, `migrate-apply`, `migrate-recovery-plan`, `migrate-recover`
-- `skills-legacy`
-- `agents-merge-plan`, `agents-merge-apply`, `agents-merge-revert`
-- `claude-md-plan`, `claude-md-apply`, `claude-md-revert`
+```mermaid
+flowchart LR
+    plan["Plan<br/>prints the preview and a digest,<br/>writes nothing"] --> read["You read the preview<br/>path by path"]
+    read --> apply["Apply<br/>takes the digest,<br/>moves the bytes"]
+    apply --> receipt["Receipt<br/>what moved, recorded"]
+    receipt --> revert["Revert<br/>puts every byte back<br/>from the receipt"]
+```
 
-## Status
+Every mover is a **plan → apply** pair: the plan step prints the preview — every file it would read, move or rewrite, with where each goes — plus a **digest** (a checksum over that preview). The apply step refuses to run without the plan's digest, so what is applied is always exactly what was previewed. The apply writes a **receipt** (the record of what actually moved, kept beside the backup), and the revert step — most movers have one, with its own plan first where a move has one — reads that receipt and puts every byte back. Movers delete nothing: moved originals go to a backup folder and stay there.
 
-The content of this page is still to be written.
+## The movers, grouped
+
+### Project state
+
+- `moai go-state-plan`, `moai go-state-apply` — preview, then move, the Go-era `.moai/` folder of the project to a backup beside it (`.moai-backup`, or `.moai-backup-<UTC>` when that name is taken). `moai go-state-revert-plan` and `moai go-state-revert` preview and undo a folder move.
+- `moai go-residue-apply`, `moai go-residue-revert` — move the chosen Go-generation leftovers (files the `go-state-plan` preview found that both generations could use) into a backup under `.moai/backups/`, and put them back. Nothing outside the picked set moves.
+- `moai go-hooks-plan`, `moai go-hooks-apply`, `moai go-hooks-revert` — replace the Go-era project **hooks** (small scripts an older setup wrote into the host's settings, which the host runs at fixed moments) with this generation's set, and undo the replacement.
+- `moai go-settings-plan`, `moai go-settings-apply`, `moai go-settings-revert` — clean the Go-era settings keys (settings entries the Go generation wrote that the Rust generation does not read) from the project settings, and undo the clean-up.
+
+### Home state
+
+- `moai home-state-plan`, `moai home-state-apply`, `moai home-state-revert` — preview, move, and undo a move of the Go-era `~/.moai/` folder of your home.
+- `moai home-retire-plan`, `moai home-retire-apply`, `moai home-retire-revert` — retire the Go items in `~/.moai` (set aside what the Go generation left there), and undo a retire.
+- `moai home-archive-plan`, `moai home-archive-apply`, `moai home-archive-revert` — archive the earlier HOME state folder under `~/.moai/archive`, and undo the archive.
+- `moai layout-plan`, `moai layout-apply` — move the per-project stores (the records a project accumulates: its receipts, the outbox of durable messages bound for the forge — MoAI's GitHub side — and the journal of claims, the tasks sessions have reserved) into the home layout: copy, verify the copies, then switch. The originals are not deleted, so the default stays the project side until this opt-in runs.
+
+### Data
+
+- `moai migrate-plan`, `moai migrate-apply` — migrate Go MoAI data on a **test HOME** (an explicitly supplied temporary home directory marked as a rehearsal fixture). The commands refuse your real home, so a migration rehearsal cannot touch live data; a run against a real home is a separate, confirmed step.
+- `moai migrate-recovery-plan`, `moai migrate-recover` — preview and remove the imports one migration apply made.
+- `moai skills-legacy` — list the legacy `moai-*` skill folders found on the machine, so old skill copies can be cleaned by hand.
+
+### Instruction files
+
+The **instruction files** are the files a host loads at session start — `CLAUDE.md`, `AGENTS.md` and their local companions.
+
+- `moai agents-merge-plan`, `moai agents-merge-apply`, `moai agents-merge-revert` — merge `AGENTS.local.md` into `CLAUDE.local.md`, and undo the merge.
+- `moai claude-md-plan`, `moai claude-md-apply`, `moai claude-md-revert` — preview the old instruction files and the project lines they hold, replace them with the new ones, and undo a replacement.
+
+## Safety notes
+
+- Run the plan first, read every path it names, then apply. The apply is bound to the plan's digest, so a preview read carelessly is still the preview that gets applied.
+- A mover refuses to write when the state is a Go-generation folder, when a previous move was left interrupted, or when the folder cannot be written. It also refuses when a path it would touch is a link, and it stops at the first failed write rather than continuing past it.
+- Every byte is kept. Moves go to backups, applies record receipts, reverts restore from receipts, and nothing is deleted by a mover itself.
+- The data migration refuses your real home outright — it rehearses on a test HOME you supply.
