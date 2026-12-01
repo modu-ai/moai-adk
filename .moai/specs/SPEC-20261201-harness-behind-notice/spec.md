@@ -91,10 +91,10 @@ moai 를 새 빌드로 바꿔도 프로젝트에 적용된 파일은 `/moai upda
 
 ## Result
 
-코드 head `d962ad4578`(NeXT `6aef34d8a5` 머지 뒤)에서 각 verify 명령을 적힌 그대로 heavy slot 안에서 돌렸어요. 바꾸기 전 실패는 커밋 `5a7ca45089`에서 테스트 4개 중 2개였어요.
+코드 head `acd640664f`(NeXT `6aef34d8a5` 머지 뒤)에서 각 verify 명령을 적힌 그대로 heavy slot 안에서 돌렸어요. 바꾸기 전 실패는 커밋 `5a7ca45089`에서 테스트 4개 중 2개였어요. 그 뒤 `acd640664f`에서 테스트의 상태 폴더 표기만 resolver 로 바꿨고 단정은 그대로예요.
 
 - AC-1: met — 1 passed. 바꾸기 전에는 실패했어요.
 - AC-2: met — 1 passed. 바꾸기 전에도 통과한 테스트예요(문장이 없어야 하는 경우).
 - AC-3: met — 1 passed. 바꾸기 전에는 기록이 `2026.11.0-rc.1`이라 실패했어요.
 - AC-4: met — 1 passed. 코드 읽기로 확인한 것: `project_apply_is_older`는 `symlink_metadata` 세 번과 manifest 파일 읽기 한 번만 하고, 프로세스·네트워크·쓰기가 없어요.
-- AC-5: met — `behind-line cost: median 70.625µs, max 1.024416ms, 101 calls, 1460 bytes`(상한 5 ms). 참고로 같은 코드의 release 빌드 두 개(호출을 뺀 것, 넣은 것)를 임시 프로젝트와 임시 HOME 에서 번갈아 31회씩 돌린 session-check 전체 중앙값은 31.70 ms → 32.29 ms 예요(최소 29.42 → 27.59 ms, 최대 35.73 → 73.59 ms). 측정 테스트는 커밋하지 않았어요.
+- AC-5: met — `behind-line cost: median 83.916µs, max 1.597541ms, 101 calls, 1460 bytes`(상한 5 ms). 참고로 `d962ad4578`의 코드로 만든 release 빌드 두 개(호출을 뺀 것, 넣은 것)를 임시 프로젝트와 임시 HOME 에서 번갈아 31회씩 돌린 session-check 전체 중앙값은 31.70 ms → 32.29 ms 예요(최소 29.42 → 27.59 ms, 최대 35.73 → 73.59 ms). 측정 테스트는 커밋하지 않았어요.
