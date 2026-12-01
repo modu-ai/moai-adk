@@ -250,11 +250,36 @@ Plan과 다른 점:
 
 - `docs-site/.npmrc`에 `engine-strict=true`와 함께 `ignore-scripts=true`를 더했어요(리더 결정, 레저 노트 11906). 첫 `npm install`에서 선택 의존성 `fsevents`의 레지스트리 설치 스크립트(`node-gyp rebuild`)가 실행됐다가 실패했고, 같은 구간에 워크트리 밖 `~/Library/Caches/node-gyp/24.22.1`이 써졌어요(레저 노트 11905). `node-gyp`이 Python을 실행했을 가능성은 추정이고 관측하지 못했어요. 이 설정으로 `npm ci`와 빌드가 통과했고 그 폴더의 시각은 바뀌지 않았어요. 처음 의존성을 해석하는 `npm install` 경로에서 막는지는 다시 돌려 확인하지 않았어요.
 
-개정 2·3의 확장(AC-27~AC-44)은 승인 전이라 구현하지 않았어요. 위의 기록은 개정 1이에요.
+위의 AC-1~AC-26 기록은 개정 1의 것이에요.
+
+개정 2·3의 기록(2026-12-01, macOS arm64). 아래 `verify:` 명령은 커밋 `18e348600b`에서 다시 빌드한 뒤 워크트리 루트에서 돌렸고, 같은 빌드에서 AC-5(`101 page(s) built`, `Found 101 HTML files`)와 AC-6~AC-10, AC-12, AC-24도 다시 통과했어요.
+
+- AC-27: met — `shasum -a 256 … | grep -q` 통과(`1ec354e3…4a64`).
+- AC-28: met — 푸터 문구가 있는 HTML 101개.
+- AC-29: met — `alt="모두의AI"`가 있는 HTML 101개.
+- AC-30: met — `rel="next"`가 남고 `moai-footer` 블록에 `data-pagefind-ignore`가 있어요.
+- AC-31: met — 375px와 1280px, 라이트와 다크의 푸터를 봤어요. 로고가 읽히고 흰 사각형이 없어요. D-10의 ②(`moai-logo-wh.png`)를 썼어요. 화면: `target/c649/qa/final-ko-home-{light,dark}-1280.png`, `final-ko-flow-{light,dark}-mobile.png`.
+- AC-32: met — 번역 세 언어의 문구 8개, `jq -e`: `true`.
+- AC-33: met — 빌드한 ko·ja·zh 첫 화면에 `zero_results`, `clear_search`.
+- AC-34: met — 빌드 CSS의 `lang(ko)` `word-break:keep-all`.
+- AC-35: met — `Land once.”로`.
+- AC-36: met — favicon sha256 `c6438622…71ea`, 링크와 빌드 파일.
+- AC-37: met — 네 언어의 설치 버튼 경로와 `data-has-sidebar`.
+- AC-38: met — `--sl-color-accent:#3d7d5f`.
+- AC-39: met — `--sl-text-h2:var(--sl-text-2xl)`.
+- AC-40: met — 영어와 한국어 첫 화면의 저장소 링크.
+- AC-41: met — `404.html`의 네 언어 안내와 링크.
+- AC-42: met — 구현 커밋 `a48c0ac2f7`, `6f78a52dd1`, `b9fb41f439`, `ea704e05e0`, `18e348600b`의 `git show --stat`은 `docs-site/astro.config.mjs`, `docs-site/public/favicon.png`, `docs-site/src/{assets,components,content,content.config.ts,pages,styles}`만 바꿨어요. `docs-site/package.json`, `package-lock.json`, `.npmrc`, 루트의 `src/`, `tests/`, `Cargo.toml`, `Cargo.lock`은 없고, 쪽 파일을 더하지 않았고, AC-12가 다시 통과했어요.
+- AC-43: met — 브라우저(Chromium) 점검 결과는 `qa.md`의 "구현 뒤 재확인"에 있어요. 101개에서 넘침, 대비 미달, 깨진 링크와 앵커가 0건이고 대조군이 잡혔어요. 표, 코드 블록, `h3`는 대상 없음, Safari·Firefox·키보드·화면 낭독기는 not_run이에요.
+- AC-44: met — `moai spec show`의 `approval_digest`가 승인 블록의 `sha256:0a00bb5e…529b`와 같고, 위 구현 커밋 다섯 개는 개정 3의 승인 커밋 `45bd1fe135` 뒤예요.
+
+개정 2·3에서 Plan과 다른 점:
+
+- 로고 바탕이 불투명해 Plan 2의 "다크 필터" 대신 D-10의 ②를 썼어요. 다크 로고는 높이만 CSS로 정하고 너비는 원본 비율이에요(리더 결정). 파일의 빈 자리는 음수 바깥 여백으로 겹쳐요.
+- 2차 점검에서 찾은 ko 테마 선택기 잘림과 첫 화면의 큰 여백을 `moai.css`에서 고쳤어요(D-17의 "QA에서 결함이 나온 때만 변경").
 
 남은 것:
 
-- 본문은 쓰지 않았어요(틀 페이지). 번역과 ja·zh README는 원어민 검토를 받지 않았어요.
-- `favicon.svg`가 없어 브라우저가 404를 한 번 기록해요.
+- 본문은 쓰지 않았어요(틀 페이지). 번역, ja·zh README, 새 `hero`·404 문구는 원어민 검토를 받지 않았어요.
 - 한국어 검색은 한 단어 질의만 확인했어요.
 - Linux와 Windows에서는 돌리지 않았어요.
