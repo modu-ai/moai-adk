@@ -4,7 +4,11 @@
 //! decision D-13 of SPEC-20261127-home-write-check) and those of the three newer rules of
 //! SPEC-20261130-home-scan-shapes (enforce, `NEW_RULES_ENFORCED` is on by its decision D-9). With
 //! that switch off the newer lines would be printed and counted without failing the run (observe).
-//! The run prints the count of observed lines; nextest shows it with `--success-output immediate`.
+//! The later rules, those of SPEC-20261201-home-scan-misses, have their own switch,
+//! `LATER_RULES_ENFORCED`, which is off: their lines are printed and counted without failing the
+//! run. None of them has a detector yet, so there are no such lines. The run of the checked-in
+//! sources reads both switches in `repository_run`. It prints the two counts of observed lines;
+//! nextest shows them with `--success-output immediate`.
 //!
 //! A row names one function and how many resolving uses it holds. `Entry` and `BestEffort` rows
 //! must call the check (or one of the older refusals, or the check of a switched store) in the
@@ -905,10 +909,12 @@ fn scan(file: &str, source: &str, found: &mut Found) {
     standard_writes(file, &list, &at, found);
 }
 
-/// The difference lines of one run: those of the earlier rules and those of the newer ones.
+/// The difference lines of one run: those of the earlier rules, those of the newer ones and
+/// those of the later ones (SPEC-20261201-home-scan-misses).
 struct Lines {
     earlier: Vec<String>,
     newer: Vec<String>,
+    later: Vec<String>,
 }
 
 /// One line for every difference the earlier rules find between the rows and the source.
@@ -1070,6 +1076,8 @@ fn differences_under(
     Lines {
         earlier: lines,
         newer,
+        // No rule of SPEC-20261201-home-scan-misses has a detector yet.
+        later: Vec::new(),
     }
 }
 
@@ -1086,8 +1094,9 @@ fn judge(lines: &[String]) -> Result<(), String> {
 /// (SPEC-20261130-home-scan-shapes REQ-12, D-9). Off: they are only printed (observe).
 const NEW_RULES_ENFORCED: bool = true;
 
-/// The one judgement of a run: it fails with every line of the earlier rules, and with every line
-/// of the newer rules when they are `enforced`. Otherwise it answers the newer lines to print.
+/// The judgement of the earlier lines and the lines under one switch: it fails with every line of
+/// the earlier rules, and with every switched line when they are `enforced`. Otherwise it answers
+/// the switched lines to print.
 fn judge_run(
     earlier: &[String],
     newer: &[String],
@@ -1101,6 +1110,39 @@ fn judge_run(
         observed.extend_from_slice(newer);
     }
     (judge(&failing), observed)
+}
+
+/// Whether the lines of the later rules, those of SPEC-20261201-home-scan-misses, fail the run.
+/// Off until a recorded decision turns it on (its REQ-11, D-6): they are only printed (observe).
+const LATER_RULES_ENFORCED: bool = false;
+
+/// What the judgement of all lines answers: the failure, then the newer and the later lines to
+/// print.
+type Judged = (Result<(), String>, Vec<String>, Vec<String>);
+
+/// The judgement of all the lines of a run, the newer and the later ones each under their own
+/// switch. The failure holds the earlier, newer and later lines that fail, in that order.
+fn judge_lines(lines: &Lines, newer_enforced: bool, later_enforced: bool) -> Judged {
+    let (result, newer) = judge_run(&lines.earlier, &lines.newer, newer_enforced);
+    let (later_result, later) = judge_run(&[], &lines.later, later_enforced);
+    let failing: Vec<String> = [result, later_result]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+    (judge(&failing), newer, later)
+}
+
+/// Counts and judges one run as the run of the checked-in sources does. That run reads the
+/// checked-in switches only here, so a test can hand this function planted sources and tables
+/// (SPEC-20261201-home-scan-misses REQ-12, D-8).
+fn repository_run(
+    files: &[(String, String)],
+    rows: &[Row],
+    call_rows: &[Row],
+    floor: usize,
+) -> Judged {
+    let lines = differences_under(files, rows, call_rows, floor, NEW_RULES_ENFORCED);
+    judge_lines(&lines, NEW_RULES_ENFORCED, LATER_RULES_ENFORCED)
 }
 
 fn rust_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
@@ -1128,12 +1170,12 @@ fn every_home_root_use_in_product_code_is_classified() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     rust_files(root, &root.join("src"), &mut files);
-    let lines = differences_under(&files, ROWS, CALL_ROWS, FLOOR, NEW_RULES_ENFORCED);
-    let (result, observed) = judge_run(&lines.earlier, &lines.newer, NEW_RULES_ENFORCED);
-    for line in &observed {
+    let (result, newer, later) = repository_run(&files, ROWS, CALL_ROWS, FLOOR);
+    for line in newer.iter().chain(&later) {
         println!("home-write-scan observe: {line}");
     }
-    println!("home-write-scan observe: {} new-rule lines", observed.len());
+    println!("home-write-scan observe: {} new-rule lines", newer.len());
+    println!("home-write-scan observe: {} later-rule lines", later.len());
     if let Err(differences) = result {
         panic!("HOME root uses differ from the rows in tests/home_write_scan.rs:\n{differences}");
     }
@@ -1373,6 +1415,49 @@ fn new_rule_lines_are_observed_while_earlier_lines_fail() {
     let (result, observed) = judge_run(&[], &newer, false);
     assert_eq!(result, Ok(()));
     assert_eq!(observed, newer);
+}
+
+/// SPEC-20261201-home-scan-misses AC-7
+#[test]
+fn later_rule_lines_are_observed_while_earlier_lines_fail() {
+    let earlier = one_difference();
+    assert_eq!(earlier.len(), 1, "{earlier:?}");
+    let newer = vec!["a line of a newer rule".to_string()];
+    let later = vec![
+        "a line of a later rule".to_string(),
+        "another line of a later rule".to_string(),
+    ];
+    let mut lines = Lines {
+        earlier: earlier.clone(),
+        newer: newer.clone(),
+        later: later.clone(),
+    };
+    // Off: what failed before still fails, and the later lines are only listed.
+    let failing = [earlier.clone(), newer.clone()].concat().join("\n");
+    assert_eq!(
+        judge_lines(&lines, true, false),
+        (Err(failing), Vec::new(), later.clone())
+    );
+    assert_eq!(
+        judge_lines(&lines, false, false),
+        (Err(earlier[0].clone()), newer.clone(), later.clone())
+    );
+    // On: each later line fails the run.
+    let failing = [earlier, newer, later.clone()].concat().join("\n");
+    assert_eq!(
+        judge_lines(&lines, true, true),
+        (Err(failing), Vec::new(), Vec::new())
+    );
+    lines.earlier.clear();
+    lines.newer.clear();
+    assert_eq!(
+        judge_lines(&lines, true, false),
+        (Ok(()), Vec::new(), later.clone())
+    );
+    assert_eq!(
+        judge_lines(&lines, true, true),
+        (Err(later.join("\n")), Vec::new(), Vec::new())
+    );
 }
 
 /// SPEC-20261130-home-scan-shapes AC-1
@@ -1922,6 +2007,38 @@ fn the_new_rules_fail_the_run_after_the_switch() {
         let (result, _) = judge_run(&lines.earlier, &lines.newer, NEW_RULES_ENFORCED);
         assert_eq!(result, Err(line), "{source}");
     }
+}
+
+/// SPEC-20261201-home-scan-misses AC-8: handed planted sources and tables, the function that
+/// counts and judges the run of the checked-in sources fails or observes as the checked-in switch
+/// says, both where it counts and where it judges.
+#[test]
+fn the_repository_run_judges_with_the_checked_in_switches() {
+    let files = planted(
+        "src/demo.rs",
+        "fn joined(home: &str) { Path::new(home).join(MOAI_DIR); }\n",
+    );
+    let join = "unlisted call-result join in src/demo.rs fn joined".to_string();
+    // Judged: a join that no row holds is a line of a newer rule.
+    let (result, newer, later) = repository_run(&files, &[], &[], 0);
+    let expected = if NEW_RULES_ENFORCED {
+        (Err(join.clone()), Vec::new())
+    } else {
+        (Ok(()), vec![join.clone()])
+    };
+    assert_eq!((result, newer), expected);
+    assert!(later.is_empty(), "{later:?}");
+
+    // Counted: a row holds the join only with the switch on.
+    let (result, newer, later) = repository_run(&files, &[read_row("joined", 1)], &[], 0);
+    let expected = if NEW_RULES_ENFORCED {
+        (Ok(()), Vec::new())
+    } else {
+        let missing = "listed HOME root use not found in src/demo.rs fn joined".to_string();
+        (Err(missing), vec![join])
+    };
+    assert_eq!((result, newer), expected);
+    assert!(later.is_empty(), "{later:?}");
 }
 
 /// The resolver call table of the checked-in sources: for each function that uses a function of
