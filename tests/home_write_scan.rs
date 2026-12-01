@@ -1888,9 +1888,106 @@ mod tests {{
 }
 
 /// The resolver call table of the checked-in sources: for each function that uses a function of
-/// `RESOLVER_CALLS`, how often and what it does about the check. Empty until the callers have been
-/// read, so every use is an observed line.
-const CALL_ROWS: &[Row] = &[];
+/// `RESOLVER_CALLS`, how often and what it does about the check. A use gets a line after its
+/// function has been read; a function that no class describes truthfully gets none, so its use
+/// stays an observed line.
+const CALL_ROWS: &[Row] = &[
+    ("src/agent_install.rs", "apply_with_choices", 2, Class::Entry, "cli: agents-home-apply"),
+    ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_choices"),
+    ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
+    ("src/agent_install.rs", "revert_in", 3, Class::Entry, "cli: agents-home-revert"),
+    ("src/apply.rs", "before_bytes_path", 1, Class::Read, "finds the kept before bytes of a file and reads their link status; writes nothing"),
+    ("src/apply.rs", "check_switched_receipts", 1, Class::Entry, "cli: project-apply"),
+    ("src/apply.rs", "receipt_path", 1, Class::Resolver, "returns a receipt file path; writes nothing"),
+    // Every apply asks the check of a switched receipt store before it keeps any before bytes.
+    ("src/apply.rs", "save_before_bytes", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
+    ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
+    ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
+    ("src/gate_schedule.rs", "new_receipt_dir", 1, Class::Under, "src/gate_schedule.rs::apply"),
+    ("src/gate_schedule.rs", "plan", 4, Class::Read, "plans the gate schedule and prints its enable and disable commands; writes nothing"),
+    ("src/go_settings_clean.rs", "chosen_launcher", 1, Class::Read, "picks the launcher the settings should call; it may start it as `statusline --help` to try it and writes nothing itself"),
+    ("src/home_layout.rs", "check_root_in", 1, Class::Read, "reads the metadata of the layout root; writes nothing"),
+    ("src/home_layout.rs", "rust_path_in", 1, Class::Resolver, "returns a path below the layout root"),
+    ("src/home_root.rs", "backup_root", 1, Class::Resolver, "returns the backup folder, or refuses a HOME that cannot take one; writes nothing"),
+    ("src/home_root.rs", "is_not_a_folder", 1, Class::Read, "reads the metadata of the state root; writes nothing"),
+    ("src/home_routing.rs", "apply_with", 1, Class::Entry, "cli: home-routing-apply"),
+    ("src/home_routing.rs", "new_receipt_dir", 2, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing.rs", "read_state", 1, Class::Read, "reads the routing state record; writes nothing"),
+    ("src/home_routing.rs", "revert_in", 2, Class::Entry, "cli: home-routing-revert"),
+    ("src/home_state_retire.rs", "apply", 2, Class::Entry, "cli: home-archive-apply"),
+    ("src/home_state_retire.rs", "plan", 2, Class::Read, "lists the earlier state folder for the archive plan; writes nothing"),
+    ("src/home_style.rs", "apply_for", 1, Class::Entry, "cli: home-style-apply"),
+    ("src/home_style.rs", "new_receipt_dir", 2, Class::Under, "src/home_style.rs::apply_for"),
+    ("src/home_style.rs", "read_state", 1, Class::Read, "reads the style state record; writes nothing"),
+    ("src/home_style.rs", "revert_in", 3, Class::Entry, "cli: home-style-revert"),
+    // Also called by `revert_in`, after its own check.
+    ("src/home_style.rs", "write_state", 1, Class::Under, "src/home_style.rs::apply_for"),
+    ("src/hooks.rs", "append_receipt_line_in", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
+    ("src/hygiene.rs", "apply", 1, Class::Entry, "cli: hygiene-apply"),
+    ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
+    ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
+    ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
+    // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of
+    // `update_command_core`, and the model stage and its revert in `src/update_models.rs`.
+    ("src/key_vault.rs", "write_home_receipt", 1, Class::Under, "src/ops/key_import_apply.rs::run"),
+    ("src/layout.rs", "default_home_root_in", 1, Class::Resolver, "returns the home state root of the HOME it is given"),
+    ("src/ledger/command.rs", "plan_for", 1, Class::Read, "computes the register plan, opening an existing ledger read-only; writes nothing"),
+    ("src/ledger/folders.rs", "components", 1, Class::Resolver, "names the ledger folder chain for the folder walks"),
+    ("src/ledger/folders.rs", "create_chain_as", 1, Class::Under, "src/ledger/open.rs::register_with_report"),
+    ("src/ledger/folders.rs", "inspect_as", 1, Class::Read, "reads the owner and mode of the ledger folders for the plan; writes nothing"),
+    ("src/ledger/folders.rs", "modes", 1, Class::Read, "reads the permission modes of the ledger folders; writes nothing"),
+    ("src/ledger/folders.rs", "refuse_links", 1, Class::Read, "reads the link status of the ledger folders; writes nothing"),
+    ("src/ledger/folders.rs", "tighten_existing_as", 1, Class::Under, "src/ledger/open.rs::register_with_report"),
+    ("src/ledger/folders.rs", "verify_open", 1, Class::Read, "opens the ledger folders for reading to compare their identity; writes nothing"),
+    ("src/ledger/location.rs", "ledger_path", 1, Class::Resolver, "returns the ledger file path"),
+    ("src/ledger/open.rs", "register_with_report", 1, Class::Entry, "cli: ledger-register-apply"),
+    ("src/ledger/recover.rs", "covers", 1, Class::Read, "checks the ledger folders against the held recovery lock; writes nothing"),
+    ("src/ledger/recover.rs", "lock_recovery", 1, Class::Entry, "cli: ledger-recover-apply"),
+    ("src/ledger/recover.rs", "stale_temp", 1, Class::Read, "lists the temporary files of dead registrations; writes nothing"),
+    ("src/recovery.rs", "known_good_path", 1, Class::Resolver, "returns a known-good copy path beside the host receipt"),
+    ("src/recovery.rs", "prior_candidate", 1, Class::Read, "finds an earlier installation's receipt for the restore plan; reads only"),
+    ("src/recovery.rs", "recovery_apply", 1, Class::Entry, "cli: recovery-apply"),
+    ("src/recovery.rs", "recovery_plan", 1, Class::Read, "builds the recovery plan from the receipts; writes nothing"),
+    ("src/recovery.rs", "restore_backup_host", 2, Class::Under, "src/recovery.rs::recovery_apply"),
+    ("src/recovery.rs", "save_record", 1, Class::Under, "src/recovery.rs::recovery_apply"),
+    ("src/session/machine_names.rs", "claim", 1, Class::Entry, "cli: cc -l"),
+    ("src/session/machine_names.rs", "probe", 1, Class::Read, "asks for a shared lock on an existing name file and lets it go; makes nothing"),
+    ("src/star_ask.rs", "load", 1, Class::Read, "reads the stored report consent; writes nothing"),
+    ("src/star_ask.rs", "star_ask_dismissed", 1, Class::Read, "asks whether the dismissal marker is there; writes nothing"),
+    ("src/star_ask.rs", "store", 2, Class::Entry, "no_runtime: no product caller"),
+    ("src/star_ask.rs", "write_state_marker", 1, Class::Entry, "cli: star-ask --dismiss"),
+    ("src/tidy/apply.rs", "apply_with", 1, Class::Entry, "cli: tidy-apply"),
+    ("src/tidy/restore.rs", "restore", 1, Class::Entry, "cli: tidy-restore"),
+    ("src/update.rs", "apply_update_in", 4, Class::Entry, "cli: update-apply"),
+    ("src/update.rs", "models_saved", 1, Class::Read, "asks whether the launcher settings save a model; reads only"),
+    ("src/update.rs", "plan_update_in", 1, Class::Read, "plans the update from the receipts and the folders; writes nothing"),
+    ("src/update.rs", "record_version_only", 2, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update.rs", "resolve_host_receipt", 3, Class::Read, "reads this installation's and the earlier installations' host receipts; writes nothing"),
+    ("src/update.rs", "run_backup_then_replace", 1, Class::Under, "src/update.rs::apply_update_in"),
+    // The callers in `src/recovery.rs` run under `recovery_apply`, after its own check.
+    ("src/update.rs", "save_host_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update/extra_skill.rs", "apply", 1, Class::Under, "src/update.rs::update_command_core"),
+    ("src/update/switch.rs", "apply_for", 1, Class::Entry, "cli: update --confirm-switch"),
+    ("src/update/switch.rs", "plan_for", 1, Class::Read, "previews the name switch; it may start the build's launcher with `--version` and writes nothing itself"),
+    ("src/update/switch.rs", "revert", 1, Class::Entry, "cli: update --revert-switch"),
+    ("src/update_cleanup.rs", "apply", 1, Class::Entry, "cli: cleanup-apply"),
+    ("src/update_cleanup.rs", "projection_items", 1, Class::Read, "lists the skill folder files the package does not hold for the clean-up plan; reads only"),
+    ("src/update_models.rs", "report", 1, Class::Read, "reads the saved model settings; writes nothing"),
+    ("src/update_models.rs", "revert", 1, Class::Entry, "cli: models-revert"),
+    ("src/update_models.rs", "stage_with_from", 1, Class::Entry, "cli: models stage"),
+    ("src/update_tux.rs", "models_done", 1, Class::Read, "shows the settings path in the result line; writes nothing"),
+    ("src/user_assets.rs", "acquire_user_lock", 2, Class::Exception, "bundle add and remove take their lock here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "clear_journal", 1, Class::Exception, "bundle add and remove delete their journal here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "load_journal", 1, Class::Read, "reads the bundle journal; writes nothing"),
+    ("src/user_assets.rs", "load_manifest", 1, Class::Read, "reads the bundle record; writes nothing"),
+    ("src/user_assets.rs", "save_manifest", 1, Class::Exception, "bundle add and remove save their record here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "write_journal", 2, Class::Exception, "bundle add writes its journal here without the write check, by the recorded D-32 exception"),
+    // Its only write under HOME goes through `Journal::open`, which checks a journal switched
+    // into a HOME before it makes anything.
+    ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
+    ("src/worktree_gc.rs", "check_homes_touched", 1, Class::Entry, "cli: worktree-gc-apply"),
+    ("src/worktree_gc.rs", "plan_settled", 1, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
+];
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
