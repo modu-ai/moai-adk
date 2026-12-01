@@ -162,3 +162,43 @@ GLM 키를 이름을 붙여 여러 개 저장할 수 있어요. 저장은 `moai 
 - Q6: 질문 문장을 바로잡아, 모델 단계가 공용 키를 묻지 않고 덮어쓰는 문제를 같이 처리할까요? → A: 같이(추천안).
 - Q7: 저장한 이름을 나열하는 명령을 되살릴까요? → A: 빼두기(추천안).
 - Q8: 상태 폴더가 0700 이 아니면 이름 키를 거절하는 승인안은 보통 설치에서 막힐 수 있는데 어떻게 할까요? → A: 개정 3: 쓰기 열린 때만 거절(추천안).
+
+## Result
+
+구현 head 는 `3cb14c2036` 이고, 그 뒤에 통합 tip `729693d93d` 를 한 번 머지했어요(`2326ad747f`, 충돌은 `tests/home_write_cli.rs` 의 행 개수 한 곳). 아래 `verify:` 명령은 `3cb14c2036` 에서 적힌 그대로 돌렸고 모두 exit 0 이에요. 머지 뒤에는 `home_write_cli` 와 `home_write_scan` 57건이 통과했어요. 머지는 `src/key_vault.rs`, `src/session.rs`, `src/model_effort_questions.rs`, `src/ops/` 와 `tests/key_names_cli.rs` 를 바꾸지 않았어요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met
+- AC-6: met
+- AC-7: met
+- AC-8: met
+- AC-9: met
+- AC-10: met
+
+AC-5 는 60건 통과, 3건 건너뜀이고 나머지는 각 1건 통과예요. RED 는 `5bbc94d000`(새 테스트 9건 실패)과 개정 3의 `b9d0c70515`(0755 상태 폴더 경우 1건 실패)에 기록했어요.
+
+위험 경로(Plan 4)는 AC-4 와 AC-7 테스트가 temp HOME 에서 실제 바이너리로 실행했어요: 링크된 상태 폴더·보관함·이름 폴더·기록, 열린 권한(상태 폴더 0720·0702, 다른 폴더 0750, 기록 0640), 가리키는 키가 없는 연결. 실제 보관함과 실제 HOME 은 열지 않았어요.
+
+새 가드 테스트의 뮤턴트예요. 코드를 빼거나 바꾼 뒤 그 테스트가 실패했고 되돌렸어요. AC-7 의 셋은 `0d9b5c237c`, 나머지는 `3cb14c2036` 에서 돌렸고 두 head 사이에 대상 코드는 같아요.
+
+- guard-mutant: a_named_key_is_stored_sealed_and_a_bad_name_writes_nothing | secret-shape check in check_key_name | exit 100
+- guard-mutant: key_use_binds_and_clears_the_project | named-key read in bind | exit 100
+- guard-mutant: the_launcher_and_the_helper_pick_in_one_order | binding lookup in read | exit 100
+- guard-mutant: a_binding_that_points_nowhere_stops_the_launch | absent-key refusal in bound_key | exit 100
+- guard-mutant: which_and_status_say_what_a_launch_uses_without_a_value | name field of key-which | exit 100
+- guard-mutant: a_linked_or_open_vault_stops_the_named_reads | state folder mask 0o022 -> 0o020 | exit 100
+- guard-mutant: a_linked_or_open_vault_stops_the_named_reads | state folder mask 0o022 -> 0o002 | exit 100
+- guard-mutant: a_linked_or_open_vault_stops_the_named_reads | state folder mask removed (private rule) | exit 100
+- guard-mutant: the_new_key_help_explains_names_and_order | pick-order sentence in key-use help | exit 100
+- guard-mutant: a_named_key_in_use_is_told_and_not_asked | bound_key call in the model step | exit 100
+- guard-mutant: an_unreadable_shared_key_is_replaced_only_after_a_yes | unreadable shared entry condition | exit 100
+
+설계와 다른 점과 남은 것이에요.
+
+- 보관함 순서(연결, 프로젝트, 공용)는 `key_vault` 에 두고, 환경 변수와 옛 키 파일 단계는 `session` 에 남겨 `key-which` 가 같은 함수를 불러요. HOME 을 읽는 자리 목록이 그 위치를 정해 둬서예요.
+- `key-remove --name` 은 읽을 수 없는 연결 기록의 폴더를 `unread_records` 로 따로 알려요.
+- 공용 항목의 상태를 확인조차 할 수 없으면 모델 단계는 전처럼 키를 묻고, 그 뒤의 쓰기가 실패해요. 항목은 바뀌지 않아요(코드로 읽음, 테스트 없음).
+- 돌리지 않음: Windows·Linux, 다른 사용자가 가진 상태 폴더를 바이너리로 실행, 연결 기록 64바이트 상한의 경계, 전체 `cargo test`.
