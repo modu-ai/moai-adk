@@ -11,7 +11,7 @@ mod common;
 use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::statusline::icons::{BLOCKED, CHECK, DONE, PAUSED, QUESTION, READY, TODO, WORK};
-use moai_cli::statusline::width::ICONS;
+use moai_cli::statusline::width::{display_width, ICONS, LINE_MARGIN};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -99,6 +99,19 @@ impl Fixture {
 
     /// One render as Claude Code runs it from `dir` for the session `session_id`.
     fn render(&self, dir: &Path, session_id: &str, worktree_name: Option<&str>) -> String {
+        self.render_with(dir, session_id, worktree_name, None, None)
+    }
+
+    /// [`Fixture::render`] in a terminal `columns` wide, with `claude` as the Claude Code version
+    /// of the render's input.
+    fn render_with(
+        &self,
+        dir: &Path,
+        session_id: &str,
+        worktree_name: Option<&str>,
+        columns: Option<usize>,
+        claude: Option<&str>,
+    ) -> String {
         let before = self.home.snapshot();
         let mut stdin = serde_json::json!({
             "session_id": session_id,
@@ -108,6 +121,9 @@ impl Fixture {
         });
         if let Some(name) = worktree_name {
             stdin["worktree"] = serde_json::json!({"name": name});
+        }
+        if let Some(version) = claude {
+            stdin["version"] = serde_json::json!(version);
         }
         // The render writes its session cache under `$TMPDIR`: a folder of its own outside the
         // HOME, so the HOME snapshot below stays equal and nothing reaches the real `/tmp`.
@@ -122,6 +138,9 @@ impl Fixture {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(columns) = columns {
+            cmd.env("COLUMNS", columns.to_string());
+        }
         let mut child = cmd.spawn().unwrap();
         child
             .stdin
@@ -370,4 +389,186 @@ fn icon_spacing_in_the_real_output() {
     for gone in moai_cli::statusline::icons::RETIRED {
         assert!(!out.contains(gone), "{gone} left the set: {out}");
     }
+}
+
+// ---- the update mark (SPEC-20261201-statusline-update-mark) ----
+
+/// What follows the build when the project's apply record is older than that build.
+const MARK: &str = "(🔄 need update!)";
+
+/// A build number older than every build this test runs as.
+const OLDER_BUILD: &str = "1.2601.0";
+
+fn marked() -> String {
+    format!("{} {MARK}", moai())
+}
+
+/// The generation manifest of `root`, in the state folder the resolver names for it.
+fn manifest(root: &Path) -> PathBuf {
+    moai_cli::state_root::path(root, "manifests/generation.json")
+}
+
+fn write_manifest(file: &Path, text: &str) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+/// The manifest bytes that name `build` as the build that applied the project's files.
+fn applied_by(build: &str) -> String {
+    serde_json::json!({"generator_version": build}).to_string()
+}
+
+fn record(root: &Path, build: &str) {
+    write_manifest(&manifest(root), &applied_by(build));
+}
+
+/// The Go generation file the status line reads its template arrow from, naming an old template.
+fn old_system_yaml(root: &Path) -> PathBuf {
+    let file = root
+        .join(moai_cli::state_root::MOAI_DIR)
+        .join("config/sections/system.yaml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "moai:\n  template_version: v3.0.0\n").unwrap();
+    file
+}
+
+/// A project whose apply record is older than the running build says so after the build, from a
+/// folder below it too, with either state folder (REQ-1, REQ-5). Every render compares the HOME
+/// and the projects in it before and after (REQ-7).
+#[test]
+fn an_older_apply_record_shows_the_update_mark() {
+    let f = fixture();
+    let other = f.home.path().join("work/other");
+    std::fs::create_dir_all(&other).unwrap();
+    record(&f.project, OLDER_BUILD);
+    // The package version an earlier apply recorded.
+    record(&other, "2026.11.0-rc.1");
+    // One project of each layout.
+    assert!(manifest(&f.project).starts_with(f.project.join(moai_cli::PROJECT_STATE_DIR)));
+    assert!(manifest(&other).starts_with(other.join(moai_cli::state_root::MOAI_DIR)));
+    for root in [&f.project, &other] {
+        let below = root.join("src/deep");
+        std::fs::create_dir_all(&below).unwrap();
+        for dir in [root, &below] {
+            let out = f.render(dir, "this-session", None);
+            assert_eq!(line(&out, 1), marked(), "{}: {out}", dir.display());
+            assert_eq!(out.matches(MARK).count(), 1, "{out}");
+        }
+    }
+}
+
+/// A record that is not older, a manifest that cannot be read and a manifest outside the
+/// session's project add no mark. A manifest also keeps the Go template arrow away; without one
+/// the arrow stays (REQ-2 to REQ-5).
+#[test]
+fn a_current_or_missing_record_shows_no_mark() {
+    let f = fixture();
+    let unmarked = |dir: &Path| {
+        let out = f.render(dir, "this-session", None);
+        assert!(!out.contains('🔄'), "{}: {out}", dir.display());
+        line(&out, 1)
+    };
+    let arrow = format!("🗿 3.0.0 -> {}", moai_cli::BUILD_VERSION);
+
+    // The Go file makes the resolver answer the earlier folder, so it is written first.
+    let go_file = old_system_yaml(&f.project);
+    record(&f.project, moai_cli::BUILD_VERSION);
+    assert_eq!(unmarked(&f.project), moai(), "the running build");
+    for value in ["9999.2653.1", "not-a-version", ""] {
+        record(&f.project, value);
+        assert_eq!(unmarked(&f.project), moai(), "recorded `{value}`");
+    }
+    write_manifest(&manifest(&f.project), "{ not json");
+    assert_eq!(unmarked(&f.project), moai(), "not JSON");
+    std::fs::remove_file(manifest(&f.project)).unwrap();
+    assert_eq!(unmarked(&f.project), arrow, "no manifest, a Go file");
+    std::fs::remove_file(go_file).unwrap();
+    assert_eq!(unmarked(&f.project), moai(), "no manifest");
+
+    // A project of this generation that kept a Go file.
+    let moved = f.home.path().join("work/moved");
+    let state = moved.join(moai_cli::state_root::MOAI_DIR);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join(moai_cli::state_root::RUST_MARKER),
+        moai_cli::state_root::marker_bytes("test", &[]),
+    )
+    .unwrap();
+    old_system_yaml(&moved);
+    record(&moved, moai_cli::BUILD_VERSION);
+    assert!(manifest(&moved).starts_with(&state));
+    assert_eq!(unmarked(&moved), moai(), "a moved project");
+
+    // The state folder of the HOME is never a project.
+    write_manifest(
+        &f.home.state_dir().join("manifests/generation.json"),
+        &applied_by(OLDER_BUILD),
+    );
+    let plain = f.home.path().join("work/plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(unmarked(&plain), moai(), "only the HOME holds a record");
+
+    // The search ends at the first folder that holds `.git`.
+    let outer = f.home.path().join("work/outer");
+    let (inside, repository) = (outer.join("plain"), outer.join("repository"));
+    for dir in [&inside, &repository] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    record(&outer, OLDER_BUILD);
+    common::git::git_in(&repository, &["init", "-q", "-b", "main"]);
+    let out = f.render(&inside, "this-session", None);
+    assert_eq!(line(&out, 1), marked(), "the control: {out}");
+    assert_eq!(unmarked(&repository), moai(), "above the repository");
+}
+
+/// The mark belongs to the MoAI version item: it stays when the Claude Code version drops, leaves
+/// with the build when that item drops, is part of the narrowest form of a line without a flow,
+/// and `moai_version: false` hides both (REQ-6).
+#[test]
+fn the_update_mark_drops_with_the_moai_version() {
+    let f = fixture();
+    record(&f.project, OLDER_BUILD);
+    let elsewhere = f.worktree("demo-1-work", "spec/20260101-demo-work");
+    let card = f.hold(&Hold {
+        card_state: "active",
+        status: "held",
+        holder: "this-session",
+        worktree: &elsewhere,
+        lease: 3600,
+    });
+    let second = |columns: Option<usize>| {
+        let claude = Some("2.1.330");
+        let out = f.render_with(&f.project, "this-session", None, columns, claude);
+        line(&out, 1)
+    };
+    let flow = format!("{WORK} 1 | 🎯 C-{card} {WORK}");
+    let without_claude = format!("{} | {flow}", marked());
+    let full = format!("🤖 2.1.330 | {without_claude}");
+    // The narrowest terminal a text fits: the budget of a line is the columns less the margin.
+    let fits = |text: &str| display_width(text) + LINE_MARGIN;
+    assert_eq!(second(None), full);
+    assert_eq!(second(Some(fits(&full))), full);
+    assert_eq!(second(Some(fits(&full) - 1)), without_claude);
+    assert_eq!(second(Some(fits(&without_claude))), without_claude);
+    assert_eq!(second(Some(fits(&without_claude) - 1)), flow);
+
+    let options = moai_cli::state_root::path(&f.project, "config/sections/statusline.yaml");
+    std::fs::create_dir_all(options.parent().unwrap()).unwrap();
+    std::fs::write(
+        options,
+        "statusline:\n  segments:\n    moai_version: false\n",
+    )
+    .unwrap();
+    assert_eq!(second(None), format!("🤖 2.1.330 | {flow}"));
+
+    let bare = fixture();
+    record(&bare.project, OLDER_BUILD);
+    let out = bare.render_with(
+        &bare.project,
+        "this-session",
+        None,
+        Some(3),
+        Some("2.1.330"),
+    );
+    assert!(out.lines().any(|l| l == marked()), "{out}");
 }

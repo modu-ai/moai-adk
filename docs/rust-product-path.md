@@ -1039,10 +1039,13 @@ SPEC-20261124-card-flow-icons) is the line between the first line and the limits
 it replaces the card counts described in items 2 and 3 above. Its widest form is
 `🤖 <Claude Code version> | 🗿 <MoAI version> | 📋 <ready> → 🔨 <working> → 👀 <submitted> →
 🚀 <audited + landed, not closed> → ✅ <done today> | ⛔ <blocked> ⏸️ <paused> 🙋 <hold> | 🎯 C-<n> <stage icon>`:
-the two versions (the MoAI version carries the update arrow `<template> -> <build>` when the
-project's template is older), the flow, what stands beside the flow, and at the end the card the
-session holds with the icon of its stage (SPEC-20261123-statusline-order-bars; before it the card
-came first and the versions closed the limits line). The icons are the ones of the
+the two versions (in a project with a generation manifest the MoAI version is the running build,
+followed by `(🔄 need update!)` when the manifest records an older build, judged as the
+session-start notice judges it, and `system.yaml` is not read; without a manifest the MoAI version
+carries the update arrow `<template> -> <build>` when the project's template is older;
+SPEC-20261201-statusline-update-mark), the flow, what stands beside the flow, and at the end the
+card the session holds with the icon of its stage (SPEC-20261123-statusline-order-bars; before it
+the card came first and the versions closed the limits line). The icons are the ones of the
 progress board and the lane reports and are written once, in the table of
 `src/statusline/icons.rs` (`📋` to do, waiting its turn, `🔨` work in progress, `👀` in check,
 `🚀` check passed and waiting to land, `✅` done, `⛔` blocked, `⏸️` paused, `🙋` needs the user's
@@ -1052,7 +1055,7 @@ pick is owed. There are no letter codes; an item whose count is zero is
 left out with its arrow; the drafts are not on the line, and a card whose lease has ended is drawn
 in `🔨` with the working ones (SPEC-20261124-statusline-counts-truth REQ-7).
 A narrower form drops the Claude Code version first, then the MoAI version with its update
-arrow, then the leftmost item of the flow, `📋` first, and keeps the card of the session and
+arrow or mark, then the leftmost item of the flow, `📋` first, and keeps the card of the session and
 `⛔ ⏸️ 🙋` to the end. With no flow the line holds the two versions alone, and with no version the
 flow alone; the `claude_version`, `moai_version` and `cards` options each hide their own items.
 When the notes cannot be read within the render budget the line is
