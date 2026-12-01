@@ -2331,9 +2331,49 @@ fn names_no_command(e: &clap::Error, first: &str) -> bool {
         && Cli::command().find_subcommand(first).is_none()
 }
 
+/// The fixed text of a usage error that no more exact fixed text names.
+const INVALID_LINE: &str = "invalid command line; see --help";
+
+/// The fixed text of a usage error of this kind; it quotes nothing that was typed.
+fn usage_message(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::MissingRequiredArgument => "required arguments were not provided; see --help",
+        ErrorKind::UnknownArgument => "unexpected argument; see --help",
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
+            "invalid argument value; see --help"
+        }
+        _ => INVALID_LINE,
+    }
+}
+
+/// The one line that replaces clap's text when a refused command line holds a key command word:
+/// any other word on it may be a key typed in the wrong place, and clap quotes what was typed
+/// (REQ-1 of SPEC-20261201-key-vault-leaks). `None` for help and version output and for a line
+/// without such a word, which keep their own text.
+fn key_line_refusal(e: &clap::Error) -> Option<&'static str> {
+    if matches!(
+        e.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | ErrorKind::DisplayVersion
+    ) {
+        return None;
+    }
+    holds_key_command_word(command_argv()).then(|| usage_message(e.kind()))
+}
+
+/// True when a word after the program name is the name of a key command.
+fn holds_key_command_word(argv: &[String]) -> bool {
+    let cli = Cli::command();
+    argv.iter()
+        .skip(1)
+        .any(|w| w.starts_with("key-") && cli.find_subcommand(w).is_some())
+}
+
 /// A command-line error on an internal operation becomes a `usage` envelope (exit 2) with a
 /// message that echoes no argument; stderr keeps clap's first line for people. Help, version,
-/// the launchers and words that name no operation keep clap's own output.
+/// the launchers and words that name no operation keep clap's own output. A line that holds a
+/// key command word gets [`key_line_refusal`]'s text on stderr instead of any line of clap's.
 fn usage_error(e: clap::Error) -> ExitCode {
     let words = command_argv();
     let first = words.get(1).cloned();
@@ -2400,8 +2440,14 @@ fn usage_error(e: clap::Error) -> ExitCode {
     if first.as_deref().is_some_and(|w| names_no_command(&e, w)) {
         // #2799 D3 decision 1 (a): an unknown first word is a usage error like any other, so
         // stdout carries the `usage` envelope too. Its message echoes no argument (the word
-        // may be anything pasted); stderr and the exit code stay clap's own, byte for byte.
-        let _ = e.print();
+        // may be anything pasted); stderr and the exit code stay clap's own, byte for byte,
+        // except that a key command line gets the fixed text on stderr.
+        match key_line_refusal(&e) {
+            Some(line) => eprintln!("{line}"),
+            None => {
+                let _ = e.print();
+            }
+        }
         println!(
             "{}",
             contract::failure(
@@ -2416,6 +2462,10 @@ fn usage_error(e: clap::Error) -> ExitCode {
     let Some(op) =
         op.filter(|_| !matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion))
     else {
+        if let Some(line) = key_line_refusal(&e) {
+            eprintln!("{line}");
+            return ExitCode::from(2);
+        }
         // Root help carries the logo above clap's help body (Issue #2363);
         // subcommand help and version stay logo-free.
         if matches!(e.kind(), ErrorKind::DisplayHelp) {
@@ -2424,17 +2474,11 @@ fn usage_error(e: clap::Error) -> ExitCode {
         }
         e.exit()
     };
-    let message = match e.kind() {
-        ErrorKind::MissingRequiredArgument => "required arguments were not provided; see --help",
-        ErrorKind::UnknownArgument => "unexpected argument; see --help",
-        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
-            "invalid argument value; see --help"
-        }
-        _ => "invalid command line; see --help",
-    };
+    let message = usage_message(e.kind());
     // A key command's stray argument may be a key typed in the wrong place (#2393 S1 B2), so
-    // its stderr carries only the fixed text, never clap's line that quotes the argument.
-    if op.starts_with("key.") {
+    // its stderr carries only the fixed text, never clap's line that quotes the argument. So
+    // does another operation's line that holds a key command word.
+    if op.starts_with("key.") || key_line_refusal(&e).is_some() {
         eprintln!("{message}");
     } else {
         let rendered = e.render().to_string();
@@ -2763,7 +2807,13 @@ fn hook_word_main(argv: &[String]) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(message) => {
-                eprintln!("moai hook latency: {message}");
+                // The reason may quote a typed word, which on a key command line may be a key.
+                let line = if holds_key_command_word(argv) {
+                    INVALID_LINE
+                } else {
+                    &message
+                };
+                eprintln!("moai hook latency: {line}");
                 ExitCode::from(2)
             }
         },
@@ -2851,7 +2901,9 @@ pub(crate) fn main() -> ExitCode {
             let rendered = e.render().to_string();
             eprintln!(
                 "moai hook: {}",
-                rendered.lines().next().unwrap_or("invalid command line")
+                key_line_refusal(&e)
+                    .or_else(|| rendered.lines().next())
+                    .unwrap_or("invalid command line")
             );
             return ExitCode::from(HOOK_NON_BLOCKING_ERROR);
         }
