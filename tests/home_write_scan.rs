@@ -5956,7 +5956,6 @@ const REMAINING_JOIN_ROWS: &[Row] = &[
     ("src/install.rs", "inspect", 1, Class::Read, "reads whether the working folder, which may be the HOME, holds a state folder; writes nothing itself"),
     ("src/install.rs", "moai_candidates", 1, Class::Read, "looks for a candidate binary below the folder `CLAUDE_PROJECT_DIR` names, which may be the HOME, and does not start a file that only this place finds; writes nothing itself, and the candidates it starts are the process start of `probe_args_env`"),
     ("src/state_root.rs", "classify_inner", 1, Class::Read, "classifies the state folder of the project root or the HOME it is given; reads only"),
-    ("src/statusline/state.rs", "find_project_root", 1, Class::Read, "walks up from the working folder looking for a state folder and returns at the HOME when it knows it; reads only"),
 ];
 
 /// The pass table of these rules: the folder passes.
