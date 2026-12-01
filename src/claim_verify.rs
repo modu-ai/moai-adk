@@ -522,8 +522,10 @@ fn value_options(wrapper: &str) -> &'static [&'static str] {
 const SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
 
 /// Splits a shell command line into segments of words at unquoted `;`, `&`, `|`, newline and
-/// parentheses, removing quotes and backslash escapes the way the shell does (#2306). This is
-/// not a full shell parser: an unbalanced quote runs to the end of the line, and expansions
+/// parentheses, removing quotes and backslash escapes the way the shell does (#2306). A
+/// backslash-newline outside single quotes continues the line: both characters are dropped, so it
+/// neither ends a word nor starts one (SPEC-20261201-force-push-line-continuation). This is not
+/// a full shell parser: an unbalanced quote runs to the end of the line, and expansions
 /// (`$(...)`, `$VAR`, globs, aliases) are left as literal text.
 fn shell_segments(command: &str) -> Vec<Vec<String>> {
     let mut segments = Vec::new();
@@ -533,12 +535,14 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
     let mut chars = command.chars();
     while let Some(c) = chars.next() {
         match c {
-            '\\' => {
-                if let Some(next) = chars.next() {
-                    word.push(next);
+            '\\' => match chars.next() {
+                // A line continuation: the shell drops both characters.
+                Some('\n') => {}
+                next => {
+                    word.extend(next);
+                    in_word = true;
                 }
-                in_word = true;
-            }
+            },
             '\'' => {
                 for next in chars.by_ref() {
                     if next == '\'' {
@@ -552,7 +556,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                 while let Some(next) = chars.next() {
                     match next {
                         '"' => break,
-                        '\\' => word.extend(chars.next()),
+                        '\\' => word.extend(chars.next().filter(|next| *next != '\n')),
                         other => word.push(other),
                     }
                 }
