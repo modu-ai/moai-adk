@@ -351,23 +351,23 @@ pub fn note_at(
             "card note refused: a decision note needs --by NAME: say who decided".to_string(),
         );
     }
-    // The one card text screen (`input::secret_words`, SPEC-20261119-card-secret-screen and
+    // The one card text screen (`input::secret_positions`, SPEC-20261119-card-secret-screen and
     // SPEC-20261120-card-secret-followups): a note is kept for good and `card export` writes it
     // out. The text is not repeated, and a word is counted once.
-    let words = input::secret_words(text);
-    if words > 0 {
+    let at = input::secret_positions(text);
+    if !at.is_empty() {
         return Err(format!(
             "card note refused: the note text has {}",
-            input::secret_refusal(words)
+            input::secret_refusal(&at)
         ));
     }
     // C-68 AC-3: the one-line fields pass the same screen as the body.
     if let Some(r) = req.reference {
-        let words = input::secret_words(r);
-        if words > 0 {
+        let at = input::secret_positions(r);
+        if !at.is_empty() {
             return Err(format!(
                 "card note refused: the note ref has {}",
-                input::secret_refusal(words)
+                input::secret_refusal(&at)
             ));
         }
     }
@@ -461,14 +461,14 @@ pub fn criterion(
 ) -> Result<Value> {
     let card_id = card_id("criterion", reference)?;
     // C-68 AC-3: the one-line fields pass the same screen as the note body.
-    let (what, words) = match &change {
-        CriterionChange::Met { evidence } => ("the evidence", input::secret_words(evidence)),
-        CriterionChange::Withdrawn { reason } => ("the reason", input::secret_words(reason)),
+    let (what, at) = match &change {
+        CriterionChange::Met { evidence } => ("the evidence", input::secret_positions(evidence)),
+        CriterionChange::Withdrawn { reason } => ("the reason", input::secret_positions(reason)),
     };
-    if words > 0 {
+    if !at.is_empty() {
         return Err(format!(
             "card criterion refused: {what} has {}",
-            input::secret_refusal(words)
+            input::secret_refusal(&at)
         ));
     }
     let (id, mut ledger) = open_for_write(project, home)?;

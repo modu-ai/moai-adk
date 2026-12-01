@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{Read as _, Write as _},
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc::{self, RecvTimeoutError},
@@ -119,6 +120,12 @@ fn on_a_terminal(fx: &Fx, wait_for: Option<&str>, answers: &str) -> String {
 /// typed once its question shows on screen after the earlier step's question, so an answer that
 /// follows a hidden prompt is typed only after that prompt is up.
 fn on_a_terminal_in(fx: &Fx, cwd: &Path, steps: &[(&str, &str)]) -> String {
+    on_a_terminal_watching(fx, cwd, steps, &[])
+}
+
+/// [`on_a_terminal_in`] that fails as soon as one of the texts in `never` shows on screen: a
+/// step that asks what it must not ask fails at once, not at `RUN_LIMIT` with no answer.
+fn on_a_terminal_watching(fx: &Fx, cwd: &Path, steps: &[(&str, &str)], never: &[&str]) -> String {
     let mut child = base_command(fx, "/usr/bin/script")
         .current_dir(cwd)
         .args(["-q", "/dev/null"])
@@ -159,6 +166,12 @@ fn on_a_terminal_in(fx: &Fx, cwd: &Path, steps: &[(&str, &str)]) -> String {
                     String::from_utf8_lossy(&seen)
                 );
             }
+        }
+        let screen = String::from_utf8_lossy(&seen);
+        if let Some(text) = never.iter().find(|text| screen.contains(**text)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{text:?} must not show on screen: {screen}");
         }
         if let Some((question, answers)) = steps.get(next) {
             let shown = String::from_utf8_lossy(&seen).into_owned();
@@ -426,4 +439,202 @@ fn a_glm_pick_outside_a_project_replaces_the_shared_key_on_n() {
         "the plain key is in no file"
     );
     assert_glm_pick_saved(&fx);
+}
+
+const NAMED_FAKE_KEY: &str = "FAKE-tty-glm-key-stored-under-a-name";
+const KEY_NAME: &str = "zq-team";
+const USE_COMMAND: &str = "moai key-use glm";
+
+fn set_mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn mode_of(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// Every entry under the vault of the temporary HOME: its path, its mode and, for a file that
+/// can be read, its bytes.
+fn vault_listing(fx: &Fx) -> Vec<(PathBuf, u32, Option<Vec<u8>>)> {
+    let mut found = Vec::new();
+    let mut folders = vec![moai_cli::home_root::path(&fx.home).join("vault")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let mode = mode_of(&path);
+            let bytes = fs::read(&path).ok();
+            if path.is_dir() {
+                folders.push(path.clone());
+            }
+            found.push((path, mode, bytes));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Writes the binding record of `project` by hand: one line in the project's vault folder,
+/// file `0600`, folder `0700`. The vault exists already.
+fn write_binding(fx: &Fx, project: &Path, text: &str) {
+    let scope = moai_cli::key_vault::project_scope_in(project, Some(&fx.home))
+        .unwrap()
+        .expect("the project is a git work tree");
+    let record = moai_cli::key_vault::entry_path(&fx.home, &scope, "glm").with_file_name("glm.use");
+    let folder = record.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    set_mode(folder, 0o700);
+    fs::write(&record, text).unwrap();
+    set_mode(&record, 0o600);
+}
+
+/// SPEC-20261201-glm-key-modes AC-8 (REQ-14, REQ-15): while the project uses a named key the
+/// step says which and how to change it, and asks for no key; a binding that cannot be used
+/// gets the fixing command. No entry is written either way.
+#[test]
+fn a_named_key_in_use_is_told_and_not_asked() {
+    let fx = installed_like_the_installer();
+    let project = git_project(&fx);
+    let scope = moai_cli::key_vault::project_scope_in(&project, Some(&fx.home))
+        .unwrap()
+        .expect("the project is a git work tree");
+    moai_cli::key_vault::set(&fx.home, &scope, "glm", OLD_FAKE_KEY).unwrap();
+    let named = moai_cli::key_vault::Scope::Project(format!("_name-{KEY_NAME}"));
+    moai_cli::key_vault::set(&fx.home, &named, "glm", NAMED_FAKE_KEY).unwrap();
+    write_binding(&fx, &project, &format!("{KEY_NAME}\n"));
+
+    // The step goes on to the save question with no key question; a no there saves nothing,
+    // so the next run opens the step again.
+    let run = || {
+        let before = vault_listing(&fx);
+        let text = on_a_terminal_watching(
+            &fx,
+            &project,
+            &[(TOOL_QUESTION, "2\n\n\n"), (SAVE_QUESTION, "n\n")],
+            &[KEY_QUESTION, KEEP_QUESTION],
+        );
+        assert_eq!(vault_listing(&fx), before, "no entry is written: {text}");
+        assert_eq!(saved_settings(&fx), None, "{text}");
+        for key in [OLD_FAKE_KEY, NAMED_FAKE_KEY] {
+            assert!(!text.contains(key), "a key is shown: {text}");
+        }
+        text
+    };
+
+    let text = run();
+    assert!(
+        text.lines()
+            .any(|line| line.contains(KEY_NAME) && line.contains(USE_COMMAND)),
+        "one line names the key and the command: {text}"
+    );
+
+    // A shared key exists too: falling back to it would offer to keep it.
+    store_shared_key(&fx, OLD_FAKE_KEY);
+    write_binding(&fx, &project, "zq-gone\n");
+    let text = run();
+    assert!(
+        text.contains("moai key-set glm --name zq-gone") || text.contains(USE_COMMAND),
+        "the fixing command: {text}"
+    );
+
+    write_binding(&fx, &project, "Zq Not A Name\n");
+    let text = run();
+    assert!(text.contains(USE_COMMAND), "the fixing command: {text}");
+    assert!(
+        !text.contains("Zq Not A Name"),
+        "the record is not quoted: {text}"
+    );
+}
+
+const UNREADABLE_WORDS: &str = "cannot be read";
+
+/// How AC-9 makes the shared entry unreadable.
+#[derive(Clone, Copy, Debug)]
+enum Unreadable {
+    NoPermission,
+    Damaged,
+}
+
+/// Stores a shared key, makes its entry unreadable and returns the entry's path.
+fn unreadable_shared_key(fx: &Fx, how: Unreadable) -> PathBuf {
+    let scope = moai_cli::key_vault::Scope::Shared;
+    let path = moai_cli::key_vault::entry_path(&fx.home, &scope, "glm");
+    if path.exists() {
+        fs::remove_file(&path).unwrap();
+    }
+    store_shared_key(fx, OLD_FAKE_KEY);
+    match how {
+        Unreadable::NoPermission => set_mode(&path, 0o000),
+        Unreadable::Damaged => fs::write(&path, b"MOAIKV1\ndamaged").unwrap(),
+    }
+    assert!(
+        moai_cli::key_vault::read_entry(&fx.home, &scope, "glm").is_err(),
+        "the premise: {how:?} cannot be read"
+    );
+    path
+}
+
+/// The entry's mode and its bytes, read with the mode opened for a moment.
+fn entry_state(path: &Path) -> (u32, Vec<u8>) {
+    let mode = mode_of(path);
+    set_mode(path, 0o600);
+    let bytes = fs::read(path).unwrap();
+    set_mode(path, mode);
+    (mode, bytes)
+}
+
+/// SPEC-20261201-glm-key-modes AC-9 (REQ-16, REQ-17): outside a git work tree a shared entry
+/// that exists and cannot be read is told, and replaced only after `n` or `new`. Any other
+/// answer, or the end of input, leaves it as it is.
+#[test]
+fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
+    use Unreadable::{Damaged, NoPermission};
+    let fx = installed_like_the_installer();
+    let folder = plain_folder(&fx);
+
+    // Two ends of input: one for this question and one for the save question after it.
+    for (how, answer) in [
+        (NoPermission, "\n"),
+        (NoPermission, "y\n"),
+        (NoPermission, "\u{4}\u{4}"),
+        (Damaged, "\n"),
+        (Damaged, "keep\n"),
+    ] {
+        let path = unreadable_shared_key(&fx, how);
+        let entry = entry_state(&path);
+        let listing = vault_listing(&fx);
+        let mut steps = vec![(TOOL_QUESTION, "2\n\n\n"), (KEEP_QUESTION, answer)];
+        if !answer.starts_with('\u{4}') {
+            steps.push((SAVE_QUESTION, "n\n"));
+        }
+        let text = on_a_terminal_watching(&fx, &folder, &steps, &[KEY_QUESTION]);
+        let what = format!("{how:?}, answer {answer:?}: {text}");
+        assert!(text.contains(UNREADABLE_WORDS), "{what}");
+        assert!(!text.contains(OLD_FAKE_KEY), "{what}");
+        assert_eq!(vault_listing(&fx), listing, "{what}");
+        assert_eq!(entry_state(&path), entry, "{what}");
+    }
+
+    for (how, answer) in [(Damaged, "n\n"), (NoPermission, "new\n")] {
+        unreadable_shared_key(&fx, how);
+        let text = on_a_terminal_in(
+            &fx,
+            &folder,
+            &[
+                (TOOL_QUESTION, "2\n\n\n"),
+                (KEEP_QUESTION, answer),
+                (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
+                (SAVE_QUESTION, "n\n"),
+            ],
+        );
+        let what = format!("{how:?}, answer {answer:?}: {text}");
+        assert!(text.contains(UNREADABLE_WORDS), "{what}");
+        assert!(!text.contains(FAKE_KEY), "{what}");
+        assert!(!text.contains(OLD_FAKE_KEY), "{what}");
+        assert_eq!(shared_key(&fx).as_deref(), Some(FAKE_KEY), "{what}");
+        assert_eq!(
+            files_holding(&fx.home, FAKE_KEY),
+            Vec::<PathBuf>::new(),
+            "the plain key is in no file"
+        );
+    }
 }
