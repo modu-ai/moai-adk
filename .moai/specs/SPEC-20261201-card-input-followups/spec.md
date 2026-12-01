@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-card-input-followups
 title: "카드 명령의 --project 통일, 비밀 검사의 자리표시 값 허용과 거절 위치 안내"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11965(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. 자리표시 질문 '카드 노트의 비밀 검사가 지금은 자리표시 글자(예: `<token>`, `$API_KEY`)도 비밀처럼 막을 때가 있어요. 어떤 자리표시를 통과시킬까요? (실제 비밀 값은 어느 답이든 계속 막혀요)'에 'A 좁게 (추천)', inbox 질문 '`moai card inbox`에 MERGE-READY·CANDIDATE 줄도 보여줄까요?'에 'A 보이기 (추천)', 이어서 'SPEC-20261201-card-input-followups 개정 1(head 8c00556f9f, digest sha256:e21f8b4d…029893)을 승인할까요?' 질문(작업 번호만 빼고 적음)에 '이 digest로 승인 (추천)'. 승인 질문은 비밀 검사가 위 자리표시만 통과시키는 완화, `--project` 와 위치 인자를 함께 쓰면 거절, inbox 가 READY/MERGE-READY/CANDIDATE 를 인식, tier 2 전체 리뷰, 예전 구현을 가져오지 않는 것을 말했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:e21f8b4df2f683318d52e11b4c06bcef95a1b7201c4e113e471550d945029893"
 ---
 
 # 카드 명령의 --project 통일, 비밀 검사의 자리표시 값 허용과 거절 위치 안내
