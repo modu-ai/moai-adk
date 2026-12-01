@@ -46,7 +46,19 @@ const FORCE_PUSH: [(&str, &str); 7] = [
     ),
 ];
 /// Other commands the preflight refuses or asks about on one line.
-const OTHERS: [(&str, &str); 14] = [
+const OTHERS: [(&str, &str); 19] = [
+    // A `#` after a quoted or escaped character is part of the word and starts no comment.
+    (
+        "echo \"a>\"#; git clean -fd",
+        "echo \"a>\"#; git clean \\\n-fd",
+    ),
+    ("echo 'a<'#; git clean -fd", "echo 'a<'#; git clean \\\n-fd"),
+    ("echo \\>#; git clean -fd", "echo \\>#; git clean \\\n-fd"),
+    ("echo '`'#; git clean -fd", "echo '`'#; git clean \\\n-fd"),
+    (
+        "echo \"x\n\"#; git clean -fd",
+        "echo \"x\n\"#; git clean \\\n-fd",
+    ),
     // The line after a comment continues, also when the comment ended in a backslash.
     (
         "eval true # \\\ngit clean -fd",
@@ -104,7 +116,9 @@ const KEPT: [(&str, bool); 4] = [
 /// Lines where the backslash-newline stands in a comment, which the shell does not continue,
 /// each with the decision of the default mode and of the permission bypass. These are the
 /// decisions the same lines got before this SPEC.
-const COMMENTED: [(&str, &str, &str); 14] = [
+const COMMENTED: [(&str, &str, &str); 15] = [
+    // A `#` directly after an unquoted redirection sign starts a comment.
+    ("git clean -fd >#x \\\n-n", "ask", "ask"),
     // A quote that opens in a comment and runs past its end leaves every later line as before.
     ("true # '\n'\ngit clean \\\n-fd", "allow", "deny"),
     ("true # \"\n\"\ngit clean \\\n-fd", "allow", "deny"),
