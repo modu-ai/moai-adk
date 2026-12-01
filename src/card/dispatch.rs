@@ -832,7 +832,7 @@ pub fn handoff(
 /// something visible in it and no word shaped like a secret (the filter `card note` uses). It is
 /// what the reclaimer found out about the old holder.
 /// A `--reason` that is kept for good: one line of 1 to [`reservation::MAX_REASON_LEN`]
-/// characters, passing the one card text screen ([`crate::card::input::secret_words`], the same
+/// characters, passing the one card text screen ([`crate::card::input::secret_positions`], the same
 /// check `card note` uses; `card export` writes it out). The text is never repeated. The
 /// text is kept without its leading and trailing blanks; a line separator (U+2028, U+2029) or a
 /// control character anywhere in what was typed is refused.
@@ -850,11 +850,11 @@ pub(super) fn checked_reason(action: &str, reason: &str) -> Result<String> {
     }
     // Follow-ups REQ-5 (SPEC-20261120-card-secret-followups): the same one screen as the note
     // and the criterion fields, not the shared shape filter alone.
-    let words = crate::card::input::secret_words(kept);
-    if words > 0 {
+    let at = crate::card::input::secret_positions(kept);
+    if !at.is_empty() {
         return Err(format!(
             "card {action} refused: --reason has {}",
-            crate::card::input::secret_refusal(words)
+            crate::card::input::secret_refusal(&at)
         ));
     }
     Ok(kept.to_string())

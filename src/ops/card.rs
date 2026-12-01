@@ -30,6 +30,9 @@ enum OrchestrateAction {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
         project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// A file in the shape of `claude agents --json` (a JSON array); never run for you.
         #[arg(long)]
         agents_json: Option<PathBuf>,
@@ -50,6 +53,9 @@ enum Action {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
         project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// Only cards in this state (`draft`, `ready`, `active`, `review`, `done`, `hold`).
         #[arg(long)]
         state: Option<String>,
@@ -355,6 +361,9 @@ enum Action {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
         project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// The HOME to use (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -384,6 +393,9 @@ enum Action {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
         project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// The HOME to use (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -819,6 +831,9 @@ enum Action {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
         project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -827,16 +842,20 @@ enum Action {
     ///
     /// Reads the ledger only. A request is a note whose first line starts with `감사 요청` (or is
     /// a `LANE-DONE` line that says `audit requested`: `audit_request`), `LANE-BLOCKED`
-    /// (`blocked`), `LANE-READY-INTEGRATION` (`ready_for_integration`) or `DECISION-QUESTION`
-    /// (`decision_question`). On each card that is not `done`, the newest request of each
-    /// family is listed unless the card holds a later note (a larger note id) written by the
-    /// leader. Notes imported from a code host are left out. The items come oldest first with
-    /// their age in seconds; `LANE-NOTE` progress lines are not requests. A project without a
-    /// ledger has nothing waiting (`ledger: "absent"`, exit 0) and nothing is created.
+    /// (`blocked`), `LANE-READY-INTEGRATION`, `READY ` or `REPAIRED` (`ready_for_integration`),
+    /// `DECISION-QUESTION` (`decision_question`), or whose first word is `MERGE-READY`
+    /// (`merge_ready`) or `CANDIDATE` (`candidate`). On each card that is not `done`, the newest
+    /// request of each family is listed unless the card holds a later note (a larger note id)
+    /// written by the leader. Notes imported from a code host are left out. The items come oldest
+    /// first with their age in seconds; `LANE-NOTE` progress lines are not requests. A project
+    /// without a ledger has nothing waiting (`ledger: "absent"`, exit 0) and nothing is created.
     Inbox {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
         project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// The author name of the leader's notes (default `leader`).
         #[arg(long)]
         leader: Option<String>,
@@ -1678,12 +1697,13 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     match args.action {
         Action::List {
             project,
+            project_flag,
             state,
             title_prefix,
             all,
             home,
         } => c::list_filtered(
-            &project,
+            &project_flag.unwrap_or(project),
             &resolve_home(home)?,
             state.as_deref(),
             title_prefix.as_deref(),
@@ -1796,8 +1816,15 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             reason,
             by,
             project,
+            project_flag,
             home,
-        } => w::withdraw(&project, &resolve_home(home)?, &card, &reason, &by),
+        } => w::withdraw(
+            &project_flag.unwrap_or(project),
+            &resolve_home(home)?,
+            &card,
+            &reason,
+            &by,
+        ),
         Action::Hold {
             card,
             category,
@@ -1837,8 +1864,16 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             reason,
             by,
             project,
+            project_flag,
             home,
-        } => w::fold(&project, &resolve_home(home)?, &card, &into, &reason, &by),
+        } => w::fold(
+            &project_flag.unwrap_or(project),
+            &resolve_home(home)?,
+            &card,
+            &into,
+            &reason,
+            &by,
+        ),
         Action::Sweep {
             card,
             dry_run,
@@ -2035,16 +2070,25 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 lease_secs,
             },
         ),
-        Action::Next { project, home } => w::next(
-            &project,
+        Action::Next {
+            project,
+            project_flag,
+            home,
+        } => w::next(
+            &project_flag.unwrap_or(project),
             &resolve_home(home)?,
             d::session_holder("next", env).ok().as_deref(),
         ),
         Action::Inbox {
             project,
+            project_flag,
             leader,
             home,
-        } => moai_cli::card::inbox::inbox(&project, &resolve_home(home)?, leader.as_deref()),
+        } => moai_cli::card::inbox::inbox(
+            &project_flag.unwrap_or(project),
+            &resolve_home(home)?,
+            leader.as_deref(),
+        ),
         Action::Query {
             card,
             reservations,
@@ -2066,11 +2110,12 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             action:
                 OrchestrateAction::Plan {
                     project,
+                    project_flag,
                     agents_json,
                     home,
                 },
         } => moai_cli::card::orchestrate::plan(
-            &project,
+            &project_flag.unwrap_or(project),
             &resolve_home(home)?,
             agents_json.as_deref(),
         ),
