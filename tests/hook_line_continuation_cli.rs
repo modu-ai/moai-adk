@@ -116,7 +116,7 @@ const KEPT: [(&str, bool); 4] = [
 /// Lines where the backslash-newline stands in a comment, which the shell does not continue,
 /// each with the decision of the default mode and of the permission bypass. These are the
 /// decisions the same lines got before this SPEC.
-const COMMENTED: [(&str, &str, &str); 15] = [
+const COMMENTED: [(&str, &str, &str); 16] = [
     // A `#` directly after an unquoted redirection sign starts a comment.
     ("git clean -fd >#x \\\n-n", "ask", "ask"),
     // A quote that opens in a comment and runs past its end leaves every later line as before.
@@ -150,6 +150,12 @@ const COMMENTED: [(&str, &str, &str); 15] = [
     ),
     (
         "eval true `# \\\ngit push -f origin feature`",
+        "ask",
+        "deny",
+    ),
+    // An escaped backtick may open a substitution inside another one.
+    (
+        "eval true \\`# \\\ngit push -f origin feature\\`",
         "ask",
         "deny",
     ),
