@@ -391,6 +391,21 @@ struct Found {
     alias_joins: Vec<(Spot, Vec<Vec<String>>)>,
     definitions: BTreeMap<String, Vec<Spot>>,
     function_calls: Vec<(Spot, Vec<String>)>,
+    remaining: Marks,
+}
+
+/// What only the rules of SPEC-20261201-home-scan-remaining-misses read, apart from every
+/// collection of the other rules: their resolver call list, which is handed in before the scan,
+/// the uses that only they count, the renamed imports as lines, the home-function joins, the
+/// folder passes and the method writes with the function that holds each.
+#[derive(Default)]
+struct Marks {
+    own: Vec<Named>,
+    calls: BTreeMap<Key, usize>,
+    renamed: Vec<String>,
+    joins: BTreeMap<Key, usize>,
+    passes: BTreeMap<Key, usize>,
+    method_writes: Vec<(Key, &'static str)>,
 }
 
 /// Where a token of product code stands: the function that holds it (for a signature, the
@@ -482,13 +497,36 @@ fn names_from(segments: &[String], here: &Spot, target: &Spot) -> bool {
     names_path(&segments, &inside, &target)
 }
 
+/// How one leaf of a `use` tree brings its path in: under its last name, under the name after
+/// `as`, or every name below it.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaf<'a> {
+    Name,
+    Renamed(&'a str),
+    Glob,
+}
+
 /// Reads the `use` tree that starts at token `i` below `prefix` into `out`, one path for each
 /// name it brings in, and answers the token after the tree. Renamed names and globs are left out.
 fn use_paths<'a>(
     list: &'a [(Token, bool)],
-    mut i: usize,
+    i: usize,
     prefix: &[&'a str],
     out: &mut Vec<Vec<&'a str>>,
+) -> usize {
+    let mut leaves = Vec::new();
+    let next = use_tree(list, i, prefix, &mut leaves);
+    let named = leaves.into_iter().filter(|(_, leaf)| *leaf == Leaf::Name);
+    out.extend(named.map(|(path, _)| path));
+    next
+}
+
+/// Reads the same tree into `out`, one path for each of its leaves of any kind.
+fn use_tree<'a>(
+    list: &'a [(Token, bool)],
+    mut i: usize,
+    prefix: &[&'a str],
+    out: &mut Vec<(Vec<&'a str>, Leaf<'a>)>,
 ) -> usize {
     let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
     let mut path = prefix.to_vec();
@@ -509,7 +547,7 @@ fn use_paths<'a>(
     if mark(i, '{') {
         i += 1;
         while i < list.len() && !mark(i, '}') {
-            let next = use_paths(list, i, &path, out);
+            let next = use_tree(list, i, &path, out);
             if next == i && !mark(i, ',') {
                 break;
             }
@@ -517,11 +555,15 @@ fn use_paths<'a>(
         }
         i + 1
     } else if mark(i, '*') {
+        out.push((path, Leaf::Glob));
         i + 1
     } else if matches!(list.get(i), Some((Token::Word(w), _)) if w == "as") {
+        if let Some((Token::Word(alias), _)) = list.get(i + 1) {
+            out.push((path, Leaf::Renamed(alias)));
+        }
         i + 2
     } else {
-        out.push(path);
+        out.push((path, Leaf::Name));
         i
     }
 }
@@ -718,7 +760,10 @@ fn is_closure_body(list: &[(Token, bool)], i: usize) -> bool {
 /// passed on as a value, by a module path, by `Self` or `super`, or by the bare name in the
 /// defining file and in a file that imports it. A call the earlier rule counts is left to it. A
 /// bare name that stands as a value only a later rule counts goes to the later uses, and so does
-/// every such use of a function of `LATER_RESOLVER_CALLS`. One name is counted once.
+/// every such use of a function of `LATER_RESOLVER_CALLS`. What neither counts goes to the rules
+/// of SPEC-20261201-home-scan-remaining-misses: a use of a function of their list, and a use a
+/// bare import would count of a function that a glob import brings into a file that defines no
+/// function of that name. One name is counted once.
 fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: &mut Found) {
     let word = |i: usize| match list.get(i) {
         Some((Token::Word(w), _)) => w.as_str(),
@@ -730,21 +775,39 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
         let outer = module_of(file).into_iter().map(str::to_string);
         outer.chain(place.modules.iter().cloned()).collect()
     };
+    let own = found.remaining.own.clone();
+    let defined: BTreeSet<&str> = at
+        .iter()
+        .flatten()
+        .filter(|place| place.opens_body)
+        .map(|place| place.function.as_str())
+        .collect();
     let mut imported: BTreeSet<(&str, &str)> = BTreeSet::new();
+    // The functions of the two earlier lists that a glob import brings in.
+    let mut globbed: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (i, place) in at.iter().enumerate() {
         let Some(place) = place else { continue };
         if word(i) != "use" {
             continue;
         }
-        let mut paths = Vec::new();
-        use_paths(list, i + 1, &[], &mut paths);
+        let mut leaves = Vec::new();
+        use_tree(list, i + 1, &[], &mut leaves);
         let inside = here(place);
         let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
-        for path in paths {
+        let earlier = || RESOLVER_CALLS.into_iter().chain(LATER_RESOLVER_CALLS);
+        for (path, leaf) in leaves {
+            if leaf == Leaf::Glob {
+                globbed.extend(earlier().filter(|&(definer, name)| {
+                    !defined.contains(name) && names_module(&path, &inside, definer)
+                }));
+            }
             let Some((last, module)) = path.split_last() else {
                 continue;
             };
-            for (definer, name) in RESOLVER_CALLS.into_iter().chain(LATER_RESOLVER_CALLS) {
+            if leaf != Leaf::Name {
+                continue;
+            }
+            for (definer, name) in earlier().chain(own.iter().copied()) {
                 if name == *last && names_module(module, &inside, definer) {
                     imported.insert((definer, name));
                 }
@@ -755,7 +818,10 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
     for (i, place) in at.iter().enumerate() {
         let Some(place) = place else { continue };
         let used = word(i);
-        let mut either = RESOLVER_CALLS.iter().chain(&LATER_RESOLVER_CALLS);
+        let mut either = RESOLVER_CALLS
+            .iter()
+            .chain(&LATER_RESOLVER_CALLS)
+            .chain(&own);
         // A name followed by `::` is a module or a type on the way to another name.
         if place.in_use
             || !either.any(|(_, name)| *name == used)
@@ -772,7 +838,7 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
         }
         // How the functions of one list take this name: as a call or a passed value, which the
         // newer rule counts for `RESOLVER_CALLS`, or only as a value of a later rule.
-        let taken = |calls: &[(&str, &str)]| -> (bool, bool) {
+        let taken = |calls: &[(&str, &str)], imports: &BTreeSet<(&str, &str)>| -> (bool, bool) {
             let mut listed = calls.iter().filter(|(_, name)| *name == used);
             if segments.is_empty() {
                 // `.name` is a method or a field (`..name` is not), `>::name` an item of a type.
@@ -787,7 +853,7 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
                 let passed = stands && spans.is_none();
                 let named = !method
                     && !of_a_type
-                    && listed.any(|key| key.0 == file || imported.contains(key));
+                    && listed.any(|key| key.0 == file || imports.contains(key));
                 // The values only a later rule counts: after `return`, before `as`, as the whole
                 // body of a closure, and in a function that binds the name, outside every block
                 // of a binding of it. Inside such a block the name is the local value.
@@ -814,17 +880,25 @@ fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
                 (!earlier && qualified, false)
             }
         };
-        let (counted, value) = taken(&RESOLVER_CALLS);
-        // A function of the later list is a later use however it is taken.
-        let forwarded = || {
-            let (counted, value) = taken(&LATER_RESOLVER_CALLS);
+        let (counted, value) = taken(&RESOLVER_CALLS, &imported);
+        let takes = |calls: &[(&str, &str)], imports: &BTreeSet<(&str, &str)>| {
+            let (counted, value) = taken(calls, imports);
             counted || value
+        };
+        // A function of the later list is a later use however it is taken.
+        let forwarded = || takes(&LATER_RESOLVER_CALLS, &imported);
+        let remaining = || {
+            takes(&own, &imported)
+                || takes(&RESOLVER_CALLS, &globbed)
+                || takes(&LATER_RESOLVER_CALLS, &globbed)
         };
         let key = || (file.to_string(), place.function.clone());
         if counted {
             *found.calls.entry(key()).or_insert(0) += 1;
         } else if value || forwarded() {
             *found.later_calls.entry(key()).or_insert(0) += 1;
+        } else if remaining() {
+            *found.remaining.calls.entry(key()).or_insert(0) += 1;
         }
     }
 }
@@ -1173,6 +1247,28 @@ fn standard_writes(file: &str, list: &[(Token, bool)], at: &[Option<At>], found:
     }
 }
 
+/// The token after the name at `i`, or after its turbofish; the `>` of a `->` closes nothing.
+fn after_name(list: &[(Token, bool)], i: usize) -> usize {
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let mut next = i + 1;
+    if mark(next, ':') && mark(next + 1, ':') && mark(next + 2, '<') {
+        let mut depth = 0i32;
+        next += 2;
+        while next < list.len() {
+            if mark(next, '<') {
+                depth += 1;
+            } else if mark(next, '>') && !mark(next - 1, '-') {
+                depth -= 1;
+            }
+            next += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+    }
+    next
+}
+
 /// Records what the helper write rule follows in one file: where each function with a body is
 /// defined, and each call as the path before its `(`, with or without a turbofish. A method, an
 /// item spelled `>::`, a macro and a name of a signature or of a `use` are no call.
@@ -1191,24 +1287,7 @@ fn function_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: 
         if place.signature || place.in_use || word(i).is_empty() {
             continue;
         }
-        // The token after the name, or after its turbofish; the `>` of a `->` closes nothing.
-        let mut next = i + 1;
-        if mark(next, ':') && mark(next + 1, ':') && mark(next + 2, '<') {
-            let mut depth = 0i32;
-            next += 2;
-            while next < list.len() {
-                if mark(next, '<') {
-                    depth += 1;
-                } else if mark(next, '>') && !mark(next - 1, '-') {
-                    depth -= 1;
-                }
-                next += 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-        }
-        if !mark(next, '(') {
+        if !mark(after_name(list, i), '(') {
             continue;
         }
         let mut path = vec![word(i).to_string()];
@@ -1289,6 +1368,259 @@ fn helper_write_pairs(found: &Found, reading: &BTreeSet<Key>) -> BTreeSet<(Key, 
         .collect()
 }
 
+/// The method names whose call in a `Read` function is a write of the remaining rules.
+// @cc:later only `write_all` is here; the method write step of
+// SPEC-20261201-home-scan-remaining-misses adds the rest of its list, `.create` beside
+// `DirBuilder`, the helper pairs that reach such a write and the method write exceptions.
+const METHOD_WRITES: [&str; 1] = ["write_all"];
+
+/// Words that may stand before a `(` and are no callee.
+const NOT_CALLEES: [&str; 14] = [
+    "as", "break", "else", "fn", "for", "if", "in", "let", "match", "move", "mut", "ref", "return",
+    "while",
+];
+
+/// Records what only the rules of SPEC-20261201-home-scan-remaining-misses read in one file,
+/// beside the uses `resolver_calls` hands them: the renamed imports, the method writes, the
+/// home-function joins among `joins` (the token `join` of each state folder join that no other
+/// rule counts) and the folder passes.
+fn remaining_marks(
+    file: &str,
+    list: &[(Token, bool)],
+    at: &[Option<At>],
+    joins: &[usize],
+    found: &mut Found,
+) {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    // `.name` is a method (`..name` is not).
+    let member = |i: usize| i >= 1 && mark(i - 1, '.') && !(i >= 2 && mark(i - 2, '.'));
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        if word(i) == "use" {
+            let mut leaves = Vec::new();
+            use_tree(list, i + 1, &[], &mut leaves);
+            let inside = spot(file, place).module;
+            let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
+            for (mut path, leaf) in leaves {
+                let Leaf::Renamed(alias) = leaf else { continue };
+                if path.last() == Some(&"self") {
+                    path.pop();
+                }
+                // `as _` brings in no name.
+                if alias != "_" && names_listed(&path, &inside, &found.remaining.own) {
+                    let path = path.join("::");
+                    let line = format!("renamed import in {file}: {path} as {alias}");
+                    found.remaining.renamed.push(line);
+                }
+            }
+        }
+        if member(i) && mark(after_name(list, i), '(') {
+            if let Some(method) = METHOD_WRITES.into_iter().find(|&m| m == word(i)) {
+                let key = (file.to_string(), place.function.clone());
+                found.remaining.method_writes.push((key, method));
+            }
+        }
+    }
+    let bodies = function_spans(list, at);
+    for &join in joins {
+        // The innermost function that holds the join.
+        let holder = bodies
+            .iter()
+            .filter(|&&(from, to)| from <= join && join <= to)
+            .max_by_key(|&&(from, _)| from);
+        let (Some(&(from, to)), Some(place)) = (holder, &at[join]) else {
+            continue;
+        };
+        let home = |text: &str| text.to_lowercase().contains("home");
+        let named = home(&place.function)
+            || (from..=to.min(list.len() - 1)).any(|i| {
+                at[i].is_some() && matches!(&list[i].0, Token::Word(t) | Token::Text(t) if home(t))
+            });
+        if named {
+            let key = (file.to_string(), place.function.clone());
+            *found.remaining.joins.entry(key).or_insert(0) += 1;
+        }
+    }
+    folder_passes(file, list, at, found);
+}
+
+/// Whether `path`, written inside the module `inside`, is a function of `ROOT_CALLS` or of a
+/// resolver call list, `own` included, or a module that holds one.
+fn names_listed(path: &[&str], inside: &[&str], own: &[Named]) -> bool {
+    let split = path.split_last();
+    let root = ROOT_CALLS.iter().any(|&(module, name)| {
+        names_path(path, inside, &[module])
+            || split.is_some_and(|(last, before)| {
+                *last == name && names_path(before, inside, &[module])
+            })
+    });
+    root || RESOLVER_CALLS
+        .iter()
+        .chain(&LATER_RESOLVER_CALLS)
+        .chain(own)
+        .any(|&(definer, name)| {
+            names_module(path, inside, definer)
+                || split.is_some_and(|(last, before)| {
+                    *last == name && names_module(before, inside, definer)
+                })
+        })
+}
+
+/// The first and the last token of each function with a body: from the token after its name to the
+/// `}` that closes it.
+fn function_spans(list: &[(Token, bool)], at: &[Option<At>]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    for (open, place) in at.iter().enumerate() {
+        if !place.as_ref().is_some_and(|place| place.opens_body) {
+            continue;
+        }
+        let mut from = open;
+        while from > 0 && at[from - 1].as_ref().is_some_and(|before| before.signature) {
+            from -= 1;
+        }
+        spans.push((from, block_end(list, open)));
+    }
+    spans
+}
+
+/// Counts the folder passes of one file: each call by path or bare name with an argument that
+/// names the state folder and another whose last name holds `home`.
+fn folder_passes(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: &mut Found) {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    // The first token of a value, past `&` and `mut`.
+    let value = |mut i: usize| {
+        while mark(i, '&') || word(i) == "mut" {
+            i += 1;
+        }
+        i
+    };
+    // Whether the tokens from `from` to before `to` are a `format!` that captures or spells the
+    // state folder, and nothing else.
+    let formats_folder = |from: usize, to: usize| {
+        let mut i = from;
+        while !word(i).is_empty() && mark(i + 1, ':') && mark(i + 2, ':') {
+            i += 3;
+        }
+        if word(i) != "format" || !mark(i + 1, '!') {
+            return false;
+        }
+        let close = first_outside(list, i + 3, |_| false);
+        if close + 1 != to {
+            return false;
+        }
+        let captured = match list.get(i + 3) {
+            Some((Token::Text(text), _)) => {
+                // A doubled brace is a brace of the text.
+                let text = text.replace("{{", "");
+                FOLDER_NAMES.iter().any(|name| {
+                    text.contains(&format!("{{{name}}}")) || text.contains(&format!("{{{name}:"))
+                })
+            }
+            _ => false,
+        };
+        captured
+            || (i + 3..close).any(|j| match &list[j].0 {
+                Token::Text(text) => spells_state_folder(text),
+                Token::Word(name) => FOLDER_NAMES.contains(&name.as_str()),
+                Token::Mark(_) => false,
+            })
+    };
+    // The names a `let` holds, each from the end of its statement to the end of its block, with
+    // whether it is bound to such a `format!`: (function, name, from, to, bound so).
+    let mut lets: Vec<(&str, &str, usize, usize, bool)> = Vec::new();
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        if word(i) != "let" {
+            continue;
+        }
+        let stop = first_outside(list, i + 1, |t| matches!(t, Token::Mark('=' | ';')));
+        let end = enclosing_block(list, i).1;
+        let from = first_outside(list, i + 1, |t| matches!(t, Token::Mark(';' | '{')));
+        let name = i + 1 + usize::from(word(i + 1) == "mut");
+        // Only `let name` and `let name: Type` bind the name to the whole value.
+        let single = name + 1 == stop || mark(name + 1, ':') && !mark(name + 2, ':');
+        for j in (i + 1..stop).filter(|&j| !word(j).is_empty()) {
+            let bound = single && j == name && formats_folder(value(stop + 1), from);
+            lets.push((place.function.as_str(), word(j), from, end, bound));
+        }
+    }
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        let open = after_name(list, i);
+        if place.signature
+            || place.in_use
+            || word(i).is_empty()
+            || NOT_CALLEES.contains(&word(i))
+            || !mark(open, '(')
+        {
+            continue;
+        }
+        let mut start = i;
+        while start >= 3
+            && mark(start - 1, ':')
+            && mark(start - 2, ':')
+            && !word(start - 3).is_empty()
+        {
+            start -= 3;
+        }
+        if start >= 1 && mark(start - 1, '.') && !(start >= 2 && mark(start - 2, '.')) {
+            continue;
+        }
+        // Whether the argument from `from` to before `to` names the state folder.
+        let folder = |from: usize, to: usize| {
+            let first = value(from);
+            if first + 1 == to {
+                if let Some((Token::Text(text), _)) = list.get(first) {
+                    return spells_state_folder(text);
+                }
+                let held = lets.iter().rev().find(|held| {
+                    held.0 == place.function
+                        && held.1 == word(first)
+                        && held.2 < first
+                        && first < held.3
+                });
+                if held.is_some_and(|held| held.4) {
+                    return true;
+                }
+            }
+            let mut last = first;
+            while mark(last + 1, ':') && mark(last + 2, ':') && !word(last + 3).is_empty() {
+                last += 3;
+            }
+            (last + 1 == to && FOLDER_NAMES.contains(&word(last))) || formats_folder(first, to)
+        };
+        let (mut named, mut home) = (false, false);
+        let mut from = open + 1;
+        loop {
+            let to = first_outside(list, from, |t| *t == Token::Mark(','));
+            if from < to {
+                if folder(from, to) {
+                    named = true;
+                } else {
+                    let last = (from..to).rev().map(word).find(|w| !w.is_empty());
+                    home |= last.is_some_and(|w| w.to_lowercase().contains("home"));
+                }
+            }
+            if !mark(to, ',') {
+                break;
+            }
+            from = to + 1;
+        }
+        if named && home {
+            let key = (file.to_string(), place.function.clone());
+            *found.remaining.passes.entry(key).or_insert(0) += 1;
+        }
+    }
+}
+
 fn scan(file: &str, source: &str, found: &mut Found) {
     let list = tokens(source);
     let word = |i: usize| match list.get(i) {
@@ -1332,6 +1664,8 @@ fn scan(file: &str, source: &str, found: &mut Found) {
     let mut at: Vec<Option<At>> = list.iter().map(|_| None).collect();
     // The joins onto a home that the earlier rules do not count.
     let mut other_joins: Vec<(usize, usize)> = Vec::new();
+    // The state folder joins that neither they nor the call result rule count.
+    let mut uncounted_joins: Vec<usize> = Vec::new();
     let mut in_use = false;
     let mut i = 0;
     while i < list.len() {
@@ -1471,7 +1805,9 @@ fn scan(file: &str, source: &str, found: &mut Found) {
                     *found.uses.entry(here()).or_insert(0) += 1;
                 } else if hit && on_call {
                     *found.joins.entry(here()).or_insert(0) += 1;
-                } else if !hit && on_name {
+                } else if hit {
+                    uncounted_joins.push(i);
+                } else if on_name {
                     other_joins.push((i, j));
                 }
             }
@@ -1512,6 +1848,7 @@ fn scan(file: &str, source: &str, found: &mut Found) {
     standard_writes(file, &list, &at, found);
     alias_sources(file, &list, &at, &other_joins, found);
     function_calls(file, &list, &at, found);
+    remaining_marks(file, &list, &at, &uncounted_joins, found);
 }
 
 /// The difference lines of one run: those of the earlier rules, those of the newer ones and
@@ -1876,9 +2213,6 @@ const REMAINING_RULES_ENFORCED: bool = false;
 
 /// What the rules of SPEC-20261201-home-scan-remaining-misses are handed: their own resolver call
 /// list, tables and lists. No other rule reads them (its D-6).
-// @cc:later no rule reads these fields yet; the detector step of that SPEC reads them and removes
-// this allow.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Default)]
 struct RemainingRows<'a> {
     /// The resolver call list: the functions whose uses only these rules count.
@@ -1892,8 +2226,14 @@ struct RemainingRows<'a> {
     /// The home-function joins that are on no HOME.
     non_home_joins: &'a [CountedEntry],
     /// The process start list.
+    // @cc:later no rule reads it yet; the process start step of that SPEC does and removes this
+    // allow.
+    #[allow(dead_code)]
     process_starts: &'a [CountedEntry],
     /// The method write exception list.
+    // @cc:later no rule reads it yet; the method write step of that SPEC does and removes this
+    // allow.
+    #[allow(dead_code)]
     method_exceptions: &'a [HelperException],
 }
 
@@ -1901,14 +2241,119 @@ struct RemainingRows<'a> {
 /// collection of their own, apart from `Lines`, so no judgement of an earlier rule holds one.
 /// The rows and the later tables say which functions are classed `Read`.
 fn remaining_lines(
-    _files: &[(String, String)],
-    _rows: &[Row],
-    _call_rows: &[Row],
-    _later_rows: LaterRows,
-    _remaining: RemainingRows,
+    files: &[(String, String)],
+    rows: &[Row],
+    call_rows: &[Row],
+    later_rows: LaterRows,
+    remaining: RemainingRows,
 ) -> Vec<String> {
-    // @cc:later no detector yet: the next steps of that SPEC fill this.
-    Vec::new()
+    let mut found = Found::default();
+    found.remaining.own = remaining.resolvers.to_vec();
+    for (file, source) in files {
+        scan(file, source, &mut found);
+    }
+    let marks = &found.remaining;
+    let mut lines = marks.renamed.clone();
+    let older = [rows, call_rows, later_rows.calls, later_rows.joins];
+    let own = [remaining.calls, remaining.joins, remaining.passes];
+    // A line of these tables may stand under an entry of any table.
+    let entries: BTreeSet<String> = older.into_iter().chain(own).flat_map(entry_names).collect();
+    let non_home: &[CountedEntry] = remaining.non_home_joins;
+    for (kind, name, uses, table, beside) in [
+        (
+            "remaining resolver call",
+            "remaining resolver call table",
+            &marks.calls,
+            remaining.calls,
+            &[][..],
+        ),
+        (
+            "home-function join",
+            "remaining join table",
+            &marks.joins,
+            remaining.joins,
+            non_home,
+        ),
+        (
+            "state folder pass",
+            "remaining pass table",
+            &marks.passes,
+            remaining.passes,
+            &[][..],
+        ),
+    ] {
+        let mut held = listed_counts(table);
+        for ((file, function), count, _) in beside {
+            *held
+                .entry((file.to_string(), function.to_string()))
+                .or_insert(0) += count;
+        }
+        for key in surplus(uses, &held) {
+            lines.push(format!("unlisted {kind} in {} fn {}", key.0, key.1));
+        }
+        for key in surplus(&held, uses) {
+            lines.push(format!("listed {kind} not found in {} fn {}", key.0, key.1));
+        }
+        for line in class_lines(table, &entries, &found.gated) {
+            lines.push(format!("{name}: {line}"));
+        }
+    }
+    for ((file, function), _, reason) in non_home {
+        if reason.is_empty() {
+            lines.push(format!(
+                "non-HOME join entry with no reason: {file} fn {function}"
+            ));
+        }
+    }
+    // As the later rules do for their tables, with the list of these rules beside the other two.
+    let off_list: BTreeSet<Named> = own
+        .into_iter()
+        .flatten()
+        .filter(|r| r.3 == Class::Resolver)
+        .map(|r| (r.0, r.1))
+        .filter(|key| {
+            !RESOLVER_CALLS.contains(key)
+                && !LATER_RESOLVER_CALLS.contains(key)
+                && !remaining.resolvers.contains(key)
+        })
+        .collect();
+    for (file, function) in off_list {
+        lines.push(format!(
+            "Resolver function on no resolver call list: {file} fn {function}"
+        ));
+    }
+    let reading = |tables: &[&[Row]]| -> BTreeSet<Key> {
+        tables
+            .iter()
+            .copied()
+            .flatten()
+            .filter(|r| r.3 == Class::Read)
+            .map(|r| (r.0.to_string(), r.1.to_string()))
+            .collect()
+    };
+    let older_reading = reading(&older);
+    // The functions that only a table of these rules classes `Read`: the older rules do not
+    // report what they write.
+    let only_own: BTreeSet<Key> = reading(&own).difference(&older_reading).cloned().collect();
+    for ((file, function), call) in found.writes.iter().filter(|w| only_own.contains(&w.0)) {
+        lines.push(format!(
+            "write in a Read function: {file} fn {function} calls {call}"
+        ));
+    }
+    for ((file, function), (to_file, to)) in helper_write_pairs(&found, &only_own) {
+        lines.push(format!(
+            "remaining helper write in a Read function: {file} fn {function} calls {to_file} fn {to}"
+        ));
+    }
+    let all_reading: BTreeSet<Key> = older_reading.union(&only_own).cloned().collect();
+    for ((file, function), method) in &marks.method_writes {
+        if all_reading.contains(&(file.clone(), function.clone())) {
+            lines.push(format!(
+                "method write in a Read function: {file} fn {function} calls .{method}"
+            ));
+        }
+    }
+    lines
 }
 
 /// The run of the checked-in sources with the rules of SPEC-20261201-home-scan-remaining-misses:
@@ -4391,6 +4836,8 @@ fn inside() { use crate::layout::switched_dir as moved; }
 // None of these.
 use std::io::Write as _;
 use crate::apply::Extension as _;
+use crate::apply as _;
+use crate::user_assets::lock_path as _;
 use crate::user_assets::{other as renamed_other};
 use crate::check_flaky::ledger_path as flaky;
 use crate::tidy::apply as tidy_apply;
@@ -4604,6 +5051,7 @@ fn plain_let(home: &Path) {{ let kept = MOAI_DIR; keep(home, kept); }}
 fn other_format(home: &Path, n: &str) {{ let target = format!("x/{{n}}"); keep(home, target); }}
 fn of_another(home: &Path) {{ keep(home, target); }}
 fn tuple(home: &Path) {{ let pair = (home, MOAI_DIR); }}
+fn keyword(home: &Path) {{ match (home, MOAI_DIR) {{ _ => {{}} }} return (home, MOAI_DIR); }}
 fn text(home: &Path) {{ let shown = "keep(home, MOAI_DIR)"; /* keep(home, MOAI_DIR) */ }}
 #[cfg(test)]
 mod tests {{
