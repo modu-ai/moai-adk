@@ -5,9 +5,12 @@
 //! SPEC-20261130-home-scan-shapes (enforce, `NEW_RULES_ENFORCED` is on by its decision D-9). With
 //! that switch off the newer lines would be printed and counted without failing the run (observe).
 //! The later rules, those of SPEC-20261201-home-scan-misses, have their own switch,
-//! `LATER_RULES_ENFORCED`, which is off: their lines are printed and counted without failing the
-//! run. The run of the checked-in sources reads both switches in `repository_run`. It prints the
-//! two counts of observed lines; nextest shows them with `--success-output immediate`.
+//! `LATER_RULES_ENFORCED`, which is off, and the remaining rules, those of
+//! SPEC-20261201-home-scan-remaining-misses, have a third, `REMAINING_RULES_ENFORCED`, which is off
+//! too: the lines of both are printed and counted without failing the run. The run of the
+//! checked-in sources reads the first two switches in `repository_run` and the third in
+//! `full_repository_run`. It prints the three counts of observed lines; nextest shows them with
+//! `--success-output immediate`.
 //!
 //! A row names one function and how many resolving uses it holds. `Entry` and `BestEffort` rows
 //! must call the check (or one of the older refusals, or the check of a switched store) in the
@@ -63,27 +66,74 @@
 //!   `HELPER_WRITE_EXCEPTIONS`, is a line, and so is an entry of the list that has no reason or
 //!   matches no pair.
 //!
+//! The remaining rules. Their uses are held by their own tables, `REMAINING_CALL_ROWS`,
+//! `REMAINING_JOIN_ROWS` and `REMAINING_PASS_ROWS`, which hold the class rules of the rows, and by
+//! their own lists. No earlier rule reads any of them.
+//!
+//! - Globs: a glob import brings in the functions of `RESOLVER_CALLS` and of the later list that
+//!   the imported module holds, in a file that does not define the name. Each use of such a function
+//!   that a bare import would count is a use of the remaining call table.
+//! - Their resolver list: every use of a function of `REMAINING_RESOLVER_CALLS` is a use of that
+//!   table too. A function that a remaining table classes `Resolver` and that no resolver call list
+//!   holds is a line.
+//! - Renamed imports: a `use` that brings in under another name a function of `ROOT_CALLS` or of a
+//!   resolver call list, or a module that holds one, is a line; `as _` brings in no name. The calls
+//!   under the new name are not counted.
+//! - Home-function joins: a state folder, as a constant of `FOLDER_NAMES` or a string, joined where
+//!   no other rule counts it, in a function whose name, or a word or string of whose signature or
+//!   body, holds `home` in any letter case. A line of the join table holds it, or an entry of
+//!   `NON_HOME_JOINS`, which needs a reason.
+//! - Folder passes: a call by path or bare name with an argument that names the state folder (a
+//!   constant of `FOLDER_NAMES`, a string that spells it, a `format!` that captures or spells it,
+//!   or a `let` name of the same function bound to such a `format!`) and another argument whose
+//!   last word holds `home`.
+//! - Read writes: a standard-library write in the body of a function that only a remaining table
+//!   classes `Read` is a line.
+//! - Method writes: in the body of a function that any table classes `Read`, a call of a method of
+//!   `METHOD_WRITES`, or of `.create` in a function that uses `DirBuilder`, is a line. So is a pair
+//!   of such a function with a function it calls, to any depth, that holds or reaches such a write
+//!   or a standard-library one, unless the helper write rule has the pair.
+//!   `METHOD_WRITE_EXCEPTIONS` holds a pair, or the writes of a body by pairing the function with
+//!   itself; an entry with no reason or no match is a line.
+//! - Process starts: a function that calls `Command::new`, and that a function any table classes
+//!   `Read` is or reaches by the same walk, needs an entry of `PROCESS_STARTS` with the number of
+//!   such `Read` functions and a reason. An entry that names no such function is a line.
+//!
 //! Not seen:
 //!
 //! - a caller of a function that hands on a path a listed resolver returned and that no table line
 //!   classes `Resolver`;
-//! - a function brought in under another name or by a glob import, a function reached through a
-//!   re-export that has no list entry of its own, and a listed function spelled through a type
-//!   name other than `Self`;
+//! - a function reached through a re-export that has no list entry of its own, and a listed
+//!   function spelled through a type name other than `Self`;
+//! - a function of `REMAINING_RESOLVER_CALLS` brought in by a glob import, a listed function that
+//!   a glob import reaches only through a second one, and a function of `ROOT_CALLS` on no resolver
+//!   call list brought in by a glob import;
+//! - a renamed import of a module above the one that holds a listed function;
 //! - a listed function named bare anywhere else: as a value only after `(`, `,`, `=`, `[`, `&`,
 //!   `:`, `{`, `;`, `}` or `=>` and before `)`, `,`, `;`, `]` or `}`, besides the three forms of
 //!   the later rule;
 //! - a function of `ROOT_CALLS` that is not on the resolver call list, called by its bare name;
-//! - in a `Read` function and in the functions it calls, a write through a `cap_std` `Dir`
-//!   method, a standard-library write imported as a bare name, a process it starts, and an
-//!   `OpenOptions` builder that the function did not make itself with `let` or in one chain;
+//! - in a `Read` function and in the functions it calls, a write through a method that is not on
+//!   `METHOD_WRITES` (`.write` or `.open`, say, of a `cap_std` `Dir` too), a standard-library write
+//!   imported as a bare name, and an `OpenOptions` builder that the function did not make itself
+//!   with `let` or in one chain;
 //! - in a `Read` function, a write through a helper that is called as a method or passed on as a
 //!   value, one brought in under another name or by a glob import, one called through a
 //!   re-export, through a type name other than `Self` or as `<…>::name`, or through `Self` when
 //!   another file defines it, and a write or a call in the body of a macro defined outside the
 //!   function;
-//! - a join onto a value whose name has no `home` in it and a join at the end of a longer chain
-//!   (`Path::new(home).as_ref()`);
+//! - a method write added below a pair of `HELPER_WRITE_EXCEPTIONS`, which the helper write rule
+//!   keeps;
+//! - a process started in another way than by `Command::new` under that name, one in a function
+//!   that the walk reaches only through a method call, a function passed on as a value or a type
+//!   name (as the `lsof` and `ps` readers are), and what a started process writes;
+//! - a join onto a value whose name has no `home` in it, or at the end of a longer chain, in a
+//!   function whose name and text never hold `home`, and a join onto such a value of a state folder
+//!   alias: a `let` name, a closure argument or a constant not named in `FOLDER_NAMES`;
+//! - a state folder passed to a method or a macro; passed as a parameter, as a closure argument, as
+//!   a constant not named in `FOLDER_NAMES`, as a `let` name bound to anything but a `format!`, or
+//!   on through several calls; spelled by a format string only after other text; and a HOME passed
+//!   in an argument whose last word has no `home` in it;
 //! - a state folder alias through a constant, not named in `FOLDER_NAMES`, that is brought in
 //!   under another name, by a glob import or through a re-export, that is named through a type
 //!   other than `Self`, or whose value a macro or a call makes; and one through a `let` bound to
@@ -94,7 +144,12 @@
 //! listed name that a closure parameter takes out of a struct pattern; the later value forms also
 //! count one that a function parameter or a `for` pattern takes out of a struct pattern. The
 //! helper write rule too takes a bare call for a function of the file where a local value has the
-//! name.
+//! name. The remaining rules take any type named `Command` for the one that starts a process, a
+//! method write on any receiver, and `.create` on any receiver in a function that uses
+//! `DirBuilder`, which functions of one name in one file share. In a folder pass an argument is
+//! known by its last word, and a comma between angle brackets splits an argument. A process start
+//! entry holds a number, so it stays quiet when one `Read` function stops reaching the start and
+//! another begins.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -5862,14 +5917,76 @@ const HELPER_WRITE_EXCEPTIONS: &[HelperException] = &[
 ];
 
 // The resolver call list, the tables and the lists of the rules of
-// SPEC-20261201-home-scan-remaining-misses for the checked-in sources.
-// @cc:later each is empty until a later step of that SPEC reads the functions its lines name.
-const REMAINING_RESOLVER_CALLS: &[Named] = &[];
-const REMAINING_CALL_ROWS: &[Row] = &[];
-const REMAINING_JOIN_ROWS: &[Row] = &[];
-const REMAINING_PASS_ROWS: &[Row] = &[];
-const NON_HOME_JOINS: &[CountedEntry] = &[];
-const PROCESS_STARTS: &[CountedEntry] = &[];
+// SPEC-20261201-home-scan-remaining-misses for the checked-in sources. A line gets its row or
+// entry after its function has been read.
+
+/// The resolver call list of these rules: the functions that a table of these rules classes
+/// `Resolver` and neither earlier list holds.
+const REMAINING_RESOLVER_CALLS: &[Named] = &[("src/home_routing/rules.rs", "state_file")];
+
+/// The call table of these rules: the uses that come through a glob import, and the uses of a
+/// function of `REMAINING_RESOLVER_CALLS`.
+#[rustfmt::skip]
+const REMAINING_CALL_ROWS: &[Row] = &[
+    ("src/home_routing/rules.rs", "read_rules_state", 2, Class::Read, "reads the link status of the routing state folder and the state file of a config folder; writes nothing"),
+    ("src/home_routing/rules.rs", "recorded_legacy_flow_digests", 1, Class::Read, "lists the routing receipts and reads the flow rule digests they record; writes nothing"),
+    // Only `apply_folder` calls it, and only `apply_with` calls that, after its own check.
+    ("src/home_routing/rules.rs", "remove_old_block", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    // Only `revert_in` calls it, after its own check.
+    ("src/home_routing/rules.rs", "revert_entry", 1, Class::Under, "src/home_routing.rs::revert_in"),
+    ("src/home_routing/rules.rs", "state_file", 1, Class::Resolver, "returns the state file path of a config folder; writes nothing"),
+    // `write_rules_file` calls it under `apply_with`; `revert_entry` calls it too, under the
+    // check of `revert_in`.
+    ("src/home_routing/rules.rs", "update_rules_state", 1, Class::Under, "src/home_routing.rs::apply_with"),
+];
+
+/// The join table of these rules: the home-function joins that may be on a HOME.
+#[rustfmt::skip]
+const REMAINING_JOIN_ROWS: &[Row] = &[
+    ("src/heavy_slot.rs", "of", 1, Class::Read, "names the retired build root below the HOME, to compare a cargo target folder with it; reads paths and asks git where the working folder is; writes nothing itself"),
+    ("src/install.rs", "inspect", 1, Class::Read, "reads whether the working folder, which may be the HOME, holds a state folder; writes nothing itself"),
+    ("src/install.rs", "moai_candidates", 1, Class::Read, "looks for a candidate binary below the folder `CLAUDE_PROJECT_DIR` names, which may be the HOME, and does not start a file that only this place finds; writes nothing itself, and the candidates it starts are the process start of `probe_args_env`"),
+    ("src/state_root.rs", "classify_inner", 1, Class::Read, "classifies the state folder of the project root or the HOME it is given; reads only"),
+    ("src/statusline/state.rs", "find_project_root", 1, Class::Read, "walks up from the working folder looking for a state folder and returns at the HOME when it knows it; reads only"),
+];
+
+/// The pass table of these rules: the folder passes.
+#[rustfmt::skip]
+const REMAINING_PASS_ROWS: &[Row] = &[
+    ("src/home_retire.rs", "plan", 1, Class::Read, "hands the HOME and a folder below the state folder to `nested_checkouts_under`, which reads folder entries and link status; writes nothing"),
+    ("src/home_state.rs", "plan", 1, Class::Read, "hands the HOME and the state folder name to `nested_checkouts_under`, which reads folder entries and link status; writes nothing"),
+    ("src/home_state.rs", "plan_selective", 1, Class::Read, "hands the HOME and a folder below the state folder to `nested_checkouts_under`, which reads folder entries and link status; writes nothing"),
+    ("src/update_cleanup.rs", "moai_items", 1, Class::Read, "hands the HOME and the state folder name to `real_dirs`, which reads the link status of each part; writes nothing"),
+];
+
+/// The home-function joins that are on no HOME.
+#[rustfmt::skip]
+const NON_HOME_JOINS: &[CountedEntry] = &[
+    (("src/hook_latency.rs", "measure_in"), 2, "both joins are below the `project` folder made under the `root` argument; the one product caller, `measure`, passes a new temporary folder"),
+];
+
+/// The process start list of these rules: a function that starts a process, how many functions
+/// classed `Read` reach it, and why the process it starts needs no write check. Each reason covers
+/// the arguments those functions reach it with, as read in the sources; what the started program
+/// itself writes, or a program that the git configuration of the user starts, is not verified.
+/// `probe_args_env` of `src/install.rs` has no entry on purpose: it starts whatever file is at a
+/// launcher or candidate path, so no reason can say that it writes nothing below the HOME.
+#[rustfmt::skip]
+const PROCESS_STARTS: &[CountedEntry] = &[
+    (("src/card/precheck.rs", "git"), 1, "starts git with optional locks off; its one caller asks only `rev-parse` of the upstream and `log` of one ref given after `--end-of-options`; both are queries of the project; what git does under the user's configuration is not verified"),
+    (("src/identity.rs", "rev_parse"), 7, "starts git `rev-parse` with optional locks off and two fixed query argument lists, in the folder asked about, with the HOME given as its HOME when that differs from the process HOME; no argument names a file to write; what git does under that configuration is not verified"),
+    (("src/lane_env.rs", "git"), 1, "starts git in the working folder; the reading function reaches it only for `rev-parse --show-toplevel` and `worktree list`, both queries; what git does under the user's configuration is not verified"),
+    (("src/lane_reset.rs", "git"), 1, "starts git with optional locks off; the reading function reaches it only for `stash list` of the primary checkout, a query; what git does under the user's configuration is not verified"),
+    (("src/reports_move.rs", "git"), 1, "starts git with optional locks off, no terminal prompt and no input; the preview asks only `worktree list`, `ls-files` and `rev-parse --show-toplevel`, all queries; what git does under the user's configuration is not verified"),
+    (("src/worktree.rs", "git"), 1, "starts git in the project folder; the reading function reaches it only for `worktree list`, a query; what git does under the user's configuration is not verified"),
+    (("src/worktree_gc.rs", "git_out"), 4, "starts git with optional locks off; the reading functions reach it only for `rev-parse`, `worktree list`, `status`, `ls-files`, `merge-base` and `diff --name-only` without external diff or text conversion, all queries (the `worktree prune` of `hygiene::apply` is not reached from them and follows its own check); what git, or a monitor or filter its configuration names, does is not verified"),
+    (("src/worktree_gc.rs", "merged"), 3, "starts git with optional locks off for `merge-base --is-ancestor` of two commits in the primary checkout, a query; what git does under the user's configuration is not verified"),
+    (("src/worktree_gc.rs", "squash_merged"), 3, "starts git with optional locks off for `diff --quiet` of two commits on literal paths, without external diff or text conversion, a query; what git does under the user's configuration is not verified"),
+    (("src/worktree_move.rs", "git"), 1, "starts git with optional locks off; the preview asks only `rev-parse`, `worktree list`, `ls-files`, `status` without untracked files and `rev-list --count`, all queries; what git, or a monitor or filter its configuration names, does is not verified"),
+    (("src/worktree_report.rs", "disk_bytes"), 3, "starts `df -Pk` on one path with a fixed locale and reads what it prints; no argument names a file to write; what `df` itself does is not verified"),
+];
+
+/// The method write exceptions of these rules; no line of the checked-in sources needs one.
 const METHOD_WRITE_EXCEPTIONS: &[HelperException] = &[];
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
