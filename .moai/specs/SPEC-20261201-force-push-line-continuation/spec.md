@@ -38,7 +38,7 @@ shell 은 `#` 주석 안의 backslash 로는 줄을 잇지 않아요. 주석은 
 - REQ-1: The command reader shall drop, before it splits words, every backslash-newline pair that stands outside single quotes and outside a comment · failure: none — a quote left open still runs to the end of the line.
 - REQ-2 (REQ-1): When a command is split by a line continuation, the tool-preflight hook shall answer it as it answers the same command on one line · failure: none — the answer is the one the unsplit line already gets.
 - REQ-3 (REQ-1): IF a backslash-newline stands inside single quotes or inside a comment, or its backslash is itself escaped, THEN the command reader shall read it as before this SPEC · failure: none — nothing new is judged.
-- REQ-4 (REQ-3): IF the command reader cannot tell whether a backslash-newline stands in a comment (double-quoted text that holds a substitution and a `#`, any pair on the line after a `#` that directly follows an unquoted backtick, which may close a substitution, or any pair after a quote that opened in a comment and ran past its end), THEN it shall read the pair as before this SPEC · failure: none — the answer is the earlier one.
+- REQ-4 (REQ-3): IF the command reader cannot tell whether a backslash-newline stands in a comment (double-quoted text that holds a substitution and a `#` at the start of a word, any pair on the line after a `#` that directly follows a backtick outside quotes, escaped or not, which may open or close a substitution, or any pair after a quote that opened in a comment and ran past its end), THEN it shall read the pair as before this SPEC · failure: none — the answer is the earlier one.
 
 ## Acceptance
 
