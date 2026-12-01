@@ -99,6 +99,23 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | inbox 는 기준 글 그대로 `MERGE-READY`·`CANDIDATE` 도 보여 줘요 (대안: 옛 머지 열차 마커라서 빼기) | 카드 기준이 이름을 적고 있고 `flows/next-flow` 가 `MERGE-READY` 를 아직 제출 노트로 적어요. 읽기 전용 목록이라 잃는 것이 없어요 | 두 family 를 지움 |
 | D-5 | 비밀 검사 완화가 있어 승인한 SPEC 과 전체 리뷰(tier 2 수준)로 다뤄요. 바뀌는 경로의 audit floor 는 1 이에요 | 게이트를 느슨하게 하는 변경은 사용자 승인이 필요해요 | 해당 없음 |
 
+## Result
+
+- AC-1: met — `the_six_commands_take_the_project_flag_like_the_others` 1/1 통과. RED 커밋 `ac4aa89bb3` 에서 실패를 확인했어요.
+- AC-2: met — `only_a_whole_stand_in_value_passes_the_screen` 1/1 통과. 자리표시 표본은 통과하고, 실제 자격 증명 모양 표본(AWS·GitHub·OpenAI·Slack·Google·JWT, 맨몸·비밀 이름 대입·꺾쇠나 `$` 로 감싼 꼴·자리표시 옆)은 거절되며 원장이 그대로예요. RED 확인함.
+- AC-3: met — `a_refusal_names_the_line_and_word_and_how_to_reword` 1/1 통과. RED 확인함.
+- AC-4: met — 21/21 통과. 거절 기대값은 바꾸지 않았고, 단위 테스트 두 개(`secret_screen_messages_name_the_field`, `secret_screen_guards_title_body_and_criteria`)는 개수 필드가 위치 목록이 된 표현만 고쳤어요. 긴 글 작업량 최악값은 바이트당 18에서 19단위가 됐고 한도 20은 바꾸지 않았어요.
+- AC-5: met — 3/3 통과. `inbox_family_follows_marker_of_line` 의 기대값은 REQ-11 대로 바꿨어요(`READY`·`REPAIRED` 도 제출 노트).
+
+구현하며 확인한 점:
+
+- 공용 검사(`redact_outgoing`)는 일부 `name=` 쌍을 이름만으로 거절해요. 자리표시 앞의 마지막 `=` 하나만 공백으로 바꿔 넘기고, 이름과 값은 계속 검사해요. `src/redact.rs` 는 바꾸지 않았어요.
+- 공용 검사는 `$` 뒤를 보지 않아서 `$` 뒤의 이름을 따로 검사해요(대문자·숫자만인 접근 키 id 모양을 막아요).
+- 대입에 걸친 따옴표가 닫히지 않으면 자리표시로 보지 않아요. 연 따옴표 뒤에 자리표시와 다른 글이 이어지는 꼴이 저장되는 것을 테스트로 재현한 뒤 고쳤어요. REQ-6 쪽으로 좁힌 것이에요.
+- 단어의 모든 대입을 면제하는 뮤턴트가 처음에는 살아남아서 표본 두 개를 더했어요(`54582ce977`).
+
+남는 위험: 실제 값이 소문자만으로 `<…>` 안에 있거나 `$` 뒤 대문자 이름 모양이면 통과해요. 검사는 낱말 단위라서, 자리표시 뒤에 띄어 쓴 다른 낱말과 대입보다 앞 낱말에서 연 따옴표는 보지 않아요.
+
 ## Interview
 
 - Q1: 이 작업을 왜 열었나요? → A: 카드 본문에 따르면 사용자가 2026-11-21 에 카드 흐름의 문제를 모두 고치라고 지시했고, 이 작업은 inbox, `--project`, 비밀 검사 안내를 맡아요. D-1~D-5 는 아직 사용자에게 묻지 않았어요.
