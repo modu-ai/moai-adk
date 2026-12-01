@@ -405,9 +405,12 @@ fn parse_receipt_file(path: &Path) -> Result<InstallReceipt> {
 /// Writes only inside `~/.moai-cli/`. A rerun with identical identity fields reports
 /// `unchanged` and touches nothing (AC-04A-05); different fields for the same binary
 /// path are refused — updating a receipt is the explicit 04-B apply path, never an
-/// automatic rewrite (REQ-04A-06).
+/// automatic rewrite (REQ-04A-06). A HOME the write check refuses (`home_write::check`)
+/// gets no receipt, a rerun included: the error is the check's refusal, and no folder or
+/// file is created.
 pub fn record_receipt(home: &Path, plan: &ReceiptPlan) -> Result<Value> {
     validate_receipt(&plan.receipt)?;
+    crate::home_write::check(home)?;
     let dir = installations_dir(home)?;
     let path = dir.join(format!("{}.json", plan.install_id));
     let mut bytes = serde_json::to_vec_pretty(&plan.receipt).map_err(|_| "encode failed")?;

@@ -8,7 +8,11 @@
 #![cfg(unix)]
 mod common;
 
+use common::home::TempHome;
 use common::CleanEnv;
+use moai_cli::state_root::{
+    classify_home, GO_STATE_RECEIPT, HOME_MARKER_SCHEMA, MOAI_DIR, NEW_GENERATION, NEW_MARKER,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1162,5 +1166,139 @@ fn unreadable_ac5_a_readable_object_without_tool_input_is_silent() {
             );
         }
         assert_eq!(receipt_words(&fx.receipt()), Vec::<String>::new(), "{name}");
+    }
+}
+
+// ---------------------------------------------------- SPEC-20261201-home-receipt-write-check
+
+/// Turns an empty temporary HOME into one shape of a generation.
+type Shape = fn(&TempHome);
+
+/// An `interrupted` HOME whose state folder holds the record of a move that did not finish: the
+/// interrupted shape in which a project can be registered, so the receipt write is reached.
+fn unfinished_move_record(home: &TempHome) {
+    let stamp = home
+        .path()
+        .join(MOAI_DIR)
+        .join("backups")
+        .join("20261113T150000Z");
+    fs::create_dir_all(&stamp).unwrap();
+    fs::write(stamp.join(GO_STATE_RECEIPT), r#"{"state":"applied"}"#).unwrap();
+}
+
+/// A `refuse` HOME that still has a state folder: its marker is from a newer build.
+fn newer_marker(home: &TempHome) {
+    let moai = home.path().join(MOAI_DIR);
+    fs::create_dir_all(&moai).unwrap();
+    let marker = serde_json::json!({"schema_version": HOME_MARKER_SCHEMA + 1,
+        "generation": NEW_GENERATION, "created_by": "test"});
+    fs::write(moai.join(NEW_MARKER), marker.to_string()).unwrap();
+}
+
+/// The four refused generations, each in a shape whose state folder takes a registered project.
+const REFUSED_HOMES: [(&str, Shape); 4] = [
+    ("go", TempHome::make_go_generation),
+    ("mixed", TempHome::make_mixed_generation),
+    ("interrupted", unfinished_move_record),
+    ("refuse", newer_marker),
+];
+
+/// A temporary HOME of `shape` with the project registered under it, judged as `generation`.
+fn registered_home(generation: &str, shape: Shape) -> TempHome {
+    let home = TempHome::new();
+    shape(&home);
+    fs::create_dir_all(registered_dir(home.path())).unwrap();
+    assert_eq!(classify_home(home.path()).generation, generation);
+    home
+}
+
+/// Every way the entry comes to append a failure receipt, as the name it is called by and its
+/// input: each input it cannot read under each name, another event's name under each name, and a
+/// session start with no ledger. `ledger_` is the start of every ledger reason word.
+fn receipt_triggers() -> Vec<(&'static str, Refused)> {
+    let mut triggers = Vec::new();
+    for name in NAMES {
+        triggers.extend(refused().into_iter().map(|case| (name, case)));
+        let other = if name == "session-context" {
+            "PreToolUse"
+        } else {
+            "SessionStart"
+        };
+        let mismatch = refused_input("another event", valid_input(other), "event_mismatch");
+        triggers.push((name, mismatch));
+    }
+    let no_ledger = refused_input("no ledger", valid_input("SessionStart"), "ledger_");
+    triggers.push(("session-context", no_ledger));
+    triggers
+}
+
+/// `moai hook <name>` run in `project` with a cleared environment and `home` as its HOME.
+fn hook_in(home: &TempHome, project: &Path, name: &str, stdin: &[u8]) -> Run {
+    finish(home.command(&["hook", name]).current_dir(project), stdin)
+}
+
+/// SPEC-20261201-home-receipt-write-check AC-1: on a refused HOME no failure reason changes
+/// anything under the HOME, and the one stderr line says why there is no receipt.
+#[test]
+fn a_refused_home_gets_no_entry_receipt() {
+    let fx = Fx::new(true, false);
+    let mut problems = Vec::new();
+    for (generation, shape) in REFUSED_HOMES {
+        let home = registered_home(generation, shape);
+        for (name, case) in receipt_triggers() {
+            let what = format!("{generation}, {name}, {}", case.what);
+            let before = home.snapshot();
+            let r = hook_in(&home, &fx.project, name, &case.input);
+            if r.code != 0 {
+                problems.push(format!("{what}: exit {}", r.code));
+            }
+            let reason = format!("moai hook {name}: {}", case.word);
+            let parts = [reason.as_str(), "no receipt", "Nothing was written."];
+            if r.stderr.lines().count() != 1 || !parts.iter().all(|p| r.stderr.contains(p)) {
+                problems.push(format!("{what}: stderr {:?}", r.stderr));
+            }
+            if home.snapshot() != before {
+                problems.push(format!("{what}: HOME changed"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// SPEC-20261201-home-receipt-write-check AC-2: a refused HOME changes neither the answer nor the
+/// exit code. Every failure reason exits 0 and prints what it prints on a HOME that passes, which
+/// for an input the two `PreToolUse` names cannot read is the deny object.
+#[test]
+fn a_refused_home_keeps_the_entry_answer() {
+    let fx = Fx::new(true, false);
+    let passing = registered_home("rust", TempHome::make_rust_generation);
+    let receipt = registered_dir(passing.path()).join(RECEIPT);
+    let expected: Vec<String> = receipt_triggers()
+        .into_iter()
+        .map(|(name, case)| {
+            let what = format!("passing, {name}, {}", case.what);
+            let _ = fs::remove_file(&receipt);
+            let r = hook_in(&passing, &fx.project, name, &case.input);
+            assert_eq!((r.code, r.stderr.as_str()), (0, ""), "{what}");
+            // The trigger is a real receipt reason: the passing HOME records it.
+            let words = receipt_words(&receipt);
+            assert!(
+                words.len() == 1 && words[0].starts_with(case.word),
+                "{what}: {words:?}"
+            );
+            if PRE_TOOL_USE.contains(&name) && case.word != "event_mismatch" {
+                assert_reason(name, case.word, &what, &r.stdout);
+            }
+            r.stdout
+        })
+        .collect();
+    for (generation, shape) in REFUSED_HOMES {
+        let home = registered_home(generation, shape);
+        for ((name, case), stdout) in receipt_triggers().into_iter().zip(&expected) {
+            let what = format!("{generation}, {name}, {}", case.what);
+            let r = hook_in(&home, &fx.project, name, &case.input);
+            assert_eq!(r.code, 0, "{what}: {}", r.stderr);
+            assert_eq!(&r.stdout, stdout, "{what}");
+        }
     }
 }
