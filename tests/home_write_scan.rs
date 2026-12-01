@@ -2633,6 +2633,48 @@ fn every_home_root_use_in_product_code_is_classified() {
     }
 }
 
+/// SPEC-20261201-install-probe-home AC-7: the install probe starts a program, so its process start
+/// is held by an entry whose reason names the temporary HOME and the test that checks it, and the
+/// scan of the checked-in sources reports no line for it.
+#[test]
+fn the_install_probe_process_start_is_held_by_its_entry() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(root, &root.join("src"), &mut files);
+    let tables = LaterRows {
+        calls: LATER_CALL_ROWS,
+        joins: LATER_JOIN_ROWS,
+        exceptions: HELPER_WRITE_EXCEPTIONS,
+    };
+    let own = RemainingRows {
+        resolvers: REMAINING_RESOLVER_CALLS,
+        calls: REMAINING_CALL_ROWS,
+        joins: REMAINING_JOIN_ROWS,
+        passes: REMAINING_PASS_ROWS,
+        non_home_joins: NON_HOME_JOINS,
+        process_starts: PROCESS_STARTS,
+        method_exceptions: METHOD_WRITE_EXCEPTIONS,
+    };
+    let (_, remaining) = full_repository_run(&files, ROWS, CALL_ROWS, tables, own, FLOOR);
+    let lines: Vec<&String> = remaining
+        .iter()
+        .filter(|line| line.contains("src/install.rs fn probe_args_env"))
+        .collect();
+    assert!(lines.is_empty(), "the scan still reports the probe: {lines:?}");
+    let entry = PROCESS_STARTS
+        .iter()
+        .find(|((file, function), _, _)| *file == "src/install.rs" && *function == "probe_args_env");
+    let Some((_, _, reason)) = entry else {
+        panic!("PROCESS_STARTS has no entry for fn probe_args_env of src/install.rs");
+    };
+    for word in [
+        "temporary HOME",
+        "a_found_program_gets_a_home_of_its_own_from_every_probe",
+    ] {
+        assert!(reason.contains(word), "the reason lacks `{word}`: {reason}");
+    }
+}
+
 /// SPEC-20261130-bundle-home-check AC-16: judged from the checked-in tables alone.
 #[test]
 fn bh_bundle_writers_are_entry_rows() {
