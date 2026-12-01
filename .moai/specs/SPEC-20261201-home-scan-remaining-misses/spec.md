@@ -147,4 +147,96 @@ NeXT `39beac6436` 의 `src/` 를 2026-12-01(UTC)에 글자 검색과 직접 읽�
 
 ## Result
 
-- 구현: not_run. 모든 검사는 not_run 이에요.
+두 번에 나눠 랜딩해요. 이번은 첫 랜딩(observe)이에요. 2026-12-01(UTC)에 통합 tip `729693d93d` 를 머지하고(머지 커밋 `7e0bca2b96`) join 표의 행 하나를 뺀 커밋 `1fe2174ff9` 에서 AC-1~AC-15 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸고 모두 exit 0 이었어요. 전환값 `REMAINING_RULES_ENFORCED` 는 꺼져 있고, `NEW_RULES_ENFORCED` 는 켜진 채, `LATER_RULES_ENFORCED` 는 꺼진 채예요. `src/` 는 바꾸지 않았고, 이 SPEC 말고 바꾼 파일은 `tests/home_write_scan.rs`, `tools/repo_scans.json`(스캔 설명에 문장 하나), `docs/guide/_inbox/SPEC-20261201-home-scan-remaining-misses.md` 예요.
+
+- AC-1: met — `a_method_write_in_a_read_function_is_reported` 1 passed.
+- AC-2: met — `a_method_write_reached_through_a_helper_is_paired_with_its_read_function` 1 passed.
+- AC-3: met — `a_method_write_exception_holds_only_its_named_pair` 1 passed.
+- AC-4: met — `a_process_start_reached_from_a_read_function_is_reported` 1 passed.
+- AC-5: met — `a_process_start_entry_holds_only_its_place_and_count` 1 passed.
+- AC-6: met — `a_listed_function_brought_in_by_a_glob_is_counted` 1 passed.
+- AC-7: met — `a_renamed_import_of_a_listed_function_is_reported` 1 passed.
+- AC-8: met — `a_state_folder_join_in_a_function_that_names_home_is_counted` 1 passed.
+- AC-9: met — `a_non_home_join_entry_holds_only_its_named_function_and_count` 1 passed.
+- AC-10: met — `a_state_folder_name_passed_beside_a_home_is_counted` 1 passed.
+- AC-11: met — `a_remaining_rule_use_is_held_by_its_own_table_alone` 1 passed.
+- AC-12: met — `a_resolver_of_a_remaining_table_is_listed_and_counted_apart` 1 passed.
+- AC-13: met — `home_write_scan` 대상 전체 36 passed, 0 skipped.
+- AC-14: met — `the_repository_run_judges_the_remaining_rules_with_their_switch` 1 passed.
+- AC-15: met — `every_home_root_use_in_product_code_is_classified` 1 passed, 출력은 `0 new-rule lines`, `0 later-rule lines`, `1 remaining-rule lines` 이고 그 한 줄은 `process start reached from Read functions: src/install.rs fn probe_args_env, reached by 4` 예요.
+- AC-16: not met — 전환 랜딩의 기준이에요. 테스트 `the_remaining_rules_fail_the_run_after_their_switch` 는 아직 쓰지 않았어요.
+
+### 고치기 전 실패
+
+RED 커밋 `28bbbcd6d3` 에서 대상 전체 36개를 돌려 새 테스트 13개가 단언에서 실패하고 23개가 통과했어요.
+
+### 뮤턴트
+
+`1fe2174ff9` 에서 하나씩 12개를 돌렸고, 모두 exit 100 이며 괄호에 적은 기준의 테스트가 실패했어요.
+
+- 본문의 메서드 쓰기 줄 끄기(AC-1).
+- 쌍을 따라갈 때 쓰는 함수의 호출자를 더하지 않기(AC-2).
+- 예외를 부르는 함수 전체로 넓히기(AC-3).
+- 새로 닿은 함수를 대기열에 넣지 않기(AC-4).
+- 수 비교 빼기(AC-5).
+- glob 모으기 끄기(AC-6).
+- 이름 바꾸기 줄 빼기(AC-7).
+- `home` 함수의 join 세기 끄기(AC-8).
+- HOME 이 아니라는 항목의 이유 없음 줄 끄기(AC-9).
+- 인자 전달 세기 끄기(AC-10).
+- 이전 규칙의 행도 이번 사용을 담게 하기(AC-11).
+- 전환값을 `true` 로 바꾸기(AC-14).
+
+뮤턴트를 12개까지로 해서 AC-12 의 테스트는 최종 head 에서 뮤턴트를 돌리지 않았어요. 앞선 head `e4ead18826` 에서는 목록 밖 `Resolver` 줄을 빼는 뮤턴트가 이 테스트를 실패시켰어요. 같은 head 에서 프로세스 시작(AC-4)의 뮤턴트가 한 번 살아남아, 호출 세 단계 아래의 경우를 더했고(`0110b4adf8`) 같은 뮤턴트가 테스트를 실패시켰어요.
+
+### 센 값
+
+`Read` 함수와 알림 줄은 통합 tip 머지 전에 센 값이에요.
+
+- 이전 규칙의 네 표에서 `Read` 로 분류한 함수는 92개예요. SPEC 의 측정 71개는 앞의 두 표만 센 값이고, 나머지 21개는 later 표에만 있어요. 이번 표까지 더하면 `e4ead18826` 에서 97개, `1fe2174ff9` 에서 96개예요.
+- 도우미 쓰기 예외 쌍은 9개예요.
+- 분류 전 이번 규칙의 줄은 27개였어요: glob 사용 5, 이름 바꾼 import 0, `home` 함수의 join 7, 인자 전달 4, 프로세스 시작 11, 메서드 쓰기 0.
+  - join 은 SPEC 이 약 9줄로 봤어요. `home_workdir.rs:488` 은 `FOLDER_NAMES` 에 없는 `WORKTREES_DIR` 를 join 하고, `leftovers_archive.rs:663` 의 함수는 `home` 이 나오지 않아요.
+  - 프로세스 시작은 약 10줄로 봤어요. 더 나온 것은 `card/precheck.rs` 의 `git` 이에요.
+  - 메서드 쓰기 0줄: 도우미 안의 메서드 쓰기 2곳은 기존 쌍(`export` 에서 `write`)이 이미 덮어요.
+- 분류하면서 새 `Read` 행(`heavy_slot.rs` 의 `of`)에서 `lane_env.rs` 의 `git` 에 새로 닿았고, `probe_args_env` 에 닿는 수는 3에서 4가 됐어요. 그래서 프로세스 시작은 12곳이고, 항목 11개와 알림 1줄이에요.
+- 분류 뒤 항목: `REMAINING_RESOLVER_CALLS` 1개(`src/home_routing/rules.rs` 의 `state_file`), 호출 표 6줄, join 표 5줄, 전달 표 4줄, `NON_HOME_JOINS` 수 2짜리 1개(`src/hook_latency.rs` 의 `measure_in`), `PROCESS_STARTS` 11개, `METHOD_WRITE_EXCEPTIONS` 0개.
+
+### 통합 tip 머지 뒤
+
+- `src/statusline/state.rs` 의 `find_project_root` join 행이 맞는 것이 없다는 새 줄 하나가 나왔어요. tip 의 커밋 `9395f5d9f3` 이 그 join 을 `home` 이 나오지 않는 함수의 클로저로 옮겼어요. 행을 빼서 join 표는 4줄이에요. 다른 새 줄은 없었어요.
+- 레지스트리 설명이 충돌해 tip 의 글을 두고 이 SPEC 의 문장을 뒤에 붙였어요.
+- `SPEC-20261130-bundle-home-check` 의 변경이 랜딩된 뒤의 tip 이에요. 그 변경으로 대상의 테스트 하나(`the_exception_class_is_refused_outside_the_named_functions`)가 빠지고 하나(`bh_bundle_writers_are_entry_rows`)가 더해졌어요.
+
+### D-8 과 남은 알림 1줄
+
+`probe_args_env` 는 런처나 후보 경로에 있는 파일을 그대로 시작해서, HOME 아래에 쓰지 않는다는 이유를 적을 수 없어요. 승인된 D-8 안에서 리더가 (A)로 정했어요(원장 노트 12012): 이 줄에는 항목을 두지 않고, 제품 작업은 별도 카드가 맡고, 첫 랜딩은 observe 이고, 전환은 그 작업 뒤에 해요.
+
+### Plan 순서와 달랐던 것
+
+Plan 0 단계는 `SPEC-20261201-home-scan-misses` 가 랜딩된 뒤에 시작한다고 적었어요. 리더 지시로 랜딩 전에 그 변경의 제출 head 위에서 시작했어요(원장 노트 11980). 요구사항, 기준, 결정은 바꾸지 않았어요.
+
+### 리뷰에서 볼 선택
+
+REQ-5 와 REQ-22 를 읽어, 이번 규칙의 표만 `Read` 로 분류한 함수가 부르는 쌍은 그 아래에 표준 라이브러리 쓰기만 있어도 메서드 쓰기 예외 목록에 담을 수 있게 했어요.
+
+### 못 보는 것과 넓게 보는 것
+
+모듈 문서의 "Not seen" 목록과 그 아래 문단에 적은 것 가운데 이번 규칙의 것이에요.
+
+- 프로세스 시작은 `Command` 라는 타입 이름으로 맞춰요. 같은 이름의 다른 타입도 세고, 다른 방식의 시작은 놓쳐요.
+- `.create` 는 `DirBuilder` 를 쓰는 함수에서 받는 값과 상관없이 세요.
+- 이번 SPEC 의 `Resolver` 목록 함수를 glob 으로 가져오면 세지 않아요.
+- 인자 전달은 인자의 마지막 단어로 판단하고, 꺾쇠 안의 쉼표도 인자를 나눠요.
+- 상태 폴더를 글 중간에만 적은 형식 문자열은 놓쳐요.
+- 프로세스 항목은 수만 보므로, `Read` 함수 하나가 빠지고 하나가 들어와도 조용해요.
+
+### 확인하지 않은 것
+
+- `PROCESS_STARTS` 11곳이 시작하는 프로그램(`git`, `df`)이 스스로 무엇을 쓰는지와, 사용자의 git 설정이 시작하는 프로그램은 확인하지 않았어요.
+- Linux 와 Windows 결과는 이 기록에 없어요.
+- 전환 랜딩의 기준(AC-16)은 돌리지 않았어요. 전환 조건(D-5)은 아직 채우지 않았어요. 알림 1줄이 남아 있고, 연속한 두 통합 tip 의 0줄과 전환을 정하는 리더의 기록된 결정이 없어요.
+
+### 테스트 시간
+
+통합 tip 머지 전의 저장소 테스트(`every_home_root_use_in_product_code_is_classified`)는 고치기 전 9.0초(`e6c1a5e751`, 대상 23 passed, `0 new-rule lines`, `0 later-rule lines`)였어요. `68ec65ab77` 와 `cc54e31b2d` 두 커밋 사이에 돌린 실행 세 번은 13.6~16.8초로 약 1.5~1.9배였어요. `e4ead18826` 의 AC-15 실행은 9.5초였고, 구현 중 가장 긴 실행은 27.4초였어요. 장비 부하를 맞추지 않아 늘어난 비율은 확정하지 않았어요.
