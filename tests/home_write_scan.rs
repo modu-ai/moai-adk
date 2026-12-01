@@ -134,6 +134,11 @@ type Named = (&'static str, &'static str);
 /// or reaches a write, and why the pair is no write on a HOME.
 type HelperException = (Named, Named, &'static str);
 
+/// An entry of the rules of SPEC-20261201-home-scan-remaining-misses that holds a count: a
+/// function, the count and why. A non-HOME join entry counts the home-function joins of the
+/// function; a process start entry counts the `Read` functions that reach it.
+type CountedEntry = (Named, usize, &'static str);
+
 /// The calls that resolve a HOME state folder: the module that must qualify the call and the
 /// function name.
 const ROOT_CALLS: [(&str, &str); 14] = [
@@ -1865,6 +1870,68 @@ fn repository_run(
     judge_lines(&lines, NEW_RULES_ENFORCED, LATER_RULES_ENFORCED)
 }
 
+/// Whether the lines of the rules of SPEC-20261201-home-scan-remaining-misses fail the run. Off
+/// until a recorded decision turns it on (its REQ-25, D-5): they are only printed (observe).
+const REMAINING_RULES_ENFORCED: bool = false;
+
+/// What the rules of SPEC-20261201-home-scan-remaining-misses are handed: their own resolver call
+/// list, tables and lists. No other rule reads them (its D-6).
+// @cc:later no rule reads these fields yet; the detector step of that SPEC reads them and removes
+// this allow.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Default)]
+struct RemainingRows<'a> {
+    /// The resolver call list: the functions whose uses only these rules count.
+    resolvers: &'a [Named],
+    /// The call table: the glob uses and the uses of a function of `resolvers`.
+    calls: &'a [Row],
+    /// The join table: the home-function joins.
+    joins: &'a [Row],
+    /// The pass table: the folder passes.
+    passes: &'a [Row],
+    /// The home-function joins that are on no HOME.
+    non_home_joins: &'a [CountedEntry],
+    /// The process start list.
+    process_starts: &'a [CountedEntry],
+    /// The method write exception list.
+    method_exceptions: &'a [HelperException],
+}
+
+/// The difference lines of the rules of SPEC-20261201-home-scan-remaining-misses. They are a
+/// collection of their own, apart from `Lines`, so no judgement of an earlier rule holds one.
+/// The rows and the later tables say which functions are classed `Read`.
+fn remaining_lines(
+    _files: &[(String, String)],
+    _rows: &[Row],
+    _call_rows: &[Row],
+    _later_rows: LaterRows,
+    _remaining: RemainingRows,
+) -> Vec<String> {
+    // @cc:later no detector yet: the next steps of that SPEC fill this.
+    Vec::new()
+}
+
+/// The run of the checked-in sources with the rules of SPEC-20261201-home-scan-remaining-misses:
+/// the answer of `repository_run`, with a failure that also holds the remaining lines when their
+/// switch is on, and then the remaining lines to print.
+fn full_repository_run(
+    files: &[(String, String)],
+    rows: &[Row],
+    call_rows: &[Row],
+    later: LaterRows,
+    remaining: RemainingRows,
+    floor: usize,
+) -> (Judged, Vec<String>) {
+    let (result, newer, later_observed) = repository_run(files, rows, call_rows, later, floor);
+    let lines = remaining_lines(files, rows, call_rows, later, remaining);
+    let (remaining_result, observed) = judge_run(&[], &lines, REMAINING_RULES_ENFORCED);
+    let failing: Vec<String> = [result, remaining_result]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+    ((judge(&failing), newer, later_observed), observed)
+}
+
 fn rust_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .unwrap()
@@ -1895,12 +1962,26 @@ fn every_home_root_use_in_product_code_is_classified() {
         joins: LATER_JOIN_ROWS,
         exceptions: HELPER_WRITE_EXCEPTIONS,
     };
-    let (result, newer, later) = repository_run(&files, ROWS, CALL_ROWS, tables, FLOOR);
-    for line in newer.iter().chain(&later) {
+    let own = RemainingRows {
+        resolvers: REMAINING_RESOLVER_CALLS,
+        calls: REMAINING_CALL_ROWS,
+        joins: REMAINING_JOIN_ROWS,
+        passes: REMAINING_PASS_ROWS,
+        non_home_joins: NON_HOME_JOINS,
+        process_starts: PROCESS_STARTS,
+        method_exceptions: METHOD_WRITE_EXCEPTIONS,
+    };
+    let ((result, newer, later), remaining) =
+        full_repository_run(&files, ROWS, CALL_ROWS, tables, own, FLOOR);
+    for line in newer.iter().chain(&later).chain(&remaining) {
         println!("home-write-scan observe: {line}");
     }
     println!("home-write-scan observe: {} new-rule lines", newer.len());
     println!("home-write-scan observe: {} later-rule lines", later.len());
+    println!(
+        "home-write-scan observe: {} remaining-rule lines",
+        remaining.len()
+    );
     if let Err(differences) = result {
         panic!("HOME root uses differ from the rows in tests/home_write_scan.rs:\n{differences}");
     }
@@ -3717,6 +3798,1229 @@ fn a_helper_write_exception_holds_only_its_named_pair() {
     }
 }
 
+/// The lines in name order: SPEC-20261201-home-scan-remaining-misses fixes the text of each line
+/// of its rules and not their order.
+fn sorted(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort();
+    lines
+}
+
+/// The sorted lines of the rules of that SPEC for planted sources under rows of the earlier table.
+fn remaining_for(files: &[(String, String)], rows: &[Row], own: RemainingRows) -> Vec<String> {
+    sorted(remaining_lines(files, rows, &[], LaterRows::default(), own))
+}
+
+/// Asserts the lines of the earlier, the newer and the later rules for planted sources under rows
+/// of the earlier table (its REQ-1).
+fn assert_other_rules(
+    files: &[(String, String)],
+    rows: &[Row],
+    earlier: &[String],
+    newer: &[String],
+    later: &[String],
+) {
+    let lines = differences(files, rows, &[], 0);
+    assert_eq!(lines.earlier, earlier, "earlier");
+    assert_eq!(lines.newer, newer, "newer");
+    assert_eq!(lines.later, later, "later");
+}
+
+/// The sorted lines of the rules of that SPEC with `table` in one row table at a time: the rows,
+/// the resolver call table, the two later tables and the three tables of those rules.
+fn in_each_table(files: &[(String, String)], table: &[Row]) -> [Vec<String>; 7] {
+    std::array::from_fn(|place| {
+        let mut tables: [&[Row]; 7] = [&[]; 7];
+        tables[place] = table;
+        let [rows, call_rows, later_calls, later_joins, calls, joins, passes] = tables;
+        let later = LaterRows {
+            calls: later_calls,
+            joins: later_joins,
+            ..LaterRows::default()
+        };
+        let own = RemainingRows {
+            calls,
+            joins,
+            passes,
+            ..RemainingRows::default()
+        };
+        sorted(remaining_lines(files, rows, call_rows, later, own))
+    })
+}
+
+/// The line of one method write in the body of a `Read` function of `src/demo.rs`.
+fn method_line(function: &str, method: &str) -> String {
+    format!("method write in a Read function: src/demo.rs fn {function} calls .{method}")
+}
+
+/// The line of one pair of those rules: a `Read` function and a function it calls that writes or
+/// reaches a write.
+fn remaining_pair(caller: Named, callee: Named) -> String {
+    format!(
+        "remaining helper write in a Read function: {} fn {} calls {} fn {}",
+        caller.0, caller.1, callee.0, callee.1
+    )
+}
+
+/// The line of a function that starts a process, with the count of `Read` functions that reach it.
+fn start_line(file: &str, function: &str, count: usize) -> String {
+    format!("process start reached from Read functions: {file} fn {function}, reached by {count}")
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-1: in a function that any row table classes `Read`,
+/// a call of a method of the method write list is one line, and `.create` is one in a body that
+/// names `DirBuilder`. A look-alike, a string, a comment, a test module and a function of another
+/// class are none.
+#[test]
+fn a_method_write_in_a_read_function_is_reported() {
+    // (function, statement, method)
+    let writes = [
+        ("m_write_all", "out.write_all(b\"\")", "write_all"),
+        ("m_write_fmt", "out.write_fmt(parts)", "write_fmt"),
+        ("m_set_len", "out.set_len(0)", "set_len"),
+        (
+            "m_set_permissions",
+            "out.set_permissions(mode)",
+            "set_permissions",
+        ),
+        ("m_persist", "temp.persist(p)", "persist"),
+        (
+            "m_persist_noclobber",
+            "temp.persist_noclobber(p)",
+            "persist_noclobber",
+        ),
+        ("m_save", "kept.save(p)", "save"),
+        ("m_open_with", "held.open_with(p, &wanted)", "open_with"),
+        ("m_create_dir", "held.create_dir(p)", "create_dir"),
+        (
+            "m_create_dir_all",
+            "held.create_dir_all(p)",
+            "create_dir_all",
+        ),
+        ("m_rename", "held.rename(p, &held, p)", "rename"),
+        ("m_remove_file", "held.remove_file(p)", "remove_file"),
+        ("m_remove_dir", "held.remove_dir(p)", "remove_dir"),
+        (
+            "m_remove_dir_all",
+            "held.remove_dir_all(p)",
+            "remove_dir_all",
+        ),
+    ];
+    let mut source: String = writes
+        .iter()
+        .map(|(function, statement, _)| format!("fn {function}(p: &Path) {{ {statement}; }}\n"))
+        .collect();
+    source.push_str(
+        r#"
+fn m_builder(p: &Path) { let mut builder = std::fs::DirBuilder::new(); builder.create(p); }
+fn m_chained(p: &Path) { std::fs::DirBuilder::new().recursive(true).create(p); }
+fn m_twice(p: &Path) { out.write_all(b""); out.write_all(b""); }
+// None of these.
+fn look_alike(p: &Path) { kept.save_all(p); out.write(b""); wanted.open(p); kept.write_area(p); builder.create(p); Self::rename(p); take(0..rename(p)); read(kept.save); }
+fn text(p: &Path) { let shown = "out.write_all(b) kept.save(p)"; /* temp.persist(p) */
+    // held.rename(p, p)
+}
+fn not_read(p: &Path) { out.write_all(b""); }
+#[cfg(test)]
+mod tests {
+    fn look_alike(p: &Path) { out.write_all(b""); }
+}
+"#,
+    );
+    let files = planted("src/demo.rs", &source);
+    let mut rows: Vec<Row> = writes
+        .iter()
+        .map(|write| write.0)
+        .chain(["m_builder", "m_chained", "m_twice", "look_alike", "text"])
+        .map(|function| read_row(function, 0))
+        .collect();
+    rows.push(("src/demo.rs", "not_read", 0, Class::WayOut, "why"));
+    // The newer rule keeps its lines for the builders and gains none.
+    let builders = [
+        write_line("m_builder", "DirBuilder"),
+        write_line("m_chained", "DirBuilder"),
+    ];
+    assert_other_rules(&files, &rows, &[], &builders, &[]);
+
+    let mut expected: Vec<String> = writes
+        .iter()
+        .map(|(function, _, method)| method_line(function, method))
+        .collect();
+    expected.extend([
+        method_line("m_builder", "create"),
+        method_line("m_chained", "create"),
+        method_line("m_twice", "write_all"),
+        method_line("m_twice", "write_all"),
+    ]);
+    assert_eq!(
+        remaining_for(&files, &rows, RemainingRows::default()),
+        sorted(expected)
+    );
+
+    // `Read` in any row table, and in no other class.
+    let files = planted(
+        "src/demo.rs",
+        "fn show(p: &Path) { out.write_all(b\"\"); }\n",
+    );
+    for (place, lines) in in_each_table(&files, &[read_row("show", 0)])
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(lines, [method_line("show", "write_all")], "table {place}");
+    }
+    let way_out = [("src/demo.rs", "show", 0, Class::WayOut, "why")];
+    for lines in in_each_table(&files, &way_out) {
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-2: a `Read` function that calls a function holding
+/// or reaching a method write is one pair line, one or two calls above the write. A pair the helper
+/// write rule already has, a helper that only reads, a value and a method call are none.
+#[test]
+fn a_method_write_reached_through_a_helper_is_paired_with_its_read_function() {
+    let demo = r#"
+use crate::store::save_to;
+fn imported(p: &Path) { save_to(p); }
+fn one_level(p: &Path) { store::save_to(p); }
+fn two_levels(p: &Path) { relay(p); }
+fn relay(p: &Path) { crate::store::save_to(p); }
+fn std_pair(p: &Path) { std_put(p); }
+fn std_put(p: &Path) { fs::write(p, b""); }
+fn both_kinds(p: &Path) { mixed(p); }
+fn mixed(p: &Path) { fs::write(p, b""); crate::store::save_to(p); }
+fn reads(p: &Path) { load(p); }
+fn load(p: &Path) { fs::read(p); }
+fn by_value(p: Option<&Path>) { p.map(save_to); }
+fn as_method(s: &Kept, p: &Path) { s.save_to(p); }
+fn not_read(p: &Path) { store::save_to(p); }
+"#;
+    let store =
+        "pub fn save_to(p: &Path) { let mut out = File::open(p)?; out.write_all(b\"\"); }\n";
+    let files = vec![
+        ("src/demo.rs".to_string(), demo.to_string()),
+        ("src/store.rs".to_string(), store.to_string()),
+    ];
+    let rows: Vec<Row> = [
+        "imported",
+        "one_level",
+        "two_levels",
+        "std_pair",
+        "both_kinds",
+        "reads",
+        "by_value",
+        "as_method",
+    ]
+    .into_iter()
+    .map(|function| read_row(function, 0))
+    .collect();
+    const DEMO: &str = "src/demo.rs";
+    // The two pairs of the standard-library writes stay lines of the helper write rule.
+    let later = [
+        helper_line((DEMO, "both_kinds"), (DEMO, "mixed")),
+        helper_line((DEMO, "std_pair"), (DEMO, "std_put")),
+    ];
+    assert_other_rules(&files, &rows, &[], &[], &later);
+
+    const SAVE: Named = ("src/store.rs", "save_to");
+    assert_eq!(
+        remaining_for(&files, &rows, RemainingRows::default()),
+        sorted(vec![
+            remaining_pair((DEMO, "imported"), SAVE),
+            remaining_pair((DEMO, "one_level"), SAVE),
+            remaining_pair((DEMO, "two_levels"), (DEMO, "relay")),
+        ])
+    );
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-3: a method write exception with a reason keeps the
+/// line of its own pair away, a body line being the pair of a function with itself. An entry with
+/// no reason, and one that matches nothing found, is one line.
+#[test]
+fn a_method_write_exception_holds_only_its_named_pair() {
+    const SHOW: Named = ("src/demo.rs", "show");
+    const LIST: Named = ("src/demo.rs", "list");
+    const PUT: Named = ("src/demo.rs", "put");
+    const STD: Named = ("src/demo.rs", "std_put");
+    let files = planted(
+        "src/demo.rs",
+        "fn show(p: &Path) { sink.write_all(b\"\"); put(p); }\n\
+         fn list(p: &Path) { put(p); std_put(p); }\n\
+         fn put(p: &Path) { sink.write_all(b\"\"); }\n\
+         fn std_put(p: &Path) { fs::write(p, b\"\"); }\n",
+    );
+    let rows = [read_row("show", 0), read_row("list", 0)];
+    assert_other_rules(&files, &rows, &[], &[], &[helper_line(LIST, STD)]);
+    let run = |method_exceptions: &[HelperException]| {
+        let own = RemainingRows {
+            method_exceptions,
+            ..RemainingRows::default()
+        };
+        remaining_for(&files, &rows, own)
+    };
+    let body = method_line("show", "write_all");
+    let list_put = remaining_pair(LIST, PUT);
+    let show_put = remaining_pair(SHOW, PUT);
+    assert_eq!(
+        run(&[]),
+        sorted(vec![body.clone(), list_put.clone(), show_put.clone()])
+    );
+
+    // An entry holds its own pair alone.
+    assert_eq!(
+        run(&[(SHOW, SHOW, "why")]),
+        sorted(vec![list_put.clone(), show_put])
+    );
+    assert_eq!(run(&[(SHOW, PUT, "why")]), sorted(vec![body, list_put]));
+    let held = [(SHOW, SHOW, "why"), (LIST, PUT, "why"), (SHOW, PUT, "why")];
+    let lines = run(&held);
+    assert!(lines.is_empty(), "{lines:?}");
+
+    // An empty reason: the entry is the one line of its pair.
+    let faulty = |fault: &str, caller: Named, callee: Named| {
+        format!(
+            "method write exception {fault}: {} fn {} calls {} fn {}",
+            caller.0, caller.1, callee.0, callee.1
+        )
+    };
+    for (place, &(caller, callee, _)) in held.iter().enumerate() {
+        let mut entries = held;
+        entries[place].2 = "";
+        assert_eq!(run(&entries), [faulty("with no reason", caller, callee)]);
+    }
+
+    // An entry that matches nothing found: no such write or call, a function that is no `Read`
+    // one, a pair of the helper write rule, and another file. With no reason it is one line too.
+    for (caller, callee, reason) in [
+        (LIST, LIST, "why"),
+        (SHOW, LIST, "why"),
+        (PUT, PUT, "why"),
+        (LIST, STD, "why"),
+        (("src/other.rs", "show"), PUT, "why"),
+        (SHOW, ("src/other.rs", "put"), "why"),
+        (LIST, LIST, ""),
+    ] {
+        let mut entries = held.to_vec();
+        entries.push((caller, callee, reason));
+        assert_eq!(
+            run(&entries),
+            [faulty("matching nothing found", caller, callee)]
+        );
+    }
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-4: a function that calls `Command::new`, a `Read`
+/// function itself or one it reaches, is one line with the count of `Read` functions that reach it.
+#[test]
+fn a_process_start_reached_from_a_read_function_is_reported() {
+    let demo = r#"
+fn direct() { Command::new("git"); }
+fn above_direct() { direct(); }
+fn via_one() { helper(); }
+fn via_two() { relay(); helper(); }
+fn relay() { helper(); }
+fn helper() { std::process::Command::new("git").arg("x"); }
+fn shared_a() { tool(); }
+fn shared_b() { tool(); }
+fn shared_c() { tool(); }
+fn tool() { process::Command::new("df"); }
+fn across() { crate::spawner::run(); }
+fn spin() { turn(); }
+fn turn() { spin(); Command::new("ps"); }
+// None of these.
+fn look_alike() { OtherCommand::new(); Command::default(); store.new(); builder::new(); Command::new_session(); Commands::new(); }
+fn text() { let shown = "Command::new(x)"; /* Command::new(y) */ }
+fn not_reached() { Command::new("x"); }
+#[cfg(test)]
+mod tests {
+    fn look_alike() { Command::new("t"); }
+}
+"#;
+    let spawner = "pub fn run() { Command::new(\"git\"); }\n";
+    let files = vec![
+        ("src/demo.rs".to_string(), demo.to_string()),
+        ("src/spawner.rs".to_string(), spawner.to_string()),
+    ];
+    let rows: Vec<Row> = [
+        "direct",
+        "above_direct",
+        "via_one",
+        "via_two",
+        "shared_a",
+        "shared_b",
+        "shared_c",
+        "across",
+        "spin",
+        "look_alike",
+        "text",
+    ]
+    .into_iter()
+    .map(|function| read_row(function, 0))
+    .collect();
+    assert_other_rules(&files, &rows, &[], &[], &[]);
+    assert_eq!(
+        remaining_for(&files, &rows, RemainingRows::default()),
+        sorted(vec![
+            start_line("src/demo.rs", "direct", 2),
+            start_line("src/demo.rs", "helper", 2),
+            start_line("src/demo.rs", "tool", 3),
+            start_line("src/demo.rs", "turn", 1),
+            start_line("src/spawner.rs", "run", 1),
+        ])
+    );
+
+    // `Read` in any row table, and in no other class.
+    let files = planted("src/demo.rs", "fn show() { Command::new(\"git\"); }\n");
+    for (place, lines) in in_each_table(&files, &[read_row("show", 0)])
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            lines,
+            [start_line("src/demo.rs", "show", 1)],
+            "table {place}"
+        );
+    }
+    let way_out = [("src/demo.rs", "show", 0, Class::WayOut, "why")];
+    for lines in in_each_table(&files, &way_out) {
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-5: a process start entry with a reason holds the
+/// function it names with the count it names. Another count and an empty reason leave the line of
+/// the function; an entry that matches no found function is a line of its own.
+#[test]
+fn a_process_start_entry_holds_only_its_place_and_count() {
+    const RUN: Named = ("src/demo.rs", "run");
+    const SHOW: Named = ("src/demo.rs", "show");
+    const IDLE: Named = ("src/demo.rs", "idle");
+    let source = "fn show() { run(); }\nfn list() { run(); }\n\
+                  fn run() { Command::new(\"git\"); }\nfn idle() { Command::new(\"df\"); }\n";
+    let files = planted("src/demo.rs", source);
+    let rows = [read_row("show", 0), read_row("list", 0)];
+    assert_other_rules(&files, &rows, &[], &[], &[]);
+    let judged = |process_starts: &[CountedEntry]| {
+        let own = RemainingRows {
+            process_starts,
+            ..RemainingRows::default()
+        };
+        remaining_for(&files, &rows, own)
+    };
+    let found = start_line("src/demo.rs", "run", 2);
+    assert_eq!(judged(&[]), std::slice::from_ref(&found));
+    let lines = judged(&[(RUN, 2, "why")]);
+    assert!(lines.is_empty(), "{lines:?}");
+    for entry in [
+        (RUN, 0, "why"),
+        (RUN, 1, "why"),
+        (RUN, 3, "why"),
+        (RUN, 2, ""),
+    ] {
+        assert_eq!(judged(&[entry]), std::slice::from_ref(&found), "{entry:?}");
+    }
+
+    // A function that starts no process, another file, a function no `Read` one reaches and a
+    // function that is not there.
+    let unmatched = |named: Named, count: usize| {
+        format!(
+            "process start entry matching no function: {} fn {}, reached by {count}",
+            named.0, named.1
+        )
+    };
+    let other = ("src/other.rs", "run");
+    for (named, count, reason) in [
+        (SHOW, 2, "why"),
+        (other, 2, "why"),
+        (IDLE, 1, "why"),
+        (IDLE, 0, "why"),
+        (("src/demo.rs", "gone"), 1, ""),
+    ] {
+        assert_eq!(
+            judged(&[(RUN, 2, "why"), (named, count, reason)]),
+            [unmatched(named, count)]
+        );
+    }
+    assert_eq!(
+        judged(&[(other, 2, "why")]),
+        sorted(vec![found, unmatched(other, 2)])
+    );
+
+    // A further `Read` caller changes the count, so the entry no longer holds the function.
+    let files = planted("src/demo.rs", &format!("{source}fn extra() {{ run(); }}\n"));
+    let rows = [
+        read_row("show", 0),
+        read_row("list", 0),
+        read_row("extra", 0),
+    ];
+    let own = RemainingRows {
+        process_starts: &[(RUN, 2, "why")],
+        ..RemainingRows::default()
+    };
+    assert_eq!(
+        remaining_for(&files, &rows, own),
+        [start_line("src/demo.rs", "run", 3)]
+    );
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-6: under a glob import of a module that holds a
+/// listed function, of the parent module or another, every use a bare import would count is one use
+/// of these rules. A file that defines the name, a local value, a method, text and a test module
+/// are none, and neither is a use the newer rule counts under a bare import.
+#[test]
+fn a_listed_function_brought_in_by_a_glob_is_counted() {
+    let demo = r#"
+use crate::user_assets::*;
+use crate::ledger::*;
+use crate::{apply::*, tidy};
+fn called(h: &Path) { lock_path(h); }
+fn twice(h: &Path) { journal_path(h); guard_path(h); }
+fn passed(h: Option<&Path>) { h.map(manifest_path); }
+fn returned() -> Pick { return lock_path; }
+fn ledger_call(h: &Path) { ledger_path(h, "x"); }
+fn receipt(h: &Path) { receipt_path(h, "x"); }
+// None of these.
+fn local(h: &Path) { let lock_path = h.join("x"); read(lock_path); }
+fn method(h: &Home) { h.lock_path(); }
+fn text() { let shown = "lock_path(h)"; /* lock_path(h) */ }
+#[cfg(test)]
+mod tests {
+    fn fixture(h: &Path) { lock_path(h); }
+}
+"#;
+    let rules = "use super::*;\nfn plan(h: &Path) { state_root(h); }\n";
+    let own_name = "use crate::user_assets::*;\n\
+                    fn lock_path(h: &Path) -> PathBuf { h.into() }\n\
+                    fn calls(h: &Path) { lock_path(h); }\n";
+    let both = "use crate::user_assets::lock_path;\nuse crate::user_assets::*;\n\
+                fn both(h: &Path) { lock_path(h); }\n";
+    let test_glob = "fn outside(h: &Path) { lock_path(h); }\n#[cfg(test)]\nmod tests {\n    \
+                     use crate::user_assets::*;\n    fn inside(h: &Path) { lock_path(h); }\n}\n";
+    let unlisted = "use crate::other::*;\nfn unlisted(h: &Path) { lock_path(h); }\n";
+    let files: Vec<(String, String)> = [
+        ("src/both.rs", both),
+        ("src/demo.rs", demo),
+        ("src/home_routing/rules.rs", rules),
+        ("src/own.rs", own_name),
+        ("src/test_glob.rs", test_glob),
+        ("src/unlisted.rs", unlisted),
+    ]
+    .into_iter()
+    .map(|(file, source)| (file.to_string(), source.to_string()))
+    .collect();
+    let imported = unlisted_calls("src/both.rs", &["both"]);
+    assert_other_rules(&files, &[], &[], &imported, &[]);
+
+    let kind = "remaining resolver call";
+    let mut expected = unlisted_later(
+        kind,
+        "src/demo.rs",
+        &[
+            "called",
+            "ledger_call",
+            "passed",
+            "receipt",
+            "returned",
+            "twice",
+            "twice",
+        ],
+    );
+    expected.extend(unlisted_later(kind, "src/home_routing/rules.rs", &["plan"]));
+    assert_eq!(
+        remaining_for(&files, &[], RemainingRows::default()),
+        sorted(expected)
+    );
+
+    // The call table of these rules holds the glob uses, each with its count.
+    let line = |function, count| read_row(function, count);
+    let plan = |count| {
+        (
+            "src/home_routing/rules.rs",
+            "plan",
+            count,
+            Class::Read,
+            "reads only",
+        )
+    };
+    let table = |twice, planned| {
+        [
+            line("called", 1),
+            line("ledger_call", 1),
+            line("passed", 1),
+            line("receipt", 1),
+            line("returned", 1),
+            line("twice", twice),
+            plan(planned),
+        ]
+    };
+    let held = |calls: &[Row]| {
+        let own = RemainingRows {
+            calls,
+            ..RemainingRows::default()
+        };
+        remaining_for(&files, &[], own)
+    };
+    let lines = held(&table(2, 1));
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(
+        held(&table(1, 2)),
+        sorted(vec![
+            "unlisted remaining resolver call in src/demo.rs fn twice".to_string(),
+            "listed remaining resolver call not found in src/home_routing/rules.rs fn plan"
+                .to_string(),
+        ])
+    );
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-7: a listed function, a module that holds one and
+/// the `self` of a group, brought in under another name, are one line each with the file and the
+/// declared path. An import under `_`, an unlisted name and a module that holds none are no line.
+#[test]
+fn a_renamed_import_of_a_listed_function_is_reported() {
+    const LIST: &[Named] = &[("src/demo/rules.rs", "state_file")];
+    let source = r#"
+use crate::user_assets::lock_path as guard;
+use crate::apply::receipt_path as place;
+use crate::home_root::dir as root_dir;
+use crate::user_assets as assets;
+use crate::home_root::{self as roots, MOAI_DIR as FOLDER};
+use crate::{tidy::{self as cleaner}};
+use super::key_vault::vault_dir as vaults;
+use crate::demo::rules::state_file as chosen;
+pub use crate::ledger::ledger_path as where_it_is;
+fn inside() { use crate::layout::switched_dir as moved; }
+// None of these.
+use std::io::Write as _;
+use crate::apply::Extension as _;
+use crate::user_assets::{other as renamed_other};
+use crate::check_flaky::ledger_path as flaky;
+use crate::tidy::apply as tidy_apply;
+use crate::session as sessions;
+use std::fs::write as put;
+use crate::user_assets::journal_path;
+fn text() { let shown = "use crate::user_assets::lock_path as x;"; /* use crate::apply as y; */ }
+#[cfg(test)]
+mod tests {
+    use crate::user_assets::lock_path as fixture;
+}
+"#;
+    let files = planted("src/demo.rs", source);
+    // The earlier bare import rule still names the two functions of its own calls.
+    let bare = [
+        "bare import of a HOME root function in src/demo.rs: home_root::dir".to_string(),
+        "bare import of a HOME root function in src/demo.rs: layout::switched_dir".to_string(),
+    ];
+    assert_other_rules(&files, &[], &bare, &[], &[]);
+
+    let renamed =
+        |(path, alias): (&str, &str)| format!("renamed import in src/demo.rs: {path} as {alias}");
+    let always = [
+        ("crate::user_assets::lock_path", "guard"),
+        ("crate::apply::receipt_path", "place"),
+        ("crate::home_root::dir", "root_dir"),
+        ("crate::user_assets", "assets"),
+        ("crate::home_root", "roots"),
+        ("crate::tidy", "cleaner"),
+        ("super::key_vault::vault_dir", "vaults"),
+        ("crate::ledger::ledger_path", "where_it_is"),
+        ("crate::layout::switched_dir", "moved"),
+    ];
+    let mut expected: Vec<String> = always.into_iter().map(renamed).collect();
+    expected.push(renamed(("crate::demo::rules::state_file", "chosen")));
+    let own = RemainingRows {
+        resolvers: LIST,
+        ..RemainingRows::default()
+    };
+    assert_eq!(remaining_for(&files, &[], own), sorted(expected));
+    // A function of the list of these rules counts only while the list holds it.
+    assert_eq!(
+        remaining_for(&files, &[], RemainingRows::default()),
+        sorted(always.into_iter().map(renamed).collect())
+    );
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-8: a state folder, by name or by string, joined in
+/// a function whose signature or body holds a word or a string with `home`, is one home-function
+/// join when no other rule counts the join.
+#[test]
+fn a_state_folder_join_in_a_function_that_names_home_is_counted() {
+    let state = moai_cli::state_root::MOAI_DIR;
+    let source = format!(
+        r#"
+const LOCAL: &str = "{state}";
+const NOTE: &str = "home";
+fn param(home: &Path, root: &Path) {{ root.join(MOAI_DIR); }}
+fn body(root: &Path) {{ let kept = home_of(); root.join("{state}"); }}
+fn text_home(root: &Path) {{ let value = var("HOME"); root.join("{state}/cache"); }}
+fn upper(root: &Path, x: &HomeDirs) {{ root.join("{state}"); }}
+fn named_constant(root: &Path) {{ root.join(HOME_STATE_DIR); }}
+fn go_home(root: &Path) {{ root.join(MOAI_DIR); }}
+fn chain(home: &str) {{ Path::new(home).as_ref().join(MOAI_DIR); }}
+fn twice(home: &Path, a: &Path) {{ a.join(MOAI_DIR); a.join("{state}"); }}
+fn multi(root: &Path, user_home: &Path) {{
+    root
+        .join(
+            "{state}",
+        );
+}}
+// None of these; the word in this comment is home.
+fn plain(root: &Path) {{ root.join(MOAI_DIR); }}
+fn comment_only(root: &Path) {{ /* home */ root.join(MOAI_DIR); }}
+fn look_alike(home: &Path, root: &Path) {{ root.join("{state}-backup"); root.join("x"); root.push(MOAI_DIR); }}
+fn earlier(home: &Path) {{ home.join(MOAI_DIR); }}
+fn called(home: &str) {{ Path::new(home).join(MOAI_DIR); }}
+fn aliased(home: &Path) {{ home.join(LOCAL); }}
+fn text(home: &Path) {{ let shown = "root.join(MOAI_DIR)"; }}
+#[cfg(test)]
+mod tests {{
+    fn plain(home: &Path, root: &Path) {{ root.join(MOAI_DIR); }}
+}}
+"#
+    );
+    let files = planted("src/demo.rs", &source);
+    // The joins the other rules count stay theirs.
+    assert_other_rules(
+        &files,
+        &[],
+        &["unlisted HOME root use in src/demo.rs fn earlier".to_string()],
+        &["unlisted call-result join in src/demo.rs fn called".to_string()],
+        &unlisted_later("state folder alias join", "src/demo.rs", &["aliased"]),
+    );
+    assert_eq!(
+        remaining_for(&files, &[], RemainingRows::default()),
+        unlisted_later(
+            "home-function join",
+            "src/demo.rs",
+            &[
+                "body",
+                "chain",
+                "go_home",
+                "multi",
+                "named_constant",
+                "param",
+                "text_home",
+                "twice",
+                "twice",
+                "upper",
+            ]
+        )
+    );
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-9: a non-HOME join entry holds as many
+/// home-function joins of its function as it says, beside the lines of the join table, and needs a
+/// reason.
+#[test]
+fn a_non_home_join_entry_holds_only_its_named_function_and_count() {
+    const ONE: Named = ("src/demo.rs", "one");
+    const TWO: Named = ("src/demo.rs", "two");
+    let state = moai_cli::state_root::MOAI_DIR;
+    let source = format!(
+        "fn one(home: &Path, root: &Path) {{ root.join(MOAI_DIR); }}\n\
+         fn two(home: &Path, root: &Path) {{ root.join(MOAI_DIR); root.join(\"{state}\"); }}\n"
+    );
+    let files = planted("src/demo.rs", &source);
+    assert_other_rules(&files, &[], &[], &[], &[]);
+    let judged = |non_home_joins: &[CountedEntry], joins: &[Row]| {
+        let own = RemainingRows {
+            non_home_joins,
+            joins,
+            ..RemainingRows::default()
+        };
+        remaining_for(&files, &[], own)
+    };
+    let unlisted =
+        |functions: &[&str]| unlisted_later("home-function join", "src/demo.rs", functions);
+    let missing = |file: &str, function: &str| {
+        format!("listed home-function join not found in {file} fn {function}")
+    };
+    assert_eq!(judged(&[], &[]), unlisted(&["one", "two", "two"]));
+    assert_eq!(judged(&[(ONE, 1, "why")], &[]), unlisted(&["two", "two"]));
+    assert_eq!(judged(&[(TWO, 2, "why")], &[]), unlisted(&["one"]));
+    assert_eq!(judged(&[(TWO, 1, "why")], &[]), unlisted(&["one", "two"]));
+    let held = [(ONE, 1, "why"), (TWO, 2, "why")];
+    let lines = judged(&held, &[]);
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(
+        judged(&[(ONE, 1, "why"), (TWO, 3, "why")], &[]),
+        [missing("src/demo.rs", "two")]
+    );
+    let elsewhere = ("src/other.rs", "one");
+    let mut expected = unlisted(&["one"]);
+    expected.push(missing("src/other.rs", "one"));
+    assert_eq!(
+        judged(&[(elsewhere, 1, "why"), (TWO, 2, "why")], &[]),
+        sorted(expected)
+    );
+
+    // The entries and the lines of the join table hold the sum.
+    let table = [read_row("two", 1)];
+    let lines = judged(&[(ONE, 1, "why"), (TWO, 1, "why")], &table);
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(judged(&held, &table), [missing("src/demo.rs", "two")]);
+
+    assert_eq!(
+        judged(&[(ONE, 1, ""), (TWO, 2, "why")], &[]),
+        ["non-HOME join entry with no reason: src/demo.rs fn one"]
+    );
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-10: a call by path or bare name that passes a value
+/// whose last name holds `home` beside a state folder constant, string or `format!`, direct or
+/// bound by `let`, is one folder pass. A project root, a method, a macro and text are none.
+#[test]
+fn a_state_folder_name_passed_beside_a_home_is_counted() {
+    let state = moai_cli::state_root::MOAI_DIR;
+    let source = format!(
+        r#"
+fn constant(home: &Path) {{ keep(home, MOAI_DIR); }}
+fn qualified(user_home: &Path) {{ crate::store::keep(&user_home, crate::MOAI_DIR); }}
+fn old_constant(home: &Path) {{ keep(HOME_STATE_DIR, home); }}
+fn literal(x: &Env) {{ keep(&x.home, "{state}"); }}
+fn below(canonical_home: &Path) {{ keep(canonical_home, "{state}/cache"); }}
+fn captured(home: &Path) {{ keep(home, &format!("{{MOAI_DIR}}/cache")); }}
+fn spelled(home: &Path, n: &str) {{ keep(home, format!("{state}/{{n}}")); }}
+fn handed(home: &Path) {{ keep(home, format!("{{}}/cache", MOAI_DIR)); }}
+fn bound(home: &Path, n: &str) {{ let target = format!("{state}/{{n}}"); keep(home, &target); }}
+fn wrapped(home: &Path) {{
+    let target = format!(
+        "{{MOAI_DIR}}/cache",
+    );
+    crate::store::keep(
+        home,
+        &target,
+    );
+}}
+fn twice(home: &Path) {{ keep(home, MOAI_DIR); keep(home, MOAI_DIR); }}
+fn turbofish(home: &Path) {{ keep::<u8>(home, MOAI_DIR); }}
+// None of these.
+fn project(root: &Path) {{ keep(root, MOAI_DIR); }}
+fn member(home: &Env) {{ keep(home.root, MOAI_DIR); }}
+fn method(s: &Kept, home: &Path) {{ s.keep(home, MOAI_DIR); }}
+fn joined(home: &Path) {{ home.join(MOAI_DIR); }}
+fn one_argument(home: &Path) {{ keep(home.join(MOAI_DIR)); }}
+fn macros(home: &Path) {{ println!(home, MOAI_DIR); assert_eq!(home, MOAI_DIR); }}
+fn look_alike(home: &Path) {{ keep(home, "{state}-backup"); keep(home, "x"); }}
+fn plain_let(home: &Path) {{ let kept = MOAI_DIR; keep(home, kept); }}
+fn other_format(home: &Path, n: &str) {{ let target = format!("x/{{n}}"); keep(home, target); }}
+fn of_another(home: &Path) {{ keep(home, target); }}
+fn tuple(home: &Path) {{ let pair = (home, MOAI_DIR); }}
+fn text(home: &Path) {{ let shown = "keep(home, MOAI_DIR)"; /* keep(home, MOAI_DIR) */ }}
+#[cfg(test)]
+mod tests {{
+    fn constant(home: &Path) {{ keep(home, MOAI_DIR); }}
+}}
+"#
+    );
+    let files = planted("src/demo.rs", &source);
+    let joins = [
+        "unlisted HOME root use in src/demo.rs fn joined".to_string(),
+        "unlisted HOME root use in src/demo.rs fn one_argument".to_string(),
+    ];
+    assert_other_rules(&files, &[], &joins, &[], &[]);
+
+    let kind = "state folder pass";
+    let expected = unlisted_later(
+        kind,
+        "src/demo.rs",
+        &[
+            "below",
+            "bound",
+            "captured",
+            "constant",
+            "handed",
+            "literal",
+            "old_constant",
+            "qualified",
+            "spelled",
+            "turbofish",
+            "twice",
+            "twice",
+            "wrapped",
+        ],
+    );
+    assert_eq!(
+        remaining_for(&files, &[], RemainingRows::default()),
+        expected
+    );
+
+    // The pass table holds each use.
+    let passes = [
+        read_row("constant", 1),
+        read_row("twice", 1),
+        read_row("project", 1),
+    ];
+    let own = RemainingRows {
+        passes: &passes,
+        ..RemainingRows::default()
+    };
+    let mut left: Vec<String> = expected
+        .into_iter()
+        .filter(|line| !line.ends_with("fn constant") && !line.ends_with("fn twice"))
+        .collect();
+    left.extend(unlisted_later(kind, "src/demo.rs", &["twice"]));
+    left.push("listed state folder pass not found in src/demo.rs fn project".to_string());
+    assert_eq!(remaining_for(&files, &[], own), sorted(left));
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-11: a use of these rules is held by a line of their
+/// own tables and by nothing else, under the class rules of the rows; no line of another rule
+/// moves; and every write of a function that only these tables class `Read` is a line of theirs.
+#[test]
+fn a_remaining_rule_use_is_held_by_its_own_table_alone() {
+    const CALL: &str = "remaining resolver call";
+    const JOIN: &str = "home-function join";
+    const PASS: &str = "state folder pass";
+    let source = r#"
+use crate::user_assets::*;
+fn gate(h: &Path) { home_write::check(h)?; }
+fn globbed(h: &Path) { lock_path(h); }
+fn joined(home: &Path, root: &Path) { root.join(MOAI_DIR); }
+fn passed(home: &Path) { keep(home, MOAI_DIR); }
+"#;
+    let files = planted("src/demo.rs", source);
+    let unlisted =
+        |kind: &str, function: &str| format!("unlisted {kind} in src/demo.rs fn {function}");
+    let missing = |kind: &str, function: &str| {
+        format!("listed {kind} not found in src/demo.rs fn {function}")
+    };
+    let all = sorted(vec![
+        unlisted(CALL, "globbed"),
+        unlisted(JOIN, "joined"),
+        unlisted(PASS, "passed"),
+    ]);
+    // The lines of the other rules come first. No planted use is one of theirs, and a line of an
+    // earlier table holds none of these uses: it is a line of its own rule.
+    assert_other_rules(&files, &[], &[], &[], &[]);
+    let rows = [
+        read_row("globbed", 1),
+        read_row("joined", 1),
+        read_row("passed", 1),
+    ];
+    let functions = ["globbed", "joined", "passed"];
+    let not_found = |kind: &str| functions.map(|function| missing(kind, function));
+    assert_eq!(
+        differences(&files, &rows, &[], 0).earlier,
+        not_found("HOME root use")
+    );
+    assert_eq!(
+        differences(&files, &[], &rows, 0).newer,
+        not_found("resolver call")
+    );
+    let later = LaterRows {
+        calls: &rows,
+        ..LaterRows::default()
+    };
+    assert_eq!(
+        differences_with(&files, &[], &[], later, 0, true).later,
+        not_found("later resolver call")
+    );
+    // The sources of the last part: a function that writes, with a helper that writes.
+    const SHOW: Named = ("src/demo.rs", "show");
+    const PUT: Named = ("src/demo.rs", "put");
+    let writes = planted(
+        "src/demo.rs",
+        "fn show(p: &Path) { fs::write(p, b\"\"); sink.write_all(b\"\"); put(p); }\n\
+         fn put(p: &Path) { fs::remove_file(p); }\n",
+    );
+    let show = [read_row("show", 0)];
+    assert_other_rules(&writes, &[], &[], &[], &[]);
+    assert_other_rules(
+        &writes,
+        &show,
+        &[],
+        &[write_line("show", "fs::write")],
+        &[helper_line(SHOW, PUT)],
+    );
+
+    assert_eq!(remaining_for(&files, &[], RemainingRows::default()), all);
+
+    let globbed = [read_row("globbed", 1)];
+    let joined = [read_row("joined", 1)];
+    let passed = [read_row("passed", 1)];
+    let own = |calls, joins, passes| RemainingRows {
+        calls,
+        joins,
+        passes,
+        ..RemainingRows::default()
+    };
+    let lines = remaining_for(&files, &[], own(&globbed, &joined, &passed));
+    assert!(lines.is_empty(), "{lines:?}");
+    // No table of these rules holds the use of another.
+    assert_eq!(
+        remaining_for(&files, &[], own(&joined, &passed, &globbed)),
+        sorted(vec![
+            unlisted(CALL, "globbed"),
+            unlisted(JOIN, "joined"),
+            unlisted(PASS, "passed"),
+            missing(CALL, "joined"),
+            missing(JOIN, "passed"),
+            missing(PASS, "globbed"),
+        ])
+    );
+
+    // A line of an earlier or a later table holds none of these uses.
+    let later = LaterRows {
+        calls: &rows,
+        joins: &rows,
+        ..LaterRows::default()
+    };
+    assert_eq!(
+        sorted(remaining_lines(
+            &files,
+            &rows,
+            &rows,
+            later,
+            RemainingRows::default()
+        )),
+        all
+    );
+
+    // The class rules of the rows.
+    let entry = [("src/demo.rs", "globbed", 1, Class::Entry, "pending")];
+    let unknown = [("src/demo.rs", "joined", 1, Class::Unknown, "")];
+    let silent = [("src/demo.rs", "passed", 1, Class::WayOut, "")];
+    assert_eq!(
+        remaining_for(&files, &[], own(&entry, &unknown, &silent)),
+        sorted(vec![
+            "remaining resolver call table: src/demo.rs fn globbed: no call of the write check"
+                .to_string(),
+            "remaining join table: src/demo.rs fn joined: not read yet".to_string(),
+            "remaining pass table: src/demo.rs fn passed: no reason given".to_string(),
+        ])
+    );
+    // A line may stand under an entry of an earlier table or of a table of these rules.
+    let under = [(
+        "src/demo.rs",
+        "passed",
+        1,
+        Class::Under,
+        "src/demo.rs::gate",
+    )];
+    let gate = ("src/demo.rs", "gate", 0, Class::Entry, "pending");
+    let calls = [globbed[0], gate];
+    for lines in [
+        remaining_for(&files, &[gate], own(&globbed, &joined, &under)),
+        remaining_for(&files, &[], own(&calls, &joined, &under)),
+    ] {
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+    assert_eq!(
+        remaining_for(&files, &[], own(&globbed, &joined, &under)),
+        ["remaining pass table: src/demo.rs fn passed: under `src/demo.rs::gate`, which is no entry row"]
+    );
+
+    // A function that only a table of these rules classes `Read`: each write it holds or reaches
+    // is a line of these rules.
+    let none: &[Row] = &[];
+    let method = method_line("show", "write_all");
+    let every = sorted(vec![
+        write_line("show", "fs::write"),
+        method.clone(),
+        remaining_pair(SHOW, PUT),
+    ]);
+    for (calls, joins, passes) in [
+        (&show[..], none, none),
+        (none, &show[..], none),
+        (none, none, &show[..]),
+    ] {
+        assert_eq!(
+            remaining_for(&writes, &[], own(calls, joins, passes)),
+            every
+        );
+        // `Read` in an earlier or a later table too: the older rules report their writes.
+        assert_eq!(
+            remaining_for(&writes, &show, own(calls, joins, passes)),
+            std::slice::from_ref(&method)
+        );
+        let later = LaterRows {
+            calls: &show,
+            ..LaterRows::default()
+        };
+        assert_eq!(
+            remaining_lines(&writes, &[], &[], later, own(calls, joins, passes)),
+            std::slice::from_ref(&method)
+        );
+    }
+    let way_out = [("src/demo.rs", "show", 0, Class::WayOut, "why")];
+    let lines = remaining_for(&writes, &[], own(&way_out, none, none));
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-12: a function a table of these rules classes
+/// `Resolver` is on one of the three resolver call lists, else it is a line; a use of a function on
+/// the list of these rules is a use of theirs alone.
+#[test]
+fn a_resolver_of_a_remaining_table_is_listed_and_counted_apart() {
+    const LIST: &[Named] = &[("src/demo/rules.rs", "state_file")];
+    let files = planted("src/demo.rs", "fn forward() {}\n");
+    let resolver = |file: &'static str, function: &'static str| -> Row {
+        (file, function, 0, Class::Resolver, "returns a path")
+    };
+    let forward = [resolver("src/demo.rs", "forward")];
+    let line = off_list_line("src/demo.rs", "forward");
+    let own = |resolvers, calls, joins, passes| RemainingRows {
+        resolvers,
+        calls,
+        joins,
+        passes,
+        ..RemainingRows::default()
+    };
+    let none: &[Row] = &[];
+    // The sources of the later parts: the uses of a function of the list of these rules, and one
+    // such use under an earlier table. The lines of the other rules for them come first.
+    let rules = "pub fn state_file(h: &Path) -> PathBuf { h.join(\"x\") }\n\
+                 fn bare(h: &Path) { state_file(h); }\n\
+                 fn own(h: &Path) { Self::state_file(h); }\n";
+    let demo = r#"
+use crate::demo::rules::state_file;
+fn imported(h: &Path) { state_file(h); }
+fn qualified(h: &Path) { crate::demo::rules::state_file(h); }
+fn short(h: &Path) { rules::state_file(h); }
+fn passed(h: Option<&Path>) { h.map(state_file); }
+fn returned() -> Pick { return state_file; }
+// None of these.
+fn local(h: &Path) { let state_file = h.join("x"); read(state_file); }
+fn method(h: &Home) { h.state_file(); }
+fn other(h: &Path) { other::state_file(h); }
+#[cfg(test)]
+mod tests {
+    fn fixture(h: &Path) { crate::demo::rules::state_file(h); }
+}
+"#;
+    let uses = vec![
+        ("src/demo.rs".to_string(), demo.to_string()),
+        ("src/demo/rules.rs".to_string(), rules.to_string()),
+    ];
+    assert_other_rules(&uses, &[], &[], &[], &[]);
+    let held = planted(
+        "src/demo.rs",
+        "fn writer(h: &Path) { crate::demo::rules::state_file(h); }\n",
+    );
+    let writer = [read_row("writer", 1)];
+    let writer_later = LaterRows {
+        calls: &writer,
+        ..LaterRows::default()
+    };
+    let lines = differences_with(&held, &[], &writer, writer_later, 0, true);
+    assert_eq!(
+        lines.newer,
+        ["listed resolver call not found in src/demo.rs fn writer"]
+    );
+    assert_eq!(
+        lines.later,
+        ["listed later resolver call not found in src/demo.rs fn writer"]
+    );
+
+    // A line of each table alone, and one line when all three hold the function.
+    for (calls, joins, passes) in [
+        (&forward[..], none, none),
+        (none, &forward[..], none),
+        (none, none, &forward[..]),
+        (&forward[..], &forward[..], &forward[..]),
+    ] {
+        assert_eq!(
+            remaining_for(&files, &[], own(&[], calls, joins, passes)),
+            std::slice::from_ref(&line)
+        );
+    }
+    // A name that the list holds for another file is not on the list.
+    const OTHER_FILE: &[Named] = &[("src/other.rs", "forward")];
+    assert_eq!(
+        remaining_for(&files, &[], own(OTHER_FILE, &forward, none, none)),
+        [line]
+    );
+    // A function of any of the three lists is no line.
+    let listed = [
+        resolver("src/demo/rules.rs", "state_file"),
+        resolver("src/user_assets.rs", "lock_path"),
+        resolver("src/apply.rs", "receipt_path"),
+        ("src/demo.rs", "forward", 0, Class::Read, "reads only"),
+    ];
+    let lines = remaining_for(&files, &[], own(LIST, &listed, &listed, &listed));
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(
+        remaining_for(&files, &[], own(&[], &listed, none, none)),
+        [off_list_line("src/demo/rules.rs", "state_file")]
+    );
+
+    // The uses of a function of the list of these rules.
+    let kind = "remaining resolver call";
+    let mut expected = unlisted_later(
+        kind,
+        "src/demo.rs",
+        &["imported", "passed", "qualified", "returned", "short"],
+    );
+    expected.extend(unlisted_later(kind, "src/demo/rules.rs", &["bare", "own"]));
+    assert_eq!(
+        remaining_for(&uses, &[], own(LIST, none, none, none)),
+        sorted(expected)
+    );
+    let lines = remaining_for(&uses, &[], RemainingRows::default());
+    assert!(lines.is_empty(), "{lines:?}");
+
+    // The call table of these rules holds such a use; a line of an earlier table does not.
+    let call = unlisted_later(kind, "src/demo.rs", &["writer"]);
+    let lines = remaining_for(&held, &[], own(LIST, &writer, none, none));
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(
+        remaining_lines(
+            &held,
+            &[],
+            &writer,
+            writer_later,
+            own(LIST, none, none, none)
+        ),
+        call
+    );
+    // A use of a function of an earlier list is no use of these rules.
+    let files = planted(
+        "src/demo.rs",
+        "fn writer(h: &Path) { user_assets::lock_path(h); }\n",
+    );
+    let lines = remaining_for(&files, &[], own(LIST, none, none, none));
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+/// SPEC-20261201-home-scan-remaining-misses AC-14: handed planted sources and tables, the function
+/// that runs the checked-in sources fails or observes the lines of these rules as the checked-in
+/// switch says, holds them with the tables it is handed, and still fails on every earlier line.
+#[test]
+fn the_repository_run_judges_the_remaining_rules_with_their_switch() {
+    const LIST: &[Named] = &[("src/demo/rules.rs", "state_file")];
+    let handed = "fn handed(h: &Path) { crate::demo::rules::state_file(h); }\n";
+    let line = "unlisted remaining resolver call in src/demo.rs fn handed".to_string();
+    let run = |source: &str, calls: &[Row]| {
+        let own = RemainingRows {
+            resolvers: LIST,
+            calls,
+            ..RemainingRows::default()
+        };
+        let files = planted("src/demo.rs", source);
+        full_repository_run(&files, &[], &[], LaterRows::default(), own, 0)
+    };
+    let expected = if REMAINING_RULES_ENFORCED {
+        ((Err(line.clone()), Vec::new(), Vec::new()), Vec::new())
+    } else {
+        ((Ok(()), Vec::new(), Vec::new()), vec![line.clone()])
+    };
+    assert_eq!(run(handed, &[]), expected);
+    // The run holds the use with the table it is handed.
+    assert_eq!(
+        run(handed, &[read_row("handed", 1)]),
+        ((Ok(()), Vec::new(), Vec::new()), Vec::new())
+    );
+    // A line of an earlier rule still fails the run.
+    let source = format!("{handed}fn added(h: &Path) {{ home_root::path(h); }}\n");
+    let earlier = "unlisted HOME root use in src/demo.rs fn added".to_string();
+    let expected = if REMAINING_RULES_ENFORCED {
+        let failing = format!("{earlier}\n{line}");
+        ((Err(failing), Vec::new(), Vec::new()), Vec::new())
+    } else {
+        ((Err(earlier), Vec::new(), Vec::new()), vec![line])
+    };
+    assert_eq!(run(&source, &[]), expected);
+}
+
 /// The resolver call table of the checked-in sources: for each function that uses a function of
 /// `RESOLVER_CALLS`, how often and what it does about the check. A use gets a line after its
 /// function has been read; a function that no class describes truthfully gets none, so its use
@@ -3932,6 +5236,17 @@ const HELPER_WRITE_EXCEPTIONS: &[HelperException] = &[
     (("src/update.rs", "resolve_host_receipt"), ("src/update.rs", "host_receipt_path"), "every call passes `create` false, so no folder is made"),
     (("src/update_cleanup.rs", "projection_items"), ("src/update.rs", "resolve_host_receipt"), "`resolve_host_receipt` reaches a write only through `host_receipt_path`, and every one of its calls passes `create` false"),
 ];
+
+// The resolver call list, the tables and the lists of the rules of
+// SPEC-20261201-home-scan-remaining-misses for the checked-in sources.
+// @cc:later each is empty until a later step of that SPEC reads the functions its lines name.
+const REMAINING_RESOLVER_CALLS: &[Named] = &[];
+const REMAINING_CALL_ROWS: &[Row] = &[];
+const REMAINING_JOIN_ROWS: &[Row] = &[];
+const REMAINING_PASS_ROWS: &[Row] = &[];
+const NON_HOME_JOINS: &[CountedEntry] = &[];
+const PROCESS_STARTS: &[CountedEntry] = &[];
+const METHOD_WRITE_EXCEPTIONS: &[HelperException] = &[];
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
