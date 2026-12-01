@@ -745,6 +745,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "`put(p, \"README.md\", ..)` into the fixture repository it builds",
     ),
     (
+        "tests/check_affected_selection.rs",
+        &["skills/moai/SKILL.md"],
+        "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds",
+    ),
+    (
         "tests/code_atlas_reference.rs",
         &["src/lib.rs"],
         "`fs::write` into the temporary project it builds",
