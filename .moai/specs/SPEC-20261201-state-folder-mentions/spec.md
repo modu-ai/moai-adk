@@ -114,7 +114,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `tests/install_cli.rs` 는 예시 경로 세 줄만 (a) 로 고쳐요. 옛 폴더에 놓은 실행 파일의 영수증 경로를 확인하는 한 줄은 (b) 예요.
 - `docs/host-live-session-checklist.md` 는 "읽지도 쓰지도 않는다" 규칙 줄이라 지금 폴더를 더하고 옛 이름도 남겨요 (b).
 - `docs/user-entry-draft.md` 의 GLM 키 파일 줄은 키 이름 작업이 바꾸는 키 순서를 설명해서, 그 작업이 랜딩한 뒤 코드에 맞춰 고쳐요.
-- README 네 개는 다른 작업(배포 게이트의 문서와 README)도 쓰고 있어서 리더에게 순서를 물었어요.
+- README 네 개는 다른 작업(배포 게이트의 문서와 README)도 쓰고 있어요. 리더 결정(원장 노트 12058)대로 상태 폴더 표기 12줄만 여기서 먼저 고쳐 랜딩하고, 그 작업이 tip 을 머지해 받아요. 옛 폴더로 돌아간다는 설명은 해석 코드(`src/home_root.rs`, `src/home_write.rs`)에 맞춰 쓰기 거절 설명으로 바꿨어요.
 
 ### 처음 분류 (구현하며 줄마다 다시 확인해요)
 
