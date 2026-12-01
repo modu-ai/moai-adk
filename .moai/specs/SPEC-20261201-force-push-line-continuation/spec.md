@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-force-push-line-continuation
 title: "backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요"
-status: draft
+status: approved
 revision: 4
 created: 2026-12-01
+approval: {by: leader, at: 2026-12-01, basis: "user picks relayed by the leader in card note 12077: Q6 'read three ways', Q7 'a separate card', and 'approve' for revision 4 as committed in b3c38ad77c; the note binds that head and this digest, the question text named only revision 4; its example said a split 'git clean -fd' keeps asking although the one-line form runs at once, while the measured case of that kind is 'git clean -fd -n' (the one-line 'git clean -fd' is asked too); quoted into this file by the lane that holds the card", digest: "sha256:d384b3f15e26f72c8398a34cba08fc70fbac76546ccea976e24792103a3cccf2"}
 ---
 
 # backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요
