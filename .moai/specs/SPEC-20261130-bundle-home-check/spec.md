@@ -194,4 +194,45 @@ approval:
 
 ## Result
 
-아직 없어요.
+2026-12-01 구현. 제품 변경 커밋은 `5fa8d57fec`이고, 테스트를 먼저 커밋했어요(`b4cce1b785` AC-1 실패 기록, `d2c79fde36` 나머지 새 테스트, `880d4de812` AC-16). 구현의 base 는 `SPEC-20261201-home-scan-misses` 의 observe 랜딩이 들어간 `NeXT a0585c8144` 예요.
+
+고치기 전에는 AC-1, 2, 3, 5, 6, 7, 8, 9, 13, 14, 15, 16 의 테스트가 단언에서 실패했어요(AC-4, AC-10 은 처음부터 통과). 고친 뒤 AC-1~17 의 verify 명령을 적힌 그대로 한 번씩 돌려 모두 exit 0 이에요(`5fa8d57fec` 커밋 직전의 작업 트리. 그 뒤 커밋에 더 들어간 것은 테스트 파일 머리 주석, 레지스트리 설명 한 줄, docs inbox 예요).
+
+- AC-1: met · `bh_rust_home_stays_rust_after_add_and_remove`
+- AC-2: met · `bh_new_home_is_marked_rust_by_add_and_remove`
+- AC-3: met · `bh_marker_failure_installs_nothing`
+- AC-4: met · `bh_unknown_pack_on_new_home_writes_nothing`
+- AC-5: met · `bh_ready_homes_take_a_second_bundle_command`
+- AC-6: met · `a_refused_home_stops_every_listed_write_command_before_its_first_write`
+- AC-7: met · `bh_refused_home_keeps_installed_pack_files`
+- AC-8: met · `bh_interrupted_home_stays_interrupted`
+- AC-9: met · `bh_linked_state_folder_runs_stop_and_change_nothing`(위험한 길 실행: 임시 폴더 안의 링크 세 모양, 최종 코드에서 다시 실행해 1 passed)
+- AC-10: met · `a_ready_home_is_written_as_before_by_every_listed_command`
+- AC-11: met · `bundle_user_assets_cli` 15 passed. 앞선 테스트 여섯 개는 파일 이름(과 rustfmt 줄바꿈)만 바뀌었고, 파일 머리 주석 한 곳을 새 이름에 맞춰 고쳤어요
+- AC-12: met · `go_path_retired_cli` 2 passed, 파일 변경 없음
+- AC-13: met · `every_rust_written_home_name_is_in_the_table`
+- AC-14: met · `bh_retire_preview_keeps_the_bundle_record`
+- AC-15: met · `bh_cleanup_plan_does_not_archive_bundle_installs`
+- AC-16: met · `bh_bundle_writers_are_entry_rows`
+- AC-17: met · `every_home_root_use_in_product_code_is_classified`
+
+가드 뮤턴트(`5fa8d57fec`, 하나씩 넣고 되돌림):
+
+guard-mutant: bh_rust_home_stays_rust_after_add_and_remove | manifest_path returns the old name user-assets.json | exit 101
+guard-mutant: bh_new_home_is_marked_rust_by_add_and_remove | the adopt_new call in remove deleted | exit 101
+guard-mutant: bh_marker_failure_installs_nothing | in add, the adopt_new error ignored | exit 101
+guard-mutant: bh_unknown_pack_on_new_home_writes_nothing | the unknown-pack check in add deleted | exit 101
+guard-mutant: bh_ready_homes_take_a_second_bundle_command | manifest_path returns the old name | exit 101
+guard-mutant: bh_refused_home_keeps_installed_pack_files | the home_write::check call in remove deleted | exit 101
+guard-mutant: bh_interrupted_home_stays_interrupted | the home_write::check call in add deleted | exit 101
+guard-mutant: bh_linked_state_folder_runs_stop_and_change_nothing | the home_write::check call in add deleted | exit 101
+guard-mutant: bh_retire_preview_keeps_the_bundle_record | the bundle-assets* row of HOME_TABLE deleted | exit 101
+guard-mutant: bh_cleanup_plan_does_not_archive_bundle_installs | manifest_path returns the old name | exit 101
+guard-mutant: bh_bundle_writers_are_entry_rows | the CALL_ROWS line of save_manifest changed to class Read | exit 101
+guard-mutant: every_home_root_use_in_product_code_is_classified | the home_write::check call in remove deleted | exit 101
+guard-mutant: a_refused_home_stops_every_listed_write_command_before_its_first_write | the home_write::check call in add deleted | exit 101
+guard-mutant: every_rust_written_home_name_is_in_the_table | the bundle-assets* row of HOME_TABLE deleted | exit 101
+
+스캔에서 예외 분류, 대상 목록, 그 테스트(`the_exception_class_is_refused_outside_the_named_functions`)를 지웠어요(REQ-12, D-9). 다른 규칙·표·단언은 그대로예요. 두 입구가 함께 부르는 쓰기 함수는 `add` 아래로 적었고(한 줄은 입구 하나만 가리켜요), `remove` 몸의 확인은 `remove` 입구 행이 요구해요. `tools/repo_scans.json` 의 `home-write-check` 설명에서 bundle 예외 구절과 `REQ-5` 인용을 뺐어요(라인 리스).
+
+남은 것(이 SPEC 의 범위 밖이거나 파일 이름이 아닌 글): `src/ops/bundle.rs:229-230` 의 도움말이 아직 "user-assets manifest" 라고 해요(읽기 전용 파일). `src/user_assets.rs` 의 오류 글은 `user-assets:` 로 시작해요. Linux·Windows 실행과 전체 `cargo test` 는 돌리지 않았어요.
