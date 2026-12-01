@@ -120,7 +120,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-2026-12-01(UTC)에 head `f6c70b5d58`(base `63426a25de`)에서 각 AC 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸어요. 위험 경로는 임시 HOME 을 쓰는 Rust 테스트로만 돌렸어요.
+2026-12-01(UTC)에 마지막 소스 커밋 `722b5bc9e6`(base `63426a25de`)에서 각 AC 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸어요(그 뒤 커밋은 이 문서만 바꿔요). 위험 경로는 임시 HOME 을 쓰는 Rust 테스트로만 돌렸어요.
 
 - AC-1: met — `a_refused_home_gets_no_entry_receipt` 1 passed. 고치기 전에는 네 거절 상태 모두에서 HOME 이 바뀌고 stderr 가 비어 실패했어요.
 - AC-2: met — `a_refused_home_keeps_the_entry_answer` 1 passed. 고치기 전에도 통과하는 대조 테스트예요.
@@ -133,7 +133,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ### 뮤턴트
 
-새 테스트마다 새 검사를 빼거나 바꾼 소스에서 테스트가 실패하는 것(exit 100)을 구현 때 봤어요. AC-1·AC-3 은 검사 호출 삭제, AC-2 는 거절을 `expect` 로 바꿈, AC-4·AC-5 는 새 조건 삭제, AC-6 은 조건을 모든 거절 HOME 으로 넓힘이에요. 커밋 전 트리에서 돌렸고 되돌린 뒤 같은 소스인 것을 확인했어요.
+새 테스트마다 새 검사를 빼거나 바꾼 소스에서 테스트가 실패하는 것(exit 100)을 마지막 소스 커밋 `722b5bc9e6`에서 다시 돌려 봤어요(lint 수정 뒤). AC-1·AC-3 은 검사 호출 삭제, AC-2 는 거절을 `expect` 로 바꿈, AC-4·AC-5 는 새 조건 끄기, AC-6 은 조건을 모든 거절 HOME 으로 넓힘이에요. 되돌린 뒤 트리가 깨끗한 것을 확인했어요.
 
 ### 설계에 적히지 않아 구현에서 정한 것
 
