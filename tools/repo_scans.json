@@ -3395,6 +3395,28 @@
       "rejects": "a shipped file under skills/, agents/, templates/ or install/ that carries a card number, an Issue or pull-request number, a decision citation or a moai-adk development script or repository name, outside the exempt pack folder and the pending list (SPEC-20261126-shipped-text-citations)"
     },
     {
+      "id": "plain-user-questions",
+      "always": true,
+      "tests": [
+        "tests/plain_question_scan.rs (all)"
+      ],
+      "test_targets": [
+        "plain_question_scan"
+      ],
+      "rules": [
+        "tests/plain_question_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a question rule, approval binding or pointer to the rule that is missing, changed or written twice, or a sentence under skills/ or agents/ about a digest or hash and an approval or a SPEC that the list of tests/plain_question_scan.rs does not hold (SPEC-20261202-plain-user-questions)"
+    },
+    {
       "id": "shipped-files-name-no-tools-script",
       "always": true,
       "tests": [
