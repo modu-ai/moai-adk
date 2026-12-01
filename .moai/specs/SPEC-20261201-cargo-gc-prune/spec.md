@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-cargo-gc-prune
 title: "Reclaim worktree build folders through the existing trim and do not adopt cargo-gc"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-02
+  basis: "원장 노트 12062(리더 기록): 사용자가 리더 세션의 질문 도구에서 Q1 에 'cargo-gc 없이 trim 강화 (추천)', Q3 에 '문장 고치기 (추천)'를 고르고, 나머지가 기본안일 때 'SPEC-20261201-cargo-gc-prune 을 digest sha256:2bc854ca1d7052beaa7d93141c85806726b792d6837ad5dfd3cad09aec299c69 로 승인할까요?'에 '이 digest로 승인 (추천)'을 골랐어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:2bc854ca1d7052beaa7d93141c85806726b792d6837ad5dfd3cad09aec299c69"
 ---
 
 # Reclaim worktree build folders through the existing trim and do not adopt cargo-gc
@@ -89,6 +94,9 @@ created: 2026-12-01
 - Q1: `cargo-gc` 는 어떻게 설치하나요? → A: "cargo install --locked"(사용자 선택, 리더의 카드 노트 12035). 설치된 판은 0.2.0 이에요(노트 12036).
 - Q2: 무엇을 재나요? → A: 레인 워크트리에서 dry-run 을 먼저 하고 실제로 돌려 크기와 다시 빌드하는 시간을 재요. 이미 쌓인 몫과 앞으로 쌓이는 몫을 나눠요(리더 결정, 2026-12-01).
 - Q3: 지키는 선은 무엇인가요? → A: 바쁘거나 예약된 워크트리는 건드리지 않고, `target/` 자체를 지우지 않고, `CARGO_TARGET_DIR` 을 설정하지 않아요(카드 Plan 과 리더 결정).
+- Q4: `cargo-gc` 로 줄어드는 양이 0 이었는데 어떻게 하나요(D-1)? → A: "cargo-gc 없이 trim 강화 (추천)"(사용자 선택, 노트 12062).
+- Q5: 카드 기준 3 의 "낡은 빌드 단위만 지운다" 문장은 어떻게 하나요(D-3)? → A: "문장 고치기 (추천)"(노트 12062). 리더가 기준 4 를 더했고 기준 3 은 withdraw 했어요.
+- Q6: D-2·D-4·D-5 의 기본안(a)과 위 digest 의 승인은요? → A: "이 digest로 승인 (추천)"(노트 12062).
 
 ## Risks
 
