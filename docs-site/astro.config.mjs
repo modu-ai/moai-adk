@@ -15,11 +15,47 @@ const group = (directory, label, translations) => ({
   items: [{ autogenerate: { directory } }],
 });
 
+/*
+ * Every code block renders as a macOS terminal window (SPEC-20261201-docs-content-v4
+ * D-2). The Expressive Code `frames` plugin decides the frame in its own
+ * `preprocessMetadata` hook, and user plugins run after the core ones
+ * (`this.plugins = [...corePlugins, ...config.plugins]` in @expressive-code/core), so
+ * appending `frame="terminal"` to the meta here would come too late for the frames
+ * plugin; setting the same `props.frame` it sets is the hook-stage-safe form.
+ * Mermaid fences are skipped: the pele script replaces them with diagrams.
+ */
+const terminalFramesPlugin = {
+  name: 'moai-terminal-frames',
+  hooks: {
+    preprocessMetadata: ({ codeBlock }) => {
+      if (codeBlock.language === 'mermaid') return;
+      // Same read the frames plugin makes, so an explicit `frame=` in a fence meta wins.
+      if (codeBlock.metaOptions.getString('frame') !== undefined) return;
+      codeBlock.props.frame = 'terminal';
+    },
+  },
+};
+
+/*
+ * Draw Mermaid fences with pele in the browser (D-1, user choice: no build-time SVG).
+ * A `page` script loads on every page; the script itself listens for `astro:page-load`,
+ * which also fires after each Starlight view-transition navigation.
+ */
+const peleDiagrams = {
+  name: 'moai-pele-diagrams',
+  hooks: {
+    'astro:config:setup': ({ injectScript }) => {
+      injectScript('page', 'import "/src/scripts/pele-diagrams.js";');
+    },
+  },
+};
+
 // No `site` value until a domain is chosen, so the build writes no canonical link, no
 // `hreflang` and no sitemap (SPEC-20261201-docs-harness-v4 D-2).
 export default defineConfig({
   integrations: [
     starlight({
+      expressiveCode: { plugins: [terminalFramesPlugin] },
       title: 'MoAI ADK',
       favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/modu-ai/moai-adk' }],
@@ -44,5 +80,6 @@ export default defineConfig({
         group('reference', 'Reference', { ko: '레퍼런스', ja: 'リファレンス', 'zh-CN': '参考' }),
       ],
     }),
+    peleDiagrams,
   ],
 });

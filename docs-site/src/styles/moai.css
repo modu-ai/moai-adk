@@ -1,7 +1,68 @@
 /*
- * MoAI changes to the Starlight theme (SPEC-20261201-docs-harness-v4, revisions 2 and 3).
+ * MoAI changes to the Starlight theme (SPEC-20261201-docs-harness-v4, revisions 2 and 3;
+ * web fonts and diagrams: SPEC-20261201-docs-content-v4).
  * These rules sit outside Starlight's cascade layers, so they win over its defaults.
  */
+
+/*
+ * Web fonts (SPEC-20261201-docs-content-v4 D-3): Pretendard covers Latin and Hangul for
+ * the English and Korean pages; the Japanese and Chinese pages lead with their Noto font.
+ * @cc:careful — these two @imports must stay above every rule in this file (CSS keeps
+ * @import only before other rules), so the browser downloads the fonts at all.
+ */
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css');
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap');
+
+/*
+ * Site font stack (REQ-6). Starlight composes the body font as
+ * `--__sl-font: var(--sl-font, var(--sl-font-system)), var(--sl-font-system)`
+ * (starlight props.css), so setting `--sl-font` puts these families first and Starlight's
+ * own system stack follows as the fallback. Headings, sidebar and prose all inherit that
+ * one variable; code keeps the mono stack. Starlight writes `lang` per locale on `html`.
+ */
+:root {
+	--sl-font: 'Pretendard';
+}
+
+html[lang='ja'] {
+	--sl-font: 'Noto Sans JP', 'Pretendard';
+}
+
+html[lang='zh-CN'] {
+	--sl-font: 'Noto Sans SC', 'Pretendard';
+}
+
+/*
+ * Pele diagram theme (REQ-3). Every value reads a Starlight variable, so one definition
+ * follows the light and dark themes and pele re-styles on a theme switch without a
+ * re-render. Starlight's gray steps flip between the themes (`--sl-color-gray-6` is a
+ * subtle fill on either background), which is what surface and surface-alt use.
+ * --pele-bg stays transparent so diagrams sit on the page background.
+ */
+:root {
+	--pele-bg: transparent;
+	--pele-fg: var(--sl-color-text);
+	--pele-muted: var(--sl-color-gray-3);
+	--pele-line: var(--sl-color-text);
+	--pele-surface: var(--sl-color-gray-6);
+	--pele-surface-alt: var(--sl-color-gray-5);
+	--pele-border: var(--sl-color-gray-4);
+	--pele-accent: var(--sl-color-accent);
+	--pele-error: var(--sl-color-red);
+	--pele-font: var(--__sl-font);
+	--pele-font-mono: var(--__sl-font-mono);
+	/* Starlight defines no radius token; keep pele's own default. */
+	--pele-radius: 4px;
+}
+
+/*
+ * The block the pele script drops in place of a Mermaid fence. No width of its own:
+ * pele reads the container width (pele.run/api), so nothing here may fix it.
+ */
+.moai-diagram {
+	margin-block: 1rem;
+	overflow: visible;
+}
 
 /* Accent colours of the MoAI brand green, dark theme (D-12). */
 :root {
