@@ -951,6 +951,32 @@ mod tests {
         assert!(root.is_dir(), "the project root was removed");
     }
 
+    /// SPEC-20261202-apply-recover-home REQ-3: a tool folder that is a link leading nowhere yet
+    /// is judged where the link points, also when its name is written with a trailing separator
+    /// (a variable may hold it that way).
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_followed_with_and_without_a_trailing_separator() {
+        let base = tempfile::TempDir::new().unwrap();
+        let project = base.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let link = base.path().join("config");
+        std::os::unix::fs::symlink(project.join("missing"), &link).unwrap();
+        let slashed = link.join("");
+        assert!(slashed.to_str().unwrap().ends_with('/'), "{slashed:?}");
+
+        let anchor = disk_id(&project).unwrap().unwrap();
+        for spelled in [link, slashed] {
+            let place = Place::of(&spelled).expect("a dangling link can be told");
+            assert_eq!(place.anchor, anchor, "{spelled:?}");
+            assert_eq!(place.missing, [OsString::from("missing")], "{spelled:?}");
+            let below = project.join("missing/settings.json");
+            assert!(place.may_hold(&project, &below), "{spelled:?}");
+            let beside = project.join("other/settings.json");
+            assert!(!place.may_hold(&project, &beside), "{spelled:?}");
+        }
+    }
+
     #[test]
     fn three_way_decisions() {
         // The eight rows of the decision table (REQ-01B-01).
