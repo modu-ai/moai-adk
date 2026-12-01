@@ -46,7 +46,20 @@ const FORCE_PUSH: [(&str, &str); 7] = [
     ),
 ];
 /// Other commands the preflight refuses or asks about on one line.
-const OTHERS: [(&str, &str); 8] = [
+const OTHERS: [(&str, &str); 12] = [
+    // Spaces on both sides of the continuation.
+    ("git reset --hard", "git reset \\\n --hard"),
+    // A `#` inside quotes or inside a word starts no comment.
+    (
+        "echo \"a #b\"; git clean -fd",
+        "echo \"a #b\"; git clean \\\n-fd",
+    ),
+    ("echo a#b; git clean -fd", "echo a#b; git clean \\\n-fd"),
+    // A comment ends at its newline: the next line continues again.
+    (
+        "true # note\ngit clean -fd",
+        "true # note\ngit clean \\\n-fd",
+    ),
     (
         "git push --force origin main",
         "git push --force origin \\\nmain",
@@ -76,6 +89,47 @@ const KEPT: [(&str, bool); 4] = [
     ("echo a\\\\\ngit push -f origin feature", true),
     ("git status\ngit push -f origin feature", true),
     ("git status \\\n--short", false),
+];
+
+/// Lines where the backslash-newline stands in a comment, which the shell does not continue,
+/// each with the decision of the default mode and of the permission bypass. These are the
+/// decisions the same lines got before this SPEC.
+const COMMENTED: [(&str, &str, &str); 10] = [
+    // The second reading of `eval` finds the command after the newline.
+    ("eval true # \\\nrm -rf /", "deny", "deny"),
+    ("eval true # \\\ngit push -f origin feature", "ask", "deny"),
+    // A word after the newline is no option of the command before the comment.
+    (
+        "git push --force origin main # \\\n-calias.push=status",
+        "deny",
+        "deny",
+    ),
+    ("git clean -fd # \\\n-n", "ask", "ask"),
+    ("git clean -fd # \\\n--dry-run", "ask", "ask"),
+    // A comment that starts the line after a comment.
+    (
+        "eval true # a \\\n# b \\\ngit push -f origin feature",
+        "ask",
+        "deny",
+    ),
+    // A comment inside a substitution, in double quotes and in backticks.
+    (
+        "eval \"$(true # \\\ngit push -f origin feature)\"",
+        "ask",
+        "deny",
+    ),
+    (
+        "eval true `# \\\ngit push -f origin feature`",
+        "ask",
+        "deny",
+    ),
+    // A quote inside a comment, closed on the same line and on a later one.
+    ("git clean -fd # \"\\\n-n\"", "ask", "ask"),
+    (
+        "eval true # \"\nx # \"\\\ngit push -f origin feature",
+        "ask",
+        "deny",
+    ),
 ];
 
 fn git(dir: &Path, args: &[&str]) {
@@ -221,6 +275,25 @@ fn a_force_push_split_by_a_line_continuation_is_answered_like_one_line() {
 #[test]
 fn a_refused_or_asked_command_split_by_a_line_continuation_keeps_its_answer() {
     split_answers_like_one_line(&OTHERS);
+}
+
+#[test]
+fn a_backslash_newline_in_a_comment_keeps_the_earlier_answer() {
+    let world = World::new();
+    let mut wrong = Vec::new();
+    for (command, default, bypass) in COMMENTED {
+        for (mode, want) in MODES.into_iter().zip([default, bypass]) {
+            let got = world.answer(command, mode);
+            if got.0 != want {
+                wrong.push(format!("{mode} {command:?}: {} instead of {want}", got.0));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "lines judged unlike before:\n{}",
+        wrong.join("\n")
+    );
 }
 
 #[test]
