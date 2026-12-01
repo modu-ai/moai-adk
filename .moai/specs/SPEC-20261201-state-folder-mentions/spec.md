@@ -215,6 +215,8 @@ AC-2 테스트는 검사 대상인 표기 목록을 그대로 돌아서, `$HOME`
 - (c) 날짜 기록: `docs/2383-statusline-switch-design.md` 13, `docs/claude-md-rule-provenance.md` 3, `docs/github-plan-proposal.md` 2, `docs/home-layout-p09.md` 2, `docs/key-vault-design-2026-11-10.md` 14, `docs/lane-loop-contract.md` 1, `docs/later.md` 1, `docs/product-naming-inventory.md` 1, `docs/session-hub-research-2026-11-08.md` 3, `docs/worktree-strategy-2026-11-10.md` 3, `tests/fixtures/atlas/source_snapshot.json` 13
 - (c) 스캔이 통째로 건너뜀: `.moai/specs/`, 저장소의 옛 상태 폴더, `docs/design-review/`, `docs/decisions-*`
 - 파이썬이라 고치지 않음: `tests/claude_statusline_wrapper_test.py` 3, `tests/install_script_test.py` 2, `tests/smoke_harness_test.py` 3, `tools/smoke/smoke.py` 1
+  - `~/` 표기 4줄은 (b) 예요: `tests/claude_statusline_wrapper_test.py` 12·13·17(이전과 대체 순서), `tests/install_script_test.py` 35(옛 폴더가 있으면 유지).
+  - 다른 표기 5줄(`tests/install_script_test.py` 101, `tests/smoke_harness_test.py` 43·220·286, `tools/smoke/smoke.py` 32)은 가짜 명령의 출력과 설명 글이에요. 지금 코드와 맞는지는 확인하지 않았어요.
 
 ### 고치지 않고 알리는 것
 
