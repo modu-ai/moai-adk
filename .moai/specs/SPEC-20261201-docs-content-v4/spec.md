@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-docs-content-v4
 title: "릴리스 직전 문서 완성: 사이트 25쪽 4개 언어 본문, Pele 다이어그램, 터미널 코드 블록, 웹폰트, README 4개와 CONTRIBUTING"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-01
+approval: {by: user, at: 2026-12-01, basis: "리더 세션의 질문 도구에서 사용자가 digest sha256:643784ab…516 을 적은 개정 2 승인 질문에 '이 digest로 승인 (추천)'을 골랐어요(레저 노트 12058)", digest: "sha256:643784ab2862278c77e53cdf535afcd3ecc100aa62e4666e548b5690ae54c516"}
 ---
 
 # 릴리스 직전 문서 완성: 사이트 25쪽 4개 언어 본문, Pele 다이어그램, 터미널 코드 블록, 웹폰트, README 4개와 CONTRIBUTING
