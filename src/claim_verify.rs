@@ -623,21 +623,25 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                 in_word = true;
             }
             '"' => {
-                let start = word.len();
+                let mut quoted = QuotedText::default();
                 while let Some(next) = chars.next() {
                     match next {
                         '"' => break,
                         '\\' => match chars.next() {
                             Some('\n') => {
-                                if !reading
-                                    .drops(|| comment || lost || may_hold_comment(&word[start..]))
-                                {
+                                if !reading.drops(|| comment || lost || quoted.may_hold_comment()) {
                                     word.push('\n');
+                                    quoted.add('\n');
                                 }
                                 lost |= comment;
                                 comment = false;
                             }
-                            escaped => word.extend(escaped),
+                            escaped => {
+                                for c in escaped {
+                                    word.push(c);
+                                    quoted.add(c);
+                                }
+                            }
                         },
                         other => {
                             if other == '\n' {
@@ -645,6 +649,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                                 comment = false;
                             }
                             word.push(other);
+                            quoted.add(other);
                         }
                     }
                 }
@@ -680,13 +685,34 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
     segments
 }
 
-/// True when double-quoted text may hold a comment: it has a command substitution and a `#` that
-/// starts a word.
-fn may_hold_comment(quoted: &str) -> bool {
-    (quoted.contains("$(") || quoted.contains('`'))
-        && quoted.match_indices('#').any(|(at, _)| {
-            quoted[..at].ends_with(|c: char| c.is_whitespace() || ";&|()<>`".contains(c))
-        })
+/// What the double-quoted text read so far says about a comment, kept up to date as each
+/// character is added: a continuation asks it once more, so the text is never scanned again
+/// and a long command costs time in proportion to its length.
+#[derive(Default)]
+struct QuotedText {
+    /// The last character added.
+    last: Option<char>,
+    /// A command substitution (`$(` or a backtick) was seen.
+    substitution: bool,
+    /// A `#` that starts a word was seen.
+    word_hash: bool,
+}
+
+impl QuotedText {
+    fn add(&mut self, c: char) {
+        self.substitution |= c == '`' || (c == '(' && self.last == Some('$'));
+        self.word_hash |= c == '#'
+            && self
+                .last
+                .is_some_and(|before| before.is_whitespace() || ";&|()<>`".contains(before));
+        self.last = Some(c);
+    }
+
+    /// True when the text may hold a comment: it has a command substitution and a `#` that
+    /// starts a word.
+    fn may_hold_comment(&self) -> bool {
+        self.substitution && self.word_hash
+    }
 }
 
 /// The last path component of a command word (`/usr/bin/git` → `git`).
