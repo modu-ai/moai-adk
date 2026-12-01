@@ -10,8 +10,9 @@
 //!
 //! This file spells no state folder name: the names are built at run time.
 
+mod common;
+
 use std::path::Path;
-use std::process::Command;
 
 /// The earlier state folder name (the new name plus `-cli`).
 fn earlier() -> String {
@@ -115,7 +116,7 @@ fn over_kept(files: &[(String, String)]) -> Vec<String> {
 
 /// Every tracked file under `root`, by relative path, with its bytes read as text.
 fn tracked(root: &Path) -> Vec<(String, String)> {
-    let out = Command::new("git")
+    let out = common::git::command()
         .args(["ls-files", "-z"])
         .current_dir(root)
         .output()
