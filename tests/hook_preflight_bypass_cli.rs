@@ -396,3 +396,105 @@ fn ac8_the_latency_of_an_allowed_and_a_denied_call_is_reported() {
         if cfg!(debug_assertions) { "debug" } else { "release" }
     );
 }
+
+// ------------------------------------------------------------------ SPEC-20261201-force-push-anywhere-on-line
+
+/// A line whose first confirmation is not the force push, with a force push later on the same
+/// line. The hook only reads the text; nothing on the line is executed.
+const PUSH_AFTER: [&str; 6] = [
+    "git reset --hard && git push -f origin feature",
+    "git reset --hard HEAD~1; git push --force origin feature",
+    "git clean -fd && git push origin +feature",
+    "git clean -f && git reset --hard && git push --force-with-lease origin feature",
+    "git reset --hard || git push -f origin feature",
+    "git clean -fdx\ngit push origin +feature",
+];
+/// The same shape behind an alias made on the line: the boundary judgment already refuses it in
+/// bypass mode because it cannot read it; the other modes reach the confirmation.
+const ALIAS_BEFORE_PUSH: &str = "git -c alias.rh='reset --hard' rh && git push -f origin feature";
+/// The force push first on the line: refused in bypass mode before and after.
+const PUSH_FIRST: [&str; 2] = [
+    "git push -f origin feature && git reset --hard",
+    "git push origin +feature; git clean -fd",
+];
+/// No forced push on the line, with the words the first confirmation names.
+const NO_FORCE: [(&str, &str); 4] = [
+    ("git reset --hard && git status", "git reset --hard"),
+    ("git clean -fd && git status", "forced `git clean`"),
+    (
+        "git reset --hard && git push origin feature",
+        "git reset --hard",
+    ),
+    (
+        "git reset --hard && git push --force-with-lease=refs/heads/feature: origin feature",
+        "git reset --hard",
+    ),
+];
+const FORCE_SENTENCE: &str = "MoAI tool-preflight: a force push";
+
+#[test]
+fn a_force_push_after_another_confirmation_is_denied_in_bypass_mode() {
+    let world = World::new("NeXT");
+    let mut wrong = Vec::new();
+    for command in PUSH_AFTER {
+        match world.bypass(command) {
+            Answer::Deny(reason) if reason.starts_with(FORCE_SENTENCE) => {}
+            other => wrong.push(format!("{command:?}: {other:?}")),
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "not refused as a force push in bypass mode:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn every_other_mode_asks_about_a_force_push_anywhere_on_the_line() {
+    let world = World::new("NeXT");
+    let mut modes: Vec<Option<Value>> = OTHER_MODES.iter().map(|m| Some(json!(m))).collect();
+    modes.push(None);
+    let mut wrong = Vec::new();
+    for mode in modes {
+        let lines = PUSH_AFTER.iter().chain(PUSH_FIRST.iter());
+        for command in lines.chain([&ALIAS_BEFORE_PUSH]) {
+            let run = world.call(&world.own, command, mode.clone());
+            match answer(&run, command) {
+                Answer::Ask(reason) if reason.starts_with(FORCE_SENTENCE) => {}
+                other => wrong.push(format!("mode {mode:?}, {command:?}: {other:?}")),
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "not asked about as a force push:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_line_refused_in_bypass_mode_before_stays_refused() {
+    let world = World::new("NeXT");
+    for command in PUSH_FIRST {
+        deny_with(world.bypass(command), FORCE_SENTENCE, command);
+    }
+    deny_with(
+        world.bypass(ALIAS_BEFORE_PUSH),
+        "moai-boundary/unreadable:",
+        ALIAS_BEFORE_PUSH,
+    );
+}
+
+#[test]
+fn a_line_without_a_force_push_keeps_its_first_confirmation_in_bypass_mode() {
+    let world = World::new("NeXT");
+    for (command, words) in NO_FORCE {
+        match world.bypass(command) {
+            Answer::Ask(reason) => assert!(
+                reason.contains(words),
+                "{command:?}: the ask says {reason:?}, want {words:?}"
+            ),
+            other => panic!("{command:?}: want an ask, got {other:?}"),
+        }
+    }
+}
