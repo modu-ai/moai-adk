@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261201-force-push-anywhere-on-line
 title: "한 줄 어디에 있든 force push 는 force push 로 확인하고 권한 우회에서는 거절해요"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-01
-approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 11829 (2026-12-01T01:26:51Z): Q1 and Q2 the recommended option (a), then 'approve at this digest' for revision 1 as committed in c3f042915a; quoted into this file by the lane that holds the card", digest: "sha256:b20d0323499fe70d847c2536d08c351e783cf85a4a1912d640b09f917c30a6b7"}
 ---
 
 # 한 줄 어디에 있든 force push 는 force push 로 확인하고 권한 우회에서는 거절해요
@@ -45,7 +44,7 @@ NeXT `894c213c14` 에서 읽은 코드: `src/hook_guards.rs` 의 `bash_confirm_a
 
 - AC-1 (REQ-1, REQ-2): 권한 우회에서 force push 가 뒤에 있는 줄(`&&`, `;`, `||`, 줄바꿈, 확인 대상 둘 뒤)이 모두 force push 문장의 거절이에요. 고치기 전에 실패해요 · verify: `cargo nextest run --locked --offline --test hook_preflight_bypass_cli -E 'test(a_force_push_after_another_confirmation_is_denied_in_bypass_mode)'`
 - AC-2 (REQ-1, REQ-4): 다른 모드(다섯 값과 값 없음)에서 같은 줄들, force push 가 앞선 줄, 같은 줄에서 만든 alias 뒤의 force push 가 force push 문장의 질문이에요. 고치기 전에 실패해요 · verify: `cargo nextest run --locked --offline --test hook_preflight_bypass_cli -E 'test(every_other_mode_asks_about_a_force_push_anywhere_on_the_line)'`
-- AC-3 (REQ-3): force push 가 없는 줄(일반 push 와 create-only lease 가 뒤에 있는 줄 포함)은 권한 우회에서 앞 확인 대상의 질문 그대로예요(고치기 전에도 통과) · verify: `cargo nextest run --locked --offline --test hook_preflight_bypass_cli -E 'test(a_line_without_a_force_push_keeps_its_first_confirmation_in_bypass_mode)'`
+- AC-3 (REQ-3): force push 가 없는 줄(강제가 아닌 push 가 뒤에 있는 줄 포함)은 권한 우회에서 앞 확인 대상의 질문 그대로예요(고치기 전에도 통과) · verify: `cargo nextest run --locked --offline --test hook_preflight_bypass_cli -E 'test(a_line_without_a_force_push_keeps_its_first_confirmation_in_bypass_mode)'`
 - AC-4 (REQ-4): 권한 우회에서 지금 거절되는 줄은 그대로 거절이에요: force push 가 앞선 줄은 force push 문장, 같은 줄에서 만든 alias 줄은 경계 판정의 `moai-boundary/unreadable`(고치기 전에도 통과) · verify: `cargo nextest run --locked --offline --test hook_preflight_bypass_cli -E 'test(a_line_refused_in_bypass_mode_before_stays_refused)'`
 - AC-5 (REQ-3, REQ-4): 앞선 SPEC 의 테스트와 훅 CLI 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --test hook_preflight_bypass_cli --test hooks_cli`
 - AC-6 (REQ-3, REQ-4): 확인 단계의 단위 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --lib -E 'test(push_confirm_) | test(the_confirmation_class_is_read_like_git_reads_it)'`
@@ -67,6 +66,7 @@ NeXT `894c213c14` 에서 읽은 코드: `src/hook_guards.rs` 의 `bash_confirm_a
 ## Risks
 
 - 한 줄에 다른 명령이 함께 있으면 원격 이름을 실행 폴더에서 읽지 않아요. 그래서 `git reset --hard && git push -f <로컬 원격 이름> feature` 처럼 지금은 질문(권한 우회에서 통과 여부 unverified)인 줄이 권한 우회에서 거절돼요. `cd x && git push -f <이름>` 이 지금 거절되는 것과 같은 성질이에요.
+- 명령이 여럿인 줄에서는 원격 설정을 읽지 못해서 create-only lease push(`--force-with-lease=<ref>:`)도 force push 확인 대상이에요. 그래서 `git reset --hard && git push --force-with-lease=<ref>: origin <ref>` 는 권한 우회에서 거절돼요. 이 push 만 단독으로 쓰면 지금처럼 통과해요. 같은 push 가 앞에 있는 여러 명령 줄은 이 변경과 상관없이 거절돼요.
 - 확인 모드에서 `reset --hard` 와 force push 가 함께 있으면 질문 문장에는 force push 만 나와요. 승인하면 두 명령이 함께 실행돼요(Q1).
 - 확인 검사의 파서가 읽지 못하는 형태(스크립트 파일, 계산된 명령 낱말 등)는 이 SPEC 이 다루지 않아요.
 - 실제 `claude` 세션에서는 확인하지 않아요. 증거는 실제 바이너리의 `hook-dispatch` 를 임시 월드에서 부르는 테스트예요. 판단 대상 명령은 실행하지 않아요.
@@ -75,6 +75,7 @@ NeXT `894c213c14` 에서 읽은 코드: `src/hook_guards.rs` 의 `bash_confirm_a
 
 - Q1: 확인을 묻는 모드에서 한 줄에 `reset --hard`/`clean` 과 force push 가 함께 있으면 어느 문장으로 물을까요? 선택지: (기본안 가) 모든 모드에서 force push 문장 — 원격 이력을 덮는 쪽이 더 크고 고칠 곳이 확인 함수 하나예요 / (나) 확인 모드는 지금 답(앞선 문장) 그대로 두고 권한 우회 거절만 추가해요 — `src/hook_engine.rs` 도 바꿔야 하고, "reset 확인" 만 보고 승인하면 force push 도 실행돼요. -> A: (가) 강제 push 문장 (사용자, 2026-12-01, 카드 노트 11829).
 - Q2: 같은 갈래의 이웃 빈틈을 이 SPEC 에 넣을까요? 확인 대상이 있는 줄에서는 `merge_confirm`(직접 PR 머지 확인)을 보지 않아요. `observe` 모드에서는 `would_block` 기록이 남지 않고, `enforce` 모드에서는 앞 확인 문장만 묻고 머지는 말하지 않아요. `merge_confirm` 은 거절하지 않으니 권한 우회의 답은 질문 그대로예요(코드에서 읽었고 실행하지 않았어요). 선택지: (기본안 가) 넣지 않고 새 카드나 `docs/later.md` 로 남겨요 / (나) 이 SPEC 에 넣어요(요구와 승인 digest 가 바뀌어요). -> A: (가) 넣지 않고 따로 (사용자, 2026-12-01, 카드 노트 11829). 리더가 새 카드로 열었어요.
+- Q3: (구현 중에 찾음) 승인한 AC-3 괄호는 `reset --hard && git push --force-with-lease=<ref>: …` 를 질문 그대로라고 적었는데, REQ-1 대로면 권한 우회에서 거절이에요. 어느 쪽으로 맞출까요? -> A: (가) 거절 유지, 기준표만 고침 (사용자, 2026-12-01, 카드 노트 11869). AC-3 괄호와 Risks 를 고쳤어요.
 
 ## Decisions
 
