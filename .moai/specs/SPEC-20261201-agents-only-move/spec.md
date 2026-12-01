@@ -153,3 +153,30 @@ Q1~Q4 의 답을 반영한 개정 2예요. 개정 1과 달라진 곳은 `update.
 | D-10 | Go 세대에서 `move` 와 백업 단계의 순서는 `moai agents-merge-apply --help` 에 적고 코드로 막지 않아요. `update.md` 에는 update 가 여기서 아무것도 적용하지 않고 직접 명령과 `--help` 가 설명한다고만 적어요 | Q4 답. `update.md` 에 적용 절차를 두지 않는 기존 단언을 지켜요 | `update.md` 에 명령을 적고 그 단언을 좁혀요 |
 | D-11 | 새 SPEC 이 대신하는 문장: `SPEC-20261122-claude-md-project-picks` REQ-3(Go 파일은 블록 없음)·REQ-6(지우는 import 줄은 예외)·REQ-10(import 부분), `SPEC-20261124-claude-md-product-next` REQ-2·REQ-3·REQ-7·D-9, `SPEC-20261126-claude-md-fresh-merge` REQ-2·AC-1(두 선택)·REQ-4(병합 마커 줄)·REQ-6(지워진 원본의 import 줄)·D-7. 옛 SPEC 파일은 고치지 않아요 | 옛 SPEC 의 승인 범위를 흔들지 않아요 | 옛 SPEC 을 고쳐 다시 승인받아요 |
 | D-12 | 없는 원본을 가리키는 import 줄은 `move` 가 남기고, 미리보기와 `move` 제안은 있는 원본의 import 만 세요 | 원본이 없으면 글이 통째인지 확인할 수 없고 지운 줄을 되돌릴 수 없어요. 개인 파일이 없는 체크아웃에서 공유 `CLAUDE.md` 의 줄을 지우지 않아요 | 없는 원본의 줄도 지우고 되돌리기 규칙을 바꿔요 |
+
+## Result
+
+작성 레인이 head `a7aeb9fb4a`(base `028de94206`)에서 직접 실행한 결과예요. 위험한 경로(링크, 실패하는 쓰기, 미리보기 뒤 바뀐 파일, 삭제와 되돌리기)는 임시 HOME 과 임시 프로젝트의 Rust 테스트로만 돌렸고, 실제 프로젝트와 설치된 HOME 에는 쓰지 않았어요. 새 CLI 테스트 16개는 고치기 전(`ad1d529bbd`)에 0 passed, 16 failed 였어요(`moai tdd red` 기록, exit 101). 표의 `A` 는 `cargo test --locked --offline --test agents_only_move_cli` 이고 모든 cargo 명령은 heavy slot 안에서 돌렸어요.
+
+- AC-1: met — `A path_` 2 passed
+- AC-2: met — `A refuse_` 4 passed
+- AC-3: met — `A originals_` 2 passed(`originals_are_deleted_only_while_no_claude_file_imports_them` 와 이름에 같은 글자가 든 `go_originals_removal_is_offered_only_without_imports_and_with_whole_text`)
+- AC-4: met — `A revert_` 2 passed
+- AC-5: met — `A preview_` 1 passed
+- AC-6: met — `A go_move_` 2 passed
+- AC-7: met — `A go_step_` 1 passed
+- AC-8: met — `A go_originals_` 1 passed
+- AC-9: met — `A go_hunk_` 2 passed
+- AC-10: met — `cargo test --locked --offline --lib agents_local_merge` 43 passed
+- AC-11: met — AC-11 verify 명령 그대로: `claude_md_picks_cli` 29, `project_update_claude_md_cli` 93, `update_closing_commit` 7, `claude_md_layout_scan` 7, `next_flow_skill_scan` 80, `source_manifest_facts` 8, `agents_migrate_cli` 13 passed
+- 카드 체크: `moai check affected --card 028de94206..HEAD` result=PASS(targets 157, 2757 passed, diff_check·fmt·clippy·windows_clippy exit 0)
+- 가드 뮤턴트: 새 테스트마다 보호하는 코드를 하나 빼면 실패해요(24줄, 모두 exit 101). `remove-originals` 의 import 거절은 CLI 테스트만으로는 빼도 통과해서 단위 테스트 `the_plan_is_refused_for_an_import_the_word_check_does_not_catch` 를 더했어요(`85dd7ea1e8`).
+- `update.md`: Q4 답대로 update 경로가 여기서 아무것도 적용하지 않는다는 것과 두 직접 명령의 `--help` 만 가리켜요. `tests/secret_deny_cli.rs` 는 바꾸지 않았고 15 passed 예요.
+
+확인하지 않았거나 남는 것:
+
+- Go 세대의 `move` 는 관리 블록 부분이 없어서 receipt 저장 위치 전환 검사를 지나지 않아요. 이 경우를 겨냥한 테스트는 없어요(코드 읽기).
+- `go_step_` 테스트의 `claude-md` 단계 단언만 겨냥한 뮤턴트는 만들지 못했어요. 그 테스트의 뮤턴트는 `remove-originals` 제안에서 실패해요.
+- `home_env_readers` 의 새 행과 `claude_md_layout_scan` 의 새 행에는 가드 뮤턴트를 돌리지 않았어요.
+- 실제 `claude` 세션, 실제 프로젝트의 파일 모양, Linux, Windows 실행(Windows 는 clippy 만), 이전 빌드의 되돌리기는 확인하지 않았어요.
+- base 뒤에 NeXT 에 랜딩한 HOME 스캔 규칙은 이 브랜치에 돌리지 않았어요. 랜딩의 join 체크가 확인해요.
