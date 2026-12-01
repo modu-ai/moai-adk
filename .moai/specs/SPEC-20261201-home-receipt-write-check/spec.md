@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261201-home-receipt-write-check
 title: "검사 없는 HOME 영수증 쓰기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
 parent: SPEC-20261127-home-write-check
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "레저 노트 11851(리더 기록: 사용자가 리더 세션의 질문 도구에서 Q1·Q2·Q3 의 '(가) … (추천)'과, head 712fa74ebf 와 digest sha256:afdb306b…fd7b9 를 적은 승인 질문의 '이 digest로 승인 (추천)'을 골랐어요. 2026-12-01T02:18:40Z)을 근거로 이 레인이 옮겨 적었어요. 이 레인은 그 선택을 직접 보지 않았고, 사용자는 이 SPEC 의 글을 직접 보지 않았어요. 질문에 적힌 것은 D-1, D-2, D-3 의 선택과 D-4(stderr), D-5(전환값), D-7(관찰 기간 없음), 카드 기준 추가예요. D-6 과 요구사항·AC 의 글은 질문에 따로 적히지 않았고 승인한 digest 에 들어 있어요"
+  digest: "sha256:afdb306b91c94d0cd5a8d5ee62d62c38f39414fded0dd7c15c2f098b342fd7b9"
 ---
 
 # 검사 없는 HOME 영수증 쓰기
@@ -106,7 +111,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-아직 사용자에게 묻지 않았어요. 승인 질문과 D-1, D-2, D-3, D-7 의 선택을 레저에 올렸어요.
+2026-12-01(UTC)에 리더 세션의 질문 도구로 받은 답이에요(레저 노트 11851, 질문은 노트 11847).
+
+- Q1: 제품에서 부르는 곳이 없는 설치 영수증 함수는 어떻게 하나요? → A: 남기고 검사 걸기(D-1).
+- Q2: 거절 HOME 폴더 자체에서 enforce Stop 규칙의 막은 기록을 남길 수 없으면요? → A: 턴 끝 허용(D-3). 켜 둔 게이트가 그 폴더에서 느슨해질 수 있다는 설명을 질문에서 봤어요.
+- Q3: 어디서 프로젝트 쪽 쓰기를 건너뛰나요? → A: 작업 폴더가 그 HOME 일 때만(D-2).
+- Q4: 이 digest 로 승인하나요? → A: 승인. 질문에 stderr 의 거절 글 전체, 스캔 전환값 꺼 둠, 관찰 기간 없이 바로 막음, 카드 기준 추가가 적혀 있었어요.
 
 ## Result
 
