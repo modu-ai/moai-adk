@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261201-cargo-gc-prune
 title: "Reclaim worktree build folders through the existing trim and do not adopt cargo-gc"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-01
-approval:
-  by: user
-  at: 2026-12-02
-  basis: "원장 노트 12062(리더 기록): 사용자가 리더 세션의 질문 도구에서 Q1 에 'cargo-gc 없이 trim 강화 (추천)', Q3 에 '문장 고치기 (추천)'를 고르고, 나머지가 기본안일 때 'SPEC-20261201-cargo-gc-prune 을 digest sha256:2bc854ca1d7052beaa7d93141c85806726b792d6837ad5dfd3cad09aec299c69 로 승인할까요?'에 '이 digest로 승인 (추천)'을 골랐어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
-  digest: "sha256:2bc854ca1d7052beaa7d93141c85806726b792d6837ad5dfd3cad09aec299c69"
 ---
 
 # Reclaim worktree build folders through the existing trim and do not adopt cargo-gc
@@ -36,7 +31,7 @@ approval:
 
 ## Docs
 
-`worktree-gc-plan` 과 `worktree-gc-apply` 에 `--claude-place-only` 가 생겨요. 이 옵션을 주면 primary checkout 의 `.claude/worktrees/` 바로 아래 워크트리만 후보가 되고, 그 자리는 `trim`(cargo 빌드 폴더만 지움)과 `skip` 만 답해요. 예: 리더가 `moai worktree-gc-plan . --integration-ref NeXT --claude-place-only` 로 목록과 `plan_digest` 를 읽고, 사용자가 확인하면 같은 값에 `--plan-digest` 와 `--permission-reference` 를 붙여 `worktree-gc-apply` 를 돌려요. 워크트리, 브랜치, `target/` 폴더, 노트는 남아요.
+`worktree-gc-plan` 과 `worktree-gc-apply` 에 `--claude-place-only` 가 생겨요. 이 옵션을 주면 primary checkout 의 `.claude/worktrees/` 바로 아래 워크트리만 후보가 되고, 그 자리는 `trim`(cargo 빌드 폴더만 지움)과 `skip` 만 답해요. 예: 리더가 `moai worktree-gc-plan . --integration-ref NeXT --claude-place-only` 로 목록과 `plan_digest` 를 읽고, 사용자가 확인하면 같은 값에 `--plan-digest` 와 `--permission-reference` 를 붙여 `worktree-gc-apply` 를 돌려요. 워크트리, 브랜치, `target/` 폴더, 빌드 폴더 밖의 노트는 남아요. 빌드 폴더(`target/debug` 같은 곳)는 통째로 지워지고, 그 안에 둔 노트도 함께 지워져요.
 
 ## Requirements
 
@@ -44,7 +39,7 @@ approval:
 - REQ-2: Where the option `--claude-place-only` is given, the command `worktree-gc-apply` shall leave every worktree outside that place unchanged.
 - REQ-3: Where the option `--claude-place-only` is not given, the commands `worktree-gc-plan` and `worktree-gc-apply` shall answer as they did before this change.
 - REQ-4: The command `worktree-gc-apply` shall leave a trimmed worktree of that place able to complete a following `cargo build`.
-- REQ-5: The command `worktree-gc-apply` shall keep the `target/` folder itself and every note below it in a worktree of that place that it trims.
+- REQ-5: The command `worktree-gc-apply` shall remove each cargo build folder it trims in a worktree of that place as a whole, with any note inside it, and keep the `target/` folder itself and every note outside those build folders.
 - REQ-6: While the `target` of a worktree of that place is a link, the commands `worktree-gc-plan` and `worktree-gc-apply` shall delete nothing through it.
 - REQ-7: The document `docs/lane-rules.md` shall name the read-only plan, the user confirmation, the apply and the option `--claude-place-only` as the way a leader reclaims build folders of that place.
 - REQ-8: The Result section of this SPEC shall record the free disk space and the `target/` sizes before and after the leader's apply on at least three worktrees of that place, with the time of one following build.
@@ -97,11 +92,12 @@ approval:
 - Q3: 지키는 선은 무엇인가요? → A: 바쁘거나 예약된 워크트리는 건드리지 않고, `target/` 자체를 지우지 않고, `CARGO_TARGET_DIR` 을 설정하지 않아요(카드 Plan 과 리더 결정).
 - Q4: `cargo-gc` 로 줄어드는 양이 0 이었는데 어떻게 하나요(D-1)? → A: "cargo-gc 없이 trim 강화 (추천)"(사용자 선택, 노트 12062).
 - Q5: 카드 기준 3 의 "낡은 빌드 단위만 지운다" 문장은 어떻게 하나요(D-3)? → A: "문장 고치기 (추천)"(노트 12062). 리더가 기준 4 를 더했고 기준 3 은 withdraw 했어요.
-- Q6: D-2·D-4·D-5 의 기본안(a)과 위 digest 의 승인은요? → A: "이 digest로 승인 (추천)"(노트 12062).
+- Q6: D-2·D-4·D-5 의 기본안(a)과 revision 1 digest 의 승인은요? → A: "이 digest로 승인 (추천)"(노트 12062).
+- Q7: 빌드 폴더 안에 둔 노트도 폴더와 함께 지워지는데, REQ-5 문장과 코드 중 어느 쪽에 맞출까요? → A: "문서를 실제 동작에 맞추기 (추천)"(노트 12095). REQ-5 를 고친 revision 2 는 다시 승인이 필요해요.
 
 ## Risks
 
-- `trim` 은 낡은 unit 만 지우지 않아요. 랜딩된 뒤 쉬는 워크트리의 `.cargo-lock` 이 든 profile 폴더를 통째로 지워요. 다시 쓰려면 그 profile 을 다시 빌드해요.
+- `trim` 은 낡은 unit 만 지우지 않아요. 랜딩된 뒤 쉬는 워크트리의 `.cargo-lock` 이 든 profile 폴더를 통째로 지워요. 다시 쓰려면 그 profile 을 다시 빌드해요. 그 폴더 안에 둔 노트와 로그도 함께 지워져요.
 - 워크트리 안에서 도는 긴 보조 프로세스(`rust-analyzer`, MCP 서버)가 있으면 `process_in_use` 로 건너뛰어요. 2026-12-01 에 이 레인 세션의 두 프로세스가 `docs-harness-v4` 와 `bundle-home-check` 를 그렇게 만들었어요. 덜 지우는 쪽이에요.
 - 중첩 감사 워크트리는 바깥 워크트리까지 `trim` 을 막아요(계획에서 `nested_worktree` 32건).
 - 계획의 digest 는 후보 전체를 묶어서, 레인이 움직이는 동안에는 `stale` 로 거절될 수 있어요. `--worktree` 로 좁혀 다시 해요.
