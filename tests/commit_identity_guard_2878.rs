@@ -69,9 +69,16 @@ fn a_test_identity_in_the_repository_config_refuses_every_committing_verb() {
             reason.contains("<fixture@example.invalid> is a test address"),
             "{cmd}: {reason:?}"
         );
-        // Codex review of #3019: the denial names the file the loader reads.
+        // Codex review of #3019: the denial names the file the loader reads. The older-file
+        // clause follows the path (SPEC-20261201-hook-config-refusal-path D-2), so a comma
+        // ends the path and the parenthesis closes the sentence.
+        let named = format!(
+            "~/{}/{},",
+            moai_cli::home_root::MOAI_DIR,
+            moai_cli::hook_config::HOOK_CONFIG_FILE
+        );
         assert!(
-            reason.contains("~/.moai-cli/hook-config.toml)"),
+            reason.contains(&named) && reason.ends_with(")."),
             "{cmd}: {reason:?}"
         );
     }
