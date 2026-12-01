@@ -1,6 +1,7 @@
 //! SPEC-20261120-user-asset-bundles: the Go `moai bundle add | remove | list` port. The
-//! commands run in a temporary HOME; the manifest, its lock and journal keep the Go paths,
-//! and the list and summary lines keep the Go output contract. The expected pack data is
+//! commands run in a temporary HOME; the manifest, its lock and journal have names of their
+//! own (SPEC-20261130-bundle-home-check) and keep the Go JSON shapes, and the list and
+//! summary lines keep the Go output contract. The expected pack data is
 //! read from the repository's `templates/bundle-packs/packs.json` — the same file the binary
 //! embeds — so a catalog change that forgets the data file fails here first.
 
@@ -158,7 +159,7 @@ fn an_unknown_pack_name_refuses_like_go_and_touches_nothing() {
         "an unknown pack must fail on remove too"
     );
     assert!(
-        !home.path().join(".moai/user-assets.json").exists(),
+        !home.path().join(".moai/bundle-assets.json").exists(),
         "a refusal writes no manifest"
     );
 }
@@ -220,7 +221,7 @@ fn add_installs_the_pack_records_the_go_manifest_and_prints_the_summary() {
 
     // The manifest: the Go shape, one entry per file, provenance filled.
     let manifest: Value = serde_json::from_str(
-        &fs::read_to_string(home.path().join(".moai/user-assets.json")).unwrap(),
+        &fs::read_to_string(home.path().join(".moai/bundle-assets.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(manifest["schema_version"], 1);
@@ -309,7 +310,7 @@ fn remove_of_a_lone_pack_deletes_its_files_and_clears_the_journal() {
         );
     }
     let manifest: Value = serde_json::from_str(
-        &fs::read_to_string(home.path().join(".moai/user-assets.json")).unwrap(),
+        &fs::read_to_string(home.path().join(".moai/bundle-assets.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -323,7 +324,10 @@ fn remove_of_a_lone_pack_deletes_its_files_and_clears_the_journal() {
         "no manifest entries survive"
     );
     assert!(
-        !home.path().join(".moai/user-assets-journal.json").exists(),
+        !home
+            .path()
+            .join(".moai/bundle-assets-journal.json")
+            .exists(),
         "a remove clears the journal"
     );
 }
@@ -352,7 +356,7 @@ fn add_and_remove_of_an_agent_pack_handle_file_entries() {
     let data = packs_data();
     let entries = data["packs"]["consult"]["entries"].as_array().unwrap();
     let manifest: Value = serde_json::from_str(
-        &fs::read_to_string(home.path().join(".moai/user-assets.json")).unwrap(),
+        &fs::read_to_string(home.path().join(".moai/bundle-assets.json")).unwrap(),
     )
     .unwrap();
     for e in entries {
@@ -406,7 +410,7 @@ fn add_and_remove_of_an_agent_pack_handle_file_entries() {
         );
     }
     let manifest: Value = serde_json::from_str(
-        &fs::read_to_string(home.path().join(".moai/user-assets.json")).unwrap(),
+        &fs::read_to_string(home.path().join(".moai/bundle-assets.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(manifest["bundles"], Value::Array(Vec::new()));
@@ -429,7 +433,11 @@ fn a_journal_of_an_interrupted_run_is_reconciled_as_a_collision() {
         key = backend_key()
     );
     fs::create_dir_all(home.path().join(".moai")).unwrap();
-    fs::write(home.path().join(".moai/user-assets-journal.json"), journal).unwrap();
+    fs::write(
+        home.path().join(".moai/bundle-assets-journal.json"),
+        journal,
+    )
+    .unwrap();
 
     let out = run(&home, &["bundle", "add", "backend"]);
     assert!(
@@ -456,7 +464,7 @@ fn a_journal_of_an_interrupted_run_is_reconciled_as_a_collision() {
         "the user's bytes are never overwritten"
     );
     let manifest: Value = serde_json::from_str(
-        &fs::read_to_string(home.path().join(".moai/user-assets.json")).unwrap(),
+        &fs::read_to_string(home.path().join(".moai/bundle-assets.json")).unwrap(),
     )
     .unwrap();
     let collisions = manifest["collisions"].as_array().unwrap();
@@ -466,7 +474,10 @@ fn a_journal_of_an_interrupted_run_is_reconciled_as_a_collision() {
         "the collision is recorded with its first-seen time: {collisions:?}"
     );
     assert!(
-        !home.path().join(".moai/user-assets-journal.json").exists(),
+        !home
+            .path()
+            .join(".moai/bundle-assets-journal.json")
+            .exists(),
         "the run clears the reconciled journal"
     );
 }

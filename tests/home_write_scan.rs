@@ -13,8 +13,7 @@
 //! must call the check (or one of the older refusals, or the check of a switched store) in the
 //! function body; `Under` rows name the entry row whose call covers them; `Read`, `WayOut` and
 //! `Resolver` rows say why they pass without it; an `Unknown` row marks a function nobody has
-//! read yet and is itself a difference. `Exception` is only for the functions in
-//! `BUNDLE_WRITERS`.
+//! read yet and is itself a difference.
 //!
 //! The detector reads source text. A resolving use is a module-qualified call of a function in
 //! `ROOT_CALLS`, or a join of the state folder, as a constant or a string, onto a value whose
@@ -120,8 +119,6 @@ enum Class {
     BestEffort,
     /// Not read yet.
     Unknown,
-    /// Writes without the check by a recorded decision; only for `BUNDLE_WRITERS`.
-    Exception,
 }
 
 /// A function, how many resolving uses it holds, its class and a note.
@@ -225,16 +222,6 @@ const LATER_RESOLVER_CALLS: [(&str, &str); 25] = [
     // `pub use location::ledger_path` of `src/ledger/mod.rs`.
     ("src/ledger/mod.rs", "ledger_path"),
     ("src/recovery.rs", "known_good_path"),
-];
-
-/// The bundle writers that may be classed `Exception`: `bundle add` and `bundle remove` write
-/// through them without the check (D-32 of SPEC-20261127-home-write-check, D-3 of
-/// SPEC-20261130-home-scan-shapes).
-const BUNDLE_WRITERS: [(&str, &str); 4] = [
-    ("src/user_assets.rs", "save_manifest"),
-    ("src/user_assets.rs", "acquire_user_lock"),
-    ("src/user_assets.rs", "clear_journal"),
-    ("src/user_assets.rs", "write_journal"),
 ];
 
 /// The functions of `std::fs` that write; a `Read` function may not name one.
@@ -1568,12 +1555,7 @@ fn class_lines(rows: &[Row], entries: &BTreeSet<String>, gated: &BTreeSet<Key>) 
                     "{file} fn {function}: under `{note}`, which is no entry row"
                 ));
             }
-            Class::Exception if !BUNDLE_WRITERS.contains(&(*file, *function)) => {
-                lines.push(format!(
-                    "{file} fn {function}: the exception class is only for the bundle writers of src/user_assets.rs"
-                ));
-            }
-            Class::Read | Class::WayOut | Class::Resolver | Class::Exception if note.is_empty() => {
+            Class::Read | Class::WayOut | Class::Resolver if note.is_empty() => {
                 lines.push(format!("{file} fn {function}: no reason given"));
             }
             Class::Unknown => lines.push(format!("{file} fn {function}: not read yet")),
@@ -2487,57 +2469,6 @@ fn the_resolver_call_table_holds_the_row_class_rules() {
     assert_eq!(
         differences(&planted("src/demo.rs", without), &[row], &[], 0).newer,
         unlisted_calls("src/demo.rs", &["write"])
-    );
-}
-
-/// SPEC-20261130-home-scan-shapes AC-4
-#[test]
-fn the_exception_class_is_refused_outside_the_named_functions() {
-    let refused = |file: &str, function: &str| {
-        format!(
-            "{file} fn {function}: the exception class is only for the bundle writers of src/user_assets.rs"
-        )
-    };
-    for function in [
-        "save_manifest",
-        "acquire_user_lock",
-        "clear_journal",
-        "write_journal",
-    ] {
-        let source = format!("fn {function}(h: &Path) {{ lock_path(h); }}\n");
-        let files = planted("src/user_assets.rs", &source);
-        let named = [("src/user_assets.rs", function, 1, Class::Exception, "D-32")];
-        let lines = differences(&files, &[], &named, 0);
-        assert!(lines.newer.is_empty(), "{function}: {:?}", lines.newer);
-        let silent = [("src/user_assets.rs", function, 1, Class::Exception, "")];
-        assert_eq!(
-            differences(&files, &[], &silent, 0).newer,
-            [format!(
-                "resolver call table: src/user_assets.rs fn {function}: no reason given"
-            )]
-        );
-    }
-    // Another function of the file, and the same name in another file.
-    for (file, function) in [
-        ("src/user_assets.rs", "reconcile_journal"),
-        ("src/demo.rs", "save_manifest"),
-    ] {
-        let source = format!("fn {function}(h: &Path) {{ user_assets::lock_path(h); }}\n");
-        let files = planted(file, &source);
-        let row = [(file, function, 1, Class::Exception, "D-32")];
-        let lines = differences(&files, &[], &row, 0);
-        assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
-        assert_eq!(
-            lines.newer,
-            [format!("resolver call table: {}", refused(file, function))]
-        );
-    }
-    // A row of the earlier table fails the run like every other earlier line.
-    let row = [("src/demo.rs", "save_manifest", 0, Class::Exception, "D-32")];
-    let files = planted("src/demo.rs", "fn save_manifest() {}\n");
-    assert_eq!(
-        compare(&files, &row, 0),
-        [refused("src/demo.rs", "save_manifest")]
     );
 }
 
@@ -3875,12 +3806,16 @@ const CALL_ROWS: &[Row] = &[
     ("src/update_models.rs", "revert", 1, Class::Entry, "cli: models-revert"),
     ("src/update_models.rs", "stage_with_from", 1, Class::Entry, "cli: models stage"),
     ("src/update_tux.rs", "models_done", 1, Class::Read, "shows the settings path in the result line; writes nothing"),
-    ("src/user_assets.rs", "acquire_user_lock", 2, Class::Exception, "bundle add and remove take their lock here without the write check, by the recorded D-32 exception"),
-    ("src/user_assets.rs", "clear_journal", 1, Class::Exception, "bundle add and remove delete their journal here without the write check, by the recorded D-32 exception"),
+    // `add` and `remove` each call the check first, then publish the marker of a new HOME. A
+    // writer that both reach is listed under `add`; `write_journal` is reached from `add` alone.
+    ("src/user_assets.rs", "acquire_user_lock", 2, Class::Under, "src/user_assets.rs::add"),
+    ("src/user_assets.rs", "add", 1, Class::Entry, "cli: bundle add"),
+    ("src/user_assets.rs", "clear_journal", 1, Class::Under, "src/user_assets.rs::add"),
     ("src/user_assets.rs", "load_journal", 1, Class::Read, "reads the bundle journal; writes nothing"),
     ("src/user_assets.rs", "load_manifest", 1, Class::Read, "reads the bundle record; writes nothing"),
-    ("src/user_assets.rs", "save_manifest", 1, Class::Exception, "bundle add and remove save their record here without the write check, by the recorded D-32 exception"),
-    ("src/user_assets.rs", "write_journal", 2, Class::Exception, "bundle add writes its journal here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "remove", 1, Class::Entry, "cli: bundle remove"),
+    ("src/user_assets.rs", "save_manifest", 1, Class::Under, "src/user_assets.rs::add"),
+    ("src/user_assets.rs", "write_journal", 2, Class::Under, "src/user_assets.rs::add"),
     // Its only write under HOME goes through `Journal::open`, which checks a journal switched
     // into a HOME before it makes anything.
     ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
@@ -4141,12 +4076,13 @@ const ROWS: &[Row] = &[
     ("src/ops/keys_revert.rs", "run", 0, Class::Entry, "cli: keys-revert"),
     // The model step of `moai update`: a refused HOME gets no question and no write.
     ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "cli: models stage"),
-    // The exception rows of `bundle add` and `bundle remove` (D-32): they write the record
-    // through these paths without the check until C-630 adds it.
-    ("src/user_assets.rs", "guard_path", 1, Class::Resolver, "returns the lock guard path; bundle add and remove write there without the check (D-32 exception, C-630)"),
-    ("src/user_assets.rs", "journal_path", 1, Class::Resolver, "returns the bundle journal path; bundle add and remove write there without the check (D-32 exception, C-630)"),
-    ("src/user_assets.rs", "lock_path", 1, Class::Resolver, "returns the bundle lock path; bundle add and remove write there without the check (D-32 exception, C-630)"),
-    ("src/user_assets.rs", "manifest_path", 1, Class::Resolver, "returns the bundle record path; bundle add and remove write there without the check (D-32 exception, C-630)"),
+    // `bundle add` and `bundle remove`: the check comes before their first write under HOME.
+    ("src/user_assets.rs", "add", 0, Class::Entry, "cli: bundle add"),
+    ("src/user_assets.rs", "guard_path", 1, Class::Resolver, "returns the lock guard path"),
+    ("src/user_assets.rs", "journal_path", 1, Class::Resolver, "returns the bundle journal path"),
+    ("src/user_assets.rs", "lock_path", 1, Class::Resolver, "returns the bundle lock path"),
+    ("src/user_assets.rs", "manifest_path", 1, Class::Resolver, "returns the bundle record path"),
+    ("src/user_assets.rs", "remove", 0, Class::Entry, "cli: bundle remove"),
     ("src/worktree_gc.rs", "check_homes_touched", 0, Class::Entry, "cli: worktree-gc-apply"),
     ("src/worktree_gc.rs", "work_roots", 1, Class::Resolver, "returns the folders worktrees are looked for in"),
     ("src/worktree_move.rs", "check_home_touched", 0, Class::Entry, "cli: worktree-move-apply"),
