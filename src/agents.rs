@@ -1803,9 +1803,36 @@ fn ignore_negates_local(text: &str) -> bool {
     })
 }
 
+/// The entries (path, section) this engine still plans. Such an entry of a missing file is the
+/// memory that the user deleted it, which keeps a later plan from creating it again.
+const PLANNED_ENTRIES: [(&str, &str); 3] = [
+    (BLOCK_FILE, AGENTS_SECTION),
+    ("REVIEW.md", REVIEW_SECTION),
+    (".gitignore", IGNORE_SECTION),
+];
+
+/// Whether `f` is a stale owned entry (SPEC-20261201-manifest-stale-entry): it has a section
+/// that is neither a `generation:` one nor one of [`PLANNED_ENTRIES`], and its path is shown
+/// to be missing. A path that exists in any form, a link on the way to it, a path outside the
+/// plain project form and unreadable metadata are all "not stale", and so is every entry of a
+/// `harness-only` request. Reads metadata only.
+fn stale_entry(root: &Path, request: &AgentsRequest, f: &OwnedFile) -> bool {
+    let Some(section) = f.section_id.as_deref() else {
+        return false;
+    };
+    !picked(request, HARNESS_ONLY)
+        && !section.starts_with("generation:")
+        && !PLANNED_ENTRIES.contains(&(f.path.as_str(), section))
+        && relative_ok(&f.path)
+        && target(root, &f.path).is_ok_and(|path| {
+            std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+}
+
 /// What an apply carries over from the previous manifest: the generation linkage (#2127:
-/// it belongs to the last generation apply), the owned sections, the personal files seen
-/// once (a legacy entry without a section becomes created-once), and the recorded build.
+/// it belongs to the last generation apply), the owned sections without the stale ones
+/// ([`stale_entry`]), the personal files seen once (a legacy entry without a section becomes
+/// created-once), and the recorded build.
 type Carried = (
     Option<String>,
     Option<String>,
@@ -1814,7 +1841,12 @@ type Carried = (
     Option<Value>,
     Option<String>,
 );
-fn carried(active: &[&str], previous: Option<Manifest>) -> Carried {
+fn carried(
+    active: &[&str],
+    root: &Path,
+    request: &AgentsRequest,
+    previous: Option<Manifest>,
+) -> Carried {
     let Some(m) = previous else {
         return (None, None, Vec::new(), Vec::new(), None, None);
     };
@@ -1831,6 +1863,7 @@ fn carried(active: &[&str], previous: Option<Manifest>) -> Carried {
             f.section_id
                 .as_deref()
                 .is_some_and(|id| !owned_entry_retired(id, active))
+                && !stale_entry(root, request, f)
         })
         .collect();
     (
@@ -1975,7 +2008,7 @@ fn predict_manifest(
     files: &[FilePlan],
 ) -> Result<Manifest> {
     let manifest_rel = manifest_rel(root);
-    let mut carried = carried(active, previous);
+    let mut carried = carried(active, root, request, previous);
     for f in files {
         if f.path == manifest_rel || f.action != "unchanged" {
             continue;
@@ -2303,6 +2336,18 @@ pub(crate) fn agents_plan_for(
         }
     }
 
+    // SPEC-20261201-manifest-stale-entry: the apply drops these records and writes no file for
+    // them; it judges each path again when it runs.
+    for f in m.iter().flat_map(|m| &m.owned_files) {
+        if stale_entry(&root, &request, f) {
+            warnings.push(format!(
+                "{}: the generation manifest records this file, the project no longer has it and \
+                 nothing plans it; the apply drops the record",
+                f.path
+            ));
+        }
+    }
+
     let manifest_bytes = read_opt(&target(&root, &manifest_rel)?)?;
     // #2936 Q3 B: the manifest is `unchanged` when every other file is and the bytes an apply
     // would publish equal the file on disk, so a re-run plans `unchanged` throughout. A
@@ -2502,7 +2547,7 @@ pub(crate) fn agents_apply_amended_for(
     // #2127: the generation linkage belongs to the last generation apply; an
     // agents-only apply carries it forward instead of resetting it.
     let (workflow_id, interview_revision, mut owned, mut created, generation_request, recorded) =
-        carried(active, previous);
+        carried(active, &root, &p.request, previous);
     let mut applied = Vec::new();
     let step = |applied: &[String], path: &str, e: String| {
         format!(

@@ -572,6 +572,48 @@ fn the_missed_binary_tests_of_this_repository_are_selected() {
     assert!(misses.is_empty(), "{misses:#?}");
 }
 
+// The two guards of the state folder spelling read every Rust source file, so a change of any one
+// of them can break them while no test names the changed module.
+#[test]
+fn a_source_change_selects_the_state_folder_spelling_guards() {
+    let real = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = Repo::of_this_repository();
+
+    let mut misses: Vec<String> = Vec::new();
+    // A module in a folder, a plain module, a command file, a crate root and a new file.
+    let changes = [
+        DECLARED_PATH,
+        "src/trailers.rs",
+        "src/ops/trailers.rs",
+        "src/lib.rs",
+        "src/a_module_the_fixture_adds.rs",
+    ];
+    for rel in &changes[..changes.len() - 1] {
+        assert!(real.join(rel).is_file(), "{rel} is not in this repository");
+    }
+    for rel in changes {
+        let range = repo.change(&[rel]);
+        for (pick, flags) in PICKS {
+            let answer = repo.planned(&range, flags);
+            let targets = answer["result"]["rust_targets"].as_array().unwrap();
+            if !targets.iter().any(|t| t == "path_root_direct_sites") {
+                misses.push(format!("{rel} {pick}: no path_root_direct_sites target"));
+            }
+            let filter = test_filter(&answer);
+            for guard in [
+                "project_state_dir_is_spelled_once",
+                "project_state_paths_are_resolved_per_project",
+            ] {
+                let named = filter.as_deref().is_some_and(|f| f.contains(guard));
+                if !named && !whole_library(filter.as_deref()) {
+                    misses.push(format!("{rel} {pick}: the library tests leave out {guard}"));
+                }
+            }
+        }
+    }
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
 // SPEC-20261126-affected-binary-tests AC-9
 #[test]
 fn a_tools_change_selects_the_tests_that_name_the_path() {

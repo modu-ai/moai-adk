@@ -964,6 +964,158 @@ fn legacy_manifest_with_personal_file_in_owned_files_is_still_read() {
         .all(|f| !f["section_id"].is_null()));
 }
 
+/// The manifest text of an apply with `entries` (path, section) put first in `owned_files`,
+/// in the layout an apply writes.
+fn with_owned_entries(manifest: &str, entries: &[(&str, &str)]) -> String {
+    let head = "\"owned_files\": [";
+    assert!(manifest.contains(&format!("{head}\n")), "{manifest}");
+    let baseline = moai_cli::digest(b"gone");
+    let added: String = entries
+        .iter()
+        .map(|(path, section)| {
+            format!(
+                "\n    {{\n      \"path\": \"{path}\",\n      \"section_id\": \"{section}\",\n      \"baseline_sha256\": \"{baseline}\"\n    }},"
+            )
+        })
+        .collect();
+    manifest.replacen(head, &format!("{head}{added}"), 1)
+}
+
+/// The action of the generation manifest row of `plan`.
+fn manifest_action(plan: &Value) -> String {
+    actions(plan)
+        .into_iter()
+        .find(|(path, _)| path.ends_with("manifests/generation.json"))
+        .expect("manifest row")
+        .1
+}
+
+/// How many warnings of `plan` hold `text`.
+fn warnings_with(plan: &Value, text: &str) -> usize {
+    plan["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w.as_str().is_some_and(|w| w.contains(text)))
+        .count()
+}
+
+/// SPEC-20261201-manifest-stale-entry AC-1: an entry of a file that is gone and that nothing
+/// plans is named by both plans and dropped by both applies; planning writes nothing.
+#[test]
+fn a_plan_reports_a_stale_owned_entry_and_its_apply_drops_it() {
+    let root = generation_project();
+    let request = generation_request("none");
+    let first: Value = ok_result(&generation_plan_cli(&root, &request));
+    assert!(generation_apply_cli(&root, &first).status.success());
+    let manifest = moai_cli::state_root::path(root.path(), "manifests/generation.json");
+    let clean = fs::read_to_string(&manifest).unwrap();
+    // The same reference as the one the manifest records, so a re-plan has nothing to change.
+    let agents = agents_request("en", "none");
+    assert!(clean.contains("\"workflow_reference\": \"skills/moai/workflows/\""));
+    let plans = || -> [Value; 2] {
+        [
+            ok_result(&generation_plan_cli(&root, &request)),
+            ok_result(&agents_plan(&root, &agents)),
+        ]
+    };
+    for applying in 0..2 {
+        let stale = with_owned_entries(&clean, &[("AGENTS.md", "moai-workflow")]);
+        fs::write(&manifest, stale).unwrap();
+        let before = tree_state(root.path());
+        let planned = plans();
+        for plan in &planned {
+            assert_eq!(warnings_with(plan, "AGENTS.md"), 1, "{}", plan["warnings"]);
+            assert_eq!(warnings_with(plan, "the apply drops the record"), 1);
+            assert_eq!(manifest_action(plan), "merge");
+        }
+        assert_eq!(tree_state(root.path()), before, "planning writes nothing");
+        let out = if applying == 0 {
+            generation_apply_cli(&root, &planned[0])
+        } else {
+            agents_apply(&root, &planned[1])
+        };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // Only that entry left: the bytes are those of the manifest without it.
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), clean);
+        assert!(!root.path().join("AGENTS.md").exists());
+        for (engine, plan) in ["generation", "agents"].iter().zip(plans()) {
+            assert_eq!(
+                manifest_action(&plan),
+                "unchanged",
+                "{engine} after apply {applying}: {:?}",
+                actions(&plan)
+            );
+            assert_eq!(warnings_with(&plan, "AGENTS.md"), 0, "{}", plan["warnings"]);
+        }
+    }
+}
+
+/// AC-2: an entry the plan still uses, or one whose file is not shown to be gone, stays as it
+/// is, and no warning speaks of it.
+#[test]
+fn entries_the_plan_still_uses_are_kept() {
+    let kept = |root: &TempDir, request: &Value, entries: &[(&str, &str)]| {
+        let manifest = moai_cli::state_root::path(root.path(), "manifests/generation.json");
+        let doctored = with_owned_entries(&fs::read_to_string(&manifest).unwrap(), entries);
+        fs::write(&manifest, &doctored).unwrap();
+        let plan: Value = ok_result(&agents_plan(root, request));
+        assert_eq!(
+            warnings_with(&plan, "the apply drops the record"),
+            0,
+            "{entries:?}: {}",
+            plan["warnings"]
+        );
+        assert_eq!(manifest_action(&plan), "unchanged", "{entries:?}");
+        let out = agents_apply(root, &plan);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), doctored);
+    };
+    let request = agents_request("en", "none");
+
+    // Gone, but still planned, or not this rule's to judge. The deleted CLAUDE.md has the
+    // entry of the first apply and is not created again.
+    let (root, _) = agents_project("en", "none");
+    fs::remove_file(root.path().join("CLAUDE.md")).unwrap();
+    kept(
+        &root,
+        &request,
+        &[
+            ("REVIEW.md", "moai-review"),
+            (".claude/agents/prj-gone.md", "generation:workflow:old-flow"),
+            ("../outside.md", "moai-workflow"),
+        ],
+    );
+    assert!(!root.path().join("CLAUDE.md").exists());
+
+    // The file is there.
+    let (root, _) = agents_project("en", "none");
+    fs::write(root.path().join("AGENTS.md"), "# mine\n").unwrap();
+    kept(&root, &request, &[("AGENTS.md", "moai-workflow")]);
+
+    // A link stands at the path, or on the way to it, with nothing behind it.
+    #[cfg(unix)]
+    for (link, entry) in [("AGENTS.md", "AGENTS.md"), ("docs", "docs/AGENTS.md")] {
+        let (root, _) = agents_project("en", "none");
+        std::os::unix::fs::symlink("nowhere", root.path().join(link)).unwrap();
+        kept(&root, &request, &[(entry, "moai-workflow")]);
+    }
+
+    // A request for the harness alone judges no entry.
+    let (root, _) = agents_project("en", "none");
+    let mut alone = request.clone();
+    alone["picks"] = json!(["harness-only"]);
+    kept(&root, &alone, &[("AGENTS.md", "moai-workflow")]);
+}
+
 fn session(args: &[&str]) -> std::process::Output {
     Command::new(crate::common::MOAI_BIN)
         .arg("session")

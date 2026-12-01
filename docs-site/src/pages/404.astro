@@ -1,0 +1,26 @@
+---
+// The static build writes one `404.html` for every language, so this page carries all four
+// (SPEC-20261201-docs-harness-v4 D-15). It lives here and not in the content folder, where
+// `moai docs-sync` would count it as a page that needs translations.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+const notices = [
+	{ lang: 'en', message: 'Page not found.', home: '/', link: 'Go to the home page' },
+	{ lang: 'ko', message: '페이지를 찾을 수 없습니다.', home: '/ko/', link: '첫 화면으로 가기' },
+	{ lang: 'ja', message: 'ページが見つかりません。', home: '/ja/', link: 'ホームへ戻る' },
+	{ lang: 'zh-CN', message: '找不到页面。', home: '/zh/', link: '返回首页' },
+];
+---
+
+<StarlightPage frontmatter={{ title: '404', template: 'splash', pagefind: false }}>
+	{
+		notices.map(({ lang, message, home, link }) => (
+			<div lang={lang}>
+				<p>{message}</p>
+				<p>
+					<a href={home}>{link}</a>
+				</p>
+			</div>
+		))
+	}
+</StarlightPage>

@@ -1347,9 +1347,15 @@ fn outside_project_writes_follow_the_config() {
     );
     let reason = assert_deny(&dispatch("tool-preflight", &root, &input, &env));
     assert!(reason.contains("outside the project"), "{reason}");
-    // Codex review of #3019: the denial names the file the loader reads, not the older name.
-    assert!(reason.contains("~/.moai-cli/hook-config.toml"), "{reason}");
-    assert!(!reason.contains("~/.moai-cli/config "), "{reason}");
+    // Codex review of #3019: the denial names the file the loader reads, and no path under the
+    // earlier HOME state folder.
+    let named = format!(
+        "~/{}/{}",
+        moai_cli::home_root::MOAI_DIR,
+        moai_cli::hook_config::HOOK_CONFIG_FILE
+    );
+    assert!(reason.contains(&named), "{reason}");
+    assert!(!reason.contains(moai_cli::HOME_STATE_DIR), "{reason}");
     assert_allow(&dispatch(
         "tool-preflight",
         &root,

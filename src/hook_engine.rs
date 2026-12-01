@@ -92,7 +92,7 @@ pub const CONFIRM_COMMANDS: &str =
     "git reset --hard, a forced git clean (not a dry run), a force push to a branch other than main or master except a create-only lease (--force-with-lease=<ref>:, with no other force or widening option) and a push to a remote whose push URL is a path on this computer, and in a MoAI project a direct pull request merge (gh pr merge, gh api PUT .../merge, the GraphQL merge mutations) outside `moai gate-merge`";
 
 /// How `[hooks.modes]` changes the direct-merge confirmation (card C-86, decision note 2346).
-pub const CONFIRM_MODES: &str = "[hooks.modes] merge_confirm = off | observe | enforce in the HOME hook-config.toml; absent or any other word is observe: the call goes through and one would_block line says it would have been confirmed; off does nothing; enforce confirms (Claude asks)";
+pub const CONFIRM_MODES: &str = "[hooks.modes] merge_confirm = off | observe | enforce in the HOME hook-config.toml; absent or any other word is observe: the call goes through and one would_block line says it would have been confirmed; off does nothing; enforce confirms (Claude asks); a line another confirmation already asks about keeps that question in observe";
 
 /// What the policy core decided, before any host rendering.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -556,7 +556,9 @@ fn session_check(input: &Value, cwd: &Path) -> Verdict {
 /// tool-preflight with the confirmation class (B2): any deny — a guard or the claim token, in
 /// any segment of the line — wins; only a call that would be allowed is turned into `Ask`
 /// (Claude's own order is deny > defer > ask > allow). The direct-merge confirmation is a rule
-/// with a mode (`[hooks.modes]`, [`apply_rule_mode`]); the older confirmations are not.
+/// with a mode (`[hooks.modes]`, [`apply_rule_mode`]); the older confirmations are not. A line
+/// with both is asked once: the older sentence, and the merge sentence after it when the rule
+/// asks (SPEC-20261201-merge-confirm-same-line).
 fn tool_preflight(
     input: &Value,
     cwd: &Path,
@@ -592,19 +594,18 @@ fn tool_preflight(
             return Verdict::Deny(reason);
         }
     }
-    if let Some(reason) = crate::hook_guards::bash_confirm_at(command, Some(&dir)) {
-        // The refusal names where the user confirms it (SPEC-20261201-force-push-confirm-text);
-        // every sentence of a forced push has one, so none of them is turned into a question.
-        if let Some(refusal) = bypass
-            .then(|| crate::hook_guards::bypass_refusal(reason))
-            .flatten()
-        {
-            *fixed_reason = Some(refusal);
-            return Verdict::Deny(refusal.to_string());
-        }
-        return Verdict::Ask(reason.to_string());
+    let earlier = crate::hook_guards::bash_confirm_at(command, Some(&dir));
+    // The refusal names where the user confirms it (SPEC-20261201-force-push-confirm-text);
+    // every sentence of a forced push has one, so none of them is turned into a question. It
+    // returns before the direct merge is judged, so a refused line writes no line of that rule.
+    if let Some(refusal) = earlier
+        .filter(|_| bypass)
+        .and_then(crate::hook_guards::bypass_refusal)
+    {
+        *fixed_reason = Some(refusal);
+        return Verdict::Deny(refusal.to_string());
     }
-    match crate::hook_guards::merge_confirm(command, &dir) {
+    let merge = match crate::hook_guards::merge_confirm(command, &dir) {
         Some(reason) => apply_rule_mode(
             MERGE_CONFIRM_RULE,
             reason,
@@ -615,6 +616,15 @@ fn tool_preflight(
             now_unix_ms,
         ),
         None => Verdict::Allow,
+    };
+    match earlier {
+        // The earlier question stands whatever the rule's mode says: the `Allow` of `observe` or
+        // `off` never replaces it. Only an asked merge adds its sentence.
+        Some(earlier) => Verdict::Ask(match merge {
+            Verdict::Ask(merge) => format!("{earlier} {merge}"),
+            _ => earlier.to_string(),
+        }),
+        None => merge,
     }
 }
 

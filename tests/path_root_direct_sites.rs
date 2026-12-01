@@ -2,6 +2,9 @@
 //! folder directly follow the resolvers. The Go settings clean-up writes, shows and probes the
 //! Rust launcher under the folder the HOME resolves to (REQ-11, REQ-12), and project detection
 //! skips `.moai` as it skips `.moai-cli` (REQ-13). Every case uses temporary folders only.
+//! The scan at the end reads every source file, so every source change runs this file.
+
+// check-affected: every-source-change
 #![cfg(unix)]
 
 use moai_cli::go_settings_clean::{
