@@ -1370,7 +1370,7 @@
           "prefix": ""
         }
       ],
-      "rejects": "the same mention in a new file anywhere: not an always scan, so the affected check of every card and of every batch runs it while a head that only adds other files asks for no landing check of its own"
+      "rejects": "the same mention in a new file anywhere: not an always scan, so the card set runs it only when tests/state_folder_mentions.rs itself changes and the batch's wide check runs it, while a head that only adds other files asks for no landing check of its own"
     },
     {
       "id": "earlier-test-seam-prefix-in-src-and-tests",

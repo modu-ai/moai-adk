@@ -135,7 +135,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `src/go_settings_clean.rs` 의 안내 경로를 바꾸면 HOME 을 보지 못했을 때 출력하는 글이 달라져요.
 - 이름 붙인 GLM 키 작업과 같은 파일을 고쳐요. 그 작업이 늦어지면 이 작업의 제출도 늦어져요.
 - 스캔의 상한은 파일 단위라서, 남긴 줄을 지우고 같은 파일에 새 줄을 더하면 통과해요.
-- 랜딩 직전의 head 단독 체크(`always` 항목)는 코드, 배포하는 글, 테스트가 이름을 적은 문서만 봐요. 그 밖의 새 파일만 더한 head 는 카드 체크와 배치 체크(`always` 가 아닌 항목)에서 잡혀요.
+- 랜딩 직전의 head 단독 체크(`always` 항목)는 코드, 배포하는 글, 테스트가 이름을 적은 문서만 봐요. 카드 체크는 규칙 파일이 바뀐 스캔만 골라서(`src/check_affected.rs` 의 `rules` 비교), 그 밖의 새 파일만 더한 head 는 카드 체크로 잡히지 않고 배치 체크의 전체 실행에서 잡혀요.
 
 ## Decisions
 
@@ -173,6 +173,22 @@ AC-2 테스트는 검사 대상인 표기 목록을 그대로 돌아서, `$HOME`
 - guard-mutant: the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it | 고친 줄 하나(`src/claim.rs`)를 옛 표기로 되돌림 | exit 100
 - guard-mutant: a_new_mention_outside_the_kept_list_fails | 스캔의 `$HOME` 표기를 없는 값으로 바꿈 | exit 100
 - guard-mutant: a_new_mention_outside_the_kept_list_fails | 상한 비교를 끔 | exit 100
+
+### 리뷰 FAIL 수리 (감사 노트 12137)
+
+첫 리뷰는 `src/main.rs` 의 `update-plan`, `recovery-plan` 의 HOME 인자 도움말이 HOME 의 옛 폴더를 읽는다고 적고 있다고 지적했어요. 코드는 `home_root::path` 로 HOME 의 새 폴더를 읽어요(`src/home_root.rs:20`, `src/recovery.rs:218`). 두 줄은 세 표기에 걸리지 않는 형태(HOME 은 말로, 폴더 이름만)라 스캔이 못 잡았어요. 같은 형태가 더 없는지 `src/main.rs`, `src/help.rs`, `src/ops` 의 도움말을 읽어 찾았고, 남은 옛 이름은 프로젝트 폴더 경로이거나 옛 폴더를 일부러 말하는 줄이었어요.
+
+- RED(`b809efe7f2`): `help_about_the_user_home_does_not_name_the_earlier_folder` 가 두 줄 때문에 실패해요. 이 테스트는 `src/main.rs` 의 문서 주석 중 "user home" 을 말하는 덩어리가 옛 폴더 이름을 적으면 실패해요. 같은 커밋에서 `a_new_mention_outside_the_kept_list_fails` 가 테스트가 만든 폴더 이름과 코드의 상수 `HOME_STATE_DIR` 를 맞춰 봐요(리뷰의 둘째 지적).
+- 수리(`b0c6f9100b`): 두 도움말 줄이 `.moai` 를 말해요. `src/go_settings_clean.rs` 의 모듈 주석은 안내 경로가 옛 폴더일 수 있다고 했지만 `launcher_shown` 은 `home_root::path` 만 써서 항상 새 폴더예요. 그 구절을 뺐어요(리뷰의 넷째 지적).
+- 카드 체크가 새 파일만 더한 head 를 잡는다는 위 Risks 와 스캔 항목 설명을 `src/check_affected.rs` 에 맞게 고쳤어요(리뷰의 첫째 지적).
+- 같은 테스트 파일은 TDD 잠금 아래라, 아래 뮤턴트는 코드 쪽만 돌렸어요. 상수 비교 한 줄의 뮤턴트는 not_run 이에요.
+
+- guard-mutant: help_about_the_user_home_does_not_name_the_earlier_folder | `recovery-plan` HOME 도움말 줄을 옛 표기로 되돌림 | exit 100
+
+| 바꾼 곳 | 지금 적은 경로 | 해석 코드 |
+| --- | --- | --- |
+| `src/main.rs` 의 `update-plan`, `recovery-plan` HOME 인자 도움말 | HOME 의 `.moai` | `src/home_root.rs:20`, `src/recovery.rs:218` |
+| `src/go_settings_clean.rs` 모듈 주석 | `$HOME/.moai/path/moai` 만 | `src/go_settings_clean.rs:47-54`, `src/home_root.rs:20` |
 
 ### 바꾼 경로와 해석 코드 (AC-4)
 
@@ -227,3 +243,5 @@ AC-2 테스트는 검사 대상인 표기 목록을 그대로 돌아서, `$HOME`
 - 릴리스 노트의 "Go 세대의 `.claude/` 는 읽기만 한다"는 문장은 확인하지 못했어요. 설정 정리 코드(`src/go_settings_clean.rs`)가 상태줄 명령을 쓰는 경로가 있어서 사실이 아닐 수 있어요.
 - README 의 다른 낡은 내용(지원을 접은 호스트 언급 등)은 배포 게이트의 문서 작업 몫이에요.
 - `bundle add` 도움말의 "user-assets manifest" 는 `~/.moai/user-assets.json` 이 맞아서 바꾸지 않았어요(`src/user_assets.rs:155`).
+- `docs/rust-product-path.md` 의 상태 폴더 문단은 첫 문장이 `.moai/` 에 쓴다고 하고 끝 문장은 이름 바꾸기가 나중 단계라고 남아 있어요(리뷰의 셋째 지적). 이 문서는 진행 중인 다른 카드 두 개가 예약했고 이 수리의 범위 밖이라 고치지 않았어요.
+- 프로젝트 상태 폴더를 적은 도움말 줄은 이 작업의 대상이 아니라 확인하지 않았어요: `src/main.rs` 의 `apply-recover` 영수증 폴더, `migrate-apply`, `settings-apply` 의 백업 폴더, `src/ops` 의 여러 도움말.
