@@ -328,25 +328,26 @@ fn no_live_text_calls_the_role_flags_retired() {
 /// (`each_host_starts_with_its_own_permission_and_effort_default`).
 #[test]
 fn the_docs_name_the_effort_default_of_each_host() {
-    const NEW: &str = "`medium` for `cc` and `glm`";
+    // Each document says it in its own language.
+    const KOREAN: &str = "`cc`와 `glm` 모두 `medium`";
     const OLD: [&str; 4] = [
         "`high` for `glm`",
         "`glm`은 `high`",
         "effort 기본값은 `high`",
         "`--effort high`",
     ];
-    for file in [
-        "docs/user-entry-draft.md",
-        "docs/rust-product-path.md",
-        "docs/host-support-matrix.md",
+    for (file, new) in [
+        ("docs/user-entry-draft.md", KOREAN),
+        ("docs/rust-product-path.md", "`medium` for `cc` and `glm`"),
+        ("docs/host-support-matrix.md", KOREAN),
     ] {
         let text = root_file(file);
         let said = text
             .lines()
-            .any(|line| line.contains("effort") && line.contains(NEW));
+            .any(|line| line.contains("effort") && line.contains(new));
         assert!(
             said,
-            "{file} has no line that names the effort default of both hosts ({NEW})"
+            "{file} has no line that names the effort default of both hosts ({new})"
         );
         for old in OLD {
             assert!(!text.contains(old), "{file} still says {old}");
