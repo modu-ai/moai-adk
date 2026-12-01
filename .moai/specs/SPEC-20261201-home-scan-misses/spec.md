@@ -73,7 +73,7 @@ tip `6011f07e40` 에서 2026-12-01(UTC)에 임시 코드를 스캔에 넣어 돌
 
 - write: `.moai/specs/SPEC-20261201-home-scan-misses/spec.md`
 - write: `tests/home_write_scan.rs`
-- write: `tools/repo_scans.json` 의 `home-write-check` 설명 한 항목(공유 파일이라 `card line-lease` 로 짧게 써요)
+- write: `tools/repo_scans.json` 의 home-write-check 설명 한 항목(공유 파일이라 card line-lease 로 짧게 써요)
 - read-only: `tests/home_write_cli.rs`, `tests/repo_scans_table.rs`, `.moai/specs/SPEC-20261130-home-scan-shapes/spec.md`
 - forbidden: `src/`
 
