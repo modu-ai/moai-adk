@@ -5821,7 +5821,7 @@ const CALL_ROWS: &[Row] = &[
 const LATER_CALL_ROWS: &[Row] = &[
     // The way out: SPEC-20261127-home-write-check leaves `apply-recover` unchecked, because it
     // only reads a receipt that may be switched into HOME. `agents-merge-revert` calls it too.
-    ("src/apply.rs", "recover", 1, Class::WayOut, "the undo of an apply works on a refused HOME; it only reads the receipt and the before bytes, which may be switched into HOME, and writes only the files below the given project that the receipt names as published"),
+    ("src/apply.rs", "recover_confirmed", 1, Class::WayOut, "the undo of an apply works on a refused HOME; it only reads the receipt and the before bytes, which may be switched into HOME, and writes only the files below the given project that the receipt names as published"),
     // It asks the check of the store itself. A first launch and `profile::apply_in`, which
     // `project-apply` reaches, call it.
     ("src/apply.rs", "check_switched_receipts_of_id", 1, Class::Entry, "cli: project-apply"),

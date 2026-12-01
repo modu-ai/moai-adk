@@ -16,7 +16,7 @@
 //! `unchanged` where the bytes already match — never as a silent overwrite.
 //!
 //! Host receipts live beside the 04-A install receipt:
-//! `~/.moai-cli/installations/<install_id>/hosts/moai/<host>.json`. The `install_id` is the
+//! `~/.moai/installations/<install_id>/hosts/moai/<host>.json`. The `install_id` is the
 //! 04-A derivation, obtained through the public `install::plan_receipt` so this module
 //! does not modify 04-A. Host config keys (Claude `settings.json`)
 //! are out of scope (P04 HOLD — the REQs name projections only). Projections are
@@ -604,7 +604,8 @@ pub(crate) fn test_corrupt_first_file(point: &str, dir: &Path, files: &[BackupFi
     let _ = (point, dir, files);
 }
 
-/// Refuses a symlink in any existing component between `~/.moai-cli` and `dir`.
+/// Refuses a symlink in any existing component from `dir` up to the first folder with a state
+/// folder name ([`crate::home_root::is_state_dir_name`]), that folder included.
 pub(crate) fn refuse_state_symlinks(dir: &Path, what: &str) -> Result<()> {
     let mut cursor = dir;
     loop {
@@ -629,7 +630,7 @@ pub(crate) fn refuse_state_symlinks(dir: &Path, what: &str) -> Result<()> {
 /// The guard before an update writes a backup: no link on the way to the backup folder, and none
 /// on the way to the HOME's state folder either. The state folder holds the receipts the same
 /// update writes next; the backup used to sit under it, so its guard covered both, and a link at
-/// `~/.moai-cli` now needs its own check (the audit of the symlink refusal, B1).
+/// `~/.moai` now needs its own check (the audit of the symlink refusal, B1).
 pub(crate) fn refuse_backup_roots(home: &Path, backups: &Path) -> Result<()> {
     refuse_state_symlinks(backups, "backup")?;
     refuse_state_symlinks(&crate::home_root::path(home), "state")
@@ -738,7 +739,7 @@ pub(crate) fn host_receipt_path(
         .join("hosts")
         .join(SKILL_DIR);
     if create {
-        // Refuse a symlink in any component below ~/.moai-cli before creating.
+        // Refuse a symlink in any component below ~/.moai before creating.
         let mut cursor = dir.as_path();
         let mut parts: Vec<PathBuf> = Vec::new();
         while let Some(parent) = cursor.parent() {
@@ -797,7 +798,7 @@ pub(crate) fn save_host_receipt(
 /// REQ-04C-03 (#2089): preserve every file this host will overwrite as a known-good
 /// copy BEFORE the apply transaction starts (the pending receipt included) — a copy
 /// failure starts nothing for the host. Copies live at
-/// `~/.moai-cli/installations/<id>/hosts/moai/<host>/known-good/<hex>`, where `<hex>` is the
+/// `~/.moai/installations/<id>/hosts/moai/<host>/known-good/<hex>`, where `<hex>` is the
 /// bare-hex sha256 of the exact before bytes — a filename-valid form like `install_id`;
 /// the receipt's `before_sha256` carries the same digest with its `sha256:` prefix, so
 /// recovery derives the path by stripping that prefix. `create` actions have no before
@@ -830,7 +831,7 @@ fn known_good_copies(
             .join(SKILL_DIR)
             .join(host)
             .join("known-good");
-        // Refuse a symlink in any component below ~/.moai-cli before creating (same
+        // Refuse a symlink in any component below ~/.moai before creating (same
         // hygiene as the receipt path).
         let mut cursor = dir.as_path();
         let mut parts: Vec<PathBuf> = Vec::new();
@@ -1192,7 +1193,7 @@ pub(crate) struct ReceiptSource {
 }
 
 /// The decided layout installs every build in its own folder,
-/// `<home>/.moai-cli/versions/<version>/bin/<exe>` (decisions L165), and `install_id` is
+/// `<home>/.moai/versions/<version>/bin/<exe>` (decisions L165), and `install_id` is
 /// derived from that path, so each upgrade starts a new installation id. Returns the
 /// `versions` directory and this build's folder name when the canonical executable sits
 /// exactly there (compared by path components); `None` for any other location. The state folder

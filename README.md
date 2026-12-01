@@ -37,7 +37,7 @@ The workflow text the hosts load is in [skills/moai/](skills/moai/SKILL.md).
 | Language | Rust | Go |
 | Command | `moai` | `moai` |
 | Version | `2026.11.0-rc.1` (prerelease, unreleased) | latest release `v3.1.2` |
-| State folders | `.moai/` (new project; a project that began on the earlier RC keeps its `.moai-cli/`), `~/.moai/` (user, when the HOME holds this generation's marker or no state files; otherwise the earlier `~/.moai-cli/`) | `.moai/`, `~/.moai/` |
+| State folders | `.moai/` (new project; a project that began on the earlier RC keeps its `.moai-cli/`), `~/.moai/` (user; a write there is refused while it holds Go-generation files, was left by a stopped move or cannot be used) | `.moai/`, `~/.moai/` |
 | Host entry | `/moai <request>` in Claude Code, `$moai <request>` in Codex | `/moai` commands in Claude Code |
 
 The two generations do not update each other. Both can use a folder named `.moai`, so RC1 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart (the release candidate ends its line with `(rust)`). Builds from before the rename also installed a file named `moai-cli`; the release candidate installs only `moai`, and an install or update will leave an existing `moai-cli` as it is.
@@ -110,7 +110,7 @@ Adding the `moai` skill to a project and these first-run steps and requests have
 ## FAQ
 
 **How is RC1 different from Go 3.x?**
-RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code and Codex. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is the `.moai/` folder of your home when it holds this generation's marker or no state files, and otherwise the earlier `~/.moai-cli/` folder. A plain RC1 command never writes into a Go 3.x `~/.moai/`, so it does not touch a Go 3.x setup. See [docs/rust-product-path.md](docs/rust-product-path.md).
+RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code and Codex. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is in `~/.moai/`. While that folder holds Go 3.x files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup. See [docs/rust-product-path.md](docs/rust-product-path.md).
 
 **Can I use it today?**
 You can build it from source and read the code and documents. It is not released, and the host end-to-end tests have not run. For daily use, the stable choice is still Go 3.x on `main`.
@@ -119,7 +119,7 @@ You can build it from source and read the code and documents. It is not released
 No. Either host is a target on its own. The same workflow text serves both; host differences are listed in [docs/host-support-matrix.md](docs/host-support-matrix.md).
 
 **Does it change files in my home directory?**
-RC1 keeps its user state in the `.moai` folder of your home when that folder holds this generation's marker or the home has no state files, and otherwise in the earlier `~/.moai-cli/` folder. A plain RC1 command never writes into the Go generation's `~/.moai/`. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps.
+RC1 keeps its user state in `~/.moai/`. While that folder holds the Go generation's files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps.
 
 **How do I contribute?**
 Read [CONTRIBUTING.md](CONTRIBUTING.md). You do not need to follow the internal claim and audit procedure; maintainers handle it for external pull requests.

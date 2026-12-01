@@ -32,6 +32,8 @@
 //! that is no fixed slot is `trim` (its cargo build folders, [`build_folders`]) or `skip`,
 //! never `remove`. It must be merged and idle as above, have made the commit its HEAD last
 //! moved to, be named by no reservation by path or branch, and have no file held open inside.
+//! [`Pace::claude_place_only`] (SPEC-20261201-cargo-gc-prune) narrows a plan, and so its apply,
+//! to the worktrees directly in that folder.
 //!
 //! What the plan does not check, against design §D5 and the WT-4 card row (audit FAIL
 //! 6811382861 B2). `worktree.gc.apply` (#2498) re-checks open files right before it deletes;
@@ -961,6 +963,13 @@ pub struct Pace {
     /// before sizes are measured. Off by default: only `worktree-gc-plan` and
     /// `worktree-gc-apply` turn it on, so `card land`, `optimize` and `hygiene` stay as before.
     pub trim_place: bool,
+    /// SPEC-20261201-cargo-gc-prune (REQ-1, REQ-2): only linked worktrees directly in the primary
+    /// checkout's `.claude/worktrees/` are candidates. Every other worktree, the primary included,
+    /// is neither listed nor examined, counts against neither `max_checked` nor `remaining`, and
+    /// so is never touched by an apply. `totals` and the removable list of the `cap` block cover
+    /// the candidates only; `cap.count` and the nesting check still see every worktree. Off by
+    /// default: only the `--claude-place-only` option of the two commands turns it on.
+    pub claude_place_only: bool,
 }
 
 /// The home worktree folder and the Go generation's folder (#2811), each as written and as
@@ -1330,7 +1339,8 @@ pub fn plan_settled(
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
         .collect();
-    // #2879 D2: the primary first, then the linked worktrees starting after the cursor.
+    // #2879 D2: the primary first (unless `claude_place_only` leaves it out), then the linked
+    // worktrees starting after the cursor.
     let shown_of = |e: &crate::worktree_report::WorktreeEntry| {
         shown(
             &fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone()),
@@ -1338,6 +1348,10 @@ pub fn plan_settled(
         )
     };
     let mut order: Vec<usize> = (1..entries.len()).collect();
+    if pace.claude_place_only {
+        // Dropped before the sort, so nothing of another worktree is even read for its order.
+        order.retain(|&i| entry_paths[i].parent() == Some(slot_dir.as_path()));
+    }
     if pace.trim_place {
         // REQ-7: the budget goes first to the worktrees that hold the most build output.
         order.sort_by_cached_key(|&i| {
@@ -1354,7 +1368,7 @@ pub fn plan_settled(
             order.rotate_left(at + 1);
         }
     }
-    if !entries.is_empty() {
+    if !entries.is_empty() && !pace.claude_place_only {
         order.insert(0, 0);
     }
     let (mut checked, mut remaining, mut last_checked) = (0usize, 0usize, None::<String>);

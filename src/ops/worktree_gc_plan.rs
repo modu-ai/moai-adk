@@ -8,7 +8,7 @@ use std::path::PathBuf;
 /// Read-only removal plan (WT-4, #2380): per linked worktree `remove`, `trim` (cargo
 /// build output only) or `skip` with reasons, and a digest. A worktree directly in
 /// `.claude/worktrees/` is only `trim` (its cargo build folders) or `skip`, never
-/// `remove`. Deletes nothing.
+/// `remove`; `--claude-place-only` lists those worktrees alone. Deletes nothing.
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,
@@ -35,6 +35,10 @@ pub struct Args {
     /// Plan only this worktree (repeatable): a lane cleans its own card worktrees (#2879).
     #[arg(long = "worktree", value_name = "PATH")]
     only: Vec<PathBuf>,
+    /// Plan only the linked worktrees directly in the primary checkout's `.claude/worktrees/`;
+    /// no other worktree, the primary included, is listed or examined.
+    #[arg(long)]
+    claude_place_only: bool,
     /// The worktree cap the `cap` block reports against (default 25).
     #[arg(long, default_value_t = moai_cli::worktree_slot::MAX_WORKTREES)]
     max_worktrees: usize,
@@ -56,6 +60,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             only: args.only,
             max_worktrees: Some(args.max_worktrees),
             trim_place: true,
+            claude_place_only: args.claude_place_only,
         },
     )
 }

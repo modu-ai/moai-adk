@@ -12,7 +12,7 @@
 #[derive(clap::Args)]
 pub struct Args {
     provider: String,
-    /// The key every project uses (`~/.moai-cli/vault/_shared/`).
+    /// The key every project uses (`~/.moai/vault/_shared/`).
     #[arg(long)]
     shared: bool,
     /// The named glm key to check, one a project picks with `moai key-use glm <name>`.

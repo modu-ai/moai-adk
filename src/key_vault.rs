@@ -1,11 +1,11 @@
-//! API key vault (Issue #2393): encrypted files under `~/.moai-cli/vault/`, and
+//! API key vault (Issue #2393): encrypted files under `~/.moai/vault/`, and
 //! `key-status | key-set | key-remove` (user decisions, Issue #2393 comments 6777274025 and
 //! 6778671862: no OS key store; one encrypted file format on every OS).
 //!
 //! Layout:
-//! - `~/.moai-cli/vault/.master.key`: 32 random bytes made by the first `key-set`, the key
+//! - `~/.moai/vault/.master.key`: 32 random bytes made by the first `key-set`, the key
 //!   that encrypts every entry (choice A of 6777331104);
-//! - `~/.moai-cli/vault/<folder>/<provider>.key`: one entry, where `<folder>` is
+//! - `~/.moai/vault/<folder>/<provider>.key`: one entry, where `<folder>` is
 //!   `<name>-<first 8 hex of clone_id>` for a project (see [`folder_name`]) or `_shared`;
 //! - an entry is `MOAIKV1\n`, a 24-byte random nonce, then the XChaCha20-Poly1305 ciphertext
 //!   and tag of the value. The associated data names the folder and the provider, so an entry
@@ -498,10 +498,12 @@ fn state_folder_unsafe(_: &fs::Metadata, _: &Path, _: &Path) -> Option<Blocked> 
     None
 }
 
-/// The rule of the named reads and writes for the state folder under HOME (REQ-13 of
-/// SPEC-20261201-glm-key-modes): absent, or a real folder owned by the owner of HOME that group
-/// and other users cannot write to. The other reads do not ask.
-fn check_state_folder(home: &Path) -> std::result::Result<(), Blocked> {
+/// The rule for the state folder under HOME, asked before an entry or a legacy key file is
+/// looked at. Every scope refuses a link, so nothing behind it is read or reported (REQ-4 to
+/// REQ-6 of SPEC-20261201-key-vault-leaks). The `named` reads and writes also ask that it is
+/// absent, or a real folder owned by the owner of HOME that group and other users cannot write
+/// to (REQ-13 of SPEC-20261201-glm-key-modes); the others ask nothing more.
+fn check_state_folder(home: &Path, named: bool) -> std::result::Result<(), Blocked> {
     let dir = state_dir(home);
     let refuse = |why: &str, next: &str| {
         Blocked::new(
@@ -510,7 +512,11 @@ fn check_state_folder(home: &Path) -> std::result::Result<(), Blocked> {
             next.to_string(),
         )
     };
-    match fs::symlink_metadata(&dir) {
+    let found = fs::symlink_metadata(&dir);
+    if !named && !found.as_ref().is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(());
+    }
+    match found {
         Err(e) if nothing_there(&e) => Ok(()),
         Err(_) => Err(refuse(
             "cannot be checked",
@@ -527,7 +533,7 @@ fn check_state_folder(home: &Path) -> std::result::Result<(), Blocked> {
 
 /// [`check_state_folder`], then the vault folder and `folder` inside it, before a named write.
 fn check_named_folders(home: &Path, folder: &Path) -> std::result::Result<(), Blocked> {
-    check_state_folder(home)?;
+    check_state_folder(home, true)?;
     check_dir(home, &vault_dir(home))?;
     check_dir(home, folder)?;
     Ok(())
@@ -745,9 +751,7 @@ pub fn read_entry(
 ) -> std::result::Result<Option<String>, Blocked> {
     check_provider(provider)
         .map_err(|e| Blocked::new("key_absent", e, "use a valid provider name"))?;
-    if matches!(scope, Scope::Named(_)) {
-        check_state_folder(home)?;
-    }
+    check_state_folder(home, matches!(scope, Scope::Named(_)))?;
     if !check_dir(home, &vault_dir(home))? || !check_dir(home, &scope_dir(home, scope))? {
         return Ok(None);
     }
@@ -1235,9 +1239,7 @@ pub fn remove(home: &Path, scope: &Scope, provider: &str, confirmed: bool) -> Re
     // out of the vault. The entry itself is removed as a name (a symlink entry loses only the
     // link).
     let to_text = |b: Blocked| format!("{}: {}", b.code, b.reason);
-    if matches!(scope, Scope::Named(_)) {
-        check_state_folder(home).map_err(refusal)?;
-    }
+    check_state_folder(home, matches!(scope, Scope::Named(_))).map_err(refusal)?;
     let dirs_present = check_dir(home, &vault_dir(home)).map_err(to_text)?
         && check_dir(home, &scope_dir(home, scope)).map_err(to_text)?;
     let entry = entry_path(home, scope, provider);
@@ -1378,6 +1380,8 @@ fn import_plan_inner(
     if provider != "glm" {
         return Err("only the glm key has legacy files to import".into());
     }
+    // Before any legacy file: one of them sits in the state folder.
+    check_state_folder(home, false).map_err(refusal)?;
     let sources: Vec<LegacySource> = LEGACY_GLM_FILES
         .iter()
         .map(|rel| legacy_source(home, rel))
@@ -1514,7 +1518,7 @@ pub fn import_apply(
     }))
 }
 
-/// Writes one receipt file under `~/.moai-cli/receipts/` (folder `0700`, file `0600`, never
+/// Writes one receipt file under `~/.moai/receipts/` (folder `0700`, file `0600`, never
 /// replaced). It holds no value.
 pub(crate) fn write_home_receipt(home: &Path, name: &str, receipt: &Value) -> Result<PathBuf> {
     let dir = state_dir(home).join("receipts");
@@ -1565,10 +1569,12 @@ pub(crate) fn read_home_receipt(home: &Path, name: &str) -> Result<Option<Value>
 // ---- #2871 I2 S3: the keys layer of `moai update` ----
 
 /// The digest of an entry's sealed bytes (never of the value: the nonce is random), or `None`
-/// when it is absent. The vault and scope folders and the file pass the safety rules first.
+/// when it is absent. The state folder is not a link, and the vault and scope folders and the
+/// file pass the safety rules first.
 pub(crate) fn entry_digest(home: &Path, scope: &Scope, provider: &str) -> Result<Option<String>> {
     check_provider(provider)?;
     let to_text = |b: Blocked| format!("{}: {}", b.code, b.reason);
+    check_state_folder(home, false).map_err(to_text)?;
     if !check_dir(home, &vault_dir(home)).map_err(to_text)?
         || !check_dir(home, &scope_dir(home, scope)).map_err(to_text)?
     {
@@ -1877,6 +1883,40 @@ mod tests {
     fn sealed_entry(home: &Path, scope: &Scope, value: &str) -> PathBuf {
         set(home, scope, "glm", value).unwrap();
         entry_path(home, scope, "glm")
+    }
+
+    /// SPEC-20261201-key-vault-leaks REQ-4: the digest `keys-revert` compares before it
+    /// removes an entry refuses a symlinked home state root and changes nothing behind it.
+    #[cfg(unix)]
+    #[test]
+    fn entry_digest_refuses_a_linked_home_state_root() {
+        fn tree(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+            let mut found = Vec::new();
+            for item in fs::read_dir(dir).unwrap() {
+                let path = item.unwrap().path();
+                if path.is_dir() {
+                    found.extend(tree(&path));
+                    found.push((path, None));
+                } else {
+                    let bytes = fs::read(&path).unwrap();
+                    found.push((path, Some(bytes)));
+                }
+            }
+            found.sort();
+            found
+        }
+        let dir = tempfile::TempDir::new().unwrap();
+        let home = dir.path();
+        sealed_entry(home, &Scope::Shared, "moai-test-key-linked");
+        let state = state_dir(home);
+        let moved = home.join("state-fixture");
+        fs::rename(&state, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &state).unwrap();
+        let before = tree(&moved);
+
+        let refused = entry_digest(home, &Scope::Shared, "glm").expect_err("a linked state root");
+        assert!(refused.contains("key_file_unsafe"), "{refused}");
+        assert_eq!(tree(&moved), before);
     }
 
     /// The format: header, fresh nonce per write, AAD bound to folder and provider, tag

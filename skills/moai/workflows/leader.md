@@ -39,7 +39,7 @@ For every round: the entry this window holds, the notes it answered, the heads i
 
 ## Exceptions and Permissions
 
-A `LANE-BLOCKED kind=decision` note is sorted in the order of the skill entry's paragraph that begins "Sort an open question", case by case: this window decides and records as a note on the card what that order leaves to the leader, and what it sends to the user goes to the user as a selection with the recommended option first and waits for the pick. A timer that repeats the round is armed only as `internal/loop` says. Without the `moai` command there is no registry and no ledger: register nothing and report it once.
+A `LANE-BLOCKED kind=decision` note is sorted in the order of the skill entry's paragraph that begins "Sort an open question", case by case: this window decides and records as a note on the card what that order leaves to the leader, and what it sends to the user goes to the user as a selection with the recommended option first and waits for the pick. Wording: `internal/decide`. A timer that repeats the round is armed only as `internal/loop` says. Without the `moai` command there is no registry and no ledger: register nothing and report it once.
 
 ## Completion Check
 

@@ -17,7 +17,7 @@ pub struct Args {
     provider: String,
     #[arg(long)]
     yes: bool,
-    /// The key every project uses (`~/.moai-cli/vault/_shared/`).
+    /// The key every project uses (`~/.moai/vault/_shared/`).
     #[arg(long)]
     shared: bool,
     /// The named glm key to remove. A project bound to it stops until it gets another key.

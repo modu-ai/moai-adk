@@ -176,6 +176,9 @@ const RULES: &[(&str, Kind)] = &[
     // local ledger (#3068): an unusable, foreign, WAL-mode or newer ledger file, or a HOME it
     // may not write into, needs a person; ahead of the generic words the reason may quote.
     ("ledger blocked: ", Kind::Blocked),
+    // apply-recover (SPEC-20261202-apply-recover-home): a HOME file waits for the user to see
+    // it; ahead of the generic words a listed path may hold.
+    ("recover blocked: ", Kind::Blocked),
     ("decision append refused: ", Kind::InvalidInput),
     ("claim verify: stale", Kind::Blocked),
     ("claim verify: uncertain", Kind::Blocked),
@@ -759,6 +762,12 @@ mod tests {
             (
                 "search refused: max_spans_per_file must be 1..=1000",
                 InvalidInput,
+            ),
+            // apply-recover on HOME files: a listed path may hold a generic word.
+            (
+                "recover blocked: this receipt reverts HOME files and nothing was written; \
+                 HOME files: restore unavailable.txt",
+                Blocked,
             ),
         ];
         for (message, kind) in cases {

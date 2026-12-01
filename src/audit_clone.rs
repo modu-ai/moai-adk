@@ -8,7 +8,7 @@
 //! store). The clone names its remote `origin` explicitly and copies a local source with
 //! `--no-local`, so no alternates are inherited; a relative local origin is resolved against
 //! the project's top-level folder. The folder is `<tmp>/moai-audit-<pr>-<head8>`, the name
-//! `worktree-report` (WT-1) counts as an audit clone. Evidence is kept in `~/.moai-cli/projects/<project_id>/audits/
+//! `worktree-report` (WT-1) counts as an audit clone. Evidence is kept in `~/.moai/projects/<project_id>/audits/
 //! <pr>-<head8>/` (user decision 2026-11-10, #2389 comment 6774899518 row 32, Q6 B); without a
 //! project profile the evidence folder is unknown and the answer says why.
 
