@@ -4802,6 +4802,11 @@ fn tool() { process::Command::new("df"); }
 fn across() { crate::spawner::run(); }
 fn spin() { turn(); }
 fn turn() { spin(); Command::new("ps"); }
+// Three calls below its only `Read` function.
+fn far() { middle(); }
+fn middle() { inner(); }
+fn inner() { leaf(); }
+fn leaf() { Command::new("ls"); }
 // None of these.
 fn look_alike() { OtherCommand::new(); Command::default(); store.new(); builder::new(); Command::new_session(); Commands::new(); }
 fn text() { let shown = "Command::new(x)"; /* Command::new(y) */ }
@@ -4826,6 +4831,7 @@ mod tests {
         "shared_c",
         "across",
         "spin",
+        "far",
         "look_alike",
         "text",
     ]
@@ -4838,6 +4844,7 @@ mod tests {
         sorted(vec![
             start_line("src/demo.rs", "direct", 2),
             start_line("src/demo.rs", "helper", 2),
+            start_line("src/demo.rs", "leaf", 1),
             start_line("src/demo.rs", "tool", 3),
             start_line("src/demo.rs", "turn", 1),
             start_line("src/spawner.rs", "run", 1),
