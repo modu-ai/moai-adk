@@ -31,8 +31,7 @@ pub const OPERATION: &str = "key.remove";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let provider = args.provider;
-    let scope =
-        moai_cli::key_vault::command_scope(&provider, args.name.as_deref(), args.shared)?;
+    let scope = moai_cli::key_vault::command_scope(&provider, args.name.as_deref(), args.shared)?;
     let home = moai_cli::key_vault::home()?;
     // The write check stands before each removal and not first: the preview below writes nothing
     // and answers on every HOME.
