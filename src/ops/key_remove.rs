@@ -5,9 +5,13 @@ use std::io::IsTerminal as _;
 
 /// Remove a provider key from the vault
 ///
-/// Remove a provider's key from the vault (#2393): the current project's entry, or the
-/// shared one with `--shared`. Without `--yes` it only reports what would be removed. The
-/// machine key and any legacy key file are never touched.
+/// Remove a provider's key from the vault (#2393): the current project's entry, the shared
+/// one with `--shared`, or the named glm key of `--name`. Without `--yes` it only reports
+/// what would be removed. For a named key it also lists the projects bound to the name;
+/// their bindings stay. The machine key and any legacy key file are never touched.
+///
+/// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project, then
+/// the project's entry, then the shared one.
 #[derive(clap::Args)]
 pub struct Args {
     provider: String,
@@ -16,13 +20,18 @@ pub struct Args {
     /// The key every project uses (`~/.moai-cli/vault/_shared/`).
     #[arg(long)]
     shared: bool,
+    /// The named glm key to remove. A project bound to it stops until it gets another key.
+    /// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project,
+    /// then the project's entry, then the shared one.
+    #[arg(long, value_name = "NAME", conflicts_with = "shared")]
+    name: Option<String>,
 }
 
 pub const OPERATION: &str = "key.remove";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let provider = args.provider;
-    let scope = moai_cli::key_vault::scope_here(args.shared)?;
+    let scope = moai_cli::key_vault::command_scope(&provider, args.name.as_deref(), args.shared)?;
     let home = moai_cli::key_vault::home()?;
     // The write check stands before each removal and not first: the preview below writes nothing
     // and answers on every HOME.
@@ -39,8 +48,16 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         return Ok(preview);
     }
     use moai_cli::ui_text::Msg;
+    // For a named key: the projects bound to it, which the question names before it is answered.
+    let bound = preview["bound_projects"]
+        .as_array()
+        .map(|folders| {
+            let folders: Vec<&str> = folders.iter().filter_map(|f| f.as_str()).collect();
+            folders.join(", ")
+        })
+        .filter(|folders| !folders.is_empty());
     let what = |p: &moai_cli::ui::Painter| {
-        format!(
+        let mut question = format!(
             "{}\n  {}\n",
             p.text(Msg::KeyRemoveDeletes),
             p.fill(
@@ -51,7 +68,12 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     ("path", preview["path"].as_str().unwrap_or("?")),
                 ],
             )
-        )
+        );
+        if let Some(folders) = &bound {
+            let line = p.fill(Msg::KeyRemoveBound, &[("projects", folders.as_str())]);
+            question.push_str(&format!("  {line}\n"));
+        }
+        question
     };
     if moai_cli::progress::ask_terminal(what, Msg::RemoveIt)? {
         moai_cli::home_write::check(&home)?;

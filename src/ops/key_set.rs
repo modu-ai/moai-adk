@@ -6,16 +6,24 @@ use std::io::IsTerminal;
 
 /// Store a provider key in the vault
 ///
-/// Store a provider's key, encrypted, in the vault (#2393): for the current project, or
-/// for every project with `--shared`. The value is read from stdin (never argv); an
-/// interactive terminal is refused unless `--prompt` asks for the value there with echo
-/// off. The answer never contains the value.
+/// Store a provider's key, encrypted, in the vault (#2393): for the current project, for
+/// every project with `--shared`, or as a named glm key with `--name`. The value is read
+/// from stdin (never argv); an interactive terminal is refused unless `--prompt` asks for
+/// the value there with echo off. The answer never contains the value.
+///
+/// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project, then
+/// the project's entry, then the shared one.
 #[derive(clap::Args)]
 pub struct Args {
     provider: String,
     /// The key every project uses (`~/.moai-cli/vault/_shared/`).
     #[arg(long)]
     shared: bool,
+    /// Store it as a named glm key, which a project picks with `moai key-use glm <name>`.
+    /// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project,
+    /// then the project's entry, then the shared one.
+    #[arg(long, value_name = "NAME", conflicts_with = "shared")]
+    name: Option<String>,
     /// Type the value at a hidden prompt (echo off); only on a terminal (stdin and stderr).
     /// The answer comes one second after Enter: more input within that second refuses the
     /// value.
@@ -38,7 +46,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 .into(),
         );
     }
-    let scope = moai_cli::key_vault::scope_here(args.shared)?;
+    let scope =
+        moai_cli::key_vault::command_scope(&args.provider, args.name.as_deref(), args.shared)?;
     let value = moai_cli::key_vault::read_value(std::io::stdin())?;
     moai_cli::key_vault::set(&home, &scope, &args.provider, &value)
 }
@@ -69,7 +78,8 @@ fn prompt(args: &Args, home: &std::path::Path) -> Result<serde_json::Value, Stri
         );
     }
     moai_cli::key_vault::check_provider(&args.provider)?;
-    let scope = moai_cli::key_vault::scope_here(args.shared)?;
+    let scope =
+        moai_cli::key_vault::command_scope(&args.provider, args.name.as_deref(), args.shared)?;
     let value = moai_cli::key_prompt::read_hidden(&args.provider)?;
     moai_cli::key_vault::set(home, &scope, &args.provider, &value)
 }

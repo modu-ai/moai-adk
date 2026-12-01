@@ -144,11 +144,11 @@ pub(super) fn parse_met(entries: &[String]) -> Result<Vec<(i64, String)>> {
             .ok()
             .filter(|n| *n >= 1)
             .ok_or_else(|| "--met names a criterion by a number of 1 or more".to_string())?;
-        let words = input::secret_words(reference);
-        if words > 0 {
+        let at = input::secret_positions(reference);
+        if !at.is_empty() {
             return Err(format!(
                 "the --met reference of criterion {seq} has {}",
-                input::secret_refusal(words)
+                input::secret_refusal(&at)
             ));
         }
         met.push((seq, reference.to_string()));

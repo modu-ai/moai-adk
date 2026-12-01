@@ -31,6 +31,8 @@ pub enum Family {
     Blocked,
     ReadyForIntegration,
     DecisionQuestion,
+    MergeReady,
+    Candidate,
 }
 
 impl Family {
@@ -41,6 +43,8 @@ impl Family {
             Family::Blocked => "blocked",
             Family::ReadyForIntegration => "ready_for_integration",
             Family::DecisionQuestion => "decision_question",
+            Family::MergeReady => "merge_ready",
+            Family::Candidate => "candidate",
         }
     }
 }
@@ -49,16 +53,22 @@ impl Family {
 /// from the lanes' notes of 2026-11-19; a new spelling is one more line here.
 pub fn family_of(first_line: &str) -> Option<Family> {
     let line = first_line.trim_start();
+    let first_word = line.split_whitespace().next().unwrap_or("");
     if line.starts_with("감사 요청")
         || (line.starts_with("LANE-DONE") && line.contains("audit requested"))
     {
         Some(Family::AuditRequest)
     } else if line.starts_with("LANE-BLOCKED") {
         Some(Family::Blocked)
-    } else if super::ready_receipt::marker_of_line(line) == Some("LANE-READY-INTEGRATION") {
+    } else if super::ready_receipt::marker_of_line(line).is_some() {
+        // Every hand-back marker (SPEC-20261201-card-input-followups REQ-11).
         Some(Family::ReadyForIntegration)
     } else if line.starts_with("DECISION-QUESTION") {
         Some(Family::DecisionQuestion)
+    } else if first_word == "MERGE-READY" {
+        Some(Family::MergeReady)
+    } else if first_word == "CANDIDATE" {
+        Some(Family::Candidate)
     } else {
         None
     }
@@ -236,6 +246,16 @@ mod tests {
                 "DECISION-QUESTION agent-8 (C-61)",
                 Some(Family::DecisionQuestion),
             ),
+            ("READY C-1 head=abc", Some(Family::ReadyForIntegration)),
+            ("REPAIRED C-1 head=abc", Some(Family::ReadyForIntegration)),
+            ("MERGE-READY C-1", Some(Family::MergeReady)),
+            ("  MERGE-READY", Some(Family::MergeReady)),
+            ("CANDIDATE C-1 head=abc", Some(Family::Candidate)),
+            ("MERGE-READYING C-1", None),
+            ("MERGE-READY: C-1", None),
+            ("CANDIDATES C-1", None),
+            ("candidate C-1", None),
+            ("READYING C-1", None),
             ("LANE-NOTE agent-1 C-33 question?", None),
             ("see LANE-BLOCKED in the middle", None),
             ("lane-blocked in lower case", None),
@@ -246,7 +266,8 @@ mod tests {
     }
 
     /// SPEC-20261124-ready-receipt-followup REQ-1: the inbox counts a READY first line exactly
-    /// when the one marker judge of the receipt gate calls it `LANE-READY-INTEGRATION`.
+    /// when the one marker judge of the receipt gate calls it a hand-back marker (all of them
+    /// since SPEC-20261201-card-input-followups REQ-11).
     #[test]
     fn inbox_family_follows_marker_of_line() {
         for line in [
@@ -262,8 +283,7 @@ mod tests {
             "",
         ] {
             // `family_of` skips blanks before the line, as the gate does.
-            let ready = crate::card::ready_receipt::marker_of_line(line.trim_start())
-                == Some("LANE-READY-INTEGRATION");
+            let ready = crate::card::ready_receipt::marker_of_line(line.trim_start()).is_some();
             assert_eq!(
                 family_of(line) == Some(Family::ReadyForIntegration),
                 ready,
