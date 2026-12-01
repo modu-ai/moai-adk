@@ -119,6 +119,29 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 
 ## Result
 
+### 3차 리뷰 FAIL 의 수리(카드 노트 12138, 리더 결정 12139), 2026-12-02(UTC), head `f132d4ea31`, NeXT `238773f954` 머지, macOS
+
+요구와 확인 조건의 문장은 바꾸지 않았어요. 리뷰가 찾은 것은 코드의 비용이에요: 주석 유지 읽기가 큰따옴표 안의 줄 이음마다 그때까지의 글 전체를 다시 훑어서, 48KB 명령에서 훅이 제한 시간 10초를 넘겼어요. 코드는 글자를 넣을 때 "치환을 봤다", "낱말 첫머리의 `#` 을 봤다" 두 표시를 갱신해 그 판단을 상수 시간에 답해요. 판단의 정의는 그대로예요(`$(` 이나 백틱이 있고 공백이나 `;&|()<>` 백틱 뒤에 `#` 이 있을 때).
+
+아래 확인 명령은 적힌 그대로 heavy-slot 안에서 돌렸고 모두 exit 0 이에요(이 head 에서 처음부터 다시 돌렸어요).
+
+- AC-1: met, 1 passed
+- AC-2: met, 1 passed
+- AC-3: met, 1 passed
+- AC-4: met, 104 passed
+- AC-5: met, 134 passed
+- AC-6: met, 1 passed
+- AC-7: met, 1 passed
+- AC-8: met, 1 passed
+- AC-9: met, 1 passed
+- AC-10: met, 1 passed
+
+- 새 테스트 `a_long_continued_command_is_answered_inside_the_hook_timeout`(요구·기준 문장에는 더하지 않았어요): 48KB, 줄 이음 12,000개인 줄을 `tool-preflight` 두 모드와 `claim-verify --hook` 이 훅 제한 시간 10초 안에 답해요. 답은 `ask`, `deny`, exit 2(`more than one folder`)예요.
+- 고치기 전 실패: 테스트를 넣은 `2d642486d1` 에서 `moai tdd red` 로 기록했어요(exit 100, test-failure). 같은 테스트를 한 번 더 돌려 실패 이유를 읽었어요: 디버그 빌드에서 확인 모드 173초, 권한 우회 111초, claim 확인 66초라 시간 제한 단언에서 실패했고 결정 단언은 통과했어요. 수리 `66982a6c6f` 뒤 `moai tdd green` 이 통과였고, 같은 테스트는 0.58초예요.
+- 가드 뮤턴트(`66982a6c6f` 뒤 소스에서 한 곳을 바꾸고 `git checkout -- src/claim_verify.rs` 로 되돌림): 표시 대신 글 전체를 다시 훑는 옛 판단으로 바꾸면 위 테스트가 exit 100 이에요(187초, 174초, 78초).
+- clippy `--all-targets -D warnings`: 첫 실행이 `for` 루프 하나를 지적해서(`f132d4ea31` 에서 `if let` 로 고침) 최종 head 에서 exit 0 이에요.
+- 확인하지 않은 것: 실제 `claude` 세션과 release 빌드의 시간(리뷰는 release 빌드로 쟀고 이 테스트는 디버그 빌드예요), Linux, Windows 실행.
+
 ### 개정 5 의 결과, 2026-12-01(UTC), head `4d676d2f44`, NeXT `238773f954` 머지, macOS
 
 아래 확인 명령은 적힌 그대로 heavy-slot 안에서 돌렸고 모두 exit 0 이에요.
