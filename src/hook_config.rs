@@ -8,7 +8,7 @@
 //! ```toml
 //! [hooks.outside_project_writes]   # B9
 //! enabled = true
-//! allow = ["~/.claude/", "~/.codex/", "~/.moai-cli/", "/tmp/", "/private/tmp/"]
+//! allow = ["~/.claude/", "~/.codex/", "~/.moai/", "/tmp/", "/private/tmp/"]
 //!
 //! [hooks.primary_checkout]         # B3
 //! enabled = true

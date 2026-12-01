@@ -13,7 +13,7 @@ pub struct Args {
     plan_digest: String,
     #[arg(long)]
     permission_reference: String,
-    /// Import into `~/.moai-cli/vault/_shared/` (every project) instead of the project.
+    /// Import into `~/.moai/vault/_shared/` (every project) instead of the project.
     #[arg(long)]
     shared: bool,
 }

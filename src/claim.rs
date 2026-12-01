@@ -97,7 +97,7 @@ pub fn journal_root_in(project: &Path, home: Option<&Path>) -> Result<PathBuf> {
         ));
     }
     // #2175: the P09 opt-in home layout switches the journal store to
-    // ~/.moai-cli/projects/<id>/claims once layout.json is in place.
+    // ~/.moai/projects/<id>/claims once layout.json is in place.
     // The journal is then written under the home state root of `home`, which
     // `identity_in(.., None)` does not resolve: refuse a symlinked root and every symlinked
     // folder between it and the journal folder here, before the switched path is handed to a

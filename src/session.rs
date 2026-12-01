@@ -315,7 +315,7 @@ pub const ROLELESS_LAUNCHER_DEFAULTS: bool = true;
 /// the project's `permissions` key says). The glm host starts in the bypass
 /// (`--dangerously-skip-permissions`, user decision 2026-11-24, SPEC-20261124-launcher-retire-
 /// role-flags REQ-13); see [`access_default`]. `--permissions` keeps the host's own mode (no
-/// permission flag). The user-only `~/.moai-cli/config/launcher.yaml` key
+/// permission flag). The user-only `~/.moai/config/launcher.yaml` key
 /// `launcher.role_access` can choose `auto`, `full` (the bypass) or `prompt` for every launch
 /// of both hosts; an absent file or key keeps the host default. Project settings are ignored.
 pub const ACCESS_DEFAULT: Access = Access::Auto;
@@ -538,7 +538,7 @@ pub fn launcher_defaults(role: Option<&str>) -> bool {
     role.is_some() || ROLELESS_LAUNCHER_DEFAULTS
 }
 
-/// Reads the `launcher` object of the user-only `~/.moai-cli/config/launcher.yaml`; `None` when
+/// Reads the `launcher` object of the user-only `~/.moai/config/launcher.yaml`; `None` when
 /// HOME, the file or the key is absent. Like the project profile's `.yaml` file, this file
 /// accepts only the JSON subset, parsed by serde_json (not general YAML). Errors never quote
 /// the file's content.

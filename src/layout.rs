@@ -1,5 +1,5 @@
 //! P09 opt-in home layout (#2175): the receipt, outbox and claim-journal stores can
-//! move to `~/.moai-cli/projects/<project_id>/` — copy without deleting the originals,
+//! move to `~/.moai/projects/<project_id>/` — copy without deleting the originals,
 //! verify, then switch the pointer (REQ-B8-01). The pointer is `layout.json` inside the
 //! home project directory: while it exists, the three stores resolve to the home side
 //! and the project-side directories stay as read-compatible frozen history. Removing
@@ -8,7 +8,7 @@
 //!
 //! `layout-plan` measures and binds a plan (writes nothing); `layout-apply` executes it
 //! (copy → verify → switch). The home tree this defines is
-//! `~/.moai-cli/projects/<project_id>/{receipts/, forge/outbox/, claims/, layout.json}` —
+//! `~/.moai/projects/<project_id>/{receipts/, forge/outbox/, claims/, layout.json}` —
 //! the P09 decision document lives in `docs/home-layout-p09.md`.
 use crate::profile::read_profile;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 pub const SCHEMA_VERSION: u32 = 1;
 /// The three store kinds this layout moves: (kind, project-side directory relative to
 /// the project's state folder — `.moai-cli` or, once migrated, `.moai` (#2725 S2b) —, and
-/// home-side directory relative to `~/.moai-cli/projects/<project_id>/`). The claim
+/// home-side directory relative to `~/.moai/projects/<project_id>/`). The claim
 /// journal's project-side root is the git common dir (`<common>/.moai-cli/claims`),
 /// resolved per clone, so its middle entry is not used.
 pub const KINDS: &[(&str, &str, &str)] = &[
@@ -33,7 +33,7 @@ pub const KINDS: &[(&str, &str, &str)] = &[
 /// place in this module that reads it. A command's edge uses this and passes the result on;
 /// code that is given a HOME calls [`default_home_root_in`].
 ///
-/// The default home root: `$HOME/.moai-cli` (the card's fixed location). `None` without
+/// The default home root: `$HOME/.moai` ([`crate::home_root::path`]). `None` without
 /// a HOME — callers then stay on the project side. An unset or empty HOME counts as no HOME.
 pub fn default_home_root() -> Option<PathBuf> {
     default_home_root_in(environment_home().as_deref())
@@ -95,7 +95,7 @@ pub(crate) fn switched_dir_of_id(project_id: &str, subdir: &str) -> Option<PathB
     active_home_of_id(project_id, &home_root).map(|dir| dir.join(subdir))
 }
 
-/// The `$HOME/.moai-cli` wrapper store modules use: the directory a store kind resolves
+/// The `$HOME/.moai` wrapper store modules use: the directory a store kind resolves
 /// to once the pointer is switched, `None` keeps the project side authoritative.
 pub fn switched_dir(project: &Path, subdir: &str) -> Option<PathBuf> {
     switched_dir_in(project, subdir, environment_home().as_deref())
@@ -133,7 +133,7 @@ pub struct LayoutEntry {
     pub kind: String,
     /// Project-side source directory (empty when the store has no files yet).
     pub source: String,
-    /// Home-side target directory (under `~/.moai-cli/projects/<project_id>/`).
+    /// Home-side target directory (under `~/.moai/projects/<project_id>/`).
     pub target: String,
     pub files: u64,
     pub bytes: u64,
@@ -488,7 +488,7 @@ pub fn store_dir(project: &Path, home_root: &Path, kind: &str) -> Option<PathBuf
     active_home(project, home_root).map(|_| home_dir(home_root, &project_id, kind))
 }
 
-/// CLI wrappers over the `$HOME/.moai-cli` default root.
+/// CLI wrappers over the `$HOME/.moai` default root.
 pub fn plan_cli(project: &Path) -> Result<Value> {
     let home_root = default_home_root().ok_or("home root unavailable; HOME is not set")?;
     let plan = plan(project, &home_root)?;
