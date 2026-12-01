@@ -1003,6 +1003,65 @@ fn a_linked_or_open_vault_stops_the_named_reads() {
     }
 }
 
+/// SPEC-20261201-key-which-writable-state AC-1 (REQ-1, REQ-2): a state folder that others can
+/// write to stops the reads of a named key and of a binding record, and stops nothing else, so
+/// with no binding the launcher, `key-helper` and `key-which` use the entry they used before.
+#[test]
+fn a_writable_state_folder_stops_only_the_named_reads() {
+    for open_mode in [0o720, 0o702] {
+        // No binding: the entry of the project or the shared entry is used, as before the
+        // named keys; a named entry that exists is not read.
+        for (stored, source, key) in [
+            ("project", PROJECT_SOURCE, PROJECT_KEY),
+            ("shared", SHARED_SOURCE, SHARED_KEY),
+        ] {
+            let what = format!("no binding, {stored} entry, mode {open_mode:o}");
+            let fx = Fx::new();
+            let repo = fx.repo("project");
+            if stored == "project" {
+                fx.plant(&fx.folder(&repo), "glm", key);
+            } else {
+                fx.plant("_shared", "glm", key);
+            }
+            fx.plant_named("work", WORK_KEY);
+            let state = moai_cli::home_root::path(&fx.home);
+            set_mode(&state, open_mode);
+
+            let (code, answer, text) = fx.dry(&repo, &[]);
+            assert_eq!(code, Some(0), "{what}: {text}");
+            assert_eq!(answer["key_source"], source, "{what}: {text}");
+            fx.helper_gives(&repo, &[], key);
+            let which = fx.ok("key.which", &repo, &["key-which", "glm"], None);
+            assert_eq!(which["source"], source, "{what}: {which}");
+            assert!(which["blocked"].is_null(), "{what}: {which}");
+            assert_no_key(&which.to_string(), &what);
+            let (_, named, _) = fx.cli(&repo, &["key-status", "glm", "--name", "work"], None);
+            assert!(
+                named["ok"] == false || named["result"]["entry"] == "unsafe",
+                "{what}: {named}"
+            );
+            fx.refused(&repo, &["key-use", "glm", "work"], None);
+            assert_eq!(mode(&state), open_mode, "{what}: the mode was changed");
+        }
+
+        // A binding record: the launcher, `key-helper` and `key-which` stop and read no entry.
+        let what = format!("a binding, mode {open_mode:o}");
+        let fx = Fx::new();
+        let repo = fx.repo("project");
+        fx.plant(&fx.folder(&repo), "glm", PROJECT_KEY);
+        fx.plant_named("work", WORK_KEY);
+        fx.bind(&repo, "work\n");
+        assert_eq!(fx.source(&repo, &[]), WORK_SOURCE, "{what}: healthy");
+        let state = moai_cli::home_root::path(&fx.home);
+        set_mode(&state, open_mode);
+        fx.assert_stops(&repo, &["blocked"], &what);
+        let which = fx.ok("key.which", &repo, &["key-which", "glm"], None);
+        assert!(which["source"].is_null(), "{what}: {which}");
+        assert!(!which["blocked"].is_null(), "{what}: {which}");
+        assert_eq!(mode(&state), open_mode, "{what}: the mode was changed");
+    }
+}
+
 /// SPEC-20261201-glm-key-modes AC-10 (REQ-19)
 #[test]
 fn the_new_key_help_explains_names_and_order() {
