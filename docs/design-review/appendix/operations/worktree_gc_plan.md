@@ -24,3 +24,13 @@ operation `worktree.gc.plan` · 코드 `src/ops/worktree_gc_plan.rs` · WT-4 #23
 - 예약에 상대 경로로 적힌 worktree 는 본 체크아웃 기준으로 읽는다(모든 호출).
 
 덜 지우는 한계: 커밋을 만든 적 없는 체크아웃, HEAD 를 마지막으로 옮긴 것이 `checkout`·`reset`·`rebase`·`cherry-pick`·fast-forward 인 worktree, HEAD 로그가 없는 worktree 는 후보가 되지 않는다.
+
+## `--claude-place-only` (SPEC-20261201-cargo-gc-prune)
+
+`worktree-gc-plan` 과 `worktree-gc-apply` 가 받는 옵션이다. 주지 않으면 동작은 달라지지 않는다.
+
+- 후보: 본 체크아웃의 `.claude/worktrees/` 바로 아래에 있는 연결 워크트리뿐이다. 본 체크아웃과 그 밖의 워크트리(더 깊은 경로 포함)는 목록에 없고 검사하지도 않는다. `--worktree` 로 그 밖의 워크트리를 골라도 후보가 되지 않는다.
+- 답: 위 절의 규칙 그대로 `trim` 이나 `skip` 이다. 그 자리의 고정 자리도 목록에 나오지만 `skip` 이고 이유에 `preserved_location` 과 `fixed_slot` 이 든다.
+- `--max-checked`, `remaining`, `totals`, `plan_digest` 는 후보만 대상으로 한다.
+- `cap.count` 는 여전히 모든 연결 워크트리를 센다. 후보에는 `remove` 가 없으므로 `cap.oldest_first` 는 비어 있고 `cap.needed` 는 0 이다.
+- `nested_worktree` 확인도 여전히 모든 워크트리를 본다.

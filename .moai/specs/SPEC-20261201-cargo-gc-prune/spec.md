@@ -72,6 +72,7 @@ approval:
 - write: `tests/worktree_gc_claude_place.rs`
 - write: `docs/design-review/appendix/operations/worktree_gc_plan.md`, `docs/design-review/appendix/operations/worktree_gc_apply.md`, `docs/lane-rules.md`
 - write: `.moai/specs/SPEC-20261201-cargo-gc-prune/spec.md`
+- write: `docs/guide/_inbox/SPEC-20261201-cargo-gc-prune.md`
 - forbidden: `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `src/check_affected.rs`, `src/heavy_slot.rs`, `CLAUDE.md`, `skills/**`, 실제 HOME 읽기와 쓰기, `CARGO_TARGET_DIR`, 레인이 실제 저장소에 `worktree-gc-apply` 를 돌리는 것, 워크트리나 브랜치 삭제, push·태그·릴리스, Python
 
 ## Plan
