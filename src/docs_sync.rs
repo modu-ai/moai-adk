@@ -1,6 +1,7 @@
 //! `docs-sync` (SPEC-20261201-docs-harness-v4 REQ-5 to REQ-7): every page of the documentation
 //! site against its English source, and the section frame and the language links of the four
-//! READMEs. Reads only; a link is never followed.
+//! READMEs; it reads only. `docs-stamp` (REQ-8, REQ-9): the one write, which records in a
+//! translation the source it was made from. A link is never followed.
 //!
 //! The English sources are the `.md` and `.mdx` files below [`CONTENT_DIR`] outside the top-level
 //! folders of [`LANGS`]; a translation has the same path below one of those folders and records in
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 type Result<T> = std::result::Result<T, String>;
@@ -618,5 +619,170 @@ pub fn check(project: &Path) -> Result<Value> {
         "omitted": pages.problems.len() - listed.len(),
         "readmes": {"files": files, "problems": readme_problems},
         "writes": false,
+    }))
+}
+
+// The refusals of `stamp` name no path: the kind of an error is read from its words, and a page
+// name could hold one of them.
+fn stamp_refused(what: impl std::fmt::Display) -> String {
+    format!("docs stamp refused: {what}")
+}
+
+/// The names of `page`, a path below the project folder.
+fn page_names(page: &Path) -> Result<Vec<&str>> {
+    let mut names = Vec::new();
+    for part in page.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => names.push(
+                name.to_str()
+                    .ok_or_else(|| stamp_refused("the path is not UTF-8"))?,
+            ),
+            Component::ParentDir => return Err(stamp_refused("the path must not hold `..`")),
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(stamp_refused(
+                    "the path must be relative to the project folder",
+                ))
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The regular file `rel` below `root`, reached through real folders only; `what` names it in a
+/// refusal. Every name must be spelled as its folder lists it, so a file system that ignores case
+/// never takes another spelling for the file, which the rename of a stamp would then rename.
+fn real_file(root: &Path, rel: &str, what: &str) -> Result<(PathBuf, fs::Metadata)> {
+    let absent = || stamp_refused(format!("there is no {what}"));
+    let unexamined = |_| stamp_refused(format!("the way to the {what} could not be examined"));
+    let mut path = root.to_path_buf();
+    let mut names = rel.split('/').peekable();
+    while let Some(name) = names.next() {
+        let mut listed = false;
+        for entry in fs::read_dir(&path).map_err(unexamined)? {
+            if entry.map_err(unexamined)?.file_name().to_str() == Some(name) {
+                listed = true;
+                break;
+            }
+        }
+        if !listed {
+            return Err(absent());
+        }
+        path.push(name);
+        let meta = fs::symlink_metadata(&path).map_err(unexamined)?;
+        if meta.file_type().is_symlink() {
+            return Err(stamp_refused(format!(
+                "the {what} is a link or lies behind one; it is never followed"
+            )));
+        }
+        if names.peek().is_some() {
+            if !meta.is_dir() {
+                return Err(absent());
+            }
+        } else if meta.is_file() {
+            return Ok((path, meta));
+        } else {
+            return Err(stamp_refused(format!("the {what} is not a regular file")));
+        }
+    }
+    Err(absent())
+}
+
+/// `text` with `source_blob: "<id>"` in its front matter: the top-level line replaced, or one
+/// added before the closing `---` with the line end of the opening one. `None` when it records
+/// `id` already, as [`recorded`] reads it.
+fn stamped(text: &str, id: &str) -> std::result::Result<Option<String>, &'static str> {
+    let mut lines = text.split_inclusive('\n');
+    let open = lines
+        .next()
+        .filter(|line| line.trim_end() == "---")
+        .ok_or("it has no front matter")?;
+    let line = format!("source_blob: \"{id}\"");
+    let mut at = open.len();
+    // The bytes of the field's line without its line end.
+    let mut field = None;
+    for next in lines {
+        let body = next
+            .strip_suffix('\n')
+            .map_or(next, |body| body.strip_suffix('\r').unwrap_or(body));
+        if next.trim_end() == "---" {
+            if recorded(text).is_ok_and(|now| now.eq_ignore_ascii_case(id)) {
+                return Ok(None);
+            }
+            return Ok(Some(match field {
+                Some((from, to)) => format!("{}{line}{}", &text[..from], &text[to..]),
+                None => {
+                    let end = if open.ends_with("\r\n") { "\r\n" } else { "\n" };
+                    format!("{}{line}{end}{}", &text[..at], &text[at..])
+                }
+            }));
+        }
+        if body.starts_with("source_blob:") && field.replace((at, at + body.len())).is_some() {
+            return Err("its front matter has more than one source_blob line");
+        }
+        at += next.len();
+    }
+    Err("its front matter is not closed")
+}
+
+/// Puts `bytes` in place of the file `path` through a temporary file beside it that gets
+/// `permissions`; a failure removes that file and leaves `path` as it was.
+// @cc:careful the page is read before this and not compared again: an edit saved between the read
+// and the rename is lost.
+fn replace(path: &Path, bytes: &[u8], permissions: fs::Permissions) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().set_permissions(permissions)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+/// Records in the front matter of the translation `page` the blob ID of its English source as it
+/// is now. `page` is relative to `project`; no other byte and no other file is written, and
+/// nothing at all when the page records that ID already.
+pub fn stamp(project: &Path, page: &Path) -> Result<Value> {
+    let root = fs::canonicalize(project).map_err(|_| PROJECT_PATH_UNAVAILABLE.to_string())?;
+    let names = page_names(page)?;
+    let path = names.join("/");
+    let source = path
+        .strip_prefix(CONTENT_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|rest| is_page(rest))
+        .and_then(translation)
+        .map(|(_, source)| source)
+        .ok_or_else(|| {
+            stamp_refused(format!(
+                "not a translation page: it must be a .md or .mdx file below ko, ja or zh in \
+                 {CONTENT_DIR}"
+            ))
+        })?;
+    let (file, meta) = real_file(&root, &path, "page")?;
+    let text = read_text(&file).map_err(|why| stamp_refused(format!("the page: {why}")))?;
+    // A path inside a language folder is never an English source.
+    if translation(source).is_some() {
+        return Err(stamp_refused("there is no English source"));
+    }
+    let source = format!("{CONTENT_DIR}/{source}");
+    let (source_file, _) = real_file(&root, &source, "English source")?;
+    let bytes = read_capped(&source_file)
+        .map_err(|why| stamp_refused(format!("the English source: {why}")))?;
+    let blob = blob_id(&root, &bytes)?;
+    let new = stamped(&text, &blob).map_err(|why| stamp_refused(format!("the page: {why}")))?;
+    let changed = new.is_some();
+    if let Some(new) = new {
+        if new.len() as u64 > MAX_BYTES {
+            return Err(stamp_refused("the stamped page would be too large"));
+        }
+        replace(&file, new.as_bytes(), meta.permissions())
+            .map_err(|e| format!("docs stamp: write failed: {}", e.kind()))?;
+    }
+    Ok(json!({
+        "path": path,
+        "source": source,
+        "blob": blob,
+        "changed": changed,
+        "writes": changed,
     }))
 }

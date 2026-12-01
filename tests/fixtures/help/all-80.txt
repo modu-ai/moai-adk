@@ -35,6 +35,8 @@ Project
   docs-collect                     Print each SPEC's user docs for the guide
                                    writer
   docs-sync                        Report missing and stale translations
+  docs-stamp                       Record the English source a translation was
+                                   made from
   tdd                              Record the TDD cycle that locks the RED tests
                                    during GREEN
   ledger-register-plan             Preview registering the project's ledger
