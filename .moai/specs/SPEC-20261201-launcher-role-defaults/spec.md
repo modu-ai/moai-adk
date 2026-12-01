@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-launcher-role-defaults
 title: "moai cc|glm 의 기본 effort 를 leader medium 으로 바꿔요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11807(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. Q1 에 해당하는 질문에 '(가) 지시대로 medium (추천)', 이어서 '… SPEC-20261201-launcher-role-defaults 개정 1(digest sha256:afeb2645…6c9379)을 위 질문의 추천안 (가)의 글 그대로 승인할까요?' 질문에 '이 digest로 승인 (추천)'. 승인 질문은 GLM leader 기본 effort 를 medium 으로 바꾸는 것, leader 두 행을 medium 으로 바꾸는 것, 안내 문구·문서·결정 로그·CLAUDE.md 31번째 줄을 맞추는 것을 말했어요. 승인 대상 head 는 85b0bbf5bcf4a0cbac2587023fc21de73b362798 이에요. D-2·D-3 은 질문에 따로 적히지 않았고 승인 digest 가 담아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:afeb2645cb09268cafc083c7d386c9c8b2a091b13df6ecec4c55ef70fd6c9379"
 ---
 
 # moai cc|glm 의 기본 effort 를 leader medium 으로 바꿔요
@@ -83,7 +88,7 @@ created: 2026-12-01
 
 ## Interview
 
-- Q1: z.ai 는 `glm-5.4` 의 `medium` 을 `high` 로 바꿔 처리해요. `moai glm` 의 leader 기본값을 어떻게 할까요? 선택지: (기본안 가) 지시대로 `medium` 으로 바꿔요(z.ai 쪽 동작은 지금과 같고, 화면과 문서에 그 사실을 적어요) / (나) glm 은 `high` 로 두고 claude 만 `medium` 으로 바꿔요(표시와 실제가 같아져요) / (다) glm 기본을 `low` 로 해요(실제로 가벼워지지만 지시한 값과 달라요). -> A: 아직 답이 없어요. 승인 질문에서 같이 물어요.
+- Q1: z.ai 는 `glm-5.4` 의 `medium` 을 `high` 로 바꿔 처리해요. `moai glm` 의 leader 기본값을 어떻게 할까요? 선택지: (기본안 가) 지시대로 `medium` 으로 바꿔요(z.ai 쪽 동작은 지금과 같고, 화면과 문서에 그 사실을 적어요) / (나) glm 은 `high` 로 두고 claude 만 `medium` 으로 바꿔요(표시와 실제가 같아져요) / (다) glm 기본을 `low` 로 해요(실제로 가벼워지지만 지시한 값과 달라요). -> A: (가) 지시대로 `medium` (원장 노트 11807, 리더 세션의 질문 도구에서 사용자가 답함).
 
 ## Decisions
 
