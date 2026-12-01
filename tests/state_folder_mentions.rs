@@ -162,7 +162,9 @@ fn the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it() {
 #[test]
 fn a_new_mention_outside_the_kept_list_fails() {
     let file = |path: &str, text: String| (path.to_string(), text);
-    for spelling in spellings() {
+    // Written out here, apart from [`spellings`], so a spelling dropped or changed there fails.
+    for home in ["~", "$HOME", "<home>"] {
+        let spelling = format!("{home}/{}", earlier());
         let added = [file("docs/new-page.md", format!("state: {spelling}/vault"))];
         assert_eq!(over_kept(&added).len(), 1, "{spelling}");
         // A listed file passes at its count and fails one above it.
