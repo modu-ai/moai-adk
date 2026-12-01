@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-agents-only-move
 title: "AGENTS 파일만 CLAUDE 파일로 옮기고 import 줄을 지우는 경로"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 12040(리더 기록): 사용자가 리더 세션의 질문 도구에서 'SPEC 개정 2를 digest sha256:99c51697713d2816d3f3d958fdc661145f6208b83b623b8f7bd46e9f7d3e243f 로 승인할까요?'(update.md 는 사실만 적고 순서 안내는 --help 로 옮김, import 는 실제로 있는 원본의 것만 센다는 새 문장)에 '이 digest로 승인 (추천)'을 골랐어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:99c51697713d2816d3f3d958fdc661145f6208b83b623b8f7bd46e9f7d3e243f"
 ---
 
 # AGENTS 파일만 CLAUDE 파일로 옮기고 import 줄을 지우는 경로
