@@ -136,3 +136,45 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 | D-7 | Node 24(이미 설치된 nvm 버전을 그 셸에서만 사용, 전역 설정 변경 없음), `astro` 7.4.13·`@astrojs/starlight` 0.43.2·`pagefind` 1.6.0 고정과 lockfile 커밋, 텔레메트리 끔, npm 캐시는 `target/npm-cache`. 승인은 npm 레지스트리에서 패키지를 내려받고 설치 스크립트를 실행하는 것을 포함해요 | `astro` 7.4.13은 Node 22.23.4 이상. v24는 LTS(2028-04-30까지) | `docs-site/` 삭제 커밋 |
 | D-8 | `docs-status`·`docs-collect`가 사이트 쪽의 `sources:`를 읽는 연결은 이 SPEC에 넣지 않아요 | 카드 기준에 없고 기존 기능의 동작을 바꿔요. 본문을 채우는 작업이 필요할 때 정해요 | 후속 SPEC |
 | D-9 | 배포, 도메인, Vercel, CI 워크플로는 하지 않아요 | 2026-12-01 사용자 선택, 2026-11-10 게시 보류 | 사용자의 별도 선택 |
+
+## Result
+
+아래 명령은 커밋 `e48a60931f`의 워크트리에서 돌렸어요(2026-12-01, macOS arm64). Node 명령은 nvm의 v24.22.1을 그 명령에만 `PATH`로 넣었고, npm 사용자·전역 설정은 워크트리 안의 빈 파일로 돌렸어요.
+
+- AC-1: met — `moai spec check SPEC-20261201-docs-harness-v4`: errors 0, warnings 0. 조사는 `research.md`, 정보 구조는 `ia.md`, 사이트 배치는 Plan에 있어요.
+- AC-2: met — `moai spec show`의 `approval_digest`가 승인 블록의 `sha256:af24b693…c59`와 같아요. 구현 커밋은 모두 승인 커밋 `583130dcce` 뒤예요(첫 구현 커밋 `b8ccca26de`).
+- AC-3: met — Node v22.14.0의 `npm ci`는 exit 1 `EBADENGINE` `Required: {"node":"^24"}`. `target/` 아래 복사본의 `astro`를 7.4.12로 바꾼 `npm ci`(Node 24)는 exit 1 `Invalid: lock file's astro@7.4.13 does not satisfy astro@7.4.12`.
+- AC-4: met — `npm ci --prefix docs-site --cache "$PWD/target/npm-cache"`: exit 0, `added 270 packages`.
+- AC-5: met — `npm run --prefix docs-site build`: exit 0, `101 page(s) built`, `Found 101 HTML files`.
+- AC-6: met — 네 `index.html`의 `test -f`: exit 0.
+- AC-7: met — `jq -e` 언어 키 비교: `true`(en, ja, ko, zh-cn).
+- AC-8: met — `jq -e` page_count: `true`(언어마다 25).
+- AC-9: met — lockfile의 pagefind 1.6.0, `jq -e`: `true`.
+- AC-10: met — build 스크립트의 `ASTRO_TELEMETRY_DISABLED=1`, `jq -e`: `true`.
+- AC-11: met — `npm run --prefix docs-site preview`(`http://localhost:4321`) 뒤 브라우저(Playwright)에서 언어 선택기로 바꿔 가며 질의했어요: `/` `worktree` → 1건(`/setup/worktrees/`), `/ko/` `워크트리` → 1건(`/ko/setup/worktrees/`), `/ja/` `ワークツリー` → 1건(`/ja/setup/worktrees/`), `/zh/` `工作树` → 1건(`/zh/concepts/how-it-works/`; 중국어 쪽은 worktree를 영어로 써서 이 질의는 worktrees 쪽을 찾지 않았어요), 마지막에 English로 돌아와 `/`.
+- AC-12: met — `cargo run … docs-sync --project . | jq -e`: `true`(sources 25, translations 75, fresh 75).
+- AC-13: met — `missing_page_in_a_language_fails` 1 passed.
+- AC-14: met — `older_translation_is_stale` 1 passed.
+- AC-15: met — `fresh_tree_passes_and_writes_nothing`, `crlf_source_hashes_like_lf` 2 passed.
+- AC-16: met — `unstamped_and_orphaned_pages_fail`, `linked_or_oversized_entry_is_not_passed` 2 passed.
+- AC-17: met — `absent_or_linked_site_root_is_refused`, `too_many_entries_are_refused` 2 passed.
+- AC-18: met — `stamp_writes_only_that_page` 1 passed.
+- AC-19: met — `stamp_refuses_bad_targets` 1 passed.
+- AC-20: met — `--bin moai`의 help 규칙 테스트 5 passed.
+- AC-21: met — `help_layout` 11 passed.
+- AC-22: met — 구현 전 RED: `docs-sync` `9 tests run: 0 passed, 9 failed`(`error: unrecognized subcommand 'docs-sync'`), `docs-stamp` `11 tests run: 9 passed, 2 failed`(`unrecognized subcommand 'docs-stamp'`).
+- AC-23: met — `readme_frame_and_links_are_checked` 1 passed.
+- AC-24: met — `cargo run … docs-sync --project . | jq -e`: `true`(readmes 4, 문제 0).
+- AC-25: met — `docs_installer_paths`, `host_small_fixes_cli` 25 passed.
+- AC-26: met — `card_ledger_wording_readme_says_cards_and_keeps_the_gate` 1 passed.
+
+Plan과 다른 점:
+
+- `docs-site/.npmrc`에 `engine-strict=true`와 함께 `ignore-scripts=true`를 더했어요(리더 결정, 레저 노트 11906). 첫 `npm install`에서 선택 의존성 `fsevents`의 레지스트리 설치 스크립트(`node-gyp rebuild`)가 실행됐다가 실패했고, 같은 구간에 워크트리 밖 `~/Library/Caches/node-gyp/24.22.1`이 써졌어요(레저 노트 11905). `node-gyp`이 Python을 실행했을 가능성은 추정이고 관측하지 못했어요. 이 설정으로 `npm ci`와 빌드가 통과했고 그 폴더의 시각은 바뀌지 않았어요. 처음 의존성을 해석하는 `npm install` 경로에서 막는지는 다시 돌려 확인하지 않았어요.
+
+남은 것:
+
+- 본문은 쓰지 않았어요(틀 페이지). 번역과 ja·zh README는 원어민 검토를 받지 않았어요.
+- `favicon.svg`가 없어 브라우저가 404를 한 번 기록해요.
+- 한국어 검색은 한 단어 질의만 확인했어요.
+- Linux와 Windows에서는 돌리지 않았어요.
