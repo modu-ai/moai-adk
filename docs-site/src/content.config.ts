@@ -1,7 +1,7 @@
 import { defineCollection } from 'astro:content';
 import { z } from 'astro/zod';
-import { docsLoader } from '@astrojs/starlight/loaders';
-import { docsSchema } from '@astrojs/starlight/schema';
+import { docsLoader, i18nLoader } from '@astrojs/starlight/loaders';
+import { docsSchema, i18nSchema } from '@astrojs/starlight/schema';
 
 export const collections = {
   docs: defineCollection({
@@ -14,4 +14,7 @@ export const collections = {
       }),
     }),
   }),
+  // Interface strings added to the ones Starlight ships, one file per language tag. The
+  // `pagefind.*` keys give the search dialog its messages (SPEC-20261201-docs-harness-v4 D-16).
+  i18n: defineCollection({ loader: i18nLoader(), schema: i18nSchema() }),
 };
