@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-docs-harness-v4
 title: "moai-adk v4 문서 하네스: 4개 언어 Starlight 사이트, README 4개, 번역 동기 검사"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-01
+approval: {by: user, at: 2026-12-01, basis: "리더 세션의 질문 도구에서 사용자가 커밋 46ba67bfc9 와 digest sha256:0a00bb5e…529b 를 적은 개정 3 승인 질문에 '이 digest로 승인 (추천)'을 골랐어요(레저 노트 11925). 앞선 선택(D-10~D-19는 모두 ①, QA 대상은 로컬 빌드, 푸터 문구에 라이선스 표기)은 레저 노트 11923", digest: "sha256:0a00bb5e5dea1f37d6ec86c56f3098c812b5c1578e4b9167f22aac5ae165529b"}
 ---
 
 # moai-adk v4 문서 하네스: 4개 언어 Starlight 사이트, README 4개, 번역 동기 검사
