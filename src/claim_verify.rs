@@ -47,6 +47,7 @@ use crate::forge::Client;
 use crate::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 const MAX_PAGES: u32 = 50;
@@ -521,16 +522,67 @@ fn value_options(wrapper: &str) -> &'static [&'static str] {
 /// Shells whose `-c` argument is itself a command line, judged one level deep.
 const SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
 
+/// How [`shell_segments`] reads a backslash-newline outside single quotes
+/// (SPEC-20261201-force-push-line-continuation). No one reading follows the shell everywhere, so
+/// a hook judges a command under each and keeps the strongest answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineReading {
+    /// Dropped, except in a comment and wherever this reader cannot rule one out: after a quote
+    /// that opened in a comment and ran past its end, and in double-quoted text that holds a
+    /// substitution and a `#`.
+    CommentKeeping,
+    /// Dropped everywhere.
+    Joining,
+    /// Kept in the word as a newline, the reading from before the SPEC. It is always judged, so
+    /// no answer is weaker than it was.
+    Earlier,
+}
+
+impl LineReading {
+    /// Whether a backslash-newline is dropped here; `unsure` says whether a comment cannot be
+    /// ruled out at this place.
+    fn drops(self, unsure: impl FnOnce() -> bool) -> bool {
+        match self {
+            LineReading::CommentKeeping => !unsure(),
+            LineReading::Joining => true,
+            LineReading::Earlier => false,
+        }
+    }
+}
+
+thread_local! {
+    /// The reading [`shell_segments`] uses on this thread, set by [`read_as`].
+    static LINE_READING: Cell<LineReading> = const { Cell::new(LineReading::CommentKeeping) };
+}
+
+/// The readings a hook judges `command` under, the one whose answer stands among equal answers
+/// first. A command without a backslash-newline is judged once, under the earlier reading, so a
+/// guard that builds such a pair while preparing the text reads it as before.
+pub(crate) fn line_readings(command: &str) -> &'static [LineReading] {
+    use LineReading::{CommentKeeping, Earlier, Joining};
+    if command.contains("\\\n") {
+        &[CommentKeeping, Joining, Earlier]
+    } else {
+        &[Earlier]
+    }
+}
+
+/// Runs `judge` with this thread's command reader set to `reading`, then sets it back.
+pub(crate) fn read_as<T>(reading: LineReading, judge: impl FnOnce() -> T) -> T {
+    let before = LINE_READING.replace(reading);
+    let answer = judge();
+    LINE_READING.set(before);
+    answer
+}
+
 /// Splits a shell command line into segments of words at unquoted `;`, `&`, `|`, newline and
 /// parentheses, removing quotes and backslash escapes the way the shell does (#2306). A
-/// backslash-newline outside single quotes and outside a comment continues the line: both
-/// characters are dropped, so it neither ends a word nor starts one
-/// (SPEC-20261201-force-push-line-continuation). The newline stays in the word wherever this
-/// reader cannot rule a comment out: in a comment, after a quote that opened in one and ran past
-/// its end, and in double-quoted text that holds a substitution and a `#`. Comment text is not
-/// removed. This is not a full shell parser: an unbalanced quote runs to the end of the line, and
-/// expansions (`$(...)`, `$VAR`, globs, aliases) are left as literal text.
+/// backslash-newline outside single quotes is read as the thread's [`LineReading`] says: where
+/// it is dropped it continues the line, so it neither ends a word nor starts one. Comment text is
+/// not removed. This is not a full shell parser: an unbalanced quote runs to the end of the line,
+/// and expansions (`$(...)`, `$VAR`, globs, aliases) are left as literal text.
 fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let reading = LINE_READING.get();
     let mut segments = Vec::new();
     let mut words = Vec::new();
     let mut word = String::new();
@@ -548,7 +600,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
         match c {
             '\\' => match chars.next() {
                 // A line continuation: the shell drops both characters.
-                Some('\n') if !comment && !lost => {}
+                Some('\n') if reading.drops(|| comment || lost) => {}
                 next => {
                     comment &= next != Some('\n');
                     opens = matches!(next, Some('\n' | '`'));
@@ -577,7 +629,9 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                         '"' => break,
                         '\\' => match chars.next() {
                             Some('\n') => {
-                                if comment || lost || may_hold_comment(&word[start..]) {
+                                if !reading
+                                    .drops(|| comment || lost || may_hold_comment(&word[start..]))
+                                {
                                     word.push('\n');
                                 }
                                 lost |= comment;
@@ -970,8 +1024,16 @@ fn runs_git_at(command: &str, verbs: &[&str], depth: u8) -> bool {
     })
 }
 
-/// True when a shell command line runs `git commit` or `git push` in any of its segments.
+/// True when a shell command line runs `git commit` or `git push` in any of its segments, under
+/// any of its [`line_readings`].
 pub fn is_commit_or_push(command: &str) -> bool {
+    line_readings(command)
+        .iter()
+        .any(|&reading| read_as(reading, || commits_or_pushes(command)))
+}
+
+/// [`is_commit_or_push`] under the reading the thread has now.
+fn commits_or_pushes(command: &str) -> bool {
     runs_git(command, &["commit", "push"])
 }
 
@@ -1216,19 +1278,42 @@ fn record_for(records: Vec<ClaimRecord>, cwd: &Path) -> Option<ClaimRecord> {
 
 /// `claim-verify --hook`: the host `PreToolUse` guard. Allows everything except a Bash
 /// `git commit` / `git push` inside a worktree with an active claim record, which it
-/// verifies; a refusal is an error the CLI turns into exit 2 so the host blocks the call.
+/// verifies; a refusal is an error the CLI turns into exit 2 so the host blocks the call. The
+/// command is checked under each of its [`line_readings`] that finds a commit or push, and the
+/// first refusal refuses the call; when every check passes, the first one answers
+/// (SPEC-20261201-force-push-line-continuation).
 pub fn hook_cli<T: Transport, C: Clock>(
     project: &Path,
     stdin: &[u8],
     transport: &T,
     clock: &C,
 ) -> Result<Value> {
-    let allow = |reason: &str| Ok(json!({"allowed": true, "reason": reason}));
     let input: Value = serde_json::from_slice(stdin).unwrap_or(Value::Null);
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
-    if input["tool_name"] != json!("Bash") || !is_commit_or_push(command) {
-        return allow("not a git commit or push");
+    let mut passed = None;
+    if input["tool_name"] == json!("Bash") {
+        for &reading in line_readings(command) {
+            read_as(reading, || -> Result<()> {
+                if commits_or_pushes(command) {
+                    let verdict = check_commit_or_push(project, &input, command, transport, clock)?;
+                    passed.get_or_insert(verdict);
+                }
+                Ok(())
+            })?;
+        }
     }
+    Ok(passed.unwrap_or_else(|| json!({"allowed": true, "reason": "not a git commit or push"})))
+}
+
+/// The check of one command that commits or pushes, under the reading the thread has now.
+fn check_commit_or_push<T: Transport, C: Clock>(
+    project: &Path,
+    input: &Value,
+    command: &str,
+    transport: &T,
+    clock: &C,
+) -> Result<Value> {
+    let allow = |reason: &str| Ok(json!({"allowed": true, "reason": reason}));
     let cwd = input["cwd"]
         .as_str()
         .map(PathBuf::from)
