@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261201-force-push-line-continuation
 title: "backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요"
-status: approved
-revision: 2
+status: draft
+revision: 3
 created: 2026-12-01
-approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 11992: Q3 'read it as before the change' and 'approve at this digest' for revision 2 as committed in 1854aef79d; revision 1 was approved in note 11889; quoted into this file by the lane that holds the card", digest: "sha256:6f1ffd369f5c5e83d06b4ae562848eca83d8079a4b66bea14a36efcc5f872817"}
 ---
 
 # backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요
@@ -32,13 +31,14 @@ shell 은 `#` 주석 안의 backslash 로는 줄을 잇지 않아요. 주석은 
 - CRLF 의 `\` 다음 CR: shell 에서도 줄이 이어지지 않아요.
 - 거절·질문 문장의 변경.
 - 주석이 끝나는 개행에서 명령을 나누기. 바꾸기 전부터 통과하는 줄(예: `echo x # \` 다음 줄 `rm -rf /`, 코드에서 읽었고 실행 안 함)은 이 SPEC 이 막지 않아요.
+- 백틱의 짝을 따라가서 닫는 백틱을 가리기, 이은 읽기와 안 이은 읽기를 모두 판정하기.
 
 ## Requirements
 
 - REQ-1: The command reader shall drop, before it splits words, every backslash-newline pair that stands outside single quotes and outside a comment · failure: none — a quote left open still runs to the end of the line.
 - REQ-2 (REQ-1): When a command is split by a line continuation, the tool-preflight hook shall answer it as it answers the same command on one line · failure: none — the answer is the one the unsplit line already gets.
 - REQ-3 (REQ-1): IF a backslash-newline stands inside single quotes or inside a comment, or its backslash is itself escaped, THEN the command reader shall read it as before this SPEC · failure: none — nothing new is judged.
-- REQ-4 (REQ-3): IF the command reader cannot tell whether a backslash-newline stands in a comment (double-quoted text that holds a substitution and a `#`, or any pair after a quote that opened in a comment and ran past its end), THEN it shall read the pair as before this SPEC · failure: none — the answer is the earlier one.
+- REQ-4 (REQ-3): IF the command reader cannot tell whether a backslash-newline stands in a comment (double-quoted text that holds a substitution and a `#`, any pair on the line after a `#` that directly follows an unquoted backtick, which may close a substitution, or any pair after a quote that opened in a comment and ran past its end), THEN it shall read the pair as before this SPEC · failure: none — the answer is the earlier one.
 
 ## Acceptance
 
@@ -77,6 +77,7 @@ shell 은 `#` 주석 안의 backslash 로는 줄을 잇지 않아요. 주석은 
 - Q1: 어디를 고칠까요? 선택지: (기본안 가) 명령 읽기 한 곳(`shell_segments`)을 고쳐서 이 읽기를 쓰는 모든 가드가 shell 처럼 읽어요 / (나) force push 확인과 거절만 고치고 `rm`, `reset --hard` 같은 다른 가드의 빈틈은 남겨요. -> A: (가) 명령 읽기 한 곳을 고쳐요(사용자 답, 카드 노트 11889).
 - Q2: 지금 잘못 읽은 덕에 질문되는 줄(한 줄로 쓰면 통과하는 명령)은 어떻게 할까요? 선택지: (기본안 가) 한 줄 명령과 같은 답(통과) — REQ-2 그대로예요 / (나) 지금처럼 질문을 남겨요 — 두 가지 읽기를 모두 판정하는 코드가 필요해서 요구와 설계가 바뀌어요. -> A: (가) 한 줄 명령과 같은 답이에요(사용자 답, 카드 노트 11889).
 - Q3: (개정 2) 주석 안의 backslash-newline 은 어떻게 읽을까요? 선택지: (기본안 가) 바꾸기 전처럼 읽어요 — 전에 거절·질문하던 줄은 그대로이고, 전에 통과하던 줄은 그대로 통과해요 / (나) shell 처럼 주석이 끝나는 개행에서 명령을 나눠요 — 지금 통과하는 줄도 거절·질문이 되고, 바꾸기 전에 거절하던 모양 일부가 통과할 수 있어 요구와 설계가 바뀌어요. -> A: (가) 바꾸기 전처럼 읽어요(사용자 답, 카드 노트 11992).
+- Q4: (개정 3) 따옴표 밖의 백틱 바로 뒤 `#` 은 어떻게 읽을까요? 닫는 백틱 뒤(`` echo `x`#; git push ⏎-f origin feature ``)라면 shell 에서는 주석이 아니에요. 선택지: (기본안 가) 주석인지 알 수 없는 자리로 보고 바꾸기 전처럼 읽어요 — 그 모양의 이은 줄은 바꾸기 전 답(통과) 그대로예요 / (나) 백틱 짝을 따라가는 코드를 더해요 — 짝을 잘못 세면 주석 안을 이어 읽어서 바꾸기 전에 거절하던 줄이 통과할 수 있어요 / (다) 이은 읽기와 안 이은 읽기를 모두 판정해 더 강한 답을 써요 — 두 한계가 함께 막히지만 요구와 설계가 커져요. -> A: 개정 3 의 승인 질문과 함께 사용자에게 물어요. 본문은 (가) 기준이에요.
 
 ## Decisions
 
@@ -85,10 +86,24 @@ shell 은 `#` 주석 안의 backslash 로는 줄을 잇지 않아요. 주석은 
 | D-1 | 고칠 곳은 명령 읽기 한 곳이에요 | 원인이 한 곳이고 shell 의 규칙은 모든 가드에 같아요 | Q1 (나)를 고르면 가드별 처리로 바꿔요 |
 | D-2 | 기준은 "한 줄로 쓴 명령과 같은 답" 이에요 | shell 이 실행하는 것이 그 한 줄이에요 | Q2 (나)를 고르면 요구를 바꿔요 |
 | D-3 | 주석 안과, 주석인지 알 수 없는 자리는 바꾸기 전처럼 읽어요 | 바꾸기 전에 거절·질문하던 줄이 약해지지 않는 가장 좁은 방법이에요 | Q3 (나)를 고르면 요구를 바꿔요 |
+| D-4 | 백틱 바로 뒤의 `#` 은 주석인지 알 수 없는 자리로 읽어요 | 짝을 세다가 틀리면 바꾸기 전에 거절하던 줄이 통과할 수 있어요 | Q4 (나) 또는 (다)를 고르면 요구와 코드를 바꿔요 |
 
 ## Result
 
-개정 1 은 구현했고 리뷰에서 FAIL 이에요(head `55e832f3ec`, 카드 노트 11966). `src/claim_verify.rs` 의 `shell_segments` 가 작은따옴표 밖의 backslash-newline 두 글자를 버리는데, 주석 안의 것도 버려요. 개정 2 의 소스 수정은 승인 전이라 아직 없어요. 실패 테스트는 커밋 `ff15db8a80` 에 있고 `moai tdd red` 에 기록했어요: 개정 1 의 코드에서 AC-6 의 테스트 1개가 실패(10줄 모두), 나머지 3개는 통과해요. base `3cfda4f05a` 의 명령 읽기로 바꿔 돌리면 AC-6 의 10줄 결정이 모두 테스트의 기대값과 같아요(기대값 하나는 이 실행에 맞춰 고쳤어요).
+### 개정 2 의 구현, 2026-12-01(UTC), head `68225229ae`, macOS (개정 3 승인 전, NeXT 머지 전)
+
+- 승인(노트 11992) 뒤 `90fc314166` 에서 주석 안과 알 수 없는 자리를 바꾸기 전처럼 읽게 고쳤어요. 자동 보안 리뷰가 따옴표나 escape 뒤의 `#` 도 주석으로 읽는 것을 짚어서 `68225229ae` 에서 고쳤어요(실패 테스트 `2b137dca92`).
+- verify 명령 6개(AC-1~AC-6): 모두 exit 0(1, 1, 1, 104, 134, 1 passed). 상태 폴더 가드 9 passed. AC-6 의 테스트는 지금 15줄이고 base `3cfda4f05a` 의 명령 읽기에서도 15줄 결정이 같아요.
+- 남는 한계 두 가지를 임시 테스트로 쟀어요(재고 되돌림). head 의 답은 8건 모두 base 와 같아요. 아래 `⏎` 는 backslash-newline 이에요.
+
+| 이은 줄 | 확인 모드: 한 줄 → 이은 줄 | 권한 우회: 한 줄 → 이은 줄 | 자리 |
+| --- | --- | --- | --- |
+| `` echo `x`#; git clean ⏎-fd `` | 질문 → 통과 | 질문 → 통과 | 닫는 백틱 뒤(Q4) |
+| `` echo `x`#; git push ⏎-f origin feature `` | 질문 → 통과 | 거절 → 통과 | 닫는 백틱 뒤(Q4) |
+| `eval "echo ' #' $(true); git clean ⏎-fd"` | 질문 → 통과 | 거절 → 거절 | 큰따옴표 안의 치환과 `#`(REQ-4) |
+| `` eval "echo ' #' `true`; git push ⏎-f origin feature" `` | 질문 → 통과 | 거절 → 거절 | 큰따옴표 안의 치환과 `#`(REQ-4) |
+
+개정 1 은 리뷰에서 FAIL 이에요(head `55e832f3ec`, 카드 노트 11966): 주석 안의 backslash-newline 도 버렸어요. 그 실패 테스트는 커밋 `ff15db8a80` 에 있고, base `3cfda4f05a` 의 명령 읽기로 돌리면 주석 줄의 결정이 모두 테스트의 기대값과 같아요.
 
 아래는 개정 1 의 기록이에요.
 
