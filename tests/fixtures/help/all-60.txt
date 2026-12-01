@@ -51,6 +51,8 @@ Project
                                    docs not yet in the guide
   docs-collect                     Print each SPEC's user
                                    docs for the guide writer
+  docs-sync                        Report missing and stale
+                                   translations
   tdd                              Record the TDD cycle that
                                    locks the RED tests
                                    during GREEN
