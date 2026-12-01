@@ -238,6 +238,20 @@ fn lib_filter(check: &str) -> Option<Vec<String>> {
     Some(names)
 }
 
+/// The name of the library test a `tests` entry of a scan lists (`src/<file>.rs::<path>::<name>`,
+/// perhaps with a note in parentheses): the last segment. `None` for an entry that names no test
+/// and for a test of the binary (`src/main.rs`, `src/ops/`, `src/bin/`).
+fn listed_lib_test(entry: &str) -> Option<String> {
+    let (file, test) = entry.split_once("::")?;
+    let inside = file.strip_prefix("src/")?;
+    if inside == "main.rs" || inside.starts_with("ops/") || inside.starts_with("bin/") {
+        return None;
+    }
+    let name = test.split(" (").next()?.rsplit("::").next()?;
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then(|| name.to_string())
+}
+
 impl ScanEntry {
     /// Whether `path` is in the scope: under a `prefix`, and with one of its `suffixes` when it
     /// names any (the rule of `scope_covers` in `tests/repo_scans_table.rs`).
@@ -300,6 +314,12 @@ fn scan_entries(text: &str) -> Option<Vec<ScanEntry>> {
                 }
             }
         }
+        // A library test the scan lists joins the narrowed library even when no check names it.
+        lib_tests.extend(
+            strings(scan.get("tests"))
+                .iter()
+                .filter_map(|t| listed_lib_test(t)),
+        );
         let scope: Vec<(String, Vec<String>)> = scan
             .get("scope")
             .and_then(|s| s.as_array())
