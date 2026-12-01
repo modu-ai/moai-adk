@@ -359,7 +359,7 @@ Options:
                            role flag this name replaces those and is held on
                            this machine the same way)
       --model <MODEL>      Main model (default `opus`)
-      --effort <EFFORT>    Effort (default `medium` on `cc`, `high` on `glm`)
+      --effort <EFFORT>    Effort (default `medium` on `cc` and `glm`)
       --advisor [<MODEL>]  Advisor model on Claude hosts (fable|opus|sonnet or a
                            full claude-* id); `opus` when the model is left out.
                            None by default, also with `-a`; the user setting

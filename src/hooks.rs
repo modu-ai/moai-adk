@@ -475,10 +475,11 @@ fn receipt_lines(root: &Path, file: &str) -> Vec<Value> {
 }
 
 /// The lines of one receipt log, oldest first: the project side (where every earlier hook
-/// wrote, and where a hook writes while the HOME is refused) and the HOME side (where a project
-/// with a fixed id writes, #3009 S4b), ordered by their `unix_ms`. A line without a time keeps
-/// its place after the line before it in its file, and equal times keep the project side first.
-/// Each file is bounded and read on its own; nothing is copied or removed.
+/// wrote, and where a hook writes while the HOME is refused, unless the working folder is that
+/// HOME) and the HOME side (where a project with a fixed id writes, #3009 S4b), ordered by
+/// their `unix_ms`. A line without a time keeps its place after the line before it in its file,
+/// and equal times keep the project side first. Each file is bounded and read on its own;
+/// nothing is copied or removed.
 pub(crate) fn receipt_lines_in(home: Option<&Path>, root: &Path, file: &str) -> Vec<Value> {
     let mut paths = vec![crate::state_root::path(root, "receipts").join(file)];
     paths.extend(home_receipts_dir(home, root).map(|d| d.join(file)));
@@ -646,6 +647,10 @@ pub fn status_with(
 
 /// Size bound for a hook receipt log; past it lines are not appended (never truncated).
 pub const RECEIPT_LOG_LIMIT: u64 = 4 * 1024 * 1024;
+/// The reason [`append_receipt_line_in`] gives when the working folder is a HOME that the write
+/// check refuses.
+const REFUSED_HOME_AS_WORKING_FOLDER: &str =
+    "the working directory is a HOME folder that must not be written";
 
 /// Appends one JSON line to `<cwd>/<state folder>/receipts/<file>`, the write path every hook
 /// handler shares (`hook-receipt`, and the hook engine's tool-observe, #2391). The state folder
@@ -668,15 +673,22 @@ pub fn append_receipt_line(
 /// project writes one log; in every other case it goes to `<cwd>/<state folder>/receipts/` as
 /// before.
 /// The working directory must be a project with a state folder either way. The HOME side is
-/// created private (folders 0700, the log 0600) and is never reached through a link. A HOME the
-/// write check refuses is not written: the line goes to the project side, so the hook that
-/// counts on it (the stop gate) answers as before.
+/// created private (folders 0700, the log 0600) and is never reached through a link. While the
+/// write check refuses the HOME, nothing goes to its HOME side: the line goes to the project
+/// side, so the hook that counts on it (the stop gate) answers as before. The one exception is a
+/// working folder that is that refused HOME itself ([`is_same_folder`]): its project side lies
+/// in the HOME, so nothing is created or written and the answer is
+/// [`REFUSED_HOME_AS_WORKING_FOLDER`]; the stop gate cannot record a block there and lets the
+/// turn end.
 pub(crate) fn append_receipt_line_in(
     home: Option<&Path>,
     cwd: &Path,
     file: &str,
     line: &Value,
 ) -> std::result::Result<(), &'static str> {
+    if home.is_some_and(|h| is_same_folder(cwd, h) && crate::home_write::check(h).is_err()) {
+        return Err(REFUSED_HOME_AS_WORKING_FOLDER);
+    }
     let state_dir = crate::state_root::path(cwd, "");
     match fs::symlink_metadata(&state_dir) {
         Ok(m) if m.is_dir() => {}
@@ -722,6 +734,23 @@ pub(crate) fn append_receipt_line_in(
     open.open(&log)
         .and_then(|mut f| f.write_all(&bytes))
         .map_err(|_| "receipt log write failed")
+}
+
+/// Whether `a` and `b` are one folder on disk, links followed: the device and file numbers
+/// agree, however the two paths are spelled. `false` when either cannot be read.
+// @cc:careful compare the folders on disk, never the resolved path text: on macOS a path through
+// `/System/Volumes/Data` resolves to itself although it is the same folder.
+#[cfg(unix)]
+fn is_same_folder(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    id(a).is_some_and(|a| id(b) == Some(a))
+}
+
+/// Whether `a` and `b` resolve to one path, links followed.
+#[cfg(not(unix))]
+fn is_same_folder(a: &Path, b: &Path) -> bool {
+    crate::worktree_slot::same(a, b)
 }
 
 /// Creates `dir` and the folders between it and the existing `base` (the HOME state root),
@@ -878,6 +907,8 @@ mod tests {
 #[cfg(test)]
 mod receipt_home_tests {
     use super::*;
+    #[cfg(unix)]
+    use std::collections::BTreeMap;
     use std::path::PathBuf;
 
     const ID: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -1102,6 +1133,188 @@ mod receipt_home_tests {
         let got = receipt_lines_in(Some(home.path()), project.path(), "hooks.jsonl");
         assert_eq!(got.len(), 1);
         assert_eq!(got[0]["n"], json!(3));
+    }
+
+    /// The shapes of a refused HOME, each with the generation the write check judges it.
+    #[cfg(unix)]
+    const REFUSED_SHAPES: [(&str, &str); 5] = [
+        ("go", "go"),
+        ("mixed", "mixed"),
+        ("newer marker", "refuse"),
+        ("interrupted", "interrupted"),
+        ("linked state folder", "refuse"),
+    ];
+
+    /// A HOME of the named shape that holds the state folder the writer takes when the HOME is
+    /// the working folder, so that a line can be written into it. The second folder is where the
+    /// linked shape's state folder leads; the other shapes leave it empty.
+    #[cfg(unix)]
+    fn shaped_home(shape: &str) -> (tempfile::TempDir, tempfile::TempDir) {
+        use crate::state_root::{GO_BACKUP, HOME_MARKER_SCHEMA, MARKER_SCHEMA};
+        use crate::state_root::{MOAI_DIR, NEW_GENERATION, NEW_MARKER};
+        let (home, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let moai = home.path().join(MOAI_DIR);
+        let put = |path: PathBuf, body: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        let marker = |schema: u64| {
+            let body = json!({"schema_version": schema, "generation": NEW_GENERATION});
+            put(moai.join(NEW_MARKER), &body.to_string());
+        };
+        let go_registry = || put(moai.join("state").join("active-sessions.json"), "[]");
+        match shape {
+            "go" => go_registry(),
+            "mixed" => {
+                marker(MARKER_SCHEMA);
+                go_registry();
+            }
+            "newer marker" => marker(HOME_MARKER_SCHEMA + 1),
+            "interrupted" => put(home.path().join(GO_BACKUP).join("manifest.json"), "{}"),
+            "linked state folder" => std::os::unix::fs::symlink(elsewhere.path(), &moai).unwrap(),
+            "rust" => marker(MARKER_SCHEMA),
+            "unknown" => put(moai.join("notes.txt"), "x"),
+            other => panic!("no such shape: {other}"),
+        }
+        let state = crate::state_root::path(home.path(), "");
+        fs::create_dir_all(&state).unwrap();
+        assert!(fs::symlink_metadata(&state).unwrap().is_dir(), "{shape}");
+        (home, elsewhere)
+    }
+
+    /// Every entry under `dir`, links not followed: its kind, and the bytes of a file or the
+    /// target of a link.
+    #[cfg(unix)]
+    fn picture(dir: &Path) -> BTreeMap<PathBuf, (&'static str, Vec<u8>)> {
+        use std::os::unix::ffi::OsStringExt;
+        let mut out = BTreeMap::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap() {
+                let path = e.unwrap().path();
+                let kind = fs::symlink_metadata(&path).unwrap().file_type();
+                let entry = if kind.is_symlink() {
+                    let target = fs::read_link(&path).unwrap();
+                    ("link", target.into_os_string().into_vec())
+                } else if kind.is_dir() {
+                    stack.push(path.clone());
+                    ("dir", Vec::new())
+                } else {
+                    ("file", fs::read(&path).unwrap())
+                };
+                out.insert(path.strip_prefix(dir).unwrap().to_path_buf(), entry);
+            }
+        }
+        out
+    }
+
+    /// Whether `path` names the folder `dir` on disk: one device and file number.
+    #[cfg(unix)]
+    fn names_the_folder(path: &Path, dir: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        id(path).is_some() && id(path) == id(dir)
+    }
+
+    /// SPEC-20261201-home-receipt-write-check AC-4
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_home_as_the_working_folder_gets_no_log() {
+        let mut problems = Vec::new();
+        for (shape, generation) in REFUSED_SHAPES {
+            let (home, elsewhere) = shaped_home(shape);
+            let home = home.path();
+            let judged = crate::state_root::classify_home(home).generation;
+            assert_eq!(judged, generation, "{shape}");
+            assert!(crate::home_write::check(home).is_err(), "{shape}");
+            let via = tempfile::tempdir().unwrap();
+            let link = via.path().join("link");
+            std::os::unix::fs::symlink(home, &link).unwrap();
+            // Each pair is the HOME as it is named and the working folder as it is named.
+            let mut spellings = vec![
+                ("one path", home.to_path_buf(), home.to_path_buf()),
+                ("cwd through a link", home.to_path_buf(), link.clone()),
+                ("HOME through a link", link, home.to_path_buf()),
+            ];
+            // Two more spellings exist only on some file systems.
+            let name = home.file_name().unwrap().to_str().unwrap();
+            let other_case = home.with_file_name(name.to_uppercase());
+            assert_ne!(other_case, home, "{shape}");
+            let case_blind = names_the_folder(&other_case, home);
+            if case_blind {
+                spellings.push(("cwd in another letter case", home.to_path_buf(), other_case));
+            }
+            let real = fs::canonicalize(home).unwrap();
+            let data = Path::new("/System/Volumes/Data").join(real.strip_prefix("/").unwrap());
+            let firmlink = names_the_folder(&data, home);
+            if firmlink {
+                spellings.push(("cwd through the data volume", home.to_path_buf(), data));
+            }
+            eprintln!("{shape}: other letter case ran: {case_blind}; data volume ran: {firmlink}");
+            for (what, home_arg, cwd) in spellings {
+                let before = (picture(home), picture(elsewhere.path()));
+                let got = append(Some(&home_arg), &cwd, 1);
+                if got != Err(REFUSED_HOME_AS_WORKING_FOLDER) {
+                    problems.push(format!("{shape}, {what}: answered {got:?}"));
+                }
+                if picture(home) != before.0 {
+                    problems.push(format!("{shape}, {what}: the HOME changed"));
+                }
+                if picture(elsewhere.path()) != before.1 {
+                    problems.push(format!("{shape}, {what}: the link target changed"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// SPEC-20261201-home-receipt-write-check AC-6
+    #[cfg(unix)]
+    #[test]
+    fn a_project_beside_a_refused_home_still_logs() {
+        let logged = |folder: &Path| {
+            let log = crate::state_root::path(folder, "receipts").join("hooks.jsonl");
+            fs::read_to_string(log).map_or(0, |text| text.lines().count())
+        };
+        for (shape, generation) in REFUSED_SHAPES {
+            let (home, elsewhere) = shaped_home(shape);
+            let judged = crate::state_root::classify_home(home.path()).generation;
+            assert_eq!(judged, generation, "{shape}");
+            // A project outside the HOME, with and without a fixed id.
+            for id in [None, Some(ID)] {
+                let (_, project) = world(id, false);
+                let before = (picture(home.path()), picture(elsewhere.path()));
+                let got = append(Some(home.path()), project.path(), 1);
+                assert_eq!(got, Ok(()), "{shape} {id:?}");
+                assert_eq!(logged(project.path()), 1, "{shape} {id:?}");
+                let after = (picture(home.path()), picture(elsewhere.path()));
+                assert_eq!(after, before, "{shape} {id:?}");
+            }
+            // A project below the HOME, below its state folder too, is another folder.
+            for below in [
+                home.path().join("work").join("project"),
+                crate::state_root::path(home.path(), "worktrees/project"),
+            ] {
+                fs::create_dir_all(below.join(crate::PROJECT_STATE_DIR)).unwrap();
+                let got = append(Some(home.path()), &below, 1);
+                assert_eq!(got, Ok(()), "{shape}: {}", below.display());
+                assert_eq!(logged(&below), 1, "{shape}: {}", below.display());
+            }
+        }
+        // A HOME that passes logs when it is the working folder itself.
+        for shape in ["rust", "unknown"] {
+            let (home, _elsewhere) = shaped_home(shape);
+            assert!(crate::home_write::check(home.path()).is_ok(), "{shape}");
+            let got = append(Some(home.path()), home.path(), 1);
+            assert_eq!(got, Ok(()), "{shape}");
+            assert_eq!(logged(home.path()), 1, "{shape}");
+        }
+        // A HOME that does not exist is not made, and the project logs.
+        let (empty, project) = world(None, false);
+        let gone = empty.path().join("no-home-here");
+        assert_eq!(append(Some(&gone), project.path(), 1), Ok(()));
+        assert_eq!(logged(project.path()), 1);
+        assert!(!gone.exists());
     }
 
     #[test]

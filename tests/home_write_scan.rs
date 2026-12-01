@@ -1922,9 +1922,11 @@ const CALL_ROWS: &[Row] = &[
     ("src/home_style.rs", "revert_in", 3, Class::Entry, "cli: home-style-revert"),
     // Also called by `revert_in`, after its own check.
     ("src/home_style.rs", "write_state", 1, Class::Under, "src/home_style.rs::apply_for"),
+    ("src/hook_entry.rs", "append_receipt", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
     ("src/hooks.rs", "append_receipt_line_in", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
     ("src/hygiene.rs", "apply", 1, Class::Entry, "cli: hygiene-apply"),
     ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
+    ("src/install.rs", "record_receipt", 1, Class::Entry, "no_runtime: no product caller"),
     ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
     ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of

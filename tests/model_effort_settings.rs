@@ -60,10 +60,11 @@ fn old_codex_shapes() -> Vec<(&'static str, Value)> {
 #[test]
 fn no_saved_value_answers_the_default_for_every_tool_and_role() {
     let expected = [
-        ("claude", "leader", "claude-opus-5-5", "high"),
+        // SPEC-20261201-launcher-role-defaults REQ-3: the leader effort is medium on both tools.
+        ("claude", "leader", "claude-opus-5-5", "medium"),
         ("claude", "agent", "claude-sonnet-5-5", "high"),
         // SPEC-20261123-glm-54-followups D-3: the leader default is 5.4, the agent stays flash.
-        ("glm", "leader", "zai/glm-5.4[1m]", "high"),
+        ("glm", "leader", "zai/glm-5.4[1m]", "medium"),
         ("glm", "agent", "zai/glm-5.3-flash", "max"),
     ];
     assert_eq!(expected.len(), TOOLS.len() * ROLES.len());
@@ -96,7 +97,7 @@ fn a_saved_supported_value_wins_and_is_marked_saved() {
     // The role and the tool next to it keep their defaults.
     assert_eq!(
         resolve("glm", "leader", Some(&launcher)).unwrap(),
-        (choice("zai/glm-5.4[1m]", "high"), Source::Default)
+        (choice("zai/glm-5.4[1m]", "medium"), Source::Default)
     );
     assert_eq!(
         resolve("claude", "agent", Some(&launcher)).unwrap(),
@@ -113,8 +114,15 @@ fn the_glm_table_lists_54_and_keeps_the_53_rows() {
     for id in ["zai/glm-5.4[1m]", "zai/glm-5.3", "zai/glm-5.3-flash"] {
         assert!(ids.contains(&id), "{id} missing from {ids:?}");
     }
-    let row = rows.iter().find(|row| row.id == "zai/glm-5.4[1m]").unwrap();
-    assert_eq!(row.efforts, ["low", "high", "max"]);
+    // SPEC-20261201-launcher-role-defaults REQ-4: only the 5.4 row offers medium.
+    for (id, efforts) in [
+        ("zai/glm-5.4[1m]", &["low", "medium", "high", "max"][..]),
+        ("zai/glm-5.3", &["low", "high", "max"][..]),
+        ("zai/glm-5.3-flash", &["low", "high", "max"][..]),
+    ] {
+        let row = rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.efforts, efforts, "{id}");
+    }
 }
 
 /// SPEC-20261123-glm-54-followups REQ-2 / AC-2: a `zai/glm-5.3` choice saved before 5.4 is still

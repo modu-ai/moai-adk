@@ -1273,6 +1273,117 @@ fn safe_force_push_bypass_mode() {
     }
 }
 
+/// SPEC-20261201-force-push-confirm-text REQ-1: a session that skips permission prompts is told
+/// that it cannot confirm and where the user can; a session that asks gets no such sentence.
+#[test]
+fn force_push_refusal_in_bypass_names_the_way_to_confirm() {
+    let (_tmp, repo, _bare) = push_repo();
+    for command in ["git push -f net work", "git push -f net :work"] {
+        let (decision, refusal) = force_push_preflight(&repo, command, Some("bypassPermissions"));
+        assert_eq!(decision, "deny", "{command}: {refusal}");
+        for mode in [None, Some("default"), Some("acceptEdits")] {
+            let (decision, question) = force_push_preflight(&repo, command, mode);
+            assert_eq!(decision, "ask", "{command} {mode:?}: {question}");
+            assert!(
+                !question.contains("session with permission prompts"),
+                "{command} {mode:?}: {question}"
+            );
+            // The refusal is the question's sentence with the way to confirm after it.
+            assert!(
+                refusal.starts_with(&question),
+                "{command}: {refusal} / {question}"
+            );
+        }
+        for words in [
+            "cannot confirm it",
+            "the user confirms it in a session with permission prompts",
+        ] {
+            assert!(refusal.contains(words), "{command}: {refusal}");
+        }
+    }
+}
+
+/// SPEC-20261201-force-push-confirm-text REQ-2: a forced push that names a deletion says that it
+/// deletes, when it is asked and when it is refused.
+#[test]
+fn forced_delete_is_asked_and_refused_with_the_delete_sentence() {
+    const DELETES: &str = "deletes a branch or tag on the remote";
+    const REWRITES: &str = "rewrites the remote branch";
+    let (_tmp, repo, _bare) = push_repo();
+    let check = |command: &str, said: &str, unsaid: &str| {
+        for (mode, want) in [(None, "ask"), (Some("bypassPermissions"), "deny")] {
+            let (decision, reason) = force_push_preflight(&repo, command, mode);
+            assert_eq!(decision, want, "{command}: {reason}");
+            assert!(reason.contains(said), "{command}: {reason}");
+            assert!(!reason.contains(unsaid), "{command}: {reason}");
+        }
+    };
+    for command in [
+        "git push net --force-with-lease=refs/heads/work:0000000000000000000000000000000000000001 :refs/heads/work",
+        "git push -f net :work",
+        "git push net +:work",
+        "git push --force --delete net work",
+        "git push --force net --del work",
+        "git push -f -d net work",
+        "git push -fd net work",
+        "git push net +feature :work",
+    ] {
+        check(command, DELETES, REWRITES);
+    }
+    for command in [
+        "git push -f net work",
+        "git push -f net work:work",
+        // A lone `:` pushes the matching branches; it deletes nothing.
+        "git push -f net :",
+        "git push net +:",
+        // `d` is the value of `-o` here, not the delete option.
+        "git push -f -od net work",
+    ] {
+        check(command, REWRITES, DELETES);
+    }
+}
+
+/// SPEC-20261201-force-push-confirm-text REQ-3: which commands are asked, refused or left alone
+/// is the same whatever the sentence says.
+#[test]
+fn force_push_decisions_are_unchanged() {
+    let (_tmp, repo, _bare) = push_repo();
+    // (command, decision when the session asks, decision when it skips permission prompts)
+    for (command, asking, bypass) in [
+        ("git push -f net work", "ask", "deny"),
+        ("git push net +work", "ask", "deny"),
+        ("git push --force-with-lease net work", "ask", "deny"),
+        (
+            "git push net --force-with-lease=refs/heads/work:0000000000000000000000000000000000000001 :refs/heads/work",
+            "ask",
+            "deny",
+        ),
+        ("git push -f net :work", "ask", "deny"),
+        ("git push net +:work", "ask", "deny"),
+        ("git push --force --delete net work", "ask", "deny"),
+        ("git push -fd net work", "ask", "deny"),
+        ("git push -f net :", "ask", "deny"),
+        ("git push -f --prune net", "ask", "deny"),
+        ("git push -f --mirror net", "ask", "deny"),
+        ("git push -f net main", "deny", "deny"),
+        ("git push net :work", "", ""),
+        ("git push --delete net work", "", ""),
+        ("git push -d net work", "", ""),
+        ("git push net work", "", ""),
+        ("git push -f loc work", "", ""),
+        ("git push -f loc :work", "", ""),
+        ("git push --force-with-lease=work: up work", "", ""),
+        ("git reset --hard", "ask", "ask"),
+        ("git clean -fd", "ask", "ask"),
+        ("git status", "", ""),
+    ] {
+        for (mode, want) in [(None, asking), (Some("bypassPermissions"), bypass)] {
+            let (decision, reason) = force_push_preflight(&repo, command, mode);
+            assert_eq!(decision, want, "{command} {mode:?}: {reason}");
+        }
+    }
+}
+
 /// REQ-6: the Claude `capabilities` answer names both cases the confirmation leaves out.
 #[test]
 fn safe_force_push_capabilities() {
