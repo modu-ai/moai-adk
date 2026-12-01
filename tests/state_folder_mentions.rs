@@ -183,7 +183,7 @@ fn a_new_mention_outside_the_kept_list_fails() {
             format!("{state}/specs/SPEC-1/spec.md"),
             format!("{}/old.md", earlier()),
             "docs/design-review/a.md".to_string(),
-            "docs/decisions-2026-11-08.md".to_string(),
+            "docs/decisions-2000-01-01.md".to_string(),
             "target/x.log".to_string(),
         ] {
             assert!(
