@@ -18,6 +18,13 @@ const EARLIER: &[u8] = b"earlier\n";
 /// An ordinary file listed first in every refused receipt: a refusal leaves it alone too.
 const BYSTANDER: &str = "notes.txt";
 
+/// Makes one temporary project.
+type Project = fn() -> TempDir;
+/// A case: the project, its state folder, the file the spelling leads to, the spelling.
+type SpellingCase = (Project, &'static str, String, String);
+/// A case: the project, its state folder, the paths a receipt names.
+type PathsCase = (Project, &'static str, Vec<String>);
+
 fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -146,8 +153,7 @@ fn assert_refused_before_the_folder_exists(root: &Path, state: &str, spelled: &s
 #[test]
 fn a_path_with_dot_or_empty_parts_into_a_blocked_folder_is_refused() {
     let (old, new) = (EARLIER_PROJECT_DIR, MOAI_DIR);
-    // (project, its state folder, the file, the spelling)
-    let cases: [(fn() -> TempDir, &str, String, String); 6] = [
+    let cases: [SpellingCase; 6] = [
         (
             earlier_project,
             old,
@@ -198,7 +204,7 @@ fn a_path_with_dot_or_empty_parts_into_a_blocked_folder_is_refused() {
 fn a_path_in_another_letter_case_into_a_blocked_folder_is_refused() {
     let (old, new) = (EARLIER_PROJECT_DIR, MOAI_DIR);
     let (old_up, new_up) = (old.to_uppercase(), new.to_uppercase());
-    let cases: [(fn() -> TempDir, &str, String, String); 6] = [
+    let cases: [SpellingCase; 6] = [
         (
             earlier_project,
             old,
@@ -274,7 +280,7 @@ fn a_spelling_the_disk_folds_onto_a_blocked_folder_is_refused() {
 #[test]
 fn every_other_path_is_still_reverted() {
     let (old, new) = (EARLIER_PROJECT_DIR, MOAI_DIR);
-    let cases: [(fn() -> TempDir, &str, Vec<String>); 3] = [
+    let cases: [PathsCase; 3] = [
         (
             earlier_project,
             old,
