@@ -1,6 +1,6 @@
 # MoAI ADK
 
-[English](README.md) · **한국어**
+[English](README.md) · **한국어** · [日本語](README.ja.md) · [中文](README.zh.md)
 
 MoAI ADK는 Claude Code와 Codex 안에서 하나의 공통 `moai` skill로 같은 작업 흐름(읽기 → 계획 → 실행 → 검증 → 감사 → 동기화)을 돌리고, GitHub Issues를 작업 장부로 쓰는 오픈소스 개발 도구입니다.
 

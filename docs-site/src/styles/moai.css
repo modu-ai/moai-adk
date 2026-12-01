@@ -1,0 +1,106 @@
+/*
+ * MoAI changes to the Starlight theme (SPEC-20261201-docs-harness-v4, revisions 2 and 3).
+ * These rules sit outside Starlight's cascade layers, so they win over its defaults.
+ */
+
+/* Accent colours of the MoAI brand green, dark theme (D-12). */
+:root {
+	--sl-color-accent-low: #16352a;
+	--sl-color-accent: #3d7d5f;
+	--sl-color-accent-high: #b5dcc8;
+}
+
+/* Accent colours, light theme. */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #dcefe5;
+	--sl-color-accent: #3d7d5f;
+	--sl-color-accent-high: #1f4a37;
+}
+
+/*
+ * Heading sizes below h1, narrow screens (D-18): h2 24px, h3 20px, h4 18px, h5 16px.
+ * Set on the content only: the site title and the "On this page" label read the same
+ * variables and keep their size.
+ */
+.sl-markdown-content {
+	--sl-text-h2: var(--sl-text-2xl);
+	--sl-text-h3: var(--sl-text-xl);
+	--sl-text-h4: var(--sl-text-lg);
+	--sl-text-h5: var(--sl-text-base);
+}
+
+/* Wide screens, at Starlight's own breakpoint: h2 29px, h3 24px, h4 20px, h5 18px. */
+@media (min-width: 50em) {
+	.sl-markdown-content {
+		--sl-text-h2: var(--sl-text-3xl);
+		--sl-text-h3: var(--sl-text-2xl);
+		--sl-text-h4: var(--sl-text-xl);
+		--sl-text-h5: var(--sl-text-lg);
+	}
+}
+
+/*
+ * Korean text breaks between words (REQ-16). A word longer than its line may still break,
+ * so that no page gets wider.
+ */
+:lang(ko) {
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+
+/*
+ * The Korean theme names are longer than Starlight's theme select, which would cut them off.
+ * Widen that one select, in the header and in the mobile menu.
+ */
+:lang(ko) starlight-theme-select select {
+	--sl-select-width: 7.75em;
+}
+
+/*
+ * A home page keeps its sidebar, so its hero heads a documentation page: less space above
+ * the title and below the buttons than Starlight's landing page padding on wide screens.
+ */
+@media (min-width: 50rem) {
+	:root[data-has-sidebar] .hero {
+		padding-block: 1.5rem;
+	}
+}
+
+/* The block that src/components/Footer.astro renders below the default footer. */
+.moai-footer {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.75rem;
+	margin-top: 2rem;
+	padding-top: 1.5rem;
+	border-top: 1px solid var(--sl-color-hairline-light);
+	text-align: center;
+}
+
+.moai-footer img {
+	max-width: 100%;
+	height: auto;
+}
+
+.moai-footer .moai-logo-light {
+	width: 9rem;
+}
+
+/*
+ * The dark theme file is a square with empty space around its mark. Set the height only, so
+ * the file keeps its own ratio and nothing of it is cropped. The negative margin lets that
+ * empty space overlap the gaps around it, so the footer spacing looks like the light theme's.
+ * Both numbers were chosen by looking at the rendered page.
+ */
+.moai-footer .moai-logo-dark {
+	height: 8.75rem;
+	width: auto;
+	margin-block: -2.75rem;
+}
+
+.moai-footer p {
+	margin: 0;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-2);
+}
