@@ -235,7 +235,7 @@ pub fn secret_refusal(at: &[WordAt]) -> String {
 /// word is refused once, whatever is wrong with it:
 /// - it holds a `name=value` whose name has a secret piece ([`SECRET_PIECES`], or `api` and `key`
 ///   side by side), whatever the value is, an empty one included — except a value that is one
-///   whole stand-in ([`stand_in_value`]) at the end of the word, which does not refuse it for its
+///   whole stand-in ([`whole_stand_in`]) at the end of the word, which does not refuse it for its
 ///   name; every other rule below still judges that word (SPEC-20261201-card-input-followups);
 /// - or the equals sign starts its own word and the word before it is such a name, spaces and
 ///   tabs between the two notwithstanding (follow-ups REQ-1), unless the value is a stand-in;
@@ -289,13 +289,11 @@ pub fn secret_positions(text: &str) -> Vec<WordAt> {
         if let Some(tail) = next.strip_prefix('=') {
             if name_is_secret(strip_quotes(word)) {
                 // `name = value` takes the word after the sign; `name =value` has it attached.
-                let (value, last) = match tail {
-                    "" => written
-                        .get(i + 2)
-                        .map_or(("", ""), |&(_, value)| (value, value)),
-                    tail => (tail, ""),
+                let value = match tail {
+                    "" => written.get(i + 2).map_or("", |&(_, value)| value),
+                    tail => tail,
                 };
-                if !(stand_in_value(strip_quotes(value)) && quotes_close(&[word, next, last])) {
+                if !whole_stand_in(word, value) {
                     refused.push(at);
                 }
             }
@@ -348,32 +346,50 @@ fn strip_quotes(word: &str) -> &str {
     word.trim_matches(|c| QUOTES.contains(&c))
 }
 
-/// Whether every quote the assignment's words open is closed among them. One left open means the
-/// quoted value goes on past these words, so a stand-in in them is not the whole value
-/// (SPEC-20261201-card-input-followups REQ-6).
-fn quotes_close(words: &[&str]) -> bool {
+/// Whether the value of an assignment is one whole stand-in with its quotes paired around it
+/// (SPEC-20261201-card-input-followups REQ-6). `name` is what stands before the equals sign,
+/// `value` what stands after it. Quotes may sit only before and after the name and before and
+/// after the value. The quotes that open the value close in mirror order at its end; the quotes
+/// that open the name close right after it or, around a whole assignment, at the end of the
+/// value. A quote anywhere else, or one left open, means the quoted text goes on, so the
+/// stand-in is not the whole value. Counting quotes is not enough: one on the name side would
+/// pair with the one that opens the value.
+fn whole_stand_in(name: &str, value: &str) -> bool {
+    let quote = |c: char| QUOTES.contains(&c);
+    let from_core = value.trim_start_matches(quote);
+    let core = from_core.trim_end_matches(quote);
+    if !stand_in_value(core) {
+        return false;
+    }
     #[cfg(test)]
-    crate::redact::work::add(words.iter().map(|word| word.len()).sum());
-    QUOTES.iter().all(|&quote| {
-        words
-            .iter()
-            .map(|word| word.matches(quote).count())
-            .sum::<usize>()
-            % 2
-            == 0
-    })
+    crate::redact::work::add(name.len() + value.len());
+    let value_opens = &value[..value.len() - from_core.len()];
+    let value_closes = &from_core[core.len()..];
+    let from_inner = name.trim_start_matches(quote);
+    let inner = from_inner.trim_end_matches(quote);
+    let name_opens = &name[..name.len() - from_inner.len()];
+    let name_closes = &from_inner[inner.len()..];
+    if inner.contains(quote) {
+        return false;
+    }
+    let mut rest = value_closes.chars();
+    value_opens
+        .chars()
+        .rev()
+        .all(|open| rest.next() == Some(open))
+        && name_opens.chars().rev().eq(name_closes.chars().chain(rest))
 }
 
 /// `written` is the word as the user typed it, `blanked` the same word with the plain `sk` names
 /// blanked.
 fn word_is_refused(written: &str, blanked: &str) -> bool {
-    // Whether the word's last assignment has a stand-in as its whole value, quotes around it
-    // stripped and none of the word's quotes left open.
+    // Whether the word's last assignment has a stand-in as its whole value, the quotes around
+    // it paired.
     #[cfg(test)]
     crate::redact::work::add(written.len());
     let ends_in_stand_in = written
         .rsplit_once('=')
-        .is_some_and(|(_, value)| stand_in_value(strip_quotes(value)) && quotes_close(&[written]));
+        .is_some_and(|(name, value)| whole_stand_in(name, value));
     if secret_named_assignment(written, ends_in_stand_in) {
         return true;
     }
