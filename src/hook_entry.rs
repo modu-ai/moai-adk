@@ -7,7 +7,9 @@
 //!
 //! What the entry does, in order: it reads standard input once (bounded); it looks for
 //! `.moai/project.yaml` in `CLAUDE_PROJECT_DIR`, else in the working folder, and without it
-//! stays silent; with it, bad input is recorded as one receipt line, and the two `PreToolUse`
+//! stays silent; with it, bad input is recorded as one receipt line (on a HOME the write check
+//! refuses, no line is written and the refusal goes to stderr:
+//! SPEC-20261201-home-receipt-write-check), and the two `PreToolUse`
 //! names also deny an input they cannot read: over the limit, not UTF-8, not JSON or not a JSON
 //! object (SPEC-20261126-hook-unreadable-input). Every path ends in exit 0; a call is refused
 //! only by a deny object on stdout, from a handler or from the entry for such an input. The entry
@@ -320,6 +322,9 @@ fn append_receipt(project: &Project, env: &Env, line: &str) -> Result<(), String
         Ok(m) if m.is_dir() => {}
         _ => return Err("the project is not registered under HOME".to_owned()),
     }
+    // A HOME the write check refuses takes no receipt line; the refusal is the reason on the
+    // stderr line (SPEC-20261201-home-receipt-write-check REQ-1, REQ-2, REQ-4).
+    moai_cli::home_write::check(home)?;
     // The receipt file is opened without following a link (and without waiting on a FIFO), then
     // judged by what was opened, so a swap after a check cannot lead the write elsewhere.
     let mut out = open_receipt(&dir.join(RECEIPT_FILE))?;
