@@ -286,6 +286,9 @@ pub fn bypass_refusal(reason: &str) -> Option<&'static str> {
 /// refused. Read with the same parser, aliases, short-option clusters and long-option prefix
 /// rule ([`long_opt`]) as the deny guards.
 /// Only consulted when no deny applies to the line.
+/// One line gets one sentence: that of its first forced push wherever the push sits
+/// (SPEC-20261201-force-push-anywhere-on-line REQ-1), else that of the first command asked
+/// about.
 pub fn bash_confirm(command: &str) -> Option<&'static str> {
     bash_confirm_at(command, None)
 }
@@ -300,6 +303,7 @@ pub fn bash_confirm_at(command: &str, cwd: Option<&Path>) -> Option<&'static str
     // `git` command can name: a `cd`, an assignment or a pipe may move the push elsewhere.
     let lone_git = commands.len() == 1 && command.trim_start().starts_with("git ");
     let lookup_dir = cwd.filter(|_| lone_git);
+    let mut first = None;
     for (name, args) in commands {
         if name != "git" {
             continue;
@@ -346,12 +350,15 @@ pub fn bash_confirm_at(command: &str, cwd: Option<&Path>) -> Option<&'static str
                 }
                 _ => None,
             };
-            if reason.is_some() {
+            // A sentence with a refusal is a forced push's: it answers for the whole line,
+            // so that a session that skips permission prompts refuses the line.
+            if reason.and_then(bypass_refusal).is_some() {
                 return reason;
             }
+            first = first.or(reason);
         }
     }
-    None
+    first
 }
 
 /// SPEC-20261201-force-push-confirm-text REQ-2: the push names a deletion: `--delete` (or a
