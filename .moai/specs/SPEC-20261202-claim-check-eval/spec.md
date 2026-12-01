@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261202-claim-check-eval
 title: "claim 확인이 셸 내장 명령의 인자에 든 커밋과 푸시도 찾아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
+approval: {by: leader, at: 2026-12-02, basis: "user pick relayed by the leader in card note 12191: 'approve' (Q3) with Q1 'one level only' and Q2 'keep it and document the limit, follow-up card', the defaults of the question in card note 12170, for revision 1 as committed in 95fb1d8a8a; the note binds that head and this digest; quoted into this file by the lane that holds the card", digest: "sha256:2523dd316a257ef11bc0c17bffc272b7e3462dbd0c54e9cc6fdfc1a2356cd584"}
 ---
 
 # claim 확인이 셸 내장 명령의 인자에 든 커밋과 푸시도 찾아요
@@ -82,8 +83,8 @@ created: 2026-12-02
 
 ## Interview
 
-- Q1: `sh -c` 와 `eval` 을 겹쳐 쓴 명령(`sh -c 'eval "git push"'`, `eval "sh -c 'git push'"`)도 확인할까요? 선택지: (기본안 가) 한 겹만 읽어요 — 다른 가드와 지금 문서의 한계와 같고, 겹친 형태는 계속 지나가요 / (나) 두 겹까지 읽어요 — 겹친 형태도 막지만 코드와 테스트가 늘고 다른 가드와 읽는 깊이가 달라져요.
-- Q2: `eval` 이나 `sh -c` 안에서 `git -C <다른 폴더>` 로 커밋하면, 확인은 그 폴더가 아니라 세션이 있는 폴더를 봐요. 선택지: (기본안 가) 이번에는 그대로 두고 문서에 한계로 적어 후속 카드로 올려요 — 다른 폴더를 겨냥한 감싼 커밋은 지나갈 수 있어요 / (나) 이번에 스크립트 안의 폴더도 읽게 해요 — `sh -c` 의 답도 함께 바뀌고 요구·테스트가 늘어요.
+- Q1: `sh -c` 와 `eval` 을 겹쳐 쓴 명령(`sh -c 'eval "git push"'`, `eval "sh -c 'git push'"`)도 확인할까요? 선택지: (기본안 가) 한 겹만 읽어요 — 다른 가드와 지금 문서의 한계와 같고, 겹친 형태는 계속 지나가요 / (나) 두 겹까지 읽어요 — 겹친 형태도 막지만 코드와 테스트가 늘고 다른 가드와 읽는 깊이가 달라져요. → A: (가) 한 겹만 읽어요(사용자 답, 카드 노트 12191).
+- Q2: `eval` 이나 `sh -c` 안에서 `git -C <다른 폴더>` 로 커밋하면, 확인은 그 폴더가 아니라 세션이 있는 폴더를 봐요. 선택지: (기본안 가) 이번에는 그대로 두고 문서에 한계로 적어 후속 카드로 올려요 — 다른 폴더를 겨냥한 감싼 커밋은 지나갈 수 있어요 / (나) 이번에 스크립트 안의 폴더도 읽게 해요 — `sh -c` 의 답도 함께 바뀌고 요구·테스트가 늘어요. → A: (가) 이번에는 그대로 두고 한계로 적고 후속 카드로 올려요(사용자 답, 카드 노트 12191).
 
 ## Decisions
 
