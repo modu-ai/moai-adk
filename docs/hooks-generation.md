@@ -96,8 +96,8 @@ skill frontmatter의 `hooks` 필드 거부(`src/claude.rs` `CLAUDE_FIELDS`)는 �
 
 | 안 | `command` 예 | 업데이트 뒤 재신뢰 | 실행체가 바뀐 것을 host가 알아채는가 | 개인 경로 노출 |
 | --- | --- | --- | --- | --- |
-| 버전 경로 | `~/.moai-cli/versions/<v>/moai …` | 필요(업데이트마다 hook 정의가 바뀐다) | 정의가 바뀌므로 Codex는 재검토를 요구한다 | 있음(절대 경로) |
-| 고정 링크 | `~/.moai-cli/bin/moai …`(링크 대상만 교체) | 불필요 | 아니다(정의가 그대로) | 있음(절대 경로) |
+| 버전 경로 | `~/.moai/versions/<v>/bin/moai …` | 필요(업데이트마다 hook 정의가 바뀐다) | 정의가 바뀌므로 Codex는 재검토를 요구한다 | 있음(절대 경로) |
+| 고정 링크 | `~/.moai/path/moai …`(링크 대상만 교체) | 불필요 | 아니다(정의가 그대로) | 있음(절대 경로) |
 | **PATH bare 이름(현재)** | `moai …` | 불필요 | 아니다(정의가 그대로) | 없음 |
 
 - **현재 선택과 이유**: bare 이름. ① 생성 파일(`.claude/settings.json`·`.codex/hooks.json`)은 project 트리에 들어가므로 개인 절대 경로를 넣지 않는다(§3). ② 업데이트마다 사용자가 hook을 다시 검토해야 하는 부담이 없다.

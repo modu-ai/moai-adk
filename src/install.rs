@@ -1,7 +1,7 @@
 //! Installation receipts and read-only install inspection (Issue #1998, 04-A).
 //!
 //! A receipt records one installed moai-cli binary under
-//! `~/.moai-cli/installations/<install_id>.json` (REQ-04A-01). `install_id` is the
+//! `~/.moai/installations/<install_id>.json` (REQ-04A-01). `install_id` is the
 //! lowercase hex sha256 of the canonical absolute binary path
 //! (`sha256-canonical-path-hex-v0`); hex only, so the file name is valid on Windows too
 //! (identity's `sha256-canonical-path-v0` id carries a `sha256:` prefix that NTFS
@@ -316,7 +316,7 @@ pub(crate) fn install_id(canonical_exe: &Path) -> Result<String> {
 /// from the binary itself; writes nothing.
 ///
 /// The binary is identified by the regular file its path resolves to, so a call through a
-/// link (the installed layout `~/.moai-cli/path/moai-cli`, decisions L165) plans the same
+/// link (the installed layout `~/.moai/path/moai`, decisions L165) plans the same
 /// receipt and `install_id` as the target itself (#2495). Whether `std::env::current_exe`
 /// reports the link is platform dependent (macOS keeps it, Linux resolves it); the result
 /// is the same either way. A link to a non-file or a dangling link is refused.
@@ -401,8 +401,8 @@ fn parse_receipt_file(path: &Path) -> Result<InstallReceipt> {
     Ok(receipt)
 }
 
-/// Records the planned receipt as `<home>/.moai-cli/installations/<install_id>.json`.
-/// Writes only inside `~/.moai-cli/`. A rerun with identical identity fields reports
+/// Records the planned receipt as `<home>/.moai/installations/<install_id>.json`.
+/// Writes only inside `~/.moai/`. A rerun with identical identity fields reports
 /// `unchanged` and touches nothing (AC-04A-05); different fields for the same binary
 /// path are refused — updating a receipt is the explicit 04-B apply path, never an
 /// automatic rewrite (REQ-04A-06). A HOME the write check refuses (`home_write::check`)
@@ -445,7 +445,7 @@ pub fn record_receipt(home: &Path, plan: &ReceiptPlan) -> Result<Value> {
     }))
 }
 
-/// Reads every `*.json` receipt under `<home>/.moai-cli/installations/`, oldest-independent
+/// Reads every `*.json` receipt under `<home>/.moai/installations/`, oldest-independent
 /// sorted by id. A malformed sibling is reported as `invalid`, never fails the listing.
 pub fn read_receipts(home: &Path) -> Result<Vec<Value>> {
     let dir = crate::home_root::path(home).join("installations");
@@ -939,7 +939,7 @@ fn text_or_null(path: &Path) -> Value {
 }
 
 /// Read-only installation inventory (REQ-04A-02): PATH resolution of `moai` and
-/// `moai-cli`, the receipts under `~/.moai-cli/installations/`, and existence of the Go
+/// `moai-cli`, the receipts under `~/.moai/installations/`, and existence of the Go
 /// generation's paths. Creates and modifies nothing; the Go paths are only probed with
 /// `symlink_metadata` existence checks (REQ-04A-04). Self-identification follows the
 /// receipts, never the first PATH `moai` (REQ-04A-03).

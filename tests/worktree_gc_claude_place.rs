@@ -5,11 +5,12 @@
 #![cfg(unix)]
 mod common;
 
-use common::home::TempHome;
+use common::home::{Entry, TempHome};
 use moai_cli::ledger;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SESSION: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -183,23 +184,34 @@ impl Fx {
 
     /// The apply of `plan`: the whole envelope.
     fn apply_with(&self, plan: &Value, table: &str) -> Value {
+        self.apply_extra(plan, table, &[])
+    }
+
+    /// [`Fx::apply_with`] with `extra` arguments, as the plan was made with.
+    fn apply_extra(&self, plan: &Value, table: &str, extra: &[&str]) -> Value {
         let at = plan["now_unix"].as_u64().unwrap().to_string();
-        self.moai(
-            &[
-                "worktree-gc-apply",
-                self.project.to_str().unwrap(),
-                "--integration-ref",
-                "integ",
-                "--now-unix",
-                &at,
-                "--plan-digest",
-                plan["plan_digest"].as_str().unwrap(),
-                "--permission-reference",
-                "fixture-approved",
-            ],
-            table,
-            self.home.path(),
-        )
+        let mut args = vec![
+            "worktree-gc-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            "fixture-approved",
+        ];
+        args.extend_from_slice(extra);
+        self.moai(&args, table, self.home.path())
+    }
+
+    /// A landed worktree outside every `.claude/worktrees/` folder, with one build folder.
+    fn outside_with_build(&self, name: &str) -> PathBuf {
+        let home = fs::canonicalize(self.home.path()).unwrap();
+        let wt = self.landed_at(name, &home.join("elsewhere").join(name));
+        profile_folder(&wt.join("target/debug"), 1);
+        wt
     }
 
     /// Takes a new card; `extra` names what its reservation records.
@@ -637,4 +649,211 @@ fn budget_goes_to_the_oldest_build_folders_first_and_then_the_larger() {
     assert!(cursor.ends_with("n-big"), "{first}");
     let second = fx.plan_with("empty", &["--max-checked", "2", "--cursor", &cursor]);
     assert_eq!(examined(&second), ["b-new", "m-small"], "{second}");
+}
+
+// ---- SPEC-20261201-cargo-gc-prune REQ-1, REQ-2, REQ-3: `--claude-place-only`
+
+const PLACE_ONLY: &str = "--claude-place-only";
+
+/// The `path` of every candidate, in the plan's order.
+fn paths(plan: &Value) -> Vec<&str> {
+    plan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["path"].as_str().unwrap())
+        .collect()
+}
+
+// SPEC-20261201-cargo-gc-prune AC-1
+#[test]
+fn only_the_place_is_planned_and_applied_with_the_option() {
+    let fx = fixture();
+    let inside = fx.landed_with_build("inside");
+    let outside = fx.outside_with_build("outside");
+    // Without the option: the primary and both worktrees, as before.
+    let plain = fx.plan();
+    let all = [".", ".claude/worktrees/inside", outside.to_str().unwrap()];
+    assert_eq!(paths(&plain), all, "{plain}");
+    assert_eq!(entry(&plain, &inside)["action"], json!("trim"), "{plain}");
+    assert_eq!(
+        entry(&plain, &outside)["action"],
+        json!("remove"),
+        "{plain}"
+    );
+    let only = fx.plan_with("empty", &[PLACE_ONLY]);
+    assert_eq!(paths(&only), [".claude/worktrees/inside"], "{only}");
+    assert_eq!(entry(&only, &inside)["action"], json!("trim"), "{only}");
+    let applied = fx.apply_extra(&only, "empty", &[PLACE_ONLY]);
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert!(!inside.join("target/debug").exists());
+    assert!(outside.join("outside.txt").is_file());
+    assert!(outside.join("target/debug/.cargo-lock").is_file());
+    assert!(outside.join("target/debug/deps/lib0.rlib").is_file());
+    assert!(fx.registered(&outside));
+}
+
+// SPEC-20261201-cargo-gc-prune AC-1
+#[test]
+fn only_a_direct_child_of_the_place_is_a_candidate_with_the_option() {
+    let fx = fixture();
+    let outer = fx.landed_with_build("outer");
+    let deeper = fx.landed_at("deeper", &outer.join(".claude/worktrees/deeper"));
+    profile_folder(&deeper.join("target/debug"), 1);
+    let plain = fx.plan();
+    entry(&plain, &deeper);
+    let only = fx.plan_with("empty", &[PLACE_ONLY]);
+    assert_eq!(paths(&only), [".claude/worktrees/outer"], "{only}");
+}
+
+// SPEC-20261201-cargo-gc-prune AC-1
+#[test]
+fn only_the_place_even_when_a_worktree_outside_it_is_named() {
+    let fx = fixture();
+    let outside = fx.outside_with_build("named");
+    let named = ["--worktree", outside.to_str().unwrap()];
+    let plain = fx.plan_with("empty", &named);
+    assert_eq!(
+        entry(&plain, &outside)["action"],
+        json!("remove"),
+        "{plain}"
+    );
+    let extra = [PLACE_ONLY, named[0], named[1]];
+    let only = fx.plan_with("empty", &extra);
+    assert_eq!(paths(&only), Vec::<&str>::new(), "{only}");
+    let applied = fx.apply_extra(&only, "empty", &extra);
+    assert_eq!(applied["result"]["status"], json!("unchanged"), "{applied}");
+    assert!(outside.join("named.txt").is_file());
+    assert!(outside.join("target/debug/.cargo-lock").is_file());
+    assert!(fx.registered(&outside));
+}
+
+// ---- SPEC-20261201-cargo-gc-prune REQ-4, REQ-5: the next build after a trim
+
+/// A library with no dependency that is a workspace of its own.
+const PROBE_MANIFEST: &str =
+    "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+
+/// The toolchain's own binary folder, so no `rustup` proxy reads a home during the build.
+fn toolchain_bin() -> PathBuf {
+    let out = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).join("bin")
+}
+
+/// Runs the cargo of `bin` in `wt`, which must succeed. Its HOME and CARGO_HOME are below
+/// `state`; the build folder and the compiler flags of the outer run do not reach it.
+fn cargo_ok(bin: &Path, state: &Path, wt: &Path, args: &[&str]) {
+    let out = common::cargo::cargo_at(bin.join("cargo"))
+        .args(args)
+        .current_dir(wt)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", state.join("home"))
+        .env("CARGO_HOME", state.join("cargo-home"))
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "cargo {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// SPEC-20261201-cargo-gc-prune AC-2
+#[test]
+fn rebuild_after_a_trim_the_next_cargo_build_succeeds() {
+    let fx = fixture();
+    let wt = fx.fresh("crate", &fx.place("crate"));
+    write(&wt.join("Cargo.toml"), PROBE_MANIFEST);
+    write(
+        &wt.join("src/lib.rs"),
+        "pub fn answer() -> u32 {\n    1\n}\n",
+    );
+    let bin = toolchain_bin();
+    // Cargo's own state lives outside the repository.
+    let state = tempfile::tempdir().unwrap();
+    let cargo = |args: &[&str]| cargo_ok(&bin, state.path(), &wt, args);
+    cargo(&["generate-lockfile", "--offline"]);
+    git(&wt, &["add", "Cargo.toml", "Cargo.lock", "src/lib.rs"]);
+    git(&wt, &["commit", "-q", "-m", "crate"]);
+    let head = git(&wt, &["rev-parse", "HEAD"]);
+    git(&fx.project, &["update-ref", "refs/heads/integ", &head]);
+
+    let output = wt.join("target/debug/libprobe.rlib");
+    cargo(&["build", "--offline", "--locked"]);
+    assert!(output.is_file(), "the first build made no output");
+    let note = wt.join("target/hana/note.md");
+    write(&note, "lane note\n");
+    // A sibling in the place whose head `integ` did not take.
+    let ahead = fx.fresh("ahead", &fx.place("ahead"));
+    write(&ahead.join("more.txt"), "more\n");
+    git(&ahead, &["add", "more.txt"]);
+    git(&ahead, &["commit", "-q", "-m", "not landed"]);
+    profile_folder(&ahead.join("target/debug"), 1);
+
+    let plan = fx.plan_with("empty", &[PLACE_ONLY]);
+    let e = entry(&plan, &wt);
+    assert_eq!(e["action"], json!("trim"), "{e}");
+    assert_eq!(e["trim_paths"], json!(["target/debug"]), "{e}");
+    let sibling = entry(&plan, &ahead);
+    assert_eq!(sibling["action"], json!("skip"), "{sibling}");
+    assert_eq!(reasons(sibling), ["not_merged"], "{sibling}");
+    let applied = fx.apply_extra(&plan, "empty", &[PLACE_ONLY]);
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+
+    assert!(!wt.join("target/debug").exists());
+    assert!(wt.join("target").is_dir());
+    assert_eq!(fs::read_to_string(&note).unwrap(), "lane note\n");
+    assert!(ahead.join("target/debug/.cargo-lock").is_file());
+    assert!(ahead.join("target/debug/deps/lib0.rlib").is_file());
+    assert!(fx.registered(&wt));
+
+    cargo(&["build", "--offline", "--locked"]);
+    assert!(output.is_file(), "the next build made no output");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "lane note\n");
+}
+
+// ---- SPEC-20261201-cargo-gc-prune REQ-6: a `target` that is a link
+
+// SPEC-20261201-cargo-gc-prune AC-3
+#[test]
+fn linked_target_is_never_trimmed_in_the_place() {
+    let fx = fixture();
+    let wt = fx.landed("linked-target");
+    let outside = fx.home.path().join("outside");
+    profile_folder(&outside.join("debug"), 2);
+    std::os::unix::fs::symlink(&outside, wt.join("target")).unwrap();
+    // Every entry of the outside folder: path, kind, size, time and bytes.
+    let outside_entries = || -> Vec<Entry> {
+        let mut entries = fx.home.snapshot();
+        entries.retain(|e| Path::new(&e.path).starts_with("outside"));
+        entries
+    };
+    let before = outside_entries();
+    assert!(
+        before.iter().any(|e| e.path == "outside/debug/.cargo-lock"),
+        "{before:?}"
+    );
+    // The link leads to a profile folder: a plan that followed it would find a build folder.
+    assert!(wt.join("target/debug/.cargo-lock").is_file());
+
+    let plan = fx.plan_with("empty", &[PLACE_ONLY]);
+    assert_eq!(paths(&plan), [".claude/worktrees/linked-target"], "{plan}");
+    let e = entry(&plan, &wt);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert_eq!(reasons(e), ["no_build_output"], "{e}");
+    assert_eq!(e["trim_paths"], json!([]), "{e}");
+    let applied = fx.apply_extra(&plan, "empty", &[PLACE_ONLY]);
+    assert_eq!(applied["result"]["status"], json!("unchanged"), "{applied}");
+
+    assert_eq!(outside_entries(), before);
+    assert_eq!(fs::read_link(wt.join("target")).unwrap(), outside);
+    assert!(fx.registered(&wt));
 }

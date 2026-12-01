@@ -482,6 +482,77 @@ fn home_arg_rest_key_commands_refuse_a_linked_home_state_root() {
     }
 }
 
+/// Whether `answer` is a `key_file_unsafe` refusal that carries no result.
+fn refused_as_unsafe(answer: &Value) -> bool {
+    answer["ok"] == false
+        && answer.get("result").is_none()
+        && answer["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("key_file_unsafe"))
+}
+
+/// SPEC-20261201-key-vault-leaks AC-2 (REQ-4 to REQ-6): with a symlinked home state root the
+/// shared reads refuse too (status, the removal preview, the import plan and the keys layer of
+/// `moai update`), none of them reports what is behind the link, and nothing there changes.
+#[test]
+fn shared_reads_refuse_a_linked_home_state_root() {
+    let key = synthetic();
+    let mut wrong = Vec::new();
+
+    // A shared entry stored while the state root is a real folder.
+    let (_d, stored) = home();
+    let set = envelope(&run(&stored, &["key-set", "glm"], Some(&key)), &key);
+    assert_eq!(set["result"]["written"], true, "{set}");
+    let state = moai_cli::home_root::path(&stored);
+    let moved = stored.join("state-fixture");
+    fs::rename(&state, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &state).unwrap();
+    let before = contents(&moved);
+
+    let status = envelope(&run(&stored, &["key-status", "glm"], None), &key);
+    if status["ok"] != true
+        || status["result"]["entry"] != "unsafe"
+        || status["result"]["blocked"]["code"] != "key_file_unsafe"
+    {
+        wrong.push(format!("key-status: {status}"));
+    }
+    let preview = envelope(&run(&stored, &["key-remove", "glm"], None), &key);
+    if !refused_as_unsafe(&preview) || preview.to_string().contains("\"exists\"") {
+        wrong.push(format!("key-remove preview: {preview}"));
+    }
+    let plan = envelope(&run(&stored, &["key-import-plan", "glm"], None), &key);
+    if !refused_as_unsafe(&plan) {
+        wrong.push(format!("key-import-plan: {plan}"));
+    }
+    let layer = moai_cli::update_keys::plan(&stored).unwrap();
+    if layer.vault_entry != "unsafe" {
+        wrong.push(format!(
+            "update keys plan: vault_entry {}",
+            layer.vault_entry
+        ));
+    }
+    assert_eq!(contents(&moved), before, "changed behind the link");
+
+    // No vault behind the link, only a legacy key file.
+    let (_d2, legacy) = home();
+    let moved = legacy.join("state-fixture");
+    fs::create_dir(&moved).unwrap();
+    let file = moved.join(".env.glm");
+    fs::write(&file, format!("ANTHROPIC_AUTH_TOKEN={key}\n")).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink(&moved, moai_cli::home_root::path(&legacy)).unwrap();
+    let before = contents(&moved);
+
+    let plan = envelope(&run(&legacy, &["key-import-plan", "glm"], None), &key);
+    let text = plan.to_string();
+    if !refused_as_unsafe(&plan) || text.contains("has_key") || text.contains("\"action\"") {
+        wrong.push(format!("key-import-plan over a legacy file: {plan}"));
+    }
+    assert_eq!(contents(&moved), before, "changed behind the link");
+
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
 /// The key commands left `src/main.rs` for `src/ops/` (#2834 R3): each envelope still names
 /// its own operation.
 #[test]

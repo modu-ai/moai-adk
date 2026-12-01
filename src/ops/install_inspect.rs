@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// Show the installed MoAI binaries
 ///
 /// Read-only installation inspection (04-A #1998): PATH generations, receipts under
-/// `~/.moai-cli/installations/`, Go-generation path existence. Writes nothing.
+/// `~/.moai/installations/`, Go-generation path existence. Writes nothing.
 #[derive(clap::Args)]
 pub struct Args {
     /// Accepted for the REQ-04A-02 invocation form; output is always the JSON envelope.

@@ -1,6 +1,7 @@
 //! #2495: the installed binary is identified by its real file, so calling it through a link
-//! (the decided layout `~/.moai-cli/path/moai-cli`, decisions L165) works. Only temporary
-//! homes and fixture links are used; the real HOME and the installed binary are untouched.
+//! (the decided layout: `path/moai` in the HOME state folder, decisions L165) works. Only
+//! temporary homes and fixture links are used; the real HOME and the installed binary are
+//! untouched.
 #![cfg(unix)]
 
 mod common;

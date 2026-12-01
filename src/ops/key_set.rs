@@ -16,7 +16,7 @@ use std::io::IsTerminal;
 #[derive(clap::Args)]
 pub struct Args {
     provider: String,
-    /// The key every project uses (`~/.moai-cli/vault/_shared/`).
+    /// The key every project uses (`~/.moai/vault/_shared/`).
     #[arg(long)]
     shared: bool,
     /// Store it as a named glm key, which a project picks with `moai key-use glm <name>`.
