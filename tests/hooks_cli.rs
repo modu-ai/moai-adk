@@ -1112,6 +1112,14 @@ fn mixed_merge_lines(root: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// The enforce question of a line that is already asked about (D-4): `earlier`, one space, and the
+/// sentence the direct-merge guard gives for `command` in the temporary project `root`.
+fn mixed_joined_sentence(root: &Path, command: &str, earlier: &str) -> String {
+    let merge = moai_cli::hook_guards::merge_confirm(command, root)
+        .unwrap_or_else(|| panic!("no direct merge: {command:?}"));
+    format!("{earlier} {merge}")
+}
+
 /// Fails once, naming every wrong row.
 fn mixed_no_wrong_rows(wrong: &[String]) {
     assert!(
@@ -1208,10 +1216,11 @@ fn mixed_line_merge_is_recorded_in_observe_after_reset_or_clean() {
 fn mixed_line_merge_is_asked_in_enforce_after_reset_or_clean() {
     let (_tmp, root) = mixed_repo(true, Some("enforce"));
     let mut wrong = Vec::new();
-    for (command, _) in mixed_reset_or_clean_rows() {
+    for (command, earlier) in mixed_reset_or_clean_rows() {
+        let joined = mixed_joined_sentence(&root, command, earlier);
         for mode in MIXED_ALL_MODES {
             let (decision, reason) = mixed_preflight(&root, command, *mode);
-            if decision != "ask" || !reason.contains("moai gate-merge") {
+            if decision != "ask" || reason != joined {
                 wrong.push(format!(
                     "{mode:?} {command:?}: answered {decision:?} {reason:?}"
                 ));
@@ -1251,12 +1260,10 @@ fn mixed_line_merge_is_added_to_the_force_push_question() {
     let (_tmp, root) = mixed_repo(true, Some("enforce"));
     let mut wrong = Vec::new();
     for (command, earlier) in mixed_force_push_rows() {
+        let joined = mixed_joined_sentence(&root, command, earlier);
         for mode in MIXED_PROMPTING_MODES {
             let (decision, reason) = mixed_preflight(&root, command, *mode);
-            if decision != "ask"
-                || !reason.starts_with(earlier)
-                || !reason.contains("moai gate-merge")
-            {
+            if decision != "ask" || reason != joined {
                 wrong.push(format!(
                     "{mode:?} {command:?}: answered {decision:?} {reason:?}"
                 ));
