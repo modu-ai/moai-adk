@@ -82,6 +82,16 @@ approval:
 | D-3 | 예전 workflow id 의 `generation:workflow:` 항목은 이번에 다루지 않아요 (대안: 파일이 없으면 같이 빼기) | 카드의 사례는 `AGENTS.md` 예요. 요청을 모르는 `agents-apply` 는 `generation:` 항목을 판단할 수 없어요 | 범위를 넓힘 |
 | D-4 | 따로 pick 없이 승인한 계획의 apply 가 빼요 (대안: pick 이 있을 때만) | 빼는 것은 아무 계획도 읽지 않는 기록 한 줄이고 파일은 건드리지 않아요 | pick 을 요구함 |
 
+## Result
+
+코드 head `9dbf9c51d9`(base `39beac6436`)에서 각 verify 명령을 적힌 그대로 heavy slot 안에서 돌렸어요. 바꾸기 전 실패는 RED 커밋 `5d2409495e`에서 확인했어요(새 테스트가 경고 0개, 기대 1개). 그 뒤 AC-1 테스트의 재계획 기대값이 틀려서(generation apply 는 참조 경로를 `/` 로 끝나게 기록하는데 테스트가 `agents` 요청에 `/` 없는 값을 덮어썼어요) `moai tdd reopen` 에 이유를 남기고 고쳤고, `9e81528e07` 에서 `src/agents.rs` 만 base 내용으로 잠시 되돌려 같은 줄의 실패를 다시 확인했어요. `9dbf9c51d9` 는 테스트가 manifest 경로를 `state_root::path` 로 찾게 한 것뿐이에요.
+
+- AC-1: met — 1 passed.
+- AC-2: met — 1 passed. 바꾸기 전에도 통과하는 테스트예요(남기는 동작).
+- AC-3: met — 3 passed, 기댓값은 바꾸지 않았어요.
+
+테스트로 확인하지 않은 것: 메타데이터를 읽지 못하는 경로(REQ-3의 마지막 경우), 계획과 apply 사이에 파일이 생기거나 없어지는 경우. 둘 다 코드가 "NotFound 일 때만"으로 판정해요.
+
 ## Interview
 
 - Q1: 이 카드를 왜 열었나요? → A: 카드 본문에 따르면 mo.ai.kr 리더의 질문에 답하다 발견했고 사용자가 카드를 열라고 했어요. 위 설계 선택은 아직 사용자에게 묻지 않았어요.
