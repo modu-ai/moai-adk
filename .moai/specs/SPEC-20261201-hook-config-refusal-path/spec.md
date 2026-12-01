@@ -105,3 +105,4 @@ approval:
 - `grep -n -e hook-config -e moai-cli src/hook_guards.rs`: 설정 파일을 알려 주는 줄은 네 문구와 단위 테스트뿐이에요.
 - 남긴 것(D-3): `src/hook_engine.rs` 주석 네 곳(옛 경로의 `hook-config.toml`)과 `docs/rust-product-path.md` 의 옛 경로 문장.
 - 확인하지 않은 것: 실제 host 세션, Linux, Windows 실행.
+- 보수(`52db4ee9f9`): 고친 단위 테스트가 옛 폴더 이름을 글자로 적어 `project_state_dir_is_spelled_once` 가 실패했어요. 상수 `HOME_STATE_DIR` 로 바꿨고, 거절하는 글자는 같아요. 이 head 에서 AC-6 verify 명령 exit 0(1 passed), AC-7 verify 명령 exit 0(4 passed), `project_state_dir_is_spelled_once` 통과.
