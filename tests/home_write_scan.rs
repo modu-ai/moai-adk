@@ -397,7 +397,8 @@ struct Found {
 /// What only the rules of SPEC-20261201-home-scan-remaining-misses read, apart from every
 /// collection of the other rules: their resolver call list, which is handed in before the scan,
 /// the uses that only they count, the renamed imports as lines, the home-function joins, the
-/// folder passes and the method writes with the function that holds each.
+/// folder passes, the method writes with the function that holds each and the functions that
+/// start a process.
 #[derive(Default)]
 struct Marks {
     own: Vec<Named>,
@@ -406,6 +407,7 @@ struct Marks {
     joins: BTreeMap<Key, usize>,
     passes: BTreeMap<Key, usize>,
     method_writes: Vec<(Key, &'static str)>,
+    process_starts: BTreeSet<Key>,
 }
 
 /// Where a token of product code stands: the function that holds it (for a signature, the
@@ -1338,21 +1340,32 @@ fn called(found: &Found, from: &Spot, path: &[String]) -> BTreeSet<Key> {
         .collect()
 }
 
-/// The pairs of the helper write rule: each function of `reading` with each function it calls that
-/// holds a standard-library write or reaches one through its own calls.
-fn helper_write_pairs(found: &Found, reading: &BTreeSet<Key>) -> BTreeSet<(Key, Key)> {
+/// The calls of product code as (caller, callee), which the walk of the helper write rule
+/// follows.
+fn call_edges(found: &Found) -> BTreeSet<(Key, Key)> {
     let mut edges: BTreeSet<(Key, Key)> = BTreeSet::new();
     for (from, path) in &found.function_calls {
         let caller = (from.file.clone(), from.function.clone());
         let callees = called(found, from, path).into_iter();
         edges.extend(callees.map(|callee| (caller.clone(), callee)));
     }
+    edges
+}
+
+/// The pairs of the helper write rule: each function of `reading` with each function it calls that
+/// is one of `writers` or reaches one through its own calls. The rule's own writers are the
+/// functions that hold a standard-library write.
+fn helper_write_pairs<'a>(
+    edges: &'a BTreeSet<(Key, Key)>,
+    reading: &BTreeSet<Key>,
+    writers: impl Iterator<Item = &'a Key>,
+) -> BTreeSet<(Key, Key)> {
     // A caller of a function that reaches a write reaches it too. The set only grows, so the
     // passes end, with call cycles as without them.
-    let mut writing: BTreeSet<&Key> = found.writes.iter().map(|(key, _)| key).collect();
+    let mut writing: BTreeSet<&Key> = writers.collect();
     loop {
         let known = writing.len();
-        for (caller, callee) in &edges {
+        for (caller, callee) in edges {
             if writing.contains(callee) {
                 writing.insert(caller);
             }
@@ -1368,11 +1381,25 @@ fn helper_write_pairs(found: &Found, reading: &BTreeSet<Key>) -> BTreeSet<(Key, 
         .collect()
 }
 
-/// The method names whose call in a `Read` function is a write of the remaining rules.
-// @cc:later only `write_all` is here; the method write step of
-// SPEC-20261201-home-scan-remaining-misses adds the rest of its list, `.create` beside
-// `DirBuilder`, the helper pairs that reach such a write and the method write exceptions.
-const METHOD_WRITES: [&str; 1] = ["write_all"];
+/// The method names whose call in a `Read` function is a write of the remaining rules (D-1 of
+/// SPEC-20261201-home-scan-remaining-misses). Besides them `.create` is one in a function that
+/// uses `DirBuilder`.
+const METHOD_WRITES: [&str; 14] = [
+    "write_all",
+    "write_fmt",
+    "set_len",
+    "set_permissions",
+    "persist",
+    "persist_noclobber",
+    "save",
+    "open_with",
+    "create_dir",
+    "create_dir_all",
+    "rename",
+    "remove_file",
+    "remove_dir",
+    "remove_dir_all",
+];
 
 /// Words that may stand before a `(` and are no callee.
 const NOT_CALLEES: [&str; 14] = [
@@ -1382,8 +1409,8 @@ const NOT_CALLEES: [&str; 14] = [
 
 /// Records what only the rules of SPEC-20261201-home-scan-remaining-misses read in one file,
 /// beside the uses `resolver_calls` hands them: the renamed imports, the method writes, the
-/// home-function joins among `joins` (the token `join` of each state folder join that no other
-/// rule counts) and the folder passes.
+/// process starts, the home-function joins among `joins` (the token `join` of each state folder
+/// join that no other rule counts) and the folder passes.
 fn remaining_marks(
     file: &str,
     list: &[(Token, bool)],
@@ -1398,8 +1425,14 @@ fn remaining_marks(
     let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
     // `.name` is a method (`..name` is not).
     let member = |i: usize| i >= 1 && mark(i - 1, '.') && !(i >= 2 && mark(i - 2, '.'));
+    // The functions that use `DirBuilder`, in the signature or the body.
+    let building: BTreeSet<&str> = (0..list.len())
+        .filter(|&i| word(i) == "DirBuilder")
+        .filter_map(|i| at[i].as_ref().map(|place| place.function.as_str()))
+        .collect();
     for (i, place) in at.iter().enumerate() {
         let Some(place) = place else { continue };
+        let key = || (file.to_string(), place.function.clone());
         if word(i) == "use" {
             let mut leaves = Vec::new();
             use_tree(list, i + 1, &[], &mut leaves);
@@ -1419,10 +1452,20 @@ fn remaining_marks(
             }
         }
         if member(i) && mark(after_name(list, i), '(') {
-            if let Some(method) = METHOD_WRITES.into_iter().find(|&m| m == word(i)) {
-                let key = (file.to_string(), place.function.clone());
-                found.remaining.method_writes.push((key, method));
+            let listed = METHOD_WRITES.into_iter().find(|&m| m == word(i));
+            let builds = word(i) == "create" && building.contains(place.function.as_str());
+            if let Some(method) = listed.or(builds.then_some("create")) {
+                found.remaining.method_writes.push((key(), method));
             }
+        }
+        // `Command::new` called by that path, with any modules before it.
+        if word(i) == "Command"
+            && mark(i + 1, ':')
+            && mark(i + 2, ':')
+            && word(i + 3) == "new"
+            && mark(after_name(list, i + 3), '(')
+        {
+            found.remaining.process_starts.insert(key());
         }
     }
     let bodies = function_spans(list, at);
@@ -2110,7 +2153,9 @@ fn differences_with(
     }
     // A write that a `Read` function of any table reaches through the functions it calls.
     let all_reading: BTreeSet<Key> = reading.union(&later_reading).cloned().collect();
-    let pairs = helper_write_pairs(&found, &all_reading);
+    let edges = call_edges(&found);
+    let writers = found.writes.iter().map(|(key, _)| key);
+    let pairs = helper_write_pairs(&edges, &all_reading, writers);
     let key = |named: Named| (named.0.to_string(), named.1.to_string());
     let excepted: BTreeSet<(Key, Key)> = later_rows
         .exceptions
@@ -2226,15 +2271,128 @@ struct RemainingRows<'a> {
     /// The home-function joins that are on no HOME.
     non_home_joins: &'a [CountedEntry],
     /// The process start list.
-    // @cc:later no rule reads it yet; the process start step of that SPEC does and removes this
-    // allow.
-    #[allow(dead_code)]
     process_starts: &'a [CountedEntry],
     /// The method write exception list.
-    // @cc:later no rule reads it yet; the method write step of that SPEC does and removes this
-    // allow.
-    #[allow(dead_code)]
     method_exceptions: &'a [HelperException],
+}
+
+/// The method write lines: each method write in the body of a function of `reading`, and each pair
+/// of one with a function it calls that holds or reaches a standard-library write or a method
+/// write. A pair of the helper write rule, whose `Read` functions are `older`, is left to it. An
+/// entry of `exceptions` that pairs a function with itself holds its body lines, any other entry
+/// holds its pair; one that matches nothing found, or has no reason, is a line.
+// @cc:careful a pair of the helper write rule is left to it, so an entry of
+// `HELPER_WRITE_EXCEPTIONS` also hides a method write added below its pair (a Non-goal of
+// SPEC-20261201-home-scan-remaining-misses).
+fn method_write_lines(
+    found: &Found,
+    edges: &BTreeSet<(Key, Key)>,
+    older: &BTreeSet<Key>,
+    reading: &BTreeSet<Key>,
+    exceptions: &[HelperException],
+) -> Vec<String> {
+    let standard = || found.writes.iter().map(|(key, _)| key);
+    let methods = &found.remaining.method_writes;
+    let helper = helper_write_pairs(edges, older, standard());
+    let writers = standard().chain(methods.iter().map(|(key, _)| key));
+    let reached = helper_write_pairs(edges, reading, writers);
+    let pairs: BTreeSet<(Key, Key)> = reached.difference(&helper).cloned().collect();
+    let key = |named: Named| (named.0.to_string(), named.1.to_string());
+    let excepted: BTreeSet<(Key, Key)> = exceptions
+        .iter()
+        .map(|&(caller, callee, _)| (key(caller), key(callee)))
+        .collect();
+    // The writes in a body, each as the pair of its function with itself.
+    let bodies: Vec<((Key, Key), &str)> = methods
+        .iter()
+        .filter(|(function, _)| reading.contains(function))
+        .map(|(function, method)| ((function.clone(), function.clone()), *method))
+        .collect();
+    let mut lines = Vec::new();
+    for (pair, method) in &bodies {
+        if !excepted.contains(pair) {
+            let (file, function) = &pair.0;
+            lines.push(format!(
+                "method write in a Read function: {file} fn {function} calls .{method}"
+            ));
+        }
+    }
+    for ((file, function), (to_file, to)) in pairs.difference(&excepted) {
+        lines.push(format!(
+            "remaining helper write in a Read function: {file} fn {function} calls {to_file} fn {to}"
+        ));
+    }
+    for &(caller, callee, reason) in exceptions {
+        let pair = (key(caller), key(callee));
+        let matched = pairs.contains(&pair) || bodies.iter().any(|(body, _)| *body == pair);
+        let fault = if !matched {
+            "matching nothing found"
+        } else if reason.is_empty() {
+            "with no reason"
+        } else {
+            continue;
+        };
+        lines.push(format!(
+            "method write exception {fault}: {} fn {} calls {} fn {}",
+            caller.0, caller.1, callee.0, callee.1
+        ));
+    }
+    lines
+}
+
+/// The process start lines: each function that calls `Command::new` and that functions of
+/// `reading` reach through `edges`, itself included, with how many reach it, unless an entry of
+/// `entries` names it with that count and a reason. An entry that names no such function is a
+/// line.
+fn process_start_lines(
+    found: &Found,
+    edges: &BTreeSet<(Key, Key)>,
+    reading: &BTreeSet<Key>,
+    entries: &[CountedEntry],
+) -> Vec<String> {
+    let mut callees: BTreeMap<&Key, Vec<&Key>> = BTreeMap::new();
+    for (caller, callee) in edges {
+        callees.entry(caller).or_default().push(callee);
+    }
+    // For each function that starts a process, how many functions of `reading` reach it.
+    let mut counts: BTreeMap<&Key, usize> = BTreeMap::new();
+    for start in reading {
+        let mut reached = BTreeSet::from([start]);
+        let mut next = vec![start];
+        while let Some(function) = next.pop() {
+            for &callee in callees.get(function).into_iter().flatten() {
+                if reached.insert(callee) {
+                    next.push(callee);
+                }
+            }
+        }
+        let starting = |function: &&Key| found.remaining.process_starts.contains(*function);
+        for function in reached.into_iter().filter(starting) {
+            *counts.entry(function).or_insert(0) += 1;
+        }
+    }
+    let key = |named: Named| (named.0.to_string(), named.1.to_string());
+    let mut lines = Vec::new();
+    for (&function, &count) in &counts {
+        let held = entries.iter().any(|&(named, listed, reason)| {
+            key(named) == *function && listed == count && !reason.is_empty()
+        });
+        if !held {
+            lines.push(format!(
+                "process start reached from Read functions: {} fn {}, reached by {count}",
+                function.0, function.1
+            ));
+        }
+    }
+    for &(named, count, _) in entries {
+        if !counts.contains_key(&key(named)) {
+            lines.push(format!(
+                "process start entry matching no function: {} fn {}, reached by {count}",
+                named.0, named.1
+            ));
+        }
+    }
+    lines
 }
 
 /// The difference lines of the rules of SPEC-20261201-home-scan-remaining-misses. They are a
@@ -2340,19 +2498,24 @@ fn remaining_lines(
             "write in a Read function: {file} fn {function} calls {call}"
         ));
     }
-    for ((file, function), (to_file, to)) in helper_write_pairs(&found, &only_own) {
-        lines.push(format!(
-            "remaining helper write in a Read function: {file} fn {function} calls {to_file} fn {to}"
-        ));
-    }
+    // The rules of a `Read` function of any table: method writes, in its body or below it, and
+    // the process starts it reaches. The pairs of a function that only a table of these rules
+    // classes `Read` are among the former, whatever write they reach.
     let all_reading: BTreeSet<Key> = older_reading.union(&only_own).cloned().collect();
-    for ((file, function), method) in &marks.method_writes {
-        if all_reading.contains(&(file.clone(), function.clone())) {
-            lines.push(format!(
-                "method write in a Read function: {file} fn {function} calls .{method}"
-            ));
-        }
-    }
+    let edges = call_edges(&found);
+    lines.extend(method_write_lines(
+        &found,
+        &edges,
+        &older_reading,
+        &all_reading,
+        remaining.method_exceptions,
+    ));
+    lines.extend(process_start_lines(
+        &found,
+        &edges,
+        &all_reading,
+        remaining.process_starts,
+    ));
     lines
 }
 
@@ -4475,6 +4638,19 @@ fn not_read(p: &Path) { store::save_to(p); }
             remaining_pair((DEMO, "two_levels"), (DEMO, "relay")),
         ])
     );
+
+    // `Read` in any row table, a table of these rules included (its REQ-22).
+    let files = planted(
+        DEMO,
+        "fn show(p: &Path) { put(p); }\nfn put(p: &Path) { sink.write_all(b\"\"); }\n",
+    );
+    for (place, lines) in in_each_table(&files, &[read_row("show", 0)])
+        .into_iter()
+        .enumerate()
+    {
+        let pair = remaining_pair((DEMO, "show"), (DEMO, "put"));
+        assert_eq!(lines, [pair], "table {place}");
+    }
 }
 
 /// SPEC-20261201-home-scan-remaining-misses AC-3: a method write exception with a reason keeps the
