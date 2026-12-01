@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261201-force-push-line-continuation
 title: "backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요"
-status: approved
-revision: 4
+status: draft
+revision: 5
 created: 2026-12-01
-approval: {by: leader, at: 2026-12-01, basis: "user picks relayed by the leader in card note 12077: Q6 'read three ways', Q7 'a separate card', and 'approve' for revision 4 as committed in b3c38ad77c; the note binds that head and this digest, the question text named only revision 4; its example said a split 'git clean -fd' keeps asking although the one-line form runs at once, while the measured case of that kind is 'git clean -fd -n' (the one-line 'git clean -fd' is asked too); quoted into this file by the lane that holds the card", digest: "sha256:d384b3f15e26f72c8398a34cba08fc70fbac76546ccea976e24792103a3cccf2"}
 ---
 
 # backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요
@@ -36,6 +35,7 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 - 백틱의 짝을 따라가서 닫는 백틱을 가리기.
 - 명령 낱말 찾기(`command_index`)가 shell 예약어를 건너뛰게 하기(Q7).
 - 한 줄로도 못 읽는 따옴표 모양. 예: `echo $'\'' '#'; git clean -fd` 는 한 줄로 써도 통과해요(재어 봤어요).
+- claim 확인 훅이 `eval` 의 인자를 읽기. 예: `eval "$(echo "a" # ⏎git push -f origin feature)"` 는 바꾸기 전에도 지금도 claim 확인을 지나가요(재어 봤어요). `tool-preflight` 는 이 줄을 확인 모드에서 물어요(AC-6).
 
 ## Requirements
 
@@ -57,7 +57,7 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 - AC-6 (REQ-5): 주석 안에 backslash-newline 이 있는 19줄(`eval`, inline alias, `clean -n`·`--dry-run`, 이어지는 두 주석, 치환 안의 주석, 주석 안의 따옴표, 따옴표 상태가 어긋나는 4줄, 치환 안의 큰따옴표 2줄)이 확인 모드와 권한 우회에서 바꾸기 전 base 와 같은 결정이에요. 뒤의 6줄은 개정 3 의 코드에서 실패해요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_backslash_newline_in_a_comment_keeps_the_earlier_answer)'`
 - AC-7 (REQ-2, REQ-3): 닫는 백틱 뒤의 `#` 2줄과, 큰따옴표 안에 치환과 `#` 이 있는 2줄(개정 3 의 한계)이 한 줄 명령과 같은 결정(질문/질문, 질문/거절, 질문/거절, 질문/거절)이에요. 개정 3 의 코드에서는 실패해요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_line_the_comment_keeping_reading_leaves_unjoined_is_answered_like_one_line)'`
 - AC-8 (REQ-2, REQ-5): 한 읽기만 잡는 줄이 가장 강한 답이에요. `eval`·`bash -c` 의 `if true; then ⏎…` 3줄은 바꾸기 전 답(거절/거절, 거절/거절, 질문/거절), `git clean -fd ⏎-n` 과 `⏎--dry-run` 은 질문/질문, 주석에서 따옴표가 열리는 3줄은 질문/거절, `eval true # ⏎git push ⏎-f origin feature` 는 질문/거절, `bash -c 'git push ⏎-f origin main'` 은 거절/거절이에요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_line_only_one_reading_judges_gets_the_strongest_answer)'`
-- AC-9 (REQ-4, REQ-5): claim 확인 훅이, 바꾸기 전 읽기만 push 를 찾는 줄(`eval "$(echo "a" # ⏎git push -f origin feature)"`)과 이은 읽기만 찾는 줄(`git ⏎push origin feature`)을 둘 다 `not a git commit or push` 라는 이유로 넘기지 않아요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_continuation_line_reaches_the_claim_check_under_every_reading)'`
+- AC-9 (REQ-4, REQ-5): claim 확인 훅이, 바꾸기 전 읽기만 push 를 찾는 줄(`bash -c "true # c ⏎git push -f origin feature"`)과 이은 읽기만 찾는 줄(`git ⏎push origin feature`)을 둘 다 `not a git commit or push` 라는 이유로 넘기지 않아요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_continuation_line_reaches_the_claim_check_under_every_reading)'`
 - AC-10 (REQ-7): 관찰 모드의 직접 머지 확인에 걸리는 이은 줄 한 번에 엔진 로그의 `would_block` 줄이 하나예요 · verify: `cargo nextest run --locked --offline --test hook_line_continuation_cli -E 'test(a_continued_merge_line_writes_one_log_line)'`
 
 ## Scope
@@ -91,8 +91,9 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 - Q3: (개정 2) 주석 안의 backslash-newline 은 어떻게 읽을까요? 선택지: (기본안 가) 바꾸기 전처럼 읽어요 — 전에 거절·질문하던 줄은 그대로이고, 전에 통과하던 줄은 그대로 통과해요 / (나) shell 처럼 주석이 끝나는 개행에서 명령을 나눠요 — 지금 통과하는 줄도 거절·질문이 되고, 바꾸기 전에 거절하던 모양 일부가 통과할 수 있어 요구와 설계가 바뀌어요. -> A: (가) 바꾸기 전처럼 읽어요(사용자 답, 카드 노트 11992). 개정 4 에서도 바꾸기 전 읽기의 답은 늘 남아요.
 - Q4: (개정 3) 따옴표 밖의 백틱 바로 뒤 `#` 은 어떻게 읽을까요? 닫는 백틱 뒤(`` echo `x`#; git push ⏎-f origin feature ``)라면 shell 에서는 주석이 아니에요. 선택지: (기본안 가) 주석인지 알 수 없는 자리로 보고 바꾸기 전처럼 읽어요 — 그 모양의 이은 줄은 바꾸기 전 답(통과) 그대로예요 / (나) 백틱 짝을 따라가는 코드를 더해요 — 짝을 잘못 세면 주석 안을 이어 읽어서 바꾸기 전에 거절하던 줄이 통과할 수 있어요 / (다) 이은 읽기와 안 이은 읽기를 모두 판정해 더 강한 답을 써요 — 두 한계가 함께 막히지만 요구와 설계가 커져요. -> A: (가) 한계로 적어요(사용자 답, 카드 노트 12010). 개정 4 는 Q5 의 답으로 (다) 쪽이에요.
 - Q5: (개정 4) "…(force-push 줄 이음) 두 번째 리뷰 FAIL: 일부러 만든 따옴표·주석 모양(예: `$'\''`나 `$(… # ⏎ rm -rf /)`)에서, 바꾸기 전에는 거절하던 줄이 새 코드에서 통과해요. 어떻게 고칠까요?" -> A: "두 읽기 모두 판정 (추천)"(사용자 답, 카드 노트 12043).
-- Q6: (개정 4) 어느 읽기를 함께 판정할까요? 재어 보니 읽기 두 개로는 어느 묶음이든 한 줄보다 약한 줄이 남아요(`## Result` 의 표). 선택지: (기본안 가) 셋 — 바꾸기 전, 주석 자리는 안 잇기, 모두 잇기. 재어 본 줄에서 남는 약한 줄이 없고, 판정이 세 번이에요 / (나) 둘 — 바꾸기 전 + 주석 자리는 안 잇기(개정 3). 백틱·치환의 4줄이 계속 통과해요. AC-7 이 빠져요 / (다) 둘 — 바꾸기 전 + 모두 잇기. 개정 3 의 주석 추적 코드를 지울 수 있지만, 주석 다음 줄에서 다시 이은 2줄이 통과해요(바꾸기 전과 같은 답). AC-2 와 AC-8 에서 그 줄이 빠져요. -> A: 아직 답이 없어요. 기본안 (가)로 적었고 승인과 함께 여쭤요.
-- Q7: (개정 4) `bash -c "if true; then ⏎git push -f origin main; fi"` 처럼 shell 예약어 뒤의 명령은, 한 줄로 쓰면 바꾸기 전에도 확인 모드에서 통과해요(`command_index` 가 `then`·`do` 를 건너뛰지 않아요). 개정 4 에서 이은 형태는 바꾸기 전 답(거절·질문) 그대로예요. 한 줄 형태는 어떻게 할까요? 선택지: (기본안 가) 이 SPEC 은 고치지 않고 후속 카드로 올려요 — 한 줄 형태는 계속 통과해요 / (나) 이 SPEC 에서 예약어를 건너뛰게 해요 — 요구·테스트가 늘고, 지금 통과하는 한 줄 명령이 모든 가드에서 거절·질문이 될 수 있어요. -> A: 아직 답이 없어요. 기본안 (가)로 적었고 승인과 함께 여쭤요.
+- Q6: (개정 4) 어느 읽기를 함께 판정할까요? 재어 보니 읽기 두 개로는 어느 묶음이든 한 줄보다 약한 줄이 남아요(`## Result` 의 표). 선택지: (기본안 가) 셋 — 바꾸기 전, 주석 자리는 안 잇기, 모두 잇기. 재어 본 줄에서 남는 약한 줄이 없고, 판정이 세 번이에요 / (나) 둘 — 바꾸기 전 + 주석 자리는 안 잇기(개정 3). 백틱·치환의 4줄이 계속 통과해요. AC-7 이 빠져요 / (다) 둘 — 바꾸기 전 + 모두 잇기. 개정 3 의 주석 추적 코드를 지울 수 있지만, 주석 다음 줄에서 다시 이은 2줄이 통과해요(바꾸기 전과 같은 답). AC-2 와 AC-8 에서 그 줄이 빠져요. -> A: (가) 셋이에요(사용자 답, 카드 노트 12077).
+- Q7: (개정 4) `bash -c "if true; then ⏎git push -f origin main; fi"` 처럼 shell 예약어 뒤의 명령은, 한 줄로 쓰면 바꾸기 전에도 확인 모드에서 통과해요(`command_index` 가 `then`·`do` 를 건너뛰지 않아요). 개정 4 에서 이은 형태는 바꾸기 전 답(거절·질문) 그대로예요. 한 줄 형태는 어떻게 할까요? 선택지: (기본안 가) 이 SPEC 은 고치지 않고 후속 카드로 올려요 — 한 줄 형태는 계속 통과해요 / (나) 이 SPEC 에서 예약어를 건너뛰게 해요 — 요구·테스트가 늘고, 지금 통과하는 한 줄 명령이 모든 가드에서 거절·질문이 될 수 있어요. -> A: (가) 따로 카드로 올려요(사용자 답, 카드 노트 12077).
+- Q8: (개정 5) 개정 4 의 AC-9 가 든 예시 `eval "$(echo "a" # ⏎git push -f origin feature)"` 는 바꾸기 전 읽기도 claim 확인에서 push 를 못 찾아요. 그래서 그 AC 는 적힌 대로 통과할 수 없어요(`## Result` 의 표). 어떻게 할까요? 선택지: (기본안 가) 예시를 바꾸기 전 읽기만 push 를 찾는 줄 `bash -c "true # c ⏎git push -f origin feature"` 로 바꿔요 — 훅의 동작은 개정 4 와 같아요 / (나) claim 확인 훅이 `eval` 의 인자를 읽게 해요 — 요구와 코드가 늘고, 지금 claim 확인을 지나가는 `eval` 의 commit·push 가 새로 검사돼요. -> A: 아직 답이 없어요. 기본안 (가)로 적었어요.
 
 노트 11889 의 답과 부딪히는 곳(개정 3 의 문장 → 개정 4):
 
@@ -116,6 +117,21 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 | D-4 | shell 예약어 뒤의 한 줄 명령은 이 SPEC 밖이에요 | 바꾸기 전부터의 빈틈이고 backslash-newline 과 따로예요 | Q7 (나)를 고르면 요구를 더해요 |
 
 ## Result
+
+### 개정 4 의 구현과 AC-9 예시 측정, 2026-12-01(UTC), macOS
+
+- 실패하는 테스트는 `608f0ad553` 에 있고 `moai tdd red` 에 기록했어요(exit 100, test-failure). 구현은 `3a3e0a51ff` 예요.
+- 새 테스트 파일 8개: 7 passed, 1 failed. 실패는 AC-9 의 테스트이고 개정 4 의 예시 줄에서 멈춰요(`not a git commit or push`). 그 테스트의 뒤 단언은 그 실행에서 닿지 않았어요.
+- 커밋하지 않은 임시 단위 테스트로 claim 확인의 읽기를 읽기별로 쟀어요(같은 head, 되돌렸어요). 바꾸기 전 읽기 열은 개정 4 의 "바꾸기 전 읽기" 예요.
+
+| 줄 | 주석 자리는 안 잇기 | 모두 잇기 | 바꾸기 전 |
+| --- | --- | --- | --- |
+| `eval "$(echo "a" # ⏎git push -f origin feature)"` | 못 찾음 | 못 찾음 | 못 찾음 |
+| `bash -c "true # c ⏎git push -f origin feature"` | 못 찾음 | 못 찾음 | 찾음 |
+| `git ⏎push origin feature` | 찾음 | 찾음 | 못 찾음 |
+
+- 같은 임시 테스트에서, AC-9 테스트의 뒤 단언이 쓰는 두 폴더 commit 줄은 모두 잇는 읽기에서만 "more than one folder" 였어요.
+- `bash -c "true # c ⏎…"` 줄은 shell 이 이어서 `true` 뒤를 주석으로 보므로 push 를 실행하지 않아요(shell 규칙으로 읽었고 실행 안 함). 바꾸기 전에 확인하던 줄이라 계속 확인해요(REQ-5).
 
 ### 개정 4 승인 전의 측정, 2026-12-01(UTC), macOS
 
