@@ -97,3 +97,18 @@ approval:
 | D-1 | 두 호스트의 `launcher_default` effort 와 leader 두 행을 `medium` 으로 해요 | 사용자 지시 원문(Intent) | 값을 되돌려요 |
 | D-2 | `medium` 은 `zai/glm-5.4[1m]` 행에만 더해요 | 기본값에 필요한 행이 이것뿐이에요 | 다른 glm 행에도 더해요 |
 | D-3 | agent 행은 고치지 않고 테스트로만 지켜요 | 이미 지시한 값이에요 | 행을 바꿔요 |
+
+## Result
+
+2026-12-01 에 코드·문서 커밋 `9bc2b6d1b5` 에서 각 AC 의 verify 명령을 적힌 대로(슬롯 `--name kenan --max 2` 로 감싸) 돌렸어요. 로그는 카드 워크트리의 `target/c641/ac<n>.log` 예요.
+
+- AC-1: met — 1 passed. 고치기 전에는 실패(`target/c641/tdd-red2.json`, exit 100).
+- AC-2: met — 1 passed. 고치기 전에도 통과하는 AC 예요.
+- AC-3: met — 1 passed. 고치기 전 실패 기록 있음.
+- AC-4: met — 1 passed. 고치기 전 실패 기록 있음.
+- AC-5: met — 1 passed. 고치기 전 실패 기록 있음.
+- AC-6: met — 1 passed.
+- AC-7: met — 1 passed. 한국어 문서에는 한국어 구절을 요구하도록 테스트를 고친 뒤 실패를 다시 기록했어요(`target/c641/tdd-red3.json`).
+- AC-8: not_run — `CLAUDE.md` 는 사용자가 이 레인 창에 직접 지시를 입력해야 고칠 수 있는데 아직 입력이 없어요. `CLAUDE.md` 31번째 줄과 `tests/repo_claude_md.rs` 의 고정 문장은 옛 값 그대로예요.
+
+REQ-7 은 `CLAUDE.md` 부분만 남았어요. Claude Code 가 고정한 glm id 에 effort 를 보내는지는 재지 않았어요.
