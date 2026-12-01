@@ -1885,6 +1885,40 @@ mod tests {
         entry_path(home, scope, "glm")
     }
 
+    /// SPEC-20261201-key-vault-leaks REQ-4: the digest `keys-revert` compares before it
+    /// removes an entry refuses a symlinked home state root and changes nothing behind it.
+    #[cfg(unix)]
+    #[test]
+    fn entry_digest_refuses_a_linked_home_state_root() {
+        fn tree(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+            let mut found = Vec::new();
+            for item in fs::read_dir(dir).unwrap() {
+                let path = item.unwrap().path();
+                if path.is_dir() {
+                    found.extend(tree(&path));
+                    found.push((path, None));
+                } else {
+                    let bytes = fs::read(&path).unwrap();
+                    found.push((path, Some(bytes)));
+                }
+            }
+            found.sort();
+            found
+        }
+        let dir = tempfile::TempDir::new().unwrap();
+        let home = dir.path();
+        sealed_entry(home, &Scope::Shared, "moai-test-key-linked");
+        let state = state_dir(home);
+        let moved = home.join("state-fixture");
+        fs::rename(&state, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &state).unwrap();
+        let before = tree(&moved);
+
+        let refused = entry_digest(home, &Scope::Shared, "glm").expect_err("a linked state root");
+        assert!(refused.contains("key_file_unsafe"), "{refused}");
+        assert_eq!(tree(&moved), before);
+    }
+
     /// The format: header, fresh nonce per write, AAD bound to folder and provider, tag
     /// checked, and no value in any refusal.
     #[test]

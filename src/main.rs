@@ -2331,6 +2331,9 @@ fn names_no_command(e: &clap::Error, first: &str) -> bool {
         && Cli::command().find_subcommand(first).is_none()
 }
 
+/// The fixed text of a usage error that no more exact fixed text names.
+const INVALID_LINE: &str = "invalid command line; see --help";
+
 /// The fixed text of a usage error of this kind; it quotes nothing that was typed.
 fn usage_message(kind: ErrorKind) -> &'static str {
     match kind {
@@ -2339,7 +2342,7 @@ fn usage_message(kind: ErrorKind) -> &'static str {
         ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
             "invalid argument value; see --help"
         }
-        _ => "invalid command line; see --help",
+        _ => INVALID_LINE,
     }
 }
 
@@ -2356,12 +2359,15 @@ fn key_line_refusal(e: &clap::Error) -> Option<&'static str> {
     ) {
         return None;
     }
+    holds_key_command_word(command_argv()).then(|| usage_message(e.kind()))
+}
+
+/// True when a word after the program name is the name of a key command.
+fn holds_key_command_word(argv: &[String]) -> bool {
     let cli = Cli::command();
-    command_argv()
-        .iter()
+    argv.iter()
         .skip(1)
         .any(|w| w.starts_with("key-") && cli.find_subcommand(w).is_some())
-        .then(|| usage_message(e.kind()))
 }
 
 /// A command-line error on an internal operation becomes a `usage` envelope (exit 2) with a
@@ -2801,7 +2807,13 @@ fn hook_word_main(argv: &[String]) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(message) => {
-                eprintln!("moai hook latency: {message}");
+                // The reason may quote a typed word, which on a key command line may be a key.
+                let line = if holds_key_command_word(argv) {
+                    INVALID_LINE
+                } else {
+                    &message
+                };
+                eprintln!("moai hook latency: {line}");
                 ExitCode::from(2)
             }
         },
