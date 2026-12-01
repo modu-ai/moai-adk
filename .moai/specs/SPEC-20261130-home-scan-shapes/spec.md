@@ -131,7 +131,7 @@ head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것�
 
 ## Result
 
-첫 랜딩(observe) 몫이에요. 2026-12-01(UTC)에 통합 tip `86f7ba4b11` 을 합친 브랜치의 head `392a6c28fd` 에서 각 AC 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸어요. 전환값 `NEW_RULES_ENFORCED` 는 꺼져 있고 `src/` 는 바꾸지 않았어요.
+두 번에 나눠 랜딩해요. 첫 랜딩(observe)은 전환값을 끈 채였고, 이 Result 의 AC 줄은 전환 랜딩의 마지막 소스 커밋 `8e6df8fae4`(base `6aef34d8a5`)에서 2026-12-01(UTC)에 각 verify 명령을 적힌 그대로 슬롯 안에서 다시 돌린 결과예요. 전환값 `NEW_RULES_ENFORCED` 는 켜져 있고 `src/` 는 바꾸지 않았어요.
 
 - AC-1: met — `a_new_call_of_a_listed_resolver_is_reported` 1 passed.
 - AC-2: met — `every_spelling_of_a_resolver_call_is_counted` 1 passed.
@@ -141,8 +141,17 @@ head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것�
 - AC-6: met — `a_write_look_alike_in_a_read_function_is_not_reported` 1 passed.
 - AC-7: met — `a_state_folder_join_on_a_home_call_result_is_counted` 1 passed.
 - AC-8: met — `new_rule_lines_are_observed_while_earlier_lines_fail` 1 passed.
-- AC-9: open — `every_home_root_use_in_product_code_is_classified` 1 passed 이고 알림 줄 수를 출력해요. 그 수는 2 라서 0 은 아직 아니에요.
-- AC-10: open — 두 번째(전환) 랜딩의 몫이라 테스트를 쓰지 않았어요.
+- AC-9: met — `every_home_root_use_in_product_code_is_classified` 1 passed, 출력 `home-write-scan observe: 0 new-rule lines`. 전환값이 켜진 뒤에는 이 수가 늘 0 이라(새 줄은 실행을 실패시켜요) 새 줄이 없다는 근거는 실행의 통과예요.
+- AC-10: met — `the_new_rules_fail_the_run_after_the_switch` 1 passed. 전환값을 켜기 전에는 실패했어요.
+
+### 전환 (D-9)
+
+- 연속한 두 통합 tip 에서 AC-9 verify 명령을 돌렸고 둘 다 `0 new-rule lines`, 1 passed 였어요: `293bf3bc499a` 와 그다음 랜딩 `6aef34d8a567`. 처음에 같은 tip 에서 두 번 잰 것은 리더가 "두 번 연속"으로 보지 않았어요.
+- 두 tip 의 호출 표 `Entry` 25줄은 모두 `cli:` 또는 `no_runtime:` 로 시작해요. `293bf3bc499a` 에서 `cli:` 이름 23개가 모두 `tests/home_write_cli.rs` 에 글자로 있는 것을 확인했어요.
+- 리더의 기록된 결정: 카드 노트 11861, 측정 tip 을 바로잡은 노트 11863.
+- 저장소 실행에 심은 사례: `src/install.rs` 에 표에 없는 호출 목록 함수의 쓰기, `Read` 함수 `read_receipts` 의 `fs::write`, 호출 결과 join 을 잠깐 넣고 AC-9 테스트를 돌리면 세 줄로 실패했어요(exit 100). 그 뒤 되돌려 `src/` 가 커밋과 같은 것을 확인했어요.
+- 전환값을 끈 소스와, 켠 채 새 줄을 실패에서 뺀 소스에서 `the_new_rules_fail_the_run_after_the_switch` 가 실패해요(exit 100).
+- 레지스트리 `tools/repo_scans.json` 의 `home-write-check` 설명에 새 규칙을 적었어요.
 
 ### 센 값
 
@@ -157,11 +166,13 @@ head `bfb7d7e8b3` 에서 2026-11-30(UTC)에 글자 검색과 읽기로 센 것�
 - `src/hook_entry.rs` `append_receipt`: 훅 진입점이 실패 영수증을 `~/.moai/projects/<id>/hook-entry.jsonl` 에 덧붙여요.
 - `src/install.rs` `record_receipt`: 설치 영수증을 써요. `src/` 에는 부르는 곳이 없어요.
 
+두 곳은 SPEC-20261201-home-receipt-write-check 에서 쓰기 검사를 부르고 호출 표 줄을 얻었어요. 그 랜딩 뒤에 전환했어요.
+
 ### 설계에 적히지 않아 구현에서 정한 것
 
-- 전환값이 꺼진 동안 호출 결과 join 은 기존 `ROWS` 행을 채우지 않아요. 채우게 두면 행의 실제 사용을 join 으로 바꾼 경우가 기존 규칙의 줄 없이 지나가요(REQ-11). 그래서 전환 전에 새 join 이 생기면 행으로 덮을 수 없고 알림 줄이 남아요.
+- 전환값이 꺼진 동안 호출 결과 join 은 기존 `ROWS` 행을 채우지 않아요. 채우게 두면 행의 실제 사용을 join 으로 바꾼 경우가 기존 규칙의 줄 없이 지나가요(REQ-11). 그래서 전환 전에 새 join 이 생기면 행으로 덮을 수 없고 알림 줄이 남았어요. 전환 뒤에는 행의 개수가 join 도 담아요.
 - 값으로 넘기기(D-10)는 같은 함수가 그 이름을 스스로 묶으면 세지 않아요. `return 이름`, `이름 as F`, 본문이 이름 하나뿐인 클로저는 놓침이에요. 모듈 문서의 "Not seen" 에 적었어요.
 
 ### 확인하지 않은 것
 
-두 HOME 쓰기의 실행 재현, `cli:` 사례의 실행(`tests/home_write_cli.rs` 의 이름만 읽었어요), Linux 와 Windows.
+`cli:` 이름의 사례가 그 명령의 거절을 실제로 도는지(`tests/home_write_cli.rs` 의 이름만 확인했어요), Linux 와 Windows 실행.

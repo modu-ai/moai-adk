@@ -438,6 +438,11 @@ fn conversation_line(home: Option<&Path>) -> Option<String> {
     ))
 }
 
+/// Added when [`crate::agents::project_apply_is_older`] says the project's apply record is
+/// older than the running build (SPEC-20261201-harness-behind-notice REQ-1).
+const BEHIND: &str = "This project's MoAI files were applied by an older moai than the one \
+                      installed now; tell the user to run `/moai update`.";
+
 /// The one sentence that names the flow and the integration branch the project profile records
 /// (SPEC-20261123-work-flow-readers REQ-1), with `(absent locally)` when this clone has no
 /// local branch of that name (REQ-3). `None` — and so the text session-check always had —
@@ -479,7 +484,8 @@ fn local_branch_absent(cwd: &Path, branch: &str) -> bool {
 /// has a card, points at its newest `moai-resume:` comment; any other `source`, or none, gives
 /// the text it always did.
 fn session_check(input: &Value, cwd: &Path) -> Verdict {
-    let state_dir = match std::fs::symlink_metadata(crate::state_root::path(cwd, "")) {
+    let state_path = crate::state_root::path(cwd, "");
+    let state_dir = match std::fs::symlink_metadata(&state_path) {
         Ok(m) if m.is_dir() => "present",
         Ok(_) => "not a directory",
         Err(_) => "absent",
@@ -507,6 +513,10 @@ fn session_check(input: &Value, cwd: &Path) -> Verdict {
         env!("CARGO_PKG_VERSION"),
         crate::state_root::dir(cwd),
     );
+    if crate::agents::project_apply_is_older(&state_path) {
+        text.push(' ');
+        text.push_str(BEHIND);
+    }
     if let Some(line) = work_flow_line(cwd) {
         text.push(' ');
         text.push_str(&line);
@@ -583,9 +593,14 @@ fn tool_preflight(
         }
     }
     if let Some(reason) = crate::hook_guards::bash_confirm_at(command, Some(&dir)) {
-        if bypass && reason == crate::hook_guards::CONFIRM_FORCE_PUSH {
-            *fixed_reason = Some(crate::hook_guards::CONFIRM_FORCE_PUSH);
-            return Verdict::Deny(reason.to_string());
+        // The refusal names where the user confirms it (SPEC-20261201-force-push-confirm-text);
+        // every sentence of a forced push has one, so none of them is turned into a question.
+        if let Some(refusal) = bypass
+            .then(|| crate::hook_guards::bypass_refusal(reason))
+            .flatten()
+        {
+            *fixed_reason = Some(refusal);
+            return Verdict::Deny(refusal.to_string());
         }
         return Verdict::Ask(reason.to_string());
     }

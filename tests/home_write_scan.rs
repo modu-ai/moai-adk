@@ -1,9 +1,10 @@
 //! The places under `src/` that resolve a HOME state folder, and what each of them does about
 //! the one write check (`home_write::check`), are listed below. The run of the checked-in sources
-//! fails with every difference of the earlier rules, one line each (enforce, switched on by
-//! decision D-13 of SPEC-20261127-home-write-check). The lines of the three newer rules of
-//! SPEC-20261130-home-scan-shapes are printed and counted without failing the run (observe) while
-//! `NEW_RULES_ENFORCED` is off; nextest shows them with `--success-output immediate`.
+//! fails with every difference, one line each: those of the earlier rules (enforce, switched on by
+//! decision D-13 of SPEC-20261127-home-write-check) and those of the three newer rules of
+//! SPEC-20261130-home-scan-shapes (enforce, `NEW_RULES_ENFORCED` is on by its decision D-9). With
+//! that switch off the newer lines would be printed and counted without failing the run (observe).
+//! The run prints the count of observed lines; nextest shows it with `--success-output immediate`.
 //!
 //! A row names one function and how many resolving uses it holds. `Entry` and `BestEffort` rows
 //! must call the check (or one of the older refusals, or the check of a switched store) in the
@@ -28,9 +29,9 @@
 //!   write: a function of `FS_WRITES` after `fs::`, `File::create`, `File::create_new`,
 //!   `DirBuilder::`, or an `OpenOptions` builder asked to write.
 //! - Call results: a state folder joined onto the result of a call whose callee path or arguments
-//!   name a HOME is a resolving use and needs a row. While the switch is off no row counts it: each
-//!   join is a printed line and the earlier lines are computed from the earlier uses alone, so a
-//!   use swapped for a join still fails. Once on, a row's count holds it.
+//!   name a HOME is a resolving use and needs a row, whose count holds it. With the switch off no
+//!   row would count it: each join would be a printed line and the earlier lines would be computed
+//!   from the earlier uses alone, so a use swapped for a join would still fail.
 //!
 //! Not seen:
 //!
@@ -976,7 +977,7 @@ fn class_lines(rows: &[Row], entries: &BTreeSet<String>, gated: &BTreeSet<Key>) 
     lines
 }
 
-/// The differences while the newer rules are observed.
+/// The differences with the newer rules observed, whatever the checked-in switch says.
 fn differences(files: &[(String, String)], rows: &[Row], call_rows: &[Row], floor: usize) -> Lines {
     differences_under(files, rows, call_rows, floor, false)
 }
@@ -1005,7 +1006,7 @@ fn differences_under(
     for key in surplus(&found.uses, &listed) {
         lines.push(format!("unlisted HOME root use in {} fn {}", key.0, key.1));
     }
-    // A row counts a join on a call result only once the newer rules are enforced. Until then
+    // A row counts a join on a call result only when the newer rules are enforced. Otherwise
     // the earlier lines see the uses of the earlier rules alone.
     let mut counted = found.uses.clone();
     if enforced {
@@ -1053,8 +1054,8 @@ fn differences_under(
             key.0, key.1
         ));
     }
-    // Once enforced, what a row counts beyond the uses of the earlier rules holds joins. Until
-    // then every join is a line.
+    // When enforced, what a row counts beyond the uses of the earlier rules holds joins.
+    // Otherwise every join is a line.
     for (key, count) in &found.joins {
         let used = found.uses.get(key).copied().unwrap_or(0);
         let spare = listed.get(key).copied().unwrap_or(0).saturating_sub(used);
@@ -1081,12 +1082,12 @@ fn judge(lines: &[String]) -> Result<(), String> {
     }
 }
 
-/// Whether the lines of the newer rules fail the run. Off: they are only printed (observe). A
-/// recorded decision turns it on (SPEC-20261130-home-scan-shapes REQ-12).
-const NEW_RULES_ENFORCED: bool = false;
+/// Whether the lines of the newer rules fail the run. On by a recorded decision
+/// (SPEC-20261130-home-scan-shapes REQ-12, D-9). Off: they are only printed (observe).
+const NEW_RULES_ENFORCED: bool = true;
 
 /// The one judgement of a run: it fails with every line of the earlier rules, and with every line
-/// of the newer rules once they are `enforced`. Until then it answers the newer lines to print.
+/// of the newer rules when they are `enforced`. Otherwise it answers the newer lines to print.
 fn judge_run(
     earlier: &[String],
     newer: &[String],
@@ -1846,7 +1847,7 @@ mod tests {{
     assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
     assert_eq!(lines.newer, [line("swapped")]);
 
-    // Once enforced, a row holds the join like any other resolving use.
+    // When enforced, a row holds the join like any other resolving use.
     let lines = differences_under(&swapped, &[read_row("swapped", 1)], &[], 0, true);
     assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
     assert!(lines.newer.is_empty(), "{:?}", lines.newer);
@@ -1887,10 +1888,46 @@ mod tests {{
     }
 }
 
+/// SPEC-20261130-home-scan-shapes AC-10: asked and judged with the checked-in switch value, as
+/// the run of the checked-in sources is, one difference of each newer rule alone refuses the run.
+#[test]
+fn the_new_rules_fail_the_run_after_the_switch() {
+    // Through `black_box` because clippy refuses a plain assertion on a constant.
+    assert!(
+        std::hint::black_box(NEW_RULES_ENFORCED),
+        "the checked-in switch of the newer rules is off"
+    );
+    // (planted source, its rows, the one line the run fails with)
+    let cases: [(&str, &[Row], String); 3] = [
+        (
+            "fn writer(h: &Path) { std::fs::write(crate::user_assets::lock_path(h), b\"\"); }\n",
+            &[],
+            "unlisted resolver call in src/demo.rs fn writer".to_string(),
+        ),
+        (
+            "fn show(p: &Path) { std::fs::write(p, b\"\"); }\n",
+            &[read_row("show", 0)],
+            write_line("show", "fs::write"),
+        ),
+        (
+            "fn joined(home: &str) { Path::new(home).join(MOAI_DIR); }\n",
+            &[],
+            "unlisted call-result join in src/demo.rs fn joined".to_string(),
+        ),
+    ];
+    for (source, rows, line) in cases {
+        let files = planted("src/demo.rs", source);
+        let lines = differences_under(&files, rows, &[], 0, NEW_RULES_ENFORCED);
+        assert!(lines.earlier.is_empty(), "{source}: {:?}", lines.earlier);
+        let (result, _) = judge_run(&lines.earlier, &lines.newer, NEW_RULES_ENFORCED);
+        assert_eq!(result, Err(line), "{source}");
+    }
+}
+
 /// The resolver call table of the checked-in sources: for each function that uses a function of
 /// `RESOLVER_CALLS`, how often and what it does about the check. A use gets a line after its
 /// function has been read; a function that no class describes truthfully gets none, so its use
-/// stays an observed line.
+/// stays a line that fails the run.
 const CALL_ROWS: &[Row] = &[
     ("src/agent_install.rs", "apply_with_choices", 2, Class::Entry, "cli: agents-home-apply"),
     ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_choices"),
@@ -1922,9 +1959,11 @@ const CALL_ROWS: &[Row] = &[
     ("src/home_style.rs", "revert_in", 3, Class::Entry, "cli: home-style-revert"),
     // Also called by `revert_in`, after its own check.
     ("src/home_style.rs", "write_state", 1, Class::Under, "src/home_style.rs::apply_for"),
+    ("src/hook_entry.rs", "append_receipt", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
     ("src/hooks.rs", "append_receipt_line_in", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
     ("src/hygiene.rs", "apply", 1, Class::Entry, "cli: hygiene-apply"),
     ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
+    ("src/install.rs", "record_receipt", 1, Class::Entry, "no_runtime: no product caller"),
     ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
     ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of

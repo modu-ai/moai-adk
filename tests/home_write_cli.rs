@@ -3549,8 +3549,14 @@ fn stop_work(home: &TempHome) -> (TempDir, PathBuf) {
         &format!(".git/refs/heads/{branch}"),
         &format!("{}\n", "1".repeat(40)),
     );
+    write_stop_spec(&project);
+    (tmp, project)
+}
+
+/// The SPEC of the stop fixtures, with one runnable verify command.
+fn write_stop_spec(root: &Path) {
     write(
-        &project,
+        root,
         &format!("{MOAI_DIR}/specs/{STOP_SPEC}/spec.md"),
         &format!(
             "---\nid: {STOP_SPEC}\ntitle: \"demo\"\nstatus: draft\nrevision: 1\n\
@@ -3558,7 +3564,6 @@ fn stop_work(home: &TempHome) -> (TempDir, PathBuf) {
              - AC-1 (REQ-1): one · verify: `cargo test --test one`\n"
         ),
     );
-    (tmp, project)
 }
 
 /// Whether the Stop hook keeps the session working.
@@ -3643,6 +3648,121 @@ fn the_block_count_follows_time_when_the_home_turns_refused() {
         "the cap counts the newer blocks"
     );
     assert_eq!(home.snapshot(), before, "the HOME changed");
+}
+
+/// A HOME that is itself a git work tree on a SPEC work branch, holding the SPEC and the stop
+/// rule in enforce mode, so the hooks can run with the HOME as their working folder.
+fn spec_work_home() -> TempHome {
+    let home = TempHome::new();
+    let branch = "spec/20261119-ac-demo";
+    git(&home, home.path(), &["init", "-q", "-b", branch]);
+    git(
+        &home,
+        home.path(),
+        &["commit", "-q", "--allow-empty", "-m", "one"],
+    );
+    write_stop_spec(home.path());
+    fs::write(
+        home.state_dir()
+            .join(moai_cli::hook_config::HOOK_CONFIG_FILE),
+        "[hooks.modes]\nac_verify_recorded = \"enforce\"\n",
+    )
+    .unwrap();
+    home
+}
+
+/// Set in the child run of the test below, which only prints the receipt answer.
+const RECEIPT_CHILD: &str = "MOAI_TEST_REFUSED_HOME_RECEIPT_CHILD";
+const RECEIPT_ANSWER: &str = "receipt-answer: ";
+const RECEIPT_INPUT: &str = r#"{"hook_event_name":"Stop"}"#;
+
+/// SPEC-20261201-home-receipt-write-check AC-5
+#[test]
+fn hooks_run_inside_a_refused_home_leave_it_unchanged() {
+    // `moai hook-receipt` prints nothing when it runs as a hook, so its answer is read from the
+    // function the command calls, in a child whose HOME and working folder are the fixture.
+    if std::env::var_os(RECEIPT_CHILD).is_some() {
+        let cwd = std::env::current_dir().unwrap();
+        let answer = moai_cli::hooks::receipt("claude", RECEIPT_INPUT.as_bytes(), &cwd, 1);
+        println!("{RECEIPT_ANSWER}{answer}");
+        return;
+    }
+    let mut problems = Vec::new();
+    for case in ["no earlier log", "a log from before the refusal"] {
+        let home = spec_work_home();
+        if case != "no earlier log" {
+            // While the HOME passes, a write is observed and the rule keeps the session
+            // working: the fixture reaches the stop rule.
+            observe(&home, home.path());
+            assert!(stop_blocks(&home, home.path()), "{case}: the passing HOME");
+            let log = home_root::path(home.path()).join("receipts").join(HOOK_LOG);
+            assert_eq!(kinds(&log), ["observe", "stop_block"], "{case}");
+        }
+        home.make_go_generation();
+        assert_eq!(classify_home(home.path()).generation, "go", "{case}");
+        let before = home.snapshot();
+
+        let stop = json!({"session_id": "s", "hook_event_name": "Stop",
+                          "stop_hook_active": false, "cwd": home.path()});
+        for (event, input) in [
+            ("tool-observe", written(home.path())),
+            ("turn-validation", stop),
+        ] {
+            let out = dispatch(&home, home.path(), event, &input);
+            // An allow is exit 0 with nothing on stdout; a block prints its decision there.
+            if !out.status.success() || !out.stdout.is_empty() {
+                problems.push(format!("{case}, {event}: {}: {}", out.status, said(&out)));
+            }
+        }
+        let out = run(
+            &home,
+            Path::new(common::MOAI_BIN),
+            &["hook-receipt", "--host", "claude"],
+            Some(RECEIPT_INPUT),
+        );
+        if !out.status.success() || !out.stdout.is_empty() {
+            problems.push(format!(
+                "{case}, hook-receipt: {}: {}",
+                out.status,
+                said(&out)
+            ));
+        }
+        let child = home
+            .command_for(
+                std::env::current_exe().unwrap(),
+                &[
+                    "--exact",
+                    "hooks_run_inside_a_refused_home_leave_it_unchanged",
+                    "--nocapture",
+                    "--test-threads=1",
+                ],
+            )
+            .env(RECEIPT_CHILD, "1")
+            .current_dir(home.path())
+            .output()
+            .unwrap();
+        let text = said(&child);
+        let answer = text
+            .lines()
+            .find_map(|l| l.split_once(RECEIPT_ANSWER))
+            .map(|(_, answer)| serde_json::from_str::<Value>(answer).unwrap())
+            .unwrap_or_else(|| panic!("{case}: the child gave no answer: {text}"));
+        if answer["recorded"] != json!(false) {
+            problems.push(format!("{case}, hook-receipt answered {answer}"));
+        }
+
+        let after = home.snapshot();
+        let changed: std::collections::BTreeSet<&str> = after
+            .iter()
+            .filter(|e| !before.contains(e))
+            .chain(before.iter().filter(|e| !after.contains(e)))
+            .map(|e| e.path.as_str())
+            .collect();
+        if !changed.is_empty() {
+            problems.push(format!("{case}: the HOME changed: {changed:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// AC-25: a refused card write says the ledger's own sentence and then the way out of the state.

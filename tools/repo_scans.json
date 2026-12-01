@@ -3376,7 +3376,7 @@
           "prefix": "src/"
         }
       ],
-      "rejects": "A product source under src/ with a module-qualified call that resolves a HOME state folder, or a join of the state folder name as a constant or a string onto a value whose name holds home, that the rows of tests/home_write_scan.rs do not list, a write entry or best-effort row whose function does not call the write check, an under row that names no entry row, a read, clean-up or resolver row without a reason, a row nobody has read yet, or a bare import of a resolving function (SPEC-20261127-home-write-check D-13)."
+      "rejects": "A product source under src/ with a module-qualified call that resolves a HOME state folder, or a join of the state folder name as a constant or a string onto a value whose name holds home, that the rows of tests/home_write_scan.rs do not list, a write entry or best-effort row whose function does not call the write check, an under row that names no entry row, a read, clean-up or resolver row without a reason, a row nobody has read yet, or a bare import of a resolving function (SPEC-20261127-home-write-check D-13); also a function whose uses of the functions on the resolver call list differ from its resolver call table lines, a table line that breaks its class rule or gives the exception class to anything but the named bundle writers, a standard-library write inside a function classed read, and a join of the state folder name onto a call result whose callee or argument names a HOME (SPEC-20261130-home-scan-shapes REQ-2, REQ-4, REQ-5, REQ-7, REQ-9, REQ-12)."
     },
     {
       "id": "check-affected-binary-picks",
