@@ -637,7 +637,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                                 comment = false;
                             }
                             escaped => {
-                                for c in escaped {
+                                if let Some(c) = escaped {
                                     word.push(c);
                                     quoted.add(c);
                                 }
