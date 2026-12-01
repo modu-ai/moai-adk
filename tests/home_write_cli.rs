@@ -1034,12 +1034,8 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
         "key-use" => {
             if ready {
                 // The command runs in the HOME, which becomes the project whose binding it
-                // writes; the named reads want a state folder closed to other users.
+                // writes.
                 git(home, home.path(), &["init", "-q", "-b", "main"]);
-                let state = fixture_state(home);
-                if state.is_dir() {
-                    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
-                }
                 let mut named = step(package, &["key-set", "glm", "--name", "work"]);
                 named.stdin = Some("dummy-value\n".to_string());
                 let out = named.run(home);

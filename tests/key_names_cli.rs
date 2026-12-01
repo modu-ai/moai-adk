@@ -536,6 +536,8 @@ fn key_use_binds_and_clears_the_project() {
     let other = fx.repo("other");
     fx.refused(&other, &["key-use", "glm", "nope"], None);
     assert!(!fx.vault().join(fx.folder(&other)).exists());
+    // Neither a name nor `--clear`.
+    fx.refused(&repo, &["key-use", "glm"], None);
     // Outside a git work tree, and in a folder whose project cannot be resolved.
     fx.refused(&fx.plain(), &["key-use", "glm", "work"], None);
     let unresolved = fx.home.join("unresolved");
@@ -896,8 +898,20 @@ enum Place {
 fn a_linked_or_open_vault_stops_the_named_reads() {
     use Place::*;
     for place in [StateFolder, Vault, NamedFolder, RecordFolder, Record] {
-        for linked in [true, false] {
-            let what = format!("{place:?}, {}", if linked { "a link" } else { "open" });
+        // The state folder is refused when others can write to it, each bit on its own; every
+        // other place when it is not private.
+        let open_modes: &[u32] = match place {
+            StateFolder => &[0o720, 0o702],
+            Vault | NamedFolder | RecordFolder => &[0o750],
+            Record => &[0o640],
+        };
+        // `None` puts a link in the place, `Some` gives it that mode.
+        for open in std::iter::once(None).chain(open_modes.iter().copied().map(Some)) {
+            let linked = open.is_none();
+            let what = match open {
+                None => format!("{place:?}, a link"),
+                Some(open_mode) => format!("{place:?}, mode {open_mode:o}"),
+            };
             let fx = Fx::new();
             let repo = fx.repo("project");
             fx.plant_named("work", WORK_KEY);
@@ -914,12 +928,11 @@ fn a_linked_or_open_vault_stops_the_named_reads() {
             // The link's target is whole and private: only the refusal of the link stops a
             // read that follows it.
             let aside = fx.home.join("aside");
-            let open_mode = if place == Record { 0o640 } else { 0o750 };
-            if linked {
+            if let Some(open_mode) = open {
+                set_mode(&broken, open_mode);
+            } else {
                 fs::rename(&broken, &aside).unwrap();
                 symlink(&aside, &broken).unwrap();
-            } else {
-                set_mode(&broken, open_mode);
             }
 
             fx.assert_stops(&repo, &["blocked"], &what);
@@ -954,7 +967,7 @@ fn a_linked_or_open_vault_stops_the_named_reads() {
             if matches!(place, StateFolder | Vault | RecordFolder) {
                 fx.refused(&repo, &["key-use", "glm", "--clear"], None);
             }
-            if !linked {
+            if let Some(open_mode) = open {
                 assert_eq!(mode(&broken), open_mode, "{what}: the mode was changed");
             }
             if place == Record && linked {
@@ -964,6 +977,29 @@ fn a_linked_or_open_vault_stops_the_named_reads() {
                 assert_eq!(fs::read(&aside).unwrap(), target, "{what}");
             }
         }
+    }
+
+    // A state folder that others can only read stops nothing.
+    for open_mode in [0o755, 0o750] {
+        let what = format!("{StateFolder:?}, mode {open_mode:o}");
+        let fx = Fx::new();
+        let repo = fx.repo("project");
+        fx.plant_named("work", WORK_KEY);
+        fx.bind(&repo, "work\n");
+        let state = moai_cli::home_root::path(&fx.home);
+        set_mode(&state, open_mode);
+
+        let (code, answer, text) = fx.dry(&repo, &[]);
+        assert_eq!(code, Some(0), "{what}: {text}");
+        assert_eq!(answer["key_source"], WORK_SOURCE, "{what}: {text}");
+        fx.helper_gives(&repo, &[], WORK_KEY);
+        let which = fx.ok("key.which", &repo, &["key-which", "glm"], None);
+        assert_eq!(which["source"], WORK_SOURCE, "{what}: {which}");
+        assert!(which["blocked"].is_null(), "{what}: {which}");
+        fx.ok("key.use", &repo, &["key-use", "glm", "work"], None);
+        fx.store(&repo, &["--name", "fresh"], NEW_KEY);
+        assert!(fx.named_entry("fresh").is_file(), "{what}");
+        assert_eq!(mode(&state), open_mode, "{what}: the mode was changed");
     }
 }
 
