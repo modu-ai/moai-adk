@@ -523,22 +523,30 @@ const SHELLS: &[&str] = &["bash", "dash", "ksh", "sh", "zsh"];
 
 /// Splits a shell command line into segments of words at unquoted `;`, `&`, `|`, newline and
 /// parentheses, removing quotes and backslash escapes the way the shell does (#2306). A
-/// backslash-newline outside single quotes continues the line: both characters are dropped, so it
-/// neither ends a word nor starts one (SPEC-20261201-force-push-line-continuation). This is not
-/// a full shell parser: an unbalanced quote runs to the end of the line, and expansions
-/// (`$(...)`, `$VAR`, globs, aliases) are left as literal text.
+/// backslash-newline outside single quotes and outside a comment continues the line: both
+/// characters are dropped, so it neither ends a word nor starts one
+/// (SPEC-20261201-force-push-line-continuation). The newline stays in the word wherever this
+/// reader cannot rule a comment out: in a comment, after a quote that opened in one and ran past
+/// its end, and in double-quoted text that holds a substitution and a `#`. Comment text is not
+/// removed. This is not a full shell parser: an unbalanced quote runs to the end of the line, and
+/// expansions (`$(...)`, `$VAR`, globs, aliases) are left as literal text.
 fn shell_segments(command: &str) -> Vec<Vec<String>> {
     let mut segments = Vec::new();
     let mut words = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
+    // Set from a `#` that may start a comment up to the next newline.
+    let mut comment = false;
+    // Set for good once a quote opened in a comment ran past its end.
+    let mut lost = false;
     let mut chars = command.chars();
     while let Some(c) = chars.next() {
         match c {
             '\\' => match chars.next() {
                 // A line continuation: the shell drops both characters.
-                Some('\n') => {}
+                Some('\n') if !comment && !lost => {}
                 next => {
+                    comment &= next != Some('\n');
                     word.extend(next);
                     in_word = true;
                 }
@@ -548,21 +556,42 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                     if next == '\'' {
                         break;
                     }
+                    if next == '\n' {
+                        lost |= comment;
+                        comment = false;
+                    }
                     word.push(next);
                 }
                 in_word = true;
             }
             '"' => {
+                let start = word.len();
                 while let Some(next) = chars.next() {
                     match next {
                         '"' => break,
-                        '\\' => word.extend(chars.next().filter(|next| *next != '\n')),
-                        other => word.push(other),
+                        '\\' => match chars.next() {
+                            Some('\n') => {
+                                if comment || lost || may_hold_comment(&word[start..]) {
+                                    word.push('\n');
+                                }
+                                lost |= comment;
+                                comment = false;
+                            }
+                            escaped => word.extend(escaped),
+                        },
+                        other => {
+                            if other == '\n' {
+                                lost |= comment;
+                                comment = false;
+                            }
+                            word.push(other);
+                        }
                     }
                 }
                 in_word = true;
             }
             ';' | '&' | '|' | '\n' | '(' | ')' => {
+                comment &= c != '\n';
                 if in_word {
                     words.push(std::mem::take(&mut word));
                     in_word = false;
@@ -576,6 +605,7 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
                 }
             }
             other => {
+                comment |= other == '#' && (!in_word || word.ends_with(['<', '>', '`', '\n']));
                 word.push(other);
                 in_word = true;
             }
@@ -586,6 +616,15 @@ fn shell_segments(command: &str) -> Vec<Vec<String>> {
     }
     segments.push(words);
     segments
+}
+
+/// True when double-quoted text may hold a comment: it has a command substitution and a `#` that
+/// starts a word.
+fn may_hold_comment(quoted: &str) -> bool {
+    (quoted.contains("$(") || quoted.contains('`'))
+        && quoted.match_indices('#').any(|(at, _)| {
+            quoted[..at].ends_with(|c: char| c.is_whitespace() || ";&|()<>`".contains(c))
+        })
 }
 
 /// The last path component of a command word (`/usr/bin/git` → `git`).
