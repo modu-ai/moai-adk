@@ -86,3 +86,22 @@ approval:
 | D-1 | (제안) 고정 문자열 `~/.moai/hook-config.toml` 을 써요. 다른 선택: 실제 절대 경로를 만들어 넣어요 | 가드 함수에는 HOME 이 없고, 절대 경로는 사용자의 HOME 경로를 대화와 거절 기록에 남겨요 | 문구 네 개를 되돌려요 |
 | D-2 | (제안) 네 문구에 `, or in the older file ~/.moai/config while only that one exists` 절을 더해요. 다른 선택: 새 파일 이름만 적어요 / 실제로 읽은 파일을 가드에 넘겨요 | 옛 파일만 있는 HOME 에서 새 파일을 만들면 다른 규칙이 꺼져요. 새 이름만 적으면 그 HOME 에서 기준을 못 채워요. 앞선 리뷰(#3019)는 `config` 라는 이름을 쓰지 않게 했어요(폴더 이름이라서) | 절을 지워요 |
 | D-3 | (제안) 거절 문구와 테스트만 고치고, `src/hook_engine.rs` 주석 네 곳과 `docs/rust-product-path.md` 한 문장은 후속으로 남겨요. 다른 선택: 주석까지 / 주석과 문서까지 | 카드 기준은 거절 문구만 말하고, 그 두 파일은 다른 작업이 고치고 있어요 | 후속에서 고쳐요 |
+
+## Result
+
+구현했어요. `src/hook_guards.rs` 의 거절 문구 네 개가 `~/.moai/hook-config.toml` 을 가리키고, 그 파일 없이 옛 `~/.moai/config` 파일만 있으면 거기에 적으라는 절을 함께 말해요. 상수와 함수 모양, 거절·허용 판단은 그대로예요. 단위 테스트 `the_denials_name_the_hook_config_file` 도 같은 커밋에서 고쳤어요.
+
+### 2026-12-01(UTC), head `093bf2d506`, NeXT `6011f07e40` 위, macOS
+
+- AC-1: met — verify 명령 exit 0, 1 passed
+- AC-2: met — verify 명령 exit 0, 1 passed
+- AC-3: met — verify 명령 exit 0, 1 passed
+- AC-4: met — verify 명령 exit 0, 1 passed
+- AC-5: met — verify 명령 exit 0, 1 passed
+- AC-6: met — verify 명령 exit 0, 1 passed. 문구를 고치기 전에는 고친 단언이 실패했어요(exit 100)
+- AC-7: met — verify 명령이 고치기 전(`56a831357a`)과 뒤에 모두 exit 0, 4 passed
+- RED: `a5f1036373`(base `63426a25de`)에서 `moai tdd red` 로 AC-1~AC-5 의 다섯 줄이 모두 exit 100. `093bf2d506` 에서 `moai tdd green` 이 같은 다섯 줄을 통과로 기록했어요.
+- 가드 뮤턴트(`093bf2d506` 에서 한 곳씩 바꾸고 되돌림): 보호 브랜치 문구의 파일 이름을 로더가 읽지 않는 이름으로 → AC-1 테스트 exit 100 / 커밋 신원 문구의 옛 파일 절 삭제 → AC-2 테스트 exit 100 / 프로젝트 밖 쓰기 문구의 옛 파일 경로를 `.moai-cli` 아래로 → AC-3 테스트 exit 100
+- `grep -n -e hook-config -e moai-cli src/hook_guards.rs`: 설정 파일을 알려 주는 줄은 네 문구와 단위 테스트뿐이에요.
+- 남긴 것(D-3): `src/hook_engine.rs` 주석 네 곳(옛 경로의 `hook-config.toml`)과 `docs/rust-product-path.md` 의 옛 경로 문장.
+- 확인하지 않은 것: 실제 host 세션, Linux, Windows 실행.
