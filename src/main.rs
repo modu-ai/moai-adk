@@ -3002,13 +3002,15 @@ pub(crate) fn main() -> ExitCode {
             // is not PASS (FAIL or not_run) exits 1 with the answer printed as before; a
             // `--list` answer has no `result` and exits 0 (SPEC-20261125-check-affected-exit-code).
             // An update that did one confirmed part and could not do a later one prints both and
-            // exits 1.
+            // exits 1. A docs sync answer of FAIL exits 1 with the answer printed
+            // (SPEC-20261201-docs-harness-v4 REQ-6).
             let exit = if (op == "audit.delta" && result["status"] != "pure_merge")
                 || (op == "update.run" && moai_cli::update::part_left_undone(&result))
                 || (op == "trailers.check" && result["ok"] == false)
                 || (op == "check.affected"
                     && result["result"].as_str().is_some_and(|r| r != "PASS"))
                 || (op == "skill.manifest" && result["result"] == "FAIL")
+                || (op == "docs.sync" && result["result"] == "FAIL")
             {
                 ExitCode::from(1)
             } else {
