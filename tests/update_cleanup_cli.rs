@@ -1287,3 +1287,41 @@ fn the_clean_up_archive_stays_under_the_moai_folder() {
     );
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+/// SPEC-20261130-bundle-home-check AC-15 (REQ-10): what `bundle add` records is no Go asset list,
+/// so the clean-up keeps the installed pack skill.
+#[test]
+fn bh_cleanup_plan_does_not_archive_bundle_installs() {
+    let home = common::home::TempHome::new();
+    let stage = tempfile::tempdir().unwrap();
+    write(stage.path(), "SKILL.md", &skill_md("v1"));
+    let answer = |args: &[&str]| {
+        let out = home
+            .command(args)
+            .current_dir(home.path())
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "{args:?}: {said}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
+    };
+    answer(&["bundle", "add", "backend"]);
+    let skill = ".claude/skills/moai-domain-backend";
+    assert!(home.path().join(skill).join("SKILL.md").is_file());
+
+    let plan = answer(&[
+        "cleanup-plan",
+        home.path().to_str().unwrap(),
+        stage.path().to_str().unwrap(),
+    ]);
+    assert_eq!(plan["go_manifest"], json!("absent"), "{plan}");
+    assert_eq!(
+        actions(&plan).get(skill),
+        Some(&("keep".to_string(), "unrecorded".to_string())),
+        "{plan}"
+    );
+}

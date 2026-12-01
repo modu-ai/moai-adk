@@ -1,8 +1,10 @@
 //! The Go `moai bundle add | remove | list` port (SPEC-20261120-user-asset-bundles): the
 //! opt-in user-asset packs. The optional-pack assets and their catalog data live in
 //! `templates/bundle-packs/`, embedded by `build.rs`; the manifest, its lock and the
-//! pending-install journal keep the Go paths and JSON shapes under `~/.moai/`, so a user
-//! switches binaries without losing state. The output contract is the Go summary line and
+//! pending-install journal keep the Go JSON shapes under `~/.moai/` but have names of their
+//! own, `bundle-assets*`, so that no file of this port is taken for a Go HOME marker
+//! (SPEC-20261130-bundle-home-check). `add` and `remove` pass the HOME write check before
+//! their first write. The output contract is the Go summary line and
 //! its reason lines, carried in the result's `text` field (the Rust operations print
 //! envelopes; `src/ops/bundle.rs` mounts the text).
 
@@ -147,26 +149,26 @@ impl Catalog {
 }
 
 // ---------------------------------------------------------------------------
-// paths (the Go names, userassets/paths.go)
+// paths (the shapes of Go userassets/paths.go under this port's own names)
 
-/// `~/.moai/user-assets.json` — the Go manifest path.
+/// `~/.moai/bundle-assets.json` — the manifest path.
 pub fn manifest_path(home: &Path) -> PathBuf {
-    home.join(".moai").join("user-assets.json")
+    home.join(".moai").join("bundle-assets.json")
 }
 
-/// `~/.moai/user-assets.lock` — the Go lock path.
+/// `~/.moai/bundle-assets.lock` — the lock path.
 pub fn lock_path(home: &Path) -> PathBuf {
-    home.join(".moai").join("user-assets.lock")
+    home.join(".moai").join("bundle-assets.lock")
 }
 
-/// `~/.moai/user-assets.acquire-guard.guard` — the Go flock guard's path.
+/// `~/.moai/bundle-assets.acquire-guard.guard` — the flock guard's path.
 pub fn guard_path(home: &Path) -> PathBuf {
-    home.join(".moai").join("user-assets.acquire-guard.guard")
+    home.join(".moai").join("bundle-assets.acquire-guard.guard")
 }
 
-/// `~/.moai/user-assets-journal.json` — the Go journal path.
+/// `~/.moai/bundle-assets-journal.json` — the journal path.
 pub fn journal_path(home: &Path) -> PathBuf {
-    home.join(".moai").join("user-assets-journal.json")
+    home.join(".moai").join("bundle-assets-journal.json")
 }
 
 /// The deploy root of a slug under the user's home.
@@ -608,9 +610,16 @@ fn unknown_bundle(name: &str, catalog: &Catalog) -> String {
     )
 }
 
-/// `moai bundle add <pack>`: record the selection and install the pack's entries.
+/// `moai bundle add <pack>`: record the selection and install the pack's entries. Before the
+/// first write under HOME, in this order: an unknown name refuses, the HOME passes the write
+/// check, and a new HOME gets its marker.
 pub fn add(home: &Path, name: &str) -> Result<Value> {
     let catalog = catalog()?;
+    if catalog.pack(name).is_none() {
+        return Err(unknown_bundle(name, &catalog));
+    }
+    crate::home_write::check(home)?;
+    crate::home_root::adopt_new(home, "bundle-add")?;
     add_with(home, &catalog, name).map(|summary| summary.value())
 }
 
@@ -721,8 +730,14 @@ fn write_journal(
 /// `moai bundle remove <pack>`: the complement rule — entries shared with the base set or a
 /// remaining selection survive, a declared dependency of a preserved asset is deferred, the
 /// rest is deleted; the manifest keeps the remaining selection and the journal is cleared.
+/// Before the first write under HOME it takes the steps of [`add`] in the same order.
 pub fn remove(home: &Path, name: &str) -> Result<Value> {
     let catalog = catalog()?;
+    if catalog.pack(name).is_none() {
+        return Err(unknown_bundle(name, &catalog));
+    }
+    crate::home_write::check(home)?;
+    crate::home_root::adopt_new(home, "bundle-remove")?;
     remove_with(home, &catalog, name).map(|summary| summary.value())
 }
 
