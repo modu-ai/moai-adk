@@ -46,7 +46,21 @@ const FORCE_PUSH: [(&str, &str); 7] = [
     ),
 ];
 /// Other commands the preflight refuses or asks about on one line.
-const OTHERS: [(&str, &str); 12] = [
+const OTHERS: [(&str, &str); 15] = [
+    // The line after a comment continues, also when the comment ended in a backslash.
+    (
+        "eval true # \\\ngit clean -fd",
+        "eval true # \\\ngit clean \\\n-fd",
+    ),
+    // In double quotes the line continues unless a substitution and a `#` may make a comment.
+    (
+        "eval \"$(true); git clean -fd\"",
+        "eval \"$(true); git clean \\\n-fd\"",
+    ),
+    (
+        "eval \"x #1; git clean -fd\"",
+        "eval \"x #1; git clean \\\n-fd\"",
+    ),
     // Spaces on both sides of the continuation.
     ("git reset --hard", "git reset \\\n --hard"),
     // A `#` inside quotes or inside a word starts no comment.
@@ -94,7 +108,13 @@ const KEPT: [(&str, bool); 4] = [
 /// Lines where the backslash-newline stands in a comment, which the shell does not continue,
 /// each with the decision of the default mode and of the permission bypass. These are the
 /// decisions the same lines got before this SPEC.
-const COMMENTED: [(&str, &str, &str); 10] = [
+const COMMENTED: [(&str, &str, &str); 14] = [
+    // A quote that opens in a comment and runs past its end leaves every later line as before.
+    ("true # '\n'\ngit clean \\\n-fd", "allow", "deny"),
+    ("true # \"\n\"\ngit clean \\\n-fd", "allow", "deny"),
+    ("true # \"\\\n\"\ngit clean \\\n-fd", "allow", "deny"),
+    // A comment inside a backtick substitution in double quotes.
+    ("eval \"`# \\\ngit push -f origin feature`\"", "ask", "deny"),
     // The second reading of `eval` finds the command after the newline.
     ("eval true # \\\nrm -rf /", "deny", "deny"),
     ("eval true # \\\ngit push -f origin feature", "ask", "deny"),
