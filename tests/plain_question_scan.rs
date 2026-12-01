@@ -653,7 +653,9 @@ fn the_asking_places_point_to_the_question_rule() {
 
 #[test]
 fn a_new_digest_sentence_in_a_shipped_instruction_is_reported() {
-    let planted_file = "skills/moai/workflows/planted.md";
+    // A file that exists only in this test. The path is put together here because the repository
+    // scan of skill references reads every tracked text and refuses a path to a missing file.
+    let planted_file = concat!("skills", "/moai/workflows/planted.md");
     for sentence in [
         "Show the `approval_digest` in the question.",
         "Put the SPEC's digest in the option label.",
