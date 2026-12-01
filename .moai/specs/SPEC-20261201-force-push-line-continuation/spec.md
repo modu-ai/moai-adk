@@ -119,6 +119,27 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 
 ## Result
 
+### 개정 5 의 결과, 2026-12-01(UTC), head `4d676d2f44`, NeXT `238773f954` 머지, macOS
+
+아래 확인 명령은 적힌 그대로 heavy-slot 안에서 돌렸고 모두 exit 0 이에요.
+
+- AC-1: met, 1 passed
+- AC-2: met, 1 passed
+- AC-3: met, 1 passed
+- AC-4: met, 104 passed
+- AC-5: met, 134 passed
+- AC-6: met, 1 passed
+- AC-7: met, 1 passed
+- AC-8: met, 1 passed
+- AC-9: met, 1 passed
+- AC-10: met, 1 passed
+
+- 고치기 전 실패: 새 테스트를 넣은 `608f0ad553` 에서 8개 중 4 실패, 4 통과였고 `moai tdd red` 에 기록했어요(exit 100). AC-9 의 예시 행(`93ea36aaab`)과 관문 단언(`aa79ebd236`)을 바꾼 뒤에는 `src` 두 파일만 `608f0ad553` 상태로 잠깐 되돌려 다시 기록했고(exit 100), 되돌린 뒤 `moai tdd green` 이 통과였어요.
+- 가드 뮤턴트(`4d676d2f44` 에서 한 곳씩 바꾸고 되돌림): 7개 모두 exit 100. 이은 명령을 바꾸기 전 읽기로만, 바꾸기 전 읽기 빼기, 질문의 강도를 통과와 같게, `tool-preflight` 가 첫 읽기만, claim 확인이 첫 읽기만, 관문이 읽기 하나만, 규칙마다 한 줄 조건 빼기예요.
+- clippy `--all-targets -D warnings`: 첫 실행은 `apply_rule_mode` 의 인자 수로 실패했고, 로그 줄이 함께 쓰는 값을 한 구조체로 묶은 `4fb6b4ba7d` 에서 exit 0 이에요. 머지 뒤의 clippy 는 카드 체크가 돌려요.
+- 구현에서 정한 것: backslash-newline 이 없는 명령은 바꾸기 전 읽기로 한 번 판정해요. 가드가 글을 준비하면서 그 짝을 만들어도 전처럼 읽어요(REQ-6).
+- 확인하지 않은 것: 실제 `claude` 세션, Linux, Windows 실행, 이은 줄의 훅 시간과 GitHub 읽기 횟수. 코드로 읽으면 통과하는 이은 commit·push 줄은 찾는 읽기마다 확인해서 최대 세 번 읽어요.
+
 ### 개정 4 의 구현과 AC-9 예시 측정, 2026-12-01(UTC), macOS
 
 - 실패하는 테스트는 `608f0ad553` 에 있고 `moai tdd red` 에 기록했어요(exit 100, test-failure). 구현은 `3a3e0a51ff` 예요.
