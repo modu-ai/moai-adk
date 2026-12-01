@@ -79,6 +79,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/ops/agents_apply.rs`
 - write: `src/ops/agents_merge_revert.rs`
 - write: `src/apply.rs`
+- write: `src/profile.rs`
+- write: `src/agents.rs`
+- write: `src/contract.rs`
 - write: `src/agents_local_merge.rs`
 - write: `src/agents_local_merge/picks.rs`
 - write: `src/help.rs`
@@ -91,8 +94,6 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `docs/design-review/appendix/operations/agents_merge_revert.md`
 - write: `docs/guide/_inbox/SPEC-20261202-home-root-apply-confirm.md`
 - write: `.moai/specs/SPEC-20261202-home-root-apply-confirm/spec.md`
-- read-only: `src/profile.rs`
-- read-only: `src/agents.rs`
 - read-only: `src/launcher_init.rs`
 - read-only: `src/key_vault.rs`
 - forbidden: `CLAUDE.md`
@@ -102,7 +103,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 1. 이 SPEC 의 승인과 SPEC-20261202-apply-recover-home 의 랜딩을 기다려요. `src/apply.rs` 의 HOME 판정(`HomeFolders`)과 토큰 만들기를 두 작업이 함께 쓰므로, 그쪽이 랜딩된 tip 위에서 시작해요.
 2. RED: `tests/home_root_confirm.rs` 를 먼저 써서 지금 바이너리에서 실패하는 것을 기록해요. 임시 HOME 과 실제 plan 으로 만든 apply, 손으로 쓴 영수증을 써요.
-3. GREEN: `src/apply.rs` 에 HOME 판정과 토큰 확인을 명령 단위로 부를 수 있는 함수로 내고(`apply-recover` 가 쓰는 것과 같은 함수), 세 명령이 모든 거절 뒤 첫 쓰기 앞에서 부르게 해요. 확인은 명령 입구(`src/ops/`)에 두고, 라이브러리 함수와 `moai cc|glm` 첫 시작이 부르는 경로는 바꾸지 않아요.
+3. GREEN: `src/apply.rs` 에 HOME 판정과 토큰 확인을 명령 단위로 부를 수 있는 함수로 내고(`apply-recover` 가 쓰는 것과 같은 함수), 세 명령이 모든 거절 뒤 첫 쓰기 앞에서 부르게 해요. 확인은 명령 입구(`src/ops/`)가 정하고, 모든 거절 뒤 첫 쓰기 앞에서 부르려고 `src/profile.rs` 와 `src/agents.rs` 의 안쪽 함수에 인자 하나(`HomeAsk`)만 더해요. 라이브러리의 `apply`·`agents_apply` 와 `moai cc|glm` 첫 시작이 부르는 경로는 그 인자를 `Never` 로 주어서 동작이 그대로예요.
 4. `agents-merge-revert` 는 영수증의 모든 부분이 쓰는 파일을 한 목록으로 모아 한 번 묻고, 확인된 뒤에는 부분마다 부르는 `apply::recover` 가 다시 묻지 않게 확인된 호출을 써요.
 5. `--confirm-home` 을 세 명령의 인자에 더하고 도움말과 문서를 맞춰요. 스캔 표의 행은 같은 파일을 만지는 작업이 랜딩된 뒤에 통합 tip 을 한 번 머지해서 맞춰요.
 6. 위험 경로: 링크인 HOME, 설정 폴더가 루트인 경우, 확인 뒤 중간 실패를 임시 HOME 에서 실제 바이너리로 실행해요. 실제 HOME 은 열지 않아요.
