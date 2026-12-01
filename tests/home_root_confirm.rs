@@ -280,12 +280,13 @@ fn profile_input() -> Value {
 fn project_call(tree: &Tree, root: &Path) -> Call {
     let root = root.to_str().unwrap();
     let plan = tree.result(&["project-plan", root], Some(&profile_input()));
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
     Call::new(
         &[
             "project-apply",
             root,
             "--plan-digest",
-            plan["plan_digest"].as_str().unwrap(),
+            &digest,
             "--permission-reference",
             PERMISSION,
         ],
@@ -301,12 +302,13 @@ fn agents_call(tree: &Tree, root: &Path) -> Call {
         "workflow_reference": "skills/moai/workflows/", "local_file": "ignored"});
     let root = root.to_str().unwrap();
     let plan = tree.result(&["agents-plan", root], Some(&request));
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
     Call::new(
         &[
             "agents-apply",
             root,
             "--plan-digest",
-            plan["plan_digest"].as_str().unwrap(),
+            &digest,
             "--permission-reference",
             PERMISSION,
         ],
