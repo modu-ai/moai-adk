@@ -198,7 +198,7 @@ const RESOLVER_CALLS: [(&str, &str); 35] = [
 /// `RESOLVER_CALLS` does not hold, and one entry for each module that re-exports such a function
 /// under its name (D-1, D-2 of SPEC-20261201-home-scan-misses). Only the later rules count their
 /// uses, so the judgements of the earlier and the newer rules do not read this list.
-const LATER_RESOLVER_CALLS: [(&str, &str); 25] = [
+const LATER_RESOLVER_CALLS: [(&str, &str); 26] = [
     ("src/apply.rs", "receipt_path"),
     ("src/claim.rs", "journal_root"),
     ("src/home_layout.rs", "rust_path"),
@@ -211,6 +211,7 @@ const LATER_RESOLVER_CALLS: [(&str, &str); 25] = [
     ("src/home_workdir.rs", "root"),
     ("src/home_workdir.rs", "service_dir"),
     ("src/home_workdir.rs", "worktrees_root"),
+    ("src/key_vault.rs", "binding_path"),
     ("src/key_vault.rs", "entry_path"),
     ("src/key_vault.rs", "master_path"),
     ("src/key_vault.rs", "scope_dir"),
@@ -3757,6 +3758,7 @@ const CALL_ROWS: &[Row] = &[
     ("src/hygiene.rs", "apply", 1, Class::Entry, "cli: hygiene-apply"),
     ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
     ("src/install.rs", "record_receipt", 1, Class::Entry, "no_runtime: no product caller"),
+    ("src/key_vault.rs", "check_state_folder", 1, Class::Read, "reads the metadata of the state folder for the named reads and writes; writes nothing"),
     ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
     ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of
@@ -3855,6 +3857,12 @@ const LATER_CALL_ROWS: &[Row] = &[
     // Only `write_entry` calls it, so its callers' check covers it: `key-set`,
     // `key-import-apply`, the keys layer of `update_command_core` and the model stage of
     // `src/update_models.rs`.
+    // Its only product caller is `key-use`.
+    ("src/key_vault.rs", "bind", 2, Class::Under, "src/ops/key_use.rs::run"),
+    ("src/key_vault.rs", "binding", 2, Class::Read, "reads the binding record of a project under the private file rules; writes nothing"),
+    ("src/key_vault.rs", "binding_path", 1, Class::Resolver, "returns the binding record path of a project folder"),
+    ("src/key_vault.rs", "bound_projects", 2, Class::Read, "lists the vault folders for the records that name a key; writes nothing"),
+    ("src/key_vault.rs", "check_named_folders", 1, Class::Read, "checks the state, vault and entry folders for a named read or write; writes nothing"),
     ("src/key_vault.rs", "ensure_master", 2, Class::Under, "src/ops/key_set.rs::run"),
     ("src/key_vault.rs", "entry_digest", 3, Class::Read, "reads a vault entry under the private file rules and digests it; writes nothing"),
     ("src/key_vault.rs", "entry_path", 1, Class::Resolver, "returns the file path of a vault entry"),
@@ -3869,12 +3877,16 @@ const LATER_CALL_ROWS: &[Row] = &[
     ("src/key_vault.rs", "remove_if_digest", 1, Class::Under, "src/ops/keys_revert.rs::run"),
     ("src/key_vault.rs", "scope_dir", 1, Class::Resolver, "returns the vault folder of a scope"),
     ("src/key_vault.rs", "status", 1, Class::Read, "reports whether a vault entry is there and decrypts; writes nothing"),
+    // Its only product caller is `key-use`.
+    ("src/key_vault.rs", "unbind", 2, Class::Under, "src/ops/key_use.rs::run"),
     // Reached through `set` and `set_new`, and every caller asks the check first: `key-set`,
     // `key-import-apply`, the keys layer of `update_command_core` and the model stage of
     // `src/update_models.rs`.
-    ("src/key_vault.rs", "write_entry", 3, Class::Under, "src/ops/key_set.rs::run"),
+    ("src/key_vault.rs", "write_entry", 4, Class::Under, "src/ops/key_set.rs::run"),
     // It asks the check of the HOME before `apply_at`, which has no other product caller.
     ("src/layout.rs", "apply_cli", 1, Class::Entry, "cli: layout-apply"),
+    // The model step looks whether the shared entry is there before it asks about replacing it.
+    ("src/model_effort_questions.rs", "glm_key_step_in", 1, Class::Under, "src/update_models.rs::stage_with_from"),
     ("src/layout.rs", "default_home_root", 1, Class::Resolver, "returns the home state root of the environment HOME"),
     ("src/layout.rs", "plan_cli", 1, Class::Read, "measures the stores for the layout plan; writes nothing"),
     ("src/layout.rs", "switched_dir", 1, Class::Resolver, "returns the switched store folder of the environment HOME"),
@@ -4071,6 +4083,7 @@ const ROWS: &[Row] = &[
     ("src/ops/key_import_apply.rs", "run", 0, Class::Entry, "cli: key-import-apply"),
     ("src/ops/key_remove.rs", "run", 0, Class::Entry, "cli: key-remove"),
     ("src/ops/key_set.rs", "run", 0, Class::Entry, "cli: key-set"),
+    ("src/ops/key_use.rs", "run", 0, Class::Entry, "cli: key-use"),
     ("src/ops/keys_revert.rs", "run", 0, Class::Entry, "cli: keys-revert"),
     // The model step of `moai update`: a refused HOME gets no question and no write.
     ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "cli: models stage"),

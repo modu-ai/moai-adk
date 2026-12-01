@@ -1031,6 +1031,22 @@ fn prepare(label: &str, home: &TempHome, package: &Installed, ready: bool) -> St
             )
         }
         "key-set" => key_set_step(package),
+        "key-use" => {
+            if ready {
+                // The command runs in the HOME, which becomes the project whose binding it
+                // writes; the named reads want a state folder closed to other users.
+                git(home, home.path(), &["init", "-q", "-b", "main"]);
+                let state = fixture_state(home);
+                if state.is_dir() {
+                    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+                }
+                let mut named = step(package, &["key-set", "glm", "--name", "work"]);
+                named.stdin = Some("dummy-value\n".to_string());
+                let out = named.run(home);
+                assert!(out.status.success(), "{}", said(&out));
+            }
+            step(package, &["key-use", "glm", "work"])
+        }
         "key-remove" => {
             if ready {
                 let out = key_set_step(package).run(home);
@@ -1107,7 +1123,7 @@ fn model_stage(home: &TempHome) -> (Value, String) {
 /// The commands of the table that answer a refused HOME with the check's own text and a
 /// non-zero exit. The model step, `star-ask --dismiss` and `card add` answer in their own way
 /// and are listed apart.
-const PLAIN_ROWS: [&str; 19] = [
+const PLAIN_ROWS: [&str; 20] = [
     "update --confirm",
     "update-apply",
     "update --confirm-switch",
@@ -1124,6 +1140,7 @@ const PLAIN_ROWS: [&str; 19] = [
     "gate-schedule-apply",
     "claim-release",
     "key-set",
+    "key-use",
     "key-remove",
     "key-import-apply",
     "keys-revert",
@@ -1518,6 +1535,7 @@ fn previews(home: &TempHome, package: &Installed, keep: &mut Case) -> Vec<Case> 
         &["ledger-status", registered],
         &["key-status", "glm", "--shared"],
         &["key-remove", "glm", "--shared"],
+        &["key-which", "glm"],
     ] {
         cases.push(asked(home, args));
     }
@@ -2262,6 +2280,16 @@ fn ready_row(label: &str, home: &TempHome, package: &Installed) -> Result<(), St
             expect(
                 state.join("vault/_shared/glm.key").is_file(),
                 "no vault entry",
+            )
+        }
+        "key-use" => {
+            let r = answered(&out)?;
+            let record = r["path"].as_str().unwrap_or_default();
+            expect(
+                r["written"] == json!(true)
+                    && Path::new(record).starts_with(state.join("vault"))
+                    && fs::read_to_string(record).is_ok_and(|t| t == "work\n"),
+                &r.to_string(),
             )
         }
         "key-remove" => {

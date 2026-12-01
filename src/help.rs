@@ -162,6 +162,8 @@ pub const GROUPS: &[Group] = &[
             ("key-set", true),
             ("key-status", true),
             ("key-remove", true),
+            ("key-use", true),
+            ("key-which", true),
             ("key-helper", false),
             ("key-import-plan", true),
             ("key-import-apply", true),
@@ -497,9 +499,18 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("home-style-plan", &["home-style-plan ~ skills/moai", "home-style-apply --plan-digest <digest> --permission-reference <ref> ~ skills/moai"]),
     ("home-style-apply", &["home-style-apply --plan-digest <digest> --permission-reference <ref> ~ skills/moai"]),
     ("home-style-revert", &["home-style-revert --receipt <receipt-id> --permission-reference <ref> ~"]),
-    ("key-set", &["key-set glm < key.txt", "key-set glm --prompt"]),
+    (
+        "key-set",
+        &[
+            "key-set glm < key.txt",
+            "key-set glm --prompt",
+            "key-set glm --name work --prompt",
+        ],
+    ),
     ("key-status", &["key-status glm"]),
     ("key-remove", &["key-remove glm"]),
+    ("key-use", &["key-use glm work", "key-use glm --clear"]),
+    ("key-which", &["key-which glm"]),
     ("key-helper", &["key-helper glm"]),
     ("key-import-plan", &["key-import-plan glm", "key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
@@ -1021,6 +1032,8 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-set", "공급자 키를 금고에 저장"),
     ("key-status", "공급자 키를 보이지 않고 확인"),
     ("key-remove", "금고에서 공급자 키 지우기"),
+    ("key-use", "이 프로젝트가 쓸 이름 있는 glm 키 고르기"),
+    ("key-which", "이 폴더에서 쓰일 glm 키 확인"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
     ("key-import-apply", "미리 본 옛 키 파일 가져오기"),
     (
@@ -1777,27 +1790,48 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
     ),
     (
         "key-set",
-        "공급자 키를 암호화해 금고에 저장해요: 지금 프로젝트용, 또는 `--shared` 면 모든 \
-         프로젝트용. 값은 stdin 에서 읽고(argv 로는 받지 않음) 대화형 터미널이면 거절해요. 다만 \
-         `--prompt` 를 붙이면 터미널에서 화면에 보이지 않게 입력받아요. 답에는 값이 절대 들어가지 \
-         않아요.",
+        "공급자 키를 암호화해 금고에 저장해요: 지금 프로젝트용, `--shared` 면 모든 프로젝트용, \
+         `--name` 이면 이름 있는 glm 키예요. 값은 stdin 에서 읽고(argv 로는 받지 않음) 대화형 \
+         터미널이면 거절해요. 다만 `--prompt` 를 붙이면 터미널에서 화면에 보이지 않게 입력받아요. \
+         답에는 값이 절대 들어가지 않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` 변수, 이 \
+         프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목이에요.",
     ),
     (
         "key-status",
-        "공급자 항목(지금 프로젝트, 또는 `--shared`)이 있는지, 안전한지, 복호화되는지 확인해요. \
-         값·길이·지문은 절대 보이지 않아요.",
+        "공급자 항목(지금 프로젝트, `--shared`, 또는 `--name` 의 이름 있는 glm 키)이 있는지, \
+         안전한지, 복호화되는지 확인해요. 값·길이·지문은 절대 보이지 않아요. 고르는 순서는 \
+         `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
+         항목이에요.",
+    ),
+    (
+        "key-use",
+        "이 프로젝트가 `moai key-set glm --name <name>` 으로 저장한 이름의 glm 키를 쓴다고 \
+         금고에 기록하거나, `--clear` 로 그 기록을 지워요. 기록은 이 컴퓨터에만 남고 키는 \
+         지우거나 바꾸지 않아요. 프로젝트의 worktree 는 같은 기록을 써요. 고르는 순서는 \
+         `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
+         항목이에요. 연결한 이름의 키가 없거나 읽을 수 없으면 실행이 멈춰요.",
+    ),
+    (
+        "key-which",
+        "여기서 `moai glm` 이 어느 출처의 키를 쓰는지(이름 있는 키면 그 이름까지), 또는 왜 \
+         멈추는지 알려 줘요. 키는 절대 보이지 않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` \
+         변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목이에요.",
     ),
     (
         "key-helper",
-        "금고의 공급자 키(지금 프로젝트의 항목, 없으면 공유 항목)를 stdout 에 그대로 출력해요. \
+        "금고의 공급자 키(glm 은 프로젝트에 연결한 이름의 키, 그다음 지금 프로젝트의 항목, \
+         없으면 공유 항목)를 stdout 에 그대로 출력해요. \
          Claude Code 가 `apiKeyHelper` 로 실행하는 명령이라 JSON envelope 이 아니라 키만 나가요. \
          터미널 stdout 이거나 항목이 없거나 막혀 있으면 stdout 은 비우고 stderr 에 한 줄만 쓰고 \
          종료 코드 1 이에요. 값·길이·지문은 한 줄에도 넣지 않아요.",
     ),
     (
         "key-remove",
-        "금고에서 공급자 키를 지워요: 지금 프로젝트의 항목, 또는 `--shared` 면 공유 항목. \
-         `--yes` 가 없으면 지울 것만 알려 줘요. 기계 키와 옛 키 파일은 절대 건드리지 않아요.",
+        "금고에서 공급자 키를 지워요: 지금 프로젝트의 항목, `--shared` 면 공유 항목, `--name` \
+         이면 이름 있는 glm 키. `--yes` 가 없으면 지울 것만 알려 줘요. 이름 있는 키는 그 이름에 \
+         연결한 프로젝트도 알려 주고 연결은 남겨요. 기계 키와 옛 키 파일은 절대 건드리지 \
+         않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, \
+         프로젝트 항목, 공유 항목이에요.",
     ),
     (
         "key-import-plan",
@@ -2254,6 +2288,34 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "key-remove",
         "yes",
         "묻지 않고 지우기. 없으면 미리 보기, 터미널에서는 질문 하나",
+    ),
+    (
+        "key-set",
+        "name",
+        "이름 있는 glm 키로 저장. 프로젝트는 `moai key-use glm <name>` 으로 골라요. 고르는 \
+         순서: `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목",
+    ),
+    (
+        "key-status",
+        "name",
+        "확인할 이름 있는 glm 키. 고르는 순서: `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 \
+         이름, 프로젝트 항목, 공유 항목",
+    ),
+    (
+        "key-remove",
+        "name",
+        "지울 이름 있는 glm 키. 연결한 프로젝트는 다른 키를 받을 때까지 멈춰요. 고르는 순서: \
+         `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목",
+    ),
+    (
+        "key-use",
+        "name",
+        "이 프로젝트가 쓸 저장한 키의 이름. `--clear` 일 때만 생략",
+    ),
+    (
+        "key-use",
+        "clear",
+        "이 프로젝트의 연결 지우기. 키 항목은 지우지 않아요",
     ),
     ("", "plan_digest", "미리 보기의 `plan_digest`"),
     (

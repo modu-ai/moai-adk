@@ -2,7 +2,15 @@
 
 operation `key.set` · 코드 `src/ops/key_set.rs`, `src/key_prompt.rs` · #2393, 카드 C-54 S1
 
-`key-set PROVIDER [--shared] [--prompt]` 는 공급자 키를 암호화해 금고에 넣는다(지금 프로젝트, 또는 `--shared` 로 모든 프로젝트). 값은 stdin 으로 받고(argv 아님), 대화형 터미널이면 거절한다. 답에는 값이 없다. `src/main.rs` 에서 옮김(#2834 R3).
+`key-set PROVIDER [--shared | --name NAME] [--prompt]` 는 공급자 키를 암호화해 금고에 넣는다(지금 프로젝트, `--shared` 로 모든 프로젝트, 또는 `--name` 으로 이름 있는 glm 키). 값은 stdin 으로 받고(argv 아님), 대화형 터미널이면 거절한다. 답에는 값이 없다. `src/main.rs` 에서 옮김(#2834 R3).
+
+`--name`(`SPEC-20261201-glm-key-modes`):
+
+- provider 는 `glm` 만. `--shared` 와 함께 쓰면 사용법 오류(exit 2)다.
+- 이름은 `a-z`·`0-9`·`-` 1~32자, 글자로 시작하며 비밀 모양이면 거절한다. 거절 문구는 이름을 되풀이하지 않고, 값을 읽기 전에 거절해 아무것도 쓰지 않는다.
+- 항목은 지금과 같은 형식으로 `<vault>/_name-<name>/glm.key` 에 쓰고 폴더 문자열 `_name-<name>` 에 봉인한다. 프로젝트 폴더 이름은 `_` 로 시작하지 않는다. 답에 `name` 이 더해지고 `scope` 는 `named` 다.
+- HOME 의 상태 폴더, 보관함, 이름 폴더가 링크이거나 다른 사용자에게 열려 있으면 거절한다. 이 검사는 이름 있는 키와 연결 기록에만 적용한다.
+- 고르는 순서: `ANTHROPIC_AUTH_TOKEN`, 프로젝트에 연결한 이름([`key-use`](key_use.md)), 프로젝트 항목, 공유 항목.
 
 `--prompt`(카드 C-54 S1, 사용자 결정 2026-11-16 "Key entry"): 값을 터미널의 숨긴 입력란에서 받는다.
 
@@ -17,4 +25,4 @@ operation `key.set` · 코드 `src/ops/key_set.rs`, `src/key_prompt.rs` · #2393
 - Unix 가 아니면(`termios` 없음) 거절한다: 값을 파이프로 넣으라고 알려 준다.
 - 에이전트 세션의 셸 도구에는 터미널이 없으므로 `--prompt` 는 사용자가 자기 터미널 창에서 실행한다. 세션은 그 뒤 `key-status` 로 확인한다.
 
-시험: `tests/key_set_prompt_terminal_cli.rs`(pty), `tests/key_vault_cli.rs`, `src/key_prompt.rs` 의 단위 시험.
+테스트: `tests/key_set_prompt_terminal_cli.rs`(pty), `tests/key_vault_cli.rs`, `tests/key_names_cli.rs`, `src/key_prompt.rs` 의 단위 테스트.

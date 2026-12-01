@@ -375,27 +375,58 @@ fn usable_token(value: &str) -> Option<String> {
 
 /// Where the GLM token came from, by name only (never the value).
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum KeySource {
+pub enum KeySource {
     Env,
     Vault(crate::key_vault::Scope),
 }
 
 impl KeySource {
-    fn name(&self) -> &'static str {
+    pub fn name(&self) -> String {
+        use crate::key_vault::Scope;
         match self {
-            KeySource::Env => "env:ANTHROPIC_AUTH_TOKEN",
-            KeySource::Vault(crate::key_vault::Scope::Project(_)) => "vault:project:glm",
-            KeySource::Vault(crate::key_vault::Scope::Shared) => "vault:shared:glm",
+            KeySource::Env => "env:ANTHROPIC_AUTH_TOKEN".into(),
+            KeySource::Vault(Scope::Project(_)) => "vault:project:glm".into(),
+            KeySource::Vault(Scope::Shared) => "vault:shared:glm".into(),
+            KeySource::Vault(scope @ Scope::Named(_)) => {
+                format!("vault:named:glm:{}", scope.key_name().unwrap_or_default())
+            }
         }
+    }
+
+    /// The name of the key when the source is a named one.
+    pub fn key_name(&self) -> Option<&str> {
+        match self {
+            KeySource::Env => None,
+            KeySource::Vault(scope) => scope.key_name(),
+        }
+    }
+}
+
+/// The source a launch from the current directory would take the glm key from, or why it would
+/// stop (`key-which`). It is the launcher's own read, and the key is dropped here.
+pub fn glm_key_source() -> Result<KeySource, crate::key_vault::Blocked> {
+    match glm_token()? {
+        Some((_, source)) => Ok(source),
+        None => Err(glm_key_absent()),
+    }
+}
+
+/// The refusal of a launch that finds no glm key anywhere.
+fn glm_key_absent() -> crate::key_vault::Blocked {
+    crate::key_vault::Blocked {
+        code: "key_absent",
+        reason: format!("{GLM_TOKEN_VAR} is not set or is empty in this environment and the vault holds no glm key"),
+        next: "store it with `moai key-set glm` reading the value from stdin, or set the variable; the launcher never prints or stores the value".into(),
     }
 }
 
 /// The token and its source, in this order (#2393 S2, leader decision on the Issue):
 /// 1. the variable, when it holds a usable value (an empty or blank one does not hide the rest);
-/// 2. the encrypted vault's `glm` entry: the current project's folder, then `_shared`
-///    (decision 4 of Issue #2393 comment 6778671862) — an entry that is present but unsafe or
-///    does not decrypt stops the launch with its code instead of falling through, so a broken
-///    entry is not bypassed;
+/// 2. the encrypted vault's `glm` key in the order of [`crate::key_vault::read`]: the key bound
+///    to the project, the current project's entry, then `_shared` (decision 4 of Issue #2393
+///    comment 6778671862, SPEC-20261201-glm-key-modes) — a binding or an entry that is present
+///    but unsafe or does not decrypt stops the launch with its code instead of falling through,
+///    so a broken one is not bypassed;
 /// 3. with no vault entry, a legacy key file is not read (user decision, Issue #2393 comment
 ///    6778150969); its presence stops the launch with `legacy_key_only` and the way to move
 ///    the key, and the file is left as it is.
@@ -1017,16 +1048,15 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         }
     }
     let mut env_keys: Vec<&str> = Vec::new();
-    let mut key_source: Option<&str> = None;
+    let mut key_source: Option<String> = None;
     let argv = match r.host.as_str() {
         "glm" => {
             let shell = crate::glm_settings::Shell::host();
             let token_variable = match glm_token() {
                 Err(b) => return Err(blocked_line(&b)),
                 Ok(None) => {
-                    return Err(format!(
-                        "blocked: key_absent: {GLM_TOKEN_VAR} is not set or is empty in this environment and the vault holds no glm key (store it with `moai key-set glm` reading the value from stdin, or set the variable; the launcher never prints or stores the value)"
-                    ));
+                    let b = glm_key_absent();
+                    return Err(format!("blocked: {}: {} ({})", b.code, b.reason, b.next));
                 }
                 Ok(Some((_, source))) => {
                     key_source = Some(source.name());
