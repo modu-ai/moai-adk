@@ -525,11 +525,11 @@ fn fresh_texts(root: &Path) -> Result<Fresh, String> {
 
 /// The fenced code block a reading of lines is inside: its mark and the length of its opening.
 #[derive(Clone, Copy, Default)]
-struct Fence(Option<(char, usize)>);
+pub(crate) struct Fence(Option<(char, usize)>);
 
 impl Fence {
     /// Reads the next line; `true` when it is code: a fence line, or a line inside a block.
-    fn read(&mut self, line: &str) -> bool {
+    pub(crate) fn read(&mut self, line: &str) -> bool {
         let line = line.trim_start();
         let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'));
         // Both marks are one byte, so the run's length is also where the rest begins.
@@ -828,7 +828,7 @@ fn parse_picks(keep: &[String], hunks: &[Hunk]) -> Result<BTreeMap<usize, Destin
 
 /// `line` with every inline code span replaced by one backtick: a run of backticks through the
 /// next run of the same length. A run with no such partner is text.
-fn without_code_spans(line: &str) -> String {
+pub(crate) fn without_code_spans(line: &str) -> String {
     // (start, length) of each run of backticks.
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for (i, _) in line.match_indices('`') {
@@ -858,7 +858,7 @@ fn without_code_spans(line: &str) -> String {
 
 /// The path `target` names from the folder `base`, both relative to the project; `None` for an
 /// absolute or home path and for one that leaves the project.
-fn resolve(base: &str, target: &str) -> Option<String> {
+pub(crate) fn resolve(base: &str, target: &str) -> Option<String> {
     if target.starts_with(['/', '~']) {
         return None;
     }

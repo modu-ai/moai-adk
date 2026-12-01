@@ -34,7 +34,9 @@
 //! `AGENTS.md` is never written. A `CLAUDE.md` that already imports `AGENTS.md` is `unchanged`.
 //!
 //! [`picks`] puts the two kinds and the generation writer together as the picks `move`, `leave`
-//! and `remove-originals` of `moai update`. A receipt that an earlier build wrote for the retired
+//! and `remove-originals` of `moai update`. Where a CLAUDE file imports an original, `move` goes
+//! past that import: it copies each text its CLAUDE file does not hold whole and then removes the
+//! lines that hold only such imports (`imports`). A receipt that an earlier build wrote for the retired
 //! pick `import` (a `moai:merged-import` block holding one `@AGENTS.md` line, under the receipt
 //! prefix `agents-import-`) is still undone by [`revert_legacy_import`]; nothing writes one.
 
@@ -42,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
+mod imports;
 mod originals;
 pub mod picks;
 
@@ -465,11 +468,16 @@ fn imports_agents_md(text: &str) -> bool {
 }
 
 /// The plan's decision from the two files and the credential scan. Pure.
+///
+/// `past_import` is set only by the pick `move` of a project whose CLAUDE files import an
+/// original, which removes those lines after the text is in place: an import in the target is
+/// then no finished merge, and a text the target already holds whole is not copied again.
 fn decide_for(
     kind: Kind,
     agents: Option<&[u8]>,
     found: Found,
     suspects: &[(usize, &'static str)],
+    past_import: bool,
 ) -> Decision {
     let target = kind.target();
     let src = match found {
@@ -501,7 +509,7 @@ fn decide_for(
     let Ok(agents) = std::str::from_utf8(agents.unwrap_or_default()) else {
         return Decision::of("blocked", format!("{target} is not UTF-8 text"));
     };
-    if kind == Kind::Guidance && imports_agents_md(agents) {
+    if kind == Kind::Guidance && !past_import && imports_agents_md(agents) {
         return Decision::of(
             "unchanged",
             format!("{target} already reads {LEGACY_TARGET} through an @{LEGACY_TARGET} import"),
@@ -525,6 +533,9 @@ fn decide_for(
                 src.rel
             ),
         ),
+        Ok(None) if past_import && picks::holds_block(agents, &src.text) => {
+            Decision::of("unchanged", format!("{target} already holds this text"))
+        }
         Ok(None) if !suspects.is_empty() => Decision::of(
             "blocked",
             format!(
@@ -590,7 +601,7 @@ fn decide_for(
 
 #[cfg(test)]
 fn decide(agents: Option<&[u8]>, found: Found, suspects: &[(usize, &'static str)]) -> Decision {
-    decide_for(Kind::Local, agents, found, suspects)
+    decide_for(Kind::Local, agents, found, suspects, false)
 }
 
 /// What the personal file in place holds: text the user wrote, nothing, or MoAI's own text.
@@ -858,7 +869,7 @@ pub fn agents_md_state(root: &Path) -> AgentsMdState {
         _ => Vec::new(),
     };
     // A missing `CLAUDE.md` is the case that matters: the decision is what a create would do.
-    let decision = decide_for(Kind::Guidance, None, found, &suspects);
+    let decision = decide_for(Kind::Guidance, None, found, &suspects, false);
     match decision.action {
         "merge" => AgentsMdState::HasText,
         "none" => AgentsMdState::OnlyMoai,
@@ -1203,8 +1214,9 @@ fn merged_into_agents_md(root: &Path, source: &Source) -> Option<String> {
     })
 }
 
-/// The plan of one kind; a `held` one is blocked whatever the files say.
-fn plan_inner(kind: Kind, root: &Path, held: bool) -> Result<Inner> {
+/// The plan of one kind; a `held` one is blocked whatever the files say. `past_import`: see
+/// [`decide_for`].
+fn plan_inner(kind: Kind, root: &Path, held: bool, past_import: bool) -> Result<Inner> {
     let target = kind.target();
     // A target that cannot be read as a plain file (a link, a path through one) blocks the plan.
     let located = crate::apply::target(root, target).and_then(|p| crate::apply::read_opt(&p));
@@ -1223,7 +1235,13 @@ fn plan_inner(kind: Kind, root: &Path, held: bool) -> Result<Inner> {
     let mut decision = match target_error {
         _ if held => Decision::of("blocked", HELD_BY_CLAUDE_MD),
         Some(reason) => Decision::of("blocked", reason),
-        None => decide_for(kind, before.as_deref(), clone_found(&found), &suspects),
+        None => decide_for(
+            kind,
+            before.as_deref(),
+            clone_found(&found),
+            &suspects,
+            past_import,
+        ),
     };
     // Text an earlier generation merged into `AGENTS.md` is not merged a second time.
     if kind == Kind::Local && decision.action == "merge" {
@@ -1423,12 +1441,18 @@ fn held_by_claude_md(project: &Path) -> bool {
 
 /// The read-only preview of one kind. Writes nothing.
 pub fn plan_for(kind: Kind, project: &Path) -> Result<Value> {
-    preview_of(kind, project, held_by_claude_md(project))
+    preview_of(kind, project, held_by_claude_md(project), false).map(|(plan, _)| plan)
 }
 
-fn preview_of(kind: Kind, project: &Path, held: bool) -> Result<Value> {
+/// The preview of one kind and, when it merges, the bytes its target would hold afterwards.
+fn preview_of(
+    kind: Kind,
+    project: &Path,
+    held: bool,
+    past_import: bool,
+) -> Result<(Value, Option<Vec<u8>>)> {
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
-    plan_inner(kind, &root, held).map(|i| i.json)
+    plan_inner(kind, &root, held, past_import).map(|i| (i.json, i.new_agents))
 }
 
 /// The read-only preview of the personal-file move. Writes nothing.
@@ -1594,23 +1618,25 @@ pub fn apply_confirmed(
     if held_by_claude_md(project) {
         return Err(format!("{HELD_BY_CLAUDE_MD}; nothing was written"));
     }
-    merge_confirmed(kind, project, plan_digest, permission, confirmation)
+    merge_confirmed(kind, project, plan_digest, permission, confirmation, false)
 }
 
-/// The merge itself, for [`apply_confirmed`] and for the parts of a pick.
+/// The merge itself, for [`apply_confirmed`] and for the parts of a pick. `past_import`: see
+/// [`decide_for`]; it must be what the confirmed plan was made with.
 fn merge_confirmed(
     kind: Kind,
     project: &Path,
     plan_digest: &str,
     permission: &str,
     confirmation: Option<&str>,
+    past_import: bool,
 ) -> Result<Value> {
     let target = kind.target();
     if !crate::contract::permission_reference_ok(permission) {
         return Err("a permission reference is required; nothing was written".into());
     }
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
-    let inner = plan_inner(kind, &root, false)?;
+    let inner = plan_inner(kind, &root, false, past_import)?;
     if inner.json["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan; re-preview required".into());
     }
@@ -2061,6 +2087,36 @@ mod tests {
             _ => Vec::new(),
         };
         decide(agents.map(str::as_bytes), found, &suspects).action
+    }
+
+    /// Only the pick goes past an import, and only then is a text the target already holds whole
+    /// left uncopied; a merged block that is stale stays a conflict.
+    #[test]
+    fn only_a_pick_goes_past_an_import_and_it_never_copies_a_held_text_again() {
+        let decided = |target: &str, past_import: bool| {
+            decide_for(
+                Kind::Guidance,
+                Some(target.as_bytes()),
+                src("mine\n"),
+                &[],
+                past_import,
+            )
+            .action
+        };
+        let importing = "@AGENTS.md\n";
+        assert_eq!(decided(importing, false), "unchanged");
+        assert_eq!(decided(importing, true), "merge");
+        let held = "intro\nmine\n@AGENTS.md\n";
+        assert_eq!(decided(held, true), "unchanged");
+        // A part of a line is not the text.
+        assert_eq!(decided("mine and more\n", true), "merge");
+        // Without the flag a held text is merged as before.
+        assert_eq!(decided("intro\nmine\n", false), "merge");
+        let stale = format!(
+            "{}mine\n",
+            block_of_for(Kind::Guidance, &hex(b"old"), "old\n")
+        );
+        assert_eq!(decided(&stale, true), "conflict");
     }
 
     /// Credential-shaped text is built here, not written out, so no fixture in the source is

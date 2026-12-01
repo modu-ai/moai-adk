@@ -4,8 +4,10 @@
 //! - The plan reads each original and counts its text as found only when its CLAUDE file holds
 //!   that text whole (`CLAUDE.md` for `AGENTS.md`, `CLAUDE.local.md` for `AGENTS.local.md`). A plan
 //!   action `unchanged` of the text move is not "found": an earlier generation merged personal
-//!   text into `AGENTS.md`, which no CLAUDE file holds. A CLAUDE file that imports `@AGENTS.md` or
-//!   is a link holds no copy, so nothing is offered then.
+//!   text into `AGENTS.md`, which no CLAUDE file holds. While a CLAUDE file imports either original
+//!   (see `imports`; the word `@AGENTS.md` counts in any of them) nothing is offered, as a deletion
+//!   would leave the import pointing at nothing; a CLAUDE file that is a link or cannot be read
+//!   refuses it too.
 //! - The apply is all or nothing. It re-reads every original and compares its sha256 with the
 //!   plan, writes a private copy of each original into the receipt folder, saves the receipt,
 //!   compares again and only then deletes. A failure after the first deletion goes back through the
@@ -16,7 +18,8 @@
 //!
 //! Nothing here deletes a file outside the two original names.
 
-use super::picks::{digest_of, exists, holds_block, text_of, CLAUDE_FILES};
+use super::imports::{self, ORIGINALS};
+use super::picks::{digest_of, exists, holds_block, CLAUDE_FILES};
 use super::{
     content_of, create_private_dirs, find_block_for, find_guidance, imports_agents_md, plan_ignore,
     read_checked, remove_block, revert_ignore_file, write_private, Content, Found, IgnoreWrite,
@@ -159,10 +162,24 @@ fn plan_inner(root: &Path) -> Result<Plan> {
     if !exists(root, LEGACY_TARGET) && !exists(root, LOCAL) {
         return Err("no AGENTS.md and no AGENTS.local.md in this project".into());
     }
-    // A CLAUDE file that imports `@AGENTS.md` or links to it holds no copy of the text.
+    // An import of an original would point at nothing after the deletion, and a CLAUDE file that
+    // links to `AGENTS.md` holds no copy of the text.
     for rel in CLAUDE_FILES {
-        crate::apply::target(root, rel).map_err(|e| format!("{rel}: {e}"))?;
-        if text_of(root, rel).is_some_and(|t| imports_agents_md(&t)) {
+        let Some(bytes) = imports::claude_file(root, rel).map_err(|e| format!("{rel}: {e}"))?
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        if let Some(found) = imports::find(&text, rel, root, &ORIGINALS).first() {
+            return Err(format!(
+                "{rel} line {} imports {}, so no original is deleted; take the import out (the pick \
+                 move removes a line that holds nothing else) and preview again",
+                found.number,
+                found.originals.join(" and ")
+            ));
+        }
+        // The word guard refuses more than an import: the word in any CLAUDE file.
+        if imports_agents_md(&text) {
             return Err(format!(
                 "{rel} imports AGENTS.md, so no CLAUDE file holds a copy of its text"
             ));
@@ -270,12 +287,48 @@ pub(super) struct FileRecord {
     mode: u32,
 }
 
-/// What the receipt keeps of the `.gitignore` line the apply added.
+impl FileRecord {
+    /// The deleted original, by its project-relative name.
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// What a part of a pick receipt keeps of the `.gitignore` line it added.
 #[derive(Serialize, Deserialize, Clone)]
 pub(super) struct IgnoreRecord {
     existed: bool,
     before: Option<String>,
     after: String,
+}
+
+impl IgnoreRecord {
+    /// The record of `write`, with a private copy of the earlier file in the receipt folder `dir`.
+    pub(super) fn keep(dir: &Path, write: &IgnoreWrite) -> Result<IgnoreRecord> {
+        if let Some(before) = &write.before {
+            let keep = create_private_dirs(dir, &["before"])?;
+            write_private(&keep.join(GITIGNORE), before)?;
+        }
+        Ok(IgnoreRecord {
+            existed: write.before.is_some(),
+            before: write.before.as_deref().map(crate::digest),
+            after: crate::digest(&write.new_bytes),
+        })
+    }
+
+    /// Takes the line back. A `.gitignore` that changed since is left as it is without a word, like
+    /// the receipts of the text merges; only a receipt that cannot be read is an error.
+    pub(super) fn revert(&self, root: &Path, dir: &Path) -> Result<()> {
+        revert_ignore_file(
+            root,
+            dir,
+            GITIGNORE,
+            self.existed,
+            self.before.as_deref(),
+            Some(&self.after),
+        )
+        .map(|_| ())
+    }
 }
 
 /// Compares every original with the plan, all before any is touched: a link, a file that is not
@@ -309,10 +362,11 @@ pub(super) fn stage(
     for row in &plan.rows {
         write_private(&copies.join(row.rel), &row.bytes)?;
     }
-    if let Some(Some(before)) = plan.ignore.as_ref().map(|g| g.before.as_ref()) {
-        let keep = create_private_dirs(dir, &["before"])?;
-        write_private(&keep.join(GITIGNORE), before)?;
-    }
+    let ignore = plan
+        .ignore
+        .as_ref()
+        .map(|write| IgnoreRecord::keep(dir, write))
+        .transpose()?;
     let files = plan
         .rows
         .iter()
@@ -323,11 +377,6 @@ pub(super) fn stage(
             mode: r.mode,
         })
         .collect();
-    let ignore = plan.ignore.as_ref().map(|g| IgnoreRecord {
-        existed: g.before.is_some(),
-        before: g.before.as_deref().map(crate::digest),
-        after: crate::digest(&g.new_bytes),
-    });
     Ok((files, ignore))
 }
 
@@ -413,21 +462,10 @@ pub(super) fn revert(
             })),
         }
     }
-    if let Some(g) = ignore {
-        // A `.gitignore` that changed since is left as it is without a word, like the receipts of
-        // the text merges; only a receipt that cannot be read is named.
-        if let Err(reason) = revert_ignore_file(
-            root,
-            dir,
-            GITIGNORE,
-            g.existed,
-            g.before.as_deref(),
-            Some(&g.after),
-        ) {
-            kept.push(json!({
-                "part": PART, "path": GITIGNORE, "receipt": receipt_id, "reason": reason,
-            }));
-        }
+    if let Some(Err(reason)) = ignore.map(|g| g.revert(root, dir)) {
+        kept.push(json!({
+            "part": PART, "path": GITIGNORE, "receipt": receipt_id, "reason": reason,
+        }));
     }
     (writes, kept)
 }

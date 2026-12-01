@@ -100,6 +100,7 @@ approval:
 - write: `tests/claude_md_picks_cli.rs`
 - write: `tests/project_update_claude_md_cli.rs`
 - write: `tests/claude_md_layout_scan.rs`
+- write: `tests/home_env_readers.rs`
 - write: `docs/guide/_inbox/SPEC-20261201-agents-only-move.md`
 - write: `skills/moai/references/source-manifest.json` — 공유 파일이라 card line-lease 로 해시 줄만 써요.
 - read-only: `src/agents.rs`

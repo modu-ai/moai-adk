@@ -746,7 +746,7 @@ fn shadow_is_silent_for_an_importing_file_a_link_and_a_settled_project() {
     let said = warnings(&fx.picks_step());
     assert!(!said.contains("CLAUDE.local.md"), "{said}");
 
-    // A settled project: the file imports, or already holds the text.
+    // A CLAUDE.md that imports the text, or already holds it, hides nothing.
     for claude in [
         "Notes\n@AGENTS.md\n",
         "Intro\n\n# Team rules\n\nWrite tests first.\n",
@@ -791,17 +791,28 @@ fn settled_move_adds_the_ignore_rule_in_the_same_apply() {
     );
 }
 
+/// An import of an original is no finished move: the user is offered `move`, which removes the
+/// line, or `leave` (SPEC-20261201-agents-only-move REQ-8).
 #[test]
-fn settled_project_with_the_import_line_is_offered_no_pick() {
+fn settled_project_with_the_import_line_is_offered_move_and_leave() {
     let fx = Fx::new();
     fx.write("AGENTS.md", AGENTS);
     fx.write("AGENTS.local.md", LOCAL);
     fx.write("CLAUDE.md", "# Mine\n\n@AGENTS.md\n");
     fx.ready();
     let picks = fx.picks_step();
-    assert_eq!(picks["state"], "unchanged", "{picks}");
-    assert!(choice_ids(&picks).is_empty(), "{picks}");
+    assert_eq!(picks["state"], "needs_decision", "{picks}");
+    assert_eq!(choice_ids(&picks), PICKS, "{picks}");
     assert!(picks["apply"].is_null());
+    let moved = choice(&picks, "move");
+    let part = moved["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["part"] == "import-lines")
+        .unwrap_or_else(|| panic!("no import-lines part: {moved}"));
+    assert_eq!(part["files"][0]["path"], "CLAUDE.md", "{moved}");
+    assert_eq!(part["files"][0]["lines"][0]["line"], json!(3), "{moved}");
 }
 
 /// Once the text is copied, the step offers the one pick `remove-originals` and nothing else; the
