@@ -1,0 +1,138 @@
+---
+id: SPEC-20261201-docs-content-v4
+title: "릴리스 직전 문서 완성: 사이트 25쪽 4개 언어 본문, Pele 다이어그램, 터미널 코드 블록, 웹폰트, README 4개와 CONTRIBUTING"
+status: draft
+revision: 1
+created: 2026-12-01
+---
+
+# 릴리스 직전 문서 완성: 사이트 25쪽 4개 언어 본문, Pele 다이어그램, 터미널 코드 블록, 웹폰트, README 4개와 CONTRIBUTING
+
+## Intent
+
+사용자 지시 2026-12-01(카드 노트 12013에 원문 그대로): "agent-ruth 에이전트에 온라인 문서와 모든 문서 작업을 배차 시켜서 진행해라. 상세하게 내용을 작성을 하고 mermaid + pele로 이해가 쉽도록 해야한다. 코드는 맥os 터미널 스타일로 복사 기능이 추가가 되어야 하고 영어, 한국어는 pretendard, 나머지 언어는 Noto 구글 폰트로 모두 웹폰트로 처리"
+
+C-601(카드 기준 13개 중 9~13이 이번 지시)의 본문 작성이에요. 하네스(SPEC-20261201-docs-harness-v4)가 만든 문서 사이트(25쪽 × 4개 언어의 틀 페이지)와 README 틀에 실제 내용을 채우고, README 4개와 CONTRIBUTING.md를 릴리스 tip에 맞춰요. C-16(README·CONTRIBUTING·커뮤니티 파일)을 이 카드로 접는 건 리더 결정(노트 12013)이에요. 쪽별 설계는 하네스 SPEC의 `ia.md`와 D-3을 그대로 따르고, 새로 읽은 조사는 같은 폴더 `research.md`에 있어요.
+
+## Docs
+
+착지한 뒤 사용자가 읽는 내용이에요. 문서 사이트의 모든 쪽(4개 언어)에 실제 본문이 들어가고, 개념과 흐름은 Pele가 그린 Mermaid 다이어그램(라이트·다크 테마를 따르는 SVG)으로 보여요. 코드 블록은 점 세 개 제목줄의 macOS 터미널 창 모양에 복사 버튼이 있어요. 영어·한국어 쪽은 Pretendard, 일본어 쪽은 Noto Sans JP, 중국어 쪽은 Noto Sans SC 웹폰트로 보여요. README 네 개와 CONTRIBUTING.md는 릴리스 tip의 실제 동작(지원 host Claude Code와 GLM, Rust 전용 검사)을 말해요.
+
+## Interview
+
+아래 답은 리더 기본안이에요. 사용자가 아직 고르지 않았고, 리더가 질문 도구로 물어본 뒤 승인하면 이 카드의 구현이 시작돼요.
+
+- Q1: Pele를 사이트에 어떻게 연결하나요? → A: "빌드할 때 SVG로 넣기 (추천)" (선택지 글: Astro remark 단계에서 mermaid 펜스를 Pele `render()`로 SVG로 바꿔요. 클라이언트 JS가 없고 테마 색은 CSS 변수라 라이트·다크가 바로 따라가요. 펜스가 렌더에 실패하면 빌드가 실패해요. 대안은 브라우저 `mount()` 방식이에요.)
+- Q2: 코드 블록 스타일은요? → A: "모든 코드 블록을 macOS 터미널 창으로 (추천)" (선택지 글: 명령뿐 아니라 JSON·TOML 예시도 점 세 개 제목줄과 복사 버튼을 얻어요. 지시 문안("코드는 맥os 터미널 스타일로 복사 기능")을 그대로 옮긴 기본안이에요. 대안은 Expressive Code 기본값(셸 명령만 터미널 창, 파일 내용은 파일 이름 제목의 에디터 창)이에요.)
+- Q3: 웹폰트는 어디서 가져오나요? → A: "CDN (추천)" (선택지 글: Pretendard v1.3.9는 jsDelivr CSS, Noto Sans JP·SC는 Google Fonts css2, `display=swap`. 지시의 "모두 웹폰트" 그대로예요. 저장소에 글꼴 파일을 넣는 자체 호스팅이 대안이에요.)
+- Q4: README의 설치·첫 실행 명령은 어디까지 실측하나요? → A: "안전한 명령만 임시 프로젝트에서 실측 (추천)" (선택지 글: 읽기 전용 명령과 `--dry-run`이 있는 명령은 임시 프로젝트에서 돌려요. 설치 스크립트나 `moai update`처럼 HOME과 호스트 설정을 쓰는 명령은 위험 경로라 돌리지 않고, 도움말과 스크립트 내용 대조로 확인하고 not_run으로 남겨요. 카드 기준 1의 "각 명령을 임시 프로젝트에서 실행"을 그대로 요구하면 이 경계를 사용자가 정해야 해요.)
+- Q5: 다이어그램의 글은요? → A: "쪽 언어로 (추천)" (영어 쪽 다이어그램 라벨은 영어, 한국어 쪽은 한국어처럼 각 언어가 자기 문장을 가져요.)
+- Q6: 나머지 기본안 묶음은 그대로 두나요? → A: "모두 기본안 (추천)" (쪽 수와 사이드바는 하네스 IA 25쪽 그대로, 문서 표기는 지원 host Claude Code와 GLM만(2026-11-21 Codex 철회), C-657 이름 키는 랜딩 뒤에 더하기, docs/ 아래 공유 파일은 쓰지 않기, SUPPORT·SECURITY·CODE_OF_CONDUCT는 스코프 밖이라 읽기 검토만 하고 어긋나면 노트.)
+
+## Non-goals
+
+- 사이트 배포, 도메인, CDN·호스팅 설정, 푸시(사용자 선택 대기, 노트 12013).
+- 새 Rust 코드·Rust 테스트 파일. 명령 대조 검사는 커밋된 테스트가 아니라 SPEC의 verify 명령으로 돌려요.
+- `docs/` 아래 파일(공유 파일이 있어 리더가 스코프에서 뺐어요). 어긋나면 노트로 말해요.
+- C-657(GLM 이름 키)의 본문. C-657 랜딩 뒤에 더해요.
+- npm 패키지 `pele` 외의 새 의존성.
+- `SUPPORT.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` 본문 수정(스코프 밖). 읽기 검토만 하고 어긋나면 카드 노트로 남겨요.
+- 카드 기준 13의 "모든 릴리스 카드가 착지한 뒤 릴리스 tip에서 다시 확인"과 기준 4의 "사용자가 최종 미리보기를 읽고 go". 이 SPEC 구현 뒤에도 남아요.
+
+## Requirements
+
+- REQ-1: Every page of the information architecture in all four languages shall carry complete body text written from the release tip's real behaviour.
+- REQ-2 (REQ-1): IF a page or a README names a `moai` subcommand in an inline code span or on a bare line, THEN that subcommand shall be one the release tip's `moai help --all` lists.
+- REQ-3 (REQ-1): Concepts and flows shall carry Mermaid diagrams rendered by Pele 1.13.0 at build time into inline SVG that follows the light and dark themes through its CSS variables.
+- REQ-4 (REQ-3): IF a Mermaid source fails to render, THEN the site build shall fail.
+- REQ-5 (REQ-1): Every code block of the site shall render as a macOS terminal window (title bar with three dots) with a working copy-to-clipboard button, in all four languages.
+- REQ-6 (REQ-1): The English and Korean pages shall render their text with the Pretendard web font, the Japanese pages with the Noto Sans JP web font, and the Chinese pages with the Noto Sans SC web font, each loaded from its CDN.
+- REQ-7 (REQ-6): A check on a built page shall record the computed font family per language.
+- REQ-8 (REQ-1): Each term shall get a one-line gloss where it first appears.
+- REQ-9 (REQ-1): A diagram shall come before the paragraph that needs it.
+- REQ-10 (REQ-1): The Korean pages shall use the words developers actually say.
+- REQ-11 (REQ-1): NeXT shall be explained as the user named it: New, engineering, eXperience, Together.
+- REQ-12 (REQ-1): The documents shall describe only shipped behaviour and names of the release tip.
+- REQ-13 (REQ-12): IF a named thing is not landed at the release tip, THEN the documents shall carry the shipped name and behaviour and mark it as planned or leave it out.
+- REQ-14 (REQ-1): The keys-and-models page shall be written from card note 11984.
+- REQ-15 (REQ-14): Named keys shall be added only after C-657 lands.
+- REQ-16: The four READMEs shall keep the section frame and the language links that `moai docs-sync` checks.
+- REQ-17 (REQ-16): The four READMEs shall describe the release tip with the supported hosts Claude Code and GLM only, the Rust-only contributor check set, and the platforms that `SPEC-20261117-supported-platforms` decided.
+- REQ-18 (REQ-16): The four READMEs shall keep the sentences that the repository tests pin.
+- REQ-19: CONTRIBUTING.md shall describe the release tip's development setup and check set with the exact commands a contributor runs.
+- REQ-20 (REQ-19): The contributor check set in CONTRIBUTING.md shall name no Python step.
+- REQ-21 (REQ-1): The site build shall pass locally.
+- REQ-22 (REQ-21): `moai docs-sync` shall answer PASS with every translation fresh after the content is written.
+
+## Acceptance
+
+Node 명령은 nvm의 v24(`~/.nvm/versions/node/v24.22.1`)를 그 명령에만 `PATH`로 넣어 돌려요(하네스와 같은 방식). `cargo run --locked --offline --bin moai` 형태의 verify는 워크트리 루트에서 돌려요.
+
+- AC-1: the SPEC passes the check. · verify: `moai spec check SPEC-20261201-docs-content-v4 --project .`
+- AC-2: the user approved this SPEC before implementation. · manual: 승인 블록의 digest가 `moai spec show SPEC-20261201-docs-content-v4 --project .`의 `approval_digest`와 같고, 첫 구현 커밋이 승인 커밋보다 오래되지 않아요.
+- AC-3 (REQ-21): the install from the lockfile and the build pass. · verify: `npm ci --prefix docs-site --cache "$PWD/target/npm-cache"` 뒤 `npm run --prefix docs-site build` (둘 다 exit 0; 빌드 출력의 페이지 수를 인용해요)
+- AC-4 (REQ-1): no page carries a placeholder sentence. · verify: `grep -rlE "still to be written|작성 예정|これから執筆|尚待编写" docs-site/src/content/docs | wc -l | grep -qx ' *0'`
+- AC-5 (REQ-2): every `moai <subcommand>` named in the site content and the five root documents (inline code spans and bare lines) is a command the tip's help lists. · verify: 아래 세 명령을 순서대로 워크트리 루트에서 돌려 마지막 줄이 `0`인지 봐요.
+
+```sh
+grep -rhoE '(^|`)moai [a-z][a-z-]+' docs-site/src/content README.md README.ko.md README.ja.md README.zh.md CONTRIBUTING.md | sed 's/.*moai //' | sort -u > target/agent-ruth/doc-commands.txt
+cargo run --locked --offline --bin moai -- help --all | grep -E '^  [a-z]' | awk '{print $1}' | sort -u > target/agent-ruth/cmd-names.txt
+comm -23 target/agent-ruth/doc-commands.txt target/agent-ruth/cmd-names.txt | tee target/agent-ruth/doc-commands-missing.txt | wc -l | grep -qx ' *0'
+```
+- AC-6 (REQ-3): the built pages carry Pele-rendered diagrams and no raw mermaid fences remain. · verify: `grep -rlF 'class="pele' docs-site/dist --include='*.html' | wc -l` (다이어그램이 있는 쪽 수를 인용)과 `grep -rlF 'class="language-mermaid' docs-site/dist --include='*.html' | wc -l | grep -qx ' *0'` (패턴은 첫 빌드의 실제 마크업으로 확정하고 그대로 기록해요)
+- AC-7 (REQ-4): a broken Mermaid source fails the build. · manual: 커밋 뒤 사본에서 일부러 잘못된 다이어그램 하나를 넣어 `npm run --prefix docs-site build`가 0이 아닌 종료로 끝나는 것을 기록하고 사본을 버려요.
+- AC-8 (REQ-5): the built code blocks carry the terminal frame (three-dot title bar) and the copy button in all four languages. · verify: `grep -rlE 'Copy to clipboard' docs-site/dist --include='*.html' | wc -l` (복사 버튼이 있는 HTML 수를 인용)과 `grep -rF 'terminalTitlebarDotsOpacity' docs-site/dist/_astro | wc -l` (프레임 스타일이 들어간 CSS를 인용); 눈 확인은 AC-11과 함께해요.
+- AC-9 (REQ-6): the built pages link the web fonts. · verify: `grep -rlF 'fonts.googleapis.com/css2' docs-site/dist --include='*.html' | wc -l`와 `grep -rlF 'pretendard' docs-site/dist/_astro | wc -l` (ja·zh·en·ko 각 대표 쪽 하나씩이 두 목록에 속하는지 기록)
+- AC-10 (REQ-7): the computed font family is recorded per language from the built site. · manual: `npm run --prefix docs-site preview` 뒤 브라우저에서 `en`, `ko`, `ja`, `zh` 대표 쪽의 본문 요소 하나씩 `getComputedStyle`으로 읽어 첫 글꼴(Pretendard / Pretendard / Noto Sans JP / Noto Sans SC)을 기록해요.
+- AC-11 (REQ-3, REQ-5, REQ-8, REQ-10): a browser pass records the new elements read well. · manual: 라이트·다크에서 375px와 1280px로 다이어그램·코드 블록·한국어 문장을 봐요. 다이어그램이 테마색을 따르는지, 코드 블록 복사 버튼이 동작하는지(눌러서 클립보드 확인), 넘침이 없는지 기록해요. 스크린샷 경로를 남겨요.
+- AC-12 (REQ-16): the four READMEs pass the frame and link check. · verify: `cargo run --locked --offline --bin moai -- docs-sync --project . | jq -e '.result.result=="PASS" and .result.readmes.files==4 and (.result.readmes.problems|length)==0'`
+- AC-13 (REQ-18): the README sentences the tests pin still hold. · verify: `cargo nextest run --locked --offline --test docs_installer_paths --test host_small_fixes_cli`와 `cargo nextest run --locked --offline --bin moai -E 'test(card_ledger_wording_readme_says_cards_and_keeps_the_gate)'`
+- AC-14 (REQ-17, REQ-19): the README install and first-run commands that are safe read-only ran in a temp project. · manual: 임시 폴더에서 `git init` 뒤 `target/debug/moai --version`, `--help`, `moai cc --dry-run` 등을 돌린 출력과, HOME을 쓰거나 호스트를 시작하는 명령(설치 스크립트, `moai update`, `moai cc` 실제 기동)을 not_run으로 기록한 목록을 인용해요.
+- AC-15 (REQ-22): the real tree passes docs-sync after the content is written. · verify: `cargo run --locked --offline --bin moai -- docs-sync --project . | jq -e '.result.pages.fresh==75 and .result.pages.stale==0 and .result.pages.missing==0'`
+- AC-16 (REQ-10): a four-language spot read is recorded. · manual: 각 언어 대표 쪽 세 개씩 읽고 외국어 잔여물·사전식 번역·첫 등장 용어 풀이를 기록해요. 한국어는 개발자 말투(테스트, 브랜치, 워크트리)를 확인해요.
+- AC-17 (REQ-13): the planned-only items are marked. · manual: C-657 이름 키와 사이트 게시가 문서에서 어떻게 표기됐는지(빠졌는지, planned 표기인지) 인용해요.
+- AC-18: the remaining release steps stay named. · manual: 카드 기준 13(릴리스 tip 재확인)과 기준 4(사용자 go)가 open으로 남는 것을 카드 상태로 보여요.
+
+## Scope
+
+- write: `.moai/specs/SPEC-20261201-docs-content-v4/**`
+- write: `docs-site/**` (콘텐츠, `src/styles/moai.css`, `astro.config.mjs`, `package.json`과 `package-lock.json`은 `pele` 추가뿐)
+- write: `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md`, `CONTRIBUTING.md`
+- read-only: `docs/**`, `skills/moai/**`, `src/**`, `tests/**`, `install/**`, `LICENSE`
+- forbidden: `.github/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, 사용자의 실제 HOME과 설정, 배포와 푸시
+
+## Plan
+
+1. 베이스라인: nvm Node 24 PATH로 `npm ci` → `npm run --prefix docs-site build`(101쪽 빌드 확인). 카드에 빌드 기록.
+2. 사이트 조각(승인 커밋 뒤에만): `pele` 의존성 추가 → remark 통합(mermaid 펜스 → Pele SVG, 실패 시 빌드 실패) → `moai.css` 웹폰트 임포트와 언어별 스택 → Expressive Code 설정(모든 블록 터미널 프레임, 복사 버튼) → 빌드하고 마크업 확인, AC-6·AC-8·AC-9의 grep 패턴을 실제 출력으로 확정.
+3. 영어 25쪽 본문: 소스는 `ia.md`(쪽별 목적·명령), `moai docs-collect` 22블록, 카드 노트 11984, `skills/moai/references/flows/next-flow.md`, tip `moai help --all`(골든 파일과 대조済), 필요하면 코드. 쪽마다 명령 이름을 help와 대조한 기록을 `target/agent-ruth/`에 남겨요.
+4. 번역 세 언어: 영어를 옮기되 각 언어 개발자 말투로. 쪽마다 `moai docs-stamp`를 돌리고 `moai docs-sync` PASS를 확인해요.
+5. README 4개 + CONTRIBUTING.md: 테스트가 잠근 문장과 절 구조·언어 링크를 유지하면서 Codex 표기 제거, Rust 전용 검사 세트, 지원 플랫폼 문장을 tip에 맞춰요. 잠긴 문장이 tip과 어긋나면 고치지 않고 카드 노트로 남겨요.
+6. 검사와 증거: AC-3~AC-17을 워크트리에서 돌려 기록, 브라우저 QA(AC-10·AC-11·AC-16), 커밋(`moai trailers`), `cargo fmt --all` 후 `moai check affected --card`, READY 노트.
+7. 남김: 카드 기준 13(릴리스 tip 재확인 절차: 다른 릴리스 카드가 모두 착지한 뒤 tip에서 docs-sync PASS와 README 명령 대조를 다시 돌림)과 기준 4(사용자 go)를 open으로 두고 READY에 남은 것으로 적어요.
+
+## Risks
+
+- Pele의 빌드 타임 연결(remark)은 문서화된 기능이 아니라 이 SPEC의 설계예요. `render()`가 Node에서 돌아가는지는 첫 빌드에서 확인하고, 안 되면 `pele/lazy`의 `renderAsync`로 바꿔요(research.md의 미검증 표시).
+- `docs-site/.npmrc`의 `ignore-scripts=true`라 pele의 설치 스크립트는 돌지 않아요. pele가 의존성 0개라 영향이 없을 것으로 보지만(홈페이지 문구) 미확인이에요.
+- 새 npm 의존성(`pele`)은 공급망 추가예요. 버전을 정확히 고정하고 lockfile을 커밋해요. 승인(AC-2)이 이 추가를 포함해요.
+- README의 잠긴 문장이 tip과 어긋나면(예: Codex 문장을 잠근 테스트가 있다면) 그 문장은 이 카드가 못 고쳐요. 테스트 소유를 노트로 남기고 랜딩 검토에 맡겨요.
+- 카드 기준 1의 "각 명령을 임시 프로젝트에서 실행"은 HOME을 쓰거나 호스트를 시작하는 명령에는 그대로 못 써요(Q4 기본안의 경계). 사용자가 전부 실측을 원하면 별도 승인이 필요해요.
+- 번역 75쪽과 README 3개 번역은 원어민 검토를 받지 않아요(하네스와 같은 위험).
+- 웹폰트는 CDN 의존이라 방문자 네트워크에 따라 늦게 떠요(빌드에는 영향 없음). `display=swap`으로 쓰는 동안 대체 글꼴이 잠깐 보여요.
+- 다이어그램을 쪽마다 4개 언어로 유지하면 고칠 때 네 곳을 고쳐요. docs-sync는 blob으로만 낡음을 보므로 다이어그램 문장의 번역 어긋남은 잡지 못해요.
+- EC의 "모든 블록 터미널 프레임"은 옵션 한 개가 아니라 remark/meta로 넣어요. Starlight 0.43.2가 펜스 meta를 EC에 그대로 넘기는지 첫 빌드에서 확인해요.
+- 콘텐츠가 커지면 Pagefind 색인과 빌드 시간이 늘어요. 빌드 시간을 기록해요.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | Pele 연결은 ①(기본) 빌드 때 remark로 SVG 인라인 ② 브라우저 `mount()` | 사용자 지시 "mermaid + pele"; 빌드 타임이 클라이언트 JS 없고 테마가 CSS 변수로 따라와요(pele.run, 2026-12-01) | astro 설정과 의존성 되돌리기 |
+| D-2 | 코드 블록은 ①(기본) 모든 블록 macOS 터미널 창+복사 버튼 ② EC 기본(셸만 터미널, 파일은 에디터 창) | 사용자 지시 "코드는 맥os 터미널 스타일로 복사 기능"; 카드 기준 11의 문안도 "Every code block"이에요 | EC 설정 되돌리기 |
+| D-3 | 웹폰트는 ①(기본) CDN(jsDelivr Pretendard v1.3.9 + Google Fonts Noto Sans JP·SC) ② 자체 호스팅 | 사용자 지시 "모두 웹폰트로 처리" | CSS 임포트 되돌리기 |
+| D-4 | README 명령 실측은 ①(기본) 안전한 읽기 전용만, HOME·호스트 시작 명령은 `--dry-run`·help 대조 ② 임시 HOME까지 실측 | HOME 쓰기와 호스트 기동은 위험 경로(프로젝트 CLAUDE.md 보존 경계) | 증거 노트 |
+| D-5 | 다이어그램 텍스트는 쪽 언어로 써요 | 카드 기준 7(쉬운 읽기)과 기준 10 | 해당 번역 되돌리기 |
+| D-6 | 문서 표기: 지원 host는 Claude Code(론처로 GLM)만. Codex 문장은 없애요 | 사용자 결정 2026-11-21(SPEC-20261121-remove-codex-support); `docs/host-support-matrix.md` 83행과 tip의 `moai codex` 거절 문구 | 해당 본문 되돌리기 |
+| D-7 | C-657의 이름 키는 이 SPEC에 없고, C-657 랜딩 뒤 이 카드에서 더해요 | 카드 노트 11984·12013 | 해당 없음 |
+| D-8 | 쪽 수와 정보 구조는 하네스 IA 25쪽 그대로. 새 쪽을 만들지 않아요 | 하네스 D-3; 사용자 선택(노트 11853) "하네스와 구조는 지금" | 쪽 추가는 SPEC 개정 |
