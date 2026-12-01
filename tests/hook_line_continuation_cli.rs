@@ -1,13 +1,17 @@
-//! SPEC-20261201-force-push-line-continuation: a command split by a backslash-newline gets the
-//! answer the same command gets on one line, because the shell runs the same command. Every case
-//! runs the real binary (`hook-dispatch --host claude --event tool-preflight`) against a
+//! SPEC-20261201-force-push-line-continuation: a command split by a backslash-newline gets at
+//! least the answer the same command gets on one line, because the shell runs the same command,
+//! and never a weaker answer than before this SPEC. Every case runs the real binary
+//! (`hook-dispatch --host claude --event tool-preflight`, and `claim-verify --hook`) against a
 //! temporary world: a primary checkout on the integration branch and the session's own linked
 //! worktree, under a temporary HOME in this crate's `target/` folder (the system temporary folder
-//! is a boundary root of the bypass judgment). No judged command is ever executed: the hook only
-//! reads the text.
+//! is a boundary root of the bypass judgment). No judged command is ever executed: the hooks only
+//! read the text.
 #![cfg(unix)]
 mod common;
 
+use moai_cli::claim_verify::hook_cli;
+use moai_cli::forge::policy::SystemClock;
+use moai_cli::forge::transport::RecordedTransport;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -103,20 +107,82 @@ const OTHERS: [(&str, &str); 19] = [
     ("git reset --hard", "git reset \\\n--hard"),
     ("git clean -fd", "git clean \\\n-fd"),
 ];
-/// Whether the preflight answers each line: a backslash-newline in single quotes stays in the
-/// word, an escaped backslash does not continue the line, a plain newline starts the next
-/// command, and a continued harmless command stays allowed.
-const KEPT: [(&str, bool); 4] = [
-    ("git push '--for\\\nce' origin feature", false),
-    ("echo a\\\\\ngit push -f origin feature", true),
-    ("git status\ngit push -f origin feature", true),
-    ("git status \\\n--short", false),
+/// The decisions of the default mode and of the permission bypass, the same as before this SPEC:
+/// a backslash-newline in single quotes stays in the word, an escaped backslash does not
+/// continue the line, a plain newline starts the next command, and a continued harmless command
+/// stays allowed.
+const KEPT: [(&str, &str, &str); 4] = [
+    ("git push '--for\\\nce' origin feature", "allow", "allow"),
+    ("echo a\\\\\ngit push -f origin feature", "ask", "deny"),
+    ("git status\ngit push -f origin feature", "ask", "deny"),
+    ("git status \\\n--short", "allow", "allow"),
+];
+
+/// Lines of a split command and the same command on one line, with the decisions of both modes.
+/// The reading that keeps comments unjoined cannot rule a comment out here: after a closing
+/// backtick, and in double quotes that hold a substitution and a `#`.
+const UNSURE: [(&str, &str, &str, &str); 4] = [
+    (
+        "echo `x`#; git clean -fd",
+        "echo `x`#; git clean \\\n-fd",
+        "ask",
+        "ask",
+    ),
+    (
+        "echo `x`#; git push -f origin feature",
+        "echo `x`#; git push \\\n-f origin feature",
+        "ask",
+        "deny",
+    ),
+    (
+        "eval \"echo ' #' $(true); git clean -fd\"",
+        "eval \"echo ' #' $(true); git clean \\\n-fd\"",
+        "ask",
+        "deny",
+    ),
+    (
+        "eval \"echo ' #' `true`; git push -f origin feature\"",
+        "eval \"echo ' #' `true`; git push \\\n-f origin feature\"",
+        "ask",
+        "deny",
+    ),
+];
+
+/// Lines that only one of the readings judges this strongly, with the decisions of both modes.
+const STRONGEST: [(&str, &str, &str); 10] = [
+    // Only the earlier reading sees the command after the shell keyword.
+    ("eval \"if true; then \\\nrm -rf /; fi\"", "deny", "deny"),
+    (
+        "bash -c \"if true; then \\\ngit push -f origin main; fi\"",
+        "deny",
+        "deny",
+    ),
+    (
+        "bash -c \"if true; then \\\ngit push -f origin feature; fi\"",
+        "ask",
+        "deny",
+    ),
+    // Only the earlier reading misses `-n`, so a preview split from its flag stays asked.
+    ("git clean -fd \\\n-n", "ask", "ask"),
+    ("git clean -fd \\\n--dry-run", "ask", "ask"),
+    // Only the joining reading asks when a quote opens in a comment and runs past its end.
+    ("true # '\n'\ngit clean \\\n-fd", "ask", "deny"),
+    ("true # \"\n\"\ngit clean \\\n-fd", "ask", "deny"),
+    ("true # \"\\\n\"\ngit clean \\\n-fd", "ask", "deny"),
+    // Only the comment-keeping reading finds the command split again after a comment.
+    (
+        "eval true # \\\ngit push \\\n-f origin feature",
+        "ask",
+        "deny",
+    ),
+    // The earlier reading misses a script in single quotes that its own shell joins.
+    ("bash -c 'git push \\\n-f origin main'", "deny", "deny"),
 ];
 
 /// Lines where the backslash-newline stands in a comment, which the shell does not continue,
 /// each with the decision of the default mode and of the permission bypass. These are the
 /// decisions the same lines got before this SPEC.
-const COMMENTED: [(&str, &str, &str); 22] = [
+const COMMENTED: [(&str, &str, &str); 19] = [
     // The shell sees a comment where a reader that follows quotes loses its place: after a
     // `$'...'` word with an escaped quote, or after a quote inside a substitution.
     ("git clean -fd -e $'\\'' # ' \\\n-n", "ask", "ask"),
@@ -140,10 +206,6 @@ const COMMENTED: [(&str, &str, &str); 22] = [
     ),
     // A `#` directly after an unquoted redirection sign starts a comment.
     ("git clean -fd >#x \\\n-n", "ask", "ask"),
-    // A quote that opens in a comment and runs past its end leaves every later line as before.
-    ("true # '\n'\ngit clean \\\n-fd", "allow", "deny"),
-    ("true # \"\n\"\ngit clean \\\n-fd", "allow", "deny"),
-    ("true # \"\\\n\"\ngit clean \\\n-fd", "allow", "deny"),
     // A comment inside a backtick substitution in double quotes.
     ("eval \"`# \\\ngit push -f origin feature`\"", "ask", "deny"),
     // The second reading of `eval` finds the command after the newline.
@@ -298,6 +360,56 @@ impl World {
         let text = |key: &str| inner[key].as_str().unwrap_or_default().to_owned();
         (text("permissionDecision"), text("permissionDecisionReason"))
     }
+
+    /// The claim hook's input for one Bash command in `cwd`.
+    fn claim_input(cwd: &Path, command: &str) -> Vec<u8> {
+        json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+            "cwd": cwd,
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    /// One `claim-verify --hook` call in the session's worktree: exit code and stderr. No line
+    /// judged here reaches a GitHub read.
+    fn claim(&self, command: &str) -> (i32, String) {
+        let mut child = Command::new(common::MOAI_BIN)
+            .args(["claim-verify", self.own.to_str().unwrap(), "--hook"])
+            .current_dir(&self.own)
+            .env("HOME", &self.home)
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .env_remove("MOAI_FORGE_GH_BIN")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        common::feed_stdin(&mut child, &Self::claim_input(&self.own, command));
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code().unwrap(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// The `would_block` lines of the direct-merge rule, in the engine log of the project
+    /// folder or of its HOME folder.
+    fn merge_blocks(&self) -> usize {
+        let logs = [
+            moai_cli::state_root::path(&self.own, "receipts/hook-engine.jsonl"),
+            moai_cli::home_root::path(&self.home).join("projects/demo/receipts/hook-engine.jsonl"),
+        ];
+        logs.iter()
+            .map(|log| fs::read_to_string(log).unwrap_or_default())
+            .flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>())
+            .map(|line| serde_json::from_str::<Value>(&line).unwrap())
+            .filter(|line| line["kind"] == "would_block" && line["rule"] == "merge_confirm")
+            .count()
+    }
 }
 
 /// Every split line gets the answer of its one-line form, which is itself refused or asked.
@@ -343,38 +455,82 @@ fn a_refused_or_asked_command_split_by_a_line_continuation_keeps_its_answer() {
     }
 }
 
-#[test]
-fn a_backslash_newline_in_a_comment_keeps_the_earlier_answer() {
+/// Each line gets the decisions of its row, in the default mode and in the permission bypass.
+fn assert_decisions(rows: &[(&str, &str, &str)], what: &str) {
     let world = World::new();
     let mut wrong = Vec::new();
-    for (command, default, bypass) in COMMENTED {
+    for (command, default, bypass) in rows {
         for (mode, want) in MODES.into_iter().zip([default, bypass]) {
             let got = world.answer(command, mode);
-            if got.0 != want {
+            if got.0 != *want {
                 wrong.push(format!("{mode} {command:?}: {} instead of {want}", got.0));
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "lines judged unlike before:\n{}",
-        wrong.join("\n")
-    );
+    assert!(wrong.is_empty(), "{what}:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_backslash_newline_in_a_comment_keeps_the_earlier_answer() {
+    assert_decisions(&COMMENTED, "lines judged unlike before");
 }
 
 #[test]
 fn a_newline_the_shell_keeps_is_read_as_before() {
+    assert_decisions(&KEPT, "lines judged unlike before");
+}
+
+#[test]
+fn a_line_the_comment_keeping_reading_leaves_unjoined_is_answered_like_one_line() {
+    let rows: Vec<(&str, &str, &str)> = UNSURE
+        .iter()
+        .flat_map(|(one_line, split, default, bypass)| {
+            [(*one_line, *default, *bypass), (*split, *default, *bypass)]
+        })
+        .collect();
+    assert_decisions(&rows, "answered unlike the one-line command");
+}
+
+#[test]
+fn a_line_only_one_reading_judges_gets_the_strongest_answer() {
+    assert_decisions(&STRONGEST, "lines without the strongest answer");
+}
+
+/// The claim hook looks at a line when any reading finds a commit or push in it, and refuses it
+/// when the check under any of them refuses.
+#[test]
+fn a_continuation_line_reaches_the_claim_check_under_every_reading() {
     let world = World::new();
-    for mode in MODES {
-        for (command, judged) in KEPT {
-            let got = world.answer(command, mode);
-            assert_eq!(
-                got.0 != "allow",
-                judged,
-                "{mode} {command:?}: {} {:?}",
-                got.0,
-                got.1
-            );
-        }
+    // The first push only the earlier reading finds, the second only a joining one.
+    // A pass of the hook prints nothing, so its reason is read through the library.
+    for command in [
+        "eval \"$(echo \"a\" # \\\ngit push -f origin feature)\"",
+        "git \\\npush origin feature",
+    ] {
+        let transport = RecordedTransport::new(vec![]);
+        let input = World::claim_input(&world.own, command);
+        let verdict = hook_cli(&world.own, &input, &transport, &SystemClock).unwrap();
+        let reason = verdict["reason"].as_str().unwrap_or_default();
+        assert!(
+            reason.contains("the branch is not issue/<n>"),
+            "{command:?} was not checked: {verdict}"
+        );
     }
+    // Only the reading that joins every line sees git commit in two folders here.
+    let command = "echo `x`#; git -C ../primary commit -m a; git \\\ncommit -m b";
+    let (code, stderr) = world.claim(command);
+    assert_eq!(code, 2, "{command:?}: {stderr}");
+    assert!(
+        stderr.contains("more than one folder"),
+        "{command:?}: {stderr}"
+    );
+}
+
+/// Two readings find the merge in this line; the observed rule still writes it down once.
+#[test]
+fn a_continued_merge_line_writes_one_log_line() {
+    let world = World::new();
+    let answer = world.answer("gh pr \\\nmerge 5", MODES[0]);
+    assert_eq!(answer.0, "allow", "observe lets the call go on: {answer:?}");
+    assert_eq!(world.merge_blocks(), 1);
 }
