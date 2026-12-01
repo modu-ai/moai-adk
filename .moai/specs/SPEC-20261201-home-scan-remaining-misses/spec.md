@@ -147,7 +147,7 @@ NeXT `39beac6436` 의 `src/` 를 2026-12-01(UTC)에 글자 검색과 직접 읽�
 
 ## Result
 
-두 번에 나눠 랜딩해요. 이번은 첫 랜딩(observe)이에요. 2026-12-01(UTC)에 통합 tip `729693d93d` 를 머지하고(머지 커밋 `7e0bca2b96`) join 표의 행 하나를 뺀 커밋 `1fe2174ff9` 에서 AC-1~AC-15 의 verify 명령을 적힌 그대로 슬롯 안에서 돌렸고 모두 exit 0 이었어요. 전환값 `REMAINING_RULES_ENFORCED` 는 꺼져 있고, `NEW_RULES_ENFORCED` 는 켜진 채, `LATER_RULES_ENFORCED` 는 꺼진 채예요. `src/` 는 바꾸지 않았고, 이 SPEC 말고 바꾼 파일은 `tests/home_write_scan.rs`, `tools/repo_scans.json`(스캔 설명에 문장 하나), `docs/guide/_inbox/SPEC-20261201-home-scan-remaining-misses.md` 예요.
+두 번에 나눠 랜딩해요. 이번은 첫 랜딩(observe)이에요. 2026-12-01(UTC)에 통합 tip `729693d93d` 를 머지하고(머지 커밋 `7e0bca2b96`) join 표의 행 하나를 뺐어요(`1fe2174ff9`). 그 head 의 `check affected` 가 `ledger` 단계에서 실패했어요: AC-4 테스트의 심은 소스에 git 시작이 글자 그대로 있어 `git_fixture_calls_live_in_the_shared_helper` 가 거절했어요. 심은 프로그램 이름만 바꾼 커밋 `dd1e200fcd` 에서 AC-1~AC-15 의 verify 명령을 적힌 그대로 슬롯 안에서 다시 돌렸고 모두 exit 0 이었어요. 전환값 `REMAINING_RULES_ENFORCED` 는 꺼져 있고, `NEW_RULES_ENFORCED` 는 켜진 채, `LATER_RULES_ENFORCED` 는 꺼진 채예요. `src/` 는 바꾸지 않았고, 이 SPEC 말고 바꾼 파일은 `tests/home_write_scan.rs`, `tools/repo_scans.json`(스캔 설명에 문장 하나), `docs/guide/_inbox/SPEC-20261201-home-scan-remaining-misses.md` 예요.
 
 - AC-1: met — `a_method_write_in_a_read_function_is_reported` 1 passed.
 - AC-2: met — `a_method_write_reached_through_a_helper_is_paired_with_its_read_function` 1 passed.
@@ -172,7 +172,7 @@ RED 커밋 `28bbbcd6d3` 에서 대상 전체 36개를 돌려 새 테스트 13개
 
 ### 뮤턴트
 
-`1fe2174ff9` 에서 하나씩 12개를 돌렸고, 모두 exit 100 이며 괄호에 적은 기준의 테스트가 실패했어요.
+`1fe2174ff9` 에서 하나씩 12개를 돌렸고, 모두 exit 100 이며 괄호에 적은 기준의 테스트가 실패했어요. 그 뒤 AC-4 의 테스트만 바뀌어서 AC-4 의 뮤턴트는 `dd1e200fcd` 에서 다시 돌렸고 exit 100 이었어요.
 
 - 본문의 메서드 쓰기 줄 끄기(AC-1).
 - 쌍을 따라갈 때 쓰는 함수의 호출자를 더하지 않기(AC-2).
