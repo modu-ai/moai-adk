@@ -6,7 +6,7 @@ sidebar:
 source_blob: "1402a78ee613bf5027371bc87a2d391b116c1148"
 ---
 
-이 페이지는 "Work in parallel. Land once."로 요약되는 Agentic Git Flow를 설명합니다.
+이 페이지는 “Work in parallel. Land once.”로 요약되는 Agentic Git Flow를 설명합니다.
 
 ## 이 페이지에서 다루는 내용
 
