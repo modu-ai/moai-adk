@@ -321,25 +321,41 @@ fn no_live_text_calls_the_role_flags_retired() {
     );
 }
 
-/// AC-17 (REQ-14, REQ-15): each of the three documents that state the launcher defaults has one
-/// line that says the effort default of both hosts: `medium` for `cc` and `high` for `glm`. The
-/// code answers the same two values (`each_host_starts_with_its_own_permission_and_effort_default`).
+/// SPEC-20261201-launcher-role-defaults AC-7 (REQ-7): each of the three documents that state the
+/// launcher defaults has one line that gives `medium` as the effort default of both hosts, none of
+/// them still gives `high` as the glm default, and each says where z.ai documents that it runs
+/// `medium` as `high`. The code answers the same value
+/// (`each_host_starts_with_its_own_permission_and_effort_default`).
 #[test]
 fn the_docs_name_the_effort_default_of_each_host() {
-    for file in [
-        "docs/user-entry-draft.md",
-        "docs/rust-product-path.md",
-        "docs/host-support-matrix.md",
+    // Each document says it in its own language.
+    const KOREAN: &str = "`cc`와 `glm` 모두 `medium`";
+    const OLD: [&str; 4] = [
+        "`high` for `glm`",
+        "`glm`은 `high`",
+        "effort 기본값은 `high`",
+        "`--effort high`",
+    ];
+    for (file, new) in [
+        ("docs/user-entry-draft.md", KOREAN),
+        ("docs/rust-product-path.md", "`medium` for `cc` and `glm`"),
+        ("docs/host-support-matrix.md", KOREAN),
     ] {
-        let said = root_file(file).lines().any(|line| {
-            line.contains("effort")
-                && ["`cc`", "`medium`", "`glm`", "`high`"]
-                    .iter()
-                    .all(|word| line.contains(word))
-        });
+        let text = root_file(file);
+        let said = text
+            .lines()
+            .any(|line| line.contains("effort") && line.contains(new));
         assert!(
             said,
-            "{file} has no line that names the effort default of both hosts (`cc` `medium`, `glm` `high`)"
+            "{file} has no line that names the effort default of both hosts ({new})"
+        );
+        for old in OLD {
+            assert!(!text.contains(old), "{file} still says {old}");
+        }
+        assert!(
+            text.contains("https://docs.z.ai/devpack/latest-model.md")
+                && text.contains("2026-11-30"),
+            "{file} does not say where and when the z.ai effort conversion was read"
         );
     }
 }
@@ -424,9 +440,10 @@ fn has_flag(argv: &[String], flag: &str) -> bool {
 
 const BYPASS: &str = "--dangerously-skip-permissions";
 
-/// AC-16 (REQ-13, REQ-15): with no setting, `cc` starts in auto mode at effort medium and `glm`
-/// in the bypass at effort high, both with the model alias `opus`; the glm environment maps that
-/// alias to `glm-5.4[1m]` and lists the variable names only.
+/// AC-16 (REQ-13, REQ-15): with no setting, `cc` starts in auto mode and `glm` in the bypass,
+/// both with the model alias `opus` at effort medium, with and without `-l`
+/// (SPEC-20261201-launcher-role-defaults AC-1); the glm environment maps that alias to
+/// `glm-5.4[1m]` and lists the variable names only.
 #[test]
 fn each_host_starts_with_its_own_permission_and_effort_default() {
     let fx = Fixture::new(None);
@@ -441,8 +458,13 @@ fn each_host_starts_with_its_own_permission_and_effort_default() {
     let argv = argv_of(&glm);
     assert!(has_flag(&argv, BYPASS), "{argv:?}");
     assert!(!has_flag(&argv, "--permission-mode"), "{argv:?}");
-    assert!(has_pair(&argv, "--effort", "high"), "{argv:?}");
+    assert!(has_pair(&argv, "--effort", "medium"), "{argv:?}");
     assert!(has_pair(&argv, "--model", "opus"), "{argv:?}");
+    for host in ["cc", "glm"] {
+        let argv = argv_of(&fx.dry(&[host, "-l"]));
+        assert!(has_pair(&argv, "--effort", "medium"), "{host} -l: {argv:?}");
+        assert!(has_pair(&argv, "--model", "opus"), "{host} -l: {argv:?}");
+    }
     let keys = glm["env_keys"].to_string();
     assert!(keys.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{keys}");
     assert!(
@@ -452,6 +474,10 @@ fn each_host_starts_with_its_own_permission_and_effort_default() {
     let notes = glm["notes"].to_string();
     assert!(
         notes.contains("opus, sonnet and fable to glm-5.4[1m]"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("launcher defaults of glm: model opus, effort medium"),
         "{notes}"
     );
 }

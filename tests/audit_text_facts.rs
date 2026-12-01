@@ -315,6 +315,51 @@ fn ac6_the_release_part_and_the_worktree_removal_are_kept_short_and_true() {
     }
 }
 
+/// The Procedure item of the workflow that holds `marker`; each item is one line.
+fn procedure_step(marker: &str) -> String {
+    section(&workflow(), "Procedure")
+        .into_iter()
+        .find(|l| is_numbered(l) && l.contains(marker))
+        .unwrap_or_else(|| panic!("no Procedure step holds {marker:?}"))
+        .to_string()
+}
+
+/// The parts of `wanted` that the step lacks.
+fn step_lacks<'a>(step: &str, wanted: &[&'a str]) -> Vec<&'a str> {
+    wanted
+        .iter()
+        .copied()
+        .filter(|part| !step.contains(part))
+        .collect()
+}
+
+/// SPEC-20261130-audit-literal-forms AC-1 (REQ-1, REQ-2)
+#[test]
+fn the_reservation_step_names_the_literal_author_read() {
+    let lacking = step_lacks(
+        &procedure_step("**Reserve the head.**"),
+        &[
+            "Read the authors of the commits between base and head with `git log --format=%H%n%B <base>..<head>`.",
+            "Write both commit ids of that command in full as literal text.",
+        ],
+    );
+    assert!(lacking.is_empty(), "the reservation step lacks {lacking:?}");
+}
+
+/// SPEC-20261130-audit-literal-forms AC-2 (REQ-3, REQ-4)
+#[test]
+fn the_worktree_step_says_where_the_audit_worktree_is_made() {
+    let lacking = step_lacks(
+        &procedure_step("make the audit worktree"),
+        &[
+            "`git worktree add --detach .claude/worktrees/audit-<name> <head>`",
+            "Keep that path relative and run the command from your session's own folder, so a session inside its card worktree makes the audit worktree inside that worktree.",
+            "A session inside a worktree gives `git worktree add` no path of the shared checkout.",
+        ],
+    );
+    assert!(lacking.is_empty(), "the worktree step lacks {lacking:?}");
+}
+
 /// The rules REQ-9 keeps; each phrase has to stay in the contract.
 const KEPT_RULES: [&str; 6] = [
     "behaviour that differs from the card's acceptance criteria",

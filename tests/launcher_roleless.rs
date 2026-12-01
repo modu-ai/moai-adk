@@ -154,7 +154,7 @@ fn roleless_glm_keeps_the_token_check() {
             "--model",
             "opus",
             "--effort",
-            "high",
+            "medium",
             "--dangerously-skip-permissions"
         ]
     );
@@ -190,7 +190,7 @@ fn a_named_launch_is_the_unnamed_argv_plus_the_name() {
             "--model",
             "opus",
             "--effort",
-            "high",
+            "medium",
             "--dangerously-skip-permissions"
         ]
     );
