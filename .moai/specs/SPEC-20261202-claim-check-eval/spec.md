@@ -17,6 +17,7 @@ created: 2026-12-02
 - claim 확인 훅과 `tool-preflight` 의 커밋 토큰 확인은 `eval` 의 인자를 이어 붙인 글을 스크립트로 읽어요. 맨 앞의 `--` 나 `-` 하나는 옵션 끝 표시로 보고 빼요.
 - 예: 레인 브랜치에서 `eval "git commit -m x"` 는 `git commit -m x` 처럼 거절돼요. 메시지에 `Moai-Claim: <번호>#<id>` 가 있으면 감싸지 않은 명령처럼 확인해요.
 - `eval "$(ssh-agent -s)"` 같은 준비 명령은 전처럼 지나가요.
+- 넓게 읽는 곳: `command eval`, `builtin eval`, `\eval` 처럼 감싼 `eval` 과 `exec eval`, `time eval`, `(eval "…")` 처럼 앞을 감싼 형태, 이름이 `/eval` 로 끝나는 명령도 같은 내장 명령으로 읽어요.
 - 안 읽는 것: 두 단계 이상 겹친 스크립트(`sh -c` 안의 `eval`, `eval` 안의 `sh -c` 포함), 변수나 명령 치환의 결과, 스크립트 안의 `git -C` 폴더, `then`·`{`·`!`·`noglob` 뒤의 `eval`.
 - 속하는 개념: claim 확인 훅과 `tool-preflight` 의 명령 읽기.
 
@@ -31,7 +32,7 @@ created: 2026-12-02
 ## Requirements
 
 - REQ-1: When a Bash command runs `eval`, the claim reading shall judge its arguments, joined with spaces after one leading `--` or `-`, as one script and find a `git commit` or `git push` in it under every line reading · failure: none — a script it cannot read keeps the answer before this SPEC.
-- REQ-2 (REQ-1): When that script holds a commit or push, the claim-verify hook shall check it as it checks the same command outside `eval` · failure: a check that cannot be made is refused, as before.
+- REQ-2 (REQ-1): When that script holds a commit or push, the claim-verify hook shall check it as it checks the same command outside `eval` · failure: none — a check that cannot be made is refused, as before.
 - REQ-3 (REQ-1): When a Bash command commits through `eval` on an `issue/<n>` branch of a lane clone with no claim token and no claim record, the tool-preflight hook shall deny the call · failure: none — with the branch's token the call goes on.
 - REQ-4 (REQ-1): IF the joined script runs no `git commit` or `git push`, THEN the claim-verify hook and the tool-preflight hook shall answer as before this SPEC · failure: none — nothing new is judged.
 - REQ-5 (REQ-2): When reading the `eval` script changes which of commit and push a command is found to run, the claim-verify hook shall also run the check it ran before this SPEC and refuse the call when either check refuses · failure: none — the earlier check is the one the hook already makes.
@@ -46,7 +47,7 @@ created: 2026-12-02
 - AC-1 (REQ-1): `eval "git commit -m x"`, `eval 'git push origin HEAD'`, `eval git push`, `eval "git" "commit" -m x`, `eval "cd x && git commit -m x"`, `cargo test && eval "git push"`, `eval "$(true); git push"`, `eval -- git push`, `eval -- "git commit -m x"`, `eval - git push`, `command eval git push`, `builtin eval "git push"`, `A=1 eval git commit`, `\eval git push`, `eval "git -c alias.ci=commit ci -m x"`, `eval 'git ⏎push origin feature'`, `eval true # ⏎git push origin feature` 를 커밋·푸시로 찾고, 커밋 줄은 커밋으로도 찾아요. 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(claim_verify_cli::commit_or_push_is_read_in_joined_builtin_arguments)'`
 - AC-2 (REQ-4): `eval "$(ssh-agent -s)"`, `eval $(ssh-agent -s)`, `eval "$(direnv export zsh)"`, `eval "$(/opt/homebrew/bin/brew shellenv)"`, `eval "export HEAD_SHA=$(git rev-parse HEAD)"`, `eval "$(git config --get alias.ci)"`, `eval 'git status'`, `eval "git log --grep push"`, `eval echo git push`, `eval 'echo "git commit"'`, `eval 'msg="git push"'`, `echo eval git push`, `grep -n 'eval git push' notes.md`, `./run.sh --eval 'git push'`, `eval`, `eval --` 는 커밋·푸시가 아니에요. 바꾸기 전과 후 모두 통과해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(claim_verify_cli::ordinary_lines_with_joined_arguments_stay_quiet)'`
 - AC-3 (REQ-6): `sh -c 'eval "git push"'`, `eval "sh -c 'git push'"`, `eval 'eval "git push"'`, `eval "$PUSH_CMD"`, `eval -- -- git push` 는 커밋·푸시로 찾지 않아요. 바꾸기 전과 후 모두 통과해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(claim_verify_cli::joined_arguments_are_read_one_script_deep)'`
-- AC-4 (REQ-2): 임시 HOME 의 레인 브랜치 저장소에서 `claim-verify --hook` 이 `eval "git commit -m work"` 와 `eval -- git push` 를 exit 2(`claim verify: uncertain`, GitHub 읽기 없음)로 거절하고 `eval "$(ssh-agent -s)"` 는 exit 0 이에요. 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(claim_verify_cli::hook_binary_refuses_a_tokenless_commit_or_push_in_joined_arguments)'`
+- AC-4 (REQ-2): 임시 HOME 의 레인 브랜치 저장소에서 `claim-verify --hook` 이 `eval "git commit -m work"` 와 `eval -- git push` 를 exit 2(claim 확인의 uncertain 문구, GitHub 읽기 없음)로 거절하고 `eval "$(ssh-agent -s)"` 는 exit 0 이에요. 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(claim_verify_cli::hook_binary_refuses_a_tokenless_commit_or_push_in_joined_arguments)'`
 - AC-5 (REQ-5): 커밋에 토큰이 없는 브랜치에서 `git push && eval "git commit -m 'x Moai-Claim: 7#100'"` 는 바꾸기 전처럼 exit 2 이고 GitHub 를 읽지 않아요. 바꾸기 전 검사를 함께 하지 않는 코드에서는 실패해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(claim_verify_cli::hook_keeps_the_earlier_refusal_when_a_script_adds_a_commit)'`
 - AC-6 (REQ-3): `issue/77-k` 브랜치에서 `tool-preflight` 가 `eval "git commit -m x"` 를 `Moai-Claim: 77#` 을 담아 거절하고, 토큰이 있는 `eval` 커밋, `eval "git push"`, `eval "$(ssh-agent -s)"` 는 통과시켜요. 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test hook_dispatch_cli -E 'test(a_tokenless_commit_in_joined_arguments_is_denied_on_a_lane_branch)'`
 - AC-7 (REQ-7): `main` 인 기본 폴더에서 `eval "git -C wt77 commit -m x"` 는 통과하고, 레인 워크트리 `wt77` 에서 `eval "git -C .. commit -m x"` 는 거절돼요(`sh -c` 와 같은 답) · verify: `cargo nextest run --locked --offline --test hook_dispatch_cli -E 'test(the_commit_check_of_a_script_reads_the_session_folder)'`
@@ -66,7 +67,7 @@ created: 2026-12-02
 ## Plan
 
 1. 승인 전: 예시 줄의 바꾸기 전·후 답을 버리는 복사본에서 재요(`## Result`).
-2. 승인 뒤, C-651 이 랜딩된 통합 tip 을 이 브랜치에 머지해요. `docs/hooks-generation.md` 를 지금 잡은 카드(C-658)와의 순서는 리더에게 물어요.
+2. 승인 뒤, SPEC-20261201-force-push-line-continuation 이 랜딩된 통합 tip 을 이 브랜치에 머지해요. `docs/hooks-generation.md` 를 같이 고치는 열린 카드와의 순서는 리더에게 물어요.
 3. 새 테스트를 먼저 넣고 실패를 `moai tdd red` 에 기록해요.
 4. `runs_git_at` 이 `script_run_by` 로 스크립트를 열게 하고(맨 앞 `--`·`-` 하나 빼기), claim 확인 훅이 찾는 커밋·푸시가 달라지는 줄은 바꾸기 전 검사도 함께 하게 해요. 코드 주석과 문서를 맞춰요.
 5. 가드 뮤턴트를 확인하고 `moai check affected --card` 를 돌려요.
