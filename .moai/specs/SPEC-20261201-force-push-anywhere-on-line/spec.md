@@ -88,7 +88,25 @@ NeXT `894c213c14` 에서 읽은 코드: `src/hook_guards.rs` 의 `bash_confirm_a
 
 ## Result
 
-구현 전이에요. 승인 전에 한 것은 재현뿐이에요.
+구현했어요. `bash_confirm_at`(`src/hook_guards.rs`)이 줄의 명령을 차례로 보다가 우회 거절 문장이 있는 확인(force push)을 만나면 바로 그 문장을 답하고, 없으면 처음 만난 확인 문장을 답해요. `src/hook_engine.rs` 는 바꾸지 않았어요.
+
+### 2026-12-01(UTC) 구현 뒤, head `033d044b0f`, NeXT `6aef34d8a5` 위, macOS
+
+- AC-1: met — verify 명령 exit 0, 1 passed
+- AC-2: met — verify 명령 exit 0, 1 passed
+- AC-3: met — verify 명령 exit 0, 1 passed
+- AC-4: met — verify 명령 exit 0, 1 passed
+- AC-5: met — verify 명령 exit 0, 74 passed
+- AC-6: met — verify 명령 exit 0, 7 passed
+- `cargo clippy --locked --offline --all-targets -- -D warnings`: exit 0.
+- 가드 뮤턴트(수정 커밋 뒤 한 줄씩 지우고 `hook_preflight_bypass_cli` 를 돌린 뒤 되돌림):
+  - force push 문장의 조기 반환 제거 → exit 100, AC-1·AC-2 테스트 실패
+  - 처음 확인 문장을 담는 줄 제거 → exit 100, AC-3 테스트 실패
+  - `bypass_refusal` 의 `CONFIRM_FORCE_PUSH` 갈래 제거 → exit 100, AC-4·AC-1·AC-2 테스트와 앞선 SPEC 의 force push 테스트 실패
+- RED: `a186d1df49` 에서 `moai tdd red` 로 기록(10개 중 2 failed). `moai tdd green` 은 AC-3 의 lease 줄 때문에 거부됐고, 결정(Q3) 뒤 `moai tdd reopen` 으로 잠금을 풀고 그 줄을 옮겼어요. 수정이 이미 있어서 새 RED 는 기록하지 않았고, 옮긴 줄이 든 AC-1 테스트의 실패는 위 첫 뮤턴트가 보여 줘요.
+- 확인하지 않은 것: 실제 `claude` 세션, Linux, Windows 실행.
+
+### 승인 전 재현
 
 2026-12-01(UTC), base `894c213c14`(소스는 바꾸지 않음), macOS. `cargo nextest run --locked --offline --no-fail-fast --test hook_preflight_bypass_cli`(heavy-slot 안): exit 100, 10 tests run: 8 passed, 2 failed. 실패한 둘은 AC-1, AC-2 의 테스트이고 이유는 아래예요. 앞선 SPEC 의 테스트 6개와 AC-3, AC-4 의 테스트는 통과했어요.
 
