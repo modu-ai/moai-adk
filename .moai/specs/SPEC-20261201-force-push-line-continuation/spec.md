@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261201-force-push-line-continuation
 title: "backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-01
+approval: {by: leader, at: 2026-12-01, basis: "user pick relayed by the leader in card note 12010: Q4 'record it as a limit' and 'approve at this digest' for revision 3 as committed in 22da837d10; revision 2 was approved in note 11992 and revision 1 in note 11889; quoted into this file by the lane that holds the card", digest: "sha256:a2932ad826f098c2a04f8ec822bab745d8c8ebb62f3b17bb1a5937e82a267ec1"}
 ---
 
 # backslash-newline 으로 이은 줄을 shell 처럼 읽어서 훅이 이은 명령도 묻고 거절해요
@@ -77,7 +78,7 @@ shell 은 `#` 주석 안의 backslash 로는 줄을 잇지 않아요. 주석은 
 - Q1: 어디를 고칠까요? 선택지: (기본안 가) 명령 읽기 한 곳(`shell_segments`)을 고쳐서 이 읽기를 쓰는 모든 가드가 shell 처럼 읽어요 / (나) force push 확인과 거절만 고치고 `rm`, `reset --hard` 같은 다른 가드의 빈틈은 남겨요. -> A: (가) 명령 읽기 한 곳을 고쳐요(사용자 답, 카드 노트 11889).
 - Q2: 지금 잘못 읽은 덕에 질문되는 줄(한 줄로 쓰면 통과하는 명령)은 어떻게 할까요? 선택지: (기본안 가) 한 줄 명령과 같은 답(통과) — REQ-2 그대로예요 / (나) 지금처럼 질문을 남겨요 — 두 가지 읽기를 모두 판정하는 코드가 필요해서 요구와 설계가 바뀌어요. -> A: (가) 한 줄 명령과 같은 답이에요(사용자 답, 카드 노트 11889).
 - Q3: (개정 2) 주석 안의 backslash-newline 은 어떻게 읽을까요? 선택지: (기본안 가) 바꾸기 전처럼 읽어요 — 전에 거절·질문하던 줄은 그대로이고, 전에 통과하던 줄은 그대로 통과해요 / (나) shell 처럼 주석이 끝나는 개행에서 명령을 나눠요 — 지금 통과하는 줄도 거절·질문이 되고, 바꾸기 전에 거절하던 모양 일부가 통과할 수 있어 요구와 설계가 바뀌어요. -> A: (가) 바꾸기 전처럼 읽어요(사용자 답, 카드 노트 11992).
-- Q4: (개정 3) 따옴표 밖의 백틱 바로 뒤 `#` 은 어떻게 읽을까요? 닫는 백틱 뒤(`` echo `x`#; git push ⏎-f origin feature ``)라면 shell 에서는 주석이 아니에요. 선택지: (기본안 가) 주석인지 알 수 없는 자리로 보고 바꾸기 전처럼 읽어요 — 그 모양의 이은 줄은 바꾸기 전 답(통과) 그대로예요 / (나) 백틱 짝을 따라가는 코드를 더해요 — 짝을 잘못 세면 주석 안을 이어 읽어서 바꾸기 전에 거절하던 줄이 통과할 수 있어요 / (다) 이은 읽기와 안 이은 읽기를 모두 판정해 더 강한 답을 써요 — 두 한계가 함께 막히지만 요구와 설계가 커져요. -> A: 개정 3 의 승인 질문과 함께 사용자에게 물어요. 본문은 (가) 기준이에요.
+- Q4: (개정 3) 따옴표 밖의 백틱 바로 뒤 `#` 은 어떻게 읽을까요? 닫는 백틱 뒤(`` echo `x`#; git push ⏎-f origin feature ``)라면 shell 에서는 주석이 아니에요. 선택지: (기본안 가) 주석인지 알 수 없는 자리로 보고 바꾸기 전처럼 읽어요 — 그 모양의 이은 줄은 바꾸기 전 답(통과) 그대로예요 / (나) 백틱 짝을 따라가는 코드를 더해요 — 짝을 잘못 세면 주석 안을 이어 읽어서 바꾸기 전에 거절하던 줄이 통과할 수 있어요 / (다) 이은 읽기와 안 이은 읽기를 모두 판정해 더 강한 답을 써요 — 두 한계가 함께 막히지만 요구와 설계가 커져요. -> A: (가) 한계로 적어요(사용자 답, 카드 노트 12010). (다)는 후속 후보예요.
 
 ## Decisions
 
