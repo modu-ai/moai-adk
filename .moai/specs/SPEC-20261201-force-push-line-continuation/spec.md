@@ -78,7 +78,26 @@ shell 은 작은따옴표 밖의 backslash-newline 을 지우고 두 줄을 이�
 
 ## Result
 
-구현 전이에요. 승인 전에 한 것은 재현뿐이에요.
+구현했어요. `src/claim_verify.rs` 의 `shell_segments` 가 작은따옴표 밖의 backslash-newline 두 글자를 버려요(큰따옴표 안 포함). 단어와 명령이 나뉘는 자리는 그대로이고, 달라지는 것은 단어에 남던 개행과 개행만 있던 단어가 없어지는 것이에요.
+
+### 2026-12-01(UTC), head `b0db187e54`, NeXT `3cfda4f05a` 머지, macOS
+
+- AC-1: met — verify 명령 exit 0, 1 passed
+- AC-2: met — verify 명령 exit 0, 1 passed
+- AC-3: met — verify 명령 exit 0, 1 passed
+- AC-4: met — verify 명령 exit 0, 104 passed
+- AC-5: met — verify 명령 exit 0, 134 passed(고치기 전 123, 늘어난 테스트는 머지한 tip 에서 왔어요)
+- 고치기 전 실패: 첫 머지(`028de94206`) 뒤 소스를 고치기 전에도 3개 중 2 실패, 1 통과이고 아래 표의 25건 그대로였어요. `moai tdd green` 은 `0277376a04` 에서 기록한 체크를 통과로 적었어요.
+- 상태 폴더 가드(`state_dir_tests`, `path_root_direct_sites`): `0277376a04` 에서 9 passed. clippy `--all-targets -D warnings` 는 같은 코드에서 exit 0.
+- 가드 뮤턴트(`b0db187e54` 에서 한 곳씩 바꾸고 되돌림):
+  - 따옴표 밖의 줄 이음을 버리는 갈래 삭제 → AC-2 테스트 exit 100(AC-1 테스트도 실패)
+  - 큰따옴표 안의 개행 거르기 삭제 → AC-1 테스트 exit 100
+  - 작은따옴표 안에서도 backslash 와 개행을 버리게 바꿈 → AC-3 테스트 exit 100
+- 남긴 것(코드에서 읽음, 실행하지 않음): 명령 읽기는 `#` 주석을 알지 못해서, 주석 줄이 backslash 로 끝나면 다음 줄을 같은 명령의 단어로 읽어요. 바꾸기 전에도 그 개행에서 나누지 않았어요.
+- 가이드 수신함 파일(`docs/guide/_inbox/`)은 승인된 Scope 에 없어서 만들지 않았어요.
+- 확인하지 않은 것: 실제 `claude` 세션, Linux, Windows 실행.
+
+### 승인 전의 재현
 
 2026-12-01(UTC), base `6aef34d8a5`(소스는 바꾸지 않음), macOS. `cargo nextest run --locked --offline --no-fail-fast --test hook_line_continuation_cli`(heavy-slot 안): exit 100, 3 tests run: 1 passed, 2 failed. 실패한 둘은 AC-1, AC-2 의 테스트이고, AC-3 의 테스트는 통과했어요. 테스트는 임시 월드(임시 HOME, `target/` 아래 임시 저장소)에서 실제 바이너리의 `hook-dispatch` 를 불러요. 판단 대상 명령은 실행하지 않았어요.
 
