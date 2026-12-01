@@ -262,6 +262,10 @@ mod tests {
     const RUST_TOP_NAMES: &[&str] = &[
         "agents",
         "backups",
+        "bundle-assets.json",
+        "bundle-assets-journal.json",
+        "bundle-assets.lock",
+        "bundle-assets.acquire-guard.guard",
         "cleanup",
         "config",
         "home-routing",

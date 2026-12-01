@@ -9,7 +9,12 @@
 mod common;
 
 use common::home::TempHome;
-use serde_json::Value;
+use moai_cli::state_root::{
+    classify_home, GO_STATE_RECEIPT, HOME_MARKER_SCHEMA, NEW_GENERATION, NEW_MARKER, RUST_MARKER,
+};
+use moai_cli::ui_text::Lang;
+use moai_cli::{home_root, home_write};
+use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -493,6 +498,333 @@ fn bh_rust_home_stays_rust_after_add_and_remove() {
         assert!(
             !state.join("user-assets.json").exists(),
             "bundle {action} writes no record under the Go name"
+        );
+    }
+}
+
+/// A fixture that shapes a temporary HOME.
+type Shape = fn(&TempHome);
+
+fn verdict(home: &TempHome) -> &'static str {
+    classify_home(home.path()).generation
+}
+
+/// A HOME whose marker is the schema-2 one: `rust-first`.
+fn rust_first_home(home: &TempHome) {
+    let marker = json!({"schema_version": HOME_MARKER_SCHEMA, "generation": NEW_GENERATION,
+                        "created_by": "test"});
+    fs::write(home.state_dir().join(NEW_MARKER), marker.to_string()).unwrap();
+}
+
+/// An `interrupted` HOME whose state folder holds the receipt of a move that was not undone.
+fn interrupted_by_a_receipt(home: &TempHome) {
+    let folder = home_root::path(home.path()).join("backups/20261113T150000Z");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(GO_STATE_RECEIPT), r#"{"state":"applied"}"#).unwrap();
+}
+
+/// Runs `bundle <action> backend` on a HOME the write check refuses and says, one line each, how
+/// the run differs from a stop: a non-zero exit, the check's own text and an unchanged HOME.
+fn stop_problems(home: &TempHome, action: &str) -> Vec<String> {
+    let expected = home_write::check(home.path())
+        .expect_err("the fixture is a refused HOME")
+        .text(Lang::En);
+    let before = home.snapshot();
+    let out = home
+        .command(&["bundle", action, "backend"])
+        .env("LC_ALL", "C")
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    let said = format!("{}{}", stdout(&out), stderr(&out));
+    let mut problems = Vec::new();
+    if out.status.success() {
+        problems.push("exit 0".to_string());
+    }
+    if !said.contains(&expected) {
+        let shown: String = said.chars().take(300).collect();
+        problems.push(format!("no refusal text: {}", shown.trim()));
+    }
+    let after = home.snapshot();
+    if after != before {
+        let new: Vec<&str> = after
+            .iter()
+            .filter(|a| before.iter().all(|b| b.path != a.path))
+            .map(|a| a.path.as_str())
+            .take(4)
+            .collect();
+        problems.push(format!("the HOME changed, new entries {new:?}"));
+    }
+    problems
+}
+
+fn assert_no_problems(problems: &[String]) {
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+/// SPEC-20261130-bundle-home-check AC-2 (REQ-5, REQ-8): the first `bundle add` and the first
+/// `bundle remove` on a new HOME publish this generation's marker, and the HOME is `rust`.
+#[test]
+fn bh_new_home_is_marked_rust_by_add_and_remove() {
+    let mut problems = Vec::new();
+    for action in ["add", "remove"] {
+        let home = TempHome::new();
+        assert_eq!(verdict(&home), "none", "the fixture HOME");
+        let out = run(&home, &["bundle", action, "backend"]);
+        if !out.status.success() {
+            problems.push(format!("{action}: {}{}", stdout(&out), stderr(&out)));
+        }
+        if verdict(&home) != "rust" {
+            problems.push(format!("{action}: the verdict is {}", verdict(&home)));
+        }
+        if !home_root::path(home.path()).join(RUST_MARKER).is_file() {
+            problems.push(format!("{action}: no marker"));
+        }
+    }
+    assert_no_problems(&problems);
+}
+
+/// SPEC-20261130-bundle-home-check AC-3 (REQ-6): where the marker cannot be published (the HOME
+/// folder does not exist), the command fails and makes nothing.
+#[test]
+fn bh_marker_failure_installs_nothing() {
+    let mut problems = Vec::new();
+    for action in ["add", "remove"] {
+        let holder = TempHome::new();
+        let missing = holder.path().join("no-such-home");
+        let out = holder
+            .command(&["bundle", action, "backend"])
+            .env("HOME", &missing)
+            .env("USERPROFILE", &missing)
+            .current_dir(holder.path())
+            .output()
+            .unwrap();
+        if out.status.success() {
+            problems.push(format!("{action}: exit 0"));
+        }
+        if fs::symlink_metadata(&missing).is_ok() {
+            problems.push(format!("{action}: the HOME folder was created"));
+        }
+    }
+    assert_no_problems(&problems);
+}
+
+/// SPEC-20261130-bundle-home-check AC-4 (REQ-7): an unknown pack name writes nothing on a new
+/// HOME.
+#[test]
+fn bh_unknown_pack_on_new_home_writes_nothing() {
+    let home = TempHome::new();
+    assert_eq!(verdict(&home), "none", "the fixture HOME");
+    let before = home.snapshot();
+    for action in ["add", "remove"] {
+        let out = run(&home, &["bundle", action, "nosuchpack"]);
+        assert!(!out.status.success(), "{action}: an unknown pack must fail");
+        assert!(
+            stdout(&out).contains("unknown bundle"),
+            "{action}: {}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+        assert_eq!(home.snapshot(), before, "{action}: the HOME changed");
+    }
+}
+
+/// SPEC-20261130-bundle-home-check AC-5 (REQ-9): on every HOME that takes writes, `add` and then
+/// `remove` both run, and the HOME still passes the write check after each. A HOME that was not
+/// new gets no marker.
+#[test]
+fn bh_ready_homes_take_a_second_bundle_command() {
+    let shapes: [(&str, Shape); 5] = [
+        ("none", |_| {}),
+        ("empty", |home| {
+            home.state_dir();
+        }),
+        ("unknown", |home| {
+            fs::write(home.state_dir().join("notes.txt"), "x").unwrap();
+        }),
+        ("rust", TempHome::make_rust_generation),
+        ("rust-first", rust_first_home),
+    ];
+    let mut problems = Vec::new();
+    for (name, shape) in shapes {
+        let home = TempHome::new();
+        shape(&home);
+        assert_eq!(verdict(&home), name, "the fixture HOME");
+        for action in ["add", "remove"] {
+            let out = run(&home, &["bundle", action, "backend"]);
+            if !out.status.success() {
+                problems.push(format!(
+                    "{name}, {action}: {}{}",
+                    stdout(&out),
+                    stderr(&out)
+                ));
+            }
+            if home_write::check(home.path()).is_err() {
+                problems.push(format!(
+                    "{name}, {action}: the HOME is {} and no longer takes writes",
+                    verdict(&home)
+                ));
+            }
+            if matches!(name, "empty" | "unknown")
+                && home_root::path(home.path()).join(RUST_MARKER).exists()
+            {
+                problems.push(format!("{name}, {action}: a marker was made"));
+            }
+        }
+    }
+    assert_no_problems(&problems);
+}
+
+/// SPEC-20261130-bundle-home-check AC-7 (REQ-4): once a HOME with an installed pack turns `go`
+/// or `mixed`, `remove` stops and the installed files and the record stay.
+#[test]
+fn bh_refused_home_keeps_installed_pack_files() {
+    let mut problems = Vec::new();
+    for (name, keeps_marker) in [("mixed", true), ("go", false)] {
+        let home = TempHome::new();
+        home.make_rust_generation();
+        let added = run(&home, &["bundle", "add", "backend"]);
+        assert!(
+            added.status.success(),
+            "{name}: {}{}",
+            stdout(&added),
+            stderr(&added)
+        );
+        let skill = home
+            .path()
+            .join(".claude/skills/moai-domain-backend/SKILL.md");
+        assert!(skill.is_file(), "{name}: the pack was not installed");
+        let state = home_root::path(home.path());
+        home.make_go_generation();
+        if !keeps_marker {
+            fs::remove_file(state.join(RUST_MARKER)).unwrap();
+        }
+        assert_eq!(verdict(&home), name, "the fixture HOME");
+
+        let stopped = stop_problems(&home, "remove");
+        problems.extend(stopped.into_iter().map(|p| format!("{name}: {p}")));
+        if !skill.is_file() {
+            problems.push(format!("{name}: an installed file is gone"));
+        }
+        if !state.join("bundle-assets.json").is_file() {
+            problems.push(format!("{name}: no record under the bundle name"));
+        }
+    }
+    assert_no_problems(&problems);
+}
+
+/// SPEC-20261130-bundle-home-check AC-8 (REQ-4): on both shapes of an `interrupted` HOME the two
+/// commands stop before their first folder and the verdict stays.
+#[test]
+fn bh_interrupted_home_stays_interrupted() {
+    let shapes: [(&str, Shape); 2] = [
+        ("a backup beside", TempHome::make_interrupted_generation),
+        ("a receipt not undone", interrupted_by_a_receipt),
+    ];
+    let mut problems = Vec::new();
+    for (name, shape) in shapes {
+        for action in ["add", "remove"] {
+            let home = TempHome::new();
+            shape(&home);
+            assert_eq!(verdict(&home), "interrupted", "the fixture HOME: {name}");
+            let state = home_root::path(home.path());
+            let had_state = state.exists();
+
+            let mut found = stop_problems(&home, action);
+            if verdict(&home) != "interrupted" {
+                found.push(format!("the verdict is {}", verdict(&home)));
+            }
+            if !had_state && fs::symlink_metadata(&state).is_ok() {
+                found.push("the state folder was created".to_string());
+            }
+            problems.extend(found.into_iter().map(|p| format!("{name}, {action}: {p}")));
+        }
+    }
+    assert_no_problems(&problems);
+}
+
+/// SPEC-20261130-bundle-home-check AC-9 (REQ-4): with the state folder a link (to a folder inside
+/// the HOME, outside it, or to nothing) the two commands stop; the HOME and the link target stay
+/// and no Claude folder appears. Every link and target is inside this test's temporary folders.
+#[test]
+fn bh_linked_state_folder_runs_stop_and_change_nothing() {
+    let mut problems = Vec::new();
+    for name in ["inside the HOME", "outside the HOME", "a missing target"] {
+        for action in ["add", "remove"] {
+            let home = TempHome::new();
+            let outside = TempHome::new();
+            let target = match name {
+                "inside the HOME" => home.path().join("elsewhere"),
+                _ => outside.path().join("elsewhere"),
+            };
+            if name != "a missing target" {
+                fs::create_dir(&target).unwrap();
+            }
+            std::os::unix::fs::symlink(&target, home_root::path(home.path())).unwrap();
+            assert_eq!(verdict(&home), "refuse", "the fixture HOME: {name}");
+            let outside_before = outside.snapshot();
+
+            let mut found = stop_problems(&home, action);
+            if outside.snapshot() != outside_before {
+                found.push("the folder outside the HOME changed".to_string());
+            }
+            if name == "a missing target" && fs::symlink_metadata(&target).is_ok() {
+                found.push("the link target was created".to_string());
+            }
+            if fs::symlink_metadata(home.path().join(".claude")).is_ok() {
+                found.push("a .claude folder appeared".to_string());
+            }
+            problems.extend(found.into_iter().map(|p| format!("{name}, {action}: {p}")));
+        }
+    }
+    assert_no_problems(&problems);
+}
+
+/// SPEC-20261130-bundle-home-check AC-14 (REQ-2): on a `rust-first` HOME the retire preview keeps
+/// the bundle record and its lock guard as this generation's.
+#[test]
+fn bh_retire_preview_keeps_the_bundle_record() {
+    let home = TempHome::new();
+    rust_first_home(&home);
+    assert_eq!(verdict(&home), "rust-first", "the fixture HOME");
+    let added = run(&home, &["bundle", "add", "backend"]);
+    assert!(
+        added.status.success(),
+        "{}{}",
+        stdout(&added),
+        stderr(&added)
+    );
+
+    let at = home.path().to_str().unwrap();
+    let out = home
+        .command(&[
+            "home-retire-plan",
+            "--home",
+            at,
+            "--now",
+            "2026-11-30T00:00:00Z",
+        ])
+        .envs([common::process_table()])
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let plan = envelope(&out)["result"].clone();
+    let entries = plan["entries"].as_array().expect("the plan entries");
+    for name in ["bundle-assets.json", "bundle-assets.acquire-guard.guard"] {
+        let answer = entries
+            .iter()
+            .find(|e| e["name"] == name)
+            .map(|e| (e["action"].as_str(), e["reason"].as_str()));
+        assert_eq!(
+            answer,
+            Some((Some("keep"), Some("this_generation"))),
+            "{name}: {entries:?}"
         );
     }
 }
