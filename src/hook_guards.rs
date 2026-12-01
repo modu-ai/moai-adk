@@ -259,12 +259,36 @@ const CONFIRM_CLEAN: &str =
     "MoAI tool-preflight: a forced `git clean` deletes untracked files; confirm it.";
 pub const CONFIRM_FORCE_PUSH: &str =
     "MoAI tool-preflight: a force push rewrites the remote branch; confirm it.";
+/// SPEC-20261201-force-push-confirm-text REQ-2: the sentence for a forced push that names a
+/// deletion ([`push_deletes`]); another ref on the line may be rewritten.
+pub const CONFIRM_FORCE_DELETE: &str = "MoAI tool-preflight: this forced push deletes a branch or tag on the remote (any other ref it names may be rewritten); confirm it.";
+/// The refusal that takes the place of [`CONFIRM_FORCE_PUSH`] in a session that skips permission
+/// prompts: the same sentence, then the way to confirm (SPEC-20261201-force-push-confirm-text
+/// REQ-1).
+const REFUSE_FORCE_PUSH: &str = "MoAI tool-preflight: a force push rewrites the remote branch; confirm it. This session skips permission prompts and cannot confirm it: the user confirms it in a session with permission prompts.";
+/// [`REFUSE_FORCE_PUSH`] for [`CONFIRM_FORCE_DELETE`].
+const REFUSE_FORCE_DELETE: &str = "MoAI tool-preflight: this forced push deletes a branch or tag on the remote (any other ref it names may be rewritten); confirm it. This session skips permission prompts and cannot confirm it: the user confirms it in a session with permission prompts.";
+
+/// The refusal for a confirmation sentence of a forced push in a session that skips permission
+/// prompts, where nobody can answer a question; `None` for every other sentence. Each sentence
+/// [`bash_confirm_at`] gives for a forced push has its refusal here, so a forced push that is
+/// asked about is refused there.
+pub fn bypass_refusal(reason: &str) -> Option<&'static str> {
+    match reason {
+        CONFIRM_FORCE_PUSH => Some(REFUSE_FORCE_PUSH),
+        CONFIRM_FORCE_DELETE => Some(REFUSE_FORCE_DELETE),
+        _ => None,
+    }
+}
 
 /// The confirmation class (decision B2 = A, Issue #2389 c6774899518 row 25): commands that
 /// discard work but are ordinary in development, so they are asked about (Claude) rather than
 /// refused. Read with the same parser, aliases, short-option clusters and long-option prefix
 /// rule ([`long_opt`]) as the deny guards.
 /// Only consulted when no deny applies to the line.
+/// One line gets one sentence: that of its first forced push wherever the push sits
+/// (SPEC-20261201-force-push-anywhere-on-line REQ-1), else that of the first command asked
+/// about.
 pub fn bash_confirm(command: &str) -> Option<&'static str> {
     bash_confirm_at(command, None)
 }
@@ -279,6 +303,7 @@ pub fn bash_confirm_at(command: &str, cwd: Option<&Path>) -> Option<&'static str
     // `git` command can name: a `cd`, an assignment or a pipe may move the push elsewhere.
     let lone_git = commands.len() == 1 && command.trim_start().starts_with("git ");
     let lookup_dir = cwd.filter(|_| lone_git);
+    let mut first = None;
     for (name, args) in commands {
         if name != "git" {
             continue;
@@ -317,16 +342,40 @@ pub fn bash_confirm_at(command: &str, cwd: Option<&Path>) -> Option<&'static str
                     ((forced_flag || plus)
                         && !create_only
                         && !remote_is_on_this_computer(rest, &sub.global, lookup_dir))
-                    .then_some(CONFIRM_FORCE_PUSH)
+                    .then_some(if push_deletes(rest) {
+                        CONFIRM_FORCE_DELETE
+                    } else {
+                        CONFIRM_FORCE_PUSH
+                    })
                 }
                 _ => None,
             };
-            if reason.is_some() {
+            // A sentence with a refusal is a forced push's: it answers for the whole line,
+            // so that a session that skips permission prompts refuses the line.
+            if reason.and_then(bypass_refusal).is_some() {
                 return reason;
             }
+            first = first.or(reason);
         }
     }
-    None
+    first
+}
+
+/// SPEC-20261201-force-push-confirm-text REQ-2: the push names a deletion: `--delete` (or a
+/// prefix git reads as it) or `-d`, or a refspec with an empty source and a ref (`:<ref>`,
+/// `+:<ref>`). A lone `:` pushes the matching branches and deletes nothing; `--prune` and
+/// `--mirror` may delete refs the line does not name and are not read here.
+fn push_deletes(rest: &[String]) -> bool {
+    short_letters(rest, &['o']).contains(&'d')
+        || rest
+            .iter()
+            .take_while(|a| *a != "--")
+            .any(|a| long_opt(a, "delete", PUSH_LONG))
+        || push_positionals(rest).iter().skip(1).any(|spec| {
+            spec.trim_start_matches('+')
+                .strip_prefix(':')
+                .is_some_and(|dst| !dst.is_empty())
+        })
 }
 
 /// Whether `arg` is `--force-with-lease=<ref>:` (the option, or a prefix git reads as it):
@@ -3949,8 +3998,6 @@ mod tests {
             "git push --force-with-lease=work: --all up",
             "git push --force-with-lease=work: --branches up",
             "git push --force-with-lease=work: --prune up",
-            "git push --force-with-lease=work: --delete up work",
-            "git push --force-with-lease=work: -d up work",
             "git push --forc=work: up work",
             "git push --no-force-with-lease --force up work",
         ] {
@@ -3961,11 +4008,60 @@ mod tests {
             );
             assert_eq!(at(cmd), Some(CONFIRM_FORCE_PUSH), "not asked at: {cmd}");
         }
+        // A delete beside a create-only lease is still asked about, with the delete sentence.
+        for cmd in [
+            "git push --force-with-lease=work: --delete up work",
+            "git push --force-with-lease=work: -d up work",
+        ] {
+            assert_eq!(
+                bash_confirm(cmd),
+                Some(CONFIRM_FORCE_DELETE),
+                "not asked: {cmd}"
+            );
+            assert_eq!(at(cmd), Some(CONFIRM_FORCE_DELETE), "not asked at: {cmd}");
+        }
         // A force to a protected branch is a deny whatever lease is on the line.
         assert_eq!(
             bash_guard("git push --force-with-lease=main: up main"),
             Some(FORCE_PUSH)
         );
+    }
+
+    /// SPEC-20261201-force-push-confirm-text REQ-1 and REQ-2: only a push that names a deletion
+    /// gets the delete sentence, and each sentence of a forced push has a refusal that starts
+    /// with it and names the way to confirm.
+    #[test]
+    fn push_confirm_delete_sentence_and_refusals_agree() {
+        for (cmd, want) in [
+            ("git push -f up :work", CONFIRM_FORCE_DELETE),
+            ("git push up +:work", CONFIRM_FORCE_DELETE),
+            ("git push -f up :refs/tags/v1", CONFIRM_FORCE_DELETE),
+            ("git push -f --delete up work", CONFIRM_FORCE_DELETE),
+            ("git push -f --del up work", CONFIRM_FORCE_DELETE),
+            ("git push -fd up work", CONFIRM_FORCE_DELETE),
+            ("git push up +feature :work", CONFIRM_FORCE_DELETE),
+            ("git push -f up :", CONFIRM_FORCE_PUSH),
+            ("git push up +:", CONFIRM_FORCE_PUSH),
+            ("git push -f up work", CONFIRM_FORCE_PUSH),
+            ("git push -f up work:work", CONFIRM_FORCE_PUSH),
+            ("git push -f -od up work", CONFIRM_FORCE_PUSH),
+            ("git push -f --prune up", CONFIRM_FORCE_PUSH),
+            // After `--` the words are the remote and refspecs, so this is a deletion too.
+            ("git push -f -- up :work", CONFIRM_FORCE_DELETE),
+        ] {
+            assert_eq!(bash_confirm(cmd), Some(want), "{cmd}");
+        }
+        for sentence in [CONFIRM_FORCE_PUSH, CONFIRM_FORCE_DELETE] {
+            let refusal = bypass_refusal(sentence).expect("a forced push sentence has a refusal");
+            assert!(refusal.starts_with(sentence), "{refusal}");
+            assert!(
+                refusal.ends_with("the user confirms it in a session with permission prompts."),
+                "{refusal}"
+            );
+        }
+        for other in [CONFIRM_RESET, CONFIRM_CLEAN, CONFIRM_MERGE, "anything else"] {
+            assert_eq!(bypass_refusal(other), None, "{other}");
+        }
     }
 
     /// Audit repair of SPEC-20261125-preflight-safe-force-push (REQ-1, REQ-3): git applies

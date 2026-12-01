@@ -32,6 +32,10 @@ pub struct ModelRow {
 
 const FIVE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const THREE_EFFORTS: &[&str] = &["low", "high", "max"];
+/// The 5.4 efforts with `medium` (SPEC-20261201-launcher-role-defaults REQ-4). z.ai accepts
+/// `reasoning_effort` `medium` and runs it as `high` ("Auto-converted",
+/// https://docs.z.ai/devpack/latest-model.md, read 2026-11-30T22:21Z to 22:23Z).
+const GLM_54_EFFORTS: &[&str] = &["low", "medium", "high", "max"];
 
 const CLAUDE: &[ModelRow] = &[
     ModelRow {
@@ -53,12 +57,12 @@ const CLAUDE: &[ModelRow] = &[
 ];
 // SPEC-20261123-glm-54-followups D-1, D-2, D-4: the 5.4 id carries the `zai/` prefix and the `[1m]`
 // marker, so that the id the launcher passes (the prefix removed) is the text of its alias values;
-// the 5.3 rows stay, so a choice saved earlier is still read. The 5.4 efforts are the 5.3 ones
-// (no official word on other efforts was read).
+// the 5.3 rows stay, so a choice saved earlier is still read. The 5.4 row offers `medium` too;
+// the 5.3 rows keep their three efforts.
 const GLM: &[ModelRow] = &[
     ModelRow {
         id: "zai/glm-5.4[1m]",
-        efforts: THREE_EFFORTS,
+        efforts: GLM_54_EFFORTS,
     },
     ModelRow {
         id: "zai/glm-5.3",
@@ -96,12 +100,14 @@ pub enum Source {
 /// The default of a tool and role (decision D-4 of SPEC-20261118-model-effort-settings; the
 /// claude-leader effort changed by the user decision of 2026-11-19, from the research note of
 /// SPEC-20261120-update-three-tool-models; the glm leader moved to 5.4 by
-/// SPEC-20261123-glm-54-followups D-3, the glm agent stays on the flash model).
+/// SPEC-20261123-glm-54-followups D-3, the glm agent stays on the flash model; both leader
+/// efforts changed to medium by the user decision of 2026-11-30,
+/// SPEC-20261201-launcher-role-defaults).
 pub fn default_choice(tool: &str, role: &str) -> Option<Choice> {
     let (model, effort) = match (tool, role) {
-        ("claude", "leader") => ("claude-opus-5-5", "high"),
+        ("claude", "leader") => ("claude-opus-5-5", "medium"),
         ("claude", "agent") => ("claude-sonnet-5-5", "high"),
-        ("glm", "leader") => ("zai/glm-5.4[1m]", "high"),
+        ("glm", "leader") => ("zai/glm-5.4[1m]", "medium"),
         ("glm", "agent") => ("zai/glm-5.3-flash", "max"),
         _ => return None,
     };
@@ -113,15 +119,16 @@ pub fn default_choice(tool: &str, role: &str) -> Option<Choice> {
 
 /// The model and effort of a launch with no `--model`, no `--effort` and no saved
 /// `launcher.models.<host>` entry (SPEC-20261124-launcher-retire-role-flags D-8, REQ-15): the
-/// alias `opus` on both hosts, effort `medium` on `claude` and `high` on `glm`. The glm
-/// environment maps the alias `opus` to `glm-5.4[1m]`, so glm needs no model id of its own here.
-/// The role rows of [`default_choice`] are not read by a launch; they serve `-a` sessions and the
-/// legacy `session --role` path. The "(default)" of the question screen comes from
-/// [`launch_default_choice`], which reads this function for the effort.
-pub fn launcher_default(host: &str) -> Choice {
+/// alias `opus` and the effort `medium` on both hosts (the glm effort changed from `high` by
+/// SPEC-20261201-launcher-role-defaults REQ-1). The glm environment maps the alias `opus` to
+/// `glm-5.4[1m]`, so glm needs no model id of its own here. The role rows of [`default_choice`]
+/// are not read by a launch; they serve `-a` sessions and the legacy `session --role` path. The
+/// "(default)" of the question screen comes from [`launch_default_choice`], which reads this
+/// function for the effort.
+pub fn launcher_default(_host: &str) -> Choice {
     Choice {
         model: "opus".to_string(),
-        effort: if host == "glm" { "high" } else { "medium" }.to_string(),
+        effort: "medium".to_string(),
     }
 }
 

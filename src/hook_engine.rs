@@ -583,9 +583,14 @@ fn tool_preflight(
         }
     }
     if let Some(reason) = crate::hook_guards::bash_confirm_at(command, Some(&dir)) {
-        if bypass && reason == crate::hook_guards::CONFIRM_FORCE_PUSH {
-            *fixed_reason = Some(crate::hook_guards::CONFIRM_FORCE_PUSH);
-            return Verdict::Deny(reason.to_string());
+        // The refusal names where the user confirms it (SPEC-20261201-force-push-confirm-text);
+        // every sentence of a forced push has one, so none of them is turned into a question.
+        if let Some(refusal) = bypass
+            .then(|| crate::hook_guards::bypass_refusal(reason))
+            .flatten()
+        {
+            *fixed_reason = Some(refusal);
+            return Verdict::Deny(refusal.to_string());
         }
         return Verdict::Ask(reason.to_string());
     }
