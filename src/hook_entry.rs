@@ -320,6 +320,9 @@ fn append_receipt(project: &Project, env: &Env, line: &str) -> Result<(), String
         Ok(m) if m.is_dir() => {}
         _ => return Err("the project is not registered under HOME".to_owned()),
     }
+    // A HOME the write check refuses takes no receipt line; the refusal is the reason on the
+    // stderr line (SPEC-20261201-home-receipt-write-check REQ-1, REQ-2, REQ-4).
+    moai_cli::home_write::check(home)?;
     // The receipt file is opened without following a link (and without waiting on a FIFO), then
     // judged by what was opened, so a swap after a check cannot lead the write elsewhere.
     let mut out = open_receipt(&dir.join(RECEIPT_FILE))?;
