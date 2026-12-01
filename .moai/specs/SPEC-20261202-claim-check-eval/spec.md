@@ -94,3 +94,19 @@ created: 2026-12-02
 | D-3 | `/eval` 로 끝나는 이름도 `eval` 로 읽어요 | 다른 가드와 같은 이름 읽기예요 | 맨 낱말만 읽게 해요 |
 
 ## Result
+
+### 승인 전 실측, 2026-12-02(UTC), NeXT `8e76d66db5` 머지(레인 head `920467e07a`), macOS, 버리는 복사본(target/samuel/probe)
+
+AC 예시 줄마다의 바꾸기 전·후 답이에요. 전은 머지된 tip 의 코드(그대로), 후는 이 SPEC 의 설계(D-1·D-2·D-3)를 복사본에만 덧댄 코드예요. 재는 `tests/zz_probe.rs` 로 ROW 줄은 `is_commit_or_push`·`is_commit`, HOOK 줄은 `claim-verify --hook`, PRE 줄은 `hook-dispatch` 의 tool-preflight, DIR 줄은 두 입구에서 봤어요. gh 는 호출을 기록하는 대역이고 저장소는 임시 HOME 의 `issue/` 브랜치 클론이에요. 로그: target/samuel/probe-old2.log(전), probe-full.log(후), probe-full-tests.log(후의 기존 테스트).
+
+- AC-1(17 줄): 전 전부 아니오 → 후 전부 예. 커밋 줄 여섯은 커밋으로도 찾아요. 줄 잇기 두 행(`eval 'git ⏎push origin feature'`, `eval true # ⏎git push origin feature`)은 줄 잇기 수리 뒤의 읽기에서도 후에 예요.
+- AC-2(15 줄): 전·후 모두 아니오.
+- AC-3(5 줄): 전·후 모두 아니오(한 겹 한계 유지).
+- 측정 AC-4: `claim-verify --hook` 이 `eval "git commit -m work"`, `eval -- git push`, `eval "git push"` 를 전에는 exit 0(gh 호출 없음)으로 지나가고, 후에는 exit 2(gh 호출 없음)로 거절해요. `eval "$(ssh-agent -s)"` 은 전·후 exit 0 이에요.
+- 측정 AC-5: `git push && eval "git commit -m 'x Moai-Claim: 7#100'"` 을 전은 exit 2(gh 호출 없음), 후도 exit 2(gh 호출 없음)로 거절해요. D-2 를 넣지 않은 코드(노트 12168 이 남긴 probe-simple.log)는 exit 0 + gh 호출이라, 이 줄이 D-2 의 근거예요.
+- 측정 AC-6: tool-preflight 가 `issue/77-k` 에서 `eval "git commit -m x"` 를 전에는 조용히 통과, 후에는 `Moai-Claim: 77#` 을 담아 거절해요. 토큰이 있는 감싼 커밋, `eval "git push"`, `eval "$(ssh-agent -s)"` 는 후에도 통과해요.
+- 측정 AC-7: 기본 폴더(`main`)에서 `eval "git -C wt77 commit -m x"` 는 전·후 모두 통과, 레인 워크트리 `wt77` 에서 `eval "git -C .. commit -m x"` 는 전에는 통과, 후에는 거절이고 `sh -c 'git -C .. commit -m x'` 와 같은 답이에요.
+- 토큰 여섯 줄(AC 줄에는 없어요, 노트 12168 의 남은 측정): 감싼 토큰 커밋 `eval "git commit -m 'work Moai-Claim: 7#100'"` 은 전에 exit 0 + gh 호출 없음(무검증 통과), 후에 exit 0 + gh 호출 한 번(검증 통과). 감싸지 않은 토큰 커밋을 곁들인 두 줄(`git push && git commit …`, `eval "git push" && git commit …`)은 전·후 모두 exit 0 + gh 호출. 푸시가 앞선 두 줄(`git push && eval …`, `eval … && git push`)은 전·후 모두 exit 2(푸시의 예전 거절이 유지돼요).
+- 넓게 읽는 곳(EXTRA): `exec eval`, `time eval`, `(eval "…")`, `/usr/local/bin/eval`, `eval "true # ; git push"`, 치환 안의 주석 줄은 후에 예요(전에는 아니오). `noglob`·`nocorrect`·`-`·`if…then`·`{ }`·`!`·`eval -x/-p` 는 전·후 모두 아니오.
+- 후의 기존 테스트: hooks_cli 71, hook_dispatch_cli 53, hook_line_continuation_cli 9, hook_mode_cli 5, hook_preflight_bypass_cli 10 passed, exit 0. 기존 테스트 중 새 읽기와 어긋나는 것은 없었어요.
+- 아직: 실제 구현과 새 테스트(AC-1..AC-10 의 verify 명령), guard-mutant, `moai check affected --card`. 승인 뒤 구현 단계에서 진행해요.
