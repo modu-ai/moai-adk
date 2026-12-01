@@ -3922,7 +3922,7 @@ const LATER_JOIN_ROWS: &[Row] = &[
 /// a function it calls that writes, each read and found to write on no HOME.
 #[rustfmt::skip]
 const HELPER_WRITE_EXCEPTIONS: &[HelperException] = &[
-    (("src/card/command.rs", "export"), ("src/card/export_dir.rs", "write"), "writes only into the --out folder the user names; `resolve_out` refuses a folder inside `<HOME>/.moai` before the write"),
+    (("src/card/command.rs", "export"), ("src/card/export_dir.rs", "write"), "writes only into the --out folder the user names; `resolve_out` refuses a folder inside the HOME state folder before the write"),
     (("src/recovery.rs", "known_good"), ("src/recovery.rs", "known_good_path"), "`known_good_path` reaches a write only through `host_receipt_path`, which it calls with `create` false"),
     (("src/recovery.rs", "prior_candidate"), ("src/update.rs", "host_receipt_path"), "passes `create` false, so no folder is made"),
     (("src/recovery.rs", "recovery_plan"), ("src/recovery.rs", "classify_file"), "`classify_file` reaches a write only through `known_good` and its `known_good_path`, whose `host_receipt_path` call passes `create` false"),

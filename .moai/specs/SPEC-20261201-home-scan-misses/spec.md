@@ -121,7 +121,7 @@ tip `6011f07e40` 에서 2026-12-01(UTC)에 임시 코드를 스캔에 넣어 돌
 
 ## Result
 
-두 번에 나눠 랜딩해요. 이번은 첫 랜딩(observe)이에요. 이 Result 의 AC 줄은 마지막 소스 커밋 `2f137e743a`(base `6011f07e40`)에서 2026-12-01(UTC)에 각 verify 명령을 적힌 그대로 슬롯 안에서 돌린 결과예요. 전환값 `LATER_RULES_ENFORCED` 는 꺼져 있고 `NEW_RULES_ENFORCED` 는 켜진 채예요. `src/` 는 바꾸지 않았고, 이 SPEC 과 레지스트리 설명 말고 바꾼 파일은 `tests/home_write_scan.rs` 뿐이에요.
+두 번에 나눠 랜딩해요. 이번은 첫 랜딩(observe)이에요. 이 Result 의 AC 줄은 커밋 `2f137e743a`(base `6011f07e40`)에서 2026-12-01(UTC)에 각 verify 명령을 적힌 그대로 슬롯 안에서 돌린 결과예요. 그 뒤 소스에서는 예외 이유 문장 하나만 바꿨어요(상태 폴더 이름을 글자로 적어 `test_tables` 체크가 거절했어요). 바꾼 내용으로 대상 전체를 다시 돌려 23 passed 였어요. 전환값 `LATER_RULES_ENFORCED` 는 꺼져 있고 `NEW_RULES_ENFORCED` 는 켜진 채예요. `src/` 는 바꾸지 않았고, 이 SPEC 과 레지스트리 설명 말고 바꾼 파일은 `tests/home_write_scan.rs` 뿐이에요.
 
 - AC-1: met — `a_resolver_row_outside_the_call_list_is_reported` 1 passed.
 - AC-2: met — `a_new_call_of_a_forwarding_function_is_reported` 1 passed.
