@@ -488,7 +488,7 @@
       }
     },
     "workflows/audit.md": {
-      "sha256": "66505996af47c984fa81549ff22f6494efe8f1091e8c09ff909bc84e9a76f802",
+      "sha256": "85a84a7fd50cb134c3858bc0e4e20c742033ac2e29ecb943699964732c4c634c",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",
