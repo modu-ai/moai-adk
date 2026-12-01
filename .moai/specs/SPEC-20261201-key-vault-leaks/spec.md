@@ -99,3 +99,21 @@ approval:
 
 - Q1: 명령에 잘못 붙은 인자가 오류 메시지에 그대로 보이는 것을 어디까지 숨길까요? → A: 키 명령 줄 전체(추천안). 2026-12-02 리더 세션의 선택 질문. D-1 의 "사용자 선택 대기" 는 이 답으로 끝났어요.
 - Q2: HOME 의 상태 폴더가 링크일 때 거절하는 범위는요? → A: 보관함을 읽는 모든 경로(추천안). D-2 의 "사용자 선택 대기" 는 이 답으로 끝났어요.
+
+## Result
+
+구현 head 는 `41876420e7` 이에요. 통합 tip `4c66103cdd` 를 머지한 head `719f2fd2d7` 에서 시작했고 충돌은 없었어요. RED 는 `843eaf3858`(새 테스트 2개)과 `3d314a4645`(`hook latency` 줄 추가)에서 `moai tdd red` 로 기록했고, GREEN 뒤 `moai tdd green` 이 두 체크를 exit 0 으로 다시 돌렸어요. 아래 `verify:` 명령 3개는 `41876420e7` 에서 적힌 그대로 무거운 슬롯 안에서 돌렸고 모두 exit 0 이에요(1 passed, 1 passed, 69 passed 와 3 skipped). skipped 3개는 설치된 `claude` 를 실행하는 `#[ignore]` 테스트라서 돌리지 않았어요. 기존 키 테스트의 기댓값은 바꾸지 않았어요.
+
+REQ-1 은 `moai hook latency` 의 자체 인자 파서에도 적용했어요. 키 명령 단어가 있는 줄에서는 이 도구의 실행 오류 이유도 같은 고정 문구가 돼요. REQ-4 의 `keys-revert` 비교 값 읽기는 단위 테스트 `entry_digest_refuses_a_linked_home_state_root` 가 잡아요.
+
+위험 경로는 `41876420e7` 의 바이너리를 temp HOME 과 가짜 값으로 돌렸어요. 키 명령 단어가 있는 줄에서는 샘플이 보이지 않았고, 명령 자리에 값을 둔 `moai <값>` 은 Non-goals 대로 지금처럼 보여요. 링크된 상태 폴더에서는 `key-status --shared` 가 `unsafe` 를 답하고 `key-remove --shared` 와 `key-import-plan --shared` 가 `key_file_unsafe` 로 거절했으며, 링크 너머의 보관 항목은 남아 있었어요.
+
+- guard-mutant: a_refused_key_command_line_quotes_no_argument | holds_key_command_word in src/main.rs always answers false | exit 100
+- guard-mutant: shared_reads_refuse_a_linked_home_state_root | the link condition of the unnamed scopes in check_state_folder | exit 100
+- guard-mutant: key_vault::tests::entry_digest_refuses_a_linked_home_state_root | the check_state_folder line in entry_digest | exit 100
+
+확인하지 않은 것은 Windows 의 링크와 junction 동작, Linux, 전체 `cargo test` 예요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
