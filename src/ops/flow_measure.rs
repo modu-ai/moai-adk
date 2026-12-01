@@ -5,13 +5,23 @@ use std::path::PathBuf;
 
 /// How long the stages of the card flow took
 ///
-/// Reads only: the ledger, git and the batch logs; writes nothing and starts no process that
-/// stays. With card names (`C-<number>`) it prints per card the seconds from submit to verdict and
-/// from pass to done, the failed verdicts, the auditor session, the head and the reservation, and
-/// the P50 and P90 of pass to done (nearest rank, raw values too). With `--hours N` it prints the
-/// window: the `card.add`, `card.landed` and `card.finish` events counted apart, P50 and P90 and
-/// the sample count of each stage, the share of first verdicts that failed, and the `LANE-BLOCKED`
-/// notes by kind. A span whose end is not observed is `null`, never zero.
+/// Reads only: the ledger, git, the batch logs and, in a window, the check summary files; writes
+/// nothing and starts no process that stays. With card names (`C-<number>`) it prints per card the
+/// seconds from submit to verdict and from pass to done, the failed verdicts, the auditor session,
+/// the head and the reservation, and the P50 and P90 of pass to done (nearest rank, raw values
+/// too). With `--hours N` it prints the window: the `card.add`, `card.landed` and `card.finish`
+/// events counted apart, P50 and P90 and the sample count of each stage, the share of first
+/// verdicts that failed, and the `LANE-BLOCKED` notes by kind. A span whose end is not observed is
+/// `null`, never zero.
+///
+/// A window also gives `receipts`: the `target/check-affected-*/summary.txt` files of every
+/// worktree git lists for the project, each counted when its modification time lies in the window
+/// (both ends included): `read` with `pass`, `fail` and `other` by the last word, `lane_runs` for
+/// `selection=lane` lines, and `failed_steps`, the failed runs per step with an exit code other
+/// than 0. `unreadable` counts a summary file that is a link, is no regular file, is over 4096
+/// bytes, is not one `check-affected` line or cannot be opened; a linked `target` or check folder
+/// is skipped. A removed worktree's files are gone, and a receipt is not told apart from any other
+/// `check affected` run. Without a git repository `receipts` is `not_read` with the reason.
 ///
 /// Both modes also split each landing into the parts `join`, `slot_wait`, `check`, `test`,
 /// `preflight`, `ledger_write` and `push`, from the ledger, git and the summary logs `card

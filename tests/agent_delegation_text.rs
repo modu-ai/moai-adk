@@ -207,6 +207,39 @@ fn sub_agents_run_mutants_and_checks_in_the_foreground() {
     assert!(missing.is_empty(), "workflows/work.md lacks {missing:?}");
 }
 
+/// The project's lint command runs before the card check: a lane that left a lint finding to the
+/// card check paid for it with a failed receipt. The implementation agent runs it even when its
+/// task names only tests, and the lane's submit step runs it before `card submit`.
+#[test]
+fn a_lane_lints_before_the_card_check() {
+    let clippy = "cargo clippy --offline --locked --all-targets -- -D warnings";
+    let agent = repo_text("agents/impl.md");
+    let missing = lacking(
+        &agent,
+        &[
+            "When the change touches code, also run the project's lint command before you report, even when the task names only tests",
+            clippy,
+        ],
+    );
+    assert!(missing.is_empty(), "agents/impl.md lacks {missing:?}");
+    let work = repo_text("skills/moai/workflows/work.md");
+    let step = work
+        .lines()
+        .find(|l| l.contains(". **submit** — "))
+        .expect("work.md has the submit step");
+    let first = "First run the project's lint command";
+    let missing = lacking(
+        step,
+        &[first, clippy, "start the check only after it exits 0"],
+    );
+    assert!(missing.is_empty(), "the submit step lacks {missing:?}");
+    let submit = "Run `moai card submit <card> --generation <g>`";
+    assert!(
+        step.find(first) < step.find(submit) && step.contains(submit),
+        "the submit step names the lint command after `card submit`"
+    );
+}
+
 /// SYNC hands the document writing to one `moai-docs`, after `moai-impl` has returned.
 #[test]
 fn sync_delegates_the_documents_after_impl() {

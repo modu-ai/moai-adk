@@ -4,6 +4,13 @@
 //! land-batch` leaves and the time record beside each (SPEC-20261129-landing-check-times). A part
 //! with no source says why instead of carrying a number.
 //!
+//! A window also counts the check receipts of the clone by the step that failed: the
+//! `target/check-affected-*/summary.txt` files of every worktree git lists now, each placed in the
+//! window by its own modification time. A removed worktree took its files with it, and nothing in a
+//! file tells a receipt from any other bare or `--card` run of `check affected`; a `--lane` run
+//! says so in its line and is counted apart. A link is not followed and only a small regular file
+//! of one line is read.
+//!
 //! The definitions are those of the workflow audit report. A submit is the newest hand-back note
 //! (`LANE-READY-INTEGRATION`, `REPAIRED` or `READY `, judged by [`marker_of_line`], not written by
 //! the leader and not a decision) at or before the verdict; a verdict is a `card.verdict` event
@@ -13,11 +20,11 @@
 //! The one way it reads: open the ledger read-only with a short wait, run the statements below
 //! inside one read transaction, close it, and only then compute. An open read transaction holds a
 //! writer's commit for as long as it lives, so nothing is sorted or rendered while it is open.
-//! Git and the batch logs are read after that, into plain rows too. [`compute`] is a function of
-//! plain rows, so its edges are tested without a ledger.
+//! Git, the batch logs and the summary files are read after that, into plain rows too. [`compute`]
+//! is a function of plain rows, so its edges are tested without a ledger.
 
 use crate::card::input::{self, CardRef};
-use crate::card::ready_receipt::marker_of_line;
+use crate::card::ready_receipt::{marker_of_line, SUMMARY_FILE};
 use crate::ledger::{self, LedgerError};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -199,7 +206,8 @@ pub fn measure(project: &Path, home: &Path, request: &Request) -> Result<Value> 
         }
     }
     let outside = read_outside(project, &data, request, now);
-    let mut answer = compute(&data, &outside, request, now)?;
+    let receipts = request.hours.map(|_| read_receipts(project));
+    let mut answer = compute(&data, &outside, receipts.as_ref(), request, now)?;
     answer["project_id"] = json!(id);
     answer["ledger"] = json!(if present { "present" } else { "absent" });
     Ok(answer)
@@ -668,6 +676,209 @@ fn read_outside(
     outside
 }
 
+/// What one `check affected` summary line says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReceiptLine {
+    /// A `--lane` run, which is no receipt.
+    Lane,
+    Pass,
+    /// A failed run, with the steps whose exit code is not zero.
+    Fail(BTreeSet<String>),
+    /// Any other last word, for example `result=not_run`.
+    Other,
+}
+
+/// The words of a summary line that are never a step, also when their value is all digits.
+const NOT_STEPS: [&str; 7] = [
+    "base",
+    "head",
+    "base_from",
+    "targets",
+    "test-threads",
+    "flaky",
+    "slot_wait",
+];
+
+/// Reads the text of one `summary.txt`; `None` when it is not one line whose first word is
+/// `check-affected`. A step failed when its word is `<label>=<integer other than 0>`.
+fn receipt_line(text: &str) -> Option<ReceiptLine> {
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    if line.contains('\n') {
+        return None;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.first() != Some(&"check-affected") {
+        return None;
+    }
+    if words.contains(&"selection=lane") {
+        return Some(ReceiptLine::Lane);
+    }
+    Some(match words.last().copied() {
+        Some("result=PASS") => ReceiptLine::Pass,
+        Some("result=FAIL") => ReceiptLine::Fail(
+            words
+                .iter()
+                .filter_map(|word| word.split_once('='))
+                .filter(|(key, value)| {
+                    !key.is_empty()
+                        && !NOT_STEPS.contains(key)
+                        && value.parse::<i64>().is_ok_and(|code| code != 0)
+                })
+                .map(|(key, _)| key.to_string())
+                .collect(),
+        ),
+        _ => ReceiptLine::Other,
+    })
+}
+
+/// The most bytes a `summary.txt` may have to be read; it holds one line.
+const MAX_SUMMARY_BYTES: u64 = 4096;
+
+/// One `summary.txt` of a check folder.
+#[derive(Debug)]
+struct SummaryFile {
+    /// Its own modification time in whole unix seconds; `None` when it cannot be asked for.
+    at: Option<i64>,
+    /// What it says; `None` when it is not read.
+    line: Option<ReceiptLine>,
+}
+
+/// The summary files of the clone: how many worktrees git lists, and what their folders hold.
+#[derive(Debug)]
+struct Receipts {
+    worktrees: usize,
+    files: Vec<SummaryFile>,
+}
+
+/// The summary file of a check folder, or `None` when there is none. A link, a FIFO or an
+/// oversized file is not opened.
+fn summary_file(folder: &Path) -> Option<SummaryFile> {
+    let path = folder.join(SUMMARY_FILE);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            return Some(SummaryFile {
+                at: None,
+                line: None,
+            })
+        }
+    };
+    let line = (meta.is_file() && meta.len() <= MAX_SUMMARY_BYTES)
+        .then(|| std::fs::read_to_string(&path).ok())
+        .flatten()
+        .and_then(|text| receipt_line(&text));
+    let at = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok());
+    Some(SummaryFile { at, line })
+}
+
+/// The summary files of one worktree: those of the `check-affected-*` folders of its `target/`.
+/// Neither `target` nor such a folder is followed when it is a link.
+fn worktree_summaries(worktree: &Path) -> Vec<SummaryFile> {
+    let target = worktree.join("target");
+    if !std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&target) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("check-affected-")
+        })
+        // The type of a folder entry is that of the entry, not of what a link names.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| summary_file(&e.path()))
+        .collect()
+}
+
+/// Reads the summary files of every worktree git lists for the project, the primary checkout
+/// included. `Err` says why git could not list them.
+fn read_receipts(project: &Path) -> Result<Receipts> {
+    let list = git(project, &["worktree", "list", "--porcelain"])?;
+    let worktrees: Vec<&Path> = list
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .map(Path::new)
+        .collect();
+    Ok(Receipts {
+        worktrees: worktrees.len(),
+        files: worktrees
+            .iter()
+            .flat_map(|w| worktree_summaries(w))
+            .collect(),
+    })
+}
+
+/// `window.receipts`: the summary files whose own time lies in the window, counted. One whose time
+/// cannot be asked for cannot be placed and is `unreadable` in every window.
+fn receipts_report(receipts: &Result<Receipts>, since: i64, now: i64) -> Value {
+    let receipts = match receipts {
+        Ok(receipts) => receipts,
+        Err(why) => return json!({"not_read": why}),
+    };
+    let (mut pass, mut fail, mut other, mut lane_runs, mut unreadable) = (0usize, 0, 0, 0, 0);
+    let mut failed_steps: BTreeMap<&str, usize> = BTreeMap::new();
+    for file in &receipts.files {
+        if file.at.is_some_and(|at| at < since || at > now) {
+            continue;
+        }
+        match file.at.and(file.line.as_ref()) {
+            None => unreadable += 1,
+            Some(ReceiptLine::Lane) => lane_runs += 1,
+            Some(ReceiptLine::Pass) => pass += 1,
+            Some(ReceiptLine::Other) => other += 1,
+            Some(ReceiptLine::Fail(steps)) => {
+                fail += 1;
+                for step in steps {
+                    *failed_steps.entry(step.as_str()).or_default() += 1;
+                }
+            }
+        }
+    }
+    json!({
+        "worktrees": receipts.worktrees,
+        "read": pass + fail + other,
+        "pass": pass,
+        "fail": fail,
+        "other": other,
+        "lane_runs": lane_runs,
+        "unreadable": unreadable,
+        "failed_steps": failed_steps,
+    })
+}
+
+/// The table lines of `window.receipts`.
+fn receipt_table(r: &Value) -> Vec<String> {
+    if let Some(why) = r["not_read"].as_str() {
+        return vec![format!("receipts not read: {why}")];
+    }
+    let steps: Vec<String> = r["failed_steps"]
+        .as_object()
+        .map(|o| o.iter().map(|(k, n)| format!("{k} {n}")).collect())
+        .unwrap_or_default();
+    let steps = if steps.is_empty() {
+        "none".to_string()
+    } else {
+        steps.join(", ")
+    };
+    vec![
+        format!(
+            "receipts  read {} · PASS {} · FAIL {} · other {} · lane runs {} · unreadable {} \
+             (summary files of the worktrees that exist now)",
+            r["read"], r["pass"], r["fail"], r["other"], r["lane_runs"], r["unreadable"]
+        ),
+        format!("receipt failed steps  {steps}"),
+    ]
+}
+
 /// The `kind=<word>` of a `LANE-BLOCKED` line, or `unspecified`.
 fn block_kind(line: &str) -> String {
     let word = line
@@ -1038,6 +1249,7 @@ fn part_line(name: &str, s: &Value) -> String {
 fn compute(
     data: &Data,
     outside: &HashMap<usize, Outside>,
+    receipts: Option<&Result<Receipts>>,
     request: &Request,
     now: i64,
 ) -> Result<Value> {
@@ -1101,6 +1313,11 @@ fn compute(
         table.extend(landings.iter().map(landing_line));
         window["landings"] = json!(landings);
         window["parts"] = Value::Object(parts);
+        if let Some(receipts) = receipts {
+            let counted = receipts_report(receipts, since, now);
+            table.extend(receipt_table(&counted));
+            window["receipts"] = counted;
+        }
         answer["window"] = window;
     }
     answer["table"] = json!(table);
@@ -1193,6 +1410,109 @@ fn window_table(w: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check_affected::{summary_line_full, Pick, SummaryParts, Verdict as Run};
+    use crate::check_flaky::with_words;
+
+    /// A summary line as `check affected` writes it, with a base and a head that are all digits.
+    fn written(
+        pick: Pick,
+        verdict: Run,
+        steps: &[(&str, i32)],
+        stopped_at: Option<&str>,
+        extra: &[&str],
+    ) -> String {
+        let results: Vec<(String, i32)> = steps.iter().map(|(l, c)| (l.to_string(), *c)).collect();
+        let parts = SummaryParts {
+            base: "123456789012",
+            head: "210987654321",
+            targets: 3,
+            scans: "none",
+            pick,
+            threads: "4",
+            results: &results,
+            stopped_at,
+            pass: verdict == Run::Pass,
+        };
+        let extra: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+        with_words(&summary_line_full(&parts, verdict, None), &extra)
+    }
+
+    fn failed(steps: &[&str]) -> Option<ReceiptLine> {
+        Some(ReceiptLine::Fail(
+            steps.iter().map(|s| s.to_string()).collect(),
+        ))
+    }
+
+    #[test]
+    fn a_failed_receipt_names_the_steps_with_a_code_and_no_other_word() {
+        let line = written(
+            Pick::Full,
+            Run::Fail,
+            &[("clippy", 0), ("windows_clippy", 101), ("test", -1)],
+            Some("clippy"),
+            &["base_from=000000000001", "flaky=2", "slot_wait=7"],
+        );
+        assert_eq!(
+            receipt_line(&line),
+            failed(&["test", "windows_clippy"]),
+            "{line}"
+        );
+        // Each word that is never a step, with a value of digits.
+        for key in [
+            "base",
+            "head",
+            "base_from",
+            "targets",
+            "test-threads",
+            "flaky",
+            "slot_wait",
+        ] {
+            let line = format!("check-affected {key}=7 result=FAIL");
+            assert_eq!(receipt_line(&line), failed(&[]), "{line}");
+        }
+        // A step counts once however often it stands; a value that is no integer, or zero, or a
+        // word with no name, is no failed step.
+        assert_eq!(
+            receipt_line(
+                "check-affected fmt=1 fmt=2 stopped_at=clippy windows_clippy=not_run test=00 =3 \
+                 result=FAIL\n"
+            ),
+            failed(&["fmt"])
+        );
+    }
+
+    #[test]
+    fn a_receipt_is_a_lane_run_a_pass_or_something_else() {
+        let pass = written(Pick::Card, Run::Pass, &[("clippy", 0)], None, &[]);
+        assert_eq!(receipt_line(&pass), Some(ReceiptLine::Pass), "{pass}");
+        let lane = written(Pick::Lane, Run::Fail, &[("clippy", 101)], None, &[]);
+        assert_eq!(receipt_line(&lane), Some(ReceiptLine::Lane), "{lane}");
+        let not_run = written(Pick::Full, Run::NotRun, &[("diff_check", 0)], None, &[]);
+        assert_eq!(
+            receipt_line(&not_run),
+            Some(ReceiptLine::Other),
+            "{not_run}"
+        );
+        // The verdict is the last word, not a word before it.
+        for line in ["check-affected result=FAIL clippy=1", "check-affected"] {
+            assert_eq!(receipt_line(line), Some(ReceiptLine::Other), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_receipt_is_one_line_that_starts_with_check_affected() {
+        for text in [
+            "",
+            "\n",
+            "result=PASS",
+            "check-affected-x result=PASS",
+            "note check-affected result=PASS",
+            "check-affected result=PASS\nmore",
+            "check-affected result=PASS\n\n",
+        ] {
+            assert_eq!(receipt_line(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn nearest_rank_picks_ceil_of_p_times_n() {
