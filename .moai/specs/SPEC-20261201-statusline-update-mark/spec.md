@@ -107,6 +107,8 @@ created: 2026-12-01
 - AC-5: met — AC-1 의 테스트가 통과해 렌더 전후 임시 HOME 과 그 안 프로젝트의 파일 목록·내용·수정 시각이 같아요. 추가한 코드를 읽어 확인한 것: 폴더를 올라가며 존재를 확인하고(`exists`, `canonicalize`), 상태 폴더를 정하고(`state_root::path`), manifest 의 `symlink_metadata` 를 본 뒤 `project_apply_is_older` 를 불러요. 프로세스·네트워크·쓰기가 없어요.
 - AC-6: met — `update-mark cost: median 320.459µs, max 4.345ms, 101 calls`(debug 빌드, 상한 5 ms). 임시 프로젝트의 두 단계 아래 폴더에서 잰 값이에요.
 
+수리(head `9395f5d9f3`): 랜딩 체크에서 `project_state_paths_are_resolved_per_project` 와 `the_repository_spells_the_earlier_folder_only_where_the_baseline_lists` 가 실패했어요. `applied_state` 가 이전 상태 폴더 상수를 직접 적었기 때문이에요. 지금은 `.moai` 가 없는 폴더에서 `state_root::path` 가 가리키는 폴더가 있는지 봐요. 기준선 목록은 바꾸지 않았어요. 두 테스트 2 passed, `tests/statusline_flow.rs` 8 passed(AC-1, AC-2, AC-3, AC-5), AC-4 3 passed, AC-6 `median 562.75µs, max 1.967583ms, 101 calls`. 이 방식은 프로젝트 아래 폴더에서 `.moai` 가 없는 단계마다 폴더를 한 번 더 분류해요(읽기만). 위의 AC-5 설명은 그대로 맞아요.
+
 ## Interview
 
 - Q1: 상태줄에서 뒤처졌을 때의 안내를 어떻게 할까요? → A: 사용자 선택 '새 카드로, (선행 작업) 뒤 (추천)'(카드 본문의 인용에서 선행 작업의 번호만 바꿔 적음, 2026-12-01).
