@@ -277,6 +277,59 @@ fn a_spelling_the_disk_folds_onto_a_blocked_folder_is_refused() {
     }
 }
 
+/// Writes the receipt `id` of a request that created each path of `created`: a recovery removes
+/// the file again while its bytes are still [`CURRENT`].
+fn created_receipt(root: &Path, state: &str, id: &str, created: &[&str]) {
+    let entries: Vec<Value> = created
+        .iter()
+        .map(|path| {
+            json!({"path": path, "decision": "create", "before_sha256": null,
+                "after_sha256": moai_cli::digest(CURRENT), "published": true, "error": null})
+        })
+        .collect();
+    let receipt = json!({"schema_version": 1, "request_id": id, "operation": "agents.apply",
+        "clone_id": null, "workspace_id": null, "entries": entries, "status": "complete"});
+    let store = root.join(state).join("receipts");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(
+        store.join(format!("{id}.json")),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_created_file_named_through_another_spelling_is_not_removed() {
+    // The recovery of a created file deletes it: through another spelling that would delete a
+    // saved receipt.
+    let old = EARLIER_PROJECT_DIR;
+    let saved = format!("{old}/receipts/kept.json");
+    let root = earlier_project();
+    write(root.path(), &saved, CURRENT);
+    write(root.path(), BYSTANDER, CURRENT);
+    // The same request created an ordinary file too: a receipt that is refused removes neither.
+    created_receipt(
+        root.path(),
+        old,
+        "manual-3",
+        &[BYSTANDER, &format!("./{old}//receipts/kept.json")],
+    );
+    let (ok, v) = recover(root.path(), "manual-3");
+    assert!(!ok, "{v}");
+    let message = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("receipt names a "), "{v}");
+    assert_eq!(fs::read(root.path().join(&saved)).unwrap(), CURRENT);
+    assert_eq!(fs::read(root.path().join(BYSTANDER)).unwrap(), CURRENT);
+    // Control: without the spelling the same receipt removes the ordinary file it created.
+    let root = earlier_project();
+    write(root.path(), BYSTANDER, CURRENT);
+    created_receipt(root.path(), old, "manual-4", &[BYSTANDER]);
+    let (ok, v) = recover(root.path(), "manual-4");
+    assert!(ok, "{v}");
+    assert_eq!(v["result"]["reverted"], json!([BYSTANDER]));
+    assert!(!root.path().join(BYSTANDER).exists());
+}
+
 #[test]
 fn every_other_path_is_still_reverted() {
     let (old, new) = (EARLIER_PROJECT_DIR, MOAI_DIR);
