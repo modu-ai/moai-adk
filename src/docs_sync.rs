@@ -650,8 +650,8 @@ fn page_names(page: &Path) -> Result<Vec<&str>> {
 }
 
 /// The regular file `rel` below `root`, reached through real folders only; `what` names it in a
-/// refusal. Every name must be spelled as its folder lists it, so a file system that ignores case
-/// never takes another spelling for the file, which the rename of a stamp would then rename.
+/// refusal. Every name must be spelled as its folder lists it: `docs-sync` compares names exactly,
+/// so a file system that ignores case must not find a page or a source that it would not.
 fn real_file(root: &Path, rel: &str, what: &str) -> Result<(PathBuf, fs::Metadata)> {
     let absent = || stamp_refused(format!("there is no {what}"));
     let unexamined = |_| stamp_refused(format!("the way to the {what} could not be examined"));
