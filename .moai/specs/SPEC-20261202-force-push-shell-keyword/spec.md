@@ -1,11 +1,12 @@
 ---
 id: SPEC-20261202-force-push-shell-keyword
 title: "shell 예약어 뒤의 명령을 읽어서 훅이 몸통의 강제 푸시와 파괴 명령도 묻고 거절해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
 parent: SPEC-20261201-force-push-line-continuation
 branch: spec/force-push-shell-keyword-20261202
+approval: {by: leader, at: 2026-12-02, basis: "user answers relayed by the leader in card note 12194 (AskUserQuestion, recorded by leader-moai-adk): 'if·while 묶음 12개 (추천)' for the reserved-word set, which is Interview Q1's default option and REQ-1 as written, and '승인 (추천)' for revision 1, as committed in 578280fc28; the note binds that head and this digest; quoted into this file by the lane that holds the card", digest: "sha256:e5212cf3fd6f6ffdda3c6c6e4c3ca254c480703204bac9128a0a2e3a871476e0"}
 ---
 
 # shell 예약어 뒤의 명령을 읽어서 훅이 몸통의 강제 푸시와 파괴 명령도 묻고 거절해요
@@ -69,8 +70,8 @@ shell은 `if true; then git push -f origin main; fi`에서 `then` 뒤의 명령�
 
 ## Interview
 
-- Q1: 명령 낱말 찾기가 어디까지 shell 예약어로 볼까요? (가) 이 카드가 가리킨 `then`·`do`·`else`만 — 조건(`if git push …`)과 `!` 부정은 계속 못 읽어요 / (나, 기본안) 앞 SPEC의 `open_shell_structure`가 이미 쓰는 12개 목록(`!`, `{`, `}`, `if`, `then`, `elif`, `else`, `fi`, `while`, `until`, `do`, `done`) — 조건·부정·그룹의 명령도 같은 방법으로 읽혀요. 재 본 표에서 평범한 줄의 답 변화는 없었어요 / (다) `for`·`case` 헤더까지 — 반복 목록의 낱말(`f`, `in`, `a`)이 명령으로 읽혀요. -> A: (답을 받으면 기록해요)
-- Q2: 이 SPEC(개정 1)을 승인할까요? 기본안은 Q1 (나)예요. -> A: (답을 받으면 기록해요)
+- Q1: 명령 낱말 찾기가 어디까지 shell 예약어로 볼까요? (가) 이 카드가 가리킨 `then`·`do`·`else`만 — 조건(`if git push …`)과 `!` 부정은 계속 못 읽어요 / (나, 기본안) 앞 SPEC의 `open_shell_structure`가 이미 쓰는 12개 목록(`!`, `{`, `}`, `if`, `then`, `elif`, `else`, `fi`, `while`, `until`, `do`, `done`) — 조건·부정·그룹의 명령도 같은 방법으로 읽혀요. 재 본 표에서 평범한 줄의 답 변화는 없었어요 / (다) `for`·`case` 헤더까지 — 반복 목록의 낱말(`f`, `in`, `a`)이 명령으로 읽혀요. -> A: (나) 12개 목록이에요(사용자 답 "if·while 묶음 12개 (추천)", 리더 결정 노트 12194, 2026-12-02). REQ-1이 이미 이 목록이라 개정을 올리지 않아요.
+- Q2: 이 SPEC(개정 1)을 승인할까요? 기본안은 Q1 (나)예요. -> A: 승인이에요(사용자 답 "승인 (추천)", 리더 결정 노트 12194, 2026-12-02; 승인 digest는 frontmatter `approval`에 있어요).
 
 ## Decisions
 
