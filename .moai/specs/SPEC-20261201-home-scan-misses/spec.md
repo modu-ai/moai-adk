@@ -118,3 +118,80 @@ tip `6011f07e40` 에서 2026-12-01(UTC)에 임시 코드를 스캔에 넣어 돌
 - Q3: 기록만 하는 모드로 먼저 랜딩하고 조건을 채운 뒤 막는 모드로 바꾸나요? → A: 기록 먼저(D-6). 다른 안은 한 번에 막기였어요.
 - Q4: D-2·D-3·D-5·D-7·D-8 은 표의 기본값으로 두나요? → A: 모두 기본값.
 - Q5: 남는 놓침 다섯 가지를 이 카드 기준 밖에 두고 개정 1 을 승인하나요? → A: 승인, 남는 놓침은 새 카드로.
+
+## Result
+
+두 번에 나눠 랜딩해요. 이번은 첫 랜딩(observe)이에요. 이 Result 의 AC 줄은 마지막 소스 커밋 `2f137e743a`(base `6011f07e40`)에서 2026-12-01(UTC)에 각 verify 명령을 적힌 그대로 슬롯 안에서 돌린 결과예요. 전환값 `LATER_RULES_ENFORCED` 는 꺼져 있고 `NEW_RULES_ENFORCED` 는 켜진 채예요. `src/` 는 바꾸지 않았고, 이 SPEC 과 레지스트리 설명 말고 바꾼 파일은 `tests/home_write_scan.rs` 뿐이에요.
+
+- AC-1: met — `a_resolver_row_outside_the_call_list_is_reported` 1 passed.
+- AC-2: met — `a_new_call_of_a_forwarding_function_is_reported` 1 passed.
+- AC-3: met — `every_value_spelling_of_a_listed_name_is_counted` 1 passed.
+- AC-4: met — `a_write_through_a_helper_in_a_read_function_is_reported` 1 passed.
+- AC-5: met — `a_helper_write_exception_holds_only_its_named_pair` 1 passed.
+- AC-6: met — `a_state_folder_alias_joined_onto_a_home_is_counted` 1 passed.
+- AC-7: met — `home_write_scan` 대상 전체 23 passed.
+- AC-8: met — `the_repository_run_judges_with_the_checked_in_switches` 1 passed.
+- AC-9: met — `every_home_root_use_in_product_code_is_classified` 1 passed, 출력은 `0 new-rule lines` 와 `0 later-rule lines` 예요.
+- AC-10: not met — 전환 랜딩의 기준이에요. 테스트 `the_helper_and_alias_rules_fail_the_run_after_the_switch` 는 아직 쓰지 않았어요.
+
+### 고치기 전 실패
+
+각 단계에서 바꾸기 전에 대상 전체를 돌렸고, 실패는 모두 단언 실패였어요.
+
+- 전환값 배선: 16개를 돌려 새 테스트 2개 실패.
+- 값으로 넘기기와 별칭: 19개를 돌려 4개 실패.
+- resolver 목록: 21개를 돌려 3개 실패.
+- 도우미 규칙: 23개를 돌려 2개 실패.
+
+분류 단계는 테스트를 더하지 않았고, 이 SPEC 이 더한 `a_new_call_of_a_forwarding_function_is_reported` 의 단언을 바꿨어요. `LATER_RESOLVER_CALLS` 의 항목 11개는 `ROOT_CALLS` 에도 있어서, 모듈 경로를 붙인 호출은 기존 규칙의 줄로 남아요. 테스트는 이제 그 호출에는 기존 규칙의 줄을, 정의 파일에서 이름만으로 부른 호출에는 이번 규칙의 줄을 기대해요.
+
+### 뮤턴트
+
+`2f137e743a` 에서 마지막으로 돌린 뮤턴트는 10개이고 모두 exit 100 이었어요.
+
+- `judge_lines` 에서 전환값 무시하기.
+- `repository_run` 의 이전 새 규칙 전환값을 `false` 로 바꾸기.
+- `repository_run` 의 이번 규칙 전환값을 `true` 로 바꾸기.
+- 값으로 넘기기 세기 끄기.
+- 별칭 맞추기 끄기.
+- 이번 규칙 표의 분류 규칙 빼기.
+- 목록 밖 `Resolver` 줄 빼기.
+- `LATER_RESOLVER_CALLS` 로 세는 사용 끄기.
+- 호출한 함수로 쓰기를 전파하는 부분 빼기.
+- 예외를 부르는 함수 하나만으로 넓히기.
+
+### 센 값
+
+- 분류 전 이번 규칙의 줄은 52개였어요: resolver 호출 41, 별칭 join 2, 도우미 쌍 9. 41은 Intent 에서 잰 38에 `ledger::ledger_path` 재수출로 부른 제품 호출 3곳을 더한 수이고, 도우미 쌍 9개는 잰 쌍과 같아요.
+- 분류 뒤에는 0줄이에요. `LATER_CALL_ROWS` 63줄, `LATER_JOIN_ROWS` 2줄, `HELPER_WRITE_EXCEPTIONS` 9개를 적었어요.
+- `LATER_RESOLVER_CALLS` 는 후속 세 차례를 거쳐 9개에서 25개로 늘었어요.
+- 새 `Entry` 줄은 모두 `cli:` 로 시작해요.
+
+### D-7 확인
+
+알림 줄의 함수를 읽은 결과, 쓰기 검사 없이 HOME 에 쓰는 곳과 어느 분류에도 맞지 않는 줄은 찾지 못했어요. 함수 읽기는 구현 에이전트가 했어요. 레인은 `card export` 예외(`resolve_out` 이 상태 폴더 안의 폴더를 거절해요), `apply::recover` 와 `guard_recoverable_path`, 예외 뒤의 영수증 도우미 호출이 모두 `create` 에 `false` 를 넘기는 것을 다시 읽었어요.
+
+### 설계에 적히지 않아 구현에서 정한 것
+
+- 이번 규칙만 세는 사용은 자기 표(`LATER_CALL_ROWS`, `LATER_JOIN_ROWS`)에만 담아요. 그래서 전환값이 꺼진 동안 기존 규칙과 이전 새 규칙의 판정은 달라지지 않아요.
+- 예외 하나는 부르는 함수와 불리는 함수의 쌍을 덮어요. 같은 불리는 함수를 거치는 쓰기 경로가 나중에 늘어도 그 쌍은 알리지 않아요.
+- `apply::recover` 는 `WayOut` 으로 분류했어요. SPEC-20261127-home-write-check 는 `apply-recover` 를 막지 않아요. 이 함수는 받은 프로젝트 아래에만 써요. `guard_recoverable_path` 가 영수증 저장 경로 말고도 `.moai/` 경로를 막는 것은 프로젝트 상태 폴더가 `.moai` 가 아닐 때뿐이에요.
+
+### 그대로 둔 것
+
+이 SPEC 의 어느 규칙도 알리지 않아서 바꾸지 않았어요.
+
+- 기존 `Resolver` 행 가운데 폴더를 만드는 함수가 있어요: `update::host_receipt_path`(`create` 가 `true` 일 때), `home_root::adopt_new`, `home_routing` 과 `home_style` 의 `new_receipt_dir`.
+- `resolve_host_receipt` 는 앞선 두 표(`ROWS`, `CALL_ROWS`)에서 분류가 달라요.
+
+### Non-goals 밖의 놓침
+
+구현하면서 코드를 읽어 본 것이고 테스트로 확인하지 않았어요. 모듈 문서의 "Not seen" 목록도 함께 보세요.
+
+- 호출 경로나 인자에 HOME 이름이 있는 호출의 결과에 별칭을 join 하면 어느 규칙도 세지 않아요. REQ-8 은 이름에 `home` 이 든 값에 하는 join 만 말해요. join 인자에 `MOAI_DIR` 이나 `HOME_STATE_DIR` 이름이 그대로 있으면 이전 새 규칙인 호출 결과 join 규칙이 세요.
+- 형식 문자열 안에 담긴 이름은 별칭 사용으로 보지 않아요.
+- 재수출을 거쳐 부른 함수는, 그 모듈의 호출 목록 항목이 없으면 resolver 호출로 세지 않아요. 도우미 규칙은 재수출 경로로 부른 도우미를 짝짓지 않아요.
+
+### 확인하지 않은 것
+
+AC-10, Linux 와 Windows 테스트는 돌리지 않았어요. 전환 조건(D-6)은 아직 채우지 않았어요. 연속한 두 통합 tip 의 이번 규칙 0줄과 리더의 기록된 결정이 남아 있어요.
