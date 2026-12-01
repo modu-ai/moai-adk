@@ -54,6 +54,8 @@ moai 를 새 빌드로 바꿔도 프로젝트에 적용된 파일은 `/moai upda
 - write: `src/agents.rs`
 - write: `tests/session_check_behind_cli.rs`
 - write: `docs/rust-product-path.md`
+- write: `tests/product_cli.rs`
+- write: `tests/fixtures/protocol/v1/current/17-agents-apply-ok.json`
 - write: `.moai/specs/SPEC-20261201-harness-behind-notice/spec.md`
 
 ## Plan
@@ -91,7 +93,7 @@ moai 를 새 빌드로 바꿔도 프로젝트에 적용된 파일은 `/moai upda
 
 ## Result
 
-코드 head `acd640664f`(NeXT `6aef34d8a5` 머지 뒤)에서 각 verify 명령을 적힌 그대로 heavy slot 안에서 돌렸어요. 바꾸기 전 실패는 커밋 `5a7ca45089`에서 테스트 4개 중 2개였어요. 그 뒤 `acd640664f`에서 테스트의 상태 폴더 표기만 resolver 로 바꿨고 단정은 그대로예요.
+코드 head `acd640664f`(NeXT `6aef34d8a5` 머지 뒤)에서 각 verify 명령을 적힌 그대로 heavy slot 안에서 돌렸어요. 바꾸기 전 실패는 커밋 `5a7ca45089`에서 테스트 4개 중 2개였어요. 그 뒤 `acd640664f`에서 테스트의 상태 폴더 표기만 resolver 로 바꿨고 단정은 그대로예요. 전체 테스트에서 프로토콜 골든 파일 하나(`17-agents-apply-ok.json`)가 manifest digest 때문에 달라졌어요. 기록이 빌드 버전이라 빌드마다 digest 가 바뀌므로 골든 값은 `<masked>`로 두고, `tests/product_cli.rs`가 그 digest 가 쓴 파일의 것인지와 `generator_version`이 지금 빌드인지를 확인해요. Scope 에 두 파일을 더했어요.
 
 - AC-1: met — 1 passed. 바꾸기 전에는 실패했어요.
 - AC-2: met — 1 passed. 바꾸기 전에도 통과한 테스트예요(문장이 없어야 하는 경우).

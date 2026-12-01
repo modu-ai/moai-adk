@@ -1518,12 +1518,17 @@ fn baseline_without_or_with_unknown_commit_degrades_without_error() {
 const PROTOCOL_FIXTURES: &str = "tests/fixtures/protocol/v1/current";
 /// Values that depend on the temporary directory or the clock, not on the contract.
 const MASKED_KEYS: [&str; 4] = ["target_binding", "plan_digest", "collected_at", "receipt"];
+/// A value that depends on the build that ran: the generation manifest records the running
+/// build version (SPEC-20261201-harness-behind-notice), so its digest changes with every build.
+/// The test checks that digest against the written manifest instead of a golden value.
+const BUILD_KEY: &str = "manifest_sha256";
 
 fn masked_values(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
-                match (MASKED_KEYS.contains(&k.as_str()), x.as_str()) {
+                let masked = MASKED_KEYS.contains(&k.as_str()) || k == BUILD_KEY;
+                match (masked, x.as_str()) {
                     (true, Some(s)) => out.push(s.to_string()),
                     _ => masked_values(x, out),
                 }
@@ -1602,6 +1607,10 @@ impl FixtureRun {
         }
         masks.extend(secrets.into_iter().map(|s| (s, "<masked>".to_string())));
         masks.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+        let mut masked_keys = MASKED_KEYS.to_vec();
+        if stdout_v["result"].get(BUILD_KEY).is_some() {
+            masked_keys.push(BUILD_KEY);
+        }
         let record = json!({
             "case": name,
             "args": mask_value(&json!(args), &masks),
@@ -1609,7 +1618,7 @@ impl FixtureRun {
             "exit": out.status.code(),
             "stdout": mask_value(&stdout_v, &masks),
             "stderr": mask_text(&String::from_utf8_lossy(&out.stderr), &masks),
-            "masked_keys": MASKED_KEYS,
+            "masked_keys": masked_keys,
         });
         let file = format!(
             "{}/{:02}-{name}.json",
@@ -1748,7 +1757,7 @@ fn protocol_fixtures_record_current_contract() {
     )["result"]
         .clone();
     let adigest = aplan["plan_digest"].as_str().unwrap().to_string();
-    run.case(
+    let applied = run.case(
         "agents-apply-ok",
         &[
             "agents-apply",
@@ -1760,6 +1769,19 @@ fn protocol_fixtures_record_current_contract() {
         ],
         aplan.to_string().as_bytes(),
     );
+    // The golden file masks the manifest digest. It must still be the digest of the written
+    // manifest, and that manifest records the build that ran.
+    let written = fs::read(moai_cli::state_root::path(
+        project.path(),
+        "manifests/generation.json",
+    ))
+    .unwrap();
+    assert_eq!(
+        applied["result"][BUILD_KEY],
+        json!(moai_cli::digest(&written))
+    );
+    let written: Value = serde_json::from_slice(&written).unwrap();
+    assert_eq!(written["generator_version"], json!(moai_cli::BUILD_VERSION));
     run.case(
         "session-dry-run",
         &["session", "--name", "agent-1", "--dry-run"],
