@@ -1926,6 +1926,7 @@ const CALL_ROWS: &[Row] = &[
     ("src/hooks.rs", "append_receipt_line_in", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
     ("src/hygiene.rs", "apply", 1, Class::Entry, "cli: hygiene-apply"),
     ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
+    ("src/install.rs", "record_receipt", 1, Class::Entry, "no_runtime: no product caller"),
     ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
     ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of

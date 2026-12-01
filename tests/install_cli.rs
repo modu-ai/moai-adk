@@ -17,9 +17,13 @@
 
 mod common;
 
+use common::home::TempHome;
 use common::CleanEnv;
 use moai_cli::install::{
     plan_receipt, record_receipt, validate_receipt, InstallReceipt, InstallerOwner, ReceiptPlan,
+};
+use moai_cli::state_root::{
+    classify_home, HOME_MARKER_SCHEMA, MOAI_DIR, NEW_GENERATION, NEW_MARKER,
 };
 use moai_cli::tree_digest;
 use serde_json::{json, Value};
@@ -374,6 +378,58 @@ fn install_receipt_self_match_and_stale() {
         json!("stale_receipt")
     );
     assert_eq!(fs::read(&receipt_path).unwrap(), tampered, "no auto-update");
+}
+
+/// SPEC-20261201-home-receipt-write-check AC-3: on a HOME the write check refuses,
+/// `record_receipt` answers the refusal and changes nothing, neither under the HOME nor where a
+/// state folder that is a link leads.
+#[test]
+fn a_refused_home_gets_no_installation_receipt() {
+    let plan = ReceiptPlan {
+        install_id: "a".repeat(64),
+        receipt: receipt_fixture(),
+    };
+    // Where the link of the last shape leads: a throwaway folder outside that HOME.
+    let target = TempHome::new();
+    let newer_marker = |home: &TempHome| {
+        let state = home.path().join(MOAI_DIR);
+        fs::create_dir_all(&state).unwrap();
+        let marker = json!({"schema_version": HOME_MARKER_SCHEMA + 1,
+            "generation": NEW_GENERATION, "created_by": "test"});
+        fs::write(state.join(NEW_MARKER), marker.to_string()).unwrap();
+    };
+    let linked_state = |home: &TempHome| {
+        std::os::unix::fs::symlink(target.path(), home.path().join(MOAI_DIR)).unwrap();
+    };
+    let shapes: [(&str, &str, &dyn Fn(&TempHome)); 5] = [
+        ("go", "go", &TempHome::make_go_generation),
+        ("mixed", "mixed", &TempHome::make_mixed_generation),
+        (
+            "interrupted",
+            "interrupted",
+            &TempHome::make_interrupted_generation,
+        ),
+        ("newer marker", "refuse", &newer_marker),
+        ("linked state folder", "refuse", &linked_state),
+    ];
+    let mut problems = Vec::new();
+    for (what, generation, shape) in shapes {
+        let home = TempHome::new();
+        shape(&home);
+        assert_eq!(classify_home(home.path()).generation, generation, "{what}");
+        let (before, target_before) = (home.snapshot(), target.snapshot());
+        match record_receipt(home.path(), &plan) {
+            Err(e) if e.contains("Nothing was written.") => {}
+            answer => problems.push(format!("{what}: answered {answer:?}")),
+        }
+        if home.snapshot() != before {
+            problems.push(format!("{what}: HOME changed"));
+        }
+        if target.snapshot() != target_before {
+            problems.push(format!("{what}: link target changed"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 // --- Go 3.x updater characterization (REQ-04A-05, AC-04A-03) -------------------------
