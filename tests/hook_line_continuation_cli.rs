@@ -16,6 +16,11 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The timeout of the generated hook (`src/hooks.rs`): the host drops an answer that takes
+/// longer, and the call goes on.
+const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The two kinds of session the preflight answers differently.
 const MODES: [&str; 2] = ["default", "bypassPermissions"];
@@ -525,6 +530,43 @@ fn a_continuation_line_reaches_the_claim_check_under_every_reading() {
     assert!(
         stderr.contains("more than one folder"),
         "{command:?}: {stderr}"
+    );
+}
+
+/// A double-quoted word of about 48 KB with 12,000 continuations, followed by `tail`. The run
+/// of `#` and the substitution make the comment-keeping reading ask at every continuation
+/// whether the text may hold a comment.
+fn long_continued(tail: &str) -> String {
+    let size = 24_000;
+    format!(
+        "echo \"a{}$(x){}\"{tail}",
+        "#".repeat(size),
+        "\\\n".repeat(size / 2)
+    )
+}
+
+/// Reading a long continued line takes time in proportion to its length, so both hooks answer
+/// it before the host stops waiting.
+#[test]
+fn a_long_continued_command_is_answered_inside_the_hook_timeout() {
+    let world = World::new();
+    let mut took = Vec::new();
+    let command = long_continued("; git push -f origin feature");
+    for (mode, want) in MODES.into_iter().zip(["ask", "deny"]) {
+        let start = Instant::now();
+        let got = world.answer(&command, mode);
+        took.push((mode, start.elapsed()));
+        assert_eq!(got.0, want, "{mode}: {}", got.1);
+    }
+    let command = long_continued("; git -C ../primary commit -m a; git commit -m b");
+    let start = Instant::now();
+    let (code, stderr) = world.claim(&command);
+    took.push(("claim-verify", start.elapsed()));
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("more than one folder"), "{stderr}");
+    assert!(
+        took.iter().all(|(_, time)| *time < HOOK_TIMEOUT),
+        "answered after the hook timeout: {took:?}"
     );
 }
 
