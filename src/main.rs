@@ -171,6 +171,10 @@ enum Command {
         receipt: String,
         #[arg(long)]
         permission_reference: String,
+        /// Confirm a recovery that changes HOME files. It takes the token of the blocked
+        /// answer, and is passed only after the listed files were shown to the user.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_home: Option<String>,
     },
     /// Build the code map index
     ///
@@ -181,7 +185,7 @@ enum Command {
     /// Preview moving MoAI state into the home layout
     ///
     /// P09 opt-in home layout (#2175): measure the receipt/outbox/claim stores and bind
-    /// a move plan to `~/.moai-cli/projects/<project_id>/`. Writes nothing.
+    /// a move plan to `~/.moai/projects/<project_id>/`. Writes nothing.
     LayoutPlan { project: PathBuf },
     /// Copy MoAI state into a previewed home layout
     ///
@@ -1044,7 +1048,7 @@ enum Command {
     /// `project-update-plan`. Use this command only when you hold both a home folder and a
     /// staged package.
     UpdatePlan {
-        /// User home root whose `.moai-cli` and host projections are inspected.
+        /// User home root whose `.moai` and host projections are inspected.
         home: PathBuf,
         /// Package directory carrying SKILL.md (staged new state).
         stage: PathBuf,
@@ -1069,7 +1073,7 @@ enum Command {
     ///
     /// Read-only recovery plan for UPDATE hosts left `pending` (04-C #2000; names P06 HOLD).
     RecoveryPlan {
-        /// User home root whose `.moai-cli` host receipts and projections are read.
+        /// User home root whose `.moai` host receipts and projections are read.
         home: PathBuf,
     },
     /// Revert one update's changes on pending hosts
@@ -1218,7 +1222,7 @@ fn launch(
     let settings = launch_settings(host, o.permissions, o.advisor.as_deref(), o.no_advisor)?;
     let advisor_note = (host == "claude"
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
-    .then_some("--advisor comes from the user setting launcher.advisor (~/.moai-cli/config/launcher.yaml); --no-advisor turns it off");
+    .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
     // user setting `launcher.role_access` only decides a launch without a role flag.
     let access = match (first_input.is_some(), o.permissions) {
@@ -1818,7 +1822,13 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             project,
             receipt,
             permission_reference,
-        } => moai_cli::apply::recover(&project, &receipt, &permission_reference),
+            confirm_home,
+        } => moai_cli::apply::recover_confirmed(
+            &project,
+            &receipt,
+            &permission_reference,
+            confirm_home.as_deref(),
+        ),
         Command::IndexBuild { project } => serde_json::to_value(moai_cli::index::index_build(
             &project,
             &input::<moai_cli::index::IndexBuildRequest>()?,

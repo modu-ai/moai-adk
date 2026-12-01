@@ -37,7 +37,7 @@ host가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 �
 | 언어 | Rust | Go |
 | 명령 | `moai` | `moai` |
 | 버전 | `2026.11.0-rc.1` (prerelease, 미출시) | 최신 릴리스 `v3.1.2` |
-| 상태 폴더 | `.moai/`(새 프로젝트. 이전 RC로 시작한 프로젝트는 `.moai-cli/`를 그대로 씀), `~/.moai/`(사용자. HOME에 이 세대의 마커가 있거나 상태 파일이 없을 때. 아니면 이전의 `~/.moai-cli/`) | `.moai/`, `~/.moai/` |
+| 상태 폴더 | `.moai/`(새 프로젝트. 이전 RC로 시작한 프로젝트는 `.moai-cli/`를 그대로 씀), `~/.moai/`(사용자. Go 세대 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면 쓰기를 거절함) | `.moai/`, `~/.moai/` |
 | host 진입 | Claude Code `/moai <요청>`, Codex `$moai <요청>` | Claude Code의 `/moai` 명령 |
 
 두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 폴더를 쓸 수 있으므로, RC1은 그 폴더에 무엇이든 바꾸기 전에 안의 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 세대 모두 명령 이름이 `moai`이므로 `moai --version`으로 구별합니다(릴리스 후보는 줄 끝에 `(rust)`가 붙습니다). 이름을 바꾸기 전의 빌드는 `moai-cli`라는 파일도 설치했습니다. 릴리스 후보는 `moai`만 설치하며, 설치나 업데이트는 이미 있는 `moai-cli`는 그대로 둡니다.
@@ -108,7 +108,7 @@ cargo build --release --locked
 ## 자주 묻는 질문
 
 **RC1은 Go 3.x와 무엇이 다른가요?**
-RC1은 Rust로 새로 만든 세대이고, Claude Code와 Codex가 함께 쓰는 공통 `moai` skill 하나를 둡니다. 새 프로젝트는 `.moai/` 폴더로 시작하고, 이전 RC로 시작한 프로젝트는 자기 `.moai-cli/` 폴더를 그대로 씁니다. 사용자 상태는 HOME의 `.moai/` 폴더가 이 세대의 마커를 갖고 있거나 상태 파일이 없을 때 그 폴더이고, 아니면 이전의 `~/.moai-cli/` 폴더입니다. 평범한 RC1 명령은 Go 3.x의 `~/.moai/`에 쓰지 않으므로 Go 3.x 설정을 건드리지 않습니다. [docs/rust-product-path.md](docs/rust-product-path.md)를 보세요.
+RC1은 Rust로 새로 만든 세대이고, Claude Code와 Codex가 함께 쓰는 공통 `moai` skill 하나를 둡니다. 새 프로젝트는 `.moai/` 폴더로 시작하고, 이전 RC로 시작한 프로젝트는 자기 `.moai-cli/` 폴더를 그대로 씁니다. 사용자 상태는 `~/.moai/`에 둡니다. 그 폴더에 Go 3.x 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 RC1 명령은 거절하고 아무것도 쓰지 않으므로 Go 3.x 설정을 건드리지 않습니다. [docs/rust-product-path.md](docs/rust-product-path.md)를 보세요.
 
 **지금 바로 쓸 수 있나요?**
 소스에서 빌드하고 코드와 문서를 읽을 수는 있습니다. 아직 출시 전이고 host 종단 간 시험도 돌리지 않았습니다. 일상 작업에는 지금도 `main`의 Go 3.x가 안정적인 선택입니다.
@@ -117,7 +117,7 @@ RC1은 Rust로 새로 만든 세대이고, Claude Code와 Codex가 함께 쓰는
 아닙니다. 어느 host 하나만으로도 목표 범위에 듭니다. 같은 작업 흐름 원문을 두 host가 함께 쓰고, host별 차이는 [docs/host-support-matrix.md](docs/host-support-matrix.md)에 있습니다.
 
 **내 홈 폴더의 파일을 바꾸나요?**
-RC1은 HOME의 `.moai` 폴더가 이 세대의 마커를 갖고 있거나 HOME에 상태 파일이 없으면 그 폴더에, 아니면 이전의 `~/.moai-cli/` 폴더에 사용자 상태를 둡니다. 평범한 RC1 명령은 Go 세대의 `~/.moai/`에 쓰지 않습니다. 관리 파일을 만들거나 적용하는 명령(예: 프로젝트 설정, host 설정, hook, skill 복사)은 plan → apply 짝으로 나뉩니다. plan 단계는 아무것도 쓰지 않고, apply 단계는 plan digest가 없으면 실행을 거부합니다. host의 skill 폴더에 skill을 설치하는 일도 이런 명시적 apply 단계 중 하나입니다.
+RC1은 사용자 상태를 `~/.moai/`에 둡니다. 그 폴더에 Go 세대 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 RC1 명령은 거절하고 아무것도 쓰지 않습니다. 관리 파일을 만들거나 적용하는 명령(예: 프로젝트 설정, host 설정, hook, skill 복사)은 plan → apply 짝으로 나뉩니다. plan 단계는 아무것도 쓰지 않고, apply 단계는 plan digest가 없으면 실행을 거부합니다. host의 skill 폴더에 skill을 설치하는 일도 이런 명시적 apply 단계 중 하나입니다.
 
 **어떻게 기여하나요?**
 [CONTRIBUTING.md](CONTRIBUTING.md)를 읽어 주세요(영어). 내부의 작업 예약·감사 절차를 따를 필요는 없습니다. 외부 pull request에는 maintainer가 그 절차를 대신 처리합니다.

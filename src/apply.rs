@@ -6,12 +6,14 @@
 //! (unique temp in the target directory → write → sync_all → rename, or an exclusive
 //! create via hard link → directory sync_all), the receipt records exactly what this
 //! request published, and `apply-recover` reverts exactly those files — only while
-//! their bytes still match the receipt's `after` digest.
+//! their bytes still match the receipt's `after` digest, and a HOME file only after its
+//! confirmation (SPEC-20261202-apply-recover-home).
 
 use crate::identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -522,13 +524,249 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// The tool folders of HOME beside its two state folders (SPEC-20261202-apply-recover-home D-4).
+const HOME_TOOL_FOLDERS: [&str; 4] = [".claude", ".codex", ".omp", ".agents"];
+/// The variables that may name a tool folder anywhere else.
+const TOOL_FOLDER_VARIABLES: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
+/// How many links that lead nowhere yet are followed before the answer is a doubt.
+const DANGLING_LINK_LIMIT: usize = 40;
+
+/// One file system object, however its path is spelled.
+#[cfg(unix)]
+type DiskId = (u64, u64);
+#[cfg(not(unix))]
+type DiskId = PathBuf;
+
+/// A missing path is an answer; any other failure to look stays an error.
+fn present<T>(read: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What `path` is on disk, links followed; `None` when nothing is there.
+// @cc:careful compare identities, never resolved path text: a file system may ignore case, and
+// on macOS a path through `/System/Volumes/Data` resolves to itself although it is the same folder.
+#[cfg(unix)]
+fn disk_id(path: &Path) -> std::io::Result<Option<DiskId>> {
+    use std::os::unix::fs::MetadataExt;
+    present(fs::metadata(path).map(|m| (m.dev(), m.ino())))
+}
+
+/// What `path` resolves to, links followed; `None` when nothing is there.
+#[cfg(not(unix))]
+fn disk_id(path: &Path) -> std::io::Result<Option<DiskId>> {
+    present(fs::canonicalize(path))
+}
+
+/// A name that does not exist yet has no identity, and a file system that ignores case or the
+/// composition of letters may still make `a` and `b` one name. Every such doubt is a match.
+fn may_be_one_name(a: &OsStr, b: &OsStr) -> bool {
+    let (a, b) = (a.to_string_lossy(), b.to_string_lossy());
+    a.to_lowercase() == b.to_lowercase()
+        || a.to_uppercase() == b.to_uppercase()
+        || (!a.is_ascii() && !b.is_ascii())
+}
+
+/// A folder as the disk holds it: its deepest part that exists, and the names below that part
+/// that do not exist yet.
+struct Place {
+    anchor: DiskId,
+    missing: Vec<OsString>,
+}
+
+impl Place {
+    /// Where `folder` is, a link that leads nowhere yet followed too. `None`: it cannot be told.
+    fn of(folder: &Path) -> Option<Place> {
+        // Rebuilt from its parts: behind a trailing separator a link that leads nowhere would
+        // read as a missing folder, and where it points would never be looked at.
+        let plain = |path: &Path| path.components().collect::<PathBuf>();
+        let mut at = plain(folder);
+        let mut missing = Vec::new();
+        let mut links = 0;
+        loop {
+            if let Some(anchor) = disk_id(&at).ok()? {
+                missing.reverse();
+                return Some(Place { anchor, missing });
+            }
+            match present(fs::symlink_metadata(&at)).ok()? {
+                // Something is here that leads nowhere: only a link says where to go on.
+                Some(meta) => {
+                    if !meta.file_type().is_symlink() || links == DANGLING_LINK_LIMIT {
+                        return None;
+                    }
+                    links += 1;
+                    let to = fs::read_link(&at).ok()?;
+                    at = plain(&at.parent()?.join(to));
+                }
+                // A `..` below a missing folder has no name here, so it is a doubt as well.
+                None => {
+                    missing.push(at.file_name()?.to_os_string());
+                    at = at.parent()?.to_path_buf();
+                }
+            }
+        }
+    }
+
+    /// Whether `target`, which passes through the anchor at `at`, goes on into this folder.
+    fn may_hold(&self, at: &Path, target: &Path) -> bool {
+        let Ok(below) = target.strip_prefix(at) else {
+            return true;
+        };
+        let mut below = below.components();
+        self.missing.iter().all(|name| {
+            below
+                .next()
+                .is_some_and(|part| may_be_one_name(part.as_os_str(), name))
+        })
+    }
+}
+
+/// What makes a published target a HOME file (SPEC-20261202-apply-recover-home REQ-3).
+struct HomeFolders {
+    home: DiskId,
+    tools: Vec<Place>,
+}
+
+impl HomeFolders {
+    /// `None`: HOME or one of its folders cannot be told, and then every published target counts
+    /// as a HOME file (REQ-6).
+    fn find() -> Option<HomeFolders> {
+        let home = crate::key_vault::home().ok().filter(|h| h.is_absolute())?;
+        if !fs::metadata(&home).ok()?.is_dir() {
+            return None;
+        }
+        let mut folders: Vec<PathBuf> = crate::home_root::both_state_dirs(&home)
+            .into_iter()
+            .chain(HOME_TOOL_FOLDERS.iter().map(|name| home.join(name)))
+            .collect();
+        for variable in TOOL_FOLDER_VARIABLES {
+            if let Some(value) = std::env::var_os(variable).filter(|v| !v.is_empty()) {
+                // A relative value is read from the current folder.
+                folders.push(std::path::absolute(value).ok()?);
+            }
+        }
+        Some(HomeFolders {
+            home: disk_id(&home).ok()??,
+            tools: folders
+                .iter()
+                .map(|f| Place::of(f))
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    /// Whether publishing to `target`, below the resolved `root`, writes a HOME file. A look that
+    /// fails answers yes: asking once too often is safe, writing without asking is not.
+    fn holds(&self, root: &Path, target: &Path) -> bool {
+        // The root is HOME, or holds it, when HOME lies on the way from the root to the target.
+        // A project below HOME does not pass through it on that way.
+        let under_home = target
+            .ancestors()
+            .take_while(|a| a.starts_with(root))
+            .any(|a| match disk_id(a) {
+                Ok(found) => found.as_ref() == Some(&self.home),
+                Err(_) => true,
+            });
+        // A tool folder counts wherever the root is, so the whole way up is looked at.
+        under_home
+            || target.ancestors().any(|a| match disk_id(a) {
+                Ok(Some(found)) => self
+                    .tools
+                    .iter()
+                    .any(|t| t.anchor == found && t.may_hold(a, target)),
+                Ok(None) => false,
+                Err(_) => true,
+            })
+    }
+}
+
+/// Appends `field` behind its length, so no two lists of fields encode alike.
+fn bind(into: &mut Vec<u8>, field: &[u8]) {
+    into.extend_from_slice(&(field.len() as u64).to_le_bytes());
+    into.extend_from_slice(field);
+}
+
+/// SPEC-20261202-apply-recover-home: a receipt that publishes a HOME file writes nothing unless
+/// `confirm` is the token of the resolved root, the receipt bytes in use and those files as they
+/// are now. It runs after every other refusal and before the first write; without a HOME file it
+/// reads no target and `confirm` is ignored.
+fn confirm_home_files(
+    root: &Path,
+    receipt_bytes: &[u8],
+    published: &[(&ReceiptEntry, PathBuf)],
+    confirm: Option<&str>,
+) -> Result<()> {
+    let folders = HomeFolders::find();
+    let mut listed = Vec::new();
+    let mut bound = Vec::new();
+    bind(&mut bound, b"moai apply-recover HOME confirmation 1");
+    bind(&mut bound, root.as_os_str().as_encoded_bytes());
+    bind(&mut bound, crate::digest(receipt_bytes).as_bytes());
+    for (entry, target) in published {
+        if folders.as_ref().is_some_and(|f| !f.holds(root, target)) {
+            continue;
+        }
+        // A file that cannot be read stops here with its plain error, before anything changes.
+        let current = read_opt(target)?.as_deref().map(crate::digest);
+        // The same test the revert makes, so the list does not announce a write it will skip.
+        let (action, note) = if current != entry.after_sha256 {
+            ("skipped", " (changed since the apply)")
+        } else if entry.before_sha256.is_none() {
+            ("remove", "")
+        } else {
+            ("restore", "")
+        };
+        listed.push(format!("{action} {}{note}", entry.path));
+        bind(&mut bound, entry.path.as_bytes());
+        bind(&mut bound, action.as_bytes());
+        // Empty means absent: a digest is never empty.
+        bind(&mut bound, current.unwrap_or_default().as_bytes());
+    }
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let token = crate::digest(&bound);
+    match confirm {
+        Some(given) if given == token => Ok(()),
+        // The current token is not repeated: it belongs to a list the caller has to show first.
+        Some(_) => Err(
+            "stale or altered plan: the --confirm-home value does not match this \
+             receipt and its HOME files as they are now; nothing was written. Run apply-recover \
+             without --confirm-home to list the files again"
+                .into(),
+        ),
+        None => Err(format!(
+            "recover blocked: this receipt reverts HOME files and nothing was written; HOME \
+             files: {}; show these files to the user first, then run `moai apply-recover` with \
+             the same receipt and permission reference and add --confirm-home {token} to confirm",
+            listed.join(", ")
+        )),
+    }
+}
+
 /// REQ-01B-08: reverts exactly the files one apply request published — and only while
 /// the file's current bytes still match the receipt's `after` digest. A file changed
 /// meanwhile is skipped as `user_changed_since_apply`, never overwritten. A created
 /// file is removed again; a replaced file is restored from the stored before bytes
 /// through the same publish procedure. This is a mutation: it requires the same
 /// permission reference as an apply (REQ-01C-03).
+///
+/// A library caller never confirms by itself: a receipt that publishes a HOME file fails here
+/// without a write (SPEC-20261202-apply-recover-home REQ-8).
 pub fn recover(root: &Path, receipt_id: &str, permission: &str) -> Result<Value> {
+    recover_confirmed(root, receipt_id, permission, None)
+}
+
+/// [`recover`] with the confirmation of the HOME files. `confirm` is the token that the refusal
+/// without it gave, handed on only after the files it lists were shown to the user.
+pub fn recover_confirmed(
+    root: &Path,
+    receipt_id: &str,
+    permission: &str,
+    confirm: Option<&str>,
+) -> Result<Value> {
     // Caller authorization remains host-owned; this reference is not an authorization verifier.
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
@@ -551,6 +789,7 @@ pub fn recover(root: &Path, receipt_id: &str, permission: &str) -> Result<Value>
             Ok((e, target(&root, &e.path)?))
         })
         .collect::<Result<_>>()?;
+    confirm_home_files(&root, &bytes, &published, confirm)?;
     let mut reverted: Vec<String> = Vec::new();
     let mut skipped = Vec::new();
     for (i, (entry, target)) in published.iter().enumerate() {
@@ -709,6 +948,32 @@ mod tests {
         // A start at the root itself removes nothing.
         prune_empty_dirs(&root, &root);
         assert!(root.is_dir(), "the project root was removed");
+    }
+
+    /// SPEC-20261202-apply-recover-home REQ-3: a tool folder that is a link leading nowhere yet
+    /// is judged where the link points, also when its name is written with a trailing separator
+    /// (a variable may hold it that way).
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_followed_with_and_without_a_trailing_separator() {
+        let base = tempfile::TempDir::new().unwrap();
+        let project = base.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let link = base.path().join("config");
+        std::os::unix::fs::symlink(project.join("missing"), &link).unwrap();
+        let slashed = link.join("");
+        assert!(slashed.to_str().unwrap().ends_with('/'), "{slashed:?}");
+
+        let anchor = disk_id(&project).unwrap().unwrap();
+        for spelled in [link, slashed] {
+            let place = Place::of(&spelled).expect("a dangling link can be told");
+            assert_eq!(place.anchor, anchor, "{spelled:?}");
+            assert_eq!(place.missing, [OsString::from("missing")], "{spelled:?}");
+            let below = project.join("missing/settings.json");
+            assert!(place.may_hold(&project, &below), "{spelled:?}");
+            let beside = project.join("other/settings.json");
+            assert!(!place.may_hold(&project, &beside), "{spelled:?}");
+        }
     }
 
     #[test]

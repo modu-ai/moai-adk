@@ -1,11 +1,11 @@
-//! API key vault (Issue #2393): encrypted files under `~/.moai-cli/vault/`, and
+//! API key vault (Issue #2393): encrypted files under `~/.moai/vault/`, and
 //! `key-status | key-set | key-remove` (user decisions, Issue #2393 comments 6777274025 and
 //! 6778671862: no OS key store; one encrypted file format on every OS).
 //!
 //! Layout:
-//! - `~/.moai-cli/vault/.master.key`: 32 random bytes made by the first `key-set`, the key
+//! - `~/.moai/vault/.master.key`: 32 random bytes made by the first `key-set`, the key
 //!   that encrypts every entry (choice A of 6777331104);
-//! - `~/.moai-cli/vault/<folder>/<provider>.key`: one entry, where `<folder>` is
+//! - `~/.moai/vault/<folder>/<provider>.key`: one entry, where `<folder>` is
 //!   `<name>-<first 8 hex of clone_id>` for a project (see [`folder_name`]) or `_shared`;
 //! - an entry is `MOAIKV1\n`, a 24-byte random nonce, then the XChaCha20-Poly1305 ciphertext
 //!   and tag of the value. The associated data names the folder and the provider, so an entry
@@ -1518,7 +1518,7 @@ pub fn import_apply(
     }))
 }
 
-/// Writes one receipt file under `~/.moai-cli/receipts/` (folder `0700`, file `0600`, never
+/// Writes one receipt file under `~/.moai/receipts/` (folder `0700`, file `0600`, never
 /// replaced). It holds no value.
 pub(crate) fn write_home_receipt(home: &Path, name: &str, receipt: &Value) -> Result<PathBuf> {
     let dir = state_dir(home).join("receipts");

@@ -35,7 +35,7 @@ AC-I8C-4는 **호스트의 hook 메커니즘이 이 격리 환경에서 관측 �
 
 | 변수 | 값 | 근거 (2026-11-09 공식 문서 확인) |
 | --- | --- | --- |
-| `HOME` | 임시 HOME | 사용자 `~/.claude`·`~/.agents`·`~/.moai-cli`를 설정으로 읽지도 쓰지도 않게 한다 |
+| `HOME` | 임시 HOME | 사용자 `~/.claude`·`~/.agents`·`~/.moai`와 옛 `~/.moai-cli`를 설정으로 읽지도 쓰지도 않게 한다 |
 | `CLAUDE_CONFIG_DIR` | `<임시 HOME>/.claude` | settings: "set `CLAUDE_CONFIG_DIR`; Claude Code then stores your settings, session history, and plugins there instead" |
 
 임시 트리는 항목이 끝나면 지운다. 원시 출력은 `--out` 디렉터리에만 남는다.
