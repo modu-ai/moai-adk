@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261201-home-scan-remaining-misses
 title: "HOME 쓰기 스캔에 남은 놓침 다섯 가지를 닫아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
 parent: SPEC-20261201-home-scan-misses
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11954(리더 기록, 2026-12-01): 사용자가 리더 세션의 질문 도구에서 개정 1(head 7da609975f, digest sha256:4e23fd83…155d)을 남는 놓침을 이 카드 기준 밖에 두고 승인할지 묻는 질문에 '승인, 남는 놓침은 그대로 두기 (추천)'을 골랐어요. 같은 노트에서 Q1~Q4 는 한 질문으로 묶어 '모두 추천안 (추천)', Q5 는 '(a) 이 규칙만의 기록 먼저 (추천)'이에요. 남는 놓침은 새 카드를 열지 않고 SPEC 에만 적어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:4e23fd83de1332743540f5786f3f89fea54d3301814bd53981cb1b6a3350155d"
 ---
 
 # HOME 쓰기 스캔에 남은 놓침 다섯 가지를 닫아요
@@ -121,11 +126,11 @@ NeXT `39beac6436` 의 `src/` 를 2026-12-01(UTC)에 글자 검색과 직접 읽�
 
 ## Interview
 
-- Q1: 메서드 호출 쓰기는 어떤 메서드를 잡나요? (a, 추천) 측정한 목록(`.write_all`, `.write_fmt`, `.set_len`, `.set_permissions`, `.persist`, `.persist_noclobber`, `.save`, `.open_with`, `.create_dir`, `.create_dir_all`, `.rename`, `.remove_file`, `.remove_dir`, `.remove_dir_all`, `DirBuilder` 를 쓰는 함수의 `.create`): 지금 도우미 안 2줄, 새 쌍 0, 확인된 오탐 없음. (b) `.write_all` 만: 더 작지만 다른 메서드를 놓쳐요. (c) 넓은 목록: `ledger/open.rs:391, 404`, `session.rs:538`, `hook_config.rs:268`, `hooks.rs:539` 같은 오탐이 늘어요. → A: [NEEDS CLARIFICATION: Q1]
-- Q2: 프로세스 시작은 무엇을 한 줄로 보나요? 세 안 모두 HOME 3곳을 잡고 `lsof`, `ps` 는 놓쳐요. (a, 추천) 함수마다 닿는 `Read` 함수 수와 함께: 약 10줄, 새로 읽는 함수가 생기면 다시 알려요. (b) 함수만: 10줄, 새 호출자는 조용해요. (c) 호출 쌍마다: 약 26쌍(추정). → A: [NEEDS CLARIFICATION: Q2]
-- Q3: glob 과 이름 바꾸기는요? (a, 추천) glob 으로 들어온 호출을 세고(5줄, 오탐 0, HOME 5곳 모두) 이름 바꾸기는 선언을 알려요(지금 0줄). (b) glob 줄 하나만 알려요: 그 아래 새 호출은 조용해요. (c) 모든 glob: 7줄 중 6줄이 오탐이에요. → A: [NEEDS CLARIFICATION: Q3]
-- Q4: join 과 인자로 넘기는 상태 폴더 이름은요? (a, 추천) `home` 이 나오는 함수의 join(9줄 중 7줄은 이유를 적는 예외)과 호출 쪽의 `home` 값 + 상태 폴더 이름(4줄, HOME 호출 5곳 중 4곳). `baseline.rs:629` 와 `key_vault.rs:989` 는 놓쳐요(둘 다 읽어 본 결과 읽기만 해요). (b) (a)에 받는 쪽 규칙: 29줄 더(상태 경로 6, 모름 7, 예상 오탐 16), 놓침은 `baseline.rs:629` 하나. (c) 모든 직접 join(66줄 중 64줄 오탐)과 상수를 넘기는 모든 호출(약 40, 대부분 프로젝트). → A: [NEEDS CLARIFICATION: Q4]
-- Q5: 랜딩 방식과 나머지 기본값은요? (a, 추천) 이번 규칙만의 전환값으로 observe 먼저, 조건을 채우고 리더의 기록된 결정으로 켜요. 이름 바꾸기는 `ROOT_CALLS` 도 보고, 이번 SPEC 의 `Resolver` 목록을 따로 두고, 검사 없는 HOME 쓰기가 나오면 멈춰요. (b) 이전 SPEC 의 전환값을 같이 써요: 이미 켜졌으면 바로 실패하고, 꺼졌으면 그 전환이 늦어져요. (c) 처음부터 막아요. → A: [NEEDS CLARIFICATION: Q5]
+- Q1: 메서드 호출 쓰기는 어떤 메서드를 잡나요? (a, 추천) 측정한 목록(`.write_all`, `.write_fmt`, `.set_len`, `.set_permissions`, `.persist`, `.persist_noclobber`, `.save`, `.open_with`, `.create_dir`, `.create_dir_all`, `.rename`, `.remove_file`, `.remove_dir`, `.remove_dir_all`, `DirBuilder` 를 쓰는 함수의 `.create`): 지금 도우미 안 2줄, 새 쌍 0, 확인된 오탐 없음. (b) `.write_all` 만: 더 작지만 다른 메서드를 놓쳐요. (c) 넓은 목록: `ledger/open.rs:391, 404`, `session.rs:538`, `hook_config.rs:268`, `hooks.rs:539` 같은 오탐이 늘어요. → A: (a). Q1~Q4 를 묶은 질문에 "모두 추천안 (추천)" (원장 노트 11954)
+- Q2: 프로세스 시작은 무엇을 한 줄로 보나요? 세 안 모두 HOME 3곳을 잡고 `lsof`, `ps` 는 놓쳐요. (a, 추천) 함수마다 닿는 `Read` 함수 수와 함께: 약 10줄, 새로 읽는 함수가 생기면 다시 알려요. (b) 함수만: 10줄, 새 호출자는 조용해요. (c) 호출 쌍마다: 약 26쌍(추정). → A: (a). Q1~Q4 를 묶은 질문에 "모두 추천안 (추천)" (원장 노트 11954)
+- Q3: glob 과 이름 바꾸기는요? (a, 추천) glob 으로 들어온 호출을 세고(5줄, 오탐 0, HOME 5곳 모두) 이름 바꾸기는 선언을 알려요(지금 0줄). (b) glob 줄 하나만 알려요: 그 아래 새 호출은 조용해요. (c) 모든 glob: 7줄 중 6줄이 오탐이에요. → A: (a). Q1~Q4 를 묶은 질문에 "모두 추천안 (추천)" (원장 노트 11954)
+- Q4: join 과 인자로 넘기는 상태 폴더 이름은요? (a, 추천) `home` 이 나오는 함수의 join(9줄 중 7줄은 이유를 적는 예외)과 호출 쪽의 `home` 값 + 상태 폴더 이름(4줄, HOME 호출 5곳 중 4곳). `baseline.rs:629` 와 `key_vault.rs:989` 는 놓쳐요(둘 다 읽어 본 결과 읽기만 해요). (b) (a)에 받는 쪽 규칙: 29줄 더(상태 경로 6, 모름 7, 예상 오탐 16), 놓침은 `baseline.rs:629` 하나. (c) 모든 직접 join(66줄 중 64줄 오탐)과 상수를 넘기는 모든 호출(약 40, 대부분 프로젝트). → A: (a). Q1~Q4 를 묶은 질문에 "모두 추천안 (추천)" (원장 노트 11954)
+- Q5: 랜딩 방식과 나머지 기본값은요? (a, 추천) 이번 규칙만의 전환값으로 observe 먼저, 조건을 채우고 리더의 기록된 결정으로 켜요. 이름 바꾸기는 `ROOT_CALLS` 도 보고, 이번 SPEC 의 `Resolver` 목록을 따로 두고, 검사 없는 HOME 쓰기가 나오면 멈춰요. (b) 이전 SPEC 의 전환값을 같이 써요: 이미 켜졌으면 바로 실패하고, 꺼졌으면 그 전환이 늦어져요. (c) 처음부터 막아요. → A: "(a) 이 규칙만의 기록 먼저 (추천)" (원장 노트 11954)
 
 ## Decisions
 
