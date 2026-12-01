@@ -85,9 +85,9 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 - write: `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md`
 - write: `src/docs_sync.rs`, `src/ops/docs_sync.rs`, `src/ops/docs_stamp.rs`, `src/main.rs`, `tests/docs_sync_cli.rs`
 - write: `docs/design-review/appendix/operations/docs_sync.md`, `docs/design-review/appendix/operations/docs_stamp.md`
-- line-lease: `src/lib.rs`, `src/help.rs`, `tests/fixtures/help/all.txt`, `tests/fixtures/help/all-60.txt`, `tests/fixtures/help/all-80.txt`, `tests/fixtures/help/all-dumb.txt`
+- line lease only (shared files): `src/lib.rs`, `src/help.rs`, `tests/fixtures/help/all.txt`, `tests/fixtures/help/all-60.txt`, `tests/fixtures/help/all-80.txt`, `tests/fixtures/help/all-dumb.txt`, and `tools/repo_scans.json` only when a new test file must be registered (no scope change of an existing scan)
 - read-only: `src/docs_capture.rs`, `src/ops/check_tree.rs`, `src/identity.rs`, `docs/guide/`
-- forbidden: `.github/**`, `CLAUDE.md`, `skills/**`, `Cargo.toml`, `Cargo.lock`, any scope change of `tools/repo_scans.json`, the real HOME and real settings, any deployment or account change
+- forbidden: `.github/**`, `CLAUDE.md`, `skills/**`, `Cargo.toml`, `Cargo.lock`, the real HOME and real settings, any deployment or account change
 
 ## Plan
 
