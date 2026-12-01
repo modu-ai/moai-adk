@@ -119,6 +119,7 @@ created: 2026-12-01
 - Go 세대 파일에 AGENTS 글이 덧붙으면 나중 `replace` 에서 비교가 좁아지지 않아 덧붙은 줄이 모두 프로젝트 줄로 나오고, 기록한 `leave` 는 낡아 다시 물어요.
 - 실제 프로젝트는 문장 중간 import, 원본 속 import, 자격 증명처럼 보이는 줄 때문에 `move` 가 막힐 수 있어요. 실제 템플릿 모양은 재지 않았어요(unverified).
 - 복사할 원본은 128 KiB, 합친 대상은 256 KiB 를 넘으면 막혀요.
+- `SPEC-20261126-claude-md-fresh-merge` Intent 에 적힌 실제 프로젝트(2026-11-26 읽기)는 `AGENTS.local.md` 와 `CLAUDE.local.md` 의 다른 줄이 2개뿐이에요. `move` 는 대상이 원본 글을 통째로 담지 않으면 덧붙이므로, 그런 프로젝트에서는 `CLAUDE.local.md` 에 거의 같은 글이 두 번 남고 줄이려면 사용자가 직접 정리해야 해요. 그 프로젝트의 지금 파일에 MoAI 관리 구간이나 표지가 있는지(있으면 `move` 가 막혀요), import 가 줄에 홀로 있는지는 확인하지 않았어요(unverified).
 - 없는 파일을 가리키는 import 의 호스트 동작, 실제 `claude` 세션, Linux, Windows 는 확인하지 않아요.
 
 ## Interview
