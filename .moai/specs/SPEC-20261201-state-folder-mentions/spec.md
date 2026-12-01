@@ -151,3 +151,72 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - Q1: 이 작업을 왜 열었나요? → A: 사용자가 2026-12-01 에 `~/.moai-cli` 표기를 모두 찾아 고치라고 지시했고, 리더가 부류 규칙을 노트 11986 에 정했어요.
 - Q2: D-1 과 D-3 은? → A: 원장 노트 12027(리더 기록)에 따르면 사용자가 둘 다 고치기를 골랐고 개정 1 을 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
+
+## Result
+
+통합 브랜치 tip `4c66103cdd` 를 한 번 머지한 뒤(이름 붙인 GLM 키 작업 포함) 남은 파일까지 고쳤어요. 코드가 해석하는 경로와 동작은 바꾸지 않았어요.
+
+- AC-1: met — `b2e00f1487` 에서 1개 통과. 처음 RED(`4e0ec20dd1`)에서는 실패했고, 남길 목록을 늘린 두 번째 RED(`58b4081ae0`) 뒤 green 이었어요.
+- AC-2: met — `b2e00f1487` 에서 1개 통과.
+- AC-3: met — `1cfacb26e6` 에서 2373개 통과, 2개 skip. 그 뒤에는 스캔 테스트와 이 문서만 바뀌었어요.
+- AC-4: met — 아래 표.
+
+### 테스트를 고친 것
+
+AC-2 테스트는 검사 대상인 표기 목록을 그대로 돌아서, `$HOME` 표기를 다른 값으로 바꿔도 두 테스트가 모두 통과했어요. 테스트가 세 표기를 직접 적게 고쳤어요(`b2e00f1487`). 더 엄격하게 만든 변경이라 새 RED 는 만들지 않았고, TDD 잠금은 사유를 남기고 다시 열었어요.
+
+- guard-mutant: the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it | 고친 줄 하나(`src/claim.rs`)를 옛 표기로 되돌림 | exit 100
+- guard-mutant: a_new_mention_outside_the_kept_list_fails | 스캔의 `$HOME` 표기를 없는 값으로 바꿈 | exit 100
+- guard-mutant: a_new_mention_outside_the_kept_list_fails | 상한 비교를 끔 | exit 100
+
+### 바꾼 경로와 해석 코드 (AC-4)
+
+| 바꾼 곳 | 지금 적은 경로 | 해석 코드 |
+| --- | --- | --- |
+| `README.md`·`.ko`·`.ja`·`.zh` 의 상태 폴더 표와 답 두 곳씩 | `~/.moai/`, 쓰기 거절 조건 | `src/home_root.rs:13-22`·`54-58`, `src/home_write.rs:12` |
+| `src/audit_clone.rs` 문서 | `~/.moai/projects/<id>/audits/` | `src/audit_clone.rs:114-116`, `src/home_root.rs:20` |
+| `src/claim.rs`, `src/forge/outbox.rs`, `src/layout.rs` 문서, `src/main.rs` 의 layout-plan 도움말 | `~/.moai/projects/<id>/` | `src/layout.rs:51-54`·`87` |
+| `src/recovery.rs`, `src/update.rs` 의 known-good 주석 | `~/.moai/installations/<id>/` | `src/recovery.rs:218`, `src/update.rs:827` |
+| `src/install.rs`, `src/ops/install_inspect.rs`, `src/update.rs` 문서 | `~/.moai/installations/`, `~/.moai` | `src/install.rs:371`·`451`·`993`, `src/update.rs:736` |
+| `src/install.rs` 링크 문서, `src/go_settings_clean.rs` 안내 경로 | `~/.moai/path/moai`, `$HOME/.moai/path/moai` | `src/go_settings_clean.rs:48`·`437-438` |
+| `src/update.rs` 의 상태 폴더 링크 거절 문서와 주석 | 상태 폴더 이름의 첫 폴더, `~/.moai` | `src/update.rs:636`·`736`·`827`, `src/home_root.rs:78-80` |
+| `src/update.rs` 배치 문서, `src/bin_names.rs` 문서 | `<home>/.moai/versions/<v>/bin/`, 옛 이름 버전 폴더도 인정 | `src/bin_names.rs:126-134`, `src/update.rs:1221` |
+| `src/hook_engine.rs`, `src/hook_config.rs` | `~/.moai/hook-config.toml`, 허용 예시 | `src/hook_config.rs:182`·`201-202` |
+| `src/identity.rs` 문서 | `~/.moai`, `MOAI_HOME` 은 읽지 않음 | `src/identity.rs:278-281` |
+| `src/main.rs` advisor 안내, `src/session.rs` 문서 두 곳 | `~/.moai/config/launcher.yaml` | `src/session.rs:552` |
+| `src/key_vault.rs` 문서 | `~/.moai/vault/`, `~/.moai/receipts/` | `src/key_vault.rs:48`·`365-370`·`1519-1520` |
+| `src/ops/key_{set,status,remove,import_plan,import_apply}.rs` 도움말 | `~/.moai/vault/_shared/` | `src/key_vault.rs:365-383` |
+| `tests/update_tux_golden.rs` 보관함 행 | 상태 폴더 아래 `vault/_shared` | `src/key_vault.rs:365-383` |
+| `tests/install_cli.rs` 예시 경로 | `~/.moai/bin/moai` | `src/update.rs:1221-1222` |
+| `tests/exe_link_cli.rs`, `tests/layout_cli.rs` 문서 | HOME 상태 폴더(말로) | `src/home_root.rs:20` |
+| `docs/rust-product-path.md` 의 operation 표 행 | `~/.moai/` 아래 projects, vault, receipts, installations, backups | 위의 audit, key_vault, install, recovery, layout 행과 같음 |
+| `docs/rust-product-path.md` 의 hook `config_error` 문장 | `~/.moai/hook-config.toml` (옛 이름 `config`) | `src/hook_config.rs:182-213` |
+| `docs/rust-product-path.md` 의 상태 폴더 문단 | 프로젝트와 HOME 의 해석, `last-model.txt` | `src/state_root.rs:693-724`, `src/home_write.rs:12`, `src/statusline/state.rs:129-133`·`667-668` |
+| `docs/rust-product-path.md` 의 identity 표와 설명 | `$HOME/.moai` | `src/identity.rs:278-281` |
+| `docs/rust-product-path.md` 의 런처 키·설정·설치 배치 문단 | vault, `config/launcher.yaml`, `path/moai`, `versions/<v>/bin/moai`, backups | `src/session.rs:354-452`·`552`, `src/key_vault.rs:1292`, `src/go_settings_clean.rs:438`, `src/update.rs:1221-1222` |
+| `docs/user-entry-draft.md` | `~/.moai/config/launcher.yaml`, 키 고르기 순서와 옛 키 파일 | `src/session.rs:358`·`433-452`·`552`, `src/glm_settings.rs:38-40` |
+| `docs/host-support-matrix.md` | `~/.moai/config/launcher.yaml` | `src/session.rs:552` |
+| `docs/hooks-generation.md` 비교 표 | `~/.moai/versions/<v>/bin/moai`, `~/.moai/path/moai` | `src/bin_names.rs:126-134`, `src/go_settings_clean.rs:438` |
+| `docs/local-rc1-kit.md` | `~/.moai/versions/<버전>/bin/` | `src/bin_names.rs:126-134` |
+| `docs/release-notes/2026.11.0-rc.1.md` | `<project>/.moai/`, `~/.moai/`, 거절 판정 | `src/state_root.rs:693-724`, `src/home_write.rs:12` |
+| `install/README.md` | `~/.moai` | `src/install.rs:993`, `src/home_root.rs:20` |
+| `docs/host-live-session-checklist.md` | `~/.moai` 를 더하고 옛 이름도 남김(b) | 규칙 문장 |
+
+### 남긴 목록
+
+파일별 상한은 `tests/state_folder_mentions.rs` 의 `KEPT` 예요. 숫자는 세 표기를 합친 개수예요.
+
+- (b) 옛 폴더를 일부러 말함: `CLAUDE.md` 1, `docs/host-live-session-checklist.md` 1, `docs/rust-product-path.md` 6(이전 HOME 설치가 옮기고 남긴 것의 절), `src/bin_names.rs` 1, `src/help.rs` 1, `src/home_root.rs` 4, `src/lib.rs` 1, `src/update.rs` 3, `tests/binary_state_cli.rs` 1, `tests/help_layout.rs` 1, `tests/home_install_go_retire.rs` 1, `tests/home_state_retire_cli.rs` 2, `tests/install_cli.rs` 1, `tests/language_set_cli.rs` 1, `tests/launcher_glm_key_file.rs` 1, `tests/no_moai_on_path.rs` 1, `tests/output_names_moai.rs` 3, `tests/repo_claude_md.rs` 1, `tests/update_backup_replace.rs` 1, `tests/update_cli.rs` 1, `tests/update_keys_cli.rs` 1, `tests/update_moved_receipts.rs` 2, `tools/claude-statusline.sh` 3
+- (c) 날짜 기록: `docs/2383-statusline-switch-design.md` 13, `docs/claude-md-rule-provenance.md` 3, `docs/github-plan-proposal.md` 2, `docs/home-layout-p09.md` 2, `docs/key-vault-design-2026-11-10.md` 14, `docs/lane-loop-contract.md` 1, `docs/later.md` 1, `docs/product-naming-inventory.md` 1, `docs/session-hub-research-2026-11-08.md` 3, `docs/worktree-strategy-2026-11-10.md` 3, `tests/fixtures/atlas/source_snapshot.json` 13
+- (c) 스캔이 통째로 건너뜀: `.moai/specs/`, 저장소의 옛 상태 폴더, `docs/design-review/`, `docs/decisions-*`
+- 파이썬이라 고치지 않음: `tests/claude_statusline_wrapper_test.py` 3, `tests/install_script_test.py` 2, `tests/smoke_harness_test.py` 3, `tools/smoke/smoke.py` 1
+
+### 고치지 않고 알리는 것
+
+모두 옛 HOME 폴더가 지금 위치라고 적은 줄이 아니어서 범위 밖이에요.
+
+- `docs/rust-product-path.md` 의 "옛 폴더를 치우는 명령이 아직 없다"는 문장은 낡았어요. `home-archive-plan`·`-apply`·`-revert` 가 있어요(`src/ops/home_archive_apply.rs`).
+- 같은 문서의 identity 표에서 프로젝트 행(`project_id`, `project_state_root`)은 `.moai-cli` 만 적어요. 코드는 `state_root` 가 정한 폴더를 써요(`src/identity.rs` 의 `state_root::path`).
+- 릴리스 노트의 "Go 세대의 `.claude/` 는 읽기만 한다"는 문장은 확인하지 못했어요. 설정 정리 코드(`src/go_settings_clean.rs`)가 상태줄 명령을 쓰는 경로가 있어서 사실이 아닐 수 있어요.
+- README 의 다른 낡은 내용(지원을 접은 호스트 언급 등)은 배포 게이트의 문서 작업 몫이에요.
+- `bundle add` 도움말의 "user-assets manifest" 는 `~/.moai/user-assets.json` 이 맞아서 바꾸지 않았어요(`src/user_assets.rs:155`).
