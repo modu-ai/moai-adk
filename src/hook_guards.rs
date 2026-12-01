@@ -4602,7 +4602,8 @@ mod tests {
     /// SPEC-20261201-hook-config-refusal-path AC-6 (first raised by the Codex review of #3019):
     /// each of the three constant denials names the file the loader reads
     /// (`~/.moai/hook-config.toml`), then says that the older file `~/.moai/config` takes the
-    /// setting while only that file exists, and names nothing under `.moai-cli`.
+    /// setting while only that file exists, and every home path (`~/`) it names is under
+    /// `~/.moai/`.
     #[test]
     fn the_denials_name_the_hook_config_file() {
         for text in [OUTSIDE_PROJECT, PRIMARY_CHECKOUT, PROTECTED_BRANCH_COMMIT] {
@@ -4612,7 +4613,11 @@ mod tests {
                 ),
                 "{text}"
             );
-            assert!(!text.contains(crate::HOME_STATE_DIR), "{text}");
+            assert_eq!(
+                text.matches("~/").count(),
+                text.matches("~/.moai/").count(),
+                "{text}"
+            );
         }
     }
 
