@@ -56,6 +56,12 @@
 //!   same function bound to one or to such a path. A name is that of the function, else of the
 //!   module, else of an import of the file; a name of `FOLDER_NAMES` counts wherever it is
 //!   defined.
+//! - Helper writes: a function that a line of any of the four tables classes `Read` is paired
+//!   with each function it calls, by a module path, by `Self`, by a name of its own file or by an
+//!   imported name, that holds a standard-library write of the Read bodies rule or reaches one
+//!   through such calls, to any depth. A pair outside the exception list,
+//!   `HELPER_WRITE_EXCEPTIONS`, is a line, and so is an entry of the list that has no reason or
+//!   matches no pair.
 //!
 //! Not seen:
 //!
@@ -68,9 +74,14 @@
 //!   `:`, `{`, `;`, `}` or `=>` and before `)`, `,`, `;`, `]` or `}`, besides the three forms of
 //!   the later rule;
 //! - a function of `ROOT_CALLS` that is not on the resolver call list, called by its bare name;
-//! - in a `Read` function, a write through a helper function or a `cap_std` `Dir` method, a
-//!   standard-library write imported as a bare name, a process it starts, and an `OpenOptions`
-//!   builder that it did not make itself with `let` or in one chain;
+//! - in a `Read` function and in the functions it calls, a write through a `cap_std` `Dir`
+//!   method, a standard-library write imported as a bare name, a process it starts, and an
+//!   `OpenOptions` builder that the function did not make itself with `let` or in one chain;
+//! - in a `Read` function, a write through a helper that is called as a method or passed on as a
+//!   value, one brought in under another name or by a glob import, one called through a
+//!   re-export, through a type name other than `Self` or as `<…>::name`, or through `Self` when
+//!   another file defines it, and a write or a call in the body of a macro defined outside the
+//!   function;
 //! - a join onto a value whose name has no `home` in it and a join at the end of a longer chain
 //!   (`Path::new(home).as_ref()`);
 //! - a state folder alias through a constant, not named in `FOLDER_NAMES`, that is brought in
@@ -81,7 +92,9 @@
 //! Rows and lines are matched by file and function name, so functions of one name in one file
 //! share them. A bare call is counted even where a local closure has a listed name, and so is a
 //! listed name that a closure parameter takes out of a struct pattern; the later value forms also
-//! count one that a function parameter or a `for` pattern takes out of a struct pattern.
+//! count one that a function parameter or a `for` pattern takes out of a struct pattern. The
+//! helper write rule too takes a bare call for a function of the file where a local value has the
+//! name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -113,6 +126,13 @@ enum Class {
 
 /// A function, how many resolving uses it holds, its class and a note.
 type Row = (&'static str, &'static str, usize, Class, &'static str);
+
+/// A function by its file and name, as a table holds it.
+type Named = (&'static str, &'static str);
+
+/// A pair the helper write rule lets pass: the `Read` function, the function it calls that writes
+/// or reaches a write, and why the pair is no write on a HOME.
+type HelperException = (Named, Named, &'static str);
 
 /// The calls that resolve a HOME state folder: the module that must qualify the call and the
 /// function name.
@@ -334,7 +354,8 @@ type Key = (String, String);
 /// standard-library writes with the function that holds each, and the state folder joins on a
 /// call result that names a HOME. For the later rules: the uses of a listed function that only
 /// they count, the constants and the imports, and the joins onto a home that may name a state
-/// folder alias, each with the paths its arguments name.
+/// folder alias, each with the paths its arguments name. For the helper write rule: where each
+/// function is defined, by name, and the calls, each with its path.
 #[derive(Default)]
 struct Found {
     uses: BTreeMap<Key, usize>,
@@ -347,6 +368,8 @@ struct Found {
     constants: Vec<Constant>,
     imports: Vec<(Spot, Vec<String>)>,
     alias_joins: Vec<(Spot, Vec<Vec<String>>)>,
+    definitions: BTreeMap<String, Vec<Spot>>,
+    function_calls: Vec<(Spot, Vec<String>)>,
 }
 
 /// Where a token of product code stands: the function that holds it (for a signature, the
@@ -428,6 +451,14 @@ fn names_path<'a>(segments: &[&'a str], here: &[&'a str], target: &[&'a str]) ->
         Some(&("crate" | "moai_cli")) => segments[1..] == target[..],
         Some(_) => target.ends_with(segments),
     }
+}
+
+/// Whether the module path `segments`, written at `here`, names the module that holds `target`.
+fn names_from(segments: &[String], here: &Spot, target: &Spot) -> bool {
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let inside: Vec<&str> = here.module.iter().map(String::as_str).collect();
+    let target: Vec<&str> = target.module.iter().map(String::as_str).collect();
+    names_path(&segments, &inside, &target)
 }
 
 /// Reads the `use` tree that starts at token `i` below `prefix` into `out`, one path for each
@@ -930,12 +961,7 @@ fn names_state_folder(
     };
     // The module level constants that the module path `segments`, written at `here`, names.
     let of_module = |segments: &[String], here: &Spot| {
-        let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-        let inside: Vec<&str> = here.module.iter().map(String::as_str).collect();
-        matching(&|c| {
-            let target: Vec<&str> = c.module.iter().map(String::as_str).collect();
-            c.function == "<file>" && names_path(&segments, &inside, &target)
-        })
+        matching(&|c| c.function == "<file>" && names_from(segments, here, c))
     };
     let near = |function: &str| {
         matching(&|c| c.file == from.file && c.module == from.module && c.function == function)
@@ -1124,6 +1150,122 @@ fn standard_writes(file: &str, list: &[(Token, bool)], at: &[Option<At>], found:
             }
         }
     }
+}
+
+/// Records what the helper write rule follows in one file: where each function with a body is
+/// defined, and each call as the path before its `(`, with or without a turbofish. A method, an
+/// item spelled `>::`, a macro and a name of a signature or of a `use` are no call.
+fn function_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: &mut Found) {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        if place.opens_body {
+            let named = found.definitions.entry(place.function.clone());
+            named.or_default().push(spot(file, place));
+        }
+        if place.signature || place.in_use || word(i).is_empty() {
+            continue;
+        }
+        // The token after the name, or after its turbofish; the `>` of a `->` closes nothing.
+        let mut next = i + 1;
+        if mark(next, ':') && mark(next + 1, ':') && mark(next + 2, '<') {
+            let mut depth = 0i32;
+            next += 2;
+            while next < list.len() {
+                if mark(next, '<') {
+                    depth += 1;
+                } else if mark(next, '>') && !mark(next - 1, '-') {
+                    depth -= 1;
+                }
+                next += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        if !mark(next, '(') {
+            continue;
+        }
+        let mut path = vec![word(i).to_string()];
+        let mut j = i;
+        while j >= 3 && mark(j - 1, ':') && mark(j - 2, ':') && !word(j - 3).is_empty() {
+            path.insert(0, word(j - 3).to_string());
+            j -= 3;
+        }
+        // `.name` is a method (`..name` is not).
+        let method = j >= 1 && mark(j - 1, '.') && !(j >= 2 && mark(j - 2, '.'));
+        let of_a_type = j >= 3 && mark(j - 1, ':') && mark(j - 2, ':') && mark(j - 3, '>');
+        if !method && !of_a_type {
+            found.function_calls.push((spot(file, place), path));
+        }
+    }
+}
+
+/// The functions that a call written at `from` as `path` may name: a bare name is one of the file
+/// or one that an import of the file brings in, `Self` is the file, and any other path before the
+/// name is a module.
+fn called(found: &Found, from: &Spot, path: &[String]) -> BTreeSet<Key> {
+    let Some((name, segments)) = path.split_last() else {
+        return BTreeSet::new();
+    };
+    let imported = |to: &Spot| {
+        found.imports.iter().any(|(here, import)| {
+            import.split_last().is_some_and(|(last, module)| {
+                last == name && here.file == from.file && names_from(module, here, to)
+            })
+        })
+    };
+    let named = |to: &&Spot| {
+        if segments.is_empty() {
+            to.file == from.file || imported(to)
+        } else if segments == ["Self"] {
+            to.file == from.file
+        } else {
+            names_from(segments, from, to)
+        }
+    };
+    found
+        .definitions
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter(named)
+        .map(|to| (to.file.clone(), name.clone()))
+        .collect()
+}
+
+/// The pairs of the helper write rule: each function of `reading` with each function it calls that
+/// holds a standard-library write or reaches one through its own calls.
+fn helper_write_pairs(found: &Found, reading: &BTreeSet<Key>) -> BTreeSet<(Key, Key)> {
+    let mut edges: BTreeSet<(Key, Key)> = BTreeSet::new();
+    for (from, path) in &found.function_calls {
+        let caller = (from.file.clone(), from.function.clone());
+        let callees = called(found, from, path).into_iter();
+        edges.extend(callees.map(|callee| (caller.clone(), callee)));
+    }
+    // A caller of a function that reaches a write reaches it too. The set only grows, so the
+    // passes end, with call cycles as without them.
+    let mut writing: BTreeSet<&Key> = found.writes.iter().map(|(key, _)| key).collect();
+    loop {
+        let known = writing.len();
+        for (caller, callee) in &edges {
+            if writing.contains(callee) {
+                writing.insert(caller);
+            }
+        }
+        if writing.len() == known {
+            break;
+        }
+    }
+    edges
+        .iter()
+        .filter(|(caller, callee)| reading.contains(caller) && writing.contains(callee))
+        .cloned()
+        .collect()
 }
 
 fn scan(file: &str, source: &str, found: &mut Found) {
@@ -1348,6 +1490,7 @@ fn scan(file: &str, source: &str, found: &mut Found) {
     resolver_calls(file, &list, &at, found);
     standard_writes(file, &list, &at, found);
     alias_sources(file, &list, &at, &other_joins, found);
+    function_calls(file, &list, &at, found);
 }
 
 /// The difference lines of one run: those of the earlier rules, those of the newer ones and
@@ -1427,11 +1570,12 @@ fn class_lines(rows: &[Row], entries: &BTreeSet<String>, gated: &BTreeSet<Key>) 
 /// The tables of the later rules: for each function, the uses that only a later rule counts and
 /// what it does about the check, under the class rules of the rows. No other row or line holds
 /// such a use, and a line here holds nothing else, so the judgements of the earlier and the newer
-/// rules do not read these tables.
+/// rules do not read these tables. `exceptions` is the exception list of the helper write rule.
 #[derive(Clone, Copy, Default)]
 struct LaterRows<'a> {
     calls: &'a [Row],
     joins: &'a [Row],
+    exceptions: &'a [HelperException],
 }
 
 /// The differences with the newer rules observed, whatever the checked-in switch says.
@@ -1606,6 +1750,33 @@ fn differences_with(
             ));
         }
     }
+    // A write that a `Read` function of any table reaches through the functions it calls.
+    let all_reading: BTreeSet<Key> = reading.union(&later_reading).cloned().collect();
+    let pairs = helper_write_pairs(&found, &all_reading);
+    let key = |named: Named| (named.0.to_string(), named.1.to_string());
+    let excepted: BTreeSet<(Key, Key)> = later_rows
+        .exceptions
+        .iter()
+        .map(|&(caller, callee, _)| (key(caller), key(callee)))
+        .collect();
+    for ((file, function), (to_file, to)) in pairs.difference(&excepted) {
+        later.push(format!(
+            "helper write in a Read function: {file} fn {function} calls {to_file} fn {to}"
+        ));
+    }
+    for &(caller, callee, reason) in later_rows.exceptions {
+        let fault = if !pairs.contains(&(key(caller), key(callee))) {
+            "matching no pair"
+        } else if reason.is_empty() {
+            "with no reason"
+        } else {
+            continue;
+        };
+        later.push(format!(
+            "helper write exception {fault}: {} fn {} calls {} fn {}",
+            caller.0, caller.1, callee.0, callee.1
+        ));
+    }
     Lines {
         earlier: lines,
         newer,
@@ -1706,6 +1877,7 @@ fn every_home_root_use_in_product_code_is_classified() {
     let tables = LaterRows {
         calls: LATER_CALL_ROWS,
         joins: LATER_JOIN_ROWS,
+        exceptions: HELPER_WRITE_EXCEPTIONS,
     };
     let (result, newer, later) = repository_run(&files, ROWS, CALL_ROWS, tables, FLOOR);
     for line in newer.iter().chain(&later) {
@@ -2595,7 +2767,7 @@ fn the_repository_run_judges_with_the_checked_in_switches() {
     // The run holds it with the later tables it is handed.
     let held = LaterRows {
         calls: &[read_row("handed", 1)],
-        joins: &[],
+        ..LaterRows::default()
     };
     let judged = repository_run(&files, &[], &[], held, 0);
     assert_eq!(judged, (Ok(()), Vec::new(), Vec::new()));
@@ -2947,7 +3119,11 @@ fn a_later_use_is_held_by_its_later_table_alone() {
     let handed = [read_row("handed", 1)];
     let joined = [read_row("joined", 1)];
     let run = |rows: &[Row], call_rows: &[Row], calls: &[Row], joins: &[Row]| {
-        let later = LaterRows { calls, joins };
+        let later = LaterRows {
+            calls,
+            joins,
+            ..LaterRows::default()
+        };
         differences_with(&files, rows, call_rows, later, 0, true)
     };
 
@@ -3031,6 +3207,7 @@ fn a_later_use_is_held_by_its_later_table_alone() {
         let later = LaterRows {
             calls: &calls,
             joins,
+            ..LaterRows::default()
         };
         let lines = differences_with(&files, rows, call_rows, later, 0, true);
         assert!(lines.later.is_empty(), "{:?}", lines.later);
@@ -3038,7 +3215,7 @@ fn a_later_use_is_held_by_its_later_table_alone() {
     let plain = [("src/demo.rs", "plain", 0, Class::Under, "src/demo.rs::gate")];
     let later = LaterRows {
         calls: &[under[0], gate[0]],
-        joins: &[],
+        ..LaterRows::default()
     };
     let lines = differences_with(&files, &plain, &plain, later, 0, true);
     let refused = "src/demo.rs fn plain: under `src/demo.rs::gate`, which is no entry row";
@@ -3055,11 +3232,11 @@ fn a_later_use_is_held_by_its_later_table_alone() {
     for later in [
         LaterRows {
             calls: &show,
-            joins: &[],
+            ..LaterRows::default()
         },
         LaterRows {
-            calls: &[],
             joins: &show,
+            ..LaterRows::default()
         },
     ] {
         let lines = differences_with(&files, &[], &[], later, 0, true);
@@ -3098,7 +3275,11 @@ fn a_resolver_row_outside_the_call_list_is_reported() {
         (none, none, none, &forward[..]),
     ] {
         for enforced in [false, true] {
-            let later = LaterRows { calls, joins };
+            let later = LaterRows {
+                calls,
+                joins,
+                ..LaterRows::default()
+            };
             let lines = differences_with(&files, rows, call_rows, later, 0, enforced);
             assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
             assert!(lines.newer.is_empty(), "{:?}", lines.newer);
@@ -3117,6 +3298,7 @@ fn a_resolver_row_outside_the_call_list_is_reported() {
     let later = LaterRows {
         calls: &both,
         joins: &both,
+        ..LaterRows::default()
     };
     let lines = differences_with(&files, &both, &both, later, 0, true);
     assert_eq!(
@@ -3139,6 +3321,7 @@ fn a_resolver_row_outside_the_call_list_is_reported() {
     let tables = LaterRows {
         calls: LATER_CALL_ROWS,
         joins: LATER_JOIN_ROWS,
+        ..LaterRows::default()
     };
     let lines = differences_with(&[], ROWS, CALL_ROWS, tables, 0, true);
     let off: Vec<&String> = lines
@@ -3247,7 +3430,7 @@ mod tests {
     let row = [read_row("precheck", 1)];
     let later = LaterRows {
         calls: &row,
-        joins: &[],
+        ..LaterRows::default()
     };
     let lines = differences_with(&files, &[], &[], later, 0, true);
     assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
@@ -3266,6 +3449,237 @@ mod tests {
         lines.later,
         unlisted_later(kind, "src/demo.rs", &["precheck"])
     );
+}
+
+/// The later line of one pair: a `Read` function and a function it calls that writes or reaches
+/// a write.
+fn helper_line(caller: (&str, &str), callee: (&str, &str)) -> String {
+    format!(
+        "helper write in a Read function: {} fn {} calls {} fn {}",
+        caller.0, caller.1, callee.0, callee.1
+    )
+}
+
+/// SPEC-20261201-home-scan-misses AC-4: a `Read` function that calls a function holding a
+/// standard-library write, or one that reaches such a write through its calls, is one later line
+/// for each pair. A call is spelled by a module path, by `Self`, by a name of the file or by an
+/// imported name. A helper that only reads, a method call, a value, text and tests are none.
+#[test]
+fn a_write_through_a_helper_in_a_read_function_is_reported() {
+    let demo = r#"
+use crate::store::keep;
+use crate::{deep::{drop_it, only_reads}};
+fn one_level(p: &Path) { store::save(p); }
+fn whole_path(p: &Path) { crate::store::save(p); }
+fn two_levels(p: &Path) { relay(p); }
+fn relay(p: &Path) { crate::store::save(p); }
+fn imported(p: &Path) { keep(p); }
+fn imported_group(p: &Path) { drop_it(p); }
+fn own_file(p: &Path) { put(p); }
+fn own_twice(p: &Path) { put(p); let kept = put(p)?; }
+fn by_self(p: &Path) { Self::put(p); }
+fn turbofish(p: &Path) { put::<Vec<u8>>(p); }
+fn turbofish_path(p: &Path) { store::save::<fn(u8) -> u8>(p); }
+fn in_closure(p: &[Path]) { p.map(|one| put(one)); }
+fn in_macro(p: &Path) { println!("{}", put(p)); }
+fn in_range(p: &Path) { take(0..put(p)); }
+fn into_module(p: &Path) { nested::inside(p); }
+mod nested {
+    pub fn inside(p: &Path) { super::put(p); }
+}
+fn put(p: &Path) { fs::write(p, b""); }
+fn cycle(p: &Path) { round(p); }
+fn round(p: &Path) { turn(p); }
+fn turn(p: &Path) { round(p); put(p); }
+// None of these.
+fn reads(p: &Path) { store::load(p); look(p); only_reads(p); }
+fn look(p: &Path) { fs::read(p); }
+fn empty_cycle(p: &Path) { ping(p); }
+fn ping(p: &Path) { pong(p); }
+fn pong(p: &Path) { ping(p); }
+fn method(h: &Home, p: &Path) { h.save(p); h.put(p); self.relay(p); h.put::<u8>(p); }
+fn passed(p: Option<&Path>) { p.map(put); p.map(store::save); take(keep); }
+fn of_a_type(p: &Path) { Store::save(p); <Store>::put(p); Vec::<u8>::put(p); }
+fn other_module(p: &Path) { other::save(p); }
+fn not_imported(p: &Path) { save(p); }
+fn a_macro(p: &Path) { put!(p); }
+fn text() { let a = "put(p) store::save(p)"; /* put(p) */ // keep(p)
+}
+fn not_read(p: &Path) { put(p); }
+#[cfg(test)]
+mod tests {
+    fn reads(p: &Path) { put(p); store::save(p); }
+}
+"#;
+    let store = r#"
+pub fn save(p: &Path) { fs::create_dir_all(p); }
+pub fn keep(p: &Path) { save(p); }
+pub fn load(p: &Path) { fs::read(p); }
+"#;
+    // The write stands three calls below the `Read` function.
+    let deep = r#"
+pub fn drop_it(p: &Path) { crate::deep::lower::once(p); }
+pub fn only_reads(p: &Path) { fs::read(p); }
+"#;
+    let lower = r#"
+pub fn once(p: &Path) { super::lower::twice(p); }
+fn twice(p: &Path) { OpenOptions::new().append(true).open(p); }
+"#;
+    let other = "pub fn save(p: &Path) { fs::read(p); }\n";
+    let files: Vec<(String, String)> = [
+        ("src/deep.rs", deep),
+        ("src/deep/lower.rs", lower),
+        ("src/demo.rs", demo),
+        ("src/other.rs", other),
+        ("src/store.rs", store),
+    ]
+    .into_iter()
+    .map(|(file, source)| (file.to_string(), source.to_string()))
+    .collect();
+    // In name order, as the lines come.
+    let pairs = [
+        ("by_self", "src/demo.rs", "put"),
+        ("cycle", "src/demo.rs", "round"),
+        ("imported", "src/store.rs", "keep"),
+        ("imported_group", "src/deep.rs", "drop_it"),
+        ("in_closure", "src/demo.rs", "put"),
+        ("in_macro", "src/demo.rs", "put"),
+        ("in_range", "src/demo.rs", "put"),
+        ("into_module", "src/demo.rs", "inside"),
+        ("one_level", "src/store.rs", "save"),
+        ("own_file", "src/demo.rs", "put"),
+        ("own_twice", "src/demo.rs", "put"),
+        ("turbofish", "src/demo.rs", "put"),
+        ("turbofish_path", "src/store.rs", "save"),
+        ("two_levels", "src/demo.rs", "relay"),
+        ("whole_path", "src/store.rs", "save"),
+    ];
+    let expected: Vec<String> = pairs
+        .iter()
+        .map(|&(caller, file, callee)| helper_line(("src/demo.rs", caller), (file, callee)))
+        .collect();
+    let none = [
+        "reads",
+        "empty_cycle",
+        "method",
+        "passed",
+        "of_a_type",
+        "other_module",
+        "not_imported",
+        "a_macro",
+        "text",
+    ];
+    let rows: Vec<Row> = pairs
+        .iter()
+        .map(|pair| pair.0)
+        .chain(none)
+        .map(|function| read_row(function, 0))
+        .collect();
+    let lines = differences(&files, &rows, &[], 0);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+    assert_eq!(lines.later, expected);
+    assert!(judge_lines(&lines, true, false).0.is_ok());
+    assert_eq!(judge_lines(&lines, true, true).0, Err(expected.join("\n")));
+
+    // `Read` in any table, and in no other class.
+    let files = planted(
+        "src/demo.rs",
+        "fn show(p: &Path) { put(p); }\nfn put(p: &Path) { fs::write(p, b\"\"); }\n",
+    );
+    let line = helper_line(("src/demo.rs", "show"), ("src/demo.rs", "put"));
+    let read = [read_row("show", 0)];
+    let way_out = [("src/demo.rs", "show", 0, Class::WayOut, "why")];
+    let empty: &[Row] = &[];
+    for (table, wanted) in [(&read, vec![line]), (&way_out, Vec::new())] {
+        // A line of each table alone: (rows, call table, later call table, later join table).
+        for (rows, call_rows, calls, joins) in [
+            (&table[..], empty, empty, empty),
+            (empty, &table[..], empty, empty),
+            (empty, empty, &table[..], empty),
+            (empty, empty, empty, &table[..]),
+        ] {
+            let later = LaterRows {
+                calls,
+                joins,
+                ..LaterRows::default()
+            };
+            let lines = differences_with(&files, rows, call_rows, later, 0, true);
+            assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+            assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+            assert_eq!(lines.later, wanted);
+        }
+    }
+}
+
+/// SPEC-20261201-home-scan-misses AC-5: an exception with a reason keeps the line of its own pair
+/// away and of no other. An exception with an empty reason, and one that matches no found pair,
+/// is one later line.
+#[test]
+fn a_helper_write_exception_holds_only_its_named_pair() {
+    const SHOW: Named = ("src/demo.rs", "show");
+    const LIST: Named = ("src/demo.rs", "list");
+    const PUT: Named = ("src/demo.rs", "put");
+    const DROP: Named = ("src/demo.rs", "drop_it");
+    let files = planted(
+        "src/demo.rs",
+        "fn show(p: &Path) { put(p); drop_it(p); }\nfn list(p: &Path) { put(p); }\n\
+         fn put(p: &Path) { fs::write(p, b\"\"); }\nfn drop_it(p: &Path) { fs::remove_file(p); }\n",
+    );
+    let rows = [read_row("show", 0), read_row("list", 0)];
+    let run = |exceptions: &[HelperException]| {
+        let later = LaterRows {
+            exceptions,
+            ..LaterRows::default()
+        };
+        let lines = differences_with(&files, &rows, &[], later, 0, true);
+        assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+        assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+        lines
+    };
+    let all = [
+        helper_line(LIST, PUT),
+        helper_line(SHOW, DROP),
+        helper_line(SHOW, PUT),
+    ];
+    assert_eq!(run(&[]).later, all);
+
+    // The pair with a reason, and neither the other caller nor the other callee.
+    assert_eq!(run(&[(SHOW, PUT, "why")]).later, all[..2]);
+    let held = [(LIST, PUT, "why"), (SHOW, DROP, "why"), (SHOW, PUT, "why")];
+    let lines = run(&held);
+    assert!(lines.later.is_empty(), "{:?}", lines.later);
+    assert!(judge_lines(&lines, true, true).0.is_ok());
+
+    // An empty reason: the entry is the one line of its pair.
+    let named = |fault: &str, caller: Named, callee: Named| {
+        format!(
+            "helper write exception {fault}: {} fn {} calls {} fn {}",
+            caller.0, caller.1, callee.0, callee.1
+        )
+    };
+    let lines = run(&[(SHOW, PUT, ""), held[0], held[1]]);
+    let silent = named("with no reason", SHOW, PUT);
+    assert_eq!(lines.later, std::slice::from_ref(&silent));
+    assert!(judge_lines(&lines, true, false).0.is_ok());
+    assert_eq!(judge_lines(&lines, true, true).0, Err(silent));
+
+    // An entry that matches no found pair: another callee, a function that is no `Read` one, and
+    // a caller or a callee of another file. With an empty reason it is still one line.
+    for (caller, callee, reason) in [
+        (LIST, DROP, "why"),
+        (PUT, DROP, "why"),
+        (("src/other.rs", "show"), PUT, "why"),
+        (SHOW, ("src/other.rs", "put"), "why"),
+        (LIST, DROP, ""),
+    ] {
+        let mut entries = held.to_vec();
+        entries.push((caller, callee, reason));
+        assert_eq!(
+            run(&entries).later,
+            [named("matching no pair", caller, callee)]
+        );
+    }
 }
 
 /// The resolver call table of the checked-in sources: for each function that uses a function of
@@ -3379,6 +3793,10 @@ const LATER_CALL_ROWS: &[Row] = &[];
 /// The later join table of the checked-in sources: the joins that only a later rule counts, those
 /// of a state folder alias.
 const LATER_JOIN_ROWS: &[Row] = &[];
+
+/// The helper write exception list of the checked-in sources: the pairs of a `Read` function and
+/// a function it calls that writes, each read and found to write on no HOME.
+const HELPER_WRITE_EXCEPTIONS: &[HelperException] = &[];
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
