@@ -1,20 +1,57 @@
 //! The places under `src/` that resolve a HOME state folder, and what each of them does about
 //! the one write check (`home_write::check`), are listed below. The run of the checked-in sources
-//! fails with every difference, one line each (enforce, switched on by decision D-13 of
-//! SPEC-20261127-home-write-check).
+//! fails with every difference of the earlier rules, one line each (enforce, switched on by
+//! decision D-13 of SPEC-20261127-home-write-check). The lines of the three newer rules of
+//! SPEC-20261130-home-scan-shapes are printed and counted without failing the run (observe) while
+//! `NEW_RULES_ENFORCED` is off; nextest shows them with `--success-output immediate`.
 //!
 //! A row names one function and how many resolving uses it holds. `Entry` and `BestEffort` rows
 //! must call the check (or one of the older refusals, or the check of a switched store) in the
 //! function body; `Under` rows name the entry row whose call covers them; `Read`, `WayOut` and
 //! `Resolver` rows say why they pass without it; an `Unknown` row marks a function nobody has
-//! read yet and is itself a difference.
+//! read yet and is itself a difference. `Exception` is only for the functions in
+//! `BUNDLE_WRITERS`.
 //!
 //! The detector reads source text. A resolving use is a module-qualified call of a function in
 //! `ROOT_CALLS`, or a join of the state folder, as a constant or a string, onto a value whose
 //! name holds `home`. Comments, `#[cfg(test)]` modules that start in the first column and every
-//! other string are skipped. A call made inside the module that defines the function, a function
-//! brought in under another name and a HOME held in a variable whose name has no `home` in it
-//! are not seen.
+//! other string are skipped.
+//!
+//! The newer rules:
+//!
+//! - Resolver calls: every use of a function in `RESOLVER_CALLS`, a call or the function passed on
+//!   as a value, needs a line in the resolver call table (`CALL_ROWS`), which holds the class
+//!   rules of the rows. A use is spelled by a module path, by `Self` or `super`, or by the bare
+//!   name in the defining file and in a file that imports it. A call that `ROOT_CALLS` counts is
+//!   not counted again.
+//! - Read bodies: a function classed `Read` in either table may not name a standard-library
+//!   write: a function of `FS_WRITES` after `fs::`, `File::create`, `File::create_new`,
+//!   `DirBuilder::`, or an `OpenOptions` builder asked to write.
+//! - Call results: a state folder joined onto the result of a call whose callee path or arguments
+//!   name a HOME is a resolving use and needs a row. While the switch is off no row counts it: each
+//!   join is a printed line and the earlier lines are computed from the earlier uses alone, so a
+//!   use swapped for a join still fails. Once on, a row's count holds it.
+//!
+//! Not seen:
+//!
+//! - a caller of a function that only hands on a path a listed resolver returned;
+//! - a function brought in under another name or by a glob import, a listed function spelled
+//!   through a type name other than `Self`, and a listed function passed on by its bare name in a
+//!   function that also binds that name (the text does not say which of the two a later use is);
+//! - a listed function passed on by its bare name anywhere but after `(`, `,`, `=`, `[`, `&`, `:`,
+//!   `{`, `;`, `}` or `=>` and before `)`, `,`, `;`, `]` or `}`: `return lock_path`, `lock_path as
+//!   F` and a closure whose whole body is the name, because a word or a `|` beside a name mostly
+//!   means a local value or a pattern;
+//! - a function of `ROOT_CALLS` that is not on the resolver call list, called by its bare name;
+//! - in a `Read` function, a write through a helper function or a `cap_std` `Dir` method, a
+//!   standard-library write imported as a bare name, a process it starts, and an `OpenOptions`
+//!   builder that it did not make itself with `let` or in one chain;
+//! - a join onto a value whose name has no `home` in it, a join of another constant that holds the
+//!   state folder name, and a join at the end of a longer chain (`Path::new(home).as_ref()`).
+//!
+//! Rows and lines are matched by file and function name, so functions of one name in one file
+//! share them. A bare call is counted even where a local closure has a listed name, and so is a
+//! listed name that a closure parameter takes out of a struct pattern.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -40,6 +77,8 @@ enum Class {
     BestEffort,
     /// Not read yet.
     Unknown,
+    /// Writes without the check by a recorded decision; only for `BUNDLE_WRITERS`.
+    Exception,
 }
 
 /// A function, how many resolving uses it holds, its class and a note.
@@ -63,6 +102,75 @@ const ROOT_CALLS: [(&str, &str); 14] = [
     ("layout", "switched_dir_checked"),
     ("project_home", "resolve"),
 ];
+
+/// The resolver call list: the defining file and the name of each function whose callers the
+/// resolver call table holds. It is a constant of its own (D-2 of
+/// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
+const RESOLVER_CALLS: [(&str, &str); 35] = [
+    ("src/agent_install.rs", "state_root"),
+    ("src/apply.rs", "receipts_dir"),
+    ("src/claim.rs", "journal_root_in"),
+    ("src/gate_schedule.rs", "schedule_dir"),
+    ("src/go_settings_clean.rs", "launcher_path"),
+    ("src/home_layout.rs", "root_in"),
+    ("src/home_root.rs", "adopt_new"),
+    ("src/home_root.rs", "path"),
+    ("src/home_routing.rs", "new_receipt_dir"),
+    ("src/home_routing.rs", "state_root"),
+    ("src/home_state_retire.rs", "earlier"),
+    ("src/home_state_retire.rs", "names"),
+    ("src/home_style.rs", "new_receipt_dir"),
+    ("src/home_style.rs", "state_root"),
+    ("src/hygiene.rs", "holding_root"),
+    ("src/install.rs", "installations_dir"),
+    ("src/key_vault.rs", "state_dir"),
+    ("src/ledger/folders.rs", "components"),
+    ("src/ledger/location.rs", "project_dir"),
+    ("src/lane_env.rs", "build_folder"),
+    ("src/project_home.rs", "resolve"),
+    ("src/session/machine_names.rs", "folder"),
+    ("src/star_ask.rs", "dismissal_file"),
+    ("src/star_ask.rs", "file"),
+    ("src/tidy/mod.rs", "open_moai"),
+    ("src/update_cleanup.rs", "archive_base"),
+    ("src/update_models.rs", "settings_path"),
+    ("src/update.rs", "host_receipt_path"),
+    ("src/update.rs", "resolve_host_receipt"),
+    ("src/update/switch.rs", "link_dir"),
+    ("src/user_assets.rs", "guard_path"),
+    ("src/user_assets.rs", "journal_path"),
+    ("src/user_assets.rs", "lock_path"),
+    ("src/user_assets.rs", "manifest_path"),
+    ("src/worktree_gc.rs", "work_roots"),
+];
+
+/// The bundle writers that may be classed `Exception`: `bundle add` and `bundle remove` write
+/// through them without the check (D-32 of SPEC-20261127-home-write-check, D-3 of
+/// SPEC-20261130-home-scan-shapes).
+const BUNDLE_WRITERS: [(&str, &str); 4] = [
+    ("src/user_assets.rs", "save_manifest"),
+    ("src/user_assets.rs", "acquire_user_lock"),
+    ("src/user_assets.rs", "clear_journal"),
+    ("src/user_assets.rs", "write_journal"),
+];
+
+/// The functions of `std::fs` that write; a `Read` function may not name one.
+const FS_WRITES: [&str; 11] = [
+    "write",
+    "create_dir",
+    "create_dir_all",
+    "remove_file",
+    "remove_dir",
+    "remove_dir_all",
+    "rename",
+    "copy",
+    "hard_link",
+    "set_permissions",
+    "symlink",
+];
+
+/// The `OpenOptions` methods that ask for a write.
+const OPEN_WRITES: [&str; 5] = ["write", "append", "create", "create_new", "truncate"];
 
 /// Constants that name a state folder; joined onto a value whose name holds `home` they count.
 const FOLDER_NAMES: [&str; 2] = ["MOAI_DIR", "HOME_STATE_DIR"];
@@ -175,12 +283,410 @@ fn tokens(source: &str) -> Vec<(Token, bool)> {
 type Key = (String, String);
 
 /// What one source file holds: the resolving uses by function, the functions that call a gate,
-/// and the bare imports of a resolving function.
+/// the bare imports of a resolving function, the calls of the resolver call list by function, the
+/// standard-library writes with the function that holds each, and the state folder joins on a
+/// call result that names a HOME.
 #[derive(Default)]
 struct Found {
     uses: BTreeMap<Key, usize>,
     gated: BTreeSet<Key>,
     bare: Vec<String>,
+    calls: BTreeMap<Key, usize>,
+    writes: Vec<(Key, String)>,
+    joins: BTreeMap<Key, usize>,
+}
+
+/// Where a token of product code stands: the function that holds it (for a signature, the
+/// function it declares), the inline modules around it, and whether it is part of a signature or
+/// of a `use`.
+struct At {
+    function: String,
+    modules: Vec<String>,
+    signature: bool,
+    in_use: bool,
+}
+
+/// The module path of a source file: `src/a/b.rs` and `src/a/b/mod.rs` are `a`, `b`.
+fn module_of(file: &str) -> Vec<&str> {
+    let mut path: Vec<&str> = file
+        .trim_start_matches("src/")
+        .trim_end_matches(".rs")
+        .split('/')
+        .collect();
+    if matches!(path.last(), Some(&("mod" | "lib" | "main"))) {
+        path.pop();
+    }
+    path
+}
+
+/// Whether the module path `segments`, written inside the module `here`, names the module of the
+/// file `definer`: from `super` or `self`, from the crate root, or by the end of its path.
+fn names_module<'a>(segments: &[&'a str], here: &[&'a str], definer: &'a str) -> bool {
+    let target = module_of(definer);
+    match segments.first() {
+        None => false,
+        Some(&("super" | "self")) => {
+            let mut base = here.to_vec();
+            for segment in segments {
+                match *segment {
+                    "self" => {}
+                    "super" => {
+                        base.pop();
+                    }
+                    other => base.push(other),
+                }
+            }
+            base == target
+        }
+        Some(&("crate" | "moai_cli")) => segments[1..] == target[..],
+        Some(_) => target.ends_with(segments),
+    }
+}
+
+/// Reads the `use` tree that starts at token `i` below `prefix` into `out`, one path for each
+/// name it brings in, and answers the token after the tree. Renamed names and globs are left out.
+fn use_paths<'a>(
+    list: &'a [(Token, bool)],
+    mut i: usize,
+    prefix: &[&'a str],
+    out: &mut Vec<Vec<&'a str>>,
+) -> usize {
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let mut path = prefix.to_vec();
+    while mark(i, ':') {
+        i += 1;
+    }
+    while let Some((Token::Word(w), _)) = list.get(i) {
+        if w == "as" {
+            return i + 2;
+        }
+        path.push(w);
+        i += 1;
+        if !(mark(i, ':') && mark(i + 1, ':')) {
+            break;
+        }
+        i += 2;
+    }
+    if mark(i, '{') {
+        i += 1;
+        while i < list.len() && !mark(i, '}') {
+            let next = use_paths(list, i, &path, out);
+            if next == i && !mark(i, ',') {
+                break;
+            }
+            i = if mark(next, ',') { next + 1 } else { next };
+        }
+        i + 1
+    } else if mark(i, '*') {
+        i + 1
+    } else if matches!(list.get(i), Some((Token::Word(w), _)) if w == "as") {
+        i + 2
+    } else {
+        out.push(path);
+        i
+    }
+}
+
+/// The names each function binds itself, as (function, name): its parameters and the words of its
+/// `let`, `for`, closure and `match` arm patterns.
+fn bound_names<'a>(
+    list: &'a [(Token, bool)],
+    at: &'a [Option<At>],
+) -> BTreeSet<(&'a str, &'a str)> {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let any = |i: usize, marks: &str| matches!(list.get(i), Some((Token::Mark(m), _)) if marks.contains(*m));
+    let mut out = BTreeSet::new();
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        let mut bind = |j: usize| {
+            if !word(j).is_empty() {
+                out.insert((place.function.as_str(), word(j)));
+            }
+        };
+        if place.signature && mark(i + 1, ':') && !mark(i + 2, ':') {
+            bind(i);
+        }
+        // A `let` pattern ends at its `=`, a `for` pattern at `in`.
+        if matches!(word(i), "let" | "for") {
+            let mut depth = 0i32;
+            for j in i + 1..list.len() {
+                if any(j, "([") {
+                    depth += 1;
+                } else if any(j, ")]") {
+                    depth -= 1;
+                }
+                let end = if word(i) == "let" {
+                    depth == 0 && any(j, "=;")
+                } else {
+                    word(j) == "in" || any(j, "{;")
+                };
+                if end {
+                    break;
+                }
+                bind(j);
+            }
+        }
+        // The parameters of a closure.
+        if mark(i, '|') && i >= 1 && (any(i - 1, "(,={;>") || word(i - 1) == "move") {
+            for j in i + 1..list.len() {
+                if any(j, "|{;") {
+                    break;
+                }
+                bind(j);
+            }
+        }
+        // The pattern of a `match` arm, read back from its `=>`.
+        if mark(i, '=') && mark(i + 1, '>') {
+            let mut depth = 0i32;
+            for j in (0..i).rev() {
+                if any(j, ")]}") {
+                    // The block of the arm before ends the pattern.
+                    if depth == 0 && mark(j, '}') && j + 1 < i {
+                        break;
+                    }
+                    depth += 1;
+                } else if any(j, "([{") {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                } else if depth == 0 && mark(j, ',') {
+                    break;
+                }
+                bind(j);
+            }
+        }
+    }
+    out
+}
+
+/// Counts the uses of the functions of `RESOLVER_CALLS` in one file: a call, or the function
+/// passed on as a value, by a module path, by `Self` or `super`, or by the bare name in the
+/// defining file and in a file that imports it. A call the earlier rule counts is left to it.
+fn resolver_calls(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: &mut Found) {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let any = |i: usize, marks: &str| matches!(list.get(i), Some((Token::Mark(m), _)) if marks.contains(*m));
+    let here = |place: &At| -> Vec<String> {
+        let outer = module_of(file).into_iter().map(str::to_string);
+        outer.chain(place.modules.iter().cloned()).collect()
+    };
+    let mut imported: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        if word(i) != "use" {
+            continue;
+        }
+        let mut paths = Vec::new();
+        use_paths(list, i + 1, &[], &mut paths);
+        let inside = here(place);
+        let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
+        for path in paths {
+            let Some((last, module)) = path.split_last() else {
+                continue;
+            };
+            for (definer, name) in RESOLVER_CALLS {
+                if name == *last && names_module(module, &inside, definer) {
+                    imported.insert((definer, name));
+                }
+            }
+        }
+    }
+    let bound = bound_names(list, at);
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        let used = word(i);
+        let listed = move || RESOLVER_CALLS.iter().filter(move |(_, name)| *name == used);
+        // A name followed by `::` is a module or a type on the way to another name.
+        if place.in_use || listed().next().is_none() || (mark(i + 1, ':') && mark(i + 2, ':')) {
+            continue;
+        }
+        let call = mark(i + 1, '(');
+        let mut segments: Vec<&str> = Vec::new();
+        let mut j = i;
+        while j >= 3 && mark(j - 1, ':') && mark(j - 2, ':') && !word(j - 3).is_empty() {
+            segments.insert(0, word(j - 3));
+            j -= 3;
+        }
+        let counted = if segments.is_empty() {
+            // `.name` is a method or a field (`..name` is not), `>::name` an item of a type.
+            let method = i >= 1 && mark(i - 1, '.') && !(i >= 2 && mark(i - 2, '.'));
+            let of_a_type = i >= 2 && mark(i - 1, ':') && mark(i - 2, ':');
+            // The tokens a value stands between: an argument, an item, the right side of `=`, a
+            // struct field, the value of a block or of a `match` arm.
+            let arm = i >= 2 && mark(i - 1, '>') && mark(i - 2, '=');
+            let passed = !place.signature
+                && i >= 1
+                && (any(i - 1, "(,=[&:{;}") || arm)
+                && any(i + 1, "),;]}")
+                && !bound.contains(&(place.function.as_str(), used));
+            !method
+                && !of_a_type
+                && (call || passed)
+                && listed().any(|key| key.0 == file || imported.contains(key))
+        } else if segments == ["Self"] {
+            listed().any(|(definer, _)| *definer == file)
+        } else {
+            let inside = here(place);
+            let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
+            let earlier = call
+                && ROOT_CALLS
+                    .iter()
+                    .any(|(module, name)| *name == used && segments.last() == Some(module));
+            !earlier && listed().any(|(definer, _)| names_module(&segments, &inside, definer))
+        };
+        if counted {
+            let key = (file.to_string(), place.function.clone());
+            *found.calls.entry(key).or_insert(0) += 1;
+        }
+    }
+}
+
+/// Whether the token at `end`, `?` marks aside, closes a call whose callee path or arguments name
+/// a HOME: a word that holds `home`, or the string `HOME` in the arguments.
+fn closes_a_home_call(list: &[(Token, bool)], mut end: usize) -> bool {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let home = |i: usize| word(i).to_lowercase().contains("home");
+    while end > 0 && mark(end, '?') {
+        end -= 1;
+    }
+    if !mark(end, ')') {
+        return false;
+    }
+    let mut depth = 0i32;
+    let mut open = end;
+    let mut named = false;
+    loop {
+        if mark(open, ')') {
+            depth += 1;
+        } else if mark(open, '(') {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            named |= home(open) || matches!(&list[open].0, Token::Text(t) if t == "HOME");
+        }
+        if open == 0 {
+            return false;
+        }
+        open -= 1;
+    }
+    // A group with no name before it is no call.
+    if open == 0 || word(open - 1).is_empty() {
+        return false;
+    }
+    let mut callee = open - 1;
+    named |= home(callee);
+    while callee >= 3 && mark(callee - 1, ':') && mark(callee - 2, ':') {
+        callee -= 3;
+        named |= home(callee);
+    }
+    named
+}
+
+/// Records the standard-library writes of one file, each with the function that holds it: the
+/// write list of SPEC-20261130-home-scan-shapes. An `OpenOptions` builder is one write when a
+/// method of `OPEN_WRITES` on it, in its own chain or on the variable that holds it, has an
+/// argument other than `false`.
+fn standard_writes(file: &str, list: &[(Token, bool)], at: &[Option<At>], found: &mut Found) {
+    let word = |i: usize| match list.get(i) {
+        Some((Token::Word(w), _)) => w.as_str(),
+        _ => "",
+    };
+    let mark = |i: usize, c: char| matches!(list.get(i), Some((Token::Mark(m), _)) if *m == c);
+    // The token after the `)` that closes the `(` at `open`.
+    let after_group = |open: usize| {
+        let mut depth = 0i32;
+        let mut j = open;
+        while j < list.len() {
+            if mark(j, '(') {
+                depth += 1;
+            } else if mark(j, ')') {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            j += 1;
+        }
+        j + 1
+    };
+    // The variables that hold a builder, as (function, name).
+    let mut builders: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (i, place) in at.iter().enumerate() {
+        let Some(place) = place else { continue };
+        let name = word(i);
+        if place.in_use || name.is_empty() {
+            continue;
+        }
+        let mut wrote = |call: String| {
+            let key = (file.to_string(), place.function.clone());
+            found.writes.push((key, call));
+        };
+        let qualified =
+            |module: &str| i >= 3 && word(i - 3) == module && mark(i - 2, ':') && mark(i - 1, ':');
+        if FS_WRITES.contains(&name) && qualified("fs") {
+            wrote(format!("fs::{name}"));
+        } else if matches!(name, "create" | "create_new") && qualified("File") {
+            wrote(format!("File::{name}"));
+        } else if name == "DirBuilder" && mark(i + 1, ':') && mark(i + 2, ':') {
+            wrote(name.to_string());
+        }
+        let made = (matches!(name, "new" | "default") && qualified("OpenOptions")
+            || name == "options" && qualified("File"))
+            && mark(i + 1, '(');
+        let mut j = if made {
+            after_group(i + 1)
+        } else if builders.contains(&(place.function.as_str(), name)) {
+            i + 1
+        } else {
+            continue;
+        };
+        let mut asked = None;
+        let mut opened = false;
+        while mark(j, '.') && mark(j + 2, '(') {
+            let method = word(j + 1);
+            let end = after_group(j + 2);
+            let refused = end == j + 5 && word(j + 3) == "false";
+            if OPEN_WRITES.contains(&method) && !refused {
+                asked.get_or_insert(method);
+            }
+            opened |= method == "open";
+            j = end;
+            while mark(j, '?') {
+                j += 1;
+            }
+        }
+        if let Some(method) = asked {
+            wrote(format!("OpenOptions .{method}"));
+        }
+        // `let name = path::OpenOptions::new()…` without the `open` holds a builder.
+        if made && !opened {
+            let mut start = i;
+            while start >= 3
+                && mark(start - 1, ':')
+                && mark(start - 2, ':')
+                && !word(start - 3).is_empty()
+            {
+                start -= 3;
+            }
+            if start >= 2 && mark(start - 1, '=') && !word(start - 2).is_empty() {
+                builders.insert((place.function.as_str(), word(start - 2)));
+            }
+        }
+    }
 }
 
 fn scan(file: &str, source: &str, found: &mut Found) {
@@ -220,6 +726,10 @@ fn scan(file: &str, source: &str, found: &mut Found) {
     let mut braces = 0usize;
     let mut open: Vec<(String, usize)> = Vec::new();
     let mut pending: Option<(String, i32)> = None;
+    let mut next_module: Option<String> = None;
+    let mut modules: Vec<(String, usize)> = Vec::new();
+    // Tokens of test modules and of a `fn` name keep no place.
+    let mut at: Vec<Option<At>> = list.iter().map(|_| None).collect();
     let mut in_use = false;
     let mut i = 0;
     while i < list.len() {
@@ -290,6 +800,15 @@ fn scan(file: &str, source: &str, found: &mut Found) {
         if mark(i, ';') {
             in_use = false;
         }
+        if word(i) == "mod" && mark(i + 2, '{') {
+            next_module = Some(word(i + 1).to_string());
+        }
+        at[i] = Some(At {
+            function: pending.as_ref().map_or_else(|| here().1, |p| p.0.clone()),
+            modules: modules.iter().map(|(name, _)| name.clone()).collect(),
+            signature: pending.is_some(),
+            in_use,
+        });
         // A bare import of a resolving function: `use …::home_root::{path}`.
         if in_use {
             for (module, name) in ROOT_CALLS {
@@ -324,12 +843,10 @@ fn scan(file: &str, source: &str, found: &mut Found) {
                 found.gated.insert(here());
             }
             // A state folder, as a constant or a string, joined onto a value whose name holds
-            // `home`.
-            if word(i) == "join"
-                && i >= 2
-                && mark(i - 1, '.')
-                && word(i - 2).to_lowercase().contains("home")
-            {
+            // `home`, or onto the result of a call that names a HOME.
+            if word(i) == "join" && i >= 2 && mark(i - 1, '.') {
+                let on_name = word(i - 2).to_lowercase().contains("home");
+                let on_call = closes_a_home_call(&list, i - 2);
                 let mut depth = 0i32;
                 let mut hit = false;
                 let mut j = i + 1;
@@ -347,8 +864,10 @@ fn scan(file: &str, source: &str, found: &mut Found) {
                     }
                     j += 1;
                 }
-                if hit {
+                if hit && on_name {
                     *found.uses.entry(here()).or_insert(0) += 1;
+                } else if hit && on_call {
+                    *found.joins.entry(here()).or_insert(0) += 1;
                 }
             }
         }
@@ -363,11 +882,17 @@ fn scan(file: &str, source: &str, found: &mut Found) {
                     if in_signature == Some(0) {
                         open.push((pending.take().unwrap().0, braces));
                     }
+                    if let Some(name) = next_module.take() {
+                        modules.push((name, braces));
+                    }
                 }
                 ('}', _) => {
                     braces = braces.saturating_sub(1);
                     while open.last().is_some_and(|(_, depth)| *depth > braces) {
                         open.pop();
+                    }
+                    while modules.last().is_some_and(|(_, depth)| *depth > braces) {
+                        modules.pop();
                     }
                 }
                 _ => {}
@@ -375,10 +900,96 @@ fn scan(file: &str, source: &str, found: &mut Found) {
         }
         i += 1;
     }
+    resolver_calls(file, &list, &at, found);
+    standard_writes(file, &list, &at, found);
 }
 
-/// One line for every difference between the rows and the source.
+/// The difference lines of one run: those of the earlier rules and those of the newer ones.
+struct Lines {
+    earlier: Vec<String>,
+    newer: Vec<String>,
+}
+
+/// One line for every difference the earlier rules find between the rows and the source.
 fn compare(files: &[(String, String)], rows: &[Row], floor: usize) -> Vec<String> {
+    differences(files, rows, &[], floor).earlier
+}
+
+/// How many uses the rows of one table hold, by function.
+fn listed_counts(rows: &[Row]) -> BTreeMap<Key, usize> {
+    let mut listed: BTreeMap<Key, usize> = BTreeMap::new();
+    for (file, function, count, _, _) in rows {
+        *listed
+            .entry((file.to_string(), function.to_string()))
+            .or_insert(0) += count;
+    }
+    listed
+}
+
+/// Each function once for every use `more` counts beyond what `less` counts.
+fn surplus<'a>(more: &'a BTreeMap<Key, usize>, less: &BTreeMap<Key, usize>) -> Vec<&'a Key> {
+    more.iter()
+        .flat_map(|(key, count)| {
+            let beyond = count.saturating_sub(less.get(key).copied().unwrap_or(0));
+            std::iter::repeat_n(key, beyond)
+        })
+        .collect()
+}
+
+/// The `file::function` names of the entry rows.
+fn entry_names(rows: &[Row]) -> BTreeSet<String> {
+    rows.iter()
+        .filter(|r| r.3 == Class::Entry)
+        .map(|r| format!("{}::{}", r.0, r.1))
+        .collect()
+}
+
+/// One line for every row that breaks the rule of its class; an `Under` row must name one of
+/// `entries`.
+fn class_lines(rows: &[Row], entries: &BTreeSet<String>, gated: &BTreeSet<Key>) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (file, function, _, class, note) in rows {
+        let key = (file.to_string(), function.to_string());
+        match class {
+            // An entry row is held to the check whether or not the function resolves a root
+            // itself: the root is often resolved further down.
+            Class::Entry | Class::BestEffort if !gated.contains(&key) => {
+                lines.push(format!("{file} fn {function}: no call of the write check"));
+            }
+            Class::Under if !entries.contains(*note) => {
+                lines.push(format!(
+                    "{file} fn {function}: under `{note}`, which is no entry row"
+                ));
+            }
+            Class::Exception if !BUNDLE_WRITERS.contains(&(*file, *function)) => {
+                lines.push(format!(
+                    "{file} fn {function}: the exception class is only for the bundle writers of src/user_assets.rs"
+                ));
+            }
+            Class::Read | Class::WayOut | Class::Resolver | Class::Exception if note.is_empty() => {
+                lines.push(format!("{file} fn {function}: no reason given"));
+            }
+            Class::Unknown => lines.push(format!("{file} fn {function}: not read yet")),
+            _ => {}
+        }
+    }
+    lines
+}
+
+/// The differences while the newer rules are observed.
+fn differences(files: &[(String, String)], rows: &[Row], call_rows: &[Row], floor: usize) -> Lines {
+    differences_under(files, rows, call_rows, floor, false)
+}
+
+/// The differences between the source, the rows and the lines of the resolver call table, with
+/// the newer rules `enforced` or not.
+fn differences_under(
+    files: &[(String, String)],
+    rows: &[Row],
+    call_rows: &[Row],
+    floor: usize,
+    enforced: bool,
+) -> Lines {
     let mut found = Found::default();
     for (file, source) in files {
         scan(file, source, &mut found);
@@ -390,54 +1001,75 @@ fn compare(files: &[(String, String)], rows: &[Row], floor: usize) -> Vec<String
             "the scan found {total} resolving uses, fewer than the floor of {floor}"
         ));
     }
-    let mut listed: BTreeMap<Key, usize> = BTreeMap::new();
-    for (file, function, count, _, _) in rows {
-        *listed
-            .entry((file.to_string(), function.to_string()))
-            .or_insert(0) += count;
+    let listed = listed_counts(rows);
+    for key in surplus(&found.uses, &listed) {
+        lines.push(format!("unlisted HOME root use in {} fn {}", key.0, key.1));
     }
-    for (key, count) in &found.uses {
-        for _ in listed.get(key).copied().unwrap_or(0)..*count {
-            lines.push(format!("unlisted HOME root use in {} fn {}", key.0, key.1));
+    // A row counts a join on a call result only once the newer rules are enforced. Until then
+    // the earlier lines see the uses of the earlier rules alone.
+    let mut counted = found.uses.clone();
+    if enforced {
+        for (key, count) in &found.joins {
+            *counted.entry(key.clone()).or_insert(0) += count;
         }
     }
-    for (key, count) in &listed {
-        for _ in found.uses.get(key).copied().unwrap_or(0)..*count {
-            lines.push(format!(
-                "listed HOME root use not found in {} fn {}",
-                key.0, key.1
-            ));
-        }
+    for key in surplus(&listed, &counted) {
+        lines.push(format!(
+            "listed HOME root use not found in {} fn {}",
+            key.0, key.1
+        ));
     }
     for entry in &found.bare {
         lines.push(format!("bare import of a HOME root function in {entry}"));
     }
-    let entries: BTreeSet<String> = rows
+    let mut entries = entry_names(rows);
+    lines.extend(class_lines(rows, &entries, &found.gated));
+
+    let mut newer = Vec::new();
+    let table = listed_counts(call_rows);
+    for key in surplus(&found.calls, &table) {
+        newer.push(format!("unlisted resolver call in {} fn {}", key.0, key.1));
+    }
+    for key in surplus(&table, &found.calls) {
+        newer.push(format!(
+            "listed resolver call not found in {} fn {}",
+            key.0, key.1
+        ));
+    }
+    // A line of the call table may stand under an entry of either table.
+    entries.extend(entry_names(call_rows));
+    for line in class_lines(call_rows, &entries, &found.gated) {
+        newer.push(format!("resolver call table: {line}"));
+    }
+    let reading: BTreeSet<Key> = rows
         .iter()
-        .filter(|r| r.3 == Class::Entry)
-        .map(|r| format!("{}::{}", r.0, r.1))
+        .chain(call_rows)
+        .filter(|r| r.3 == Class::Read)
+        .map(|r| (r.0.to_string(), r.1.to_string()))
         .collect();
-    for (file, function, _, class, note) in rows {
-        let key = (file.to_string(), function.to_string());
-        match class {
-            // An entry row is held to the check whether or not the function resolves a root
-            // itself: the root is often resolved further down.
-            Class::Entry | Class::BestEffort if !found.gated.contains(&key) => {
-                lines.push(format!("{file} fn {function}: no call of the write check"));
-            }
-            Class::Under if !entries.contains(*note) => {
-                lines.push(format!(
-                    "{file} fn {function}: under `{note}`, which is no entry row"
-                ));
-            }
-            Class::Read | Class::WayOut | Class::Resolver if note.is_empty() => {
-                lines.push(format!("{file} fn {function}: no reason given"));
-            }
-            Class::Unknown => lines.push(format!("{file} fn {function}: not read yet")),
-            _ => {}
+    for (key, call) in found.writes.iter().filter(|(key, _)| reading.contains(key)) {
+        newer.push(format!(
+            "write in a Read function: {} fn {} calls {call}",
+            key.0, key.1
+        ));
+    }
+    // Once enforced, what a row counts beyond the uses of the earlier rules holds joins. Until
+    // then every join is a line.
+    for (key, count) in &found.joins {
+        let used = found.uses.get(key).copied().unwrap_or(0);
+        let spare = listed.get(key).copied().unwrap_or(0).saturating_sub(used);
+        let held = if enforced { spare } else { 0 };
+        for _ in held..*count {
+            newer.push(format!(
+                "unlisted call-result join in {} fn {}",
+                key.0, key.1
+            ));
         }
     }
-    lines
+    Lines {
+        earlier: lines,
+        newer,
+    }
 }
 
 /// Fails with every difference line.
@@ -447,6 +1079,27 @@ fn judge(lines: &[String]) -> Result<(), String> {
     } else {
         Err(lines.join("\n"))
     }
+}
+
+/// Whether the lines of the newer rules fail the run. Off: they are only printed (observe). A
+/// recorded decision turns it on (SPEC-20261130-home-scan-shapes REQ-12).
+const NEW_RULES_ENFORCED: bool = false;
+
+/// The one judgement of a run: it fails with every line of the earlier rules, and with every line
+/// of the newer rules once they are `enforced`. Until then it answers the newer lines to print.
+fn judge_run(
+    earlier: &[String],
+    newer: &[String],
+    enforced: bool,
+) -> (Result<(), String>, Vec<String>) {
+    let mut failing = earlier.to_vec();
+    let mut observed = Vec::new();
+    if enforced {
+        failing.extend_from_slice(newer);
+    } else {
+        observed.extend_from_slice(newer);
+    }
+    (judge(&failing), observed)
 }
 
 fn rust_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
@@ -474,8 +1127,13 @@ fn every_home_root_use_in_product_code_is_classified() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     rust_files(root, &root.join("src"), &mut files);
-    let lines = compare(&files, ROWS, FLOOR);
-    if let Err(differences) = judge(&lines) {
+    let lines = differences_under(&files, ROWS, CALL_ROWS, FLOOR, NEW_RULES_ENFORCED);
+    let (result, observed) = judge_run(&lines.earlier, &lines.newer, NEW_RULES_ENFORCED);
+    for line in &observed {
+        println!("home-write-scan observe: {line}");
+    }
+    println!("home-write-scan observe: {} new-rule lines", observed.len());
+    if let Err(differences) = result {
         panic!("HOME root uses differ from the rows in tests/home_write_scan.rs:\n{differences}");
     }
 }
@@ -701,6 +1359,635 @@ fn enforce_mode_fails_on_a_difference() {
     assert_eq!(failure.lines().collect::<Vec<_>>(), lines, "{failure}");
     assert_eq!(judge(&[]), Ok(()));
 }
+
+/// SPEC-20261130-home-scan-shapes AC-8
+#[test]
+fn new_rule_lines_are_observed_while_earlier_lines_fail() {
+    let earlier = one_difference();
+    assert_eq!(earlier.len(), 1, "{earlier:?}");
+    let newer = vec!["a line of a newer rule".to_string()];
+    let (result, observed) = judge_run(&earlier, &newer, false);
+    assert_eq!(result, Err(earlier[0].clone()));
+    assert_eq!(observed, newer);
+    let (result, observed) = judge_run(&[], &newer, false);
+    assert_eq!(result, Ok(()));
+    assert_eq!(observed, newer);
+}
+
+/// SPEC-20261130-home-scan-shapes AC-1
+#[test]
+fn a_new_call_of_a_listed_resolver_is_reported() {
+    let source =
+        "fn writer(h: &Path) { std::fs::write(crate::user_assets::lock_path(h), b\"\"); }\n";
+    let lines = differences(&planted("src/demo.rs", source), &[], &[], 0);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert_eq!(
+        lines.newer,
+        ["unlisted resolver call in src/demo.rs fn writer"]
+    );
+    let failure = judge_run(&lines.earlier, &lines.newer, true).0.unwrap_err();
+    assert!(failure.contains("fn writer"), "{failure}");
+
+    let table = [("src/demo.rs", "writer", 1, Class::WayOut, "why")];
+    let once = "fn writer(h: &Path) { user_assets::lock_path(h); }\n";
+    let lines = differences(&planted("src/demo.rs", once), &[], &table, 0);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+    let twice =
+        "fn writer(h: &Path) { user_assets::lock_path(h); user_assets::journal_path(h); }\n";
+    let lines = differences(&planted("src/demo.rs", twice), &[], &table, 0);
+    assert_eq!(
+        lines.newer,
+        ["unlisted resolver call in src/demo.rs fn writer"]
+    );
+    let gone = "fn writer(h: &Path) {}\n";
+    let lines = differences(&planted("src/demo.rs", gone), &[], &table, 0);
+    assert_eq!(
+        lines.newer,
+        ["listed resolver call not found in src/demo.rs fn writer"]
+    );
+}
+
+/// The newer lines for one unlisted call in each of `functions` of `file`, given in name order
+/// and once per counted call.
+fn unlisted_calls(file: &str, functions: &[&str]) -> Vec<String> {
+    functions
+        .iter()
+        .map(|function| format!("unlisted resolver call in {file} fn {function}"))
+        .collect()
+}
+
+/// SPEC-20261130-home-scan-shapes AC-2
+#[test]
+fn every_spelling_of_a_resolver_call_is_counted() {
+    // Inside the file that defines the functions.
+    let defining = r#"
+pub fn lock_path(h: &Path) -> PathBuf { h.join("lock") }
+fn bare(h: &Path) { lock_path(h); }
+fn own(h: &Path) { Self::journal_path(h); }
+mod inner {
+    fn up(h: &Path) { super::guard_path(h); }
+}
+fn passed(h: Option<&Path>) { h.map(manifest_path); }
+fn handed(h: &Path) { apply_to(h, lock_path); }
+fn stored() { let chosen = manifest_path; }
+fn rebound(h: &Path) { let lock_path = lock_path(h); read(lock_path); }
+fn field() -> Choice { Choice { pick: lock_path } }
+fn tail() -> Pick { lock_path }
+fn chosen(x: u8) -> Pick { match x { 0 => lock_path, _ => manifest_path } }
+"#;
+    let lines = differences(&planted("src/user_assets.rs", defining), &[], &[], 0);
+    assert_eq!(
+        lines.newer,
+        unlisted_calls(
+            "src/user_assets.rs",
+            &[
+                "bare", "chosen", "chosen", "field", "handed", "own", "passed", "rebound",
+                "stored", "tail", "up"
+            ]
+        )
+    );
+
+    // In a file that imports them, by a module path, and from a child module.
+    let importing = r#"
+use crate::user_assets::{
+    guard_path,
+    lock_path,
+};
+use crate::{tidy, update_models::{self, settings_path}};
+fn imported(h: &Path) { lock_path(h); guard_path(h); }
+fn nested(h: &Path) { settings_path(h); }
+fn passed(h: Option<&Path>) { h.map(settings_path); }
+fn qualified(h: Option<&Path>) { h.map(crate::user_assets::manifest_path); }
+fn root_value(h: Option<&Path>) { h.map(crate::home_root::path); }
+fn whole(h: &Path) { crate::ledger::folders::components(h, "x"); folders::components(h, "x"); }
+"#;
+    let lines = differences(&planted("src/demo.rs", importing), &[], &[], 0);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert_eq!(
+        lines.newer,
+        unlisted_calls(
+            "src/demo.rs",
+            &[
+                "imported",
+                "imported",
+                "nested",
+                "passed",
+                "qualified",
+                "root_value",
+                "whole",
+                "whole"
+            ]
+        )
+    );
+    let child = "fn child(h: &Path) { super::host_receipt_path(h); super::switch::link_dir(h); }\n";
+    let lines = differences(&planted("src/update/demo.rs", child), &[], &[], 0);
+    assert_eq!(
+        lines.newer,
+        unlisted_calls("src/update/demo.rs", &["child", "child"])
+    );
+
+    // Every entry of the list counts under the module that defines it; the spellings the earlier
+    // rule counts are not counted again.
+    for (file, name) in RESOLVER_CALLS {
+        let module = file
+            .trim_start_matches("src/")
+            .trim_end_matches(".rs")
+            .trim_end_matches("/mod")
+            .replace('/', "::");
+        let source = format!("fn f(h: &Path) {{ crate::{module}::{name}(h); }}\n");
+        let lines = differences(&planted("src/demo.rs", &source), &[], &[], 0);
+        let earlier = ROOT_CALLS.contains(&(module.as_str(), name));
+        assert_eq!(
+            lines.earlier.len(),
+            usize::from(earlier),
+            "{module}::{name}"
+        );
+        assert_eq!(lines.newer.len(), usize::from(!earlier), "{module}::{name}");
+    }
+
+    // Another module's function of the same name, a method, a module segment, text and tests.
+    let elsewhere = r#"
+fn other(h: &Path) { other::lock_path(h); crate::move_journal::journal_path(h, "s"); }
+fn bare(h: &Path) { lock_path(h); Self::lock_path(h); super::lock_path(h); }
+fn method(&self, h: &Path) { h.lock_path(); self.settings_path(h).file(); }
+fn segment(h: &Path) { state_root::dir(h); }
+fn text() { let a = "user_assets::lock_path(h)"; /* user_assets::lock_path(h) */ }
+#[cfg(test)]
+mod tests {
+    use crate::user_assets::lock_path;
+    fn t(h: &Path) { lock_path(h); user_assets::lock_path(h); }
+}
+"#;
+    let lines = differences(&planted("src/demo.rs", elsewhere), &[], &[], 0);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+
+    // A value of the same name that the function binds itself is not the function.
+    let bound = r#"
+fn local(h: &Path) { let lock_path = h.join("x"); read(lock_path); }
+fn param(h: &Path, lock_path: &Path) { read(lock_path); }
+fn arm(x: Option<&Path>) { match x { Some(lock_path) => read(lock_path), None => {} } }
+fn closure(x: Option<&Path>) { x.map(|lock_path| read(lock_path)); }
+fn looped(x: &[PathBuf]) { for lock_path in x { read(lock_path); } }
+fn tested(x: Option<&Path>) { if let Some(lock_path) = x { read(lock_path); } }
+fn field(r: &Record) { read(r.lock_path); }
+fn short(h: &Path) -> Record { let lock_path = h.join("x"); Record { lock_path } }
+fn labelled(h: &Path) -> Record { let lock_path = h.join("x"); Record { path: lock_path } }
+fn block(lock_path: PathBuf) -> PathBuf { lock_path }
+fn matched(x: Option<PathBuf>) -> PathBuf { match x { Some(lock_path) => lock_path, None => d() } }
+fn unpacked(r: Record) { let Record { lock_path } = r; }
+fn destructured(Record { lock_path }: Record) {}
+"#;
+    let lines = differences(&planted("src/user_assets.rs", bound), &[], &[], 0);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+}
+
+/// SPEC-20261130-home-scan-shapes AC-3
+#[test]
+fn the_resolver_call_table_holds_the_row_class_rules() {
+    let without = "fn write(h: &Path) { user_assets::lock_path(h); }\n";
+    let with = "fn write(h: &Path) { home_write::check(h)?; user_assets::lock_path(h); }\n";
+    let line = |class, note| [("src/demo.rs", "write", 1, class, note)];
+    let newer = |source: &str, rows: &[Row], table: &[Row]| {
+        differences(&planted("src/demo.rs", source), rows, table, 0).newer
+    };
+    for class in [Class::Entry, Class::BestEffort] {
+        assert_eq!(
+            newer(without, &[], &line(class, "pending")),
+            ["resolver call table: src/demo.rs fn write: no call of the write check"],
+            "{class:?}"
+        );
+        let lines = newer(with, &[], &line(class, "pending"));
+        assert!(lines.is_empty(), "{class:?}: {lines:?}");
+    }
+
+    let under = line(Class::Under, "src/other.rs::run");
+    assert_eq!(
+        newer(without, &[], &under),
+        ["resolver call table: src/demo.rs fn write: under `src/other.rs::run`, which is no entry row"]
+    );
+    // The entry may be a row of either table.
+    let files = vec![
+        ("src/demo.rs".to_string(), without.to_string()),
+        (
+            "src/other.rs".to_string(),
+            "fn run(h: &Path) { home_write::check(h)?; }\n".to_string(),
+        ),
+    ];
+    let entry = ("src/other.rs", "run", 0, Class::Entry, "pending");
+    let lines = differences(&files, &[entry], &under, 0);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+    let lines = differences(&files, &[], &[under[0], entry], 0);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+
+    assert_eq!(
+        newer(without, &[], &line(Class::Unknown, "")),
+        ["resolver call table: src/demo.rs fn write: not read yet"]
+    );
+    for class in [Class::Read, Class::WayOut, Class::Resolver] {
+        assert_eq!(
+            newer(without, &[], &line(class, "")),
+            ["resolver call table: src/demo.rs fn write: no reason given"],
+            "{class:?}"
+        );
+        let lines = newer(without, &[], &line(class, "why"));
+        assert!(lines.is_empty(), "{class:?}: {lines:?}");
+    }
+
+    // A call is counted whether or not a table holds the `Resolver` row of the called function.
+    let row = (
+        "src/user_assets.rs",
+        "lock_path",
+        0,
+        Class::Resolver,
+        "path",
+    );
+    assert_eq!(
+        newer(without, &[], &[]),
+        unlisted_calls("src/demo.rs", &["write"])
+    );
+    assert_eq!(
+        differences(&planted("src/demo.rs", without), &[row], &[], 0).newer,
+        unlisted_calls("src/demo.rs", &["write"])
+    );
+}
+
+/// SPEC-20261130-home-scan-shapes AC-4
+#[test]
+fn the_exception_class_is_refused_outside_the_named_functions() {
+    let refused = |file: &str, function: &str| {
+        format!(
+            "{file} fn {function}: the exception class is only for the bundle writers of src/user_assets.rs"
+        )
+    };
+    for function in [
+        "save_manifest",
+        "acquire_user_lock",
+        "clear_journal",
+        "write_journal",
+    ] {
+        let source = format!("fn {function}(h: &Path) {{ lock_path(h); }}\n");
+        let files = planted("src/user_assets.rs", &source);
+        let named = [("src/user_assets.rs", function, 1, Class::Exception, "D-32")];
+        let lines = differences(&files, &[], &named, 0);
+        assert!(lines.newer.is_empty(), "{function}: {:?}", lines.newer);
+        let silent = [("src/user_assets.rs", function, 1, Class::Exception, "")];
+        assert_eq!(
+            differences(&files, &[], &silent, 0).newer,
+            [format!(
+                "resolver call table: src/user_assets.rs fn {function}: no reason given"
+            )]
+        );
+    }
+    // Another function of the file, and the same name in another file.
+    for (file, function) in [
+        ("src/user_assets.rs", "reconcile_journal"),
+        ("src/demo.rs", "save_manifest"),
+    ] {
+        let source = format!("fn {function}(h: &Path) {{ user_assets::lock_path(h); }}\n");
+        let files = planted(file, &source);
+        let row = [(file, function, 1, Class::Exception, "D-32")];
+        let lines = differences(&files, &[], &row, 0);
+        assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+        assert_eq!(
+            lines.newer,
+            [format!("resolver call table: {}", refused(file, function))]
+        );
+    }
+    // A row of the earlier table fails the run like every other earlier line.
+    let row = [("src/demo.rs", "save_manifest", 0, Class::Exception, "D-32")];
+    let files = planted("src/demo.rs", "fn save_manifest() {}\n");
+    assert_eq!(
+        compare(&files, &row, 0),
+        [refused("src/demo.rs", "save_manifest")]
+    );
+}
+
+/// The line of one standard-library write in a `Read` function of `src/demo.rs`.
+fn write_line(function: &str, call: &str) -> String {
+    format!("write in a Read function: src/demo.rs fn {function} calls {call}")
+}
+
+/// SPEC-20261130-home-scan-shapes AC-5
+#[test]
+fn a_direct_write_in_a_read_function_is_reported() {
+    let writes = [
+        ("std::fs::write(p, b\"\")", "fs::write"),
+        ("fs::create_dir(p)", "fs::create_dir"),
+        ("fs::create_dir_all(p)", "fs::create_dir_all"),
+        ("fs::remove_file(p)", "fs::remove_file"),
+        ("fs::remove_dir(p)", "fs::remove_dir"),
+        ("fs::remove_dir_all(p)", "fs::remove_dir_all"),
+        ("fs::rename(p, p)", "fs::rename"),
+        ("fs::copy(p, p)", "fs::copy"),
+        ("fs::hard_link(p, p)", "fs::hard_link"),
+        ("fs::set_permissions(p, mode)", "fs::set_permissions"),
+        ("std::os::unix::fs::symlink(p, p)", "fs::symlink"),
+        ("p.map(fs::remove_file)", "fs::remove_file"),
+        ("File::create(p)", "File::create"),
+        ("std::fs::File::create_new(p)", "File::create_new"),
+        (
+            "std::fs::DirBuilder::new().recursive(true).create(p)",
+            "DirBuilder",
+        ),
+        (
+            "std::fs::OpenOptions::new().write(true).open(p)",
+            "OpenOptions .write",
+        ),
+        (
+            "OpenOptions::new().read(true).append(true).open(p)",
+            "OpenOptions .append",
+        ),
+        (
+            "OpenOptions::new().create(true).write(true).open(p)",
+            "OpenOptions .create",
+        ),
+        (
+            "OpenOptions::default().create_new(true).open(p)",
+            "OpenOptions .create_new",
+        ),
+        (
+            "fs::File::options().truncate(true).open(p)",
+            "OpenOptions .truncate",
+        ),
+        (
+            "OpenOptions::new().write(wanted).open(p)",
+            "OpenOptions .write",
+        ),
+        // A builder held in a variable.
+        (
+            "let mut options = fs::OpenOptions::new(); options.read(true); options.write(true).open(p)",
+            "OpenOptions .write",
+        ),
+    ];
+    let rows = [read_row("show", 0)];
+    for (statement, call) in writes {
+        let source = format!("fn show(p: &Path) {{ {statement}; }}\n");
+        let files = planted("src/demo.rs", &source);
+        // `Read` in either table.
+        for (in_rows, in_calls) in [(&rows[..], &[][..]), (&[][..], &rows[..])] {
+            let lines = differences(&files, in_rows, in_calls, 0);
+            assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+            assert_eq!(lines.newer, [write_line("show", call)], "{statement}");
+            let failure = judge_run(&lines.earlier, &lines.newer, true).0.unwrap_err();
+            assert_eq!(failure, write_line("show", call));
+        }
+    }
+    // One line for each call.
+    let source = "fn show(p: &Path) { fs::write(p, b\"\"); fs::write(p, b\"\"); }\n";
+    let files = planted("src/demo.rs", source);
+    assert_eq!(
+        differences(&files, &rows, &[], 0).newer,
+        [
+            write_line("show", "fs::write"),
+            write_line("show", "fs::write")
+        ]
+    );
+}
+
+/// SPEC-20261130-home-scan-shapes AC-6
+#[test]
+fn a_write_look_alike_in_a_read_function_is_not_reported() {
+    let source = r#"
+fn control(p: &Path) { fs::write(p, b""); }
+fn project(p: &Path) { state_root::create_dir(p, "x"); }
+fn method(p: &Path) { store.write_area(p); }
+fn read_only(p: &Path) {
+    fs::OpenOptions::new().read(true).write(false).open(p);
+    let mut options = OpenOptions::new();
+    options.read(true).truncate(false);
+    let mut file = options.open(p);
+    file.write(buffer);
+    let mut log = OpenOptions::new().read(true).open(p);
+    log.write(buffer);
+}
+fn text(p: &Path) {
+    let shown = "fs::write File::create DirBuilder::new OpenOptions::new().write(true)";
+    /* fs::remove_file(p) */
+    // fs::rename(p, p)
+}
+fn reads(p: &Path) { fs::read(p); fs::read_to_string(p); File::open(p); io::copy(a, b); }
+fn imports() { use std::fs::DirBuilder; use std::fs::{rename, write}; }
+fn not_read(p: &Path) { fs::write(p, b""); }
+fn unlisted(p: &Path) { fs::write(p, b""); }
+#[cfg(test)]
+mod tests {
+    fn control(p: &Path) { fs::write(p, b""); }
+}
+"#;
+    let mut rows: Vec<Row> = [
+        "control",
+        "project",
+        "method",
+        "read_only",
+        "text",
+        "reads",
+        "imports",
+    ]
+    .into_iter()
+    .map(|function| read_row(function, 0))
+    .collect();
+    rows.push(("src/demo.rs", "not_read", 0, Class::WayOut, "why"));
+    let lines = differences(&planted("src/demo.rs", source), &rows, &[], 0);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert_eq!(lines.newer, [write_line("control", "fs::write")]);
+}
+
+/// SPEC-20261130-home-scan-shapes AC-7
+#[test]
+fn a_state_folder_join_on_a_home_call_result_is_counted() {
+    let state = moai_cli::state_root::MOAI_DIR;
+    let source = format!(
+        r#"
+fn buffer(user_home: &str) {{ PathBuf::from(user_home).join(MOAI_DIR); }}
+fn callee(x: &Env) {{ x.home_dir()?.join("{state}/cache"); }}
+fn path_new(home: &str) {{ Path::new(home).join("{state}").join("file"); }}
+fn variable() {{ PathBuf::from(std::env::var("HOME").unwrap()).join(HOME_STATE_DIR); }}
+fn project(root: &str) {{ Path::new(root).join("{state}"); }}
+fn other_folder(home: &str) {{ Path::new(home).join("{state}-backup"); Path::new(home).join("x"); }}
+fn grouped(base: &Path) {{ (base).join("{state}"); }}
+fn text() {{ let shown = "Path::new(home).join(MOAI_DIR)"; }}
+#[cfg(test)]
+mod tests {{
+    fn fixture(home: &str) {{ Path::new(home).join("{state}"); }}
+}}
+"#
+    );
+    let files = planted("src/demo.rs", &source);
+    let line = |function: &str| format!("unlisted call-result join in src/demo.rs fn {function}");
+    let lines = differences(&files, &[], &[], 0);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert_eq!(
+        lines.newer,
+        [
+            line("buffer"),
+            line("callee"),
+            line("path_new"),
+            line("variable")
+        ]
+    );
+    let failure = judge_run(&lines.earlier, &lines.newer, true).0.unwrap_err();
+    assert!(failure.contains("fn path_new"), "{failure}");
+
+    // While the newer rules are observed a row counts the earlier uses alone: a use swapped for
+    // a join on a call result stays an earlier line that fails the run, and the join is printed.
+    let missing =
+        |function: &str| format!("listed HOME root use not found in src/demo.rs fn {function}");
+    let swapped = "fn swapped(h: &Path) { Path::new(h_home(h)).join(MOAI_DIR); }\n";
+    let swapped = planted("src/demo.rs", swapped);
+    let lines = differences_under(&swapped, &[read_row("swapped", 1)], &[], 0, false);
+    assert_eq!(lines.earlier, [missing("swapped")]);
+    assert_eq!(lines.newer, [line("swapped")]);
+    let (result, observed) = judge_run(&lines.earlier, &lines.newer, false);
+    assert_eq!(result, Err(missing("swapped")));
+    assert_eq!(observed, [line("swapped")]);
+    // With the row lowered the join is still printed.
+    let lines = differences_under(&swapped, &[read_row("swapped", 0)], &[], 0, false);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert_eq!(lines.newer, [line("swapped")]);
+
+    // Once enforced, a row holds the join like any other resolving use.
+    let lines = differences_under(&swapped, &[read_row("swapped", 1)], &[], 0, true);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+    let rows = [
+        read_row("buffer", 1),
+        read_row("callee", 1),
+        read_row("path_new", 1),
+        read_row("variable", 1),
+    ];
+    let lines = differences_under(&files, &rows, &[], 0, true);
+    assert!(lines.earlier.is_empty(), "{:?}", lines.earlier);
+    assert!(lines.newer.is_empty(), "{:?}", lines.newer);
+
+    // Beside a use of the earlier rule, an enforced row holds the join only with a count for
+    // both; an observed row counts the earlier use alone.
+    let both = "fn both(home: &Path, h: &str) { home_root::path(home); Path::new(h_home(h)).join(MOAI_DIR); }\n";
+    let files = planted("src/demo.rs", both);
+    // (row count, enforced, an earlier line, a newer line)
+    for (count, enforced, earlier, newer) in [
+        (1, false, false, true),
+        (2, false, true, true),
+        (1, true, false, true),
+        (2, true, false, false),
+        (3, true, true, false),
+    ] {
+        let lines = differences_under(&files, &[read_row("both", count)], &[], 0, enforced);
+        let expected = |wanted: bool, text: String| Vec::from_iter(wanted.then_some(text));
+        assert_eq!(
+            lines.earlier,
+            expected(earlier, missing("both")),
+            "{count} {enforced}"
+        );
+        assert_eq!(
+            lines.newer,
+            expected(newer, line("both")),
+            "{count} {enforced}"
+        );
+    }
+}
+
+/// The resolver call table of the checked-in sources: for each function that uses a function of
+/// `RESOLVER_CALLS`, how often and what it does about the check. A use gets a line after its
+/// function has been read; a function that no class describes truthfully gets none, so its use
+/// stays an observed line.
+const CALL_ROWS: &[Row] = &[
+    ("src/agent_install.rs", "apply_with_choices", 2, Class::Entry, "cli: agents-home-apply"),
+    ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_choices"),
+    ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
+    ("src/agent_install.rs", "revert_in", 3, Class::Entry, "cli: agents-home-revert"),
+    ("src/apply.rs", "before_bytes_path", 1, Class::Read, "finds the kept before bytes of a file and reads their link status; writes nothing"),
+    ("src/apply.rs", "check_switched_receipts", 1, Class::Entry, "cli: project-apply"),
+    ("src/apply.rs", "receipt_path", 1, Class::Resolver, "returns a receipt file path; writes nothing"),
+    // Every apply asks the check of a switched receipt store before it keeps any before bytes.
+    ("src/apply.rs", "save_before_bytes", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
+    ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
+    ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
+    ("src/gate_schedule.rs", "new_receipt_dir", 1, Class::Under, "src/gate_schedule.rs::apply"),
+    ("src/gate_schedule.rs", "plan", 4, Class::Read, "plans the gate schedule and prints its enable and disable commands; writes nothing"),
+    ("src/go_settings_clean.rs", "chosen_launcher", 1, Class::Read, "picks the launcher the settings should call; it may start it as `statusline --help` to try it and writes nothing itself"),
+    ("src/home_layout.rs", "check_root_in", 1, Class::Read, "reads the metadata of the layout root; writes nothing"),
+    ("src/home_layout.rs", "rust_path_in", 1, Class::Resolver, "returns a path below the layout root"),
+    ("src/home_root.rs", "backup_root", 1, Class::Resolver, "returns the backup folder, or refuses a HOME that cannot take one; writes nothing"),
+    ("src/home_root.rs", "is_not_a_folder", 1, Class::Read, "reads the metadata of the state root; writes nothing"),
+    ("src/home_routing.rs", "apply_with", 1, Class::Entry, "cli: home-routing-apply"),
+    ("src/home_routing.rs", "new_receipt_dir", 2, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing.rs", "read_state", 1, Class::Read, "reads the routing state record; writes nothing"),
+    ("src/home_routing.rs", "revert_in", 2, Class::Entry, "cli: home-routing-revert"),
+    ("src/home_state_retire.rs", "apply", 2, Class::Entry, "cli: home-archive-apply"),
+    ("src/home_state_retire.rs", "plan", 2, Class::Read, "lists the earlier state folder for the archive plan; writes nothing"),
+    ("src/home_style.rs", "apply_for", 1, Class::Entry, "cli: home-style-apply"),
+    ("src/home_style.rs", "new_receipt_dir", 2, Class::Under, "src/home_style.rs::apply_for"),
+    ("src/home_style.rs", "read_state", 1, Class::Read, "reads the style state record; writes nothing"),
+    ("src/home_style.rs", "revert_in", 3, Class::Entry, "cli: home-style-revert"),
+    // Also called by `revert_in`, after its own check.
+    ("src/home_style.rs", "write_state", 1, Class::Under, "src/home_style.rs::apply_for"),
+    ("src/hooks.rs", "append_receipt_line_in", 1, Class::BestEffort, "hook receipts must not fail the host call; a refused HOME is skipped"),
+    ("src/hygiene.rs", "apply", 1, Class::Entry, "cli: hygiene-apply"),
+    ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
+    ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
+    ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
+    // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of
+    // `update_command_core`, and the model stage and its revert in `src/update_models.rs`.
+    ("src/key_vault.rs", "write_home_receipt", 1, Class::Under, "src/ops/key_import_apply.rs::run"),
+    ("src/layout.rs", "default_home_root_in", 1, Class::Resolver, "returns the home state root of the HOME it is given"),
+    ("src/ledger/command.rs", "plan_for", 1, Class::Read, "computes the register plan, opening an existing ledger read-only; writes nothing"),
+    ("src/ledger/folders.rs", "components", 1, Class::Resolver, "names the ledger folder chain for the folder walks"),
+    ("src/ledger/folders.rs", "create_chain_as", 1, Class::Under, "src/ledger/open.rs::register_with_report"),
+    ("src/ledger/folders.rs", "inspect_as", 1, Class::Read, "reads the owner and mode of the ledger folders for the plan; writes nothing"),
+    ("src/ledger/folders.rs", "modes", 1, Class::Read, "reads the permission modes of the ledger folders; writes nothing"),
+    ("src/ledger/folders.rs", "refuse_links", 1, Class::Read, "reads the link status of the ledger folders; writes nothing"),
+    ("src/ledger/folders.rs", "tighten_existing_as", 1, Class::Under, "src/ledger/open.rs::register_with_report"),
+    ("src/ledger/folders.rs", "verify_open", 1, Class::Read, "opens the ledger folders for reading to compare their identity; writes nothing"),
+    ("src/ledger/location.rs", "ledger_path", 1, Class::Resolver, "returns the ledger file path"),
+    ("src/ledger/open.rs", "register_with_report", 1, Class::Entry, "cli: ledger-register-apply"),
+    ("src/ledger/recover.rs", "covers", 1, Class::Read, "checks the ledger folders against the held recovery lock; writes nothing"),
+    ("src/ledger/recover.rs", "lock_recovery", 1, Class::Entry, "cli: ledger-recover-apply"),
+    ("src/ledger/recover.rs", "stale_temp", 1, Class::Read, "lists the temporary files of dead registrations; writes nothing"),
+    ("src/recovery.rs", "known_good_path", 1, Class::Resolver, "returns a known-good copy path beside the host receipt"),
+    ("src/recovery.rs", "prior_candidate", 1, Class::Read, "finds an earlier installation's receipt for the restore plan; reads only"),
+    ("src/recovery.rs", "recovery_apply", 1, Class::Entry, "cli: recovery-apply"),
+    ("src/recovery.rs", "recovery_plan", 1, Class::Read, "builds the recovery plan from the receipts; writes nothing"),
+    ("src/recovery.rs", "restore_backup_host", 2, Class::Under, "src/recovery.rs::recovery_apply"),
+    ("src/recovery.rs", "save_record", 1, Class::Under, "src/recovery.rs::recovery_apply"),
+    ("src/session/machine_names.rs", "claim", 1, Class::Entry, "cli: cc -l"),
+    ("src/session/machine_names.rs", "probe", 1, Class::Read, "asks for a shared lock on an existing name file and lets it go; makes nothing"),
+    ("src/star_ask.rs", "load", 1, Class::Read, "reads the stored report consent; writes nothing"),
+    ("src/star_ask.rs", "star_ask_dismissed", 1, Class::Read, "asks whether the dismissal marker is there; writes nothing"),
+    ("src/star_ask.rs", "store", 2, Class::Entry, "no_runtime: no product caller"),
+    ("src/star_ask.rs", "write_state_marker", 1, Class::Entry, "cli: star-ask --dismiss"),
+    ("src/tidy/apply.rs", "apply_with", 1, Class::Entry, "cli: tidy-apply"),
+    ("src/tidy/restore.rs", "restore", 1, Class::Entry, "cli: tidy-restore"),
+    ("src/update.rs", "apply_update_in", 4, Class::Entry, "cli: update-apply"),
+    ("src/update.rs", "models_saved", 1, Class::Read, "asks whether the launcher settings save a model; reads only"),
+    ("src/update.rs", "plan_update_in", 1, Class::Read, "plans the update from the receipts and the folders; writes nothing"),
+    ("src/update.rs", "record_version_only", 2, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update.rs", "resolve_host_receipt", 3, Class::Read, "reads this installation's and the earlier installations' host receipts; writes nothing"),
+    ("src/update.rs", "run_backup_then_replace", 1, Class::Under, "src/update.rs::apply_update_in"),
+    // The callers in `src/recovery.rs` run under `recovery_apply`, after its own check.
+    ("src/update.rs", "save_host_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update/extra_skill.rs", "apply", 1, Class::Under, "src/update.rs::update_command_core"),
+    ("src/update/switch.rs", "apply_for", 1, Class::Entry, "cli: update --confirm-switch"),
+    ("src/update/switch.rs", "plan_for", 1, Class::Read, "previews the name switch; it may start the build's launcher with `--version` and writes nothing itself"),
+    ("src/update/switch.rs", "revert", 1, Class::Entry, "cli: update --revert-switch"),
+    ("src/update_cleanup.rs", "apply", 1, Class::Entry, "cli: cleanup-apply"),
+    ("src/update_cleanup.rs", "projection_items", 1, Class::Read, "lists the skill folder files the package does not hold for the clean-up plan; reads only"),
+    ("src/update_models.rs", "report", 1, Class::Read, "reads the saved model settings; writes nothing"),
+    ("src/update_models.rs", "revert", 1, Class::Entry, "cli: models-revert"),
+    ("src/update_models.rs", "stage_with_from", 1, Class::Entry, "cli: models stage"),
+    ("src/update_tux.rs", "models_done", 1, Class::Read, "shows the settings path in the result line; writes nothing"),
+    ("src/user_assets.rs", "acquire_user_lock", 2, Class::Exception, "bundle add and remove take their lock here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "clear_journal", 1, Class::Exception, "bundle add and remove delete their journal here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "load_journal", 1, Class::Read, "reads the bundle journal; writes nothing"),
+    ("src/user_assets.rs", "load_manifest", 1, Class::Read, "reads the bundle record; writes nothing"),
+    ("src/user_assets.rs", "save_manifest", 1, Class::Exception, "bundle add and remove save their record here without the write check, by the recorded D-32 exception"),
+    ("src/user_assets.rs", "write_journal", 2, Class::Exception, "bundle add writes its journal here without the write check, by the recorded D-32 exception"),
+    // Its only write under HOME goes through `Journal::open`, which checks a journal switched
+    // into a HOME before it makes anything.
+    ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
+    ("src/worktree_gc.rs", "check_homes_touched", 1, Class::Entry, "cli: worktree-gc-apply"),
+    ("src/worktree_gc.rs", "plan_settled", 1, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
+];
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
