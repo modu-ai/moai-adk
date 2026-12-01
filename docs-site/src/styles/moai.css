@@ -88,13 +88,15 @@
 }
 
 /*
- * The dark theme file is a square whose mark fills the width and only the middle rows
- * (108 to 190 of 300). Show the middle band, so the empty rows add no space to the footer.
+ * The dark theme file is a square with empty space around its mark. Set the height only, so
+ * the file keeps its own ratio and nothing of it is cropped. The negative margin lets that
+ * empty space overlap the gaps around it, so the footer spacing looks like the light theme's.
+ * Both numbers were chosen by looking at the rendered page.
  */
 .moai-footer .moai-logo-dark {
-	width: 7.5rem;
-	aspect-ratio: 10 / 3;
-	object-fit: cover;
+	height: 8.75rem;
+	width: auto;
+	margin-block: -2.75rem;
 }
 
 .moai-footer p {
