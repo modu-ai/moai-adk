@@ -107,6 +107,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 3. 이름 붙인 GLM 키 작업(SPEC-20261201-glm-key-modes)이 쓰는 파일(`docs/rust-product-path.md`, `src/key_vault.rs`, `src/session.rs`, `src/ops/key_remove.rs`, `src/ops/key_set.rs`, `src/ops/key_status.rs`)은 그 작업이 랜딩한 뒤 tip 을 한 번 머지하고 고쳐요.
 4. 남길 목록을 확정하고 `## Result` 에 부류와 함께 적어요.
 
+### 구현하며 바로잡은 분류
+
+- `tests/binary_state_cli.rs`(1줄)와 `tests/no_moai_on_path.rs`(1줄)는 처음 표에서 빠졌어요. 둘 다 옛 설치 경로를 가리키는 shim·상태줄 명령의 테스트라 (b) 예요.
+- `tests/smoke_harness_test.py` 는 파이썬이라 고치지 않아요. 파이썬 파일은 네 개예요.
+- `tests/install_cli.rs` 는 예시 경로 세 줄만 (a) 로 고쳐요. 옛 폴더에 놓은 실행 파일의 영수증 경로를 확인하는 한 줄은 (b) 예요.
+- `docs/host-live-session-checklist.md` 는 "읽지도 쓰지도 않는다" 규칙 줄이라 지금 폴더를 더하고 옛 이름도 남겨요 (b).
+- `docs/user-entry-draft.md` 의 GLM 키 파일 줄은 키 이름 작업이 바꾸는 키 순서를 설명해서, 그 작업이 랜딩한 뒤 코드에 맞춰 고쳐요.
+- README 네 개는 다른 작업(배포 게이트의 문서와 README)도 쓰고 있어서 리더에게 순서를 물었어요.
+
 ### 처음 분류 (구현하며 줄마다 다시 확인해요)
 
 | 부류 | 파일 (`~/.moai-cli` 줄 수) |
