@@ -470,7 +470,8 @@ fn a_test_file_or_a_skills_path_selects_the_skill_references_scan() {
             "a new test file",
             file("tests/zz_new_scan.rs", "fn main() {}\n"),
         ),
-        ("a skills path", file("skills/moai/x.md", "text\n")),
+        // A path the skill reference scan can resolve, since this file is read by that scan.
+        ("a skills path", file("skills/moai/SKILL.md", "text\n")),
         (
             "a helper of the tests",
             file("tests/common/helper.rs", "pub fn h() {}\n"),

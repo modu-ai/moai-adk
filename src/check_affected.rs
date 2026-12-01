@@ -3608,7 +3608,8 @@ fn run_measured(
     );
     let pick = chosen.pick;
     // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
-    let spec_unread = add_spec_targets(&facts, pick, &mut chosen.selection);
+    // The run answer keeps its keys: only the `--list` answer counts the unread SPEC texts.
+    add_spec_targets(&facts, pick, &mut chosen.selection);
     let sel = chosen.selection.clone();
     let target = target_dir(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
     let range3 = format!("{}...{}", facts.base, facts.head);
@@ -3856,7 +3857,6 @@ fn run_measured(
         "steps": records,
         "test_tmpdir": test_tmpdir,
         "out": out.to_string_lossy(),
-        "spec_targets_unread": spec_unread,
         "writes": true,
     });
     card_fields(&chosen, &mut answer);
