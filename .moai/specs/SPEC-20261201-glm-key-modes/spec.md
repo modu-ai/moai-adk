@@ -2,13 +2,13 @@
 id: SPEC-20261201-glm-key-modes
 title: "GLM 키를 이름으로 여러 개 보관하고 프로젝트마다 쓸 키를 골라요"
 status: approved
-revision: 2
+revision: 3
 created: 2026-12-01
 approval:
   by: user
   at: 2026-12-01
-  basis: "리더 세션의 선택 질문(2026-12-01)에서 사용자가 개정 2를 \"이 digest로 승인 (추천)\" 으로 골랐어요. 같은 질문에서 공용 키를 묻지 않고 덮어쓰는 문제는 \"같이\", 이름 나열 명령은 \"빼두기\" 를 골랐어요. 리더가 장부 결정 노트 11995 에 질문과 답을 그대로 적었고 레인은 그 노트를 옮겨 적어요."
-  digest: "sha256:4dcb97d27fe75787af747e07666fa968be0e1d39805531081103f1716925474a"
+  basis: "리더 세션의 선택 질문(2026-12-01)에서 사용자가 REQ-13 은 \"개정 3: 쓰기 열린 때만 거절 (추천)\" 을 고른 뒤, 개정 3을 \"이 digest로 승인 (추천)\" 으로 승인했어요. 리더가 장부 결정 노트 12011 과 12026 에 질문과 답을 그대로 적었고 레인은 그 노트를 옮겨 적어요."
+  digest: "sha256:ed8aa5221e1591e1e48483b6f9bdb5133641694db4030e703c453de1d836e631"
 ---
 
 # GLM 키를 이름으로 여러 개 보관하고 프로젝트마다 쓸 키를 골라요
@@ -61,7 +61,7 @@ GLM 키를 이름을 붙여 여러 개 저장할 수 있어요. 저장은 `moai 
 - REQ-10: When `key-which glm` runs, the command shall report the source a launch from this folder would use, with the name for a named entry. · failure: none — a launch that would stop is reported with the reason the launcher gives
 - REQ-11: When `key-status glm --name <name>` runs, the command shall report the state of that named entry. · failure: none — it reads only
 - REQ-12: When `key-remove glm --name <name>` removes or previews an entry, the command shall report which project folders are bound to the name, leaving those records in place. · failure: none — a launch that reaches such a record stops by REQ-8
-- REQ-13: IF the state folder under HOME, the vault folder or the folder of a record or a named entry is a link or is not private, THEN each command and each launcher read added here shall refuse and read no entry.
+- REQ-13: IF the state folder under HOME is a link or is writable by group or other users, or the vault folder or the folder of a record or a named entry is a link or is not private, THEN each command and each launcher read added here shall refuse and read no entry.
 - REQ-14: While the glm key in use is a named entry, the glm key step of `moai update` shall print its name and the command that changes it and ask for no key.
 - REQ-15: IF a binding record exists and cannot be used, THEN the glm key step shall print the command that fixes it and write no key.
 - REQ-16: When the glm key step runs outside a git work tree and the shared entry exists and cannot be read, the step shall say so and ask before it replaces the entry.
@@ -78,7 +78,7 @@ GLM 키를 이름을 붙여 여러 개 저장할 수 있어요. 저장은 `moai 
 - AC-4 (REQ-8, REQ-12): 연결한 이름의 키를 지우거나 망가뜨리면, 프로젝트 항목과 `_shared` 가 있어도 런처와 `key-helper` 가 고치는 명령을 알려 주며 멈춰요. `key-remove --name` 의 미리보기와 결과는 연결한 프로젝트 폴더를 알려 줘요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test key_names_cli -E 'test(a_binding_that_points_nowhere_stops_the_launch)'`
 - AC-5 (REQ-9): 연결이 없는 설정의 기존 키 테스트가 기댓값을 바꾸지 않고 통과해요. · verify: `cargo nextest run --offline --locked --test key_vault_cli --test launcher_key_vault --test launcher_glm_key_file --test glm_profile_cli --test key_helper_cli --test key_import_cli --test update_keys_cli`
 - AC-6 (REQ-10, REQ-11, REQ-18): `key-which` 와 `key-status --name` 이 출처, 이름, 상태를 알려 주고 어떤 가짜 값도 출력하지 않아요. 멈출 설정에서는 런처와 같은 이유를 알려 줘요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test key_names_cli -E 'test(which_and_status_say_what_a_launch_uses_without_a_value)'`
-- AC-7 (REQ-13): HOME 의 상태 폴더, 보관함, 이름 폴더, 기록 파일이 링크이거나 권한이 열려 있으면 새 명령과 런처가 거절하고 링크 너머를 읽거나 쓰지 않아요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test key_names_cli -E 'test(a_linked_or_open_vault_stops_the_named_reads)'`
+- AC-7 (REQ-13): HOME 의 상태 폴더가 링크이거나 그룹·다른 사용자가 쓸 수 있으면, 또는 보관함, 이름 폴더, 기록 파일이 링크이거나 권한이 열려 있으면 새 명령과 런처가 거절하고 링크 너머를 읽거나 쓰지 않아요. 상태 폴더가 읽기만 열려 있으면(0755) 이름 키가 그대로 동작해요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test key_names_cli -E 'test(a_linked_or_open_vault_stops_the_named_reads)'`
 - AC-8 (REQ-14, REQ-15): 터미널에서 이름 있는 키를 쓰는 중이면 모델 단계가 이름을 알려 주고 키를 묻지 않아요. 연결이 가리키는 키가 없으면 고치는 명령을 알려 주고 아무 항목도 쓰지 않아요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test update_model_step_reachable_tty -E 'test(a_named_key_in_use_is_told_and_not_asked)'`
 - AC-9 (REQ-16, REQ-17): git 밖에서 읽을 수 없는 `_shared` 항목이 있으면 모델 단계가 그 사실을 알려 주고 물어요. 거절하거나 답이 없으면 항목의 바이트가 그대로예요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test update_model_step_reachable_tty -E 'test(an_unreadable_shared_key_is_replaced_only_after_a_yes)'`
 - AC-10 (REQ-19): 새 명령과 `--name` 의 도움말이 이름 있는 키와 고르는 순서를 설명해요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test key_names_cli -E 'test(the_new_key_help_explains_names_and_order)'`
@@ -150,6 +150,7 @@ GLM 키를 이름을 붙여 여러 개 저장할 수 있어요. 저장은 `moai 
 | D-7 | 이름 키를 쓰는 중이면 모델 단계는 키를 묻지 않아요. | 프로젝트 항목에 쓴 값은 연결에 가려 쓰이지 않아요. | 개정 |
 | D-8 | 이름과 연결은 `glm` 에만 둬요. | 사용자 답(Q5). `moai cc` 는 보관함의 키를 읽지 않아요. | provider 를 넓히는 개정 |
 | D-9 | 이름을 나열하는 명령은 만들지 않아요. | 리더의 해석(D-2 와 같은 근거). | `key-list` 를 더하는 개정 |
+| D-10 | HOME 의 상태 폴더는 링크이거나 그룹·다른 사용자의 쓰기 권한이 있을 때만 거절해요. 읽기만 열린 상태 폴더는 통과해요. | 사용자 답(Q8). 다른 HOME 쓰기가 상태 폴더를 기본 권한으로 만들 수 있고, 키와 연결은 0700 보관함 안에 있어요. | 개정 |
 
 ## Interview
 
@@ -160,3 +161,4 @@ GLM 키를 이름을 붙여 여러 개 저장할 수 있어요. 저장은 `moai 
 - Q5: 키 보관함을 어느 제공자까지 다룰까요? → A: glm만(추천안).
 - Q6: 질문 문장을 바로잡아, 모델 단계가 공용 키를 묻지 않고 덮어쓰는 문제를 같이 처리할까요? → A: 같이(추천안).
 - Q7: 저장한 이름을 나열하는 명령을 되살릴까요? → A: 빼두기(추천안).
+- Q8: 상태 폴더가 0700 이 아니면 이름 키를 거절하는 승인안은 보통 설치에서 막힐 수 있는데 어떻게 할까요? → A: 개정 3: 쓰기 열린 때만 거절(추천안).
