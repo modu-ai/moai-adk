@@ -3,6 +3,7 @@
 //! compared with `tests/fixtures/ui/{en,ko}/update-*.golden`. Regenerate the goldens with
 //! `MOAI_UPDATE_GOLDEN_WRITE=1 cargo test --test update_tux_golden` and review the diff.
 
+use moai_cli::state_root::MOAI_DIR;
 use moai_cli::ui::Painter;
 use moai_cli::ui_text::Lang;
 use moai_cli::update_tux::{question, screen, Asked, Project, View};
@@ -110,6 +111,7 @@ fn the_cleanup_is_shown_with_its_own_command() {
 /// the `keys-revert` command, and no value appears.
 #[test]
 fn the_keys_rows_are_one_plain_line_each() {
+    let entry = format!("{MOAI_DIR}/vault/_shared/glm.key");
     let keys = serde_json::json!({
         "rows": [
             {"provider": "glm", "source": "/home/u/.moai/.env.glm", "action": "import", "reason": null},
@@ -118,7 +120,7 @@ fn the_keys_rows_are_one_plain_line_each() {
             {"provider": "openai", "source": "/home/u/.moai/.env.openai", "action": "keep",
              "reason": "unknown provider: only glm is imported"},
         ],
-        "destination": "/home/u/.moai-cli/vault/_shared/glm.key",
+        "destination": format!("/home/u/{entry}"),
         "plan_digest": "sha256:0", "value_shown": false,
     });
     let mut changes = fixture("preview-changes");
@@ -139,11 +141,11 @@ fn the_keys_rows_are_one_plain_line_each() {
             let lines: Vec<&str> = q.lines().filter(|l| l.contains(&want)).collect();
             assert_eq!(lines.len(), 1, "{want}: {q}");
         }
-        assert!(q.contains("~/.moai-cli/vault/_shared/glm.key"), "{q}");
+        assert!(q.contains(&format!("~/{entry}")), "{q}");
         let mut done = fixture("preview-changes");
         done["mode"] = serde_json::json!("applied");
         done["keys_result"] = serde_json::json!({"state": "applied",
-            "written": ["/home/u/.moai-cli/vault/_shared/glm.key"], "receipt": "keys-1-2"});
+            "written": [format!("/home/u/{entry}")], "receipt": "keys-1-2"});
         done["revert"] = serde_json::json!({
             "keys": "moai keys-revert <HOME> --receipt keys-1-2 --permission-reference <reference>"});
         let text = screen(&done, Asked::Yes, &v);

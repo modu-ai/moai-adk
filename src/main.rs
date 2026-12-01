@@ -181,7 +181,7 @@ enum Command {
     /// Preview moving MoAI state into the home layout
     ///
     /// P09 opt-in home layout (#2175): measure the receipt/outbox/claim stores and bind
-    /// a move plan to `~/.moai-cli/projects/<project_id>/`. Writes nothing.
+    /// a move plan to `~/.moai/projects/<project_id>/`. Writes nothing.
     LayoutPlan { project: PathBuf },
     /// Copy MoAI state into a previewed home layout
     ///
@@ -1218,7 +1218,7 @@ fn launch(
     let settings = launch_settings(host, o.permissions, o.advisor.as_deref(), o.no_advisor)?;
     let advisor_note = (host == "claude"
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
-    .then_some("--advisor comes from the user setting launcher.advisor (~/.moai-cli/config/launcher.yaml); --no-advisor turns it off");
+    .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
     // user setting `launcher.role_access` only decides a launch without a role flag.
     let access = match (first_input.is_some(), o.permissions) {

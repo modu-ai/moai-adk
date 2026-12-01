@@ -8,7 +8,7 @@
 //!
 //! - `matches_after`: this request's change, revertible — a created file (`before` none) is
 //!   removed; a replaced file is restored from its known-good copy
-//!   `~/.moai-cli/installations/<id>/hosts/moai/<host>/known-good/<sha256 hex>` (REQ-04C-03),
+//!   `~/.moai/installations/<id>/hosts/moai/<host>/known-good/<sha256 hex>` (REQ-04C-03),
 //!   and without that copy the file is `conflict` (`no_known_good`) instead;
 //! - `matches_before`: never applied, nothing to do;
 //! - `conflict`: anything else (a user edit, a symlink) — preserved;

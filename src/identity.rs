@@ -6,8 +6,9 @@
 //! are never returned as a state root.
 //!
 //! Provisional decisions (leader RC1, decisions log 18:1x, pending P05 and P12): git runs as a
-//! fixed-argv subprocess, ids are sha256 of canonical paths, the home root is fixed at
-//! `~/.moai-cli`, and the output keeps the current contract (no envelope, exit 0/1).
+//! fixed-argv subprocess, ids are sha256 of canonical paths, the home root is the one
+//! [`crate::home_root::path`] gives (`~/.moai`), and the output keeps the current contract
+//! (no envelope, exit 0/1).
 use crate::{digest, read_profile};
 use serde_json::{json, Value};
 use std::{

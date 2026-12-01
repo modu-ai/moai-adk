@@ -35,7 +35,7 @@ const PLANS_DIR: &str = ".moai/plans";
 
 /// The launcher as a preview shows it when no HOME is known (the status line is then never
 /// written: the plan is blocked on `home_unavailable`).
-pub const LAUNCHER_SHOWN: &str = "$HOME/.moai-cli/path/moai";
+pub const LAUNCHER_SHOWN: &str = "$HOME/.moai/path/moai";
 
 /// The launcher names under `path/`: the one an install links today, then the earlier one.
 const LAUNCHER_NAME: &str = "moai";
