@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261201-docs-harness-v4
 title: "moai-adk v4 문서 하네스: 4개 언어 Starlight 사이트, README 4개, 번역 동기 검사"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-01
-approval: {by: user, at: 2026-12-01, basis: "리더 세션의 질문 도구에서 사용자가 head a420edb98f 와 digest sha256:af24b693…c59 를 적은 승인 질문에 '이 digest로 승인 (추천)'을 골랐어요. 같은 자리에서 npm 설치는 '허용 (추천)', 나머지 선택은 '모두 기본값 (추천)' (레저 노트 11866)", digest: "sha256:af24b6932dde3b24b6b07a1ffd514efc680af3ecd380b160fa558cc0a1c14c59"}
 ---
 
 # moai-adk v4 문서 하네스: 4개 언어 Starlight 사이트, README 4개, 번역 동기 검사
@@ -19,6 +18,8 @@ moai-adk v4의 온라인 문서와 README를 처음부터 다시 설계해요. �
 
 번역이 빠졌거나 영어 원문이 바뀐 것은 `moai docs-sync`로 확인해요. 문제가 있으면 `FAIL`과 종료 코드 1이에요. 번역을 원문에 맞게 고친 뒤에는 `moai docs-stamp docs-site/src/content/docs/ko/start/install.md`처럼 그 쪽만 "확인함"으로 기록해요. 개념으로는 문서 작업 흐름에 속해요.
 
+개정 2부터 사이트의 모든 쪽(404 포함) 아래에는 모두의AI 로고와 "Copyleft 모두의AI(MoAI)" 문구가 있어요. 푸터는 `docs-site/src/components/Footer.astro`, 로고 파일은 `docs-site/src/assets/`, 강조색·제목 크기·한국어 줄바꿈은 `docs-site/src/styles/moai.css`, 검색 창 문구는 `docs-site/src/content/i18n/`의 `ko.json`·`ja.json`·`zh-CN.json`(파일 이름은 언어 태그예요), 없는 주소 화면은 `docs-site/src/pages/404.astro`에서 고쳐요. 404 화면은 `src/content/docs/404.md`로 만들지 않아요. `moai docs-sync`가 그것을 번역이 필요한 쪽으로 세기 때문이에요. 첫 화면의 바로 가기 버튼은 언어마다 `index.md`에 그 언어의 경로로 적고, 영어 `index.md`를 고치면 번역 세 쪽을 맞춘 뒤 `moai docs-stamp`로 다시 기록해요.
+
 ## Interview
 
 - Q1: 지원 언어는요? → A: "en·ko·ja·zh (추천)" (사용자가 2026-12-01 리더의 질문 도구에서 고름, 카드 본문 기록)
@@ -27,6 +28,7 @@ moai-adk v4의 온라인 문서와 README를 처음부터 다시 설계해요. �
 - Q4: 순서는요? → A: "하네스와 구조는 지금, 내용 완성은 […] (추천)" (생략한 부분은 릴리스 직전 문서 작업의 번호예요). 배포는 사용자가 고를 때까지 하지 않아요.
 - Q5: 문서 사이트를 빌드하려고 npm 패키지를 내려받아 설치해도 되나요(설치 스크립트 실행 포함, 워크트리 안, 캐시는 `target/` 아래, Node는 설치된 nvm v24를 그 셸에서만)? → A: "허용 (추천)"
 - Q6: D-8(문서 상태 명령과 사이트 연결은 본문 작업 때), D-6(README는 틀과 링크만, ja·zh 추천 링크는 본문 단계), D-2(중국어 간체)를 기본값으로 둘까요? → A: "모두 기본값 (추천)"
+- Q7: 구현 뒤에 새로 받은 지시는요(질문에 대한 답이 아니라 대화로 온 지시라서, 이 질문 글은 형식에 맞춘 표제예요)? → A: "온라인 문서 사이트 qa 진행해라. 디자인 스타일과 레이아웃 등 모두 처리해라, 푸터에 모두의AI 로고를 추가해라. Copyleft 모두의AI(MoAI) 로표기" (사용자가 2026-12-01 리더 세션 대화에서 지시, 레저 노트 11910)
 
 ## Non-goals
 
@@ -49,14 +51,30 @@ moai-adk v4의 온라인 문서와 README를 처음부터 다시 설계해요. �
 - REQ-8: When `moai docs-stamp` is given a translated page, the command shall record the current blob ID of the LF-normalized English source in the front matter of that page only.
 - REQ-9 (REQ-8): IF the path is not a translated page, is a link, has no front matter or has no English source, THEN `moai docs-stamp` shall refuse with exit code 1 without writing.
 - REQ-10: The four READMEs shall carry the same section frame and a language line that links to the other three.
+- REQ-11: The footer of every page of the documentation site shall show the MoAI logo with the alternative text `모두의AI` and the text `Copyleft 모두의AI(MoAI)` together with the default footer content.
+- REQ-12: The footer logo files below `docs-site/` shall be unchanged copies of the source logo files of D-10.
+- REQ-13: The footer logo shall be legible against the page background in the light theme and in the dark theme at mobile and desktop widths.
+- REQ-14: The footer logo block shall stay out of the search index.
+- REQ-15: The search dialog of each translated page shall show its messages and its clear button in the language of that page.
+- REQ-16: The Korean pages shall break their lines between words without widening any page.
+- REQ-17: The quotation marks on the Korean pages shall appear as matching opening and closing marks.
+- REQ-18: Every page of the documentation site shall link a favicon that the build serves.
+- REQ-19: The home page of each language shall offer a hero with action links to pages of the same language and keep the sidebar and the mobile menu.
+- REQ-20: The documentation site shall use accent colours of the MoAI brand green in the light theme and in the dark theme with text contrast of at least 4.5:1 and at least 3:1 for large text.
+- REQ-21: The headings of a content page shall shrink in size from h1 to h2 and from h2 to h3 at mobile and desktop widths.
+- REQ-22: The header and the mobile menu of the documentation site shall link the repository of the project.
+- REQ-23 (REQ-1): IF a requested address matches no page, THEN the documentation site shall answer with a page that holds a message and a home link in each of the four languages.
+- REQ-24: The design change shall add no npm package and no Rust code and no page below the site content folder.
+- REQ-25: When the design change is complete, a browser pass shall record navigation and search and language switching and broken links and text overflow and contrast for the four languages at desktop and mobile widths in both themes.
+- REQ-26 (REQ-25): IF the browser pass finds a broken link or an asset error or horizontal overflow or contrast below the limit of REQ-20, THEN the change shall stay open until the finding is fixed and checked again.
 
 ## Acceptance
 
 Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3만 예외). 새 Rust 테스트는 아직 없으므로, 필터에 걸린 테스트 수를 함께 적어요. 0개는 증거가 아니에요.
 
 - AC-1 (REQ-1, REQ-2): the SPEC records the research with sources and read times, the information architecture and the site layout, and passes the check. · verify: `moai spec check SPEC-20261201-docs-harness-v4`
-- AC-2 (REQ-1): the user approved the SPEC before implementation. · verify: manual: the approval block digest equals the `approval_digest` of `moai spec show SPEC-20261201-docs-harness-v4`, and no implementation commit is older than the approval commit.
-- AC-3 (REQ-4): a Node whose major is not 24 and a lockfile that disagrees with `package.json` are refused. · verify: manual: with Node 22, `npm ci --prefix docs-site --cache "$PWD/target/npm-cache"` exits non-zero; with Node 24, the same command on a copy of `docs-site/` under `target/` whose `package.json` names another version exits non-zero; both outputs are quoted.
+- AC-2 (REQ-1): the user approved the SPEC before implementation. · manual: the approval block digest equals the `approval_digest` of `moai spec show SPEC-20261201-docs-harness-v4`, and no implementation commit of revision 1 is older than the revision 1 approval commit `583130dcce`.
+- AC-3 (REQ-4): a Node whose major is not 24 and a lockfile that disagrees with `package.json` are refused. · manual: with Node 22, `npm ci --prefix docs-site --cache "$PWD/target/npm-cache"` exits non-zero; with Node 24, the same command on a copy of `docs-site/` under `target/` whose `package.json` names another version exits non-zero; both outputs are quoted.
 - AC-4 (REQ-3): the install succeeds from the lockfile. · verify: `npm ci --prefix docs-site --cache "$PWD/target/npm-cache"`
 - AC-5 (REQ-3): the build succeeds. · verify: `npm run --prefix docs-site build`
 - AC-6 (REQ-1, REQ-3): the four language routes exist. · verify: `test -f docs-site/dist/index.html && test -f docs-site/dist/ko/index.html && test -f docs-site/dist/ja/index.html && test -f docs-site/dist/zh/index.html`
@@ -64,7 +82,7 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 - AC-8 (REQ-3): every index holds pages. · verify: `jq -e '[.languages[].page_count]|all(.>0)' docs-site/dist/pagefind/pagefind-entry.json`
 - AC-9 (REQ-3): the locked Pagefind is 1.6.0 or later. · verify: `jq -e '[.packages|to_entries[]|select(.key|endswith("node_modules/pagefind"))|.value.version|split(".")|map(tonumber)]|length>0 and all(. >= [1,6,0])' docs-site/package-lock.json`
 - AC-10 (REQ-3): the build script turns telemetry off. · verify: `jq -e '.scripts.build|contains("ASTRO_TELEMETRY_DISABLED=1")' docs-site/package.json`
-- AC-11 (REQ-1, REQ-3): the language switcher and search work in each of the four languages. · verify: manual: `npm run --prefix docs-site preview`, then in a browser one language switch and one query per language; URL, query and result count are recorded.
+- AC-11 (REQ-1, REQ-3): the language switcher and search work in each of the four languages. · manual: `npm run --prefix docs-site preview`, then in a browser one language switch and one query per language; URL, query and result count are recorded.
 - AC-12 (REQ-2): all frame pages are present and fresh. · verify: `cargo run --locked --offline --bin moai -- docs-sync --project . | jq -e '.result.result=="PASS" and .result.pages.sources==25 and .result.pages.translations==75'`
 - AC-13 (REQ-5, REQ-6): a page missing in a language fails the check. · verify: `cargo nextest run --locked --offline --test docs_sync_cli -E 'test(missing_page_in_a_language_fails)'`
 - AC-14 (REQ-5, REQ-6): a translation made from an older English source is stale. · verify: `cargo nextest run --locked --offline --test docs_sync_cli -E 'test(older_translation_is_stale)'`
@@ -75,11 +93,32 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 - AC-19 (REQ-9): bad stamp targets are refused and nothing is written. · verify: `cargo nextest run --locked --offline --test docs_sync_cli -E 'test(stamp_refuses_bad_targets)'`
 - AC-20 (REQ-5, REQ-8): the command help rules hold for the two new commands. · verify: `cargo nextest run --locked --offline --bin moai -E 'test(operations_doc_matches_code) + test(help_table_names_every_command_once) + test(every_command_has_examples) + test(every_one_line_about_follows_the_rule) + test(every_argument_is_described)'`
 - AC-21 (REQ-5, REQ-8): the help layout matches the golden files. · verify: `cargo nextest run --locked --offline --test help_layout`
-- AC-22 (REQ-5): the new tests failed before the change. · verify: manual: the RED run output is recorded and quoted in the READY note.
+- AC-22 (REQ-5): the new tests failed before the change. · manual: the RED run output is recorded and quoted in the READY note.
 - AC-23 (REQ-5, REQ-6, REQ-10): a different section frame and a missing language link are caught. · verify: `cargo nextest run --locked --offline --test docs_sync_cli -E 'test(readme_frame_and_links_are_checked)'`
 - AC-24 (REQ-10): the four real READMEs pass. · verify: `cargo run --locked --offline --bin moai -- docs-sync --project . | jq -e '.result.readmes.files==4 and (.result.readmes.problems|length)==0'`
 - AC-25 (REQ-10): the README sentences that existing tests fix still hold. · verify: `cargo nextest run --locked --offline --test docs_installer_paths --test host_small_fixes_cli`
 - AC-26 (REQ-10): the README ledger wording still holds. · verify: `cargo nextest run --locked --offline --test product_cli -E 'test(card_ledger_wording_readme_says_cards_and_keeps_the_gate)'`
+
+AC-27~AC-44는 개정 2예요. `verify:` 명령은 `npm run --prefix docs-site build` 뒤에 워크트리 루트에서 돌려요.
+
+- AC-27 (REQ-11, REQ-12): 푸터 로고 파일은 원본과 바이트가 같아요. · verify: `shasum -a 256 docs-site/src/assets/moai-logo-4-WH.png | grep -q '^1ec354e35e4fe30724a08fcc5db2c11f9ef29a4f52a2e079d263665ad9093a64'`
+- AC-28 (REQ-11): 빌드한 HTML 101개 모두에 푸터 문구가 있어요. · verify: `grep -rlF 'Copyleft 모두의AI(MoAI)' docs-site/dist --include='*.html' | wc -l | grep -qx ' *101'`
+- AC-29 (REQ-11): 빌드한 HTML 101개 모두에 대체 텍스트가 있는 로고가 있어요. · verify: `grep -rlF 'alt="모두의AI"' docs-site/dist --include='*.html' | wc -l | grep -qx ' *101'`
+- AC-30 (REQ-11, REQ-14): 이전·다음 쪽 링크는 남고 로고 블록은 검색 색인에서 빠져요. · verify: `grep -qF 'rel="next"' docs-site/dist/ko/start/install/index.html && grep -qE 'class="moai-footer[^"]*"[^>]*data-pagefind-ignore' docs-site/dist/ko/start/install/index.html`
+- AC-31 (REQ-13): 푸터 로고가 두 테마에서 읽혀요. · manual: preview에서 375px와 1280px, 라이트와 다크의 푸터를 눈으로 봐요. 로고 모양, 바탕이 투명하게 보이는지, 흰 사각형이 생기는지, D-10의 어느 선택지를 썼는지와 스크린샷 경로를 기록해요.
+- AC-32 (REQ-15): 번역 세 언어의 검색 문구 파일에 화면이 쓰는 문구 8개가 모두 있어요. · verify: `jq -e -s 'length==3 and all(.[]; ([.["pagefind.search_label","pagefind.clear_search","pagefind.searching","pagefind.zero_results","pagefind.one_result","pagefind.many_results","pagefind.load_more","pagefind.filters_label"]|strings|select(length>0)]|length)==8)' docs-site/src/content/i18n/ko.json docs-site/src/content/i18n/ja.json docs-site/src/content/i18n/zh-CN.json`
+- AC-33 (REQ-15): 빌드한 번역 쪽이 그 문구를 검색 창에 넘겨요. · verify: `grep -qF 'zero_results' docs-site/dist/ko/index.html && grep -qF 'clear_search' docs-site/dist/ko/index.html && grep -qF 'zero_results' docs-site/dist/ja/index.html && grep -qF 'clear_search' docs-site/dist/ja/index.html && grep -qF 'zero_results' docs-site/dist/zh/index.html && grep -qF 'clear_search' docs-site/dist/zh/index.html`
+- AC-34 (REQ-16): 빌드한 CSS에 한국어 줄바꿈 규칙이 있어요. · verify: `grep -rqE 'lang\(ko\)[^}]*word-break:keep-all' docs-site/dist/_astro`
+- AC-35 (REQ-17): 한국어 Agentic Git Flow 쪽의 닫는 따옴표가 닫는 모양이에요. · verify: `grep -qF 'Land once.”로' docs-site/dist/ko/concepts/agentic-git-flow/index.html`
+- AC-36 (REQ-18): favicon은 D-11의 원본 사본이고 쪽이 링크하며 빌드에 들어 있어요. · verify: `shasum -a 256 docs-site/public/favicon.png | grep -q '^c6438622460e49a479fe12542b2a553d2a980564463611a7d337e62cb67971ea' && grep -qF 'rel="shortcut icon" href="/favicon.png"' docs-site/dist/ko/index.html && test -s docs-site/dist/favicon.png`
+- AC-37 (REQ-19): 네 첫 화면의 설치 버튼은 같은 언어로 가고 사이드바가 남아요. · verify: `grep -qE 'class="sl-link-button[^"]*"[^>]*href="/start/install/"' docs-site/dist/index.html && grep -qE 'class="sl-link-button[^"]*"[^>]*href="/ko/start/install/"' docs-site/dist/ko/index.html && grep -qE 'class="sl-link-button[^"]*"[^>]*href="/ja/start/install/"' docs-site/dist/ja/index.html && grep -qE 'class="sl-link-button[^"]*"[^>]*href="/zh/start/install/"' docs-site/dist/zh/index.html && grep -qF 'data-has-sidebar' docs-site/dist/ko/index.html`
+- AC-38 (REQ-20): 빌드한 CSS의 강조색은 D-12의 녹색이에요. · verify: `grep -rqiF -e '--sl-color-accent:#3d7d5f' docs-site/dist/_astro`
+- AC-39 (REQ-21): 빌드한 CSS에 줄인 h2 크기가 있어요. · verify: `grep -rqF -e '--sl-text-h2:var(--sl-text-2xl)' docs-site/dist/_astro`
+- AC-40 (REQ-22): 영어와 한국어 첫 화면에 저장소 링크가 있어요. · verify: `grep -qF 'href="https://github.com/modu-ai/moai-adk"' docs-site/dist/index.html && grep -qF 'href="https://github.com/modu-ai/moai-adk"' docs-site/dist/ko/index.html`
+- AC-41 (REQ-23): 404 화면에 네 언어의 안내와 첫 화면 링크가 있어요. · verify: `grep -qF 'href="/ko/"' docs-site/dist/404.html && grep -qF 'href="/ja/"' docs-site/dist/404.html && grep -qF 'href="/zh/"' docs-site/dist/404.html && grep -qF 'lang="ko"' docs-site/dist/404.html && grep -qF 'lang="ja"' docs-site/dist/404.html && grep -qF 'lang="zh-CN"' docs-site/dist/404.html`
+- AC-42 (REQ-24): 개정 2의 커밋은 의존성, Rust 코드, 쪽 수를 바꾸지 않아요. · manual: 개정 2 커밋의 `git show --stat`을 기록해요. `docs-site/package.json`, `docs-site/package-lock.json`, `docs-site/.npmrc`(`ignore-scripts=true` 유지), `src/`, `tests/`, `Cargo.toml`, `Cargo.lock`이 없고 AC-12가 다시 통과해야 해요.
+- AC-43 (REQ-25, REQ-26): 브라우저 QA를 다시 돌려 남은 결함이 없어요. · manual: 네 언어 전체 쪽과 404를 라이트·다크로 봐요. 넘침은 320·375·768·1024·1280·1920px, 대비는 375·1280px이에요. 내부 링크와 앵커, 자산 404, 콘솔 오류, 언어마다 검색(결과 있음과 없음의 문구)과 언어 전환, 모바일 메뉴, 계산된 h1·h2·h3 크기를 기록해요. 대비와 넘침 검사는 일부러 넣은 실패 요소를 잡는 대조군을 함께 돌려요. 표와 코드 블록이 0개면 "대상 없음"으로, 돌리지 않은 브라우저·키보드·화면 낭독기는 not_run으로 적고, 결과는 `qa.md`와 READY 노트에 넣어요.
+- AC-44 (REQ-24): 개정 2는 승인 뒤에 구현해요. · manual: 승인 블록의 digest가 `moai spec show`의 `approval_digest`와 같고, 개정 2의 구현 커밋이 개정 2 승인 커밋보다 오래되지 않아요.
 
 ## Scope
 
@@ -112,6 +151,19 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 6. Node 빌드, 실제 트리 `docs-sync`, 브라우저 확인.
 7. `moai docs-inbox`, `## Result`, `cargo fmt --all`, 커밋(`moai trailers`), `moai check affected --card`, READY.
 
+개정 2의 순서(승인 뒤에만 해요). 로고와 favicon 원본은 형제 저장소 `moai-adk-go`의 `docs-site/public/`에 있고 읽기만 해요.
+
+1. 승인 뒤 `moai card check`로 경로를 확인해요. 푸터: `src/assets/moai-logo-4-WH.png`(원본 그대로 복사), `src/components/Footer.astro`(기본 Footer를 그린 뒤 `class="moai-footer"`를 첫 속성으로 둔 `data-pagefind-ignore` 블록, `astro:assets`의 `Image` 대신 `<img>`), `astro.config.mjs`의 `components`.
+2. 스타일: `src/styles/moai.css`(푸터 배치, 다크 필터, 강조색, h2~h5 크기, `:lang(ko)`의 `word-break: keep-all`과 `overflow-wrap: anywhere`), `astro.config.mjs`의 `customCss`. 빌드해 라이트·다크 푸터를 보고 D-10의 갈림을 정해요.
+3. `public/favicon.png`와 `astro.config.mjs`의 `favicon`·`social`.
+4. 검색 문구: `src/content.config.ts`에 `i18n` 컬렉션(`i18nLoader`, `i18nSchema`), `src/content/i18n/{ko,ja,zh-CN}.json`.
+5. `src/content/docs/ko/concepts/agentic-git-flow.md` 본문의 따옴표를 `“ ”`로 바꿔요.
+6. 첫 화면: `src/content/docs/{index.md,ko/index.md,ja/index.md,zh/index.md}`에 `hero`(`template`은 바꾸지 않음), 언어별 문구와 경로. 번역을 맞춘 뒤 워크트리에서 빌드한 `moai docs-stamp`를 번역 세 쪽에 한 번씩 돌리고 `docs-sync`가 PASS인지 봐요.
+7. 404: `src/pages/404.astro`(`StarlightPage`, `template: splash`, `pagefind: false`, 언어별 `lang` 속성)와 `astro.config.mjs`의 `disable404Route: true`.
+8. Node 24(그 명령에만 `PATH`, 새 npm 설치 없음, `ignore-scripts=true` 유지)로 빌드하고 AC-27~AC-41, 그리고 AC-5~AC-10·AC-12·AC-24를 다시 돌려요.
+9. preview에서 AC-11·AC-31·AC-43의 브라우저 확인. 결함은 고치고 다시 빌드해 확인하며, 같은 결함이 세 번 실패하면 보고해요. `qa.md`를 갱신해요.
+10. `moai docs-inbox`, `## Result`(개정 1의 기록은 남김), 커밋, `moai check affected --card`, QA 결과를 담은 READY.
+
 ## Risks
 
 - 한국어 검색: Pagefind에 한국어 어간 추출과 단어 분리가 없어요. 검색 품질은 확인되지 않았고 AC-11의 질의 기록으로만 보여요.
@@ -122,6 +174,15 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 - 빌드 스크립트의 환경 변수 접두 형식은 POSIX 셸 전용이에요. Windows 빌드는 주장하지 않아요.
 - `docs-sync`는 제품 명령이지만 이 폴더 구조와 네 언어를 전제해요. 다른 프로젝트에서는 거절해요.
 - tier는 floor 목록으로는 1이에요(`.github/`, 삭제, 게이트, HOME 변경 없음). 새 도구와 새 최상위 폴더 때문에 승인 SPEC을 둬요.
+- (개정 2) 로고 바탕의 투명 여부는 확인하지 않았어요. 불투명하면 다크 필터가 흰 사각형을 만들어요. 짙은 청록에 `invert(1)`만 쓰면 보색이 되어 흰색이 아니므로 기본값은 `brightness(0) invert(1)`이에요. 로고 안의 흰 세부 모양은 화면에서 확인해요.
+- (개정 2) 사용자가 준 문구는 "Copyleft"인데 저장소의 `LICENSE`·`Cargo.toml`·README는 Apache-2.0(카피레프트가 아닌 라이선스)이에요. 문구는 지시 그대로 쓰고 법적 의미는 판단하지 않았어요.
+- (개정 2) 검색 문구 문제는 `@pagefind/default-ui` 1.6.0 배포 묶음에서 언어 감지가 실행되지 않는 결함이라 우회로 문구 파일을 둬요. 검색 도구를 올리면 필요한 문구와 동작이 달라질 수 있어요.
+- (개정 2) 404 화면의 언어 선택기는 없는 주소(`/ko/404/` 등)를 가리켜 다시 404 화면이 나와요. 본문의 언어별 링크로 이동할 수 있어 그대로 둬요.
+- (개정 2) 강조색 대비는 손으로 계산한 값이에요. 라이트 머리글의 강조색 글자는 약 4.55:1로 여유가 작아 브라우저에서 재야 해요.
+- (개정 2) `grep` AC는 빌드의 축약 출력, Starlight 0.43.2의 마크업, 쪽 수 101에 묶여요. 버전을 올리거나 쪽을 더하면 고쳐야 해요.
+- (개정 2) 영어 `index.md`를 고치면 번역 세 쪽이 `stale`이 돼요. 새 hero 문구는 원어민 검토를 받지 않아요.
+- (개정 2) 저장소 링크의 기본 브랜치는 README에 따르면 지금은 이전 세대(3.x)를 보여 줘요.
+- (개정 2) 브라우저 확인은 Chromium뿐이고 CI는 사이트를 빌드하지 않아요. Starlight의 문서 로더는 `.markdown` 같은 확장자도 읽지만 `docs-sync`는 `.md`·`.mdx`만 세요. 그런 파일은 만들지 않아요.
 
 ## Decisions
 
@@ -136,6 +197,16 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 | D-7 | Node 24(이미 설치된 nvm 버전을 그 셸에서만 사용, 전역 설정 변경 없음), `astro` 7.4.13·`@astrojs/starlight` 0.43.2·`pagefind` 1.6.0 고정과 lockfile 커밋, 텔레메트리 끔, npm 캐시는 `target/npm-cache`. 승인은 npm 레지스트리에서 패키지를 내려받고 설치 스크립트를 실행하는 것을 포함해요 | `astro` 7.4.13은 Node 22.23.4 이상. v24는 LTS(2028-04-30까지) | `docs-site/` 삭제 커밋 |
 | D-8 | `docs-status`·`docs-collect`가 사이트 쪽의 `sources:`를 읽는 연결은 이 SPEC에 넣지 않아요 | 카드 기준에 없고 기존 기능의 동작을 바꿔요. 본문을 채우는 작업이 필요할 때 정해요 | 후속 SPEC |
 | D-9 | 배포, 도메인, Vercel, CI 워크플로는 하지 않아요 | 2026-12-01 사용자 선택, 2026-11-10 게시 보류 | 사용자의 별도 선택 |
+| D-10 | 푸터 로고와 다크 테마. ① (기본) `logos/moai-logo-4-WH.png` 하나, 라이트는 그대로, 다크는 CSS `brightness(0) invert(1)`. 화면에서 바탕이 투명하지 않으면 ②를 써요. ② 다크만 `moai-logo-wh.png`(sha256 `59904f51a8db38b2af67109d97ab2b565411ab13a893412f31a1b3db0353f3ae`) ③ 다크만 `logos/moai-logo-1-WH.png` ④ 두 테마 모두 흰 바탕 칸 위의 원본 | 리더 기본안(2026-12-01). 원본은 1385×322 가로형이에요. ②·③은 300×300이라 테마마다 모양이 달라져요. ③은 이전 사이트 푸터가 쓴 파일이에요 | 푸터 커밋 되돌리기 |
+| D-11 | favicon. ① (기본) `logos/moai-logo-1.png`를 `public/favicon.png`로 복사 ② 흰 변형 `logos/moai-logo-1-WH.png` ③ 이전 `favicon.svg`(짙은 육각형) ④ 마스코트 `favicon.png` ⑤ 사용자가 새 아이콘 제공 | ①은 MoAI 로고지만 작은 크기에서 태그라인이 읽히지 않고 어두운 탭에서 잘 안 보일 수 있어요(미확인). ③·④는 MoAI 로고가 아니에요 | 파일과 설정 한 줄 되돌리기 |
+| D-12 | 강조색. ① (기본) `#3d7d5f` 계열. 라이트 low `#dcefe5`, 기본 `#3d7d5f`, high `#1f4a37`, 다크 low `#16352a`, 기본 `#3d7d5f`, high `#b5dcc8`. 회색 계열은 그대로 ② 로고의 짙은 청록(사용자가 값 제공) ③ Starlight 기본 파랑 | `#3d7d5f`는 이전 사이트 `moai-brand.css`의 "시그니처 녹색"이에요. 로고 파일의 색 값은 재지 않았어요 | CSS 되돌리기 |
+| D-13 | 첫 화면. ① (기본) `hero`와 바로 가기 두 개(설치, 동작 방식), 사이드바 유지 ② `splash` + `hero`(모바일의 메뉴·언어·테마 선택을 살리려면 Header 덮어쓰기가 더 필요) ③ 바꾸지 않음 | Starlight 0.43.2는 사이드바가 없으면 모바일 메뉴를 그리지 않고, 머리글의 선택기는 모바일에서 숨겨요 | `index.md` 4개를 되돌리고 다시 stamp |
+| D-14 | 머리글 저장소 링크. ① (기본) `https://github.com/modu-ai/moai-adk` ② 이 세대의 브랜치 주소 ③ 넣지 않음 | `Cargo.toml`의 `repository`와 같은 주소예요 | 설정 한 줄 되돌리기 |
+| D-15 | 404. ① (기본) `src/pages/404.astro` + `disable404Route` ② Hero 덮어쓰기 ③ `404.md`(번역 쪽이 필요해지고 AC-12가 깨져 권하지 않음) ④ 영어 기본 화면 유지 | 정적 `404.html`은 한 장이고 `docs-sync`는 콘텐츠 폴더의 모든 `.md`를 세요 | 파일과 설정 되돌리기 |
+| D-16 | 검색 문구. ① (기본) `i18n` JSON에 8개 문구(입력칸 문구는 이미 전달됨) ② 검색 도구 버전 변경(lockfile이 바뀌고 해결 여부 미확인) | 설치한 묶음의 언어 감지가 실행되지 않아요 | JSON과 컬렉션 되돌리기 |
+| D-17 | 글꼴과 배치. ① (기본) 시스템 글꼴 유지, 사이드바·본문 폭·표·코드 블록·모바일 메뉴는 QA에서 결함이 나온 때만 변경 ② 웹 글꼴 추가(자산이나 의존성이 늘어남) | QA에 해당 결함이 없고 표와 코드 블록은 0개였어요 | 해당 없음 |
+| D-18 | 제목 크기(모바일/데스크톱). ① (기본) h2 24/29px, h3 20/24px, h4 18/20px, h5 16/18px, h1은 그대로 ② h2만 줄임(h3와 같아짐) ③ 그대로 | 지금 h2는 29/35px, h1은 35/42px이에요 | CSS 되돌리기 |
+| D-19 | 푸터 세부. ① (기본) 로고에 링크 없음, 문구는 네 언어에서 같음, 머리글 로고는 넣지 않음 ② `https://mo.ai.kr` 링크 ③ 머리글에도 로고 | 지시는 푸터 로고와 문구예요. ②의 주소는 이전 사이트 푸터에 있어요 | 푸터 되돌리기 |
 
 ## Result
 
@@ -171,6 +242,8 @@ Node 명령(AC-3~AC-12)은 `node --version`이 v24인 셸에서 돌려요(AC-3�
 Plan과 다른 점:
 
 - `docs-site/.npmrc`에 `engine-strict=true`와 함께 `ignore-scripts=true`를 더했어요(리더 결정, 레저 노트 11906). 첫 `npm install`에서 선택 의존성 `fsevents`의 레지스트리 설치 스크립트(`node-gyp rebuild`)가 실행됐다가 실패했고, 같은 구간에 워크트리 밖 `~/Library/Caches/node-gyp/24.22.1`이 써졌어요(레저 노트 11905). `node-gyp`이 Python을 실행했을 가능성은 추정이고 관측하지 못했어요. 이 설정으로 `npm ci`와 빌드가 통과했고 그 폴더의 시각은 바뀌지 않았어요. 처음 의존성을 해석하는 `npm install` 경로에서 막는지는 다시 돌려 확인하지 않았어요.
+
+개정 2(AC-27~AC-44)는 승인 전이라 구현도 실행도 하지 않았어요. 위의 기록은 개정 1이에요.
 
 남은 것:
 

@@ -70,3 +70,29 @@ git blob ID는 내용만으로 정해져요(https://git-scm.com/book/en/v2/Git-I
 
 - `docs/decisions-2026-11-08.md`: 2026-11-09 "Starlight + Markdown/MDX + 한국어/영어, `docs-site/**`", 2026-11-10 게시 철회(로컬 전용·게시 보류), 2026-11-29 릴리스 문서 기준에 Agentic Git Flow 설명 추가.
 - 2026-12-01 사용자 결정(카드 본문과 레저 노트에 기록): Starlight, en·ko·ja·zh, 영어 원문 + 동기 검사, 구조는 지금·내용 완성은 릴리스 직전 작업, 배포는 사용자가 고를 때까지 하지 않음.
+- 2026-12-01 사용자 지시(레저 노트 11910): 사이트 QA를 진행하고 디자인·레이아웃을 처리하고, 푸터에 모두의AI 로고와 "Copyleft 모두의AI(MoAI)"를 넣어요.
+
+## 8. 디자인과 푸터 (개정 2의 조사)
+
+웹 문서는 `web-fetch` 에이전트가 읽어 요약해 전달했어요(원문 바이트와 대조하지 않았고, 문서는 설치 버전에 고정되지 않은 현재 판이에요). 에이전트가 읽은 시각은 도구가 알려 주지 않았고, 보고를 받은 시각은 2026-12-01T06:09Z예요. "설치본" 표시는 이 레인이 `docs-site/node_modules`의 0.43.2 파일을 읽은 것이에요.
+
+| 사실 | 출처 |
+|---|---|
+| `logo`는 `src/assets/`의 파일을 받고, `light`·`dark`로 두 장을 지정해요. `alt`, `replacesTitle`이 있어요 | https://starlight.astro.build/guides/customization/ , https://starlight.astro.build/reference/configuration/ |
+| 기본 `Footer`는 수정 링크, 마지막 수정일, 이전·다음 쪽을 보여 줘요. 덮어쓸 때 기본 컴포넌트를 불러와 함께 그려요. 등록은 `components` 옵션이에요 | https://starlight.astro.build/reference/overrides/ , https://starlight.astro.build/guides/overriding-components/ , 설치본 `dist/components/Footer.astro` |
+| UI 문자열은 `i18n` 컬렉션(`i18nLoader`, `i18nSchema`)의 `src/content/i18n/<언어>.json`으로 바꿔요. Pagefind 문구는 같은 파일의 `pagefind.*` 키예요 | https://starlight.astro.build/guides/i18n/ , 설치본 `dist/schemas/i18n.js` |
+| `customCss`로 CSS를 더하고, 레이어 없는 CSS가 기본 스타일보다 앞서요. 강조색 변수 이름은 문서에 없었고 설치본의 `props.css`를 읽어야 해요 | https://starlight.astro.build/guides/css-and-tailwind/ |
+| `favicon`은 `public/`의 파일 경로(`.ico`, `.gif`, `.jpg`, `.png`, `.svg`)이고, `social`은 `{ icon, label, href }` 배열이에요 | https://starlight.astro.build/reference/configuration/ |
+| `template: splash`와 `hero`는 `.md`에서 쓸 수 있어요. 언어별 동작 링크를 만드는 방법은 문서에 없었어요 | https://starlight.astro.build/reference/frontmatter/ , https://starlight.astro.build/guides/customization/ |
+| 404는 `src/content/docs/404.md`로 바꿀 수 있어요. 언어별 404를 지원한다는 설명은 찾지 못했어요 | https://starlight.astro.build/guides/customization/ |
+| 검색 UI의 Svelte 소스는 `<html lang>`으로 문구를 고르지만, 배포 묶음 `npm_dist/mjs/ui-core.mjs`는 `onMount2`가 빈 함수라 그 코드가 실행되지 않아 늘 영어가 나와요. 넘겨받은 번역은 먼저 쓰여요 | 설치본 `@pagefind/default-ui` 1.6.0 `ui-core.mjs` 843~844·5993행, `svelte/ui.svelte`, 화면 관측(`qa.md` Q-2) |
+
+로고 원본(읽기 전용, `moai-adk-go/docs-site/public/`)은 이래요. 셋 다 RGBA PNG예요.
+
+| 파일 | 크기 | 본 것 |
+|---|---|---|
+| `logos/moai-logo-4-WH.png` | 1385×322 | 가로형, 짙은 청록색 마크. 흰 바탕용 |
+| `moai-logo-wh.png` | 300×300 | 흰 마크, 어두운 바탕용 후보(리더가 열어 본 결과) |
+| `logos/moai-logo-4.png` | 300×300 | 정사각형, 마크와 태그라인, 녹색 |
+
+배경이 투명한지는 확인하지 못했어요. 픽셀 값을 세려던 명령이 훅에 거절돼 다시 돌리지 않았어요(레저 노트 11914). 화면에 넣은 뒤 눈으로 확인해요.
