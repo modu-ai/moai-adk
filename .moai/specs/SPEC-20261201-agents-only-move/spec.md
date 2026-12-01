@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261201-agents-only-move
 title: "AGENTS 파일만 CLAUDE 파일로 옮기고 import 줄을 지우는 경로"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
+approval:
+  by: user
+  at: 2026-12-01
+  basis: "원장 노트 11947(리더 기록): 사용자가 리더 세션의 질문 도구에서 Q1·Q2·Q3 에 모두 (가)를 고르고, '… SPEC-20261201-agents-only-move 개정 1(head 4fa4032487, digest sha256:7d65165f…b540e)을 승인할까요?' 질문에 '이 digest로 승인 (추천)'을 골랐어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:7d65165f9ef5d9e7d95e9aaa9343f931f5b6d2f0f95daede1244706ffc7b540e"
 ---
 
 # AGENTS 파일만 CLAUDE 파일로 옮기고 import 줄을 지우는 경로
@@ -124,9 +129,9 @@ created: 2026-12-01
 
 ## Interview
 
-- Q1: moai 가 어떤 import 줄을 지워도 되나요? (가, 추천) import 만 있는 줄만 지우고, 다른 글과 섞인 줄·절대 경로는 `move` 를 막고 파일과 줄을 알려요. 그 줄은 사용자가 한 번 고쳐요. (나) 문장 안의 import 낱말만 잘라 내요. 사용자의 문장을 고쳐 써서 어색한 글이 남을 수 있어요. (다) import 가 든 줄 전체를 지워요. 그 줄의 다른 글은 receipt 로만 되찾아요. → A: [NEEDS CLARIFICATION: 사용자 답]
-- Q2: import 줄 제거를 어느 선택에 넣을까요? (가, 추천) 지금의 `move` 에 넣고 삭제는 지금처럼 `remove-originals` 로 따로 승인해요. import 프로젝트는 답하기 전까지 최신이 아닌 것으로 보여요. (나) 새 선택 이름을 만들어요. 기존 승인 요구와 선택 스키마가 더 많이 바뀌어요. (다) 복사·import 제거·삭제를 한 번에 해요. 복사본을 보기 전에 파일이 지워지고 "삭제는 move 에 넣지 않음" 결정이 뒤집혀요. → A: [NEEDS CLARIFICATION: 사용자 답]
-- Q3: `SPEC-20261126-claude-md-fresh-merge` D-7(Go 세대 `CLAUDE.md` 에는 `move`·`remove-originals` 를 내지 않고 `claude-md` 의 새 설정 흐름만 씀)을 두 선택에 한해 뒤집을까요? D-7 의 근거는 "새로 설정 후 병합"이라는 사용자 방향이에요(그 파일은 `status: draft` 이고, Result 에는 리더가 사용자 선택에 따라 개정 2를 승인했다고 적혀 있어요). (가, 추천) 직접 명령에서만 열고 `update.md` 에 적어요. 이 요청을 낸 상황(Go 세대, local-rules 유지)이 풀려요. 옛 `CLAUDE.md` 에 AGENTS 글이 덧붙어요. (나) (가)에 더해 update 미리보기에도 보여요. 찾기 쉽지만 `replace` 와 겨루는 질문이 둘 생겨요. (다) 뒤집지 않고 후속 작업으로 미뤄요. REQ-9~REQ-12 와 AC-6~AC-9 가 빠지고, 이 요청을 낸 상황은 그대로 남아요. → A: [NEEDS CLARIFICATION: 사용자 답]
+- Q1: moai 가 어떤 import 줄을 지워도 되나요? (가, 추천) import 만 있는 줄만 지우고, 다른 글과 섞인 줄·절대 경로는 `move` 를 막고 파일과 줄을 알려요. 그 줄은 사용자가 한 번 고쳐요. (나) 문장 안의 import 낱말만 잘라 내요. 사용자의 문장을 고쳐 써서 어색한 글이 남을 수 있어요. (다) import 가 든 줄 전체를 지워요. 그 줄의 다른 글은 receipt 로만 되찾아요. → A: "(가) import만 있는 줄만 (추천)"
+- Q2: import 줄 제거를 어느 선택에 넣을까요? (가, 추천) 지금의 `move` 에 넣고 삭제는 지금처럼 `remove-originals` 로 따로 승인해요. import 프로젝트는 답하기 전까지 최신이 아닌 것으로 보여요. (나) 새 선택 이름을 만들어요. 기존 승인 요구와 선택 스키마가 더 많이 바뀌어요. (다) 복사·import 제거·삭제를 한 번에 해요. 복사본을 보기 전에 파일이 지워지고 "삭제는 move 에 넣지 않음" 결정이 뒤집혀요. → A: "(가) move에 넣기 (추천)"
+- Q3: `SPEC-20261126-claude-md-fresh-merge` D-7(Go 세대 `CLAUDE.md` 에는 `move`·`remove-originals` 를 내지 않고 `claude-md` 의 새 설정 흐름만 씀)을 두 선택에 한해 뒤집을까요? D-7 의 근거는 "새로 설정 후 병합"이라는 사용자 방향이에요(그 파일은 `status: draft` 이고, Result 에는 리더가 사용자 선택에 따라 개정 2를 승인했다고 적혀 있어요). (가, 추천) 직접 명령에서만 열고 `update.md` 에 적어요. 이 요청을 낸 상황(Go 세대, local-rules 유지)이 풀려요. 옛 `CLAUDE.md` 에 AGENTS 글이 덧붙어요. (나) (가)에 더해 update 미리보기에도 보여요. 찾기 쉽지만 `replace` 와 겨루는 질문이 둘 생겨요. (다) 뒤집지 않고 후속 작업으로 미뤄요. REQ-9~REQ-12 와 AC-6~AC-9 가 빠지고, 이 요청을 낸 상황은 그대로 남아요. → A: "(가) 직접 명령에서만 (추천)"
 
 ## Decisions
 
