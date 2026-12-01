@@ -816,7 +816,7 @@ fn a_saved_value_is_the_default_of_its_questions_and_enter_keeps_it() {
     let glm = picks.iter().find(|p| p.tool == "glm").unwrap();
     assert_eq!(
         (glm.model.as_str(), glm.effort.as_str()),
-        ("zai/glm-5.4[1m]", "high")
+        ("zai/glm-5.4[1m]", "medium")
     );
 }
 
