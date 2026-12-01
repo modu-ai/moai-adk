@@ -159,7 +159,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - AC-1: met — `e20bd51aee` 의 스캔·위생 테스트 200개 실행에 포함돼 통과. 처음 RED(`4e0ec20dd1`)에서는 실패했고, 남길 목록을 늘린 두 번째 RED(`58b4081ae0`) 뒤 green 이었어요.
 - AC-2: met — 같은 실행에서 통과.
-- AC-3: met — `1cfacb26e6` 에서 2373개 통과, 2개 skip. 그 뒤에는 스캔 테스트, 스캔 표, 이 문서만 바뀌었어요.
+- AC-3: met — 리뷰 수리 뒤 `a46bbf2511` 에서 적힌 명령이 2373개 통과, 2개 skip 이에요(`1cfacb26e6` 에서도 같았어요). 그 뒤에는 이 문서만 바뀌었어요.
 - AC-4: met — 아래 표.
 
 ### 테스트를 고친 것
