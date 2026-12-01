@@ -443,6 +443,8 @@ const EXCEPTIONS: &[Row] = &[
     row(MERGE_APPLY, "would stop reading `AGENTS.md`", ADVISE),
     row(MERGE_APPLY, "copies the text of `AGENTS.md` and `AGENTS.local.md`", MOVE),
     row(MERGE_APPLY, "writes or deletes `AGENTS.md` or `AGENTS.local.md`", GUARD),
+    // SPEC-20261201-agents-only-move: what keeps the direct `move` of a Go project blocked.
+    row(MERGE_APPLY, "it is refused while `AGENTS.md` holds MoAI's", GUARD),
     row(MERGE_PLAN, "/// Preview merging AGENTS.local.md into CLAUDE.local.md", MOVE),
     row(MERGE_PLAN, "merging the text of a project's `AGENTS.local.md`", MOVE),
     row(MERGE_PLAN, "no longer reading `AGENTS.md` once", ADVISE),

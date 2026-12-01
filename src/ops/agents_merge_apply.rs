@@ -28,8 +28,12 @@ use std::path::PathBuf;
 ///
 /// While the root `CLAUDE.md` is a Go-generation instruction file, an apply without `--pick` is
 /// refused and at most one pick is open: `remove-originals` when it is ready, otherwise `move`
-/// while a CLAUDE file imports an original. That `move` writes no managed block and runs no
-/// generation.
+/// while a CLAUDE file imports an original. That `move` writes no managed block, runs no
+/// generation and moves no local rules file, and it is refused while `AGENTS.md` holds MoAI's
+/// managed section. The preview prints no `apply` for these picks: run this command with the same
+/// `--pick`, its `plan_digest` and a permission reference. Run `move` after the update preview's
+/// `go-settings` and `go-state` steps have no command left; this command does not check that order.
+/// A recorded `claude-md` `leave` goes stale when a source changes, so record it afterwards.
 #[derive(clap::Args)]
 pub struct Args {
     /// The `plan_digest` of the confirmed `agents-merge-plan`.
