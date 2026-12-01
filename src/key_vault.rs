@@ -11,14 +11,24 @@
 //!   and tag of the value. The associated data names the folder and the provider, so an entry
 //!   copied to another folder or provider name does not decrypt.
 //!
+//! Named glm keys (SPEC-20261201-glm-key-modes):
+//! - `<vault>/_name-<name>/glm.key`: a named key, an entry of the same format sealed to the
+//!   folder `_name-<name>`; no project folder name starts with `_`;
+//! - `<vault>/<project folder>/glm.use`: the binding of a project, one line with a key name.
+//!
+//! The vault read picks the binding of the project, then the project's entry, then the shared
+//! one. A binding that cannot be used stops the read. The named reads and writes also refuse a
+//! state folder under HOME that is a link, is not owned by the owner of HOME or is writable by
+//! group or other users; it may be readable by them.
+//!
 //! What this protects and what it does not: an entry copied, synced, pasted or backed up
 //! without `.master.key` cannot be read. A program running as the same user can read both
 //! files, so it is not kept out (the decision records this limit).
 //!
 //! Safety rules, checked on the opened handle so a path swapped between check and read is
 //! not followed: no symlink, a regular file; on Unix the owner is the owner of `HOME` and no
-//! group or other permission bits on the files and folders; bounded sizes. A write goes to a
-//! new `0600` file in the same folder, then is renamed over the entry.
+//! group or other permission bits on the vault's files and folders; bounded sizes. A write goes
+//! to a new `0600` file in the same folder, then is renamed over the entry.
 //!
 //! No value, length or fingerprint ever appears in an answer, error or log. A value comes in
 //! on stdin (never argv), and an interactive terminal is refused, since the value would be
@@ -40,6 +50,15 @@ pub const VAULT_DIR: &str = "vault";
 pub const MASTER_KEY_FILE: &str = ".master.key";
 /// The folder for keys shared by every project.
 pub const SHARED_DIR: &str = "_shared";
+/// The start of a named key's folder. [`folder_name`] never starts a name with `_`, so no
+/// project can take such a folder.
+const NAMED_PREFIX: &str = "_name-";
+/// The binding record in a project's vault folder.
+const BINDING_FILE: &str = "glm.use";
+/// Largest binding record read: a name of at most 32 bytes and its line end, with room to spare.
+const BINDING_MAX: u64 = 64;
+/// The refusal of a project command run outside a git work tree.
+const OUTSIDE_PROJECT: &str = "not inside a git work tree: run it in the project, or use --shared for a key every project uses";
 /// Largest stdin value read (and the legacy key file bound of #2359).
 pub const VALUE_FILE_MAX: u64 = 65_536;
 /// Largest value `key-set` stores (pre-audit B1: whatever is stored reads back).
@@ -86,26 +105,30 @@ impl Blocked {
     }
 }
 
-/// Where an entry lives: a project's folder or the shared one.
+/// Where an entry lives: a project's folder, the shared one or a named key's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
     Project(String),
     Shared,
+    /// A named glm key, held by its folder `_name-<name>`. [`named_scope`] makes it and holds
+    /// the name rule.
+    Named(String),
 }
 
 impl Scope {
     pub fn folder(&self) -> &str {
         match self {
-            Scope::Project(f) => f,
+            Scope::Project(f) | Scope::Named(f) => f,
             Scope::Shared => SHARED_DIR,
         }
     }
 
     /// The `key-set` flag that selects this scope, for the next-action hints.
-    fn flag(&self) -> &'static str {
+    fn flag(&self) -> String {
         match self {
-            Scope::Project(_) => "",
-            Scope::Shared => " --shared",
+            Scope::Project(_) => String::new(),
+            Scope::Shared => " --shared".into(),
+            Scope::Named(_) => format!(" --name {}", self.key_name().unwrap_or_default()),
         }
     }
 
@@ -113,6 +136,15 @@ impl Scope {
         match self {
             Scope::Project(_) => "project",
             Scope::Shared => "shared",
+            Scope::Named(_) => "named",
+        }
+    }
+
+    /// The name of a named key; `None` for the other scopes.
+    pub fn key_name(&self) -> Option<&str> {
+        match self {
+            Scope::Named(f) => Some(f.strip_prefix(NAMED_PREFIX).unwrap_or(f)),
+            Scope::Project(_) | Scope::Shared => None,
         }
     }
 }
@@ -130,6 +162,36 @@ pub fn check_provider(provider: &str) -> Result<()> {
     } else {
         Err("provider must be 1-32 characters of a-z, 0-9 and '-', starting with a letter".into())
     }
+}
+
+/// Named keys exist for the provider `glm` alone. The refusal does not repeat the argument.
+pub fn check_named_provider(provider: &str) -> Result<()> {
+    if provider == crate::glm_settings::PROVIDER {
+        Ok(())
+    } else {
+        Err("named keys are for the provider glm only".into())
+    }
+}
+
+/// A key name: the characters of a provider name, and without the shape of a secret. The
+/// refusal never repeats the name, which may be a key typed in the wrong place.
+fn check_key_name(name: &str) -> Result<()> {
+    if check_provider(name).is_err() || crate::secret_shaped(name) {
+        return Err(
+            "a key name is 1-32 characters of a-z, 0-9 and '-', starting with a letter, and \
+             must not look like a secret; the name given is not repeated here"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The scope of the named key `name`, refused for another provider than glm or for a name that
+/// breaks the rule.
+pub fn named_scope(provider: &str, name: &str) -> Result<Scope> {
+    check_named_provider(provider)?;
+    check_key_name(name)?;
+    Ok(Scope::Named(format!("{NAMED_PREFIX}{name}")))
 }
 
 /// The home directory: `HOME`, or `USERPROFILE` on Windows when `HOME` is unset.
@@ -265,9 +327,7 @@ pub fn scope_for_from(
     if shared {
         return Ok(Scope::Shared);
     }
-    project_scope_in_from(dir, home, process_home)?.ok_or_else(|| {
-        "not inside a git work tree: run it in the project, or use --shared for a key every project uses".to_string()
-    })
+    project_scope_in_from(dir, home, process_home)?.ok_or_else(|| OUTSIDE_PROJECT.to_string())
 }
 
 /// [`scope_for`] the current directory, with the HOME the vault itself uses ([`home`]); with
@@ -281,6 +341,25 @@ pub fn scope_here(shared: bool) -> Result<Scope> {
         home().ok().as_deref(),
         process_home.as_deref(),
     )
+}
+
+/// The scope a `key-*` command works on: the named key of `--name`, else [`scope_here`].
+pub fn command_scope(provider: &str, name: Option<&str>, shared: bool) -> Result<Scope> {
+    match name {
+        Some(name) => named_scope(provider, name),
+        None => scope_here(shared),
+    }
+}
+
+/// The project of the current directory, whose binding `key-use` writes or removes.
+pub fn project_here() -> Result<Scope> {
+    scope_here(false).map_err(|e| {
+        if e == OUTSIDE_PROJECT {
+            "not inside a git work tree: run it in the project whose key you are choosing".into()
+        } else {
+            e
+        }
+    })
 }
 
 fn state_dir(home: &Path) -> PathBuf {
@@ -301,6 +380,22 @@ fn scope_dir(home: &Path, scope: &Scope) -> PathBuf {
 
 pub fn entry_path(home: &Path, scope: &Scope, provider: &str) -> PathBuf {
     scope_dir(home, scope).join(format!("{provider}.key"))
+}
+
+fn binding_path(home: &Path, folder: &str) -> PathBuf {
+    vault_dir(home).join(folder).join(BINDING_FILE)
+}
+
+/// A refusal as one line of a command's error: code, reason and next action.
+fn refusal(b: Blocked) -> String {
+    format!("{}: {} (next: {})", b.code, b.reason, b.next)
+}
+
+/// Whether an error says nothing is there: the path is absent, or something on the way to it is
+/// not a folder.
+fn nothing_there(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
 }
 
 /// The Unix permission and owner rule for one opened object.
@@ -375,6 +470,67 @@ fn check_dir(home: &Path, dir: &Path) -> std::result::Result<bool, Blocked> {
             None => Ok(true),
         },
     }
+}
+
+/// The Unix rule of the state folder: the owner rule of [`unix_unsafe`], and no write bit for
+/// group or other users. They may read it.
+#[cfg(unix)]
+fn state_folder_unsafe(meta: &fs::Metadata, home: &Path, dir: &Path) -> Option<Blocked> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(home_meta) = fs::metadata(home) else {
+        return unix_unsafe(meta, home, dir, true);
+    };
+    // Of the group and other bits, only the write bits are held against this folder.
+    match owner_mode_problem(meta.uid(), meta.mode() & 0o022, home_meta.uid()) {
+        None => None,
+        Some(OwnerModeProblem::Owner) => unix_unsafe(meta, home, dir, true),
+        Some(OwnerModeProblem::Mode) => Some(Blocked::new(
+            "key_file_unsafe",
+            format!("{} is writable by other users", dir.display()),
+            format!("chmod go-w {}", dir.display()),
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn state_folder_unsafe(_: &fs::Metadata, _: &Path, _: &Path) -> Option<Blocked> {
+    // As in `unix_unsafe`: there are no mode bits to check.
+    None
+}
+
+/// The rule of the named reads and writes for the state folder under HOME (REQ-13 of
+/// SPEC-20261201-glm-key-modes): absent, or a real folder owned by the owner of HOME that group
+/// and other users cannot write to. The other reads do not ask.
+fn check_state_folder(home: &Path) -> std::result::Result<(), Blocked> {
+    let dir = state_dir(home);
+    let refuse = |why: &str, next: &str| {
+        Blocked::new(
+            "key_file_unsafe",
+            format!("{} {why}", dir.display()),
+            next.to_string(),
+        )
+    };
+    match fs::symlink_metadata(&dir) {
+        Err(e) if nothing_there(&e) => Ok(()),
+        Err(_) => Err(refuse(
+            "cannot be checked",
+            "check the permissions of your home folder",
+        )),
+        Ok(m) if !m.is_dir() => Err(refuse(
+            "is not a real folder",
+            "replace it with a real folder",
+        )),
+        // The permission rule of the state folder.
+        Ok(m) => state_folder_unsafe(&m, home, &dir).map_or(Ok(()), Err),
+    }
+}
+
+/// [`check_state_folder`], then the vault folder and `folder` inside it, before a named write.
+fn check_named_folders(home: &Path, folder: &Path) -> std::result::Result<(), Blocked> {
+    check_state_folder(home)?;
+    check_dir(home, &vault_dir(home))?;
+    check_dir(home, folder)?;
+    Ok(())
 }
 
 /// Opens a file for reading without following a symlink (and without blocking on a FIFO).
@@ -589,6 +745,9 @@ pub fn read_entry(
 ) -> std::result::Result<Option<String>, Blocked> {
     check_provider(provider)
         .map_err(|e| Blocked::new("key_absent", e, "use a valid provider name"))?;
+    if matches!(scope, Scope::Named(_)) {
+        check_state_folder(home)?;
+    }
     if !check_dir(home, &vault_dir(home))? || !check_dir(home, &scope_dir(home, scope))? {
         return Ok(None);
     }
@@ -614,15 +773,100 @@ pub fn read_entry(
     open_sealed(&key, scope.folder(), provider, &bytes, &path, &hint).map(Some)
 }
 
-/// The launcher's read (decision 4 of 6778671862): the project's entry, then the shared one.
-/// A project entry that exists but breaks a rule stops here; only an absent one falls
-/// through to the shared folder.
+/// The name in the binding record of the project folder `folder`, or `None` when there is no
+/// record. A record that exists and cannot be used is a refusal that never quotes its content.
+fn binding(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
+    let record = binding_path(home, folder);
+    match fs::symlink_metadata(&record) {
+        Ok(_) => {}
+        Err(e) if nothing_there(&e) => return Ok(None),
+        Err(_) => {
+            // Whether a record exists cannot be told. The project entry's own refusal comes
+            // first, as it did before there were bindings.
+            let project = Scope::Project(folder.to_string());
+            read_entry(home, &project, crate::glm_settings::PROVIDER)?;
+            return Err(Blocked::new(
+                "key_file_unsafe",
+                format!("{} cannot be checked", record.display()),
+                "check the permissions of the folders above it",
+            ));
+        }
+    }
+    check_named_folders(home, &vault_dir(home).join(folder))?;
+    let hint = "remove it with `moai key-use glm --clear`";
+    let Some(bytes) = read_private(home, &record, BINDING_MAX, hint)? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8(bytes).unwrap_or_default();
+    let name = text.strip_suffix('\n').unwrap_or(&text);
+    if check_key_name(name).is_err() {
+        return Err(Blocked::new(
+            "key_binding_unusable",
+            format!("{} does not hold one key name", record.display()),
+            "record the name again",
+        ));
+    }
+    Ok(Some(name.to_string()))
+}
+
+/// What the binding of the project folder `folder` picks: `None` when the project has no
+/// binding, else the named key and its scope. A binding that cannot be read, or whose key is
+/// absent or unusable, is a refusal naming the command that fixes it; the caller reads no later
+/// source.
+pub fn bound_key(
+    home: &Path,
+    folder: &str,
+) -> std::result::Result<Option<(String, Scope)>, Blocked> {
+    let name = match binding(home, folder) {
+        Ok(None) => return Ok(None),
+        Ok(Some(name)) => name,
+        Err(b) => {
+            return Err(Blocked::new(
+                b.code,
+                format!("the key binding of this project cannot be used: {}", b.reason),
+                format!(
+                    "{}; `moai key-use glm <name>` records a binding and `moai key-use glm --clear` removes it",
+                    b.next
+                ),
+            ))
+        }
+    };
+    let scope = Scope::Named(format!("{NAMED_PREFIX}{name}"));
+    let choose = "choose another with `moai key-use glm <name>`, or remove the binding with `moai key-use glm --clear`";
+    match read_entry(home, &scope, crate::glm_settings::PROVIDER) {
+        Ok(Some(value)) => Ok(Some((value, scope))),
+        Ok(None) => Err(Blocked::new(
+            "key_absent",
+            format!("this project is bound to the key `{name}`, and no key of that name is stored"),
+            format!("store it with `moai key-set glm --name {name}` (value on stdin), {choose}"),
+        )),
+        Err(b) => Err(Blocked::new(
+            b.code,
+            format!(
+                "this project is bound to the key `{name}`, which cannot be used: {}",
+                b.reason
+            ),
+            format!("{}; or {choose}", b.next),
+        )),
+    }
+}
+
+/// The launcher's read (decision 4 of 6778671862): for glm the key bound to the project
+/// ([`bound_key`]), then the project's entry, then the shared one. A binding or a project entry
+/// that exists but breaks a rule stops here; only an absent one falls through to the next.
 pub fn read(
     home: &Path,
     project: Option<&Scope>,
     provider: &str,
 ) -> std::result::Result<Option<(String, Scope)>, Blocked> {
     if let Some(scope) = project {
+        if let Scope::Project(folder) = scope {
+            if provider == crate::glm_settings::PROVIDER {
+                if let Some(bound) = bound_key(home, folder)? {
+                    return Ok(Some(bound));
+                }
+            }
+        }
         if let Some(value) = read_entry(home, scope, provider)? {
             return Ok(Some((value, scope.clone())));
         }
@@ -706,15 +950,26 @@ pub fn status(home: &Path, scope: &Scope, provider: &str) -> Result<Value> {
         Err(b) if b.code == "key_absent" => ("empty", Some(b)),
         Err(b) => ("unsafe", Some(b)),
     };
-    Ok(json!({
-        "provider": provider,
-        "scope": scope.name(),
-        "folder": scope.folder(),
-        "entry": entry,
-        "path": entry_path(home, scope, provider).to_string_lossy(),
-        "blocked": blocked.map(|b| b.to_json()),
-        "value_shown": false,
-    }))
+    Ok(with_name(
+        json!({
+            "provider": provider,
+            "scope": scope.name(),
+            "folder": scope.folder(),
+            "entry": entry,
+            "path": entry_path(home, scope, provider).to_string_lossy(),
+            "blocked": blocked.map(|b| b.to_json()),
+            "value_shown": false,
+        }),
+        scope,
+    ))
+}
+
+/// Adds the key name to the answer of a command on a named key.
+fn with_name(mut answer: Value, scope: &Scope) -> Value {
+    if let Some(name) = scope.key_name() {
+        answer["name"] = json!(name);
+    }
+    answer
 }
 
 /// Reads the value for `key-set` from `input`: at most [`VALUE_FILE_MAX`] bytes, one usable
@@ -784,6 +1039,10 @@ fn write_entry(
     if value.len() > VALUE_MAX {
         return Err("the value exceeds 65,535 bytes".into());
     }
+    if matches!(scope, Scope::Named(_)) {
+        // Every folder of a named entry is checked before the machine key or a folder is made.
+        check_named_folders(home, &scope_dir(home, scope)).map_err(refusal)?;
+    }
     let vault = vault_dir(home);
     ensure_dir(home, &vault)?;
     let key = ensure_master(home)?;
@@ -801,14 +1060,39 @@ fn write_entry(
         }
     }
     let sealed = seal(&key, scope.folder(), provider, &value)?;
+    if let Err(e) = publish(&dir, &entry, &sealed, exclusive) {
+        if exclusive && e.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(format!(
+                "{} already exists; nothing replaced",
+                entry.display()
+            ));
+        }
+        return Err(format!("cannot write {}", entry.display()));
+    }
+    Ok(with_name(
+        json!({
+            "provider": provider,
+            "scope": scope.name(),
+            "folder": scope.folder(),
+            "path": entry.to_string_lossy(),
+            "written": true,
+            "encrypted": true,
+            "value_shown": false,
+        }),
+        scope,
+    ))
+}
+
+/// Writes `bytes` to a new `0600` file in `dir`, then renames it over `target`; with
+/// `exclusive` it is hard-linked instead, which fails when `target` exists. The temporary file
+/// is removed on every failure.
+fn publish(dir: &Path, target: &Path, bytes: &[u8], exclusive: bool) -> std::io::Result<()> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = dir.join(format!(
-        ".{provider}.key.tmp-{}-{nanos}",
-        std::process::id()
-    ));
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = dir.join(format!(".{name}.tmp-{}-{nanos}", std::process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -818,35 +1102,128 @@ fn write_entry(
     }
     let written = (|| -> std::io::Result<()> {
         let mut f = options.open(&tmp)?;
-        f.write_all(&sealed)?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         if exclusive {
-            let linked = fs::hard_link(&tmp, &entry);
+            let linked = fs::hard_link(&tmp, target);
             let _ = fs::remove_file(&tmp);
             linked
         } else {
-            fs::rename(&tmp, &entry)
+            fs::rename(&tmp, target)
         }
     })();
-    if let Err(e) = written {
+    if written.is_err() {
         let _ = fs::remove_file(&tmp);
-        if exclusive && e.kind() == std::io::ErrorKind::AlreadyExists {
-            return Err(format!(
-                "{} already exists; nothing replaced",
-                entry.display()
-            ));
-        }
-        return Err(format!("cannot write {}", entry.display()));
     }
+    written
+}
+
+/// `key-use glm <name>`: records the name of the key `named` for the project `project`. The
+/// named key has to read first, and a refusal writes nothing.
+pub fn bind(home: &Path, project: &Scope, named: &Scope) -> Result<Value> {
+    let (Some(name), Scope::Project(folder)) = (named.key_name(), project) else {
+        return Err("a binding needs a project and a key name".into());
+    };
+    match read_entry(home, named, crate::glm_settings::PROVIDER) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Err(format!(
+                "key_absent: no key named `{name}` is stored (next: store it with `moai key-set glm --name {name}`, value on stdin)"
+            ))
+        }
+        Err(b) => return Err(refusal(b)),
+    }
+    let dir = scope_dir(home, project);
+    check_named_folders(home, &dir).map_err(refusal)?;
+    let record = binding_path(home, folder);
+    // What is there is replaced only when it is a private file of a record's size: a link, a
+    // folder or an open file stays, and the refusal says so.
+    let hint = "remove it with `moai key-use glm --clear` (move a folder away yourself)";
+    read_private(home, &record, BINDING_MAX, hint).map_err(refusal)?;
+    ensure_dir(home, &dir)?;
+    publish(&dir, &record, format!("{name}\n").as_bytes(), false)
+        .map_err(|_| format!("cannot write {}", record.display()))?;
     Ok(json!({
-        "provider": provider,
-        "scope": scope.name(),
-        "folder": scope.folder(),
-        "path": entry.to_string_lossy(),
+        "provider": crate::glm_settings::PROVIDER,
+        "name": name,
+        "folder": folder,
+        "path": record.to_string_lossy(),
         "written": true,
-        "encrypted": true,
         "value_shown": false,
     }))
+}
+
+/// `key-use glm --clear`: removes the binding record of `project` and no key entry. A record that
+/// is a link loses the link only.
+pub fn unbind(home: &Path, project: &Scope) -> Result<Value> {
+    let Scope::Project(folder) = project else {
+        return Err("a binding needs a project".into());
+    };
+    check_named_folders(home, &scope_dir(home, project)).map_err(refusal)?;
+    let record = binding_path(home, folder);
+    let removed = match fs::symlink_metadata(&record) {
+        Err(e) if nothing_there(&e) => false,
+        Err(_) => return Err(format!("{} cannot be checked", record.display())),
+        Ok(m) if m.is_dir() => {
+            return Err(format!(
+                "{} is a folder; move it away first",
+                record.display()
+            ))
+        }
+        Ok(_) => {
+            fs::remove_file(&record).map_err(|_| format!("cannot remove {}", record.display()))?;
+            true
+        }
+    };
+    Ok(json!({
+        "provider": crate::glm_settings::PROVIDER,
+        "folder": folder,
+        "path": record.to_string_lossy(),
+        "removed": removed,
+        "value_shown": false,
+    }))
+}
+
+/// The project folders whose binding record names `name`, and the folders whose record cannot
+/// be read, both sorted. A folder that holds a record and is a link or open to other users is
+/// refused.
+fn bound_projects(
+    home: &Path,
+    name: &str,
+) -> std::result::Result<(Vec<String>, Vec<String>), Blocked> {
+    let (mut bound, mut unread) = (Vec::new(), Vec::new());
+    let vault = vault_dir(home);
+    if !check_dir(home, &vault)? {
+        return Ok((bound, unread));
+    }
+    let unlisted = || {
+        Blocked::new(
+            "key_file_unsafe",
+            format!("{} cannot be listed", vault.display()),
+            "check the permissions of the vault folder",
+        )
+    };
+    for item in fs::read_dir(&vault).map_err(|_| unlisted())? {
+        let folder = item.map_err(|_| unlisted())?.file_name();
+        let folder = folder.to_string_lossy().into_owned();
+        // `_shared` and the named keys hold no binding; `.master.key` is no folder.
+        if folder.starts_with('_') || folder.starts_with('.') {
+            continue;
+        }
+        match fs::symlink_metadata(binding_path(home, &folder)) {
+            Err(e) if nothing_there(&e) => continue,
+            _ => {}
+        }
+        check_dir(home, &vault.join(&folder))?;
+        match binding(home, &folder) {
+            Ok(Some(found)) if found == name => bound.push(folder),
+            Ok(_) => {}
+            Err(_) => unread.push(folder),
+        }
+    }
+    bound.sort();
+    unread.sort();
+    Ok((bound, unread))
 }
 
 /// `key-remove`: removes the scope's entry file only, after the caller's confirmation
@@ -858,12 +1235,29 @@ pub fn remove(home: &Path, scope: &Scope, provider: &str, confirmed: bool) -> Re
     // out of the vault. The entry itself is removed as a name (a symlink entry loses only the
     // link).
     let to_text = |b: Blocked| format!("{}: {}", b.code, b.reason);
+    if matches!(scope, Scope::Named(_)) {
+        check_state_folder(home).map_err(refusal)?;
+    }
     let dirs_present = check_dir(home, &vault_dir(home)).map_err(to_text)?
         && check_dir(home, &scope_dir(home, scope)).map_err(to_text)?;
     let entry = entry_path(home, scope, provider);
     let exists = dirs_present && fs::symlink_metadata(&entry).is_ok();
+    // The projects bound to a named key are read before anything is removed; their records stay.
+    let bound = match scope.key_name() {
+        Some(name) => Some(bound_projects(home, name).map_err(refusal)?),
+        None => None,
+    };
+    let report = |mut answer: Value| {
+        if let Some((projects, unread)) = &bound {
+            answer["bound_projects"] = json!(projects);
+            if !unread.is_empty() {
+                answer["unread_records"] = json!(unread);
+            }
+        }
+        with_name(answer, scope)
+    };
     if !confirmed {
-        return Ok(json!({
+        return Ok(report(json!({
             "provider": provider,
             "scope": scope.name(),
             "folder": scope.folder(),
@@ -871,7 +1265,7 @@ pub fn remove(home: &Path, scope: &Scope, provider: &str, confirmed: bool) -> Re
             "exists": exists,
             "removed": false,
             "next": format!("rerun with --yes to remove the {provider} entry"),
-        }));
+        })));
     }
     let removed = if exists {
         fs::remove_file(&entry).map_err(|_| format!("cannot remove {}", entry.display()))?;
@@ -879,14 +1273,14 @@ pub fn remove(home: &Path, scope: &Scope, provider: &str, confirmed: bool) -> Re
     } else {
         false
     };
-    Ok(json!({
+    Ok(report(json!({
         "provider": provider,
         "scope": scope.name(),
         "folder": scope.folder(),
         "path": entry.to_string_lossy(),
         "exists": exists,
         "removed": removed,
-    }))
+    })))
 }
 
 // ---- stage 3: moving a legacy key file into the vault (design §4) ----

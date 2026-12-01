@@ -167,6 +167,8 @@ pub enum Msg {
     /// `key-remove` confirm preview: the first line, then `{provider}`, `{scope}`, `{path}`.
     KeyRemoveDeletes,
     KeyRemoveWhich,
+    /// The projects bound to the named key about to be removed; `{projects}` is their folders.
+    KeyRemoveBound,
     /// `key-remove` confirm question.
     RemoveIt,
     /// After a refused `key-remove` question: what to run instead.
@@ -214,7 +216,7 @@ pub enum Msg {
 
 impl Msg {
     /// Every variant, for the tests that walk the table.
-    pub const ALL: [Msg; 49] = [
+    pub const ALL: [Msg; 50] = [
         Msg::WordOk,
         Msg::WordWarning,
         Msg::WordError,
@@ -243,6 +245,7 @@ impl Msg {
         Msg::NoNewComment,
         Msg::KeyRemoveDeletes,
         Msg::KeyRemoveWhich,
+        Msg::KeyRemoveBound,
         Msg::RemoveIt,
         Msg::RemoveWithYes,
         Msg::KeySetPrompt,
@@ -328,6 +331,8 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (KeyRemoveDeletes, Ko) => "key-remove 가 파일 1개를 지워요",
         (KeyRemoveWhich, En) => "{provider} key, {scope} scope: {path}",
         (KeyRemoveWhich, Ko) => "{provider} 키, {scope} 범위: {path}",
+        (KeyRemoveBound, En) => "projects bound to this name (their bindings stay): {projects}",
+        (KeyRemoveBound, Ko) => "이 이름에 연결한 프로젝트(연결은 남아요): {projects}",
         (RemoveIt, En) => "Remove it?",
         (RemoveIt, Ko) => "지울까요?",
         (RemoveWithYes, En) => "run with --yes to remove it without asking",

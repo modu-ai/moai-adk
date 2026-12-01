@@ -34,14 +34,20 @@
 //! `AGENTS.md` is never written. A `CLAUDE.md` that already imports `AGENTS.md` is `unchanged`.
 //!
 //! [`picks`] puts the two kinds and the generation writer together as the picks `move`, `leave`
-//! and `remove-originals` of `moai update`. A receipt that an earlier build wrote for the retired
+//! and `remove-originals` of `moai update`. Where a CLAUDE file imports an original, `move` goes
+//! past that import: it copies each text its CLAUDE file does not hold whole and then removes the
+//! lines that hold only such imports (`imports`). A receipt that an earlier build wrote for the retired
 //! pick `import` (a `moai:merged-import` block holding one `@AGENTS.md` line, under the receipt
 //! prefix `agents-import-`) is still undone by [`revert_legacy_import`]; nothing writes one.
+//!
+//! While the root `CLAUDE.md` is a Go-generation instruction file the plain merge is held; the
+//! direct commands open a pick only where [`picks`] offers it beside such a file.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
+mod imports;
 mod originals;
 pub mod picks;
 
@@ -66,6 +72,9 @@ pub const GUIDANCE_END: &str = "<!-- /moai:merged-agents -->";
 const GUIDANCE_PREFIX: &str = "agents-md-migrate-";
 /// The receipt prefix of the retired pick `import`: such a receipt is only ever undone.
 const LEGACY_IMPORT_PREFIX: &str = "agents-import-";
+/// The marker lines of the block that pick wrote; nothing writes them any more.
+const LEGACY_IMPORT_BEGIN: &str = "<!-- moai:merged-import sha256=";
+const LEGACY_IMPORT_END: &str = "<!-- /moai:merged-import -->";
 /// The start of this generation's managed-section markers (`agents.rs`); a source that holds it
 /// would be read as a second managed section.
 const MANAGED_MARKER: &str = "<!-- moai:managed";
@@ -443,6 +452,35 @@ pub(crate) fn secret_kind(line: &str) -> Option<&'static str> {
     None
 }
 
+/// `true` when `line`, a line of the project file `rel`, imports a root original of the project at
+/// `root` (`imports`), read from the folder of `rel` or from the root folder, where a line kept
+/// from `rel` would stand. Whether that original is still there does not matter.
+pub(crate) fn line_imports_an_original(line: &str, rel: &str, root: &Path) -> bool {
+    [rel, GUIDANCE_TARGET]
+        .iter()
+        .any(|rel| !imports::find(line, rel, root, &imports::ORIGINALS).is_empty())
+}
+
+/// `true` when `line` is one marker line of a merged block and nothing else: the start line with
+/// its sha256 or the end line, of either kind or of the retired pick `import`. A line that only
+/// mentions a marker is none.
+pub(crate) fn is_merge_marker_line(line: &str) -> bool {
+    let line = line.trim();
+    [
+        (BEGIN, END),
+        (GUIDANCE_BEGIN, GUIDANCE_END),
+        (LEGACY_IMPORT_BEGIN, LEGACY_IMPORT_END),
+    ]
+    .into_iter()
+    .any(|(begin, end)| {
+        line == end
+            || line
+                .strip_prefix(begin)
+                .and_then(|rest| rest.strip_suffix(BEGIN_TAIL))
+                .is_some_and(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
 /// `true` when `text` imports `AGENTS.md` the way Claude Code reads an import: a word `@AGENTS.md`
 /// (or `@./AGENTS.md`) outside a fenced code block and outside backticks.
 fn imports_agents_md(text: &str) -> bool {
@@ -465,11 +503,16 @@ fn imports_agents_md(text: &str) -> bool {
 }
 
 /// The plan's decision from the two files and the credential scan. Pure.
+///
+/// `past_import` is set only by the pick `move` of a project whose CLAUDE files import an
+/// original, which removes those lines after the text is in place: an import in the target is
+/// then no finished merge, and a text the target already holds whole is not copied again.
 fn decide_for(
     kind: Kind,
     agents: Option<&[u8]>,
     found: Found,
     suspects: &[(usize, &'static str)],
+    past_import: bool,
 ) -> Decision {
     let target = kind.target();
     let src = match found {
@@ -501,7 +544,7 @@ fn decide_for(
     let Ok(agents) = std::str::from_utf8(agents.unwrap_or_default()) else {
         return Decision::of("blocked", format!("{target} is not UTF-8 text"));
     };
-    if kind == Kind::Guidance && imports_agents_md(agents) {
+    if kind == Kind::Guidance && !past_import && imports_agents_md(agents) {
         return Decision::of(
             "unchanged",
             format!("{target} already reads {LEGACY_TARGET} through an @{LEGACY_TARGET} import"),
@@ -525,6 +568,9 @@ fn decide_for(
                 src.rel
             ),
         ),
+        Ok(None) if past_import && picks::holds_block(agents, &src.text) => {
+            Decision::of("unchanged", format!("{target} already holds this text"))
+        }
         Ok(None) if !suspects.is_empty() => Decision::of(
             "blocked",
             format!(
@@ -590,7 +636,7 @@ fn decide_for(
 
 #[cfg(test)]
 fn decide(agents: Option<&[u8]>, found: Found, suspects: &[(usize, &'static str)]) -> Decision {
-    decide_for(Kind::Local, agents, found, suspects)
+    decide_for(Kind::Local, agents, found, suspects, false)
 }
 
 /// What the personal file in place holds: text the user wrote, nothing, or MoAI's own text.
@@ -858,7 +904,7 @@ pub fn agents_md_state(root: &Path) -> AgentsMdState {
         _ => Vec::new(),
     };
     // A missing `CLAUDE.md` is the case that matters: the decision is what a create would do.
-    let decision = decide_for(Kind::Guidance, None, found, &suspects);
+    let decision = decide_for(Kind::Guidance, None, found, &suspects, false);
     match decision.action {
         "merge" => AgentsMdState::HasText,
         "none" => AgentsMdState::OnlyMoai,
@@ -1203,8 +1249,9 @@ fn merged_into_agents_md(root: &Path, source: &Source) -> Option<String> {
     })
 }
 
-/// The plan of one kind; a `held` one is blocked whatever the files say.
-fn plan_inner(kind: Kind, root: &Path, held: bool) -> Result<Inner> {
+/// The plan of one kind; a `held` one is blocked whatever the files say. `past_import`: see
+/// [`decide_for`].
+fn plan_inner(kind: Kind, root: &Path, held: bool, past_import: bool) -> Result<Inner> {
     let target = kind.target();
     // A target that cannot be read as a plain file (a link, a path through one) blocks the plan.
     let located = crate::apply::target(root, target).and_then(|p| crate::apply::read_opt(&p));
@@ -1223,7 +1270,13 @@ fn plan_inner(kind: Kind, root: &Path, held: bool) -> Result<Inner> {
     let mut decision = match target_error {
         _ if held => Decision::of("blocked", HELD_BY_CLAUDE_MD),
         Some(reason) => Decision::of("blocked", reason),
-        None => decide_for(kind, before.as_deref(), clone_found(&found), &suspects),
+        None => decide_for(
+            kind,
+            before.as_deref(),
+            clone_found(&found),
+            &suspects,
+            past_import,
+        ),
     };
     // Text an earlier generation merged into `AGENTS.md` is not merged a second time.
     if kind == Kind::Local && decision.action == "merge" {
@@ -1408,11 +1461,12 @@ fn clone_found(found: &Found) -> Found {
     }
 }
 
-/// Why no pick and no merge is offered or applied while the root `CLAUDE.md` is a Go-generation
-/// instruction file.
+/// Why a pick or a merge is held while the root `CLAUDE.md` is a Go-generation instruction file:
+/// every merge, every pick of the update preview, and each pick of the direct commands that
+/// `picks` does not offer beside such a file.
 pub(crate) const HELD_BY_CLAUDE_MD: &str = "the root CLAUDE.md is a Go-generation instruction \
-     file: the claude-md step of project-update-plan decides what happens to it, so no pick and no \
-     merge is offered or applied";
+     file: the claude-md step of project-update-plan decides what happens to it, so this pick or \
+     merge is held";
 
 /// `true` while the root `CLAUDE.md` is a Go-generation instruction file. The public previews and
 /// applies ask this before they start. A pick that has started does not ask again between its
@@ -1423,12 +1477,18 @@ fn held_by_claude_md(project: &Path) -> bool {
 
 /// The read-only preview of one kind. Writes nothing.
 pub fn plan_for(kind: Kind, project: &Path) -> Result<Value> {
-    preview_of(kind, project, held_by_claude_md(project))
+    preview_of(kind, project, held_by_claude_md(project), false).map(|(plan, _)| plan)
 }
 
-fn preview_of(kind: Kind, project: &Path, held: bool) -> Result<Value> {
+/// The preview of one kind and, when it merges, the bytes its target would hold afterwards.
+fn preview_of(
+    kind: Kind,
+    project: &Path,
+    held: bool,
+    past_import: bool,
+) -> Result<(Value, Option<Vec<u8>>)> {
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
-    plan_inner(kind, &root, held).map(|i| i.json)
+    plan_inner(kind, &root, held, past_import).map(|i| (i.json, i.new_agents))
 }
 
 /// The read-only preview of the personal-file move. Writes nothing.
@@ -1594,23 +1654,25 @@ pub fn apply_confirmed(
     if held_by_claude_md(project) {
         return Err(format!("{HELD_BY_CLAUDE_MD}; nothing was written"));
     }
-    merge_confirmed(kind, project, plan_digest, permission, confirmation)
+    merge_confirmed(kind, project, plan_digest, permission, confirmation, false)
 }
 
-/// The merge itself, for [`apply_confirmed`] and for the parts of a pick.
+/// The merge itself, for [`apply_confirmed`] and for the parts of a pick. `past_import`: see
+/// [`decide_for`]; it must be what the confirmed plan was made with.
 fn merge_confirmed(
     kind: Kind,
     project: &Path,
     plan_digest: &str,
     permission: &str,
     confirmation: Option<&str>,
+    past_import: bool,
 ) -> Result<Value> {
     let target = kind.target();
     if !crate::contract::permission_reference_ok(permission) {
         return Err("a permission reference is required; nothing was written".into());
     }
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
-    let inner = plan_inner(kind, &root, false)?;
+    let inner = plan_inner(kind, &root, false, past_import)?;
     if inner.json["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan; re-preview required".into());
     }
@@ -1956,6 +2018,62 @@ mod tests {
     }
 
     #[test]
+    fn only_an_exact_merge_marker_line_is_a_marker() {
+        let sha = "a".repeat(64);
+        for begin in [BEGIN, GUIDANCE_BEGIN, LEGACY_IMPORT_BEGIN] {
+            let line = format!("{begin}{sha}{BEGIN_TAIL}");
+            assert!(is_merge_marker_line(&line), "{line:?}");
+            assert!(is_merge_marker_line(&format!("  {line}  ")), "{line:?}");
+            for other in [
+                format!("{begin}{}{BEGIN_TAIL}", &sha[1..]),
+                format!("{begin}{sha}0{BEGIN_TAIL}"),
+                format!("{begin}{}{BEGIN_TAIL}", "z".repeat(64)),
+                format!("{line} text"),
+                format!("text {line}"),
+            ] {
+                assert!(!is_merge_marker_line(&other), "{other:?}");
+            }
+        }
+        for end in [END, GUIDANCE_END, LEGACY_IMPORT_END] {
+            assert!(is_merge_marker_line(end), "{end:?}");
+            assert!(!is_merge_marker_line(&format!("{end} text")), "{end:?}");
+            assert!(!is_merge_marker_line(&format!("text {end}")), "{end:?}");
+        }
+        assert!(!is_merge_marker_line(
+            "<!-- moai:merged-agents is only mentioned -->"
+        ));
+    }
+
+    /// The `claude-md` preview asks this about a line after the original may be gone.
+    #[test]
+    fn a_line_imports_an_original_whether_or_not_the_file_is_there() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        for (line, rel) in [
+            (format!("@{}/AGENTS.md", root.display()), "CLAUDE.md"),
+            (
+                format!("see @{}/AGENTS.local.md here", root.display()),
+                "CLAUDE.local.md",
+            ),
+            ("@../AGENTS.md".to_string(), ".claude/CLAUDE.md"),
+            // Read from the root folder, where the line would stand once kept.
+            ("@AGENTS.md".to_string(), ".claude/CLAUDE.md"),
+        ] {
+            assert!(line_imports_an_original(&line, rel, &root), "{line:?}");
+        }
+        for line in [
+            format!("@{}/docs/AGENTS.md", root.display()),
+            "`@AGENTS.md`".to_string(),
+            "@docs/AGENTS.md".to_string(),
+        ] {
+            assert!(
+                !line_imports_an_original(&line, "CLAUDE.md", &root),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
     fn remove_block_joins_with_one_blank_line_and_refuses_odd_markers() {
         let (b, e) = ("<!-- b -->", "<!-- /b -->");
         let text = format!("one\n\n{b}\nx\n{e}\n\ntwo\n");
@@ -2061,6 +2179,36 @@ mod tests {
             _ => Vec::new(),
         };
         decide(agents.map(str::as_bytes), found, &suspects).action
+    }
+
+    /// Only the pick goes past an import, and only then is a text the target already holds whole
+    /// left uncopied; a merged block that is stale stays a conflict.
+    #[test]
+    fn only_a_pick_goes_past_an_import_and_it_never_copies_a_held_text_again() {
+        let decided = |target: &str, past_import: bool| {
+            decide_for(
+                Kind::Guidance,
+                Some(target.as_bytes()),
+                src("mine\n"),
+                &[],
+                past_import,
+            )
+            .action
+        };
+        let importing = "@AGENTS.md\n";
+        assert_eq!(decided(importing, false), "unchanged");
+        assert_eq!(decided(importing, true), "merge");
+        let held = "intro\nmine\n@AGENTS.md\n";
+        assert_eq!(decided(held, true), "unchanged");
+        // A part of a line is not the text.
+        assert_eq!(decided("mine and more\n", true), "merge");
+        // Without the flag a held text is merged as before.
+        assert_eq!(decided("intro\nmine\n", false), "merge");
+        let stale = format!(
+            "{}mine\n",
+            block_of_for(Kind::Guidance, &hex(b"old"), "old\n")
+        );
+        assert_eq!(decided(&stale, true), "conflict");
     }
 
     /// Credential-shaped text is built here, not written out, so no fixture in the source is

@@ -390,6 +390,7 @@ fn compose(project: &Path, keep: &[String]) -> Result<Composed, String> {
     match &fresh {
         Ok(fresh) => {
             let composer = Composer {
+                root: &root,
                 sources: &preview.sources,
                 readings: &readings,
                 moved: &moved,
@@ -525,11 +526,11 @@ fn fresh_texts(root: &Path) -> Result<Fresh, String> {
 
 /// The fenced code block a reading of lines is inside: its mark and the length of its opening.
 #[derive(Clone, Copy, Default)]
-struct Fence(Option<(char, usize)>);
+pub(crate) struct Fence(Option<(char, usize)>);
 
 impl Fence {
     /// Reads the next line; `true` when it is code: a fence line, or a line inside a block.
-    fn read(&mut self, line: &str) -> bool {
+    pub(crate) fn read(&mut self, line: &str) -> bool {
         let line = line.trim_start();
         let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'));
         // Both marks are one byte, so the run's length is also where the rest begins.
@@ -828,7 +829,7 @@ fn parse_picks(keep: &[String], hunks: &[Hunk]) -> Result<BTreeMap<usize, Destin
 
 /// `line` with every inline code span replaced by one backtick: a run of backticks through the
 /// next run of the same length. A run with no such partner is text.
-fn without_code_spans(line: &str) -> String {
+pub(crate) fn without_code_spans(line: &str) -> String {
     // (start, length) of each run of backticks.
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for (i, _) in line.match_indices('`') {
@@ -858,7 +859,7 @@ fn without_code_spans(line: &str) -> String {
 
 /// The path `target` names from the folder `base`, both relative to the project; `None` for an
 /// absolute or home path and for one that leaves the project.
-fn resolve(base: &str, target: &str) -> Option<String> {
+pub(crate) fn resolve(base: &str, target: &str) -> Option<String> {
     if target.starts_with(['/', '~']) {
         return None;
     }
@@ -946,6 +947,8 @@ impl Resulting<'_> {
 }
 
 struct Composer<'a> {
+    /// The canonical project folder.
+    root: &'a Path,
     sources: &'a [Source],
     readings: &'a [Reading<'a>],
     moved: &'a [String],
@@ -955,10 +958,10 @@ struct Composer<'a> {
 
 impl<'a> Composer<'a> {
     /// `head` followed by the hunks picked for `to` in source order, one blank line before each.
-    /// A line that imports a moved file (in its source, or where it would now stand), a line that
-    /// holds a Go curator start or end marker and a line that holds a managed-block marker (also
-    /// inside a code block, where the markers are found as well) are left out; blank lines at a
-    /// hunk's ends are dropped.
+    /// A line that imports a moved file or a root original (in its source, or where it would now
+    /// stand), a line that holds a Go curator start or end marker and a line that holds a
+    /// managed-block marker (also inside a code block, where the markers are found as well) are
+    /// left out; blank lines at a hunk's ends are dropped.
     fn file(&self, path: &'static str, head: &'a str, to: Destination) -> Resulting<'a> {
         let head: Vec<&str> = head.lines().collect();
         let mut fence = Fence::default();
@@ -987,7 +990,8 @@ impl<'a> Composer<'a> {
                 } else if holds_block_marker(line) {
                     Some(BLOCK_MARKER)
                 } else if !(reading.code[n - 1] && code_here)
-                    && imports_moved(line, source, self.moved)
+                    && (imports_moved(line, source, self.moved)
+                        || agents_local_merge::line_imports_an_original(line, source, self.root))
                 {
                     Some(IMPORTS_MOVED)
                 } else {
@@ -1142,7 +1146,7 @@ fn compare(
 }
 
 /// The 1-based numbers of the lines that are absent from `known`, outside the `moai-workflow`
-/// managed block and no Go curator marker line.
+/// managed block and neither a Go curator marker line nor a marker line of a merged block.
 fn project_lines(text: &str, known: &HashSet<&str>) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().collect();
     let block = managed_block_lines(&lines);
@@ -1150,7 +1154,10 @@ fn project_lines(text: &str, known: &HashSet<&str>) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(i, line)| {
-            !block.contains(i) && !is_curator_marker_line(line) && !known.contains(*line)
+            !block.contains(i)
+                && !is_curator_marker_line(line)
+                && !agents_local_merge::is_merge_marker_line(line)
+                && !known.contains(*line)
         })
         .map(|(i, _)| i + 1)
         .collect()

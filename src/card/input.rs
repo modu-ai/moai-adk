@@ -67,7 +67,7 @@ pub struct NewCard {
 
 /// The first thing wrong with an input. The message names the field and, for a list, which
 /// entry (counted from 1, the way the user typed them). The `*SecretShaped` variants carry the
-/// count of words the card text screen ([`secret_words`]) refuses.
+/// places of the words the card text screen ([`secret_positions`]) refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputError {
     TitleEmpty,
@@ -85,9 +85,9 @@ pub enum InputError {
     ScopeDuplicate { entry: usize, first: usize },
     CriterionEmpty { entry: usize },
     CriterionNotOneLine { entry: usize },
-    TitleSecretShaped { words: usize },
-    BodySecretShaped { words: usize },
-    CriterionSecretShaped { entry: usize, words: usize },
+    TitleSecretShaped { at: Vec<WordAt> },
+    BodySecretShaped { at: Vec<WordAt> },
+    CriterionSecretShaped { entry: usize, at: Vec<WordAt> },
     BadReference { given: String },
 }
 
@@ -174,10 +174,10 @@ impl fmt::Display for InputError {
             }
             CriterionEmpty { entry } => write!(f, "criterion {entry} is empty"),
             CriterionNotOneLine { entry } => write!(f, "criterion {entry} must be one line"),
-            TitleSecretShaped { words } => write!(f, "the title has {}", secret_refusal(*words)),
-            BodySecretShaped { words } => write!(f, "the body has {}", secret_refusal(*words)),
-            CriterionSecretShaped { entry, words } => {
-                write!(f, "criterion {entry} has {}", secret_refusal(*words))
+            TitleSecretShaped { at } => write!(f, "the title has {}", secret_refusal(at)),
+            BodySecretShaped { at } => write!(f, "the body has {}", secret_refusal(at)),
+            CriterionSecretShaped { entry, at } => {
+                write!(f, "criterion {entry} has {}", secret_refusal(at))
             }
             BadReference { given } => write!(
                 f,
@@ -198,22 +198,47 @@ fn has_control(text: &str) -> bool {
 /// `api` followed by `key` is the fourth (SPEC-20261119-card-secret-screen D-1, D-2).
 const SECRET_PIECES: [&str; 3] = ["password", "token", "secret"];
 
-/// What a refusal says after the field it names: the count and the reason, never the text.
-pub fn secret_refusal(words: usize) -> String {
+/// Where a refused word stands: its line and its place among the words of that line, both
+/// counted from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WordAt {
+    pub line: usize,
+    pub word: usize,
+}
+
+/// How many places a refusal names before it only counts the rest.
+const PLACES_NAMED: usize = 5;
+
+/// What a refusal says after the field it names: the count, the places, the reason and how to
+/// reword, never a character of the text (SPEC-20261201-card-input-followups REQ-7..REQ-9).
+pub fn secret_refusal(at: &[WordAt]) -> String {
+    let mut places = at
+        .iter()
+        .take(PLACES_NAMED)
+        .map(|p| format!("line {} word {}", p.line, p.word))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if at.len() > PLACES_NAMED {
+        places.push_str(&format!(" and {} more", at.len() - PLACES_NAMED));
+    }
     format!(
-        "{words} word(s) with the shape of a secret (a token, a key, a secret-named \
-         `name=value`); a card text is kept for good and written out by `card export`, so take \
-         them out"
+        "{} word(s) with the shape of a secret (a token, a key, a secret-named \
+         `name=value`) at {places}; a card text is kept for good and written out by \
+         `card export`, so take them out, write a stand-in value such as `<value>` or `$NAME`, \
+         or name the field differently",
+        at.len()
     )
 }
 
 /// The one text screen of the card commands (SPEC-20261119-card-secret-screen REQ-1..4,
-/// SPEC-20261120-card-secret-followups REQ-1..7): how many words of `text` it refuses. A word is
-/// refused once, whatever is wrong with it:
+/// SPEC-20261120-card-secret-followups REQ-1..7): the places of the words of `text` it refuses. A
+/// word is refused once, whatever is wrong with it:
 /// - it holds a `name=value` whose name has a secret piece ([`SECRET_PIECES`], or `api` and `key`
-///   side by side), whatever the value is, an empty one included;
+///   side by side), whatever the value is, an empty one included — except a value that is one
+///   whole stand-in ([`whole_stand_in`]) at the end of the word, which does not refuse it for its
+///   name; every other rule below still judges that word (SPEC-20261201-card-input-followups);
 /// - or the equals sign starts its own word and the word before it is such a name, spaces and
-///   tabs between the two notwithstanding (follow-ups REQ-1);
+///   tabs between the two notwithstanding (follow-ups REQ-1), unless the value is a stand-in;
 /// - or its name sits in quotes right before the equals sign, which are read stripped
 ///   (follow-ups REQ-2), or holds a secret word behind a camel hump (follow-ups REQ-3);
 /// - or its value has a credential shape (`redact::redact_outgoing`), after the name of a
@@ -224,43 +249,158 @@ pub fn secret_refusal(words: usize) -> String {
 ///   (the rule `decide`'s own `without_sk_names` states) — but only as a name: when `=` follows
 ///   it, the run is the name of an assignment and its pieces are checked like any other name
 ///   (audit B1), so the names are read from the word as written, before the run is blanked.
-pub fn secret_words(text: &str) -> usize {
+pub fn secret_positions(text: &str) -> Vec<WordAt> {
     // The test build counts the work of the screen (`redact::work`): this pass over the words,
     // the passes below and the bytes lower-cased or handed to the shared screen.
     #[cfg(test)]
     crate::redact::work::add(text.len());
     let blanked = without_sk_names(text);
+    // A line break is whitespace, so the words line by line are the words of the whole text.
+    let written: Vec<(WordAt, &str)> = text
+        .split('\n')
+        .enumerate()
+        .flat_map(|(line, words)| {
+            words
+                .split_whitespace()
+                .enumerate()
+                .map(move |(word, written)| {
+                    let at = WordAt {
+                        line: line + 1,
+                        word: word + 1,
+                    };
+                    (at, written)
+                })
+        })
+        .collect();
+    let mut refused = Vec::new();
     // Blanking changes only letters, digits, `-` and `_`, so both texts hold the same words.
-    let written: Vec<&str> = text.split_whitespace().collect();
-    let mut count = 0;
-    for (i, (word, blanked_word)) in written.iter().zip(blanked.split_whitespace()).enumerate() {
+    for (i, (&(at, word), blanked_word)) in
+        written.iter().zip(blanked.split_whitespace()).enumerate()
+    {
         if word_is_refused(word, blanked_word) {
-            count += 1;
+            refused.push(at);
             continue;
         }
         // Follow-ups REQ-1: `name = value`, the equals sign starting its own word — the word
         // before it is the name (read as written, quotes stripped like any assignment name).
-        if written.get(i + 1).is_some_and(|next| next.starts_with('='))
-            && name_is_secret(strip_quotes(word))
-        {
-            count += 1;
+        let Some(&(_, next)) = written.get(i + 1) else {
+            continue;
+        };
+        if let Some(tail) = next.strip_prefix('=') {
+            if name_is_secret(strip_quotes(word)) {
+                // `name = value` takes the word after the sign; `name =value` has it attached.
+                let value = match tail {
+                    "" => written.get(i + 2).map_or("", |&(_, value)| value),
+                    tail => tail,
+                };
+                if !whole_stand_in(word, value) {
+                    refused.push(at);
+                }
+            }
         }
     }
-    count
+    refused
+}
+
+/// A value a person writes to say "not the real one" (SPEC-20261201-card-input-followups REQ-3):
+/// the whole value is `<…>` around 1 to 40 lower-case letters, `-` or `_`; or `$NAME` or
+/// `${NAME}` with an upper-case name that has no credential shape itself; or three or more `*`;
+/// or `...`; or `…`. Nothing before or after it, and no wider form: a real value in brackets or
+/// behind a `$` must stay refused.
+fn stand_in_value(value: &str) -> bool {
+    #[cfg(test)]
+    crate::redact::work::add(value.len());
+    if matches!(value, "..." | "…") || (value.len() >= 3 && value.bytes().all(|b| b == b'*')) {
+        return true;
+    }
+    if let Some(inner) = value.strip_prefix('<').and_then(|v| v.strip_suffix('>')) {
+        return (1..=40).contains(&inner.len())
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'_');
+    }
+    let Some(name) = value.strip_prefix('$') else {
+        return false;
+    };
+    let name = match name.strip_prefix('{') {
+        Some(braced) => match braced.strip_suffix('}') {
+            Some(name) => name,
+            None => return false,
+        },
+        None => name,
+    };
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_uppercase() || b == b'_')
+        && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        // The shared screen does not look behind a `$`, so the name is screened on its own: an
+        // access key id is all upper-case letters and digits.
+        && crate::redact::redact_outgoing(name).1 == 0
 }
 
 /// The quote characters a person may wrap an assignment name in (follow-ups REQ-2).
+const QUOTES: [char; 3] = ['"', '\'', '`'];
+
 fn strip_quotes(word: &str) -> &str {
-    word.trim_matches(|c| matches!(c, '"' | '\'' | '`'))
+    word.trim_matches(|c| QUOTES.contains(&c))
+}
+
+/// Whether the value of an assignment is one whole stand-in with its quotes paired around it
+/// (SPEC-20261201-card-input-followups REQ-6). `name` is what stands before the equals sign,
+/// `value` what stands after it. Quotes may sit only before and after the name and before and
+/// after the value. The quotes that open the value close in mirror order at its end; the quotes
+/// that open the name close right after it or, around a whole assignment, at the end of the
+/// value. A quote anywhere else, or one left open, means the quoted text goes on, so the
+/// stand-in is not the whole value. Counting quotes is not enough: one on the name side would
+/// pair with the one that opens the value.
+fn whole_stand_in(name: &str, value: &str) -> bool {
+    let quote = |c: char| QUOTES.contains(&c);
+    let from_core = value.trim_start_matches(quote);
+    let core = from_core.trim_end_matches(quote);
+    if !stand_in_value(core) {
+        return false;
+    }
+    #[cfg(test)]
+    crate::redact::work::add(name.len() + value.len());
+    let value_opens = &value[..value.len() - from_core.len()];
+    let value_closes = &from_core[core.len()..];
+    let from_inner = name.trim_start_matches(quote);
+    let inner = from_inner.trim_end_matches(quote);
+    let name_opens = &name[..name.len() - from_inner.len()];
+    let name_closes = &from_inner[inner.len()..];
+    if inner.contains(quote) {
+        return false;
+    }
+    let mut rest = value_closes.chars();
+    value_opens
+        .chars()
+        .rev()
+        .all(|open| rest.next() == Some(open))
+        && name_opens.chars().rev().eq(name_closes.chars().chain(rest))
 }
 
 /// `written` is the word as the user typed it, `blanked` the same word with the plain `sk` names
 /// blanked.
 fn word_is_refused(written: &str, blanked: &str) -> bool {
-    if secret_named_assignment(written) {
+    // Whether the word's last assignment has a stand-in as its whole value, the quotes around
+    // it paired.
+    #[cfg(test)]
+    crate::redact::work::add(written.len());
+    let ends_in_stand_in = written
+        .rsplit_once('=')
+        .is_some_and(|(name, value)| whole_stand_in(name, value));
+    if secret_named_assignment(written, ends_in_stand_in) {
         return true;
     }
-    let (plain_options_blanked, value_shaped) = blank_option_names(blanked);
+    let (mut plain_options_blanked, value_shaped) = blank_option_names(blanked);
+    // The shared screen refuses some `name=` pairs by their name alone. Before a stand-in the
+    // pair is cut at that one equals sign: the name and the value are still screened.
+    if ends_in_stand_in {
+        if let Some(eq) = plain_options_blanked.rfind('=') {
+            plain_options_blanked.replace_range(eq..=eq, " ");
+        }
+    }
     if value_shaped > 0 || crate::redact::redact_outgoing(&plain_options_blanked).1 > 0 {
         return true;
     }
@@ -344,14 +484,19 @@ fn camel_hump_secret(name: &str) -> bool {
 /// `-` and `_` right before the `=`, so a limit flag with a token piece and a number is named,
 /// and so is a name with a password piece behind other dashes; a plain flag whose value is an
 /// assignment with a secret name is named by its second assignment. Quotes around the name are
-/// read stripped (follow-ups REQ-2).
-fn secret_named_assignment(word: &str) -> bool {
+/// read stripped (follow-ups REQ-2). With `ends_in_stand_in` the last `=` is passed over: a
+/// stand-in holds no `=`, so every earlier one is followed by something that is no stand-in.
+fn secret_named_assignment(word: &str, ends_in_stand_in: bool) -> bool {
     #[cfg(test)]
     crate::redact::work::add(word.len());
     let word = word.replace(['"', '\'', '`'], "");
     let bytes = word.as_bytes();
     let name_byte = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-';
-    (0..bytes.len()).filter(|&at| bytes[at] == b'=').any(|eq| {
+    let end = match bytes.iter().rposition(|&b| b == b'=') {
+        Some(last) if ends_in_stand_in => last,
+        _ => bytes.len(),
+    };
+    (0..end).filter(|&at| bytes[at] == b'=').any(|eq| {
         // Every byte of a multi-byte character fails `name_byte`, so `start` is a boundary.
         let start = bytes[..eq]
             .iter()
@@ -460,9 +605,9 @@ fn title(text: &str) -> Result<String, InputError> {
     if chars > TITLE_MAX_CHARS {
         return Err(InputError::TitleTooLong { chars });
     }
-    let words = secret_words(text);
-    if words > 0 {
-        return Err(InputError::TitleSecretShaped { words });
+    let at = secret_positions(text);
+    if !at.is_empty() {
+        return Err(InputError::TitleSecretShaped { at });
     }
     Ok(text.to_string())
 }
@@ -474,9 +619,9 @@ fn body(text: &str) -> Result<String, InputError> {
     if text.len() > BODY_MAX_BYTES {
         return Err(InputError::BodyTooLong { bytes: text.len() });
     }
-    let words = secret_words(text);
-    if words > 0 {
-        return Err(InputError::BodySecretShaped { words });
+    let at = secret_positions(text);
+    if !at.is_empty() {
+        return Err(InputError::BodySecretShaped { at });
     }
     Ok(text.to_string())
 }
@@ -573,9 +718,9 @@ pub fn criterion_texts(entries: &[String]) -> Result<Vec<String>, InputError> {
         if has_control(text) {
             return Err(InputError::CriterionNotOneLine { entry });
         }
-        let words = secret_words(text);
-        if words > 0 {
-            return Err(InputError::CriterionSecretShaped { entry, words });
+        let at = secret_positions(text);
+        if !at.is_empty() {
+            return Err(InputError::CriterionSecretShaped { entry, at });
         }
         out.push(text.to_string());
     }
@@ -1184,6 +1329,11 @@ mod tests {
         parts.concat()
     }
 
+    /// How many words of `text` the screen refuses.
+    fn secret_words(text: &str) -> usize {
+        secret_positions(text).len()
+    }
+
     /// REQ-1: the name's `-`/`_` pieces decide, case does not, the value does not.
     #[test]
     fn secret_screen_name_pieces_decide() {
@@ -1284,8 +1434,8 @@ mod tests {
 
     /// The most units of work, per byte of text, the screen may do on one word
     /// (`redact::work`). The count is the same on every machine and at every size: the screen
-    /// measures 10.5 to 18 units per byte on the shapes below (the camel name joined is the worst,
-    /// 18, at 64 KiB and at 1 MiB alike), so 20 leaves a small margin and a screen that does
+    /// measures 11.5 to 19 units per byte on the shapes below (the camel name joined is the worst,
+    /// 19, at 64 KiB and at 1 MiB alike), so 20 leaves a small margin and a screen that does
     /// twice the work, let alone one of square time, is past it.
     const WORK_PER_BYTE: usize = 20;
 
@@ -1310,6 +1460,16 @@ mod tests {
         }
         let tail = format!("{},{key}", &to_size("a,", limit)[..limit - key.len() - 1]);
         jobs.push((format!("a, x {limit} with a shape at the end"), tail, 1));
+        // A stand-in at the end of a long word, and a long text of spaced stand-ins
+        // (SPEC-20261201-card-input-followups REQ-10).
+        let end = j(&[";to", "ken=<value>"]);
+        let one = format!("{}{end}", to_size("a;", limit - end.len() - 1));
+        jobs.push((format!("a; x {limit} with a stand-in at the end"), one, 0));
+        let spaced = to_size(&j(&["to", "ken = <value>\n"]), limit);
+        let spaced = spaced[..spaced.rfind('\n').unwrap_or(0)].to_string();
+        jobs.push((format!("spaced stand-ins x {limit}"), spaced, 0));
+        let open = format!("a=<{}", "a".repeat(limit - 4));
+        jobs.push((format!("an open bracket x {limit}"), open, 0));
         for size in [200_000usize, limit - 1] {
             for unit in ["a;", "a.", "a/"] {
                 let text = format!("{}{key}", unit.repeat(size / unit.len()));
@@ -1372,14 +1532,91 @@ mod tests {
     /// REQ-6: the refusal names the field and does not repeat the text.
     #[test]
     fn secret_screen_messages_name_the_field() {
-        let m = InputError::CriterionSecretShaped { entry: 2, words: 3 }.to_string();
+        let at = |n: usize| {
+            (1..=n)
+                .map(|word| WordAt { line: 1, word })
+                .collect::<Vec<_>>()
+        };
+        let m = InputError::CriterionSecretShaped {
+            entry: 2,
+            at: at(3),
+        }
+        .to_string();
         assert!(m.starts_with("criterion 2 has 3 word(s)"), "{m}");
-        assert!(InputError::TitleSecretShaped { words: 1 }
+        assert!(InputError::TitleSecretShaped { at: at(1) }
             .to_string()
             .starts_with("the title has 1 word(s)"));
-        assert!(InputError::BodySecretShaped { words: 1 }
+        assert!(InputError::BodySecretShaped { at: at(1) }
             .to_string()
             .starts_with("the body has 1 word(s)"));
+        // SPEC-20261201-card-input-followups REQ-7: five places, then the count of the rest.
+        let five = secret_refusal(&at(5));
+        assert!(five.contains("line 1 word 5;"), "{five}");
+        let six = secret_refusal(&at(6));
+        assert!(six.contains("line 1 word 5 and 1 more;"), "{six}");
+    }
+
+    /// SPEC-20261201-card-input-followups REQ-7: lines and words count from 1, blank lines and
+    /// `\r\n` included, and a spaced assignment is placed at its name.
+    #[test]
+    fn secret_screen_places_name_the_line_and_word() {
+        let tk = j(&["to", "ken"]);
+        let text = format!("{tk}=1\r\n\r\n  see   {tk} = 2\n{tk}\n= 3");
+        let at = |line, word| WordAt { line, word };
+        assert_eq!(secret_positions(&text), vec![at(1, 1), at(3, 2), at(4, 1)]);
+    }
+
+    /// SPEC-20261201-card-input-followups REQ-3: exactly these forms, nothing wider.
+    #[test]
+    fn secret_screen_stand_in_forms() {
+        let longest = format!("<{}>", "a".repeat(40));
+        for value in [
+            "<value>",
+            "<a>",
+            "<your-token_here>",
+            longest.as_str(),
+            "$A",
+            "$_",
+            "$DB_PASSWORD2",
+            "${API_KEY}",
+            "***",
+            "******",
+            "...",
+            "…",
+        ] {
+            assert!(stand_in_value(value), "{value}");
+        }
+        let too_long = format!("<{}>", "a".repeat(41));
+        let dollar_key = format!("${}", j(&["AK", "IA", "ABCDEFGHIJKLMNOP"]));
+        for value in [
+            "",
+            "x",
+            "xxx",
+            "<>",
+            "<Value>",
+            "<value1>",
+            "<va lue>",
+            "<value",
+            "value>",
+            "<value>x",
+            "x<value>",
+            too_long.as_str(),
+            "$",
+            "$a",
+            "$1A",
+            "$Ab",
+            "$A-B",
+            "${}",
+            "${A",
+            "$A}",
+            dollar_key.as_str(),
+            "**",
+            "**x",
+            "..",
+            "....",
+        ] {
+            assert!(!stand_in_value(value), "{value}");
+        }
     }
 
     /// REQ-5: the three add fields refuse before anything is stored.
@@ -1391,13 +1628,17 @@ mod tests {
             criteria: &criteria,
             ..add("t")
         };
+        let second = vec![WordAt { line: 1, word: 2 }];
         assert_eq!(
             validate_add(&input),
-            Err(InputError::CriterionSecretShaped { entry: 2, words: 1 })
+            Err(InputError::CriterionSecretShaped {
+                entry: 2,
+                at: second.clone()
+            })
         );
         assert_eq!(
             validate_add(&add(&bad)),
-            Err(InputError::TitleSecretShaped { words: 1 })
+            Err(InputError::TitleSecretShaped { at: second.clone() })
         );
         let input = AddInput {
             body: &bad,
@@ -1405,7 +1646,7 @@ mod tests {
         };
         assert_eq!(
             validate_add(&input),
-            Err(InputError::BodySecretShaped { words: 1 })
+            Err(InputError::BodySecretShaped { at: second })
         );
     }
 

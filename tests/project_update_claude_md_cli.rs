@@ -4492,7 +4492,7 @@ fn step_plans_no_write_into_a_go_file_a_generation_recorded() {
 }
 
 #[test]
-fn step_direct_merge_commands_offer_and_apply_nothing_for_a_go_file() {
+fn step_direct_merge_commands_offer_at_most_move_for_a_go_file() {
     // The Go template imports `AGENTS.md`; a file of Go markers alone does not.
     for imports in [true, false] {
         let fx = apply_project();
@@ -4509,6 +4509,24 @@ fn step_direct_merge_commands_offer_and_apply_nothing_for_a_go_file() {
         assert_eq!(plan["next_actions"], json!([]), "{plan}");
         let mut applies = vec![(None, plan["plan_digest"].as_str().unwrap().to_string())];
         for pick in PICKS {
+            // SPEC-20261201-agents-only-move REQ-9: where a CLAUDE file imports an original the
+            // direct command offers `move` alone; a digest it did not print still writes nothing.
+            if imports && pick == "move" {
+                let chosen = fx.answer(&["agents-merge-plan", &root, "--pick", pick]);
+                assert_eq!(chosen["state"], json!("ready"), "{chosen}");
+                let message = fx.turned_down(&[
+                    "agents-merge-apply",
+                    &root,
+                    "--pick",
+                    pick,
+                    "--plan-digest",
+                    "sha256:0",
+                    "--permission-reference",
+                    APPROVAL,
+                ]);
+                assert!(message.contains("stale or altered plan"), "{message}");
+                continue;
+            }
             let chosen = fx.answer(&["agents-merge-plan", &root, "--pick", pick]);
             assert_eq!(chosen["state"], json!("blocked"), "{imports}: {chosen}");
             assert_names_the_step(&chosen["reason"]);

@@ -6,7 +6,10 @@
 //! - `move`: the managed block goes into `CLAUDE.md` through the generation writer, the text a
 //!   person wrote in `AGENTS.md` goes below it ([`Kind::Guidance`]), and the text a person wrote in
 //!   `AGENTS.local.md` goes into `CLAUDE.local.md` together with its one `.gitignore` line
-//!   ([`Kind::Local`]). A personal file MoAI generated holds nothing to copy.
+//!   ([`Kind::Local`]). A personal file MoAI generated holds nothing to copy. Where a CLAUDE file
+//!   imports an original (SPEC-20261201-agents-only-move, `imports`), a text its CLAUDE file
+//!   already holds whole is not copied again and, last of all, the lines that hold only such
+//!   imports are removed.
 //! - `leave`: nothing is written; Claude Code keeps reading `AGENTS.md`.
 //! - `remove-originals`: once the text is whole in the CLAUDE files, the two originals are deleted,
 //!   all or none, and their bytes stay in the receipt (`originals`).
@@ -19,13 +22,25 @@
 //! touching it, while the other parts still go back. A receipt that an earlier build wrote for the
 //! retired pick `import` holds a part `import-line`, which the revert still undoes.
 //!
-//! A project is offered `move` and `leave` while the text of an original is not yet in its CLAUDE
-//! file. Once `CLAUDE.md` already holds the text of `AGENTS.md` (a merged block or pasted by hand)
-//! and nothing of `AGENTS.local.md` is left to move, it is offered `remove-originals` alone, or
-//! nothing when a text is not whole in its CLAUDE file or a CLAUDE file imports `AGENTS.md`.
+//! A project is offered `move` and `leave` while a CLAUDE file imports an original, or while the
+//! text of an original is not yet in its CLAUDE file. Once no CLAUDE file imports one, `CLAUDE.md`
+//! already holds the text of `AGENTS.md` (a merged block or pasted by hand) and nothing of
+//! `AGENTS.local.md` is left to move, it is offered `remove-originals` alone, or nothing when a
+//! text is not whole in its CLAUDE file or a CLAUDE file still names `@AGENTS.md`.
+//!
+//! While the root `CLAUDE.md` is a Go-generation instruction file the update preview asks nothing
+//! here (the `claude-md` step decides about that file), and the direct commands get at most one
+//! pick: `remove-originals` when its plan is ready, else `move` while a CLAUDE file imports an
+//! original; every other pick is held. That `move` runs no generation writer and writes no managed
+//! block, which would end the proof that the file is a Go-generation one: it copies the two texts
+//! and removes the import lines, and it is blocked while `AGENTS.md` holds MoAI's managed section,
+//! whose text would then load nowhere.
+//!
+//! The revert of a `move` that removed import lines is refused, writing nothing, while an original
+//! one of those lines would import again is missing; it names the removal receipt to revert first.
 
 use super::{
-    find_guidance, held_by_claude_md, hidden_files_warning_except, imports_agents_md,
+    find_guidance, held_by_claude_md, hidden_files_warning_except, imports, imports_agents_md,
     merge_confirmed, new_receipt_dir_named, originals, preview_of, read_checked, receipts_dir,
     revert_for, revert_legacy_import, write_private, Found, Kind, Result, GUIDANCE_TARGET,
     HELD_BY_CLAUDE_MD, LEGACY_TARGET, LOCAL, TARGET,
@@ -44,7 +59,16 @@ pub const RECEIPT_PREFIX: &str = "agents-pick-";
 const MOVE_EFFECT: &str = "write the managed section into CLAUDE.md, copy the text you wrote in \
      AGENTS.md below it and the text you wrote in AGENTS.local.md into CLAUDE.local.md; AGENTS.md \
      and AGENTS.local.md stay unchanged unless you pick remove-originals after the move, the one \
-     way they are deleted";
+     way they are deleted. Where a CLAUDE file imports one of them, a text its CLAUDE file already \
+     holds whole is not copied again, and the lines that hold only such imports are removed after \
+     the text is in place (the preview lists each file and line)";
+/// What `move` does beside a Go-generation `CLAUDE.md`.
+const GO_MOVE_EFFECT: &str = "copy the text you wrote in AGENTS.md into CLAUDE.md and the text \
+     you wrote in AGENTS.local.md into CLAUDE.local.md, each only when its CLAUDE file does not \
+     hold it whole, then remove the lines that hold only imports of them (the preview lists each \
+     file and line); no managed section is written and no generation runs, so the claude-md step \
+     still asks about CLAUDE.md, and both originals stay unchanged unless you pick \
+     remove-originals after the move, the one way they are deleted";
 const REMOVE_EFFECT: &str = "delete the original AGENTS.md and AGENTS.local.md, whose text is \
      already in CLAUDE.md and CLAUDE.local.md; all or none are deleted, their bytes and modes stay \
      in the receipt of this pick and agents-merge-revert writes them back; a tracked AGENTS.md \
@@ -140,20 +164,39 @@ struct State {
     has_local: bool,
     guidance: Option<Value>,
     local: Option<Value>,
+    /// What the CLAUDE files import of the originals.
+    imports: imports::Survey,
+    /// For each CLAUDE file a text merge would write, the bytes it would hold.
+    merged: Vec<(&'static str, Vec<u8>)>,
 }
 
 impl State {
     fn read(root: &Path) -> Result<State> {
         let has_agents = exists(root, LEGACY_TARGET);
         let has_local = exists(root, LOCAL);
-        // `offer` has asked about a Go-generation `CLAUDE.md` before it reads the state.
-        let plan = |kind, wanted: bool| wanted.then(|| preview_of(kind, root, false)).transpose();
+        let imports = imports::Survey::read(root);
+        let past_import = imports.importing();
+        let mut merged = Vec::new();
+        // `offer` reads the state of a project with a Go-generation `CLAUDE.md` only for its
+        // `move`, which takes these plans, so none of them is held.
+        let mut plan = |kind: Kind, wanted: bool| -> Result<Option<Value>> {
+            if !wanted {
+                return Ok(None);
+            }
+            let (plan, after) = preview_of(kind, root, false, past_import)?;
+            merged.extend(after.map(|bytes| (kind.target(), bytes)));
+            Ok(Some(plan))
+        };
+        let guidance = plan(Kind::Guidance, has_agents)?;
+        let local = plan(Kind::Local, has_local)?;
         Ok(State {
             root: root.to_path_buf(),
             has_agents,
             has_local,
-            guidance: plan(Kind::Guidance, has_agents)?,
-            local: plan(Kind::Local, has_local)?,
+            guidance,
+            local,
+            imports,
+            merged,
         })
     }
 
@@ -166,6 +209,10 @@ impl State {
     /// (an earlier generation merged personal text into `AGENTS.md`): the offer to delete the
     /// originals asks [`originals::plan`], which reads the CLAUDE files themselves.
     fn settled(&self) -> Option<String> {
+        // An import of an original is work for `move`, whatever the texts say.
+        if self.imports.importing() {
+            return None;
+        }
         let claude = text_of(&self.root, GUIDANCE_TARGET);
         if claude.as_deref().is_some_and(imports_agents_md) {
             return Some("CLAUDE.md already imports AGENTS.md".into());
@@ -213,6 +260,7 @@ impl State {
 /// One pick as the preview shows it.
 struct Candidate {
     pick: Pick,
+    effect: &'static str,
     blocked: Vec<Value>,
     plan_digest: String,
     writes: Vec<String>,
@@ -237,7 +285,7 @@ impl Candidate {
             "recommended": self.pick == Pick::Move,
             "state": self.state(),
             "blocked": self.blocked,
-            "effect": self.pick.effect(),
+            "effect": self.effect,
             "plan_digest": self.plan_digest,
             "writes": self.writes,
             "deletes": self.deletes,
@@ -255,10 +303,16 @@ const PERSONAL_TEXT: &str = "personal-text";
 /// ever undone.
 const LEGACY_IMPORT_PART: &str = "import-line";
 
-/// `move` or `leave` as the preview shows it; `remove-originals` has its own [`removal_candidate`].
-fn candidate(st: &State, request: &GenerationRequest, pick: Pick) -> Result<Candidate> {
+/// `move` or `leave` as the preview shows it; `remove-originals` has its own [`removal_choice`].
+/// `request` is `None` for the `move` beside a Go-generation `CLAUDE.md`, which plans nothing with
+/// the generation writer.
+fn candidate(st: &State, request: Option<&GenerationRequest>, pick: Pick) -> Result<Candidate> {
     let mut c = Candidate {
         pick,
+        effect: match request {
+            Some(_) => pick.effect(),
+            None => GO_MOVE_EFFECT,
+        },
         blocked: Vec::new(),
         plan_digest: String::new(),
         writes: Vec::new(),
@@ -272,16 +326,26 @@ fn candidate(st: &State, request: &GenerationRequest, pick: Pick) -> Result<Cand
             bound.push(plan["plan_digest"].clone());
         }
     } else {
-        block_part(st, request, &mut c, &mut bound);
+        if let Some(request) = request {
+            block_part(st, request, &mut c, &mut bound);
+        }
         if st.has_agents {
-            engine_part(AGENTS_TEXT, &st.guidance, &mut c, &mut bound);
+            let unwritten = request.is_none().then(|| unwritten_section(&st.root));
+            match unwritten.flatten() {
+                // No text part then: its note about the section says the generation writes it.
+                Some(reason) => c.blocked.push(reason),
+                None => engine_part(AGENTS_TEXT, &st.guidance, &mut c, &mut bound),
+            }
         }
         if st.has_local {
             engine_part(PERSONAL_TEXT, &st.local, &mut c, &mut bound);
         }
+        import_part(st, &mut c, &mut bound)?;
     }
     let mut seen = std::collections::HashSet::new();
     c.writes.retain(|w| seen.insert(w.clone()));
+    let mut seen = std::collections::HashSet::new();
+    c.warnings.retain(|w| seen.insert(w.clone()));
     c.plan_digest = digest_of(&json!({
         "pick": pick.id(),
         "project": st.root.display().to_string(),
@@ -289,6 +353,20 @@ fn candidate(st: &State, request: &GenerationRequest, pick: Pick) -> Result<Cand
         "bound": bound,
     }))?;
     Ok(c)
+}
+
+/// Why a `move` that writes no managed section is blocked by the one in `AGENTS.md`: once its
+/// import is gone, that text would load nowhere.
+fn unwritten_section(root: &Path) -> Option<Value> {
+    let bytes = read_checked(root, LEGACY_TARGET).ok()??;
+    let (begin, _) = crate::agents::markers(crate::agents::AGENTS_SECTION, "html");
+    String::from_utf8_lossy(&bytes).contains(&begin).then(|| {
+        json!({"part": AGENTS_TEXT, "reason": format!(
+            "{LEGACY_TARGET} holds MoAI's managed section, and a move beside a Go-generation \
+             {GUIDANCE_TARGET} writes no managed section, so that text would load nowhere; take \
+             the section out of that file and preview again"
+        )})
+    })
 }
 
 /// The generation writer's part: the plan of the whole generation request with the pick in it.
@@ -377,6 +455,38 @@ fn engine_part(name: &str, plan: &Option<Value>, c: &mut Candidate, bound: &mut 
     bound.push(plan["plan_digest"].clone());
 }
 
+/// What `move` says about the imports of the originals: an original that imports one blocks it in
+/// every project; where a CLAUDE file imports one, the part lists the lines to remove and
+/// everything that keeps them.
+fn import_part(st: &State, c: &mut Candidate, bound: &mut Vec<Value>) -> Result<()> {
+    let block = |reason: String| json!({"part": imports::PART, "reason": reason});
+    c.blocked
+        .extend(imports::nested(&st.root).into_iter().map(block));
+    if !st.imports.importing() {
+        return Ok(());
+    }
+    let preview = st.imports.preview(&st.root, &st.merged);
+    c.blocked.extend(preview.blocked.into_iter().map(block));
+    c.warnings.extend(preview.warnings);
+    c.writes.extend(preview.writes);
+    let files = serde_json::to_value(&preview.files).map_err(|_| "encode failed")?;
+    c.parts.push(json!({"part": imports::PART, "files": files}));
+    bound.push(files);
+    Ok(())
+}
+
+/// The lines the confirmed preview of `move` removes; `None` when no CLAUDE file imports an
+/// original.
+fn removals_of(planned: &Value) -> Result<Option<Vec<imports::Removal>>> {
+    planned["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["part"] == imports::PART)
+        .map(|p| serde_json::from_value(p["files"].clone()).map_err(|_| "decode failed".into()))
+        .transpose()
+}
+
 /// The `remove-originals` choice of the preview, from a plan that found every text in its CLAUDE
 /// file.
 fn removal_choice(root: &Path, plan: &originals::Plan) -> Result<Value> {
@@ -394,15 +504,65 @@ fn removal_choice(root: &Path, plan: &originals::Plan) -> Result<Value> {
     }))
 }
 
+/// The offer of `remove-originals` alone, from a plan that found every text in its CLAUDE file.
+fn originals_offer(root: &Path, plan: &originals::Plan, hidden: Vec<String>) -> Result<Value> {
+    let choice = removal_choice(root, plan)?;
+    Ok(json!({
+        "project": root.display().to_string(),
+        "offer": "originals",
+        "reason": "the text of the originals is in the CLAUDE files; remove-originals \
+                   deletes AGENTS.md and AGENTS.local.md and keeps their bytes in the \
+                   receipt",
+        "warnings": hidden.into_iter().chain(plan.warnings.iter().cloned()).collect::<Vec<_>>(),
+        "choices": [choice],
+    }))
+}
+
+/// The answer for a pick that is held beside a Go-generation `CLAUDE.md`.
+fn held_offer(root: &Path, warnings: &[String]) -> Value {
+    json!({
+        "project": root.display().to_string(),
+        "offer": "claude-md",
+        "reason": HELD_BY_CLAUDE_MD,
+        "warnings": warnings,
+        "choices": [],
+    })
+}
+
+/// The offer beside a Go-generation `CLAUDE.md`, which only the direct commands ask for
+/// (SPEC-20261201-agents-only-move REQ-9): `remove-originals` alone when its plan is ready, else
+/// `move` alone while a CLAUDE file imports an original, else the held answer. `beside_go` marks
+/// an offer of a pick: every other pick stays held. No generation request is needed.
+fn offer_beside_go_file(root: &Path, hidden: Vec<String>) -> Result<Value> {
+    let mut offered = if let originals::Planned::Ready(plan) = originals::plan(root) {
+        originals_offer(root, &plan, hidden)?
+    } else if imports::Survey::read(root).importing() {
+        let st = State::read(root)?;
+        let choice = candidate(&st, None, Pick::Move)?.to_json();
+        json!({
+            "project": root.display().to_string(),
+            "offer": "picks",
+            "reason": "a CLAUDE file imports an original; pick move",
+            "warnings": hidden.into_iter().chain(st.shadow_warnings()).collect::<Vec<_>>(),
+            "choices": [choice],
+        })
+    } else {
+        return Ok(held_offer(root, &hidden));
+    };
+    offered["beside_go"] = json!(true);
+    Ok(offered)
+}
+
 /// The preview of the picks of a project. Writes nothing. `request` builds the generation request
 /// the writer plans with; it is called only when `move` and `leave` are offered.
 ///
 /// `offer` is `claude-md` (the root `CLAUDE.md` is a Go-generation instruction file, which the
-/// `claude-md` step of the update preview decides about), `none` (no `AGENTS.md` and no
-/// `AGENTS.local.md`), `settled` (nothing left to pick), `unavailable` (the request cannot be
-/// built, so the writer cannot be planned), `originals` (the text is in the CLAUDE files;
-/// `choices` holds `remove-originals` alone) or `picks`, which carries `choices` in the order
-/// `move`, `leave` and the shadow `warnings`.
+/// `claude-md` step of the update preview decides about, and no pick is open beside it), `none`
+/// (no `AGENTS.md` and no `AGENTS.local.md`), `settled` (nothing left to pick), `unavailable` (the
+/// request cannot be built, so the writer cannot be planned), `originals` (the text is in the
+/// CLAUDE files; `choices` holds `remove-originals` alone) or `picks`, which carries `choices` in
+/// the order `move`, `leave` and the shadow `warnings`. Beside a Go-generation file `picks` holds
+/// `move` alone (see [`offer_beside_go_file`]); the update preview does not ask then.
 pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -> Result<Value> {
     let project = root.display().to_string();
     // The first CLAUDE file of the project hides `AGENTS.md` and `.claude/AGENTS.md` from Claude
@@ -419,9 +579,9 @@ pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -
             "choices": [],
         }))
     };
-    // Before anything reads the files: an import line of that file is no finished pick.
+    // Asked first: beside a Go-generation file the rules below do not apply.
     if held_by_claude_md(root) {
-        return other("claude-md", HELD_BY_CLAUDE_MD);
+        return offer_beside_go_file(root, hidden);
     }
     if !exists(root, LEGACY_TARGET) && !exists(root, LOCAL) {
         return other(
@@ -434,18 +594,7 @@ pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -
         // Nothing is left to move. The originals may go when every text of theirs is whole in its
         // CLAUDE file; otherwise nothing is offered.
         return match originals::plan(root) {
-            originals::Planned::Ready(plan) => {
-                let choice = removal_choice(root, &plan)?;
-                Ok(json!({
-                    "project": project,
-                    "offer": "originals",
-                    "reason": "the text of the originals is in the CLAUDE files; remove-originals \
-                               deletes AGENTS.md and AGENTS.local.md and keeps their bytes in the \
-                               receipt",
-                    "warnings": hidden.into_iter().chain(plan.warnings.iter().cloned()).collect::<Vec<_>>(),
-                    "choices": [choice],
-                }))
-            }
+            originals::Planned::Ready(plan) => originals_offer(root, &plan, hidden),
             originals::Planned::Refused(_) => other("settled", &reason),
         };
     }
@@ -455,7 +604,7 @@ pub fn offer(root: &Path, request: impl FnOnce() -> Result<GenerationRequest>) -
     };
     let choices: Vec<Value> = [Pick::Move, Pick::Leave]
         .into_iter()
-        .map(|p| candidate(&st, &request, p).map(|c| c.to_json()))
+        .map(|p| candidate(&st, Some(&request), p).map(|c| c.to_json()))
         .collect::<Result<_>>()?;
     Ok(json!({
         "project": project,
@@ -473,7 +622,16 @@ fn plan_with(
     pick: Pick,
     request: impl FnOnce() -> Result<GenerationRequest>,
 ) -> Result<Value> {
-    let offered = offer(root, request)?;
+    let mut offered = offer(root, request)?;
+    // Beside a Go-generation file every pick that is not offered keeps the held answer.
+    let open = offered["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|c| c["id"] == pick.id());
+    if offered["beside_go"] == true && !open {
+        offered = held_offer(root, &[]);
+    }
     let none = |state: &str, reason: &Value| -> Result<Value> {
         Ok(json!({
             "project": offered["project"],
@@ -548,9 +706,14 @@ struct PartRecord {
     /// The originals a `remove-originals` part deleted, in the order it deleted them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<originals::FileRecord>,
-    /// The `.gitignore` line a `remove-originals` part added.
+    /// The `.gitignore` line a `remove-originals` or an `import-lines` part added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ignore: Option<originals::IgnoreRecord>,
+    /// The files an `import-lines` part removed lines from, in the order it wrote them.
+    // @cc:careful a build without this field reverts such a receipt without putting the lines
+    // back: it reads the unknown part as one with no receipts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    imports: Vec<imports::FileRecord>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -613,15 +776,23 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
     }
     let pick = Pick::parse(pick)?;
     let root = fs::canonicalize(project).map_err(|_| crate::contract::PROJECT_PATH_UNAVAILABLE)?;
+    // Asked once, before the first part writes: the text a move copies into `CLAUDE.md` may hold
+    // a marker that proof reads. A move beside a Go-generation file runs no generation writer, so
+    // no request is built for it (SPEC-20261201-agents-only-move REQ-10).
+    let go_file = held_by_claude_md(&root);
+    let request = (!go_file).then(|| crate::project_update::rebuilt_request(&root));
+    let planned = plan_with(&root, pick, || {
+        request
+            .clone()
+            .unwrap_or_else(|| Err("no generation request was built".into()))
+    })?;
     // Asked before the digest, so a digest of an earlier preview gets the same answer.
-    if held_by_claude_md(&root) {
+    if planned["offer"] == "claude-md" {
         return Err(format!(
             "the pick {} is refused: {HELD_BY_CLAUDE_MD}; nothing was written",
             pick.id()
         ));
     }
-    let request = crate::project_update::rebuilt_request(&root);
-    let planned = plan_with(&root, pick, || request.clone())?;
     if planned["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan; re-preview required".into());
     }
@@ -647,11 +818,11 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
             "warnings": planned["shadow_warnings"],
         }));
     }
-    // `remove-originals` plans nothing with the generation writer.
-    let request = if pick == Pick::RemoveOriginals {
-        None
-    } else {
-        Some(request?)
+    // `remove-originals` plans nothing with the generation writer, and neither does a move beside
+    // a Go-generation file: no request.
+    let request = match request {
+        Some(request) if pick == Pick::Move => Some(request?),
+        _ => None,
     };
     // SPEC-20261127-home-write-check REQ-32: the pick receipt below is the first change, so a
     // switched receipt store is asked about here when the block part of `run_parts` would write
@@ -683,18 +854,8 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
     let mut writes: Vec<String> = Vec::new();
     let mut deletes: Vec<String> = Vec::new();
     let mut parts_out: Vec<Value> = Vec::new();
-    let outcome = match &request {
-        Some(request) => run_parts(
-            &root,
-            pick,
-            request,
-            permission,
-            &mut receipt,
-            &dir,
-            &mut writes,
-            &mut parts_out,
-        ),
-        None => run_removal(
+    let outcome = if pick == Pick::RemoveOriginals {
+        run_removal(
             &root,
             plan_digest,
             &mut receipt,
@@ -703,7 +864,21 @@ pub fn apply(project: &Path, pick: &str, plan_digest: &str, permission: &str) ->
             &mut deletes,
             &mut parts_out,
             &mut |_| Ok(()),
-        ),
+        )
+    } else {
+        removals_of(&planned).and_then(|removals| {
+            run_parts(
+                &root,
+                pick,
+                request.as_ref(),
+                removals.as_deref(),
+                permission,
+                &mut receipt,
+                &dir,
+                &mut writes,
+                &mut parts_out,
+            )
+        })
     };
     if let Err(e) = outcome {
         return Err(fail_with_rollback(&root, &dir, &mut receipt, e, permission));
@@ -756,8 +931,9 @@ fn fail_with_rollback(
         }
         return message;
     }
+    // A rollback puts back the bytes from before the pick whatever they import.
     let rolled = match saved {
-        Ok(()) => revert(root, &id, permission),
+        Ok(()) => undo(root, &id, permission, false),
         Err(se) => Err(format!("receipt not recorded: {se}")),
     };
     match rolled {
@@ -786,51 +962,58 @@ fn fail_with_rollback(
     }
 }
 
-/// The parts of a `move`, each from a plan made now. A part that fails after
-/// another has written leaves the receipt to say what to undo.
+/// The parts of a `move`, each from a plan made now; the import lines of the confirmed preview
+/// (`removals`) go last. A part that fails after another has written leaves the receipt to say
+/// what to undo.
 #[allow(clippy::too_many_arguments)]
 fn run_parts(
     root: &Path,
     pick: Pick,
-    request: &GenerationRequest,
+    request: Option<&GenerationRequest>,
+    removals: Option<&[imports::Removal]>,
     permission: &str,
     receipt: &mut PickReceipt,
     dir: &Path,
     writes: &mut Vec<String>,
     parts_out: &mut Vec<Value>,
 ) -> Result<()> {
-    // 1. The managed block, through the generation writer with the pick in its request.
-    let mut picked = request.clone();
-    picked.picks = vec![pick.id().to_string()];
-    let _carried = crate::agents::CarriedByPicks::hold();
-    let plan = generation::generation_plan(root, picked)?;
-    if let Some(f) = plan.files.iter().find(|f| f.action == "conflict") {
-        return Err(format!(
-            "failed at {BLOCK}: conflict in {}: {}",
-            f.path,
-            f.detail.as_deref().unwrap_or("review required")
-        ));
-    }
-    if plan.files.iter().any(|f| f.action != "unchanged") {
-        let out = generation::generation_apply(root, plan.clone(), &plan.plan_digest, permission)
-            .map_err(|e| format!("failed at {BLOCK}: {e}"))?;
-        let written: Vec<String> = paths_of(&out["files_created"])
-            .chain(paths_of(&out["files_merged"]))
-            .collect();
-        let receipts: Vec<String> = ["agents_receipt", "receipt"]
-            .iter()
-            .filter_map(|k| out[*k].as_str().map(String::from))
-            .collect();
-        writes.append(&mut written.clone());
-        receipt.parts.push(PartRecord {
-            part: BLOCK.into(),
-            receipts: receipts.clone(),
-            ..PartRecord::default()
-        });
-        save(dir, receipt)?;
-        parts_out.push(json!({"part": BLOCK, "writes": written, "receipts": receipts}));
+    // 1. The managed block, through the generation writer with the pick in its request. No
+    // request: the move beside a Go-generation file, which writes no block.
+    if let Some(request) = request {
+        let mut picked = request.clone();
+        picked.picks = vec![pick.id().to_string()];
+        let _carried = crate::agents::CarriedByPicks::hold();
+        let plan = generation::generation_plan(root, picked)?;
+        if let Some(f) = plan.files.iter().find(|f| f.action == "conflict") {
+            return Err(format!(
+                "failed at {BLOCK}: conflict in {}: {}",
+                f.path,
+                f.detail.as_deref().unwrap_or("review required")
+            ));
+        }
+        if plan.files.iter().any(|f| f.action != "unchanged") {
+            let out =
+                generation::generation_apply(root, plan.clone(), &plan.plan_digest, permission)
+                    .map_err(|e| format!("failed at {BLOCK}: {e}"))?;
+            let written: Vec<String> = paths_of(&out["files_created"])
+                .chain(paths_of(&out["files_merged"]))
+                .collect();
+            let receipts: Vec<String> = ["agents_receipt", "receipt"]
+                .iter()
+                .filter_map(|k| out[*k].as_str().map(String::from))
+                .collect();
+            writes.append(&mut written.clone());
+            receipt.parts.push(PartRecord {
+                part: BLOCK.into(),
+                receipts: receipts.clone(),
+                ..PartRecord::default()
+            });
+            save(dir, receipt)?;
+            parts_out.push(json!({"part": BLOCK, "writes": written, "receipts": receipts}));
+        }
     }
     // 2. and 3. The text merges, each from a plan made after the part before it wrote.
+    let past_import = removals.is_some();
     let merges: &[(Kind, &str, &str)] = &[
         (Kind::Guidance, AGENTS_TEXT, LEGACY_TARGET),
         (Kind::Local, PERSONAL_TEXT, LOCAL),
@@ -839,7 +1022,8 @@ fn run_parts(
         if !exists(root, source) {
             continue;
         }
-        let plan = preview_of(*kind, root, false).map_err(|e| format!("failed at {name}: {e}"))?;
+        let (plan, _) = preview_of(*kind, root, false, past_import)
+            .map_err(|e| format!("failed at {name}: {e}"))?;
         match plan["action"].as_str() {
             Some("merge") => {}
             Some("none" | "unchanged") => continue,
@@ -853,7 +1037,7 @@ fn run_parts(
         let digest = plan["plan_digest"].as_str().unwrap_or_default();
         // The token of a plan that warns about a first CLAUDE file is never passed here: the
         // block is written first, so a plan that still carries one is refused.
-        let out = merge_confirmed(*kind, root, digest, permission, None)
+        let out = merge_confirmed(*kind, root, digest, permission, None, past_import)
             .map_err(|e| format!("failed at {name}: {e}"))?;
         let Some(engine_receipt) = out["receipt"].as_str() else {
             continue;
@@ -868,6 +1052,23 @@ fn run_parts(
         save(dir, receipt)?;
         parts_out.push(json!({"part": name, "writes": written, "receipts": [engine_receipt]}));
     }
+    // 4. The import lines, last: until here an interrupted pick loads a text twice, never less.
+    let Some(removals) = removals else {
+        return Ok(());
+    };
+    let failed = |e: String| format!("failed at {}: {e}", imports::PART);
+    let (records, ignore, staged) = imports::stage(root, dir, removals).map_err(failed)?;
+    // The receipt names the files and keeps their copies before the first line is removed.
+    receipt.parts.push(PartRecord {
+        part: imports::PART.into(),
+        imports: records,
+        ignore,
+        ..PartRecord::default()
+    });
+    save(dir, receipt)?;
+    let written = imports::commit(root, &staged).map_err(failed)?;
+    writes.extend(written.clone());
+    parts_out.push(json!({"part": imports::PART, "writes": written}));
     Ok(())
 }
 
@@ -915,9 +1116,79 @@ fn run_removal(
     Ok(())
 }
 
+/// The removal receipts that still hold one of `names`, oldest first.
+fn removal_receipts(root: &Path, names: &[&str]) -> Vec<String> {
+    let mut found: Vec<String> = fs::read_dir(receipts_dir(root))
+        .into_iter()
+        .flatten()
+        .flatten()
+        // A folder only: a link in the receipt store is not followed.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let id = entry.file_name().into_string().ok()?;
+            if !id.starts_with(RECEIPT_PREFIX) {
+                return None;
+            }
+            let bytes = crate::claude::read_existing(&entry.path().join("receipt.json")).ok()??;
+            let receipt: PickReceipt = serde_json::from_slice(&bytes).ok()?;
+            let open = matches!(receipt.status.as_str(), "applied" | "partial" | "pending");
+            let holds = receipt.parts.iter().any(|p| {
+                p.part == originals::PART
+                    && !p.reverted
+                    && p.files.iter().any(|f| names.contains(&f.path()))
+            });
+            (open && holds).then_some(id)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Refuses the revert of `receipt` while a line it would restore imports an original that is
+/// missing (SPEC-20261201-agents-only-move REQ-7). Writes nothing.
+fn refuse_a_dangling_import(root: &Path, receipt: &PickReceipt) -> Result<()> {
+    let missing: Vec<(String, &str)> = receipt
+        .parts
+        .iter()
+        .filter(|p| p.part == imports::PART && !p.reverted)
+        .flat_map(|p| imports::missing(root, &p.imports))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = missing.iter().map(|m| m.1).collect();
+    let lines: Vec<String> = missing
+        .iter()
+        .map(|(path, name)| format!("{path} would import {name}, which is missing"))
+        .collect();
+    let first = removal_receipts(root, &names);
+    let next = if first.is_empty() {
+        "put the missing file back first".to_string()
+    } else {
+        format!(
+            "revert the removal receipt {} first (agents-merge-revert --receipt <id>)",
+            first.join(", ")
+        )
+    };
+    Err(format!(
+        "the revert is refused: {}; {next}; nothing was written",
+        lines.join("; ")
+    ))
+}
+
 /// Undoes one pick: the parts in the reverse order of the apply. A file that changed after the
 /// apply is named under `kept` and left as it is; the other parts still go back.
 pub fn revert(project: &Path, receipt_id: &str, permission: &str) -> Result<Value> {
+    undo(project, receipt_id, permission, true)
+}
+
+/// [`revert`]; `keep_imports_whole` is `false` for the rollback of a failed apply.
+fn undo(
+    project: &Path,
+    receipt_id: &str,
+    permission: &str,
+    keep_imports_whole: bool,
+) -> Result<Value> {
     if !crate::contract::permission_reference_ok(permission) {
         return Err("a permission reference is required; nothing was written".into());
     }
@@ -950,9 +1221,20 @@ pub fn revert(project: &Path, receipt_id: &str, permission: &str) -> Result<Valu
         }
         _ => return Err("that apply wrote nothing; there is nothing to undo".into()),
     }
+    if keep_imports_whole {
+        refuse_a_dangling_import(&root, &receipt)?;
+    }
     let mut writes: Vec<String> = Vec::new();
     let mut kept: Vec<Value> = Vec::new();
     for part in receipt.parts.iter_mut().rev().filter(|p| !p.reverted) {
+        if part.part == imports::PART {
+            let (written, not_restored) =
+                imports::revert(&root, &dir, receipt_id, &part.imports, part.ignore.as_ref());
+            writes.extend(written);
+            kept.extend(not_restored);
+            part.reverted = true;
+            continue;
+        }
         if part.part == originals::PART {
             let (written, not_restored) =
                 originals::revert(&root, &dir, receipt_id, &part.files, part.ignore.as_ref());
