@@ -16,7 +16,6 @@ use std::{
 
 const BIN: &str = crate::common::MOAI_BIN;
 const BUILD: &str = moai_cli::BUILD_VERSION;
-const MANIFEST: &str = ".moai-cli/manifests/generation.json";
 const SENTENCE: &str = "This project's MoAI files were applied by an older moai than the one \
                         installed now; tell the user to run `/moai update`.";
 /// The value an apply of an earlier build recorded: the package version.
@@ -73,16 +72,21 @@ fn project() -> (tempfile::TempDir, PathBuf) {
     git(&root, &["add", ".gitignore"]);
     git(&root, &["commit", "-q", "-m", "init"]);
     fs::create_dir_all(root.join("skills/moai/workflows")).unwrap();
-    fs::create_dir_all(root.join(".moai-cli")).unwrap();
+    fs::create_dir_all(root.join(moai_cli::PROJECT_STATE_DIR)).unwrap();
     let profile = json!({"schema_version": 2, "project_id": "demo", "purpose": "Build a small editor",
         "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
         "interview_revision": "rc1-fixture-1"});
     fs::write(
-        root.join(".moai-cli/project.yaml"),
+        moai_cli::state_root::path(&root, "project.yaml"),
         serde_json::to_vec_pretty(&profile).unwrap(),
     )
     .unwrap();
     (dir, root)
+}
+
+/// The generation manifest, relative to the project, as a plan names it.
+fn manifest_rel(root: &Path) -> String {
+    moai_cli::state_root::rel(root, "manifests/generation.json")
 }
 
 fn plan(root: &Path, language: &str) -> Value {
@@ -122,12 +126,13 @@ fn applied_project() -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
-fn manifest_action(plan: &Value) -> String {
+fn manifest_action(root: &Path, plan: &Value) -> String {
+    let manifest = json!(manifest_rel(root));
     plan["files"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|f| f["path"] == json!(MANIFEST))
+        .find(|f| f["path"] == manifest)
         .unwrap_or_else(|| panic!("no manifest row: {plan}"))["action"]
         .as_str()
         .unwrap()
@@ -135,13 +140,14 @@ fn manifest_action(plan: &Value) -> String {
 }
 
 fn recorded(root: &Path) -> String {
-    let m: Value = serde_json::from_slice(&fs::read(root.join(MANIFEST)).unwrap()).unwrap();
+    let path = root.join(manifest_rel(root));
+    let m: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     m["generator_version"].as_str().unwrap().to_string()
 }
 
 /// Replaces the recorded value and keeps every other byte of the manifest.
 fn record(root: &Path, value: &str) {
-    let path = root.join(MANIFEST);
+    let path = root.join(manifest_rel(root));
     let text = fs::read_to_string(&path).unwrap();
     let line = |v: &str| format!("\"generator_version\": \"{v}\"");
     let from = line(&recorded(root));
@@ -226,7 +232,7 @@ fn a_current_missing_or_unreadable_record_adds_no_line() {
 
     // Each case below holds an older record that must not be read.
     record(&root, OLDER_BUILD);
-    let path = root.join(MANIFEST);
+    let path = root.join(manifest_rel(&root));
     let older = fs::read_to_string(&path).unwrap();
 
     fs::write(&path, "{ not json").unwrap();
@@ -254,18 +260,18 @@ fn a_current_missing_or_unreadable_record_adds_no_line() {
 fn an_apply_records_the_running_build_and_never_goes_back() {
     let (_d, root) = applied_project();
     assert_eq!(recorded(&root), BUILD);
-    assert_eq!(manifest_action(&plan(&root, "en")), "unchanged");
+    assert_eq!(manifest_action(&root, &plan(&root, "en")), "unchanged");
 
     record(&root, EARLIER_SCHEME);
     let again = plan(&root, "en");
-    assert_eq!(manifest_action(&again), "merge", "{again}");
+    assert_eq!(manifest_action(&root, &again), "merge", "{again}");
     apply(&root, &again);
     assert_eq!(recorded(&root), BUILD);
     assert_eq!(lines_for(&root, "startup"), 0);
 
     record(&root, NEWER_BUILD);
     let same = plan(&root, "en");
-    assert_eq!(manifest_action(&same), "unchanged", "{same}");
+    assert_eq!(manifest_action(&root, &same), "unchanged", "{same}");
     apply(&root, &same);
     assert_eq!(recorded(&root), NEWER_BUILD);
     // An apply that writes files keeps the newer record too.
