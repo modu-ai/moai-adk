@@ -1010,8 +1010,9 @@ fn a_plan_reports_a_stale_owned_entry_and_its_apply_drops_it() {
     assert!(generation_apply_cli(&root, &first).status.success());
     let manifest = root.path().join(".moai-cli/manifests/generation.json");
     let clean = fs::read_to_string(&manifest).unwrap();
-    let mut agents = agents_request("en", "none");
-    agents["workflow_reference"] = request["workflow_reference"].clone();
+    // The same reference as the one the manifest records, so a re-plan has nothing to change.
+    let agents = agents_request("en", "none");
+    assert!(clean.contains("\"workflow_reference\": \"skills/moai/workflows/\""));
     let plans = || -> [Value; 2] {
         [
             ok_result(&generation_plan_cli(&root, &request)),
@@ -1042,9 +1043,14 @@ fn a_plan_reports_a_stale_owned_entry_and_its_apply_drops_it() {
         // Only that entry left: the bytes are those of the manifest without it.
         assert_eq!(fs::read_to_string(&manifest).unwrap(), clean);
         assert!(!root.path().join("AGENTS.md").exists());
-        for plan in &plans() {
-            assert_eq!(manifest_action(plan), "unchanged");
-            assert_eq!(warnings_with(plan, "AGENTS.md"), 0, "{}", plan["warnings"]);
+        for (engine, plan) in ["generation", "agents"].iter().zip(plans()) {
+            assert_eq!(
+                manifest_action(&plan),
+                "unchanged",
+                "{engine} after apply {applying}: {:?}",
+                actions(&plan)
+            );
+            assert_eq!(warnings_with(&plan, "AGENTS.md"), 0, "{}", plan["warnings"]);
         }
     }
 }
