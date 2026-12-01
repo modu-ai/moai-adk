@@ -7,7 +7,9 @@
 //!
 //! What the entry does, in order: it reads standard input once (bounded); it looks for
 //! `.moai/project.yaml` in `CLAUDE_PROJECT_DIR`, else in the working folder, and without it
-//! stays silent; with it, bad input is recorded as one receipt line, and the two `PreToolUse`
+//! stays silent; with it, bad input is recorded as one receipt line (on a HOME the write check
+//! refuses, no line is written and the refusal goes to stderr:
+//! SPEC-20261201-home-receipt-write-check), and the two `PreToolUse`
 //! names also deny an input they cannot read: over the limit, not UTF-8, not JSON or not a JSON
 //! object (SPEC-20261126-hook-unreadable-input). Every path ends in exit 0; a call is refused
 //! only by a deny object on stdout, from a handler or from the entry for such an input. The entry

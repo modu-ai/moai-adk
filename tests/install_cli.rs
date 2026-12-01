@@ -380,6 +380,9 @@ fn install_receipt_self_match_and_stale() {
     assert_eq!(fs::read(&receipt_path).unwrap(), tampered, "no auto-update");
 }
 
+/// Turns an empty temporary HOME into one shape of a generation.
+type Shape<'a> = &'a dyn Fn(&TempHome);
+
 /// SPEC-20261201-home-receipt-write-check AC-3: on a HOME the write check refuses,
 /// `record_receipt` answers the refusal and changes nothing, neither under the HOME nor where a
 /// state folder that is a link leads.
@@ -401,7 +404,7 @@ fn a_refused_home_gets_no_installation_receipt() {
     let linked_state = |home: &TempHome| {
         std::os::unix::fs::symlink(target.path(), home.path().join(MOAI_DIR)).unwrap();
     };
-    let shapes: [(&str, &str, &dyn Fn(&TempHome)); 5] = [
+    let shapes: [(&str, &str, Shape); 5] = [
         ("go", "go", &TempHome::make_go_generation),
         ("mixed", "mixed", &TempHome::make_mixed_generation),
         (
