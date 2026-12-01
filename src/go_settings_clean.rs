@@ -11,8 +11,8 @@
 //! (`go-settings-plan`, `go-settings-apply`, `go-settings-revert`; the shape follows
 //! [`crate::go_hooks`]). `plansDirectory` and `subagentStatusLine` go; `statusLine` becomes a
 //! command that runs the Rust launcher by its direct path (`"$HOME/.moai/path/moai"
-//! statusline`, or `.moai-cli` for a HOME that keeps the earlier folder; not the PATH name
-//! `moai`, which a routing shim may send to the Go build). [`chosen_launcher`] picks it:
+//! statusline`; not the PATH name `moai`, which a routing shim may send to the Go build).
+//! [`chosen_launcher`] picks it:
 //! `path/moai` as the link an install makes into a version folder, then the earlier
 //! `path/moai-cli`. That write is planned only after one of them is shown to be the Rust build;
 //! when neither can be shown the plan is `held`, writes nothing and says what to check.

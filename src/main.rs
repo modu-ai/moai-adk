@@ -1044,7 +1044,7 @@ enum Command {
     /// `project-update-plan`. Use this command only when you hold both a home folder and a
     /// staged package.
     UpdatePlan {
-        /// User home root whose `.moai-cli` and host projections are inspected.
+        /// User home root whose `.moai` and host projections are inspected.
         home: PathBuf,
         /// Package directory carrying SKILL.md (staged new state).
         stage: PathBuf,
@@ -1069,7 +1069,7 @@ enum Command {
     ///
     /// Read-only recovery plan for UPDATE hosts left `pending` (04-C #2000; names P06 HOLD).
     RecoveryPlan {
-        /// User home root whose `.moai-cli` host receipts and projections are read.
+        /// User home root whose `.moai` host receipts and projections are read.
         home: PathBuf,
     },
     /// Revert one update's changes on pending hosts
