@@ -1,6 +1,6 @@
 ---
 title: 工作原理
-description: `/moai` 的路由、基础代理，以及卡片、SPEC 与证据如何衔接。
+description: "`/moai` 的路由、基础代理，以及卡片、SPEC 与证据如何衔接。"
 sidebar:
   order: 1
 source_blob: "b465b1c71c6d8bbc9508d82b0288de492df68aec"
