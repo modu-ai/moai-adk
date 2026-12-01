@@ -198,13 +198,29 @@ const RESOLVER_CALLS: [(&str, &str); 35] = [
 /// `RESOLVER_CALLS` does not hold, and one entry for each module that re-exports such a function
 /// under its name (D-1, D-2 of SPEC-20261201-home-scan-misses). Only the later rules count their
 /// uses, so the judgements of the earlier and the newer rules do not read this list.
-const LATER_RESOLVER_CALLS: [(&str, &str); 9] = [
+const LATER_RESOLVER_CALLS: [(&str, &str); 25] = [
     ("src/apply.rs", "receipt_path"),
     ("src/claim.rs", "journal_root"),
+    ("src/home_layout.rs", "rust_path"),
     ("src/home_layout.rs", "rust_path_in"),
     ("src/home_root.rs", "backup_root"),
+    ("src/home_workdir.rs", "go_worktrees_root"),
+    ("src/home_workdir.rs", "projects_root"),
+    ("src/home_workdir.rs", "reports_dir"),
+    ("src/home_workdir.rs", "reports_root"),
+    ("src/home_workdir.rs", "root"),
+    ("src/home_workdir.rs", "service_dir"),
+    ("src/home_workdir.rs", "worktrees_root"),
+    ("src/key_vault.rs", "entry_path"),
+    ("src/key_vault.rs", "master_path"),
+    ("src/key_vault.rs", "scope_dir"),
     ("src/key_vault.rs", "vault_dir"),
+    ("src/layout.rs", "default_home_root"),
     ("src/layout.rs", "default_home_root_in"),
+    ("src/layout.rs", "switched_dir"),
+    ("src/layout.rs", "switched_dir_checked"),
+    ("src/layout.rs", "switched_dir_in"),
+    ("src/layout.rs", "switched_dir_of_id"),
     ("src/ledger/location.rs", "ledger_path"),
     // `pub use location::ledger_path` of `src/ledger/mod.rs`.
     ("src/ledger/mod.rs", "ledger_path"),
@@ -3350,11 +3366,30 @@ fn a_new_call_of_a_forwarding_function_is_reported() {
             "{source}"
         );
     };
-    // Every entry of the later list, under the module that its file is.
+    // Every entry of the later list, under the module that its file is. A call of a `ROOT_CALLS`
+    // function by that module stays a line of the earlier rules; what its entry adds is the bare
+    // call, here in the defining file.
     for (file, name) in LATER_RESOLVER_CALLS {
-        let module = module_of(file).join("::");
+        let path = module_of(file);
+        let module = path.join("::");
         let source = format!("fn writer(h: &Path) {{ crate::{module}::{name}(h); }}\n");
-        later_alone("src/demo.rs", &source, &["writer"]);
+        if !path
+            .last()
+            .is_some_and(|last| ROOT_CALLS.contains(&(*last, name)))
+        {
+            later_alone("src/demo.rs", &source, &["writer"]);
+            continue;
+        }
+        let lines = differences(&planted("src/demo.rs", &source), &[], &[], 0);
+        assert_eq!(
+            lines.earlier,
+            ["unlisted HOME root use in src/demo.rs fn writer"],
+            "{source}"
+        );
+        assert!(lines.newer.is_empty(), "{source}: {:?}", lines.newer);
+        assert!(lines.later.is_empty(), "{source}: {:?}", lines.later);
+        let bare = format!("fn writer(h: &Path) {{ {name}(h); }}\n");
+        later_alone(file, &bare, &["writer"]);
     }
 
     // An added function through its own module, and through the module that re-exports it.
@@ -3788,15 +3823,115 @@ const CALL_ROWS: &[Row] = &[
 
 /// The later resolver call table of the checked-in sources: the uses of a listed function that
 /// only a later rule counts.
-const LATER_CALL_ROWS: &[Row] = &[];
+#[rustfmt::skip]
+const LATER_CALL_ROWS: &[Row] = &[
+    // The way out: SPEC-20261127-home-write-check leaves `apply-recover` unchecked, because it
+    // only reads a receipt that may be switched into HOME. `agents-merge-revert` calls it too.
+    ("src/apply.rs", "recover", 1, Class::WayOut, "the undo of an apply works on a refused HOME; it only reads the receipt and the before bytes, which may be switched into HOME, and writes only the files below the given project that the receipt names as published"),
+    // It asks the check of the store itself. A first launch and `profile::apply_in`, which
+    // `project-apply` reaches, call it.
+    ("src/apply.rs", "check_switched_receipts_of_id", 1, Class::Entry, "cli: project-apply"),
+    // Every caller asks before its first change: `agents_apply_amended_for` (so `agents-apply`
+    // and `generation-apply`), `profile::apply_in`, `ci_apply` and the apply of
+    // `src/github_templates.rs`.
+    ("src/apply.rs", "save", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
+    ("src/branch_gc.rs", "reserved", 1, Class::Read, "reads the active reservations of the ledger opened read-only; writes nothing"),
+    ("src/card/precheck.rs", "precheck", 1, Class::Read, "reads the ledger opened read-only and the git state; writes nothing"),
+    ("src/claim.rs", "acquire_cli", 1, Class::Under, "src/claim.rs::open"),
+    ("src/claim.rs", "journal_root_in", 1, Class::Resolver, "returns the claim journal folder of the HOME it is given, or the project side one"),
+    ("src/claim.rs", "release_cli", 1, Class::Under, "src/claim.rs::open"),
+    ("src/claim.rs", "show_cli", 1, Class::Read, "reads one claim of the journal opened for reading; writes nothing"),
+    ("src/handoff.rs", "open_journal", 1, Class::Under, "src/claim.rs::open"),
+    ("src/home_layout.rs", "rust_path", 1, Class::Resolver, "returns the path of a HOME item in this generation's layout"),
+    ("src/home_routing/rules.rs", "plan_folder", 1, Class::Read, "plans the routing of one rules folder, naming the backup folder; writes nothing"),
+    ("src/home_routing/rules.rs", "remove_legacy_flow", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_workdir.rs", "go_worktrees_root", 1, Class::Resolver, "returns the Go generation's worktrees folder below the state folder"),
+    ("src/home_workdir.rs", "location_of", 2, Class::Read, "compares a path with the worktree folders of the HOME and the project; writes nothing"),
+    ("src/home_workdir.rs", "projects_root", 1, Class::Resolver, "returns the projects folder of the state folder"),
+    ("src/home_workdir.rs", "reports_dir", 1, Class::Resolver, "returns the reports folder of a project; creates nothing"),
+    ("src/home_workdir.rs", "reports_root", 1, Class::Resolver, "returns the reports folder of the state folder"),
+    ("src/home_workdir.rs", "service_dir", 1, Class::Resolver, "returns the folder of a service below the state folder"),
+    ("src/home_workdir.rs", "worktrees_root", 1, Class::Resolver, "returns the earlier worktrees folder of the state folder"),
+    // Only `write_entry` calls it, so its callers' check covers it: `key-set`,
+    // `key-import-apply`, the keys layer of `update_command_core` and the model stage of
+    // `src/update_models.rs`.
+    ("src/key_vault.rs", "ensure_master", 2, Class::Under, "src/ops/key_set.rs::run"),
+    ("src/key_vault.rs", "entry_digest", 3, Class::Read, "reads a vault entry under the private file rules and digests it; writes nothing"),
+    ("src/key_vault.rs", "entry_path", 1, Class::Resolver, "returns the file path of a vault entry"),
+    ("src/key_vault.rs", "has_entries", 1, Class::Read, "lists the vault folders for a stored entry; writes nothing"),
+    ("src/key_vault.rs", "import_plan_inner", 1, Class::Read, "reads the legacy key files and the vault entry for the import plan; writes nothing"),
+    ("src/key_vault.rs", "load_master", 1, Class::Read, "reads the machine key under the private file rules; writes nothing"),
+    ("src/key_vault.rs", "master_path", 1, Class::Resolver, "returns the machine key path"),
+    ("src/key_vault.rs", "read_entry", 4, Class::Read, "reads and decrypts a vault entry; writes nothing"),
+    // The preview of `key-remove` passes no confirmation and returns before the removal.
+    ("src/key_vault.rs", "remove", 3, Class::Under, "src/ops/key_remove.rs::run"),
+    // Its only product caller is `update_keys::revert`, whose only one is `keys-revert`.
+    ("src/key_vault.rs", "remove_if_digest", 1, Class::Under, "src/ops/keys_revert.rs::run"),
+    ("src/key_vault.rs", "scope_dir", 1, Class::Resolver, "returns the vault folder of a scope"),
+    ("src/key_vault.rs", "status", 1, Class::Read, "reports whether a vault entry is there and decrypts; writes nothing"),
+    // Reached through `set` and `set_new`, and every caller asks the check first: `key-set`,
+    // `key-import-apply`, the keys layer of `update_command_core` and the model stage of
+    // `src/update_models.rs`.
+    ("src/key_vault.rs", "write_entry", 3, Class::Under, "src/ops/key_set.rs::run"),
+    // It asks the check of the HOME before `apply_at`, which has no other product caller.
+    ("src/layout.rs", "apply_cli", 1, Class::Entry, "cli: layout-apply"),
+    ("src/layout.rs", "default_home_root", 1, Class::Resolver, "returns the home state root of the environment HOME"),
+    ("src/layout.rs", "plan_cli", 1, Class::Read, "measures the stores for the layout plan; writes nothing"),
+    ("src/layout.rs", "switched_dir", 1, Class::Resolver, "returns the switched store folder of the environment HOME"),
+    ("src/layout.rs", "switched_dir_checked", 2, Class::Resolver, "returns a switched store folder after reading it for links; writes nothing"),
+    ("src/layout.rs", "switched_dir_in", 1, Class::Resolver, "returns the switched store folder of the HOME it is given"),
+    ("src/layout.rs", "switched_dir_of_id", 1, Class::Resolver, "returns the switched store folder a project id names"),
+    ("src/ledger/command.rs", "plan_for", 1, Class::Read, "computes the register plan, opening an existing ledger read-only; writes nothing"),
+    // It writes only through `register_with_report`.
+    ("src/ledger/command.rs", "register_apply", 1, Class::Under, "src/ledger/open.rs::register_with_report"),
+    ("src/ledger/command.rs", "status", 1, Class::Read, "reads the ledger folders and the ledger opened read-only; writes nothing"),
+    ("src/ledger/open.rs", "open_read_only_within", 1, Class::Read, "opens an existing ledger read-only with its own busy timeout"),
+    ("src/ledger/open.rs", "open_write", 1, Class::Entry, "cli: card add"),
+    ("src/ledger/open.rs", "register_with_report", 1, Class::Entry, "cli: ledger-register-apply"),
+    // The first pass reads only; `lock_recovery` comes before the first write.
+    ("src/ledger/recover.rs", "apply_with_suffix_hooked", 1, Class::Under, "src/ledger/recover.rs::lock_recovery"),
+    // Takes the `RecoveryLock` that only `lock_recovery` builds.
+    ("src/ledger/recover.rs", "install_recovered", 1, Class::Under, "src/ledger/recover.rs::lock_recovery"),
+    ("src/ledger/recover.rs", "prepare", 1, Class::Read, "reads the source and the target state and builds the rows in memory; writes nothing"),
+    ("src/ledger/recover.rs", "queries", 1, Class::Read, "reads the active reservations of the source for the plan; writes nothing"),
+    // Takes the `RecoveryLock` that only `lock_recovery` builds.
+    ("src/ledger/recover.rs", "set_aside_damaged", 1, Class::Under, "src/ledger/recover.rs::lock_recovery"),
+    ("src/ledger_recover.rs", "gather", 1, Class::Read, "reads the claim journal, the reservations and the worktrees for the recovery plan; writes nothing"),
+    ("src/recovery.rs", "known_good", 1, Class::Read, "reads a known-good copy for the recovery; writes nothing"),
+    ("src/update.rs", "adopt_backup", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update.rs", "plan_update_in", 1, Class::Read, "plans the update from the receipts and the folders; writes nothing"),
+    ("src/update.rs", "run_backup_then_replace", 1, Class::Under, "src/update.rs::apply_update_in"),
+    ("src/update_keys.rs", "plan", 1, Class::Read, "plans the keys layer from the legacy files and the vault entry; writes nothing"),
+    ("src/update_keys.rs", "revert", 1, Class::Under, "src/ops/keys_revert.rs::run"),
+    ("src/worktree.rs", "active_records", 1, Class::Read, "reads the events of the claim journal opened for reading; writes nothing"),
+    ("src/worktree.rs", "load_record", 1, Class::Read, "reads one claim or a record file; writes nothing"),
+    ("src/worktree_gc.rs", "read_claims", 1, Class::Read, "reads the active worktrees and branches of the ledger opened read-only; writes nothing"),
+    ("src/worktree_gc.rs", "work_roots", 1, Class::Resolver, "returns the folders worktrees are looked for in"),
+    ("src/worktree_move.rs", "plan", 1, Class::Read, "worktree move preview; writes nothing"),
+];
 
 /// The later join table of the checked-in sources: the joins that only a later rule counts, those
 /// of a state folder alias.
-const LATER_JOIN_ROWS: &[Row] = &[];
+#[rustfmt::skip]
+const LATER_JOIN_ROWS: &[Row] = &[
+    ("src/home_layout.rs", "check_root_in", 1, Class::Read, "reads the metadata of the layout root; writes nothing"),
+    ("src/home_workdir.rs", "root", 1, Class::Resolver, "returns the state folder of the HOME it is given"),
+];
 
 /// The helper write exception list of the checked-in sources: the pairs of a `Read` function and
 /// a function it calls that writes, each read and found to write on no HOME.
-const HELPER_WRITE_EXCEPTIONS: &[HelperException] = &[];
+#[rustfmt::skip]
+const HELPER_WRITE_EXCEPTIONS: &[HelperException] = &[
+    (("src/card/command.rs", "export"), ("src/card/export_dir.rs", "write"), "writes only into the --out folder the user names; `resolve_out` refuses a folder inside `<HOME>/.moai` before the write"),
+    (("src/recovery.rs", "known_good"), ("src/recovery.rs", "known_good_path"), "`known_good_path` reaches a write only through `host_receipt_path`, which it calls with `create` false"),
+    (("src/recovery.rs", "prior_candidate"), ("src/update.rs", "host_receipt_path"), "passes `create` false, so no folder is made"),
+    (("src/recovery.rs", "recovery_plan"), ("src/recovery.rs", "classify_file"), "`classify_file` reaches a write only through `known_good` and its `known_good_path`, whose `host_receipt_path` call passes `create` false"),
+    (("src/recovery.rs", "recovery_plan"), ("src/recovery.rs", "prior_restore"), "`prior_restore` reaches a write only through `prior_candidate`, whose `host_receipt_path` call passes `create` false"),
+    (("src/recovery.rs", "recovery_plan"), ("src/update.rs", "host_receipt_path"), "passes `create` false, so no folder is made"),
+    (("src/update.rs", "plan_update_in"), ("src/update.rs", "resolve_host_receipt"), "`resolve_host_receipt` reaches a write only through `host_receipt_path`, and every one of its calls passes `create` false"),
+    (("src/update.rs", "resolve_host_receipt"), ("src/update.rs", "host_receipt_path"), "every call passes `create` false, so no folder is made"),
+    (("src/update_cleanup.rs", "projection_items"), ("src/update.rs", "resolve_host_receipt"), "`resolve_host_receipt` reaches a write only through `host_receipt_path`, and every one of its calls passes `create` false"),
+];
 
 /// The rows of the checked-in sources. A new resolving use gets a row after its function has
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
