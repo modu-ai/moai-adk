@@ -356,6 +356,11 @@ fn only_a_whole_stand_in_value_passes_the_screen() {
         format!("{tk} = <value>"),
         format!("{tk} =<value>"),
         format!("{pw} = $DB_PASSWORD"),
+        // Quotes that close inside the assignment.
+        format!("run \"{pw}\"=<value> once"),
+        format!("run \"{tk}=<value>\" once"),
+        format!("run `{tk} = <value>` once"),
+        format!("{tk} = \"<value>\" once"),
     ];
     for text in &passing {
         for (surface, out) in on_five_surfaces(&home, &project, text) {
@@ -421,6 +426,13 @@ fn only_a_whole_stand_in_value_passes_the_screen() {
         format!("{tk} =x"),
         format!("{tk} == <value>"),
         format!("{tk}= <value>"),
+        // A quote left open: the value goes on past the stand-in.
+        format!("{pw}=\"<value> hunter2\""),
+        format!("{pw}='... hunter2'"),
+        format!("run \"{pw}=<value> hunter2\""),
+        format!("{pw} = \"<value> hunter2\""),
+        format!("run \"{pw} = *** hunter2\""),
+        format!("{pw}=\"<value>'"),
     ];
     for text in &refused {
         for (surface, out) in on_five_surfaces(&home, &project, text) {

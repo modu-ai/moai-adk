@@ -73,11 +73,11 @@ fn checked_handover(text: &str) -> Result<String> {
             "--handover must be one line of 1 to {MAX_HANDOVER_LEN} characters"
         )));
     }
-    let words = input::secret_words(kept);
-    if words > 0 {
+    let at = input::secret_positions(kept);
+    if !at.is_empty() {
         return Err(usage(&format!(
             "--handover has {}",
-            input::secret_refusal(words)
+            input::secret_refusal(&at)
         )));
     }
     Ok(kept.to_string())
