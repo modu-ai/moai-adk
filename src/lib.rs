@@ -54,6 +54,8 @@ pub mod flow;
 pub mod flow_measure;
 pub mod forge;
 pub mod gate;
+pub mod gate_candidate_summary;
+pub mod gate_ci_superseded;
 pub mod gate_collect;
 pub mod gate_loop;
 pub mod gate_merge;

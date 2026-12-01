@@ -71,10 +71,22 @@
           },
           {
             "prefix": "src/ops/flake_classify.rs"
+          },
+          {
+            "prefix": "src/gate_ci_superseded.rs"
+          },
+          {
+            "prefix": "src/gate_candidate_summary.rs"
+          },
+          {
+            "prefix": "src/ops/gate_ci_superseded.rs"
+          },
+          {
+            "prefix": "src/ops/gate_candidate_summary.rs"
           }
         ]
       },
-      "check": "Checker changes (WF-OBS #26): when a change alters a checker or classifier (for example `moai pr-self-audit-check`, or in the moai-adk repository its CI script `tools/ci_scope.py`), run the old and the new version over recent real inputs (for example the last 25 pull request bodies) and report every verdict that changed.",
+      "check": "Checker changes (WF-OBS #26): when a change alters a checker or classifier (for example `moai pr-self-audit-check`, or in the moai-adk repository its CI verdict command `moai gate-candidate-summary`), run the old and the new version over recent real inputs (for example the last 25 pull request bodies) and report every verdict that changed.",
       "source": "Issue #2401",
       "added": "2026-11-13"
     },
@@ -187,26 +199,6 @@
         ]
       },
       "check": "Important (blocks the merge): Test git calls that bypass `tests/common/git.rs`, or copying the binary with `fs::copy(EXE…)` instead of `common::copy_executable`.",
-      "source": "Issue #2614",
-      "added": "2026-11-13"
-    },
-    {
-      "id": "test-reads-docs",
-      "trigger": {
-        "paths": [
-          {
-            "prefix": "tests/",
-            "suffixes": [
-              ".rs",
-              ".py"
-            ]
-          }
-        ],
-        "diff_pattern": [
-          "docs/"
-        ]
-      },
-      "check": "Important (blocks the merge): A test that reads a file under `docs/` without that path denied in `tools/ci_scope.py`.",
       "source": "Issue #2614",
       "added": "2026-11-13"
     },

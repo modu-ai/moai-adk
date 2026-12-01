@@ -103,23 +103,36 @@ jobs:
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
 
   # One summary and one verdict. `!cancelled()` (as the `ci` aggregate, #2312): a failed or
-  # skipped target must fail this check, not skip it. The logic is tools/candidate_summary.py
-  # (tests/candidate_summary_test.py), so it is tested without a runner.
+  # skipped target must fail this check, not skip it. The logic is `moai gate-candidate-summary`
+  # (src/gate_candidate_summary.rs, built from the checked-out tree), tested without a runner in
+  # tests/workflow_ci_steps.rs. It appends its report to the step summary itself and exits 1 on
+  # FAIL.
   candidate:
     name: candidate
     if: ${{ !cancelled() }}
     needs: [pin, linux-x86_64, macos-arm64, windows-x86_64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show
+          rustc -V
+      - name: Dependency cache (restore only)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the verdict command
+        shell: bash
+        run: cargo build --locked --bin moai
       - name: Verdict
+        shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 tools/candidate_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "${PIPESTATUS[0]}"
+        run: ./target/debug/moai gate-candidate-summary

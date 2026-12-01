@@ -572,17 +572,14 @@ const VERIFY_RULES: [(&str, &str); 9] = [
     ("zsh-word-splitting", "zsh word splitting (WF-OBS #16):"),
 ];
 
-/// The five path-fixed bullets of `REVIEW.md` at the base of the change that moved them. They
+/// The path-fixed bullets of `REVIEW.md` at the base of the change that moved them, less the one
+/// about the CI path classifier, which left with it (SPEC-20261130-ci-python-removal). They
 /// leave `REVIEW.md`, so their text is pinned here; an item's `check` carries it verbatim after
 /// its section label.
-const REVIEW_RULES: [(&str, &str); 5] = [
+const REVIEW_RULES: [(&str, &str); 4] = [
     (
         "test-git-and-binary-helpers",
         "Test git calls that bypass `tests/common/git.rs`, or copying the binary with `fs::copy(EXE…)` instead of `common::copy_executable`.",
-    ),
-    (
-        "test-reads-docs",
-        "A test that reads a file under `docs/` without that path denied in `tools/ci_scope.py`.",
     ),
     (
         "skills-manifest-sha256",
@@ -656,7 +653,7 @@ fn moved_rules() {
     }
 }
 
-/// SPEC REQ-11: `REVIEW.md` points to the `checklist` key and no longer carries the five rules.
+/// SPEC REQ-11: `REVIEW.md` points to the `checklist` key and no longer carries the moved rules.
 #[test]
 fn review_md_points_to_checklist() {
     let text = fs::read_to_string(root().join("REVIEW.md")).unwrap();
@@ -677,7 +674,7 @@ type Case = (
     Option<&'static [(&'static str, &'static str)]>,
 );
 
-const CASES: [Case; 14] = [
+const CASES: [Case; 13] = [
     ("base-drift", &[("README.md", "x\n")], None),
     (
         "platform-specific-code",
@@ -707,11 +704,6 @@ const CASES: [Case; 14] = [
         "test-git-and-binary-helpers",
         &[("tests/t.rs", "let o = Command::new(\"git\");\n")],
         Some(&[("tests/t.rs", "fn ok() {}\n")]),
-    ),
-    (
-        "test-reads-docs",
-        &[("tests/t.rs", "let t = read(docs/x.md);\n")],
-        Some(&[("src/a.rs", "let t = read(docs/x.md);\n")]),
     ),
     (
         "skills-manifest-sha256",

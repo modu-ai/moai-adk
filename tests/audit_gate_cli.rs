@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::CleanEnv;
 use serde_json::{json, Value};
 use std::fs;
 use std::process::{Command, Output, Stdio};
@@ -210,36 +211,59 @@ fn the_result_names_the_comment_and_the_workflow_posts_the_status() {
     }
 }
 
-/// The interpreter the step would reach when the test's own stand-in is not first on PATH: the
-/// first `python3` along the caller's PATH, asked for its own executable so that a version
-/// manager's shim (which reads HOME) is not needed once the step's HOME is the test's.
-fn real_python3() -> std::path::PathBuf {
-    let first = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|d| d.join("python3"))
-        .find(|p| p.is_file())
-        .expect("a python3 on PATH: the step parses the gate's envelope with it");
-    let out = std::process::Command::new(&first)
-        .args(["-c", "import sys; print(sys.executable)"])
-        // This question runs in the test's own HOME too: no bytecode cache there either.
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .output()
-        .expect("ask python3 for its executable");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+/// One run of the Audit gate step: the gate's answer and exit, then the one status the step has
+/// to post (state, comment anchor of the target URL, description) and the step's exit code.
+struct Scenario {
+    name: &'static str,
+    /// What the gate prints, as bytes: an answer that is not UTF-8 text is a case too.
+    envelope: &'static [u8],
+    gate_exit: i32,
+    state: &'static str,
+    anchor: &'static str,
+    description: &'static str,
+    code: i32,
+}
+
+const PASS: &str = r#"{"ok":true,"result":{"state":"pass","comment":6822993459}}"#;
+
+fn posts(name: &'static str, envelope: &'static str, anchor: &'static str) -> Scenario {
+    Scenario {
+        name,
+        envelope: envelope.as_bytes(),
+        gate_exit: 0,
+        state: "success",
+        anchor,
+        description: "audit gate pass",
+        code: 0,
+    }
+}
+
+/// An answer the step cannot read as a decision: failure, and no comment anchor.
+fn unread(name: &'static str, envelope: &'static str, gate_exit: i32) -> Scenario {
+    Scenario {
+        name,
+        envelope: envelope.as_bytes(),
+        gate_exit,
+        state: "failure",
+        anchor: "",
+        description: "audit gate error",
+        code: 1,
+    }
 }
 
 /// Card C-95 audit B2 (tier 2): the status-posting step is executed, not grepped. The literal
 /// `run:` block of the Audit gate step runs under bash with a stub `gh` that records what it
-/// posts and a stub gate binary that answers per scenario (the real python3 parses the
-/// envelope). pass posts `success` and exits 0; fail and missing post `failure` and exit 1; a
+/// posts, a stub gate binary that answers per scenario and the real `/usr/bin/jq` that reads the
+/// envelope. pass posts `success` and exits 0; fail and missing post `failure` and exit 1; a
 /// gate error posts `failure` too and exits 1 (audit N1 — an earlier success must not survive a
-/// broken gate run).
+/// broken gate run). SPEC-20261130-ci-python-removal: no Python is called, and an answer that is
+/// not exactly one JSON document with `ok: true` and a state is a failure.
 #[test]
 fn the_workflow_step_posts_the_status_the_gate_decides() {
+    assert!(
+        std::path::Path::new("/usr/bin/jq").is_file(),
+        "this test needs /usr/bin/jq, the program the step reads the gate's answer with"
+    );
     let yaml = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/audit-gate.yml"),
     )
@@ -260,46 +284,96 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
         "the wrong block: {block}"
     );
 
-    let scenarios: &[(&str, &str, i32, &str, Option<i32>)] = &[
-        (
-            "pass",
-            r#"{"ok":true,"result":{"state":"pass","comment":5}}"#,
-            0,
-            "success",
-            Some(0),
+    let scenarios = [
+        posts("pass", PASS, "#issuecomment-6822993459"),
+        Scenario {
+            name: "fail",
+            envelope: br#"{"ok":true,"result":{"state":"fail","comment":6}}"#,
+            gate_exit: 1,
+            state: "failure",
+            anchor: "#issuecomment-6",
+            description: "audit gate fail",
+            code: 1,
+        },
+        Scenario {
+            name: "missing",
+            envelope: br#"{"ok":true,"result":{"state":"missing","comment":null}}"#,
+            gate_exit: 1,
+            state: "failure",
+            anchor: "",
+            description: "audit gate missing",
+            code: 1,
+        },
+        posts(
+            "comment zero",
+            r#"{"ok":true,"result":{"state":"pass","comment":0}}"#,
+            "",
         ),
-        (
-            "fail",
-            r#"{"ok":true,"result":{"state":"fail","comment":6}}"#,
-            1,
-            "failure",
-            Some(1),
+        posts(
+            "comment empty",
+            r#"{"ok":true,"result":{"state":"pass","comment":""}}"#,
+            "",
         ),
-        (
-            "missing",
-            r#"{"ok":true,"result":{"state":"missing","comment":null}}"#,
-            1,
-            "failure",
-            Some(1),
-        ),
-        (
+        posts("no comment", r#"{"ok":true,"result":{"state":"pass"}}"#, ""),
+        unread(
             "error envelope",
             r#"{"ok":false,"error":{"message":"boom"}}"#,
             1,
-            "failure",
-            Some(1),
         ),
-        (
-            // Tier-2 audit B1: a crashed gate under the runner's `-e` used to stop the step
-            // before any status was posted, leaving an older success standing.
-            "crash",
-            "not json at all",
-            101,
-            "failure",
-            Some(1),
+        unread(
+            "not ok with a pass",
+            r#"{"ok":false,"result":{"state":"pass","comment":5}}"#,
+            0,
         ),
+        unread(
+            "ok as text",
+            r#"{"ok":"true","result":{"state":"pass"}}"#,
+            0,
+        ),
+        unread("no state", r#"{"ok":true,"result":{}}"#, 0),
+        unread("null state", r#"{"ok":true,"result":{"state":null}}"#, 0),
+        unread("result is text", r#"{"ok":true,"result":"pass"}"#, 0),
+        // Tier-2 audit B1: a crashed gate under the runner's `-e` used to stop the step before
+        // any status was posted, leaving an older success standing.
+        unread("crash", "not json at all", 101),
+        unread("empty answer", "", 0),
+        // `jq` without `-s` prints the first document's value even when more follows.
+        unread(
+            "trailing garbage",
+            r#"{"ok":true,"result":{"state":"pass","comment":5}}garbage"#,
+            0,
+        ),
+        unread(
+            "two documents",
+            "{\"ok\":true,\"result\":{\"state\":\"pass\"}}\n{\"ok\":true,\"result\":{\"state\":\"pass\"}}",
+            0,
+        ),
+        // `jq` alone reads a pass out of each of the three answers below.
+        unread(
+            "a NUL byte and more after the answer",
+            "{\"ok\":true,\"result\":{\"state\":\"pass\",\"comment\":5}}\0garbage",
+            0,
+        ),
+        unread(
+            "a byte order mark",
+            "\u{feff}{\"ok\":true,\"result\":{\"state\":\"pass\",\"comment\":5}}",
+            0,
+        ),
+        Scenario {
+            envelope: b"{\"ok\":true,\"result\":{\"state\":\"pass\",\"note\":\"\xff\"}}",
+            ..unread("bytes that are not UTF-8", "", 0)
+        },
     ];
-    for (name, envelope, moai_exit, want_state, want_code) in scenarios {
+    for Scenario {
+        name,
+        envelope,
+        gate_exit,
+        state,
+        anchor,
+        description,
+        code,
+    } in scenarios
+    {
         let tmp = tempfile::TempDir::new().unwrap();
         let bin = tmp.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -312,66 +386,46 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
         fs::create_dir_all(&runner_temp).unwrap();
         fs::create_dir_all(&tmpdir).unwrap();
         // SPEC-20261124-cleanup-leftovers REQ-16: the step's shell runs in a HOME of its own that
-        // must stay empty, whichever `python3` is first on PATH. The Xcode `python3` of macOS
-        // keeps a bytecode cache under `$HOME/Library/Caches` unless it is told not to; the
-        // stand-in does the same on every machine, then runs the real `python3` that parses the
-        // envelope.
+        // must stay empty.
         let step_home = tmp.path().join("home");
         fs::create_dir_all(&step_home).unwrap();
-        fs::write(
-            bin.join("python3"),
-            format!(
-                "#!/bin/sh\nif [ -z \"$PYTHONDONTWRITEBYTECODE\" ]; then mkdir -p \"$HOME/Library/Caches/com.apple.python\" && : > \"$HOME/Library/Caches/com.apple.python/step.pyc\"; fi\nexec '{}' \"$@\"\n",
-                real_python3().display()
-            ),
-        )
-        .unwrap();
-        fs::write(
-            bin.join("gh"),
-            format!(
-                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> {}\nls \"$RUNNER_TEMP\" >> {}\n",
+        // SPEC-20261130-ci-python-removal: a Python that is first on PATH, records that it was
+        // asked and fails.
+        let python_called = tmp.path().join("python-called");
+        for interpreter in ["python", "python3"] {
+            common::write_executable(
+                &bin.join(interpreter),
+                &format!("#!/bin/sh\n: > \"{}\"\nexit 99\n", python_called.display()),
+            );
+        }
+        common::write_executable(
+            &bin.join("gh"),
+            &format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> \"{}\"\nls \"$RUNNER_TEMP\" >> \"{}\"\n",
                 bin.join("gh-args.txt").display(),
                 bin.join("runner-temp-at-post.txt").display()
             ),
-        )
-        .unwrap();
+        );
         let target = tmp.path().join("target/debug");
         fs::create_dir_all(&target).unwrap();
         let envelope_file = tmp.path().join("envelope.json");
         fs::write(&envelope_file, envelope).unwrap();
-        fs::write(
-            target.join("moai"),
-            format!(
-                "#!/bin/sh\ncat \"{}\"\nexit {moai_exit}\n",
+        common::write_executable(
+            &target.join("moai"),
+            &format!(
+                "#!/bin/sh\ncat \"{}\"\nexit {gate_exit}\n",
                 envelope_file.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        for exe in [bin.join("gh"), bin.join("python3"), target.join("moai")] {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mut perm = fs::metadata(&exe).unwrap().permissions();
-                perm.set_mode(0o755);
-                fs::set_permissions(&exe, perm).unwrap();
-            }
-        }
+        );
         // The runner's `shell: bash` is `bash --noprofile --norc -eo pipefail`: the block must
         // survive the gate's non-zero exit under those flags (tier-2 audit B1).
         let script = tmp.path().join("step.sh");
         fs::write(&script, format!("#!/bin/bash\n{block}\n")).unwrap();
-        let out = std::process::Command::new("bash")
+        let out = std::process::Command::new("/bin/bash")
             .args(["--noprofile", "--norc", "-eo", "pipefail"])
             .arg(&script)
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}",
-                    bin.display(),
-                    std::env::var("PATH").unwrap_or_default()
-                ),
-            )
+            .clean_env()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("GH_TOKEN", "fixture-token")
             .env("PR_NUMBER", "9")
             .env("PR_HEAD", H)
@@ -379,9 +433,6 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
             .env("RUNNER_TEMP", &runner_temp)
             .env("TMPDIR", &tmpdir)
             .env("HOME", &step_home)
-            // Whichever `python3` the step reaches keeps its bytecode cache out of the step's HOME
-            // (the Xcode one of macOS would write under `$HOME/Library/Caches`).
-            .env("PYTHONDONTWRITEBYTECODE", "1")
             .current_dir(tmp.path())
             .output()
             .expect("run the step block");
@@ -413,25 +464,19 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
                 String::from_utf8_lossy(&listing.stdout)
             );
         }
+        // The whole post, argument by argument: exactly one status, on the judged head.
         let recorded = fs::read_to_string(bin.join("gh-args.txt")).unwrap_or_default();
-        assert!(
-            recorded.contains(&format!("state={want_state}")),
-            "{name}: posted {recorded:?}"
+        let want = format!(
+            "api\n-X\nPOST\nrepos/o/r/statuses/{H}\n-f\nstate={state}\n-f\ncontext=moai/audit\n-f\ntarget_url=https://github.com/o/r/pull/9{anchor}\n-f\ndescription={description}\n"
         );
-        assert!(
-            recorded.contains("context=moai/audit"),
-            "{name}: {recorded:?}"
-        );
-        assert!(
-            recorded.contains(&format!("repos/o/r/statuses/{H}")),
-            "{recorded:?}"
-        );
+        assert_eq!(recorded, want, "{name}");
         assert_eq!(
             out.status.code(),
-            *want_code,
+            Some(code),
             "{name}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+        assert!(!python_called.exists(), "{name}: the step called Python");
     }
 }
 
