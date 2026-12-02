@@ -134,4 +134,26 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현이 끝난 뒤에 채워요.)
+구현은 c6203d76bf 이에요. `src/apply.rs` 에 공유 함수 `confirm_home_writes` 와 `HomeAsk`(`Never`·`Ask`)를 두었고, 판정은 `apply-recover` 가 쓰는 `HomeFolders::holds` 그대로예요. 세 명령의 입구(`src/ops/`)가 `--confirm-home` 을 받아 `profile::apply_asking`, `agents::agents_apply_asking`, `agents_local_merge::revert_asking`·`picks::revert_asking` 으로 넘겨요. 라이브러리의 `apply`·`agents_apply`·`revert`, `launcher_init`, `generation-apply` 는 `Never` 라서 전과 같이 써요. 질문은 모든 이른 거절 뒤, 첫 쓰기 앞에서 해요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met
+- AC-6: met
+- AC-7: met
+- AC-8: met
+- AC-9: met
+- AC-10: met
+
+계획에서 달라진 점이에요.
+
+- Scope 의 `src/profile.rs`, `src/agents.rs` 를 read-only 에서 write 로, `src/contract.rs` 를 write 에 더했어요. 요구와 AC 는 그대로이고 승인 digest 도 같아요(커밋 5f2767f389). 이른 거절이 라이브러리 함수 안에 있어서, 그 뒤에 묻는 자리가 거기뿐이에요.
+- conflict 계획(D-4 와 REQ-8): 답은 전과 같은 conflict 거절이에요. 그 거절 영수증만 HOME 에서는 확인을 받은 뒤에 써요. 확인을 받을 수 없는 계획이라 HOME 에서는 거절 영수증이 남지 않아요.
+- 영수증을 이미 되돌린 `agents-merge-revert`(`state: unchanged`)는 쓰는 것이 없어서 묻지 않아요.
+- pick 되돌리기의 부분 복구와, 실패한 pick apply 의 되돌림(rollback)은 다시 묻지 않아요(REQ-10). apply-recover 확인이 들어온 뒤 HOME 루트에서 rollback 의 `recover` 가 그 확인에 걸렸을 가능성은 코드만 읽었고 실행으로 재지는 않았어요.
+- "HOME 을 담은 폴더"가 루트인 경우는 그 폴더 안에 쓰는 `.moai/…` 가 HOME 을 거치지 않아서 HOME 파일이 아니에요. AC-2 의 그 길은 "전처럼 쓴다" 검사(`a_project_below_home_is_written_as_before`)로 옮겼고, AC-2 는 설정 폴더와 링크로 닿는 길을 재요.
+- 가드 변이: 변이 5종을 실제로 돌려 6줄을 얻었어요(`target/c667/mutants.txt`, 모두 exit 100). 변이 4(단일 되돌리기가 묻지 않는 경우)는 6개 테스트를 실패시켰지만, 그 변이 전용 줄은 필요 없어서 줄에 넣지 않았어요.
+
+돌리지 못한 것이에요. Windows, Linux 는 not_run 이에요. `agents-merge-apply`, `generation-apply`, `claude-md-apply`, `github-apply`, `project-ci-apply`, `moai cc|glm` 첫 시작은 Risks 에 적은 대로 이 SPEC 이 바꾸지 않았어요.
