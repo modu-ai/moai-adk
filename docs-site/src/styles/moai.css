@@ -144,29 +144,40 @@ html[lang='zh-CN'] {
 	text-align: center;
 }
 
-.moai-footer img {
+.moai-footer p {
+	margin: 0;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-2);
+}
+
+/*
+ * The 모두의AI logo sits under the right sidebar's table of contents (user review, C-686:
+ * moved from the footer). The wide logo has an opaque white background and serves the light
+ * theme; the dark theme gets the white logo on a transparent background. One logo shows at
+ * a time: Starlight's classes hide the other by the theme set on <html>.
+ */
+.moai-aside-logo {
+	margin-block: 1.25rem 0;
+	text-align: center;
+}
+
+.moai-aside-logo img {
 	max-width: 100%;
 	height: auto;
 }
 
-.moai-footer .moai-logo-light {
+.moai-aside-logo .moai-logo-light {
 	width: 9rem;
 }
 
 /*
  * The dark theme file is a square with empty space around its mark. Set the height only, so
  * the file keeps its own ratio and nothing of it is cropped. The negative margin lets that
- * empty space overlap the gaps around it, so the footer spacing looks like the light theme's.
+ * empty space overlap the gaps around it, so the column spacing looks like the light theme's.
  * Both numbers were chosen by looking at the rendered page.
  */
-.moai-footer .moai-logo-dark {
+.moai-aside-logo .moai-logo-dark {
 	height: 8.75rem;
 	width: auto;
 	margin-block: -2.75rem;
-}
-
-.moai-footer p {
-	margin: 0;
-	font-size: var(--sl-text-sm);
-	color: var(--sl-color-gray-2);
 }

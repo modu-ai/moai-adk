@@ -60,7 +60,10 @@ export default defineConfig({
       favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/modu-ai/moai-adk' }],
       customCss: ['./src/styles/moai.css'],
-      components: { Footer: './src/components/Footer.astro' },
+      components: {
+        Footer: './src/components/Footer.astro',
+        TableOfContents: './src/components/TableOfContents.astro',
+      },
       // `src/pages/404.astro` is the not-found page: one file that answers in all four languages.
       disable404Route: true,
       // English lies at the root; `moai docs-sync` expects exactly these translation folders.
