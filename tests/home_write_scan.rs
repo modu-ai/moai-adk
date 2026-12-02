@@ -6198,6 +6198,7 @@ const ROWS: &[Row] = &[
     ("src/ops/key_set.rs", "run", 0, Class::Entry, "cli: key-set"),
     ("src/ops/key_use.rs", "run", 0, Class::Entry, "cli: key-use"),
     ("src/ops/keys_revert.rs", "run", 0, Class::Entry, "cli: keys-revert"),
+    ("src/ops/ledger_export.rs", "read_ledgers", 1, Class::Read, "walks the project folders under the HOME state root through the resolver and opens each project's ledger read-only; writes nothing"),
     // The model step of `moai update`: a refused HOME gets no question and no write.
     ("src/update_models.rs", "stage_with_from", 0, Class::Entry, "cli: models stage"),
     // `bundle add` and `bundle remove`: the check comes before their first write under HOME.

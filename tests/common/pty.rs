@@ -22,7 +22,13 @@ use std::time::{Duration, Instant};
 /// What a question ends with.
 pub const QUESTION_END: &[u8] = b"[y/N] ";
 
-/// How long a command may run before the helper kills it.
+/// How long a command may run before the helper kills it. The limit judges the child's CPU,
+/// not the wall clock alone: over the limit of CPU kills a runaway at once, the limit of wall
+/// and then one more limit of wall (the grace) with no CPU growth at all kills a hung child,
+/// and CPU that still grows lets the child run on. Under machine load a working command's
+/// wall outgrows its CPU many times over, and a wall-only limit killed it mid-work.
+// @cc:careful the runaway rule makes `LIMIT` also a CPU bound on every test child; a small
+// limit kills legitimate CPU-heavy commands even when they are quick on the wall clock.
 pub const LIMIT: Duration = Duration::from_secs(60);
 
 /// How long the loop waits for more output before it looks at whether the command ended. A
@@ -61,15 +67,32 @@ impl Running {
         }
     }
 
-    /// The exit status once the command ends, `None` at `deadline`.
-    fn wait_until(&mut self, deadline: Instant) -> Option<ExitStatus> {
+    /// Whether the command ended right now; a poll between reads, with no limit rules.
+    fn poll_ended(&mut self) -> Option<ExitStatus> {
+        let status = self.child.try_wait().unwrap();
+        self.ended = status;
+        status
+    }
+
+    /// The exit status once the command ends, with the time limit's kill rules (`KillRules`)
+    /// run in the poll loop. `Runaway` and `Hung` come back after the group was killed.
+    fn wait_until(&mut self, deadline: Instant, limit: Duration) -> WaitOutcome {
+        let mut rules = KillRules::new(limit);
         loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                self.ended = Some(status);
-                return Some(status);
+            if let Some(status) = self.poll_ended() {
+                return WaitOutcome::Ended(status);
             }
-            if Instant::now() >= deadline {
-                return None;
+            let cpu = child_cpu_seconds(self.child.id());
+            match rules.step(Instant::now() >= deadline, cpu) {
+                Verdict::Go => {}
+                Verdict::Runaway => {
+                    self.kill_group();
+                    return WaitOutcome::Runaway;
+                }
+                Verdict::Hung => {
+                    self.kill_group();
+                    return WaitOutcome::Hung;
+                }
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -80,6 +103,73 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.kill_group();
     }
+}
+
+/// What one poll of the kill rules decided.
+enum Verdict {
+    /// The wait goes on.
+    Go,
+    /// The child used more than the limit of CPU: a runaway, killed.
+    Runaway,
+    /// The wall limit and the grace passed with no CPU growth, or the wall limit passed with
+    /// no CPU answer: hung, killed.
+    Hung,
+}
+
+/// The time limit's kill rules, one `step` per poll of a wait. A runaway child (CPU over the
+/// limit) dies at once. A child over the wall limit gets one more limit of wall (the grace):
+/// CPU grown at all in the grace opens the next window, so a starved child that still works
+/// survives; CPU grown none at all kills it as hung. Without a CPU answer the wall limit
+/// alone decides, as it did before the CPU rules.
+struct KillRules {
+    limit: Duration,
+    // The window opened when the wall first passed the limit: when it opened and the CPU
+    // then. At its end the CPU opens the next window (it grew: the child works) or kills the
+    // child (nothing grew: it hangs).
+    grace: Option<(Instant, f64)>,
+}
+
+impl KillRules {
+    fn new(limit: Duration) -> KillRules {
+        KillRules { limit, grace: None }
+    }
+
+    /// One step with `over` saying whether the wall limit is passed and `cpu` the child's
+    /// accumulated CPU seconds (`None` when the read failed).
+    fn step(&mut self, over: bool, cpu: Option<f64>) -> Verdict {
+        let Some(cpu) = cpu else {
+            return if over { Verdict::Hung } else { Verdict::Go };
+        };
+        if cpu > self.limit.as_secs_f64() {
+            return Verdict::Runaway;
+        }
+        if over {
+            let now = Instant::now();
+            match self.grace {
+                None => self.grace = Some((now, cpu)),
+                Some((since, at)) if now - since >= self.limit => {
+                    if cpu > at {
+                        self.grace = Some((now, cpu));
+                    } else {
+                        return Verdict::Hung;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        Verdict::Go
+    }
+}
+
+/// How a wait for the command ended. `Runaway` and `Hung` come back after the group was
+/// killed.
+enum WaitOutcome {
+    /// The command ended on its own.
+    Ended(ExitStatus),
+    /// The limit of CPU was used up: killed as a runaway.
+    Runaway,
+    /// Killed as hung (`Verdict::Hung`).
+    Hung,
 }
 
 /// What a pipe carried, sent when it ends; the thread reads so a full pipe never stops the command.
@@ -231,8 +321,8 @@ impl Terminal {
         self
     }
 
-    /// Runs the command and returns its screen. A command still running at the limit is killed
-    /// and the call fails with the screen seen so far.
+    /// Runs the command and returns its screen. A command the limit kills fails the call with
+    /// the screen seen so far (the rules are `LIMIT`'s).
     pub fn run(self) -> Screen {
         let (master, slave) = open_pty();
         let mut cmd = Command::new(&self.exe);
@@ -284,18 +374,31 @@ impl Terminal {
         // The limit counts from the start, and again from the answer: a slow command is judged
         // on each stretch, not on the sum.
         let mut deadline = Instant::now() + self.limit;
+        let mut rules = KillRules::new(self.limit);
         let mut buf = [0u8; 8192];
         loop {
-            if Instant::now() > deadline {
-                run.kill_group();
-                panic!(
-                    "still running after {:?}, killed; screen so far:\n{}",
-                    self.limit,
-                    text_of(&seen)
-                );
+            let cpu = child_cpu_seconds(run.child.id());
+            match rules.step(Instant::now() > deadline, cpu) {
+                Verdict::Go => {}
+                Verdict::Runaway => {
+                    run.kill_group();
+                    panic!(
+                        "child used more than {:?} of CPU, killed; screen so far:\n{}",
+                        self.limit,
+                        text_of(&seen)
+                    );
+                }
+                Verdict::Hung => {
+                    run.kill_group();
+                    panic!(
+                        "still running after {:?}, killed; screen so far:\n{}",
+                        self.limit,
+                        text_of(&seen)
+                    );
+                }
             }
             if !readable(fd, POLL_MILLIS) {
-                if run.wait_until(Instant::now()).is_some() {
+                if run.poll_ended().is_some() {
                     // Exited without more output: take what is left, then stop.
                     while readable(fd, 0) {
                         match master.read(&mut buf) {
@@ -324,15 +427,21 @@ impl Terminal {
         }
         // The terminal is closed, but the command may still run (it closed its ends and kept
         // going): wait for it within the limit too.
-        let Some(status) =
-            run.wait_until(deadline.max(Instant::now() + Duration::from_millis(500)))
-        else {
-            run.kill_group();
-            panic!(
+        let status = match run.wait_until(
+            deadline.max(Instant::now() + Duration::from_millis(500)),
+            self.limit,
+        ) {
+            WaitOutcome::Ended(status) => status,
+            WaitOutcome::Runaway => panic!(
+                "child used more than {:?} of CPU, killed; screen so far:\n{}",
+                self.limit,
+                text_of(&seen)
+            ),
+            WaitOutcome::Hung => panic!(
                 "closed the terminal but was still running after {:?}, killed; screen so far:\n{}",
                 self.limit,
                 text_of(&seen)
-            );
+            ),
         };
         let pipes_by = Instant::now() + PIPES_CLOSE_WITHIN.min(self.limit);
         let stdout = bytes_of(out_rx, pipes_by, &mut run);
@@ -397,8 +506,11 @@ pub fn piped_with(
 }
 
 /// `Command::output` with a time limit (`LIMIT`, as the Python tests had `timeout=60`): stdin is
-/// `input` and then ends (or `/dev/null` without it), stdout and stderr are pipes. A command
-/// still running at the limit is killed with its whole process group and the call fails.
+/// `input` and then ends (or `/dev/null` without it), stdout and stderr are pipes. A command is
+/// killed with its whole process group and the call fails when it used more than the limit of
+/// CPU (a runaway), or when the wall limit and one more limit of wall (the grace) passed with
+/// no CPU growth at all (hung). A starved command whose CPU still grows survives the wall
+/// limit: under machine load its wall outgrows its CPU, and CPU growing is the sign it works.
 pub fn output_within(cmd: &mut Command, input: Option<&[u8]>) -> Output {
     output_within_limit(cmd, input, LIMIT)
 }
@@ -423,9 +535,10 @@ pub fn output_within_limit(cmd: &mut Command, input: Option<&[u8]>, limit: Durat
     if let (Some(text), Some(pipe)) = (input, child_in) {
         write_thread(pipe, text.to_vec());
     }
-    let Some(status) = run.wait_until(Instant::now() + limit) else {
-        run.kill_group();
-        panic!("still running after {limit:?}, killed");
+    let status = match run.wait_until(Instant::now() + limit, limit) {
+        WaitOutcome::Ended(status) => status,
+        WaitOutcome::Runaway => panic!("child used more than {limit:?} of CPU, killed"),
+        WaitOutcome::Hung => panic!("still running after {limit:?}, killed"),
     };
     let pipes_by = Instant::now() + PIPES_CLOSE_WITHIN.min(limit);
     let stdout = bytes_of(out_rx, pipes_by, &mut run);
@@ -503,4 +616,90 @@ fn readable(fd: libc::c_int, millis: libc::c_int) -> bool {
     };
     let n = unsafe { libc::poll(&mut p, 1, millis) };
     n > 0 && p.revents != 0
+}
+
+/// The command's accumulated CPU time (user and system) in seconds, `None` when the read
+/// fails — the caller then falls back to the wall-only behavior. One read costs one syscall.
+#[cfg(target_os = "macos")]
+fn child_cpu_seconds(pid: u32) -> Option<f64> {
+    // @cc:careful `ri_user_time`/`ri_system_time` are Mach timebase units, not plain
+    // nanoseconds: the kernel fills them from the task's total CPU time in absolute time
+    // (osfmk/kern/bsd_kern.c `fill_task_rusage`, osfmk/kern/task.c
+    // `task_power_info_locked`), so the seconds conversion goes through
+    // `mach_timebase_info` (numer/denom is 1/1 on every Mac, making the units nanoseconds;
+    // the struct mirrors `rusage_info_v0` of `<sys/resource.h>`, flavor `RUSAGE_INFO_V0`).
+    #[repr(C)]
+    #[allow(non_camel_case_types)]
+    struct rusage_info_v0 {
+        ri_uuid: [u8; 16],
+        ri_user_time: u64,
+        ri_system_time: u64,
+        ri_pkg_idle_wkups: u64,
+        ri_interrupt_wkups: u64,
+        ri_pageins: u64,
+        ri_wired_size: u64,
+        ri_resident_size: u64,
+        ri_phys_footprint: u64,
+        ri_proc_start_abstime: u64,
+        ri_proc_exit_abstime: u64,
+    }
+    #[repr(C)]
+    struct mach_timebase_info_data {
+        numer: u32,
+        denom: u32,
+    }
+    extern "C" {
+        fn proc_pid_rusage(
+            pid: libc::c_int,
+            flavor: libc::c_int,
+            buffer: *mut rusage_info_v0,
+        ) -> libc::c_int;
+        fn mach_timebase_info(info: *mut mach_timebase_info_data) -> libc::c_int;
+    }
+    let mut info = rusage_info_v0 {
+        ri_uuid: [0; 16],
+        ri_user_time: 0,
+        ri_system_time: 0,
+        ri_pkg_idle_wkups: 0,
+        ri_interrupt_wkups: 0,
+        ri_pageins: 0,
+        ri_wired_size: 0,
+        ri_resident_size: 0,
+        ri_phys_footprint: 0,
+        ri_proc_start_abstime: 0,
+        ri_proc_exit_abstime: 0,
+    };
+    if unsafe { proc_pid_rusage(pid as libc::c_int, 0, &mut info) } != 0 {
+        return None;
+    }
+    let mut base = mach_timebase_info_data { numer: 0, denom: 0 };
+    if unsafe { mach_timebase_info(&mut base) } != 0 {
+        return None;
+    }
+    let ticks = (info.ri_user_time + info.ri_system_time) as f64;
+    Some(ticks * f64::from(base.numer) / f64::from(base.denom) / 1e9)
+}
+
+/// The Linux read: `/proc/<pid>/stat` fields 14 and 15 (`utime` + `stime`), clock ticks of the
+/// `_SC_CLK_TCK` frequency (proc(5)). Field 2 (`comm`) can hold spaces and a `)`, so the
+/// fields are counted after its last `)`.
+#[cfg(target_os = "linux")]
+fn child_cpu_seconds(pid: u32) -> Option<f64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_comm = stat.rsplit_once(')')?.1;
+    let fields = after_comm.split_whitespace().collect::<Vec<_>>();
+    // `after_comm` starts at field 3 (`state`), so `utime` (14) sits at 11 and `stime` (15)
+    // at 12 here.
+    let ticks: u64 = fields.get(11)?.parse().ok()? + fields.get(12)?.parse().ok()?;
+    let tcks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if tcks <= 0 {
+        return None;
+    }
+    Some(ticks as f64 / tcks as f64)
+}
+
+/// No CPU read on this platform: every wait falls back to the wall-only behavior.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn child_cpu_seconds(_pid: u32) -> Option<f64> {
+    None
 }
