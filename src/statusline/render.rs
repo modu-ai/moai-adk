@@ -143,7 +143,7 @@ struct Piece {
     glue: bool,
 }
 
-/// Pieces joined by one space (`⛔ 3 🙋 7` is two pieces, `📋 150 → 🔨 14` three), except a piece
+/// Pieces joined by one space (`⛔ 3 🙋 7` is two pieces, `📋 150 → 🚀 14` three), except a piece
 /// that is glued to the one before it.
 type Group = Vec<Piece>;
 
@@ -202,7 +202,7 @@ impl Renderer {
     /// SPEC-20261122-statusline-where: line 1 says who the session is and where it stands — the
     /// model with its effort, the repository with its forge counts, the worktree or the branch,
     /// the distance to the integration branch and the pull request ([`Renderer::info_line`]);
-    /// the second line is the two versions, the cards by stage and my card
+    /// the second line is the two versions and the cards by stage
     /// ([`Renderer::flow_line`], SPEC-20261123-statusline-order-bars); the last line is the limits
     /// ([`Renderer::limits_line`]). The cache segment is not in the layout. A line with nothing
     /// in it is left out, so the numbers above shift up by one for each empty line before it.
@@ -516,7 +516,7 @@ impl Renderer {
 
     /// The second line (SPEC-20261123-statusline-order-bars REQ-1 and REQ-2): the Claude Code
     /// version, the MoAI version, then the cards of the project's local ledger by the stage of
-    /// their progress under the one `cards` option, then my card at the end. It is written in
+    /// their progress under the one `cards` option. It is written in
     /// the widest of its forms that fits the width budget; empty when there is nothing to show.
     /// Each number has its icon and one space after it ([`width::icon_text`]), so color is never
     /// the only signal.
@@ -552,17 +552,18 @@ impl Renderer {
     }
 
     /// The forms of the second line from the widest to the narrowest, never an empty one. The
-    /// widest form is the two versions, the flow and what stands beside it, then my card:
-    /// `🤖 <Claude Code version> | 🗿 <MoAI version> | 📋 <ready> → 🔨 <working> → 👀 <submitted>
-    /// → 🚀 <audited + landed> → ✅ <done today> | ⛔ <blocked> ⏸️ <paused> 🙋 <hold> | 🎯 C-<n>
-    /// <stage icon>` (the icons of [`icons`](super::icons), SPEC-20261124-card-flow-icons).
+    /// widest form is the two versions, the flow and what stands beside it:
+    /// `🤖 <Claude Code version> | 🗿 <MoAI version> | 📋 <ready> → 🚀 <working> → 👀 <submitted>
+    /// → ⏳ <audited + landed> → ✅ <done today> | ⛔ <blocked> ⏸️ <paused> 🙋 <hold>` (the icons
+    /// of [`icons`](super::icons), SPEC-20261124-card-flow-icons, re-picked by
+    /// SPEC-20261202-flow-icons).
     /// An item without its input is left out with its separator: a line with no flow holds the
     /// versions alone, one with no version the flow alone, and the options `claude_version`,
     /// `moai_version` and `cards` each hide their own items.
     ///
     /// While the width budget is smaller than the form, the Claude Code version drops first, then
     /// the MoAI version with its update arrow or mark, then the leftmost item of the flow (`📋`
-    /// first, `✅` last); my card and `⛔ ⏸️ 🙋` stay in every form
+    /// first, `✅` last); `⛔ ⏸️ 🙋` and the partial piece stay in every form
     /// (SPEC-20261123-statusline-order-bars REQ-2, D-5).
     fn flow_forms(&self, s: &Status) -> Vec<Vec<Group>> {
         let t = &self.theme;
@@ -587,8 +588,9 @@ impl Renderer {
                     None => v.current.clone(),
                 };
                 if v.behind {
-                    // The mark is part of the version item, so the two show and drop together.
-                    let mark = width::icon_text("🔄", "need update!");
+                    // The mark is part of the version item, so the two show and drop together
+                    // (SPEC-20261202-flow-icons REQ-11).
+                    let mark = width::icon_text("🙏", "update");
                     text = format!("{text} ({mark})");
                 }
                 vec![Piece {
@@ -642,17 +644,17 @@ impl Renderer {
     }
 
     /// What follows the versions on the second line, in the forms of the flow from the widest to
-    /// the narrowest (SPEC-20261122-statusline-limits-left REQ-6 and REQ-7, with my card moved to
-    /// the end by SPEC-20261123-statusline-order-bars REQ-1): the flow, what stands beside it,
-    /// my card. There is no letter code, an item whose count is zero is left out with its arrow
+    /// the narrowest (SPEC-20261122-statusline-limits-left REQ-6 and REQ-7, beside the road in
+    /// the order of SPEC-20261123-statusline-order-bars REQ-1): the flow, then what stands beside
+    /// it. There is no letter code, an item whose count is zero is left out with its arrow
     /// or its separator, and the drafts are not on the line. A card whose lease ended without a
-    /// hand-back is in `🔨` with the working ones, `⏸️` counts the hold cards that were withdrawn
+    /// hand-back is in `🚀` with the working ones, `⏸️` counts the hold cards that were withdrawn
     /// or folded and `🙋` the hold cards nobody withdrew (SPEC-20261124-statusline-counts-truth,
     /// SPEC-20261124-card-flow-icons).
     /// Each narrower form drops the leftmost item still in the flow — `📋` first, `✅` last —
-    /// while `⛔ ⏸️ 🙋` and my card stay. An unsplit [`Flow`] (the notes could not be read) has one
-    /// form, `📋 <ready> 🔨 <working>` without an arrow, never a guess. One empty form is returned
-    /// when there is nothing to show.
+    /// while `⛔ ⏸️ 🙋` and the partial piece stay. An unsplit [`Flow`] (the notes could not be
+    /// read) has one form, `📋 <ready> 🚀 <working>` without an arrow, never a guess. One empty
+    /// form is returned when there is nothing to show.
     fn flow_tails(&self, f: &Flow) -> Vec<Vec<Group>> {
         let t = &self.theme;
         let piece = |color, icon, text: String| Piece {
@@ -678,13 +680,6 @@ impl Renderer {
                 vec![vec![known]]
             };
         }
-        let mine: Option<Group> = f.mine.map(|m| {
-            vec![piece(
-                t.cards_active,
-                "🎯",
-                format!("C-{} {}", m.card, m.stage.icon()),
-            )]
-        });
         let chain: Vec<Piece> = [
             item(t.cards_waiting, icons::TODO, f.ready),
             // A card a lane works on whose lease ended is still in hand (SPEC-20261124-
@@ -702,14 +697,14 @@ impl Renderer {
         .into_iter()
         .flatten()
         .collect();
-        // A landed card that keeps open criteria: the done icon with `~` (not wholly done), the
-        // number of cards and, in parentheses, the criteria they still keep open. It stands
-        // beside the road, so a narrow line keeps it like `⛔ ⏸️ 🙋`.
+        // A landed card that keeps open criteria: the partial icon, the number of cards and, in
+        // parentheses, the criteria they still keep open (SPEC-20261202-flow-icons REQ-2). It
+        // stands beside the road, so a narrow line keeps it like `⛔ ⏸️ 🙋`.
         let partial = (f.partial > 0).then(|| {
             piece(
                 t.issues,
-                icons::DONE,
-                format!("~{}({})", f.partial, f.partial_open),
+                icons::PARTIAL,
+                format!("{}({})", f.partial, f.partial_open),
             )
         });
         let beside: Group = [
@@ -737,7 +732,7 @@ impl Renderer {
                 }
                 flow.push(item.clone());
             }
-            let form: Vec<Group> = [Some(flow), Some(beside.clone()), mine.clone()]
+            let form: Vec<Group> = [Some(flow), Some(beside.clone())]
                 .into_iter()
                 .flatten()
                 .filter(|group| !group.is_empty())
@@ -1045,8 +1040,8 @@ mod tests {
         }
     }
 
-    /// The flow of the example: every group of the flow line present. No own card: the line
-    /// draws no own-card piece (SPEC-20261202-flow-icons REQ-9).
+    /// The flow of the example: every group of the flow line present. The line draws no
+    /// own-card piece (SPEC-20261202-flow-icons REQ-9).
     fn example_flow() -> Flow {
         Flow {
             draft: 43,
@@ -1063,7 +1058,6 @@ mod tests {
             hold: 7,
             paused: 0,
             done_today: 19,
-            mine: None,
             split: true,
         }
     }
@@ -1911,10 +1905,7 @@ mod flow_line_tests {
     use crate::statusline::icons::{
         BLOCKED, CHECK, DONE, PARTIAL, PAUSED, QUESTION, READY, TODO, WORK,
     };
-    use crate::statusline::state::{MyCard, Stage, Version};
-
-    /// The number of my card in the fixtures.
-    const CARD: i64 = 12;
+    use crate::statusline::state::Version;
 
     fn full() -> Flow {
         Flow {
@@ -1932,17 +1923,14 @@ mod flow_line_tests {
             hold: 7,
             paused: 0,
             done_today: 19,
-            mine: None,
             split: true,
         }
     }
 
-    /// The same ledger as [`full`], with no own card spelled out.
+    /// The same ledger as [`full`]: no flow draws an own-card piece
+    /// (SPEC-20261202-flow-icons REQ-9).
     fn no_card() -> Flow {
-        Flow {
-            mine: None,
-            ..full()
-        }
+        full()
     }
 
     /// A split flow with nothing in it.
@@ -2001,7 +1989,6 @@ mod flow_line_tests {
             blocked: 7,
             hold: 9,
             done_today: 6,
-            mine: None,
             split: true,
             ..Default::default()
         }
@@ -2307,46 +2294,15 @@ mod flow_line_tests {
             ..empty()
         };
         assert_eq!(plain(both, None), format!("{WORK} 7"));
-        // Only a card whose lease ended, and it is the session's own: it is counted with the
-        // working ones, and no own-card piece is drawn beside it
-        // (SPEC-20261202-flow-icons REQ-9).
-        let mine_only = Flow {
-            mine: Some(MyCard {
-                card: CARD,
-                stage: Stage::Stale,
-            }),
+        // A card whose lease ended alone: counted with the working ones, and no own-card piece
+        // beside it (the piece is gone, SPEC-20261202-flow-icons REQ-9).
+        let stale_only = Flow {
             stale: 1,
             ..empty()
         };
-        let out = plain(mine_only, None);
+        let out = plain(stale_only, None);
         assert_eq!(out, format!("{WORK} 1"));
         assert!(!out.contains('🎯'), "{out}");
-    }
-
-    /// The own-card piece is gone (SPEC-20261202-flow-icons REQ-9): a ledger that holds only
-    /// the session's own card draws nothing at all, in each stage the card may sit in, and no
-    /// `🎯` appears.
-    #[test]
-    fn the_own_card_piece_is_gone_whatever_stage_the_card_sits_in() {
-        for stage in [
-            Stage::Draft,
-            Stage::Ready,
-            Stage::Working,
-            Stage::Stale,
-            Stage::Submitted,
-            Stage::Audited,
-            Stage::Landed,
-            Stage::Blocked,
-            Stage::Hold,
-        ] {
-            let flow = Flow {
-                mine: Some(MyCard { card: CARD, stage }),
-                ..empty()
-            };
-            let out = plain(flow, None);
-            assert_eq!(out, "MoAI", "{stage:?}: an own-card piece in `{out}`");
-            assert!(!out.contains('🎯'), "{stage:?}: {out}");
-        }
     }
 
     /// The unsplit flow (the notes could not be read) is one form of the two counts that are

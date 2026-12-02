@@ -30,17 +30,17 @@ The board is the one progress display: use it whenever three or more steps are t
 🎯 <title>   ▓▓▓▓▓▓░░░░  6/10 (60%)
 [🙋] <step> · <the pick it needs from you>
 [🔴] <step> · <the risk and what it threatens>
-[🚀] <step> · <check passed, waiting to land>
+[⏳] <step> · <check passed, waiting to land>
 [👀] <step> · <in check (audit)>
-[🔨] <step> · <what is happening now>
+[🚀] <step> · <what is happening now>
 [⛔] <step> · <what it is blocked on>
 [⏸️] <step> · <paused, and why>
 [📋] <step> · <to do, waiting its turn>
 [❌] <step> · <failed or cancelled, and why>
 ```
-One icon set serves this board, the status line and the lane reports. Icons follow the flow of one piece of work: 📋 to do, waiting its turn → 🔨 work in progress → 👀 in check (audit) → 🚀 check passed, waiting to land → ✅ done (landed or closed). Beside the flow: ⛔ blocked · ⏸️ paused (withdrawn or folded) · 🙋 needs the user's pick · 🔴 risk · ❌ failed or cancelled.
+One icon set serves this board, the status line and the lane reports. Icons follow the flow of one piece of work: 📋 to do, waiting its turn → 🚀 work in progress → 👀 in check (audit) → ⏳ check passed, waiting to land → ✅ done (landed or closed). Beside the flow: ⛔ blocked · ⏸️ paused (withdrawn or folded) · 🙋 needs the user's pick · 🔴 risk · ❌ failed or cancelled.
 The board lists open work only: a finished step gets no line. Name what finished in this turn once, in the text around the board. When more than three steps wait their turn, show them as one line that gives their number: `[📋] <count> to do · <the next one>`.
-Order the lines so the eye lands on what matters: first what needs the user (🙋, 🔴), then from nearest to done (🚀 👀 🔨 ⛔ ⏸️ 📋), and ❌ last. Use only the icons that apply. Keep the icons and ▓░ as they are, with exactly one space between an icon (or its bracket) and its text, always with words beside them so color is never the only signal. One step per line, apart from the grouped to-do line; the bar counts done over total from real counts: the finished steps over every tracked step, the ones without a line included.
+Order the lines so the eye lands on what matters: first what needs the user (🙋, 🔴), then from nearest to done (⏳ 👀 🚀 ⛔ ⏸️ 📋), and ❌ last. Use only the icons that apply. Keep the icons and ▓░ as they are, with exactly one space between an icon (or its bracket) and its text, always with words beside them so color is never the only signal. One step per line, apart from the grouped to-do line; the bar counts done over total from real counts: the finished steps over every tracked step, the ones without a line included.
 When a turn ends while background work (subagents, shells, monitors) is still running, end it with this board.
 
 ## Format

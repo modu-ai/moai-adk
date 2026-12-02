@@ -1,8 +1,8 @@
 //! The `🌳 <branch>` item of the first line (SPEC-20261123-statusline-order-bars REQ-10). It is
 //! the branch the checked-out `HEAD` file names, never the name of the working folder the host gave
 //! the worktree (the item of SPEC-20261122-statusline-where D-4 showed that name, and is replaced);
-//! the card number is not part of it (the held card shows as `🎯` on the flow line). The main
-//! checkout shows its own branch the same way.
+//! the card number is not part of it and no own-card piece follows the flow line any more
+//! (SPEC-20261202-flow-icons REQ-9). The main checkout shows its own branch the same way.
 //!
 //! Every case runs the real binary through `TempHome` (a temporary HOME, nothing of the real
 //! environment but a PATH for git) against a ledger built in that HOME and a real linked
@@ -161,9 +161,10 @@ fn is_windows(line: &str) -> bool {
 }
 
 /// The second line when the one card of the ledger is held by a live lease in the session's
-/// worktree: the version, the one working card of the flow, then my card, working.
+/// worktree: the version and the one working card of the flow (the own-card piece is gone,
+/// SPEC-20261202-flow-icons REQ-9).
 fn flow_held() -> String {
-    format!("{} | {WORK} 1 | 🎯 C-1 {WORK}", moai())
+    format!("{} | {WORK} 1", moai())
 }
 
 /// The first line of the worktree session: the branch of the worktree, not the folder name
