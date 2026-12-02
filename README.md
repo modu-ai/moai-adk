@@ -139,7 +139,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). You do not need to follow the internal 
 - MoAI ADK is not an Anthropic product: Anthropic has not built, endorsed or partnered with it.
 - It does not use the Claude Code or Anthropic name or logo as its own name or logo.
 - It does not modify the Claude Code executable; it starts Claude Code as Anthropic publishes it.
-- It does not ask for, store or relay your Claude account credentials or session tokens; signing in stays with Claude Code. A provider key you choose to use, such as a GLM key, is kept in moai's own key vault (`moai key-set glm`).
+- It does not ask for, store or relay your Claude account credentials or session tokens; signing in stays with Claude Code. A provider key you choose to use, such as a GLM key, is kept in moai's own key vault (`moai key-set glm`). `key-use` binds a project to a named key, `key-which` shows which key a launch uses, and `key-list` lists stored keys and their bound projects.
 
 ## License
 

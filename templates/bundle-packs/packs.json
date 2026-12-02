@@ -1,32 +1,12 @@
 {
  "schema_version": 1,
  "base_names": [
-  "manager-develop",
-  "manager-docs",
-  "manager-lead",
-  "manager-spec",
   "moai",
-  "moai-factory-foreman",
-  "moai-foundation-core",
-  "moai-foundation-quality",
-  "moai-foundation-thinking",
   "moai-html-report",
-  "moai-lane-watchdog",
   "moai-plan",
   "moai-ref-cross-model-audit",
   "moai-ref-owasp-checklist",
-  "moai-ref-secops",
-  "moai-ref-testing-pyramid",
-  "moai-run",
-  "moai-sync",
-  "moai-workflow-ddd",
-  "moai-workflow-project",
-  "moai-workflow-spec",
-  "moai-workflow-tdd",
-  "moai-workflow-testing",
-  "moai-workflow-worktree",
-  "plan-auditor",
-  "sync-auditor"
+  "moai-ref-secops"
  ],
  "packs": {
   "backend": {
@@ -56,157 +36,6 @@
      "path": ".claude/skills/moai-ref-api-patterns",
      "sha256": "8c84e6cda6f315b4068cbfc29771d575d21d339a0697cf8d6c95cd494d75ff3c",
      "depends_skills": []
-    }
-   ]
-  },
-  "commands": {
-   "description": "The /moai subcommand surface (the published command skills outside the L0 plan/run/sync trio)",
-   "depends_on": [],
-   "entries": [
-    {
-     "name": "moai-clean",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-clean",
-     "sha256": "73b5afcb5ff9198d70eb5af9955cff517a17f2295850673b3e154eae147f8f32",
-     "depends_skills": []
-    },
-    {
-     "name": "moai-codemaps",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-codemaps",
-     "sha256": "8ab5e7351c68052b36516d058565ba577d5b5139025acabe028c57a33e74d225",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-e2e",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-e2e",
-     "sha256": "d6a80302481e3c0dcd4e786448df35efffcd8c4052665e672a346db8c34d07f3",
-     "depends_skills": [
-      "moai",
-      "moai-foundation-quality",
-      "moai-ref-testing-pyramid"
-     ]
-    },
-    {
-     "name": "moai-feedback",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-feedback",
-     "sha256": "2a35ab80ba9c4e6b54adaa81264e89e9f56947f1a865a8c1effb5d9251ebfb63",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-fix",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-fix",
-     "sha256": "6faafb575ce2d69888fb8563adf4802e9a91333651ea7a1b8fe8394faacbb07a",
-     "depends_skills": [
-      "moai",
-      "moai-workflow-ddd"
-     ]
-    },
-    {
-     "name": "moai-gate",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-gate",
-     "sha256": "548e9ed0f35a533aa8302ceddae7f8b690e7d35bf8d135d1e9a55d942a0cb7c1",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-goal",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-goal",
-     "sha256": "371c292fdfaf895936696b35b6fa395b701c98675a6b8dee3a3212900b52ebb7",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-gtd",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-gtd",
-     "sha256": "888fe21dcf7c70aeebaad5d751c05dba82b8f7788870c4c7716bfcfcc5f95357",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-harness",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-harness",
-     "sha256": "09c89f3970afac8813a378ccd557c9fc4e583b0c443228453ae32d52cda51757",
-     "depends_skills": [
-      "moai",
-      "moai-harness-learner"
-     ]
-    },
-    {
-     "name": "moai-loop",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-loop",
-     "sha256": "0b83c4b7be7040b5c5eba8c1f70df1d2e8301cefa29a1ec52c4f93618111e305",
-     "depends_skills": [
-      "moai",
-      "moai-workflow-loop"
-     ]
-    },
-    {
-     "name": "moai-mx",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-mx",
-     "sha256": "fa11d2b6c9a5065447046d9e63ceb0e83e1caa05257459356aefe1c890970c0f",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-project",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-project",
-     "sha256": "095fd1b8d5c9f565e94b1bf1e00dc77b256ee8cf148ec256db865b1a22d55e4b",
-     "depends_skills": [
-      "moai"
-     ]
-    },
-    {
-     "name": "moai-review",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-review",
-     "sha256": "f098d342be7fd499e3f0a5a980b51a74ea7b175a13a70a1f43b2509f277aa6a7",
-     "depends_skills": [
-      "moai",
-      "moai-foundation-quality",
-      "moai-ref-owasp-checklist"
-     ]
-    },
-    {
-     "name": "moai-todo",
-     "kind": "skill",
-     "root": "agents-skills",
-     "path": ".agents/skills/moai-todo",
-     "sha256": "058049e8a835f341894f63905b6109b04638747813fad5d7e7da1e31d774724d",
-     "depends_skills": [
-      "moai"
-     ]
     }
    ]
   },

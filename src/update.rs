@@ -2903,6 +2903,15 @@ fn update_command_core(
                 korean,
             )?
         } else {
+            // No terminal to ask the per-file choice on: every flat conflict is kept, and a
+            // Claude Code session learns what it was not asked (a scripted `--confirm` apply
+            // answers the apply itself, not this per-file question, so the hint is right here).
+            if !crate::update_tux::can_ask() && !crate::agent_install::flat_conflicts(&p).is_empty()
+            {
+                crate::progress::declined_question_hint(
+                    "the per-file keep-or-replace choice for your agent files",
+                );
+            }
             Vec::new()
         };
         crate::agent_install::apply_with_choices(
@@ -3212,8 +3221,14 @@ pub fn update_command_full(
         return Ok(out);
     }
     let wrote = visible_change(&out);
+    let models_saved = models_saved(home);
     let terminal = crate::update_tux::human() && crate::update_tux::can_ask();
-    let opens = model_step_opens(scripted, terminal, wrote, models_saved(home));
+    let opens = model_step_opens(scripted, terminal, wrote, models_saved);
+    // The model step stays shut because there is no terminal to ask on (not a scripted run,
+    // not the already-saved suppression): tell a Claude Code session what it did not get asked.
+    if !scripted && !crate::update_tux::can_ask() && (wrote || !models_saved) {
+        crate::progress::declined_question_hint("the model settings questions");
+    }
     if nothing_to_apply && !opens {
         return Ok(out);
     }

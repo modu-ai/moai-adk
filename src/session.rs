@@ -1049,6 +1049,11 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     }
     let mut env_keys: Vec<&str> = Vec::new();
     let mut key_source: Option<String> = None;
+    // The moved-folder warning of the glm arm (REQ-5, REQ-6 of
+    // SPEC-20261202-key-cli-usability): set only when the launch's own vault read fell
+    // through to the shared entry; a named or project key answers without it, a stopped
+    // launch returns early, and an env key read no vault.
+    let mut moved_warning: Option<String> = None;
     let argv = match r.host.as_str() {
         "glm" => {
             let shell = crate::glm_settings::Shell::host();
@@ -1072,6 +1077,14 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                     } else {
                         "the key comes from the moai key vault: Claude Code reads it through the apiKeyHelper, no ANTHROPIC_AUTH_TOKEN is set; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"
                     });
+                    // REQ-5, REQ-6 (SPEC-20261202-key-cli-usability): the moved-folder warning
+                    // rides only on a launch whose own vault read fell through to the shared
+                    // entry; a named or project key answers without it, a stopped launch
+                    // returns above, and an env key read no vault.
+                    if source == KeySource::Vault(crate::key_vault::Scope::Shared) {
+                        moved_warning =
+                            crate::key_vault::moved_folder_warning(crate::glm_settings::PROVIDER);
+                    }
                     kept
                 }
             };
@@ -1119,6 +1132,14 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     // keeps its recorded protocol shape.
     if let Some(source) = key_source {
         out["key_source"] = json!(source);
+    }
+    // The warning is one runtime sentence, so it joins the notes array here instead of the
+    // fixed strings the composition collects.
+    if let Some(warning) = moved_warning {
+        let notes = out["notes"]
+            .as_array_mut()
+            .expect("the composed notes are an array");
+        notes.push(json!(warning));
     }
     Ok(out)
 }

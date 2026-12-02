@@ -2356,6 +2356,30 @@ fn usage_message(kind: ErrorKind) -> &'static str {
     }
 }
 
+/// The fixed usage text of a key operation refused because a required argument is missing:
+/// the subcommand's own line plus one example, quoting nothing that was typed. Only the two
+/// operations whose bare form a user hits get one; every other operation and every other
+/// error kind keeps [`usage_message`]'s generic text.
+///
+/// @cc:careful: a key operation added later gets no line of its own by itself; add it to
+/// this match on purpose, keeping the generic text as the default.
+fn key_usage_message(op: &str, kind: ErrorKind) -> Option<&'static str> {
+    if !matches!(kind, ErrorKind::MissingRequiredArgument) {
+        return None;
+    }
+    match op {
+        "key.use" => Some(
+            "usage: moai key-use glm <name> | moai key-use glm --clear\n\
+             example: moai key-use glm work",
+        ),
+        "key.status" => Some(
+            "usage: moai key-status glm [--name <name> | --shared]\n\
+             example: moai key-status glm",
+        ),
+        _ => None,
+    }
+}
+
 /// The one line that replaces clap's text when a refused command line holds a key command word:
 /// any other word on it may be a key typed in the wrong place, and clap quotes what was typed
 /// (REQ-1 of SPEC-20261201-key-vault-leaks). `None` for help and version output and for a line
@@ -2484,7 +2508,9 @@ fn usage_error(e: clap::Error) -> ExitCode {
         }
         e.exit()
     };
-    let message = usage_message(e.kind());
+    // A key operation refused for a missing required argument answers with its own fixed
+    // usage line and example; every other kind and operation keeps the kind's generic text.
+    let message = key_usage_message(op, e.kind()).unwrap_or_else(|| usage_message(e.kind()));
     // A key command's stray argument may be a key typed in the wrong place (#2393 S1 B2), so
     // its stderr carries only the fixed text, never clap's line that quotes the argument. So
     // does another operation's line that holds a key command word.
@@ -2673,7 +2699,10 @@ fn lane_stop_hook_main() -> ExitCode {
 }
 
 /// Adds the state of the hook binary, the first `moai` on this process's PATH (#2348, #3004),
-/// to a hooks-plan / hooks-apply result, probed with `home` as its only variable.
+/// to a hooks-plan / hooks-apply result. The probe gives the found binary no variable of this
+/// process: a cleared environment, a `HOME` and working folder that are one new empty temporary
+/// folder of the probe's own (removed afterwards), a fixed `PATH`
+/// (SPEC-20261201-install-probe-home); `home` travels with the call and the probe ignores it.
 fn merge_binary_state(
     out: &mut serde_json::Value,
     project: &std::path::Path,

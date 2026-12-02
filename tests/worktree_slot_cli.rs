@@ -123,7 +123,7 @@ fn plan_lists_the_fourteen_slots_in_order_and_writes_nothing() {
     }
     assert_eq!(plan["caps"]["worktrees"]["limit"], json!(25), "{plan}");
     assert_eq!(plan["caps"]["worktrees"]["count"], json!(0), "{plan}");
-    assert_eq!(plan["caps"]["free_percent"]["limit"], json!(15), "{plan}");
+    assert_eq!(plan["caps"]["free_percent"]["limit"], json!(10), "{plan}");
     assert!(plan["caps"]["free_percent"]["value"].is_number(), "{plan}");
     assert_eq!(plan["caps"]["slots_gb"]["limit"], json!(300), "{plan}");
     assert_eq!(plan["caps"]["slots_gb"]["measured"], json!(false), "{plan}");

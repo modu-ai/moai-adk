@@ -275,10 +275,12 @@ fn a_relative_or_in_project_moai_is_never_run() {
     assert!(ran(&w, "ran-near").exists(), "an outside hit is probed");
 }
 
-/// The routing shim finds the Rust binary through `$HOME`; the probe's environment is cleared,
-/// so only a passed HOME makes it Rust. Nothing else of the caller's environment arrives.
+/// The probe gives the found program a new empty HOME of its own (SPEC-20261201-install-probe-home),
+/// not the caller's: a routing shim that looks for the Rust binary below `$HOME` does not find it
+/// there and reads as Go, whatever is below the caller's HOME. Nothing else of the caller's
+/// environment arrives either.
 #[test]
-fn only_home_reaches_the_probed_moai() {
+fn the_probed_moai_gets_a_home_of_its_own() {
     let w = world();
     script(
         &w.home.join(".moai-cli/path"),
@@ -291,18 +293,13 @@ fn only_home_reaches_the_probed_moai() {
         "#!/bin/sh\nRUST=\"${MOAI_RUST_BIN:-$HOME/.moai-cli/path/moai-cli}\"\n\
          if [ -x \"$RUST\" ]; then exec \"$RUST\" \"$@\"; fi\necho 'moai-adk v3.2.1'\n",
     );
+    // The Rust binary is below the caller's HOME, but the shim looks below the probe's own HOME;
+    // the caller's MOAI_RUST_BIN did not arrive either.
     let m = moai_on_path(
         &w,
         w.bin.to_str().unwrap(),
         &[("MOAI_RUST_BIN", "/nonexistent")],
     );
-    // The caller's MOAI_RUST_BIN did not arrive, so the shim used `$HOME/…` and found Rust.
-    assert_eq!(m["state"], json!("resolved"), "{m}");
-    assert_eq!(m["version_line"], json!(SIGNATURE), "{m}");
-
-    // Nothing under HOME for the shim to find: the same shim reads as Go.
-    fs::remove_file(w.home.join(".moai-cli/path/moai-cli")).unwrap();
-    let m = moai_on_path(&w, w.bin.to_str().unwrap(), &[]);
     assert_eq!(m["state"], json!("wrong_generation"), "{m}");
     assert_eq!(m["generation"], json!("go"), "{m}");
 

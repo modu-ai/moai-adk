@@ -161,6 +161,31 @@ pub struct Selection {
     pub lib_tests: BTreeSet<String>,
 }
 
+impl Selection {
+    /// Add the test targets `names` (read from the `verify:` lines of a SPEC) the checked tree has:
+    /// a name that is a target of its own, or a module of an area crate under its old name, joins
+    /// as it is; a name that is an area crate joins every module of the crate, and the filterset
+    /// names the crate whole. A name that is no target of `tests` adds nothing. Nothing leaves the
+    /// selection.
+    fn add_targets(&mut self, names: &BTreeSet<String>, tests: &[TestFile]) {
+        for name in names {
+            if tests.iter().any(|t| t.name == *name) {
+                self.rust.insert(name.clone());
+            } else if tests
+                .iter()
+                .any(|t| t.area.as_deref() == Some(name.as_str()))
+            {
+                let modules = tests
+                    .iter()
+                    .filter(|t| t.area.as_deref() == Some(name.as_str()));
+                self.rust.extend(modules.map(|t| t.name.clone()));
+                self.whole.insert(name.clone());
+            }
+        }
+        self.areas = areas_of(tests, &self.rust);
+    }
+}
+
 /// The first word of an area name: `update_models` → `update`.
 fn first_word(area: &str) -> &str {
     area.split('_').next().unwrap_or(area)
@@ -387,11 +412,16 @@ fn declares_path(path: &str, t: &TestFile) -> bool {
         .any(|l| l.strip_prefix(WHEN_CHANGED) == Some(path))
 }
 
+/// The test that reads every skill file and every test file for the references they hold.
+const SKILL_REFERENCES_SCAN: &str = "skill_references_scan";
+
 /// The tests that drive what a changed path changes without naming its module: marked tests,
-/// tests of its command, of its `tools/` path and of a declaration. Every selection adds them and
-/// none loses a test by them (REQ-5).
+/// tests of its command, of its `tools/` path and of a declaration, and the scan of the skill
+/// references when a path under `skills/` or a Rust file of `tests/` changes and the tree has that
+/// scan as a test target of its own. Every selection adds them and none loses a test by them
+/// (REQ-5).
 fn binary_rules(changed: &[String], tests: &[TestFile]) -> BTreeSet<String> {
-    tests
+    let mut out: BTreeSet<String> = tests
         .iter()
         .filter(|t| {
             changed.iter().any(|p| {
@@ -402,7 +432,17 @@ fn binary_rules(changed: &[String], tests: &[TestFile]) -> BTreeSet<String> {
             })
         })
         .map(|t| t.name.clone())
-        .collect()
+        .collect();
+    let reads_all =
+        |p: &String| p.starts_with("skills/") || (p.starts_with("tests/") && p.ends_with(".rs"));
+    if changed.iter().any(reads_all)
+        && tests
+            .iter()
+            .any(|t| t.name == SKILL_REFERENCES_SCAN && t.area.is_none())
+    {
+        out.insert(SKILL_REFERENCES_SCAN.to_string());
+    }
+    out
 }
 
 /// The command names the changed paths reach, as `(changed path, command)`, and the first
@@ -2764,6 +2804,84 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
     })
 }
 
+/// The id of the SPEC whose document `path` is, `<SPECS_DIR>/<id>/spec.md`.
+fn spec_id_of(path: &str) -> Option<&str> {
+    let id = path
+        .strip_prefix(crate::spec_doc::SPECS_DIR)?
+        .strip_prefix('/')?
+        .strip_suffix("/spec.md")?;
+    plain_spec_id(id).then_some(id)
+}
+
+/// A SPEC id as a path part: letters, digits, `-` and `_` only, so an id read from a commit message
+/// never leaves the SPEC folder.
+fn plain_spec_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// The cargo test targets the SPECs of the range name on their `verify:` lines, and how many SPEC
+/// texts could not be read. The SPECs of the range are the documents it changes and the ones its
+/// non-merge commits name by a `Moai-Spec` trailer; each is read from the tree of the head commit
+/// as a regular file (`gate::regular_file_text`), never from the checkout. A bad range, a shallow
+/// clone, a missing SPEC or one that cannot be read adds no name and fails nothing.
+fn spec_verify_targets(facts: &Facts) -> (BTreeSet<String>, usize) {
+    let dir = facts.root.as_path();
+    let mut ids: BTreeSet<String> = facts
+        .changed
+        .iter()
+        .filter_map(|p| spec_id_of(p))
+        .map(String::from)
+        .collect();
+    let range = format!("{}..{}", facts.base, facts.head);
+    let log = git(
+        dir,
+        &[
+            "log",
+            "--no-merges",
+            "--format=%(trailers:key=Moai-Spec,valueonly)",
+            &range,
+        ],
+    );
+    if let Ok(log) = log {
+        ids.extend(
+            log.lines()
+                .map(str::trim)
+                .filter(|l| plain_spec_id(l))
+                .map(String::from),
+        );
+    }
+    let run = |args: &[&str]| git(dir, args).ok();
+    let (mut names, mut unread) = (BTreeSet::new(), 0);
+    for id in &ids {
+        let path = format!("{}/{id}/spec.md", crate::spec_doc::SPECS_DIR);
+        match crate::gate::regular_file_text(run, &facts.head, &path) {
+            // A check of a module of an area crate (`--test card card_cli::x`) is read as the old
+            // target `card_cli`, as the scan list is read.
+            Some(text) => names.extend(crate::bundle::verify::verify_targets(&fold_area_checks(
+                &text,
+                &facts.moved,
+            ))),
+            None => unread += 1,
+        }
+    }
+    (names, unread)
+}
+
+/// Add the targets the SPECs of the range name to `sel`: the bare pick and the card pick take them,
+/// the lane pick does not. The answer is how many SPEC texts could not be read, `None` when the pick
+/// takes no SPEC targets. It only adds: a target the selection holds stays.
+pub(crate) fn add_spec_targets(facts: &Facts, pick: Pick, sel: &mut Selection) -> Option<usize> {
+    if pick == Pick::Lane {
+        return None;
+    }
+    let (names, unread) = spec_verify_targets(facts);
+    sel.add_targets(&names, &facts.tests);
+    Some(unread)
+}
+
 /// The scan registry's text at the merge base of `base` and `head` and at `head`, as git holds it
 /// and only where it is a regular file (`gate::regular_file_text`, the reader the audit floor
 /// uses); the merge base is the side `changed` is measured from. A side git cannot read is `None`.
@@ -3040,7 +3158,7 @@ pub fn list(
     command_rules_readable(&facts)?;
     fork_point(&mut facts);
     let names = crate_names(&facts.root);
-    let chosen = choose_with_registry(
+    let mut chosen = choose_with_registry(
         lib_of(&names),
         pick,
         &facts.changed,
@@ -3051,6 +3169,8 @@ pub fn list(
         host_os(),
     );
     let pick = chosen.pick;
+    // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
+    let spec_unread = add_spec_targets(&facts, pick, &mut chosen.selection);
     let sel = chosen.selection.clone();
     let runner = runner_in(&facts.root);
     // `--list` reads nothing from the slot folder, so it names no cap.
@@ -3086,6 +3206,8 @@ pub fn list(
             "check-affected base={} head={} targets={} scans={}",
             short(&facts.base), short(&facts.head), sel.rust.len(), sel.scans.word()
         ),
+        // How many SPEC texts of the range could not be read; null for a pick that reads none.
+        "spec_targets_unread": spec_unread,
         "writes": false,
     });
     if planned.iter().any(|s| s.label == "fmt") {
@@ -3227,6 +3349,25 @@ fn unnumbered_check_environment() {
     );
 }
 
+/// Every step child carries `PYTHONDONTWRITEBYTECODE=1`: a scan check may be a Python command,
+/// and a Python that writes bytecode caches under HOME must not leave them in the environment
+/// the run gives it (a scan child polluted a HOME that way). Non-Python programs ignore the
+/// variable, and a shell wrapping a Python child inherits it.
+#[cfg(test)]
+#[test]
+fn every_step_child_gets_pythondontwritebytecode() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("pyc.log");
+    let s = step(
+        "scan",
+        "sh",
+        &["-c", "echo \"[${PYTHONDONTWRITEBYTECODE-unset}]\""],
+        false,
+    );
+    assert_eq!(run_step(dir.path(), &s, &log, &[]), 0);
+    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "[1]");
+}
+
 /// Run one step in `dir` with `extra` added to its environment; its output goes to `log`. A
 /// program that cannot start is 127.
 fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString)]) -> i32 {
@@ -3244,6 +3385,9 @@ fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString
         .current_dir(dir)
         .envs(s.env.iter().map(|(k, v)| (k, v)))
         .envs(extra.iter().map(|(k, v)| (k, v)))
+        // A scan check may be a Python command, and a Python that writes bytecode caches
+        // must not leave them under HOME; every other program ignores the variable.
+        .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(std::process::Stdio::null())
         .stdout(file)
         .stderr(err);
@@ -3474,7 +3618,7 @@ fn run_measured(
     let refresh = refresh_changed(dir, &facts.present);
     let threads = DEFAULT_TEST_THREADS;
     let names = crate_names(&facts.root);
-    let chosen = choose_with_registry(
+    let mut chosen = choose_with_registry(
         lib_of(&names),
         opts.pick,
         &facts.changed,
@@ -3485,6 +3629,9 @@ fn run_measured(
         host_os(),
     );
     let pick = chosen.pick;
+    // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
+    // The run answer keeps its keys: only the `--list` answer counts the unread SPEC texts.
+    add_spec_targets(&facts, pick, &mut chosen.selection);
     let sel = chosen.selection.clone();
     let target = target_dir(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
     let range3 = format!("{}...{}", facts.base, facts.head);

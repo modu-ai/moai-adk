@@ -2498,6 +2498,51 @@ pub(crate) fn agents_apply_amended_for(
     reference_created_here: bool,
     amend: &mut dyn FnMut(&Path, &mut Value) -> Result<()>,
 ) -> Result<Value> {
+    agents_apply_amended_asking(
+        active,
+        root,
+        p,
+        confirmed,
+        permission,
+        reference_created_here,
+        apply::HomeAsk::Never,
+        amend,
+    )
+}
+
+/// [`agents_apply`] for the command `agents-apply`: a HOME file among its writes waits for the
+/// confirmation (SPEC-20261202-home-root-apply-confirm).
+pub fn agents_apply_asking(
+    root: &Path,
+    p: AgentsPlan,
+    confirmed: &str,
+    permission: &str,
+    ask: apply::HomeAsk,
+) -> Result<Value> {
+    agents_apply_amended_asking(
+        &crate::generation::HOSTS,
+        root,
+        p,
+        confirmed,
+        permission,
+        false,
+        ask,
+        &mut |_, _| Ok(()),
+    )
+}
+
+/// [`agents_apply_amended_for`] with the treatment of the HOME files it writes.
+#[allow(clippy::too_many_arguments)]
+fn agents_apply_amended_asking(
+    active: &[&str],
+    root: &Path,
+    p: AgentsPlan,
+    confirmed: &str,
+    permission: &str,
+    reference_created_here: bool,
+    ask: apply::HomeAsk,
+    amend: &mut dyn FnMut(&Path, &mut Value) -> Result<()>,
+) -> Result<Value> {
     // Caller authorization remains host-owned; this reference is not an authorization verifier.
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
@@ -2512,6 +2557,34 @@ pub(crate) fn agents_apply_amended_for(
     }
     // Also the check of `generation-apply`, whose first write happens in here.
     apply::check_switched_receipts(root)?;
+    // SPEC-20261202-home-root-apply-confirm: the files this run writes, asked before the first
+    // change. A refused conflict is answered below as before; its receipt is the one write that
+    // waits for the confirmation.
+    let home_asked = {
+        let mut writes = Vec::new();
+        let conflict = p.files.iter().any(|f| f.action == "conflict");
+        if !conflict {
+            for f in &p.files {
+                if matches!(f.action.as_str(), "skip" | "unchanged") {
+                    continue;
+                }
+                let action = if f.expected_sha256.is_none() {
+                    "create"
+                } else {
+                    "replace"
+                };
+                writes.push(apply::HomeWrite::at(root, action, &f.path));
+            }
+        }
+        let asked = apply::HomeWrite::receipt(root).and_then(|receipt| {
+            writes.push(receipt);
+            apply::confirm_home_writes(root, "agents-apply", p.plan_digest.as_bytes(), &writes, ask)
+        });
+        if !conflict {
+            asked.clone()?;
+        }
+        asked
+    };
     if let Some(c) = p.files.iter().find(|f| f.action == "conflict") {
         // REQ-01B-01: a conflict writes no target byte; the refused outcome is recorded
         // so 04-C recovery tooling can see why nothing was applied.
@@ -2533,8 +2606,11 @@ pub(crate) fn agents_apply_amended_for(
             c.path,
             c.detail.as_deref().unwrap_or("review required")
         );
-        if let Err(e) = receipt.save(root) {
-            message.push_str(&format!("; receipt not recorded: {e}"));
+        // A HOME receipt that was not confirmed is not written; the answer stays the conflict.
+        if home_asked.is_ok() {
+            if let Err(e) = receipt.save(root) {
+                message.push_str(&format!("; receipt not recorded: {e}"));
+            }
         }
         return Err(message);
     }

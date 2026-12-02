@@ -29,6 +29,10 @@ pub struct Args {
     /// The caller's reference for the user's approval.
     #[arg(long)]
     permission_reference: String,
+    /// Confirm a write of HOME files. It takes the token of the blocked answer, and is passed
+    /// only after the listed files were shown to the user.
+    #[arg(long, value_name = "TOKEN")]
+    confirm_home: Option<String>,
     /// The project (default: the current folder).
     #[arg(default_value = ".")]
     project: PathBuf,
@@ -37,15 +41,22 @@ pub struct Args {
 pub const OPERATION: &str = "agents_merge.revert";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
+    let ask = moai_cli::apply::HomeAsk::Ask(args.confirm_home.as_deref());
     if args
         .receipt
         .starts_with(moai_cli::agents_local_merge::picks::RECEIPT_PREFIX)
     {
-        return moai_cli::agents_local_merge::picks::revert(
+        return moai_cli::agents_local_merge::picks::revert_asking(
             &args.project,
             &args.receipt,
             &args.permission_reference,
+            ask,
         );
     }
-    moai_cli::agents_local_merge::revert(&args.project, &args.receipt, &args.permission_reference)
+    moai_cli::agents_local_merge::revert_asking(
+        &args.project,
+        &args.receipt,
+        &args.permission_reference,
+        ask,
+    )
 }

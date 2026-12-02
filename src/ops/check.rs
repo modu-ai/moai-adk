@@ -72,6 +72,16 @@ enum Action {
     /// rule files, a change to `tests/common/<sub>.rs` selects only the tests that name
     /// `common::<sub>`, and a test tagged with the host OS joins only by its area. A changed
     /// `skills/` or `docs/` path selects the tests whose source names that path, in both sets.
+    /// Two rules only add targets, so nothing the other rules select drops out. A changed
+    /// `skills/` path or `tests/` Rust file adds the `skill_references_scan` target, when the
+    /// checked tree has it, to every set. The bare command and `--card` (not `--lane`) also add
+    /// every `--test <name>` and `--test=<name>` named on a `verify:` line (a value wrapped onto the
+    /// next indented line is read; a `manual:` line is not) of the SPECs of the range: the SPEC
+    /// documents the range changes and the SPECs its non-merge commits name by a `Moai-Spec`
+    /// trailer, read from the head commit's tree. A name that is no target of the checked tree
+    /// adds nothing, a name of an area crate adds its modules, and a SPEC that cannot be read
+    /// adds nothing and fails nothing; the `--list` answer's `spec_targets_unread` counts those
+    /// SPECs (`null` for `--lane`).
     /// The answer's `selection` field says `lane` or `full`; with `--integration-ref <ref>` its
     /// `range_note` warns when the base lies behind the merge base with that ref.
     ///
@@ -118,7 +128,9 @@ enum Action {
         /// narrows (a `mod.rs`, a word that more than 10 targets carry, a path no test names)
         /// takes the tests of its area in `tests/areas.toml`, and the library's unit tests narrow
         /// to the changed modules; a wide path (dependencies, build or common settings,
-        /// permission guards, ledger storage, the audit floor) gives the full set.
+        /// permission guards, ledger storage, the audit floor) gives the full set. The card set
+        /// also takes the targets that `verify:` lines of the range's SPECs name and the
+        /// `skill_references_scan` target of a changed `skills/` path or `tests/` Rust file.
         #[arg(long, conflicts_with = "lane")]
         card: bool,
         /// The integration branch: a range whose base lies behind its merge base with the head
