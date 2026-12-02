@@ -1,5 +1,6 @@
 //! SPEC-20261122-next-flow-skills-agents, text slice A (AC-1, AC-2, AC-5): the `/moai` skill
-//! package has eight routes (nine since SPEC-20261124-moai-leader-route), `/moai work` takes a card through the whole flow, and the retired
+//! package has eight routes (nine since SPEC-20261124-moai-leader-route, ten since
+//! SPEC-20261121-self-improvement-loop), `/moai work` takes a card through the whole flow, and the retired
 //! SETUP, VERIFY and OPTIMIZE routes leave their rules in PROJECT, RUN and UPDATE. Text slice B
 //! (AC-3): one flow reference and one audit contract, each within its byte budget. Text slice C
 //! (AC-4): the shipped texts name no retired host, mode, gate or tool, and the points of the
@@ -38,10 +39,10 @@ fn route_keys() -> Vec<String> {
     keys
 }
 
-/// REQ-1 of SPEC-20261124-moai-leader-route (it changes the parent's eight to nine): the nine
-/// routes, sorted.
-const ROUTES: [&str; 9] = [
-    "AUDIT", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE", "WORK",
+/// REQ-1 of SPEC-20261124-moai-leader-route (it changes the parent's eight to nine) and
+/// SPEC-20261121-self-improvement-loop AC-34 (it adds IMPROVE): the ten routes, sorted.
+const ROUTES: [&str; 10] = [
+    "AUDIT", "IMPROVE", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE", "WORK",
 ];
 
 /// REQ-2, the files text slices A, B and C and Plan step 6 remove. Slice B adds
@@ -407,7 +408,7 @@ fn chain_rows(text: &str) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn routes_table_names_exactly_the_nine_routes() {
+fn routes_table_names_exactly_the_ten_routes() {
     assert_eq!(route_keys(), ROUTES, "the route table");
 }
 

@@ -57,6 +57,7 @@ Orca is optional for every workflow. Nothing in the `moai` tool runs `orca`, and
 | AUDIT | works | works | read-only is enforced by the agent file on Claude Code only; the verdict's first line has one format on every host |
 | SYNC | works | works | none |
 | WORK | works (Orca not used) | works | none |
+| IMPROVE | works (Orca not used) | works | the evaluation replays run as the host's own sub-agents |
 | LEADER | works: the host's message tool carries the dispatch first, and `moai lane-send` (a lane terminal read and a send) is the fallback, with `/clear` and screen reads | replaced: the host's message tool carries the dispatch | the cross-session message has no `moai` command on any host yet |
 
 Automations. In Orca, `--reuse-session` only continues in the previous live automation terminal instead of starting from a blank one each run (https://orca.dev/docs/cli/automations, read 2026-11-21T01:31:19Z); the page gives no flag or field for concurrency, a lock, skip-if-running or a dedupe key (its only skip is `--precheck`), and says nothing about a manual run that overlaps a running one, a restart, a sleeping machine or the missed-run grace window. So reuse does not make one leader, and a leader checks whether a leader already runs before it starts one by a manual run or after a restart; what happens to scheduled runs across a restart is unverified.

@@ -50,7 +50,7 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "5be1f864ac527e2bba1f3108845d107cb2ca35172dd1e07e4c7fa9374ae51686",
+      "sha256": "2a53ee655c1c66ba6a7bafdeda12ce86e7bf2cb9995929de4b3a7619f51b3618",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
@@ -68,7 +68,7 @@
       }
     },
     "references/adapters/orca.md": {
-      "sha256": "faa3db2ee96668cdc7b8e2d21f019145301c2fb62117990d34efe78fe3a3bef3",
+      "sha256": "d5703011558e4ed46df0c82997577f2fcefabd1ff54f8a6c6c5f4605f9ef3e4d",
       "origin": {
         "kind": "design-spec",
         "template_id": "adapter-orca",
@@ -479,7 +479,7 @@
       }
     },
     "references/routes.json": {
-      "sha256": "3b3c8962cb8882ba9db60840ddb260960051c2e91a29fe22f0a1c56686e55671",
+      "sha256": "f9b7c52241ccdb2573ed8252a0595ce6318f5a3b5672f17a68b57e378be8e610",
       "origin": {
         "kind": "design-template",
         "template_id": "router-routes",
@@ -495,6 +495,15 @@
         "adoption": "adopted",
         "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. Audit practice paragraphs (reservation line, interim results on the PR, behaviour from code and test, real mutations, narrowing in both directions, safe revision reads, per-file delta comparison, re-read before posting), the handoff holder rule and the lane name rule, a web pages section (browser choice and rules) and a base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) were added later. No author ci: line: the auditor cites the head's CI run in the verdict and the merge gate reads the head's check runs. A rebuild-by-modification-time sentence (touch restored or extracted sources; cite a run only with the tree's Compiling line and the expected test count) was added."
       }
+    },
+    "workflows/improve.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-improve",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261121-self-improvement-loop (REQ-19 to REQ-23, AC-34): the IMPROVE route runs the self-improvement loop as one round - signals, `moai improve-plan`, judged replays through `moai improve-eval` (the replays run as host sub-agents that never write the evaluation set), the preview, `moai improve-apply` with its three inputs and the REQ-22 limits, and `moai improve-revert` on need; learned items go only inside the `moai-lessons` managed blocks and the team file is never a target."
+      },
+      "sha256": "0c15d55e8e5699e2ddf3c279bb2655719fe050da5e204acdf8a9f9123f102505"
     },
     "workflows/leader.md": {
       "origin": {
