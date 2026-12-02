@@ -17,7 +17,7 @@ flowchart TB
 
 ## 1. `moai update`
 
-`moai update` installs the `moai` skill (the instruction package Claude Code loads so it can run the workflow) and the base agents (the helper sessions the workflow hands its steps to) into the Claude Code it finds. It shows what it writes, then asks; only a yes writes — your existing settings and data stay in place, and what the update did write can be reverted afterwards with the recovery commands on [Update](/setup/update/). The installer prints this step as your next one only when the skill is not installed yet — a machine that already has it skips straight to starting a session. Once it is installed, every session you start has the same workflow text behind it.
+`moai update` installs the `moai` skill (the instruction package Claude Code loads so it can run the workflow) and the base agents (the helper sessions the workflow hands its steps to) into the Claude Code it finds. The files MoAI manages — the skill, the base agents and MoAI's managed sections in the host settings — are replaced with the new versions; what you wrote yourself and the project's own data stay as they are. It shows what it writes, then asks; only a yes writes, and what the update wrote can be reverted afterwards with the recovery commands on [Update](/setup/update/). The installer prints this step as your next one only when the skill is not installed yet — a machine that already has it skips straight to starting a session. Once it is installed, every session you start has the same workflow text behind it.
 
 ## 2. `moai cc` in a project folder
 
