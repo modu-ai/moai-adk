@@ -50,19 +50,33 @@ pub const ICONS: [&str; 24] = [
     // Line 1: who and where. The tag icon belongs to the integration item `(🏷️ <commit>)`; the
     // distance icon is gone with the item (SPEC-20261123-statusline-order-bars REQ-11).
     "🧠", "🤔", "📡", "⬇️", "🔀", "🌳", "🅱️", "🏷️", "🔗",
-    // The flow line: the card in hand, then the icons of `icons` (the card-flow set of the
-    // progress board and the lane reports).
-    "🎯", "📋", "🔨", "👀", "🚀", "✅", "⛔", "⏸️", "🙋",
+    // The flow line: the icons of `icons` (the card-flow set of the progress board and the lane
+    // reports) and the partial piece (SPEC-20261202-flow-icons REQ-2). The card-in-hand piece
+    // `🎯` is gone with the piece (REQ-9).
+    "📋", "🚀", "👀", "⏳", "✅", "⛔", "⏸️", "🙋", "☑️",
     // Line 3: the limits and the versions.
     "🔋", "🪫", "💰", "🤖", "🗿",
-    // Inside the MoAI version item, when the project's apply record is older than the build.
-    "🔄",
+    // Inside the MoAI version item, when the project's apply record is older than the build
+    // (SPEC-20261202-flow-icons REQ-11).
+    "🙏",
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::statusline::icons;
+
+    /// SPEC-20261202-flow-icons REQ-5: the new icons are on the list and the leaving ones are
+    /// not, so the one-space scans below cover exactly what the layouts can print.
+    #[test]
+    fn the_icon_list_holds_the_new_flow_icons() {
+        for icon in ["⏳", "☑️", "🙏"] {
+            assert!(ICONS.contains(&icon), "{icon} is not on the width list");
+        }
+        for icon in ["🔨", "🎯", "🔄"] {
+            assert!(!ICONS.contains(&icon), "{icon} is still on the width list");
+        }
+    }
 
     #[test]
     fn the_budget_subtracts_the_margin_and_the_padding() {

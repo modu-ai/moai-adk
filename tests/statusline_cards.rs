@@ -215,7 +215,7 @@ const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0
 /// The flow line of the [`MIX`] ledger with the note of [`Fixture::with_mix`]: 3 submitted (2
 /// review, 1 by its note), 2 stale, 5 on hold, 20 draft, 25 ready, 12 done today, no card of
 /// mine (the session holds none). The drafts are not on the line, the 2 stale cards are drawn
-/// with the working ones in `🔨` (SPEC-20261124-statusline-counts-truth REQ-7), and the counts
+/// with the working ones in `🚀` (SPEC-20261124-statusline-counts-truth REQ-7), and the counts
 /// of zero (landing, blocked) are hidden (SPEC-20261122-statusline-limits-left REQ-6). The icons
 /// are the table's (SPEC-20261124-card-flow-icons).
 fn flow_mix() -> String {
@@ -225,7 +225,7 @@ fn flow_mix() -> String {
 fn flow_mix_line() -> String {
     format!("{} | {}", moai(), flow_mix())
 }
-/// The flow line of the [`MIX`] cards alone: the 3 `active` cards are stale (drawn in `🔨`), the 2
+/// The flow line of the [`MIX`] cards alone: the 3 `active` cards are stale (drawn in `🚀`), the 2
 /// `review` cards submitted.
 fn flow_cards() -> String {
     format!("{TODO} 25 → {WORK} 3 → {CHECK} 2 → {DONE} 12 | {QUESTION} 5")
