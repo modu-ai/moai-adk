@@ -57,6 +57,8 @@ Commands
                            project
     key-which              Say which glm key a launch from
                            this folder uses
+    key-list               List the stored named glm keys
+                           and their bound projects
     key-import-plan        Preview importing an old key file
     key-import-apply       Import a previewed old key file
   Diagnose

@@ -28,7 +28,6 @@
 //! `statusline::run` after the render (#2588).
 
 use super::config::{self, Node};
-use super::icons;
 use super::input::{self, Input};
 use super::segments::{self, ContextReading, GitStatus};
 use crate::ledger::partial::partial_landing_where;
@@ -206,8 +205,8 @@ pub struct GitHubCounts {
 }
 
 /// The stage of an open card in its progress (SPEC-20261122-statusline-flow REQ-1): the nine
-/// stages the ledger tells apart, each with the icon the flow line writes for a card of mine in
-/// it (SPEC-20261122-statusline-limits-left REQ-6).
+/// stages the ledger tells apart, which the flow line counts by stage
+/// (SPEC-20261122-statusline-limits-left REQ-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     /// Drafted, not yet ready.
@@ -228,32 +227,6 @@ pub enum Stage {
     Blocked,
     /// On hold.
     Hold,
-}
-
-impl Stage {
-    /// The icon of the stage in the one icon set of the progress board, the status line and the
-    /// lane reports ([`icons`], SPEC-20261124-card-flow-icons REQ-5): to do (a draft has the icon
-    /// as the card in hand, but the flow line counts only the ready cards,
-    /// SPEC-20261124-statusline-counts-truth), work in progress (a card whose lease has ended is
-    /// still the card in hand and is counted with the working ones), in check, check passed and
-    /// waiting to land or to be closed, blocked, and needs the user's pick.
-    pub fn icon(self) -> &'static str {
-        match self {
-            Stage::Draft | Stage::Ready => icons::TODO,
-            Stage::Working | Stage::Stale => icons::WORK,
-            Stage::Submitted => icons::CHECK,
-            Stage::Audited | Stage::Landed => icons::READY,
-            Stage::Blocked => icons::BLOCKED,
-            Stage::Hold => icons::QUESTION,
-        }
-    }
-}
-
-/// The card the session is on: its number and stage (SPEC REQ-6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MyCard {
-    pub card: i64,
-    pub stage: Stage,
 }
 
 /// The cards of the project's local ledger by the stage of their progress, for the flow line
@@ -285,20 +258,10 @@ pub struct Flow {
     /// The cards closed at or after the start of the day of the render's clock in the zone of
     /// [`Context::day_zone`] (the machine's local day; SPEC-20261124-statusline-counts-truth).
     pub done_today: i64,
-    /// The card this session holds, when it holds one.
-    pub mine: Option<MyCard>,
     /// `false` when the notes, the landing events or the reservations could not be read in the
     /// budget: only `draft`, `ready`, `hold`, `done_today` and `working` (`active` + `review`,
     /// unsplit) are set then and the line writes the unsplit form, never a guess.
     pub split: bool,
-}
-
-/// Who asks: the stdin session id and the folder the session works in, for "my card"
-/// (SPEC REQ-6).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Whose<'a> {
-    pub session_id: &'a str,
-    pub dir: Option<&'a Path>,
 }
 
 /// `statusline.yaml` as the Go CLI reads it: theme and the segments map.
@@ -372,17 +335,10 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
     if let Some(anchor) = &anchor {
         status.github = github_counts(anchor);
     }
-    let dir = session_dir(input);
     status.flow = anchor
         .as_deref()
         .or(project_root.as_deref())
-        .and_then(|project| {
-            let who = Whose {
-                session_id: input::text(&input.session_id),
-                dir: dir.as_deref(),
-            };
-            read_flow(project, ctx, &who)
-        });
+        .and_then(|project| read_flow(project, ctx));
     status.pr = input.pr.as_ref().and_then(|p| {
         Some(PrInfo {
             number: p.number.filter(|n| *n > 0)?,
@@ -404,21 +360,6 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
         worktree.to_string()
     };
     status
-}
-
-/// The folder the session works in: `workspace.current_dir`, else `cwd`; `None` when neither
-/// is given.
-fn session_dir(input: &Input) -> Option<PathBuf> {
-    let dir = input
-        .workspace
-        .as_ref()
-        .map_or("", |w| input::text(&w.current_dir));
-    let dir = if dir.is_empty() {
-        input::text(&input.cwd)
-    } else {
-        dir
-    };
-    (!dir.is_empty()).then(|| PathBuf::from(dir))
 }
 
 /// #2756 AC-7: a URL usable inside an OSC 8 hyperlink — `http://` or `https://` and no
@@ -1777,7 +1718,7 @@ const FLOW_STATEMENTS: [&str; 4] = [
          FROM card WHERE ",
         partial_landing_where!()
     ),
-    "SELECT card_id, holder, status, lease_until, worktree, acquired_at, reservation_id \
+    "SELECT card_id, status, lease_until \
      FROM reservation WHERE status IN ('held', 'held_for_review', 'expired_candidate')",
 ];
 
@@ -1796,13 +1737,13 @@ const STALE_SUBMIT_SECS: i64 = 86_400;
 /// read: no HOME, no project profile, no registered ledger, a file that is not this project's
 /// ledger (corrupt, another project's, a link), a lock held past the wait, or a spent budget.
 /// A budget spent after the open cards were read gives the unsplit [`Flow`] (`split` false).
-pub fn read_flow(project: &Path, ctx: &Context, who: &Whose) -> Option<Flow> {
+pub fn read_flow(project: &Path, ctx: &Context) -> Option<Flow> {
     let (ledger, _) = open_project_ledger(project, ctx)?;
     let spent = || {
         ctx.deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
     };
-    read_flow_in(&ledger, ctx.now, ctx.day_zone, who, &spent)
+    read_flow_in(&ledger, ctx.now, ctx.day_zone, &spent)
 }
 
 /// The first second of the UTC day that holds `now`.
@@ -1868,10 +1809,9 @@ fn machine_day_start(_now: i64) -> Option<i64> {
 fn read_flow_with(
     ledger: &crate::ledger::open::ReadLedger,
     now: i64,
-    who: &Whose,
     spent: &dyn Fn() -> bool,
 ) -> Option<Flow> {
-    read_flow_in(ledger, now, DayZone::Utc, who, spent)
+    read_flow_in(ledger, now, DayZone::Utc, spent)
 }
 
 /// [`read_flow`] on an open ledger with the render clock `now`, the zone of "done today" and the
@@ -1881,7 +1821,6 @@ fn read_flow_in(
     ledger: &crate::ledger::open::ReadLedger,
     now: i64,
     zone: DayZone,
-    who: &Whose,
     spent: &dyn Fn() -> bool,
 ) -> Option<Flow> {
     if spent() {
@@ -1928,16 +1867,15 @@ fn read_flow_in(
     drop(stmt);
     // The split reads three more statements; when the budget is spent or a read fails the
     // unsplit counts above stand and the line writes the unsplit form.
-    Some(split_flow(conn, now, who, &open, spent, flow).unwrap_or(flow))
+    Some(split_flow(conn, now, &open, spent, flow).unwrap_or(flow))
 }
 
-/// What the three statements after the first add: the stage of every open card and "my card".
-/// `None` when the budget is spent (checked before each statement and on every row) or a read
-/// fails; the caller then keeps the unsplit counts.
+/// What the three statements after the first add: the stage of every open card, a landing and
+/// its live lease. `None` when the budget is spent (checked before each statement and on every
+/// row) or a read fails; the caller then keeps the unsplit counts.
 fn split_flow(
     conn: &rusqlite::Connection,
     now: i64,
-    who: &Whose,
     open: &[(i64, String)],
     spent: &dyn Fn() -> bool,
     unsplit: Flow,
@@ -2025,12 +1963,8 @@ fn split_flow(
         .query_map([], |r| {
             Ok(Reservation {
                 card: r.get(0)?,
-                holder: r.get(1)?,
-                status: r.get(2)?,
-                lease_until: r.get(3)?,
-                worktree: r.get(4)?,
-                acquired_at: r.get(5)?,
-                id: r.get(6)?,
+                status: r.get(1)?,
+                lease_until: r.get(2)?,
             })
         })
         .ok()?;
@@ -2056,7 +1990,6 @@ fn split_flow(
         split: true,
         ..unsplit
     };
-    let mut stages: HashMap<i64, Stage> = HashMap::new();
     for (card, state) in open {
         let (marker, noted_at) = markers
             .get(card)
@@ -2076,7 +2009,6 @@ fn split_flow(
             if let Some(open_criteria) = partial.get(card) {
                 flow.partial += 1;
                 flow.partial_open += open_criteria;
-                stages.insert(*card, stage);
                 continue;
             }
         }
@@ -2091,36 +2023,22 @@ fn split_flow(
             Stage::Landed => flow.landed += 1,
             Stage::Blocked => flow.blocked += 1,
         }
-        stages.insert(*card, stage);
     }
-    flow.mine = my_card(&reservations, who, now).and_then(|card| {
-        stages.get(&card).map(|stage| MyCard {
-            card,
-            stage: *stage,
-        })
-    });
     Some(flow)
 }
 
-/// One row of the reservation read.
+/// One row of the reservation read: the cards a reservation can hold, so a card whose lease
+/// ended is drawn with the working ones (SPEC-20261124-statusline-counts-truth REQ-7).
 struct Reservation {
     card: i64,
-    holder: String,
     status: String,
     lease_until: i64,
-    worktree: Option<String>,
-    acquired_at: i64,
-    id: i64,
 }
 
 impl Reservation {
     /// Held (also for review) and with a lease that ends at or after the render's clock.
     fn is_live(&self, now: i64) -> bool {
         matches!(self.status.as_str(), "held" | "held_for_review") && self.lease_until >= now
-    }
-
-    fn is_held(&self) -> bool {
-        matches!(self.status.as_str(), "held" | "held_for_review")
     }
 }
 
@@ -2170,48 +2088,6 @@ fn stage_of(state: &str, marker: Option<Marker>, landed: bool, live: bool) -> Op
         }),
         _ => None,
     }
-}
-
-/// My card (SPEC REQ-6, D-3): the lowest-numbered card whose held reservation names the folder
-/// the session works in (the worktree), else the newest live held reservation of the stdin
-/// session id (`acquired_at`, then the reservation id, decides which is newest). Never the
-/// lowest number of a session's several cards.
-fn my_card(reservations: &[Reservation], who: &Whose, now: i64) -> Option<i64> {
-    if let Some((found, _)) = who.dir.and_then(find_dot_git) {
-        let canonical = std::fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
-        let by_folder = reservations
-            .iter()
-            .filter(|r| r.is_held())
-            .filter(|r| {
-                r.worktree
-                    .as_deref()
-                    .is_some_and(|held| names_folder(Path::new(held), &found, &canonical))
-            })
-            .map(|r| r.card)
-            .min();
-        if by_folder.is_some() {
-            return by_folder;
-        }
-    }
-    if who.session_id.is_empty() {
-        return None;
-    }
-    reservations
-        .iter()
-        .filter(|r| r.is_live(now) && r.holder == who.session_id)
-        .max_by_key(|r| (r.acquired_at, r.id))
-        .map(|r| r.card)
-}
-
-/// Whether the folder a holder recorded (`named`) is the folder `found` (as found) or
-/// `canonical`. The holder typed the path (`card take --worktree`), so it may be a link
-/// spelling: it is compared as written and as a canonical path. A path that is not absolute
-/// names no folder from here (it would be read against this process's working directory).
-fn names_folder(named: &Path, found: &Path, canonical: &Path) -> bool {
-    named.is_absolute()
-        && (named == found
-            || named == canonical
-            || std::fs::canonicalize(named).is_ok_and(|c| c == canonical))
 }
 
 /// The project's ledger opened read-only the way [`read_flow`] reads it, with the project id.
@@ -3150,7 +3026,7 @@ mod stage_tests {
     }
 
     fn card_counts(project: &Path, ctx: &Context) -> Option<CardCounts> {
-        read_flow(project, ctx, &Whose::default()).map(legacy)
+        read_flow(project, ctx).map(legacy)
     }
 
     struct Fixture {
@@ -3434,7 +3310,7 @@ mod stage_tests {
         );
         drop(ledger);
 
-        let flow = read_flow(&f.project, &f.ctx(), &Whose::default()).unwrap();
+        let flow = read_flow(&f.project, &f.ctx()).unwrap();
         assert!(flow.split);
         assert_eq!(std::fs::read(f.ledger_file()).unwrap(), before);
     }
@@ -3448,11 +3324,10 @@ mod stage_tests {
         let ledger =
             crate::ledger::open::open_read_only_within(&f.home, "demo", Duration::from_millis(100))
                 .unwrap();
-        let who = Whose::default();
         // The render budget is spent before the read: no flow at all.
-        assert_eq!(read_flow_with(&ledger, 0, &who, &|| true), None);
+        assert_eq!(read_flow_with(&ledger, 0, &|| true), None);
         // With time left the same ledger reads: the active card and the review card wait.
-        let flow = read_flow_with(&ledger, 0, &who, &|| false).unwrap();
+        let flow = read_flow_with(&ledger, 0, &|| false).unwrap();
         assert!(flow.split);
         assert_eq!((flow.submitted, flow.working, flow.stale), (2, 0, 0));
     }
@@ -3474,7 +3349,7 @@ mod stage_tests {
         };
         // The first question (before the read) is "no", the next ones "yes": the open cards
         // were read, the notes were not, so the unsplit counts stand and say so.
-        let flow = read_flow_with(&ledger, 0, &Whose::default(), &spent).unwrap();
+        let flow = read_flow_with(&ledger, 0, &spent).unwrap();
         assert!(
             !flow.split,
             "a spent budget in the split gives the unsplit flow"
@@ -3485,7 +3360,7 @@ mod stage_tests {
             "the split asked again after the first read"
         );
         // Never spent: the same ledger reads and the card waits.
-        let whole = read_flow_with(&ledger, 0, &Whose::default(), &|| false).unwrap();
+        let whole = read_flow_with(&ledger, 0, &|| false).unwrap();
         assert!(whole.split);
         assert_eq!((whole.submitted, whole.working, whole.stale), (1, 0, 0));
     }
@@ -3889,17 +3764,17 @@ mod flow_support {
                 .unwrap();
         }
 
-        /// The flow at the render clock `now` for `who`.
-        pub(super) fn flow(&self, now: i64, who: &Whose) -> Flow {
-            self.flow_in(now, who, DayZone::Utc)
+        /// The flow at the render clock `now`.
+        pub(super) fn flow(&self, now: i64) -> Flow {
+            self.flow_in(now, DayZone::Utc)
         }
 
         /// The flow at `now` with "done today" counted in `zone`.
-        pub(super) fn flow_in(&self, now: i64, who: &Whose, zone: DayZone) -> Flow {
+        pub(super) fn flow_in(&self, now: i64, zone: DayZone) -> Flow {
             let mut ctx = Context::for_test(&[("HOME", self.home.to_str().unwrap())], None);
             ctx.now = now;
             ctx.day_zone = zone;
-            read_flow(&self.project, &ctx, who).unwrap()
+            read_flow(&self.project, &ctx).unwrap()
         }
     }
 }
@@ -3912,39 +3787,6 @@ mod stage_tests_edges {
     use super::*;
 
     const NOW: i64 = 1_800_000_000;
-
-    /// SPEC-20261124-card-flow-icons REQ-1: every stage has its icon from the one icon set — the
-    /// table of `statusline::icons` — five icons for the nine stages, each one in the table of
-    /// icons the lines print, and none of the icons that left the set.
-    #[test]
-    fn every_stage_has_its_icon_from_the_one_icon_set() {
-        use crate::statusline::icons::{BLOCKED, CHECK, QUESTION, READY, RETIRED, TODO, WORK};
-        let table = [
-            (Stage::Draft, TODO),
-            (Stage::Ready, TODO),
-            (Stage::Working, WORK),
-            (Stage::Stale, WORK),
-            (Stage::Submitted, CHECK),
-            (Stage::Audited, READY),
-            (Stage::Landed, READY),
-            (Stage::Blocked, BLOCKED),
-            (Stage::Hold, QUESTION),
-        ];
-        for (stage, icon) in table {
-            assert_eq!(stage.icon(), icon, "{stage:?}");
-            assert!(
-                crate::statusline::width::ICONS.contains(&icon),
-                "{icon} is not in the table"
-            );
-        }
-        let mut icons: Vec<&str> = table.iter().map(|(s, _)| s.icon()).collect();
-        icons.sort_unstable();
-        icons.dedup();
-        assert_eq!(icons.len(), 6, "{icons:?}");
-        for gone in RETIRED {
-            assert!(!icons.contains(&gone), "{gone} left the set");
-        }
-    }
 
     #[test]
     fn the_stage_rule_has_one_answer_for_every_edge() {
@@ -4033,7 +3875,7 @@ mod stage_tests_edges {
         f.done_at(NOW + 1);
         f.done_at(NOW + 2);
         f.card("done", &[("report", "READY (head abc)")]);
-        let flow = f.flow(NOW, &Whose::default());
+        let flow = f.flow(NOW);
         assert!(flow.split);
         assert_eq!(
             (
@@ -4067,7 +3909,6 @@ mod stage_tests_edges {
     /// `held` and `held_for_review` reservations count as a live holder.
     #[test]
     fn the_lease_edge_and_the_status_of_a_reservation_decide_working_or_stale() {
-        let who = Whose::default();
         for (status, lease, want_working) in [
             ("held", NOW, true),
             ("held", NOW + 1, true),
@@ -4081,7 +3922,7 @@ mod stage_tests_edges {
             let f = fx();
             let card = f.card("active", &[]);
             f.reserve(card, "s-1", status, 10, lease, None);
-            let flow = f.flow(NOW, &who);
+            let flow = f.flow(NOW);
             assert_eq!(
                 (flow.working, flow.stale),
                 if want_working { (1, 0) } else { (0, 1) },
@@ -4122,7 +3963,7 @@ mod stage_tests_edges {
         f.reserve(again, "s-3", "held", i64::MAX / 2, NOW + 60, None);
         f.criterion(again, 1, "open");
 
-        let flow = f.flow(NOW, &Whose::default());
+        let flow = f.flow(NOW);
         assert!(flow.split);
         assert_eq!(
             (flow.partial, flow.partial_open),
@@ -4155,97 +3996,28 @@ mod stage_tests_edges {
     }
 
     /// Two live holders, a worktree: the folder wins over the newer card of the session id.
+    /// The own-card selection itself is gone with the own-card piece
+    /// (SPEC-20261202-flow-icons REQ-9 and REQ-10); what stays pinned here is that a live lease
+    /// drives the working count and an ended one the stale count, and that a closed card is no
+    /// open card.
     #[test]
-    fn my_card_is_the_worktree_card_then_the_newest_live_card_of_the_session() {
+    fn live_and_ended_leases_drive_the_working_and_stale_counts() {
         let f = fx();
-        let wt = tempfile::tempdir().unwrap();
-        std::fs::create_dir(wt.path().join(".git")).unwrap();
-        let wt_path = std::fs::canonicalize(wt.path()).unwrap();
-        let folder = wt_path.to_str().unwrap();
-        let old = f.card("active", &[]);
-        let new = f.card("active", &[("report", "READY (head abc)")]);
-        let expired = f.card("active", &[]);
-        let in_folder = f.card("active", &[]);
-        f.reserve(old, "s-1", "held", 100, NOW + 60, None);
-        f.reserve(new, "s-1", "held", 200, NOW + 60, None);
-        f.reserve(expired, "s-1", "held", 300, NOW - 1, None);
-        f.reserve(in_folder, "s-2", "held", 50, NOW + 60, Some(folder));
-
-        let by_session = Whose {
-            session_id: "s-1",
-            dir: None,
-        };
-        let mine = f.flow(NOW, &by_session).mine.unwrap();
+        let live = f.card("active", &[]);
+        let ended = f.card("active", &[]);
+        let closed = f.card("done", &[]);
+        f.reserve(live, "s-1", "held", 100, NOW + 60, None);
+        f.reserve(ended, "s-1", "held", 300, NOW - 1, None);
+        f.reserve(closed, "s-1", "held", 300, NOW + 60, None);
+        let flow = f.flow(NOW);
+        assert_eq!(flow.working, 1, "the live lease counts as working");
+        assert_eq!(flow.stale, 1, "the ended lease counts as stale");
+        // The closed card holds a reservation too; it sits in no open count, only in done.
         assert_eq!(
-            mine.card, new,
-            "the newest live card, not the lowest number"
+            flow.ready + flow.submitted + flow.audited + flow.landed,
+            0,
+            "a closed card is no open card"
         );
-        assert_eq!(
-            mine.stage,
-            Stage::Submitted,
-            "its stage is the stage rule's"
-        );
-
-        let in_worktree = Whose {
-            session_id: "s-1",
-            dir: Some(wt_path.as_path()),
-        };
-        assert_eq!(
-            f.flow(NOW, &in_worktree).mine.map(|m| m.card),
-            Some(in_folder),
-            "the card whose reservation names the worktree comes first"
-        );
-        let stranger = Whose {
-            session_id: "s-9",
-            dir: None,
-        };
-        assert_eq!(
-            f.flow(NOW, &stranger).mine,
-            None,
-            "a session that holds nothing"
-        );
-        let anonymous = Whose::default();
-        assert_eq!(
-            f.flow(NOW, &anonymous).mine,
-            None,
-            "no session id, no folder"
-        );
-        // Only the expired card is left to the session: never chosen.
-        let g = fx();
-        let gone = g.card("active", &[]);
-        g.reserve(gone, "s-1", "held", 300, NOW - 1, None);
-        assert_eq!(g.flow(NOW, &by_session).mine, None);
-        // A card closed since the reservation is no open card, so no card of mine.
-        let h = fx();
-        let closed = h.card("done", &[]);
-        h.reserve(closed, "s-1", "held", 300, NOW + 60, None);
-        assert_eq!(h.flow(NOW, &by_session).mine, None);
-    }
-
-    #[test]
-    fn two_cards_naming_one_folder_give_the_lowest_number_and_a_relative_path_names_none() {
-        let f = fx();
-        let wt = tempfile::tempdir().unwrap();
-        std::fs::create_dir(wt.path().join(".git")).unwrap();
-        let wt_path = std::fs::canonicalize(wt.path()).unwrap();
-        let folder = wt_path.to_str().unwrap();
-        let first = f.card("active", &[]);
-        let second = f.card("active", &[]);
-        let relative = f.card("active", &[]);
-        // Each card holds one reservation; the second names the folder in a link spelling too.
-        f.reserve(second, "a", "held", 1, NOW + 60, Some(folder));
-        f.reserve(first, "b", "held_for_review", 1, NOW + 60, Some(folder));
-        f.reserve(relative, "c", "held", 1, NOW + 60, Some("relative/path"));
-        let here = Whose {
-            session_id: "",
-            dir: Some(wt_path.as_path()),
-        };
-        assert_eq!(f.flow(NOW, &here).mine.map(|m| m.card), Some(first));
-        let elsewhere = Whose {
-            session_id: "",
-            dir: Some(Path::new("relative/path")),
-        };
-        assert_eq!(f.flow(NOW, &elsewhere).mine, None);
     }
 }
 
@@ -4504,7 +4276,7 @@ mod marker_tests {
         ] {
             let f = fx();
             f.card("active", &[("report", &line(pad))]);
-            let flow = f.flow(0, &Whose::default());
+            let flow = f.flow(0);
             let expected = if stage == Stage::Audited {
                 (1, 0)
             } else {
@@ -4545,7 +4317,7 @@ mod marker_tests {
             let f = fx();
             let all: Vec<(&str, &str)> = notes.iter().map(|n| ("report", *n)).collect();
             f.card("active", &all);
-            let flow = f.flow(0, &Whose::default());
+            let flow = f.flow(0);
             assert_eq!(
                 (flow.submitted, flow.audited, flow.blocked, flow.stale),
                 (submitted, audited, blocked_n, stale),
@@ -4566,7 +4338,7 @@ mod marker_tests {
                 ("report", "MERGE-READY (c)"),
             ],
         );
-        let flow = f.flow(0, &Whose::default());
+        let flow = f.flow(0);
         assert_eq!((flow.submitted, flow.draft, flow.stale), (1, 0, 0));
     }
 }
@@ -4586,16 +4358,15 @@ mod done_today_tests {
         f.done_at(MIDNIGHT - 1);
         f.done_at(MIDNIGHT);
         f.done_at(MIDNIGHT + 3_600);
-        let who = Whose::default();
         // The last second of the day before: that day started a day earlier, so all three
         // (closed at or after its start) count.
-        assert_eq!(f.flow(MIDNIGHT - 1, &who).done_today, 3);
-        assert_eq!(f.flow(MIDNIGHT - 2, &who).done_today, 3);
+        assert_eq!(f.flow(MIDNIGHT - 1).done_today, 3);
+        assert_eq!(f.flow(MIDNIGHT - 2).done_today, 3);
         // At the midnight the new day starts: the card closed one second earlier is yesterday's.
-        assert_eq!(f.flow(MIDNIGHT, &who).done_today, 2);
-        assert_eq!(f.flow(MIDNIGHT + 86_399, &who).done_today, 2);
+        assert_eq!(f.flow(MIDNIGHT).done_today, 2);
+        assert_eq!(f.flow(MIDNIGHT + 86_399).done_today, 2);
         // The next midnight: all three are older.
-        assert_eq!(f.flow(MIDNIGHT + 86_400, &who).done_today, 0);
+        assert_eq!(f.flow(MIDNIGHT + 86_400).done_today, 0);
     }
 
     #[test]
@@ -4604,7 +4375,7 @@ mod done_today_tests {
         f.card("active", &[]);
         f.card("hold", &[]);
         f.done_at(MIDNIGHT + 5);
-        assert_eq!(f.flow(MIDNIGHT + 10, &Whose::default()).done_today, 1);
+        assert_eq!(f.flow(MIDNIGHT + 10).done_today, 1);
     }
 
     /// SPEC-20261124-statusline-counts-truth REQ-9: in a zone `o` seconds east of UTC the day
@@ -4619,8 +4390,7 @@ mod done_today_tests {
             f.done_at(local_midnight - 1);
             f.done_at(local_midnight);
             f.done_at(local_midnight + 3_600);
-            let who = Whose::default();
-            let at = |now| f.flow_in(now, &who, zone).done_today;
+            let at = |now| f.flow_in(now, zone).done_today;
             assert_eq!(at(local_midnight - 1), 3, "offset {offset}");
             assert_eq!(at(local_midnight), 2, "offset {offset}");
             assert_eq!(at(local_midnight + 86_399), 2, "offset {offset}");
@@ -4636,10 +4406,9 @@ mod done_today_tests {
         let seoul_midnight = MIDNIGHT - 9 * 3_600;
         f.done_at(seoul_midnight - 1);
         f.done_at(seoul_midnight);
-        let who = Whose::default();
-        assert_eq!(f.flow(seoul_midnight, &who).done_today, 2);
+        assert_eq!(f.flow(seoul_midnight).done_today, 2);
         assert_eq!(
-            f.flow_in(seoul_midnight, &who, DayZone::Offset(9 * 3_600))
+            f.flow_in(seoul_midnight, DayZone::Offset(9 * 3_600))
                 .done_today,
             1
         );
@@ -4674,7 +4443,7 @@ mod stage_tests_after_reserve {
     const PASS: &str = "AUDIT C-1 (scope) head abc base def — verdict: PASS";
 
     fn flow(f: &Fx) -> Flow {
-        f.flow(NOW, &Whose::default())
+        f.flow(NOW)
     }
 
     /// A ready card a lane took at `TAKE`, handed back with `body` at `at` and released.
@@ -4750,7 +4519,7 @@ mod stage_tests_after_reserve {
         g.reserve_gen(card, 1, "released", TAKE - 5_000, TAKE - 4_000);
         g.note_at(card, "report", "lane", SUBMIT[0], TAKE - 3_000);
         g.reserve_gen(card, 2, "held", TAKE, NOW - 1);
-        let flow = g.flow(NOW, &Whose::default());
+        let flow = g.flow(NOW);
         assert_eq!((flow.stale, flow.submitted), (1, 0));
     }
 

@@ -275,6 +275,9 @@ Keys
   key-which                        Say which glm key a
                                    launch from this folder
                                    uses
+  key-list                         List the stored named glm
+                                   keys and their bound
+                                   projects
   key-helper                       Print the stored provider
                                    key for Claude Code
   key-import-plan                  Preview importing an old
@@ -569,6 +572,10 @@ Internal
                                    trimming merged worktrees
   worktree-gc-apply                Remove or trim the
                                    previewed worktrees
+  worktree-remove-plan             Preview the worktrees
+                                   that may be removed
+  worktree-remove-apply            Remove the confirmed
+                                   worktrees
   branch-gc-plan                   Preview deleting the
                                    merged, unused local
                                    branches

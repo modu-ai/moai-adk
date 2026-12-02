@@ -1,6 +1,7 @@
-//! SPEC-20261122-statusline-flow, the part of the flow line only the real binary can show: which
-//! card is mine (`🎯 C-<n> <stage icon>`), what each line of the output is for, and the one
-//! space after every icon.
+//! SPEC-20261122-statusline-flow, the part of the flow line only the real binary can show: what
+//! each line of the output is for, which stage item holds the session's own card, and the one
+//! space after every icon. The line draws no own-card piece and the update mark is
+//! `(🙏 update)` (SPEC-20261202-flow-icons REQ-9 and REQ-11).
 //!
 //! Every case runs the real binary through `TempHome` against a ledger built in that HOME and a
 //! real linked worktree made with `git worktree add`. The read is local and read-only: the HOME
@@ -10,7 +11,9 @@ mod common;
 
 use common::home::TempHome;
 use moai_cli::ledger;
-use moai_cli::statusline::icons::{BLOCKED, CHECK, DONE, PAUSED, QUESTION, READY, TODO, WORK};
+use moai_cli::statusline::icons::{
+    BLOCKED, CHECK, DONE, PARTIAL, PAUSED, QUESTION, READY, TODO, WORK,
+};
 use moai_cli::statusline::width::{display_width, ICONS, LINE_MARGIN};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -174,10 +177,11 @@ fn moai() -> String {
     format!("🗿 {}", moai_cli::BUILD_VERSION)
 }
 
-/// A card whose held reservation names the session's worktree is my card, whoever holds it; a
-/// live lease means working, and a marker note moves it on.
+/// A card whose held reservation names the session's worktree is counted by its stage item,
+/// whoever holds it; a marker note moves it from one stage item to the next. No own-card piece
+/// is drawn (SPEC-20261202-flow-icons REQ-9).
 #[test]
-fn my_card_is_the_card_held_in_this_worktree() {
+fn the_card_held_in_this_worktree_counts_in_its_stage_item() {
     let f = fixture();
     let wt = f.worktree("demo-1-work", "spec/20260101-demo-work");
     let card = f.hold(&Hold {
@@ -188,36 +192,26 @@ fn my_card_is_the_card_held_in_this_worktree() {
         lease: 3600,
     });
     let out = f.render(&wt, "this-session", Some("demo-1-work"));
-    assert_eq!(
-        line(&out, 1),
-        format!("{} | {WORK} 1 | 🎯 C-{card} {WORK}", moai()),
-        "{out}"
-    );
+    assert_eq!(line(&out, 1), format!("{} | {WORK} 1", moai()), "{out}");
+    assert!(!out.contains('🎯'), "{out}");
     f.note(card, "LANE-READY-INTEGRATION C-1 head=abc");
     let out = f.render(&wt, "this-session", Some("demo-1-work"));
     // The card moved on: it is counted as handed over and no longer as in progress.
-    assert_eq!(
-        line(&out, 1),
-        format!("{} | {CHECK} 1 | 🎯 C-{card} {CHECK}", moai()),
-        "{out}"
-    );
+    assert_eq!(line(&out, 1), format!("{} | {CHECK} 1", moai()), "{out}");
     f.note(card, "LANE-BLOCKED kind=decision which option");
     let out = f.render(&wt, "this-session", Some("demo-1-work"));
     // Blocked stands beside the flow; the zeros of paused and question are hidden.
-    assert_eq!(
-        line(&out, 1),
-        format!("{} | {BLOCKED} 1 | 🎯 C-{card} {BLOCKED}", moai()),
-        "{out}"
-    );
+    assert_eq!(line(&out, 1), format!("{} | {BLOCKED} 1", moai()), "{out}");
 }
 
 /// From the main checkout, with no worktree of mine, the newest live card the session holds is
-/// mine; a card held by someone else is not.
+/// counted like any other card of the ledger; a card held by someone else counts the same way,
+/// and neither draws an own-card piece (SPEC-20261202-flow-icons REQ-9).
 #[test]
-fn my_card_falls_back_to_the_newest_live_card_of_the_session() {
+fn the_live_card_of_the_session_counts_like_any_other() {
     let f = fixture();
     let elsewhere = f.worktree("demo-2-else", "spec/20260102-else");
-    let mine = f.hold(&Hold {
+    f.hold(&Hold {
         card_state: "active",
         status: "held",
         holder: "this-session",
@@ -233,21 +227,18 @@ fn my_card_falls_back_to_the_newest_live_card_of_the_session() {
         lease: 3600,
     });
     let out = f.render(&f.project, "this-session", None);
-    assert!(
-        line(&out, 1).ends_with(&format!(" | 🎯 C-{mine} {WORK}")),
-        "{out}"
-    );
+    assert!(line(&out, 1).contains(&format!("{WORK} 2")), "{out}");
+    assert!(!out.contains('🎯'), "{out}");
     let out = f.render(&f.project, "a-stranger", None);
-    assert!(!line(&out, 1).contains('🎯'), "no card of mine: {out}");
+    assert!(line(&out, 1).contains(&format!("{WORK} 2")), "{out}");
+    assert!(!out.contains('🎯'), "{out}");
 }
 
-/// A lease that is over makes the card stale, and it stays my card while its held reservation
-/// names this worktree (D-3): it is still the card in hand (`🔨`), and it is counted in `🔨` with
-/// the working ones (SPEC-20261124-statusline-counts-truth REQ-7). For a card of the session's
-/// holder in another folder, an ended lease means it is no longer mine, but the card is still
-/// counted in `🔨`.
+/// A lease that is over makes the card stale, and it is counted with the working ones
+/// (SPEC-20261124-statusline-counts-truth REQ-7) whether its held reservation names this
+/// worktree or not; no own-card piece is drawn (SPEC-20261202-flow-icons REQ-9).
 #[test]
-fn an_expired_lease_makes_my_card_stale_and_a_session_card_not_mine() {
+fn an_expired_lease_counts_the_card_with_the_working_ones() {
     let f = fixture();
     let wt = f.worktree("demo-1-work", "spec/20260101-demo-work");
     f.hold(&Hold {
@@ -258,14 +249,11 @@ fn an_expired_lease_makes_my_card_stale_and_a_session_card_not_mine() {
         lease: -60,
     });
     let out = f.render(&wt, "this-session", Some("demo-1-work"));
-    // The version opens the second line and my card closes it (SPEC-20261123-statusline-order-bars).
-    assert_eq!(
-        line(&out, 1),
-        format!("{} | {WORK} 1 | 🎯 C-1 {WORK}", moai()),
-        "{out}"
-    );
-    // From the main checkout the worktree does not match, and the session's own card has no
-    // live lease: nothing is mine, but the card with the ended lease is still counted in `🔨`.
+    // The version opens the second line (SPEC-20261123-statusline-order-bars).
+    assert_eq!(line(&out, 1), format!("{} | {WORK} 1", moai()), "{out}");
+    assert!(!out.contains('🎯'), "{out}");
+    // From the main checkout the worktree does not match: the same stale count, and no
+    // own-card piece for the session's card either.
     let out = f.render(&f.project, "this-session", None);
     assert_eq!(out.lines().count(), 3, "{out}");
     assert_eq!(line(&out, 1), format!("{} | {WORK} 1", moai()), "{out}");
@@ -291,21 +279,22 @@ fn three_lines_have_their_roles() {
     assert!(lines[0].starts_with("🧠"), "{out}");
     assert!(lines[0].ends_with("🌳 spec/20260101-demo-work"), "{out}");
     assert!(!lines[0].contains("demo-1-work"), "{out}");
-    // The version opens the flow line and my card closes it.
+    // The version opens the flow line; no own-card piece closes it
+    // (SPEC-20261202-flow-icons REQ-9).
     assert!(lines[1].starts_with("🗿 "), "{out}");
-    assert!(lines[1].ends_with(&format!("🎯 C-1 {WORK}")), "{out}");
     assert!(lines[1].contains(&format!("{WORK} 1")), "{out}");
+    assert!(!lines[1].contains('🎯'), "{out}");
     assert!(lines[2].contains("CW"), "{out}");
     for (n, role_icons) in [
         (
             0,
             [
-                "🎯", TODO, WORK, CHECK, READY, DONE, BLOCKED, PAUSED, QUESTION, "🤖", "🗿",
+                TODO, WORK, CHECK, READY, DONE, PARTIAL, BLOCKED, PAUSED, QUESTION, "🤖", "🗿",
             ]
             .as_slice(),
         ),
         (1, ["🌳", "🅱️", "📡", "🧠"].as_slice()),
-        (2, ["🎯", TODO, WORK, "🌳", "🅱️", "🤖", "🗿"].as_slice()),
+        (2, [TODO, WORK, PARTIAL, "🌳", "🅱️", "🤖", "🗿"].as_slice()),
     ] {
         for icon in role_icons {
             assert!(!lines[n].contains(icon), "line {n} carries {icon}: {out}");
@@ -364,21 +353,17 @@ fn icon_spacing_in_the_real_output() {
     assert_eq!(
         flow,
         format!(
-            "{} | {TODO} 1 → {DONE} 1 | {BLOCKED} 1 {PAUSED} 1 {QUESTION} 1 | 🎯 C-{card} {BLOCKED}",
+            "{} | {TODO} 1 → {DONE} 1 | {BLOCKED} 1 {PAUSED} 1 {QUESTION} 1",
             moai()
         ),
         "{out}"
     );
-    for icon in ["🎯", BLOCKED, PAUSED, QUESTION, TODO, DONE] {
+    for icon in [BLOCKED, PAUSED, QUESTION, TODO, DONE] {
         assert!(flow.contains(icon), "{icon} missing in {flow}");
     }
     for icon in ICONS {
         for (at, _) in flow.match_indices(icon) {
             let after = &flow[at + icon.len()..];
-            // The stage icon of my card closes the line: nothing follows it.
-            if after.is_empty() {
-                continue;
-            }
             assert!(after.starts_with(' '), "{icon}: `{after}` in {flow}");
             assert!(
                 !after[1..].starts_with(' '),
@@ -391,10 +376,11 @@ fn icon_spacing_in_the_real_output() {
     }
 }
 
-// ---- the update mark (SPEC-20261201-statusline-update-mark) ----
+// ---- the update mark (SPEC-20261201-statusline-update-mark, reshaped by
+// SPEC-20261202-flow-icons REQ-11) ----
 
 /// What follows the build when the project's apply record is older than that build.
-const MARK: &str = "(🔄 need update!)";
+const MARK: &str = "(🙏 update)";
 
 /// A build number older than every build this test runs as.
 const OLDER_BUILD: &str = "1.2601.0";
@@ -465,7 +451,11 @@ fn a_current_or_missing_record_shows_no_mark() {
     let f = fixture();
     let unmarked = |dir: &Path| {
         let out = f.render(dir, "this-session", None);
-        assert!(!out.contains('🔄'), "{}: {out}", dir.display());
+        assert!(
+            !out.contains("need update!") && !out.contains("🙏 update"),
+            "{}: {out}",
+            dir.display()
+        );
         line(&out, 1)
     };
     let arrow = format!("🗿 3.0.0 -> {}", moai_cli::BUILD_VERSION);
@@ -529,7 +519,7 @@ fn the_update_mark_drops_with_the_moai_version() {
     let f = fixture();
     record(&f.project, OLDER_BUILD);
     let elsewhere = f.worktree("demo-1-work", "spec/20260101-demo-work");
-    let card = f.hold(&Hold {
+    f.hold(&Hold {
         card_state: "active",
         status: "held",
         holder: "this-session",
@@ -541,7 +531,7 @@ fn the_update_mark_drops_with_the_moai_version() {
         let out = f.render_with(&f.project, "this-session", None, columns, claude);
         line(&out, 1)
     };
-    let flow = format!("{WORK} 1 | 🎯 C-{card} {WORK}");
+    let flow = format!("{WORK} 1");
     let without_claude = format!("{} | {flow}", marked());
     let full = format!("🤖 2.1.330 | {without_claude}");
     // The narrowest terminal a text fits: the budget of a line is the columns less the margin.

@@ -5,8 +5,10 @@
 //! undone and is pinned by allowed look-alikes in its tests. Stage 6 adds a separate
 //! confirmation class ([`bash_confirm`], decision B2 = A): `git reset --hard`, a forced
 //! `git clean` and a force push to another branch are asked about on Claude Code; a deny
-//! anywhere on the line always wins over a confirmation. The reasons are fixed strings; the command
-//! text, paths and file contents are never echoed.
+//! anywhere on the line always wins over a confirmation. The stage-5 reasons are fixed strings;
+//! the command text, paths and file contents are never echoed (A8 is the exception by design:
+//! its sentence names the shared path so it can carry the `card line-lease` command for it,
+//! and the engine log's reason stays unset for a sentence it builds at run time).
 //!
 //! - A1 `rm` aimed at `/`, the home directory, a top-level directory, a bare `*`/`.`/`..`, or a
 //!   `.git` directory (Go issue #1658). `node_modules` is not included: it can be regenerated.
@@ -51,6 +53,18 @@
 //!   a `git commit` that would take an added or changed file under the `reports` folder of a
 //!   root state folder is refused on every branch. It asks git what the commit would take, in
 //!   read-only queries; a query git cannot answer adds no refusal.
+//! - A8 a shared file is written only under a live line lease (SPEC-20261202-shared-file-
+//!   line-lease-guard, [`shared_file_guard`]): a Write/Edit/MultiEdit/NotebookEdit target that
+//!   overlaps a `shared_files` entry of the project profile is refused with the `card
+//!   line-lease` command for the path, unless the session's own held reservation with a live
+//!   lease covers it. The profile is read first and the ledger is opened only on an overlap;
+//!   an unreadable profile, project id or ledger allows. A path outside the session's work
+//!   tree is not judged. The Bash side (REQ-3): a `git add`/`git commit` that would take the
+//!   changed shared file is refused the same way, allowed when this session's reservation
+//!   holds the path live or the line wraps a `card line-lease` invocation whose `--path`
+//!   names the path. A shared file a shell writes in place (`sed -i`, `tee`, a redirection)
+//!   is not judged, and a wrapper the reader cannot parse is judged only as its bare words
+//!   read (`capabilities` names both).
 //!
 //! Known gaps (allowed, not refused): shell redirections (`>`, `tee`) into protected paths; a
 //! force push with no refspec while `main` is checked out (the branch is not read here); a
@@ -58,6 +72,7 @@
 //! `core.hooksPath` set through `GIT_CONFIG_*` environment variables or a config file; input
 //! past the 4 MiB stdin bound is an engine error and not checked at all (decision D1).
 
+use crate::hook_bash_boundary::{Item, Word};
 use crate::spec_take::spec_branch::{self, Resolved};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
@@ -1035,6 +1050,377 @@ pub fn write_guard(tool: &str, tool_input: &Value, cwd: &Path) -> Option<&'stati
     spec_before_code(&paths, cwd).or_else(|| crate::tdd::lock_refusal(&paths, cwd))
 }
 
+/// The session ids the A8 shared-file rule may match a ledger holder with: the hook call's
+/// stdin `session_id` first, then the host variables [`crate::session_current::SOURCES`] name,
+/// each trimmed and kept only when [`crate::session_current::well_formed`], each once. An id
+/// that is absent or not well-formed matches nothing; with none left the rule refuses with the
+/// guide instead of allowing (decision D-5 of SPEC-20261202: an unverifiable lease must not
+/// open the file).
+pub fn session_ids(input: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: Option<String>| {
+        let Some(value) = raw else { return };
+        let value = value.trim().to_string();
+        if crate::session_current::well_formed(&value) && !out.contains(&value) {
+            out.push(value);
+        }
+    };
+    push(input["session_id"].as_str().map(str::to_string));
+    for name in crate::session_current::SOURCES {
+        push(std::env::var(name).ok());
+    }
+    out
+}
+
+/// A8 (SPEC-20261202-shared-file-line-lease-guard REQ-1…REQ-5): the refusal for a file-tool
+/// write whose target overlaps a `shared_files` entry of the project profile, and for a Bash
+/// `git add`/`git commit` that would take the changed shared file (REQ-3), or `None`. The
+/// sentence is built at run time — it names the path and the `card line-lease` command for it
+/// — so the engine leaves `fixed_reason` unset. The profile is read first and the ledger is
+/// opened only once a taken path overlaps (REQ-4): a project with no `shared_files`, a taken
+/// path outside this session's work tree, and any unreadable profile, project id or ledger
+/// all allow (REQ-5). A taken path this session's own held reservation with a live lease
+/// covers is allowed (REQ-2), and so is a Bash path a `card line-lease` wrapper on the line
+/// names in its own `--path` list — the wrapper takes that lease itself before its inner
+/// command runs.
+pub fn shared_file_guard(
+    tool: &str,
+    tool_input: &Value,
+    write_dir: &Path,
+    session_ids: &[String],
+) -> Option<String> {
+    // One work tree per judgment: this session's own (as A5 judges in the work tree that
+    // holds the write). A session outside any git work tree judges nothing here.
+    let project = work_tree_top(write_dir)?;
+    let project_dir = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let profile_root = project_dir.as_deref().unwrap_or(write_dir);
+    let shared = crate::card::take_scope::shared_files(profile_root);
+    if shared.is_empty() {
+        return None;
+    }
+    // The repo-relative taken paths that overlap a shared entry, in input order; every other
+    // path (another work tree's, an outside path) is not this rule's.
+    let mut hits: Vec<String> = Vec::new();
+    if tool == "Bash" {
+        // REQ-3: the paths a `git add`/`git commit` on the line would take. The inner command
+        // of a `card line-lease` wrapper is judged like the same command typed bare (as the
+        // boundary judges its compounds), and the wrapper's own `--path` list covers what the
+        // leases it takes itself will hold, so such a path is allowed before the ledger is
+        // opened; an inner command that takes another shared path is not.
+        let command = tool_input["command"].as_str()?;
+        let script = crate::hook_bash_boundary::lex(command);
+        if !script.unsupported {
+            let mut leased: Vec<String> = Vec::new();
+            for item in &script.items {
+                let Item::Cmd(cmd) = item else { continue };
+                let (words, own) = match line_lease_wrapper(&cmd.words) {
+                    Some((paths, inner)) => (inner, Some(paths)),
+                    None => (&cmd.words[..], None),
+                };
+                leased.extend(own.into_iter().flatten());
+                for rel in git_command_paths(words, write_dir, &project) {
+                    if crate::card::take_scope::shared_overlap(&shared, &rel).is_none() {
+                        continue;
+                    }
+                    if leased.iter().any(|p| crate::scope::overlap(&rel, p)) {
+                        continue;
+                    }
+                    hits.push(rel);
+                }
+            }
+        }
+    } else {
+        let (paths, _) = write_targets(tool, tool_input)?;
+        for p in &paths {
+            let Some(rel) = resolve_rel(p, write_dir, &project) else {
+                continue;
+            };
+            if crate::card::take_scope::shared_overlap(&shared, &rel).is_some() {
+                hits.push(rel);
+            }
+        }
+    }
+    if hits.is_empty() {
+        return None; // REQ-4: the ledger is not read without an overlap
+    }
+    if session_ids.is_empty() {
+        return Some(shared_lease_refusal("<card>", "<g>", &hits[0]));
+    }
+    // The ledger read, only on an overlap; anything unreadable allows (REQ-5).
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)?;
+    let Ok(project_id) = crate::ledger::command::project_id_of(profile_root) else {
+        return None;
+    };
+    let Ok(ledger) = crate::ledger::open_read_only(&home, &project_id) else {
+        return None;
+    };
+    // The lease clock is the ledger's own (as `reservation::fence_check` reads it), so a
+    // lease that the ledger's writes set is judged against the same clock.
+    let Ok(now) = ledger
+        .conn()
+        .query_row("SELECT unixepoch()", [], |row| row.get::<_, i64>(0))
+    else {
+        return None;
+    };
+    let Ok(reservations) = crate::ledger::reservation::current_all(ledger.conn()) else {
+        return None;
+    };
+    // This session's own live held reservation: status `held`, lease not ended, holder one of
+    // the session ids the call carries (REQ-2, decision D-3 for the lease rule).
+    let live_held = |r: &crate::ledger::reservation::Reservation| {
+        r.status == "held"
+            && !crate::ledger::reservation::lease_ended(r.lease_until, now)
+            && session_ids.contains(&r.holder)
+    };
+    let own = reservations.iter().find(|r| live_held(r));
+    if let Some(reservation) = own {
+        let covers =
+            |rel: &String| crate::ledger::workflow::covering_pattern(reservation, rel).is_some();
+        if hits.iter().any(covers) {
+            return None;
+        }
+    }
+    // The card the guide names: the session's own held card when it has one, else the
+    // placeholder `card take` refusals use.
+    let (card, generation) = own.map_or(("<card>".to_string(), "<g>".to_string()), |r| {
+        (format!("C-{}", r.card_id), r.generation.to_string())
+    });
+    Some(shared_lease_refusal(&card, &generation, &hits[0]))
+}
+
+/// The A8 refusal sentence: the shared-file fact, and the `card line-lease` command for the
+/// path (`take_scope::line_lease_form`), with the card this session holds when it has one.
+fn shared_lease_refusal(card: &str, generation: &str, path: &str) -> String {
+    let form = crate::card::take_scope::line_lease_form(card, generation, path);
+    format!(
+        "MoAI tool-preflight: `{path}` is a shared file (`shared_files` of the project \
+         profile); a write of it is refused without a live line lease of this session. Run \
+         the write inside `{form}`."
+    )
+}
+
+/// `raw` made repo-relative the way the file-tool branch reads a target: relative to the
+/// session folder, links followed on the longest existing prefix, `..` applied. `None` — and
+/// the name dropped — outside `project`.
+fn resolve_rel(raw: &str, write_dir: &Path, project: &Path) -> Option<String> {
+    let path = Path::new(raw);
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        write_dir.join(path)
+    };
+    let resolved = crate::hook_config::canonical(&absolute);
+    let rel = resolved.strip_prefix(project).ok()?;
+    Some(rel.to_string_lossy().into_owned())
+}
+
+/// The repo-relative paths a readable `git add`/`git commit` on `words` would take, judged
+/// like the same command typed bare (as [`crate::hook_bash_boundary`] judges the inner
+/// command of a `card line-lease` compound). Any other command takes nothing this rule
+/// reads: a shared file a shell writes in place is not judged (named in `capabilities`).
+fn git_command_paths(words: &[Word], write_dir: &Path, project: &Path) -> Vec<String> {
+    let Some((head, rest)) = words.split_first() else {
+        return Vec::new();
+    };
+    if unreadable_word(head) || head.text() != "git" {
+        return Vec::new();
+    }
+    let Some((sub, args)) = rest.split_first() else {
+        return Vec::new();
+    };
+    if unreadable_word(sub) {
+        return Vec::new();
+    }
+    let args: Vec<String> = args.iter().map(Word::text).collect();
+    match sub.text().as_str() {
+        "add" => add_taken_paths(&args, write_dir, project),
+        "commit" => commit_taken_paths(&args, write_dir),
+        _ => Vec::new(),
+    }
+}
+
+/// The repo-relative paths a `git add` with these arguments would stage, as the reports
+/// refusal reads the same arguments ([`read_git_args`]): the path words, and the work tree's
+/// changed files when `-A`/`-u` names no path of its own. A dry run stages nothing. An
+/// untracked file at a taken path is not read: the shared entries name tracked files.
+fn add_taken_paths(args: &[String], write_dir: &Path, project: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for reading in read_git_args(args, &[], &[], &["--pathspec-from-file", "--chmod"]) {
+        if reading.letters.contains(&'n') || reading.long.iter().any(|a| names_long(a, "--dry-run"))
+        {
+            continue;
+        }
+        let mut paths = reading.paths.clone();
+        if paths.iter().all(|p| is_forcing_expansion(p))
+            && (reading.letters.contains(&'A')
+                || reading.letters.contains(&'u')
+                || reading
+                    .long
+                    .iter()
+                    .any(|a| names_widening(a, "--no-ignore-removal"))
+                || reading.long.iter().any(|a| names_widening(a, "--all"))
+                || reading.long.iter().any(|a| names_widening(a, "--update")))
+        {
+            // `-A`/`-u` with no path word of its own: the whole work tree's changed files.
+            out.extend(changed_names(write_dir, &[]));
+            continue;
+        }
+        out.extend(
+            paths
+                .drain(..)
+                .filter_map(|raw| resolve_rel(&raw, write_dir, project)),
+        );
+    }
+    out
+}
+
+/// The root-relative paths a `git commit` with these arguments would take, as the reports
+/// refusal reads the same arguments ([`read_git_args`]): the staged set, widened by `-a`/`-i`
+/// with the work tree's changed files; the words naming paths are asked of git itself, which
+/// resolves them against the folder the command runs in ([`reports_git`]'s `-C`).
+fn commit_taken_paths(args: &[String], write_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for reading in read_git_args(
+        args,
+        COMMIT_VALUE_OPTS,
+        COMMIT_ATTACHED_OPTS,
+        COMMIT_LONG_VALUE_OPTS,
+    ) {
+        let all = reading.letters.contains(&'a')
+            || reading.long.iter().any(|a| names_widening(a, "--all"));
+        let include = reading.letters.contains(&'i')
+            || reading.long.iter().any(|a| names_widening(a, "--include"));
+        let paths = reading.paths.as_slice();
+        if all {
+            out.extend(staged_names(write_dir, &[]));
+            out.extend(changed_names(write_dir, &[]));
+        } else if include {
+            out.extend(staged_names(write_dir, &[]));
+            if !paths.is_empty() {
+                out.extend(changed_names(write_dir, paths));
+            }
+        } else if paths.is_empty() {
+            out.extend(staged_names(write_dir, &[]));
+        } else {
+            out.extend(staged_names(write_dir, paths));
+            out.extend(changed_names(write_dir, paths));
+        }
+    }
+    out
+}
+
+/// The staged changes other than deletions, as root-relative names — the reports refusal's
+/// [`STAGED_CHANGES`] query ([`reports_git`], read-only). A query git cannot answer lists
+/// none.
+fn staged_names(dir: &Path, paths: &[String]) -> Vec<String> {
+    query_output(dir, STAGED_CHANGES, paths, &[])
+        .map(|out| {
+            out.split(|b| *b == 0)
+                .filter(|e| !e.is_empty())
+                .map(|e| String::from_utf8_lossy(e).into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The tracked files whose work tree side holds a change other than deletion, as
+/// root-relative names — the reports refusal's [`WORKTREE_CHANGES`] query through
+/// [`content_overrides`], so no filter or hook the repository's configuration names runs and
+/// no index is written. A query git cannot answer lists none.
+fn changed_names(dir: &Path, paths: &[String]) -> Vec<String> {
+    content_overrides(dir)
+        .and_then(|overrides| query_output(dir, WORKTREE_CHANGES, paths, &overrides))
+        .map(|out| {
+            out.split(|b| *b == 0)
+                .filter_map(changed_in_work_tree)
+                .map(|p| String::from_utf8_lossy(p).into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The `--path` list and the inner words of a `card line-lease` wrapper the command text
+/// fixes: `(moai | moai-cli) card line-lease … --path <path> … -- <inner command>`, read with
+/// the token shapes [`crate::hook_bash_boundary`] reads its line-lease compounds by — the
+/// command word, the subcommand operands and the first literal `--` all literal. A form the
+/// reader cannot parse answers `None`, and the line is then judged only as its bare words
+/// read: the leases such a wrapper takes itself still hold while its command runs (named in
+/// `capabilities`).
+// @cc:careful this is the allow path of the shared-file rule: a matched wrapper lets its line
+// through on the text alone, so every word it reads must be literal, and an unmatched wrapper
+// must never take the inner command's judgment away from the bare-words reading of the line.
+fn line_lease_wrapper(words: &[Word]) -> Option<(Vec<String>, &[Word])> {
+    let (head, rest) = words.split_first()?;
+    if unreadable_word(head) || !matches!(head.text().as_str(), "moai" | "moai-cli") {
+        return None;
+    }
+    let dashes = rest
+        .iter()
+        .position(|w| !unreadable_word(w) && w.text() == "--")?;
+    let own = &rest[..dashes];
+    // The subcommand operands, as the boundary reads them: `card`, then `line-lease`.
+    let mut operands = own.iter().filter(|w| !option_word(w));
+    if operands.next().is_none_or(|w| w.text() != "card") {
+        return None;
+    }
+    if operands.next().is_none_or(|w| w.text() != "line-lease") {
+        return None;
+    }
+    // The wrapper's own paths: every literal `--path` value before the `--`, one per option,
+    // as `card line-lease` reads them. A value an expansion decides matches nothing; a glob
+    // value is a lease pattern and is kept as the pattern it is.
+    let mut leased = Vec::new();
+    let mut i = 0;
+    while i < own.len() {
+        let text = own[i].text();
+        if let Some(value) = text.strip_prefix("--path=") {
+            if own[i].dynamic {
+                return None;
+            }
+            leased.push(value.to_string());
+        } else if text == "--path" {
+            let value = own.get(i + 1)?;
+            if value.dynamic {
+                return None;
+            }
+            leased.push(value.text());
+            i += 1;
+        } else if own[i].dynamic {
+            return None;
+        }
+        i += 1;
+    }
+    if leased.is_empty() {
+        // The CLI refuses a lease without a path and never runs the inner command, so a
+        // wrapper without one names nothing this rule allows.
+        return None;
+    }
+    Some((leased, &rest[dashes + 1..]))
+}
+
+/// A command word the text does not fix: an expansion or substitution, a glob character, a
+/// brace list, or a first `=` (a command word in some shells) — the shapes
+/// [`crate::hook_bash_boundary`] calls unreadable, mirrored here (its helper is private).
+fn unreadable_word(w: &Word) -> bool {
+    if w.dynamic {
+        return true;
+    }
+    w.chars
+        .iter()
+        .any(|&(c, bare)| bare && matches!(c, '*' | '?' | '[' | '{'))
+        || w.chars.first() == Some(&('=', true))
+}
+
+/// A readable option word, as the boundary's private `Word::is_option` reads one: a dash
+/// first (quoted or not, the program sees the same), and not a lone dash.
+fn option_word(w: &Word) -> bool {
+    !w.dynamic && w.chars.len() > 1 && w.chars[0].0 == '-'
+}
+
 /// The words of `args` that name paths: everything that does not start with `-`, and every
 /// word after a `--`. An option's value (`mv -t DIR`) is kept as a path too; asking the lock
 /// about one more path never allows a call.
@@ -1226,7 +1612,8 @@ fn locked_matching(word: &str, cwd: &Path) -> Vec<String> {
 }
 
 /// Shell words that open or close a compound statement; read as a command separator.
-const STRUCTURE_WORDS: [&str; 12] = [
+/// The command word finder `command_index` (src/claim_verify.rs) reads the same closed list for its reserved-word skip.
+pub(crate) const STRUCTURE_WORDS: [&str; 12] = [
     "!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done",
 ];
 
@@ -3809,6 +4196,17 @@ mod tests {
         ] {
             assert_eq!(bash_guard(&cmd), None, "{cmd}");
         }
+    }
+
+    /// The closed list is exactly these twelve, in this order (SPEC-20261202-shared-shell-words
+    /// REQ-2): a word added, removed, reordered or renamed here must fail this test so the two
+    /// readers — `open_shell_structure` and `command_index` — cannot drift apart silently.
+    #[test]
+    fn structure_word_list_is_the_closed_twelve() {
+        assert_eq!(
+            STRUCTURE_WORDS,
+            ["!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"],
+        );
     }
 
     /// Pre-audit FAIL (#2391 stage 5, pr-4) B2–B7: the literal inputs of the report, each with
