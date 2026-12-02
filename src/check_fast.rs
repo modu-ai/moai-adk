@@ -1040,12 +1040,19 @@ mod tests {
         assert_eq!(plain.args[..3], ["test", "--locked", "--offline"]);
         assert!(plain.args.iter().any(|a| a == "git_env_scrub"));
         assert!(!plain.args.iter().any(|a| a == "-E"));
-        // A name that is missing makes the step an in-process failure that names it.
+        // A name that is missing makes the step an in-process failure that names it: drop one
+        // existing table target from the tests the step is given.
         let mut broken = ours;
-        broken.tests.retain(|t| t.name != "rule_history_guard");
+        let named = broken
+            .tests
+            .iter()
+            .find(|t| t.name == "repo_scans_table")
+            .map(|t| t.name.clone())
+            .expect("the table names its scan target");
+        broken.tests.retain(|t| t.name != named);
         let s = ledger_step(&broken, Runner::Nextest).expect("a ledger step");
         let lines = s.report.expect("an in-process report");
-        assert!(lines.iter().any(|l| l.contains("rule_history_guard")));
+        assert!(lines.iter().any(|l| l.contains(&named)));
         assert!(!s.heavy);
     }
 
