@@ -1226,7 +1226,8 @@ fn locked_matching(word: &str, cwd: &Path) -> Vec<String> {
 }
 
 /// Shell words that open or close a compound statement; read as a command separator.
-const STRUCTURE_WORDS: [&str; 12] = [
+/// The command word finder `command_index` (src/claim_verify.rs) reads the same closed list for its reserved-word skip.
+pub(crate) const STRUCTURE_WORDS: [&str; 12] = [
     "!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done",
 ];
 
@@ -3809,6 +3810,17 @@ mod tests {
         ] {
             assert_eq!(bash_guard(&cmd), None, "{cmd}");
         }
+    }
+
+    /// The closed list is exactly these twelve, in this order (SPEC-20261202-shared-shell-words
+    /// REQ-2): a word added, removed, reordered or renamed here must fail this test so the two
+    /// readers — `open_shell_structure` and `command_index` — cannot drift apart silently.
+    #[test]
+    fn structure_word_list_is_the_closed_twelve() {
+        assert_eq!(
+            STRUCTURE_WORDS,
+            ["!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"],
+        );
     }
 
     /// Pre-audit FAIL (#2391 stage 5, pr-4) B2–B7: the literal inputs of the report, each with

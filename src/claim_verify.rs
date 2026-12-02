@@ -477,15 +477,12 @@ pub fn request_from_flags(
     })
 }
 
-/// The shell reserved words a segment may lead with: body words (`then`, `do`, `else`),
-/// condition words (`if`, `elif`, `while`, `until`), negation and group words (`!`, `{`, `}`)
-/// and the construct tails (`fi`, `done`). The same closed list `open_shell_structure`'s
-/// `STRUCTURE_WORDS` (src/hook_guards.rs) reads; matched by whole-word equality on the dequoted
-/// word (`shell_segments` already removes quotes)
-/// (SPEC-20261202-force-push-shell-keyword).
-const RESERVED_WORDS: &[&str] = &[
-    "!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done",
-];
+// The shell reserved words a segment may lead with: body words (`then`, `do`, `else`),
+// condition words (`if`, `elif`, `while`, `until`), negation and group words (`!`, `{`, `}`)
+// and the construct tails (`fi`, `done`) — the one closed list `open_shell_structure`'s
+// `STRUCTURE_WORDS` reads, matched by whole-word equality on the dequoted word
+// (`shell_segments` already removes quotes) (SPEC-20261202-force-push-shell-keyword).
+use crate::hook_guards::STRUCTURE_WORDS;
 
 /// Words that run the command after them (#2306). Their options, `NAME=value` assignments and
 /// a leading number or duration (`nice -n 10`, `timeout 30`) are skipped to reach the command.
@@ -749,7 +746,7 @@ fn command_index(words: &[String]) -> Option<usize> {
         while i < words.len() && assignment(&words[i]) {
             i += 1;
         }
-        while i < words.len() && RESERVED_WORDS.contains(&command_name(&words[i])) {
+        while i < words.len() && STRUCTURE_WORDS.contains(&command_name(&words[i])) {
             i += 1;
         }
         while i < words.len() && WRAPPERS.contains(&command_name(&words[i])) {

@@ -2699,7 +2699,10 @@ fn lane_stop_hook_main() -> ExitCode {
 }
 
 /// Adds the state of the hook binary, the first `moai` on this process's PATH (#2348, #3004),
-/// to a hooks-plan / hooks-apply result, probed with `home` as its only variable.
+/// to a hooks-plan / hooks-apply result. The probe gives the found binary no variable of this
+/// process: a cleared environment, a `HOME` and working folder that are one new empty temporary
+/// folder of the probe's own (removed afterwards), a fixed `PATH`
+/// (SPEC-20261201-install-probe-home); `home` travels with the call and the probe ignores it.
 fn merge_binary_state(
     out: &mut serde_json::Value,
     project: &std::path::Path,
