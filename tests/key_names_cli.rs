@@ -6,6 +6,11 @@
 //! The layout the cases build and read: a named entry is `<vault>/_name-<name>/glm.key` in the
 //! stored entry format, sealed to the folder `_name-<name>`; the binding of a project is
 //! `<vault>/<project folder>/glm.use`, one line holding the name, file `0600`, folders `0700`.
+//!
+//! SPEC-20261202-key-cli-usability adds the cases of its AC-1..AC-8 to this file: the usage
+//! line of a bare key command, the warning for a moved or renamed project folder, the bound
+//! name and pointer of `key-status`, the vault pick an environment variable bypasses, the
+//! `key-list` listing, the keys docs and the two-project two-keys guard.
 #![cfg(unix)]
 
 mod common;
@@ -25,7 +30,9 @@ const SHARED_KEY: &str = "FAKE-glm-shared-key-not-real";
 const ENV_KEY: &str = "FAKE-glm-env-key-not-real";
 const NEW_KEY: &str = "FAKE-glm-new-key-not-real";
 const PLANTED_KEY: &str = "FAKE-glm-planted-key-not-real";
-const ALL_KEYS: [&str; 7] = [
+const A_KEY: &str = "FAKE-glm-a-key-not-real";
+const B_KEY: &str = "FAKE-glm-b-key-not-real";
+const ALL_KEYS: [&str; 9] = [
     WORK_KEY,
     TEAM_KEY,
     PROJECT_KEY,
@@ -33,12 +40,16 @@ const ALL_KEYS: [&str; 7] = [
     ENV_KEY,
     NEW_KEY,
     PLANTED_KEY,
+    A_KEY,
+    B_KEY,
 ];
 
 const TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
 const ENV_SOURCE: &str = "env:ANTHROPIC_AUTH_TOKEN";
 const WORK_SOURCE: &str = "vault:named:glm:work";
 const TEAM_SOURCE: &str = "vault:named:glm:team";
+const A_SOURCE: &str = "vault:named:glm:a";
+const B_SOURCE: &str = "vault:named:glm:b";
 const PROJECT_SOURCE: &str = "vault:project:glm";
 const SHARED_SOURCE: &str = "vault:shared:glm";
 
@@ -113,6 +124,90 @@ fn assert_same_reason(blocked: &Value, launcher: &str) {
     );
     if let Some(code) = blocked["code"].as_str() {
         assert!(launcher.contains(code), "{blocked} against {launcher}");
+    }
+}
+
+/// A text file of this checkout: the docs guards read the checkout, not the binary.
+fn repo_text(rel: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+/// Writes the project profile of `repo`, whose `project_id` pins the name part of the vault
+/// folder, so a move or a rename of the folder changes only the hex. REQ-3 of
+/// SPEC-20261202-key-cli-usability warns exactly when a sibling folder with the same prefix
+/// and another hex holds an entry or a record.
+fn write_profile(repo: &Path, project_id: &str) {
+    let state = repo.join(moai_cli::PROJECT_STATE_DIR);
+    fs::create_dir_all(&state).unwrap();
+    // The full shape the product's profile reader requires (src/profile.rs): with only the
+    // project_id the profile reads as unreadable and the pin does not take effect.
+    fs::write(
+        state.join("project.yaml"),
+        format!(
+            "{{\"schema_version\":2,\"project_id\":\"{project_id}\",\"purpose\":\"Key tests \
+             fixture\",\"tools\":[\"Rust\"],\"development_methods\":[\"TDD\"],\"hosts\":\
+             [\"claude\"]}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The fixed warning of a moved or renamed project folder (REQ-3 of
+/// SPEC-20261202-key-cli-usability): the two possibilities in the SPEC's words and both
+/// re-record commands with the bound name.
+fn assert_moved_warning(text: &str, name: &str, what: &str) {
+    let lower = text.to_ascii_lowercase();
+    for part in [
+        "earlier name".to_string(),
+        "another clone".to_string(),
+        format!("moai key-use glm {name}"),
+        "moai key-set glm --shared".to_string(),
+    ] {
+        assert!(
+            lower.contains(&part),
+            "{what}: no warning part {part:?} in {text}"
+        );
+    }
+}
+
+/// No moved-folder warning anywhere in `text` (REQ-4, REQ-6).
+fn assert_no_moved_warning(text: &str, what: &str) {
+    assert!(
+        !text.to_ascii_lowercase().contains("earlier name"),
+        "{what}: a moved-folder warning in {text}"
+    );
+}
+
+/// REQ-13: no key value, no key length and no fingerprint anywhere in `text`. A length counts
+/// as shown when it stands as a word of its own, not inside a longer path or name.
+fn assert_no_key_trace(text: &str, what: &str) {
+    assert_no_key(text, what);
+    assert!(
+        !text.to_ascii_lowercase().contains("fingerprint"),
+        "{what}: a fingerprint in the output"
+    );
+    let tokens: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    for key in ALL_KEYS {
+        let len = key.len().to_string();
+        assert!(
+            !tokens.iter().any(|t| *t == len),
+            "{what}: a key length ({len}) in the output"
+        );
+    }
+}
+
+/// The first object in the JSON tree whose `name` is `name` (a listing entry of `key-list`).
+fn named_entry_of<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => {
+            if map.get("name").and_then(Value::as_str) == Some(name) {
+                return Some(value);
+            }
+            map.values().find_map(|v| named_entry_of(v, name))
+        }
+        Value::Array(items) => items.iter().find_map(|v| named_entry_of(v, name)),
+        _ => None,
     }
 }
 
@@ -1090,5 +1185,407 @@ fn the_new_key_help_explains_names_and_order() {
             });
             from += at + word.len();
         }
+    }
+}
+
+/// SPEC-20261202-key-cli-usability AC-1 (REQ-1, REQ-2, REQ-13)
+#[test]
+fn a_bare_key_command_prints_its_own_usage_line() {
+    let fx = Fx::new();
+    // A bare key command: exit 2 and the `usage` envelope as today, its own fixed usage line
+    // and one example on stderr and in the envelope message, nothing typed echoed.
+    let bare = |args: &[&str]| -> (Option<i32>, Value, String, String) {
+        let out = fx.run(&fx.plain(), args, None, &[]);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_no_key(&format!("{stdout}{stderr}"), args[0]);
+        let envelope: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("{args:?}: no envelope ({e}): {stdout}"));
+        (out.status.code(), envelope, stdout, stderr)
+    };
+    let (code, envelope, _, stderr) = bare(&["key-use"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["error"]["kind"], "usage", "{envelope}");
+    let lower = stderr.to_ascii_lowercase();
+    assert!(
+        lower.contains("moai key-use glm <name>"),
+        "no usage line naming the bound form: {stderr}"
+    );
+    assert!(
+        lower.contains("moai key-use glm --clear"),
+        "no --clear form: {stderr}"
+    );
+    assert!(
+        lower.contains("moai key-use glm work"),
+        "no example naming a key: {stderr}"
+    );
+    assert!(
+        !lower.contains("the following required arguments"),
+        "clap's list of missing arguments on stderr: {stderr}"
+    );
+    let message = envelope["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no message: {envelope}"));
+    let lower_message = message.to_ascii_lowercase();
+    assert!(
+        lower_message.contains("moai key-use glm"),
+        "the envelope message carries no usage line: {envelope}"
+    );
+    assert!(
+        !lower_message.contains("the following required arguments"),
+        "{envelope}"
+    );
+
+    let (code, envelope, _, stderr) = bare(&["key-status"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(envelope["error"]["kind"], "usage", "{envelope}");
+    let lower = stderr.to_ascii_lowercase();
+    assert!(
+        lower.contains("moai key-status glm"),
+        "no usage line naming the subcommand: {stderr}"
+    );
+    assert!(
+        !lower.contains("the following required arguments"),
+        "clap's list of missing arguments on stderr: {stderr}"
+    );
+    let message = envelope["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no message: {envelope}"));
+    assert!(
+        message.to_ascii_lowercase().contains("moai key-status glm"),
+        "the envelope message carries no usage line: {envelope}"
+    );
+
+    // Another kind keeps today's text, byte for byte (REQ-2).
+    let (code, envelope, _, stderr) = bare(&["key-status", "--definitely-not-a-flag"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stderr, "unexpected argument; see --help\n", "{stderr}");
+    assert_eq!(envelope["operation"], "key.status", "{envelope}");
+    assert_eq!(envelope["error"]["kind"], "usage", "{envelope}");
+    assert_eq!(
+        envelope["error"]["message"], "unexpected argument; see --help",
+        "{envelope}"
+    );
+}
+
+/// SPEC-20261202-key-cli-usability AC-2 (REQ-3, REQ-4, REQ-13)
+#[test]
+fn a_moved_project_folder_is_warned_in_key_which() {
+    let fx = Fx::new();
+    let repo = fx.repo("project");
+    write_profile(&repo, "lazarus");
+    let folder = fx.folder(&repo);
+    fx.store(&repo, &[], PROJECT_KEY);
+    fx.store(&repo, &["--name", "work"], WORK_KEY);
+    fx.ok("key.use", &repo, &["key-use", "glm", "work"], None);
+    fx.store(&fx.plain(), &["--shared"], SHARED_KEY);
+
+    // The binding is picked while the folder stands where it was: no warning (REQ-4).
+    let healthy = fx.ok("key.which", &repo, &["key-which", "glm"], None);
+    assert_eq!(healthy["source"], WORK_SOURCE, "{healthy}");
+    assert_no_moved_warning(&healthy.to_string(), "the healthy answer");
+
+    // A project whose vault folder has no namesake answers as before, too (REQ-4).
+    let quiet = fx.repo("quiet");
+    let healthy = fx.ok("key.which", &quiet, &["key-which", "glm"], None);
+    assert_eq!(healthy["source"], SHARED_SOURCE, "{healthy}");
+    assert_no_moved_warning(&healthy.to_string(), "the answer with no sibling");
+
+    // The folder moves: the answer still resolves, onto the shared key, and now warns.
+    let moved = fx.home.join("moved");
+    fs::rename(&repo, &moved).unwrap();
+    let moved_folder = fx.folder(&moved);
+    assert_ne!(
+        moved_folder, folder,
+        "the premise: the move changed the vault folder"
+    );
+    assert!(
+        fx.vault().join(&folder).join("glm.use").is_file(),
+        "the premise: the old vault folder holds the record"
+    );
+    let before = fx.tmp.snapshot();
+    let (code, envelope, text) = fx.cli(&moved, &["key-which", "glm"], None);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(envelope["ok"], true, "{text}");
+    assert_eq!(envelope["result"]["source"], SHARED_SOURCE, "{envelope}");
+    assert_unchanged(&before, &fx.tmp.snapshot(), "key-which in the moved folder");
+    assert_moved_warning(&text, "work", "the moved folder");
+    assert_no_key_trace(&text, "the moved folder");
+    // The fixed sentence names no sibling folder (D-5).
+    assert!(
+        !text.contains(folder.as_str()),
+        "the sibling folder name is quoted: {text}"
+    );
+}
+
+/// SPEC-20261202-key-cli-usability AC-3 (REQ-5, REQ-6)
+#[test]
+fn the_launcher_notes_a_moved_project_folder() {
+    let fx = Fx::new();
+    let repo = fx.repo("project");
+    write_profile(&repo, "lazarus");
+    fx.store(&repo, &["--name", "work"], WORK_KEY);
+    fx.ok("key.use", &repo, &["key-use", "glm", "work"], None);
+    fx.store(&fx.plain(), &["--shared"], SHARED_KEY);
+
+    // The binding is picked: the launch runs and notes no moved-folder warning (REQ-6).
+    let (code, answer, text) = fx.dry(&repo, &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(answer["key_source"], WORK_SOURCE, "{text}");
+    assert_no_moved_warning(&text, "the launch on the binding");
+
+    // The folder moves: the launch still runs on the shared key and notes the warning.
+    let moved = fx.home.join("moved");
+    fs::rename(&repo, &moved).unwrap();
+    let (code, answer, text) = fx.dry(&moved, &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(answer["key_source"], SHARED_SOURCE, "{text}");
+    let notes: Vec<String> = answer["notes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no notes: {text}"))
+        .iter()
+        .map(|n| n.as_str().unwrap_or_default().to_string())
+        .collect();
+    let warned = notes
+        .iter()
+        .find(|note| note.to_ascii_lowercase().contains("earlier name"))
+        .unwrap_or_else(|| panic!("no moved-folder note: {notes:#?}"));
+    assert_moved_warning(warned, "work", "the launch note");
+    assert_no_key_trace(&text, "the launch in the moved folder");
+}
+
+/// SPEC-20261202-key-cli-usability AC-4 (REQ-7, REQ-8)
+#[test]
+fn key_status_points_to_key_which_for_a_bound_project() {
+    let fx = Fx::new();
+    let repo = fx.repo("project");
+    fx.store(&repo, &[], PROJECT_KEY);
+    fx.store(&repo, &["--name", "work"], WORK_KEY);
+    fx.ok("key.use", &repo, &["key-use", "glm", "work"], None);
+    fx.store(&fx.plain(), &["--shared"], SHARED_KEY);
+
+    // The entry state stays as today; the bound name and the pointer are added.
+    let status = fx.ok("key.status", &repo, &["key-status", "glm"], None);
+    assert_eq!(status["provider"], "glm", "{status}");
+    assert_eq!(status["scope"], "project", "{status}");
+    assert_eq!(status["folder"], fx.folder(&repo).as_str(), "{status}");
+    assert_eq!(status["entry"], "present", "{status}");
+    assert_eq!(status["value_shown"], false, "{status}");
+    assert!(status["blocked"].is_null(), "{status}");
+    assert_eq!(status["name"], "work", "{status}");
+    assert!(
+        status.to_string().contains("moai key-which glm"),
+        "no pointer to key-which: {status}"
+    );
+
+    // Without a binding the answer has neither the name nor the pointer (REQ-8).
+    let other = fx.repo("other");
+    fx.store(&other, &[], PROJECT_KEY);
+    let status = fx.ok("key.status", &other, &["key-status", "glm"], None);
+    assert_eq!(status["entry"], "present", "{status}");
+    assert!(status["name"].is_null(), "{status}");
+    assert!(
+        !status.to_string().contains("moai key-which"),
+        "a pointer without a binding: {status}"
+    );
+
+    // `--shared` and `--name` answer as before this change (REQ-8).
+    let shared = fx.ok(
+        "key.status",
+        &fx.plain(),
+        &["key-status", "glm", "--shared"],
+        None,
+    );
+    assert_eq!(shared["scope"], "shared", "{shared}");
+    assert_eq!(shared["folder"], "_shared", "{shared}");
+    assert_eq!(shared["entry"], "present", "{shared}");
+    assert!(shared["name"].is_null(), "{shared}");
+    assert!(!shared.to_string().contains("moai key-which"), "{shared}");
+    let named = fx.ok(
+        "key.status",
+        &fx.plain(),
+        &["key-status", "glm", "--name", "work"],
+        None,
+    );
+    assert_eq!(named["name"], "work", "{named}");
+    assert_eq!(named["entry"], "present", "{named}");
+    assert!(!named.to_string().contains("moai key-which"), "{named}");
+}
+
+/// SPEC-20261202-key-cli-usability AC-5 (REQ-9, REQ-13)
+#[test]
+fn key_which_names_the_vault_pick_the_variable_bypasses() {
+    let fx = Fx::new();
+    let repo = fx.repo("project");
+    fx.store(&repo, &["--name", "work"], WORK_KEY);
+    fx.ok("key.use", &repo, &["key-use", "glm", "work"], None);
+    let which = |env: &[(&str, &str)]| -> Value {
+        let out = fx.run(&repo, &["key-which", "glm"], None, env);
+        let text = both_streams(&out);
+        assert_no_key_trace(&text, "key-which");
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        let envelope: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("no envelope ({e}): {text}"));
+        assert_eq!(envelope["ok"], true, "{envelope}");
+        envelope["result"].clone()
+    };
+
+    // The variable is the source, as today; the vault pick it bypasses is reported beside it,
+    // with the bound name (REQ-9).
+    let result = which(&[(TOKEN, ENV_KEY)]);
+    assert_eq!(result["provider"], "glm", "{result}");
+    assert_eq!(result["source"], ENV_SOURCE, "{result}");
+    assert_eq!(result["value_shown"], false, "{result}");
+    assert!(
+        result.to_string().contains(WORK_SOURCE),
+        "no bypassed vault pick in the answer: {result}"
+    );
+
+    // Without the variable the answer keeps exactly today's shape.
+    let healthy = which(&[]);
+    assert_eq!(
+        healthy,
+        serde_json::json!({
+            "provider": "glm",
+            "source": WORK_SOURCE,
+            "name": "work",
+            "blocked": null,
+            "value_shown": false,
+        }),
+        "the healthy answer changed shape: {healthy}"
+    );
+}
+
+/// SPEC-20261202-key-cli-usability AC-6 (REQ-10, REQ-11, REQ-13)
+#[test]
+fn key_list_names_the_stored_keys_and_their_projects() {
+    let fx = Fx::new();
+    let one = fx.repo("alpha");
+    let two = fx.repo("beta");
+    fx.store(&fx.plain(), &["--name", "work"], WORK_KEY);
+    fx.store(&fx.plain(), &["--name", "team"], TEAM_KEY);
+    fx.ok("key.use", &one, &["key-use", "glm", "work"], None);
+    fx.ok("key.use", &two, &["key-use", "glm", "team"], None);
+    let one_folder = fx.folder(&one);
+    let two_folder = fx.folder(&two);
+
+    // The command exists and lists the stored names with their entry state and their bound
+    // project folders, as folder names.
+    let list = fx.ok("key.list", &fx.plain(), &["key-list", "glm"], None);
+    let list_text = list.to_string();
+    assert!(
+        list_text.contains("work"),
+        "the name work is not listed: {list}"
+    );
+    assert!(
+        list_text.contains("team"),
+        "the name team is not listed: {list}"
+    );
+    for (name, folder) in [("work", one_folder.as_str()), ("team", two_folder.as_str())] {
+        let entry =
+            named_entry_of(&list, name).unwrap_or_else(|| panic!("{name}: no entry: {list}"));
+        assert_eq!(entry["entry"], "present", "{name}: {entry}");
+        let entry_text = entry.to_string();
+        assert!(
+            entry_text.contains(folder),
+            "{name}: its project folder {folder} is not listed: {entry}"
+        );
+    }
+    assert!(
+        !list_text.contains(one.to_string_lossy().as_ref()),
+        "a full path in the answer: {list}"
+    );
+    assert!(
+        list["unread_records"].is_null()
+            || list["unread_records"]
+                .as_array()
+                .is_some_and(|a| a.is_empty()),
+        "records reported unread with none broken: {list}"
+    );
+
+    // Another provider is refused (REQ-11).
+    fx.refused(&fx.plain(), &["key-list", "claude"], None);
+
+    // A record made unreadable is reported, not silently skipped (REQ-11).
+    let record = fx.record(&one);
+    set_mode(&record, 0o000);
+    let (code, envelope, text) = fx.cli(&fx.plain(), &["key-list", "glm"], None);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(envelope["ok"], true, "{text}");
+    let broken = envelope["result"].clone();
+    assert!(
+        broken["unread_records"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "the unread record is not reported: {broken}"
+    );
+    assert!(
+        broken.to_string().contains(one_folder.as_str()),
+        "the folder of the unread record is not named: {broken}"
+    );
+    assert!(named_entry_of(&broken, "work").is_some(), "{broken}");
+    assert!(named_entry_of(&broken, "team").is_some(), "{broken}");
+    assert_no_key_trace(&text, "key-list");
+    set_mode(&record, 0o600);
+}
+
+/// SPEC-20261202-key-cli-usability AC-8 (REQ-14)
+#[test]
+fn the_keys_docs_describe_the_key_commands() {
+    let page = repo_text("docs-site/src/content/docs/setup/keys-and-models.md");
+    for command in ["key-set", "key-use", "key-which", "key-list"] {
+        assert!(
+            page.contains(&format!("`{command}`")),
+            "{command}: the keys page does not name it"
+        );
+    }
+    let lower = page.to_ascii_lowercase();
+    assert!(
+        lower.contains("moai key-use glm"),
+        "the page names no re-record command: {page}"
+    );
+    assert!(
+        lower.contains("moai key-set glm --shared"),
+        "the page names no shared re-record command: {page}"
+    );
+    for word in ["type", "never", "echo"] {
+        assert!(
+            lower.contains(word),
+            "{word}: the page does not say that typed input is never echoed: {page}"
+        );
+    }
+    assert!(
+        lower.contains("renam") || lower.contains("mov"),
+        "the page does not describe the moved-folder warning: {page}"
+    );
+
+    let readme = repo_text("README.md");
+    assert!(readme.contains("key-use"), "README does not name key-use");
+    assert!(
+        readme.contains("key-which"),
+        "README does not name key-which"
+    );
+}
+
+/// SPEC-20261202-key-cli-usability AC-7 (REQ-12): the pick order of two projects with two
+/// named keys holds before this change; this guard must keep holding after it.
+#[test]
+fn two_projects_launch_with_their_own_named_keys() {
+    let fx = Fx::new();
+    let a = fx.repo("alpha");
+    let b = fx.repo("beta");
+    fx.store(&fx.plain(), &["--name", "a"], A_KEY);
+    fx.store(&fx.plain(), &["--name", "b"], B_KEY);
+    fx.ok("key.use", &a, &["key-use", "glm", "a"], None);
+    fx.ok("key.use", &b, &["key-use", "glm", "b"], None);
+
+    for (cwd, source, key) in [(&a, A_SOURCE, A_KEY), (&b, B_SOURCE, B_KEY)] {
+        assert_eq!(
+            fx.source(cwd, &[]),
+            source,
+            "the launch picked another key than its own named one"
+        );
+        fx.helper_gives(cwd, &[], key);
     }
 }
