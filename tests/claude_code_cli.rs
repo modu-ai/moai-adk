@@ -65,7 +65,7 @@ enum Session {
     /// `CLAUDECODE=1` only.
     Code,
     /// `CLAUDE_CODE_CHILD_SESSION=1` only, with `CLAUDECODE` removed.
-    ChildSession,
+    ChildOnly,
 }
 
 impl Session {
@@ -77,7 +77,7 @@ impl Session {
             Session::Code => {
                 cmd.env("CLAUDECODE", "1");
             }
-            Session::ChildSession => {
+            Session::ChildOnly => {
                 cmd.env("CLAUDE_CODE_CHILD_SESSION", "1");
             }
         }
@@ -467,7 +467,7 @@ fn a_declined_question_inside_claude_code_gets_one_hint_line() {
 fn a_hint_is_gated_on_the_child_session_variable_too() {
     let fx = installed();
     add_a_pending_write(&fx);
-    let out = run_moai(&fx, Session::ChildSession, &["update"], None);
+    let out = run_moai(&fx, Session::ChildOnly, &["update"], None);
     assert!(out.status.success(), "{}", stderr_text(&out));
     let v = envelope(&out);
     assert_eq!(v["mode"], json!("preview"), "{v}");
