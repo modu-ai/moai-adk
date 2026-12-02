@@ -83,4 +83,11 @@ approval: {by: leader, at: 2026-12-02, basis: "revision 1: user pick relayed by 
 
 ## Result
 
-(구현 뒤에 기록해요)
+### 결과, 2026-12-02(UTC), 코드 head `abeb118176`(구현 커밋), NeXT `74f7e48a8d` 위, macOS
+
+- AC-1: met — `grep -n "RESERVED_WORDS" src/claim_verify.rs` 빈 결과(exit 1), `use crate::hook_guards::STRUCTURE_WORDS;` 가져오기(src/claim_verify.rs:480-484), `command_index`의 예약어 건너뛰기가 공유 상수를 읽음(src/claim_verify.rs:749). pin 테스트가 들어간 필터 `cargo nextest run --locked --offline --lib -E 'test(structure_word_list_is_the_closed_twelve) | test(hook_guards::) | test(claim_verify::)'` exit 0(`Summary [   5.335s] 36 tests run: 36 passed, 2227 skipped`; `test(claim_verify::)` 다리는 src/claim_verify.rs에 테스트 모듈이 없어 0개를 고르고, 통과 수는 hook_guards:: 다리가 내요).
+- AC-2: met — 뮤턴트(`STRUCTURE_WORDS` 리터럴의 `"until"`을 `"til"`로 뒤집음)에서 `structure_word_list_is_the_closed_twelve` 실패: exit 100(`Summary [   0.081s] 1 test run: 0 passed, 1 failed, 2262 skipped`). `git checkout -- src/hook_guards.rs`로 복구(뮤턴트 사이와 뒤 `git status --short` 비어 있음)한 뒤 양성 재실행 exit 0(`Summary [   0.103s] 1 test run: 1 passed, 2262 skipped`). 계획 2단계의 대로 RED 단계는 없고 이 뮤턴트 쌍이 실패 증거예요.
+- AC-3: met — `grep -n "as its only variable" src/main.rs` 빈 결과(exit 1). `merge_binary_state` 문서(src/main.rs:2676-2679)를 `probe_args_env`(src/install.rs:543-552: env_clear, 임시 HOME+작업 폴더, 고정 PROBE_PATH)와 `moai_on_path_state`의 `_home`(src/install.rs:864) 대조 읽기로 확인(2026-12-02, 이 카드를 잡은 세션이 직접 읽음).
+- AC-4: met — `cargo fmt --all` exit 0(이후 `git status --short`에 새 변화 없음), heavy slot max 2에서 `cargo clippy --offline --locked --all-targets -- -D warnings` exit 0(2m 21s, Compiling 줄이 이 워크트리를 가리킴). `moai check affected --card` 결과는 READY 노트가 영수증으로 인용해요(이 Result 커밋까지 포함한 최종 head에서 실행).
+- 범위 밖 보고: src/hooks.rs:164-165의 같은 이유로 낡은 문서("`home` is the one variable the probed `moai` is given")는 이 카드 범위 밖이라 고치지 않았어요(문서를 소유한 카드/후속 카드 몫).
+- 확인하지 않은 것: Linux·Windows 실행(동작 변경이 없어 플랫폼 분기가 없어요), 실제 claude 세션, 영수증이 고른 스캔 외의 개별 스캔 해석.
