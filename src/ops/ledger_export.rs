@@ -209,7 +209,11 @@ fn export(cwd: &Path, home: &Path, ledgers: Vec<(String, Vec<EventRow>)>) -> Res
             None => Vec::new(),
         };
         for event in &fresh {
-            let blob = git_feed(cwd, &["hash-object", "-w", "--stdin"], event.text.as_bytes())?;
+            let blob = git_feed(
+                cwd,
+                &["hash-object", "-w", "--stdin"],
+                event.text.as_bytes(),
+            )?;
             entries.push(format!("100644 blob {blob}\t{}", event.name));
         }
         entries.sort_by(|a, b| entry_name(a).cmp(entry_name(b)));
@@ -234,7 +238,8 @@ fn export(cwd: &Path, home: &Path, ledgers: Vec<(String, Vec<EventRow>)>) -> Res
         };
         match git_text(cwd, &cas) {
             Ok(_) => {
-                let exported_keys: Vec<String> = fresh.iter().map(|event| event.key.clone()).collect();
+                let exported_keys: Vec<String> =
+                    fresh.iter().map(|event| event.key.clone()).collect();
                 return Ok(answer_json(
                     &projects,
                     old.as_deref(),
