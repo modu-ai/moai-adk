@@ -566,6 +566,10 @@ Internal
                                    trimming merged worktrees
   worktree-gc-apply                Remove or trim the
                                    previewed worktrees
+  worktree-remove-plan             Preview the worktrees
+                                   that may be removed
+  worktree-remove-apply            Remove the confirmed
+                                   worktrees
   branch-gc-plan                   Preview deleting the
                                    merged, unused local
                                    branches

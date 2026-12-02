@@ -334,6 +334,8 @@ Internal
   archive-search                   Search the archived SPECs
   worktree-gc-plan                 Preview removing or trimming merged worktrees
   worktree-gc-apply                Remove or trim the previewed worktrees
+  worktree-remove-plan             Preview the worktrees that may be removed
+  worktree-remove-apply            Remove the confirmed worktrees
   branch-gc-plan                   Preview deleting the merged, unused local
                                    branches
   branch-gc-apply                  Delete the previewed local branches
