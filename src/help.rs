@@ -328,6 +328,8 @@ pub const GROUPS: &[Group] = &[
             ("archive-search", false),
             ("worktree-gc-plan", false),
             ("worktree-gc-apply", false),
+            ("worktree-remove-plan", false),
+            ("worktree-remove-apply", false),
             ("branch-gc-plan", false),
             ("branch-gc-apply", false),
             ("worktree-slot", false),
@@ -747,6 +749,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("hygiene-plan", &["hygiene-plan --integration-ref origin/main ."]),
     ("hygiene-apply", &["hygiene-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
     ("worktree-gc-apply", &["worktree-gc-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
+    ("worktree-remove-plan", &["worktree-remove-plan --integration-ref origin/main .", "worktree-remove-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
+    ("worktree-remove-apply", &["worktree-remove-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
     ("session", &["session --name agent-1"]),
     ("lane-env", &["lane-env --lane agent-1"]),
 ];
@@ -891,6 +895,21 @@ pub const ARG_HELP_FOR: &[(&str, &str, &str)] = &[
     ),
     (
         "worktree-gc-apply",
+        "budget_ms",
+        "Time budget in milliseconds; past it the remaining worktrees are `skip`",
+    ),
+    (
+        "worktree-remove-apply",
+        "integration_ref",
+        "Local ref of the integration branch, e.g. `origin/v2026.11.0`; nothing is fetched",
+    ),
+    (
+        "worktree-remove-apply",
+        "recent_minutes",
+        "A change newer than this many minutes keeps a worktree",
+    ),
+    (
+        "worktree-remove-apply",
         "budget_ms",
         "Time budget in milliseconds; past it the remaining worktrees are `skip`",
     ),
