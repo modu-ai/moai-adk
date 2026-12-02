@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261202-shared-file-line-lease-guard
 title: "Refuse an edit or commit of a shared file without a held line lease"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
+approval:
+  by: user
+  at: 2026-12-02
+  basis: "AskUserQuestion 2026-12-02, answers '승인 (추천)' (design) and '안 만들기 (추천)' (no persistent lease), recorded by the leader session in ledger decision note 12294"
+  digest: "sha256:7b51dda61e54539548087003990e9f5b65f03308b187a77a9b0d4f42321c6f43"
 ---
 
 # Refuse an edit or commit of a shared file without a held line lease
