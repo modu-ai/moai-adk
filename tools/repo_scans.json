@@ -1805,6 +1805,7 @@
         "improve_plan_cli",
         "integration_guard_install",
         "integration_guard_repoint",
+        "key_names_cli",
         "lane_next_rules",
         "lane_run_cli",
         "launcher_retire_role_flags",
@@ -1852,6 +1853,7 @@
         "tests/hot_file_ops_merge.rs",
         "tests/improve_note_cli.rs",
         "tests/improve_plan_cli.rs",
+        "tests/key_names_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/integration_guard_repoint.rs",
         "tests/lane_next_rules.rs",
@@ -1881,6 +1883,9 @@
         "tests/repo_scans_table.rs"
       ],
       "scope": [
+        {
+          "prefix": "docs-site/src/content/docs/setup/keys-and-models.md"
+        },
         {
           "prefix": "docs/agent-model-effort-inheritance.md"
         },
@@ -2104,6 +2109,7 @@
         "home_style_ownership_cli",
         "host_small_fixes_cli",
         "improve_plan_cli",
+        "key_names_cli",
         "lane_completion_handshake",
         "lane_next_rules",
         "launcher_retire_role_flags",
@@ -2129,7 +2135,8 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule::"
+        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule::",
+        "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands"
       ],
       "rules": [
         "tests/ac_command_lint.rs",
@@ -2151,6 +2158,7 @@
         "tests/card/followup_per_spec_rules.rs",
         "tests/host_small_fixes_cli.rs",
         "tests/improve_plan_cli.rs",
+        "tests/key_names_cli.rs",
         "tests/lane_completion_handshake.rs",
         "tests/lane_next_rules.rs",
         "tests/launcher_retire_role_flags.rs",
