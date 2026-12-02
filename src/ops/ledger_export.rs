@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Export the ledger events onto the repository's `refs/moai/ledger` ref
+/// Commit the ledger events to the repository's ledger ref
 ///
 /// Run inside a git work tree: every event that is not on the ref yet is committed there as
 /// one JSON file named `<event_id>-<event key>-<first 12 hex of the payload hash>.json`,
