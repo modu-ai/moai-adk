@@ -684,6 +684,11 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 /// `.moai/specs` folder. A fixture name left in a scope only adds a run (D-2).
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
+        "tests/hot_file_ops_merge.rs",
+        &["docs/design-review/appendix"],
+        "fixture paths inside the temporary repository it builds, spelled in split literals; the fixtures write synthetic content there since the documents left the public tree (SPEC-20261202-internal-docs-private)",
+    ),
+    (
         "tests/atlas_query_cli.rs",
         &["src/lib.rs"],
         "writes src/lib.rs into the temporary project (`write(root, ..)`) and names it in the query",
@@ -717,11 +722,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/card/release_branch_version.rs",
         &["HEADVER"],
         "writes `HEADVER` into the temporary repository it builds and plans a release there",
-    ),
-    (
-        "tests/check_affected_modes_cli.rs",
-        &["README.md"],
-        "`put(p, \"README.md\", ..)` into the fixture repository it builds",
     ),
     (
         "tests/check_affected_selection.rs",
@@ -820,10 +820,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "CODE_OF_CONDUCT.md",
             "CONTRIBUTING.md",
             "HEADVER",
+            "docs/design-review/appendix",
             "SECURITY.md",
             "SUPPORT.md",
         ],
-        "a name in the fixture tests of this file, in the exemption row of the release test, and the public-file names the docs_scans exemption row spells (this file never opens them)",
+        "a name in the fixture tests of this file, in the exemption row of the release test, and the public-file names the docs_scans exemption row spells (this file never opens them); the appendix path is spelled by the hot_file_ops_merge exemption row above, whose fixture mirrors the private layout",
     ),
     (
         "tests/review_check_cli.rs",
