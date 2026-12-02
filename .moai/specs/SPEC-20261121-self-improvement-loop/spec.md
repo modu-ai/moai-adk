@@ -2,7 +2,7 @@
 id: SPEC-20261121-self-improvement-loop
 title: "Self-improvement loop: `moai improve` proposes small gated changes to project skills, agents and CLAUDE.local.md from observed signals; the first change adds the read-only `improve-signals`"
 status: approved
-revision: 4
+revision: 5
 created: 2026-11-21
 approval:
   by: user
@@ -160,7 +160,7 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 - AC-31 (REQ-21): `improve-revert`가 영수증의 before 바이트로 적용의 역순으로 되돌려요. 적용 뒤 사람이 고친 파일은 `user_changed_since_apply`로 건너뛰고 나머지는 되돌려지며, created 파일은 다시 사라져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(revert_restores_receipt_bytes_and_skips_a_human_edited_file)'`
 - AC-32 (REQ-22): 한도가 N에서 통과하고 N+1에서 거절돼요: 같은 날 두 번째 round, round의 네 번째 제안, 제안의 네 번째 항목과 21번째 더해진 줄, 같은 파일의 7일 안 두 번째 변경(되돌리기는 제외), round의 25번째 재생. 적용된 새 항목은 `status: trial`로 시작해요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(rate_limits_hold_at_n_and_refuse_at_n_plus_one)'`
 - AC-33 (REQ-23): `CLAUDE.local.md`의 `moai-lessons` 관리 블록 안의 줄만 바뀌고 블록 밖의 바이트는 그대로예요. 블록 밖이 사람에게서 달라진 파일은 `conflict`로 거절해요(아무것도 안 씀). `src/agents.rs`는 `moai-lessons` 블록을 '한 번 만들고 고치지 않음' 규칙의 이름 올린 유일 예외로 가져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(the_managed_block_is_the_only_changed_region_and_a_human_edit_conflicts)' ; cargo nextest run --locked --offline --lib -E 'test(the_moai_lessons_block_is_the_named_exception)'`
-- AC-34 (REQ-19, REQ-22): `skills/moai/workflows/improve.md`와 routes.json의 IMPROVE 루트가 함께 오고 워크플로가 부르는 명령(`improve-plan`, `improve-eval`, `improve-apply`, `improve-revert`)이 실제로 존재하는지 스캔이 확인해요. 두 새 명령은 파일-op라서 연산 문서 조각·help 행·골든을 가져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(the_workflow_names_commands_that_exist)' ; cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples ; cargo nextest run --locked --offline --test next_flow_skill_scan source_manifest_facts`
+- AC-34 (REQ-19, REQ-22): `skills/moai/workflows/improve.md`와 routes.json의 IMPROVE 루트가 함께 오고 워크플로가 부르는 명령(`improve-plan`, `improve-eval`, `improve-apply`, `improve-revert`)이 실제로 존재하는지 스캔이 확인해요. 두 새 명령은 파일-op라서 연산 문서 조각·help 행·골든을 가져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(the_workflow_names_commands_that_exist)' ; cargo nextest run --locked --offline --bin moai operations_doc_matches_code help_table_names_every_command_once every_command_has_examples ; cargo nextest run --locked --offline --test next_flow_skill_scan --test source_manifest_facts`
 
 ### 조각과 카드의 경계
 
