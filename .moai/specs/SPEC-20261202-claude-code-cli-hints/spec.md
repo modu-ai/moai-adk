@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261202-claude-code-cli-hints
 title: "Claude Code 세션 안에서 건너뛴 질문을 한 줄 안내로 알려요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
 branch: spec/claude-code-cli-hints-20261202
+approval:
+  by: leader
+  at: 2026-12-02
+  basis: "user answer relayed by the leader in card note 12286 (AskUserQuestion, recorded by leader-moai-adk): '승인 (추천)' for revision 1 at head f5fbe8ba04651b6dfd4138ebe84cc919c9134a60; the approval target digest was recorded in card note 12283 before the question and read from that head; quoted into this file by the lane that holds the card"
+  digest: "sha256:8faa2c59c98daaab989a7e23f114f05f342404ee2e55cf058d41fd70f4d05c29"
 ---
 
 # Claude Code 세션 안에서 건너뛴 질문을 한 줄 안내로 알려요
