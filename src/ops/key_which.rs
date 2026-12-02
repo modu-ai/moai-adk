@@ -25,11 +25,62 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Ok(source) => (Some(source), None),
         Err(b) => (None, Some(b)),
     };
-    Ok(json!({
+    // REQ-9 (SPEC-20261202-key-cli-usability): when the variable is the source, the launcher
+    // never reads the vault, so the pick it bypasses is one more read — the same one the
+    // launcher's own vault step makes (home(), then read_here_from with the process HOME as
+    // the command edge reads it; the library's environment_home reader is crate-private, so
+    // the edge reads HOME itself and passes it down, like every `_from` entry point).
+    // Nothing stored, a refused read and an unreadable HOME all answer null, and the pick is
+    // a source name and a bound name only, never a value.
+    let without_variable = match source.as_ref() {
+        Some(moai_cli::session::KeySource::Env) => {
+            let pick = match moai_cli::key_vault::home() {
+                Ok(home) => {
+                    let process_home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    moai_cli::key_vault::read_here_from(
+                        &home,
+                        &args.provider,
+                        process_home.as_deref(),
+                    )
+                    .ok()
+                    .flatten()
+                }
+                Err(_) => None,
+            };
+            Some(match pick {
+                Some((_, scope)) => {
+                    let bound = scope.key_name().map(str::to_owned);
+                    json!({
+                        "source": moai_cli::session::KeySource::Vault(scope).name(),
+                        "name": bound,
+                    })
+                }
+                None => serde_json::Value::Null,
+            })
+        }
+        _ => None,
+    };
+    // The moved-folder warning (REQ-3, REQ-4 of SPEC-20261202-key-cli-usability) rides beside
+    // the answer only when the read went through; a stopped read answers its refusal alone.
+    let warning = if blocked.is_none() {
+        moai_cli::key_vault::moved_folder_warning(&args.provider)
+    } else {
+        None
+    };
+    let mut answer = json!({
         "provider": args.provider,
         "source": source.as_ref().map(|s| s.name()),
         "name": source.as_ref().and_then(|s| s.key_name()),
         "blocked": blocked.map(|b| b.to_json()),
         "value_shown": false,
-    }))
+    });
+    // Only a bypassed pick or a warning adds its field, so a healthy answer keeps today's
+    // shape byte for byte.
+    if let Some(pick) = without_variable {
+        answer["without_variable"] = pick;
+    }
+    if let Some(warning) = warning {
+        answer["moved_folder_warning"] = json!(warning);
+    }
+    Ok(answer)
 }

@@ -825,6 +825,104 @@ fn confirm_home_files(
     }
 }
 
+/// SPEC-20261202-home-root-apply-confirm: what a command that writes into a project does with
+/// the HOME files among its writes.
+#[derive(Clone, Copy, Debug)]
+pub enum HomeAsk<'a> {
+    /// Write as before: a library caller, a rollback of the command's own write, or a part of a
+    /// command that was confirmed as a whole.
+    Never,
+    /// Write a HOME file only when the value is the token that the refusal without it gave; the
+    /// refusal and the token come from [`confirm_home_writes`].
+    Ask(Option<&'a str>),
+}
+
+/// One file a command is about to write: what it does with it and where it lies.
+pub struct HomeWrite {
+    action: &'static str,
+    name: String,
+    target: PathBuf,
+}
+
+impl HomeWrite {
+    /// `action` (`create`, `replace`, `remove` or `restore`) of the project file `rel`.
+    pub fn at(root: &Path, action: &'static str, rel: &str) -> Self {
+        Self {
+            action,
+            name: rel.to_string(),
+            target: root.join(rel),
+        }
+    }
+
+    /// The `create` of the receipt of the request, whose name is made when it is written.
+    pub fn receipt(root: &Path) -> Result<Self> {
+        Ok(Self {
+            action: "create",
+            name: format!("{}/<receipt>", receipts_rel(root)),
+            target: receipts_dir(root)?.join("<receipt>"),
+        })
+    }
+}
+
+/// SPEC-20261202-home-root-apply-confirm: a command that writes a HOME file writes nothing unless
+/// `ask` carries the token of the resolved root, the command (`operation`), its plan or receipt
+/// bytes (`material`) and those files as they are now. It runs after every other refusal and
+/// before the first write; without a HOME file it reads no target and `ask` is ignored. The
+/// judgement is [`HomeFolders::holds`], the one that `apply-recover` makes.
+pub fn confirm_home_writes(
+    root: &Path,
+    operation: &str,
+    material: &[u8],
+    writes: &[HomeWrite],
+    ask: HomeAsk,
+) -> Result<()> {
+    let HomeAsk::Ask(confirm) = ask else {
+        return Ok(());
+    };
+    let folders = HomeFolders::find();
+    let mut listed = Vec::new();
+    let mut bound = Vec::new();
+    bind(&mut bound, b"moai apply HOME confirmation 1");
+    bind(&mut bound, root.as_os_str().as_encoded_bytes());
+    bind(&mut bound, operation.as_bytes());
+    bind(&mut bound, crate::digest(material).as_bytes());
+    for write in writes {
+        if folders
+            .as_ref()
+            .is_some_and(|f| !f.holds(root, &write.target))
+        {
+            continue;
+        }
+        // A file that cannot be read stops here with its plain error, before anything changes.
+        let current = read_opt(&write.target)?.as_deref().map(crate::digest);
+        listed.push(format!("{} {}", write.action, write.name));
+        bind(&mut bound, write.name.as_bytes());
+        bind(&mut bound, write.action.as_bytes());
+        // Empty means absent: a digest is never empty.
+        bind(&mut bound, current.unwrap_or_default().as_bytes());
+    }
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let token = crate::digest(&bound);
+    match confirm {
+        Some(given) if given == token => Ok(()),
+        // The current token is not repeated: it belongs to a list the caller has to show first.
+        Some(_) => Err(format!(
+            "stale or altered plan: the --confirm-home value does not match this {operation} \
+             and its HOME files as they are now; nothing was written. Run the command without \
+             --confirm-home to list the files again"
+        )),
+        None => Err(format!(
+            "write blocked: this {operation} writes HOME files and nothing was written; HOME \
+             files: {}; show these files to the user first, then run the same command again, \
+             with the same plan on stdin when it took one, and add --confirm-home {token} to \
+             confirm",
+            listed.join(", ")
+        )),
+    }
+}
+
 /// REQ-01B-08: reverts exactly the files one apply request published — and only while
 /// the file's current bytes still match the receipt's `after` digest. A file changed
 /// meanwhile is skipped as `user_changed_since_apply`, never overwritten. A created
@@ -846,6 +944,44 @@ pub fn recover_confirmed(
     permission: &str,
     confirm: Option<&str>,
 ) -> Result<Value> {
+    recover_in(root, receipt_id, permission, HomeAsk::Ask(confirm))
+}
+
+/// [`recover`] for a part of a command whose HOME files were confirmed as a whole, or for the
+/// rollback of that command's own write: it writes without asking again
+/// (SPEC-20261202-home-root-apply-confirm REQ-10).
+pub(crate) fn recover_unasked(root: &Path, receipt_id: &str, permission: &str) -> Result<Value> {
+    recover_in(root, receipt_id, permission, HomeAsk::Never)
+}
+
+/// The files [`recover`] of `receipt_id` would write, for the list of a command that recovers it
+/// as one of its parts. A receipt that cannot be read lists nothing: the recovery names it itself.
+pub(crate) fn recover_writes(root: &Path, receipt_id: &str) -> Vec<HomeWrite> {
+    if !receipt_id_ok(receipt_id) {
+        return Vec::new();
+    }
+    let Ok(Some(bytes)) = receipt_path(root, receipt_id).and_then(|path| read_opt(&path)) else {
+        return Vec::new();
+    };
+    let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
+        return Vec::new();
+    };
+    receipt
+        .entries
+        .iter()
+        .filter(|e| e.published)
+        .map(|e| {
+            let action = if e.before_sha256.is_some() {
+                "restore"
+            } else {
+                "remove"
+            };
+            HomeWrite::at(root, action, &e.path)
+        })
+        .collect()
+}
+
+fn recover_in(root: &Path, receipt_id: &str, permission: &str, ask: HomeAsk) -> Result<Value> {
     // Caller authorization remains host-owned; this reference is not an authorization verifier.
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
@@ -868,7 +1004,9 @@ pub fn recover_confirmed(
             Ok((e, target(&root, &e.path)?))
         })
         .collect::<Result<_>>()?;
-    confirm_home_files(&root, &bytes, &published, confirm)?;
+    if let HomeAsk::Ask(confirm) = ask {
+        confirm_home_files(&root, &bytes, &published, confirm)?;
+    }
     let mut reverted: Vec<String> = Vec::new();
     let mut skipped = Vec::new();
     for (i, (entry, target)) in published.iter().enumerate() {

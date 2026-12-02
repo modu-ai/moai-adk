@@ -179,6 +179,9 @@ const RULES: &[(&str, Kind)] = &[
     // apply-recover (SPEC-20261202-apply-recover-home): a HOME file waits for the user to see
     // it; ahead of the generic words a listed path may hold.
     ("recover blocked: ", Kind::Blocked),
+    // project-apply, agents-apply and agents-merge-revert on HOME files
+    // (SPEC-20261202-home-root-apply-confirm): the same wait, ahead of the words a path may hold.
+    ("write blocked: ", Kind::Blocked),
     ("decision append refused: ", Kind::InvalidInput),
     ("claim verify: stale", Kind::Blocked),
     ("claim verify: uncertain", Kind::Blocked),
@@ -767,6 +770,12 @@ mod tests {
             (
                 "recover blocked: this receipt reverts HOME files and nothing was written; \
                  HOME files: restore unavailable.txt",
+                Blocked,
+            ),
+            // project-apply, agents-apply and agents-merge-revert on HOME files: the same.
+            (
+                "write blocked: this agents-apply writes HOME files and nothing was written; \
+                 HOME files: create unavailable.txt",
                 Blocked,
             ),
         ];

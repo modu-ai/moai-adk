@@ -5762,6 +5762,7 @@ const CALL_ROWS: &[Row] = &[
     ("src/agent_install.rs", "revert_in", 3, Class::Entry, "cli: agents-home-revert"),
     ("src/apply.rs", "before_bytes_path", 1, Class::Read, "finds the kept before bytes of a file and reads their link status; writes nothing"),
     ("src/apply.rs", "check_switched_receipts", 1, Class::Entry, "cli: project-apply"),
+    ("src/apply.rs", "receipt", 1, Class::Read, "names the receipt file a command is about to write, for its list of HOME files; writes nothing"),
     ("src/apply.rs", "receipt_path", 1, Class::Resolver, "returns a receipt file path; writes nothing"),
     // Every apply asks the check of a switched receipt store before it keeps any before bytes.
     ("src/apply.rs", "save_before_bytes", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
@@ -5866,12 +5867,13 @@ const CALL_ROWS: &[Row] = &[
 const LATER_CALL_ROWS: &[Row] = &[
     // The way out: SPEC-20261127-home-write-check leaves `apply-recover` unchecked, because it
     // only reads a receipt that may be switched into HOME. `agents-merge-revert` calls it too.
-    ("src/apply.rs", "recover_confirmed", 1, Class::WayOut, "the undo of an apply works on a refused HOME; it only reads the receipt and the before bytes, which may be switched into HOME, and writes only the files below the given project that the receipt names as published"),
+    ("src/apply.rs", "recover_writes", 1, Class::Read, "lists the files the recovery of a receipt would write, for the HOME list of a pick revert; it only reads the receipt"),
+    ("src/apply.rs", "recover_in", 1, Class::WayOut, "the undo of an apply works on a refused HOME; it only reads the receipt and the before bytes, which may be switched into HOME, and writes only the files below the given project that the receipt names as published"),
     // It asks the check of the store itself. A first launch and `profile::apply_in`, which
     // `project-apply` reaches, call it.
     ("src/apply.rs", "check_switched_receipts_of_id", 1, Class::Entry, "cli: project-apply"),
-    // Every caller asks before its first change: `agents_apply_amended_for` (so `agents-apply`
-    // and `generation-apply`), `profile::apply_in`, `ci_apply` and the apply of
+    // Every caller asks before its first change: `agents_apply_amended_asking` (so `agents-apply`
+    // and `generation-apply`), `profile::apply_in_asking`, `ci_apply` and the apply of
     // `src/github_templates.rs`.
     ("src/apply.rs", "save", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
     ("src/branch_gc.rs", "reserved", 1, Class::Read, "reads the active reservations of the ledger opened read-only; writes nothing"),
@@ -6064,7 +6066,7 @@ const ROWS: &[Row] = &[
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
     ("src/agent_install.rs", "revert_in", 0, Class::Entry, "cli: agents-home-revert"),
     ("src/agent_install.rs", "state_root", 1, Class::Resolver, "returns the agents state root"),
-    ("src/agents.rs", "agents_apply_amended_for", 0, Class::Entry, "cli: agents-apply"),
+    ("src/agents.rs", "agents_apply_amended_asking", 0, Class::Entry, "cli: agents-apply"),
     ("src/apply.rs", "check_switched_receipts", 0, Class::Entry, "cli: project-apply"),
     ("src/apply.rs", "receipts_dir", 1, Class::Resolver, "returns the project receipts folder through the layout"),
     ("src/bin_names.rs", "versions_dir_of", 1, Class::Read, "answers whether a bin folder is a version folder of the state folder; reads only"),
@@ -6136,7 +6138,7 @@ const ROWS: &[Row] = &[
     ("src/lane_env.rs", "build_folder", 1, Class::Resolver, "names a lane's build folder; nothing calls it"),
     ("src/optimize.rs", "agent_build_rows", 1, Class::Read, "lists the agent build folders for the optimize preview; writes nothing"),
     ("src/optimize.rs", "plan", 1, Class::Read, "optimize preview; writes nothing"),
-    ("src/profile.rs", "apply_in", 0, Class::Entry, "cli: project-apply"),
+    ("src/profile.rs", "apply_in_asking", 0, Class::Entry, "cli: project-apply"),
     ("src/project_ci_plan.rs", "ci_apply", 0, Class::Entry, "cli: project-ci-apply"),
     ("src/project_home.rs", "resolve", 1, Class::Resolver, "returns the project folder in HOME"),
     ("src/recovery.rs", "known_backup_dir", 1, Class::Read,"answers whether a recorded backup folder is one of HOME's backup folders; reads only"),
