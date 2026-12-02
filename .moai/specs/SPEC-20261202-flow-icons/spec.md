@@ -9,7 +9,7 @@ approval:
   by: user
   at: 2026-12-02
   basis: "원장 노트 12262(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. 부분 완료 표기 질문(질문 1)에 '☑️ 36(64)'(기본안), 승인 질문(질문 2)에 '승인 (추천)'. 묶는 값은 개정 1, head 9deb651bb7d80ad2c094ced8a460a93889d76fb2, 아래 digest예요. 레인은 그 선택을 직접 보지 않고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
-  digest: "sha256:6acd5f4aa3e333e7d19a62c9ec7cff89046b1e26ae0d21e8ce8580d71ad97c3c"
+  digest: "sha256:5212d59fce9fe2c21dce2cbfe494ee8f3688d296d95d564a6c9136c175200f92"
 ---
 
 # 흐름 아이콘을 사용자가 고른 것으로 바꿔요: 작업 🚀, 랜딩 대기 ⏳, 일부 완료 ☑️
@@ -61,7 +61,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - AC-1 (REQ-1, REQ-4): the icons table in-file tests pass with 🚀 on the working stage and ⏳ on the waiting-to-land stage, and the flow sentence and sample board read the new order · verify: `cargo nextest run --offline --locked --lib -E 'test(the_table_holds_eight_different_icons_none_retired_all_on_the_width_list) | test(the_sentences_follow_the_table) | test(the_board_order_names_every_open_icon_once)'`
 - AC-2 (REQ-2, REQ-3): the partial piece renders `☑️ <cards>(<open criteria>)` with no `~` and disappears when there is none · verify: `cargo nextest run --offline --locked --lib -E 'test(statusline::render::tests::the_partial_piece_renders_a_count_with_the_partial_icon)'`
-- AC-3 (REQ-4, REQ-5): 🔨 sits on the retired lists, ⏳ and ☑️ sit on the width icon list, 🔨 and 🎯 left it, and the one-space rule holds for every printed icon · verify: `cargo nextest run --offline --locked --lib -E 'test(statusline::width::tests::the_icon_list_holds_the_new_flow_icons) | test(width_tests_scan_every_printed_icon_for_one_space)'`
+- AC-3 (REQ-4, REQ-5): 🔨 sits on the retired lists, ⏳ and ☑️ sit on the width icon list, 🔨 and 🎯 left it, and the one-space rule holds for every printed icon · verify: `cargo nextest run --offline --locked --lib -E 'test(statusline::width::tests::the_icon_list_holds_the_new_flow_icons) | test(one_space_follows_every_icon)'`
 - AC-4 (REQ-6, REQ-7): the three output style templates and the home reference carry the new order, name ⏳ only as the waiting-to-land stage, and hold no 🔨 · verify: `cargo nextest run --offline --locked --test home_style_cli --test style_banner_scan --test skill_generalization_scan`
 - AC-5 (REQ-8): the statusline goldens and the home-style render fixtures match this head · verify: `cargo nextest run --offline --locked --test statusline_golden --test statusline_flow --test statusline_counts_truth --test statusline_cards`
 - AC-6 (REQ-9, REQ-10): the status line draws no `🎯` own-card piece and the state and render code that only fed it is gone · verify: `cargo nextest run --offline --locked --test statusline_flow --test statusline_cards`
@@ -127,4 +127,20 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-초안이에요. 구현과 확인은 승인 뒤에 적어요.
+구현은 RED 커밋 `3a291013f8`과 GREEN 커밋 `e0f710b949`이에요. 2026-12-02, macOS, base `e9f3b42301bda4533790440113f7693807505fe1`(NeXT), 워크트리 `.claude/worktrees/c678-flow-icons`. TDD: `moai tdd red`(레인더 필터 exit 100, test-failure)로 기록하고 GREEN에서 같은 필터가 통과해요(슬롯 리플레이 exit 0).
+
+- AC-1: met — AC-1 verify를 적힌 그대로 heavy-slot에서 돌려 3 passed.
+- AC-2: met — `the_partial_piece_renders_a_count_with_the_partial_icon`을 포함한 렌더 필터가 76 passed로 통과(RED 체크와 같은 필터예요).
+- AC-3: met — AC-3 verify의 두 번째 셀렉터가 존재하지 않는 이름이었어서 실제 이름(`one_space_follows_every_icon`)으로 바로잡아 2 passed. verify 명령은 승인 digest 표면 밖이라 digest는 그대로예요(`moai spec show`로 확인).
+- AC-4: met — `home_style_cli` + `style_banner_scan` + `skill_generalization_scan` 58 passed.
+- AC-5: met — 무시된 `record_statusline_goldens`(exit 0)로 골든을 다시 적고 모든 바뀐 골든의 diff를 읽었어요(버전 갱신과 아이콘 자리만; b13·b14의 🔨→🚀 포함, 🎯 행을 가진 골든은 없었어요). 이후 `statusline_golden` 17 passed, `statusline_flow` 8 passed, `statusline_counts_truth`+`statusline_cards` 37 passed 1 skipped(골든 장부 기록자 `#[ignore]`).
+- AC-6: met — `statusline_flow` + `statusline_cards` 통과(위 실행), `🎯` 조각은 렌더와 state에서 사라졌어요(grep 0건, `MyCard`·`my_card`·`Whose` 포함).
+- AC-7: met — `statusline_flow`의 업데이트 표시 테스트 3개와 `statusline_golden` 통과(표시는 `(🙏 update)`, 🔄와 `need update!`는 제품에 없어요).
+- AC-8: met — `moai check affected --card`를 마지막 head에서 READY 영수증으로 돌려요. 요약 줄은 READY 노트와 보충이 실어요.
+
+계획에서 달라진 점이에요.
+
+- 승인된 Scope에 없던 잔여물 두 건을 리더 결정(카드 노트 12287)으로 범위를 넓혀 고쳤어요: ① 스타일 이력 핀 — 이전 렌더(sha 4956255b…, 프로브로 재계산해 이전 핀과 일치 확인)를 `EARLIER_RENDERS`와 `render-10.md`로 남기고 새 렌더(4dca32a4…)를 핀했어요 ② mine 조각을 고정하던 `statusline_worktree_label`(flow_held)과 `statusline_numbers_only`(렌더 테스트 이름 핀 — 개명된 테스트 이름으로)를 새 세계에 맞췄어요.
+- `docs/rust-product-path.md`는 범위에 넣지 않았어요(리더 결정: C-676이 docs/를 추적에서 빼는 중이라 modify/delete 충돌; 기준 2는 추적되는 제품 파일로 읽어요). 그래서 그 문서의 `🎯 C-<n>` 문장은 남아 있고, 그 문장을 요구하는 `statusline_numbers_only`의 문서 검사도 그대로 통과해요.
+- 새 상태 폴더 이름을 쓰지 않았고(스캔 기준선 유지), 스킬 참조 파일이 바뀌어 `source-manifest.json`을 line-lease 안에서 재계산했어요.
+- 돌리지 않은 것: Windows·Linux, 전체 cargo test, 뮤턴트(tier 1 범위라 요청되지 않아요 — 본 카드의 최종 tier는 READY가 경로의 floor로 정해요).
