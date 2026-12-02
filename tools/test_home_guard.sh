@@ -14,8 +14,9 @@
 # does not run) or, in enforce mode, when the comparison afterwards could not run (the reference
 # file or the HOME vanished) while the test itself passed; 64 when called without a test. A read is seen through the access time of the decoys,
 # a change through the modification time of any entry: both are compared with a reference file made
-# after the decoys, so a host that keeps no access time does not see reads (the repository test of
-# this wrapper reads a decoy and fails there).
+# after the decoys; the access time of the three folders the wrapper itself makes (the HOME, its
+# state folder and its config folder) is not a hit, so a folder walk by anything outside the test
+# cannot fail a test, while the decoy files keep their access times as reads.
 
 [ "$#" -gt 0 ] || exit 64
 
@@ -140,7 +141,7 @@ detail_body() {
 HOME="$d" USERPROFILE="$d" "$@"
 rc=$?
 
-hits=$(find "$d" \( -newer "$ref" -o -anewer "$ref" \) 2>/dev/null)
+hits=$(find "$d" \( -newer "$ref" -o \( -anewer "$ref" ! -path "$d" ! -path "$d/.moai" ! -path "$d/.claude" \) \) 2>/dev/null)
 frc=$?
 if [ "$frc" -ne 0 ]; then
   # The comparison itself failed (the reference file or the HOME is gone): an empty answer would
