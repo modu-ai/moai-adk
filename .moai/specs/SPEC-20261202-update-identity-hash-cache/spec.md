@@ -81,6 +81,48 @@ approval:
 | D-3 | 하드링크 형제 옵션: 형제의 inode 가 실행 파일과 같으면 digest 를 재사용하고, 다르면 형제를 직접 해시해요. 캐시 방식과 함께 구현해 두고, 두 방식의 실측을 Result 에 나란히 적어요. | 리더가 두 선택지의 비교를 요청했어요. | 둘 중 하나를 고르는 개정 |
 | D-4 | 거절 코드·메시지·exit 은 한 줄도 바꾸지 않아요. | 카드 기준의 거절 동일성 요건. | 개정 |
 
+## Result
+
+구현 커밋은 순서대로 RED `2b376b1528da4469c82db3a22ff1d08369275efd`(시험 넷), GREEN `d836ce66edd4eadbedafb92e94660e299dc9b1cb`(실행 안 캐시 + inode 증명 + seam 2종), 가드 강화 `f94940e9ce33d4b607d09b90510b3aab775af044`(같은 초 재쓰기 뒤 신선 해시 기록 강제)이고, 고치지 않은 베이스는 `6d4aebde05774f8093d4708ddd5c58d111e8bb67` 이에요. RED 세 시험(the_identity_digest_stays_the_same_when_the_bytes_are_reused, a_changed_binary_falls_back_to_the_full_hash_and_refuses_alike, a_different_sibling_is_hashed_itself)은 베이스에서 seam 프리미스에서 실패했고(reads() 프리미스 패닉), 보존 가드 a_same_second_rewrite_still_refuses 는 베이스에서도 통과했어요.
+
+검증 기록이에요. AC-1·AC-2·AC-3 의 verify: 명령을 head 에서 적힌 그대로 각각 슬롯 안에서 돌렸고 각각 exit 0, `1 test run: 1 passed` 이에요. AC-4 의 verify: 명령(`--test update_keys_cli --test update_end_to_end_cli`)도 적힌 그대로 exit 0, `19 tests run: 19 passed, 0 skipped` 이에요(거절 코드·메시지·exit 무변경). identity_exe 단위 시험 2개(moai_takes_the_canonical_name_only_beside_the_same_build, a_linked_sibling_is_not_the_same_installation)도 같은 캐시를 타고 exit 0 로 통과했어요. cargo fmt --all, cargo clippy --offline --locked --all-targets -- -D warnings 은 head 에서 exit 0 이에요.
+
+새 시험 넷의 뮤턴트예요.
+
+- guard-mutant: the_identity_digest_stays_the_same_when_the_bytes_are_reused | the cache serve of cached_identity_digest removed (find(|_entry| false)) | exit 100
+- guard-mutant: a_changed_binary_falls_back_to_the_full_hash_and_refuses_alike | the size and mtime comparison removed from IdentityKey::serves | exit 100
+- guard-mutant: a_different_sibling_is_hashed_itself | the sibling same-bytes proof removed from identity_exe (same always false) | exit 100
+- guard-mutant: a_same_second_rewrite_still_refuses | the size comparison removed from IdentityKey::serves | exit 100
+
+두 뮤턴트는 첫 형태가 생존해서 수리했어요. 시험 3 의 첫 뮤턴트(형제 해시를 exe 해시로 치환)는 plan_receipt 가 identity_exe 가 돌려준 형제 경로를 다시 해시해 시험이 여전히 통과했고(exit 0), 형제의 same 증명을 통째로 빼는 것으로 다시 만들었어요. 시험 4 는 크기 비교를 뺀 뮤턴트에 처음 생존했는데(exit 0), 거절 자체는 캐시 키와 무관한 하위 재검사가 만들고 있어서예요 — REQ-3 의 "전체 해시로 돌아간다" 절이 어떤 시험에도 잡히지 않는 가드 공백이라 시험 4 에 counting seam 을 걸고 다시 쓴 바이트의 신선 해시 기록을 강제하는 단언을 추가했고(가드 강화 커밋), 같은 뮤턴트가 그 뒤 exit 100 으로 적중했어요. 뮤턴트는 매번 실행 뒤 git restore src/install.rs 로 되돌렸고 git status --short 로 트리를 확인했어요.
+
+위험 경로 실측이에요(AC-5). 개선 전은 노트 12416(2026-12-02, 같은 방법: 임시 HOME, /usr/bin/time -p ×3), 개선 후는 GREEN 바이너리를 2026-12-03 에 스크립트 target/leader/c694-measure-after.sh 으로 잰 값이에요. 읽기 수는 debug 만 제공되는 counting seam 으로 실행마다 잰 값이에요.
+
+| 레이아웃 | 읽기 수 개선 전(구조) | 읽기 수 개선 후(실측) | debug 개선 전 | debug 개선 후 | release 개선 전 | release 개선 후 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 개발 트리(형제 없음) | 1 | 1·1·1 | ≈1.8초 | 0.75·0.51·0.58 (≈0.61초) | ≈1.2초 | 0.44·0.49·0.44 (≈0.46초) |
+| 설치 유사·복사 형제(캐시) | 최대 3 | 2·2·2 | ≈3.2초 | 0.92·0.71·0.90 (≈0.84초) | ≈1.5초 | 0.55·0.45·0.56 (≈0.52초) |
+| 설치 유사·하드링크 형제(inode 증명) | 최대 3 | 1·1·1 | — | 0.69·0.75·0.67 (≈0.70초) | — | 0.49·0.43·0.61 (≈0.51초) |
+
+캐시 방식과 inode 방식을 나란히 보면: 복사 형제(캐시만 — 형제를 직접 해시, 읽기 2회) debug ≈0.84초 vs 하드링크 형제(inode 증명 — 읽기 1회) debug ≈0.70초. 벽시계 차이 ≈0.14초는 전체 해시 1회 순수 비용 0.48초보다 작은데, 직전에 읽은 같은 바이트를 OS 페이지 캐시가 메모리에서 돌려주기 때문이고, 구조적 차이는 읽기 수(2 vs 1)가 보여줘요.
+
+비교 주의를 적어요. 개선 전 숫자는 다른 날·다른 부하에서 잰 값이고, 이번 실측의 각 실행은 터미널이 없어 적용 질문을 건너뛰고 계획까지만 진행했어요(Apply this update? 건너뜀 메시지 확인). 노트 12416 의 기록에는 질문 처리가 남아 있지 않아 두 표의 절대 벽시계는 방법만 같은 값이에요. 개선의 핵심 근거는 읽기 수(구조상 최대 3 → 실측 1~2)와 순수 해시 산술(debug 전체 해시 1회 0.48초 · release 0.21초 기준, 절감 1~2회)이에요.
+
+위험 경로의 사례는 임시 HOME 의 실제 바이너리 실행 시험으로 모두 있어요: 하드링크 형제(시험 1·4), 다른 바이트 형제(시험 3), 실행 도중 변조(시험 2 — seam 이 첫 재사용 직전 실행 파일에 1바이트 덧붙임), 같은 초 재쓰기(시험 4 — mtime 을 정확히 되살린 덧쓰기). 실제 HOME·실제 원장은 만지지 않았어요.
+
+설계와 다른 점과 남은 것이에요.
+
+- src/update.rs 는 한 줄도 편집하지 않았어요. update 쪽 신원 경로는 기존 install::identity_exe / install::plan_receipt 호출을 타므로 캐시가 install 계층에서만 연결돼도 재사용이 흘러 들어와요(Scope 의 write 권한 안에서의 미사용).
+- 개발 트리 레이아웃(형제 없음)은 구조상 읽기가 원래 1회라 이 변경의 절감이 없는 대조군이에요.
+- 읽기 수 관측은 debug 만 가능해요(seam 이 debug 전용). release 는 벽시계만 잰 값이에요.
+- Windows 는 이 세션에서 돌리지 않았어요(not_run). 거절 동일성은 REQ-5 대로 macOS 실행으로 확인했어요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met
+
 ## Interview
 
 - Q1: update 의 신원 해시 비용을 어떻게 다룰까요? → A: 측정 먼저(노트 12416), 수리가 필요하면 SPEC 승인 후 수리. 2026-12-02 리더 배차(C-694).
