@@ -379,7 +379,7 @@ fn notes_name_the_mode_and_only_glm_points_at_the_classifier_notice() {
                 assert!(!notes.contains("--permission-mode"), "{args:?}: {notes}");
             }
             assert!(
-                !notes.contains("docs/troubleshooting.md"),
+                !notes.contains("docs/"),
                 "{args:?}: {notes}"
             );
         }
@@ -388,7 +388,7 @@ fn notes_name_the_mode_and_only_glm_points_at_the_classifier_notice() {
         let notes = dry(p.path(), home.path(), &[host, "--name", "lane-1"])["notes"].to_string();
         assert!(notes.contains("--permission-mode auto"), "{host}: {notes}");
         assert_eq!(
-            notes.contains("docs/troubleshooting.md"),
+            notes.contains("billing notice"),
             host == "glm",
             "{host}: {notes}"
         );
@@ -398,7 +398,7 @@ fn notes_name_the_mode_and_only_glm_points_at_the_classifier_notice() {
         let notes = dry(p.path(), home.path(), &[host, "--name", "lane-1"])["notes"].to_string();
         assert!(notes.contains("launcher.role_access"), "{notes}");
         assert!(!notes.contains("--permission-mode"), "{notes}");
-        assert!(!notes.contains("docs/troubleshooting.md"), "{notes}");
+        assert!(!notes.contains("docs/"), "{notes}");
         let bare = tempfile::tempdir().unwrap();
         let notes = dry(
             p.path(),
@@ -407,6 +407,6 @@ fn notes_name_the_mode_and_only_glm_points_at_the_classifier_notice() {
         )["notes"]
             .to_string();
         assert!(!notes.contains("--permission-mode"), "{notes}");
-        assert!(!notes.contains("docs/troubleshooting.md"), "{notes}");
+        assert!(!notes.contains("docs/"), "{notes}");
     }
 }
