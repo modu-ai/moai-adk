@@ -8,6 +8,8 @@ source_blob: "8b6c7bbad7a1edd4a06f1bfd93628ae2893ac07f"
 
 MoAI は `moai` という名前のコマンドひとつをインストールします。このページでは、インストール方法、インストールの確認方法、そして MoAI が状態をどこに置くかを扱います。
 
+MoAI のセッションは Claude Code の中で始まります — Claude Code は自分でインストールしてサインインし、z.ai GLM は同じランチャー(`moai glm`)から動きます。インストールスクリプトはマシンに Git があることも確認します。
+
 対応プラットフォームは、Apple シリコンの macOS、Linux x86_64、Windows x86_64 です。Intel macOS と Linux arm64 には対応していません — 対応外では、何かをダウンロードしたり書き込んだりする前に、インストールスクリプトが "Unsupported platform" のメッセージとともに止まります。
 
 ## リリースからインストール

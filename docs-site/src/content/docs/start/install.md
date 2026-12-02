@@ -7,6 +7,8 @@ sidebar:
 
 MoAI installs one command, named `moai`. This page covers how to install it, how to check the installation, and where MoAI keeps its state.
 
+You need a Claude Code install — MoAI starts its sessions in Claude Code, which you install yourself and sign in to; z.ai GLM runs through the same launcher (`moai glm`). The install scripts also expect Git on the machine.
+
 Supported platforms: macOS on Apple silicon, Linux x86_64 and Windows x86_64. Intel macOS and Linux arm64 are not supported — the install scripts stop with an "Unsupported platform" message on them before anything is downloaded or written.
 
 ## Install from a release

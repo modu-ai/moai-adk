@@ -8,6 +8,8 @@ source_blob: "8b6c7bbad7a1edd4a06f1bfd93628ae2893ac07f"
 
 MoAI 只安装一个命令，名为 `moai`。本页介绍如何安装、如何检查安装，以及 MoAI 把状态保存在哪里。
 
+MoAI 的会话在 Claude Code 中启动 — Claude Code 需要你自己安装并登录；z.ai GLM 经由同一个启动器运行（`moai glm`）。安装脚本也会确认机器上有 Git。
+
 支持的平台：Apple 芯片的 macOS、Linux x86_64 和 Windows x86_64。不支持 Intel macOS 和 Linux arm64 — 安装脚本在这两种平台上会在下载或写入任何东西之前停下，并给出 “Unsupported platform” 消息。
 
 ## 从发行版安装
