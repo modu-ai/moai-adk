@@ -334,7 +334,10 @@ fn removes_only_the_merged_clean_unreserved_and_refuses_a_wrong_or_stale_code() 
     }
     let slot_e = entry(&plan, &slot);
     assert_eq!(slot_e["action"], json!("skip"), "{slot_e}");
-    assert!(reasons(slot_e).contains(&"fixed_slot".to_string()), "{slot_e}");
+    assert!(
+        reasons(slot_e).contains(&"fixed_slot".to_string()),
+        "{slot_e}"
+    );
     let deeper_e = entry(&plan, &deeper);
     assert_eq!(deeper_e["action"], json!("skip"), "{deeper_e}");
     assert!(
@@ -348,7 +351,10 @@ fn removes_only_the_merged_clean_unreserved_and_refuses_a_wrong_or_stale_code() 
     // A wrong code refuses and writes nothing.
     let wrong = fx.apply_digest(&plan, NO_SUCH_DIGEST, "empty");
     assert_eq!(wrong["ok"], json!(false), "{wrong}");
-    assert!(merged_a.join("target/debug/.cargo-lock").is_file(), "{wrong}");
+    assert!(
+        merged_a.join("target/debug/.cargo-lock").is_file(),
+        "{wrong}"
+    );
     assert!(merged_b.join("merged-b.txt").is_file(), "{wrong}");
     assert!(fx.registered(&merged_a), "{wrong}");
     assert!(fx.registered(&merged_b), "{wrong}");
@@ -356,12 +362,21 @@ fn removes_only_the_merged_clean_unreserved_and_refuses_a_wrong_or_stale_code() 
     // A stale code refuses: the repository changed after the plan, so the recomputed plan
     // no longer carries the code it is given.
     let _replan = fx.plan();
-    git(&fx.project, &["worktree", "lock", merged_a.to_str().unwrap()]);
+    git(
+        &fx.project,
+        &["worktree", "lock", merged_a.to_str().unwrap()],
+    );
     let stale = fx.apply(&plan, "empty");
     assert_eq!(stale["ok"], json!(false), "{stale}");
-    assert!(merged_a.join("target/debug/.cargo-lock").is_file(), "{stale}");
+    assert!(
+        merged_a.join("target/debug/.cargo-lock").is_file(),
+        "{stale}"
+    );
     assert!(merged_b.join("merged-b.txt").is_file(), "{stale}");
-    git(&fx.project, &["worktree", "unlock", merged_a.to_str().unwrap()]);
+    git(
+        &fx.project,
+        &["worktree", "unlock", merged_a.to_str().unwrap()],
+    );
 
     // The right code after the repository is back removes exactly the two.
     let applied = fx.apply(&fx.plan(), "empty");
@@ -423,7 +438,10 @@ fn an_untracked_file_and_a_working_process_keep_their_worktree() {
     let applied = fx.apply_digest(&plan, NO_SUCH_DIGEST, &table);
     assert_eq!(applied["ok"], json!(false), "{applied}");
     assert!(loose.join("note.txt").is_file(), "{applied}");
-    assert!(loose.join("target/debug/.cargo-lock").is_file(), "{applied}");
+    assert!(
+        loose.join("target/debug/.cargo-lock").is_file(),
+        "{applied}"
+    );
     assert!(busy.join("target/debug/.cargo-lock").is_file(), "{applied}");
     assert!(fx.registered(&loose), "{applied}");
     assert!(fx.registered(&busy), "{applied}");
@@ -512,7 +530,10 @@ fn keeps_fixed_slots_and_deeper_paths_preserved() {
     assert!(reasons(e).contains(&"fixed_slot".to_string()), "{e}");
     let e = entry(&plan, &deeper);
     assert_eq!(e["action"], json!("skip"), "{e}");
-    assert!(reasons(e).contains(&"preserved_location".to_string()), "{e}");
+    assert!(
+        reasons(e).contains(&"preserved_location".to_string()),
+        "{e}"
+    );
 
     // Nothing is removable, so any code is stale against the recomputed plan: the apply
     // refuses and nothing on disk changes.
