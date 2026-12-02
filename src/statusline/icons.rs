@@ -1,10 +1,12 @@
-//! The card-flow icon set, written once (SPEC-20261124-card-flow-icons REQ-1).
+//! The card-flow icon set, written once (SPEC-20261124-card-flow-icons REQ-1, re-picked by the
+//! user through SPEC-20261202-flow-icons).
 //!
-//! One card walks `📋 → 🔨 → 👀 → 🚀 → ✅`; `⛔ ⏸️ 🙋` stand beside that road. The status line
-//! (the flow items and the icon of the card in hand), the progress board of the output style and
+//! One card walks `📋 → 🚀 → 👀 → ⏳ → ✅`; `⛔ ⏸️ 🙋` stand beside that road. The status line
+//! (the flow items), the progress board of the output style and
 //! the lane reports all name these icons, and every writer and every test reads them from here:
 //! a changed icon is a change of this file, the pinned render of the style text and the goldens.
-//! `🔴` and `❌` are no card states; the board keeps them beside the set ([`EXTRA`]).
+//! `🔴` and `❌` are no card states; the board keeps them beside the set ([`EXTRA`]). A landed
+//! card that keeps open criteria is [`PARTIAL`], the status line's own count piece.
 
 /// One icon of the set: its key, the icon, the words of the flow sentence and the hint on its
 /// line of the sample board.
@@ -21,11 +23,14 @@ pub struct Icon {
 /// A card added and waiting its turn.
 pub const TODO: &str = "📋";
 /// A lane works on the card.
-pub const WORK: &str = "🔨";
+pub const WORK: &str = "🚀";
 /// The head was handed back and an auditor checks it.
 pub const CHECK: &str = "👀";
 /// The check passed: the card waits to land or to be closed.
-pub const READY: &str = "🚀";
+pub const READY: &str = "⏳";
+/// Landed, and the card keeps open criteria: the status line's own count piece
+/// (SPEC-20261202-flow-icons REQ-2). Written with the variation selector U+FE0F like [`PAUSED`].
+pub const PARTIAL: &str = "☑️";
 /// Landed or closed.
 pub const DONE: &str = "✅";
 /// The lane asked for a decision.
@@ -113,12 +118,16 @@ pub const EXTRA: [Icon; 2] = [
 ];
 
 /// The icons of the earlier card flow that left with this set: the old flow
-/// (`🗂️ 🟡 📨 🛬 🚧`) and the audit and the repair icons that have a twin in the road now
-/// (`🔍 🔁`). No shipped text holds one (SPEC-20261124-card-flow-icons REQ-10).
-pub const RETIRED_FLOW: [&str; 7] = ["🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁"];
+/// (`🗂️ 🟡 📨 🛬 🚧`), the audit and the repair icons that have a twin in the road now
+/// (`🔍 🔁`), and the working icon the user replaced (`🔨`,
+/// SPEC-20261202-flow-icons REQ-4). No shipped text holds one (SPEC-20261124-card-flow-icons
+/// REQ-10).
+pub const RETIRED_FLOW: [&str; 8] = ["🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁", "🔨"];
 
 /// Every icon that left the board: [`RETIRED_FLOW`] and the earlier board's `⬜ 🟢 🔵`.
-pub const RETIRED: [&str; 10] = ["🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁", "⬜", "🟢", "🔵"];
+pub const RETIRED: [&str; 11] = [
+    "🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁", "⬜", "🟢", "🔵", "🔨",
+];
 
 /// The lines of the sample board in the order the board keeps them: what needs the user, the open
 /// work from the nearest to done, then what failed. The board lists open work only, so [`DONE`]
@@ -140,7 +149,7 @@ fn find(icon: &str) -> Option<&'static Icon> {
         .find(|i| i.icon == icon)
 }
 
-/// The flow as one sentence: `📋 to do, waiting its turn → 🔨 … → ✅ done (landed or closed)`.
+/// The flow as one sentence: `📋 to do, waiting its turn → 🚀 … → ✅ done (landed or closed)`.
 pub fn flow_sentence() -> String {
     CARD_FLOW
         .iter()
@@ -237,7 +246,7 @@ mod tests {
         assert_eq!(set.len(), 9);
         assert!(!set.contains(DONE));
         assert_eq!(lines[0], "[🙋] <step> · <the pick it needs from you>");
-        assert_eq!(lines[2], "[🚀] <step> · <check passed, waiting to land>");
+        assert_eq!(lines[2], "[⏳] <step> · <check passed, waiting to land>");
     }
 
     /// The two sentences the style texts spell.
@@ -245,7 +254,7 @@ mod tests {
     fn the_sentences_follow_the_table() {
         assert_eq!(
             flow_sentence(),
-            "📋 to do, waiting its turn → 🔨 work in progress → 👀 in check (audit) → 🚀 check \
+            "📋 to do, waiting its turn → 🚀 work in progress → 👀 in check (audit) → ⏳ check \
              passed, waiting to land → ✅ done (landed or closed)"
         );
         assert_eq!(
