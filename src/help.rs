@@ -186,6 +186,8 @@ pub const GROUPS: &[Group] = &[
             ("improve-plan", false),
             ("improve-note", false),
             ("improve-eval", false),
+            ("improve-apply", false),
+            ("improve-revert", false),
         ],
     },
     Group {
@@ -533,6 +535,14 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         &["improve-note --kind failure --key cargo --text check-was-red ."],
     ),
     ("improve-eval", &["improve-eval ."]),
+    (
+        "improve-apply",
+        &["improve-apply --plan-digest <digest> --permission-reference <ref> --picked apply . < plan.json"],
+    ),
+    (
+        "improve-revert",
+        &["improve-revert --receipt <id> --permission-reference <ref> ."],
+    ),
     ("claim-acquire", &["claim-acquire . < request.json"]),
     ("claim-verify", &["claim-verify . < request.json"]),
     (
