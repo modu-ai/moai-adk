@@ -14,15 +14,19 @@ use std::path::{Path, PathBuf};
 /// Apply saved improve plans to their targets
 ///
 /// Reads a JSON array of one to three saved `improve-plan` answers on stdin and applies the
-/// round the user picked: `--plan-digest` must be the first plan's `plan_digest`, every
+/// round the user picked: `--plan-digest` must be the first plan's `plan_digest` and the
+/// digest the gate recomputes over the saved plan's values and its rebuilt items, every
 /// target must still be at the bytes the plan read (grade A drift answers `stale_plan`,
-/// grade B `conflict`), the item lines hold no secret shape, and the REQ-22 rate limits of
-/// the apply log hold (one round a UTC day, three proposals a round, three items and twenty
-/// added lines a proposal, one change of a target in seven days, twenty-four replays a
-/// day). On success each target is merged with the plan's items over its bytes as they are
-/// now, the merged digest must equal the plan's `new_sha256`, a receipt with the before
-/// bytes is kept, one decision record is appended to `improve/ledger.jsonl` and one apply
-/// log line per proposal. Every refusal writes nothing.
+/// grade B `conflict`), the plan-side gates are re-run over each saved plan (grade A
+/// ownership, test path and front matter; every item through the same bounds
+/// `improve-plan` applies), the item lines hold no secret shape, and the REQ-22 rate limits
+/// of the apply log hold (one round a UTC day, three proposals a round, three items and
+/// twenty measured added lines a proposal, one change of a target in seven days,
+/// twenty-four replays a day). On success each target is merged with the plan's items over
+/// its bytes as they are now, the merged digest must equal the plan's `new_sha256`, a
+/// receipt with the before bytes is kept, one apply log line per proposal is appended as
+/// soon as its publish succeeds, and one decision record is appended to
+/// `improve/ledger.jsonl` after them. Every refusal writes nothing.
 #[derive(clap::Args)]
 pub struct Args {
     /// The project folder.
@@ -62,6 +66,10 @@ const PERMISSION: &str = "permission";
 const PICKED: &str = "picked";
 const STALE_PLAN: &str = "stale_plan";
 const CONFLICT: &str = "conflict";
+const NOT_ALLOWED: &str = "not_allowed";
+const TEST_WEAKENING: &str = "test_weakening";
+const FRONT_MATTER: &str = "front_matter";
+const BUDGET: &str = "budget";
 const ITEMS: &str = "items";
 const SECRET: &str = "secret";
 const ADDED_LINES: &str = "added_lines";
@@ -73,6 +81,7 @@ const TARGET: &str = "target";
 const PLAN: &str = "plan";
 
 /// One failed gate: its reason word and a line that never repeats an item's text.
+#[derive(Debug)]
 struct Failure {
     reason: &'static str,
     detail: String,
@@ -356,22 +365,27 @@ pub(crate) fn read_apply_log(root: &Path) -> Result<Vec<LogLine>, String> {
         .collect())
 }
 
-/// The REQ-22 failures of one round: the log as it stands, the plans and the lines each
-/// target actually holds. Every limit passes at N and refuses at N+1.
-fn rate_limit_failures(
-    plans: &[SavedPlan],
-    old_lines: &[Option<usize>],
-    log: &[LogLine],
-    round_digest: &str,
-    now: i64,
-) -> Vec<Failure> {
+/// The REQ-22 failures of one round: the log as it stands, the measured added-line counts
+/// gate (c) produced and the plans. Every limit passes at N and refuses at N+1. A proposal
+/// is a replay when an earlier apply line carries its plan's own digest: the day limit
+/// holds unless every proposal of the round is a replay, the seven-day exemption covers
+/// the replaying proposal's own target only, and the replay cap counts each replaying
+/// digest's applies of the day.
+fn rate_limit_failures(plans: &[SavedPlan], added: &[Option<i64>], log: &[LogLine], now: i64) -> Vec<Failure> {
     let mut out = Vec::new();
-    let is_replay = log.iter().any(|l| l.plan_digest == round_digest);
-
-    // One round a UTC day: a replay of a saved plan is exempt.
-    if !is_replay && log
+    let is_replay: Vec<bool> = plans
         .iter()
-        .any(|l| l.kind == "apply" && same_utc_day(l.at, now))
+        .map(|p| {
+            log.iter()
+                .any(|l| l.kind == "apply" && l.plan_digest == p.plan_digest)
+        })
+        .collect();
+
+    // One round a UTC day: a round whose every proposal is a replay of a logged plan is exempt.
+    if !is_replay.iter().all(|&r| r)
+        && log
+            .iter()
+            .any(|l| l.kind == "apply" && same_utc_day(l.at, now))
     {
         out.push(fail(
             ROUNDS,
@@ -393,9 +407,9 @@ fn rate_limit_failures(
         if plan.items.is_empty() || plan.items.len() > MAX_ITEMS {
             out.push(fail(ITEMS, "a proposal carries one to three items"));
         }
-        // Twenty added lines a proposal, as the merged lines over the lines actually read.
-        if let Some(old) = old_lines.get(n).copied().flatten() {
-            let added = plan.new_lines as i64 - old as i64;
+        // Twenty added lines a proposal, measured on the merged text the gates read (the
+        // plan's own new_lines is only a consistency check, never the number the limit uses).
+        if let Some(added) = added.get(n).copied().flatten() {
             if added > MAX_ADDED_LINES {
                 out.push(fail(
                     ADDED_LINES,
@@ -404,28 +418,34 @@ fn rate_limit_failures(
             }
         }
     }
-    // One change of a target in seven days: a revert line is not a change, a replay is exempt.
-    if !is_replay {
-        for target in plans.iter().map(|p| p.target.as_str()) {
-            if log.iter().any(|l| {
-                l.kind == "apply"
-                    && within_seven_days(l.at, now)
-                    && l.targets.iter().any(|t| t == target)
-            }) {
-                out.push(fail(
-                    DAYS,
-                    format!("{target} waits seven days after its last apply"),
-                ));
-            }
+    // One change of a target in seven days: a revert line is not a change, and a replay
+    // exempts the replaying proposal's own target only.
+    for (n, plan) in plans.iter().enumerate() {
+        if is_replay[n] {
+            continue;
+        }
+        if log.iter().any(|l| {
+            l.kind == "apply"
+                && within_seven_days(l.at, now)
+                && l.targets.iter().any(|t| t == &plan.target)
+        }) {
+            out.push(fail(
+                DAYS,
+                format!("{} waits seven days after its last apply", plan.target),
+            ));
         }
     }
-    // Twenty-four replays a day: the applies of this plan's digest today, the round included.
-    if is_replay {
+    // Twenty-four replays a day, per replaying digest: the applies of that digest today,
+    // the round included.
+    for (n, plan) in plans.iter().enumerate() {
+        if !is_replay[n] {
+            continue;
+        }
         let today = log
             .iter()
             .filter(|l| {
                 l.kind == "apply"
-                    && l.plan_digest == round_digest
+                    && l.plan_digest == plan.plan_digest
                     && same_utc_day(l.at, now)
             })
             .count() as i64;
@@ -463,6 +483,270 @@ fn region_unchanged(old: &str, merged: &str) -> bool {
         (None, None) => true,
         _ => false,
     }
+}
+
+/// The items merged over `text` and the merged bytes verified before anything is written:
+/// grade B keeps every byte outside the block, the merged sha-256 is the saved plan's
+/// `new_sha256`, and the plan's `new_lines` matches the measured merged line count (the
+/// self-asserted count is only a consistency check, never the number the limits use).
+/// Gate (c) runs this over the bytes it read, and the write phase again over the bytes as
+/// they stand at the write. Returns the merged text and its measured line count.
+fn verified_merge(
+    plan: &SavedPlan,
+    text: &str,
+    items: &[Item],
+) -> Result<(String, usize), Failure> {
+    let merged = match improve_plan::merge(text, items) {
+        Ok(merged) => merged,
+        Err(Merge::Markers) => {
+            return Err(if plan.grade == "B" {
+                fail(
+                    CONFLICT,
+                    format!(
+                        "conflict in {}: the managed block markers do not allow the merge",
+                        plan.target
+                    ),
+                )
+            } else {
+                fail(
+                    STALE_PLAN,
+                    "stale or altered plan: the managed block markers do not allow the merge",
+                )
+            });
+        }
+        Err(Merge::Items(why)) => {
+            return Err(fail(ITEMS, format!("the merge refused an item: {why}")))
+        }
+    };
+    // Grade B: outside the block, every byte of the file stays as it was.
+    if plan.grade == "B" && !region_unchanged(text, &merged) {
+        return Err(fail(
+            CONFLICT,
+            format!(
+                "conflict in {}: the merge changed bytes outside the block",
+                plan.target
+            ),
+        ));
+    }
+    // The saved plan's digest is plain hex; the receipt carries the engine's form, the one
+    // `apply::recover` compares against when it reverts.
+    if sha_hex(merged.as_bytes()) != plan.new_sha256 {
+        return Err(fail(
+            STALE_PLAN,
+            "stale or altered plan: the merged bytes are not the plan's new bytes",
+        ));
+    }
+    let lines = merged.lines().count();
+    if lines != plan.new_lines {
+        return Err(fail(
+            STALE_PLAN,
+            "stale or altered plan: the plan's new_lines does not match the merged bytes",
+        ));
+    }
+    Ok((merged, lines))
+}
+
+/// The failure of the recomputed plan digest: the digest over the plan's declared values,
+/// the resolved baseline and the rebuilt items must equal the saved `plan_digest`, so the
+/// digest argument binds the items the user previewed. A baseline that could not be
+/// resolved (the ownership failure) is skipped: that failure already refuses the proposal.
+fn digest_failure(plan: &SavedPlan, baseline: Option<&str>, items: &[Item]) -> Option<Failure> {
+    let baseline = baseline?;
+    let recomputed = improve_plan::plan_digest(
+        &plan.target,
+        &plan.old_sha256,
+        &plan.new_sha256,
+        baseline,
+        items,
+    );
+    (recomputed != plan.plan_digest).then(|| {
+        fail(
+            STALE_PLAN,
+            "stale or altered plan: the plan digest does not bind the saved items",
+        )
+    })
+}
+
+/// What gate (c) passes for one proposal: the rebuilt items the write phase merges and the
+/// measured added-line count the limits and the apply log carry.
+struct GatePass {
+    items: Vec<Item>,
+    added: i64,
+}
+
+/// Gate (c) for one proposal: the target's spelling canonical, the path bounded and
+/// readable, the bytes the ones the plan read (grade A drift answers `stale_plan`,
+/// grade B `conflict`), and the plan-side gates re-run over the saved plan — grade A
+/// ownership, test path and front matter; every item rebuilt and checked through the same
+/// bounds `parse_item` applies; the merge verified over the bytes the gate read, so a
+/// proposal that cannot apply refuses before any write; and the plan digest recomputed
+/// over the rebuilt items.
+fn proposal_gate(root: &Path, n: usize, plan: &SavedPlan) -> Result<GatePass, Vec<Failure>> {
+    let mut failures: Vec<Failure> = Vec::new();
+    // The REQ-22 seven-day limit compares the target with the spellings on the log, so the
+    // spelling is canonical here: no `./`, no `//`, no trailing `/`. An absolute path is
+    // refused by `relative_ok` below, as before.
+    if plan.target.contains("./") || plan.target.contains("//") || plan.target.ends_with('/') {
+        failures.push(fail(
+            TARGET,
+            format!("{} is not a canonical relative path", plan.target),
+        ));
+    }
+    if !apply::relative_ok(&plan.target) {
+        failures.push(fail(
+            TARGET,
+            format!("{} is not a bounded relative path", plan.target),
+        ));
+        return Err(failures);
+    }
+    let path = match apply::target(root, &plan.target) {
+        Ok(p) => p,
+        Err(why) => {
+            failures.push(fail(TARGET, format!("{}: {why}", plan.target)));
+            return Err(failures);
+        }
+    };
+    let old = match apply::read_opt(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            failures.push(fail(TARGET, format!("{} cannot be read", plan.target)));
+            return Err(failures);
+        }
+    };
+    let drifted = |plan: &SavedPlan| {
+        if plan.grade == "B" {
+            fail(
+                CONFLICT,
+                format!(
+                    "conflict in {}: the target is not at the bytes the plan read (grade B)",
+                    plan.target
+                ),
+            )
+        } else {
+            fail(
+                STALE_PLAN,
+                "stale or altered plan: the target is not at the bytes the plan read",
+            )
+        }
+    };
+    let (text, old_lines) = match &old {
+        None => {
+            failures.push(drifted(plan));
+            return Err(failures);
+        }
+        Some(bytes) => match std::str::from_utf8(bytes) {
+            Err(_) => {
+                failures.push(fail(
+                    TARGET,
+                    format!("{} is not UTF-8 text", plan.target),
+                ));
+                return Err(failures);
+            }
+            Ok(text) => {
+                // The saved plan carries plain hex digests (the saved-plan contract).
+                if sha_hex(bytes) != plan.old_sha256 {
+                    failures.push(drifted(plan));
+                }
+                (text, text.lines().count())
+            }
+        },
+    };
+
+    // The plan-side gates over the saved plan. Grade A resolves the manifest baseline the
+    // digest binds; grade B has no manifest entry, so the digest's baseline input is the
+    // plan's own old_sha256 — the grade-B plan producer, a later slice, stamps the digest
+    // over the same value.
+    let baseline = if plan.grade == "A" {
+        match improve_plan::read_manifest(root)
+            .and_then(|m| improve_plan::owned_entry(&m, &plan.target))
+        {
+            Some((_, baseline)) if improve_plan::is_project_path(&plan.target) => Some(baseline),
+            _ => {
+                failures.push(fail(
+                    NOT_ALLOWED,
+                    "the target is not a project skill or agent file the generated-files record owns",
+                ));
+                None
+            }
+        }
+    } else {
+        Some(plan.old_sha256.clone())
+    };
+    if plan.grade == "A" && improve_plan::is_test_path(&plan.target) {
+        failures.push(fail(
+            TEST_WEAKENING,
+            "the target is a test or an evaluation set file",
+        ));
+    }
+    if plan.grade == "A" {
+        if let Err(detail) = improve_plan::front_matter(text) {
+            failures.push(fail(FRONT_MATTER, detail));
+        }
+    }
+
+    // The item lines: the secret-shape gate, then the line form, then the bounds
+    // `parse_item` applies, then no repeated id.
+    let shaped = |s: &str| redact::redact_secret_shapes(s) != s;
+    if plan.items.iter().any(|i| shaped(&i.line) || shaped(&i.id)) {
+        failures.push(fail(SECRET, "an item holds a word shaped like a secret"));
+    }
+    let items = match plan
+        .items
+        .iter()
+        .map(saved_item)
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(items) => {
+            let mut ids: Vec<&str> = Vec::new();
+            for (m, item) in items.iter().enumerate() {
+                if let Err(why) = improve_plan::check_item(item) {
+                    failures.push(fail(ITEMS, format!("item {}: {why}", m + 1)));
+                }
+                if ids.contains(&item.id.as_str()) {
+                    failures.push(fail(ITEMS, format!("item {} repeats an id", m + 1)));
+                }
+                ids.push(&item.id);
+            }
+            items
+        }
+        Err(why) => {
+            failures.push(fail(ITEMS, format!("proposal {}: {why}", n + 1)));
+            Vec::new()
+        }
+    };
+
+    // The merge verified over the bytes as they stand: a proposal that cannot apply
+    // refuses here, before any write, and the added-line count the limits use is measured
+    // on the merged bytes.
+    let added = match verified_merge(plan, text, &items) {
+        Ok((_, merged_lines)) => {
+            let budget = improve_plan::budget_for(&plan.target);
+            if !improve_plan::within_budget(merged_lines, budget) {
+                failures.push(fail(
+                    BUDGET,
+                    format!("the new file has {merged_lines} lines, over the budget of {budget}"),
+                ));
+            }
+            Some(merged_lines as i64 - old_lines as i64)
+        }
+        Err(f) => {
+            failures.push(f);
+            None
+        }
+    };
+
+    // The plan digest recomputed over what the plan declares and what this gate rebuilt.
+    if let Some(f) = digest_failure(plan, baseline.as_deref(), &items) {
+        failures.push(f);
+    }
+
+    if failures.is_empty() {
+        return Ok(GatePass {
+            items,
+            added: added.expect("a verified merge has a measured added count"),
+        });
+    }
+    Err(failures)
 }
 
 pub fn run(args: Args) -> Result<Value, String> {
@@ -545,125 +829,39 @@ pub fn run(args: Args) -> Result<Value, String> {
         ));
     }
 
-    // Gate (c) per proposal: the target at the bytes the plan read; grade A answers
-    // `stale_plan`, grade B `conflict`. The items' lines carry no secret shape (gate d).
-    // The items are parsed here, so the write phase merges what the gates saw.
+    // Gate (c) per proposal: the target at the bytes the plan read (grade A answers
+    // `stale_plan`, grade B `conflict`), the plan-side gates re-run over the saved plan,
+    // and the merge verified over the bytes as they stand, so a proposal that cannot
+    // apply refuses before any write. The items are parsed here, so the write phase
+    // merges what the gates saw.
     let mut plan_items: Vec<Vec<Item>> = Vec::new();
-    let mut old_lines: Vec<Option<usize>> = Vec::new();
+    let mut added: Vec<Option<i64>> = Vec::new();
     for (n, plan) in saved.iter().enumerate() {
-        if !apply::relative_ok(&plan.target) {
-            failures.push(fail(
-                TARGET,
-                format!("{} is not a bounded relative path", plan.target),
-            ));
-            plan_items.push(Vec::new());
-            old_lines.push(None);
-            continue;
-        }
-        let path = match apply::target(&root, &plan.target) {
-            Ok(p) => p,
-            Err(why) => {
-                failures.push(fail(TARGET, format!("{}: {why}", plan.target)));
-                plan_items.push(Vec::new());
-                old_lines.push(None);
-                continue;
+        match proposal_gate(&root, n, plan) {
+            Ok(pass) => {
+                plan_items.push(pass.items);
+                added.push(Some(pass.added));
             }
-        };
-        let old = match apply::read_opt(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                failures.push(fail(
-                    TARGET,
-                    format!("{} cannot be read", plan.target),
-                ));
+            Err(fs) => {
+                failures.extend(fs);
                 plan_items.push(Vec::new());
-                old_lines.push(None);
-                continue;
-            }
-        };
-        let drifted = |plan: &SavedPlan| {
-            if plan.grade == "B" {
-                fail(
-                    CONFLICT,
-                    format!(
-                        "conflict in {}: the target is not at the bytes the plan read (grade B)",
-                        plan.target
-                    ),
-                )
-            } else {
-                fail(
-                    STALE_PLAN,
-                    "stale or altered plan: the target is not at the bytes the plan read",
-                )
-            }
-        };
-        let lines = match &old {
-            None => {
-                failures.push(drifted(plan));
-                plan_items.push(Vec::new());
-                old_lines.push(None);
-                continue;
-            }
-            Some(bytes) => match std::str::from_utf8(bytes) {
-                Err(_) => {
-                    failures.push(fail(
-                        TARGET,
-                        format!("{} is not UTF-8 text", plan.target),
-                    ));
-                    plan_items.push(Vec::new());
-                    old_lines.push(None);
-                    continue;
-                }
-                Ok(text) => {
-                    // The saved plan carries plain hex digests (the saved-plan contract).
-                    if sha_hex(bytes) != plan.old_sha256 {
-                        failures.push(drifted(plan));
-                    }
-                    text.lines().count()
-                }
-            },
-        };
-        // The item lines: the secret-shape gate, then the line form.
-        let shaped = |s: &str| redact::redact_secret_shapes(s) != s;
-        if plan
-            .items
-            .iter()
-            .any(|i| shaped(&i.line) || shaped(&i.id))
-        {
-            failures.push(fail(SECRET, "an item holds a word shaped like a secret"));
-        }
-        let items = plan
-            .items
-            .iter()
-            .map(saved_item)
-            .collect::<Result<Vec<_>, _>>();
-        match items {
-            Ok(items) => plan_items.push(items),
-            Err(why) => {
-                failures.push(fail(ITEMS, format!("proposal {}: {why}", n + 1)));
-                plan_items.push(Vec::new());
+                added.push(None);
             }
         }
-        old_lines.push(Some(lines));
     }
 
     // Gate (e): the REQ-22 rate limits of the apply log.
     let now = now_secs()?;
     let log = read_apply_log(&root)?;
-    failures.extend(rate_limit_failures(
-        &saved,
-        &old_lines,
-        &log,
-        &round_digest,
-        now,
-    ));
+    failures.extend(rate_limit_failures(&saved, &added, &log, now));
     if !failures.is_empty() {
         return Err(refusal(&failures));
     }
-    let added: Vec<i64> = saved
-        .iter()
-        .zip(&old_lines)
-        .map(|(p, old)| p.new_lines as i64 - old.unwrap_or(p.new_lines) as i64)
+    // Every proposal past the gates carries a measured added-line count: the apply log
+    // records it, never the plan's self-asserted new_lines.
+    let added: Vec<i64> = added
+        .into_iter()
+        .map(|a| a.expect("a proposal past the gates has a measured added count"))
         .collect();
 
     // The HOME gate (SPEC-20261202-home-root-apply-confirm): only a real HOME file asks,
@@ -681,6 +879,9 @@ pub fn run(args: Args) -> Result<Value, String> {
         apply::HomeAsk::Ask(args.confirm_home.as_deref()),
     )?;
 
+    // The stamp of this round is taken before the first write: a published change is never
+    // left without its log line for want of a clock.
+    let at = now_utc_string()?;
     let request_id = apply::new_request_id(OPERATION, &round_digest);
     let mut receipt = apply::Receipt::new(&request_id, OPERATION, &root);
     let mut applied: Vec<String> = Vec::new();
@@ -693,39 +894,12 @@ pub fn run(args: Args) -> Result<Value, String> {
             apply::save_before_bytes(&root, &request_id, rel, &old)?;
             let text = std::str::from_utf8(&old)
                 .map_err(|_| "the target is not UTF-8 text".to_string())?;
-            let merged = match improve_plan::merge(text, &plan_items[n]) {
-                Ok(merged) => merged,
-                Err(Merge::Markers) => {
-                    if plan.grade == "B" {
-                        return Err(format!(
-                            "conflict in {rel}: the managed block markers do not allow the merge"
-                        ));
-                    }
-                    return Err(
-                        "stale or altered plan: the managed block markers do not allow the merge"
-                            .into(),
-                    );
-                }
-                Err(Merge::Items(why)) => {
-                    return Err(format!("the merge refused an item: {why}"));
-                }
-            };
-            // Grade B: outside the block, every byte of the file stays as it was.
-            if plan.grade == "B" && !region_unchanged(text, &merged) {
-                return Err(format!(
-                    "conflict in {rel}: the merge changed bytes outside the block"
-                ));
-            }
-            // The saved plan's digest is plain hex; the receipt carries the engine's form,
-            // the one `apply::recover` compares against when it reverts.
-            let after = sha_hex(merged.as_bytes());
-            if after != plan.new_sha256 {
-                return Err(
-                    "stale or altered plan: the merged bytes are not the plan's new bytes"
-                        .into(),
-                );
-            }
+            // The same verification gate (c) ran, now over the bytes as they stand at the
+            // write: the target may have moved between the gate and this read.
+            let (merged, _) = verified_merge(plan, text, &plan_items[n]).map_err(|f| f.detail)?;
             apply::publish_replace(&path, Some(old.as_slice()), merged.as_bytes())?;
+            // The receipt carries the engine's digest form, the one `apply::recover`
+            // compares against when it reverts; the saved plan's digest is plain hex.
             Ok(moai_cli::digest(merged.as_bytes()))
         };
         match step() {
@@ -739,6 +913,22 @@ pub fn run(args: Args) -> Result<Value, String> {
                     None,
                 );
                 applied.push(plan.target.clone());
+                // The REQ-22 line goes to the apply log at once, before the receipt save
+                // and the ledger: a failure later in the round must not leave published
+                // changes the rate limits never counted.
+                let line = json!({
+                    "v": 1, "at": at, "kind": "apply",
+                    "plan_digest": plan.plan_digest,
+                    "targets": [plan.target],
+                    "items": plan.items.len(),
+                    "added_lines": added[n],
+                });
+                append_apply_log_line(&root, &line.to_string()).map_err(|e| {
+                    format!(
+                        "published {} but the apply log line was not recorded: {e}",
+                        plan.target
+                    )
+                })?;
             }
             Err(message) => {
                 receipt.entry(
@@ -773,8 +963,9 @@ pub fn run(args: Args) -> Result<Value, String> {
         .save(&root)
         .map_err(|e| format!("published files but the receipt was not recorded: {e}"))?;
 
-    // The decision record: one line per apply, the fields a decision record carries.
-    let at = now_utc_string()?;
+    // The decision record: one line per apply, the fields a decision record carries. The
+    // ledger append is ordered after the apply-log lines, so the log already counts every
+    // published change the record describes.
     let targets: Vec<String> = {
         let mut seen = Vec::new();
         for t in &applied {
@@ -806,18 +997,6 @@ pub fn run(args: Args) -> Result<Value, String> {
         "at": at,
     });
     append_line(&root, LEDGER_REL, &record.to_string())?;
-
-    // One REQ-22 line per proposal, after every write.
-    for (n, plan) in saved.iter().enumerate() {
-        let line = json!({
-            "v": 1, "at": at, "kind": "apply",
-            "plan_digest": plan.plan_digest,
-            "targets": [plan.target],
-            "items": plan.items.len(),
-            "added_lines": added[n],
-        });
-        append_line(&root, APPLY_LOG_REL, &line.to_string())?;
-    }
 
     Ok(json!({
         "receipt": request_id,
@@ -1065,68 +1244,69 @@ mod tests {
         let now = 1_796_192_400;
         let today = now - 100;
         // One round a day: a fresh plan with no log passes, one apply today refuses, a replay
-        // of a logged plan is exempt.
+        // of a logged plan (an apply line with the plan's own digest) is exempt.
         let plans = [plan_of("a.md", "d1", 1, 12)];
-        let old = [Some(11)];
-        assert!(rate_limit_failures(&plans, &old, &[], "d1", now).is_empty());
+        let added = [Some(1)];
+        assert!(rate_limit_failures(&plans, &added, &[], now).is_empty());
         let log = [log_of(today, "apply", "earlier", &["docs/x.md"])];
         assert_eq!(
-            reasons(&rate_limit_failures(&plans, &old, &log, "d1", now)),
+            reasons(&rate_limit_failures(&plans, &added, &log, now)),
             vec![ROUNDS]
         );
         let log = [log_of(today, "apply", "d1", &["docs/x.md"])];
-        assert!(rate_limit_failures(&plans, &old, &log, "d1", now).is_empty());
+        assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
         // Three proposals pass, four refuse, none refuses.
         let three: Vec<_> = (0..3).map(|i| plan_of(&format!("a{i}.md"), "d1", 1, 12)).collect();
-        let olds = vec![Some(11); 3];
-        assert!(rate_limit_failures(&three, &olds, &[], "d1", now).is_empty());
+        let added = vec![Some(1); 3];
+        assert!(rate_limit_failures(&three, &added, &[], now).is_empty());
         let four: Vec<_> = (0..4).map(|i| plan_of(&format!("a{i}.md"), "d1", 1, 12)).collect();
-        let olds = vec![Some(11); 4];
+        let added = vec![Some(1); 4];
         assert_eq!(
-            reasons(&rate_limit_failures(&four, &olds, &[], "d1", now)),
+            reasons(&rate_limit_failures(&four, &added, &[], now)),
             vec![PROPOSALS]
         );
         assert_eq!(
-            reasons(&rate_limit_failures(&[], &[], &[], "d1", now)),
+            reasons(&rate_limit_failures(&[], &[], &[], now)),
             vec![PROPOSALS]
         );
         // Three items a proposal: three pass, four refuse.
         let plans = [plan_of("a.md", "d1", 3, 14)];
-        let old = [Some(11)];
-        assert!(rate_limit_failures(&plans, &old, &[], "d1", now).is_empty());
+        let added = [Some(1)];
+        assert!(rate_limit_failures(&plans, &added, &[], now).is_empty());
         let plans = [plan_of("a.md", "d1", 4, 15)];
         assert_eq!(
-            reasons(&rate_limit_failures(&plans, &old, &[], "d1", now)),
+            reasons(&rate_limit_failures(&plans, &added, &[], now)),
             vec![ITEMS]
         );
-        // Twenty added lines pass, twenty-one refuse.
-        let plans = [plan_of("a.md", "d1", 3, 31)];
-        let old = [Some(11)];
-        assert!(rate_limit_failures(&plans, &old, &[], "d1", now).is_empty());
-        let plans = [plan_of("a.md", "d1", 3, 32)];
+        // Twenty measured added lines pass, twenty-one refuse; the count is the one the
+        // gate measured on the merged bytes, not the plan's new_lines.
+        let plans = [plan_of("a.md", "d1", 3, 11)];
+        let added = [Some(20)];
+        assert!(rate_limit_failures(&plans, &added, &[], now).is_empty());
+        let added = [Some(21)];
         assert_eq!(
-            reasons(&rate_limit_failures(&plans, &old, &[], "d1", now)),
+            reasons(&rate_limit_failures(&plans, &added, &[], now)),
             vec![ADDED_LINES]
         );
         // One change of a target in seven days: six days refuses, eight passes, a revert
         // line is not a change.
         let plans = [plan_of("a.md", "d1", 1, 12)];
-        let old = [Some(11)];
+        let added = [Some(1)];
         let log = [log_of(now - 6 * 86_400, "apply", "x", &["a.md"])];
         assert_eq!(
-            reasons(&rate_limit_failures(&plans, &old, &log, "d1", now)),
+            reasons(&rate_limit_failures(&plans, &added, &log, now)),
             vec![DAYS]
         );
         let log = [log_of(now - 8 * 86_400, "apply", "x", &["a.md"])];
-        assert!(rate_limit_failures(&plans, &old, &log, "d1", now).is_empty());
+        assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
         let log = [log_of(now - 6 * 86_400, "revert", "x", &["a.md"])];
-        assert!(rate_limit_failures(&plans, &old, &log, "d1", now).is_empty());
+        assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
         // Twenty-four replays a day pass; the twenty-fifth refuses.
         let log: Vec<_> = (0..24).map(|_| log_of(today, "apply", "d1", &["docs/x.md"])).collect();
-        assert!(rate_limit_failures(&plans, &old, &log, "d1", now).is_empty());
+        assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
         let log: Vec<_> = (0..25).map(|_| log_of(today, "apply", "d1", &["docs/x.md"])).collect();
         assert_eq!(
-            reasons(&rate_limit_failures(&plans, &old, &log, "d1", now)),
+            reasons(&rate_limit_failures(&plans, &added, &log, now)),
             vec![REPLAYS]
         );
     }
@@ -1135,14 +1315,119 @@ mod tests {
     fn improve_apply_a_replay_is_exempt_from_the_day_and_week_limits() {
         let now = 1_796_192_400;
         let plans = [plan_of("a.md", "d1", 1, 12)];
-        let old = [Some(11)];
-        // The plan's digest is on an old line: an apply today and a change six days ago are
-        // both exempt, and the exempt line itself is a revert.
+        let added = [Some(1)];
+        // The plan's digest is on an old apply line: an apply today and a change six days
+        // ago are both exempt, and the replay cap holds.
+        let log = [
+            log_of(now - 6 * 86_400, "apply", "d1", &["a.md"]),
+            log_of(now - 100, "apply", "d1", &["docs/x.md"]),
+        ];
+        assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
+        // A digest only on a revert line is not a replay (the lookup reads apply lines):
+        // the round limit holds, and the six-day revert is not a change.
         let log = [
             log_of(now - 6 * 86_400, "revert", "d1", &["a.md"]),
             log_of(now - 100, "apply", "other", &["docs/x.md"]),
         ];
-        assert!(rate_limit_failures(&plans, &old, &log, "d1", now).is_empty());
+        assert_eq!(
+            reasons(&rate_limit_failures(&plans, &added, &log, now)),
+            vec![ROUNDS]
+        );
+        // The seven-day exemption of a replay covers that proposal's own target only: a
+        // second proposal whose target six days ago held an apply still refuses.
+        let two = [
+            plan_of("a.md", "d1", 1, 12),
+            plan_of("b.md", "d2", 1, 12),
+        ];
+        let added = [Some(1), Some(1)];
+        let log = [
+            log_of(now - 6 * 86_400, "apply", "d1", &["a.md"]),
+            log_of(now - 6 * 86_400, "apply", "x", &["b.md"]),
+        ];
+        assert_eq!(
+            reasons(&rate_limit_failures(&two, &added, &log, now)),
+            vec![DAYS]
+        );
+    }
+
+    #[test]
+    fn improve_apply_the_verified_merge_refuses_and_measures_before_any_write() {
+        let begin = improve_plan::BEGIN;
+        let end = improve_plan::END;
+        let old_item = item_of("old", "Old rule.", "Old why.", "failure:old");
+        let text = format!("{begin}\n{}\n{end}\n", old_item.line());
+        let items = vec![item_of(
+            "i1",
+            "Run the check first.",
+            "A skipped check was claimed.",
+            "failure:cargo",
+        )];
+        let merged = improve_plan::merge(&text, &items).unwrap();
+        let mut plan = SavedPlan {
+            grade: "A".into(),
+            target: "a.md".into(),
+            old_sha256: sha_hex(text.as_bytes()),
+            new_sha256: sha_hex(merged.as_bytes()),
+            new_lines: merged.lines().count(),
+            items: vec![saved_of(&items[0])],
+            plan_digest: "sha256:d1".into(),
+        };
+        let rebuilt = plan
+            .items
+            .iter()
+            .map(saved_item)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let (verified, lines) =
+            verified_merge(&plan, &text, &rebuilt).expect("an honest plan verifies");
+        assert_eq!(verified, merged);
+        assert_eq!(lines, merged.lines().count(), "the merged count is measured");
+        // Merged bytes that are not the plan's new bytes are stale.
+        plan.new_sha256 = "2".repeat(64);
+        assert_eq!(
+            verified_merge(&plan, &text, &rebuilt)
+                .map_err(|f| f.reason)
+                .unwrap_err(),
+            STALE_PLAN
+        );
+        // The self-asserted new_lines is a consistency check: a wrong count refuses.
+        plan.new_sha256 = sha_hex(merged.as_bytes());
+        plan.new_lines += 1;
+        assert_eq!(
+            verified_merge(&plan, &text, &rebuilt)
+                .map_err(|f| f.reason)
+                .unwrap_err(),
+            STALE_PLAN
+        );
+        // Grade B verifies the same bytes when the block borders hold.
+        plan.new_lines = merged.lines().count();
+        plan.grade = "B".into();
+        assert!(verified_merge(&plan, &text, &rebuilt).is_ok());
+    }
+
+    #[test]
+    fn improve_apply_the_recomputed_digest_binds_the_saved_items() {
+        let items = vec![item_of("i1", "R", "W", "s")];
+        let mut plan = plan_of("a.md", "", 1, 12);
+        plan.plan_digest = improve_plan::plan_digest(
+            "a.md",
+            &plan.old_sha256,
+            &plan.new_sha256,
+            "b",
+            &items,
+        );
+        assert!(
+            digest_failure(&plan, Some("b"), &items).is_none(),
+            "an honest plan binds its items"
+        );
+        // Another item set under the saved digest no longer binds: refused.
+        let other = vec![item_of("i2", "R", "W", "s")];
+        assert_eq!(
+            digest_failure(&plan, Some("b"), &other).map(|f| f.reason),
+            Some(STALE_PLAN)
+        );
+        // A baseline that no longer resolves is skipped: the ownership failure refuses.
+        assert!(digest_failure(&plan, None, &other).is_none());
     }
 
     #[test]

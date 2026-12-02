@@ -17,8 +17,10 @@
 //! the stdin of `improve-apply` is a JSON array of one to three saved-plan objects, each
 //! of the shape `plan` builds below; `--plan-digest` must equal the first plan's
 //! `plan_digest`, and one apply of one to three proposals is one round of REQ-22. A plan
-//! digest in this file is the sha-256 of the plan object serialized without the
-//! `plan_digest` field. The REQ-22 limits read the project state's
+//! digest in this file is the product's own derivation (`improve_plan::plan_digest` over
+//! the target, the old and new sha-256, the baseline the plan was read against and the
+//! canonical items), mirrored byte-exact by the builder `plan` below; the apply recomputes
+//! it through the real function in its gate. The REQ-22 limits read the project state's
 //! `improve/apply-log.jsonl`, one JSON line per apply or revert:
 //! `{"v":1,"at":"<UTC RFC 3339>","kind":"apply"|"revert","plan_digest":"<64 hex>","targets":["<rel>",…]}`.
 //! A line is a replay when its `plan_digest` is already on an earlier line; replays are
@@ -35,6 +37,7 @@ use common::home::TempHome;
 use moai_cli::forge::policy::format_utc;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -310,12 +313,51 @@ fn merge_into(old: &str, lines: &[String]) -> String {
     }
 }
 
+/// The plan digest the product computes (`improve_plan::plan_digest`): sha-256 over
+/// `improve-plan@1\n`, the target, the old and new sha-256, the baseline the plan was read
+/// against and one canonical item object each (`id`, `op`, `reason`, `rule`, `source`).
+/// The function itself lives in the binary crate, which an integration test cannot import,
+/// so this builder carries its byte-exact mirror; the apply recomputes the digest through
+/// the real function in its gate, so any drift between the two turns every apply of this
+/// file into a `stale_plan` refusal instead of a pass.
+fn plan_digest(
+    rel: &str,
+    old_sha: &str,
+    new_sha: &str,
+    baseline: &str,
+    items: &[(&str, &str, &str, &str)],
+) -> String {
+    let mut h = Sha256::new();
+    h.update(b"improve-plan@1\n");
+    for part in [rel, old_sha, new_sha, baseline] {
+        h.update(part.as_bytes());
+        h.update(b"\n");
+    }
+    for &(id, rule, why, source) in items {
+        let canonical = BTreeMap::from([
+            ("id", json!(id)),
+            ("op", json!("add")),
+            ("reason", json!(why)),
+            ("rule", json!(rule)),
+            ("source", json!([source])),
+        ]);
+        h.update(
+            serde_json::to_string(&canonical)
+                .unwrap_or_default()
+                .as_bytes(),
+        );
+        h.update(b"\n");
+    }
+    format!("sha256:{:x}", h.finalize())
+}
+
 /// One saved plan of add `items` for `rel`, the shape improve-apply reads on stdin: the
-/// merge computed honestly (the merged bytes' sha-256), the line counts, and a digest
-/// that is the sha-256 of the plan object serialized without the `plan_digest` field.
+/// merge computed honestly (the merged bytes' sha-256), the line counts, and the digest
+/// the apply's gate recomputes.
 ///
-/// @cc:careful the digest derivation and the field set here are the contract the apply
-/// re-checks: changing either here or in the product alone turns these tests red.
+/// @cc:careful this mirror of `improve_plan::plan_digest` and the field set here are the
+/// contract the apply re-checks through the real function: changing either side alone
+/// turns these tests red.
 fn plan(
     rel: &str,
     grade: &str,
@@ -328,14 +370,21 @@ fn plan(
         .map(|(id, rule, why, source)| line(id, rule, why, source))
         .collect();
     let merged = merge_into(old, &lines);
+    let old_sha = sha(old.as_bytes());
+    let new_sha = sha(merged.as_bytes());
+    // The digest is the real derivation, not a stamped constant: grade A binds the
+    // manifest's baseline_sha256 (pinned to the target bytes by `own`), grade B the plan's
+    // own old_sha256 (the apply's documented grade-B derivation) — in this file both are
+    // the bytes the plan read.
+    let digest = plan_digest(rel, &old_sha, &new_sha, &old_sha, items);
     let mut v = json!({
         "action": "plan",
         "grade": grade,
         "target": rel,
         "kind": kind,
         "generation": "merge",
-        "old_sha256": sha(old.as_bytes()),
-        "new_sha256": sha(merged.as_bytes()),
+        "old_sha256": old_sha,
+        "new_sha256": new_sha,
         "old_lines": old.lines().count(),
         "new_lines": merged.lines().count(),
         "budget_lines": 200,
@@ -347,7 +396,6 @@ fn plan(
             .collect::<Vec<_>>(),
         "writes": false,
     });
-    let digest = sha(v.to_string().as_bytes());
     v["plan_digest"] = json!(digest);
     v
 }

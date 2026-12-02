@@ -296,7 +296,7 @@ fn path_gate(root: &Path, rel: &str) -> (Vec<Failure>, bool) {
 
 /// The grade A shape: `.claude/skills/<moai-prj-…|prj-…>/SKILL.md`, `.claude/agents/prj-….md` or
 /// `.claude/agents/moai/prj-….md`.
-fn is_project_path(rel: &str) -> bool {
+pub(crate) fn is_project_path(rel: &str) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
     match parts.as_slice() {
         [".claude", "skills", dir, "SKILL.md"] => dir
@@ -312,7 +312,7 @@ fn is_project_path(rel: &str) -> bool {
 }
 
 /// A test or an evaluation set, by the path alone (no word list on any text).
-fn is_test_path(rel: &str) -> bool {
+pub(crate) fn is_test_path(rel: &str) -> bool {
     let mut parts = rel.split('/').filter(|p| !p.is_empty()).peekable();
     while let Some(part) = parts.next() {
         if matches!(part, "tests" | "test" | "evals" | "__tests__") {
@@ -330,7 +330,7 @@ fn is_test_path(rel: &str) -> bool {
 }
 
 /// The generation manifest of the project, or `None` when it is absent, a link or too large.
-fn read_manifest(root: &Path) -> Option<Value> {
+pub(crate) fn read_manifest(root: &Path) -> Option<Value> {
     let path = state_root::path(root, "manifests/generation.json");
     let meta = std::fs::symlink_metadata(&path).ok()?;
     if !meta.is_file() || meta.len() > MANIFEST_BYTES {
@@ -340,7 +340,7 @@ fn read_manifest(root: &Path) -> Option<Value> {
 }
 
 /// The `(kind, baseline_sha256)` of the `owned_files` entry that owns `rel` as a grade A file.
-fn owned_entry(manifest: &Value, rel: &str) -> Option<(&'static str, String)> {
+pub(crate) fn owned_entry(manifest: &Value, rel: &str) -> Option<(&'static str, String)> {
     manifest
         .get("owned_files")?
         .as_array()?
@@ -475,6 +475,37 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
+/// The bounds `parse_item` applies to one built item: a valid id, a plain-line rule and
+/// reason of one to 200 characters, and one to five plain-line sources of one to 120
+/// characters each; a retire item carries none of the three. Shared with `improve-apply`,
+/// which re-checks every saved item through the same bounds before it writes. Kept equal
+/// to `parse_item` through the constants above.
+pub(crate) fn check_item(item: &Item) -> Result<(), String> {
+    if !valid_id(&item.id) {
+        return Err("id is 1 to 40 characters of a-z, 0-9, - and _".into());
+    }
+    if item.op == Op::Retire {
+        return Ok(());
+    }
+    for (key, text) in [("rule", &item.rule), ("reason", &item.reason)] {
+        let n = text.chars().count();
+        if n == 0 || n > TEXT_CHARS || !plain_line(text) {
+            return Err(format!("{key} is 1 to 200 characters of one plain line"));
+        }
+    }
+    if item.source.is_empty() || item.source.len() > MAX_SOURCES {
+        return Err("source holds one to five signal ids".into());
+    }
+    if item
+        .source
+        .iter()
+        .any(|s| s.is_empty() || s.chars().count() > SOURCE_CHARS || !plain_line(s))
+    {
+        return Err("a source id is 1 to 120 characters of one plain line".into());
+    }
+    Ok(())
+}
+
 /// One line with no control character and nothing that could end the item or the block.
 fn plain_line(s: &str) -> bool {
     !s.chars().any(char::is_control)
@@ -574,7 +605,7 @@ fn moai_words(text: &str) -> Vec<String> {
 
 /// The front matter at the top of the file: `---`, a `name`, a `description` of at most 1,024
 /// characters, `---`.
-fn front_matter(text: &str) -> Result<(), String> {
+pub(crate) fn front_matter(text: &str) -> Result<(), String> {
     let mut lines = text.lines();
     if lines.next() != Some("---") {
         return Err("the target does not start with front matter".into());
@@ -725,8 +756,16 @@ pub(crate) fn within_budget(lines: usize, budget: usize) -> bool {
 // ---------------------------------------------------------------------------------------------
 // The digest.
 
-/// The digest of a plan: its inputs only, never the project folder or the clock.
-fn plan_digest(rel: &str, old_sha: &str, new_sha: &str, baseline: &str, items: &[Item]) -> String {
+/// The digest of a plan: its inputs only, never the project folder or the clock. Shared with
+/// `improve-apply`, which recomputes it over the saved plan's declared values and its own
+/// rebuilt items, so `--plan-digest` binds the items the user previewed.
+pub(crate) fn plan_digest(
+    rel: &str,
+    old_sha: &str,
+    new_sha: &str,
+    baseline: &str,
+    items: &[Item],
+) -> String {
     let mut h = Sha256::new();
     h.update(b"improve-plan@1\n");
     for part in [rel, old_sha, new_sha, baseline] {
@@ -881,6 +920,38 @@ mod tests {
         let mut other = add("x");
         other.reason = "Other.".into();
         assert_ne!(base, plan_digest("a.md", "o", "n", "b", &[other]));
+    }
+
+    #[test]
+    fn improve_plan_check_item_carries_the_parse_item_bounds() {
+        assert!(check_item(&add("x")).is_ok());
+        assert!(check_item(&retire("old")).is_ok());
+        // The bounds are parse_item's: an over-long reason, a pipe in a rule, six sources
+        // and an invalid id each refuse with parse_item's message.
+        let mut long = add("x");
+        long.reason = "r".repeat(TEXT_CHARS + 1);
+        assert_eq!(
+            check_item(&long),
+            Err("reason is 1 to 200 characters of one plain line".into())
+        );
+        let mut piped = add("x");
+        piped.rule = "a | b".into();
+        assert_eq!(
+            check_item(&piped),
+            Err("rule is 1 to 200 characters of one plain line".into())
+        );
+        let mut many = add("x");
+        many.source = (0..MAX_SOURCES + 1).map(|i| format!("s{i}")).collect();
+        assert_eq!(
+            check_item(&many),
+            Err("source holds one to five signal ids".into())
+        );
+        let mut id = add("x");
+        id.id = "X".into();
+        assert_eq!(
+            check_item(&id),
+            Err("id is 1 to 40 characters of a-z, 0-9, - and _".into())
+        );
     }
 
     #[test]
