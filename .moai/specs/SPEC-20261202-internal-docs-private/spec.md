@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261202-internal-docs-private
 title: "Keep internal development docs out of git; docs-site is the public docs"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-02
+approval: {by: user, at: 2026-12-02, basis: "개정 3 질문(Python 테스트 6개 중 3개는 Rust로 옮기고 3개는 이유를 적고 뺌, sh는 설치 스크립트 자체에만)에 대한 사용자 선택: 승인 (추천)", digest: "sha256:c5e4f4d48dbb6b576b0df039adf8420312ccb1ff2175038e6ee653d4413306c6"}
 ---
 
 # Keep internal development docs out of git; docs-site is the public docs
@@ -15,6 +16,12 @@ User decision 2026-12-02: moai-adk is an open-source project; the online docs (`
 ## Docs
 
 none: the change moves internal development documentation and one-off research inventories out of the public tree; product behavior, command surface and the docs-site pages are unchanged. The only reader-visible text change is the README and one runtime note no longer pointing into the private folder.
+
+## Interview
+
+- Q1: docs/ 비공개 전환 방향과 내부 문서를 읽는 Python 테스트 처리는요? → A: 방향 "승인 (추천)", Python 테스트 "그 테스트를 지우기"(사용자 2026-12-02, 리더 세션 선택, 카드 결정 노트). 개정 2로 반영.
+- Q2: 지운 테스트의 검사는 어떻게 하나요? → A: "꼭 python으로 해야 하나? rust나 sh가 더 낫지 않나?"(사용자 2026-12-02, 개정 2 재질문에 대한 답) — 개정 3으로 반영: 지우되 지킬 검사는 이번 카드에서 Rust로, sh는 제품 스크립트에만.
+- Q3: 이 수정본으로 승인할까요? → A: "승인 (추천)"(사용자 2026-12-02, 개정 3 질문에 대한 답). 기록 전 digest 재출력으로 sha256:c5e4f4d48dbb6b576b0df039adf8420312ccb1ff2175038e6ee653d4413306c6 일치 확인. 개정 1·2 digest는 폐기.
 
 ## Non-goals
 
