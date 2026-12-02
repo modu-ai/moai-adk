@@ -788,6 +788,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "names of files in the temporary projects it builds; its one read of the checkout is the source scan, covered by the reads-gitignore-block-cli scan",
     ),
     (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        &["src/profile.rs"],
+        "reads the src/profile.rs fixture of the temporary project it builds",
+    ),
+    (
         "tests/home_write_cli.rs",
         &["HEADVER", ".github/moai/labels.yml", "src/worktree.rs"],
         "HEADVER and the labels file are written into temporary projects; src/worktree.rs is a write-scope text in a record handed to `worktree-plan`, never opened",

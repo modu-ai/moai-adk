@@ -1,5 +1,5 @@
 //! SPEC-20261202-shared-file-line-lease-guard (card C-681): a file-tool write that targets a
-//! `shared_files` entry of `.moai/project.yaml` is refused with the `card line-lease` command for
+//! `shared_files` entry of the project profile is refused with the `card line-lease` command for
 //! that path unless the session's own reservation holds the path live, and a Bash `git add` or
 //! `git commit` that would take the changed shared file follows the same rule, allowed only when
 //! the command text wraps a `card line-lease` invocation naming it. Every case runs the real
