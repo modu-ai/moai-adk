@@ -3349,6 +3349,25 @@ fn unnumbered_check_environment() {
     );
 }
 
+/// Every step child carries `PYTHONDONTWRITEBYTECODE=1`: a scan check may be a Python command,
+/// and a Python that writes bytecode caches under HOME must not leave them in the environment
+/// the run gives it (a scan child polluted a HOME that way). Non-Python programs ignore the
+/// variable, and a shell wrapping a Python child inherits it.
+#[cfg(test)]
+#[test]
+fn every_step_child_gets_pythondontwritebytecode() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("pyc.log");
+    let s = step(
+        "scan",
+        "sh",
+        &["-c", "echo \"[${PYTHONDONTWRITEBYTECODE-unset}]\""],
+        false,
+    );
+    assert_eq!(run_step(dir.path(), &s, &log, &[]), 0);
+    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "[1]");
+}
+
 /// Run one step in `dir` with `extra` added to its environment; its output goes to `log`. A
 /// program that cannot start is 127.
 fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString)]) -> i32 {
@@ -3366,6 +3385,9 @@ fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString
         .current_dir(dir)
         .envs(s.env.iter().map(|(k, v)| (k, v)))
         .envs(extra.iter().map(|(k, v)| (k, v)))
+        // A scan check may be a Python command, and a Python that writes bytecode caches
+        // must not leave them under HOME; every other program ignores the variable.
+        .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(std::process::Stdio::null())
         .stdout(file)
         .stderr(err);
