@@ -1,0 +1,137 @@
+---
+id: SPEC-20261202-internal-docs-private
+title: "Keep internal development docs out of git; docs-site is the public docs"
+status: draft
+revision: 1
+created: 2026-12-02
+---
+
+# Keep internal development docs out of git; docs-site is the public docs
+
+## Intent
+
+User decision 2026-12-02: moai-adk is an open-source project; the online docs (`docs-site`) are the public documentation and internal development documentation is private. Today the tree tracks 341 files under `docs/` and a set of one-off research inventories under `.moai-cli/manifests/`; several carry operator home paths. This change takes them out of the tracked tree while keeping every file on the working tree, and repairs every reader so a fresh clone builds and tests without them.
+
+## Docs
+
+none: the change moves internal development documentation and one-off research inventories out of the public tree; product behavior, command surface and the docs-site pages are unchanged. The only reader-visible text change is the README and one runtime note no longer pointing into the private folder.
+
+## Non-goals
+
+- No history rewrite: the 341 `docs/` files stay in past commits; only the tip stops tracking them.
+- No page moves into `docs-site`: its 100 content pages (en, ja, ko, zh) already hold the user-facing documentation. Restoring deep README links into `docs-site` belongs to the release-gate docs card.
+- No edit to `skills/moai/`: its `docs/later.md` wording names a per-project convention, not this repository's files.
+- No edit to the Python test files (user order 2026-11-25); their state is decided in D-5.
+- No edit to `src/help.rs` command examples (`docs/decisions/bundle.md` and friends are per-project example paths, not this repository's files).
+
+## Requirements
+
+<!--
+Rule 1: exactly one `shall` per requirement line; a second behavior goes on its own REQ line (spec check refuses it as req_gears).
+Rule 2: every When requirement needs an IF/THEN requirement that names it in parentheses, or its line ends with "· failure: none — reason" (spec check refuses it as req_failure_path).
+-->
+- REQ-1: When this change lands, the tracked tree shall name no file under `docs/`.
+- REQ-2 (REQ-1): IF a `docs/` file is removed from the index, THEN the working tree shall keep that file on disk with bytes unchanged.
+- REQ-3: The `.gitignore` file shall ignore `docs/`, `.mcp.json`, `/references/`, `/.claudeignore`, `/.git_hooks/`, `/.gitlab/`, `/.worktreeinclude`, `*.tip-merged`, and the private manifest entries `assignments.json`, `baseline/`, `github-issues.json`, `github-duplicate-map.json`, `github-settings-inventory.json`, `issue-design-research.corrected.json`, `issue-design-research.json` under the manifests folder.
+- REQ-4: The tracked set shall keep `.moai-cli/manifests/legacy-asset-map.json`, `.moai-cli/manifests/generation.json`, `.moai-cli/manifests/github-forms.sha256`, and `.moai-cli/manifests/profile-baseline.json` when this change lands. · failure: none — a keep-state has no failure step.
+- REQ-5: No Rust source or test file shall open a `docs/` file of this repository at run time or compile time after this change.
+- REQ-6 (REQ-5): IF a Rust assertion exists only to check a `docs/` file's text, THEN the change shall retire that assertion with its reason recorded on the branch instead of copying the file's text into the tracked tree.
+- REQ-7: Every tracked file outside `tests/fixtures` shall hold no occurrence of the operator home path after this change.
+- REQ-8: The README files shall point every public-documentation reference away from `docs/`.
+- REQ-9: The runtime user-facing text shall name no `docs/` path of this repository after this change.
+- REQ-10: The Python test files shall stay byte-identical to their state before this change. · failure: none — a preservation rule has no failure step.
+
+## Acceptance
+
+- AC-1 (REQ-1, REQ-2): `git ls-files docs/` prints nothing, and the files still exist on the working tree. · verify: `git ls-files docs/ && git status --short docs/`
+- AC-2 (REQ-3): `git check-ignore` names `docs/`, the local-only paths, and the private manifest entries. · verify: `git check-ignore -v docs/lane-rules.md .mcp.json references/a .claudeignore .git_hooks/a .gitlab/a .worktreeinclude a.tip-merged .moai-cli/manifests/github-issues.json .moai-cli/manifests/baseline/rc1-baseline.json`
+- AC-3 (REQ-4): `git ls-files .moai-cli/manifests/` prints exactly the four keeper files named in REQ-4. · verify: `git ls-files .moai-cli/manifests/`
+- AC-4 (REQ-5, REQ-6): the reader gate over Rust files prints nothing. · verify: `git grep -c -E 'include_str!\("\.\./docs/|include_bytes!\("\.\./docs/|read_to_string\("docs/|read\("docs/|read_to_string\(root\.join\("docs/|fs::read\("docs/' -- '*.rs'`
+- AC-5 (REQ-7): the tree scan reports no `absolute_path` finding (`counts.absolute_path` is 0; it is 14 on the base, measured 2026-12-02). · verify: `moai check-tree .`
+- AC-6 (REQ-8, REQ-9): the README and runtime-text link gate prints nothing. · verify: `git grep -c -E '\]\(docs/|docs/troubleshooting\.md' -- README.md README.ko.md src/session.rs`
+- AC-7 (REQ-10): the Python test files are unchanged on the branch. · verify: `git diff --exit-code 52d04d830c118aca6ac1dee050a07ac850bbfe72 HEAD -- tests/host_matrix_test.py tests/install_script_test.py tests/release_rehearsal_test.py tests/oss_docs_test.py tests/space_applied_record_test.py tests/claude_statusline_wrapper_test.py tests/check_guard_test.py tests/check_pr_reaudit_test.py`
+- AC-8: docs-site still builds. · verify: `npm --prefix docs-site run build`
+- AC-9 (REQ-1, REQ-3, REQ-5): the card receipt passes on the final head. · verify: `moai check affected --card 52d04d830c118aca6ac1dee050a07ac850bbfe72..HEAD`
+
+Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches 24 lines today, AC-5's scan counts 14 `absolute_path` findings, AC-6's pattern matches 3 files — all three gates are live before the change and must be silent after.
+
+## Scope
+
+- write: `.gitignore`
+- write: `docs/` (index removal only)
+- write: `docs/later.md` (one local-only line)
+- write: `README.md`
+- write: `README.ko.md`
+- write: `.moai-cli/manifests/` (index removal of the private entries)
+- write: `.moai/specs/` (home-path scrub of 13 files; this SPEC)
+- write: `src/heavy_slot.rs`
+- write: `src/main.rs`
+- write: `src/session.rs`
+- write: `CLAUDE.md` (only the sentences the user types in the lane window; the lane never drafts them)
+- write: `tests/repo_claude_md.rs`
+- write: `tests/state_folder_mentions.rs`
+- write: `tests/card/followup_per_spec_rules.rs`
+- write: `tests/next_flow_skill_scan.rs`
+- write: `tests/launcher_retire_role_flags.rs`
+- write: `tests/launcher_role_flags.rs`
+- write: `tests/launcher_permissions_setting.rs`
+- write: `tests/retired_host_words.rs`
+- write: `tests/leader_reclaim_guidance.rs`
+- write: `tests/self_check_script.rs`
+- write: `tests/e2e_host_fixture.rs`
+- write: `tests/card/release_suite.rs`
+- write: `tests/card/recurring_problems_rule.rs`
+- write: `tests/card/card_ready_leftovers_cli.rs`
+- write: `tests/troubleshooting_doc.rs`
+- write: `tests/sync_marker_form.rs`
+- write: `tests/skill_references_scan.rs`
+- write: `tests/rule_history_guard.rs`
+- write: `tests/repo_small_mismatches.rs`
+- write: `tests/product_cli.rs`
+- write: `tests/audit_reads_by_object_id.rs`
+- write: `tests/manifest_merge_driver_cli.rs`
+- write: `tests/integration_guard_install.rs`
+- write: `tests/integration_guard_repoint.rs`
+- write: `tests/hook_dispatch_cli.rs`
+- write: `tests/lane_next_rules.rs`
+- write: `tests/cli_text_citations.rs`
+- write: `tests/agent_defs_package.rs`
+- write: `tests/archive_privacy_suite.rs`
+- write: `tests/profile_apply_engine.rs`
+- write: `tests/fixtures/shipped_text_moai_cli/allow.tsv`
+- write: `tests/fixtures/atlas/source_snapshot.json`
+- write: `tests/fixtures/atlas/corpus.json`
+- write: `tests/fixtures/atlas/suites.json`
+- read-only: the leader checkout evidence folder `target/leader/hygiene/`
+- forbidden: rewriting the history of `docs/` (no filter, no rebase of published commits)
+
+## Plan
+
+1. Commit this SPEC on the branch first; widen the card scope to the write list above.
+2. Untrack: `git rm --cached` the 341 `docs/` files and the 14 private manifest entries; add the REQ-3 rules to `.gitignore`.
+3. Scrub the operator home path from the 13 `.moai/specs` files (replace the home prefix with `~`, record each file in the Result).
+4. Rewrite the README and README.ko links (REQ-8) and the `src/session.rs` runtime note (REQ-9).
+5. Repair the Rust readers per the measured list: convert reads to temporary-project fixtures where the point is behavior (fixture creators are unaffected by ignore rules), retire private-text assertions per REQ-6 with the reason in the Result; remove the two `include_str!`s (`src/heavy_slot.rs`, `src/main.rs`).
+6. Drop the stale `docs/` rows of `tests/fixtures/shipped_text_moai_cli/allow.tsv` and align the atlas fixtures with the untracked set.
+7. Add the D-5 record line to `docs/later.md` (local-only from now on).
+8. Apply the user-typed CLAUDE.md sentences (they arrive in the lane window; see D-7).
+9. Run the AC gates, `cargo fmt`, `cargo clippy`, then `moai check affected --card` on the final head; write the READY note.
+
+## Risks
+
+- Overlapping reservations: another open card holds `README.md`, a `docs-site` page and a SPEC folder; another holds `README.md`. Edits here may conflict at landing; the READY note names the order and the files.
+- The shipped-text scan and the state-folder scan read the tracked file set; stale allowlist rows fail loudly at step 9 and are fixed in step 6.
+- `moai check affected` maps `docs/**` paths from the areas table; the mapping still works because the files stay on disk.
+- Fresh clones lose `docs/` entirely: every Rust reader is repaired here; the Python tests keep a recorded gap (D-5) that shows as failures only on a fresh clone, never on a dev machine.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | Keep `.moai-cli/manifests/legacy-asset-map.json` (a Rust test reads it), `generation.json` and `profile-baseline.json` (live product state) and `github-forms.sha256` tracked; untrack only the card-named one-off inventories (14 files). | card body + reader greps of this session, 2026-12-02 | add them back to the tracked set |
+| D-2 | `skills/moai` keeps its `docs/later.md` convention wording (3 lines); no change. | the lines name a per-project convention, not this repo's files | reword in a later card if the convention moves |
+| D-3 | Source comments may keep citing design docs under `docs/` (the files stay on the dev tree); only run-time and compile-time opens change. | the card fixes readers, not citations | reword citations in a later card |
+| D-4 | User-facing pages stay in `docs-site` (already there); the README loses its `docs/` links now and a later docs card restores deep links into the site. | user decision 2026-12-02 (docs-site is the public docs) | re-add links when the site holds the pages |
+| D-5 | The Python test files stay untouched (user order 2026-11-25: no Python written or run in this project); their reads of `docs/` files are recorded as a fresh-clone gap in `docs/later.md`. | user order 2026-11-25 | a later card rewrites them as Rust tests or retires them |
+| D-6 | The operator home path is spelled in AC-5's verify with a character class (`/Users/g[o]os`) so the SPEC itself holds no operator path. | SPEC rule files refuse home paths (2026-12-01 lesson) | none needed |
+| D-7 | `CLAUDE.md` sentences are typed by the user in the lane window; the lane places exactly that text and commits it. The needed edits: the pointers to `docs/lane-rules.md`, `docs/leader-rules.md`, `docs/claude-md-rule-provenance.md`, `docs/decisions-2026-11-08.md`, `docs/later.md`, `docs/session-hub-research-2026-11-08.md`, `docs/agents-md-maintenance.md` (files stay on disk but leave the public tree), and the sentence that calls the integration branch a local branch (landings sync it to the origin). | CLAUDE.md changes only through a card whose write scope names it; the user types lane-window edits | the user re-edits CLAUDE.md |
