@@ -148,7 +148,9 @@ struct SavedPlan {
 
 /// A 64-character lower-case hex digest.
 fn sha_shape_ok(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn saved_item_of(v: &Value) -> Result<SavedItem, String> {
@@ -338,10 +340,7 @@ pub(crate) fn read_apply_log(root: &Path) -> Result<Vec<LogLine>, String> {
         .filter(|l| !l.is_empty())
         .filter_map(|l| serde_json::from_slice::<Value>(l).ok())
         .map(|v| LogLine {
-            at: v
-                .get("at")
-                .and_then(Value::as_str)
-                .and_then(parse_utc),
+            at: v.get("at").and_then(Value::as_str).and_then(parse_utc),
             kind: v
                 .get("kind")
                 .and_then(Value::as_str)
@@ -371,7 +370,12 @@ pub(crate) fn read_apply_log(root: &Path) -> Result<Vec<LogLine>, String> {
 /// holds unless every proposal of the round is a replay, the seven-day exemption covers
 /// the replaying proposal's own target only, and the replay cap counts each replaying
 /// digest's applies of the day.
-fn rate_limit_failures(plans: &[SavedPlan], added: &[Option<i64>], log: &[LogLine], now: i64) -> Vec<Failure> {
+fn rate_limit_failures(
+    plans: &[SavedPlan],
+    added: &[Option<i64>],
+    log: &[LogLine],
+    now: i64,
+) -> Vec<Failure> {
     let mut out = Vec::new();
     let is_replay: Vec<bool> = plans
         .iter()
@@ -397,10 +401,7 @@ fn rate_limit_failures(plans: &[SavedPlan], added: &[Option<i64>], log: &[LogLin
         out.push(fail(PROPOSALS, "the round holds no proposal"));
     }
     if plans.len() > MAX_PROPOSALS {
-        out.push(fail(
-            PROPOSALS,
-            "the round holds more than three proposals",
-        ));
+        out.push(fail(PROPOSALS, "the round holds more than three proposals"));
     }
     for (n, plan) in plans.iter().enumerate() {
         // Three items a proposal.
@@ -444,9 +445,7 @@ fn rate_limit_failures(plans: &[SavedPlan], added: &[Option<i64>], log: &[LogLin
         let today = log
             .iter()
             .filter(|l| {
-                l.kind == "apply"
-                    && l.plan_digest == plan.plan_digest
-                    && same_utc_day(l.at, now)
+                l.kind == "apply" && l.plan_digest == plan.plan_digest && same_utc_day(l.at, now)
             })
             .count() as i64;
         if today > MAX_REPLAYS {
@@ -636,10 +635,7 @@ fn proposal_gate(root: &Path, n: usize, plan: &SavedPlan) -> Result<GatePass, Ve
         }
         Some(bytes) => match std::str::from_utf8(bytes) {
             Err(_) => {
-                failures.push(fail(
-                    TARGET,
-                    format!("{} is not UTF-8 text", plan.target),
-                ));
+                failures.push(fail(TARGET, format!("{} is not UTF-8 text", plan.target)));
                 return Err(failures);
             }
             Ok(text) => {
@@ -819,7 +815,10 @@ pub fn run(args: Args) -> Result<Value, String> {
             Err(why) => failures.push(fail(PLAN, format!("proposal {}: {why}", n + 1))),
         }
     }
-    let round_digest = saved.first().map(|p| p.plan_digest.clone()).unwrap_or_default();
+    let round_digest = saved
+        .first()
+        .map(|p| p.plan_digest.clone())
+        .unwrap_or_default();
 
     // Gate (b): the digest names the first plan.
     if !saved.is_empty() && digest != round_digest {
@@ -1105,9 +1104,7 @@ fn write_line(path: &Path, line: &str) -> Result<(), String> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| match e.raw_os_error() {
-            Some(code) if code == libc::ELOOP => {
-                refused("is a symbolic link; it is not followed")
-            }
+            Some(code) if code == libc::ELOOP => refused("is a symbolic link; it is not followed"),
             _ => refused("cannot be opened"),
         })?;
     let meta = file
@@ -1186,7 +1183,9 @@ mod tests {
                 .map(|i| SavedItem {
                     op: Op::Add,
                     id: format!("i{i}"),
-                    line: format!("- [i{i}] R | why: W | source: s | status: trial | helped: 0 | hurt: 0"),
+                    line: format!(
+                        "- [i{i}] R | why: W | source: s | status: trial | helped: 0 | hurt: 0"
+                    ),
                 })
                 .collect(),
             plan_digest: digest.into(),
@@ -1220,7 +1219,12 @@ mod tests {
 
     #[test]
     fn improve_apply_an_item_line_round_trips_through_the_saved_form() {
-        let item = item_of("i1", "Run the check first.", "A skipped check was claimed.", "failure:cargo");
+        let item = item_of(
+            "i1",
+            "Run the check first.",
+            "A skipped check was claimed.",
+            "failure:cargo",
+        );
         let back = saved_item(&saved_of(&item)).expect("the rendered line parses");
         assert_eq!(back, item);
         assert_eq!(back.line(), item.line(), "the same bytes again");
@@ -1256,10 +1260,14 @@ mod tests {
         let log = [log_of(today, "apply", "d1", &["docs/x.md"])];
         assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
         // Three proposals pass, four refuse, none refuses.
-        let three: Vec<_> = (0..3).map(|i| plan_of(&format!("a{i}.md"), "d1", 1, 12)).collect();
+        let three: Vec<_> = (0..3)
+            .map(|i| plan_of(&format!("a{i}.md"), "d1", 1, 12))
+            .collect();
         let added = vec![Some(1); 3];
         assert!(rate_limit_failures(&three, &added, &[], now).is_empty());
-        let four: Vec<_> = (0..4).map(|i| plan_of(&format!("a{i}.md"), "d1", 1, 12)).collect();
+        let four: Vec<_> = (0..4)
+            .map(|i| plan_of(&format!("a{i}.md"), "d1", 1, 12))
+            .collect();
         let added = vec![Some(1); 4];
         assert_eq!(
             reasons(&rate_limit_failures(&four, &added, &[], now)),
@@ -1302,9 +1310,13 @@ mod tests {
         let log = [log_of(now - 6 * 86_400, "revert", "x", &["a.md"])];
         assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
         // Twenty-four replays a day pass; the twenty-fifth refuses.
-        let log: Vec<_> = (0..24).map(|_| log_of(today, "apply", "d1", &["docs/x.md"])).collect();
+        let log: Vec<_> = (0..24)
+            .map(|_| log_of(today, "apply", "d1", &["docs/x.md"]))
+            .collect();
         assert!(rate_limit_failures(&plans, &added, &log, now).is_empty());
-        let log: Vec<_> = (0..25).map(|_| log_of(today, "apply", "d1", &["docs/x.md"])).collect();
+        let log: Vec<_> = (0..25)
+            .map(|_| log_of(today, "apply", "d1", &["docs/x.md"]))
+            .collect();
         assert_eq!(
             reasons(&rate_limit_failures(&plans, &added, &log, now)),
             vec![REPLAYS]
@@ -1335,10 +1347,7 @@ mod tests {
         );
         // The seven-day exemption of a replay covers that proposal's own target only: a
         // second proposal whose target six days ago held an apply still refuses.
-        let two = [
-            plan_of("a.md", "d1", 1, 12),
-            plan_of("b.md", "d2", 1, 12),
-        ];
+        let two = [plan_of("a.md", "d1", 1, 12), plan_of("b.md", "d2", 1, 12)];
         let added = [Some(1), Some(1)];
         let log = [
             log_of(now - 6 * 86_400, "apply", "d1", &["a.md"]),
@@ -1381,7 +1390,11 @@ mod tests {
         let (verified, lines) =
             verified_merge(&plan, &text, &rebuilt).expect("an honest plan verifies");
         assert_eq!(verified, merged);
-        assert_eq!(lines, merged.lines().count(), "the merged count is measured");
+        assert_eq!(
+            lines,
+            merged.lines().count(),
+            "the merged count is measured"
+        );
         // Merged bytes that are not the plan's new bytes are stale.
         plan.new_sha256 = "2".repeat(64);
         assert_eq!(
@@ -1409,13 +1422,8 @@ mod tests {
     fn improve_apply_the_recomputed_digest_binds_the_saved_items() {
         let items = vec![item_of("i1", "R", "W", "s")];
         let mut plan = plan_of("a.md", "", 1, 12);
-        plan.plan_digest = improve_plan::plan_digest(
-            "a.md",
-            &plan.old_sha256,
-            &plan.new_sha256,
-            "b",
-            &items,
-        );
+        plan.plan_digest =
+            improve_plan::plan_digest("a.md", &plan.old_sha256, &plan.new_sha256, "b", &items);
         assert!(
             digest_failure(&plan, Some("b"), &items).is_none(),
             "an honest plan binds its items"
