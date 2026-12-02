@@ -132,3 +132,44 @@ approval:
 
 - Q1: 저장해 둔 키 이름과, 각 이름이 연결된 프로젝트를 보여 주는 명령을 만들까요? 키 값은 절대 보여 주지 않아요. 예전 설계에서는 만들지 않는다고 정했기 때문에, 만들면 그 결정을 바꾸는 것이에요. → A: 만들기(추천안). 2026-12-02 리더 세션의 선택 질문. `SPEC-20261201-glm-key-modes` 의 Non-goal 과 D-9 를 뒤집어요.
 - Q2: 이 설계서(개정 1)를 승인할까요? → A: 승인(추천안). 2026-12-02 리더 세션의 선택 질문. 같은 답에서 리더가 기준 해석을 기록했어요: 카드 기준 1 의 "각 테스트가 고치기 전에 실패" 는 새 동작 테스트에 해당하고, 두 프로젝트 두 키 테스트는 고치기 전과 후 모두 통과하는 보존 확인이에요(D-7 과 같음). 그 테스트가 고치기 전에 실패하면 동작 결함이라 READY 에 적고 리더에게 알려요.
+
+## Result
+
+구현 head 는 브랜치 `spec/key-cli-usability-20261202` 의 `9db30461379cb408131d56c5e263ccd1f43b7531` 이에요. 커밋 여덟 개는 순서대로 승인된 SPEC, RED 테스트, 동작별 커밋 여섯 개(사용법 줄, 폴더 이동·이름 변경 경고, key-status 안내, 환경 변수가 건너뛰는 보관함 선택, key-list, keys 문서)예요.
+
+RED 는 소스 변경보다 먼저 커밋했고(`e5e008609a2dfe2f108d5f6cee1be1d21ba6c386`), 고치지 않은 베이스 바이너리 `8e76d66db5039030687c6bccf168c2879dabdb93` 에서 슬롯마다 테스트 하나씩 돌렸어요. EXPECTED_RED 일곱 개(a_bare_key_command_prints_its_own_usage_line, a_moved_project_folder_is_warned_in_key_which, the_launcher_notes_a_moved_project_folder, key_status_points_to_key_which_for_a_bound_project, key_which_names_the_vault_pick_the_variable_bypasses, key_list_names_the_stored_keys_and_their_projects, the_keys_docs_describe_the_key_commands)는 각각 새 동작 검사에서만 실패했고, 같은 실행에서 지금 동작의 고정들은 그대로 통과했어요. 보존 확인 two_projects_launch_with_their_own_named_keys 는 고치기 전 바이너리에서도 통과했어요(exit 0). 이건 AC-7 과 리더가 기록한 기준 해석이 예상한 대로예요. 이 테스트가 고치기 전에 실패했으면 동작 결함이라 READY 에 적고 리더에게 알렸을 거예요; 실패하지 않았어요.
+
+검증 기록이에요. AC-1..AC-9 의 `verify:` 명령을 전부 head `9db3046137` 에서 적힌 그대로, 각각 `moai heavy-slot-acquire --name agent-lazarus --` 안에서 돌렸어요. AC-1..AC-8 은 각각 exit 0, `1 test run: 1 passed` 이고 AC-9 의 전수 실행은 exit 0, `88 tests run: 88 passed, 3 skipped` 이에요. 건너뛴 3건은 설치된 claude 바이너리를 실행하는 기존 `#[ignore]` 테스트로, 이 대상들의 이전 실행에서도 매번 건너뛰었어요.
+
+새 가드 테스트 일곱 개의 뮤턴트예요.
+
+- guard-mutant: a_moved_project_folder_is_warned_in_key_which | the different-hex sibling condition of moved_folder_warning flipped (rest == hex to rest != hex) | exit 100
+- guard-mutant: the_launcher_notes_a_moved_project_folder | the shared-source condition of the launcher's moved-warning push flipped (== to !=) | exit 100
+- guard-mutant: key_list_names_the_stored_keys_and_their_projects | the unread_records.extend of list_names removed | exit 100
+- guard-mutant: key_which_names_the_vault_pick_the_variable_bypasses | the without_variable field insert of key-which removed | exit 100
+- guard-mutant: key_status_points_to_key_which_for_a_bound_project | the name and next field inserts of key-status removed | exit 100
+- guard-mutant: a_bare_key_command_prints_its_own_usage_line | the key.use arm of key_usage_message renamed so no arm matches | exit 100
+- guard-mutant: the_keys_docs_describe_the_key_commands | the key-list mention of the keys page mutated | exit 100
+
+뮤턴트는 매번 실행 뒤 `git checkout --` 로 되돌렸고, key-list 뮤턴트의 첫 형태는 컴파일되지 않아(E0282) 기록한 실행 전에 컴파일되는 뮤턴트로 다시 만들었어요.
+
+`cargo fmt --all -- --check` 과 `cargo clippy --offline --locked --all-targets -- -D warnings` 은 head 에서 exit 0 이에요. `moai trailer-check` 도 범위 전체에서 exit 0 이에요(커밋 여덟 개, 지적 없음).
+
+위험 경로는 키 테스트가 temp HOME 픽스처에 가짜 FAKE 값을 넣고 실제 바이너리를 통해서만 실행했어요. 실제 HOME 과 실제 보관함은 만지지 않았고, 어느 출력에도 키 값·길이·지문이 없었어요.
+
+설계와 다른 점과 남은 것이에요.
+
+- 폴더 이동 경고는 프로필이 프로젝트 이름을 정해 둘 때만 나와요. 프로필에 프로젝트 이름이 없는 저장소는 이름을 바꾸면 이름 부분도 같이 바뀌어 조용히 지나가요(Risks 절에 적었어요).
+- key-list 의 보관함이 없을 때의 빈 목록 분기에는 전용 테스트가 없어요. 분기는 코드에 있고, 그 가드는 앞선 테스트들이 다루는 named-read 검사들이에요.
+- 연결 기록을 읽을 수 없을 때 key-status 는 이 변경 전과 같은 답을 해요. 그 자리의 거절은 의도적으로 뺐고 `src/ops/key_status.rs` 의 `@cc:careful` 주석이 이유를 적어 두었어요.
+- 돌리지 않음: Windows·Linux, 전체 `cargo test`, 보관함이 아예 없을 때의 런처 노트.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met
+- AC-6: met
+- AC-7: met
+- AC-8: met
+- AC-9: met
