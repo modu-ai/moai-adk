@@ -1254,38 +1254,6 @@ fn no_rule_in_claude_md_assigns_a_per_session_target_dir() {
     assert!(!checked_in("CLAUDE.md").contains("CARGO_TARGET_DIR=/tmp/"));
 }
 
-#[test]
-fn the_lane_loop_contract_row_names_the_worktree_target() {
-    assert!(checked_in("docs/lane-loop-contract.md").contains(
-        "빌드 폴더는 worktree 안 `target/` 하나(`CARGO_TARGET_DIR` 지정 안 함, #2380 WT-2)"
-    ));
-}
-
-#[test]
-fn the_how_to_commands_set_no_target_dir() {
-    // Inside `sh` blocks only: prose that records a past measurement may name it.
-    for rel in [
-        "docs/protocol-v1.md",
-        "docs/message-test-isolation.md",
-        "docs/e2e-matrix.md",
-    ] {
-        let text = checked_in(rel);
-        let blocks: Vec<&str> = text
-            .split("```sh\n")
-            .skip(1)
-            .filter_map(|tail| tail.split_once("```"))
-            .map(|(block, _)| block)
-            .collect();
-        assert!(!blocks.is_empty(), "{rel}: no sh block");
-        for block in blocks {
-            let sets = block
-                .match_indices("CARGO_TARGET_DIR")
-                .any(|(at, name)| block[at + name.len()..].trim_start().starts_with('='));
-            assert!(!sets, "{rel}: {block}");
-        }
-    }
-}
-
 // SPEC-20261129-manifest-python-removal AC-2: the `manifest` item runs the check built from the
 // checked tree.
 

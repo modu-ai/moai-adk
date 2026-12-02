@@ -1,6 +1,6 @@
-//! SPEC-20261126-audit-reads-by-object-id: the audit contract and the lane rules say to read another
-//! head from the auditor's own worktree by object id, and no audit text under `skills/`, `agents/`
-//! or `docs/` holds a `cd` or a `git -C` that the baseline below does not cover.
+//! SPEC-20261126-audit-reads-by-object-id: the audit contract and the audit workflow say to read
+//! another head from the auditor's own worktree by object id, and no audit text under `skills/`
+//! or `agents/` holds a `cd` or a `git -C` that the baseline below does not cover.
 //!
 //! The texts are read from the checked-in tree and no process is started. The detector matches
 //! text only: it does not judge which worktree a command names.
@@ -14,7 +14,6 @@ use std::path::Path;
 const CLAUSE: &str = "never `cd` or `git -C` into a worktree that is not your own";
 
 const CONTRACT: &str = "skills/moai/references/audit.md";
-const LANE_RULES: &str = "docs/lane-rules.md";
 const WORKFLOW: &str = "skills/moai/workflows/audit.md";
 
 // Paths of texts that exist only inside these tests, spelled in two pieces so that the skill
@@ -24,9 +23,7 @@ const MADE_UP: &str = concat!("skills", "/x/zz-audit.md");
 const NOT_AN_AUDIT_TEXT: &str = concat!("skills", "/audit/zz.md");
 
 /// The rule files that are audit texts whatever their name.
-const NAMED: [&str; 5] = [
-    LANE_RULES,
-    "docs/leader-rules.md",
+const NAMED: [&str; 3] = [
     "skills/moai/references/flows/next-flow.md",
     "skills/moai/references/flows/team-messages.md",
     "skills/moai/references/internal/check-rules.md",
@@ -43,22 +40,6 @@ const BASELINE: &[Entry] = &[
     ("agents/audit.md", "`git -C <worktree>`", 1),
     ("agents/audit.md", "`git -C <worktree> rev-parse HEAD`", 2),
     ("agents/audit.md", "`git -C <worktree> status`", 2),
-    (
-        "docs/design-review/appendix/operations/audit_done.md",
-        "`git -C <자리> checkout -- <경로>`",
-        1,
-    ),
-    (
-        LANE_RULES,
-        "Never move into or out of a worktree with a shell `cd`, nor with a `cd <worktree> &&` command prefix.",
-        1,
-    ),
-    (
-        LANE_RULES,
-        "A worktree first entered by shell `cd` is finished as it is",
-        1,
-    ),
-    (LANE_RULES, CLAUSE, 1),
     (CONTRACT, CLAUSE, 1),
 ];
 
@@ -176,7 +157,7 @@ fn judge(texts: &BTreeMap<String, String>, baseline: &[Entry]) -> Vec<String> {
     problems
 }
 
-/// Whether a file under the three folders is an audit text: its name says so or the list names it.
+/// Whether a file under the folders is an audit text: its name says so or the list names it.
 fn is_audit_text(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.to_ascii_lowercase().contains("audit") || NAMED.contains(&path)
@@ -200,7 +181,7 @@ fn walk(folder: &Path, path: &str, out: &mut BTreeMap<String, String>) {
 /// The checked-in audit texts. The files that must be among them keep an empty walk from passing.
 fn audit_texts() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for folder in ["skills", "agents", "docs"] {
+    for folder in ["skills", "agents"] {
         walk(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join(folder),
             folder,
@@ -220,22 +201,14 @@ fn audit_texts() -> BTreeMap<String, String> {
 
 /// SPEC-20261126-audit-reads-by-object-id AC-1 (REQ-1, REQ-2)
 #[test]
-fn ac1_the_contract_and_the_lane_rules_say_to_read_another_head_by_object_id() {
-    // REQ-1 (revision 3): the contract line names the three commands, the argument forms are one
-    // line of the AUDIT workflow; the lane rules keep the forms on their one line.
+fn ac1_the_contract_and_the_workflow_say_to_read_another_head_by_object_id() {
+    // REQ-1 (revision 3): the contract line names the three commands and the argument forms are
+    // one line of the AUDIT workflow.
     let with_names = [
         "own worktree",
         "object id",
         "`git show`",
         "`git diff`",
-        "`git merge-tree`",
-        CLAUSE,
-    ];
-    let with_forms = [
-        "own worktree",
-        "object id",
-        "`git show <sha>:<path>`",
-        "`git diff <base> <head>`",
         "`git merge-tree`",
         CLAUSE,
     ];
@@ -248,7 +221,6 @@ fn ac1_the_contract_and_the_lane_rules_say_to_read_another_head_by_object_id() {
     let texts = audit_texts();
     let lacking: Vec<&str> = [
         (CONTRACT, &with_names[..]),
-        (LANE_RULES, &with_forms[..]),
         (WORKFLOW, &forms_only[..]),
     ]
     .into_iter()

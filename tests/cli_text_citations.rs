@@ -28,7 +28,7 @@ const PENDING: [&str; 12] = [
     "src/session.rs",
 ];
 
-/// The files this change cleaned; each has a section in the rationale document.
+/// The files this change cleaned.
 const CLEANED: [&str; 16] = [
     "src/claim.rs",
     "src/claim_verify.rs",
@@ -47,9 +47,6 @@ const CLEANED: [&str; 16] = [
     "src/worktree_include.rs",
     "src/worktree_report.rs",
 ];
-
-/// The rationale document, relative to the checkout.
-const RATIONALE: &str = "docs/cli-text-rationale.md";
 
 /// Names of moai-adk's own development scripts and repository, which a user does not have.
 const DEV_WORDS: [&str; 9] = [
@@ -442,20 +439,6 @@ fn scan_pending_list_only_shrinks() {
         assert!(
             !citations(&text.1).is_empty(),
             "`{path}` carries no citation any more: remove it from PENDING"
-        );
-    }
-}
-
-/// AC-2: the rationale document has one section per cleaned file, titled with its path.
-#[test]
-fn rationale_has_a_section_per_cleaned_file() {
-    let text = fs::read_to_string(root().join(RATIONALE))
-        .unwrap_or_else(|e| panic!("{RATIONALE} is missing: {e}"));
-    for path in CLEANED {
-        let heading = format!("## `{path}`");
-        assert!(
-            text.lines().any(|l| l.trim_end() == heading),
-            "{RATIONALE} has no section `{heading}`"
         );
     }
 }

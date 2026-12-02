@@ -653,7 +653,7 @@ fn work_is_picked_by_the_leading_word() {
 
 /// SPEC-20261127-waiting-card-lease REQ-3: the one sentence that tells a lane to renew its held
 /// card before it waits, and to renew rather than reclaim a lease of its own that ended. The WORK
-/// route and the lane rules carry it whole.
+/// route carries it whole.
 const WORK_RENEW_SENTENCE: &str = "Before you wait for the leader's answer or for another card's landing, run `moai card renew <card> --generation <g> --lease-secs 86400`; when your own lease has already ended, run the same command instead of `moai card reclaim`, which counts against the three-reclaim limit.";
 
 #[test]
@@ -662,13 +662,6 @@ fn work_renews_before_waiting() {
     assert!(
         work.contains(WORK_RENEW_SENTENCE),
         "work.md lacks {WORK_RENEW_SENTENCE:?}"
-    );
-    let lane_rules =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/lane-rules.md"))
-            .expect("docs/lane-rules.md");
-    assert!(
-        section(&lane_rules, "Blocks and limits").contains(WORK_RENEW_SENTENCE),
-        "the lane rules (Blocks and limits) lack the renew sentence"
     );
 }
 
@@ -2969,11 +2962,10 @@ fn worktree_entry_work_bans_name_and_exits_first() {
     );
 }
 
-/// AC-4 (REQ-7): the Claude Code row of the git safety reference and the worktree entry section
-/// of the lane rules name the absolute path and point to `work.md`; neither spells the create
-/// command again.
+/// AC-4 (REQ-7): the Claude Code row of the git safety reference names the absolute path and
+/// points to `work.md`; it does not spell the create command again.
 #[test]
-fn worktree_entry_other_files_point_to_work() {
+fn worktree_entry_git_safety_points_to_work() {
     let safety = read("references/internal/git-safety.md");
     let row = safety
         .lines()
@@ -2982,36 +2974,23 @@ fn worktree_entry_other_files_point_to_work() {
     for want in ["an absolute path", "`workflows/work.md`", "never by `name`"] {
         assert!(row.contains(want), "the Claude Code row lacks {want:?}");
     }
-    let lane_rules =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/lane-rules.md"))
-            .expect("docs/lane-rules.md");
-    let entry = section(&lane_rules, "Worktree entry and exit");
-    for want in ["an absolute path", "`skills/moai/workflows/work.md`"] {
-        assert!(
-            entry.contains(want),
-            "lane-rules.md worktree entry lacks {want:?}"
-        );
-    }
-    for (name, text) in [("git-safety.md", row), ("lane-rules.md", entry)] {
-        assert!(
-            !text.contains("git worktree add -b"),
-            "{name} spells the create command again"
-        );
-    }
+    assert!(
+        !row.contains("git worktree add -b"),
+        "git-safety.md spells the create command again"
+    );
 }
 
 /// The words every lane text says about how files are written.
 const FILE_TOOLS_FIRST: &str = "tracked files and in-scope files with the host's file tools (Write, Edit) from the first write, never with a shell heredoc, `sed -i` or a redirect";
 
-/// SPEC-20261126-file-tools-first AC-1, AC-2: the implementation agent, the documentation agent,
-/// the shell guard reference and the lane rules each hold the file-tools line.
+/// SPEC-20261126-file-tools-first AC-1, AC-2: the implementation agent, the documentation agent
+/// and the shell guard reference each hold the file-tools line.
 #[test]
-fn file_tools_first_line_stands_in_the_four_lane_texts() {
+fn file_tools_first_line_stands_in_the_three_lane_texts() {
     let missing: Vec<&str> = [
         "agents/impl.md",
         "agents/docs.md",
         "skills/moai/references/internal/shell-guards.md",
-        "docs/lane-rules.md",
     ]
     .into_iter()
     .filter(|rel| !repo_text(rel).contains(FILE_TOOLS_FIRST))
@@ -3025,14 +3004,13 @@ fn file_tools_first_line_stands_in_the_four_lane_texts() {
 /// The words the rule texts say about how a mutant is run.
 const MUTANTS_WITHOUT_A_SCRIPT: &str = "Run each mutant without a script: change the code with Edit, run the test with one command, and change the code back with Edit; never use a script that holds `git apply`, `git checkout` or `sed -i`.";
 
-/// SPEC-20261126-file-tools-first AC-4, AC-5: the implementation agent, the shell guard
-/// reference and the lane rules each hold the no-script mutant line.
+/// SPEC-20261126-file-tools-first AC-4, AC-5: the implementation agent and the shell guard
+/// reference each hold the no-script mutant line.
 #[test]
-fn mutants_without_a_script_line_stands_in_the_three_rule_texts() {
+fn mutants_without_a_script_line_stands_in_the_two_rule_texts() {
     let missing: Vec<&str> = [
         "agents/impl.md",
         "skills/moai/references/internal/shell-guards.md",
-        "docs/lane-rules.md",
     ]
     .into_iter()
     .filter(|rel| !repo_text(rel).contains(MUTANTS_WITHOUT_A_SCRIPT))
