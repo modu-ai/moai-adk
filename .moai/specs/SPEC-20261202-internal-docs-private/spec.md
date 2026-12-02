@@ -2,7 +2,7 @@
 id: SPEC-20261202-internal-docs-private
 title: "Keep internal development docs out of git; docs-site is the public docs"
 status: draft
-revision: 1
+revision: 2
 created: 2026-12-02
 ---
 
@@ -21,7 +21,7 @@ none: the change moves internal development documentation and one-off research i
 - No history rewrite: the 341 `docs/` files stay in past commits; only the tip stops tracking them.
 - No page moves into `docs-site`: its 100 content pages (en, ja, ko, zh) already hold the user-facing documentation. Restoring deep README links into `docs-site` belongs to the release-gate docs card.
 - No edit to `skills/moai/`: its `docs/later.md` wording names a per-project convention, not this repository's files.
-- No edit to the Python test files (user order 2026-11-25); their state is decided in D-5.
+- No replacement of the deleted Python checks with new checks: a later card re-homes any still-needed product check (the install-script test was already slated for a separate decision).
 - No edit to `src/help.rs` command examples (`docs/decisions/bundle.md` and friends are per-project example paths, not this repository's files).
 
 ## Requirements
@@ -39,7 +39,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-7: Every tracked file outside `tests/fixtures` shall hold no occurrence of the operator home path after this change.
 - REQ-8: The README files shall point every public-documentation reference away from `docs/`.
 - REQ-9: The runtime user-facing text shall name no `docs/` path of this repository after this change.
-- REQ-10: The Python test files shall stay byte-identical to their state before this change. · failure: none — a preservation rule has no failure step.
+- REQ-10: When this change lands, the tree shall hold none of the six Python test files that read a `docs/` file of this repository. · failure: none — a removal rule has no failure step.
 
 ## Acceptance
 
@@ -49,7 +49,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-4 (REQ-5, REQ-6): the reader gate over Rust files prints nothing. · verify: `git grep -c -E 'include_str!\("\.\./docs/|include_bytes!\("\.\./docs/|read_to_string\("docs/|read\("docs/|read_to_string\(root\.join\("docs/|fs::read\("docs/' -- '*.rs'`
 - AC-5 (REQ-7): the tree scan reports no `absolute_path` finding (`counts.absolute_path` is 0; it is 14 on the base, measured 2026-12-02). · verify: `moai check-tree .`
 - AC-6 (REQ-8, REQ-9): the README and runtime-text link gate prints nothing. · verify: `git grep -c -E '\]\(docs/|docs/troubleshooting\.md' -- README.md README.ko.md src/session.rs`
-- AC-7 (REQ-10): the Python test files are unchanged on the branch. · verify: `git diff --exit-code 52d04d830c118aca6ac1dee050a07ac850bbfe72 HEAD -- tests/host_matrix_test.py tests/install_script_test.py tests/release_rehearsal_test.py tests/oss_docs_test.py tests/space_applied_record_test.py tests/claude_statusline_wrapper_test.py tests/check_guard_test.py tests/check_pr_reaudit_test.py`
+- AC-7 (REQ-10): `git ls-files` prints nothing for the six Python test files of REQ-10. · verify: `git ls-files tests/host_matrix_test.py tests/install_script_test.py tests/release_rehearsal_test.py tests/oss_docs_test.py tests/space_applied_record_test.py tests/claude_statusline_wrapper_test.py`
 - AC-8: docs-site still builds. · verify: `npm --prefix docs-site run build`
 - AC-9 (REQ-1, REQ-3, REQ-5): the card receipt passes on the final head. · verify: `moai check affected --card 52d04d830c118aca6ac1dee050a07ac850bbfe72..HEAD`
 
@@ -59,7 +59,6 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 
 - write: `.gitignore`
 - write: `docs/` (index removal only)
-- write: `docs/later.md` (one local-only line)
 - write: `README.md`
 - write: `README.ko.md`
 - write: `.moai-cli/manifests/` (index removal of the private entries)
@@ -102,6 +101,12 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - write: `tests/fixtures/atlas/source_snapshot.json`
 - write: `tests/fixtures/atlas/corpus.json`
 - write: `tests/fixtures/atlas/suites.json`
+- write: `tests/host_matrix_test.py` (removed)
+- write: `tests/install_script_test.py` (removed)
+- write: `tests/release_rehearsal_test.py` (removed)
+- write: `tests/oss_docs_test.py` (removed)
+- write: `tests/space_applied_record_test.py` (removed)
+- write: `tests/claude_statusline_wrapper_test.py` (removed)
 - read-only: the leader checkout evidence folder `target/leader/hygiene/`
 - forbidden: rewriting the history of `docs/` (no filter, no rebase of published commits)
 
@@ -113,7 +118,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 4. Rewrite the README and README.ko links (REQ-8) and the `src/session.rs` runtime note (REQ-9).
 5. Repair the Rust readers per the measured list: convert reads to temporary-project fixtures where the point is behavior (fixture creators are unaffected by ignore rules), retire private-text assertions per REQ-6 with the reason in the Result; remove the two `include_str!`s (`src/heavy_slot.rs`, `src/main.rs`).
 6. Drop the stale `docs/` rows of `tests/fixtures/shipped_text_moai_cli/allow.tsv` and align the atlas fixtures with the untracked set.
-7. Add the D-5 record line to `docs/later.md` (local-only from now on).
+7. Delete the six Python test files of REQ-10 (`git rm`, no replacement, per D-5).
 8. Apply the user-typed CLAUDE.md sentences (they arrive in the lane window; see D-7).
 9. Run the AC gates, `cargo fmt`, `cargo clippy`, then `moai check affected --card` on the final head; write the READY note.
 
@@ -122,7 +127,8 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - Overlapping reservations: another open card holds `README.md`, a `docs-site` page and a SPEC folder; another holds `README.md`. Edits here may conflict at landing; the READY note names the order and the files.
 - The shipped-text scan and the state-folder scan read the tracked file set; stale allowlist rows fail loudly at step 9 and are fixed in step 6.
 - `moai check affected` maps `docs/**` paths from the areas table; the mapping still works because the files stay on disk.
-- Fresh clones lose `docs/` entirely: every Rust reader is repaired here; the Python tests keep a recorded gap (D-5) that shows as failures only on a fresh clone, never on a dev machine.
+- Deleting `tests/install_script_test.py` removes the install-script checks it carried alongside its docs reads; a release pull request runs fewer Python steps. A later card re-homes what is still needed.
+- Fresh clones lose `docs/` entirely: every Rust reader is repaired here, and the readers among the Python tests are deleted, so no test depends on an ignored file.
 
 ## Decisions
 
@@ -132,6 +138,6 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 | D-2 | `skills/moai` keeps its `docs/later.md` convention wording (3 lines); no change. | the lines name a per-project convention, not this repo's files | reword in a later card if the convention moves |
 | D-3 | Source comments may keep citing design docs under `docs/` (the files stay on the dev tree); only run-time and compile-time opens change. | the card fixes readers, not citations | reword citations in a later card |
 | D-4 | User-facing pages stay in `docs-site` (already there); the README loses its `docs/` links now and a later docs card restores deep links into the site. | user decision 2026-12-02 (docs-site is the public docs) | re-add links when the site holds the pages |
-| D-5 | The Python test files stay untouched (user order 2026-11-25: no Python written or run in this project); their reads of `docs/` files are recorded as a fresh-clone gap in `docs/later.md`. | user order 2026-11-25 | a later card rewrites them as Rust tests or retires them |
+| D-5 | The six Python test files that read internal docs files are deleted, not edited or kept (user selection "그 테스트를 지우기", 2026-12-02, relayed by the leader). The no-Python order stands: no Python is written or run by this change. | user decision 2026-12-02 | restore the files from git history |
 | D-6 | The operator home path is spelled in AC-5's verify with a character class (`/Users/g[o]os`) so the SPEC itself holds no operator path. | SPEC rule files refuse home paths (2026-12-01 lesson) | none needed |
 | D-7 | `CLAUDE.md` sentences are typed by the user in the lane window; the lane places exactly that text and commits it. The needed edits: the pointers to `docs/lane-rules.md`, `docs/leader-rules.md`, `docs/claude-md-rule-provenance.md`, `docs/decisions-2026-11-08.md`, `docs/later.md`, `docs/session-hub-research-2026-11-08.md`, `docs/agents-md-maintenance.md` (files stay on disk but leave the public tree), and the sentence that calls the integration branch a local branch (landings sync it to the origin). | CLAUDE.md changes only through a card whose write scope names it; the user types lane-window edits | the user re-edits CLAUDE.md |
