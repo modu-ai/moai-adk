@@ -6,7 +6,7 @@ revision: 2
 created: 2026-12-02
 parent: SPEC-20261201-force-push-line-continuation
 branch: spec/force-push-shell-keyword-20261202
-approval: {by: leader, at: 2026-12-02, basis: "user answers relayed by the leader in card note 12194 (AskUserQuestion, recorded by leader-moai-adk): 'if·while 묶음 12개 (추천)' for the reserved-word set, which is Interview Q1's default option and REQ-1 as written, and '승인 (추천)' for revision 1, as committed in 578280fc28; the note binds that head and this digest; quoted into this file by the lane that holds the card", digest: "sha256:e5212cf3fd6f6ffdda3c6c6e4c3ca254c480703204bac9128a0a2e3a871476e0"}
+approval: {by: leader, at: 2026-12-02, basis: "revision 2 (AC-1/AC-2 parenthetical answer descriptions only; requirements, tests and verify commands unchanged): user pick relayed by the leader in card note 12217 — '문서를 실측에 맞추고 재승인 (추천)', option 가 of card note 12215 — after the RED run measured the real dispatch answers; the approval target digest is recorded in card note 12219 and read from the revision-2 text commit 80d04b7b1b; revision 1 was approved in card note 12194 (the 12-word reserved-word set and the approval of revision 1, commit 578280fc28) and recorded in 5aaafa0ebe; quoted into this file by the lane that holds the card", digest: "sha256:077c205b26cab1c8d55e750ac8e5ffac2d69e5f3ce0da9b2c9f000e739a73e03"}
 ---
 
 # shell 예약어 뒤의 명령을 읽어서 훅이 몸통의 강제 푸시와 파괴 명령도 묻고 거절해요
