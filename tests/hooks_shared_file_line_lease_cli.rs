@@ -337,6 +337,11 @@ fn git_commit_refuses_shared_file_staged() {
 #[test]
 fn commit_wrapped_in_line_lease_is_allowed() {
     let w = World::new();
+    // The staged shared file the inner commit would take, staged as plain fixture git before
+    // the hook judgment: without it the inner `git commit` takes no path, and the judgment
+    // never reaches the wrapper's `--path` coverage this case is written for.
+    fs::write(w.project.join(SHARED), "pub struct Profile2;\n").unwrap();
+    git(&w.project, &["add", SHARED]);
     let command = format!(
         "moai card line-lease {} --generation 1 --path {SHARED} -- git commit -m test",
         w.card
@@ -346,14 +351,14 @@ fn commit_wrapped_in_line_lease_is_allowed() {
 }
 
 /// SPEC-20261202-shared-file-line-lease-guard AC-2 (REQ-1): a file the profile does not share
-/// (the card's own scope) stays allowed.
+/// (and no reservation covers) stays allowed.
 #[test]
 fn edit_non_shared_path_is_allowed() {
     let w = World::new();
     let (decision, reason) = w.answer(
         "Edit",
         json!({
-            "file_path": w.project.join("src/other.rs"),
+            "file_path": w.project.join("src/unrelated.rs"),
             "old_string": "pub struct Other;",
             "new_string": "pub struct Other2;",
         }),
