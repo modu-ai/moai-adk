@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261202-internal-docs-private
 title: "Keep internal development docs out of git; docs-site is the public docs"
-status: approved
-revision: 3
+status: draft
+revision: 4
 created: 2026-12-02
-approval: {by: user, at: 2026-12-02, basis: "개정 3 질문(Python 테스트 6개 중 3개는 Rust로 옮기고 3개는 이유를 적고 뺌, sh는 설치 스크립트 자체에만)에 대한 사용자 선택: 승인 (추천)", digest: "sha256:c5e4f4d48dbb6b576b0df039adf8420312ccb1ff2175038e6ee653d4413306c6"}
 ---
 
 # Keep internal development docs out of git; docs-site is the public docs
@@ -22,6 +21,7 @@ none: the change moves internal development documentation and one-off research i
 - Q1: docs/ 비공개 전환 방향과 내부 문서를 읽는 Python 테스트 처리는요? → A: 방향 "승인 (추천)", Python 테스트 "그 테스트를 지우기"(사용자 2026-12-02, 리더 세션 선택, 카드 결정 노트). 개정 2로 반영.
 - Q2: 지운 테스트의 검사는 어떻게 하나요? → A: "꼭 python으로 해야 하나? rust나 sh가 더 낫지 않나?"(사용자 2026-12-02, 개정 2 재질문에 대한 답) — 개정 3으로 반영: 지우되 지킬 검사는 이번 카드에서 Rust로, sh는 제품 스크립트에만.
 - Q3: 이 수정본으로 승인할까요? → A: "승인 (추천)"(사용자 2026-12-02, 개정 3 질문에 대한 답). 기록 전 digest 재출력으로 sha256:c5e4f4d48dbb6b576b0df039adf8420312ccb1ff2175038e6ee653d4413306c6 일치 확인. 개정 1·2 digest는 폐기.
+- Q4: 개정 4(구현 계획 측정이 드러낸 두 가지): 측정 결과 REQ-5가 요구하는 판독기 파일이 처음 적은 것보다 22개 더 있어 Scope의 write 목록을 실측 전체로 넓혔고, 검사기가 SPEC 안의 경로 형태 예시까지 세기 때문에 D-6에서 그 예시 문구를 뺐어요. REQ·AC 본문은 그대로예요. → A: 사용자 재승인 대기(2026-12-02, 리더가 짧게 물음).
 
 ## Non-goals
 
@@ -76,41 +76,45 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - write: `src/heavy_slot.rs`
 - write: `src/main.rs`
 - write: `src/session.rs`
+- write: `src/update_tidy.rs`
+- write: `src/versioning.rs`
 - write: `CLAUDE.md` (only the sentences the user types in the lane window; the lane never drafts them)
 - write: `tests/repo_claude_md.rs`
 - write: `tests/state_folder_mentions.rs`
-- write: `tests/card/followup_per_spec_rules.rs`
+- write: `tests/card/**` (the reader repairs under the card-test folder)
 - write: `tests/next_flow_skill_scan.rs`
 - write: `tests/launcher_retire_role_flags.rs`
 - write: `tests/launcher_role_flags.rs`
 - write: `tests/launcher_permissions_setting.rs`
+- write: `tests/launcher_settings_receipt.rs`
 - write: `tests/retired_host_words.rs`
-- write: `tests/leader_reclaim_guidance.rs`
+- write: `tests/leader_reclaim_guidance.rs` (removed whole)
 - write: `tests/self_check_script.rs`
-- write: `tests/e2e_host_fixture.rs`
-- write: `tests/card/release_suite.rs`
-- write: `tests/card/recurring_problems_rule.rs`
-- write: `tests/card/card_ready_leftovers_cli.rs`
-- write: `tests/troubleshooting_doc.rs`
+- write: `tests/troubleshooting_doc.rs` (removed whole)
+- write: `tests/rule_history_guard.rs` (removed whole)
 - write: `tests/sync_marker_form.rs`
 - write: `tests/skill_references_scan.rs`
-- write: `tests/rule_history_guard.rs`
 - write: `tests/repo_small_mismatches.rs`
 - write: `tests/product_cli.rs`
 - write: `tests/audit_reads_by_object_id.rs`
 - write: `tests/manifest_merge_driver_cli.rs`
 - write: `tests/integration_guard_install.rs`
 - write: `tests/integration_guard_repoint.rs`
-- write: `tests/hook_dispatch_cli.rs`
 - write: `tests/lane_next_rules.rs`
+- write: `tests/lane_run_cli.rs`
 - write: `tests/cli_text_citations.rs`
-- write: `tests/agent_defs_package.rs`
-- write: `tests/archive_privacy_suite.rs`
-- write: `tests/profile_apply_engine.rs`
+- write: `tests/go_state_classes_cli.rs`
+- write: `tests/project_layer_follow_ups.rs`
+- write: `tests/sdd_guidance.rs`
+- write: `tests/statusline_numbers_only.rs`
+- write: `tests/shipped_text_never_runs_moai_cli.rs`
+- write: `tests/check_affected_modes_cli.rs`
+- write: `tests/improve_note_cli.rs`
+- write: `tests/improve_plan_cli.rs`
+- write: `tests/bundle_body_cli.rs`
+- write: `tests/bundle_build_cli.rs`
+- write: `tests/bundle_verify_cli.rs`
 - write: `tests/fixtures/shipped_text_moai_cli/allow.tsv`
-- write: `tests/fixtures/atlas/source_snapshot.json`
-- write: `tests/fixtures/atlas/corpus.json`
-- write: `tests/fixtures/atlas/suites.json`
 - write: `tests/host_matrix_test.py` (removed)
 - write: `tests/install_script_test.py` (removed)
 - write: `tests/release_rehearsal_test.py` (removed)
@@ -120,7 +124,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - write: `tests/install_script_cli.rs` (new, the Rust port)
 - write: `tests/statusline_wrapper_cli.rs` (new, the Rust port)
 - write: `tests/docs_scans.rs` (new, the Rust port)
-- write: `tests/repo_scans_table.rs` (rows that name the removed files)
+- write: `tests/repo_scans_table.rs` (rows that name the removed files, and the completeness rows for the new files)
 - line-lease: `tools/repo_scans.json` (the `design-review-fixes` rule is removed through `card line-lease`, never a card scope)
 - read-only: the leader checkout evidence folder `target/leader/hygiene/`
 - forbidden: rewriting the history of `docs/` (no filter, no rebase of published commits)
@@ -128,7 +132,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 ## Plan
 
 1. Commit this SPEC on the branch first; widen the card scope to the write list above.
-2. Untrack: `git rm --cached` the 341 `docs/` files and the 14 private manifest entries; add the REQ-3 rules to `.gitignore`.
+2. Untrack: `git rm --cached` the 341 `docs/` files and the 15 private manifest entries; add the REQ-3 rules to `.gitignore`.
 3. Scrub the operator home path from the 13 `.moai/specs` files (replace the home prefix with `~`, record each file in the Result).
 4. Rewrite the README and README.ko links (REQ-8) and the `src/session.rs` runtime note (REQ-9).
 5. Repair the Rust readers per the measured list: convert reads to temporary-project fixtures where the point is behavior (fixture creators are unaffected by ignore rules), retire private-text assertions per REQ-6 with the reason in the Result; remove the two `include_str!`s (`src/heavy_slot.rs`, `src/main.rs`).
@@ -156,7 +160,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 | D-3 | Source comments may keep citing design docs under `docs/` (the files stay on the dev tree); only run-time and compile-time opens change. | the card fixes readers, not citations | reword citations in a later card |
 | D-4 | User-facing pages stay in `docs-site` (already there); the README loses its `docs/` links now and a later docs card restores deep links into the site. | user decision 2026-12-02 (docs-site is the public docs) | re-add links when the site holds the pages |
 | D-5 | The six Python test files are deleted, and the checks still worth keeping are re-homed as Rust tests in this change (user selection "그 테스트를 지우기", then, on the revision-2 re-ask, "꼭 python으로 해야 하나? rust나 sh가 더 낫지 않나?", 2026-12-02, relayed by the leader). Tests follow the Rust-only rule; `sh` is only ever the product script under test (`install.sh`), never a test language. The no-Python order stands: no Python is written or run by this change. | user decisions 2026-12-02 | restore the files from git history; the Rust ports stay as the checks of record |
-| D-6 | The operator home path is spelled in AC-5's verify with a character class (`/Users/g[o]os`) so the SPEC itself holds no operator path. | SPEC rule files refuse home paths (2026-12-01 lesson) | none needed |
+| D-6 | This SPEC holds no operator home path anywhere: the AC-5 gate is the product's own tree scan (`moai check-tree .`), whose verify line names no path, and earlier revisions' character-class spelling is gone because the scan counts it too. | SPEC rule files refuse home paths (2026-12-01 lesson); the tree scan measured the character-class form as a hit, 2026-12-02 | none needed |
 | D-7 | `CLAUDE.md` sentences are typed by the user in the lane window; the lane places exactly that text and commits it. The needed edits: the pointers to `docs/lane-rules.md`, `docs/leader-rules.md`, `docs/claude-md-rule-provenance.md`, `docs/decisions-2026-11-08.md`, `docs/later.md`, `docs/session-hub-research-2026-11-08.md`, `docs/agents-md-maintenance.md` (files stay on disk but leave the public tree), and the sentence that calls the integration branch a local branch (landings sync it to the origin). | CLAUDE.md changes only through a card whose write scope names it; the user types lane-window edits | the user re-edits CLAUDE.md |
 | D-8 | Per-file verdict for the six Python test files (the user's "Rust로 옮김 / 이유 적고 뺌" split): `tests/install_script_test.py` → port the non-interactive install.sh surface to `tests/install_script_cli.rs` (release picking from feed and REST list, draft and pre-release skips, HeadVer channels and pinning, archive layout with version folders, hard links and command links, checksum verification, second-run no-write, language flag/env/locale recording and refusals, `--help` and HeadVer wording, platform detection with a fake `uname`, `sh -n` parse, shellcheck when installed); the pty menu, `curl \| sh` terminal runs, `install.ps1` and the real-binary end-to-end are not ported here. `tests/claude_statusline_wrapper_test.py` → port the wrapper lookup chain and stdin byte passthrough (38 checks, fake HOME names with metacharacters) to `tests/statusline_wrapper_cli.rs`; the one check that reads the design document's text is dropped (its subject goes private). `tests/oss_docs_test.py` → port the public-file hygiene checks (secret shapes, personal absolute paths, e-mail addresses, internal operation records, allow-listed query URLs, relative links resolving, byte-identical Apache-2.0 LICENSE, HOLD placeholders) to `tests/docs_scans.rs`; the `docs/llms.txt` entry is dropped (goes private). `tests/host_matrix_test.py` → dropped: its subject `docs/host-support-matrix.md` leaves the public tree, and REQ-5 forbids a public-repo test opening it; the matrix returns as a public docs-site page later and is checked then. `tests/release_rehearsal_test.py` → dropped: its subject `docs/release-rehearsal-2026-11-12.md` goes private. `tests/space_applied_record_test.py` → dropped: its subjects `docs/design-review/applied.md` and `pages.tsv` go private; the scan-registry rule `design-review-fixes` is removed with it in the same change. | user decision 2026-12-02 (revision 3 direction) + this session's file reads, 2026-12-02 | the dropped checks come back when their subjects become public again; the deferred installer surfaces return with the finish program's slices |
 | D-9 | The three port files reuse the replacement paths the rust-only-finish program's inventory (`SPEC-20261121-rust-only-inventory`) already names for these files (`install_script_cli.rs`, `statusline_wrapper_cli.rs`, `docs_scans.rs`), so its later slices extend the same files instead of forking them; the surfaces this SPEC defers stay on that program's list, and the files it planned to drop elsewhere are not re-created here. | coordination with `SPEC-20261125-rust-only-finish`, whose submitted head touches none of the six files (checked 2026-12-02) | none needed; the inventory rows update when that program resumes |
