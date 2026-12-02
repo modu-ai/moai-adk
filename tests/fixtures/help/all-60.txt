@@ -272,6 +272,9 @@ Keys
   key-which                        Say which glm key a
                                    launch from this folder
                                    uses
+  key-list                         List the stored named glm
+                                   keys and their bound
+                                   projects
   key-helper                       Print the stored provider
                                    key for Claude Code
   key-import-plan                  Preview importing an old

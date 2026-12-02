@@ -1074,6 +1074,78 @@ fn with_name(mut answer: Value, scope: &Scope) -> Value {
     answer
 }
 
+/// `key-list` (REQ-10 of SPEC-20261202-key-cli-usability): every stored named glm key by name,
+/// with its entry state and the project folders whose binding records name it. The enumeration
+/// reads the vault's folder names only — no entry is opened to list them — and the state of
+/// each name is the [`status`] answer. A binding record that cannot be read is reported in
+/// `unread_records` and skips nothing (REQ-11). An absent vault answers an empty list.
+// @cc:careful a record naming a key with no stored folder is listed through no entry of its
+// own (SPEC-20261202-key-cli-usability D-4): only the bound-projects data of a listed name
+// shows it, like `key-remove --name` and `key-which` already do.
+pub fn list_names(home: &Path, provider: &str) -> Result<Value> {
+    check_named_provider(provider)?;
+    // The named grade of the state-folder rule, the one the other named reads run (REQ-11): a
+    // state folder that is a link or writable by other users is refused before anything is
+    // listed.
+    check_state_folder(home, true).map_err(refusal)?;
+    let vault = vault_dir(home);
+    if !check_dir(home, &vault).map_err(refusal)? {
+        // Absent vault: nothing is stored, so nothing is listed.
+        return Ok(json!({
+            "provider": provider,
+            "keys": [],
+            "unread_records": [],
+            "value_shown": false,
+        }));
+    }
+    let unlisted = || {
+        refusal(Blocked::new(
+            "key_file_unsafe",
+            format!("{} cannot be listed", vault.display()),
+            "check the permissions of the vault folder",
+        ))
+    };
+    let mut names: Vec<String> = Vec::new();
+    for item in fs::read_dir(&vault).map_err(|_| unlisted())? {
+        let folder = item
+            .map_err(|_| unlisted())?
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
+        if let Some(name) = folder.strip_prefix(NAMED_PREFIX) {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    let mut keys = Vec::new();
+    let mut unread_records = Vec::new();
+    for name in &names {
+        let mut entry = status(
+            home,
+            &Scope::Named(format!("{NAMED_PREFIX}{name}")),
+            provider,
+        )?;
+        // A project folder that is a link or open to other users is refused here; a record
+        // that cannot be read is reported, never skipped (REQ-11).
+        let (projects, records) = bound_projects(home, name).map_err(refusal)?;
+        entry["bound_projects"] = json!(projects);
+        unread_records.extend(records);
+        keys.push(entry);
+    }
+    // Two names report the same unread record's folder once each; one line in the answer.
+    unread_records.sort();
+    unread_records.dedup();
+    // @cc:careful every entry keeps the `status` shape with `name` at its top level and its
+    // bound folders in `bound_projects`: the key-list tests find an entry by a recursive search
+    // for its `name` and read `entry` and the folder names from that one object.
+    Ok(json!({
+        "provider": provider,
+        "keys": keys,
+        "unread_records": unread_records,
+        "value_shown": false,
+    }))
+}
+
 /// Reads the value for `key-set` from `input`: at most [`VALUE_FILE_MAX`] bytes, one usable
 /// value of at most [`VALUE_MAX`] bytes. The caller refuses an interactive terminal first.
 pub fn read_value(mut input: impl Read) -> Result<String> {

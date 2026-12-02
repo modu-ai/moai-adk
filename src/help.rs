@@ -164,6 +164,7 @@ pub const GROUPS: &[Group] = &[
             ("key-remove", true),
             ("key-use", true),
             ("key-which", true),
+            ("key-list", true),
             ("key-helper", false),
             ("key-import-plan", true),
             ("key-import-apply", true),
@@ -511,6 +512,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("key-remove", &["key-remove glm"]),
     ("key-use", &["key-use glm work", "key-use glm --clear"]),
     ("key-which", &["key-which glm"]),
+    ("key-list", &["key-list glm"]),
     ("key-helper", &["key-helper glm"]),
     ("key-import-plan", &["key-import-plan glm", "key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
@@ -1034,6 +1036,7 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-remove", "금고에서 공급자 키 지우기"),
     ("key-use", "이 프로젝트가 쓸 이름 있는 glm 키 고르기"),
     ("key-which", "이 폴더에서 쓰일 glm 키 확인"),
+    ("key-list", "저장한 glm 키 이름과 연결 프로젝트 보기"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
     ("key-import-apply", "미리 본 옛 키 파일 가져오기"),
     (
@@ -1816,6 +1819,12 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
         "여기서 `moai glm` 이 어느 출처의 키를 쓰는지(이름 있는 키면 그 이름까지), 또는 왜 \
          멈추는지 알려 줘요. 키는 절대 보이지 않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` \
          변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목이에요.",
+    ),
+    (
+        "key-list",
+        "금고에 저장한 이름 있는 glm 키의 이름과 항목 상태, 각 이름에 연결된 프로젝트 폴더를 \
+         보여 줘요. 읽을 수 없는 연결 기록은 건너뛰지 않고 알려 줘요. 키 값과 길이, 지문은 \
+         절대 보이지 않아요. glm 만 도와요.",
     ),
     (
         "key-helper",
