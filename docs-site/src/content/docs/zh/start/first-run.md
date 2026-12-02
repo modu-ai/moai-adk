@@ -13,12 +13,12 @@ flowchart TB
     install["安装 moai 二进制<br/>一行脚本（源码构建见 CONTRIBUTING）"] --> update["moai update<br/>安装技能和代理"]
     update --> cc["在项目文件夹里运行 moai cc<br/>启动一个 Claude Code 会话"]
     cc --> project["/moai project<br/>检测、访谈、写入 profile"]
-    project --> request["第一个请求<br/>用自己的话输入 /moai"]
+    project --> request["第一个请求<br/>在 Claude Code 对话框输入 /moai <请求>"]
 ```
 
 ## 1. `moai update`
 
-`moai update` 把 `moai` 技能（Claude Code 为运行工作流而加载的指令包）和基础代理（工作流把各个步骤交给它们处理的辅助会话）安装到它找到的 Claude Code 中。它会先展示要写入的内容，然后询问；只有你确认后才会写入。只有当技能尚未安装时，安装器才会把这一步打印为你的下一步 — 已经装好的机器会直接跳到启动会话。装好之后，你启动的每个会话背后都是同一套工作流文本。
+`moai update` 把 `moai` 技能（Claude Code 为运行工作流而加载的指令包）和基础代理（工作流把各个步骤交给它们处理的辅助会话）安装到它找到的 Claude Code 中。它会先展示要写入的内容，然后询问；只有你确认后才会写入 — 现有的设置和数据保持不变，更新写入的内容之后也可以用 [更新](/zh/setup/update/) 中的恢复命令撤销。只有当技能尚未安装时，安装器才会把这一步打印为你的下一步 — 已经装好的机器会直接跳到启动会话。装好之后，你启动的每个会话背后都是同一套工作流文本。
 
 ## 2. 在项目文件夹里运行 `moai cc`
 
@@ -36,7 +36,7 @@ moai cc
 
 ## 第一个请求
 
-设置完成后，用自然语言提出第一个请求：输入 `/moai`，后面用自己的话写请求 — 例如 `/moai read this project and summarize how the retry logic works`。MoAI 会选出与请求匹配的**路由**（MoAI 对每一类请求所遵循的命名模式）— READ、PLAN、RUN、AUDIT、SYNC、PROJECT、UPDATE、WORK 或 LEADER — 并运行它；路由名永远不需要你自己输入。路由的辅助代理逐个阶段完成工作，会话带着证据汇报：运行过哪些命令、结果如何。
+设置完成后，提出第一个请求：在 Claude Code 对话框中输入 `/moai <请求>` — 请求用自己的话写即可。例如 `/moai read this project and summarize how the retry logic works`。MoAI 会选出与请求匹配的**路由**（MoAI 对每一类请求所遵循的命名模式）— READ、PLAN、RUN、AUDIT、SYNC、PROJECT、UPDATE、AGENT 或 LEADER — 并运行它；路由名永远不需要你自己输入。路由的辅助代理逐个阶段完成工作，会话带着证据汇报：运行过哪些命令、结果如何。
 
 ## 接下来读什么
 

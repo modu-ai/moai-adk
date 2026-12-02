@@ -12,12 +12,12 @@ flowchart TB
     install["Install the moai binary<br/>one-line script (from source: CONTRIBUTING)"] --> update["moai update<br/>installs the skill and agents"]
     update --> cc["moai cc in a project folder<br/>starts a Claude Code session"]
     cc --> project["/moai project<br/>detect, interview, write the profile"]
-    project --> request["First request<br/>/moai in your own words"]
+    project --> request["First request<br/>/moai <request> in the Claude Code chat"]
 ```
 
 ## 1. `moai update`
 
-`moai update` installs the `moai` skill (the instruction package Claude Code loads so it can run the workflow) and the base agents (the helper sessions the workflow hands its steps to) into the Claude Code it finds. It shows what it writes, then asks; only a yes writes. The installer prints this step as your next one only when the skill is not installed yet — a machine that already has it skips straight to starting a session. Once it is installed, every session you start has the same workflow text behind it.
+`moai update` installs the `moai` skill (the instruction package Claude Code loads so it can run the workflow) and the base agents (the helper sessions the workflow hands its steps to) into the Claude Code it finds. It shows what it writes, then asks; only a yes writes — your existing settings and data stay in place, and what the update did write can be reverted afterwards with the recovery commands on [Update](/setup/update/). The installer prints this step as your next one only when the skill is not installed yet — a machine that already has it skips straight to starting a session. Once it is installed, every session you start has the same workflow text behind it.
 
 ## 2. `moai cc` in a project folder
 
@@ -35,7 +35,7 @@ Type `/moai project` as the first message. MoAI detects the project's facts — 
 
 ## The first request
 
-After setup, make your first request in natural language: type `/moai` followed by the request in your own words — for example `/moai read this project and summarize how the retry logic works`. MoAI picks the **route** (the named pattern MoAI follows for one kind of request) that matches the request — READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, WORK or LEADER — and runs it; you never type a route word yourself. The route's helper agents do the work one stage at a time, and the session reports back with the evidence: the commands that ran and their results.
+After setup, make your first request: in the Claude Code chat, type `/moai <request>` — the request in your own words, for example `/moai read this project and summarize how the retry logic works`. MoAI picks the **route** (the named pattern MoAI follows for one kind of request) that matches the request — READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, AGENT or LEADER — and runs it; you never type a route word yourself. The route's helper agents do the work one stage at a time, and the session reports back with the evidence: the commands that ran and their results.
 
 ## What to read next
 
