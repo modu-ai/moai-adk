@@ -416,11 +416,13 @@ fn apply_needs_digest_permission_and_pick_and_writes_the_ledger_line() {
     for missing in ["--plan-digest", "--permission-reference", "--picked"] {
         let before = w.home.snapshot();
         let out = match missing {
-            "--plan-digest" => w.apply_partial(None, Some(PERM), Some("apply"), &[p.clone()]),
-            "--permission-reference" => {
-                w.apply_partial(Some(&digest), None, Some("apply"), &[p.clone()])
+            "--plan-digest" => {
+                w.apply_partial(None, Some(PERM), Some("apply"), std::slice::from_ref(&p))
             }
-            _ => w.apply_partial(Some(&digest), Some(PERM), None, &[p.clone()]),
+            "--permission-reference" => {
+                w.apply_partial(Some(&digest), None, Some("apply"), std::slice::from_ref(&p))
+            }
+            _ => w.apply_partial(Some(&digest), Some(PERM), None, std::slice::from_ref(&p)),
         };
         refusal(&out);
         assert_eq!(
@@ -497,7 +499,7 @@ fn a_stale_digest_or_drifted_target_refuses_and_writes_nothing() {
 
     // A --plan-digest that is not the plan's own digest is stale.
     let before = w.home.snapshot();
-    let (_, message, reasons) = refusal(&w.apply(&sha(b"another plan"), &[p.clone()]));
+    let (_, message, reasons) = refusal(&w.apply(&sha(b"another plan"), std::slice::from_ref(&p)));
     assert!(reasons.contains(&"stale_plan".to_string()), "{message}");
     assert_eq!(w.home.snapshot(), before, "a stale digest writes nothing");
 
@@ -568,8 +570,8 @@ fn revert_restores_receipt_bytes_and_skips_a_human_edited_file() {
         let rel = e["path"].as_str().unwrap();
         if let Ok(bytes) = std::fs::read(w.receipts().join(format!("{receipt}.before")).join(rel)) {
             assert_eq!(
-                sha(&bytes),
                 e["before_sha256"].as_str().unwrap(),
+                format!("sha256:{}", sha(&bytes)),
                 "{rel}: the kept before bytes match their digest"
             );
         }

@@ -47,8 +47,8 @@ const TEXT_CHARS: usize = 200;
 const SOURCE_CHARS: usize = 120;
 const ID_CHARS: usize = 40;
 /// The managed block of the lessons (`src/agents.rs` writes the same marker form).
-const BEGIN: &str = "<!-- moai:managed:begin id=moai-lessons -->";
-const END: &str = "<!-- moai:managed:end id=moai-lessons -->";
+pub(crate) const BEGIN: &str = "<!-- moai:managed:begin id=moai-lessons -->";
+pub(crate) const END: &str = "<!-- moai:managed:end id=moai-lessons -->";
 /// The manifest sections a grade A target may carry (host `claude` only, SPEC D10).
 const SECTION_SKILL: &str = "generation:project-skill:claude:";
 const SECTION_AGENT: &str = "generation:native-role:claude:";
@@ -78,7 +78,7 @@ fn fail(reason: &'static str, detail: &str) -> Failure {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Op {
+pub(crate) enum Op {
     Add,
     Replace,
     Retire,
@@ -96,17 +96,17 @@ impl Op {
 
 /// One item of a proposal, checked for its shape.
 #[derive(Debug, Clone, PartialEq)]
-struct Item {
-    op: Op,
-    id: String,
-    rule: String,
-    reason: String,
-    source: Vec<String>,
+pub(crate) struct Item {
+    pub(crate) op: Op,
+    pub(crate) id: String,
+    pub(crate) rule: String,
+    pub(crate) reason: String,
+    pub(crate) source: Vec<String>,
 }
 
 impl Item {
     /// The line the item is in the managed block (the form the operations document fixes).
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         format!(
             "- [{}] {} | why: {} | source: {} | status: trial | helped: 0 | hurt: 0",
             self.id,
@@ -627,7 +627,7 @@ fn unquote(v: &str) -> String {
 }
 
 #[derive(Debug, PartialEq)]
-enum Merge {
+pub(crate) enum Merge {
     /// The block markers are not one begin and one end in that order.
     Markers,
     /// An item cannot be applied (the reason is a line that repeats no item text).
@@ -644,8 +644,10 @@ fn item_prefix(id: &str) -> String {
 
 /// The text with the items merged by id inside the block `moai-lessons`: `add` goes last in the
 /// block, `replace` keeps its place, `retire` removes a `trial` item. Without a block `add` makes
-/// one at the end of the file. Every byte outside the block stays as it was.
-fn merge(text: &str, items: &[Item]) -> Result<String, Merge> {
+/// one at the end of the file. Every byte outside the block stays as it was. Shared with
+/// `improve-apply`, which runs it over the file as it is now with a saved plan's items and
+/// compares the merged digest with the plan's (`improve-apply` carries its own items).
+pub(crate) fn merge(text: &str, items: &[Item]) -> Result<String, Merge> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let begins: Vec<usize> = (0..lines.len())
         .filter(|&i| marker_line(lines[i], BEGIN))
@@ -706,7 +708,7 @@ fn merge(text: &str, items: &[Item]) -> Result<String, Merge> {
 }
 
 /// The line budget of a target by its place: skills 500 lines, agent files 200.
-fn budget_for(rel: &str) -> usize {
+pub(crate) fn budget_for(rel: &str) -> usize {
     if rel.starts_with(".claude/skills/") {
         SKILL_LINES
     } else {
@@ -716,7 +718,7 @@ fn budget_for(rel: &str) -> usize {
 
 /// N lines pass and N+1 do not. The lines are those of the new bytes, so a proposal that retires
 /// one trial item and adds one is judged at the length it leaves.
-fn within_budget(lines: usize, budget: usize) -> bool {
+pub(crate) fn within_budget(lines: usize, budget: usize) -> bool {
     lines <= budget
 }
 
