@@ -11,8 +11,14 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The two scripts the switch step knows: the preserved copy of the earlier script.
-const V1: &[u8] = include_bytes!("../.moai/specs/SPEC-20261119-switch-script-v2/preview/moai.v1");
+/// The script the switch step knows: the preserved copy of the earlier script, read when the test
+/// runs so that no state folder name is spelled here.
+fn known_script() -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(MOAI_DIR)
+        .join("specs/SPEC-20261119-switch-script-v2/preview/moai.v1");
+    fs::read(path).unwrap()
+}
 
 /// The variable names a probed program may see: the two the probe sets, and the ones a shell adds.
 const ALLOWED_NAMES: [&str; 5] = ["HOME", "PATH", "PWD", "SHLVL", "_"];
@@ -239,7 +245,7 @@ fn a_found_program_gets_a_home_of_its_own_from_every_probe() {
     let state = moai_cli::home_root::path(&w.home);
     let old = state.join("path").join("moai");
     fs::create_dir_all(old.parent().unwrap()).unwrap();
-    fs::write(&old, V1).unwrap();
+    fs::write(&old, known_script()).unwrap();
     fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
     let launcher = state.join("versions/a/bin/moai");
     program(&w, &launcher);
