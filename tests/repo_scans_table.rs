@@ -754,6 +754,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds",
     ),
     (
+        "tests/claude_code_cli.rs",
+        &[".moai-cli/project.yaml"],
+        "writes the profile into the temporary project it builds for language-setup",
+    ),
+    (
         "tests/code_atlas_reference.rs",
         &["src/lib.rs"],
         "`fs::write` into the temporary project it builds",
