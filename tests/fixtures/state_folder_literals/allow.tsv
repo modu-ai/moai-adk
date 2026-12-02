@@ -63,6 +63,7 @@ tests/card/goal_cli.rs	0	4
 tests/card/handoff_cli.rs	1	0
 tests/card/journal_lock_busy_cli.rs	3	0
 tests/card/ledger_cli.rs	0	3
+tests/card/ledger_export_cli.rs	0	1
 tests/card/ledger_folders.rs	0	5
 tests/card/ledger_import.rs	0	1
 tests/card/ledger_lease_yield.rs	0	1
