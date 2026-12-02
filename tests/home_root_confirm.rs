@@ -727,3 +727,78 @@ fn the_help_says_what_the_confirmation_is() {
         }
     }
 }
+
+/// Switches the project `demo` into the home layout the way a verified layout apply leaves it: the
+/// pointer file that makes the resolvers of the applies read their stores below HOME.
+fn switch_layout(tree: &Tree) -> PathBuf {
+    let dir = tree
+        .home
+        .join(moai_cli::state_root::dir(&tree.home))
+        .join("projects/demo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("layout.json"), b"{}").unwrap();
+    dir
+}
+
+/// SPEC-20261202-home-root-apply-confirm REQ-1, REQ-2 and D-4 (audit of C-667): a revert in a
+/// project whose layout is switched into HOME asks about every HOME file it writes, or writes none.
+#[test]
+fn a_switched_project_reverts_without_a_write_below_home() {
+    for pick in [false, true] {
+        let tree = Tree::new();
+        tree.folder("home/.claude");
+        let project = tree.folder("home/work/project");
+        let id = if pick {
+            pick_receipt(&tree, &project)
+        } else {
+            // The switch names the project through its profile, so the profile is on disk first.
+            tree.settle(&project_call(&tree, &project));
+            let call = revert_call(&tree, &project);
+            let at = call.args.iter().position(|a| a == "--receipt").unwrap();
+            call.args[at + 1].clone()
+        };
+        let state = switch_layout(&tree);
+        // The control: the switch is live in this fixture, because an apply of the same project
+        // lists its receipt below HOME and asks.
+        let apply = tree.run(&project_call(&tree, &project), None);
+        assert_eq!(apply.kind(), "blocked", "pick={pick}: {}", apply.body);
+        assert!(
+            apply.message().contains("<receipt>"),
+            "pick={pick}: the apply lists no receipt: {}",
+            apply.body
+        );
+        let before = tree.snapshot();
+        let answer = tree.run(&revert_of(project.to_str().unwrap(), &id), None);
+        let changed = tree.changed_since(&before);
+        // The snapshot names paths from the tree; HOME is its `home` folder.
+        let state_folder = Path::new("home").join(moai_cli::state_root::dir(&tree.home));
+        let below_home: Vec<_> = changed
+            .iter()
+            .filter(|p| Path::new(p).starts_with(&state_folder))
+            .collect();
+        // Nothing the revert writes lies in HOME, so it asks nothing and writes none there.
+        assert!(answer.success, "pick={pick}: {}", answer.body);
+        assert!(
+            below_home.is_empty(),
+            "pick={pick}: a revert that asked nothing wrote below HOME: {below_home:?}"
+        );
+        // Its receipt is the one beside the project, now marked as reverted.
+        let receipt = project
+            .join(moai_cli::state_root::dir(&project))
+            .join("receipts")
+            .join(&id)
+            .join("receipt.json");
+        let saved: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        assert!(
+            saved["status"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("reverted")),
+            "pick={pick}: {saved}"
+        );
+        assert!(
+            !state.join("receipts").exists(),
+            "pick={pick}: receipts were written into the switched store {}",
+            state.display()
+        );
+    }
+}
