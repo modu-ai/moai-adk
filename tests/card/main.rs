@@ -107,6 +107,7 @@ mod labels_check;
 mod labels_sync;
 mod ledger_card_landed_migration_cli;
 mod ledger_cli;
+mod ledger_export_cli;
 mod ledger_folders;
 mod ledger_forge_only_cli;
 mod ledger_forge_unconnected_cli;

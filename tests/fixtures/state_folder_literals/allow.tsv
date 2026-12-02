@@ -63,6 +63,7 @@ tests/card/goal_cli.rs	0	4
 tests/card/handoff_cli.rs	1	0
 tests/card/journal_lock_busy_cli.rs	3	0
 tests/card/ledger_cli.rs	0	3
+tests/card/ledger_export_cli.rs	0	1
 tests/card/ledger_folders.rs	0	5
 tests/card/ledger_import.rs	0	1
 tests/card/ledger_lease_yield.rs	0	1
@@ -80,6 +81,7 @@ tests/check_affected_card_select.rs	0	1
 tests/check_affected_exit_code.rs	0	2
 tests/check_affected_non_rust.rs	0	3
 tests/check_tree_cli.rs	7	61
+tests/claude_code_cli.rs	2	0
 tests/claude_md_engine_cli.rs	1	5
 tests/claude_md_layout_cli.rs	0	1
 tests/claude_settings_cli.rs	1	0
@@ -201,7 +203,7 @@ tests/project_update_plan_cli.rs	12	72
 tests/project_worktree_move_choice.rs	0	3
 tests/recovery_cli.rs	1	3
 tests/repo_claude_md.rs	2	9
-tests/repo_scans_table.rs	4	20
+tests/repo_scans_table.rs	5	20
 tests/report_rules_core.rs	0	1
 tests/reports_move_cli.rs	72	13
 tests/retired_hosts_layer.rs	5	0

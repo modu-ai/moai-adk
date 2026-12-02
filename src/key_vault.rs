@@ -813,6 +813,12 @@ fn binding(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blo
     Ok(Some(name.to_string()))
 }
 
+/// [`binding`] for a caller outside this module, such as `key-status`: the same name rules and
+/// refusals, so a reader of the bound name does not duplicate them.
+pub fn binding_name(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
+    binding(home, folder)
+}
+
 /// What the binding of the project folder `folder` picks: `None` when the project has no
 /// binding, else the named key and its scope. A binding that cannot be read, or whose key is
 /// absent or unusable, is a refusal naming the command that fixes it; the caller reads no later
@@ -906,6 +912,98 @@ pub fn read_here_from(
     read(home, project.as_ref(), provider)
 }
 
+/// The moved-folder warning (REQ-3 of SPEC-20261202-key-cli-usability): the project of the
+/// current folder resolves the way the launcher's read does, to a vault folder that holds
+/// neither a binding record nor an entry, while a sibling folder with the same `<name>-`
+/// prefix and another hex holds one — the shape of a folder that was moved or renamed, or of
+/// a second clone of the same project. The sentence is fixed (D-5): it names both
+/// possibilities and both commands that re-record the key, never quotes the sibling folder's
+/// name, and holds no key value, length or fingerprint anywhere. A present binding or entry,
+/// no matching sibling, and every refused read answer `None` (REQ-4): nothing here changes
+/// what a read answers.
+pub fn moved_folder_warning(provider: &str) -> Option<String> {
+    if provider != crate::glm_settings::PROVIDER {
+        return None;
+    }
+    let home = home().ok()?;
+    let process_home = crate::layout::environment_home();
+    let dir = std::env::current_dir().ok()?;
+    let folder = match project_scope_in_from(&dir, Some(&home), process_home.as_deref()) {
+        Ok(Some(Scope::Project(folder))) => folder,
+        _ => return None,
+    };
+    // The project's own record and entry must both be absent: one present answers as before,
+    // and one that breaks a rule stops the read instead.
+    if !matches!(binding(&home, &folder), Ok(None)) {
+        return None;
+    }
+    let scope = Scope::Project(folder.clone());
+    if !matches!(read_entry(&home, &scope, provider), Ok(None)) {
+        return None;
+    }
+    // `<name>-<first 8 hex>` (see [`folder_name`]): the name part with its dash, and the hex.
+    const HEX: usize = 8;
+    if folder.len() < HEX + 2 {
+        return None;
+    }
+    let split = folder.len() - HEX - 1;
+    let hex = &folder[split + 1..];
+    let prefix = &folder[..split + 1];
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let vault = vault_dir(&home);
+    let entries = match fs::read_dir(&vault) {
+        Ok(entries) => entries,
+        Err(_) => return None,
+    };
+    // The siblings that hold an entry or a record, with the key name each binding record
+    // names, sorted so one folder always answers the same sentence.
+    let mut holding: Vec<(String, Option<String>)> = Vec::new();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        if rest.len() != HEX || rest == hex || !rest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let dir = vault.join(name);
+        let holds = fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+            && (fs::symlink_metadata(entry_path(
+                &home,
+                &Scope::Project(name.to_string()),
+                provider,
+            ))
+            .is_ok()
+                || fs::symlink_metadata(binding_path(&home, name)).is_ok());
+        if holds {
+            let bound = binding(&home, name).ok().flatten();
+            holding.push((name.to_string(), bound));
+        }
+    }
+    holding.sort();
+    match holding.iter().find_map(|(_, bound)| bound.as_deref()) {
+        Some(name) => Some(moved_folder_sentence(name)),
+        None if holding.is_empty() => None,
+        None => Some(moved_folder_sentence("<name>")),
+    }
+}
+
+/// The one fixed sentence of the warning: a fixed shape whose only variable is the key name a
+/// sibling's binding record names, else the placeholder the docs show.
+fn moved_folder_sentence(name: &str) -> String {
+    format!(
+        "no key is stored for this folder's current name: the key may be stored under an \
+         earlier name of this folder, or this folder may be another clone of the same \
+         project; record the key again with `moai key-use glm {name}`, or set the shared \
+         key again with `moai key-set glm --shared`"
+    )
+}
+
 /// `key-helper` (SPEC-20261122-glm-profile REQ-8, REQ-9): the key Claude Code's `apiKeyHelper`
 /// reads from stdout. It resolves the entry through [`read_here_from`], the read the launcher
 /// makes, so the two cannot name different entries for one folder. The key goes only to a
@@ -974,6 +1072,78 @@ fn with_name(mut answer: Value, scope: &Scope) -> Value {
         answer["name"] = json!(name);
     }
     answer
+}
+
+/// `key-list` (REQ-10 of SPEC-20261202-key-cli-usability): every stored named glm key by name,
+/// with its entry state and the project folders whose binding records name it. The enumeration
+/// reads the vault's folder names only — no entry is opened to list them — and the state of
+/// each name is the [`status`] answer. A binding record that cannot be read is reported in
+/// `unread_records` and skips nothing (REQ-11). An absent vault answers an empty list.
+// @cc:careful a record naming a key with no stored folder is listed through no entry of its
+// own (SPEC-20261202-key-cli-usability D-4): only the bound-projects data of a listed name
+// shows it, like `key-remove --name` and `key-which` already do.
+pub fn list_names(home: &Path, provider: &str) -> Result<Value> {
+    check_named_provider(provider)?;
+    // The named grade of the state-folder rule, the one the other named reads run (REQ-11): a
+    // state folder that is a link or writable by other users is refused before anything is
+    // listed.
+    check_state_folder(home, true).map_err(refusal)?;
+    let vault = vault_dir(home);
+    if !check_dir(home, &vault).map_err(refusal)? {
+        // Absent vault: nothing is stored, so nothing is listed.
+        return Ok(json!({
+            "provider": provider,
+            "keys": [],
+            "unread_records": [],
+            "value_shown": false,
+        }));
+    }
+    let unlisted = || {
+        refusal(Blocked::new(
+            "key_file_unsafe",
+            format!("{} cannot be listed", vault.display()),
+            "check the permissions of the vault folder",
+        ))
+    };
+    let mut names: Vec<String> = Vec::new();
+    for item in fs::read_dir(&vault).map_err(|_| unlisted())? {
+        let folder = item
+            .map_err(|_| unlisted())?
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
+        if let Some(name) = folder.strip_prefix(NAMED_PREFIX) {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    let mut keys = Vec::new();
+    let mut unread_records = Vec::new();
+    for name in &names {
+        let mut entry = status(
+            home,
+            &Scope::Named(format!("{NAMED_PREFIX}{name}")),
+            provider,
+        )?;
+        // A project folder that is a link or open to other users is refused here; a record
+        // that cannot be read is reported, never skipped (REQ-11).
+        let (projects, records) = bound_projects(home, name).map_err(refusal)?;
+        entry["bound_projects"] = json!(projects);
+        unread_records.extend(records);
+        keys.push(entry);
+    }
+    // Two names report the same unread record's folder once each; one line in the answer.
+    unread_records.sort();
+    unread_records.dedup();
+    // @cc:careful every entry keeps the `status` shape with `name` at its top level and its
+    // bound folders in `bound_projects`: the key-list tests find an entry by a recursive search
+    // for its `name` and read `entry` and the folder names from that one object.
+    Ok(json!({
+        "provider": provider,
+        "keys": keys,
+        "unread_records": unread_records,
+        "value_shown": false,
+    }))
 }
 
 /// Reads the value for `key-set` from `input`: at most [`VALUE_FILE_MAX`] bytes, one usable

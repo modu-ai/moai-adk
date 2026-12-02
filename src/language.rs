@@ -19,7 +19,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -564,6 +564,12 @@ pub fn setup<R: BufRead, W: Write>(
             merge_answers(base_ref, &answers, &conversation)?
         }
         SetupMode::Interactive => {
+            // The four questions run here on any input (empty lines or end of input keep the
+            // suggested values), but without a terminal they never reach a person: tell a
+            // Claude Code session, then continue exactly as before.
+            if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+                crate::progress::declined_question_hint("the writing-language questions");
+            }
             if go.found {
                 let _ = writeln!(
                     prompt,

@@ -27,5 +27,20 @@ pub const OPERATION: &str = "key.status";
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let scope =
         moai_cli::key_vault::command_scope(&args.provider, args.name.as_deref(), args.shared)?;
-    moai_cli::key_vault::status(&moai_cli::key_vault::home()?, &scope, &args.provider)
+    let home = moai_cli::key_vault::home()?;
+    let mut answer = moai_cli::key_vault::status(&home, &scope, &args.provider)?;
+    // A bound project names its key and points at `moai key-which glm` (REQ-7 of
+    // SPEC-20261202-key-cli-usability). No record, an unreadable record, `--name` and
+    // `--shared` answer exactly as before (REQ-8).
+    // @cc:careful the unreadable-record refusal is dropped here on purpose: the key reads and
+    // the launcher already refuse it, and this answer keeps its old shape.
+    if let moai_cli::key_vault::Scope::Project(folder) = &scope {
+        if let Ok(Some(name)) = moai_cli::key_vault::binding_name(&home, folder) {
+            answer["name"] = serde_json::Value::String(name);
+            answer["next"] = serde_json::Value::String(
+                "moai key-which glm says which key a launch from this folder takes".into(),
+            );
+        }
+    }
+    Ok(answer)
 }

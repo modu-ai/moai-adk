@@ -26,6 +26,7 @@
 
 use crate::session_current;
 use crate::spec_doc::{self, IdForm};
+use crate::spec_take::spec_branch;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -256,8 +257,15 @@ pub struct CommitTrailers {
 /// `malformed_session`, `missing_verified`, `malformed_verified`, `unread_trailer_line` for a
 /// `Moai-*` line of the last paragraph that git does not read, or `malformed_trailers` for a value
 /// holding the log's separator. `under_rule` says the commit sits after the `Moai-Verified` rule's
-/// start, where a missing line is no longer read as `none`.
-fn findings(c: &CommitTrailers, spec_branch: bool, under_rule: bool) -> Vec<Value> {
+/// start, where a missing line is no longer read as `none`. `specs_dir` (the repository's
+/// `.moai/specs`) is only read for the `missing_spec` remedy on a `spec/` branch.
+fn findings(
+    c: &CommitTrailers,
+    branch: &str,
+    spec_branch: bool,
+    under_rule: bool,
+    specs_dir: Option<&Path>,
+) -> Vec<Value> {
     let mut out = Vec::new();
     let mut add = |kind: &str, fails: bool, detail: String| {
         out.push(json!({"sha": c.sha, "kind": kind, "fails": fails, "detail": detail}));
@@ -276,7 +284,7 @@ fn findings(c: &CommitTrailers, spec_branch: bool, under_rule: bool) -> Vec<Valu
         [] => add(
             "missing_spec",
             spec_branch,
-            format!("no {SPEC_KEY} trailer"),
+            missing_spec_detail(branch, specs_dir),
         ),
         [one] if spec_doc::id_form(one).is_some() => {}
         _ => add(
@@ -392,6 +400,23 @@ fn findings(c: &CommitTrailers, spec_branch: bool, under_rule: bool) -> Vec<Valu
     out
 }
 
+/// The detail of a `missing_spec` finding (SPEC-20261202-shared-file-line-lease-guard REQ-6):
+/// on a `spec/` branch whose SPEC resolves, the detail names the id, the command that prints the
+/// trailer and the rewrite note for commits made before the branch rename; otherwise the plain
+/// reading, never an invented id. `fails` is decided by the caller and stays branch-only. Reads
+/// only.
+fn missing_spec_detail(branch: &str, specs_dir: Option<&Path>) -> String {
+    if let spec_branch::Resolved::One(id) = spec_branch::resolve(branch, specs_dir) {
+        format!(
+            "no {SPEC_KEY} trailer; the branch name reads {id}: print the line with \
+             `moai trailers --spec {id}`, and commits made before the branch rename need the \
+             trailer added by rewriting them (amend or rebase)"
+        )
+    } else {
+        format!("no {SPEC_KEY} trailer")
+    }
+}
+
 /// The `(key, 1-based line)` of each line of the message's last paragraph that begins with one of
 /// `keys` and a colon. The last paragraph is the text after the last blank line, which is what the
 /// audit gate takes the session lines from.
@@ -460,13 +485,20 @@ pub fn parse_log(text: &str) -> Vec<CommitTrailers> {
 /// A missing SPEC fails only on a `spec/` branch; a missing session never fails; a missing
 /// `Moai-Verified` fails only from `verified_from` on (index into `commits`, the first commit
 /// the rule covers; `None` covers none of them, the default when the range names no start).
-pub fn judge_from(commits: &[CommitTrailers], branch: &str, verified_from: Option<usize>) -> Value {
+/// `specs_dir` (the repository's `.moai/specs`) is only read to name the resolved SPEC id in a
+/// `missing_spec` detail on a `spec/` branch.
+pub fn judge_from(
+    commits: &[CommitTrailers],
+    branch: &str,
+    verified_from: Option<usize>,
+    specs_dir: Option<&Path>,
+) -> Value {
     let spec_branch = branch.starts_with("spec/");
     let from = verified_from.unwrap_or(usize::MAX);
     let all: Vec<Value> = commits
         .iter()
         .enumerate()
-        .flat_map(|(i, c)| findings(c, spec_branch, i >= from))
+        .flat_map(|(i, c)| findings(c, branch, spec_branch, i >= from, specs_dir))
         .collect();
     let failing = all.iter().filter(|f| f["fails"] == json!(true)).count();
     json!({"branch": branch, "spec_branch": spec_branch, "commits": commits.len(),
@@ -476,7 +508,7 @@ pub fn judge_from(commits: &[CommitTrailers], branch: &str, verified_from: Optio
 
 /// [`judge_from`] with no `Moai-Verified` rule: only a present, malformed line fails.
 pub fn judge(commits: &[CommitTrailers], branch: &str) -> Value {
-    judge_from(commits, branch, None)
+    judge_from(commits, branch, None, None)
 }
 
 /// The log fields of a range's commits, oldest first, merges skipped.
@@ -584,7 +616,14 @@ pub fn check_rules(
         Some(sha) => card_numbers_from(&commits, sha),
         None => None,
     };
-    Ok(judge_covered(&commits, &branch, from, &covered, cards_from))
+    Ok(judge_covered(
+        &commits,
+        &branch,
+        from,
+        &covered,
+        cards_from,
+        Some(&dir.join(".moai/specs")),
+    ))
 }
 
 /// Which of `commits` the `Moai-Verified` rule covers: those that descend from the rule's start,
@@ -653,16 +692,25 @@ fn verified_cover(
 }
 
 /// Judges the commits with both rules: the `Moai-Verified` start index and the card-number
-/// start index (`None` keeps that rule off).
+/// start index (`None` keeps that rule off). `specs_dir` reaches [`findings`] for the
+/// `missing_spec` remedy.
 pub fn judge_rules(
     commits: &[CommitTrailers],
     branch: &str,
     verified_from: Option<usize>,
     card_numbers_from: Option<usize>,
+    specs_dir: Option<&Path>,
 ) -> Value {
     let from = verified_from.unwrap_or(usize::MAX);
     let covered: Vec<bool> = (0..commits.len()).map(|i| i >= from).collect();
-    judge_covered(commits, branch, verified_from, &covered, card_numbers_from)
+    judge_covered(
+        commits,
+        branch,
+        verified_from,
+        &covered,
+        card_numbers_from,
+        specs_dir,
+    )
 }
 
 /// [`judge_rules`] with the `Moai-Verified` coverage given per commit (`covered[i]` for
@@ -673,6 +721,7 @@ pub fn judge_covered(
     verified_from: Option<usize>,
     covered: &[bool],
     card_numbers_from: Option<usize>,
+    specs_dir: Option<&Path>,
 ) -> Value {
     let spec_branch = branch.starts_with("spec/");
     let card_at = card_numbers_from.unwrap_or(usize::MAX);
@@ -680,8 +729,10 @@ pub fn judge_covered(
     for (i, c) in commits.iter().enumerate() {
         all.extend(findings(
             c,
+            branch,
             spec_branch,
             covered.get(i).copied().unwrap_or(false),
+            specs_dir,
         ));
         if i >= card_at {
             all.extend(card_number_findings(c));
@@ -1107,7 +1158,7 @@ mod tests {
             .collect();
         assert_eq!(failing, ["malformed_verified"], "{v}");
         // The range's first carrying commit (b) starts the rule: c now misses the line.
-        let v = judge_from(&c, "main", Some(2));
+        let v = judge_from(&c, "main", Some(2), None);
         assert_eq!(v["failing"], 2, "{v}");
         let kinds: Vec<&str> = v["findings"]
             .as_array()
@@ -1117,7 +1168,7 @@ mod tests {
             .collect();
         assert!(kinds.contains(&"missing_verified"), "{v}");
         // With the rule from the very first commit, a and c miss the line.
-        let v = judge_from(&c, "main", Some(0));
+        let v = judge_from(&c, "main", Some(0), None);
         assert_eq!(v["failing"], 3, "{v}");
     }
 
@@ -1276,5 +1327,46 @@ mod tests {
         // nothing to `failing`.
         let spec = judge(&c, "spec/x");
         assert_eq!(spec["failing"], 1, "{spec}");
+    }
+
+    /// SPEC-20261202-shared-file-line-lease-guard REQ-6: on a `spec/` branch a missing
+    /// `Moai-Spec` still fails and its detail names the resolved SPEC id, the trailers command
+    /// and the rewrite note; off a `spec/` branch the same finding stays, not failing; an
+    /// ambiguous branch name gets the plain text, never an invented id.
+    #[test]
+    fn a_missing_spec_on_a_spec_branch_names_the_resolved_id_and_the_remedy() {
+        let dir = tempfile::tempdir().unwrap();
+        let specs = dir.path().join(".moai/specs");
+        std::fs::create_dir_all(specs.join("SPEC-20261202-rename-lesson")).unwrap();
+        std::fs::write(
+            specs.join("SPEC-20261202-rename-lesson").join("spec.md"),
+            "---\nid: SPEC-20261202-rename-lesson\nstatus: draft\n---\n",
+        )
+        .unwrap();
+        let log = format!("\x1eabc123\x1f\x1f{S}\x1ftests\x1fsubject\x1f\x1f");
+        let c = parse_log(&log);
+        let v = judge_from(&c, "spec/rename-lesson-20261202", None, Some(&specs));
+        let f = &v["findings"][0];
+        assert_eq!(f["kind"], "missing_spec", "{v}");
+        assert_eq!(f["fails"], true, "{v}");
+        let detail = f["detail"].as_str().unwrap();
+        assert!(detail.contains("SPEC-20261202-rename-lesson"), "{detail}");
+        assert!(
+            detail.contains("trailers --spec SPEC-20261202-rename-lesson"),
+            "{detail}"
+        );
+        assert!(detail.contains("amend or rebase"), "{detail}");
+        // The same commit off a `spec/` branch: still reported, never failing.
+        let v = judge_from(&c, "main", None, Some(&specs));
+        let f = &v["findings"][0];
+        assert_eq!(f["kind"], "missing_spec", "{v}");
+        assert_eq!(f["fails"], false, "{v}");
+        assert_eq!(v["failing"], 0, "{v}");
+        // An ambiguous branch name is never settled by an invented id.
+        let v = judge_from(&c, "spec/20261117-demo-20261118", None, Some(&specs));
+        let f = &v["findings"][0];
+        assert_eq!(f["kind"], "missing_spec", "{v}");
+        assert_eq!(f["fails"], true, "{v}");
+        assert_eq!(f["detail"], "no Moai-Spec trailer", "{v}");
     }
 }

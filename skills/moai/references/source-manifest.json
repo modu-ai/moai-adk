@@ -104,7 +104,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "fa7bb3949ad380d00b0f1b4c1a4a53d20db8e46ba1c96f300bb99ab0e137077a",
+      "sha256": "648ef6668f5c764dfd26717f86d7641d5e2ec2fe9c5aef902b911a0c0594cc58",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -131,7 +131,7 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "c547da722e4e49d5de5aa7d3ec55750b4026b47923d7dfc9b15e398b6d2ef7c6",
+      "sha256": "091edc43bfed90d3964f72f5ebb99a6f32ba996401a08746cbfec2f1a85a3493",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
