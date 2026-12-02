@@ -281,15 +281,44 @@ fn apply_profile(tree: &Tree, purpose: &str) -> (String, Vec<ReceiptEntry>) {
     let mut input = common::cli::profile(None);
     input["purpose"] = json!(purpose);
     let plan = piped(tree.command(&["project-plan", home]), &input);
-    let apply = tree.command(&[
-        "project-apply",
-        home,
-        "--plan-digest",
-        plan["plan_digest"].as_str().unwrap(),
-        "--permission-reference",
-        PERMISSION,
-    ]);
-    let id = piped(apply, &plan)["receipt"].as_str().unwrap().to_string();
+    let apply = |token: Option<&str>| {
+        let mut cmd = tree.command(&[
+            "project-apply",
+            home,
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+            "--permission-reference",
+            PERMISSION,
+        ]);
+        if let Some(token) = token {
+            cmd.args(["--confirm-home", token]);
+        }
+        cmd
+    };
+    // The apply at HOME waits for the confirmation (SPEC-20261202-home-root-apply-confirm): the
+    // fixture confirms it with the token of the blocked answer, the way a person does.
+    let mut first = apply(None);
+    let mut child = first
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed_stdin(&mut child, plan.to_string().as_bytes());
+    let out = child.wait_with_output().unwrap();
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let applied = if body["ok"] == json!(true) {
+        body["result"].clone()
+    } else {
+        let message = body["error"]["message"].as_str().unwrap_or("");
+        let token = message
+            .split_whitespace()
+            .skip_while(|word| *word != "--confirm-home")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no token in {body}"));
+        piped(apply(Some(token)), &plan)
+    };
+    let id = applied["receipt"].as_str().unwrap().to_string();
     let bytes = fs::read(store(&tree.home).join(format!("{id}.json"))).unwrap();
     let receipt: Receipt = serde_json::from_slice(&bytes).unwrap();
     let entries: Vec<ReceiptEntry> = receipt

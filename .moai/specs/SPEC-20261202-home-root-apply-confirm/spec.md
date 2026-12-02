@@ -86,6 +86,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/agents_local_merge/picks.rs`
 - write: `src/help.rs`
 - write: `tests/home_root_confirm.rs`
+- write: `tests/apply_recover_home.rs`
+- write: `tests/project_ci_update_cli.rs`
 - write: `tests/home_write_scan.rs`
 - write: `tests/home_env_readers.rs`
 - write: `docs/rust-product-path.md`
@@ -151,6 +153,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - Scope 의 `src/profile.rs`, `src/agents.rs` 를 read-only 에서 write 로, `src/contract.rs` 를 write 에 더했어요. 요구와 AC 는 그대로이고 승인 digest 도 같아요(커밋 5f2767f389). 이른 거절이 라이브러리 함수 안에 있어서, 그 뒤에 묻는 자리가 거기뿐이에요.
 - conflict 계획(D-4 와 REQ-8): 답은 전과 같은 conflict 거절이에요. 그 거절 영수증만 HOME 에서는 확인을 받은 뒤에 써요. 확인을 받을 수 없는 계획이라 HOME 에서는 거절 영수증이 남지 않아요.
+- 기존 테스트 두 파일의 준비 단계를 고쳤어요(기댓값은 그대로). `tests/apply_recover_home.rs` 는 HOME 이 루트인 `project-apply` 준비에서 막힌 답의 토큰으로 확인해요. `tests/project_ci_update_cli.rs` 는 호출마다 만든 임시 HOME 을 자식 프로세스가 끝나기 전에 지워서 "알 수 없는 HOME" 이 됐는데, 끝날 때까지 두도록 고쳤어요. 둘 다 카드 세트 체크가 잡았어요.
+- `src/help.rs` 의 한국어 인자 표에 세 명령의 `confirm_home` 줄을 더했어요(`help_rules` 테스트가 요구해요).
 - 영수증을 이미 되돌린 `agents-merge-revert`(`state: unchanged`)는 쓰는 것이 없어서 묻지 않아요.
 - pick 되돌리기의 부분 복구와, 실패한 pick apply 의 되돌림(rollback)은 다시 묻지 않아요(REQ-10). apply-recover 확인이 들어온 뒤 HOME 루트에서 rollback 의 `recover` 가 그 확인에 걸렸을 가능성은 코드만 읽었고 실행으로 재지는 않았어요.
 - "HOME 을 담은 폴더"가 루트인 경우는 그 폴더 안에 쓰는 `.moai/…` 가 HOME 을 거치지 않아서 HOME 파일이 아니에요. AC-2 의 그 길은 "전처럼 쓴다" 검사(`a_project_below_home_is_written_as_before`)로 옮겼고, AC-2 는 설정 폴더와 링크로 닿는 길을 재요.
