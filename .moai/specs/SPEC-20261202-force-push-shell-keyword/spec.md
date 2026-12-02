@@ -2,7 +2,7 @@
 id: SPEC-20261202-force-push-shell-keyword
 title: "shell 예약어 뒤의 명령을 읽어서 훅이 몸통의 강제 푸시와 파괴 명령도 묻고 거절해요"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-02
 parent: SPEC-20261201-force-push-line-continuation
 branch: spec/force-push-shell-keyword-20261202
@@ -38,8 +38,8 @@ shell은 `if true; then git push -f origin main; fi`에서 `then` 뒤의 명령�
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2): 확인 모드와 권한 우회에서, `bash -c "if true; then git push -f origin main; fi"`, `sh -c 'for f in a b; do git push -f origin main; done'`, `bash -c "while true; do git reset --hard HEAD~1; done"`, `for i in 1 2; do git clean -fd; done`, 평문 `if true; then git push -f origin main; fi`, else 몸통 `bash -c "if true; then echo a; else git push -f origin main; fi"`와 `if true; then :; else git push -f origin main; fi`, 조건 `bash -c "if git push -f origin main; then echo hi; fi"`, `! git push -f origin main`이 각각의 베어 명령(`git push -f origin main`, `git reset --hard HEAD~1`, `git clean -fd`)과 같은 답(결정과 문장)을 받아요: 강제 푸시는 거절/질문, `reset --hard`와 강제 `clean`은 통과/질문이에요. 이 테스트는 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test hook_shell_keyword_cli -E 'test(a_command_behind_a_shell_reserved_word_is_answered_like_one_line)'`
-- AC-2 (REQ-1, REQ-2): create-only lease push `bash -c "if true; then git push --force-with-lease=main: origin main; fi"`가 베어 `git push --force-with-lease=main: origin main`과 같은 답(권한 우회 거절, 확인 모드 질문)을 받아요 — 세션이 폴더를 주지 않으면 lease를 신용하지 않는 지금의 베어 답이 예약어 뒤에서도 그대로예요. 바꾸기 전에는 베어보다 약한 답(통과)이었어요 · verify: `cargo nextest run --locked --offline --test hook_shell_keyword_cli -E 'test(a_create_only_lease_push_behind_a_shell_reserved_word_is_answered_like_one_line)'`
+- AC-1 (REQ-1, REQ-2): 확인 모드와 권한 우회에서, `bash -c "if true; then git push -f origin main; fi"`, `sh -c 'for f in a b; do git push -f origin main; done'`, `bash -c "while true; do git reset --hard HEAD~1; done"`, `for i in 1 2; do git clean -fd; done`, 평문 `if true; then git push -f origin main; fi`, else 몸통 `bash -c "if true; then echo a; else git push -f origin main; fi"`와 `if true; then :; else git push -f origin main; fi`, 조건 `bash -c "if git push -f origin main; then echo hi; fi"`, `! git push -f origin main`이 각각의 베어 명령(`git push -f origin main`, `git reset --hard HEAD~1`, `git clean -fd`)과 같은 답(결정과 문장)을 받아요: 강제 푸시는 두 모드 모두 거절(거절 가드의 문장 그대로), `reset --hard`와 강제 `clean`은 두 모드 모두 질문이에요. 이 테스트는 바꾸기 전에는 실패해요 — 권한 우회의 예약어 뒤 줄은 이미 경계 판정이 관통하지만 문장이 달라요 · verify: `cargo nextest run --locked --offline --test hook_shell_keyword_cli -E 'test(a_command_behind_a_shell_reserved_word_is_answered_like_one_line)'`
+- AC-2 (REQ-1, REQ-2): create-only lease push `bash -c "if true; then git push --force-with-lease=main: origin main; fi"`가 베어 `git push --force-with-lease=main: origin main`과 같은 답(두 모드 모두 거절 — 거절 가드가 create-only lease를 포함한 강제 표지를 세는 것은 지금과 같아요)을 받아요. 바꾸기 전에는 확인 모드에서는 통과, 권한 우회에서는 문장만 다른 거절(경계 판정 문장)이었어요 · verify: `cargo nextest run --locked --offline --test hook_shell_keyword_cli -E 'test(a_create_only_lease_push_behind_a_shell_reserved_word_is_answered_like_one_line)'`
 - AC-3 (REQ-3): 가드 명령이 없는 줄 `bash -c "if [ -f README.md ]; then echo hi; fi"`, `for f in *.rs; do cargo fmt --check; done`, `while read line; do echo $line; done < notes.txt`, `bash -c "if true; then moai card next; fi"`, `echo hello`의 결정이 확인 모드와 권한 우회에서 바뀌기 전과 같아요(모두 통과). 고치기 전에도 통과해요 · verify: `cargo nextest run --locked --offline --test hook_shell_keyword_cli -E 'test(a_construct_line_without_a_guarded_command_keeps_its_answer)'`
 - AC-4 (REQ-3): 명령 읽기를 쓰는 기존 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --lib --test card -E 'test(hook_guards::) | test(claim_verify_cli::) | test(claim_verify_flags_2838::) | test(claim_link_cli::)'`
 - AC-5 (REQ-3): 훅 CLI 테스트가 통과해요 · verify: `cargo nextest run --locked --offline --test hooks_cli --test hook_preflight_bypass_cli --test hook_dispatch_cli --test statusline_guard_false_positive`
@@ -72,6 +72,7 @@ shell은 `if true; then git push -f origin main; fi`에서 `then` 뒤의 명령�
 
 - Q1: 명령 낱말 찾기가 어디까지 shell 예약어로 볼까요? (가) 이 카드가 가리킨 `then`·`do`·`else`만 — 조건(`if git push …`)과 `!` 부정은 계속 못 읽어요 / (나, 기본안) 앞 SPEC의 `open_shell_structure`가 이미 쓰는 12개 목록(`!`, `{`, `}`, `if`, `then`, `elif`, `else`, `fi`, `while`, `until`, `do`, `done`) — 조건·부정·그룹의 명령도 같은 방법으로 읽혀요. 재 본 표에서 평범한 줄의 답 변화는 없었어요 / (다) `for`·`case` 헤더까지 — 반복 목록의 낱말(`f`, `in`, `a`)이 명령으로 읽혀요. -> A: (나) 12개 목록이에요(사용자 답 "if·while 묶음 12개 (추천)", 리더 결정 노트 12194, 2026-12-02). REQ-1이 이미 이 목록이라 개정을 올리지 않아요.
 - Q2: 이 SPEC(개정 1)을 승인할까요? 기본안은 Q1 (나)예요. -> A: 승인이에요(사용자 답 "승인 (추천)", 리더 결정 노트 12194, 2026-12-02; 승인 digest는 frontmatter `approval`에 있어요).
+- Q3: (개정 2) RED 실행(dispatch 실측)이 개정 1의 AC 서술과 어긋났어요: 강제 푸시의 베어 답은 두 모드 모두 거절(거절 가드가 모든 모드에서 먼저 답해요), `reset --hard`·강제 `clean`은 두 모드 모두 질문, lease push도 두 모드 모두 거절이에요. 어떻게 할까요? (가) AC-1·AC-2의 괄호 서술만 실측으로 바꿔요 — 요구·테스트·verify 명령은 그대로 / (나) 글은 그대로 두고 Result에만 실측을 적어요 — 승인된 글과 결과가 어긋나요. -> A: (가) 서술을 실측에 맞춰요(사용자 답 "문서를 실측에 맞추고 재승인 (추천)", 리더 결정 노트 12217, 2026-12-02). 요구·테스트·verify 명령은 바뀌지 않았어요.
 
 ## Decisions
 
