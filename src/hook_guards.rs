@@ -1101,8 +1101,10 @@ pub fn shared_file_guard(
         return None;
     }
     // The repo-relative taken paths that overlap a shared entry, in input order; every other
-    // path (another work tree's, an outside path) is not this rule's.
+    // path (another work tree's, an outside path) is not this rule's. Each Bash hit carries
+    // whether a staged-set-only `git commit` took it (the merge-commit allowance's shape).
     let mut hits: Vec<String> = Vec::new();
+    let mut taken_by_commit: Vec<bool> = Vec::new();
     if tool == "Bash" {
         // REQ-3: the paths a `git add`/`git commit` on the line would take. The inner command
         // of a `card line-lease` wrapper is judged like the same command typed bare (as the
@@ -1120,13 +1122,14 @@ pub fn shared_file_guard(
                     None => (&cmd.words[..], None),
                 };
                 leased.extend(own.into_iter().flatten());
-                for rel in git_command_paths(words, write_dir, &project) {
+                for (rel, staged_only_commit) in git_command_paths(words, write_dir, &project) {
                     if crate::card::take_scope::shared_overlap(&shared, &rel).is_none() {
                         continue;
                     }
                     if leased.iter().any(|p| crate::scope::overlap(&rel, p)) {
                         continue;
                     }
+                    taken_by_commit.push(staged_only_commit);
                     hits.push(rel);
                 }
             }
@@ -1144,6 +1147,23 @@ pub fn shared_file_guard(
     }
     if hits.is_empty() {
         return None; // REQ-4: the ledger is not read without an overlap
+    }
+    // SPEC-20261202-shared-file-guard-merge-commit (REQ-1, D-1): the one commit that brings no
+    // new content is allowed before the session and the ledger are read (REQ-4) — a Bash line
+    // whose every shared hit is taken by a `git commit` reading only the staged set, in a
+    // checkout mid-merge whose source heads all hold every hit staged byte-identical to their
+    // committed content. Every other shape — a file-tool write, a `git add` hit, a widened
+    // commit reading, no merge, one differing or absent path — falls through to the lease
+    // refusal unchanged (REQ-2, REQ-3, D-3).
+    // @cc:careful this is the allow path of the shared-file rule: the compare must stay exact
+    // (every source head, deletions listed, literal pathspecs) and a widened commit reading
+    // (`-a`/`-i`/path words) must keep falling through, or a hand-edited work tree rides the
+    // commit on content its index never staged.
+    if tool == "Bash"
+        && taken_by_commit.iter().all(|&staged_only| staged_only)
+        && merge_brings_only_the_staged_content(write_dir, &project, &hits)
+    {
+        return None;
     }
     if session_ids.is_empty() {
         return Some(shared_lease_refusal("<card>", "<g>", &hits[0]));
@@ -1220,9 +1240,13 @@ fn resolve_rel(raw: &str, write_dir: &Path, project: &Path) -> Option<String> {
 
 /// The repo-relative paths a readable `git add`/`git commit` on `words` would take, judged
 /// like the same command typed bare (as [`crate::hook_bash_boundary`] judges the inner
-/// command of a `card line-lease` compound). Any other command takes nothing this rule
-/// reads: a shared file a shell writes in place is not judged (named in `capabilities`).
-fn git_command_paths(words: &[Word], write_dir: &Path, project: &Path) -> Vec<String> {
+/// command of a `card line-lease` compound). Each path carries whether a `git commit` whose
+/// every reading takes only the staged set ([`commit_takes_only_the_staged_set`]) took it —
+/// the only commit shape the merge-commit allowance of [`shared_file_guard`] may judge by its
+/// staged content; a `git add` path and a widened commit reading carry `false` and are never
+/// judged there. Any other command takes nothing this rule reads: a shared file a shell
+/// writes in place is not judged (named in `capabilities`).
+fn git_command_paths(words: &[Word], write_dir: &Path, project: &Path) -> Vec<(String, bool)> {
     let Some((head, rest)) = words.split_first() else {
         return Vec::new();
     };
@@ -1237,10 +1261,45 @@ fn git_command_paths(words: &[Word], write_dir: &Path, project: &Path) -> Vec<St
     }
     let args: Vec<String> = args.iter().map(Word::text).collect();
     match sub.text().as_str() {
-        "add" => add_taken_paths(&args, write_dir, project),
-        "commit" => commit_taken_paths(&args, write_dir),
+        "add" => add_taken_paths(&args, write_dir, project)
+            .into_iter()
+            .map(|rel| (rel, false))
+            .collect(),
+        "commit" => {
+            let staged_only = commit_takes_only_the_staged_set(&args);
+            commit_taken_paths(&args, write_dir)
+                .into_iter()
+                .map(|rel| (rel, staged_only))
+                .collect()
+        }
         _ => Vec::new(),
     }
+}
+
+/// Whether every reading of these `git commit` arguments takes its paths from the staged set
+/// alone: no reading carries `-a`/`--all`, `-i`/`--include` or a path word — the three shapes
+/// [`commit_taken_paths`] widens with the work tree's changed files by. A commit of such a
+/// shape can hold work-tree content its index never staged, so the merge-commit allowance
+/// ([`shared_file_guard`]) must not judge it by the staged content alone and lets it fall
+/// through to the lease refusal.
+// @cc:later this predicate must stay in step with the widening shapes `commit_taken_paths`
+// reads (its `all`/`include`/`paths` branches); they are paired on purpose, so a change there
+// re-reads this one.
+fn commit_takes_only_the_staged_set(args: &[String]) -> bool {
+    read_git_args(
+        args,
+        COMMIT_VALUE_OPTS,
+        COMMIT_ATTACHED_OPTS,
+        COMMIT_LONG_VALUE_OPTS,
+    )
+    .iter()
+    .all(|reading| {
+        !reading.letters.contains(&'a')
+            && !reading.long.iter().any(|a| names_widening(a, "--all"))
+            && !reading.letters.contains(&'i')
+            && !reading.long.iter().any(|a| names_widening(a, "--include"))
+            && reading.paths.is_empty()
+    })
 }
 
 /// The repo-relative paths a `git add` with these arguments would stage, as the reports
@@ -1341,6 +1400,58 @@ fn changed_names(dir: &Path, paths: &[String]) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// SPEC-20261202-shared-file-guard-merge-commit (REQ-1, D-1): whether the checkout at `top`
+/// holds an in-progress merge and every one of `paths` is staged byte-identical to every
+/// source head's committed content. The heads are the `MERGE_HEAD` lines of the git folder
+/// ([`merge_head_names`]); each head must then list no queried path through
+/// [`HEAD_VS_STAGED`] — an added, changed or deleted staged path alike, so a path the head
+/// does not hold (it lists as an addition) and a staged deletion of a path it does hold are
+/// differences too. A checkout that is not mid-merge, a head line that is not a 40-digit hex,
+/// and any difference refuse the allowance (REQ-2). The queries run in `dir`, the folder the
+/// commit command runs in ([`staged_names`]' reading).
+fn merge_brings_only_the_staged_content(dir: &Path, top: &Path, paths: &[String]) -> bool {
+    let Some(heads) = merge_head_names(top) else {
+        return false;
+    };
+    !heads.is_empty()
+        && heads.iter().all(|head| {
+            let mut query = HEAD_VS_STAGED.to_vec();
+            query.push(head);
+            !lists_any_of_the_paths(dir, &query, paths)
+        })
+}
+
+/// The source heads of the in-progress merge of the work tree at `top`: one per non-empty
+/// `MERGE_HEAD` line of the git folder ([`git_folder`], file system only — no process and no
+/// index write, as [`head_sha`] reads its refs), each trimmed to 40 hex digits like
+/// [`head_sha`]'s own check. `None` — and the allowance refused — when the checkout is not
+/// mid-merge, the file is unreadable, or a line is not a head shape. An octopus names one
+/// line per head, and [`merge_brings_only_the_staged_content`] requires every head to agree.
+fn merge_head_names(top: &Path) -> Option<Vec<String>> {
+    let text = read_regular(&git_folder(top)?.join("MERGE_HEAD"), GIT_SMALL_FILE_LIMIT)?;
+    let as_sha = |line: &str| {
+        let sha = line.trim();
+        (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sha.to_string())
+    };
+    let mut heads = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        heads.push(as_sha(line)?);
+    }
+    Some(heads)
+}
+
+/// Whether the git `query`, run for exactly `paths`, lists one of them: a `-z` entry compared
+/// against the exact bytes of the queried names. A query git cannot answer lists none.
+fn lists_any_of_the_paths(dir: &Path, query: &[&str], paths: &[String]) -> bool {
+    query_output(dir, query, paths, &[]).is_some_and(|out| {
+        out.split(|b| *b == 0)
+            .any(|entry| paths.iter().any(|path| path.as_bytes() == entry))
+    })
 }
 
 /// The `--path` list and the inner words of a `card line-lease` wrapper the command text
@@ -2532,6 +2643,25 @@ const WORKTREE_CHANGES: &[&str] = &[
     "-z",
     "--untracked-files=no",
     "--no-renames",
+    "--ignore-submodules=dirty",
+];
+
+/// Whether the staged content of the queried paths differs from a commit's content, the
+/// commit named in the query before the `--` ([`merge_brings_only_the_staged_content`]): any
+/// listed entry is a difference — an added, changed or deleted path alike, so no
+/// `--diff-filter` cuts a staged deletion the way [`STAGED_CHANGES`] does. Literal
+/// pathspecs: the queried names are git's own root-relative query output, compared under
+/// their exact bytes, with no glob and no pathspec magic.
+const HEAD_VS_STAGED: &[&str] = &[
+    "--literal-pathspecs",
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--no-relative",
+    "--no-ext-diff",
+    "--no-textconv",
     "--ignore-submodules=dirty",
 ];
 

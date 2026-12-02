@@ -41,7 +41,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Acceptance
 
 - AC-1 (REQ-1): in a temporary repository with an in-progress merge whose staged `src/help.rs` equals the source head's content, the guard allows a `git commit` that takes it. · verify: `cargo test --locked --test hooks_shared_file_line_lease_cli a_merge_commit_bringing_the_source_content_passes`
-- AC-2 (REQ-2, REQ-3): a staged `src/help.rs` that differs from the source head refuses with the lease sentence, a source head without the path refuses, a commit outside a merge refuses, and a `git add` of the shared file refuses. · verify: `cargo test --locked --test hooks_shared_file_line_lease_cli a_merge_commit_with_new_content_refuses a_merge_commit_without_the_path_in_the_source_refuses a_commit_outside_a_merge_still_refuses a_shared_file_add_still_refuses`
+- AC-2 (REQ-2, REQ-3): a staged `src/help.rs` that differs from the source head refuses with the lease sentence, a source head without the path refuses, a commit outside a merge refuses, and a `git add` of the shared file refuses. · verify: `cargo test --locked --test hooks_shared_file_line_lease_cli -- a_merge_commit_with_new_content_refuses a_merge_commit_without_the_path_in_the_source_refuses a_commit_outside_a_merge_still_refuses a_shared_file_add_still_refuses`
 - AC-3 (REQ-4): the environment scan and the boundary scan stay green. · verify: `cargo test --locked --test cargo_env_developer_dir --test hook_write_boundary_cli`
 - AC-4 (REQ-1, REQ-2, REQ-3): the card receipt passes on the final head. · verify: `moai check affected --card fc0d3132d611efe13b77d2c6c664695e6d574359..HEAD`
 
