@@ -2633,6 +2633,51 @@ fn every_home_root_use_in_product_code_is_classified() {
     }
 }
 
+/// SPEC-20261201-install-probe-home AC-7: the install probe starts a program, so its process start
+/// is held by an entry whose reason names the temporary HOME and the test that checks it, and the
+/// scan of the checked-in sources reports no line for it.
+#[test]
+fn the_install_probe_process_start_is_held_by_its_entry() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(root, &root.join("src"), &mut files);
+    let tables = LaterRows {
+        calls: LATER_CALL_ROWS,
+        joins: LATER_JOIN_ROWS,
+        exceptions: HELPER_WRITE_EXCEPTIONS,
+    };
+    let own = RemainingRows {
+        resolvers: REMAINING_RESOLVER_CALLS,
+        calls: REMAINING_CALL_ROWS,
+        joins: REMAINING_JOIN_ROWS,
+        passes: REMAINING_PASS_ROWS,
+        non_home_joins: NON_HOME_JOINS,
+        process_starts: PROCESS_STARTS,
+        method_exceptions: METHOD_WRITE_EXCEPTIONS,
+    };
+    let (_, remaining) = full_repository_run(&files, ROWS, CALL_ROWS, tables, own, FLOOR);
+    let lines: Vec<&String> = remaining
+        .iter()
+        .filter(|line| line.contains("src/install.rs fn probe_args_env"))
+        .collect();
+    assert!(
+        lines.is_empty(),
+        "the scan still reports the probe: {lines:?}"
+    );
+    let entry = PROCESS_STARTS.iter().find(|((file, function), _, _)| {
+        *file == "src/install.rs" && *function == "probe_args_env"
+    });
+    let Some((_, _, reason)) = entry else {
+        panic!("PROCESS_STARTS has no entry for fn probe_args_env of src/install.rs");
+    };
+    for word in [
+        "temporary HOME",
+        "a_found_program_gets_a_home_of_its_own_from_every_probe",
+    ] {
+        assert!(reason.contains(word), "the reason lacks `{word}`: {reason}");
+    }
+}
+
 /// SPEC-20261130-bundle-home-check AC-16: judged from the checked-in tables alone.
 #[test]
 fn bh_bundle_writers_are_entry_rows() {
@@ -5989,12 +6034,14 @@ const NON_HOME_JOINS: &[CountedEntry] = &[
 /// classed `Read` reach it, and why the process it starts needs no write check. Each reason covers
 /// the arguments those functions reach it with, as read in the sources; what the started program
 /// itself writes, or a program that the git configuration of the user starts, is not verified.
-/// `probe_args_env` of `src/install.rs` has no entry on purpose: it starts whatever file is at a
-/// launcher or candidate path, so no reason can say that it writes nothing below the HOME.
+/// `probe_args_env` of `src/install.rs` starts whatever file is at a launcher or candidate path, so
+/// its reason cannot say that the program writes nothing; it says that the program is given a
+/// temporary HOME of its own, which a test checks (SPEC-20261201-install-probe-home).
 #[rustfmt::skip]
 const PROCESS_STARTS: &[CountedEntry] = &[
     (("src/card/precheck.rs", "git"), 1, "starts git with optional locks off; its one caller asks only `rev-parse` of the upstream and `log` of one ref given after `--end-of-options`; both are queries of the project; what git does under the user's configuration is not verified"),
     (("src/identity.rs", "rev_parse"), 7, "starts git `rev-parse` with optional locks off and two fixed query argument lists, in the folder asked about, with the HOME given as its HOME when that differs from the process HOME; no argument names a file to write; what git does under that configuration is not verified"),
+    (("src/install.rs", "probe_args_env"), 4, "starts the program a caller found, with a cleared environment, a new empty temporary HOME of its own as its HOME and working folder (never the caller's home), removed after the program ends or is stopped; the test a_found_program_gets_a_home_of_its_own_from_every_probe checks it for each caller; what the program writes outside that HOME, by an absolute path or a home found another way, is not verified"),
     (("src/lane_env.rs", "git"), 1, "starts git in the working folder; the reading function reaches it only for `rev-parse --show-toplevel` and `worktree list`, both queries; what git does under the user's configuration is not verified"),
     (("src/lane_reset.rs", "git"), 1, "starts git with optional locks off; the reading function reaches it only for `stash list` of the primary checkout, a query; what git does under the user's configuration is not verified"),
     (("src/reports_move.rs", "git"), 1, "starts git with optional locks off, no terminal prompt and no input; the preview asks only `worktree list`, `ls-files` and `rev-parse --show-toplevel`, all queries; what git does under the user's configuration is not verified"),

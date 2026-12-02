@@ -464,7 +464,7 @@ pub fn chosen_launcher(root: &Path, home: &Path) -> (String, LauncherState) {
             continue;
         }
         let may_run = name == EARLIER_LAUNCHER_NAME || links_into_a_version(home, &path);
-        let found = (shown_as(home, name), look_at(root, home, &path, may_run));
+        let found = (shown_as(home, name), look_at(root, &path, may_run));
         if found.1 == LauncherState::Rust {
             return found;
         }
@@ -478,13 +478,13 @@ pub fn launcher_state(root: &Path, home: &Path) -> LauncherState {
     chosen_launcher(root, home).1
 }
 
-/// Looks at one launcher under the folder the HOME resolves to (REQ-12): it must be a file, or a
+/// Looks at one launcher the HOME names (REQ-12): it must be a file, or a
 /// link that resolves to one, with an execute bit; when it `may_run` it is then run as
-/// `statusline --help` by the safe probe the status line gate uses (HOME the only variable, a
-/// fixed PATH, the system temporary folder as working folder, stdin closed, output capped,
-/// killed on time-out) and must print [`crate::status_line::RUST_HELP_LINE`] as its first line.
+/// `statusline --help` by the safe probe the status line gate uses (a temporary HOME of its own
+/// that is also its working folder, a fixed PATH, stdin closed, output capped, killed on
+/// time-out) and must print [`crate::status_line::RUST_HELP_LINE`] as its first line.
 /// A launcher that resolves to a path inside the project is never run.
-fn look_at(root: &Path, home: &Path, path: &Path, may_run: bool) -> LauncherState {
+fn look_at(root: &Path, path: &Path, may_run: bool) -> LauncherState {
     let Ok(meta) = fs::metadata(path) else {
         return LauncherState::Missing;
     };
@@ -502,11 +502,7 @@ fn look_at(root: &Path, home: &Path, path: &Path, may_run: bool) -> LauncherStat
         Ok(real) if may_run && !real.starts_with(root) => {}
         _ => return LauncherState::Unprobed,
     }
-    match crate::install::probe_args_env(
-        path,
-        &[crate::status_line::SUBCOMMAND, "--help"],
-        &[("HOME", home)],
-    ) {
+    match crate::install::probe_args_env(path, &[crate::status_line::SUBCOMMAND, "--help"]) {
         None => LauncherState::Unprobed,
         Some(line) if line == crate::status_line::RUST_HELP_LINE => LauncherState::Rust,
         Some(_) => LauncherState::NotRust,

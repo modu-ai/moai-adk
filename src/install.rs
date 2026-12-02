@@ -513,9 +513,11 @@ fn match_receipt(
 /// single argument `--version`, stdin closed, stdout capped, killed after
 /// `PROBE_TIMEOUT`; returns `None` when nothing was printed, else the first line (at most
 /// `PROBE_LINE_CAP` characters, trimmed). The child gets a cleared environment — only
-/// `PROBE_PATH`, plus `SYSTEMROOT` on Windows, which process start needs — and the
-/// system temporary folder as its working folder, so no token or key in this process's
-/// environment reaches it and it does not start inside a project (#2800 audit B1).
+/// `PROBE_PATH` and a `HOME` of its own (`USERPROFILE` too on Windows), plus `SYSTEMROOT` on
+/// Windows, which process start needs — and that new empty temporary folder as its working
+/// folder, so no token or key in this process's environment reaches it, it does not start inside
+/// a project (#2800 audit B1) and nothing it writes under its `HOME` reaches the caller's home
+/// (SPEC-20261201-install-probe-home).
 ///
 /// The limit holds for the whole probe, not only the direct child (#2791 pre-audit
 /// 6865400825 B1): a shell wrapper's own children may keep stdout open after the wrapper is
@@ -525,33 +527,32 @@ fn match_receipt(
 // @MX:WARN: [AUTO] executes whatever binary a PATH entry or a Go install place holds under the expected name
 // @MX:REASON: REQ-04A-02 and #2791 AC-2 tell Rust from Go by the `--version` line; a hostile PATH entry runs at inspect time, without this process's environment; project-tree binaries are never run
 pub(crate) fn probe_version(path: &Path) -> Option<String> {
-    probe_version_env(path, &[])
+    probe_args_env(path, &["--version"])
 }
 
-/// [`probe_version`] with the named variables passed on to the child (#3004 P4-1). A routing
-/// shim in front of the Rust binary may need `HOME` to find it (`${MOAI_RUST_BIN:-$HOME/…}`), so
-/// `binary_state` passes that one variable and nothing else of this process's environment.
-/// `PATH` stays the fixed [`PROBE_PATH`]: an `extra_env` entry never replaces it.
-pub(crate) fn probe_version_env(path: &Path, extra_env: &[(&str, &Path)]) -> Option<String> {
-    probe_args_env(path, &["--version"], extra_env)
-}
-
-/// [`probe_version_env`] for any harmless argument list (#3004 P4-3 asks `statusline --help`).
-/// Every limit of the version probe holds: cleared environment but the named variables, the
-/// fixed `PATH`, the system temporary folder as working folder, stdin closed, stderr dropped,
-/// stdout capped and read for at most the probe time, the whole process group killed on time-out.
-pub(crate) fn probe_args_env(
-    path: &Path,
-    args: &[&str],
-    extra_env: &[(&str, &Path)],
-) -> Option<String> {
+/// [`probe_version`] for any harmless argument list (#3004 P4-3 asks `statusline --help`).
+/// Every limit of the version probe holds: a cleared environment but the fixed `PATH` and a
+/// `HOME` that is a new empty temporary folder of the probe's own (never the caller's home; a
+/// routing shim that looks for the Rust build below `$HOME` does not find it there and reads as
+/// not the Rust build), that folder as working folder, stdin closed, stderr dropped, stdout capped
+/// and read for at most the probe time, the whole process group killed on time-out. The folder is
+/// removed when the program has ended or been stopped, never following a link inside it; when it
+/// cannot be made no program is started and nothing is reported.
+// @MX:WARN: [AUTO] executes whatever binary a caller hands it, with a temporary HOME it removes afterwards
+// @MX:REASON: SPEC-20261201-install-probe-home: the home write scan holds this process start by an entry that names the test a_found_program_gets_a_home_of_its_own_from_every_probe
+pub(crate) fn probe_args_env(path: &Path, args: &[&str]) -> Option<String> {
+    let home = tempfile::Builder::new()
+        .prefix("moai-probe-")
+        .tempdir()
+        .ok()?;
     let mut cmd = std::process::Command::new(path);
-    cmd.env_clear();
-    for (name, value) in extra_env {
-        cmd.env(name, value);
+    cmd.env_clear()
+        .env("HOME", home.path())
+        .env("PATH", PROBE_PATH)
+        .current_dir(home.path());
+    if cfg!(windows) {
+        cmd.env("USERPROFILE", home.path());
     }
-    cmd.env("PATH", PROBE_PATH)
-        .current_dir(std::env::temp_dir());
     if let Some(root) = std::env::var_os("SYSTEMROOT") {
         cmd.env("SYSTEMROOT", root);
     }
@@ -855,11 +856,12 @@ fn in_project_tree(path: &Path, root: &Path) -> bool {
 /// in the vocabulary of `hooks::binary_state`: `resolved` (the Rust build), `wrong_generation`
 /// (Go, or anything whose `--version` is not the Rust signature, including no output within the
 /// probe limit), `binary_unresolved` (no `moai` on PATH) and `not_probed` (a relative path or a
-/// file inside the project tree: repository content, never run, #2800 audit B1). Only `HOME`
-/// reaches the probed child (`home`); see [`probe_version_env`]. Reports only.
+/// file inside the project tree: repository content, never run, #2800 audit B1). The probed child
+/// gets a `HOME` of its own, not `home` (the argument is kept for the callers); see
+/// [`probe_args_env`]. Reports only.
 // @MX:WARN: [AUTO] executes the first `moai` on PATH that is outside the project tree
-// @MX:REASON: the Rust build and the Go one are told apart by `--version`; the child gets a cleared environment plus HOME, and a project-tree or relative hit is reported, never run
-pub fn moai_on_path_state(project_root: &Path, path_env: &str, home: Option<&Path>) -> Value {
+// @MX:REASON: the Rust build and the Go one are told apart by `--version`; the child gets a cleared environment plus a temporary HOME, and a project-tree or relative hit is reported, never run
+pub fn moai_on_path_state(project_root: &Path, path_env: &str, _home: Option<&Path>) -> Value {
     let Some(path) = resolve_on_path(path_env, "moai") else {
         return json!({
             "name": "moai",
@@ -881,8 +883,7 @@ pub fn moai_on_path_state(project_root: &Path, path_env: &str, home: Option<&Pat
             "basis": "not probed: repository content",
         });
     }
-    let extra: Vec<(&str, &Path)> = home.map(|h| ("HOME", h)).into_iter().collect();
-    let line = probe_version_env(&path, &extra);
+    let line = probe_version(&path);
     let generation = generation_of(line.as_deref());
     let basis = match &line {
         Some(l) => format!("--version: {l}"),
