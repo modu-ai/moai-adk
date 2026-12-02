@@ -34,9 +34,9 @@
 //! from. Every child runs with a clean environment and this temporary HOME; the payloads are
 //! FAKE; the real HOME is never read.
 //!
-// @cc:later: the two seam behaviors above do not exist yet — they are the GREEN step's work
-// under the same SPEC, and the counting tests of this file are written to fail at their
-// premise until both the seam and the per-run digest reuse land.
+// Both seams above are in the binary under test since the GREEN step of this SPEC: the
+// counting tests pass together with the per-run digest reuse they observe, and fail at their
+// premise only on a base built before the seam landed.
 #![cfg(unix)]
 
 mod common;
