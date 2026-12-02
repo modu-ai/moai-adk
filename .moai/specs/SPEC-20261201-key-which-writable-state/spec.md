@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261201-key-which-writable-state
 title: "상태 폴더가 쓰기 열려 있어도 이름 키를 쓰지 않으면 지금처럼 실행되도록 문장을 맞춰요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-01
 parent: SPEC-20261201-glm-key-modes
+approval:
+  by: user
+  at: 2026-12-02
+  basis: "원장 노트 12186(리더 기록): 사용자가 리더 세션의 질문 도구에서 답했어요. '~/.moai 폴더를 다른 사용자도 쓸 수 있게 열어 둔 경우의 문장을 하나로 맞춰요. 동작은 바뀌지 않아요. 이름 붙인 키를 쓸 때는 지금처럼 거절하고, 키 이름을 연결하지 않았다면 moai glm과 key-which는 저장한 키로 그대로 동작해요. 기존 설계 문서는 고치지 않고, 새 문서에 두 문장이 다르면 이 문서가 앞선다고 적어요. 이 문서를 승인할까요?'에 '승인 (추천)'. 묶는 값은 개정 1, head 89cc29ad0f74c58d9ea0cf31a5b7fdb6669bf5eb, 아래 digest예요(레인 노트 12181). 레인은 그 선택을 직접 보지 않고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:aed7d519dd0e074a52344f881a004983187edf079ac9be6b37510f5d4b8d24c4"
 ---
 
 # 상태 폴더가 쓰기 열려 있어도 이름 키를 쓰지 않으면 지금처럼 실행되도록 문장을 맞춰요
@@ -84,4 +89,15 @@ HOME 의 `~/.moai` 폴더를 이 컴퓨터의 다른 사용자도 쓸 수 있게
 
 ## Result
 
-초안이에요. 구현과 확인은 승인 뒤에 적어요.
+- AC-1: met — `cargo nextest run --offline --locked --test key_names_cli -E 'test(a_writable_state_folder_stops_only_the_named_reads)'` 통과. 적힌 그대로 heavy-slot(--max 2)에서 돌렸어요.
+- AC-2: met — `cargo nextest run --offline --locked --test key_names_cli -E 'test(a_linked_or_open_vault_stops_the_named_reads)'` 통과.
+- AC-3: met — `cargo nextest run --offline --locked --test key_vault_cli --test launcher_key_vault --test launcher_glm_key_file --test glm_profile_cli --test key_helper_cli --test key_import_cli --test update_keys_cli` 통과(62 passed, 3 skipped — 설치된 `claude`를 실행하는 `#[ignore]`).
+
+확인은 2026-12-02, base `1b0f07d3bc0ef6caf546f774462cdd30da5a4370` 위의 head `89cc29ad0f74c58d9ea0cf31a5b7fdb6669bf5eb` 트리에서 macOS로 돌렸어요(jade). 코드는 이 SPEC에서 바뀌지 않았어요(테스트가 지금 동작을 고정해요). 가드 뮤턴트는 새 테스트 기준으로 두 번 심어 잰 값이고 둘 다 exit 100이에요(커밋 전 심어 `git checkout -- src/key_vault.rs`로 되돌림):
+
+- guard-mutant: a_writable_state_folder_stops_only_the_named_reads | `src/key_vault.rs:754` `check_state_folder(home, matches!(scope, Scope::Named(_)))` 를 `check_state_folder(home, true)` 로(연결 없는 읽기도 멈춰요) | exit 100
+- guard-mutant: a_writable_state_folder_stops_only_the_named_reads | 같은 줄을 `check_state_folder(home, false)` 로(이름 읽기가 안 멈춰요) | exit 100
+
+첫 시도는 `src/key_vault.rs:799`의 `check_named_folders` 줄(연결 기록을 읽을 때의 폴더 검사)을 지웠고 exit 0이었어요. 연결이 있는 경우는 이어서 읽는 이름 항목 읽기(:754)가 같은 거절을 해서 그 줄은 테스트로 가려낼 수 없어요(중복 검사). `src/key_vault.rs`는 이 SPEC의 쓰기 범위 밖이라 임시 측정으로만 바꾸고 되돌렸어요.
+
+돌리지 않은 것: Windows·Linux 실행, 다른 사용자가 열린 상태 폴더로 키 값을 빼낼 수 있는지의 재기(Risks와 Non-goals에 적혀요).
