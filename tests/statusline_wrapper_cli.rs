@@ -22,6 +22,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
+mod common;
+use common::CleanEnv;
+
 /// The repository root.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -167,7 +170,7 @@ impl Fixture {
 
     fn run_wrapper(&self) -> (i32, Vec<u8>, Vec<u8>) {
         let mut child = Command::new(wrapper())
-            .env_clear()
+            .clean_env()
             .env("HOME", &self.home)
             .env("PATH", &self.path_value)
             .env("FAKE_LOG", &self.log)
@@ -695,7 +698,7 @@ fn the_wrapper_is_an_executable_bash_script_that_parses() {
     let parsed = Command::new("/bin/bash")
         .arg("-n")
         .arg(&path)
-        .env_clear()
+        .clean_env()
         .output()
         .expect("bash -n runs");
     assert_eq!(

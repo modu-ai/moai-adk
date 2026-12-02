@@ -31,6 +31,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 use tempfile::TempDir;
 
+mod common;
+use common::CleanEnv;
+
 /// The repository root.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -528,7 +531,7 @@ impl Fixture {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg(install_sh());
         cmd.args(args);
-        cmd.env_clear();
+        cmd.clean_env();
         cmd.env("HOME", &self.home);
         cmd.env("PATH", "/usr/bin:/bin");
         cmd.env("LC_ALL", "C");
@@ -1602,7 +1605,7 @@ fn the_script_parses_as_posix_sh() {
     let r = Command::new("/bin/sh")
         .arg("-n")
         .arg(install_sh())
-        .env_clear()
+        .clean_env()
         .output()
         .expect("sh -n runs");
     assert_eq!(
