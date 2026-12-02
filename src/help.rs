@@ -2319,6 +2319,21 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     ("", "plan_digest", "미리 보기의 `plan_digest`"),
     (
+        "project-apply",
+        "confirm_home",
+        "HOME 파일을 쓰는 것을 확인해요. 막힌 답의 토큰을 받고, 목록의 파일을 사용자에게 보인 뒤에만 넣어요",
+    ),
+    (
+        "agents-apply",
+        "confirm_home",
+        "HOME 파일을 쓰는 것을 확인해요. 막힌 답의 토큰을 받고, 목록의 파일을 사용자에게 보인 뒤에만 넣어요",
+    ),
+    (
+        "agents-merge-revert",
+        "confirm_home",
+        "HOME 파일을 되돌리는 것을 확인해요. 막힌 답의 토큰을 받고, 목록의 파일을 사용자에게 보인 뒤에만 넣어요",
+    ),
+    (
         "",
         "permission_reference",
         "호출자가 준 권한 참조(기록만, 권한 검증기 아님)",
