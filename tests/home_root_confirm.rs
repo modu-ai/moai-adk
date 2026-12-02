@@ -210,7 +210,7 @@ impl Answer {
 
 /// The token of the blocked refusal that lists each of `listed` (`"<action> <path>"`), or what is
 /// wrong with the answer.
-fn blocked(answer: &Answer, listed: &[&str]) -> Result<String, String> {
+fn blocked(answer: &Answer, listed: &[String]) -> Result<String, String> {
     let message = answer.message();
     let token = answer.token();
     let digits = token.strip_prefix("sha256:").unwrap_or("");
@@ -227,7 +227,10 @@ fn blocked(answer: &Answer, listed: &[&str]) -> Result<String, String> {
     if !message.contains("nothing was written") {
         wrong.push("no `nothing was written`".into());
     }
-    for line in listed.iter().filter(|line| !message.contains(**line)) {
+    for line in listed
+        .iter()
+        .filter(|line| !message.contains(line.as_str()))
+    {
         wrong.push(format!("not listed: {line}"));
     }
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -241,7 +244,7 @@ fn blocked(answer: &Answer, listed: &[&str]) -> Result<String, String> {
 }
 
 #[track_caller]
-fn assert_blocked(answer: &Answer, listed: &[&str]) -> String {
+fn assert_blocked(answer: &Answer, listed: &[String]) -> String {
     blocked(answer, listed).unwrap_or_else(|why| panic!("{why}"))
 }
 
@@ -258,15 +261,20 @@ fn assert_stale(answer: &Answer, what: &str) {
     );
 }
 
-/// What the first call of each command lists at a root that is HOME, a state folder first.
-fn listed_at_home(op: Op) -> &'static [&'static str] {
+/// What the first call of each command lists at a root that is HOME and has no state yet. The
+/// state folder is the one of this generation, spelled through its constant.
+fn listed_at_home(op: Op) -> Vec<String> {
+    let state = moai_cli::state_root::MOAI_DIR;
     match op {
-        Op::Project => &[
-            "create .moai/project.yaml",
-            "create .moai/manifests/profile-baseline.json",
+        Op::Project => vec![
+            format!("create {state}/project.yaml"),
+            format!("create {state}/manifests/profile-baseline.json"),
         ],
-        Op::Agents => &["create CLAUDE.md", "create .moai/manifests/generation.json"],
-        Op::Revert => &["remove CLAUDE.local.md"],
+        Op::Agents => vec![
+            "create CLAUDE.md".to_string(),
+            format!("create {state}/manifests/generation.json"),
+        ],
+        Op::Revert => vec!["remove CLAUDE.local.md".to_string()],
     }
 }
 
@@ -369,11 +377,11 @@ fn a_command_at_home_writes_nothing_without_the_confirmation() {
         let call = call_of(op, &tree, &tree.home);
         let was = tree.snapshot();
         let first = tree.run(&call, None);
-        assert_blocked(&first, listed_at_home(op));
+        assert_blocked(&first, &listed_at_home(op));
         tree.assert_unchanged(&was, &format!("{op:?}"));
         // The refusal is the same on the second ask: nothing was kept anywhere.
         let second = tree.run(&call, None);
-        assert_eq!(assert_blocked(&second, listed_at_home(op)), first.token());
+        assert_eq!(assert_blocked(&second, &listed_at_home(op)), first.token());
     }
 }
 
@@ -412,13 +420,13 @@ fn the_confirmed_command_writes_what_it_wrote_before() {
         let tree = Tree::new();
         let call = call_of(op, &tree, &tree.home);
         let first = tree.run(&call, None);
-        let token = assert_blocked(&first, listed_at_home(op));
+        let token = assert_blocked(&first, &listed_at_home(op));
         let was = tree.snapshot();
         let done = tree.run(&call, Some(&token));
         assert!(done.success, "{op:?}: {}", done.body);
         let changed = tree.changed_since(&was);
         // Every file the refusal listed is written; the receipt is listed by its folder.
-        for line in listed_at_home(op) {
+        for line in &listed_at_home(op) {
             let path = line.split_once(' ').unwrap().1;
             assert!(
                 changed.iter().any(|c| c == &format!("home/{path}")),
@@ -443,13 +451,13 @@ fn a_stale_confirmation_writes_nothing() {
     for op in OPS {
         let tree = Tree::new();
         let call = call_of(op, &tree, &tree.home);
-        let token = assert_blocked(&tree.run(&call, None), listed_at_home(op));
+        let token = assert_blocked(&tree.run(&call, None), &listed_at_home(op));
         let was = tree.snapshot();
         assert_stale(&tree.run(&call, Some(WRONG_TOKEN)), "a made-up token");
         // The token of another root is no token of this one.
         let other = Tree::new();
         let other_call = call_of(op, &other, &other.home);
-        let other_token = assert_blocked(&other.run(&other_call, None), listed_at_home(op));
+        let other_token = assert_blocked(&other.run(&other_call, None), &listed_at_home(op));
         assert_ne!(token, other_token, "{op:?}");
         assert_stale(&tree.run(&call, Some(&other_token)), "another root's token");
         tree.assert_unchanged(&was, &format!("{op:?}"));
@@ -457,7 +465,7 @@ fn a_stale_confirmation_writes_nothing() {
     // A listed file that changed after the list was shown makes the token stale.
     let tree = Tree::new();
     let call = revert_call(&tree, &tree.home);
-    let token = assert_blocked(&tree.run(&call, None), listed_at_home(Op::Revert));
+    let token = assert_blocked(&tree.run(&call, None), &listed_at_home(Op::Revert));
     fs::write(tree.home.join("CLAUDE.local.md"), "edited after the list\n").unwrap();
     let was = tree.snapshot();
     assert_stale(&tree.run(&call, Some(&token)), "an edited file");
@@ -522,7 +530,7 @@ fn a_project_below_home_is_written_as_before() {
 fn earlier_refusals_come_before_the_confirmation() {
     let tree = Tree::new();
     let call = project_call(&tree, &tree.home);
-    let token = assert_blocked(&tree.run(&call, None), listed_at_home(Op::Project));
+    let token = assert_blocked(&tree.run(&call, None), &listed_at_home(Op::Project));
     let was = tree.snapshot();
     let with = |extra: &[(&str, &str)]| {
         let mut changed = call.clone();
@@ -560,7 +568,7 @@ fn earlier_refusals_come_before_the_confirmation() {
     // A receipt id that is no receipt, and a receipts folder that is a link.
     let revert = Tree::new();
     let call = revert_call(&revert, &revert.home);
-    let token = assert_blocked(&revert.run(&call, None), listed_at_home(Op::Revert));
+    let token = assert_blocked(&revert.run(&call, None), &listed_at_home(Op::Revert));
     let was = revert.snapshot();
     let unknown = revert_of(revert.home.to_str().unwrap(), "agents-local-merge-0");
     let linked = {
@@ -682,7 +690,7 @@ fn a_pick_receipt_is_confirmed_once_for_all_its_parts() {
     let call = revert_of(tree.home.to_str().unwrap(), &id);
     let was = tree.snapshot();
     let first = tree.run(&call, None);
-    let token = assert_blocked(&first, &["CLAUDE.local.md"]);
+    let token = assert_blocked(&first, &["CLAUDE.local.md".to_string()]);
     tree.assert_unchanged(&was, "a pick revert without the confirmation");
     // One token undoes every part: nothing is kept back for another confirmation.
     let done = tree.run(&call, Some(&token));
