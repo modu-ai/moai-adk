@@ -25,11 +25,23 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Ok(source) => (Some(source), None),
         Err(b) => (None, Some(b)),
     };
-    Ok(json!({
+    // The moved-folder warning (REQ-3, REQ-4 of SPEC-20261202-key-cli-usability) rides beside
+    // the answer only when the read went through; a stopped read answers its refusal alone.
+    let warning = if blocked.is_none() {
+        moai_cli::key_vault::moved_folder_warning(&args.provider)
+    } else {
+        None
+    };
+    let mut answer = json!({
         "provider": args.provider,
         "source": source.as_ref().map(|s| s.name()),
         "name": source.as_ref().and_then(|s| s.key_name()),
         "blocked": blocked.map(|b| b.to_json()),
         "value_shown": false,
-    }))
+    });
+    // Only a warning adds the field, so a healthy answer keeps today's shape byte for byte.
+    if let Some(warning) = warning {
+        answer["moved_folder_warning"] = json!(warning);
+    }
+    Ok(answer)
 }

@@ -906,6 +906,98 @@ pub fn read_here_from(
     read(home, project.as_ref(), provider)
 }
 
+/// The moved-folder warning (REQ-3 of SPEC-20261202-key-cli-usability): the project of the
+/// current folder resolves the way the launcher's read does, to a vault folder that holds
+/// neither a binding record nor an entry, while a sibling folder with the same `<name>-`
+/// prefix and another hex holds one — the shape of a folder that was moved or renamed, or of
+/// a second clone of the same project. The sentence is fixed (D-5): it names both
+/// possibilities and both commands that re-record the key, never quotes the sibling folder's
+/// name, and holds no key value, length or fingerprint anywhere. A present binding or entry,
+/// no matching sibling, and every refused read answer `None` (REQ-4): nothing here changes
+/// what a read answers.
+pub fn moved_folder_warning(provider: &str) -> Option<String> {
+    if provider != crate::glm_settings::PROVIDER {
+        return None;
+    }
+    let home = home().ok()?;
+    let process_home = crate::layout::environment_home();
+    let dir = std::env::current_dir().ok()?;
+    let folder = match project_scope_in_from(&dir, Some(&home), process_home.as_deref()) {
+        Ok(Some(Scope::Project(folder))) => folder,
+        _ => return None,
+    };
+    // The project's own record and entry must both be absent: one present answers as before,
+    // and one that breaks a rule stops the read instead.
+    if !matches!(binding(&home, &folder), Ok(None)) {
+        return None;
+    }
+    let scope = Scope::Project(folder.clone());
+    if !matches!(read_entry(&home, &scope, provider), Ok(None)) {
+        return None;
+    }
+    // `<name>-<first 8 hex>` (see [`folder_name`]): the name part with its dash, and the hex.
+    const HEX: usize = 8;
+    if folder.len() < HEX + 2 {
+        return None;
+    }
+    let split = folder.len() - HEX - 1;
+    let hex = &folder[split + 1..];
+    let prefix = &folder[..split + 1];
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let vault = vault_dir(&home);
+    let entries = match fs::read_dir(&vault) {
+        Ok(entries) => entries,
+        Err(_) => return None,
+    };
+    // The siblings that hold an entry or a record, with the key name each binding record
+    // names, sorted so one folder always answers the same sentence.
+    let mut holding: Vec<(String, Option<String>)> = Vec::new();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        if rest.len() != HEX || rest == hex || !rest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let dir = vault.join(name);
+        let holds = fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+            && (fs::symlink_metadata(entry_path(
+                &home,
+                &Scope::Project(name.to_string()),
+                provider,
+            ))
+            .is_ok()
+                || fs::symlink_metadata(binding_path(&home, name)).is_ok());
+        if holds {
+            let bound = binding(&home, name).ok().flatten();
+            holding.push((name.to_string(), bound));
+        }
+    }
+    holding.sort();
+    match holding.iter().find_map(|(_, bound)| bound.as_deref()) {
+        Some(name) => Some(moved_folder_sentence(name)),
+        None if holding.is_empty() => None,
+        None => Some(moved_folder_sentence("<name>")),
+    }
+}
+
+/// The one fixed sentence of the warning: a fixed shape whose only variable is the key name a
+/// sibling's binding record names, else the placeholder the docs show.
+fn moved_folder_sentence(name: &str) -> String {
+    format!(
+        "no key is stored for this folder's current name: the key may be stored under an \
+         earlier name of this folder, or this folder may be another clone of the same \
+         project; record the key again with `moai key-use glm {name}`, or set the shared \
+         key again with `moai key-set glm --shared`"
+    )
+}
+
 /// `key-helper` (SPEC-20261122-glm-profile REQ-8, REQ-9): the key Claude Code's `apiKeyHelper`
 /// reads from stdout. It resolves the entry through [`read_here_from`], the read the launcher
 /// makes, so the two cannot name different entries for one folder. The key goes only to a

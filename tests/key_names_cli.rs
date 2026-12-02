@@ -140,9 +140,15 @@ fn repo_text(rel: &str) -> String {
 fn write_profile(repo: &Path, project_id: &str) {
     let state = repo.join(moai_cli::PROJECT_STATE_DIR);
     fs::create_dir_all(&state).unwrap();
+    // The full shape the product's profile reader requires (src/profile.rs): with only the
+    // project_id the profile reads as unreadable and the pin does not take effect.
     fs::write(
         state.join("project.yaml"),
-        format!("{{\"schema_version\":2,\"project_id\":\"{project_id}\"}}\n"),
+        format!(
+            "{{\"schema_version\":2,\"project_id\":\"{project_id}\",\"purpose\":\"Key tests \
+             fixture\",\"tools\":[\"Rust\"],\"development_methods\":[\"TDD\"],\"hosts\":\
+             [\"claude\"]}}\n"
+        ),
     )
     .unwrap();
 }
