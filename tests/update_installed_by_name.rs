@@ -296,8 +296,11 @@ fn the_screen_header_names_the_earlier_version_and_never_none() {
     assert!(!line.contains("none"), "{line}");
 }
 
-/// The header line (the one that names the installed version) of the screen drawn from the
-/// `preview-latest.json` fixture with `edit` applied to it.
+/// The header line of the screen drawn from the `preview-latest.json` fixture with `edit` applied
+/// to it. The line is found by the package word and the plan's target version, not by the
+/// from-side word, because that word follows the wording: `installed` while the receipt's source
+/// version stands, `link` when a differing execution-link version is named
+/// (SPEC-20261202-update-install-inspect-output).
 fn header_line(lang: Lang, edit: impl FnOnce(&mut Value)) -> String {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/update_tux/preview-latest.json");
@@ -313,27 +316,33 @@ fn header_line(lang: Lang, edit: impl FnOnce(&mut Value)) -> String {
         home: "/home/u".into(),
         project: None,
     };
-    let text = screen(&result, Asked::NotAsked, &view);
-    let marker = match lang {
-        Lang::En => "installed",
-        Lang::Ko => "설치본",
+    let to = result["plan"]["target_version"].as_str().unwrap_or("?");
+    let package = match lang {
+        Lang::En => "package",
+        Lang::Ko => "패키지",
     };
+    let marker = format!("{package} {to}");
+    let text = screen(&result, Asked::NotAsked, &view);
     text.lines()
-        .find(|l| l.contains(marker))
+        .find(|l| l.contains(&marker))
         .unwrap_or_else(|| panic!("{text}"))
         .to_string()
 }
 
 // SPEC-20261125-update-installed-from-link AC-3 (REQ-3, REQ-9): the preview's `installed_version`
 // is the installed side of the header in English and in Korean; without it the header keeps the
-// receipt's source version.
+// receipt's source version. The `link` wording for a differing execution-link version is owned by
+// SPEC-20261202-update-install-inspect-output (the version is the state folder's link's, not what
+// is installed); the pin's intent is unchanged.
 #[test]
 fn the_header_prefers_the_link_version_in_english_and_korean() {
     let link = "4.2648.26";
     let en = header_line(Lang::En, |r| r["installed_version"] = json!(link));
-    assert!(en.contains(&format!("installed {link} → package")), "{en}");
+    assert!(en.contains(&format!("link {link} → package")), "{en}");
+    assert!(!en.contains("installed"), "{en}");
     let ko = header_line(Lang::Ko, |r| r["installed_version"] = json!(link));
-    assert!(ko.contains(&format!("설치본 {link} → 패키지")), "{ko}");
+    assert!(ko.contains(&format!("링크 {link} → 패키지")), "{ko}");
+    assert!(!ko.contains("설치본"), "{ko}");
 
     // Without the key the receipt's source version stays, as the neighbouring test pins.
     let source = "2026.11.0-rc.1";
@@ -351,10 +360,7 @@ fn the_header_prefers_the_link_version_in_english_and_korean() {
         r["plan"] = json!({"target_version": source});
         r["installed_version"] = json!(link);
     });
-    assert!(
-        none.contains(&format!("installed {link} → package")),
-        "{none}"
-    );
+    assert!(none.contains(&format!("link {link} → package")), "{none}");
 }
 
 // AC-3 (REQ-3): both names of one folder hold a finished receipt; the newer one is the baseline
