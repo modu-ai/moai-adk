@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261202-internal-docs-private
 title: "Keep internal development docs out of git; docs-site is the public docs"
-status: draft
+status: approved
 revision: 4
 created: 2026-12-02
+approval: {by: user, at: 2026-12-02, basis: "개정 4 질문(고칠 파일 목록을 실제 개수에 맞게 넓히고 개인 경로 검사가 세는 예시 한 줄을 뺌, 요구 사항과 완료 기준은 그대로)에 대한 사용자 선택: 승인 (추천)", digest: "sha256:c7628bf1666a35e2021faf6afd2c463721dc877d6d9b539b7e03ed6c3e517469"}
 ---
 
 # Keep internal development docs out of git; docs-site is the public docs
@@ -21,7 +22,7 @@ none: the change moves internal development documentation and one-off research i
 - Q1: docs/ 비공개 전환 방향과 내부 문서를 읽는 Python 테스트 처리는요? → A: 방향 "승인 (추천)", Python 테스트 "그 테스트를 지우기"(사용자 2026-12-02, 리더 세션 선택, 카드 결정 노트). 개정 2로 반영.
 - Q2: 지운 테스트의 검사는 어떻게 하나요? → A: "꼭 python으로 해야 하나? rust나 sh가 더 낫지 않나?"(사용자 2026-12-02, 개정 2 재질문에 대한 답) — 개정 3으로 반영: 지우되 지킬 검사는 이번 카드에서 Rust로, sh는 제품 스크립트에만.
 - Q3: 이 수정본으로 승인할까요? → A: "승인 (추천)"(사용자 2026-12-02, 개정 3 질문에 대한 답). 기록 전 digest 재출력으로 sha256:c5e4f4d48dbb6b576b0df039adf8420312ccb1ff2175038e6ee653d4413306c6 일치 확인. 개정 1·2 digest는 폐기.
-- Q4: 개정 4(구현 계획 측정이 드러낸 두 가지): 측정 결과 REQ-5가 요구하는 판독기 파일이 처음 적은 것보다 22개 더 있어 Scope의 write 목록을 실측 전체로 넓혔고, 검사기가 SPEC 안의 경로 형태 예시까지 세기 때문에 D-6에서 그 예시 문구를 뺐어요. REQ·AC 본문은 그대로예요. → A: 사용자 재승인 대기(2026-12-02, 리더가 짧게 물음).
+- Q4: 개정 4(구현 계획 측정이 드러낸 두 가지): 측정 결과 REQ-5가 요구하는 판독기 파일이 처음 적은 것보다 22개 더 있어 Scope의 write 목록을 실측 전체로 넓혔고, 검사기가 SPEC 안의 경로 형태 예시까지 세기 때문에 D-6에서 그 예시 문구를 뺐어요. REQ·AC 본문은 그대로예요. → A: "승인 (추천)"(사용자 2026-12-02, 개정 4 질문에 대한 답). 기록 전 digest 재출력으로 sha256:c7628bf1666a35e2021faf6afd2c463721dc877d6d9b539b7e03ed6c3e517469 일치 확인. scope 확대 판단도 이 답으로 사용자 확인.
 
 ## Non-goals
 
