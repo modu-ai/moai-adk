@@ -219,6 +219,11 @@ mod tests {
         for icon in &all {
             assert!(!RETIRED.contains(icon), "{icon} is retired");
         }
+        // SPEC-20261202-flow-icons REQ-4: the replaced working icon joins the retired lists.
+        assert!(
+            RETIRED.contains(&"🔨") && RETIRED_FLOW.contains(&"🔨"),
+            "🔨 left the set"
+        );
         for icon in &icons {
             assert!(
                 width::ICONS.contains(icon),
