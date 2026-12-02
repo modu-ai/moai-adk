@@ -79,3 +79,23 @@ shell은 `if true; then git push -f origin main; fi`에서 `then` 뒤의 명령�
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
 | D-1 | 고치는 곳은 명령 낱말 찾기(`command_index`) 한 곳이에요. 가드와 훅 엔진은 바꾸지 않아요 | 다섯 가드의 바꾸기 전/뒤 판정이 판독기 하나만으로 바뀌었어요(카드 노트 12185, 2026-12-02) | 가드가 예약어를 스스로 열게 하려면 이 변경을 되돌려요 |
+
+## Result
+
+### 개정 2 승인 뒤의 결과, 2026-12-02(UTC), head `f82fb5046b`, NeXT `8e76d66db5` 머지, macOS
+
+검사의 밑은 구현 전에 fast-forward 로 이 브랜치에 머지한 NeXT tip `8e76d66db5039030687c6bccf168c2879dabdb93` 이고, 아래 확인은 그 위에 놓인 head `f82fb5046b23d767afbfeac1825f1a007d9b04b3` 의 트리에서 macOS 로 돌렸어요.
+
+- AC-1: met, 1 passed
+- AC-2: met, 1 passed
+- AC-3: met, 1 passed
+- AC-4: met, 104 passed
+- AC-5: met, 137 passed
+
+- 고치기 전 실패: 테스트를 넣은 `49a05911a5` 에서 `moai tdd red` 로 기록했어요(슬롯 최대 2): AC-1 필터 exit 100(test-failure), AC-2 필터 exit 100(test-failure), AC-3 필터는 통과(exit 0). 고친 head 에서 `moai tdd green` 은 세 필터 모두 exit 0 이에요.
+- 답 쌍 실측: 고치기 전에는 예약어 뒤 줄이 확인 모드에서 `(allow, )` 로, 권한 우회에서는 경계 판정 문장 `moai-boundary/protected-ref…` 로 답했어요. 고친 뒤에는(AC-1·AC-2 필터를 고친 head 에서 `cargo nextest run … --nocapture` 로 다시 돌려 읽었어요, exit 0) 예약어 줄 11개와 lease 줄이 두 모드 모두 베어 명령과 똑같은 결정과 가드 문장으로 답해요: 강제 푸시는 거절(`MoAI tool-preflight: a force push to main or master is refused.`), `reset --hard` 와 강제 `clean` 은 질문(각자의 확인 문장), create-only lease push 도 같은 거절 문장이에요. 바꾸기 전 관측은 개정 2 가 바로잡은 AC-1·AC-2 서술과 맞아요.
+- 가드 뮤턴트(각각 한 번 심고 `git checkout -- src/claim_verify.rs` 로 되돌렸고, 사이와 뒤에 트리가 깨끗한지 읽었어요): (1) `command_index` 의 예약어 건너뛰기 while 블록을 지우면 AC-1 테스트가 exit 100(`Summary … 1 test run: 0 passed, 1 failed`)이에요. (2) `RESERVED_WORDS` 에서 `"then"` 을 지우면 AC-2 테스트가 exit 100(`Summary … 0 passed, 1 failed`)이에요. AC-3 의 테스트는 가드 명령이 없는 줄의 답을 고정하므로 뮤턴트를 받지 않아요.
+- verify 명령의 결과: AC-4 는 exit 0(`Summary [6.962s] 104 tests run: 104 passed, 3942 skipped`), AC-5 는 exit 0(`Summary [16.076s] 137 tests run: 137 passed, 0 skipped`)이에요(앞 SPEC SPEC-20261201-force-push-line-continuation 의 AC-5 134 passed 에 statusline_guard_false_positive 의 테스트 3개를 더한 수예요).
+- fmt/clippy: `cargo fmt --all` exit 0, `cargo clippy --all-targets -- -D warnings` exit 0(1m35s. `-D warnings` 를 `--` 앞에 두었던 첫 실행은 cargo 자신의 인자 오류로 실패했고 lint 지적이 아니에요).
+- SPEC 이력: 개정 1 은 카드 노트 12194 의 사용자 답으로, 개정 2 는 카드 노트 12215 의 (가)(리더가 노트 12217 로 전해 준 답)로 승인됐어요. RED 실측이 개정 1 의 AC 괄호 서술과 어긋난 뒤 서술을 실측에 맞췄어요: 거절 가드가 모든 모드에서 확인쪽보다 먼저 답해요. 답은 Interview Q1–Q3 에 있어요.
+- 확인하지 않은 것: 실제 claude 세션(테스트는 임시 세계에서 실제 바이너리의 `hook-dispatch` 를 부를 뿐이에요), Linux 와 Windows 실행, 훅 시간(예약어 건너뛰기는 상수 시간 스캔이므로 유의미한 변화가 없을 것으로 코드에서 읽었고, 시간은 재지 않았어요).
