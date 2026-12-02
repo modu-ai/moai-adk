@@ -295,7 +295,7 @@ fn write_refuses_shared_file_without_lease() {
 #[test]
 fn write_allows_shared_file_under_held_lease() {
     let w = World::new();
-    let mut child = w.live_lease();
+    let child = w.live_lease();
     let (decision, reason) = w.write_shared();
     assert_eq!(decision, "allow", "{reason}");
     let out = child.wait_with_output().unwrap();
