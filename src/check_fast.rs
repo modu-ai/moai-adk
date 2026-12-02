@@ -30,7 +30,6 @@ pub const LEDGER: &[Entry] = &[
     Entry::Target("repo_scans_table"),
     Entry::Target("state_folder_literal_scan"),
     Entry::Target("source_manifest_facts"),
-    Entry::Target("rule_history_guard"),
     Entry::Target("test_area_layout"),
     Entry::Target("git_env_scrub"),
     Entry::Tests(

@@ -385,28 +385,11 @@ fn widening_a_held_card_follows_the_same_generated_path_rule() {
     assert_eq!(scope_of(&wide), done["write_scope"], "the ledger agrees");
 }
 
-/// Audit N1 of the first slice: the reservation page names the generated-path rule next to the
-/// overlap predicate and does not call overlap the only judgement. The page is read at build
-/// time, so a later edit that drops the rule fails here.
+/// Audit N1 of the first slice: the reservation module's header names both overlap predicates
+/// and does not call overlap the only judgement. (The reservation-page half of this check
+/// retired with the private docs: SPEC-20261202-internal-docs-private, REQ-6.)
 #[test]
-fn the_reservation_docs_name_the_generated_path_rule() {
-    let page = include_str!("../../docs/design-review/appendix/ledger_reservation.md");
-    let paragraph = page
-        .lines()
-        .find(|l| l.starts_with("범위 겹침은"))
-        .expect("the paragraph on scope overlap");
-    for needed in [
-        "crate::scope::overlap",
-        "crate::scope::card_overlap",
-        "GENERATED_SHARED_PATHS",
-    ] {
-        assert!(paragraph.contains(needed), "{needed}: {paragraph}");
-    }
-    for forbidden in ["하나뿐", "유일한 판정", "the only", "the one predicate"] {
-        assert!(!page.contains(forbidden), "{forbidden}");
-    }
-
-    // The module header of the ledger code says the same (the other half of audit N1).
+fn the_reservation_module_header_names_the_overlap_predicates() {
     let code = include_str!("../../src/ledger/reservation.rs");
     let header: String = code
         .lines()

@@ -53,7 +53,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/codex_home_update_removed.rs",
         "read_dir of temporary homes (before/after trees of the Codex and OMP folders) and of src/update, whose files the `reads-src` scan names",
     ),
-    ("tests/card/decision_append_cli.rs", "read_dir of a TempDir docs folder"),
     (
         "tests/e2e_host_fixture.rs",
         "clones into a temp dir, then checks named route and workflow files",
@@ -79,14 +78,6 @@ const EXEMPT: &[(&str, &str)] = &[
     (
         "tests/install_script_cli.rs",
         "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
-    ),
-    (
-        "tests/install_script_test.py",
-        "os.walk of the test's temporary HOME and link folders; runs the named install/install.sh and install.ps1",
-    ),
-    (
-        "tests/launcher_settings_receipt.rs",
-        "read_dir of the temp home's receipts folder; reads the named operations document models_revert.md",
     ),
     (
         "tests/local_check_test.py",
@@ -714,39 +705,14 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "src/main.rs is an argument of `overlap(..)`, a path text compared with another, never opened",
     ),
     (
-        "tests/bundle_body_cli.rs",
-        &[".moai/specs"],
-        "`put(..)` writes `.moai/specs/<id>/spec.md` into the fixture repository it builds",
-    ),
-    (
-        "tests/bundle_build_cli.rs",
-        &[".moai/specs"],
-        "`put(..)` writes `.moai/specs/<id>/spec.md` into the fixture repository it builds",
-    ),
-    (
-        "tests/bundle_verify_cli.rs",
-        &[".moai/specs"],
-        "`put(..)` and `fs::write` put `.moai/specs/<id>/spec.md` into the fixture worktree it builds",
-    ),
-    (
         "tests/card/card_finish_cli.rs",
         &[".moai/specs"],
         "joins `.moai/specs` onto the temporary project it builds",
     ),
     (
-        "tests/card/card_line_lease_cli.rs",
-        &["src/lib.rs"],
-        "a path leased in its temporary ledger, never opened",
-    ),
-    (
         "tests/card/release_branch_version.rs",
         &["HEADVER"],
         "writes `HEADVER` into the temporary repository it builds and plans a release there",
-    ),
-    (
-        "tests/check_affected_modes_cli.rs",
-        &["README.md"],
-        "`put(p, \"README.md\", ..)` into the fixture repository it builds",
     ),
     (
         "tests/code_atlas_reference.rs",

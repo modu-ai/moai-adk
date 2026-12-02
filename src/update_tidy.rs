@@ -237,19 +237,15 @@ mod tests {
         );
     }
 
-    // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here.
+    // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here. (The
+    // operations-document half of this check retired with the private docs:
+    // SPEC-20261202-internal-docs-private.)
     #[test]
-    fn the_operation_document_and_the_skill_name_the_tidy_flags() {
-        let documents = [
-            (
-                "docs/design-review/appendix/operations/tidy_apply.md",
-                include_str!("../docs/design-review/appendix/operations/tidy_apply.md"),
-            ),
-            (
-                "skills/moai/workflows/update.md",
-                include_str!("../skills/moai/workflows/update.md"),
-            ),
-        ];
+    fn the_skill_names_the_tidy_flags() {
+        let documents = [(
+            "skills/moai/workflows/update.md",
+            include_str!("../skills/moai/workflows/update.md"),
+        )];
         for (name, text) in documents {
             // Only the paragraphs about the update's tidy step count, so a mention elsewhere in
             // the file does not satisfy this. With no such paragraph the joined text is empty
