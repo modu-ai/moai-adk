@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261202-shared-shell-words
 title: "hook_guards와 command_index가 같은 셸 예약어 목록을 한 곳에서 읽고, main.rs의 낡은 probe 주석을 지금 코드에 맞춰요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
 branch: spec/shared-shell-words-20261202
+approval: {by: leader, at: 2026-12-02, basis: "revision 1: user pick relayed by the leader in card note 12300 — '하나로 합치기 (추천)' (question 1 option 가, question 2 approve); the approval target digest was recorded in card note 12299 from the revision-1 text commit 09b09ba985; quoted into this file by the lane that holds the card", digest: "sha256:e5d026161eac4b5ec7e58f13c87af7002fa3a50274a26c49aae260c89d828e1d"}
 ---
 
 # hook_guards와 command_index가 같은 셸 예약어 목록을 한 곳에서 읽고, main.rs의 낡은 probe 주석을 지금 코드에 맞춰요
@@ -71,8 +72,8 @@ branch: spec/shared-shell-words-20261202
 
 ## Interview
 
-- Q1: 두 목록을 어떻게 묶을까요? (가, 기본안) `hook_guards.rs`의 목록 하나를 두 파일이 함께 쓰게 하고, 그 목록이 닫힌 12개인지 확인하는 테스트를 하나 붙여요 / (나) 두 목록은 지금 자리에 두고, 둘이 다르면 실패하는 동등 테스트만 붙여요 — 이 방법도 `hook_guards.rs` 편집이 필요해요(비공개 상수를 내놓아야 해요). -> A: (답은 리더가 전해 준 사용자 답으로 채워요)
-- Q2: 이 설계 문서(첫 개정)를 승인할까요? -> A: (답은 리더가 전해 준 사용자 답으로 채워요)
+- Q1: 두 목록을 어떻게 묶을까요? (가, 기본안) `hook_guards.rs`의 목록 하나를 두 파일이 함께 쓰게 하고, 그 목록이 닫힌 12개인지 확인하는 테스트를 하나 붙여요 / (나) 두 목록은 지금 자리에 두고, 둘이 다르면 실패하는 동등 테스트만 붙여요 — 이 방법도 `hook_guards.rs` 편집이 필요해요(비공개 상수를 내놓아야 해요). -> A: (가) 공유 상수예요(사용자 답 "하나로 합치기 (추천)", 리더 결정 노트 12300, 2026-12-02). REQ-1이 이미 (가)라 개정을 올리지 않아요.
+- Q2: 이 설계 문서(첫 개정)를 승인할까요? -> A: 승인이에요(사용자 답, 리더 결정 노트 12300, 2026-12-02; 승인 digest는 frontmatter `approval`에 있어요).
 
 ## Decisions
 
