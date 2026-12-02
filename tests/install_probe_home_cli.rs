@@ -12,11 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The script the switch step knows: the preserved copy of the earlier script, read when the test
-/// runs so that no state folder name is spelled here.
+/// runs (a test runs in the package folder) so that no state folder name is spelled here.
 fn known_script() -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(MOAI_DIR)
-        .join("specs/SPEC-20261119-switch-script-v2/preview/moai.v1");
+    let path = Path::new(MOAI_DIR).join("specs/SPEC-20261119-switch-script-v2/preview/moai.v1");
     fs::read(path).unwrap()
 }
 
