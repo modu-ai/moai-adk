@@ -79,6 +79,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - write: `src/session.rs`
 - write: `src/update_tidy.rs`
 - write: `src/versioning.rs`
+- write: `src/check_fast.rs` (the LEDGER row that names the removed `rule_history_guard` target)
 - write: `CLAUDE.md` (only the sentences the user types in the lane window; the lane never drafts them)
 - write: `tests/repo_claude_md.rs`
 - write: `tests/state_folder_mentions.rs`
@@ -126,6 +127,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - write: `tests/statusline_wrapper_cli.rs` (new, the Rust port)
 - write: `tests/docs_scans.rs` (new, the Rust port)
 - write: `tests/repo_scans_table.rs` (rows that name the removed files, and the completeness rows for the new files)
+- write: `tests/home_tidy_cli.rs` (the stale comment that names the removed `operations_doc` module)
 - line-lease: `tools/repo_scans.json` (the `design-review-fixes` rule is removed through `card line-lease`, never a card scope)
 - read-only: the leader checkout evidence folder `target/leader/hygiene/`
 - forbidden: rewriting the history of `docs/` (no filter, no rebase of published commits)
