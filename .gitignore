@@ -318,3 +318,6 @@ docs/
 /.moai-cli/manifests/github-settings-inventory.json
 /.moai-cli/manifests/issue-design-research.corrected.json
 /.moai-cli/manifests/issue-design-research.json
+# Python bytecode cache: `moai check affected` still runs Python steps that compile the
+# tools modules and leave their caches here (leader decision 2026-12-02, card C-676).
+__pycache__/
