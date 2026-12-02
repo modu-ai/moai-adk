@@ -336,10 +336,11 @@ pub fn capabilities(host: &str) -> Value {
                                    "Bash: git commit on an issue/<n> branch without a claim token",
                                    "Bash: dangerous rm targets, force push/delete of main or master, mkfs, dd onto a device, fork bomb, DROP DATABASE/SCHEMA or TRUNCATE TABLE through a database client, commit hook bypass",
                                    "Write/Edit/MultiEdit/NotebookEdit: .git internals, credential directories, private-key file names, private-key or access-token content",
+                                   "Write/Edit/MultiEdit/NotebookEdit: a path overlapping a shared_files entry of the project profile is refused with the card line-lease command for that path unless this session's own reservation holds the path live (status held, lease not ended); judged only inside the session's work tree, and the ledger is read only for an overlapping path",
                                    BASH_LOCK_GUARD,
                                    REPORTS_GUARD],
                                "opt_in": OPT_IN_RULES,
-                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
+                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", "a shared file written by Bash (sed -i, tee, redirections) is not judged by the shared-file refusal yet, and that refusal lets a write through when the target is outside the session's work tree or the profile, the ledger or the project id cannot be read", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
                                "answer": "hookSpecificOutput.permissionDecision=deny",
                                "confirm": {"answer": "hookSpecificOutput.permissionDecision=ask", "commands": CONFIRM_COMMANDS, "modes": CONFIRM_MODES,
                                            "note": "a deny anywhere on the line wins; ask in a bypass-permissions or -p session is not documented"},
@@ -814,7 +815,7 @@ fn apply_rule_mode(
 
 /// `fixed_reason` is set to the guard's sentence when a guard with fixed text refuses the
 /// call; a refusal whose sentence is built at run time (commit identity, claim token, a line
-/// that commits in more than one folder) leaves it unset.
+/// that commits in more than one folder, the shared-file line-lease guide) leaves it unset.
 fn tool_preflight_deny(
     input: &Value,
     cwd: &Path,
@@ -887,6 +888,20 @@ fn tool_preflight_deny(
             *fixed_reason = Some(reason);
             return Verdict::Deny(reason.to_string());
         }
+    }
+    // SPEC-20261202-shared-file-line-lease-guard (A8): a shared file (`shared_files` of the
+    // project profile) is written only under a live line lease of this session. The Bash side
+    // of the same rule (a git add/commit that would take the changed shared file) joins this
+    // slot; today the file-tool branch answers `None` for every Bash line. The message names
+    // the card and the path, so it is built at run time and `fixed_reason` stays unset, as
+    // for the claim-token refusal below.
+    if let Some(message) = crate::hook_guards::shared_file_guard(
+        tool,
+        &input["tool_input"],
+        &write_dir,
+        &crate::hook_guards::session_ids(input),
+    ) {
+        return Verdict::Deny(message);
     }
     if tool != "Bash" || !crate::claim_verify::is_commit(command) {
         return Verdict::Allow;

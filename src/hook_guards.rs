@@ -5,8 +5,10 @@
 //! undone and is pinned by allowed look-alikes in its tests. Stage 6 adds a separate
 //! confirmation class ([`bash_confirm`], decision B2 = A): `git reset --hard`, a forced
 //! `git clean` and a force push to another branch are asked about on Claude Code; a deny
-//! anywhere on the line always wins over a confirmation. The reasons are fixed strings; the command
-//! text, paths and file contents are never echoed.
+//! anywhere on the line always wins over a confirmation. The stage-5 reasons are fixed strings;
+//! the command text, paths and file contents are never echoed (A8 is the exception by design:
+//! its sentence names the shared path so it can carry the `card line-lease` command for it,
+//! and the engine log's reason stays unset for a sentence it builds at run time).
 //!
 //! - A1 `rm` aimed at `/`, the home directory, a top-level directory, a bare `*`/`.`/`..`, or a
 //!   `.git` directory (Go issue #1658). `node_modules` is not included: it can be regenerated.
@@ -51,6 +53,14 @@
 //!   a `git commit` that would take an added or changed file under the `reports` folder of a
 //!   root state folder is refused on every branch. It asks git what the commit would take, in
 //!   read-only queries; a query git cannot answer adds no refusal.
+//! - A8 a shared file is written only under a live line lease (SPEC-20261202-shared-file-
+//!   line-lease-guard, [`shared_file_guard`]): a Write/Edit/MultiEdit/NotebookEdit target that
+//!   overlaps a `shared_files` entry of the project profile is refused with the `card
+//!   line-lease` command for the path, unless the session's own held reservation with a live
+//!   lease covers it. The profile is read first and the ledger is opened only on an overlap;
+//!   an unreadable profile, project id or ledger allows. A path outside the session's work
+//!   tree is not judged. The Bash side (a `git add`/`git commit` that would take the changed
+//!   shared file, REQ-3 of the SPEC) joins the same guard later.
 //!
 //! Known gaps (allowed, not refused): shell redirections (`>`, `tee`) into protected paths; a
 //! force push with no refspec while `main` is checked out (the branch is not read here); a
@@ -1033,6 +1043,137 @@ pub fn write_guard(tool: &str, tool_input: &Value, cwd: &Path) -> Option<&'stati
     // A5, then A6 (SPEC-20261117-green-test-lock): the GREEN test lock of this worktree's TDD
     // cycle.
     spec_before_code(&paths, cwd).or_else(|| crate::tdd::lock_refusal(&paths, cwd))
+}
+
+/// The session ids the A8 shared-file rule may match a ledger holder with: the hook call's
+/// stdin `session_id` first, then the host variables [`crate::session_current::SOURCES`] name,
+/// each trimmed and kept only when [`crate::session_current::well_formed`], each once. An id
+/// that is absent or not well-formed matches nothing; with none left the rule refuses with the
+/// guide instead of allowing (decision D-5 of SPEC-20261202: an unverifiable lease must not
+/// open the file).
+pub fn session_ids(input: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: Option<String>| {
+        let Some(value) = raw else { return };
+        let value = value.trim().to_string();
+        if crate::session_current::well_formed(&value) && !out.contains(&value) {
+            out.push(value);
+        }
+    };
+    push(input["session_id"].as_str().map(str::to_string));
+    for name in crate::session_current::SOURCES {
+        push(std::env::var(name).ok());
+    }
+    out
+}
+
+/// A8 (SPEC-20261202-shared-file-line-lease-guard REQ-1, REQ-2, REQ-4, REQ-5): the refusal for
+/// a file-tool write whose target overlaps a `shared_files` entry of the project profile, or
+/// `None`. The sentence is built at run time — it names the path and the `card line-lease`
+/// command for it — so the engine leaves `fixed_reason` unset. The profile is read first and
+/// the ledger is opened only once a target overlaps (REQ-4): a project with no `shared_files`,
+/// a target outside this session's work tree, and any unreadable profile, project id or ledger
+/// all allow the write (REQ-5). A write under this session's own held reservation whose lease
+/// is live and whose scope covers the path is allowed (REQ-2). The Bash side (REQ-3: a
+/// `git add`/`git commit` that would take the changed shared file, allowed only inside a
+/// `card line-lease` wrapper naming the path) joins this judgment in the same slot; today
+/// `write_targets` answers `None` for every Bash line and only the file tools are judged.
+pub fn shared_file_guard(
+    tool: &str,
+    tool_input: &Value,
+    write_dir: &Path,
+    session_ids: &[String],
+) -> Option<String> {
+    let (paths, _) = write_targets(tool, tool_input)?;
+    // One work tree per judgment: this session's own (as A5 judges in the work tree that
+    // holds the write). A session outside any git work tree judges nothing here.
+    let project = work_tree_top(write_dir)?;
+    let project_dir = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let profile_root = project_dir.as_deref().unwrap_or(write_dir);
+    let shared = crate::card::take_scope::shared_files(profile_root);
+    if shared.is_empty() {
+        return None;
+    }
+    // The repo-relative targets that overlap a shared entry, in input order; every other
+    // target (another work tree's, an outside path) is not this rule's.
+    let mut hits: Vec<String> = Vec::new();
+    for p in &paths {
+        let path = Path::new(p);
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            write_dir.join(path)
+        };
+        let resolved = crate::hook_config::canonical(&absolute);
+        let Ok(rel) = resolved.strip_prefix(&project) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy();
+        if crate::card::take_scope::shared_overlap(&shared, &rel).is_some() {
+            hits.push(rel.into_owned());
+        }
+    }
+    if hits.is_empty() {
+        return None; // REQ-4: the ledger is not read without an overlap
+    }
+    if session_ids.is_empty() {
+        return Some(shared_lease_refusal("<card>", "<g>", &hits[0]));
+    }
+    // The ledger read, only on an overlap; anything unreadable allows (REQ-5).
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)?;
+    let Ok(project_id) = crate::ledger::command::project_id_of(profile_root) else {
+        return None;
+    };
+    let Ok(ledger) = crate::ledger::open_read_only(&home, &project_id) else {
+        return None;
+    };
+    // The lease clock is the ledger's own (as `reservation::fence_check` reads it), so a
+    // lease that the ledger's writes set is judged against the same clock.
+    let Ok(now) = ledger
+        .conn()
+        .query_row("SELECT unixepoch()", [], |row| row.get::<_, i64>(0))
+    else {
+        return None;
+    };
+    let Ok(reservations) = crate::ledger::reservation::current_all(ledger.conn()) else {
+        return None;
+    };
+    // This session's own live held reservation: status `held`, lease not ended, holder one of
+    // the session ids the call carries (REQ-2, decision D-3 for the lease rule).
+    let live_held = |r: &crate::ledger::reservation::Reservation| {
+        r.status == "held"
+            && !crate::ledger::reservation::lease_ended(r.lease_until, now)
+            && session_ids.contains(&r.holder)
+    };
+    let own = reservations.iter().find(|r| live_held(r));
+    if let Some(reservation) = own {
+        let covers =
+            |rel: &String| crate::ledger::workflow::covering_pattern(reservation, rel).is_some();
+        if hits.iter().any(covers) {
+            return None;
+        }
+    }
+    // The card the guide names: the session's own held card when it has one, else the
+    // placeholder `card take` refusals use.
+    let (card, generation) = own.map_or(("<card>".to_string(), "<g>".to_string()), |r| {
+        (format!("C-{}", r.card_id), r.generation.to_string())
+    });
+    Some(shared_lease_refusal(&card, &generation, &hits[0]))
+}
+
+/// The A8 refusal sentence: the shared-file fact, and the `card line-lease` command for the
+/// path (`take_scope::line_lease_form`), with the card this session holds when it has one.
+fn shared_lease_refusal(card: &str, generation: &str, path: &str) -> String {
+    let form = crate::card::take_scope::line_lease_form(card, generation, path);
+    format!(
+        "MoAI tool-preflight: `{path}` is a shared file (`shared_files` of the project \
+         profile); a file-tool write of it is refused without a live line lease of this \
+         session. Run the write inside `{form}`."
+    )
 }
 
 /// The words of `args` that name paths: everything that does not start with `-`, and every
