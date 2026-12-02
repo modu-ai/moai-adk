@@ -813,6 +813,12 @@ fn binding(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blo
     Ok(Some(name.to_string()))
 }
 
+/// [`binding`] for a caller outside this module, such as `key-status`: the same name rules and
+/// refusals, so a reader of the bound name does not duplicate them.
+pub fn binding_name(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
+    binding(home, folder)
+}
+
 /// What the binding of the project folder `folder` picks: `None` when the project has no
 /// binding, else the named key and its scope. A binding that cannot be read, or whose key is
 /// absent or unusable, is a refusal naming the command that fixes it; the caller reads no later
