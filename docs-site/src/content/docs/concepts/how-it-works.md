@@ -20,7 +20,7 @@ The route table, `references/routes.json` inside the skill, pairs each route wit
 | `SYNC` | Documents, the SPEC Result and comments updated after a change |
 | `PROJECT` | A project set up: detected, interviewed, its profile recorded (`/moai project`) |
 | `UPDATE` | MoAI itself updated from the installed package |
-| `WORK` | The project's cards worked one at a time (`/moai agent`) |
+| `AGENT` | The leader instructs an agent to work the project's cards one at a time on its behalf (`/moai agent`) |
 | `LEADER` | A window registered as the project's coordination window (`/moai leader`) |
 
 Four routes — `PROJECT`, `UPDATE`, `WORK`, `LEADER` — need the `moai` binary on the machine; the other five run on the skill's text alone, so they work wherever the skill is installed, even with no CLI. The words `agent` and `leader` after `/moai` set a mode rather than adding request text: instructions for those modes arrive as a message, not on the same line.

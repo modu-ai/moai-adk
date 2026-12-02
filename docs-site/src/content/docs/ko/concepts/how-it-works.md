@@ -21,7 +21,7 @@ source_blob: "b465b1c71c6d8bbc9508d82b0288de492df68aec"
 | `SYNC` | 변경 뒤에 문서와 SPEC Result, 코멘트를 갱신 |
 | `PROJECT` | 프로젝트 설정: 감지, 인터뷰, 프로파일 기록 (`/moai project`) |
 | `UPDATE` | 설치된 패키지에서 MoAI 자체를 갱신 |
-| `WORK` | 프로젝트의 카드를 한 번에 하나씩 수행 (`/moai agent`) |
+| `AGENT` | 리더가 에이전트에게 카드를 위임해 처리하도록 지시합니다 (`/moai agent`) |
 | `LEADER` | 프로젝트의 조율 창으로 등록된 창 (`/moai leader`) |
 
 네 라우트 — `PROJECT`, `UPDATE`, `WORK`, `LEADER` — 는 머신에 `moai` 바이너리가 필요하고, 나머지 다섯은 스킬 텍스트만으로 돌아가므로 스킬이 설치된 어디서든, CLI가 없어도 동작합니다. `/moai` 뒤의 `agent`와 `leader` 단어는 요청 텍스트를 더하는 것이 아니라 모드를 설정합니다: 그 모드의 지시는 같은 줄이 아니라 메시지로 도착합니다.
