@@ -68,7 +68,7 @@
       }
     },
     "references/adapters/orca.md": {
-      "sha256": "faa3db2ee96668cdc7b8e2d21f019145301c2fb62117990d34efe78fe3a3bef3",
+      "sha256": "d5703011558e4ed46df0c82997577f2fcefabd1ff54f8a6c6c5f4605f9ef3e4d",
       "origin": {
         "kind": "design-spec",
         "template_id": "adapter-orca",
