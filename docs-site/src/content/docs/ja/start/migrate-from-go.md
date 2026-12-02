@@ -15,7 +15,7 @@ MoAI にはいまふたつの世代があります。**Go 世代**(Go 3.x。リ�
 ## plan、apply、revert — すべての移行コマンドが従う型
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>プレビューとダイジェストを表示し<br/>何も書き込まない"] --> read["プレビューを<br/>パスごとに読む"]
     read --> apply["Apply<br/>ダイジェストを受け取り<br/>バイトを移す"]
     apply --> receipt["Receipt<br/>何が移ったかを記録"]

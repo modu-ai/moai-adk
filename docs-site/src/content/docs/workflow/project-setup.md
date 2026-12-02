@@ -12,7 +12,7 @@ Setting a project up for MoAI means writing one **project profile** (`.moai/proj
 Every writing command on this page comes in a plan/apply pair, and all the pairs follow one shape. The **plan** command reads the project and prints a preview; it writes nothing. The **apply** command writes exactly that preview — and refuses without it, because it takes `--plan-digest` (the digest of the preview it is allowed to apply) as an argument, so what lands is what you saw. Where a pair has a third command, **revert** undoes an apply.
 
 ```mermaid
-flowchart LR
+flowchart TD
     det["project-detect<br/>reads the facts, writes nothing"] --> plan["project-plan<br/>previews the whole profile"]
     plan --> apply["project-apply<br/>writes the previewed profile,<br/>only with its plan digest"]
     apply --> upd["project-update-plan<br/>previews the whole update in one view"]

@@ -9,7 +9,7 @@ source_blob: "3ab38b44c77a85c78a7ff6f22acfdb4ba2aae613"
 MoAI はバイトを残します。移動はバックアップへ行き、apply はレシートを書き、revert はそのレシートを読み返します。だからこのページのクリーンアップは削除ではありません。どのファミリーも手頃な規則ひとつに従います。**必ずまず plan を実行し、名前のついたすべてのパスを読んでから apply する** — そしてアーカイブはすべてのバイトを残すので、revert はそれらを戻せます。
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>すべての項目をプレビューし<br/>何も書かない"] --> read["プレビューを<br/>項目ごとに読む"]
     read --> apply["Apply<br/>プレビューされた集合だけに動く<br/>ダイジェストかトークンに束縛"]
     apply --> revert["Revert<br/>レシートかアーカイブから<br/>バイトを戻す"]

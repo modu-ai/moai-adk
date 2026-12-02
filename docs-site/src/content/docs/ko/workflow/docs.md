@@ -11,7 +11,7 @@ source_blob: "1348c70bfad1e87696f13dcfd761e38a3d9463f9"
 ## SPEC에서 가이드로
 
 ```mermaid
-flowchart LR
+flowchart TD
     spec["모든 SPEC이<br/>사용자 Docs 절을 실음"] --> inbox["docs-inbox가 docs/guide/_inbox에<br/>그것을 씀"]
     inbox --> status["docs-status가 인박스 항목과<br/>아직 합쳐지지 않은 SPEC 문서를 나열"]
     status --> guide["가이드 페이지가 sources를 실고<br/>접어 넣은 SPEC id를 이름 대는"]

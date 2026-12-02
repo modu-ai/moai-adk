@@ -11,7 +11,7 @@ source_blob: "51a939979357fffb271743ab8142db783471aec1"
 ## 생애 주기
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["draft<br/>본문이 쓰임"] --> ready["ready<br/>기준이 쓰임"]
     ready --> active["active<br/>가져가짐, 예약이 유지됨"]
     active --> review["review<br/>감사에 제출됨"]

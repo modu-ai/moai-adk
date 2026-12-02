@@ -30,7 +30,7 @@ Claude Code で — あるいは同じランチャーを通す z.ai GLM で — 
 ## ひとつの変更、最初から最後まで
 
 ```mermaid
-flowchart LR
+flowchart TD
     sc["SPECとカード<br/>設計と範囲"] --> take["カードを取る"]
     take --> wt["隔離されたワークツリー"]
     wt --> impl["実装"]

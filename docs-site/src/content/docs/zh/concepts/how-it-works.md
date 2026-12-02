@@ -33,7 +33,7 @@ source_blob: "b465b1c71c6d8bbc9508d82b0288de492df68aec"
 **链**（chain，一次请求中会话调用辅助代理的顺序）来自 chains 表 `references/chains/index.md`。构建新东西按 `PLAN`、`RUN`、`SYNC`、`AUDIT` 的顺序运行；修复缺陷运行同样的阶段，前面多一步调研。会话依次启动每个代理，并把前一个的结果交给下一个 — 计划表、测试清单、判定（审计者对修订版写下的判断）。一个代理从不启动另一个代理。
 
 ```mermaid
-flowchart LR
+flowchart TD
     req["你的请求<br/>/moai fix the flaky import test"] --> route["路由<br/>从路由表中选出"]
     route --> chain["链<br/>该路由的阶段和代理"]
     chain --> run["基础代理依次运行<br/>每个把结果交给下一个"]

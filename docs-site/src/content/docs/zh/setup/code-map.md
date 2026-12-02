@@ -9,7 +9,7 @@ source_blob: "080f4899191316e1100c15a832d29ba35581984f"
 **代码地图**是 MoAI 为项目文件和符号构建的索引。你只需构建一次，之后对它的每次查询都是只读的；它旁边还有两个命令把文件范围连同 digest 打包，让会话能带着自己读过什么的证据。所有这些命令都从标准输入接收请求（一个有类型的 JSON 请求，每个命令一种 — 各自的 `--help` 展示形状），且不写入任何东西。
 
 ```mermaid
-flowchart LR
+flowchart TD
     build["index-build<br/>发布一个 generation"] --> status["index-query<br/>fresh、stale、partial<br/>或 unavailable"]
     build --> atlas["atlas-map, atlas-graph,<br/>atlas-tag-scan"]
     build --> search["search<br/>路径、符号、文本"]

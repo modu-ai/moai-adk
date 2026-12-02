@@ -8,7 +8,7 @@ sidebar:
 MoAI does not edit your host configuration quietly. Everything it installs into a project or into your HOME — settings keys, **hooks** (small commands the host runs at fixed moments), git hooks, the routing rules and output style in `~/.claude` — is a managed piece, and every managed piece follows the same shape: **plan** previews the writes and writes nothing; **apply** writes exactly the previewed set and only with the preview's digest or token; **revert** undoes one apply, from its **receipt** (the record an apply writes of what it published).
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["the plan command<br/>previews every write,<br/>writes nothing"] --> apply["the apply command<br/>writes only the previewed set,<br/>with the plan digest or token"]
     apply --> revert["the revert command<br/>undoes one apply,<br/>from its receipt"]
 ```

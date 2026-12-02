@@ -9,7 +9,7 @@ Once the binary is on your machine ([Install](/start/install/)), the first sessi
 
 ```mermaid
 flowchart TB
-    install["Install the moai binary<br/>one-line script or cargo build"] --> update["moai update<br/>installs the skill and agents"]
+    install["Install the moai binary<br/>one-line script (from source: CONTRIBUTING)"] --> update["moai update<br/>installs the skill and agents"]
     update --> cc["moai cc in a project folder<br/>starts a Claude Code session"]
     cc --> project["/moai project<br/>detect, interview, write the profile"]
     project --> request["First request<br/>/moai in your own words"]

@@ -9,7 +9,7 @@ source_blob: "080f4899191316e1100c15a832d29ba35581984f"
 **コードマップ**は、MoAI が作ったプロジェクトのファイルとシンボルのインデックスです。一度ビルドすれば、それに対するすべての問い合わせは読み取り専用です。そのそばに、ファイルの範囲をダイジェスト付きで束ねる 2 つのコマンドが座っています。セッションが読んだものの証跡を運べるようにするためです。これらはすべてリクエストを標準入力で受け取ります(型のついた JSON リクエストがコマンドごとにひとつ。形は各 `--help` が示します)そして何も書きません。
 
 ```mermaid
-flowchart LR
+flowchart TD
     build["index-build<br/>ひとつの世代を公開"] --> status["index-query<br/>fresh、stale、partial<br/>または unavailable"]
     build --> atlas["atlas-map、atlas-graph、<br/>atlas-tag-scan"]
     build --> search["search<br/>パス、シンボル、テキスト"]

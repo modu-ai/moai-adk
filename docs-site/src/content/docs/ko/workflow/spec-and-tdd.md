@@ -21,7 +21,7 @@ source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 초안에는 승인이 없고, SPEC을 승인하는 것은 사용자의 세션 안 선택뿐입니다. Interview 절이 물었고 답한 선택을 실습니다. 승인은 프론트매터(파일 맨 위의 `---` 메타데이터 블록)에 기록됩니다 — `approval: {by: user, at: <date>, basis: "<the selection>", digest: "<the digest moai spec show prints>"}` — 그리고 상태가 `approved`가 됩니다. 다이제스트는 요구사항과 수용 기준, `forbidden:` 항목, `## Decisions`의 줄을 덮습니다. 나중에 고치면 안 되는 것이 바로 그것들입니다. 다이제스트가 덮는 것을 바꾸면 `revision`이 올라가고 새 승인이 필요합니다. plan, risks, result, interview 텍스트는 승인 없이도 바꿀 수 있습니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["moai spec new<br/>뼈대 절들"] --> check["moai spec check<br/>형태 오류를 지목"]
     check --> intv["Interview<br/>물었고 답한 선택"]
     intv --> appr["다이제스트로 승인<br/>사용자가 세션 안에서 고름"]

@@ -9,7 +9,7 @@ source_blob: "deeef3139d38069985c85449310cf3488edca3fa"
 `moai update` は、インストール済みパッケージから MoAI を更新します。書こうとするものをプレビューし、一度だけ尋ね、はいと答えたときにだけ書き込みます。update が**ホスト**(このマシンの Claude Code インストール)を中途半端にしたとき — 始まったのに終わっていない — 復元コマンドがそれを表示して元に戻します。このページでは、update コマンド、その低レベルの plan と apply の組、リカバリー、そしてひとつの apply が公開したファイルの修復を扱います。
 
 ```mermaid
-flowchart LR
+flowchart TD
     upd["moai update<br/>プレビューし、一度だけ尋ね、書く"] --> done["ホストはコミット済み"]
     upd -->|"pending のままのホスト"| rp["recovery-plan<br/>復元をプレビュー"]
     rp --> ra["recovery-apply<br/>そこで update を元に戻す"]

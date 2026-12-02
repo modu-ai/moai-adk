@@ -9,7 +9,7 @@ source_blob: "3ab38b44c77a85c78a7ff6f22acfdb4ba2aae613"
 MoAI 保留字节：搬移进入备份，apply 写下回执，revert 读回这些回执。这就是本页的清理不是删除的原因。每个家族都遵循一条经验法则：**先运行 plan，读遍它点名的每一条路径，然后 apply** — 归档保留每个字节，revert 因此能把它们放回去。
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>预览每一项，<br/>不写入任何东西"] --> read["你逐项<br/>阅读预览"]
     read --> apply["Apply<br/>只对预览的集合行动，<br/>绑定其 digest 或 token"]
     apply --> revert["Revert<br/>依据回执或归档<br/>把字节放回去"]

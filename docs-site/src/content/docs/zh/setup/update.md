@@ -9,7 +9,7 @@ source_blob: "deeef3139d38069985c85449310cf3488edca3fa"
 `moai update` 从已安装的包更新 MoAI：它预览将要写入的内容，只问一次，只在得到肯定时写入。当一次更新把一个**宿主**（这台机器上的 Claude Code 安装）留在一半 — 开始了但没完成 — 恢复命令会显示它并撤销它。本页介绍更新命令、它的底层 plan/apply 对、恢复，以及修复某次 apply 发布过的文件。
 
 ```mermaid
-flowchart LR
+flowchart TD
     upd["moai update<br/>预览，只问一次，写入"] --> done["宿主已提交"]
     upd -->|"某个宿主留在 pending"| rp["recovery-plan<br/>预览恢复"]
     rp --> ra["recovery-apply<br/>在那里撤销更新"]

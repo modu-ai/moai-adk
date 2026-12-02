@@ -11,7 +11,7 @@ source_blob: "1cc6dd22ecf4fc4d07cf729367449d2f9519b26b"
 ## check affected
 
 ```mermaid
-flowchart LR
+flowchart TD
     range["一个变更范围<br/>base..head"] --> pick["check affected 选出<br/>测试、扫描、fmt、diff check、clippy"]
     pick --> slot["在一台机器范围<br/>的 slot 下运行"]
     slot --> receipt["回执<br/>每条命令及其退出码"]

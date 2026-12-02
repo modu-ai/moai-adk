@@ -21,7 +21,7 @@ source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 草稿没有批准，除了用户自己在会话中的选择，没有任何东西能批准一份 SPEC。Interview 段落载有这些选择：问了什么、答了什么。批准记录在 frontmatter（文件顶部的 `---` 元数据块）中 — `approval: {by: user, at: <date>, basis: "<the selection>", digest: "<the digest moai spec show prints>"}` — 状态随之变为 `approved`。digest 覆盖需求、验收标准、`forbidden:` 条目和 `## Decisions` 的内容：这些是后续编辑不得悄悄改动的东西。改动 digest 覆盖的任何内容都会提升 `revision` 并需要一次新的批准；plan、risks、result 和 interview 文本无需批准即可修改。
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["moai spec new<br/>骨架段落"] --> check["moai spec check<br/>点名格式错误"]
     check --> intv["Interview<br/>选择，有问有答"]
     intv --> appr["在 digest 上批准<br/>用户在会话中选择"]

@@ -10,7 +10,7 @@ source_blob: "56a4fa50cad120201b8344290a34d713cb087858"
 
 ```mermaid
 flowchart TB
-    install["moai バイナリをインストール<br/>ワンラインスクリプトまたは cargo build"] --> update["moai update<br/>スキルとエージェントをインストール"]
+    install["moai バイナリをインストール<br/>ワンラインスクリプト(ソースビルドは CONTRIBUTING)"] --> update["moai update<br/>スキルとエージェントをインストール"]
     update --> cc["プロジェクトフォルダで moai cc<br/>Claude Code のセッションを開始"]
     cc --> project["/moai project<br/>検出、インタビュー、プロファイルの書き込み"]
     project --> request["最初のリクエスト<br/>自分の言葉で /moai"]

@@ -13,7 +13,7 @@ source_blob: "bf3806489ad83d75871a9cde8e4421c4d832b86a"
 このページの書き込みコマンドはすべて plan と apply の組で、どの組も同じ形に従います。**plan** コマンドはプロジェクトを読んでプレビューを表示します。何も書きません。**apply** コマンドはそのプレビューそのものを書きます — そして、それなしでは実行を拒みます。`--plan-digest`(適用を許されたプレビューのダイジェスト)を引数として取るからです。だから書き込まれるのは、あなたが見たものです。3 つ目のコマンド **revert** がある組では、revert が apply を元に戻します。
 
 ```mermaid
-flowchart LR
+flowchart TD
     det["project-detect<br/>事実を読み、何も書かない"] --> plan["project-plan<br/>プロファイル全体をプレビュー"]
     plan --> apply["project-apply<br/>プレビューされたプロファイルを書く<br/>plan ダイジェストがあるときだけ"]
     apply --> upd["project-update-plan<br/>更新全体をひとつの画面でプレビュー"]

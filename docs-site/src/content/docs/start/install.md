@@ -5,13 +5,12 @@ sidebar:
   order: 1
 ---
 
-MoAI installs one command, named `moai`. This page covers what you need, the two ways to install it, how to check the installation, and where MoAI keeps its state.
+MoAI installs one command, named `moai`. This page covers what you need, how to install it, how to check the installation, and where MoAI keeps its state.
 
 ## What you need
 
 - **Git** — MoAI's flow works in git repositories.
 - **A Claude Code install** — MoAI starts its sessions in Claude Code, which you install yourself and sign in to. z.ai GLM runs through the same launcher (`moai glm`).
-- **[rustup](https://rustup.rs/)** — only for building from source; the toolchain version is pinned in the repository's `rust-toolchain.toml`.
 
 Supported platforms: macOS on Apple silicon, Linux x86_64 and Windows x86_64. Intel macOS and Linux arm64 are not supported — the install scripts stop with an "Unsupported platform" message on them before anything is downloaded or written.
 
@@ -27,21 +26,7 @@ On Windows (PowerShell):
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-No Rust release is published yet, so at the time of writing these addresses still serve the Go edition's install scripts. Until a Rust release is published, build from source (next section). The scripts take `--version <V>` to pin a version and `--channel rc` to also accept release candidates (prereleases). Neither script edits your PATH or shell profiles: when the `moai` command is not on PATH afterwards, they print the line to add, and you add it yourself.
-
-## Build from source
-
-Requirements: Git and rustup. The build produces one binary, named `moai`.
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-The last line should print `moai 2026.11.0-rc.1 (rust)`. Put the built binary somewhere on your PATH, or run it by path until you do.
+No Rust release is published yet, so at the time of writing these addresses still serve the Go edition's install scripts. Until a Rust release is published, MoAI is built from source — the steps are in [CONTRIBUTING](https://github.com/modu-ai/moai-adk/blob/main/CONTRIBUTING.md#build-and-install-the-binary-from-source). The scripts take `--version <V>` to pin a version and `--channel rc` to also accept release candidates (prereleases). Neither script edits your PATH or shell profiles: when the `moai` command is not on PATH afterwards, they print the line to add, and you add it yourself.
 
 ## Check the installation
 

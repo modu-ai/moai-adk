@@ -35,7 +35,7 @@ source_blob: "71f9b1b72848ef52d3a18d95991f4be7a27960bb"
 ## READY → 판정 → 랜딩
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["READY note<br/>헤드와 베이스가 제출됨"] --> audit["독립 감사<br/>쓰지 않은 세션이 수행"]
     audit --> verdict["판정이 기록됨<br/>pass, 또는 네 가지 원인만 fail"]
     verdict --> land["랜딩<br/>compare-and-swap 한 번"]

@@ -13,7 +13,7 @@ MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Co
 ## 工作原理
 
 ```mermaid
-flowchart LR
+flowchart TD
     I["SPEC and card<br/>design and scope"] --> C["Take the card"]
     C --> W["Isolated worktree"]
     W --> R["Implement"]
@@ -48,7 +48,7 @@ flowchart LR
 
 ## 安装
 
-下面分两部分说明：通过发行版安装（目前还没有 Rust 发行版）和从源码构建。
+本节介绍通过发行版安装（目前还没有 Rust 发行版）。
 
 ### 通过发行版安装（目前还没有 Rust 发行版）
 
@@ -62,21 +62,7 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-目前还没有 Rust 发行版（2026-11-26 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在 Rust 版发布之前，这些地址提供的是 Go 版脚本。现在想运行 RC1，请按下面的步骤从源码构建。脚本的行为和可用选项见 [install/README.md](install/README.md)。发行文件将支持用 GitHub artifact attestations 校验（[docs/release-attestation.md](docs/release-attestation.md)）。
-
-### 从源码构建
-
-需要 Git 和 [rustup](https://rustup.rs/)。工具链版本固定在 [`rust-toolchain.toml`](rust-toolchain.toml) 中（Rust 1.94.1）。
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-最后一条命令会输出 `moai 2026.11.0-rc.1 (rust)`。这些命令于 2026-11-14 在 macOS 27.0.1（arm64）上、使用空的 Cargo home、在分支提交 `0e9ad36fc4` 处运行过。其他平台没有按这套步骤原样试过。
+目前还没有 Rust 发行版（2026-11-26 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在 Rust 版发布之前，这些地址提供的是 Go 版脚本。现在想运行 RC1，需要从源码构建 — 步骤见 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source)。脚本的行为和可用选项见 [install/README.md](install/README.md)。发行文件将支持用 GitHub artifact attestations 校验（[docs/release-attestation.md](docs/release-attestation.md)）。
 
 ## 首次运行
 

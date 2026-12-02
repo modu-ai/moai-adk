@@ -30,7 +30,7 @@ Claude Code로 — 또는 같은 런처를 통하는 z.ai GLM으로 — 소프�
 ## 변경 하나, 처음부터 끝까지
 
 ```mermaid
-flowchart LR
+flowchart TD
     sc["SPEC과 카드<br/>설계와 범위"] --> take["카드 가져가기"]
     take --> wt["격리된 워크트리"]
     wt --> impl["구현"]

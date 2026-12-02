@@ -15,7 +15,7 @@ MoAI에는 지금 두 세대가 있습니다. **Go 세대**(Go로 쓰인 Go 3.x,
 ## plan, apply, revert — 모든 무버가 따르는 패턴
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>미리보기와 다이제스트를 출력하고<br/>아무것도 쓰지 않음"] --> read["여러분이 미리보기를<br/>경로별로 읽음"]
     read --> apply["Apply<br/>다이제스트를 받아서<br/>바이트를 옮김"]
     apply --> receipt["Receipt<br/>무엇이 옮겨졌는지 기록"]

@@ -13,7 +13,7 @@ Claude Code나 Codex로 개발하면서, 모든 변경에 검증 기록과 독�
 ## 동작 방식
 
 ```mermaid
-flowchart LR
+flowchart TD
     I["GitHub Issue<br/>설계와 범위"] --> C["작업 예약(claim)"]
     C --> W["독립 worktree"]
     W --> R["구현"]
@@ -58,23 +58,9 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 릴리스는 아직 없습니다(2026-11-26에 `gh release list`가 보여 준 것은 Go 3.x 릴리스뿐입니다). 그래서 릴리스가 만들어지기 전까지 이 주소들은 Go 판 스크립트를 내려 줍니다. 지금 RC1을 쓰려면 아래의 소스 빌드를 따르세요. 스크립트가 하는 일과 옵션은 [install/README.md](install/README.md)에 있습니다. 릴리스 파일은 GitHub artifact attestation으로 검증할 수 있게 할 예정입니다([docs/release-attestation.md](docs/release-attestation.md)).
+Rust 릴리스는 아직 없습니다(2026-11-26에 `gh release list`가 보여 준 것은 Go 3.x 릴리스뿐입니다). 그래서 릴리스가 만들어지기 전까지 이 주소들은 Go 판 스크립트를 내려 줍니다. 지금 RC1을 쓰려면 소스에서 빌드해야 합니다 — 절차는 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source)에 있습니다. 스크립트가 하는 일과 옵션은 [install/README.md](install/README.md)에 있습니다. 릴리스 파일은 GitHub artifact attestation으로 검증할 수 있게 할 예정입니다([docs/release-attestation.md](docs/release-attestation.md)).
 
 > 💡 **비용을 줄이려면 — z.ai GLM 추천**: [이 링크](https://z.ai/subscribe?ic=1NDV03BGWU)로 z.ai에 가입하면 일정 토큰을 보너스로 받는다. 이 링크는 moai-adk 오픈소스 개발을 후원하는 경로이기도 하다. 무료 모델(GLM-4.7-Flash, GLM-4.5-Flash)도 있으니 [z.ai 요금제](https://docs.z.ai/guides/overview/pricing)를 참고한다.
-
-### 소스에서 빌드
-
-필요한 것: Git, [rustup](https://rustup.rs/). 툴체인은 [`rust-toolchain.toml`](rust-toolchain.toml)에 고정되어 있습니다(Rust 1.94.1).
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-마지막 명령은 `moai 2026.11.0-rc.1 (rust)`를 출력합니다. `./target/release/moai --version`도 같은 줄을 출력합니다(2026-11-14 실행에서는 이전 파일 이름 `moai-cli`로 읽었고 같은 줄이 나왔습니다). 이 명령들은 2026-11-14에 macOS 27.0.1(arm64)에서 빈 Cargo home으로, 가지 커밋 `0e9ad36fc4`에서 실행해 확인했습니다. crate를 받은 뒤 빈 빌드 폴더에서 release 빌드는 부하가 큰 기계에서 약 1분 26초 걸렸습니다. 다른 플랫폼에서는 이 절차를 그대로 시험하지 않았습니다.
 
 ## 첫 실행
 

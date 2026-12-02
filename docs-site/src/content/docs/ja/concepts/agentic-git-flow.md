@@ -60,7 +60,7 @@ flowchart TB
 ## ひとつのカードの道のり
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["カードが ready<br/>基準が台帳に書かれている"] --> take["取る<br/>予約、世代、リース"]
     take --> tree["ワークツリー<br/>自分のブランチ、自分のチェックアウト"]
     tree --> impl["実装<br/>書き込み範囲の中の最小の変更"]

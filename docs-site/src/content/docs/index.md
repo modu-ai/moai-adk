@@ -29,7 +29,7 @@ Developers and teams who build software with Claude Code — or with z.ai GLM th
 ## One change, end to end
 
 ```mermaid
-flowchart LR
+flowchart TD
     sc["SPEC and card<br/>design and scope"] --> take["Take the card"]
     take --> wt["Isolated worktree"]
     wt --> impl["Implement"]

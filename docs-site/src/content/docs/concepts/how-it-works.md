@@ -32,7 +32,7 @@ The session then reads the chains table, the core rules, and only the chosen rou
 A **chain** (the order in which the session uses its helper agents for one request) comes from the chains table, `references/chains/index.md`. Building something new runs `PLAN`, `RUN`, `SYNC`, `AUDIT` in that order; fixing a bug runs the same stages with a research step in front. The session starts each agent in turn and hands the next one the previous result — the plan table, the test list, the verdict (the auditor's recorded judgement on a revision). An agent never starts another agent.
 
 ```mermaid
-flowchart LR
+flowchart TD
     req["Your request<br/>/moai fix the flaky import test"] --> route["Route<br/>picked from the route table"]
     route --> chain["Chain<br/>the stages and agents for that route"]
     chain --> run["Base agents run one after another<br/>each hands its result to the next"]

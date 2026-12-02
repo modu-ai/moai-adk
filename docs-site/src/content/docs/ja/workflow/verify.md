@@ -11,7 +11,7 @@ source_blob: "1cc6dd22ecf4fc4d07cf729367449d2f9519b26b"
 ## check affected
 
 ```mermaid
-flowchart LR
+flowchart TD
     range["変更のレンジ<br/>base..head"] --> pick["check affected が選ぶ<br/>テスト、スキャン、fmt、diff check、clippy"]
     pick --> slot["マシン全体の<br/>ひとつのスロットで実行"]
     slot --> receipt["レシート<br/>すべてのコマンドと終了コード"]

@@ -10,7 +10,7 @@ Every new SPEC carries a user-facing `## Docs` section — the text, written for
 ## From SPEC to guide
 
 ```mermaid
-flowchart LR
+flowchart TD
     spec["Every SPEC carries<br/>a user Docs section"] --> inbox["docs-inbox writes it<br/>to docs/guide/_inbox"]
     inbox --> status["docs-status lists inbox items<br/>and SPEC docs not yet merged"]
     status --> guide["Guide pages carry sources<br/>naming the SPEC ids they folded"]

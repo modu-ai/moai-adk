@@ -9,7 +9,7 @@ source_blob: "deeef3139d38069985c85449310cf3488edca3fa"
 `moai update`는 설치된 패키지에서 MoAI를 갱신합니다. 쓸 것을 미리 보고, 한 번 묻고, 예일 때만 씁니다. 갱신이 **호스트**(이 머신의 Claude Code 설치)를 반쯤 — 시작했지만 끝내지 못한 — 남겨 두면 복구 명령어들이 그것을 보여 주고 되돌립니다. 이 페이지는 갱신 명령어와 그 저수준 plan/apply 쌍, 복구, 그리고 하나의 apply가 발행한 파일 수리를 다룹니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     upd["moai update<br/>미리 보고, 한 번 묻고, 씀"] --> done["호스트들이 committed됨"]
     upd -->|"호스트가 pending으로 남음"| rp["recovery-plan<br/>복구를 미리 봄"]
     rp --> ra["recovery-apply<br/>그곳의 갱신을 되돌림"]

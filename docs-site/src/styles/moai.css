@@ -64,18 +64,23 @@ html[lang='zh-CN'] {
 	overflow: visible;
 }
 
-/* Accent colours of the MoAI brand green, dark theme (D-12). */
+/*
+ * Monochrome accent (user review, C-686): greys only, no accent colour. The three
+ * accent variables keep their roles (subtle fill, interactive, emphasis text) but hold
+ * steps of the grey scale, so links, the active sidebar item and focus rings follow the
+ * light and dark themes like any other text. pele reads the same variables.
+ */
 :root {
-	--sl-color-accent-low: #16352a;
-	--sl-color-accent: #3d7d5f;
-	--sl-color-accent-high: #b5dcc8;
+	--sl-color-accent-low: #2e2e32;
+	--sl-color-accent: #9e9ea3;
+	--sl-color-accent-high: #d6d6da;
 }
 
-/* Accent colours, light theme. */
+/* Monochrome accent, light theme. */
 :root[data-theme='light'] {
-	--sl-color-accent-low: #dcefe5;
-	--sl-color-accent: #3d7d5f;
-	--sl-color-accent-high: #1f4a37;
+	--sl-color-accent-low: #ececee;
+	--sl-color-accent: #5c5c61;
+	--sl-color-accent-high: #232327;
 }
 
 /*

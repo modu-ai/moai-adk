@@ -45,7 +45,7 @@ moai key-remove glm
 ## 고르는 순서
 
 ```mermaid
-flowchart LR
+flowchart TD
     env["환경의<br/>ANTHROPIC_AUTH_TOKEN"] -->|"설정됨"| run["그 값이 쓰임"]
     env -->|"없음"| bound["연결한 이름<br/>이 프로젝트의 이름 붙은 키"]
     bound -->|"있음"| run

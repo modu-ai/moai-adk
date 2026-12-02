@@ -8,7 +8,7 @@ sidebar:
 MoAI keeps bytes: moves go to backups, applies write receipts, and reverts read those receipts back. That is why cleanup on this page is not deletion. Every family follows one rule of thumb: **always run the plan first, read every path it names, then apply** — and the archives keep every byte, so a revert can put them back.
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>previews every item,<br/>writes nothing"] --> read["You read the preview<br/>item by item"]
     read --> apply["Apply<br/>acts only on the previewed set,<br/>bound to its digest or token"]
     apply --> revert["Revert<br/>puts the bytes back<br/>from the receipt or archive"]

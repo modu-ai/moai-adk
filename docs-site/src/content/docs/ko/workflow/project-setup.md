@@ -13,7 +13,7 @@ source_blob: "bf3806489ad83d75871a9cde8e4421c4d832b86a"
 이 페이지의 쓰는 명령어는 모두 plan/apply 쌍으로 오고, 쌍들은 하나의 형태를 따릅니다. **plan** 명령어는 프로젝트를 읽고 미리보기를 출력하며, 아무것도 쓰지 않습니다. **apply** 명령어는 정확히 그 미리보기를 씁니다 — 그리고 그것 없이는 실행을 거부합니다. `--plan-digest`(적용을 허용된 미리보기의 다이제스트)를 인자로 받기 때문에, 쓰이는 것은 여러분이 본 것입니다. 쌍에 세 번째 명령어가 있으면 **revert**가 apply 하나를 되돌립니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     det["project-detect<br/>사실을 읽고, 아무것도 쓰지 않음"] --> plan["project-plan<br/>프로파일 전체를 미리 봄"]
     plan --> apply["project-apply<br/>미리 본 프로파일을 씀,<br/>plan 다이제스트가 있을 때만"]
     apply --> upd["project-update-plan<br/>갱신 전체를 한 보기로 미리 봄"]

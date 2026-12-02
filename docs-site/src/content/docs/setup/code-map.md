@@ -8,7 +8,7 @@ sidebar:
 The **code map** is MoAI's built index of the project's files and symbols. You build it once, then every question against it is read-only; beside it sit two commands that bundle file ranges with digests, so a session can carry evidence of what it read. All of these take their request on standard input (a typed JSON request, one per command — each `--help` shows the shape) and write nothing.
 
 ```mermaid
-flowchart LR
+flowchart TD
     build["index-build<br/>publishes one generation"] --> status["index-query<br/>fresh, stale, partial<br/>or unavailable"]
     build --> atlas["atlas-map, atlas-graph,<br/>atlas-tag-scan"]
     build --> search["search<br/>paths, symbols, text"]

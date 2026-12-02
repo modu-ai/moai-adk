@@ -30,7 +30,7 @@ MoAI ADK 是一个开源开发套件，它在 Claude Code 内部通过共享的 
 ## 一个变更，从头到尾
 
 ```mermaid
-flowchart LR
+flowchart TD
     sc["SPEC 与卡片<br/>设计与范围"] --> take["认领卡片"]
     take --> wt["隔离的工作树"]
     wt --> impl["实现"]

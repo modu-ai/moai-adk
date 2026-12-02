@@ -34,18 +34,16 @@ A message is a notice and the **ledger is the record**: the receiver reads the l
 ## One card, message by message
 
 ```mermaid
-sequenceDiagram
-    participant L as Leader window
-    participant A as Lane
-    participant U as Auditor lane
-    L->>A: DISPATCH card ready head=tip, with the scope
-    A->>A: implement and verify in its own worktree
-    A->>L: LANE-READY-INTEGRATION note, then LANE-DONE
-    L->>U: AUDIT-REQUEST card ready head=submitted head
-    U->>L: VERDICT card pass head=audited head
-    L->>L: moai card land moves the integration branch
-    L->>A: LANDED card landed head=landed head
-    L->>A: DISPATCH the next card, same round
+flowchart TD
+    s1["1 · Leader → lane<br/>DISPATCH card ready head=tip, with the scope"]
+    s2["2 · Lane<br/>implements and verifies in its own worktree"]
+    s3["3 · Lane → leader<br/>LANE-READY-INTEGRATION note, then LANE-DONE"]
+    s4["4 · Leader → auditor lane<br/>AUDIT-REQUEST card ready head=submitted head"]
+    s5["5 · Auditor lane → leader<br/>VERDICT card pass head=audited head"]
+    s6["6 · Leader<br/>moai card land moves the integration branch"]
+    s7["7 · Leader → lane<br/>LANDED card landed head=landed head"]
+    s8["8 · Leader → lane<br/>DISPATCH the next card, same round"]
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
 ```
 
 ## Decisions

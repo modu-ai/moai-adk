@@ -45,7 +45,7 @@ moai key-remove glm
 ## 選ばれる順番
 
 ```mermaid
-flowchart LR
+flowchart TD
     env["ANTHROPIC_AUTH_TOKEN<br/>環境変数の中"] -->|"設定されている"| run["その値が使われる"]
     env -->|"未設定"| bound["紐付けられた名前<br/>このプロジェクトの名前付きキー"]
     bound -->|"見つかった"| run

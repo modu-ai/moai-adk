@@ -35,7 +35,7 @@ source_blob: "71f9b1b72848ef52d3a18d95991f4be7a27960bb"
 ## READY → 判定 → ランディング
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["READY ノート<br/>head とベースを提出"] --> audit["独立した監査<br/>書いていないセッションが行う"]
     audit --> verdict["判定の記録<br/>pass、fail は 4 つの理由のときだけ"]
     verdict --> land["ランディング<br/>compare-and-swap ひと回"]

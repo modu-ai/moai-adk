@@ -13,7 +13,7 @@ Claude Code でソフトウェアを開発していて、どの変更もマー�
 ## 仕組み
 
 ```mermaid
-flowchart LR
+flowchart TD
     I["SPEC and card<br/>design and scope"] --> C["Take the card"]
     C --> W["Isolated worktree"]
     W --> R["Implement"]
@@ -62,21 +62,7 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 版のリリースはまだないため（2026-11-26 時点の `gh release list` には Go 3.x のリリースしかありませんでした）、リリースが作られるまで、これらのアドレスは Go 版のスクリプトを配信します。今 RC1 を動かすには、下の手順でソースからビルドしてください。スクリプトの動作とオプションは [install/README.md](install/README.md) にあります。リリースファイルは GitHub artifact attestations で検証できるようにする予定です（[docs/release-attestation.md](docs/release-attestation.md)）。
-
-### ソースからビルド
-
-必要なものは Git と [rustup](https://rustup.rs/) です。ツールチェーンは [`rust-toolchain.toml`](rust-toolchain.toml) で固定しています（Rust 1.94.1）。
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-最後のコマンドは `moai 2026.11.0-rc.1 (rust)` と表示します。これらのコマンドは 2026-11-14 に macOS 27.0.1（arm64）で、空の Cargo home を使い、ブランチのコミット `0e9ad36fc4` で実行しました。ほかのプラットフォームでは、この手順そのままでは試していません。
+Rust 版のリリースはまだないため（2026-11-26 時点の `gh release list` には Go 3.x のリリースしかありませんでした）、リリースが作られるまで、これらのアドレスは Go 版のスクリプトを配信します。今 RC1 を動かすには、ソースからビルドします — 手順は [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source) にあります。スクリプトの動作とオプションは [install/README.md](install/README.md) にあります。リリースファイルは GitHub artifact attestations で検証できるようにする予定です（[docs/release-attestation.md](docs/release-attestation.md)）。
 
 ## 初回実行
 

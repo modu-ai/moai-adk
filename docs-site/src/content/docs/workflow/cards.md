@@ -10,7 +10,7 @@ Work is tracked as **cards** in the project's **ledger** (the local record the `
 ## The lifecycle
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["draft<br/>body written"] --> ready["ready<br/>criteria written"]
     ready --> active["active<br/>taken, reservation held"]
     active --> review["review<br/>submitted for audit"]

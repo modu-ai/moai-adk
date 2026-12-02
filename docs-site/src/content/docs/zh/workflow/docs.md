@@ -11,7 +11,7 @@ source_blob: "1348c70bfad1e87696f13dcfd761e38a3d9463f9"
 ## 从 SPEC 到指南
 
 ```mermaid
-flowchart LR
+flowchart TD
     spec["每份 SPEC 都带有<br/>用户 Docs 段落"] --> inbox["docs-inbox 把它写入<br/>docs/guide/_inbox"]
     inbox --> status["docs-status 列出 inbox 条目<br/>和尚未合并的 SPEC 文档"]
     status --> guide["指南页面带有 sources<br/>列明它们并入的 SPEC id"]

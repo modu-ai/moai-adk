@@ -9,7 +9,7 @@ source_blob: "8c1fc8f5c7fb53ff6440ee6a012d2d7314705961"
 MoAI のフローは、すべての変更に専用の**ワークツリー**(git がメインのチェックアウトのそばに置いてくれる別のチェックアウト)を与えます。レーンは自分のカードを自分のワークツリーの中で担当し、**プライマリチェックアウト**(あなたがクローンしたフォルダで、マシン上のすべてのセッションが共有します)は作業中のセッションに書かれることが決してありません。新しいワークツリーは `<project>/.claude/worktrees/<name>` に行きます。変更ひとつにフォルダひとつです。
 
 ```mermaid
-flowchart LR
+flowchart TD
     primary["プライマリチェックアウト<br/>共有。レーンはここに書かない"] --> integ["統合ブランチ<br/>compare-and-swap でだけ動く"]
     primary --> wt["そのそばのカードのワークツリー<br/>.claude/worktrees/lane-a、lane-b"]
 ```

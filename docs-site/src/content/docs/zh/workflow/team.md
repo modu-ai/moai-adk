@@ -35,18 +35,16 @@ MoAI 把项目的工作分给两种会话角色。**leader** — 项目登记在
 ## 一张卡片，逐条消息
 
 ```mermaid
-sequenceDiagram
-    participant L as Leader 窗口
-    participant A as 通道
-    participant U as 审计通道
-    L->>A: DISPATCH card ready head=tip，附带范围
-    A->>A: 在自己的工作树里实现并验证
-    A->>L: LANE-READY-INTEGRATION 备注，然后 LANE-DONE
-    L->>U: AUDIT-REQUEST card ready head=submitted head
-    U->>L: VERDICT card pass head=audited head
-    L->>L: moai card land 移动集成分支
-    L->>A: LANDED card landed head=landed head
-    L->>A: DISPATCH 下一张卡片，同一轮
+flowchart TD
+    s1["1 · Leader → 通道<br/>DISPATCH card ready head=tip，附带范围"]
+    s2["2 · 通道<br/>在自己的工作树里实现并验证"]
+    s3["3 · 通道 → Leader<br/>LANE-READY-INTEGRATION 备注，然后 LANE-DONE"]
+    s4["4 · Leader → 审计通道<br/>AUDIT-REQUEST card ready head=submitted head"]
+    s5["5 · 审计通道 → Leader<br/>VERDICT card pass head=audited head"]
+    s6["6 · Leader<br/>moai card land 移动集成分支"]
+    s7["7 · Leader → 通道<br/>LANDED card landed head=landed head"]
+    s8["8 · Leader → 通道<br/>DISPATCH 下一张卡片，同一轮"]
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
 ```
 
 ## 决策

@@ -60,7 +60,7 @@ flowchart TB
 ## 카드 하나의 경로
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["카드 준비됨<br/>기준이 레저에 기록됨"] --> take["가져가기<br/>예약, 세대(generation), 리스"]
     take --> tree["워크트리<br/>자기 브랜치, 자기 체크아웃"]
     tree --> impl["구현<br/>쓰기 범위 안의 가장 작은 변경"]

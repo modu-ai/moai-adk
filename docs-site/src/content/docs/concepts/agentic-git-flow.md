@@ -59,7 +59,7 @@ Every write of the branch passes through the hook, so the first-parent line of `
 ## One card's path
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["Card ready<br/>criteria written in the ledger"] --> take["Take<br/>reservation, generation, lease"]
     take --> tree["Worktree<br/>own branch, own checkout"]
     tree --> impl["Implement<br/>smallest change inside the write scope"]

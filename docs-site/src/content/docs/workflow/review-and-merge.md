@@ -34,7 +34,7 @@ Every commit carries identity trailers: `Moai-Spec: <SPEC-ID>` and `Moai-Session
 ## READY → verdict → landing
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["READY note<br/>head and base submitted"] --> audit["Independent audit<br/>by a session that did not write it"]
     audit --> verdict["Verdict recorded<br/>pass, or fail for four causes only"]
     verdict --> land["Landing<br/>one compare-and-swap"]

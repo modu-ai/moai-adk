@@ -20,7 +20,7 @@ A **SPEC** (the design one card implements, written at `.moai/specs/<SPEC-ID>/sp
 A draft has no approval, and nothing approves a SPEC but the user's own in-session selection. The Interview section carries the choices, asked and answered. The approval is recorded in the frontmatter (the `---` metadata block at the top of the file) — `approval: {by: user, at: <date>, basis: "<the selection>", digest: "<the digest moai spec show prints>"}` — and the status becomes `approved`. The digest covers the requirements, the acceptance criteria, the `forbidden:` entries and the lines of `## Decisions`: those are what a later edit must not quietly change. Changing anything the digest covers raises `revision` and needs a new approval; the plan, risks, result and interview text can change without one.
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["moai spec new<br/>the skeleton sections"] --> check["moai spec check<br/>form errors named"]
     check --> intv["Interview<br/>the choices, asked and answered"]
     intv --> appr["Approved at the digest<br/>the user picks, in session"]

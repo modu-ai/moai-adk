@@ -13,7 +13,7 @@ source_blob: "bf3806489ad83d75871a9cde8e4421c4d832b86a"
 本页每个会写入的命令都以 plan/apply 对的形式出现，所有对都遵循同一个形状。**plan** 命令读取项目并打印预览；它不写入任何东西。**apply** 命令写入的恰好是那份预览 — 没有预览就拒绝运行，因为它以 `--plan-digest`（允许它应用的那份预览的 digest）为参数，所以落地的就是你看到的。一对命令若有第三个命令，**revert** 就撤销一次 apply。
 
 ```mermaid
-flowchart LR
+flowchart TD
     det["project-detect<br/>读取事实，不写入"] --> plan["project-plan<br/>预览整份 profile"]
     plan --> apply["project-apply<br/>写入预览过的 profile，<br/>必须带它的 plan digest"]
     apply --> upd["project-update-plan<br/>一个视图预览整个更新"]

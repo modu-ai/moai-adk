@@ -45,7 +45,7 @@ moai key-remove glm
 ## 挑选顺序
 
 ```mermaid
-flowchart LR
+flowchart TD
     env["环境里的<br/>ANTHROPIC_AUTH_TOKEN"] -->|"已设置"| run["使用那个值"]
     env -->|"未设置"| bound["绑定的名称<br/>本项目的命名密钥"]
     bound -->|"找到"| run

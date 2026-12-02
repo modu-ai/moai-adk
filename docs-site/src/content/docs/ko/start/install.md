@@ -6,13 +6,12 @@ sidebar:
 source_blob: "8b6c7bbad7a1edd4a06f1bfd93628ae2893ac07f"
 ---
 
-MoAI는 `moai`라는 이름의 명령어 하나를 설치합니다. 이 페이지는 무엇이 필요한지, 설치하는 두 가지 방법, 설치를 확인하는 방법, 그리고 MoAI가 상태를 어디에 두는지를 다룹니다.
+MoAI는 `moai`라는 이름의 명령어 하나를 설치합니다. 이 페이지는 무엇이 필요한지, 설치하는 방법, 설치를 확인하는 방법, 그리고 MoAI가 상태를 어디에 두는지를 다룹니다.
 
 ## 필요한 것
 
 - **Git** — MoAI의 흐름은 git 저장소 안에서 동작합니다.
 - **Claude Code 설치** — MoAI는 세션을 Claude Code에서 시작하며, Claude Code는 직접 설치하고 로그인합니다. z.ai GLM은 같은 런처(`moai glm`)를 통해 돌아갑니다.
-- **[rustup](https://rustup.rs/)** — 소스에서 빌드할 때만 필요합니다. 툴체인 버전은 저장소의 `rust-toolchain.toml`에 고정되어 있습니다.
 
 지원 플랫폼: Apple 실리콘 macOS, Linux x86_64, Windows x86_64. Intel macOS와 Linux arm64는 지원하지 않습니다 — 설치 스크립트는 무엇이든 내려받거나 쓰기 전에 "Unsupported platform" 메시지로 멈춥니다.
 
@@ -28,21 +27,7 @@ Windows(PowerShell)에서는:
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 릴리스는 아직 공개되지 않았으므로, 글을 쓰는 시점에 이 주소들은 Go 판의 설치 스크립트를 내어 줍니다. Rust 릴리스가 공개되기 전까지는 소스에서 빌드하세요(다음 절). 스크립트는 버전을 고정하는 `--version <V>`와 릴리스 후보(prerelease)도 받아들이는 `--channel rc`를 받습니다. 어느 스크립트도 PATH나 셸 프로파일을 고치지 않습니다: 실행 뒤에 `moai` 명령어가 PATH에 없으면 추가할 줄을 출력하고, 여러분이 직접 추가합니다.
-
-## 소스에서 빌드
-
-필요한 것: Git과 rustup. 빌드는 `moai`라는 이름의 바이너리 하나를 만듭니다.
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-마지막 줄은 `moai 2026.11.0-rc.1 (rust)`를 출력해야 합니다. 만들어진 바이너리를 PATH가 닿는 곳에 두거나, 그때까지는 경로로 직접 실행하세요.
+Rust 릴리스는 아직 공개되지 않았으므로, 글을 쓰는 시점에 이 주소들은 Go 판의 설치 스크립트를 내어 줍니다. Rust 릴리스가 공개되기 전까지는 소스에서 빌드해야 합니다 — 절차는 [CONTRIBUTING](https://github.com/modu-ai/moai-adk/blob/main/CONTRIBUTING.md#build-and-install-the-binary-from-source)에 있습니다. 스크립트는 버전을 고정하는 `--version <V>`와 릴리스 후보(prerelease)도 받아들이는 `--channel rc`를 받습니다. 어느 스크립트도 PATH나 셸 프로파일을 고치지 않습니다: 실행 뒤에 `moai` 명령어가 PATH에 없으면 추가할 줄을 출력하고, 여러분이 직접 추가합니다.
 
 ## 설치 확인
 

@@ -6,13 +6,12 @@ sidebar:
 source_blob: "8b6c7bbad7a1edd4a06f1bfd93628ae2893ac07f"
 ---
 
-MoAI 只安装一个命令，名为 `moai`。本页介绍你需要准备什么、两种安装方式、如何检查安装，以及 MoAI 把状态保存在哪里。
+MoAI 只安装一个命令，名为 `moai`。本页介绍你需要准备什么、如何安装、如何检查安装，以及 MoAI 把状态保存在哪里。
 
 ## 需要准备什么
 
 - **Git** — MoAI 的工作流在 git 仓库中运行。
 - **一份 Claude Code 安装** — MoAI 在 Claude Code 中启动它的会话；Claude Code 由你自己安装并登录。z.ai GLM 经由同一个启动器运行（`moai glm`）。
-- **[rustup](https://rustup.rs/)** — 仅从源码构建时需要；工具链版本锁定在仓库的 `rust-toolchain.toml` 中。
 
 支持的平台：Apple 芯片的 macOS、Linux x86_64 和 Windows x86_64。不支持 Intel macOS 和 Linux arm64 — 安装脚本在这两种平台上会在下载或写入任何东西之前停下，并给出 “Unsupported platform” 消息。
 
@@ -28,21 +27,7 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 发行版尚未发布，因此在撰写本文时这些地址提供的仍是 Go 版的安装脚本。在 Rust 发行版发布之前，请从源码构建（见下一节）。脚本支持 `--version <V>` 来固定版本，`--channel rc` 来同时接受候选发布版（预发布版本）。两个脚本都不会改动你的 PATH 或 shell 配置文件：如果之后 `moai` 命令不在 PATH 上，脚本会打印需要添加的那一行，由你自己添加。
-
-## 从源码构建
-
-前提条件：Git 和 rustup。构建产物是一个二进制文件，名为 `moai`。
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-最后一行应打印 `moai 2026.11.0-rc.1 (rust)`。把构建出的二进制放到 PATH 上的某个位置；在做到这一点之前，也可以按路径直接运行它。
+Rust 发行版尚未发布，因此在撰写本文时这些地址提供的仍是 Go 版的安装脚本。在 Rust 发行版发布之前，MoAI 需要从源码构建 — 步骤见 [CONTRIBUTING](https://github.com/modu-ai/moai-adk/blob/main/CONTRIBUTING.md#build-and-install-the-binary-from-source)。脚本支持 `--version <V>` 来固定版本，`--channel rc` 来同时接受候选发布版（预发布版本）。两个脚本都不会改动你的 PATH 或 shell 配置文件：如果之后 `moai` 命令不在 PATH 上，脚本会打印需要添加的那一行，由你自己添加。
 
 ## 检查安装
 

@@ -11,7 +11,7 @@ source_blob: "1cc6dd22ecf4fc4d07cf729367449d2f9519b26b"
 ## check affected
 
 ```mermaid
-flowchart LR
+flowchart TD
     range["변경 범위<br/>base..head"] --> pick["check affected가 고름<br/>테스트, 스캔, fmt, diff check, clippy"]
     pick --> slot["머신 전체의<br/>하나의 슬롯 아래에서 실행"]
     slot --> receipt["리시트<br/>모든 명령어와 종료 코드"]

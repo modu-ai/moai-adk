@@ -10,7 +10,7 @@ source_blob: "56a4fa50cad120201b8344290a34d713cb087858"
 
 ```mermaid
 flowchart TB
-    install["moai 바이너리 설치<br/>한 줄 스크립트 또는 cargo build"] --> update["moai update<br/>스킬과 에이전트를 설치"]
+    install["moai 바이너리 설치<br/>한 줄 스크립트(소스 빌드는 CONTRIBUTING)"] --> update["moai update<br/>스킬과 에이전트를 설치"]
     update --> cc["프로젝트 폴더에서 moai cc<br/>Claude Code 세션을 시작"]
     cc --> project["/moai project<br/>감지, 인터뷰, 프로파일 작성"]
     project --> request["첫 요청<br/>여러분의 말로 /moai"]

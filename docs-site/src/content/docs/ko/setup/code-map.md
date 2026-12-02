@@ -9,7 +9,7 @@ source_blob: "080f4899191316e1100c15a832d29ba35581984f"
 **코드 맵**은 MoAI가 프로젝트의 파일과 심볼에 대해 만들어 둔 인덱스입니다. 한 번 만들면 그것을 향한 모든 질문은 읽기 전용입니다. 옆에는 파일 범위를 다이제스트와 함께 꾸러미로 묶는 명령어가 둘 있어, 세션이 무엇을 읽었는지의 증거를 들고 다닐 수 있습니다. 이 명령어들은 모두 요청을 표준 입력으로 받고(타입이 정해진 JSON 요청, 명령어마다 하나. 각 `--help`가 모양을 보여 줍니다) 아무것도 쓰지 않습니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     build["index-build<br/>세대(generation) 하나를 발행"] --> status["index-query<br/>fresh, stale, partial<br/>또는 unavailable"]
     build --> atlas["atlas-map, atlas-graph,<br/>atlas-tag-scan"]
     build --> search["search<br/>경로, 심볼, 텍스트"]

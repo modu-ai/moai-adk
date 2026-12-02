@@ -60,7 +60,7 @@ flowchart TB
 ## 一张卡片的路径
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["卡片就绪<br/>标准已写进台账"] --> take["认领<br/>预留、generation、租约"]
     take --> tree["工作树<br/>自己的分支、自己的检出"]
     tree --> impl["实现<br/>写入范围内的最小变更"]

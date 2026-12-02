@@ -9,7 +9,7 @@ source_blob: "8c1fc8f5c7fb53ff6440ee6a012d2d7314705961"
 MoAI 的流程给每个变更一棵自己的**工作树**（git 保存在主检出旁边的一份独立检出）：通道在自己的工作树里处理卡片，而**主检出**（你克隆的文件夹，机器上所有会话共享）从不被工作会话写入。新工作树放在 `<project>/.claude/worktrees/<name>`，每个变更一个文件夹。
 
 ```mermaid
-flowchart LR
+flowchart TD
     primary["主检出<br/>共享；没有通道在这里写入"] --> integ["集成分支<br/>只通过 compare-and-swap 移动"]
     primary --> wt["旁边的卡片工作树<br/>.claude/worktrees/lane-a, lane-b"]
 ```

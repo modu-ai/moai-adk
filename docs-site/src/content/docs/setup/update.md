@@ -8,7 +8,7 @@ sidebar:
 `moai update` updates MoAI from the installed package: it previews what it would write, asks once, and writes only on a yes. When an update leaves a **host** (the Claude Code installation on this machine) half-done — started but not finished — the recovery commands show it and undo it. This page covers the update command, its low-level plan/apply pair, recovery, and repairing the files one apply published.
 
 ```mermaid
-flowchart LR
+flowchart TD
     upd["moai update<br/>previews, asks once, writes"] --> done["hosts committed"]
     upd -->|"a host left pending"| rp["recovery-plan<br/>previews the recovery"]
     rp --> ra["recovery-apply<br/>reverts the update there"]

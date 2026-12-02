@@ -33,7 +33,7 @@ source_blob: "b465b1c71c6d8bbc9508d82b0288de492df68aec"
 **체인**(한 요청에서 세션이 보조 에이전트를 쓰는 순서)은 체인 테이블 `references/chains/index.md`에서 옵니다. 새로 만드는 작업은 `PLAN`, `RUN`, `SYNC`, `AUDIT` 순서로 돌리고, 버그 수정은 앞에 조사 단계를 하나 붙여 같은 단계를 돌립니다. 세션은 에이전트를 차례로 시작해 이전 결과 — 플랜 테이블, 테스트 목록, 판정(감사자가 리비전에 대해 기록한 판단) — 를 다음 에이전트에 넘깁니다. 에이전트가 다른 에이전트를 시작하는 일은 없습니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     req["여러분의 요청<br/>/moai fix the flaky import test"] --> route["라우트<br/>라우트 테이블에서 고름"]
     route --> chain["체인<br/>그 라우트의 단계와 에이전트"]
     chain --> run["기본 에이전트가 차례로 실행<br/>각자 결과를 다음에 넘김"]

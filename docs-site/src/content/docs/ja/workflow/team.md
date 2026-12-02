@@ -35,18 +35,16 @@ MoAI はプロジェクトの作業を 2 つのセッション役割に分けま
 ## ひとつのカードを、メッセージごとに
 
 ```mermaid
-sequenceDiagram
-    participant L as リーダーウィンドウ
-    participant A as レーン
-    participant U as 監査レーン
-    L->>A: DISPATCH card ready head=tip、スコープを添えて
-    A->>A: 自分のワークツリーで実装と検証
-    A->>L: LANE-READY-INTEGRATION ノート、そのあと LANE-DONE
-    L->>U: AUDIT-REQUEST card ready head=submitted head
-    U->>L: VERDICT card pass head=audited head
-    L->>L: moai card land が統合ブランチを動かす
-    L->>A: LANDED card landed head=landed head
-    L->>A: DISPATCH で次のカード、同じラウンド
+flowchart TD
+    s1["1 · リーダー → レーン<br/>DISPATCH card ready head=tip、スコープを添えて"]
+    s2["2 · レーン<br/>自分のワークツリーで実装と検証"]
+    s3["3 · レーン → リーダー<br/>LANE-READY-INTEGRATION ノート、そのあと LANE-DONE"]
+    s4["4 · リーダー → 監査レーン<br/>AUDIT-REQUEST card ready head=submitted head"]
+    s5["5 · 監査レーン → リーダー<br/>VERDICT card pass head=audited head"]
+    s6["6 · リーダー<br/>moai card land が統合ブランチを動かす"]
+    s7["7 · リーダー → レーン<br/>LANDED card landed head=landed head"]
+    s8["8 · リーダー → レーン<br/>DISPATCH で次のカード、同じラウンド"]
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
 ```
 
 ## 決定

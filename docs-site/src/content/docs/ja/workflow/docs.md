@@ -11,7 +11,7 @@ source_blob: "1348c70bfad1e87696f13dcfd761e38a3d9463f9"
 ## SPEC からガイドへ
 
 ```mermaid
-flowchart LR
+flowchart TD
     spec["すべての SPEC が<br/>ユーザー向け Docs セクションを運ぶ"] --> inbox["docs-inbox がそれを<br/>docs/guide/_inbox に書く"]
     inbox --> status["docs-status が受信箱の項目と<br/>まだ統合されていない SPEC 文書を一覧"]
     status --> guide["ガイドのページは sources に<br/>取り込んだ SPEC id を書く"]

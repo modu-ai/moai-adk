@@ -11,7 +11,7 @@ source_blob: "51a939979357fffb271743ab8142db783471aec1"
 ## 生命周期
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["draft<br/>正文已写"] --> ready["ready<br/>标准已写"]
     ready --> active["active<br/>已认领，预留持有中"]
     active --> review["review<br/>已递交待审计"]

@@ -14,7 +14,7 @@ A plain Rust-generation command keeps project state in the project's `.moai/` fo
 ## Plan, apply, revert — the pattern every mover follows
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>prints the preview and a digest,<br/>writes nothing"] --> read["You read the preview<br/>path by path"]
     read --> apply["Apply<br/>takes the digest,<br/>moves the bytes"]
     apply --> receipt["Receipt<br/>what moved, recorded"]

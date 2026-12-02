@@ -35,7 +35,7 @@ source_blob: "71f9b1b72848ef52d3a18d95991f4be7a27960bb"
 ## READY → 判定 → 落地
 
 ```mermaid
-flowchart LR
+flowchart TD
     ready["READY 备注<br/>head 与 base 已递交"] --> audit["独立审计<br/>由没写过它的会话进行"]
     audit --> verdict["记录判定<br/>pass；fail 仅限四种原因"]
     verdict --> land["落地<br/>一次 compare-and-swap"]

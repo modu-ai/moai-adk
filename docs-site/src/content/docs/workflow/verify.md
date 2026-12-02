@@ -10,7 +10,7 @@ After a change, the question is not "did the full suite pass" but "what can this
 ## check affected
 
 ```mermaid
-flowchart LR
+flowchart TD
     range["A change range<br/>base..head"] --> pick["check affected picks<br/>tests, scans, fmt, diff check, clippy"]
     pick --> slot["Run under one<br/>machine-wide slot"]
     slot --> receipt["Receipt<br/>every command and its exit code"]

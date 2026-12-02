@@ -21,7 +21,7 @@ source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 ドラフトには承認がなく、SPEC を承認するのはユーザー自身の、セッション内での選択だけです。Interview セクションが選択肢を運びます。何を尋ね、何に答えたか。承認はフロントマター(ファイルの先頭の `---` メタデータブロック)に記録されます — `approval: {by: user, at: <date>, basis: "<the selection>", digest: "<the digest moai spec show prints>"}` — そしてステータスが `approved` になります。ダイジェストがカバーするのは、要件、受け入れ基準、`forbidden:` の項目、`## Decisions` の行です。あとの編集が黙って変えてはいけないのがその部分です。ダイジェストがカバーするものを変えたら `revision` が上がり、新しい承認が要ります。plan、risks、result、interview のテキストは承認なしに変えられます。
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["moai spec new<br/>骨組みのセクション"] --> check["moai spec check<br/>形式の誤りを指摘"]
     check --> intv["Interview<br/>尋ねた選択肢と答え"]
     intv --> appr["ダイジェストで承認<br/>セッション内でユーザーが選ぶ"]

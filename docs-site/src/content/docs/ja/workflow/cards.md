@@ -11,7 +11,7 @@ source_blob: "51a939979357fffb271743ab8142db783471aec1"
 ## ライフサイクル
 
 ```mermaid
-flowchart LR
+flowchart TD
     draft["draft<br/>本文あり"] --> ready["ready<br/>基準あり"]
     ready --> active["active<br/>取り上げられ、予約を保持"]
     active --> review["review<br/>監査のため提出"]

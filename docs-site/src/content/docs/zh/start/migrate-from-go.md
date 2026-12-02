@@ -15,7 +15,7 @@ source_blob: "ceb517e2974a7751a41b2a0a0fcc9d745e3c78b3"
 ## Plan、apply、revert — 每个 mover 都遵循的模式
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>打印预览和摘要，<br/>不写入任何东西"] --> read["你逐条路径<br/>阅读预览"]
     read --> apply["Apply<br/>接收摘要，<br/>搬移字节"]
     apply --> receipt["回执<br/>记录搬移了什么"]

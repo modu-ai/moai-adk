@@ -9,7 +9,7 @@ source_blob: "3ab38b44c77a85c78a7ff6f22acfdb4ba2aae613"
 MoAI는 바이트를 남깁니다. 이동은 백업으로 가고, apply는 리시트를 쓰고, revert는 그 리시트를 다시 읽습니다. 그래서 이 페이지의 정리는 삭제가 아닙니다. 모든 가족이 하나의 경험칙을 따릅니다. **언제나 plan을 먼저 실행하고, 이름을 대는 모든 경로를 읽은 다음에 apply한다** — 그리고 보관함은 모든 바이트를 남기므로 revert가 되돌려 놓을 수 있습니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["Plan<br/>모든 항목을 미리 보고,<br/>아무것도 쓰지 않음"] --> read["여러분이 미리보기를<br/>항목별로 읽음"]
     read --> apply["Apply<br/>미리 본 집합에만 행동,<br/>다이제스트나 토큰에 묶임"]
     apply --> revert["Revert<br/>리시트나 보관함에서<br/>바이트를 되돌림"]

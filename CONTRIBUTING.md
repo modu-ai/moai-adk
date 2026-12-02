@@ -32,6 +32,20 @@ cargo fetch --locked
 
 `cargo fetch --locked` downloads the pinned dependencies once; the checks below then run offline.
 
+### Build and install the binary from source
+
+You need Git and [rustup](https://rustup.rs/) — the toolchain version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml), so rustup selects the right one. The build produces one binary, named `moai`.
+
+```sh
+git clone https://github.com/modu-ai/moai-adk.git
+cd moai-adk
+git checkout v2026.11.0
+cargo build --release --locked
+./target/release/moai --version
+```
+
+The last line should print `moai 2026.11.0-rc.1 (rust)`. Put the built binary somewhere on your PATH, or run it by path until you do. These steps were measured on 2026-11-14 on macOS 27.0.1 (arm64) with an empty Cargo home, at branch commit `0e9ad36fc4`; the release build took about 1 minute 26 seconds after the crate download, into an empty build folder on a heavily loaded machine. Other platforms were not tried with these exact steps.
+
 ## The check set
 
 Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — CI (`ci`) runs the same file, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest `v2026.11.0` tip on `origin` in a temporary worktree, so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.

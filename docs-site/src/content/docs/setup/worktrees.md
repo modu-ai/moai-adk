@@ -8,7 +8,7 @@ sidebar:
 MoAI's flow gives every change its own **worktree** (a separate checkout git keeps beside the main one): a lane works its card in its own worktree, and the **primary checkout** (the folder you cloned, which every session on the machine shares) is never written by a working session. New worktrees go to `<project>/.claude/worktrees/<name>`, one folder per change.
 
 ```mermaid
-flowchart LR
+flowchart TD
     primary["primary checkout<br/>shared; no lane writes here"] --> integ["integration branch<br/>moves by compare-and-swap only"]
     primary --> wt["card worktrees beside it<br/>.claude/worktrees/lane-a, lane-b"]
 ```

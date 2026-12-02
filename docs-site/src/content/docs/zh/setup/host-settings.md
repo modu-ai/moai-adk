@@ -9,7 +9,7 @@ source_blob: "6a9841f8d920d69ae54a4253021d094ca7e9d55e"
 MoAI 不会悄悄修改你的宿主配置。它装入项目或 HOME 的一切 — 设置键、**钩子**（宿主在固定时机运行的小命令）、git 钩子、`~/.claude` 中的路由规则和输出样式 — 都是受管部件，而每个受管部件都遵循同一形状：**plan** 预览写入并不写入任何东西；**apply** 只写入预览过的集合，且必须带着预览的 digest 或 token；**revert** 依据**回执**（apply 写下的发布内容记录）撤销一次 apply。
 
 ```mermaid
-flowchart LR
+flowchart TD
     plan["plan 命令<br/>预览每次写入，<br/>不写入任何东西"] --> apply["apply 命令<br/>只写预览过的集合，<br/>带 plan digest 或 token"]
     apply --> revert["revert 命令<br/>撤销一次 apply，<br/>依据其回执"]
 ```

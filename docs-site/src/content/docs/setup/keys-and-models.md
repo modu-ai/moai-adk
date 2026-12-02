@@ -44,7 +44,7 @@ Without `--yes` the command only reports what would be removed; `moai key-remove
 ## The pick order
 
 ```mermaid
-flowchart LR
+flowchart TD
     env["ANTHROPIC_AUTH_TOKEN<br/>in the environment"] -->|"set"| run["that value is used"]
     env -->|"not set"| bound["the bound name<br/>this project's named key"]
     bound -->|"found"| run

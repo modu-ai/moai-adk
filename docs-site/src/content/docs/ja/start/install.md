@@ -6,13 +6,12 @@ sidebar:
 source_blob: "8b6c7bbad7a1edd4a06f1bfd93628ae2893ac07f"
 ---
 
-MoAI は `moai` という名前のコマンドひとつをインストールします。このページでは、必要なもの、インストール方法 2 通り、インストールの確認方法、そして MoAI が状態をどこに置くかを扱います。
+MoAI は `moai` という名前のコマンドひとつをインストールします。このページでは、必要なもの、インストール方法、インストールの確認方法、そして MoAI が状態をどこに置くかを扱います。
 
 ## 必要なもの
 
 - **Git** — MoAI のフローは git リポジトリの中で動きます。
 - **Claude Code のインストール** — MoAI はセッションを Claude Code の中で始めます。Claude Code は自分でインストールしてサインインします。z.ai GLM は同じランチャー(`moai glm`)から動きます。
-- **[rustup](https://rustup.rs/)** — ソースからビルドするときだけ必要です。ツールチェーンのバージョンはリポジトリの `rust-toolchain.toml` に固定されています。
 
 対応プラットフォームは、Apple シリコンの macOS、Linux x86_64、Windows x86_64 です。Intel macOS と Linux arm64 には対応していません — 対応外では、何かをダウンロードしたり書き込んだりする前に、インストールスクリプトが "Unsupported platform" のメッセージとともに止まります。
 
@@ -28,21 +27,7 @@ Windows(PowerShell)では:
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust のリリースはまだ公開されていないため、この文を書いている時点では、これらのアドレスが配っているのは Go 版のインストールスクリプトです。Rust のリリースが公開されるまでは、ソースからビルドしてください(次の節)。スクリプトは `--version <V>` でバージョンを固定でき、`--channel rc` でリリース候補(プレリリース)も受け付けます。どちらのスクリプトも PATH もシェルのプロファイルも書き換えません。実行後に `moai` コマンドが PATH 上に見つからないときは、追加すべき行を出力するので、自分で追加します。
-
-## ソースからビルド
-
-必要なものは Git と rustup です。ビルドでは `moai` という名前のバイナリがひとつできます。
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-最後の行は `moai 2026.11.0-rc.1 (rust)` と表示されるはずです。できたバイナリを PATH の通った場所に置くか、置くまでの間はパスを指定して実行します。
+Rust のリリースはまだ公開されていないため、この文を書いている時点では、これらのアドレスが配っているのは Go 版のインストールスクリプトです。Rust のリリースが公開されるまでは、ソースからビルドします — 手順は [CONTRIBUTING](https://github.com/modu-ai/moai-adk/blob/main/CONTRIBUTING.md#build-and-install-the-binary-from-source) にあります。スクリプトは `--version <V>` でバージョンを固定でき、`--channel rc` でリリース候補(プレリリース)も受け付けます。どちらのスクリプトも PATH もシェルのプロファイルも書き換えません。実行後に `moai` コマンドが PATH 上に見つからないときは、追加すべき行を出力するので、自分で追加します。
 
 ## インストールを確認する
 

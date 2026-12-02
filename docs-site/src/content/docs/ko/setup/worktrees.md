@@ -9,7 +9,7 @@ source_blob: "8c1fc8f5c7fb53ff6440ee6a012d2d7314705961"
 MoAI의 흐름은 변경마다 자기 **워크트리**(git이 메인 체크아웃 옆에 함께 두는 별도 체크아웃)를 줍니다. 레인은 자기 카드를 자기 워크트리에서 수행하고, **기본 체크아웃**(여러분이 클론한 폴더로, 머신의 모든 세션이 공유합니다)은 일하는 세션이 절대 쓰지 않습니다. 새 워크트리는 `<project>/.claude/worktrees/<name>`으로 가고, 변경마다 폴더 하나입니다.
 
 ```mermaid
-flowchart LR
+flowchart TD
     primary["기본 체크아웃<br/>공유됨. 어느 레인도 여기에 쓰지 않음"] --> integ["통합 브랜치<br/>compare-and-swap으로만 움직임"]
     primary --> wt["옆의 카드 워크트리들<br/>.claude/worktrees/lane-a, lane-b"]
 ```

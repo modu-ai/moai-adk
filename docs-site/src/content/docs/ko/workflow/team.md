@@ -35,18 +35,16 @@ MoAI는 프로젝트의 작업을 두 세션 역할로 나눕니다. **리더** 
 ## 카드 하나, 메시지 단위로
 
 ```mermaid
-sequenceDiagram
-    participant L as 리더 창
-    participant A as 레인
-    participant U as 감사 레인
-    L->>A: DISPATCH card ready head=tip, 범위를 함께
-    A->>A: 자기 워크트리에서 구현과 검증
-    A->>L: LANE-READY-INTEGRATION 노트, 이어서 LANE-DONE
-    L->>U: AUDIT-REQUEST card ready head=submitted head
-    U->>L: VERDICT card pass head=audited head
-    L->>L: moai card land이 통합 브랜치를 움직임
-    L->>A: LANDED card landed head=landed head
-    L->>A: DISPATCH 다음 카드, 같은 라운드
+flowchart TD
+    s1["1 · 리더 → 레인<br/>DISPATCH card ready head=tip, 범위를 함께"]
+    s2["2 · 레인<br/>자기 워크트리에서 구현과 검증"]
+    s3["3 · 레인 → 리더<br/>LANE-READY-INTEGRATION 노트, 이어서 LANE-DONE"]
+    s4["4 · 리더 → 감사 레인<br/>AUDIT-REQUEST card ready head=submitted head"]
+    s5["5 · 감사 레인 → 리더<br/>VERDICT card pass head=audited head"]
+    s6["6 · 리더<br/>moai card land이 통합 브랜치를 움직임"]
+    s7["7 · 리더 → 레인<br/>LANDED card landed head=landed head"]
+    s8["8 · 리더 → 레인<br/>DISPATCH 다음 카드, 같은 라운드"]
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
 ```
 
 ## 결정
