@@ -492,14 +492,92 @@ fn before_bytes_path(root: &Path, request_id: &str, rel: &str) -> Result<PathBuf
     Ok(dir.join(rel))
 }
 
+/// What a recorded path names once the parts that name nothing are left out: a `.` part and an
+/// empty part (a leading `./`, a `//`) lead nowhere, so `./a//b` is `a/b`
+/// (SPEC-20261202-receipt-save-path-guard REQ-1).
+fn named_parts(rel: &str) -> Vec<&str> {
+    rel.split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect()
+}
+
+/// Whether `parts` names the folder `blocked` (written with `/`) or anything under it, in any
+/// letter case (REQ-2). A disk that folds case reads such a path as the blocked folder, and the
+/// rule is the same on a disk that does not.
+fn under_by_name(parts: &[&str], blocked: &str) -> bool {
+    let folder: Vec<&str> = blocked.split('/').collect();
+    parts.len() >= folder.len()
+        && parts
+            .iter()
+            .zip(&folder)
+            .all(|(part, name)| part.to_lowercase() == name.to_lowercase())
+}
+
+/// What the disk calls one folder: device and inode where there are such, else the canonical path.
+#[cfg(unix)]
+type FolderId = (u64, u64);
+#[cfg(not(unix))]
+type FolderId = PathBuf;
+
+#[cfg(unix)]
+fn folder_id(meta: &fs::Metadata, _path: &Path) -> Option<FolderId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn folder_id(_meta: &fs::Metadata, path: &Path) -> Option<FolderId> {
+    path.canonicalize().ok()
+}
+
+fn is_absent(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// Whether an existing part of `parts` below `root` is, on this disk, the same folder as
+/// `blocked` (REQ-3): a spelling the disk folds onto it (a letter case, a long s, a short name)
+/// leads there however the names differ. A part that is not there ends the walk; a link part is
+/// left to [`target`], which refuses it. What cannot be examined refuses the path.
+fn leads_to_folder(root: &Path, parts: &[&str], blocked: &str) -> Result<bool> {
+    let unreadable = || String::from("receipt path cannot be examined; refused");
+    let blocked_path = root.join(blocked);
+    let blocked_id = match fs::metadata(&blocked_path) {
+        Ok(meta) => folder_id(&meta, &blocked_path).ok_or_else(unreadable)?,
+        Err(e) if is_absent(&e) => return Ok(false),
+        Err(_) => return Err(unreadable()),
+    };
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => return Ok(false),
+            Ok(meta) => {
+                if folder_id(&meta, &path).ok_or_else(unreadable)? == blocked_id {
+                    return Ok(true);
+                }
+            }
+            Err(e) if is_absent(&e) => return Ok(false),
+            Err(_) => return Err(unreadable()),
+        }
+    }
+    Ok(false)
+}
+
 /// REQ-01B-09: no receipt or recovery under Go-generation state; the receipt store
 /// itself is also out of bounds for recovery (a receipt must not be "recovered"). Once the
 /// project's state lives in `.moai/` (#2725, marker valid), `.moai/` is this generation's
 /// state and only its receipt store stays blocked; the earlier store stays blocked too.
+/// The path is judged by its named parts, in any letter case, and by what the disk says each
+/// existing part is (SPEC-20261202-receipt-save-path-guard): `./a`, `a//b`, `A` and a spelling the
+/// disk folds onto `a` are `a`.
 fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     if !relative_ok(rel) {
         return Err("receipt path is not a bounded relative path; refused".into());
     }
+    let parts = named_parts(rel);
     let current = crate::state_root::rel(root, "receipts");
     let legacy = format!("{}/receipts", crate::PROJECT_STATE_DIR);
     let mut blocked = vec![
@@ -510,14 +588,15 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
         // In a mixed layout a write follows the read (SPEC-20261121-mixed-profile-read): the
         // receipt's own `.moai/project.yaml` is this apply's publish and stays recoverable,
         // with its before bytes; every other `.moai/` path is still the Go generation's state.
+        // Only that exact name is the exception (REQ-5): another letter case is not.
         let own_profile =
-            rel == "project.yaml" || rel == format!("{}/project.yaml", crate::state_root::MOAI_DIR);
+            parts == ["project.yaml"] || parts == [crate::state_root::MOAI_DIR, "project.yaml"];
         if !(own_profile && crate::profile::reads_newer_profile(root)) {
             blocked.push((crate::state_root::MOAI_DIR, "go generation state path"));
         }
     }
     for (prefix, why) in blocked {
-        if rel == prefix || rel.starts_with(&format!("{prefix}/")) {
+        if under_by_name(&parts, prefix) || leads_to_folder(root, &parts, prefix)? {
             return Err(format!("receipt names a {why}; refused"));
         }
     }

@@ -32,6 +32,10 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Files the heuristic flags that only walk temporary directories or named files.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "src/bundle/verify.rs",
+        "a unit test lists the one named folder of SPEC documents and reads each spec.md to compare two readers of its verify lines; it scans no rule of the repository",
+    ),
+    (
         "tests/agents_flat_ownership.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named skills/moai package files and no other checked-in tree",
     ),
@@ -743,6 +747,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/check_affected_modes_cli.rs",
         &["README.md"],
         "`put(p, \"README.md\", ..)` into the fixture repository it builds",
+    ),
+    (
+        "tests/check_affected_selection.rs",
+        &["skills/moai/SKILL.md"],
+        "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds",
     ),
     (
         "tests/code_atlas_reference.rs",
