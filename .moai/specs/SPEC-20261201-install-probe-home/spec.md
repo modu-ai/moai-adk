@@ -128,3 +128,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q2: D-1 과 개정 1 승인은? → A: 원장 노트 12160(리더 기록)에 따르면 사용자가 빈 임시 폴더를 홈으로 주는 안을 고르고 개정 1 을 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
 - Q3: 카드 기준 "예외 항목 없이 알림 줄이 사라짐"은 어떻게 하나요? → A: 같은 노트의 리더 확인(가)에 따라 D-2 의 기본값으로 가요. 스캔 구조상 항목 없이는 줄이 사라지지 않아서, 리더가 새 기준(확인 실행이 임시 홈을 받는다는 것을 Rust 테스트가 확인하고 스캔 표의 항목이 그 테스트를 이유로 가리킴)을 더하고 옛 기준은 withdraw 해요.
 - Q4: 겹치는 파일(`go_settings_clean.rs`, `home_write_scan.rs`)은요? → A: 같은 노트의 리더 확인(나)에 따라 몇 줄만 고치고 랜딩 때 리더가 합쳐요.
+
+## Result
+
+- AC-1: met — `this_build_writes_nothing_below_a_temporary_home` 통과(RED 실행에서도 통과하는 측정 고정 테스트), 새 head 에서 이웃 테스트 130개 실행 중 통과
+- AC-2: met — `a_found_program_gets_a_home_of_its_own_from_every_probe` 가 RED 에서 실패하고(HOME 이 넘긴 홈) 구현 뒤 통과해요, 훅 판정·상태 줄·런처 확인·링크 전환·설치 목록 다섯 호출처
+- AC-3: met — `the_temporary_home_is_removed_after_the_program_ends_or_is_stopped` 통과(끝났을 때와 300ms 제한에 멈췄을 때, 멈춘 답은 `wrong_generation`/`unknown`/`null`)
+- AC-4: met — `a_link_inside_the_temporary_home_is_not_followed_when_it_is_removed` 통과(바깥 폴더의 `keep` 파일 유지)
+- AC-5: met — `no_program_starts_when_the_temporary_folder_cannot_be_made` 통과(읽기 전용 TMPDIR, 쓸 수 있는 사용자는 건너뛰어요)
+- AC-6: met — `the_probed_moai_gets_a_home_of_its_own` 통과(진짜 moai 를 홈 아래에서 찾는 shim 이 `wrong_generation`/`go`)
+- AC-7: met — `the_install_probe_process_start_is_held_by_its_entry` 통과(`probe_args_env` 항목 4, 이유에 임시 HOME 과 테스트 이름)
+- AC-8: met — install_probe_home_cli, binary_state_cli, status_line_cli, update_switch_cli, go_settings_cli, install_candidates, home_write_scan 130개 실행 130개 통과
+- AC-9: met — `cargo nextest run --lib -E 'test(install::)'` 7개 실행 7개 통과
