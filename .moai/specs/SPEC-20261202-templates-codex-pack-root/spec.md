@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261202-templates-codex-pack-root
 title: "templates: remove the Codex pack root and stale copies"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-02
+approval:
+  by: user
+  at: 2026-12-02
+  basis: "AskUserQuestion 2026-12-02, answer '설계 문서 승인 (추천)', recorded by the leader session in ledger decision note 12263"
+  digest: "sha256:1d2377a47ea8e0b5be7863988916923919bcc8c6043bbb44e6ea6e8444f60ef6"
 ---
 
 # templates: remove the Codex pack root and stale copies
