@@ -3005,18 +3005,30 @@ mod tests {
         let source =
             fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!()))
                 .expect("this file is readable");
-        // The rule sentence of the module doc, the fixed line and its fixed words.
-        let doc = source
-            .lines()
-            .find(|l| l.contains("created once, on the user's pick, and never modified"))
+        // The rule sentence of the module doc: created once, then the named
+        // exception on the doc line that follows.
+        let lines: Vec<&str> = source.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.contains("created once, on the user's pick, and never modified"))
             .expect("the create-once rule is stated in the module doc");
-        assert!(doc.contains("never modified"), "{doc}");
-        // The exception, named with the block id, at the doc and at the plan check.
-        let named: Vec<&str> = source
-            .lines()
-            .filter(|l| l.contains("moai-lessons") && l.contains("one exception"))
-            .collect();
-        assert_eq!(named.len(), 2, "{named:?}");
+        let exception = lines
+            .get(start + 1..start + 3)
+            .and_then(|tail| tail.iter().find(|l| l.contains("one named exception")))
+            .expect("the doc names the one exception right after the rule");
+        assert!(exception.contains("moai-lessons"), "{exception}");
+        // And at the REQ-6/REQ-7 plan check: a line outside this test's own
+        // source (its filter lines carry `.contains(`) naming both the block
+        // and the exception.
+        let plan_check = lines
+            .iter()
+            .filter(|l| {
+                l.contains("moai-lessons")
+                    && l.contains("one exception")
+                    && !l.contains(".contains(")
+            })
+            .count();
+        assert!(plan_check >= 1, "the plan check must name the exception");
     }
 
     /// SPEC-20261201-harness-behind-notice AC-5: the cost of the session check's added
