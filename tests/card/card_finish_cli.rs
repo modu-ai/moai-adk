@@ -18,6 +18,7 @@ use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::ledger::reservation::Reservation;
 use moai_cli::ledger::workflow::{self, finish_gate, FinishEvidence, WorkflowError};
+use moai_cli::spec_doc::SPECS_DIR;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -3417,5 +3418,171 @@ fn a_task_card_without_a_verdict_is_refused_by_an_evidence_note() {
         "card finish refused: --evidence-note is for a research or audit card; a `task` card \
          changes the repository and closes on a landing (--head); nothing was changed",
         "the refusal is today's message, byte for byte"
+    );
+}
+
+/// A repository-changing card that already carries landing evidence (a recorded `card.landed`
+/// head) closes on that landing: `--evidence-note` refuses even with a pass verdict of the
+/// card, and nothing is written.
+#[test]
+fn a_card_with_a_recorded_landing_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    w.land(&card, &w.head, true);
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["recorded landing"], &before);
+    assert!(
+        message.contains("close it with --head"),
+        "the refusal names the landing route: {message}"
+    );
+}
+
+/// A pass verdict that its own reviewer superseded with a later FAIL is no pass: the note close
+/// refuses with the standing message, as it does with no verdict at all.
+#[test]
+fn a_superseded_pass_verdict_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // The same reviewer's newer FAIL for this card: the newest verdict per reviewer decides.
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM event", [], |r| r.get(0))
+        .unwrap();
+    let payload = json!({
+        "head": w.head, "base": w.tip, "verdict": "fail", "tier": 1,
+        "evidence": "the reviewer found a problem",
+        "reviewer": S_V,
+    });
+    let inserted = conn
+        .execute(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, unixepoch(), ?2, 1, 'card.verdict', ?3)",
+            rusqlite::params![
+                format!("test-verdict-fail-{rows}"),
+                S_V,
+                payload.to_string()
+            ],
+        )
+        .unwrap();
+    assert_eq!(inserted, 1, "the newer FAIL verdict is written");
+
+    w.note(&card, "decision", "verdict", "a note, not a verdict event");
+    let before = w.dump();
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "verdict",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
+    assert_eq!(
+        message,
+        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
+         changes the repository and closes on a landing (--head); nothing was changed",
+        "a superseded PASS is no pass: the standing refusal stands"
+    );
+}
+
+/// The SPEC a card names must pass the `card done` judge on a note close, the same judge the
+/// landing path runs: a damaged SPEC refuses and nothing is written.
+#[test]
+fn a_card_with_a_spec_that_is_not_done_ready_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    let spec = w.draft_spec("note-spec-gate");
+    result(&w.card(None, &["spec", &card, &spec, "--by", "leader"]));
+    // The note close has no tip, so the judge reads the working tree: damage the checkout copy
+    // (the SPEC folder comes from the product's own constant, so no folder name is spelled).
+    let path = w.project.join(SPECS_DIR).join(&spec).join("spec.md");
+    fs::write(&path, "not a SPEC: no front matter, no requirements\n").unwrap();
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["error(s)"], &before);
+    assert!(
+        message.contains(&format!("its SPEC {spec}")),
+        "the refusal names the card's SPEC: {message}"
+    );
+}
+
+/// The calling session's own pass verdict closes nothing: the finish caller holds the card, so
+/// its verdict is refused with its own message.
+#[test]
+fn the_calling_sessions_own_pass_verdict_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // A verdict by the session that will run the finish, newer than the fixture's.
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM event", [], |r| r.get(0))
+        .unwrap();
+    let payload = json!({
+        "head": w.head, "base": w.tip, "verdict": "pass", "tier": 1,
+        "evidence": "the caller audited its own card",
+        "reviewer": S_L,
+    });
+    let inserted = conn
+        .execute(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, unixepoch(), ?2, 1, 'card.verdict', ?3)",
+            rusqlite::params![
+                format!("test-verdict-self-{rows}"),
+                S_L,
+                payload.to_string()
+            ],
+        )
+        .unwrap();
+    assert_eq!(inserted, 1, "the caller's own verdict is written");
+
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["calling session"], &before);
+    assert!(
+        message.contains(S_L),
+        "the refusal names the self verdict's reviewer: {message}"
     );
 }
