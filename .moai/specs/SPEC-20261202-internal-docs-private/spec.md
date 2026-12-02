@@ -117,6 +117,7 @@ Gate measurements on the base (2026-12-02, this session): AC-4's pattern matches
 - write: `tests/bundle_build_cli.rs`
 - write: `tests/bundle_verify_cli.rs`
 - write: `tests/fixtures/shipped_text_moai_cli/allow.tsv`
+- write: `tests/fixtures/state_folder_literals/allow.tsv` (the two Rust port files' literal rows)
 - write: `tests/host_matrix_test.py` (removed)
 - write: `tests/install_script_test.py` (removed)
 - write: `tests/release_rehearsal_test.py` (removed)
