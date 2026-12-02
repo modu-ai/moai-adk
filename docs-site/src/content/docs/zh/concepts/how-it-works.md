@@ -21,7 +21,7 @@ source_blob: "b465b1c71c6d8bbc9508d82b0288de492df68aec"
 | `SYNC` | 变更之后更新文档、SPEC Result 和评论 |
 | `PROJECT` | 设置项目：检测、访谈、记录其 profile（`/moai project`） |
 | `UPDATE` | 从已安装的包更新 MoAI 自身 |
-| `AGENT` | 指示代理代表自己逐张处理项目的卡片（`/moai agent`） |
+| `AGENT` | Leader 指示代理逐张处理委派给它的卡片（`/moai agent`） |
 | `LEADER` | 把一个窗口登记为项目的协调窗口（`/moai leader`） |
 
 四条路由 — `PROJECT`、`UPDATE`、`WORK`、`LEADER` — 需要机器上装有 `moai` 二进制；其余五条仅凭技能文本即可运行，因此技能装在哪里它们就在哪里可用，即使没有 CLI。`/moai` 后面的 `agent` 和 `leader` 两个词设置的是模式，而不是追加请求文本：这些模式的指令以消息形式到达，不在同一行输入。
