@@ -53,6 +53,7 @@ pub const GROUPS: &[Group] = &[
             ("docs-sync", false),
             ("docs-stamp", false),
             ("tdd", false),
+            ("ledger-export", false),
             ("ledger-register-plan", false),
             ("ledger-register-apply", false),
             ("card-import-plan", false),
@@ -438,6 +439,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
             "tdd reopen --reason the-test-named-the-wrong-error --project .",
         ],
     ),
+    ("ledger-export", &["ledger-export"]),
     ("ledger-register-plan", &["ledger-register-plan .", "ledger-register-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-register-apply", &["ledger-register-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("card-import-plan", &["card-import-plan --from github --repo owner/repo .", "card-import-apply --from github --repo owner/repo --plan-digest <digest> --permission-reference <ref> ."]),
@@ -1653,6 +1655,13 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
          `add`(draft 카드 하나와 기준을 한 트랜잭션으로), `ready`(draft 를 ready 로), `take`·`release`·`handoff`(예약을 잡고, 돌려주고, 넘겨요), `adopt`(`/clear` 뒤 같은 레인이 자기 카드를 다음 세대로 이어받아요), `offer`·`accept`(담당이 한 세션에 제안하고 그 세션이 수락해야 넘어가요). `list`·`show` 는 읽기만 하고, 원장 파일과 \
          폴더는 어떤 동작도 만들지 않아요(`ledger-register-apply` 만 만들어요). 원장이 없으면 \
          `list` 는 빈 목록, 나머지는 `ledger not found` 오류와 안내를 줘요.",
+    ),
+    (
+        "ledger-export",
+        "원장(카드 장부)의 사건 하나를 파일 하나로 이 저장소의 숨은 참조 `refs/moai/ledger` \
+         줄기에 커밋으로 쌓아요. 이미 내보낸 사건은 다시 쓰지 않고, 줄기는 앞으로만 움직여요. \
+         비밀 모양의 단어나 집 경로·세션 id 가 섞인 사건을 만나면 아무것도 쓰지 않고 그 사건 \
+         이름을 알려요. 원장은 읽기만 하고, git 작업트리 밖에서는 거절해요.",
     ),
     (
         "ledger-register-plan",

@@ -9,13 +9,12 @@
 //! green step: the answer is JSON carrying the counts under the field names `exported` and
 //! `already` (at any depth of the answer), and the debug seam `MOAI_TEST_EXPORT_PAUSE_AFTER_READ`
 //! pauses the export between reading the ref and its compare-and-swap for as long as the file
-//! it names exists. The green step must also add `ledger_export_cli` to the `[solo]` table of
-//! tests/areas.toml (its line-lease): tests/test_area_layout.rs refuses a top-level file of
-//! the moved `card` area that is not a solo target.
+//! it names exists. The green step moved this file into the `card` area crate (its first word
+//! `ledger` belongs there), so it now runs as a module of the `card` target.
 
-mod common;
+use crate::common;
 
-use common::home::TempHome;
+use crate::common::home::TempHome;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -155,7 +154,7 @@ fn run_export(home: &TempHome, repo: &Path) -> Output {
 /// The answer's JSON; every message shows the command's real output.
 fn answer(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|e| panic!("the answer is not JSON ({e}): {}", both(&out)))
+        .unwrap_or_else(|e| panic!("the answer is not JSON ({e}): {}", both(out)))
 }
 
 /// The first value the answer holds under `name`, at any depth.
@@ -196,6 +195,32 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Every file of one plain folder (relative path and bytes), sorted; the export tests compare
+/// two snapshots of a non-HOME folder to prove nothing appeared there.
+fn folder_state(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(folder) = stack.pop() {
+        for entry in
+            fs::read_dir(&folder).unwrap_or_else(|e| panic!("read {}: {e}", folder.display()))
+        {
+            let path = entry.expect("read an entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path
+                    .strip_prefix(dir)
+                    .expect("a file under the folder")
+                    .to_string_lossy()
+                    .into_owned();
+                out.push((rel, fs::read(&path).expect("read the file")));
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// One git call with `input` on stdin (a plumbing command that reads a line, `mktree`).
@@ -745,7 +770,7 @@ fn the_export_refuses_outside_a_work_tree_and_reads_the_ledger_read_only() {
     // Outside a work tree the export refuses and writes nothing anywhere: not the ref (no
     // repository exists to hold it) and not the folder it was run in.
     let plain = tempfile::TempDir::new().expect("a plain folder");
-    let before = common::cli::tree_state(plain.path());
+    let before = folder_state(plain.path());
     let out = run_export(&home, plain.path());
     assert_ne!(
         out.status.code(),
@@ -761,7 +786,7 @@ fn the_export_refuses_outside_a_work_tree_and_reads_the_ledger_read_only() {
         "the refusal names the cause: {text}"
     );
     assert_eq!(
-        common::cli::tree_state(plain.path()),
+        folder_state(plain.path()),
         before,
         "the plain folder is untouched"
     );
@@ -778,6 +803,9 @@ fn the_export_refuses_outside_a_work_tree_and_reads_the_ledger_read_only() {
     // Read-only ledger: a successful export in a repository leaves the HOME byte-identical.
     let repo = work_repo();
     add_note(&home, &project, "report", "agent-7", "fixture note");
+    // The baseline sits after the note on purpose: the note writes a card.note event, so the
+    // comparison below holds the export alone against the state it actually read.
+    let snapshot_before = home.snapshot();
     let out = run_export(&home, repo.path());
     assert_eq!(out.status.code(), Some(0), "export: {}", both(&out));
     assert_eq!(

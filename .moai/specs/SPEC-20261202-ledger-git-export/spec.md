@@ -45,11 +45,11 @@ approval:
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2, REQ-7): 임시 저장소와 임시 원장(사건 3개)에서 첫 실행이 `refs/moai/ledger` 를 만들고 사건 파일 3개를 커밋해요. 다시 실행하면 아무것도 새로 쓰지 않고 3건을 이미 내보냄으로 알려요. 사건을 하나 더하면 다음 실행이 그 파일 하나만 더해요. 같은 사건을 두 번 쓰지 않아요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test ledger_export_cli -E 'test(export_appends_one_file_per_event_and_never_twice)'`
-- AC-2 (REQ-3, REQ-8): 줄기가 실행 도중에 움직이면 명령이 다시 읽고 계산해요(경합을 만들어 두 번째 시도가 이기는 임시 원격으로), 세 번 넘게 어긋나면 줄기를 뒤로 옮기지 않고 거절해요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test ledger_export_cli -E 'test(a_moved_ref_is_reread_and_never_moved_backwards)'`
-- AC-3 (REQ-4): 비밀 모양 단어, 집 경로, 세션 id 를 넣은 사건이 있으면 명령이 그 사건 키들을 이름으로 거절하고 파일을 하나도 쓰지 않아요. 건강한 사건의 파일 어디에도 비밀 모양·집 경로·세션 id 가 없어요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test ledger_export_cli -E 'test(an_event_with_a_secret_or_home_path_refuses_the_export)'`
-- AC-4 (REQ-5, REQ-6, REQ-7, REQ-8): git 밖에서는 거절해요. 원장 SQLite 파일의 바이트는 실행 전과 같고(읽기만), 다른 ref 와 명령 출력은 그대로예요. · verify: `cargo nextest run --offline --locked --test ledger_export_cli -E 'test(the_export_refuses_outside_a_work_tree_and_reads_the_ledger_read_only)'`
-- AC-5 (REQ-1, REQ-2, REQ-3, REQ-4): 기존 동작이 보존돼요. `card export`, 원장 명령들의 기존 테스트와 도움말 골든이 기대값 변경 없이 통과해요. · verify: `cargo nextest run --offline --locked --test ledger_workflow --test card_export_cli --test help_layout`
+- AC-1 (REQ-1, REQ-2, REQ-7): 임시 저장소와 임시 원장(사건 3개)에서 첫 실행이 `refs/moai/ledger` 를 만들고 사건 파일 3개를 커밋해요. 다시 실행하면 아무것도 새로 쓰지 않고 3건을 이미 내보냄으로 알려요. 사건을 하나 더하면 다음 실행이 그 파일 하나만 더해요. 같은 사건을 두 번 쓰지 않아요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test card -E 'test(ledger_export_cli::export_appends_one_file_per_event_and_never_twice)'`
+- AC-2 (REQ-3, REQ-8): 줄기가 실행 도중에 움직이면 명령이 다시 읽고 계산해요(경합을 만들어 두 번째 시도가 이기는 임시 원격으로), 세 번 넘게 어긋나면 줄기를 뒤로 옮기지 않고 거절해요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test card -E 'test(ledger_export_cli::a_moved_ref_is_reread_and_never_moved_backwards)'`
+- AC-3 (REQ-4): 비밀 모양 단어, 집 경로, 세션 id 를 넣은 사건이 있으면 명령이 그 사건 키들을 이름으로 거절하고 파일을 하나도 쓰지 않아요. 건강한 사건의 파일 어디에도 비밀 모양·집 경로·세션 id 가 없어요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test card -E 'test(ledger_export_cli::an_event_with_a_secret_or_home_path_refuses_the_export)'`
+- AC-4 (REQ-5, REQ-6, REQ-7, REQ-8): git 밖에서는 거절해요. 원장 SQLite 파일의 바이트는 실행 전과 같고(읽기만), 다른 ref 와 명령 출력은 그대로예요. · verify: `cargo nextest run --offline --locked --test card -E 'test(ledger_export_cli::the_export_refuses_outside_a_work_tree_and_reads_the_ledger_read_only)'`
+- AC-5 (REQ-1, REQ-2, REQ-3, REQ-4): 기존 동작이 보존돼요. `card export`, 원장 명령들의 기존 테스트와 도움말 골든이 기대값 변경 없이 통과해요. · verify: `cargo nextest run --offline --locked --test card --test card_export_cli --test help_layout -E 'test(ledger_workflow::) | binary(=card_export_cli) | binary(=help_layout)'`
 
 ## Scope
 

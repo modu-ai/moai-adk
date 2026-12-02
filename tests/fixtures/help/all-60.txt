@@ -59,6 +59,9 @@ Project
   tdd                              Record the TDD cycle that
                                    locks the RED tests
                                    during GREEN
+  ledger-export                    Export the ledger events
+                                   onto the repository's
+                                   `refs/moai/ledger` ref
   ledger-register-plan             Preview registering the
                                    project's ledger
   ledger-register-apply            Create the previewed
