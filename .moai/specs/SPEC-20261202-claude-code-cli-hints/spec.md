@@ -78,3 +78,20 @@ Claude Code 세션(하위 프로세스) 안에서 사람에게 묻는 창은 멈
 | D-1 | 안내는 `CLAUDECODE` 또는 `CLAUDE_CODE_CHILD_SESSION`이 설정된 경우에만 나와요 | 공식 문서의 게이트 원칙("Emit the hint only when `CLAUDECODE` or `CLAUDE_CODE_CHILD_SESSION` is set, so it doesn't appear when a person runs your CLI directly", 카드 노트 12239 인용) — Claude Code 밖 출력 불변(기준 2) | tty만 보게 하면 CI 파이프 출력이 바뀌어요 — 그 때는 기준 2를 다시 정해요 |
 | D-2 | 질문을 건너뛴 행동은 오늘과 같아요(조용한 거절·기본값) — 안내 줄만 더해요 | 기준 1은 "한 줄 안내로 대신"이고 묻기를 새로 막으라는 뜻이 아니에요(노트 12244: 세션 안에서는 이미 묻지 않아요) | 건너뛰지 않고 끝내게 하려면 기준 1의 문장을 다시 정해요 |
 | D-3 | `language-setup`의 대화형 모드도 안내 대상이에요 | 기준 1의 "묻게 될 모든 명령" — 터미널에서는 네 질문을 프린트해요(`src/language.rs:629-634`, 노트 12244) | 빼려면 REQ-2의 목록에서 지워요 |
+
+## Result
+
+### 첫 구현과 AC 확인, 2026-12-02(UTC), head `91ea8d0991`, NeXT `b94a15c6a0` 머지, macOS
+
+안내는 공용 도우미 하나와 호출 다섯 곳이에요. `declined_question_hint`(`src/progress.rs:205`)는 `CLAUDECODE` 또는 `CLAUDE_CODE_CHILD_SESSION`이 설정되고 비어 있지 않을 때만(공식 문서의 `[ -n "$CLAUDECODE" ]` 형태) stderr에 정확히 한 줄을 프린트해요: "This command skipped a question ({question}) because this Claude Code session has no terminal to ask in. Run this command yourself at a terminal to answer it." 부르는 곳은 두 progress 게이트(`ask_terminal_screen` `src/progress.rs:223`, `ask_terminal` `:259` — `moai update`와 `key-remove`가 쓰는 확인; 질문 문장은 stderr 스트림 언어를 따라요), `moai update` 모델 질문의 터미널 건너뛰기(`src/update.rs:3230` — 터미널 때문인 건너뛰기에만; 스크립트 실행과 이미 저장한 억제는 조용해요), 에이전트 파일 충돌 고르기(`src/update.rs:2911` — 스크립트 `--confirm` 적용 안에서도 나와요: digest가 적용 자체에 답하고 파일마다 질문에는 답하지 않아요), `key-remove`의 자체 초기 게이트(`src/ops/key_remove.rs:51` — 그 건너뛰기는 파이프에서 `ask_terminal`까지 닿지 않아요), `language-setup`의 대화형 진입(`src/language.rs:571` — 이 한 줄 뒤 동작은 그대로예요). 고친 커밋 `91ea8d0991`은 `progress.rs`·`update.rs`·`language.rs`·`src/ops/key_remove.rs`에 +55/-2예요.
+
+- AC-1: met, 1 passed
+- AC-2: met, 1 passed
+- AC-3: met, 1 passed
+- AC-4: met, 58 passed
+
+- TDD 전 경로: 첫 RED는 `ce876b54ec`에서 `moai tdd red`로 기록했어요(슬롯 max 2: AC-1 필터 exit 100 test-failure, AC-2 exit 100, AC-3 exit 0). 그 RED head에서 locked 테스트 파일의 all-targets clippy가 `clippy::enum_variant_names`(`Session::ChildSession`)로 실패해서 사이클을 다시 열고(`moai tdd reopen`, 이유는 기록) 변형 이름을 `ChildOnly`로 바꿨어요(`4efe71d3bb`, 테스트 의미는 그대로). 바뀐 head `4efe71d3bb`에서 같은 세 필터로 RED를 다시 기록했어요(AC-1 exit 100, AC-2 exit 100, AC-3 exit 0). 고친 head `91ea8d0991`에서 `moai tdd green`이 세 필터 모두 exit 0이에요.
+- AC-4 명령: `cargo nextest run --locked --offline --test headless_run_cli --test update_end_to_end_cli --test update_tux_golden` exit 0, `Summary [10.534s] 58 tests run: 58 passed, 0 skipped`.
+- fmt·clippy: `cargo fmt --all` exit 0, `cargo clippy --lib --bins -- -D warnings` exit 0(프로덕션 편집). `cargo clippy --all-targets -- -D warnings`는 위 `ChildSession` lint를 잡은 검사예요(exit 101, 이름 바꾸기로 수리) — 바꾼 뒤에는 이 레인의 `check affected` 영수증이 돌려요.
+- 카드 기준 1(테스트로 본 CLAUDECODE 설정 시 한 줄 안내)은 AC-1·AC-2의 증거로, 기준 2(Claude Code 밖 출력 불변)는 AC-3·AC-4의 증거로 충족돼요.
+- 확인하지 않은 것: 실제 claude 세션(테스트는 임시 세계에서 실제 바이너리를 파이프 stdin으로 불러요), Windows·Linux 실행, 안내 문장의 한국어 출력(스트림 언어는 오늘 영어 전용이라 문장도 영어예요).
