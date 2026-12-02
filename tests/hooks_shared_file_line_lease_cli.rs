@@ -29,7 +29,19 @@ const PROJECT_YAML: &str = "{\"schema_version\":2,\"project_id\":\"demo\",\"work
      {\"flow\":\"m-flow\",\"integration_branch\":\"NeXT\"},\"shared_files\":[\"src/profile.rs\"]}\n";
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = fixture_git(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// One fixture git command whose failure the caller handles: a `merge` that stops for a
+/// resolution exits non-zero, and the caller then stages the resolution it wants. The settings
+/// are the fixture's own ([`git`]).
+fn fixture_git(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new("git")
         .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .args([
             "-c",
@@ -44,12 +56,7 @@ fn git(dir: &Path, args: &[&str]) {
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .expect("spawn git");
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .expect("spawn git")
 }
 
 struct World {
@@ -375,4 +382,98 @@ fn reservation_scope_covering_path_allows_write() {
     w.cover_reservation(SHARED);
     let (decision, reason) = w.write_shared();
     assert_eq!(decision, "allow", "{reason}");
+}
+
+/// A branch off the fixture tip whose only change is one new content of the shared file, and
+/// the fixture repository back on `NeXT` mid-merge of it (`--no-commit --no-ff`, so
+/// `MERGE_HEAD` stands and the index holds the merged content). Returns nothing; the caller
+/// judges its own commit command against the merge state.
+fn merged_fixture(w: &World) {
+    git(&w.project, &["checkout", "-q", "-b", "lane"]);
+    fs::write(w.project.join(SHARED), "pub struct Profile2;\n").unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "lane change"]);
+    git(&w.project, &["checkout", "-q", "NeXT"]);
+    git(&w.project, &["merge", "--no-commit", "--no-ff", "lane"]);
+}
+
+/// SPEC-20261202-shared-file-guard-merge-commit AC-1 (REQ-1): in an in-progress merge whose
+/// staged shared file is byte-identical to the source head's committed content, the commit
+/// that takes it is allowed without any lease.
+#[test]
+fn a_merge_commit_bringing_the_source_content_passes() {
+    let w = World::new();
+    merged_fixture(&w);
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
+    assert_eq!(decision, "allow", "{reason}");
+}
+
+/// SPEC-20261202-shared-file-guard-merge-commit AC-2 (REQ-2): in the same in-progress merge,
+/// staged content that differs from the source head's is a hand edit riding the join, and the
+/// commit is refused with today's lease sentence.
+#[test]
+fn a_merge_commit_with_new_content_refuses() {
+    let w = World::new();
+    merged_fixture(&w);
+    fs::write(w.project.join(SHARED), "hand edited\n").unwrap();
+    git(&w.project, &["add", SHARED]);
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
+}
+
+/// SPEC-20261202-shared-file-guard-merge-commit AC-2 (REQ-2): a source head that does not hold
+/// the shared path at all refuses the commit that takes it. The merge is the modify/delete
+/// conflict of a branch that deleted the file into a local change of it, resolved by staging a
+/// fresh content — the staged path is then absent from the source head.
+#[test]
+fn a_merge_commit_without_the_path_in_the_source_refuses() {
+    let w = World::new();
+    git(&w.project, &["checkout", "-q", "-b", "gone"]);
+    git(&w.project, &["rm", "-q", SHARED]);
+    git(&w.project, &["commit", "-q", "-m", "drop the shared file"]);
+    git(&w.project, &["checkout", "-q", "NeXT"]);
+    fs::write(w.project.join(SHARED), "pub struct ProfileLocal;\n").unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "local change"]);
+    let merge = fixture_git(&w.project, &["merge", "--no-commit", "--no-ff", "gone"]);
+    assert!(
+        !merge.status.success(),
+        "the modify/delete merge was expected to stop: {}",
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    assert!(
+        w.project.join(".git/MERGE_HEAD").exists(),
+        "the conflicted merge left no merge state"
+    );
+    fs::write(w.project.join(SHARED), "resolved by hand\n").unwrap();
+    git(&w.project, &["add", SHARED]);
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
+}
+
+/// SPEC-20261202-shared-file-guard-merge-commit AC-2 (REQ-2, REQ-3): with no merge in
+/// progress, the plain commit of a staged shared file is refused with today's lease sentence.
+#[test]
+fn a_commit_outside_a_merge_still_refuses() {
+    let w = World::new();
+    fs::write(w.project.join(SHARED), "pub struct Profile2;\n").unwrap();
+    git(&w.project, &["add", SHARED]);
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m test"}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
+}
+
+/// SPEC-20261202-shared-file-guard-merge-commit AC-2 (REQ-3): the `git add` of the shared file
+/// is refused with today's lease sentence, unchanged.
+#[test]
+fn a_shared_file_add_still_refuses() {
+    let w = World::new();
+    fs::write(w.project.join(SHARED), "pub struct Profile2;\n").unwrap();
+    let (decision, reason) = w.answer("Bash", json!({"command": format!("git add {SHARED}")}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
 }
