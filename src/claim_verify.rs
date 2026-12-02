@@ -477,6 +477,16 @@ pub fn request_from_flags(
     })
 }
 
+/// The shell reserved words a segment may lead with: body words (`then`, `do`, `else`),
+/// condition words (`if`, `elif`, `while`, `until`), negation and group words (`!`, `{`, `}`)
+/// and the construct tails (`fi`, `done`). The same closed list `open_shell_structure`'s
+/// `STRUCTURE_WORDS` (src/hook_guards.rs) reads; matched by whole-word equality on the dequoted
+/// word (`shell_segments` already removes quotes)
+/// (SPEC-20261202-force-push-shell-keyword).
+const RESERVED_WORDS: &[&str] = &[
+    "!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done",
+];
+
 /// Words that run the command after them (#2306). Their options, `NAME=value` assignments and
 /// a leading number or duration (`nice -n 10`, `timeout 30`) are skipped to reach the command.
 const WRAPPERS: &[&str] = &[
@@ -727,26 +737,37 @@ fn numeric_word(word: &str) -> bool {
     !body.is_empty() && body.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-/// The index of the word a segment actually runs: past `NAME=value` assignments and past any
-/// wrapper words together with their options and values.
+/// The index of the word a segment actually runs: past the shell reserved words a segment may
+/// lead with, past `NAME=value` assignments and past any wrapper words together with their
+/// options and values, so the word it names is the command the segment actually runs
+/// (SPEC-20261202-force-push-shell-keyword).
 fn command_index(words: &[String]) -> Option<usize> {
     let assignment = |w: &str| w.contains('=') && !w.starts_with('-');
     let mut i = 0;
-    while i < words.len() && assignment(&words[i]) {
-        i += 1;
-    }
-    while i < words.len() && WRAPPERS.contains(&command_name(&words[i])) {
-        let takes_value = value_options(command_name(&words[i]));
-        i += 1;
-        while i < words.len() {
-            let w = words[i].as_str();
-            if takes_value.contains(&w) {
-                i += 2;
-            } else if w.starts_with('-') || assignment(w) || numeric_word(w) {
-                i += 1;
-            } else {
-                break;
+    loop {
+        let before = i;
+        while i < words.len() && assignment(&words[i]) {
+            i += 1;
+        }
+        while i < words.len() && RESERVED_WORDS.contains(&command_name(&words[i])) {
+            i += 1;
+        }
+        while i < words.len() && WRAPPERS.contains(&command_name(&words[i])) {
+            let takes_value = value_options(command_name(&words[i]));
+            i += 1;
+            while i < words.len() {
+                let w = words[i].as_str();
+                if takes_value.contains(&w) {
+                    i += 2;
+                } else if w.starts_with('-') || assignment(w) || numeric_word(w) {
+                    i += 1;
+                } else {
+                    break;
+                }
             }
+        }
+        if i == before || i >= words.len() {
+            break;
         }
     }
     (i < words.len()).then_some(i)
