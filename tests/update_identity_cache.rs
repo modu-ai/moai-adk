@@ -400,9 +400,10 @@ fn a_different_sibling_is_hashed_itself() {
 /// back to the original file's exactly, so at any mtime resolution the times read equal and
 /// only the size (and the inode) can tell the change. The confirmed apply must still take
 /// the fresh hash, see the executable no longer matches its sibling, and refuse the plan:
-/// nothing is written and the host receipt stays as it was. This holds on the base today
-/// (every hash is fresh), so it is a PASS-on-base preservation guard, never claimed as an
-/// expected red.
+/// nothing is written and the host receipt stays as it was. The refusal part holds on the
+/// base today (every hash is fresh); the fresh-hash assertion below is seam-based
+/// (`MOAI_TEST_IDENTITY_READS`) and fails at its premise on a base built before the seam
+/// landed.
 #[test]
 fn a_same_second_rewrite_still_refuses() {
     let world = world(Sibling::Hardlink);
@@ -460,6 +461,7 @@ fn a_same_second_rewrite_still_refuses() {
         .env("NO_COLOR", "1")
         .env("COLUMNS", "80")
         .env("MOAI_LANG", "en")
+        .env(IDENTITY_READS_ENV, world.count.to_str().unwrap())
         .cwd(&world.home)
         .before_answer(move || rewrite_keeping_mtime(&mutation, &window_bytes, mtime))
         .answer(format!("y\n{}", END_OF_INPUT as char))
@@ -491,6 +493,18 @@ fn a_same_second_rewrite_still_refuses() {
         fs::read(&world.cli).unwrap(),
         exe_before,
         "the sibling changed with the executable; the premise of a differing sibling is gone"
+    );
+
+    // REQ-3's first clause: the run took the full fresh hash of the changed bytes — the
+    // counting seam records a read of the executable whose digest is the sha256 of the NEW
+    // bytes. A cache whose sameness key ignored the size would serve the pre-window digest
+    // through this same-second rewrite and write no such line.
+    let reads = reads(&world);
+    assert!(
+        reads.iter().any(|(digest, path)| {
+            path == world.moai.to_str().unwrap() && digest == &sha256_of(&world.moai)
+        }),
+        "no full fresh hash of the rewritten executable was recorded: {reads:?}"
     );
 
     // The refusal: nothing was applied although the answer was yes.
