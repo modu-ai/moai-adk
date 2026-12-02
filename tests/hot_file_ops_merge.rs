@@ -16,8 +16,8 @@ const MAIN: &str = "src/main.rs";
 // Paths inside the temporary fixture repository, spelled in split literals so the reader scan
 // does not mistake the fixture-relative layout for this repository's own documents (which are
 // private since SPEC-20261202-internal-docs-private; the fixtures write synthetic content).
-const DOC: &str = concat!("docs/design-review/appendix/", "interfaces.md");
-const FRAGMENTS: &str = concat!("docs/design-review/appendix/", "operations");
+const DOC: &str = "docs/design-review/appendix/interfaces.md";
+const FRAGMENTS: &str = "docs/design-review/appendix/operations";
 const REGISTRY: &str = include_str!(concat!(env!("OUT_DIR"), "/ops_registry.rs"));
 
 fn copy_in(repo: &Path, rel: &str) {
