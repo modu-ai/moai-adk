@@ -4,6 +4,9 @@
 //! only inside a folder it knows is a fixture folder, so it can never write to a real home.
 #![cfg(unix)]
 
+mod common;
+
+use common::CleanEnv as _;
 use moai_cli::state_root::MOAI_DIR;
 use serde_json::{json, Value};
 use std::fs;
@@ -173,7 +176,7 @@ fn hook_binary(w: &World, extra: &[(&str, &Path)]) -> Value {
         "--host",
         "claude",
     ])
-    .env_clear()
+    .clean_env()
     .env("HOME", &w.home)
     .env("PATH", &w.bin)
     .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -197,7 +200,7 @@ fn this_build_writes_nothing_below_a_temporary_home() {
         // The working folder is the home itself, as the probe makes it.
         let out = Command::new(env!("CARGO_BIN_EXE_moai"))
             .args(args)
-            .env_clear()
+            .clean_env()
             .env("HOME", &w.home)
             .env("PATH", "/usr/bin:/bin")
             .current_dir(&w.home)
