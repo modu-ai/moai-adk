@@ -74,6 +74,20 @@ approval:
 
 The card's own criterion is AC-1, run as a RED first: the test is written and shown failing before the change exists.
 
+## Result
+
+- AC-1: met — RED first (note 12214: exit 101, 5 failed on the missing subcommand); on the change `cargo test --test worktree_remove_confirm removes_only_the_merged_clean_unreserved_and_refuses_a_wrong_or_stale_code` passes (gate run, exit 0, 5 passed); the guard-mutant run with the digest equality check disabled answers exit 101 with the wrong code proceeding to removal, which the test refuses
+- AC-2: met — `an_untracked_file_and_a_working_process_keep_their_worktree` passes in the same gate run (exit 0)
+- AC-3: met — `refuses_without_a_permission_reference` passes in the gate run; the guard-mutant run with `validate_permission` call removed answers exit 101 (the apply succeeded without a reference and the test refused it)
+- AC-4: met — `a_worktree_in_use_after_the_plan_is_not_touched` passes in the gate run (exit 0)
+- AC-5: met — `cargo test --lib worktree_gc` exit 0, `27 passed; 0 failed` (includes the new decide tables `a_removable_entry_removes_only_when_every_existing_guard_is_silent` and `the_trim_only_reasons_never_block_a_removal`)
+- AC-6: met — `cargo test --test worktree_gc_claude_place` exit 0, `23 passed; 0 failed`
+- AC-7: met — `cargo test --bin moai operations_doc_matches_code` exit 0, 1 passed
+- AC-8: met — `cargo test --test help_layout` exit 0, `11 passed` in assertion mode after the golden regeneration under the line lease
+- AC-9: met — `cargo test --test state_folder_literal_scan` exit 0 in the ledger step of the card receipt (`target/check-affected-47e5dd0fef47`); the new test file spells no state-folder name
+
+The first submit receipt run failed on the machine's disk floor only (`free 14 percent < limit 15`, every failure in `worktree_slot_cli`), recorded with the preserved folder `target/c674/check-affected-47e5dd0fef47-failed-disk-floor`; the receipt was rerun after the delegated cleanup.
+
 ## Scope
 
 - write: `.moai/specs/SPEC-20261201-worktree-remove-confirm/**`, `src/worktree_gc.rs`, `src/ops/worktree_remove_plan.rs`, `src/ops/worktree_remove_apply.rs`, `tests/worktree_remove_confirm.rs`, `docs/design-review/appendix/operations/worktree_remove_plan.md`, `docs/design-review/appendix/operations/worktree_remove_apply.md`, `skills/moai/references/flows/next-flow.md`, `docs/lane-rules.md`, `docs/leader-rules.md`
