@@ -515,7 +515,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "a30cee28bd9d71ceed85fbf0c3d38413487ace5357814e4780f09b8aebee8e01",
+      "sha256": "8ba7a0457caa748e9a0751caa959bee275f78e09ba4a3fa036d0c249646dfe38",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
