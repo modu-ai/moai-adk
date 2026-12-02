@@ -381,11 +381,10 @@ fn a_command_at_home_writes_nothing_without_the_confirmation() {
 #[test]
 fn every_road_to_a_home_file_asks() {
     let mut failures = Vec::new();
-    for road in ["tool folder", "folder holding HOME", "link to HOME"] {
+    for road in ["tool folder", "link to HOME"] {
         let tree = Tree::new();
         let root = match road {
             "tool folder" => tree.folder("home/.claude"),
-            "folder holding HOME" => tree.base.clone(),
             _ => {
                 let link = tree.base.join("link");
                 symlink(&tree.home, &link).unwrap();
@@ -497,11 +496,13 @@ fn an_unknown_home_asks_before_writing() {
 /// SPEC-20261202-home-root-apply-confirm AC-6
 #[test]
 fn a_project_below_home_is_written_as_before() {
-    // The last two only share the start of a name with a tool folder and with HOME.
+    // The empty name is the folder that holds HOME: no file the commands write lies on the way
+    // to HOME. The last two only share the start of a name with a tool folder and with HOME.
     for rel in [
         "home/work/project",
         "home/.claude-projects/project",
         "home-beside",
+        "",
     ] {
         for op in OPS {
             let mut tree = Tree::new();
