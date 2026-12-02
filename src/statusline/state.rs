@@ -4012,7 +4012,12 @@ mod stage_tests_edges {
         let flow = f.flow(NOW);
         assert_eq!(flow.working, 1, "the live lease counts as working");
         assert_eq!(flow.stale, 1, "the ended lease counts as stale");
-        assert_eq!(flow.done_today, 1, "a closed card is no open card");
+        // The closed card holds a reservation too; it sits in no open count, only in done.
+        assert_eq!(
+            flow.ready + flow.submitted + flow.audited + flow.landed,
+            0,
+            "a closed card is no open card"
+        );
     }
 }
 
