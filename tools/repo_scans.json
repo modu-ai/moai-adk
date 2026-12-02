@@ -2617,13 +2617,19 @@
         "tests/improve_apply_cli.rs::the_workflow_names_commands_that_exist"
       ],
       "test_targets": [
-        "improve_apply_cli"
+        "improve_apply_cli",
+        "next_flow_skill_scan",
+        "repo_scans_table",
+        "source_manifest_facts"
       ],
       "checks": [
         "cargo test --offline --locked --test improve_apply_cli the_workflow_names_commands_that_exist"
       ],
       "rules": [
-        "tests/improve_apply_cli.rs"
+        "tests/improve_apply_cli.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/source_manifest_facts.rs",
+        "tests/repo_scans_table.rs"
       ],
       "scope": [
         {

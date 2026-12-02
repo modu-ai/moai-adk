@@ -309,6 +309,11 @@ Diagnose
   improve-eval                     Judge recorded runs
                                    against the evaluation
                                    cases
+  improve-apply                    Apply saved improve plans
+                                   to their targets
+  improve-revert                   Revert one applied
+                                   improve round by its
+                                   receipt
 Lane and leader
   claim-acquire                    Claim a task with one
                                    Issue comment
