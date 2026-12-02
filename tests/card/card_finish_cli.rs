@@ -3309,3 +3309,113 @@ fn partial_landing_finish_names_the_criteria_a_passing_audit_note_covers() {
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(got["met_candidates"], json!([]), "{got}");
 }
+
+// ---- a repository-changing card that ended with no commit closes on its pass verdict ---------
+
+/// A `task` card with no landing to prove (no commit of its own, so no `--head` is given)
+/// closes on `--evidence-note` when the ledger holds a pass verdict of the card: done, `via`
+/// note, no head, and the landing event of a report close. The verdict `card_named` records for
+/// a task card is the pass verdict this close reads.
+#[test]
+fn a_task_card_with_a_pass_verdict_closes_on_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    let verdicts =
+        w.count("SELECT count(*) FROM event WHERE card_id = 1 AND kind = 'card.verdict'");
+    assert!(verdicts > 0, "the fixture recorded a pass verdict");
+    w.note(&card, "report", "findings", "the findings");
+
+    let got = result(&w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    ));
+    assert_eq!(got["action"], json!("finish"), "{got}");
+    assert_eq!(got["state"], json!("done"), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["via"], json!("note"), "{got}");
+    assert_eq!(got["head"], Value::Null, "{got}");
+    assert_eq!(got["tip"], Value::Null, "{got}");
+    assert_eq!(got["report"], Value::Null, "{got}");
+    assert_eq!(got["note"], json!("findings"), "{got}");
+    assert_eq!(got["events"], json!(2), "{got}");
+    let newest = w.newest_events(2);
+    assert_eq!(newest[0].0, "card.finish", "{newest:?}");
+    assert_eq!(newest[1].0, "card.landed", "{newest:?}");
+    assert_eq!(newest[1].1["no_code"], json!(true), "{newest:?}");
+    assert_eq!(newest[1].1["note"], json!("findings"), "{newest:?}");
+    assert!(
+        newest[1].1["head"].is_null(),
+        "the landing event of a note close names no head: {newest:?}"
+    );
+    assert_eq!(
+        w.text("SELECT state FROM card WHERE card_id = 1")
+            .as_deref(),
+        Some("done")
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM reservation WHERE card_id = 1 AND status = 'held'"),
+        0
+    );
+}
+
+/// A `task` card with no verdict event at all is refused by `--evidence-note` with today's
+/// message, byte for byte, and nothing is written.
+#[test]
+fn a_task_card_without_a_verdict_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    // The card `card_named` makes, minus the pass verdict: added and readied by hand.
+    let added = result(&w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "fixture card",
+            "--kind",
+            "task",
+            "--scope",
+            "apps/a/",
+            "--ac",
+            "one",
+        ],
+    ));
+    let card = added["name"].as_str().unwrap().to_string();
+    result(&w.card(None, &["ready", &card]));
+    assert_eq!(
+        w.count(&format!(
+            "SELECT count(*) FROM event WHERE card_id = {} AND kind = 'card.verdict'",
+            card.trim_start_matches("C-")
+        )),
+        0,
+        "the fixture recorded no verdict"
+    );
+    w.note(&card, "decision", "verdict", "a note, not a verdict event");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "verdict",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
+    assert_eq!(
+        message,
+        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
+         changes the repository and closes on a landing (--head); nothing was changed",
+        "the refusal is today's message, byte for byte"
+    );
+}
