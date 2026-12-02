@@ -24,6 +24,14 @@
 	--sl-font: 'Pretendard';
 }
 
+/*
+ * The site title (user review, C-686 item 19): the top-left brand reads 🗿 + a bold
+ * MoAI-ADK. The emoji comes with the title string in the config; the weight is set here.
+ */
+.site-title {
+	font-weight: 700;
+}
+
 html[lang='ja'] {
 	--sl-font: 'Noto Sans JP', 'Pretendard';
 }

@@ -6,12 +6,7 @@ sidebar:
 source_blob: "8b6c7bbad7a1edd4a06f1bfd93628ae2893ac07f"
 ---
 
-MoAI는 `moai`라는 이름의 명령어 하나를 설치합니다. 이 페이지는 무엇이 필요한지, 설치하는 방법, 설치를 확인하는 방법, 그리고 MoAI가 상태를 어디에 두는지를 다룹니다.
-
-## 필요한 것
-
-- **Git** — MoAI의 흐름은 git 저장소 안에서 동작합니다.
-- **Claude Code 설치** — MoAI는 세션을 Claude Code에서 시작하며, Claude Code는 직접 설치하고 로그인합니다. z.ai GLM은 같은 런처(`moai glm`)를 통해 돌아갑니다.
+MoAI는 `moai`라는 이름의 명령어 하나를 설치합니다. 이 페이지는 설치하는 방법, 설치를 확인하는 방법, 그리고 MoAI가 상태를 어디에 두는지를 다룹니다.
 
 지원 플랫폼: Apple 실리콘 macOS, Linux x86_64, Windows x86_64. Intel macOS와 Linux arm64는 지원하지 않습니다 — 설치 스크립트는 무엇이든 내려받거나 쓰기 전에 "Unsupported platform" 메시지로 멈춥니다.
 

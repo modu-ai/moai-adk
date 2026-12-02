@@ -56,7 +56,7 @@ export default defineConfig({
   integrations: [
     starlight({
       expressiveCode: { plugins: [terminalFramesPlugin] },
-      title: 'MoAI ADK',
+      title: '🗿 MoAI-ADK',
       favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/modu-ai/moai-adk' }],
       customCss: ['./src/styles/moai.css'],
