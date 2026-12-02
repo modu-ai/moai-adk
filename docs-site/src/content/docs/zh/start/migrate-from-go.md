@@ -1,12 +1,12 @@
 ---
-title: 从 Go 世代迁移
-description: 把你的项目状态和 home 状态从 MoAI 的 Go 世代迁移到 Rust 世代。
+title: 从 v3.x 迁移到 v4.x
+description: 把你的项目状态和 home 状态从 MoAI 的 v3.x（Go 世代）迁移到 v4.x（本发行版）。
 sidebar:
   order: 3
 source_blob: "ceb517e2974a7751a41b2a0a0fcc9d745e3c78b3"
 ---
 
-如今的 MoAI 有两个世代。**Go 世代**（Go 3.x，仓库 `main` 分支上已发行的版本，用 Go 编写）和 **Rust 世代**（本发行版，用 Rust 编写）安装的都是名为 `moai` 的命令；`moai --version` 可以区分它们 — Rust 世代的版本行以 `(rust)` 结尾。两个世代不会互相更新，因此一台机器从一个世代换到另一个世代时，要用本页的 mover 命令把自己的状态一并迁走。
+如今的 MoAI 有两个世代。**Go 世代**（用 Go 编写的 v3.x，仓库 `main` 分支上已发行的版本）和 **Rust 世代**（用 Rust 编写的 v4.x，本发行版）安装的都是名为 `moai` 的命令；`moai --version` 可以区分它们 — v4.x 世代的版本行以 `(rust)` 结尾。两个世代不会互相更新，因此一台机器从一个世代换到另一个世代时，要用本页的 mover 命令把自己的状态一并迁走。
 
 ## 状态文件夹规则
 

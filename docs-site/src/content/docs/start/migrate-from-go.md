@@ -1,11 +1,11 @@
 ---
-title: Move from the Go generation
-description: Move your project and home state from the Go generation of MoAI to the Rust generation.
+title: Migrating from v3.x to v4.x
+description: Move your project and home state from MoAI v3.x (the Go generation) to v4.x (this release).
 sidebar:
   order: 3
 ---
 
-MoAI today has two generations. The **Go generation** (Go 3.x, the released edition on the repository's `main` branch, written in Go) and the **Rust generation** (this release, written in Rust) both install a command named `moai`; `moai --version` tells them apart — the Rust generation's version line ends with `(rust)`. The generations do not update each other, so a machine moving from one to the other moves its state with the mover commands on this page.
+MoAI today has two generations. The **Go generation** (v3.x, the released edition on the repository's `main` branch, written in Go) and the **Rust generation** (v4.x, this release, written in Rust) both install a command named `moai`; `moai --version` tells them apart — the v4.x generation's version line ends with `(rust)`. The generations do not update each other, so a machine moving from one to the other moves its state with the mover commands on this page.
 
 ## The state folder rule
 
