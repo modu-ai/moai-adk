@@ -18,13 +18,31 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 /// The repository root.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
+
+// The suite runs a POSIX shell wrapper and needs the exec bit and links; these helpers keep the
+// file compiling on a Windows host, where the tests themselves are not run.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("fake chmod");
+}
+#[cfg(windows)]
+fn set_mode(_path: &Path, _mode: u32) {}
+
+#[cfg(unix)]
+fn make_symlink(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("link");
+}
+#[cfg(windows)]
+fn make_symlink(_target: &Path, _link: &Path) {
+    panic!("link tests run on unix only");
+}
 
 fn wrapper() -> PathBuf {
     Path::new(ROOT).join("tools/claude-statusline.sh")
@@ -83,7 +101,7 @@ fn fixture() -> Fixture {
 fn fake(path: &Path, name: &str, code: i32, mode: u32) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("fake parent");
     fs::write(path, fake_script(name, code)).expect("fake write");
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("fake chmod");
+    set_mode(path, mode);
 }
 
 impl Fixture {
@@ -129,7 +147,7 @@ impl Fixture {
         target.extend(["versions", dir.as_str(), "bin", "moai"]);
         fake(&target, name, code, mode);
         fs::create_dir_all(link.parent().expect("link parent")).expect("link parent");
-        std::os::unix::fs::symlink(&target, &link).expect("moai link");
+        make_symlink(&target, &link);
         link
     }
 
@@ -246,7 +264,7 @@ fn rust_through_a_symlink_like_the_installed_link() {
     fake(&target, "rust", 0, 0o755);
     let link = f.home.join(".moai-cli").join("path").join("moai-cli");
     fs::create_dir_all(link.parent().expect("link parent")).expect("link parent");
-    std::os::unix::fs::symlink(&target, &link).expect("link");
+    make_symlink(&target, &link);
     let (code, out, _) = f.run_wrapper();
     assert_eq!((code, out.as_slice()), (0, b"out-rust".as_slice()));
     f.assert_called_once("rust");
@@ -302,7 +320,7 @@ fn a_link_to_a_directory_at_the_rust_path_exits_0_silently() {
     fs::create_dir_all(&target).expect("target dir");
     let link = f.home.join(".moai-cli").join("path").join("moai-cli");
     fs::create_dir_all(link.parent().expect("link parent")).expect("link parent");
-    std::os::unix::fs::symlink(&target, &link).expect("link");
+    make_symlink(&target, &link);
     f.go();
     let (code, out, err) = f.run_wrapper();
     assert_eq!(
@@ -360,7 +378,7 @@ fn after_the_move_the_installed_link_renders() {
     fake(&target, "rust", 0, 0o755);
     let link = f.home.join(".moai").join("path").join("moai-cli");
     fs::create_dir_all(link.parent().expect("link parent")).expect("link parent");
-    std::os::unix::fs::symlink(&target, &link).expect("link");
+    make_symlink(&target, &link);
     let (code, out, _) = f.run_wrapper();
     assert_eq!((code, out.as_slice()), (0, b"out-rust".as_slice()));
     f.assert_called_once("rust");
@@ -500,7 +518,7 @@ fn a_moai_link_to_a_directory_falls_through() {
     fs::create_dir_all(&target).expect("target dir");
     let link = f.home.join(".moai").join("path").join("moai");
     fs::create_dir_all(link.parent().expect("link parent")).expect("link parent");
-    std::os::unix::fs::symlink(&target, &link).expect("link");
+    make_symlink(&target, &link);
     f.moved();
     let (code, out, _) = f.run_wrapper();
     assert_eq!((code, out.as_slice()), (0, b"out-rust".as_slice()));
@@ -660,14 +678,18 @@ fn the_go_env_file_is_never_sourced() {
 #[test]
 fn the_wrapper_is_an_executable_bash_script_that_parses() {
     let path = wrapper();
-    let mode = fs::metadata(&path)
-        .expect("wrapper metadata")
-        .permissions()
-        .mode();
-    assert!(
-        mode & 0o100 != 0,
-        "the settings command runs the file itself"
-    );
+    #[cfg(unix)]
+    let runs_itself = {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&path)
+            .expect("wrapper metadata")
+            .permissions()
+            .mode();
+        mode & 0o100 != 0
+    };
+    #[cfg(windows)]
+    let runs_itself = path.is_file();
+    assert!(runs_itself, "the settings command runs the file itself");
     let head = fs::read(&path).expect("wrapper bytes");
     assert!(head.starts_with(b"#!/bin/bash\n"), "the shebang");
     let parsed = Command::new("/bin/bash")

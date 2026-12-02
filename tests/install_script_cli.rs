@@ -26,7 +26,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -34,6 +33,49 @@ use tempfile::TempDir;
 
 /// The repository root.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
+
+// The suite drives POSIX install.sh and needs the exec bit and link times; these helpers keep
+// the file compiling on a Windows host, where the tests themselves are not run.
+#[cfg(unix)]
+fn mtime_of(meta: &fs::Metadata) -> i64 {
+    std::os::unix::fs::MetadataExt::mtime_nsec(meta)
+}
+#[cfg(windows)]
+fn mtime_of(meta: &fs::Metadata) -> i64 {
+    // Windows mtime resolution is coarse; the snapshot only tells "changed or not" apart.
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("exec bit");
+}
+#[cfg(windows)]
+fn make_executable(_path: &Path) {}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).expect("mode").mode() & 0o111 != 0
+}
+#[cfg(windows)]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(unix)]
+fn make_symlink(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("symlink");
+}
+#[cfg(windows)]
+fn make_symlink(_target: &Path, _link: &Path) {
+    panic!("link tests run on unix only");
+}
 
 fn install_sh() -> PathBuf {
     Path::new(ROOT).join("install/install.sh")
@@ -237,7 +279,7 @@ fn snap_into(root: &Path, dir: &Path, out: &mut BTreeMap<String, Entry>) {
                         .expect("link target")
                         .to_string_lossy()
                         .into_owned(),
-                    mtime_nsec: meta.mtime_nsec(),
+                    mtime_nsec: mtime_of(&meta),
                 },
             );
         } else if kind.is_dir() {
@@ -248,7 +290,7 @@ fn snap_into(root: &Path, dir: &Path, out: &mut BTreeMap<String, Entry>) {
                 rel,
                 Entry::File {
                     sha256: sha256_hex(&fs::read(&path).expect("read")),
-                    mtime_nsec: meta.mtime_nsec(),
+                    mtime_nsec: mtime_of(&meta),
                 },
             );
         }
@@ -300,8 +342,7 @@ impl Release {
         let root_dir = stage.join(&tag);
         fs::create_dir_all(&root_dir).expect("stage root");
         fs::write(root_dir.join("moai"), body.as_bytes()).expect("fake binary");
-        fs::set_permissions(root_dir.join("moai"), fs::Permissions::from_mode(0o755))
-            .expect("binary mode");
+        make_executable(&root_dir.join("moai"));
         for (rel, data) in parts {
             let p = root_dir.join(rel);
             fs::create_dir_all(p.parent().expect("part parent")).expect("part dir");
@@ -591,7 +632,7 @@ impl Fixture {
         for (name, body) in tools {
             let path = dir.join(&name);
             fs::write(&path, body).expect("fake tool");
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("fake tool mode");
+            make_executable(&path);
         }
         format!("{}:/usr/bin:/bin", dir.display())
     }
@@ -834,10 +875,7 @@ fn latest_stable_installs_into_the_version_folder() {
     let r = f.run_sh(&[]);
     assert_eq!(r.code, 0, "{}", r.text());
     let bin = f.st(&["versions", "1.2.3", "bin", "moai"]);
-    assert!(
-        fs::metadata(&bin).expect("binary").permissions().mode() & 0o111 != 0,
-        "the installed binary is executable"
-    );
+    assert!(is_executable(&bin), "the installed binary is executable");
     // The Python original also pinned `moai` as a hard link of `moai-cli`; the tree's layout
     // places one binary, `bin/moai`, and one link, `path/moai`.
     let link = f.st(&["path", "moai"]);
@@ -1040,7 +1078,7 @@ fn a_go_install_on_path_is_left_alone_and_pointed_to_update() {
     fs::create_dir_all(&gobin).expect("gobin");
     let go_moai = gobin.join("moai");
     fs::write(&go_moai, "#!/bin/sh\necho go moai\n").expect("go shim");
-    fs::set_permissions(&go_moai, fs::Permissions::from_mode(0o755)).expect("go shim mode");
+    make_executable(&go_moai);
     let before = snapshot(&gobin);
     let path = format!("{}:/usr/bin:/bin", gobin.display());
     let r = f.run_sh_env(&[], &[("FAKE_GEN", "go"), ("PATH", path.as_str())]);
@@ -1178,7 +1216,7 @@ fn a_link_to_something_else_is_left_alone() {
     let go = dir.join("moai.go");
     fs::write(&go, "#!/bin/sh\necho go\n").expect("go shim");
     let link = dir.join("moai");
-    std::os::unix::fs::symlink(&go, &link).expect("foreign link");
+    make_symlink(&go, &link);
     let dir_s = dir.to_string_lossy().into_owned();
     let r = f.run_sh(&["--install-dir", dir_s.as_str()]);
     assert_eq!(r.code, 0, "{}", r.text());
