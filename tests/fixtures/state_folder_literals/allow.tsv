@@ -80,6 +80,7 @@ tests/check_affected_card_select.rs	0	1
 tests/check_affected_exit_code.rs	0	2
 tests/check_affected_non_rust.rs	0	3
 tests/check_tree_cli.rs	7	61
+tests/claude_code_cli.rs	2	0
 tests/claude_md_engine_cli.rs	1	5
 tests/claude_md_layout_cli.rs	0	1
 tests/claude_settings_cli.rs	1	0

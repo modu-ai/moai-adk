@@ -2369,6 +2369,7 @@
         "bundle_body_cli",
         "bundle_build_cli",
         "bundle_verify_cli",
+        "claude_code_cli",
         "claude_md_home_cli",
         "code_atlas_reference",
         "codex_home_update_removed",
@@ -2592,7 +2593,8 @@
         "tests/versioning_release_texts.rs",
         "tests/project_harness_namespace.rs",
         "tests/worktree_place_cli.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/claude_code_cli.rs"
       ],
       "scope": [
         {
