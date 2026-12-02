@@ -16,10 +16,12 @@
 //! A repository-changing card that ended with no commit of its own has no landing to close on
 //! (an empty range carries no `Moai-Session` trailer, so a landing close refuses): with no
 //! `--head` and exactly one evidence option, the note, it closes on `--evidence-note` when the
-//! card carries no landing evidence of its own and the ledger holds a pass verdict of it that
-//! no reviewer superseded with a FAIL and that is not the calling session's own, and the SPEC
-//! it names passes the `card done` judge. Without these the landing refusal stands; a card
-//! with a recorded landing closes on that landing (`--head`).
+//! card carries no landing evidence of its own and the ledger holds a pass verdict of it
+//! whose audited range had no commits (the verdict's head equals its base) and whose audited
+//! head git proves inside the integration branch, that no reviewer superseded with a FAIL and
+//! that is not the calling session's own, and the SPEC it names passes the `card done` judge.
+//! Without these the landing refusal stands; a card with a recorded landing closes on that
+//! landing (`--head`).
 //!
 //! Every open criterion needs one `--met N=REF` to close the card. A card that changes the
 //! repository whose open criterion has no met option still has its proven landing recorded (once)
@@ -348,24 +350,45 @@ fn has_recorded_landing(project: &Path, conn: &rusqlite::Connection, card_id: i6
 /// The reviewer of the pass verdict a note close relies on: each reviewer's newest verdict (by
 /// event id) decides for that reviewer, the newest-per-reviewer rule the landing judge
 /// (`land::check::judge`) applies, so a PASS that its own reviewer superseded with a FAIL is no
-/// pass. `None` when no reviewer's newest verdict is a pass. The author, lander and receipt
-/// rules of the landing judge stay with the landing; the follow-up factors this mirror into
-/// `land::check`, next to `judge`.
-fn pass_verdict_reviewer(conn: &rusqlite::Connection, card_id: i64) -> Result<Option<String>> {
+/// pass, and a reviewer whose newest verdict is a FAIL leaves no pass at all. The close then
+/// relies on the newest pass in the narrow shape the note close serves (C-695, C-697): the
+/// audited range had no commits (head equals base) and the audited head git proves inside the
+/// integration branch. `None` when no pass meets this, so the standing refusal stands. The
+/// author, lander and receipt rules of the landing judge stay with the landing; the follow-up
+/// factors this mirror into `land::check`, next to `judge`.
+fn pass_verdict_reviewer(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    card_id: i64,
+) -> Result<Option<String>> {
     let events = workflow::verdict_events(conn, card_id).map_err(|e| e.to_string())?;
-    let mut newest: Vec<(&str, bool)> = Vec::new();
+    let mut newest: Vec<&workflow::VerdictEvent> = Vec::new();
     for event in events.iter().rev() {
-        if !newest
-            .iter()
-            .any(|(reviewer, _)| *reviewer == event.reviewer)
-        {
-            newest.push((event.reviewer.as_str(), event.pass));
+        if !newest.iter().any(|n| n.reviewer == event.reviewer) {
+            newest.push(event);
         }
     }
-    if newest.iter().any(|&(_, pass)| !pass) {
+    if newest.iter().any(|event| !event.pass) {
         return Ok(None);
     }
-    Ok(newest.first().map(|&(reviewer, _)| reviewer.to_string()))
+    // The proof reads git: a profile that gives no branch, a branch whose tip cannot be read
+    // and a head that is no commit of the repository all leave the note branch unproven.
+    let in_tip = |head: &str| -> bool {
+        let Ok(branch) = landed::integration_branch(project) else {
+            return false;
+        };
+        let Ok(tip) = landed::tip_of(project, &branch) else {
+            return false;
+        };
+        matches!(
+            landed::contained(project, head, &tip),
+            Ok(Containment::Inside)
+        )
+    };
+    Ok(newest
+        .iter()
+        .find(|event| event.head == event.base && in_tip(&event.head))
+        .map(|event| event.reviewer.clone()))
 }
 
 /// `card finish C-n`: see the module comment. Every refusal leaves the ledger as it was.
@@ -386,10 +409,10 @@ pub fn finish(
     let proven = if spec_link::changes_repository(&kind) {
         // A repository-changing card that ended with no commit of its own (its head equals its
         // base) has no landing to prove: with no `--head`, exactly one evidence option, the
-        // note, and a pass verdict of this card in the ledger, it closes on that verdict like a
-        // research card. A card that already carries landing evidence closes on that landing,
-        // `--head` still asks for the landing path, and without a pass verdict the refusal
-        // below stands as before.
+        // note, and a pass verdict of this card in the narrow shape the close reads (see
+        // `pass_verdict_reviewer`), it closes on that verdict like a research card. A card that
+        // already carries landing evidence closes on that landing, `--head` still asks for the
+        // landing path, and without such a verdict the refusal below stands as before.
         let note =
             if req.head.is_none() && req.evidence_report.is_none() && req.evidence_note.is_some() {
                 if has_recorded_landing(project, ledger.conn(), card_id)? {
@@ -397,7 +420,7 @@ pub fn finish(
                         "this card has a recorded landing; close it with --head",
                     ));
                 }
-                match pass_verdict_reviewer(ledger.conn(), card_id)? {
+                match pass_verdict_reviewer(project, ledger.conn(), card_id)? {
                     Some(reviewer) if req.session == Some(reviewer.as_str()) => {
                         return Err(unchanged(format!(
                             "the pass verdict of {reviewer} is the calling session's own; a card \
