@@ -219,19 +219,16 @@ fn ac1_the_contract_and_the_workflow_say_to_read_another_head_by_object_id() {
         "`git merge-tree`",
     ];
     let texts = audit_texts();
-    let lacking: Vec<&str> = [
-        (CONTRACT, &with_names[..]),
-        (WORKFLOW, &forms_only[..]),
-    ]
-    .into_iter()
-    .filter(|(file, wanted)| {
-        let holding = texts[*file]
-            .lines()
-            .filter(|line| wanted.iter().all(|part| line.contains(part)));
-        holding.count() != 1
-    })
-    .map(|(file, _)| file)
-    .collect();
+    let lacking: Vec<&str> = [(CONTRACT, &with_names[..]), (WORKFLOW, &forms_only[..])]
+        .into_iter()
+        .filter(|(file, wanted)| {
+            let holding = texts[*file]
+                .lines()
+                .filter(|line| wanted.iter().all(|part| line.contains(part)));
+            holding.count() != 1
+        })
+        .map(|(file, _)| file)
+        .collect();
     assert!(
         lacking.is_empty(),
         "not exactly one line holds its read-by-object-id words in {lacking:?}"

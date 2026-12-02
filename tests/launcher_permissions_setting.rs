@@ -378,10 +378,7 @@ fn notes_name_the_mode_and_only_glm_points_at_the_classifier_notice() {
                 assert!(notes.contains("default of `moai glm`"), "{args:?}: {notes}");
                 assert!(!notes.contains("--permission-mode"), "{args:?}: {notes}");
             }
-            assert!(
-                !notes.contains("docs/"),
-                "{args:?}: {notes}"
-            );
+            assert!(!notes.contains("docs/"), "{args:?}: {notes}");
         }
         // The user's `auto` on glm is the one launch that points at the classifier notice.
         config(home.path(), r#"{"launcher":{"role_access":"auto"}}"#);
