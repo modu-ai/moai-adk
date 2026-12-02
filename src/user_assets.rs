@@ -176,8 +176,6 @@ fn deploy_root(home: &Path, slug: &str) -> Result<PathBuf> {
     match slug {
         "claude-skills" => Ok(home.join(".claude").join("skills")),
         "claude-agents" => Ok(home.join(".claude").join("agents")),
-        "agents-skills" => Ok(home.join(".agents").join("skills")),
-        "codex-agents" => Ok(home.join(".codex").join("agents")),
         other => Err(format!("unknown deploy root {other}")),
     }
 }
@@ -574,8 +572,6 @@ fn embedded_file_by_key(key: &str) -> Option<&'static [u8]> {
     let prefix = match root {
         "claude-skills" => format!(".claude/skills/{dir}/"),
         "claude-agents" => format!(".claude/agents/{dir}/"),
-        "agents-skills" => format!(".agents/skills/{dir}/"),
-        "codex-agents" => format!(".codex/agents/{dir}/"),
         _ => return None,
     };
     embedded::PACK_FILES

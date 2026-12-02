@@ -65,9 +65,9 @@ const GO_RUNTIME: [&str; 8] = [
     "gpt-appserver",
     "backup",
 ];
-/// The Go manifest's root slugs and the HOME folders they stand for. The Go manifest also
-/// records the `agents-skills` and `codex-agents` roots; the cleanup never touches those folders
-/// (user decision 2026-11-22), so their entries are skipped like any unknown slug.
+/// The Go manifest's root slugs and the HOME folders they stand for. A Go-era manifest on a
+/// user machine may still record other root names; the cleanup never touches those folders
+/// (user decision 2026-11-22), so it skips entries whose root it does not know.
 const GO_ROOTS: [(&str, &str); 2] = [
     ("claude-skills", ".claude/skills"),
     ("claude-agents", ".claude/agents"),
