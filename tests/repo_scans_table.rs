@@ -714,6 +714,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "src/main.rs is an argument of `overlap(..)`, a path text compared with another, never opened",
     ),
     (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        &["the git folder's MERGE_HEAD and staged blobs of the temporary repository it builds"],
+        "the merge-state fixtures run git inside their own temp repos; the checked-in tree is never walked",
+    ),
+    (
         "tests/bundle_body_cli.rs",
         &[".moai/specs"],
         "`put(..)` writes `.moai/specs/<id>/spec.md` into the fixture repository it builds",
