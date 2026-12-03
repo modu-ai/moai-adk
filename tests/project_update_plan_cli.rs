@@ -386,11 +386,24 @@ fn printed_commands_apply() {
 fn rerun_unchanged() {
     let fx = Fx::new();
     fx.with_profile(true);
-    let plan = fx.plan();
-    for s in steps(&plan).into_iter().filter(|s| s["state"] == "ready") {
-        assert_eq!(fx.apply_step(s)["ok"], json!(true), "{s}");
+    // The hooks step waits behind the settings step, so the ready commands come in more than
+    // one round; run every printed one, then nothing is left (SPEC-20261203-project-hooks-default
+    // REQ-6 for the hooks round).
+    let mut plan = fx.plan();
+    for _ in 0..4 {
+        let ready: Vec<&Value> = steps(&plan)
+            .into_iter()
+            .filter(|s| s["state"] == "ready")
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for s in ready {
+            assert_eq!(fx.apply_step(s)["ok"], json!(true), "{s}");
+        }
+        plan = fx.plan();
     }
-    let again = fx.plan();
+    let again = plan;
     for s in steps(&again) {
         assert!(
             s["state"] == "unchanged" || s["state"] == "skip",
@@ -595,15 +608,10 @@ fn printed_argv_keeps_the_project_one_word() {
 
 impl Fx {
     /// A project whose update preview reads `all_unchanged`: a profile, then every printed
-    /// `ready` command applied.
+    /// `ready` command applied. The hooks step waits behind the settings step, so the ready
+    /// commands come in more than one round (SPEC-20261203-project-hooks-default REQ-6).
     fn settled(&self) {
-        self.with_profile(false);
-        for s in steps(&self.plan())
-            .into_iter()
-            .filter(|s| s["state"] == "ready")
-        {
-            assert_eq!(self.apply_step(s)["ok"], json!(true), "{s}");
-        }
+        self.settle_install();
         let plan = self.plan();
         assert_eq!(plan["all_unchanged"], json!(true), "{plan}");
     }
@@ -2121,20 +2129,27 @@ fn words(step: &Value) -> Vec<&str> {
 
 /// AC 13: the Go hook entries went with the settings, so the hooks step offers the MoAI hook set
 /// (`hooks-apply --host claude`), but only in a project whose settings a committed go-state apply
-/// moved. A project that never had Go settings gets no such offer, and a reverted move takes
-/// the offer back.
+/// moved. A project that never had Go settings gets the same plain install offer once the
+/// settings step has written the file (SPEC-20261203-project-hooks-default REQ-6), and a
+/// reverted move takes the move's own offer back.
 #[test]
 fn the_hooks_step_needs_a_settings_move_receipt() {
-    // No receipt: nothing to fill in, before and after the settings step.
+    // No receipt: the ready rule offers the plain install here too, but only after the
+    // settings step has written the file; before that the step waits behind it.
     let plain = Fx::new();
     plain.with_profile(false);
-    for round in ["before", "after"] {
-        let plan = plain.plan();
-        let hooks = step(&plan, "hooks");
-        assert_eq!(hooks["state"], "unchanged", "{round}: {hooks}");
-        assert_eq!(hooks["apply"], Value::Null, "{round}: {hooks}");
-        plain.apply_ready();
-    }
+    let plan = plain.plan();
+    let hooks = step(&plan, "hooks");
+    assert_eq!(hooks["state"], "blocked", "{hooks}");
+    assert_eq!(hooks["reason"], "re-run after the claude-settings apply");
+    assert_eq!(hooks["apply"], Value::Null, "{hooks}");
+    plain.apply_ready();
+    let plan = plain.plan();
+    let hooks = step(&plan, "hooks");
+    assert_eq!(hooks["state"], "ready", "{hooks}");
+    assert_eq!(&words(hooks)[..2], ["moai", "hooks-apply"], "{hooks:?}");
+    plain.apply_ready();
+    assert_eq!(step(&plain.plan(), "hooks")["state"], "unchanged");
 
     // A committed move: the offer comes once the settings step has written the file.
     let fx = Fx::new();
@@ -2204,10 +2219,11 @@ fn the_hooks_offer_follows_edited_settings_too() {
     assert_eq!(&words(hooks)[..2], ["moai", "hooks-apply"], "{hooks}");
 }
 
-/// AC 13 (reverted, folder stays): a reverted move takes the offer back even when the receipt
-/// is still on disk. The Go folder stayed (local settings name it), so the stay-layout receipt
-/// lives under `.moai-cli/backups/`; once the Go settings are gone again nothing else holds
-/// the hooks step, so only the receipt state can.
+/// AC 13 (reverted, folder stays): a reverted move leaves the plain install offer, not the
+/// move's own one, even when the receipt is still on disk. The Go folder stayed (local
+/// settings name it), so the stay-layout receipt lives under `.moai-cli/backups/`; once the
+/// Go settings are gone again the receipt holds the step no longer
+/// (SPEC-20261203-project-hooks-default REQ-6).
 #[test]
 fn a_reverted_staying_folder_move_offers_no_hooks() {
     let fx = Fx::new();
@@ -2240,8 +2256,27 @@ fn a_reverted_staying_folder_move_offers_no_hooks() {
     fx.with_profile(false);
     let plan = fx.plan();
     let hooks = step(&plan, "hooks");
-    assert_eq!(hooks["state"], "unchanged", "{hooks}");
+    // SPEC-20261203-project-hooks-default REQ-6: the reverted receipt holds nothing, so the
+    // step is the plain install offer; before the settings step writes the file it waits
+    // behind it, so nothing runs here either.
+    assert_eq!(hooks["state"], "blocked", "{hooks}");
+    assert_eq!(
+        hooks["reason"], "re-run after the claude-settings apply",
+        "{hooks}"
+    );
     assert_eq!(hooks["apply"], Value::Null, "{hooks}");
+    fx.apply_ready();
+    let plan = fx.plan();
+    let hooks = step(&plan, "hooks");
+    assert_eq!(hooks["state"], "ready", "{hooks}");
+    assert_eq!(&words(hooks)[..2], ["moai", "hooks-apply"], "{hooks:?}");
+    assert!(
+        !hooks["reason"]
+            .as_str()
+            .unwrap()
+            .contains("moved into the backup"),
+        "a reverted move names no move: {hooks}"
+    );
 }
 
 /// AC 13 (no second move): the Go manifest keeps recording `.claude/settings.json` while the
@@ -2338,8 +2373,10 @@ fn the_other_commands_of_the_preview_stay_safe_after_the_pick() {
     }
 }
 
-/// AC 13 (not committed): only a committed apply's receipt offers the hooks. A receipt that
-/// never reached `committed` (the move may have stopped midway) offers nothing.
+/// AC 13 (not committed): a committed apply's receipt makes the hooks step name the move; a
+/// receipt that never reached `committed` (the move may have stopped midway) does not. The
+/// plain install offer reads `ready` either way
+/// (SPEC-20261203-project-hooks-default REQ-6); only the step's reason tells the two apart.
 #[test]
 fn an_uncommitted_receipt_offers_no_hooks() {
     let fx = Fx::new();
@@ -2348,12 +2385,20 @@ fn an_uncommitted_receipt_offers_no_hooks() {
         "{\"statusLine\":{\"type\":\"command\",\"command\":\".moai/status.sh\"}}\n",
         false,
     );
-    // The settings step goes first: with a committed receipt the hooks step is then `ready`.
+    // The settings step goes first: with a committed receipt the hooks step is then `ready`,
+    // and its reason names the settings the move took into the backup.
     fx.with_profile(false);
     fx.apply_ready();
     let ready = fx.plan();
     let hooks = step(&ready, "hooks");
     assert_eq!(hooks["state"], "ready", "{hooks}");
+    assert!(
+        hooks["reason"]
+            .as_str()
+            .unwrap()
+            .contains("moved into the backup"),
+        "{hooks}"
+    );
     let receipt = fx
         .root
         .join(".moai-cli/backups")
@@ -2365,8 +2410,15 @@ fn an_uncommitted_receipt_offers_no_hooks() {
     fs::write(&receipt, text.replace(committed, "\"state\": \"pending\"")).unwrap();
     let plan = fx.plan();
     let hooks = step(&plan, "hooks");
-    assert_ne!(hooks["state"], "ready", "{hooks}");
-    assert_eq!(hooks["apply"], Value::Null, "{hooks}");
+    assert_eq!(hooks["state"], "ready", "{hooks}");
+    assert_eq!(&words(hooks)[..2], ["moai", "hooks-apply"], "{hooks:?}");
+    assert!(
+        !hooks["reason"]
+            .as_str()
+            .unwrap()
+            .contains("moved into the backup"),
+        "an uncommitted receipt names no move: {hooks}"
+    );
 }
 
 /// AC 16: settings the Go manifest proves no longer block the backup step with
