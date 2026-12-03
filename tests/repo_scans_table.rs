@@ -39,6 +39,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/agents_flat_ownership.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named skills/moai package files and no other checked-in tree",
     ),
+    (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        "the merge-state fixtures run git inside their own temporary repositories; the checked-in tree is never walked",
+    ),
     ("tests/atlas_query_cli.rs", "walks the TempDir tree it built from named atlas fixtures"),
     (
         "tests/audit_prep_cli.rs",
@@ -712,11 +716,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/boundary_repro.rs",
         &["src/main.rs"],
         "src/main.rs is an argument of `overlap(..)`, a path text compared with another, never opened",
-    ),
-    (
-        "tests/hooks_shared_file_line_lease_cli.rs",
-        &["the git folder's MERGE_HEAD and staged blobs of the temporary repository it builds"],
-        "the merge-state fixtures run git inside their own temp repos; the checked-in tree is never walked",
     ),
     (
         "tests/bundle_body_cli.rs",
