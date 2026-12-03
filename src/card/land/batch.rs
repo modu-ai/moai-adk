@@ -944,6 +944,29 @@ mod tests {
         assert!(confirm_leader(project, None, 100).is_err());
     }
 
+    /// SPEC-20261203-release-leader-name AC-1: the gate accepts the session of a live entry in
+    /// mode `leader` whatever that entry's name is (D-1: mode, lease and session decide, never
+    /// the name) — the launcher's `leader-moai-adk` first, then the literal `leader`.
+    #[test]
+    fn the_leader_gate_accepts_a_live_leader_mode_entry_whatever_its_name() {
+        let now = 500;
+        // The named-differently entry runs first: a lookup that asks for the name `leader`
+        // finds nothing here, so this premise fails before the fix.
+        let named = registry(&[(
+            "leader-moai-adk.json",
+            entry_text("leader-moai-adk", "leader", ME, 1_000),
+        )]);
+        assert!(
+            confirm_leader(named.path(), Some(ME), now).is_ok(),
+            "a live leader-mode entry named leader-moai-adk confirms its own session"
+        );
+        let literal = registry(&[("leader.json", entry_text("leader", "leader", ME, 1_000))]);
+        assert!(
+            confirm_leader(literal.path(), Some(ME), now).is_ok(),
+            "a live leader-mode entry named leader confirms its own session"
+        );
+    }
+
     /// A throwaway repository with a lane registry that holds `entries` (file name and JSON text).
     fn registry(entries: &[(&str, String)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
