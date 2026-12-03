@@ -41,8 +41,8 @@ leader 게이트는 이제 등록 이름을 보지 않아요. 세션 원장에 �
 
 - AC-1 (REQ-1): 단위 시험이 두 이름을 다 보여요: 원장에 `leader-moai-adk`와 `leader` 이름의 살아 있는 leader 모드 항목이 각각 있을 때, 그 항목의 session으로 게이트를 부르면 둘 다 통과해요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --lib -E 'test(the_leader_gate_accepts_a_live_leader_mode_entry_whatever_its_name)'`
 - AC-2 (REQ-2, REQ-3, REQ-4): 세션 id가 없거나, 다른 세션의 항목만 있거나, 원장을 읽지 못하면 지금과 같이 거절돼요. 고치기 전에도 통과해요. · verify: `cargo nextest run --offline --locked --lib -E 'test(no_leader_entry_and_no_session_id_confirm_nothing)'`
-- AC-3 (REQ-1, REQ-5, REQ-6): `card release --by leader`가 leader-<project> 이름의 항목 아래에서 죽은 레인의 예약을 증명이 갖출 때 풀어요. 다른 세션의 호출은 거절되고, 그 거절 문구가 항목 이름을 못 박지 않아요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test card_leader_release_cli -E 'test(card_release_succeeds_with_a_named_leader_entry_and_refuses_others)'`
-- AC-4 (REQ-6): `card release`의 기존 CLI 시험 파일 전체가 무변경으로 통과해요. · verify: `cargo nextest run --offline --locked --test card_leader_release_cli`
+- AC-3 (REQ-1, REQ-5, REQ-6): `card release --by leader`가 leader-<project> 이름의 항목 아래에서 죽은 레인의 예약을 증명이 갖출 때 풀어요. 다른 세션의 호출은 거절되고, 그 거절 문구가 항목 이름을 못 박지 않아요. 고치기 전에는 실패해요. · verify: `cargo nextest run --offline --locked --test card -E 'test(card_release_succeeds_with_a_named_leader_entry_and_refuses_others)'`
+- AC-4 (REQ-6): `card release`의 기존 CLI 시험 파일 전체가 무변경으로 통과해요. · verify: `cargo nextest run --offline --locked --test card`
 
 ## Scope
 
