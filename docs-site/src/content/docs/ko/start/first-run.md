@@ -38,7 +38,7 @@ moai cc
 
 설정이 끝나면 첫 요청을 보냅니다: Claude Code 대화창에 `/moai <요청>`을 입력합니다 — 요청은 여러분의 말로 쓰면 됩니다. 예: `/moai read this project and summarize how the retry logic works`. MoAI는 요청에 맞는 **라우트**(요청 종류마다 MoAI가 따르는 이름 붙은 패턴)를 골라 실행합니다 — READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, AGENT 또는 LEADER — 라우트 단어는 직접 입력할 필요가 없습니다. 라우트의 보조 에이전트들이 한 단계씩 작업하고, 세션은 증거와 함께 보고합니다: 실행된 명령어와 그 결과입니다.
 
-이게 전부입니다. 업데이트 한 번, 프로젝트 폴더에서 세션 시작 한 번, `/moai project` 한 번, 그리고 첫 요청 하나 — 첫 결과는 증거와 함께 도착합니다.
+이게 전부입니다. 업데이트 한 번, 프로젝트 폴더에서 세션 시작 한 번, `/moai project` 한 번, 첫 요청 하나면 됩니다. 첫 결과는 증거와 함께 도착합니다.
 
 ## 다음으로 읽을 것
 
