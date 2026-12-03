@@ -219,43 +219,52 @@ pub fn parse_gears(id: &str, text: &str) -> std::result::Result<Requirement, Syn
     let (mut where_, mut while_, mut when) = (Vec::new(), Vec::new(), None::<String>);
     let mut kinds: Vec<String> = Vec::new();
     let order = |k: &str| ["where", "while", "when"].iter().position(|x| *x == k);
-    for (offset, raw) in segments {
-        let lead = raw.len() - raw.trim_start().len();
-        let seg = raw.trim();
-        match keyword(seg) {
-            Some((k, body)) => {
-                if kinds.last().is_some_and(|last| order(last) > order(k))
-                    || (k == "when" && when.is_some())
-                {
-                    return Err(fail(
-                        offset + lead,
-                        "condition clause out of order (Where, While, When)",
-                    ));
-                }
-                match k {
-                    "where" => where_.push(body.to_string()),
-                    "while" => while_.push(body.to_string()),
-                    _ => when = Some(body.to_string()),
-                }
-                if kinds.last().map(String::as_str) != Some(k) {
-                    kinds.push(k.to_string());
-                }
-            }
-            None => {
-                let last = match kinds.last().map(String::as_str) {
-                    Some("where") => where_.last_mut(),
-                    Some("while") => while_.last_mut(),
-                    Some(_) => when.as_mut(),
-                    None => {
+    // A prefix whose every comma segment is keyword-less is one plain subject: a noun list
+    // inside the subject is not a clause split (C-718's reported false positive). With a
+    // keyword somewhere in the prefix, the keyword-less segments keep today's rules — they
+    // continue the clause before them, and one before any clause is refused as before.
+    let any_clause = segments
+        .iter()
+        .any(|(_, seg)| keyword(seg.trim()).is_some());
+    if any_clause {
+        for (offset, raw) in segments {
+            let lead = raw.len() - raw.trim_start().len();
+            let seg = raw.trim();
+            match keyword(seg) {
+                Some((k, body)) => {
+                    if kinds.last().is_some_and(|last| order(last) > order(k))
+                        || (k == "when" && when.is_some())
+                    {
                         return Err(fail(
                             offset + lead,
-                            "text before the subject is not a Where, While or When clause",
-                        ))
+                            "condition clause out of order (Where, While, When)",
+                        ));
                     }
-                };
-                let last = last.expect("clause exists");
-                last.push_str(", ");
-                last.push_str(seg);
+                    match k {
+                        "where" => where_.push(body.to_string()),
+                        "while" => while_.push(body.to_string()),
+                        _ => when = Some(body.to_string()),
+                    }
+                    if kinds.last().map(String::as_str) != Some(k) {
+                        kinds.push(k.to_string());
+                    }
+                }
+                None => {
+                    let last = match kinds.last().map(String::as_str) {
+                        Some("where") => where_.last_mut(),
+                        Some("while") => while_.last_mut(),
+                        Some(_) => when.as_mut(),
+                        None => {
+                            return Err(fail(
+                                offset + lead,
+                                "text before the subject is not a Where, While or When clause",
+                            ))
+                        }
+                    };
+                    let last = last.expect("clause exists");
+                    last.push_str(", ");
+                    last.push_str(seg);
+                }
             }
         }
     }
