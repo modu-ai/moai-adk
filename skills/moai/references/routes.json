@@ -19,6 +19,10 @@
       "reference": "../workflows/audit.md",
       "requires_binary": false
     },
+    "IMPROVE": {
+      "reference": "../workflows/improve.md",
+      "requires_binary": true
+    },
     "SYNC": {
       "reference": "../workflows/sync.md",
       "requires_binary": false

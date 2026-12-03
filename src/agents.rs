@@ -4,7 +4,9 @@
 //! decides per file with a baseline/current/new three-way comparison. Everything outside
 //! the markers is preserved byte for byte. A conflict is reported, never resolved by
 //! overwriting. `CLAUDE.local.md` is created once, on the user's pick, and never modified
-//! afterwards. Nothing is written under the project's `.claude` folders: moai's common
+//! afterwards; its managed block `moai-lessons` is the one named exception (REQ-23), the
+//! only text `improve-apply` changes after the file exists. Nothing is written under the
+//! project's `.claude` folders: moai's common
 //! content lives in the Claude config folder. `AGENTS.md` and `AGENTS.local.md` are never
 //! written.
 
@@ -2207,6 +2209,8 @@ pub(crate) fn agents_plan_for(
 
     // REQ-6, REQ-7: the personal file is created once, and only on the user's pick. A personal
     // file is not shared, so `tracked` plans exactly like `ignored`; the preview says so.
+    // REQ-23: the one exception is the file's `moai-lessons` managed block, which
+    // `improve-apply` may change after the file exists, and nothing else.
     if request.local_file == "tracked" {
         warnings.push(format!(
             "local_file `tracked` is read as `ignored`: {LOCAL_FILE} is a personal file and is kept out of git"
@@ -2991,6 +2995,41 @@ thread_local! {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// REQ-23 (SPEC-20261121-self-improvement-loop): the create-once rule of the personal
+    /// file names its one exception where it is stated — in the module doc and in the
+    /// REQ-6/REQ-7 plan check. The test holds both statements to their fixed words, so the
+    /// exception cannot drop out of either sentence silently.
+    #[test]
+    fn the_moai_lessons_block_is_the_named_exception() {
+        let source =
+            fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!()))
+                .expect("this file is readable");
+        // The rule sentence of the module doc: created once, then the named
+        // exception on the doc line that follows.
+        let lines: Vec<&str> = source.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.contains("created once, on the user's pick, and never modified"))
+            .expect("the create-once rule is stated in the module doc");
+        let exception = lines
+            .get(start + 1..start + 3)
+            .and_then(|tail| tail.iter().find(|l| l.contains("one named exception")))
+            .expect("the doc names the one exception right after the rule");
+        assert!(exception.contains("moai-lessons"), "{exception}");
+        // And at the REQ-6/REQ-7 plan check: a line outside this test's own
+        // source (its filter lines carry `.contains(`) naming both the block
+        // and the exception.
+        let plan_check = lines
+            .iter()
+            .filter(|l| {
+                l.contains("moai-lessons")
+                    && l.contains("one exception")
+                    && !l.contains(".contains(")
+            })
+            .count();
+        assert!(plan_check >= 1, "the plan check must name the exception");
+    }
 
     /// SPEC-20261201-harness-behind-notice AC-5: the cost of the session check's added
     /// decision on a manifest of an ordinary size, as the median of 101 calls.

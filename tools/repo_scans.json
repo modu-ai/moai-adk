@@ -2407,6 +2407,40 @@
       "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
     },
     {
+      "id": "reads-improve-workflow",
+      "always": true,
+      "tests": [
+        "tests/improve_apply_cli.rs::the_workflow_names_commands_that_exist"
+      ],
+      "test_targets": [
+        "improve_apply_cli",
+        "next_flow_skill_scan",
+        "repo_scans_table",
+        "source_manifest_facts"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test improve_apply_cli the_workflow_names_commands_that_exist"
+      ],
+      "rules": [
+        "tests/improve_apply_cli.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/source_manifest_facts.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "skills/moai/workflows/improve.md"
+        },
+        {
+          "prefix": "skills/moai/references/routes.json"
+        }
+      ],
+      "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
+    },
+    {
       "id": "reads-src",
       "always": true,
       "tests": [

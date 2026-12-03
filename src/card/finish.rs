@@ -13,6 +13,16 @@
 //!   file under the reports folder of the user level home or under the project folder) or
 //!   `--evidence-note REF` (a report or decision note of the card), and refuses `--head`.
 //!
+//! A repository-changing card that ended with no commit of its own has no landing to close on
+//! (an empty range carries no `Moai-Session` trailer, so a landing close refuses): with no
+//! `--head` and exactly one evidence option, the note, it closes on `--evidence-note` when the
+//! card carries no landing evidence of its own and the ledger holds a pass verdict of it
+//! whose audited range had no commits (the verdict's head equals its base) and whose audited
+//! head git proves inside the integration branch, that no reviewer superseded with a FAIL and
+//! that is not the calling session's own, and the SPEC it names passes the `card done` judge.
+//! Without these the landing refusal stands; a card with a recorded landing closes on that
+//! landing (`--head`).
+//!
 //! Every open criterion needs one `--met N=REF` to close the card. A card that changes the
 //! repository whose open criterion has no met option still has its proven landing recorded (once)
 //! and the answer says `closed: false` and which criteria are open; a research or audit card
@@ -306,6 +316,81 @@ fn note_reference(conn: &rusqlite::Connection, card_id: i64, given: &str) -> Res
     Ok(found.flatten().unwrap_or_else(|| given.to_string()))
 }
 
+/// Whether the card already carries landing evidence: a recorded `card.landed` head, or (off a
+/// NeXT-Flow profile) a merged pull request link — the detection [`landing_evidence`] makes
+/// before its git proof. Such a card closes on that landing; a note close must not step over
+/// the landing's own SPEC and verdict checks.
+fn has_recorded_landing(project: &Path, conn: &rusqlite::Connection, card_id: i64) -> Result<bool> {
+    let sql_err = |e: rusqlite::Error| LedgerError::from(e).to_string();
+    let linked: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM card_link WHERE from_card = ?1 AND kind = 'pr' \
+             AND state = 'active' AND pr_state = 'merged'",
+            [card_id],
+            |r| r.get(0),
+        )
+        .map_err(sql_err)?;
+    if linked > 0 && landed::integration_branch(project).is_err() {
+        return Ok(true);
+    }
+    let recorded: Option<String> = conn
+        .query_row(
+            "SELECT json_extract(payload, '$.head') FROM event \
+             WHERE card_id = ?1 AND kind = 'card.landed' \
+               AND json_type(payload, '$.head') = 'text' \
+             ORDER BY event_id DESC LIMIT 1",
+            [card_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(sql_err)?;
+    Ok(recorded.is_some())
+}
+
+/// The reviewer of the pass verdict a note close relies on: each reviewer's newest verdict (by
+/// event id) decides for that reviewer, the newest-per-reviewer rule the landing judge
+/// (`land::check::judge`) applies, so a PASS that its own reviewer superseded with a FAIL is no
+/// pass, and a reviewer whose newest verdict is a FAIL leaves no pass at all. The close then
+/// relies on the newest pass in the narrow shape the note close serves (C-695, C-697): the
+/// audited range had no commits (head equals base) and the audited head git proves inside the
+/// integration branch. `None` when no pass meets this, so the standing refusal stands. The
+/// author, lander and receipt rules of the landing judge stay with the landing; the follow-up
+/// factors this mirror into `land::check`, next to `judge`.
+fn pass_verdict_reviewer(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    card_id: i64,
+) -> Result<Option<String>> {
+    let events = workflow::verdict_events(conn, card_id).map_err(|e| e.to_string())?;
+    let mut newest: Vec<&workflow::VerdictEvent> = Vec::new();
+    for event in events.iter().rev() {
+        if !newest.iter().any(|n| n.reviewer == event.reviewer) {
+            newest.push(event);
+        }
+    }
+    if newest.iter().any(|event| !event.pass) {
+        return Ok(None);
+    }
+    // The proof reads git: a profile that gives no branch, a branch whose tip cannot be read
+    // and a head that is no commit of the repository all leave the note branch unproven.
+    let in_tip = |head: &str| -> bool {
+        let Ok(branch) = landed::integration_branch(project) else {
+            return false;
+        };
+        let Ok(tip) = landed::tip_of(project, &branch) else {
+            return false;
+        };
+        matches!(
+            landed::contained(project, head, &tip),
+            Ok(Containment::Inside)
+        )
+    };
+    Ok(newest
+        .iter()
+        .find(|event| event.head == event.base && in_tip(&event.head))
+        .map(|event| event.reviewer.clone()))
+}
+
 /// `card finish C-n`: see the module comment. Every refusal leaves the ledger as it was.
 pub fn finish(
     project: &Path,
@@ -322,49 +407,94 @@ pub fn finish(
         .ok_or_else(|| WorkflowError::CardNotFound(card_id).to_string())?;
 
     let proven = if spec_link::changes_repository(&kind) {
-        for (option, given) in [
-            ("--evidence-report", req.evidence_report),
-            ("--evidence-note", req.evidence_note),
-        ] {
-            if given.is_some() {
-                return Err(unchanged(format!(
-                    "{option} is for a research or audit card; a `{kind}` card changes the \
-                     repository and closes on a landing (--head)"
-                )));
+        // A repository-changing card that ended with no commit of its own (its head equals its
+        // base) has no landing to prove: with no `--head`, exactly one evidence option, the
+        // note, and a pass verdict of this card in the narrow shape the close reads (see
+        // `pass_verdict_reviewer`), it closes on that verdict like a research card. A card that
+        // already carries landing evidence closes on that landing, `--head` still asks for the
+        // landing path, and without such a verdict the refusal below stands as before.
+        let note =
+            if req.head.is_none() && req.evidence_report.is_none() && req.evidence_note.is_some() {
+                if has_recorded_landing(project, ledger.conn(), card_id)? {
+                    return Err(unchanged(
+                        "this card has a recorded landing; close it with --head",
+                    ));
+                }
+                match pass_verdict_reviewer(project, ledger.conn(), card_id)? {
+                    Some(reviewer) if req.session == Some(reviewer.as_str()) => {
+                        return Err(unchanged(format!(
+                            "the pass verdict of {reviewer} is the calling session's own; a card \
+                         closes on a verdict of another session"
+                        )));
+                    }
+                    Some(_) => {
+                        // The SPEC the card names must pass what `card done` asks of it, the same
+                        // judge a landing close runs (the note close has no tip, so the SPEC is
+                        // read from the working tree).
+                        if let Some(why) = spec_link::done_refusal(
+                            project,
+                            &input::card_name(card_id),
+                            spec.as_deref(),
+                        ) {
+                            return Err(unchanged(why));
+                        }
+                        req.evidence_note
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
+        if let Some(reference) = note {
+            Proven::Note {
+                reference: note_reference(ledger.conn(), card_id, reference)?,
             }
-        }
-        let proven = landing_evidence(project, ledger.conn(), card_id, req.head)?;
-        // The SPEC the card names must pass what `card done` asks of it: read from the tip git
-        // proved the landing against, because the checkout may not have moved to it yet.
-        let name = input::card_name(card_id);
-        let refusal = match &proven {
-            Proven::Landing { tip, .. } => {
-                spec_link::done_refusal_at_tip(project, &name, spec.as_deref(), tip)
+        } else {
+            for (option, given) in [
+                ("--evidence-report", req.evidence_report),
+                ("--evidence-note", req.evidence_note),
+            ] {
+                if given.is_some() {
+                    return Err(unchanged(format!(
+                        "{option} is for a research or audit card; a `{kind}` card changes the \
+                         repository and closes on a landing (--head)"
+                    )));
+                }
             }
-            _ => spec_link::done_refusal(project, &name, spec.as_deref()),
-        };
-        if let Some(why) = refusal {
-            return Err(unchanged(why));
-        }
-        // A close on a landed head reads the verdict step of the landing (SPEC-20261125-
-        // integration-guard-install REQ-5): the same check, with the head already inside the tip,
-        // in every mode. A call that only records the landing closes nothing and reads none.
-        if let Proven::Landing { head, tip } = &proven {
-            if closes_card(ledger.conn(), card_id, &met)? {
-                let input = check::Input {
-                    project,
-                    conn: ledger.conn(),
-                    card_id,
-                    head,
-                    verdict_head: head,
-                    tip,
-                    on_tip: false,
-                    lander: req.session,
-                };
-                check::read(&input, check::Mode::Enforce).map_err(unchanged)?;
+            let proven = landing_evidence(project, ledger.conn(), card_id, req.head)?;
+            // The SPEC the card names must pass what `card done` asks of it: read from the tip
+            // git proved the landing against, because the checkout may not have moved to it yet.
+            let name = input::card_name(card_id);
+            let refusal = match &proven {
+                Proven::Landing { tip, .. } => {
+                    spec_link::done_refusal_at_tip(project, &name, spec.as_deref(), tip)
+                }
+                _ => spec_link::done_refusal(project, &name, spec.as_deref()),
+            };
+            if let Some(why) = refusal {
+                return Err(unchanged(why));
             }
+            // A close on a landed head reads the verdict step of the landing (SPEC-20261125-
+            // integration-guard-install REQ-5): the same check, with the head already inside
+            // the tip, in every mode. A call that only records the landing closes nothing and
+            // reads none.
+            if let Proven::Landing { head, tip } = &proven {
+                if closes_card(ledger.conn(), card_id, &met)? {
+                    let input = check::Input {
+                        project,
+                        conn: ledger.conn(),
+                        card_id,
+                        head,
+                        verdict_head: head,
+                        tip,
+                        on_tip: false,
+                        lander: req.session,
+                    };
+                    check::read(&input, check::Mode::Enforce).map_err(unchanged)?;
+                }
+            }
+            proven
         }
-        proven
     } else {
         if req.head.is_some() {
             return Err(unchanged(format!(

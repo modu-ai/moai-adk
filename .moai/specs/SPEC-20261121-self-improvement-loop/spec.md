@@ -2,13 +2,13 @@
 id: SPEC-20261121-self-improvement-loop
 title: "Self-improvement loop: `moai improve` proposes small gated changes to project skills, agents and CLAUDE.local.md from observed signals; the first change adds the read-only `improve-signals`"
 status: approved
-revision: 3
+revision: 5
 created: 2026-11-21
 approval:
   by: user
-  at: 2026-11-28
-  basis: "리더 결정 노트 11117(2026-11-28T06:52Z): 사용자가 리더 창(세션 e0d3ddb1)의 선택 질문에서 \"권장값 그대로 승인\"을 직접 골랐어요. 대상은 개정 3 초안 커밋 aaf8517856 이고 노트 11099 의 갈림길에 대한 답이에요: D13 (a), D14 (a), D15, D16(3회 중 2회 다수결, 상한 3회, 사례 20개), D17, D18."
-  digest: "sha256:131dcdac509726e8ae544180498a4d09afdcd9a4714847943a675f0339711380"
+  at: 2026-12-02
+  basis: "리더 결정 노트 12312(2026-12-02): 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 대상은 개정 4 초안 커밋 65c72e9fbf 이고 승인 digest sha256:9df5e9b62bac7ffdace8264097de1a21eea87491370b489c2d528f9ecc8d9354 는 레인이 질문 전에 승인 대상으로 기록한 노트 12311 의 값이에요. 개정 4는 조각 S4의 확인 기준 AC-29..34를 더하고 REQ 본문은 개정 3과 같아요. 개정 3의 승인(노트 11117, digest sha256:131dcdac…)은 이 블록이 대체해요."
+  digest: "sha256:9df5e9b62bac7ffdace8264097de1a21eea87491370b489c2d528f9ecc8d9354"
 ---
 
 # 자기 개선 루프 (`moai improve`)
@@ -97,7 +97,7 @@ AI 코딩 도구가 같은 실수를 되풀이하면 사람이 같은 정정을 
 
 ## Acceptance
 
-Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice S1; AC-10…AC-18 are the lines slice S2 added in revision 2 for REQ-12…REQ-15 and REQ-26…REQ-36; AC-19…AC-28 are the lines slice S3 adds in revision 3 for REQ-16…REQ-18, REQ-24 and REQ-37…REQ-51. REQ-16…REQ-25 are fixed by this SPEC; each later slice adds its own acceptance lines (revision bump) from the boundary table. The host is Claude Code only (D10).
+Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice S1; AC-10…AC-18 are the lines slice S2 added in revision 2 for REQ-12…REQ-15 and REQ-26…REQ-36; AC-19…AC-28 are the lines slice S3 adds in revision 3 for REQ-16…REQ-18, REQ-24 and REQ-37…REQ-51; AC-29…AC-34 are the lines slice S4 adds in revision 4 for REQ-19…REQ-23. REQ-16…REQ-25 are fixed by this SPEC; each later slice adds its own acceptance lines (revision bump) from the boundary table. The host is Claude Code only (D10).
 
 - AC-1 (REQ-1…REQ-3): in a temporary HOME and project with a ledger, two `AUDIT … verdict: FAIL` notes that cite `src/a.rs`, one that cites `src/b.rs`, two `LANE-BLOCKED … kind=ci` notes, one card titled `flaky: some_test` and improve notes of the kind `correction` give the classes `audit_fail:src/a.rs`, `audit_fail:src/b.rs`, `block:ci`, `flake:some_test` and `correction:<topic>` with counts, times and at most five examples; an absent ledger and an absent notes file report `absent` with exit 0; an unreadable ledger and a symbolic link as the notes file are refused.
   verify: `cargo nextest run --locked --offline --test improve_signals_cli`
@@ -155,6 +155,12 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
   verify: `cargo nextest run --locked --offline --bin moai-cli operations_doc_matches_code help_table_names_every_command_once every_command_has_examples`; `cargo nextest run --locked --offline --test help_layout`
 - AC-28 (REQ-16…REQ-18, REQ-24, REQ-37…REQ-51): one mutant per gate and per refusal path of the new code (regression, unfixed trigger, undecided check, digest compare, link refusal, invalid case, size cap, run cap N/N+1, case cap N/N+1, majority, advice isolation, trigger id clash), each turning a named test red, is restored.
   verify: manual: the mutant table in the Result, one `guard-mutant:` line per mutant in the READY note.
+- AC-29 (REQ-19): `improve-apply`가 저장한 계획(stdin JSON)을 적용하려면 `--plan-digest`와 `--permission-reference`와 미리보기 뒤 사용자 선택을 뜻하는 `--picked` 세 입력이 필요하고, 하나라도 없으면 아무것도 쓰지 않고 거절해요. 세 입력이 다 있으면 대상 파일에 병합 결과를 쓰고, `improve.apply` 영수증(before 바이트 포함)과 `improve/ledger.jsonl`에 결정 기록 필드(what·options·default·reversible·category·deadline·decider)를 갖춘 한 줄을 남기고, 팀 `CLAUDE.md`는 건드리지 않아요. 이 테스트는 명령이 없는 지금 실패해요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(apply_needs_digest_permission_and_pick_and_writes_the_ledger_line)'`
+- AC-30 (REQ-20): `--plan-digest`가 계획 JSON의 digest와 다르거나(낡음), 대상 바이트가 계획 시점의 `old_sha256`과 다르면(드리프트) `stale_plan`으로 거절하고, 권한 참조가 없거나 거절 규칙에 걸리면 거절해요 — 어느 쪽도 아무것도 쓰지 않아요(TempHome 스냅샷이 같아요) · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(a_stale_digest_or_drifted_target_refuses_and_writes_nothing)'`
+- AC-31 (REQ-21): `improve-revert`가 영수증의 before 바이트로 적용의 역순으로 되돌려요. 적용 뒤 사람이 고친 파일은 `user_changed_since_apply`로 건너뛰고 나머지는 되돌려지며, created 파일은 다시 사라져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(revert_restores_receipt_bytes_and_skips_a_human_edited_file)'`
+- AC-32 (REQ-22): 한도가 N에서 통과하고 N+1에서 거절돼요: 같은 날 두 번째 round, round의 네 번째 제안, 제안의 네 번째 항목과 21번째 더해진 줄, 같은 파일의 7일 안 두 번째 변경(되돌리기는 제외), round의 25번째 재생. 적용된 새 항목은 `status: trial`로 시작해요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(rate_limits_hold_at_n_and_refuse_at_n_plus_one)'`
+- AC-33 (REQ-23): `CLAUDE.local.md`의 `moai-lessons` 관리 블록 안의 줄만 바뀌고 블록 밖의 바이트는 그대로예요. 블록 밖이 사람에게서 달라진 파일은 `conflict`로 거절해요(아무것도 안 씀). `src/agents.rs`는 `moai-lessons` 블록을 '한 번 만들고 고치지 않음' 규칙의 이름 올린 유일 예외로 가져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(the_managed_block_is_the_only_changed_region_and_a_human_edit_conflicts)' ; cargo nextest run --locked --offline --lib -E 'test(the_moai_lessons_block_is_the_named_exception)'`
+- AC-34 (REQ-19, REQ-22): `skills/moai/workflows/improve.md`와 routes.json의 IMPROVE 루트가 함께 오고 워크플로가 부르는 명령(`improve-plan`, `improve-eval`, `improve-apply`, `improve-revert`)이 실제로 존재하는지 스캔이 확인해요. 두 새 명령은 파일-op라서 연산 문서 조각·help 행·골든을 가져요 · verify: `cargo nextest run --locked --offline --test improve_apply_cli -E 'test(the_workflow_names_commands_that_exist)' ; cargo nextest run --locked --offline --bin moai operations_doc_matches_code help_table_names_every_command_once every_command_has_examples ; cargo nextest run --locked --offline --test next_flow_skill_scan --test source_manifest_facts`
 
 ### 조각과 카드의 경계
 
@@ -371,3 +377,33 @@ Acceptance lines AC-1…AC-9 exist for REQ-1…REQ-11, the requirements of slice
 | 후에도 실패한 회귀 케이스를 통과로 봄 | `nothing_judged_or_a_case_still_failing_is_never_accepted` | 100 |
 
 S3 의 알려진 한계: 실행 결과의 재생(모델 실행)은 이 조각의 범위가 아니라서 `not_run` 이에요(S4 의 워크플로 몫). 비UTF-8 파일 이름 케이스는 macOS 에서 만들 수 없어 테스트가 없어요. Windows·Linux 는 `not_run`(CLI 테스트가 unix 전용이에요).
+
+### 개정 5(조각 S4)의 결과
+
+개정 4 가 더한 REQ-19~REQ-23 과 AC-29~AC-34 를 구현한 결과예요(2026-12-02 기록). 브랜치는 `spec/self-improvement-loop-20261121-apply` 이고 경계 표의 쓰는 곳을 그대로 따랐어요: 새 `src/ops/improve_apply.rs`·`src/ops/improve_revert.rs`, `skills/moai/workflows/improve.md` 와 IMPROVE 루트, `src/agents.rs` 의 `moai-lessons` 예외, 연산 문서 조각 둘.
+
+단계: RED 커밋 `e279599a0f`(테스트 여섯 개 모두 예상된 RED — 명령이 아직 없어요. 이 브랜치 이름에서는 `moai tdd` 의 RED 기록이 만들어지지 않았고 거절은 노트 12329 에 기록했어요. 그래서 레인이 RED-먼저 규칙을 손으로 지켰고 테스트는 GREEN 까지 그대로 얼려 두었어요), GREEN 커밋 `70015a4c13`(`src/ops/improve_apply.rs`·`src/ops/improve_revert.rs`, `src/ops/improve_plan.rs` 의 공개를 넓혀 `improve_plan::merge` 등을 함께 씀, `src/agents.rs` 예외; 여섯 중 다섯이 통과했고 워크플로 스캔은 연결을 기다렸어요), 연결 커밋 `476102d331`(워크플로 `skills/moai/workflows/improve.md` 가 루프의 네 명령을 이름 부르고, routes.json 의 IMPROVE 루트와 SKILL.md 의 루트 낱말, 루트 숨김 Diagnose help 행 둘과 예시, 연산 문서 조각 둘, `reads-improve-workflow` 스캔 등록, 소스 매니페스트 origin — 라우트 수 검사는 열 개를 세고, 이 커밋 뒤 워크플로 스캔이 통과했어요), 레지스트리·골든 커밋 `8650a14160`(도움말 골든에 두 행을 반영하고 스캔 등록을 네 reader 규칙 파일을 모두 이름 부르는 정렬된 `test_targets` 모양으로 마무리 — 평범한 `--test` 셋은 거절된 모양이었어요), 보안 수리 커밋 `d8edf27457`(커밋 리뷰의 다섯 finding: 저장된 계획마다 계획 쪽 게이트를 다시 돌리고 다시 계산한 plan digest 가 미리본 항목들을 묶음, 재생 면제는 제안 단위이고 로그 줄의 `kind` 가 `apply` 일 때만, apply-log 줄은 대상 게시 직후에 남기고 ledger 줄은 마지막에, 더해진 줄 수는 대상 실측으로 세고 계획의 `new_lines` 는 일관성 검사로 격하, 대상 철자의 정규형(`./`·`//`·끝 `/` 없음) 강제), 핀 고정 커밋 `093e95c6a5`(REQ-23 핀의 count-2 가 테스트 자신의 필터 줄에도 맞아 뮤턴트가 살아남았어요 — 핀을 `src/agents.rs` 의 규칙 문장과 그 뒤 예외 문장 자체에 고정한 뒤 같은 뮤턴트를 다시 걸어 exit 100 이었어요), 개정 5 커밋 `723f535c85`(AC-34 verify 를 고쳤어요: `moai-cli` → `moai` 로 바꾸고 빠진 두 번째 `--test` 를 더함. verify 명령은 승인 digest 가 덮는 밖이라 개정 4 승인이 그대로 유효하고, 적힌 그대로의 명령 거절 두 번과 고친 명령의 통과를 모두 기록했어요).
+
+count 는 그 AC 의 verify 명령을 모두 합친 통과 테스트 수예요.
+
+- AC-29: met, 1
+- AC-30: met, 1
+- AC-31: met, 1
+- AC-32: met, 1
+- AC-33: met, 2
+- AC-34: met, 92
+
+- 전체 파일 실행(최종 상태): `cargo nextest run --locked --offline --no-fail-fast --test improve_apply_cli --test improve_plan_cli --test improve_note_cli --test improve_eval_cli --test improve_signals_cli --test next_flow_skill_scan --test source_manifest_facts --test repo_scans_table --test help_layout --test skill_entry_order --bin moai operations_doc_matches_code help_table_names_every_command_once every_command_has_examples`. 첫 시도는 뒤에 붙은 위치 인자 필터가 고른 대상을 테스트 3개로 좁혔어요(명령 모양 실수라 나눠서 고쳤어요). 고친 실행에서 `--test` 열 대상은 201개 중 200 통과·1 실패였고 그 실패는 `repo_scans_table` 의 규칙 모양 테스트로, 네 reader 규칙 파일을 모두 이름 부르자 통과했어요. 그 뒤 네 스위트 128개가 모두 통과했어요. AC-29~AC-33 의 이름 붙은 테스트는 그 실행 안에서 모두 PASS 였어요.
+- AC-29: `apply_needs_digest_permission_and_pick_and_writes_the_ledger_line` — 세 입력 게이트는 파일을 읽기 전에 보고, `improve.apply` 영수증(before 바이트)과 `improve/ledger.jsonl` 의 결정 기록 줄을 남겨요.
+- AC-30: `a_stale_digest_or_drifted_target_refuses_and_writes_nothing` — 낡은 digest 와 드리프트(등급 A `stale_plan`, 등급 B `conflict`), 권한 거절 모두 아무것도 쓰지 않아요(TempHome 스냅샷이 같아요).
+- AC-31: `revert_restores_receipt_bytes_and_skips_a_human_edited_file` — `apply::recover` 가 역순으로 되돌리고, 사람이 고친 파일은 `user_changed_since_apply` 로 건너뛰며, created 파일은 다시 사라져요.
+- AC-32: `rate_limits_hold_at_n_and_refuse_at_n_plus_one` — 하루 한 round, round 의 제안 3, 제안의 항목 3, 더한 줄 20, 같은 파일 7일, 재생 하루 24 에서 N 은 통과하고 N+1 은 거절이고, 적용된 새 항목은 `status: trial` 로 시작해요.
+- AC-33: `the_managed_block_is_the_only_changed_region_and_a_human_edit_conflicts` 와 lib 다리 `cargo nextest run --locked --offline --lib -E 'test(the_moai_lessons_block_is_the_named_exception)'`(PASS) — 핀은 `src/agents.rs` 의 규칙 문장과 그 뒤 예외 문장 자체에 고정돼요.
+- AC-34: 고친 verify 의 세 명령이 모두 exit 0 이에요 — `the_workflow_names_commands_that_exist` 1개, `--bin moai` 위치 필터 3개(`operations_doc_matches_code`·`help_table_names_every_command_once`·`every_command_has_examples`), `next_flow_skill_scan`·`source_manifest_facts` 88개(1+3+88=92). 적힌 그대로의 개정 4 명령은 두 번 실패했어요(`moai-cli` 이름이라 cargo 101, `--test` 하나가 빠져 nextest exit 4 빈 필터).
+- 가드 뮤턴트(헤드 `8650a14160` 의 슬롯 실행): exit 100 열둘 — `--picked` 게이트 제거, 권한 게이트 제거, 결정 기록 줄의 `decider` 필드 누락, plan-digest 비교 생략, `old_sha256` 드리프트 생략, `apply::recover` 없이 되돌리기를 조작, 하루 round 1→2, 제안 3→4, 항목 3→4, 더한 줄 20→21, 재생 한도 24→25, (핀 고정 뒤 다시 걸음) REQ-23 문서 문장에서 `moai-lessons` 제거 → lib 핀 exit 100.
+- 살아남은 뮤턴트(exit 0, 이유): `old_sha256` 드리프트 생략 — 병합 바이트의 `new_sha256` 검사가 같은 사례를 거절해요. 재계산 digest 생략 — 게이트 (b)(`--plan-digest` 가 첫 계획의 `plan_digest` 와 같은지)와 드리프트 검사가 AC-30 사례를 잡고, 고정 digest 가 내용과 어긋난 계획을 위조하는 테스트는 아직 없어요(후보 테스트). apply-log 줄의 `kind` 를 apply 에서 `reverted` 로 바꾸는 변이 — 새로 시작한 세계는 apply 가 방금 남긴 줄을 다시 읽지 않아요. 7일 규칙의 `>=`→`>` 뒤집기 — 픽스처가 6일과 8일 자리에만 서요. 등급 B 블록 밖 검사 제거 — 사람 편집을 드리프트 검사가 먼저 잡아요.
+- 설계상 걸지 않은 둘: `user_changed_since_apply` 건너뜀은 `apply::recover`(이 조각의 쓰기 범위 밖)에 살고, 워크플로 스캔은 코드 변이가 없어요.
+- `cargo fmt --all` exit 0, `cargo clippy --all-targets --offline --locked -- -D warnings` exit 0(최종 상태).
+- 카드 기준 1(pick 으로 막은 적용·영수증 바이트 그대로의 되돌리기·REQ-22 한도·digest 경계를 테스트로 증명)은 AC-29~AC-34 의 증거가 함께 맡아요.
+
+- 확인하지 않은 것: 실제 claude 세션을 통한 워크플로 재생, Windows·Linux(CLI 테스트가 unix 전용이에요), 등급 B 계획의 생산 명령(`improve-plan` 은 등급 B 를 아직 거절해요 — apply 쪽 처리로 이 조각은 계획 JSON 을 받고, 생산은 후속이에요), apply-log 재생 판정이 되돌리기 뒤 재적용을 어떻게 세는지의 장기 관찰.
