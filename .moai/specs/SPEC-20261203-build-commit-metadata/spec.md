@@ -114,6 +114,8 @@ C-697 감사(에이런, 노트 12407)에서 나온 것: 지금 빌드는 자기�
 설계와 다른 점과 남은 것이에요.
 
 - SPEC Scope 의 초안이 놓친 두 경로를 작업 중 발견해 카드 스코프를 같은 generation 에서 두 번 넓혔어요(사유 기록): src/update/extra_skill.rs 의 HostReceipt 네 번째 작성지와 tests/install_cli.rs 의 자명세 구성·schema 2 판정이요.
+- 이 Result 커밋 뒤에 저장소 게임 세 개가 이 카드의 변경을 잡았고 각각 수리했어요: git_env_scrub 은 build_commit.rs 의 git 자식 두 곳에 scrub 호출을 요구해 국소 사본을 넣었어요(lib 의 identity 헬퍼는 build.rs path-include 가 안 되는 구조라 사본 이유를 코드 주석으로 남겼어요). github_workflow_rules 는 ci.yml env 블록의 배열(MOAI_BUILD_NUMBER 바로 다음 steps:)을 핀으로 잡아 from 스니펫에 새 내보내기 줄을 반영했어요. test_tables 는 시험 파일 등록을 요구해 repo_scans_table 에 EXEMPT·FILE_READ_EXEMPT 행을 더하고 reads-workflow-ci-steps 스캔에 시험을 rule·target·check 으로 넣었어요(tools/repo_scans.json 은 공유 파일이라 line-lease 로 썼어요). 스코프는 모두 다섯 번 넓어졌고 각 card.scope 이벤트에 사유가 남아요.
+- 커밋 총계는 여덟 개예요: SPEC 초안, 승인 기록, RED, GREEN, Result, scans 등록, scrub 사본, ci 핀 갱신.
 - 네 HostReceipt 작성지 중 apply 경로 하나는 AC-2 가 끝까지 검사하고, 나머지 셋(version-only 갱신, backup-then-replace, extra-skill)은 같은 한 줄 할당으로 grep 확인만 돼요. 이 셋의 필드 누락을 잡는 전용 시험은 없어요.
 - 워크트리 증분 재빌드의 커밋 값 지연 한계(Risks)는 그대로예요. build.rs 는 .git/HEAD 를 감시하는데 링크드 워크트리에는 그 경로가 없고, cargo 가 경고 없이 무시하는 걸 이 워크트리에서 관찰했어요.
 - Windows 실행은 이 세션에서 not_run 이에요. 워크플로 편집은 파일에 남았고 실행은 이 SPEC 이 하지 않아요.
