@@ -2,7 +2,7 @@
 id: SPEC-20261203-land-installed-stale
 title: "card land은 훅·가드 변경이 설치본보다 새로우면 installed_stale로 알리고, ledger 목록은 체크아웃에서 읽어요"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-03
 branch: card/land-installed-stale-20261203
 approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12505: 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 질문은 ① 훅이나 가드를 고친 head를 랜딩할 때 설치본이 오래됐으면 installed_stale로 알리고 자동 설치는 하지 않는 것, ② check affected의 ledger 단계가 체크아웃의 src/check_fast.rs에서 목록을 읽고 읽지 못하면 상수로 물러나는 것을 담았어요. 승인 대상 digest는 작성자가 spec show로 확인한 이 개정 1의 값이에요.", digest: "sha256:f004a5001e72035f872c969be047d0159db5dca6de8e5fcd5c08d59011856194"}
@@ -41,9 +41,9 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12505: 사용�
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2): 임시 저장소에서 훅 경로(`src/hooks.rs` 아래)를 고친 head를 랜딩하고 설치 링크를 더 오래된 버전 폴더로 고정하면, land 답이 `installed_stale`(설치 버전과 실행 빌드 이름 포함)을 가져요. 이 테스트는 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(land_installed_stale::a_hook_or_guard_landing_names_the_stale_install)'`
-- AC-2 (REQ-3, REQ-4): 같은 자리에서 훅 경로를 고치지 않은 head를 랜딩하거나 설치 링크가 실행 빌드와 같으면 답에 `installed_stale` 필드가 없어요. 고치기 전에도 통과해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(a_landing_without_the_hook_paths_or_a_fresh_install_carries_no_field)'`
-- AC-3 (REQ-5): ledger 단계가 목록을 체크아웃의 `src/check_fast.rs` 텍스트에서 푸는 단위 시험이 통과해요 — 텍스트의 `Entry::Target` 이름 목록이 상수와 같고, 텍스트에서 이름을 지우면 그 이름이 missing이 되지 않아요 · verify: `cargo nextest run --locked --offline --bin moai -E 'test(the_ledger_names_come_from_the_tree_text)'`
+- AC-1 (REQ-1, REQ-2): 임시 저장소에서 훅 경로(`src/hooks.rs` 아래)를 고친 head를 랜딩하고 설치 링크를 더 오래된 버전 폴더로 고정하면, land 답이 `installed_stale`(설치 버전과 실행 빌드 이름 포함)을 가져요. 이 테스트는 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(land_installed_stale_cli::a_hook_or_guard_landing_names_the_stale_install)'`
+- AC-2 (REQ-3, REQ-4): 같은 자리에서 훅 경로를 고치지 않은 head를 랜딩하거나 설치 링크가 실행 빌드와 같으면 답에 `installed_stale` 필드가 없어요. 고치기 전에도 통과해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(land_installed_stale_cli::a_landing_without_the_hook_paths_or_a_fresh_install_carries_no_field)'`
+- AC-3 (REQ-5): ledger 단계가 목록을 체크아웃의 `src/check_fast.rs` 텍스트에서 푸는 단위 시험이 통과해요 — 텍스트의 `Entry::Target` 이름 목록이 상수와 같고, 텍스트에서 이름을 지우면 그 이름이 missing이 되지 않아요 · verify: `cargo nextest run --locked --offline --lib -E 'test(check_fast::tests::the_ledger_names_come_from_the_tree_text)'`
 - AC-4 (REQ-6, REQ-7): `card land`의 기존 거절·답과 ledger 단계의 기존 동작을 고정하는 기존 시험들이 통과해요 · verify: `cargo nextest run --locked --offline --test card --test check_fast_cli`
 - AC-5 (REQ-1..REQ-7): 카드 영수증이 최종 head에서 통과해요 · verify: `moai check affected --card <base>..HEAD`
 

@@ -105,12 +105,7 @@ fn envelope(out: &Output) -> Value {
 
 /// The `result` of a successful command.
 fn result(out: &Output) -> Value {
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        said(out)
-    );
+    assert_eq!(out.status.code(), Some(0), "{}", said(out));
     let v = envelope(out);
     assert_eq!(v["ok"], json!(true), "{v}");
     v["result"].clone()
@@ -307,8 +302,9 @@ impl World {
         )
     }
 
-    /// `card land` of the join of `head` onto `tip` by the leader: the exit code and the answer.
-    fn land(&self, card: &str, tip: &str, head: &str) -> (Option<i32>, Value, Output) {
+    /// `card land` of the join of `head` onto `tip` by the leader: the exit code, the answer,
+    /// the output and the candidate the call was given.
+    fn land(&self, card: &str, tip: &str, head: &str) -> (Option<i32>, Value, Output, String) {
         let candidate = self.join(tip, head);
         let out = self.card(
             Some(S_LEAD),
@@ -319,11 +315,7 @@ impl World {
         } else {
             envelope(&out)
         };
-        (
-            out.status.code(),
-            parsed,
-            out,
-        )
+        (out.status.code(), parsed, out, candidate)
     }
 
     /// The execution link under this world's HOME pointing at `version`: a regular file in
@@ -356,7 +348,7 @@ fn a_hook_or_guard_landing_names_the_stale_install() {
     let card = w.review_card("apps/hook/");
     let head = w.lane("src/hooks.rs", "pub fn guard() {}\n");
     w.pass(&card, &head, 2);
-    let (code, v, out) = w.land(&card, &w.c0, &head);
+    let (code, v, out, candidate) = w.land(&card, &w.c0, &head);
     assert_eq!(code, Some(0), "{}", said(&out));
     assert_eq!(v["ok"], json!(true), "{v}");
     let stale = &v["result"]["installed_stale"];
@@ -369,7 +361,7 @@ fn a_hook_or_guard_landing_names_the_stale_install() {
         1,
         "the field appears once in the whole answer: {v}"
     );
-    assert_eq!(w.integ(), head, "the branch moved to the head");
+    assert_eq!(w.integ(), candidate, "the branch moved to the candidate");
 }
 
 /// AC-2 (REQ-3, REQ-4): a landing without a hook or guard path carries no field whatever the
@@ -387,7 +379,7 @@ fn a_landing_without_the_hook_paths_or_a_fresh_install_carries_no_field() {
         let head = w.lane(path, "ok\n");
         let tier = if path.starts_with("src/") { 2 } else { 0 };
         w.pass(&card, &head, tier);
-        let (code, v, out) = w.land(&card, &w.c0, &head);
+        let (code, v, out, _candidate) = w.land(&card, &w.c0, &head);
         assert_eq!(code, Some(0), "{label}: {}", said(&out));
         assert!(
             v["result"].get("installed_stale").is_none(),
