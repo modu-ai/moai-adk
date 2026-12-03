@@ -692,6 +692,11 @@ pub struct HostReceipt {
     pub plan_digest: String,
     pub package_digest: String,
     pub package_version: String,
+    /// The commit this build came from (SPEC-20261203-build-commit-metadata REQ-5): the
+    /// same string `--version` shows. `None` for a build that could not name one. `default`
+    /// keeps receipts written before the field readable.
+    #[serde(default)]
+    pub build_commit: Option<String>,
     /// The previous receipt's `package_version` — the version this apply replaces
     /// (REQ-04C-06 recovery input, #2089). Absent on a first apply. `default` keeps
     /// pre-#2089 receipts readable.
@@ -941,6 +946,7 @@ fn record_version_only(
             plan_digest: plan_digest.to_string(),
             package_digest: package_digest.to_string(),
             package_version: target_version.to_string(),
+            build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
             version_before: Some(previous.package_version.clone()),
             top_skills_existed_before: fs::symlink_metadata(skills_parent(home, host)?).is_ok(),
             status: "committed".into(),
@@ -3661,6 +3667,7 @@ fn apply_update_in(
             plan_digest: plan_digest.to_string(),
             package_digest: staged.digest.clone(),
             package_version: fresh.target_version.clone(),
+            build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
             version_before: previous.as_ref().map(|p| p.package_version.clone()),
             top_skills_existed_before: top_skills_existed,
             status: "pending".into(),
@@ -4154,6 +4161,7 @@ fn run_backup_then_replace(
         plan_digest: plan_digest.to_string(),
         package_digest: staged.digest.clone(),
         package_version: plan.target_version.clone(),
+        build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version_before: previous.as_ref().map(|p| p.package_version.clone()),
         top_skills_existed_before: true,
         status: "pending".into(),

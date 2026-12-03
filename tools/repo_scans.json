@@ -3131,16 +3131,22 @@
       "id": "reads-workflow-ci-steps",
       "always": true,
       "tests": [
-        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/build_commit_cli.rs::the_ci_workflows_export_the_build_commit"
       ],
       "test_targets": [
+        "build_commit_cli",
         "repo_scans_table",
         "workflow_ci_steps"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test build_commit_cli the_ci_workflows_export_the_build_commit"
       ],
       "rules": [
         "tests/card/github_yaml_read.rs",
         "tests/repo_scans_table.rs",
-        "tests/workflow_ci_steps.rs"
+        "tests/workflow_ci_steps.rs",
+        "tests/build_commit_cli.rs"
       ],
       "scope": [
         {

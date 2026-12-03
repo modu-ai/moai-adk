@@ -146,6 +146,8 @@ jobs:
       # SPEC-20261117-headver-ci-number: HeadVer's build number is the run number on the
       # first attempt only; a re-run keeps run_number, so it builds unnumbered instead.
       MOAI_BUILD_NUMBER: ${{ github.run_attempt == '1' && github.run_number || '' }}
+      # SPEC-20261203-build-commit-metadata: the build records the commit it came from.
+      MOAI_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -496,6 +498,8 @@ jobs:
       # SPEC-20261117-headver-ci-number: HeadVer's build number is the run number on the
       # first attempt only; a re-run keeps run_number, so it builds unnumbered instead.
       MOAI_BUILD_NUMBER: ${{ github.run_attempt == '1' && github.run_number || '' }}
+      # SPEC-20261203-build-commit-metadata: the build records the commit it came from.
+      MOAI_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

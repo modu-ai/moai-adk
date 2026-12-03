@@ -123,6 +123,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "walks its TempDir project; reads the named update.md and routes.json",
     ),
     ("tests/worktree_report.rs", "read_dir of temporary worktrees"),
+    (
+        "tests/build_commit_cli.rs",
+        "read_dir of temporary homes' installation folders; CARGO_MANIFEST_DIR names only the workflows the reads-workflow-ci-steps scan covers and the skills/moai it spells is written into its temporary home",
+    ),
 ];
 
 /// What marks a Rust file as walking the tree: it names the repository root and uses one of these.
@@ -865,6 +869,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/worktree_place_cli.rs",
         &[".gitignore", "README.md"],
         "both are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+    ),
+    (
+        "tests/build_commit_cli.rs",
+        &["skills/moai"],
+        "writes the named skills/moai package into its temporary home (the world fixture); the checked-in package is never opened",
     ),
 ];
 
