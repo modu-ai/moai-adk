@@ -323,7 +323,7 @@ impl World {
     /// `execution_link_version` reads. Returns nothing; every candidate after the first is
     /// absent, so this one counts.
     fn install_link(&self, version: &str) {
-        let state = self.home.path().join(".moai");
+        let state = self.home.state_dir();
         let bin = state.join("versions").join(version).join("bin");
         fs::create_dir_all(&bin).unwrap();
         let exe = bin.join("moai");
