@@ -1561,6 +1561,25 @@
       "rejects": "a change to a file that tests/gitignore_block_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
     },
     {
+      "id": "text-pin-gitignore-launcher-auto-init",
+      "always": true,
+      "tests": [
+        "tests/launcher_auto_init.rs (all)"
+      ],
+      "test_targets": [
+        "launcher_auto_init"
+      ],
+      "rules": [
+        "tests/launcher_auto_init.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        }
+      ],
+      "rejects": "a change to .gitignore that tests/launcher_auto_init.rs reads as the repository's own text pin for the generated rule and did not re-run on the merge tree (SPEC-20261203-project-hooks-default)"
+    },
+    {
       "id": "include-str-go-state-classes-cli",
       "always": true,
       "tests": [

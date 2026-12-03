@@ -199,6 +199,26 @@ fn product_docs_have_no_retired_host_words() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// The shipped bundle packs, named one by one (no directory walk): the agent
+/// profiles and skill documents embedded into the binary by `build.rs`.
+const BUNDLE_PACKS: [&str; 5] = [
+    "templates/bundle-packs/.claude/agents/moai/manager-git.md",
+    "templates/bundle-packs/.claude/agents/moai/super-advisor.md",
+    "templates/bundle-packs/.claude/skills/moai-domain-html-report/SKILL.md",
+    "templates/bundle-packs/.claude/skills/moai-domain-html-report/references/artifact-contract.md",
+    "templates/bundle-packs/.claude/skills/moai-ref-cross-model-audit/SKILL.md",
+];
+
+/// The shipped bundle packs hold no retired host word.
+#[test]
+fn bundle_packs_have_no_retired_host_words() {
+    let mut found = Vec::new();
+    for rel in BUNDLE_PACKS {
+        found.extend(findings(rel, &read(rel), &[]));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 /// AC-7: the files that exist only for Codex or OMP are gone.
 #[test]
 fn codex_only_files_are_absent() {
