@@ -22,8 +22,9 @@
 //!
 //! Who may call it, what a run covers and when it gives up (SPEC revision 3):
 //!
-//! - the calling session must be the session of the live `leader` entry of the lane registry
-//!   ([`confirm_leader`]); `--by leader` alone is a word anyone can type;
+//! - the calling session must be the session of a live leader-mode entry of the lane registry
+//!   ([`confirm_leader`]; the entry's name is not read); `--by leader` alone is a word anyone can
+//!   type;
 //! - a wide run that passed on the last join leaves a summary line in its private worktree; a
 //!   full-selection PASS line of that join covers the scans the merge tree needs, so the heads land
 //!   in enforce mode without a scan receipt of their own ([`receipt_covers`]);
@@ -246,8 +247,9 @@ pub(super) fn short(sha: &str) -> &str {
 }
 
 /// The session confirms itself as the leader (SPEC D-12; the rule of `internal/loop.md`, "The
-/// confirmed leader"): the lane registry holds a live entry named `leader` in mode `leader`, and
-/// its `session` is the session that made this call. The name of a session, its folder or the word
+/// confirmed leader"): the lane registry holds a live entry in mode `leader`, and its `session`
+/// is the session that made this call — the entry's name is not read
+/// (SPEC-20261203-release-leader-name D-1). The name of a session, its folder or the word
 /// `--by leader` prove nothing; an unreadable registry is a refusal, never an answer of "yes".
 pub(crate) fn confirm_leader(project: &Path, session: Option<&str>, now: i64) -> Result<()> {
     leader_reason(project, session, now, "land-batch")
@@ -256,7 +258,9 @@ pub(crate) fn confirm_leader(project: &Path, session: Option<&str>, now: i64) ->
 /// The one leader gate of the card commands that move the integration branch for more than one
 /// card: [`confirm_leader`] for `land-batch` and `land-sync`. `what` is the command's name
 /// (`land-batch`, `land-sync`); it starts the refusal (`card <what> refused: ...`) and picks what
-/// only the leader may do there. The four causes and their words are the same for both.
+/// only the leader may do there. The gate binds mode, a live lease and the session, and reads no
+/// entry name (SPEC-20261203-release-leader-name D-1); the four causes and their words are the
+/// same for both.
 pub(super) fn leader_reason(
     project: &Path,
     session: Option<&str>,
@@ -278,11 +282,11 @@ pub(super) fn leader_reason(
         .map_err(|why| refused(format!("the lane registry cannot be read ({why})")))?;
     let live = entries
         .iter()
-        .find(|e| e.name == "leader" && e.mode.as_deref() == Some("leader") && e.lease_until > now);
+        .find(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now);
     match live {
         None => Err(refused(
-            "no live leader entry is registered: the leader window registers itself with \
-             `moai session-register . --name leader --mode leader` (`/moai leader`)"
+            "no live leader entry in mode `leader` for this session is registered: the leader \
+             window registers itself with `moai session-register . --mode leader` (`/moai leader`)"
                 .to_string(),
         )),
         Some(entry) if entry.session.as_deref() == Some(me) => Ok(()),
@@ -1014,9 +1018,9 @@ mod tests {
             call(ok.path(), Some(LANE)).unwrap_err(),
             format!("{prefix}this session is not the session of the registered leader entry{tail}")
         );
-        let none_live = "no live leader entry is registered: the leader window registers itself \
-                         with `moai session-register . --name leader --mode leader` \
-                         (`/moai leader`)";
+        let none_live = "no live leader entry in mode `leader` for this session is registered: \
+                         the leader window registers itself with \
+                         `moai session-register . --mode leader` (`/moai leader`)";
         let nobody = registry(&[]);
         assert_eq!(
             call(nobody.path(), Some(ME)).unwrap_err(),
