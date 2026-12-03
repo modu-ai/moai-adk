@@ -23,9 +23,27 @@ pub(super) fn ok(v: &Value) -> bool {
     r.is_null() || r["state"].as_str() == Some("committed")
 }
 
+/// The project a report candidate belongs to (REQ-8): the item's `project` when the plan
+/// names one, else the first path segment under the reports folder. `None` for a file
+/// directly in the folder and for every other kind.
+fn item_project(i: &Value) -> Option<String> {
+    if let Some(p) = i["project"].as_str().filter(|p| !p.is_empty()) {
+        return Some(p.to_string());
+    }
+    let path = i["path"].as_str()?;
+    let mut parts = path.split('/');
+    if parts.next() != Some("reports") {
+        return None;
+    }
+    let project = parts.next().filter(|p| !p.is_empty())?;
+    parts.next()?;
+    Some(project.to_string())
+}
+
 /// The check row (REQ-12): what can be picked to archive and to delete, what is held and what is
-/// kept, each item counted once. Information only: its mark never counts as an open row, and the
-/// all-up-to-date screen shows it too.
+/// kept, each item counted once. The row names the scope the plan measures (REQ-7, D-6).
+/// Information only: its mark never counts as an open row, and the all-up-to-date screen shows
+/// it too.
 pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
     let (mut archive, mut delete, mut held, mut kept) = (0, 0, 0, 0);
     for i in items(pending(v)?) {
@@ -36,16 +54,21 @@ pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
             _ => delete += 1,
         }
     }
+    let scope = if lang == Lang::Ko {
+        "~/.moai (모든 프로젝트)"
+    } else {
+        "~/.moai (all projects)"
+    };
     let text = if lang == Lang::Ko {
         format!(
-            "보관 {} · 삭제 {} · 보류 {} · 유지 {}",
+            "{scope}: 보관 {} · 삭제 {} · 보류 {} · 유지 {}",
             count(lang, archive),
             count(lang, delete),
             count(lang, held),
             count(lang, kept)
         )
     } else {
-        format!("{archive} to archive · {delete} to delete · {held} held · {kept} kept")
+        format!("{scope}: {archive} to archive · {delete} to delete · {held} held · {kept} kept")
     };
     Some(row(Mark::Skip, "tidy".into(), text))
 }
@@ -78,6 +101,15 @@ impl Out<'_> {
                 visible(i["action"].as_str().unwrap_or("")),
                 i["bytes"].as_u64().unwrap_or(0)
             );
+            // REQ-8: the candidate's row names the project its file belongs to.
+            if let Some(project) = item_project(i) {
+                let label = if ko {
+                    format!(" · 프로젝트 {project}")
+                } else {
+                    format!(" · project {project}")
+                };
+                line.push_str(&label);
+            }
             if i["held"].is_string() {
                 line.push_str(if ko {
                     " · 24시간 안에 바뀜"

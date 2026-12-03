@@ -569,7 +569,12 @@ pub(super) fn consumer_folder(dir: &Path, default: &Folder) -> Folder {
         let t = theirs.as_ref()?;
         let mut p = t.clone();
         match &why {
-            None if t.action != "conflict" => {
+            // A file the run would write, or one already current, is the one planned in the
+            // default folder: the profile reads it through the link and no second copy is
+            // written. A conflict and a held file keep their state (D-3), so the screen folds
+            // the conflict into the default row and shows a held file as held, never as fine
+            // through a link.
+            None if t.action == "unchanged" || is_write(&t.action) => {
                 p.action = "linked".into();
                 p.detail = Some(format!(
                     "reached through a link: the file is the one planned for {}; no second copy",

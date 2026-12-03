@@ -695,7 +695,9 @@ fn the_preview_shows_routing_appends_and_blocked_style_targets() {
         flat_text.contains("blocked: is a symlink; refusing"),
         "{text}"
     );
-    assert!(text.contains("Nothing left to apply"), "{text}");
+    // SPEC-20261203-update-screen-cleanup D-4: the closing wording says nothing was applied
+    // and counts the open rows, where the old wording said nothing was left to apply.
+    assert!(text.contains("Nothing was applied in this run"), "{text}");
     let name = path.rsplit('/').next().unwrap();
     assert!(flat_text.contains(name), "{text}");
 }
@@ -867,7 +869,9 @@ fn routing_preview(default_action: &str, with_profile: bool) -> Value {
     v
 }
 
-/// The routing line of a preview (wide enough not to wrap) and the marks before its first file name.
+/// The routing line of a preview (wide enough not to wrap) and its mark. The mark is the line's
+/// first token: SPEC-20261203-update-screen-cleanup names conflict rows by the file's path, so
+/// the text before the file name is no longer the mark alone.
 fn routing_line(p: &Value, lang: Lang) -> (String, String) {
     let q = question(p, &view(lang, Look::Ascii, 400, None)).replace('\u{a0}', " ");
     let line = q
@@ -875,13 +879,18 @@ fn routing_line(p: &Value, lang: Lang) -> (String, String) {
         .find(|l| l.contains("moai.md"))
         .unwrap_or_else(|| panic!("no routing line: {q}"))
         .to_string();
-    let mark = line.split("moai.md").next().unwrap().to_string();
+    let mark = line
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string();
     (line, mark)
 }
 
-/// SPEC-20261127-update-linked-profile-display AC-1 (REQ-1, REQ-2): a profile's `linked` routing
-/// row is the default row's entry with a note, so one file is not two; when the default row is a
-/// conflict the profile row shows the default row's mark and word and no note.
+/// SPEC-20261127-update-linked-profile-display AC-1 (REQ-1, REQ-2), the conflict case revised by
+/// SPEC-20261203-update-screen-cleanup (D-2): a profile's `linked` routing row is the default
+/// row's entry with a note while that row is `Ok`; when the default row is a conflict the
+/// profile row folds into the one conflict row and no note is shown.
 #[test]
 fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
     for (lang, up_to_date, note, conflict) in [
@@ -913,7 +922,9 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
             "{lang:?}: {line}"
         );
         assert_eq!(mark, alone_mark, "{lang:?}: {line} / {alone}");
-        assert_eq!(line.matches("moai.md").count(), 2, "{lang:?}: {line}");
+        // SPEC-20261203-update-screen-cleanup D-2: a default file in conflict is named on one
+        // row; the linked profile folds into it instead of repeating the conflict per profile.
+        assert_eq!(line.matches("moai.md").count(), 1, "{lang:?}: {line}");
     }
 }
 
@@ -1114,7 +1125,7 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
         "flow": null
     }]);
     p["agents"]["hosts"] = serde_json::json!([{
-        "host": "claude",
+        "host": "claude", "preflight": "ok", "blocked_reason": null,
         "files": [
             {"file": "moai-update.md", "action": "conflict"},
             {"file": "moai-audit.md", "action": "unchanged"},
@@ -1139,11 +1150,11 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
         );
         let agents = q
             .lines()
-            .find(|l| l.contains("moai-update.md"))
+            .find(|l| l.contains("moai-update.md") && l.contains(conflict))
             .unwrap_or_else(|| panic!("{lang:?}: the agents conflict row names no file: {q}"));
         assert!(
             agents.contains(resolve),
-            "{lang:?}: the agents row names a next action: {agents}"
+            "{lang:?}: the agents row names a next action: {q}"
         );
     }
 }
@@ -1166,8 +1177,8 @@ fn the_closing_wording_counts_open_rows_and_names_no_em_dash() {
     for (lang, applied, count_phrase, resolve) in [
         (
             Lang::En,
-            "Nothing was applied this run",
-            "2 rows still need a person",
+            "Nothing was applied in this run",
+            "2 rows need you",
             "resolve",
         ),
         (
