@@ -79,6 +79,36 @@ bypass 세션에서는 아무도 확인에 답하지 않으므로 tool-preflight
 | D-3 | 기본 브랜치(main) 커밋 보호는 유지예요 — 통합 브랜치가 NeXT여도 변하지 않아요. | 결함 4 의 판단: 보호를 푸는 것은 사용자 결정 사항이라 이 SPEC은 유지로 기록하고 승인으로 확정해요. | 개정 |
 | D-4 | 조사 출처: src/hook_engine.rs:640-681(bypass 분기·deny), src/hook_bash_boundary.rs:68(git-state 문구)과 분류 지점들, skills/moai/workflows/project.md 8·9단계, 카드 본문의 재현표. 읽은 시각 2026-12-03. | Research first 원칙. | 개정 |
 
+## Result
+
+구현 커밋은 RED `66cbc2770ffa0763003deb1ef4ef56cde57f869b`(시험 넷), GREEN `a42d95238f647887942b2b6d1dbcf566bd574861`(셋업 허용 + 문구 갱신)이고 고치지 않은 베이스는 `f06c937c2e5809c0e37cba579a8b44d3c280b006`(승인 기록 커밋)이에요. RED 둘은 각자 명시된 전제에서 실패했어요: 초기 셋업의 브랜치 생성이 git-state·protected-ref 거절(3472), git-state 문구에 git -C 힌트(3572). 보존 둘은 베이스에서 통과했어요.
+
+검증 기록이에요. AC-1 의 verify 명령은 exit 0, `1 test run: 1 passed`(플립)이고, AC-2·AC-3 의 verify 명령은 exit 0, `2 tests run: 2 passed`(보존)이고, AC-4 의 verify 명령은 exit 0, `1 test run: 1 passed`(플립)이고, AC-5 의 verify 명령(--test hook_bash_boundary_cli 전체)은 exit 0, `42 tests run: 42 passed` 이에요. cargo fmt --all 과 cargo clippy --offline --locked --all-targets -- -D warnings 은 exit 0 이에요(한 번의 clippy::question_mark 지적은 lint 자체 제안으로 수리하고 최종 바이트에서 전부 재실행했어요).
+
+새 가드 시험 넷의 뮤턴트예요.
+
+- guard-mutant: the_setup_allowance_admits_branch_creation_in_bypass | the setup_creation_allowed gate replaced with an unconditional true (every bypass boundary deny suppressed) | exit 100
+- guard-mutant: the_setup_allowance_keeps_every_other_refusal | the pure_creation_branch catch-all replaced to accept any git command shape | exit 100
+- guard-mutant: the_allowance_needs_the_setup_state_and_bypass | the integration-record proof removed (false && recorded_branch) | exit 100
+- guard-mutant: the_git_state_wording_names_no_denied_alternative | the GitState wording reverted to the old git -C text | exit 100
+
+첫 뮤턴트의 첫 형태는 중괄호 하나를 남겨 컴파일 실패(TOOL_FAILURE)였고, 컴파일되는 형태로 수리해 exit 100 을 관찰했어요. 뮤턴트는 매번 실행 뒤 git restore 로 되돌렸고 git status --short 로 트리를 확인했어요.
+
+위험 경로 실측이에요. 네 시험이 임시 디렉터리의 실제 저장소와 실제 바이너리(moai hook-dispatch --host claude --event tool-preflight 경로)에서 돌아요: 판정만 관찰하고 어떤 재현 명령도 실행하지 않아요. 실제 HOME·원장·세션 원장은 만지지 않았어요.
+
+설계와 다른 점과 남은 것이에요.
+
+- AC-2 의 한 행은 베이스에서 다른 가드의 문장으로 거절돼요: `git branch -D main` 은 bypass 경계 앞의 mode 무관 강제 삭제 가드(src/hook_guards.rs 의 BRANCH_DELETE)가 먼저 거절해요. 시험은 그 실제 문장을 핀으로 옮기고, 경계 수준의 protected-ref 삭제는 NeXT 이름으로 고정했어요(단언 약화 없음).
+- git-state 문구의 옛 문장을 핀하던 시험은 없었어요(grep으로 출처 줄 하나만 확인) — 문구 갱신은 무충돌이었어요.
+- 셋업 증명의 git 질의 한 번은 거절일 때만 실행돼요(구현 주석에 비용 기록).
+- Windows 는 이 세션에서 not_run 이에요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met
+
 ## Interview
 
 - Q1: bypass preflight가 /moai project 8·9단계를 막는 결함을 어떻게 다룰까요? → A: 가드 코드(src/hook*)라 tier 2, SPEC 초안부터. 2026-12-03 리더 배차(C-713).
