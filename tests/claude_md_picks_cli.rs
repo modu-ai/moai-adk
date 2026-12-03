@@ -852,10 +852,17 @@ fn settled_project_with_the_copied_text_is_offered_only_remove_originals() {
     assert!(originals
         .iter()
         .all(|o| o["verdict"] == "found" && o["sha256"].as_str().unwrap().starts_with("sha256:")));
-    // The update reads as up to date once its other steps ran: the pick is optional.
+    // The update reads as up to date once its other steps ran: the pick is optional. The
+    // hooks step of a project with no set and no record reads ready and installs on apply,
+    // like the settings step above it (SPEC-20261203-project-hooks-default REQ-6, REQ-7).
     let settings = step(&fx.update_plan(), "claude-settings").clone();
     if settings["state"] == "ready" {
         let out = fx.run_printed(&settings);
+        assert_eq!(out["ok"], json!(true), "{out}");
+    }
+    let hooks = step(&fx.update_plan(), "hooks").clone();
+    if hooks["state"] == "ready" {
+        let out = fx.run_printed(&hooks);
         assert_eq!(out["ok"], json!(true), "{out}");
     }
     let plan = fx.update_plan();

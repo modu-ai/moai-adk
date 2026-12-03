@@ -1441,9 +1441,11 @@ fn hooks_step(root: &Path, shown: &str, claude: bool) -> Result<Step> {
 /// SPEC-20261119-hooks-followups: with `claude` in the profile's hosts the plan is made in every
 /// case (no record, no move either), and the words of the step say what the file holds: a
 /// `hooks` key that is not the MoAI set is never "current" (N3), and an unreadable record names
-/// its file and the next step (N5). Without a move and without a record the step still offers
-/// nothing (the rule above, leader decision B on N1): it stays `unchanged` and its reason names
-/// the gap and the command to run by hand, `preview.configured` reading as `hooks-status` does.
+/// its file and the next step (N5). Without a move and without a record the step is `ready` and
+/// its apply installs the MoAI hook set — the flip hooks-followups D-2's own Undo cell announced,
+/// decided for a project default install (SPEC-20261203-project-hooks-default); the status line
+/// half installs through the settings step above it, `preview.configured` reads as `hooks-status`
+/// does.
 fn hooks_after_settings_move(
     root: &Path,
     shown: &str,
@@ -1477,12 +1479,11 @@ fn hooks_after_settings_move(
         Some("create" | "update") => {
             preview["configured"] = json!(hook_status_configured(root));
             (
-                "unchanged",
+                "ready",
                 format!(
                     "no MoAI hook set is installed in .claude/settings.json (hooks-plan reads \
-                     {}); this step prints no command here, to install it run `moai hooks-plan \
-                     {shown} --host claude`, then `moai hooks-apply {shown} --host claude` with \
-                     its plan_digest",
+                     {}); the step's apply installs the MoAI hook set, and the settings step \
+                     above it installs the status line",
                     plan["action"].as_str().unwrap_or("update")
                 ),
             )
