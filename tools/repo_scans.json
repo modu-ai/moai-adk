@@ -2360,7 +2360,8 @@
       "id": "reads-skills",
       "always": true,
       "tests": [
-        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/home_routing_rules.rs::a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan"
       ],
       "test_targets": [
         "agent_defs_package",
@@ -2395,6 +2396,7 @@
         "go_local_reference_cli",
         "home_retire_cli",
         "home_routing_cli",
+        "home_routing_rules",
         "home_style_cli",
         "home_style_ownership_cli",
         "home_write_cli",
@@ -2479,7 +2481,8 @@
         "worktree_place_cli"
       ],
       "checks": [
-        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::"
+        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
+        "cargo test --offline --locked --test home_routing_rules a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan"
       ],
       "rules": [
         "tests/agent_defs_package.rs",
@@ -2602,7 +2605,8 @@
         "tests/project_harness_namespace.rs",
         "tests/worktree_place_cli.rs",
         "tests/repo_scans_table.rs",
-        "tests/claude_code_cli.rs"
+        "tests/claude_code_cli.rs",
+        "tests/home_routing_rules.rs"
       ],
       "scope": [
         {
