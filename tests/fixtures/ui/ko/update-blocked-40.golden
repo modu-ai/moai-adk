@@ -8,7 +8,7 @@
     막힘: SKILL.md was changed by hand
     since the last update
   ✓ 에이전트
-    claude 5 — 최신 5개
+    claude 5 · 최신 5개
   ✓ 라우팅
     CLAUDE.md 최신
   ✓ 출력 스타일
@@ -18,6 +18,5 @@
   – hooks
     건너뜀: 이 프로젝트에 MoAI hook 없음
 
-✗ 적용할 것이 더 없어요 — 나머지는
-  최신이에요
-  아직 열린 줄: 스킬 claude
+✗ 이번 실행에서 적용할 것은 없어요.
+  1개는 직접 처리해야 해요:

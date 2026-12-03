@@ -832,8 +832,10 @@ fn screen_facts_ac3_the_adopted_files_are_counted() {
 }
 
 /// A plan with nothing to write never says everything is up to date above an open conflict, a
-/// skipped line or a blocked host; it says nothing is left to apply, that the rest is up to date
-/// and which rows are still open. With no open row the screen keeps its single line.
+/// held line or a blocked host; the closing wording says nothing was applied this run and counts
+/// the rows that need a person, and the open rows are listed below it
+/// (SPEC-20261203-update-screen-cleanup D-4, revising the wording this test pinned). With no
+/// open row the screen keeps its single line.
 #[test]
 fn screen_facts_ac4_the_headline_follows_the_rows() {
     let conflicts = || {
@@ -849,9 +851,9 @@ fn screen_facts_ac4_the_headline_follows_the_rows() {
         v
     };
     for (name, v, open) in [
-        ("conflict", conflicts(), "skills claude"),
-        ("skipped", skipped(), "routing"),
-        ("blocked", fixture("preview-blocked"), "skills claude"),
+        ("conflict", conflicts(), "2 conflict"),
+        ("skipped", skipped(), "held"),
+        ("blocked", fixture("preview-blocked"), "blocked"),
     ] {
         let out = screen(&v, Asked::NotAsked, &view(Lang::En));
         assert!(!out.contains("Everything is up to date"), "{name}: {out}");
@@ -859,16 +861,16 @@ fn screen_facts_ac4_the_headline_follows_the_rows() {
             !out.contains("clear the blocked part first"),
             "{name}: {out}"
         );
-        assert!(out.contains("Nothing left to apply"), "{name}: {out}");
-        assert!(out.contains("the rest is up to date"), "{name}: {out}");
-        let line = out
-            .lines()
-            .find(|l| l.contains("Still open:"))
-            .unwrap_or_else(|| panic!("{name}: {out}"));
-        assert!(line.contains(open), "{name}: {line}");
+        assert!(
+            out.contains("Nothing was applied in this run"),
+            "{name}: {out}"
+        );
+        assert!(out.contains(open), "{name}: the open row is listed: {out}");
         let ko = screen(&v, Asked::NotAsked, &view(Lang::Ko));
         assert!(
-            !ko.contains("모두 최신이에요") && ko.contains("아직 열린 줄"),
+            !ko.contains("모두 최신이에요")
+                && ko.contains("이번 실행에서 적용할 것은 없어요")
+                && ko.contains("직접 처리해야 해요"),
             "{name}: {ko}"
         );
     }
