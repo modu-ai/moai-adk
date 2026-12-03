@@ -1041,15 +1041,8 @@ fn the_generated_gitignore_tracks_settings_and_ignores_local() {
     json(&out);
     fs::create_dir_all(p.path().join(".claude")).unwrap();
     fs::write(p.path().join(".claude/settings.local.json"), "{}").unwrap();
-    let ignored = |rel: &str| {
-        Command::new("git")
-            .args(["check-ignore", "-q", rel])
-            .current_dir(p.path())
-            .status()
-            .unwrap()
-            .code()
-            == Some(0)
-    };
+    let ignored =
+        |rel: &str| crate::common::git::git_raw(p.path(), &["check-ignore", "-q", rel]).success;
     assert!(
         ignored(".claude/settings.local.json"),
         "settings.local.json must be ignored"

@@ -62,6 +62,7 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12539: 사용�
 - write: `tests/launcher_auto_init.rs`
 - write: `tests/project_update_hooks_cli.rs`
 - write: `.gitignore` via `card line-lease` (shared file)
+- write: `tools/repo_scans.json` via `card line-lease` (shared file, floor path: the always scan that names the new test as a .gitignore reader, like `include-str-gitignore-block-cli`)
 - write: `.moai/specs/SPEC-20261203-project-hooks-default/`
 - read-only: `src/hooks.rs`(HOOK_SET·plan/apply 재사용), `src/status_line.rs`(command_of 재사용), `src/claude.rs`(settings_apply·소유권 영수증), `src/main.rs`(런처 한 길 근거)
 - forbidden: HOME 수준 설정 파일, 사용자 hooks 키의 병합, go-hooks 교체 흐름 변경
@@ -96,3 +97,15 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12539: 사용�
 | D-2 | hooks-followups D-2의 `unchanged` 갈래를 `ready`로 바꿔요 — 그 Undo 칸이 예고한 대체예요 | 그 Undo 칸("다음 SPEC이 AC 13을 바꾸면 이 갈래의 unchanged를 ready로"), 옵션 A 채택(노트 2281이 당시 거절); `preview.configured`와 내용 안내는 살려요 | 갈래를 `unchanged`로 되돌리는 개정 |
 | D-3 | 첫 실행은 묻지 않고 쓰고 한 줄로 알려요; 확인받고 쓰는 방식은 채택하지 않은 선택지예요 | 노트 12526(더 새 사용자 결정)이 노트 12531의 "확인받은 뒤 쓰기"에 우선해요; 실제 실행 전 확인점은 호스트의 workspace trust와 `/hooks` 리뷰 | 기본을 ask-first로 바꾸는 개정 |
 | D-4 | 이 저장소의 `.gitignore`와 메인 체크아웃 settings도 같은 규칙으로 맞춰요 | 노트 12531 할 일 2·4; settings 교체는 제품 apply 경로로 하고 구 바이트는 backup이 남겨요 | 메인 체크아웃을 이 변경 밖에 두는 개정 |
+
+## Result
+
+- AC-1: met — `launcher_auto_init`의 세 시험이 RED(커밋 8500049522, tdd red 기록, 두 체크 모두 test-failure exit 100)였고 GREEN(커밋 85d4179946)에서 통과해요. 네 실행 형태(`cc`, `cc -l`, `cc -a`, `glm`) 각각의 첫 실행이 `.claude/settings.json`에 훅 4항목(SessionStart 세션검사, PreToolUse Bash claim-verify, PreToolUse 광역 tool-preflight, PostToolUse receipt, timeout 10)과 statusLine(`moai statusline`)을 묻지 않고 쓰고, 안내 줄이 파일을 이름하며, 두 번째 실행은 아무것도 다시 쓰지 않아요. 사용자 hooks·statusLine은 그대로고 안내가 이름해요(훅이 conflict여도 statusLine은 독립 설치).
+- AC-2: met — `project_update_hooks_cli`의 두 시험을 `unchanged` 고정에서 `ready`+apply(argv `hooks-apply`, digest 동봉)로 전환해 RED 확인 뒤 통과시켰어요. `preview.configured`는 여전히 `hooks-status`를 거울처럼 보여요.
+- AC-3: met — 생성된 `.gitignore`가 `.claude/settings.local.json`은 무시하고 `.claude/settings.json`은 무시하지 않는 것(`git check-ignore` 판정), 이 저장소 `.gitignore`의 같은 규칙(디렉터리 규칙 `/.claude/` 두 곳을 `/.claude/*` + 재포함으로 교체 — `.moai` 블록 선례, 라인 리스로 씀)을 시험이 보여요.
+- AC-4: met — 메인 체크아웃에 제품 경로로 적용했어요: `hooks-plan` = unchanged(훅은 이미 현재 묶음); statusLine은 사용자 편집값(영수증 owned ≠ 파일)이라 `claude-settings-plan`이 conflict + confirm_token을 주었고 `claude-settings-apply --confirm-replace`로 교체(state=replaced, 구 바이트는 `.moai/settings-backups/20261203T074956Z-project`에 보존, 적용 뒤 파일의 statusLine은 `moai statusline` 재판독). 개인 값 점검(승인 조건): settings.json에 토큰·개인 permissions는 없었고 경로형 값은 statusLine 하나 — 그 개인 값(`$HOME` 형 명령 + refreshInterval 60)은 `.claude/settings.local.json`에 이미 있어 이동 없이 확인만 했어요.
+- AC-5: met — 카드 영수증이 최종 head에서 통과해요(요약 줄은 카드 READY에 인용). clean-checkout 규칙(C-676)과 리더 지시에 따라 영수증은 `git worktree add --detach` 새 워크트리에서 `cargo build --bin moai`로 만든 브랜치 자체 바이너리로 실행했어요.
+
+구현 순서 기록: 첫 실행 설치는 statusLine을 먼저, hooks를 나중에 써요. 소유권 plan은 baseline(영수증이 소유)에 있는데 desired 맵에 없는 키를 제거로 계획하기 때문에, hooks를 먼저 써 두면 그다음 statusLine plan이 방금 쓴 hooks를 제거 대상으로 만들어요. statusLine을 먼저 쓰면 그다음 hooks apply는 자기 키 하나만 이름해 방금 쓴 statusLine을 그대로 둬요. 이 순서는 launcher_auto_init의 사용자 키 보존 시험이 고정해요.
+
+한계: 신뢰 게이트로 대화형 세션은 사용자가 작업 공간을 신뢰하기 전까지 훅이 실제로 돌지 않아요(호스트의 확인점). 비-claude 프로필과 사용자 hooks conflict 갈래는 이 변경 전 규칙을 유지해요(시험 23개 중 해당 갈래들 통과).
