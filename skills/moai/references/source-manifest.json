@@ -50,12 +50,12 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "2a53ee655c1c66ba6a7bafdeda12ce86e7bf2cb9995929de4b3a7619f51b3618",
+      "sha256": "3f5334a2296f93f142a9e5719be54da07cd90794b93ade7ca69d1d4444940a08",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
         "adoption": "adopted",
-        "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. A request is routed to READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, WORK or LEADER through references/routes.json; an open question is sorted before anyone is asked; a report figure names its command (an empty output is not zero); and the skill asks the host's agent tool for delegation."
+        "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. A request is routed to READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, AGENT or LEADER through references/routes.json; an open question is sorted before anyone is asked; a report figure names its command (an empty output is not zero); and the skill asks the host's agent tool for delegation."
       }
     },
     "references/adapters/aside.md": {
@@ -68,7 +68,7 @@
       }
     },
     "references/adapters/orca.md": {
-      "sha256": "d5703011558e4ed46df0c82997577f2fcefabd1ff54f8a6c6c5f4605f9ef3e4d",
+      "sha256": "39ec734ad8bc7c6fccc83af12cbe5dd46fdbd2e1d0765f5f5fcdf3a44a81634e",
       "origin": {
         "kind": "design-spec",
         "template_id": "adapter-orca",
@@ -86,7 +86,7 @@
       }
     },
     "references/chains/index.md": {
-      "sha256": "11cab25ef4aee94acc5f1686803132a43d4aff7c51e1a0c0323c5681a9df9139",
+      "sha256": "7a3a8f06f8c0a8225a82a1ef897375cf5742c39ccd2b7bfe08455082f2354a93",
       "origin": {
         "kind": "design-spec",
         "template_id": "chains-index",
@@ -95,7 +95,7 @@
       }
     },
     "references/flows/landing-release.md": {
-      "sha256": "f232b142d691c0ca6792c83c981230c7628876f3b147f43accbf36fa7440d6e7",
+      "sha256": "bab8abd12f8d7022bceac37b0d59bb913023bc6dc58cc548dab1205ed2ddc07e",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-landing-release",
@@ -104,7 +104,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "648ef6668f5c764dfd26717f86d7641d5e2ec2fe9c5aef902b911a0c0594cc58",
+      "sha256": "7d2c48c437ce334f97ae9250168fdcd1c0ea99c5818eceb75ef86efa6f100799",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -113,7 +113,7 @@
       }
     },
     "references/flows/team-messages.md": {
-      "sha256": "9f554219e9611c83aa6d5275de643dfe1858e142c00874dc0d22063c481fe064",
+      "sha256": "e07713fd21c8c1c3310731270778f150a4ddbf7c082f556ebfbf85203ee789aa",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-team-messages",
@@ -227,7 +227,7 @@
       }
     },
     "references/internal/decide.md": {
-      "sha256": "26159a63d63dc489f8edffcb2041baa818a2890019a60f561fa40a92e5efd07d",
+      "sha256": "0c385f23f688d4b9c1c6529e1753a06e8f0c04b81ede241fa8d7c0c68f5e8d8a",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-decide",
@@ -257,7 +257,7 @@
       }
     },
     "references/internal/git-safety.md": {
-      "sha256": "e6221681171736c5aa86c2a2cd02dbe39347e2946f2337caff4772bffbed7e0b",
+      "sha256": "e3ded17b6502d5b49703fdfd03184fceeb072dd1ddd155d1abd1598c0746c8f2",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-git-safety",
@@ -311,7 +311,7 @@
       }
     },
     "references/internal/sdd.md": {
-      "sha256": "85df0a0058012c603c30844aa893e539872d1c17c192f398ec000a0d38eee810",
+      "sha256": "62d1b00e4f430cfaed2f2bb8c14e053c25dd376a6e98b59c60a61e693dd96743",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-sdd",
@@ -479,13 +479,22 @@
       }
     },
     "references/routes.json": {
-      "sha256": "f9b7c52241ccdb2573ed8252a0595ce6318f5a3b5672f17a68b57e378be8e610",
+      "sha256": "22f81d9253b3f3f42991edd00f3621b9f844a2fa0e1b1486ac4e67a4e209f539",
       "origin": {
         "kind": "design-template",
         "template_id": "router-routes",
         "adoption": "adopted",
-        "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. The routes are READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, WORK and LEADER; the top-level `chains` names references/chains/index.md, the agent order per route."
+        "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. The routes are READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, AGENT and LEADER; the top-level `chains` names references/chains/index.md, the agent order per route."
       }
+    },
+    "workflows/agent.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-work",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed from workflows/work.md when the route took the AGENT name (2026-12-03)."
+      },
+      "sha256": "fdb377f28594f040c8f39947b20688a2a8f8ec453d36b930e0420af56bf9c56c"
     },
     "workflows/audit.md": {
       "sha256": "85a84a7fd50cb134c3858bc0e4e20c742033ac2e29ecb943699964732c4c634c",
@@ -567,15 +576,6 @@
         "adoption": "adopted",
         "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template. The 2026.11.0-rc.1 UPDATE implementation replaced the not-implemented status note with the implemented scope; the backup/rollback step remains separate. Step 6 adds the user-confirmed backup-then-replace of an unmanaged moai skill folder. Step 1 says a staying-layout backup area whose own .gitignore git does not honour reads backup_ignore and stops the go-state step without a command, and that Go settings a revert put back are proposed for the move again. The `models` key of the applied update result and the terminal model stage are described, and this session has no command to change the values. The save of the model stage keeps a receipt."
       }
-    },
-    "workflows/work.md": {
-      "origin": {
-        "kind": "design-spec",
-        "template_id": "workflow-work",
-        "adoption": "new",
-        "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins."
-      },
-      "sha256": "c66385f1baaa318200e629ef60e35ab57ec45c14a04b5404de9306b353a13879"
     }
   }
 }

@@ -10,12 +10,12 @@ Claude Code loads the project's `CLAUDE.md` and the personal `CLAUDE.local.md` b
 
 ## Start order
 
-1. Use the route table, `references/routes.json`, to pick the matching route: READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, IMPROVE, WORK or LEADER (the route words follow this list).
+1. Use the route table, `references/routes.json`, to pick the matching route: READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, IMPROVE, AGENT or LEADER (the route words follow this list).
 2. Read the chains table, `references/chains/index.md`: it pairs the request with its route, the agents in order and what the parent reads first.
 3. Before the first step of any route, read the core rules the route table names under `core_rules`, once per session: they hold for every route, every host and every base agent (`references/internal/core-rules.md`).
 4. Load the chosen route text, `workflows/<route>.md` as the route table names it, and only when it is needed. Bind it to the current task, the approved SPEC, and the exact code snapshot.
 
-`/moai project` picks PROJECT: detect a new or existing project, interview, record the detected tools, and offer the code map. `/moai agent` picks WORK, which works through the cards one at a time as its route text says. `/moai leader` picks LEADER, which registers this window as the project's coordination window as its route text says. A request whose first word after the skill name is `agent` picks WORK, and one whose first word is `leader` picks LEADER; `work` and `worker` are not route words, not even as an alias. These two words set a mode and are not commands: when text follows one of them, set the mode, run nothing from that text and say in one line, in the user's conversation language, that instructions come as a message (`flows/team-messages`). Any other request picks its route from the route table.
+`/moai project` picks PROJECT: detect a new or existing project, interview, record the detected tools, and offer the code map. `/moai agent` picks AGENT, which works through the cards one at a time as its route text says. `/moai leader` picks LEADER, which registers this window as the project's coordination window as its route text says. A request whose first word after the skill name is `agent` picks AGENT, and one whose first word is `leader` picks LEADER; `work` and `worker` are not route words, not even as an alias. These two words set a mode and are not commands: when text follows one of them, set the mode, run nothing from that text and say in one line, in the user's conversation language, that instructions come as a message (`flows/team-messages`). Any other request picks its route from the route table.
 A word of the request that is not a route, a dash option included, is request text and picks no route.
 Before a route takes, runs, audits or lands a card, read the flow reference, `flows/next-flow`.
 Before a session arms `/loop`, a cron task or a wakeup for the leader round, read `internal/loop`.

@@ -173,7 +173,7 @@ fn loop_reference_registration_command_runs_as_written() {
 }
 
 /// REQ-6, REQ-7, REQ-8: the entry points to the loop reference in one line, holds no sentence of
-/// the rule and does not list the steps of the WORK route.
+/// the rule and does not list the steps of the AGENT route.
 #[test]
 fn skill_entry_points_to_the_loop_reference_and_does_not_repeat_it() {
     let entry = read(SKILL_ENTRY);
@@ -210,8 +210,8 @@ fn skill_entry_points_to_the_loop_reference_and_does_not_repeat_it() {
 fn skill_entry_names_the_work_route_without_its_steps() {
     let entry = read(SKILL_ENTRY);
     assert!(
-        entry.contains("`/moai agent` picks WORK"),
-        "the entry still names the WORK route"
+        entry.contains("`/moai agent` picks AGENT"),
+        "the entry still names the AGENT route"
     );
     for steps in [
         "take one card, plan it, run it, sync it, audit it",
@@ -219,7 +219,7 @@ fn skill_entry_names_the_work_route_without_its_steps() {
     ] {
         assert!(
             !entry.contains(steps),
-            "the entry lists the WORK steps, which `workflows/work.md` owns: {steps}"
+            "the entry lists the AGENT steps, which `workflows/agent.md` owns: {steps}"
         );
     }
 }

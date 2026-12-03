@@ -56,7 +56,7 @@ Orca is optional for every workflow. Nothing in the `moai` tool runs `orca`, and
 | RUN | works (Orca terminals and worktrees are not used) | works | isolation: Claude Code `isolation: worktree` |
 | AUDIT | works | works | read-only is enforced by the agent file on Claude Code only; the verdict's first line has one format on every host |
 | SYNC | works | works | none |
-| WORK | works (Orca not used) | works | none |
+| AGENT | works (Orca not used) | works | none |
 | IMPROVE | works (Orca not used) | works | the evaluation replays run as the host's own sub-agents |
 | LEADER | works: the host's message tool carries the dispatch first, and `moai lane-send` (a lane terminal read and a send) is the fallback, with `/clear` and screen reads | replaced: the host's message tool carries the dispatch | the cross-session message has no `moai` command on any host yet |
 

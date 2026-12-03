@@ -324,7 +324,7 @@ fn always_reads_scan_needs_its_checks_for_a_head_that_edits_a_file_its_readers_o
     let home = Home::new();
     let report = judge_root(
         &home,
-        &json!({"pr": ["skills/moai/workflows/work.md"], "tip": []}),
+        &json!({"pr": ["skills/moai/workflows/agent.md"], "tip": []}),
     );
     assert_eq!(report["remerge"], false, "{report}");
     let own = report["own_hits"].as_array().expect("own_hits");

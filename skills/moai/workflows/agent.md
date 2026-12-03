@@ -1,4 +1,4 @@
-# WORK
+# AGENT
 
 `/moai agent` makes this session an agent (a lane): the session that takes a card from the ledger and works it, not one of the skill's base agents (moai-plan, moai-research, moai-impl, moai-audit, moai-docs) and not a host subagent. It takes one card at a time through the whole flow and repeats until no card is left. Each stage is its own route; this text orders the stages and names the card commands between them.
 
