@@ -238,3 +238,83 @@ fn report_item(it: &Item, over: bool, thresholds: &Thresholds, now: u64) -> Plan
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::tidy::{run_plan, Options, DEFAULT_ENTRY_LIMIT, DEFAULT_TIME_LIMIT_SECS};
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    /// SPEC-20261203-update-screen-cleanup AC-1 (REQ-1, D-1): the reports thresholds measure
+    /// each project (the first path segment under the folder) apart, so one project over a
+    /// threshold puts only its own files among the archive candidates and a smaller project's
+    /// files, under every threshold of their own group, are never candidates.
+    ///
+    /// @cc:later: EXPECTED_RED on the unmodified base, where the measure sums every project's
+    /// items into one and the selection reaches across projects; the green step makes it pass.
+    #[test]
+    fn the_reports_threshold_measures_each_project_apart() {
+        let home = tempfile::tempdir().unwrap();
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        let old = SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
+        let put = |dir: &std::path::Path, name: &str| {
+            fs::create_dir_all(dir).unwrap();
+            let file = dir.join(name);
+            fs::write(&file, b"report").unwrap();
+            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+        };
+        // `big` holds one file more than the reports `max_files` threshold; `small` holds a few
+        // files of the same past-archive age under its own limit. The count comes from the
+        // threshold table, so a threshold change keeps the fixture at N and N+1.
+        let limit = crate::tidy::rules::Thresholds::defaults().get("reports", "max_files") as usize;
+        let big = moai.join("reports").join("big");
+        for i in 0..=limit {
+            put(&big, &format!("day-{i:04}.md"));
+        }
+        let small = moai.join("reports").join("small");
+        for i in 0..3 {
+            put(&small, &format!("note-{i}.md"));
+        }
+
+        let opts = Options::new(
+            &[],
+            Vec::new(),
+            DEFAULT_ENTRY_LIMIT,
+            DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap();
+        let plan = run_plan(home.path(), &opts).unwrap();
+        let archive: Vec<String> = plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["action"].as_str() == Some("archive"))
+            .filter_map(|i| i["path"].as_str().map(str::to_string))
+            .collect();
+        // The premise: `big` is over the threshold and its old files are candidates.
+        assert!(
+            archive.iter().any(|p| p.starts_with("reports/big/")),
+            "big's old files should be archive candidates, got {} of them",
+            archive.len()
+        );
+        // The criterion: only `big`'s files may be candidates; `small`'s files, measured in
+        // their own project, stay under every threshold.
+        assert!(
+            archive.iter().all(|p| p.starts_with("reports/big/")),
+            "only big's files may be candidates; another project's leaked in: {archive:?}"
+        );
+        // And `small`'s files are still in the plan, listed as kept.
+        let kept_small = plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| {
+                i["path"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("reports/small/")
+            })
+            .count();
+        assert_eq!(kept_small, 3, "small's files stay in the plan");
+    }
+}
