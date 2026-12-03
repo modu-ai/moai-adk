@@ -492,7 +492,7 @@
         "kind": "design-spec",
         "template_id": "workflow-work",
         "adoption": "new",
-        "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed from workflows/work.md when the route took the AGENT name (2026-12-03)."
+        "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
       },
       "sha256": "fdb377f28594f040c8f39947b20688a2a8f8ec453d36b930e0420af56bf9c56c"
     },
