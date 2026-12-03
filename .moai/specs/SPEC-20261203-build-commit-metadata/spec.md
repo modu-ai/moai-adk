@@ -90,6 +90,41 @@ C-697 감사(에이런, 노트 12407)에서 나온 것: 지금 빌드는 자기�
 | D-6 | 워크플로는 ci.yml 의 두 env 블록(148·498행)과 release.yml 에 `MOAI_BUILD_COMMIT: ${{ github.sha }}` 를 놓아요(MOAI_BUILD_NUMBER 자리 곁). | 기존 MOAI_BUILD_NUMBER 배치(2026-12-03 grep 실측). | 개정 |
 | D-7 | 연구 출처: Cargo 공식 문서 Build Scripts(https://doc.rust-lang.org/stable/cargo/reference/build-scripts.html), 읽은 시각 2026-12-03. 확인 내용: cargo:rustc-env=VAR=VALUE 는 패키지 컴파일 때 환경 변수를 정해 env! 로 읽고("such as the hash of git HEAD" 예시 포함), rerun-if-env-changed 는 cargo 호출이 받은 환경 변수만 추적하며, rerun-if 가 하나도 없으면 패키지 파일 변화마다 스크립트를 다시 돌려요. | Research first 원칙(출처·읽은 시각 기록). | 개정 |
 
+## Result
+
+구현 커밋은 RED `785c4e29cc5f107d739c523fc9b74d428667b004`(시험 일곱: 기대 실패 넷 + lib 셋), GREEN `7f9749ab4e686913f58fa8603213c29d76b869cd`(resolve 구현·build.rs 연결·영수증 v2·워크플로)이고 고치지 않은 베이스는 `a32ffe46378d483399ee5b48bc8b2106b786cd65`(승인 기록 커밋)예요. RED 넷은 각자 명시된 전제에서 실패했고(--version 둘째 줄 무커밋, 호스트 영수증 schema 1, install-inspect 무키, 워크플로 무내보내기), `-V` 한 줄 가드는 베이스에서 통과했어요. AC-5 의 시험은 게이트 변경 직전 실행에서 "unknown field `build_commit`" 거절로 실패를 기록한 뒤 변경 뒤 통과로 돌아왔어요.
+
+검증 기록이에요. AC-1·AC-2·AC-3·AC-6 의 verify 명령(--test build_commit_cli)은 GREEN 트리에서 exit 0, `5 tests run: 5 passed` 이고, AC-4 의 verify 명령(--lib -E, 시험 셋)은 exit 0, `3 tests run: 3 passed`, AC-5 의 verify 명령은 exit 0, `1 test run: 1 passed` 이에요. 영수증 인접 회귀 다섯 파일(update_run_receipt_cli, install_cli, update_moved_receipts, update_keys_cli, update_end_to_end_cli)은 install_cli 의 두 수정(fixture 필드, schema 2 유효 판정 전환)을 제외한 무변경으로 `47 tests run: 47 passed` 였어요. cargo fmt --all, cargo clippy --offline --locked --all-targets -- -D warnings 은 exit 0 이에요.
+
+새 시험 아홉의 뮤턴트와 한 개의 none 이에요.
+
+- guard-mutant: the_commit_resolution_prefers_the_caller_value_without_running_git | the caller short-circuit of resolve disabled (None substituted) | exit 100
+- guard-mutant: a_source_tree_without_git_records_no_commit | the None-on-git-failure of resolve replaced with expect (panic) | exit 100
+- guard-mutant: a_dirty_source_tree_records_the_head_with_dirty | the `-dirty` suffix append of resolve removed | exit 100
+- guard-mutant: the_version_names_the_build_commit_and_keeps_the_first_line | the `, commit <v>` note append in build.rs removed | exit 100
+- guard-mutant: the_install_receipt_records_the_build_commit | the cargo:rustc-env=MOAI_BUILD_COMMIT emission in build.rs removed | exit 100
+- guard-mutant: install_inspect_names_the_build_commit | the build_commit field of InstallReceipt made skip_serializing | exit 100
+- guard-mutant: a_version_2_receipt_with_the_commit_field_reads_and_a_version_1_receipt_still_reads | the schema gate of validate_receipt removed (false substituted) | exit 100
+- guard-mutant: a_version_2_receipt_with_the_commit_field_reads_and_a_version_1_receipt_still_reads | the build_commit shape check of validate_receipt removed (false substituted) | exit 100
+- guard-mutant: the_ci_workflows_export_the_build_commit | the ci.yml MOAI_BUILD_COMMIT export lines removed (both env blocks) | exit 100
+- guard-mutant: the_version_short_flag_prints_one_line | none | the mutation that would break it (clap's short-version attribute) lives in src/main.rs, outside the reserved scope, so no mutant was run
+
+위험 경로 실측이에요. dirty 트리: 실제 git 자식으로 만든 임시 저장소에 커밋 뒤 파일을 고치면 resolve 가 `<40hex>-dirty`를 돌려주고(lib 시험), 실제로 이 워크트리를 GREEN 편집 중에 빌드했을 때 `--version` 둘째 줄이 `, commit 785c4e29…-dirty`를 보여줬어요. git 없는 소스: 임시 폴더(저장소 아님)에서 resolve 는 None으로 끝나요(lib 시험). v1 영수증 읽기: AC-5 시험이 v1(필드 없음)·v2(필드 있음)을 모두 읽고, 모르는 버전 3과 낯선 필드와 malformed build_commit 값을 거절해요. 모든 실행은 임시 폴더 안이고 실제 HOME·설치본은 만지지 않았어요.
+
+설계와 다른 점과 남은 것이에요.
+
+- SPEC Scope 의 초안이 놓친 두 경로를 작업 중 발견해 카드 스코프를 같은 generation 에서 두 번 넓혔어요(사유 기록): src/update/extra_skill.rs 의 HostReceipt 네 번째 작성지와 tests/install_cli.rs 의 자명세 구성·schema 2 판정이요.
+- 네 HostReceipt 작성지 중 apply 경로 하나는 AC-2 가 끝까지 검사하고, 나머지 셋(version-only 갱신, backup-then-replace, extra-skill)은 같은 한 줄 할당으로 grep 확인만 돼요. 이 셋의 필드 누락을 잡는 전용 시험은 없어요.
+- 워크트리 증분 재빌드의 커밋 값 지연 한계(Risks)는 그대로예요. build.rs 는 .git/HEAD 를 감시하는데 링크드 워크트리에는 그 경로가 없고, cargo 가 경고 없이 무시하는 걸 이 워크트리에서 관찰했어요.
+- Windows 실행은 이 세션에서 not_run 이에요. 워크플로 편집은 파일에 남았고 실행은 이 SPEC 이 하지 않아요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+- AC-5: met
+- AC-6: met
+
 ## Interview
 
 - Q1: 빌드 커밋 기록을 어떻게 다룰까요? → A: 빌드·설치 경로라 tier 2, SPEC 초안부터. 2026-12-03 리더 배차(C-699).
