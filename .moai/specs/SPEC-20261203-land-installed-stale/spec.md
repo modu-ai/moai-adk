@@ -53,6 +53,7 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12505: 사용�
 - write: `src/check_fast.rs`
 - write: `tests/card/main.rs`
 - write: `tests/card/land_installed_stale_cli.rs`
+- write: `tests/fixtures/land_boundary/` (랜딩 git 호출 목록의 golden — 새 읽기 호출 한 줄씩 추가)
 - write: `.moai/specs/SPEC-20261203-land-installed-stale/`
 - read-only: `src/update.rs`(`execution_link_version`), `src/headver.rs`(`compare`·`is_newer`), `src/lib.rs`(`BUILD_VERSION`), `src/gate.rs`(`TIER2_PREFIXES`), `src/landcore/mod.rs`(`changed_names_from_top`)
 - forbidden: 설치본의 자동 재설치, `src/update.rs` 동작 변경, settings 파일
