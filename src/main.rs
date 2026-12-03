@@ -1243,8 +1243,8 @@ fn launch(
         claude_bin: "claude".into(),
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
-    // project initializes it (git init, settings, AGENTS.md). Options are composed first, so a
-    // launch whose options are refused writes nothing.
+    // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
+    // composed first, so a launch whose options are refused writes nothing.
     let init = match std::env::current_dir() {
         Ok(here) => {
             moai_cli::session::compose(&request)?;

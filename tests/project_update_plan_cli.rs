@@ -1238,7 +1238,9 @@ fn request_defaults() {
         "{plan}"
     );
 
-    // The workflow values a generation apply recorded are what the next preview plans with.
+    // The workflow values a generation apply recorded are what the next preview plans
+    // with. The workflow files of the first build are no longer generated (C-709), so
+    // the custom values show in the record the preview defaults read, not in a file row.
     let mut custom = request;
     custom["workflow_id"] = json!("review-flow");
     custom["workflow_reference"] = json!(".moai/workflows/review-flow/");
@@ -1246,11 +1248,18 @@ fn request_defaults() {
     let again = fx.plan();
     let generation = step(&again, "generation");
     assert_eq!(generation["state"], "unchanged", "{generation}");
-    assert!(
-        generation_paths(&again)
-            .iter()
-            .any(|p| p.contains("review-flow")),
-        "{generation}"
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(moai_cli::state_root::path(
+            &fx.root,
+            "manifests/generation.json",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["workflow_id"], custom["workflow_id"], "{manifest}");
+    assert_eq!(
+        manifest["workflow_reference"], custom["workflow_reference"],
+        "{manifest}"
     );
 }
 

@@ -110,7 +110,7 @@ Adding the `moai` skill to a project and these first-run steps and requests have
 ## FAQ
 
 **How is RC1 different from Go 3.x?**
-RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code and Codex. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is in `~/.moai/`. While that folder holds Go 3.x files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup. See [docs/rust-product-path.md](docs/rust-product-path.md).
+RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is in `~/.moai/`. While that folder holds Go 3.x files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup. See [docs/rust-product-path.md](docs/rust-product-path.md).
 
 **Can I use it today?**
 You can build it from source and read the code and documents. It is not released, and the host end-to-end tests have not run. For daily use, the stable choice is still Go 3.x on `main`.

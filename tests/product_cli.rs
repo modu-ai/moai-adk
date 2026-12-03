@@ -771,11 +771,11 @@ fn agents_local_file_is_opt_in_and_never_rewritten() {
 fn agents_plan_rejects_replay_tamper_missing_reference_and_shadowing_is_reported() {
     let root = TempDir::new().unwrap();
     create(&root, &profile(None));
-    // Missing workflow reference blocks the plan.
-    assert!(!agents_plan(&root, &agents_request("en", "none"))
-        .status
-        .success());
-    fs::create_dir_all(root.path().join("skills/moai/workflows")).unwrap();
+    // The plan passes while the workflow reference directory does not exist; the
+    // existence check ended with the workflow stub generation (C-709).
+    let out = agents_plan(&root, &agents_request("en", "none"));
+    assert!(out.status.success());
+    let _: Value = ok_result(&out);
     fs::write(root.path().join("AGENTS.override.md"), "codex override\n").unwrap();
     let out = agents_plan(&root, &agents_request("en", "none"));
     assert!(out.status.success());
@@ -785,7 +785,6 @@ fn agents_plan_rejects_replay_tamper_missing_reference_and_shadowing_is_reported
     // Replay in another project is refused.
     let other = TempDir::new().unwrap();
     create(&other, &profile(None));
-    fs::create_dir_all(other.path().join("skills/moai/workflows")).unwrap();
     assert!(!agents_apply(&other, &plan).status.success());
     assert!(!other.path().join("CLAUDE.md").exists());
     // Tampered plan is refused.
@@ -3559,9 +3558,9 @@ fn actions_of(plan: &Value) -> Vec<(String, String)> {
 
 #[test]
 fn generation_default_has_no_native_roles() {
-    // 03C-AC-1: the default request generates the CLAUDE.md managed block, the
-    // portable workflow and the .gitignore section; nothing under the native role
-    // folders exists or is planned (SETUP-03).
+    // 03C-AC-1: the default request generates the CLAUDE.md managed block and the
+    // .gitignore section; no workflow files (the stub generation ended, C-709) and
+    // nothing under the native role folders exists or is planned (SETUP-03).
     let root = generation_project();
     let request = generation_request("ignored");
     let plan = ok_result(&generation_plan_cli(&root, &request));
@@ -3572,9 +3571,7 @@ fn generation_default_has_no_native_roles() {
         .map(|f| f["path"].as_str().unwrap())
         .collect();
     assert!(paths.iter().any(|p| p.starts_with("CLAUDE.md")));
-    assert!(paths
-        .iter()
-        .any(|p| p.starts_with(".moai-cli/workflows/review-flow/")));
+    assert!(!paths.iter().any(|p| p.contains("workflows/")));
     assert!(paths.contains(&".gitignore"));
     assert!(!paths.iter().any(|p| p.starts_with(".claude/agents/")));
     assert!(!paths.iter().any(|p| p.starts_with(".codex/agents/")));
@@ -3586,11 +3583,12 @@ fn generation_default_has_no_native_roles() {
     assert_eq!(applied["execution_verified"], json!(false));
     assert!(root.path().join("CLAUDE.md").exists());
     assert!(!root.path().join("AGENTS.md").exists());
-    assert!(root
+    assert!(!root.path().join(".moai-cli/workflows").exists());
+    assert!(!root
         .path()
         .join(".moai-cli/workflows/review-flow/SKILL.md")
         .exists());
-    assert!(root
+    assert!(!root
         .path()
         .join(".moai-cli/workflows/review-flow/references/workflow.md")
         .exists());
@@ -3616,7 +3614,6 @@ fn generation_rerun_is_diff_zero() {
     ok_result(&generation_apply_cli(&root, &plan));
     let sha = |p: &std::path::Path| moai_cli::digest(&fs::read(p).unwrap());
     let agents_before = sha(&root.path().join("CLAUDE.md"));
-    let workflow_before = sha(&root.path().join(".moai-cli/workflows/review-flow/SKILL.md"));
     let manifest_before = sha(&root.path().join(".moai-cli/manifests/generation.json"));
     let plan2 = ok_result(&generation_plan_cli(&root, &request));
     for (path, action) in actions_of(&plan2) {
@@ -3630,10 +3627,6 @@ fn generation_rerun_is_diff_zero() {
     }
     ok_result(&generation_apply_cli(&root, &plan2));
     assert_eq!(sha(&root.path().join("CLAUDE.md")), agents_before);
-    assert_eq!(
-        sha(&root.path().join(".moai-cli/workflows/review-flow/SKILL.md")),
-        workflow_before
-    );
     assert_eq!(
         sha(&root.path().join(".moai-cli/manifests/generation.json")),
         manifest_before
@@ -3852,9 +3845,14 @@ fn generation_license_gate_and_attribution() {
 fn generation_partial_apply_recovers() {
     // 03C-AC-6: after a forced interruption (the manifest loses its generation
     // baselines), re-applying absorbs the already-rendered files as baselines and
-    // reaches the same final state as a clean apply.
+    // reaches the same final state as a clean apply. The generation baseline here is
+    // a project agent file: the workflow files of the first build are no longer
+    // generated (C-709).
     let reference = generation_project();
-    let request = generation_request("ignored");
+    let mut request = generation_request("ignored");
+    request["native_roles"] = json!([
+        {"role_id": "prj-test-runner", "host": "claude", "purpose": "Runs the tests"}
+    ]);
     let plan = ok_result(&generation_plan_cli(&reference, &request));
     ok_result(&generation_apply_cli(&reference, &plan));
 
@@ -3879,8 +3877,7 @@ fn generation_partial_apply_recovers() {
     ok_result(&generation_apply_cli(&root, &plan2));
     for rel in [
         "CLAUDE.md",
-        ".moai-cli/workflows/review-flow/SKILL.md",
-        ".moai-cli/workflows/review-flow/references/workflow.md",
+        ".claude/agents/moai/prj-test-runner.md",
         ".gitignore",
     ] {
         assert_eq!(
@@ -4000,12 +3997,9 @@ fn generation_manifest_entries_carry_kind() {
             .filter(|f| f["kind"] == json!(kind))
             .collect()
     };
-    let workflows = by_kind("workflow");
-    assert_eq!(workflows.len(), 2, "{manifest}");
-    assert!(workflows.iter().all(|f| f["path"]
-        .as_str()
-        .unwrap()
-        .starts_with(".moai-cli/workflows/review-flow/")));
+    // No workflow entries: the stub generation ended (C-709), the request names a
+    // project agent alone.
+    assert!(by_kind("workflow").is_empty(), "{manifest}");
     assert_eq!(by_kind("native-role").len(), 1);
     assert_eq!(
         by_kind("native-role")[0]["path"],
