@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261203-agent-rename-hook-pointer
 title: "hook_engine의 재개 문장 주석이 AGENT 라우트 파일을 이름 부르게요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
+approval:
+  by: user
+  at: 2026-12-03
+  basis: "리더 결정 노트 12493(2026-12-03): 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 질문은 src/hook_engine.rs의 주석 한 줄이 예전 workflows/work.md를 가리키니 agent.md와 AGENT로 고친다는 내용이었고, 승인 대상 digest sha256:ee67bfc7845d3b38f958d4588570b25ecb640cd68dd5fb57c18be440a0d2ecfb는 레인이 노트 12492에 기록한 값이에요."
+  digest: "sha256:ee67bfc7845d3b38f958d4588570b25ecb640cd68dd5fb57c18be440a0d2ecfb"
 ---
 
 # hook_engine의 재개 문장 주석이 AGENT 라우트 파일을 이름 부르게요
