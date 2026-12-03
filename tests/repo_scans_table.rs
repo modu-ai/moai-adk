@@ -32,6 +32,10 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Files the heuristic flags that only walk temporary directories or named files.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "tests/launcher_auto_init.rs",
+        "reads the repository's own .gitignore as a text pin for the generated rule (one named root file); the checked-in tree is never walked",
+    ),
+    (
         "src/bundle/verify.rs",
         "a unit test lists the one named folder of SPEC documents and reads each spec.md to compare two readers of its verify lines; it scans no rule of the repository",
     ),
@@ -696,6 +700,11 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 /// Only the paths that change often are listed: `src/lib.rs`, `src/main.rs`, `README.md` and the
 /// `.moai/specs` folder. A fixture name left in a scope only adds a run (D-2).
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
+    (
+        "tests/launcher_auto_init.rs",
+        &[".gitignore", ".moai-cli/project.yaml", ".moai/project.yaml", "CLAUDE.md"],
+        "opens the generated files of the temporary project it builds",
+    ),
     (
         "tests/atlas_query_cli.rs",
         &["src/lib.rs"],
