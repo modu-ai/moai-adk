@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261203-shared-file-three-way-join
 title: "공유 파일의 3-way 자동 머지 결과를 실어 온 조인 커밋을 가드가 허용해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
 branch: spec/shared-file-three-way-join-20261203
+approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12482: 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 질문은 가드가 git의 자동 머지 결과를 재계산해 staged 바이트가 같을 때만 조인을 통과시키고 손 편집 줄·충돌 머지는 거절한다는 내용과 임시 저장소 세 경우 실측 설명을 담았어요. 승인 대상 digest는 노트 12473이 질문 전에 기록한 값이에요.", digest: "sha256:03da85493228776fda7c877615f277a6d9309ba36b2b07a253313b92acc33d27"}
 ---
 
 # 공유 파일의 3-way 자동 머지 결과를 실어 온 조인 커밋을 가드가 허용해요
@@ -67,7 +68,8 @@ branch: spec/shared-file-three-way-join-20261203
 
 ## Interview
 
-- none: 방향 선택((a) line-lease 대 (b) merge-tree 재계산)과 실측 먼저는 리더 dispatch(2026-12-03)의 지시라 레인이 실행했어요; 승인 질문은 초안 확정 뒤 리더 경로로 올라가요.
+- Q1: 방향은 (a) 랜딩 리더의 line-lease로 할까요, (b) merge-tree 재계산 바이트 일치로 할까요? → A: (b) — 리스는 권한만 증명하고 내용을 증명하지 않아요(레인 판단, dispatch 지시대로 이유 기록, D-1). 사용자 승인 질문(개정 1)은 Q2가 담아요.
+- Q2: 이 초안(개정 1)으로 승인할까요? → A: "승인 (추천)"(사용자 답, 리더 결정 노트 12482, 2026-12-03). 손 편집 줄·충돌 머지 거절과 임시 저장소 세 경우 실측 설명이 질문에 담겼어요.
 
 ## Decisions
 
