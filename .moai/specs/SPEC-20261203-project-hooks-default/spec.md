@@ -52,7 +52,7 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12539: 사용�
 - AC-1 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-5): 임시 프로젝트에서 첫 `moai cc` 실행(그리고 glm 호스트와 `-l`/`-a`)이 `.claude/settings.json`에 네 훅 그룹과 statusLine을 쓰고 한 줄을 알리는 것, 이미 statusLine이나 사용자 hooks가 있는 프로젝트에서 그 키가 그대로이고 안내가 각 키의 결과를 이름하는 것을 Rust 테스트가 보여 줘요. 훅 설치 테스트는 바꾸기 전에는 실패해요 · verify: `cargo nextest run --locked --offline --test launcher_auto_init`
 - AC-2 (REQ-6, REQ-7): 설정 이동도 기록도 없는 프로젝트의 update hooks 단계가 `ready`가 되고 apply가 묶음을 설치하는 것, `preview.configured`가 `hooks-status`를 거울처럼 보여 주는 것을 Rust 테스트가 보여 줘요. 이 테스트들은 지금 `unchanged`를 고정해요 · verify: `cargo nextest run --locked --offline --test project_update_hooks_cli`
 - AC-3 (REQ-8, REQ-9, REQ-10): `git check-ignore`로 생성된 `.gitignore`가 `.claude/settings.local.json`은 무시하고 `.claude/settings.json`은 무시하지 않는 것, 이 저장소의 `.gitignore`가 같은 규칙인 것을 Rust 테스트가 보여 줘요 · verify: `cargo nextest run --locked --offline --test launcher_auto_init -E 'test(the_generated_gitignore_tracks_settings_and_ignores_local)'`
-- AC-4 (REQ-11): 이 저장소 메인 체크아웃(Plan 6의 폴더)의 `.claude/settings.json`이 현재 hook set을 갖는 것을 읽기 명령으로 보여 줘요 · verify: `moai hooks-status . --host claude`
+- AC-4 (REQ-11): 이 저장소 메인 체크아웃(Plan 6의 폴더)의 `.claude/settings.json`이 현재 hook set을 갖는 것을 읽기 명령으로 보여 줘요 · verify: `moai hooks-plan . --host claude`
 - AC-5 (REQ-1..REQ-12): 카드 영수증이 최종 head에서 통과해요 · verify: `moai check affected --card <base>..HEAD`
 
 ## Scope
