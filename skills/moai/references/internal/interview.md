@@ -17,7 +17,7 @@ These are the only questions of the interview, apart from the section `NeXT-Flow
 
 | id | Ask when | Question | Options | Goes to |
 | --- | --- | --- | --- | --- |
-| `purpose` | the profile has no purpose | What is this project for, and who uses it? | none (recommended: the user types it); the answer is the user's own words as plain text, no draft and no option written from the README, the manifests or the code | profile `purpose` |
+| `purpose` | the profile has no purpose | What is this project for, and who uses it? | Type it myself (Recommended): the user types the purpose in their own words into the host question tool's free-text field, no draft and no option written from the README, the manifests or the code; Decide later (HOLD): the axis stays open and is asked again on the next run — the two options are not answers, the typed words are | profile `purpose` |
 
 The four languages are asked with `moai language-setup <project> --questions` and passed back with `--answers`, one selection per item and never printed as a bullet list: `user_chat` (the conversation language), `documents` (reports and SPEC documents), `commit_messages` and `instruction_files` (instruction files and rules). Each item lists its `suggested` value first and marked recommended; a value the user scope or the profile already holds is that suggestion, never a reason to skip the question. The conversation answer goes to the project profile's `language.user_chat` only and never to the user's HOME.
 
