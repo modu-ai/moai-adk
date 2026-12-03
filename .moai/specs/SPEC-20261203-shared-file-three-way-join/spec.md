@@ -78,3 +78,27 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12482: 사용�
 | D-1 | 방향 (b) — merge-tree 재계산과의 바이트 일치로 조인을 증명해요. (a) line-lease는 내용을 증명하지 않는 권한 증명이고 매 랜딩의 사람 나열이 필요해요 | throwaway 실측 3건(2026-12-03, Plan 1): 진짜 내용 머지 결과는 merge-tree blob과 바이트 일치, 손 편집은 다름, 충돌은 0 아닌 종료 | (a)로 바꾸면 이 SPEC의 분기를 빼고 리더 절차를 더해요 |
 | D-2 | C-698의 "staged가 모든 head와 같음" 허용은 그대로 두고, merge-tree 일치를 그 뒤에 더하는 추가 분기예요 | 동작 중인 가드를 지우지 않기; 두 조건은 겹치는 하위 집합이지만 같지 않아요 | merge-tree 분기 제거 |
 | D-3 | octopus와 형태가 틀린 MERGE_HEAD 줄은 이 SPEC의 범위 밖(기존 거절 유지) | merge-tree --write-tree는 head 둘짜리 비교가 표준 사용이에요 | octopus 지원 요구가 오면 REQ-4를 개정해요 |
+
+## Result
+
+SYNC가 채웠어요(2026-12-03T01:57Z). 모든 수치는 이 워크트리의 디버그 빌드에서 나온 명령 출력이고, 테스트는 임시 저장소의 실제 git과 실제 바이너리로 돌았어요.
+
+### 2026-12-03(UTC) 구현 뒤, head `f836487e68`, NeXT `e0aa6b7f98` 위, macOS
+
+- AC-1: met, 1 (RED 기록: 바꾸기 전엔 이 테스트가 실패했어요 — RED 커밋 `f8cc7daa`의 전체 모듈 `moai tdd red --check` 실행이 테스트 실패 exit 100)
+- AC-2: met, 1
+- AC-3: met, 1
+- AC-4: met, 15
+- AC 영수증(head `f836487e68`, 이 워크트리): AC-1..AC-3은 각자의 `-E 'test(...)'` 필터로 1 passed(2.192s·2.351s·3.413s), AC-4는 전체 모듈 `cargo nextest run --locked --offline --test hooks_shared_file_line_lease_cli`로 15 tests run: 15 passed, 0 skipped. AC-3은 뮤턴트 복원 뒤 1 passed로 한 번 더 확인했어요. 테스트 본체는 `tests/hooks_shared_file_line_lease_cli.rs:534`, `:577`, `:604`.
+- RED→GREEN: RED 커밋 `f8cc7daa`(머지 중 임시 저장소 셋을 실제 바이너리로 보는 테스트 세 개), GREEN 커밋 `f836487e68`(`shared_file_guard`의 merge-tree 허용 갈래, +83/−1)에서 `moai tdd green` 전체 모듈 통과(15 tests). 브랜치가 SPEC 작업 브랜치로 읽혀 tdd 사이클 기록이 남았어요(슬라이스 접미 브랜치에서는 기록이 거절된 적이 있어요).
+- 가드 뮤턴트 4개(head `f836487e68`, 하나씩 심고 해당 테스트만 돌리고 한 번의 `git checkout -- src/hook_guards.rs`로 복원, 심는 사이와 모두 끝난 뒤 깨끗한 트리 확인):
+  - `merge_tree_matches_the_staged_content` 앞에 `return false;`(merge-tree 허용 끄기) → exit 100, AC-1 테스트 실패
+  - 경로별 blob 비교를 `paths.iter().all(|_path| true)`로(손 편집 증명 빼기) → exit 100, AC-2 테스트 실패(첫 시도 `true && {comparison}`은 아무 것도 바꾸지 않는 뮤턴트라 통과 — 진짜 생략으로 고쳐 심었어요)
+  - merge-tree 0이 아닌 종료를 성공으로(`if out.status.success() { return true; }`를 기존 검사 앞에) → exit 0 생존. 충돌 머지의 인덱스엔 그 경로의 stage-0 항목이 없어 staged blob 읽기가 실패하고 내용 불일치 거절이 그대로 나와요 — 종료 검사는 해당 테스트가 따로 잡지 못하는 겹치는 층이에요(구조적 생존으로 기록)
+  - head 하나 슬라이스 패턴 `let [merge_head] = …`을 `[merge_head, ..]`로(octopus 거절 빼기) → exit 100, AC-3 테스트 실패(첫 시도는 컴파일이 안 되는 바인딩이라 compile_error로 기록하고 이 형태로 다시 심었어요)
+- `cargo fmt --all` exit 0, `cargo clippy --all-targets --offline --locked -- -D warnings` exit 0(클로저 수명 클리피 지적 한 건을 그 라운드에서 고쳤어요).
+- 실측(Plan 1, 2026-12-03 throwaway): 진짜 양쪽 머지의 staged 바이트는 merge-tree blob과 같고, 손 편집 줄은 다르고, 충돌 머지는 0이 아닌 종료 — 위 테스트 결과와 같은 방향이에요.
+- 코드 위치: `src/hook_guards.rs:1179-1184`(merge-tree 허용 갈래, 비교 호출은 1181), `:1456`(`merge_tree_matches_the_staged_content`), `:1462`(head 하나 슬라이스), `:1514`(`merge_head_names`); 기존 허용 갈래(staged가 모든 소스 head와 같음, `:1165-1170`)는 그대로예요.
+- 카드 기준 1의 증거는 위 AC-1..AC-4 영수증이에요.
+- AC-5의 `<base>`는 `e0aa6b7f9876`(카드를 잡을 때의 NeXT 팁)이에요. `moai check affected --card e0aa6b7f9876..HEAD` 영수증은 READY 단계의 것이고 이 Result를 쓰는 시점엔 아직 안 돌았어요.
+- 확인하지 않은 것: 실제 claude 세션의 랜딩, Windows·Linux(unix 쪽 git 상태 테스트), octopus 자동 판정(head 둘 이상은 요구대로 거절 유지).
