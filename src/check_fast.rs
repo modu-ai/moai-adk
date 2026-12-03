@@ -44,6 +44,107 @@ pub const LEDGER: &[Entry] = &[
     Entry::Lib("check_affected::tests::the_repository_tests_pass_the_scan_step_as_added_files"),
 ];
 
+/// One ledger entry read from a checkout's own `src/check_fast.rs` text
+/// (SPEC-20261203-land-installed-stale REQ-5): the string form of [`Entry`], the list a
+/// running binary reads instead of the one compiled into it when the checkout names one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeEntry {
+    /// Every test of a top-level test target (or of a module of an area crate).
+    Target(String),
+    /// Only the named tests of a test target.
+    Tests(String, Vec<String>),
+    /// A library unit test, by its path inside the library.
+    Lib(String),
+}
+
+/// The entries the compiled [`LEDGER`] constant names, as [`TreeEntry`] values: the list a
+/// binary falls back to when the checkout's own text holds none it can read.
+pub(crate) fn const_entries() -> Vec<TreeEntry> {
+    LEDGER
+        .iter()
+        .map(|entry| match *entry {
+            Entry::Target(name) => TreeEntry::Target(name.to_string()),
+            Entry::Tests(name, fns) => TreeEntry::Tests(
+                name.to_string(),
+                fns.iter().map(|f| f.to_string()).collect(),
+            ),
+            Entry::Lib(path) => TreeEntry::Lib(path.to_string()),
+        })
+        .collect()
+}
+
+/// The ledger entries the text of a `src/check_fast.rs` names: every `Entry::Target`,
+/// `Entry::Tests` and `Entry::Lib` literal whose name is quoted, in file order. `None` when
+/// it names none: a file that is missing, holds no entry, or holds a shape this reader does
+/// not know is no list to resolve against, so the caller falls back to the compiled constant
+/// ([`const_entries`]). A name holds no quote, so the closing quote of a name ends it; the
+/// match arms over [`Entry`] in this file open with an identifier instead of a quote, so they
+/// read as nothing. The needles of this very reader are assembled from parts, so this file's
+/// own text names no entry but the constant.
+pub fn entries_from_text(text: &str) -> Option<Vec<TreeEntry>> {
+    // `Tests` takes the brace without the quote: the constant's entry opens its name on the
+    // next line, and the match arm's `(name, fns)` must not read as an entry. Each needle is
+    // `concat!`ed so that this file's own source holds no needle as a substring.
+    const NEEDLES: [&str; 3] = [
+        concat!("Entry::Target", "(\""),
+        concat!("Entry::Tests", "("),
+        concat!("Entry::Lib", "(\""),
+    ];
+    let mut hits: Vec<(usize, usize)> = Vec::new();
+    for (kind, needle) in NEEDLES.iter().enumerate() {
+        let mut from = 0;
+        while let Some(found) = text[from..].find(needle) {
+            let at = from + found;
+            // A hit that an identifier flows into (`TreeEntry::Target(`, say) is another
+            // word, not an entry.
+            let free = match text[..at].chars().next_back() {
+                None => true,
+                Some(c) => !(c.is_alphanumeric() || c == '_' || c == ':'),
+            };
+            if free {
+                hits.push((at, kind));
+            }
+            from += found + needle.len();
+        }
+    }
+    hits.sort_unstable();
+    let mut out = Vec::new();
+    for (at, kind) in hits {
+        let body = &text[at + NEEDLES[kind].len()..];
+        // A `Tests` hit whose first word is not a quote is a match arm of this file: skip it.
+        // The other needles end with the opening quote, so the name starts right there.
+        let quoted = match kind {
+            1 => match body.trim_start().strip_prefix('"') {
+                Some(after) => after,
+                None => continue,
+            },
+            _ => body,
+        };
+        let end = quoted.find('"')?;
+        let name = &quoted[..end];
+        if name.is_empty() {
+            return None;
+        }
+        let entry = match kind {
+            0 => TreeEntry::Target(name.to_string()),
+            2 => TreeEntry::Lib(name.to_string()),
+            _ => {
+                let list = quoted[end..].find("&[")? + end + 2;
+                let close = quoted[list..].find(']')? + list;
+                let fns: Vec<String> = quoted[list..close]
+                    .split('"')
+                    .enumerate()
+                    .filter(|(i, _): &(usize, &str)| i % 2 == 1)
+                    .map(|(_, f)| f.to_string())
+                    .collect();
+                TreeEntry::Tests(name.to_string(), fns)
+            }
+        };
+        out.push(entry);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// The ledger list read against the test files of a checkout.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolved {
@@ -82,15 +183,22 @@ fn declares_fn(text: &str, name: &str) -> bool {
 /// top-level target is the binary itself. A name that is in no file, and a listed test function a
 /// file no longer declares, are `missing`.
 pub fn resolve(tests: &[TestFile]) -> Resolved {
+    resolve_entries(&const_entries(), tests)
+}
+
+/// [`resolve`] over entries read from somewhere else: the checkout's own `src/check_fast.rs`
+/// text (SPEC-20261203-land-installed-stale REQ-5), or the compiled constant through
+/// [`resolve`].
+pub(crate) fn resolve_entries(entries: &[TreeEntry], tests: &[TestFile]) -> Resolved {
     let mut out = Resolved::default();
-    for entry in LEDGER {
-        match *entry {
-            Entry::Lib(path) => {
-                out.lib.push(path.to_string());
+    for entry in entries {
+        match entry {
+            TreeEntry::Lib(path) => {
+                out.lib.push(path.clone());
                 out.terms.push(format!("(kind(lib) & test(={path}))"));
             }
-            Entry::Target(name) => match tests.iter().find(|t| t.name == name) {
-                None => out.missing.push(name.to_string()),
+            TreeEntry::Target(name) => match tests.iter().find(|t| t.name == *name) {
+                None => out.missing.push(name.clone()),
                 Some(file) => {
                     out.files += 1;
                     match file.area.as_deref() {
@@ -106,13 +214,13 @@ pub fn resolve(tests: &[TestFile]) -> Resolved {
                     }
                 }
             },
-            Entry::Tests(name, fns) => match tests.iter().find(|t| t.name == name) {
-                None => out.missing.push(name.to_string()),
+            TreeEntry::Tests(name, fns) => match tests.iter().find(|t| t.name == *name) {
+                None => out.missing.push(name.clone()),
                 Some(file) => {
                     out.files += 1;
                     let (krate, prefix) = match file.area.as_deref() {
                         Some(krate) => (krate, format!("{name}::")),
-                        None => (name, String::new()),
+                        None => (name.as_str(), String::new()),
                     };
                     let mut present = Vec::new();
                     for f in fns {
@@ -150,10 +258,16 @@ fn lib_test_exists(root: &Path, path: &str) -> bool {
 
 /// The library tests of the ledger whose function cannot be found in the sources of `root`.
 pub fn lib_missing(root: &Path) -> Vec<String> {
-    LEDGER
+    lib_missing_entries(&const_entries(), root)
+}
+
+/// [`lib_missing`] over entries read from a checkout's own `src/check_fast.rs` text
+/// (SPEC-20261203-land-installed-stale REQ-5).
+pub(crate) fn lib_missing_entries(entries: &[TreeEntry], root: &Path) -> Vec<String> {
+    entries
         .iter()
-        .filter_map(|e| match *e {
-            Entry::Lib(path) => Some(path),
+        .filter_map(|e| match e {
+            TreeEntry::Lib(path) => Some(path.as_str()),
             _ => None,
         })
         .filter(|path| !lib_test_exists(root, path))
@@ -174,21 +288,37 @@ fn report_step(label: &str, what: &str, lines: Vec<String>) -> Step {
 /// per-binary filter, so it runs the whole target of each name and leaves the library tests to
 /// the nextest run.
 pub fn ledger_step(facts: &Facts, runner: Runner) -> Option<Step> {
-    let r = resolve(&facts.tests);
+    // SPEC-20261203-land-installed-stale REQ-5: the list is read from the checkout's own
+    // `src/check_fast.rs` text, so an older binary judges the tree by the tree's list. A text
+    // that holds no readable entry falls back to the compiled constant, and a failure of that
+    // fallback names the running build the constant came from.
+    let tree = std::fs::read_to_string(facts.root.join("src/check_fast.rs"))
+        .ok()
+        .and_then(|text| entries_from_text(&text));
+    let from_tree = tree.is_some();
+    let entries = tree.unwrap_or_else(const_entries);
+    let r = resolve_entries(&entries, &facts.tests);
     if r.files == 0 {
         return None;
     }
     let mut missing = r.missing.clone();
-    missing.extend(lib_missing(&facts.root));
+    missing.extend(lib_missing_entries(&entries, &facts.root));
     if !missing.is_empty() {
-        let lines = missing
+        let mut lines = missing
             .iter()
             .map(|m| {
                 format!(
                     "{m}: no test target, area module or test function of this name exists; restore it or fix the ledger list in src/check_fast.rs"
                 )
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if !from_tree {
+            lines.push(format!(
+                "the ledger list came from the compiled constant of build {} (the checkout's \
+                 src/check_fast.rs could not be read or names no entry)",
+                crate::BUILD_VERSION
+            ));
+        }
         return Some(report_step("ledger", "missing names", lines));
     }
     let mut args: Vec<String> = match runner {
@@ -1104,5 +1234,82 @@ test d::f ... ok\n\
             ]
         );
         assert!(failed_tests("PASS [ 0.1s] a b\nno failure here\n").is_empty());
+    }
+
+    /// SPEC-20261203-land-installed-stale AC-3 (REQ-5): the ledger list comes from the checkout's
+    /// own `src/check_fast.rs` text: the entries this repository's real file names are the ones
+    /// the compiled constant names, and a text without one entry leaves nothing `missing` for
+    /// it, where the compiled constant still would.
+    #[test]
+    fn the_ledger_names_come_from_the_tree_text() {
+        let text = std::fs::read_to_string(Path::new(MANIFEST).join("src/check_fast.rs"))
+            .expect("this checkout holds src/check_fast.rs");
+        let entries = entries_from_text(&text).expect("the real file parses to entries");
+        assert_eq!(
+            entries,
+            const_entries(),
+            "the tree text names the compiled list"
+        );
+        // The same tree without one entry in its text: the tree list misses nothing the text
+        // does not name, while the compiled constant does.
+        let stripped = text.replace("Entry::Target(\"rule_history_guard\"),\n", "");
+        assert_ne!(stripped, text, "the entry is in the file");
+        let fewer = entries_from_text(&stripped).expect("the stripped text still parses");
+        assert!(
+            !fewer.contains(&TreeEntry::Target("rule_history_guard".to_string())),
+            "{fewer:?}"
+        );
+        let mut tests = complete();
+        tests.retain(|t| t.name != "rule_history_guard");
+        let from_const = resolve(&tests);
+        assert!(
+            from_const.missing.iter().any(|m| m == "rule_history_guard"),
+            "{:?}",
+            from_const.missing
+        );
+        let from_tree = resolve_entries(&fewer, &tests);
+        assert!(
+            !from_tree.missing.iter().any(|m| m == "rule_history_guard"),
+            "{:?}",
+            from_tree.missing
+        );
+        assert_eq!(from_tree.missing, Vec::<String>::new(), "{from_tree:?}");
+        // Both lists resolve the same six names the checkout holds; only the compiled
+        // constant reports the seventh one missing.
+        assert_eq!(
+            from_tree.files, from_const.files,
+            "{from_tree:?} {from_const:?}"
+        );
+    }
+
+    /// SPEC-20261203-land-installed-stale REQ-5: the ledger step reads its list from the
+    /// checkout's `src/check_fast.rs`, so a list the binary does not know still resolves; a
+    /// checkout whose text cannot be read falls back to the compiled constant and its failure
+    /// names the running build.
+    #[test]
+    fn the_ledger_step_reads_the_tree_list_and_names_the_build_on_a_fallback() {
+        // The tree holds one ledger target in its text and its test file in the facts: a clean
+        // heavy run is planned where the compiled constant would report the others missing.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/check_fast.rs"),
+            "pub const LEDGER: &[Entry] = &[\n    Entry::Target(\"repo_scans_table\"),\n];\n",
+        )
+        .unwrap();
+        let facts = facts_of(dir.path(), vec![file("repo_scans_table", None, "")]);
+        let step = ledger_step(&facts, Runner::Nextest).expect("the tree list resolves");
+        assert!(step.report.is_none(), "{step:?}");
+        assert!(step.args.contains(&"--test".to_string()), "{step:?}");
+        // No tree text: the compiled constant is used and the failure names the running build.
+        let bare = tempfile::tempdir().unwrap();
+        let facts = facts_of(bare.path(), vec![file("repo_scans_table", None, "")]);
+        let step = ledger_step(&facts, Runner::Nextest).expect("the constant resolves");
+        let lines = step.report.expect("the constant names the others missing");
+        let named = format!("build {}", crate::BUILD_VERSION);
+        assert!(
+            lines.iter().any(|l| l.contains(&named)),
+            "no line names the running build: {lines:?}"
+        );
     }
 }
