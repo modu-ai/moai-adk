@@ -423,6 +423,44 @@ mod tests {
         assert!(!is_fresh(&c(None), 5_000));
     }
 
+    /// C-706: a linked worktree's counts paths resolve under the main checkout, so a
+    /// worktree never gains a state folder of its own and one project keeps one cache;
+    /// the main checkout maps to itself.
+    #[test]
+    fn a_worktrees_counts_live_in_the_main_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A main checkout: a bare folder with a `.git` directory.
+        let main = tmp.path().join("main");
+        fs::create_dir_all(main.join(".git")).unwrap();
+        // A linked worktree: a `.git` file naming a git dir whose commondir points back
+        // at the main repository's git dir.
+        let tree = tmp.path().join("tree");
+        fs::create_dir_all(&tree).unwrap();
+        let git_dir = tmp.path().join("main.git/worktrees/tree");
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::write(
+            git_dir.join("commondir"),
+            main.join(".git").display().to_string(),
+        )
+        .unwrap();
+        fs::write(
+            tree.join(".git"),
+            format!("gitdir: {}\n", git_dir.display()),
+        )
+        .unwrap();
+        let at = dir(&tree);
+        assert!(at.starts_with(&main), "{at:?}");
+        assert!(!at.starts_with(&tree), "{at:?}");
+        // One cache per project: both anchors answer the same folder.
+        assert_eq!(dir(&main), dir(&tree), "{at:?}");
+        // The Go cache fallback reads the same checkout.
+        assert!(
+            go_cache_path(&tree).starts_with(&main),
+            "{:?}",
+            go_cache_path(&tree)
+        );
+    }
+
     #[test]
     fn only_a_github_origin_qualifies() {
         let tmp = tempfile::tempdir().unwrap();

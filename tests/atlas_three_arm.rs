@@ -120,3 +120,53 @@ fn graph_evidence_changes_selection_not_only_invocation_counts() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+/// C-706 criterion 1: the python grandchildren the suite's test step spawns leave no
+/// `__pycache__` in the checked worktree. `-I` (isolated mode) ignores every `PYTHON*`
+/// environment variable, so the `PYTHONDONTWRITEBYTECODE=1` the step children carry never
+/// reaches them: every `python3` spawn in the suite files carries `-B` (a text pin), and
+/// an isolated-mode import of the worktree's own `tools/` modules writes no bytecode.
+#[test]
+fn the_suite_python_spawns_leave_no_pycache_in_the_worktree() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in ["tests/atlas_three_arm.rs", "tests/search_atlas.rs"] {
+        let text = fs::read_to_string(manifest.join(file)).unwrap();
+        let needle = "Command::new(\"python3\")";
+        let mut from = 0;
+        while let Some(found) = text[from..].find(needle) {
+            let at = from + found;
+            let window_end = (at + needle.len() + 200).min(text.len());
+            assert!(
+                text[at..window_end].contains(".arg(\"-B\")"),
+                "{file}: a python3 spawn without -B at byte {at} — isolated mode ignores \
+                 PYTHONDONTWRITEBYTECODE, so only -B stops the bytecode"
+            );
+            from = at + needle.len();
+        }
+    }
+    // The same import the suite makes, in the suite's own form: the imported modules sit
+    // in this worktree's tools folder, so a cache would land exactly where a check run's
+    // leftovers block the worktree cleanup.
+    let tools = manifest.join("tools");
+    let cache = tools.join("__pycache__");
+    let _ = fs::remove_dir_all(&cache);
+    let run = Command::new("python3")
+        .arg("-I")
+        .arg("-B")
+        .arg("-c")
+        .arg("import sys; sys.path.insert(0, sys.argv.pop(1)); import atlas_baseline")
+        .arg(&tools)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        !cache.exists(),
+        "the python import wrote {} — a check run would leave it in the worktree",
+        cache.display()
+    );
+}
