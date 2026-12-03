@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261203-nextflow-minimal-checks
 title: "NeXT-Flow를 고르면 인터뷰가 최소 checks를 확인해 선언하고, 첫 카드 제출이 not_run으로 막히지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
 branch: spec/nextflow-minimal-checks-20261203
+approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12579: 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 질문은 (a) 채택 — NeXT-Flow 후속 질문에 최소 checks 선택 행을 더하고 제안은 diff-check 한 개, 명령 텍스트를 보여 주고 사용자가 확인할 때만 기록, 제출·랜딩 게이트와 not_run 규칙 무변경, (b)안 기각을 담았어요. 승인 기록은 레인이 digest를 다시 읽어 같을 때 직접 한다고 노트가 정해요. 승인 대상 digest는 작성자가 spec show로 재판독한 이 개정 1의 값이에요.", digest: "sha256:4f02a66df3cad70de19e9feeab9e4d40d9c585ed06c25473ad53b34068c279c0"}
 ---
 
 # NeXT-Flow를 고르면 인터뷰가 최소 checks를 확인해 선언하고, 첫 카드 제출이 not_run으로 막히지 않아요
