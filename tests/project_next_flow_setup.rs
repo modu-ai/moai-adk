@@ -489,7 +489,12 @@ fn follow_up_rows_use_plain_words_and_answers_reach_the_profile() {
     let section = follow_up_section();
     let rows = follow_up_rows(&section);
     let names: Vec<&str> = rows.iter().map(|r| r[0].as_str()).collect();
-    assert_eq!(names, ["Remote copy", "Landing check"], "{section}");
+    // SPEC-20261203-nextflow-minimal-checks: the minimal-checks row sits between the other two.
+    assert_eq!(
+        names,
+        ["Remote copy", "Minimal checks", "Landing check"],
+        "{section}"
+    );
     let mut banned = vec![
         "spec",
         "worktree",
@@ -528,7 +533,7 @@ fn follow_up_rows_use_plain_words_and_answers_reach_the_profile() {
             "the recommended option is first: {options}"
         );
     }
-    let (remote, landing) = (&rows[0], &rows[1]);
+    let (remote, landing) = (&rows[0], &rows[2]);
     assert!(
         remote[2].starts_with("No, keep it local (recommended)"),
         "{remote:?}"
@@ -546,7 +551,7 @@ fn follow_up_rows_use_plain_words_and_answers_reach_the_profile() {
     for text in [
         "No option is preselected",
         "an unanswered or cancelled question records nothing",
-        "one follow-up call of three questions or fewer",
+        "two follow-up calls of three questions or fewer",
     ] {
         assert!(
             section.contains(text),
