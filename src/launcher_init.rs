@@ -24,7 +24,8 @@ pub const INIT_LINE: &str = "moai: initialized";
 /// Recorded in the apply receipts as the reason for the writes: the user chose that a first
 /// launch sets the project up itself.
 const PERMISSION: &str = "launcher-auto-init: the user chose first-launch setup";
-/// The generated workflow id; CLAUDE.md points at `.moai-cli/workflows/moai/`.
+/// The workflow id a first launch records in the generation manifest (`workflow_id`); no
+/// workflow directory is generated (C-709, 2026-12-03).
 const WORKFLOW_ID: &str = "moai";
 /// Test-only: milliseconds a first launch holds `.init-lock` between writing the settings and
 /// generating `CLAUDE.md` (at most 3000), so a test can show a concurrent launch waits.
@@ -485,8 +486,10 @@ fn instruction_file(top: &Path) -> Option<&'static str> {
         .find(|name| exists(&top.join(name)))
 }
 
-/// `generation-plan`/`generation-apply` with the workflow under `.moai-cli/workflows/moai/`.
-/// A plan with any conflict (a user file already on a generated path) is not applied.
+/// `generation-plan`/`generation-apply` that writes the managed instruction file; the workflow
+/// id and reference are recorded in the manifest and no workflow directory is generated
+/// (C-709, 2026-12-03). A plan with any conflict (a user file already on a generated path) is
+/// not applied.
 fn agents(top: &Path) -> Result<Vec<String>, String> {
     // The first `CLAUDE.md` is written in the conversation language the install recorded when it
     // is a supported one, else in English (SPEC-20261128-instruction-file-languages REQ-5).

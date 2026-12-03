@@ -274,19 +274,12 @@ fn the_pick_plans_only_the_requested_agents_and_skills_and_the_manifest() {
 #[test]
 fn the_pick_applies_the_agent_and_leaves_every_other_file_and_the_linkage_alone() {
     let fx = generated_then_edited();
+    // The workflow files the first build wrote beside these are gone with the stub
+    // generation (C-709): the files that must stay as the user left them are the
+    // tracked ones.
     let kept: Vec<(String, String)> = TRACKED
         .iter()
         .map(|rel| (rel.to_string(), fx.read(rel)))
-        .chain([(
-            format!(
-                "{}/workflows/review-flow/SKILL.md",
-                moai_cli::state_root::dir(&fx.root)
-            ),
-            fx.read(&format!(
-                "{}/workflows/review-flow/SKILL.md",
-                moai_cli::state_root::dir(&fx.root)
-            )),
-        )])
         .collect();
     let before = fx.manifest();
     let other_before = fx.read(OTHER);
