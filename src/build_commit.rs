@@ -46,18 +46,58 @@ pub fn resolve(caller: Option<&str>, dir: &Path) -> Option<String> {
 /// The trimmed stdout of one successful plain git call in `dir`; `None` when git is missing,
 /// fails, or the output is not UTF-8.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(dir).stdin(Stdio::null());
+    scrub_git_env(&mut cmd);
+    let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
     }
     String::from_utf8(out.stdout)
         .ok()
         .map(|s| s.trim().to_string())
+}
+
+/// The environment scrub every git subprocess of this crate applies (the git_env_scrub scan
+/// requires the call on each `Command::new("git")`). This is the same scrub
+/// `crate::identity::scrub_git_env` performs, copied here because this file is path-included
+/// by build.rs, whose crate has no `identity` module — the lib copy cannot be referenced from
+/// the build script. A later card that moves the helper to an includable module folds this
+/// copy back into it.
+fn scrub_git_env(cmd: &mut Command) {
+    // Caller variables that would redirect git to another repository, inject configuration or
+    // change how it discovers one.
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    ] {
+        cmd.env_remove(key);
+    }
+    // The numbered GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs and every trace variable are
+    // matched by prefix; a trace writes to git's standard error, which a caller that reads
+    // that stream as "git had a problem" cannot tell from a warning.
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy();
+        if name.starts_with("GIT_CONFIG_KEY_")
+            || name.starts_with("GIT_CONFIG_VALUE_")
+            || name.starts_with("GIT_TRACE")
+        {
+            cmd.env_remove(&key);
+        }
+    }
+    // Removing the variables is not enough: git's own configuration would switch the trace on
+    // again and write it to standard error.
+    for key in ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
+        cmd.env(key, "0");
+    }
+    cmd.env("LC_ALL", "C");
 }
 
 /// The shape a recorded commit may take (D-1): exactly 40 lowercase hex, optionally with a
@@ -88,16 +128,15 @@ mod tests {
     /// One guarded git call in `dir` (the tests/common/git.rs pattern: no user or system
     /// config, no background maintenance, English messages); asserts success, returns stdout.
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
+        let mut cmd = Command::new("git");
+        cmd.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("LC_ALL", "C")
             .current_dir(dir)
-            .stdin(Stdio::null())
-            .output()
-            .expect("spawn git");
+            .stdin(Stdio::null());
+        scrub_git_env(&mut cmd);
+        let out = cmd.output().expect("spawn git");
         assert!(
             out.status.success(),
             "git {args:?}: {}",
