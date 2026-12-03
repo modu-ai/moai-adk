@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261203-release-leader-name
 title: "card release의 leader 게이트가 등록 이름을 묻지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
+approval:
+  by: user
+  at: 2026-12-03
+  basis: "리더 세션의 선택 질문에서 사용자가 \"승인 (추천)\" 을 골랐어요. 리더가 장부 결정 노트 12521 에 질문과 답, 대상 digest 를 그대로 적었고 레인은 digest 를 다시 읽어 같은 값을 확인한 뒤 이 블록을 옮겨 적었어요."
+  digest: "sha256:a0844d4672f970b0460281ef6179d591cb1bc391e54108d5728c3af2da4e5f73"
 ---
 
 # card release의 leader 게이트가 등록 이름을 묻지 않아요
