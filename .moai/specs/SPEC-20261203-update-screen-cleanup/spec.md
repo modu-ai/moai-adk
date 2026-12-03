@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261203-update-screen-cleanup
 title: "update 화면과 정리: 프로젝트별 보고서 한도, 충돌 한 줄, held 표시, 다음 행동"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-03
+approval:
+  by: user
+  at: 2026-12-03
+  basis: "리더 세션의 선택 질문에서 사용자가 \"승인 (추천)\" 을 골랐어요. 리더가 장부 결정 노트 12537 에 질문과 답, 대상 digest 를 그대로 적었고 레인은 digest 를 다시 읽어 같은 값을 확인한 뒤 이 블록을 옮겨 적었어요."
+  digest: "sha256:08228241b67bf653e31421571afbf389226601baec9b0e58bffd292830799b4e"
 ---
 
 # update 화면과 정리: 프로젝트별 보고서 한도, 충돌 한 줄, held 표시, 다음 행동
