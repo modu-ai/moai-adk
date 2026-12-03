@@ -3038,12 +3038,10 @@
       "id": "table-step-matches-the-two-repository-tests",
       "tests": [
         "src/check_affected.rs::tests::the_repository_tests_pass_the_table_step_as_added_files",
-        "src/check_affected.rs::tests::the_guidance_says_where_a_new_test_file_registers",
         "src/check_affected.rs::tests::the_repository_tests_pass_the_scan_step_as_added_files"
       ],
       "checks": [
         "cargo test --offline --locked --lib the_repository_tests_pass_the_table_step_as_added_files",
-        "cargo test --offline --locked --lib the_guidance_says_where_a_new_test_file_registers",
         "cargo test --offline --locked --lib the_repository_tests_pass_the_scan_step_as_added_files"
       ],
       "rules": [

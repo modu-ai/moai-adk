@@ -709,11 +709,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "src/main.rs is an argument of `overlap(..)`, a path text compared with another, never opened",
     ),
     (
-        "tests/card/card_finish_cli.rs",
-        &[".moai/specs"],
-        "joins `.moai/specs` onto the temporary project it builds",
-    ),
-    (
         "tests/card/release_branch_version.rs",
         &["HEADVER"],
         "writes `HEADVER` into the temporary repository it builds and plans a release there",

@@ -4557,11 +4557,10 @@ mod tests {
         assert!(judged_test_paths(&[], &paths(&["lane"])).is_empty());
     }
 
-    /// REQ-9's guidance test retired with SPEC-20261202-internal-docs-private: it pinned the
-    /// registration guidance as written in `docs/design-review/appendix/operations/check.md`
-    /// and `docs/lane-rules.md`, which leave the public tree; a public-repo test may not open
-    /// them (REQ-5, REQ-6).
-
+    // REQ-9's guidance test retired with SPEC-20261202-internal-docs-private: it pinned the
+    // registration guidance as written in `docs/design-review/appendix/operations/check.md`
+    // and `docs/lane-rules.md`, which leave the public tree; a public-repo test may not open
+    // them (REQ-5, REQ-6).
     const SCAN_LIST: &str = r#"{"scans":[
       {"id":"walk-listed","tests":["tests/zz_listed_walk.rs::t"],
        "checks":["cargo test --offline --locked --test zz_listed_walk"],
