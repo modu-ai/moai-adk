@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261203-preflight-project-setup
 title: "bypass 세션의 프로젝트 셋업 git 명령을 좁게 허용해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
+approval:
+  by: user
+  at: 2026-12-03
+  basis: "리더 세션의 선택 질문에서 사용자가 \"승인 (추천)\" 을 골랐어요. 리더가 장부 결정 노트 12559 에 질문과 답, 대상 digest 를 그대로 적었고 레인은 digest 를 다시 읽어 같은 값을 확인한 뒤 이 블록을 옮겨 적었어요."
+  digest: "sha256:c8084b0a4b55fe85569ea5ecc66927f8d1d266fb52ee756cd45d38ed50a6d2e7"
 ---
 
 # bypass 세션의 프로젝트 셋업 git 명령을 좁게 허용해요
