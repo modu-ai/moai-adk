@@ -570,6 +570,12 @@ fn rule_table_has_a_disposition_for_every_rule_and_every_anchor_is_found() {
                     .and_then(|a| a.strip_suffix('»'))
                     .unwrap_or_else(|| panic!("{id}: the anchor is not between « and »"));
                 assert!(!anchor.is_empty(), "{id}: an empty anchor");
+                // Destinations under docs/ left the public tree
+                // (SPEC-20261202-internal-docs-private): a fresh checkout does not have them,
+                // so their anchors are checked only on a tree that still carries the files.
+                if place.starts_with("docs/") && !root().join(place).exists() {
+                    continue;
+                }
                 let text = fs::read_to_string(root().join(place))
                     .unwrap_or_else(|e| panic!("{id}: destination {place}: {e}"));
                 assert!(
