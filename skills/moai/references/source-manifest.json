@@ -113,7 +113,7 @@
       }
     },
     "references/flows/team-messages.md": {
-      "sha256": "9f554219e9611c83aa6d5275de643dfe1858e142c00874dc0d22063c481fe064",
+      "sha256": "9260f1594c51f97ac987efb736b8279c6ad85135000123b9674ac3ca0241aeaa",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-team-messages",
@@ -266,7 +266,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "12b2b9bcd37ea745dbd740cfb0ed24937817898457ed1f807dd231afdb36cf99",
+      "sha256": "ecd5fe68ceb421d77f341f4bb1e36e35029b08edbf26e947f52bdb89f0941323",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -302,7 +302,7 @@
       }
     },
     "references/internal/questions.md": {
-      "sha256": "f94f2535750ae575d9a6ccd7f0985afb4b350a5b988ea6e49f0a2f56f1f661fb",
+      "sha256": "7a07c90c9ebeeef60c0700ff3fcf08cc3f665b6a86c23424c88255d172ce16b8",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-questions",
@@ -512,7 +512,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "7c457e0efd137e6ffee1ea1ae914f80044cf07c052e227eabc9e29d7190f217b"
+      "sha256": "983185c39af54fb5711375fc708bda1c2264f7778ccf3855be6df96f91cd46bb"
     },
     "workflows/plan.md": {
       "sha256": "f5391486a1ec24d20803b8c3c55914c6e4ec34c8293b56e30a90f7be84134f53",
@@ -524,7 +524,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "8ba7a0457caa748e9a0751caa959bee275f78e09ba4a3fa036d0c249646dfe38",
+      "sha256": "93c179b89de7d6b97f2770b1ce9f8d6086f1ac09e81d9e3e020feb6cfd6f4cd8",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",

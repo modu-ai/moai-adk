@@ -573,5 +573,7 @@ fn leader_workflow_runs_the_command_and_claims_before_it_sends() {
     let claim = text.find("`--claim --terminal").unwrap();
     let send = text.find("only on `claimed`").unwrap();
     assert!(claim < send, "the claim comes before the send");
-    assert!(text.len() <= 10240, "{} bytes", text.len());
+    // C-712 raised this budget from 10240 with leader_route.rs: the message-route paragraph
+    // it added to leader.md put the file over the old cap.
+    assert!(text.len() <= 10880, "{} bytes", text.len());
 }

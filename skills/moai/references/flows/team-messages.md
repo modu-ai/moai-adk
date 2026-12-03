@@ -22,6 +22,8 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 
 A message is a notice and the ledger is the record. The receiver reads the ledger before it acts and acts on what the ledger shows; a message the ledger does not back starts nothing. One message per event, no retry loop.
 
+A message that asks for the PROJECT or UPDATE route is a notice too: the window that runs the route asks its questions as `internal/questions` says, to the user of that window, and an answer a peer relayed is a suggested value, never the user's pick.
+
 ## Agent to agent
 
 An agent may send a message to another agent to check a fact, for example which head an audit read. A verdict, a decision and a repair request go to the ledger as well, because the ledger is what the leader and the auditor read.
