@@ -17,6 +17,11 @@ mod local_build;
 #[path = "src/headver.rs"]
 mod headver;
 
+// `resolve` and the caller env are shared with the library (SPEC-20261203-build-commit-metadata).
+#[allow(dead_code)]
+#[path = "src/build_commit.rs"]
+mod build_commit;
+
 /// `MOAI_BUILD_VERSION` and `MOAI_BUILD_NOTE` for `crate::BUILD_VERSION` and
 /// `crate::BUILD_NOTE` (card C-67 S1): HeadVer `{head}.{yearweek}.{build}` from the `HEADVER`
 /// file, the UTC build date (`SOURCE_DATE_EPOCH` when it is set, else the clock) and
@@ -27,9 +32,16 @@ fn build_version() {
     println!("cargo:rerun-if-env-changed={}", local_build::ENV);
     println!("cargo:rerun-if-env-changed={}", local_build::CI_ENV);
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    // SPEC-20261203-build-commit-metadata: a caller-set commit re-runs the script; the tracked
+    // HEAD file is watched for a changed commit (a linked worktree's real HEAD file sits at the
+    // path its `.git` file names, so this one stays absent — the SPEC Risks accept the stale
+    // value until the next full script run).
+    println!("cargo:rerun-if-env-changed={}", build_commit::CALLER_ENV);
+    println!("cargo:rerun-if-changed=.git/HEAD");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/local_build.rs");
     println!("cargo:rerun-if-changed=src/headver.rs");
+    println!("cargo:rerun-if-changed=src/build_commit.rs");
     println!("cargo:rerun-if-changed={}", headver::HEAD_FILE);
     let package = env::var("CARGO_PKG_VERSION").expect("package version");
     let raw = env::var(local_build::ENV).ok();
@@ -63,8 +75,24 @@ fn build_version() {
     };
     match built {
         Ok(build) => {
+            // SPEC-20261203-build-commit-metadata (D-2, D-5): the caller's commit (CI) wins,
+            // else the sources' HEAD; a build that cannot name one records none. A recorded
+            // commit rides the build note's end (`--version`'s second line is its only
+            // whole-note reader, and install-inspect and the status line read the first
+            // line), so the version string and HeadVer stay untouched.
+            let caller = env::var(build_commit::CALLER_ENV)
+                .ok()
+                .filter(|value| !value.is_empty());
+            let commit = build_commit::resolve(caller.as_deref(), Path::new(&root));
+            let note = match &commit {
+                Some(commit) => {
+                    println!("cargo:rustc-env={}={}", build_commit::CALLER_ENV, commit);
+                    format!("{}, commit {commit}", build.note)
+                }
+                None => build.note,
+            };
             println!("cargo:rustc-env=MOAI_BUILD_VERSION={}", build.version);
-            println!("cargo:rustc-env=MOAI_BUILD_NOTE={}", build.note);
+            println!("cargo:rustc-env=MOAI_BUILD_NOTE={note}");
         }
         Err(reason) => panic!("{reason}"),
     }

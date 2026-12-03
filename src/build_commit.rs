@@ -5,6 +5,10 @@
 //! same one string (D-1): `<40 lowercase hex>`, or that with `-dirty`, or nothing at all.
 
 use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// The environment variable a caller (a CI build) sets to hand the build its commit (REQ-2).
+pub const CALLER_ENV: &str = "MOAI_BUILD_COMMIT";
 
 /// The commit this binary was built from (REQ-1): `Some` when the build recorded one, `None`
 /// for a build that could not name a commit (REQ-3, never a placeholder). A CI build carries
@@ -17,11 +21,60 @@ pub const BUILD_COMMIT: Option<&'static str> = option_env!("MOAI_BUILD_COMMIT");
 /// changes (REQ-1); `None` when git is unavailable or `dir` is not a work tree, never a
 /// placeholder (REQ-3).
 pub fn resolve(caller: Option<&str>, dir: &Path) -> Option<String> {
-    let _ = (caller, dir);
-    todo!(
-        "GREEN step of SPEC-20261203-build-commit-metadata: the caller's value verbatim, else \
-         `git rev-parse HEAD` in dir with \"-dirty\" for uncommitted changes, else None"
-    )
+    // REQ-2: a non-empty caller value wins verbatim and git never runs. The empty string is
+    // no value, so it falls through to the git read.
+    if let Some(value) = caller.filter(|value| !value.is_empty()) {
+        return Some(value.to_string());
+    }
+    // REQ-3: a failed or malformed HEAD read records nothing — the sources may be a tarball
+    // or git may be absent; a placeholder would lie about the provenance.
+    let head = git(dir, &["rev-parse", "HEAD"])?;
+    if !is_hex(&head) {
+        return None;
+    }
+    // REQ-1: uncommitted changes mark the value `-dirty`. Failure mapping (the build's own
+    // choice, the REQs pin only the success cases): a failed `status` read proves neither a
+    // clean nor a dirty tree, so the whole value is dropped rather than present a HEAD whose
+    // dirtiness is unproven.
+    match git(dir, &["status", "--porcelain"]) {
+        Some(status) if status.is_empty() => Some(head),
+        Some(_) => Some(format!("{head}-dirty")),
+        None => None,
+    }
+}
+
+/// The trimmed stdout of one successful plain git call in `dir`; `None` when git is missing,
+/// fails, or the output is not UTF-8.
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout)
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+/// The shape a recorded commit may take (D-1): exactly 40 lowercase hex, optionally with a
+/// `-dirty` suffix. Receipts validate their recorded value against this, so a malformed
+/// caller value can never enter a receipt; the hex-and-dash alphabet already excludes
+/// control characters and credential shapes.
+pub fn well_formed(value: &str) -> bool {
+    let hex = value.strip_suffix("-dirty").unwrap_or(value);
+    is_hex(hex)
+}
+
+/// Exactly 40 lowercase hex digits (D-1's commit shape, without the `-dirty` suffix).
+fn is_hex(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[cfg(test)]
