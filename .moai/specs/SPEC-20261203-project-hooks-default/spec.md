@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261203-project-hooks-default
 title: "MoAI hooks와 statusLine을 프로젝트 .claude/settings.json에 기본으로 설치해요 (첫 실행과 /moai project)"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
 branch: spec/project-hooks-default-20261203
+approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12539: 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 질문은 ① 네 실행 방식의 첫 실행이 hooks 4개와 statusLine을 묻지 않고 쓰고 한 줄로 알림 ② 이미 있는 설정은 덮어쓰지 않음 ③ 실행 전 확인은 호스트의 workspace trust ④ /moai project의 hooks 단계 ready+apply ⑤ next-flow-hooks REQ-14와 hooks-followups D-2 대체를 담았어요. 함께 받은 두 번째 결정: 이 저장소의 .gitignore도 .claude/settings.json을 \"커밋 대상으로 (추천)\" 바꾸고, 커밋 전에 개인 값이 들어 있는지 확인해 settings.local.json으로 옮겨요. 승인 대상 digest는 작성자가 spec show로 확인한 이 개정 1의 값이에요.", digest: "sha256:9f5fc9d91e5b9b3834ce2a0950609d4ed2ede5109bbd7c94e9d7238cb9cfe628"}
 ---
 
 # MoAI hooks와 statusLine을 프로젝트 .claude/settings.json에 기본으로 설치해요 (첫 실행과 /moai project)
@@ -79,7 +80,7 @@ branch: spec/project-hooks-default-20261203
 
 - 신뢰 게이트: 대화형 세션은 신뢰 수락 전까지 훅이 실제로 돌지 않아요 — 안내 줄이 이 점을 이름해요(공식 문서 근거는 Docs).
 - 사용자 hooks가 있는 프로젝트는 훅 설치가 conflict로 넘어가요 — statusLine은 독립 설치되고 안내가 각각을 이름해요(REQ-2·REQ-3).
-- REQ-6으로 이 저장소의 `.claude/settings.json`이 무시 목록에서 빠져 트래킹 가능해져요 — 커밋 규율(`.claude/` 무단 스테이지 금지)은 그대로고, 무엇을 트래킹할지는 승인 때 사용자가 봐요.
+- REQ-6으로 이 저장소의 `.claude/settings.json`이 커밋 대상이 돼요 — 사용자가 승인에서 "커밋 대상으로"로 정했어요(노트 12539). 커밋 전에 지금 파일의 개인 값(절대 경로, 토큰, 개인 권한)을 확인하고 있으면 `settings.local.json`으로 옮기고, 그 확인 결과를 READY에 적어요.
 - C-709가 같은 `src/launcher_init.rs`를 고쳐요 — C-709가 먼저 랜딩하고, 이 카드는 감사 전에 그 tip을 머지해요(공유 파일 규칙 ①).
 - 실측은 임시 프로젝트에서만 해요. 사용자의 `~/.claude`는 건드리지 않아요.
 
