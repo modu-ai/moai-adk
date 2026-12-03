@@ -1,12 +1,17 @@
 ---
 id: SPEC-20261203-check-affected-stale-checkout
 title: "check affected ends STALE when the checkout moves mid-run"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
+approval: {by: user, at: 2026-12-03, basis: "실행 중 체크아웃 이동 시 남은 단계를 멈춰 result=STALE로 끝내고, 시작 불일치 거절을 테스트로 고정하는 설계 승인 질문에 대한 사용자 선택: 승인", digest: "sha256:a277ec69df7cbc2ccf7a6e544913878bed3ffeca1b225fc9e689ced8f717996f"}
 ---
 
 # check affected ends STALE when the checkout moves mid-run
+
+## Interview
+
+- Q1: 실행 중 체크아웃 이동 시 남은 단계를 멈춰 result=STALE로 끝내고, 시작 불일치 거절을 "단계 로그 없음"까지 테스트로 고정하는 이 방향으로 갈까요? → A: "승인"(사용자 2026-12-03, 리더 세션 선택). 기록 전 digest 재출력으로 sha256:a277ec69df7cbc2ccf7a6e544913878bed3ffeca1b225fc9e689ced8f717996f 일치 확인. 리더 지시 추가: 단계 경계 STALE 게이트는 새 가드이고 AC-1의 테스트가 그 가드 테스트이므로, READY에 `guard-mutant: none`이 아니라 실제 뮤턴트 줄을 넣는다.
 
 ## Intent
 
