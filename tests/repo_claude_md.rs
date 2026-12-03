@@ -339,7 +339,7 @@ fn stale_integration_branch_is_next() {
         &text,
         "CLAUDE.md",
         &[
-            "Integration target `NeXT` (local branch, user decision 2026-11-23).",
+            "Integration target `NeXT` (local branch synced to the origin on every landing, user decisions 2026-11-23 and 2026-12-02).",
             "`work_flow.integration_branch` of `.moai/project.yaml` (`NeXT`)",
         ],
     );
