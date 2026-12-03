@@ -3570,7 +3570,10 @@ fn summary_words(results: &[(String, i32)]) -> Vec<(String, i32)> {
 /// (REQ-4). The heavy steps run under one heavy slot, taken before the first and let go after the
 /// last; a slot that is not obtained gives its exit code to every heavy step and none starts, and
 /// no stop lies between them (SPEC-20261122-check-affected-one-slot REQ-1, REQ-2; REQ-7). A base
-/// that is not an ancestor of the head is replaced by the fork point ([`fork_point`]).
+/// that is not an ancestor of the head is replaced by the fork point ([`fork_point`]). A checkout
+/// that moves mid-run stops the remaining steps at the next step boundary: the run ends with
+/// `result=STALE` and `stopped_at=checkout_moved`, and the logs of the steps already run stay
+/// (SPEC-20261203-check-affected-stale-checkout REQ-1, REQ-2).
 pub fn run_with(
     dir: &Path,
     range: &str,
@@ -3803,6 +3806,19 @@ fn run_measured(
             record["fix"] = serde_json::json!(fix);
         }
         records.push(record);
+        // The checkout must still be the tree this run started on: the first boundary where
+        // `rev-parse HEAD` differs stops the remaining steps, keeps the logs already written,
+        // and names the move instead of stamping a verdict over a moved tree
+        // (SPEC-20261203-check-affected-stale-checkout REQ-1, D-1).
+        // @cc:careful removing this re-read lets a run whose checkout moved mid-run end PASS or
+        // FAIL over evidence nobody may cite (user decision 2026-12-03); the guard test is
+        // `a_run_whose_checkout_moves_mid_run_ends_stale`.
+        let now = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
+        if now != at {
+            stopped_at = Some("checkout_moved".to_string());
+            skipped = planned[i + 1..].iter().map(|s| s.label.clone()).collect();
+            break;
+        }
     }
     // SPEC-20261126-heavy-slot-cpu-free REQ-7: how long the slot waited for CPU headroom, read
     // before the slot is let go; `None` when it did not wait.
@@ -3813,10 +3829,16 @@ fn run_measured(
     // Nothing verified a repository without Rust code that declares no check: that is `not_run`,
     // unless a step failed (REQ-3, REQ-4).
     let failed = results.iter().any(|(_, c)| *c != 0);
-    let verdict = match (&facts.stack, failed) {
-        (_, true) => Verdict::Fail,
-        (Stack::Undeclared(_), false) => Verdict::NotRun,
-        _ => Verdict::Pass,
+    // A moved checkout voids the evidence, whatever the step exits: STALE is neither PASS nor
+    // FAIL (SPEC-20261203-check-affected-stale-checkout REQ-2).
+    let verdict = if stopped_at.as_deref() == Some("checkout_moved") {
+        Verdict::Stale
+    } else {
+        match (&facts.stack, failed) {
+            (_, true) => Verdict::Fail,
+            (Stack::Undeclared(_), false) => Verdict::NotRun,
+            _ => Verdict::Pass,
+        }
     };
     let line = with_base_from(
         summary_line_full(
@@ -3926,13 +3948,17 @@ pub fn summary_line_by(p: &SummaryParts<'_>, card_by: Option<&str>) -> String {
     )
 }
 
-/// How a run ended: every step passed, one failed, or nothing could be verified because the
-/// project declares no check (SPEC-20261125-check-affected-non-rust).
+/// How a run ended: every step passed, one failed, nothing could be verified because the
+/// project declares no check (SPEC-20261125-check-affected-non-rust), or the checkout moved
+/// mid-run and the evidence is void (SPEC-20261203-check-affected-stale-checkout).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Pass,
     Fail,
     NotRun,
+    /// The checkout HEAD differs from the run's starting HEAD at a step boundary: the remaining
+    /// steps were skipped and no verdict is issued over the moved tree.
+    Stale,
 }
 
 impl Verdict {
@@ -3942,6 +3968,7 @@ impl Verdict {
             Verdict::Pass => "PASS",
             Verdict::Fail => "FAIL",
             Verdict::NotRun => "not_run",
+            Verdict::Stale => "STALE",
         }
     }
 }
@@ -4136,6 +4163,38 @@ mod tests {
         );
     }
 
+    /// SPEC-20261203-check-affected-stale-checkout AC-3: STALE is its own result word, neither
+    /// PASS nor FAIL. A stale summary line ends `stopped_at=checkout_moved result=STALE`, and
+    /// `with_base_from` still puts `base_from=` right before the final ` result=` word, so the
+    /// receipt readers keep parsing the line.
+    #[test]
+    fn summary_line_checks_stale_as_its_own_result_word() {
+        let results = vec![("diff_check".to_string(), 0), ("check".to_string(), 0)];
+        let parts = SummaryParts {
+            base: "aaaaaaaaaaaaaaaa",
+            head: "bbbbbbbbbbbbbbbb",
+            targets: 0,
+            scans: "none",
+            pick: Pick::Full,
+            threads: "4",
+            results: &results,
+            stopped_at: Some("checkout_moved"),
+            pass: false,
+        };
+        let line = summary_line_for(&parts, Verdict::Stale);
+        assert_eq!(
+            line,
+            "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb targets=0 scans=none test-threads=4 diff_check=0 check=0 stopped_at=checkout_moved result=STALE"
+        );
+        assert_ne!(Verdict::Stale.word(), Verdict::Pass.word());
+        assert_ne!(Verdict::Stale.word(), Verdict::Fail.word());
+        let given = "0123456789abcdef0123456789abcdef01234567";
+        assert!(
+            with_base_from(line, Some(given)).ends_with(" base_from=0123456789ab result=STALE"),
+            "base_from= must stay right before the result word"
+        );
+    }
+
     /// The merge of the non-Rust verdict and the card reasons: a card run writes both words, the
     /// `card_by=` word right after `selection=card` and the verdict last, whatever the verdict.
     #[test]
@@ -4157,6 +4216,7 @@ mod tests {
             (Verdict::Pass, "PASS"),
             (Verdict::Fail, "FAIL"),
             (Verdict::NotRun, "not_run"),
+            (Verdict::Stale, "STALE"),
         ] {
             assert_eq!(
                 summary_line_full(&parts, verdict, Some("area:card")),
