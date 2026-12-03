@@ -745,8 +745,8 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     ),
     (
         "tests/check_affected_modes_cli.rs",
-        &["README.md"],
-        "`put(p, \"README.md\", ..)` into the fixture repository it builds",
+        &["README.md", ".moai/project.yaml"],
+        "`put(p, \"README.md\", ..)` into the fixture repository it builds; the shared-file guard test's world writes the profile `.moai/project.yaml` into its temporary project and the run reads it back",
     ),
     (
         "tests/check_affected_selection.rs",

@@ -79,6 +79,7 @@ tests/card/recurring_problems_rule.rs	0	1
 tests/card/release_suite.rs	1	4
 tests/check_affected_card_select.rs	0	1
 tests/check_affected_exit_code.rs	0	2
+tests/check_affected_modes_cli.rs	0	1
 tests/check_affected_non_rust.rs	0	3
 tests/check_tree_cli.rs	7	61
 tests/claude_code_cli.rs	2	0
@@ -203,7 +204,7 @@ tests/project_update_plan_cli.rs	12	72
 tests/project_worktree_move_choice.rs	0	3
 tests/recovery_cli.rs	1	3
 tests/repo_claude_md.rs	2	9
-tests/repo_scans_table.rs	5	20
+tests/repo_scans_table.rs	5	22
 tests/report_rules_core.rs	0	1
 tests/reports_move_cli.rs	72	13
 tests/retired_hosts_layer.rs	5	0
