@@ -72,6 +72,32 @@ leader 게이트는 이제 등록 이름을 보지 않아요. 세션 원장에 �
 | D-2 | 게이트는 하나예요: release·land-batch·land-sync·check-affected 배치가 같은 함수를 타므로 고침도 한 곳이에요. | 코드 실측(2026-12-03): release_by_leader 와 land-batch 가 같은 leader_reason 를 부름. | 개정 |
 | D-3 | 거절 문구는 모드·session 요건을 이름하고 `--name leader` 자리표를 없애요. | REQ-5. 잘못된 안내를 남기면 런처 이름 아래에서 같은 함정이 반복돼요. | 개정 |
 
+## Result
+
+구현 커밋은 RED `1caecf9b7a60e629a68b18ad9ed5a2e3fda20f28`(두 이름 단위 시험 + release CLI 시험), verify 수정 `7884101de2d1516fe0789560d65ce20aa1b1e4e6`(AC-3·AC-4 의 verify 줄이 없는 타깃 card_leader_release_cli 를 이름해 실제 card 통합 타깃으로 고침 — verify 문자열은 승인 커버 밖이라 승인 digest 불변), GREEN `04a80f3abc4636aa9e0f40b7beec42e0ddbe93ab`(leader_reason 의 이름 동등 조건 제거 + 거절 문구 갱신)이고 고치지 않은 베이스는 `050698518ad2e3144aed0106830817cff7f85c09`(승인 기록 커밋)예요. RED 단위 시험은 named-differently 전제(leader-moai-adk)에서 실패했고 RED CLI 시험은 (a) not_leader 로 실패했어요 — 문구 절반(REQ-5)은 (a) 패닉 뒤라 미도달로 기록되고, 베이스 거절 텍스트에 `--name leader` 가 있는 것이 실행 출력으로 확인됐어요.
+
+검증 기록이에요. AC-1·AC-2 의 verify 명령(--lib -E, 시험 둘)은 GREEN 트리에서 exit 0, `2 tests run: 2 passed` 이고, AC-3 의 verify 명령(--test card -E)은 exit 0, `1 test run: 1 passed` 이고, AC-4 의 verify 명령(--test card 전체)은 exit 0, `1804 tests run: 1804 passed`(356.9초)예요. 게이트를 만지는 lib 시험 전부(`/confirm_leader/ or /leader/` 필터) 58/58, 문구를 핀으로 잡는 four_causes 계열 둘을 명시 실행해 2/2 였어요. cargo fmt --all 과 cargo clippy --offline --locked --all-targets -- -D warnings 은 exit 0 이에요.
+
+새 가드 시험 둘의 뮤턴트예요.
+
+- guard-mutant: the_leader_gate_accepts_a_live_leader_mode_entry_whatever_its_name | the entry name equality re-added to the gate lookup | exit 100
+- guard-mutant: card_release_succeeds_with_a_named_leader_entry_and_refuses_others | the session-equality match arm of the gate replaced with an unconditional Ok | exit 100
+
+뮤턴트는 매번 실행 뒤 git restore src/card/land/batch.rs 로 되돌렸고 git status --short 로 트리를 확인했어요.
+
+위험 경로 실측이에요. release CLI 시험이 임시 HOME 의 원장과 임시 세션 원장에서 실제 `card release --by leader` 명령을 돌려요: launcher 이름(leader-moai-adk)의 항목 아래에서 죽은 임대의 예약이 released 로 끝나고 카드가 ready 로 돌아가며, 다른 세션의 호출은 not_leader 로 거절되고 원장은 한 줄도 안 바뀌어요. 실제 HOME·실제 원장·실제 세션 원장은 만지지 않았어요.
+
+설계와 다른 점과 남은 것이에요.
+
+- 범위 밖 문서 세 곳이 옛 표현을 유지해요: src/ops/card.rs 의 release 문서 주석("the live registered `leader` entry"), 그리고 등록 안내(--name leader 를 이름하는 lane_run·loop.md·세 시험) — 등록을 이름으로 하는 것은 여전히 유효한 길이라 지금은 유효하고, 각 소유 카드가 고칠 것.
+- tests/card/card_leader_release_cli.rs 는 C-700 의 예약과 겹친다고 원장이 기록했어요(overlaps, 파일 잠금 없음) — 랜딩 순서는 리더가 ①규칙으로 조율해요.
+- Windows 는 이 세션에서 not_run 이에요.
+
+- AC-1: met
+- AC-2: met
+- AC-3: met
+- AC-4: met
+
 ## Interview
 
 - Q1: release의 leader 게이트 이름 문제를 어떻게 다룰까요? → A: 권한 판정 코드(src/card/land 바닥)라 SPEC 초안부터. 2026-12-03 리더 배차(C-687).
