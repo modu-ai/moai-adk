@@ -1158,10 +1158,27 @@ pub fn shared_file_guard(
     // @cc:careful this is the allow path of the shared-file rule: the compare must stay exact
     // (every source head, deletions listed, literal pathspecs) and a widened commit reading
     // (`-a`/`-i`/path words) must keep falling through, or a hand-edited work tree rides the
-    // commit on content its index never staged.
+    // commit on content its index never staged. The three-way arm (SPEC-20261203) proves by
+    // equality too: every hit's staged bytes must equal the recomputed
+    // `git merge-tree --write-tree` result, so a hand-edited staged line differs and falls
+    // through.
     if tool == "Bash"
         && taken_by_commit.iter().all(|&staged_only| staged_only)
         && merge_brings_only_the_staged_content(write_dir, &project, &hits)
+    {
+        return None;
+    }
+    // SPEC-20261203-shared-file-three-way-join (REQ-1, D-1): the join commit that carries git's
+    // own automatic three-way merge result is allowed the same way, after
+    // merge_brings_only_the_staged_content declined — a Bash line whose every shared hit is
+    // taken by a staged-set-only `git commit`, in a checkout mid-merge with exactly one source
+    // head, whose recomputed `git merge-tree --write-tree` result equals every hit's staged
+    // bytes. A conflicted or otherwise failed recomputation, a differing or unstaged hit, a
+    // second source head and a head line that is not a 40-digit hex fall through to the lease
+    // refusal unchanged (REQ-2, REQ-3, REQ-4, D-2).
+    if tool == "Bash"
+        && taken_by_commit.iter().all(|&staged_only| staged_only)
+        && merge_tree_matches_the_staged_content(write_dir, &project, &hits)
     {
         return None;
     }
@@ -1421,6 +1438,71 @@ fn merge_brings_only_the_staged_content(dir: &Path, top: &Path, paths: &[String]
             query.push(head);
             !lists_any_of_the_paths(dir, &query, paths)
         })
+}
+
+/// SPEC-20261203-shared-file-three-way-join (REQ-1, REQ-2, REQ-4, D-1): whether the checkout at
+/// `top` is mid-merge with exactly one source head and every one of `paths` is staged
+/// byte-identical to the automatic three-way merge git computes for the two heads. The merge is
+/// recomputed without touching the work tree or the index — `git merge-tree --write-tree` under
+/// [`QUERY_SETTINGS`] and literal pathspecs, run in `dir` like
+/// [`merge_brings_only_the_staged_content`]'s queries — and a recomputation that cannot run or
+/// exits non-zero (a conflicted merge among these) refuses the allowance (REQ-2). On success the
+/// written tree id is the first output line, and the blob of each path in that tree must equal
+/// the path's staged bytes (`git cat-file -p` from the stage-0 index entry, in `dir`; a path
+/// with no staged entry alike) — byte equality is the whole proof, so a hand-edited staged line
+/// differs and falls through to the lease refusal (REQ-2, D-1). A second source head, or a
+/// [`merge_head_names`] line that is not a 40-digit hex, refuses before the recomputation is
+/// attempted (REQ-4).
+fn merge_tree_matches_the_staged_content(dir: &Path, top: &Path, paths: &[String]) -> bool {
+    let Some(heads) = merge_head_names(top) else {
+        return false;
+    };
+    // REQ-4: an octopus, an empty merge state or a malformed head line refuses before any
+    // recomputation is attempted.
+    let [merge_head] = heads.as_slice() else {
+        return false;
+    };
+    let Some(head) = head_sha(top) else {
+        return false;
+    };
+    let merge_query = [
+        "--literal-pathspecs",
+        "merge-tree",
+        "--write-tree",
+        head.as_str(),
+        merge_head.as_str(),
+    ];
+    // The recomputation touches neither the work tree nor the index (`--no-optional-locks` of
+    // [`QUERY_SETTINGS`]); a non-zero exit names conflicts and is no proof (REQ-2).
+    let Some(out) = reports_git(dir, &merge_query, &[]) else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    fn as_oid(bytes: &[u8]) -> Option<&str> {
+        std::str::from_utf8(bytes)
+            .ok()
+            .filter(|name| name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+    // The written tree id is the first output line; a further line would name conflicts.
+    let Some(line_end) = out.stdout.iter().position(|b| *b == b'\n') else {
+        return false;
+    };
+    let Some(tree) = as_oid(&out.stdout[..line_end]) else {
+        return false;
+    };
+    let blob = |rev: &str| {
+        let blob_query = ["--literal-pathspecs", "cat-file", "-p", rev];
+        reports_git(dir, &blob_query, &[])
+            .filter(|result| result.status.success())
+            .map(|result| result.stdout)
+    };
+    paths.iter().all(|path| {
+        let staged = format!(":{path}");
+        let in_tree = format!("{tree}:{path}");
+        blob(&in_tree).is_some_and(|tree_bytes| blob(&staged) == Some(tree_bytes))
+    })
 }
 
 /// The source heads of the in-progress merge of the work tree at `top`: one per non-empty

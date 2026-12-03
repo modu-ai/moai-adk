@@ -39,6 +39,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/agents_flat_ownership.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named skills/moai package files and no other checked-in tree",
     ),
+    (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        "the merge-state fixtures run git inside their own temporary repositories; the checked-in tree is never walked",
+    ),
     ("tests/atlas_query_cli.rs", "walks the TempDir tree it built from named atlas fixtures"),
     (
         "tests/audit_prep_cli.rs",
