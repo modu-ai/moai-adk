@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261203-land-installed-stale
 title: "card land은 훅·가드 변경이 설치본보다 새로우면 installed_stale로 알리고, ledger 목록은 체크아웃에서 읽어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-03
 branch: card/land-installed-stale-20261203
+approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12505: 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 질문은 ① 훅이나 가드를 고친 head를 랜딩할 때 설치본이 오래됐으면 installed_stale로 알리고 자동 설치는 하지 않는 것, ② check affected의 ledger 단계가 체크아웃의 src/check_fast.rs에서 목록을 읽고 읽지 못하면 상수로 물러나는 것을 담았어요. 승인 대상 digest는 작성자가 spec show로 확인한 이 개정 1의 값이에요.", digest: "sha256:f004a5001e72035f872c969be047d0159db5dca6de8e5fcd5c08d59011856194"}
 ---
 
 # card land은 훅·가드 변경이 설치본보다 새로우면 installed_stale로 알리고, ledger 목록은 체크아웃에서 읽어요
