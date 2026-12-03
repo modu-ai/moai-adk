@@ -26,6 +26,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -274,6 +275,168 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String> {
     Ok(format!("sha256:{:x}", hasher.finalize()))
 }
 
+/// The identity path's per-run digest cache (SPEC-20261202-update-identity-hash-cache D-1):
+/// process memory only — nothing on disk, nothing shared across processes. One entry per
+/// whole-file hash the identity path performed this run, with the file identity key it was
+/// proven under.
+static IDENTITY_CACHE: Mutex<Vec<IdentityDigest>> = Mutex::new(Vec::new());
+
+/// One whole-file digest the identity path computed this run, and the file identity key it
+/// was proven under.
+struct IdentityDigest {
+    key: IdentityKey,
+    digest: String,
+}
+
+/// The file identity a cached digest may be reused under: the canonical path, size and mtime
+/// captured with the hash, and on Unix the device and inode. Every element is compared again
+/// before a reuse; a mismatch in any one means the bytes may have changed, so the lookup is
+/// a miss and the identity path takes the full fresh hash (REQ-2, REQ-3).
+#[derive(PartialEq)]
+struct IdentityKey {
+    path: PathBuf,
+    size: u64,
+    mtime: SystemTime,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl IdentityKey {
+    /// Whether the digest cached under this key may be served for a file now measured as
+    /// `now`: the same file — the same canonical path, or on Unix the same device and inode
+    /// (one file under two names, the installed hardlink layout) — whose size and mtime are
+    /// still the ones captured with the hash (D-2).
+    fn serves(&self, now: &IdentityKey) -> bool {
+        self.size == now.size
+            && self.mtime == now.mtime
+            && (self.path == now.path || same_inode_key(self, now))
+    }
+}
+
+#[cfg(unix)]
+fn same_inode_key(a: &IdentityKey, b: &IdentityKey) -> bool {
+    a.dev == b.dev && a.ino == b.ino
+}
+
+#[cfg(not(unix))]
+fn same_inode_key(_: &IdentityKey, _: &IdentityKey) -> bool {
+    false
+}
+
+/// The identity key of the file at `path` as it is right now: the canonical path, size and
+/// mtime, and on Unix the device and inode. `None` when the file cannot be measured, which
+/// leaves nothing proven and nothing cached.
+fn identity_key(path: &Path) -> Option<IdentityKey> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt as _;
+    let path = fs::canonicalize(path).ok()?;
+    let meta = fs::metadata(&path).ok()?;
+    let mtime = meta.modified().ok()?;
+    Some(IdentityKey {
+        path,
+        size: meta.len(),
+        mtime,
+        #[cfg(unix)]
+        dev: meta.dev(),
+        #[cfg(unix)]
+        ino: meta.ino(),
+    })
+}
+
+/// The digest of `path` served from this run's identity cache, if one is proven fresh: the
+/// cache must hold an entry and the file's key must still match it (D-2). Nothing cached, or
+/// a key mismatch, is a miss and takes the full fresh hash.
+fn cached_identity_digest(path: &Path) -> Option<String> {
+    let Ok(cache) = IDENTITY_CACHE.lock() else {
+        return None;
+    };
+    if cache.is_empty() {
+        return None;
+    }
+    // @cc:careful: this seam runs BEFORE the key is stat-ed and compared, never after — the
+    // whole point (tests/update_identity_cache.rs AC-2) is that the comparison sees the file
+    // the seam changed and falls back to the fresh hash.
+    test_identity_before_reuse();
+    let now = identity_key(path)?;
+    cache
+        .iter()
+        .find(|entry| entry.key.serves(&now))
+        .map(|entry| entry.digest.clone())
+}
+
+/// The whole-file sha256 of `path` the way the identity path always computed it, cached for
+/// the rest of this run when the file's key survives the hash unchanged (D-2): the key is
+/// captured before the hash and re-verified after it, and a changed key leaves nothing
+/// cached — the digest value is returned exactly as before the cache existed.
+fn fresh_identity_digest(path: &Path) -> Result<String> {
+    let before = identity_key(path);
+    let digest = sha256_file(path)?;
+    test_record_identity_read(path, &digest);
+    if let (Some(key), Some(after)) = (before, identity_key(path)) {
+        if key == after {
+            if let Ok(mut cache) = IDENTITY_CACHE.lock() {
+                cache.retain(|entry| entry.key.path != key.path);
+                cache.push(IdentityDigest {
+                    key,
+                    digest: digest.clone(),
+                });
+            }
+        }
+    }
+    Ok(digest)
+}
+
+/// The identity path's whole-file digest of `path` (REQ-1): computed once per run and served
+/// again from the run's in-memory cache while the file's identity key still proves the bytes
+/// unchanged; a miss or a mismatch takes the full fresh hash exactly as before the cache
+/// existed (REQ-2, REQ-3), so every refusal of the identity path stays byte-identical (D-4).
+fn identity_digest(path: &Path) -> Result<String> {
+    if let Some(digest) = cached_identity_digest(path) {
+        return Ok(digest);
+    }
+    fresh_identity_digest(path)
+}
+
+/// Test seam (SPEC-20261202-update-identity-hash-cache): `MOAI_TEST_IDENTITY_READS=<file>`
+/// makes every full read-and-hash of the identity path append one `<digest> <path>` line to
+/// that file after the read completes; a digest served again from the run's cache appends
+/// nothing. Debug builds only.
+fn test_record_identity_read(path: &Path, digest: &str) {
+    #[cfg(debug_assertions)]
+    if let Ok(file) = std::env::var("MOAI_TEST_IDENTITY_READS") {
+        let line = format!("{digest} {}\n", path.display());
+        if let Ok(mut f) = OpenOptions::new().append(true).create(true).open(file) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+    let _ = (path, digest);
+}
+
+/// Test seam (SPEC-20261202-update-identity-hash-cache): `MOAI_TEST_FAULT=\
+/// identity_before_reuse` appends one byte `x` to the binary's own executable file at the
+/// moment the identity path is about to consult its cached digest again, before its sameness
+/// key is compared — standing in for a writer that changes the binary between the first
+/// identity hash and a later comparison of the same run, so the next comparison takes the
+/// fallback fresh hash. Fires once per process. Debug builds only.
+#[cfg(debug_assertions)]
+static IDENTITY_FAULT_FIRED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn test_identity_before_reuse() {
+    #[cfg(debug_assertions)]
+    if std::env::var("MOAI_TEST_FAULT").as_deref() == Ok("identity_before_reuse")
+        && !IDENTITY_FAULT_FIRED.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Ok(mut f) = OpenOptions::new().append(true).open(exe) {
+                let _ = f.write_all(b"x");
+            }
+        }
+    }
+}
+
 /// Release channel derived from the version string; provisional until the P12 release
 /// matrix decides channel naming (HOLD reported, not decided here).
 fn channel_of(version: &str) -> String {
@@ -289,7 +452,8 @@ fn channel_of(version: &str) -> String {
 /// `moai.exe`) whose sibling `moai-cli` (`moai-cli.exe`) is a regular file with the same bytes
 /// — a hard link or a copy of the same build — is the same installation, so its receipt and
 /// `install_id` are the sibling's. Any other path, a missing or different sibling included,
-/// is its own identity, as before.
+/// is its own identity, as before. The byte comparison goes through the run's identity digest
+/// cache, so the same bytes are hashed once per run, not once per comparison (D-1, D-2).
 pub(crate) fn identity_exe(canonical_exe: PathBuf) -> PathBuf {
     let (Some(stem), ext) = (
         canonical_exe.file_stem().and_then(|s| s.to_str()),
@@ -306,15 +470,45 @@ pub(crate) fn identity_exe(canonical_exe: PathBuf) -> PathBuf {
     };
     let sibling = canonical_exe.with_file_name(name);
     let same = fs::symlink_metadata(&sibling).is_ok_and(|m| m.file_type().is_file())
-        && matches!(
-            (sha256_file(&sibling), sha256_file(&canonical_exe)),
-            (Ok(a), Ok(b)) if a == b
-        );
+        && same_bytes_as_running_exe(&sibling, &canonical_exe);
     if same {
         sibling
     } else {
         canonical_exe
     }
+}
+
+/// Whether `sibling` is proven to hold the running executable's bytes (D-3, D-2). One file
+/// under two names — the installed hardlink layout — is proven by the shared device and
+/// inode, and the run's digest of the executable is reused for the comparison; a file on
+/// another inode cannot be proven the same bytes, so both sides are hashed through the run's
+/// digest cache and compared, exactly as before the inode proof existed (REQ-2, REQ-4).
+fn same_bytes_as_running_exe(sibling: &Path, exe: &Path) -> bool {
+    if same_file(sibling, exe) {
+        // The sibling IS the executable: acquiring the run's digest here keeps the identity
+        // path to one whole-file hash per run and primes the cache the receipt digest reads.
+        return identity_digest(exe).is_ok();
+    }
+    matches!(
+        (identity_digest(sibling), identity_digest(exe)),
+        (Ok(a), Ok(b)) if a == b
+    )
+}
+
+/// Whether the two paths name one file: the same device and inode on Unix; never proven
+/// anywhere else, so the digest comparison decides there.
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &Path, _: &Path) -> bool {
+    false
 }
 
 pub(crate) fn install_id(canonical_exe: &Path) -> Result<String> {
@@ -352,7 +546,7 @@ pub fn plan_receipt(
         generation: GENERATION.into(),
         channel: channel_of(&version),
         binary_path: normalize_home(&canonical_home, &canonical_exe)?,
-        binary_sha256: sha256_file(&canonical_exe)?,
+        binary_sha256: identity_digest(&canonical_exe)?,
         build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version,
         installer_owner,
