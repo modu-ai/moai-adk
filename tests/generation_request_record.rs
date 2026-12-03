@@ -260,6 +260,13 @@ fn the_applied_request_is_recorded_as_the_request_itself() {
 #[test]
 fn a_generated_agent_and_skill_read_unchanged_on_the_next_plan() {
     let fx = generated_project();
+    // SPEC-20261203-project-hooks-default (REQ-6, REQ-7): the hooks step of a project with no
+    // set and no record reads ready and installs on apply, like any other ready step.
+    let first = fx.plan();
+    let hooks = step(&first, "hooks");
+    if hooks["state"] == "ready" {
+        assert_eq!(fx.apply_step(&hooks)["ok"], json!(true), "{hooks}");
+    }
     let plan = fx.plan();
     let generation = step(&plan, "generation");
     assert_eq!(generation["state"], "unchanged", "{generation}");
