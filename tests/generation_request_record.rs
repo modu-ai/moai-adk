@@ -265,7 +265,7 @@ fn a_generated_agent_and_skill_read_unchanged_on_the_next_plan() {
     let first = fx.plan();
     let hooks = step(&first, "hooks");
     if hooks["state"] == "ready" {
-        assert_eq!(fx.apply_step(&hooks)["ok"], json!(true), "{hooks}");
+        assert_eq!(fx.apply_step(hooks)["ok"], json!(true), "{hooks}");
     }
     let plan = fx.plan();
     let generation = step(&plan, "generation");
