@@ -2063,10 +2063,9 @@ pub fn agents_plan(root: &Path, request: AgentsRequest) -> Result<AgentsPlan> {
 /// [`agents_plan`] shared with generation's plan and apply re-derivation. The
 /// `workflow_reference` existence check was removed with the workflow stub generation
 /// (C-709, 2026-12-03): nothing this tool writes lives under that path any more, so a missing
-/// directory is not an error a generation could fix. `tests/generation_own_reference.rs` still
-/// pins the removed refusal (its REQ-2) until its holder updates it.
-// @cc:later the guard tests for the removed "workflow reference directory missing" refusal live
-// in tests/generation_own_reference.rs (outside this card's scope) and must be reworked by it.
+/// directory is not an error a generation could fix. `tests/generation_own_reference.rs` was
+/// reworked the same day and pins the new behavior — a plan passes while the reference
+/// directory does not exist.
 pub(crate) fn agents_plan_for(root: &Path, request: AgentsRequest) -> Result<AgentsPlan> {
     validate(&request)?;
     let root = root_of(root)?;
