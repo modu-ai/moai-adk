@@ -134,7 +134,7 @@ pre-renders them. The html-file format's tier-gated mermaid CDN and
 
 - `format=artifact` + Artifact tool available → publish the HTML, present the
   **artifact link**, skip the browser auto-open.
-- `format=artifact` + Artifact tool unavailable (Codex / GLM / API-key
+- `format=artifact` + Artifact tool unavailable (GLM / API-key
   sessions) → deliver through the existing html+md path and say so in the
   summary. Never an error.
 - Regenerating a report at the same output path and republishing the same file
