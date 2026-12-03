@@ -8,6 +8,9 @@ fn frozen_corpus_three_arm_results_are_scored_and_each_stage_runs() {
     let out = tempfile::TempDir::new().unwrap();
     let run = Command::new("python3")
         .arg("-I")
+        // -I ignores every PYTHON* variable, so -B is what keeps the bytecode away
+        // (C-706): the imported tools modules sit in this worktree.
+        .arg("-B")
         // -I excludes the script directory; runpy adds only our checked-in tools.
         .arg("-c")
         .arg("import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('atlas_three_arm',run_name='__main__')")
@@ -110,6 +113,7 @@ fn frozen_corpus_three_arm_results_are_scored_and_each_stage_runs() {
 fn graph_evidence_changes_selection_not_only_invocation_counts() {
     let run = Command::new("python3")
         .arg("-I")
+        .arg("-B")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/atlas_three_arm_selection_test.py"))
         .output()
         .unwrap();

@@ -51,8 +51,16 @@ pub fn now_unix() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+/// The checkout the cache and its lock belong to (C-706): a linked worktree shares its
+/// repository's main checkout, so one project keeps one cache and a worktree never gains
+/// a state folder of its own. A main checkout, and a folder outside a git repository,
+/// map to themselves.
+fn cache_anchor(anchor: &Path) -> PathBuf {
+    super::state::main_checkout_of(anchor).unwrap_or_else(|| anchor.to_path_buf())
+}
+
 fn dir(anchor: &Path) -> PathBuf {
-    crate::state_root::path(anchor, "state/github")
+    crate::state_root::path(&cache_anchor(anchor), "state/github")
 }
 
 /// Where this tool writes the cache.
@@ -62,7 +70,7 @@ pub fn cache_path(anchor: &Path) -> PathBuf {
 
 /// The Go generation's cache, read while it is the only one.
 pub fn go_cache_path(anchor: &Path) -> PathBuf {
-    anchor.join(".moai/state/github/counts.json")
+    cache_anchor(anchor).join(".moai/state/github/counts.json")
 }
 
 fn lock_path(anchor: &Path) -> PathBuf {
@@ -448,6 +456,10 @@ mod tests {
             format!("gitdir: {}\n", git_dir.display()),
         )
         .unwrap();
+        // The resolver canonicalizes on the way; the macOS tempdir path itself runs
+        // through a symlink, so the assertions compare canonical forms.
+        let main = fs::canonicalize(main).unwrap();
+        let tree = fs::canonicalize(tree).unwrap();
         let at = dir(&tree);
         assert!(at.starts_with(&main), "{at:?}");
         assert!(!at.starts_with(&tree), "{at:?}");

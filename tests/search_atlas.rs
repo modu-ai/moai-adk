@@ -150,6 +150,7 @@ fn c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge() {
     fs::write(&report_path, report.to_string()).unwrap();
     let judged = Command::new("python3")
         .arg("-I")
+        .arg("-B")
         .arg(Path::new(MANIFEST).join("tools/atlas_baseline.py"))
         .arg("--judge")
         .arg(&report_path)
