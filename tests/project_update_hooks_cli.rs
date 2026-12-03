@@ -103,7 +103,7 @@ fn a_project_with_nothing_yet_gets_a_ready_step_whose_apply_installs() {
     let step = hooks(&plan);
     assert_eq!(step["state"], "ready", "{step}");
     assert_eq!(
-        step["apply"]["argv"].as_array().unwrap()[0],
+        step["apply"]["argv"].as_array().unwrap()[1],
         "hooks-apply",
         "{step}"
     );
@@ -595,7 +595,7 @@ fn a_file_without_hooks_and_without_a_record_gets_a_ready_step_whose_apply_insta
     let step = hooks(&plan);
     assert_eq!(step["state"], "ready", "{step}");
     assert_eq!(
-        step["apply"]["argv"].as_array().unwrap()[0],
+        step["apply"]["argv"].as_array().unwrap()[1],
         "hooks-apply",
         "{step}"
     );

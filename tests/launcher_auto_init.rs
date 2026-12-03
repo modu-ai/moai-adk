@@ -918,7 +918,11 @@ fn a_first_launch_writes_the_moai_hooks_and_statusline_without_asking() {
         // The hook bundle: the four handler entries of the MoAI set, bare binary, timeout 10.
         let commands: Vec<String> = ["SessionStart", "PreToolUse", "PostToolUse"]
             .iter()
-            .flat_map(|event| settings["hooks"][*event].as_array().unwrap())
+            .flat_map(|event| {
+                settings["hooks"][*event].as_array().unwrap_or_else(|| {
+                    panic!("{args:?}: hooks shape for {event}: {}", settings["hooks"])
+                })
+            })
             .flat_map(|group| group["hooks"].as_array().unwrap())
             .map(|h| h["command"].as_str().unwrap().to_string())
             .collect();
@@ -1054,11 +1058,15 @@ fn the_generated_gitignore_tracks_settings_and_ignores_local() {
         !ignored(".claude/settings.json"),
         "settings.json must be tracked, not ignored"
     );
-    // This repository's own .gitignore follows the same rule (a text pin).
+    // This repository's own .gitignore follows the same rule (a text pin; the repo's own
+    // rules write the root-anchored `/` form, the generated one the bare form).
     let repo =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".gitignore")).unwrap();
     assert!(
-        repo.lines().any(|l| l.trim() == "!.claude/settings.json"),
+        repo.lines().any(|l| matches!(
+            l.trim(),
+            "!.claude/settings.json" | "!/.claude/settings.json"
+        )),
         "the repo .gitignore un-ignores .claude/settings.json: {repo}"
     );
 }
