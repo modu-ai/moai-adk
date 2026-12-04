@@ -1546,8 +1546,10 @@ const HASH_WORDS_CEILING: Duration = Duration::from_secs(20);
 /// budget failed; an input-dependent regression breaks it. Calibrated on 2026-12-04 (the
 /// READY note carries the numbers): the clean-tree ratio measured 4.0 and 3.5 in two machine
 /// states; a 10x-queries uniform mutant kept the ratio at 4.2 (it is the ceiling's catch);
-/// an input-dependent mutant that re-reads the line per quoted chunk moved the ratio to 16.0
-/// and must fail.
+/// an input-dependent mutant that re-reads the line per quoted chunk is caught twice — the
+/// calibration probe measured the ratio at 16.0 (reference 361 ms, judged 5.772 s) and the
+/// committed assertion itself failed at 13.7x (reference 252 ms, judged 3.457 s) in a
+/// different machine state; both runs sit over this 12x budget.
 const HASH_WORDS_MULTIPLE: u32 = 12;
 
 /// `head` followed by `words` quoted `#` words, each of which may start a comment in a script
@@ -1597,62 +1599,6 @@ fn assert_within_budget(judged: Duration, reference: Duration, what: &str) {
         "{what}: {judged:?} is {ratio:.1}x the reference {reference:?}, over the {}x budget",
         HASH_WORDS_MULTIPLE
     );
-}
-
-/// TEMPORARY C-737 sampling probe — deleted before any commit. Runs one judged preflight,
-/// samples the hook child from inside the test, and prints the hot frames so the word-cost
-/// site is named from measurement.
-#[test]
-fn budget_sample_probe_prints_only() {
-    let fx = Fixture::new();
-    let clean = fx.repo("probe", "main");
-    let line = with_many_hash_words("git commit -m x");
-    let input = serde_json::json!({"session_id": "s", "hook_event_name": "PreToolUse",
-        "tool_name": "Bash", "tool_use_id": "t1",
-        "tool_input": {"command": line}, "cwd": clean})
-    .to_string();
-    let mut hook = fx.home.command(&[
-        "hook-dispatch",
-        "--host",
-        "claude",
-        "--event",
-        "tool-preflight",
-    ]);
-    let mut child = fx
-        .isolate(&mut hook)
-        .current_dir(&clean)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    common::feed_stdin(&mut child, input.as_bytes());
-    let report = std::env::temp_dir().join("c737-sample.txt");
-    let _ = std::process::Command::new("sample")
-        .arg(pid.to_string())
-        .arg("3")
-        .arg("-file")
-        .arg(&report)
-        .status();
-    let out = child.wait_with_output().unwrap();
-    eprintln!(
-        "PROBE child exit {:?} stdout {}b stderr {}",
-        out.status,
-        out.stdout.len(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if let Ok(text) = std::fs::read_to_string(&report) {
-        let lines: Vec<&str> = text.lines().collect();
-        for (i, l) in lines.iter().enumerate() {
-            if l.contains("Call graph") {
-                for l in &lines[i..(i + 40).min(lines.len())] {
-                    eprintln!("PROBE {l}");
-                }
-                break;
-            }
-        }
-    }
 }
 
 #[test]
