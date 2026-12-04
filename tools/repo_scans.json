@@ -3521,6 +3521,31 @@
         }
       ],
       "rejects": "a shipped text, README, help text or help golden that names `moai-cli` as a command to run, or a living guide that writes a `moai-cli` command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3), a Cargo manifest that declares more than the one package and binary `moai`, or a build tool that builds or runs the earlier name (AC-4, AC-8)"
+    },
+    {
+      "id": "reads-gitignore-docs-anchor",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "gitignore_docs_anchor",
+        "repo_scans_table"
+      ],
+      "rules": [
+        ".gitignore",
+        "tests/gitignore_docs_anchor.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": "docs-site/"
+        }
+      ],
+      "rejects": "a .gitignore edit that moves the root docs rule without the fixture test re-running on the merge tree"
     }
   ]
 }
