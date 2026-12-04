@@ -153,7 +153,9 @@ fn the_switch_held_line_names_the_real_reason() {
             Lang::En => ("moai switch script", "install"),
             Lang::Ko => ("moai 전환 스크립트", "설치"),
         };
-        let r = preview("preview-latest", |v| v["switch"] = json!({"action": "held"}));
+        let r = preview("preview-latest", |v| {
+            v["switch"] = json!({"action": "held"})
+        });
         // Wide enough that the row stays one line.
         let text = screen(&r, Asked::NotAsked, &view(lang, 400));
         assert!(!text.contains("moai-cli"), "{lang:?}: {text}");

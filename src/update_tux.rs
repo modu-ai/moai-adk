@@ -2201,11 +2201,7 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!(
-                    "{}: {}",
-                    w(lang, W::SwitchFailed),
-                    visible(&self.home(msg))
-                ),
+                &format!("{}: {}", w(lang, W::SwitchFailed), visible(&self.home(msg))),
             );
             return;
         }
@@ -2624,17 +2620,9 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         ));
         let routing = result["routing"]["hosts"].as_array().map_or(0, Vec::len);
         totals.push(if lang == Lang::Ko {
-            format!(
-                "{} {} {routing}",
-                w(lang, W::Routing),
-                w(lang, W::Folders)
-            )
+            format!("{} {} {routing}", w(lang, W::Routing), w(lang, W::Folders))
         } else {
-            format!(
-                "{} {routing} {}",
-                w(lang, W::Routing),
-                w(lang, W::Folders)
-            )
+            format!("{} {routing} {}", w(lang, W::Routing), w(lang, W::Folders))
         });
         o.muted(&totals.join(" · "));
         let others: Vec<Row> = rows
