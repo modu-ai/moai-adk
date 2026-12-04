@@ -213,7 +213,7 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 35] = [
+const RESOLVER_CALLS: [(&str, &str); 38] = [
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
     ("src/claim.rs", "journal_root_in"),
@@ -241,6 +241,9 @@ const RESOLVER_CALLS: [(&str, &str); 35] = [
     ("src/tidy/mod.rs", "open_moai"),
     ("src/update_cleanup.rs", "archive_base"),
     ("src/update_models.rs", "settings_path"),
+    ("src/update.rs", "auto_update_dir"),
+    ("src/update.rs", "installed_pending_file"),
+    ("src/update.rs", "last_check_file"),
     ("src/update.rs", "host_receipt_path"),
     ("src/update.rs", "resolve_host_receipt"),
     ("src/update/switch.rs", "link_dir"),
@@ -5766,6 +5769,9 @@ const CALL_ROWS: &[Row] = &[
     ("src/apply.rs", "receipt_path", 1, Class::Resolver, "returns a receipt file path; writes nothing"),
     // Every apply asks the check of a switched receipt store before it keeps any before bytes.
     ("src/apply.rs", "save_before_bytes", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
+    ("src/auto_update.rs", "should_check", 1, Class::Read, "reads the last auto-update check marker to answer whether the daily window passed; writes nothing"),
+    ("src/auto_update.rs", "write_last_check", 1, Class::Under, "src/auto_update.rs::check"),
+    ("src/auto_update.rs", "write_pending", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
     ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
     ("src/gate_schedule.rs", "new_receipt_dir", 1, Class::Under, "src/gate_schedule.rs::apply"),
@@ -5827,6 +5833,10 @@ const CALL_ROWS: &[Row] = &[
     ("src/tidy/apply.rs", "apply_with", 1, Class::Entry, "cli: tidy-apply"),
     ("src/tidy/restore.rs", "restore", 1, Class::Entry, "cli: tidy-restore"),
     ("src/update.rs", "apply_update_in", 4, Class::Entry, "cli: update-apply"),
+    ("src/update.rs", "clear_installed_pending", 1, Class::WayOut, "clean-up after /moai update applied the layers: removes the installed-not-applied marker file below the state folder"),
+    ("src/update.rs", "installed_pending_file", 1, Class::Resolver, "returns the installed-not-applied marker file through the auto-update folder; writes nothing"),
+    ("src/update.rs", "last_check_file", 1, Class::Resolver, "returns the last auto-update check marker file through the auto-update folder; writes nothing"),
+    ("src/update.rs", "read_installed_pending", 1, Class::Read, "reads the installed-not-applied marker; writes nothing"),
     ("src/update.rs", "models_saved", 1, Class::Read, "asks whether the launcher settings save a model; reads only"),
     ("src/update.rs", "plan_update_in", 1, Class::Read, "plans the update from the receipts and the folders; writes nothing"),
     ("src/update.rs", "record_version_only", 2, Class::Under, "src/update.rs::apply_update_in"),
@@ -6069,6 +6079,13 @@ const ROWS: &[Row] = &[
     ("src/agents.rs", "agents_apply_amended_asking", 0, Class::Entry, "cli: agents-apply"),
     ("src/apply.rs", "check_switched_receipts", 0, Class::Entry, "cli: project-apply"),
     ("src/apply.rs", "receipts_dir", 1, Class::Resolver, "returns the project receipts folder through the layout"),
+    // The background auto-update install (SPEC-20261204-auto-install-update): the hidden
+    // auto-update-check command is the entry; `check` gates it with the off setting, the off
+    // environment variable and the local-build refusal before `install` writes anything.
+    ("src/auto_update.rs", "check", 0, Class::Entry, "cli: auto-update-check"),
+    ("src/auto_update.rs", "install", 1, Class::Under, "src/auto_update.rs::check"),
+    ("src/auto_update.rs", "installed_build", 1, Class::Read, "reads the bin link and its target to name the installed version and channel; writes nothing"),
+    ("src/auto_update.rs", "off_by_setting", 1, Class::Read, "reads the auto-update off setting file and answers whether updates are switched off; writes nothing"),
     ("src/bin_names.rs", "versions_dir_of", 1, Class::Read, "answers whether a bin folder is a version folder of the state folder; reads only"),
     ("src/build_number.rs", "next_at", 0, Class::Entry, "cli: build-number next"),
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
@@ -6174,6 +6191,7 @@ const ROWS: &[Row] = &[
     ("src/update_models.rs", "settings_path", 1, Class::Resolver, "returns the settings path"),
     // Also the apply of `update --confirm`: the check comes before the plan is recomputed.
     ("src/update.rs", "apply_update_in", 0, Class::Entry, "cli: update-apply"),
+    ("src/update.rs", "auto_update_dir", 1, Class::Resolver, "returns the auto-update marker folder below the state folder"),
     // The check comes before the layer is verified, so a clean-up token beside the digest stops too.
     ("src/update.rs", "update_command_core", 0, Class::Entry, "cli: update --confirm"),
     ("src/update.rs", "cross_filesystem", 1, Class::Read, "compares the device of the state folder with another folder; reads only"),
