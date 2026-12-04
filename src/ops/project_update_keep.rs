@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-/// Keep the project files of a held generation step and clear the update mark
+/// Keep the held step's project files, clearing the mark
 ///
 /// Settle the `keep-project-files` choice a `project-update-plan` preview offers on a held
 /// generation step: the running build is recorded in
