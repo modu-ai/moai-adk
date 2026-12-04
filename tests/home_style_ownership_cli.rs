@@ -506,14 +506,37 @@ fn eval_json(name: &str) -> serde_json::Value {
     serde_json::from_str(&fs::read_to_string(eval_root().join(name)).unwrap()).unwrap()
 }
 
-/// AC-10 (REQ-15, REQ-16, REQ-17, REQ-18, REQ-19): the shipped text states one wording principle
-/// for every language other than English and a polish step, keeps identifiers, commands, paths and
-/// protocol lines as written, glosses a term only for a reader who may not know it without coining
-/// a word, and holds no word list: no earlier gloss rule, no per-language example words (the
-/// only text of another language is the name of the Korean register), none of the eval pairs.
+/// AC-10 (REQ-15..19) as reshaped by SPEC-20261204-plain-terms-source REQ-1 and REQ-2: the
+/// style text keeps the language line, the verbatim-code line and the no-time-estimates line and
+/// carries no wording principle, polish step or gloss rule — those live once, in the rules
+/// template install renders into rules/moai.md. No word list here or there: no earlier gloss
+/// rule, no per-language example words (the only text of another language is the name of the
+/// Korean register), none of the eval pairs.
 #[test]
 fn ac10_the_style_text_holds_a_principle_and_a_polish_step_and_no_word_list() {
     let s = src();
+    // The wording principles left the style text for the rules template (REQ-1).
+    for gone in [
+        "write the standard wording that working developers of that language and region actually use for software work",
+        "never a dictionary rendering of the English word",
+        "Polish before sending",
+        "reread the reply as a developer who speaks that language",
+        "English word order",
+        "an awkward passive",
+        "a particle or spacing that breaks the orthography of that language",
+        "only when the reader may not know it",
+        "never coin a native word",
+        "plain word (English term)",
+        "Plain words first",
+        "Translate the labels",
+    ] {
+        assert!(!s.contains(gone), "the style text still holds {gone}");
+    }
+    // The rules template is where they live now, exactly once (REQ-2).
+    let rules = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/references/home/routing.md"),
+    )
+    .expect("the rules template");
     for needle in [
         "write the standard wording that working developers of that language and region actually use for software work",
         "never a dictionary rendering of the English word",
@@ -526,15 +549,14 @@ fn ac10_the_style_text_holds_a_principle_and_a_polish_step_and_no_word_list() {
         "only when the reader may not know it",
         "never coin a native word",
     ] {
-        assert!(s.contains(needle), "{needle}");
+        assert!(rules.contains(needle), "the rules template holds {needle}");
     }
-    for gone in [
-        "plain word (English term)",
-        "Plain words first",
-        "Translate the labels",
-    ] {
-        assert!(!s.contains(gone), "{gone} is still there");
-    }
+    // The style keeps the verbatim-code line and the no-time-estimates line.
+    assert!(
+        s.contains("Keep code, commands, paths, identifiers and protocol lines exactly as written"),
+        "the verbatim-code line stays in the style text"
+    );
+    assert!(s.contains("No time estimates"), "the order line stays");
     let rest = s.replace("해요체", "");
     if let Some(c) = rest.chars().find(|c| is_native_script(*c)) {
         panic!("a word of another language in the style text: {c}");
