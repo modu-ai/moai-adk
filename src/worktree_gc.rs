@@ -1968,10 +1968,206 @@ fn validate_permission(permission: &str) -> Result<()> {
     Ok(())
 }
 
+/// The moves of one `remove` candidate's `evidence_moves` (SPEC-20261204-worktree-gc-moai-evidence
+/// REQ-3, D-4): every entry moves whole with the reports-move semantics, and only a candidate
+/// whose every move arrived reaches the caller's `git worktree remove`. A failure refuses at
+/// the first entry that cannot move; entries before it stay moved — a half-done move is
+/// recovered by re-preview, the next plan re-planning exactly what is left.
+fn move_evidence(wt: &Path, moves: &[&Value]) -> std::result::Result<(), String> {
+    for m in moves {
+        let source = m["source"].as_str().unwrap_or_default();
+        let destination = m["destination"].as_str().unwrap_or_default();
+        move_evidence_entry(wt, source, Path::new(destination))
+            .map_err(|e| format!("evidence move of {source}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Moves one evidence entry (a `target/` folder of `wt`) to `destination`: every regular file
+/// hard-linked when possible, else copied `create_new` 0600, under destination folders made
+/// private (0700); an existing destination name refuses the whole entry before anything is
+/// written for it; a source file goes only after the destination holds the same bytes; and
+/// the emptied source tree is taken down so a worktree whose removal still fails re-plans as
+/// a plain `remove` candidate (REQ-3). The rules are the verified move of
+/// `src/reports_move.rs` (`move_one`, `create_private_dirs`, its walk), re-implemented here
+/// because that module is outside this slice's write scope.
+/// @cc:later fold this and `reports_move::move_one` back into one shared move.
+fn move_evidence_entry(
+    wt: &Path,
+    source: &str,
+    destination: &Path,
+) -> std::result::Result<(), String> {
+    let rel = Path::new(source);
+    if source.is_empty()
+        || rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| c.as_os_str() == std::ffi::OsStr::new(".."))
+    {
+        return Err(format!("{source:?} is not a worktree-relative entry path"));
+    }
+    if !destination.is_absolute() {
+        return Err(format!(
+            "{} is not an absolute destination",
+            destination.display()
+        ));
+    }
+    let entry = wt.join(rel);
+    if !fs::symlink_metadata(&entry).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{} is gone or no folder", entry.display()));
+    }
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    entry_files(&entry, &mut files, &mut dirs)?;
+    let mut planned = Vec::with_capacity(files.len());
+    for (from, name) in &files {
+        let to = destination.join(name);
+        if fs::symlink_metadata(&to).is_ok() {
+            return Err(format!("destination name exists: {}", to.display()));
+        }
+        planned.push((from, to));
+    }
+    for (from, to) in &planned {
+        if let Some(parent) = to.parent() {
+            create_private_dirs(parent)?;
+        }
+        if !move_one_report(from, to)? {
+            return Err(format!("destination name exists: {}", to.display()));
+        }
+    }
+    // The entry moved whole: its husk goes, deepest first with the entry's own folder last, so
+    // the census of a worktree whose removal failed names no entry whose record is already at
+    // the destination — the next plan answers a plain `remove` (REQ-3 recovery). A directory
+    // that meanwhile grew a file refuses the plain removal and stays whole.
+    dirs.sort_by_key(|d| d.components().count());
+    for d in dirs.iter().rev() {
+        let _ = fs::remove_dir(d);
+    }
+    let _ = fs::remove_dir(&entry);
+    Ok(())
+}
+
+/// Lists every regular file of `root` as `(path, path relative to root)` and every real
+/// subfolder, folders descended and never a link. An entry that is a link, a special file or
+/// a `.git` of its own refuses the entry: the reports-move rules never follow or move one,
+/// and an entry holding one is not fully movable.
+fn entry_files(
+    root: &Path,
+    files: &mut Vec<(PathBuf, PathBuf)>,
+    dirs: &mut Vec<PathBuf>,
+) -> std::result::Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let mut names: Vec<_> = fs::read_dir(&dir)
+            .map_err(|e| format!("{} could not be read: {e}", dir.display()))?
+            .filter_map(|e| e.ok())
+            .collect();
+        names.sort_by_key(|e| e.file_name());
+        for e in names {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.eq_ignore_ascii_case(".git") {
+                return Err(format!(
+                    "{} holds a git repository of its own",
+                    path.display()
+                ));
+            }
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
+            if meta.file_type().is_symlink() || (!meta.is_dir() && !meta.is_file()) {
+                return Err(format!(
+                    "{} is a link or a special file; it never moves",
+                    path.display()
+                ));
+            }
+            if meta.is_dir() {
+                dirs.push(path.clone());
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(root).map(PathBuf::from).map_err(|_| {
+                    format!(
+                        "{} is not under its entry {}",
+                        path.display(),
+                        root.display()
+                    )
+                })?;
+                files.push((path, rel));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One file's reports move (`src/reports_move.rs` `move_one`): a hard link when the
+/// destination can take one, else a copy opened `create_new` 0600 whose bytes are read back
+/// before the source goes; an existing destination name is never replaced (`Ok(false)`);
+/// the moved file keeps no group or other bits.
+fn move_one_report(from: &Path, to: &Path) -> std::result::Result<bool, String> {
+    match fs::hard_link(from, to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(_) => {
+            // Another file system (or a link refused there): copy, verify, then remove.
+            let bytes =
+                fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
+            let mut out = fs::OpenOptions::new();
+            out.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                out.mode(0o600);
+            }
+            let mut file = match out.open(to) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+                Err(e) => return Err(format!("cannot create {}: {e}", to.display())),
+            };
+            std::io::Write::write_all(&mut file, &bytes)
+                .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+            drop(file);
+            if fs::read(to).map_err(|e| format!("cannot read {}: {e}", to.display()))? != bytes {
+                let _ = fs::remove_file(to);
+                return Err(format!(
+                    "{} differs after the copy; the source stays",
+                    to.display()
+                ));
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(to)
+            .map_err(|e| format!("cannot read {}: {e}", to.display()))?
+            .permissions()
+            .mode();
+        fs::set_permissions(to, fs::Permissions::from_mode(mode & 0o700))
+            .map_err(|e| format!("cannot set the permissions of {}: {e}", to.display()))?;
+    }
+    fs::remove_file(from).map_err(|e| format!("cannot remove {}: {e}", from.display()))?;
+    Ok(true)
+}
+
+/// Creates `dir` and its missing parents owner-only (`src/reports_move.rs`).
+fn create_private_dirs(dir: &Path) -> std::result::Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
+        .map_err(|e| format!("cannot create {}: {e}", dir.display()))
+}
+
 /// Why `wt` must not be touched right now, re-checked just before each deletion: a process
 /// working inside it, a tracked change, or (for a removal) any untracked file or ignored file
 /// outside the cargo build output. An unknown fact refuses too.
 /// `primary` is the primary checkout, for the copy check of the ignored files when removing.
+/// The removal's recognition of moai's own evidence (SPEC-20261204-worktree-gc-moai-evidence
+/// REQ-3) runs through [`recheck_entry`], which passes the classifier's context; this
+/// function's own removal census keeps today's refusal, its callers passing none.
 pub(crate) fn busy_now(wt: &Path, removing: bool, primary: Option<&Path>) -> Option<&'static str> {
     // Fresh reads, never the command cache: this runs right before each deletion or move.
     let cwds = match read_cwds() {
@@ -2002,21 +2198,82 @@ pub(crate) fn busy_now(wt: &Path, removing: bool, primary: Option<&Path>) -> Opt
             return Some("install_folder");
         }
         // The same split the plan used (#2879 D2): only safe ignored files may go with it.
-        let (_, preserved) = split_target(&wt.join("target"));
-        let split = primary.and_then(|p| ignored_split(wt, p, &preserved));
-        match (census(wt), split) {
-            (Some((0, _, _)), Some((_, kept, _))) if kept.is_empty() => {}
-            (Some(_), Some(_)) => return Some("files_outside_build_output"),
-            _ => return Some("file_census_unknown"),
-        }
+        return removal_file_refusal(wt, primary, None, None, &[]);
     }
     None
 }
 
+/// The removal half of [`busy_now`]'s file check, with the evidence recognition of
+/// SPEC-20261204-worktree-gc-moai-evidence (REQ-3): the census the plan read, re-read here,
+/// passes when its kept entries are empty — or when they are exactly the entries the plan
+/// recognized, each by its record with a resolvable destination ([`evidence_only_now`]).
+/// `tip` is the integration tip the recomputed plan was built against and `reports` the
+/// resolved reports folder; a `None` in either, a human kept entry, an untracked file or an
+/// unreadable census keeps today's refusal (fail closed).
+fn removal_file_refusal(
+    wt: &Path,
+    primary: Option<&Path>,
+    tip: Option<&str>,
+    reports: Option<&Path>,
+    planned: &[String],
+) -> Option<&'static str> {
+    let (_, preserved) = split_target(&wt.join("target"));
+    let split = primary.and_then(|p| ignored_split(wt, p, &preserved));
+    match (census(wt), split) {
+        (Some((0, _, _)), Some((_, kept, _))) if kept.is_empty() => {}
+        (Some((0, _, _)), Some((_, kept, _)))
+            if evidence_only_now(wt, &kept, planned, primary, tip, reports) => {}
+        (Some(_), Some(_)) => return Some("files_outside_build_output"),
+        _ => return Some("file_census_unknown"),
+    }
+    None
+}
+
+/// Whether the fresh census's kept entries are exactly the entries the plan recognized as
+/// moai's own evidence, each by its record ([`evidence_moves`], REQ-1) with a resolvable
+/// destination. A `None` primary, tip or reports answers false, so the refusal stands.
+fn evidence_only_now(
+    wt: &Path,
+    kept: &[String],
+    planned: &[String],
+    primary: Option<&Path>,
+    tip: Option<&str>,
+    reports: Option<&Path>,
+) -> bool {
+    let (Some(primary), Some(tip)) = (primary, tip) else {
+        return false;
+    };
+    if kept.is_empty() || kept.len() != planned.len() {
+        return false;
+    }
+    let mut kept_sorted: Vec<&str> = kept.iter().map(String::as_str).collect();
+    let mut planned_sorted: Vec<&str> = planned.iter().map(String::as_str).collect();
+    kept_sorted.sort_unstable();
+    planned_sorted.sort_unstable();
+    kept_sorted == planned_sorted && evidence_moves(wt, kept, reports, primary, tip).is_some()
+}
+
 /// The re-check `apply` runs right before it acts on one entry: only a `remove` asks for the
 /// file and install-folder check, a `trim` leaves those files alone (#3010, audit of #3058).
-fn recheck_entry(wt: &Path, action: &str, primary: &Path) -> Option<&'static str> {
-    busy_now(wt, action == "remove", Some(primary))
+/// A `remove` whose fresh census holds only the plan's recognized evidence passes when the
+/// classifier's context is given ([`removal_file_refusal`]): `tip`, the integration tip the
+/// recomputed plan was built against; `reports`, the resolved reports folder; and `planned`,
+/// the entries its `evidence_moves` name. A `None` context keeps today's refusal (fail
+/// closed, SPEC-20261204-worktree-gc-moai-evidence REQ-3).
+fn recheck_entry(
+    wt: &Path,
+    action: &str,
+    primary: &Path,
+    tip: Option<&str>,
+    reports: Option<&Path>,
+    planned: &[String],
+) -> Option<&'static str> {
+    if action != "remove" {
+        return busy_now(wt, false, Some(primary));
+    }
+    busy_now(wt, false, Some(primary))
+        .or_else(|| has_install_dir(wt).then_some("install_folder"))
+        .or_else(|| removal_file_refusal(wt, Some(primary), tip, reports, planned))
 }
 
 /// The ledger and nesting facts the plan read, read again right before `apply` acts on `wt`
@@ -2105,8 +2362,11 @@ fn trim(wt: &Path, trim_paths: &[String]) -> std::result::Result<(), String> {
 
 /// What `apply` does with one entry of the recomputed plan, after the digest matched: the
 /// linked-worktree check, the re-check right before acting ([`recheck_entry`], asked with the
-/// entry's own `action`), then the trim or the removal. Its own function so a test can hand it a
-/// plan entry whose worktree changed after the plan (audit B2 on #3083).
+/// entry's own `action` and, for a removal, the classifier's context — `tip`, `reports` and
+/// the entries the plan's `evidence_moves` name), then the evidence moves and the trim or the
+/// removal. Its own function so a test can hand it a plan entry whose worktree changed after
+/// the plan (audit B2 on #3083).
+#[allow(clippy::too_many_arguments)]
 fn act_on(
     c: &Value,
     action: &str,
@@ -2115,9 +2375,17 @@ fn act_on(
     top: &Path,
     worktrees: &[PathBuf],
     home: Option<&Path>,
+    tip: Option<&str>,
+    reports: Option<&Path>,
 ) -> std::result::Result<&'static str, String> {
     let wt =
         fs::canonicalize(primary.join(shown_path)).unwrap_or_else(|_| primary.join(shown_path));
+    let planned: Vec<String> = c["evidence_moves"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["source"].as_str().map(str::to_string))
+        .collect();
     // A `claude` entry that is acted on is one of the place: the plan keeps every other one.
     let place = c["location"] == "claude";
     if wt == primary || !worktrees.contains(&wt) {
@@ -2128,7 +2396,7 @@ fn act_on(
                 .then(|| recheck_branch_claim(&wt, top, primary, home))
                 .flatten()
         })
-        .or_else(|| recheck_entry(&wt, action, primary))
+        .or_else(|| recheck_entry(&wt, action, primary, tip, reports, &planned))
     {
         Err(format!("refused: {why}"))
     } else if action == "trim" {
@@ -2145,6 +2413,19 @@ fn act_on(
         };
         trimmed.map(|()| "trimmed")
     } else {
+        // SPEC-20261204-worktree-gc-moai-evidence REQ-3, D-4: the evidence moves run first,
+        // each entry whole or this entry refuses with the reason naming the move, and only a
+        // fully moved candidate reaches the removal — still without `--force`. The HOME write
+        // check ran once for the whole apply before this first write ([`apply_settled`]).
+        let moves: Vec<&Value> = c["evidence_moves"]
+            .as_array()
+            .map(|m| m.iter().collect())
+            .unwrap_or_default();
+        if !moves.is_empty() {
+            if let Err(why) = move_evidence(&wt, &moves) {
+                return Err(format!("refused: {why}"));
+            }
+        }
         let mut cmd = Command::new("git");
         scrub_git_env(&mut cmd);
         match cmd
@@ -2275,6 +2556,33 @@ pub fn apply_settled(
         .collect();
     let primary = worktrees.first().cloned().ok_or("no primary worktree")?;
     check_homes_touched(&fresh, &primary, home)?;
+    // SPEC-20261204-worktree-gc-moai-evidence REQ-3: the removal re-check recognizes a fresh
+    // census of moai evidence with the plan's own rules, so the classifier needs its context —
+    // the recomputed plan's integration tip and the resolved reports folder (the resolution
+    // [`evidence_reports_dir`] made at plan time). A `None` in either keeps every entry at
+    // today's refusal (fail closed).
+    let tip = fresh["integration_tip"].as_str().map(str::to_string);
+    let reports = evidence_reports_dir(home, project);
+    // REQ-3, D-4: the HOME write check of the reports destination, once for the whole apply
+    // and before its first move — the gate `reports_move::apply` runs before its own moves
+    // (`crate::home_write::check`). A HOME that refuses writes stops the apply before anything
+    // is written; a HOME that cannot be resolved is left to each entry's re-check refusal.
+    let moves_evidence = fresh["candidates"].as_array().is_some_and(|cs| {
+        cs.iter().any(|c| {
+            c["action"] == "remove"
+                && c["evidence_moves"]
+                    .as_array()
+                    .is_some_and(|m| !m.is_empty())
+        })
+    });
+    if moves_evidence {
+        if let Some(h) = home
+            .map(PathBuf::from)
+            .or_else(|| crate::home_workdir::home().ok())
+        {
+            crate::home_write::check(&h)?;
+        }
+    }
 
     let mut results = Vec::new();
     let mut not_done = 0usize;
@@ -2284,7 +2592,17 @@ pub fn apply_settled(
             continue;
         }
         let shown_path = c["path"].as_str().unwrap_or_default().to_string();
-        let outcome = act_on(c, action, &shown_path, &primary, &top, &worktrees, home);
+        let outcome = act_on(
+            c,
+            action,
+            &shown_path,
+            &primary,
+            &top,
+            &worktrees,
+            home,
+            tip.as_deref(),
+            reports.as_deref(),
+        );
         let (status, detail) = match outcome {
             Ok(s) => (s, Value::Null),
             Err(e) => {
@@ -3163,13 +3481,17 @@ mod tests {
         assert_eq!(probe(true), Some("files_outside_build_output"));
         assert_eq!(probe(false), None, "only a removal asks for the file check");
         // `apply` asks through `recheck_entry`: a `remove` entry refuses, a `trim` entry does not.
+        // A `None` classifier context keeps the refusal whatever the files are (fail closed).
         assert_eq!(
-            recheck_entry(&wt, "remove", &primary),
+            recheck_entry(&wt, "remove", &primary, None, None, &[]),
             Some("files_outside_build_output")
         );
-        assert_eq!(recheck_entry(&wt, "trim", &primary), None);
+        assert_eq!(recheck_entry(&wt, "trim", &primary, None, None, &[]), None);
         fs::remove_file(wt.join("scratch.txt")).unwrap();
-        assert_eq!(recheck_entry(&wt, "remove", &primary), None);
+        assert_eq!(
+            recheck_entry(&wt, "remove", &primary, None, None, &[]),
+            None
+        );
 
         fs::create_dir_all(wt.join("node_modules")).unwrap();
         assert_eq!(
@@ -3241,6 +3563,8 @@ mod tests {
                 &primary,
                 &primary,
                 &worktrees,
+                None,
+                None,
                 None
             ),
             Err("refused: files_outside_build_output".to_string())
@@ -3257,6 +3581,8 @@ mod tests {
                 &primary,
                 &primary,
                 &worktrees,
+                None,
+                None,
                 None
             ),
             Ok("trimmed")
@@ -3273,6 +3599,8 @@ mod tests {
                 &primary,
                 &primary,
                 &worktrees,
+                None,
+                None,
                 None
             ),
             Err("not a linked worktree of this repository".to_string())
@@ -3316,6 +3644,8 @@ mod tests {
                 &primary,
                 &primary,
                 worktrees,
+                None,
+                None,
                 None,
             )
         };
@@ -3423,7 +3753,9 @@ mod tests {
                 &primary,
                 &primary,
                 &worktrees,
-                Some(&ledger_home)
+                Some(&ledger_home),
+                None,
+                None
             ),
             Err("refused: live_claim".to_string())
         );
@@ -3492,6 +3824,8 @@ mod tests {
             primary,
             &worktrees,
             Some(home),
+            None,
+            None,
         )
     }
 
