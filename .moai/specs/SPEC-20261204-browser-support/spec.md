@@ -2,10 +2,10 @@
 id: SPEC-20261204-browser-support
 title: "브라우저 지원을 Chrome DevTools MCP와 Claude in Chrome으로 좁히고, 웹 프로젝트에서만 DevTools MCP를 묻어요"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-04
 branch: spec/browser-support-20261204
-approval: {by: user, at: 2026-12-04, basis: "리더 ANSWER(2026-12-04): 사용자가 리더 창의 AskUserQuestion에서 \"승인 (추천)\"을 골랐어요. 대상은 이 SPEC의 개정 1이고, 레인이 spec show로 같은 approval digest를 다시 읽어 확인했어요. 승인 질문에 넣은 digest는 이 SPEC이 승인 전에 기록한 값이에요.", digest: "sha256:5921d34f2b74b093a316e8e6ac6586e90f4ea78cc1e91e15afad7b77af97d514"}
+approval: {by: user, at: 2026-12-04, basis: "리더 ANSWER(2026-12-04): 사용자가 리더 창의 AskUserQuestion에서 \"승인 (추천)\"을 골랐어요. 개정 1 승인(digest sha256:5921d34f2b74b093a316e8e6ac6586e90f4ea78cc1e91e15afad7b77af97d514, 레인이 spec show로 재판독해 같았어요). 개정 2는 AC-4의 verify 명령 두 번째 대상을 project_update_plan_cli에서 skill_text_fixtures로 바꾼 verify-only 교정이에요 — project_update_plan_cli는 /moai update 라우트의 시험이라 REQ-5·6의 문안 핀을 돌리지 않아 발견했어요. 개정 2의 사용자 승인: 사용자가 같은 선택 질문에서 \"승인 (추천)\"을 골랐어요(2026-12-04), 레인이 spec show로 같은 digest를 재판독했어요.", digest: "sha256:56b9d7c403c76d764f8b5c6a2c6e62fa562a786babfd0a98527490832773fca6"}
 ---
 
 # 브라우저 지원을 Chrome DevTools MCP와 Claude in Chrome으로 좁히고, 웹 프로젝트에서만 DevTools MCP를 묻어요
@@ -44,7 +44,7 @@ MoAI가 공식으로 지원하는 브라우저 도구는 Chrome DevTools MCP(감
 - AC-1 (REQ-1): 스킬 문안 핀이 두 문단에서 두 도구만 이름하는 것과 not_run 문장을 고정해요 · verify: `cargo nextest run --locked --offline --test skill_text_fixtures`
 - AC-2 (REQ-2, REQ-3): 어댑터 삭제와 번들 레퍼런스 두 개의 삭제가 테스트로 고정돼요 · verify: `cargo nextest run --locked --offline --test product_cli --test optional_browser_refs_cli`
 - AC-3 (REQ-4): 철회 기록이 SPEC 상태에서 읽혀요 · verify: `manual: moai spec show SPEC-20261125-optional-browser-refs` — status가 withdrawn이에요
-- AC-4 (REQ-5, REQ-6): 웹 프런트엔드 판별, 한 번의 질문, .mcp.json 항목(버전 고정 + 두 플래그), 아니오·비웹 무변경, 완료 조건 예외가 테스트로 고정돼요 · verify: `cargo nextest run --locked --offline --test project_detect_cli --test project_update_plan_cli`
+- AC-4 (REQ-5, REQ-6): 웹 프런트엔드 판별, 한 번의 질문, .mcp.json 항목(버전 고정 + 두 플래그), 아니오·비웹 무변경, 완료 조건 예외가 테스트로 고정돼요 · verify: `cargo nextest run --locked --offline --test project_detect_cli --test skill_text_fixtures`
 - AC-5 (REQ-1..REQ-7): 카드 영수증이 최종 head에서 통과해요 · verify: `moai check affected --card <base>..HEAD`
 
 ## Scope
