@@ -124,3 +124,28 @@ approval:
 ## Interview
 
 - Q1: 이 초안을 그대로 승인할까요? (여섯 가지 문구·세기 변경과 골든 재생성, JSON·게이트 불변 포함; ⑥이 "고치기 전 실패" 기준의 알려진 예외라는 점 포함) → A: 승인 (추천). 2026-12-02 리더 세션의 선택 질문, 장부 결정 노트 12187. D-1..D-6 의 "사용자 승인 대기"는 이 답으로 끝났어요.
+
+## Result
+
+### 정지된 레인의 재개와 캐치업 머지, AC 확인, 2026-12-04(UTC), head `ebb0e58dea`, NeXT `1552d49995` 캐치업 머지, macOS
+
+이 카드는 두 번에 걸쳐 진행됐어요. 레인(agent-timothy)은 2026-12-02에 RED `6e9fe3f8a1` → GREEN `bb6cb0aa58`의 TDD 사이클과 핀 갱신 `f840049189`, SPEC 커밋 `8ba3a47b38`까지 마친 뒤 멈춰 있었어요. 2026-12-04에 에이전트-gideon이 리더 지시(카드 노트 12772, 12777)로 이어받았어요. 멈춘 사이 NeXT tip `1552d49995`에 SPEC-20261203-update-screen-cleanup(연결 행을 하나의 충돌 행으로 접는 D-2, held 표시 D-3, 닫는 문구 D-4, 충돌 다음 행동 D-5)과 update 진행 줄·tidy 정리가 먼저 착지했어요. 캐치업 머지 `6627727f0`은 tip의 착지된 결정을 유지하면서 이 SPEC의 승인 항목을 tip에 없던 곳에 다시 얹었어요: REQ-1·REQ-2 헤더의 링크 단어(`W::Link`), REQ-3·REQ-4의 홈 접힌 경로(사유·디테일 출력 자리마다 `fold_home`, 충돌 행에도), REQ-5 스위치 대기의 실제 이유(은퇴한 실행기 이름 없음), REQ-6 라벨 붙은 세기(`checked`/`folders`). REQ-7은 tip에서 이미 참이었어요(`ac72cf1296`) — 이번에 더한 회귀 고정 테스트가 핀해요. 승인 문구와 착지 사실 사이의 어긋남 두 곳은 아래 노트에 적었어요.
+
+- AC-1: met, 1 passed
+- AC-2: met, 1 passed
+- AC-3: met, 1 passed
+- AC-4: met, 1 passed
+- AC-5: met, 1 passed
+- AC-6: met, 1 passed
+- AC-7: met, 9 passed
+- AC-8: met, 129 passed
+
+- AC-1..AC-5 명령: `cargo nextest run --offline --locked --test update_screen_words_cli` exit 0, `Summary: 5 tests run: 5 passed, 0 skipped` — 각 AC의 verify 명령은 같은 타깃의 `-E` 필터라 다섯 AC의 이름 테스트이기도 해요.
+- AC-6 명령: `cargo nextest run --offline --locked --test install_inspect_terminal_cli -E 'test(install_inspect_reports_the_current_state_folder)'` exit 0, 1 passed.
+- AC-7 명령: `cargo nextest run --offline --locked --test update_screen_words_cli --test install_inspect_terminal_cli` exit 0, `Summary: 9 tests run: 9 passed, 0 skipped`.
+- AC-8 명령: `cargo nextest run --offline --locked --test update_tux_golden --test update_installed_by_name --test update_conflict_baseline_cli --test update_command_cli --test update_switch_layer --test update_user_layer_cli` exit 0, `Summary: 129 tests run: 129 passed, 0 skipped`.
+- fmt·clippy: `cargo fmt --all` 클린(커밋 `1bb0ff0823`), `cargo clippy --offline --locked --all-targets -- -D warnings` exit 0(head `ebb0e58dea`; 충돌 경로 접기의 불필요한 borrow 하나를 `ebb0e58dea`에서 수리했어요). 모든 증거 실행은 2026-12-04, 이 워크트리, cargo는 헤비 슬롯(max 2) 안이에요.
+- 어긋남(문구 1): 충돌 부분의 실제 문자열은 Plan 3번의 `(<~ 경로>) — --confirm-conflict-replace 안내` 형태가 아니라 tip의 D-5 다음 행동 형태(경로 먼저, `: ` 구분, 라우팅·에이전트 호스트는 "to resolve, compare yours with the new file and keep one" / "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요")를 따라요 — 오늘 라우팅·에이전트 호스트에는 conflict-replace 플래그가 없다는 착지된 사실 때문이에요. REQ-3의 내용(실제 파일 하나당 한 부분, 홈 접힌 경로, 해결 방법)은 그대로예요.
+- 어긋남(문구 2): 닫는 문구는 tip의 D-4("Nothing was applied in this run. N rows need you:" / "이번 실행에서 적용할 것은 없어요. N개는 직접 처리해야 해요:")를 따라요 — 더 새로 착지된 결정이고 이 SPEC에는 닫는 문구 기준이 없어요.
+- TDD 사이클: 정지된 레인의 RED `6e9fe3f8a1` → GREEN `bb6cb0aa58`은 2026-12-04에 AC-2 핀 갱신 `27b5195534` 전에 `moai tdd done`으로 닫았어요 — 그 갱신은 AC-8이 이미 계획한 핀 업데이트라 새 RED 사이클을 열지 않았어요.
+- 범위 밖: 화면 문구 세 가지(대기 파일 이름, layer_summary의 호스트별 중복, 충돌 안내의 새 파일 경로·diff 명령)는 이 SPEC의 승인 범위 밖이라 카드 결정 노트 12787(`LANE-BLOCKED kind=decision`)으로 올렸어요.
