@@ -471,6 +471,12 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
         "reason": hooks_path_hold
             .as_ref()
             .map(|v| format!("not applied: git runs hooks from {v}")),
+        "hooks_path": hooks_path_hold.as_ref().map(|v| {
+            // The folder is named absolute even when the command is given the project as `.`:
+            // git reads it through the repository, not through the command's spelling.
+            let base = fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+            resolve_hooks_path(&base, v).display().to_string()
+        }),
         "go_hooks": go_hooks,
         "current_hooks": current_hooks,
         "kept": kept,
