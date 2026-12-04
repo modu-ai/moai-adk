@@ -383,3 +383,44 @@ fn a_folder_at_a_picked_removal_path_is_refused_and_kept() {
     assert_eq!(fs::read_to_string(at.join("mine.txt")).unwrap(), "mine");
     assert_eq!(fs::read(root.path().join(CHECK)).unwrap(), check);
 }
+
+/// A Go project's check workflow installs the official setup action, pinned to a full commit,
+/// naming go.mod as the version file; the dependency cache keeps keying on go.sum (C-731: the
+/// detected languages carried no tool setup, so the runner fell back to its preinstalled Go).
+#[test]
+fn a_go_project_workflow_installs_the_pinned_setup_go_action() {
+    let root = TempDir::new().unwrap();
+    let mut prof = profile("m-flow");
+    prof["tools"] = json!(["Go"]);
+    prof["detected"]["manifests"] = json!(["go.mod"]);
+    prof["detected"]["languages"] = json!(["go"]);
+    prof["checks"] = json!([
+        {"id": "build", "command": "go build ./..."},
+        {"id": "test", "command": "go test ./..."}
+    ]);
+    save(root.path(), &prof);
+    let p = plan(&root, json!({"protocol_version": 1}));
+    ok(&apply(&root, &p, &digest(&p), "fixture-approved"));
+    let text = fs::read_to_string(root.path().join(CHECK)).unwrap();
+    assert!(
+        text.contains("uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0"),
+        "the setup step is pinned to the commit read from the official repository: {text}"
+    );
+    assert!(
+        text.contains("go-version-file: go.mod"),
+        "the Go version comes from go.mod: {text}"
+    );
+    assert!(
+        text.contains("cache: false"),
+        "the built-in cache stays off: the actions/cache step already keys on go.sum: {text}"
+    );
+    let cache = text
+        .split("- name: \"Cache dependencies\"")
+        .nth(1)
+        .expect("the cache step is present");
+    assert!(
+        cache.contains("~/go/pkg/mod"),
+        "the module cache path: {text}"
+    );
+    assert!(cache.contains("**/go.sum"), "the go.sum cache key: {text}");
+}

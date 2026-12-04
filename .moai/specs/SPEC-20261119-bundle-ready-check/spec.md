@@ -125,7 +125,7 @@ The check keys are data in the code, pinned by a test (D-4 of the parent): `buil
 
 Run on the merge head `1661cb160c` (this slice, the audit repair below, `pub mod bundle;` in the sorted `src/lib.rs`, tip `747738af63` merged), with a binary built from that tree. The first audit (tier 1, head `c918d8e622`, card note) was PASS with six non-blocking findings N1-N6; the repair is in `1358c6b4d3`.
 
-- AC-1: met — `cargo test --test bundle_ready_cli` → 2 passed (also `a_ledger_without_ready_lines_lists_nothing`). Read-only smoke on the real ledger (`moai bundle ready --project /Users/goos/MoAI/moai-adk`): 20 heads, `unreadable` = C-33 note 2854 and C-60 note 2646, C-99 `already_in_tip` true.
+- AC-1: met — `cargo test --test bundle_ready_cli` → 2 passed (also `a_ledger_without_ready_lines_lists_nothing`). Read-only smoke on the real ledger (`moai bundle ready --project ~/MoAI/moai-adk`): 20 heads, `unreadable` = C-33 note 2854 and C-60 note 2646, C-99 `already_in_tip` true.
 - AC-2: met — `cargo test --test bundle_check_cli` → 8 passed, among them `a_clean_head_has_no_finding` and `findings_of_all_heads_come_together_with_stable_codes` (six codes over three heads, exact set).
 - AC-3: met — `the_audit_floor_decides_which_heads_need_a_pass` (floor 0 and 1, of two ancestor `PASS` notes the nearer is shown with `commits_behind` 1 (killed the farthest-pick mutant MA), a `FAIL` and an unreadable note not counted) and `a_head_behind_the_tip_does_not_count_the_tips_own_changes` (killed the three-dot mutant M1).
 - AC-4: met — `a_conflict_is_found_without_the_merge_driver`: the clone's driver (`true`) hides the conflict from a plain `git merge-tree` (exit 0, asserted), and the check still reports it with the file (killed M2).

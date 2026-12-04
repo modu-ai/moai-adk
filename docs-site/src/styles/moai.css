@@ -1,20 +1,99 @@
 /*
- * MoAI changes to the Starlight theme (SPEC-20261201-docs-harness-v4, revisions 2 and 3).
+ * MoAI changes to the Starlight theme (SPEC-20261201-docs-harness-v4, revisions 2 and 3;
+ * web fonts and diagrams: SPEC-20261201-docs-content-v4).
  * These rules sit outside Starlight's cascade layers, so they win over its defaults.
  */
 
-/* Accent colours of the MoAI brand green, dark theme (D-12). */
+/*
+ * Web fonts (SPEC-20261201-docs-content-v4 D-3): Pretendard covers Latin and Hangul for
+ * the English and Korean pages; the Japanese and Chinese pages lead with their Noto font.
+ * @cc:careful — these two @imports must stay above every rule in this file (CSS keeps
+ * @import only before other rules), so the browser downloads the fonts at all.
+ */
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css');
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap');
+
+/*
+ * Site font stack (REQ-6). Starlight composes the body font as
+ * `--__sl-font: var(--sl-font, var(--sl-font-system)), var(--sl-font-system)`
+ * (starlight props.css), so setting `--sl-font` puts these families first and Starlight's
+ * own system stack follows as the fallback. Headings, sidebar and prose all inherit that
+ * one variable; code keeps the mono stack. Starlight writes `lang` per locale on `html`.
+ */
 :root {
-	--sl-color-accent-low: #16352a;
-	--sl-color-accent: #3d7d5f;
-	--sl-color-accent-high: #b5dcc8;
+	--sl-font: 'Pretendard';
 }
 
-/* Accent colours, light theme. */
+/*
+ * The site title (user review, C-686 item 19): the top-left brand reads 🗿 + a bold
+ * MoAI-ADK. The emoji comes with the title string in the config; the weight is set here.
+ * Overriding the component drops Starlight's default title styles, so the plain
+ * body text color and the no-underline rule are restated here: the token follows
+ * the light and dark themes like any other text.
+ */
+.site-title {
+	font-weight: 700;
+	color: var(--sl-color-white);
+	text-decoration: none;
+}
+
+html[lang='ja'] {
+	--sl-font: 'Noto Sans JP', 'Pretendard';
+}
+
+html[lang='zh-CN'] {
+	--sl-font: 'Noto Sans SC', 'Pretendard';
+}
+
+/*
+ * Pele diagram theme (REQ-3). Every value reads a Starlight variable, so one definition
+ * follows the light and dark themes and pele re-styles on a theme switch without a
+ * re-render. Starlight's gray steps flip between the themes (`--sl-color-gray-6` is a
+ * subtle fill on either background), which is what surface and surface-alt use.
+ * --pele-bg stays transparent so diagrams sit on the page background.
+ */
+:root {
+	--pele-bg: transparent;
+	--pele-fg: var(--sl-color-text);
+	--pele-muted: var(--sl-color-gray-3);
+	--pele-line: var(--sl-color-text);
+	--pele-surface: var(--sl-color-gray-6);
+	--pele-surface-alt: var(--sl-color-gray-5);
+	--pele-border: var(--sl-color-gray-4);
+	--pele-accent: var(--sl-color-accent);
+	--pele-error: var(--sl-color-red);
+	--pele-font: var(--__sl-font);
+	--pele-font-mono: var(--__sl-font-mono);
+	/* Starlight defines no radius token; keep pele's own default. */
+	--pele-radius: 4px;
+}
+
+/*
+ * The block the pele script drops in place of a Mermaid fence. No width of its own:
+ * pele reads the container width (pele.run/api), so nothing here may fix it.
+ */
+.moai-diagram {
+	margin-block: 1rem;
+	overflow: visible;
+}
+
+/*
+ * Monochrome accent (user review, C-686): greys only, no accent colour. The three
+ * accent variables keep their roles (subtle fill, interactive, emphasis text) but hold
+ * steps of the grey scale, so links, the active sidebar item and focus rings follow the
+ * light and dark themes like any other text. pele reads the same variables.
+ */
+:root {
+	--sl-color-accent-low: #2e2e32;
+	--sl-color-accent: #9e9ea3;
+	--sl-color-accent-high: #d6d6da;
+}
+
+/* Monochrome accent, light theme. */
 :root[data-theme='light'] {
-	--sl-color-accent-low: #dcefe5;
-	--sl-color-accent: #3d7d5f;
-	--sl-color-accent-high: #1f4a37;
+	--sl-color-accent-low: #ececee;
+	--sl-color-accent: #5c5c61;
+	--sl-color-accent-high: #232327;
 }
 
 /*
@@ -78,29 +157,87 @@
 	text-align: center;
 }
 
-.moai-footer img {
+.moai-footer p {
+	margin: 0;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-2);
+}
+
+/*
+ * The header's repository figures (user decision on C-686): the version sits
+ * beside the site title and the star count beside the GitHub icon in the right
+ * group, both read at build time from GitHub's unauthenticated API; a failed
+ * read leaves the logo or the icon alone with no number. The version hides on
+ * the narrowest screens, where the header holds the menu row alone; the star
+ * count lives in the right group, which Starlight already keeps off phones.
+ */
+.moai-site-version {
+	font-size: var(--sl-text-xs);
+	font-weight: 400;
+	color: var(--sl-color-gray-3);
+	text-decoration: none;
+	white-space: nowrap;
+	margin-inline-start: 0.4rem;
+}
+
+a.moai-site-version:hover {
+	color: var(--sl-color-gray-2);
+	text-decoration: underline;
+}
+
+@media (max-width: 30rem) {
+	.title-wrapper .moai-site-version {
+		display: none;
+	}
+}
+
+.social-icons .moai-star-count {
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-text-accent);
+	text-decoration: none;
+	white-space: nowrap;
+	padding: 0.5em 0;
+	margin-left: 0.25em;
+	/* The star is an emoji glyph, not an SVG like the neighbouring icons: pin its
+	 * line box so the row height and the vertical centering stay with the icons. */
+	display: inline-flex;
+	align-items: center;
+	line-height: 1;
+}
+
+.social-icons a.moai-star-count:hover {
+	color: var(--sl-color-white);
+	text-decoration: underline;
+}
+
+/*
+ * The 모두의AI logo sits under the right sidebar's table of contents (user review, C-686:
+ * moved from the footer). The wide logo has an opaque white background and serves the light
+ * theme; the dark theme gets the white logo on a transparent background. One logo shows at
+ * a time: Starlight's classes hide the other by the theme set on <html>.
+ */
+.moai-aside-logo {
+	margin-block: 1.25rem 0;
+	text-align: left;
+}
+
+.moai-aside-logo img {
 	max-width: 100%;
 	height: auto;
 }
 
-.moai-footer .moai-logo-light {
+.moai-aside-logo .moai-logo-light {
 	width: 9rem;
 }
 
 /*
  * The dark theme file is a square with empty space around its mark. Set the height only, so
  * the file keeps its own ratio and nothing of it is cropped. The negative margin lets that
- * empty space overlap the gaps around it, so the footer spacing looks like the light theme's.
+ * empty space overlap the gaps around it, so the column spacing looks like the light theme's.
  * Both numbers were chosen by looking at the rendered page.
  */
-.moai-footer .moai-logo-dark {
+.moai-aside-logo .moai-logo-dark {
 	height: 8.75rem;
 	width: auto;
 	margin-block: -2.75rem;
-}
-
-.moai-footer p {
-	margin: 0;
-	font-size: var(--sl-text-sm);
-	color: var(--sl-color-gray-2);
 }

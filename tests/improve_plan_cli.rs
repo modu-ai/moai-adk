@@ -14,7 +14,7 @@ use common::home::TempHome;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Output;
 
 const SKILL: &str = ".claude/skills/moai-prj-demo/SKILL.md";
@@ -836,7 +836,7 @@ fn a_target_over_the_read_limit_is_refused_by_the_size_budget() {
 }
 
 #[test]
-fn the_command_is_listed_in_the_help_and_has_an_example() {
+fn the_command_is_listed_in_the_help() {
     let w = world();
     let all = w.home.command(&["help", "--all"]).output().unwrap();
     let all = String::from_utf8_lossy(&all.stdout).to_string();
@@ -852,7 +852,4 @@ fn the_command_is_listed_in_the_help_and_has_an_example() {
         help.contains("--target") && help.contains("--item"),
         "{help}"
     );
-    assert!(Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("docs/design-review/appendix/operations/improve_plan.md")
-        .is_file());
 }

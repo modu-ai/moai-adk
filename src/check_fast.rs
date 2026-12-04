@@ -30,7 +30,6 @@ pub const LEDGER: &[Entry] = &[
     Entry::Target("repo_scans_table"),
     Entry::Target("state_folder_literal_scan"),
     Entry::Target("source_manifest_facts"),
-    Entry::Target("rule_history_guard"),
     Entry::Target("test_area_layout"),
     Entry::Target("git_env_scrub"),
     Entry::Tests(
@@ -1171,12 +1170,19 @@ mod tests {
         assert_eq!(plain.args[..3], ["test", "--locked", "--offline"]);
         assert!(plain.args.iter().any(|a| a == "git_env_scrub"));
         assert!(!plain.args.iter().any(|a| a == "-E"));
-        // A name that is missing makes the step an in-process failure that names it.
+        // A name that is missing makes the step an in-process failure that names it: drop one
+        // existing table target from the tests the step is given.
         let mut broken = ours;
-        broken.tests.retain(|t| t.name != "rule_history_guard");
+        let named = broken
+            .tests
+            .iter()
+            .find(|t| t.name == "repo_scans_table")
+            .map(|t| t.name.clone())
+            .expect("the table names its scan target");
+        broken.tests.retain(|t| t.name != named);
         let s = ledger_step(&broken, Runner::Nextest).expect("a ledger step");
         let lines = s.report.expect("an in-process report");
-        assert!(lines.iter().any(|l| l.contains("rule_history_guard")));
+        assert!(lines.iter().any(|l| l.contains(&named)));
         assert!(!s.heavy);
     }
 
@@ -1251,25 +1257,27 @@ test d::f ... ok\n\
             "the tree text names the compiled list"
         );
         // The same tree without one entry in its text: the tree list misses nothing the text
-        // does not name, while the compiled constant does.
-        let stripped = text.replace("Entry::Target(\"rule_history_guard\"),\n", "");
+        // does not name, while the compiled constant does. The example entry is one the
+        // LEDGER still holds (the rule-history-guard target retired with
+        // SPEC-20261202-internal-docs-private).
+        let stripped = text.replace("Entry::Target(\"repo_scans_table\"),\n", "");
         assert_ne!(stripped, text, "the entry is in the file");
         let fewer = entries_from_text(&stripped).expect("the stripped text still parses");
         assert!(
-            !fewer.contains(&TreeEntry::Target("rule_history_guard".to_string())),
+            !fewer.contains(&TreeEntry::Target("repo_scans_table".to_string())),
             "{fewer:?}"
         );
         let mut tests = complete();
-        tests.retain(|t| t.name != "rule_history_guard");
+        tests.retain(|t| t.name != "repo_scans_table");
         let from_const = resolve(&tests);
         assert!(
-            from_const.missing.iter().any(|m| m == "rule_history_guard"),
+            from_const.missing.iter().any(|m| m == "repo_scans_table"),
             "{:?}",
             from_const.missing
         );
         let from_tree = resolve_entries(&fewer, &tests);
         assert!(
-            !from_tree.missing.iter().any(|m| m == "rule_history_guard"),
+            !from_tree.missing.iter().any(|m| m == "repo_scans_table"),
             "{:?}",
             from_tree.missing
         );

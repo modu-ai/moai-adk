@@ -1211,26 +1211,11 @@ fn ac10_the_hook_text_has_no_branch_name_and_an_aborted_transaction_keeps_the_re
     );
 }
 
-// ---- AC-12: the document and the help --------------------------------------------------------
+// ---- AC-12: the help -------------------------------------------------------------------------
 
-/// AC-12: the card operations document names the `card guard` action, its states, the intent
-/// record and the guard's refusals, and the help says that git runs it.
+/// AC-12: the help says that git runs the guard.
 #[test]
-fn ac12_the_document_and_the_help_name_the_guard() {
-    let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/card.md"),
-    )
-    .unwrap();
-    for needle in [
-        "card guard",
-        "prepared",
-        "committed",
-        "moai/land-intent",
-        "moai/integration-branch",
-    ] {
-        assert!(doc.contains(needle), "the card document lacks {needle}");
-    }
+fn ac12_the_help_names_the_guard() {
     let home = TempHome::new();
     let out = home
         .command(&["card", "guard", "--help"])

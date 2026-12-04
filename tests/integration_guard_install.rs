@@ -778,37 +778,6 @@ fn ac3_card_land_of_an_audited_head_moves_the_branch_under_the_installed_guard()
 }
 
 // ---- AC-7 -----------------------------------------------------------------------------------
-
-fn doc(name: &str) -> String {
-    fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations")
-            .join(name),
-    )
-    .unwrap()
-}
-
-/// AC-7: the three operations documents say what a person now sees and types.
-#[test]
-fn ac7_the_operations_documents_name_the_third_hook_the_record_the_line_and_the_codes() {
-    let plan = doc("git_hooks_plan.md");
-    let apply = doc("git_hooks_apply.md");
-    let card = doc("card.md");
-    for text in [&plan, &apply] {
-        assert!(text.contains("reference-transaction"));
-    }
-    assert!(plan.contains("is not guarded"), "the session-start line");
-    for word in [
-        "written",
-        "present",
-        "not_written",
-        "not_active",
-        "hooks_path",
-    ] {
-        assert!(apply.contains(word), "{word}");
-    }
-    assert!(apply.contains("moai/integration-branch"));
-    for code in ["no_verdict", "verdict_other_head", "verdict_fail"] {
-        assert!(card.contains(code), "{code}");
-    }
-}
+// The AC-7 test that read the three operations documents (git_hooks_plan.md,
+// git_hooks_apply.md, card.md) retired with SPEC-20261202-internal-docs-private: those
+// documents leave the public tree and a public-repo test may not open them (REQ-5, REQ-6).

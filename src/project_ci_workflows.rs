@@ -46,6 +46,10 @@ pub struct Input<'a> {
 pub const CHECKOUT_PIN: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
 /// `actions/cache` v6.1.0, pinned to the full commit (read the same way).
 pub const CACHE_PIN: &str = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+/// `actions/setup-go` v7.1.0, pinned to the full commit (a lightweight tag pointing straight at
+/// the commit, read from the official repository on 2026-12-04 with
+/// `gh api repos/actions/setup-go/git/refs/tags/v7.1.0`).
+pub const SETUP_GO_PIN: &str = "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0";
 
 /// Which pull requests a flow checks.
 enum PullRequests {
@@ -301,8 +305,26 @@ fn checkout_step() -> String {
     format!("      - uses: {CHECKOUT_PIN}\n        with:\n          persist-credentials: false\n")
 }
 
+/// The tool setup steps: one official setup action per detected language that has one, before
+/// the cache step so the tool exists when the cache restores its folders. The Go step reads its
+/// version from go.mod and keeps the action's built-in cache off: the workflow's one cache step
+/// already keys the same module and build folders on go.sum, and a second mechanism caching the
+/// same folders would hold the runner to two keys for one set of files.
+fn setup_step(languages: &[String]) -> String {
+    let mut out = String::new();
+    if languages.iter().any(|l| l == "go") {
+        out.push_str("      - name: \"Set up Go\"\n");
+        out.push_str(&format!("        uses: {SETUP_GO_PIN}\n"));
+        out.push_str("        with:\n");
+        out.push_str("          go-version-file: go.mod\n");
+        out.push_str("          cache: false\n");
+    }
+    out
+}
+
 fn steps_for(languages: &[String], checks: &[CheckEntry], only_build: bool) -> String {
     let mut out = format!("    steps:\n{}", checkout_step());
+    out.push_str(&setup_step(languages));
     out.push_str(&cache_step(languages, checks));
     for c in checks.iter().filter(|c| !only_build || c.id == "build") {
         out.push_str(&format!(

@@ -379,7 +379,6 @@ fn ac4_spec_show_prints_both_digests_and_they_differ_for_a_scope_with_write() {
 
 const SDD: &str = "skills/moai/references/internal/sdd.md";
 const PLAN: &str = "skills/moai/workflows/plan.md";
-const OPERATIONS: &str = "docs/design-review/appendix/operations/spec.md";
 
 fn skill_text(relative: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
@@ -652,11 +651,10 @@ fn decisions5_the_texts_say_that_a_new_approval_covers_the_decisions_section() {
     );
     let resume = line(PLAN, "Read the SPEC file afresh");
     assert!(resume.contains(named), "{resume}");
-    let operations = line(OPERATIONS, "- **digest**");
-    assert!(
-        operations.contains(named) && operations.contains("approval_digest"),
-        "{operations}"
-    );
+    // The operations-page half (the digest wording in the private
+    // `docs/design-review/appendix/operations/spec.md`) retired with
+    // SPEC-20261202-internal-docs-private: that page leaves the public tree and a
+    // public-repo test may not open it.
 
     let w = World::new();
     for command in ["check", "show"] {

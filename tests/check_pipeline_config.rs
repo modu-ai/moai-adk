@@ -99,16 +99,6 @@ fn the_self_check_base_is_the_local_integration_branch() {
     );
 }
 
-/// REQ-10: the page names the stop, its summary word and the two kinds of step.
-#[test]
-fn the_operation_page_describes_the_stop() {
-    let page = repo_text("docs/design-review/appendix/operations/check.md");
-    for need in [
-        "stopped_at",
-        "가벼운 단계",
-        "무거운 단계",
-        "SPEC-20261122-check-light-stop",
-    ] {
-        assert!(page.contains(need), "the page lacks {need:?}");
-    }
-}
+// REQ-10's page test retired with SPEC-20261202-internal-docs-private: it pinned the stop
+// description as written in `docs/design-review/appendix/operations/check.md`, which leaves
+// the public tree; a public-repo test may not open it.

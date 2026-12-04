@@ -150,7 +150,7 @@ tests/index_state_folders_cli.rs	6	21
 tests/install_candidates.rs	0	5
 tests/install_cli.rs	9	19
 tests/install_no_dead_ends.rs	3	0
-tests/install_script_test.py	3	2
+tests/install_script_cli.rs	7	4
 tests/instruction_languages.rs	9	4
 tests/key_import_cli.rs	8	9
 tests/key_vault_cli.rs	2	4
@@ -230,11 +230,13 @@ tests/state_root_cli.rs	13	35
 tests/status_line_cli.rs	7	3
 tests/statusline_cards.rs	5	0
 tests/statusline_counts_refresh.rs	3	2
+tests/statusline_flow.rs	0	1
 tests/statusline_git_env.rs	1	5
 tests/statusline_golden.rs	0	6
 tests/statusline_guard_false_positive.rs	1	0
 tests/statusline_home_state.rs	9	8
 tests/statusline_tag_order.rs	1	3
+tests/statusline_wrapper_cli.rs	9	14
 tests/statusline_worktree_label.rs	1	0
 tests/switch_script_v2.rs	2	2
 tests/ui_progress_confirm_terminal_cli.rs	1	0
