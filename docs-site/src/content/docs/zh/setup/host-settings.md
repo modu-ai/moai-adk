@@ -60,7 +60,7 @@ flowchart TD
 
 ## 状态栏
 
-`moai statusline` 从标准输入的会话 JSON 渲染 Claude Code 状态栏 — 它是唯一打印纯文本而不是 JSON 信封的 MoAI 命令，因为 Claude Code 原样显示它的 stdout；它总是以 0 退出。它的第二行显示 MoAI 项，当项目已应用的 generation 比安装的构建更旧时，这一项显示 `🗿 <build> (🔄 need update!)`。应用 `moai update` 会重新记录构建，标记随之消失；当这一行宽度不够时，标记与 MoAI 版本一起被丢弃；当 `statusline.yaml` 的 `moai_version` 选项关闭时，两者都消失。本世代从未应用过的项目和 Go 世代项目保持它们较早的显示。
+`moai statusline` 从标准输入的会话 JSON 渲染 Claude Code 状态栏 — 它是唯一打印纯文本而不是 JSON 信封的 MoAI 命令，因为 Claude Code 原样显示它的 stdout；它总是以 0 退出。它的第二行显示 MoAI 项，当项目已应用的 generation 比安装的构建更旧时，这一项显示 `🗿 <build> (🙏 update)`。应用 `moai update` 会重新记录构建，标记随之消失；当这一行宽度不够时，标记与 MoAI 版本一起被丢弃；当 `statusline.yaml` 的 `moai_version` 选项关闭时，两者都消失。本世代从未应用过的项目和 Go 世代项目保持它们较早的显示。
 
 ## 当钩子拒绝让你去找设置时
 

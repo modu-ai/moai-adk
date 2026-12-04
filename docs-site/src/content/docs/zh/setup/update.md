@@ -40,7 +40,7 @@ flowchart TD
 
 ## 当项目落后时
 
-MoAI 在项目的 generation manifest 里记录上次应用项目文件的构建。当这条记录比现在安装的 moai 更旧时，会话开始文本里带一句话，让会话请你运行 `/moai update`；状态栏的 MoAI 项显示构建号，后面跟着 `(🔄 need update!)`。应用更新会重新记录当前构建，两个提示随之消失。本世代从未应用过的项目不带任何提示 — 两种显示见[项目设置](/zh/workflow/project-setup/)和[Claude Code 与 git 设置](/zh/setup/host-settings/)。
+MoAI 在项目的 generation manifest 里记录上次应用项目文件的构建。当这条记录比现在安装的 moai 更旧时，会话开始文本里带一句话，让会话请你运行 `/moai update`；状态栏的 MoAI 项显示构建号，后面跟着 `(🙏 update)`。应用更新会重新记录当前构建，两个提示随之消失。本世代从未应用过的项目不带任何提示 — 两种显示见[项目设置](/zh/workflow/project-setup/)和[Claude Code 与 git 设置](/zh/setup/host-settings/)。
 
 ## MoAI 安装在哪里
 

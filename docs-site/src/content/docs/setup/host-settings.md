@@ -59,7 +59,7 @@ Two pairs clean a project that still carries Go-generation pieces: `moai go-hook
 
 ## The status line
 
-`moai statusline` renders the Claude Code status line from the session JSON on standard input — the one MoAI command that prints raw text instead of the JSON envelope, because Claude Code shows its stdout as it is; it always exits 0. Its second line shows the MoAI item, and when the project's applied generation is older than the installed build, that item reads `🗿 <build> (🔄 need update!)`. Applying `moai update` re-records the build and the mark goes away; the mark drops together with the MoAI version when the line runs out of width, and both disappear when the `moai_version` option of `statusline.yaml` is off. A project this generation never applied, and a Go-generation project, keep their earlier display.
+`moai statusline` renders the Claude Code status line from the session JSON on standard input — the one MoAI command that prints raw text instead of the JSON envelope, because Claude Code shows its stdout as it is; it always exits 0. Its second line shows the MoAI item, and when the project's applied generation is older than the installed build, that item reads `🗿 <build> (🙏 update)`. Applying `moai update` re-records the build and the mark goes away; the mark drops together with the MoAI version when the line runs out of width, and both disappear when the `moai_version` option of `statusline.yaml` is off. A project this generation never applied, and a Go-generation project, keep their earlier display.
 
 ## When a hook refusal asks for a setting
 

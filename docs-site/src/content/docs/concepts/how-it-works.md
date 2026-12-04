@@ -23,7 +23,7 @@ The route table, `references/routes.json` inside the skill, pairs each route wit
 | `AGENT` | The leader instructs an agent to work the project's cards one at a time on its behalf (`/moai agent`) |
 | `LEADER` | A window registered as the project's coordination window (`/moai leader`) |
 
-Four routes — `PROJECT`, `UPDATE`, `WORK`, `LEADER` — need the `moai` binary on the machine; the other five run on the skill's text alone, so they work wherever the skill is installed, even with no CLI. The words `agent` and `leader` after `/moai` set a mode rather than adding request text: instructions for those modes arrive as a message, not on the same line.
+Four routes — `PROJECT`, `UPDATE`, `AGENT`, `LEADER` — need the `moai` binary on the machine; the other five run on the skill's text alone, so they work wherever the skill is installed, even with no CLI. The words `agent` and `leader` after `/moai` set a mode rather than adding request text: instructions for those modes arrive as a message, not on the same line.
 
 The session then reads the chains table, the core rules, and only the chosen route's own text — nothing else is loaded until it is needed.
 
