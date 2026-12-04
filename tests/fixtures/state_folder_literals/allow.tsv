@@ -193,7 +193,7 @@ tests/project_update_plan_cli.rs	12	72
 tests/project_worktree_move_choice.rs	0	3
 tests/recovery_cli.rs	0	3
 tests/repo_claude_md.rs	2	9
-tests/repo_scans_table.rs	6	15
+tests/repo_scans_table.rs	6	13
 tests/report_rules_core.rs	0	1
 tests/reports_move_cli.rs	72	13
 tests/retired_hosts_layer.rs	5	0

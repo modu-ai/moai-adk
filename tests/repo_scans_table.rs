@@ -735,11 +735,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "writes `HEADVER` into the temporary repository it builds and plans a release there",
     ),
     (
-        "tests/check_affected_modes_cli.rs",
-        &["README.md", ".moai/project.yaml"],
-        "`put(p, \"README.md\", ..)` into the fixture repository it builds; the shared-file guard test's world writes the profile `.moai/project.yaml` into its temporary project and the run reads it back",
-    ),
-    (
         "tests/check_affected_selection.rs",
         &["skills/moai/SKILL.md"],
         "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds",
