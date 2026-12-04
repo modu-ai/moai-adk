@@ -16,11 +16,6 @@ fn read(path: &str) -> String {
 
 #[test]
 fn sync_workflow_marker_template_matches_06c() {
-    let contract = read("docs/pr-contract.md");
-    assert!(
-        contract.contains(TEMPLATE_06C),
-        "docs/pr-contract.md no longer carries the 06-C template"
-    );
     assert!(
         read("src/pr_link.rs").contains(TEMPLATE_06C),
         "src/pr_link.rs no longer documents the 06-C template"

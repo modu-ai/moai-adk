@@ -90,9 +90,8 @@ fn the_stop_rule_limits_name_no_unknown_outcome() {
     assert!(!caps.contains("unknown outcome"), "{caps}");
 }
 
-/// AC-5: the hook comments name no removed Codex module or Codex-only outcome, the Go cleanup's
-/// module text keeps its candidate list whole, and its operation page names no retired-host home
-/// folder as a source.
+/// AC-5: the hook comments name no removed Codex module or Codex-only outcome, and the Go
+/// cleanup's module text keeps its candidate list whole.
 #[test]
 fn the_follow_up_texts_are_current() {
     assert!(
@@ -119,15 +118,6 @@ fn the_follow_up_texts_are_current() {
         rule > last_item,
         "the rule sits inside the candidate list (line {rule}, last item {last_item})"
     );
-    let page = read("docs/design-review/appendix/operations/cleanup_plan.md");
-    for word in [
-        "~/.agents/skills",
-        "~/.codex/agents",
-        "agents-skills",
-        "codex-agents",
-    ] {
-        assert!(!page.contains(word), "cleanup_plan.md names {word}");
-    }
 }
 
 /// AC-7: the project-layer SPEC's Result records the read-only files its branch edited.

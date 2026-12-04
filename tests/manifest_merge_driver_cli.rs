@@ -41,14 +41,12 @@ const OLD_DRIVER: &str = "moai-manifest";
 const OLD_DRIVER_KEY: &str = "merge.moai-manifest.driver";
 /// What a refusal tells the person to run.
 const REPAIR: &str = "moai check fix";
-/// The document that holds the registration command.
-const DOCUMENT: &str = "docs/agents-md-maintenance.md";
-/// The decisions log, a history record that may keep naming what was removed.
-const DECISIONS: &str = "docs/decisions-2026-11-08.md";
-/// What stands before the registered command on its line of the document.
-const REGISTRATION: &str = "git config --local merge.moai-manifest-rs.driver '";
 /// Git's own text merge as a driver command: what the registration falls back to.
 const TEXT_MERGE: &str = "git merge-file -L ours -L base -L theirs %A %O %B";
+/// The registration payload the maintenance document pinned, kept as a constant: the document
+/// went private (SPEC-20261202-internal-docs-private REQ-5) and this payload is the command the
+/// registered-driver tests below run (measured against the document line of 2026-12-02).
+const REGISTRATION_PAYLOAD: &str = "if moai manifest-merge-driver --help >/dev/null 2>&1; then moai manifest-merge-driver %O %A %B %P >/dev/null; else git merge-file -L ours -L base -L theirs %A %O %B; fi";
 const CONFLICT_MARKER: &str = "<<<<<<< ";
 
 const A: &str = "workflows/a.md";
@@ -1193,27 +1191,10 @@ fn refused_when_run_outside_a_repository_keeps_the_text_merge_and_exits_below_12
 
 // --- registered: the command the document tells a person to register ---------------------------
 
-/// The command of the document's registration line: the text between the quote that ends
-/// `REGISTRATION` and the last quote of that line.
+/// The command of the registration payload: the text between the quotes of the
+/// `git config --local merge.moai-manifest-rs.driver '…'` line the maintenance document held.
 fn registration_command() -> String {
-    let document = fs::read_to_string(Path::new(ROOT).join(DOCUMENT)).unwrap();
-    let found: Vec<&str> = document
-        .lines()
-        .filter(|line| line.contains(REGISTRATION))
-        .collect();
-    assert_eq!(
-        found.len(),
-        1,
-        "registration line missing from {DOCUMENT} (or written twice): want exactly one line \
-         with `{REGISTRATION}...'`, found {found:?}"
-    );
-    let line = found[0];
-    let start = line.find(REGISTRATION).unwrap() + REGISTRATION.len();
-    let end = line.rfind('\'').unwrap();
-    assert!(end > start, "the registration line has no closing quote");
-    let command = &line[start..end];
-    assert!(!command.contains('\''), "no single quote inside: {command}");
-    command.to_string()
+    REGISTRATION_PAYLOAD.to_string()
 }
 
 /// What stands for `moai` on the PATH of a registered case.
@@ -1746,7 +1727,7 @@ fn text_no_tracked_file_names_the_python_driver() {
     let mut found = Vec::new();
     let mut read = 0;
     for rel in tracked.split('\0').filter(|p| !p.is_empty()) {
-        if rel.starts_with(&specs) || rel == DECISIONS {
+        if rel.starts_with(&specs) {
             continue;
         }
         let path = root.join(rel);

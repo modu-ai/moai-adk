@@ -1119,7 +1119,8 @@ fn readonly_both_operations_leave_the_home_the_memory_index_and_the_path_command
 
 #[test]
 fn help_the_operations_say_they_write_nothing() {
-    // The operations document fragments are checked by `operations_doc` in the binary's tests.
+    // The operations document fragments check retired with the binary's `operations_doc` module,
+    // whose subject went private (SPEC-20261202-internal-docs-private).
     for op in ["tidy-inventory", "tidy-plan"] {
         let out = run(&[op, "--help"]);
         assert!(out.ok, "{op}: {}", out.stderr);

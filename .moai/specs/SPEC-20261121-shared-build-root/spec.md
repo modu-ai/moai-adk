@@ -8,7 +8,7 @@ created: 2026-11-21
 
 ## Intent
 
-test-load-redesign 보고서(`/Users/goos/.moai/reports/moai-adk/test-load-redesign-2026-11-21.md`
+test-load-redesign 보고서(`~/.moai/reports/moai-adk/test-load-redesign-2026-11-21.md`
 §6 S8, 2026-11-21에 읽음)의 과제예요: 70개 워크트리가 각자 `target/`을 쥐어 fseventsd 부하와
 디스크를 낭비해요. 사용자 지시 2026-11-21T03:3xZ("근본원인 보고서의 모든 문제를 긴급 처리").
 

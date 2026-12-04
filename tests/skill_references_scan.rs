@@ -11,8 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const PR_TEMPLATE: &str = ".github/pull_request_template.md";
-/// Folders under `docs/` whose files are dated records (design reviews, surveys).
-const HISTORY_DOCS: [&str; 2] = ["design-review", "surveys"];
 /// Shipped files name a workflow relative to the skill (`workflows/run.md`), not by its
 /// repository path, so the repository references alone miss them.
 const SHIPPED: [&str; 2] = ["skills/moai/", "agents/"];
@@ -126,8 +124,6 @@ fn file_end(segment: &[u8]) -> Option<usize> {
 enum Kind {
     /// A mirror of an earlier ledger or inventory that describes another tree.
     LedgerSnapshot,
-    /// A pinned measurement with dated notes, not an instruction to load a package file.
-    DatedInventory,
     /// A closed SPEC or a dated document records a past state.
     History,
     /// A path of a host folder or of a temporary fixture, not of this repository.
@@ -140,18 +136,12 @@ fn kind(name: &str, line: &str, start: usize) -> Kind {
     if name.starts_with(&format!(".{}-{}/", "moai", "cli")) {
         return Kind::LedgerSnapshot;
     }
-    if name == "docs/product-naming-inventory.md" {
-        return Kind::DatedInventory;
-    }
-    let dated_doc = name.strip_prefix("docs/").is_some_and(|rest| {
-        rest.split_once('/')
-            .is_some_and(|(folder, _)| HISTORY_DOCS.contains(&folder))
-            || (rest.starts_with("decisions-") && rest.ends_with(".md") && !rest.contains('/'))
-    });
     let spec_record = name
         .strip_prefix(SPECS_DIR)
         .is_some_and(|rest| rest.starts_with('/'));
-    if spec_record || dated_doc {
+    // A `docs/` file is private development documentation: it ships nothing and a fresh clone
+    // has none (SPEC-20261202-internal-docs-private), so its references are never current.
+    if spec_record || name.starts_with("docs/") {
         return Kind::History;
     }
     let before = &line[..start];
@@ -206,14 +196,14 @@ fn a_reference_is_read_to_its_last_file_name_and_sorted_by_where_it_stands() {
     assert_eq!(sorted("notes.md", &plain), Kind::Current);
     assert_eq!(sorted("docs/decisions-2026.md", &plain), Kind::History);
     assert_eq!(sorted("docs/surveys/a.md", &plain), Kind::History);
-    assert_eq!(sorted("docs/surveys.md", &plain), Kind::Current);
+    assert_eq!(sorted("docs/surveys.md", &plain), Kind::History);
     assert_eq!(
         sorted(&format!("{SPECS_DIR}/S/spec.md"), &plain),
         Kind::History
     );
     assert_eq!(
         sorted("docs/product-naming-inventory.md", &plain),
-        Kind::DatedInventory
+        Kind::History
     );
     assert_eq!(
         sorted(&format!(".{}-{}/x.md", "moai", "cli"), &plain),
