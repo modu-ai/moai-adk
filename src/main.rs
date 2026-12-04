@@ -137,6 +137,17 @@ struct LaunchOpts {
     /// `full` or `prompt` for every launch.
     #[arg(long)]
     permissions: bool,
+    /// Continue an existing conversation instead of opening a new one: `-r <id>` (or `--resume
+    /// <id>`) resumes that session by its id or name, bare `-r`/`--resume` opens the host's
+    /// session picker. The mode, effort, key helper and permission flags of a new launch stay
+    /// the same, the session keeps its name, and no first input is sent: the conversation
+    /// already holds the role mode. Refused with `--continue`.
+    #[arg(short = 'r', long, value_name = "ID", num_args = 0..=1)]
+    resume: Option<Option<String>>,
+    /// Continue the most recent conversation in the current directory (`--continue`). Same
+    /// rules as `--resume`; refused with `--resume`.
+    #[arg(short = 'c', long = "continue")]
+    continue_conversation: bool,
     /// Print the composed command as JSON instead of starting the host.
     #[arg(long, visible_alias = "print-command")]
     dry_run: bool,
@@ -1175,7 +1186,25 @@ fn launch(
     if o.leader && o.agent {
         return Err("`-l` (--leader) and `-a` (--agent) cannot be used together: start one session for each".into());
     }
-    let first_input = if o.leader {
+    // C-745: a resume continues one conversation — `--resume` and `--continue` pick it in
+    // different ways, so giving both is refused before anything starts.
+    if o.resume.is_some() && o.continue_conversation {
+        return Err("`--resume` (-r) and `--continue` (-c) cannot be used together: each one alone names what to continue".into());
+    }
+    // The resume mode the host flag carries; a resumed conversation takes no first input, so a
+    // role flag beside it keeps its shape (name, mode, model, effort) without one.
+    let resume = o.resume.clone().map(|id| {
+        id.map_or(
+            moai_cli::session::Resume::Picker,
+            moai_cli::session::Resume::Id,
+        )
+    });
+    let resume = resume.or(o
+        .continue_conversation
+        .then_some(moai_cli::session::Resume::Continue));
+    let first_input = if resume.is_some() {
+        None
+    } else if o.leader {
         Some(moai_cli::session::FIRST_INPUT_LEADER)
     } else if o.agent {
         Some(moai_cli::session::FIRST_INPUT_AGENT)
@@ -1224,8 +1253,10 @@ fn launch(
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
     .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
-    // user setting `launcher.role_access` only decides a launch without a role flag.
-    let access = match (first_input.is_some(), o.permissions) {
+    // user setting `launcher.role_access` only decides a launch without a role flag. A resume of a
+    // role session is that session's shape too (C-745), so it lands in the same two arms.
+    let role_shape = resume.is_some() || first_input.is_some();
+    let access = match (role_shape, o.permissions) {
         (true, false) => moai_cli::session::Access::Full,
         (true, true) => moai_cli::session::Access::Prompt,
         (false, _) => settings.access,
@@ -1240,6 +1271,7 @@ fn launch(
         access,
         prompt,
         first_input: first_input.map(str::to_string),
+        resume,
         claude_bin: "claude".into(),
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
@@ -1469,6 +1501,7 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     access: moai_cli::session::Access::Prompt,
                     prompt: None,
                     first_input: None,
+                    resume: None,
                     claude_bin,
                 },
                 dry_run,

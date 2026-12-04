@@ -472,6 +472,21 @@ pub enum Access {
     Prompt,
 }
 
+/// The resume mode of a launch (C-745): continue an existing conversation instead of opening
+/// a new one. `Id` and `Picker` hand the host `--resume` (with or without the id or name);
+/// `Continue` hands it `--continue`, the most recent conversation in this folder. The flags
+/// and their shapes are read from the official CLI reference (2026-12-04).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Resume {
+    /// `--resume <id or name>`: resume that session.
+    Id(String),
+    /// `--resume` with no argument: the host's session picker.
+    Picker,
+    /// `--continue`: the most recent conversation in the current directory.
+    Continue,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionRequest {
     /// `leader` or `agent`; `None` is a plain host session (#2053).
@@ -498,9 +513,14 @@ pub struct SessionRequest {
     pub prompt: Option<String>,
     /// The first input a role flag hands the host: [`FIRST_INPUT_LEADER`] or [`FIRST_INPUT_AGENT`],
     /// the last argument of the host command (SPEC-20261125-agent-team-session-names REQ-7 and
-    /// REQ-8). `None` hands the host nothing.
+    /// REQ-8). `None` hands the host nothing. A resumed conversation carries no first input: the
+    /// role mode is already in the conversation it continues.
     #[serde(default)]
     pub first_input: Option<String>,
+    /// The resume mode (C-745): `Some` hands the host `--resume [<id>]` or `--continue` and
+    /// replaces the first input with nothing.
+    #[serde(default)]
+    pub resume: Option<Resume>,
     #[serde(default = "default_claude_bin")]
     pub claude_bin: String,
 }
@@ -874,10 +894,26 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
         Access::Prompt if r.role.is_none() => notes.push("no permission flag: Claude Code starts in the mode the user's and project's settings choose (--permissions, or launcher.role_access prompt for every launch)"),
         Access::Prompt => {}
     }
-    // The first input is the last argument, after every option (REQ-7, REQ-8).
+    // A resume continues an existing conversation (C-745): the flag goes in before the first
+    // input would, and a resumed conversation carries no first input of its own.
+    if let Some(resume) = &r.resume {
+        match resume {
+            Resume::Id(id) => {
+                clean("resume id", id)?;
+                argv.push("--resume".into());
+                argv.push(id.clone());
+            }
+            Resume::Picker => argv.push("--resume".into()),
+            Resume::Continue => argv.push("--continue".into()),
+        }
+    }
+    // The first input is the last argument, after every option (REQ-7, REQ-8). A resumed
+    // conversation already holds the role mode, so it carries no first input.
     if let Some(input) = &r.first_input {
-        clean_input(input)?;
-        argv.push(input.clone());
+        if r.resume.is_none() {
+            clean_input(input)?;
+            argv.push(input.clone());
+        }
     }
     Ok(argv)
 }

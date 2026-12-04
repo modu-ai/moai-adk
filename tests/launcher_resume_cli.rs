@@ -52,14 +52,27 @@ fn bin(home: &Path, stand_in_dir: &Path) -> Command {
     let mut cmd = Command::new(crate::common::MOAI_BIN);
     cmd.current_dir(project())
         .env("HOME", home)
-        .env("PATH", format!("{}:{}", stand_in_dir.display(), std::env::var("PATH").unwrap()));
+        .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                stand_in_dir.display(),
+                std::env::var("PATH").unwrap()
+            ),
+        );
     cmd
 }
+
+/// The synthetic glm key of the test environment: `glm` verifies a key before it composes
+/// anything, and the launcher never prints or stores the value.
+const TEST_TOKEN: &str = "moai-test-token-not-real";
 
 fn dry_run(home: &Path, args: &[&str]) -> Value {
     let out = Command::new(crate::common::MOAI_BIN)
         .current_dir(project())
         .env("HOME", home)
+        .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
         .args(args)
         .output()
         .expect("moai runs");
@@ -84,13 +97,24 @@ fn a_lane_resume_with_an_id_passes_resume_and_skips_the_first_input() {
     let home = tempfile::TempDir::new().unwrap();
     let v = dry_run(
         home.path(),
-        &["glm", "-a", "--name", "agent-resume", "-r", "sess-123", "--dry-run"],
+        &[
+            "glm",
+            "-a",
+            "--name",
+            "agent-resume",
+            "-r",
+            "sess-123",
+            "--dry-run",
+        ],
     );
     let argv = argv_of(&v);
     assert!(argv.contains(&"--resume".to_string()), "{v}");
     let at = argv.iter().position(|a| a == "--resume").unwrap();
     assert_eq!(argv[at + 1], "sess-123", "the id follows --resume: {v}");
-    assert!(argv.contains(&"--dangerously-skip-permissions".to_string()), "{v}");
+    assert!(
+        argv.contains(&"--dangerously-skip-permissions".to_string()),
+        "{v}"
+    );
     assert!(argv.contains(&"--model".to_string()), "{v}");
     assert!(
         !argv.iter().any(|a| a == "/moai agent"),
@@ -117,14 +141,30 @@ fn a_bare_resume_opens_the_host_picker() {
 #[test]
 fn a_leader_resume_keeps_the_leader_name_and_bypass() {
     let home = tempfile::TempDir::new().unwrap();
+    // An explicit `--name` beside `-l` is held the same way (D-3); the test's own name keeps it
+    // free of the live leader session this machine runs.
     let v = dry_run(
         home.path(),
-        &["cc", "-l", "-r", "sess-abc", "--dry-run"],
+        &[
+            "cc",
+            "-l",
+            "--name",
+            "leader-test-resume",
+            "-r",
+            "sess-abc",
+            "--dry-run",
+        ],
     );
     let argv = argv_of(&v);
-    assert!(argv.contains(&"--resume".to_string()) && argv.contains(&"sess-abc".to_string()), "{v}");
-    assert!(argv.contains(&"--dangerously-skip-permissions".to_string()), "{v}");
-    assert_eq!(v["name"], json!("leader-moai-adk"), "{v}");
+    assert!(
+        argv.contains(&"--resume".to_string()) && argv.contains(&"sess-abc".to_string()),
+        "{v}"
+    );
+    assert!(
+        argv.contains(&"--dangerously-skip-permissions".to_string()),
+        "{v}"
+    );
+    assert_eq!(v["name"], json!("leader-test-resume"), "{v}");
 }
 
 /// `--continue` passes `--continue` through.
@@ -149,7 +189,11 @@ fn resume_and_continue_together_are_refused() {
         .args(["cc", "-r", "sess-1", "--continue"])
         .output()
         .expect("moai runs");
-    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
