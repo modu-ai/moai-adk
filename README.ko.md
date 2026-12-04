@@ -13,7 +13,7 @@ Claude Code나 Codex로 개발하면서, 모든 변경에 검증 기록과 독�
 ## 동작 방식
 
 ```mermaid
-flowchart LR
+flowchart TD
     I["GitHub Issue<br/>설계와 범위"] --> C["작업 예약(claim)"]
     C --> W["독립 worktree"]
     W --> R["구현"]
@@ -42,7 +42,9 @@ host가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 �
 
 두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 폴더를 쓸 수 있으므로, RC1은 그 폴더에 무엇이든 바꾸기 전에 안의 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 세대 모두 명령 이름이 `moai`이므로 `moai --version`으로 구별합니다(릴리스 후보는 줄 끝에 `(rust)`가 붙습니다). 이름을 바꾸기 전의 빌드는 `moai-cli`라는 파일도 설치했습니다. 릴리스 후보는 `moai`만 설치하며, 설치나 업데이트는 이미 있는 `moai-cli`는 그대로 둡니다.
 
-**RC1 목표 범위**는 Apple silicon macOS(`aarch64-apple-darwin`)에서 쓰는 Claude Code와 Codex입니다. 이것은 목표이지 지원 보증이 아닙니다. host가 skill을 읽는 종단 간 시험은 아직 돌리지 않았습니다. Linux, Intel macOS, Windows는 RC1 범위 밖입니다(일부는 CI에서 빌드와 시험만 합니다). 조합별 측정 상태는 [docs/support-matrix.md](docs/support-matrix.md)와 [docs/host-support-matrix.md](docs/host-support-matrix.md)에 있습니다.
+**RC1 목표 범위**는 Apple silicon macOS(`aarch64-apple-darwin`)에서 쓰는 Claude Code와 Codex입니다. 이것은 목표이지 지원 보증이 아닙니다. host가 skill을 읽는 종단 간 시험은 아직 돌리지 않았습니다. Linux, Intel macOS, Windows는 RC1 범위 밖입니다(일부는 CI에서 빌드와 시험만 합니다). 조합별 측정 상태는 프로젝트의 내부 문서에 있습니다.
+
+이 프로젝트의 문서는 이 저장소의 `docs-site/` 안 Astro 사이트예요. `npm --prefix docs-site run build` 으로 빌드해요.
 
 ## 설치
 
@@ -58,23 +60,9 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 릴리스는 아직 없습니다(2026-11-26에 `gh release list`가 보여 준 것은 Go 3.x 릴리스뿐입니다). 그래서 릴리스가 만들어지기 전까지 이 주소들은 Go 판 스크립트를 내려 줍니다. 지금 RC1을 쓰려면 아래의 소스 빌드를 따르세요. 스크립트가 하는 일과 옵션은 [install/README.md](install/README.md)에 있습니다. 릴리스 파일은 GitHub artifact attestation으로 검증할 수 있게 할 예정입니다([docs/release-attestation.md](docs/release-attestation.md)).
+Rust 릴리스는 아직 없습니다(2026-11-26에 `gh release list`가 보여 준 것은 Go 3.x 릴리스뿐입니다). 그래서 릴리스가 만들어지기 전까지 이 주소들은 Go 판 스크립트를 내려 줍니다. 지금 RC1을 쓰려면 소스에서 빌드해야 합니다. 절차는 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source)에 있습니다. 스크립트가 하는 일과 옵션은 [install/README.md](install/README.md)에 있습니다. 릴리스 파일은 GitHub artifact attestation으로 검증할 수 있게 할 예정입니다.
 
 > 💡 **비용을 줄이려면 — z.ai GLM 추천**: [이 링크](https://z.ai/subscribe?ic=1NDV03BGWU)로 z.ai에 가입하면 일정 토큰을 보너스로 받는다. 이 링크는 moai-adk 오픈소스 개발을 후원하는 경로이기도 하다. 무료 모델(GLM-4.7-Flash, GLM-4.5-Flash)도 있으니 [z.ai 요금제](https://docs.z.ai/guides/overview/pricing)를 참고한다.
-
-### 소스에서 빌드
-
-필요한 것: Git, [rustup](https://rustup.rs/). 툴체인은 [`rust-toolchain.toml`](rust-toolchain.toml)에 고정되어 있습니다(Rust 1.94.1).
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-마지막 명령은 `moai 2026.11.0-rc.1 (rust)`를 출력합니다. `./target/release/moai --version`도 같은 줄을 출력합니다(2026-11-14 실행에서는 이전 파일 이름 `moai-cli`로 읽었고 같은 줄이 나왔습니다). 이 명령들은 2026-11-14에 macOS 27.0.1(arm64)에서 빈 Cargo home으로, 가지 커밋 `0e9ad36fc4`에서 실행해 확인했습니다. crate를 받은 뒤 빈 빌드 폴더에서 release 빌드는 부하가 큰 기계에서 약 1분 26초 걸렸습니다. 다른 플랫폼에서는 이 절차를 그대로 시험하지 않았습니다.
 
 ## 첫 실행
 
@@ -89,7 +77,7 @@ cargo build --release --locked
 - Claude Code: `/moai 이 프로젝트를 읽고 설정해 줘`
 - Codex: `$moai 이 프로젝트를 읽고 설정해 줘`
 
-프로젝트에 `moai` skill을 추가하는 일과 위의 첫 단계와 요청은 **아직 종단 간으로 시험하지 않았습니다**(`not_run`, RC1 출시 대기). 사용자 흐름 초안은 [docs/user-entry-draft.md](docs/user-entry-draft.md)에 있습니다.
+프로젝트에 `moai` skill을 추가하는 일과 위의 첫 단계와 요청은 **아직 종단 간으로 시험하지 않았습니다**(`not_run`, RC1 출시 대기). 사용자 흐름 초안은 프로젝트의 내부 문서에 있습니다.
 
 `moai --help`는 작업 흐름이 부르는 내부 명령을 보여 줍니다. skill이 쓰는 부품이지 매일 직접 쓰는 화면은 아닙니다.
 
@@ -108,13 +96,13 @@ cargo build --release --locked
 ## 자주 묻는 질문
 
 **RC1은 Go 3.x와 무엇이 다른가요?**
-RC1은 Rust로 새로 만든 세대이고, Claude Code와 Codex가 함께 쓰는 공통 `moai` skill 하나를 둡니다. 새 프로젝트는 `.moai/` 폴더로 시작하고, 이전 RC로 시작한 프로젝트는 자기 `.moai-cli/` 폴더를 그대로 씁니다. 사용자 상태는 `~/.moai/`에 둡니다. 그 폴더에 Go 3.x 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 RC1 명령은 거절하고 아무것도 쓰지 않으므로 Go 3.x 설정을 건드리지 않습니다. [docs/rust-product-path.md](docs/rust-product-path.md)를 보세요.
+RC1은 Rust로 새로 만든 세대이고, Claude Code와 Codex가 함께 쓰는 공통 `moai` skill 하나를 둡니다. 새 프로젝트는 `.moai/` 폴더로 시작하고, 이전 RC로 시작한 프로젝트는 자기 `.moai-cli/` 폴더를 그대로 씁니다. 사용자 상태는 `~/.moai/`에 둡니다. 그 폴더에 Go 3.x 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 RC1 명령은 거절하고 아무것도 쓰지 않으므로 Go 3.x 설정을 건드리지 않습니다. 프로젝트의 내부 문서를 보세요.
 
 **지금 바로 쓸 수 있나요?**
 소스에서 빌드하고 코드와 문서를 읽을 수는 있습니다. 아직 출시 전이고 host 종단 간 시험도 돌리지 않았습니다. 일상 작업에는 지금도 `main`의 Go 3.x가 안정적인 선택입니다.
 
 **Claude Code와 Codex가 둘 다 있어야 하나요?**
-아닙니다. 어느 host 하나만으로도 목표 범위에 듭니다. 같은 작업 흐름 원문을 두 host가 함께 쓰고, host별 차이는 [docs/host-support-matrix.md](docs/host-support-matrix.md)에 있습니다.
+아닙니다. 어느 host 하나만으로도 목표 범위에 듭니다. 같은 작업 흐름 원문을 두 host가 함께 쓰고, host별 차이는 프로젝트의 내부 문서에 있습니다.
 
 **내 홈 폴더의 파일을 바꾸나요?**
 RC1은 사용자 상태를 `~/.moai/`에 둡니다. 그 폴더에 Go 세대 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 RC1 명령은 거절하고 아무것도 쓰지 않습니다. 관리 파일을 만들거나 적용하는 명령(예: 프로젝트 설정, host 설정, hook, skill 복사)은 plan → apply 짝으로 나뉩니다. plan 단계는 아무것도 쓰지 않고, apply 단계는 plan digest가 없으면 실행을 거부합니다. host의 skill 폴더에 skill을 설치하는 일도 이런 명시적 apply 단계 중 하나입니다.

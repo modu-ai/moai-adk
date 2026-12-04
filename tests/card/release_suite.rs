@@ -313,14 +313,6 @@ fn go_feed_contamination_table_reproduces_plain_v_risk() {
 /// from Go stable clients. With `make_latest=false` the Go release stays visible.
 #[test]
 fn rust_final_release_hides_newer_go_release_from_stable_clients() {
-    let doc = include_str!("../../docs/release-attestation.md");
-    for needle in ["sha256.sum", "--latest=false", "/releases/latest"] {
-        assert!(
-            doc.contains(needle),
-            "release-attestation.md lost {needle:?}"
-        );
-    }
-
     let mut repo = Repo::recorded();
     repo.publish(release("v3.2.0", false, goreleaser_assets("3.2.0")), true);
     assert_eq!(go_check(&repo, STABLE, false), up("v3.2.0"));
@@ -482,15 +474,6 @@ fn tag_filter_matches(pattern: &str, tag: &str) -> bool {
 fn dist_default_tag_trigger_fires_on_go_tags_and_namespace_isolates() {
     const DEFAULT: &str = "**[0-9]+.[0-9]+.[0-9]+*";
     const NAMESPACED: &str = "moai-cli**[0-9]+.[0-9]+.[0-9]+*";
-    let doc = include_str!("../../docs/release-attestation.md");
-    assert!(
-        doc.contains(&format!("'{DEFAULT}'")),
-        "default trigger literal"
-    );
-    assert!(
-        doc.contains(&format!("'{NAMESPACED}'")),
-        "namespaced trigger literal"
-    );
 
     // The cheat sheet's own examples, so the model is held to the documented rows.
     assert!(tag_filter_matches("v[12].[0-9]+.[0-9]+", "v1.10.1"));

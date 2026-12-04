@@ -876,10 +876,31 @@ fn card_land_boundary_land_stale_base_keeps_its_kind_and_text() {
             "conflict",
             format!(
                 "card conflict in landing: stale_base: the integration tip {tip} is not on the \
-                 first-parent line of {head}: merge the tip into the head and land the merge; \
-                 nothing was changed"
+                 first-parent line of {head}: a merge with the tip as its first parent passes — \
+                 from a fresh worktree at the tip run `git merge --no-ff <head>`, then land that \
+                 merge head; nothing was changed"
             )
         )
+    );
+}
+
+/// AC-1: the procedure the stale_base guidance names is the one that passes — a merge whose
+/// FIRST parent is the integration tip moves the branch and closes the card.
+#[test]
+fn card_land_boundary_the_stale_guidance_form_passes() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
+    let join = w.merge_commit(&head, &tip, &head);
+    w.pass(&card, &join, false);
+
+    let r = result(&w.land(None, &card, &join));
+    assert_eq!(
+        (&r["moved"], &r["closed"]),
+        (&json!(true), &json!(true)),
+        "{r}"
     );
 }
 

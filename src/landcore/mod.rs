@@ -9,6 +9,8 @@ pub(crate) mod worktree;
 
 pub(crate) use run::{git, git_text};
 
+use run::git_with_stdin;
+
 use std::path::Path;
 use std::process::Output;
 
@@ -80,6 +82,30 @@ pub(crate) fn log_subjects(project: &Path, tip: &str, base: &str, limit: usize) 
             "--",
         ],
     )
+}
+
+/// A `git log --patch` text of a range, as `patch-id --stable` wants it on its standard input.
+pub(crate) fn log_patch_text(project: &Path, range: &str, limit: usize) -> Raw {
+    let max = format!("--max-count={limit}");
+    git(
+        project,
+        &[
+            "log",
+            "--patch",
+            "--no-color",
+            "--first-parent",
+            &max,
+            "--end-of-options",
+            range,
+        ],
+    )
+}
+
+/// The patch ids of a `git log --patch` text: `patch-id --stable` reads the text on its standard
+/// input and answers one `<patch-id> <commit-id>` line per commit (SPEC-20261204-stale-base-join-guidance
+/// REQ-4).
+pub(crate) fn patch_ids_of(project: &Path, log_text: &str) -> Raw {
+    git_with_stdin(project, &["patch-id", "--stable"], log_text)
 }
 
 /// Hash and `Moai-Spec` trailers of at most `limit` commits reachable from `tip`.

@@ -207,16 +207,25 @@ fn backup_commands(plan: &Value) -> usize {
 }
 
 /// A project whose update preview reads `all_unchanged`: a profile, then every printed `ready`
-/// command applied; the state lives in the new folder and no leftover exists.
+/// command applied; the state lives in the new folder and no leftover exists. The hooks step
+/// waits behind the settings step, so the ready commands come in more than one round
+/// (SPEC-20261203-project-hooks-default REQ-6).
 fn settled() -> GoFx {
     let fx = GoFx::new();
     fx.with_profile();
-    for step in steps_of(&fx.update_plan())
-        .into_iter()
-        .filter(|s| s["state"] == "ready")
-    {
-        let out = fx.apply_step(step);
-        assert_eq!(out["ok"], json!(true), "{step}: {out}");
+    for _ in 0..4 {
+        let plan = fx.update_plan();
+        let ready: Vec<&Value> = steps_of(&plan)
+            .into_iter()
+            .filter(|s| s["state"] == "ready")
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for step in ready {
+            let out = fx.apply_step(step);
+            assert_eq!(out["ok"], json!(true), "{step}: {out}");
+        }
     }
     let plan = fx.update_plan();
     assert_eq!(plan["state_root"]["generation"], json!("rust"), "{plan}");

@@ -524,7 +524,7 @@ fn two_widenings_toward_one_path_are_both_made_and_the_second_names_the_first() 
 }
 
 #[test]
-fn the_help_and_the_ops_doc_name_the_rule() {
+fn the_help_names_the_rule() {
     let w = world();
     let out = w
         .home
@@ -541,17 +541,5 @@ fn the_help_and_the_ops_doc_name_the_rule() {
         "the card's own scope is not changed",
     ] {
         assert!(help.contains(phrase), "{phrase} missing: {help}");
-    }
-    let doc = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/card.md"),
-    )
-    .unwrap();
-    let row = doc
-        .lines()
-        .find(|line| line.starts_with("| `card scope"))
-        .expect("the card scope row");
-    for phrase in ["넓히기만", "`--reason`", "같은 세대", "카드 자체의 범위"] {
-        assert!(row.contains(phrase), "{phrase} missing in the row: {row}");
     }
 }

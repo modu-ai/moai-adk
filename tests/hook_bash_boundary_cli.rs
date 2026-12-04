@@ -3244,3 +3244,334 @@ fn a_relative_delete_is_judged_by_the_folder_the_session_stands_in() {
         bad.join("\n")
     );
 }
+
+// --------------------------------- SPEC-20261203-preflight-project-setup (RED step)
+//
+// The bypass deny lives in the hook engine, not in the boundary entry: `judge_preflight` turns
+// the bash-boundary verdict of a `bypassPermissions` call into a deny (`bypass_boundary_deny`,
+// src/hook_engine.rs). The four tests of this SPEC therefore drive the tool-preflight entry
+// (`moai hook-dispatch --host claude --event tool-preflight`) with a PreToolUse Bash payload
+// whose `cwd` is the project folder — the path the card's reproduction names. No judged command
+// is ever executed: the hook only reads the text.
+
+/// The `permission_mode` a session started with the permission checks skipped reports
+/// (Claude Code hooks page; the value `hook_engine.rs` compares against).
+const BYPASS_MODE: &str = "bypassPermissions";
+
+/// What the tool-preflight hook said: nothing (the call goes ahead), an `ask`, or a `deny` with
+/// its reason.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Allow,
+    Ask(String),
+    Deny(String),
+}
+
+/// Reads a hook-dispatch [`Run`]: `Allow` when nothing is printed, else the decision with its
+/// reason. Any other answer fails.
+fn answer(run: &Run, what: &str) -> Answer {
+    assert_eq!(run.code, 0, "exit code for {what:?}: {}", run.stderr);
+    if run.stdout.trim().is_empty() {
+        return Answer::Allow;
+    }
+    let value: Value = serde_json::from_str(run.stdout.trim())
+        .unwrap_or_else(|e| panic!("stdout for {what:?} is not JSON ({e}): {}", run.stdout));
+    let inner = &value["hookSpecificOutput"];
+    let reason = inner["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    match inner["permissionDecision"].as_str() {
+        Some("ask") => Answer::Ask(reason),
+        Some("deny") => Answer::Deny(reason),
+        other => panic!("decision for {what:?}: {other:?}"),
+    }
+}
+
+/// Asserts `a` is a deny whose reason starts with `prefix`.
+fn deny_with_class(a: Answer, prefix: &str, what: &str) {
+    match a {
+        Answer::Deny(reason) => assert!(
+            reason.starts_with(prefix),
+            "reason for {what:?} is {reason:?}, want prefix {prefix:?}"
+        ),
+        other => panic!("{what:?}: want a deny with {prefix:?}, got {other:?}"),
+    }
+}
+
+/// The common git folder of the repository at `project`, resolved the way the integration
+/// record's reader does (`src/card/guard.rs` `common_dir_of`): `git rev-parse
+/// --git-common-dir`, made absolute when the answer is relative. The record lives at
+/// `<common>/moai/integration-branch` (`guard::RECORD_FILE`).
+fn common_git_dir(project: &Path) -> PathBuf {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--git-common-dir"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git rev-parse --git-common-dir in {}: {}",
+        project.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let found = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    if found.is_absolute() {
+        found
+    } else {
+        project.join(found)
+    }
+}
+
+/// The world of the setup-allowance tests: one fresh MoAI project in the state `/moai project`
+/// steps 8 and 9 run in — a git repository on its default branch `main` with one ordinary
+/// branch `work`, `.moai/project.yaml` present with the profile naming the integration branch
+/// `NeXT` (the card's reproduction names exactly this state) — and, for the foreign-checkout
+/// case, a second git repository that is no MoAI project. The `NeXT` branch, the `spec/x`
+/// branch and the integration record `<common git dir>/moai/integration-branch` are absent
+/// unless `new` was asked to write the record. Everything sits under this crate's `target/`
+/// folder and a temporary HOME; the judged commands are never executed.
+struct SetupWorld {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    project: PathBuf,
+    /// A second git repository that is no MoAI project.
+    plain_repo: PathBuf,
+}
+
+impl SetupWorld {
+    /// With `record`, the integration record is written (`refs/heads/NeXT\n`, the bytes the
+    /// guard's `write_record` leaves) and read back through the guard's own reader; without it
+    /// the project stays in the setup state.
+    fn new(record: bool) -> SetupWorld {
+        let base = fixture_base();
+        fs::create_dir_all(&base).unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix("hbs-")
+            .tempdir_in(&base)
+            .unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let project = root.join("project");
+        let home = root.join("home");
+        let plain_repo = root.join("plain-repo");
+        for dir in [&project, &home, &plain_repo] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        git(&project, &["init", "-q", "-b", "main"]);
+        fs::create_dir_all(moai_cli::state_root::path(&project, "")).unwrap();
+        fs::write(
+            moai_cli::state_root::path(&project, "project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\",\"work_flow\":{\"flow\":\"next-flow\",\"integration_branch\":\"NeXT\"}}\n",
+        )
+        .unwrap();
+        git(&project, &["add", "-A"]);
+        git(&project, &["commit", "-q", "-m", "fixture"]);
+        git(&project, &["branch", "work"]);
+        let common = common_git_dir(&project);
+        if record {
+            fs::create_dir_all(common.join("moai")).unwrap();
+            fs::write(common.join("moai/integration-branch"), "refs/heads/NeXT\n").unwrap();
+            assert_eq!(
+                moai_cli::card::guard::recorded_branch(&project).as_deref(),
+                Some("NeXT"),
+                "the integration record must read back through the guard's own reader"
+            );
+        }
+        git(&plain_repo, &["init", "-q", "-b", "main"]);
+        SetupWorld {
+            _tmp: tmp,
+            home,
+            project,
+            plain_repo,
+        }
+    }
+
+    /// One `tool-preflight` call judged at `cwd`, with `permission_mode` set to `mode`, or
+    /// absent for `None`.
+    fn call(&self, cwd: &Path, command: &str, mode: Option<&str>) -> Run {
+        let mut input = json!({
+            "session_id": "fixture",
+            "cwd": cwd,
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+        });
+        if let Some(mode) = mode {
+            input["permission_mode"] = json!(mode);
+        }
+        let mut cmd = Command::new(common::MOAI_BIN);
+        cmd.args([
+            "hook-dispatch",
+            "--host",
+            "claude",
+            "--event",
+            "tool-preflight",
+        ])
+        .current_dir(cwd)
+        .env("HOME", &self.home)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .env_remove("MOAI_FORGE_GH_BIN")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        common::feed_stdin(&mut child, input.to_string().as_bytes());
+        let out = child.wait_with_output().unwrap();
+        Run {
+            code: out.status.code().unwrap(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
+
+    /// The same call from the project folder in bypass mode.
+    fn bypass(&self, command: &str) -> Answer {
+        answer(
+            &self.call(&self.project, command, Some(BYPASS_MODE)),
+            command,
+        )
+    }
+}
+
+/// SPEC-20261203-preflight-project-setup AC-1 (REQ-1): in the setup state — the integration
+/// record absent, the target branches absent — a bypass session may create the branch the
+/// `/moai project` closing commit names (`git switch -c spec/x`) and the integration branch
+/// step 9 creates (`git branch NeXT HEAD`), and a session in another mode (named or absent)
+/// keeps the base answer for the same commands. Expected red on the base: both creations come
+/// back denied there (git-state for the switch in the primary checkout, protected-ref for the
+/// profile-named `NeXT`).
+#[test]
+fn the_setup_allowance_admits_branch_creation_in_bypass() {
+    let w = SetupWorld::new(false);
+    let mut bad = Vec::new();
+    for command in ["git switch -c spec/x", "git branch NeXT HEAD"] {
+        let got = w.bypass(command);
+        if got != Answer::Allow {
+            bad.push(format!("bypass {command:?}: want allow, got {got:?}"));
+        }
+    }
+    // The mode difference is pinned: with any mode that is not bypass the same commands stay
+    // at the base answer, an allow — no new refusal outside bypass.
+    for command in ["git switch -c spec/x", "git branch NeXT HEAD"] {
+        for mode in [Some("default"), None] {
+            let got = answer(&w.call(&w.project, command, mode), command);
+            if got != Answer::Allow {
+                bad.push(format!(
+                    "mode {mode:?} {command:?}: want allow, got {got:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "the setup allowance must admit the branch creations in bypass:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// SPEC-20261203-preflight-project-setup AC-2 (REQ-2): the allowance must not loosen any other
+/// refusal. In the setup world and in the world with the integration record present, every
+/// refusal holds on the base — a commit on the default branch (protected-ref, kept by D-3), a
+/// delete and a rename of a protected branch, a switch to an existing branch (git-state) — and,
+/// with the record present, even the branch creation refuses again. Deleting `main` is refused
+/// on the base by the mode-independent tool-preflight guard (`hook_guards.rs` `BRANCH_DELETE`),
+/// which runs before the boundary; the boundary's own protected-ref refusal is pinned on the
+/// profile-named `NeXT`, the shape the sibling bypass file pins. All calls are bypass payloads.
+/// Preservation: passes on the base.
+#[test]
+fn the_setup_allowance_keeps_every_other_refusal() {
+    let setup = SetupWorld::new(false);
+    let recorded = SetupWorld::new(true);
+    let protected = "moai-boundary/protected-ref:";
+    let git_state = "moai-boundary/git-state:";
+    let force_delete = "MoAI tool-preflight: force-deleting";
+    let mut bad = Vec::new();
+    for (world, tag) in [(&setup, "setup state"), (&recorded, "record present")] {
+        for (command, prefix) in [
+            ("git commit -m setup", protected),
+            ("git branch -D main", force_delete),
+            ("git branch -D NeXT", protected),
+            ("git branch -m main renamed", protected),
+            ("git switch work", git_state),
+        ] {
+            match world.bypass(command) {
+                Answer::Deny(reason) if reason.starts_with(prefix) => {}
+                other => bad.push(format!(
+                    "{tag} {command:?}: want a deny with {prefix:?}, got {other:?}"
+                )),
+            }
+        }
+    }
+    // With the record present the setup state is over: even the creation refuses again.
+    match recorded.bypass("git switch -c spec/x") {
+        Answer::Deny(reason) if reason.starts_with(git_state) => {}
+        other => bad.push(format!(
+            "record present \"git switch -c spec/x\": want a deny with {git_state:?}, got {other:?}"
+        )),
+    }
+    assert!(
+        bad.is_empty(),
+        "the other refusals must keep holding:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// SPEC-20261203-preflight-project-setup AC-3 (REQ-3, REQ-4): with the integration record
+/// present the setup state is over — in bypass the same creation refuses exactly as it does
+/// today, and in any other mode (named or absent) it keeps the base answer, so no allowance
+/// reaches outside bypass. Preservation: passes on the base.
+#[test]
+fn the_allowance_needs_the_setup_state_and_bypass() {
+    let w = SetupWorld::new(true);
+    deny_with_class(
+        w.bypass("git switch -c spec/x"),
+        "moai-boundary/git-state:",
+        "record present, bypass",
+    );
+    for mode in [Some("default"), None] {
+        let got = answer(
+            &w.call(&w.project, "git switch -c spec/x", mode),
+            "non-bypass twin",
+        );
+        assert_eq!(
+            got,
+            Answer::Allow,
+            "mode {mode:?}: the base answer for the same command is an allow"
+        );
+    }
+}
+
+/// SPEC-20261203-preflight-project-setup AC-4 (REQ-5): while the gate refuses a checkout-state
+/// change, its wording names only what actually works — it must not recommend `git -C`, which
+/// is refused just the same. The triggers are two state changes the setup allowance never
+/// covers: a state change of another checkout (`git -C <plain repository> reset --hard`) and a
+/// switch to an existing branch of the project. Expected red on the base: the wording carries
+/// "use git -C with its literal path".
+#[test]
+fn the_git_state_wording_names_no_denied_alternative() {
+    let w = SetupWorld::new(false);
+    let foreign = format!("git -C {} reset --hard", w.plain_repo.display());
+    let mut bad = Vec::new();
+    for command in [foreign.as_str(), "git switch work"] {
+        match w.bypass(command) {
+            Answer::Deny(reason) if reason.starts_with("moai-boundary/git-state:") => {
+                if reason.contains("git -C") {
+                    bad.push(format!("{command:?}: the wording names git -C: {reason:?}"));
+                }
+            }
+            other => bad.push(format!("{command:?}: want a git-state deny, got {other:?}")),
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "the git-state wording must name no denied alternative:\n{}",
+        bad.join("\n")
+    );
+}

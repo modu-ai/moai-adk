@@ -1,0 +1,23 @@
+---
+// The header's social icons with the star count beside them (user decision on
+// C-686): the number reads from GitHub's unauthenticated API once per process,
+// and a failed read leaves the icons alone, without a number.
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+import { repoInfo } from '../lib/repo-info';
+
+const { stars } = await repoInfo();
+---
+
+<Default />
+{
+	stars !== null && (
+		<a
+			href="https://github.com/modu-ai/moai-adk"
+			rel="me"
+			class="moai-star-count"
+			aria-label={`GitHub stars: ${stars}`}
+		>
+			⭐ {stars}
+		</a>
+	)
+}

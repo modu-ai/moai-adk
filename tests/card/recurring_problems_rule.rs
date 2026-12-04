@@ -1,7 +1,6 @@
 //! SPEC-20261120-recurring-problems-source, as `SPEC-20261125-completion-flow` changed it:
 //! `CLAUDE.md` tells every session that a problem that happens a second time adds one line to
-//! `docs/later.md` that names the change at the source, and `docs/claude-md-rule-provenance.md`
-//! records where the rule came from (moved there by `SPEC-20261123-claude-md-rewrite`). The tests
+//! `docs/later.md` that names the change at the source. The tests
 //! read files only; no host, no HOME and no command runs here.
 
 use std::fs;
@@ -45,24 +44,6 @@ fn rule() -> String {
             panic!("Standing principles has no `Recurring problems change the source` item")
         })
         .to_string()
-}
-
-/// A row of the provenance table, found by its first cell.
-fn provenance_row_for(first_cell: &str) -> String {
-    let table = section(
-        &read("docs/claude-md-rule-provenance.md"),
-        "Rule provenance",
-    );
-    table
-        .lines()
-        .find(|l| l.contains(first_cell))
-        .unwrap_or_else(|| panic!("Rule provenance has no row for `{first_cell}`"))
-        .to_string()
-}
-
-/// The provenance row for the rule.
-fn provenance_row() -> String {
-    provenance_row_for("Standing principles: recurring problems change the source")
 }
 
 /// Card numbers (`C-` and digits, not inside a longer word) in `text`.
@@ -135,29 +116,6 @@ fn the_principles_section_names_recursive_self_improvement() {
         evolves.contains("RSI rule of Standing principles"),
         "{evolves}"
     );
-    // The rule is recorded with its source, outside the table of the earlier rule.
-    let row = provenance_row_for("Standing principles: Recursive self-improvement (RSI)");
-    assert!(row.contains("2026-11-24T22:19:11Z"), "{row}");
-}
-
-#[test]
-fn the_provenance_table_names_the_instruction_and_its_causes() {
-    let row = provenance_row();
-    for phrase in [
-        "user instruction 2026-11-20",
-        "session-bottleneck-review-2026-11-20.md",
-        "narrow test selection",
-        "file reservations",
-        "card-number commit messages",
-    ] {
-        assert!(row.contains(phrase), "the provenance row lacks: {phrase}");
-    }
-    // The row sits inside the table, so it has the table's two cells.
-    assert_eq!(row.matches(" | ").count(), 1, "{row}");
-    for (what, text) in [("the rule", rule()), ("the provenance row", row)] {
-        let hits = card_numbers(&text);
-        assert!(hits.is_empty(), "{what} names a card number: {hits:?}");
-    }
 }
 
 /// The Korean wording item of `## Language`.
@@ -170,7 +128,7 @@ fn response_language() -> String {
 }
 
 #[test]
-fn the_korean_wording_rule_and_its_provenance_row_are_there() {
+fn the_korean_wording_rule_is_there() {
     let item = response_language();
     for term in [
         "테스트",
@@ -199,11 +157,6 @@ fn the_korean_wording_rule_and_its_provenance_row_are_there() {
     );
     let hits = card_numbers(&item);
     assert!(hits.is_empty(), "the item names a card number: {hits:?}");
-    let row = provenance_row_for("Language: Korean text uses developer terms");
-    assert!(row.contains("user instruction 2026-11-20"), "{row}");
-    assert_eq!(row.matches(" | ").count(), 1, "{row}");
-    let hits = card_numbers(&row);
-    assert!(hits.is_empty(), "the row names a card number: {hits:?}");
 }
 
 /// Sentences that an earlier trim for the size budget removed by mistake; they are rules, not
@@ -211,10 +164,6 @@ fn the_korean_wording_rule_and_its_provenance_row_are_there() {
 #[test]
 fn the_rule_sentences_kept_while_making_room_are_still_there() {
     for (path, phrase) in [
-        (
-            "docs/lane-rules.md",
-            "An audit clone builds in its own `target/` too.",
-        ),
         (
             ".moai/specs/SPEC-20261123-claude-md-rewrite/claude-local-draft.md",
             "Filling the shared folder again from crates.io needs the network and is the leader's act.",

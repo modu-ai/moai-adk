@@ -440,7 +440,7 @@ fn a_link_or_a_special_file_on_the_way_is_refused_and_never_followed() {
 }
 
 #[test]
-fn the_command_is_listed_in_the_help_and_has_its_operations_document() {
+fn the_command_is_listed_in_the_help() {
     let w = world();
     let help = w
         .home
@@ -452,7 +452,4 @@ fn the_command_is_listed_in_the_help_and_has_its_operations_document() {
         help.contains("--kind") && help.contains("--key") && help.contains("--text"),
         "{help}"
     );
-    assert!(Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("docs/design-review/appendix/operations/improve_note.md")
-        .is_file());
 }

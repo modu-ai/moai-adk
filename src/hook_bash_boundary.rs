@@ -65,7 +65,7 @@ impl Class {
     fn reason(self) -> String {
         let text = match self {
             Class::DeleteOutside => "a delete target is outside this session's checkout and the temporary folders, or is a checkout root, a .git folder or another checkout. Delete only inside your own worktree or a temporary folder, by a literal path.",
-            Class::GitState => "this git command changes the state of a checkout that is not this session's own, or moves a branch in the shared primary checkout. Work in your own worktree, or use git -C with its literal path.",
+            Class::GitState => "this git command changes the state of a checkout that is not this session's own, or moves a branch in the shared primary checkout. Work in your own worktree; in a project whose setup has not finished, creating one of its new branches is allowed.",
             Class::ProtectedRef => "an integration or protected branch is changed by hand here. Land through `moai card land`; other branches can be changed freely.",
             Class::HookSkip => "commit hooks are skipped or replaced here. Fix what the hook reports and run the command again without the skip.",
             Class::Unreadable => "a value this check needs cannot be read from the command text (an expansion, a substitution, a glob root, an alias, a computed command word, or syntax that cannot be split). Write the path, branch or command literally.",
@@ -101,6 +101,106 @@ pub fn decide(input: &Map<String, Value>, env: &Env) -> Option<Value> {
             "permissionDecisionReason": reason,
         }
     }))
+}
+
+/// The branch a command purely creates, or `None` (SPEC-20261203-preflight-project-setup, D-2).
+/// The whole text must be one plain command with no redirection, its first word the literal
+/// `git`, and the shape one of the two the setup flow runs: `git switch -c <name>
+/// [<start-point>]` — the create flag spelled `-c <name>`, `-c<name>`, `--create <name>` or
+/// `--create=<name>`, with no other option — or `git branch <name> [<start-point>]` with no
+/// option at all, since every flag of `branch` deletes, moves, copies, forces or lists. A
+/// second command, a group, an assignment or reserved prefix, a global git option, a dynamic
+/// word or a half-quoted word leaves `None`: the allowance never reaches past a text it cannot
+/// read this narrowly. Reads nothing; the caller runs the existence proofs.
+pub fn pure_creation_branch(command: &str) -> Option<String> {
+    if command.len() > MAX_BYTES {
+        return None;
+    }
+    let script = lex(command);
+    if script.unsupported || script.items.len() != 1 {
+        return None;
+    }
+    let Item::Cmd(cmd) = &script.items[0] else {
+        return None;
+    };
+    if !cmd.redirs.is_empty() || !cmd.herestr.is_empty() || cmd.stdin_redirect || cmd.piped_in {
+        return None;
+    }
+    let [first, sub, rest @ ..] = &cmd.words[..] else {
+        return None;
+    };
+    // The plain `git` alone: no assignment, no reserved word, no runner before it.
+    let bare = |w: &Word| !w.dynamic && w.chars.iter().all(|&(_, bare_ch)| bare_ch);
+    if !bare(first) || first.text() != "git" || !bare(sub) || sub.is_option() {
+        return None;
+    }
+    match sub.text().as_str() {
+        "branch" => {
+            let mut name = String::new();
+            let mut positionals = 0;
+            for w in rest {
+                if !bare(w) || w.text().starts_with('-') {
+                    // Every flag of `branch` deletes, moves, copies, forces or lists (REQ-2),
+                    // and an unreadable word is no proof.
+                    return None;
+                }
+                if positionals == 0 {
+                    name = w.text();
+                }
+                positionals += 1;
+            }
+            match positionals {
+                1 | 2 if !name.is_empty() => Some(name),
+                _ => None,
+            }
+        }
+        "switch" => {
+            // The one shape is `<create flag> <name> [<start point>]`; anything after the
+            // name, or any option but the create flag (`-C` forces, `--orphan` empties), is
+            // no pure creation.
+            let mut name: Option<String> = None;
+            let mut starts = 0;
+            let mut i = 0;
+            while i < rest.len() {
+                let w = &rest[i];
+                i += 1;
+                if !bare(w) {
+                    return None;
+                }
+                let text = w.text();
+                if text.starts_with('-') {
+                    if name.is_some() {
+                        return None;
+                    }
+                    if text == "-c" || text == "--create" {
+                        let value = rest.get(i)?;
+                        i += 1;
+                        if !bare(value) {
+                            return None;
+                        }
+                        name = Some(value.text());
+                    } else if let Some(value) = text.strip_prefix("-c").filter(|v| !v.is_empty()) {
+                        // The attached `-c<name>`; git reads it the same way.
+                        name = Some(value.to_owned());
+                    } else if let Some(value) =
+                        text.strip_prefix("--create=").filter(|v| !v.is_empty())
+                    {
+                        name = Some(value.to_owned());
+                    } else {
+                        return None;
+                    }
+                    continue;
+                }
+                name.as_ref()?; // a plain `git switch main` creates nothing new
+                starts += 1;
+                if starts > 1 {
+                    return None;
+                }
+            }
+            name.filter(|n| !n.is_empty())
+        }
+        _ => None,
+    }
 }
 
 /// What an `unreadable` deny adds to its general sentence (SPEC-20261125-boundary-unreadable-detail).

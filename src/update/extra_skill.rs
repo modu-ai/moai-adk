@@ -918,6 +918,7 @@ fn apply_part(
         plan_digest: crate::digest(&serde_json::to_vec(part).map_err(|_| "encode failed")?),
         package_digest: staged.digest.clone(),
         package_version: crate::BUILD_VERSION.to_string(),
+        build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version_before: previous.as_ref().map(|p| p.package_version.clone()),
         top_skills_existed_before: top_skills_existed,
         status: "pending".into(),

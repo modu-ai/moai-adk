@@ -8,7 +8,7 @@ created: 2026-11-21
 
 ## Intent
 
-install-flow 보고서(`/Users/goos/.moai/reports/moai-adk/install-flow-2026-11-21.md` §7 G15, 로컬
+install-flow 보고서(`~/.moai/reports/moai-adk/install-flow-2026-11-21.md` §7 G15, 로컬
 v2026.11.0 a4d4c9a164 기준 2026-11-20T22:54-23:01Z에 읽음)의 네 가지 막다른 길이에요. 사용자 결정
 2026-11-20T23:1xZ("모두 다 카드 만들어서 진행하고, 각 어떻게 할 것인지 다시 물어보면 내가 결정")의
 HOW는 리더 노트(카드 노트 4684, 2026-11-20T23:28:27Z)로 기록되어 있어요: 막다른 길 없애기 —

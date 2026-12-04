@@ -72,7 +72,7 @@
      "kind": "agent",
      "root": "claude-agents",
      "path": ".claude/agents/moai/super-advisor.md",
-     "sha256": "10636b55b04f0ae8df6706a2e6ce7c76e12edcde878e70ed9643e47c090030ed",
+     "sha256": "e9f5a1d8b99a524bd2ee478721e14b98a76b1e8dca277ec732813e4e3289a2ef",
      "depends_skills": []
     }
    ]
@@ -94,7 +94,7 @@
      "kind": "skill",
      "root": "claude-skills",
      "path": ".claude/skills/moai-domain-html-report",
-     "sha256": "7ea8d361d84632ce15d66c5f6eef8d3d757bf8f66884348f286b4d1399a76403",
+     "sha256": "3ab57e1cff0f480221614925dcb1b0fdf8226447831e2d160eb02da59fe740c3",
      "depends_skills": []
     },
     {
@@ -124,7 +124,7 @@
      "kind": "agent",
      "root": "claude-agents",
      "path": ".claude/agents/moai/manager-git.md",
-     "sha256": "492d7cb9764f14fcd880842278d1dc5087b06ba5aa0dc9211207113d08a1b101",
+     "sha256": "d37de69ad629af58bfd083dca7e961d57308e992fb836ac7dae7aad12831e757",
      "depends_skills": []
     }
    ]
@@ -179,7 +179,7 @@
      "kind": "skill",
      "root": "claude-skills",
      "path": ".claude/skills/moai-ref-cross-model-audit",
-     "sha256": "00d8e9dcd8366cd7649c3f0ef00eac098452af564c706202552b5d76d12f8c50",
+     "sha256": "540918bac769afb6aca2afc55269c33857c3c910d34d794ac39f2b50f1500b71",
      "depends_skills": []
     },
     {
