@@ -27,11 +27,13 @@
 /*
  * The site title (user review, C-686 item 19): the top-left brand reads 🗿 + a bold
  * MoAI-ADK. The emoji comes with the title string in the config; the weight is set here.
- * The title link loses Starlight's default no-underline rule when the component is
- * overridden, so the rule is restated here.
+ * Overriding the component drops Starlight's default title styles, so the plain
+ * body text color and the no-underline rule are restated here: the token follows
+ * the light and dark themes like any other text.
  */
 .site-title {
 	font-weight: 700;
+	color: var(--sl-color-white);
 	text-decoration: none;
 }
 
