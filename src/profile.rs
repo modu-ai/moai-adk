@@ -1191,6 +1191,15 @@ pub fn plan_in(active: &[&str], root: &Path, mut profile: Profile) -> Result<Pla
             None => crate::project_id::new_id()?,
         };
     }
+    // C-715: a profile that carries no `detected` (the interview answers alone) is planned
+    // with the facts `project_detect::detect` finds, so the one apply writes them and the
+    // next `project-update-plan` reads the profile step `unchanged` instead of `ready`
+    // again. A profile that already carries `detected` is kept exactly as given.
+    // `@cc:careful` the fill runs for every `plan_in` caller (the first-launch default
+    // profile included) and a detection failure fails the plan.
+    if profile.detected.is_none() {
+        profile.detected = Some(crate::project_detect::detect(root)?);
+    }
     validate(&profile)?;
     if profile.schema_version != 2 {
         return Err(refused("schema_version"));
