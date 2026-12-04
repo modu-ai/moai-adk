@@ -135,8 +135,7 @@
         "cli_text_citations"
       ],
       "rules": [
-        "tests/cli_text_citations.rs",
-        "docs/cli-text-rationale.md"
+        "tests/cli_text_citations.rs"
       ],
       "scope": [
         {
@@ -1913,9 +1912,6 @@
         },
         {
           "prefix": "docs/claude-md-rule-provenance.md"
-        },
-        {
-          "prefix": "docs/cli-text-rationale.md"
         },
         {
           "prefix": "docs/decisions-2026-11-08.md"
