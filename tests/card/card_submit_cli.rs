@@ -24,6 +24,7 @@ fn profile() -> Vec<u8> {
         "schema_version": 1, "project_id": "demo", "purpose": "fixture", "tools": ["rust"],
         "development_methods": ["sdd"], "hosts": ["claude"],
         "work_flow": {"flow": "m-flow", "integration_branch": "integ"},
+        "shared_files": ["tools/lock.json"],
     })
     .to_string()
     .into_bytes()
@@ -503,4 +504,92 @@ fn a_tier_two_head_needs_the_guard_mutant_lines_and_the_note_carries_them() {
     ] {
         assert!(notes.contains(line), "the note lacks {line}: {notes}");
     }
+}
+
+/// AC-3, AC-4 (first half): the integration tip moved on while the lane worked, so the tip is not
+/// on the head's first-parent line and the merge base is older than the tip. The submit answer
+/// warns with the join procedure the refusal names and is not refused.
+#[test]
+fn a_stale_head_is_warned_with_the_join_procedure_and_not_refused() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    fs::write(w.project.join("integ.txt"), "integ\n").unwrap();
+    git(&w.project, &["add", "integ.txt"]);
+    git(&w.project, &["commit", "-q", "-m", "the tip moved on"]);
+    let seam = w.seam("PASS");
+
+    let got = result(&w.submit(&card, g, &[], Some(&seam)));
+    assert_eq!(got["state"], json!("review"), "{got}");
+    let text = warnings_text(&got);
+    assert!(text.contains("first-parent"), "the stale warning: {text}");
+    assert!(text.contains("merge --no-ff"), "the join command: {text}");
+    assert!(
+        text.contains("older than the integration tip"),
+        "the old merge base: {text}"
+    );
+}
+
+/// AC-4 (second half): a commit of the submitted range whose patch-id equals a commit already on
+/// the integration branch is warned about, not refused.
+#[test]
+fn a_patch_id_copy_on_the_integration_branch_is_warned() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    fs::create_dir_all(w.project.join("docs/a")).unwrap();
+    fs::write(w.project.join("docs/a/copy.txt"), "same\n").unwrap();
+    git(&w.project, &["add", "docs/a/copy.txt"]);
+    git(&w.project, &["commit", "-q", "-m", "already landed"]);
+    w.commit("docs/a/copy.txt", "same\n", &signed("the same change again"));
+    let seam = w.seam("PASS");
+
+    let got = result(&w.submit(&card, g, &[], Some(&seam)));
+    assert_eq!(got["state"], json!("review"), "{got}");
+    let text = warnings_text(&got);
+    assert!(
+        text.contains("already on the integration branch"),
+        "the copied commit: {text}"
+    );
+}
+
+/// AC-5: a shared-file path the card wrote through a recorded line-lease is not listed in
+/// outside_scope again (the lease events are the record of a legal write; the re-submission of a
+/// reopened card kept listing it).
+#[test]
+fn a_line_lease_path_is_not_listed_in_outside_scope_again() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    fs::create_dir_all(w.wt.join("tools")).unwrap();
+    w.commit("tools/lock.json", "{}\n", &signed("the shared line"));
+    let generation = g.to_string();
+    result(&w.card(
+        Some(S_A),
+        &["line-lease", &card, "--generation", &generation, "--path", "tools/lock.json", "--", "true"],
+    ));
+    let seam = w.seam("PASS");
+
+    let got = result(&w.submit(&card, g, &[], Some(&seam)));
+    assert_eq!(got["state"], json!("review"), "{got}");
+    let outside: Vec<String> = got["outside_scope"]
+        .as_array()
+        .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect())
+        .unwrap_or_default();
+    assert!(
+        !outside.contains(&"tools/lock.json".to_string()),
+        "the leased path is still outside: {outside:?}"
+    );
+}
+
+/// The submit answer's warnings as one text block.
+fn warnings_text(got: &Value) -> String {
+    got["warnings"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
 }
