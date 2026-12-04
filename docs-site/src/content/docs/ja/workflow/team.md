@@ -10,13 +10,13 @@ MoAI はプロジェクトの作業を 2 つのセッション役割に分けま
 
 ## セッションを始める
 
-`moai cc -l` が調整ウィンドウを始めます。`moai cc -a` がレーンを始めます。名前はこのマシンで他のセッションが持っていないものを取ります(`moai session-register --names` がリーダーセッションの名前のもとになったプロジェクト名を表示します)。`moai glm -l` と `moai glm -a` は GLM 上で同じことをします。ふつうのセッションは `/moai leader` か `/moai agent` と打って役割に入ります — これらはモードを設定するものであり、指示のテキストは取りません。作業は常にクロスセッションのメッセージとして届き、同じ行には来ません。
+`moai cc -l` が調整ウィンドウを始めます。`moai cc -a` がレーンを始めます。名前は、このマシンの他のセッションがまだ持っていないものから選ばれます(`moai session-register --names` がリーダーセッションの名前のもとになったプロジェクト名を表示します)。`moai glm -l` と `moai glm -a` は GLM 上で同じことをします。ふつうのセッションは `/moai leader` か `/moai agent` と打って役割に入ります — これらはモードを設定するものであり、指示のテキストは取りません。作業は常にクロスセッションのメッセージとして届き、同じ行には来ません。
 
-何も保存されておらず、フラグもないときの既定値:ふつうの起動と `-l` はモデル `opus` で effort `medium` です。`-a` のレーンは自分の既定値を保ちます — `cc` では `claude-sonnet-5-5` で `high`、`glm` では `glm-5.3-flash` で `max`。`--model` と `--effort`、そして `moai update` が保存した選択は、これらすべてに勝ります。
+何も保存されておらず、フラグもないときの既定値:ふつうの起動と `-l` はモデル `opus` で effort `medium` です。`-a` のレーンは自分の既定値を保ちます — `cc` では `claude-sonnet-5-5` で `high`、`glm` では `glm-5.3-flash` で `max`。`--model` と `--effort`、そして `moai update` が保存した選択は、これらすべてより優先されます。
 
 ## メッセージの表
 
-フローのすべてのステップはクロスセッションのメッセージで運ばれます。メッセージは 1 行で、頭は `<KIND> <card> <state> head=<10 characters>`。それに続けて、受け手が必要とするものを会話の言語で書きます。コマンド、パス、カードの id、プロトコル行は原文のままです。
+フローのすべてのステップはクロスセッションのメッセージで運ばれます。メッセージは 1 行で、頭は `<KIND> <card> <state> head=<10 characters>`。それに続けて、受け手が必要とするものを会話の言語で書きます。コマンド、パス、カードの id、プロトコル行はそのままです。
 
 | メッセージ | From → To | Head |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ flowchart TD
 
 ## ディスパッチと永続メッセージ
 
-ディスパッチには自分のライフサイクルがあります。`moai dispatch-record` がディスパッチのリビジョンを記録し、`moai dispatch-ack` が受け手の確認と決定を記録し、`moai dispatch-start` が受け入れられたディスパッチが始まったことを記録し、`moai dispatch-check` がディスパッチのリビジョンと遅れた確認をチェックします。読み逃されたときも生き延びなければならないメッセージは永続です。`moai message-record` がひとつ公開し、`moai message-ack` が受け手の確認を公開し、`moai message-reconcile` がローカルのメッセージをリモートと突き合わせます。
+ディスパッチには自分のライフサイクルがあります。`moai dispatch-record` がディスパッチのリビジョンを記録し、`moai dispatch-ack` が受け手の確認と決定を記録し、`moai dispatch-start` が受け入れられたディスパッチが始まったことを記録し、`moai dispatch-check` がディスパッチのリビジョンと遅れた確認をチェックします。読み逃されても生き残らなければならないメッセージは永続です。`moai message-record` がひとつ公開し、`moai message-ack` が受け手の確認を公開し、`moai message-reconcile` がローカルのメッセージをリモートと突き合わせます。
 
 ## ゴール
 
@@ -62,12 +62,12 @@ flowchart TD
 ## レーンの補助コマンド
 
 - `moai lane-next` がレーンの次のタスクを見つけます。
-- `moai lane-run` がレーンを非停止またはカードひとつずつで走らせます。選択は一度だけ尋ねられます — `/moai project` によって、または人が窓にいるときにレーン開始時に — そしてプロファイルに保存されます。`moai lane-run set nonstop|single [--lane <name>]` がもう聞かずに変え、`moai lane-run show [--lane <name>]` が有効な選択とその理由を報告します。非停止モードでは、`moai lane-run prompt --lane <name>` がホストの自分のペースで回る `/loop` 用のプロンプトを表示します。ループは開始から 30 日で期限を迎え、resume では戻りません。`CLAUDE_CODE_DISABLE_CRON=1` がカードひとつずつに強制し、`show` がそのことを答えます。`moai lane-run goal --card <name>` がひとつのカードの `/goal` 条件を表示します。`/goal` を打つのはユーザー自身です。
-- `moai lane-loop-line` がレーンの、そのホスト用の起こしの行を表示します。
+- `moai lane-run` がレーンを連続で、またはカードひとつずつで走らせます。選択は一度だけ尋ねられます — `/moai project` によって、または人が窓にいるときにレーン開始時に — そしてプロファイルに保存されます。`moai lane-run set nonstop|single [--lane <name>]` がもう聞かずに変え、`moai lane-run show [--lane <name>]` が有効な選択とその理由を報告します。連続モードでは、`moai lane-run prompt --lane <name>` がホストの自分のペースで回る `/loop` 用のプロンプトを表示します。ループは開始から 30 日で期限を迎え、resume しても戻りません。`CLAUDE_CODE_DISABLE_CRON=1` がカードひとつずつに強制し、`show` がそのことを答えます。`moai lane-run goal --card <name>` がひとつのカードの `/goal` 条件を表示します。`/goal` を打つのはユーザー自身です。
+- `moai lane-loop-line` がレーンをそのホストで起こすための行を表示します。
 - `moai lane-status` が指定したレーンのステータス表を表示し、`moai lane-screen` がレーンの画面を状態として読み、`moai lane-send` は画面が許すときにレーンの端末へテキストを送ります。セッションのクリアと画面の読み取りは、レーン端末の管理者の領分のままです。
 - `moai lane-safe-to-reset` がレーンのセッションをクリアして安全かをチェックし、`moai lane-handoff-check` がワークツリーを離れて安全かをチェックします。
 - `moai lane-limit-resume` が GLM の使用上限で止まったレーンを報告します。
-- `moai lane-resume-note` がカードの再開ノートを書き、`moai lane-resume-check` がそれをコメントから読み返します。`moai lane-duty-line` がリーダーがレーンに打つ行を表示し、`moai lane-stop-hook` が削除されたレーンの Stop フックに答え、`moai lane-env` がレーンの cargo フォルダを表示し、`moai host-wake` がホストアダプタを通して一度の起こしを行います。
+- `moai lane-resume-note` がカードの再開ノートを書き、`moai lane-resume-check` がそれをコメントから読み返します。`moai lane-duty-line` がリーダーがレーンに打つ行を表示し、`moai lane-stop-hook` が削除されたレーンの Stop フックに答え、`moai lane-env` がレーンの cargo フォルダを表示し、`moai host-wake` がホストアダプタを通して一度だけ起こします。
 
 ## リーダーの補助コマンドとフローの健康
 

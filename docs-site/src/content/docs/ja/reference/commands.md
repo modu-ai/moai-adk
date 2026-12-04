@@ -6,7 +6,7 @@ sidebar:
 source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 ---
 
-このページはコマンドの全一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています(同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にプレースホルダー版として並んで住んでいるので、ページとヘルプがずれることはあり得ません)。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます — 起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
+このページはコマンドの全一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています(同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にプレースホルダー版として置かれているので、ページとヘルプがずれることはあり得ません)。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます — 起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
 
 ## 開始
 

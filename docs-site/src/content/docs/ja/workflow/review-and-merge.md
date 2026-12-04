@@ -10,7 +10,7 @@ source_blob: "71f9b1b72848ef52d3a18d95991f4be7a27960bb"
 
 ## 監査の契約
 
-監査者は、提出された正確な head を、カードの受け入れ基準、diff、レーンのチェックレシートに照らして読みます。**判定**(監査者がそのリビジョンについて記録した判断)は、監査者自身が、自分のセッションから記録します。`moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`。FAIL の理由は 4 つだけです。基準と異なる振る舞い、データ損失、セキュリティ問題、弱められたゲート。それ以外の発見 — 古くなった文書、欠けている注釈、スタイルのつまずき — はすべて非ブロッキングの行であり、判定は PASS です。`moai audit-verdict-line` が監査対象 head の判定の最初の行を表示するので、カード上のノートはどこでも同じ形で始まります。
+監査者は、提出された正確な head を、カードの受け入れ基準、diff、レーンのチェックレシートに照らして読みます。**判定**(監査者がそのリビジョンについて記録した判断)は、監査者自身が、自分のセッションから記録します。`moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`。FAIL の理由は 4 つだけです。基準と異なる振る舞い、データ損失、セキュリティ問題、弱められたゲート。それ以外の発見 — 古くなった文書、欠けている注釈、スタイルの細かい問題 — はすべて非ブロッキングの行であり、判定は PASS です。`moai audit-verdict-line` が監査対象 head の判定の最初の行を表示するので、カード上のノートはどこでも同じ形で始まります。
 
 ## レビューの組み立てと確保
 
@@ -18,7 +18,7 @@ source_blob: "71f9b1b72848ef52d3a18d95991f4be7a27960bb"
 
 ## 監査ゲート
 
-`moai audit-gate` が、PR head が自分の **tier**(その変更パスが要求する監査の深さ。小さな変更は軽く、権限や HOME ファイルのようなパスは全体)に見合う監査を持つかどうかを決めます。`moai/audit` コミットステータスが head に投稿されるのは、`audit-gate` の CI 実行がその同じ head 上で成功し、判定がプルリクエストのどのコミットも書いていないレーンを名指しているときだけです。再実行の代わりに比較するコマンドが 2 つあります。`moai audit-delta` が 2 親のマージをリプレイと比較し、`moai audit-reduce` が候補の独立監査を実行します。
+`moai audit-gate` が、PR head が自分の **tier**(その変更パスが要求する監査の深さ。小さな変更は軽い監査で、権限や HOME ファイルのようなパスは全体の監査)に見合う監査を持つかどうかを決めます。`moai/audit` コミットステータスが head に投稿されるのは、`audit-gate` の CI 実行がその同じ head 上で成功し、判定がプルリクエストのどのコミットも書いていないレーンを名指しているときだけです。再実行の代わりに比較するコマンドが 2 つあります。`moai audit-delta` が 2 親のマージをリプレイと比較し、`moai audit-reduce` が候補の独立監査を実行します。
 
 ## リリースのまとめとセルフ監査
 
@@ -30,7 +30,7 @@ source_blob: "71f9b1b72848ef52d3a18d95991f4be7a27960bb"
 
 ## バンドルとリーダーのマージゲート
 
-`moai bundle` が READY head(カードの READY ノートが提出した head)から NeXT-Flow バンドルを組み立てます。リーダーのマージゲートは一族です。`moai gate-check` がゲートのすべての規則をチェックし、`moai gate-merge` がゲートを通ったときにプルリクエストをひとつマージし、`moai gate-loop` がリーダーのマージループをひと回走らせ、`moai gate-schedule-plan` が gate-loop のスケジューラエントリをプレビューし、`moai gate-schedule-apply` がプレビューされたエントリを書き、`moai gate-ci-superseded` がキャンセルされた CI プッシュ実行が後の実行に取って代わられたかを答え、`moai gate-candidate-summary` がニーズ記録から候補の実行を判断します。
+`moai bundle` が READY head(カードの READY ノートが提出した head)から NeXT-Flow バンドルを組み立てます。リーダーのマージゲートは、ひとつながりのコマンド群です。`moai gate-check` がゲートのすべての規則をチェックし、`moai gate-merge` がゲートを通ったときにプルリクエストをひとつマージし、`moai gate-loop` がリーダーのマージループをひと回走らせ、`moai gate-schedule-plan` が gate-loop のスケジューラエントリをプレビューし、`moai gate-schedule-apply` がプレビューされたエントリを書き、`moai gate-ci-superseded` がキャンセルされた CI プッシュ実行が後の実行に取って代わられたかを答え、`moai gate-candidate-summary` がニーズ記録から候補の実行を判断します。
 
 ## READY → 判定 → ランディング
 
@@ -42,4 +42,4 @@ flowchart TD
     land --> tip["統合ブランチ NeXT<br/>一度だけ動き、カードは閉じる"]
 ```
 
-ランディングそのものは [カード](/ja/workflow/cards/) ページの最後のステップです。`moai card land <card> --head <40hex> --by leader` が統合ブランチを compare-and-swap ひと回で動かし(コマンドが最後に見た位置をブランチがまだ指しているときにだけ動きます)、同じ呼び出しの中でカードを閉じます。動いたチップには、ランディングのときに一度だけ答えが返ります — ランダーが自分専用のワークツリーの中で head をチップの上にマージし、そのマージをランディングします。
+ランディングそのものは [カード](/ja/workflow/cards/) ページの最後のステップです。`moai card land <card> --head <40hex> --by leader` が統合ブランチを compare-and-swap ひと回で動かし(コマンドが最後に見た位置をブランチがまだ指しているときにだけ動きます)、同じ呼び出しの中でカードを閉じます。動いたチップへの答えは、ランディングのときに一度だけ返ります — ランダーが自分専用のワークツリーの中で head をチップの上にマージし、そのマージをランディングします。

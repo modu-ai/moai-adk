@@ -18,7 +18,7 @@ MoAI の中での GitHub の役割は狭いものです。リリース、CI、�
 
 ## クレーム:ひとつの Issue に、ひとりの担当者
 
-**クレーム**はセッションが予約したタスクです。カードの予約の GitHub 側の双子なので、ふたつのレーンがひとつの Issue を同時に担当することはありません。保持者はクレームのコメントを正確にひとつだけ投稿し、以降のすべてのステップがそれに対して検証します:
+**クレーム**はセッションが予約したタスクです。カードの予約の GitHub 側の対応物なので、ふたつのレーンがひとつの Issue を同時に担当することはありません。保持者はクレームのコメントを正確にひとつだけ投稿し、以降のすべてのステップがそれに対して検証します:
 
 - `moai claim-acquire <PROJECT>` がタスクをクレームします。同じホストのジャーナルの直列化の後ろでクレームのコメントを正確にひとつだけ投稿するので、リトライが二度投稿することはなく、タスクキー付きで記録を保存します。
 - `moai claim-verify <PROJECT>` がコミットやプッシュの前にクレームの所有を再検証します。フラグで(`--issue N --comment ID --lane NAME`)、または `--hook` 付きではホストの PreToolUse チェックとして。拒否は終了コード 2 で終わります。クレームが検証できないコミットは起こりません。
@@ -29,13 +29,13 @@ MoAI の中での GitHub の役割は狭いものです。リリース、CI、�
 
 ## キューとマージ列車
 
-`moai queue-free <PROJECT>` が、レーンが取れる開いているカードを一覧します。GET だけで GitHub から読みます。開いている Issue はどれもひとつのバケットに着地します — `free`、`expired`、`unjudged`、`reserved`、`claimed`、`held`、`epics`、`blocked` — そして `startable_count` は、レーンがいま始められる作業だけを数えます。だから期限切れのクレームと、テキストに HOLD と書いたカードは、別々に一覧されます。`moai queue-query <PROJECT>` がマージ列車 — ランディングを待つ head の整列した列 — を、リーダーが固定した Issue コメントから読みます。
+`moai queue-free <PROJECT>` が、レーンが取れる開いているカードを一覧します。GET だけで GitHub から読みます。開いている Issue はどれもひとつのバケットに入ります — `free`、`expired`、`unjudged`、`reserved`、`claimed`、`held`、`epics`、`blocked` — そして `startable_count` は、レーンがいま始められる作業だけを数えます。だから期限切れのクレームと、テキストに HOLD と書いたカードは、別々に一覧されます。`moai queue-query <PROJECT>` がマージ列車 — ランディングを待つ head の整列した列 — を、リーダーが固定した Issue コメントから読みます。
 
-`moai close-check --repo <OWNER/REPO> <ISSUE>` が Issue を閉じてよいかどうかに答えます。最初の行が `CLOSE-TABLE #<n>` である最新のコメントは、すべての行が met で証跡が続く基準表を運ばねばならず、Issue を主張する開いているプルリクエストがあってはなりません。判定は `close`、`keep_open`、`no_table`、`already_closed`、`uncertain`。GraphQL のリクエストひとつで、何も書かれません。
+`moai close-check --repo <OWNER/REPO> <ISSUE>` が Issue を閉じてよいかどうかに答えます。最初の行が `CLOSE-TABLE #<n>` である最新のコメントは、すべての行が met で証跡が続く基準表を運ばねばならず、この Issue をクレームしている開いているプルリクエストがあってはなりません。判定は `close`、`keep_open`、`no_table`、`already_closed`、`uncertain`。GraphQL のリクエストひとつで、何も書かれません。
 
 ## 時刻と待ち
 
-`moai card-times` が 1 から 50 枚のカードとそのプルリクエストのサーバー時刻を、標準入力のリクエストから読みます。カードごとにディスパッチの時刻、最初のクレーム、そして `pr-wait:` の行。プルリクエストごとに、開いたとき、ready になったとき、キューに入り CI を走らせたとき、監査のために予約され判断されたとき、修復されてマージされたとき。各ステージは `observed`(サーバー時刻)、`absent`、`unknown` のどれかです — 両端が観察されたときにだけスパンは長さを持ちます。だからフローの時間は正直に留まります。`moai wait --repo <OWNER/REPO> <KIND>` が GitHub の上で条件が揃うまで待ちます — `ci`(ある head のすべてのワークフロー実行が完了)、`comment`(新しいコメント。プレフィックス行を付けてもよい)、または `pr`(プルリクエストが head から離れたか閉じた)— 条件付きリクエストで、一度にひとつずつ問い合わせ、タイムアウトでは `matched: false` と答えます。
+`moai card-times` が 1 から 50 枚のカードとそのプルリクエストのサーバー時刻を、標準入力のリクエストから読みます。カードごとにディスパッチの時刻、最初のクレーム、そして `pr-wait:` の行。プルリクエストごとに、開いたとき、ready になったとき、キューに入り CI を走らせたとき、監査のために予約され判断されたとき、修復されてマージされたとき。各ステージは `observed`(サーバー時刻)、`absent`、`unknown` のどれかです — 両端が観察されたときにだけ、スパンに長さが生まれます。だからフローの時間は正確に保たれます。`moai wait --repo <OWNER/REPO> <KIND>` が GitHub で条件が揃うまで待ちます — `ci`(ある head のすべてのワークフロー実行が完了)、`comment`(新しいコメント。プレフィックス行を付けてもよい)、または `pr`(プルリクエストが head から離れたか閉じた)— 条件付きリクエストで、一度にひとつずつ問い合わせ、タイムアウトでは `matched: false` と答えます。
 
 ## プルリクエスト
 
@@ -43,11 +43,11 @@ MoAI の中での GitHub の役割は狭いものです。リリース、CI、�
 
 ## 外部への書き込み
 
-推測されてはいけない GitHub への書き込みは、送信を囲んで記録されます。`moai effect-intend` が意図を記録します(ペイロードのダイジェスト込み)— 送られる前に。`moai effect-confirm` が書き込みが返ったあとにそれを確認するか、不確実の印を付けます。`moai effects-reconcile` が不確実なものを、安定したマーカーでリモートと突き合わせます。読むだけで、作り直しは決してしません。記録されずに外へ出るものは何もなく、確かめるための二度送りもありません。
+推測されてはいけない GitHub への書き込みは、送信の前後で記録されます。`moai effect-intend` が意図を記録します(ペイロードのダイジェスト込み)— 送られる前に。`moai effect-confirm` が書き込みが返ったあとにそれを確認するか、不確実の印を付けます。`moai effects-reconcile` が不確実なものを、安定したマーカーでリモートと突き合わせます。読むだけで、作り直しは決してしません。記録されずに外へ出るものは何もなく、確かめるための二度送信もありません。
 
 ## forge の補助コマンド
 
-**forge** は、ホストされたリポジトリ側 — ここでは GitHub — の MoAI 流の呼び名です。4 つのコマンドがそれを直接扱います。`moai forge-read <PROJECT>` が Issue とコメントをタスクとして読み(GET だけ。そのポーリング状態は `<PROJECT>/.moai-cli/forge/poll-state.json` に住みます。以前の世代のフォルダです — [ファイルとフォルダー](/ja/reference/files/) 参照)。`moai forge-links-probe <PROJECT>` がひとつの Issue に対してサブ Issue と依存の API が答えるかを調べ、リンクを計画します — API の書き込み意図、または `Parent:`/`Blocked-By:` の本文の行です。`moai forge-report` が実行のひとつのレポートコメントを自分の Issue 上に作るか更新し、大きな出力は本文の代わりに artifact の参照へ行きます。そして `moai forge-audit-status` が正確な SHA の上に `moai/audit` コミットステータスを投稿します — リリースゲートが要求するステータスです。
+**forge** は、ホストされたリポジトリ側 — ここでは GitHub — の MoAI 流の呼び名です。4 つのコマンドがそれを直接扱います。`moai forge-read <PROJECT>` が Issue とコメントをタスクとして読み(GET だけ。そのポーリング状態は `<PROJECT>/.moai-cli/forge/poll-state.json` に置かれます。以前の世代のフォルダです — [ファイルとフォルダー](/ja/reference/files/) 参照)。`moai forge-links-probe <PROJECT>` がひとつの Issue に対してサブ Issue と依存の API が答えるかを調べ、リンクを計画します — API の書き込み意図、または `Parent:`/`Blocked-By:` の本文の行です。`moai forge-report` が実行のひとつのレポートコメントを自分の Issue 上に作るか更新し、大きな出力は本文の代わりに artifact の参照に入ります。そして `moai forge-audit-status` が正確な SHA の上に `moai/audit` コミットステータスを投稿します — リリースゲートが要求するステータスです。
 
 ## 次に読むところ
 

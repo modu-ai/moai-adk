@@ -14,23 +14,23 @@ flowchart TD
     apply --> revert["revert コマンド<br/>ひとつの apply を元に戻す<br/>レシートから"]
 ```
 
-部品は書き込む場所で分かれます。プロジェクトの部品はプロジェクトの `.claude/settings.json` と `.git/hooks/` に行き、HOME の部品は `~/.claude/` に行きます。ほとんどの apply は `--permission-reference` を取ります。あなたが渡す参照で、書き込みの背後のユーザー承認を記録するものです。記録はされますが、検証はされません。
+部品は書き込む場所で分かれます。プロジェクトの部品はプロジェクトの `.claude/settings.json` と `.git/hooks/` に行き、HOME の部品は `~/.claude/` に行きます。ほとんどの apply は `--permission-reference` を取ります。あなたが渡す参照で、書き込みの根拠となるユーザー承認を記録するものです。記録はされますが、検証はされません。
 
 ## プロジェクトの設定
 
 ### Claude Code の設定キー
 
-`moai claude-settings-plan <project>` が管理キー — `outputStyle`、`statusLine`、`permissions`、`env`、`model` — の 3 方マージを、プロジェクトの `.claude/settings.json` に対してプレビューします。他のキーを名指すリクエストは拒まれます。`--scope local` は同じキーを代わりに `.claude/settings.local.json` に計画します(リンクされたワークツリーのセッションについて Claude Code がこちらも読むファイルです)。`--keep-owned` は名前のなかった MoAI 所有のキーを所有値のまま保つので、ひとつのキーを設定しても別のキーは落ちません。`moai claude-settings-apply` がプレビューを書きます。競合の plan は確認トークンを提示し、既存のファイルを設定のバックアップフォルダに残したうえで、あなたが確認したあとに競合するキーだけを置き換えます。
+`moai claude-settings-plan <project>` が管理キー — `outputStyle`、`statusLine`、`permissions`、`env`、`model` — の 3 方マージを、プロジェクトの `.claude/settings.json` に対してプレビューします。他のキーを名指すリクエストは拒まれます。`--scope local` は同じキーを代わりに `.claude/settings.local.json` に計画します(リンクされたワークツリーのセッションについて Claude Code がこちらも読むファイルです)。`--keep-owned` は名前のなかった MoAI 所有のキーを所有値のまま保つので、ひとつのキーを設定しても別のキーが消えることはありません。`moai claude-settings-apply` がプレビューを書きます。競合の plan は確認トークンを提示し、既存のファイルを設定のバックアップフォルダに残したうえで、あなたが確認したあとに競合するキーだけを置き換えます。
 
 ### キーファイルの Read 拒否規則
 
-`moai secret-deny-plan <project>` が `Read` 拒否規則(一致するファイルへの Read ツールを拒む権限規則)を一覧します。Claude Code をプロジェクトのキーファイルから遠ざける規則に、`.claudeignore` の項目を規則として加えたもの — それぞれに一致するファイルと、行き先の設定ファイルが付きます。ファイルは名前で一致させられ、開かれることはありません。規則は `--pick <rule>` で選びます(繰り返せます)。`--retire-claudeignore` を付けると、apply の最後のステップとして `.claudeignore` も設定のバックアップフォルダへ移ります — 削除は決してされません。`moai secret-deny-apply` が選ばれた規則だけを `permissions.deny` に加えます。他のすべてのキーと権限の項目はそのまま、元のファイルはバックアップフォルダに残ります。
+`moai secret-deny-plan <project>` が `Read` 拒否規則(一致するファイルへの Read ツールを拒む権限規則)を一覧します。Claude Code をプロジェクトのキーファイルから遠ざける規則に、`.claudeignore` の項目を規則として加えたもの — それぞれに一致するファイルと、行き先の設定ファイルが付きます。ファイルは名前で一致し、開かれることはありません。規則は `--pick <rule>` で選びます(繰り返せます)。`--retire-claudeignore` を付けると、apply の最後のステップとして `.claudeignore` も設定のバックアップフォルダへ移ります — 削除されることは決してありません。`moai secret-deny-apply` が選ばれた規則だけを `permissions.deny` に加えます。他のすべてのキーと権限の項目はそのまま、元のファイルはバックアップフォルダに残ります。
 
 ### MoAI フックセット
 
-`moai hooks-plan --host claude <project>` が Claude Code 向けの MoAI フックセットをプレビューし、`moai hooks-apply` がそれをプレビューのダイジェストで書きます。このセットはホストのフックイベントを MoAI のランナーに結線します。ツール呼び出しを実行前にチェックする **PreToolUse** ガード(禁止パスのチェックはその一部です — [プロジェクトのセットアップ](/ja/workflow/project-setup/) 参照)、セッション開始のチェック、observe と検証のイベント。インストールされた設定が呼ぶ仕事は 2 つの内部コマンドがします。`moai hook-receipt` がホストのフック入力からレシートの行をひとつ記録し、`moai hook-dispatch` が MoAI フックのひとつの職務を実行してホストのネイティブな答えを表示します。手で実行することはほとんどないでしょう。`moai hooks-revert --receipt <id>` が、確認済みのひとつの update が適用したフック層を、そのレシートから元に戻します。
+`moai hooks-plan --host claude <project>` が Claude Code 向けの MoAI フックセットをプレビューし、`moai hooks-apply` がそれをプレビューのダイジェストで書きます。このセットはホストのフックイベントを MoAI のランナーに結線します。ツール呼び出しを実行前にチェックする **PreToolUse** ガード(禁止パスのチェックはその一部です — [プロジェクトのセットアップ](/ja/workflow/project-setup/) 参照)、セッション開始のチェック、observe と検証のイベント。インストールされた設定が呼ぶ仕事は 2 つの内部コマンドがします。`moai hook-receipt` がホストのフック入力からレシートの行をひとつ記録し、`moai hook-dispatch` が MoAI フックの仕事をひとつ実行してホストのネイティブな答えを表示します。手で実行することはほとんどないでしょう。`moai hooks-revert --receipt <id>` が、確認済みのひとつの update が適用したフック層を、そのレシートから元に戻します。
 
-知っておくべき update の規則がひとつあります。`moai update` はインストール済みのフックセットを書き直しますが、フックがないところにインストールは決してしません。先にセットをインストールしたプロジェクトは、新しいカバー範囲を拾うために `hooks-plan` と `hooks-apply` を(または `moai update` を)再実行します — その書き直しがないと、フックは `Read`、`Grep`、`Glob` の呼び出しを見張りません。
+知っておくべき update の規則がひとつあります。`moai update` はインストール済みのフックセットを書き直しますが、フックがないところにインストールは決してしません。先にセットをインストールしたプロジェクトは、新しいカバー範囲を拾うために `hooks-plan` と `hooks-apply` を(または `moai update` を)再実行します — その書き直しがないと、フックは `Read`、`Grep`、`Glob` の呼び出しを監視しません。
 
 ### Git フック
 
@@ -60,7 +60,7 @@ Go 世代の部品をまだ抱えたプロジェクトを清掃するのが 2 �
 
 ## ステータス行
 
-`moai statusline` が、標準入力のセッション JSON から Claude Code のステータス行を描画します。JSON の封筒の代わりに生のテキストを表示する唯一の MoAI コマンドです。Claude Code が標準出力をそのまま見せるためで、常に終了コード 0 で終わります。2 行目に MoAI 項目が出ます。プロジェクトの適用世代がインストール済みビルドより古いとき、その項目は `🗿 <build> (🙏 update)` と読めます。`moai update` を適用するとビルドが再記録され、印は消えます。幅が足りなくなると印は MoAI のバージョンとともに落ち、`statusline.yaml` の `moai_version` オプションが切れていると両方消えます。この世代が一度も適用していないプロジェクトと、Go 世代のプロジェクトは、以前の表示のままです。
+`moai statusline` が、標準入力のセッション JSON から Claude Code のステータス行を描画します。JSON 形式ではなく生のテキストを表示する、唯一の MoAI コマンドです。Claude Code が標準出力をそのまま見せるためで、常に終了コード 0 で終わります。2 行目に MoAI 項目が出ます。プロジェクトの適用世代がインストール済みビルドより古いとき、その項目は `🗿 <build> (🙏 update)` と読めます。`moai update` を適用するとビルドが再記録され、印は消えます。幅が足りなくなると印は MoAI のバージョンとともに落ち、`statusline.yaml` の `moai_version` オプションが切れていると両方消えます。この世代が一度も適用していないプロジェクトと、Go 世代のプロジェクトは、以前の表示のままです。
 
 ## フックの拒否が設定を求めてくるとき
 
