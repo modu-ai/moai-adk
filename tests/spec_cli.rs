@@ -1016,3 +1016,112 @@ fn interview_is_checked_by_the_command() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["result"]["errors"], 0, "{v}");
 }
+
+/// Replaces the FIRST `- REQ-<n>: …` line of a spec with `line` (the later REQ lines stay).
+fn replace_first_req_line(md: &str, line: &str) -> String {
+    let mut replaced = false;
+    md.lines()
+        .map(|l| {
+            if !replaced && l.trim_start().starts_with("- REQ-") {
+                replaced = true;
+                line.to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Appends an `## Interview` section with `body` (the template ships none).
+fn append_interview(md: &str, body: &str) -> String {
+    format!("{md}\n## Interview\n\n{body}\n")
+}
+
+/// The C-718 repro REQ: a comma list inside the subject that req_gears used to read as a
+/// clause split (the leader-fortune-factory report) now passes.
+#[test]
+fn a_comma_list_subject_in_a_korean_requirement_passes() {
+    let home = TempHome::new();
+    let p = project(&home);
+    assert_eq!(new_spec(&home, &p, &[]).0, 0);
+    let path = spec_path(&p, ID);
+    let md = fs::read_to_string(&path).unwrap();
+    let line = "- REQ-1: 모듈 파일은 chi v5, oapi-codegen runtime, nethttp-middleware 의존성과 oapi-codegen v2 도구를 shall 고정한다.";
+    fs::write(&path, replace_first_req_line(&md, line)).unwrap();
+    let (code, v) = spec(&home, &p, &["check", ID]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["result"]["errors"], 0, "{v}");
+}
+
+/// A true multi-action requirement (two `shall`s) is still refused — the pin that the
+/// comma-list repair does not weaken the gate.
+#[test]
+fn a_true_multi_action_requirement_is_still_refused() {
+    let home = TempHome::new();
+    let p = project(&home);
+    assert_eq!(new_spec(&home, &p, &[]).0, 0);
+    let path = spec_path(&p, ID);
+    let md = fs::read_to_string(&path).unwrap();
+    let line = "- REQ-1: 모듈 파일은 shall 의존성을 고정하고 shall 도구를 검증한다.";
+    fs::write(&path, replace_first_req_line(&md, line)).unwrap();
+    let (code, v) = spec(&home, &p, &["check", ID]);
+    assert_eq!(code, 1, "{v}");
+    let m = v["error"]["message"].as_str().unwrap();
+    assert!(m.contains("req_gears"), "{m}");
+}
+
+/// The interview_entry hint and internal/sdd name the one-line arrow form the gate actually
+/// accepts.
+#[test]
+fn the_interview_hint_names_the_accepted_arrow_form() {
+    let home = TempHome::new();
+    let p = project(&home);
+    assert_eq!(new_spec(&home, &p, &[]).0, 0);
+    let path = spec_path(&p, ID);
+    let md = fs::read_to_string(&path).unwrap();
+
+    // The accepted one-line arrow form passes with no interview_entry finding.
+    fs::write(&path, append_interview(&md, "- Q1: 질문 → A: 답")).unwrap();
+    let (code, v) = spec(&home, &p, &["check", ID]);
+    assert_eq!(code, 0, "{v}");
+    let pass_codes: Vec<String> = v["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|f| f["findings"].as_array().unwrap().iter())
+        .map(|f| f["code"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!pass_codes.contains(&"interview_entry".to_string()), "{v}");
+
+    // A malformed line is reported with a message that names the accepted arrow form.
+    fs::write(&path, append_interview(&md, "- Q1: 질문 A: 답")).unwrap();
+    let (code, v) = spec(&home, &p, &["check", ID]);
+    assert_eq!(code, 0, "a draft reports the line as a warning: {v}");
+    let codes: Vec<String> = v["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|f| f["findings"].as_array().unwrap().iter())
+        .map(|f| {
+            format!(
+                "{} {}",
+                f["code"].as_str().unwrap_or(""),
+                f["message"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    assert!(
+        codes
+            .iter()
+            .any(|c| c.starts_with("interview_entry") && c.contains("→ A:")),
+        "the hint names the arrow form: {codes:?}"
+    );
+
+    // internal/sdd spells the same accepted form (the skills-side half of criterion 1).
+    let sdd = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/references/internal/sdd.md"),
+    )
+    .unwrap();
+    assert!(sdd.contains("→ A:"), "sdd.md names the arrow form");
+}
