@@ -887,9 +887,11 @@ fn update_offers_the_guard_hook_not_for_a_stale_record_in_a_linked_worktree() {
         repoint_notices(&preview).is_empty(),
         "a linked worktree still adds no notice: {preview}"
     );
-    // Beside a retiring Go hook of the linked worktree the plan offers the other two names and
-    // not the guard hook, and the apply accepts the plan's token.
-    put_go_hook_in(&linked_git.join("hooks"));
+    // Beside a retiring Go hook the plan offers the other two names and not the guard hook, and
+    // the apply accepts the plan's token. The go hooks sit in the COMMON hooks folder — the
+    // folder git actually reads in a linked worktree
+    // (SPEC-20261204-git-hooks-common-folder REQ-1) — not the worktree's own git dir.
+    put_go_hook_in(&hooks_dir(&root));
     let preview = env.preview(&linked);
     assert_eq!(installs(&preview), ["pre-commit", "pre-push"], "{preview}");
     let token = token_of(&preview);
