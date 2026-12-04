@@ -540,7 +540,11 @@ fn a_patch_id_copy_on_the_integration_branch_is_warned() {
     fs::write(w.project.join("docs/a/copy.txt"), "same\n").unwrap();
     git(&w.project, &["add", "docs/a/copy.txt"]);
     git(&w.project, &["commit", "-q", "-m", "already landed"]);
-    w.commit("docs/a/copy.txt", "same\n", &signed("the same change again"));
+    w.commit(
+        "docs/a/copy.txt",
+        "same\n",
+        &signed("the same change again"),
+    );
     let seam = w.seam("PASS");
 
     let got = result(&w.submit(&card, g, &[], Some(&seam)));
@@ -563,9 +567,21 @@ fn a_line_lease_path_is_not_listed_in_outside_scope_again() {
     fs::create_dir_all(w.wt.join("tools")).unwrap();
     w.commit("tools/lock.json", "{}\n", &signed("the shared line"));
     let generation = g.to_string();
+    // `--project` must come before `--`: everything after `--` is the leased command.
     result(&w.card(
         Some(S_A),
-        &["line-lease", &card, "--generation", &generation, "--path", "tools/lock.json", "--", "true"],
+        &[
+            "line-lease",
+            &card,
+            "--generation",
+            &generation,
+            "--path",
+            "tools/lock.json",
+            "--project",
+            &w.p,
+            "--",
+            "true",
+        ],
     ));
     let seam = w.seam("PASS");
 
@@ -573,7 +589,11 @@ fn a_line_lease_path_is_not_listed_in_outside_scope_again() {
     assert_eq!(got["state"], json!("review"), "{got}");
     let outside: Vec<String> = got["outside_scope"]
         .as_array()
-        .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect())
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect()
+        })
         .unwrap_or_default();
     assert!(
         !outside.contains(&"tools/lock.json".to_string()),
