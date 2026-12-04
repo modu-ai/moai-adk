@@ -1,0 +1,178 @@
+//! C-745: `moai cc|glm` gains `-r/--resume [<id>]` and `-c/--continue`. A resume passes
+//! `--resume [<id>]` to the host with the same permission mode, model, effort and key helper
+//! as a new launch and keeps the session name; `--continue` passes `--continue`; giving both
+//! is refused; `--dry-run` shows the composed command line. A stand-in claude records the
+//! argv of a real launch (temporary HOME, synthetic project only).
+#![cfg(unix)]
+mod common;
+use serde_json::{json, Value};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+fn project() -> &'static Path {
+    static PROJECT: OnceLock<tempfile::TempDir> = OnceLock::new();
+    PROJECT
+        .get_or_init(|| {
+            let p = tempfile::Builder::new()
+                .prefix("launcher-resume-project-")
+                .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+                .unwrap();
+            let init = common::git::command()
+                .args(["init", "-q"])
+                .current_dir(p.path())
+                .status()
+                .unwrap();
+            assert!(init.success());
+            p
+        })
+        .path()
+}
+
+/// A stand-in claude that appends its argv to a log file and exits 0; the launcher resolves
+/// the host binary as `claude`, so the stand-in wins through `PATH`.
+fn stand_in(dir: &Path) -> PathBuf {
+    let at = dir.join("claude");
+    let log = dir.join("argv.log");
+    fs::write(
+        &at,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> {}\nexit 0\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).unwrap();
+    at
+}
+
+fn bin(home: &Path, stand_in_dir: &Path) -> Command {
+    let mut cmd = Command::new(crate::common::MOAI_BIN);
+    cmd.current_dir(project())
+        .env("HOME", home)
+        .env("PATH", format!("{}:{}", stand_in_dir.display(), std::env::var("PATH").unwrap()));
+    cmd
+}
+
+fn dry_run(home: &Path, args: &[&str]) -> Value {
+    let out = Command::new(crate::common::MOAI_BIN)
+        .current_dir(project())
+        .env("HOME", home)
+        .args(args)
+        .output()
+        .expect("moai runs");
+    let v: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("no json: {}", String::from_utf8_lossy(&out.stderr)));
+    v
+}
+
+fn argv_of(v: &Value) -> Vec<String> {
+    v["argv"]
+        .as_array()
+        .expect("argv array")
+        .iter()
+        .map(|s| s.as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+/// A lane resumed by id keeps the lane shape — bypass, model, effort — and hands the host
+/// `--resume <id>`; the first input `/moai agent` is not sent to a resumed conversation.
+#[test]
+fn a_lane_resume_with_an_id_passes_resume_and_skips_the_first_input() {
+    let home = tempfile::TempDir::new().unwrap();
+    let v = dry_run(
+        home.path(),
+        &["glm", "-a", "--name", "agent-resume", "-r", "sess-123", "--dry-run"],
+    );
+    let argv = argv_of(&v);
+    assert!(argv.contains(&"--resume".to_string()), "{v}");
+    let at = argv.iter().position(|a| a == "--resume").unwrap();
+    assert_eq!(argv[at + 1], "sess-123", "the id follows --resume: {v}");
+    assert!(argv.contains(&"--dangerously-skip-permissions".to_string()), "{v}");
+    assert!(argv.contains(&"--model".to_string()), "{v}");
+    assert!(
+        !argv.iter().any(|a| a == "/moai agent"),
+        "no first input to a resumed conversation: {v}"
+    );
+    assert_eq!(v["name"], json!("agent-resume"), "{v}");
+}
+
+/// A bare `--resume` opens the host's session picker: the flag goes through with no id.
+#[test]
+fn a_bare_resume_opens_the_host_picker() {
+    let home = tempfile::TempDir::new().unwrap();
+    let v = dry_run(home.path(), &["cc", "--resume", "--dry-run"]);
+    let argv = argv_of(&v);
+    let count = argv.iter().filter(|a| *a == "--resume").count();
+    assert_eq!(count, 1, "the picker flag has no id argument: {v}");
+    assert!(
+        !argv.contains(&"--continue".to_string()),
+        "resume does not add --continue: {v}"
+    );
+}
+
+/// A leader resumed by id keeps the leader shape and its session name.
+#[test]
+fn a_leader_resume_keeps_the_leader_name_and_bypass() {
+    let home = tempfile::TempDir::new().unwrap();
+    let v = dry_run(
+        home.path(),
+        &["cc", "-l", "-r", "sess-abc", "--dry-run"],
+    );
+    let argv = argv_of(&v);
+    assert!(argv.contains(&"--resume".to_string()) && argv.contains(&"sess-abc".to_string()), "{v}");
+    assert!(argv.contains(&"--dangerously-skip-permissions".to_string()), "{v}");
+    assert_eq!(v["name"], json!("leader-moai-adk"), "{v}");
+}
+
+/// `--continue` passes `--continue` through.
+#[test]
+fn a_continue_passes_continue_to_the_host() {
+    let home = tempfile::TempDir::new().unwrap();
+    let v = dry_run(home.path(), &["cc", "--continue", "--dry-run"]);
+    assert!(
+        argv_of(&v).contains(&"--continue".to_string()),
+        "{}",
+        serde_json::to_string_pretty(&v).unwrap()
+    );
+}
+
+/// `--resume` and `--continue` together are refused before anything starts.
+#[test]
+fn resume_and_continue_together_are_refused() {
+    let home = tempfile::TempDir::new().unwrap();
+    let out = Command::new(crate::common::MOAI_BIN)
+        .current_dir(project())
+        .env("HOME", home.path())
+        .args(["cc", "-r", "sess-1", "--continue"])
+        .output()
+        .expect("moai runs");
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("--resume") && text.contains("--continue"),
+        "the refusal names both flags: {text}"
+    );
+}
+
+/// A real launch through a stand-in claude records `--resume <id>` on the host command line.
+#[test]
+fn a_real_launch_records_the_resume_flag_in_the_host_argv() {
+    let home = tempfile::TempDir::new().unwrap();
+    let stand_in_dir = tempfile::TempDir::new().unwrap();
+    stand_in(stand_in_dir.path());
+    let status = bin(home.path(), stand_in_dir.path())
+        .args(["glm", "-a", "--name", "agent-resume", "-r", "sess-live"])
+        .status()
+        .expect("moai runs");
+    assert!(status.success());
+    let log = fs::read_to_string(stand_in_dir.path().join("argv.log")).unwrap();
+    assert!(log.contains("--resume"), "{log}");
+    assert!(log.contains("sess-live"), "{log}");
+}
