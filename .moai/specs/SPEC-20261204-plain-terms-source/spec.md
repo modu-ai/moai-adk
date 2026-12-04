@@ -74,3 +74,10 @@ approval: {by: user, at: 2026-12-04, basis: "리더 ANSWER(2026-12-04): 사용�
 ## Interview
 
 - Q1: 단어 목록을 CLAUDE.md에 넣으면 모든 세션이 보는데 왜 안 넣나요? → A: 사용자가 11-27에 안내 문서에 목록을 넣지 않기로 정했고 노트 12727이 그것을 유지했어요. 목록은 note 거절 검사와 테스트가 대신 모든 자리에서 지켜줘요.
+
+## Result
+
+- AC-1: met — home_style_ownership_cli 13/13 통과: AC-10 반전 핀이 Output Style에서 세 문장의 부재와 rules 템플릿(routing.md)에서 원칙의 존재를 고정하고, render-11 픽스처(이전 렌더 sha256 4dca32a4…11f)와 새 핀(6b651b93…f05)이 EARLIER_RENDERS·RENDERS·D-4 목록에 11번째로 추가됐어요.
+- AC-2: met — card_cli의 plain_terms_refusal_names_the_replacement_word가 note·add body·add --ac 세 표면에서 영수증·리시트·시험 거절과 대체어(체크 결과·테스트) 명명을 관찰하고, 영어 본문 통과를 관찰해요. 가드 뮤턴트(note 배선의 거절 제거) exit 100.
+- AC-3: not met — 조사 결과 승인 scope(src/update·update 가족) 안의 "receipt"은 run-record·revert-token 개념이고, 카드 본문이 명시한 체크 결과 receipt의 영어 원문은 src/check_affected.rs·READY 게이트·flows(바이트 한도 핀)에 있어 scope 밖이에요. 사용자 결정(노트 12821): C-749로 분리(실제 대상을 scope로) — 갭 줄: C-749로 분리(사용자 결정).
+- AC-4: met — sqlite3(read-only URI) card_note 집계: 최근 300개 노트(12524..12823) 중 금지어 140개, 직전 300개(12224..12523) 중 158개. 거절 화면은 이 카드 이후 새 노트에만 적용되므로 감소는 새 노트가 쌓이면서 진행돼요.
