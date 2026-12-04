@@ -126,6 +126,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/update_route.rs",
         "walks its TempDir project; reads the named update.md and routes.json",
     ),
+    (
+        "tests/update_cli.rs",
+        "read_dir copies the named skills/moai and agents folders into a temporary version folder and lists the temporary home it built; reads no other checked-in tree",
+    ),
     ("tests/worktree_report.rs", "read_dir of temporary worktrees"),
     (
         "tests/build_commit_cli.rs",
@@ -868,6 +872,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/update_route.rs",
         &[".moai/specs"],
         "writes `.moai/specs/SPEC-1/spec.md` under its temporary root",
+    ),
+    (
+        "tests/update_cli.rs",
+        &["skills/moai"],
+        "copies the named skills/moai package and the agents folder beside it into the temporary version folder it builds (the release layout its update runs read); the checked-in package is never opened",
     ),
     (
         "tests/worktree_cli.rs",

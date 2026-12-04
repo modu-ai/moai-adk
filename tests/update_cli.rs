@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 mod common;
+use common::CleanEnv;
 use moai_cli::tree_digest;
 use serde_json::{json, Value};
 use std::{
@@ -802,4 +803,234 @@ fn a_first_install_into_an_empty_home_starts_on_moai() {
     for f in host(&again, "claude")["files"].as_array().unwrap() {
         assert_eq!(f["action"], json!("unchanged"), "claude: {again}");
     }
+}
+
+// -------------------------------------------------------------------------------
+// SPEC-20261204-update-progress-tidy AC-1 (REQ-1, REQ-2, REQ-6): the progress lines of
+// `moai update` on a terminal stderr, the unchanged `--json` stdout, and the missing
+// `confirm_with` of a nothing-to-apply preview. The real binary runs in a temporary HOME;
+// the real HOME is never touched.
+
+/// The progress stage lines, in the order the run performs them. English: the stderr
+/// terminal's language under `LC_ALL=C`.
+const STAGES: [&str; 6] = [
+    "checking for updates",
+    "checking the staged package",
+    "planning skills, agents and rules",
+    "planning the project hooks",
+    "planning the git hooks",
+    "scanning the state folder (tidy)",
+];
+
+/// A package folder outside HOME: a copy of the binary in a version folder with the real
+/// skill package and agent sources beside it (the release layout). The HOME inside is a
+/// plain folder of its own.
+struct Tux {
+    _tmp: TempDir,
+    home: PathBuf,
+    exe: PathBuf,
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &target);
+        } else {
+            fs::copy(e.path(), target).unwrap();
+        }
+    }
+}
+
+/// The release layout with a HOME that holds nothing yet: the first `update` has a layer
+/// that writes (every skill file is a create), so a terminal run asks.
+fn tux_fixture() -> Tux {
+    let tmp = TempDir::new().unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let version = moai_cli::home_root::path(&home).join("versions/a");
+    fs::create_dir_all(version.join("bin")).unwrap();
+    let cli = version.join("bin/moai-cli");
+    common::copy_executable(Path::new(EXE), &cli);
+    let exe = version.join("bin/moai");
+    fs::hard_link(&cli, &exe).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    copy_tree(&repo.join("skills/moai"), &version.join("skills/moai"));
+    copy_tree(&repo.join("agents"), &version.join("agents"));
+    Tux {
+        _tmp: tmp,
+        home,
+        exe,
+    }
+}
+
+/// [`tux_fixture`] after one scripted `--confirm` applied everything: the next `update` has
+/// nothing to apply.
+fn tux_installed() -> Tux {
+    let fx = tux_fixture();
+    let preview = tux_envelope(&tux_piped(&fx, &["update", "--json"]));
+    let digest = preview["plan_digest"].as_str().unwrap().to_string();
+    let applied = tux_envelope(&tux_piped(&fx, &["update", "--confirm", &digest, "--json"]));
+    assert_eq!(applied["mode"], json!("applied"), "{applied}");
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // receipts carry second-resolution timestamps
+    let again = tux_envelope(&tux_piped(&fx, &["update", "--json"]));
+    assert_eq!(again["nothing_to_apply"], json!(true), "{again}");
+    fx
+}
+
+/// `moai update` with every stream on a pipe, a clean environment and the temporary HOME.
+fn tux_piped(fx: &Tux, args: &[&str]) -> std::process::Output {
+    let child = Command::new(&fx.exe)
+        .args(args)
+        .clean_env()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &fx.home)
+        .env("LC_ALL", "C")
+        .current_dir(&fx.home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn tux_envelope(out: &std::process::Output) -> Value {
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+        panic!(
+            "envelope JSON on stdout: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(v["ok"], json!(true), "{v}");
+    v["result"].clone()
+}
+
+/// The common environment of the terminal runs: a person's terminal, English screens, no
+/// colour.
+fn terminal_env(mut t: common::pty::Terminal, fx: &Tux) -> common::pty::Terminal {
+    t = t
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &fx.home)
+        .env("LC_ALL", "C")
+        .env("TERM", "xterm-256color")
+        .env("NO_COLOR", "1")
+        .env("COLUMNS", "200")
+        .env("MOAI_LANG", "en")
+        .cwd(&fx.home);
+    t
+}
+
+/// AC-1 (REQ-1): a run whose stderr is a terminal prints the first progress line before the
+/// preview computation begins — before the question the preview paints — and one line per
+/// stage, in the run's order.
+#[test]
+fn a_tty_update_shows_the_first_progress_line_and_the_stage_lines_in_order() {
+    let fx = tux_fixture();
+    // The decline and then end of input: the end of input closes any question the model
+    // stage opens after the declined one, so the run never waits for a person.
+    let typed = format!("n\n{}", common::pty::END_OF_INPUT as char);
+    let s = terminal_env(common::pty::Terminal::new(&fx.exe), &fx)
+        .args(["update"])
+        .answer(typed)
+        .run();
+    let text = s.text;
+    let mut at = Vec::new();
+    for stage in STAGES {
+        at.push(
+            text.find(stage)
+                .unwrap_or_else(|| panic!("no `{stage}` line on the screen:\n{text}")),
+        );
+    }
+    assert!(
+        at.windows(2).all(|w| w[0] < w[1]),
+        "the stage lines are out of the run's order: {at:?}:\n{text}"
+    );
+    // The first line came before the question, which the preview paints: the note sits in
+    // the run before the preview computation.
+    let question = text
+        .find("[y/N]")
+        .unwrap_or_else(|| panic!("the run does not ask:\n{text}"));
+    assert!(
+        at[0] < question,
+        "the first progress line must come before the question:\n{text}"
+    );
+}
+
+/// AC-1 (REQ-2): a run whose stderr is not a terminal installs no sink and writes no
+/// progress line anywhere.
+#[test]
+fn a_non_tty_update_writes_no_progress_line() {
+    let fx = tux_fixture();
+    let out = tux_piped(&fx, &["update", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    for line in STAGES {
+        assert!(
+            !stderr.contains(line),
+            "progress on stderr: {line}: {stderr}"
+        );
+        assert!(!stdout.contains(line), "progress on stdout: {line}");
+    }
+}
+
+/// AC-1 (REQ-2): a `--json` run's stdout is byte for byte the same with the progress sink
+/// installed (terminal stderr) as without it (a pipe). The sink's lines are only on stderr.
+#[test]
+fn a_json_run_stdout_is_identical_with_and_without_the_progress_sink() {
+    let fx = tux_fixture();
+    let quiet = tux_piped(&fx, &["update", "--json"]);
+    assert!(
+        quiet.status.success(),
+        "{}",
+        String::from_utf8_lossy(&quiet.stderr)
+    );
+    let s = terminal_env(common::pty::Terminal::new(&fx.exe), &fx)
+        .args(["update", "--json"])
+        .stdin_not_a_terminal()
+        .stdout_not_a_terminal()
+        .run();
+    assert_eq!(s.code, Some(0), "{}", s.text);
+    assert!(
+        s.text.contains(STAGES[0]),
+        "the sink did not run on the terminal stderr:\n{}",
+        s.text
+    );
+    assert_eq!(
+        s.stdout,
+        String::from_utf8_lossy(&quiet.stdout),
+        "the --json stdout changed with the sink installed"
+    );
+}
+
+/// AC-1 (REQ-6): a preview with nothing to apply carries no `confirm_with`; a preview with
+/// something to apply still names the confirming command.
+#[test]
+fn a_nothing_to_apply_preview_carries_no_confirm_with() {
+    let fx = tux_installed();
+    let p = tux_envelope(&tux_piped(&fx, &["update", "--json"]));
+    assert_eq!(p["nothing_to_apply"], json!(true), "{p}");
+    assert!(
+        p.get("confirm_with").is_none(),
+        "confirm_with on a nothing-to-apply preview: {p}"
+    );
+
+    let fresh = tux_fixture();
+    let p = tux_envelope(&tux_piped(&fresh, &["update", "--json"]));
+    assert_eq!(p["nothing_to_apply"], json!(false), "{p}");
+    assert!(
+        p["confirm_with"]
+            .as_str()
+            .unwrap_or("")
+            .contains("moai update --confirm"),
+        "{p}"
+    );
 }

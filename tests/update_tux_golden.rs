@@ -1276,3 +1276,110 @@ fn the_tidy_rows_name_the_home_scope_and_each_candidate_its_project() {
         }
     }
 }
+
+/// SPEC-20261204-update-progress-tidy AC-3 (REQ-5): the end screen shows the first few
+/// candidates, each with its project label and held marker, and one per-project totals line
+/// for the rest — never every candidate — and keeps the pick command. The kept items the
+/// preview summarizes per folder are no candidate rows; their total stays on the check row.
+///
+/// @cc:later: EXPECTED_RED on the base, which lists every candidate and totals nothing.
+#[test]
+fn the_candidate_screen_is_capped_with_per_project_totals() {
+    let mut v = fixture("preview-latest");
+    let mut items = Vec::new();
+    // Ten candidates of one project and two of another: the first eight are shown, the
+    // four covered by the totals line are two of `big` and two of `small`.
+    for i in 0..10 {
+        let mut item = serde_json::json!({
+            "path": format!("reports/big/2026-11-{i:02}.md"),
+            "action": "archive",
+            "bytes": 100 + i,
+            "project": "big",
+        });
+        if i == 3 {
+            item["held"] = serde_json::json!("recent_change");
+        }
+        items.push(item);
+    }
+    for i in 0..2 {
+        items.push(serde_json::json!({
+            "path": format!("reports/small/2026-11-{i:02}.md"),
+            "action": "archive",
+            "bytes": 10 + i,
+            "project": "small",
+        }));
+    }
+    // The kept items as the preview summarizes them per folder (REQ-5): three logs files,
+    // one row.
+    items.push(serde_json::json!({"action": "keep", "folder": "logs", "count": 3, "bytes": 30}));
+    v["tidy"] = serde_json::json!({
+        "items": items,
+        "digest": "sha256:0",
+        "confirm_with": "moai update --confirm-tidy sha256:0 --tidy-pick <path>",
+    });
+    for (lang, project_word, more, held, kept) in [
+        (
+            Lang::En,
+            "project",
+            "4 more",
+            "changed in the last 24 hours",
+            "3 kept",
+        ),
+        (Lang::Ko, "프로젝트", "외 4개", "24시간 안에 바뀜", "유지 3"),
+    ] {
+        let text = screen(&v, Asked::NotAsked, &view(lang, Look::Plain, 200, None));
+        // The first eight candidates are listed, with the project label and the held
+        // marker on their rows (REQ-8).
+        let shown = text.lines().filter(|l| l.contains("reports/big/")).count();
+        assert_eq!(
+            shown, 8,
+            "{lang:?}: only the first eight candidates:\n{text}"
+        );
+        let held_line = text
+            .lines()
+            .find(|l| l.contains("reports/big/2026-11-03.md"))
+            .unwrap_or_else(|| panic!("{lang:?}: no row for the held candidate:\n{text}"));
+        assert!(held_line.contains(held), "{lang:?}: {held_line}");
+        // The candidates past the cap are not listed; one line totals them per project,
+        // with counts and bytes.
+        assert!(
+            !text.contains("reports/small/"),
+            "{lang:?}: a candidate past the cap is listed:\n{text}"
+        );
+        assert!(
+            !text.contains("reports/big/2026-11-08.md")
+                && !text.contains("reports/big/2026-11-09.md"),
+            "{lang:?}: a ninth candidate is listed:\n{text}"
+        );
+        let totals = text
+            .lines()
+            .find(|l| l.contains(more))
+            .unwrap_or_else(|| panic!("{lang:?}: no totals line for the rest:\n{text}"));
+        for group in [
+            format!("{project_word} big 2"),
+            format!("{project_word} small 2"),
+        ] {
+            assert!(totals.contains(&group), "{lang:?}: `{group}` in {totals:?}");
+        }
+        assert!(
+            totals.contains("217 B") && totals.contains("21 B"),
+            "{lang:?}: {totals:?}"
+        );
+        // The pick command stays (REQ-5's failure clause).
+        assert!(
+            text.contains("moai update --confirm-tidy sha256:0 --tidy-pick <path>"),
+            "{lang:?}: no pick command:\n{text}"
+        );
+        // The check row counts every candidate (the held one on its own word) and the
+        // summarized kept total, and no row names the summary row itself as an item.
+        assert!(
+            text.contains("11 to archive") || text.contains("보관 11"),
+            "{lang:?}: {text}"
+        );
+        assert!(text.contains(kept), "{lang:?}: {text}");
+        assert!(
+            !text.contains("logs"),
+            "{lang:?}: a kept row is listed:\n{text}"
+        );
+    }
+}
