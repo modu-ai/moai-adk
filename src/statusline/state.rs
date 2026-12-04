@@ -1406,20 +1406,28 @@ fn git_counts(
         modified: parsed.modified,
         untracked: parsed.untracked,
         changed: parsed.changed,
-        // The upstream is known whenever this builder was reached with one (the caller passes
-        // an empty upstream when there is none), so the equal-commit zero is a real zero.
-        distance_known: !upstream.is_empty(),
+        // The distance is a real count only once it was measured (C-727): a failed
+        // `git rev-list` stays unknown and never reads as an equal zero.
+        distance_known: false,
         ..Counts::default()
     };
-    // The same commit on both sides is zero ahead and zero behind: no process is needed.
-    if !upstream.is_empty() && upstream != commit {
+    if upstream.is_empty() {
+        // Nothing to measure against: the distance stays unknown.
+    } else if upstream == commit {
+        // The same commit on both sides is zero ahead and zero behind: no process is needed,
+        // and the zero is a real zero.
+        counts.distance_known = true;
+    } else {
         let range = distance_args(upstream, commit);
         let range: Vec<&str> = range.iter().map(String::as_str).collect();
         match run_git(dir, &range, ctx)
             .as_deref()
             .and_then(parse_distance)
         {
-            Some((behind, ahead)) => (counts.ahead, counts.behind) = (ahead, behind),
+            Some((behind, ahead)) => {
+                (counts.ahead, counts.behind) = (ahead, behind);
+                counts.distance_known = true;
+            }
             None => return counts,
         }
     }
@@ -5008,6 +5016,30 @@ mod where_tests {
             distance_args("1111", "2222"),
             ["rev-list", "--left-right", "--count", "1111...2222", "--"]
         );
+    }
+
+    /// C-727 fail-closed: a distance that could not be measured (the render deadline spent, so
+    /// no git runs) is unknown — never an equal zero the `↑0 ↓0` marks would name.
+    #[test]
+    fn a_distance_that_could_not_be_measured_stays_unknown() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut late = Context::for_test(&[], None);
+        late.deadline = Some(Instant::now() - Duration::from_millis(1));
+        let counts = git_counts(
+            dir.path(),
+            &late,
+            &CacheKey {
+                folder: "probe",
+                state: "s",
+            },
+            "ref: refs/heads/main\n",
+            "1111",
+            "2222",
+            None,
+        );
+        assert!(!counts.distance_known);
+        assert_eq!(counts.ahead, 0);
+        assert_eq!(counts.behind, 0);
     }
 
     /// The upstream of a branch as its config text names it, with git's rules for letter case,
