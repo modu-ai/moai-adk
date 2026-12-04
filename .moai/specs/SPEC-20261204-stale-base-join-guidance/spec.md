@@ -71,3 +71,11 @@ approval: {by: user, at: 2026-12-04, basis: "리더 ANSWER(2026-12-04): 사용�
 ## Interview
 
 - Q1: 경고가 거절을 대신해도 감사와 랜딩이 약해지지 않나요? → A: 리더가 경고만이라 정했어요(노트 12607). 판정 규칙과 랜딩 게이트는 그대로 두고, 감사 전에 문제를 보이는 자리만 늘려요.
+
+## Result
+
+- AC-1: met — card_land_boundary_land_stale_base_keeps_its_kind_and_text 가 새 거절 문장을 핀했고(card_land_boundary_cli), card_land_boundary_the_stale_guidance_form_passes 가 첫 부모가 tip인 머지로 card land 통과(moved·closed true)를 관찰했어요. 안내 문장을 옛 문장으로 되돌린 가드 뮤턴트가 이 시험을 죽였어요(exit 100).
+- AC-2: met — src/ops/card.rs 의 card land help 문장이 같은 절차를 이름해요(line-lease 아래 적용·커밋). help_layout 이 통과하고 골든은 불변이에요(골든은 root help 와 명령 목록만 고정).
+- AC-3: met — a_stale_head_is_warned_with_the_join_procedure_and_not_refused 가 tip이 첫 부모 선에 없는 제출이 review 까지 가고 경고에 절차와 `git merge --no-ff` 를 이름하는 걸 관찰했어요. standing 비교를 Inside 로 바꾼 가드 뮤턴트가 이 시험을 죽였어요(exit 100).
+- AC-4: met — a_patch_id_copy_on_the_integration_branch_is_warned 가 patch-id 사본 경고를 관찰했고(커밋 sha 비교로 되돌린 가드 뮤턴트 exit 100), merge-base 가 tip 보다 오래된 경고는 같은 stale 픽스처에서 `older than the integration tip` 로 관찰돼요.
+- AC-5: met — a_line_lease_path_is_not_listed_in_outside_scope_again 가 line-lease 이벤트로 기록된 경로가 outside_scope 에 다시 나오지 않는 걸 관찰했어요. lease 필터를 제거한 가드 뮤턴트가 이 시험을 죽였어요(exit 100).
