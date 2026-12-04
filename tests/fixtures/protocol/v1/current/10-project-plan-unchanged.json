@@ -51,7 +51,7 @@
           "databases": []
         }
       },
-      "expected_sha256": "sha256:285701d5aa968f5b8aaee06672b511ea61121c288798e6c12be4877ebc226734",
+      "expected_sha256": "sha256:9f25dede1c794dd3e0f0419148186578e8c2a8bbc35b09f4166fe16596176f62",
       "target_binding": "<masked>",
       "action": "unchanged",
       "delta": {
