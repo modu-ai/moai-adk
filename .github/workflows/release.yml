@@ -179,6 +179,8 @@ jobs:
       # its build date. MOAI_LOCAL_BUILD and MOAI_BUILD_NUMBER stay unset.
       MOAI_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
       SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}
+      # SPEC-20261203-build-commit-metadata: the build records the commit it came from.
+      MOAI_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,109 +1,61 @@
 ---
 title: Keys and models
-description: Store provider keys in the vault, verify and remove them, share a key across projects, and undo an update's key work.
+description: Set up keys and models.
 sidebar:
   order: 2
 ---
 
-A **provider key** (the secret that authenticates sessions to a model provider, such as a z.ai GLM key) is stored once in the **vault** — MoAI's encrypted store under `~/.moai/vault` — and used by sessions afterwards without anyone seeing the value again. This page covers storing, checking and removing a key, the order in which a key is picked, named keys, the shared key for teams, and how to undo key work an update did.
+GLM keys live in moai's own key vault on this machine (`~/.moai/vault`). Key names and project bindings are stored only in the vault and are never committed to a repository. No command prints a key value, its length or a fingerprint; the one exception is `key-helper`, which hands the key to Claude Code's `apiKeyHelper` on a stdout that is not a terminal.
 
-## Why a vault
+## What this page covers
 
-The vault keeps each key as one encrypted entry. Key commands never echo the value: the answer to a store or check command never contains it, and a status answer never shows the value, its length or a fingerprint. The first `moai key-set` creates the vault's machine key, which encrypts everything stored after it.
+- Storing GLM keys and naming them
+- Binding a project to a named key
+- Seeing which key a launch uses
+- Checking and listing keys without showing them
+- What a moved or renamed project folder does
 
-## Store a key
+## Commands
 
-The value is read from standard input, never from the command line. In a terminal the command refuses unless you ask for the hidden prompt:
+- `key-set`, `key-use`, `key-which`, `key-list`
+- `key-status`, `key-remove`, `key-helper`
+- `key-import-plan`, `key-import-apply`
+- `keys-revert`
+- `models-revert`
 
-```sh
-moai key-set glm --prompt
-```
+## Storing keys
 
-Type the key at the hidden prompt (echo off). Otherwise pass the value in from a file or a pipe:
+`moai key-set glm` stores a GLM key in the vault. Give the value at a hidden prompt (`moai key-set glm --prompt`) or on standard input (`moai key-set glm < key.txt`); the prompt hides its input, so what you type is never echoed. `moai key-set glm --shared` stores the key every project uses together: the shared entry a launch falls back to when it has no key of its own.
 
-```sh
-moai key-set glm < key.txt
-```
+## Naming keys
 
-## Check it
+`moai key-set glm --name work --prompt` stores a key under the name `work`. Named keys let different projects on one machine use different keys.
 
-```sh
-moai key-status glm
-```
+## Binding a project
 
-`moai key-status` reports whether the entry exists, is intact and decrypts — without showing it. This is the check to run after storing: `exists and decrypts` means a session can use the key.
+Run `moai key-use glm work` in the project folder: the project then uses the key stored as `work`. `moai key-use glm --clear` removes the binding; it does not delete the stored key.
 
-## Remove it
+## Which key a launch uses
 
-```sh
-moai key-remove glm
-```
-
-Without `--yes` the command only reports what would be removed; `moai key-remove glm --yes` removes it. The vault's machine key and any legacy key file on disk are never touched.
+`moai key-which glm` names the key a `moai glm` launch from the current folder takes, and where it comes from. The environment variable `ANTHROPIC_AUTH_TOKEN` comes first: when it is set, the launch takes it and the vault is not read, and `key-which glm` also names the vault pick the variable bypasses, the source and the bound name the vault would choose with the variable unset.
 
 ## The pick order
 
-```mermaid
-flowchart TD
-    env["ANTHROPIC_AUTH_TOKEN<br/>in the environment"] -->|"set"| run["that value is used"]
-    env -->|"not set"| bound["the bound name<br/>this project's named key"]
-    bound -->|"found"| run
-    bound -->|"missing"| stop["the launch stops<br/>no fall-through"]
-    bound -->|"not bound"| proj["the project key<br/>this project's vault entry"]
-    proj -->|"found"| run
-    proj -->|"not found"| shared["the shared key<br/>the vault's shared entry"]
-```
+1. The `ANTHROPIC_AUTH_TOKEN` environment variable
+2. The name bound to the project (`moai key-use glm`)
+3. The project's own vault entry
+4. The shared entry (`moai key-set glm --shared`)
 
-Which key a GLM session runs with is decided in one order, first match wins:
+A launch that picks a project's bound name stops when that key is absent or unreadable. It never falls through to another key; re-record the key or set the shared key before launching.
 
-1. **`ANTHROPIC_AUTH_TOKEN` in the environment** — the variable the provider client reads. If it is set, that value runs and the vault is not consulted.
-2. **The name bound to this project** — the named key this project selects (`moai key-use glm <name>`). A missing or unreadable key stops the launch; it does not fall through.
-3. **The project key** — the entry stored for the current project (`moai key-set glm` without `--shared`).
-4. **The shared key** — the entry every project uses (`--shared`).
+## Checking and listing keys
 
-## A shared key for teams
+`moai key-status glm` reports the state of the entry the pick order chooses, without showing the key. `key-status glm --shared` checks the shared entry, and `key-status glm --name <name>` a named one. In a project with a binding, the answer names the bound key and points to `moai key-which glm`, which says which key a launch takes. `moai key-list glm` lists every stored named glm key with its entry state and the project folders bound to it; a record it cannot read is reported, never silently skipped. Neither command shows a key value, a length or a fingerprint.
 
-`--shared` stores the key every project uses, in the vault's shared folder — one key to set on a machine that works in many projects:
+## The moved-folder warning
 
-```sh
-moai key-set glm --shared --prompt
-moai key-status glm --shared
-moai key-remove glm --shared --yes
-```
+The vault keeps project keys and bindings under a folder whose name is made from the project's name. Renaming or moving the primary project folder changes which vault folder resolves, so a launch falls through to the shared key, or finds none. `moai key-which glm` and the launcher warn when a sibling vault folder with the same name prefix but a different hex holds a key or a binding: the folder may have had an earlier name, or this folder may be another clone of the same project. Those are the two possibilities. The warning names the commands that re-record the key: `moai key-use glm <name>`, or `moai key-set glm --shared` for the shared key.
 
-## Named keys
+## Keys are never shown
 
-A project can keep several keys with names and bind itself to one of them. Store a named key the way the plain key is stored — hidden prompt, file or pipe:
-
-```sh
-moai key-set glm --name work --prompt
-```
-
-`moai key-use glm work` binds this project to the named key; `moai key-use glm --clear` removes the binding. `moai key-which glm` reports which source a launch from this folder reads. No command shows the key value.
-
-With a binding, the pick order gains a step between the environment and the project entry: `ANTHROPIC_AUTH_TOKEN` in the environment, then the name bound to this project, then the project entry, then the `_shared` entry — first match wins. When the bound name's key is missing or unreadable, the launch stops there; it does not fall through to another key.
-
-Names and bindings live only in this machine's `~/.moai/vault` and are never committed. Worktrees of the project share the binding; renaming or moving the primary folder means binding again.
-
-## What moai cc does with keys
-
-`moai cc` does not read the vault: it starts Claude Code, which signs in itself. GLM sessions are the ones that need a stored key — the launcher needs `ANTHROPIC_AUTH_TOKEN` in the environment or a key file — and the vault feeds them through the host's own helper: `moai key-helper glm` prints the stored key (the bound name's key, else the project's entry, else the shared one) as the one thing on standard output, and Claude Code runs it as its `apiKeyHelper` (the helper command a host calls when it needs the key). It prints only to a standard output that is not a terminal; a terminal, a missing entry or a blocked entry prints one plain line on standard error and exits 1.
-
-## Bring an old key file in
-
-A key you kept in a plain file can move into the vault in two steps. `moai key-import-plan glm` previews the import — which file, which destination folder — without ever printing the value and without writing anything. `moai key-import-apply --plan-digest <digest> --permission-reference <ref> glm` copies the previewed file's key in; the read-back must match, and the legacy file is kept.
-
-## Undo an update's key work
-
-Two revert commands undo what one `moai update` confirmed, each from the receipt id that update printed:
-
-- `moai keys-revert --receipt <keys-id> --permission-reference <ref> ~` removes the vault entries the update imported — only while an entry still holds what the update wrote; an entry changed since is skipped and named. The original key file is never touched.
-- `moai models-revert --receipt <models-id> --permission-reference <ref> ~` puts the launcher settings file back as the receipt of the update's model save kept it — the text before the save, byte for byte, or no file when there was none. A file changed since is left alone and named.
-
-## Models and effort
-
-Which model and effort a session starts with is a launcher pick, not a key setting — the defaults per host and role, and the flags that override them, are on [Sessions](/setup/sessions/).
-
-## Where to go next
-
-[Sessions](/setup/sessions/) for the launch flags, and [First run](/start/first-run/) for where storing a key sits in the first-session order.
+A key command refused because a required argument is missing prints that command's fixed usage line and one fixed example, and the text quotes nothing from the line you typed. No command ever shows a key value, its length or a fingerprint; the one exception stays `key-helper` handing the key to Claude Code's `apiKeyHelper` on a stdout that is not a terminal.

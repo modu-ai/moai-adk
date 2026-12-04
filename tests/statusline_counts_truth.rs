@@ -1,10 +1,11 @@
 //! SPEC-20261124-statusline-counts-truth: the counts on the flow line against the ledger.
 //!
 //! The fixture is the shape of the real ledger when the user reported the line
-//! `📋 81 → 🔨 3 → 👀 9 → 🚀 6 → ✅ 50 | ⛔ 8 🙋 96` (2026-11-24T07:32Z): which cards are in which
-//! state, which notes they carry, how their reservations ended. The composition below is a
-//! reconstruction made to reproduce those seven numbers; the real ledger is never read. Every
-//! case runs the real binary through `TempHome` against a ledger built in that HOME.
+//! `📋 81 → 🚀 3 → 👀 9 → ⏳ 6 → ✅ 50 | ⛔ 8 🙋 96` (2026-11-24T07:32Z; the stage names are
+//! spelled with the icons of SPEC-20261202-flow-icons, which re-picked them): which cards are
+//! in which state, which notes they carry, how their reservations ended. The composition below
+//! is a reconstruction made to reproduce those seven numbers; the real ledger is never read.
+//! Every case runs the real binary through `TempHome` against a ledger built in that HOME.
 
 mod common;
 
@@ -138,7 +139,7 @@ fn build_ledger(f: &Fixture) {
             reservation(tx, c, 1, "released", taken, later);
             note(tx, c, "report", "lane", &ready_line(marker, c), later + 60);
         }
-        // … and 2 audited (🚀).
+        // … and 2 audited (⏳).
         for _ in 0..2 {
             let c = card(tx, "ready", now, None);
             reservation(tx, c, 1, "released", taken, later);
@@ -149,7 +150,7 @@ fn build_ledger(f: &Fixture) {
             card(tx, "draft", now, None);
         }
 
-        // 🔨 3 = working with a live lease and no newer marker. One of the three is a card whose
+        // 🚀 3 = working with a live lease and no newer marker. One of the three is a card whose
         // lane handed it back with REPAIRED (the line did not read it).
         for _ in 0..2 {
             let c = card(tx, "active", now, None);
@@ -193,7 +194,7 @@ fn build_ledger(f: &Fixture) {
             );
         }
 
-        // 🚀 6 = 3 audited, 2 landed, and one card that landed once and was taken again.
+        // ⏳ 6 = 3 audited, 2 landed, and one card that landed once and was taken again.
         for _ in 0..3 {
             let c = card(tx, "active", now, None);
             reservation(tx, c, 1, "held", taken, ended);
@@ -341,10 +342,11 @@ fn count(line: &str, icon: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// AC-1: the ledger of the user's report (2026-11-24T07:32Z). Drawn before this SPEC it was
-/// `📋 81 → 🔨 3 → 👀 9 → 🚀 6 → ✅ 50 | ⛔ 8 🙋 96`; every row of the table of the SPEC lands in
-/// the item the table names, and the drawn items add up. The icons are the table's
-/// (SPEC-20261124-card-flow-icons): the 96 withdrawn hold cards are `paused`, no pick is owed.
+/// AC-1: the ledger of the user's report (2026-11-24T07:32Z). The report drew `📋 81 → 🚀 3 →
+/// 👀 9 → ⏳ 6 → ✅ 50 | ⛔ 8 🙋 96` in the stage names as SPEC-20261202-flow-icons spells them;
+/// every row of the table of the SPEC lands in the item the table names, and the drawn items
+/// add up. The icons are the table's (SPEC-20261124-card-flow-icons): the 96 withdrawn hold
+/// cards are `paused`, no pick is owed.
 #[test]
 fn the_0732z_ledger_shape_draws_what_the_ledger_holds() {
     let f = fixture();
@@ -384,7 +386,7 @@ fn handed_back(tx: &Connection, author: &str, body: impl Fn(i64) -> String, note
 /// SPEC-20261126-statusline-stale-submit AC-1: a `ready` card whose newest submit marker is
 /// strictly older than one day at the render's clock counts as ready (📋), not as submitted (👀).
 /// A marker exactly one day old and a younger one stay submitted; an audit PASS keeps its stage
-/// (🚀) whatever its age; `active` and `review` cards are not aged. `DAY` is the limit of the
+/// (⏳) whatever its age; `active` and `review` cards are not aged. `DAY` is the limit of the
 /// SPEC (`STALE_SUBMIT_SECS`, D-1): the 86 401st second is the first that is stale.
 #[test]
 fn an_old_submission_on_a_ready_card_counts_as_ready() {
@@ -408,7 +410,7 @@ fn an_old_submission_on_a_ready_card_counts_as_ready() {
             // 👀: a submission exactly at the limit and one a second younger.
             counted.push(handed_back(tx, "lane", submit, T0 - DAY));
             counted.push(handed_back(tx, "lane", submit, T0 - DAY + 1));
-            // 🚀: an audit PASS three days old keeps its stage.
+            // ⏳: an audit PASS three days old keeps its stage.
             counted.push(handed_back(tx, "auditor", audit_pass, T0 - 3 * DAY));
             // 👀: an `active` card with a live lease and a `review` card with an ended lease,
             // both with a submit marker two days old, are not aged.

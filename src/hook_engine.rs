@@ -39,7 +39,7 @@
 //! model (deny reasons, session context) is built from fixed strings, enumerated states and
 //! Issue numbers only; tool input, branch names and file content are never echoed.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// Bound on the hook stdin read by the CLI (tool input can be large).
@@ -81,7 +81,7 @@ impl Event {
 }
 
 /// The opt-in deny rules of stage 7 (B3, B9; decision 6779829826), off unless
-/// `~/.moai-cli/hook-config.toml` turns them on (see `hook_config`).
+/// `~/.moai/hook-config.toml` turns them on (see `hook_config`).
 pub const OPT_IN_RULES: &str = "[hooks.outside_project_writes] enabled + allow: file writes outside the project (after symlinks and ..) are refused unless under allow; [hooks.primary_checkout] enabled + repos + allow_commands: switch, checkout <branch>, reset, stash (not list/show) and rebase are refused in a listed primary checkout that has linked worktrees. A missing or broken config turns both off";
 
 /// How edit-diagnostics is turned on (SPEC-20261117-edit-diagnostics S1).
@@ -178,7 +178,7 @@ pub fn dispatch(host: &str, event: &str, stdin: &[u8], cwd: &Path, now_unix_ms: 
     let verdict = match event {
         Event::SessionCheck => session_check(&input, cwd),
         Event::ToolPreflight => {
-            // Stage 7 opt-in rules (B3, B9; decision 6779829826) come from ~/.moai-cli/hook-config.toml,
+            // Stage 7 opt-in rules (B3, B9; decision 6779829826) come from ~/.moai/hook-config.toml,
             // read once per call; an unusable file leaves them off and one line says why (N1).
             let loaded = crate::hook_config::load();
             if let Some(problem) = loaded.problem {
@@ -302,7 +302,7 @@ fn edit_diagnostics(input: &Value, cwd: &Path, now_unix_ms: u128, host: Host) ->
     }
 }
 
-/// An unusable `~/.moai-cli/hook-config.toml` leaves one `config_error` line (session, host, fixed
+/// An unusable `~/.moai/hook-config.toml` leaves one `config_error` line (session, host, fixed
 /// reason, time) in the engine log when `.moai-cli/` exists (#2391 N1): no path and no config
 /// text. Best effort, never changes the answer.
 fn record_config_error(
@@ -336,10 +336,12 @@ pub fn capabilities(host: &str) -> Value {
                                    "Bash: git commit on an issue/<n> branch without a claim token",
                                    "Bash: dangerous rm targets, force push/delete of main or master, mkfs, dd onto a device, fork bomb, DROP DATABASE/SCHEMA or TRUNCATE TABLE through a database client, commit hook bypass",
                                    "Write/Edit/MultiEdit/NotebookEdit: .git internals, credential directories, private-key file names, private-key or access-token content",
+                                   "Write/Edit/MultiEdit/NotebookEdit: a path overlapping a shared_files entry of the project profile is refused with the card line-lease command for that path unless this session's own reservation holds the path live (status held, lease not ended); judged only inside the session's work tree, and the ledger is read only for an overlapping path",
+                                   "Bash: a git add or git commit that would take a shared_files entry is refused with the same card line-lease command for the path, allowed when this session's own reservation holds the path live or the command text wraps a card line-lease invocation whose --path list covers it; the add is judged by its path words (a name overlap, as the file tools are) and the commit by its staged set, widened by -a/-i with the work tree's changed files, and only inside the session's work tree",
                                    BASH_LOCK_GUARD,
                                    REPORTS_GUARD],
                                "opt_in": OPT_IN_RULES,
-                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
+                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", "a shared file written by Bash other than git add and git commit (sed -i, tee, redirections) is not judged by the shared-file refusal, and that refusal lets a write through when the target is outside the session's work tree or the profile, the ledger or the project id cannot be read", "a card line-lease wrapper whose words the reader cannot parse (an expansion, a glob, a subshell) matches nothing and its line is judged only as bare words read; the leases such a wrapper takes itself still hold while its command runs", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
                                "answer": "hookSpecificOutput.permissionDecision=deny",
                                "confirm": {"answer": "hookSpecificOutput.permissionDecision=ask", "commands": CONFIRM_COMMANDS, "modes": CONFIRM_MODES,
                                            "note": "a deny anywhere on the line wins; ask in a bypass-permissions or -p session is not documented"},
@@ -559,6 +561,11 @@ fn session_check(input: &Value, cwd: &Path) -> Verdict {
 /// with a mode (`[hooks.modes]`, [`apply_rule_mode`]); the older confirmations are not. A line
 /// with both is asked once: the older sentence, and the merge sentence after it when the rule
 /// asks (SPEC-20261201-merge-confirm-same-line).
+///
+/// The call is judged under each reading of its command line
+/// ([`line_readings`](crate::claim_verify::line_readings)) and the strongest answer stands, a
+/// deny over an ask over an allow; among equal answers the first reading's stands. A rule writes
+/// at most one engine log line for the call (SPEC-20261201-force-push-line-continuation).
 fn tool_preflight(
     input: &Value,
     cwd: &Path,
@@ -567,13 +574,55 @@ fn tool_preflight(
     now_unix_ms: u128,
     fixed_reason: &mut Option<&'static str>,
 ) -> Verdict {
+    let command = input["tool_input"]["command"].as_str().unwrap_or("");
+    let mut log = CallLog {
+        host,
+        now_unix_ms,
+        written: Vec::new(),
+    };
+    let mut strongest = Verdict::Allow;
+    for &reading in crate::claim_verify::line_readings(command) {
+        let mut reason = None;
+        let verdict = crate::claim_verify::read_as(reading, || {
+            judge_preflight(input, cwd, config, &mut reason, &mut log)
+        });
+        if strength(&verdict) > strength(&strongest) {
+            strongest = verdict;
+            *fixed_reason = reason;
+        }
+        // Nothing is stronger than a deny.
+        if matches!(strongest, Verdict::Deny(_)) {
+            break;
+        }
+    }
+    strongest
+}
+
+/// How strong a preflight answer is: a deny over an ask over a call that goes on.
+fn strength(verdict: &Verdict) -> u8 {
+    match verdict {
+        Verdict::Deny(_) => 2,
+        Verdict::Ask(_) => 1,
+        Verdict::Allow | Verdict::Context(_) => 0,
+    }
+}
+
+/// [`tool_preflight`] under the reading the thread has now, writing its engine log lines
+/// through `log`.
+fn judge_preflight(
+    input: &Value,
+    cwd: &Path,
+    config: &crate::hook_config::HookConfig,
+    fixed_reason: &mut Option<&'static str>,
+    log: &mut CallLog,
+) -> Verdict {
     let verdict = tool_preflight_deny(input, cwd, config, fixed_reason);
     if verdict != Verdict::Allow {
         return verdict;
     }
     // SPEC-20261130-forbidden-path-hook (D-1): in every permission mode, after the guards above,
     // so a call they deny keeps their sentence, and for the file tools too.
-    if let Some(reason) = path_boundary_deny(input, cwd, host, now_unix_ms) {
+    if let Some(reason) = path_boundary_deny(input, cwd, log) {
         *fixed_reason = Some(reason);
         return Verdict::Deny(reason.to_string());
     }
@@ -606,15 +655,7 @@ fn tool_preflight(
         return Verdict::Deny(refusal.to_string());
     }
     let merge = match crate::hook_guards::merge_confirm(command, &dir) {
-        Some(reason) => apply_rule_mode(
-            MERGE_CONFIRM_RULE,
-            reason,
-            input,
-            cwd,
-            config,
-            host,
-            now_unix_ms,
-        ),
+        Some(reason) => apply_rule_mode(MERGE_CONFIRM_RULE, reason, input, cwd, config, log),
         None => Verdict::Allow,
     };
     match earlier {
@@ -656,9 +697,76 @@ fn bypass_boundary_deny(input: &Value, cwd: &Path) -> Option<String> {
             process_cwd: cwd,
         },
     )?;
-    verdict["hookSpecificOutput"]["permissionDecisionReason"]
+    let reason = verdict["hookSpecificOutput"]["permissionDecisionReason"]
         .as_str()
-        .map(str::to_owned)
+        .map(str::to_owned)?;
+    // SPEC-20261203-preflight-project-setup (D-2): the /moai project closing commit and the
+    // integration-branch creation run before the protection record exists, so in the setup
+    // state a bypass session may create one of the project's branches. The three proofs are
+    // checked in `setup_creation_allowed`; every other denial stands.
+    if setup_creation_allowed(root, map, &reason) {
+        return None;
+    }
+    Some(reason)
+}
+
+/// Whether the denial of this call is the pure branch creation the setup state allows
+/// (SPEC-20261203-preflight-project-setup, REQ-1 with REQ-2 and REQ-3, D-2), so bypass lets the
+/// call through. All three proofs hold: the command is one pure creation of a branch that is no
+/// always-protected ref (proof three, no process needed, checked first), the integration record
+/// is absent (proof one, the guard's own reader, whose `None` is what absent means), and the
+/// branch does not exist yet (proof two, one `git rev-parse --verify --quiet` whose failure
+/// means absent — the SPEC Risks' narrow query). Only a `git-state` or `protected-ref` denial
+/// of that shape is lifted: a hook-skip, unreadable or delete refusal of the same text stands,
+/// every non-creation move refuses exactly as before, and with the record present no proof
+/// holds. The profile-named integration branch is deliberately outside the protected-ref proof
+/// here: while the record is absent its protection is not installed, and creating it is the
+/// flow's ninth step (AC-1); its deletes and renames refuse as the non-creations they are. The
+/// two git queries run only for a deny of that class whose text parses as a pure creation — at
+/// most one run of each per judged command.
+fn setup_creation_allowed(root: &Path, input: &Map<String, Value>, reason: &str) -> bool {
+    if !reason.starts_with("moai-boundary/git-state:")
+        && !reason.starts_with("moai-boundary/protected-ref:")
+    {
+        return false;
+    }
+    let Some(command) = input
+        .get("tool_input")
+        .and_then(|tool| tool.get("command"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let Some(name) = crate::hook_bash_boundary::pure_creation_branch(command) else {
+        return false;
+    };
+    let lower = name.to_lowercase();
+    if lower == "main" || lower == "master" {
+        return false; // the default-branch protection is kept (D-3)
+    }
+    if crate::card::guard::recorded_branch(root).is_some() {
+        return false;
+    }
+    !branch_exists(root, &name)
+}
+
+/// Whether `refs/heads/<name>` resolves in the repository of `project`: the second and last
+/// process a judged command may cost here. Git runs the way the card guard runs it — scrubbed
+/// environment, optional locks off, `MOAI_GIT_BIN` honored — so no `GIT_DIR` of the hook's
+/// caller can answer for another repository.
+fn branch_exists(project: &Path, name: &str) -> bool {
+    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_owned());
+    let mut cmd = std::process::Command::new(program);
+    crate::identity::scrub_git_env(&mut cmd);
+    cmd.arg("--no-optional-locks")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{name}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.output().is_ok_and(|out| out.status.success())
 }
 
 /// The deny of the path judgment (`hook_path_boundary`) for this call, or `None`. The list is
@@ -667,12 +775,7 @@ fn bypass_boundary_deny(input: &Value, cwd: &Path) -> Option<String> {
 /// In `observe` mode, and with no mode, a finding leaves one `would_block` line (rule, class,
 /// tool, host, session, call, time) and the call goes on. Neither line carries the command, a
 /// path or a pattern; a line that cannot be appended is dropped.
-fn path_boundary_deny(
-    input: &Value,
-    cwd: &Path,
-    host: Host,
-    now_unix_ms: u128,
-) -> Option<&'static str> {
+fn path_boundary_deny(input: &Value, cwd: &Path, log: &mut CallLog) -> Option<&'static str> {
     use crate::hook_path_boundary::{self as paths, Listed};
     let tool = input["tool_name"]
         .as_str()
@@ -681,13 +784,12 @@ fn path_boundary_deny(
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from);
     let project = project_dir.as_deref().unwrap_or(cwd);
-    let log = |line: Value| {
-        let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, &line);
-    };
+    let (host, now_unix_ms) = (log.host, log.now_unix_ms);
+    let mut write = |line: Value| log.once(paths::RULE, cwd, &line);
     match paths::read_list(project) {
         Listed::Nothing => None,
         Listed::Invalid => {
-            log(json!({
+            write(json!({
                 "schema_version": 1,
                 "kind": "config_error",
                 "host": host.name(),
@@ -703,7 +805,7 @@ fn path_boundary_deny(
             if paths::enforced(&list) {
                 return Some(class.reason());
             }
-            log(json!({
+            write(json!({
                 "schema_version": 1,
                 "kind": "would_block",
                 "rule": paths::RULE,
@@ -715,6 +817,25 @@ fn path_boundary_deny(
                 "unix_ms": now_unix_ms as u64,
             }));
             None
+        }
+    }
+}
+
+/// What the engine log lines of one preflight call share, over every reading of the call.
+struct CallLog {
+    host: Host,
+    now_unix_ms: u128,
+    /// The rules that already wrote their line.
+    written: Vec<&'static str>,
+}
+
+impl CallLog {
+    /// Appends `line` to the engine log, unless `rule` already wrote its line for this call.
+    /// A line that cannot be appended is dropped.
+    fn once(&mut self, rule: &'static str, cwd: &Path, line: &Value) {
+        if !self.written.contains(&rule) {
+            self.written.push(rule);
+            let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, line);
         }
     }
 }
@@ -734,10 +855,10 @@ fn apply_rule_mode(
     input: &Value,
     cwd: &Path,
     config: &crate::hook_config::HookConfig,
-    host: Host,
-    now_unix_ms: u128,
+    log: &mut CallLog,
 ) -> Verdict {
     use crate::hook_config::RuleMode;
+    let (host, now_unix_ms) = (log.host, log.now_unix_ms);
     let line = |kind: &str| {
         json!({
             "schema_version": 1,
@@ -753,7 +874,7 @@ fn apply_rule_mode(
     match config.mode_of(rule) {
         RuleMode::Off => Verdict::Allow,
         RuleMode::Observe => {
-            let _ = crate::hooks::append_receipt_line(cwd, ENGINE_LOG, &line("would_block"));
+            log.once(rule, cwd, &line("would_block"));
             Verdict::Allow
         }
         RuleMode::Enforce => Verdict::Ask(reason.to_string()),
@@ -762,7 +883,7 @@ fn apply_rule_mode(
 
 /// `fixed_reason` is set to the guard's sentence when a guard with fixed text refuses the
 /// call; a refusal whose sentence is built at run time (commit identity, claim token, a line
-/// that commits in more than one folder) leaves it unset.
+/// that commits in more than one folder, the shared-file line-lease guide) leaves it unset.
 fn tool_preflight_deny(
     input: &Value,
     cwd: &Path,
@@ -803,7 +924,7 @@ fn tool_preflight_deny(
             return Verdict::Deny(reason.to_string());
         }
     }
-    // Stage 7 opt-in rules (B3, B9; decision 6779829826): off unless ~/.moai-cli/hook-config.toml turns
+    // Stage 7 opt-in rules (B3, B9; decision 6779829826): off unless ~/.moai/hook-config.toml turns
     // them on; a missing or broken config leaves them off.
     let opt_in = if tool == "Bash" {
         config
@@ -835,6 +956,19 @@ fn tool_preflight_deny(
             *fixed_reason = Some(reason);
             return Verdict::Deny(reason.to_string());
         }
+    }
+    // SPEC-20261202-shared-file-line-lease-guard (A8): a shared file (`shared_files` of the
+    // project profile) is written only under a live line lease of this session — by a file
+    // tool, and by a Bash git add/commit that would take the changed file, which the same
+    // judgment reads from the command text. The message names the card and the path, so it is
+    // built at run time and `fixed_reason` stays unset, as for the claim-token refusal below.
+    if let Some(message) = crate::hook_guards::shared_file_guard(
+        tool,
+        &input["tool_input"],
+        &write_dir,
+        &crate::hook_guards::session_ids(input),
+    ) {
+        return Verdict::Deny(message);
     }
     if tool != "Bash" || !crate::claim_verify::is_commit(command) {
         return Verdict::Allow;

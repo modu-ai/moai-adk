@@ -37,7 +37,7 @@ flowchart TD
 | 语言 | Rust | Go |
 | 命令 | `moai` | `moai` |
 | 版本 | `2026.11.0-rc.1`（预发布，尚未发布） | 最新发行版 `v3.1.2` |
-| 状态目录 | `.moai/`（新项目；用早期 RC 初始化的项目继续使用 `.moai-cli/`），`~/.moai/`（用户级；当 HOME 中带有本世代的标记或没有任何状态文件时使用，否则沿用早期的 `~/.moai-cli/`） | `.moai/`、`~/.moai/` |
+| 状态目录 | `.moai/`（新项目；用早期 RC 初始化的项目继续使用 `.moai-cli/`），`~/.moai/`（用户级；当其中带有 Go 世代的文件、迁移中途停止或无法使用时，拒绝写入） | `.moai/`、`~/.moai/` |
 | 宿主入口 | 在 Claude Code 中使用 `/moai <request>` | Claude Code 中的 `/moai` 命令 |
 
 两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 RC1 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两者的命令都叫 `moai`，用 `moai --version` 区分（候选版本的输出行以 `(rust)` 结尾）。
@@ -62,7 +62,7 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-目前还没有 Rust 发行版（2026-11-26 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在 Rust 版发布之前，这些地址提供的是 Go 版脚本。现在想运行 RC1，需要从源码构建 — 步骤见 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source)。脚本的行为和可用选项见 [install/README.md](install/README.md)。发行文件将支持用 GitHub artifact attestations 校验（[docs/release-attestation.md](docs/release-attestation.md)）。
+目前还没有 Rust 发行版（2026-11-26 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在 Rust 版发布之前，这些地址提供的是 Go 版脚本。现在想运行 RC1，需要从源码构建 — 步骤见 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source)。脚本的行为和可用选项见 [install/README.md](install/README.md)。发行文件将支持用 GitHub artifact attestations 校验。
 
 ## 首次运行
 
@@ -95,13 +95,13 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 ## 常见问题
 
 **RC1 和 Go 3.x 有什么区别？**
-RC1 是用 Rust 重写的版本，带有一个通用的 `moai` skill。新项目从 `.moai/` 目录开始，用早期 RC 初始化的项目保留原来的 `.moai-cli/` 目录。用户状态方面：当 HOME 下的 `.moai/` 目录带有本世代的标记，或者没有任何状态文件时，就使用这个目录；否则使用早期的 `~/.moai-cli/` 目录。普通的 RC1 命令从不写入 Go 3.x 的 `~/.moai/`，因此不会影响 Go 3.x 的环境。详见 [docs/rust-product-path.md](docs/rust-product-path.md)。
+RC1 是用 Rust 重写的版本，带有一个通用的 `moai` skill。新项目从 `.moai/` 目录开始，用早期 RC 初始化的项目保留原来的 `.moai-cli/` 目录。用户状态保存在 `~/.moai/`。当该目录带有 Go 3.x 的文件、迁移中途停止或无法使用时，需要写入该目录的普通 RC1 命令会拒绝执行且不写入任何内容，因此不会影响 Go 3.x 的环境。详见 [docs/rust-product-path.md](docs/rust-product-path.md)。
 
 **现在能用吗？**
 可以从源码构建，并阅读代码和文档。但它尚未发布，宿主端到端测试也还没有运行。日常使用的话，稳定的选择仍然是 `main` 分支上的 Go 3.x。
 
 **它会修改我主目录里的文件吗？**
-当主目录下的 `.moai` 目录带有本世代的标记，或者主目录里没有状态文件时，RC1 把用户状态保存在该目录；否则保存在早期的 `~/.moai-cli/` 目录。普通的 RC1 命令从不写入 Go 世代的 `~/.moai/`。生成或应用托管文件的命令（例如项目设置、宿主设置、hook 和 skill 复制）都分为 plan → apply 两步：plan 步骤不写入任何内容，apply 步骤没有 plan 的 digest 就拒绝执行。把 skill 安装到宿主的 skill 目录，也属于这类需要显式执行的 apply 步骤。
+RC1 把用户状态保存在 `~/.moai/`。当该目录带有 Go 世代的文件、迁移中途停止或无法使用时，需要写入该目录的普通 RC1 命令会拒绝执行且不写入任何内容。生成或应用托管文件的命令（例如项目设置、宿主设置、hook 和 skill 复制）都分为 plan → apply 两步：plan 步骤不写入任何内容，apply 步骤没有 plan 的 digest 就拒绝执行。把 skill 安装到宿主的 skill 目录，也属于这类需要显式执行的 apply 步骤。
 
 **如何参与贡献？**
 请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。你不需要遵循内部的 claim 和审计流程；外部拉取请求的这部分由维护者处理。

@@ -76,7 +76,7 @@ approval: {by: user, at: 2026-11-21, basis: "superseded by SPEC-20261120-retire-
 
 ## Result
 
-측정 환경: 이 레인 worktree(`/Users/goos/.moai/worktrees/moai-adk-111`), 디버그 빌드, 이 커밋의 부모 `fb3521bdd0c9d67793ae05b5c89a4732af92ed13` 코드 상태(이 커밋은 문서만). 각 항목에 명령과 그 실행에서 관측한 수치를 적어요.
+측정 환경: 이 레인 worktree(`~/.moai/worktrees/moai-adk-111`), 디버그 빌드, 이 커밋의 부모 `fb3521bdd0c9d67793ae05b5c89a4732af92ed13` 코드 상태(이 커밋은 문서만). 각 항목에 명령과 그 실행에서 관측한 수치를 적어요.
 
 - AC-1 RED(옛 벽시계 단언의 부하 실패 재현): 스피너 32개 병행 부하에서 옛 테스트 `a_64_kib_field_of_a_repeated_key_prefix_is_screened_quickly` 가 6회 실행 6회 실패(본체 2.39–6.31 s, 2026-11-19T06:26Z, load 평균 ~37). C-93 tier 2 감사의 관찰(부하 ~38, 3.12 s, lib 전량 중 유일 실패)과 같은 결함 — 벽시계 단언은 부하에서 깨져요.
 - AC-1 GREEN(수리, 커밋 `6350ebb75e`): 14개 키 모양 각각에 대해 (a) 같은 프로세스에서 텍스트 바이트를 한 번 도는 in-crate 선형 기준선(`black_box` 로 접기 방지)을 재고 (b) `screen` 비용이 그 기준선의 `COST_RATIO_LIMIT` 배 미만임을 단언. 같은 부하에서 통과. 벽시계 단언과 2초 한도는 테스트에서 완전히 제거됨(REQ-1).

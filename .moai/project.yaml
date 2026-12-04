@@ -17,15 +17,20 @@
     "project_kind": "existing",
     "manifests": [
       "Cargo.toml",
+      "docs-site/package.json",
+      "docs-site/tsconfig.json",
       "experiments/rc-cli/Cargo.toml"
     ],
     "languages": [
+      "javascript",
       "python",
-      "rust"
+      "rust",
+      "typescript"
     ],
     "lsp": [
       "pyright",
-      "rust-analyzer"
+      "rust-analyzer",
+      "typescript-language-server"
     ],
     "mcp_servers": [],
     "databases": [

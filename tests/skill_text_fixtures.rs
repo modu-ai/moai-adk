@@ -8,7 +8,6 @@ const AUDIT: &str = "skills/moai/workflows/audit.md";
 /// The home of the RUN copy of the web pages rules.
 const WEB_PAGES: &str = "skills/moai/references/internal/web-pages.md";
 const SYNC: &str = "skills/moai/workflows/sync.md";
-const CROSSWALK: &str = "docs/design-review/appendix/state-vocabulary-crosswalk.md";
 
 /// One entry per rule the web pages text has to fix.
 const WEB_RULES: [(&str, &str); 12] = [
@@ -207,10 +206,6 @@ fn step_3_documents_the_four_further_kinds_with_ground_and_action() {
     assert!(step.contains("never resolved by weakening the approved SPEC"));
 }
 
-#[test]
-fn the_crosswalk_names_every_further_kind() {
-    let crosswalk = read(CROSSWALK);
-    for (kind, _) in DRIFT_KINDS {
-        assert!(crosswalk.contains(&format!("`{kind}`")), "{kind}");
-    }
-}
+// `the_crosswalk_names_every_further_kind` retired with SPEC-20261202-internal-docs-private:
+// it pinned the drift-kind names as written in the private state-vocabulary crosswalk, which
+// leaves the public tree; a public-repo test may not open it.

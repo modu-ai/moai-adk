@@ -8,7 +8,7 @@
 #[derive(clap::Args)]
 pub struct Args {
     provider: String,
-    /// Import into `~/.moai-cli/vault/_shared/` (every project) instead of the project.
+    /// Import into `~/.moai/vault/_shared/` (every project) instead of the project.
     #[arg(long)]
     shared: bool,
 }

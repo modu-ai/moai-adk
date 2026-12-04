@@ -198,6 +198,8 @@ fn apply_profile(root: &TempDir, profile: &Value) -> Value {
 /// AC-2: answers become the profile's `language` through project-plan/apply only; a re-run
 /// with no answers keeps every value (plan `unchanged`, file bytes identical). The HOME here
 /// is the installed flow's: it holds the conversation value `language-set --home` recorded.
+/// C-715 fills `detected` for a profile that carries none, so the first plan's added keys
+/// are `detected` and `language`.
 #[test]
 fn setup_answers_reach_the_profile_and_rerun_keeps_them() {
     let root = project(None);
@@ -225,7 +227,7 @@ fn setup_answers_reach_the_profile_and_rerun_keeps_them() {
     assert_eq!(out["language"], expected);
     let plan = apply_profile(&root, &out["profile"]);
     assert_eq!(plan["action"], json!("update"));
-    assert_eq!(plan["delta"]["added"], json!(["language"]));
+    assert_eq!(plan["delta"]["added"], json!(["detected", "language"]));
     assert_eq!(profile_value(root.path())["language"], expected);
     let applied = fs::read(root.path().join(PROFILE)).unwrap();
 

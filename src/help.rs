@@ -53,6 +53,7 @@ pub const GROUPS: &[Group] = &[
             ("docs-sync", false),
             ("docs-stamp", false),
             ("tdd", false),
+            ("ledger-export", false),
             ("ledger-register-plan", false),
             ("ledger-register-apply", false),
             ("card-import-plan", false),
@@ -164,6 +165,7 @@ pub const GROUPS: &[Group] = &[
             ("key-remove", true),
             ("key-use", true),
             ("key-which", true),
+            ("key-list", true),
             ("key-helper", false),
             ("key-import-plan", true),
             ("key-import-apply", true),
@@ -186,6 +188,8 @@ pub const GROUPS: &[Group] = &[
             ("improve-plan", false),
             ("improve-note", false),
             ("improve-eval", false),
+            ("improve-apply", false),
+            ("improve-revert", false),
         ],
     },
     Group {
@@ -327,6 +331,8 @@ pub const GROUPS: &[Group] = &[
             ("archive-search", false),
             ("worktree-gc-plan", false),
             ("worktree-gc-apply", false),
+            ("worktree-remove-plan", false),
+            ("worktree-remove-apply", false),
             ("branch-gc-plan", false),
             ("branch-gc-apply", false),
             ("worktree-slot", false),
@@ -438,6 +444,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
             "tdd reopen --reason the-test-named-the-wrong-error --project .",
         ],
     ),
+    ("ledger-export", &["ledger-export"]),
     ("ledger-register-plan", &["ledger-register-plan .", "ledger-register-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-register-apply", &["ledger-register-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("card-import-plan", &["card-import-plan --from github --repo owner/repo .", "card-import-apply --from github --repo owner/repo --plan-digest <digest> --permission-reference <ref> ."]),
@@ -511,6 +518,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("key-remove", &["key-remove glm"]),
     ("key-use", &["key-use glm work", "key-use glm --clear"]),
     ("key-which", &["key-which glm"]),
+    ("key-list", &["key-list glm"]),
     ("key-helper", &["key-helper glm"]),
     ("key-import-plan", &["key-import-plan glm", "key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
@@ -533,6 +541,14 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         &["improve-note --kind failure --key cargo --text check-was-red ."],
     ),
     ("improve-eval", &["improve-eval ."]),
+    (
+        "improve-apply",
+        &["improve-apply --plan-digest <digest> --permission-reference <ref> --picked apply . < plan.json"],
+    ),
+    (
+        "improve-revert",
+        &["improve-revert --receipt <id> --permission-reference <ref> ."],
+    ),
     ("claim-acquire", &["claim-acquire . < request.json"]),
     ("claim-verify", &["claim-verify . < request.json"]),
     (
@@ -745,6 +761,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("hygiene-plan", &["hygiene-plan --integration-ref origin/main ."]),
     ("hygiene-apply", &["hygiene-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
     ("worktree-gc-apply", &["worktree-gc-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
+    ("worktree-remove-plan", &["worktree-remove-plan --integration-ref origin/main .", "worktree-remove-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
+    ("worktree-remove-apply", &["worktree-remove-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
     ("session", &["session --name agent-1"]),
     ("lane-env", &["lane-env --lane agent-1"]),
 ];
@@ -892,6 +910,21 @@ pub const ARG_HELP_FOR: &[(&str, &str, &str)] = &[
         "budget_ms",
         "Time budget in milliseconds; past it the remaining worktrees are `skip`",
     ),
+    (
+        "worktree-remove-apply",
+        "integration_ref",
+        "Local ref of the integration branch, e.g. `origin/v2026.11.0`; nothing is fetched",
+    ),
+    (
+        "worktree-remove-apply",
+        "recent_minutes",
+        "A change newer than this many minutes keeps a worktree",
+    ),
+    (
+        "worktree-remove-apply",
+        "budget_ms",
+        "Time budget in milliseconds; past it the remaining worktrees are `skip`",
+    ),
     ("parity-check", "template", "Template tree"),
     (
         "parity-check",
@@ -1034,6 +1067,7 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-remove", "금고에서 공급자 키 지우기"),
     ("key-use", "이 프로젝트가 쓸 이름 있는 glm 키 고르기"),
     ("key-which", "이 폴더에서 쓰일 glm 키 확인"),
+    ("key-list", "저장한 glm 키 이름과 연결 프로젝트 보기"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
     ("key-import-apply", "미리 본 옛 키 파일 가져오기"),
     (
@@ -1655,6 +1689,13 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
          `list` 는 빈 목록, 나머지는 `ledger not found` 오류와 안내를 줘요.",
     ),
     (
+        "ledger-export",
+        "원장(카드 장부)의 사건 하나를 파일 하나로 이 저장소의 숨은 참조 `refs/moai/ledger` \
+         줄기에 커밋으로 쌓아요. 이미 내보낸 사건은 다시 쓰지 않고, 줄기는 앞으로만 움직여요. \
+         비밀 모양의 단어나 집 경로·세션 id 가 섞인 사건을 만나면 아무것도 쓰지 않고 그 사건 \
+         이름을 알려요. 원장은 읽기만 하고, git 작업트리 밖에서는 거절해요.",
+    ),
+    (
         "ledger-register-plan",
         "프로젝트의 로컬 원장을 `<HOME>/.moai/projects/<project_id>/` 에 만들면 무엇이 생기는지 \
          미리 봐요. 프로젝트 id 는 프로파일의 `project_id` 예요. 이미 있는 파일은 읽기만 \
@@ -1816,6 +1857,12 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
         "여기서 `moai glm` 이 어느 출처의 키를 쓰는지(이름 있는 키면 그 이름까지), 또는 왜 \
          멈추는지 알려 줘요. 키는 절대 보이지 않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` \
          변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목이에요.",
+    ),
+    (
+        "key-list",
+        "금고에 저장한 이름 있는 glm 키의 이름과 항목 상태, 각 이름에 연결된 프로젝트 폴더를 \
+         보여 줘요. 읽을 수 없는 연결 기록은 건너뛰지 않고 알려 줘요. 키 값과 길이, 지문은 \
+         절대 보이지 않아요. glm 만 도와요.",
     ),
     (
         "key-helper",
@@ -2318,6 +2365,21 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "이 프로젝트의 연결 지우기. 키 항목은 지우지 않아요",
     ),
     ("", "plan_digest", "미리 보기의 `plan_digest`"),
+    (
+        "project-apply",
+        "confirm_home",
+        "HOME 파일을 쓰는 것을 확인해요. 막힌 답의 토큰을 받고, 목록의 파일을 사용자에게 보인 뒤에만 넣어요",
+    ),
+    (
+        "agents-apply",
+        "confirm_home",
+        "HOME 파일을 쓰는 것을 확인해요. 막힌 답의 토큰을 받고, 목록의 파일을 사용자에게 보인 뒤에만 넣어요",
+    ),
+    (
+        "agents-merge-revert",
+        "confirm_home",
+        "HOME 파일을 되돌리는 것을 확인해요. 막힌 답의 토큰을 받고, 목록의 파일을 사용자에게 보인 뒤에만 넣어요",
+    ),
     (
         "",
         "permission_reference",

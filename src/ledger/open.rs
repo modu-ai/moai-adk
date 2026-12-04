@@ -36,6 +36,18 @@ pub enum Registered {
     AlreadyExists,
 }
 
+/// One ledger event, whole: the `event` table's row. `payload` is the stored JSON text (the
+/// schema's `json_valid` check held when it was written).
+pub struct EventRow {
+    pub event_id: i64,
+    pub event_key: String,
+    pub at: i64,
+    pub actor: String,
+    pub card_id: Option<i64>,
+    pub kind: String,
+    pub payload: String,
+}
+
 /// A read-only connection to a ledger. Writes on it fail with [`LedgerError::ReadOnly`].
 pub struct ReadLedger {
     conn: Connection,
@@ -62,6 +74,30 @@ impl ReadLedger {
     /// The file's `user_version`.
     pub fn schema_version(&self) -> i64 {
         self.schema_version
+    }
+    /// Every event of the ledger, oldest first (`event_id` order), each with its full
+    /// record. A read on this read-only connection; nothing is written.
+    pub fn all_events(&self) -> Result<Vec<EventRow>, LedgerError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT event_id, event_key, at, actor, card_id, kind, payload \
+             FROM event ORDER BY event_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(EventRow {
+                event_id: r.get(0)?,
+                event_key: r.get(1)?,
+                at: r.get(2)?,
+                actor: r.get(3)?,
+                card_id: r.get(4)?,
+                kind: r.get(5)?,
+                payload: r.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 }
 

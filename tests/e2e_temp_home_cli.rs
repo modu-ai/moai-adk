@@ -1199,8 +1199,8 @@ fn unquoted(value: &str) -> String {
 }
 
 /// The routes the skill's `routes.json` has to name.
-const ROUTE_NAMES: [&str; 9] = [
-    "AUDIT", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE", "WORK",
+const ROUTE_NAMES: [&str; 10] = [
+    "AUDIT", "IMPROVE", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE", "WORK",
 ];
 
 /// The problem with a path that `routes.json` gives relative to `<skill>/references/`, if any.

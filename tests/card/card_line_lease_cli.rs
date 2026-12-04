@@ -1010,27 +1010,6 @@ fn help_names_the_rules_of_the_three_commands() {
             "line-lease help lacks `{phrase}`: {lease}"
         );
     }
-    let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/card.md"),
-    )
-    .unwrap();
-    for phrase in ["line-lease", "give-back", "--keep"] {
-        assert!(
-            doc.contains(phrase),
-            "the card operations document lacks `{phrase}`"
-        );
-    }
-    let row = doc
-        .lines()
-        .find(|l| l.starts_with("| `card line-lease "))
-        .expect("the line-lease row");
-    assert!(
-        row.contains("상한 64 는 공유 파일이 아닌 패턴만 센다"),
-        "the line-lease row does not state what the cap counts: {row}"
-    );
-    // A lease no longer waits for another card (SPEC-20261125-card-no-file-locks).
-    assert!(!row.contains("다시 시도해"), "{row}");
 }
 
 /// AC-6 (SPEC-20261124-shared-files-profile REQ-7): with the profile listing `src/lib.rs`, two

@@ -1358,24 +1358,13 @@ fn worktree_place_texts_audit_probe_advice() {
     );
 }
 
-#[test]
-fn worktree_place_texts_product_path_document() {
-    assert_phrases_gone(
-        "docs/rust-product-path.md",
-        &["The default path is `<HOME>/.moai/worktrees/<project>-<issue>-<logical_key>`"],
-    );
-}
+// `worktree_place_texts_product_path_document` retired with SPEC-20261202-internal-docs-private
+// for the same reason: it asserted a gone-phrase in the private `docs/rust-product-path.md`.
 
-#[test]
-fn worktree_place_texts_move_plan_appendix() {
-    assert_phrases_gone(
-        "docs/design-review/appendix/operations/worktree_move_plan.md",
-        &[
-            "`--root` 가 없으면 `<HOME>/.moai/worktrees` 다",
-            "`home` — 이미 루트 안",
-        ],
-    );
-}
+// `worktree_place_texts_move_plan_appendix` retired with SPEC-20261202-internal-docs-private:
+// it asserted gone-phrases in `docs/design-review/appendix/operations/worktree_move_plan.md`,
+// which leaves the public tree — a public-repo test may not open it, and a tree without the
+// file trivially holds none of the phrases.
 
 #[test]
 fn worktree_place_texts_source_manifest() {

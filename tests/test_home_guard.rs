@@ -126,10 +126,20 @@ fn a_test_that_touches_nothing_passes_under_a_guarded_home() {
     );
 }
 
+/// A folder walk that lists every folder but opens no file leaves no hit: the access time of
+/// the wrapper's own folders is not a read, so an outside folder walker cannot fail a test.
+#[test]
+fn a_folder_walk_that_reads_no_file_passes() {
+    let g = Guard::new();
+    let out = g.run(Some("enforce"), None, r#"ls -AR "$HOME" > /dev/null"#);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("HOME-GUARD:"), "{}", stderr(&out));
+}
+
 #[test]
 fn every_decoy_starts_with_an_access_time_before_2001() {
     let g = Guard::new();
-    // observe mode: the find of the probe reads folders, which enforce would count as a touch.
+    // observe mode: the probe walks folders and stats files, so it never runs under enforce.
     let out = g.run(
         Some("observe"),
         None,
@@ -1272,9 +1282,11 @@ fn the_detail_lines_hold_relative_paths_and_no_argument() {
         .filter_map(|l| field(l, "path"))
         .collect();
     let decoy = decoy_rel();
-    for want in [".", STATE, decoy.as_str()] {
-        assert!(paths.contains(&want), "{want} is missing in {paths:?}");
-    }
+    // The hit list holds the decoy file only: folder atimes stopped counting.
+    assert!(
+        paths.contains(&decoy.as_str()),
+        "{decoy} is missing in {paths:?}"
+    );
     assert!(paths.iter().all(|p| !p.starts_with('/')), "{paths:?}");
 }
 

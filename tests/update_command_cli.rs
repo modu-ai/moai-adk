@@ -805,11 +805,9 @@ fn in_a_terminal_nothing_to_write_asks_nothing() {
     let before = state(&f.home);
     let text = run_in_terminal_unanswered(&a, &f.home);
     assert!(!text.contains("[y/N]"), "{text}");
-    // #2894 U1: the blocked screen instead of the preview envelope.
-    assert!(
-        text.contains("Nothing left to apply — the rest is up to date"),
-        "{text}"
-    );
+    // #2894 U1: the blocked screen instead of the preview envelope. SPEC-20261203-update-screen-
+    // cleanup D-4 revised the closing wording this screen ends with.
+    assert!(text.contains("Nothing was applied in this run."), "{text}");
     assert_eq!(state(&f.home), before);
 }
 

@@ -8,8 +8,7 @@
 //! write included) through the crate-internal `agents_apply_amended` hook, so the
 //! generation state joins the one manifest publish (#2114). `src/agents.rs` is 01-B
 //! #1989's; its public API and behavior are unchanged; the
-//! generation-specific files — portable project workflows under
-//! `.moai-cli/workflows/<id>/`, native role files `.claude/agents/moai/<role>.md`, and skill
+//! generation-specific files — native role files `.claude/agents/moai/<role>.md`, and skill
 //! projections and project skills `.claude/skills/moai-<id>/SKILL.md` — are planned and published in
 //! this module through the public
 //! 01-B apply engine (`decide`, `publish_exclusive`/`publish_replace`,
@@ -476,26 +475,6 @@ fn source_reviewed(root: &Path, source_url: &str) -> Result<Option<(String, Stri
 /// The hosts a generation writes for. A request or a manifest entry of a retired host is left out.
 pub const HOSTS: [&str; 1] = ["claude"];
 
-fn render_workflow_skill(workflow_id: &str, language: &str) -> String {
-    if language == "ko" {
-        format!("# {id} 워크플로\n\n이 프로젝트 전용 워크플로입니다. 절차와 판단 기준은 `references/workflow.md`에 정리합니다.\n",
-            id = workflow_id)
-    } else {
-        format!("# {id} workflow\n\nA project-specific workflow. Procedures and judgment notes live in `references/workflow.md`.\n",
-            id = workflow_id)
-    }
-}
-
-fn render_workflow_reference(workflow_id: &str, language: &str) -> String {
-    if language == "ko" {
-        format!("# {id} 절차\n\n1. 대상과 범위를 확인한다.\n2. 검증 가능한 완료 조건을 먼저 정의한다.\n3. 결과와 증거를 기록한다.\n",
-            id = workflow_id)
-    } else {
-        format!("# {id} procedure\n\n1. Confirm the target and scope.\n2. Define a verifiable done condition first.\n3. Record the result and the evidence.\n",
-            id = workflow_id)
-    }
-}
-
 fn render_claude_role(role: &NativeRole) -> String {
     let tools = if role.tools.is_empty() {
         String::new()
@@ -869,15 +848,6 @@ fn normalize_workflow_reference(raw: &str) -> String {
     format!("{}/", raw.trim_end_matches('/'))
 }
 
-/// The canonical `workflow_reference` names a directory this request's own apply writes:
-/// `.moai-cli/workflows/` or `.moai-cli/workflows/<workflow_id>/` (#2274, REQ-1). Only then
-/// may the agents plan skip its "directory exists" check; any other reference keeps it.
-fn reference_is_own_output(root: &Path, request: &GenerationRequest) -> bool {
-    let base = format!("{}/workflows/", crate::state_root::dir(root));
-    request.workflow_reference == base
-        || request.workflow_reference == format!("{base}{}/", request.workflow_id)
-}
-
 pub fn generation_plan(root: &Path, request: GenerationRequest) -> Result<GenerationPlan> {
     generation_plan_in(&HOSTS, root, request)
 }
@@ -915,15 +885,11 @@ fn plan_filtered(
         local_file: request.local_file.clone(),
         picks: request.picks.clone(),
     };
-    let agents = agents_plan_for(
-        &root,
-        agents_request.clone(),
-        reference_is_own_output(&root, &request),
-    )?;
+    let agents = agents_plan_for(&root, agents_request.clone())?;
     let manifest = manifest_value(&root)?;
     // The pick `harness-only` (SPEC-20261120-project-harness-research revision 2) asks for the
-    // requested project agents and skills alone: the files of the agents engine, the workflow
-    // files and the removal of skills the request does not name are all left out of the plan.
+    // requested project agents and skills alone: the files of the agents engine and the removal
+    // of skills the request does not name are all left out of the plan.
     // The engine still gets the pick and plans each of its files as `skip`, so the apply leaves
     // their bytes alone; only its manifest line is kept here.
     let harness_only = is_harness_only(&request);
@@ -945,50 +911,6 @@ fn plan_filtered(
     } else {
         agents.host_notes.clone()
     };
-
-    // Portable workflow (REQ-03C-01: one workflow per request).
-    let workflow_rel = crate::state_root::rel(
-        &root,
-        &format!("workflows/{}/SKILL.md", request.workflow_id),
-    );
-    let workflow_ref_rel = crate::state_root::rel(
-        &root,
-        &format!("workflows/{}/references/workflow.md", request.workflow_id),
-    );
-    let rendered_skill = render_workflow_skill(&request.workflow_id, &request.language);
-    let rendered_ref = render_workflow_reference(&request.workflow_id, &request.language);
-    for (rel, rendered) in [
-        (&workflow_rel, rendered_skill),
-        (&workflow_ref_rel, rendered_ref),
-    ]
-    .into_iter()
-    .filter(|_| !harness_only)
-    {
-        let current = fs::read(root.join(rel)).ok();
-        let baseline = generation_baseline(&manifest, rel);
-        let rendered_digest = digest(rendered.as_bytes());
-        let action = three_way_action(
-            baseline.as_deref(),
-            current.as_deref().map(digest).as_deref(),
-            &rendered_digest,
-        );
-        let action = if action == "merge" && is_create(current.as_ref()) {
-            "create"
-        } else {
-            action
-        };
-        files.push(GenerationFilePlan {
-            path: rel.into(),
-            action: action.into(),
-            tracked_by_default: true,
-            expected_sha256: current.as_deref().map(digest),
-            baseline_sha256: baseline,
-            rendered_sha256: Some(rendered_digest),
-            source_refs: Vec::new(),
-            kind: Some(format!("generation:workflow:{}", request.workflow_id)),
-            detail: None,
-        });
-    }
 
     // Native roles (REQ-03C-05/06): nothing under .claude/agents/ is planned when the request
     // lists no roles.
@@ -1478,18 +1400,6 @@ fn plan_filtered(
 /// Recovers the rendered text for one generation file from the plan request.
 fn rendered_text_for(root: &Path, p: &GenerationPlan, f: &GenerationFilePlan) -> Result<String> {
     let kind = f.kind.as_deref().unwrap_or("");
-    if let Some(_id) = kind.strip_prefix("generation:workflow:") {
-        if f.path.ends_with("SKILL.md") {
-            return Ok(render_workflow_skill(
-                &p.request.workflow_id,
-                &p.request.language,
-            ));
-        }
-        return Ok(render_workflow_reference(
-            &p.request.workflow_id,
-            &p.request.language,
-        ));
-    }
     if let Some(rest) = kind.strip_prefix("generation:native-role:") {
         let Some((host, role_id)) = rest.split_once(':') else {
             return Err("unknown planned path".into());
@@ -1820,8 +1730,7 @@ pub fn generation_apply_in(
         local_file: p.request.local_file.clone(),
         picks: p.request.picks.clone(),
     };
-    let own_output = reference_is_own_output(&root, &p.request);
-    let agents_plan: AgentsPlan = agents_plan_for(&root, agents_request.clone(), own_output)?;
+    let agents_plan: AgentsPlan = agents_plan_for(&root, agents_request.clone())?;
     // 2 and 3 run inside the agents hook, after the agents files and before the one
     //    manifest publish (#2114): a failure here leaves the previous manifest intact.
     let request_id = new_request_id("generation.apply", &p.plan_digest);
@@ -1957,7 +1866,6 @@ pub fn generation_apply_in(
         agents_plan.clone(),
         &agents_plan.plan_digest,
         permission,
-        own_output,
         &mut hook,
     )?;
     receipt.status = "complete".into();

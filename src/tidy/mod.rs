@@ -155,6 +155,9 @@ pub fn run_plan(home: &Path, opts: &Options) -> Result<Value, String> {
         "memory_index": memory_rows,
         "writes": false,
     });
+    // SPEC-20261204-update-progress-tidy REQ-4: a plan whose scan stopped at its limit is
+    // marked partial beside the items, never passed off as a complete result.
+    out["partial"] = json!(scan.partial);
     if let Some(text) = tidy_text {
         out["memory_tidy"] = text;
     }

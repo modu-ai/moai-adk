@@ -1,11 +1,11 @@
-//! generation-plan targeting its own workflow location (Issue #2274). New-file discipline:
-//! existing fixtures and goldens stay untouched.
+//! generation-plan targeting its own workflow location (Issue #2274, as reworked by
+//! C-709 on 2026-12-03). New-file discipline: existing fixtures and goldens stay untouched.
 //!
-//! An ordinary project has no `skills/moai/workflows/`. Generation writes
-//! `<state folder>/workflows/<id>/` itself (`.moai/` for a project created from nothing,
-//! #2696 C2b; the earlier `.moai-cli/` otherwise), so naming that as the `workflow_reference` must work
-//! from an empty project (REQ-1), while a direct `agents-plan` with a reference that does not
-//! exist is still refused (REQ-2).
+//! An ordinary project has no `skills/moai/workflows/`. Generation no longer writes
+//! `<state folder>/workflows/<id>/` (the stub generation ended), so naming that as the
+//! `workflow_reference` works from an empty project and creates nothing there, and a
+//! plan — a direct `agents-plan` included — passes while the reference directory does
+//! not exist. The recorded manifest still carries the reference as given.
 
 mod common;
 use serde_json::{json, Value};
@@ -117,19 +117,24 @@ fn recorded_reference(project: &Path) -> String {
     v["workflow_reference"].as_str().unwrap().to_string()
 }
 
-/// AC-1: empty project → project → generation → agents, every step exit 0, and the recorded
-/// reference is the generated `.moai/workflows/review-flow/`.
+/// AC-1: empty project → project → generation → agents, every step exit 0. Generation
+/// accepts its own recorded workflow location from an empty project and creates nothing
+/// there: no `workflows/` directory exists after the apply, and the agents plan passes
+/// without the directory (the existence check ended with the stub, C-709).
 #[test]
-fn an_empty_project_generates_into_its_own_workflow_location() {
+fn a_generation_into_its_own_workflow_location_creates_no_directory() {
     let f = fixture();
     assert!(!f.project.join("skills").exists());
     plan_apply(&f, "project", &profile());
     let reference = ".moai/workflows/review-flow/";
     assert!(!f.project.join(reference).exists(), "not there before");
     plan_apply(&f, "generation", &generation(reference));
-    assert!(f.project.join(reference).join("SKILL.md").is_file());
+    assert!(
+        !f.project.join(reference).exists(),
+        "no workflows directory is created"
+    );
     assert_eq!(recorded_reference(&f.project), reference);
-    // agents-plan on its own now finds the generated directory.
+    // agents-plan on its own passes without the generated directory.
     plan_apply(&f, "agents", &agents(reference));
     assert!(f.project.join("CLAUDE.md").is_file());
     assert!(!f.project.join("AGENTS.md").exists());
@@ -139,8 +144,8 @@ fn an_empty_project_generates_into_its_own_workflow_location() {
     );
 }
 
-/// The parent location `.moai/workflows/` is generation's output too, with or without
-/// the trailing slash.
+/// The parent location `.moai/workflows/` is generation's own location too, with or without
+/// the trailing slash: it is accepted and recorded as given, normalized to one slash.
 #[test]
 fn the_workflows_parent_is_also_generations_own_location() {
     for reference in [".moai/workflows/", ".moai/workflows"] {
@@ -149,13 +154,18 @@ fn the_workflows_parent_is_also_generations_own_location() {
         plan_apply(&f, "generation", &generation(reference));
         let parent = format!("{}/workflows/", moai_cli::state_root::dir(&f.project));
         assert_eq!(recorded_reference(&f.project), parent, "{reference}");
+        assert!(
+            !f.project.join(&parent).exists(),
+            "no workflows directory is created: {reference}"
+        );
     }
 }
 
-/// AC-2 (REQ-2): a direct agents-plan, and a generation-plan naming any other missing
-/// directory, are still refused before anything is written.
+/// A plan passes while the `workflow_reference` directory does not exist — a direct
+/// `agents-plan` on any spelling, and a `generation-plan` naming another id or another
+/// tree. Planning still writes nothing.
 #[test]
-fn a_missing_reference_is_still_refused_outside_generations_own_location() {
+fn a_plan_passes_without_the_workflow_reference_directory() {
     let f = fixture();
     plan_apply(&f, "project", &profile());
     for reference in [
@@ -164,30 +174,22 @@ fn a_missing_reference_is_still_refused_outside_generations_own_location() {
         "skills/moai/workflows/",
     ] {
         let (ok, v) = cli(&f, &["agents-plan", p(&f)], &agents(reference));
-        assert!(!ok, "{reference}: {v}");
-        assert_eq!(v["error"]["kind"], json!("not_found"), "{reference}: {v}");
-        assert!(
-            v["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("workflow reference directory missing"),
-            "{v}"
-        );
+        assert!(ok, "{reference}: {v}");
     }
-    // A generation reference that is not its own output (another id, another tree) keeps the check.
+    // A generation reference that is not its own output (another id, another tree)
+    // plans the same way.
     for reference in [".moai/workflows/other-flow/", "docs/workflows/"] {
         let (ok, v) = cli(&f, &["generation-plan", p(&f)], &generation(reference));
-        assert!(!ok, "{reference}: {v}");
-        assert_eq!(v["error"]["kind"], json!("not_found"), "{reference}: {v}");
+        assert!(ok, "{reference}: {v}");
     }
     assert!(!f.project.join("CLAUDE.md").exists());
     assert!(!f.project.join(".moai/workflows").exists());
 }
 
-/// REQ-3: with generation's own location (the exception applies), the managed-marker
-/// refusal still holds; a reference escaping the project is refused as before.
+/// REQ-3: the refusals that never belonged to the reference directory still hold: the
+/// managed-marker refusal, and a reference escaping the project.
 #[test]
-fn the_exception_keeps_the_other_refusals() {
+fn the_other_refusals_hold_without_the_reference_check() {
     let f = fixture();
     // A profile carrying marker syntax, written directly as the 03-C fixtures do.
     let mut marked = profile();

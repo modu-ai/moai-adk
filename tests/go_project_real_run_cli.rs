@@ -459,12 +459,19 @@ fn the_hook_counterpart_agrees_with_the_hooks_step_when_everything_moves() {
     );
     let hooks = hooks_step_after(&fx, &plan);
     // S-CYCLE (OQ2 H1): the Go settings moved into the backup with their hook entries, so the
-    // step has no Go hook to replace (`go-hooks-apply` is not offered) but offers the MoAI hook
-    // set through the ordinary `hooks-apply --host claude`; the Go scripts themselves still
-    // have no counterpart.
-    assert_eq!(hooks["state"], json!("ready"), "{hooks}");
-    assert_eq!(hooks["apply"]["argv"][1], json!("hooks-apply"), "{hooks}");
-    assert_eq!(hooks["apply"]["argv"][4], json!("claude"), "{hooks}");
+    // step has no Go hook to replace (`go-hooks-apply` is not offered). Since C-707 the first
+    // launch itself installs the MoAI hook set, and the move carried it into the new settings:
+    // the step reads the set as current and offers nothing (the Go scripts themselves still
+    // have no counterpart).
+    assert_eq!(hooks["state"], json!("unchanged"), "{hooks}");
+    assert!(
+        hooks["reason"]
+            .as_str()
+            .unwrap()
+            .contains("the MoAI hook set is current"),
+        "{hooks}"
+    );
+    assert_eq!(hooks["apply"], json!(null), "{hooks}");
 }
 
 /// The kept direction: scripts move, the settings stay with their Go entries, and the step

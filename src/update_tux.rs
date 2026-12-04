@@ -167,8 +167,7 @@ enum W {
     HostBackup,
     ToAdopt,
     Adopted,
-    NothingLeft,
-    StillOpen,
+    Held,
     ModelSaved,
     ModelLeft,
     ModelDeclined,
@@ -703,18 +702,11 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "adopted"
             }
         }
-        NothingLeft => {
+        Held => {
             if ko {
-                "적용할 것이 더 없어요 — 나머지는 최신이에요"
+                "보류"
             } else {
-                "Nothing left to apply — the rest is up to date"
-            }
-        }
-        StillOpen => {
-            if ko {
-                "아직 열린 줄"
-            } else {
-                "Still open"
+                "held"
             }
         }
         ModelSaved => {
@@ -1143,6 +1135,24 @@ fn extra_applied_rows(v: &Value, lang: Lang) -> (Vec<Row>, usize, bool) {
     (rows, total, bad)
 }
 
+/// The next action a routing or agents conflict row shows (REQ-4, D-5): the apply command when
+/// the host carries a conflict-replace flag, else the manual guidance. conflict-replace stays
+/// host-config only: routing and agents carry no flag today, so their rows name the manual
+/// guidance.
+fn conflict_next_text(lang: Lang, host: &Value, digest: &str) -> String {
+    if let Some(flag) = host["conflict_replace"]["apply_flag"]
+        .as_str()
+        .filter(|f| !f.is_empty())
+    {
+        return format!("moai update --confirm {digest} {flag}");
+    }
+    if lang == Lang::Ko {
+        "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요".to_string()
+    } else {
+        "to resolve, compare yours with the new file and keep one".to_string()
+    }
+}
+
 /// The `검사` rows of a preview, one per layer (skills per host).
 fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
     let mut rows = Vec::new();
@@ -1207,7 +1217,33 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
             names.push(format!("{name} {}", files.len()));
         }
         let (mut m, text) = tally_text(lang, all);
-        let mut text = format!("{} — {text}", names.join(" · "));
+        // REQ-5: an open agents row is listed under the closing wording, which carries no em
+        // dash, so the separator is the middle dot here too.
+        let mut text = format!("{} · {text}", names.join(" · "));
+        // REQ-4: each conflicting agents file is named on the row with its next action.
+        let digest = v["plan_digest"].as_str().unwrap_or("");
+        let conflicts: Vec<String> = hosts
+            .iter()
+            .filter(|h| h["preflight"].as_str() == Some("ok"))
+            .flat_map(|h| {
+                h["files"]
+                    .as_array()
+                    .map_or(&[][..], |a| a)
+                    .iter()
+                    .filter(|f| f["action"].as_str() == Some("conflict"))
+                    .map(|f| {
+                        format!(
+                            "{} {}: {}",
+                            f["file"].as_str().unwrap_or(""),
+                            w(lang, W::Conflict),
+                            conflict_next_text(lang, h, digest)
+                        )
+                    })
+            })
+            .collect();
+        if !conflicts.is_empty() {
+            text = format!("{text} · {}", conflicts.join(" · "));
+        }
         if !blocked.is_empty() {
             m = Mark::Error;
             text = format!("{text} · {}", blocked.join(" · "));
@@ -1232,6 +1268,9 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
             "create" | "append" => (Mark::Update, w(lang, W::New)),
             "merge" | "update" => (Mark::Update, w(lang, W::ToUpdate)),
             "conflict" => (Mark::Warn, w(lang, W::Conflict)),
+            // A file held out of this run (the routing file is a conflict, so the flow file
+            // waits) shows its held state, never a linked mark or a plain skipped word (D-3).
+            "held" => (Mark::Warn, w(lang, W::Held)),
             _ => (Mark::Warn, w(lang, W::Skipped)),
         }
     };
@@ -1270,18 +1309,25 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
         let mut folded = false;
         let (m, word) = match action.as_str() {
             // A link to the file moai keeps in the default folder: no second copy is written. It
-            // is that folder's entry with a note when that entry is `Ok`, else it shows the
-            // default entry's mark and word.
+            // is that folder's entry with a note when that entry is `Ok`, it folds away with that
+            // entry when it is `Ok` or in conflict (D-2: one file in conflict is one row), and it
+            // shows that entry's state otherwise (a held file shows held, D-3).
             "linked" => match default_row_of(h) {
                 Some(i) => {
                     let s = state(&action_of(routing_hosts[i]));
-                    folded = s.0 == Mark::Ok;
+                    folded = s.0 == Mark::Ok || action_of(routing_hosts[i]) == "conflict";
                     s
                 }
                 None => (Mark::Ok, w(lang, W::LinkedFile)),
             },
             // A folder with its own `rules` folder: a warning with the row's reason and next step.
             "not_linked" => (Mark::Warn, w(lang, W::NotLinked)),
+            // D-2: the conversion keeps a consumed copy's conflict on the profile's row; one that
+            // names the same file as an earlier default row folds into that one conflict row.
+            "conflict" if default_row_of(h).is_some_and(|i| i != idx) => {
+                folded = true;
+                (Mark::Warn, w(lang, W::Conflict))
+            }
             other => state(other),
         };
         worst = worst.max(m);
@@ -1295,6 +1341,17 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
             // Shown on the default entry.
         } else if noted[idx] {
             parts.push(format!("{file} {word} {}", w(lang, W::LinkedNote)));
+        } else if action == "conflict" {
+            // REQ-4: the row names the conflicting file's path and the next action that
+            // resolves it, not only the mark word.
+            let path = h["section"]["path"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .unwrap_or(file.as_str());
+            parts.push(format!(
+                "{path} {word}: {}",
+                conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""))
+            ));
         } else {
             parts.push(format!("{file} {word}"));
         }
@@ -1981,13 +2038,24 @@ impl Out<'_> {
             self.buf.push_str(&line);
         }
     }
-    /// SPEC-20261125-update-screen-facts REQ-5: nothing is left to apply, the rest is up to date,
-    /// and these rows are still open.
+    /// SPEC-20261125-update-screen-facts REQ-5, revised by SPEC-20261203-update-screen-cleanup
+    /// (REQ-5, D-4): the wording says nothing was applied this run, counts the rows that still
+    /// need a person and ends where their list begins; the list is the open rows themselves,
+    /// drawn right below. The wording carries no em dash.
     fn nothing_left(&mut self, mark: Mark, open: &[String]) {
         let lang = self.lang();
-        self.status(mark, w(lang, W::NothingLeft));
-        let line = format!("{}: {}", w(lang, W::StillOpen), open.join(" · "));
-        self.muted(&line);
+        let n = open.len();
+        let wording = if lang == Lang::Ko {
+            format!(
+                "이번 실행에서 적용할 것은 없어요. {}는 직접 처리해야 해요:",
+                count(lang, n)
+            )
+        } else if n == 1 {
+            "Nothing was applied in this run. 1 row needs you:".to_string()
+        } else {
+            format!("Nothing was applied in this run. {n} rows need you:")
+        };
+        self.status(mark, &wording);
     }
     /// REQ-2: one line for how the model step ended. A report that asked nothing (`ok`) has none.
     fn models_done(&mut self, v: &Value) {

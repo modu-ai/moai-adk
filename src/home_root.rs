@@ -74,6 +74,12 @@ pub fn adopt_new(home: &Path, created_by: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Both HOME state folders under `home`, this generation's and the earlier one, for a judgement
+/// that must see both. Writes nothing and makes no file-system call.
+pub(crate) fn both_state_dirs(home: &Path) -> [PathBuf; 2] {
+    [MOAI_DIR, crate::HOME_STATE_DIR].map(|name| home.join(name))
+}
+
 /// A folder name that is a HOME state root of either name (walks that look for the root).
 pub fn is_state_dir_name(name: &std::ffi::OsStr) -> bool {
     name == crate::HOME_STATE_DIR || name == MOAI_DIR
@@ -97,6 +103,17 @@ mod tests {
             crate::HOME_STATE_DIR
         )));
         assert!(!is_state_dir_name(std::ffi::OsStr::new(".moai-backup")));
+    }
+
+    #[test]
+    fn both_state_folders_are_answered_and_nothing_is_made() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        assert_eq!(
+            both_state_dirs(h),
+            [h.join(".moai"), h.join(crate::HOME_STATE_DIR)]
+        );
+        assert_eq!(fs::read_dir(h).unwrap().count(), 0, "nothing is made");
     }
 
     #[test]

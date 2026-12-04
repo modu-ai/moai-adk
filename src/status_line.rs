@@ -127,13 +127,13 @@ pub enum Reach {
 }
 
 /// Probes `moai statusline --help` on the `moai` the version probe resolved (`moai["path"]`,
-/// outside the project). HOME is the one variable the child gets, as for the version probe.
-pub fn reach(moai: &Value, home: Option<&Path>) -> Reach {
+/// outside the project). The child gets a `HOME` of its own, as for the version probe, never `home`
+/// (the argument is kept for the callers).
+pub fn reach(moai: &Value, _home: Option<&Path>) -> Reach {
     let Some(path) = moai["path"].as_str() else {
         return Reach::Unprobed;
     };
-    let extra: Vec<(&str, &Path)> = home.map(|h| ("HOME", h)).into_iter().collect();
-    match crate::install::probe_args_env(Path::new(path), &[SUBCOMMAND, "--help"], &extra) {
+    match crate::install::probe_args_env(Path::new(path), &[SUBCOMMAND, "--help"]) {
         None => Reach::Unprobed,
         Some(line) if line == RUST_HELP_LINE => Reach::Rust,
         Some(_) => Reach::RoutedElsewhere,

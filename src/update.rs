@@ -16,7 +16,7 @@
 //! `unchanged` where the bytes already match — never as a silent overwrite.
 //!
 //! Host receipts live beside the 04-A install receipt:
-//! `~/.moai-cli/installations/<install_id>/hosts/moai/<host>.json`. The `install_id` is the
+//! `~/.moai/installations/<install_id>/hosts/moai/<host>.json`. The `install_id` is the
 //! 04-A derivation, obtained through the public `install::plan_receipt` so this module
 //! does not modify 04-A. Host config keys (Claude `settings.json`)
 //! are out of scope (P04 HOLD — the REQs name projections only). Projections are
@@ -604,7 +604,8 @@ pub(crate) fn test_corrupt_first_file(point: &str, dir: &Path, files: &[BackupFi
     let _ = (point, dir, files);
 }
 
-/// Refuses a symlink in any existing component between `~/.moai-cli` and `dir`.
+/// Refuses a symlink in any existing component from `dir` up to the first folder with a state
+/// folder name ([`crate::home_root::is_state_dir_name`]), that folder included.
 pub(crate) fn refuse_state_symlinks(dir: &Path, what: &str) -> Result<()> {
     let mut cursor = dir;
     loop {
@@ -629,7 +630,7 @@ pub(crate) fn refuse_state_symlinks(dir: &Path, what: &str) -> Result<()> {
 /// The guard before an update writes a backup: no link on the way to the backup folder, and none
 /// on the way to the HOME's state folder either. The state folder holds the receipts the same
 /// update writes next; the backup used to sit under it, so its guard covered both, and a link at
-/// `~/.moai-cli` now needs its own check (the audit of the symlink refusal, B1).
+/// `~/.moai` now needs its own check (the audit of the symlink refusal, B1).
 pub(crate) fn refuse_backup_roots(home: &Path, backups: &Path) -> Result<()> {
     refuse_state_symlinks(backups, "backup")?;
     refuse_state_symlinks(&crate::home_root::path(home), "state")
@@ -691,6 +692,11 @@ pub struct HostReceipt {
     pub plan_digest: String,
     pub package_digest: String,
     pub package_version: String,
+    /// The commit this build came from (SPEC-20261203-build-commit-metadata REQ-5): the
+    /// same string `--version` shows. `None` for a build that could not name one. `default`
+    /// keeps receipts written before the field readable.
+    #[serde(default)]
+    pub build_commit: Option<String>,
     /// The previous receipt's `package_version` — the version this apply replaces
     /// (REQ-04C-06 recovery input, #2089). Absent on a first apply. `default` keeps
     /// pre-#2089 receipts readable.
@@ -738,7 +744,7 @@ pub(crate) fn host_receipt_path(
         .join("hosts")
         .join(SKILL_DIR);
     if create {
-        // Refuse a symlink in any component below ~/.moai-cli before creating.
+        // Refuse a symlink in any component below ~/.moai before creating.
         let mut cursor = dir.as_path();
         let mut parts: Vec<PathBuf> = Vec::new();
         while let Some(parent) = cursor.parent() {
@@ -797,7 +803,7 @@ pub(crate) fn save_host_receipt(
 /// REQ-04C-03 (#2089): preserve every file this host will overwrite as a known-good
 /// copy BEFORE the apply transaction starts (the pending receipt included) — a copy
 /// failure starts nothing for the host. Copies live at
-/// `~/.moai-cli/installations/<id>/hosts/moai/<host>/known-good/<hex>`, where `<hex>` is the
+/// `~/.moai/installations/<id>/hosts/moai/<host>/known-good/<hex>`, where `<hex>` is the
 /// bare-hex sha256 of the exact before bytes — a filename-valid form like `install_id`;
 /// the receipt's `before_sha256` carries the same digest with its `sha256:` prefix, so
 /// recovery derives the path by stripping that prefix. `create` actions have no before
@@ -830,7 +836,7 @@ fn known_good_copies(
             .join(SKILL_DIR)
             .join(host)
             .join("known-good");
-        // Refuse a symlink in any component below ~/.moai-cli before creating (same
+        // Refuse a symlink in any component below ~/.moai before creating (same
         // hygiene as the receipt path).
         let mut cursor = dir.as_path();
         let mut parts: Vec<PathBuf> = Vec::new();
@@ -940,6 +946,7 @@ fn record_version_only(
             plan_digest: plan_digest.to_string(),
             package_digest: package_digest.to_string(),
             package_version: target_version.to_string(),
+            build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
             version_before: Some(previous.package_version.clone()),
             top_skills_existed_before: fs::symlink_metadata(skills_parent(home, host)?).is_ok(),
             status: "committed".into(),
@@ -1192,7 +1199,7 @@ pub(crate) struct ReceiptSource {
 }
 
 /// The decided layout installs every build in its own folder,
-/// `<home>/.moai-cli/versions/<version>/bin/<exe>` (decisions L165), and `install_id` is
+/// `<home>/.moai/versions/<version>/bin/<exe>` (decisions L165), and `install_id` is
 /// derived from that path, so each upgrade starts a new installation id. Returns the
 /// `versions` directory and this build's folder name when the canonical executable sits
 /// exactly there (compared by path components); `None` for any other location. The state folder
@@ -2108,12 +2115,17 @@ fn user_layer_plan_in(
     // write: notices only, read-only and outside every digest (install-checks SPEC).
     let mut notices = crate::home_style::notices(&style, &cwd);
     notices.extend(claude_folders_notice(home, &style));
-    let hooks = crate::update_hooks::plan(home, &cwd, process_home)?;
+    let hooks = {
+        crate::progress::note_msg(crate::ui_text::Msg::UpdateHooks, &[]);
+        crate::update_hooks::plan(home, &cwd, process_home)?
+    };
     let keys = crate::update_keys::plan(home)?;
     let home_layer = crate::update_home::plan(home)?;
     let switch_layer = switch::plan(home)?;
-    let git_hooks_layer =
-        crate::git_hooks::update::plan_with_guard(home, &cwd, guard_answer(&cwd))?;
+    let git_hooks_layer = {
+        crate::progress::note_msg(crate::ui_text::Msg::UpdateGitHooks, &[]);
+        crate::git_hooks::update::plan_with_guard(home, &cwd, guard_answer(&cwd))?
+    };
     // SPEC-20261126-guard-record-repoint REQ-9: one notice while the guard record is stale,
     // read-only and built after every digest, so it changes no digest and no token.
     notices.extend(repoint_notice(&cwd));
@@ -2642,15 +2654,20 @@ fn update_command_core(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
+    // SPEC-20261204-update-progress-tidy REQ-1: the first progress line, before the preview
+    // computation begins; one line follows per stage as it begins.
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateChecking, &[]);
     let tidy_pick = crate::update_tidy::pick(
         confirm_tidy,
         tidy_pick,
         confirm_cleanup.is_some() || confirm_home.is_some(),
     )?;
     const PERMISSION: &str = "moai-cli update confirmation";
+    crate::progress::note_msg(crate::ui_text::Msg::UpdatePackage, &[]);
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
     let staged = stage_package(&package)?;
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateLayer, &[]);
     let layer = user_layer_plan_in(
         home,
         &package,
@@ -2698,6 +2715,7 @@ fn update_command_core(
         crate::update_tidy::check(home, pick)?;
     }
     // Only a run that can still end as a preview walks the home state folder for the tidy plan.
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateTidyScan, &[]);
     let tidy = confirm
         .is_none()
         .then(|| crate::update_tidy::preview(home))
@@ -2719,12 +2737,16 @@ fn update_command_core(
             "hooks": layer.hooks.to_json(),
             "skipped": layer.skipped,
             "notices": layer.notices,
-            "confirm_with": format!(
+        });
+        // SPEC-20261204-update-progress-tidy REQ-6: a preview with nothing to apply asks for
+        // no confirmation, so it carries no `confirm_with`.
+        if writes {
+            out["confirm_with"] = json!(format!(
                 "moai update {}--confirm {}",
                 if allow_older { "--allow-older " } else { "" },
                 layer.plan_digest
-            ),
-        });
+            ));
+        }
         // SPEC-20261125-update-installed-from-link: only a HOME whose execution link names a
         // version folder shows `installed_version`; it sits outside the plan and its digest.
         if let Some(v) = execution_link_version(home) {
@@ -2755,7 +2777,7 @@ fn update_command_core(
             out["git_hooks"] = g.clone();
         }
         if let Some(t) = &tidy {
-            out["tidy"] = t.clone();
+            out["tidy"] = summarize_tidy_keeps(t);
         }
         out
     };
@@ -2902,6 +2924,15 @@ fn update_command_core(
                 korean,
             )?
         } else {
+            // No terminal to ask the per-file choice on: every flat conflict is kept, and a
+            // Claude Code session learns what it was not asked (a scripted `--confirm` apply
+            // answers the apply itself, not this per-file question, so the hint is right here).
+            if !crate::update_tux::can_ask() && !crate::agent_install::flat_conflicts(&p).is_empty()
+            {
+                crate::progress::declined_question_hint(
+                    "the per-file keep-or-replace choice for your agent files",
+                );
+            }
             Vec::new()
         };
         crate::agent_install::apply_with_choices(
@@ -3073,6 +3104,46 @@ fn update_command_core(
     Ok(out)
 }
 
+/// The preview's tidy key (SPEC-20261204-update-progress-tidy REQ-5): the archive and delete
+/// candidates stay whole, the kept items are summarized per folder (their first path segment,
+/// with the count and the bytes), so a big reports folder no longer lists every kept file one
+/// by one.
+fn summarize_tidy_keeps(t: &serde_json::Value) -> serde_json::Value {
+    let mut out = t.clone();
+    let Some(items) = t["items"].as_array() else {
+        return out;
+    };
+    let mut rows: Vec<serde_json::Value> = items
+        .iter()
+        .filter(|i| i["action"].as_str() != Some("keep"))
+        .cloned()
+        .collect();
+    let mut keeps: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for i in items
+        .iter()
+        .filter(|i| i["action"].as_str() == Some("keep"))
+    {
+        let path = i["path"].as_str().unwrap_or("");
+        let folder = match path.split_once('/') {
+            Some((folder, rest)) if !folder.is_empty() && !rest.is_empty() => folder,
+            _ => "",
+        };
+        let e = keeps.entry(folder).or_default();
+        e.0 += 1;
+        e.1 += i["bytes"].as_u64().unwrap_or(0);
+    }
+    for (folder, (count, bytes)) in keeps {
+        rows.push(json!({
+            "action": "keep",
+            "folder": folder,
+            "count": count,
+            "bytes": bytes,
+        }));
+    }
+    out["items"] = json!(rows);
+    out
+}
+
 /// The update command with the model stage of card C-47 (SPEC-20261118-update-model-pick): the
 /// update part is `update_command_core` as it was, then an applied result gets a `models` key. On the
 /// person's screen (a terminal on stdin and stderr, screens on, no confirm flag) after an
@@ -3211,8 +3282,14 @@ pub fn update_command_full(
         return Ok(out);
     }
     let wrote = visible_change(&out);
+    let models_saved = models_saved(home);
     let terminal = crate::update_tux::human() && crate::update_tux::can_ask();
-    let opens = model_step_opens(scripted, terminal, wrote, models_saved(home));
+    let opens = model_step_opens(scripted, terminal, wrote, models_saved);
+    // The model step stays shut because there is no terminal to ask on (not a scripted run,
+    // not the already-saved suppression): tell a Claude Code session what it did not get asked.
+    if !scripted && !crate::update_tux::can_ask() && (wrote || !models_saved) {
+        crate::progress::declined_question_hint("the model settings questions");
+    }
     if nothing_to_apply && !opens {
         return Ok(out);
     }
@@ -3645,6 +3722,7 @@ fn apply_update_in(
             plan_digest: plan_digest.to_string(),
             package_digest: staged.digest.clone(),
             package_version: fresh.target_version.clone(),
+            build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
             version_before: previous.as_ref().map(|p| p.package_version.clone()),
             top_skills_existed_before: top_skills_existed,
             status: "pending".into(),
@@ -4138,6 +4216,7 @@ fn run_backup_then_replace(
         plan_digest: plan_digest.to_string(),
         package_digest: staged.digest.clone(),
         package_version: plan.target_version.clone(),
+        build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version_before: previous.as_ref().map(|p| p.package_version.clone()),
         top_skills_existed_before: true,
         status: "pending".into(),

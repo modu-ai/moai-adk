@@ -8,6 +8,7 @@ use std::path::PathBuf;
 /// Act on a `worktree-gc-plan` (WT-9, #2498): recomputes the plan with the same inputs,
 /// refuses before any write unless its digest equals `--plan-digest`, then trims the
 /// listed cargo output and removes the listed worktrees (no `--force`; branches kept).
+/// Give `--claude-place-only` when the plan was made with it.
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,
@@ -30,6 +31,10 @@ pub struct Args {
     /// Plan only this worktree (repeatable): a lane cleans its own card worktrees (#2879).
     #[arg(long = "worktree", value_name = "PATH")]
     only: Vec<PathBuf>,
+    /// Act only on the linked worktrees directly in the primary checkout's `.claude/worktrees/`;
+    /// every other worktree stays unchanged.
+    #[arg(long)]
+    claude_place_only: bool,
     #[arg(long)]
     plan_digest: String,
     #[arg(long)]
@@ -51,6 +56,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             only: args.only,
             max_worktrees: None,
             trim_place: true,
+            remove_place: false,
+            claude_place_only: args.claude_place_only,
         },
         &args.plan_digest,
         &args.permission_reference,

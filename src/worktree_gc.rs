@@ -32,6 +32,8 @@
 //! that is no fixed slot is `trim` (its cargo build folders, [`build_folders`]) or `skip`,
 //! never `remove`. It must be merged and idle as above, have made the commit its HEAD last
 //! moved to, be named by no reservation by path or branch, and have no file held open inside.
+//! [`Pace::claude_place_only`] (SPEC-20261201-cargo-gc-prune) narrows a plan, and so its apply,
+//! to the worktrees directly in that folder.
 //!
 //! What the plan does not check, against design §D5 and the WT-4 card row (audit FAIL
 //! 6811382861 B2). `worktree.gc.apply` (#2498) re-checks open files right before it deletes;
@@ -106,6 +108,11 @@ pub struct Facts {
     /// [`Pace::trim_place`] (SPEC-20261129-worktree-build-trim): `trim` or `skip`, never
     /// `remove`; `has_build_output` then means a cargo build folder ([`build_folders`]).
     pub build_only: bool,
+    /// The same place under [`Pace::remove_place`] (SPEC-20261201-worktree-remove-confirm):
+    /// the whole worktree is the removal candidate, so the file census decides in
+    /// [`decide`]'s tail and the trim-only reasons (`no_own_commit`, `own_commit_unknown`,
+    /// `no_build_output`) do not apply. Never set together with `build_only`.
+    pub removable: bool,
     /// A process holds a file open inside (read only when `build_only`).
     pub open_files: Option<bool>,
     /// The worktree made the commit its HEAD last moved to (read only when `build_only`).
@@ -120,6 +127,9 @@ pub fn is_recent(age_secs: u64, window_secs: u64) -> bool {
 }
 
 /// The decision for one worktree: `remove`, `trim` or `skip`, with every reason that held.
+/// A removable entry ([`Facts::removable`], SPEC-20261201-worktree-remove-confirm) reaches the
+/// same tail as any linked worktree: the shared guards decide, the open-file fact counts with
+/// the trim facts, and only the trim-only reasons stay out.
 pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) {
     let mut reasons = Vec::new();
     for (hit, why) in [
@@ -153,7 +163,7 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
         Some(true) => reasons.push("process_in_use"),
         None => reasons.push("process_check_unavailable"),
     }
-    if f.build_only {
+    if f.build_only || f.removable {
         match f.open_files {
             Some(false) => {}
             Some(true) => reasons.push("file_open_in_use"),
@@ -218,6 +228,11 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
                 reasons.push("ignored_files_outside_build_output");
             }
         }
+    }
+    // A removable entry never comes out of the tail a `trim`: whatever the census held, the
+    // whole worktree goes or nothing does (SPEC-20261201-worktree-remove-confirm).
+    if f.removable {
+        return ("skip", reasons);
     }
     if f.has_build_output {
         ("trim", reasons)
@@ -331,7 +346,7 @@ fn examination_key(wt: &Path, now: u64) -> (bool, Reverse<u64>, Reverse<usize>) 
     let target = wt.join("target");
     let (mut cargo, _) = split_target(&target);
     cargo.extend(build.iter().cloned());
-    let days = newest_change(wt, &target, &cargo, None)
+    let days = newest_change(wt, &target, &cargo, None, true)
         .map_or(0, |changed| now.saturating_sub(changed) / 86_400);
     let deps = build
         .iter()
@@ -727,12 +742,17 @@ fn unix_secs(t: SystemTime) -> Option<u64> {
 }
 
 /// Newest modification time (Unix seconds) among the change-age proxy paths and `safe_newest`,
-/// the newest of the ignored files counted safe to lose (audit B2 on PR #2896).
+/// the newest of the ignored files counted safe to lose (audit B2 on PR #2896). `top` counts
+/// the worktree folder itself among the proxies — a created or deleted file shows there; the
+/// removal preview leaves it out, because its census reasons already name file activity and
+/// the folder alone would answer `recent_change` for exactly the worktree an untracked file
+/// was made in (SPEC-20261201-worktree-remove-confirm AC-2).
 fn newest_change(
     wt: &Path,
     target: &Path,
     cargo: &[PathBuf],
     safe_newest: Option<u64>,
+    top: bool,
 ) -> Option<u64> {
     let gitdir = git_out(wt, &["rev-parse", "--absolute-git-dir"])?;
     let gitdir = PathBuf::from(gitdir.trim());
@@ -740,9 +760,11 @@ fn newest_change(
         gitdir.join("index"),
         gitdir.join("HEAD"),
         gitdir.join("logs/HEAD"),
-        wt.to_path_buf(),
-        target.to_path_buf(),
     ];
+    if top {
+        paths.push(wt.to_path_buf());
+    }
+    paths.push(target.to_path_buf());
     for c in cargo {
         paths.push(c.clone());
         paths.push(c.join("deps"));
@@ -961,6 +983,22 @@ pub struct Pace {
     /// before sizes are measured. Off by default: only `worktree-gc-plan` and
     /// `worktree-gc-apply` turn it on, so `card land`, `optimize` and `hygiene` stay as before.
     pub trim_place: bool,
+    /// SPEC-20261201-cargo-gc-prune (REQ-1, REQ-2): only linked worktrees directly in the primary
+    /// checkout's `.claude/worktrees/` are candidates. Every other worktree, the primary included,
+    /// is neither listed nor examined, counts against neither `max_checked` nor `remaining`, and
+    /// so is never touched by an apply. `totals` and the removable list of the `cap` block cover
+    /// the candidates only; `cap.count` and the nesting check still see every worktree. Off by
+    /// default: only the `--claude-place-only` option of the two commands turns it on.
+    pub claude_place_only: bool,
+    /// SPEC-20261201-worktree-remove-confirm (D-3): a worktree directly in the primary
+    /// checkout's `.claude/worktrees/` that is no fixed slot is a `remove` candidate under the
+    /// same guards as the trim plan, with the whole worktree the thing that goes. The listing
+    /// is the place's own: the fixed slots and the deeper paths of the folder stay listed as
+    /// `skip` (`fixed_slot`/`preserved_location`), and the primary and every worktree outside
+    /// the folder is neither listed nor examined. Off by default: only `worktree-remove-plan`
+    /// and `worktree-remove-apply` turn it on, so `worktree-gc-plan`/`-apply`, `card land`,
+    /// `optimize` and `hygiene` stay as before.
+    pub remove_place: bool,
 }
 
 /// The home worktree folder and the Go generation's folder (#2811), each as written and as
@@ -1330,7 +1368,8 @@ pub fn plan_settled(
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
         .collect();
-    // #2879 D2: the primary first, then the linked worktrees starting after the cursor.
+    // #2879 D2: the primary first (unless `claude_place_only` leaves it out), then the linked
+    // worktrees starting after the cursor.
     let shown_of = |e: &crate::worktree_report::WorktreeEntry| {
         shown(
             &fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone()),
@@ -1338,6 +1377,17 @@ pub fn plan_settled(
         )
     };
     let mut order: Vec<usize> = (1..entries.len()).collect();
+    if pace.claude_place_only {
+        // Dropped before the sort, so nothing of another worktree is even read for its order.
+        order.retain(|&i| entry_paths[i].parent() == Some(slot_dir.as_path()));
+    } else if pace.remove_place {
+        // SPEC-20261201-worktree-remove-confirm (D-2, D-8): the preview lists the place's own
+        // worktrees — the direct children, the fixed slots and the deeper paths (the deeper
+        // ones answered `preserved_location` from their location alone, read no further) — and
+        // nothing else; the primary and every worktree outside the place is neither listed nor
+        // examined.
+        order.retain(|&i| entry_paths[i].starts_with(&slot_dir));
+    }
     if pace.trim_place {
         // REQ-7: the budget goes first to the worktrees that hold the most build output.
         order.sort_by_cached_key(|&i| {
@@ -1354,7 +1404,7 @@ pub fn plan_settled(
             order.rotate_left(at + 1);
         }
     }
-    if !entries.is_empty() {
+    if !entries.is_empty() && !pace.claude_place_only && !pace.remove_place {
         order.insert(0, 0);
     }
     let (mut checked, mut remaining, mut last_checked) = (0usize, 0usize, None::<String>);
@@ -1403,14 +1453,23 @@ pub fn plan_settled(
                 .and_then(|n| n.to_str())
                 .is_some_and(crate::worktree_slot::is_slot);
         // REQ-1, D-3: only a direct child of the primary's `.claude/worktrees/` that is no slot.
-        let place = pace.trim_place && location == "claude" && !fixed_slot;
+        // The removal preview (SPEC-20261201-worktree-remove-confirm) shares the geometry: its
+        // candidates are the same direct children, judged for the whole worktree, not the build
+        // folders ([`Pace::remove_place`]).
+        let place = (pace.trim_place || pace.remove_place) && location == "claude" && !fixed_slot;
         let build = if place {
             build_folders(&path)
         } else {
             Vec::new()
         };
         // REQ-9: with nothing to trim there is nothing to examine, and no examination is used.
-        let nothing_to_trim = place && build.is_empty();
+        // Trim mode only: the removal preview examines build-folder-less worktrees too — their
+        // removal is the point (D-4), and a missing `target/` never blocked a whole-worktree
+        // decision.
+        let nothing_to_trim = pace.trim_place && place && build.is_empty();
+        // D-2, D-8: a deeper path of the place is listed as a `preserved_location` skip and its
+        // files are read no further — only direct children of the place are candidates.
+        let listed_only = pace.remove_place && !place && !fixed_slot && path.starts_with(&slot_dir);
         let mut f = Facts {
             primary: i == 0,
             // Without a known home the Go folder's shape alone still keeps it (fail-safe).
@@ -1444,7 +1503,8 @@ pub fn plan_settled(
             claim_unknown: i != 0 && claims.is_err(),
             fixed_slot,
             settled: i != 0 && settled_paths.contains(&path),
-            build_only: place,
+            build_only: pace.trim_place && place,
+            removable: pace.remove_place && place,
             ..Default::default()
         };
         let mut merged_by: Option<&str> = None;
@@ -1452,7 +1512,7 @@ pub fn plan_settled(
         let mut ignored_kept: Vec<String> = Vec::new();
         let mut safe_newest: Option<u64> = None;
         let over_count = i != 0 && pace.max_checked.is_some_and(|m| checked >= m);
-        if nothing_to_trim {
+        if nothing_to_trim || listed_only {
             // Answered below from the facts already read.
         } else if Instant::now() >= deadline || over_count {
             f.budget_spent = true;
@@ -1487,7 +1547,9 @@ pub fn plan_settled(
                     f.untracked = Some(u);
                     f.ignored_outside_build = Some(ign + preserved.len());
                 }
-            } else if !place {
+            } else if !place || f.removable {
+                // A removable entry's census is a decision input ([`decide`]'s tail), so it is
+                // read like any linked worktree's, not only as a change-age input.
                 if let (Some((u, _, _)), Some((safe, kept, newest))) =
                     (census(&path), ignored_split(&path, &primary, &preserved))
                 {
@@ -1506,26 +1568,31 @@ pub fn plan_settled(
                     .get_or_insert_with(open_file_paths)
                     .as_ref()
                     .map(|list| list.iter().any(|p| p.starts_with(&path)));
-                f.own_commit = own_commit(&path);
-                // D-5: the ignored files are a change-age input and the dearest one, so only a
-                // worktree that every other check passed is walked.
-                let mut other_checks = f.clone();
-                other_checks.change_age_secs = Some(u64::MAX);
-                if decide(&other_checks, window).1.is_empty() {
-                    match ignored_split(&path, &primary, &preserved) {
-                        Some((safe, kept, newest)) => {
-                            ignored_safe = Some(safe);
-                            ignored_kept = kept;
-                            safe_newest = newest;
+                // The own-commit proof and the gated census are trim facts: a removable entry
+                // read its census above, and its decision needs no own commit (D-4).
+                if f.build_only {
+                    f.own_commit = own_commit(&path);
+                    // D-5: the ignored files are a change-age input and the dearest one, so only a
+                    // worktree that every other check passed is walked.
+                    let mut other_checks = f.clone();
+                    other_checks.change_age_secs = Some(u64::MAX);
+                    if decide(&other_checks, window).1.is_empty() {
+                        match ignored_split(&path, &primary, &preserved) {
+                            Some((safe, kept, newest)) => {
+                                ignored_safe = Some(safe);
+                                ignored_kept = kept;
+                                safe_newest = newest;
+                            }
+                            None => f.census_failed = true,
                         }
-                        None => f.census_failed = true,
                     }
                 }
             }
             let mut change_inputs = cargo.clone();
             change_inputs.extend(build.iter().cloned());
-            f.change_age_secs = newest_change(&path, &target, &change_inputs, safe_newest)
-                .map(|t| now.saturating_sub(t));
+            f.change_age_secs =
+                newest_change(&path, &target, &change_inputs, safe_newest, !f.removable)
+                    .map(|t| now.saturating_sub(t));
         }
         let (action, reasons) = if nothing_to_trim {
             ("skip", without_build_reasons(&f))
@@ -1970,6 +2037,120 @@ pub fn apply_settled(
         "network": "disabled",
         "writes": !results.is_empty(),
     }))
+}
+
+// SPEC-20261201-worktree-remove-confirm: the removal preview and its apply. The place geometry
+// is shared with the trim plan; only the flag pair differs ([`Pace::remove_place`] against
+// [`Pace::trim_place`]), so every skip rule of [`plan_settled`] and [`apply_settled`] holds
+// here too.
+
+/// The removal preview of the place (SPEC-20261201-worktree-remove-confirm REQ-1, REQ-3):
+/// [`plan_settled`] over the primary checkout's `.claude/worktrees/` folder with
+/// [`Pace::remove_place`] on, so a merged, clean, unreserved, idle, unlocked, quiet worktree
+/// directly in it is a `remove` entry and nothing else is; the folder's fixed slots and deeper
+/// paths stay listed as `skip`, and no worktree outside the folder is listed. The `cap` block
+/// reports against `max_worktrees`; the envelope stays read-only and its `plan_digest` binds
+/// the `remove` set.
+pub fn plan_remove_place(
+    project: &Path,
+    integration_ref: &str,
+    recent: Duration,
+    budget: Duration,
+    now_unix: Option<u64>,
+    max_worktrees: usize,
+) -> Result<Value> {
+    plan_settled(
+        project,
+        integration_ref,
+        recent,
+        budget,
+        now_unix,
+        false,
+        // Not `claude_place_only`: that filter lists direct children only, and the preview must
+        // keep the folder's fixed slots and deeper paths visible (D-8). `remove_place` scopes
+        // the listing to the folder itself.
+        &Pace {
+            remove_place: true,
+            max_worktrees: Some(max_worktrees),
+            ..Pace::default()
+        },
+        &[],
+        None,
+    )
+}
+
+/// [`apply_settled`] for the removal preview ([`plan_remove_place`]): the same Pace minus the
+/// cap, so the recomputed plan — and so the digest gate — sees exactly what the plan saw.
+/// REQ-10, REQ-11: when at least one entry came back `removed`, `git worktree prune` runs once
+/// in the repository and its outcome is reported in the answer's `prune` key, and the
+/// per-entry results stand whatever the prune did. With no removal the key says `ran: false`
+/// and no prune runs.
+pub fn apply_remove_place(
+    project: &Path,
+    integration_ref: &str,
+    recent: Duration,
+    budget: Duration,
+    now_unix: Option<u64>,
+    plan_digest: &str,
+    permission_reference: &str,
+) -> Result<Value> {
+    let mut answer = apply_settled(
+        project,
+        integration_ref,
+        recent,
+        budget,
+        now_unix,
+        &Pace {
+            remove_place: true,
+            ..Pace::default()
+        },
+        &[],
+        None,
+        plan_digest,
+        permission_reference,
+    )?;
+    let removed = answer["results"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|r| r["status"] == "removed"));
+    if !removed {
+        answer["prune"] = json!({
+            "ran": false,
+            "ok": Value::Null,
+            "detail": "no worktree was removed",
+        });
+        return Ok(answer);
+    }
+    let top = git_out(
+        project,
+        &["rev-parse", "--path-format=absolute", "--show-toplevel"],
+    )
+    .map(|s| PathBuf::from(s.trim()))
+    .ok_or("not inside a git work tree")?;
+    let mut cmd = Command::new("git");
+    scrub_git_env(&mut cmd);
+    let (prune_ok, detail) = match cmd.arg("-C").arg(&top).args(["worktree", "prune"]).output() {
+        Ok(o) if o.status.success() => (true, "ok".to_string()),
+        Ok(o) => {
+            let raw = String::from_utf8_lossy(&o.stderr).into_owned();
+            let text = raw.trim();
+            let text = if text.len() > 200 {
+                text.get(text.len() - 200..).unwrap_or(text)
+            } else {
+                text
+            };
+            (
+                false,
+                if text.is_empty() {
+                    "git worktree prune failed".to_string()
+                } else {
+                    text.to_string()
+                },
+            )
+        }
+        Err(_) => (false, "git worktree prune could not run".to_string()),
+    };
+    answer["prune"] = json!({"ran": true, "ok": prune_ok, "detail": detail});
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -2439,6 +2620,102 @@ mod tests {
             decide(&f, 7_200),
             ("skip", vec!["file_census_unknown", "no_build_output"])
         );
+    }
+
+    /// A removable entry (`Facts::removable`, SPEC-20261201-worktree-remove-confirm AC-5): the
+    /// clean facts of the removal preview's place candidate. Unlike a trim-mode place entry it
+    /// carries `removable`, and `build_only` stays off — the flag pair never comes together.
+    fn removable() -> Facts {
+        Facts {
+            merged: Some(true),
+            tracked_dirty: Some(false),
+            untracked: Some(0),
+            ignored_outside_build: Some(0),
+            in_use: Some(false),
+            open_files: Some(false),
+            change_age_secs: Some(7_200),
+            has_build_output: true,
+            removable: true,
+            ..Default::default()
+        }
+    }
+
+    /// SPEC-20261201-worktree-remove-confirm AC-5, D-4: a removable entry decides `remove`
+    /// only when every existing guard is silent, and every existing reason still blocks it —
+    /// the shared guards of [`decide`], the open-file facts it now consults for a removable
+    /// entry, the census reasons of the tail, and the young empty-worktree window.
+    #[test]
+    fn a_removable_entry_removes_only_when_every_existing_guard_is_silent() {
+        assert_eq!(decide(&removable(), 7_200), ("remove", vec![]));
+        type Edit = fn(&mut Facts);
+        let cases: [(Edit, &str); 24] = [
+            (|f| f.primary = true, "primary"),
+            (|f| f.preserved_location = true, "preserved_location"),
+            (|f| f.current_directory = true, "current_directory"),
+            (|f| f.locked = true, "locked"),
+            (|f| f.prunable = true, "prunable"),
+            (|f| f.budget_spent = true, "budget_spent"),
+            (|f| f.fixed_slot = true, "fixed_slot"),
+            (|f| f.nested = true, "nested_worktree"),
+            (|f| f.live_claim = true, "live_claim"),
+            (|f| f.claim_unknown = true, "claim_check_unavailable"),
+            (|f| f.merged = Some(false), "not_merged"),
+            (|f| f.merged = None, "merged_unknown"),
+            (|f| f.tracked_dirty = Some(true), "tracked_changes"),
+            (|f| f.tracked_dirty = None, "status_unknown"),
+            (|f| f.in_use = Some(true), "process_in_use"),
+            (|f| f.in_use = None, "process_check_unavailable"),
+            (|f| f.open_files = Some(true), "file_open_in_use"),
+            (|f| f.open_files = None, "open_file_check_unavailable"),
+            (|f| f.change_age_secs = Some(0), "recent_change"),
+            (|f| f.change_age_secs = None, "change_age_unknown"),
+            (|f| f.untracked = Some(1), "untracked_files"),
+            (
+                |f| f.ignored_outside_build = Some(1),
+                "ignored_files_outside_build_output",
+            ),
+            (|f| f.install_dir = true, "install_folder"),
+            // The young empty-worktree window keeps a just-made worktree whatever its census.
+            (
+                |f| {
+                    f.has_build_output = false;
+                    f.change_age_secs = Some(EMPTY_KEEP_SECS - 1);
+                },
+                "empty_worktree",
+            ),
+        ];
+        for (edit, why) in cases {
+            let mut f = removable();
+            edit(&mut f);
+            assert_eq!(decide(&f, 7_200), ("skip", vec![why]), "{why}");
+        }
+    }
+
+    /// SPEC-20261201-worktree-remove-confirm D-4: `no_own_commit`, `own_commit_unknown` and
+    /// `no_build_output` are trim proofs, never removal blocks — a removable entry needs no
+    /// commit of its own and no build folder — while the same facts still block a trim-mode
+    /// place entry as before.
+    #[test]
+    fn the_trim_only_reasons_never_block_a_removal() {
+        let mut f = removable();
+        f.own_commit = Some(false);
+        assert_eq!(decide(&f, 7_200), ("remove", vec![]));
+        f.own_commit = None;
+        assert_eq!(decide(&f, 7_200), ("remove", vec![]));
+        // No build folder and past the empty window: nothing keeps it.
+        f.has_build_output = false;
+        f.change_age_secs = Some(EMPTY_KEEP_SECS);
+        assert_eq!(decide(&f, 7_200), ("remove", vec![]));
+        // The same facts of a trim-mode place entry stay trim reasons.
+        let mut f = removable();
+        f.build_only = true;
+        f.own_commit = Some(false);
+        assert_eq!(decide(&f, 7_200), ("skip", vec!["no_own_commit"]));
+        f.own_commit = None;
+        assert_eq!(decide(&f, 7_200), ("skip", vec!["own_commit_unknown"]));
+        f.own_commit = Some(true);
+        f.has_build_output = false;
+        assert_eq!(decide(&f, 7_200), ("skip", vec!["no_build_output"]));
     }
 
     /// #2879 D2: only a lane's own folder names are temporary; anything else in `target/` is

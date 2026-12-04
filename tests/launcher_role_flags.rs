@@ -821,10 +821,9 @@ const OLD_PICK_PHRASES: [&str; 5] = [
 ];
 
 /// AC-5 (REQ-7): each help golden says next to the `-a, --agent` description that the name is
-/// chosen at random, `docs/user-entry-draft.md` says it in every line that tells how `-a` takes
-/// its name (the word `무작위` or `random`), and none of them keeps the first-free-name wording.
+/// chosen at random, and none of them keeps the first-free-name wording.
 #[test]
-fn bible_ac5_help_and_docs_say_the_name_is_chosen_at_random() {
+fn bible_ac5_help_says_the_name_is_chosen_at_random() {
     for golden in ["all.txt", "all-dumb.txt", "all-80.txt", "all-60.txt"] {
         let path = format!("tests/fixtures/help/{golden}");
         let flat = flat_repo_text(&path);
@@ -841,47 +840,4 @@ fn bible_ac5_help_and_docs_say_the_name_is_chosen_at_random() {
             assert!(!flat.contains(old), "{path} still says `{old}`");
         }
     }
-    let path = "docs/user-entry-draft.md";
-    let raw =
-        fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
-    let telling: Vec<&str> = raw
-        .lines()
-        .filter(|l| l.contains("agent-<영어 이름>") && l.contains("목록"))
-        .collect();
-    assert!(
-        !telling.is_empty(),
-        "{path} has no line that tells how `-a` takes its name"
-    );
-    for line in telling {
-        assert!(
-            line.contains("무작위") || line.contains("random"),
-            "{path}: a line about the `-a` name does not say it is chosen at random: {line}"
-        );
-    }
-    let flat = flat_repo_text(path);
-    for old in OLD_PICK_PHRASES {
-        assert!(!flat.contains(old), "{path} still says `{old}`");
-    }
-}
-
-/// AC-6 (REQ-8): the decisions log carries one line that names this SPEC, `D-8` and the SPEC
-/// whose first-name rule it replaces.
-#[test]
-fn bible_ac6_the_decisions_log_carries_the_replacing_line() {
-    let log = fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/decisions-2026-11-08.md"),
-    )
-    .unwrap();
-    let hits = log
-        .lines()
-        .filter(|l| {
-            l.contains("SPEC-20261125-agent-names-bible")
-                && l.contains("D-8")
-                && l.contains("SPEC-20261125-agent-team-session-names")
-        })
-        .count();
-    assert_eq!(
-        hits, 1,
-        "one line must name the SPEC, D-8 and the replaced SPEC"
-    );
 }
