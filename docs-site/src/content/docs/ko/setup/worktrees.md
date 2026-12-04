@@ -1,6 +1,6 @@
 ---
 title: 워크트리
-description: 워크트리를 만들고 옮기고 치웁니다 — 변경마다 체크아웃 하나, 공유 기본 체크아웃 옆에.
+description: 워크트리를 만들고 옮기고 치웁니다. 변경마다 체크아웃 하나, 공유 기본 체크아웃 옆에.
 sidebar:
   order: 5
 source_blob: "8c1fc8f5c7fb53ff6440ee6a012d2d7314705961"
@@ -20,15 +20,15 @@ flowchart TD
 moai worktree-new lane-a --branch spec/my-feature-20261201
 ```
 
-`moai worktree-new <name> --branch <branch>`는 기본 체크아웃 안에서 새 브랜치 위의 폴더를 만듭니다. 통합 브랜치에서(또는 `--base <commit>`에서) 자르고, `git worktree list`를 다시 읽어, 그 폴더가 그 브랜치 위 그 베이스에 존재할 때만 절대 경로를 출력합니다. 이름은 평범한 폴더 이름 하나입니다. 소문자와 숫자, `-`, 최대 64자, 경로는 안 됩니다. 이미 있는 폴더나 브랜치, 모르는 베이스, 길을 막는 링크 — 모두 거부되고 아무것도 만들지 않습니다. 이 명령어는 만들고 되읽기만 합니다. 워크트리를 강제하거나 지우거나 가지치기하거나 옮기는 옵션은 없습니다.
+`moai worktree-new <name> --branch <branch>`는 기본 체크아웃 안에서 새 브랜치 위의 폴더를 만듭니다. 통합 브랜치에서(또는 `--base <commit>`에서) 자르고, `git worktree list`를 다시 읽어, 그 폴더가 그 브랜치 위 그 베이스에 존재할 때만 절대 경로를 출력합니다. 이름은 평범한 폴더 이름 하나입니다. 소문자와 숫자, `-`, 최대 64자, 경로는 안 됩니다. 이미 있는 폴더나 브랜치, 모르는 베이스, 길을 막는 링크는 모두 거부되고 아무것도 만들지 않습니다. 이 명령어는 만들고 되읽기만 합니다. 워크트리를 강제하거나 지우거나 가지치기하거나 옮기는 옵션은 없습니다.
 
 ## 클레임 워크트리
 
-`moai worktree-plan`은 **클레임**(세션이 예약한 작업)의 브랜치와 워크트리를 미리 보고, `moai worktree-apply`는 락 걸린 `git worktree add`로 계획된 워크트리를 만듭니다. 브랜치나 경로나 작업이 이미 워크트리를 가지면 `conflict`로 답하고 아무것도 만들지 않습니다. 강제하지 않습니다 — 이미 존재하는 워크트리를 받아들이려면 `moai claim-link`가 클레임을 그것에 연결합니다.
+`moai worktree-plan`은 **클레임**(세션이 예약한 작업)의 브랜치와 워크트리를 미리 보고, `moai worktree-apply`는 락 걸린 `git worktree add`로 계획된 워크트리를 만듭니다. 브랜치나 경로나 작업이 이미 워크트리를 가지면 `conflict`로 답하고 아무것도 만들지 않습니다. 강제하지 않습니다. 이미 존재하는 워크트리를 받아들이려면 `moai claim-link`가 클레임을 그것에 연결합니다.
 
 ## 고정 슬롯
 
-`moai worktree-slot`은 카드별 폴더 대신 고정 슬롯을 관리합니다. `worktree-slot plan`은 슬롯 — `lane-01`부터 `lane-10`, `audit-1`부터 `audit-3`, 그리고 `seed` — 를 상태와 캡과 함께 나열합니다. `worktree-slot ensure`는 빠진 슬롯을 커밋에서 detached로 더하고, 슬롯에 `target/`이 없는데 seed에 있으면 seed의 빌드 출력을 복사합니다(macOS에서는 APFS 클론). 그래서 슬롯의 첫 빌드가 따뜻하게 시작합니다. 워크트리 캡(`--max-worktrees`, 기본 25)을 넘거나 여유 디스크 바닥(`--min-free-percent`, 기본 15) 아래면 슬롯은 거부됩니다.
+`moai worktree-slot`은 카드별 폴더 대신 고정 슬롯을 관리합니다. `worktree-slot plan`은 슬롯(`lane-01`부터 `lane-10`, `audit-1`부터 `audit-3`, 그리고 `seed`)을 상태와 캡과 함께 나열합니다. `worktree-slot ensure`는 빠진 슬롯을 커밋에서 detached로 더하고, 슬롯에 `target/`이 없는데 seed에 있으면 seed의 빌드 출력을 복사합니다(macOS에서는 APFS 클론). 그래서 슬롯의 첫 빌드가 따뜻하게 시작합니다. 워크트리 캡(`--max-worktrees`, 기본 25)을 넘거나 여유 디스크 바닥(`--min-free-percent`, 기본 15) 아래면 슬롯은 거부됩니다.
 
 ## 옮기기
 
@@ -42,7 +42,7 @@ moai worktree-new lane-a --branch spec/my-feature-20261201
 
 ## 공간 보기
 
-`moai worktree-report <project>`는 워크트리들이 쓰는 공간을 보고합니다 — 그들의 빌드 폴더와 임시 `moai-*` 폴더. 사실만 있고 제거 후보는 없습니다(명령어 목록에서 Diagnose 아래에 앉아 있습니다. [명령어](/ko/reference/commands/) 참고). `moai worktree-install-plan --scope <scope>`는 프로젝트 프로파일의 한 스코프에 대한 설치 명령어를 미리 봅니다. 명령어는 보여질 뿐 실행되지 않습니다.
+`moai worktree-report <project>`는 워크트리들이 쓰는 공간을 보고합니다: 그들의 빌드 폴더와 임시 `moai-*` 폴더. 사실만 있고 제거 후보는 없습니다(명령어 목록에서 Diagnose 아래에 앉아 있습니다. [명령어](/ko/reference/commands/) 참고). `moai worktree-install-plan --scope <scope>`는 프로젝트 프로파일의 한 스코프에 대한 설치 명령어를 미리 봅니다. 명령어는 보여질 뿐 실행되지 않습니다.
 
 ## 경험칙
 
