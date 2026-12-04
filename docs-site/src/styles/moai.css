@@ -166,7 +166,7 @@ html[lang='zh-CN'] {
  */
 .moai-aside-logo {
 	margin-block: 1.25rem 0;
-	text-align: center;
+	text-align: left;
 }
 
 .moai-aside-logo img {

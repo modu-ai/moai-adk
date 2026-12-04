@@ -6,317 +6,317 @@ sidebar:
 source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 ---
 
-이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다 — 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
+이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
 
 ## 시작
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `cc` | Start a Claude Code session |
-| `glm` | Start a Claude Code session on z.ai GLM |
+| `cc` | Claude Code 세션을 시작합니다 |
+| `glm` | z.ai GLM 위에서 Claude Code 세션을 시작합니다 |
 
 ## 프로젝트
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `project-detect` | Detect the project's facts |
-| `project-plan` | Preview the project profile |
-| `project-apply` | Write a previewed project profile |
-| `project-update-plan` | Preview the whole project update in one view |
-| `project-update-decline` | Decline a choice step of the project update, or ask again |
-| `project-update-leftovers-apply` | Archive leftovers of an earlier generation into a backup |
-| `project-update-leftovers-revert` | Put archived leftovers back |
-| `work-flow-plan` | Reads only. Print the integration-branch question evidence |
-| `language-setup` | Choose the writing language item by item |
-| `language-set` | Record the conversation language in HOME |
-| `index-build` | Build the code map index |
-| `check-tree` | Warn about what the tracked MoAI folders hold |
-| `check` | Pick the tests a change can break and check them |
-| `ledger-status` | Show the project's ledger state |
-| `card` | Work with the project's local cards |
-| `spec` | Write, check, list, show, take and close the project's SPECs |
-| `docs-inbox` | Write a SPEC's Docs section to the guide inbox |
-| `docs-status` | List inbox items and SPEC docs not yet in the guide |
-| `docs-collect` | Print each SPEC's user docs for the guide writer |
-| `docs-sync` | Report missing and stale translations |
-| `docs-stamp` | Record the English source a translation was made from |
-| `tdd` | Record the TDD cycle that locks the RED tests during GREEN |
-| `ledger-register-plan` | Preview registering the project's ledger |
-| `ledger-register-apply` | Create the previewed project ledger |
-| `card-import-plan` | Preview importing a host's open issues as cards |
-| `card-import-apply` | Import a host's open issues as cards, only the previewed set |
-| `card-summary-plan` | Preview the summary a card would post to its issue |
-| `card-summary-apply` | Post a card's summary to its issue, once |
-| `ledger-recover-plan` | Preview recovering a damaged project ledger |
-| `ledger-recover-apply` | Recover the previewed project ledger |
-| `agents-plan` | Preview the CLAUDE.md managed section |
-| `agents-apply` | Write a previewed CLAUDE.md managed section |
-| `generation-plan` | Preview the project's generated agent and skill files |
-| `generation-apply` | Write previewed generated agent and skill files |
-| `github-plan` | Preview the project's GitHub templates |
-| `github-apply` | Write previewed GitHub templates |
-| `project-ci-plan` | Preview the project's CI workflow files |
-| `project-ci-apply` | Write previewed CI workflow files |
-| `project-check` | Run the commands the project declares |
-| `labels-plan` | Preview syncing the project's GitHub labels |
-| `labels-apply` | Sync previewed GitHub labels |
-| `claude-settings-plan` | Preview the managed Claude Code settings keys |
-| `claude-settings-apply` | Write previewed Claude Code settings keys |
-| `secret-deny-plan` | Preview Read deny rules for the project's key files |
-| `secret-deny-apply` | Add the picked Read deny rules to the project settings |
-| `hooks-plan` | Preview the MoAI hook set for one host |
-| `hooks-apply` | Write a previewed hook set |
-| `hooks-revert` | Undo the hook set one update applied |
-| `git-hooks-plan` | Preview the git-hook retire and install |
-| `git-hooks-apply` | Apply the previewed git-hook change |
-| `git-hooks-revert` | Revert a git-hook apply |
-| `go-hooks-plan` | Preview replacing Go-era project hooks |
-| `go-hooks-apply` | Replace Go-era project hooks |
-| `go-hooks-revert` | Undo a Go-era hook replacement |
-| `go-settings-plan` | Preview cleaning Go-era settings keys |
-| `go-settings-apply` | Clean Go-era settings keys |
-| `go-settings-revert` | Undo a Go-era settings clean-up |
-| `agents-merge-plan` | Preview merging AGENTS.local.md into CLAUDE.local.md |
-| `agents-merge-apply` | Merge AGENTS.local.md into CLAUDE.local.md |
-| `agents-merge-revert` | Undo an AGENTS.local.md merge |
-| `claude-md-plan` | Preview the old instruction files and their project lines |
-| `claude-md-apply` | Replace the old instruction files with new ones |
-| `claude-md-revert` | Undo a replacement of the instruction files |
+| `project-detect` | 프로젝트의 사실을 감지합니다 |
+| `project-plan` | 프로젝트 프로파일을 미리 봅니다 |
+| `project-apply` | 미리 본 프로젝트 프로파일을 씁니다 |
+| `project-update-plan` | 프로젝트 갱신 전체를 하나의 보기로 미리 봅니다 |
+| `project-update-decline` | 갱신의 선택 단계를 사양하거나 다시 묻습니다 |
+| `project-update-leftovers-apply` | 이전 세대의 잔여물을 백업으로 보관합니다 |
+| `project-update-leftovers-revert` | 보관한 잔여물을 원래대로 돌려 놓습니다 |
+| `work-flow-plan` | 읽기 전용입니다. 통합 브랜치 질문의 증거를 출력합니다 |
+| `language-setup` | 쓰는 언어를 항목별로 고릅니다 |
+| `language-set` | 대화 언어를 HOME에 기록합니다 |
+| `index-build` | 코드 맵 인덱스를 만듭니다 |
+| `check-tree` | 추적되는 MoAI 폴더가 실은 것을 경고합니다 |
+| `check` | 변경이 깰 수 있는 검사를 골라 돌립니다 |
+| `ledger-status` | 프로젝트 레저의 상태를 보여 줍니다 |
+| `card` | 프로젝트의 로컬 카드를 다룹니다 |
+| `spec` | 프로젝트 SPEC을 쓰고, 검사하고, 나열하고, 보여 주고, 가져가고, 닫습니다 |
+| `docs-inbox` | SPEC의 Docs 절을 가이드 수신함에 씁니다 |
+| `docs-status` | 가이드에 아직 없는 수신함 항목과 SPEC 문서를 나열합니다 |
+| `docs-collect` | 가이드 작성자를 위해 각 SPEC의 사용자 문서를 출력합니다 |
+| `docs-sync` | 빠졌거나 낡은 번역을 보고합니다 |
+| `docs-stamp` | 번역이 만들어진 영어 원본을 기록합니다 |
+| `tdd` | GREEN 동안 RED 검사를 잠그는 TDD 사이클을 기록합니다 |
+| `ledger-register-plan` | 프로젝트 레저의 등록을 미리 봅니다 |
+| `ledger-register-apply` | 미리 본 프로젝트 레저를 만듭니다 |
+| `card-import-plan` | 호스트의 열린 이슈를 카드로 임포트하는 것을 미리 봅니다 |
+| `card-import-apply` | 호스트의 열린 이슈를 카드로 임포트합니다. 미리 본 집합만 |
+| `card-summary-plan` | 카드가 자기 이슈에 올릴 요약을 미리 봅니다 |
+| `card-summary-apply` | 카드의 요약을 자기 이슈에 한 번 올립니다 |
+| `ledger-recover-plan` | 손상된 프로젝트 레저의 복구를 미리 봅니다 |
+| `ledger-recover-apply` | 미리 본 프로젝트 레저를 복구합니다 |
+| `agents-plan` | CLAUDE.md 관리 절을 미리 봅니다 |
+| `agents-apply` | 미리 본 CLAUDE.md 관리 절을 씁니다 |
+| `generation-plan` | 프로젝트의 생성 에이전트와 스킬 파일을 미리 봅니다 |
+| `generation-apply` | 미리 본 생성 에이전트와 스킬 파일을 씁니다 |
+| `github-plan` | 프로젝트의 GitHub 템플릿을 미리 봅니다 |
+| `github-apply` | 미리 본 GitHub 템플릿을 씁니다 |
+| `project-ci-plan` | 프로젝트의 CI 워크플로 파일을 미리 봅니다 |
+| `project-ci-apply` | 미리 본 CI 워크플로 파일을 씁니다 |
+| `project-check` | 프로젝트가 선언한 명령어를 돌립니다 |
+| `labels-plan` | 프로젝트의 GitHub 라벨 동기화를 미리 봅니다 |
+| `labels-apply` | 미리 본 GitHub 라벨 동기화를 적용합니다 |
+| `claude-settings-plan` | 관리되는 Claude Code 설정 키를 미리 봅니다 |
+| `claude-settings-apply` | 미리 본 Claude Code 설정 키를 씁니다 |
+| `secret-deny-plan` | 프로젝트 키 파일의 Read deny 규칙을 미리 봅니다 |
+| `secret-deny-apply` | 고른 Read deny 규칙을 프로젝트 설정에 더합니다 |
+| `hooks-plan` | 한 호스트의 MoAI 훅 집합을 미리 봅니다 |
+| `hooks-apply` | 미리 본 훅 집합을 씁니다 |
+| `hooks-revert` | 갱신이 적용한 훅 집합을 되돌립니다 |
+| `git-hooks-plan` | git 훅 은퇴와 설치를 미리 봅니다 |
+| `git-hooks-apply` | 미리 본 git 훅 변경을 적용합니다 |
+| `git-hooks-revert` | git 훅 apply 하나를 되돌립니다 |
+| `go-hooks-plan` | Go 세대 프로젝트 훅의 교체를 미리 봅니다 |
+| `go-hooks-apply` | Go 세대 프로젝트 훅을 교체합니다 |
+| `go-hooks-revert` | Go 세대 훅 교체를 되돌립니다 |
+| `go-settings-plan` | Go 세대 설정 키 정리를 미리 봅니다 |
+| `go-settings-apply` | Go 세대 설정 키를 정리합니다 |
+| `go-settings-revert` | Go 세대 설정 정리를 되돌립니다 |
+| `agents-merge-plan` | AGENTS.local.md를 CLAUDE.local.md로 합치는 것을 미리 봅니다 |
+| `agents-merge-apply` | AGENTS.local.md를 CLAUDE.local.md로 합칩니다 |
+| `agents-merge-revert` | AGENTS.local.md 합치기를 되돌립니다 |
+| `claude-md-plan` | 옛 지침 파일들과 그 안의 프로젝트 줄들을 미리 봅니다 |
+| `claude-md-apply` | 옛 지침 파일들을 새 파일로 바꿉니다 |
+| `claude-md-revert` | 지침 파일 교체를 되돌립니다 |
 
 ## 업데이트와 이동
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `update` | Update MoAI from the installed package |
-| `go-state-plan` | Preview moving the Go-era .moai folder |
-| `go-state-apply` | Move a previewed Go-era .moai folder |
-| `go-state-revert-plan` | Preview undoing a Go-era folder move |
-| `go-state-revert` | Undo a Go-era folder move |
-| `go-residue-apply` | Move the chosen Go-generation leftovers to a backup |
-| `go-residue-revert` | Put a go-residue move back |
-| `home-state-plan` | Preview moving the Go-era ~/.moai folder |
-| `home-state-apply` | Move a previewed Go-era ~/.moai folder |
-| `home-state-revert` | Undo a ~/.moai folder move |
-| `home-retire-plan` | Preview retiring the Go items in ~/.moai |
-| `home-retire-apply` | Retire the Go items in ~/.moai |
-| `home-retire-revert` | Undo a Go-item retire |
-| `home-archive-plan` | Preview archiving the earlier HOME state folder |
-| `home-archive-apply` | Archive the earlier HOME state folder under ~/.moai/archive |
-| `home-archive-revert` | Undo the archiving of the earlier HOME state folder |
-| `host-wake` | One wake through the host adapter |
-| `star-ask` | The polite star ask |
-| `worktree-move-plan` | Preview moving this clone's worktrees |
-| `worktree-move-apply` | Move the previewed worktrees |
-| `update-plan` | Preview what update writes to host copies |
-| `update-apply` | Apply a previewed update host by host |
-| `reports-move-plan` | Preview moving the earlier reports out of the repository |
-| `reports-move-apply` | Move the earlier reports out of the repository |
-| `cleanup-plan` | Preview archiving leftover MoAI files in HOME |
-| `cleanup-apply` | Archive the previewed leftover MoAI files |
-| `cleanup-revert-plan` | Preview undoing one HOME cleanup |
-| `cleanup-revert` | Undo one HOME cleanup |
-| `tidy-inventory` | List every entry of the home moai folder with its class |
-| `tidy-plan` | Preview the tidy of the home moai folder |
-| `tidy-apply` | Archive or delete the picked items of the tidy plan |
-| `tidy-restore` | Put the files of a tidy archive back |
-| `recovery-plan` | Preview recovering hosts an update left pending |
-| `recovery-apply` | Revert one update's changes on pending hosts |
-| `apply-recover` | Revert the files one apply published |
-| `layout-plan` | Preview moving MoAI state into the home layout |
-| `layout-apply` | Copy MoAI state into a previewed home layout |
-| `migrate-plan` | Preview migrating Go MoAI data on a test HOME |
-| `migrate-apply` | Apply a previewed Go MoAI migration |
-| `migrate-recovery-plan` | Preview undoing one migration apply |
-| `migrate-recover` | Remove the imports one migration apply made |
-| `skills-legacy` | List legacy moai-* skill folders |
-| `bin-names-plan` | Preview the moai file in this build's version folder |
-| `bin-names-apply` | Make the previewed moai link |
-| `agents-home-plan` | Preview installing the base agents into HOME |
-| `agents-home-apply` | Install previewed base agents into HOME |
-| `agents-home-revert` | Undo one base agent install |
-| `home-routing-plan` | Preview the routing section in HOME instructions |
-| `home-routing-apply` | Write a previewed routing section into HOME |
-| `home-routing-revert` | Undo one routing section apply |
-| `home-style-plan` | Preview the MoAI-Style output style in HOME |
-| `home-style-apply` | Write a previewed output style into HOME |
-| `home-style-revert` | Undo one output style apply |
+| `update` | 설치된 패키지에서 MoAI를 갱신합니다 |
+| `go-state-plan` | Go 세대 .moai 폴더의 이동을 미리 봅니다 |
+| `go-state-apply` | 미리 본 Go 세대 .moai 폴더를 옮깁니다 |
+| `go-state-revert-plan` | Go 세대 폴더 이동의 되돌리기를 미리 봅니다 |
+| `go-state-revert` | Go 세대 폴더 이동을 되돌립니다 |
+| `go-residue-apply` | 고른 Go 세대 잔여물을 백업으로 옮깁니다 |
+| `go-residue-revert` | go-residue 이동을 되돌려 놓습니다 |
+| `home-state-plan` | Go 세대 ~/.moai 폴더의 이동을 미리 봅니다 |
+| `home-state-apply` | 미리 본 Go 세대 ~/.moai 폴더를 옮깁니다 |
+| `home-state-revert` | ~/.moai 폴더 이동을 되돌립니다 |
+| `home-retire-plan` | ~/.moai의 Go 항목 은퇴를 미리 봅니다 |
+| `home-retire-apply` | ~/.moai의 Go 항목을 은퇴시킵니다 |
+| `home-retire-revert` | Go 항목 은퇴 하나를 되돌립니다 |
+| `home-archive-plan` | 이전 HOME 상태 폴더의 보관을 미리 봅니다 |
+| `home-archive-apply` | 이전 HOME 상태 폴더를 ~/.moai/archive 아래로 보관합니다 |
+| `home-archive-revert` | 이전 HOME 상태 폴더의 보관을 되돌립니다 |
+| `host-wake` | 호스트 어댑터로 웨이크 한 번을 수행합니다 |
+| `star-ask` | GitHub 스타를 정중히 요청합니다 |
+| `worktree-move-plan` | 이 클론의 워크트리 이동을 미리 봅니다 |
+| `worktree-move-apply` | 미리 본 워크트리들을 옮깁니다 |
+| `update-plan` | 갱신이 호스트 사본에 쓰는 것을 미리 봅니다 |
+| `update-apply` | 미리 본 갱신을 호스트마다 적용합니다 |
+| `reports-move-plan` | 이전 보고서를 저장소 밖으로 옮기는 것을 미리 봅니다 |
+| `reports-move-apply` | 이전 보고서를 저장소 밖으로 옮깁니다 |
+| `cleanup-plan` | HOME에 남은 MoAI 파일의 보관을 미리 봅니다 |
+| `cleanup-apply` | 미리 본 남은 MoAI 파일을 보관합니다 |
+| `cleanup-revert-plan` | HOME 정리 하나의 되돌리기를 미리 봅니다 |
+| `cleanup-revert` | HOME 정리 하나를 되돌립니다 |
+| `tidy-inventory` | home moai 폴더의 모든 항목을 분류와 함께 나열합니다 |
+| `tidy-plan` | home moai 폴더의 정리를 미리 봅니다 |
+| `tidy-apply` | 정리 계획에서 고른 항목을 보관하거나 지웁니다 |
+| `tidy-restore` | 정리 보관 파일들을 원래대로 돌려 놓습니다 |
+| `recovery-plan` | 갱신이 미완으로 남긴 호스트의 복구를 미리 봅니다 |
+| `recovery-apply` | 미완 호스트에서 한 갱신의 변경을 되돌립니다 |
+| `apply-recover` | 한 apply가 쓴 파일을 되돌립니다 |
+| `layout-plan` | MoAI 상태를 home 레이아웃으로 옮기는 것을 미리 봅니다 |
+| `layout-apply` | MoAI 상태를 미리 본 home 레이아웃으로 복사합니다 |
+| `migrate-plan` | 검사용 HOME에서 Go MoAI 데이터 이전을 미리 봅니다 |
+| `migrate-apply` | 미리 본 Go MoAI 이전을 적용합니다 |
+| `migrate-recovery-plan` | 이전 apply 하나의 되돌리기를 미리 봅니다 |
+| `migrate-recover` | 한 이전 apply가 만든 임포트를 지웁니다 |
+| `skills-legacy` | 레거시 moai-* 스킬 폴더를 나열합니다 |
+| `bin-names-plan` | 이 빌드의 버전 폴더에 둘 moai 파일을 미리 봅니다 |
+| `bin-names-apply` | 미리 본 moai 링크를 만듭니다 |
+| `agents-home-plan` | 기본 에이전트를 HOME에 설치하는 것을 미리 봅니다 |
+| `agents-home-apply` | 미리 본 기본 에이전트를 HOME에 설치합니다 |
+| `agents-home-revert` | 기본 에이전트 설치 하나를 되돌립니다 |
+| `home-routing-plan` | HOME 지침의 라우팅 절을 미리 봅니다 |
+| `home-routing-apply` | 미리 본 라우팅 절을 HOME에 씁니다 |
+| `home-routing-revert` | 라우팅 절 apply 하나를 되돌립니다 |
+| `home-style-plan` | HOME의 MoAI-Style 출력 스타일을 미리 봅니다 |
+| `home-style-apply` | 미리 본 출력 스타일을 HOME에 씁니다 |
+| `home-style-revert` | 출력 스타일 apply 하나를 되돌립니다 |
 
 ## 키
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `key-set` | Store a provider key in the vault |
-| `key-status` | Check a provider key without showing it |
-| `key-remove` | Remove a provider key from the vault |
-| `key-use` | Choose the named glm key of this project |
-| `key-which` | Say which glm key a launch from this folder uses |
-| `key-helper` | Print the stored provider key for Claude Code |
-| `key-import-plan` | Preview importing an old key file |
-| `key-import-apply` | Import a previewed old key file |
-| `keys-revert` | Undo the keys one update imported |
-| `models-revert` | Undo the model settings one update saved |
+| `key-set` | 프로바이더 키를 볼트에 저장합니다 |
+| `key-status` | 프로바이더 키를 보여 주지 않고 검증합니다 |
+| `key-remove` | 프로바이더 키를 볼트에서 지웁니다 |
+| `key-use` | 이 프로젝트의 이름 붙은 glm 키를 고릅니다 |
+| `key-which` | 이 폴더에서 시작한 실행이 어느 glm 키를 쓰는지 말해 줍니다 |
+| `key-helper` | Claude Code에 저장된 프로바이더 키를 출력합니다 |
+| `key-import-plan` | 옛 키 파일의 임포트를 미리 봅니다 |
+| `key-import-apply` | 미리 본 옛 키 파일을 임포트합니다 |
+| `keys-revert` | 한 갱신이 임포트한 키들을 되돌립니다 |
+| `models-revert` | 한 갱신이 저장한 모델 설정을 되돌립니다 |
 
 ## 진단
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `claude-doctor` | Check that Claude Code reads your own AGENTS.md |
-| `doctor` | Diagnose the moai layer of your Claude Code setup |
-| `install-inspect` | Show the installed MoAI binaries |
-| `identity` | Show where a path sits in its clone |
-| `worktree-report` | Report the space worktrees use |
-| `optimize-plan` | Preview space that can be freed |
-| `baseline-inventory` | List a checkout's baseline facts |
-| `improve-signals` | Read the observed problems of a project as counted classes |
-| `improve-plan` | Plan lessons for a project skill or agent file |
-| `improve-note` | Append one observed problem to the project's notes file |
-| `improve-eval` | Judge recorded runs against the evaluation cases |
+| `claude-doctor` | Claude Code가 여러분의 AGENTS.md를 읽는지 검사합니다 |
+| `doctor` | Claude Code 설정의 moai 층을 진단합니다 |
+| `install-inspect` | 설치된 MoAI 바이너리를 보여 줍니다 |
+| `identity` | 경로가 자기 클론 안에서 어디에 앉는지 보여 줍니다 |
+| `worktree-report` | 워크트리가 쓰는 공간을 보고합니다 |
+| `optimize-plan` | 비울 수 있는 공간을 미리 봅니다 |
+| `baseline-inventory` | 체크아웃의 베이스라인 사실을 나열합니다 |
+| `improve-signals` | 프로젝트의 관찰된 문제를 세어진 클래스로 읽습니다 |
+| `improve-plan` | 프로젝트 스킬이나 에이전트 파일의 교훈을 계획합니다 |
+| `improve-note` | 관찰된 문제 하나를 프로젝트 노트 파일에 덧붙입니다 |
+| `improve-eval` | 기록된 실행을 평가 케이스와 비교해 판정합니다 |
 
 ## 레인과 리더
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `claim-acquire` | Claim a task with one Issue comment |
-| `claim-verify` | Check claim ownership before a commit or push |
-| `claim-timeout-check` | Check the three timeout takeover conditions of a claim |
-| `claim-expired` | List the open claims whose lease has ended |
-| `audit-claim-stale` | List audit reservations left on closed pull requests |
-| `claim-show` | Show the current claim record of a task |
-| `claim-release` | Close the active claim as cancelled |
-| `claim-handoff` | Hand a claim to another session |
-| `claim-link` | Link a claim to the worktree you work in |
-| `queue-free` | List the open cards a lane may take |
-| `queue-query` | Read the merge train from the leader's comment |
-| `flow-measure` | How long the stages of the card flow took |
-| `leader` | What the coordination window reads |
-| `leader-tick` | Run one leader supervision tick |
-| `leader-pulse` | Print the periodic round instruction and its orca command |
-| `leader-run` | Take, end or read the supervision lease of a project |
-| `leader-round` | Build the leader's per-lane action list |
-| `lane-next` | Find the lane's next task |
-| `lane-loop-line` | Print a lane's wake line for its host |
-| `lane-stop-hook` | Answer a removed lane Stop hook |
-| `lane-resume-note` | Write a card's resume note |
-| `lane-resume-check` | Read a card's resume note from a comment |
-| `lane-duty-line` | Print the line a leader types into a lane |
-| `lane-run` | Run a lane non-stop or one card at a time |
-| `lane-status` | Show the status table of the named lanes |
-| `lane-screen` | Read a lane's screen into a state |
-| `lane-send` | Send a text to a lane terminal if its screen allows it |
-| `lane-limit-resume` | Report lanes a GLM usage limit stopped |
-| `lane-handoff-check` | Check that a worktree is safe to leave |
-| `lane-safe-to-reset` | Check that a lane's session is safe to clear |
-| `close-check` | Check whether an Issue may close |
-| `card-times` | Read the server times of cards and their pull requests |
-| `lane-env` | Print a lane's cargo folders |
-| `session-register` | Register this session's lane name |
-| `session-current` | Print this session's own id |
-| `usage-limit` | Report how close the usage limits are |
-| `heavy-slot-acquire` | Run a heavy command in a machine-wide slot |
-| `heavy-slot-status` | List the heavy-run slots held now |
-| `goal-show` | Show the standing goal of this clone |
-| `goal-plan` | Preview a change of the standing goal |
-| `goal-apply` | Write a previewed change of the standing goal |
-| `goal-block` | Build the goal paste block from the state |
-| `gate-check` | Check every rule of the leader merge gate |
-| `gate-merge` | Merge one pull request when the gate passes |
-| `gate-loop` | Run one pass of the leader merge loop |
-| `gate-schedule-plan` | Preview a scheduler entry for gate-loop |
-| `gate-schedule-apply` | Write a previewed gate-loop scheduler entry |
-| `gate-ci-superseded` | Say whether a cancelled ci push run was superseded |
-| `gate-candidate-summary` | Judge the candidate run from the needs record |
-| `wait` | Wait until a condition holds on GitHub |
-| `scope-check` | Check a write scope (--task records it) |
-| `worktree-plan` | Preview the branch and worktree of a claim |
-| `worktree-apply` | Create the previewed worktree of a claim |
-| `pr-body-render` | Render the pull request body of a claim |
-| `pr-confirm` | Record a pull request's acknowledgement |
-| `audit-claim` | Reserve the audit of one pull request head |
-| `audit-verdict-line` | Print the verdict first line for the audited head |
-| `audit-gate` | Decide whether a PR head has the audit its tier needs |
-| `release-audit-summary` | Gather a release range's verdicts into one PR comment |
-| `trailers` | Print the identity trailers for a commit |
-| `trailer-check` | Report commits with missing or malformed trailers |
-| `bundle` | Assemble the NeXT-Flow bundle from READY heads |
-| `build-number` | Hand out the next install build number |
-| `audit-clone-plan` | Preview an independent audit clone |
-| `audit-slot` | Audit slots that inherit the lane's build |
-| `audit-prep` | Prepare the audit slot of a card at a head and build it once |
-| `audit-done` | Finish the audit slot of a card and release it |
-| `labels-check` | Report Issues whose labels break the rule |
-| `decision-due` | Sort the unanswered decisions of a bundle |
-| `decision-file-check` | Check one decision bundle file |
-| `decision-append` | Add rows to the user decision log |
-| `flow-wip-check` | Check the open pull requests against the WIP cap |
-| `dispatch-record` | Record a dispatch revision |
-| `dispatch-ack` | Record a dispatch acknowledgement and decision |
-| `dispatch-start` | Record that an accepted dispatch has started |
-| `dispatch-check` | Check dispatch revisions and late acknowledgements |
-| `message-record` | Publish a durable message |
-| `message-ack` | Publish a receiver acknowledgement |
-| `message-reconcile` | Reconcile local messages with the remote |
-| `effect-intend` | Record an external write before it is sent |
-| `effect-confirm` | Confirm or mark uncertain an intended write |
-| `effects-reconcile` | Reconcile uncertain writes with the remote |
+| `claim-acquire` | 이슈 코멘트 하나로 작업을 클레임합니다 |
+| `claim-verify` | 커밋이나 푸시 전에 클레임 소유를 검사합니다 |
+| `claim-timeout-check` | 클레임의 세 가지 타임아웃 인수 조건을 검사합니다 |
+| `claim-expired` | 리스가 끝난 열린 클레임을 나열합니다 |
+| `audit-claim-stale` | 닫힌 풀 리퀘스트에 남은 감사 예약을 나열합니다 |
+| `claim-show` | 작업의 현재 클레임 기록을 보여 줍니다 |
+| `claim-release` | 활성 클레임을 취소로 닫습니다 |
+| `claim-handoff` | 클레임을 다른 세션에 넘깁니다 |
+| `claim-link` | 클레임을 작업 중인 워크트리에 연결합니다 |
+| `queue-free` | 레인이 가져갈 수 있는 열린 카드를 나열합니다 |
+| `queue-query` | 머지 트레인을 리더가 고정한 코멘트에서 읽습니다 |
+| `flow-measure` | 카드 흐름의 단계들이 얼마나 걸렸는지 보고합니다 |
+| `leader` | 조율 창이 읽는 것을 보여 줍니다 |
+| `leader-tick` | 감독 틱 하나를 돌립니다 |
+| `leader-pulse` | 주기 라운드 지시와 그 orca 명령어를 출력합니다 |
+| `leader-run` | 프로젝트의 감독 리스를 잡거나 끝내거나 읽습니다 |
+| `leader-round` | 리더의 레인별 행동 목록을 만듭니다 |
+| `lane-next` | 레인의 다음 작업을 찾습니다 |
+| `lane-loop-line` | 레인의 웨이크 줄을 호스트에 맞춰 출력합니다 |
+| `lane-stop-hook` | 제거된 레인 Stop 훅에 답합니다 |
+| `lane-resume-note` | 카드의 재개 노트를 씁니다 |
+| `lane-resume-check` | 카드의 재개 노트를 코멘트에서 읽습니다 |
+| `lane-duty-line` | 리더가 레인에 입력할 줄을 출력합니다 |
+| `lane-run` | 레인을 무중단으로 또는 카드 한 장씩 실행합니다 |
+| `lane-status` | 이름 붙은 레인들의 상태 표를 보여 줍니다 |
+| `lane-screen` | 레인의 화면을 읽어 상태로 남깁니다 |
+| `lane-send` | 레인 화면이 허락하면 레인 터미널에 텍스트를 보냅니다 |
+| `lane-limit-resume` | GLM 사용량 한도가 멈춘 레인들을 보고합니다 |
+| `lane-handoff-check` | 워크트리를 안전하게 떠날 수 있는지 검사합니다 |
+| `lane-safe-to-reset` | 레인 세션을 안전하게 지울 수 있는지 검사합니다 |
+| `close-check` | 이슈가 닫혀도 되는지 검사합니다 |
+| `card-times` | 카드와 그 풀 리퀘스트의 서버 시각을 읽습니다 |
+| `lane-env` | 레인의 cargo 폴더를 출력합니다 |
+| `session-register` | 이 세션의 레인 이름을 등록합니다 |
+| `session-current` | 이 세션 자신의 id를 출력합니다 |
+| `usage-limit` | 사용량 한도가 얼마나 다가왔는지 보고합니다 |
+| `heavy-slot-acquire` | 무거운 명령어를 머신 전체 슬롯에서 돌립니다 |
+| `heavy-slot-status` | 지금 잡혀 있는 무거운 실행 슬롯을 나열합니다 |
+| `goal-show` | 이 클론의 상시 목표를 보여 줍니다 |
+| `goal-plan` | 상시 목표의 변경을 미리 봅니다 |
+| `goal-apply` | 미리 본 상시 목표 변경을 씁니다 |
+| `goal-block` | 상태에서 목표 붙여넣기 블록을 만듭니다 |
+| `gate-check` | 리더 머지 게이트의 모든 규칙을 검사합니다 |
+| `gate-merge` | 게이트가 통과하면 풀 리퀘스트 하나를 머지합니다 |
+| `gate-loop` | 리더 머지 루프의 한 바퀴를 돌립니다 |
+| `gate-schedule-plan` | gate-loop의 스케줄러 항목을 미리 봅니다 |
+| `gate-schedule-apply` | 미리 본 gate-loop 스케줄러 항목을 씁니다 |
+| `gate-ci-superseded` | 취소된 ci 푸시 실행이 대체됐는지 말해 줍니다 |
+| `gate-candidate-summary` | needs 기록에서 후보 실행을 판정합니다 |
+| `wait` | GitHub에서 조건이 충족될 때까지 기다립니다 |
+| `scope-check` | 쓰기 범위를 검사합니다(--task가 기록합니다) |
+| `worktree-plan` | 클레임의 브랜치와 워크트리를 미리 봅니다 |
+| `worktree-apply` | 미리 본 클레임 워크트리를 만듭니다 |
+| `pr-body-render` | 클레임의 풀 리퀘스트 본문을 렌더링합니다 |
+| `pr-confirm` | 풀 리퀘스트의 확인을 기록합니다 |
+| `audit-claim` | 하나의 풀 리퀘스트 헤드 감사를 예약합니다 |
+| `audit-verdict-line` | 감사한 헤드의 판정 첫 줄을 출력합니다 |
+| `audit-gate` | PR 헤드가 자기 티어에 필요한 감사를 갖췄는지 판정합니다 |
+| `release-audit-summary` | 릴리스 범위의 판정을 하나의 PR 코멘트로 모읍니다 |
+| `trailers` | 커밋의 아이덴티티 트레일러를 출력합니다 |
+| `trailer-check` | 트레일러가 빠졌거나 모양이 틀린 커밋을 보고합니다 |
+| `bundle` | READY 헤드들로 NeXT-Flow 번들을 조립합니다 |
+| `build-number` | 다음 설치 빌드 번호를 내어 줍니다 |
+| `audit-clone-plan` | 독립 감사 클론을 미리 봅니다 |
+| `audit-slot` | 레인의 빌드를 물려받는 감사 슬롯을 다룹니다 |
+| `audit-prep` | 카드의 감사 슬롯을 헤드 하나에서 준비하고 한 번 빌드합니다 |
+| `audit-done` | 카드의 감사 슬롯을 끝내고 내어 줍니다 |
+| `labels-check` | 규칙을 깨는 이슈 라벨을 보고합니다 |
+| `decision-due` | 번들의 답 없는 결정을 분류합니다 |
+| `decision-file-check` | 결정 번들 파일 하나를 검사합니다 |
+| `decision-append` | 사용자 결정 로그에 줄을 더합니다 |
+| `flow-wip-check` | 열린 풀 리퀘스트를 WIP 캡과 비교해 검사합니다 |
+| `dispatch-record` | 디스패치 리비전을 기록합니다 |
+| `dispatch-ack` | 받는 쪽의 확인과 결정을 기록합니다 |
+| `dispatch-start` | 받아들여진 디스패치가 시작됐음을 기록합니다 |
+| `dispatch-check` | 디스패치 리비전과 늦게 도착한 확인을 검사합니다 |
+| `message-record` | 영속 메시지를 하나 발행합니다 |
+| `message-ack` | 받는 쪽의 확인을 발행합니다 |
+| `message-reconcile` | 로컬 메시지를 리모트와 대조합니다 |
+| `effect-intend` | 외부 쓰기를 보내기 전에 기록합니다 |
+| `effect-confirm` | 예정한 쓰기를 확정하거나 불확실로 표시합니다 |
+| `effects-reconcile` | 불확실한 쓰기를 리모트와 대조합니다 |
 
 ## 검사
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `review-package` | Build the review package for an audit |
-| `review-check` | Check review findings before they are posted |
-| `repo-scans` | List the repo-wide scan tests a merge must run |
-| `pr-self-audit-check` | Check a pull request body's Self-Audit section |
-| `flake-classify` | Classify flaky tests from two CI logs |
-| `flake-record` | Record classified flaky tests on their Issues |
-| `audit-delta` | Compare a two-parent merge with a replay |
-| `audit-reduce` | Run an independent audit of a candidate |
-| `parity-check` | Compare a template and its generated files |
-| `plan-admit` | Admit a plan to a run |
-| `run-verify` | Re-check a run's pinned verification |
+| `review-package` | 감사의 리뷰 패키지를 만듭니다 |
+| `review-check` | 리뷰 발견을 올리기 전에 검사합니다 |
+| `repo-scans` | 머지가 돌려야 하는 저장소 전체 스캔 검사를 나열합니다 |
+| `pr-self-audit-check` | 풀 리퀘스트 본문의 Self-Audit 절을 검사합니다 |
+| `flake-classify` | CI 로그 두 개에서 flaky 검사를 분류합니다 |
+| `flake-record` | 분류된 flaky 검사를 그 이슈에 기록합니다 |
+| `audit-delta` | 부모 둘짜리 머지와 그 재생을 비교합니다 |
+| `audit-reduce` | 후보 하나의 독립 감사를 돌립니다 |
+| `parity-check` | 템플릿과 그 생성 파일을 비교합니다 |
+| `plan-admit` | 계획을 실행에 받아들입니다 |
+| `run-verify` | 실행이 고정해 둔 검증을 다시 검사합니다 |
 
 ## 내부
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `statusline` | Render the Claude Code status line |
-| `hook-receipt` | Record one hook receipt line |
-| `hook-dispatch` | Run one MoAI hook duty for a host |
-| `manifest-merge-driver` | Git merge driver of the skill source manifest |
-| `skill-manifest` | Check or rewrite the skill package's source manifest |
-| `forge-read` | Read GitHub Issues and comments as tasks |
-| `forge-links-probe` | Probe the GitHub sub-issue and dependency APIs |
-| `forge-report` | Create or update a run's report comment |
-| `forge-audit-status` | Post the audit commit status on a SHA |
-| `index-query` | Query the code map index |
-| `atlas-map` | Show the code map |
-| `atlas-graph` | Walk the code graph from a symbol |
-| `atlas-tag-scan` | Scan for MOAI and MX tag markers |
-| `search` | Search paths, symbols and text |
-| `context-bundle` | Bundle file ranges with digests |
-| `context-verify` | Re-check a bundle's ranges against the files |
-| `decision-record` | Append one decision record to a run |
-| `cost-report` | Sum the cost items of run receipts |
-| `snapshot-describe` | Describe a project's HEAD and tracked changes |
-| `package-inspect` | Inspect a skill package's digests |
-| `package-resolve` | Resolve which skill package a project uses |
-| `project-skill-plan` | Preview project copies of the moai skill |
-| `project-skill-apply` | Copy the moai skill into the project |
-| `project-skill-revert` | Undo one project skill copy |
-| `archive-plan` | Preview which SPECs can be archived |
-| `archive-apply` | Archive the previewed SPECs |
-| `archive-restore` | Restore one archived SPEC |
-| `archive-search` | Search the archived SPECs |
-| `worktree-gc-plan` | Preview removing or trimming merged worktrees |
-| `worktree-gc-apply` | Remove or trim the previewed worktrees |
-| `branch-gc-plan` | Preview deleting the merged, unused local branches |
-| `branch-gc-apply` | Delete the previewed local branches |
-| `worktree-slot` | Fixed worktree slots, warmed from the seed |
-| `worktree-new` | Make a lane worktree in the primary checkout and verify it |
-| `worktree-install-plan` | Preview a scoped package install |
-| `hygiene-plan` | Preview what may move to the holding folder |
-| `hygiene-apply` | Move the previewed leftovers to the holding folder |
-| `session` | Start a Claude Code session (legacy form) |
+| `statusline` | Claude Code 상태 줄을 렌더링합니다 |
+| `hook-receipt` | 훅 리시트 줄 하나를 기록합니다 |
+| `hook-dispatch` | 한 호스트의 MoAI 훅 의무 하나를 돌립니다 |
+| `manifest-merge-driver` | 스킬 소스 매니페스트의 git 머지 드라이버입니다 |
+| `skill-manifest` | 스킬 패키지의 소스 매니페스트를 검사하거나 다시 씁니다 |
+| `forge-read` | GitHub 이슈와 코멘트를 작업으로 읽습니다 |
+| `forge-links-probe` | GitHub 서브이슈와 의존성 API를 살핍니다 |
+| `forge-report` | 실행의 보고 코멘트를 만들거나 갱신합니다 |
+| `forge-audit-status` | 감사 커밋 상태를 SHA에 올립니다 |
+| `index-query` | 코드 맵 인덱스를 질의합니다 |
+| `atlas-map` | 코드 맵을 보여 줍니다 |
+| `atlas-graph` | 심볼 하나에서 코드 그래프를 걸어 내려갑니다 |
+| `atlas-tag-scan` | MOAI와 MX 태그 마커를 스캔합니다 |
+| `search` | 경로와 심볼, 텍스트를 검색합니다 |
+| `context-bundle` | 파일 범위를 다이제스트와 함께 묶습니다 |
+| `context-verify` | 묶음의 범위를 파일과 다시 비교합니다 |
+| `decision-record` | 실행에 결정 기록 하나를 덧붙입니다 |
+| `cost-report` | 실행 리시트의 비용 항목을 합산합니다 |
+| `snapshot-describe` | 프로젝트의 HEAD와 추적 변경을 기술합니다 |
+| `package-inspect` | 스킬 패키지의 다이제스트를 살핍니다 |
+| `package-resolve` | 프로젝트가 어느 스킬 패키지를 쓰는지 풀어 봅니다 |
+| `project-skill-plan` | moai 스킬의 프로젝트 사본을 미리 봅니다 |
+| `project-skill-apply` | moai 스킬을 프로젝트로 복사합니다 |
+| `project-skill-revert` | 프로젝트 스킬 사본 하나를 되돌립니다 |
+| `archive-plan` | 보관할 수 있는 SPEC을 미리 봅니다 |
+| `archive-apply` | 미리 본 SPEC을 보관합니다 |
+| `archive-restore` | 보관된 SPEC 하나를 되살립니다 |
+| `archive-search` | 보관된 SPEC을 검색합니다 |
+| `worktree-gc-plan` | 머지된 워크트리의 제거와 축소를 미리 봅니다 |
+| `worktree-gc-apply` | 미리 본 워크트리를 제거하거나 축소합니다 |
+| `branch-gc-plan` | 머지되어 쓸모없어진 로컬 브랜치의 삭제를 미리 봅니다 |
+| `branch-gc-apply` | 미리 본 로컬 브랜치를 지웁니다 |
+| `worktree-slot` | seed의 빌드 출력으로 따뜻하게 시작하는 고정 워크트리 슬롯입니다 |
+| `worktree-new` | 기본 체크아웃에 레인 워크트리를 만들고 검증합니다 |
+| `worktree-install-plan` | 범위를 정해 둔 패키지 설치를 미리 봅니다 |
+| `hygiene-plan` | 보관 폴더로 옮길 수 있는 것을 미리 봅니다 |
+| `hygiene-apply` | 미리 본 잔여물을 보관 폴더로 옮깁니다 |
+| `session` | Claude Code 세션을 시작합니다(레거시 형태) |
 
 ## 어느 페이지가 무엇을 설명하나
 
@@ -324,7 +324,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 
 | 그룹 | 설명하는 페이지 |
 | --- | --- |
-| 시작 | [세션](/ko/setup/sessions/) — 실행 옵션, 역할, 세션 이름 |
+| 시작 | [세션](/ko/setup/sessions/): 실행 옵션, 역할, 세션 이름 |
 | 프로젝트 | [프로젝트 설정](/ko/workflow/project-setup/) (project, agents, generation, language), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (spec, tdd), [카드](/ko/workflow/cards/) (card, ledger, card-import, card-summary), [문서](/ko/workflow/docs/) (docs), [Claude Code와 git 설정](/ko/setup/host-settings/) (claude-settings, secret-deny, hooks, git-hooks, go-hooks, go-settings, agents-merge, claude-md), [GitHub](/ko/reference/github/) (github, project-ci, labels), [검사](/ko/workflow/verify/) (check, project-check), [코드 인덱스와 검색](/ko/setup/code-map/) (index-build), [문제 진단](/ko/help/diagnose/) (check-tree) |
 | 업데이트와 이동 | [업데이트와 복구](/ko/setup/update/) (update, update-plan, update-apply, recovery, apply-recover), [Go 세대에서 옮기기](/ko/start/migrate-from-go/) (go-state, go-residue, home-state, home-retire, home-archive, layout, migrate, skills-legacy, host-wake), [정리](/ko/help/cleanup/) (cleanup, tidy, reports-move), [워크트리](/ko/setup/worktrees/) (worktree-move), [설치](/ko/start/install/) (bin-names) |
 | 키 | [키와 모델](/ko/setup/keys-and-models/) |
