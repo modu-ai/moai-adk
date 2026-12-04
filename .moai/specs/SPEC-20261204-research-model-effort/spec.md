@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261204-research-model-effort
 title: "moai-research runs on haiku with medium effort; other base agents inherit"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-04
-approval: {by: user, at: 2026-12-04, basis: "승인 (추천)", digest: "sha256:425bff8cb75b427a2d03620e58b1f044e4226404236b29f9eca80c4aff5674bd"}
 ---
 
 # moai-research runs on haiku with medium effort; other base agents inherit
@@ -33,7 +32,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - AC-1 (REQ-1, REQ-2): 렌더 정의 핀 테스트가 research 정의만 두 키를 갖고 나머지 네 정의는 둘 다 없음을 통과한다 · verify: `cargo test --offline --locked --test agent_defs_package`
 - AC-2 (REQ-3): 스킬 안내문이 판단이 큰 조사의 `model: "opus"` 호출 인자를 적고 있다 · verify: `cargo test --offline --locked --test agent_delegation_text`
-- AC-3 (REQ-4, REQ-5): 상속 문서와 결정 로그가 새 구성을 기록하고 있다 · verify: `cargo test --offline --locked --test agent_delegation_text`
+- AC-3 (REQ-4, REQ-5): 상속 문서와 결정 로그가 새 구성을 기록하고 있다 · manual: 레인이 편집 뒤 두 문서 사본을 읽어 새 구성 문장을 그대로 인용해 증거로 남기고, 랜딩 시 리더가 그 내용을 프라이머리 비공개 docs 세트로 옮긴 것을 diff로 확인한다(docs/는 이제 트리 밖 비공개라 cargo 테스트가 읽을 수 없음)
 
 ## Scope
 
