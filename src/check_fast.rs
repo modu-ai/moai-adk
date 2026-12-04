@@ -1257,25 +1257,27 @@ test d::f ... ok\n\
             "the tree text names the compiled list"
         );
         // The same tree without one entry in its text: the tree list misses nothing the text
-        // does not name, while the compiled constant does.
-        let stripped = text.replace("Entry::Target(\"rule_history_guard\"),\n", "");
+        // does not name, while the compiled constant does. The example entry is one the
+        // LEDGER still holds (the rule-history-guard target retired with
+        // SPEC-20261202-internal-docs-private).
+        let stripped = text.replace("Entry::Target(\"repo_scans_table\"),\n", "");
         assert_ne!(stripped, text, "the entry is in the file");
         let fewer = entries_from_text(&stripped).expect("the stripped text still parses");
         assert!(
-            !fewer.contains(&TreeEntry::Target("rule_history_guard".to_string())),
+            !fewer.contains(&TreeEntry::Target("repo_scans_table".to_string())),
             "{fewer:?}"
         );
         let mut tests = complete();
-        tests.retain(|t| t.name != "rule_history_guard");
+        tests.retain(|t| t.name != "repo_scans_table");
         let from_const = resolve(&tests);
         assert!(
-            from_const.missing.iter().any(|m| m == "rule_history_guard"),
+            from_const.missing.iter().any(|m| m == "repo_scans_table"),
             "{:?}",
             from_const.missing
         );
         let from_tree = resolve_entries(&fewer, &tests);
         assert!(
-            !from_tree.missing.iter().any(|m| m == "rule_history_guard"),
+            !from_tree.missing.iter().any(|m| m == "repo_scans_table"),
             "{:?}",
             from_tree.missing
         );
