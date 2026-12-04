@@ -512,7 +512,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "983185c39af54fb5711375fc708bda1c2264f7778ccf3855be6df96f91cd46bb"
+      "sha256": "31a26aed8a4d9c4c30cd33159a80bebcc876f46a0d0551896e52226acc429449"
     },
     "workflows/plan.md": {
       "sha256": "f5391486a1ec24d20803b8c3c55914c6e4ec34c8293b56e30a90f7be84134f53",
@@ -524,7 +524,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "93c179b89de7d6b97f2770b1ce9f8d6086f1ac09e81d9e3e020feb6cfd6f4cd8",
+      "sha256": "f8e4c6a22daca17f0fd45ccbcefb25dc0c1bbbe36bed8b567a57bce59ef24147",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
@@ -560,7 +560,7 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "db249e94eb40a629d35658db751b898679225f034bdb9ed8f14e94ffe06f7ded",
+      "sha256": "e6b32a542b3e399fb4edd1451a37db98766b64280eb2d833ece07bb933aa935d",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",

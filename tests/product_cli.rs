@@ -91,8 +91,12 @@ fn profile_v2_create_and_secret_rejection() {
     ));
     assert_eq!(plan["action"], "create");
     let added = plan["delta"]["added"].as_array().unwrap();
-    assert!(added.contains(&json!("decisions")) && added.contains(&json!("interview_revision")));
-    assert_eq!(added.len(), 8);
+    assert!(
+        added.contains(&json!("decisions"))
+            && added.contains(&json!("interview_revision"))
+            && added.contains(&json!("detected"))
+    );
+    assert_eq!(added.len(), 9);
     let result = apply_result(&root, &plan);
     assert_eq!(result["state"], "created");
     assert_eq!(result["interview_revision"], json!("rc1-fixture-1"));

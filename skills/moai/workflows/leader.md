@@ -12,7 +12,7 @@ The project's card ledger (`moai card inbox`, `moai card wait`, `moai card next`
 
 ## Output
 
-For every round: the entry this window holds, the notes it answered, the heads it sent to audit and the heads it landed, each recorded as a note on the card (`moai card note`) and on the screen.
+For every round: the entry this window holds, the notes it answered, the heads it sent to audit and the heads it landed, each recorded as a note on the card (`moai card note --kind decision|report|observation|comment`) and on the screen.
 
 ## Procedure
 
