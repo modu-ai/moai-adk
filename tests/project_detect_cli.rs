@@ -153,6 +153,57 @@ fn new_and_existing_folders_are_told_apart() {
     assert_eq!(d["lsp"], json!(["pyright"]));
 }
 
+/// SPEC-20261204-browser-support: the browser question fires only for a web frontend. A
+/// package.json whose dependencies name React, Next, Vite or a similar frontend framework sets
+/// `web_frontend`; a manifest without one does not.
+#[test]
+fn a_web_frontend_is_detected_from_the_package_manifest() {
+    let react = TempDir::new().unwrap();
+    write(
+        react.path(),
+        "package.json",
+        r#"{"name":"site","dependencies":{"react":"^19.0.0"}}"#,
+    );
+    let d = detect(&react)["detected"].clone();
+    assert_eq!(d["web_frontend"], json!(true));
+
+    let next = TempDir::new().unwrap();
+    write(
+        next.path(),
+        "package.json",
+        r#"{"name":"app","dependencies":{"next":"^15.0.0","react-dom":"^19.0.0"}}"#,
+    );
+    assert_eq!(detect(&next)["detected"]["web_frontend"], json!(true));
+
+    let vite = TempDir::new().unwrap();
+    write(
+        vite.path(),
+        "package.json",
+        r#"{"name":"lab","devDependencies":{"vite":"^6.0.0"}}"#,
+    );
+    assert_eq!(detect(&vite)["detected"]["web_frontend"], json!(true));
+
+    let cli = TempDir::new().unwrap();
+    write(
+        cli.path(),
+        "package.json",
+        r#"{"name":"tool","dependencies":{"commander":"^12.0.0"}}"#,
+    );
+    let d = detect(&cli)["detected"].clone();
+    assert_eq!(d["web_frontend"], json!(false));
+
+    // A profile that carries a read detected value with `web_frontend` plans as before: the
+    // field is part of the typed detected value, not an extra.
+    let root = with_profile();
+    let mut profile: Value =
+        serde_json::from_slice(&fs::read(root.path().join(PROFILE)).unwrap()).unwrap();
+    let mut detected = profile["detected"].clone();
+    detected["web_frontend"] = json!(true);
+    profile["detected"] = detected;
+    let out = run(&["project-plan", p(&root)], profile.to_string().as_bytes());
+    assert_eq!(ok(&out)["ok"], json!(true), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
 /// Symbolic links are never followed: a linked manifest or a linked code folder counts for
 /// nothing.
 #[cfg(unix)]

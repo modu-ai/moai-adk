@@ -2780,7 +2780,7 @@ mod skill_package {
 
     // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `both_modes_carry_the_same_orca_session_control_section` compared the Orca sections of the two mode files.
 
-    /// #2636 (parent #2634): the orca and aside adapters carry when to use each tool, the
+    /// #2636 (parent #2634): the orca adapter carries when to use each tool, the
     /// commands that print its version-matched guide (never a copied guide), the lines MoAI
     /// keeps, and the fallback when the tool is missing. Each adapter names its official web
     /// page and the CLI version it was checked against.
@@ -2798,12 +2798,12 @@ mod skill_package {
         assert_eq!(
             adapters,
             [
-                "references/adapters/aside.md",
-                // herdr.md left the package (SPEC-20261122-next-flow-skills-agents REQ-2).
+                // herdr.md left the package (SPEC-20261122-next-flow-skills-agents REQ-2); the
+                // aside adapter left it too (SPEC-20261204-browser-support).
                 "references/adapters/orca.md"
             ]
         );
-        for (name, tool) in [("orca", "Orca"), ("aside", "Aside")] {
+        for (name, tool) in [("orca", "Orca")] {
             let text = read(name);
             let missing = format!("## When {tool} is missing");
             for heading in [
@@ -2838,29 +2838,9 @@ mod skill_package {
         ] {
             assert!(orca.contains(line), "orca adapter lacks: {line}");
         }
-        let aside = read("aside");
-        for line in [
-            "`aside guide`",
-            "`aside guide repl` before the first `aside repl`",
-            "`aside skills list`",
-            "Keep the session permission at its default, Guard",
-            "`--permission full-access`",
-            "needs the user's confirmation every time",
-            "`aside session delete`, which cannot be undone",
-            "never edit Aside's memory files",
-            "Never print, upload, commit or share the CLI credential file.",
-            "Use a read-only web fetch instead",
-            // User decision #2634 6845653775: Aside through its CLI only, never MCP.
-            "## CLI only, never MCP",
-            "MoAI never runs `aside mcp`, never registers it in a host's MCP settings and offers no path to add it",
-            "https://docs.aside.com/help/security",
-            "Aside CLI 1.26.1111.1046",
-        ] {
-            assert!(aside.contains(line), "aside adapter lacks: {line}");
-        }
-        // User decision #2634 6845653775 (audit 6845704355 B1): no MCP install path in either
+        // User decision #2634 6845653775 (audit 6845704355 B1): no MCP install path in an
         // adapter — no host command that adds, reads or removes an MCP entry.
-        for (name, text) in [("orca", &orca), ("aside", &aside)] {
+        for (name, text) in [("orca", &orca)] {
             for gone in ["mcp add", "mcp get", "mcp remove", "mcp_servers"] {
                 assert!(!text.contains(gone), "{name} adapter still names `{gone}`");
             }

@@ -1,5 +1,6 @@
-//! Rules two skill texts must keep: the web pages rules that AUDIT and RUN read, and the drift
-//! kinds of step 3 of SYNC. The texts are read from the checked-in tree; no process is started.
+//! Rules three skill texts must keep: the web pages rules that AUDIT and RUN read, the browser
+//! question of PROJECT, and the drift kinds of step 3 of SYNC. The texts are read from the
+//! checked-in tree; no process is started.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -7,6 +8,7 @@ use std::path::Path;
 const AUDIT: &str = "skills/moai/workflows/audit.md";
 /// The home of the RUN copy of the web pages rules.
 const WEB_PAGES: &str = "skills/moai/references/internal/web-pages.md";
+const PROJECT: &str = "skills/moai/workflows/project.md";
 const SYNC: &str = "skills/moai/workflows/sync.md";
 const CROSSWALK: &str = "docs/design-review/appendix/state-vocabulary-crosswalk.md";
 
@@ -22,20 +24,20 @@ const WEB_RULES: [(&str, &str); 12] = [
         "report the step as not_run and never switch to another browser silently",
     ),
     (
+        "DevTools MCP is the default",
+        "Chrome DevTools MCP is the default browser of an audit",
+    ),
+    (
+        "Claude in Chrome for signed-in pages",
+        "Claude in Chrome is for a page that needs the user's signed-in session",
+    ),
+    (
         "read the browser's own guidance",
         "Read the browser's own current guidance before using it",
     ),
     (
-        "Chrome path",
-        "Chrome in Claude Code through the Claude in Chrome extension (`claude --chrome`, `/chrome`)",
-    ),
-    (
-        "aside guidance commands",
-        "aside through `aside guide` and `aside --help`",
-    ),
-    (
-        "Ego Lite guidance commands",
-        "Ego Lite through `ego-browser skill` and `ego-browser help`",
+        "Claude in Chrome commands",
+        "the `claude --chrome` and `/chrome` commands of the extension",
     ),
     (
         "default permission",
@@ -56,6 +58,34 @@ const WEB_RULES: [(&str, &str); 12] = [
     (
         "new tab, no dialogs",
         "Open a new tab instead of closing or reusing the user's tabs, and avoid actions that open a blocking dialog.",
+    ),
+];
+
+/// One sentence per rule the PROJECT browser question has to keep.
+const PROJECT_MCP_RULES: [(&str, &str); 6] = [
+    (
+        "ask only for a web frontend",
+        "ask once whether the project should use the Chrome DevTools MCP server, only when the project detects a web frontend",
+    ),
+    (
+        "web frontend is a package manifest",
+        "a web frontend is a project whose package.json dependencies include React, Next, Vite or a similar frontend framework",
+    ),
+    (
+        "no ask outside a web frontend",
+        "A project that is not a web frontend is asked nothing and its MCP configuration stays as it is.",
+    ),
+    (
+        "the entry is pinned and private",
+        "pinned to one released version, never `@latest`, and carrying the two privacy flags",
+    ),
+    (
+        "the no answer changes nothing",
+        "A no answer creates no entry and changes no MCP configuration.",
+    ),
+    (
+        "the completion condition gains the exception",
+        "no MCP configuration was created or changed (a .mcp.json entry written for a yes answer to the browser question is the one exception)",
     ),
 ];
 
@@ -141,12 +171,38 @@ fn the_two_web_pages_copies_say_the_same() {
 }
 
 #[test]
+fn neither_web_pages_copy_names_a_withdrawn_browser() {
+    // aside and Ego Lite are withdrawn (SPEC-20261204-browser-support): neither copy names them.
+    for (file, copy) in [(AUDIT, audit_copy()), (WEB_PAGES, run_copy())] {
+        for word in ["aside", "ego-browser", "Ego Lite"] {
+            assert!(!copy.contains(word), "{file} still names `{word}`");
+        }
+    }
+}
+
+#[test]
 fn neither_web_pages_copy_names_a_package_file() {
     // The skill package's one-hop rule: the section loads no further package file.
     for (file, copy) in [(AUDIT, audit_copy()), (WEB_PAGES, run_copy())] {
         for prefix in ["references/", "workflows/", "resources/", "agents/"] {
             assert!(!copy.contains(prefix), "{file} names `{prefix}`");
         }
+    }
+}
+
+/// The PROJECT browser question, as one squashed copy of the workflow's interview section.
+fn project_mcp_copy() -> String {
+    squash(&read(PROJECT))
+}
+
+#[test]
+fn the_project_browser_question_keeps_its_rules() {
+    for (rule, sentence) in PROJECT_MCP_RULES {
+        let sentence = squash(sentence);
+        assert!(
+            project_mcp_copy().contains(&sentence),
+            "{PROJECT} lost the browser-question rule `{rule}`: {sentence}"
+        );
     }
 }
 
