@@ -46,7 +46,7 @@ pub const SEED: &str = "seed";
 /// Linked worktrees allowed on the repository before a slot is refused.
 pub const MAX_WORKTREES: usize = 25;
 /// Free share of the disk, in percent, below which a slot is refused.
-pub const MIN_FREE_PERCENT: u64 = 15;
+pub const MIN_FREE_PERCENT: u64 = 10;
 /// The size cap of `.claude/worktrees`, reported but not yet enforced (SPEC D-4).
 pub const SLOTS_GB: u64 = 300;
 /// The lock file, in the git common directory, that serializes `ensure`.

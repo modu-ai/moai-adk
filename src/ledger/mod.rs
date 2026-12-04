@@ -34,7 +34,8 @@ pub mod workflow;
 
 pub use location::ledger_path;
 pub use open::{
-    new_event_key, open_read_only, open_write, register, ReadLedger, Registered, WriteLedger,
+    new_event_key, open_read_only, open_write, register, EventRow, ReadLedger, Registered,
+    WriteLedger,
 };
 
 /// `PRAGMA application_id` of every ledger: the ASCII bytes `MOAI`.

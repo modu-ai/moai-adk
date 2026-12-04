@@ -17,7 +17,7 @@ pub struct Args {
     provider: String,
     #[arg(long)]
     yes: bool,
-    /// The key every project uses (`~/.moai-cli/vault/_shared/`).
+    /// The key every project uses (`~/.moai/vault/_shared/`).
     #[arg(long)]
     shared: bool,
     /// The named glm key to remove. A project bound to it stops until it gets another key.
@@ -45,6 +45,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let preview = moai_cli::key_vault::remove(&home, &scope, &provider, false)?;
     let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if !(terminal && preview["exists"] == serde_json::json!(true)) {
+        // The question decline (an entry to delete, no terminal to ask on): the session hint,
+        // then the preview with its `next:` hint as before. A missing entry skipped nothing.
+        if !terminal && preview["exists"] == serde_json::json!(true) {
+            moai_cli::progress::declined_question_hint("the key removal confirmation");
+        }
         return Ok(preview);
     }
     use moai_cli::ui_text::Msg;

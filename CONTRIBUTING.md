@@ -19,7 +19,7 @@ Issues labelled [`good first issue`](https://github.com/modu-ai/moai-adk/labels/
 
 ## Development setup
 
-You need Git, [rustup](https://rustup.rs/) and Python 3. The Rust toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml), so rustup selects the right version for you.
+You need Git, [rustup](https://rustup.rs/), [cargo-nextest](https://nexte.st/) and Python 3. The Rust toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml), so rustup selects the right version for you.
 
 ```sh
 git clone https://github.com/<your-account>/moai-adk.git
@@ -32,21 +32,38 @@ cargo fetch --locked
 
 `cargo fetch --locked` downloads the pinned dependencies once; the checks below then run offline.
 
-## The check set
+### Build and install the binary from source
 
-Run all five before you push. CI (`ci`) runs the same set.
+You need Git and [rustup](https://rustup.rs/) — the toolchain version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml), so rustup selects the right one. The build produces one binary, named `moai`.
 
 ```sh
-cargo test --offline --locked
-cargo clippy --offline --locked --all-targets -- -D warnings
-cargo fmt --check
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p '*_test.py'
-git diff --check
+git clone https://github.com/modu-ai/moai-adk.git
+cd moai-adk
+git checkout v2026.11.0
+cargo build --release --locked
+./target/release/moai --version
 ```
 
-Some Python tests import PyYAML; CI installs `PyYAML==6.0.2` (`python3 -m pip install "PyYAML==6.0.2"`).
+The last line should print `moai 2026.11.0-rc.1 (rust)`. Put the built binary somewhere on your PATH, or run it by path until you do. These steps were measured on 2026-11-14 on macOS 27.0.1 (arm64) with an empty Cargo home, at branch commit `0e9ad36fc4`; the release build took about 1 minute 26 seconds after the crate download, into an empty build folder on a heavily loaded machine. Other platforms were not tried with these exact steps.
 
-This exact sequence (`cargo fetch --locked`, then the five commands) was run on 2026-11-11 in a fresh clone of `v2026.11.0` at commit `1aad1ce01a`, on macOS arm64 with an empty Cargo home and PyYAML 6.0.3 already installed. All six commands exited 0: 974 Rust tests passed and 208 Python tests passed. On other platforms, rely on CI or report what you see.
+## The check set
+
+Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — CI (`ci`) runs the same file, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest `v2026.11.0` tip on `origin` in a temporary worktree, so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
+
+The script runs exactly these steps, in this order:
+
+```sh
+cargo fetch --locked
+RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast
+RUST_MIN_STACK=8388608 cargo test --offline --locked --doc
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo fmt --check
+rustfmt --check --edition 2021 src/ops/*.rs
+python3 -m unittest discover -v -s tests -p '*_test.py'
+git diff --check <base>...<head>
+```
+
+The Python tests need PyYAML; CI runs them with Python 3.12 and `PyYAML==6.0.2` (`python -m pip install "PyYAML==6.0.2"`). CI runs the same check set on every pull request to `v2026.11.0` and on every push to the branch, so each change is checked again there.
 
 Rules that apply to every change:
 
@@ -54,6 +71,23 @@ Rules that apply to every change:
 - **Add or update tests** with code changes. When you add or change a limit, test both sides of the edge.
 - **Keep secrets out** of code, Issues, pull requests and logs: write the variable name, never its value.
 - **Comments and instruction files are in English.** User-facing text can follow the language of the document it belongs to.
+
+## Working on the documentation
+
+The documentation site lives in [`docs-site/`](docs-site): Astro + Starlight, built with Node 24 ([`.nvmrc`](docs-site/.nvmrc)).
+
+```sh
+npm ci --prefix docs-site --cache target/npm-cache
+npm run --prefix docs-site build
+```
+
+The English pages under `docs-site/src/content/docs/` are the source; the `ko/`, `ja/` and `zh/` folders mirror them page for page. After you change an English page, check the translations with:
+
+```sh
+cargo run --locked --offline --bin moai -- docs-sync --project .
+```
+
+After you bring a translated page back in line with its source, record the page as checked with `moai docs-stamp docs-site/src/content/docs/ko/<path>.md` (the same for `ja/` and `zh/`).
 
 ## Commits and pull requests
 
@@ -73,7 +107,7 @@ MoAI ADK is developed with coding-agent sessions that follow the same workflow t
 1. **Claim on your behalf.** A maintainer records a claim for your work on the linked Issue, so that no agent session starts the same work.
 2. **CI approval.** For a first-time contributor, GitHub holds the workflow run of a pull request from a fork until a maintainer approves it. After approval, `ci` runs the check set. It runs with read-only permissions and no secrets.
 3. **Independent audit.** A reviewer session that did not write the change audits the exact head commit against the Issue, the diff and the evidence. It posts a verdict on the pull request, either PASS or FAIL. A FAIL lists what to fix.
-4. **Merge gate.** Only a maintainer posts the `moai/audit` commit status on the audited head and merges. The branch ruleset requires that status. The `audit-gate` check (`.github/workflows/audit-gate.yml`) reads the same verdict comments on every pull request; it replaces the hand-posted status only once the maintainers move the ruleset's requirement to it. It does not require the branch to be up to date: a branch without conflicts and without a file that both sides changed merges as it is, without an update that would invalidate its audit. Otherwise the branch takes the latest integration branch once, and the new head needs its CI and a new audit.
+4. **Merge gate.** The branch ruleset requires three checks before merge: `ci`, `check-guard` and the `moai/audit` commit status on the audited head. The `audit-gate` check (`.github/workflows/audit-gate.yml`) reads the audit verdict comments on the pull request and posts the `moai/audit` status itself — success on PASS, failure otherwise — so no status is posted by hand; a verdict posted after the gate ran is picked up when the gate job is re-run. The `check-guard` check (`.github/workflows/check-guard.yml`) refuses a pull request that changes the repository's protected check files unless the pull request body declares `audit-tier: 2`. The ruleset does not require the branch to be up to date: a branch without conflicts and without a file that both sides changed merges as it is, without an update that would invalidate its audit. Otherwise the branch takes the latest integration branch once, and the new head needs its CI and a new audit.
 5. **New pushes need a new audit.** Any new commit after the verdict invalidates it, and the audit runs again on the new head.
 
 Expect review comments in English or Korean. A response-time target for first replies has not been set yet (**pending maintainer decision**).
@@ -84,7 +118,7 @@ MoAI ADK is licensed under the [Apache License 2.0](LICENSE). There is no CLA an
 
 ## Contributing with a coding agent
 
-You are welcome to use Claude Code, Codex or another agent. Please make sure that:
+You are welcome to use Claude Code or another agent. Please make sure that:
 
 - the agent reads the repository's instruction files and the Issue before it changes anything;
 - every check reported in the pull request was actually run, with its real output;

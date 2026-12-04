@@ -1191,6 +1191,18 @@ pub fn plan_in(active: &[&str], root: &Path, mut profile: Profile) -> Result<Pla
             None => crate::project_id::new_id()?,
         };
     }
+    // C-715: a profile that carries no `detected` (the interview answers alone) is planned
+    // with the facts `project_detect::detect` finds, so the one apply writes them and the
+    // next `project-update-plan` reads the profile step `unchanged` instead of `ready`
+    // again. A profile that already carries `detected` is kept exactly as given.
+    // `@cc:careful` the fill runs for every `plan_in` caller (the first-launch default
+    // profile included). A detection failure leaves `detected` unset and the plan goes on
+    // (C-726): detection is a best-effort enrichment, never a plan blocker — a symlinked
+    // project root (the HOME-link first run) refuses detection on purpose, and failing the
+    // whole plan there would keep `project-plan` from ever reaching the HOME confirmation.
+    if profile.detected.is_none() {
+        profile.detected = crate::project_detect::detect(root).ok();
+    }
     validate(&profile)?;
     if profile.schema_version != 2 {
         return Err(refused("schema_version"));
@@ -1485,6 +1497,37 @@ pub fn apply_in(
     confirmed: &str,
     permission: &str,
 ) -> Result<Value> {
+    apply_in_asking(
+        active,
+        root,
+        p,
+        confirmed,
+        permission,
+        crate::apply::HomeAsk::Never,
+    )
+}
+
+/// [`apply`] for the command `project-apply`: a HOME file among its writes waits for the
+/// confirmation (SPEC-20261202-home-root-apply-confirm).
+pub fn apply_asking(
+    root: &Path,
+    p: Plan,
+    confirmed: &str,
+    permission: &str,
+    ask: crate::apply::HomeAsk,
+) -> Result<Value> {
+    apply_in_asking(&KNOWN_HOSTS, root, p, confirmed, permission, ask)
+}
+
+/// [`apply_in`] with the treatment of the HOME files it writes.
+pub fn apply_in_asking(
+    active: &[&str],
+    root: &Path,
+    p: Plan,
+    confirmed: &str,
+    permission: &str,
+    ask: crate::apply::HomeAsk,
+) -> Result<Value> {
     // Caller authorization remains host-owned; this reference is not an authorization verifier.
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
@@ -1505,6 +1548,48 @@ pub fn apply_in(
     if matches!(p.action.as_str(), "create" | "update") {
         crate::apply::check_switched_receipts_of_id(&p.profile.project_id)?;
     }
+    // SPEC-20261202-home-root-apply-confirm: the files this run writes, asked before the first
+    // change. A refused conflict is answered below as before; its receipt is the one write that
+    // waits for the confirmation.
+    let home_asked = {
+        let exists = |rel: &str| fs::symlink_metadata(root.join(rel)).is_ok();
+        let put = |rel: String| {
+            let action = if exists(&rel) { "replace" } else { "create" };
+            crate::apply::HomeWrite::at(root, action, &rel)
+        };
+        let mut writes = Vec::new();
+        if matches!(p.action.as_str(), "create" | "update") {
+            if p.action == "create" && crate::state_root::is_new_project(root) {
+                writes.push(put(crate::state_root::rel(
+                    root,
+                    crate::state_root::RUST_MARKER,
+                )));
+            }
+            writes.push(put(if p.action == "create" {
+                crate::state_root::rel(root, "project.yaml")
+            } else {
+                read_rel(root)
+            }));
+            writes.push(put(crate::state_root::rel(
+                root,
+                "manifests/profile-baseline.json",
+            )));
+        }
+        let asked = crate::apply::HomeWrite::receipt(root).and_then(|receipt| {
+            writes.push(receipt);
+            crate::apply::confirm_home_writes(
+                root,
+                "project-apply",
+                p.plan_digest.as_bytes(),
+                &writes,
+                ask,
+            )
+        });
+        if p.action != "conflict" {
+            asked.clone()?;
+        }
+        asked
+    };
     // #2696 C2b: the first profile of a project with no state makes `.moai/` and its marker
     // first, so the paths below and every later writer resolve to `.moai`.
     if p.action == "create" {
@@ -1536,8 +1621,11 @@ pub fn apply_in(
             "conflict in project.yaml: user-edited keys ({}) preserved; nothing applied",
             p.delta.conflict.join(", ")
         );
-        if let Err(e) = receipt.save(root) {
-            message.push_str(&format!("; receipt not recorded: {e}"));
+        // A HOME receipt that was not confirmed is not written; the answer stays the conflict.
+        if home_asked.is_ok() {
+            if let Err(e) = receipt.save(root) {
+                message.push_str(&format!("; receipt not recorded: {e}"));
+            }
         }
         return Err(message);
     }

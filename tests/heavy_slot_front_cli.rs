@@ -302,8 +302,12 @@ impl Lab {
     /// `check affected` of the fixture range as `call`; returned with its log folder.
     fn check(&self, tag: &str, call: &Call) -> (Spawned, PathBuf) {
         let (child, out_dir) = self.check_unwaited(tag, call);
+        // @cc:careful the writer emits the queue line to an unbuffered file in several write
+        // calls, so a torn prefix (`heavy-slot: waiting 1`) is observable; waiting for the
+        // completed line (the trailing newline) keeps the caller's assertions off a partial line.
         wait_for(&format!("{tag} in the queue"), || {
-            text(&out_dir.join("heavy-slot.log")).contains("waiting")
+            let t = text(&out_dir.join("heavy-slot.log"));
+            t.contains("waiting") && t.ends_with('\n')
         });
         (child, out_dir)
     }

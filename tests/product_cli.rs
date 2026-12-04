@@ -91,8 +91,12 @@ fn profile_v2_create_and_secret_rejection() {
     ));
     assert_eq!(plan["action"], "create");
     let added = plan["delta"]["added"].as_array().unwrap();
-    assert!(added.contains(&json!("decisions")) && added.contains(&json!("interview_revision")));
-    assert_eq!(added.len(), 8);
+    assert!(
+        added.contains(&json!("decisions"))
+            && added.contains(&json!("interview_revision"))
+            && added.contains(&json!("detected"))
+    );
+    assert_eq!(added.len(), 9);
     let result = apply_result(&root, &plan);
     assert_eq!(result["state"], "created");
     assert_eq!(result["interview_revision"], json!("rc1-fixture-1"));
@@ -771,11 +775,11 @@ fn agents_local_file_is_opt_in_and_never_rewritten() {
 fn agents_plan_rejects_replay_tamper_missing_reference_and_shadowing_is_reported() {
     let root = TempDir::new().unwrap();
     create(&root, &profile(None));
-    // Missing workflow reference blocks the plan.
-    assert!(!agents_plan(&root, &agents_request("en", "none"))
-        .status
-        .success());
-    fs::create_dir_all(root.path().join("skills/moai/workflows")).unwrap();
+    // The plan passes while the workflow reference directory does not exist; the
+    // existence check ended with the workflow stub generation (C-709).
+    let out = agents_plan(&root, &agents_request("en", "none"));
+    assert!(out.status.success());
+    let _: Value = ok_result(&out);
     fs::write(root.path().join("AGENTS.override.md"), "codex override\n").unwrap();
     let out = agents_plan(&root, &agents_request("en", "none"));
     assert!(out.status.success());
@@ -785,7 +789,6 @@ fn agents_plan_rejects_replay_tamper_missing_reference_and_shadowing_is_reported
     // Replay in another project is refused.
     let other = TempDir::new().unwrap();
     create(&other, &profile(None));
-    fs::create_dir_all(other.path().join("skills/moai/workflows")).unwrap();
     assert!(!agents_apply(&other, &plan).status.success());
     assert!(!other.path().join("CLAUDE.md").exists());
     // Tampered plan is refused.
@@ -2318,10 +2321,10 @@ mod skill_package {
     };
     use tempfile::TempDir;
 
-    /// The route table (SPEC-20261122-next-flow-skills-agents REQ-1, nine routes since
-    /// SPEC-20261124-moai-leader-route REQ-1).
-    const ROUTES: [&str; 9] = [
-        "READ", "PLAN", "RUN", "AUDIT", "SYNC", "PROJECT", "UPDATE", "WORK", "LEADER",
+    /// The route table (SPEC-20261122-next-flow-skills-agents REQ-1, ten routes since
+    /// the apply/revert slice added IMPROVE to SPEC-20261124-moai-leader-route REQ-1's nine).
+    const ROUTES: [&str; 10] = [
+        "READ", "PLAN", "RUN", "AUDIT", "SYNC", "PROJECT", "UPDATE", "WORK", "LEADER", "IMPROVE",
     ];
     /// The intents the legacy asset map counts its rows by (`rows_by_intent`). SETUP and VERIFY
     /// left the route table (SPEC-20261122-next-flow-skills-agents REQ-2) but stay keys there.
@@ -2330,7 +2333,6 @@ mod skill_package {
     ];
     /// The `/moai project` route (#2496).
     const PROJECT: &str = "PROJECT";
-    const SPEC: &str = "docs/design-review/autonomy-modes-spec.md";
     const MANIFEST: &str = "references/source-manifest.json";
     // Claude Code-only frontmatter (https://code.claude.com/docs/en/skills, read 2026-11-08).
     const CLAUDE_ONLY: [&str; 9] = [
@@ -2753,26 +2755,6 @@ mod skill_package {
                 assert!(!body.contains(old), "{name} still says {old:?}");
             }
         }
-        // Audit K1 on C-81: the autonomy SPEC's §6 rows say the same (the `full` row gives the
-        // user the release tag and publish; the `semi` row adds lifting a HOLD).
-        let spec = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SPEC)).unwrap();
-        let row = |start: &str| {
-            spec.lines()
-                .find(|l| l.starts_with(start))
-                .unwrap_or_else(|| panic!("§6 row {start}"))
-                .to_string()
-        };
-        let full = row("| full(완전자율) |");
-        assert!(
-            full.contains("+ release 태그·게시(SKILL.md 경우 (2), 기한 기본값 없음, 카드 C-81) |"),
-            "{full}"
-        );
-        assert!(!full.contains("HOLD 해제"), "{full}");
-        let semi = row("| semi(반자율) |");
-        assert!(
-            semi.ends_with("| full의 목록 + Issue 신규 발행, HOLD 해제, 병합 정책 변경 |"),
-            "{semi}"
-        );
     }
 
     // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `both_modes_carry_the_same_orca_session_control_section` compared the Orca sections of the two mode files.
@@ -3559,9 +3541,9 @@ fn actions_of(plan: &Value) -> Vec<(String, String)> {
 
 #[test]
 fn generation_default_has_no_native_roles() {
-    // 03C-AC-1: the default request generates the CLAUDE.md managed block, the
-    // portable workflow and the .gitignore section; nothing under the native role
-    // folders exists or is planned (SETUP-03).
+    // 03C-AC-1: the default request generates the CLAUDE.md managed block and the
+    // .gitignore section; no workflow files (the stub generation ended, C-709) and
+    // nothing under the native role folders exists or is planned (SETUP-03).
     let root = generation_project();
     let request = generation_request("ignored");
     let plan = ok_result(&generation_plan_cli(&root, &request));
@@ -3572,9 +3554,7 @@ fn generation_default_has_no_native_roles() {
         .map(|f| f["path"].as_str().unwrap())
         .collect();
     assert!(paths.iter().any(|p| p.starts_with("CLAUDE.md")));
-    assert!(paths
-        .iter()
-        .any(|p| p.starts_with(".moai-cli/workflows/review-flow/")));
+    assert!(!paths.iter().any(|p| p.contains("workflows/")));
     assert!(paths.contains(&".gitignore"));
     assert!(!paths.iter().any(|p| p.starts_with(".claude/agents/")));
     assert!(!paths.iter().any(|p| p.starts_with(".codex/agents/")));
@@ -3586,11 +3566,12 @@ fn generation_default_has_no_native_roles() {
     assert_eq!(applied["execution_verified"], json!(false));
     assert!(root.path().join("CLAUDE.md").exists());
     assert!(!root.path().join("AGENTS.md").exists());
-    assert!(root
+    assert!(!root.path().join(".moai-cli/workflows").exists());
+    assert!(!root
         .path()
         .join(".moai-cli/workflows/review-flow/SKILL.md")
         .exists());
-    assert!(root
+    assert!(!root
         .path()
         .join(".moai-cli/workflows/review-flow/references/workflow.md")
         .exists());
@@ -3616,7 +3597,6 @@ fn generation_rerun_is_diff_zero() {
     ok_result(&generation_apply_cli(&root, &plan));
     let sha = |p: &std::path::Path| moai_cli::digest(&fs::read(p).unwrap());
     let agents_before = sha(&root.path().join("CLAUDE.md"));
-    let workflow_before = sha(&root.path().join(".moai-cli/workflows/review-flow/SKILL.md"));
     let manifest_before = sha(&root.path().join(".moai-cli/manifests/generation.json"));
     let plan2 = ok_result(&generation_plan_cli(&root, &request));
     for (path, action) in actions_of(&plan2) {
@@ -3630,10 +3610,6 @@ fn generation_rerun_is_diff_zero() {
     }
     ok_result(&generation_apply_cli(&root, &plan2));
     assert_eq!(sha(&root.path().join("CLAUDE.md")), agents_before);
-    assert_eq!(
-        sha(&root.path().join(".moai-cli/workflows/review-flow/SKILL.md")),
-        workflow_before
-    );
     assert_eq!(
         sha(&root.path().join(".moai-cli/manifests/generation.json")),
         manifest_before
@@ -3852,9 +3828,14 @@ fn generation_license_gate_and_attribution() {
 fn generation_partial_apply_recovers() {
     // 03C-AC-6: after a forced interruption (the manifest loses its generation
     // baselines), re-applying absorbs the already-rendered files as baselines and
-    // reaches the same final state as a clean apply.
+    // reaches the same final state as a clean apply. The generation baseline here is
+    // a project agent file: the workflow files of the first build are no longer
+    // generated (C-709).
     let reference = generation_project();
-    let request = generation_request("ignored");
+    let mut request = generation_request("ignored");
+    request["native_roles"] = json!([
+        {"role_id": "prj-test-runner", "host": "claude", "purpose": "Runs the tests"}
+    ]);
     let plan = ok_result(&generation_plan_cli(&reference, &request));
     ok_result(&generation_apply_cli(&reference, &plan));
 
@@ -3879,8 +3860,7 @@ fn generation_partial_apply_recovers() {
     ok_result(&generation_apply_cli(&root, &plan2));
     for rel in [
         "CLAUDE.md",
-        ".moai-cli/workflows/review-flow/SKILL.md",
-        ".moai-cli/workflows/review-flow/references/workflow.md",
+        ".claude/agents/moai/prj-test-runner.md",
         ".gitignore",
     ] {
         assert_eq!(
@@ -4000,12 +3980,9 @@ fn generation_manifest_entries_carry_kind() {
             .filter(|f| f["kind"] == json!(kind))
             .collect()
     };
-    let workflows = by_kind("workflow");
-    assert_eq!(workflows.len(), 2, "{manifest}");
-    assert!(workflows.iter().all(|f| f["path"]
-        .as_str()
-        .unwrap()
-        .starts_with(".moai-cli/workflows/review-flow/")));
+    // No workflow entries: the stub generation ended (C-709), the request names a
+    // project agent alone.
+    assert!(by_kind("workflow").is_empty(), "{manifest}");
     assert_eq!(by_kind("native-role").len(), 1);
     assert_eq!(
         by_kind("native-role")[0]["path"],
@@ -4063,18 +4040,6 @@ fn generation_manifest_entries_carry_kind() {
 fn repo_text(rel: &str) -> String {
     fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
-}
-
-#[test]
-fn card_ledger_wording_decision_row_replaces_the_forge_only_row() {
-    let text = repo_text("docs/decisions-2026-11-08.md");
-    let row = text
-        .lines()
-        .find(|l| l.starts_with("| ") && l.contains("(11-16)") && l.contains("작업 원장"))
-        .expect("a 11-16 row about the work ledger");
-    assert!(row.contains("#2384"), "the row names the replaced decision");
-    assert!(row.contains("대체"), "the row says it replaces it");
-    assert!(row.contains("moai card"), "the row names the card ledger");
 }
 
 #[test]

@@ -1794,6 +1794,60 @@ pub fn revert(project: &Path, receipt_id: &str, permission: &str) -> Result<Valu
     revert_for(Kind::Local, project, receipt_id, permission)
 }
 
+/// [`revert`] for the command `agents-merge-revert`: a HOME file among its writes waits for the
+/// confirmation (SPEC-20261202-home-root-apply-confirm).
+pub fn revert_asking(
+    project: &Path,
+    receipt_id: &str,
+    permission: &str,
+    ask: crate::apply::HomeAsk,
+) -> Result<Value> {
+    let kind = Kind::Local;
+    let names: &[&str] = &[TARGET, LEGACY_TARGET];
+    revert_by(
+        kind.receipt_prefix(),
+        names,
+        project,
+        receipt_id,
+        permission,
+        ask,
+    )
+}
+
+/// What the undo of the engine receipt `receipt_id` writes: its file, the `.gitignore` line it
+/// added and the receipt itself. A receipt that cannot be read lists nothing; the undo names it.
+pub(crate) fn receipt_writes(root: &Path, receipt_id: &str) -> Vec<crate::apply::HomeWrite> {
+    let folder = receipts_dir(root).join(receipt_id);
+    let Ok(Some(bytes)) = crate::claude::read_existing(&folder.join("receipt.json")) else {
+        return Vec::new();
+    };
+    let Ok(r) = serde_json::from_slice::<Receipt>(&bytes) else {
+        return Vec::new();
+    };
+    let action = |existed: bool| if existed { "restore" } else { "remove" };
+    let mut writes = vec![crate::apply::HomeWrite::at(
+        root,
+        action(r.target_existed),
+        &r.target_path,
+    )];
+    if let Some(ignore) = &r.gitignore_path {
+        writes.push(crate::apply::HomeWrite::at(
+            root,
+            action(r.gitignore_existed),
+            ignore,
+        ));
+    }
+    writes.push(crate::apply::HomeWrite::at(
+        root,
+        "replace",
+        &format!(
+            "{}/{receipt_id}/receipt.json",
+            crate::state_root::rel(root, "receipts")
+        ),
+    ));
+    writes
+}
+
 /// Puts the `.gitignore` the apply changed back, only while it still holds the bytes the apply
 /// wrote. `None`: the receipt wrote none. `"reverted"`, `"unchanged"` (it is already as it was) or
 /// `"kept"` (it changed since, so it is left alone).
@@ -1872,6 +1926,7 @@ pub fn revert_for(kind: Kind, project: &Path, receipt_id: &str, permission: &str
         project,
         receipt_id,
         permission,
+        crate::apply::HomeAsk::Never,
     )
 }
 
@@ -1889,17 +1944,20 @@ pub(crate) fn revert_legacy_import(
         project,
         receipt_id,
         permission,
+        crate::apply::HomeAsk::Never,
     )
 }
 
 /// The revert of an engine receipt whose id starts with `prefix` and whose target is one of
-/// `names`.
+/// `names`. `ask` is the treatment of its HOME files, asked once the receipt is known to be one
+/// that writes.
 fn revert_by(
     prefix: &str,
     names: &[&str],
     project: &Path,
     receipt_id: &str,
     permission: &str,
+    ask: crate::apply::HomeAsk,
 ) -> Result<Value> {
     if !crate::contract::permission_reference_ok(permission) {
         return Err("a permission reference is required; nothing was written".into());
@@ -1930,12 +1988,24 @@ fn revert_by(
         .find(|n| *n == r.target_path)
         .ok_or("the receipt names a file this command never writes")?;
     let agents_path = crate::apply::target(&root, name)?;
+    // SPEC-20261202-home-root-apply-confirm: asked before the first write, and only by a receipt
+    // that writes.
+    let ask_home = || {
+        crate::apply::confirm_home_writes(
+            &root,
+            "agents-merge-revert",
+            &bytes,
+            &receipt_writes(&root, receipt_id),
+            ask,
+        )
+    };
     match r.status.as_str() {
-        "applied" => {}
+        "applied" => ask_home()?,
         "reverted" => return Ok(json!({"state": "unchanged", "writes": []})),
         // An apply that was interrupted: the file holds either the bytes it was about to write
         // (undo like an applied one) or its earlier state (it wrote nothing).
         "pending" => {
+            ask_home()?;
             let now = crate::apply::read_opt(&agents_path)?;
             let wrote_nothing = match &now {
                 None => !r.target_existed,

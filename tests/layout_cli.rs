@@ -1,8 +1,8 @@
 //! #2175 (rc.2 B8) P09 opt-in home layout. The fixtures drive `layout-plan` /
 //! `layout-apply` against a temporary project (profile + the three stores) with an
 //! explicit `HOME` pointing at a temporary home root, so the default-path semantics
-//! (AC-2) and the opt-in switch (AC-1) are both exercised without touching the real
-//! `~/.moai-cli`. REQ-B8-01: the originals are never deleted; the pointer switches only
+//! (AC-2) and the opt-in switch (AC-1) are both exercised without touching the real HOME
+//! state folder. REQ-B8-01: the originals are never deleted; the pointer switches only
 //! after the copy verifies; removing the marker reverts everything.
 mod common;
 use serde_json::{json, Value};

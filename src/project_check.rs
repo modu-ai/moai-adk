@@ -119,6 +119,10 @@ fn run_one(root: &Path, command: &str, timeout_secs: u64) -> Outcome {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::identity::scrub_git_env(&mut cmd);
+    // A declared check may be a python3 command: the variable keeps its bytecode caches
+    // out of the checked tree, the same promise every check affected step child carries
+    // (C-706). Non-python children ignore it.
+    cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     // The step runs in its own process group, so a stop reaches what the shell started.
     cmd.process_group(0);
     let mut child = match cmd.spawn() {
@@ -307,4 +311,23 @@ pub fn compare(declared: &[CheckEntry], workflow: &str) -> Vec<String> {
         }
     }
     findings
+}
+
+#[cfg(test)]
+mod tests {
+    // The one test is unix-only, so the import follows it (windows clippy -D warnings).
+    #[cfg(unix)]
+    use super::*;
+
+    /// C-706: a declared check child runs with PYTHONDONTWRITEBYTECODE=1, so a python
+    /// command in a profile writes no bytecode caches into the checked tree; the shell
+    /// carries the variable whatever its own command is.
+    #[cfg(unix)]
+    #[test]
+    fn a_declared_check_child_carries_pythondontwritebytecode() {
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = run_one(dir.path(), "echo $PYTHONDONTWRITEBYTECODE", 30);
+        assert_eq!(outcome.exit, Some(0), "{}", outcome.tail);
+        assert_eq!(outcome.tail.trim(), "1", "{}", outcome.tail);
+    }
 }

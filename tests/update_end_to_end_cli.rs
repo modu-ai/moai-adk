@@ -753,7 +753,9 @@ fn go_references_in_the_local_settings_are_named_and_left_to_the_user() {
             && !managed.contains(".moai-cli/"),
         "{managed}"
     );
-    assert!(fx.root.join(".moai/workflows/project").is_dir());
+    // The generation step ran and left no workflows directory behind (the stub
+    // generation ended, C-709).
+    assert!(!fx.root.join(".moai/workflows").exists());
     assert_eq!(rest.last["state_root"]["rust_marker"], json!("valid"));
 }
 

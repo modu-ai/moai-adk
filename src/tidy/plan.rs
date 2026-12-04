@@ -8,8 +8,9 @@
 //! kept. The only `delete` is an empty folder of the retired-tool class.
 
 use super::inventory::{Entry, Item, KindRow, Scan};
-use super::rules::Thresholds;
+use super::rules::{Measure, Thresholds};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 struct Planned {
     path: String,
@@ -19,11 +20,14 @@ struct Planned {
     reason: String,
     bytes: u64,
     newest: u64,
+    /// The project a reports item belongs to (REQ-8): its first path segment under the
+    /// reports folder; `None` for every other kind and for a file directly in the folder.
+    project: Option<String>,
 }
 
 impl Planned {
     fn json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "path": self.path,
             "kind": self.kind,
             "action": self.action,
@@ -31,7 +35,11 @@ impl Planned {
             "reason": self.reason,
             "bytes": self.bytes,
             "newest": self.newest,
-        })
+        });
+        if let Some(project) = &self.project {
+            v["project"] = json!(project);
+        }
+        v
     }
 }
 
@@ -51,6 +59,7 @@ fn keep(
         reason,
         bytes,
         newest,
+        project: None,
     }
 }
 
@@ -114,6 +123,7 @@ fn entry_item(e: &Entry) -> Planned {
             reason: "an empty folder of a retired tool; nothing in it is lost".into(),
             bytes,
             newest,
+            project: None,
         },
         "retired_tool" if !e.unreadable && !e.over_limit => Planned {
             path: e.name.clone(),
@@ -126,6 +136,7 @@ fn entry_item(e: &Entry) -> Planned {
             ),
             bytes,
             newest,
+            project: None,
         },
         "retired_tool" => keep(
             &e.name,
@@ -173,6 +184,40 @@ fn entry_item(e: &Entry) -> Planned {
     }
 }
 
+/// The project of a reports item (D-1): its first path segment under the reports folder
+/// (`reports/<project>/<file>`); `None` for a file directly in the folder.
+fn project_of(path: &str) -> Option<&str> {
+    let (kind, rest) = path.split_once('/')?;
+    if kind != "reports" {
+        return None;
+    }
+    let (project, rest) = rest.split_once('/')?;
+    if project.is_empty() || rest.is_empty() {
+        None
+    } else {
+        Some(project)
+    }
+}
+
+/// Whether each project's own measure is over a reports threshold (D-1): the items grouped by
+/// `project_of`, keyed `""` for the files directly in the folder. A reports folder of an older
+/// shape, with no project folders, has every item in the one `""` group and so measures the
+/// whole folder, as before.
+fn reports_over<'a>(e: &'a Entry, thresholds: &Thresholds) -> BTreeMap<&'a str, bool> {
+    let mut groups: BTreeMap<&str, Measure> = BTreeMap::new();
+    for it in &e.items {
+        let project = project_of(&it.path).unwrap_or("");
+        let m = groups.entry(project).or_default();
+        m.count += 1;
+        m.bytes += it.bytes;
+        m.largest_item = m.largest_item.max(it.bytes);
+    }
+    groups
+        .into_iter()
+        .map(|(project, m)| (project, !thresholds.passed("reports", &m).is_empty()))
+        .collect()
+}
+
 /// The items of one folder kind: only `reports` has an age rule here; the rest wait for proof.
 fn kind_items(
     e: &Entry,
@@ -183,9 +228,22 @@ fn kind_items(
     out: &mut Vec<Planned>,
 ) {
     let over = row.is_some_and(|r| !r.passed.is_empty());
+    // D-1: each project's own measure decides its candidacy, never another project's size.
+    let groups = if kind == "reports" {
+        Some(reports_over(e, thresholds))
+    } else {
+        None
+    };
     for it in &e.items {
         out.push(match kind {
-            "reports" => report_item(it, over, thresholds, now),
+            "reports" => {
+                let project = project_of(&it.path).unwrap_or("");
+                let project_over = groups
+                    .as_ref()
+                    .and_then(|g| g.get(project).copied())
+                    .unwrap_or(false);
+                report_item(it, project_over, thresholds, now)
+            }
             _ => keep(
                 &it.path,
                 kind,
@@ -205,6 +263,7 @@ fn kind_items(
 fn report_item(it: &Item, over: bool, thresholds: &Thresholds, now: u64) -> Planned {
     let limit = thresholds.get("reports", "archive_after_days");
     let age_days = now.saturating_sub(it.newest) / 86_400;
+    let project = project_of(&it.path).map(str::to_string);
     if !over {
         return keep(
             &it.path,
@@ -226,6 +285,7 @@ fn report_item(it: &Item, over: bool, thresholds: &Thresholds, now: u64) -> Plan
             ),
             bytes: it.bytes,
             newest: it.newest,
+            project,
         }
     } else {
         keep(
@@ -236,5 +296,131 @@ fn report_item(it: &Item, over: bool, thresholds: &Thresholds, now: u64) -> Plan
             it.bytes,
             it.newest,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tidy::{run_plan, Options, DEFAULT_ENTRY_LIMIT, DEFAULT_TIME_LIMIT_SECS};
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    /// SPEC-20261203-update-screen-cleanup AC-1 (REQ-1, D-1): the reports thresholds measure
+    /// each project (the first path segment under the folder) apart, so one project over a
+    /// threshold puts only its own files among the archive candidates and a smaller project's
+    /// files, under every threshold of their own group, are never candidates.
+    ///
+    /// @cc:later: EXPECTED_RED on the unmodified base, where the measure sums every project's
+    /// items into one and the selection reaches across projects; the green step makes it pass.
+    #[test]
+    fn the_reports_threshold_measures_each_project_apart() {
+        let home = tempfile::tempdir().unwrap();
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        let old = SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
+        let put = |dir: &std::path::Path, name: &str| {
+            fs::create_dir_all(dir).unwrap();
+            let file = dir.join(name);
+            fs::write(&file, b"report").unwrap();
+            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+        };
+        // `big` holds one file more than the reports `max_files` threshold; `small` holds a few
+        // files of the same past-archive age under its own limit. The count comes from the
+        // threshold table, so a threshold change keeps the fixture at N and N+1.
+        let limit = crate::tidy::rules::Thresholds::defaults().get("reports", "max_files") as usize;
+        let big = moai.join("reports").join("big");
+        for i in 0..=limit {
+            put(&big, &format!("day-{i:04}.md"));
+        }
+        let small = moai.join("reports").join("small");
+        for i in 0..3 {
+            put(&small, &format!("note-{i}.md"));
+        }
+
+        let opts = Options::new(
+            &[],
+            Vec::new(),
+            DEFAULT_ENTRY_LIMIT,
+            DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap();
+        let plan = run_plan(home.path(), &opts).unwrap();
+        let archive: Vec<String> = plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["action"].as_str() == Some("archive"))
+            .filter_map(|i| i["path"].as_str().map(str::to_string))
+            .collect();
+        // The premise: `big` is over the threshold and its old files are candidates.
+        assert!(
+            archive.iter().any(|p| p.starts_with("reports/big/")),
+            "big's old files should be archive candidates, got {} of them",
+            archive.len()
+        );
+        // The criterion: only `big`'s files may be candidates; `small`'s files, measured in
+        // their own project, stay under every threshold.
+        assert!(
+            archive.iter().all(|p| p.starts_with("reports/big/")),
+            "only big's files may be candidates; another project's leaked in: {archive:?}"
+        );
+        // And `small`'s files are still in the plan, listed as kept.
+        let kept_small = plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| {
+                i["path"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("reports/small/")
+            })
+            .count();
+        assert_eq!(kept_small, 3, "small's files stay in the plan");
+    }
+
+    /// SPEC-20261203-update-screen-cleanup Risks: an older reports shape with no project
+    /// folders — every file directly in the folder — measures the whole folder as one group, so
+    /// a folder over a threshold offers its old files exactly as the whole-folder measure did,
+    /// and the plan names no project on them.
+    #[test]
+    fn the_reports_folder_without_projects_measures_the_whole_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        let old = SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
+        let reports = moai.join("reports");
+        fs::create_dir_all(&reports).unwrap();
+        // One file more than the reports `max_files` threshold, straight in the folder.
+        let limit = crate::tidy::rules::Thresholds::defaults().get("reports", "max_files") as usize;
+        for i in 0..=limit {
+            let file = reports.join(format!("day-{i:04}.md"));
+            fs::write(&file, b"report").unwrap();
+            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+        }
+
+        let opts = Options::new(
+            &[],
+            Vec::new(),
+            DEFAULT_ENTRY_LIMIT,
+            DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap();
+        let plan = run_plan(home.path(), &opts).unwrap();
+        let items = plan["items"].as_array().unwrap();
+        let archive: Vec<&str> = items
+            .iter()
+            .filter(|i| i["action"].as_str() == Some("archive"))
+            .filter_map(|i| i["path"].as_str())
+            .collect();
+        assert_eq!(
+            archive.len(),
+            limit + 1,
+            "every old file of the folder is a candidate: {archive:?}"
+        );
+        assert!(
+            archive.iter().all(|p| p.matches('/').count() == 1),
+            "the candidates sit directly in the reports folder: {archive:?}"
+        );
+        let named = items.iter().filter(|i| i["project"].is_string()).count();
+        assert_eq!(named, 0, "the fallback shape names no project");
     }
 }

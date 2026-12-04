@@ -95,7 +95,10 @@ fn envelope(out: &Output) -> Value {
 
 fn call(args: &[&str], stdin: &[u8]) -> Output {
     use std::io::Write;
-    let mut child = TempHome::new()
+    // The HOME stays until the child ends: one that is gone is an unknown HOME, which asks
+    // before `project-apply` writes (SPEC-20261202-home-root-apply-confirm).
+    let home = TempHome::new();
+    let mut child = home
         .command(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

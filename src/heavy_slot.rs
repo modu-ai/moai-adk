@@ -2501,10 +2501,9 @@ mod docs_tests {
                 "skills/moai/references/internal/build-slots.md",
                 include_str!("../skills/moai/references/internal/build-slots.md"),
             ),
-            (
-                "docs/rust-product-path.md",
-                include_str!("../docs/rust-product-path.md"),
-            ),
+            // The third text, `docs/rust-product-path.md`, went private with
+            // SPEC-20261202-internal-docs-private (REQ-6): its assertions are retired, not
+            // copied here. @cc:careful: do not re-add it — the AC-4 gate bans docs/ includes.
         ];
         for (name, text) in docs {
             assert!(text.contains("descendant"), "{name}: leftover descendant");

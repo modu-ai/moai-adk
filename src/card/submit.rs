@@ -174,13 +174,20 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     })?;
     let range = format!("{base}..{head}");
     let changed = changed_paths(&worktree, &base, &head).map_err(refuse)?;
+    // A path a recorded line-lease of this card covers is an accounted write, not an outside one
+    // (SPEC-20261204-stale-base-join-guidance REQ-5): the reopen refill leaves shared files out
+    // of the reservation, and the lease events are the record of the legal write.
+    let leased = lease_covered(project, home, card_id).map_err(refuse)?;
     let outside: Vec<String> = changed
         .iter()
         .filter(|p| !held.write_scope.iter().any(|s| covers(s, p)))
+        .filter(|p| !leased.iter().any(|l| l.eq_ignore_ascii_case(p)))
         .cloned()
         .collect();
     let tier = floor_tier(project, &base, &head, 0).map_err(refuse)?;
     let mutants = read_mutants(req.mutants, tier).map_err(refuse)?;
+    // ---- 3b. the stale and copy warnings: advisory, never a refusal --------------------------
+    let stale = stale_warnings(project, &worktree, &head, &base, &integration).map_err(refuse)?;
 
     // ---- 4. the fast gates, every one, before any long step ---------------------------------
     let logs = worktree
@@ -280,8 +287,12 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     });
     // The review is recorded even when the lease could not be held for the audit; the answer
     // says so (SPEC-20261125-review-lease-hold REQ-1) instead of dropping the warning.
-    if let Some(warnings) = moved.get("warnings") {
-        answer["warnings"] = warnings.clone();
+    let mut warnings: Vec<Value> = stale.iter().map(|w| json!(w)).collect();
+    if let Some(more) = moved.get("warnings").and_then(Value::as_array) {
+        warnings.extend(more.iter().cloned());
+    }
+    if !warnings.is_empty() {
+        answer["warnings"] = Value::Array(warnings);
     }
     Ok(answer)
 }
@@ -331,6 +342,67 @@ fn read_card(
     Ok((held, rows))
 }
 
+/// The paths a recorded line-lease of the card covers: every `card.scope` event whose reason is
+/// `line lease` contributes the paths its `to` list adds over `from`, and one whose reason is
+/// `line lease ended` contributes its `given_back` list (SPEC-20261204-stale-base-join-guidance
+/// REQ-5).
+fn lease_covered(project: &Path, home: &Path, card_id: i64) -> Result<Vec<String>> {
+    let id = ledger::command::project_id_of(project)?;
+    let ledger = match ledger::open_read_only(home, &id) {
+        Ok(l) => l,
+        // No ledger cannot happen here (the card was read above), but a missing file reads as no
+        // lease rather than as a failure.
+        Err(LedgerError::Absent) => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut st = ledger
+        .conn()
+        .prepare(
+            "SELECT payload FROM event WHERE card_id = ?1 AND kind = 'card.scope' \
+             ORDER BY event_id",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut leased: Vec<String> = Vec::new();
+    let rows = st
+        .query_map([card_id], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let payload: Value =
+            serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        match payload["reason"].as_str().unwrap_or("") {
+            "line lease" => {
+                let from = string_list(&payload["from"]);
+                for p in string_list(&payload["to"]) {
+                    let known = |list: &[String]| list.iter().any(|l| l.eq_ignore_ascii_case(&p));
+                    if !known(&from) && !known(&leased) {
+                        leased.push(p);
+                    }
+                }
+            }
+            "line lease ended" => {
+                for p in string_list(&payload["given_back"]) {
+                    if !leased.iter().any(|l| l.eq_ignore_ascii_case(&p)) {
+                        leased.push(p);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(leased)
+}
+
+/// The strings of a JSON array value.
+fn string_list(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The paths `base..head` changes (new names of renames included), sorted.
 fn changed_paths(dir: &Path, base: &str, head: &str) -> Result<Vec<String>> {
     let out = git_out(
@@ -346,6 +418,115 @@ fn changed_paths(dir: &Path, base: &str, head: &str) -> Result<Vec<String>> {
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// How many commits of one side the patch-id copy scan reads at most.
+const COPY_SCAN_COMMITS: usize = 200;
+
+/// The advisory warnings of a head the integration branch left behind (SPEC-20261204-stale-base-join-guidance
+/// REQ-3, REQ-4): the tip off the head's first-parent line, a merge base older than the tip, and
+/// a range commit whose patch-id equals a commit already on the integration branch. A warning
+/// never refuses: the leader's join landing works as before.
+fn stale_warnings(
+    project: &Path,
+    worktree: &Path,
+    head: &str,
+    base: &str,
+    tip: &str,
+) -> Result<Vec<String>> {
+    let mut warnings: Vec<String> = Vec::new();
+    if landed::standing(project, head, tip)
+        .map_err(|e| format!("git could not place {head} against {tip}: {e}"))?
+        == landed::Standing::Stale
+    {
+        warnings.push(format!(
+            "stale_base ahead of the audit: the integration tip {tip} is not on the first-parent \
+             line of {head}; a merge with the tip as its first parent passes — from a fresh \
+             worktree at the tip run `git merge --no-ff <head>`, then land that merge head"
+        ));
+    }
+    if base != tip && is_ancestor_of_tip(project, base, tip) {
+        warnings.push(format!(
+            "the merge base {base} is older than the integration tip {tip}: the head does not \
+             sit on the tip"
+        ));
+    }
+    if let Some(sha) = patch_id_copy(project, worktree, base, head, tip)? {
+        warnings.push(format!(
+            "{sha} of the range is a patch-id copy of a commit already on the integration branch"
+        ));
+    }
+    Ok(warnings)
+}
+
+/// `merge-base --is-ancestor` answers 0 when `a` is an ancestor of `b`.
+fn is_ancestor_of_tip(project: &Path, a: &str, b: &str) -> bool {
+    crate::landcore::is_ancestor(project, a, b)
+        .map(|out| out.status.code() == Some(0))
+        .unwrap_or(false)
+}
+
+/// The first range commit whose `git patch-id` equals a patch-id of a commit on the integration
+/// branch (the recent `COPY_SCAN_COMMITS` of its first-parent line), if any.
+fn patch_id_copy(
+    project: &Path,
+    worktree: &Path,
+    base: &str,
+    head: &str,
+    tip: &str,
+) -> Result<Option<String>> {
+    let range = format!("{base}..{head}");
+    let lane = crate::landcore::log_patch_text(worktree, &range, COPY_SCAN_COMMITS)
+        .map_err(|e| refuse_text("the range's patches", &e))?;
+    if !lane.status.success() {
+        return Err(format!(
+            "git log of {range} failed: {}",
+            String::from_utf8_lossy(&lane.stderr).trim()
+        ));
+    }
+    let lane_ids = patch_id_pairs(project, &String::from_utf8_lossy(&lane.stdout))?;
+    if lane_ids.is_empty() {
+        return Ok(None);
+    }
+    let tip_text = crate::landcore::log_patch_text(project, tip, COPY_SCAN_COMMITS)
+        .map_err(|e| refuse_text("the integration branch's patches", &e))?;
+    if !tip_text.status.success() {
+        return Err(format!(
+            "git log of {tip} failed: {}",
+            String::from_utf8_lossy(&tip_text.stderr).trim()
+        ));
+    }
+    let tip_ids = patch_id_pairs(project, &String::from_utf8_lossy(&tip_text.stdout))?;
+    for (patch, sha) in lane_ids {
+        if tip_ids.iter().any(|(t, _)| t == &patch) {
+            return Ok(Some(sha));
+        }
+    }
+    Ok(None)
+}
+
+fn refuse_text(what: &str, e: &str) -> String {
+    format!("git could not read {what}: {e}")
+}
+
+/// The `(patch id, commit id)` pairs `git patch-id --stable` answers for a log text. The filter
+/// reads no repository, so it runs in `project` for a valid working folder only.
+fn patch_id_pairs(project: &Path, log_text: &str) -> Result<Vec<(String, String)>> {
+    let out = crate::landcore::patch_ids_of(project, log_text)
+        .map_err(|e| format!("git patch-id failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git patch-id failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.to_string(), parts.next()?.to_string()))
+        })
+        .collect())
 }
 
 /// The `guard-mutant:` lines of `--mutants`: required for tier 2, read for any tier when given,

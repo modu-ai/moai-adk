@@ -1,8 +1,7 @@
 //! The statusline limits line (SPEC-20261121-statusline-detached, whose "numbers only, no bar"
 //! decision SPEC-20261123-statusline-order-bars REQ-3 replaces): the renderer draws the ten-cell
-//! bar, carries no card numbers in `render.rs` comments and no color-gradient leftovers, and the
-//! product document describes the bars and the line order. The files are read with
-//! `include_str!`.
+//! bar, carries no card numbers in `render.rs` comments and no color-gradient leftovers. The
+//! files are read with `include_str!`.
 
 mod common;
 
@@ -38,7 +37,6 @@ const SIBLING_TESTS: [(&str, &str); 6] = [
 
 const RENDER: &str = include_str!("../src/statusline/render.rs");
 const SEGMENTS: &str = include_str!("../src/statusline/segments.rs");
-const DOC: &str = include_str!("../docs/rust-product-path.md");
 
 /// A card number in the shape `C-<digits>` or `card <digits>` / `card #<digits>`.
 fn card_numbers(text: &str) -> Vec<String> {
@@ -94,82 +92,6 @@ fn the_renderer_draws_the_bar_and_carries_no_color_gradient_and_no_card_numbers(
     );
 }
 
-/// The part of the product document that describes line 3.
-fn line_three_section() -> &'static str {
-    let from = DOC.find("3. Usage windows:").expect("the line 3 item");
-    let rest = &DOC[from..];
-    &rest[..rest.find("shortens nothing").expect("the end of the item")]
-}
-
-#[test]
-fn the_statusline_doc_describes_the_bars_and_the_line_order() {
-    let section = line_three_section();
-    for stale in [
-        "CTX:",
-        "Week:",
-        "Week ",
-        "CTX",
-        "(⚠️ /clear)",
-        "(🛑/clear!)",
-        "미확인",
-        "five-hour bar",
-        "numbers only",
-        "no graph",
-    ] {
-        assert!(!section.contains(stale), "the doc still holds `{stale}`");
-    }
-    for wanted in [
-        "ten-cell bar",
-        "`█`",
-        "`░`",
-        "resets in",
-        "n/a",
-        "no `/clear` hint",
-        "7D",
-        "CW",
-    ] {
-        assert!(section.contains(wanted), "the doc does not say `{wanted}`");
-    }
-    // The second line opens with the two versions and closes with my card.
-    let statusline = statusline_section();
-    for wanted in [
-        "`🤖 <Claude Code version> | 🗿 <MoAI version> | ",
-        "🎯 C-<n> <stage icon>`",
-    ] {
-        assert!(
-            statusline.contains(wanted),
-            "the doc does not say `{wanted}`"
-        );
-    }
-    // The first line (SPEC-20261123-statusline-order-bars REQ-8 to REQ-12 and revision 2 of
-    // SPEC-20261122-statusline-where): the integration item with the tip of its local ref and its
-    // counts against the upstream ref, the checked-out branch with its changed files, no distance.
-    for wanted in [
-        "`🅱️ <integration>(🏷️ <tip>) ↑N ↓N`",
-        "never from `HEAD`",
-        "`(🏷️ n/a)`",
-        "`🌳 <branch> +N`",
-        "no `🧭` item",
-        "A zero is not written",
-        "nothing is fetched",
-    ] {
-        assert!(
-            statusline.contains(wanted),
-            "the doc does not say `{wanted}`"
-        );
-    }
-    for stale in [
-        "`🌳 <worktree name>`",
-        "branch with its ahead, behind and dirty counts",
-        "The branch shows `↑N`",
-        "shows the short SHA in the branch slot",
-        "The branch's `+N` is the only change",
-        "no ahead, behind or uncommitted mark",
-    ] {
-        assert!(!statusline.contains(stale), "the doc still holds `{stale}`");
-    }
-}
-
 /// The sibling test files pin the bar: the limits-line forms of the cards tests hold the glyphs of
 /// the bar, and the renderer's own tests carry the named acceptance tests of
 /// SPEC-20261123-statusline-order-bars.
@@ -188,7 +110,7 @@ fn the_statusline_tests_pin_the_bar() {
         "fn the_row_shows_what_is_used_of_each_window",
         "fn unknown_windows_and_the_hide_list_stay_as_they_were",
         "fn the_colored_bar_has_the_plain_text",
-        "fn the_versions_open_the_flow_line_and_my_card_closes_it",
+        "fn the_versions_open_the_flow_line_and_the_items_follow",
         "fn every_form_is_exactly_its_string_and_changes_at_its_boundary",
     ] {
         assert!(RENDER.contains(name), "render.rs lacks `{name}`");
@@ -261,39 +183,4 @@ fn a_context_window_with_a_null_percentage_says_ctx_n_a() {
         out.contains("🔋 CW ░░░░░░░░░░ 0%"),
         "a real zero gave: {out}"
     );
-}
-
-/// The part of the product document about the status line: from its heading to the next one.
-fn statusline_section() -> &'static str {
-    let from = DOC
-        .find("\n## Claude Code status line")
-        .expect("the status line section")
-        + 1;
-    let rest = &DOC[from..];
-    let end = rest[3..].find("\n## ").map_or(rest.len(), |at| at + 3);
-    &rest[..end]
-}
-
-/// SPEC-20261122-statusline-where AC-7 (REQ-12): the document says that the status line starts
-/// git and a detached `gh` refresh and writes a cache under `$TMPDIR`, and no longer says that
-/// rendering is read-only and free of the network.
-#[test]
-fn the_statusline_doc_describes_the_cache() {
-    let section = statusline_section();
-    for stale in [
-        "Rendering remains read-only and network-free",
-        "read-only and network-free",
-        "network-free",
-    ] {
-        assert!(!section.contains(stale), "the doc still says `{stale}`");
-    }
-    for wanted in [
-        "starts `git`",
-        "detached `gh` refresh",
-        "cache under `$TMPDIR`",
-        "moai-statusline/<session_id>.json",
-        "ten seconds",
-    ] {
-        assert!(section.contains(wanted), "the doc does not say `{wanted}`");
-    }
 }

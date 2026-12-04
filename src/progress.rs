@@ -195,12 +195,35 @@ pub fn ask_screen<R: BufRead, W: Write>(
     Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes" | "YES"))
 }
 
+/// The one-line hint a Claude Code session sees when a question is skipped because stdin and
+/// stderr are not both terminals (SPEC-20261202-claude-code-cli-hints): which question was
+/// skipped, and that a person answers it by running the command at a terminal. The sentence
+/// follows the stderr stream's language (`crate::ui::ui_lang`), English today. A session is
+/// the official shell test `[ -n "$CLAUDECODE" ]`, or the same for
+/// `CLAUDE_CODE_CHILD_SESSION`: present and non-empty. With neither set nothing is written,
+/// so a person's pipe or a CI run keeps the silent decline byte for byte.
+pub fn declined_question_hint(question: &str) {
+    let in_session = std::env::var_os("CLAUDECODE").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("CLAUDE_CODE_CHILD_SESSION").is_some_and(|v| !v.is_empty());
+    if !in_session {
+        return;
+    }
+    eprintln!(
+        "This command skipped a question ({question}) because this Claude Code session has \
+         no terminal to ask in. Run this command yourself at a terminal to answer it."
+    );
+}
+
 /// [`ask_terminal`] for a screen `screen` paints itself (see [`ask_screen`]).
 pub fn ask_terminal_screen(
     screen: impl FnOnce(&Painter) -> String,
     question: Msg,
 ) -> Result<bool, String> {
     if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+        declined_question_hint(crate::ui_text::text(
+            question,
+            crate::ui::ui_lang(Stream::Stderr),
+        ));
         return Ok(false);
     }
     let painter = terminal_painter();
@@ -233,6 +256,10 @@ pub fn ask_terminal(
     question: Msg,
 ) -> Result<bool, String> {
     if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+        declined_question_hint(crate::ui_text::text(
+            question,
+            crate::ui::ui_lang(Stream::Stderr),
+        ));
         return Ok(false);
     }
     let painter = terminal_painter();

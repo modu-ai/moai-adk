@@ -260,9 +260,10 @@ fn held_reason(build: &Build) -> String {
 
 /// What the launcher `bin/moai` of the running build is: it must be a regular file, or a link
 /// that resolves to one, with an execute bit, and it is then started once with `--version` by
-/// the safe probe of `install` (cleared environment but `HOME`, a fixed `PATH`, a time limit). A
-/// dangling link and a link to a folder read as missing, because `metadata` follows the link.
-fn launcher_state(path: &Path, home: &Path) -> Launcher {
+/// the safe probe of `install` (cleared environment but a temporary `HOME` of its own, a fixed
+/// `PATH`, a time limit). A dangling link and a link to a folder read as missing, because `metadata`
+/// follows the link.
+fn launcher_state(path: &Path, _home: &Path) -> Launcher {
     let Ok(meta) = fs::metadata(path) else {
         return Launcher::Missing;
     };
@@ -276,7 +277,7 @@ fn launcher_state(path: &Path, home: &Path) -> Launcher {
             return Launcher::Missing;
         }
     }
-    Launcher::from_line(crate::install::probe_version_env(path, &[("HOME", home)]))
+    Launcher::from_line(crate::install::probe_version(path))
 }
 
 /// The token of one preview: sixteen hex digits of the digest of what it is about (the script,

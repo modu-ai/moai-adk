@@ -171,6 +171,10 @@ enum Command {
         receipt: String,
         #[arg(long)]
         permission_reference: String,
+        /// Confirm a recovery that changes HOME files. It takes the token of the blocked
+        /// answer, and is passed only after the listed files were shown to the user.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_home: Option<String>,
     },
     /// Build the code map index
     ///
@@ -181,7 +185,7 @@ enum Command {
     /// Preview moving MoAI state into the home layout
     ///
     /// P09 opt-in home layout (#2175): measure the receipt/outbox/claim stores and bind
-    /// a move plan to `~/.moai-cli/projects/<project_id>/`. Writes nothing.
+    /// a move plan to `~/.moai/projects/<project_id>/`. Writes nothing.
     LayoutPlan { project: PathBuf },
     /// Copy MoAI state into a previewed home layout
     ///
@@ -1044,7 +1048,7 @@ enum Command {
     /// `project-update-plan`. Use this command only when you hold both a home folder and a
     /// staged package.
     UpdatePlan {
-        /// User home root whose `.moai-cli` and host projections are inspected.
+        /// User home root whose `.moai` and host projections are inspected.
         home: PathBuf,
         /// Package directory carrying SKILL.md (staged new state).
         stage: PathBuf,
@@ -1069,7 +1073,7 @@ enum Command {
     ///
     /// Read-only recovery plan for UPDATE hosts left `pending` (04-C #2000; names P06 HOLD).
     RecoveryPlan {
-        /// User home root whose `.moai-cli` host receipts and projections are read.
+        /// User home root whose `.moai` host receipts and projections are read.
         home: PathBuf,
     },
     /// Revert one update's changes on pending hosts
@@ -1218,7 +1222,7 @@ fn launch(
     let settings = launch_settings(host, o.permissions, o.advisor.as_deref(), o.no_advisor)?;
     let advisor_note = (host == "claude"
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
-    .then_some("--advisor comes from the user setting launcher.advisor (~/.moai-cli/config/launcher.yaml); --no-advisor turns it off");
+    .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
     // user setting `launcher.role_access` only decides a launch without a role flag.
     let access = match (first_input.is_some(), o.permissions) {
@@ -1239,8 +1243,8 @@ fn launch(
         claude_bin: "claude".into(),
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
-    // project initializes it (git init, settings, AGENTS.md). Options are composed first, so a
-    // launch whose options are refused writes nothing.
+    // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
+    // composed first, so a launch whose options are refused writes nothing.
     let init = match std::env::current_dir() {
         Ok(here) => {
             moai_cli::session::compose(&request)?;
@@ -1479,7 +1483,9 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
 /// the remaining operations keep the classified `String` fallback.
 /// Commands that may run longer than two seconds and print static progress lines on a stderr
 /// terminal (#2806, design #2799 D2 §5). The `wait`, `gate-loop`, `gate-check` and
-/// `labels-check` operations install the same sink in their own files.
+/// `labels-check` operations install the same sink in their own files. `update` runs one too
+/// (SPEC-20261204-update-progress-tidy REQ-1): a preview takes about half a minute and said
+/// nothing until it ended.
 fn shows_progress(command: &Command) -> bool {
     matches!(
         command,
@@ -1490,6 +1496,7 @@ fn shows_progress(command: &Command) -> bool {
             | Command::LaneStatus { .. }
             | Command::FlowWipCheck { .. }
             | Command::DispatchCheck
+            | Command::Update { .. }
     )
 }
 
@@ -1818,7 +1825,13 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             project,
             receipt,
             permission_reference,
-        } => moai_cli::apply::recover(&project, &receipt, &permission_reference),
+            confirm_home,
+        } => moai_cli::apply::recover_confirmed(
+            &project,
+            &receipt,
+            &permission_reference,
+            confirm_home.as_deref(),
+        ),
         Command::IndexBuild { project } => serde_json::to_value(moai_cli::index::index_build(
             &project,
             &input::<moai_cli::index::IndexBuildRequest>()?,
@@ -2346,6 +2359,30 @@ fn usage_message(kind: ErrorKind) -> &'static str {
     }
 }
 
+/// The fixed usage text of a key operation refused because a required argument is missing:
+/// the subcommand's own line plus one example, quoting nothing that was typed. Only the two
+/// operations whose bare form a user hits get one; every other operation and every other
+/// error kind keeps [`usage_message`]'s generic text.
+///
+/// @cc:careful: a key operation added later gets no line of its own by itself; add it to
+/// this match on purpose, keeping the generic text as the default.
+fn key_usage_message(op: &str, kind: ErrorKind) -> Option<&'static str> {
+    if !matches!(kind, ErrorKind::MissingRequiredArgument) {
+        return None;
+    }
+    match op {
+        "key.use" => Some(
+            "usage: moai key-use glm <name> | moai key-use glm --clear\n\
+             example: moai key-use glm work",
+        ),
+        "key.status" => Some(
+            "usage: moai key-status glm [--name <name> | --shared]\n\
+             example: moai key-status glm",
+        ),
+        _ => None,
+    }
+}
+
 /// The one line that replaces clap's text when a refused command line holds a key command word:
 /// any other word on it may be a key typed in the wrong place, and clap quotes what was typed
 /// (REQ-1 of SPEC-20261201-key-vault-leaks). `None` for help and version output and for a line
@@ -2474,7 +2511,9 @@ fn usage_error(e: clap::Error) -> ExitCode {
         }
         e.exit()
     };
-    let message = usage_message(e.kind());
+    // A key operation refused for a missing required argument answers with its own fixed
+    // usage line and example; every other kind and operation keeps the kind's generic text.
+    let message = key_usage_message(op, e.kind()).unwrap_or_else(|| usage_message(e.kind()));
     // A key command's stray argument may be a key typed in the wrong place (#2393 S1 B2), so
     // its stderr carries only the fixed text, never clap's line that quotes the argument. So
     // does another operation's line that holds a key command word.
@@ -2663,7 +2702,10 @@ fn lane_stop_hook_main() -> ExitCode {
 }
 
 /// Adds the state of the hook binary, the first `moai` on this process's PATH (#2348, #3004),
-/// to a hooks-plan / hooks-apply result, probed with `home` as its only variable.
+/// to a hooks-plan / hooks-apply result. The probe gives the found binary no variable of this
+/// process: a cleared environment, a `HOME` and working folder that are one new empty temporary
+/// folder of the probe's own (removed afterwards), a fixed `PATH`
+/// (SPEC-20261201-install-probe-home); `home` travels with the call and the probe ignores it.
 fn merge_binary_state(
     out: &mut serde_json::Value,
     project: &std::path::Path,
@@ -3336,320 +3378,6 @@ mod tests {
         for word in ["", "nope", "package", "package.inspect", "--help"] {
             assert_eq!(operation_of(word), None, "{word:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod operations_doc {
-    //! rc.2 D7 #2246: `docs/design-review/appendix/interfaces.md` § "RC1 OPERATIONS 전수" must list
-    //! exactly the internal subcommand words mapped by `operation`, so a PR that adds or removes an operation
-    //! fails here unless it updates the document in the same change.
-    //!
-    //! The list is one `- `word`` line per operation in alphabetical order, with no count
-    //! (#2241 repair, leader rule ③): PRs that each add an operation then touch different lines
-    //! instead of all rewriting one shared count and one shared line.
-    use super::{operation_of, Cli};
-    use clap::CommandFactory;
-    use std::collections::BTreeSet;
-
-    const DOC: &str = include_str!("../docs/design-review/appendix/interfaces.md");
-    const HEADING: &str = "## RC1 OPERATIONS 전수";
-
-    /// The words of the item lines (`- `word``) that directly follow the heading.
-    fn doc_list(doc: &str) -> Result<Vec<String>, String> {
-        let mut lines = doc.lines();
-        lines
-            .by_ref()
-            .find(|l| l.trim_end() == HEADING)
-            .ok_or_else(|| format!("heading `{HEADING}` not found"))?;
-        let mut words = Vec::new();
-        for line in lines.skip_while(|l| l.trim().is_empty()) {
-            if !line.starts_with("- ") {
-                break;
-            }
-            let word = line
-                .strip_prefix("- `")
-                .and_then(|rest| rest.strip_suffix('`'))
-                .filter(|w| !w.is_empty() && !w.contains('`'))
-                .ok_or_else(|| format!("malformed list line (expected - `word`): {line:?}"))?;
-            words.push(word.to_string());
-        }
-        if words.is_empty() {
-            return Err("operation list missing under the heading".into());
-        }
-        Ok(words)
-    }
-
-    fn duplicates<'a>(items: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
-        let mut seen = BTreeSet::new();
-        items.into_iter().filter(|w| !seen.insert(*w)).collect()
-    }
-
-    fn compare(code: &[&str], doc: &str) -> Result<(), String> {
-        let words = doc_list(doc)?;
-        let mut problems = Vec::new();
-        let doc_dups = duplicates(words.iter().map(String::as_str));
-        if !doc_dups.is_empty() {
-            problems.push(format!("duplicate in document: {doc_dups:?}"));
-        }
-        let code_dups = duplicates(code.iter().copied());
-        if !code_dups.is_empty() {
-            problems.push(format!("duplicate in OPERATIONS: {code_dups:?}"));
-        }
-        if let Some(pair) = words.windows(2).find(|p| p[0] >= p[1]) {
-            if pair[0] != pair[1] {
-                problems.push(format!(
-                    "document list not alphabetical: {:?} before {:?}",
-                    pair[0], pair[1]
-                ));
-            }
-        }
-        let doc_set: BTreeSet<&str> = words.iter().map(String::as_str).collect();
-        let code_set: BTreeSet<&str> = code.iter().copied().collect();
-        let missing: Vec<_> = code_set.difference(&doc_set).collect();
-        let extra: Vec<_> = doc_set.difference(&code_set).collect();
-        if !missing.is_empty() {
-            problems.push(format!("missing from document: {missing:?}"));
-        }
-        if !extra.is_empty() {
-            problems.push(format!("not in OPERATIONS: {extra:?}"));
-        }
-        if problems.is_empty() {
-            Ok(())
-        } else {
-            Err(problems.join("; "))
-        }
-    }
-
-    fn code_words(cli: &clap::Command) -> Vec<&str> {
-        cli.get_subcommands()
-            .filter_map(|sub| operation_of(sub.get_name()).map(|_| sub.get_name()))
-            .collect()
-    }
-
-    /// #2617: the one-file operations are documented by `operations/<word>.md` fragments, not
-    /// by list lines, so two branches that each add one touch no shared line.
-    const FRAGMENT_DIR: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/design-review/appendix/operations"
-    );
-
-    /// Subcommand words of the operations collected from `src/ops/`.
-    fn file_op_words() -> Vec<String> {
-        use clap::Subcommand;
-        super::ops::Ops::augment_subcommands(clap::Command::new("ops"))
-            .get_subcommands()
-            .map(|s| s.get_name().to_string())
-            .collect()
-    }
-
-    /// `(subcommand word, first line)` of every `*.md` fragment, the word being the file stem
-    /// with `_` as `-`.
-    fn fragments(dir: &str) -> Result<Vec<(String, String)>, String> {
-        let mut out = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(|e| format!("{dir}: {e}"))? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let Some(stem) = name.strip_suffix(".md") else {
-                return Err(format!("not a fragment file: {name}"));
-            };
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
-            let first = text.lines().next().unwrap_or_default().to_string();
-            out.push((stem.replace('_', "-"), first));
-        }
-        out.sort();
-        Ok(out)
-    }
-
-    fn compare_fragments(
-        file_ops: &[String],
-        fragments: &[(String, String)],
-        list: &[String],
-    ) -> Result<(), String> {
-        let mut problems = Vec::new();
-        let ops: BTreeSet<&str> = file_ops.iter().map(String::as_str).collect();
-        let docs: BTreeSet<&str> = fragments.iter().map(|(w, _)| w.as_str()).collect();
-        let missing: Vec<_> = ops.difference(&docs).collect();
-        let extra: Vec<_> = docs.difference(&ops).collect();
-        if !missing.is_empty() {
-            problems.push(format!("operation file without a fragment: {missing:?}"));
-        }
-        if !extra.is_empty() {
-            problems.push(format!("fragment without an operation file: {extra:?}"));
-        }
-        for (word, first) in fragments {
-            if *first != format!("# `{word}`") {
-                problems.push(format!("fragment {word}: first line must be # `{word}`"));
-            }
-        }
-        let listed: Vec<_> = list.iter().filter(|w| ops.contains(w.as_str())).collect();
-        if !listed.is_empty() {
-            problems.push(format!("one-file operation also on the list: {listed:?}"));
-        }
-        if problems.is_empty() {
-            Ok(())
-        } else {
-            Err(problems.join("; "))
-        }
-    }
-
-    #[test]
-    fn operations_doc_matches_code() {
-        let cli = Cli::command();
-        let file_ops = file_op_words();
-        let listed: Vec<&str> = code_words(&cli)
-            .into_iter()
-            .filter(|w| !file_ops.iter().any(|f| f == w))
-            .collect();
-        if let Err(problems) = compare(&listed, DOC) {
-            panic!("interfaces.md § RC1 OPERATIONS 전수 is out of sync with src/main.rs OPERATIONS: {problems}");
-        }
-        let frags = fragments(FRAGMENT_DIR).unwrap();
-        if let Err(problems) = compare_fragments(&file_ops, &frags, &doc_list(DOC).unwrap()) {
-            panic!("interfaces.md operations/ fragments are out of sync with src/ops: {problems}");
-        }
-    }
-
-    /// #2617: every one-file operation is a real operation, and the fragment check names what
-    /// is wrong.
-    #[test]
-    fn fragment_mutations_are_detected() {
-        let file_ops = file_op_words();
-        assert!(
-            file_ops.iter().any(|w| w == "package-inspect"),
-            "{file_ops:?}"
-        );
-        for w in &file_ops {
-            assert!(operation_of(w).is_some(), "{w} maps to no operation");
-        }
-        let frags = fragments(FRAGMENT_DIR).unwrap();
-        let list = doc_list(DOC).unwrap();
-        assert_eq!(compare_fragments(&file_ops, &frags, &list), Ok(()));
-        let mut more = file_ops.clone();
-        more.push("zz-new-op".into());
-        assert!(compare_fragments(&more, &frags, &list)
-            .unwrap_err()
-            .contains("operation file without a fragment: [\"zz-new-op\"]"));
-        let mut ghost = frags.clone();
-        ghost.push(("zz-ghost".into(), "# `zz-ghost`".into()));
-        assert!(compare_fragments(&file_ops, &ghost, &list)
-            .unwrap_err()
-            .contains("fragment without an operation file: [\"zz-ghost\"]"));
-        let mut bad = frags.clone();
-        bad[0].1 = "# wrong".into();
-        assert!(compare_fragments(&file_ops, &bad, &list)
-            .unwrap_err()
-            .contains("first line must be"));
-        let mut both = list.clone();
-        both.push(file_ops[0].clone());
-        assert!(compare_fragments(&file_ops, &frags, &both)
-            .unwrap_err()
-            .contains("also on the list"));
-    }
-
-    /// #2350: `statusline` prints raw text, so it is a subcommand outside OPERATIONS and the
-    /// document names it as the one envelope exception.
-    #[test]
-    fn statusline_is_the_documented_envelope_exception() {
-        let cli = Cli::command();
-        assert!(cli.get_subcommands().any(|s| s.get_name() == "statusline"));
-        assert_eq!(operation_of("statusline"), None);
-        assert!(!doc_list(DOC).unwrap().iter().any(|w| w == "statusline"));
-        assert!(DOC.contains("envelope 예외 하위 명령: `statusline`(#2350)"));
-        // The render-budget test seam is documented and hidden from help.
-        assert!(DOC.contains("`--render-budget-ms`"));
-        let sub = cli.find_subcommand("statusline").unwrap();
-        for name in ["render-budget-ms", "now-unix"] {
-            assert!(DOC.contains(&format!("`--{name}`")), "{name}");
-            let seam = sub
-                .get_arguments()
-                .find(|a| a.get_long() == Some(name))
-                .unwrap();
-            assert!(seam.is_hide_set(), "{name}");
-        }
-    }
-
-    #[test]
-    fn pr_self_audit_check_is_the_documented_envelope_exception() {
-        let cli = Cli::command();
-        assert!(cli
-            .get_subcommands()
-            .any(|s| s.get_name() == "pr-self-audit-check"));
-        assert_eq!(operation_of("pr-self-audit-check"), None);
-        assert!(!doc_list(DOC)
-            .unwrap()
-            .iter()
-            .any(|w| w == "pr-self-audit-check"));
-        assert!(DOC.contains("envelope 예외 하위 명령: `pr-self-audit-check`(#2708)"));
-    }
-
-    /// #2841: `lane-env` prints shell `export` lines for `eval`, so it is outside OPERATIONS
-    /// and documented as an envelope exception.
-    #[test]
-    fn lane_env_is_the_documented_envelope_exception() {
-        let cli = Cli::command();
-        assert!(cli.get_subcommands().any(|s| s.get_name() == "lane-env"));
-        assert_eq!(operation_of("lane-env"), None);
-        assert!(!doc_list(DOC).unwrap().iter().any(|w| w == "lane-env"));
-        assert!(DOC.contains("envelope 예외 하위 명령: `lane-env`(#2841)"));
-        assert!(DOC.contains("`lane_env_is_the_documented_envelope_exception`"));
-    }
-
-    fn render(words: &[&str]) -> String {
-        let list: String = words.iter().map(|w| format!("- `{w}`\n")).collect();
-        format!("{HEADING}\n\n{list}\n(note)\n")
-    }
-
-    fn err(code: &[&str], doc: &str) -> String {
-        compare(code, doc).expect_err("mutation must be detected")
-    }
-
-    #[test]
-    fn mutations_are_detected() {
-        let cli = Cli::command();
-        let code = code_words(&cli);
-        let mut sorted = code.clone();
-        sorted.sort_unstable();
-        assert_eq!(compare(&code, &render(&sorted)), Ok(()));
-
-        // A document line removed: reported by name.
-        let first = sorted[0];
-        let shorter: Vec<&str> = sorted[1..].to_vec();
-        assert!(
-            err(&code, &render(&shorter)).contains(&format!("missing from document: [{first:?}]"))
-        );
-        // An operation added to the code but not to the document.
-        let mut more = code.clone();
-        more.push("zz-new-op");
-        assert!(err(&more, &render(&sorted)).contains("missing from document: [\"zz-new-op\"]"));
-        // A document line with no operation behind it.
-        let mut extra = sorted.clone();
-        extra.push("zz-ghost-op");
-        assert!(err(&code, &render(&extra)).contains("not in OPERATIONS: [\"zz-ghost-op\"]"));
-        // A renamed line: one missing and one extra, both named.
-        let mut renamed = sorted.clone();
-        renamed[0] = "aaa-renamed-op";
-        let e = err(&code, &render(&renamed));
-        assert!(e.contains(first) && e.contains("aaa-renamed-op"), "{e}");
-        // A duplicated line, on either side.
-        let mut doubled = sorted.clone();
-        doubled.insert(1, first);
-        assert!(err(&code, &render(&doubled))
-            .contains(&format!("duplicate in document: {{{first:?}}}")));
-        let mut twice = code.clone();
-        twice.push(code[0]);
-        assert!(err(&twice, &render(&sorted)).contains("duplicate in OPERATIONS"));
-        // Out of alphabetical order.
-        let mut unsorted = sorted.clone();
-        unsorted.swap(0, 1);
-        assert!(err(&code, &render(&unsorted)).contains("not alphabetical"));
-        // A malformed line, an empty list, a missing heading.
-        let malformed = render(&sorted).replacen(&format!("- `{first}`"), &format!("- {first}"), 1);
-        assert!(err(&code, &malformed).contains("malformed list line"));
-        assert!(err(&code, &format!("{HEADING}\n\n(note)\n")).contains("list missing"));
-        assert!(
-            err(&code, &render(&sorted).replacen(HEADING, "## Other", 1)).contains("not found")
-        );
     }
 }
 

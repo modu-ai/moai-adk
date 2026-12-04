@@ -335,6 +335,49 @@ fn warn_refusal(why: String) -> String {
     }
 }
 
+/// The hook and guard prefixes whose landed change the installed build does not run yet
+/// (SPEC-20261203-land-installed-stale D-1): the hooks invoke the installed `moai` (the
+/// execution link's target), so a landing that changes these files takes effect on the
+/// machine only after the installed build is updated.
+const HOOK_GUARD_PREFIXES: &[&str] = &[
+    "src/hook",
+    "src/ops/hook",
+    "src/go_hooks",
+    "src/ops/go_hooks",
+];
+
+/// The `installed_stale` observation of the landing of `head` from `base` (REQ-1, REQ-2):
+/// `Some` when the changed paths include one under [`HOOK_GUARD_PREFIXES`] and the execution
+/// link under `home` names an installed version older than the running build, with both
+/// versions named. No prefix, no execution link (`None`), and an install that is not older
+/// each answer `None` (REQ-3, REQ-4); a git error answering the paths answers `None` too —
+/// the field is an observation, never a refusal.
+fn installed_stale(project: &Path, home: &Path, base: &str, head: &str) -> Option<Value> {
+    let out = landcore::changed_names_from_top(project, base, head).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let touches = String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .any(|path| {
+            !path.is_empty()
+                && HOOK_GUARD_PREFIXES
+                    .iter()
+                    .any(|prefix| path.starts_with(prefix))
+        });
+    if !touches {
+        return None;
+    }
+    let installed = crate::update::execution_link_version(home)?;
+    (crate::headver::compare(&installed, crate::BUILD_VERSION) == Some(std::cmp::Ordering::Less))
+        .then(|| {
+            json!({
+                "installed": installed,
+                "running": crate::BUILD_VERSION,
+            })
+        })
+}
+
 /// [`land`] for a head of a batch. `scans_by_run` says that the batch's own wide run passed on a
 /// join that holds this head and left a full-selection receipt, so the scans the merge tree needs
 /// are covered without a receipt of the verdict (SPEC-20261124-card-select-batch-land D-11).
@@ -542,7 +585,8 @@ fn land_inner(
         Standing::Stale => {
             return Err(conflict(format!(
                 "stale_base: the integration tip {tip} is not on the first-parent line of {}: \
-                 merge the tip into the head and land the merge",
+                 a merge with the tip as its first parent passes — from a fresh worktree at the \
+                 tip run `git merge --no-ff <head>`, then land that merge head",
                 req.head
             )))
         }
@@ -824,6 +868,15 @@ fn land_inner(
     // RC1 observes a record that names another branch than the profile and refuses nothing.
     if let Some(stale) = guard::repoint::observation(project) {
         answer["guard_record_stale"] = stale;
+    }
+    // SPEC-20261203-land-installed-stale REQ-1 to REQ-4: a landing that moves the branch onto a
+    // head whose change touches a hook or guard file answers `installed_stale` while the
+    // execution link still names an older build. The batch's preflight returned above, so it
+    // never carries the field.
+    if standing == Standing::OnTip {
+        if let Some(stale) = installed_stale(project, home, &tip, req.head) {
+            answer["installed_stale"] = stale;
+        }
     }
     if let Some(verdict) = &relied {
         answer["verdict"] = verdict.clone();

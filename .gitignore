@@ -1,25 +1,6 @@
-# ============================================
-# MoAI-ADK Package Distribution .gitignore
-# ============================================
-# Version: 0.33.0
-# Purpose: Essential patterns for user projects
-# ============================================
-
 # ===========================================
-# Go Build Artifacts
+# This repository's own ignore rules
 # ===========================================
-bin/
-# Rust binary sources (the `moai` binary, #2790) are source, not build output.
-!/src/bin/
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-cover.out
-cover.html
-cpu.prof
-mem.prof
 
 # ===========================================
 # Build Artifacts & Distribution
@@ -28,37 +9,6 @@ build/
 dist/
 *.egg-info/
 *.egg
-
-# ===========================================
-# Python Cache & Bytecode
-# ===========================================
-__pycache__/
-.pytest_cache/
-*.pyc
-*.pyo
-*.pyd
-.mypy_cache/
-.ruff_cache/
-*.db
-*.rdb
-*.dbm
-
-# ===========================================
-# Virtual Environments
-# ===========================================
-venv/
-.venv/
-env/
-.env/
-.uv_cache/
-.uv-cache/
-
-# ===========================================
-# Test Coverage
-# ===========================================
-.coverage
-coverage.json
-htmlcov/
 
 # ===========================================
 # IDE & Editors
@@ -164,10 +114,6 @@ secret-*.*
 .moai/**/credentials.yaml
 .moai/**/*.credentials
 
-# MINK agent credentials (plaintext API keys, per AC-CR-026).
-# Ignored anywhere in the tree so per-project auth dirs are never committed.
-**/.mink/auth/
-
 # ===========================================
 # Claude Code Configuration
 # ===========================================
@@ -190,42 +136,6 @@ secret-*.*
 # Re-include legitimate skill module/reference files containing "token" in their name
 !.claude/skills/*/modules/*token*.md
 !.claude/skills/*/references/*token*.md
-
-# ===========================================
-# Skill Mirror (build product, not source)
-# ===========================================
-# The skill catalog is deployed to .claude/skills/ and exposed a second time
-# under .agents/skills/ so agent runtimes that scan that path can see it. The
-# mirror is regenerated on every deploy, and on a checkout without symlink
-# support each entry materializes as a plain text file — neither belongs in
-# version control.
-#
-# Only the generated entries are ignored. The .agents/ root itself is NOT:
-# entries you create there, and source files placed there later, stay tracked.
-.agents/skills/moai*
-#
-# The published /moai command skills (committed template-managed content,
-# not deploy-time build products) share this root under moai-<command>
-# names. The publisher's collision guard keeps those names disjoint from
-# the canonical mirror names above, so each published entry is re-included
-# explicitly; a new command must extend this list alongside its source.
-!.agents/skills/moai-clean/
-!.agents/skills/moai-codemaps/
-!.agents/skills/moai-e2e/
-!.agents/skills/moai-feedback/
-!.agents/skills/moai-fix/
-!.agents/skills/moai-gate/
-!.agents/skills/moai-goal/
-!.agents/skills/moai-gtd/
-!.agents/skills/moai-harness/
-!.agents/skills/moai-loop/
-!.agents/skills/moai-mx/
-!.agents/skills/moai-plan/
-!.agents/skills/moai-project/
-!.agents/skills/moai-review/
-!.agents/skills/moai-run/
-!.agents/skills/moai-sync/
-!.agents/skills/moai-todo/
 
 # ===========================================
 # Local-Only Files (never sync via git pull)
@@ -323,27 +233,9 @@ secret-*.*
 .moai/project/graph/
 
 # ===========================================
-# Node.js (for docs/Nextra)
+# Node.js (for docs-site)
 # ===========================================
 node_modules/
-*.tsbuildinfo
-.tscache/
-.next/
-out/
-
-# ===========================================
-# Build Tools & Frameworks
-# ===========================================
-.turbo/
-.nuxt/
-dist-ssr/
-
-# ===========================================
-# Deployment & CI/CD
-# ===========================================
-.vercel/
-.netlify/
-.firebase/
 
 # ===========================================
 # RC1 development repository policy (user decision, 2026-11-08)
@@ -354,7 +246,8 @@ dist-ssr/
 # ignored (user decision 2026-11-22, which replaced AGENTS.md and AGENTS.local.md;
 # the earlier rule was the user decision 2026-11-13, Issue #2667).
 # ===========================================
-/.claude/
+/.claude/*
+!/.claude/settings.json
 # SPECs are shared project files and stay in git (user decision 2026-11-17, SDD always;
 # SPEC-20261117-sdd-foundation). git cannot re-include a child of an excluded folder, so the
 # folder's contents are excluded instead of the folder itself, and `specs/` is re-included.
@@ -401,6 +294,34 @@ dist-ssr/
 /.moai-cli/check-flaky.jsonl
 # Go-generation MoAI state at any depth (user instruction 2026-11-08; the root entries above cover the primary).
 # The `.moai/` line matches below the root only (`*/**/`), so it does not undo `!/.moai/specs/` above.
-.claude/
+.claude/*
+!.claude/settings.json
 */**/.moai/
 !.moai/project.yaml
+
+# Internal development documentation is private (SPEC-20261202-internal-docs-private): the
+# working tree keeps every file, git stops tracking them and a fresh clone does not fetch them.
+# The leading slash anchors the rule to the repository root: a bare `docs/` would also match
+# every directory named docs at any depth (C-736: it swallowed docs-site/src/content/docs/).
+/docs/
+# Local-only development files that were never tracked.
+.mcp.json
+/references/
+/.claudeignore
+/.git_hooks/
+/.gitlab/
+/.worktreeinclude
+*.tip-merged
+# One-off research inventories under the manifests folder stay local (D-1); the four keeper
+# manifests (legacy-asset-map.json, generation.json, github-forms.sha256, profile-baseline.json)
+# stay tracked.
+/.moai-cli/manifests/assignments.json
+/.moai-cli/manifests/baseline/
+/.moai-cli/manifests/github-issues.json
+/.moai-cli/manifests/github-duplicate-map.json
+/.moai-cli/manifests/github-settings-inventory.json
+/.moai-cli/manifests/issue-design-research.corrected.json
+/.moai-cli/manifests/issue-design-research.json
+# Python bytecode cache: `moai check affected` still runs Python steps that compile the
+# tools modules and leave their caches here (leader decision 2026-12-02, card C-676).
+__pycache__/

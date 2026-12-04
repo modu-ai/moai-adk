@@ -60,20 +60,58 @@ fn cargo(args: &[&str]) -> Vec<String> {
     w
 }
 
-/// The `--test <name>` targets a `verify:` line of a SPEC names.
-fn verify_targets(spec_text: &str) -> Vec<String> {
+/// The punctuation that wraps a word in prose: cut off a name, never part of one.
+fn wrapping(c: char) -> bool {
+    "`'\";,.:()[]*|".contains(c)
+}
+
+/// The `--test <name>` and `--test=<name>` targets of the `verify:` lines of a SPEC, in the order
+/// written. Every `--test` of a line that holds `verify:` counts, wherever the word stands in the
+/// line (two cargo commands on one line, a sentence about the label before the command), and a
+/// value wrapped onto the indented lines under it is read with it. A line without `verify:`, such
+/// as a `manual:` line, is not read. This only adds to what the earlier reader took from a line,
+/// so a word in prose can never cut a command off.
+pub(crate) fn verify_targets(spec_text: &str) -> Vec<String> {
+    let lines: Vec<&str> = spec_text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let labelled = |l: &str| {
+        let t = l.trim_start();
+        ["verify:", "manual:", "unknown:"]
+            .iter()
+            .any(|label| t.starts_with(label))
+            || t.starts_with("- ")
+            || t.starts_with("* ")
+            || t.starts_with("+ ")
+    };
     let mut out = Vec::new();
-    for line in spec_text.lines().filter(|l| l.contains("verify:")) {
-        let mut words = line.split_whitespace();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.contains("verify:") {
+            continue;
+        }
+        let mut text = line.to_string();
+        // The lines that continue the value: indented under the label, not a new item or label.
+        let floor = indent(line).max(1);
+        for next in &lines[i + 1..] {
+            if next.trim().is_empty() || indent(next) < floor || labelled(next) {
+                break;
+            }
+            text.push(' ');
+            text.push_str(next.trim());
+        }
+        let mut words = text.split_whitespace();
         while let Some(w) = words.next() {
-            if w == "--test" {
-                if let Some(name) = words.next() {
-                    // Only the punctuation that wraps a name in prose is cut off; a name with any
-                    // other character (`../x`, `a/b`, `a.b`) is no cargo target name and is left out.
-                    let name = name.trim_matches(|c: char| "`'\";,.:()[]*|".contains(c));
-                    if is_target_name(name) {
-                        out.push(name.to_string());
-                    }
+            let w = w.trim_matches(wrapping);
+            let name = match w.strip_prefix("--test=") {
+                Some(name) => Some(name),
+                None if w == "--test" => words.next(),
+                None => None,
+            };
+            if let Some(name) = name {
+                // Only the punctuation that wraps a name in prose is cut off; a name with any
+                // other character (`../x`, `a/b`, `a.b`) is no cargo target name and is left out.
+                let name = name.trim_matches(wrapping);
+                if is_target_name(name) {
+                    out.push(name.to_string());
                 }
             }
         }
@@ -831,6 +869,113 @@ mod tests {
         assert_eq!(test_target("tests/a.b.rs"), None);
         assert_eq!(test_target("tests/-x.rs"), None);
         assert_eq!(test_target("tests/ok_1-b.rs"), Some("ok_1-b"));
+    }
+
+    #[test]
+    fn the_equals_form_counts_as_the_two_word_form() {
+        let text = "  verify: `cargo test --test=alpha`; `cargo test --test beta`\n";
+        assert_eq!(verify_targets(text), vec!["alpha", "beta"]);
+        // The same wrapping and the same name rule as the two-word form.
+        let text = "  verify: `cargo test --test=../evil` and `cargo test --test=ok_1-b`.\n";
+        assert_eq!(verify_targets(text), vec!["ok_1-b"]);
+    }
+
+    #[test]
+    fn every_test_of_a_verify_line_counts() {
+        let text = "- AC-1 (REQ-1): x. verify: `cargo nextest run --test one --test=two && cargo nextest run --test three`\n";
+        assert_eq!(verify_targets(text), vec!["one", "two", "three"]);
+    }
+
+    #[test]
+    fn a_value_wrapped_onto_the_next_indented_line_is_read() {
+        let text = "- AC-1 (REQ-1): x.\n  verify: `cargo nextest run --offline\n    --test alpha\n    --test=beta`\n  manual: cargo test --test gamma\n- AC-2 (REQ-2): y. --test delta\n\n  --test epsilon\n";
+        assert_eq!(verify_targets(text), vec!["alpha", "beta"]);
+        // A value wrapped under a label on a bullet line stops at the next item.
+        let text = "- AC-1 (REQ-1): x. verify:\n  `cargo test --test alpha`\n- AC-2 (REQ-2): y. verify: `cargo test --test beta`\n";
+        assert_eq!(verify_targets(text), vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_line_without_verify_is_not_read() {
+        // A `manual:` check that names a test is no verify command; a line that holds `verify:`
+        // is read whole, as the earlier reader read it.
+        let text = "  manual: `cargo test --test delta`\n  verify: `cargo test --test beta`; manual: `cargo test --test gamma`\n";
+        assert_eq!(verify_targets(text), vec!["beta", "gamma"]);
+        assert_eq!(
+            verify_targets("  manual: `cargo test --test delta`\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_label_word_in_prose_does_not_cut_the_real_command() {
+        // The shape of an acceptance line that names the two labels before its own command (the
+        // line of SPEC-20261125-approval-digest-requirements-only AC-2): the command still counts.
+        let text = "- AC-2: a criterion changed from `verify:` to `manual:`, nothing else · verify: `cargo test --test alpha ac2_`\n";
+        assert_eq!(verify_targets(text), vec!["alpha"]);
+        let quoted = "- AC-3: the word \"manual:\" and 'verify:' are prose · verify: `cargo test --test beta`\n";
+        assert_eq!(verify_targets(quoted), vec!["beta"]);
+        let after = "- AC-4: see `manual:` then `verify:` · verify: `cargo test --test gamma` · manual: look\n";
+        assert_eq!(verify_targets(after), vec!["gamma"]);
+        // A test named in the sentence before the label counts too, as it did before.
+        let before =
+            "- AC-5: run `cargo test --test delta` first · verify: `cargo test --test epsilon`\n";
+        assert_eq!(verify_targets(before), vec!["delta", "epsilon"]);
+    }
+
+    /// The parser before this change, kept here to compare against: every `--test <name>` of a line
+    /// that holds `verify:` anywhere.
+    fn base_targets(spec_text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in spec_text.lines().filter(|l| l.contains("verify:")) {
+            let mut words = line.split_whitespace();
+            while let Some(w) = words.next() {
+                if w == "--test" {
+                    if let Some(name) = words.next() {
+                        let name = name.trim_matches(wrapping);
+                        if is_target_name(name) {
+                            out.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn no_spec_of_the_repository_loses_a_target_it_named_on_a_verify_line() {
+        // Line by line, so a name that another line of the same SPEC also holds cannot hide a loss.
+        let specs = Path::new(env!("CARGO_MANIFEST_DIR")).join(".moai/specs");
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&specs)
+            .expect("the SPEC folder is readable")
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        dirs.sort();
+        let mut lost = Vec::new();
+        let mut read = 0;
+        for dir in dirs {
+            let Ok(text) = std::fs::read_to_string(dir.join("spec.md")) else {
+                continue;
+            };
+            read += 1;
+            let id = dir.file_name().unwrap().to_string_lossy().to_string();
+            for (n, line) in text.lines().enumerate() {
+                let now = verify_targets(line);
+                for old in base_targets(line) {
+                    if !now.contains(&old) {
+                        lost.push(format!("{id}:{}: {old}", n + 1));
+                    }
+                }
+            }
+        }
+        assert!(read > 50, "only {read} SPEC files were read");
+        assert!(
+            lost.is_empty(),
+            "targets the old parser read and this one lost:\n{}",
+            lost.join("\n")
+        );
     }
 
     #[test]

@@ -76,8 +76,9 @@ fn receipt_fixture() -> InstallReceipt {
         generation: "rust-rc".into(),
         channel: "rc".into(),
         version: "2026.11.0-rc.1".into(),
-        binary_path: "~/.moai-cli/bin/moai-cli".into(),
+        binary_path: format!("~/{MOAI_DIR}/bin/moai"),
         binary_sha256: format!("sha256:{}", "a".repeat(64)),
+        build_commit: None,
         installer_owner: InstallerOwner::Unknown,
         protocol_version: 1,
         created_at: "2026-11-08T10:00:00Z".into(),
@@ -152,12 +153,21 @@ fn install_receipt_schema_roundtrip_rejects_unknown_and_secrets() {
     invalid(&|r| r.binary_path = "~/x/ghp_secret/binary".into());
     invalid(&|r| r.binary_path = "bin/moai-cli".into()); // relative
     invalid(&|r| r.binary_path = "~~/bin/moai-cli".into());
-    invalid(&|r| r.binary_path = format!("~/.moai-cli/bin/{}", "x".repeat(2100)));
+    invalid(&|r| r.binary_path = format!("~/{MOAI_DIR}/bin/{}", "x".repeat(2100)));
     invalid(&|r| r.binary_sha256 = "deadbeef".into());
     invalid(&|r| r.binary_sha256 = format!("sha256:{}", "g".repeat(64)));
     invalid(&|r| r.created_at = "2026-11-08 10:00:00".into());
     invalid(&|r| r.updated_at = "not-a-time".into());
-    invalid(&|r| r.schema_version = 2);
+    // SPEC-20261203-build-commit-metadata REQ-6: schema 2 (the shape that carries
+    // `build_commit`) is valid since the bump; an unknown version like 3 is not.
+    let mut v2 = receipt_fixture();
+    v2.schema_version = 2;
+    assert!(
+        validate_receipt(&v2).is_ok(),
+        "{}",
+        serde_json::to_string(&v2).unwrap()
+    );
+    invalid(&|r| r.schema_version = 3);
     invalid(&|r| r.product = "moai".into());
     invalid(&|r| r.generation = "go".into());
     invalid(&|r| r.protocol_version = 2);
@@ -165,8 +175,9 @@ fn install_receipt_schema_roundtrip_rejects_unknown_and_secrets() {
     invalid(&|r| r.version = String::new());
 
     // Validation positives for the binary path shapes the schema allows.
+    let under_home = format!("~/{MOAI_DIR}/bin/moai");
     for shape in [
-        "~/.moai-cli/bin/moai-cli",
+        under_home.as_str(),
         "/usr/local/bin/moai-cli",
         "C:\\Users\\goos\\.moai-cli\\bin\\moai-cli.exe",
     ] {

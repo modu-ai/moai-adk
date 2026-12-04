@@ -198,7 +198,7 @@ pub fn op_id(
 
 fn outbox_dir(project: &Path, create: bool) -> Result<PathBuf, ForgeError> {
     // #2175: the P09 opt-in home layout switches the outbox store to
-    // ~/.moai-cli/projects/<id>/forge/outbox once layout.json is in place.
+    // ~/.moai/projects/<id>/forge/outbox once layout.json is in place.
     // SPEC-20261124-home-writer-links: a symlinked home state folder is refused, read or write.
     if let Some(home) =
         crate::layout::switched_dir_checked(project, "forge/outbox").map_err(ForgeError::invalid)?

@@ -361,7 +361,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     {
         return Mode::Full(format!("wide_{}", spaced(class)));
     }
-    let chosen = crate::check_affected::choose_with_registry(
+    let mut chosen = crate::check_affected::choose_with_registry(
         &names.lib,
         pick,
         &diff.changed,
@@ -374,6 +374,9 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     if chosen.pick != pick {
         return Mode::Full("wide_path".to_string());
     }
+    // The targets the SPECs of the diff name on their `verify:` lines stay in the narrowed set, as
+    // they join the set of a whole range (the bare and the card pick).
+    crate::check_affected::add_spec_targets(&diff, pick, &mut chosen.selection);
     Mode::Moved {
         of: earlier.folder,
         failed,

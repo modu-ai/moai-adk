@@ -13,7 +13,7 @@ Claude Code でソフトウェアを開発していて、どの変更もマー�
 ## 仕組み
 
 ```mermaid
-flowchart LR
+flowchart TD
     I["SPEC and card<br/>design and scope"] --> C["Take the card"]
     C --> W["Isolated worktree"]
     W --> R["Implement"]
@@ -37,7 +37,7 @@ flowchart LR
 | 言語 | Rust | Go |
 | コマンド | `moai` | `moai` |
 | バージョン | `2026.11.0-rc.1`（プレリリース、未リリース） | 最新リリース `v3.1.2` |
-| 状態フォルダー | `.moai/`（新規プロジェクト。以前の RC で始めたプロジェクトは `.moai-cli/` のまま）、`~/.moai/`（ユーザー用。HOME にこの世代のマーカーがあるか、状態ファイルがない場合。それ以外は以前の `~/.moai-cli/`） | `.moai/`、`~/.moai/` |
+| 状態フォルダー | `.moai/`（新規プロジェクト。以前の RC で始めたプロジェクトは `.moai-cli/` のまま）、`~/.moai/`（ユーザー用。Go 世代のファイルがあるか、移動が途中で止まったか、使えない状態の場合は書き込みを拒否） | `.moai/`、`~/.moai/` |
 | ホストからの呼び出し | Claude Code で `/moai <request>` | Claude Code の `/moai` コマンド |
 
 2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、RC1 はそこを変更する前に中のマーカーファイルを読んで、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けます（リリース候補は行末が `(rust)` です）。
@@ -62,21 +62,7 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 版のリリースはまだないため（2026-11-26 時点の `gh release list` には Go 3.x のリリースしかありませんでした）、リリースが作られるまで、これらのアドレスは Go 版のスクリプトを配信します。今 RC1 を動かすには、下の手順でソースからビルドしてください。スクリプトの動作とオプションは [install/README.md](install/README.md) にあります。リリースファイルは GitHub artifact attestations で検証できるようにする予定です（[docs/release-attestation.md](docs/release-attestation.md)）。
-
-### ソースからビルド
-
-必要なものは Git と [rustup](https://rustup.rs/) です。ツールチェーンは [`rust-toolchain.toml`](rust-toolchain.toml) で固定しています（Rust 1.94.1）。
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-最後のコマンドは `moai 2026.11.0-rc.1 (rust)` と表示します。これらのコマンドは 2026-11-14 に macOS 27.0.1（arm64）で、空の Cargo home を使い、ブランチのコミット `0e9ad36fc4` で実行しました。ほかのプラットフォームでは、この手順そのままでは試していません。
+Rust 版のリリースはまだないため（2026-11-26 時点の `gh release list` には Go 3.x のリリースしかありませんでした）、リリースが作られるまで、これらのアドレスは Go 版のスクリプトを配信します。今 RC1 を動かすには、ソースからビルドします — 手順は [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source) にあります。スクリプトの動作とオプションは [install/README.md](install/README.md) にあります。リリースファイルは GitHub artifact attestations で検証できるようにする予定です。
 
 ## 初回実行
 
@@ -109,13 +95,13 @@ cargo build --release --locked
 ## よくある質問
 
 **RC1 は Go 3.x と何が違いますか？**
-RC1 は Rust で書き直した版で、共通の `moai` スキルを 1 つ持ちます。新規プロジェクトは `.moai/` フォルダーで始まり、以前の RC で始めたプロジェクトは `.moai-cli/` フォルダーを使い続けます。ユーザー状態は、HOME の `.moai/` フォルダーにこの世代のマーカーがあるか状態ファイルがない場合はそのフォルダー、それ以外は以前の `~/.moai-cli/` フォルダーに置きます。通常の RC1 コマンドは Go 3.x の `~/.moai/` に書き込まないので、Go 3.x の環境には触れません。詳しくは [docs/rust-product-path.md](docs/rust-product-path.md) を参照してください。
+RC1 は Rust で書き直した版で、共通の `moai` スキルを 1 つ持ちます。新規プロジェクトは `.moai/` フォルダーで始まり、以前の RC で始めたプロジェクトは `.moai-cli/` フォルダーを使い続けます。ユーザー状態は `~/.moai/` に置きます。このフォルダーに Go 3.x のファイルがあるか、移動が途中で止まったか、使えない状態の場合、そこに書き込もうとする通常の RC1 コマンドは実行を拒否して何も書き込まないので、Go 3.x の環境には触れません。詳しくは [docs/rust-product-path.md](docs/rust-product-path.md) を参照してください。
 
 **今すぐ使えますか？**
 ソースからビルドして、コードとドキュメントを読むことはできます。ただし未リリースで、ホストのエンドツーエンドテストも実行していません。日常的に使うなら、安定している選択肢は引き続き `main` の Go 3.x です。
 
 **ホームディレクトリのファイルは変更されますか？**
-RC1 は、ホームの `.moai` フォルダーにこの世代のマーカーがあるか、ホームに状態ファイルがない場合はそのフォルダーに、それ以外は以前の `~/.moai-cli/` フォルダーにユーザー状態を保持します。通常の RC1 コマンドが Go 世代の `~/.moai/` に書き込むことはありません。管理ファイルを生成または適用するコマンド（プロジェクトのセットアップ、ホスト設定、フック、スキルのコピーなど）は plan → apply の 2 段階です。plan は何も書き込まず、apply は plan の digest がないと実行を拒否します。ホストのスキルフォルダーへのスキルのインストールも、こうした明示的な apply 手順の 1 つです。
+RC1 はユーザー状態を `~/.moai/` に保持します。このフォルダーに Go 世代のファイルがあるか、移動が途中で止まったか、使えない状態の場合、そこに書き込もうとする通常の RC1 コマンドは実行を拒否して何も書き込みません。管理ファイルを生成または適用するコマンド（プロジェクトのセットアップ、ホスト設定、フック、スキルのコピーなど）は plan → apply の 2 段階です。plan は何も書き込まず、apply は plan の digest がないと実行を拒否します。ホストのスキルフォルダーへのスキルのインストールも、こうした明示的な apply 手順の 1 つです。
 
 **コントリビュートするには？**
 [CONTRIBUTING.md](CONTRIBUTING.md) を読んでください。内部の claim と監査の手順に従う必要はありません。外部からのプルリクエストについては、メンテナーが対応します。

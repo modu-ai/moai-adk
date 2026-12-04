@@ -8,10 +8,8 @@ install/README.md	A `moai-cli` that an earlier install	reports a file an earlier
 install/README.md	a `moai-cli` link that an earlier install	reports a link an earlier install left in the link folder, as something that is left alone
 install/README.md	a fake `moai-cli` that	describes the test fixture that stands in for the archive file under its release name
 install/README.md	the real `moai-cli` when one is built	describes the Python install test, which still builds the file under its earlier name; C-199 decides that test
-README.md	earlier file name `moai-cli`	names the earlier file name of the run recorded on 2026-11-14, as history
 README.md	also installed a file named `moai-cli`	says an earlier build installed that file, as history for readers of old installs
 README.md	leave an existing `moai-cli` as it is	tells readers that an install never removes a file an earlier install left
-README.ko.md	이전 파일 이름 `moai-cli`로 읽었고	names the earlier file name of the run recorded on 2026-11-14, as history
 README.ko.md	`moai-cli`라는 파일도 설치했습니다	says an earlier build installed that file, as history for readers of old installs
 README.ko.md	이미 있는 `moai-cli`는 그대로 둡니다	tells readers that an install never removes a file an earlier install left
 skills/moai/SKILL.md	prints `moai-cli <version> (rust)`	names the version line a build from before the rename prints, so the signature check still reads it
@@ -26,22 +24,3 @@ src/help.rs	"/x/moai-cli",	test data for the argv zero rule, not text the help p
 src/help.rs	"moai-cli",	test data for the argv zero rule, not text the help prints
 src/help.rs	path/moai-cli.exe",	test data for the argv zero rule, not text the help prints
 # Living guides (SPEC-20261129-retire-moai-cli-name): only command forms are read there.
-docs/local-rc1-kit.md	`moai-cli --version` → `moai-cli 2026.11.0-rc.1`	the version output measured on the 2026-11-09 staging build, kept as a record
-docs/local-rc1-kit.md	`$CARGO_TARGET_DIR/release/moai-cli`, 이번 빌드는 `/tmp/moai-rc-target-agent-9/release/moai-cli`	the binary path of the 2026-11-09 staging build, kept as a record
-docs/local-rc1-kit.md	`moai-cli project-plan <P>`	the command the 2026-11-09 isolation run measured, kept with its result
-docs/local-rc1-kit.md	`moai-cli generation-plan <P>`	the command the 2026-11-09 isolation run measured, kept with its result
-docs/local-rc1-kit.md	`moai-cli agents-plan <P>`	the command the 2026-11-09 isolation run measured, kept with its result
-docs/local-rc1-kit.md	`moai-cli update-plan <H> <repo>/skills/moai`	the command the 2026-11-09 isolation run measured, kept with its result
-docs/local-rc1-kit.md	`moai-cli update-apply <H> <repo>/skills/moai	the command the 2026-11-09 isolation run measured, kept with its result
-docs/local-rc1-kit.md	`moai-cli recovery-plan <H>`	the command the 2026-11-09 isolation run measured, kept with its result
-docs/release-checklist.md	/tmp/moai-rc-target-agent-7/release/moai-cli	the command and result of the recorded 2026-11 checksum run, kept as a record
-docs/release-checklist.md	<target>/release/moai-cli	the command of the recorded checksum row, kept with its stale value mark
-docs/release-notes/2026.11.0-rc.1.md	역할 옵션 없는 moai-cli cc	the title of a merged pull request, quoted as it was written
-docs/rust-product-path.md	`moai-cli vault v1\|<folder>\|<provider>`	the literal associated data of a vault entry, which the code still uses
-docs/rust-product-path.md	it wrote `moai-cli statusline`	the earlier status line value that releases wrote and the code still replaces
-docs/claude-owned-update.md	`moai-cli statusline` before	the earlier status line value, named as what came before the present one
-docs/hooks-generation.md	옛 값은 `moai-cli statusline`	the earlier status line value, named as what came before the present one
-docs/hooks-generation.md	N moai-cli hook entries become moai	quotes the summary text the program prints for an earlier hook set
-docs/hooks-generation.md	`moai-cli lane-stop-hook	an entry an earlier release wrote that a user may still hold
-docs/hooks-generation.md	`moai-cli <버전> (rust)` 또는	the version line a build from before the rename prints, which the reader still accepts
-docs/release-attestation.md	`moai-cli <버전> (rust)`	a version line the release build job accepts from either name, not a command to run

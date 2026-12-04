@@ -666,6 +666,43 @@ fn ac9_a_release_by_anyone_but_the_registered_leader_is_refused() {
     w.refused_and_unchanged(w.release_as_leader(&card, "1"), "not_leader", &before);
 }
 
+/// SPEC-20261203-release-leader-name AC-3 (REQ-1, REQ-5, REQ-6): the leader entry registered
+/// under its launcher name `leader-moai-adk` (mode `leader`, live) releases another lane's
+/// reservation whose lease ended, and the card returns to `ready`; a call of another session is
+/// still refused with `not_leader`, and that refusal wording pins no entry name (no `--name
+/// leader` advice, D-3).
+#[test]
+fn card_release_succeeds_with_a_named_leader_entry_and_refuses_others() {
+    let w = world();
+    w.register_with("leader-moai-adk", &sid(LEADER), &["--mode", "leader"]);
+    let card = w.taken(&sid(1), &w.wt, "src/named/");
+    w.end_lease(&card);
+
+    // The session of the live named entry releases the ended reservation.
+    let id = id_of(&card);
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(
+        w.rows(&format!(
+            "SELECT status FROM reservation WHERE card_id = {id}"
+        )),
+        vec![json!(["released"])]
+    );
+    assert_eq!(
+        w.rows(&format!("SELECT state FROM card WHERE card_id = {id}")),
+        vec![json!(["ready"])]
+    );
+
+    // Another session still refuses, and the wording does not ask for the name `leader`.
+    let before = w.dump();
+    let m = w.refused_and_unchanged(
+        w.leader_release(Some(&sid(9)), &card, "1"),
+        "not_leader",
+        &before,
+    );
+    assert!(!m.contains("--name leader"), "REQ-5, no name pin: {m}");
+}
+
 /// AC-10 (REQ-13): a card in `review` whose newest verdict is `pass` is not released, whether its
 /// lease is live (every early proof holds, so only the verdict stops it) or ended. A `fail`
 /// verdict does not stop the release.
