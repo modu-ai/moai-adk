@@ -6,9 +6,9 @@ sidebar:
 source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 ---
 
-워크플로의 한 단계가 오동작할 때 첫 질문은 문제가 어느 층에 앉아 있는지입니다. MoAI는 자기가 스스로 설치하지 않은 Claude Code 설정을 읽고, 이 페이지의 진단 명령어는 **읽기 전용**입니다(들여다보고 보고하며, 아무것도 쓰지 않습니다). 그래서 진단이 무엇을 나쁘게 만들 수는 없습니다. 예외는 같은 문제가 반복될 때의 `improve-apply`와 `improve-revert` 둘입니다. 교훈을 쓰는 이 명령어들은 게이트와 한도 아래에서만 씁니다. 명령어는 층별로 나뉩니다. 설정 검사(`doctor`, `claude-doctor`)는 호스트를 보고, `check-tree`는 프로젝트가 추적하는 폴더를 보고, `identity`, `baseline-inventory`, `snapshot-describe`는 지금 어디에 있는지 무엇이 바뀌었는지를 말해 주고, `improve-*` 가족은 프로젝트가 이미 관찰한 문제를 교훈으로 바꿉니다.
+워크플로의 한 단계가 오동작할 때 첫 질문은 문제가 어느 층에서 생겼는지입니다. MoAI는 자기가 스스로 설치하지 않은 Claude Code 설정을 읽고, 이 페이지의 진단 명령어는 **읽기 전용**입니다(들여다보고 보고하며, 아무것도 쓰지 않습니다). 그래서 진단이 무엇을 나쁘게 만들 수는 없습니다. 예외는 같은 문제가 반복될 때의 `improve-apply`와 `improve-revert` 둘입니다. 교훈을 쓰는 이 명령어들은 게이트와 한도 아래에서만 씁니다. 명령어는 층별로 나뉩니다. 설정 검사(`doctor`, `claude-doctor`)는 호스트를 보고, `check-tree`는 프로젝트가 추적하는 폴더를 보고, `identity`, `baseline-inventory`, `snapshot-describe`는 지금 어디에 있는지 무엇이 바뀌었는지를 말해 주고, `improve-*` 가족은 프로젝트가 이미 관찰한 문제를 교훈으로 바꿉니다.
 
-![문제가 앉을 수 있는 네 층과 각 층을 읽는 명령어, 1에서 4로 좁히는 순서](../../../../assets/a-diagnose-layers.png)
+![문제가 생길 수 있는 네 층과 각 층을 읽는 명령어, 1에서 4로 좁히는 순서](../../../../assets/a-diagnose-layers.png)
 
 *네 층과, 문제를 좁혀 가는 1에서 4의 순서.*
 
@@ -26,7 +26,7 @@ source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 | `doctor` | 이 Claude Code 설정의 MoAI 층은 건전한가? |
 | `claude-doctor` | 여기서 시작한 세션은 여러분의 AGENTS.md를 읽는가? |
 | `check-tree` | 추적되는 MoAI 폴더가 있어서는 안 되는 것을 실고 있는가? |
-| `identity` | 이 경로가 어디에 앉는지: 어느 클론, 어느 워크트리, 어느 상태 루트? |
+| `identity` | 이 경로가 어디에 속하는지: 어느 클론, 어느 워크트리, 어느 상태 루트? |
 | `baseline-inventory` | 이 체크아웃의 베이스라인 사실은 무엇인가, 타입이 정해진 JSON으로? |
 | `snapshot-describe` | 이 프로젝트의 HEAD와 추적 변경은 지금 무엇인가? |
 | `improve-signals` | 이 프로젝트가 실제로 관찰한 문제는 무엇인가, 세어진 클래스로? |
@@ -50,7 +50,7 @@ source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 
 이 폴더가 어느 클론·워크트리인지, 무엇이 바뀌었는지는 `moai identity`, `moai baseline-inventory`, `moai snapshot-describe`가 답합니다. 각각 표준 출력으로 타입이 정해진 JSON을 출력하고 아무것도 쓰지 않습니다:
 
-- `moai identity <PATH>`는 경로가 클론 안에서 어디에 앉는지 보여 줍니다. 어느 클론이나 워크트리에 속하는지, 그와 함께 오는 상태 루트들이 무엇인지. "이것이 기본 체크아웃인가, 카드 워크트리인가?"의 답입니다.
+- `moai identity <PATH>`는 경로가 클론 안에서 어디에 속하는지 보여 줍니다. 어느 클론이나 워크트리에 속하는지, 그와 함께 오는 상태 루트들이 무엇인지. "이것이 기본 체크아웃인가, 카드 워크트리인가?"의 답입니다.
 - `moai baseline-inventory <PROJECT>`는 체크아웃의 베이스라인 사실(비교가 출발하는 기록된 상태)을 나열합니다. `--go-baseline-commit`과 함께면 Go 세대 베이스라인 커밋의 `.claude` 트리도 비교합니다(`ls-tree`로만 읽습니다).
 - `moai snapshot-describe <PROJECT>`는 프로젝트의 HEAD 커밋과 추적 변경의 다이제스트를 기술합니다. "내 아래에서 무엇이 바뀌었나"의 짧은 답입니다.
 

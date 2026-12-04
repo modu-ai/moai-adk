@@ -107,4 +107,4 @@ moai key-set glm --name work --prompt
 
 ## 다음으로 볼 곳
 
-실행 플래그는 [세션](/ko/setup/sessions/)에, 키 저장이 첫 세션 순서의 어디에 앉는지는 [첫 실행](/ko/start/first-run/)에 있습니다.
+실행 플래그는 [세션](/ko/setup/sessions/)에, 키 저장이 첫 세션 순서의 어디에 오는지는 [첫 실행](/ko/start/first-run/)에 있습니다.

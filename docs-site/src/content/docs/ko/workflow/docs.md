@@ -36,4 +36,4 @@ flowchart TD
 
 ## 다음으로 볼 곳
 
-[SPEC과 TDD](/ko/workflow/spec-and-tdd/)가 `## Docs` 절이 SPEC의 어디에 앉는지 보여 주고, [프로젝트 설정](/ko/workflow/project-setup/)이 이 작업 주변의 카드와 노트가 쓰이는 언어를 기록합니다.
+[SPEC과 TDD](/ko/workflow/spec-and-tdd/)가 `## Docs` 절이 SPEC의 어디에 들어가는지 보여 주고, [프로젝트 설정](/ko/workflow/project-setup/)이 이 작업 주변의 카드와 노트가 쓰이는 언어를 기록합니다.

@@ -42,7 +42,7 @@ flowchart TD
 
 ### AGENTS.local.md 머지
 
-`moai agents-merge-plan`은 프로젝트 `AGENTS.local.md`의 텍스트를 `CLAUDE.local.md`(Claude Code가 읽는 개인 파일로, git 밖에 둡니다. plan은 git이 그것을 무시하는지 보고하고, 무시하지 않으면 무시 줄을 제안합니다)로 머지하는 것을 미리 봅니다. 텍스트는 `CLAUDE.local.md`의 끝에 안착하고, 없으면 만들어지며, 자격 증명 모양의 줄은 plan을 막습니다. `moai agents-merge-apply`가 머지를 수행하고 `moai agents-merge-revert`가 되돌립니다. `AGENTS.md`나 `AGENTS.local.md`를 가진 프로젝트에는 `--pick move`, `--pick leave`, `--pick remove-originals`가 그 대신 그 선택을 미리 봅니다: 쓰는 모든 파일, 복사하는 텍스트, 거부되는 이유들. 어느 CLAUDE 파일이 그들 중 하나를 임포트하면 `move`의 미리보기는 지우는 파일과 줄까지 나열합니다(`import-lines`). Go 세대 `CLAUDE.md` 옆에서는 `remove-originals`나 `move`만 ready가 될 수 있고 나머지 선택은 모두 `blocked`로 읽힙니다.
+`moai agents-merge-plan`은 프로젝트 `AGENTS.local.md`의 텍스트를 `CLAUDE.local.md`(Claude Code가 읽는 개인 파일로, git 밖에 둡니다. plan은 git이 그것을 무시하는지 보고하고, 무시하지 않으면 무시 줄을 제안합니다)로 머지하는 것을 미리 봅니다. 텍스트는 `CLAUDE.local.md`의 끝에 붙고, 없으면 만들어지며, 자격 증명 모양의 줄은 plan을 막습니다. `moai agents-merge-apply`가 머지를 수행하고 `moai agents-merge-revert`가 되돌립니다. `AGENTS.md`나 `AGENTS.local.md`를 가진 프로젝트에는 `--pick move`, `--pick leave`, `--pick remove-originals`가 그 대신 그 선택을 미리 봅니다: 쓰는 모든 파일, 복사하는 텍스트, 거부되는 이유들. 어느 CLAUDE 파일이 그들 중 하나를 임포트하면 `move`의 미리보기는 지우는 파일과 줄까지 나열합니다(`import-lines`). Go 세대 `CLAUDE.md` 옆에서는 `remove-originals`나 `move`만 ready가 될 수 있고 나머지 선택은 모두 `blocked`로 읽힙니다.
 
 ## HOME 설정
 

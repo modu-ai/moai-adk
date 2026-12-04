@@ -19,7 +19,7 @@ flowchart TD
 
 `moai cleanup-plan <HOME> <STAGE>`는 HOME의 남은 MoAI 파일 보관을 미리 봅니다. 스테이지된 패키지가 더 이상 실지 않는 호스트 `moai` 스킬 폴더의 파일, Go 시대의 `moai-*` 스킬과 에이전트, 그리고 Go의 `~/.moai` 잔여물입니다. 항목은 바뀌지 않았음이 증명될 때만 `archive`입니다. 호스트 리시트나 Go 사용자 자산 매니페스트로 증명합니다. 아니면 이유와 함께 `keep`입니다. 비밀은 절대 읽지 않고 링크는 절대 따라가지 않으며, 미리보기는 아무것도 쓰지 않습니다. `<STAGE>` 인자는 **스테이지된 패키지**(`SKILL.md`를 실은, `update-plan`이 읽는 것과 같은 폴더입니다. [업데이트와 복구](/ko/setup/update/) 참고)입니다.
 
-`moai cleanup-apply`는 그 plan을 다시 계산하고, 그 `confirm_token`이 여러분이 넘긴 것과 일치할 때만 모든 archive 항목을 상태 폴더 아래의 새 폴더 `<state>/cleanup/<UTC>`로 옮깁니다(옆에 `manifest.tsv`와 `receipt.json`이 함께 갑니다). 항목이 다른 파일 시스템 위에 앉아 있으면 무엇도 옮기기 전에 거부하고, 지우는 일은 없습니다.
+`moai cleanup-apply`는 그 plan을 다시 계산하고, 그 `confirm_token`이 여러분이 넘긴 것과 일치할 때만 모든 archive 항목을 상태 폴더 아래의 새 폴더 `<state>/cleanup/<UTC>`로 옮깁니다(옆에 `manifest.tsv`와 `receipt.json`이 함께 갑니다). 항목이 다른 파일 시스템에 있으면 무엇도 옮기기 전에 거부하고, 지우는 일은 없습니다.
 
 하나의 정리를 되돌리는 명령어가 둘 있습니다. `moai cleanup-revert-plan --stamp <STAMP> <HOME>`은 보관 폴더 이름이 가리키는 정리의 리시트를 읽고 각 항목을 `restore`(보관됨, 바뀌지 않음, 원본 자리가 비어 있음), `done`(이미 돌아옴), `conflict`(원본 경로에 무언가가 있음), `missing`(보관된 사본이 사라졌거나 바뀜)으로 나열합니다. `moai cleanup-revert --stamp <STAMP> <HOME>`이 그다음 모든 보관 항목을 되돌려 놓습니다. `conflict`나 `missing` 항목이 하나라도 있으면 무엇도 옮기기 전에 전체 revert를 거부하고, 이미 돌아온 항목은 건너뛰므로 다시 실행해도 안전합니다.
 
@@ -40,7 +40,7 @@ flowchart TD
 
 `moai optimize-plan <PROJECT> --integration-ref <REF>`는 읽기 전용 첫 단계입니다. 비울 수 있는 공간을 미리 봅니다. 헤드가 이미 통합 레퍼로 머지된 링크 워크트리들(스쿼시 머지 포함), 이름 댄 루트 아래의 cargo 빌드 폴더, 그리고 보고서입니다. 각각 크기와 마지막 변경, 보존, 유지되는 이유, 되살리는 방법이 붙습니다. 워크트리는 그 정확한 헤드에 대한 독립 감사 PASS가 있을 때만 `remove` 후보입니다. 살아 있는 클레임, HOLD, plan이 관찰할 수 없는 부분은 그것을 유지시킵니다. 이 명령어는 아무것도 지우지 않습니다. 제거 자체는 여러분이 확인한 뒤 `moai worktree-gc-apply`에 있습니다([워크트리](/ko/setup/worktrees/) 참고).
 
-**hygiene** 쌍은 레인 작업의 잔여물을 지우는 대신 임시 보관 폴더로 옮깁니다. `moai hygiene-plan <PROJECT> --integration-ref <REF>`는 `~/.moai/holding/<UTC date>/`로 옮겨질 수 있는 것을 나열합니다. `worktree-gc-plan`이 지우려는 링크 워크트리들(머지됨, 깨끗함, 쓰이지 않음, 한가함)과 임시 폴더 바로 아래에 앉아 있는 cargo 빌드 출력을 나열하고, 항목마다 이유와 함께 `hold` 또는 `keep`이 붙으며, 읽을 수 없는 사실은 항목을 유지시킵니다. `moai hygiene-apply`는 plan을 다시 계산하고 다이제스트가 일치하지 않으면 거부하며, 옮기기 직전에 각 `hold` 항목의 사용을 다시 검사합니다(작업 중인 폴더, 명령줄, 열린 파일)하고, 매니페스트 줄을 쓴 다음, 같은 파일 시스템의 rename 한 번으로 옮깁니다. 복사는 절대 아닙니다. 사용 중이거나 rename할 수 없는 항목은 건너뛰어지고 보고되며, 옮겨진 워크트리는 git의 목록에서 가지치기됩니다.
+**hygiene** 쌍은 레인 작업의 잔여물을 지우는 대신 임시 보관 폴더로 옮깁니다. `moai hygiene-plan <PROJECT> --integration-ref <REF>`는 `~/.moai/holding/<UTC date>/`로 옮겨질 수 있는 것을 나열합니다. `worktree-gc-plan`이 지우려는 링크 워크트리들(머지됨, 깨끗함, 쓰이지 않음, 한가함)과 임시 폴더 바로 아래에 있는 cargo 빌드 출력을 나열하고, 항목마다 이유와 함께 `hold` 또는 `keep`이 붙으며, 읽을 수 없는 사실은 항목을 유지시킵니다. `moai hygiene-apply`는 plan을 다시 계산하고 다이제스트가 일치하지 않으면 거부하며, 옮기기 직전에 각 `hold` 항목의 사용을 다시 검사합니다(작업 중인 폴더, 명령줄, 열린 파일)하고, 매니페스트 줄을 쓴 다음, 같은 파일 시스템의 rename 한 번으로 옮깁니다. 복사는 절대 아닙니다. 사용 중이거나 rename할 수 없는 항목은 건너뛰어지고 보고되며, 옮겨진 워크트리는 git의 목록에서 가지치기됩니다.
 
 ## 다음으로 볼 곳
 

@@ -165,7 +165,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `claude-doctor` | Claude Code가 여러분의 AGENTS.md를 읽는지 검사합니다 |
 | `doctor` | Claude Code 설정의 moai 층을 진단합니다 |
 | `install-inspect` | 설치된 MoAI 바이너리를 보여 줍니다 |
-| `identity` | 경로가 자기 클론 안에서 어디에 앉는지 보여 줍니다 |
+| `identity` | 경로가 자기 클론 안에서 어디에 속하는지 보여 줍니다 |
 | `worktree-report` | 워크트리가 쓰는 공간을 보고합니다 |
 | `optimize-plan` | 비울 수 있는 공간을 미리 봅니다 |
 | `baseline-inventory` | 체크아웃의 베이스라인 사실을 나열합니다 |

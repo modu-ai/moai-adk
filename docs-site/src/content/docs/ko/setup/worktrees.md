@@ -44,7 +44,7 @@ moai worktree-new lane-a --branch spec/my-feature-20261201
 
 ## 공간 보기
 
-`moai worktree-report <project>`는 워크트리들이 쓰는 공간을 보고합니다: 그들의 빌드 폴더와 임시 `moai-*` 폴더. 사실만 있고 제거 후보는 없습니다(명령어 목록에서 Diagnose 아래에 앉아 있습니다. [명령어](/ko/reference/commands/) 참고). `moai worktree-install-plan --scope <scope>`는 프로젝트 프로파일의 한 스코프에 대한 설치 명령어를 미리 봅니다. 명령어는 보여질 뿐 실행되지 않습니다.
+`moai worktree-report <project>`는 워크트리들이 쓰는 공간을 보고합니다: 그들의 빌드 폴더와 임시 `moai-*` 폴더. 사실만 있고 제거 후보는 없습니다(명령어 목록의 Diagnose 그룹에 있습니다. [명령어](/ko/reference/commands/) 참고). `moai worktree-install-plan --scope <scope>`는 프로젝트 프로파일의 한 스코프에 대한 설치 명령어를 미리 봅니다. 명령어는 보여질 뿐 실행되지 않습니다.
 
 ## 경험칙
 
