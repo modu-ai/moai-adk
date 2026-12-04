@@ -159,6 +159,31 @@ html[lang='zh-CN'] {
 }
 
 /*
+ * The repository badge beside the site title (user review, C-686): the latest
+ * public release and the star count of modu-ai/moai-adk, read at build time
+ * from GitHub's unauthenticated API; a failed read leaves the plain repository
+ * link with no numbers. Hidden on the narrowest screens, where the header
+ * holds the menu row alone.
+ */
+.moai-repo-badge {
+	font-size: var(--sl-text-xs);
+	font-weight: 400;
+	color: var(--sl-color-gray-3);
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+a.moai-repo-badge:hover {
+	color: var(--sl-color-gray-2);
+}
+
+@media (max-width: 30rem) {
+	.title-wrapper .moai-repo-badge {
+		display: none;
+	}
+}
+
+/*
  * The 모두의AI logo sits under the right sidebar's table of contents (user review, C-686:
  * moved from the footer). The wide logo has an opaque white background and serves the light
  * theme; the dark theme gets the white logo on a transparent background. One logo shows at
