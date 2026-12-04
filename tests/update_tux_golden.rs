@@ -948,7 +948,12 @@ fn a_not_linked_profile_row_shows_its_reason_as_a_warning() {
     ] {
         let (_, warn_mark) = routing_line(&routing_preview("conflict", false), lang);
         for (detail, shown) in [
-            (serde_json::json!(reason), reason),
+            // The detail's JSON value keeps the raw paths; the screen shows them folded
+            // (SPEC-20261202-update-install-inspect-output REQ-4).
+            (
+                serde_json::json!(reason),
+                "moai keeps the one copy in ~/.claude; it writes none here. link ~/.orca/rules to ~/.claude/rules",
+            ),
             (serde_json::Value::Null, plain),
             (serde_json::json!(""), plain),
         ] {
@@ -963,7 +968,14 @@ fn a_not_linked_profile_row_shows_its_reason_as_a_warning() {
                 "{lang:?}: {line}"
             );
             assert!(!line.contains(skipped), "{lang:?}: {line}");
-            assert_eq!(mark, warn_mark, "{lang:?}: the row is a warning: {line}");
+            // The mark symbol is the first token of the prefix; since
+            // SPEC-20261202-update-install-inspect-output a conflict part starts with its word
+            // and folded path, so the conflict line's prefix is no longer the bare mark.
+            assert_eq!(
+                mark.trim_start().split(' ').next(),
+                warn_mark.trim_start().split(' ').next(),
+                "{lang:?}: the row is a warning: {line}"
+            );
         }
     }
 }
