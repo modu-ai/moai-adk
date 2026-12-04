@@ -43,4 +43,4 @@ The **hygiene** pair moves lane-work leftovers to a holding folder instead of de
 
 ## Where to go next
 
-[Files and folders](/reference/files/) is the layout these commands tidy, [Update and recovery](/setup/update/) is the recovery and repair pair for a half-done update, and [Migrate from Go](/start/migrate-from-go/) is the older-generation movers these clean-ups run behind.
+[Files and folders](/reference/files/) is the layout these commands tidy, [Update and recovery](/setup/update/) is the recovery and repair pair for a half-done update, and [Migrate from Go](/start/migrate-from-go/) is the page for the older-generation movers these clean-ups run behind.
