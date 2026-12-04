@@ -146,7 +146,7 @@ struct LaunchOpts {
     resume: Option<Option<String>>,
     /// Continue the most recent conversation in the current directory (`--continue`). Same
     /// rules as `--resume`; refused with `--resume`.
-    #[arg(short = 'c', long = "continue")]
+    #[arg(short = 'c', long = "continue", id = "continue")]
     continue_conversation: bool,
     /// Print the composed command as JSON instead of starting the host.
     #[arg(long, visible_alias = "print-command")]
