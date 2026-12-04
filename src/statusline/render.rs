@@ -379,7 +379,7 @@ impl Renderer {
                     text.push_str(&format!("({})", width::icon_text("🏷️", tip)));
                 }
                 if let Some(git) = &s.git {
-                    // C-727: in a linked worktree the marks show as before; in the main
+                    // In a linked worktree the marks show as before; in the main
                     // checkout they show only when the upstream is known, and the equal
                     // distance is a real zero the marks name.
                     if s.worktree_linked || git.distance_known {
@@ -398,7 +398,7 @@ impl Renderer {
                 form.push(vec![piece(t.branch, text)]);
             }
             // REQ-10: the branch the `HEAD` file names, never the name of the working folder; a
-            // detached or unreadable `HEAD` has none and no name is invented. C-727: only a
+            // detached or unreadable `HEAD` has none and no name is invented. Only a
             // linked worktree grows a `🌳` item — the main checkout's branch is the `🅱️`
             // integration item above.
             if self.enabled("worktree") && s.worktree_linked {
@@ -963,7 +963,7 @@ mod tests {
             git: Some(segments::parse_porcelain(
                 "## main...origin/main [ahead 5, behind 2]\n M a\nA  b\n?? c\n",
             )),
-            // The `🌳` item of this fixture is a linked worktree's checked-out branch (C-727).
+            // The `🌳` item of this fixture is a linked worktree's checked-out branch.
             worktree_linked: true,
             ..Default::default()
         }
@@ -1053,7 +1053,7 @@ mod tests {
             worktree: "c135".into(),
             integration: Some("v2026.11.0".into()),
             integration_tip: "b3ba2b3".into(),
-            // The example session sits in a linked worktree (C-727): the `🌳` item is its
+            // The example session sits in a linked worktree: the `🌳` item is its
             // checked-out branch.
             worktree_linked: true,
             ..Default::default()
