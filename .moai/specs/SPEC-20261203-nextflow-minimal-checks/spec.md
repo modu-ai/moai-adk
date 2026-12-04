@@ -40,7 +40,7 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12579: 사용�
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3): 스킬 문안 핀 시험이 후속 질문의 새 행(제안 명령 텍스트·not now 옵션·호출 분할)과 기존 행들의 문장을 각 1회 존재·제거·역전 변형 실패로 고정해요 · verify: `cargo nextest run --locked --offline --test interview_nextflow_checks`
-- AC-2 (REQ-4): 임시 비-Rust 프로젝트에서 프로필이 그 항목을 가지면 `check affected`가 declared 경로로 실행해 PASS에 도달하고, checks가 없으면 not_run이 유지되는 것을 Rust 테스트가 보여 줘요 · verify: `cargo nextest run --locked --offline --test check_affected_modes_cli`
+- AC-2 (REQ-4): 임시 비-Rust 프로젝트에서 프로필이 그 항목을 가지면 `check affected`가 declared 경로로 실행해 PASS에 도달하고, checks가 없으면 not_run이 유지되는 것을 Rust 테스트가 보여 줘요 · verify: `cargo nextest run --locked --offline --test check_affected_non_rust`
 - AC-3 (REQ-5): 스킬 문안의 나머지 문장과 게이트 관련 기존 시험들이 통과해요 · verify: `cargo nextest run --locked --offline --test plain_user_questions --test update_route --test project_interview_minimal`
 - AC-4 (REQ-1..REQ-5): 카드 영수증이 최종 head에서 통과해요 · verify: `moai check affected --card <base>..HEAD`
 

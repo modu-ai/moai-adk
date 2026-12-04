@@ -21,7 +21,7 @@ fn follow_up_section() -> String {
     rest[..end].to_string()
 }
 
-/// AC-1, AC-2 (REQ-1, REQ-2, REQ-3): the minimal-checks row is offered with its suggested
+/// AC-1 (REQ-1, REQ-2, REQ-3): the minimal-checks row is offered with its suggested
 /// command text and its "not now" option, the profile destination `checks` is named, the
 /// section states the two-call split, and the first call keeps the integration branch with
 /// Remote copy. Fails while the row is absent.

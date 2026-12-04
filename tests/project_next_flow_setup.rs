@@ -569,7 +569,9 @@ fn follow_up_rows_use_plain_words_and_answers_reach_the_profile() {
     let project = read(PROJECT);
     let follow_up = line_starting(&project, "   - NeXT-Flow follow-up");
     for text in [
-        "one follow-up call of three questions or fewer",
+        "two calls of three questions or fewer",
+        "Remote copy in the first",
+        "the Minimal checks and Landing check rows",
         "`NeXT-Flow follow-ups`",
     ] {
         assert!(

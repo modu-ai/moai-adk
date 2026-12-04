@@ -68,7 +68,7 @@ The `work_flow` row fills `work_flow` with `{"flow": "next-flow" | "github-flow"
 
 ## NeXT-Flow follow-ups
 
-Asked only after the user has picked the local flow (SPEC-20261126-project-next-flow-setup), in two follow-up calls of three questions or fewer — the integration branch selection and Remote copy in the first, the minimal checks and the Landing check in the second — together with the integration branch selection when that one is asked (`workflows/project.md`, step 3). They stand outside the `Asked` table, and the interview asks them for no other flow. No option is preselected, and an unanswered or cancelled question records nothing. A value the profile already holds is shown in the confirmation and asked again only when the user marks it wrong. Say the question and the options in the user's conversation language; the key names and recorded values of the last column are never shown.
+Asked only after the user has picked the local flow (SPEC-20261126-project-next-flow-setup), in two follow-up calls of three questions or fewer — the integration branch selection and Remote copy in the first, the minimal checks and the Landing check in the second (`workflows/project.md`, step 3). They stand outside the `Asked` table, and the interview asks them for no other flow. No option is preselected, and an unanswered or cancelled question records nothing. A value the profile already holds is shown in the confirmation and asked again only when the user marks it wrong. Say the question and the options in the user's conversation language; the key names and recorded values of the last column are never shown.
 
 | Follow-up | Question | Options | Goes to |
 | --- | --- | --- | --- |
