@@ -29,8 +29,6 @@ const KEPT: &[(&str, usize)] = &[
     // Names the earlier folder on purpose: retire, migration, an accepted install path, a
     // fallback order, a rule that forbids touching it, and the tests of those.
     ("CLAUDE.md", 1),
-    ("docs/host-live-session-checklist.md", 1),
-    ("docs/rust-product-path.md", 6),
     ("src/bin_names.rs", 1),
     ("src/help.rs", 1),
     ("src/home_root.rs", 4),
@@ -41,6 +39,9 @@ const KEPT: &[(&str, usize)] = &[
     ("tests/home_install_go_retire.rs", 1),
     ("tests/home_state_retire_cli.rs", 2),
     ("tests/install_cli.rs", 1),
+    // The Rust port of the deleted install_script_test.py: the earlier folder is the fallback
+    // state root install.sh keeps when present (SPEC-20261202 D-8).
+    ("tests/install_script_cli.rs", 4),
     ("tests/language_set_cli.rs", 1),
     ("tests/launcher_glm_key_file.rs", 1),
     ("tests/no_moai_on_path.rs", 1),
@@ -52,20 +53,8 @@ const KEPT: &[(&str, usize)] = &[
     ("tests/update_moved_receipts.rs", 2),
     ("tools/claude-statusline.sh", 3),
     // Dated records.
-    ("docs/2383-statusline-switch-design.md", 13),
-    ("docs/claude-md-rule-provenance.md", 3),
-    ("docs/github-plan-proposal.md", 2),
-    ("docs/home-layout-p09.md", 2),
-    ("docs/key-vault-design-2026-11-10.md", 14),
-    ("docs/lane-loop-contract.md", 1),
-    ("docs/later.md", 1),
-    ("docs/product-naming-inventory.md", 1),
-    ("docs/session-hub-research-2026-11-08.md", 3),
-    ("docs/worktree-strategy-2026-11-10.md", 3),
     ("tests/fixtures/atlas/source_snapshot.json", 13),
     // Python files, which this change does not edit.
-    ("tests/claude_statusline_wrapper_test.py", 3),
-    ("tests/install_script_test.py", 2),
     ("tests/smoke_harness_test.py", 3),
     ("tools/smoke/smoke.py", 1),
 ];
@@ -76,8 +65,8 @@ fn passed_over(path: &str) -> bool {
     let folders = [
         format!("{state}/specs/"),
         format!("{}/", earlier()),
-        "docs/design-review/".to_string(),
-        "docs/decisions-".to_string(),
+        // No `docs/` entry: the internal docs left the tracked tree (SPEC-20261202), so the
+        // scan never sees a `docs/` path.
         "target/".to_string(),
         ".git/".to_string(),
         ".claude/".to_string(),
@@ -219,8 +208,6 @@ fn a_new_mention_outside_the_kept_list_fails() {
         for path in [
             format!("{state}/specs/SPEC-1/spec.md"),
             format!("{}/old.md", earlier()),
-            "docs/design-review/a.md".to_string(),
-            "docs/decisions-2000-01-01.md".to_string(),
             "target/x.log".to_string(),
         ] {
             assert!(

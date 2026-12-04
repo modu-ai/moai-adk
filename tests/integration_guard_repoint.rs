@@ -1076,37 +1076,9 @@ fn ac3_a_missing_or_unreadable_receipt_refuses_the_revert() {
 }
 
 // ---- AC-7 -----------------------------------------------------------------------------------
-
-fn doc(name: &str) -> String {
-    fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations")
-            .join(name),
-    )
-    .unwrap()
-}
-
-/// AC-7: the card operations document and the two git-hook operations documents name the new
-/// action, the receipt folder and the update's withheld guard hook for a stale record, and the
-/// apply document says the installer and the seed never rewrite an existing record.
-#[test]
-fn ac7_the_operations_documents_name_the_repoint_the_receipt_folder_and_the_withheld_hook() {
-    for name in ["card.md", "git_hooks_plan.md", "git_hooks_apply.md"] {
-        let text = doc(name);
-        for needle in ["guard-repoint", "moai/record-repoint"] {
-            assert!(text.contains(needle), "{name} does not name {needle}");
-        }
-        assert!(
-            text.lines()
-                .any(|l| l.contains("stale") && l.contains("withheld")),
-            "{name} has no sentence that the guard hook is withheld for a stale record"
-        );
-    }
-    assert!(
-        doc("git_hooks_apply.md").contains("never rewrite"),
-        "git_hooks_apply.md does not say the installer and the seed never rewrite the record"
-    );
-}
+// The AC-7 test that read the operations documents (card.md, git_hooks_plan.md, git_hooks_apply.md)
+// retired with SPEC-20261202-internal-docs-private: those documents leave the public tree and a
+// public-repo test may not open them (REQ-5, REQ-6).
 
 // ---- disagrees (SPEC-20261127-guard-repoint-followups AC-6) ----------------------------------
 //

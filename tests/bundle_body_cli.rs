@@ -665,7 +665,7 @@ fn out_writes_a_new_file_only() {
 }
 
 #[test]
-fn the_help_and_the_ops_doc_say_what_each_action_does() {
+fn the_help_says_what_each_action_does() {
     let w = World::new();
     for action in ["ready", "check", "body"] {
         let out = w
@@ -687,33 +687,6 @@ fn the_help_and_the_ops_doc_say_what_each_action_does() {
             top.to_lowercase().contains(&word.to_lowercase()),
             "bundle --help lacks `{word}`: {top}"
         );
-    }
-    let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/bundle.md"),
-    )
-    .expect("the operations page for bundle");
-    for word in [
-        "bundle ready",
-        "bundle check",
-        "bundle body",
-        "no_ready_line",
-        "head_missing",
-        "not_on_origin",
-        "already_merged",
-        "audit_missing",
-        "trailers",
-        "result_missing",
-        "conflict",
-        "unreadable_verdict",
-        "commands",
-        "not_run",
-        "self_audit",
-        "lib_tests",
-        "result_coverage",
-        "Reads only.",
-    ] {
-        assert!(doc.contains(word), "the operations page lacks `{word}`");
     }
 }
 

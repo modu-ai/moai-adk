@@ -387,11 +387,12 @@ fn log_paths_outside_the_repository_or_untracked_are_refused() {
 }
 
 #[test]
-fn the_real_decisions_log_previews_cleanly() {
-    // The repository's own log (bare `|` inside code spans in some rows) must parse as one
-    // table and preview an append without touching it.
-    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/decisions-2026-11-08.md");
-    let text = fs::read_to_string(&real).unwrap();
+fn a_log_with_a_bare_pipe_in_a_code_span_previews_cleanly() {
+    // The synthetic log (a bare `|` inside a code span in a row, as the repository's own log
+    // has) must parse as one table and preview an append without touching it. (This check read
+    // the repository's real log before the docs went private:
+    // SPEC-20261202-internal-docs-private.)
+    let text = standard_log();
     let (tmp, head) = repo_with(&text);
     let (code, v) = run(tmp.path(), &[], &request(&head, one_row()));
     assert_eq!(code, 0, "{v}");
