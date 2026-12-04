@@ -1305,7 +1305,9 @@ enum Action {
     /// finish` with `--head` as the landed head. Only `--by leader` lands until the typed verdict
     /// exists. Everything `card finish` would refuse is refused before the branch moves; so is a
     /// candidate that is no commit, a SPEC that fails at the candidate, a candidate that does not
-    /// have the tip on its first-parent line (`stale_base`) and a worktree that has the branch
+    /// have the tip on its first-parent line (`stale_base`; the cure is a merge whose first
+    /// parent is the tip — `git merge --no-ff <head>` at a fresh worktree of the tip — and
+    /// landing that merge head) and a worktree that has the branch
     /// checked out and cannot be brought along: a tracked change, an operation in progress, a
     /// HEAD that is not the tip, a file no commit tracks where the head adds one, a sparse
     /// checkout, a skip-worktree or assume-unchanged entry, a submodule change or a second
