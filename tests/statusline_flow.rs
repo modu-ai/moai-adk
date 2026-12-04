@@ -562,3 +562,56 @@ fn the_update_mark_drops_with_the_moai_version() {
     );
     assert!(out.lines().any(|l| l == marked()), "{out}");
 }
+
+/// The settle command the preview's keep choice names clears the mark
+/// (SPEC-20261127-update-old-manifest-way): a manifest that owns a generation file
+/// (`generation:native-role:`) and records the last release renders the mark;
+/// `moai project-update-keep` records the running build in it; the next render does not.
+/// The project's profile is the placeholder one this fixture's `project` helper writes, so the
+/// settle has no appliable plan to refuse against.
+#[test]
+fn the_update_mark_clears_after_a_keep_settle() {
+    let f = fixture();
+    let older = serde_json::json!({
+        "schema_version": 1,
+        "generator_version": "2026.11.0-rc.1",
+        "template_version": "2026.11.0",
+        "project_id": "demo",
+        "profile_sha256": "sha256:0",
+        "workflow_id": "project",
+        "workflow_reference": ".moai/workflows/project/",
+        "source_kind": "template",
+        "sources": [],
+        "canonical_sha256": null,
+        "projections": ["claude"],
+        "owned_files": [{
+            "path": ".claude/agents/prj-local-check.md",
+            "section_id": "generation:native-role:claude:prj-local-check",
+            "baseline_sha256": "sha256:0",
+        }],
+        "activation_status": "active",
+    });
+    write_manifest(&manifest(&f.project), &older.to_string());
+    let out = f.render(&f.project, "this-session", None);
+    assert_eq!(line(&out, 1), marked(), "{out}");
+    let settle = f
+        .home
+        .command(&[
+            "project-update-keep",
+            f.project.to_str().unwrap(),
+            "--permission-reference",
+            "test:statusline",
+        ])
+        .output()
+        .unwrap();
+    let envelope: serde_json::Value = serde_json::from_slice(&settle.stdout).unwrap_or_else(|_| {
+        panic!(
+            "no envelope: {} {}",
+            String::from_utf8_lossy(&settle.stdout),
+            String::from_utf8_lossy(&settle.stderr)
+        )
+    });
+    assert_eq!(envelope["ok"], serde_json::json!(true), "{envelope}");
+    let out = f.render(&f.project, "this-session", None);
+    assert_eq!(line(&out, 1), moai(), "{out}");
+}

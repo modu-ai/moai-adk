@@ -28,6 +28,8 @@ pub mod claude_md;
 /// The choice steps the user declined (SPEC-20261125-update-declined-steps).
 pub mod declined;
 pub mod guide;
+/// The keep-project-files choice a held generation step offers.
+pub mod keep;
 /// What earlier generations leave behind, each with an archive action or a keep reason.
 pub mod leftovers;
 /// The archive apply of the leftovers and its revert.
@@ -899,7 +901,7 @@ fn follow_state_dir(root: &Path, recorded: &str) -> String {
 
 /// The generation request rebuilt from the profile and the manifest's record (#2936 S1).
 /// `Err` is a question for the user (the step reads `needs_decision`).
-fn generation_request(
+pub(crate) fn generation_request(
     root: &Path,
     profile: &Profile,
     manifest: &Value,
@@ -968,7 +970,7 @@ fn read_generation_manifest(root: &Path) -> Result<Value> {
 /// from the stored state would drop them (a project skill plans `remove`), so the user decides
 /// instead. A manifest that holds a `generation_request` (written by `generation-apply`) records
 /// the request, so nothing is unrebuildable and the request is rebuilt from the record.
-fn unrebuildable_paths(manifest: &Value) -> Vec<&str> {
+pub(crate) fn unrebuildable_paths(manifest: &Value) -> Vec<&str> {
     if manifest.get(generation::RECORD_KEY).is_some() {
         return Vec::new();
     }
@@ -1045,13 +1047,31 @@ fn unrecorded_step(
     manifest: &Value,
     kept: Vec<String>,
 ) -> Result<Step> {
-    let held = |kept: &[String]| Step {
-        name: "generation",
-        state: "needs_decision",
-        reason: UNRECORDED.into(),
-        preview: json!({"not_rebuilt": kept}),
-        plan_digest: None,
-        apply: None,
+    // The mark is on only when the manifest records a build older than this one; a manifest
+    // this build wrote, or one with no recorded build, previews as before, with no choice.
+    let mark_on = manifest["generator_version"]
+        .as_str()
+        .is_some_and(|recorded| crate::headver::is_newer(crate::BUILD_VERSION, recorded));
+    let held = |kept: &[String]| {
+        let mut preview = json!({"not_rebuilt": kept});
+        if mark_on {
+            preview["choices"] = json!([{
+                "id": "keep-project-files",
+                "recommended": true,
+                "picks": [],
+                "effect": KEEP_EFFECT,
+                "plan_digest": null,
+                "apply": {"argv": keep::keep_argv(shown), "stdin": null},
+            }]);
+        }
+        Step {
+            name: "generation",
+            state: "needs_decision",
+            reason: UNRECORDED.into(),
+            preview,
+            plan_digest: None,
+            apply: None,
+        }
     };
     if profile.is_placeholder() {
         return Ok(held(&kept));
