@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261204-browser-support
 title: "브라우저 지원을 Chrome DevTools MCP와 Claude in Chrome으로 좁히고, 웹 프로젝트에서만 DevTools MCP를 묻어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-04
 branch: spec/browser-support-20261204
+approval: {by: user, at: 2026-12-04, basis: "리더 ANSWER(2026-12-04): 사용자가 리더 창의 AskUserQuestion에서 \"승인 (추천)\"을 골랐어요. 대상은 이 SPEC의 개정 1이고, 레인이 spec show로 같은 approval digest를 다시 읽어 확인했어요. 승인 질문에 넣은 digest는 이 SPEC이 승인 전에 기록한 값이에요.", digest: "sha256:5921d34f2b74b093a316e8e6ac6586e90f4ea78cc1e91e15afad7b77af97d514"}
 ---
 
 # 브라우저 지원을 Chrome DevTools MCP와 Claude in Chrome으로 좁히고, 웹 프로젝트에서만 DevTools MCP를 묻어요
