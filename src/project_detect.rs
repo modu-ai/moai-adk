@@ -49,8 +49,9 @@ pub struct Detected {
     /// Database kinds named by dependencies or a schema file.
     pub databases: Vec<String>,
     /// Whether the package.json dependencies name a frontend framework: the PROJECT route's
-    /// browser question fires only for one (SPEC-20261204-browser-support).
-    #[serde(default)]
+    /// browser question fires only for one (SPEC-20261204-browser-support). False is left out
+    /// of the bytes, so a profile written before this field stays byte-identical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_frontend: bool,
 }
 

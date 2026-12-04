@@ -190,7 +190,8 @@ fn a_web_frontend_is_detected_from_the_package_manifest() {
         r#"{"name":"tool","dependencies":{"commander":"^12.0.0"}}"#,
     );
     let d = detect(&cli)["detected"].clone();
-    assert_eq!(d["web_frontend"], json!(false));
+    // False is left out of the serialized bytes, so the field is absent rather than false.
+    assert_eq!(d.get("web_frontend"), None, "no frontend framework: {d}");
 
     // A profile that carries a read detected value with `web_frontend` plans as before: the
     // field is part of the typed detected value, not an extra.

@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261125-optional-browser-refs
 title: "The bundled Aside and ego(lite) references follow the installed official guides and never need the tool"
-status: withdrawn
+status: rejected
 revision: 1
 created: 2026-11-25
 ---
