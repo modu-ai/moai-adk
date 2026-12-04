@@ -1880,7 +1880,7 @@ fn carried(
 
 /// The build an apply records in `generator_version` (SPEC-20261201-harness-behind-notice):
 /// the running build, unless the manifest already records a newer one.
-fn recorded_build(previous: Option<String>) -> String {
+pub(crate) fn recorded_build(previous: Option<String>) -> String {
     previous
         .filter(|p| crate::headver::is_newer(p, crate::BUILD_VERSION))
         .unwrap_or_else(|| crate::BUILD_VERSION.into())
@@ -3049,6 +3049,29 @@ mod tests {
             bytes.len()
         );
         assert!(median <= std::time::Duration::from_millis(5), "{median:?}");
+    }
+
+    /// SPEC-20261201-harness-behind-notice: the `generator_version` record behind
+    /// [`project_apply_is_older`] compares through [`crate::headver::compare`], so a
+    /// record of the earlier scheme (`2026.11.0-rc.1`) is older than this HeadVer
+    /// build, while the running build itself, a newer HeadVer record and a missing
+    /// manifest are all not older.
+    #[test]
+    fn project_apply_is_older_reads_the_earlier_scheme_record_as_older() {
+        let state = tempfile::TempDir::new().unwrap();
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let manifest = |version: &str| {
+            let bytes = serde_json::to_vec_pretty(&json!({"generator_version": version})).unwrap();
+            fs::write(state.path().join("manifests/generation.json"), &bytes).unwrap();
+        };
+        manifest("2026.11.0-rc.1");
+        assert!(project_apply_is_older(state.path()));
+        manifest(crate::BUILD_VERSION);
+        assert!(!project_apply_is_older(state.path()));
+        manifest("9999.2653.1");
+        assert!(!project_apply_is_older(state.path()));
+        fs::remove_file(state.path().join("manifests/generation.json")).unwrap();
+        assert!(!project_apply_is_older(state.path()));
     }
 
     /// C-69: the managed section names the versioning scheme when the profile records one,

@@ -22,6 +22,9 @@ const EXE: &str = crate::common::MOAI_BIN;
 const REF: &str = "test:old-manifest-way";
 const PLACEHOLDER: &str = "<permission-reference>";
 const KEEP: &str = "keep-project-files";
+/// The mark the status line draws while the manifest records an older build
+/// (SPEC-20261201-statusline-update-mark).
+const MARK: &str = "(🙏 update)";
 
 struct Fx {
     _tmp: TempDir,
@@ -229,6 +232,47 @@ impl Fx {
             })
             .collect()
     }
+
+    /// One render as Claude Code runs it: the stdin JSON names the fixture project as the
+    /// session's cwd and project, the render writes its cache under a private `TMPDIR` of its
+    /// own outside the tree, and `NO_COLOR=1` keeps the text plain. The pattern of
+    /// `tests/statusline_flow.rs` (`render_with`), over this file's fixture.
+    fn render(&self, session_id: &str) -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        let stdin = json!({
+            "session_id": session_id,
+            "cwd": self.root,
+            "model": {"display_name": "Opus"},
+            "workspace": {"current_dir": self.root, "project_dir": self.root},
+        });
+        let mut child = Command::new(EXE)
+            .args(["statusline", "--render-budget-ms", "3600000"])
+            .clean_env()
+            .env("HOME", &self.home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("TMPDIR", tmp.path())
+            .env("NO_COLOR", "1")
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.to_string().as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
 }
 
 fn steps(plan: &Value) -> Vec<&Value> {
@@ -287,6 +331,29 @@ fn old_manifest_project() -> Fx {
         .unwrap()
         .remove("generation_request")
         .expect("the generated project recorded its request");
+    fx.write_manifest(&manifest);
+    fx
+}
+
+/// An `old_manifest_project` whose manifest also records a build older than this one
+/// (`generator_version` "2026.11.0-rc.1", the last release) and whose `.gitignore` section's
+/// recorded kind says it lists the personal file while no record says that file was created:
+/// the manifest cannot tell whether `CLAUDE.local.md` is tracked or ignored (`local_file`'s
+/// `(false, Some(true))` arm), so the generation request cannot be rebuilt and the generation
+/// step is held.
+fn held_mark_project() -> Fx {
+    let fx = old_manifest_project();
+    let mut manifest = fx.manifest();
+    manifest["generator_version"] = json!("2026.11.0-rc.1");
+    let entry = manifest["owned_files"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["section_id"] == json!(moai_cli::agents::IGNORE_SECTION))
+        .expect("the manifest owns the .gitignore section");
+    // The recorded kind that lists the personal file (`IGNORE_KIND_WITH_LOCAL` in
+    // src/agents.rs, which is private to the library).
+    entry["kind"] = json!("agents:ignore-with-local");
     fx.write_manifest(&manifest);
     fx
 }
@@ -487,4 +554,140 @@ fn the_pick_stops_removals_and_still_plans_the_named_files() {
             .all(|f| f["action"] != "remove"),
         "{plan}"
     );
+}
+
+/// A held generation step on a manifest whose recorded build is older than this one: the step
+/// stays held (no plan, no digest, no command) and offers exactly the `keep-project-files`
+/// choice, whose command is the keep argv with the permission-reference placeholder.
+#[test]
+fn a_held_generation_step_offers_the_keep_choice() {
+    let fx = held_mark_project();
+    let kept = fx.kept_bytes();
+    let plan = fx.plan();
+    let generation = step(&plan, "generation");
+    assert_eq!(generation["state"], "needs_decision", "{generation}");
+    assert!(
+        generation["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("request is not recorded")),
+        "{generation}"
+    );
+    names_a_kept_file(generation, &kept);
+    assert_eq!(generation["plan_digest"], Value::Null, "{generation}");
+    assert_eq!(generation["apply"], Value::Null, "{generation}");
+    let choices = generation["preview"]["choices"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no choices: {generation}"));
+    assert_eq!(choices.len(), 1, "{generation}");
+    let keep = &choices[0];
+    assert_eq!(keep["id"], KEEP, "{keep}");
+    assert_eq!(keep["recommended"], json!(true), "{keep}");
+    assert_eq!(keep["picks"], json!([]), "{keep}");
+    assert_eq!(keep["plan_digest"], Value::Null, "{keep}");
+    assert_eq!(keep["apply"]["stdin"], Value::Null, "{keep}");
+    assert_eq!(keep["apply"]["argv"][1], "project-update-keep", "{keep}");
+    assert!(
+        keep["apply"]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w == PLACEHOLDER),
+        "{keep}"
+    );
+}
+
+/// SPEC-20261127-update-old-manifest-way: running the held step's keep choice clears the
+/// update mark. The choice's own `apply.argv` (`project-update-keep`) records the running
+/// build in the generation manifest, every other manifest field stays as it was, a new render
+/// carries no mark, the held step cannot offer the choice again (the mark cannot come back),
+/// and a second settle answers `unchanged` and writes nothing.
+#[test]
+fn keep_choice_clears_the_update_mark() {
+    let fx = held_mark_project();
+    // (a) The render before the settle shows the mark.
+    let out = fx.render("settle-1");
+    assert!(out.contains(MARK), "{out}");
+    // (b) The choice's own command answers `ok`.
+    let keep = choice(step(&fx.plan(), "generation"), KEEP).clone();
+    let applied = fx.apply(&keep);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    // (c) The manifest now records this build; every other field is as it was.
+    let mut before = fx.manifest();
+    before
+        .as_object_mut()
+        .unwrap()
+        .remove("generator_version")
+        .expect("the manifest records a generator_version");
+    let mut after = fx.manifest();
+    let recorded = after
+        .as_object_mut()
+        .unwrap()
+        .remove("generator_version")
+        .expect("the settle keeps a generator_version");
+    assert_eq!(recorded, json!(moai_cli::BUILD_VERSION), "{recorded}");
+    assert_eq!(after, before, "every other manifest field stayed");
+    // (d) A new render shows no mark.
+    let out = fx.render("settle-2");
+    assert!(!out.contains(MARK), "{out}");
+    // (e) The held step stays held, but offers no choice any more.
+    let plan = fx.plan();
+    let generation = step(&plan, "generation");
+    assert_eq!(generation["state"], "needs_decision", "{generation}");
+    assert!(
+        generation["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("request is not recorded")),
+        "{generation}"
+    );
+    assert!(
+        generation["preview"]["choices"]
+            .as_array()
+            .is_none_or(|c| c.is_empty()),
+        "the mark cannot come back: {generation}"
+    );
+    // (f) A second settle is idempotent and writes nothing.
+    let again = fx.run(
+        &["project-update-keep", fx.p(), "--permission-reference", REF],
+        b"",
+    );
+    assert_eq!(again["ok"], json!(true), "{again}");
+    assert_eq!(again["result"]["state"], "unchanged", "{again}");
+    assert_eq!(again["result"]["writes"], json!([]), "{again}");
+}
+
+/// SPEC-20261127-update-old-manifest-way guard: where the preview can still build a plan,
+/// the step offers the real keep choice (a whole `generation-apply`), and the settle command
+/// refuses, so the mark clears only through the choice the user was shown. The manifest stays
+/// as it was.
+#[test]
+fn keep_choice_is_refused_when_a_real_choice_exists() {
+    let fx = old_manifest_project();
+    fx.forget_block();
+    let mut manifest = fx.manifest();
+    manifest["generator_version"] = json!("2026.11.0-rc.1");
+    fx.write_manifest(&manifest);
+    // The preview offers the real keep choice: a generation-apply with its plan on stdin.
+    let keep = choice(step(&fx.plan(), "generation"), KEEP).clone();
+    assert!(
+        keep["apply"]["stdin"].is_object(),
+        "the real choice carries its plan: {keep}"
+    );
+    let before = fx.manifest();
+    let refused = fx.run(
+        &[
+            "project-update-keep",
+            fx.p(),
+            "--permission-reference",
+            "test:refused",
+        ],
+        b"",
+    );
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("the update preview offers the keep choice"),
+        "{refused}"
+    );
+    assert!(message.contains("nothing was written"), "{refused}");
+    assert_eq!(fx.manifest(), before, "the manifest stays as it was");
 }
