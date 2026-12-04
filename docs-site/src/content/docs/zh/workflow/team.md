@@ -10,9 +10,9 @@ MoAI 把项目的工作分给两种会话角色。**leader** — 项目登记在
 
 ## 启动会话
 
-`moai cc -l` 启动协调窗口；`moai cc -a` 启动一条通道，取一个机器上没有其他会话占用的名字（`moai session-register --names` 打印 leader 会话名字所用的项目名）。`moai glm -l` 和 `moai glm -a` 在 GLM 上做同样的事。普通会话通过输入 `/moai leader` 或 `/moai agent` 进入角色 — 这些命令设置模式、不接受指令文本；工作总是以跨会话消息的形式到达，从不在同一行输入。
+`moai cc -l` 启动协调窗口；`moai cc -a` 启动一条通道，取一个机器上没有其他会话占用的名字（`moai session-register --names` 打印 leader 会话名字所用的项目名）。`moai glm -l` 和 `moai glm -a` 在 GLM 上做同样的事。普通会话通过输入 `/moai leader` 或 `/moai agent` 进入角色 — 这些命令只设置模式，不接受指令文本；工作总是以跨会话消息的形式到达，从不在同一行输入。
 
-在什么都没保存、也没给参数时的默认值：普通启动或 `-l` 启动使用模型 `opus`、effort `medium`。`-a` 通道保持自己的默认 — `cc` 上是 effort `high` 的 `claude-sonnet-5-5`，`glm` 上是 effort `max` 的 `glm-5.3-flash`。`--model` 和 `--effort`，以及 `moai update` 保存的选择，优先于以上所有。
+在什么都没保存，也没给参数时的默认值：普通启动或 `-l` 启动使用模型 `opus`、effort `medium`。`-a` 通道保持自己的默认 — `cc` 上是 effort `high` 的 `claude-sonnet-5-5`，`glm` 上是 effort `max` 的 `glm-5.3-flash`。`--model` 和 `--effort`，以及 `moai update` 保存的选择，优先于以上所有。
 
 ## 消息表
 
@@ -30,7 +30,7 @@ MoAI 把项目的工作分给两种会话角色。**leader** — 项目登记在
 | 完工 | 通道 → leader | `LANE-DONE <card> <state> head=<its head> (<name>)`，一次，在备注之后 |
 | 下一张卡片 | leader → 通道 | 再来一条 `DISPATCH`，一旦台账显示上一张卡片 done 或 released，就在同一轮进行 |
 
-消息只是通知，**台账才是记录**：接收方行动之前先读台账，台账不支撑的消息什么也启动不了。一个事件一条消息，没有重试循环。
+消息只是通知，**台账才是记录**：接收方行动之前先读台账，台账对不上的消息什么也启动不了。一个事件一条消息，没有重试循环。
 
 ## 一张卡片，逐条消息
 
@@ -49,7 +49,7 @@ flowchart TD
 
 ## 决策
 
-碰到只有用户才能回答的问题时，通道在自己的卡片上写一条 `LANE-BLOCKED kind=decision` 备注 — 决策内容、候选项和默认项 — 然后等待。它从不通过同侪会话提问，同侪也不能授予权限。在 leader 一侧，`moai decision-due` 把一个 bundle 中未答复的决策排序以免任何一条被晾着，`moai decision-file-check` 检查一个决策 bundle 文件，`moai decision-append` 向用户决策日志追加行，`moai decision-record` 向一次运行追加一条决策记录。答复作为备注回到卡片上。
+碰到只有用户才能回答的问题时，通道在自己的卡片上写一条 `LANE-BLOCKED kind=decision` 备注 — 决策内容、候选项和默认项 — 然后等待。它从不通过其他会话提问，其他会话也不能授予权限。在 leader 一侧，`moai decision-due` 把一个 bundle 中未答复的决策排序以免任何一条被晾着，`moai decision-file-check` 检查一个决策 bundle 文件，`moai decision-append` 向用户决策日志追加行，`moai decision-record` 向一次运行追加一条决策记录。答复作为备注回到卡片上。
 
 ## 派工与持久消息
 
@@ -62,17 +62,17 @@ flowchart TD
 ## 通道辅助命令
 
 - `moai lane-next` 找到通道的下一个任务。
-- `moai lane-run` 让通道不停歇或一次一张卡片地运行。这个选择只问一次 — 由 `/moai project` 询问，或在通道启动且有人守在窗口时询问 — 并保存在 profile 中。`moai lane-run set nonstop|single [--lane <name>]` 不再询问直接修改；`moai lane-run show [--lane <name>]` 报告生效的选择及其理由。在 non-stop 模式下，`moai lane-run prompt --lane <name>` 为宿主自定节奏的 `/loop` 打印提示词：一个 loop 在开始 30 天后过期，恢复会话时不会回来；`CLAUDE_CODE_DISABLE_CRON=1` 强制一次一张卡片，`show` 会说明这一点。`moai lane-run goal --card <name>` 打印一张卡片的 `/goal` 条件；`/goal` 由用户自己输入。
+- `moai lane-run` 让通道连续运行，或一次只跑一张卡片。这个选择只问一次 — 由 `/moai project` 询问，或在通道启动且有人守在窗口时询问 — 并保存在 profile 中。`moai lane-run set nonstop|single [--lane <name>]` 不再询问直接修改；`moai lane-run show [--lane <name>]` 报告生效的选择及其理由。在 non-stop 模式下，`moai lane-run prompt --lane <name>` 为宿主自定节奏的 `/loop` 打印提示词：一个 loop 在开始 30 天后过期，恢复会话时不会回来；`CLAUDE_CODE_DISABLE_CRON=1` 强制一次一张卡片，`show` 会说明这一点。`moai lane-run goal --card <name>` 打印一张卡片的 `/goal` 条件；`/goal` 由用户自己输入。
 - `moai lane-loop-line` 为宿主打印通道的唤醒行。
 - `moai lane-status` 显示点名通道的状态表；`moai lane-screen` 把通道的屏幕读进一个状态；`moai lane-send` 在通道终端的屏幕允许时向它发送文本。清空会话和读屏仍归通道终端管理器管。
-- `moai lane-safe-to-reset` 检查通道的会话是否可以安全清空；`moai lane-handoff-check` 检查一棵工作树是否可以安全离开。
+- `moai lane-safe-to-reset` 检查通道的会话是否可以安全清空；`moai lane-handoff-check` 检查一个工作树是否可以安全离开。
 - `moai lane-limit-resume` 报告被 GLM 用量上限停住的通道。
-- `moai lane-resume-note` 写一张卡片的续工备注，`moai lane-resume-check` 从评论读回一份；`moai lane-duty-line` 打印 leader 输入通道的那一行；`moai lane-stop-hook` 应答被移除的通道 Stop 钩子；`moai lane-env` 打印通道的 cargo 文件夹；`moai host-wake` 经宿主适配器执行一次唤醒。
+- `moai lane-resume-note` 为一张卡片写继续工作的备注，`moai lane-resume-check` 从评论读回一份；`moai lane-duty-line` 打印 leader 输入到通道的那一行；`moai lane-stop-hook` 应答被移除的通道 Stop 钩子；`moai lane-env` 打印通道的 cargo 文件夹；`moai host-wake` 经宿主适配器执行一次唤醒。
 
 ## leader 辅助命令与流程健康
 
-`moai leader` 读取协调窗口所读的内容；`moai leader-tick` 运行一次监督 tick；`moai leader-round` 构建 leader 的逐通道行动清单；`moai leader-pulse` 打印周期性的轮次指令；`moai leader-run` 取得、结束或读取一个项目的监督租约。流程自身的健康靠测量而不是猜测：`moai flow-measure` 报告卡片流程各阶段耗时多久，`moai flow-wip-check` 对照 WIP 上限（同时允许多少个处于进行中的上限）检查开放的 pull request。
+`moai leader` 读取协调窗口所读的内容；`moai leader-tick` 运行一次监督 tick；`moai leader-round` 构建 leader 的逐通道行动清单；`moai leader-pulse` 打印周期性的轮次指令；`moai leader-run` 取得、结束或读取一个项目的监督租约。流程自身的健康靠测量而不是猜测：`moai flow-measure` 报告卡片流程各阶段耗时多久，`moai flow-wip-check` 对照 WIP 上限（同时允许多少项处于进行中的上限）检查开放的 pull request。
 
 ## 接下来该看哪里
 
-[卡片](/zh/workflow/cards/)是派工移交的东西，[评审与合并](/zh/workflow/review-and-merge/)是通道递交之后 leader 运行的审计轮。
+[卡片](/zh/workflow/cards/)是派工移交的工作单位，[评审与合并](/zh/workflow/review-and-merge/)是通道递交之后 leader 运行的审计轮。

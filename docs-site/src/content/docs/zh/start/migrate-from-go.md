@@ -28,21 +28,21 @@ flowchart TD
 
 ### 项目状态
 
-- `moai go-state-plan`、`moai go-state-apply` — 先预览、再把项目的 Go 时代 `.moai/` 文件夹搬移到它旁边的备份处（`.moai-backup`，若该名字已被占用则为 `.moai-backup-<UTC>`）。`moai go-state-revert-plan` 和 `moai go-state-revert` 预览并撤销一次文件夹搬移。
+- `moai go-state-plan`、`moai go-state-apply` — 先预览、再把项目的 Go 世代 `.moai/` 文件夹搬移到它旁边的备份处（`.moai-backup`，若该名字已被占用则为 `.moai-backup-<UTC>`）。`moai go-state-revert-plan` 和 `moai go-state-revert` 预览并撤销一次文件夹搬移。
 - `moai go-residue-apply`、`moai go-residue-revert` — 把选定的 Go 世代遗留物（`go-state-plan` 预览发现的两个世代都可能用到的文件）搬进 `.moai/backups/` 下的备份，并把它们放回原处。选定集合之外的东西一律不动。
-- `moai go-hooks-plan`、`moai go-hooks-apply`、`moai go-hooks-revert` — 把 Go 时代的项目**钩子**（旧配置写入宿主设置的小脚本，宿主会在固定时机运行它们）替换为本世代的钩子集，并可撤销这次替换。
-- `moai go-settings-plan`、`moai go-settings-apply`、`moai go-settings-revert` — 从项目设置中清掉 Go 时代的设置键（Go 世代写入、Rust 世代不再读取的设置项），并可撤销这次清理。
+- `moai go-hooks-plan`、`moai go-hooks-apply`、`moai go-hooks-revert` — 把 Go 世代的项目**钩子**（旧配置写入宿主设置的小脚本，宿主会在固定时机运行它们）替换为本世代的钩子集，并可撤销这次替换。
+- `moai go-settings-plan`、`moai go-settings-apply`、`moai go-settings-revert` — 从项目设置中清掉 Go 世代的设置键（Go 世代写入、Rust 世代不再读取的设置项），并可撤销这次清理。
 
 ### home 状态
 
-- `moai home-state-plan`、`moai home-state-apply`、`moai home-state-revert` — 预览、搬移并撤销搬移 home 目录下 Go 时代的 `~/.moai/` 文件夹。
+- `moai home-state-plan`、`moai home-state-apply`、`moai home-state-revert` — 预览、搬移并撤销搬移 home 目录下 Go 世代的 `~/.moai/` 文件夹。
 - `moai home-retire-plan`、`moai home-retire-apply`、`moai home-retire-revert` — 退役 `~/.moai` 中的 Go 条目（把 Go 世代留在那里的东西单独搁置），并可撤销这次退役。
 - `moai home-archive-plan`、`moai home-archive-apply`、`moai home-archive-revert` — 把更早的 HOME 状态文件夹归档到 `~/.moai/archive` 下，并可撤销归档。
-- `moai layout-plan`、`moai layout-apply` — 把每个项目自己的存储（项目日积月累的记录：回执、发往 forge — 即 MoAI 的 GitHub 一侧 — 的持久消息 outbox，以及 claims 日志，即会话已认领的任务）搬进 home 布局：先复制，校验副本，然后切换。原件不删除，因此在这次可选项运行之前，默认仍读取项目一侧。
+- `moai layout-plan`、`moai layout-apply` — 把每个项目自己的存储（项目日积月累的记录：回执、发往 forge — 即 MoAI 的 GitHub 一侧 — 的持久消息 outbox，以及 claims 日志，即会话已认领的任务）搬进 home 布局：先复制，校验副本，然后切换。原件不删除，因此在这个可选项运行之前，默认仍读取项目一侧。
 
 ### 数据
 
-- `moai migrate-plan`、`moai migrate-apply` — 在**测试 HOME**（显式提供的临时 home 目录，标记为演练夹具）上迁移 Go MoAI 数据。这些命令拒绝你的真实 home，因此迁移演练不会碰到真实数据；对真实 home 的运行是另一独立且需确认的步骤。
+- `moai migrate-plan`、`moai migrate-apply` — 在**测试 HOME**（显式提供的临时 home 目录，标记为演练夹具）上迁移 Go MoAI 数据。这些命令拒绝你的真实 home，因此迁移演练不会碰到真实数据；对真实 home 的运行是另一个独立且需确认的步骤。
 - `moai migrate-recovery-plan`、`moai migrate-recover` — 预览并移除某次迁移 apply 造成的导入。
 - `moai skills-legacy` — 列出机器上找到的旧式 `moai-*` 技能文件夹，便于手工清理旧技能副本。
 

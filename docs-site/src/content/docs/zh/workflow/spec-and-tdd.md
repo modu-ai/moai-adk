@@ -6,11 +6,11 @@ sidebar:
 source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 ---
 
-一份 **SPEC**（一张卡片所实现的设计，写在 `.moai/specs/<SPEC-ID>/spec.md`）是 MoAI 把设计放在风险所在之处的方式：只有 **tier 2** 变更才写 SPEC — 即变更路径在审计的下限清单之下，或变更会删除、改变权限、改变门禁或 HOME。其他所有变更以卡片的正文和验收标准为设计，不写 SPEC。一份 SPEC 配一个分支 `spec/<slug>-<yyyymmdd>`，只落地一次 — 一次**落地**（landing，把一个完成且已审计的变更用命令并入集成分支）；更大的工作拆成多份用 `parent` 链接的 SPEC。
+一份 **SPEC**（一张卡片所实现的设计，写在 `.moai/specs/<SPEC-ID>/spec.md`）是 MoAI 把设计放在风险所在之处的方式：只有 **tier 2** 变更才写 SPEC — 即变更路径属于审计的下限清单，或变更会删除、改变权限、改变门禁或 HOME。其他所有变更以卡片的正文和验收标准为设计，不写 SPEC。一份 SPEC 配一个分支 `spec/<slug>-<yyyymmdd>`，只落地一次 — 一次**落地**（landing，把一个完成且已审计的变更用命令并入集成分支）；更大的工作拆成多份用 `parent` 链接的 SPEC。
 
 ## SPEC 的格式
 
-`moai spec new <slug> --title <title> --minimal` 写出骨架 — Intent、Requirements、Acceptance、Scope 和 Plan。不带 `--minimal` 时还会加上 Non-goals、Risks 和 Decisions（Non-goals 或 Risks 一旦出现，两者都必须有）。标题保持英文；正文跟随对话语言。`moai spec check <id>` 拒绝损坏的格式，并在超过 12 条需求或 400 行时发出警告 — 解决办法是拆分 SPEC，而不是硬塞。
+`moai spec new <slug> --title <title> --minimal` 写出骨架 — Intent、Requirements、Acceptance、Scope 和 Plan。不带 `--minimal` 时还会加上 Non-goals、Risks 和 Decisions（Non-goals 或 Risks 一旦出现，两者都必须有）。标题保持英文；正文跟随对话语言。`moai spec check <id>` 拒绝格式损坏的 SPEC，并在超过 12 条需求或 400 行时发出警告 — 解决办法是拆分 SPEC，而不是硬塞。
 
 - **Requirements**，每行一条：`- REQ-<n>: <sentence>`。采用 **GEARS** 形式 — `[Where …] [While …] [When …] <subject> shall <behavior>`。`moai spec check` 强制两条规则：每条需求恰好一个 `shall`（第二个行为放到单独的 REQ 行），且每条 `When` 需求都带失败路径 — 一条链接到它所覆盖需求的 `IF <condition>, THEN <subject> shall …` 行，或一条明确的 `· failure: none — <reason>`。
 

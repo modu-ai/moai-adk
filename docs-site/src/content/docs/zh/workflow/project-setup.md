@@ -6,11 +6,11 @@ sidebar:
 source_blob: "bf3806489ad83d75871a9cde8e4421c4d832b86a"
 ---
 
-为 MoAI 设置项目，意味着写入一份**项目 profile**（`.moai/project.yaml`，项目根目录下的文件，记录这个项目是什么、MoAI 在其中如何工作），以及挂靠其上的生成文件 — `CLAUDE.md` 的受管段落、项目代理文件和技能文件等等。你用自己的话描述项目；MoAI 提议一份 profile；在你确切看到将要写入的内容之前，什么都不会写入。
+为 MoAI 设置项目，意味着写入一份**项目 profile**（`.moai/project.yaml`，项目根目录下的文件，记录这个项目是什么、MoAI 在其中如何工作），以及依附其上的生成文件 — `CLAUDE.md` 的受管段落、项目代理文件和技能文件等等。你用自己的话描述项目；MoAI 提议一份 profile；在你确切看到将要写入的内容之前，什么都不会写入。
 
-## plan → apply 的形状
+## plan → apply 的模式
 
-本页每个会写入的命令都以 plan/apply 对的形式出现，所有对都遵循同一个形状。**plan** 命令读取项目并打印预览；它不写入任何东西。**apply** 命令写入的恰好是那份预览 — 没有预览就拒绝运行，因为它以 `--plan-digest`（允许它应用的那份预览的 digest）为参数，所以落地的就是你看到的。一对命令若有第三个命令，**revert** 就撤销一次 apply。
+本页每个会写入的命令都以 plan/apply 对的形式出现，所有对都遵循同一个模式。**plan** 命令读取项目并打印预览；它不写入任何东西。**apply** 命令写入的恰好是那份预览 — 没有预览就拒绝运行，因为它以 `--plan-digest`（允许它应用的那份预览的 digest）为参数，所以写入的就是你看到的。一对命令若有第三个命令，**revert** 就撤销一次 apply。
 
 ```mermaid
 flowchart TD
@@ -41,7 +41,7 @@ forbidden_paths:
   mode: enforce
 ```
 
-模式是路径段 glob：不带 `/` 的模式匹配任意深度的一个段，带 `/` 的模式匹配那一段连续的段，`*` 和 `?` 只在一个段内生效。一个 Claude Code PreToolUse 钩子在工具运行前读取这份列表。它通过调用携带的路径字段捕获 `Read`、`Grep` 和 `Glob` 调用，通过拆分出的每条命令的每个词和重定向目标捕获 shell 命令 — 包括藏在 `sh -c`、`eval` 或替换后面的命令。遍历类命令 `find`、`du` 和递归 `ls` 也按它们的起始路径判定：从会话检出之外开始的遍历，或在某个模式的祖先文件夹开始的遍历，都会被捕获。读到带有这个键的 profile 的旧版 moai 会忽略它。
+模式是路径段 glob：不带 `/` 的模式匹配任意深度的一个段，带 `/` 的模式匹配一段连续的路径段，`*` 和 `?` 只在一个段内生效。一个 Claude Code PreToolUse 钩子在工具运行前读取这份列表。它通过调用所携带的路径字段捕获 `Read`、`Grep` 和 `Glob` 调用，通过拆分出的每条命令的每个词和重定向目标捕获 shell 命令 — 包括藏在 `sh -c`、`eval` 或替换后面的命令。遍历类命令 `find`、`du` 和递归 `ls` 也按它们的起始路径判定：从会话检出之外开始的遍历，或在某个模式的祖先文件夹开始的遍历，都会被捕获。读到带有这个键的 profile 的旧版 moai 会忽略它。
 
 ![forbidden_paths 通配模式匹配路径段的方式与 observe、enforce 两种分支](../../../../assets/c-forbidden-paths.png)
 
@@ -51,18 +51,18 @@ forbidden_paths:
 
 关于钩子设置，有两个相关事实：
 
-- 当钩子拒绝让你去看某个设置时，它点名的设置文件是 **HOME 状态文件夹**（`~/.moai`，MoAI 存放每个用户状态的文件夹）的钩子配置文件：`~/.moai/hook-config.toml`（在只有旧文件 `~/.moai/config` 存在的时期，还会附上一条关于它的说明）。默认关闭的规则 — 项目外写入、共享主检出保护、受保护分支提交、提交身份守卫 — 都在那里开启。
+- 当钩子拒绝让你去看某个设置时，它点名的设置文件是 **HOME 状态文件夹**（`~/.moai`，MoAI 存放每个用户状态的文件夹）的钩子配置文件：`~/.moai/hook-config.toml`（当机器上只有旧文件 `~/.moai/config` 时，还会附上一条关于它的说明）。默认关闭的规则 — 项目外写入、共享主检出保护、受保护分支提交、提交身份守卫 — 都在那里开启。
 - 已经装了 MoAI 钩子集的项目，需要先重写其设置 — 通过 `moai update`，或先 `hooks-plan` 再 `hooks-apply` — 钩子才会同时监视 `Read`、`Grep` 和 `Glob`。`moai update` 刷新已安装的集合；它不在没有钩子的地方安装钩子。
 
 ## 更新项目
 
-MoAI 在前进，而项目已应用的文件只有应用了更新才会跟着前进。`moai project-update-plan` 在一个视图里预览整个更新 — 每个文件、每个选择，一份 plan。预览里给出了你现在不想回答的选择时，`moai project-update-decline` 可以拒绝那个选择步骤（以后还能再问）。两个命令处理更早世代留下的东西：`moai project-update-leftovers-apply` 把早期世代的遗留物归档进备份，`moai project-update-leftovers-revert` 把它们放回去。
+MoAI 在更新，而项目已应用的文件只有应用了更新才会跟上来。`moai project-update-plan` 在一个视图里预览整个更新 — 每个文件、每个选择，一份 plan。当预览里出现你现在不想回答的选择时，`moai project-update-decline` 可以拒绝那个选择步骤（以后还能再问）。两个命令处理更早世代留下的东西：`moai project-update-leftovers-apply` 把早期世代的遗留物归档进备份，`moai project-update-leftovers-revert` 把它们放回去。
 
-更新还会整理 generation manifest — 记录 MoAI 的 apply 步骤拥有哪些文件的记录。当一条受管条目点名的文件已不存在、且没有任何 plan 再触碰它时（比如说一个被放弃的 `AGENTS.md`），预览会带上一条点名的警告，apply 则从 manifest 中删除该条目。文件本身既不创建也不删除。文件仍存在的条目、plan 仍会写入的条目（`CLAUDE.md`、`REVIEW.md`、`.gitignore`），以及记录了 plan 记得删过的文件的条目，全都保留。
+更新还会整理 generation manifest — 即记录 MoAI 的 apply 步骤拥有哪些文件的那份清单。当一条受管条目点名的文件已不存在、且没有任何 plan 再触碰它时（比如说一个被放弃的 `AGENTS.md`），预览会带上一条点名的警告，apply 则从 manifest 中删除该条目。文件本身既不创建也不删除。文件仍存在的条目、plan 仍会写入的条目（`CLAUDE.md`、`REVIEW.md`、`.gitignore`），以及记录了 plan 删过的文件的条目，全都保留。
 
 ### 当项目落后时
 
-MoAI 在项目的 generation manifest 里记录上次应用它的构建。当这条记录比现在安装的 moai 更旧时，有两个地方会告诉你：会话开始文本里带一句话，让会话请用户运行 `/moai update`；状态栏的 MoAI 项显示运行中的构建，后面跟着 `(🙏 update)`。重新应用更新会记录当前构建，两个提示随之消失。本世代从未应用过的项目不带任何提示。
+MoAI 在项目的 generation manifest 里记录上次应用它的构建。当这条记录比现在安装的 moai 更旧时，有两个地方会告诉你：会话开始文本里带一句话，让会话请用户运行 `/moai update`；状态栏的 MoAI 项显示当前构建，后面跟着 `(🙏 update)`。重新应用更新会记录当前构建，两个提示随之消失。本世代从未应用过的项目不带任何提示。
 
 ## 语言与生成文件
 

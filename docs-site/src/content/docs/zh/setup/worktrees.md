@@ -6,7 +6,7 @@ sidebar:
 source_blob: "8c1fc8f5c7fb53ff6440ee6a012d2d7314705961"
 ---
 
-MoAI 的流程给每个变更一棵自己的**工作树**（git 保存在主检出旁边的一份独立检出）：通道在自己的工作树里处理卡片，而**主检出**（你克隆的文件夹，机器上所有会话共享）从不被工作会话写入。新工作树放在 `<project>/.claude/worktrees/<name>`，每个变更一个文件夹。
+MoAI 的流程给每个变更一个自己的**工作树**（git 保存在主检出旁边的一份独立检出）：通道在自己的工作树里处理卡片，而**主检出**（你克隆的文件夹，机器上所有会话共享）从不被工作会话写入。新工作树放在 `<project>/.claude/worktrees/<name>`，每个变更一个文件夹。
 
 ```mermaid
 flowchart TD
@@ -20,7 +20,7 @@ flowchart TD
 moai worktree-new lane-a --branch spec/my-feature-20261201
 ```
 
-`moai worktree-new <name> --branch <branch>` 在主检出里、在新分支上创建文件夹，分支从集成分支（或从 `--base <commit>`）切出，然后读回 `git worktree list`，只有当文件夹在该 base 的该分支上存在时才打印绝对路径。名字是一个普通的文件夹名 — 小写字母、数字和 `-`，最多 64 个字符，绝不是路径。被占用的文件夹或分支、未知的 base、挡在路上的链接：全部拒绝，什么都不创建。这个命令只创建并读回；它没有强制、删除、修剪或移动工作树的选项。
+`moai worktree-new <name> --branch <branch>` 在主检出里、在新分支上创建文件夹，分支从集成分支（或从 `--base <commit>`）切出，然后读回 `git worktree list`，只有当文件夹在该 base 的该分支上存在时才打印绝对路径。名字是一个普通的文件夹名 — 小写字母、数字和 `-`，最多 64 个字符，绝不是路径。被占用的文件夹或分支、未知的 base、挡住路径的链接：全部拒绝，什么都不创建。这个命令只创建并读回；它没有强制、删除、修剪或移动工作树的选项。
 
 ## 认领工作树
 
@@ -36,7 +36,7 @@ moai worktree-new lane-a --branch spec/my-feature-20261201
 
 ## 清理它们
 
-`moai worktree-gc-plan --integration-ref <ref>` 是只读的删除计划：对每个链接工作树回答 `remove`、`trim`（只清 cargo 构建文件夹）或 `skip`，并给出理由 — head 包含在集成 ref 里的工作树视为已合并。直接位于 `.claude/worktrees/` 的工作树只会被 trim 或 skip，绝不 remove。行动之前先读计划，并检查两件计划看不到的事：没有打开的卡片租约点名这棵工作树，里面没有文件被另一个会话持有打开。然后 `moai worktree-gc-apply` 删除或修剪预览的集合。
+`moai worktree-gc-plan --integration-ref <ref>` 是只读的删除计划：对每个链接工作树回答 `remove`、`trim`（只清 cargo 构建文件夹）或 `skip`，并给出理由 — head 包含在集成 ref 里的工作树视为已合并。直接位于 `.claude/worktrees/` 的工作树只会被 trim 或 skip，绝不 remove。行动之前先读计划，并检查两件计划看不到的事：没有打开的卡片租约点名这个工作树，里面没有文件正被另一个会话打开。然后 `moai worktree-gc-apply` 删除或修剪预览的集合。
 
 `moai branch-gc-plan --integration-ref <ref>` 预览删除已合并、无人使用的本地分支 — 已并入集成 ref、没有工作树持有它、没有活跃卡片预留点名它，且它不是保留 ref。`moai branch-gc-apply` 对预览的集合运行 `git branch -d`（从不用强制形式），不触碰任何远端分支。删除分支由用户决定：只有他们确认之后才运行 apply。
 
@@ -46,9 +46,9 @@ moai worktree-new lane-a --branch spec/my-feature-20261201
 
 ## 经验法则
 
-- 每棵工作树一个构建文件夹：`<worktree>/target/`。绝不让两棵工作树指向同一个构建文件夹。
+- 每个工作树一个构建文件夹：`<worktree>/target/`。绝不让两个工作树指向同一个构建文件夹。
 - 绝不删除不是你创建的工作树，也绝不手工清理 — 删除要走 plan/apply 对，它会读回自己做过的事。
 
 ## 接下来该看哪里
 
-[卡片](/zh/workflow/cards/)是预留点名这些工作树的台账，[Leader 与通道会话](/zh/workflow/team/)是推着卡片穿过它们的那一轮。
+[卡片](/zh/workflow/cards/)是预留点名这些工作树的台账，[Leader 与通道会话](/zh/workflow/team/)是让卡片在其中流转的那一轮。

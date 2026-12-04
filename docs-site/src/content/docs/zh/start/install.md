@@ -32,7 +32,7 @@ Rust 发行版尚未发布，因此在撰写本文时这些地址提供的仍是
 moai --version
 ```
 
-第一行显示为 `moai <version> (rust)` — 例如 `moai 2026.11.0-rc.1 (rust)`。`(rust)` 结尾正是把这一代与安装同名命令的 MoAI Go 版区分开来的标志。当 PATH 上排在前面的是另一个 `moai` — 或者根本没有安装时 — 技能会停下来并说明情况，而不是对着错误的二进制运行。
+第一行显示为 `moai <version> (rust)` — 例如 `moai 2026.11.0-rc.1 (rust)`。`(rust)` 结尾正是把这一代与安装同名命令的 MoAI Go 版区分开来的标志。当 PATH 上排在前面的是另一个 `moai` — 或者根本没有安装时 — 技能会停下来并说明情况，而不是在错误的二进制上运行。
 
 `moai install-inspect` 显示已安装的 MoAI 二进制：这台机器上哪些版本装在哪里，以及它们使用哪个用户状态文件夹。
 
@@ -42,14 +42,14 @@ moai --version
 
 ## 状态保存在哪里
 
-**状态**是 MoAI 存放其记录和设置的文件夹。普通的 `moai` 命令把项目状态放在项目的 `.moai/` 文件夹里，把用户状态放在你 home 目录的 `.moai/` 文件夹（`~/.moai/`）里。发行版安装会把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接出 `moai` 命令，因此多个版本可以并存，升级只替换一个链接。会写入受管文件的命令 — 宿主设置、钩子（宿主在固定时机运行的小脚本）、技能副本 — 都会先展示写入计划，并且只应用你确认过的计划。
+**状态**是 MoAI 存放其记录和设置的文件夹。普通的 `moai` 命令把项目状态放在项目的 `.moai/` 文件夹里，把用户状态放在你的 home 目录的 `.moai/` 文件夹（`~/.moai/`）里。发行版安装会把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接出 `moai` 命令，因此多个版本可以并存，升级只替换一个链接。会写入受管文件的命令 — 宿主设置、钩子（宿主在固定时机运行的小脚本）、技能副本 — 都会先展示写入计划，并且只应用你确认过的计划。
 
 ## 安装辅助命令
 
 - `moai install-inspect` — 显示已安装的 MoAI 二进制。
-- `moai bin-names-plan` — 预览本次构建版本文件夹中的 `moai` 文件。更名之前安装的版本保留了 `moai-cli` 这个文件名；计划会说明本次构建的文件夹里是哪个名字，`moai bin-names-apply` 则把预览的 `moai` 链接建出来，让两个名字解析到同一个二进制。只会改动本次构建自己的版本文件夹 — PATH、shell 文件和机器上任何其他 `moai` 都不会被写入。
-- `moai build-number` — 发放下一个安装构建号。开发构建的版本号格式为 `{head}.{yearweek}.{build}`；该命令在加锁的前提下把下一个号码追加到 `~/.moai/projects/` 下的日志中，因此两个构建永远不会拿到同一个号码。
+- `moai bin-names-plan` — 预览本次构建的版本文件夹中的 `moai` 文件。更名之前安装的版本保留了 `moai-cli` 这个文件名；计划会说明本次构建的文件夹里是哪个名字，`moai bin-names-apply` 则把预览的 `moai` 链接建出来，让两个名字解析到同一个二进制。只会改动本次构建自己的版本文件夹 — PATH、shell 文件和机器上任何其他 `moai` 都不会被写入。
+- `moai build-number` — 分配下一个安装构建号。开发构建的版本号格式为 `{head}.{yearweek}.{build}`；该命令在加锁的前提下把下一个号码追加到 `~/.moai/projects/` 下的日志中，因此两个构建永远不会拿到同一个号码。
 
 ## 启动会话
 
-`moai cc` 启动一个 Claude Code 会话，`moai glm` 在 z.ai GLM 上启动一个。启动器接受 `--model`、`--effort`、`--name`、`--permissions` 等选项；`--dry-run` 以 JSON 打印它们将启动的命令，但不真正启动。完整选项列表和会话角色见[会话](/zh/setup/sessions/)，首次会话的操作顺序见[首次运行](/zh/start/first-run/)。
+`moai cc` 启动一个 Claude Code 会话，`moai glm` 在 z.ai GLM 上启动一个。启动器接受 `--model`、`--effort`、`--name`、`--permissions` 等选项；`--dry-run` 以 JSON 打印将要启动的命令，但不真正启动。完整选项列表和会话角色见[会话](/zh/setup/sessions/)，首次会话的操作顺序见[首次运行](/zh/start/first-run/)。

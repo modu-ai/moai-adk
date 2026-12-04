@@ -28,24 +28,24 @@ flowchart TD
 
 ## 备注、协议行与标准
 
-`moai card note` 向卡片追加一条备注；备注是报告、决策和拒绝（refusal）存放的地方。三种协议行有固定形状：
+`moai card note` 向卡片追加一条备注；备注存放报告、决策和被拒（refusal）的记录。三种协议行有固定格式：
 
-- `LANE-BLOCKED kind=decision` — 通道记下它需要的决策、候选项和默认项，然后等待；它从不通过同侪会话提问。
-- `LANE-READY-INTEGRATION <card> head=<40hex>` — 启动独立评审的递交。备注只是通知；台账才是裁决。
+- `LANE-BLOCKED kind=decision` — 通道记下它需要的决策、候选项和默认项，然后等待；它从不通过其他会话提问。
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — 启动独立评审的递交。备注只是通知；台账才是依据。
 - `LANE-DONE <card> <state> head=<10hex> (<name>)` — 通道的完工行，在备注之后发送一次。
 
 一条标准只有带着证据、通过命令才能标记为已满足：`moai card criterion <card> <n> --generation <g> --met --evidence <ref>`。一份文档、一条消息或另一个代理的口头说法标记不了任何东西。
 
 ## 交还卡片
 
-`moai card submit <card> --generation <g>` 是通道的交还动作。它检查预留的工作树是否干净、是否在分支 tip 上、是否没有未决的标准；运行快速门禁 — 空白字符、格式化、表格、trailer；运行一次 `moai check affected --card`，并依据回执写 READY 备注，首行 `LANE-READY-INTEGRATION <card> head=<40hex>`；然后把卡片送入评审并交还它的路径。`moai card review <card> --generation <g>` 跳过这套机制，直接把已认领的卡片送入评审，并用 `--keep` 留住点名的路径。持有人已消失的预留由 leader 清理：`moai card release <card> --generation <g> --by leader --reason <what was found>` 把一份过期的预留结束为 `released` 状态，并把卡片退回 ready — 而一张已有通过判定的评审卡片会拒绝这种结束方式，因为它应该被落地。
+`moai card submit <card> --generation <g>` 是通道的交还动作。它检查预留的工作树是否干净、是否在分支 tip 上、是否没有未决的标准；运行快速门禁 — 空白字符、格式化、表格、trailer；运行一次 `moai check affected --card`，并依据回执写 READY 备注，首行 `LANE-READY-INTEGRATION <card> head=<40hex>`；然后把卡片送入评审并交还它的路径。`moai card review <card> --generation <g>` 跳过这套机制，直接把已认领的卡片送入评审，并用 `--keep` 留住点名的路径。持有人已消失的预留由 leader 清理：`moai card release <card> --generation <g> --by leader --reason <what was found>` 把一份过期的预留以 `released` 状态结束，并把卡片退回 ready — 而一张已有通过判定的评审卡片会拒绝这种结束方式，因为它应该被落地。
 
 审计者 — 没有写过该变更的会话 — 用 `moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"` 亲自记录判定（tier 取 0 到 2，是变更路径所要求的审计深度）。leader 用 `moai card land <card> --head <40hex> --by leader` 落地一个已审计的 head：对集成分支做一次 compare-and-swap（只有当分支仍指向该命令上次看到的位置时才移动），并在同一次调用中关闭卡片。`moai card land-batch C-n=<head> … --by leader` 把两到四个已审计的 head 在一个批次里落地。
 
 ## 台账周边
 
 - `moai ledger-status` 显示项目的台账状态。
-- `moai ledger-register-plan` 预览登记项目台账，`moai ledger-register-apply` 创建预览的那个 — 又是 plan → apply 的形状：预览不写入任何东西，apply 只写预览过的内容。
+- `moai ledger-register-plan` 预览登记项目台账，`moai ledger-register-apply` 创建预览的那个 — 又是 plan → apply 的模式：预览不写入任何东西，apply 只写预览过的内容。
 - `moai card-import-plan` 预览把宿主的开放 issue 导入为卡片；`moai card-import-apply` 执行导入，且只导入预览过的集合。
 - `moai card-summary-plan` 预览卡片将要发到其 issue 的摘要；`moai card-summary-apply` 发布它，只发一次。
 - `moai ledger-recover-plan` 预览对损坏项目台账的恢复；`moai ledger-recover-apply` 精确执行预览过的修复。
