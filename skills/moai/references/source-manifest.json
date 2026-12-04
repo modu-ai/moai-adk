@@ -266,7 +266,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "ecd5fe68ceb421d77f341f4bb1e36e35029b08edbf26e947f52bdb89f0941323",
+      "sha256": "71b70cda9c35b84533412b7b5b048816218baf6a432852acfb6bd2c109987f94",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
