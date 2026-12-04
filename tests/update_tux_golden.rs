@@ -899,14 +899,14 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
             "up to date",
             "(this folder is read through a link)",
             "conflict",
-            "review it; moai replaces it only with --confirm-conflict-replace",
+            "to resolve, compare yours with the new file and keep one",
         ),
         (
             Lang::Ko,
             "최신",
             "(이 프로필은 링크로 읽어요)",
             "충돌",
-            "파일을 확인하세요. 바꾸려면 --confirm-conflict-replace 와 함께 다시 실행해요",
+            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요",
         ),
     ] {
         let (alone, alone_mark) = routing_line(&routing_preview("unchanged", false), lang);
@@ -928,7 +928,7 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
         let (line, mark) = routing_line(&routing_preview("conflict", true), lang);
         assert!(!line.contains(note), "{lang:?}: {line}");
         assert!(
-            line.contains(&format!("{conflict} (~/.claude/rules/moai.md) — {hint}")),
+            line.contains(&format!("~/.claude/rules/moai.md {conflict}: {hint}")),
             "{lang:?}: {line}"
         );
         assert_eq!(mark, alone_mark, "{lang:?}: {line} / {alone}");
