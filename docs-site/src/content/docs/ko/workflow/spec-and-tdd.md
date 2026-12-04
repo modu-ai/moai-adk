@@ -13,6 +13,10 @@ source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 `moai spec new <slug> --title <title> --minimal`이 뼈대를 씁니다: Intent, Requirements, Acceptance, Scope, Plan. `--minimal`이 없으면 Non-goals, Risks, Decisions를 더합니다(Non-goals나 Risks가 하나라도 있으면 둘 다 필요합니다). 제목(heading)은 영어로 두고, 본문은 대화 언어를 따릅니다. `moai spec check <id>`는 깨진 형태를 거부하고 요구사항 12개나 400줄을 넘으면 경고합니다. 답은 SPEC을 나누는 것이지, 꾹꾹 눌러 담는 것이 아닙니다.
 
 - **Requirements**, 한 줄에 하나: `- REQ-<n>: <sentence>`. **GEARS** 형태: `[Where …] [While …] [When …] <subject> shall <behavior>`. `moai spec check`가 강제하는 규칙이 둘 있습니다. 요구사항 하나에 `shall`은 정확히 하나(두 번째 동작은 자기 REQ 줄로 갑니다), 그리고 `When` 요구사항은 실패 경로를 실습니다. 그 요구사항이 다루는 것에 연결된 `IF <condition>, THEN <subject> shall …` 줄이거나, 명시적인 `· failure: none — <reason>` 줄입니다.
+
+![GEARS 요구사항 한 줄의 해부: 태그 3개, 주어, shall 동작 하나, 실패 경로 두 갈래](../../../../assets/b-gears-anatomy.png)
+
+*요구사항 한 줄을 부분별로 나눈 해부.*
 - **Acceptance**: 수용 기준(작업을 판정하는 검증 가능한 문장들): `- AC-<n> (REQ-…): <result>`, 기준마다 `verify:` 명령어 하나. 아무도 검사할 수 없는 기준은 met으로 쓰지 않습니다.
 - **Scope**: `write:`(카드가 바꿀 수 있는 경로), `read-only:`(읽을 수는 있지만 만지지 않는 것), `forbidden:`(전혀 만지면 안 되는 것). 프로젝트 프로파일의 공유 파일은 forbidden으로 적지 않습니다. 카드는 라인 리스(파일의 특정 줄에 대한 짧은 리스)로만 그것을 씁니다.
 

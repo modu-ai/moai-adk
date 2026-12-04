@@ -42,6 +42,10 @@ forbidden_paths:
 
 Patterns are path-segment globs: a pattern without `/` matches one segment at any depth, a pattern with `/` matches that run of consecutive segments, and `*` and `?` stay inside one segment. A Claude Code PreToolUse hook reads the list before a tool runs. It catches `Read`, `Grep` and `Glob` calls by the path fields they carry, and shell commands by every word and redirection target of every command they split into — including commands behind `sh -c`, `eval` or a substitution. The walking commands `find`, `du` and recursive `ls` are judged by their start paths too: a walk that starts outside the session checkout, or at a folder that is the ancestor of a pattern, is caught. An older moai that reads a profile carrying the key ignores it.
 
+![How forbidden_paths glob patterns match path segments, and the observe and enforce branches](../../../assets/c-forbidden-paths.png)
+
+*Where a pattern matches, and the two modes.*
+
 `mode` decides what a caught call gets. **observe** (also the value when no mode is written) passes the call through and appends one `would_block` line to the hook's observe log, so a project can measure the noise before it blocks anyone. **enforce** refuses the call with a fixed reason that names the finding class and carries no byte of your command, path or pattern.
 
 Two related facts about the hook's settings:

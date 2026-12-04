@@ -7,6 +7,10 @@ sidebar:
 
 When a step of the workflow misbehaves, the first question is which layer the problem sits in: MoAI reads a Claude Code setup it did not install by itself, and every command on this page is **read-only** (it inspects and reports, and writes nothing), so diagnosing can never make anything worse. The commands divide by layer: the setup checks (`doctor`, `claude-doctor`) look at the host, `check-tree` looks at the folders the project tracks, `identity`, `baseline-inventory` and `snapshot-describe` tell you where you are and what changed, and the `improve-*` family turns problems the project has already observed into lessons.
 
+![Four layers a problem can sit in, each with the command that reads it, and the narrowing order from one to four](../../../assets/a-diagnose-layers.png)
+
+*The four layers, and the order that narrows a problem down.*
+
 ## When something breaks
 
 Run them in this order — each narrows the layer the problem lives in:

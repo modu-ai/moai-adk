@@ -12,6 +12,10 @@ A **SPEC** (the design one card implements, written at `.moai/specs/<SPEC-ID>/sp
 `moai spec new <slug> --title <title> --minimal` writes the skeleton — Intent, Requirements, Acceptance, Scope and Plan. Without `--minimal` it adds Non-goals, Risks and Decisions (once Non-goals or Risks is present, both are required). Headings stay English; the body follows the conversation language. `moai spec check <id>` refuses a broken form and warns above 12 requirements or 400 lines — the answer is to split the SPEC, not to squeeze it.
 
 - **Requirements**, one per line: `- REQ-<n>: <sentence>`. In **GEARS** form — `[Where …] [While …] [When …] <subject> shall <behavior>`. Two rules `moai spec check` enforces: exactly one `shall` per requirement (a second behaviour goes on its own REQ line), and every `When` requirement carries a failure path — an `IF <condition>, THEN <subject> shall …` line linked to the requirement it covers, or an explicit `· failure: none — <reason>`.
+
+![Anatomy of one GEARS requirement line: three bracket tags, the subject, exactly one shall, and the two failure-path shapes](../../../assets/b-gears-anatomy.png)
+
+*One requirement line, part by part.*
 - **Acceptance** — the acceptance criteria (the testable sentences the work is judged by): `- AC-<n> (REQ-…): <result>` with one `verify:` command per criterion. A criterion nobody can check is not written as met.
 - **Scope**: `write:` (the paths the card may change), `read-only:` (what it may read but not touch), `forbidden:` (what it must not touch at all). A shared file of the project profile is never listed as forbidden — a card writes it only through a line lease (a short lease on specific lines of the file).
 

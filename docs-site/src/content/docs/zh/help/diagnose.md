@@ -8,6 +8,10 @@ source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 
 当工作流的某一步行为异常时，第一个问题是问题出在哪一层：MoAI 读取一个并非由它自己安装的 Claude Code 设置，而本页每个命令都是**只读**的（只检查和报告，不写入任何东西），因此诊断永远不会把事情弄得更糟。命令按层划分：设置检查（`doctor`、`claude-doctor`）看宿主，`check-tree` 看项目跟踪的文件夹，`identity`、`baseline-inventory` 和 `snapshot-describe` 告诉你在哪里、什么变了，而 `improve-*` 家族把项目已经观察到的问题变成经验。
 
+![问题可能所在的四层、读取每层的命令，以及从 1 到 4 的排查顺序](../../../../assets/a-diagnose-layers.png)
+
+*四层结构，以及从 1 到 4 的排查顺序。*
+
 ## 出问题时
 
 按这个顺序运行 — 每一步都把问题所在的层收窄一点：

@@ -13,6 +13,10 @@ source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 `moai spec new <slug> --title <title> --minimal` が骨組みを書きます — Intent、Requirements、Acceptance、Scope、Plan。`--minimal` を付けなければ Non-goals、Risks、Decisions も加わります(Non-goals か Risks のどちらかがあれば、両方が必要です)。見出しは英語のまま、本文は会話の言語に従います。`moai spec check <id>` は壊れた形式を拒み、要件が 12 を超えるか 400 行を超えると警告します — 答えは SPEC を分割することで、無理に詰め込むことではありません。
 
 - **Requirements** は 1 行にひとつずつ。`- REQ-<n>: <sentence>`。**GEARS** 形 — `[Where …] [While …] [When …] <subject> shall <behavior>` — で書きます。`moai spec check` が 2 つの規則を強制します。要件ごとに `shall` は正確にひとつ(2 つ目の振る舞いは独立した REQ 行へ)、そして `When` の要件は必ず失敗パスを持つ — それがカバーする要件につながる `IF <condition>, THEN <subject> shall …` 行、または明示的な `· failure: none — <reason>` が要ります。
+
+![GEARS要件1行の解剖：3つのタグ、主語、1つのshall、失敗パスの2つの形](../../../../assets/b-gears-anatomy.png)
+
+*要件の1行を部分ごとに分解した図。*
 - **Acceptance** — 受け入れ基準(作業を判断される材料となる検証可能な文)。`- AC-<n> (REQ-…): <result>` の形で、基準ごとに `verify:` コマンドをひとつ。誰にもチェックできない基準は、達成とは書かれません。
 - **Scope**: `write:`(カードが変更してよいパス)、`read-only:`(読んでよいが触れないもの)、`forbidden:`(絶対に触れてはいけないもの)。プロジェクトプロファイルの共有ファイルを forbidden として挙げることは決してありません — カードは行リース(ファイルの特定の行に対する短いリース)を通してだけそれを書きます。
 

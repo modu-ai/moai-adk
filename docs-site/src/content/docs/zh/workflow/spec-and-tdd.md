@@ -13,6 +13,10 @@ source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
 `moai spec new <slug> --title <title> --minimal` 写出骨架 — Intent、Requirements、Acceptance、Scope 和 Plan。不带 `--minimal` 时还会加上 Non-goals、Risks 和 Decisions（Non-goals 或 Risks 一旦出现，两者都必须有）。标题保持英文；正文跟随对话语言。`moai spec check <id>` 拒绝损坏的格式，并在超过 12 条需求或 400 行时发出警告 — 解决办法是拆分 SPEC，而不是硬塞。
 
 - **Requirements**，每行一条：`- REQ-<n>: <sentence>`。采用 **GEARS** 形式 — `[Where …] [While …] [When …] <subject> shall <behavior>`。`moai spec check` 强制两条规则：每条需求恰好一个 `shall`（第二个行为放到单独的 REQ 行），且每条 `When` 需求都带失败路径 — 一条链接到它所覆盖需求的 `IF <condition>, THEN <subject> shall …` 行，或一条明确的 `· failure: none — <reason>`。
+
+![GEARS 需求一行的解剖：三个标签、主语、一个 shall、失败路径的两种形式](../../../../assets/b-gears-anatomy.png)
+
+*把一行需求按部分拆开的图。*
 - **Acceptance** — 验收标准（评判工作的可检验句子）：`- AC-<n> (REQ-…): <result>`，每条标准配一条 `verify:` 命令。没有人能检查的标准不会写成已满足。
 - **Scope**：`write:`（卡片可以修改的路径）、`read-only:`（可以读但不许碰的）、`forbidden:`（完全不许碰的）。项目 profile 的共享文件绝不列为 forbidden — 卡片只通过行租约（对文件具体行的短期租约）写它。
 
