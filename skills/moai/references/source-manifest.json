@@ -266,7 +266,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "71b70cda9c35b84533412b7b5b048816218baf6a432852acfb6bd2c109987f94",
+      "sha256": "c02d3d6fae8eaa79bf1b2752eaf30e25af4eefeb9985fdf7f47891799364e1cd",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -524,7 +524,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "f8e4c6a22daca17f0fd45ccbcefb25dc0c1bbbe36bed8b567a57bce59ef24147",
+      "sha256": "9b855f46c6d76e9db34bed5fcf85d5afb60db2d9e0f3cde36067b2323c5acd56",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
