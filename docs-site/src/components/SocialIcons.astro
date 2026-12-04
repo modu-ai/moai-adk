@@ -11,8 +11,13 @@ const { stars } = await repoInfo();
 <Default />
 {
 	stars !== null && (
-		<a href="https://github.com/modu-ai/moai-adk" rel="me" class="moai-star-count">
-			★ {stars}
+		<a
+			href="https://github.com/modu-ai/moai-adk"
+			rel="me"
+			class="moai-star-count"
+			aria-label={`GitHub stars: ${stars}`}
+		>
+			⭐ {stars}
 		</a>
 	)
 }

@@ -198,6 +198,11 @@ a.moai-site-version:hover {
 	white-space: nowrap;
 	padding: 0.5em 0;
 	margin-left: 0.25em;
+	/* The star is an emoji glyph, not an SVG like the neighbouring icons: pin its
+	 * line box so the row height and the vertical centering stay with the icons. */
+	display: inline-flex;
+	align-items: center;
+	line-height: 1;
 }
 
 .social-icons a.moai-star-count:hover {
