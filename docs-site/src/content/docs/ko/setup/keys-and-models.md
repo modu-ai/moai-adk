@@ -80,7 +80,7 @@ moai key-remove glm --shared --yes
 moai key-set glm --name work --prompt
 ```
 
-`moai key-use glm work`가 이 프로젝트를 이름 붙은 키에 연결하고, `moai key-use glm --clear`가 연결을 지웁니다. `moai key-which glm`은 이 폴더에서 시작하는 실행이 어느 출처를 읽는지 알려 줍니다. 어느 명령어도 키 값을 보여 주지 않습니다.
+`moai key-use glm work`가 이 프로젝트를 이름 붙은 키에 연결하고, `moai key-use glm --clear`가 연결을 지웁니다. `moai key-list`는 저장된 이름 붙은 키와 그에 연결된 프로젝트를 나열하고, `moai key-which glm`은 이 폴더에서 시작하는 실행이 어느 출처를 읽는지 알려 줍니다. 어느 명령어도 키 값을 보여 주지 않습니다.
 
 연결이 있으면 고르는 순서에 환경과 프로젝트 항목 사이에 한 단계가 늘어납니다: 환경의 `ANTHROPIC_AUTH_TOKEN`, 이 프로젝트에 연결한 이름, 프로젝트 항목, `_shared` 항목. 처음 맞는 것이 이깁니다. 연결한 이름의 키가 없거나 읽을 수 없으면 그 자리에서 멈춥니다. 다른 키로 넘어가지 않습니다.
 

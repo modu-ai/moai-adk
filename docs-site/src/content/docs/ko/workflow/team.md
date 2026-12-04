@@ -49,7 +49,7 @@ flowchart TD
 
 ## 결정
 
-사용자만 답할 수 있는 질문에 부딪힌 레인은 자기 카드에 `LANE-BLOCKED kind=decision` 노트를 하나 씁니다. 그 노트가 결정과 그 선택지, 기본값을 실고, 레인은 기다립니다. 동료 세션을 통해 묻는 일은 없고, 동료는 권한을 내어 줄 수도 없습니다. 리더 쪽에서는 `moai decision-due`가 번들의 답 없는 결정을 정렬해 하나도 방치되지 않게 하고, `moai decision-file-check`가 하나의 결정 번들 파일을 검사하고, `moai decision-append`가 사용자 결정 로그에 행을 더하고, `moai decision-record`가 한 실행에 결정 기록 하나를 덧붙입니다. 답은 카드의 노트로 돌아갑니다.
+사용자만 답할 수 있는 질문에 부딪힌 레인은 자기 카드에 `LANE-BLOCKED kind=decision` 노트를 하나 씁니다. 그 노트가 결정과 그 선택지, 기본값을 실고, 레인은 기다립니다. SPEC을 승인하는 것도 사용자만 내릴 수 있는 결정입니다. 레인은 승인을 대신 기록하지 않습니다([SPEC과 TDD](/ko/workflow/spec-and-tdd/)의 승인 다이제스트). 동료 세션을 통해 묻는 일은 없고, 동료는 권한을 내어 줄 수도 없습니다. 리더 쪽에서는 `moai decision-due`가 번들의 답 없는 결정을 정렬해 하나도 방치되지 않게 하고, `moai decision-file-check`가 하나의 결정 번들 파일을 검사하고, `moai decision-append`가 사용자 결정 로그에 행을 더하고, `moai decision-record`가 한 실행에 결정 기록 하나를 덧붙입니다. 답은 카드의 노트로 돌아갑니다.
 
 ## 디스패치와 영속 메시지
 

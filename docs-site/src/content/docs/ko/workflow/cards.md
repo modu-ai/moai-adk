@@ -45,6 +45,7 @@ flowchart TD
 ## 레저 주변 명령어
 
 - `moai ledger-status`는 프로젝트의 레저 상태를 보여 줍니다.
+- `moai ledger-export`는 레저 이벤트를 저장소의 레저 ref로 커밋합니다.
 - `moai ledger-register-plan`은 프로젝트 레저 등록을 미리 보고, `moai ledger-register-apply`가 미리 본 것을 만듭니다. 다시 plan → apply 형태입니다. 미리보기는 아무것도 쓰지 않고, apply는 미리 본 것만 씁니다.
 - `moai card-import-plan`은 호스트의 열린 이슈를 카드로 임포트하는 것을 미리 보고, `moai card-import-apply`가 미리 본 집합만 임포트합니다.
 - `moai card-summary-plan`은 카드가 자기 이슈에 올릴 요약을 미리 보고, `moai card-summary-apply`가 한 번 올립니다.

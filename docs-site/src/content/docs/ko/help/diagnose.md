@@ -6,7 +6,7 @@ sidebar:
 source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 ---
 
-워크플로의 한 단계가 오동작할 때 첫 질문은 문제가 어느 층에 앉아 있는지입니다. MoAI는 자기가 스스로 설치하지 않은 Claude Code 설정을 읽고, 이 페이지의 모든 명령어는 **읽기 전용**입니다(들여다보고 보고하며, 아무것도 쓰지 않습니다). 그래서 진단이 무엇을 나쁘게 만들 수는 없습니다. 명령어는 층별로 나뉩니다. 설정 검사(`doctor`, `claude-doctor`)는 호스트를 보고, `check-tree`는 프로젝트가 추적하는 폴더를 보고, `identity`, `baseline-inventory`, `snapshot-describe`는 지금 어디에 있는지 무엇이 바뀌었는지를 말해 주고, `improve-*` 가족은 프로젝트가 이미 관찰한 문제를 교훈으로 바꿉니다.
+워크플로의 한 단계가 오동작할 때 첫 질문은 문제가 어느 층에 앉아 있는지입니다. MoAI는 자기가 스스로 설치하지 않은 Claude Code 설정을 읽고, 이 페이지의 진단 명령어는 **읽기 전용**입니다(들여다보고 보고하며, 아무것도 쓰지 않습니다). 그래서 진단이 무엇을 나쁘게 만들 수는 없습니다. 예외는 같은 문제가 반복될 때의 `improve-apply`와 `improve-revert` 둘입니다. 교훈을 쓰는 이 명령어들은 게이트와 한도 아래에서만 씁니다. 명령어는 층별로 나뉩니다. 설정 검사(`doctor`, `claude-doctor`)는 호스트를 보고, `check-tree`는 프로젝트가 추적하는 폴더를 보고, `identity`, `baseline-inventory`, `snapshot-describe`는 지금 어디에 있는지 무엇이 바뀌었는지를 말해 주고, `improve-*` 가족은 프로젝트가 이미 관찰한 문제를 교훈으로 바꿉니다.
 
 ## MoAI가 이상하게 동작할 때
 
@@ -29,6 +29,8 @@ source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 | `improve-note` | 관찰한 문제 하나를 더 기록하는 방법은? |
 | `improve-plan` | 교훈 항목이 프로젝트 스킬이나 에이전트 파일에서 무엇을 바꾸는가? |
 | `improve-eval` | 기록된 실행이 프로젝트의 평가 케이스를 통과하는가? |
+| `improve-apply` | 저장해 둔 교훈 계획을 게이트와 한도 아래에서 적용하는 방법은? |
+| `improve-revert` | 적용된 교훈 라운드 하나를 리시트로 되돌리는 방법은? |
 
 ## Claude Code 설정이 의심스러울 때
 
@@ -60,6 +62,8 @@ source_blob: "7ea786406d00b50004aebba5c777ffc12ce6b834"
 
 `moai improve-eval`은 기록된 실행을 프로젝트의 평가 케이스와 비교해 판정합니다. `--results` 없이는 케이스를 sha-256 값과 `eval_digest`와 함께 나열하고, `--results`와 그 다이제스트와 함께면 각 케이스의 기록된 이전과 이후 실행을 검사해 판정 하나를 출력합니다. `accept`, `reject`, `needs_human`, `blocked`. 아무것도 실행하지 않고 아무것도 쓰지 않습니다.
 
+`moai improve-apply`는 저장해 둔 improve-plan 답(1개에서 3개)을 표준 입력으로 받아 그 라운드를 적용합니다. `--plan-digest`가 첫 계획의 다이제스트와 일치해야 하고, 대상 파일이 계획이 읽은 그 바이트여야 하며(다르면 `stale_plan`이나 `conflict`), 계획의 게이트와 한도(하루 한 라운드, 라운드당 제안 3개, 제안당 항목 3개와 20줄, 한 대상은 7일에 한 번)를 다시 통과해야 합니다. 성공하면 이전 바이트를 실은 리시트를 남기고, 거부는 아무것도 쓰지 않습니다. `moai improve-revert --receipt <id>`는 그 리시트로 적용 하나를 정확히 되돌립니다. 적용 뒤에 사람이 고친 파일은 그대로 두고 이름을 댑니다.
+
 ## 다음으로 볼 곳
 
-[파일과 폴더](/ko/reference/files/)는 이 명령어들이 읽는 상태 폴더의 배치이고, [검사](/ko/workflow/verify/)는 문제를 찾은 뒤 변경을 검증하는 방법이며, [명령어](/ko/reference/commands/)는 그룹별 전체 명령어를 나열합니다. `worktree-report`와 `install-inspect`도 그 안에 있습니다.
+[파일과 폴더](/ko/reference/files/)는 이 명령어들이 읽는 상태 폴더의 배치이고, [검사](/ko/workflow/verify/)는 문제를 찾은 뒤 변경을 검증하는 방법이며, [명령어](/ko/reference/commands/)는 그룹별 전체 명령어를 나열합니다. `worktree-report`와 `install-inspect`도 그 안에 있습니다. 갱신이 중단된 뒤의 복구는 [업데이트와 복구](/ko/setup/update/)가, 카드 리스의 갱신과 재개는 [카드](/ko/workflow/cards/)가 다룹니다.

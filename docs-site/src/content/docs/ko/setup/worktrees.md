@@ -38,6 +38,8 @@ moai worktree-new lane-a --branch spec/my-feature-20261201
 
 `moai worktree-gc-plan --integration-ref <ref>`는 읽기 전용 제거 plan입니다. 링크된 워크트리마다 `remove`, `trim`(cargo 빌드 폴더만) 또는 `skip`으로 이유와 함께 답합니다. 헤드가 통합 레퍼에 담겨 있는 워크트리는 머지된 것으로 칩니다. `.claude/worktrees/` 바로 아래의 워크트리는 trim이나 skip만 되고 절대 remove되지 않습니다. 행동 전에 plan을 읽고, plan이 볼 수 없는 두 가지를 확인하세요. 열린 카드 리스가 그 워크트리를 이름 대지 않는 것, 그리고 그 안의 어떤 파일도 다른 세션이 열어 두지 않은 것. `moai worktree-gc-apply`가 그다음 미리 본 집합을 지우거나 다듬습니다.
 
+`moai worktree-remove-plan`은 지울 수 있는 워크트리를 미리 보고, `moai worktree-remove-apply`는 확인한 뒤에 지웁니다.
+
 `moai branch-gc-plan --integration-ref <ref>`는 머지되고 쓰이지 않는 로컬 브랜치의 삭제를 미리 봅니다. 통합 레퍼로 머지되고, 워크트리가 하나도 그것을 가지지 않고, 활성 카드 예약이 하나도 이름 대지 않고, 보존 레퍼가 아닙니다. `moai branch-gc-apply`는 미리 본 집합에 `git branch -d`를 실행하고(강제 형태는 절대 아닙니다) 리모트 브랜치는 하나도 만지지 않습니다. 브랜치 삭제는 사용자의 선택입니다. 확인을 받은 뒤에만 apply를 돌리세요.
 
 ## 공간 보기
