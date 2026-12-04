@@ -291,6 +291,29 @@ fn old_manifest_project() -> Fx {
     fx
 }
 
+/// An `old_manifest_project` whose manifest also records a build older than this one
+/// (`generator_version` "2026.11.0-rc.1", the last release) and whose `.gitignore` section's
+/// recorded kind says it lists the personal file while no record says that file was created:
+/// the manifest cannot tell whether `CLAUDE.local.md` is tracked or ignored (`local_file`'s
+/// `(false, Some(true))` arm), so the generation request cannot be rebuilt and the generation
+/// step is held.
+fn held_mark_project() -> Fx {
+    let fx = old_manifest_project();
+    let mut manifest = fx.manifest();
+    manifest["generator_version"] = json!("2026.11.0-rc.1");
+    let entry = manifest["owned_files"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["section_id"] == json!(moai_cli::agents::IGNORE_SECTION))
+        .expect("the manifest owns the .gitignore section");
+    // The recorded kind that lists the personal file (`IGNORE_KIND_WITH_LOCAL` in
+    // src/agents.rs, which is private to the library).
+    entry["kind"] = json!("agents:ignore-with-local");
+    fx.write_manifest(&manifest);
+    fx
+}
+
 /// The rows of a plan or of a step preview, as (path, action).
 fn rows(files: &Value) -> Vec<(String, String)> {
     files
@@ -486,5 +509,45 @@ fn the_pick_stops_removals_and_still_plans_the_named_files() {
             .iter()
             .all(|f| f["action"] != "remove"),
         "{plan}"
+    );
+}
+
+/// A held generation step on a manifest whose recorded build is older than this one: the step
+/// stays held (no plan, no digest, no command) and offers exactly the `keep-project-files`
+/// choice, whose command is the keep argv with the permission-reference placeholder.
+#[test]
+fn a_held_generation_step_offers_the_keep_choice() {
+    let fx = held_mark_project();
+    let kept = fx.kept_bytes();
+    let plan = fx.plan();
+    let generation = step(&plan, "generation");
+    assert_eq!(generation["state"], "needs_decision", "{generation}");
+    assert!(
+        generation["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("request is not recorded")),
+        "{generation}"
+    );
+    names_a_kept_file(generation, &kept);
+    assert_eq!(generation["plan_digest"], Value::Null, "{generation}");
+    assert_eq!(generation["apply"], Value::Null, "{generation}");
+    let choices = generation["preview"]["choices"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no choices: {generation}"));
+    assert_eq!(choices.len(), 1, "{generation}");
+    let keep = &choices[0];
+    assert_eq!(keep["id"], KEEP, "{keep}");
+    assert_eq!(keep["recommended"], json!(true), "{keep}");
+    assert_eq!(keep["picks"], json!([]), "{keep}");
+    assert_eq!(keep["plan_digest"], Value::Null, "{keep}");
+    assert_eq!(keep["apply"]["stdin"], Value::Null, "{keep}");
+    assert_eq!(keep["apply"]["argv"][1], "project-update-keep", "{keep}");
+    assert!(
+        keep["apply"]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w == PLACEHOLDER),
+        "{keep}"
     );
 }
