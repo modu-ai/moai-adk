@@ -140,6 +140,7 @@ tests/index_cli.rs	2	1
 tests/index_state_folders_cli.rs	6	21
 tests/install_candidates.rs	0	5
 tests/install_cli.rs	3	15
+tests/install_inspect_terminal_cli.rs	0	1
 tests/install_script_cli.rs	7	4
 tests/instruction_languages.rs	9	4
 tests/key_import_cli.rs	1	9
