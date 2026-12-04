@@ -1110,6 +1110,37 @@ fn profile_first() {
     );
 }
 
+/// C-715: a profile that carries only the interview answers (no `detected` key) plans and
+/// applies with the detected facts filled from the project detection, and the next
+/// `project-update-plan` reads the profile step `unchanged` — one apply, not two.
+#[test]
+fn interview_answers_only_profile_applies_and_then_reads_unchanged() {
+    let fx = Fx::new();
+    // The way PROJECT step 4 sends the answers: no `detected` key.
+    let answers = json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "Build a small editor",
+        "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude", "codex", "omp"],
+    });
+    let answer = fx.call(
+        &["project-plan", fx.p()],
+        &serde_json::to_vec(&answers).unwrap(),
+    );
+    // The plan fills `detected` itself, so the one apply writes the detected facts.
+    assert!(
+        answer["profile"]["detected"].is_object(),
+        "the plan carries no detected facts: {answer}"
+    );
+    let digest = answer["plan_digest"].as_str().unwrap().to_string();
+    fx.call(
+        &fx.profile_apply(&digest),
+        &serde_json::to_vec(&answer).unwrap(),
+    );
+    let plan = fx.plan();
+    let profile = step(&plan, "profile");
+    assert_eq!(profile["state"], "unchanged", "{profile}");
+    assert_eq!(profile["apply"], Value::Null, "{profile}");
+}
+
 /// #2953 F4 (Q1 A): a manifest owning a project skill the stored state cannot rebuild asks
 /// the user, names the file, and plans no removal.
 #[test]
