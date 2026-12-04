@@ -64,3 +64,11 @@ approval:
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
 | D-1 | `src/hook_engine.rs`의 포인터 수리는 C-700(이 카드)에서 하고, docs/의 깨진 참조 다섯 곳은 이 카드에서 고치지 않는다 — C-676이 docs/ 추적을 해제하면 참조 스캔이 추적 파일만 읽어 사라진다. | 리더 결정 2026-12-03(C-700 노트 12488에 대한 답) | C-676이 랜딩되지 않으면 이 수리는 보류된다 |
+
+## Result
+
+- 작업: 워크플로 파일 이름 변경(`skills/moai/workflows/work.md` → `skills/moai/workflows/agent.md`)으로 깨진 `src/hook_engine.rs`의 `COMPACTED` 상수 위 주석 두 줄을 새 경로와 AGENT 라우트를 이름 부르게 고쳤어요(커밋 66fc5171141c9a4eb1d5ba75b1c46c1ac5d50504, diff 읽기로 주석 전용 확인).
+- 검증: `cargo nextest run --locked --offline --test skill_references_scan`을 2026-12-04T13:38Z에 head 5620980586450a30614a97c6e201382ad80761ea에서 `moai heavy-slot-acquire --name agent-andrew --max 2` 안에서 실행해 `7 tests run: 7 passed, 0 skipped`, exit 0을 받았어요. 전에 이 주석의 깨진 참조로 실패하던 두 검사(`every_current_skill_file_reference_resolves`, `shipped_files_name_only_existing_workflows`)가 이제 통과해요.
+- AC-1: met — 위 검증의 참조 스캔이 `7 tests run: 7 passed, 0 skipped`, exit 0으로 통과했어요.
+- AC-2: met — `src/hook_engine.rs`의 diff가 주석의 경로와 라우트 낱말만 바꾸는 주석 전용 변경인지 diff 읽기로 확인했어요; 감사자가 다시 확인해요.
+- 남은 것: 없어요.
