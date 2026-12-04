@@ -563,9 +563,10 @@ fn the_update_mark_drops_with_the_moai_version() {
     assert!(out.lines().any(|l| l == marked()), "{out}");
 }
 
-/// The settle command the preview's keep choice names clears the mark (C-728): a manifest that
-/// owns a generation file (`generation:native-role:`) and records the last release renders the
-/// mark; `moai project-update-keep` records the running build in it; the next render does not.
+/// The settle command the preview's keep choice names clears the mark
+/// (SPEC-20261127-update-old-manifest-way): a manifest that owns a generation file
+/// (`generation:native-role:`) and records the last release renders the mark;
+/// `moai project-update-keep` records the running build in it; the next render does not.
 /// The project's profile is the placeholder one this fixture's `project` helper writes, so the
 /// settle has no appliable plan to refuse against.
 #[test]

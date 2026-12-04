@@ -596,11 +596,11 @@ fn a_held_generation_step_offers_the_keep_choice() {
     );
 }
 
-/// C-728: running the held step's keep choice clears the update mark. The choice's own
-/// `apply.argv` (`project-update-keep`) records the running build in the generation manifest,
-/// every other manifest field stays as it was, a new render carries no mark, the held step
-/// cannot offer the choice again (the mark cannot come back), and a second settle answers
-/// `unchanged` and writes nothing.
+/// SPEC-20261127-update-old-manifest-way: running the held step's keep choice clears the
+/// update mark. The choice's own `apply.argv` (`project-update-keep`) records the running
+/// build in the generation manifest, every other manifest field stays as it was, a new render
+/// carries no mark, the held step cannot offer the choice again (the mark cannot come back),
+/// and a second settle answers `unchanged` and writes nothing.
 #[test]
 fn keep_choice_clears_the_update_mark() {
     let fx = held_mark_project();
@@ -655,9 +655,10 @@ fn keep_choice_clears_the_update_mark() {
     assert_eq!(again["result"]["writes"], json!([]), "{again}");
 }
 
-/// C-728 guard: where the preview can still build a plan, the step offers the real keep choice
-/// (a whole `generation-apply`), and the settle command refuses, so the mark clears only
-/// through the choice the user was shown. The manifest stays as it was.
+/// SPEC-20261127-update-old-manifest-way guard: where the preview can still build a plan,
+/// the step offers the real keep choice (a whole `generation-apply`), and the settle command
+/// refuses, so the mark clears only through the choice the user was shown. The manifest stays
+/// as it was.
 #[test]
 fn keep_choice_is_refused_when_a_real_choice_exists() {
     let fx = old_manifest_project();

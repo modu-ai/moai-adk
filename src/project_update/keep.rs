@@ -1,8 +1,8 @@
-//! The `keep-project-files` choice of a held generation step (SPEC-20261127-update-old-manifest-way,
-//! C-728): when the generation manifest records a build older than this one,
-//! `project-update-plan` offers that choice on the held step and prints this module's argv for
-//! it, and `project-update-keep` settles the choice: the manifest's `generator_version` is
-//! recorded as the running build with the rule every apply records by
+//! The `keep-project-files` choice of a held generation step
+//! (SPEC-20261127-update-old-manifest-way): when the generation manifest records a build older
+//! than this one, `project-update-plan` offers that choice on the held step and prints this
+//! module's argv for it, and `project-update-keep` settles the choice: the manifest's
+//! `generator_version` is recorded as the running build with the rule every apply records by
 //! ([`crate::agents::recorded_build`], never backwards), so the status line's update mark
 //! clears while the project agent and skill files the manifest owns stay as they are.
 //!
