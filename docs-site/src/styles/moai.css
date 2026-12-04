@@ -159,13 +159,14 @@ html[lang='zh-CN'] {
 }
 
 /*
- * The repository badge beside the site title (user review, C-686): the latest
- * public release and the star count of modu-ai/moai-adk, read at build time
- * from GitHub's unauthenticated API; a failed read leaves the plain repository
- * link with no numbers. Hidden on the narrowest screens, where the header
- * holds the menu row alone.
+ * The header's repository figures (user decision on C-686): the version sits
+ * beside the site title and the star count beside the GitHub icon in the right
+ * group, both read at build time from GitHub's unauthenticated API; a failed
+ * read leaves the logo or the icon alone with no number. The version hides on
+ * the narrowest screens, where the header holds the menu row alone; the star
+ * count lives in the right group, which Starlight already keeps off phones.
  */
-.moai-repo-badge {
+.moai-site-version {
 	font-size: var(--sl-text-xs);
 	font-weight: 400;
 	color: var(--sl-color-gray-3);
@@ -173,14 +174,27 @@ html[lang='zh-CN'] {
 	white-space: nowrap;
 }
 
-a.moai-repo-badge:hover {
+a.moai-site-version:hover {
 	color: var(--sl-color-gray-2);
 }
 
 @media (max-width: 30rem) {
-	.title-wrapper .moai-repo-badge {
+	.title-wrapper .moai-site-version {
 		display: none;
 	}
+}
+
+.social-icons .moai-star-count {
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-text-accent);
+	text-decoration: none;
+	white-space: nowrap;
+	padding: 0.5em 0;
+	margin-left: 0.25em;
+}
+
+.social-icons a.moai-star-count:hover {
+	color: var(--sl-color-white);
 }
 
 /*

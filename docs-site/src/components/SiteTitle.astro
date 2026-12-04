@@ -1,46 +1,12 @@
 ---
-// The site title with a small repository badge beside it (user review, C-686):
-// the latest public release tag and the star count of modu-ai/moai-adk, read
-// once per process from GitHub's unauthenticated API with no token. Any
-// failure renders the plain repository link with no numbers, so an offline
-// build loses nothing but the figures.
+// The site title with the latest public release beside it (user decision on
+// C-686): the version comes from GitHub's unauthenticated API once per
+// process, and a failed read leaves the logo alone, without a version.
 import { logos } from 'virtual:starlight/user-images';
 import config from 'virtual:starlight/user-config';
+import { repoInfo } from '../lib/repo-info';
 const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
-
-const REPO = 'modu-ai/moai-adk';
-
-type Badge = { text: string; href: string };
-
-async function readBadge(): Promise<Badge | null> {
-	const get = async (url: string) => {
-		const res = await fetch(url, {
-			headers: { 'User-Agent': 'moai-adk-docs-site' },
-			signal: AbortSignal.timeout(3000),
-		});
-		if (!res.ok) throw new Error(String(res.status));
-		return res.json();
-	};
-	try {
-		const [repoData, releaseData] = await Promise.all([
-			get(`https://api.github.com/repos/${REPO}`),
-			get(`https://api.github.com/repos/${REPO}/releases/latest`),
-		]);
-		const tag = String(releaseData.tag_name ?? '').replace(/^moai-adk-/, '');
-		if (!tag) return null;
-		const stars = Number(repoData.stargazers_count ?? 0);
-		const href = String(releaseData.html_url ?? `https://github.com/${REPO}`);
-		return { text: `★ ${stars} · ${tag}`, href };
-	} catch {
-		return null;
-	}
-}
-
-const slot = globalThis as typeof globalThis & {
-	__moaiRepoBadge?: Promise<Badge | null>;
-};
-slot.__moaiRepoBadge ??= readBadge();
-const badge = await slot.__moaiRepoBadge;
+const { tag, releaseHref } = await repoInfo();
 ---
 
 <a href={siteTitleHref} class="site-title sl-flex">
@@ -67,10 +33,8 @@ const badge = await slot.__moaiRepoBadge;
 	)}
 	<span class:list={{ 'sr-only': config.logo?.replacesTitle }} translate="no">{siteTitle}</span>
 </a>
-<a
-	class="moai-repo-badge"
-	href={badge ? badge.href : `https://github.com/${REPO}`}
-	title="modu-ai/moai-adk on GitHub"
->
-	{badge ? badge.text : 'GitHub'}
-</a>
+{tag && (
+	<a class="moai-site-version" href={releaseHref} title="Latest public release on GitHub">
+		{tag}
+	</a>
+)}

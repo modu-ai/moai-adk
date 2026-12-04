@@ -63,6 +63,7 @@ export default defineConfig({
       components: {
         Footer: './src/components/Footer.astro',
         SiteTitle: './src/components/SiteTitle.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
         TableOfContents: './src/components/TableOfContents.astro',
       },
       // `src/pages/404.astro` is the not-found page: one file that answers in all four languages.
