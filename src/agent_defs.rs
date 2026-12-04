@@ -520,6 +520,7 @@ mod tests {
                 "model: haiku",
                 "effort: medium",
                 "disallowedTools: Write, Edit, NotebookEdit",
+                "isolation: worktree",
             ],
             "{claude}"
         );
