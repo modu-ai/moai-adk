@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261204-worktree-gc-moai-evidence
 title: "워크트리 정리가 moai 증거를 이동하고 완료 워크트리의 빌드 산출물과 실패 실행 임시 폴더를 정리하게 해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-04
+approval:
+  by: user
+  at: 2026-12-05
+  basis: "리더 결정 노트 12806(2026-12-05): 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요. 세 가지(랜딩된 워크트리의 moai 증거를 옮긴 뒤 삭제 후보, 랜딩 뒤 선언된 빌드 출력만 자동 정리, 실패 검사 임시 폴더는 표식과 14일 규칙)와 Decisions 7건의 기본값 전부예요. 승인 대상 digest sha256:45b23fa7e25e029871fa35f06fd4cf2d4c0b27437c3cc4d6811ef5ef1681066f는 레인이 노트 12797에 기록한 값이에요."
+  digest: "sha256:45b23fa7e25e029871fa35f06fd4cf2d4c0b27437c3cc4d6811ef5ef1681066f"
 ---
 
 # 워크트리 정리가 moai 증거를 이동하고 완료 워크트리의 빌드 산출물과 실패 실행 임시 폴더를 정리하게 해요
