@@ -418,6 +418,9 @@ fn a_go_project_workflow_installs_the_pinned_setup_go_action() {
         .split("- name: \"Cache dependencies\"")
         .nth(1)
         .expect("the cache step is present");
-    assert!(cache.contains("~/go/pkg/mod"), "the module cache path: {text}");
+    assert!(
+        cache.contains("~/go/pkg/mod"),
+        "the module cache path: {text}"
+    );
     assert!(cache.contains("**/go.sum"), "the go.sum cache key: {text}");
 }
