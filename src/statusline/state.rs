@@ -172,6 +172,10 @@ pub struct Status {
     /// local ref `refs/heads/<integration>` names; empty when no integration branch is known or
     /// its ref cannot be read.
     pub integration_tip: String,
+    /// C-727: the checkout is a linked worktree — its `.git` is a file naming a worktree git
+    /// dir — so the `🌳` item names the checked-out branch; in the main checkout the branch
+    /// item is the `🅱️` integration item alone.
+    pub worktree_linked: bool,
 }
 
 /// The `pr` fields the status line shows.
@@ -297,6 +301,7 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
         status.git = Some(read.git);
         status.integration = read.integration;
         status.integration_tip = read.integration_tip;
+        status.worktree_linked = read.linked;
     }
     let Some(input) = input else {
         return status;
@@ -1146,6 +1151,11 @@ struct Counts {
     modified: i64,
     untracked: i64,
     changed: i64,
+    /// The upstream of the integration branch was found, so `ahead` and `behind` are a real
+    /// count (zero included, C-727); `false` when no upstream is known and no distance can be
+    /// told.
+    #[serde(default)]
+    distance_known: bool,
 }
 
 /// What the cache file holds (REQ-5): the key (the canonical git directory that holds the `HEAD`
@@ -1167,11 +1177,13 @@ struct CacheRecord {
 }
 
 /// What a render reads about git: the facts of the status line, the integration branch and the
-/// first seven characters of the commit its local ref names (empty when the ref cannot be read).
+/// first seven characters of the commit its local ref names (empty when the ref cannot be read),
+/// and whether the checkout is a linked worktree.
 struct GitRead {
     git: GitStatus,
     integration: Option<String>,
     integration_tip: String,
+    linked: bool,
 }
 
 /// Where the git directory of a checkout and the common directory of its repository are.
@@ -1180,6 +1192,9 @@ struct GitDirs {
     git_dir: PathBuf,
     /// The folder holding `refs/` and `packed-refs`.
     common: PathBuf,
+    /// The checkout is a linked worktree: its `.git` is a file naming a worktree git dir,
+    /// not the repository folder itself (C-727).
+    linked: bool,
 }
 
 /// The git directories above the canonical `dir`, found on disk without a process.
@@ -1189,6 +1204,7 @@ fn git_dirs(dir: &Path) -> Option<GitDirs> {
         return Some(GitDirs {
             git_dir: dot_git.clone(),
             common: dot_git,
+            linked: false,
         });
     }
     let text = read_small(&dot_git, SMALL_FILE_CAP)?;
@@ -1204,7 +1220,11 @@ fn git_dirs(dir: &Path) -> Option<GitDirs> {
             || git_dir.clone(),
             |c| if c.is_absolute() { c } else { git_dir.join(c) },
         );
-    Some(GitDirs { git_dir, common })
+    Some(GitDirs {
+        git_dir,
+        common,
+        linked: true,
+    })
 }
 
 /// A small regular file as text: a link, a pipe, a folder, a file over `cap` bytes or text that
@@ -1294,6 +1314,7 @@ fn read_git(
                 git,
                 integration,
                 integration_tip,
+                linked: dirs.linked,
             });
         }
     };
@@ -1326,10 +1347,12 @@ fn read_git(
     git.modified = counts.modified;
     git.untracked = counts.untracked;
     git.changed = counts.changed;
+    git.distance_known = counts.distance_known;
     Some(GitRead {
         git,
         integration,
         integration_tip,
+        linked: dirs.linked,
     })
 }
 
@@ -1383,6 +1406,9 @@ fn git_counts(
         modified: parsed.modified,
         untracked: parsed.untracked,
         changed: parsed.changed,
+        // The upstream is known whenever this builder was reached with one (the caller passes
+        // an empty upstream when there is none), so the equal-commit zero is a real zero.
+        distance_known: !upstream.is_empty(),
         ..Counts::default()
     };
     // The same commit on both sides is zero ahead and zero behind: no process is needed.

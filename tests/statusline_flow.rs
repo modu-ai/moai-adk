@@ -615,3 +615,99 @@ fn the_update_mark_clears_after_a_keep_settle() {
     let out = f.render(&f.project, "this-session", None);
     assert_eq!(line(&out, 1), moai(), "{out}");
 }
+
+// ---- C-727: the where items of the main checkout and the distance marks ----
+
+impl Fixture {
+    /// Names `branch` the project's integration branch, so a render has a `🅱️` item, and
+    /// commits the profile so it is not an untracked entry of the fixture repository.
+    fn set_integration(&self, branch: &str) {
+        let folder = self.project.join(".moai");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("project.yaml"),
+            format!("{{\"work_flow\": {{\"integration_branch\": \"{branch}\"}}}}\n"),
+        )
+        .unwrap();
+        common::git::git_in(&self.project, &["add", ".moai"]);
+        common::git::git_in(&self.project, &["commit", "-q", "-m", "profile"]);
+    }
+}
+
+/// C-727: the main checkout shows no worktree item; its dirty count rides the `🅱️`
+/// integration item.
+#[test]
+fn the_main_checkout_shows_no_worktree_item() {
+    let f = fixture();
+    f.set_integration("main");
+    // The real project ignores the retired state folder (the managed .gitignore does); without
+    // it the untracked folder would join the dirty count of this fixture.
+    std::fs::write(f.project.join(".gitignore"), ".moai-cli/\n").unwrap();
+    common::git::git_in(&f.project, &["add", ".gitignore"]);
+    common::git::git_in(&f.project, &["commit", "-q", "-m", "gitignore"]);
+    std::fs::write(f.project.join("tracked.txt"), "x\n").unwrap();
+    let out = f.render(&f.project, "this-session", None);
+    let line = out.lines().next().unwrap();
+    assert!(!line.contains('🌳'), "{line}");
+    assert!(line.contains("🅱️ main"), "{line}");
+    assert!(line.contains("+1"), "{line}");
+}
+
+/// C-727: a linked worktree keeps the `🌳` item with the checked-out branch, beside the
+/// `🅱️` integration item.
+#[test]
+fn a_linked_worktree_keeps_the_worktree_item() {
+    let f = fixture();
+    f.set_integration("main");
+    let wt = f.worktree("where-side", "side");
+    let out = f.render(&wt, "this-session", None);
+    let line = out.lines().next().unwrap();
+    assert!(line.contains("🅱️ main"), "{line}");
+    assert!(line.contains("🌳 side"), "{line}");
+}
+
+/// C-727: a detached `HEAD` in the main checkout keeps the `🅱️` item and grows no `🌳`.
+#[test]
+fn a_detached_head_shows_no_worktree_item() {
+    let f = fixture();
+    f.set_integration("main");
+    common::git::git_in(&f.project, &["checkout", "-q", "--detach"]);
+    let out = f.render(&f.project, "this-session", None);
+    let line = out.lines().next().unwrap();
+    assert!(!line.contains('🌳'), "{line}");
+    assert!(line.contains("🅱️ main"), "{line}");
+}
+
+/// C-727: with no origin ref the `🅱️` item carries no distance marks; with origin at the
+/// same commit it shows the explicit `↑0 ↓0`; with origin ahead it shows `↓n`. Each render
+/// uses its own session id so the session cache of one case cannot stand for the next.
+#[test]
+fn the_integration_distance_tells_same_from_uncountable() {
+    let f = fixture();
+    f.set_integration("main");
+    let uncountable = f.render(&f.project, "s1", None);
+    let line = uncountable.lines().next().unwrap();
+    assert!(!line.contains('↑') && !line.contains('↓'), "{line}");
+
+    common::git::git_in(
+        &f.project,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let same = f.render(&f.project, "s2", None);
+    let line = same.lines().next().unwrap();
+    assert!(line.contains("↑0 ↓0"), "{line}");
+
+    common::git::git_in(&f.project, &["checkout", "-q", "--detach", "main"]);
+    common::git::git_in(
+        &f.project,
+        &["commit", "-q", "--allow-empty", "-m", "ahead"],
+    );
+    common::git::git_in(
+        &f.project,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    common::git::git_in(&f.project, &["checkout", "-q", "main"]);
+    let behind = f.render(&f.project, "s3", None);
+    let line = behind.lines().next().unwrap();
+    assert!(line.contains("↓1"), "{line}");
+}
