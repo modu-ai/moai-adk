@@ -195,13 +195,22 @@ fn a_web_frontend_is_detected_from_the_package_manifest() {
     // A profile that carries a read detected value with `web_frontend` plans as before: the
     // field is part of the typed detected value, not an extra.
     let root = with_profile();
-    let mut profile: Value =
-        serde_json::from_slice(&fs::read(root.path().join(PROFILE)).unwrap()).unwrap();
-    let mut detected = profile["detected"].clone();
-    detected["web_frontend"] = json!(true);
-    profile["detected"] = detected;
-    let out = run(&["project-plan", p(&root)], profile.to_string().as_bytes());
-    assert_eq!(ok(&out)["ok"], json!(true), "{}", String::from_utf8_lossy(&out.stdout));
+    let profile = json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "Build a small editor",
+        "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
+        "detected": {"project_kind": "new", "manifests": [], "languages": [], "lsp": [],
+                     "mcp_servers": [], "databases": [], "web_frontend": true}
+    });
+    let plan = ok(&run(
+        &["project-plan", p(&root)],
+        profile.to_string().as_bytes(),
+    ));
+    assert_eq!(
+        plan["profile"]["detected"]["web_frontend"],
+        json!(true),
+        "{}",
+        String::from_utf8_lossy(&plan.to_string().into_bytes())
+    );
 }
 
 /// Symbolic links are never followed: a linked manifest or a linked code folder counts for

@@ -31,7 +31,8 @@
         "languages": [],
         "lsp": [],
         "mcp_servers": [],
-        "databases": []
+        "databases": [],
+        "web_frontend": false
       }
     },
     "expected_sha256": null,
@@ -65,7 +66,7 @@
     "ok": true,
     "result": {
       "state": "created",
-      "profile_digest": "sha256:9f25dede1c794dd3e0f0419148186578e8c2a8bbc35b09f4166fe16596176f62",
+      "profile_digest": "sha256:285701d5aa968f5b8aaee06672b511ea61121c288798e6c12be4877ebc226734",
       "interview_revision": "rc1-fixture-1",
       "host_verified": false,
       "receipt": "<masked>",

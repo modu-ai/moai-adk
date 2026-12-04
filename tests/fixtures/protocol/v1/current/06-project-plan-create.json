@@ -48,7 +48,8 @@
           "languages": [],
           "lsp": [],
           "mcp_servers": [],
-          "databases": []
+          "databases": [],
+          "web_frontend": false
         }
       },
       "expected_sha256": null,
