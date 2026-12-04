@@ -7,6 +7,11 @@
 //! created, and a removal that can reach that folder and nothing else. No shell and no `rm` is
 //! involved; the one `remove_dir_all` is called with the recorded canonical path after it has
 //! been checked again.
+//!
+//! A failed run keeps its folder as the evidence and, since
+//! SPEC-20261204-worktree-gc-moai-evidence, records a keep marker inside it; the next run's
+//! `prepare` sweeps the one root it chose, removing only the candidate folders whose process
+//! is gone and whose age has reached the retention period.
 
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -23,6 +28,11 @@ pub struct Private {
     pub path: PathBuf,
     /// The canonical path of the root it was made under.
     root: PathBuf,
+    /// The pid that made the folder: this process at the moment `create_in` succeeded. The keep
+    /// marker records it, so the next run's sweep can judge the owner gone.
+    pid: u32,
+    /// The creation moment as unix seconds; the keep marker records it as `created`.
+    created: u64,
 }
 
 /// The temporary roots to try, in order, each with the label that names it in a reason: the
@@ -123,6 +133,8 @@ fn create_in(root: &Path, names: &mut dyn Iterator<Item = String>) -> Result<Pri
                 return Ok(Private {
                     path: canon,
                     root: root.to_path_buf(),
+                    pid: std::process::id(),
+                    created: unix_secs(),
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -142,16 +154,150 @@ fn fresh_names() -> impl Iterator<Item = String> {
     (0u128..).map(move |n| format!("moai-affected-{pid}-{}", nanos + n))
 }
 
+/// How long a swept folder must have sat before the sweep may remove it: 14 days
+/// (SPEC-20261204-worktree-gc-moai-evidence D-6). Debug builds take
+/// `MOAI_TEST_TMP_RETENTION_SECS=<seconds>` so a test can shrink it; release builds never read
+/// it. A unit test cannot set that variable, which every thread of the process would see, so a
+/// unit test holds the shorter period for its own thread with [`hold_retention`] instead.
+const RETENTION_SECS: u64 = 1_209_600;
+
+/// The retention period in force: the one a test holds for this thread, else the one the
+/// `MOAI_TEST_TMP_RETENTION_SECS` seam names, else [`RETENTION_SECS`].
+fn retention_secs() -> u64 {
+    #[cfg(test)]
+    if let Some(secs) = test_retention() {
+        return secs;
+    }
+    #[cfg(debug_assertions)]
+    if let Some(secs) = std::env::var("MOAI_TEST_TMP_RETENTION_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        return secs;
+    }
+    RETENTION_SECS
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RETENTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The period a unit test holds for its own thread.
+#[cfg(test)]
+fn test_retention() -> Option<u64> {
+    TEST_RETENTION.with(|held| held.get())
+}
+
+/// The shorter retention a unit test holds for its own thread, until this value drops.
+#[cfg(test)]
+struct TestRetention;
+
+#[cfg(test)]
+impl Drop for TestRetention {
+    fn drop(&mut self) {
+        TEST_RETENTION.with(|held| held.set(None));
+    }
+}
+
+#[cfg(test)]
+fn hold_retention(secs: u64) -> TestRetention {
+    TEST_RETENTION.with(|held| held.set(Some(secs)));
+    TestRetention
+}
+
+/// The wall clock as unix seconds, `0` when it cannot be read (an age of `0` then keeps every
+/// folder: fail-closed).
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `t` as unix seconds, `0` before the epoch.
+fn unix_of(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The pid an exact candidate name records: `moai-affected-<digits>-<digits>`, the shape
+/// [`fresh_names`] writes, the first group the pid and the second the clock. `None` for any
+/// other name, an empty or non-digit group, and a pid outside `1..=i32::MAX` — such a name is
+/// never a candidate and its folder stays wherever the sweep finds it.
+fn candidate_pid(name: &std::ffi::OsStr) -> Option<i64> {
+    let rest = name.to_str()?.strip_prefix("moai-affected-")?;
+    let (pid, clock) = rest.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(clock) {
+        return None;
+    }
+    let pid = pid.parse::<i64>().ok()?;
+    (1..=i64::from(i32::MAX)).contains(&pid).then_some(pid)
+}
+
+/// Remove, from the one root `prepare` has chosen and before it makes its own folder, the
+/// `moai-affected-<pid>-<n>` folders of earlier runs whose process is gone and whose age has
+/// reached the retention period (SPEC-20261204-worktree-gc-moai-evidence REQ-9, D-6). The sweep
+/// is silent and best-effort: it reads only the direct children of `root` and never looks past
+/// it, refuses a name carried by anything that is not a real folder (a file, a link, a dangling
+/// one), re-verifies the canonical path the way [`remove_own`] does, keeps a folder whose pid
+/// cannot be judged or is still alive or whose age is short, and an error on one folder keeps
+/// that folder and never fails the `prepare`.
+// @cc:careful the sweep is delete-path code: every gate below must stay fail-closed, and a
+// new gate keeps a folder, it never removes one.
+fn sweep(root: &Path) {
+    let retention = retention_secs();
+    let now = unix_secs();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let Some(pid) = candidate_pid(&name) else {
+            continue;
+        };
+        let path = root.join(&name);
+        // A real folder only: a file or a link at the name is never read through or removed.
+        let Ok(m) = path.symlink_metadata() else {
+            continue;
+        };
+        if !m.is_dir() || m.file_type().is_symlink() {
+            continue;
+        }
+        // The canonical path must still resolve to the folder itself under this root.
+        match path.canonicalize() {
+            Ok(c) if c == path && c.parent() == Some(root) => {}
+            _ => continue,
+        }
+        // Only a pid that can be judged and is gone; a live or unreadable pid keeps the folder.
+        if crate::home_state::pid_alive(pid) != Some(false) {
+            continue;
+        }
+        // And only an age that has reached the period, read from the folder's own metadata.
+        let Ok(mtime) = m.modified() else {
+            continue;
+        };
+        if now.saturating_sub(unix_of(mtime)) < retention {
+            continue;
+        }
+        // Whatever this reports, the sweep stays silent and `prepare` goes on.
+        let _ = std::fs::remove_dir_all(&path);
+    }
+}
+
 /// Make the private folder under the first candidate that fits and can hold it. `Err` carries
 /// one reason per candidate.
 pub fn prepare(work: &Path, from: &[(&'static str, PathBuf)]) -> Result<Private, String> {
     let mut why = Vec::new();
     for (label, candidate) in from {
         match fits(candidate, work) {
-            Ok(root) => match create_in(&root, &mut fresh_names()) {
-                Ok(private) => return Ok(private),
-                Err(e) => why.push(format!("{label}: {e}")),
-            },
+            Ok(root) => {
+                sweep(&root);
+                match create_in(&root, &mut fresh_names()) {
+                    Ok(private) => return Ok(private),
+                    Err(e) => why.push(format!("{label}: {e}")),
+                }
+            }
             Err(e) => why.push(format!("{label}: {e}")),
         }
     }
@@ -181,15 +327,63 @@ pub fn remove_own(p: &Private) -> Result<(), String> {
     std::fs::remove_dir_all(&p.path).map_err(|e| format!("it could not be removed ({})", e.kind()))
 }
 
+/// The name of the keep marker a kept folder holds
+/// (SPEC-20261204-worktree-gc-moai-evidence REQ-6).
+const KEEP_MARKER: &str = "moai-keep.json";
+
+/// The keep reason, the one line the kept answer has carried since
+/// SPEC-20261124-home-guard-flake.
+const KEEP_REASON: &str = "the test step did not pass; the folder holds what its tests wrote";
+
+/// Record inside the kept folder why it is kept: the creation time as unix seconds, the pid that
+/// made the folder and the reason, written mode 0600 (REQ-6). Best-effort: the folder is the
+/// evidence and stays kept whatever the marker does, so a failure here is dropped and neither
+/// the keep outcome nor the answer changes. The marker never follows a swap: it is written only
+/// while the path is still a real folder resolving to itself under its root, the checks
+/// [`remove_own`] makes before it touches anything.
+// @cc:careful the marker write runs on the kept path only; it must never grow into a second
+// removal and must never reach a folder the run no longer owns.
+fn write_keep_marker(p: &Private) {
+    match p.path.symlink_metadata() {
+        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
+        _ => return,
+    }
+    match p.path.canonicalize() {
+        Ok(c) if c == p.path && c.parent() == Some(p.root.as_path()) => {}
+        _ => return,
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let Ok(mut file) = options.open(p.path.join(KEEP_MARKER)) else {
+        return;
+    };
+    use std::io::Write;
+    let body = json!({
+        "created": p.created,
+        "pid": p.pid,
+        "reason": KEEP_REASON,
+    });
+    let _ = serde_json::to_writer(&mut file, &body);
+    let _ = file.flush();
+}
+
 /// What the answer's `test_tmpdir` says once the test step has exited with `code`: a passed run
 /// removes the folder, a failed one keeps it as the evidence, and a folder that no longer fits is
 /// left with the reason.
 pub fn finish(p: Private, code: i32) -> Value {
     if code != 0 {
+        // The folder stays the evidence (REQ-20 of SPEC-20261124-home-guard-flake) and now also
+        // records why it is kept, so the next `prepare`'s sweep can judge it by pid and age.
+        write_keep_marker(&p);
         return json!({
             "state": "kept",
             "path": p.path.to_string_lossy(),
-            "reason": "the test step did not pass; the folder holds what its tests wrote",
+            "reason": KEEP_REASON,
         });
     }
     match remove_own(&p) {
@@ -478,4 +672,245 @@ fn a_path_that_now_runs_through_a_link_is_left() {
         std::fs::read_to_string(moved.join(name).join("keep")).unwrap(),
         "kept\n"
     );
+}
+
+// ---- SPEC-20261204-worktree-gc-moai-evidence: the keep marker and the sweep (AC-7) -----------
+
+/// Ages a folder `secs` into the past: the folder's own modification time is what the sweep's
+/// age gate reads.
+#[cfg(unix)]
+#[cfg(test)]
+fn age(path: &Path, secs: u64) {
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+    std::fs::File::open(path).unwrap().set_modified(at).unwrap();
+}
+
+/// A candidate-named folder under `root` holding one file, the name shape [`fresh_names`]
+/// writes.
+#[cfg(unix)]
+#[cfg(test)]
+fn planted(root: &Path, pid: u32, clock: u64) -> PathBuf {
+    let path = root.join(format!("moai-affected-{pid}-{clock}"));
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("written"), "x\n").unwrap();
+    path
+}
+
+/// A pid that is really gone: `true` is spawned and waited for, so the pid is reaped and
+/// [`crate::home_state::pid_alive`] answers dead of its own. The answer is asserted, not
+/// assumed, so a platform that cannot judge it stops the test instead of passing a lie.
+#[cfg(unix)]
+#[cfg(test)]
+fn dead_pid() -> u32 {
+    let mut gone = Command::new("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    assert_eq!(
+        crate::home_state::pid_alive(i64::from(pid)),
+        Some(false),
+        "pid {pid} did not die"
+    );
+    pid
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-6): a failed run keeps its folder and
+/// writes the keep marker into it — the creation time, this process's pid and the reason, mode
+/// 0600 — while the evidence the folder holds stays as it was.
+#[test]
+fn a_failed_run_writes_the_keep_marker_with_the_fields_and_the_mode() {
+    let (root, work) = (scratch(), scratch());
+    let from = vec![("root", root.path().to_path_buf())];
+    let private = prepare(work.path(), &from).unwrap();
+    std::fs::write(private.path.join("written"), "x\n").unwrap();
+    let path = private.path.clone();
+    let answer = finish(private, 100);
+    assert_eq!(answer["state"], "kept", "{answer}");
+    assert_eq!(answer["reason"], KEEP_REASON, "{answer}");
+    let marker = path.join(KEEP_MARKER);
+    let body: Value = serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    assert_eq!(body["pid"], u64::from(std::process::id()), "{body}");
+    assert_eq!(body["reason"], KEEP_REASON, "{body}");
+    let created = body["created"].as_u64().unwrap();
+    let now = unix_secs();
+    assert!(now >= created && now - created <= 60, "{body}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&marker).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{body}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(path.join("written")).unwrap(),
+        "x\n",
+        "the evidence stays"
+    );
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-6, the swap): a folder replaced by a link
+/// while the run failed is still kept and named, but the marker is not written through the
+/// link: the victim keeps its content and holds no marker.
+#[cfg(unix)]
+#[test]
+fn the_keep_marker_is_not_written_through_a_swap() {
+    let (root, work, other) = (scratch(), scratch(), scratch());
+    let from = vec![("root", root.path().to_path_buf())];
+    let private = prepare(work.path(), &from).unwrap();
+    std::fs::write(other.path().join("keep"), "target\n").unwrap();
+    std::fs::remove_dir(&private.path).unwrap();
+    std::os::unix::fs::symlink(other.path(), &private.path).unwrap();
+    let path = private.path.clone();
+    let answer = finish(private, 100);
+    assert_eq!(answer["state"], "kept", "{answer}");
+    assert_eq!(
+        std::fs::read_to_string(other.path().join("keep")).unwrap(),
+        "target\n"
+    );
+    assert!(
+        path.symlink_metadata().unwrap().file_type().is_symlink(),
+        "{path:?}"
+    );
+    assert!(
+        !other.path().join(KEEP_MARKER).exists(),
+        "no marker through the link"
+    );
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-9): the sweep of `prepare` removes the
+/// candidate folder of a dead pid once its age has reached the retention period, and the run's
+/// own folder is made after the sweep.
+#[cfg(unix)]
+#[test]
+fn the_sweep_removes_an_aged_folder_of_a_dead_pid() {
+    let (root, work) = (scratch(), scratch());
+    let root_path = root.path().canonicalize().unwrap();
+    let stale = planted(&root_path, dead_pid(), 1_000_000_000);
+    age(&stale, 1);
+    let _retention = hold_retention(1);
+    let from = vec![("root", root_path.clone())];
+    let private = prepare(work.path(), &from).unwrap();
+    assert!(!stale.exists(), "{stale:?}");
+    assert!(private.path.is_dir());
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-9): a folder whose pid is still running is
+/// kept, however old it is and however short the retention period is held.
+#[cfg(unix)]
+#[test]
+fn the_sweep_keeps_the_folder_of_a_live_pid() {
+    let (root, work) = (scratch(), scratch());
+    let root_path = root.path().canonicalize().unwrap();
+    let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+    let live = planted(&root_path, sleeper.id(), 1_000_000_000);
+    age(&live, 2);
+    let _retention = hold_retention(1);
+    let from = vec![("root", root_path.clone())];
+    let private = prepare(work.path(), &from).unwrap();
+    assert!(live.join("written").is_file(), "{live:?}");
+    assert!(private.path.is_dir());
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-9): only an exact
+/// `moai-affected-<digits>-<digits>` name is a candidate at all — a name that is not one, or
+/// one whose pid cannot be read, keeps its folder whatever its age and whatever the period.
+#[cfg(unix)]
+#[test]
+fn the_sweep_keeps_a_name_that_is_not_a_candidate() {
+    let (root, work) = (scratch(), scratch());
+    let root_path = root.path().canonicalize().unwrap();
+    let mut names: Vec<String> = [
+        "moai-affected-plain",                        // no pid and no clock
+        "moai-affected-plain-1000000",                // the pid part is not digits
+        "moai-affected-1-late",                       // the clock part is not digits
+        "moai-affected--1000000",                     // the pid part is empty
+        "moai-affected-1-",                           // the clock part is empty
+        "moai-affected-99999999999999999999-1000000", // the pid fits no integer
+        "moai-affected-2147483648-1000000",           // the pid is above the largest real one
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    // A dead pid with a clock part that is not digits: the name is no candidate even though
+    // both the pid and the age gates would let the removal through.
+    names.push(format!("moai-affected-{}-late", dead_pid()));
+    let mut kept = Vec::new();
+    for name in &names {
+        let path = root_path.join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("written"), "x\n").unwrap();
+        kept.push(path);
+    }
+    let _retention = hold_retention(0);
+    let from = vec![("root", root_path.clone())];
+    let private = prepare(work.path(), &from).unwrap();
+    for path in &kept {
+        assert!(path.join("written").is_file(), "{path:?}");
+    }
+    assert!(private.path.is_dir());
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-9): a folder of a dead pid whose age has
+/// not reached the retention period is kept.
+#[cfg(unix)]
+#[test]
+fn the_sweep_keeps_a_folder_younger_than_the_retention() {
+    let (root, work) = (scratch(), scratch());
+    let root_path = root.path().canonicalize().unwrap();
+    let young = planted(&root_path, dead_pid(), 1_000_000_000);
+    let _retention = hold_retention(3_600);
+    let from = vec![("root", root_path.clone())];
+    let private = prepare(work.path(), &from).unwrap();
+    assert!(young.join("written").is_file(), "{young:?}");
+    assert!(private.path.is_dir());
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-9): a link carrying an exact candidate
+/// name is never followed: the victim it points at is a real folder, aged, of a dead pid, and
+/// still nothing through the link is read, written or removed.
+#[cfg(unix)]
+#[test]
+fn the_sweep_never_follows_a_link_carrying_a_candidate_name() {
+    let (root, work, victim) = (scratch(), scratch(), scratch());
+    let root_path = root.path().canonicalize().unwrap();
+    let victim_path = victim.path().canonicalize().unwrap();
+    std::fs::write(victim_path.join("keep"), "victim\n").unwrap();
+    let link = root_path.join(format!("moai-affected-{}-1000000", dead_pid()));
+    std::os::unix::fs::symlink(&victim_path, &link).unwrap();
+    age(&victim_path, 2);
+    let _retention = hold_retention(1);
+    let from = vec![("root", root_path.clone())];
+    let private = prepare(work.path(), &from).unwrap();
+    assert!(
+        link.symlink_metadata().unwrap().file_type().is_symlink(),
+        "{link:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(victim_path.join("keep")).unwrap(),
+        "victim\n"
+    );
+    assert!(private.path.is_dir());
+}
+
+/// SPEC-20261204-worktree-gc-moai-evidence AC-7 (REQ-9): the sweep reads only the direct
+/// children of the chosen root: a candidate-named folder inside a kept candidate folder is not
+/// looked at, however dead its pid and however old it is.
+#[cfg(unix)]
+#[test]
+fn the_sweep_never_looks_past_the_chosen_root() {
+    let (root, work) = (scratch(), scratch());
+    let root_path = root.path().canonicalize().unwrap();
+    let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+    let outer = planted(&root_path, sleeper.id(), 1_000_000_000);
+    age(&outer, 2);
+    let inner = planted(&outer, dead_pid(), 1_000_000_000);
+    age(&inner, 2);
+    let _retention = hold_retention(1);
+    let from = vec![("root", root_path.clone())];
+    let private = prepare(work.path(), &from).unwrap();
+    assert!(outer.join("written").is_file(), "{outer:?}");
+    assert!(inner.join("written").is_file(), "{inner:?}");
+    assert!(private.path.is_dir());
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
 }
