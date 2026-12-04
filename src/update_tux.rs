@@ -1381,7 +1381,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                 .unwrap_or(file.as_str());
             parts.push(format!(
                 "{} {word}: {}",
-                fold_home(home, &path),
+                fold_home(home, path),
                 conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""))
             ));
         } else {
