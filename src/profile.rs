@@ -1196,9 +1196,12 @@ pub fn plan_in(active: &[&str], root: &Path, mut profile: Profile) -> Result<Pla
     // next `project-update-plan` reads the profile step `unchanged` instead of `ready`
     // again. A profile that already carries `detected` is kept exactly as given.
     // `@cc:careful` the fill runs for every `plan_in` caller (the first-launch default
-    // profile included) and a detection failure fails the plan.
+    // profile included). A detection failure leaves `detected` unset and the plan goes on
+    // (C-726): detection is a best-effort enrichment, never a plan blocker — a symlinked
+    // project root (the HOME-link first run) refuses detection on purpose, and failing the
+    // whole plan there would keep `project-plan` from ever reaching the HOME confirmation.
     if profile.detected.is_none() {
-        profile.detected = Some(crate::project_detect::detect(root)?);
+        profile.detected = crate::project_detect::detect(root).ok();
     }
     validate(&profile)?;
     if profile.schema_version != 2 {
