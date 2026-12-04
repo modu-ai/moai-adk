@@ -95,29 +95,63 @@ struct Found {
     hash_present: bool,
 }
 
-/// The hooks folder of the repository: `.git/hooks`, or the hooks folder of the real git dir a
-/// linked worktree's `.git` file names. Writes nothing.
+/// The git program: `MOAI_GIT_BIN` names it for a caller whose child carries no `PATH` (the
+/// same convention as the landing runner).
+fn git_program() -> String {
+    std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string())
+}
+
+/// One read-only git question in `repo_root`: its trimmed standard output, or its failure in
+/// words. The module stays standalone (a test compiles it by path), so this is its own runner.
+fn git_text(repo_root: &Path, args: &[&str]) -> Result<String> {
+    let out = std::process::Command::new(git_program())
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(repo_root)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("git could not run: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+    } else {
+        Err(format!(
+            "git {} failed: {}",
+            args.first().copied().unwrap_or(""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// The hooks folder of the repository: the folder git actually reads hooks from, which is what
+/// `git rev-parse --git-path hooks` answers — the common `.git/hooks` in a linked worktree, not
+/// the worktree's own git dir (a linked worktree's `.git` file names a git dir whose hooks
+/// folder git never reads). A relative answer is resolved against `repo_root`. Writes nothing.
 fn hooks_folder(repo_root: &Path) -> Result<PathBuf> {
-    let dot_git = repo_root.join(".git");
-    let git_dir = match fs::symlink_metadata(&dot_git) {
-        Ok(m) if m.is_dir() => dot_git,
-        Ok(_) => {
-            let text = fs::read_to_string(&dot_git)
-                .map_err(|_| format!("{} could not be read", dot_git.display()))?;
-            let line = text
-                .lines()
-                .find(|l| l.starts_with("gitdir:"))
-                .ok_or_else(|| format!("{} does not name a git dir", dot_git.display()))?;
-            let stated = PathBuf::from(line["gitdir:".len()..].trim());
-            if stated.is_absolute() {
-                stated
-            } else {
-                repo_root.join(stated)
-            }
-        }
-        Err(_) => return Err(format!("{} holds no .git folder", repo_root.display())),
-    };
-    Ok(git_dir.join("hooks"))
+    let answered = git_text(repo_root, &["rev-parse", "--git-path", "hooks"])?;
+    let stated = PathBuf::from(&answered);
+    if stated.is_absolute() {
+        Ok(stated)
+    } else {
+        Ok(repo_root.join(stated))
+    }
+}
+
+/// `core.hooksPath` of `repo_root`, when it is set and not empty.
+fn configured_hooks_path(repo_root: &Path) -> Option<String> {
+    git_text(repo_root, &["config", "--get", "core.hooksPath"])
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// The folder `core.hooksPath` names, resolved against `repo_root` when relative.
+fn resolve_hooks_path(repo_root: &Path, value: &str) -> PathBuf {
+    let stated = PathBuf::from(value);
+    if stated.is_absolute() {
+        stated
+    } else {
+        repo_root.join(stated)
+    }
 }
 
 /// The first `MAX_BYTES + 1` bytes of a regular file; `None` when it does not open.
@@ -313,6 +347,16 @@ pub fn plan(repo_root: &Path) -> Result<Value> {
 /// same answer, or their confirm tokens differ.
 pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
     let folder = hooks_folder(repo_root)?;
+    // `core.hooksPath` moves where git reads hooks (`/moai project` step 9): a folder other
+    // than the repository's own `.git/hooks` gets no install, only the reason step 9 prints
+    // (SPEC-20261204-git-hooks-common-folder REQ-2).
+    let hooks_path_hold = configured_hooks_path(repo_root).and_then(|value| {
+        let resolved = resolve_hooks_path(repo_root, &value);
+        let own = repo_root.join(".git").join("hooks");
+        let same =
+            resolved == own || fs::canonicalize(&resolved).ok() == fs::canonicalize(&own).ok();
+        (!same).then_some(value)
+    });
     let mut go_hooks = Vec::new();
     let mut kept = Vec::new();
     let mut install: Vec<&str> = Vec::new();
@@ -403,6 +447,9 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
     {
         install.push(GUARD_HOOK);
     }
+    if hooks_path_hold.is_some() {
+        install.clear();
+    }
     let writes = !install.is_empty();
     let token = if writes {
         // The answer about the guard is part of what was reviewed, but only when it is yes: a
@@ -421,6 +468,9 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
     };
     Ok(json!({
         "hooks_folder": folder.display().to_string(),
+        "reason": hooks_path_hold
+            .as_ref()
+            .map(|v| format!("not applied: git runs hooks from {v}")),
         "go_hooks": go_hooks,
         "current_hooks": current_hooks,
         "kept": kept,
@@ -477,6 +527,20 @@ fn apply_inner(
         return Err(
             "nothing to apply: the hooks are already in the shape the preview describes".into(),
         );
+    }
+    // The preview's hold holds for the apply too: while `core.hooksPath` names a folder other
+    // than the repository's own `.git/hooks`, git would never run the installed hooks
+    // (SPEC-20261204-git-hooks-common-folder REQ-2).
+    if let Some(value) = configured_hooks_path(repo_root) {
+        let resolved = resolve_hooks_path(repo_root, &value);
+        let own = repo_root.join(".git").join("hooks");
+        let same =
+            resolved == own || fs::canonicalize(&resolved).ok() == fs::canonicalize(&own).ok();
+        if !same {
+            return Err(format!(
+                "not applied: git runs hooks from {value}; nothing written"
+            ));
+        }
     }
     let folder = hooks_folder(repo_root)?;
     let retire = folder.join(format!("moai-retired-{stamp}"));
