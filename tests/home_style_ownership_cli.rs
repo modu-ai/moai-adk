@@ -9,8 +9,10 @@
 //! sixth of SPEC-20261122-statusline-limits-left (the one icon set), for the seventh, the
 //! text before SPEC-20261124-card-flow-icons (D-8 there), for the eighth, the text before
 //! SPEC-20261127-output-style-moai-style (the last one named MoAI-Easy), for the ninth,
-//! the text whose progress board still listed done lines, and for the tenth, the text before
-//! SPEC-20261202-flow-icons (the user's re-picked flow icons).
+//! the text whose progress board still listed done lines, for the tenth, the text before
+//! SPEC-20261202-flow-icons (the user's re-picked flow icons), and for the eleventh, the text
+//! before the wording principles left for the rules template
+//! (SPEC-20261204-plain-terms-source).
 //!
 //! `ac10_` and `ac11_` below belong to SPEC-20261127-output-style-moai-style: the shipped text
 //! holds a language-independent wording principle and a polish step and no word list, and the
@@ -30,7 +32,7 @@ fn record_file(home: &Path) -> PathBuf {
         .join("home-style")
         .join("claude.json")
 }
-const RENDERS: [&str; 10] = [
+const RENDERS: [&str; 11] = [
     "render-1.md",
     "render-2.md",
     "render-3.md",
@@ -41,6 +43,7 @@ const RENDERS: [&str; 10] = [
     "render-8.md",
     "render-9.md",
     "render-10.md",
+    "render-11.md",
 ];
 
 fn package() -> PathBuf {
@@ -262,7 +265,7 @@ fn the_rendered_description_has_no_double_quote_and_names_the_banner() {
 /// approval history of SPEC-20261202-flow-icons, match the fixtures.
 #[test]
 fn the_fixtures_are_the_earlier_renders_of_the_spec() {
-    let want: [&str; 10] = [
+    let want: [&str; 11] = [
         "93e53607dd194da86abfbe7ea993303fff1d17af1a1a1ae6868788938ed785d2",
         "d4e1851a65eb0ed21d16de888925dc6ae8a7bcebcae45973e1b8cce884d75e67",
         "690c534220f9bb1614e27d608e56306da973e2fe7b53e2bc1a4d42d7d2b9c65e",
@@ -273,6 +276,7 @@ fn the_fixtures_are_the_earlier_renders_of_the_spec() {
         "0c66f9d0662a8a2d6bb7aa73f6e2c623c33d43d27fe800abc51a230ae35389f3",
         "0fe1ffc214757da192091abf5954c02db7fc139ff35e7a0a06450c946640f935",
         "4956255b681ab842697f9a6a6300ce28eb4df8270106d84eb0201ad6b393a5e7",
+        "4dca32a4018689b20544c1444118c135092fec36b65fe8a90e6b27f54a82611f",
     ];
     assert_eq!(want.len(), RENDERS.len());
     for (name, sha) in RENDERS.iter().zip(want) {
@@ -288,7 +292,7 @@ fn the_fixtures_are_the_earlier_renders_of_the_spec() {
 /// frontmatter makes this test fail until the outgoing render is appended to
 /// `EARLIER_RENDERS` and this constant names the new one (AC-7, REQ-8).
 const CURRENT_RENDER_SHA256: &str =
-    "4dca32a4018689b20544c1444118c135092fec36b65fe8a90e6b27f54a82611f";
+    "6b651b93c0cedc1ac729a7164b7fab12584e852ef040ba36a9e201d09ce65f05";
 
 /// AC-7 (REQ-8): the list holds 64 hex digits each, all different, equal to the fixtures in
 /// order, and never the current render, which is pinned here.
@@ -532,7 +536,8 @@ fn ac10_the_style_text_holds_a_principle_and_a_polish_step_and_no_word_list() {
     ] {
         assert!(!s.contains(gone), "the style text still holds {gone}");
     }
-    // The rules template is where they live now, exactly once (REQ-2).
+    // The rules template is where they live now, exactly once (REQ-2): the wording, the polish
+    // and the gloss principles. The verbatim-code line stays in the style text alone.
     let rules = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/references/home/routing.md"),
     )
@@ -545,7 +550,6 @@ fn ac10_the_style_text_holds_a_principle_and_a_polish_step_and_no_word_list() {
         "English word order",
         "an awkward passive",
         "a particle or spacing that breaks the orthography of that language",
-        "Keep code, commands, paths, identifiers and protocol lines exactly as written",
         "only when the reader may not know it",
         "never coin a native word",
     ] {
