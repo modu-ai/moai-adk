@@ -1049,7 +1049,11 @@ fn secret_screen_refuses_credential_shapes_after_any_separator() {
 #[test]
 fn plain_terms_refusal_names_the_replacement_word() {
     let (home, project) = with_seed_card();
-    for (coinage, replacement) in [("영수증", "체크 결과"), ("리시트", "체크 결과"), ("시험", "테스트")] {
+    for (coinage, replacement) in [
+        ("영수증", "체크 결과"),
+        ("리시트", "체크 결과"),
+        ("시험", "테스트"),
+    ] {
         let text = format!("이 카드는 {coinage} 하나를 언급해요");
         for (surface, out) in [
             ("note", note_with(&home, &project, &[], &text)),
@@ -1057,7 +1061,16 @@ fn plain_terms_refusal_names_the_replacement_word() {
                 "add body",
                 run(
                     &home,
-                    &["card", "add", "--title", "t", "--body", &text, "--project", &project],
+                    &[
+                        "card",
+                        "add",
+                        "--title",
+                        "t",
+                        "--body",
+                        &text,
+                        "--project",
+                        &project,
+                    ],
                 ),
             ),
             (
@@ -1087,6 +1100,16 @@ fn plain_terms_refusal_names_the_replacement_word() {
         }
     }
     // An English body passes untouched: it goes through and lands in the ledger.
-    let ok = note_with(&home, &project, &[], "the check receipt says PASS\n\nleftovers: none\n");
-    assert_eq!(ok.status.code(), Some(0), "{}", String::from_utf8_lossy(&ok.stderr));
+    let ok = note_with(
+        &home,
+        &project,
+        &[],
+        "the check receipt says PASS\n\nleftovers: none\n",
+    );
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
 }
