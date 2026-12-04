@@ -220,3 +220,55 @@ fn a_real_launch_records_the_resume_flag_in_the_host_argv() {
     assert!(log.contains("--resume"), "{log}");
     assert!(log.contains("sess-live"), "{log}");
 }
+
+/// A roleless resume is a plain launch of this folder: it lands in the host's own mode (the
+/// `cc` default is auto), never in the role bypass — the role flags key the bypass, not the
+/// resume mode (a bypass through `-r` alone would be a permission escalation).
+#[test]
+fn a_roleless_resume_stays_in_the_hosts_own_mode() {
+    let home = tempfile::TempDir::new().unwrap();
+    let by_id = dry_run(home.path(), &["cc", "-r", "sess-9", "--dry-run"]);
+    let argv = argv_of(&by_id);
+    assert!(
+        argv.contains(&"--permission-mode".to_string()) && argv.contains(&"auto".to_string()),
+        "the cc default stays auto: {by_id}"
+    );
+    assert!(
+        !argv.contains(&"--dangerously-skip-permissions".to_string()),
+        "no role bypass without a role flag: {by_id}"
+    );
+    let continued = dry_run(home.path(), &["cc", "--continue", "--dry-run"]);
+    let argv = argv_of(&continued);
+    assert!(
+        argv.contains(&"--permission-mode".to_string())
+            && !argv.contains(&"--dangerously-skip-permissions".to_string()),
+        "--continue is a plain launch too: {continued}"
+    );
+}
+
+/// The resume id names a session, never a flag: a value that starts with `-` is refused.
+#[test]
+fn a_resume_id_cannot_start_with_a_dash() {
+    let home = tempfile::TempDir::new().unwrap();
+    let out = Command::new(crate::common::MOAI_BIN)
+        .current_dir(project())
+        .env("HOME", home.path())
+        .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
+        .args(["cc", "--resume=--continue"])
+        .output()
+        .expect("moai runs");
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("cannot start with") || !text.contains("--continue"),
+        "the flag-shaped id is refused, not passed through: {text}"
+    );
+}

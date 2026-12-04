@@ -900,6 +900,11 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
         match resume {
             Resume::Id(id) => {
                 clean("resume id", id)?;
+                // The id names a session (an id, a name, or a transcript path) — a value that
+                // starts with `-` would be a flag on the host's command line, not a name.
+                if id.starts_with('-') {
+                    return Err("the resume id or name cannot start with `-`: it names a session, never a flag".into());
+                }
                 argv.push("--resume".into());
                 argv.push(id.clone());
             }
