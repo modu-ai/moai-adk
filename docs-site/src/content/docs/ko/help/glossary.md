@@ -1,6 +1,6 @@
 ---
 title: 용어집
-description: MoAI의 어휘, 항목마다 한두 줄: 레저의 단어들, 흐름의 단어들, 그리고 문서 사이트 자신이 만들어진 도구들.
+description: MoAI의 어휘, 항목마다 한두 줄. 레저의 단어들, 흐름의 단어들, 그리고 문서 사이트 자신이 만들어진 도구들.
 sidebar:
   order: 3
 source_blob: "81f3c291b20f281c72aa8e27d6dd690d92dd7694"
