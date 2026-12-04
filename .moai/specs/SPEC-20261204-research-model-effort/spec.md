@@ -35,6 +35,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-2 (REQ-3): 스킬 안내문이 판단이 큰 조사의 `model: "opus"` 호출 인자를 적고 있다 · verify: `cargo test --offline --locked --test agent_delegation_text`
 - AC-3 (REQ-4, REQ-5): 상속 문서와 결정 로그가 새 구성을 기록하고 있다 · manual: 레인이 편집 뒤 두 문서 사본을 읽어 새 구성 문장을 그대로 인용해 증거로 남기고, 랜딩 시 리더가 그 내용을 프라이머리 비공개 docs 세트로 옮긴 것을 diff로 확인한다(docs/는 이제 트리 밖 비공개라 cargo 테스트가 읽을 수 없음)
 
+## Result
+
+- AC-1: met — `rendered_agent_files_name_model_and_effort_on_research_only` 통과: research-claude 정의만 `name, description, model, effort, disallowedTools` 키 세트와 `model: haiku`·`effort: medium` 값을 갖고 나머지 네 정의는 두 키가 없음. `cargo test --offline --locked --test agent_defs_package` exit 0, 22 passed(커밋 f1e7e67414 트리).
+- AC-2: met — `chains_name_the_large_research_model_raise` 통과: chains 안내문이 `model: "opus"` Agent 호출 인자와 두 트리아지 예를 적고 있음. `cargo test --offline --locked --test agent_delegation_text` exit 0, 9 passed(커밋 4e14d12dcc 트리).
+- AC-3: met — 읽어 내기 증거: docs/agent-model-effort-inheritance.md 44행 "`moai-research` renders with `model: haiku` and `effort: medium`; the other four base agents"와 49행 GLM 매핑, docs/decisions-2026-11-08.md 260행 `11:19:42Z(12-04)` 행(모두 2026-12-04 읽음). 랜딩 시 리더가 이 내용을 프라이머리 비공개 docs 세트로 옮기는 것이 확인의 나머지 절반이다(리더 창에 안내됨).
+
 ## Scope
 
 - write: `agents/research.md`
