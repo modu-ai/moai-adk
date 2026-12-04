@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261204-research-model-effort
 title: "moai-research runs on haiku with medium effort; other base agents inherit"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-04
+approval: {by: user, at: 2026-12-04, basis: "승인 (추천)", digest: "sha256:425bff8cb75b427a2d03620e58b1f044e4226404236b29f9eca80c4aff5674bd"}
 ---
 
 # moai-research runs on haiku with medium effort; other base agents inherit
