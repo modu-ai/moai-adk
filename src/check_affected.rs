@@ -4617,27 +4617,10 @@ mod tests {
         assert!(judged_test_paths(&[], &paths(&["lane"])).is_empty());
     }
 
-    /// REQ-9: the guidance says where a new test file registers and that the step stops the run.
-    #[test]
-    fn the_guidance_says_where_a_new_test_file_registers() {
-        let root = Path::new(MANIFEST);
-        for rel in [
-            "docs/design-review/appendix/operations/check.md",
-            "docs/lane-rules.md",
-        ] {
-            let text = std::fs::read_to_string(root.join(rel)).unwrap();
-            for word in [
-                "test_tables",
-                "tests/areas.toml",
-                "allow.tsv",
-                "tools/repo_scans.json",
-                "EXEMPT",
-            ] {
-                assert!(text.contains(word), "{rel} does not name `{word}`");
-            }
-        }
-    }
-
+    // REQ-9's guidance test retired with SPEC-20261202-internal-docs-private: it pinned the
+    // registration guidance as written in `docs/design-review/appendix/operations/check.md`
+    // and `docs/lane-rules.md`, which leave the public tree; a public-repo test may not open
+    // them (REQ-5, REQ-6).
     const SCAN_LIST: &str = r#"{"scans":[
       {"id":"walk-listed","tests":["tests/zz_listed_walk.rs::t"],
        "checks":["cargo test --offline --locked --test zz_listed_walk"],

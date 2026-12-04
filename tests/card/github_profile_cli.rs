@@ -207,9 +207,10 @@ fn profile_change_between_plan_and_apply_makes_the_plan_stale() {
 }
 
 #[test]
-fn existing_profile_without_the_key_reads_unchanged() {
-    // AC-2: a pre-#2106 profile is read as it is and re-plans as unchanged; the key is
-    // never written when absent.
+fn existing_profile_without_the_key_plans_detected_as_added() {
+    // AC-2: a pre-#2106 profile is read as it is; the key is never written when absent.
+    // C-715 fills `detected` for a profile that carries none, so the plan reads `update`
+    // whose only added key is `detected`.
     let (_tmp, root) = project();
     write_profile(&root, &old_profile());
     let before = fs::read(root.join(".moai-cli/project.yaml")).unwrap();
@@ -217,8 +218,9 @@ fn existing_profile_without_the_key_reads_unchanged() {
         &["project-plan", root.to_str().unwrap()],
         &old_profile(),
     ));
-    assert_eq!(plan["action"], "unchanged", "{plan}");
-    // Absent everywhere, the key stays out of the delta, so the plan is the pre-#2106 one.
+    assert_eq!(plan["action"], "update", "{plan}");
+    assert_eq!(plan["delta"]["added"], json!(["detected"]), "{plan}");
+    // Absent everywhere, the key stays out of the delta.
     for list in ["added", "changed", "removed", "unchanged", "conflict"] {
         assert!(
             !plan["delta"][list]
@@ -229,6 +231,7 @@ fn existing_profile_without_the_key_reads_unchanged() {
         );
     }
     assert!(plan["profile"].get("github_issues").is_none());
+    assert!(plan["profile"]["detected"].is_object(), "{plan}");
     assert_eq!(
         fs::read(root.join(".moai-cli/project.yaml")).unwrap(),
         before

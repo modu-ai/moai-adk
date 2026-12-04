@@ -1,9 +1,0 @@
-# `agents-merge-apply`
-
-operation `agents_merge.apply` · 코드 `src/ops/agents_merge_apply.rs`, `src/agents_local_merge.rs` · Issue #2936 (R10)
-
-`agents-merge-apply --plan-digest DIGEST --permission-reference REF [PROJECT]` 는 사용자가 확인한 `agents-merge-plan` 을 적용한다. 권한 참조가 없거나 `plan_digest` 가 지금 계획과 다르면(그 사이 `CLAUDE.local.md`·출처가 바뀜) 아무것도 쓰지 않는다. `action` 이 `merge` 일 때만 쓴다: `CLAUDE.local.md` 끝에(없으면 만든다) 빈 줄 하나 뒤 `<!-- moai:merged-local sha256=<출처 sha256> -->` … `<!-- /moai:merged-local -->` 블록을 더한다. `unchanged`·`none` 은 `state: unchanged` 로 끝나고, `conflict`·`blocked` 는 오류다. 영수증 `<상태 폴더>/receipts/agents-local-merge-<id>/` 에 이전 `CLAUDE.local.md` 와 바꾼 `.gitignore`(`before/`)를 두고, 제자리 파일이 출처면 사본(`source/`)도 둔다. 영수증 폴더는 모두 0700, 파일은 모두 0600 이다(umask 와 무관; 사본에 토큰이 있을 수 있다). `receipt.json` 은 먼저 `pending`(쓰기 전, `agents_after` 에 쓸 바이트의 해시를 미리 적음)으로 두고 `CLAUDE.local.md` 를 쓴 뒤 `applied` 로 바꾼다. 출처 파일은 옮기거나 지우지 않는다.
-
-`--pick <move|leave|remove-originals>` 는 [`agents-merge-plan --pick`](agents_merge_plan.md) 의 선택을 적용한다. `move` 와 `remove-originals` 는 영수증 `agents-pick-<id>` 하나를 남기고 `leave` 는 아무것도 쓰지 않는다. `move` 의 순서는 관리 블록, `AGENTS.md` 글, 개인 글, 마지막이 import 줄이다. 줄을 지우기 전에 영수증에 그 파일들의 소유자 전용 사본(`imports/`)과 앞뒤 sha256 을 둔다. 한 부분이 실패하면 앞서 쓴 부분을 같은 영수증으로 되돌리고, 되돌리지 못한 파일은 말한다. `remove-originals` 는 어느 CLAUDE 파일이든 원본을 import 하면 거절한다. `agents-merge-revert` 는 쓴 순서의 역순으로 되돌리고 적용 뒤 바뀐 파일은 `kept` 로 남긴다. import 줄을 지운 `move` 의 되돌리기는 되살릴 줄이 가리킬 원본이 없으면 아무것도 쓰지 않고 거절하며, 먼저 되돌릴 삭제 영수증이 있으면 그 id 를 말한다.
-
-루트 `CLAUDE.md` 가 Go 세대 지침 파일이면([`claude-md-plan`](claude_md_plan.md)의 `go_claude_md` 가 `null` 이 아님) `--pick` 없는 적용과 열리지 않은 선택은 `plan_digest` 를 비교하기 전에 거절하고 아무것도 쓰지 않는다. 오류는 `project-update-plan` 의 `claude-md` 단계가 그 파일을 정한다고 말한다. 열리는 선택(`remove-originals`, 또는 원본 import 가 남은 동안의 `move`)은 그 미리보기의 digest 로 적용하며, 그 `move` 는 관리 블록을 쓰지 않고 생성기를 돌리지 않는다.

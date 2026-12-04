@@ -41,9 +41,17 @@
           "claude",
           "codex"
         ],
-        "interview_revision": "rc1-fixture-1"
+        "interview_revision": "rc1-fixture-1",
+        "detected": {
+          "project_kind": "new",
+          "manifests": [],
+          "languages": [],
+          "lsp": [],
+          "mcp_servers": [],
+          "databases": []
+        }
       },
-      "expected_sha256": "sha256:52aa26c380ef197266ebad62b70dc7866f5fb658cc856e114f6919e13bc5a06a",
+      "expected_sha256": "sha256:9f25dede1c794dd3e0f0419148186578e8c2a8bbc35b09f4166fe16596176f62",
       "target_binding": "<masked>",
       "action": "unchanged",
       "delta": {
@@ -52,6 +60,7 @@
         "removed": [],
         "unchanged": [
           "decisions",
+          "detected",
           "development_methods",
           "hosts",
           "interview_revision",

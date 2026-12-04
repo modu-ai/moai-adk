@@ -186,15 +186,6 @@ fn backup_of(root: &Path, rel: &str) -> Option<Vec<u8>> {
         .find_map(|e| fs::read(e.path().join(rel)).ok())
 }
 
-/// The path of the generated workflow file named `tail`, read from a plan.
-fn workflow_path(plan: &Value, tail: &str) -> String {
-    actions(plan)
-        .into_iter()
-        .map(|(p, _)| p)
-        .find(|p| p.ends_with(tail))
-        .unwrap_or_else(|| panic!("no {tail} in {plan}"))
-}
-
 /// REQ-8: a Claude Code role lands inside `agents/moai/`, with its name and tools, and nothing
 /// the plan lists carries a base agent name.
 #[test]
@@ -394,29 +385,34 @@ fn ac2_skip_conflicts_keeps_an_edited_flat_role_and_skips_its_nested_copy() {
     assert_eq!(baseline_of(root.path(), FLAT), recorded);
 }
 
-/// REQ-4 and REQ-6: with `skip-conflicts` an edited workflow file is planned `skip` while the
-/// rest of the plan is written; the edited file and its recorded baseline stay.
+/// REQ-4 and REQ-6: with `skip-conflicts` an edited project agent file is planned `skip`
+/// while the rest of the plan is written; the edited file and its recorded baseline stay.
+/// The workflow file of the first build is no longer generated (C-709), so the edited
+/// vehicle here is a recorded project agent.
 #[test]
-fn ac2_skip_conflicts_writes_the_rest_and_keeps_an_edited_workflow_file() {
+fn ac2_skip_conflicts_writes_the_rest_and_keeps_an_edited_role_file() {
     let root = project();
-    let request = build_request(&["prj-fixer"]);
+    let request = build_request(&["prj-fixer", "prj-editor"]);
     let first = ok_result(&plan(&root, &request));
-    let workflow = workflow_path(&first, "review-flow/SKILL.md");
     ok_result(&apply(&root, &first));
-    // The user edits the workflow file while an older render is what the manifest recorded.
-    set_baseline(root.path(), &workflow, &other_baseline());
+    let edited_file = ".claude/agents/moai/prj-editor.md";
+    // The user edits the agent file while an older render is what the manifest recorded.
+    set_baseline(root.path(), edited_file, &other_baseline());
     let edited = format!(
         "{}\nmine\n",
-        fs::read_to_string(root.path().join(&workflow)).unwrap()
+        fs::read_to_string(root.path().join(edited_file)).unwrap()
     );
-    fs::write(root.path().join(&workflow), &edited).unwrap();
-    let recorded = baseline_of(root.path(), &workflow);
+    fs::write(root.path().join(edited_file), &edited).unwrap();
+    let recorded = baseline_of(root.path(), edited_file);
 
-    let wider = build_request(&["prj-fixer", "prj-tester"]);
+    let wider = build_request(&["prj-fixer", "prj-editor", "prj-tester"]);
     let conflict = ok_result(&plan(&root, &wider));
-    assert_eq!(action_of(&conflict, &workflow).as_deref(), Some("conflict"));
+    assert_eq!(
+        action_of(&conflict, edited_file).as_deref(),
+        Some("conflict")
+    );
     let p = ok_result(&plan(&root, &with_skip(wider)));
-    assert_eq!(action_of(&p, &workflow).as_deref(), Some("skip"), "{p}");
+    assert_eq!(action_of(&p, edited_file).as_deref(), Some("skip"), "{p}");
     assert_eq!(
         action_of(&p, ".claude/agents/moai/prj-tester.md").as_deref(),
         Some("create"),
@@ -424,12 +420,12 @@ fn ac2_skip_conflicts_writes_the_rest_and_keeps_an_edited_workflow_file() {
     );
     ok_result(&apply(&root, &p));
     assert_eq!(
-        fs::read_to_string(root.path().join(&workflow)).unwrap(),
+        fs::read_to_string(root.path().join(edited_file)).unwrap(),
         edited
     );
     assert!(root
         .path()
         .join(".claude/agents/moai/prj-tester.md")
         .is_file());
-    assert_eq!(baseline_of(root.path(), &workflow), recorded);
+    assert_eq!(baseline_of(root.path(), edited_file), recorded);
 }

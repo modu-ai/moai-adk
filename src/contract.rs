@@ -466,7 +466,6 @@ mod tests {
             ("receipt not found", NotFound),
             ("receipt backup not found; inspect before recovering", NotFound),
             ("project profile missing", NotFound),
-            ("workflow reference directory missing; generate it first", NotFound),
             ("project directory unavailable", NotFound),
             ("project root unavailable", NotFound),
             ("package unavailable", NotFound),

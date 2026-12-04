@@ -140,7 +140,7 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The shipped texts: the skill folder, the agent files and the three instruction documents.
+/// The shipped texts: the skill folder, the agent files and `CLAUDE.md`.
 fn shipped_texts() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
@@ -159,9 +159,7 @@ fn shipped_texts() -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(&root().join("skills/moai"), &mut out);
     walk(&root().join("agents"), &mut out);
-    for rel in ["CLAUDE.md", "docs/lane-rules.md", "docs/leader-rules.md"] {
-        out.push(root().join(rel));
-    }
+    out.push(root().join("CLAUDE.md"));
     out
 }
 

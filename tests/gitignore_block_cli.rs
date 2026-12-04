@@ -716,7 +716,9 @@ fn state_paths_spelled_in_sources() -> Vec<(String, String)> {
 /// SPEC-20261127-state-kept-narrowing REQ-4, REQ-7 (AC-4): every path under `manifests/`,
 /// `workflows/` or `decisions/` that the sources spell is allowed by the rendered block, so a
 /// writer added later cannot be ignored without a failing test. A made-up writer path outside the
-/// lines is ignored, which shows the check can fail.
+/// lines is ignored, which shows the check can fail. Since the stub generation ended (C-709) no
+/// writer spells a `workflows/` path: the block keeps the narrow lines for the files old
+/// projects still hold, and the representatives here are the paths writers spell now.
 #[test]
 fn every_state_path_a_writer_spells_is_allowed_by_the_block() {
     let fx = Fx::new(None);
@@ -728,12 +730,7 @@ fn every_state_path_a_writer_spells_is_allowed_by_the_block() {
     );
     let spelled = state_paths_spelled_in_sources();
     let known = |rel: &str| spelled.iter().any(|(_, p)| p == rel);
-    for rel in [
-        "manifests/generation.json",
-        "workflows/x/SKILL.md",
-        "workflows/x/references/workflow.md",
-        "decisions/x.jsonl",
-    ] {
+    for rel in ["manifests/generation.json", "decisions/x.jsonl"] {
         assert!(known(rel), "the scan did not find {rel}: {spelled:?}");
     }
     let blocked: Vec<String> = spelled

@@ -68,8 +68,10 @@ const CANDIDATE_LIMIT: usize = 64;
 /// How `install_id` is derived; recorded in `inspect` output and docs/rust-product-path.md.
 const INSTALL_ID_DERIVATION: &str = "sha256-canonical-path-hex-v0";
 
-/// Identity fields fixed by REQ-04A-01; the schema refuses anything else on read.
-pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
+/// Identity fields fixed by REQ-04A-01; the schema refuses anything else on read. Version 2
+/// (SPEC-20261203-build-commit-metadata REQ-5) adds `build_commit`; the reader accepts
+/// versions 1 and 2 (REQ-6) and refuses every other version.
+pub const RECEIPT_SCHEMA_VERSION: u32 = 2;
 pub const PRODUCT: &str = "moai-cli";
 pub const GENERATION: &str = "rust-rc";
 
@@ -88,6 +90,12 @@ pub struct InstallReceipt {
     pub binary_path: String,
     /// `sha256:<64 lowercase hex>` of the binary bytes (lib.rs `digest` form).
     pub binary_sha256: String,
+    /// The commit this binary was built from (SPEC-20261203-build-commit-metadata REQ-5):
+    /// the same string `--version` shows — 40 lowercase hex, optionally `-dirty`. `None`
+    /// for a build that could not name one. `default` keeps version-1 receipts (written
+    /// without the field) readable (REQ-6).
+    #[serde(default)]
+    pub build_commit: Option<String>,
     pub installer_owner: InstallerOwner,
     pub protocol_version: u32,
     pub created_at: String,
@@ -169,7 +177,9 @@ fn rfc3339(s: &str) -> bool {
 
 /// Validates a receipt against REQ-04A-01; serde has already refused unknown keys.
 pub fn validate_receipt(r: &InstallReceipt) -> Result<()> {
-    if r.schema_version != RECEIPT_SCHEMA_VERSION
+    // REQ-6 (SPEC-20261203-build-commit-metadata): version 1 (written before
+    // `build_commit`) and version 2 (with it) both read; any other version refuses.
+    if (r.schema_version != 1 && r.schema_version != RECEIPT_SCHEMA_VERSION)
         || r.product != PRODUCT
         || r.generation != GENERATION
         || r.protocol_version != PROTOCOL_VERSION
@@ -177,6 +187,9 @@ pub fn validate_receipt(r: &InstallReceipt) -> Result<()> {
         || !portable_word(&r.version)
         || !valid_binary_path(&r.binary_path)
         || !valid_sha256_field(&r.binary_sha256)
+        || r.build_commit
+            .as_deref()
+            .is_some_and(|value| !crate::build_commit::well_formed(value))
         || !rfc3339(&r.created_at)
         || !rfc3339(&r.updated_at)
     {
@@ -534,6 +547,7 @@ pub fn plan_receipt(
         channel: channel_of(&version),
         binary_path: normalize_home(&canonical_home, &canonical_exe)?,
         binary_sha256: identity_digest(&canonical_exe)?,
+        build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version,
         installer_owner,
         protocol_version: PROTOCOL_VERSION,
@@ -1209,6 +1223,72 @@ pub fn inspect(home: &Path, path_env: &str, places: &CandidatePlaces) -> Result<
         },
         "writes": false,
     }))
+}
+
+#[cfg(test)]
+mod receipt_read_tests {
+    //! The receipt reader's schema gate (SPEC-20261203-build-commit-metadata AC-5, REQ-6).
+
+    use super::InstallReceipt;
+    use serde_json::json;
+
+    /// One receipt as JSON: `version` is its `schema_version`, `commit` the optional
+    /// `build_commit` field.
+    fn receipt_json(version: u32, commit: Option<&str>) -> String {
+        let commit_segment = match commit {
+            Some(value) => format!(r#","build_commit":"{value}""#),
+            None => String::new(),
+        };
+        format!(
+            r#"{{"schema_version":{version}{commit_segment},"product":"moai-cli","generation":"rust-rc","channel":"rc","version":"2026.11.0-rc.1","binary_path":"~/.moai/bin/moai","binary_sha256":"sha256:{}","installer_owner":"unknown","protocol_version":1,"created_at":"2026-11-08T10:00:00Z","updated_at":"2026-11-08T10:00:00Z"}}"#,
+            "a".repeat(64)
+        )
+    }
+
+    /// AC-5 (REQ-6): a version-1 receipt (written before `build_commit` existed) reads; a
+    /// version-2 receipt with a valid commit reads and carries the field; a version the
+    /// reader does not know, and an unknown field, are still refused.
+    #[test]
+    fn a_version_2_receipt_with_the_commit_field_reads_and_a_version_1_receipt_still_reads() {
+        let v1: InstallReceipt =
+            serde_json::from_str(&receipt_json(1, None)).expect("a version-1 receipt reads");
+        assert!(super::validate_receipt(&v1).is_ok(), "version 1 validates");
+        assert_eq!(
+            serde_json::to_value(&v1).unwrap()["build_commit"],
+            json!(null),
+            "the field is absent on a version-1 receipt"
+        );
+
+        let commit = "785c4e29cc5f107d739c523fc9b74d428667b004";
+        let v2: InstallReceipt = serde_json::from_str(&receipt_json(2, Some(commit)))
+            .expect("a version-2 receipt with the commit reads");
+        assert_eq!(
+            serde_json::to_value(&v2).unwrap()["build_commit"],
+            json!(commit),
+            "the field round-trips"
+        );
+
+        let unknown_version: InstallReceipt =
+            serde_json::from_str(&receipt_json(3, Some(commit))).unwrap();
+        assert!(
+            super::validate_receipt(&unknown_version).is_err(),
+            "a version the reader does not know is refused"
+        );
+        let mut unknown_field =
+            serde_json::from_str::<serde_json::Value>(&receipt_json(2, Some(commit))).unwrap();
+        unknown_field["skill_pack"] = json!("x");
+        assert!(
+            serde_json::from_value::<InstallReceipt>(unknown_field).is_err(),
+            "an unknown field is still refused"
+        );
+
+        let malformed: InstallReceipt =
+            serde_json::from_str(&receipt_json(2, Some("not-a-commit-shape"))).unwrap();
+        assert!(
+            super::validate_receipt(&malformed).is_err(),
+            "a malformed build_commit value is refused"
+        );
+    }
 }
 
 #[cfg(test)]

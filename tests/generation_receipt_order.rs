@@ -31,16 +31,20 @@ fn generation_project() -> TempDir {
     root
 }
 
-fn request(language: &str) -> Value {
+fn request(language: &str, roles: &[Value]) -> Value {
     json!({
         "protocol_version": 1,
         "language": language,
         "workflow_reference": "skills/moai/workflows/",
         "local_file": "tracked",
         "workflow_id": "review-flow",
-        "native_roles": [],
+        "native_roles": roles,
         "skill_projections": []
     })
+}
+
+fn role(role_id: &str) -> Value {
+    json!({"role_id": role_id, "host": "claude", "purpose": "Runs the tests"})
 }
 
 fn cli(args: &[&str], input: &Value) -> std::process::Output {
@@ -62,10 +66,10 @@ fn cli(args: &[&str], input: &Value) -> std::process::Output {
     child.wait_with_output().unwrap()
 }
 
-fn plan(root: &TempDir, language: &str) -> Value {
+fn plan(root: &TempDir, language: &str, roles: &[Value]) -> Value {
     let out = cli(
         &["generation-plan", root.path().to_str().unwrap()],
-        &request(language),
+        &request(language, roles),
     );
     assert!(
         out.status.success(),
@@ -116,11 +120,13 @@ fn generation_receipts(root: &TempDir) -> Vec<(String, Vec<String>)> {
 }
 
 /// AC-1 path 2: the manifest publish fails after the generation files landed. The
-/// generation receipt of that run must not say `complete`.
+/// generation receipt of that run must not say `complete`. The generation portion
+/// here is a project agent file: the workflow files of the first build are no longer
+/// generated (C-709), and an added agent is what lands before the manifest publish.
 #[test]
 fn manifest_publish_failure_leaves_generation_receipt_partial() {
     let root = generation_project();
-    let out = apply(&root, &plan(&root, "en"));
+    let out = apply(&root, &plan(&root, "en", &[role("prj-test-runner")]));
     assert!(
         out.status.success(),
         "{}",
@@ -135,9 +141,13 @@ fn manifest_publish_failure_leaves_generation_receipt_partial() {
         "the first, successful apply is complete"
     );
 
-    // en -> ko: the workflow files merge (generation portion) and the manifest
-    // changes; the manifest directory refuses the staged temp file.
-    let second = plan(&root, "ko");
+    // en -> ko: the added project agent is a create (generation portion) and the
+    // manifest changes; the manifest directory refuses the staged temp file.
+    let second = plan(
+        &root,
+        "ko",
+        &[role("prj-test-runner"), role("prj-lint-runner")],
+    );
     let dir = root.path().join(MANIFEST_DIR);
     let original = fs::metadata(&dir).unwrap().permissions();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
@@ -173,7 +183,7 @@ fn manifest_publish_failure_leaves_generation_receipt_partial() {
         receipts.iter().any(|(s, published)| s == "partial"
             && published
                 .iter()
-                .any(|p| p.starts_with(".moai-cli/workflows/review-flow/"))),
+                .any(|p| p.starts_with(".claude/agents/moai/"))),
         "the failed run's receipt reads partial and lists the files it published: {receipts:?}"
     );
 }
