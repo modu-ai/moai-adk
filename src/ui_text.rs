@@ -212,11 +212,19 @@ pub enum Msg {
     /// The `star-ask` line: one polite ask for a star, with the repository
     /// link in the text (SPEC-20261122-star-and-reports).
     StarAskLine,
+    /// `update` progress (SPEC-20261204-update-progress-tidy REQ-1): the line before the
+    /// preview computation begins, then one per stage as it begins.
+    UpdateChecking,
+    UpdatePackage,
+    UpdateLayer,
+    UpdateHooks,
+    UpdateGitHooks,
+    UpdateTidyScan,
 }
 
 impl Msg {
     /// Every variant, for the tests that walk the table.
-    pub const ALL: [Msg; 50] = [
+    pub const ALL: [Msg; 56] = [
         Msg::WordOk,
         Msg::WordWarning,
         Msg::WordError,
@@ -267,6 +275,12 @@ impl Msg {
         Msg::CodexRemoved,
         Msg::OmpRemoved,
         Msg::StarAskLine,
+        Msg::UpdateChecking,
+        Msg::UpdatePackage,
+        Msg::UpdateLayer,
+        Msg::UpdateHooks,
+        Msg::UpdateGitHooks,
+        Msg::UpdateTidyScan,
     ];
 }
 
@@ -406,6 +420,18 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (StarAskLine, Ko) => {
             "별은 이 프로젝트에 실제 힘이 돼요 — 도움이 되셨다면 https://github.com/modu-ai/moai-adk"
         }
+        (UpdateChecking, En) => "checking for updates…",
+        (UpdateChecking, Ko) => "확인하는 중…",
+        (UpdatePackage, En) => "checking the staged package",
+        (UpdatePackage, Ko) => "패키지 확인하는 중",
+        (UpdateLayer, En) => "planning skills, agents and rules",
+        (UpdateLayer, Ko) => "스킬·에이전트·규칙 계획하는 중",
+        (UpdateHooks, En) => "planning the project hooks",
+        (UpdateHooks, Ko) => "hooks 계획하는 중",
+        (UpdateGitHooks, En) => "planning the git hooks",
+        (UpdateGitHooks, Ko) => "git hooks 계획하는 중",
+        (UpdateTidyScan, En) => "scanning the state folder (tidy)",
+        (UpdateTidyScan, Ko) => "tidy 상태 폴더 훑는 중",
     }
 }
 

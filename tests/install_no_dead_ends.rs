@@ -94,22 +94,6 @@ fn envelope(out: &Output) -> Value {
     })
 }
 
-/// The plan digest exactly as the installer reads it: the `confirm_with` sentence is the one
-/// documented non-interactive handle on the plan (install/install.sh parses the same field).
-fn digest_of(out: &Output) -> String {
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let prefix = "\"confirm_with\":\"moai update --confirm sha256:";
-    let start = text
-        .find(prefix)
-        .unwrap_or_else(|| panic!("confirm_with names the digest: {text}"));
-    let hex: String = text[start + prefix.len()..].chars().take(64).collect();
-    assert!(
-        hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()),
-        "digest is 64 hex digits, got: {hex}"
-    );
-    format!("sha256:{hex}")
-}
-
 fn claude_host(result: &Value) -> Value {
     result["plan"]["hosts"]
         .as_array()
@@ -169,7 +153,15 @@ fn update_apply_without_backup_flag_leaves_foreign_folder_untouched() {
     let before = fs::read(&foreign).unwrap();
 
     let preview = run(&exe, &f.home, &["update"]);
-    let digest = digest_of(&preview);
+    // The blocked host leaves this preview with nothing to apply, so it names no
+    // `confirm_with` (SPEC-20261204-update-progress-tidy REQ-6): the digest comes from the
+    // result's `plan_digest`, the same value `confirm_with` spells when there is something
+    // to apply. The installer itself never parses this case — it reports up to date first.
+    let digest = envelope(&preview)["result"]["plan_digest"]
+        .as_str()
+        .expect("plan_digest of a nothing-to-apply preview")
+        .to_string();
+    assert!(digest.starts_with("sha256:"), "{digest}");
 
     let apply = run(&exe, &f.home, &["update", "--confirm", &digest]);
     let v = envelope(&apply);

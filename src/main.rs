@@ -1483,7 +1483,9 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
 /// the remaining operations keep the classified `String` fallback.
 /// Commands that may run longer than two seconds and print static progress lines on a stderr
 /// terminal (#2806, design #2799 D2 §5). The `wait`, `gate-loop`, `gate-check` and
-/// `labels-check` operations install the same sink in their own files.
+/// `labels-check` operations install the same sink in their own files. `update` runs one too
+/// (SPEC-20261204-update-progress-tidy REQ-1): a preview takes about half a minute and said
+/// nothing until it ended.
 fn shows_progress(command: &Command) -> bool {
     matches!(
         command,
@@ -1494,6 +1496,7 @@ fn shows_progress(command: &Command) -> bool {
             | Command::LaneStatus { .. }
             | Command::FlowWipCheck { .. }
             | Command::DispatchCheck
+            | Command::Update { .. }
     )
 }
 

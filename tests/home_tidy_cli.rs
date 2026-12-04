@@ -475,14 +475,20 @@ fn inventory_a_link_below_a_top_level_folder_is_never_followed() {
         moai,
     };
     let inv = inventory(&fx, &[]);
-    for (name, bytes) in [("reports", 100), ("releases", 200)] {
-        let e = entry(&inv, name);
-        assert_eq!(
-            e["bytes"], bytes,
-            "{name} counted what a link points to: {e}"
-        );
-        assert_eq!(e["files"], 1, "{name} counted a file behind a link: {e}");
-    }
+    // `reports` is a candidate kind, walked in full: the links beside the report are never
+    // followed, so only the report's own bytes and file are counted.
+    let e = entry(&inv, "reports");
+    assert_eq!(
+        e["bytes"], 100,
+        "reports counted what a link points to: {e}"
+    );
+    assert_eq!(e["files"], 1, "reports counted a file behind a link: {e}");
+    // `releases` is a non-candidate entry, visited at its top level only
+    // (SPEC-20261204-update-progress-tidy REQ-3): nothing below the top level is read at
+    // all, so the link and the folder behind it add neither bytes nor files.
+    let e = entry(&inv, "releases");
+    assert_eq!(e["bytes"], 0, "releases counted below its top level: {e}");
+    assert_eq!(e["files"], 0, "releases counted a file behind a link: {e}");
     // The kind row counts the one report that is a file, not the links beside it.
     assert_eq!(kind(&inv, "reports").unwrap()["count"], 1, "{inv}");
     assert_eq!(kind(&inv, "reports").unwrap()["bytes"], 100, "{inv}");
@@ -571,11 +577,18 @@ fn kinds_a_kind_whose_folder_is_absent_has_no_row() {
 #[test]
 fn threshold_values_override_the_defaults_for_each_kind_and_may_be_fractions() {
     let fx = fixture();
+    // REQ-3: worktrees and build are visited at their top level only, so their measurable
+    // items here are their direct files (a worktree folder at depth 1 is not a worktrees
+    // item; a build folder's direct file is).
+    put(&fx.moai.join("worktrees/direct.rs"), 300);
+    put(&fx.moai.join("build/top.o"), 200);
     let inv = inventory(
         &fx,
         &[
             "--threshold",
             "reports.max_mib=0.001",
+            "--threshold",
+            "reports.max_files=2",
             "--threshold",
             "worktrees.max_count=0",
             "--threshold",
@@ -588,11 +601,14 @@ fn threshold_values_override_the_defaults_for_each_kind_and_may_be_fractions() {
             "logs.file_mib=0.001",
         ],
     );
-    // 4096 bytes is over 0.001 MiB (1048.576 bytes).
-    assert_eq!(
-        kind(&inv, "reports").unwrap()["passed"],
-        serde_json::json!(["max_mib"])
-    );
+    // 4096 bytes is over 0.001 MiB (1048.576 bytes) and 3 files are over max_files 2.
+    let reports = kind(&inv, "reports").unwrap()["passed"].clone();
+    for f in ["max_mib", "max_files"] {
+        assert!(
+            reports.as_array().unwrap().iter().any(|p| p == f),
+            "reports: {reports}"
+        );
+    }
     for (k, f) in [
         ("worktrees", "max_count"),
         ("build", "max_gib"),
@@ -740,6 +756,12 @@ fn plan_under_every_threshold_offers_nothing_from_that_kind() {
 #[test]
 fn plan_worktrees_build_evidence_and_receipts_wait_for_proof() {
     let fx = fixture();
+    // REQ-3 (SPEC-20261204-update-progress-tidy): worktrees and build are visited at their
+    // top level only, so their item rows are their direct entries — a worktree folder at
+    // depth 1 is not a worktrees item under its Depth(2) mode, a build folder's direct file
+    // is. Nothing of either kind may be offered, whatever its depth.
+    put(&fx.moai.join("worktrees/w0.rs"), 100);
+    put(&fx.moai.join("build/top.o"), 200);
     let p = plan(
         &fx,
         &[
@@ -754,14 +776,30 @@ fn plan_worktrees_build_evidence_and_receipts_wait_for_proof() {
         ],
     );
     for path in [
-        "worktrees/projA/w1",
-        "build/b1",
+        "worktrees/w0.rs",
+        "build/top.o",
         "evidence/ev1",
         "receipts/r1",
     ] {
         let i = item(&p, path);
         assert_eq!(i["action"], "keep", "{path}: {i}");
         assert!(text(&i["reason"]).contains("proof_pending"), "{path}: {i}");
+    }
+    // The direct build folder at depth 1 is an item too, and it waits for proof.
+    let b1 = item(&p, "build/b1");
+    assert_eq!(b1["action"], "keep", "{b1}");
+    assert!(text(&b1["reason"]).contains("proof_pending"), "{b1}");
+    // No item row reaches below a top-level entry of these kinds, and every row they do
+    // have is a keep.
+    for i in p["items"].as_array().unwrap() {
+        let path = text(&i["path"]);
+        assert!(
+            !path.starts_with("worktrees/projA/") && !path.starts_with("build/b1/"),
+            "an item below the top level: {i}"
+        );
+        if text(&i["kind"]) == "worktrees" || text(&i["kind"]) == "build" {
+            assert_eq!(i["action"], "keep", "{i}");
+        }
     }
     for k in ["worktrees", "build", "evidence", "receipts"] {
         assert!(
@@ -818,8 +856,11 @@ fn retired_tool_home() -> Fx {
     }
 }
 
+// SPEC-20261204-update-progress-tidy REQ-3: a non-candidate entry is visited at its top
+// level only, so a part it cannot read is one the walk cannot list — the folder itself. The
+// safety direction is unchanged: what could not be read in full is kept, never archived.
 #[test]
-fn plan_a_retired_tool_folder_with_an_unreadable_part_is_kept_not_archived() {
+fn plan_a_retired_tool_folder_that_cannot_be_listed_is_kept_not_archived() {
     let fx = retired_tool_home();
     // The whole folder looks old and readable until the walk meets the one part it cannot list.
     let whole = plan(&fx, &[]);
@@ -828,8 +869,7 @@ fn plan_a_retired_tool_folder_with_an_unreadable_part_is_kept_not_archived() {
         "archive",
         "control: {whole}"
     );
-    put(&fx.moai.join("cache/v1/locked/f"), 5);
-    let locked = fx.moai.join("cache/v1/locked");
+    let locked = fx.moai.join("cache");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let _unlock = Unlock(locked);
     let p = plan(&fx, &[]);
@@ -850,11 +890,14 @@ fn plan_a_retired_tool_folder_with_an_unreadable_part_is_kept_not_archived() {
     );
 }
 
+// SPEC-20261204-update-progress-tidy REQ-3: a non-candidate entry is visited at its top
+// level only, so the entry limit it can hit is one of direct entries. The safety direction
+// is unchanged: a retired-tool folder the walk only partly counted is kept, never archived.
 #[test]
 fn plan_a_retired_tool_folder_over_the_entry_limit_is_kept_not_archived() {
     let fx = retired_tool_home();
     for n in 0..12 {
-        put(&fx.moai.join(format!("cache/v1/f{n}")), 10);
+        put(&fx.moai.join(format!("cache/f{n}")), 10);
     }
     age_tree(&fx.moai.join("cache"), 400);
     let whole = plan(&fx, &[]);
@@ -2388,18 +2431,48 @@ fn update_preview_shows_the_candidate_the_digest_and_the_command_form_and_writes
     assert_eq!(whole(&up.home), before, "a preview writes nothing");
     let tidy = tidy_key(&p);
     assert_eq!(tidy["digest"], plan["digest"], "{tidy}");
+    // SPEC-20261204-update-progress-tidy REQ-5: the archive and delete candidates stay
+    // whole, one row each; the kept items of the plan are summarized per folder, one row
+    // with the folder's count and bytes.
     let planned = plan["items"].as_array().unwrap();
-    assert_eq!(
-        tidy["items"].as_array().map(Vec::len),
-        Some(planned.len()),
-        "every item of the plan, the kept ones too: {tidy}"
-    );
-    for want in planned {
+    let candidates = planned.iter().filter(|i| i["action"] != "keep");
+    for want in candidates {
         let got = item(tidy, text(&want["path"]));
         for field in ["path", "action", "rule", "reason", "bytes", "newest"] {
             assert_eq!(got[field], want[field], "{field}: {got}");
         }
     }
+    let kept: Vec<&Value> = planned.iter().filter(|i| i["action"] == "keep").collect();
+    let summaries: Vec<&Value> = tidy["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["action"] == "keep")
+        .collect();
+    assert!(
+        !summaries.is_empty(),
+        "the kept items of the plan are summarized rows: {tidy}"
+    );
+    let counted: u64 = summaries
+        .iter()
+        .map(|s| s["count"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(
+        counted as usize,
+        kept.len(),
+        "the rows count every kept item of the plan: {tidy}"
+    );
+    let bytes: u64 = summaries
+        .iter()
+        .map(|s| s["bytes"].as_u64().unwrap_or(0))
+        .sum();
+    let planned_bytes: u64 = kept.iter().map(|i| i["bytes"].as_u64().unwrap_or(0)).sum();
+    assert_eq!(
+        bytes, planned_bytes,
+        "the rows add up the kept bytes: {tidy}"
+    );
+    // A complete scan is no partial one.
+    assert_eq!(tidy["partial"], serde_json::json!(false), "{tidy}");
     for path in ["cache", "run"] {
         assert!(item(tidy, path)["held"].is_null(), "{path}: {tidy}");
     }
@@ -2491,11 +2564,12 @@ fn update_refuse_a_kept_pick() {
     let up = ready();
     // Old enough not to be held, so only the keep rule can refuse it.
     age_tree(&up.moai.join("backups"), 3);
-    assert_eq!(item(&default_plan(&up), "backups")["action"], "keep");
-    let p = preview(&up);
-    let kept = item(tidy_key(&p), "backups");
+    // The kept path comes from the plan: the preview's tidy key summarizes the kept items
+    // per folder (SPEC-20261204-update-progress-tidy REQ-5), so it no longer lists the path
+    // itself.
+    let plan = default_plan(&up);
+    let kept = item(&plan, "backups");
     assert_eq!(kept["action"], "keep", "{kept}");
-    assert!(kept["held"].is_null(), "{kept}");
     let digest = default_digest(&up);
     pick_refused(
         &up,
