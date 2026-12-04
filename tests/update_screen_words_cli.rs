@@ -79,7 +79,8 @@ fn a_stale_link_version_is_named_as_the_link_not_installed() {
 /// SPEC-20261202-update-install-inspect-output AC-2 (REQ-3, REQ-10): when a linked profile pick
 /// clones the default row's file plan and that plan is a conflict, the routing row shows one
 /// conflict part per real file — the file appears once — with the file's home-folded path and
-/// the `--confirm-conflict-replace` hint, and no raw HOME path.
+/// the way to resolve it, and no raw HOME path. The routing host carries no conflict-replace
+/// flag today, so the row names the manual guidance (SPEC-20261203-update-screen-cleanup D-5).
 #[test]
 fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
     let file = "/home/u/.claude/rules/moai.md";
@@ -117,10 +118,11 @@ fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
             .unwrap_or_else(|| panic!("{lang:?}: no routing line: {q}"));
         assert_eq!(line.matches("moai.md").count(), 1, "{lang:?}: {line}");
         assert!(line.contains("~/.claude/rules/moai.md"), "{lang:?}: {line}");
-        assert!(
-            line.contains("--confirm-conflict-replace"),
-            "{lang:?}: {line}"
-        );
+        let guidance = match lang {
+            Lang::En => "to resolve, compare yours with the new file and keep one",
+            Lang::Ko => "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요",
+        };
+        assert!(line.contains(guidance), "{lang:?}: {line}");
         assert!(!line.contains("/home/u/"), "{lang:?}: {line}");
     }
 }
