@@ -901,7 +901,7 @@ fn follow_state_dir(root: &Path, recorded: &str) -> String {
 
 /// The generation request rebuilt from the profile and the manifest's record (#2936 S1).
 /// `Err` is a question for the user (the step reads `needs_decision`).
-fn generation_request(
+pub(crate) fn generation_request(
     root: &Path,
     profile: &Profile,
     manifest: &Value,
@@ -970,7 +970,7 @@ fn read_generation_manifest(root: &Path) -> Result<Value> {
 /// from the stored state would drop them (a project skill plans `remove`), so the user decides
 /// instead. A manifest that holds a `generation_request` (written by `generation-apply`) records
 /// the request, so nothing is unrebuildable and the request is rebuilt from the record.
-fn unrebuildable_paths(manifest: &Value) -> Vec<&str> {
+pub(crate) fn unrebuildable_paths(manifest: &Value) -> Vec<&str> {
     if manifest.get(generation::RECORD_KEY).is_some() {
         return Vec::new();
     }

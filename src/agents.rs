@@ -1880,7 +1880,7 @@ fn carried(
 
 /// The build an apply records in `generator_version` (SPEC-20261201-harness-behind-notice):
 /// the running build, unless the manifest already records a newer one.
-fn recorded_build(previous: Option<String>) -> String {
+pub(crate) fn recorded_build(previous: Option<String>) -> String {
     previous
         .filter(|p| crate::headver::is_newer(p, crate::BUILD_VERSION))
         .unwrap_or_else(|| crate::BUILD_VERSION.into())

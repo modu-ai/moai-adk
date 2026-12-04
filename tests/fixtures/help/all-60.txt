@@ -20,6 +20,9 @@ Project
   project-update-decline           Decline a choice step of
                                    the project update, or
                                    ask again
+  project-update-keep              Keep the project files of
+                                   a held generation step
+                                   and clear the update mark
   project-update-leftovers-apply   Archive leftovers of an
                                    earlier generation into a
                                    backup
