@@ -1,7 +1,8 @@
 //! SPEC-20261122-statusline-flow, the part of the flow line only the real binary can show: what
 //! each line of the output is for, which stage item holds the session's own card, and the one
 //! space after every icon. The line draws no own-card piece and the update mark is
-//! `(🙏 update)` (SPEC-20261202-flow-icons REQ-9 and REQ-11).
+//! `(🙏 /moai update)` (SPEC-20261202-flow-icons REQ-9 and REQ-11; the command the mark names,
+//! SPEC-20261204-auto-install-update REQ-4).
 //!
 //! Every case runs the real binary through `TempHome` against a ledger built in that HOME and a
 //! real linked worktree made with `git worktree add`. The read is local and read-only: the HOME
@@ -377,10 +378,12 @@ fn icon_spacing_in_the_real_output() {
 }
 
 // ---- the update mark (SPEC-20261201-statusline-update-mark, reshaped by
-// SPEC-20261202-flow-icons REQ-11) ----
+// SPEC-20261202-flow-icons REQ-11; the mark names the command that applies the update,
+// SPEC-20261204-auto-install-update REQ-4) ----
 
-/// What follows the build when the project's apply record is older than that build.
-const MARK: &str = "(🙏 update)";
+/// What follows the build when the project's apply record is older than that build, and
+/// while a version the background check installed waits to be applied.
+const MARK: &str = "(🙏 /moai update)";
 
 /// A build number older than every build this test runs as.
 const OLDER_BUILD: &str = "1.2601.0";
