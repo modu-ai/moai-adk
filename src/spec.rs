@@ -219,10 +219,12 @@ pub fn parse_gears(id: &str, text: &str) -> std::result::Result<Requirement, Syn
     let (mut where_, mut while_, mut when) = (Vec::new(), Vec::new(), None::<String>);
     let mut kinds: Vec<String> = Vec::new();
     let order = |k: &str| ["where", "while", "when"].iter().position(|x| *x == k);
-    // A prefix whose every comma segment is keyword-less is one plain subject: a noun list
-    // inside the subject is not a clause split (C-718's reported false positive). With a
-    // keyword somewhere in the prefix, the keyword-less segments keep today's rules — they
-    // continue the clause before them, and one before any clause is refused as before.
+    // A prefix whose every comma segment is keyword-less is read as one plain subject: no
+    // clause loop runs (C-718's reported comma-list false positive), the subject field keeps
+    // only the final segment, and the full prefix text survives verbatim in the requirement's
+    // text. With a keyword somewhere in the prefix, the keyword-less segments keep today's
+    // rules — they continue the clause before them, and one before any clause is refused as
+    // before.
     let any_clause = segments
         .iter()
         .any(|(_, seg)| keyword(seg.trim()).is_some());

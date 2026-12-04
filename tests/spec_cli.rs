@@ -1038,8 +1038,8 @@ fn append_interview(md: &str, body: &str) -> String {
     format!("{md}\n## Interview\n\n{body}\n")
 }
 
-/// C-718 재현 REQ: 주어 안의 쉼표 나열이 절 구분으로 읽혀 req_gears 오탐이 났던 문장
-/// (leader-fortune-factory 보고)이 지금은 통과해요.
+/// The C-718 repro REQ: a comma list inside the subject that req_gears used to read as a
+/// clause split (the leader-fortune-factory report) now passes.
 #[test]
 fn a_comma_list_subject_in_a_korean_requirement_passes() {
     let home = TempHome::new();
@@ -1054,8 +1054,8 @@ fn a_comma_list_subject_in_a_korean_requirement_passes() {
     assert_eq!(v["result"]["errors"], 0, "{v}");
 }
 
-/// 진짜 다중 동작(shall 둘)은 여전히 거절돼요 — 쉼표 오탐 수리가 게이트를 약하게 하지 않았다는
-/// 것의 고정이에요.
+/// A true multi-action requirement (two `shall`s) is still refused — the pin that the
+/// comma-list repair does not weaken the gate.
 #[test]
 fn a_true_multi_action_requirement_is_still_refused() {
     let home = TempHome::new();
@@ -1071,7 +1071,8 @@ fn a_true_multi_action_requirement_is_still_refused() {
     assert!(m.contains("req_gears"), "{m}");
 }
 
-/// interview_entry 안내와 internal/sdd 가 실제로 받는 화살표 한 줄 형태를 이름하는지 고정해요.
+/// The interview_entry hint and internal/sdd name the one-line arrow form the gate actually
+/// accepts.
 #[test]
 fn the_interview_hint_names_the_accepted_arrow_form() {
     let home = TempHome::new();
