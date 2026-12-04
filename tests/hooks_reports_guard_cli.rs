@@ -1531,13 +1531,128 @@ fn text_the_shell_may_run_is_judged() {
 /// How many words that start with `#` the cost cases put behind a command.
 const MANY_HASH_WORDS: usize = 600;
 
-/// What one preflight of such a line may take, in wall time.
-const HASH_WORDS_LIMIT: Duration = Duration::from_secs(5);
+/// How many hash words the reference judgment carries: the same preflight and reading path at
+/// a tiny size, measured in this process right before the judged run (C-737).
+const REFERENCE_HASH_WORDS: usize = 3;
 
-/// `head` followed by [`MANY_HASH_WORDS`] quoted `#` words, each of which may start a comment in
-/// a script a shell reads, so each adds a reading of the arguments.
+/// The absolute ceiling for one preflight of a many-hash-word line: well over the worst run
+/// measured under heavy machine load (9.0 s at a 1-minute load of 173, 2026-12-04), so only a
+/// real slowdown trips it — a startup-cost regression included, which the relative judgment
+/// below cannot see because it slows the reference just the same (C-737).
+const HASH_WORDS_CEILING: Duration = Duration::from_secs(20);
+
+/// How many times the reference judgment a judged run may take. Reference and judged run slow
+/// down together under machine load, so the multiple stays stable where the old fixed 5 s
+/// budget failed; an input-dependent regression breaks it. Calibrated on 2026-12-04 (the
+/// READY note carries the numbers): the clean-tree ratio measured 4.0 and 3.5 in two machine
+/// states; a 10x-queries uniform mutant kept the ratio at 4.2 (it is the ceiling's catch);
+/// an input-dependent mutant that re-reads the line per quoted chunk moved the ratio to 16.0
+/// and must fail.
+const HASH_WORDS_MULTIPLE: u32 = 12;
+
+/// `head` followed by `words` quoted `#` words, each of which may start a comment in a script
+/// a shell reads, so each adds a reading of the arguments.
+fn with_hash_words(head: &str, words: usize) -> String {
+    format!("{head}{}", " '#'".repeat(words))
+}
+
+/// [`with_hash_words`] at the cost size.
 fn with_many_hash_words(head: &str) -> String {
-    format!("{head}{}", " '#'".repeat(MANY_HASH_WORDS))
+    with_hash_words(head, MANY_HASH_WORDS)
+}
+
+/// Times one preflight of `command` in `cwd`.
+fn timed_preflight(fx: &Fixture, cwd: &Path, command: &str) -> (Duration, Option<String>) {
+    let started = Instant::now();
+    let answer = fx.preflight(cwd, command);
+    (started.elapsed(), answer)
+}
+
+/// The reference judgment: the slowest of three preflights of the tiny reference line in the
+/// same process. The slowest of the three keeps a scheduling jitter from shrinking the
+/// reference and turning the relative judgment into a false pass.
+fn reference_judgment(fx: &Fixture, cwd: &Path, head: &str) -> Duration {
+    let line = with_hash_words(head, REFERENCE_HASH_WORDS);
+    let mut worst = Duration::ZERO;
+    for _ in 0..3 {
+        let (took, answer) = timed_preflight(fx, cwd, &line);
+        assert_eq!(answer, None, "the reference line passes");
+        if took > worst {
+            worst = took;
+        }
+    }
+    worst
+}
+
+/// The budget judgment: the generous absolute ceiling first, then the in-process multiple of
+/// the reference. Both measured values go into the failure message (C-737).
+fn assert_within_budget(judged: Duration, reference: Duration, what: &str) {
+    let ratio = judged.as_secs_f64() / reference.as_secs_f64().max(1e-6);
+    assert!(
+        judged <= HASH_WORDS_CEILING,
+        "{what}: {judged:?} is over the absolute ceiling {HASH_WORDS_CEILING:?}"
+    );
+    assert!(
+        ratio <= f64::from(HASH_WORDS_MULTIPLE),
+        "{what}: {judged:?} is {ratio:.1}x the reference {reference:?}, over the {}x budget",
+        HASH_WORDS_MULTIPLE
+    );
+}
+
+/// TEMPORARY C-737 sampling probe — deleted before any commit. Runs one judged preflight,
+/// samples the hook child from inside the test, and prints the hot frames so the word-cost
+/// site is named from measurement.
+#[test]
+fn budget_sample_probe_prints_only() {
+    let fx = Fixture::new();
+    let clean = fx.repo("probe", "main");
+    let line = with_many_hash_words("git commit -m x");
+    let input = serde_json::json!({"session_id": "s", "hook_event_name": "PreToolUse",
+        "tool_name": "Bash", "tool_use_id": "t1",
+        "tool_input": {"command": line}, "cwd": clean})
+    .to_string();
+    let mut hook = fx.home.command(&[
+        "hook-dispatch",
+        "--host",
+        "claude",
+        "--event",
+        "tool-preflight",
+    ]);
+    let mut child = fx
+        .isolate(&mut hook)
+        .current_dir(&clean)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    common::feed_stdin(&mut child, input.as_bytes());
+    let report = std::env::temp_dir().join("c737-sample.txt");
+    let _ = std::process::Command::new("sample")
+        .arg(pid.to_string())
+        .arg("3")
+        .arg("-file")
+        .arg(&report)
+        .status();
+    let out = child.wait_with_output().unwrap();
+    eprintln!(
+        "PROBE child exit {:?} stdout {}b stderr {}",
+        out.status,
+        out.stdout.len(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if let Ok(text) = std::fs::read_to_string(&report) {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            if l.contains("Call graph") {
+                for l in &lines[i..(i + 40).min(lines.len())] {
+                    eprintln!("PROBE {l}");
+                }
+                break;
+            }
+        }
+    }
 }
 
 #[test]
@@ -1545,13 +1660,15 @@ fn many_hash_words_are_judged_within_a_limit() {
     let fx = Fixture::new();
     let line = with_many_hash_words("git commit -m x");
 
-    // A clean folder: nothing to refuse, and the answer comes in time.
+    // The reference judgment is measured in this process first: the same preflight on a
+    // three-hash-word line (C-737).
     let clean = fx.repo("clean", "main");
-    let started = Instant::now();
-    let answer = fx.preflight(&clean, &line);
-    let took = started.elapsed();
+    let reference = reference_judgment(&fx, &clean, "git commit -m x");
+
+    // A clean folder: nothing to refuse, and the answer comes in time.
+    let (took, answer) = timed_preflight(&fx, &clean, &line);
     assert_eq!(answer, None, "a clean folder passes");
-    assert!(took < HASH_WORDS_LIMIT, "clean folder: {took:?}");
+    assert_within_budget(took, reference, "clean folder");
 
     // A staged report: refused, and in time.
     let staged = fx.repo("staged", "main");
@@ -1559,7 +1676,7 @@ fn many_hash_words_are_judged_within_a_limit() {
     let started = Instant::now();
     let reason = fx.refused(&staged, &line);
     let took = started.elapsed();
-    assert!(took < HASH_WORDS_LIMIT, "staged report: {took:?}");
+    assert_within_budget(took, reference, "staged report");
     assert_reports_sentence(&reason);
 }
 
@@ -1576,10 +1693,11 @@ fn a_line_cut_off_by_the_cap_is_judged_forced_on_the_session_folder() {
     write(&ignored, &report(), "ignored\n");
     // Nothing is staged or changed, and the report is ignored: a plain commit takes none.
     fx.allowed(&ignored, "git commit -m x");
+    let reference = reference_judgment(&fx, &ignored, "git commit -m x");
     let started = Instant::now();
     fx.refused(&ignored, &line);
     let took = started.elapsed();
-    assert!(took < HASH_WORDS_LIMIT, "ignored report: {took:?}");
+    assert_within_budget(took, reference, "ignored report");
 }
 
 #[test]
@@ -1587,11 +1705,12 @@ fn many_hash_words_keep_the_force_push_answer() {
     let fx = Fixture::new();
     let clean = fx.repo("clean", "main");
     let line = with_many_hash_words("git push --force origin feature/x && git commit -m x");
+    let reference = reference_judgment(&fx, &clean, "git commit -m x");
     for (mode, decision) in [(None, "ask"), (Some("bypassPermissions"), "deny")] {
         let started = Instant::now();
         let (answer, reason) = fx.decision(&clean, &line, mode);
         let took = started.elapsed();
-        assert!(took < HASH_WORDS_LIMIT, "{mode:?}: {took:?}");
+        assert_within_budget(took, reference, &format!("{mode:?}"));
         assert_eq!(answer, decision, "{mode:?}: {reason}");
         assert!(reason.contains("force push"), "{mode:?}: {reason}");
     }
