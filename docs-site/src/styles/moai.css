@@ -27,9 +27,12 @@
 /*
  * The site title (user review, C-686 item 19): the top-left brand reads 🗿 + a bold
  * MoAI-ADK. The emoji comes with the title string in the config; the weight is set here.
+ * The title link loses Starlight's default no-underline rule when the component is
+ * overridden, so the rule is restated here.
  */
 .site-title {
 	font-weight: 700;
+	text-decoration: none;
 }
 
 html[lang='ja'] {
@@ -172,10 +175,12 @@ html[lang='zh-CN'] {
 	color: var(--sl-color-gray-3);
 	text-decoration: none;
 	white-space: nowrap;
+	margin-inline-start: 0.4rem;
 }
 
 a.moai-site-version:hover {
 	color: var(--sl-color-gray-2);
+	text-decoration: underline;
 }
 
 @media (max-width: 30rem) {
@@ -195,6 +200,7 @@ a.moai-site-version:hover {
 
 .social-icons a.moai-star-count:hover {
 	color: var(--sl-color-white);
+	text-decoration: underline;
 }
 
 /*
