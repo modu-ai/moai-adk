@@ -565,7 +565,9 @@ fn find_common(dir: &Path) -> Option<GitCommon> {
 
 /// The parent of the git common directory for `dir`: `.git` as a directory, or a `.git`
 /// file naming a worktree git dir whose `commondir` points back to the main repository.
-fn main_checkout_of(dir: &Path) -> Option<PathBuf> {
+/// Counts (C-706) resolve the cache anchor through it: a linked worktree answers its main
+/// checkout, a main checkout answers itself.
+pub(super) fn main_checkout_of(dir: &Path) -> Option<PathBuf> {
     match find_common(dir)? {
         GitCommon::Main { top } => Some(top),
         GitCommon::Linked(common) => common.parent().map(Path::to_path_buf),

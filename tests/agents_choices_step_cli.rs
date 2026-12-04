@@ -408,24 +408,21 @@ fn choices_the_append_command_keeps_every_byte_and_settles_the_next_plan() {
 fn choices_the_skip_command_keeps_agents_md_and_applies_the_rest() {
     let (fx, _) = Fx::conflict(&["claude", "codex"]);
     let generation = step(&fx.update_plan(), "generation").clone();
-    // The Korean profile changes the workflow file the conflict does not touch.
-    let workflow = generation["preview"]["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["path"].as_str().unwrap().ends_with("/SKILL.md") && f["action"] == "merge")
-        .unwrap_or_else(|| panic!("no workflow row: {generation}"))["path"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let before = fx.read(&workflow);
+    // The Korean profile moved the profile digest, so the manifest row is the rest
+    // the step still owes; the workflow files the Korean render used to change are
+    // no longer generated (C-709).
     let out = fx.apply(choice(&generation, "skip-conflicts"));
     assert_eq!(out["ok"], json!(true), "{out}");
     assert_eq!(fx.read("CLAUDE.md"), HUMAN);
-    assert_ne!(
-        fx.read(&workflow),
-        before,
-        "the other files are still written"
+    assert!(
+        out["result"]["files_merged"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p
+                .as_str()
+                .is_some_and(|p| p.ends_with("manifests/generation.json"))),
+        "the rest of the step is still applied: {out}"
     );
     // The skip records no baseline: the plain plan conflicts again and offers the choices again.
     let again = fx.update_plan();
@@ -522,15 +519,33 @@ fn ac3_an_edited_block_conflict_offers_the_skip_and_no_append() {
 }
 
 // REQ-10: a choice that could not be applied is not offered. The append still conflicts on the
-// edited workflow file, so it is left out; the skip keeps both edits and stays.
+// edited .gitignore block, so it is left out; the skip keeps both edits and stays. The workflow
+// file of the first build is no longer generated (C-709): the second conflict is a hand-edited
+// .gitignore block whose recorded baseline is from an earlier render.
 #[test]
 fn ac3_a_choice_whose_own_plan_still_conflicts_is_left_out_and_the_skip_stays() {
     let (fx, _) = Fx::conflict(&["claude", "codex"]);
-    // A hand edit of a generated workflow file: its own conflict stays whatever is picked for
-    // AGENTS.md, so no command printed here could be applied.
-    let workflow = ".moai/workflows/project/SKILL.md";
-    let edited = format!("{}\nhand edit\n", fx.read(workflow));
-    fx.write(workflow, &edited);
+    // A hand edit of the .gitignore block, and its recorded baseline moved back to what an
+    // earlier build rendered: the row stays in conflict whatever is picked for CLAUDE.md,
+    // so no command printed here could be applied.
+    let text = fx.read(".gitignore");
+    let end = "# moai:managed:end id=moai-local";
+    assert_eq!(text.matches(end).count(), 1, "{text}");
+    fx.write(
+        ".gitignore",
+        &text.replacen(end, &format!("hand edit\n{end}"), 1),
+    );
+    let manifest = moai_cli::state_root::path(&fx.root, "manifests/generation.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for entry in value["owned_files"].as_array_mut().unwrap() {
+        if entry["path"] == json!(".gitignore") {
+            entry["baseline_sha256"] = json!(moai_cli::digest(
+                "# moai:managed:begin id=moai-local\nwhat an earlier build rendered here\n# moai:managed:end id=moai-local\n".as_bytes()
+            ));
+        }
+    }
+    fs::write(&manifest, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+
     let plan = fx.update_plan();
     let generation = step(&plan, "generation");
     assert_eq!(generation["state"], "conflict", "{generation}");
@@ -541,12 +556,18 @@ fn ac3_a_choice_whose_own_plan_still_conflicts_is_left_out_and_the_skip_stays() 
         .filter(|f| f["action"] == "conflict")
         .map(|f| f["path"].as_str().unwrap())
         .collect();
-    assert_eq!(conflicts, ["CLAUDE.md", workflow], "{generation}");
+    assert_eq!(conflicts, ["CLAUDE.md", ".gitignore"], "{generation}");
     assert_eq!(choice_ids(generation), ["skip-conflicts"], "{generation}");
-    assert_eq!(fx.read(workflow), edited, "a preview writes nothing");
+    assert!(
+        fx.read(".gitignore").contains("hand edit"),
+        "a preview writes nothing"
+    );
     let applied = fx.apply(choice(generation, "skip-conflicts"));
     assert_eq!(applied["ok"], json!(true), "{applied}");
-    assert_eq!(fx.read(workflow), edited, "the skip keeps the edited file");
+    assert!(
+        fx.read(".gitignore").contains("hand edit"),
+        "the skip keeps the edited file"
+    );
     assert_eq!(fx.read("CLAUDE.md"), HUMAN, "the skip keeps CLAUDE.md");
 }
 

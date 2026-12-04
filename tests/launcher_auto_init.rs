@@ -896,3 +896,170 @@ fn the_git_init_lock_is_named_moai_and_an_earlier_one_is_left_alone() {
         "the earlier lock file was written"
     );
 }
+
+/// SPEC-20261203-project-hooks-default AC-1 (REQ-1, REQ-2): the first launch in any of the four
+/// forms writes the MoAI hook set and the statusLine into the project `.claude/settings.json`
+/// without asking and names the file in one line; the second launch rewrites nothing.
+#[test]
+fn a_first_launch_writes_the_moai_hooks_and_statusline_without_asking() {
+    for args in [
+        vec!["cc", "--name", "lane-1"],
+        vec!["cc", "-l"],
+        vec!["cc", "-a"],
+        vec!["glm", "--name", "lane-1"],
+    ] {
+        let f = fixture();
+        let plain = tempfile::tempdir().unwrap();
+        let out = run_in(&f, plain.path(), &args);
+        json(&out);
+        let settings_path = plain.path().join(".claude/settings.json");
+        let settings: Value = serde_json::from_slice(&fs::read(&settings_path).unwrap())
+            .unwrap_or_else(|e| panic!("{args:?}: {e}: {}", text(&out)));
+        // The hook bundle: the four handler entries of the MoAI set, bare binary, timeout 10.
+        let commands: Vec<String> = ["SessionStart", "PreToolUse", "PostToolUse"]
+            .iter()
+            .flat_map(|event| {
+                settings["hooks"][*event].as_array().unwrap_or_else(|| {
+                    panic!("{args:?}: hooks shape for {event}: {}", settings["hooks"])
+                })
+            })
+            .flat_map(|group| group["hooks"].as_array().unwrap())
+            .map(|h| h["command"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "moai hook-dispatch --host claude --event session-check",
+                "moai claim-verify . --hook",
+                "moai hook-dispatch --host claude --event tool-preflight",
+                "moai hook-receipt --host claude",
+            ],
+            "{args:?}: {settings}"
+        );
+        assert_eq!(
+            settings["statusLine"],
+            serde_json::json!({"type": "command", "command": "moai statusline"}),
+            "{args:?}: {settings}"
+        );
+        assert!(
+            text(&out).contains(".claude/settings.json"),
+            "{args:?}: the notice names the file: {}",
+            text(&out)
+        );
+        // The second launch rewrites nothing.
+        let bytes = fs::read(&settings_path).unwrap();
+        let out = run_in(&f, plain.path(), &args);
+        json(&out);
+        assert_eq!(init_lines(&out), 0, "{args:?}: {}", text(&out));
+        assert_eq!(fs::read(&settings_path).unwrap(), bytes, "{args:?}");
+    }
+}
+
+/// AC-1 (REQ-3, REQ-4, REQ-5): a statusLine or a hooks key the user set stays exactly as it is,
+/// the notice names the untouched hooks, and the statusLine install stands on its own when the
+/// user hooks own the file.
+#[test]
+fn a_first_launch_leaves_the_users_settings_keys_untouched_and_names_them() {
+    // Both keys the user set: nothing of either changes, the notice says so.
+    let f = fixture();
+    let p = tempfile::tempdir().unwrap();
+    git_init(p.path());
+    let user = serde_json::json!({
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "echo mine", "timeout": 5}]}]},
+        "statusLine": {"type": "command", "command": "/bin/echo mine"}
+    });
+    fs::create_dir_all(p.path().join(".claude")).unwrap();
+    fs::write(
+        p.path().join(".claude/settings.json"),
+        serde_json::to_vec(&user).unwrap(),
+    )
+    .unwrap();
+    let out = run_in(&f, p.path(), &["cc", "--name", "lane-1"]);
+    json(&out);
+    let settings: Value =
+        serde_json::from_slice(&fs::read(p.path().join(".claude/settings.json")).unwrap()).unwrap();
+    assert_eq!(
+        settings["hooks"], user["hooks"],
+        "the user hooks changed: {settings}"
+    );
+    assert_eq!(
+        settings["statusLine"], user["statusLine"],
+        "the user statusLine changed: {settings}"
+    );
+    assert!(
+        text(&out).contains("hooks"),
+        "the notice names the untouched hooks: {}",
+        text(&out)
+    );
+
+    // Only a user statusLine: the hooks install stands on its own, the line stays theirs.
+    let f = fixture();
+    let p = tempfile::tempdir().unwrap();
+    git_init(p.path());
+    let user = serde_json::json!({"statusLine": {"type": "command", "command": "/bin/echo mine"}});
+    fs::create_dir_all(p.path().join(".claude")).unwrap();
+    fs::write(
+        p.path().join(".claude/settings.json"),
+        serde_json::to_vec(&user).unwrap(),
+    )
+    .unwrap();
+    let out = run_in(&f, p.path(), &["cc", "--name", "lane-2"]);
+    json(&out);
+    let settings: Value =
+        serde_json::from_slice(&fs::read(p.path().join(".claude/settings.json")).unwrap()).unwrap();
+    assert_eq!(
+        settings["statusLine"], user["statusLine"],
+        "the user statusLine changed: {settings}"
+    );
+    let commands: Vec<String> = ["SessionStart", "PreToolUse", "PostToolUse"]
+        .iter()
+        .flat_map(|event| settings["hooks"][*event].as_array().unwrap())
+        .flat_map(|group| group["hooks"].as_array().unwrap())
+        .map(|h| h["command"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "moai hook-dispatch --host claude --event session-check",
+            "moai claim-verify . --hook",
+            "moai hook-dispatch --host claude --event tool-preflight",
+            "moai hook-receipt --host claude",
+        ],
+        "{settings}"
+    );
+}
+
+/// AC-3 (REQ-8, REQ-9, REQ-10): the generated .gitignore keeps .claude/settings.json tracked and
+/// .claude/settings.local.json ignored, and this repository's own .gitignore follows the same
+/// rule.
+#[test]
+fn the_generated_gitignore_tracks_settings_and_ignores_local() {
+    let f = fixture();
+    let p = tempfile::tempdir().unwrap();
+    let out = run_in(&f, p.path(), &["cc", "--name", "lane-1"]);
+    json(&out);
+    fs::create_dir_all(p.path().join(".claude")).unwrap();
+    fs::write(p.path().join(".claude/settings.local.json"), "{}").unwrap();
+    let ignored =
+        |rel: &str| crate::common::git::git_raw(p.path(), &["check-ignore", "-q", rel]).success;
+    assert!(
+        ignored(".claude/settings.local.json"),
+        "settings.local.json must be ignored"
+    );
+    assert!(
+        !ignored(".claude/settings.json"),
+        "settings.json must be tracked, not ignored"
+    );
+    // This repository's own .gitignore follows the same rule (a text pin; the repo's own
+    // rules write the root-anchored `/` form, the generated one the bare form).
+    let repo =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".gitignore")).unwrap();
+    assert!(
+        repo.lines().any(|l| matches!(
+            l.trim(),
+            "!.claude/settings.json" | "!/.claude/settings.json"
+        )),
+        "the repo .gitignore un-ignores .claude/settings.json: {repo}"
+    );
+}

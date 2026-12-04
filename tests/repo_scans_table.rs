@@ -32,12 +32,20 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Files the heuristic flags that only walk temporary directories or named files.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "tests/launcher_auto_init.rs",
+        "reads the repository's own .gitignore as a text pin for the generated rule (one named root file); the checked-in tree is never walked",
+    ),
+    (
         "src/bundle/verify.rs",
         "a unit test lists the one named folder of SPEC documents and reads each spec.md to compare two readers of its verify lines; it scans no rule of the repository",
     ),
     (
         "tests/agents_flat_ownership.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named skills/moai package files and no other checked-in tree",
+    ),
+    (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        "the merge-state fixtures run git inside their own temporary repositories; the checked-in tree is never walked",
     ),
     ("tests/atlas_query_cli.rs", "walks the TempDir tree it built from named atlas fixtures"),
     (
@@ -114,6 +122,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "walks its TempDir project; reads the named update.md and routes.json",
     ),
     ("tests/worktree_report.rs", "read_dir of temporary worktrees"),
+    (
+        "tests/build_commit_cli.rs",
+        "read_dir of temporary homes' installation folders; CARGO_MANIFEST_DIR names only the workflows the reads-workflow-ci-steps scan covers and the skills/moai it spells is written into its temporary home",
+    ),
 ];
 
 /// What marks a Rust file as walking the tree: it names the repository root and uses one of these.
@@ -684,6 +696,11 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 /// `.moai/specs` folder. A fixture name left in a scope only adds a run (D-2).
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
+        "tests/launcher_auto_init.rs",
+        &[".moai-cli/project.yaml", ".moai/project.yaml", "CLAUDE.md"],
+        "opens the generated files of the temporary project it builds",
+    ),
+    (
         "tests/atlas_query_cli.rs",
         &["src/lib.rs"],
         "writes src/lib.rs into the temporary project (`write(root, ..)`) and names it in the query",
@@ -859,6 +876,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/worktree_place_cli.rs",
         &[".gitignore", "README.md"],
         "both are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+    ),
+    (
+        "tests/build_commit_cli.rs",
+        &["skills/moai"],
+        "writes the named skills/moai package into its temporary home (the world fixture); the checked-in package is never opened",
     ),
 ];
 

@@ -3,7 +3,7 @@ name: moai-ref-cross-model-audit
 description: >
   Cross-model audit convergence reference for the plan-auditor and sync-auditor
   agents. Documents how to invoke the `audit_multi` MCP tool to fan a code
-  review out across the Claude subscription, codex, and GLM (z.ai) backends,
+  review out across the Claude subscription and GLM (z.ai) backends,
   converge their independent verdicts, and fold the resulting
   per-backend verdicts + disagreement flag into the audit output. The single
   skill both audit entry points load — no duplication.
@@ -12,7 +12,7 @@ when_to_use: >
   Use when the audit plan (`moai verify audit-plan`) reports a cross-model
   backend AND the auditor needs a cross-backend second opinion before reaching
   a verdict. Also use when the
-  auditor runs under a GPT or GLM main session and needs an independent Claude
+  auditor runs under a GLM main session and needs an independent Claude
   subscription verdict through `claude_audit`, or when it must explain why the
   convergence result is a pass, fail, or
   advisory-only disagreement.
@@ -42,15 +42,15 @@ follows the plan:
 
 | Outcome of the verb | Path | This skill |
 |---|---|---|
-| `config_status` `ok` or `absent`, `cross_model_active: false` (the distributed default, an explicit `claude` token) | Claude main: in-session review; GPT/GLM main: `claude_audit` | for external-main sessions |
+| `config_status` `ok` or `absent`, `cross_model_active: false` (the distributed default, an explicit `claude` token) | Claude main: in-session review; GLM main: `claude_audit` | for external-main sessions |
 | `cross_model_active: true` | `audit_multi` without a `gates` argument: the plan's backends, converged | **this skill** |
 | The output is the `verify` group's help text (it contains `Shared diagnostic snapshot contract` and neither `config_status` nor an `audit-plan:` line) | The legacy path below, with "plan surface unreachable, legacy path used" named as a Gap | only as the legacy path says |
 | `config_status: unreadable`, an `audit-plan:` error, or any other failure to run the verb (refused, crashed, timed out, malformed output) | Not the legacy path: a PASS-blocking Gap; a configured required backend that does not answer stays fail-closed | no PASS on this audit |
 
 **Legacy path (a binary that predates the verb).** Behave as before the plan
 verb existed: read the project's `audit_model` from `workflow.yaml` — `multi`
-converges Claude, codex and GLM via `audit_multi`, `claude` keeps the
-single-model path, `glm` and `codex` call that one backend directly. Wherever
+converges Claude and GLM via `audit_multi`, `claude` keeps the
+single-model path, `glm` calls that one backend directly. Wherever
 `audit_multi` is called, pass it without a `gates` argument, and call it
 whenever the tree's `workflow.yaml` sets an audit model other than `claude` or
 any `audit.gates` key, so a plan-aware server applies the configured plan.
@@ -68,7 +68,7 @@ mcp__moai__audit_multi
 
 It is exposed by the `moai mcp-server` stdio server (the self-hosted MCP server
 shipped with the binary). The tool is a thin wrapper over the convergence
-engine: it does NOT re-implement the codex or GLM backends — it fans out by
+engine: it does NOT re-implement the GLM backend — it fans out by
 calling the existing single-backend handlers in parallel and synthesizes their
 results.
 
@@ -76,14 +76,14 @@ results.
 
 | Parameter | Type | Required | Notes |
 |---|---|---|---|
-| `claude_verdict` | object | conditional | Claude main sessions pass their in-session verdict. GPT/GLM/unknown-origin sessions may omit it; `audit_multi` ignores any supplied value and performs a fresh Claude subscription audit. |
-| `target` | string | no | What the secondary backends review (`uncommittedChanges`, `baseBranch`). The string reaches both backends unchanged; for codex, `baseBranch`'s branch name is then resolved server-side from the reviewed tree (remote default head, then `main`) — it cannot be supplied here. |
+| `claude_verdict` | object | conditional | Claude main sessions pass their in-session verdict. GLM/unknown-origin sessions may omit it; `audit_multi` ignores any supplied value and performs a fresh Claude subscription audit. |
+| `target` | string | no | What the secondary backends review (`uncommittedChanges`, `baseBranch`). The string reaches both backends unchanged. |
 | `focus` | string | no | Optional focus area forwarded to the secondary backends (e.g. `concurrency`, `auth`). |
-| `gates` | object | no | Per-auditor gate map (`claude`/`codex`/`glm` ∈ `off`/`advisory`/`required`). Auditors do not pass it: omitted, the tree's own plan applies (the configured audit model and gates); with no configuration the distributed defaults apply — claude required, codex required, glm advisory — and an unconfigured gate stays fail-open. |
+| `gates` | object | no | Per-auditor gate map (`claude`/`glm` ∈ `off`/`advisory`/`required`). Auditors do not pass it: omitted, the tree's own plan applies (the configured audit model and gates); with no configuration the distributed defaults apply — claude required, glm advisory — and an unconfigured gate stays fail-open. |
 | `session_id` | string | no | When set, the result is persisted to `.moai/state/audit-multi/<session>.json` so the multi-review-gate Stop hook reads the most recent result rather than re-invoking convergence. |
 | `delta_base` | string | no | With `card_id` and target `baseBranch`, omitted ⇒ the `audited_sha` of the card's newest FAIL verdict file is proposed as the delta base; `"full"` ⇒ review the full resolved base. A proposal is a request, not a grant: see Delta review below. |
 | `blocking_closed` | object | no | Delta confirmation: maps each `blocking_defect:` id of the card's FAIL verdict files to the commit that closed it. Ignored without `card_id` and a delta base. |
-| `rerun_legs` | array | no | Backend names (`claude`, `codex`, `glm`) to run again; requires `session_id`. The other legs are carried from the result the server persisted for that session. |
+| `rerun_legs` | array | no | Backend names (`claude`, `glm`) to run again; requires `session_id`. The other legs are carried from the result the server persisted for that session. |
 | `project_root` | string | no *(REQUIRED in a worktree)* | The tree the backends should read — this session's own `git rev-parse --show-toplevel`. Omitted from a worktree, the fan-out reads the PRIMARY checkout instead, so the backends review a diff that is not the one under audit and nothing in the result says so. Omit it only in the primary checkout. An unusable path is rejected with an error naming it, never silently replaced. |
 
 <!-- moai:closure-second-review:start -->
@@ -121,8 +121,7 @@ verdict files with the commit that closed it. A broken or unreviewed chain, an
 incomplete confirmation, or any unreadable input makes the call a full-scope
 review and the result says which condition failed — a delta PASS is never
 inferred from a caller-supplied chain. An admitted delta files one second-review
-record. The codex leg of a delta call is an adversarial turn that embeds the
-delta diff the server collected, not a native review.
+record.
 
 To retry only the leg that did not run, pass `rerun_legs` with its name and the
 same `session_id`. The other legs' verdicts are carried and listed in
@@ -139,33 +138,31 @@ The tool returns a `ConvergenceResult`:
 {
   "per_backend_verdicts": [
     {"backend": "claude", "source": "mcp_claude_audit", "gate": "required", "verdict": "pass", "summary": "...", "findings": [], "next_steps": [], "provenance": {"transport": "claude-code-cli", "auth_mode": "subscription", "requested_model": "sonnet", "resolved_model": "claude-sonnet-...", "requested_effort": "high", "session_persisted": false}},
-    {"backend": "codex",  "gate": "required", "verdict": "fail", "summary": "...", "findings": [...], "next_steps": []},
-    {"backend": "glm",    "gate": "advisory", "verdict": "pass", "summary": "...", "findings": [], "next_steps": []}
+    {"backend": "glm",    "gate": "required", "verdict": "fail", "summary": "...", "findings": [...], "next_steps": []}
   ],
   "overall_verdict": "fail",
   "disagreement_flag": true,
-  "participant_count": 3,
-  "residual_risk_note": "required-backend FAIL: codex; cross-model disagreement: pass=[claude(required), glm(advisory)] fail=[codex(required)]",
+  "participant_count": 2,
+  "residual_risk_note": "required-backend FAIL: glm; cross-model disagreement: pass=[claude(required)] fail=[glm(required)]",
   "fail_open_backends": []
 }
 ```
 
-A re-run after the codex leg hit a quota wall (`rerun_legs: ["codex"]`, same
-`session_id`; the other two legs are carried), abbreviated:
+A re-run after the glm leg hit a quota wall (`rerun_legs: ["glm"]`, same
+`session_id`; the other leg is carried), abbreviated:
 
 ```json
 {
   "per_backend_verdicts": [
     {"backend": "claude", "gate": "required", "verdict": "pass", "summary": "...", "findings": [], "next_steps": []},
-    {"backend": "codex",  "gate": "required", "verdict": "inconclusive", "error_class": "quota", "summary": "...", "findings": [], "next_steps": []},
-    {"backend": "glm",    "gate": "advisory", "verdict": "pass", "summary": "...", "findings": [], "next_steps": []}
+    {"backend": "glm",    "gate": "advisory", "verdict": "inconclusive", "error_class": "quota", "summary": "...", "findings": [], "next_steps": []}
   ],
   "overall_verdict": "inconclusive",
-  "disagreement_flag": false,
-  "participant_count": 2,
-  "residual_risk_note": "legs carried from the persisted result of session <id> (same head, tree digest and scope): claude, glm; re-run: codex | ...",
-  "fail_open_backends": ["codex"],
-  "carried_legs": ["claude", "glm"]
+  "disagreement_flag": null,
+  "participant_count": 1,
+  "residual_risk_note": "legs carried from the persisted result of session <id> (same head, tree digest and scope): claude; re-run: glm | ...",
+  "fail_open_backends": ["glm"],
+  "carried_legs": ["claude"]
 }
 ```
 
@@ -230,7 +227,7 @@ result = mcp__moai__audit_multi({
 })
 ```
 
-In a GPT or GLM main session, omit `claude_verdict` (or treat it as ignored):
+In a GLM main session, omit `claude_verdict` (or treat it as ignored):
 
 ```
 result = mcp__moai__audit_multi({
@@ -255,11 +252,11 @@ when a backend reported a FAIL) plus `residual_risk_note` in the audit report an
 > **Pass only the synthesized `claude_verdict` object to the MCP tool — NEVER
 > the full Claude analysis text as prompt context for the secondary backends.**
 
-The external backends (Claude subscription, codex, GLM) are SUPER-REVIEWS:
+The external backends (Claude subscription, GLM) are SUPER-REVIEWS:
 uncorrelated second opinions. Their value collapses to a re-sample of another
 model's reasoning the moment
 they see Claude's analysis. The convergence engine enforces this structurally —
-the `claude_verdict` is consumed ONLY as a Claude-main anchor. For GPT/GLM
+the `claude_verdict` is consumed ONLY as a Claude-main anchor. For GLM
 origins it is ignored, and the backends receive `(target, focus, project_root)`
 — a scope, an area name, and a directory, carrying no analysis between them.
 The auditor must not undermine the invariant by pasting another backend's
@@ -316,7 +313,7 @@ Two invariants follow:
 
 ## Fail-open identity
 
-Claude subscription, Codex, and GLM audit transports are fail-open. A missing,
+Claude subscription and GLM audit transports are fail-open. A missing,
 unauthenticated, erroring, or malformed
 backend yields `verdict: inconclusive` in its `per_backend_verdicts` slot and
 convergence continues over the remaining active backends. The autonomous flow is
@@ -368,7 +365,7 @@ residual-risk section so a human reader sees which backend disagreed with which.
 
 ## Cross-references
 
-- `mcp__moai__claude_audit`, `mcp__moai__codex_audit`, `mcp__moai__glm_audit` — the single-backend
+- `mcp__moai__claude_audit`, `mcp__moai__glm_audit` — the single-backend
   tools. The convergence engine calls the same backends through its own fan-out
   and does NOT route through these handlers, so a behavior read from one surface
   must be confirmed on the other rather than assumed shared.
@@ -376,15 +373,15 @@ residual-risk section so a human reader sees which backend disagreed with which.
   An explicit `required` is enforced on BOTH surfaces: on the convergence result
   an unmet required gate (its backend `inconclusive`) leaves `overall_verdict`
   at `inconclusive` unless the overall is already a reported `fail`, which
-  stays, and the single-backend `codex_audit` tool likewise keeps
+  stays, and a single-backend tool likewise keeps
   `verdict: inconclusive` with a non-empty `gate_unmet` and `isError: false`
-  when an explicitly required codex gate is left without a verdict (it returns
+  when an explicitly required gate is left without a verdict (it returns
   `fail`, with `gate_unmet` naming the cause, only when the gate configuration
   itself cannot be read — for example a worktree whose primary checkout cannot
   be identified). Absent keys fall back to the distributed
   defaults WITHOUT that enforcement — write the key to opt in.
-- **Audit receipts.** Where the codex gate is explicitly `required`, the server
-  records a receipt for every codex audit it performs and returns its id on the
+- **Audit receipts.** Where a backend gate is explicitly `required`, the server
+  records a receipt for every audit it performs and returns its id on the
   result as `audit_receipt`. Cite the ids you received in the verdict line that
   ends your report:
 

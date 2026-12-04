@@ -106,7 +106,8 @@ fn the_bank_asks_only_the_purpose_and_four_languages() {
     );
 }
 
-/// AC-2 (REQ-2): the purpose is typed by the user as plain text, with no draft.
+/// AC-2 (REQ-2): the purpose is typed by the user into the host question tool's free-text
+/// field, with no draft.
 #[test]
 fn the_purpose_is_typed_with_no_draft() {
     let bank = read(BANK);
@@ -130,8 +131,8 @@ fn the_purpose_is_typed_with_no_draft() {
         "the question rules must not tell the session to offer purpose drafts"
     );
     assert!(
-        questions.contains("the purpose") && questions.contains("plain text"),
-        "the question rules must name the purpose as the one question asked as plain text"
+        questions.contains("the purpose") && questions.contains("free-text field"),
+        "the question rules must name the purpose as the selection asked through the tool's free-text field"
     );
 }
 

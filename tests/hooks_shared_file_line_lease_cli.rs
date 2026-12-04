@@ -8,6 +8,19 @@
 //! boundary root of the bypass judgment), a temporary HOME with a registered ledger, and a card
 //! taken by the session whose scope is one other file. No judged command is ever executed: the
 //! hook only reads the call.
+//!
+//! SPEC-20261203-shared-file-three-way-join (card C-702) extends the merge-commit cases to the
+//! join a landing really makes: a staged-only `git commit` in a checkout mid-merge whose staged
+//! shared-file bytes equal git's own automatic three-way result (the bytes
+//! `git merge-tree --write-tree HEAD MERGE_HEAD` recomputes) must be allowed without a lease
+//! (AC-1, red until the guard grows the allowance), while a hand-edited staged line (AC-2), a
+//! conflicting merge and an octopus `MERGE_HEAD` (AC-3) keep the standing lease sentence. The
+//! world and the rules are the same: every fixture git command runs inside the test's own
+//! temporary repository under this crate's `target/` folder with the fixture's settings, and
+//! every spawned binary gets a clean environment with the temporary HOME — the real repository
+//! and the real HOME are never touched. No judged command is ever executed: beyond the
+//! fixture's own setup the only git that runs is the merges that put the checkout mid-merge,
+//! and the judged `git commit` is read by the hook, never run.
 #![cfg(unix)]
 mod common;
 
@@ -473,6 +486,206 @@ fn a_shared_file_add_still_refuses() {
     let w = World::new();
     fs::write(w.project.join(SHARED), "pub struct Profile2;\n").unwrap();
     let (decision, reason) = w.answer("Bash", json!({"command": format!("git add {SHARED}")}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
+}
+
+/// The merge base of the three-way cases: the shared file committed as five lines on `NeXT`,
+/// so the sides of a join can each rewrite one region of it.
+fn five_line_base(w: &World) {
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2\nline3\nline4\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "five lines"]);
+}
+
+/// A checkout mid-merge of the shared file edited by both sides in different regions: `side`
+/// rewrites line 2 off the five-line base, `NeXT` rewrites line 4, and the automatic three-way
+/// merge stages both edits — content that matches neither head's version. No resolution is
+/// staged by hand: the staged bytes are git's own merge result, the bytes
+/// `git merge-tree --write-tree HEAD MERGE_HEAD` reproduces.
+fn three_way_fixture(w: &World) {
+    five_line_base(w);
+    git(&w.project, &["checkout", "-q", "-b", "side"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2-SIDE\nline3\nline4\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "side change"]);
+    git(&w.project, &["checkout", "-q", "NeXT"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2\nline3\nline4-MAIN\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "main change"]);
+    git(&w.project, &["merge", "--no-commit", "side"]);
+}
+
+/// SPEC-20261203-shared-file-three-way-join AC-1 (REQ-1): in an in-progress merge whose staged
+/// shared file holds git's own automatic three-way result — both sides edited different
+/// regions, so the staged bytes match neither source head and only the merge-tree
+/// recomputation produces them — the join commit is allowed without any lease.
+#[test]
+fn a_three_way_merged_shared_file_join_is_allowed_without_a_lease() {
+    let w = World::new();
+    three_way_fixture(&w);
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
+    assert_eq!(decision, "allow", "{reason}");
+}
+
+/// One comparable snapshot entry: the path, the kind, and — for a file only — its length and
+/// full bytes.
+type ComparableEntry = (String, &'static str, Option<(u64, Vec<u8>)>);
+
+/// The HOME snapshot reduced to what the refusal must prove, with the hook engine's own
+/// receipt folder cut out: `hook-dispatch` appends one `receipts/hook-engine.jsonl` deny line
+/// under `<HOME state root>/projects/<project id>/receipts/` on every refused run
+/// (`hook_engine::record_deny` through `hooks::append_receipt_line_in`), best effort and never
+/// part of the answer, and creating that folder changes the folders above it. Files keep
+/// their length and bytes in the comparison — the ledger the refusal read must come back byte
+/// for byte as it was; folders are compared by presence, since a folder's length and
+/// modification time move whenever a child is added or removed.
+fn snapshot_outside_engine_receipts(home: &TempHome) -> Vec<ComparableEntry> {
+    let receipts = moai_cli::home_root::path(home.path())
+        .strip_prefix(home.path())
+        .expect("the HOME state root sits under the HOME")
+        .join("projects")
+        .join("demo")
+        .join("receipts");
+    let receipts = receipts.to_string_lossy().into_owned();
+    let prefix = format!("{receipts}/");
+    home.snapshot()
+        .into_iter()
+        .filter(|e| e.path != receipts && !e.path.starts_with(&prefix))
+        .map(|e| {
+            let content = (e.kind == "file").then_some((e.len, e.bytes));
+            (e.path, e.kind, content)
+        })
+        .collect()
+}
+
+/// SPEC-20261203-shared-file-three-way-join AC-2 (REQ-2): the same join staging with one hand
+/// edited line restaged on top — staged bytes that differ from the merge-tree result — is
+/// refused with the standing lease sentence, and the refusal changes nothing under the HOME
+/// outside the engine receipt line the dispatch itself appends.
+#[test]
+fn a_hand_edited_line_in_the_join_still_refuses() {
+    let w = World::new();
+    three_way_fixture(&w);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2-SIDE\nline3\nline4-MAIN-HAND\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["add", SHARED]);
+    let before = snapshot_outside_engine_receipts(&w.home);
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
+    assert_eq!(
+        snapshot_outside_engine_receipts(&w.home),
+        before,
+        "the denial wrote under the HOME outside the engine receipt line"
+    );
+}
+
+/// SPEC-20261203-shared-file-three-way-join AC-3 (REQ-2, REQ-4): the joins the allowance must
+/// never prove keep the standing lease sentence — a merge that conflicts because both sides
+/// edited the same line (the path sits unmerged on stages 1..3, with no stage-0 entry), and an
+/// octopus shape whose `MERGE_HEAD` holds a second source head line (written straight into the
+/// git folder's file, the way `merge_head_names` reads it).
+#[test]
+fn a_conflicting_or_octopus_join_still_refuses() {
+    // (a) Both sides edit the SAME line: the merge stops with the path unmerged.
+    let w = World::new();
+    five_line_base(&w);
+    git(&w.project, &["checkout", "-q", "-b", "clash"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2-SIDE\nline3\nline4\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "clash change"]);
+    git(&w.project, &["checkout", "-q", "NeXT"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2-MAIN\nline3\nline4\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "main change"]);
+    let merge = fixture_git(&w.project, &["merge", "--no-commit", "clash"]);
+    assert!(
+        !merge.status.success(),
+        "the same-line merge was expected to conflict: {}",
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    assert!(
+        w.project.join(".git/MERGE_HEAD").exists(),
+        "the conflicted merge left no merge state"
+    );
+    let stages = fixture_git(&w.project, &["ls-files", "--stage", SHARED]);
+    assert!(
+        stages.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stages.stderr)
+    );
+    let listed = String::from_utf8_lossy(&stages.stdout);
+    assert_eq!(
+        listed.lines().count(),
+        3,
+        "the path is unmerged on stages 1..3, not staged on stage 0: {listed}"
+    );
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
+    assert_eq!(decision, "deny", "{reason}");
+    assert!(reason.contains("card line-lease"), "{reason}");
+    assert!(reason.contains(SHARED), "{reason}");
+
+    // (b) Octopus: the same three-way staging with a second source head line appended into the
+    // git folder's `MERGE_HEAD`. The second head is a real third side, committed before the
+    // merge so that no checkout runs mid-merge.
+    let w = World::new();
+    five_line_base(&w);
+    git(&w.project, &["checkout", "-q", "-b", "side"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2-SIDE\nline3\nline4\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "side change"]);
+    git(&w.project, &["checkout", "-q", "NeXT"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2\nline3\nline4-MAIN\nline5\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "main change"]);
+    git(&w.project, &["checkout", "-q", "-b", "third"]);
+    fs::write(
+        w.project.join(SHARED),
+        "line1\nline2\nline3\nline4-MAIN\nline5-THIRD\n",
+    )
+    .unwrap();
+    git(&w.project, &["commit", "-q", "-a", "-m", "third change"]);
+    git(&w.project, &["checkout", "-q", "NeXT"]);
+    git(&w.project, &["merge", "--no-commit", "side"]);
+    let head = fixture_git(&w.project, &["rev-parse", "third"]);
+    assert!(
+        head.status.success(),
+        "{}",
+        String::from_utf8_lossy(&head.stderr)
+    );
+    let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    assert_eq!(sha.len(), 40, "{sha}");
+    let merge_head = w.project.join(".git/MERGE_HEAD");
+    let first = fs::read_to_string(&merge_head).unwrap();
+    fs::write(&merge_head, format!("{}\n{sha}\n", first.trim_end())).unwrap();
+    let (decision, reason) = w.answer("Bash", json!({"command": "git commit -m join"}));
     assert_eq!(decision, "deny", "{reason}");
     assert!(reason.contains("card line-lease"), "{reason}");
     assert!(reason.contains(SHARED), "{reason}");

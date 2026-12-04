@@ -2057,19 +2057,16 @@ pub(crate) fn amended_manifest_bytes(value: Value) -> Option<Vec<u8>> {
 }
 
 pub fn agents_plan(root: &Path, request: AgentsRequest) -> Result<AgentsPlan> {
-    agents_plan_for(root, request, false)
+    agents_plan_for(root, request)
 }
 
-/// `agents_plan` with one exception to the reference check (#2274, REQ-2): when
-/// `reference_created_here`, the caller writes the `workflow_reference` directory in the same
-/// apply (generation's own `.moai-cli/workflows/` location), so it need not exist yet. The path
-/// is still resolved inside the project and every other refusal still applies (REQ-3). A
-/// direct `agents-plan` always passes `false` and stays fail-closed.
-pub(crate) fn agents_plan_for(
-    root: &Path,
-    request: AgentsRequest,
-    reference_created_here: bool,
-) -> Result<AgentsPlan> {
+/// [`agents_plan`] shared with generation's plan and apply re-derivation. The
+/// `workflow_reference` existence check was removed with the workflow stub generation
+/// (C-709, 2026-12-03): nothing this tool writes lives under that path any more, so a missing
+/// directory is not an error a generation could fix. `tests/generation_own_reference.rs` was
+/// reworked the same day and pins the new behavior — a plan passes while the reference
+/// directory does not exist.
+pub(crate) fn agents_plan_for(root: &Path, request: AgentsRequest) -> Result<AgentsPlan> {
     validate(&request)?;
     let root = root_of(root)?;
     let manifest_rel = manifest_rel(&root);
@@ -2078,10 +2075,6 @@ pub(crate) fn agents_plan_for(
     let m = manifest.as_ref();
     let mut files = Vec::new();
     let mut warnings = Vec::new();
-    let reference = target(&root, request.workflow_reference.trim_end_matches('/'))?;
-    if !reference_created_here && !reference.is_dir() {
-        return Err("workflow reference directory missing; generate it first".into());
-    }
     if injects_markers(&profile, &request) {
         return Err(MARKER_SYNTAX_REFUSAL.into());
     }
@@ -2486,20 +2479,17 @@ pub(crate) fn agents_apply_amended(
         p,
         confirmed,
         permission,
-        false,
         amend,
     )
 }
 
-/// `agents_apply_amended` whose re-plan uses `agents_plan_for`: generation passes `true`
-/// only when its own `amend` hook writes the `workflow_reference` directory (#2274).
+/// `agents_apply_amended` whose re-plan uses `agents_plan_for`.
 pub(crate) fn agents_apply_amended_for(
     active: &[&str],
     root: &Path,
     p: AgentsPlan,
     confirmed: &str,
     permission: &str,
-    reference_created_here: bool,
     amend: &mut dyn FnMut(&Path, &mut Value) -> Result<()>,
 ) -> Result<Value> {
     agents_apply_amended_asking(
@@ -2508,7 +2498,6 @@ pub(crate) fn agents_apply_amended_for(
         p,
         confirmed,
         permission,
-        reference_created_here,
         apply::HomeAsk::Never,
         amend,
     )
@@ -2529,7 +2518,6 @@ pub fn agents_apply_asking(
         p,
         confirmed,
         permission,
-        false,
         ask,
         &mut |_, _| Ok(()),
     )
@@ -2543,7 +2531,6 @@ fn agents_apply_amended_asking(
     p: AgentsPlan,
     confirmed: &str,
     permission: &str,
-    reference_created_here: bool,
     ask: apply::HomeAsk,
     amend: &mut dyn FnMut(&Path, &mut Value) -> Result<()>,
 ) -> Result<Value> {
@@ -2551,7 +2538,7 @@ fn agents_apply_amended_asking(
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
     }
-    let current = agents_plan_for(root, p.request.clone(), reference_created_here)?;
+    let current = agents_plan_for(root, p.request.clone())?;
     if p.protocol_version != 1
         || confirmed != p.plan_digest
         || plan_digest(&p) != p.plan_digest

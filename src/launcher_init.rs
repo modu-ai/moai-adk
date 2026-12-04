@@ -24,7 +24,8 @@ pub const INIT_LINE: &str = "moai: initialized";
 /// Recorded in the apply receipts as the reason for the writes: the user chose that a first
 /// launch sets the project up itself.
 const PERMISSION: &str = "launcher-auto-init: the user chose first-launch setup";
-/// The generated workflow id; CLAUDE.md points at `.moai-cli/workflows/moai/`.
+/// The workflow id a first launch records in the generation manifest (`workflow_id`); no
+/// workflow directory is generated (C-709, 2026-12-03).
 const WORKFLOW_ID: &str = "moai";
 /// Test-only: milliseconds a first launch holds `.init-lock` between writing the settings and
 /// generating `CLAUDE.md` (at most 3000), so a test can show a concurrent launch waits.
@@ -458,6 +459,11 @@ fn settings(top: &Path, anchor: &Path, host: &str) -> Result<Vec<String>, String
             done.extend(agents(top)?);
         }
         let _ = fs::remove_file(&pending);
+        // SPEC-20261203-project-hooks-default: the MoAI hook set and the status line go into the
+        // project settings with the rest of the initialization, without asking, each key on its
+        // own; the .gitignore keeps the settings file tracked and the local one ignored.
+        done.extend(install_keys(top)?);
+        write_gitignore_rules(top)?;
     } else if exists(&pending) {
         // Resume an interrupted first launch (Issue #2504): only the CLAUDE.md step is left.
         if let Some(name) = instruction_file(top) {
@@ -485,8 +491,114 @@ fn instruction_file(top: &Path) -> Option<&'static str> {
         .find(|name| exists(&top.join(name)))
 }
 
-/// `generation-plan`/`generation-apply` with the workflow under `.moai-cli/workflows/moai/`.
-/// A plan with any conflict (a user file already on a generated path) is not applied.
+/// SPEC-20261203-project-hooks-default (REQ-1 to REQ-5): the MoAI hook set and the status line
+/// go into the project's `.claude/settings.json` without asking, each key on its own — a key the
+/// user already set stays exactly as it is (the ownership plan answers conflict) and the notice
+/// names what was written and what was left. Returns the notice fragments of the one init line.
+fn install_keys(top: &Path) -> Result<Vec<String>, String> {
+    let mut done = Vec::new();
+    // The status line: only when the project has none of its own (#2936 R8's rule, at first
+    // launch too). The gate reads the running binary first on the path, so the command the
+    // entry names resolves. The status line goes FIRST: the ownership plan removes a baseline
+    // key the desired map lacks, so a hooks-first apply would see this plan drop the hooks it
+    // had just written; the hooks apply below names only its own key and leaves the written
+    // status line in place.
+    let (_, current) = crate::claude::scope_view(top, crate::claude::SettingsScope::Project)
+        .map_err(|e| e.to_string())?;
+    if current.get("statusLine").is_none() {
+        let mut desired = serde_json::Map::new();
+        desired.insert("statusLine".into(), crate::status_line::current());
+        let path_env = exe_path_env();
+        let plan = crate::status_line::plan_in(
+            top,
+            &desired,
+            crate::claude::SettingsScope::Project,
+            None,
+            &path_env,
+        )?;
+        match plan["action"].as_str() {
+            Some("create" | "update") => {
+                let digest = plan["plan_digest"]
+                    .as_str()
+                    .ok_or_else(|| "the status line plan carries no plan_digest".to_string())?;
+                crate::status_line::apply_in(
+                    top,
+                    &desired,
+                    digest,
+                    PERMISSION,
+                    crate::claude::SettingsScope::Project,
+                    None,
+                    None,
+                    &path_env,
+                )?;
+                done.push(".claude/settings.json written (statusLine)".to_string());
+            }
+            _ => done.push(".claude/settings.json: statusLine left as the user set it".to_string()),
+        }
+    } else {
+        done.push(".claude/settings.json: statusLine left as the user set it".to_string());
+    }
+    // The hook set: the ownership plan decides, and the apply needs the digest it binds.
+    let plan = crate::hooks::plan(top, "claude", None)?;
+    match plan["action"].as_str() {
+        Some("create" | "update") => {
+            let digest = plan["plan_digest"]
+                .as_str()
+                .ok_or_else(|| "the hooks plan carries no plan_digest".to_string())?;
+            crate::hooks::apply(top, "claude", None, digest, PERMISSION)?;
+            done.push(".claude/settings.json written (hooks)".to_string());
+        }
+        _ => done.push(".claude/settings.json: hooks left as the user set them".to_string()),
+    }
+    Ok(done)
+}
+
+/// The search path the status line gate reads: the folder of the running binary first, so the
+/// `moai` the entry names is the one that wrote it.
+fn exe_path_env() -> String {
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.display().to_string()));
+    match (own, std::env::var("PATH")) {
+        (Some(dir), Ok(rest)) => format!("{dir}:{rest}"),
+        (Some(dir), Err(_)) => dir,
+        (None, Ok(rest)) => rest,
+        (None, Err(_)) => String::new(),
+    }
+}
+
+/// REQ-8 and REQ-9: the initialization's `.gitignore` keeps `.claude/settings.json` tracked and
+/// `.claude/settings.local.json` ignored. The folder form `.claude/` would make git skip the
+/// directory and a negation inside it would never count, so the file-level `.claude/*` is what
+/// these rules use; an existing rule is never written twice.
+fn write_gitignore_rules(top: &Path) -> Result<(), String> {
+    let path = top.join(".gitignore");
+    let mut text = fs::read_to_string(&path).unwrap_or_default();
+    let mut changed = false;
+    for rule in [
+        ".claude/settings.local.json",
+        ".claude/*",
+        "!.claude/settings.json",
+    ] {
+        if !text.lines().any(|l| l.trim() == rule) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(rule);
+            text.push('\n');
+            changed = true;
+        }
+    }
+    if changed {
+        fs::write(&path, text).map_err(|_| format!("{} cannot be written", path.display()))?;
+    }
+    Ok(())
+}
+
+/// `generation-plan`/`generation-apply` that writes the managed instruction file; the workflow
+/// id and reference are recorded in the manifest and no workflow directory is generated
+/// (C-709, 2026-12-03). A plan with any conflict (a user file already on a generated path) is
+/// not applied.
 fn agents(top: &Path) -> Result<Vec<String>, String> {
     // The first `CLAUDE.md` is written in the conversation language the install recorded when it
     // is a supported one, else in English (SPEC-20261128-instruction-file-languages REQ-5).
