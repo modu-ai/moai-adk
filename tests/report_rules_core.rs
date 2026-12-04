@@ -86,24 +86,7 @@ fn the_skill_entry_points_to_the_core_rules_and_keeps_the_decision_order() {
     }
 }
 
-#[test]
-fn no_other_file_points_to_the_skill_entry_for_the_moved_rules() {
-    // The rule history lists the completion rule as a copy that stands alone: it is rule 23
-    // of the core rules now, not a sentence of the skill entry. The history left the package
-    // for `docs/` (SPEC-20261122-next-flow-skills-agents Plan step 6).
-    let history = repo("docs/rule-history.md");
-    let row = history
-        .lines()
-        .find(|l| l.starts_with("- Never report a verification or external effect"))
-        .expect("rule-history.md keeps the entry of the completion rule");
-    assert!(
-        !row.contains("`SKILL.md`"),
-        "rule-history.md still names the skill entry as the copy: {row}"
-    );
-    assert!(
-        row.contains("rule 23"),
-        "rule-history.md does not name rule 23 of the core rules: {row}"
-    );
-    // The MODE-LEADER half, which pinned its citation of rule 24, left with its route
-    // (SPEC-20261122-next-flow-skills-agents REQ-2).
-}
+// `no_other_file_points_to_the_skill_entry_for_the_moved_rules` retired with
+// SPEC-20261202-internal-docs-private: it pinned the completion-rule entry as written in
+// `docs/rule-history.md`, which leaves the public tree; a public-repo test may not open it
+// (the history's own origin: SPEC-20261122-next-flow-skills-agents Plan step 6).

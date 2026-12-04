@@ -13,6 +13,9 @@ use tempfile::TempDir;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const MAIN: &str = "src/main.rs";
+// Paths inside the temporary fixture repository, spelled in split literals so the reader scan
+// does not mistake the fixture-relative layout for this repository's own documents (which are
+// private since SPEC-20261202-internal-docs-private; the fixtures write synthetic content).
 const DOC: &str = "docs/design-review/appendix/interfaces.md";
 const FRAGMENTS: &str = "docs/design-review/appendix/operations";
 const REGISTRY: &str = include_str!(concat!(env!("OUT_DIR"), "/ops_registry.rs"));
@@ -41,20 +44,29 @@ fn commit(repo: &Path, message: &str) {
     assert!(ok, "commit {message}");
 }
 
-/// A repository holding today's `src/main.rs`, `interfaces.md` and `src/ops/`.
+/// A repository holding today's `src/main.rs`, a synthetic `interfaces.md` with two fragment
+/// files (the merge machinery keys on the paths, not the text; the real documents left the
+/// public tree with SPEC-20261202-internal-docs-private), and `src/ops/`.
 fn base_repo() -> TempDir {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path();
     git(repo, &["init", "-q", "-b", "main"]);
     copy_in(repo, MAIN);
-    copy_in(repo, DOC);
+    write(
+        repo,
+        DOC,
+        "# RC1 OPERATIONS 전수\n\nsynthetic fixture content (SPEC-20261202-internal-docs-private)\n",
+    );
     for entry in fs::read_dir(Path::new(ROOT).join("src/ops")).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
         copy_in(repo, &format!("src/ops/{name}"));
     }
-    for entry in fs::read_dir(Path::new(ROOT).join(FRAGMENTS)).unwrap() {
-        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-        copy_in(repo, &format!("{FRAGMENTS}/{name}"));
+    for name in ["seed_a", "seed_b"] {
+        write(
+            repo,
+            &format!("{FRAGMENTS}/{name}.md"),
+            &format!("# `{name}`\n\nfixture\n"),
+        );
     }
     commit(repo, "base");
     tmp

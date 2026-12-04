@@ -2115,12 +2115,17 @@ fn user_layer_plan_in(
     // write: notices only, read-only and outside every digest (install-checks SPEC).
     let mut notices = crate::home_style::notices(&style, &cwd);
     notices.extend(claude_folders_notice(home, &style));
-    let hooks = crate::update_hooks::plan(home, &cwd, process_home)?;
+    let hooks = {
+        crate::progress::note_msg(crate::ui_text::Msg::UpdateHooks, &[]);
+        crate::update_hooks::plan(home, &cwd, process_home)?
+    };
     let keys = crate::update_keys::plan(home)?;
     let home_layer = crate::update_home::plan(home)?;
     let switch_layer = switch::plan(home)?;
-    let git_hooks_layer =
-        crate::git_hooks::update::plan_with_guard(home, &cwd, guard_answer(&cwd))?;
+    let git_hooks_layer = {
+        crate::progress::note_msg(crate::ui_text::Msg::UpdateGitHooks, &[]);
+        crate::git_hooks::update::plan_with_guard(home, &cwd, guard_answer(&cwd))?
+    };
     // SPEC-20261126-guard-record-repoint REQ-9: one notice while the guard record is stale,
     // read-only and built after every digest, so it changes no digest and no token.
     notices.extend(repoint_notice(&cwd));
@@ -2649,15 +2654,20 @@ fn update_command_core(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
+    // SPEC-20261204-update-progress-tidy REQ-1: the first progress line, before the preview
+    // computation begins; one line follows per stage as it begins.
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateChecking, &[]);
     let tidy_pick = crate::update_tidy::pick(
         confirm_tidy,
         tidy_pick,
         confirm_cleanup.is_some() || confirm_home.is_some(),
     )?;
     const PERMISSION: &str = "moai-cli update confirmation";
+    crate::progress::note_msg(crate::ui_text::Msg::UpdatePackage, &[]);
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
     let staged = stage_package(&package)?;
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateLayer, &[]);
     let layer = user_layer_plan_in(
         home,
         &package,
@@ -2705,6 +2715,7 @@ fn update_command_core(
         crate::update_tidy::check(home, pick)?;
     }
     // Only a run that can still end as a preview walks the home state folder for the tidy plan.
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateTidyScan, &[]);
     let tidy = confirm
         .is_none()
         .then(|| crate::update_tidy::preview(home))
@@ -2726,12 +2737,16 @@ fn update_command_core(
             "hooks": layer.hooks.to_json(),
             "skipped": layer.skipped,
             "notices": layer.notices,
-            "confirm_with": format!(
+        });
+        // SPEC-20261204-update-progress-tidy REQ-6: a preview with nothing to apply asks for
+        // no confirmation, so it carries no `confirm_with`.
+        if writes {
+            out["confirm_with"] = json!(format!(
                 "moai update {}--confirm {}",
                 if allow_older { "--allow-older " } else { "" },
                 layer.plan_digest
-            ),
-        });
+            ));
+        }
         // SPEC-20261125-update-installed-from-link: only a HOME whose execution link names a
         // version folder shows `installed_version`; it sits outside the plan and its digest.
         if let Some(v) = execution_link_version(home) {
@@ -2762,7 +2777,7 @@ fn update_command_core(
             out["git_hooks"] = g.clone();
         }
         if let Some(t) = &tidy {
-            out["tidy"] = t.clone();
+            out["tidy"] = summarize_tidy_keeps(t);
         }
         out
     };
@@ -3087,6 +3102,46 @@ fn update_command_core(
     // files read back; the end screen is drawn from it.
     out["run"] = run_receipt::finish(home, &out);
     Ok(out)
+}
+
+/// The preview's tidy key (SPEC-20261204-update-progress-tidy REQ-5): the archive and delete
+/// candidates stay whole, the kept items are summarized per folder (their first path segment,
+/// with the count and the bytes), so a big reports folder no longer lists every kept file one
+/// by one.
+fn summarize_tidy_keeps(t: &serde_json::Value) -> serde_json::Value {
+    let mut out = t.clone();
+    let Some(items) = t["items"].as_array() else {
+        return out;
+    };
+    let mut rows: Vec<serde_json::Value> = items
+        .iter()
+        .filter(|i| i["action"].as_str() != Some("keep"))
+        .cloned()
+        .collect();
+    let mut keeps: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for i in items
+        .iter()
+        .filter(|i| i["action"].as_str() == Some("keep"))
+    {
+        let path = i["path"].as_str().unwrap_or("");
+        let folder = match path.split_once('/') {
+            Some((folder, rest)) if !folder.is_empty() && !rest.is_empty() => folder,
+            _ => "",
+        };
+        let e = keeps.entry(folder).or_default();
+        e.0 += 1;
+        e.1 += i["bytes"].as_u64().unwrap_or(0);
+    }
+    for (folder, (count, bytes)) in keeps {
+        rows.push(json!({
+            "action": "keep",
+            "folder": folder,
+            "count": count,
+            "bytes": bytes,
+        }));
+    }
+    out["items"] = json!(rows);
+    out
 }
 
 /// The update command with the model stage of card C-47 (SPEC-20261118-update-model-pick): the

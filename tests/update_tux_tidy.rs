@@ -429,7 +429,13 @@ fn screen_preview_check_row_holds_the_four_counts() {
     let archive = count("archive", false);
     let delete = count("delete", false);
     let held = count("archive", true) + count("delete", true);
-    let kept = all.iter().filter(|i| i["action"] == "keep").count();
+    // SPEC-20261204-update-progress-tidy REQ-5: the preview summarizes the kept items per
+    // folder, one row with the folder's count; the kept total is the sum of those counts.
+    let kept: usize = all
+        .iter()
+        .filter(|i| i["action"] == "keep")
+        .map(|i| i["count"].as_u64().unwrap_or(1) as usize)
+        .sum();
     // Four numbers that are there and differ, so their order can be told.
     let mut distinct = vec![archive, delete, held, kept];
     distinct.sort_unstable();
@@ -978,4 +984,190 @@ fn screen_unchanged_applied_run_without_picks_says_nothing_of_tidy() {
     let r = layer_applied(&up);
     assert_eq!(r["mode"], "applied", "fixture: {r}");
     assert_no_tidy_text(&up, &r);
+}
+
+// ------------------------------------------------------------------------ inventory_scan_
+
+/// One entry of the inventory JSON, by name.
+fn scan_entry(inv: &Value, name: &str) -> Value {
+    inv["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == json!(name))
+        .unwrap_or_else(|| panic!("no `{name}` entry: {inv}"))
+        .clone()
+}
+
+/// An archive candidate: one old report and the thresholds that make every report one.
+fn candidate_options(entry_limit: usize) -> moai_cli::tidy::Options {
+    moai_cli::tidy::Options::new(
+        &[
+            "reports.max_mib=0".to_string(),
+            "reports.archive_after_days=0".to_string(),
+        ],
+        Vec::new(),
+        entry_limit,
+        moai_cli::tidy::DEFAULT_TIME_LIMIT_SECS,
+    )
+    .unwrap()
+}
+
+/// SPEC-20261204-update-progress-tidy AC-2 (REQ-3, REQ-4): a non-candidate top-level entry
+/// (`build`, not a candidate kind) is visited at its top level only — its direct entries are
+/// stat'ed, the deeper ones are never read — while a candidate kind (`reports`) is walked in
+/// full; nothing is over the limit, so the plan is not partial.
+#[test]
+fn the_scan_visits_a_non_candidate_top_level_entry_at_its_top_level_only() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let moai = home.join(MOAI);
+    // `build` holds a direct file and a deeper one: descending would count two files.
+    fs::create_dir_all(moai.join("build/inner")).unwrap();
+    fs::write(moai.join("build/top-file"), b"t").unwrap();
+    fs::write(moai.join("build/inner/deep-file"), b"d").unwrap();
+    fs::create_dir_all(moai.join("reports/p")).unwrap();
+    fs::write(moai.join("reports/p/day-0001.md"), b"report").unwrap();
+    let opts = candidate_options(moai_cli::tidy::DEFAULT_ENTRY_LIMIT);
+
+    let inv = moai_cli::tidy::run_inventory(home, &opts).unwrap();
+    let build = scan_entry(&inv, "build");
+    assert_eq!(
+        build["files"], 1,
+        "the deep file was read; only the direct entries may be: {build}"
+    );
+    assert_eq!(build["over_limit"], false, "{build}");
+    let reports = scan_entry(&inv, "reports");
+    assert_eq!(
+        reports["files"], 1,
+        "a candidate kind is walked in full: {reports}"
+    );
+
+    // No limit was hit, so the plan is not partial.
+    let plan = moai_cli::tidy::run_plan(home, &opts).unwrap();
+    assert_eq!(plan["partial"], json!(false), "{plan}");
+}
+
+/// SPEC-20261204-update-progress-tidy AC-2 (REQ-3): the scan visits the top-level entries
+/// with the candidate kinds first; the inventory lists the entries in that visit order.
+///
+/// @cc:later: EXPECTED_RED on the base, which visits the entries alphabetically: `build`
+/// comes first and the 30-second budget dies in it before `reports` is reached.
+#[test]
+fn the_scan_visits_the_candidate_kinds_before_the_rest() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let moai = home.join(MOAI);
+    fs::create_dir_all(moai.join("build")).unwrap();
+    fs::create_dir_all(moai.join("reports/p")).unwrap();
+    fs::create_dir_all(moai.join("receipts/x")).unwrap();
+    let opts = candidate_options(moai_cli::tidy::DEFAULT_ENTRY_LIMIT);
+    let inv = moai_cli::tidy::run_inventory(home, &opts).unwrap();
+    let names: Vec<String> = inv["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str().map(str::to_string))
+        .collect();
+    let at = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("no {name}: {names:?}"))
+    };
+    // The candidate kinds come before the big non-candidate folder.
+    for kind in ["reports", "receipts"] {
+        assert!(
+            at(kind) < at("build"),
+            "`{kind}` must come before `build`: {names:?}"
+        );
+    }
+}
+
+/// SPEC-20261204-update-progress-tidy AC-2 (REQ-4): a scan the limit stopped marks its plan
+/// partial — the reached candidates stay listed, so the plan is never an empty list that
+/// passes a subset off as the whole result. The walk stops through the same flag the time
+/// limit sets (`over`); the entry limit reaches it in a test without a wall clock.
+///
+/// @cc:later: EXPECTED_RED on the base, whose plan carries no partial mark at all.
+#[test]
+fn a_plan_whose_scan_hits_its_limit_is_marked_partial() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let moai = home.join(MOAI);
+    // More direct files than the entry limit allows.
+    fs::create_dir_all(moai.join("build")).unwrap();
+    for i in 0..40 {
+        fs::write(moai.join(format!("build/f-{i:03}")), b"x").unwrap();
+    }
+    fs::create_dir_all(moai.join("reports/p")).unwrap();
+    fs::write(moai.join("reports/p/day-0001.md"), b"report").unwrap();
+    age(&moai.join("reports/p/day-0001.md"));
+
+    let opts = candidate_options(30);
+    let plan = moai_cli::tidy::run_plan(home, &opts).unwrap();
+    let archive: Vec<String> = plan["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["action"].as_str() == Some("archive"))
+        .filter_map(|i| i["path"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        archive.iter().any(|p| p.starts_with("reports/")),
+        "the reports candidate stays listed beside the limit: {plan}"
+    );
+    assert_eq!(plan["partial"], json!(true), "{plan}");
+}
+
+// SPEC-20261204-update-progress-tidy AC-2 (REQ-4): the tidy row names a partial scan in both
+// languages, also when every reached item is a keep and no candidate exists — the screen
+// never reports the reached subset as the whole state folder.
+#[test]
+fn screen_preview_a_partial_plan_is_named_on_the_tidy_row() {
+    let up = ready();
+    let mut p = preview(&up);
+    p["tidy"]["partial"] = json!(true);
+    for lang in LANGS {
+        let words = if lang == Lang::Ko {
+            "일부만 훑었어요"
+        } else {
+            "partly scanned"
+        };
+        let out = drawn(&up, &p, lang);
+        let (mark, text) = tidy_row(&out);
+        assert!(!["!", "✗"].contains(&mark), "{lang:?}: {mark}: {out}");
+        assert!(text.contains(words), "{lang:?}: {text:?}");
+
+        // The user-facing half of REQ-4: a partial scan whose reached items are all keeps
+        // still has a tidy key (the preview shows it), so the row exists on the up-to-date
+        // screen too — with no candidate rows and no pick command, only the counts and the
+        // partial word.
+        let mut keeps = preview(&up);
+        keeps["nothing_to_apply"] = json!(true);
+        keeps.as_object_mut().unwrap().insert(
+            "tidy".into(),
+            json!({
+                "items": [{"action": "keep", "folder": "", "count": 3, "bytes": 9}],
+                "digest": string(&p["tidy"]["digest"]),
+                "confirm_with": string(&p["tidy"]["confirm_with"]),
+                "partial": true,
+            }),
+        );
+        let out = drawn(&up, &keeps, lang);
+        let (_, text) = tidy_row(&out);
+        assert!(text.contains(words), "{lang:?}: {text:?}");
+        assert!(
+            text.contains("3") || text.contains("3개"),
+            "{lang:?}: {text:?}"
+        );
+        assert!(
+            !out.contains("--confirm-tidy"),
+            "{lang:?}: a pick command with no candidate:\n{out}"
+        );
+        assert!(
+            !out.contains("tmp-alpha"),
+            "{lang:?}: a candidate of the real plan listed:\n{out}"
+        );
+    }
 }

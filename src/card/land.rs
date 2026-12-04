@@ -585,7 +585,8 @@ fn land_inner(
         Standing::Stale => {
             return Err(conflict(format!(
                 "stale_base: the integration tip {tip} is not on the first-parent line of {}: \
-                 merge the tip into the head and land the merge",
+                 a merge with the tip as its first parent passes — from a fresh worktree at the \
+                 tip run `git merge --no-ff <head>`, then land that merge head",
                 req.head
             )))
         }

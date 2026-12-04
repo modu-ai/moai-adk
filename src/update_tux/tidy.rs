@@ -6,6 +6,11 @@ use super::{count, row, w, Mark, Out, Row, W};
 use crate::ui::{visible, Token};
 use crate::ui_text::Lang;
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// How many candidates are listed before one totals line covers the rest
+/// (SPEC-20261204-update-progress-tidy REQ-5).
+const SHOWN_CANDIDATES: usize = 8;
 
 /// The items of the preview's `tidy` key or of `tidy_result`.
 fn items(v: &Value) -> &[Value] {
@@ -45,10 +50,13 @@ fn item_project(i: &Value) -> Option<String> {
 /// Information only: its mark never counts as an open row, and the all-up-to-date screen shows
 /// it too.
 pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
+    let t = pending(v)?;
     let (mut archive, mut delete, mut held, mut kept) = (0, 0, 0, 0);
-    for i in items(pending(v)?) {
+    for i in items(t) {
         match i["action"].as_str() {
-            Some("keep") => kept += 1,
+            // A kept item the preview summarized per folder carries its count
+            // (SPEC-20261204-update-progress-tidy REQ-5); a plain one counts one.
+            Some("keep") => kept += i["count"].as_u64().unwrap_or(1) as usize,
             _ if i["held"].is_string() => held += 1,
             Some("archive") => archive += 1,
             _ => delete += 1,
@@ -59,7 +67,7 @@ pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
     } else {
         "~/.moai (all projects)"
     };
-    let text = if lang == Lang::Ko {
+    let mut text = if lang == Lang::Ko {
         format!(
             "{scope}: 보관 {} · 삭제 {} · 보류 {} · 유지 {}",
             count(lang, archive),
@@ -70,6 +78,16 @@ pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
     } else {
         format!("{scope}: {archive} to archive · {delete} to delete · {held} held · {kept} kept")
     };
+    // REQ-4 (SPEC-20261204-update-progress-tidy): the scan stopped at its limit, so the
+    // counts are what the walk reached; the row says so instead of passing them off as the
+    // whole state folder.
+    if t["partial"].as_bool() == Some(true) {
+        text.push_str(if lang == Lang::Ko {
+            " · 일부만 훑었어요"
+        } else {
+            " · partly scanned"
+        });
+    }
     Some(row(Mark::Skip, "tidy".into(), text))
 }
 
@@ -94,7 +112,10 @@ impl Out<'_> {
         } else {
             "what tidy can archive or delete:"
         });
-        for i in &candidates {
+        // REQ-5 (SPEC-20261204-update-progress-tidy): the first few candidates as rows, then
+        // one per-project totals line for the rest, never every candidate.
+        let rest = candidates.len().saturating_sub(SHOWN_CANDIDATES);
+        for i in &candidates[..candidates.len() - rest] {
             let mut line = format!(
                 "  {} · {} · {} B",
                 visible(i["path"].as_str().unwrap_or("")),
@@ -119,6 +140,41 @@ impl Out<'_> {
             }
             self.buf.push_str(&line);
             self.buf.push('\n');
+        }
+        if rest > 0 {
+            let mut groups: BTreeMap<String, (bool, usize, u64)> = BTreeMap::new();
+            for i in &candidates[candidates.len() - rest..] {
+                // A report candidate totals under its project (REQ-8); one without a project
+                // (a retired tool's folder) totals under its kind.
+                let (label, is_project) = match item_project(i) {
+                    Some(project) => (project, true),
+                    None => (i["kind"].as_str().unwrap_or("").to_string(), false),
+                };
+                let g = groups.entry(label).or_insert((is_project, 0, 0));
+                g.1 += 1;
+                g.2 += i["bytes"].as_u64().unwrap_or(0);
+            }
+            let ellipsis = if self.p().unicode { "…" } else { "..." };
+            let head = crate::ui_text::fill(
+                crate::ui_text::Msg::MoreRows,
+                self.lang(),
+                &[("ellipsis", ellipsis), ("count", &rest.to_string())],
+            );
+            let parts: Vec<String> = groups
+                .into_iter()
+                .map(|(label, (is_project, n, bytes))| {
+                    let name = if is_project && ko {
+                        format!("프로젝트 {label}")
+                    } else if is_project {
+                        format!("project {label}")
+                    } else {
+                        label
+                    };
+                    format!("{} {} · {} B", name, count(self.lang(), n), bytes)
+                })
+                .collect();
+            let line = format!("  {head}: {}\n", parts.join(", "));
+            self.buf.push_str(&line);
         }
         let Some(command) = t["confirm_with"]
             .as_str()

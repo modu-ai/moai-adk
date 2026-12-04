@@ -298,3 +298,28 @@ node_modules/
 !.claude/settings.json
 */**/.moai/
 !.moai/project.yaml
+
+# Internal development documentation is private (SPEC-20261202-internal-docs-private): the
+# working tree keeps every file, git stops tracking them and a fresh clone does not fetch them.
+docs/
+# Local-only development files that were never tracked.
+.mcp.json
+/references/
+/.claudeignore
+/.git_hooks/
+/.gitlab/
+/.worktreeinclude
+*.tip-merged
+# One-off research inventories under the manifests folder stay local (D-1); the four keeper
+# manifests (legacy-asset-map.json, generation.json, github-forms.sha256, profile-baseline.json)
+# stay tracked.
+/.moai-cli/manifests/assignments.json
+/.moai-cli/manifests/baseline/
+/.moai-cli/manifests/github-issues.json
+/.moai-cli/manifests/github-duplicate-map.json
+/.moai-cli/manifests/github-settings-inventory.json
+/.moai-cli/manifests/issue-design-research.corrected.json
+/.moai-cli/manifests/issue-design-research.json
+# Python bytecode cache: `moai check affected` still runs Python steps that compile the
+# tools modules and leave their caches here (leader decision 2026-12-02, card C-676).
+__pycache__/

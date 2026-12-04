@@ -69,6 +69,20 @@ pub struct Scan {
     pub now: u64,
     pub entries: Vec<Entry>,
     pub kinds: Vec<KindRow>,
+    /// The walk stopped at its limit before it saw everything (SPEC-20261204-update-progress-tidy
+    /// REQ-4): at least one entry's walk hit the entry or time limit.
+    pub partial: bool,
+}
+
+/// The kinds whose whole subtree the walk visits, in the front group of the visit order
+/// (SPEC-20261204-update-progress-tidy REQ-3): their items are the plan's candidates. They are
+/// all kinds of [`crate::tidy::rules::KINDS`]; the remaining kinds (`worktrees`, `build`) and
+/// every non-kind entry are visited at their top level only — their subtrees are the big ones
+/// the 30-second budget used to die in before the candidates were reached.
+const FULL_WALK_KINDS: &[&str] = &["reports", "logs", "evidence", "receipts"];
+
+fn full_walk(name: &str) -> bool {
+    FULL_WALK_KINDS.contains(&name)
 }
 
 fn secs(t: std::io::Result<SystemTime>) -> u64 {
@@ -115,6 +129,9 @@ struct Ctx {
     mode: Option<ItemMode>,
     items: Vec<Item>,
     root: PathBuf,
+    /// How deep the walk may go below the top-level entry: `0` is unbounded (a candidate
+    /// kind), `1` stops after the direct entries (REQ-3).
+    max_depth: usize,
 }
 
 impl Ctx {
@@ -145,7 +162,7 @@ fn walk(path: &Path, md: &Metadata, depth: usize, ctx: &mut Ctx) -> Stats {
     if t.is_file() {
         st.bytes = md.len();
         st.files = 1;
-    } else if t.is_dir() {
+    } else if t.is_dir() && (ctx.max_depth == 0 || depth < ctx.max_depth) {
         match fs::read_dir(path) {
             Ok(rd) => {
                 let mut kids: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
@@ -191,8 +208,11 @@ pub fn scan(moai: &Path, limits: Limits, thresholds: &Thresholds) -> Result<Scan
         .flatten()
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
         .collect();
-    names.sort();
+    // Candidate kinds first, alphabetical inside each group (REQ-3), so the candidates are
+    // reached before the budget dies in a big non-candidate folder.
+    names.sort_by(|a, b| (!full_walk(&a.0), &a.0).cmp(&(!full_walk(&b.0), &b.0)));
     let mut entries = Vec::new();
+    let mut any_over = false;
     for (name, path) in names {
         let Ok(md) = fs::symlink_metadata(&path) else {
             entries.push(unreadable_entry(&name, "unreadable: no metadata"));
@@ -235,9 +255,11 @@ pub fn scan(moai: &Path, limits: Limits, thresholds: &Thresholds) -> Result<Scan
             mode: kind.map(rules::item_mode),
             items: Vec::new(),
             root: moai.to_path_buf(),
+            max_depth: if full_walk(&name) { 0 } else { 1 },
         };
         let unreadable_top = file_type == "dir" && fs::read_dir(&path).is_err();
         let stats = walk(&path, &md, 0, &mut ctx);
+        any_over |= ctx.over;
         let empty_dir = file_type == "dir"
             && !unreadable_top
             && fs::read_dir(&path)
@@ -293,6 +315,7 @@ pub fn scan(moai: &Path, limits: Limits, thresholds: &Thresholds) -> Result<Scan
         now,
         entries,
         kinds,
+        partial: any_over,
     })
 }
 

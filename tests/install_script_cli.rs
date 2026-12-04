@@ -1,0 +1,1663 @@
+//! The non-interactive surface of `install/install.sh`, ported from the Python
+//! `tests/install_script_test.py` that this change deleted
+//! (SPEC-20261202-internal-docs-private REQ-11, AC-10, D-8).
+//!
+//! Every run uses a temporary HOME and a fake GitHub release served from `file://`: an Atom
+//! feed, a REST release list, per-tag archives in the cargo-dist shape plus `.sha256`, and a
+//! fake `moai` that answers `install-inspect`, `--version` and `language-set` (and, for the
+//! skill step, `update`). Nothing reaches the network, the real HOME or the real PATH.
+//!
+//! The Python original pinned the earlier binary naming (`moai-cli-v` tags, `moai-cli`
+//! archives, hard-linked `bin/moai-cli`, a `moai-cli` command link); the tree's installer now
+//! places `moai-adk-v` tags, a `moai-<triple>.tar.xz` asset, a single `bin/moai` and one
+//! `moai` link (SPEC-20261127-installed-binary-name-moai). Each adapted assertion below pins
+//! the tree's current shape and says so in a comment; the scenario it keeps is the Python
+//! original's.
+//!
+//! Not ported here (deferred with the finish program's remaining slices, D-8): the pty menu,
+//! the `curl … | sh` terminal runs, the half-terminal directions, the host update flows that
+//! need `--yes` or a terminal, the real-binary end-to-end runs, and the real Rosetta run
+//! (machine-dependent; the decoy-sysctl case pins the decision rule). Dropped with its reason
+//! (REQ-6): `test_release_checklist_names_headver`, which read the private
+//! `docs/release-checklist.md`. The one PowerShell check kept is the text-only HeadVer
+//! wording of both scripts, which reads the files and runs nothing.
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use tempfile::TempDir;
+
+mod common;
+use common::CleanEnv;
+
+/// The repository root.
+const ROOT: &str = env!("CARGO_MANIFEST_DIR");
+
+// The suite drives POSIX install.sh and needs the exec bit and link times; these helpers keep
+// the file compiling on a Windows host, where the tests themselves are not run.
+#[cfg(unix)]
+fn mtime_of(meta: &fs::Metadata) -> i64 {
+    std::os::unix::fs::MetadataExt::mtime_nsec(meta)
+}
+#[cfg(windows)]
+fn mtime_of(meta: &fs::Metadata) -> i64 {
+    // Windows mtime resolution is coarse; the snapshot only tells "changed or not" apart.
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("exec bit");
+}
+#[cfg(windows)]
+fn make_executable(_path: &Path) {}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).expect("mode").mode() & 0o111 != 0
+}
+#[cfg(windows)]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(unix)]
+fn make_symlink(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("symlink");
+}
+#[cfg(windows)]
+fn make_symlink(_target: &Path, _link: &Path) {
+    panic!("link tests run on unix only");
+}
+
+fn install_sh() -> PathBuf {
+    Path::new(ROOT).join("install/install.sh")
+}
+
+fn install_ps1() -> PathBuf {
+    Path::new(ROOT).join("install/install.ps1")
+}
+
+/// The release tag prefix the tree's installer picks (install.sh `TAG_PREFIX`).
+const TAG_PREFIX: &str = "moai-adk-v";
+
+/// The installer's own supported-platforms line (install.sh `detect_target`).
+const SUPPORTED_LINE: &str =
+    "Supported platforms: macOS arm64 (Apple silicon), Linux x86_64, Windows x86_64 (install.ps1)";
+
+// The preview digest the fake update answers with: "sha256:" + 64 a's.
+const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// The fake `moai` the archives and PATH fixtures carry: `install-inspect`, `--version` and
+/// `language-set` in miniature, plus the `update` preview/confirm the installer's skill step
+/// asks for. Ported from the Python original's FAKE_CLI; `@VERSION@` is replaced per release.
+/// The HOME state folder follows src/home_root.rs `dir()` for these HOMEs (no Go state): an
+/// earlier `~/.moai-cli` keeps its folder, any other HOME is on `~/.moai`.
+const FAKE_CLI_BODY: &str = r#"#!/bin/sh
+if [ -d "$HOME/.moai-cli" ]; then state_root="$HOME/.moai-cli"; else state_root="$HOME/.moai"; fi
+if [ -n "${FAKE_STDIN_LOG:-}" ]; then printf '%s %s\n' "$1" "$(wc -c | tr -d ' ')" >> "$FAKE_STDIN_LOG"; fi
+case "$1" in
+  install-inspect)
+    printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":null,"generation":"%s"},"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "${FAKE_GEN:-absent}"
+    ;;
+  --version) echo "moai @VERSION@ (rust)" ;;
+  language-set)
+    if [ -n "${FAKE_LOG:-}" ]; then { for a in "$@"; do printf '%s\n' "$a"; done; echo --; } >> "$FAKE_LOG"; fi
+    for a in "$@"; do :; done
+    root="${FAKE_STATE_ROOT:-$state_root}"
+    if [ -e "$root/config/language.yaml" ]; then
+      printf '{"ok":true,"result":{"written":false,"reason":"exists"}}\n'
+    else
+      mkdir -p "$root/config"
+      printf 'language:\n  conversation_language: %s\n' "$a" > "$root/config/language.yaml"
+      printf '{"ok":true,"result":{"written":true,"reason":null}}\n'
+    fi
+    ;;
+  update)
+    if [ -n "${FAKE_UPDATE_LOG:-}" ]; then { pwd -P; for a in "$@"; do printf '%s\n' "$a"; done; echo --; } >> "$FAKE_UPDATE_LOG"; fi
+    if [ -n "${FAKE_UPDATE_TTY_LOG:-}" ]; then
+      if [ -t 2 ]; then echo stderr=terminal; else echo stderr=redirected; fi >> "$FAKE_UPDATE_TTY_LOG"
+    fi
+    case "${FAKE_UPDATE:-}" in
+      ok | current)
+        if [ "${2:-}" = "--confirm" ]; then
+          [ "$3" = "@DIGEST@" ] || { printf '{"ok":false,"error":{"kind":"usage","message":"the plan changed since the preview"}}\n'; exit 1; }
+          printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"applied","applied":true}}\n'
+        else
+          fresh=false; [ "$FAKE_UPDATE" = current ] && fresh=true
+          printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":%s,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$fresh" "$HOME" "$HOME"
+        fi
+        ;;
+      fail)
+        printf '{"protocol_version":1,"operation":"update.run","ok":false,"error":{"kind":"internal","message":"no skill package installed with this binary"}}\n'
+        echo "no skill package installed with this binary" >&2
+        exit 1
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// An older binary: no `language-set` (an unknown command exits 2), and the earlier state
+/// folder it always used; it answers the earlier `--version` line `moai-cli <ver> (rust)`.
+const FAKE_CLI_OLD_BODY: &str = r#"#!/bin/sh
+case "$1" in
+  install-inspect)
+    printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":null,"generation":"%s"},"writes":false}}\n' "${FAKE_STATE_ROOT:-$HOME/.moai-cli}" "${FAKE_GEN:-absent}"
+    ;;
+  --version) echo "moai-cli @VERSION@ (rust)" ;;
+  *) if [ -n "${FAKE_LOG:-}" ]; then echo "$*" >> "$FAKE_LOG"; fi; exit 2 ;;
+esac
+"#;
+
+fn fake_cli(version: &str) -> String {
+    FAKE_CLI_BODY
+        .replace("@VERSION@", version)
+        .replace("@DIGEST@", DIGEST)
+}
+
+fn fake_cli_old(version: &str) -> String {
+    FAKE_CLI_OLD_BODY.replace("@VERSION@", version)
+}
+
+/// The host's installer triple; this suite runs on macOS and Linux hosts only.
+fn host_triple() -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" | "arm64" => "aarch64",
+        "x86_64" | "amd64" => "x86_64",
+        other => panic!("no installer triple for the {other} architecture"),
+    };
+    match std::env::consts::OS {
+        "macos" => format!("{arch}-apple-darwin"),
+        "linux" => format!("{arch}-unknown-linux-gnu"),
+        other => panic!("no installer triple for {other}"),
+    }
+}
+
+/// Whether `/usr/bin/tar -cJf` (xz) works here; probed once, on real files. The archive
+/// fixtures need it, and so does the installer's own extraction.
+fn xz_works() -> bool {
+    static XZ: OnceLock<bool> = OnceLock::new();
+    *XZ.get_or_init(|| {
+        let Ok(dir) = tempfile::tempdir() else {
+            return false;
+        };
+        let stage = dir.path().join("probe-folder");
+        if fs::create_dir(&stage).is_err() {
+            return false;
+        }
+        if fs::write(stage.join("probe.bin"), b"probe").is_err() {
+            return false;
+        }
+        let archive = dir.path().join("probe.tar.xz");
+        let built = Command::new("/usr/bin/tar")
+            .arg("-cJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(dir.path())
+            .arg("probe-folder")
+            .output();
+        let Ok(built) = built else { return false };
+        if !built.status.success() {
+            return false;
+        }
+        let out = dir.path().join("out");
+        fs::create_dir(&out).ok();
+        Command::new("/usr/bin/tar")
+            .arg("-xJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&out)
+            .output()
+            .is_ok_and(|o| {
+                o.status.success()
+                    && fs::read(out.join("probe-folder/probe.bin")).is_ok_and(|b| b == b"probe")
+            })
+    })
+}
+
+/// A skip like the Python original's, printed with its reason.
+fn skip_unless_xz() -> bool {
+    if xz_works() {
+        return true;
+    }
+    eprintln!(
+        "skip: /usr/bin/tar cannot write an xz archive on this machine, so the fake release \
+         archives cannot be built (install xz, or run the suite where tar -J works)"
+    );
+    false
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Every path under `root` with its kind, content digest and own mtime — the before/after
+/// snapshot the write-refusal assertions compare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Entry {
+    Dir,
+    File { sha256: String, mtime_nsec: i64 },
+    Link { target: String, mtime_nsec: i64 },
+}
+
+fn snapshot(root: &Path) -> BTreeMap<String, Entry> {
+    let mut out = BTreeMap::new();
+    snap_into(root, root, &mut out);
+    out
+}
+
+fn snap_into(root: &Path, dir: &Path, out: &mut BTreeMap<String, Entry>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .expect("below root")
+            .to_string_lossy()
+            .into_owned();
+        let meta = fs::symlink_metadata(&path).expect("lstat");
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            out.insert(
+                rel,
+                Entry::Link {
+                    target: fs::read_link(&path)
+                        .expect("link target")
+                        .to_string_lossy()
+                        .into_owned(),
+                    mtime_nsec: mtime_of(&meta),
+                },
+            );
+        } else if kind.is_dir() {
+            out.insert(rel.clone(), Entry::Dir);
+            snap_into(root, &path, out);
+        } else {
+            out.insert(
+                rel,
+                Entry::File {
+                    sha256: sha256_hex(&fs::read(&path).expect("read")),
+                    mtime_nsec: mtime_of(&meta),
+                },
+            );
+        }
+    }
+}
+
+/// A fake release folder: `<root>/download/<tag>/<asset>` and `<root>/releases.atom`.
+struct Release {
+    root: PathBuf,
+    download: PathBuf,
+    asset: String,
+}
+
+impl Release {
+    fn new(root: &Path) -> Release {
+        let download = root.join("download");
+        fs::create_dir_all(&download).expect("download dir");
+        let asset = format!("moai-{}.tar.xz", host_triple());
+        Release {
+            root: root.to_path_buf(),
+            download,
+            asset,
+        }
+    }
+
+    /// Adds one release: an archive whose `moai` is `cli` (the fake by default) with the
+    /// optional `parts` beside it, plus the `.sha256` sidecar (`with_sha: false` leaves it
+    /// out; `sha256` plants a wrong or malformed digest).
+    fn add(
+        &self,
+        scratch: &Path,
+        version: &str,
+        cli: Option<&str>,
+        sha256: Option<&str>,
+        with_sha: bool,
+        parts: &[(&Path, &[u8])],
+    ) -> String {
+        let tag = format!("{TAG_PREFIX}{version}");
+        let dir = self.download.join(&tag);
+        fs::create_dir_all(&dir).expect("tag dir");
+        let body = match cli {
+            Some(text) => text.to_string(),
+            None => fake_cli(version),
+        };
+        // The archive root folder is the tag, in the cargo-dist shape; the installer looks
+        // one folder deep for the binary.
+        let stage = scratch.join(format!("stage-{tag}"));
+        let _ = fs::remove_dir_all(&stage);
+        let root_dir = stage.join(&tag);
+        fs::create_dir_all(&root_dir).expect("stage root");
+        fs::write(root_dir.join("moai"), body.as_bytes()).expect("fake binary");
+        make_executable(&root_dir.join("moai"));
+        for (rel, data) in parts {
+            let p = root_dir.join(rel);
+            fs::create_dir_all(p.parent().expect("part parent")).expect("part dir");
+            fs::write(&p, data).expect("part bytes");
+        }
+        let archive = dir.join(&self.asset);
+        let out = Command::new("/usr/bin/tar")
+            .arg("-cJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&stage)
+            .arg(&tag)
+            .output()
+            .expect("tar runs");
+        assert!(
+            out.status.success(),
+            "tar -cJf failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if with_sha {
+            let actual = sha256_hex(&fs::read(&archive).expect("archive bytes"));
+            let digest = sha256.unwrap_or(actual.as_str());
+            fs::write(
+                dir.join(format!("{}.sha256", self.asset)),
+                format!("{digest}  {}\n", self.asset),
+            )
+            .expect("sha file");
+        }
+        tag
+    }
+
+    fn publish_feed(&self, tags: &[&str]) {
+        let entries: String = tags
+            .iter()
+            .map(|t| {
+                format!(
+                    "<entry><link rel=\"alternate\" type=\"text/html\" \
+                     href=\"https://github.com/modu-ai/moai-adk/releases/tag/{t}\"/><title>{t}</title></entry>"
+                )
+            })
+            .collect();
+        fs::write(
+            self.root.join("releases.atom"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><feed \
+                 xmlns=\"http://www.w3.org/2005/Atom\">{entries}</feed>"
+            ),
+        )
+        .expect("feed");
+    }
+
+    /// GitHub's REST release list, newest first, in its own shape: an author object before
+    /// the tag, assets after it, and a body whose text holds commas and an escaped
+    /// `"tag_name": "moai-adk-v9.9.9"` that must not be read as a release.
+    fn publish_api(&self, releases: &[(&str, bool, bool)]) {
+        let items: Vec<serde_json::Value> = releases
+            .iter()
+            .enumerate()
+            .map(|(i, (tag, draft, pre))| {
+                json!({
+                    "url": format!("https://api.github.com/repos/modu-ai/moai-adk/releases/{i}"),
+                    "author": {"login": "someone", "type": "User", "site_admin": false},
+                    "node_id": "RE_x",
+                    "tag_name": tag,
+                    "target_commitish": "main",
+                    "name": tag,
+                    "draft": draft,
+                    "immutable": false,
+                    "prerelease": pre,
+                    "created_at": "2026-11-14T00:00:00Z",
+                    "assets": [{"name": "checksums.txt", "label": "", "uploader": {"login": "bot"}}],
+                    "body": "Notes, with commas, and a quote: \"tag_name\": \"moai-adk-v9.9.9\", \"draft\": false",
+                })
+            })
+            .collect();
+        fs::write(
+            self.root.join("releases.json"),
+            format!("{}\n", serde_json::to_string_pretty(&items).expect("json")),
+        )
+        .expect("api list");
+    }
+}
+
+/// One installer run's result.
+#[derive(Debug)]
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn text(&self) -> String {
+        format!("{}{}", self.stdout, self.stderr)
+    }
+}
+
+struct Fixture {
+    _tmp: TempDir,
+    home: PathBuf,
+    release: Release,
+    log: PathBuf,
+}
+
+/// The default fixture: a fresh HOME, the two default releases (1.2.3 stable,
+/// 1.3.0-rc.1 pre-release) and the default feed (newest first; a Go tag in between).
+fn fixture() -> Fixture {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    fs::create_dir(&home).expect("home");
+    let release = Release::new(&tmp.path().join("release"));
+    release.add(tmp.path(), "1.2.3", None, None, true, &[]);
+    release.add(tmp.path(), "1.3.0-rc.1", None, None, true, &[]);
+    let rc_tag = format!("{TAG_PREFIX}1.3.0-rc.1");
+    let stable_tag = format!("{TAG_PREFIX}1.2.3");
+    release.publish_feed(&[rc_tag.as_str(), "go-v3.1.2", "v3.1.2", stable_tag.as_str()]);
+    let log = tmp.path().join("fake.log");
+    Fixture {
+        _tmp: tmp,
+        home,
+        release,
+        log,
+    }
+}
+
+/// The HOME state folder, as src/home_root.rs `dir()` answers for these HOMEs (no Go state).
+fn home_state_dir(home: &Path) -> &'static str {
+    if home.join(".moai-cli").is_dir() {
+        ".moai-cli"
+    } else {
+        ".moai"
+    }
+}
+
+impl Fixture {
+    fn state(&self) -> PathBuf {
+        self.home.join(home_state_dir(&self.home))
+    }
+
+    fn st(&self, parts: &[&str]) -> PathBuf {
+        let mut p = self.state();
+        for part in parts {
+            p = p.join(part);
+        }
+        p
+    }
+
+    /// The sorted version folder names under the state home.
+    fn versions(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.st(&["versions"]))
+            .expect("versions dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The `moai-cli` calls the fake recorded, as argument lists (one call per `--` chunk).
+    fn calls(&self) -> Vec<Vec<String>> {
+        let Ok(text) = fs::read_to_string(&self.log) else {
+            return Vec::new();
+        };
+        text.split("--\n")
+            .filter(|chunk| !chunk.is_empty())
+            .map(|chunk| {
+                chunk
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn clear_calls(&self) {
+        let _ = fs::remove_file(&self.log);
+    }
+
+    /// Runs `/bin/sh install/install.sh <args>` with the fixture environment plus `extra`
+    /// (values replace the defaults, as the Python original's `env(**extra)` did).
+    fn run_sh_env(&self, args: &[&str], extra: &[(&str, &str)]) -> Run {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg(install_sh());
+        cmd.args(args);
+        cmd.clean_env();
+        cmd.env("HOME", &self.home);
+        cmd.env("PATH", "/usr/bin:/bin");
+        cmd.env("LC_ALL", "C");
+        // Outside HOME, so the second-run snapshots do not see it.
+        cmd.env("FAKE_LOG", &self.log);
+        cmd.env(
+            "MOAI_RELEASE_BASE",
+            format!("file://{}", self.release.download.display()),
+        );
+        // Never the real API: until a test publishes it, this file is missing, which is how
+        // an unreadable API looks (the feed is used then).
+        cmd.env(
+            "MOAI_RELEASE_FEED",
+            format!(
+                "file://{}",
+                self.release.root.join("releases.atom").display()
+            ),
+        );
+        cmd.env(
+            "MOAI_RELEASE_API",
+            format!(
+                "file://{}",
+                self.release.root.join("releases.json").display()
+            ),
+        );
+        for (k, v) in extra {
+            cmd.env(k, v);
+        }
+        cmd.current_dir(&self.home);
+        let out = cmd.output().expect("the installer runs");
+        Run {
+            code: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
+
+    fn run_sh(&self, args: &[&str]) -> Run {
+        self.run_sh_env(args, &[])
+    }
+
+    /// A run that must fail and leave HOME byte-for-byte, link-for-link and time-for-time
+    /// as it was.
+    fn assert_refused_without_writes(&self, args: &[&str], extra: &[(&str, &str)]) -> Run {
+        let before = snapshot(&self.home);
+        let r = self.run_sh_env(args, extra);
+        assert_ne!(r.code, 0, "the run succeeded: {}", r.stdout);
+        assert_eq!(
+            snapshot(&self.home),
+            before,
+            "HOME changed during a refused run"
+        );
+        r
+    }
+
+    /// An install whose record-once language call is checked: exactly one call, with the
+    /// exact `--home --if-absent` shape.
+    fn assert_language(&self, code: &str, args: &[&str], extra: &[(&str, &str)]) -> Run {
+        self.clear_calls();
+        let r = self.run_sh_env(args, extra);
+        assert_eq!(r.code, 0, "{}", r.text());
+        assert_eq!(
+            self.calls(),
+            [vec![
+                "language-set".to_string(),
+                "--home".to_string(),
+                "--if-absent".to_string(),
+                code.to_string()
+            ]],
+            "the language-set calls: {}",
+            r.text()
+        );
+        r
+    }
+
+    fn language_file(&self) -> PathBuf {
+        self.st(&["config", "language.yaml"])
+    }
+
+    /// PATH with a fake `uname` first. With `decoy_translated`, also a decoy `sysctl` on
+    /// PATH that answers `sysctl.proc_translated` (the Rosetta 2 flag) with that value: the
+    /// installer asks `/usr/sbin/sysctl` by absolute path, so the decoy must never decide.
+    fn fake_platform(&self, system: &str, machine: &str, decoy_translated: Option<&str>) -> String {
+        let dir = self._tmp.path().join(format!(
+            "fakebin-{system}-{machine}-{}",
+            decoy_translated.unwrap_or("-")
+        ));
+        fs::create_dir_all(&dir).expect("fakebin dir");
+        let mut tools = vec![(
+            "uname".to_string(),
+            format!("#!/bin/sh\ncase \"$1\" in -m) echo {machine} ;; *) echo {system} ;; esac\n"),
+        )];
+        if let Some(value) = decoy_translated {
+            tools.push((
+                "sysctl".to_string(),
+                format!(
+                    "#!/bin/sh\n[ \"$1 $2\" = \"-n sysctl.proc_translated\" ] && {{ echo {value}; exit 0; }}\nexit 1\n"
+                ),
+            ));
+        }
+        for (name, body) in tools {
+            let path = dir.join(&name);
+            fs::write(&path, body).expect("fake tool");
+            make_executable(&path);
+        }
+        format!("{}:/usr/bin:/bin", dir.display())
+    }
+}
+
+// ---- release picking -----------------------------------------------------------------------
+
+#[test]
+fn the_rest_list_finds_a_release_the_feed_has_pushed_out() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    // Audit #2943 B1: the feed holds the 10 newest entries; ten Go releases after the Rust
+    // one push it out. The REST list (100 newest) still has it as the 11th.
+    let go: Vec<String> = (1..=10).rev().map(|n| format!("v3.{n}.0")).collect();
+    let go_refs: Vec<&str> = go.iter().map(String::as_str).collect();
+    f.release.publish_feed(&go_refs);
+    let before = snapshot(&f.home);
+    let r = f.run_sh(&[]);
+    assert_ne!(
+        r.code, 0,
+        "feed only: the 11th is out of reach: {}",
+        r.stdout
+    );
+    assert_eq!(snapshot(&f.home), before);
+    let mut list: Vec<(String, bool, bool)> =
+        go.iter().map(|t| (t.clone(), false, false)).collect();
+    list.push((format!("{TAG_PREFIX}1.2.3"), false, false));
+    let list_refs: Vec<(&str, bool, bool)> =
+        list.iter().map(|(t, d, p)| (t.as_str(), *d, *p)).collect();
+    f.release.publish_api(&list_refs);
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(f.st(&["versions", "1.2.3", "bin", "moai"]).is_file());
+}
+
+#[test]
+fn the_rest_list_skips_drafts_and_prereleases_and_never_reads_the_body() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    f.release.add(f._tmp.path(), "1.4.0", None, None, true, &[]);
+    f.release.add(f._tmp.path(), "1.5.0", None, None, true, &[]);
+    let draft_tag = format!("{TAG_PREFIX}1.5.0");
+    let marked_tag = format!("{TAG_PREFIX}1.4.0");
+    let rc_tag = format!("{TAG_PREFIX}1.3.0-rc.1");
+    let stable_tag = format!("{TAG_PREFIX}1.2.3");
+    f.release.publish_api(&[
+        (draft_tag.as_str(), true, false),  // a draft
+        (marked_tag.as_str(), false, true), // a prerelease without a `-`
+        ("v3.1.2", false, false),
+        (rc_tag.as_str(), false, true),
+        (stable_tag.as_str(), false, false),
+    ]);
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(f.versions(), ["1.2.3"]);
+    let r = f.run_sh(&["--channel", "rc"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    // rc takes the newest non-draft: 1.4.0 (flagged prerelease), never the draft 1.5.0 or
+    // the 9.9.9 written in a body.
+    assert_eq!(f.versions(), ["1.2.3", "1.4.0"]);
+}
+
+#[test]
+fn release_sources_must_be_https_or_file() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    for var in ["MOAI_RELEASE_BASE", "MOAI_RELEASE_FEED", "MOAI_RELEASE_API"] {
+        let r = f.assert_refused_without_writes(&[], &[(var, "http://127.0.0.1:9/x")]);
+        assert!(r.text().contains("https://"), "{var}: {}", r.text());
+    }
+}
+
+#[test]
+fn help_lists_the_options_and_unknown_options_fail() {
+    let f = fixture();
+    let r = f.run_sh(&["--help"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for opt in [
+        "--version",
+        "--install-dir",
+        "--channel",
+        "--language",
+        "--yes",
+        "-h, --help",
+    ] {
+        assert!(r.stdout.contains(opt), "{opt}: {}", r.stdout);
+    }
+    let r = f.run_sh(&["--nope"]);
+    assert_ne!(r.code, 0, "{}", r.text());
+    assert!(r.text().contains("Unknown option: --nope"), "{}", r.text());
+    assert!(
+        snapshot(&f.home).is_empty(),
+        "help or a refused option wrote into HOME"
+    );
+}
+
+#[test]
+fn help_examples_and_channel_name_the_headver_scheme() {
+    // SPEC-20261118-headver-install-docs AC-1/AC-2: the help names a HeadVer version, not the
+    // earlier scheme, and says the `rc` channel takes releases marked as pre-releases
+    // (HeadVer has no suffix to tell a candidate by).
+    let f = fixture();
+    let r = f.run_sh(&["--help"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(r.stdout.contains("--version 4.2647.12"), "{}", r.stdout);
+    assert!(!r.stdout.contains("2026.11.0"), "{}", r.stdout);
+    assert!(
+        r.stdout
+            .contains("rc also takes releases marked as pre-releases"),
+        "{}",
+        r.stdout
+    );
+    assert!(!r.stdout.contains("release candidates"), "{}", r.stdout);
+}
+
+#[test]
+fn a_v_or_tag_prefix_on_the_version_is_accepted() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let tagged = format!("{TAG_PREFIX}1.2.3");
+    for given in ["v1.2.3", tagged.as_str()] {
+        let r = f.run_sh(&["--version", given]);
+        assert_eq!(r.code, 0, "{given}: {}", r.text());
+    }
+    assert_eq!(f.versions(), ["1.2.3"]);
+}
+
+// ---- HeadVer channels and pinning ----------------------------------------------------------
+
+#[test]
+fn headver_versions_install_and_the_channel_follows_the_prerelease_flag() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // `4.2647.12` is a version like any other; the release list's pre-release mark, not a
+    // `-` in the version, keeps it off the stable channel and onto `rc`.
+    let f = fixture();
+    f.release
+        .add(f._tmp.path(), "4.2646.9", None, None, true, &[]);
+    f.release
+        .add(f._tmp.path(), "4.2647.12", None, None, true, &[]);
+    let candidate = format!("{TAG_PREFIX}4.2647.12");
+    let older = format!("{TAG_PREFIX}4.2646.9");
+    let rc_tag = format!("{TAG_PREFIX}1.3.0-rc.1");
+    let stable_tag = format!("{TAG_PREFIX}1.2.3");
+    f.release.publish_api(&[
+        (candidate.as_str(), false, true), // a HeadVer candidate: no suffix, marked
+        (older.as_str(), false, false),
+        (rc_tag.as_str(), false, true),
+        (stable_tag.as_str(), false, false),
+    ]);
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(f.versions(), ["4.2646.9"]);
+    let r = f.run_sh(&["--channel", "rc"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(f.versions(), ["4.2646.9", "4.2647.12"]);
+    assert_eq!(
+        fs::canonicalize(f.st(&["path", "moai"])).expect("link target"),
+        fs::canonicalize(f.st(&["versions", "4.2647.12", "bin", "moai"])).expect("binary")
+    );
+    let pinned = format!("{TAG_PREFIX}4.2647.12");
+    for given in ["v4.2647.12", pinned.as_str()] {
+        let r = f.run_sh(&["--version", given]);
+        assert_eq!(r.code, 0, "{given}: {}", r.text());
+    }
+    assert_eq!(f.versions(), ["4.2646.9", "4.2647.12"]);
+}
+
+#[test]
+fn the_feed_has_no_prerelease_mark_so_the_newest_headver_release_is_taken() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // With the REST list unreadable the feed is read, and it carries no pre-release mark: a
+    // HeadVer candidate cannot be told from a release, so the newest release is taken. Pin a
+    // version with --version when the REST list is out of reach.
+    let f = fixture();
+    f.release
+        .add(f._tmp.path(), "4.2647.12", None, None, true, &[]);
+    let headver_tag = format!("{TAG_PREFIX}4.2647.12");
+    let stable_tag = format!("{TAG_PREFIX}1.2.3");
+    f.release
+        .publish_feed(&[headver_tag.as_str(), "go-v3.1.2", stable_tag.as_str()]);
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(f.versions(), ["4.2647.12"]);
+}
+
+#[test]
+fn channel_rc_and_a_pinned_version() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let r = f.run_sh(&["--channel", "rc"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(f.st(&["versions", "1.3.0-rc.1", "bin", "moai"]).is_file());
+    let r = f.run_sh(&["--version", "1.2.3"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(
+        fs::canonicalize(f.st(&["path", "moai"])).expect("link target"),
+        fs::canonicalize(f.st(&["versions", "1.2.3", "bin", "moai"])).expect("binary")
+    );
+    let r = f.run_sh(&["--channel", "nightly"]);
+    assert_ne!(r.code, 0, "{}", r.text());
+}
+
+#[test]
+fn no_stable_release_in_the_feed_fails_with_the_rc_hint() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let rc_tag = format!("{TAG_PREFIX}1.3.0-rc.1");
+    f.release.publish_feed(&[rc_tag.as_str(), "go-v3.1.2"]);
+    let before = snapshot(&f.home);
+    let r = f.run_sh(&[]);
+    assert_ne!(r.code, 0, "{}", r.text());
+    assert!(r.text().contains("--channel rc"), "{}", r.text());
+    assert_eq!(snapshot(&f.home), before);
+}
+
+// ---- the install itself --------------------------------------------------------------------
+
+#[test]
+fn latest_stable_installs_into_the_version_folder() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    let bin = f.st(&["versions", "1.2.3", "bin", "moai"]);
+    assert!(is_executable(&bin), "the installed binary is executable");
+    // The Python original also pinned `moai` as a hard link of `moai-cli`; the tree's layout
+    // places one binary, `bin/moai`, and one link, `path/moai`.
+    let link = f.st(&["path", "moai"]);
+    let meta = fs::symlink_metadata(&link).expect("path link");
+    assert!(meta.file_type().is_symlink(), "path/moai is a link");
+    assert_eq!(
+        fs::canonicalize(&link).expect("link target"),
+        fs::canonicalize(&bin).expect("binary")
+    );
+    assert!(r.stdout.contains("moai 1.2.3 (rust)"), "{}", r.stdout);
+    assert!(r.stdout.contains("Checksum verified"), "{}", r.stdout);
+    // No partial folder is left behind.
+    assert_eq!(f.versions(), ["1.2.3"]);
+}
+
+#[test]
+fn the_end_of_an_install_names_the_next_steps_in_order() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // After the install, a project folder, then a session there, then `/moai project` in it.
+    // `moai init` is being removed and is never named. `moai update` (the skill and agents)
+    // comes first while they are not installed.
+    let f = fixture();
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    let out = &r.stdout;
+    let done = out
+        .find("Installation complete!")
+        .expect("the completion line");
+    let update = out[done..]
+        .find("Install the MoAI skill and agents")
+        .expect("the update step");
+    let folder = out[done..]
+        .find("my-project")
+        .expect("the project folder step");
+    let session = out[done..].find("moai cc").expect("the session step");
+    let setup = out[done..]
+        .find("/moai project")
+        .expect("the project setup step");
+    assert!(
+        update < folder && folder < session && session < setup,
+        "{}",
+        out
+    );
+    assert!(
+        out[done + update..done + folder].contains("moai update"),
+        "the update step names the command: {}",
+        out
+    );
+    let whole = format!("{}{}", r.stdout, r.stderr);
+    assert!(!whole.contains("moai init"), "{}", whole);
+}
+
+// ---- the skill and the agents a release carries --------------------------------------------
+
+fn part(name: &[&str]) -> PathBuf {
+    let mut p = PathBuf::new();
+    for seg in name {
+        p = p.join(seg);
+    }
+    p
+}
+
+#[test]
+fn a_release_carries_the_skill_and_agents_into_the_version_folder() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let parts: Vec<(PathBuf, &[u8])> = vec![
+        (part(&["skills", "moai", "SKILL.md"]), b"skill\n"),
+        (part(&["skills", "moai", "workflows", "run.md"]), b"run\n"),
+        (part(&["agents", "impl.md"]), b"agent\n"),
+    ];
+    let part_refs: Vec<(&Path, &[u8])> = parts.iter().map(|(p, d)| (p.as_path(), *d)).collect();
+    f.release
+        .add(f._tmp.path(), "1.4.0", None, None, true, &part_refs);
+    let r = f.run_sh(&["--version", "1.4.0"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    for (rel, data) in &parts {
+        let at = f.st(&["versions", "1.4.0"]).join(rel);
+        assert_eq!(fs::read(&at).expect("part file"), *data, "{}", at.display());
+    }
+    assert_eq!(f.versions(), ["1.4.0"]);
+}
+
+#[test]
+fn a_version_folder_without_the_skill_gets_it_and_nothing_else_changes() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // A folder an earlier installer placed has only bin/: the same binary with the skill and
+    // agents beside it in the archive adds those two folders; bin/ is left as it was.
+    let f = fixture();
+    let r = f.run_sh(&["--version", "1.2.3"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    let folder = f.st(&["versions", "1.2.3"]);
+    let before = snapshot(&folder);
+    let parts: Vec<(PathBuf, &[u8])> = vec![
+        (part(&["skills", "moai", "SKILL.md"]), b"skill\n"),
+        (part(&["agents", "impl.md"]), b"a\n"),
+    ];
+    let part_refs: Vec<(&Path, &[u8])> = parts.iter().map(|(p, d)| (p.as_path(), *d)).collect();
+    f.release
+        .add(f._tmp.path(), "1.2.3", None, None, true, &part_refs);
+    let r = f.run_sh(&["--version", "1.2.3"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    let after = snapshot(&folder);
+    let bin_before: BTreeMap<_, _> = before
+        .iter()
+        .filter(|(k, _)| k.starts_with("bin"))
+        .collect();
+    let bin_after: BTreeMap<_, _> = after.iter().filter(|(k, _)| k.starts_with("bin")).collect();
+    assert_eq!(bin_after, bin_before, "bin/ changed");
+    assert!(f
+        .st(&["versions", "1.2.3", "skills", "moai", "SKILL.md"])
+        .is_file());
+    assert!(f.st(&["versions", "1.2.3", "agents", "impl.md"]).is_file());
+    let mut top: Vec<String> = fs::read_dir(&folder)
+        .expect("folder")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    top.sort();
+    assert_eq!(top, ["agents", "bin", "skills"]);
+    // A third run writes nothing.
+    let r = f.run_sh(&["--version", "1.2.3"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(snapshot(&folder), after);
+}
+
+// ---- checksums and versions ----------------------------------------------------------------
+
+#[test]
+fn a_wrong_missing_or_malformed_checksum_stops_with_nothing_written() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    f.release.add(
+        f._tmp.path(),
+        "2.0.0",
+        None,
+        Some(&"0".repeat(64)),
+        true,
+        &[],
+    );
+    let r = f.assert_refused_without_writes(&["--version", "2.0.0"], &[]);
+    assert!(r.text().contains("Checksum mismatch"), "{}", r.text());
+    f.release
+        .add(f._tmp.path(), "2.0.1", None, None, false, &[]);
+    let r = f.assert_refused_without_writes(&["--version", "2.0.1"], &[]);
+    assert!(r.text().to_lowercase().contains("checksum"), "{}", r.text());
+    // A malformed checksum file is named as such, not reported as a mismatch: each half
+    // of "a SHA-256 digest" on its own — hex of the wrong length, 64 characters that are
+    // not hex.
+    let a63 = "a".repeat(63);
+    let z64 = "z".repeat(64);
+    for (version, digest) in [
+        ("2.0.2", "not-a-digest"),
+        ("2.0.3", a63.as_str()),
+        ("2.0.4", z64.as_str()),
+    ] {
+        f.release
+            .add(f._tmp.path(), version, None, Some(digest), true, &[]);
+        let r = f.assert_refused_without_writes(&["--version", version], &[]);
+        assert!(
+            r.text().contains("not a SHA-256 digest"),
+            "{version}: {}",
+            r.text()
+        );
+    }
+}
+
+#[test]
+fn a_version_that_is_not_a_version_is_refused() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    for bad in ["../x", "1.2.3;rm", "", "1 2"] {
+        f.assert_refused_without_writes(&["--version", bad], &[]);
+    }
+    // Refused even when a release under that text exists: the check is the version's
+    // shape, not a failed download.
+    for bad in ["a1.2.3", "1.2.3_x", "1..2"] {
+        f.release.add(f._tmp.path(), bad, None, None, true, &[]);
+        f.assert_refused_without_writes(&["--version", bad], &[]);
+    }
+}
+
+#[test]
+fn a_go_install_on_path_is_left_alone_and_pointed_to_update() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let gobin = f.home.join("go").join("bin");
+    fs::create_dir_all(&gobin).expect("gobin");
+    let go_moai = gobin.join("moai");
+    fs::write(&go_moai, "#!/bin/sh\necho go moai\n").expect("go shim");
+    make_executable(&go_moai);
+    let before = snapshot(&gobin);
+    let path = format!("{}:/usr/bin:/bin", gobin.display());
+    let r = f.run_sh_env(&[], &[("FAKE_GEN", "go"), ("PATH", path.as_str())]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(snapshot(&gobin), before);
+    assert!(
+        r.stdout
+            .contains("The moai first on your PATH is the Go edition; it was not changed."),
+        "{}",
+        r.stdout
+    );
+    // The Python original pinned the pointer text `moai-cli update`; the tree's installer
+    // points at the installed `moai`.
+    assert!(r.stdout.contains("moai update"), "{}", r.stdout);
+}
+
+#[test]
+fn a_second_run_writes_nothing_and_other_bytes_are_refused() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    assert_eq!(f.run_sh(&["--version", "1.2.3"]).code, 0);
+    let before = snapshot(&f.home);
+    let r = f.run_sh(&["--version", "1.2.3"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(r.stdout.contains("already installed"), "{}", r.stdout);
+    assert_eq!(snapshot(&f.home), before);
+    // The same version with other bytes is never written over the installed one.
+    let other = format!("{}# other\n", fake_cli("1.2.3"));
+    f.release.add(
+        f._tmp.path(),
+        "1.2.3",
+        Some(other.as_str()),
+        None,
+        true,
+        &[],
+    );
+    let r = f.assert_refused_without_writes(&["--version", "1.2.3"], &[]);
+    assert!(
+        r.text().to_lowercase().contains("different"),
+        "{}",
+        r.text()
+    );
+}
+
+#[test]
+fn the_state_folder_comes_from_the_binary() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // A folder neither default names, so the install can only have found it through the binary.
+    let f = fixture();
+    let target = f._tmp.path().join("state-named-by-the-binary");
+    let root = target.to_string_lossy().into_owned();
+    let r = f.run_sh_env(
+        &["--version", "1.2.3"],
+        &[("FAKE_STATE_ROOT", root.as_str())],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(target
+        .join("versions")
+        .join("1.2.3")
+        .join("bin")
+        .join("moai")
+        .is_file());
+    for default in [".moai-cli", ".moai"] {
+        assert!(!f.home.join(default).exists(), "{default} was created");
+    }
+    // A state folder the binary names that is not an absolute path is refused.
+    f.assert_refused_without_writes(
+        &["--version", "1.2.3"],
+        &[("FAKE_STATE_ROOT", "relative/dir")],
+    );
+}
+
+// ---- the command links ---------------------------------------------------------------------
+
+#[test]
+fn install_dir_holds_the_command_links() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let dir = f.home.join("tools");
+    let dir_s = dir.to_string_lossy().into_owned();
+    let r = f.run_sh(&["--install-dir", dir_s.as_str()]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    // The tree's installer links only `moai` (a `moai-cli` link an earlier install left is
+    // never touched); the Python original pinned both links.
+    let link = dir.join("moai");
+    assert!(fs::symlink_metadata(&link)
+        .expect("moai link")
+        .file_type()
+        .is_symlink());
+    assert!(!dir.join("moai-cli").exists(), "no moai-cli link is made");
+    assert!(
+        !f.st(&["path"]).exists(),
+        "the default link folder is not made"
+    );
+}
+
+#[test]
+fn a_command_file_that_is_not_a_link_is_left_alone() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let path_dir = f.st(&["path"]);
+    fs::create_dir_all(&path_dir).expect("path dir");
+    let shim = path_dir.join("moai");
+    fs::write(&shim, "#!/bin/sh\n# someone's shim\n").expect("shim");
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(
+        fs::read_to_string(&shim).expect("shim"),
+        "#!/bin/sh\n# someone's shim\n",
+        "the shim was replaced"
+    );
+    assert!(r.stdout.contains("left as it is"), "{}", r.stdout);
+}
+
+#[test]
+fn a_link_to_something_else_is_left_alone() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // Codex review P1 on #2943: a `moai` link in --install-dir that points to the Go
+    // edition is someone else's, not a link to replace. The "own link is switched" half of
+    // the Python original lives now at the state path link, pinned by
+    // `channel_rc_and_a_pinned_version`.
+    let f = fixture();
+    let dir = f.home.join("go").join("bin");
+    fs::create_dir_all(&dir).expect("go bin");
+    let go = dir.join("moai.go");
+    fs::write(&go, "#!/bin/sh\necho go\n").expect("go shim");
+    let link = dir.join("moai");
+    make_symlink(&go, &link);
+    let dir_s = dir.to_string_lossy().into_owned();
+    let r = f.run_sh(&["--install-dir", dir_s.as_str()]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read_link(&link).expect("still the go link"), go);
+    assert!(r.stdout.contains("left as it is"), "{}", r.stdout);
+    // No temporary link name is left behind.
+    let dots: Vec<String> = fs::read_dir(&dir)
+        .expect("dir")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with('.'))
+        .collect();
+    assert!(dots.is_empty(), "temporary link names left: {dots:?}");
+}
+
+// ---- the conversation language -------------------------------------------------------------
+
+#[test]
+fn the_language_flag_is_recorded_with_the_exact_call() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let r = f.assert_language("ko", &["--language", "ko"], &[]);
+    assert!(
+        r.stdout.contains("Conversation language recorded: ko"),
+        "{}",
+        r.stdout
+    );
+    assert_eq!(
+        fs::read_to_string(f.language_file()).expect("language file"),
+        "language:\n  conversation_language: ko\n"
+    );
+    // The call is made after the commands are installed and linked, by the installed binary.
+    assert!(fs::symlink_metadata(f.st(&["path", "moai"]))
+        .expect("path link")
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn the_language_comes_from_the_flag_then_the_environment_then_the_locale() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    f.assert_language("ja", &[], &[("MOAI_LANGUAGE", "ja")]);
+    fs::remove_dir_all(f.state()).expect("state removed");
+    // The flag beats the environment variable, which beats the locale.
+    f.assert_language(
+        "zh",
+        &["--language", "zh"],
+        &[("MOAI_LANGUAGE", "ja"), ("LC_ALL", "ko_KR.UTF-8")],
+    );
+    fs::remove_dir_all(f.state()).expect("state removed");
+    f.assert_language(
+        "ja",
+        &[],
+        &[("MOAI_LANGUAGE", "ja"), ("LC_ALL", "ko_KR.UTF-8")],
+    );
+    fs::remove_dir_all(f.state()).expect("state removed");
+    // One code list everywhere: a well-shaped code outside the four is refused by the
+    // script itself, before anything is downloaded or written, whatever the path.
+    for (args, extra) in [
+        (vec!["--language", "KO"], vec![]),
+        (vec!["--language", "pt-BR"], vec![]),
+        (vec![], vec![("MOAI_LANGUAGE", "es-419")]),
+    ] {
+        f.clear_calls();
+        let r = f.assert_refused_without_writes(&args, &extra);
+        assert!(r.text().contains("Not a language code"), "{}", r.text());
+        assert!(f.calls().is_empty(), "the binary was never run");
+    }
+}
+
+#[test]
+fn the_locale_is_read_from_lc_all_then_lc_messages_then_lang() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let cases: Vec<([(&str, &str); 3], &str)> = vec![
+        (
+            [
+                ("LC_ALL", "ko_KR.UTF-8"),
+                ("LC_MESSAGES", "ja_JP.UTF-8"),
+                ("LANG", "zh_CN.UTF-8"),
+            ],
+            "ko",
+        ),
+        (
+            [
+                ("LC_ALL", ""),
+                ("LC_MESSAGES", "ja_JP.UTF-8"),
+                ("LANG", "zh_CN.UTF-8"),
+            ],
+            "ja",
+        ),
+        (
+            [("LC_ALL", ""), ("LC_MESSAGES", ""), ("LANG", "zh_CN.UTF-8")],
+            "zh",
+        ),
+        (
+            [
+                ("LC_ALL", ""),
+                ("LC_MESSAGES", "--absent--"),
+                ("LANG", "en_US.UTF-8@euro"),
+            ],
+            "en",
+        ),
+        // C and POSIX are no language: English. The first locale variable that is set decides.
+        (
+            [
+                ("LC_ALL", "C"),
+                ("LC_MESSAGES", "--absent--"),
+                ("LANG", "ko_KR.UTF-8"),
+            ],
+            "en",
+        ),
+        (
+            [
+                ("LC_ALL", ""),
+                ("LC_MESSAGES", "POSIX"),
+                ("LANG", "ko_KR.UTF-8"),
+            ],
+            "en",
+        ),
+        (
+            [
+                ("LC_ALL", "C.UTF-8"),
+                ("LC_MESSAGES", "--absent--"),
+                ("LANG", "--absent--"),
+            ],
+            "en",
+        ),
+        // Not a language code: English.
+        (
+            [
+                ("LC_ALL", "toolong_XX"),
+                ("LC_MESSAGES", "--absent--"),
+                ("LANG", "--absent--"),
+            ],
+            "en",
+        ),
+        (
+            [
+                ("LC_ALL", ""),
+                ("LC_MESSAGES", "--absent--"),
+                ("LANG", "--absent--"),
+            ],
+            "en",
+        ),
+    ];
+    for (env, want) in cases {
+        let _ = fs::remove_dir_all(f.state());
+        let mut extra: Vec<(&str, &str)> = env.to_vec();
+        extra.retain(|(_, v)| *v != "--absent--");
+        f.assert_language(want, &[], &extra);
+    }
+}
+
+#[test]
+fn a_language_that_is_not_a_code_is_refused_before_anything_is_written() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // One code list everywhere: the four conversation codes are the only accepted values,
+    // and the shape-only era's well-formed codes are refused like the never-were codes.
+    let f = fixture();
+    let longest = format!("ko{}-abcde", "-abcdefgh".repeat(3));
+    assert_eq!(longest.chars().count(), 35);
+    for good in ["en", "ko", "ja", "zh"] {
+        let _ = fs::remove_dir_all(f.state());
+        f.assert_language(good, &["--language", good], &[]);
+    }
+    for bad in [
+        "",
+        "k",
+        "abcd",
+        "ko-",
+        "ko-a",
+        "ko-abcdefghi",
+        "ko--KR",
+        "ko_KR",
+        "ko KR",
+        "ko;id",
+        "$(id)",
+        "../ko",
+        "한국어",
+        "ko\n",
+        "ko\nxx",
+        "-ko",
+        "--home",
+        "ko'",
+        "ko\"",
+        "ko\t",
+        "kor",
+        "ko-KR",
+        "ko-ab",
+        "ko-abcdefgh",
+        "zh-Hant-TW",
+        "KO-kr",
+        longest.as_str(),
+        "fr",
+        "pt-BR",
+    ] {
+        f.clear_calls();
+        let r = f.assert_refused_without_writes(&["--language", bad], &[]);
+        assert!(
+            r.text().contains("Not a language code"),
+            "{bad:?}: {}",
+            r.text()
+        );
+        assert!(f.calls().is_empty(), "the binary was never run for {bad:?}");
+    }
+    let r = f.assert_refused_without_writes(&["--language"], &[]);
+    assert!(
+        r.text().contains("--language needs a value"),
+        "{}",
+        r.text()
+    );
+    for bad in ["xx!", "ko\n", "abcd"] {
+        let r = f.assert_refused_without_writes(&[], &[("MOAI_LANGUAGE", bad)]);
+        assert!(
+            r.text().contains("Not a language code"),
+            "{bad:?}: {}",
+            r.text()
+        );
+    }
+    // An empty MOAI_LANGUAGE is no choice at all.
+    f.assert_language("en", &[], &[("MOAI_LANGUAGE", "")]);
+}
+
+#[test]
+fn a_moai_cli_without_language_set_still_installs_with_a_warning() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let old = "1.0.0";
+    let old_cli = fake_cli_old(old);
+    f.release
+        .add(f._tmp.path(), old, Some(old_cli.as_str()), None, true, &[]);
+    let r = f.run_sh(&["--version", old, "--language", "ko"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(
+        r.stdout
+            .contains("Could not record the conversation language (ko)"),
+        "{}",
+        r.stdout
+    );
+    assert!(r.stdout.contains("Installation complete!"), "{}", r.stdout);
+    assert!(r.stdout.contains("moai-cli 1.0.0 (rust)"), "{}", r.stdout);
+    assert!(fs::symlink_metadata(f.st(&["path", "moai"]))
+        .expect("path link")
+        .file_type()
+        .is_symlink());
+    assert!(!f.language_file().exists());
+    // The old binary was asked, once, and said no.
+    assert_eq!(
+        fs::read_to_string(&f.log).expect("call log"),
+        "language-set --home --if-absent ko\n"
+    );
+    // The second run on top of it writes nothing either.
+    let before = snapshot(&f.home);
+    let r = f.run_sh(&["--version", old, "--language", "ko"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(snapshot(&f.home), before);
+}
+
+#[test]
+fn a_second_run_writes_nothing_new_and_a_recorded_language_stays() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    assert_eq!(f.run_sh(&["--language", "ko"]).code, 0);
+    assert_eq!(
+        fs::read_to_string(f.language_file()).expect("language file"),
+        "language:\n  conversation_language: ko\n"
+    );
+    let before = snapshot(&f.home);
+    let r = f.run_sh(&["--language", "ja"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(r.stdout.contains("already recorded"), "{}", r.stdout);
+    assert_eq!(snapshot(&f.home), before);
+    let calls = f.calls();
+    assert_eq!(
+        calls.last().expect("a call was made"),
+        &vec![
+            "language-set".to_string(),
+            "--home".to_string(),
+            "--if-absent".to_string(),
+            "ja".to_string()
+        ],
+        "{calls:?}"
+    );
+    // A HOME that already had its own value keeps it through a first install.
+    fs::remove_dir_all(f.state()).expect("state removed");
+    fs::create_dir_all(f.st(&["config"])).expect("config dir");
+    fs::write(
+        f.language_file(),
+        "language:\n  conversation_language: zh\n",
+    )
+    .expect("zh record");
+    assert_eq!(f.run_sh(&["--language", "ko"]).code, 0);
+    assert_eq!(
+        fs::read_to_string(f.language_file()).expect("language file"),
+        "language:\n  conversation_language: zh\n"
+    );
+}
+
+#[test]
+fn the_installers_own_output_stays_english() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let r = f.assert_language("ko", &["--language", "ko"], &[("LC_ALL", "ko_KR.UTF-8")]);
+    assert!(
+        r.stdout.chars().all(|c| (c as u32) < 128) && r.stderr.chars().all(|c| (c as u32) < 128),
+        "non-ASCII in the installer's own output"
+    );
+}
+
+// ---- supported platforms -------------------------------------------------------------------
+
+#[test]
+fn the_three_supported_platforms_are_detected() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    for (system, machine, triple) in [
+        ("Darwin", "arm64", "aarch64-apple-darwin"),
+        ("Darwin", "aarch64", "aarch64-apple-darwin"),
+        ("Linux", "x86_64", "x86_64-unknown-linux-gnu"),
+        ("Linux", "amd64", "x86_64-unknown-linux-gnu"),
+    ] {
+        let path = f.fake_platform(system, machine, None);
+        let r = f.run_sh_env(&[], &[("PATH", path.as_str())]);
+        let text = r.text();
+        assert!(
+            text.contains(&format!("Detected platform: {triple}")),
+            "{system} {machine}: {text}"
+        );
+        assert!(!text.contains("Unsupported"), "{system} {machine}: {text}");
+    }
+}
+
+#[test]
+fn an_unsupported_platform_stops_with_the_supported_list_and_writes_nothing() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    for (system, machine, decoy) in [
+        ("Darwin", "x86_64", None),      // Intel Mac
+        ("Darwin", "x86_64", Some("1")), // a `sysctl` earlier on PATH that claims Rosetta 2
+        ("Linux", "aarch64", None),
+        ("Linux", "arm64", None),
+        ("Linux", "i686", None),
+        ("FreeBSD", "amd64", None),
+    ] {
+        let path = f.fake_platform(system, machine, decoy);
+        let r = f.assert_refused_without_writes(&[], &[("PATH", path.as_str())]);
+        assert_eq!(r.code, 1, "{system} {machine}: {}", r.text());
+        let text = r.text();
+        assert!(
+            text.contains(&format!("Unsupported platform: {system} {machine}")),
+            "{text}"
+        );
+        assert!(text.contains(SUPPORTED_LINE), "{text}");
+        assert!(!text.contains("Detected platform"), "{text}");
+        assert!(!text.contains("Downloading"), "{text}");
+    }
+}
+
+// ---- the script's own form -----------------------------------------------------------------
+
+#[test]
+fn the_script_parses_as_posix_sh() {
+    let r = Command::new("/bin/sh")
+        .arg("-n")
+        .arg(install_sh())
+        .clean_env()
+        .output()
+        .expect("sh -n runs");
+    assert_eq!(
+        r.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+}
+
+#[test]
+fn shellcheck_passes() {
+    // The Python original skipped when shellcheck is not installed; so does this port. The
+    // probe and the run use the ambient environment, as `shutil.which` did.
+    let probe = Command::new("shellcheck").arg("--version").output();
+    if probe.is_err() || !probe.expect("shellcheck probe").status.success() {
+        eprintln!("skip: shellcheck is not installed on this machine");
+        return;
+    }
+    let r = Command::new("shellcheck")
+        .args(["-s", "sh"])
+        .arg(install_sh())
+        .output()
+        .expect("shellcheck runs");
+    assert_eq!(
+        r.status.code(),
+        Some(0),
+        "{}\n{}",
+        String::from_utf8_lossy(&r.stdout),
+        String::from_utf8_lossy(&r.stderr)
+    );
+}
+
+#[test]
+fn both_scripts_show_a_headver_example_and_the_prerelease_wording() {
+    // SPEC-20261118-headver-install-docs AC-2: both scripts, read as text (no shell, no
+    // pwsh), show a HeadVer example and the pre-release wording, and no earlier scheme.
+    for path in [install_sh(), install_ps1()] {
+        let text = String::from_utf8_lossy(&fs::read(&path).expect("script text")).into_owned();
+        let name = path
+            .file_name()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned();
+        assert!(text.contains("--version 4.2647.12"), "{name}");
+        assert!(!text.contains("--version 2026.11.0"), "{name}");
+        assert!(
+            text.contains("rc also takes releases marked as pre-releases"),
+            "{name}"
+        );
+        assert!(!text.contains("rc also takes release candidates"), "{name}");
+        // The feed has no pre-release mark: the comment in the script says so for HeadVer.
+        assert!(text.contains("HeadVer"), "{name}");
+    }
+}

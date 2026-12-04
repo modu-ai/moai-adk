@@ -2333,7 +2333,6 @@ mod skill_package {
     ];
     /// The `/moai project` route (#2496).
     const PROJECT: &str = "PROJECT";
-    const SPEC: &str = "docs/design-review/autonomy-modes-spec.md";
     const MANIFEST: &str = "references/source-manifest.json";
     // Claude Code-only frontmatter (https://code.claude.com/docs/en/skills, read 2026-11-08).
     const CLAUDE_ONLY: [&str; 9] = [
@@ -2756,26 +2755,6 @@ mod skill_package {
                 assert!(!body.contains(old), "{name} still says {old:?}");
             }
         }
-        // Audit K1 on C-81: the autonomy SPEC's §6 rows say the same (the `full` row gives the
-        // user the release tag and publish; the `semi` row adds lifting a HOLD).
-        let spec = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SPEC)).unwrap();
-        let row = |start: &str| {
-            spec.lines()
-                .find(|l| l.starts_with(start))
-                .unwrap_or_else(|| panic!("§6 row {start}"))
-                .to_string()
-        };
-        let full = row("| full(완전자율) |");
-        assert!(
-            full.contains("+ release 태그·게시(SKILL.md 경우 (2), 기한 기본값 없음, 카드 C-81) |"),
-            "{full}"
-        );
-        assert!(!full.contains("HOLD 해제"), "{full}");
-        let semi = row("| semi(반자율) |");
-        assert!(
-            semi.ends_with("| full의 목록 + Issue 신규 발행, HOLD 해제, 병합 정책 변경 |"),
-            "{semi}"
-        );
     }
 
     // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `both_modes_carry_the_same_orca_session_control_section` compared the Orca sections of the two mode files.
@@ -4061,18 +4040,6 @@ fn generation_manifest_entries_carry_kind() {
 fn repo_text(rel: &str) -> String {
     fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
-}
-
-#[test]
-fn card_ledger_wording_decision_row_replaces_the_forge_only_row() {
-    let text = repo_text("docs/decisions-2026-11-08.md");
-    let row = text
-        .lines()
-        .find(|l| l.starts_with("| ") && l.contains("(11-16)") && l.contains("작업 원장"))
-        .expect("a 11-16 row about the work ledger");
-    assert!(row.contains("#2384"), "the row names the replaced decision");
-    assert!(row.contains("대체"), "the row says it replaces it");
-    assert!(row.contains("moai card"), "the row names the card ledger");
 }
 
 #[test]
