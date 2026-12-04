@@ -119,6 +119,15 @@ pub struct Facts {
     pub own_commit: Option<bool>,
     /// The ignored-file census, a change-age input, could not be read (`build_only`).
     pub census_failed: bool,
+    /// Every kept entry of the census is moai's own recognized evidence and every entry has a
+    /// resolvable destination (SPEC-20261204-worktree-gc-moai-evidence REQ-1, REQ-2): the
+    /// `(untracked 0, ignored > 0)` tail of [`decide`] then answers `remove` instead of skip.
+    /// Fail closed: one human entry, an unreadable census or an unresolvable reports folder
+    /// leaves it false and today's skip stands.
+    pub evidence_only: bool,
+    /// The recognized entries with the destination an apply moves each to, in the kept census
+    /// order (read only when [`Facts::evidence_only`]). Crate-private: [`EvidenceMove`] is.
+    pub(crate) evidence: Vec<EvidenceMove>,
 }
 
 /// True when a change `age_secs` old falls inside the window.
@@ -217,6 +226,17 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
             return ("skip", reasons);
         }
         (Some(0), Some(0)) => return ("remove", reasons),
+        // SPEC-20261204-worktree-gc-moai-evidence REQ-2, D-7: a worktree whose kept entries
+        // are all moai's own recognized evidence is a `remove` candidate — its apply moves the
+        // evidence to the reports folder before the removal. Every guard above kept its place
+        // and its effect: this arm is reached only when the worktree is merged, tracked-clean,
+        // without a process or a held-open file, outside the recent window, no install folder
+        // and not inside the young empty-worktree window.
+        // @cc:later the move-and-remove apply of these candidates is the next slice (SPEC
+        // step 4): until it lands, `worktree-remove-apply` refuses the removal the way it
+        // refuses any worktree with ignored files today, and the apply fixture test
+        // (`apply_moves_the_evidence_bytes_and_removes_the_worktree`) stays red on purpose.
+        (Some(0), Some(i)) if i > 0 && f.evidence_only => return ("remove", reasons),
         (u, i) => {
             if u.is_none() || i.is_none() {
                 reasons.push("file_census_unknown");
@@ -964,6 +984,228 @@ pub(crate) fn ignored_split(
     Some((safe, kept, newest))
 }
 
+// ---- moai evidence recognition (SPEC-20261204-worktree-gc-moai-evidence REQ-1, REQ-2,
+// D-1, D-3). A kept entry is evidence only by its record, never its name alone; every entry
+// that fails its rule, and every entry the rules do not name (`check-fast-` folders, loose
+// files, `.git` marks, nested worktrees), stays a human kept entry — fail closed. The
+// summary word rules are re-implemented here because the receipt judge
+// (`src/card/ready_receipt.rs`) is private and outside this card's write scope.
+
+/// One recognized evidence entry of a worktree and where the apply of its plan moves it
+/// (REQ-2).
+#[derive(Clone, Debug)]
+pub(crate) struct EvidenceMove {
+    /// Which record recognized the entry: `check_affected`, `audit` or `submit` (D-1).
+    pub kind: &'static str,
+    /// The entry's path relative to the worktree (`target/check-affected-<12hex>`).
+    pub source: String,
+    /// The absolute destination under the project's reports folder (D-3).
+    pub destination: PathBuf,
+}
+
+/// A 12-character hex commit abbreviation: the suffix shape of `check-affected-` and
+/// `submit-` folders, and of the `base=`/`head=` words a summary line carries.
+fn short_hash(s: &str) -> bool {
+    s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The word rules a genuine `check affected` summary line holds, checked against `head12`,
+/// the 12-hex suffix of the receipt folder: one line, first word `check-affected`, a `head=`
+/// word equal to the suffix, a 12-hex `base=` word, the `result=` word last, and never
+/// `selection=lane` (a `--lane` run checks only a part — the same rule the receipt judge of
+/// `src/card/ready_receipt.rs` applies).
+fn is_receipt_summary(text: &str, head12: &str) -> bool {
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    if line.contains('\n') {
+        return false;
+    }
+    let words: Vec<&str> = line.split(' ').collect();
+    if words.first() != Some(&"check-affected") || words.contains(&"selection=lane") {
+        return false;
+    }
+    let head = words.iter().find_map(|w| w.strip_prefix("head="));
+    let base = words.iter().find_map(|w| w.strip_prefix("base="));
+    head == Some(head12)
+        && base.is_some_and(short_hash)
+        && words
+            .last()
+            .and_then(|w| w.strip_prefix("result="))
+            .is_some_and(|verdict| !verdict.is_empty())
+}
+
+/// One entry a genuine receipt folder may hold (REQ-1): a step log `NN-<label>.log` — the
+/// name `check affected` writes, a two-digit position and a lowercase label (letters,
+/// digits, underscores; the writer maps `:` and `/` to `_`), the `summary.txt` the word
+/// rules read, the optional `heavy-slot.log` and `flaky.txt`, and the optional
+/// `windows-stand-ins/` folder. Files must be real files and the folder a real directory —
+/// no link on the way. Anything else makes the receipt folder a human entry.
+fn is_receipt_child(entry: fs::DirEntry) -> bool {
+    let path = entry.path();
+    let real = |file: bool| {
+        fs::symlink_metadata(&path).is_ok_and(|m| if file { m.is_file() } else { m.is_dir() })
+    };
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    if name == "summary.txt" || name == "heavy-slot.log" || name == "flaky.txt" {
+        return real(true);
+    }
+    if name == "windows-stand-ins" {
+        return real(false);
+    }
+    let Some(step) = name.strip_suffix(".log") else {
+        return false;
+    };
+    let Some((num, label)) = step.split_once('-') else {
+        return false;
+    };
+    num.len() == 2
+        && num.bytes().all(|b| b.is_ascii_digit())
+        && !label.is_empty()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && real(true)
+}
+
+/// The record one kept entry carries, or `None` when it stays a human kept entry (REQ-1,
+/// D-1): a `check-affected-<12hex>` folder by its summary line and its folder shapes; an
+/// `audit-<name>` folder by a real `findings.json` that parses to the review-check schema
+/// (`schema_version` 1, a `findings` array); a `submit-<12hex>` folder when its commit is an
+/// ancestor of the integration `tip` and the folder holds exactly the five gate logs.
+/// `primary` is the primary checkout, for that ancestor test ([`merged`]).
+fn evidence_kind(wt: &Path, rel: &str, primary: &Path, tip: &str) -> Option<&'static str> {
+    let name = rel.strip_prefix("target/")?;
+    if name.contains('/') {
+        return None; // preserved `target/` entries are direct children; a deeper path is human
+    }
+    let dir = wt.join("target").join(name);
+    // The entry itself is a real directory: a link (or a loose file of the same name) is
+    // never recognized, so a plan never reads through one.
+    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    if let Some(head12) = name.strip_prefix("check-affected-") {
+        if !short_hash(head12) {
+            return None;
+        }
+        let summary = dir.join("summary.txt");
+        if !fs::symlink_metadata(&summary).is_ok_and(|m| m.is_file()) {
+            return None;
+        }
+        let bytes = fs::read(&summary).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        if !is_receipt_summary(&text, head12) {
+            return None;
+        }
+        fs::read_dir(&dir)
+            .ok()?
+            .flatten()
+            .all(is_receipt_child)
+            .then_some("check_affected")
+    } else if name.starts_with("audit-") {
+        let findings = dir.join("findings.json");
+        if !fs::symlink_metadata(&findings).is_ok_and(|m| m.is_file()) {
+            return None;
+        }
+        let parsed: Value = serde_json::from_slice(&fs::read(&findings).ok()?).ok()?;
+        let schema = parsed.get("schema_version").and_then(Value::as_u64);
+        (schema == Some(1) && parsed.get("findings").is_some_and(Value::is_array))
+            .then_some("audit")
+    } else if let Some(head12) = name.strip_prefix("submit-") {
+        if !short_hash(head12) || merged(primary, head12, tip) != Some(true) {
+            return None;
+        }
+        let gates = [
+            "01-diff_check.log",
+            "02-fmt.log",
+            "03-ops_rustfmt.log",
+            "04-tables.log",
+            "05-trailers.log",
+        ];
+        let mut have = 0usize;
+        for e in fs::read_dir(&dir).ok()?.flatten() {
+            let real_file = fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file());
+            let named = e.file_name();
+            if !real_file || !gates.iter().any(|g| named == *g) {
+                return None;
+            }
+            have += 1;
+        }
+        // Names in one folder are unique, so five shape-matching entries are the five gates.
+        (have == gates.len()).then_some("submit")
+    } else {
+        None
+    }
+}
+
+/// The project's reports folder, from the plan's own `home` when the caller gave one and the
+/// process environment's otherwise (the resolution [`work_roots`] already uses). `None` when
+/// neither resolves or the project has no usable name: every worktree then keeps today's
+/// decision (fail closed, REQ-2, REQ-4).
+fn evidence_reports_dir(home: Option<&Path>, project: &Path) -> Option<PathBuf> {
+    let home = match home {
+        Some(h) => h.to_path_buf(),
+        None => crate::home_workdir::home().ok()?,
+    };
+    crate::home_workdir::reports_dir(&home, project).ok()
+}
+
+/// The evidence moves of one worktree: every kept entry recognized and placed under
+/// `reports/worktree-evidence/<worktree folder>/<original relative path>` (D-3). `None` when
+/// the reports folder is unresolved or one kept entry stays human — one human entry keeps
+/// today's skip (REQ-2, REQ-4).
+fn evidence_moves(
+    wt: &Path,
+    kept: &[String],
+    reports: Option<&Path>,
+    primary: &Path,
+    tip: &str,
+) -> Option<Vec<EvidenceMove>> {
+    let reports = reports?;
+    let folder = wt.file_name()?.to_str()?;
+    let mut out = Vec::with_capacity(kept.len());
+    for rel in kept {
+        let kind = evidence_kind(wt, rel, primary, tip)?;
+        let destination = reports.join("worktree-evidence").join(folder).join(rel);
+        out.push(EvidenceMove {
+            kind,
+            source: rel.clone(),
+            destination,
+        });
+    }
+    Some(out)
+}
+
+/// The candidate JSON of an entry's evidence moves: every pair with its kind, source and
+/// destination (uncapped — the digest and a later apply need them all, REQ-2), `null` for a
+/// candidate that is not evidence-only.
+fn evidence_moves_json(f: &Facts) -> Value {
+    if !f.evidence_only {
+        return Value::Null;
+    }
+    Value::Array(
+        f.evidence
+            .iter()
+            .map(|m| {
+                json!({
+                    "kind": m.kind,
+                    "source": m.source,
+                    "destination": m.destination.to_string_lossy(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The kinds of [`evidence_moves_json`], in the same order; `null` for a candidate that is
+/// not evidence-only.
+fn evidence_kinds_json(f: &Facts) -> Value {
+    if !f.evidence_only {
+        return Value::Null;
+    }
+    Value::Array(f.evidence.iter().map(|m| json!(m.kind)).collect())
+}
+
 /// How far one plan goes (#2879 D2): at most `max_checked` worktrees are examined, starting
 /// after `cursor` (a candidate `path` of an earlier plan) and wrapping around. The default
 /// examines all of them, as before.
@@ -1355,6 +1597,10 @@ pub fn plan_settled(
     // #2811: the home work folders, as written and resolved, so a linked `~/.moai` still
     // names its worktrees. The Go generation's `worktrees/projects` is never touched (D8a).
     let (home_roots, go_roots) = work_roots();
+    // SPEC-20261204-worktree-gc-moai-evidence REQ-2: where an apply of this plan moves a
+    // recognized evidence entry. `None` (no resolvable HOME or project name) keeps every
+    // worktree at today's decision (fail closed).
+    let evidence_reports = evidence_reports_dir(home, project);
     let claims = read_claims(&top, &primary, home);
     let slot_dir = primary.join(crate::worktree_slot::SLOT_DIR);
     let entry_paths: Vec<PathBuf> = entries
@@ -1558,6 +1804,22 @@ pub fn plan_settled(
                     ignored_safe = Some(safe);
                     ignored_kept = kept;
                     safe_newest = newest;
+                    // REQ-1, REQ-2: the census's kept entries are the evidence classifier's
+                    // input. `Some` from [`evidence_moves`] already means every kept entry was
+                    // recognized (fail closed), so the flag goes up only for a non-empty kept
+                    // list — an empty one is the `(0, 0)` tail, not this arm.
+                    if let Some(moves) = evidence_moves(
+                        &path,
+                        &ignored_kept,
+                        evidence_reports.as_deref(),
+                        &primary,
+                        &tip,
+                    )
+                    .filter(|_| !ignored_kept.is_empty())
+                    {
+                        f.evidence_only = true;
+                        f.evidence = moves;
+                    }
                 }
             }
             f.in_use = cwds
@@ -1622,6 +1884,10 @@ pub fn plan_settled(
             "ignored_outside_build": f.ignored_outside_build,
             "ignored_safe": ignored_safe,
             "ignored_kept": ignored_kept.iter().take(5).collect::<Vec<_>>(),
+            // SPEC-20261204-worktree-gc-moai-evidence REQ-2: the moves an apply performs for an
+            // evidence-only candidate (every pair, uncapped) and their kinds; `null` otherwise.
+            "evidence_moves": evidence_moves_json(&f),
+            "evidence_kinds": evidence_kinds_json(&f),
             "change_age_secs": f.change_age_secs,
             "trim_bytes": trim_bytes,
             "bytes_partial": partial,
@@ -1642,10 +1908,19 @@ pub fn plan_settled(
     }
     candidates.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     // The digest binds what a later apply acts on: path, head, action, reasons and the exact
-    // trim paths (#2498 N1 — a cargo folder that appears after the plan changes the digest).
+    // trim paths (#2498 N1 — a cargo folder that appears after the plan changes the digest);
+    // an evidence-only candidate also binds its move pairs, so the digest binds the
+    // destinations (SPEC-20261204-worktree-gc-moai-evidence REQ-2). Other candidates keep the
+    // record they had, so their digests do not move.
     let bound: Vec<Value> = candidates
         .iter()
-        .map(|c| json!({"path": c["path"], "head": c["head"], "action": c["action"], "reasons": c["reasons"], "trim_paths": c["trim_paths"]}))
+        .map(|c| {
+            let mut record = json!({"path": c["path"], "head": c["head"], "action": c["action"], "reasons": c["reasons"], "trim_paths": c["trim_paths"]});
+            if c["evidence_moves"].is_array() {
+                record["evidence_moves"] = c["evidence_moves"].clone();
+            }
+            record
+        })
         .collect();
     let plan_digest = crate::digest(serde_json::to_string(&bound).unwrap_or_default().as_bytes());
     let count = |a: &str| candidates.iter().filter(|c| c["action"] == a).count();
