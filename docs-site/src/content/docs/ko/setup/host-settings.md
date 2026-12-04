@@ -60,7 +60,7 @@ flowchart TD
 
 ## 상태 줄
 
-`moai statusline`은 표준 입력의 세션 JSON에서 Claude Code 상태 줄을 그립니다. JSON 봉투 대신 날 텍스트를 출력하는 유일한 MoAI 명령어입니다. Claude Code가 그 stdout을 있는 그대로 보여 주기 때문입니다. 항상 exit 0으로 끝납니다. 두 번째 줄이 MoAI 항목을 보여 주고, 프로젝트의 적용 세대가 설치된 빌드보다 오래되면 그 항목은 `🗿 <build> (🔄 need update!)`로 읽힙니다. `moai update`를 적용하면 빌드를 다시 기록하고 표시가 사라집니다. 줄이 폭을 넘기면 표시는 MoAI 버전과 함께 떨어지고, `statusline.yaml`의 `moai_version` 옵션이 꺼져 있으면 둘 다 사라집니다. 이 세대가 한 번도 적용한 적 없는 프로젝트와 Go 세대 프로젝트는 이전 표시를 유지합니다. 세 줄의 기호와 숫자 하나하나의 뜻은 [상태 줄](/ko/reference/statusline/)에 있습니다.
+`moai statusline`은 표준 입력의 세션 JSON에서 Claude Code 상태 줄을 그립니다. JSON 봉투 대신 날 텍스트를 출력하는 유일한 MoAI 명령어입니다. Claude Code가 그 stdout을 있는 그대로 보여 주기 때문입니다. 항상 exit 0으로 끝납니다. 두 번째 줄이 MoAI 항목을 보여 주고, 프로젝트의 적용 세대가 설치된 빌드보다 오래되면 그 항목은 `🗿 <build> (🙏 update)`로 읽힙니다. `moai update`를 적용하면 빌드를 다시 기록하고 표시가 사라집니다. 줄이 폭을 넘기면 표시는 MoAI 버전과 함께 떨어지고, `statusline.yaml`의 `moai_version` 옵션이 꺼져 있으면 둘 다 사라집니다. 이 세대가 한 번도 적용한 적 없는 프로젝트와 Go 세대 프로젝트는 이전 표시를 유지합니다. 세 줄의 기호와 숫자 하나하나의 뜻은 [상태 줄](/ko/reference/statusline/)에 있습니다.
 
 ## 훅 거부가 설정을 청할 때
 

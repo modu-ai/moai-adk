@@ -41,6 +41,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `docs-sync` | 빠졌거나 낡은 번역을 보고합니다 |
 | `docs-stamp` | 번역이 만들어진 영어 원본을 기록합니다 |
 | `tdd` | GREEN 동안 RED 검사를 잠그는 TDD 사이클을 기록합니다 |
+| `ledger-export` | 레저 이벤트를 저장소의 레저 ref로 커밋합니다 |
 | `ledger-register-plan` | 프로젝트 레저의 등록을 미리 봅니다 |
 | `ledger-register-apply` | 미리 본 프로젝트 레저를 만듭니다 |
 | `card-import-plan` | 호스트의 열린 이슈를 카드로 임포트하는 것을 미리 봅니다 |
@@ -150,6 +151,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `key-remove` | 프로바이더 키를 볼트에서 지웁니다 |
 | `key-use` | 이 프로젝트의 이름 붙은 glm 키를 고릅니다 |
 | `key-which` | 이 폴더에서 시작한 실행이 어느 glm 키를 쓰는지 말해 줍니다 |
+| `key-list` | 저장된 이름 붙은 glm 키와 그에 연결된 프로젝트를 나열합니다 |
 | `key-helper` | Claude Code에 저장된 프로바이더 키를 출력합니다 |
 | `key-import-plan` | 옛 키 파일의 임포트를 미리 봅니다 |
 | `key-import-apply` | 미리 본 옛 키 파일을 임포트합니다 |
@@ -171,6 +173,8 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `improve-plan` | 프로젝트 스킬이나 에이전트 파일의 교훈을 계획합니다 |
 | `improve-note` | 관찰된 문제 하나를 프로젝트 노트 파일에 덧붙입니다 |
 | `improve-eval` | 기록된 실행을 평가 케이스와 비교해 판정합니다 |
+| `improve-apply` | 저장해 둔 교훈 계획을 대상 파일에 적용합니다 |
+| `improve-revert` | 적용된 교훈 적용 하나를 리시트로 되돌립니다 |
 
 ## 레인과 리더
 
@@ -309,6 +313,8 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `archive-search` | 보관된 SPEC을 검색합니다 |
 | `worktree-gc-plan` | 머지된 워크트리의 제거와 축소를 미리 봅니다 |
 | `worktree-gc-apply` | 미리 본 워크트리를 제거하거나 축소합니다 |
+| `worktree-remove-plan` | 지울 수 있는 워크트리를 미리 봅니다 |
+| `worktree-remove-apply` | 확인한 워크트리를 지웁니다 |
 | `branch-gc-plan` | 머지되어 쓸모없어진 로컬 브랜치의 삭제를 미리 봅니다 |
 | `branch-gc-apply` | 미리 본 로컬 브랜치를 지웁니다 |
 | `worktree-slot` | seed의 빌드 출력으로 따뜻하게 시작하는 고정 워크트리 슬롯입니다 |
@@ -331,4 +337,4 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | 진단 | [문제 진단](/ko/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, optimize-plan, improve), [워크트리](/ko/setup/worktrees/) (worktree-report), [설치](/ko/start/install/) (install-inspect) |
 | 레인과 리더 | [리더와 레인 세션](/ko/workflow/team/) (leader, lane, dispatch, message, decision, goal, session, usage-limit, host-wake, flow), [리뷰와 머지](/ko/workflow/review-and-merge/) (audit-claim, audit-gate, audit-slot, audit-clone-plan, release-audit-summary, trailers, bundle, gate, build-number), [GitHub](/ko/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [워크트리](/ko/setup/worktrees/) (worktree-plan, worktree-apply), [검사](/ko/workflow/verify/) (heavy-slot, scope-check) |
 | 검사 | [검사](/ko/workflow/verify/) (repo-scans, pr-self-audit-check, flake, parity-check, plan-admit, run-verify), [리뷰와 머지](/ko/workflow/review-and-merge/) (review-package, review-check, audit-delta, audit-reduce) |
-| 내부 | [코드 인덱스와 검색](/ko/setup/code-map/) (index-query, atlas, search, context), [파일과 폴더](/ko/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (archive, plan-admit), [워크트리](/ko/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [정리](/ko/help/cleanup/) (hygiene), [Claude Code와 git 설정](/ko/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [문제 진단](/ko/help/diagnose/) (snapshot-describe), [리뷰와 머지](/ko/workflow/review-and-merge/) (cost-report) |
+| 내부 | [코드 인덱스와 검색](/ko/setup/code-map/) (index-query, atlas, search, context), [파일과 폴더](/ko/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (archive, plan-admit), [워크트리](/ko/setup/worktrees/) (worktree-gc, worktree-remove, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [정리](/ko/help/cleanup/) (hygiene), [Claude Code와 git 설정](/ko/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [문제 진단](/ko/help/diagnose/) (snapshot-describe), [리뷰와 머지](/ko/workflow/review-and-merge/) (cost-report) |
