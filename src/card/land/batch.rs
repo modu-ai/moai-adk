@@ -17,8 +17,8 @@
 //! with its audited head named, so the verdict of the audited head covers it.
 //!
 //! A head whose card names no SPEC takes part only below tier 2 and while the tip does not hold it
-//! ([`below_tier_two`], SPEC-20261129-batch-lands-specless-heads); its join commit is named for the
-//! head alone.
+//! ([`below_tier_two_reason`], SPEC-20261129-batch-lands-specless-heads); its join commit is named for the
+//! head alone, and a drop names the check that refused it.
 //!
 //! Who may call it, what a run covers and when it gives up (SPEC revision 3):
 //!
@@ -123,8 +123,8 @@ fn parse_pairs(pairs: &[String]) -> Result<Vec<Item>> {
 }
 
 /// Fill each item's SPEC from the ledger. A card that names none stays in the batch only below
-/// tier 2 ([`below_tier_two`]); otherwise it is dropped with the reason, since a tier 2 change
-/// lands under a SPEC.
+/// tier 2 ([`below_tier_two_reason`]); otherwise it is dropped with the reason of the refusing
+/// check, since a tier 2 change lands under a SPEC.
 fn attach_specs(
     project: &Path,
     home: &Path,
@@ -148,13 +148,10 @@ fn attach_specs(
                 Some(tip) => tip,
                 None => landed::tip_of(project, branch).map_err(refused)?,
             };
-            let joins = below_tier_two(project, ledger.conn(), id, &tip, &item.head);
+            let reason = below_tier_two_reason(project, ledger.conn(), id, &tip, &item.head);
             start_tip = Some(tip);
-            if !joins {
-                dropped.push(entry(
-                    &item,
-                    Some("no_spec: the card names no SPEC, so its join commit cannot name one"),
-                ));
+            if let Some(reason) = reason {
+                dropped.push(entry(&item, Some(&reason)));
                 continue;
             }
         }
@@ -163,20 +160,31 @@ fn attach_specs(
     Ok((kept, dropped))
 }
 
-/// Whether the head of a card with no SPEC may join a batch: `tip` does not hold it yet, no verdict
-/// record of the card states tier 2 (whatever its head, reviewer or answer), and the head changes no
-/// tier 2 floor path, by the floor rule of the landing: neither all it changed since it left `tip`
-/// nor any commit it brings in ([`every_commit_below_tier_two`]). A verdict row, a commit or a
-/// changed path that cannot be read answers no.
+/// Why the head of a card with no SPEC may not join a batch, or `None` when it may: `tip` does
+/// not hold it yet, no verdict record of the card states tier 2 (whatever its head, reviewer or
+/// answer), and the head changes no tier 2 floor path, by the floor rule of the landing: neither
+/// all it changed since it left `tip` nor any commit it brings in
+/// ([`every_commit_below_tier_two`]). A verdict row, a commit or a changed path that cannot be
+/// read answers the reason that says so. The decision is the one [`below_tier_two_reason`] has
+/// always made; only the reason names its branch now.
 // @cc:careful read once, when the batch starts: a tier 2 verdict recorded while the check runs is
 // not seen (a new FAIL still stops the landing). A head the tip already holds is refused because the
 // range from the tip to it is empty, so a floor path it changed would read as no change at all.
-fn below_tier_two(project: &Path, conn: &Connection, card_id: i64, tip: &str, head: &str) -> bool {
+fn below_tier_two_reason(
+    project: &Path,
+    conn: &Connection,
+    card_id: i64,
+    tip: &str,
+    head: &str,
+) -> Option<String> {
     if matches!(
         landed::contained(project, head, tip),
         Ok(Containment::Inside) | Err(_)
     ) {
-        return false;
+        return Some(
+            "no_spec: the integration tip already holds the head, so there is no change to judge"
+                .into(),
+        );
     }
     let rows = conn.query_row(
         "SELECT count(*) FROM event WHERE card_id = ?1 AND kind = ?2",
@@ -184,15 +192,153 @@ fn below_tier_two(project: &Path, conn: &Connection, card_id: i64, tip: &str, he
         |r| r.get::<_, i64>(0),
     );
     let (Ok(rows), Ok(verdicts)) = (rows, workflow::verdict_events(conn, card_id)) else {
-        return false;
+        return Some(
+            "no_spec: a verdict record of the card cannot be read, so the floor cannot be judged"
+                .into(),
+        );
     };
     // `verdict_events` leaves unreadable rows out without a word, so the counts must agree.
     if usize::try_from(rows) != Ok(verdicts.len()) {
-        return false;
+        return Some(
+            "no_spec: a verdict record of the card cannot be read, so the floor cannot be judged"
+                .into(),
+        );
     }
     let stated = verdicts.iter().map(|v| v.tier).max().unwrap_or(0);
-    super::check::floor_tier(project, tip, head, stated).is_ok_and(|tier| tier < 2)
-        && every_commit_below_tier_two(project, tip, head, stated)
+    if stated >= 2 {
+        return Some(format!(
+            "no_spec: a verdict of the card states tier {stated}, so its join needs a SPEC-approved head"
+        ));
+    }
+    match super::check::floor_tier(project, tip, head, stated) {
+        Err(_) => {
+            return Some(
+                "no_spec: the changed paths of the head cannot be read, so the floor cannot be judged"
+                    .into(),
+            );
+        }
+        Ok(tier) if tier >= 2 => {
+            let paths = floor_paths_between_base_of(project, tip, head).unwrap_or_default();
+            return Some(format!(
+                "no_spec: the head changes tier 2 floor paths ({}): a SPEC approval is needed for its join",
+                listed_paths(&paths)
+            ));
+        }
+        Ok(_) => {}
+    }
+    commit_floor_reason(project, tip, head, stated)
+}
+
+/// The tier 2 floor paths a change from `base_of` (the merge base of the tip and the head, as
+/// [`super::check::floor_tier`] reads it) to `head` touches, for the drop reason's prose. The
+/// decision stays with [`super::check::floor_tier`]; this only names what it saw.
+fn floor_paths_between_base_of(
+    project: &Path,
+    tip: &str,
+    head: &str,
+) -> std::result::Result<Vec<String>, ()> {
+    let files_base = landcore::merge_base_text(project, tip, head)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| tip.to_string());
+    floor_paths_between(project, &files_base, head)
+}
+
+/// The tier 2 floor paths the change from `base` to `head` touches, by the prefix list of the
+/// floor. A path that cannot be read answers an error, not an empty list.
+fn floor_paths_between(
+    project: &Path,
+    base: &str,
+    head: &str,
+) -> std::result::Result<Vec<String>, ()> {
+    let names = landcore::changed_names(project, base, head).map_err(|_| ())?;
+    Ok(names
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .filter(|p| crate::gate::TIER2_PREFIXES.iter().any(|f| p.starts_with(f)))
+        .map(str::to_string)
+        .collect())
+}
+
+/// At most three paths, then the count of the rest.
+fn listed_paths(paths: &[String]) -> String {
+    let shown: Vec<&str> = paths.iter().take(3).map(String::as_str).collect();
+    let mut text = shown.join("; ");
+    if paths.len() > 3 {
+        text.push_str(&format!("; and {} more", paths.len() - 3));
+    }
+    text
+}
+
+/// The drop reason for a head whose every-commit read refuses: the first commit that brings in a
+/// tier 2 floor path, named by kind, with its paths when they can be read.
+fn commit_floor_reason(project: &Path, tip: &str, head: &str, stated: u8) -> Option<String> {
+    if every_commit_below_tier_two(project, tip, head, stated) {
+        return None;
+    }
+    match commit_floor_offender(project, tip, head) {
+        Err(()) => Some(
+            "no_spec: a commit the head brings in cannot be read, so the floor cannot be judged"
+                .into(),
+        ),
+        Ok(Some((true, _))) => Some(
+            "no_spec: a merge the head brings in changes tier 2 floor paths: a SPEC approval is needed for its join"
+                .into(),
+        ),
+        Ok(Some((false, paths))) => Some(format!(
+            "no_spec: a commit the head brings in changes tier 2 floor paths ({}): a SPEC approval is needed for its join",
+            listed_paths(&paths)
+        )),
+        Ok(None) => Some(
+            "no_spec: a commit the head brings in changes tier 2 floor paths: a SPEC approval is needed for its join"
+                .into(),
+        ),
+    }
+}
+
+/// The first commit `tip..head` holds that touches a tier 2 floor path by its own change, as
+/// `(is a merge, the paths)`; `None` when every commit is clean. A commit, a merge tree or a
+/// changed path that cannot be read is an error, so the reason says "cannot be read".
+fn commit_floor_offender(
+    project: &Path,
+    tip: &str,
+    head: &str,
+) -> std::result::Result<Option<(bool, Vec<String>)>, ()> {
+    let log = landcore::log_messages(project, &format!("{tip}..{head}")).map_err(|_| ())?;
+    for record in log
+        .split('\u{1e}')
+        .map(|r| r.trim_start_matches('\n'))
+        .filter(|r| !r.trim().is_empty())
+    {
+        let mut fields = record.splitn(3, '\u{1f}');
+        let (Some(commit), Some(parents)) = (fields.next(), fields.next()) else {
+            return Err(());
+        };
+        match parents.split_whitespace().collect::<Vec<_>>()[..] {
+            [parent] => {
+                let paths = floor_paths_between(project, parent, commit)?;
+                if !paths.is_empty() {
+                    return Ok(Some((false, paths)));
+                }
+            }
+            [first, second] => {
+                let out = landcore::merge_tree(project, first, second).map_err(|_| ())?;
+                if !matches!(out.status.code(), Some(0 | 1)) {
+                    return Err(());
+                }
+                let text = String::from_utf8_lossy(&out.stdout);
+                let Some(merged) = text.lines().next().map(str::trim).filter(|l| !l.is_empty())
+                else {
+                    return Err(());
+                };
+                let paths = floor_paths_between(project, merged, commit)?;
+                if !paths.is_empty() {
+                    return Ok(Some((true, paths)));
+                }
+            }
+            _ => return Err(()),
+        }
+    }
+    Ok(None)
 }
 
 /// Whether each commit `head` brings in beyond `tip` stays below the tier 2 floor by itself. A

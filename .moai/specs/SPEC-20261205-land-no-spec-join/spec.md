@@ -65,4 +65,6 @@ land-batch가 SPEC 없는 카드를 below-tier-2 규칙으로 드롭할 때, 이
 
 ## Result
 
-(구현 뒤에 기록해요)
+- AC-1: met — 네 거절 분기의 이유가 실제로 막은 검사를 이름으로 해요(src/card/land/batch.rs의 below_tier_two_reason): floor 분기는 만진 경로와 "a SPEC approval is needed for its join"까지, 판정 분기는 "a verdict of the card states tier N, so its join needs a SPEC-approved head", 판정 기록·경로를 읽지 못한 분기와 tip 보유 분기도 각각 그 사실을 말해요. 게이트의 판정 경로(floor_tier·every_commit_below_tier_two·contained)는 한 줄도 바뀌지 않았어요. verify: `cargo nextest run --offline --locked --no-fail-fast --test card -E 'test(card_land_batch_cli)'` 43/43 통과(heavy slot); RED는 target/red/c794.log(판정 tier·판정 기록·floor 세 핀이 새 기대 문자열로 실패, exit 100).
+
+부수 수리(같은 커밋): tests/card/card_land_batch_cli.rs의 times_a_run_that_stops_early_records_null_for_what_it_did_not_reach 핀은 SPEC-20261204-check-affected-defaults S1(e35e51de2c)이 슬롯 요청을 첫 heavy 단계에서 사전으로 옮긴 뒤 이 tip에서 이미 빨간이었어요(이 카드와 무관한 기존 실패) — 슬롯이 사전에 요청되는 새 동작(slot_wait_sec 기록, test_step_sec는 계속 null)으로 기대를 갱신해 같은 커밋에 넣었어요.
