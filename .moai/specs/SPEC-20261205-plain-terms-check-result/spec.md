@@ -5,7 +5,7 @@ status: approved
 revision: 1
 created: 2026-12-05
 branch: spec/plain-terms-check-result-20261205
-approval: {by: user, at: 2026-12-05, basis: "리더 ANSWER(2026-12-05): 사용자가 두 가지를 모두 승인했어요 — ① 이 SPEC 개정 1, ② CLAUDE.md Verify 절 문장 변경(the READY receipt is the card set → the READY check result is the card set). 리더가 다이제스트를 다시 읽어 대조했어요. 승인 질문에 넣은 digest 는 이 SPEC 이 승인 전에 기록한 값이에요.", digest: "sha256:09c8a0cbf7cc9ca8b37e377f251e5c826f5b73b0ebbab7902ee6f0fe2b492156"}
+approval: {by: user, at: 2026-12-05, basis: "리더 ANSWER(2026-12-05): 사용자가 두 가지를 모두 승인했어요 — ① 이 SPEC 개정 1, ② CLAUDE.md Verify 절 문장 변경(the READY receipt is the card set → the READY check result is the card set). 승인 질문이 보여 준 표시값은 개정 1 파일의 sha256 sha256:09c8a0cbf7cc9ca8b37e377f251e5c826f5b73b0ebbab7902ee6f0fe2b492156 이고, 리더가 같은 값을 다시 읽어 대조했어요. 아래 digest 는 같은 개정 1 내용의 ledger 기록값인 approval_digest(spec show, approval@2)예요.", digest: "sha256:28382f23102d02aa07176cd87a499a000914b6311ca0220242a4cd6d3a515279"}
 ---
 
 # 체크 결과 용어를 영어 원문에서 check result로: READY 게이트·도움말·스캔 거절·스킬 안내
