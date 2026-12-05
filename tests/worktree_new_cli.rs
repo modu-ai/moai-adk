@@ -391,3 +391,65 @@ fn ac7_work_md_names_the_command_in_both_worktree_places() {
         .expect("the paragraph that makes a card's worktree");
     assert!(paragraph.contains("moai worktree-new"), "{paragraph}");
 }
+
+/// The worktree-count cap (the v4 strategy A1): a fixture repository pushed over the cap
+/// refuses the make under `--enforce-limits`, names the cleanup preview, and leaves the
+/// worktree list as it was. The worktrees are made in a temporary repository, never in the
+/// real one.
+#[test]
+fn ac1_over_the_cap_enforced_refuses_and_names_the_cleanup_preview() {
+    let r = repo(PROFILE);
+    r.control();
+    for i in 0..26 {
+        let path = r.dir.path().join(format!("extra-{i}"));
+        git(
+            &r.root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &format!("extra-{i}"),
+                path.to_str().unwrap(),
+                "main",
+            ],
+        );
+    }
+    // The snapshot starts after the setup: the refused make must change nothing.
+    let before = r.state();
+    let out = r.run(&["--branch", BRANCH, "--enforce-limits", "--", "lane-over"]);
+    assert_ne!(out.code, 0, "the over-cap make was accepted: {}", out.said);
+    assert!(out.said.contains("worktree-remove-plan"), "{}", out.said);
+    assert!(out.said.contains("nothing was made"), "{}", out.said);
+    assert_eq!(r.state(), before, "nothing was created");
+}
+
+/// Without `--enforce-limits` the same over-cap repository warns in the answer and still
+/// makes the worktree, so the lanes of a repository that already sits over the cap keep
+/// working.
+#[test]
+fn an_over_cap_repository_warns_and_still_makes_without_enforcement() {
+    let r = repo(PROFILE);
+    r.control();
+    for i in 0..26 {
+        let path = r.dir.path().join(format!("extra-{i}"));
+        git(
+            &r.root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &format!("side-{i}"),
+                path.to_str().unwrap(),
+                "main",
+            ],
+        );
+    }
+    let out = r.run(&["--branch", BRANCH, "--", "lane-warned"]);
+    assert_eq!(out.code, 0, "the warned make failed: {}", out.said);
+    let warning = out.json["result"]["warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("over the cap"), "json={}", out.json);
+    assert!(warning.contains("worktree-remove-plan"), "{warning}");
+    assert!(out.json["result"]["path"].is_string(), "{}", out.said);
+}

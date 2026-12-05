@@ -150,7 +150,8 @@ fn a_hold_card_without_a_withdraw_keeps_the_plain_refusal() {
 
 /// The wired `card withdraw` action end to end: the card moves to hold, take refuses naming
 /// the reason, the default list hides it, and an explicit state filter still answers as
-/// before (pins audit findings B-1 and B-2).
+/// before (pins audit findings B-1 and B-2). `card show` and the kept row name the close on
+/// their `state` keys (`withdrawn`, C-795) while the stored state stays `hold`.
 #[test]
 fn the_wired_withdraw_action_refuses_take_and_hides_from_the_default_list() {
     let (home, p) = two_ready_cards();
@@ -169,6 +170,9 @@ fn the_wired_withdraw_action_refuses_take_and_hides_from_the_default_list() {
         ],
     ));
     assert_eq!(v["state"], json!("hold"), "{v}");
+    // C-795: `card show` names the close (`withdrawn`) on the `state` key.
+    let shown = result(&run(&home, &["card", "show", "C-1", "--project", &p]));
+    assert_eq!(shown["state"], json!("withdrawn"), "{shown}");
     let r = refusal(&run(&home, &["card", "take", "C-1", "--project", &p]));
     assert_eq!(r["error"]["kind"], json!("conflict"), "{r}");
     assert!(
@@ -184,6 +188,8 @@ fn the_wired_withdraw_action_refuses_take_and_hides_from_the_default_list() {
     let holds = result(&run(&home, &["card", "list", "--state", "hold", &p]));
     assert_eq!(holds["count"], json!(1), "{holds}");
     assert_eq!(holds["cards"][0]["name"], json!("C-1"), "{holds}");
+    // C-795: the row the state filter keeps names the close (`withdrawn`) on its `state` key.
+    assert_eq!(holds["cards"][0]["state"], json!("withdrawn"), "{holds}");
 }
 
 /// A withdrawn card whose state leaves `hold` shows in the default list again — the hiding
@@ -742,4 +748,74 @@ fn a_structured_hold_still_requires_unhold() {
         ),
         ["1"]
     );
+}
+
+/// C-795: a legacy `hold` card with no close event behind it keeps showing `hold` on the
+/// `state` key — the derived label belongs to a close (`card.withdraw` or `card.fold`), not
+/// to the stored state — and no structured HOLD reads beside it.
+#[test]
+fn a_legacy_hold_without_a_close_event_still_shows_hold() {
+    let (home, p) = two_ready_cards();
+    sql(
+        &home,
+        "UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 2",
+    );
+    let shown = result(&run(&home, &["card", "show", "C-2", "--project", &p]));
+    assert_eq!(shown["state"], json!("hold"), "{shown}");
+    assert!(
+        shown["hold"].is_null(),
+        "no structured HOLD in force: {shown}"
+    );
+    let all = result(&run(&home, &["card", "list", "--all", &p]));
+    let row = all["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == json!("C-2"))
+        .unwrap();
+    assert_eq!(row["state"], json!("hold"), "{row}");
+}
+
+/// C-795: a structured HOLD in force on a `hold` card with no close event keeps the plain
+/// `hold` label on the `state` key, and the card's `hold` field stays visible beside it.
+#[test]
+fn a_structured_hold_without_a_close_event_still_shows_hold() {
+    let (home, p) = two_ready_cards();
+    result(&run(
+        &home,
+        &[
+            "card",
+            "hold",
+            "C-1",
+            "--category",
+            "money",
+            "--reason",
+            "waiting on the contract",
+            "--by",
+            "goos",
+            "--project",
+            &p,
+        ],
+    ));
+    // The historical shape: the state moved to `hold` while the HOLD stayed in force.
+    sql(
+        &home,
+        "UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 1",
+    );
+    let shown = result(&run(&home, &["card", "show", "C-1", "--project", &p]));
+    assert_eq!(shown["state"], json!("hold"), "{shown}");
+    assert_eq!(shown["hold"]["category"], json!("money"), "{shown}");
+    assert_eq!(
+        shown["hold"]["reason"],
+        json!("waiting on the contract"),
+        "{shown}"
+    );
+    let holds = result(&run(&home, &["card", "list", "--state", "hold", &p]));
+    let row = holds["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == json!("C-1"))
+        .unwrap();
+    assert_eq!(row["state"], json!("hold"), "{row}");
 }

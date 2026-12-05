@@ -54,13 +54,18 @@ pub fn open_for_write(project: &Path, home: &Path) -> Result<(String, ledger::Wr
     Ok((id, ledger))
 }
 
+/// One card in the shape `card show` prints. The `state` key names the close of a `hold` card
+/// (`withdrawn` or `folded`, C-795) beside the row; the stored state stays as it is.
 fn card_json(conn: &Connection, card_id: i64) -> std::result::Result<Option<Value>, LedgerError> {
     let row = conn
         .query_row(
-            "SELECT card_id, title, body, kind, state, priority, write_scope, rev, created_by, \
-                    created_at, updated_at, closed_at, source_host, source_project, \
-                    source_number, source_url \
-               FROM card WHERE card_id = ?1",
+            &format!(
+                "SELECT card_id, title, body, kind, state, priority, write_scope, rev, created_by, \
+                        created_at, updated_at, closed_at, source_host, source_project, \
+                        source_number, source_url, {} AS close_kind \
+                   FROM card WHERE card_id = ?1",
+                ledger::close::CLOSE_KIND_COLUMN
+            ),
             [card_id],
             |r| {
                 let host: Option<String> = r.get(12)?;
@@ -68,13 +73,15 @@ fn card_json(conn: &Connection, card_id: i64) -> std::result::Result<Option<Valu
                 let number: Option<i64> = r.get(14)?;
                 let id: i64 = r.get(0)?;
                 let scope: String = r.get(6)?;
+                let state: String = r.get(4)?;
+                let close_kind: Option<String> = r.get(16)?;
                 Ok(json!({
                     "name": input::card_name(id),
                     "card_id": id,
                     "title": r.get::<_, String>(1)?,
                     "body": r.get::<_, String>(2)?,
                     "kind": r.get::<_, String>(3)?,
-                    "state": r.get::<_, String>(4)?,
+                    "state": ledger::close::display_state(&state, close_kind.as_deref()),
                     "priority": r.get::<_, String>(5)?,
                     "write_scope": serde_json::from_str::<Value>(&scope).unwrap_or(Value::Null),
                     "rev": r.get::<_, i64>(7)?,
@@ -149,7 +156,7 @@ pub fn list_filtered(
                      OR EXISTS (SELECT 1 FROM card_link \
                                  WHERE card_link.from_card = card.card_id \
                                    AND card_link.kind = 'pr' AND card_link.state = 'active' \
-                                   AND card_link.pr_state = 'merged')) \
+                                   AND card_link.pr_state = 'merged')), {} \
                FROM card WHERE (?1 IS NULL OR state = ?1) \
                            AND (?2 IS NULL OR substr(title, 1, length(?2)) = ?2) \
                            AND (?3 OR ?1 IS NOT NULL OR card.state <> 'hold' \
@@ -157,7 +164,8 @@ pub fn list_filtered(
                              WHERE event.card_id = card.card_id \
                                AND event.kind IN ('card.withdraw', 'card.fold'))) \
               ORDER BY card_id",
-            super::spec_link::LINKED_COLUMN
+            super::spec_link::LINKED_COLUMN,
+            ledger::close::CLOSE_KIND_COLUMN
         ))
         .map_err(|e| LedgerError::from(e).to_string())?;
     let rows = stmt
@@ -166,12 +174,14 @@ pub fn list_filtered(
             let proj: Option<String> = r.get(8)?;
             let number: Option<i64> = r.get(9)?;
             let id: i64 = r.get(0)?;
+            let state: String = r.get(3)?;
+            let close_kind: Option<String> = r.get(12)?;
             Ok(json!({
                 "name": input::card_name(id),
                 "card_id": id,
                 "title": r.get::<_, String>(1)?,
                 "kind": r.get::<_, String>(2)?,
-                "state": r.get::<_, String>(3)?,
+                "state": ledger::close::display_state(&state, close_kind.as_deref()),
                 "priority": r.get::<_, String>(4)?,
                 "rev": r.get::<_, i64>(5)?,
                 "updated_at": r.get::<_, i64>(6)?,

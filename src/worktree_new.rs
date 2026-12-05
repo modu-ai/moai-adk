@@ -7,11 +7,19 @@
 //! a run from inside a linked worktree still makes the folder in the primary's place and never
 //! below the folder it was run in; the name is one plain folder name, never a path.
 //!
+//! The linked-worktree count and the free disk share are checked against the worktree-slot
+//! caps before anything is made. Over the cap or under the floor the command warns and still
+//! makes the worktree, because repositories that already sit over the cap (this one does)
+//! must not have their lanes freeze; `enforce` turns the warning into a refusal with the
+//! cleanup preview named instead.
+//!
 //! The command only makes and reads back. There is no option that forces, deletes, prunes or
 //! moves a worktree, and a read-back that does not match leaves the folder where it is and says
 //! so: removing it is for a person or for `worktree-gc-*`.
 
-use crate::worktree_slot::{common_dir, linked, primary_of, same, SLOT_DIR};
+use crate::worktree_slot::{
+    common_dir, free_percent, linked, primary_of, same, MAX_WORKTREES, MIN_FREE_PERCENT, SLOT_DIR,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
@@ -110,8 +118,16 @@ fn branch_name_ok(dir: &Path, branch: &str) -> bool {
 
 /// Makes the worktree `name` on the new branch `branch` and reads it back. `base` is the commit
 /// the branch starts at; without it the integration branch's tip is used. Nothing is made when
-/// any check before the add refuses.
-pub fn make(project: &Path, name: &str, branch: &str, base: Option<&str>) -> Result<Value> {
+/// any check before the add refuses. With `enforce` the linked-worktree cap and the free-disk
+/// floor refuse the make; without it the same breach only warns in the answer, because a
+/// repository that already sits over the cap must not have its lanes freeze.
+pub fn make(
+    project: &Path,
+    name: &str,
+    branch: &str,
+    base: Option<&str>,
+    enforce: bool,
+) -> Result<Value> {
     if let Some(problem) = name_problem(name) {
         return Err(refused(format!("the name {name:?}: {problem}")));
     }
@@ -148,6 +164,13 @@ pub fn make(project: &Path, name: &str, branch: &str, base: Option<&str>) -> Res
             (tip, format!("integration branch {integration}"))
         }
     };
+    let linked_list = linked(&primary)?;
+    let count = linked_list.len();
+    let free = free_percent(&primary)?;
+    if let Some(detail) = limits_refusal(count, free, enforce) {
+        return Err(refused(detail));
+    }
+    let warning = limits_warning(count, free);
     crate::home_workdir::ensure_place_ignored(&primary).map_err(refused)?;
     let path_arg = target.to_string_lossy().to_string();
     let (added, _, why) = git(
@@ -166,7 +189,52 @@ pub fn make(project: &Path, name: &str, branch: &str, base: Option<&str>) -> Res
         "head": sha,
         "from": from,
         "primary": primary.to_string_lossy(),
+        "warning": warning,
     }))
+}
+
+/// The refusal detail when enforcement is on and the linked-worktree count or the free disk
+/// share breaks the caps; `None` when they hold or enforcement is off. Both details name the
+/// cleanup preview command that lists what can be removed.
+fn limits_refusal(count: usize, free: u64, enforce: bool) -> Option<String> {
+    if !enforce {
+        return None;
+    }
+    if count >= MAX_WORKTREES {
+        return Some(format!(
+            "the repository holds {count} linked worktrees, over the cap of {MAX_WORKTREES}; \
+             see `moai worktree-remove-plan --integration-ref <ref>` for what can be removed"
+        ));
+    }
+    if free < MIN_FREE_PERCENT {
+        return Some(format!(
+            "the disk holding the worktrees has {free}% free, under the floor of \
+             {MIN_FREE_PERCENT}%; see `moai worktree-remove-plan --integration-ref <ref>` for \
+             what can be removed"
+        ));
+    }
+    None
+}
+
+/// The warning for the same breach when enforcement is off: the worktree is made anyway and
+/// the cleanup preview is named, so an over-cap repository keeps its lanes working while the
+/// count is visible on every make.
+fn limits_warning(count: usize, free: u64) -> Option<String> {
+    if count >= MAX_WORKTREES {
+        return Some(format!(
+            "the repository holds {count} linked worktrees, over the cap of {MAX_WORKTREES}; \
+             the worktree was made anyway — see `moai worktree-remove-plan --integration-ref \
+             <ref>` for what can be removed"
+        ));
+    }
+    if free < MIN_FREE_PERCENT {
+        return Some(format!(
+            "the disk holding the worktrees has {free}% free, under the floor of \
+             {MIN_FREE_PERCENT}%; the worktree was made anyway — see `moai worktree-remove-plan \
+             --integration-ref <ref>` for what can be removed"
+        ));
+    }
+    None
 }
 
 /// The second read: `git worktree list --porcelain` must hold `target` on `refs/heads/<branch>`
@@ -189,7 +257,34 @@ fn read_back(primary: &Path, target: &Path, branch: &str, sha: &str) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{name_problem, MAX_NAME};
+    use super::{limits_refusal, limits_warning, name_problem, MAX_NAME};
+
+    #[test]
+    fn limits_refuse_over_the_cap_and_under_the_floor_only_when_enforced() {
+        // Over the cap: enforced refuses with the count and the cleanup preview named.
+        let over = limits_refusal(30, 40, true).unwrap();
+        assert!(over.contains("30 linked worktrees"), "{over}");
+        assert!(over.contains("worktree-remove-plan"), "{over}");
+        // Under the floor: enforced refuses with the free share named.
+        let under = limits_refusal(10, 5, true).unwrap();
+        assert!(under.contains("5% free"), "{under}");
+        assert!(under.contains("worktree-remove-plan"), "{under}");
+        // Enforcement off: no refusal in either breach — the warning carries it instead.
+        assert_eq!(limits_refusal(30, 5, false), None);
+        // Within the caps: no refusal even when enforced.
+        assert_eq!(limits_refusal(10, 40, true), None);
+    }
+
+    #[test]
+    fn limits_warning_names_the_breach_and_the_preview() {
+        let over = limits_warning(30, 40).unwrap();
+        assert!(over.contains("30 linked worktrees"), "{over}");
+        assert!(over.contains("made anyway"), "{over}");
+        assert!(over.contains("worktree-remove-plan"), "{over}");
+        let under = limits_warning(10, 5).unwrap();
+        assert!(under.contains("made anyway"), "{under}");
+        assert_eq!(limits_warning(10, 40), None);
+    }
 
     #[test]
     fn plain_names_pass_and_path_shaped_names_do_not() {
