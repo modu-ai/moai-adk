@@ -830,6 +830,26 @@ pub fn default_dir() -> Result<PathBuf> {
     Ok(cache_dir()?.join("moai").join("heavy-slots"))
 }
 
+/// Whether the command builds a release profile (REQ-7/D-6 of
+/// SPEC-20261205-heavy-slot-guards): the `--release` and `-r` flags, or a `--profile release`
+/// / `--profile=release` in either spelling — a `dist` profile inherits release, so it is a
+/// release build too. Never called with an empty command.
+pub fn is_release_build(command: &[String]) -> bool {
+    let mut args = command[1..].iter();
+    while let Some(a) = args.next() {
+        if a == "--release" || a == "-r" || a == "--profile=release" || a == "--profile=dist" {
+            return true;
+        }
+        if a == "--profile" {
+            let value = args.next().map(|v| v.as_str()).unwrap_or("");
+            if value == "release" || value == "dist" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The `sccache` on this process's PATH, for the automatic build cache of the slots
 /// (SPEC-20261205-heavy-slot-guards REQ-7): the first `sccache` file on it, or `None` when the
 /// machine has none — the child then runs exactly as before, quietly.
@@ -2031,14 +2051,14 @@ mod sys {
         }
         // SPEC-20261205-heavy-slot-guards REQ-7: the test and check builds a slot runs get the
         // build cache automatically (the 2026-11-22 user decision). A release build is not
-        // that build, a wrapper the caller set is kept as it is, and a machine whose PATH has
+        // that build — the `--release` and `-r` flags and a release or dist profile all name
+        // one (D-6) — a wrapper the caller set is kept as it is, and a machine whose PATH has
         // no sccache runs exactly as before, quietly.
-        if command[0] == "cargo" && !command.iter().any(|a| a == "--release") {
-            if std::env::var_os("RUSTC_WRAPPER").is_none_or(|v| v.is_empty()) {
-                if let Some(found) = super::sccache_on_path() {
-                    cmd.env("RUSTC_WRAPPER", found);
-                }
-            }
+        let wants_cache = command[0] == "cargo"
+            && !super::is_release_build(command)
+            && std::env::var_os("RUSTC_WRAPPER").is_none_or(|v| v.is_empty());
+        if let Some(found) = wants_cache.then(super::sccache_on_path).flatten() {
+            cmd.env("RUSTC_WRAPPER", found);
         }
         let unblock = set;
         // SAFETY: pthread_sigmask is async-signal-safe; nothing else runs between fork and exec.

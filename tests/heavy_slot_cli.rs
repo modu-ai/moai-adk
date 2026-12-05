@@ -3052,7 +3052,11 @@ fn a_release_build_does_not_get_the_wrapper() {
     c.env("PATH", fake);
     let out = run(c);
     assert!(out.status.success(), "{}", text(&out));
-    assert_eq!(wrapper_of(&env_log), None, "a release build got the wrapper");
+    assert_eq!(
+        wrapper_of(&env_log),
+        None,
+        "a release build got the wrapper"
+    );
 }
 
 /// A wrapper the caller set is kept as it is — the slot never overwrites the caller's pick.
@@ -3085,18 +3089,11 @@ fn without_sccache_on_the_path_the_slot_starts_nothing() {
     let bare = tempfile::tempdir().unwrap();
     fs::write(
         bare.path().join("cargo"),
-        format!(
-            "#!/bin/sh\nenv > '{}'\nexit 0\n",
-            env_log.display()
-        ),
+        format!("#!/bin/sh\nenv > '{}'\nexit 0\n", env_log.display()),
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(
-        bare.path().join("cargo"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    fs::set_permissions(bare.path().join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
     let real_path = std::env::var_os("PATH").unwrap_or_default();
     let fake = format!("{}:{}", bare.path().display(), real_path.to_string_lossy());
     c.env("PATH", fake);
@@ -3107,4 +3104,51 @@ fn without_sccache_on_the_path_the_slot_starts_nothing() {
         None,
         "a machine without sccache still got a wrapper"
     );
+}
+
+/// A release build in any spelling — the `--release` flag, its short `-r`, or a release or
+/// dist profile in either `--profile` spelling — is not the build the cache is for (D-6):
+/// no wrapper reaches any of them, while the same command without one does.
+#[test]
+fn a_release_profile_build_in_any_spelling_does_not_get_the_wrapper() {
+    for flags in [
+        vec!["--release"],
+        vec!["-r"],
+        vec!["--profile", "release"],
+        vec!["--profile=release"],
+        vec!["--profile", "dist"],
+    ] {
+        let tools = cache_tools();
+        let env_log = tools.path().join("cargo.env");
+        let d = tempfile::tempdir().unwrap();
+        let mut command = vec!["cargo", "build"];
+        command.extend(flags.iter().copied());
+        let mut c = acquire(d.path(), "1", "user", &command);
+        let real_path = std::env::var_os("PATH").unwrap_or_default();
+        let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+        c.env("PATH", fake);
+        let out = run(c);
+        assert!(out.status.success(), "{flags:?}: {}", text(&out));
+        assert_eq!(
+            wrapper_of(&env_log),
+            None,
+            "a release build in {flags:?} got the wrapper"
+        );
+
+        // The same command without the release spelling keeps the cache: the refusal is
+        // about the profile, not about the build command.
+        let tools = cache_tools();
+        let env_log = tools.path().join("cargo.env");
+        let d = tempfile::tempdir().unwrap();
+        let mut c = acquire(d.path(), "1", "user", &["cargo", "build"]);
+        let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+        c.env("PATH", fake);
+        let out = run(c);
+        assert!(out.status.success(), "{}", text(&out));
+        let wrapper = wrapper_of(&env_log).expect("the plain build lost the wrapper");
+        assert!(
+            wrapper.contains(&tools.path().join("sccache").display().to_string()),
+            "the plain build lost the wrapper path: {wrapper}"
+        );
+    }
 }
