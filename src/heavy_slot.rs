@@ -1482,6 +1482,11 @@ mod sys {
         cpu_seen: Option<(u64, u64)>,
         /// The wait for CPU headroom this caller went through; `None` when it did not wait.
         cpu_wait: Option<CpuWaited>,
+        /// The seconds this caller spent in the queue before it took the slot; `None` when the
+        /// slot came inherited (SPEC-20261205-heavy-slot-guards REQ-1).
+        slot_wait: Option<u64>,
+        /// How the caller got the slot: `inherited`, `queued`, or `acquired` (REQ-1).
+        kind: &'static str,
     }
 
     /// A wait for CPU headroom that happened: the whole seconds spent held back (rounded up, at
@@ -1500,6 +1505,17 @@ mod sys {
         /// it did not wait.
         pub fn cpu_waited_secs(&self) -> Option<u64> {
             self.cpu_wait.as_ref().map(|w| w.secs)
+        }
+
+        /// The seconds this caller spent in the slot queue before it took the slot; `None` when
+        /// the slot came inherited (REQ-1).
+        pub fn slot_waited_secs(&self) -> Option<u64> {
+            self.slot_wait
+        }
+
+        /// How this caller got the slot: `inherited`, `queued`, or `acquired` (REQ-1).
+        pub fn kind(&self) -> &'static str {
+            self.kind
         }
 
         /// Whether the slot came from the process that started this one (REQ-5).
@@ -1556,6 +1572,10 @@ mod sys {
                 "pid": std::process::id(),
                 "started_unix": SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
                 "slot": self.slot,
+                // REQ-1 (SPEC-20261205-heavy-slot-guards): how long the caller queued and
+                // which way it got the slot, so the status and the flow measure read the wait.
+                "wait_secs": self.slot_wait.unwrap_or(0),
+                "kind": self.kind,
             });
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
@@ -1640,6 +1660,8 @@ mod sys {
             fd,
             cpu_seen: None,
             cpu_wait: None,
+            slot_wait: None,
+            kind: "inherited",
         })
     }
 
@@ -1753,6 +1775,8 @@ mod sys {
         if let Some(held) = inherited(folder) {
             return Ok(held);
         }
+        // The queue wait starts here: the inherited path above never queues (REQ-1).
+        let began = Instant::now();
         // The first CPU reading of the CPU rule; a limit of 0 switches the rule off and takes none.
         let mut gauge = (limits.min_cpu_free_pct > 0).then(CpuGauge::new);
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
@@ -1937,6 +1961,10 @@ mod sys {
             fd,
             cpu_seen: cpu_free.map(|f| (f, limits.min_cpu_free_pct)),
             cpu_wait,
+            // REQ-1: the seconds in the queue and how the caller got the slot — a wait of
+            // zero is an acquisition at once, a wait past it a queued start.
+            slot_wait: Some(began.elapsed().as_secs()),
+            kind: if waited { "queued" } else { "acquired" },
         };
         held.write_record(name, command);
         Ok(held)
@@ -2069,6 +2097,14 @@ mod sys {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
+        // REQ-1 (SPEC-20261205-heavy-slot-guards): the seconds the holder has held the slot,
+        // so a reader sees a stalled candidate before it parks for hours.
+        if let Some(started) = rec["started_unix"].as_u64() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            rec["held_secs"] = json!(now.saturating_sub(started));
+        }
         let alive = alive_of(&rec);
         rec["alive"] = json!(alive);
         if alive == Some(false) {
