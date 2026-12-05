@@ -669,10 +669,12 @@ fn classify_inner(
     }
 }
 
-/// The one rule of the project and clone resolvers ([`dir`], [`crate::clone_root::dir`];
-/// SPEC-20261121-path-root-moai-default): does `root` resolve to `.moai`? `generation` is the
-/// verdict of the classification of `root/.moai`. The HOME resolver does not ask: it always
-/// answers `.moai` ([`crate::home_root`]).
+/// The one rule of the project resolver ([`dir`]; SPEC-20261121-path-root-moai-default): does
+/// `root` resolve to `.moai`? `generation` is the verdict of the classification of `root/.moai`.
+/// The clone resolver keeps its own three-way law ([`crate::clone_root::dir`]: the fixed name
+/// `moai` is the default, the earlier `.moai-cli` data owns the place while it exists, a `rust`
+/// marker keeps `.moai`). The HOME resolver does not ask: it always answers `.moai`
+/// ([`crate::home_root`]).
 ///
 /// | verdict | earlier folder present | answer |
 /// | --- | --- | --- |
@@ -683,8 +685,7 @@ fn classify_inner(
 ///
 /// One exception, made by the caller and not by this rule: the project resolver [`dir`] passes a
 /// `mixed` verdict whose marker is a valid `moai.json` as `rust`, so that case answers `.moai`
-/// with or without the earlier folder (SPEC-20261121-resurrected-marker REQ-9). The clone
-/// resolver passes the verdict as it is.
+/// with or without the earlier folder (SPEC-20261121-resurrected-marker REQ-9).
 ///
 /// The earlier folder is present when `root/<earlier>` exists in any form; a link counts and
 /// is never followed. An `unknown` verdict is this generation's here: a project's tracked part of
