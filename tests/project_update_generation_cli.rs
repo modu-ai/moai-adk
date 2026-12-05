@@ -632,7 +632,11 @@ fn keep_choice_clears_the_update_mark() {
         .remove("generator_version")
         .expect("the settle keeps a generator_version");
     assert_eq!(recorded, json!(moai_cli::BUILD_VERSION), "{recorded}");
-    assert_eq!(after.remove("project_files_kept"), json!(true));
+    assert_eq!(
+        after.as_object_mut().unwrap().remove("project_files_kept"),
+        json!(true),
+        "the settle records the keep choice"
+    );
     assert_eq!(after, before, "every other manifest field stayed");
     // (d) A new render shows no mark.
     let out = fx.render("settle-2");
