@@ -1769,7 +1769,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         } => {
             // SPEC-20261205-plain-state-dir REQ-5: the first command that resolves the project
             // state carries the earlier folder into .moai before anything reads it.
-            moai_cli::ensure_project_state(&project).map_err(|e| format!("card add refused: {e}"))?;
+            moai_cli::ensure_project_state(&project)
+                .map_err(|e| format!("card add refused: {e}"))?;
             let request = c::AddRequest {
                 title: &title,
                 body: &body,
