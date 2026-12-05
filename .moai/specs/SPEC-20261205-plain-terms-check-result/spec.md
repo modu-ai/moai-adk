@@ -81,4 +81,9 @@ C-742(승인 SPEC-20261204-plain-terms-source)의 REQ-4·AC-3을 실제 대상�
 
 ## Result
 
-(구현 뒤에 기록해요)
+- AC-1: met — 도움말 문장(ops/card.rs의 노트 게이트·submit, ops/check.rs, ops/flow_measure.rs)이 check result를 말해요. verify(help_layout) 11/11 통과; help 골든 4개는 긴 도움말을 담지 않는 구조라 MOAI_HELP_GOLDEN_WRITE 재생성에서 차이 없음을 확인했어요.
+- AC-2: met — 랜딩 스캔 거절이 "no PASS check result of this head covers them"을 말해요. verify(card 바이너리의 스캔·게이트 28건) 통과; RED 핀은 target/red/run2.log(exit 100, 3건)에 있어요.
+- AC-3: met — 스킬 안내 9개 파일이 check result를 말해요(남는 receipt는 식별자뿐: --receipt 플래그·receipt_missing 코드·receipts 폴더·apply receipts). verify(next_flow 140·run_sync 129·project_interview 통과); next-flow.md 8,179바이트·audit.md 8,183바이트로 각 상한 8,192 이내(audit.md는 핀 없는 어미 14바이트를 정리), source-manifest 다이제스트는 card line-lease로 갱신.
+- AC-4: met — CLAUDE.md의 receipt 문장 다섯이 사용자가 레인 창에 입력한 문장 그대로 바뀌었어요(커밋 eb1a92627d·a68b22417a; 65행은 사용자가 고른 "one check run at a time"). verify(bundle 5바이너리 88건, 두 차례) 통과; `git grep -c receipt -- CLAUDE.md` = 0.
+
+기록: src/ops/card.rs와 source-manifest.json은 card line-lease로 썼어요(lease 이벤트 기록). 넓은 세트(audit floor, selection=full)의 추가 핀 12건과 agents/audit.md 티어 표 세 문구(contract 문구를 그대로 나르는 핀 구조)는 커밋 be480d5b56에서 함께 갱신됐고, SPEC-20261123 rule-table의 R-70 앵커도 사용자 문장으로 바꿨어요.
