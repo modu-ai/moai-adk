@@ -1463,6 +1463,10 @@ enum Action {
         /// A criterion this PASS holds open; repeat for each.
         #[arg(long = "open", value_parser = clap::value_parser!(i64).range(1..))]
         open: Vec<i64>,
+        /// The audit worktree this verdict read: the call registers it for the card, the
+        /// verdict's own cleanup run decides it, and the registration is then forgotten.
+        #[arg(long)]
+        worktree: Option<PathBuf>,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -2481,13 +2485,15 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             receipt_head,
             receipt_step,
             open,
+            worktree,
             project,
             home,
         } => {
             let session = d::session_holder("verdict", env).ok();
-            moai_cli::card::verdict::verdict(
+            let home = resolve_home(home)?;
+            let mut answer = moai_cli::card::verdict::verdict(
                 &project,
-                &resolve_home(home)?,
+                &home,
                 &card,
                 &moai_cli::card::verdict::VerdictRequest {
                     session: session.as_deref(),
@@ -2500,7 +2506,50 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     steps: &receipt_step,
                     open: &open,
                 },
-            )
+            )?;
+            // The verdict recorded; the `?` above is REQ-4 (SPEC-20261205-verdict-worktree-cleanup):
+            // a refused or failed recording runs nothing of what follows. A repeat verdict
+            // (`written` false) cleans too: the run is idempotent, and a kept worktree keeps its
+            // own reasons.
+            let card_id = answer["card_id"]
+                .as_i64()
+                .ok_or("the verdict answer names no card id")?;
+            let registration =
+                moai_cli::worktree_cleanup::audit_registration_path(&project, card_id);
+            if let Some(named) = &worktree {
+                let absolute = if named.is_absolute() {
+                    named.clone()
+                } else {
+                    std::env::current_dir()
+                        .map_err(|e| {
+                            format!(
+                                "--worktree {}: no working folder to read it against: {e}",
+                                named.display()
+                            )
+                        })?
+                        .join(named)
+                };
+                if let Some(dir) = registration.parent() {
+                    std::fs::create_dir_all(dir)
+                        .map_err(|e| format!("{dir:?} could not be created: {e}"))?;
+                }
+                std::fs::write(
+                    &registration,
+                    format!(
+                        "{}\n",
+                        serde_json::json!({"path": absolute.display().to_string()})
+                    ),
+                )
+                .map_err(|e| format!("{registration:?} could not be written: {e}"))?;
+            }
+            let cleanup = moai_cli::card::cleanup::run_verdict(&project, &home, card_id);
+            // Forgetting the registration can only end in keeping the worktree, so it is deleted
+            // whatever the cleanup answered (card note 12975, decision 3) — also when no
+            // `--worktree` named one, the registration the kit's own creation left is consumed by
+            // the verdict that read it.
+            let _ = std::fs::remove_file(&registration);
+            answer["cleanup"] = cleanup;
+            Ok(answer)
         }
         Action::RemoteCopy { project } => Ok(moai_cli::card::remote_copy::entry(&project)),
         Action::Drift {
