@@ -53,7 +53,9 @@ fn worktree_place_host_made_is_accepted_and_outside_is_other() {
 }
 
 /// Scene 3 (REQ-7, REQ-8): the classifier keeps recognising the old places — the home
-/// folder, the Go generation folder and the earlier project state folder.
+/// folder, the Go generation folder and the legacy primary-checkout place, which follows
+/// the renamed fixed name now (SPEC-20261205-plain-state-dir REQ-2). A leftover
+/// `.moai-cli/worktrees` is a plain folder: the first-run move carries it into `.moai`.
 #[test]
 fn worktree_place_old_places_keep_their_names() {
     let h = Path::new("/home/u");
@@ -61,7 +63,11 @@ fn worktree_place_old_places_keep_their_names() {
     let loc = |s: &str| home_workdir::location_of(Path::new(s), h, p);
     assert_eq!(loc("/home/u/.moai/worktrees/repo-1-k"), "home");
     assert_eq!(loc("/home/u/.moai/worktrees/projects/repo/feat"), "go");
-    assert_eq!(loc("/src/repo/.moai-cli/worktrees/2811-x"), "project");
+    assert_eq!(
+        loc(&format!("/src/repo/{}/2811-x", moai_cli::WORKTREES_DIR)),
+        "project"
+    );
+    assert_eq!(loc("/src/repo/.moai-cli/worktrees/2811-x"), "other");
 }
 
 // ---- REQ-10, REQ-11: a creation keeps the main tree's status clean ----
