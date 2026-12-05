@@ -91,14 +91,15 @@ fn an_inherited_git_dir_cannot_change_the_rendered_branch_or_counts() {
     fs::write(other.join("u2.txt"), "u\n").unwrap();
 
     let clean = render(&home, &project, &[], WITHIN);
-    assert!(clean.contains("🌳 main"), "{clean}");
-    // SPEC-20261123-statusline-order-bars: the checked-out branch is on the first line, after the
-    // model, with no number, as the project's work tree is clean: the other repository's three
-    // changes would show as `+3`; there is no `💾` segment (leader decision 6862179411). The input names
-    // no repository, so the repository item is left out with its separator (REQ-8): no
-    // `📡 n/a`; no integration branch is known, so no `🅱️` item.
+    // C-727: a main checkout with no known integration branch carries no where item, so the
+    // other repository's branch and counts cannot leak into this render either. The branch
+    // item shows this project's own branch and the render's own state folder in the dirty
+    // count — never the `intruder` branch and never the other repository's three files.
     let first_line = clean.lines().next().unwrap();
-    assert_eq!(first_line, "🧠 Opus | 🌳 main", "{clean}");
+    // This fixture's repository is clean, so the branch item carries no dirty count.
+    assert_eq!(first_line, "🧠 Opus | 🅱️ main", "{clean}");
+    assert!(!first_line.contains("intruder"), "{clean}");
+    assert!(!clean.contains('🌳'), "{clean}");
     assert!(!clean.contains("📁"), "{clean}");
 
     let git_dir = other.join(".git");
@@ -137,12 +138,14 @@ fn an_expired_render_budget_drops_the_git_numbers() {
     let within = render(&home, &project, &[], WITHIN);
     assert_eq!(
         within.lines().next(),
-        Some("🧠 Opus | 🌳 main +1"),
-        "{within}"
+        Some("🧠 Opus | 🅱️ main +1"),
+        "a main checkout with no known integration branch carries no where item and no distance; the branch and the dirt stay: {within}"
     );
     for _ in 0..5 {
         let over = render(&home, &project, &[], 0);
-        assert_eq!(over.lines().next(), Some("🧠 Opus | 🌳 main"), "{over}");
+        // The expired budget drops the git numbers (the status read and the distance); the
+        // branch itself comes from the cheap `HEAD` read and stays.
+        assert_eq!(over.lines().next(), Some("🧠 Opus | 🅱️ main"), "{over}");
         assert!(!over.contains("📁") && !over.contains("📡"), "{over}");
         assert_eq!(
             over.lines().skip(1).collect::<Vec<_>>(),
@@ -356,9 +359,10 @@ impl Scripted {
     }
 }
 
-/// The line that carries the checked-out item (the first line).
+/// The line that carries the integration item (the first line; C-727 moved the checked-out
+/// item's counts onto it).
 fn branch_line(out: &str) -> &str {
-    out.lines().find(|l| l.contains("🌳")).unwrap_or("")
+    out.lines().next().unwrap_or("")
 }
 
 /// Every regular file under `dir`, recursively.
@@ -392,12 +396,12 @@ fn head_file_and_process_count_branch() {
     let out = s.run(T, "s-branch");
     let line = branch_line(&out);
     assert!(
-        !out.contains("elsewhere"),
-        "the branch name came from git's output, not from the HEAD file: {out}"
+        line == "🧠 Opus | 🅱️ main +1",
+        "the un-profiled main checkout carries the branch item (the HEAD branch, the canned status's one change) and no where item: {out}"
     );
     assert!(
-        line.ends_with("🌳 main +1"),
-        "the HEAD file's branch with the changed file of the one process: {out}"
+        !out.contains("elsewhere"),
+        "the branch name came from git's output, not from the HEAD file: {out}"
     );
     assert_eq!(s.starts().len(), 1, "one process: {:?}", s.starts());
     assert!(s.starts()[0].contains("status"), "{:?}", s.starts());
@@ -512,8 +516,8 @@ fn head_file_and_process_count_the_integration_ref_is_counted_against_its_upstre
         assert!(!out.contains("🧭"), "no distance item: {out}");
         assert_eq!(
             out.lines().next(),
-            Some(format!("🧠 Opus | 🅱️ next(🏷️ 0123456) ↑2 ↓1 | 🌳 {branch} +1").as_str()),
-            "left of the range is behind, right is ahead: {out}"
+            Some("🧠 Opus | 🅱️ next(🏷️ 0123456) ↑2 ↓1 +1"),
+            "left of the range is behind, right is ahead, and the changed file rides the item: {out}"
         );
     }
 }
@@ -534,11 +538,13 @@ fn equal_or_missing_upstream_starts_no_count_process() {
             vec!["--no-optional-locks status --porcelain".to_string()],
             "{upstream:?}"
         );
-        assert_eq!(
-            out.lines().next(),
-            Some("🧠 Opus | 🅱️ next(🏷️ 0123456) | 🌳 lane +1"),
-            "{upstream:?}: {out}"
-        );
+        // The equal upstream is a measured zero the line names; a missing upstream is unknown
+        // and stays silent (C-727).
+        let want = match upstream {
+            Some(_) => "🧠 Opus | 🅱️ next(🏷️ 0123456) ↑0 ↓0 +1",
+            None => "🧠 Opus | 🅱️ next(🏷️ 0123456) +1",
+        };
+        assert_eq!(out.lines().next(), Some(want), "{upstream:?}: {out}");
     }
 }
 
@@ -562,9 +568,10 @@ fn a_hanging_count_call_stays_inside_the_render_budget() {
 }
 
 /// A `rev-list` that fails writes no `↑ ↓`, keeps the changed files of the `status` call and
-/// writes no cache record, so the next render asks git again (REQ-2).
+/// A failed distance call stays silent about the distance (C-727 fail-closed: it is unknown,
+/// never an equal zero) and writes no cache record, so the next render asks git again (REQ-2).
 #[test]
-fn a_failed_distance_call_shows_zeros_and_writes_no_cache() {
+fn a_failed_distance_call_stays_silent_and_writes_no_cache() {
     let s = Scripted::new("ref: refs/heads/lane\n");
     s.integration("next", SHA_A);
     s.upstream("next", SHA_UP);
@@ -573,7 +580,7 @@ fn a_failed_distance_call_shows_zeros_and_writes_no_cache() {
     let out = s.run(T, "s-failed-distance");
     assert_eq!(
         out.lines().next(),
-        Some("🧠 Opus | 🅱️ next(🏷️ 0123456) | 🌳 lane +1"),
+        Some("🧠 Opus | 🅱️ next(🏷️ 0123456) +1"),
         "{out}"
     );
     assert!(
@@ -622,7 +629,7 @@ fn a_missing_integration_ref_starts_no_distance_process() {
     assert!(!out.contains("🧭"), "{out}");
     assert_eq!(
         out.lines().next(),
-        Some("🧠 Opus | 🅱️ next(🏷️ n/a) | 🌳 lane +1"),
+        Some("🧠 Opus | 🅱️ next(🏷️ n/a) +1"),
         "no local ref: `n/a`, never a guessed commit: {out}"
     );
 }
@@ -684,13 +691,20 @@ fn session_cache_second_render_within_ten_seconds_starts_no_git() {
 #[test]
 fn session_cache_a_changed_head_starts_one_git() {
     let s = Scripted::new("ref: refs/heads/main\n");
+    // An integration branch with its equal upstream: the distance is a measured zero the item
+    // names and the changed file rides it (C-727), so the line stays expressive.
+    s.integration("next", SHA_A);
+    s.upstream("next", SHA_A);
     s.run(T, "s-head");
     s.run(T + 1, "s-head");
     assert_eq!(s.starts().len(), 1, "{:?}", s.starts());
     s.set_head("ref: refs/heads/other\n");
     let out = s.run(T + 2, "s-head");
     assert_eq!(s.starts().len(), 2, "{:?}", s.starts());
-    assert!(branch_line(&out).contains("other"), "{out}");
+    assert!(
+        out.lines().next() == Some("🧠 Opus | 🅱️ next(🏷️ 0123456) ↑0 ↓0 +1"),
+        "{out}"
+    );
     let again = s.run(T + 3, "s-head");
     assert_eq!(
         s.starts().len(),
@@ -708,6 +722,13 @@ fn session_cache_a_changed_head_starts_one_git() {
 fn session_cache_another_folder_with_the_same_head_starts_one_git() {
     let first = Scripted::new("ref: refs/heads/main\n");
     let mut second = Scripted::new("ref: refs/heads/main\n");
+    // An integration branch with its equal upstream in both folders: the distance is a measured
+    // zero the item names and the changed files ride it (C-727), so the two dirty counts stay
+    // visible on the line.
+    for s in [&first, &second] {
+        s.integration("next", SHA_A);
+        s.upstream("next", SHA_A);
+    }
     // One TMPDIR for both folders, as one session that moves between them has.
     second.tmp = first.tmp.clone();
     // The first folder has one change, the second three.
@@ -717,7 +738,10 @@ fn session_cache_another_folder_with_the_same_head_starts_one_git() {
     )
     .unwrap();
     let one = first.run(T, "s-moves");
-    assert!(branch_line(&one).ends_with("🌳 main +1"), "{one}");
+    assert!(
+        branch_line(&one).ends_with("↑0 ↓0 +1"),
+        "one changed file on the integration item: {one}"
+    );
     assert_eq!(first.starts().len(), 1, "{:?}", first.starts());
     let other = second.run(T + 1, "s-moves");
     assert_eq!(
@@ -726,7 +750,10 @@ fn session_cache_another_folder_with_the_same_head_starts_one_git() {
         "another folder asks git once: {:?}",
         second.starts()
     );
-    assert!(branch_line(&other).ends_with("🌳 main +3"), "{other}");
+    assert!(
+        branch_line(&other).ends_with("↑0 ↓0 +3"),
+        "three changed files on the integration item: {other}"
+    );
     // The cache now holds the second folder: the same folder within ten seconds starts no git.
     let again = second.run(T + 2, "s-moves");
     assert_eq!(second.starts().len(), 1, "{:?}", second.starts());
