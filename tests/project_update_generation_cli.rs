@@ -23,8 +23,9 @@ const REF: &str = "test:old-manifest-way";
 const PLACEHOLDER: &str = "<permission-reference>";
 const KEEP: &str = "keep-project-files";
 /// The mark the status line draws while the manifest records an older build
-/// (SPEC-20261201-statusline-update-mark).
-const MARK: &str = "(🙏 update)";
+/// (SPEC-20261201-statusline-update-mark); the command word follows C-719's
+/// auto-install rename (SPEC-20261204-auto-install-update REQ-4).
+const MARK: &str = "(🙏 /moai update)";
 
 struct Fx {
     _tmp: TempDir,
