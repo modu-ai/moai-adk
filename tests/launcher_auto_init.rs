@@ -247,7 +247,7 @@ fn the_first_launch_marks_the_purpose_for_the_interview() {
         let marker = p["decisions"]
             .as_array()
             .unwrap()
-            .into_iter()
+            .iter()
             .find(|d| d["topic"] == "purpose")
             .unwrap_or_else(|| panic!("no purpose decision on the first-launch profile: {p}"));
         assert_eq!(marker["id"], "auto-init-purpose", "{host}: {marker}");
