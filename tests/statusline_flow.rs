@@ -666,6 +666,24 @@ fn a_linked_worktree_keeps_the_worktree_item() {
     assert!(line.contains("🌳 side"), "{line}");
 }
 
+/// The user decision on C-727 (note 12813 answer): a main checkout with no integration
+/// branch configured keeps the branch name and the dirty count and carries no distance
+/// marks.
+#[test]
+fn an_unprofiled_main_checkout_keeps_the_branch_and_dirty_without_distance() {
+    let f = fixture();
+    std::fs::write(f.project.join(".gitignore"), ".moai-cli/\n").unwrap();
+    common::git::git_in(&f.project, &["add", ".gitignore"]);
+    common::git::git_in(&f.project, &["commit", "-q", "-m", "gitignore"]);
+    std::fs::write(f.project.join("tracked.txt"), "x\n").unwrap();
+    let out = f.render(&f.project, "this-session", None);
+    let line = out.lines().next().unwrap();
+    assert!(line.contains("🅱️ main"), "{line}");
+    assert!(line.contains("+1"), "{line}");
+    assert!(!line.contains('↑') && !line.contains('↓'), "{line}");
+    assert!(!line.contains('🌳'), "{line}");
+}
+
 /// C-727: a detached `HEAD` in the main checkout keeps the `🅱️` item and grows no `🌳`.
 #[test]
 fn a_detached_head_shows_no_worktree_item() {

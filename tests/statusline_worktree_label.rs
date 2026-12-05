@@ -249,7 +249,11 @@ fn a_branch_named_like_the_worktree_shows_the_branch_item_alone() {
 fn the_main_checkout_without_an_integration_branch_shows_no_where_item() {
     let f = fixture();
     let out = f.plain(None);
-    assert_eq!(line(&out, 0), "🧠 Opus", "{out}");
+    // The user decision: the un-profiled main checkout keeps the branch name (no distance)
+    // and the `🌳` item stays a linked-worktree thing. The fixture's registered ledger
+    // folder is untracked, so the dirty count rides the branch item.
+    assert_eq!(line(&out, 0), "🧠 Opus | 🅱️ main +1", "{out}");
+    assert!(!line(&out, 0).contains('🌳'), "{out}");
     assert_eq!(
         line(&out, 1),
         moai(),

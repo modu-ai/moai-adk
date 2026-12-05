@@ -366,8 +366,9 @@ impl Renderer {
         if self.enabled("git_branch") {
             // REQ-9: the configured integration branch with the first seven characters of the
             // commit its local ref names — `n/a` when the ref cannot be read, never a guessed
-            // commit, and never the commit of `HEAD`. Without an integration branch there is no
-            // item.
+            // commit, and never the commit of `HEAD`. Without a configured integration branch
+            // the item carries the branch `HEAD` names with the dirty count and no distance
+            // (the user decision: the branch and the dirt stay, only the distance goes).
             if let Some(name) = s.integration.as_deref().filter(|n| !n.is_empty()) {
                 let mut text = width::icon_text("🅱️", name);
                 if step < 4 {
@@ -396,6 +397,12 @@ impl Renderer {
                     }
                 }
                 form.push(vec![piece(t.branch, text)]);
+            } else if !s.worktree_linked {
+                if let Some(git) = s.git.as_ref().filter(|g| !g.branch.is_empty()) {
+                    let mut text = width::icon_text("🅱️", &git.branch);
+                    text.push_str(&count('+', git.changed));
+                    form.push(vec![piece(t.branch, text)]);
+                }
             }
             // REQ-10: the branch the `HEAD` file names, never the name of the working folder; a
             // detached or unreadable `HEAD` has none and no name is invented. Only a
