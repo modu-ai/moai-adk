@@ -1764,3 +1764,25 @@ fn a_case_only_rename_follows() {
     );
     assert_eq!(w.state(&card), "done");
 }
+
+/// C-741's defect: a landing whose head untracks files must not let the follow delete them from
+/// the worktree that has the integration branch checked out. `d/x` is tracked and clean, so the
+/// move untracks it, and the follow has to leave the file on disk with the old tip's content.
+#[test]
+fn a_landing_that_untracks_files_keeps_them_on_disk() {
+    let w = World::new();
+    let (card, cand) = w.ready_editing(&["d/x"], &[]);
+    let got = result(&w.land(&card, &cand));
+    assert_eq!(got["state"], json!("done"), "{got}");
+    let follow = &got["worktree_follow"];
+    assert_eq!(follow["status"], json!("followed"), "{got}");
+    assert_eq!(follow["untracked_kept"], json!(1), "{follow}");
+    assert_eq!(
+        follow["untracked_restored"],
+        json!(["d/x"]),
+        "read-tree deletes the clean file and the snapshot brings it back: {follow}"
+    );
+    let on_disk = fs::read(w.project.join("d/x")).unwrap();
+    assert_eq!(on_disk, b"x\n", "the untracked file must stay on disk");
+    assert_eq!(w.integ(), cand, "{cand}");
+}

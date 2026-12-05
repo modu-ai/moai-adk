@@ -28,6 +28,7 @@ use crate::landcore::worktree as ops;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -42,6 +43,10 @@ pub struct Plan {
     pub tree: PathBuf,
     pub from: String,
     pub to: String,
+    /// The paths the move untracks (in `from`'s tree, gone from `to`'s, clean in the
+    /// worktree) with the bytes the worktree held for them before the move (C-741's SPEC:
+    /// the follow must leave them on disk instead of deleting them).
+    pub untracked: Vec<(String, Vec<u8>)>,
 }
 
 /// What a landing did to the worktree, as the answer's `worktree_follow` key. A worktree that
@@ -518,6 +523,97 @@ fn dry_run(tree: &Path, from: &str, to: &str) -> Result<()> {
 
 /// Before the first write: the worktree that has the branch checked out (`None` when no worktree
 /// has), every precondition, and the dry run. `Err` is the reason and the next step.
+/// The paths the move `from` → `to` untracks (a file `from` tracks that is gone from `to`'s
+/// tree), with the bytes the worktree holds for each of them. At plan time the worktree is clean
+/// at every changed path (`check_clean` refused the rest), so the bytes on disk are the old tip's
+/// content. A read that fails refuses the landing here, before the branch moves: the follow
+/// could not keep its promise of leaving that file on disk (C-741's SPEC REQ-2).
+fn snapshot_untracked(tree: &Path, from: &str, to: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut out = Vec::new();
+    for change in changes(tree, from, to)? {
+        if change.status != 'D' {
+            continue;
+        }
+        let bytes = fs::read(tree.join(&change.path)).map_err(|why| {
+            refusal(
+                format!(
+                    "the move untracks {} but its bytes cannot be saved ({why})",
+                    change.path
+                ),
+                "the landing keeps untracked files alive; save a copy by hand, or remove the \
+                 file from the worktree, then run the call again",
+            )
+        })?;
+        out.push((change.path, bytes));
+    }
+    Ok(out)
+}
+
+/// Writes back every untracked path the follow deleted, and refuses when one of them is still
+/// missing afterwards — the move already happened, so the caller says the branch moved and the
+/// same call run again finishes the step. Returns the paths that were restored.
+fn restore_untracked(plan: &Plan) -> Result<Vec<String>> {
+    let mut restored = Vec::new();
+    let mut kept: Vec<std::path::PathBuf> = Vec::new();
+    for (path, bytes) in &plan.untracked {
+        let original = plan.tree.join(path);
+        if original.exists() {
+            kept.push(original);
+            continue;
+        }
+        // Walk up while the parent path is a file the new tree put there (a folder the head
+        // turned into a file), and park the old bytes beside it under a `.kept` name: the old
+        // path belongs to the new commit now, and its own file must stay untouched.
+        let mut dest = original.clone();
+        while let Some(parent) = dest.parent() {
+            if !parent.exists() || parent.is_dir() {
+                break;
+            }
+            let name = dest
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let parent_name = parent
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            dest = parent.with_file_name(format!("{parent_name}-{name}.kept"));
+        }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|why| {
+                format!(
+                    "the follow deleted {} and its folder cannot be brought back ({why})",
+                    path
+                )
+            })?;
+        }
+        fs::write(&dest, bytes).map_err(|why| {
+            format!(
+                "the follow deleted {} and it cannot be written back ({why})",
+                path
+            )
+        })?;
+        kept.push(dest.clone());
+        restored.push(
+            dest.strip_prefix(&plan.tree)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| dest.to_string_lossy().into_owned()),
+        );
+    }
+    let missing: Vec<String> = kept
+        .iter()
+        .filter(|p| !p.exists())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "the follow deleted untracked files it must keep: {}",
+            listed(&missing)
+        ));
+    }
+    Ok(restored)
+}
+
 pub fn plan(
     project: &Path,
     full_ref: &str,
@@ -532,15 +628,18 @@ pub fn plan(
     check_clean(&tree, tip, head)?;
     check_paths(&tree, tip, head)?;
     dry_run(&tree, tip, head)?;
+    let untracked = snapshot_untracked(&tree, tip, head)?;
     Ok(Some(Plan {
         tree,
         from: tip.to_string(),
         to: head.to_string(),
+        untracked,
     }))
 }
 
-/// After the move: `git read-tree -m -u <from> <to>`, then the index must equal `to`.
-pub fn apply(plan: &Plan) -> Result<()> {
+/// After the move: `git read-tree -m -u <from> <to>`, then the index must equal `to`, then the
+/// untracked paths the move deletes come back on disk. Returns the paths that were restored.
+pub fn apply(plan: &Plan) -> Result<Vec<String>> {
     let at = plan.tree.display();
     // `read-tree` overwrites an ignored file at an added path without a word, and the ledger
     // rows, the scans and the branch move came after the plan: read the added paths again now.
@@ -565,7 +664,7 @@ pub fn apply(plan: &Plan) -> Result<()> {
             listed(&behind)
         ));
     }
-    Ok(())
+    restore_untracked(plan)
 }
 
 /// The paths where the index differs from the tree of `commit`.
@@ -682,10 +781,12 @@ pub fn rerun_from(
     }
     // The added paths are read by `apply` right before the write, so they are not read here.
     dry_run(&tree, old, &tip)?;
+    let untracked = snapshot_untracked(&tree, old, &tip)?;
     Ok(Rerun::Needed(Plan {
         tree,
         from: old.to_string(),
         to: tip,
+        untracked,
     }))
 }
 

@@ -24,10 +24,17 @@ experimental = ["wrapper-scripts"]
 
 [test-groups]
 spawning-moai = { max-threads = 4 }
+time-budget = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'binary(home_retire_cli) | binary(update_home_layer_cli) | binary(update_keys_cli)'
 test-group = 'spawning-moai'
+
+# The wall-time budget tests (C-737) run one at a time: their judgment pairs a reference
+# measurement with a judged run, and a parallel test could skew the pairing.
+[[profile.default.overrides]]
+filter = 'binary(hooks_reports_guard_cli) & (test(/^many_hash_words/) | test(/^a_line_cut_off_by_the_cap/))'
+test-group = 'time-budget'
 
 # The home guard rule comes after the override above: tests/spawn_cap_test.rs reads the first
 # `filter =` line of this file as the test group's filter.

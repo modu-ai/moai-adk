@@ -2689,7 +2689,10 @@ fn update_command_core(
         || layer.bin_names.writes()
         || layer.extra_skills.writes()
         || layer.hooks.writes()
-        || layer.keys.writes();
+        || layer.keys.writes()
+        // A pending git-hooks install is work too (SPEC-20261204-git-hooks-common-folder
+        // REQ-3): without it the preview said `nothing_to_apply` while the hook step waited.
+        || layer.git_hooks.writes();
     // The cleanup moves files and the switch writes under the state folder: a refused HOME stops
     // here, before either token is compared and before any other part writes. A refused HOME may
     // offer no switch token at all, and the way out is the answer it needs. Beside the home token,
