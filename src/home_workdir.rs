@@ -485,7 +485,11 @@ pub fn location_in(
             .is_some_and(|n| !reserved(n))
     {
         "home"
-    } else if under(&primary.join(crate::WORKTREES_DIR), 1) {
+    } else if under(&crate::state_root::path(primary, WORKTREES), 1) {
+        // The project place is the worktrees folder of the primary checkout's state folder
+        // (SPEC-20261205-plain-state-dir): the gc derives its scan root from the same
+        // resolver, so the classifier and the scan name the same place whatever the state
+        // folder is called.
         "project"
     } else if under(&primary.join(".claude").join("worktrees"), 1) {
         "claude"
@@ -669,7 +673,12 @@ mod tests {
         assert_eq!(loc("/home/u/.moai/worktrees/repo-1-k/sub"), "other");
         assert_eq!(loc("/home/u/.moai/worktrees"), "other");
         assert_eq!(
-            loc(&format!("/src/repo/{}/2811-x", crate::WORKTREES_DIR)),
+            // The primary's state folder does not exist under /src/repo, so the resolver
+            // answers the fresh `.moai` name (SPEC-20261205-plain-state-dir).
+            loc(&format!(
+                "/src/repo/{}/2811-x",
+                crate::state_root::path(Path::new("/src/repo"), WORKTREES).display()
+            )),
             "project"
         );
         assert_eq!(loc("/src/repo/.claude/worktrees/agent-1"), "claude");
