@@ -10,7 +10,11 @@
 //!
 //! A source is Markdown with a small frontmatter — `name`, `description`, `readonly`
 //! (`true|false`), `isolation` (`none|worktree`), `shape` (`sequential|fanout`) — and the
-//! instructions as the body. Rendering only uses what the host itself offers (#2592: no
+//! instructions as the body. The optional `model` (`sonnet|opus|haiku|fable|inherit`) and
+//! `effort` (`low|medium|high|xhigh|max`) keys are written together: with a model set and no
+//! effort the session effort does not apply on the other model (the sub-agents and
+//! model-config pages of code.claude.com, read 2026-12-04). Rendering only uses what the host
+//! itself offers (#2592: no
 //! substitute implementation); a source field the host cannot express is never dropped
 //! silently but listed in `not_supported`. Pure functions: nothing here reads HOME or writes.
 //!
@@ -43,6 +47,10 @@ pub struct AgentDef {
     pub shape: String,
     /// Internal references read first, `<folder>/<name>` each (#2637); empty for `none`.
     pub reads: Vec<String>,
+    /// Optional model the subagent runs on; `None` inherits the calling session's model.
+    pub model: Option<String>,
+    /// Optional reasoning effort, written together with `model` (see the module doc).
+    pub effort: Option<String>,
     pub body: String,
 }
 
@@ -118,12 +126,14 @@ pub fn parse(text: &str) -> Result<AgentDef> {
         }
         keys.push((k, v.trim().to_string()));
     }
-    const KNOWN: [&str; 6] = [
+    const KNOWN: [&str; 8] = [
         "name",
         "description",
         "readonly",
         "isolation",
         "shape",
+        "model",
+        "effort",
         "reads",
     ];
     if let Some((k, _)) = keys.iter().find(|(k, _)| !KNOWN.contains(&k.as_str())) {
@@ -167,6 +177,28 @@ pub fn parse(text: &str) -> Result<AgentDef> {
     if !["sequential", "fanout"].contains(&shape.as_str()) {
         return Err(format!("{name}: shape must be sequential or fanout"));
     }
+    let model = match keys.iter().find(|(k, _)| k == "model") {
+        Some((_, v)) => {
+            if !["sonnet", "opus", "haiku", "fable", "inherit"].contains(&v.as_str()) {
+                return Err(format!(
+                    "{name}: model must be sonnet, opus, haiku, fable or inherit, not {v:?}"
+                ));
+            }
+            Some(v.clone())
+        }
+        None => None,
+    };
+    let effort = match keys.iter().find(|(k, _)| k == "effort") {
+        Some((_, v)) => {
+            if !["low", "medium", "high", "xhigh", "max"].contains(&v.as_str()) {
+                return Err(format!(
+                    "{name}: effort must be low, medium, high, xhigh or max, not {v:?}"
+                ));
+            }
+            Some(v.clone())
+        }
+        None => None,
+    };
     let reads = match keys.iter().find(|(k, _)| k == "reads") {
         Some((_, v)) => parse_reads(&name, v)?,
         None => Vec::new(),
@@ -187,6 +219,8 @@ pub fn parse(text: &str) -> Result<AgentDef> {
         isolation,
         shape,
         reads,
+        model,
+        effort,
         body,
     })
 }
@@ -302,6 +336,12 @@ fn render_claude(def: &AgentDef) -> Rendered {
         def.name,
         yaml_scalar(&def.description)
     );
+    if let Some(model) = &def.model {
+        fm.push_str(&format!("model: {model}\n"));
+    }
+    if let Some(effort) = &def.effort {
+        fm.push_str(&format!("effort: {effort}\n"));
+    }
     if def.readonly {
         fm.push_str("disallowedTools: Write, Edit, NotebookEdit\n");
     }
@@ -354,6 +394,9 @@ fn render_omp(def: &AgentDef) -> Rendered {
                 .into(),
         );
     }
+    if def.model.is_some() || def.effort.is_some() {
+        not_supported.push("model and effort: only the Claude Code definition carries them".into());
+    }
     Rendered {
         host: "omp".into(),
         path: format!("agents/{}.md", def.name),
@@ -405,7 +448,7 @@ mod tests {
             (SAMPLE.replace("shape: sequential", "shape: swarm"), "shape"),
             (SAMPLE.replace("shape: sequential\n", ""), "missing: shape"),
             (
-                SAMPLE.replace("shape: sequential", "shape: sequential\nmodel: opus"),
+                SAMPLE.replace("shape: sequential", "shape: sequential\nowner: x"),
                 "unknown",
             ),
             (
@@ -448,6 +491,48 @@ mod tests {
             let e = parse(&with(bad)).unwrap_err();
             assert!(e.contains(why), "{bad:?}: {e}");
         }
+    }
+
+    /// SPEC-20261204-research-model-effort: the optional `model` and `effort` keys parse with
+    /// the official values only, render between the description and `disallowedTools` on
+    /// Claude Code, and reach the OMP file only as one `not_supported` entry.
+    #[test]
+    fn model_and_effort_are_optional_strict_and_rendered_on_claude_only() {
+        let with = |s: &str| {
+            parse(&SAMPLE.replace("shape: sequential", &format!("shape: sequential\n{s}")))
+        };
+        let def = with("model: haiku\neffort: medium").unwrap();
+        assert_eq!(def.model.as_deref(), Some("haiku"));
+        assert_eq!(def.effort.as_deref(), Some("medium"));
+        let plain = parse(SAMPLE).unwrap();
+        assert!(plain.model.is_none() && plain.effort.is_none());
+        for (bad, why) in [("model: glm-5.3", "model"), ("effort: ultra", "effort")] {
+            let e = with(bad).unwrap_err();
+            assert!(e.contains(why), "{bad:?}: {e}");
+        }
+        let claude = render(&def, "claude").unwrap().text;
+        let front: Vec<&str> = claude.lines().skip(1).take_while(|l| *l != "---").collect();
+        assert_eq!(
+            front,
+            [
+                "name: moai-x",
+                "description: \"An agent.\"",
+                "model: haiku",
+                "effort: medium",
+                "disallowedTools: Write, Edit, NotebookEdit",
+                "isolation: worktree",
+            ],
+            "{claude}"
+        );
+        let omp = render(&def, "omp").unwrap();
+        assert!(
+            omp.not_supported
+                .iter()
+                .any(|n| n.contains("model") && n.contains("effort")),
+            "{:?}",
+            omp.not_supported
+        );
+        assert!(!omp.text.contains("model: ") && !omp.text.contains("effort: "));
     }
 
     #[test]
