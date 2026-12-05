@@ -4,7 +4,9 @@
 //! decides per file with a baseline/current/new three-way comparison. Everything outside
 //! the markers is preserved byte for byte. A conflict is reported, never resolved by
 //! overwriting. `CLAUDE.local.md` is created once, on the user's pick, and never modified
-//! afterwards. Nothing is written under the project's `.claude` folders: moai's common
+//! afterwards; its managed block `moai-lessons` is the one named exception (REQ-23), the
+//! only text `improve-apply` changes after the file exists. Nothing is written under the
+//! project's `.claude` folders: moai's common
 //! content lives in the Claude config folder. `AGENTS.md` and `AGENTS.local.md` are never
 //! written.
 
@@ -1878,7 +1880,7 @@ fn carried(
 
 /// The build an apply records in `generator_version` (SPEC-20261201-harness-behind-notice):
 /// the running build, unless the manifest already records a newer one.
-fn recorded_build(previous: Option<String>) -> String {
+pub(crate) fn recorded_build(previous: Option<String>) -> String {
     previous
         .filter(|p| crate::headver::is_newer(p, crate::BUILD_VERSION))
         .unwrap_or_else(|| crate::BUILD_VERSION.into())
@@ -2055,19 +2057,16 @@ pub(crate) fn amended_manifest_bytes(value: Value) -> Option<Vec<u8>> {
 }
 
 pub fn agents_plan(root: &Path, request: AgentsRequest) -> Result<AgentsPlan> {
-    agents_plan_for(root, request, false)
+    agents_plan_for(root, request)
 }
 
-/// `agents_plan` with one exception to the reference check (#2274, REQ-2): when
-/// `reference_created_here`, the caller writes the `workflow_reference` directory in the same
-/// apply (generation's own `.moai-cli/workflows/` location), so it need not exist yet. The path
-/// is still resolved inside the project and every other refusal still applies (REQ-3). A
-/// direct `agents-plan` always passes `false` and stays fail-closed.
-pub(crate) fn agents_plan_for(
-    root: &Path,
-    request: AgentsRequest,
-    reference_created_here: bool,
-) -> Result<AgentsPlan> {
+/// [`agents_plan`] shared with generation's plan and apply re-derivation. The
+/// `workflow_reference` existence check was removed with the workflow stub generation
+/// (C-709, 2026-12-03): nothing this tool writes lives under that path any more, so a missing
+/// directory is not an error a generation could fix. `tests/generation_own_reference.rs` was
+/// reworked the same day and pins the new behavior — a plan passes while the reference
+/// directory does not exist.
+pub(crate) fn agents_plan_for(root: &Path, request: AgentsRequest) -> Result<AgentsPlan> {
     validate(&request)?;
     let root = root_of(root)?;
     let manifest_rel = manifest_rel(&root);
@@ -2076,10 +2075,6 @@ pub(crate) fn agents_plan_for(
     let m = manifest.as_ref();
     let mut files = Vec::new();
     let mut warnings = Vec::new();
-    let reference = target(&root, request.workflow_reference.trim_end_matches('/'))?;
-    if !reference_created_here && !reference.is_dir() {
-        return Err("workflow reference directory missing; generate it first".into());
-    }
     if injects_markers(&profile, &request) {
         return Err(MARKER_SYNTAX_REFUSAL.into());
     }
@@ -2207,6 +2202,8 @@ pub(crate) fn agents_plan_for(
 
     // REQ-6, REQ-7: the personal file is created once, and only on the user's pick. A personal
     // file is not shared, so `tracked` plans exactly like `ignored`; the preview says so.
+    // REQ-23: the one exception is the file's `moai-lessons` managed block, which
+    // `improve-apply` may change after the file exists, and nothing else.
     if request.local_file == "tracked" {
         warnings.push(format!(
             "local_file `tracked` is read as `ignored`: {LOCAL_FILE} is a personal file and is kept out of git"
@@ -2482,27 +2479,66 @@ pub(crate) fn agents_apply_amended(
         p,
         confirmed,
         permission,
-        false,
         amend,
     )
 }
 
-/// `agents_apply_amended` whose re-plan uses `agents_plan_for`: generation passes `true`
-/// only when its own `amend` hook writes the `workflow_reference` directory (#2274).
+/// `agents_apply_amended` whose re-plan uses `agents_plan_for`.
 pub(crate) fn agents_apply_amended_for(
     active: &[&str],
     root: &Path,
     p: AgentsPlan,
     confirmed: &str,
     permission: &str,
-    reference_created_here: bool,
+    amend: &mut dyn FnMut(&Path, &mut Value) -> Result<()>,
+) -> Result<Value> {
+    agents_apply_amended_asking(
+        active,
+        root,
+        p,
+        confirmed,
+        permission,
+        apply::HomeAsk::Never,
+        amend,
+    )
+}
+
+/// [`agents_apply`] for the command `agents-apply`: a HOME file among its writes waits for the
+/// confirmation (SPEC-20261202-home-root-apply-confirm).
+pub fn agents_apply_asking(
+    root: &Path,
+    p: AgentsPlan,
+    confirmed: &str,
+    permission: &str,
+    ask: apply::HomeAsk,
+) -> Result<Value> {
+    agents_apply_amended_asking(
+        &crate::generation::HOSTS,
+        root,
+        p,
+        confirmed,
+        permission,
+        ask,
+        &mut |_, _| Ok(()),
+    )
+}
+
+/// [`agents_apply_amended_for`] with the treatment of the HOME files it writes.
+#[allow(clippy::too_many_arguments)]
+fn agents_apply_amended_asking(
+    active: &[&str],
+    root: &Path,
+    p: AgentsPlan,
+    confirmed: &str,
+    permission: &str,
+    ask: apply::HomeAsk,
     amend: &mut dyn FnMut(&Path, &mut Value) -> Result<()>,
 ) -> Result<Value> {
     // Caller authorization remains host-owned; this reference is not an authorization verifier.
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
     }
-    let current = agents_plan_for(root, p.request.clone(), reference_created_here)?;
+    let current = agents_plan_for(root, p.request.clone())?;
     if p.protocol_version != 1
         || confirmed != p.plan_digest
         || plan_digest(&p) != p.plan_digest
@@ -2512,6 +2548,34 @@ pub(crate) fn agents_apply_amended_for(
     }
     // Also the check of `generation-apply`, whose first write happens in here.
     apply::check_switched_receipts(root)?;
+    // SPEC-20261202-home-root-apply-confirm: the files this run writes, asked before the first
+    // change. A refused conflict is answered below as before; its receipt is the one write that
+    // waits for the confirmation.
+    let home_asked = {
+        let mut writes = Vec::new();
+        let conflict = p.files.iter().any(|f| f.action == "conflict");
+        if !conflict {
+            for f in &p.files {
+                if matches!(f.action.as_str(), "skip" | "unchanged") {
+                    continue;
+                }
+                let action = if f.expected_sha256.is_none() {
+                    "create"
+                } else {
+                    "replace"
+                };
+                writes.push(apply::HomeWrite::at(root, action, &f.path));
+            }
+        }
+        let asked = apply::HomeWrite::receipt(root).and_then(|receipt| {
+            writes.push(receipt);
+            apply::confirm_home_writes(root, "agents-apply", p.plan_digest.as_bytes(), &writes, ask)
+        });
+        if !conflict {
+            asked.clone()?;
+        }
+        asked
+    };
     if let Some(c) = p.files.iter().find(|f| f.action == "conflict") {
         // REQ-01B-01: a conflict writes no target byte; the refused outcome is recorded
         // so 04-C recovery tooling can see why nothing was applied.
@@ -2533,8 +2597,11 @@ pub(crate) fn agents_apply_amended_for(
             c.path,
             c.detail.as_deref().unwrap_or("review required")
         );
-        if let Err(e) = receipt.save(root) {
-            message.push_str(&format!("; receipt not recorded: {e}"));
+        // A HOME receipt that was not confirmed is not written; the answer stays the conflict.
+        if home_asked.is_ok() {
+            if let Err(e) = receipt.save(root) {
+                message.push_str(&format!("; receipt not recorded: {e}"));
+            }
         }
         return Err(message);
     }
@@ -2916,6 +2983,41 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// REQ-23 (SPEC-20261121-self-improvement-loop): the create-once rule of the personal
+    /// file names its one exception where it is stated — in the module doc and in the
+    /// REQ-6/REQ-7 plan check. The test holds both statements to their fixed words, so the
+    /// exception cannot drop out of either sentence silently.
+    #[test]
+    fn the_moai_lessons_block_is_the_named_exception() {
+        let source =
+            fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!()))
+                .expect("this file is readable");
+        // The rule sentence of the module doc: created once, then the named
+        // exception on the doc line that follows.
+        let lines: Vec<&str> = source.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.contains("created once, on the user's pick, and never modified"))
+            .expect("the create-once rule is stated in the module doc");
+        let exception = lines
+            .get(start + 1..start + 3)
+            .and_then(|tail| tail.iter().find(|l| l.contains("one named exception")))
+            .expect("the doc names the one exception right after the rule");
+        assert!(exception.contains("moai-lessons"), "{exception}");
+        // And at the REQ-6/REQ-7 plan check: a line outside this test's own
+        // source (its filter lines carry `.contains(`) naming both the block
+        // and the exception.
+        let plan_check = lines
+            .iter()
+            .filter(|l| {
+                l.contains("moai-lessons")
+                    && l.contains("one exception")
+                    && !l.contains(".contains(")
+            })
+            .count();
+        assert!(plan_check >= 1, "the plan check must name the exception");
+    }
+
     /// SPEC-20261201-harness-behind-notice AC-5: the cost of the session check's added
     /// decision on a manifest of an ordinary size, as the median of 101 calls.
     #[test]
@@ -2947,6 +3049,29 @@ mod tests {
             bytes.len()
         );
         assert!(median <= std::time::Duration::from_millis(5), "{median:?}");
+    }
+
+    /// SPEC-20261201-harness-behind-notice: the `generator_version` record behind
+    /// [`project_apply_is_older`] compares through [`crate::headver::compare`], so a
+    /// record of the earlier scheme (`2026.11.0-rc.1`) is older than this HeadVer
+    /// build, while the running build itself, a newer HeadVer record and a missing
+    /// manifest are all not older.
+    #[test]
+    fn project_apply_is_older_reads_the_earlier_scheme_record_as_older() {
+        let state = tempfile::TempDir::new().unwrap();
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let manifest = |version: &str| {
+            let bytes = serde_json::to_vec_pretty(&json!({"generator_version": version})).unwrap();
+            fs::write(state.path().join("manifests/generation.json"), &bytes).unwrap();
+        };
+        manifest("2026.11.0-rc.1");
+        assert!(project_apply_is_older(state.path()));
+        manifest(crate::BUILD_VERSION);
+        assert!(!project_apply_is_older(state.path()));
+        manifest("9999.2653.1");
+        assert!(!project_apply_is_older(state.path()));
+        fs::remove_file(state.path().join("manifests/generation.json")).unwrap();
+        assert!(!project_apply_is_older(state.path()));
     }
 
     /// C-69: the managed section names the versioning scheme when the profile records one,

@@ -492,14 +492,92 @@ fn before_bytes_path(root: &Path, request_id: &str, rel: &str) -> Result<PathBuf
     Ok(dir.join(rel))
 }
 
+/// What a recorded path names once the parts that name nothing are left out: a `.` part and an
+/// empty part (a leading `./`, a `//`) lead nowhere, so `./a//b` is `a/b`
+/// (SPEC-20261202-receipt-save-path-guard REQ-1).
+fn named_parts(rel: &str) -> Vec<&str> {
+    rel.split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect()
+}
+
+/// Whether `parts` names the folder `blocked` (written with `/`) or anything under it, in any
+/// letter case (REQ-2). A disk that folds case reads such a path as the blocked folder, and the
+/// rule is the same on a disk that does not.
+fn under_by_name(parts: &[&str], blocked: &str) -> bool {
+    let folder: Vec<&str> = blocked.split('/').collect();
+    parts.len() >= folder.len()
+        && parts
+            .iter()
+            .zip(&folder)
+            .all(|(part, name)| part.to_lowercase() == name.to_lowercase())
+}
+
+/// What the disk calls one folder: device and inode where there are such, else the canonical path.
+#[cfg(unix)]
+type FolderId = (u64, u64);
+#[cfg(not(unix))]
+type FolderId = PathBuf;
+
+#[cfg(unix)]
+fn folder_id(meta: &fs::Metadata, _path: &Path) -> Option<FolderId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn folder_id(_meta: &fs::Metadata, path: &Path) -> Option<FolderId> {
+    path.canonicalize().ok()
+}
+
+fn is_absent(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// Whether an existing part of `parts` below `root` is, on this disk, the same folder as
+/// `blocked` (REQ-3): a spelling the disk folds onto it (a letter case, a long s, a short name)
+/// leads there however the names differ. A part that is not there ends the walk; a link part is
+/// left to [`target`], which refuses it. What cannot be examined refuses the path.
+fn leads_to_folder(root: &Path, parts: &[&str], blocked: &str) -> Result<bool> {
+    let unreadable = || String::from("receipt path cannot be examined; refused");
+    let blocked_path = root.join(blocked);
+    let blocked_id = match fs::metadata(&blocked_path) {
+        Ok(meta) => folder_id(&meta, &blocked_path).ok_or_else(unreadable)?,
+        Err(e) if is_absent(&e) => return Ok(false),
+        Err(_) => return Err(unreadable()),
+    };
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => return Ok(false),
+            Ok(meta) => {
+                if folder_id(&meta, &path).ok_or_else(unreadable)? == blocked_id {
+                    return Ok(true);
+                }
+            }
+            Err(e) if is_absent(&e) => return Ok(false),
+            Err(_) => return Err(unreadable()),
+        }
+    }
+    Ok(false)
+}
+
 /// REQ-01B-09: no receipt or recovery under Go-generation state; the receipt store
 /// itself is also out of bounds for recovery (a receipt must not be "recovered"). Once the
 /// project's state lives in `.moai/` (#2725, marker valid), `.moai/` is this generation's
 /// state and only its receipt store stays blocked; the earlier store stays blocked too.
+/// The path is judged by its named parts, in any letter case, and by what the disk says each
+/// existing part is (SPEC-20261202-receipt-save-path-guard): `./a`, `a//b`, `A` and a spelling the
+/// disk folds onto `a` are `a`.
 fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     if !relative_ok(rel) {
         return Err("receipt path is not a bounded relative path; refused".into());
     }
+    let parts = named_parts(rel);
     let current = crate::state_root::rel(root, "receipts");
     let legacy = format!("{}/receipts", crate::PROJECT_STATE_DIR);
     let mut blocked = vec![
@@ -510,14 +588,15 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
         // In a mixed layout a write follows the read (SPEC-20261121-mixed-profile-read): the
         // receipt's own `.moai/project.yaml` is this apply's publish and stays recoverable,
         // with its before bytes; every other `.moai/` path is still the Go generation's state.
+        // Only that exact name is the exception (REQ-5): another letter case is not.
         let own_profile =
-            rel == "project.yaml" || rel == format!("{}/project.yaml", crate::state_root::MOAI_DIR);
+            parts == ["project.yaml"] || parts == [crate::state_root::MOAI_DIR, "project.yaml"];
         if !(own_profile && crate::profile::reads_newer_profile(root)) {
             blocked.push((crate::state_root::MOAI_DIR, "go generation state path"));
         }
     }
     for (prefix, why) in blocked {
-        if rel == prefix || rel.starts_with(&format!("{prefix}/")) {
+        if under_by_name(&parts, prefix) || leads_to_folder(root, &parts, prefix)? {
             return Err(format!("receipt names a {why}; refused"));
         }
     }
@@ -746,6 +825,104 @@ fn confirm_home_files(
     }
 }
 
+/// SPEC-20261202-home-root-apply-confirm: what a command that writes into a project does with
+/// the HOME files among its writes.
+#[derive(Clone, Copy, Debug)]
+pub enum HomeAsk<'a> {
+    /// Write as before: a library caller, a rollback of the command's own write, or a part of a
+    /// command that was confirmed as a whole.
+    Never,
+    /// Write a HOME file only when the value is the token that the refusal without it gave; the
+    /// refusal and the token come from [`confirm_home_writes`].
+    Ask(Option<&'a str>),
+}
+
+/// One file a command is about to write: what it does with it and where it lies.
+pub struct HomeWrite {
+    action: &'static str,
+    name: String,
+    target: PathBuf,
+}
+
+impl HomeWrite {
+    /// `action` (`create`, `replace`, `remove` or `restore`) of the project file `rel`.
+    pub fn at(root: &Path, action: &'static str, rel: &str) -> Self {
+        Self {
+            action,
+            name: rel.to_string(),
+            target: root.join(rel),
+        }
+    }
+
+    /// The `create` of the receipt of the request, whose name is made when it is written.
+    pub fn receipt(root: &Path) -> Result<Self> {
+        Ok(Self {
+            action: "create",
+            name: format!("{}/<receipt>", receipts_rel(root)),
+            target: receipts_dir(root)?.join("<receipt>"),
+        })
+    }
+}
+
+/// SPEC-20261202-home-root-apply-confirm: a command that writes a HOME file writes nothing unless
+/// `ask` carries the token of the resolved root, the command (`operation`), its plan or receipt
+/// bytes (`material`) and those files as they are now. It runs after every other refusal and
+/// before the first write; without a HOME file it reads no target and `ask` is ignored. The
+/// judgement is [`HomeFolders::holds`], the one that `apply-recover` makes.
+pub fn confirm_home_writes(
+    root: &Path,
+    operation: &str,
+    material: &[u8],
+    writes: &[HomeWrite],
+    ask: HomeAsk,
+) -> Result<()> {
+    let HomeAsk::Ask(confirm) = ask else {
+        return Ok(());
+    };
+    let folders = HomeFolders::find();
+    let mut listed = Vec::new();
+    let mut bound = Vec::new();
+    bind(&mut bound, b"moai apply HOME confirmation 1");
+    bind(&mut bound, root.as_os_str().as_encoded_bytes());
+    bind(&mut bound, operation.as_bytes());
+    bind(&mut bound, crate::digest(material).as_bytes());
+    for write in writes {
+        if folders
+            .as_ref()
+            .is_some_and(|f| !f.holds(root, &write.target))
+        {
+            continue;
+        }
+        // A file that cannot be read stops here with its plain error, before anything changes.
+        let current = read_opt(&write.target)?.as_deref().map(crate::digest);
+        listed.push(format!("{} {}", write.action, write.name));
+        bind(&mut bound, write.name.as_bytes());
+        bind(&mut bound, write.action.as_bytes());
+        // Empty means absent: a digest is never empty.
+        bind(&mut bound, current.unwrap_or_default().as_bytes());
+    }
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let token = crate::digest(&bound);
+    match confirm {
+        Some(given) if given == token => Ok(()),
+        // The current token is not repeated: it belongs to a list the caller has to show first.
+        Some(_) => Err(format!(
+            "stale or altered plan: the --confirm-home value does not match this {operation} \
+             and its HOME files as they are now; nothing was written. Run the command without \
+             --confirm-home to list the files again"
+        )),
+        None => Err(format!(
+            "write blocked: this {operation} writes HOME files and nothing was written; HOME \
+             files: {}; show these files to the user first, then run the same command again, \
+             with the same plan on stdin when it took one, and add --confirm-home {token} to \
+             confirm",
+            listed.join(", ")
+        )),
+    }
+}
+
 /// REQ-01B-08: reverts exactly the files one apply request published — and only while
 /// the file's current bytes still match the receipt's `after` digest. A file changed
 /// meanwhile is skipped as `user_changed_since_apply`, never overwritten. A created
@@ -767,6 +944,44 @@ pub fn recover_confirmed(
     permission: &str,
     confirm: Option<&str>,
 ) -> Result<Value> {
+    recover_in(root, receipt_id, permission, HomeAsk::Ask(confirm))
+}
+
+/// [`recover`] for a part of a command whose HOME files were confirmed as a whole, or for the
+/// rollback of that command's own write: it writes without asking again
+/// (SPEC-20261202-home-root-apply-confirm REQ-10).
+pub(crate) fn recover_unasked(root: &Path, receipt_id: &str, permission: &str) -> Result<Value> {
+    recover_in(root, receipt_id, permission, HomeAsk::Never)
+}
+
+/// The files [`recover`] of `receipt_id` would write, for the list of a command that recovers it
+/// as one of its parts. A receipt that cannot be read lists nothing: the recovery names it itself.
+pub(crate) fn recover_writes(root: &Path, receipt_id: &str) -> Vec<HomeWrite> {
+    if !receipt_id_ok(receipt_id) {
+        return Vec::new();
+    }
+    let Ok(Some(bytes)) = receipt_path(root, receipt_id).and_then(|path| read_opt(&path)) else {
+        return Vec::new();
+    };
+    let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
+        return Vec::new();
+    };
+    receipt
+        .entries
+        .iter()
+        .filter(|e| e.published)
+        .map(|e| {
+            let action = if e.before_sha256.is_some() {
+                "restore"
+            } else {
+                "remove"
+            };
+            HomeWrite::at(root, action, &e.path)
+        })
+        .collect()
+}
+
+fn recover_in(root: &Path, receipt_id: &str, permission: &str, ask: HomeAsk) -> Result<Value> {
     // Caller authorization remains host-owned; this reference is not an authorization verifier.
     if !crate::contract::permission_reference_ok(permission) {
         return Err("permission reference required".into());
@@ -789,7 +1004,9 @@ pub fn recover_confirmed(
             Ok((e, target(&root, &e.path)?))
         })
         .collect::<Result<_>>()?;
-    confirm_home_files(&root, &bytes, &published, confirm)?;
+    if let HomeAsk::Ask(confirm) = ask {
+        confirm_home_files(&root, &bytes, &published, confirm)?;
+    }
     let mut reverted: Vec<String> = Vec::new();
     let mut skipped = Vec::new();
     for (i, (entry, target)) in published.iter().enumerate() {

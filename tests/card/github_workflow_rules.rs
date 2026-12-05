@@ -1174,7 +1174,7 @@ fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg() {
                 "no `bash tools/local_check.sh`",
             ),
             (
-                "      MOAI_BUILD_NUMBER: ${{ github.run_attempt == '1' && github.run_number || '' }}\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          fetch-depth: 0",
+                "      MOAI_BUILD_NUMBER: ${{ github.run_attempt == '1' && github.run_number || '' }}\n      # SPEC-20261203-build-commit-metadata: the build records the commit it came from.\n      MOAI_BUILD_COMMIT: ${{ github.sha }}\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          fetch-depth: 0",
                 "      OTHER: 1\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          fetch-depth: 0",
                 "nothing at `env.MOAI_BUILD_NUMBER`",
             ),

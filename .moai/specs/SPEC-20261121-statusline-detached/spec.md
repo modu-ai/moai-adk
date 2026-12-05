@@ -92,7 +92,7 @@ SHA, 저장소·remote·개수 조회 실패는 그 항목만 `n/a`(0으로 표�
 
 ## Result
 
-Filled in by the implementation lane on 2026-11-21T20:23:09Z (`date -u`); the audit checks it again. Branch `spec/20261121-statusline-detached-r2`, worktree `/Users/goos/.moai/worktrees/moai-adk/statusline-numbers`; the audited head of the first repair round was `c969197d2e` (audit FAIL, B1 and B2 and N1..N6). This round adds, on top of the local tip `6e1bedb4f3`: the tip merge `7a5ab2dc32`, this SPEC `3c279bd13f`, the red tests `b64000ae4d`, the code `f99c775900`, the goldens `6c8333bf03`, the product document `201182d73d` and one fix commit `1497aa98ee`. Evidence files are in this worktree's `target/notes/`.
+Filled in by the implementation lane on 2026-11-21T20:23:09Z (`date -u`); the audit checks it again. Branch `spec/20261121-statusline-detached-r2`, worktree `~/.moai/worktrees/moai-adk/statusline-numbers`; the audited head of the first repair round was `c969197d2e` (audit FAIL, B1 and B2 and N1..N6). This round adds, on top of the local tip `6e1bedb4f3`: the tip merge `7a5ab2dc32`, this SPEC `3c279bd13f`, the red tests `b64000ae4d`, the code `f99c775900`, the goldens `6c8333bf03`, the product document `201182d73d` and one fix commit `1497aa98ee`. Evidence files are in this worktree's `target/notes/`.
 
 Red first (`red.out`, the six integration targets, no name filter): the new `statusline_numbers_only` tests and the sibling suites failed as planned (cards 1, counts_refresh 1, git_env 2, numbers_only 2, worktree_label 4 failed; tag_order passed).
 

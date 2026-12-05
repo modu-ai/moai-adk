@@ -255,15 +255,9 @@ fn root_file(rel: &str) -> String {
 }
 
 /// The files that tell a person how to start a session (REQ-8, REQ-11): the list is named here,
-/// not found by a repository-wide scan. History files (the decisions log, closed SPECs, the
-/// design reviews, the release notes) are not in it.
-const LIVE_FILES: [&str; 5] = [
-    "CLAUDE.md",
-    "install/README.md",
-    "docs/user-entry-draft.md",
-    "docs/host-support-matrix.md",
-    "docs/rust-product-path.md",
-];
+/// not found by a repository-wide scan. The private documents and history files (the decisions
+/// log, closed SPECs, the design reviews, the release notes) are not in it.
+const LIVE_FILES: [&str; 2] = ["CLAUDE.md", "install/README.md"];
 
 /// Words that call a form retired.
 const RETIRED_WORDS: [&str; 2] = ["retired", "폐기"];
@@ -315,49 +309,13 @@ fn no_live_text_calls_the_role_flags_retired() {
         bad.is_empty(),
         "live text still calls the role flags retired: {bad:?}"
     );
+    // The floor follows the live set: since the three launcher documents went private
+    // (SPEC-20261202-internal-docs-private), `CLAUDE.md` and `install/README.md` together name
+    // the flags on two lines, and a scan that names none is not reading the live files.
     assert!(
-        naming >= 4,
+        naming >= 2,
         "the live files name the flags on {naming} lines"
     );
-}
-
-/// SPEC-20261201-launcher-role-defaults AC-7 (REQ-7): each of the three documents that state the
-/// launcher defaults has one line that gives `medium` as the effort default of both hosts, none of
-/// them still gives `high` as the glm default, and each says where z.ai documents that it runs
-/// `medium` as `high`. The code answers the same value
-/// (`each_host_starts_with_its_own_permission_and_effort_default`).
-#[test]
-fn the_docs_name_the_effort_default_of_each_host() {
-    // Each document says it in its own language.
-    const KOREAN: &str = "`cc`와 `glm` 모두 `medium`";
-    const OLD: [&str; 4] = [
-        "`high` for `glm`",
-        "`glm`은 `high`",
-        "effort 기본값은 `high`",
-        "`--effort high`",
-    ];
-    for (file, new) in [
-        ("docs/user-entry-draft.md", KOREAN),
-        ("docs/rust-product-path.md", "`medium` for `cc` and `glm`"),
-        ("docs/host-support-matrix.md", KOREAN),
-    ] {
-        let text = root_file(file);
-        let said = text
-            .lines()
-            .any(|line| line.contains("effort") && line.contains(new));
-        assert!(
-            said,
-            "{file} has no line that names the effort default of both hosts ({new})"
-        );
-        for old in OLD {
-            assert!(!text.contains(old), "{file} still says {old}");
-        }
-        assert!(
-            text.contains("https://docs.z.ai/devpack/latest-model.md")
-                && text.contains("2026-11-30"),
-            "{file} does not say where and when the z.ai effort conversion was read"
-        );
-    }
 }
 
 /// AC-13 (REQ-11): no live line, and no launcher help screen, names a `mode-` spelling. Two

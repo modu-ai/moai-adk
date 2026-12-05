@@ -87,13 +87,12 @@ fn the_install_phase_lists_hooks_after_the_claude_settings() {
     assert_eq!(names[..INSTALL_ORDER.len()], INSTALL_ORDER, "{plan}");
 }
 
-/// SPEC-20261119-hooks-followups AC-1 (N1, leader decision B): a profile that lists `claude` and
-/// a project with no hooks at all (no settings file, no record, no move) keeps the step
-/// `unchanged` with no command (the rule of the settings-move receipt stays), but its reason
-/// names the gap and the command to run by hand, and `preview.configured` reads as `hooks-status`
-/// does. Before, the step said only "no Go-generation hooks are left".
+/// SPEC-20261203-project-hooks-default AC-2 (REQ-6, REQ-7): a profile that lists `claude` and a
+/// project with no hooks at all (no settings file, no record, no move) gets a `ready` step whose
+/// apply installs the MoAI hook set and the statusLine — the flip hooks-followups D-2's own Undo
+/// cell announced; `preview.configured` still reads as `hooks-status` does.
 #[test]
-fn a_project_with_nothing_yet_names_the_gap_and_prints_no_command() {
+fn a_project_with_nothing_yet_gets_a_ready_step_whose_apply_installs() {
     let fx = GoFx::new();
     fx.with_profile();
     let plan = after_settings(&fx);
@@ -102,13 +101,12 @@ fn a_project_with_nothing_yet_names_the_gap_and_prints_no_command() {
     // where no file exists, a state the step sequence never leaves behind).
     assert_eq!(own["action"], "update", "{own}");
     let step = hooks(&plan);
-    assert_eq!(step["state"], "unchanged", "{step}");
-    assert_eq!(step["apply"], Value::Null, "{step}");
-    let reason = step["reason"].as_str().unwrap();
-    assert!(reason.contains("no MoAI hook set is installed"), "{step}");
-    assert!(reason.contains("hooks-plan reads update"), "{step}");
-    assert!(reason.contains("moai hooks-apply"), "{step}");
-    assert!(reason.contains("--host claude"), "{step}");
+    assert_eq!(step["state"], "ready", "{step}");
+    assert_eq!(
+        step["apply"]["argv"].as_array().unwrap()[1],
+        "hooks-apply",
+        "{step}"
+    );
     assert_eq!(
         step["preview"]["configured"], own["hook_status"]["configured"],
         "{step}"
@@ -582,10 +580,11 @@ fn profile_with_hosts(fx: &GoFx, hosts: &[&str]) {
     );
 }
 
-/// N1: a settings file that exists but holds no `hooks` key, and no record: the step agrees with
-/// `hooks-status` (`drifted`) and `hooks-plan` (`update`) in its words, and prints no command.
+/// N1 (SPEC-20261203-project-hooks-default AC-2, REQ-6, REQ-7): a settings file that exists but
+/// holds no `hooks` key, and no record: the step agrees with `hooks-status` (`drifted`) and
+/// `hooks-plan` (`update`) in its words, and its apply installs the set.
 #[test]
-fn a_file_without_hooks_and_without_a_record_says_drifted_like_the_status() {
+fn a_file_without_hooks_and_without_a_record_gets_a_ready_step_whose_apply_installs() {
     let fx = GoFx::new();
     fx.with_profile();
     write_settings(&fx, &json!({"permissions": {"deny": DENY}}));
@@ -594,14 +593,13 @@ fn a_file_without_hooks_and_without_a_record_says_drifted_like_the_status() {
     assert_eq!(own["hook_status"]["configured"], "drifted", "{own}");
     assert_eq!(own["action"], "update", "{own}");
     let step = hooks(&plan);
-    assert_eq!(step["state"], "unchanged", "{step}");
-    assert_eq!(step["apply"], Value::Null, "{step}");
+    assert_eq!(step["state"], "ready", "{step}");
+    assert_eq!(
+        step["apply"]["argv"].as_array().unwrap()[1],
+        "hooks-apply",
+        "{step}"
+    );
     assert_eq!(step["preview"]["configured"], "drifted", "{step}");
-    let reason = step["reason"].as_str().unwrap();
-    assert!(reason.contains("hooks-plan reads update"), "{step}");
-    assert!(reason.contains("moai hooks-plan"), "{step}");
-    assert!(reason.contains("moai hooks-apply"), "{step}");
-    assert!(!reason.contains("is current"), "{step}");
 }
 
 /// N1: the hooks plan is consulted only where the profile lists `claude`.

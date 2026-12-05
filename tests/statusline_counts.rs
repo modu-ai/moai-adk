@@ -1,7 +1,8 @@
-//! The counts of the first line (SPEC-20261122-statusline-where, revision 2):
-//! `🅱️ <integration>(🏷️ <tip>) ↑N ↓N` is the local integration ref against its upstream ref, and
-//! `🌳 <branch> +N` the changed files of the session's worktree. A zero is not written. Both
-//! upstream numbers come from local refs: nothing is fetched and no remote is contacted.
+//! The counts of the first line (SPEC-20261122-statusline-where, revision 2): the `🅱️`
+//! `<integration>(🏷️ <tip>)` item carries `↑N ↓N` against its upstream ref and, in the main
+//! checkout, the `+N` changed files of the work tree (C-727: the `🌳` item is a linked
+//! worktree's alone). A zero is not written, but a measured equal distance shows as `↑0 ↓0`.
+//! Both upstream numbers come from local refs: nothing is fetched and no remote is contacted.
 //!
 //! Every case is a real temporary git repository (a temporary HOME and project, the shared git
 //! runner that scrubs the git environment) and the real binary with the real `git`. A remote
@@ -92,14 +93,15 @@ impl Repo {
         repo
     }
 
-    /// The first line the render must write: `ab` follows the integration item and `dirty` the
-    /// checked-out branch (each with its leading space, or empty).
-    fn line(&self, ab: &str, branch: &str, dirty: &str) -> String {
+    /// The first line the render must write in the main checkout: `ab` follows the integration
+    /// item and `dirty` rides it (each with its leading space, or empty). C-727: the main
+    /// checkout grows no `🌳` item — its branch item is the integration item.
+    fn line(&self, ab: &str, dirty: &str) -> String {
         let tip = common::git::git(
             &self.project,
             &["rev-parse", "--short=7", "refs/heads/next"],
         );
-        format!("🧠 Opus | 🅱️ {INTEGRATION}(🏷️ {tip}){ab} | 🌳 {branch}{dirty}")
+        format!("🧠 Opus | 🅱️ {INTEGRATION}(🏷️ {tip}){ab}{dirty}")
     }
 
     fn cache_file(&self, session: &str) -> PathBuf {
@@ -164,7 +166,7 @@ impl Repo {
 fn ahead_only_shows_the_commits_the_upstream_does_not_have() {
     let repo = Repo::two_ahead();
     repo.git(&["checkout", "-q", "-b", "lane"]);
-    assert_eq!(repo.first_line(), repo.line(" ↑2", "lane", ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑2", ""));
 }
 
 #[test]
@@ -173,7 +175,7 @@ fn behind_only_shows_the_commits_only_the_upstream_has() {
     repo.git(&["checkout", "-q", "-b", "lane"]);
     repo.commit("remote work");
     repo.set_ref(ORIGIN, "HEAD");
-    assert_eq!(repo.first_line(), repo.line(" ↓1", "lane", ""));
+    assert_eq!(repo.first_line(), repo.line(" ↓1", ""));
 }
 
 #[test]
@@ -186,7 +188,7 @@ fn ahead_and_behind_show_both_with_ahead_first() {
     repo.commit("landing 1");
     repo.commit("landing 2");
     repo.git(&["checkout", "-q", "lane"]);
-    assert_eq!(repo.first_line(), repo.line(" ↑2 ↓1", "lane", ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑2 ↓1", ""));
 }
 
 /// A file both staged and changed again is one changed file.
@@ -203,15 +205,17 @@ fn uncommitted_files_only_show_one_count_per_changed_file() {
     repo.git(&["add", "staged.txt"]);
     repo.write("staged.txt", "two\n");
     repo.write("untracked.txt", "u\n");
-    assert_eq!(repo.first_line(), repo.line("", "lane", " +3"));
+    assert_eq!(repo.first_line(), repo.line(" ↑0 ↓0", " +3"));
 }
 
+/// A measured equal distance is a real zero the line names: `↑0 ↓0` distinguishes it from an
+/// upstream the render could not measure (C-727).
 #[test]
-fn all_zero_writes_the_line_without_any_count() {
+fn a_measured_equal_distance_shows_the_explicit_zero() {
     let repo = Repo::new();
     repo.set_ref(ORIGIN, "HEAD");
     repo.git(&["checkout", "-q", "-b", "lane"]);
-    assert_eq!(repo.first_line(), repo.line("", "lane", ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑0 ↓0", ""));
 }
 
 /// No upstream setting and no `origin` ref of the integration branch: no count and no error.
@@ -222,26 +226,27 @@ fn no_upstream_writes_no_count_and_no_error() {
     repo.git(&["checkout", "-q", INTEGRATION]);
     repo.commit("landing 1");
     repo.git(&["checkout", "-q", "lane"]);
-    assert_eq!(repo.first_line(), repo.line("", "lane", ""));
+    assert_eq!(repo.first_line(), repo.line("", ""));
 }
 
 #[test]
 fn the_integration_branch_itself_shows_its_counts_and_the_changed_files() {
     let repo = Repo::two_ahead();
     repo.write("untracked.txt", "u\n");
-    assert_eq!(repo.first_line(), repo.line(" ↑2", INTEGRATION, " +1"));
+    assert_eq!(repo.first_line(), repo.line(" ↑2", " +1"));
 }
 
 /// The leader's window: a detached `HEAD` has no checked-out item and so no `+N`; the
-/// integration counts stay.
+/// integration counts stay, and the dirty count rides the integration item (C-727: the main
+/// checkout's dirty count has no `🌳` item to sit on).
 #[test]
-fn a_detached_head_keeps_the_integration_counts_and_has_no_changed_file_count() {
+fn a_detached_head_keeps_the_integration_counts_and_the_dirty_count_rides_the_item() {
     let repo = Repo::two_ahead();
     repo.git(&["checkout", "-q", "--detach", "HEAD~1"]);
     repo.write("untracked.txt", "u\n");
     let line = repo.first_line();
-    assert!(line.ends_with(") ↑2"), "{line}");
-    assert!(!line.contains('🌳') && !line.contains('+'), "{line}");
+    assert!(line.ends_with(") ↑2 +1"), "{line}");
+    assert!(!line.contains('🌳'), "{line}");
 }
 
 /// A configured upstream wins over `origin/<integration>`, in any spelling git reads: another
@@ -254,7 +259,7 @@ fn the_configured_upstream_comes_before_origin() {
     repo.set_ref("refs/remotes/fork/trunk", "HEAD~2");
     repo.set_ref("refs/remotes/other/trunk", "HEAD");
     repo.git(&["checkout", "-q", "-b", "lane"]);
-    assert_eq!(repo.first_line(), repo.line(" ↑1", "lane", ""), "origin");
+    assert_eq!(repo.first_line(), repo.line(" ↑1", ""), "origin");
     repo.append_config(concat!(
         "[Branch \"next\"]\n",
         "\tremote = other\n",
@@ -263,7 +268,7 @@ fn the_configured_upstream_comes_before_origin() {
         "[branch \"Next\"]\n",
         "\tremote = other\n",
     ));
-    assert_eq!(repo.first_line(), repo.line(" ↑2", "lane", ""), "fork");
+    assert_eq!(repo.first_line(), repo.line(" ↑2", ""), "fork");
 }
 
 /// This repository's config holds many branch sections; the file is far over the size of a ref.
@@ -284,7 +289,7 @@ fn a_large_config_file_is_still_read() {
             .len()
             > 32 * 1024
     );
-    assert_eq!(repo.first_line(), repo.line(" ↑2", INTEGRATION, ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑2", ""));
 }
 
 /// A remote of `.` names a local branch.
@@ -294,7 +299,7 @@ fn a_local_branch_can_be_the_upstream() {
     repo.set_ref("refs/heads/release", "HEAD~2");
     repo.set_ref("refs/remotes/origin/next", "HEAD");
     repo.append_config("[branch \"next\"]\n\tremote = .\n\tmerge = refs/heads/release\n");
-    assert_eq!(repo.first_line(), repo.line(" ↑2", INTEGRATION, ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑2", ""));
 }
 
 /// A configured upstream whose ref does not exist falls back to `origin/<integration>`.
@@ -303,7 +308,7 @@ fn a_configured_upstream_without_a_ref_falls_back_to_origin() {
     let repo = Repo::two_ahead();
     repo.set_ref("refs/remotes/origin/next", "HEAD~1");
     repo.append_config("[branch \"next\"]\n\tremote = gone\n\tmerge = refs/heads/next\n");
-    assert_eq!(repo.first_line(), repo.line(" ↑1", INTEGRATION, ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑1", ""));
 }
 
 /// A configured name that would leave the ref folders is not followed: the file it points at
@@ -320,11 +325,7 @@ fn a_configured_upstream_never_leaves_the_ref_folders() {
         repo.set_ref("refs/remotes/origin/next", "HEAD~1");
         std::fs::write(repo.project.join(".git/evil"), format!("{back}\n")).unwrap();
         repo.append_config(&format!("[branch \"next\"]\n{section}"));
-        assert_eq!(
-            repo.first_line(),
-            repo.line(" ↑1", INTEGRATION, ""),
-            "{section:?}"
-        );
+        assert_eq!(repo.first_line(), repo.line(" ↑1", ""), "{section:?}");
     }
 }
 
@@ -334,7 +335,7 @@ fn a_packed_upstream_ref_is_read() {
     let repo = Repo::two_ahead();
     repo.git(&["pack-refs", "--all", "--prune"]);
     assert!(!repo.project.join(".git").join(ORIGIN).exists());
-    assert_eq!(repo.first_line(), repo.line(" ↑2", INTEGRATION, ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑2", ""));
 }
 
 /// The numbers come from the local refs alone: the remote names a place that does not exist, and
@@ -351,7 +352,7 @@ fn the_upstream_counts_need_no_remote() {
     repo.git(&["config", "branch.next.remote", "origin"]);
     repo.git(&["config", "branch.next.merge", "refs/heads/next"]);
     let before = repo.rev(ORIGIN);
-    assert_eq!(repo.first_line(), repo.line(" ↑2", INTEGRATION, ""));
+    assert_eq!(repo.first_line(), repo.line(" ↑2", ""));
     assert!(!repo.project.join(".git/FETCH_HEAD").exists(), "no fetch");
     assert_eq!(repo.rev(ORIGIN), before);
 }
@@ -361,15 +362,9 @@ fn the_upstream_counts_need_no_remote() {
 #[test]
 fn a_moved_upstream_ref_is_another_cache_key() {
     let repo = Repo::two_ahead();
-    assert_eq!(
-        repo.render(Some("s-moved"), T),
-        repo.line(" ↑2", INTEGRATION, "")
-    );
+    assert_eq!(repo.render(Some("s-moved"), T), repo.line(" ↑2", ""));
     repo.set_ref(ORIGIN, "HEAD");
-    assert_eq!(
-        repo.render(Some("s-moved"), T + 1),
-        repo.line("", INTEGRATION, "")
-    );
+    assert_eq!(repo.render(Some("s-moved"), T + 1), repo.line(" ↑0 ↓0", ""));
 }
 
 /// A cache record written before the upstream was part of the key is not trusted: its numbers
@@ -377,7 +372,7 @@ fn a_moved_upstream_ref_is_another_cache_key() {
 #[test]
 fn a_cache_record_without_the_upstream_is_not_used() {
     let repo = Repo::two_ahead();
-    let want = repo.line(" ↑2", INTEGRATION, "");
+    let want = repo.line(" ↑2", "");
     assert_eq!(repo.render(Some("s-old"), T), want);
     let file = repo.cache_file("s-old");
     let mut record: serde_json::Value =

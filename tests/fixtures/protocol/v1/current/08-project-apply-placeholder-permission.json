@@ -24,13 +24,22 @@
         "claude",
         "codex"
       ],
-      "interview_revision": "rc1-fixture-1"
+      "interview_revision": "rc1-fixture-1",
+      "detected": {
+        "project_kind": "new",
+        "manifests": [],
+        "languages": [],
+        "lsp": [],
+        "mcp_servers": [],
+        "databases": []
+      }
     },
     "expected_sha256": null,
     "target_binding": "<masked>",
     "action": "create",
     "delta": {
       "added": [
+        "detected",
         "development_methods",
         "hosts",
         "interview_revision",

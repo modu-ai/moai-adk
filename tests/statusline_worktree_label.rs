@@ -1,8 +1,9 @@
 //! The `🌳 <branch>` item of the first line (SPEC-20261123-statusline-order-bars REQ-10). It is
 //! the branch the checked-out `HEAD` file names, never the name of the working folder the host gave
 //! the worktree (the item of SPEC-20261122-statusline-where D-4 showed that name, and is replaced);
-//! the card number is not part of it (the held card shows as `🎯` on the flow line). The main
-//! checkout shows its own branch the same way.
+//! the card number is not part of it and no own-card piece follows the flow line any more
+//! (SPEC-20261202-flow-icons REQ-9). C-727: the item shows in a linked worktree only — the main
+//! checkout carries no where item unless its integration branch is known.
 //!
 //! Every case runs the real binary through `TempHome` (a temporary HOME, nothing of the real
 //! environment but a PATH for git) against a ledger built in that HOME and a real linked
@@ -161,9 +162,10 @@ fn is_windows(line: &str) -> bool {
 }
 
 /// The second line when the one card of the ledger is held by a live lease in the session's
-/// worktree: the version, the one working card of the flow, then my card, working.
+/// worktree: the version and the one working card of the flow (the own-card piece is gone,
+/// SPEC-20261202-flow-icons REQ-9).
 fn flow_held() -> String {
-    format!("{} | {WORK} 1 | 🎯 C-1 {WORK}", moai())
+    format!("{} | {WORK} 1", moai())
 }
 
 /// The first line of the worktree session: the branch of the worktree, not the folder name
@@ -240,12 +242,18 @@ fn a_branch_named_like_the_worktree_shows_the_branch_item_alone() {
     assert_eq!(line(&out, 0), "🧠 Opus | 🌳 demo-work", "{out}");
 }
 
+/// C-727: the main checkout grows no where item of its own — the un-profiled project names no
+/// integration branch, so neither the `🌳` item (linked worktrees only) nor the `🅱️` item
+/// (a known integration branch) applies, and the untracked state folder stays off the line.
 #[test]
-fn the_main_checkout_shows_its_own_branch_with_its_changed_files() {
+fn the_main_checkout_without_an_integration_branch_shows_no_where_item() {
     let f = fixture();
     let out = f.plain(None);
-    // The project's untracked state folder is its one changed file.
-    assert_eq!(line(&out, 0), "🧠 Opus | 🌳 main +1", "{out}");
+    // The user decision: the un-profiled main checkout keeps the branch name (no distance)
+    // and the `🌳` item stays a linked-worktree thing. The fixture's registered ledger
+    // folder is untracked, so the dirty count rides the branch item.
+    assert_eq!(line(&out, 0), "🧠 Opus | 🅱️ main +1", "{out}");
+    assert!(!line(&out, 0).contains('🌳'), "{out}");
     assert_eq!(
         line(&out, 1),
         moai(),

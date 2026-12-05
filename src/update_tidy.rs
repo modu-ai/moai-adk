@@ -64,9 +64,10 @@ fn held(now: u64, newest: u64) -> bool {
     now.saturating_sub(newest) < HELD_SECS
 }
 
-/// The tidy plan, each held item marked. A time the plan does not give holds the item.
-fn plan(home: &Path) -> Result<Value> {
-    let mut plan = tidy::run_plan(home, &options()?)?;
+/// The tidy plan of `opts`, each held item marked. A time the plan does not give holds the
+/// item.
+fn plan_with(opts: &Options, home: &Path) -> Result<Value> {
+    let mut plan = tidy::run_plan(home, opts)?;
     let now = plan["now"].as_u64().unwrap_or(0);
     for item in plan["items"].as_array_mut().into_iter().flatten() {
         if held(now, item["newest"].as_u64().unwrap_or(now)) {
@@ -76,15 +77,24 @@ fn plan(home: &Path) -> Result<Value> {
     Ok(plan)
 }
 
+/// [`plan_with`] at the update's own default limits.
+fn plan(home: &Path) -> Result<Value> {
+    plan_with(&options()?, home)
+}
+
 /// The preview's `tidy` key: `None` on a HOME that takes no write, when the plan cannot be
 /// computed, or when it has nothing to archive or delete. Reads only. Also `None` on a target
 /// without the tidy writes (SPEC-20261129-windows-type-check REQ-5).
 pub fn preview(home: &Path) -> Option<Value> {
-    preview_on(cfg!(unix), home)
+    let opts = options().ok()?;
+    preview_on(cfg!(unix), home, &opts)
 }
 
-/// [`preview`] on a target that has the tidy writes (`writes`) or lacks them.
-fn preview_on(writes: bool, home: &Path) -> Option<Value> {
+/// [`preview`] on a target that has the tidy writes (`writes`) or lacks them, at `opts`. A
+/// plan whose scan was partial is shown even when every reached item is a keep
+/// (SPEC-20261204-update-progress-tidy REQ-4): the key names the partial scan instead of
+/// leaving the run silent about what the walk never reached.
+fn preview_on(writes: bool, home: &Path, opts: &Options) -> Option<Value> {
     if !writes {
         return None;
     }
@@ -92,9 +102,10 @@ fn preview_on(writes: bool, home: &Path) -> Option<Value> {
     if REFUSED.contains(&crate::state_root::classify_home(home).generation) {
         return None;
     }
-    let plan = plan(home).ok()?;
+    let plan = plan_with(opts, home).ok()?;
+    let partial = plan["partial"].as_bool().unwrap_or(false);
     let mut items = plan["items"].as_array()?.clone();
-    if items.iter().all(|i| i["action"] == "keep") {
+    if items.iter().all(|i| i["action"] == "keep") && !partial {
         return None;
     }
     for item in &mut items {
@@ -107,6 +118,7 @@ fn preview_on(writes: bool, home: &Path) -> Option<Value> {
         "items": items,
         "digest": digest,
         "confirm_with": format!("moai update --confirm-tidy {digest} --tidy-pick <path>"),
+        "partial": partial,
     }))
 }
 
@@ -198,6 +210,7 @@ pub fn summary(tidy: Option<&Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn an_item_is_held_until_24_hours_have_passed() {
@@ -205,6 +218,47 @@ mod tests {
         assert!(!held(HELD_SECS, 0));
         // A change dated after the plan time is held too.
         assert!(held(0, 5));
+    }
+
+    /// SPEC-20261204-update-progress-tidy AC-2 (REQ-4): a plan whose scan stopped at its
+    /// limit shows the tidy step even when every reached item is a keep — the key carries
+    /// `partial` instead of staying silent about what the walk never reached — and a
+    /// complete all-keep plan stays no key at all. A real run always uses the default
+    /// limits, which no fixture reaches, so the partial half goes through the options seam
+    /// of [`preview_on`].
+    #[test]
+    fn a_partial_scan_shows_the_tidy_key_even_when_only_keeps_were_reached() {
+        let home = tempfile::tempdir().unwrap();
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        fs::create_dir_all(moai.join("build")).unwrap();
+        for n in 0..40 {
+            fs::write(moai.join(format!("build/f{n:02}")), b"x").unwrap();
+        }
+        let limited = Options::new(&[], Vec::new(), 30, tidy::DEFAULT_TIME_LIMIT_SECS).unwrap();
+        let shown = preview_on(true, home.path(), &limited).expect("a partial plan is shown");
+        assert_eq!(shown["partial"], json!(true), "{shown}");
+        assert!(
+            shown["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["action"] == "keep"),
+            "only keeps were reached: {shown}"
+        );
+        assert!(shown["digest"].is_string(), "{shown}");
+
+        let defaults = Options::new(
+            &[],
+            Vec::new(),
+            tidy::DEFAULT_ENTRY_LIMIT,
+            tidy::DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap();
+        assert_eq!(
+            preview_on(true, home.path(), &defaults),
+            None,
+            "a complete all-keep plan is no key"
+        );
     }
 
     // SPEC-20261129-windows-type-check AC-4 (REQ-5): the answers of a target without the tidy
@@ -222,7 +276,14 @@ mod tests {
             .unwrap();
 
         // The same HOME has a step and takes the pick where the writes exist.
-        let shown = preview_on(true, home.path()).expect("a tidy step");
+        let defaults = Options::new(
+            &[],
+            Vec::new(),
+            tidy::DEFAULT_ENTRY_LIMIT,
+            tidy::DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap();
+        let shown = preview_on(true, home.path(), &defaults).expect("a tidy step");
         let paths = [shown["items"][0]["path"].as_str().unwrap().to_string()];
         let pick = Pick {
             confirm: shown["digest"].as_str().unwrap(),
@@ -230,26 +291,22 @@ mod tests {
         };
         assert_eq!(check_on(true, home.path(), pick), Ok(()));
 
-        assert_eq!(preview_on(false, home.path()), None);
+        assert_eq!(preview_on(false, home.path(), &defaults), None);
         assert_eq!(
             check_on(false, home.path(), pick),
             Err(tidy::UNSUPPORTED.to_string())
         );
     }
 
-    // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here.
+    // SPEC-20261128-home-tidy-update-step AC-7 (REQ-11): a missing mention fails here. (The
+    // operations-document half of this check retired with the private docs:
+    // SPEC-20261202-internal-docs-private.)
     #[test]
-    fn the_operation_document_and_the_skill_name_the_tidy_flags() {
-        let documents = [
-            (
-                "docs/design-review/appendix/operations/tidy_apply.md",
-                include_str!("../docs/design-review/appendix/operations/tidy_apply.md"),
-            ),
-            (
-                "skills/moai/workflows/update.md",
-                include_str!("../skills/moai/workflows/update.md"),
-            ),
-        ];
+    fn the_skill_names_the_tidy_flags() {
+        let documents = [(
+            "skills/moai/workflows/update.md",
+            include_str!("../skills/moai/workflows/update.md"),
+        )];
         for (name, text) in documents {
             // Only the paragraphs about the update's tidy step count, so a mention elsewhere in
             // the file does not satisfy this. With no such paragraph the joined text is empty

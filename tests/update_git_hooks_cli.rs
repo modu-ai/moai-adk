@@ -9,7 +9,7 @@
 mod common;
 
 use moai_cli::git_hooks::update;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -887,9 +887,11 @@ fn update_offers_the_guard_hook_not_for_a_stale_record_in_a_linked_worktree() {
         repoint_notices(&preview).is_empty(),
         "a linked worktree still adds no notice: {preview}"
     );
-    // Beside a retiring Go hook of the linked worktree the plan offers the other two names and
-    // not the guard hook, and the apply accepts the plan's token.
-    put_go_hook_in(&linked_git.join("hooks"));
+    // Beside a retiring Go hook the plan offers the other two names and not the guard hook, and
+    // the apply accepts the plan's token. The go hooks sit in the COMMON hooks folder — the
+    // folder git actually reads in a linked worktree
+    // (SPEC-20261204-git-hooks-common-folder REQ-1) — not the worktree's own git dir.
+    put_go_hook_in(&hooks_dir(&root));
     let preview = env.preview(&linked);
     assert_eq!(installs(&preview), ["pre-commit", "pre-push"], "{preview}");
     let token = token_of(&preview);
@@ -912,5 +914,52 @@ fn update_offers_the_guard_hook_not_for_a_stale_record_in_a_linked_worktree() {
         fs::read_to_string(guard_record(&root)).expect("record"),
         STALE_RECORD,
         "the update never rewrites the record"
+    );
+}
+
+/// AC-3 (SPEC-20261204-git-hooks-common-folder REQ-3): a pending git-hooks install is work, so
+/// the update preview never reports `nothing_to_apply` while the hook step waits. Every other
+/// part is settled by a first full apply, so the pending hook is the only work left.
+#[test]
+fn a_pending_git_hooks_install_is_never_nothing_to_apply() {
+    let (_dir, root) = make_repo();
+    put_go_hook(&root);
+    let tmp = TempDir::new().expect("home");
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).expect("home folder");
+    let exe = stage_home(&home);
+    let run = |args: &[&str]| -> Value {
+        let out = Command::new(&exe)
+            .args(args)
+            .current_dir(&root)
+            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("HOME", &home)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run update");
+        serde_json::from_slice(&out.stdout).expect("envelope")
+    };
+    // A first full apply settles the skills, agents, routing, style, bin names and keys, so
+    // only the git-hook step stays pending below.
+    let first = run(&["update", "--json"]);
+    let digest = first["result"]["plan_digest"]
+        .as_str()
+        .expect("digest")
+        .to_string();
+    let applied = run(&["update", "--json", "--confirm", &digest]);
+    assert_eq!(applied["result"]["mode"], json!("applied"), "{applied}");
+
+    let second = run(&["update", "--json"]);
+    let result = &second["result"];
+    assert_eq!(
+        result["git_hooks"]["writes"],
+        json!(true),
+        "the fixture carries a pending install: {second}"
+    );
+    assert_eq!(
+        result["nothing_to_apply"],
+        json!(false),
+        "a waiting hook install is never reported as nothing to apply: {second}"
     );
 }

@@ -1118,7 +1118,7 @@ fn worktree_place_status_a_refused_bundle_leaves_the_exclude_file_alone() {
 }
 
 #[test]
-fn the_help_and_the_ops_doc_say_what_build_writes() {
+fn the_help_says_what_build_writes() {
     let w = World::new();
     let out = w
         .home
@@ -1133,19 +1133,4 @@ fn the_help_and_the_ops_doc_say_what_build_writes() {
             .starts_with("Writes a new branch and worktree."),
         "{help}"
     );
-    let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/bundle.md"),
-    )
-    .unwrap();
-    for needle in [
-        "bundle build HEADS",
-        "m-flow/bundle-",
-        "`dropped`",
-        "`rebuild`",
-        "`skipped`",
-        "`pinned`",
-    ] {
-        assert!(doc.contains(needle), "the operations page lacks {needle}");
-    }
 }

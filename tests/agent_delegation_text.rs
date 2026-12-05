@@ -120,6 +120,23 @@ fn chains_and_audit_name_the_lane_delegation() {
     assert!(!audit.contains("The implementation agent keeps its worktree"));
 }
 
+/// SPEC-20261204-research-model-effort AC-2: the chains rules carry the large-research raise —
+/// the parent passes `model: "opus"` in the Agent call, named with its two triage examples.
+#[test]
+fn chains_name_the_large_research_model_raise() {
+    let chains = repo_text("skills/moai/references/chains/index.md");
+    let missing = lacking(
+        &chains,
+        &[
+            "For research that decides something large",
+            "`model: \"opus\"` in the Agent call",
+            "changelog triage",
+            "bug-candidate triage",
+        ],
+    );
+    assert!(missing.is_empty(), "chains/index.md lacks {missing:?}");
+}
+
 /// The lane route (C-493 criteria 6 to 9, 11): its steps are one action each and run take,
 /// worktree, plan, impl, docs, submit, message, wait; the plan, impl and docs steps hand the work
 /// to the base agents; a lane audits and lands nothing; the route says the first check, the

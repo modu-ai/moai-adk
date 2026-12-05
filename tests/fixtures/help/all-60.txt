@@ -20,6 +20,9 @@ Project
   project-update-decline           Decline a choice step of
                                    the project update, or
                                    ask again
+  project-update-keep              Keep the held step's
+                                   project files, clearing
+                                   the mark
   project-update-leftovers-apply   Archive leftovers of an
                                    earlier generation into a
                                    backup
@@ -59,6 +62,9 @@ Project
   tdd                              Record the TDD cycle that
                                    locks the RED tests
                                    during GREEN
+  ledger-export                    Commit the ledger events
+                                   to the repository's
+                                   ledger ref
   ledger-register-plan             Preview registering the
                                    project's ledger
   ledger-register-apply            Create the previewed
@@ -272,6 +278,9 @@ Keys
   key-which                        Say which glm key a
                                    launch from this folder
                                    uses
+  key-list                         List the stored named glm
+                                   keys and their bound
+                                   projects
   key-helper                       Print the stored provider
                                    key for Claude Code
   key-import-plan                  Preview importing an old
@@ -309,6 +318,11 @@ Diagnose
   improve-eval                     Judge recorded runs
                                    against the evaluation
                                    cases
+  improve-apply                    Apply saved improve plans
+                                   to their targets
+  improve-revert                   Revert one applied
+                                   improve round by its
+                                   receipt
 Lane and leader
   claim-acquire                    Claim a task with one
                                    Issue comment
@@ -566,6 +580,10 @@ Internal
                                    trimming merged worktrees
   worktree-gc-apply                Remove or trim the
                                    previewed worktrees
+  worktree-remove-plan             Preview the worktrees
+                                   that may be removed
+  worktree-remove-apply            Remove the confirmed
+                                   worktrees
   branch-gc-plan                   Preview deleting the
                                    merged, unused local
                                    branches

@@ -39,7 +39,7 @@
 //! model (deny reasons, session context) is built from fixed strings, enumerated states and
 //! Issue numbers only; tool input, branch names and file content are never echoed.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// Bound on the hook stdin read by the CLI (tool input can be large).
@@ -336,10 +336,12 @@ pub fn capabilities(host: &str) -> Value {
                                    "Bash: git commit on an issue/<n> branch without a claim token",
                                    "Bash: dangerous rm targets, force push/delete of main or master, mkfs, dd onto a device, fork bomb, DROP DATABASE/SCHEMA or TRUNCATE TABLE through a database client, commit hook bypass",
                                    "Write/Edit/MultiEdit/NotebookEdit: .git internals, credential directories, private-key file names, private-key or access-token content",
+                                   "Write/Edit/MultiEdit/NotebookEdit: a path overlapping a shared_files entry of the project profile is refused with the card line-lease command for that path unless this session's own reservation holds the path live (status held, lease not ended); judged only inside the session's work tree, and the ledger is read only for an overlapping path",
+                                   "Bash: a git add or git commit that would take a shared_files entry is refused with the same card line-lease command for the path, allowed when this session's own reservation holds the path live or the command text wraps a card line-lease invocation whose --path list covers it; the add is judged by its path words (a name overlap, as the file tools are) and the commit by its staged set, widened by -a/-i with the work tree's changed files, and only inside the session's work tree",
                                    BASH_LOCK_GUARD,
                                    REPORTS_GUARD],
                                "opt_in": OPT_IN_RULES,
-                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
+                               "not_guarded": ["writes outside the project unless [hooks.outside_project_writes] is enabled", "shell redirections into protected paths", "a shared file written by Bash other than git add and git commit (sed -i, tee, redirections) is not judged by the shared-file refusal, and that refusal lets a write through when the target is outside the session's work tree or the profile, the ledger or the project id cannot be read", "a card line-lease wrapper whose words the reader cannot parse (an expansion, a glob, a subshell) matches nothing and its line is judged only as bare words read; the leases such a wrapper takes itself still hold while its command runs", BASH_LOCK_OPEN, REPORTS_OPEN, "MCP tools"],
                                "answer": "hookSpecificOutput.permissionDecision=deny",
                                "confirm": {"answer": "hookSpecificOutput.permissionDecision=ask", "commands": CONFIRM_COMMANDS, "modes": CONFIRM_MODES,
                                            "note": "a deny anywhere on the line wins; ask in a bypass-permissions or -p session is not documented"},
@@ -695,9 +697,76 @@ fn bypass_boundary_deny(input: &Value, cwd: &Path) -> Option<String> {
             process_cwd: cwd,
         },
     )?;
-    verdict["hookSpecificOutput"]["permissionDecisionReason"]
+    let reason = verdict["hookSpecificOutput"]["permissionDecisionReason"]
         .as_str()
-        .map(str::to_owned)
+        .map(str::to_owned)?;
+    // SPEC-20261203-preflight-project-setup (D-2): the /moai project closing commit and the
+    // integration-branch creation run before the protection record exists, so in the setup
+    // state a bypass session may create one of the project's branches. The three proofs are
+    // checked in `setup_creation_allowed`; every other denial stands.
+    if setup_creation_allowed(root, map, &reason) {
+        return None;
+    }
+    Some(reason)
+}
+
+/// Whether the denial of this call is the pure branch creation the setup state allows
+/// (SPEC-20261203-preflight-project-setup, REQ-1 with REQ-2 and REQ-3, D-2), so bypass lets the
+/// call through. All three proofs hold: the command is one pure creation of a branch that is no
+/// always-protected ref (proof three, no process needed, checked first), the integration record
+/// is absent (proof one, the guard's own reader, whose `None` is what absent means), and the
+/// branch does not exist yet (proof two, one `git rev-parse --verify --quiet` whose failure
+/// means absent — the SPEC Risks' narrow query). Only a `git-state` or `protected-ref` denial
+/// of that shape is lifted: a hook-skip, unreadable or delete refusal of the same text stands,
+/// every non-creation move refuses exactly as before, and with the record present no proof
+/// holds. The profile-named integration branch is deliberately outside the protected-ref proof
+/// here: while the record is absent its protection is not installed, and creating it is the
+/// flow's ninth step (AC-1); its deletes and renames refuse as the non-creations they are. The
+/// two git queries run only for a deny of that class whose text parses as a pure creation — at
+/// most one run of each per judged command.
+fn setup_creation_allowed(root: &Path, input: &Map<String, Value>, reason: &str) -> bool {
+    if !reason.starts_with("moai-boundary/git-state:")
+        && !reason.starts_with("moai-boundary/protected-ref:")
+    {
+        return false;
+    }
+    let Some(command) = input
+        .get("tool_input")
+        .and_then(|tool| tool.get("command"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let Some(name) = crate::hook_bash_boundary::pure_creation_branch(command) else {
+        return false;
+    };
+    let lower = name.to_lowercase();
+    if lower == "main" || lower == "master" {
+        return false; // the default-branch protection is kept (D-3)
+    }
+    if crate::card::guard::recorded_branch(root).is_some() {
+        return false;
+    }
+    !branch_exists(root, &name)
+}
+
+/// Whether `refs/heads/<name>` resolves in the repository of `project`: the second and last
+/// process a judged command may cost here. Git runs the way the card guard runs it — scrubbed
+/// environment, optional locks off, `MOAI_GIT_BIN` honored — so no `GIT_DIR` of the hook's
+/// caller can answer for another repository.
+fn branch_exists(project: &Path, name: &str) -> bool {
+    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_owned());
+    let mut cmd = std::process::Command::new(program);
+    crate::identity::scrub_git_env(&mut cmd);
+    cmd.arg("--no-optional-locks")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{name}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.output().is_ok_and(|out| out.status.success())
 }
 
 /// The deny of the path judgment (`hook_path_boundary`) for this call, or `None`. The list is
@@ -814,7 +883,7 @@ fn apply_rule_mode(
 
 /// `fixed_reason` is set to the guard's sentence when a guard with fixed text refuses the
 /// call; a refusal whose sentence is built at run time (commit identity, claim token, a line
-/// that commits in more than one folder) leaves it unset.
+/// that commits in more than one folder, the shared-file line-lease guide) leaves it unset.
 fn tool_preflight_deny(
     input: &Value,
     cwd: &Path,
@@ -887,6 +956,19 @@ fn tool_preflight_deny(
             *fixed_reason = Some(reason);
             return Verdict::Deny(reason.to_string());
         }
+    }
+    // SPEC-20261202-shared-file-line-lease-guard (A8): a shared file (`shared_files` of the
+    // project profile) is written only under a live line lease of this session — by a file
+    // tool, and by a Bash git add/commit that would take the changed file, which the same
+    // judgment reads from the command text. The message names the card and the path, so it is
+    // built at run time and `fixed_reason` stays unset, as for the claim-token refusal below.
+    if let Some(message) = crate::hook_guards::shared_file_guard(
+        tool,
+        &input["tool_input"],
+        &write_dir,
+        &crate::hook_guards::session_ids(input),
+    ) {
+        return Verdict::Deny(message);
     }
     if tool != "Bash" || !crate::claim_verify::is_commit(command) {
         return Verdict::Allow;

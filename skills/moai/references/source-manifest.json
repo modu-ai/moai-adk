@@ -50,7 +50,7 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "5be1f864ac527e2bba1f3108845d107cb2ca35172dd1e07e4c7fa9374ae51686",
+      "sha256": "2a53ee655c1c66ba6a7bafdeda12ce86e7bf2cb9995929de4b3a7619f51b3618",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
@@ -68,7 +68,7 @@
       }
     },
     "references/adapters/orca.md": {
-      "sha256": "faa3db2ee96668cdc7b8e2d21f019145301c2fb62117990d34efe78fe3a3bef3",
+      "sha256": "d5703011558e4ed46df0c82997577f2fcefabd1ff54f8a6c6c5f4605f9ef3e4d",
       "origin": {
         "kind": "design-spec",
         "template_id": "adapter-orca",
@@ -86,7 +86,7 @@
       }
     },
     "references/chains/index.md": {
-      "sha256": "11cab25ef4aee94acc5f1686803132a43d4aff7c51e1a0c0323c5681a9df9139",
+      "sha256": "7ee18f5e05d9906c0e2bca1c16a72fea6e9c4280625528e607154eb16834c989",
       "origin": {
         "kind": "design-spec",
         "template_id": "chains-index",
@@ -104,7 +104,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "fa7bb3949ad380d00b0f1b4c1a4a53d20db8e46ba1c96f300bb99ab0e137077a",
+      "sha256": "648ef6668f5c764dfd26717f86d7641d5e2ec2fe9c5aef902b911a0c0594cc58",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -113,7 +113,7 @@
       }
     },
     "references/flows/team-messages.md": {
-      "sha256": "9f554219e9611c83aa6d5275de643dfe1858e142c00874dc0d22063c481fe064",
+      "sha256": "9260f1594c51f97ac987efb736b8279c6ad85135000123b9674ac3ca0241aeaa",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-team-messages",
@@ -131,7 +131,7 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "c547da722e4e49d5de5aa7d3ec55750b4026b47923d7dfc9b15e398b6d2ef7c6",
+      "sha256": "8e29275b26c932700ec24474450732190dd9674dfd68ec9b3d91b21ed7d0a4f2",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
@@ -140,7 +140,7 @@
       }
     },
     "references/home/routing.md": {
-      "sha256": "b92620de66e2dc068ce776d567239d7398c8631d0709cdaa10a42f146f9399a2",
+      "sha256": "48868b83d33212a07848d159ff3bd6cd4e2aa305f1773482d81e88dbb95d91bd",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-routing",
@@ -266,7 +266,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "12b2b9bcd37ea745dbd740cfb0ed24937817898457ed1f807dd231afdb36cf99",
+      "sha256": "c02d3d6fae8eaa79bf1b2752eaf30e25af4eefeb9985fdf7f47891799364e1cd",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -302,7 +302,7 @@
       }
     },
     "references/internal/questions.md": {
-      "sha256": "f94f2535750ae575d9a6ccd7f0985afb4b350a5b988ea6e49f0a2f56f1f661fb",
+      "sha256": "7a07c90c9ebeeef60c0700ff3fcf08cc3f665b6a86c23424c88255d172ce16b8",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-questions",
@@ -311,7 +311,7 @@
       }
     },
     "references/internal/sdd.md": {
-      "sha256": "85df0a0058012c603c30844aa893e539872d1c17c192f398ec000a0d38eee810",
+      "sha256": "ec11cc407ad3962695f6d4a94d8b46ef56bcd84c27bbbad43b503a4dc27dc3bb",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-sdd",
@@ -479,7 +479,7 @@
       }
     },
     "references/routes.json": {
-      "sha256": "3b3c8962cb8882ba9db60840ddb260960051c2e91a29fe22f0a1c56686e55671",
+      "sha256": "f9b7c52241ccdb2573ed8252a0595ce6318f5a3b5672f17a68b57e378be8e610",
       "origin": {
         "kind": "design-template",
         "template_id": "router-routes",
@@ -496,6 +496,15 @@
         "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. Audit practice paragraphs (reservation line, interim results on the PR, behaviour from code and test, real mutations, narrowing in both directions, safe revision reads, per-file delta comparison, re-read before posting), the handoff holder rule and the lane name rule, a web pages section (browser choice and rules) and a base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) were added later. No author ci: line: the auditor cites the head's CI run in the verdict and the merge gate reads the head's check runs. A rebuild-by-modification-time sentence (touch restored or extracted sources; cite a run only with the tree's Compiling line and the expected test count) was added."
       }
     },
+    "workflows/improve.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-improve",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261121-self-improvement-loop (REQ-19 to REQ-23, AC-34): the IMPROVE route runs the self-improvement loop as one round - signals, `moai improve-plan`, judged replays through `moai improve-eval` (the replays run as host sub-agents that never write the evaluation set), the preview, `moai improve-apply` with its three inputs and the REQ-22 limits, and `moai improve-revert` on need; learned items go only inside the `moai-lessons` managed blocks and the team file is never a target."
+      },
+      "sha256": "0c15d55e8e5699e2ddf3c279bb2655719fe050da5e204acdf8a9f9123f102505"
+    },
     "workflows/leader.md": {
       "origin": {
         "kind": "design-spec",
@@ -503,7 +512,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "7c457e0efd137e6ffee1ea1ae914f80044cf07c052e227eabc9e29d7190f217b"
+      "sha256": "31a26aed8a4d9c4c30cd33159a80bebcc876f46a0d0551896e52226acc429449"
     },
     "workflows/plan.md": {
       "sha256": "f5391486a1ec24d20803b8c3c55914c6e4ec34c8293b56e30a90f7be84134f53",
@@ -515,7 +524,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "a30cee28bd9d71ceed85fbf0c3d38413487ace5357814e4780f09b8aebee8e01",
+      "sha256": "9b855f46c6d76e9db34bed5fcf85d5afb60db2d9e0f3cde36067b2323c5acd56",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
@@ -551,7 +560,7 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "db249e94eb40a629d35658db751b898679225f034bdb9ed8f14e94ffe06f7ded",
+      "sha256": "e6b32a542b3e399fb4edd1451a37db98766b64280eb2d833ece07bb933aa935d",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",

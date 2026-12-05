@@ -692,6 +692,11 @@ pub struct HostReceipt {
     pub plan_digest: String,
     pub package_digest: String,
     pub package_version: String,
+    /// The commit this build came from (SPEC-20261203-build-commit-metadata REQ-5): the
+    /// same string `--version` shows. `None` for a build that could not name one. `default`
+    /// keeps receipts written before the field readable.
+    #[serde(default)]
+    pub build_commit: Option<String>,
     /// The previous receipt's `package_version` — the version this apply replaces
     /// (REQ-04C-06 recovery input, #2089). Absent on a first apply. `default` keeps
     /// pre-#2089 receipts readable.
@@ -941,6 +946,7 @@ fn record_version_only(
             plan_digest: plan_digest.to_string(),
             package_digest: package_digest.to_string(),
             package_version: target_version.to_string(),
+            build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
             version_before: Some(previous.package_version.clone()),
             top_skills_existed_before: fs::symlink_metadata(skills_parent(home, host)?).is_ok(),
             status: "committed".into(),
@@ -2109,12 +2115,17 @@ fn user_layer_plan_in(
     // write: notices only, read-only and outside every digest (install-checks SPEC).
     let mut notices = crate::home_style::notices(&style, &cwd);
     notices.extend(claude_folders_notice(home, &style));
-    let hooks = crate::update_hooks::plan(home, &cwd, process_home)?;
+    let hooks = {
+        crate::progress::note_msg(crate::ui_text::Msg::UpdateHooks, &[]);
+        crate::update_hooks::plan(home, &cwd, process_home)?
+    };
     let keys = crate::update_keys::plan(home)?;
     let home_layer = crate::update_home::plan(home)?;
     let switch_layer = switch::plan(home)?;
-    let git_hooks_layer =
-        crate::git_hooks::update::plan_with_guard(home, &cwd, guard_answer(&cwd))?;
+    let git_hooks_layer = {
+        crate::progress::note_msg(crate::ui_text::Msg::UpdateGitHooks, &[]);
+        crate::git_hooks::update::plan_with_guard(home, &cwd, guard_answer(&cwd))?
+    };
     // SPEC-20261126-guard-record-repoint REQ-9: one notice while the guard record is stale,
     // read-only and built after every digest, so it changes no digest and no token.
     notices.extend(repoint_notice(&cwd));
@@ -2643,15 +2654,20 @@ fn update_command_core(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
+    // SPEC-20261204-update-progress-tidy REQ-1: the first progress line, before the preview
+    // computation begins; one line follows per stage as it begins.
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateChecking, &[]);
     let tidy_pick = crate::update_tidy::pick(
         confirm_tidy,
         tidy_pick,
         confirm_cleanup.is_some() || confirm_home.is_some(),
     )?;
     const PERMISSION: &str = "moai-cli update confirmation";
+    crate::progress::note_msg(crate::ui_text::Msg::UpdatePackage, &[]);
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
     let staged = stage_package(&package)?;
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateLayer, &[]);
     let layer = user_layer_plan_in(
         home,
         &package,
@@ -2673,7 +2689,10 @@ fn update_command_core(
         || layer.bin_names.writes()
         || layer.extra_skills.writes()
         || layer.hooks.writes()
-        || layer.keys.writes();
+        || layer.keys.writes()
+        // A pending git-hooks install is work too (SPEC-20261204-git-hooks-common-folder
+        // REQ-3): without it the preview said `nothing_to_apply` while the hook step waited.
+        || layer.git_hooks.writes();
     // The cleanup moves files and the switch writes under the state folder: a refused HOME stops
     // here, before either token is compared and before any other part writes. A refused HOME may
     // offer no switch token at all, and the way out is the answer it needs. Beside the home token,
@@ -2699,6 +2718,7 @@ fn update_command_core(
         crate::update_tidy::check(home, pick)?;
     }
     // Only a run that can still end as a preview walks the home state folder for the tidy plan.
+    crate::progress::note_msg(crate::ui_text::Msg::UpdateTidyScan, &[]);
     let tidy = confirm
         .is_none()
         .then(|| crate::update_tidy::preview(home))
@@ -2720,12 +2740,16 @@ fn update_command_core(
             "hooks": layer.hooks.to_json(),
             "skipped": layer.skipped,
             "notices": layer.notices,
-            "confirm_with": format!(
+        });
+        // SPEC-20261204-update-progress-tidy REQ-6: a preview with nothing to apply asks for
+        // no confirmation, so it carries no `confirm_with`.
+        if writes {
+            out["confirm_with"] = json!(format!(
                 "moai update {}--confirm {}",
                 if allow_older { "--allow-older " } else { "" },
                 layer.plan_digest
-            ),
-        });
+            ));
+        }
         // SPEC-20261125-update-installed-from-link: only a HOME whose execution link names a
         // version folder shows `installed_version`; it sits outside the plan and its digest.
         if let Some(v) = execution_link_version(home) {
@@ -2756,7 +2780,7 @@ fn update_command_core(
             out["git_hooks"] = g.clone();
         }
         if let Some(t) = &tidy {
-            out["tidy"] = t.clone();
+            out["tidy"] = summarize_tidy_keeps(t);
         }
         out
     };
@@ -2903,6 +2927,15 @@ fn update_command_core(
                 korean,
             )?
         } else {
+            // No terminal to ask the per-file choice on: every flat conflict is kept, and a
+            // Claude Code session learns what it was not asked (a scripted `--confirm` apply
+            // answers the apply itself, not this per-file question, so the hint is right here).
+            if !crate::update_tux::can_ask() && !crate::agent_install::flat_conflicts(&p).is_empty()
+            {
+                crate::progress::declined_question_hint(
+                    "the per-file keep-or-replace choice for your agent files",
+                );
+            }
             Vec::new()
         };
         crate::agent_install::apply_with_choices(
@@ -3074,6 +3107,46 @@ fn update_command_core(
     Ok(out)
 }
 
+/// The preview's tidy key (SPEC-20261204-update-progress-tidy REQ-5): the archive and delete
+/// candidates stay whole, the kept items are summarized per folder (their first path segment,
+/// with the count and the bytes), so a big reports folder no longer lists every kept file one
+/// by one.
+fn summarize_tidy_keeps(t: &serde_json::Value) -> serde_json::Value {
+    let mut out = t.clone();
+    let Some(items) = t["items"].as_array() else {
+        return out;
+    };
+    let mut rows: Vec<serde_json::Value> = items
+        .iter()
+        .filter(|i| i["action"].as_str() != Some("keep"))
+        .cloned()
+        .collect();
+    let mut keeps: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for i in items
+        .iter()
+        .filter(|i| i["action"].as_str() == Some("keep"))
+    {
+        let path = i["path"].as_str().unwrap_or("");
+        let folder = match path.split_once('/') {
+            Some((folder, rest)) if !folder.is_empty() && !rest.is_empty() => folder,
+            _ => "",
+        };
+        let e = keeps.entry(folder).or_default();
+        e.0 += 1;
+        e.1 += i["bytes"].as_u64().unwrap_or(0);
+    }
+    for (folder, (count, bytes)) in keeps {
+        rows.push(json!({
+            "action": "keep",
+            "folder": folder,
+            "count": count,
+            "bytes": bytes,
+        }));
+    }
+    out["items"] = json!(rows);
+    out
+}
+
 /// The update command with the model stage of card C-47 (SPEC-20261118-update-model-pick): the
 /// update part is `update_command_core` as it was, then an applied result gets a `models` key. On the
 /// person's screen (a terminal on stdin and stderr, screens on, no confirm flag) after an
@@ -3180,6 +3253,10 @@ pub fn update_command_full(
         let r = switch::revert(home, stamp)?;
         return Ok(json!({"mode": "revert_switch", "applied": true, "switch_result": r}));
     }
+    // SPEC-20261204-auto-install-update: the user ran the update route, so the installed
+    // binary's notice has said what it had to; the pending marker goes (best effort), and
+    // the next run prints no line. A refused combination above changed nothing.
+    clear_installed_pending(home);
     let scripted = confirm.is_some()
         || confirm_cleanup.is_some()
         || confirm_home.is_some()
@@ -3212,8 +3289,14 @@ pub fn update_command_full(
         return Ok(out);
     }
     let wrote = visible_change(&out);
+    let models_saved = models_saved(home);
     let terminal = crate::update_tux::human() && crate::update_tux::can_ask();
-    let opens = model_step_opens(scripted, terminal, wrote, models_saved(home));
+    let opens = model_step_opens(scripted, terminal, wrote, models_saved);
+    // The model step stays shut because there is no terminal to ask on (not a scripted run,
+    // not the already-saved suppression): tell a Claude Code session what it did not get asked.
+    if !scripted && !crate::update_tux::can_ask() && (wrote || !models_saved) {
+        crate::progress::declined_question_hint("the model settings questions");
+    }
     if nothing_to_apply && !opens {
         return Ok(out);
     }
@@ -3646,6 +3729,7 @@ fn apply_update_in(
             plan_digest: plan_digest.to_string(),
             package_digest: staged.digest.clone(),
             package_version: fresh.target_version.clone(),
+            build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
             version_before: previous.as_ref().map(|p| p.package_version.clone()),
             top_skills_existed_before: top_skills_existed,
             status: "pending".into(),
@@ -4139,6 +4223,7 @@ fn run_backup_then_replace(
         plan_digest: plan_digest.to_string(),
         package_digest: staged.digest.clone(),
         package_version: plan.target_version.clone(),
+        build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version_before: previous.as_ref().map(|p| p.package_version.clone()),
         top_skills_existed_before: true,
         status: "pending".into(),
@@ -4310,6 +4395,112 @@ fn host_outcome_fields(o: &HostOutcome) -> serde_json::Value {
         "host_loaded": false,
         "execution_verified": "not_run",
     })
+}
+
+// ---- the background auto-update's markers and notice (SPEC-20261204-auto-install-update) ----
+//
+// The background check (`src/auto_update.rs` of the binary) writes two small markers under
+// the `state` top-level name of the HOME state folder: when it last checked, and which
+// version it installed that this build has not applied yet. The next `moai` run and the
+// status line read the pending one; a `moai update` run clears it, because the user
+// followed the guidance. Readers never create the state folder.
+
+/// The state folder subfolder of the auto-update markers, under the `state` top-level name
+/// (`home_layout`), so no new top-level name is introduced.
+pub const AUTO_UPDATE_STATE_DIR: &str = "state/auto-update";
+/// The marker naming the version the background check installed and this build has not
+/// applied yet: `{"schema_version":1,"version":"<version>"}`.
+pub const AUTO_UPDATE_PENDING_FILE: &str = "installed.json";
+/// The marker naming when the background check last ran: decimal Unix seconds.
+pub const AUTO_UPDATE_LAST_CHECK_FILE: &str = "last-check";
+/// Largest pending marker read; the writer writes well under this.
+const AUTO_UPDATE_PENDING_LIMIT: u64 = 4096;
+/// Schema of [`AUTO_UPDATE_PENDING_FILE`] the reader accepts.
+pub const AUTO_UPDATE_PENDING_SCHEMA: u32 = 1;
+
+/// The auto-update marker folder under `home`'s state folder. Pure.
+pub fn auto_update_dir(home: &Path) -> PathBuf {
+    crate::home_root::path(home).join(AUTO_UPDATE_STATE_DIR)
+}
+
+/// The pending marker file under `home`. Pure.
+pub fn installed_pending_file(home: &Path) -> PathBuf {
+    auto_update_dir(home).join(AUTO_UPDATE_PENDING_FILE)
+}
+
+/// The last-check marker file under `home`. Pure.
+pub fn last_check_file(home: &Path) -> PathBuf {
+    auto_update_dir(home).join(AUTO_UPDATE_LAST_CHECK_FILE)
+}
+
+/// The version the background check installed and this build has not applied yet, read
+/// from the pending marker. Reads only: a missing, non-regular or unreadable marker, and
+/// one that names no version, answer `None` and never create the state folder.
+pub fn read_installed_pending(home: &Path) -> Option<String> {
+    let file = installed_pending_file(home);
+    let meta = fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > AUTO_UPDATE_PENDING_LIMIT {
+        return None;
+    }
+    let bytes = fs::read(&file).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if value["schema_version"] != serde_json::json!(AUTO_UPDATE_PENDING_SCHEMA) {
+        return None;
+    }
+    let version = value["version"].as_str()?;
+    let plain = !version.is_empty()
+        && version.len() <= 64
+        && !version.chars().any(char::is_control)
+        && !crate::secret_shaped(version);
+    plain.then(|| version.to_string())
+}
+
+/// Removes the pending marker (best effort): the user ran `moai update`, so the notice
+/// said what it had to. A missing marker is fine.
+pub fn clear_installed_pending(home: &Path) {
+    let _ = fs::remove_file(installed_pending_file(home));
+}
+
+/// The one line the next `moai` run prints for a version the background check installed
+/// (REQ-4): it names the version together with the `/moai update` command.
+pub fn installed_notice_line(version: &str) -> String {
+    format!("moai: update {version} installed · apply it with /moai update")
+}
+
+#[cfg(test)]
+mod auto_update_marker_tests {
+    use super::*;
+
+    /// SPEC-20261204-auto-install-update: the pending marker reads only what the check
+    /// wrote, a wrong schema or garbage reads as nothing, reading never creates the state
+    /// folder, and the clear removes it.
+    #[test]
+    fn the_pending_marker_reads_only_what_the_check_wrote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(tmp.path()).unwrap();
+        assert_eq!(read_installed_pending(&home), None);
+        assert!(
+            !crate::home_root::path(&home).exists(),
+            "reading created the state folder"
+        );
+        let file = installed_pending_file(&home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!("{{\"schema_version\":{AUTO_UPDATE_PENDING_SCHEMA},\"version\":\"4.2650.0\"}}"),
+        )
+        .unwrap();
+        assert_eq!(read_installed_pending(&home).as_deref(), Some("4.2650.0"));
+        std::fs::write(&file, "{\"schema_version\":2,\"version\":\"4.2650.0\"}").unwrap();
+        assert_eq!(read_installed_pending(&home), None, "a wrong schema");
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(read_installed_pending(&home), None, "not an object");
+        std::fs::write(&file, "{\"schema_version\":1,\"version\":\"\"}").unwrap();
+        assert_eq!(read_installed_pending(&home), None, "no version named");
+        clear_installed_pending(&home);
+        assert_eq!(read_installed_pending(&home), None, "cleared");
+        assert!(!file.exists(), "the clear removed the file");
+    }
 }
 
 #[cfg(test)]

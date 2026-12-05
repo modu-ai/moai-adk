@@ -26,6 +26,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -67,8 +68,10 @@ const CANDIDATE_LIMIT: usize = 64;
 /// How `install_id` is derived; recorded in `inspect` output and docs/rust-product-path.md.
 const INSTALL_ID_DERIVATION: &str = "sha256-canonical-path-hex-v0";
 
-/// Identity fields fixed by REQ-04A-01; the schema refuses anything else on read.
-pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
+/// Identity fields fixed by REQ-04A-01; the schema refuses anything else on read. Version 2
+/// (SPEC-20261203-build-commit-metadata REQ-5) adds `build_commit`; the reader accepts
+/// versions 1 and 2 (REQ-6) and refuses every other version.
+pub const RECEIPT_SCHEMA_VERSION: u32 = 2;
 pub const PRODUCT: &str = "moai-cli";
 pub const GENERATION: &str = "rust-rc";
 
@@ -87,6 +90,12 @@ pub struct InstallReceipt {
     pub binary_path: String,
     /// `sha256:<64 lowercase hex>` of the binary bytes (lib.rs `digest` form).
     pub binary_sha256: String,
+    /// The commit this binary was built from (SPEC-20261203-build-commit-metadata REQ-5):
+    /// the same string `--version` shows — 40 lowercase hex, optionally `-dirty`. `None`
+    /// for a build that could not name one. `default` keeps version-1 receipts (written
+    /// without the field) readable (REQ-6).
+    #[serde(default)]
+    pub build_commit: Option<String>,
     pub installer_owner: InstallerOwner,
     pub protocol_version: u32,
     pub created_at: String,
@@ -168,7 +177,9 @@ fn rfc3339(s: &str) -> bool {
 
 /// Validates a receipt against REQ-04A-01; serde has already refused unknown keys.
 pub fn validate_receipt(r: &InstallReceipt) -> Result<()> {
-    if r.schema_version != RECEIPT_SCHEMA_VERSION
+    // REQ-6 (SPEC-20261203-build-commit-metadata): version 1 (written before
+    // `build_commit`) and version 2 (with it) both read; any other version refuses.
+    if (r.schema_version != 1 && r.schema_version != RECEIPT_SCHEMA_VERSION)
         || r.product != PRODUCT
         || r.generation != GENERATION
         || r.protocol_version != PROTOCOL_VERSION
@@ -176,6 +187,9 @@ pub fn validate_receipt(r: &InstallReceipt) -> Result<()> {
         || !portable_word(&r.version)
         || !valid_binary_path(&r.binary_path)
         || !valid_sha256_field(&r.binary_sha256)
+        || r.build_commit
+            .as_deref()
+            .is_some_and(|value| !crate::build_commit::well_formed(value))
         || !rfc3339(&r.created_at)
         || !rfc3339(&r.updated_at)
     {
@@ -261,6 +275,168 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String> {
     Ok(format!("sha256:{:x}", hasher.finalize()))
 }
 
+/// The identity path's per-run digest cache (SPEC-20261202-update-identity-hash-cache D-1):
+/// process memory only — nothing on disk, nothing shared across processes. One entry per
+/// whole-file hash the identity path performed this run, with the file identity key it was
+/// proven under.
+static IDENTITY_CACHE: Mutex<Vec<IdentityDigest>> = Mutex::new(Vec::new());
+
+/// One whole-file digest the identity path computed this run, and the file identity key it
+/// was proven under.
+struct IdentityDigest {
+    key: IdentityKey,
+    digest: String,
+}
+
+/// The file identity a cached digest may be reused under: the canonical path, size and mtime
+/// captured with the hash, and on Unix the device and inode. Every element is compared again
+/// before a reuse; a mismatch in any one means the bytes may have changed, so the lookup is
+/// a miss and the identity path takes the full fresh hash (REQ-2, REQ-3).
+#[derive(PartialEq)]
+struct IdentityKey {
+    path: PathBuf,
+    size: u64,
+    mtime: SystemTime,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl IdentityKey {
+    /// Whether the digest cached under this key may be served for a file now measured as
+    /// `now`: the same file — the same canonical path, or on Unix the same device and inode
+    /// (one file under two names, the installed hardlink layout) — whose size and mtime are
+    /// still the ones captured with the hash (D-2).
+    fn serves(&self, now: &IdentityKey) -> bool {
+        self.size == now.size
+            && self.mtime == now.mtime
+            && (self.path == now.path || same_inode_key(self, now))
+    }
+}
+
+#[cfg(unix)]
+fn same_inode_key(a: &IdentityKey, b: &IdentityKey) -> bool {
+    a.dev == b.dev && a.ino == b.ino
+}
+
+#[cfg(not(unix))]
+fn same_inode_key(_: &IdentityKey, _: &IdentityKey) -> bool {
+    false
+}
+
+/// The identity key of the file at `path` as it is right now: the canonical path, size and
+/// mtime, and on Unix the device and inode. `None` when the file cannot be measured, which
+/// leaves nothing proven and nothing cached.
+fn identity_key(path: &Path) -> Option<IdentityKey> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt as _;
+    let path = fs::canonicalize(path).ok()?;
+    let meta = fs::metadata(&path).ok()?;
+    let mtime = meta.modified().ok()?;
+    Some(IdentityKey {
+        path,
+        size: meta.len(),
+        mtime,
+        #[cfg(unix)]
+        dev: meta.dev(),
+        #[cfg(unix)]
+        ino: meta.ino(),
+    })
+}
+
+/// The digest of `path` served from this run's identity cache, if one is proven fresh: the
+/// cache must hold an entry and the file's key must still match it (D-2). Nothing cached, or
+/// a key mismatch, is a miss and takes the full fresh hash.
+fn cached_identity_digest(path: &Path) -> Option<String> {
+    let Ok(cache) = IDENTITY_CACHE.lock() else {
+        return None;
+    };
+    if cache.is_empty() {
+        return None;
+    }
+    // @cc:careful: this seam runs BEFORE the key is stat-ed and compared, never after — the
+    // whole point (tests/update_identity_cache.rs AC-2) is that the comparison sees the file
+    // the seam changed and falls back to the fresh hash.
+    test_identity_before_reuse();
+    let now = identity_key(path)?;
+    cache
+        .iter()
+        .find(|entry| entry.key.serves(&now))
+        .map(|entry| entry.digest.clone())
+}
+
+/// The whole-file sha256 of `path` the way the identity path always computed it, cached for
+/// the rest of this run when the file's key survives the hash unchanged (D-2): the key is
+/// captured before the hash and re-verified after it, and a changed key leaves nothing
+/// cached — the digest value is returned exactly as before the cache existed.
+fn fresh_identity_digest(path: &Path) -> Result<String> {
+    let before = identity_key(path);
+    let digest = sha256_file(path)?;
+    test_record_identity_read(path, &digest);
+    if let (Some(key), Some(after)) = (before, identity_key(path)) {
+        if key == after {
+            if let Ok(mut cache) = IDENTITY_CACHE.lock() {
+                cache.retain(|entry| entry.key.path != key.path);
+                cache.push(IdentityDigest {
+                    key,
+                    digest: digest.clone(),
+                });
+            }
+        }
+    }
+    Ok(digest)
+}
+
+/// The identity path's whole-file digest of `path` (REQ-1): computed once per run and served
+/// again from the run's in-memory cache while the file's identity key still proves the bytes
+/// unchanged; a miss or a mismatch takes the full fresh hash exactly as before the cache
+/// existed (REQ-2, REQ-3), so every refusal of the identity path stays byte-identical (D-4).
+fn identity_digest(path: &Path) -> Result<String> {
+    if let Some(digest) = cached_identity_digest(path) {
+        return Ok(digest);
+    }
+    fresh_identity_digest(path)
+}
+
+/// Test seam (SPEC-20261202-update-identity-hash-cache): `MOAI_TEST_IDENTITY_READS=<file>`
+/// makes every full read-and-hash of the identity path append one `<digest> <path>` line to
+/// that file after the read completes; a digest served again from the run's cache appends
+/// nothing. Debug builds only.
+fn test_record_identity_read(path: &Path, digest: &str) {
+    #[cfg(debug_assertions)]
+    if let Ok(file) = std::env::var("MOAI_TEST_IDENTITY_READS") {
+        let line = format!("{digest} {}\n", path.display());
+        if let Ok(mut f) = OpenOptions::new().append(true).create(true).open(file) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+    let _ = (path, digest);
+}
+
+/// Test seam (SPEC-20261202-update-identity-hash-cache): `MOAI_TEST_FAULT=\
+/// identity_before_reuse` appends one byte `x` to the binary's own executable file at the
+/// moment the identity path is about to consult its cached digest again, before its sameness
+/// key is compared — standing in for a writer that changes the binary between the first
+/// identity hash and a later comparison of the same run, so the next comparison takes the
+/// fallback fresh hash. Fires once per process. Debug builds only.
+#[cfg(debug_assertions)]
+static IDENTITY_FAULT_FIRED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn test_identity_before_reuse() {
+    #[cfg(debug_assertions)]
+    if std::env::var("MOAI_TEST_FAULT").as_deref() == Ok("identity_before_reuse")
+        && !IDENTITY_FAULT_FIRED.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Ok(mut f) = OpenOptions::new().append(true).open(exe) {
+                let _ = f.write_all(b"x");
+            }
+        }
+    }
+}
+
 /// Release channel derived from the version string; provisional until the P12 release
 /// matrix decides channel naming (HOLD reported, not decided here).
 fn channel_of(version: &str) -> String {
@@ -276,7 +452,8 @@ fn channel_of(version: &str) -> String {
 /// `moai.exe`) whose sibling `moai-cli` (`moai-cli.exe`) is a regular file with the same bytes
 /// — a hard link or a copy of the same build — is the same installation, so its receipt and
 /// `install_id` are the sibling's. Any other path, a missing or different sibling included,
-/// is its own identity, as before.
+/// is its own identity, as before. The byte comparison goes through the run's identity digest
+/// cache, so the same bytes are hashed once per run, not once per comparison (D-1, D-2).
 pub(crate) fn identity_exe(canonical_exe: PathBuf) -> PathBuf {
     let (Some(stem), ext) = (
         canonical_exe.file_stem().and_then(|s| s.to_str()),
@@ -293,15 +470,45 @@ pub(crate) fn identity_exe(canonical_exe: PathBuf) -> PathBuf {
     };
     let sibling = canonical_exe.with_file_name(name);
     let same = fs::symlink_metadata(&sibling).is_ok_and(|m| m.file_type().is_file())
-        && matches!(
-            (sha256_file(&sibling), sha256_file(&canonical_exe)),
-            (Ok(a), Ok(b)) if a == b
-        );
+        && same_bytes_as_running_exe(&sibling, &canonical_exe);
     if same {
         sibling
     } else {
         canonical_exe
     }
+}
+
+/// Whether `sibling` is proven to hold the running executable's bytes (D-3, D-2). One file
+/// under two names — the installed hardlink layout — is proven by the shared device and
+/// inode, and the run's digest of the executable is reused for the comparison; a file on
+/// another inode cannot be proven the same bytes, so both sides are hashed through the run's
+/// digest cache and compared, exactly as before the inode proof existed (REQ-2, REQ-4).
+fn same_bytes_as_running_exe(sibling: &Path, exe: &Path) -> bool {
+    if same_file(sibling, exe) {
+        // The sibling IS the executable: acquiring the run's digest here keeps the identity
+        // path to one whole-file hash per run and primes the cache the receipt digest reads.
+        return identity_digest(exe).is_ok();
+    }
+    matches!(
+        (identity_digest(sibling), identity_digest(exe)),
+        (Ok(a), Ok(b)) if a == b
+    )
+}
+
+/// Whether the two paths name one file: the same device and inode on Unix; never proven
+/// anywhere else, so the digest comparison decides there.
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &Path, _: &Path) -> bool {
+    false
 }
 
 pub(crate) fn install_id(canonical_exe: &Path) -> Result<String> {
@@ -339,7 +546,8 @@ pub fn plan_receipt(
         generation: GENERATION.into(),
         channel: channel_of(&version),
         binary_path: normalize_home(&canonical_home, &canonical_exe)?,
-        binary_sha256: sha256_file(&canonical_exe)?,
+        binary_sha256: identity_digest(&canonical_exe)?,
+        build_commit: crate::build_commit::BUILD_COMMIT.map(str::to_string),
         version,
         installer_owner,
         protocol_version: PROTOCOL_VERSION,
@@ -513,9 +721,11 @@ fn match_receipt(
 /// single argument `--version`, stdin closed, stdout capped, killed after
 /// `PROBE_TIMEOUT`; returns `None` when nothing was printed, else the first line (at most
 /// `PROBE_LINE_CAP` characters, trimmed). The child gets a cleared environment — only
-/// `PROBE_PATH`, plus `SYSTEMROOT` on Windows, which process start needs — and the
-/// system temporary folder as its working folder, so no token or key in this process's
-/// environment reaches it and it does not start inside a project (#2800 audit B1).
+/// `PROBE_PATH` and a `HOME` of its own (`USERPROFILE` too on Windows), plus `SYSTEMROOT` on
+/// Windows, which process start needs — and that new empty temporary folder as its working
+/// folder, so no token or key in this process's environment reaches it, it does not start inside
+/// a project (#2800 audit B1) and nothing it writes under its `HOME` reaches the caller's home
+/// (SPEC-20261201-install-probe-home).
 ///
 /// The limit holds for the whole probe, not only the direct child (#2791 pre-audit
 /// 6865400825 B1): a shell wrapper's own children may keep stdout open after the wrapper is
@@ -525,33 +735,32 @@ fn match_receipt(
 // @MX:WARN: [AUTO] executes whatever binary a PATH entry or a Go install place holds under the expected name
 // @MX:REASON: REQ-04A-02 and #2791 AC-2 tell Rust from Go by the `--version` line; a hostile PATH entry runs at inspect time, without this process's environment; project-tree binaries are never run
 pub(crate) fn probe_version(path: &Path) -> Option<String> {
-    probe_version_env(path, &[])
+    probe_args_env(path, &["--version"])
 }
 
-/// [`probe_version`] with the named variables passed on to the child (#3004 P4-1). A routing
-/// shim in front of the Rust binary may need `HOME` to find it (`${MOAI_RUST_BIN:-$HOME/…}`), so
-/// `binary_state` passes that one variable and nothing else of this process's environment.
-/// `PATH` stays the fixed [`PROBE_PATH`]: an `extra_env` entry never replaces it.
-pub(crate) fn probe_version_env(path: &Path, extra_env: &[(&str, &Path)]) -> Option<String> {
-    probe_args_env(path, &["--version"], extra_env)
-}
-
-/// [`probe_version_env`] for any harmless argument list (#3004 P4-3 asks `statusline --help`).
-/// Every limit of the version probe holds: cleared environment but the named variables, the
-/// fixed `PATH`, the system temporary folder as working folder, stdin closed, stderr dropped,
-/// stdout capped and read for at most the probe time, the whole process group killed on time-out.
-pub(crate) fn probe_args_env(
-    path: &Path,
-    args: &[&str],
-    extra_env: &[(&str, &Path)],
-) -> Option<String> {
+/// [`probe_version`] for any harmless argument list (#3004 P4-3 asks `statusline --help`).
+/// Every limit of the version probe holds: a cleared environment but the fixed `PATH` and a
+/// `HOME` that is a new empty temporary folder of the probe's own (never the caller's home; a
+/// routing shim that looks for the Rust build below `$HOME` does not find it there and reads as
+/// not the Rust build), that folder as working folder, stdin closed, stderr dropped, stdout capped
+/// and read for at most the probe time, the whole process group killed on time-out. The folder is
+/// removed when the program has ended or been stopped, never following a link inside it; when it
+/// cannot be made no program is started and nothing is reported.
+// @MX:WARN: [AUTO] executes whatever binary a caller hands it, with a temporary HOME it removes afterwards
+// @MX:REASON: SPEC-20261201-install-probe-home: the home write scan holds this process start by an entry that names the test a_found_program_gets_a_home_of_its_own_from_every_probe
+pub(crate) fn probe_args_env(path: &Path, args: &[&str]) -> Option<String> {
+    let home = tempfile::Builder::new()
+        .prefix("moai-probe-")
+        .tempdir()
+        .ok()?;
     let mut cmd = std::process::Command::new(path);
-    cmd.env_clear();
-    for (name, value) in extra_env {
-        cmd.env(name, value);
+    cmd.env_clear()
+        .env("HOME", home.path())
+        .env("PATH", PROBE_PATH)
+        .current_dir(home.path());
+    if cfg!(windows) {
+        cmd.env("USERPROFILE", home.path());
     }
-    cmd.env("PATH", PROBE_PATH)
-        .current_dir(std::env::temp_dir());
     if let Some(root) = std::env::var_os("SYSTEMROOT") {
         cmd.env("SYSTEMROOT", root);
     }
@@ -855,11 +1064,12 @@ fn in_project_tree(path: &Path, root: &Path) -> bool {
 /// in the vocabulary of `hooks::binary_state`: `resolved` (the Rust build), `wrong_generation`
 /// (Go, or anything whose `--version` is not the Rust signature, including no output within the
 /// probe limit), `binary_unresolved` (no `moai` on PATH) and `not_probed` (a relative path or a
-/// file inside the project tree: repository content, never run, #2800 audit B1). Only `HOME`
-/// reaches the probed child (`home`); see [`probe_version_env`]. Reports only.
+/// file inside the project tree: repository content, never run, #2800 audit B1). The probed child
+/// gets a `HOME` of its own, not `home` (the argument is kept for the callers); see
+/// [`probe_args_env`]. Reports only.
 // @MX:WARN: [AUTO] executes the first `moai` on PATH that is outside the project tree
-// @MX:REASON: the Rust build and the Go one are told apart by `--version`; the child gets a cleared environment plus HOME, and a project-tree or relative hit is reported, never run
-pub fn moai_on_path_state(project_root: &Path, path_env: &str, home: Option<&Path>) -> Value {
+// @MX:REASON: the Rust build and the Go one are told apart by `--version`; the child gets a cleared environment plus a temporary HOME, and a project-tree or relative hit is reported, never run
+pub fn moai_on_path_state(project_root: &Path, path_env: &str, _home: Option<&Path>) -> Value {
     let Some(path) = resolve_on_path(path_env, "moai") else {
         return json!({
             "name": "moai",
@@ -881,8 +1091,7 @@ pub fn moai_on_path_state(project_root: &Path, path_env: &str, home: Option<&Pat
             "basis": "not probed: repository content",
         });
     }
-    let extra: Vec<(&str, &Path)> = home.map(|h| ("HOME", h)).into_iter().collect();
-    let line = probe_version_env(&path, &extra);
+    let line = probe_version(&path);
     let generation = generation_of(line.as_deref());
     let basis = match &line {
         Some(l) => format!("--version: {l}"),
@@ -1014,6 +1223,72 @@ pub fn inspect(home: &Path, path_env: &str, places: &CandidatePlaces) -> Result<
         },
         "writes": false,
     }))
+}
+
+#[cfg(test)]
+mod receipt_read_tests {
+    //! The receipt reader's schema gate (SPEC-20261203-build-commit-metadata AC-5, REQ-6).
+
+    use super::InstallReceipt;
+    use serde_json::json;
+
+    /// One receipt as JSON: `version` is its `schema_version`, `commit` the optional
+    /// `build_commit` field.
+    fn receipt_json(version: u32, commit: Option<&str>) -> String {
+        let commit_segment = match commit {
+            Some(value) => format!(r#","build_commit":"{value}""#),
+            None => String::new(),
+        };
+        format!(
+            r#"{{"schema_version":{version}{commit_segment},"product":"moai-cli","generation":"rust-rc","channel":"rc","version":"2026.11.0-rc.1","binary_path":"~/.moai/bin/moai","binary_sha256":"sha256:{}","installer_owner":"unknown","protocol_version":1,"created_at":"2026-11-08T10:00:00Z","updated_at":"2026-11-08T10:00:00Z"}}"#,
+            "a".repeat(64)
+        )
+    }
+
+    /// AC-5 (REQ-6): a version-1 receipt (written before `build_commit` existed) reads; a
+    /// version-2 receipt with a valid commit reads and carries the field; a version the
+    /// reader does not know, and an unknown field, are still refused.
+    #[test]
+    fn a_version_2_receipt_with_the_commit_field_reads_and_a_version_1_receipt_still_reads() {
+        let v1: InstallReceipt =
+            serde_json::from_str(&receipt_json(1, None)).expect("a version-1 receipt reads");
+        assert!(super::validate_receipt(&v1).is_ok(), "version 1 validates");
+        assert_eq!(
+            serde_json::to_value(&v1).unwrap()["build_commit"],
+            json!(null),
+            "the field is absent on a version-1 receipt"
+        );
+
+        let commit = "785c4e29cc5f107d739c523fc9b74d428667b004";
+        let v2: InstallReceipt = serde_json::from_str(&receipt_json(2, Some(commit)))
+            .expect("a version-2 receipt with the commit reads");
+        assert_eq!(
+            serde_json::to_value(&v2).unwrap()["build_commit"],
+            json!(commit),
+            "the field round-trips"
+        );
+
+        let unknown_version: InstallReceipt =
+            serde_json::from_str(&receipt_json(3, Some(commit))).unwrap();
+        assert!(
+            super::validate_receipt(&unknown_version).is_err(),
+            "a version the reader does not know is refused"
+        );
+        let mut unknown_field =
+            serde_json::from_str::<serde_json::Value>(&receipt_json(2, Some(commit))).unwrap();
+        unknown_field["skill_pack"] = json!("x");
+        assert!(
+            serde_json::from_value::<InstallReceipt>(unknown_field).is_err(),
+            "an unknown field is still refused"
+        );
+
+        let malformed: InstallReceipt =
+            serde_json::from_str(&receipt_json(2, Some("not-a-commit-shape"))).unwrap();
+        assert!(
+            super::validate_receipt(&malformed).is_err(),
+            "a malformed build_commit value is refused"
+        );
+    }
 }
 
 #[cfg(test)]

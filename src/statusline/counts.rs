@@ -51,8 +51,16 @@ pub fn now_unix() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+/// The checkout the cache and its lock belong to (C-706): a linked worktree shares its
+/// repository's main checkout, so one project keeps one cache and a worktree never gains
+/// a state folder of its own. A main checkout, and a folder outside a git repository,
+/// map to themselves.
+fn cache_anchor(anchor: &Path) -> PathBuf {
+    super::state::main_checkout_of(anchor).unwrap_or_else(|| anchor.to_path_buf())
+}
+
 fn dir(anchor: &Path) -> PathBuf {
-    crate::state_root::path(anchor, "state/github")
+    crate::state_root::path(&cache_anchor(anchor), "state/github")
 }
 
 /// Where this tool writes the cache.
@@ -62,7 +70,7 @@ pub fn cache_path(anchor: &Path) -> PathBuf {
 
 /// The Go generation's cache, read while it is the only one.
 pub fn go_cache_path(anchor: &Path) -> PathBuf {
-    anchor.join(".moai/state/github/counts.json")
+    cache_anchor(anchor).join(".moai/state/github/counts.json")
 }
 
 fn lock_path(anchor: &Path) -> PathBuf {
@@ -421,6 +429,48 @@ mod tests {
         assert!(is_fresh(&c(Some(5_000)), 5_000 + stale - 1));
         assert!(!is_fresh(&c(Some(5_000)), 5_000 + stale));
         assert!(!is_fresh(&c(None), 5_000));
+    }
+
+    /// C-706: a linked worktree's counts paths resolve under the main checkout, so a
+    /// worktree never gains a state folder of its own and one project keeps one cache;
+    /// the main checkout maps to itself.
+    #[test]
+    fn a_worktrees_counts_live_in_the_main_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A main checkout: a bare folder with a `.git` directory.
+        let main = tmp.path().join("main");
+        fs::create_dir_all(main.join(".git")).unwrap();
+        // A linked worktree: a `.git` file naming a git dir whose commondir points back
+        // at the main repository's git dir.
+        let tree = tmp.path().join("tree");
+        fs::create_dir_all(&tree).unwrap();
+        let git_dir = tmp.path().join("main.git/worktrees/tree");
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::write(
+            git_dir.join("commondir"),
+            main.join(".git").display().to_string(),
+        )
+        .unwrap();
+        fs::write(
+            tree.join(".git"),
+            format!("gitdir: {}\n", git_dir.display()),
+        )
+        .unwrap();
+        // The resolver canonicalizes on the way; the macOS tempdir path itself runs
+        // through a symlink, so the assertions compare canonical forms.
+        let main = fs::canonicalize(main).unwrap();
+        let tree = fs::canonicalize(tree).unwrap();
+        let at = dir(&tree);
+        assert!(at.starts_with(&main), "{at:?}");
+        assert!(!at.starts_with(&tree), "{at:?}");
+        // One cache per project: both anchors answer the same folder.
+        assert_eq!(dir(&main), dir(&tree), "{at:?}");
+        // The Go cache fallback reads the same checkout.
+        assert!(
+            go_cache_path(&tree).starts_with(&main),
+            "{:?}",
+            go_cache_path(&tree)
+        );
     }
 
     #[test]

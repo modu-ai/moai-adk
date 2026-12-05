@@ -10,7 +10,7 @@ Claude Code loads the project's `CLAUDE.md` and the personal `CLAUDE.local.md` b
 
 ## Start order
 
-1. Use the route table, `references/routes.json`, to pick the matching route: READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, WORK or LEADER (the route words follow this list).
+1. Use the route table, `references/routes.json`, to pick the matching route: READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, IMPROVE, WORK or LEADER (the route words follow this list).
 2. Read the chains table, `references/chains/index.md`: it pairs the request with its route, the agents in order and what the parent reads first.
 3. Before the first step of any route, read the core rules the route table names under `core_rules`, once per session: they hold for every route, every host and every base agent (`references/internal/core-rules.md`).
 4. Load the chosen route text, `workflows/<route>.md` as the route table names it, and only when it is needed. Bind it to the current task, the approved SPEC, and the exact code snapshot.

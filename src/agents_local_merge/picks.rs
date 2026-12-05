@@ -933,7 +933,7 @@ fn fail_with_rollback(
     }
     // A rollback puts back the bytes from before the pick whatever they import.
     let rolled = match saved {
-        Ok(()) => undo(root, &id, permission, false),
+        Ok(()) => undo(root, &id, permission, false, crate::apply::HomeAsk::Never),
         Err(se) => Err(format!("receipt not recorded: {se}")),
     };
     match rolled {
@@ -1179,15 +1179,81 @@ fn refuse_a_dangling_import(root: &Path, receipt: &PickReceipt) -> Result<()> {
 /// Undoes one pick: the parts in the reverse order of the apply. A file that changed after the
 /// apply is named under `kept` and left as it is; the other parts still go back.
 pub fn revert(project: &Path, receipt_id: &str, permission: &str) -> Result<Value> {
-    undo(project, receipt_id, permission, true)
+    undo(
+        project,
+        receipt_id,
+        permission,
+        true,
+        crate::apply::HomeAsk::Never,
+    )
 }
 
-/// [`revert`]; `keep_imports_whole` is `false` for the rollback of a failed apply.
+/// [`revert`] for the command `agents-merge-revert`: a HOME file among the writes of any part
+/// waits for one confirmation of the whole receipt (SPEC-20261202-home-root-apply-confirm).
+pub fn revert_asking(
+    project: &Path,
+    receipt_id: &str,
+    permission: &str,
+    ask: crate::apply::HomeAsk,
+) -> Result<Value> {
+    undo(project, receipt_id, permission, true, ask)
+}
+
+/// The files the parts of `receipt` write when they are undone, in the order they are listed.
+fn undo_writes(
+    root: &Path,
+    receipt_id: &str,
+    receipt: &PickReceipt,
+) -> Vec<crate::apply::HomeWrite> {
+    use crate::apply::HomeWrite;
+    let mut writes = Vec::new();
+    for part in receipt.parts.iter().filter(|p| !p.reverted) {
+        if part.part == imports::PART || part.part == originals::PART {
+            // The records name their file under `path`; this reads it without a second accessor.
+            let records = if part.part == imports::PART {
+                serde_json::to_value(&part.imports)
+            } else {
+                serde_json::to_value(&part.files)
+            }
+            .unwrap_or_default();
+            for file in records.as_array().into_iter().flatten() {
+                if let Some(path) = file["path"].as_str() {
+                    writes.push(HomeWrite::at(root, "restore", path));
+                }
+            }
+            if part.ignore.is_some() {
+                writes.push(HomeWrite::at(root, "restore", ".gitignore"));
+            }
+            continue;
+        }
+        for id in &part.receipts {
+            match part.part.as_str() {
+                AGENTS_TEXT | PERSONAL_TEXT | LEGACY_IMPORT_PART => {
+                    writes.extend(super::receipt_writes(root, id));
+                }
+                _ => writes.extend(crate::apply::recover_writes(root, id)),
+            }
+        }
+    }
+    writes.push(HomeWrite::at(
+        root,
+        "replace",
+        &format!(
+            "{}/{receipt_id}/receipt.json",
+            crate::state_root::rel(root, "receipts")
+        ),
+    ));
+    writes
+}
+
+/// [`revert`]; `keep_imports_whole` is `false` for the rollback of a failed apply. `ask` is the
+/// treatment of the HOME files of all parts: once for the receipt, never again per part.
 fn undo(
     project: &Path,
     receipt_id: &str,
     permission: &str,
     keep_imports_whole: bool,
+    ask: crate::apply::HomeAsk,
 ) -> Result<Value> {
     if !crate::contract::permission_reference_ok(permission) {
         return Err("a permission reference is required; nothing was written".into());
@@ -1224,6 +1290,13 @@ fn undo(
     if keep_imports_whole {
         refuse_a_dangling_import(&root, &receipt)?;
     }
+    crate::apply::confirm_home_writes(
+        &root,
+        "agents-merge-revert",
+        &bytes,
+        &undo_writes(&root, receipt_id, &receipt),
+        ask,
+    )?;
     let mut writes: Vec<String> = Vec::new();
     let mut kept: Vec<Value> = Vec::new();
     for part in receipt.parts.iter_mut().rev().filter(|p| !p.reverted) {
@@ -1264,7 +1337,9 @@ fn undo(
                         })),
                     }
                 }
-                None => match crate::apply::recover(&root, id, permission) {
+                // The receipt was confirmed as a whole above, or is the rollback of the apply's
+                // own write: the recovery of a part never asks again.
+                None => match crate::apply::recover_unasked(&root, id, permission) {
                     Ok(out) => {
                         writes.extend(paths_of(&out["reverted"]));
                         for skipped in out["skipped"].as_array().into_iter().flatten() {

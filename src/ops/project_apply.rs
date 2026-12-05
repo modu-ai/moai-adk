@@ -10,6 +10,10 @@ pub struct Args {
     plan_digest: String,
     #[arg(long)]
     permission_reference: String,
+    /// Confirm a write of HOME files. It takes the token of the blocked answer, and is passed
+    /// only after the listed files were shown to the user.
+    #[arg(long, value_name = "TOKEN")]
+    confirm_home: Option<String>,
 }
 
 pub const OPERATION: &str = "project.apply";
@@ -33,10 +37,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     }
     let plan: moai_cli::Plan =
         serde_json::from_value(input).map_err(|_| "invalid typed JSON input".to_string())?;
-    moai_cli::apply(
+    moai_cli::profile::apply_asking(
         &args.project,
         plan,
         &args.plan_digest,
         &args.permission_reference,
+        moai_cli::apply::HomeAsk::Ask(args.confirm_home.as_deref()),
     )
 }

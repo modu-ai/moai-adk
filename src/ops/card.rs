@@ -348,7 +348,9 @@ enum Action {
     /// free event kind, not a new value. A `draft`, `ready`, `active` or `review` card that
     /// nobody holds is withdrawn by anyone. A card whose `held` lease has ended is withdrawn only
     /// with `--by leader`, which ends that reservation as `released` and records who held it; a
-    /// live lease, and a reservation that is not `held`, are refused.
+    /// live lease, and a reservation that is not `held`, are refused. A legacy `hold` card — no
+    /// structured HOLD in force and no `card.withdraw` or `card.fold` event — is closed only
+    /// with `--by leader`.
     Withdraw {
         /// The card to withdraw (`C-12` or `#3066`).
         card: String,
@@ -377,7 +379,8 @@ enum Action {
     /// hides it (`--all` shows it). The target must exist and must not be `hold`. The card must
     /// be one `card withdraw` takes, with the same rule for a lapsed lease: only `--by leader`
     /// folds a card whose `held` lease has ended, and that ends the reservation as `released`.
-    /// `card ready` takes a folded card back.
+    /// `card ready` takes a folded card back. A legacy `hold` card — no structured HOLD in force
+    /// and no `card.withdraw` or `card.fold` event — is closed only with `--by leader`.
     Fold {
         /// The card to fold (`C-12` or `#3066`).
         card: String,
@@ -1305,7 +1308,9 @@ enum Action {
     /// finish` with `--head` as the landed head. Only `--by leader` lands until the typed verdict
     /// exists. Everything `card finish` would refuse is refused before the branch moves; so is a
     /// candidate that is no commit, a SPEC that fails at the candidate, a candidate that does not
-    /// have the tip on its first-parent line (`stale_base`) and a worktree that has the branch
+    /// have the tip on its first-parent line (`stale_base`; the cure is a merge whose first
+    /// parent is the tip — `git merge --no-ff <head>` at a fresh worktree of the tip — and
+    /// landing that merge head) and a worktree that has the branch
     /// checked out and cannot be brought along: a tracked change, an operation in progress, a
     /// HEAD that is not the tip, a file no commit tracks where the head adds one, a sparse
     /// checkout, a skip-worktree or assume-unchanged entry, a submodule change or a second

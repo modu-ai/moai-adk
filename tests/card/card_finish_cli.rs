@@ -18,6 +18,7 @@ use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::ledger::reservation::Reservation;
 use moai_cli::ledger::workflow::{self, finish_gate, FinishEvidence, WorkflowError};
+use moai_cli::spec_doc::SPECS_DIR;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -438,6 +439,34 @@ impl World {
             "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
              VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
             rusqlite::params![format!("test-verdict-{rows}"), S_V, id, payload.to_string()],
+        )
+        .unwrap();
+    }
+
+    /// A `card.verdict` event written by hand: the card, the reviewer, the audited head and
+    /// base and the verdict word. Tests that need a verdict of an exact shape — the note close
+    /// reads the narrowest one, an audited range with no commits — write it here, newer than
+    /// what `pass_of` recorded (events are append-only, so the newest per reviewer decides).
+    fn verdict(&self, card: i64, reviewer: &str, head: &str, base: &str, verdict: &str) {
+        let conn =
+            Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM event", [], |r| r.get(0))
+            .unwrap();
+        let payload = json!({
+            "head": head, "base": base, "verdict": verdict, "tier": 1,
+            "evidence": "the fixture's evidence",
+            "reviewer": reviewer,
+        });
+        conn.execute(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
+            rusqlite::params![
+                format!("test-verdict-shape-{rows}"),
+                reviewer,
+                card,
+                payload.to_string()
+            ],
         )
         .unwrap();
     }
@@ -2051,10 +2080,11 @@ fn ac10_a_landed_card_with_an_ended_lease_is_finished_and_the_next_card_is_taken
 // ---- AC-12: help and document ---------------------------------------------------------------
 
 /// AC-12: the help of `card finish` starts with `Writes the ledger.` and names its options;
-/// the card operations document names the command, its two evidence kinds and the
-/// already_landed reason.
+/// the help names the command, its two evidence kinds and the already_landed reason (the card
+/// operations document half retired with SPEC-20261202-internal-docs-private: that document
+/// leaves the public tree and a public-repo test may not open it).
 #[test]
-fn ac12_the_help_and_the_card_document_name_the_finish_command() {
+fn ac12_the_help_names_the_finish_command() {
     let home = TempHome::new();
     let out = home
         .command(&["card", "finish", "--help"])
@@ -2086,27 +2116,6 @@ fn ac12_the_help_and_the_card_document_name_the_finish_command() {
     assert!(
         text.contains("open_criteria") && text.contains("Writes the ledger"),
         "the help says it writes the ledger and what a landing-only call answers: {text}"
-    );
-
-    let doc = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/design-review/appendix/operations/card.md"
-    ))
-    .unwrap();
-    let missing: Vec<&str> = [
-        "card finish",
-        "already_landed",
-        "--evidence-report",
-        "--evidence-note",
-        "--generation",
-        "open_criteria",
-    ]
-    .into_iter()
-    .filter(|word| !doc.contains(word))
-    .collect();
-    assert!(
-        missing.is_empty(),
-        "the card operations document lacks: {missing:?}"
     );
 }
 
@@ -3250,7 +3259,7 @@ fn partial_landing_finish_names_the_criteria_a_passing_audit_note_covers() {
         "report",
         "audit-pass",
         &format!(
-            "AUDIT {card} (scope) head {} base {} — verdict: PASS\n\n기준 1~2 가 원장에서 met 이에요\n",
+            "AUDIT {card} (scope) head {} base {} — verdict: PASS\n\n기준 1~2 가 레저에서 met 이에요\n",
             w.head, w.tip
         ),
     );
@@ -3308,4 +3317,284 @@ fn partial_landing_finish_names_the_criteria_a_passing_audit_note_covers() {
     ));
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(got["met_candidates"], json!([]), "{got}");
+}
+
+// ---- a repository-changing card that ended with no commit closes on its pass verdict ---------
+
+/// A `task` card with no landing to prove (no commit of its own, so no `--head` is given)
+/// closes on `--evidence-note` when the ledger holds a pass verdict of the card in the narrow
+/// shape the note close serves — the audited range had no commits (head equals base) and the
+/// audited head is inside the integration branch: done, `via` note, no head, and the landing
+/// event of a report close. The newer verdict this test writes is the one the close reads.
+#[test]
+fn a_task_card_with_a_pass_verdict_closes_on_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // The audited range with no commits, its head on the integration branch.
+    w.verdict(1, S_V, &w.head, &w.head, "pass");
+    let verdicts =
+        w.count("SELECT count(*) FROM event WHERE card_id = 1 AND kind = 'card.verdict'");
+    assert!(verdicts > 0, "the fixture recorded a pass verdict");
+    w.note(&card, "report", "findings", "the findings");
+
+    let got = result(&w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    ));
+    assert_eq!(got["action"], json!("finish"), "{got}");
+    assert_eq!(got["state"], json!("done"), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["via"], json!("note"), "{got}");
+    assert_eq!(got["head"], Value::Null, "{got}");
+    assert_eq!(got["tip"], Value::Null, "{got}");
+    assert_eq!(got["report"], Value::Null, "{got}");
+    assert_eq!(got["note"], json!("findings"), "{got}");
+    assert_eq!(got["events"], json!(2), "{got}");
+    let newest = w.newest_events(2);
+    assert_eq!(newest[0].0, "card.finish", "{newest:?}");
+    assert_eq!(newest[1].0, "card.landed", "{newest:?}");
+    assert_eq!(newest[1].1["no_code"], json!(true), "{newest:?}");
+    assert_eq!(newest[1].1["note"], json!("findings"), "{newest:?}");
+    assert!(
+        newest[1].1["head"].is_null(),
+        "the landing event of a note close names no head: {newest:?}"
+    );
+    assert_eq!(
+        w.text("SELECT state FROM card WHERE card_id = 1")
+            .as_deref(),
+        Some("done")
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM reservation WHERE card_id = 1 AND status = 'held'"),
+        0
+    );
+}
+
+/// A `task` card with no verdict event at all is refused by `--evidence-note` with today's
+/// message, byte for byte, and nothing is written.
+#[test]
+fn a_task_card_without_a_verdict_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    // The card `card_named` makes, minus the pass verdict: added and readied by hand.
+    let added = result(&w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "fixture card",
+            "--kind",
+            "task",
+            "--scope",
+            "apps/a/",
+            "--ac",
+            "one",
+        ],
+    ));
+    let card = added["name"].as_str().unwrap().to_string();
+    result(&w.card(None, &["ready", &card]));
+    assert_eq!(
+        w.count(&format!(
+            "SELECT count(*) FROM event WHERE card_id = {} AND kind = 'card.verdict'",
+            card.trim_start_matches("C-")
+        )),
+        0,
+        "the fixture recorded no verdict"
+    );
+    w.note(&card, "decision", "verdict", "a note, not a verdict event");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "verdict",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
+    assert_eq!(
+        message,
+        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
+         changes the repository and closes on a landing (--head); nothing was changed",
+        "the refusal is today's message, byte for byte"
+    );
+}
+
+/// A repository-changing card that already carries landing evidence (a recorded `card.landed`
+/// head) closes on that landing: `--evidence-note` refuses even with a pass verdict of the
+/// card, and nothing is written.
+#[test]
+fn a_card_with_a_recorded_landing_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    w.land(&card, &w.head, true);
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["recorded landing"], &before);
+    assert!(
+        message.contains("close it with --head"),
+        "the refusal names the landing route: {message}"
+    );
+}
+
+/// A pass verdict that its own reviewer superseded with a later FAIL is no pass: the note close
+/// refuses with the standing message, as it does with no verdict at all. The FAIL here has the
+/// narrow shape a qualifying PASS would have, so the newest-per-reviewer rule is what refuses.
+#[test]
+fn a_superseded_pass_verdict_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // The same reviewer's newer FAIL for this card: the newest verdict per reviewer decides.
+    w.verdict(1, S_V, &w.head, &w.head, "fail");
+
+    w.note(&card, "decision", "verdict", "a note, not a verdict event");
+    let before = w.dump();
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "verdict",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
+    assert_eq!(
+        message,
+        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
+         changes the repository and closes on a landing (--head); nothing was changed",
+        "a superseded PASS is no pass: the standing refusal stands"
+    );
+}
+
+/// The SPEC a card names must pass the `card done` judge on a note close, the same judge the
+/// landing path runs: a damaged SPEC refuses and nothing is written.
+#[test]
+fn a_card_with_a_spec_that_is_not_done_ready_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // A qualifying verdict, so the call reaches the SPEC gate: the audited range had no
+    // commits and its head is on the integration branch.
+    w.verdict(1, S_V, &w.head, &w.head, "pass");
+    let spec = w.draft_spec("note-spec-gate");
+    result(&w.card(None, &["spec", &card, &spec, "--by", "leader"]));
+    // The note close has no tip, so the judge reads the working tree: damage the checkout copy
+    // (the SPEC folder comes from the product's own constant, so no folder name is spelled).
+    let path = w.project.join(SPECS_DIR).join(&spec).join("spec.md");
+    fs::write(&path, "not a SPEC: no front matter, no requirements\n").unwrap();
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["error(s)"], &before);
+    assert!(
+        message.contains(&format!("its SPEC {spec}")),
+        "the refusal names the card's SPEC: {message}"
+    );
+}
+
+/// The calling session's own pass verdict closes nothing: the finish caller holds the card, so
+/// its verdict is refused with its own message. The verdict has the narrow shape a close reads
+/// (an audited range with no commits, its head on the integration branch).
+#[test]
+fn the_calling_sessions_own_pass_verdict_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // A verdict by the session that will run the finish, newer than the fixture's.
+    w.verdict(1, S_L, &w.head, &w.head, "pass");
+
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["calling session"], &before);
+    assert!(
+        message.contains(S_L),
+        "the refusal names the self verdict's reviewer: {message}"
+    );
+}
+
+/// A pass verdict that audited a range WITH commits (its base differs from its head) is not
+/// the shape the note close serves: `--evidence-note` is refused with the standing message,
+/// byte for byte, and nothing is written.
+#[test]
+fn a_pass_verdict_of_a_range_with_commits_is_refused_by_an_evidence_note() {
+    let w = World::new();
+    let card = w.card_named("task", "apps/a/", &["one"]);
+    // The verdict `card_named` recorded audits head with its parent as base: a range with one
+    // commit, not the empty range the note close serves.
+    let verdicts =
+        w.count("SELECT count(*) FROM event WHERE card_id = 1 AND kind = 'card.verdict'");
+    assert!(verdicts > 0, "the fixture recorded a pass verdict");
+    w.note(&card, "report", "findings", "the findings");
+    let before = w.dump();
+
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
+    assert_eq!(
+        message,
+        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
+         changes the repository and closes on a landing (--head); nothing was changed",
+        "a range with commits keeps the standing refusal"
+    );
 }

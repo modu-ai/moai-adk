@@ -32,8 +32,20 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Files the heuristic flags that only walk temporary directories or named files.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "tests/launcher_auto_init.rs",
+        "reads the repository's own .gitignore as a text pin for the generated rule (one named root file); the checked-in tree is never walked",
+    ),
+    (
+        "src/bundle/verify.rs",
+        "a unit test lists the one named folder of SPEC documents and reads each spec.md to compare two readers of its verify lines; it scans no rule of the repository",
+    ),
+    (
         "tests/agents_flat_ownership.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named skills/moai package files and no other checked-in tree",
+    ),
+    (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        "the merge-state fixtures run git inside their own temporary repositories; the checked-in tree is never walked",
     ),
     ("tests/atlas_query_cli.rs", "walks the TempDir tree it built from named atlas fixtures"),
     (
@@ -53,7 +65,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/codex_home_update_removed.rs",
         "read_dir of temporary homes (before/after trees of the Codex and OMP folders) and of src/update, whose files the `reads-src` scan names",
     ),
-    ("tests/card/decision_append_cli.rs", "read_dir of a TempDir docs folder"),
     (
         "tests/e2e_host_fixture.rs",
         "clones into a temp dir, then checks named route and workflow files",
@@ -77,12 +88,8 @@ const EXEMPT: &[(&str, &str)] = &[
         "read_dir of the temporary world it built (before/after trees); reads the named src/hook_bash_boundary.rs",
     ),
     (
-        "tests/install_script_test.py",
-        "os.walk of the test's temporary HOME and link folders; runs the named install/install.sh and install.ps1",
-    ),
-    (
-        "tests/launcher_settings_receipt.rs",
-        "read_dir of the temp home's receipts folder; reads the named operations document models_revert.md",
+        "tests/install_script_cli.rs",
+        "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
     ),
     (
         "tests/local_check_test.py",
@@ -114,7 +121,15 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/update_route.rs",
         "walks its TempDir project; reads the named update.md and routes.json",
     ),
+    (
+        "tests/update_cli.rs",
+        "read_dir copies the named skills/moai and agents folders into a temporary version folder and lists the temporary home it built; reads no other checked-in tree",
+    ),
     ("tests/worktree_report.rs", "read_dir of temporary worktrees"),
+    (
+        "tests/build_commit_cli.rs",
+        "read_dir of temporary homes' installation folders; CARGO_MANIFEST_DIR names only the workflows the reads-workflow-ci-steps scan covers and the skills/moai it spells is written into its temporary home",
+    ),
 ];
 
 /// What marks a Rust file as walking the tree: it names the repository root and uses one of these.
@@ -685,6 +700,11 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 /// `.moai/specs` folder. A fixture name left in a scope only adds a run (D-2).
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
+        "tests/launcher_auto_init.rs",
+        &[".moai-cli/project.yaml", ".moai/project.yaml", "CLAUDE.md"],
+        "opens the generated files of the temporary project it builds",
+    ),
+    (
         "tests/atlas_query_cli.rs",
         &["src/lib.rs"],
         "writes src/lib.rs into the temporary project (`write(root, ..)`) and names it in the query",
@@ -710,44 +730,41 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "src/main.rs is an argument of `overlap(..)`, a path text compared with another, never opened",
     ),
     (
-        "tests/bundle_body_cli.rs",
-        &[".moai/specs"],
-        "`put(..)` writes `.moai/specs/<id>/spec.md` into the fixture repository it builds",
-    ),
-    (
-        "tests/bundle_build_cli.rs",
-        &[".moai/specs"],
-        "`put(..)` writes `.moai/specs/<id>/spec.md` into the fixture repository it builds",
-    ),
-    (
-        "tests/bundle_verify_cli.rs",
-        &[".moai/specs"],
-        "`put(..)` and `fs::write` put `.moai/specs/<id>/spec.md` into the fixture worktree it builds",
-    ),
-    (
-        "tests/card/card_finish_cli.rs",
-        &[".moai/specs"],
-        "joins `.moai/specs` onto the temporary project it builds",
-    ),
-    (
-        "tests/card/card_line_lease_cli.rs",
-        &["src/lib.rs"],
-        "a path leased in its temporary ledger, never opened",
-    ),
-    (
         "tests/card/release_branch_version.rs",
         &["HEADVER"],
         "writes `HEADVER` into the temporary repository it builds and plans a release there",
     ),
     (
-        "tests/check_affected_modes_cli.rs",
-        &["README.md"],
-        "`put(p, \"README.md\", ..)` into the fixture repository it builds",
+        "tests/check_affected_selection.rs",
+        &["skills/moai/SKILL.md"],
+        "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds",
+    ),
+    (
+        "tests/claude_code_cli.rs",
+        &[".moai-cli/project.yaml"],
+        "writes the profile into the temporary project it builds for language-setup",
     ),
     (
         "tests/code_atlas_reference.rs",
         &["src/lib.rs"],
         "`fs::write` into the temporary project it builds",
+    ),
+    (
+        "tests/docs_scans.rs",
+        &[
+            "CODE_OF_CONDUCT.md",
+            "CONTRIBUTING.md",
+            "Cargo.toml",
+            "HEADVER",
+            "LICENSE",
+            "README.ko.md",
+            "README.md",
+            "SECURITY.md",
+            "SUPPORT.md",
+            "src/lib.rs",
+            "src/main.rs",
+        ],
+        "the ported oss-docs hygiene checks: the tracked public files are the subject of the scan itself, and src/main.rs, src/lib.rs, Cargo.toml and HEADVER are read to state the `--version` line the documents must quote",
     ),
     (
         "tests/freshness_fixture.rs",
@@ -779,9 +796,19 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "names of files in the temporary projects it builds; its one read of the checkout is the source scan, covered by the reads-gitignore-block-cli scan",
     ),
     (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        &["src/profile.rs"],
+        "reads the src/profile.rs fixture of the temporary project it builds",
+    ),
+    (
         "tests/home_write_cli.rs",
         &["HEADVER", ".github/moai/labels.yml", "src/worktree.rs"],
         "HEADVER and the labels file are written into temporary projects; src/worktree.rs is a write-scope text in a record handed to `worktree-plan`, never opened",
+    ),
+    (
+        "tests/install_script_cli.rs",
+        &["install/install.ps1", "install/install.sh", "tools"],
+        "the installers under test: run under /bin/sh on a temporary HOME and read as text for the HeadVer wording pins; `tools` is the --install-dir inside its temporary HOME (the `sh` literal is the shellcheck language argument, not an interpreter run)",
     ),
     (
         "tests/ops_table_gen_cli.rs",
@@ -800,8 +827,15 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     ),
     (
         "tests/repo_scans_table.rs",
-        &[".moai/specs", "HEADVER"],
-        "a name in the fixture tests of this file, and in the exemption row of the release test",
+        &[
+            ".moai/specs",
+            "CODE_OF_CONDUCT.md",
+            "CONTRIBUTING.md",
+            "HEADVER",
+            "SECURITY.md",
+            "SUPPORT.md",
+        ],
+        "a name in the fixture tests of this file, in the exemption row of the release test, and the public-file names the docs_scans exemption row spells (this file never opens them)",
     ),
     (
         "tests/review_check_cli.rs",
@@ -829,9 +863,19 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "README.md is written into the specs folder of its temporary project; `.moai/specs` is joined onto that project",
     ),
     (
+        "tests/statusline_wrapper_cli.rs",
+        &["tools/claude-statusline.sh"],
+        "the wrapper under test: executed through its shebang and read as text for the static-form pins (one `command -v`, no sourcing, no temporary file)",
+    ),
+    (
         "tests/update_route.rs",
         &[".moai/specs"],
         "writes `.moai/specs/SPEC-1/spec.md` under its temporary root",
+    ),
+    (
+        "tests/update_cli.rs",
+        &["skills/moai"],
+        "copies the named skills/moai package and the agents folder beside it into the temporary version folder it builds (the release layout its update runs read); the checked-in package is never opened",
     ),
     (
         "tests/worktree_cli.rs",
@@ -842,6 +886,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/worktree_place_cli.rs",
         &[".gitignore", "README.md"],
         "both are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+    ),
+    (
+        "tests/build_commit_cli.rs",
+        &["skills/moai"],
+        "writes the named skills/moai package into its temporary home (the world fixture); the checked-in package is never opened",
     ),
 ];
 

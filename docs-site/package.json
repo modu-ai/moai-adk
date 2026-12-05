@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.2",
-    "astro": "7.4.13"
+    "astro": "7.4.13",
+    "pele": "1.13.0"
   },
   "overrides": {
     "pagefind": "1.6.0"

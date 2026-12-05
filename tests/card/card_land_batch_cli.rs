@@ -79,6 +79,31 @@ fn put_on(project: &Path, parent: &str, path: &str, content: &str, message: &str
     )
 }
 
+/// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
+/// that has the branch checked out); no ref moves.
+fn take_off(project: &Path, parent: &str, path: &str, message: &str) -> String {
+    let index = project.join(".git/put-on-index");
+    let with_index = |args: &[&str]| -> String {
+        let out = common::git::command()
+            .arg("-C")
+            .arg(project)
+            .args(args)
+            .env("GIT_INDEX_FILE", &index)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    with_index(&["read-tree", parent]);
+    with_index(&["update-index", "--force-remove", path]);
+    let tree = with_index(&["write-tree"]);
+    fs::remove_file(&index).unwrap();
+    git(
+        project,
+        &["commit-tree", &tree, "-p", parent, "-m", message],
+    )
+}
+
 fn git_executable() -> PathBuf {
     let path = std::env::var_os("PATH").expect("PATH");
     std::env::split_paths(&path)
@@ -2087,4 +2112,35 @@ mod floor_bases {
             assert_eq!(file_on_integ(&w, FLOOR), "t", "names_t1={names_t1}");
         }
     }
+}
+
+/// C-741's defect, through the batch path: every head lands through `card land`, and the head
+/// here untracks `a.txt` while the project folder has the integration branch checked out. The
+/// follow must leave the file on disk instead of deleting it.
+#[test]
+fn batch_landing_of_an_untracking_head_keeps_the_files_on_disk() {
+    let w = World::new();
+    // The integration branch checked out in the project folder, the shape of the real primary.
+    git(&w.project, &["checkout", "-q", "integ"]);
+    // The batch wants two to four pairs: one head untracks a.txt, the other is an ordinary lane
+    // commit that adds a note.
+    let untrack = w.review_card("apps/0/");
+    let head_off = take_off(&w.project, &w.c0, "a.txt", &signed("the lane change", S_A));
+    w.pass(&untrack, &head_off);
+    let other = w.review_card("apps/1/");
+    let head_on = w.lane("notes/1.md", "ok\n");
+    w.pass(&other, &head_on);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[
+            (untrack.as_str(), head_off.as_str()),
+            (other.as_str(), head_on.as_str()),
+        ],
+        &check,
+    ));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let on_disk = fs::read(w.project.join("a.txt")).unwrap();
+    assert_eq!(on_disk, b"a\n", "the untracked file must stay on disk");
+    assert_eq!(w.state(&untrack), "done", "{r}");
+    assert_eq!(w.state(&other), "done", "{r}");
 }

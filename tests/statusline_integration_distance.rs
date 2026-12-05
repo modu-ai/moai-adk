@@ -149,9 +149,10 @@ fn first_line(out: &str) -> &str {
 }
 
 /// What the first line of the session is: the integration branch with the first seven characters
-/// of its local ref (`git rev-parse --short=7`, or `n/a` when the ref is gone), then the
-/// checked-out branch — and no `🧭` item, no `↑` or `↓` and no `+N`, however far the branch is
-/// from the integration branch (SPEC-20261123-statusline-order-bars REQ-9 and REQ-11).
+/// of its local ref (`git rev-parse --short=7`, or `n/a` when the ref is gone) — and no `🧭`
+/// item, no `↑` or `↓` and no `+N`, however far the branch is from the integration branch
+/// (SPEC-20261123-statusline-order-bars REQ-9 and REQ-11). C-727: the renders run in the main
+/// checkout, so the checked-out branch grows no item of its own.
 fn assert_first_line(f: &Fixture, out: &str, tip: Option<&str>, checked_out: &str) {
     let tip = match tip {
         Some(branch) => common::git::git(
@@ -160,12 +161,13 @@ fn assert_first_line(f: &Fixture, out: &str, tip: Option<&str>, checked_out: &st
         ),
         None => "n/a".to_string(),
     };
+    let _ = checked_out;
     assert_eq!(
         first_line(out),
-        format!("🧠 Opus | 🅱️ {INTEGRATION}(🏷️ {tip}) | 🌳 {checked_out}"),
+        format!("🧠 Opus | 🅱️ {INTEGRATION}(🏷️ {tip})"),
         "{out}"
     );
-    for mark in ["🧭", "↑", "↓", "+"] {
+    for mark in ["🧭", "↑", "↓", "+", "🌳"] {
         assert!(
             !first_line(out).contains(mark),
             "{mark} on the first line: {out}"
@@ -269,7 +271,7 @@ fn a_file_named_like_the_range_does_not_stop_the_count_call() {
     fs::write(f.project.join(range), "").unwrap();
     let out = f.render_as(Some("s-range-file"));
     let line = first_line(&out);
-    assert!(line.contains(") ↑1 ↓2 | 🌳 lane +1"), "{out}");
+    assert!(line.contains(") ↑1 ↓2 +1"), "{out}");
     let counts = f
         .cached_counts("s-range-file")
         .expect("the count call answered, so the render wrote its cache record");

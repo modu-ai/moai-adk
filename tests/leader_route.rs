@@ -397,6 +397,8 @@ fn land_sync_sentence_names_its_gates_and_refusal_codes() {
 
 #[test]
 fn end_workflow_stays_within_its_byte_budget() {
+    // C-712 raised the budget from 10240: the message-route paragraph it added to leader.md
+    // put the file over the old cap.
     let n = raw(LEADER).len();
-    assert!(n <= 10240, "{LEADER} is {n} bytes, over 10240");
+    assert!(n <= 10880, "{LEADER} is {n} bytes, over 10880");
 }

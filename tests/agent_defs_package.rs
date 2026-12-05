@@ -270,12 +270,16 @@ fn every_role_renders_for_every_host_deterministically() {
     }
 }
 
-/// #3096 S7: a rendered agent file names no model and no effort. In the one run per product
-/// measured on 2026-11-16 (`docs/agent-model-effort-inheritance.md`) a child of such a file
-/// showed its parent's model and effort. This test pins the files; it does not prove the host.
-/// The Claude Code and OMP frontmatter is read line by line (#3110 audit 6905677737 B2).
+/// #3096 S7: a rendered agent file names no model and no effort — amended 2026-12-04
+/// (SPEC-20261204-research-model-effort) for moai-research alone: its Claude Code definition
+/// carries `model: haiku` with `effort: medium`, written together so the effort applies on the
+/// other model (`docs/agent-model-effort-inheritance.md`). The other four base agents keep the
+/// rule: no model and no effort key. In the one run per product measured on 2026-11-16 (same
+/// document) a child of such a file showed its parent's model and effort. This test pins the
+/// files; it does not prove the host. The Claude Code and OMP frontmatter is read line by line
+/// (#3110 audit 6905677737 B2).
 #[test]
-fn rendered_agent_files_name_no_model_and_no_effort() {
+fn rendered_agent_files_name_model_and_effort_on_research_only() {
     const KEYS_CLAUDE_OMP: [&str; 5] = [
         "name",
         "description",
@@ -283,11 +287,15 @@ fn rendered_agent_files_name_no_model_and_no_effort() {
         "isolation",
         "tools",
     ];
+    // The claude frontmatter of moai-research, in render order.
+    const KEYS_RESEARCH_CLAUDE: [&str; 5] =
+        ["name", "description", "model", "effort", "disallowedTools"];
     let defs = package_agents(&agents(), &package()).unwrap();
     assert!(!defs.is_empty());
     for d in &defs {
         for host in RENDERED_HOSTS {
-            let text = render(d, host).unwrap().text;
+            let rendered = render(d, host).unwrap();
+            let text = rendered.text.as_str();
             let keys: Vec<String> = text
                 .lines()
                 .skip(1)
@@ -300,11 +308,59 @@ fn rendered_agent_files_name_no_model_and_no_effort() {
                 })
                 .collect();
             assert!(!keys.is_empty(), "{} {host}", d.name);
-            for k in &keys {
+            if d.name == "moai-research" && host == "claude" {
+                assert_eq!(
+                    keys, KEYS_RESEARCH_CLAUDE,
+                    "{host}: the research frontmatter keys, in render order"
+                );
+                let line = |k: &str| {
+                    text.lines()
+                        .find(|l| l.starts_with(&format!("{k}: ")))
+                        .unwrap_or_else(|| panic!("research {host}: no {k} line"))
+                        .to_string()
+                };
+                assert_eq!(line("model"), "model: haiku", "{host}");
+                assert_eq!(line("effort"), "effort: medium", "{host}");
+            } else {
+                for k in &keys {
+                    assert!(
+                        KEYS_CLAUDE_OMP.contains(&k.as_str()),
+                        "{} {host}: key {k:?}",
+                        d.name
+                    );
+                }
                 assert!(
-                    KEYS_CLAUDE_OMP.contains(&k.as_str()),
-                    "{} {host}: key {k:?}",
+                    !keys.contains(&"model".to_string()),
+                    "{} {host}: a model key",
                     d.name
+                );
+                assert!(
+                    !keys.contains(&"effort".to_string()),
+                    "{} {host}: an effort key",
+                    d.name
+                );
+                // The render names a source field the host cannot express; a definition that
+                // carries neither key names neither.
+                if d.model.is_none() && d.effort.is_none() {
+                    for n in &rendered.not_supported {
+                        assert!(
+                            !(n.contains("model") || n.contains("effort")),
+                            "{} {host}: not_supported names model or effort: {n:?}",
+                            d.name
+                        );
+                    }
+                }
+            }
+            // OMP has no field for the two keys: its file carries none and the render names
+            // them as not supported.
+            if d.name == "moai-research" && host == "omp" {
+                assert!(
+                    rendered
+                        .not_supported
+                        .iter()
+                        .any(|n| n.contains("model") && n.contains("effort")),
+                    "research omp: not_supported names model and effort: {:?}",
+                    rendered.not_supported
                 );
             }
         }

@@ -695,7 +695,9 @@ fn the_preview_shows_routing_appends_and_blocked_style_targets() {
         flat_text.contains("blocked: is a symlink; refusing"),
         "{text}"
     );
-    assert!(text.contains("Nothing left to apply"), "{text}");
+    // SPEC-20261203-update-screen-cleanup D-4: the closing wording says nothing was applied
+    // and counts the open rows, where the old wording said nothing was left to apply.
+    assert!(text.contains("Nothing was applied in this run"), "{text}");
     let name = path.rsplit('/').next().unwrap();
     assert!(flat_text.contains(name), "{text}");
 }
@@ -867,7 +869,9 @@ fn routing_preview(default_action: &str, with_profile: bool) -> Value {
     v
 }
 
-/// The routing line of a preview (wide enough not to wrap) and the marks before its first file name.
+/// The routing line of a preview (wide enough not to wrap) and its mark. The mark is the line's
+/// first token: SPEC-20261203-update-screen-cleanup names conflict rows by the file's path, so
+/// the text before the file name is no longer the mark alone.
 fn routing_line(p: &Value, lang: Lang) -> (String, String) {
     let q = question(p, &view(lang, Look::Ascii, 400, None)).replace('\u{a0}', " ");
     let line = q
@@ -875,23 +879,35 @@ fn routing_line(p: &Value, lang: Lang) -> (String, String) {
         .find(|l| l.contains("moai.md"))
         .unwrap_or_else(|| panic!("no routing line: {q}"))
         .to_string();
-    let mark = line.split("moai.md").next().unwrap().to_string();
+    let mark = line
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string();
     (line, mark)
 }
 
-/// SPEC-20261127-update-linked-profile-display AC-1 (REQ-1, REQ-2): a profile's `linked` routing
-/// row is the default row's entry with a note, so one file is not two; when the default row is a
-/// conflict the profile row shows the default row's mark and word and no note.
+/// SPEC-20261127-update-linked-profile-display AC-1 (REQ-1, REQ-2), the conflict case revised by
+/// SPEC-20261203-update-screen-cleanup (D-2): a profile's `linked` routing row is the default
+/// row's entry with a note while that row is `Ok`; when the default row is a conflict the
+/// profile row folds into the one conflict row and no note is shown.
 #[test]
 fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
-    for (lang, up_to_date, note, conflict) in [
+    for (lang, up_to_date, note, conflict, hint) in [
         (
             Lang::En,
             "up to date",
             "(this folder is read through a link)",
             "conflict",
+            "to resolve, compare yours with the new file and keep one",
         ),
-        (Lang::Ko, "최신", "(이 프로필은 링크로 읽어요)", "충돌"),
+        (
+            Lang::Ko,
+            "최신",
+            "(이 프로필은 링크로 읽어요)",
+            "충돌",
+            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요",
+        ),
     ] {
         let (alone, alone_mark) = routing_line(&routing_preview("unchanged", false), lang);
         let (line, mark) = routing_line(&routing_preview("unchanged", true), lang);
@@ -905,15 +921,21 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
             "{lang:?}: the mark stays Ok: {line} / {alone}"
         );
 
+        // SPEC-20261202-update-install-inspect-output: a conflict part is one per real file and
+        // names the file's home-folded path and the way out; the linked row adds no part of its
+        // own when its default row is not Ok.
         let (alone, alone_mark) = routing_line(&routing_preview("conflict", false), lang);
         let (line, mark) = routing_line(&routing_preview("conflict", true), lang);
         assert!(!line.contains(note), "{lang:?}: {line}");
         assert!(
-            line.contains(&format!("moai.md {conflict}")),
+            line.contains(&format!("~/.claude/rules/moai.md {conflict}: {hint}")),
             "{lang:?}: {line}"
         );
         assert_eq!(mark, alone_mark, "{lang:?}: {line} / {alone}");
-        assert_eq!(line.matches("moai.md").count(), 2, "{lang:?}: {line}");
+        // SPEC-20261203-update-screen-cleanup D-2: a default file in conflict is named on one
+        // row; the linked profile folds into it instead of repeating the conflict per profile.
+        assert_eq!(line.matches("moai.md").count(), 1, "{lang:?}: {line}");
+        assert!(!line.contains("/home/u"), "{lang:?}: {line}");
     }
 }
 
@@ -939,7 +961,12 @@ fn a_not_linked_profile_row_shows_its_reason_as_a_warning() {
     ] {
         let (_, warn_mark) = routing_line(&routing_preview("conflict", false), lang);
         for (detail, shown) in [
-            (serde_json::json!(reason), reason),
+            // The detail's JSON value keeps the raw paths; the screen shows them folded
+            // (SPEC-20261202-update-install-inspect-output REQ-4).
+            (
+                serde_json::json!(reason),
+                "moai keeps the one copy in ~/.claude; it writes none here. link ~/.orca/rules to ~/.claude/rules",
+            ),
             (serde_json::Value::Null, plain),
             (serde_json::json!(""), plain),
         ] {
@@ -954,7 +981,14 @@ fn a_not_linked_profile_row_shows_its_reason_as_a_warning() {
                 "{lang:?}: {line}"
             );
             assert!(!line.contains(skipped), "{lang:?}: {line}");
-            assert_eq!(mark, warn_mark, "{lang:?}: the row is a warning: {line}");
+            // The mark symbol is the first token of the prefix; since
+            // SPEC-20261202-update-install-inspect-output a conflict part starts with its word
+            // and folded path, so the conflict line's prefix is no longer the bare mark.
+            assert_eq!(
+                mark.trim_start().split(' ').next(),
+                warn_mark.trim_start().split(' ').next(),
+                "{lang:?}: the row is a warning: {line}"
+            );
         }
     }
 }
@@ -1030,6 +1064,345 @@ fn the_applied_screen_shows_a_blocked_agents_host_as_partial() {
         assert!(
             text.lines().any(|l| l.contains(reason)),
             "the reason is on the agents row: {text}"
+        );
+    }
+}
+
+/// SPEC-20261203-update-screen-cleanup AC-2 (REQ-2, REQ-3, D-2, D-3): a default file in
+/// conflict is named on one row, however many profiles read it through a link, and a file held
+/// from the run behind a linked profile shows the held state on its row, never the linked mark
+/// or a plain skipped word.
+///
+/// @cc:later: EXPECTED_RED on the base, which names the conflict once per profile; the green
+/// step also updates `a_linked_profile_routing_row_is_the_default_entry_with_a_note`, which
+/// pins that older conflict-naming.
+#[test]
+fn the_screen_shows_a_conflict_once_and_a_held_file_not_as_linked() {
+    for (lang, conflict, held, skipped, note, linked_word) in [
+        (
+            Lang::En,
+            "conflict",
+            "held",
+            "skipped",
+            "(this folder is read through a link)",
+            "linked",
+        ),
+        (
+            Lang::Ko,
+            "충돌",
+            "보류",
+            "건너뜀",
+            "(이 프로필은 링크로 읽어요)",
+            "링크로 이어짐",
+        ),
+    ] {
+        // REQ-2: two profiles linked to the same default file in conflict — the conflict is
+        // named once, on the default file's row, none repeating it per profile.
+        let mut two = routing_preview("conflict", true);
+        two["routing"]["hosts"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "host": "claude", "config_dir": "/home/u/.codex",
+                "file": "/home/u/.codex/rules/moai.md", "preflight": "ok",
+                "blocked_reason": null,
+                "section": {"path": ROUTING_FILE, "action": "linked",
+                    "detail": "reached through a link"},
+                "flow": null
+            }));
+        let (line, _) = routing_line(&two, lang);
+        assert_eq!(
+            line.matches(&format!("moai.md {conflict}")).count(),
+            1,
+            "{lang:?}: the conflict is named once: {line}"
+        );
+
+        // REQ-3: a held file behind a linked profile shows the held state, not the linked mark
+        // and not a plain skipped word.
+        let (line, _) = routing_line(&routing_preview("held", true), lang);
+        assert!(
+            line.contains(&format!("moai.md {held}")),
+            "{lang:?}: the held state is named: {line}"
+        );
+        assert!(!line.contains(skipped), "{lang:?}: {line}");
+        assert!(
+            !line.contains(note) && !line.contains(linked_word),
+            "{lang:?}: the row shows the held state, not the linked one: {line}"
+        );
+    }
+}
+
+/// SPEC-20261203-update-screen-cleanup AC-3 (REQ-4, D-5): a routing conflict row and an agents
+/// conflict row name the conflicting file's path and the next action that resolves it, not
+/// only the conflict word.
+///
+/// @cc:later: EXPECTED_RED on the base, whose routing row carries only the mark word and whose
+/// agents row counts the conflicts without naming a file.
+#[test]
+fn the_conflict_rows_name_the_file_and_the_next_step() {
+    let mut p = fixture("preview-latest");
+    p["routing"]["hosts"] = serde_json::json!([{
+        "host": "claude", "config_dir": "/home/u/.claude",
+        "file": ROUTING_FILE, "preflight": "ok", "blocked_reason": null,
+        "section": {"path": ROUTING_FILE, "action": "conflict", "detail": null},
+        "flow": null
+    }]);
+    p["agents"]["hosts"] = serde_json::json!([{
+        "host": "claude", "preflight": "ok", "blocked_reason": null,
+        "files": [
+            {"file": "moai-update.md", "action": "conflict"},
+            {"file": "moai-audit.md", "action": "unchanged"},
+        ]
+    }]);
+    for (lang, conflict, resolve) in [
+        (Lang::En, "conflict", "resolve"),
+        (Lang::Ko, "충돌", "해결"),
+    ] {
+        let q = question(&p, &view(lang, Look::Ascii, 400, None)).replace('\u{a0}', " ");
+        let routing = q
+            .lines()
+            .find(|l| l.contains("moai.md") && l.contains(conflict))
+            .unwrap_or_else(|| panic!("{lang:?}: no routing conflict row: {q}"));
+        assert!(
+            routing.contains("rules/moai.md"),
+            "{lang:?}: the routing row names the file's path: {routing}"
+        );
+        assert!(
+            routing.contains(resolve),
+            "{lang:?}: the routing row names a next action: {routing}"
+        );
+        let agents = q
+            .lines()
+            .find(|l| l.contains("moai-update.md") && l.contains(conflict))
+            .unwrap_or_else(|| panic!("{lang:?}: the agents conflict row names no file: {q}"));
+        assert!(
+            agents.contains(resolve),
+            "{lang:?}: the agents row names a next action: {q}"
+        );
+    }
+}
+
+/// SPEC-20261203-update-screen-cleanup AC-4 (REQ-5, REQ-9, D-4): with open rows the closing
+/// wording says nothing was applied this run, counts the rows that still need a person, and
+/// lists their file paths with a next action each, without an em dash; with no open rows it
+/// says everything is up to date, also without an em dash.
+///
+/// @cc:later: EXPECTED_RED on the base wording "Nothing left to apply — the rest is up to
+/// date", which counts nothing, names no path and carries an em dash.
+#[test]
+fn the_closing_wording_counts_open_rows_and_names_no_em_dash() {
+    let mut open = fixture("preview-latest");
+    open["routing"]["hosts"][0]["file"] = serde_json::json!(ROUTING_FILE);
+    open["routing"]["hosts"][0]["section"]["path"] = serde_json::json!(ROUTING_FILE);
+    open["routing"]["hosts"][0]["section"]["action"] = "conflict".into();
+    open["agents"]["hosts"][0]["files"][0] =
+        serde_json::json!({"file": "moai-update.md", "action": "conflict"});
+    for (lang, applied, count_phrase, resolve) in [
+        (
+            Lang::En,
+            "Nothing was applied in this run",
+            "2 rows need you",
+            "resolve",
+        ),
+        (
+            Lang::Ko,
+            "이번 실행에서 적용할 것은 없어요",
+            "2개는 직접 처리해야 해요",
+            "해결",
+        ),
+    ] {
+        let text = screen(&open, Asked::NotAsked, &view(lang, Look::Plain, 200, None));
+        let flat_text = flat(&text);
+        let wording = flat_text
+            .lines()
+            .find(|l| l.contains(applied))
+            .unwrap_or_else(|| panic!("{lang:?}: no closing wording about the run: {text}"));
+        assert!(!wording.contains('—'), "{lang:?}: {wording}");
+        assert!(
+            flat_text.contains(count_phrase),
+            "{lang:?}: the open rows are counted: {text}"
+        );
+        // The open rows are listed with their file paths and a next action each, and no such
+        // line carries an em dash.
+        for path in ["rules/moai.md", "moai-update.md"] {
+            let line = flat_text
+                .lines()
+                .find(|l| l.contains(path) && l.contains(resolve))
+                .unwrap_or_else(|| {
+                    panic!("{lang:?}: no closing line for {path} with a next action: {text}")
+                });
+            assert!(!line.contains('—'), "{lang:?}: {line}");
+        }
+        // REQ-9: no open rows — everything is up to date, without an em dash.
+        let text = screen(
+            &fixture("preview-latest"),
+            Asked::NotAsked,
+            &view(lang, Look::Plain, 200, None),
+        );
+        let word = if lang == Lang::Ko {
+            "모두 최신이에요"
+        } else {
+            "Everything is up to date"
+        };
+        let line = text
+            .lines()
+            .find(|l| l.contains(word))
+            .unwrap_or_else(|| panic!("{lang:?}: no up-to-date wording: {text}"));
+        assert!(!line.contains('—'), "{lang:?}: {line}");
+    }
+}
+
+/// SPEC-20261203-update-screen-cleanup AC-5 (REQ-7, REQ-8, D-1, D-6): the tidy row names the
+/// home scope the plan measures, and each report candidate's row names the project its file
+/// belongs to.
+///
+/// @cc:later: EXPECTED_RED on the base, whose tidy row counts without a scope and whose
+/// candidate rows name only the path under the folder.
+#[test]
+fn the_tidy_rows_name_the_home_scope_and_each_candidate_its_project() {
+    let mut v = fixture("preview-latest");
+    v["tidy"] = serde_json::json!({
+        "items": [
+            {"path": "reports/mo.ai.kr/2026-11-20.md", "action": "archive", "bytes": 1200},
+            {"path": "reports/modusaju.com/2026-11-21.md", "action": "archive", "bytes": 800},
+            {"path": "logs/old.log", "action": "keep", "bytes": 10},
+        ],
+        "digest": "sha256:0",
+        "confirm_with": "moai update --confirm-tidy sha256:0 --tidy-pick <path>",
+    });
+    for (lang, scope, project_word) in [
+        (Lang::En, "~/.moai (all projects)", "project"),
+        (Lang::Ko, "~/.moai (모든 프로젝트)", "프로젝트"),
+    ] {
+        let text = screen(&v, Asked::NotAsked, &view(lang, Look::Plain, 200, None));
+        // REQ-7: the tidy row names the scope the plan measures.
+        let archive_word = if lang == Lang::Ko {
+            "보관"
+        } else {
+            "to archive"
+        };
+        let tidy_row = text
+            .lines()
+            .find(|l| l.contains(archive_word))
+            .unwrap_or_else(|| panic!("{lang:?}: no tidy row: {text}"));
+        assert!(tidy_row.contains(scope), "{lang:?}: {tidy_row}");
+        // REQ-8: each report candidate's row names the project its file belongs to.
+        for project in ["mo.ai.kr", "modusaju.com"] {
+            let line = text
+                .lines()
+                .find(|l| l.contains(&format!("reports/{project}/")))
+                .unwrap_or_else(|| panic!("{lang:?}: no candidate row for {project}: {text}"));
+            assert!(
+                line.contains(&format!("{project_word} {project}")),
+                "{lang:?}: the candidate row names its project: {line}"
+            );
+        }
+    }
+}
+
+/// SPEC-20261204-update-progress-tidy AC-3 (REQ-5): the end screen shows the first few
+/// candidates, each with its project label and held marker, and one per-project totals line
+/// for the rest — never every candidate — and keeps the pick command. The kept items the
+/// preview summarizes per folder are no candidate rows; their total stays on the check row.
+///
+/// @cc:later: EXPECTED_RED on the base, which lists every candidate and totals nothing.
+#[test]
+fn the_candidate_screen_is_capped_with_per_project_totals() {
+    let mut v = fixture("preview-latest");
+    let mut items = Vec::new();
+    // Ten candidates of one project and two of another: the first eight are shown, the
+    // four covered by the totals line are two of `big` and two of `small`.
+    for i in 0..10 {
+        let mut item = serde_json::json!({
+            "path": format!("reports/big/2026-11-{i:02}.md"),
+            "action": "archive",
+            "bytes": 100 + i,
+            "project": "big",
+        });
+        if i == 3 {
+            item["held"] = serde_json::json!("recent_change");
+        }
+        items.push(item);
+    }
+    for i in 0..2 {
+        items.push(serde_json::json!({
+            "path": format!("reports/small/2026-11-{i:02}.md"),
+            "action": "archive",
+            "bytes": 10 + i,
+            "project": "small",
+        }));
+    }
+    // The kept items as the preview summarizes them per folder (REQ-5): three logs files,
+    // one row.
+    items.push(serde_json::json!({"action": "keep", "folder": "logs", "count": 3, "bytes": 30}));
+    v["tidy"] = serde_json::json!({
+        "items": items,
+        "digest": "sha256:0",
+        "confirm_with": "moai update --confirm-tidy sha256:0 --tidy-pick <path>",
+    });
+    for (lang, project_word, more, held, kept) in [
+        (
+            Lang::En,
+            "project",
+            "4 more",
+            "changed in the last 24 hours",
+            "3 kept",
+        ),
+        (Lang::Ko, "프로젝트", "외 4개", "24시간 안에 바뀜", "유지 3"),
+    ] {
+        let text = screen(&v, Asked::NotAsked, &view(lang, Look::Plain, 200, None));
+        // The first eight candidates are listed, with the project label and the held
+        // marker on their rows (REQ-8).
+        let shown = text.lines().filter(|l| l.contains("reports/big/")).count();
+        assert_eq!(
+            shown, 8,
+            "{lang:?}: only the first eight candidates:\n{text}"
+        );
+        let held_line = text
+            .lines()
+            .find(|l| l.contains("reports/big/2026-11-03.md"))
+            .unwrap_or_else(|| panic!("{lang:?}: no row for the held candidate:\n{text}"));
+        assert!(held_line.contains(held), "{lang:?}: {held_line}");
+        // The candidates past the cap are not listed; one line totals them per project,
+        // with counts and bytes.
+        assert!(
+            !text.contains("reports/small/"),
+            "{lang:?}: a candidate past the cap is listed:\n{text}"
+        );
+        assert!(
+            !text.contains("reports/big/2026-11-08.md")
+                && !text.contains("reports/big/2026-11-09.md"),
+            "{lang:?}: a ninth candidate is listed:\n{text}"
+        );
+        let totals = text
+            .lines()
+            .find(|l| l.contains(more))
+            .unwrap_or_else(|| panic!("{lang:?}: no totals line for the rest:\n{text}"));
+        for group in [
+            format!("{project_word} big 2"),
+            format!("{project_word} small 2"),
+        ] {
+            assert!(totals.contains(&group), "{lang:?}: `{group}` in {totals:?}");
+        }
+        assert!(
+            totals.contains("217 B") && totals.contains("21 B"),
+            "{lang:?}: {totals:?}"
+        );
+        // The pick command stays (REQ-5's failure clause).
+        assert!(
+            text.contains("moai update --confirm-tidy sha256:0 --tidy-pick <path>"),
+            "{lang:?}: no pick command:\n{text}"
+        );
+        // The check row counts every candidate (the held one on its own word) and the
+        // summarized kept total, and no row names the summary row itself as an item.
+        assert!(
+            text.contains("11 to archive") || text.contains("보관 11"),
+            "{lang:?}: {text}"
+        );
+        assert!(text.contains(kept), "{lang:?}: {text}");
+        assert!(
+            !text.contains("logs"),
+            "{lang:?}: a kept row is listed:\n{text}"
         );
     }
 }

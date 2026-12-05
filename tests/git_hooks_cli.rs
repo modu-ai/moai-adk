@@ -919,3 +919,121 @@ fn hook_text_pre_push_passes_a_delete_and_an_absent_moai() {
         "the pass-through says why: {stderr}"
     );
 }
+
+// --- SPEC-20261204-git-hooks-common-folder: the folder git actually reads ---------------------
+
+/// AC-1: in a linked worktree the plan names the hooks folder git actually reads — the common
+/// `.git/hooks` — nothing lands in the worktree's own `.git/worktrees/<name>/hooks`, the
+/// installed guard really fires from the common folder, and the revert removes the file again.
+#[test]
+fn lifecycle_a_linked_worktree_plans_the_common_hooks_folder_and_the_hook_fires() {
+    let (_dir, root) = make_repo();
+    // A linked worktree needs one commit; `NeXT` is the branch the guard record names.
+    common::git::git_ok(&root, &["commit", "--allow-empty", "-m", "init"]);
+    common::git::git_ok(&root, &["branch", "NeXT"]);
+    let linked = root.parent().expect("repo parent").join("linked-wt");
+    common::git::git_ok(
+        &root,
+        &["worktree", "add", "-b", "side", linked.to_str().unwrap()],
+    );
+    common::git::git_ok(&linked, &["checkout", "NeXT"]);
+
+    let plan = git_hooks::plan_with_guard(&linked, true).expect("plan");
+    let folder = plan["hooks_folder"]
+        .as_str()
+        .expect("hooks folder")
+        .to_string();
+    assert_eq!(
+        fs::canonicalize(&folder).expect("canonical folder"),
+        fs::canonicalize(hooks_dir(&root)).expect("canonical common"),
+        "the plan names the common hooks folder the linked worktree reads: {plan}"
+    );
+    let token = plan["confirm_token"].as_str().expect("token").to_string();
+    let receipt =
+        git_hooks::apply_with_guard(&linked, &token, "2026-12-04T00:00:00Z", true).expect("apply");
+    assert_eq!(
+        names(&receipt, "installed"),
+        vec!["reference-transaction".to_string()]
+    );
+    let common_hook = hooks_dir(&root).join(git_hooks::GUARD_HOOK);
+    assert!(
+        common_hook.exists(),
+        "the guard is installed in the common hooks folder git reads"
+    );
+    let wrong = root
+        .join(".git")
+        .join("worktrees")
+        .join("side")
+        .join("hooks")
+        .join(git_hooks::GUARD_HOOK);
+    assert!(
+        !wrong.exists(),
+        "nothing installs into a hooks folder git never reads: {}",
+        wrong.display()
+    );
+
+    // The guard fires through git in the linked worktree: the protection record names NeXT and
+    // a stub moai refuses, so the commit git wants to make must fail.
+    let common = root.join(".git");
+    fs::create_dir_all(common.join("moai")).expect("moai folder");
+    fs::write(
+        common.join("moai").join("integration-branch"),
+        "refs/heads/NeXT\n",
+    )
+    .expect("protection record");
+    let stub_dir = root.parent().expect("repo parent").join("stub-bin");
+    fs::create_dir_all(&stub_dir).expect("stub bin");
+    let stub = stub_dir.join("moai");
+    fs::write(
+        &stub,
+        "#!/bin/sh\ncat >/dev/null\necho stub-guard-refused >&2\nexit 1\n",
+    )
+    .expect("stub moai");
+    make_executable(&stub);
+    // The stub bin dir goes IN FRONT of the existing PATH: git itself must stay reachable.
+    let stub_path = format!(
+        "{}:{}",
+        stub_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = common::git::command()
+        .env("PATH", stub_path)
+        .current_dir(&linked)
+        .args(["commit", "--allow-empty", "-m", "try the guard"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run git commit");
+    assert!(
+        !out.status.success(),
+        "the guard hook fired from the common folder and refused the commit: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // The revert removes the installed file again (the delete path of the lifecycle, run here
+    // in this throwaway repository).
+    let stamp = receipt["stamp"].as_str().expect("stamp").to_string();
+    git_hooks::revert(&linked, &stamp).expect("revert");
+    assert!(
+        !common_hook.exists(),
+        "the revert removes the guard from the common hooks folder"
+    );
+}
+
+/// AC-2: a `core.hooksPath` that names another folder installs nothing and carries the reason
+/// `/moai project` step 9 prints.
+#[test]
+fn plan_a_core_hookspath_outside_dot_git_installs_nothing_with_the_step_nine_reason() {
+    let (_dir, root) = make_repo();
+    common::git::git_ok(&root, &["config", "core.hooksPath", ".githooks"]);
+    let plan = git_hooks::plan_with_guard(&root, true).expect("plan");
+    assert_eq!(
+        names(&plan, "install"),
+        Vec::<String>::new(),
+        "nothing installs while git reads hooks from another folder: {plan}"
+    );
+    let text = serde_json::to_string(&plan).expect("serialize");
+    assert!(
+        text.contains("git runs hooks from"),
+        "the reason names the folder git reads hooks from, as project step 9 prints it: {text}"
+    );
+}

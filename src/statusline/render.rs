@@ -143,7 +143,7 @@ struct Piece {
     glue: bool,
 }
 
-/// Pieces joined by one space (`⛔ 3 🙋 7` is two pieces, `📋 150 → 🔨 14` three), except a piece
+/// Pieces joined by one space (`⛔ 3 🙋 7` is two pieces, `📋 150 → 🚀 14` three), except a piece
 /// that is glued to the one before it.
 type Group = Vec<Piece>;
 
@@ -202,7 +202,7 @@ impl Renderer {
     /// SPEC-20261122-statusline-where: line 1 says who the session is and where it stands — the
     /// model with its effort, the repository with its forge counts, the worktree or the branch,
     /// the distance to the integration branch and the pull request ([`Renderer::info_line`]);
-    /// the second line is the two versions, the cards by stage and my card
+    /// the second line is the two versions and the cards by stage
     /// ([`Renderer::flow_line`], SPEC-20261123-statusline-order-bars); the last line is the limits
     /// ([`Renderer::limits_line`]). The cache segment is not in the layout. A line with nothing
     /// in it is left out, so the numbers above shift up by one for each empty line before it.
@@ -366,8 +366,9 @@ impl Renderer {
         if self.enabled("git_branch") {
             // REQ-9: the configured integration branch with the first seven characters of the
             // commit its local ref names — `n/a` when the ref cannot be read, never a guessed
-            // commit, and never the commit of `HEAD`. Without an integration branch there is no
-            // item.
+            // commit, and never the commit of `HEAD`. Without a configured integration branch
+            // the item carries the branch `HEAD` names with the dirty count and no distance
+            // (the user decision: the branch and the dirt stay, only the distance goes).
             if let Some(name) = s.integration.as_deref().filter(|n| !n.is_empty()) {
                 let mut text = width::icon_text("🅱️", name);
                 if step < 4 {
@@ -379,14 +380,35 @@ impl Renderer {
                     text.push_str(&format!("({})", width::icon_text("🏷️", tip)));
                 }
                 if let Some(git) = &s.git {
-                    text.push_str(&count('↑', git.ahead));
-                    text.push_str(&count('↓', git.behind));
+                    // In a linked worktree the marks show as before; in the main
+                    // checkout they show only when the upstream is known, and the equal
+                    // distance is a real zero the marks name.
+                    if s.worktree_linked || git.distance_known {
+                        text.push_str(&count('↑', git.ahead));
+                        text.push_str(&count('↓', git.behind));
+                        if !s.worktree_linked && git.ahead == 0 && git.behind == 0 {
+                            text.push_str(" ↑0 ↓0");
+                        }
+                    }
+                    // In the main checkout the dirty count rides the `🅱️` item; a linked
+                    // worktree keeps it on its `🌳` item below.
+                    if !s.worktree_linked {
+                        text.push_str(&count('+', git.changed));
+                    }
                 }
                 form.push(vec![piece(t.branch, text)]);
+            } else if !s.worktree_linked {
+                if let Some(git) = s.git.as_ref().filter(|g| !g.branch.is_empty()) {
+                    let mut text = width::icon_text("🅱️", &git.branch);
+                    text.push_str(&count('+', git.changed));
+                    form.push(vec![piece(t.branch, text)]);
+                }
             }
             // REQ-10: the branch the `HEAD` file names, never the name of the working folder; a
-            // detached or unreadable `HEAD` has none and no name is invented.
-            if self.enabled("worktree") {
+            // detached or unreadable `HEAD` has none and no name is invented. Only a
+            // linked worktree grows a `🌳` item — the main checkout's branch is the `🅱️`
+            // integration item above.
+            if self.enabled("worktree") && s.worktree_linked {
                 if let Some(git) = s.git.as_ref().filter(|g| !g.branch.is_empty()) {
                     let mut text = width::icon_text("🌳", &git.branch);
                     text.push_str(&count('+', git.changed));
@@ -516,7 +538,7 @@ impl Renderer {
 
     /// The second line (SPEC-20261123-statusline-order-bars REQ-1 and REQ-2): the Claude Code
     /// version, the MoAI version, then the cards of the project's local ledger by the stage of
-    /// their progress under the one `cards` option, then my card at the end. It is written in
+    /// their progress under the one `cards` option. It is written in
     /// the widest of its forms that fits the width budget; empty when there is nothing to show.
     /// Each number has its icon and one space after it ([`width::icon_text`]), so color is never
     /// the only signal.
@@ -552,17 +574,18 @@ impl Renderer {
     }
 
     /// The forms of the second line from the widest to the narrowest, never an empty one. The
-    /// widest form is the two versions, the flow and what stands beside it, then my card:
-    /// `🤖 <Claude Code version> | 🗿 <MoAI version> | 📋 <ready> → 🔨 <working> → 👀 <submitted>
-    /// → 🚀 <audited + landed> → ✅ <done today> | ⛔ <blocked> ⏸️ <paused> 🙋 <hold> | 🎯 C-<n>
-    /// <stage icon>` (the icons of [`icons`](super::icons), SPEC-20261124-card-flow-icons).
+    /// widest form is the two versions, the flow and what stands beside it:
+    /// `🤖 <Claude Code version> | 🗿 <MoAI version> | 📋 <ready> → 🚀 <working> → 👀 <submitted>
+    /// → ⏳ <audited + landed> → ✅ <done today> | ⛔ <blocked> ⏸️ <paused> 🙋 <hold>` (the icons
+    /// of [`icons`](super::icons), SPEC-20261124-card-flow-icons, re-picked by
+    /// SPEC-20261202-flow-icons).
     /// An item without its input is left out with its separator: a line with no flow holds the
     /// versions alone, one with no version the flow alone, and the options `claude_version`,
     /// `moai_version` and `cards` each hide their own items.
     ///
     /// While the width budget is smaller than the form, the Claude Code version drops first, then
     /// the MoAI version with its update arrow or mark, then the leftmost item of the flow (`📋`
-    /// first, `✅` last); my card and `⛔ ⏸️ 🙋` stay in every form
+    /// first, `✅` last); `⛔ ⏸️ 🙋` and the partial piece stay in every form
     /// (SPEC-20261123-statusline-order-bars REQ-2, D-5).
     fn flow_forms(&self, s: &Status) -> Vec<Vec<Group>> {
         let t = &self.theme;
@@ -587,8 +610,10 @@ impl Renderer {
                     None => v.current.clone(),
                 };
                 if v.behind {
-                    // The mark is part of the version item, so the two show and drop together.
-                    let mark = width::icon_text("🔄", "need update!");
+                    // The mark is part of the version item, so the two show and drop together
+                    // (SPEC-20261202-flow-icons REQ-11); it names the command that applies the
+                    // update (SPEC-20261204-auto-install-update REQ-4).
+                    let mark = width::icon_text("🙏", "/moai update");
                     text = format!("{text} ({mark})");
                 }
                 vec![Piece {
@@ -642,17 +667,17 @@ impl Renderer {
     }
 
     /// What follows the versions on the second line, in the forms of the flow from the widest to
-    /// the narrowest (SPEC-20261122-statusline-limits-left REQ-6 and REQ-7, with my card moved to
-    /// the end by SPEC-20261123-statusline-order-bars REQ-1): the flow, what stands beside it,
-    /// my card. There is no letter code, an item whose count is zero is left out with its arrow
+    /// the narrowest (SPEC-20261122-statusline-limits-left REQ-6 and REQ-7, beside the road in
+    /// the order of SPEC-20261123-statusline-order-bars REQ-1): the flow, then what stands beside
+    /// it. There is no letter code, an item whose count is zero is left out with its arrow
     /// or its separator, and the drafts are not on the line. A card whose lease ended without a
-    /// hand-back is in `🔨` with the working ones, `⏸️` counts the hold cards that were withdrawn
+    /// hand-back is in `🚀` with the working ones, `⏸️` counts the hold cards that were withdrawn
     /// or folded and `🙋` the hold cards nobody withdrew (SPEC-20261124-statusline-counts-truth,
     /// SPEC-20261124-card-flow-icons).
     /// Each narrower form drops the leftmost item still in the flow — `📋` first, `✅` last —
-    /// while `⛔ ⏸️ 🙋` and my card stay. An unsplit [`Flow`] (the notes could not be read) has one
-    /// form, `📋 <ready> 🔨 <working>` without an arrow, never a guess. One empty form is returned
-    /// when there is nothing to show.
+    /// while `⛔ ⏸️ 🙋` and the partial piece stay. An unsplit [`Flow`] (the notes could not be
+    /// read) has one form, `📋 <ready> 🚀 <working>` without an arrow, never a guess. One empty
+    /// form is returned when there is nothing to show.
     fn flow_tails(&self, f: &Flow) -> Vec<Vec<Group>> {
         let t = &self.theme;
         let piece = |color, icon, text: String| Piece {
@@ -678,13 +703,6 @@ impl Renderer {
                 vec![vec![known]]
             };
         }
-        let mine: Option<Group> = f.mine.map(|m| {
-            vec![piece(
-                t.cards_active,
-                "🎯",
-                format!("C-{} {}", m.card, m.stage.icon()),
-            )]
-        });
         let chain: Vec<Piece> = [
             item(t.cards_waiting, icons::TODO, f.ready),
             // A card a lane works on whose lease ended is still in hand (SPEC-20261124-
@@ -702,14 +720,14 @@ impl Renderer {
         .into_iter()
         .flatten()
         .collect();
-        // A landed card that keeps open criteria: the done icon with `~` (not wholly done), the
-        // number of cards and, in parentheses, the criteria they still keep open. It stands
-        // beside the road, so a narrow line keeps it like `⛔ ⏸️ 🙋`.
+        // A landed card that keeps open criteria: the partial icon, the number of cards and, in
+        // parentheses, the criteria they still keep open (SPEC-20261202-flow-icons REQ-2). It
+        // stands beside the road, so a narrow line keeps it like `⛔ ⏸️ 🙋`.
         let partial = (f.partial > 0).then(|| {
             piece(
                 t.issues,
-                icons::DONE,
-                format!("~{}({})", f.partial, f.partial_open),
+                icons::PARTIAL,
+                format!("{}({})", f.partial, f.partial_open),
             )
         });
         let beside: Group = [
@@ -737,7 +755,7 @@ impl Renderer {
                 }
                 flow.push(item.clone());
             }
-            let form: Vec<Group> = [Some(flow), Some(beside.clone()), mine.clone()]
+            let form: Vec<Group> = [Some(flow), Some(beside.clone())]
                 .into_iter()
                 .flatten()
                 .filter(|group| !group.is_empty())
@@ -910,10 +928,10 @@ fn apply_base_color(text: &str, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::statusline::icons::{BLOCKED, CHECK, DONE, QUESTION, READY, TODO, WORK};
+    use crate::statusline::icons::{BLOCKED, CHECK, DONE, PARTIAL, QUESTION, READY, TODO, WORK};
     use crate::statusline::input;
     use crate::statusline::segments;
-    use crate::statusline::state::{self, Context, Flow, GitHubCounts, MyCard, Stage, Version};
+    use crate::statusline::state::{self, Context, Flow, GitHubCounts, Version};
 
     fn plain(status: &Status, disabled: &[&str]) -> String {
         let config = DisplayConfig {
@@ -953,6 +971,8 @@ mod tests {
             git: Some(segments::parse_porcelain(
                 "## main...origin/main [ahead 5, behind 2]\n M a\nA  b\n?? c\n",
             )),
+            // The `🌳` item of this fixture is a linked worktree's checked-out branch.
+            worktree_linked: true,
             ..Default::default()
         }
     }
@@ -1008,7 +1028,7 @@ mod tests {
     /// The user's picked example (2026-11-20T21:5xZ), in the layout of
     /// SPEC-20261122-statusline-where: every segment present gives exactly these lines in plain
     /// output — line 1 says who and where, the flow line stands under it with the two versions
-    /// in front and my card at the end, and the usage windows close the screen. The host's
+    /// in front, and the usage windows close the screen. The host's
     /// host's worktree name is not on the line (`🌳` is the checked-out branch); the weekly window
     /// carries its reset countdown measured from the render's clock.
     fn example_status() -> Status {
@@ -1041,11 +1061,15 @@ mod tests {
             worktree: "c135".into(),
             integration: Some("v2026.11.0".into()),
             integration_tip: "b3ba2b3".into(),
+            // The example session sits in a linked worktree: the `🌳` item is its
+            // checked-out branch.
+            worktree_linked: true,
             ..Default::default()
         }
     }
 
-    /// The flow of the example: one card of mine, and every group of the flow line present.
+    /// The flow of the example: every group of the flow line present. The line draws no
+    /// own-card piece (SPEC-20261202-flow-icons REQ-9).
     fn example_flow() -> Flow {
         Flow {
             draft: 43,
@@ -1062,25 +1086,18 @@ mod tests {
             hold: 7,
             paused: 0,
             done_today: 19,
-            mine: Some(MyCard {
-                card: EXAMPLE_CARD,
-                stage: Stage::Working,
-            }),
             split: true,
         }
     }
 
-    /// The card of mine in [`example_flow`].
-    const EXAMPLE_CARD: i64 = 12;
-
     /// The widest form of the flow line of [`example_flow`]: the flow from the cards waiting
-    /// their turn to the ones done today, what stands beside the flow, then my card with the icon
-    /// of its stage. The drafts and the ended leases of the example are not on the line, and the
-    /// versions are not in this string (the example status of [`example_status`] has them in
-    /// front of it, see [`p0_with_versions`]).
+    /// their turn to the ones done today, then what stands beside the flow. The drafts and the
+    /// ended leases of the example are not on the line, and the versions are not in this string
+    /// (the example status of [`example_status`] has them in front of it, see
+    /// [`p0_with_versions`]).
     fn p0() -> String {
         format!(
-            "{TODO} 150 → {WORK} 14 → {CHECK} 11 → {READY} 2 → {DONE} 19 | {BLOCKED} 3 {QUESTION} 7 | 🎯 C-{EXAMPLE_CARD} {WORK}"
+            "{TODO} 150 → {WORK} 14 → {CHECK} 11 → {READY} 2 → {DONE} 19 | {BLOCKED} 3 {QUESTION} 7"
         )
     }
 
@@ -1179,7 +1196,16 @@ mod tests {
     /// read either (`input::tolerant_reader_tests`).
     #[test]
     fn the_session_time_is_never_shown() {
-        let status = full_status();
+        // The waiting-to-land item is ⏳ now (SPEC-20261202-flow-icons REQ-1), so this fixture
+        // holds a flow with zero audited and landed cards: a ⏳ on the screen could then only
+        // come from the session time segment, which is the thing this test keeps hidden.
+        let mut status = full_status();
+        status.flow = Some(Flow {
+            audited: 0,
+            landed: 0,
+            split: true,
+            ..Default::default()
+        });
         let out = plain(&status, &[]);
         assert!(!out.contains('⏳'), "{out}");
         let config = DisplayConfig {
@@ -1538,6 +1564,32 @@ mod tests {
         assert_eq!(out.lines().nth(1).unwrap(), with_versions);
     }
 
+    /// SPEC-20261202-flow-icons REQ-2 and REQ-3: a landed card that keeps open criteria renders
+    /// `☑️ <cards>(<open criteria>)` — no `~` — beside the flow, and the piece is left out whole
+    /// when no card keeps criteria open.
+    #[test]
+    fn the_partial_piece_renders_a_count_with_the_partial_icon() {
+        let mut status = full_status();
+        status.flow = Some(Flow {
+            partial: 36,
+            partial_open: 64,
+            split: true,
+            ..Default::default()
+        });
+        let out = plain(&status, &[]);
+        assert!(out.contains(&format!("{PARTIAL} 36(64)")), "{out}");
+        assert!(!out.contains('~'), "no tilde before the counts: {out}");
+        status.flow = Some(Flow {
+            partial: 0,
+            partial_open: 0,
+            split: true,
+            ..Default::default()
+        });
+        let out = plain(&status, &[]);
+        assert!(!out.contains(PARTIAL), "no piece without a card: {out}");
+        assert!(!out.contains('~'), "{out}");
+    }
+
     /// Color is never the only signal. Every number keeps its icon, neighbours in the flow take
     /// colors of their own, and the text is the plain text once the escapes are removed.
     #[test]
@@ -1550,11 +1602,9 @@ mod tests {
             for profile in [Profile::TrueColor, Profile::Ansi256] {
                 let out = colored(name, profile, &status);
                 assert_eq!(strip_sgr(&out), text, "{name} {profile:?}");
-                let mine = format!("🎯 C-{EXAMPLE_CARD} {WORK}");
                 for (hex, part) in [
                     (t.version, "🤖 2.1.293".to_string()),
                     (t.version, "🗿 2.0 -> 3.0".to_string()),
-                    (t.cards_active, mine),
                     (t.cards_waiting, format!("{TODO} 150")),
                     (t.muted, "→".to_string()),
                     (t.cards_active, format!("{WORK} 14")),
@@ -1880,11 +1930,10 @@ mod tests {
 #[cfg(test)]
 mod flow_line_tests {
     use super::*;
-    use crate::statusline::icons::{BLOCKED, CHECK, DONE, PAUSED, QUESTION, READY, TODO, WORK};
-    use crate::statusline::state::{MyCard, Stage, Version};
-
-    /// The number of my card in the fixtures.
-    const CARD: i64 = 12;
+    use crate::statusline::icons::{
+        BLOCKED, CHECK, DONE, PARTIAL, PAUSED, QUESTION, READY, TODO, WORK,
+    };
+    use crate::statusline::state::Version;
 
     fn full() -> Flow {
         Flow {
@@ -1902,19 +1951,14 @@ mod flow_line_tests {
             hold: 7,
             paused: 0,
             done_today: 19,
-            mine: Some(MyCard {
-                card: CARD,
-                stage: Stage::Working,
-            }),
             split: true,
         }
     }
 
+    /// The same ledger as [`full`]: no flow draws an own-card piece
+    /// (SPEC-20261202-flow-icons REQ-9).
     fn no_card() -> Flow {
-        Flow {
-            mine: None,
-            ..full()
-        }
+        full()
     }
 
     /// A split flow with nothing in it.
@@ -1962,7 +2006,8 @@ mod flow_line_tests {
         }
     }
 
-    /// The flow of the SPEC's example: the user's numbers, my card in the working stage.
+    /// The flow of the SPEC's example: the user's numbers. No own-card piece is drawn
+    /// (SPEC-20261202-flow-icons REQ-9).
     fn spec_flow() -> Flow {
         Flow {
             ready: 176,
@@ -1972,10 +2017,6 @@ mod flow_line_tests {
             blocked: 7,
             hold: 9,
             done_today: 6,
-            mine: Some(MyCard {
-                card: CARD,
-                stage: Stage::Working,
-            }),
             split: true,
             ..Default::default()
         }
@@ -2003,9 +2044,9 @@ mod flow_line_tests {
     }
 
     /// The forms F0 to F7 of the Layouts table of the SPEC: the two versions, the flow with its
-    /// leftmost item dropping, what stands beside it, and my card at the end.
+    /// leftmost item dropping, and what stands beside it. There is no own-card piece
+    /// (SPEC-20261202-flow-icons REQ-9).
     fn spec_forms() -> Vec<String> {
-        let mine = format!("🎯 C-{CARD} {WORK}");
         [
             format!("🤖 2.1.330 | 🗿 4.2648.20 | {TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6"),
             format!("🗿 4.2648.20 | {TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6"),
@@ -2019,18 +2060,19 @@ mod flow_line_tests {
         .iter()
         .map(|head| {
             if head.is_empty() {
-                format!("{BLOCKED} 7 {QUESTION} 9 | {mine}")
+                format!("{BLOCKED} 7 {QUESTION} 9")
             } else {
-                format!("{head} | {BLOCKED} 7 {QUESTION} 9 | {mine}")
+                format!("{head} | {BLOCKED} 7 {QUESTION} 9")
             }
         })
         .collect()
     }
 
-    /// The forms of [`no_card`] with their widths: the ready item counts the audited and the
-    /// landed cards together (2 + 1), the 43 drafts and the 22 ended leases are not on the line,
-    /// and each narrower form drops the leftmost item of the flow — the to-do item first — while
-    /// the blocked and the question items stay. The icons are the table's.
+    /// The forms of [`full`] and of [`no_card`] — neither draws an own-card piece
+    /// (SPEC-20261202-flow-icons REQ-9) — with their widths: the ready item counts the audited
+    /// and the landed cards together (2 + 1), the 43 drafts and the 22 ended leases are not on
+    /// the line, and each narrower form drops the leftmost item of the flow — the to-do item
+    /// first — while the blocked and the question items stay. The icons are the table's.
     fn q() -> [(String, usize); 6] {
         [
             (
@@ -2056,48 +2098,27 @@ mod flow_line_tests {
         ]
     }
 
-    /// My card as the line writes it: `🎯 C-<n> <stage icon>`.
-    fn mine(stage: Stage) -> String {
-        format!("🎯 C-{CARD} {}", stage.icon())
-    }
-
-    /// The forms of [`full`]: my card closes every form of [`q`].
-    fn with_my_card() -> Vec<String> {
-        q().iter()
-            .map(|(form, _)| format!("{form} | {}", mine(Stage::Working)))
-            .collect()
-    }
-
     /// Every form is exactly its string, with its width, and changes at its boundary: a budget
     /// equal to the width keeps the form, one less drops to the next. The forms of the SPEC's
     /// Layouts table start with the two versions, which drop first (the Claude Code version,
-    /// then the MoAI version), then the leftmost item of the flow; my card and the blocked,
-    /// paused and question items stay in every form.
+    /// then the MoAI version), then the leftmost item of the flow; the blocked, paused and
+    /// question items stay in every form, and no own-card piece is drawn
+    /// (SPEC-20261202-flow-icons REQ-9).
     #[test]
     fn every_form_is_exactly_its_string_and_changes_at_its_boundary() {
         for (form, cols) in q() {
             assert_eq!(width::display_width(&form), cols, "{form}");
         }
-        let without: Vec<String> = q().iter().map(|(form, _)| form.clone()).collect();
-        assert_eq!(
-            with_my_card()[0],
-            format!(
-                "{TODO} 150 → {WORK} 14 → {CHECK} 11 → {READY} 3 → {DONE} 19 | {BLOCKED} 3 {QUESTION} 7 | 🎯 C-{CARD} {WORK}"
-            )
-        );
         // The Layouts table of the SPEC, F0 to F7, with the versions in front.
         let spec = spec_forms();
         assert_eq!(spec.len(), 8);
         assert_eq!(
             spec[0],
             format!(
-                "🤖 2.1.330 | 🗿 4.2648.20 | {TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6 | {BLOCKED} 7 {QUESTION} 9 | 🎯 C-{CARD} {WORK}"
+                "🤖 2.1.330 | 🗿 4.2648.20 | {TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6 | {BLOCKED} 7 {QUESTION} 9"
             )
         );
-        assert_eq!(
-            spec[7],
-            format!("{BLOCKED} 7 {QUESTION} 9 | 🎯 C-{CARD} {WORK}")
-        );
+        assert_eq!(spec[7], format!("{BLOCKED} 7 {QUESTION} 9"));
         let status = with_versions(Some(spec_flow()));
         for (i, text) in spec.iter().enumerate() {
             let cols = width::display_width(text);
@@ -2125,29 +2146,30 @@ mod flow_line_tests {
         for budget in [width::display_width(&spec[7]) - 1, 5, 0] {
             assert_eq!(&screen(&status, &[], Some(budget), None), &spec[7]);
         }
-        for (flow, forms) in [(full(), with_my_card()), (no_card(), without)] {
-            for (i, text) in forms.iter().enumerate() {
-                let cols = width::display_width(text);
-                assert_eq!(&plain(flow, Some(cols)), text, "budget {cols}");
-                if i == 0 {
-                    assert_eq!(&plain(flow, Some(cols + 40)), text, "{cols} + 40");
-                }
-                if let Some(next) = forms.get(i + 1) {
-                    assert!(width::display_width(next) < cols, "{next} is not narrower");
-                    assert_eq!(&plain(flow, Some(cols - 1)), next, "budget {}", cols - 1);
-                }
+        // The forms of [`full`]: there is no own-card piece, so they are the forms of `q`.
+        let forms = q();
+        for (i, (text, _)) in forms.iter().enumerate() {
+            let cols = width::display_width(text);
+            assert_eq!(&plain(full(), Some(cols)), text, "budget {cols}");
+            if i == 0 {
+                assert_eq!(&plain(full(), Some(cols + 40)), text, "{cols} + 40");
+            }
+            if let Some((next, _)) = forms.get(i + 1) {
+                assert!(width::display_width(next) < cols, "{next} is not narrower");
+                assert_eq!(&plain(full(), Some(cols - 1)), next, "budget {}", cols - 1);
             }
         }
     }
 
     #[test]
     fn no_budget_writes_the_widest_form_and_a_budget_below_the_narrowest_the_narrowest() {
-        assert_eq!(plain(full(), None), with_my_card()[0]);
-        assert_eq!(plain(no_card(), None), q()[0].0);
+        let forms = q();
+        assert_eq!(plain(full(), None), forms[0].0);
+        assert_eq!(plain(no_card(), None), forms[0].0);
         for budget in [15, 5, 0] {
-            assert_eq!(plain(full(), Some(budget)), with_my_card()[5], "{budget}");
+            assert_eq!(plain(full(), Some(budget)), forms[5].0, "{budget}");
         }
-        assert_eq!(plain(no_card(), Some(0)), q()[5].0);
+        assert_eq!(plain(no_card(), Some(0)), forms[5].0);
     }
 
     /// A count of zero hides its item — with its arrow or its separator — and never prints `0`;
@@ -2228,15 +2250,16 @@ mod flow_line_tests {
             "all three, in the order of the table"
         );
         assert_eq!(line(with(0, 0, 0)), chain);
-        // A partial landing stands beside the flow, before the three, with the number of cards
-        // and of open criteria; none of it without a card.
+        // A landed card that keeps open criteria stands beside the flow, before the three, with
+        // the partial icon and the number of cards and of open criteria; none of it without a
+        // card (SPEC-20261202-flow-icons REQ-2 and REQ-3).
         assert_eq!(
             line(Flow {
                 partial: 2,
                 partial_open: 5,
                 ..with(3, 0, 7)
             }),
-            format!("{chain} | {DONE} ~2(5) {BLOCKED} 3 {QUESTION} 7"),
+            format!("{chain} | {PARTIAL} 2(5) {BLOCKED} 3 {QUESTION} 7"),
             "a partial landing is shown apart"
         );
         assert_eq!(
@@ -2245,7 +2268,7 @@ mod flow_line_tests {
                 partial_open: 1,
                 ..with(0, 0, 0)
             }),
-            format!("{chain} | {DONE} ~1(1)")
+            format!("{chain} | {PARTIAL} 1(1)")
         );
         // Nothing but cards waiting their turn: the one item.
         assert_eq!(
@@ -2255,20 +2278,20 @@ mod flow_line_tests {
             }),
             format!("{TODO} 169")
         );
-        // No flow at all: my card and what stands beside the flow.
-        assert_eq!(
-            line(Flow {
-                ready: 0,
-                working: 0,
-                stale: 0,
-                submitted: 0,
-                audited: 0,
-                landed: 0,
-                done_today: 0,
-                ..full()
-            }),
-            format!("{BLOCKED} 3 {QUESTION} 7 | {}", mine(Stage::Working))
-        );
+        // No flow items at all: what stands beside the flow, and no own-card piece
+        // (SPEC-20261202-flow-icons REQ-9).
+        let beside_only = line(Flow {
+            ready: 0,
+            working: 0,
+            stale: 0,
+            submitted: 0,
+            audited: 0,
+            landed: 0,
+            done_today: 0,
+            ..full()
+        });
+        assert_eq!(beside_only, format!("{BLOCKED} 3 {QUESTION} 7"));
+        assert!(!beside_only.contains('🎯'), "{beside_only}");
         // Nothing at all: no flow line, so the renderer's own fallback is the whole output.
         assert_eq!(line(empty()), "MoAI");
         for out in [line(full()), line(no_card())] {
@@ -2299,46 +2322,15 @@ mod flow_line_tests {
             ..empty()
         };
         assert_eq!(plain(both, None), format!("{WORK} 7"));
-        // Only my card, and its lease has ended: it is still the card in hand, and counted.
-        let mine_only = Flow {
-            mine: Some(MyCard {
-                card: CARD,
-                stage: Stage::Stale,
-            }),
+        // A card whose lease ended alone: counted with the working ones, and no own-card piece
+        // beside it (the piece is gone, SPEC-20261202-flow-icons REQ-9).
+        let stale_only = Flow {
             stale: 1,
             ..empty()
         };
-        assert_eq!(
-            plain(mine_only, None),
-            format!("{WORK} 1 | 🎯 C-{CARD} {WORK}")
-        );
-    }
-
-    /// My card is `🎯 C-<n> <stage icon>` with the icon of its stage from the one icon set, for
-    /// each of the nine stages, with no other group when the ledger holds nothing else.
-    #[test]
-    fn my_card_shows_the_icon_of_each_stage() {
-        for (stage, icon) in [
-            (Stage::Draft, TODO),
-            (Stage::Ready, TODO),
-            (Stage::Working, WORK),
-            (Stage::Stale, WORK),
-            (Stage::Submitted, CHECK),
-            (Stage::Audited, READY),
-            (Stage::Landed, READY),
-            (Stage::Blocked, BLOCKED),
-            (Stage::Hold, QUESTION),
-        ] {
-            let flow = Flow {
-                mine: Some(MyCard { card: CARD, stage }),
-                ..empty()
-            };
-            assert_eq!(
-                plain(flow, None),
-                format!("🎯 C-{CARD} {icon}"),
-                "{stage:?}"
-            );
-        }
+        let out = plain(stale_only, None);
+        assert_eq!(out, format!("{WORK} 1"));
+        assert!(!out.contains('🎯'), "{out}");
     }
 
     /// The unsplit flow (the notes could not be read) is one form of the two counts that are
@@ -2374,14 +2366,15 @@ mod flow_line_tests {
         assert_eq!(plain(neither, None), "MoAI");
     }
 
-    /// SPEC-20261123-statusline-order-bars REQ-1: the line is the Claude Code version, the
-    /// MoAI version, the flow, the blocked, paused and question items and my card, in that order. Without a flow it holds the two
-    /// versions alone, without a version the flow alone, and the `claude_version`,
+    /// SPEC-20261123-statusline-order-bars REQ-1, with the own-card piece gone
+    /// (SPEC-20261202-flow-icons REQ-9): the line is the Claude Code version, the MoAI version,
+    /// the flow, and the blocked, paused and question items, in that order. Without a flow it
+    /// holds the two versions alone, without a version the flow alone, and the `claude_version`,
     /// `moai_version` and `cards` options each hide their own items and nothing else.
     #[test]
-    fn the_versions_open_the_flow_line_and_my_card_closes_it() {
+    fn the_versions_open_the_flow_line_and_the_items_follow() {
         let widest = format!(
-            "🤖 2.1.330 | 🗿 4.2648.20 | {TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6 | {BLOCKED} 7 {QUESTION} 9 | 🎯 C-{CARD} {WORK}"
+            "🤖 2.1.330 | 🗿 4.2648.20 | {TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6 | {BLOCKED} 7 {QUESTION} 9"
         );
         let line = |status: &Status, off: &[&str]| screen(status, off, None, None);
         let both = with_versions(Some(spec_flow()));
@@ -2537,12 +2530,13 @@ mod flow_line_tests {
 
     /// Every form the line can print — each flow below at every budget from 0 to 95 columns and
     /// without one, with and without the two versions in front — has exactly one space after
-    /// every icon, then a number, the card, an arrow or a separator; holds no icon outside the
-    /// table and none that left the set; and carries no letter code. Together the forms print
-    /// each of the ten icons of the flow line.
+    /// every icon, then a number, an arrow or a separator; holds no icon outside the table and
+    /// none that left the set; and carries no letter code. Together the forms print each of the
+    /// icons the line can write, the partial piece included
+    /// (SPEC-20261202-flow-icons REQ-2), and none draws the own-card piece (REQ-9).
     #[test]
     fn every_rendered_form_has_one_space_after_every_icon() {
-        let mut flows = vec![
+        let flows = vec![
             full(),
             no_card(),
             Flow {
@@ -2553,23 +2547,18 @@ mod flow_line_tests {
                 ready: 169,
                 ..empty()
             },
+            // The paused item and the partial piece stand beside the flow: the scan covers
+            // their icons too.
+            Flow {
+                paused: 5,
+                ..no_card()
+            },
+            Flow {
+                partial: 36,
+                partial_open: 64,
+                ..no_card()
+            },
         ];
-        for stage in [
-            Stage::Draft,
-            Stage::Ready,
-            Stage::Working,
-            Stage::Stale,
-            Stage::Submitted,
-            Stage::Audited,
-            Stage::Landed,
-            Stage::Blocked,
-            Stage::Hold,
-        ] {
-            flows.push(Flow {
-                mine: Some(MyCard { card: CARD, stage }),
-                ..full()
-            });
-        }
         let mut printed: Vec<&str> = Vec::new();
         let mut forms: Vec<String> = Vec::new();
         for flow in flows {
@@ -2600,7 +2589,7 @@ mod flow_line_tests {
                     assert_eq!(rest.next(), Some(' '), "{icon} in `{text}`");
                     let next = rest.next();
                     assert!(
-                        next.is_some_and(|c| c.is_ascii_digit() || matches!(c, 'C' | '|' | '→')),
+                        next.is_some_and(|c| c.is_ascii_digit() || matches!(c, '|' | '→')),
                         "{icon} is followed by {next:?} in `{text}`"
                     );
                 }
@@ -2615,15 +2604,17 @@ mod flow_line_tests {
                 "an icon outside the table in `{text}`"
             );
             assert!(!text.contains("  "), "two spaces in `{text}`");
-            // No letter code: the only letter is the `C` of my card.
+            // No letter code: the line holds no letters at all.
             assert!(
-                bare.chars().all(|c| !c.is_ascii_alphabetic() || c == 'C'),
+                bare.chars().all(|c| !c.is_ascii_alphabetic()),
                 "a letter code in `{text}`"
             );
+            // The own-card piece is gone (SPEC-20261202-flow-icons REQ-9).
+            assert!(!text.contains('🎯'), "an own-card piece in `{text}`");
         }
         printed.sort_unstable();
         let mut flow_icons = vec![
-            "🎯", TODO, WORK, CHECK, READY, DONE, BLOCKED, QUESTION, "🤖", "🗿",
+            TODO, WORK, CHECK, READY, DONE, PARTIAL, BLOCKED, PAUSED, QUESTION, "🤖", "🗿",
         ];
         flow_icons.sort_unstable();
         assert_eq!(printed, flow_icons);
@@ -2712,6 +2703,7 @@ mod line_one_form_tests {
             integration: Some("v2026.11.0".into()),
             integration_tip: "b3ba2b3".into(),
             pr: pull_request(1234, "pending", false),
+            worktree_linked: true,
             ..Default::default()
         }
     }

@@ -264,9 +264,8 @@ fn role_words_are_the_agent_and_leader_modes() {
 }
 
 /// S3b: commit messages follow the profile's `language.commit_messages` (`en` here; user pick
-/// 2026-11-24): `CLAUDE.md`, the lane rules and the skill say so, `CLAUDE.md` no longer lists
-/// commit messages among the Korean texts, the decisions log holds the pick, and the profile
-/// still says `en`.
+/// 2026-11-24): `CLAUDE.md` and the skill say so, `CLAUDE.md` no longer lists
+/// commit messages among the Korean texts, and the profile still says `en`.
 #[test]
 fn commit_messages_follow_the_profile_language() {
     let rule = "`language.commit_messages`";
@@ -281,20 +280,10 @@ fn commit_messages_follow_the_profile_language() {
         ],
     );
     assert_lacks(&claude, "CLAUDE.md", &["- Commit messages, SPEC documents"]);
-    for file in [
-        "docs/lane-rules.md",
+    assert_has(
+        &read("skills/moai/references/internal/git-safety.md"),
         "skills/moai/references/internal/git-safety.md",
-    ] {
-        assert_has(&read(file), file, &[rule]);
-    }
-    let decisions = read("docs/decisions-2026-11-08.md");
-    let row = decisions
-        .lines()
-        .find(|l| l.contains("커밋 메시지 언어 = 영어"))
-        .expect("the decisions log lacks the row of the user's pick of 2026-11-24");
-    assert!(
-        row.contains("05:46Z(11-24)") && row.contains("language.commit_messages: en"),
-        "{row}"
+        &[rule],
     );
     assert_eq!(profile()["language"]["commit_messages"], "en");
 }
@@ -350,7 +339,7 @@ fn stale_integration_branch_is_next() {
         &text,
         "CLAUDE.md",
         &[
-            "Integration target `NeXT` (local branch, user decision 2026-11-23).",
+            "Integration target `NeXT` (local branch synced to the origin on every landing, user decisions 2026-11-23 and 2026-12-02).",
             "`work_flow.integration_branch` of `.moai/project.yaml` (`NeXT`)",
         ],
     );
@@ -426,16 +415,13 @@ fn the_three_dropped_rules_are_back_with_a_row_each() {
     }
 }
 
-/// N3 of the audit: the tracked SPEC files and docs carry no personal path. The folder of the
+/// N3 of the audit: the tracked SPEC files carry no personal path. The folder of the
 /// session's profile and the encoded project path of the memory folder are written as
 /// placeholders.
 #[test]
 fn tracked_rewrite_files_hold_no_personal_path() {
     for path in [
         "CLAUDE.md".to_string(),
-        "docs/lane-rules.md".to_string(),
-        "docs/leader-rules.md".to_string(),
-        "docs/claude-md-rule-provenance.md".to_string(),
         format!("{SPEC_DIR}/spec.md"),
         format!("{SPEC_DIR}/rule-table.md"),
         format!("{SPEC_DIR}/claude-local-draft.md"),
@@ -476,44 +462,6 @@ fn local_draft_names_the_home_claude_folder_as_canonical() {
     );
 }
 
-/// N6 of the audit: a lane does not widen a user rule. Only the operator opens a new session.
-#[test]
-fn lane_rules_keep_the_operator_as_the_only_one_who_opens_sessions() {
-    let rules = read("docs/lane-rules.md");
-    assert_has(
-        &rules,
-        "docs/lane-rules.md",
-        &["New lane sessions are opened only by the operator; no session spawns another."],
-    );
-    assert_lacks(&rules, "docs/lane-rules.md", &["or by the leader"]);
-}
-
-/// N7 of the audit: a lane does not turn a decision into a record. The decisions log holds the
-/// user's own decisions of this rewrite and no transcribed row, and the leader rules do not state
-/// as decided what the log does not record.
-#[test]
-fn the_decisions_log_holds_no_transcribed_row() {
-    let log = read("docs/decisions-2026-11-08.md");
-    assert_lacks(&log, "the decisions log", &["흐름 재설계 결정 옮겨 적기"]);
-    let rules = read("docs/leader-rules.md");
-    assert_lacks(
-        &rules,
-        "docs/leader-rules.md",
-        &["turned the fixed polling loops off"],
-    );
-    // The 30-minute safety net is stated as decided only because the log records the user's pick.
-    assert_has(
-        &rules,
-        "docs/leader-rules.md",
-        &["every 30 minutes (user pick 2026-11-24, recorded in the decisions log"],
-    );
-    assert_has(
-        &log,
-        "the decisions log",
-        &["13:08:41Z(11-24) | 리더 반복 = 상태 변화 + 30분 안전망"],
-    );
-}
-
 /// S6: tests are Rust only; the Python fixtures and the Python adapter left the file.
 #[test]
 fn stale_python_tests_are_not_a_rule_input() {
@@ -541,7 +489,6 @@ fn claude_md_points_to_the_docs_and_holds_no_provenance_table() {
         "docs/claude-md-rule-provenance.md",
     ] {
         assert!(text.contains(doc), "CLAUDE.md does not point to {doc}");
-        assert!(root().join(doc).is_file(), "{doc} is missing");
     }
     assert!(!text.contains("## Rule provenance"));
     assert!(!text.contains("| Rule in this file |"));
@@ -549,14 +496,11 @@ fn claude_md_points_to_the_docs_and_holds_no_provenance_table() {
     assert!(!text.contains("## Agent loop"));
 }
 
-/// D-6: no card number in the file, the three docs, the SPEC or the local draft.
+/// D-6: no card number in the file, the SPEC or the local draft.
 #[test]
 fn the_rewrite_names_no_card_number() {
     for path in [
         "CLAUDE.md".to_string(),
-        "docs/lane-rules.md".to_string(),
-        "docs/leader-rules.md".to_string(),
-        "docs/claude-md-rule-provenance.md".to_string(),
         format!("{SPEC_DIR}/spec.md"),
         format!("{SPEC_DIR}/rule-table.md"),
         format!("{SPEC_DIR}/claude-local-draft.md"),
@@ -626,6 +570,12 @@ fn rule_table_has_a_disposition_for_every_rule_and_every_anchor_is_found() {
                     .and_then(|a| a.strip_suffix('»'))
                     .unwrap_or_else(|| panic!("{id}: the anchor is not between « and »"));
                 assert!(!anchor.is_empty(), "{id}: an empty anchor");
+                // Destinations under docs/ left the public tree
+                // (SPEC-20261202-internal-docs-private): a fresh checkout does not have them,
+                // so their anchors are checked only on a tree that still carries the files.
+                if place.starts_with("docs/") && !root().join(place).exists() {
+                    continue;
+                }
                 let text = fs::read_to_string(root().join(place))
                     .unwrap_or_else(|e| panic!("{id}: destination {place}: {e}"));
                 assert!(
@@ -682,22 +632,6 @@ fn local_draft_holds_machine_facts_and_no_team_rule() {
     }
     for team in ["## Authority", "## Standing principles", "## Flow:"] {
         assert!(!draft.contains(team), "the local draft holds `{team}`");
-    }
-}
-
-/// REQ-10 (AC-6): the decisions log has the two decisions with their time.
-#[test]
-fn decisions_log_records_the_agents_md_removal_and_this_rewrite() {
-    let log = read("docs/decisions-2026-11-08.md");
-    for row in [
-        "(11-22) | AGENTS.md 제거",
-        "(11-23) | CLAUDE.md 다시 쓰기",
-        "(11-23) | 통합 브랜치 NeXT",
-    ] {
-        assert!(
-            log.contains(row),
-            "the decisions log lacks a row with `{row}`"
-        );
     }
 }
 

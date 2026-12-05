@@ -569,35 +569,6 @@ fn the_refusal_kinds_reach_the_envelope() {
     assert_eq!(kind_of(&id, ""), "permission_reference_missing");
 }
 
-/// AC-4: the operations document lists every refusal with its kind and exit code, and states
-/// the marker-before-revert order and the resume rule.
-#[test]
-fn the_operations_document_lists_the_refusals_and_the_resume_rule() {
-    let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/models_revert.md"),
-    )
-    .unwrap();
-    for needle in [
-        "permission reference required",
-        "invalid models receipt id",
-        "models receipt not found",
-        "already reverted",
-        "invalid models receipt",
-        "conflict in models revert",
-        "models revert marker write failed",
-        "nothing was changed",
-        "resume",
-        "| kind |",
-        "exit code",
-    ] {
-        assert!(
-            doc.contains(needle),
-            "operations/models_revert.md lacks `{needle}`"
-        );
-    }
-}
-
 /// Moves the settings folder of `home` to `outside` and puts a link to it in its place, so the
 /// path of the settings file now reaches a folder that is not below the state folder.
 fn link_config_to(home: &Path, outside: &Path) {
