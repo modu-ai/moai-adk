@@ -161,6 +161,44 @@ fn acquire_short(dir: &Path, max: &str, name: &str, cmd: &[&str]) -> Command {
     c
 }
 
+/// A folder holding the stand-ins of REQ-7: a `sccache` that records every call, and a `cargo`
+/// that dumps the environment it saw, so the test reads what the slot handed to the child.
+fn cache_tools() -> tempfile::TempDir {
+    let t = tempfile::tempdir().unwrap();
+    let sccache = t.path().join("sccache");
+    fs::write(
+        &sccache,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+            t.path().join("sccache.calls").display()
+        ),
+    )
+    .unwrap();
+    let cargo = t.path().join("cargo");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\nenv > '{}'\nexit 0\n",
+            t.path().join("cargo.env").display()
+        ),
+    )
+    .unwrap();
+    for p in [&sccache, &cargo] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    t
+}
+
+/// The `RUSTC_WRAPPER` value the slot handed to a `cargo` child, read back from the
+/// environment dump the stand-in `cargo` wrote. `None` when no wrapper reached the child.
+fn wrapper_of(env_log: &Path) -> Option<String> {
+    let text = fs::read_to_string(env_log).unwrap_or_default();
+    text.lines()
+        .find(|l| l.starts_with("RUSTC_WRAPPER="))
+        .map(|l| l.trim_start_matches("RUSTC_WRAPPER=").to_string())
+}
+
 fn status(dir: &Path) -> Value {
     let out = Command::new(EXE)
         .args(["heavy-slot-status", "--dir"])
@@ -2979,4 +3017,94 @@ fn a_slot_record_carries_the_wait_the_kind_and_the_hold_seconds() {
     assert!(a.status.success(), "{}", text(&a));
     assert!(b.status.success(), "{}", text(&b));
     assert_eq!(status(d.path())["held"], serde_json::json!([]));
+}
+
+/// SPEC-20261205-heavy-slot-guards REQ-7: a `cargo` child under a slot gets the build cache
+/// (RUSTC_WRAPPER pointing at the machine's sccache) automatically — the 2026-11-22 user
+/// decision — unless the caller already set the wrapper or asked for a release build.
+#[test]
+fn a_cargo_child_under_a_slot_gets_the_build_cache_automatically() {
+    let tools = cache_tools();
+    let env_log = tools.path().join("cargo.env");
+    let d = tempfile::tempdir().unwrap();
+    let mut c = acquire(d.path(), "1", "user", &["cargo", "test", "--locked"]);
+    let real_path = std::env::var_os("PATH").unwrap_or_default();
+    let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+    c.env("PATH", fake);
+    let out = run(c);
+    assert!(out.status.success(), "{}", text(&out));
+    let wrapper = wrapper_of(&env_log).expect("no wrapper reached the cargo child");
+    assert!(
+        wrapper.contains(&tools.path().join("sccache").display().to_string()),
+        "the wrapper names the sccache on the PATH: {wrapper}"
+    );
+}
+
+/// A release build is not the test-and-check build the cache is for (D-6): no wrapper.
+#[test]
+fn a_release_build_does_not_get_the_wrapper() {
+    let tools = cache_tools();
+    let env_log = tools.path().join("cargo.env");
+    let d = tempfile::tempdir().unwrap();
+    let mut c = acquire(d.path(), "1", "user", &["cargo", "build", "--release"]);
+    let real_path = std::env::var_os("PATH").unwrap_or_default();
+    let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+    c.env("PATH", fake);
+    let out = run(c);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(wrapper_of(&env_log), None, "a release build got the wrapper");
+}
+
+/// A wrapper the caller set is kept as it is — the slot never overwrites the caller's pick.
+#[test]
+fn a_wrapper_the_caller_set_is_kept() {
+    let tools = cache_tools();
+    let env_log = tools.path().join("cargo.env");
+    let d = tempfile::tempdir().unwrap();
+    let mut c = acquire(d.path(), "1", "user", &["cargo", "test", "--locked"]);
+    let real_path = std::env::var_os("PATH").unwrap_or_default();
+    let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+    c.env("PATH", fake).env("RUSTC_WRAPPER", "/caller/one");
+    let out = run(c);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        wrapper_of(&env_log).as_deref(),
+        Some("/caller/one"),
+        "the caller's wrapper was overwritten"
+    );
+}
+
+/// A machine without sccache on its PATH runs exactly as before, quietly: no wrapper reaches
+/// the child.
+#[test]
+fn without_sccache_on_the_path_the_slot_starts_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let env_log = tempfile::tempdir().unwrap().path().join("cargo.env");
+    let mut c = acquire(d.path(), "1", "user", &["cargo", "test", "--locked"]);
+    // A PATH that holds the stand-in cargo but not any sccache.
+    let bare = tempfile::tempdir().unwrap();
+    fs::write(
+        bare.path().join("cargo"),
+        format!(
+            "#!/bin/sh\nenv > '{}'\nexit 0\n",
+            env_log.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+        bare.path().join("cargo"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let real_path = std::env::var_os("PATH").unwrap_or_default();
+    let fake = format!("{}:{}", bare.path().display(), real_path.to_string_lossy());
+    c.env("PATH", fake);
+    let out = run(c);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        wrapper_of(&env_log),
+        None,
+        "a machine without sccache still got a wrapper"
+    );
 }
