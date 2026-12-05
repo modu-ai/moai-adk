@@ -104,3 +104,18 @@ Shared files by line lease, never whole-file scope: `tests/fixtures/state_folder
 | D-5 | B(자동 정리)는 랜딩 정리(`worktree_cleanup::clean`)에 한 번의 bounded trim-only 스윕 패스로 연결하고, 같은 자동 permission reference를 쓴다; `Trigger::Verdict`는 연결하지 않는다(호출자가 스코프 밖 — 뒤카드) | 랜딩이 완료 사건이고 참조-트랜잭션 큐가 이미 재시도 증거를 남김 | Verdict 연결은 감사 판정 명령 스코프를 넓히는 뒤카드 |
 | D-6 | 임시 폴더: 실패 keep 시 `moai-keep.json` 표식(0600: 생성 시각·pid·사유) + 다음 `prepare` 때 그 루트 안에서만 스윕(이름 정확 일치, 실제 폴더 재검증, pid가 죽었을 때만, 나이 14일 이상; 모르는 pid는 보존). 대안인 hygiene 확장(CACHEDIR.TAG 조건 불일치), 카드 종료 사건(폴더와 카드를 잇는 기록 없음), 표식 전용(죽은 실행은 표식을 못 남김)은 기각 | REQ-20의 실패 증거 보존을 유지하면서 다음 실행이 제거하게 함; 실측 132개 2.2GB | 보존 기간 변경(7/30일)이나 스윕 시점 변경은 상수·호출 위치만 고치는 후속 카드 |
 | D-7 | 꼬리 변경은 공유된다: card land의 정리와 `worktree-gc-plan/-apply`도 증거 전용 워크트리를 같은 규칙으로 이동·삭제한다(엄격한 추가 변경) | 카드 본문이 "랜딩된 워크트리"일반으로 말하고, 사용자 결정 노트 12740의 흐름도 랜딩 뒤 자동 정리를 원함 | `remove_place` 한정으로 좁히는 후속 카드 |
+
+## Result
+
+- 작업: 랜딩된 워크트리의 moai 증거를 기록으로 알아보고 이동 뒤 삭제 후보로 보이게 했어요(인식 코어·계획 꼬리·apply 이동-삭제), 랜딩 정리에 bounded trim-only 스윕을 연결했고(자유 바이트·파일 수·사유 기록), 실패·중단 실행의 임시 폴더에 keep 표식과 다음 실행 스윕을 더했어요. 커밋은 SPEC 승인부터 RED·구현 슬라이스·재구성·팁 캐치업 머지까지 원장 노트 12791·12797·12823·12880에 순서대로 남아요.
+- 검증: `env -u CLAUDE_CODE_SESSION_ID ./target/debug/moai check affected --card 2cb4cb2ada9d..1d0040af61c8`을 2026-12-05에 head 1d0040af61c8430c8e8646f0b7f61a9f9d432eb0(팁 2cb4cb2ada 캐치업 머지)에서 실행해 `result=PASS`, targets=151, 전 단계 exit 0이었어요. 이전 팁 빨간불(docs_scans·style_banner)은 별도 카드들이 랜딩한 수정으로 이 head에서 통과해요.
+- AC-1: met — worktree_gc_moai_evidence 16/16(양면 픽스처·5케이스 포함)이 영수증 test 단계에서 통과했어요.
+- AC-2: met — apply 이동·삭제와 거절 목적지 케이스가 같은 모듈에서 통과했어요.
+- AC-3: met — 보존 핀 93건(worktree_gc 계열)과 home_write_scan 42건이 통과했어요.
+- AC-4: met — 다른 head를 이름 부르는 영수증 폴더는 skip 유지 픽스처가 통과했어요.
+- AC-5: met — audit 스키마 양면 픽스처가 통과했어요.
+- AC-6: met — completed/active/dirty/in-review/aborted-recovery 다섯 픽스처가 통과했어요(completed만 trim, trim_bytes·trim_files 기록).
+- AC-7: met — check_affected_tmpdir 8건이 통과했어요(keep 표식·스윕 게이트·기존 keep 핀).
+- AC-8: met(manual) — 위험 경로는 temp repo+temp HOME에서 실제 바이너리로 이동·삭제·거절을 도는 픽스처 실행이 증거이고, 영수증의 해당 테스트들이 이 head에서 통과했어요.
+- AC-9: met(manual) — 영수증은 조인 트리 자체 빌드(`cargo build --bin moai` 뒤 `./target/debug/moai check affected`)로 받았고 READY가 그 명령 줄을 인용해요.
+- 남은 것: 없음 — 리뷰와 랜딩만 남아요. guard-mutant 12줄(11 사살·1 마스킹 생존)은 READY에 실려요.
