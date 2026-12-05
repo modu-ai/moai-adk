@@ -936,6 +936,7 @@ pub fn acquire(
     _name: &str,
     _command: &[String],
     _limits: Limits,
+    _time_limit: Option<std::time::Duration>,
 ) -> u8 {
     eprintln!("heavy-slot: flock is unavailable on this platform");
     USAGE
