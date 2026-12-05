@@ -164,7 +164,7 @@ const RETENTION_SECS: u64 = 1_209_600;
 /// The retention period in force: the one a test holds for this thread, else the one the
 /// `MOAI_TEST_TMP_RETENTION_SECS` seam names, else [`RETENTION_SECS`].
 fn retention_secs() -> u64 {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     if let Some(secs) = test_retention() {
         return secs;
     }
@@ -178,29 +178,31 @@ fn retention_secs() -> u64 {
     RETENTION_SECS
 }
 
-#[cfg(test)]
+// The thread-held seam and its tests are unix-only: the tests that hold a shorter period spawn
+// and reap children, which the Windows checks do not compile.
+#[cfg(all(test, unix))]
 thread_local! {
     static TEST_RETENTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// The period a unit test holds for its own thread.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn test_retention() -> Option<u64> {
     TEST_RETENTION.with(|held| held.get())
 }
 
 /// The shorter retention a unit test holds for its own thread, until this value drops.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 struct TestRetention;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Drop for TestRetention {
     fn drop(&mut self) {
         TEST_RETENTION.with(|held| held.set(None));
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn hold_retention(secs: u64) -> TestRetention {
     TEST_RETENTION.with(|held| held.set(Some(secs)));
     TestRetention
