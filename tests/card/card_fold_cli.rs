@@ -375,3 +375,96 @@ fn the_default_list_hides_a_folded_card_until_all_is_asked() {
     assert_eq!(names(&[]), ["C-2"]);
     assert_eq!(names(&["--all"]), ["C-1", "C-2"]);
 }
+
+// ---- the legacy `hold` card (C-752): a state of `hold` with no fold event behind it -------------
+
+/// A legacy `hold` card (no `card.fold` behind its state, nothing held) folds into a live
+/// target for the leader and only once: a non-leader is refused naming `--by leader`, the
+/// fold writes one `card.fold` event and one active `relates` link and keeps the state
+/// `hold`, a second fold falls back to the wrong-state refusal (the close event makes the
+/// card closed again), and the folded card is no longer a valid fold target.
+#[test]
+fn a_legacy_hold_card_folds_for_the_leader_and_only_once() {
+    let w = World::new(3);
+    w.sql("UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 1");
+
+    let before = w.dump();
+    let err = w.fold(1, 2, "lane").unwrap_err();
+    assert!(
+        err.to_string().contains("--by leader"),
+        "the refusal names the leader word: {err}"
+    );
+    assert!(w.dump() == before, "a non-leader fold wrote something");
+
+    w.fold(1, 2, "leader").unwrap();
+    assert_eq!(w.rows("SELECT state FROM card WHERE card_id = 1"), ["hold"]);
+    let events = w.rows("SELECT payload FROM event WHERE card_id = 1 AND kind = 'card.fold'");
+    assert_eq!(events.len(), 1, "{events:?}");
+    let payload: Value = serde_json::from_str(&events[0]).unwrap();
+    assert_eq!(payload["into"], json!("C-2"), "{payload}");
+    assert_eq!(payload["reason"], json!("same work as the target"));
+    assert_eq!(payload["by"], json!("leader"), "{payload}");
+    assert!(
+        payload["released"].is_null(),
+        "no reservation existed: {payload}"
+    );
+    assert_eq!(
+        w.rows(
+            "SELECT CAST(count(*) AS TEXT) FROM card_link \
+             WHERE from_card = 1 AND to_card = 2 AND kind = 'relates' AND state = 'active'"
+        ),
+        ["1"]
+    );
+
+    // The close event makes the card a closed one again: the second fold is the plain refusal.
+    let err = w.fold(1, 2, "leader").unwrap_err();
+    assert!(matches!(err, CloseError::WrongState { .. }), "{err:?}");
+    let err = w.fold(3, 1, "leader").unwrap_err();
+    assert!(matches!(err, CloseError::BadTarget { .. }), "{err:?}");
+}
+
+/// A fold of a card whose state is `hold` with a structured HOLD in force is refused naming
+/// `card unhold` and writes nothing; after the HOLD is lifted the leader's fold succeeds.
+#[test]
+fn a_fold_refuses_a_card_with_a_structured_hold() {
+    let w = World::new(2);
+    w.card(
+        None,
+        &[
+            "hold",
+            "C-1",
+            "--category",
+            "money",
+            "--reason",
+            "waiting on the contract",
+            "--by",
+            "goos",
+        ],
+    );
+    // The historical shape: the state moved to `hold` while the HOLD stayed in force.
+    w.sql("UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 1");
+
+    let before = w.dump();
+    let err = w.fold(1, 2, "leader").unwrap_err();
+    assert!(
+        err.to_string().contains("card unhold"),
+        "the refusal names the lift: {err}"
+    );
+    assert!(w.dump() == before, "a refused fold wrote something");
+
+    w.card(
+        None,
+        &[
+            "unhold",
+            "C-1",
+            "--reason",
+            "the contract is signed",
+            "--by",
+            "goos",
+        ],
+    );
+    w.fold(1, 2, "leader").unwrap();
+    assert_eq!(w.rows("SELECT state FROM card WHERE card_id = 1"), ["hold"]);
+    let events = w.rows("SELECT payload FROM event WHERE card_id = 1 AND kind = 'card.fold'");
+    assert_eq!(events.len(), 1, "{events:?}");
+}
