@@ -110,6 +110,32 @@ pub fn wrote(answer: &Value) -> bool {
     })
 }
 
+/// The worktree cleanup a recorded verdict starts (SPEC-20261205-verdict-worktree-cleanup REQ-1):
+/// the card's registered audit worktrees, under the same safe criteria the landing cleanup uses,
+/// measured "merged" against the integration branch the landing reads. Never fails: a problem is
+/// the `error` of the answer. A verdict that recorded nothing never reaches this (REQ-4 is the
+/// caller's: the recording's refusal or error returns first).
+pub fn run_verdict(project: &Path, home: &Path, card_id: i64) -> Value {
+    let integration = match landed::integration_branch(project).and_then(|b| landed::branch_ref(&b))
+    {
+        Ok(reference) => reference,
+        Err(why) => {
+            return json!({
+                "trigger": "verdict", "applied": false, "worktrees": [], "error": why,
+            })
+        }
+    };
+    worktree_cleanup::run(
+        project,
+        home,
+        &worktree_cleanup::Request {
+            card_id,
+            integration_ref: &integration,
+            trigger: worktree_cleanup::Trigger::Verdict,
+        },
+    )
+}
+
 fn run(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Result<Value> {
     let (_id, mut ledger) = open_for_write(project, home)?;
     let pending = cleanup_outbox::pending(ledger.conn()).map_err(|e| e.to_string())?;
