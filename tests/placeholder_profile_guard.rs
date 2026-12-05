@@ -124,7 +124,8 @@ fn placeholder() -> Value {
         "decisions": [
             {"id": "auto-init-tools", "topic": "tools", "value": "unspecified", "source": "default", "scope": "project"},
             {"id": "auto-init-methods", "topic": "development_methods", "value": "unspecified", "source": "default", "scope": "project"},
-            {"id": "auto-init-hosts", "topic": "hosts", "value": "claude", "source": "default", "scope": "project"}
+            {"id": "auto-init-hosts", "topic": "hosts", "value": "claude", "source": "default", "scope": "project"},
+            {"id": "auto-init-purpose", "topic": "purpose", "value": "Created by moai on first launch; refine it in the project interview", "source": "default", "scope": "project"}
         ]
     })
 }

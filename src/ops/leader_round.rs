@@ -96,6 +96,82 @@ fn shell_word(word: &str) -> String {
     }
 }
 
+/// C-751: active or review cards whose reservation lease ended, or whose holder session is
+/// gone, with the lease end and the last note id for the round's stalled list. Read-only: a
+/// project with no ledger, no profile or no HOME answers an empty list with the reason, and
+/// never fails the round.
+fn stalled_reservations(project: &Path, home: Option<&Path>, now: i64) -> Value {
+    let mut out = json!({ "cards": [], "runs": false });
+    let Some(home) = home else {
+        out["reason"] = json!("HOME is not set, so the ledger cannot be found");
+        return out;
+    };
+    let id = match moai_cli::ledger::command::project_id_of(project) {
+        Ok(id) => id,
+        Err(e) => {
+            out["reason"] = json!(e.to_string());
+            return out;
+        }
+    };
+    let ledger = match moai_cli::ledger::open_read_only(home, &id) {
+        Ok(ledger) => ledger,
+        Err(e) => {
+            out["reason"] = json!(e.to_string());
+            return out;
+        }
+    };
+    out["runs"] = json!(true);
+    let conn = ledger.conn();
+    let sql = "SELECT c.card_id, r.lease_until, r.holder, \
+               (SELECT MAX(n.note_id) FROM card_note n WHERE n.card_id = c.card_id) \
+               FROM card c JOIN reservation r ON r.card_id = c.card_id \
+               WHERE c.state IN ('active', 'review') \
+               AND r.status IN ('held', 'expired_candidate', 'held_for_review')";
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        out["reason"] = json!("the reservation query could not be prepared");
+        return out;
+    };
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+        ))
+    });
+    let mut gathered = Vec::new();
+    for row in rows.into_iter().flatten() {
+        let Ok((card, lease_until, holder, last_note)) = row else {
+            continue;
+        };
+        let lease_ended = lease_until < now;
+        let session_ended = holder_session_ended(project, &holder, now);
+        if lease_ended || session_ended {
+            gathered.push((card, lease_until, last_note.unwrap_or(0)));
+        }
+    }
+    gathered.sort_by_key(|(card, _, _)| *card);
+    out["cards"] = json!(leader_round::stalled_lines(&gathered, now));
+    out
+}
+
+/// Whether the holder's session entry is gone or its lease ran out (C-751). A sessions folder
+/// that cannot be resolved reads as ended: the leader must see the card to decide.
+fn holder_session_ended(project: &Path, holder: &str, now: i64) -> bool {
+    let Ok(dir) = moai_cli::session::agent_seq_dir(project) else {
+        return true;
+    };
+    let entry = dir.join(format!("{holder}.json"));
+    let Ok(bytes) = std::fs::read(&entry) else {
+        return true;
+    };
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|v| v["lease_until"].as_i64())
+        .map(|lease| lease < now)
+        .unwrap_or(true)
+}
+
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let now_text = args.now.unwrap_or_else(moai_cli::audit::utc_now);
     let now = moai_cli::forge::policy::parse_utc(&now_text)
@@ -137,6 +213,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let home = moai_cli::ledger::command::resolve_home(None).ok();
     let lease_sweep = leader_round::lease_sweep(&args.project, home.as_deref());
     let swept = lease_sweep["writes"] == true;
+    let stalled = stalled_reservations(&args.project, home.as_deref(), now);
     let mut round = leader_round::round(snap.as_ref(), args.repo.as_deref(), &args.project, now);
     let renewed = matches!(renewal, Some(Ok(_)));
     match renewal {
@@ -182,6 +259,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         "lanes": lanes,
         "idle_lanes": idle_lanes,
         "lease_sweep": lease_sweep,
+        "stalled_reservations": stalled,
         "round": round,
         "partial": snap.as_ref().map(|s| s.partial.clone()).unwrap_or_default(),
         "api_calls": snap.as_ref().map_or(0, |s| s.api_calls),

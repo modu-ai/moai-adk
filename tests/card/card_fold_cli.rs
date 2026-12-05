@@ -151,6 +151,7 @@ impl World {
 
 /// AC-1: the folded card is `hold` with one event and one link; its notes and criteria stay
 /// readable; `next` offers the target and not the folded card; `take` refuses naming the target.
+/// `card show` names the close on the `state` key (`folded`, C-795) while the row stays `hold`.
 #[test]
 fn a_folded_card_is_hold_with_an_event_and_a_link_and_is_never_offered() {
     let w = World::new(2);
@@ -173,7 +174,8 @@ fn a_folded_card_is_hold_with_an_event_and_a_link_and_is_never_offered() {
     );
 
     let shown = w.card(None, &["show", "C-1"]);
-    assert_eq!(shown["state"], json!("hold"), "{shown}");
+    // C-795: the shown `state` names the close (`folded`); the stored row stays `hold`.
+    assert_eq!(shown["state"], json!("folded"), "{shown}");
     assert_eq!(shown["criteria"].as_array().unwrap().len(), 1, "{shown}");
     assert!(
         shown["notes"].as_array().unwrap().iter().any(|n| n["body"]
@@ -353,27 +355,31 @@ fn the_wired_fold_action_folds_once_and_ready_takes_the_card_back() {
 }
 
 /// AC-1: the default `card list` hides a folded card as it hides a withdrawn one, and `--all`
-/// shows it.
+/// shows it with the close named on its `state` key (C-795).
 #[test]
 fn the_default_list_hides_a_folded_card_until_all_is_asked() {
     let w = World::new(2);
     w.fold(1, 2, "lane").unwrap();
-    let names = |extra: &[&str]| -> Vec<String> {
+    let cards = |extra: &[&str]| -> Vec<Value> {
         let mut args = vec!["card", "list"];
         args.extend_from_slice(extra);
         args.push(&w.p);
         let out = w.output(None, &args);
         assert_eq!(out.status.code(), Some(0));
         let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-        v["result"]["cards"]
-            .as_array()
-            .unwrap()
-            .iter()
+        v["result"]["cards"].as_array().unwrap().clone()
+    };
+    let names = |rows: &[Value]| -> Vec<String> {
+        rows.iter()
             .map(|c| c["name"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(names(&[]), ["C-2"]);
-    assert_eq!(names(&["--all"]), ["C-1", "C-2"]);
+    assert_eq!(names(&cards(&[])), ["C-2"]);
+    let all = cards(&["--all"]);
+    assert_eq!(names(&all), ["C-1", "C-2"]);
+    // C-795: the row that appears names the close on its `state` key (`folded`), not the raw
+    // stored state.
+    assert_eq!(all[0]["state"], json!("folded"), "{all:?}");
 }
 
 // ---- the legacy `hold` card (C-752): a state of `hold` with no fold event behind it -------------
@@ -382,7 +388,8 @@ fn the_default_list_hides_a_folded_card_until_all_is_asked() {
 /// target for the leader and only once: a non-leader is refused naming `--by leader`, the
 /// fold writes one `card.fold` event and one active `relates` link and keeps the state
 /// `hold`, a second fold falls back to the wrong-state refusal (the close event makes the
-/// card closed again), and the folded card is no longer a valid fold target.
+/// card closed again), and the folded card is no longer a valid fold target. `card show`
+/// names the close (`folded`) on the `state` key (C-795).
 #[test]
 fn a_legacy_hold_card_folds_for_the_leader_and_only_once() {
     let w = World::new(3);
@@ -415,6 +422,11 @@ fn a_legacy_hold_card_folds_for_the_leader_and_only_once() {
         ),
         ["1"]
     );
+
+    // C-795: a legacy hold closed by a fold reads as folded on the `state` key, not as the
+    // raw stored state.
+    let shown = w.card(None, &["show", "C-1"]);
+    assert_eq!(shown["state"], json!("folded"), "{shown}");
 
     // The close event makes the card a closed one again: the second fold is the plain refusal.
     let err = w.fold(1, 2, "leader").unwrap_err();
