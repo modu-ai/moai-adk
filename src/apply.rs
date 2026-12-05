@@ -585,7 +585,7 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     // under it — the live profile included — comes back through a receipt. The earlier
     // folder's own receipt store is blocked with the current one; a leftover earlier folder
     // is a plain folder whose work files stay recoverable.
-    let mut blocked = vec![
+    let blocked = vec![
         (current.as_str(), "receipt store path"),
         (legacy.as_str(), "receipt store path"),
         (crate::state_root::MOAI_DIR, "state folder path"),

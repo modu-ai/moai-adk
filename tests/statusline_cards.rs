@@ -31,7 +31,11 @@ const MIX: [(&str, usize); 6] = [
     ("done", 12),
 ];
 
-const FORGE_CACHE: &str = ".moai-cli/state/github/counts.json";
+/// The forge counts cache, found through the resolver (SPEC-20261205-plain-state-dir): the
+/// scene plants it where the render reads it, so no earlier folder is ever created.
+fn forge_cache(project: &Path) -> PathBuf {
+    moai_cli::state_root::path(project, "state/github/counts.json")
+}
 
 /// The MoAI version item of this build. The fixture's input carries no Claude Code version, so
 /// this item alone opens the second line, in front of the flow (SPEC-20261123-statusline-order-bars
@@ -55,9 +59,10 @@ fn fixture() -> Fixture {
         &project,
         &["commit", "-q", "--allow-empty", "-m", "fixture"],
     );
-    std::fs::create_dir_all(project.join(FORGE_CACHE).parent().unwrap()).unwrap();
+    let cache = forge_cache(&project);
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
     std::fs::write(
-        project.join(FORGE_CACHE),
+        cache,
         "{\"open_issues\":46,\"open_prs\":0,\"fetched_at\":4102444800}\n",
     )
     .unwrap();
@@ -279,7 +284,7 @@ fn active_cards_nobody_holds_are_stale_and_review_cards_are_submitted() {
 fn the_flow_line_keeps_its_place_without_fresh_forge_counts() {
     let f = fixture();
     f.with_mix();
-    std::fs::remove_file(f.project.join(FORGE_CACHE)).unwrap();
+    std::fs::remove_file(forge_cache(&f.project)).unwrap();
     // SPEC-20261121-statusline-detached REQ-3: a failed forge read says `n/a` in place —
     // never a zero and never a hidden segment.
     assert_eq!(
@@ -399,7 +404,9 @@ fn width_ladder_writes_the_widest_form_without_a_usable_columns() {
 fn width_ladder_subtracts_the_configured_padding() {
     let f = fixture();
     f.with_mix();
-    let config = f.project.join(".moai-cli/config/sections/statusline.yaml");
+    // The config sits under the state folder the resolver names
+    // (SPEC-20261205-plain-state-dir).
+    let config = moai_cli::state_root::path(&f.project, "config/sections/statusline.yaml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let widest = flow_mix_line();
     let w = display_width(&widest);
@@ -514,7 +521,7 @@ fn the_cards_option_hides_the_segment() {
     let f = fixture();
     let baseline = f.plain();
     f.with_mix();
-    let config = f.project.join(".moai-cli/config/sections/statusline.yaml");
+    let config = moai_cli::state_root::path(&f.project, "config/sections/statusline.yaml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "statusline:\n  segments:\n    cards: false\n").unwrap();
     assert_eq!(f.plain(), baseline);
@@ -626,7 +633,7 @@ fn write_profile(project: &Path, integration: Option<&str>) {
 }
 
 fn write_forge_counts(project: &Path, issues: i64, prs: i64) {
-    let file = project.join(FORGE_CACHE);
+    let file = forge_cache(project);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         file,

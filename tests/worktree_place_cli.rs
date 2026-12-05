@@ -4,6 +4,7 @@
 //! old places keep their names in the classifier. Nothing here touches the real HOME.
 
 use moai_cli::home_workdir;
+use std::fs;
 use std::path::Path;
 
 /// Scene 1 (REQ-1, REQ-3): the create path builds the project place for a moai-made
