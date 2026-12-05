@@ -58,3 +58,12 @@ The nested-creation refusal of the original REQ-3 moved to a separate card (C-79
 ## Interview
 
 - none: 방향은 사용자가 2026-12-05에 v4 전략 항목 전부를 카드로 선택해 정했고, 안전 조건은 결정 로그 2026-12-05 02:55Z 행(랜딩된 워크트리 자동 제거)이 이미 정한다. 이 SPEC 문서의 승인 질문은 카드 경유로 전달된다.
+
+## Result
+
+2026-12-05에 문서 에이전트가 카드의 검증 증거로 채웠다. 감사가 다시 확인한다. 기준 `92b1190594` 위에 RED 커밋 `203d7eabff`(테스트만, 없는 동작에서 실패), 그 위에 GREEN 커밋 `480fa63edf`(구현)가 증거다. GREEN에서 측정한 명령은 `moai heavy-slot-acquire --name agent-mary --max 2 -- cargo test --offline --locked --test card card_verdict_cli`이고 결과는 exit 0, `9 passed; 0 failed; 0 ignored; 1803 filtered out`이다.
+
+- AC-1: met — 같은 실행에서 새 테스트 넷과 기존 판정 테스트 다섯이 모두 통과한다. `verdict_removes_a_registered_clean_merged_audit_worktree`는 제거 절반: 키트가 만들고 머지됐고 추적 변경과 사용자 파일이 없는 등록된 감사 워크트리가 판정 기록 뒤에 사라진다. 이 테스트는 일회용 임시 저장소에서 실제 `git worktree remove` 경로를 돌린다. `a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason`은 유지 절반: 사용자 파일이 있거나 머지 안 된 워크트리는 `untracked_files`·`not_merged` 이유가 이름으로 남은 채 유지된다. 나머지 새 테스트 `an_unregistered_audit_worktree_is_kept_naturally_with_no_list_entry`는 미등록 감사 워크트리가 응답 목록의 항목 없이 그대로 남는 것을 본다.
+- AC-3: met — 같은 실행에서 `a_refused_verdict_starts_no_cleanup`이 통과한다: 아무것도 기록하지 않은 판정(거절)은 등록 파일을 쓰지 않고, 정리를 시작하지 않고, 워크트리와 그 안의 사용자 파일을 잃지 않는다.
+- `verify:` 표기 차이: AC의 `verify:` 명령은 `--test card_verdict_cli`로 적혀 있으나 이 저장소에 그 이름의 cargo 대상은 없다(`tests/card/*.rs`는 영역 대상 `card`의 모듈이다 — SPEC-20261123-test-area-crates). 측정 증거는 영역 대상 형태 `--test card card_verdict_cli`를 썼고, 표기 수리는 리더/사용자 결정으로 남겨 뒀다(카드 노트 12994). 이 Result는 AC 줄 자체를 고쳐 쓰지 않는다.
+- 실제 환경 참고(카드 노트 12975): 안내 문서가 가리키는 `.claude/worktrees/audit-<name>` 위치에 둔 감사 워크트리는 기본 페이스(`Pace::default`)에서 `preserved_location` 이유로 유지되고 응답 목록에 이유와 함께 이름이 올라간다(REQ-2의 안전한 방향). 고정 슬롯 `audit-1..3`은 지워지지 않는다.
