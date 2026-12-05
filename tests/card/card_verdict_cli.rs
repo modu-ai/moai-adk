@@ -15,6 +15,12 @@ use std::process::{Command, Output, Stdio};
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_AUD: &str = "cccccccc-0000-4000-8000-00000000000c";
 
+/// The profile of an m-flow project whose integration branch is `main`, modeled on the fixture
+/// profile of `card_land_checked_out_cli`. `World::new` writes it over the default profile
+/// `TempHome::project` laid down, so every `moai` child sees it: the verdict cleanup measures
+/// "merged" against `work_flow.integration_branch`, which the default profile does not carry.
+const PROFILE: &[u8] = b"{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"main\"}}";
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let mut all = vec![
         "-c",
@@ -65,6 +71,14 @@ impl World {
         let home = TempHome::new();
         let project = home.project("demo");
         ledger::register(home.path(), "demo").unwrap();
+        // The full m-flow profile replaces the default one, in the same file the setup wrote.
+        fs::write(
+            project
+                .join(moai_cli::PROJECT_STATE_DIR)
+                .join("project.yaml"),
+            PROFILE,
+        )
+        .unwrap();
         git(&project, &["init", "-q", "-b", "main"]);
         fs::write(project.join("a.txt"), "a\n").unwrap();
         git(&project, &["add", "a.txt"]);
@@ -486,4 +500,256 @@ fn verdict_assigned_auditor_is_the_only_one_accepted() {
     assert!(w.events(&name).is_empty());
     result(&w.pass(S_AUD, &name));
     assert_eq!(w.events(&name).len(), 1);
+}
+
+// ---- SPEC-20261205-verdict-worktree-cleanup: recording a verdict cleans the audit worktree -----
+
+impl World {
+    /// A detached audit worktree of the project at `sha`, created in `<home>/<name>` — outside
+    /// the project's `.claude/worktrees/`, the placement a cleanup may remove (a worktree under
+    /// that preserved folder is kept). Returns its canonical path.
+    fn wt(&self, name: &str, sha: &str) -> PathBuf {
+        let at = fs::canonicalize(self.home.path()).unwrap().join(name);
+        git(
+            &self.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                at.to_str().unwrap(),
+                sha,
+            ],
+        );
+        fs::canonicalize(&at).unwrap()
+    }
+
+    /// The registration file of the card's audit worktree, one file per card in the project
+    /// state folder's audit folder, holding the worktree path; the verdict reads it, cleans, and
+    /// deletes it. The state folder segment is spelled literally here on purpose: that spelling
+    /// is what this test file's `allow.tsv` row pays for.
+    fn audit_file(&self, card: &str) -> PathBuf {
+        self.project
+            .join(".moai/audit-worktrees")
+            .join(format!("{card}.json"))
+    }
+
+    /// Registers `wt` as the card's audit worktree, the record `card verdict --worktree` and the
+    /// kit's own creation leave behind: the file holds the path and nothing else.
+    ///
+    /// @cc:careful: this fixture fixes the registration file's shape (`{"path": ...}` under the
+    /// audit folder, one file per card); the implementation that reads it must read this shape.
+    fn register_audit_worktree(&self, card: &str, wt: &Path) {
+        let file = self.audit_file(card);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("{{\"path\": \"{}\"}}\n", wt.display())).unwrap();
+    }
+}
+
+/// SPEC-20261205-verdict-worktree-cleanup AC-1 (REQ-1): a verdict recorded with `--worktree` for
+/// a registered, merged, clean audit worktree removes it: the answer carries the cleanup with
+/// the trigger and the removal, git no longer names the worktree, and the registration file the
+/// verdict read is gone.
+#[test]
+fn verdict_removes_a_registered_clean_merged_audit_worktree() {
+    let w = World::new();
+    let card = w.card();
+    let wt = w.wt("audit-clean", &w.head);
+    w.register_audit_worktree(&card, &wt);
+    let got = result(&w.verdict(
+        Some(S_AUD),
+        &card,
+        &[
+            "--head",
+            &w.head,
+            "--base",
+            &w.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "1",
+            "--evidence",
+            "read the diff and ran the changed targets",
+            "--worktree",
+            wt.to_str().unwrap(),
+        ],
+    ));
+    assert_eq!(got["written"], json!(true), "{got}");
+    let cleanup = &got["cleanup"];
+    assert_eq!(cleanup["trigger"], json!("verdict"), "{got}");
+    assert_eq!(cleanup["applied"], json!(true), "{got}");
+    assert_eq!(cleanup["error"], Value::Null, "{got}");
+    assert_eq!(cleanup["worktrees"][0]["status"], json!("removed"), "{got}");
+    assert!(!wt.exists(), "the worktree folder stayed: {got}");
+    let listed = git(&w.project, &["worktree", "list", "--porcelain"]);
+    assert!(
+        !listed.contains(wt.to_str().unwrap()),
+        "git still names the worktree: {listed}"
+    );
+    assert!(
+        !w.audit_file(&card).exists(),
+        "the registration file stayed"
+    );
+}
+
+/// SPEC-20261205-verdict-worktree-cleanup AC-1 (REQ-2): a registered audit worktree that holds a
+/// user file, and one detached at a commit the integration branch does not hold, are both kept
+/// and named with the reason; each verdict still records and consumes its registration file.
+#[test]
+fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
+    let w = World::new();
+
+    // Card A: merged and clean except one file of the user's own.
+    let a = w.card();
+    let wt_a = w.wt("audit-user-file", &w.head);
+    fs::write(wt_a.join("user.txt"), "mine\n").unwrap();
+    w.register_audit_worktree(&a, &wt_a);
+    let got = result(&w.verdict(
+        Some(S_AUD),
+        &a,
+        &[
+            "--head",
+            &w.head,
+            "--base",
+            &w.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "1",
+            "--evidence",
+            "read the diff",
+        ],
+    ));
+    assert_eq!(got["written"], json!(true), "{got}");
+    assert_eq!(got["cleanup"]["applied"], json!(false), "{got}");
+    let entry = got["cleanup"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no worktree list: {got}"))
+        .iter()
+        .find(|e| e["path"] == json!(wt_a.to_str().unwrap()))
+        .unwrap_or_else(|| panic!("no entry for {}: {got}", wt_a.display()));
+    assert_eq!(entry["action"], json!("skip"), "{got}");
+    assert!(
+        entry["reasons"].to_string().contains("untracked_files"),
+        "{entry}"
+    );
+    assert!(wt_a.exists(), "the worktree with the user file was removed");
+    assert!(!w.audit_file(&a).exists(), "the registration file stayed");
+
+    // Card B: registered, but detached at a commit main does not hold.
+    let b = w.card();
+    let wt_b = w.wt("audit-unmerged", &w.side);
+    w.register_audit_worktree(&b, &wt_b);
+    let got = result(&w.verdict(
+        Some(S_AUD),
+        &b,
+        &[
+            "--head",
+            &w.head,
+            "--base",
+            &w.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "1",
+            "--evidence",
+            "read the diff",
+        ],
+    ));
+    let entry = got["cleanup"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no worktree list: {got}"))
+        .iter()
+        .find(|e| e["path"] == json!(wt_b.to_str().unwrap()))
+        .unwrap_or_else(|| panic!("no entry for {}: {got}", wt_b.display()));
+    assert_eq!(entry["action"], json!("skip"), "{got}");
+    assert!(
+        entry["reasons"].to_string().contains("not_merged"),
+        "{entry}"
+    );
+    assert!(wt_b.exists(), "the unmerged worktree was removed");
+    assert!(!w.audit_file(&b).exists(), "the registration file stayed");
+}
+
+/// SPEC-20261205-verdict-worktree-cleanup AC-1 (REQ-6): an audit worktree no registration
+/// covers and no `--worktree` names is kept naturally: the cleanup runs blind, so the answer's
+/// list has no entry for the path and the worktree simply stays.
+#[test]
+fn an_unregistered_audit_worktree_is_kept_naturally_with_no_list_entry() {
+    let w = World::new();
+    let card = w.card();
+    let wt = w.wt("audit-unregistered", &w.head);
+    let got = result(&w.verdict(
+        Some(S_AUD),
+        &card,
+        &[
+            "--head",
+            &w.head,
+            "--base",
+            &w.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "1",
+            "--evidence",
+            "read the diff",
+        ],
+    ));
+    assert_eq!(got["written"], json!(true), "{got}");
+    let cleanup = got
+        .get("cleanup")
+        .unwrap_or_else(|| panic!("the answer carries no cleanup: {got}"));
+    assert_eq!(cleanup["trigger"], json!("verdict"), "{got}");
+    assert!(
+        cleanup["worktrees"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .all(|e| e["path"] != json!(wt.to_str().unwrap())),
+        "the unregistered worktree is listed: {got}"
+    );
+    assert!(wt.exists(), "the unregistered worktree was removed: {got}");
+    assert!(
+        !w.audit_file(&card).exists(),
+        "a registration file appeared"
+    );
+}
+
+/// SPEC-20261205-verdict-worktree-cleanup AC-3 (REQ-4): a refused verdict starts no cleanup: no
+/// registration file is written for the named worktree, the worktree and the user file inside
+/// it stay as they were, and no verdict event is recorded.
+#[test]
+fn a_refused_verdict_starts_no_cleanup() {
+    let w = World::new();
+    let card = w.card();
+    let wt = w.wt("audit-refused", &w.head);
+    fs::write(wt.join("user.txt"), "mine\n").unwrap();
+    let before = w.dump();
+    let out = w.verdict(
+        Some(S_AUD),
+        &card,
+        &[
+            "--head",
+            &w.head[..12],
+            "--base",
+            &w.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "1",
+            "--evidence",
+            "read the diff",
+            "--worktree",
+            wt.to_str().unwrap(),
+        ],
+    );
+    w.refused(&out, "40 lowercase hex", &before);
+    assert!(
+        !w.audit_file(&card).exists(),
+        "the refused call registered the worktree"
+    );
+    assert!(wt.exists(), "the refused call removed the worktree");
+    assert!(wt.join("user.txt").exists(), "the user file was lost");
+    assert!(w.events(&card).is_empty(), "a verdict event was written");
 }
