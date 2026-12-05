@@ -4237,6 +4237,17 @@ fn run_measured(
             (None, true, Some(_), _) if stand_ins_refused => 1,
             (None, true, Some((h, slots)), _) => {
                 let mut extra = vec![(crate::heavy_slot::SLOT_FD_ENV, h.env_value())];
+                // REQ-7 (SPEC-20261205-heavy-slot-guards): the check and test builds a slot
+                // runs get the build cache automatically — except the Windows lint step, which
+                // runs against the stand-in compilers (D-6), and a caller that set the wrapper
+                // itself stays as it is.
+                if s.label != windows::LABEL
+                    && std::env::var_os("RUSTC_WRAPPER").is_none_or(|v| v.is_empty())
+                {
+                    if let Some(found) = crate::heavy_slot::sccache_on_path() {
+                        extra.push(("RUSTC_WRAPPER", found));
+                    }
+                }
                 extra.extend(stand_ins);
                 if let Some(jobs) = build_jobs(*slots) {
                     extra.push(("CARGO_BUILD_JOBS", jobs));
