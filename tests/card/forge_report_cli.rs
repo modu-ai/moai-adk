@@ -657,13 +657,14 @@ fn artifact_refs_require_digest_and_match_local_files() {
     assert!(!moai_cli::state_root::path(&project, "").exists());
     assert!(t.sent.borrow().is_empty());
 
-    // A matching local file is preserved under .moai-cli/evidence/<run>/ and marked for export.
+    // A matching local file is preserved under the state folder's evidence store
+    // (.moai/evidence/<run>/ since SPEC-20261205-plain-state-dir) and marked for export.
     v["artifacts"] = json!([local, {"kind": "release_asset", "digest": digest, "size_bytes": log.len(),
         "location": "https://github.com/acme/widgets/releases/download/v1/full.log",
         "retention": "until:2027-02-06T00:00:00Z", "access": "public", "redacted": true}]);
     let p: ReportPayload = serde_json::from_value(v.clone()).unwrap();
     let body = report::render(&p).unwrap();
-    assert!(body.contains(&format!("- local · .moai-cli/evidence/rc1-07c-demo/full.log · {digest} · 14 bytes · retention unknown · access private · redacted true · export/pin 필요")), "{body}");
+    assert!(body.contains(&format!("- local · .moai/evidence/rc1-07c-demo/full.log · {digest} · 14 bytes · retention unknown · access private · redacted true · export/pin 필요")), "{body}");
     assert!(body.contains(
         "- release_asset · https://github.com/acme/widgets/releases/download/v1/full.log"
     ));

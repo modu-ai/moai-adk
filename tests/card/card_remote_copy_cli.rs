@@ -147,19 +147,16 @@ impl World {
         }
     }
 
-    /// Writes the profile to BOTH profile folders, named by the library's own constants (never a
-    /// literal): the merged reader prefers the newer folder when both exist, and a landing at the
-    /// tip rewrites that file — without this, a command would silently shadow the profile the
-    /// test just set.
+    /// Writes the profile to the state folder the library's own constant names (never a
+    /// literal). The earlier name is gone (SPEC-20261205-plain-state-dir): a second copy under
+    /// it would meet the first-run move as a conflict and stop the command.
     fn write_profile(&self) {
-        for dir in [
-            moai_cli::state_root::EARLIER_PROJECT_DIR,
-            moai_cli::state_root::MOAI_DIR,
-        ] {
-            let cfg = self.project.join(dir).join("project.yaml");
-            fs::create_dir_all(cfg.parent().unwrap()).unwrap();
-            fs::write(&cfg, &self.profile).unwrap();
-        }
+        let cfg = self
+            .project
+            .join(moai_cli::state_root::MOAI_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        fs::write(&cfg, &self.profile).unwrap();
     }
 
     fn set_profile(&mut self, bytes: &[u8]) {

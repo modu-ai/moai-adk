@@ -129,9 +129,14 @@ pub(crate) fn versions_dir_of(canonical_home: &Path, bin: &Path) -> Option<PathB
     }
     let versions = bin.parent()?.parent()?;
     let state = versions.parent()?;
+    // The live state folder, or the earlier name a pre-retire install sits under
+    // (SPEC-20261205-plain-state-dir REQ-3 keeps the earlier name only here and in the retire
+    // module): adopting an earlier install must see both.
     let under_a_state_folder = versions.file_name()? == "versions"
         && state.parent()? == canonical_home
-        && crate::home_root::is_state_dir_name(state.file_name()?);
+        && (state.file_name()? == std::ffi::OsStr::new(crate::home_root::MOAI_DIR)
+            || state.file_name()?
+                == std::ffi::OsStr::new(crate::home_state_retire::EARLIER_HOME_STATE));
     (under_a_state_folder || versions == crate::home_root::path(canonical_home).join("versions"))
         .then(|| versions.to_path_buf())
 }

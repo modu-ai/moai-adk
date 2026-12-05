@@ -120,9 +120,11 @@ fn world_flow(flow: Option<&str>) -> (TempHome, String, i64, String) {
     moai_cli::ledger::workflow::review(&mut w, 1, S_A, generation).unwrap();
     drop(w);
     // The profile goes last: some card commands rewrite it (the id stub), and done must read
-    // the m-flow work_flow from the final bytes.
+    // the m-flow work_flow from the final bytes. The state folder is `.moai` now
+    // (SPEC-20261205-plain-state-dir) and no earlier folder is made, so the reader's own law
+    // answers this path.
     if let Some(flow) = flow {
-        let cfg = project.join(".moai-cli/project.yaml");
+        let cfg = project.join(".moai/project.yaml");
         std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
         std::fs::write(
             &cfg,
@@ -445,7 +447,7 @@ fn an_unreadable_newer_profile_is_named_and_the_earlier_one_is_no_fallback() {
 /// profile and the reason.
 #[test]
 fn an_unreadable_profile_is_named_in_the_refusal() {
-    let (home, p, head) = world_with_profiles(&[(".moai-cli/project.yaml", PROFILE_BROKEN)]);
+    let (home, p, head) = world_with_profiles(&[(".moai/project.yaml", PROFILE_BROKEN)]);
     land(&home, &p, &head);
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
@@ -454,7 +456,7 @@ fn an_unreadable_profile_is_named_in_the_refusal() {
         "{message}"
     );
     assert!(message.contains("a local landing is recorded"), "{message}");
-    assert!(message.contains(".moai-cli/project.yaml"), "{message}");
+    assert!(message.contains(".moai/project.yaml"), "{message}");
     assert!(message.contains("could not be read"), "{message}");
     assert_eq!(done_events(&home), 0);
 }
@@ -467,7 +469,7 @@ fn a_profile_that_is_not_m_flow_is_named_when_a_landing_is_on_record() {
         (PROFILE_PLAIN, "no work_flow"),
         (PROFILE_GITHUB, "github-flow"),
     ] {
-        let (home, p, head) = world_with_profiles(&[(".moai-cli/project.yaml", bytes)]);
+        let (home, p, head) = world_with_profiles(&[(".moai/project.yaml", bytes)]);
         land(&home, &p, &head);
         let v = refusal(&done(&home, &p));
         let message = message_of(&v);
@@ -476,7 +478,7 @@ fn a_profile_that_is_not_m_flow_is_named_when_a_landing_is_on_record() {
             "{message}"
         );
         assert!(message.contains("a local landing is recorded"), "{message}");
-        assert!(message.contains(".moai-cli/project.yaml"), "{message}");
+        assert!(message.contains(".moai/project.yaml"), "{message}");
         assert!(message.contains(why), "{why}: {message}");
         assert_eq!(done_events(&home), 0);
     }
@@ -892,8 +894,8 @@ fn an_io_refusal_names_a_rust_layout_profile_path() {
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
 
-/// M10: in a mixed layout only the newer profile path is recoverable — another `.moai/` path
-/// is still Go-generation state and stays refused.
+/// M10: in a mixed layout a `.moai/` path that is not the live profile stays refused — the
+/// state folder is never recoverable (SPEC-20261205-plain-state-dir).
 #[test]
 fn a_mixed_layout_keeps_other_moai_paths_refused() {
     let (home, p, _head) = world_with_profiles(&[
@@ -914,16 +916,18 @@ fn a_mixed_layout_keeps_other_moai_paths_refused() {
         ],
     ));
     let message = message_of(&v);
-    assert!(message.contains("go generation state path"), "{message}");
+    assert!(message.contains("state folder path"), "{message}");
     assert!(!project.join(".moai/state").exists(), "{message}");
 }
 
-/// M11: outside a mixed layout (no `.moai` file beside the own one) `.moai/project.yaml` stays
-/// refused even though a mixed layout would allow exactly that path.
+/// A receipt naming a path inside the live state folder is refused: recovery restores work
+/// files, never state (SPEC-20261205-plain-state-dir). The earlier folder beside it stays a
+/// plain folder either way.
 #[test]
-fn an_own_layout_still_refuses_the_moai_profile_path() {
+fn a_receipt_naming_a_state_path_is_refused() {
     let (home, p, _head) = world_with_profiles(&[(".moai-cli/project.yaml", PROFILE_PLAIN)]);
     let project = Path::new(&p).to_path_buf();
+    let profile_before = std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap();
     craft_receipt(&project, "manual-own-moai", ".moai/project.yaml");
     let v = refusal(&run(
         &home,
@@ -937,6 +941,10 @@ fn an_own_layout_still_refuses_the_moai_profile_path() {
         ],
     ));
     let message = message_of(&v);
-    assert!(message.contains("go generation state path"), "{message}");
-    assert!(!project.join(".moai").exists(), "{message}");
+    assert!(message.contains("state folder path"), "{message}");
+    assert_eq!(
+        std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap(),
+        profile_before,
+        "the live profile is untouched: recovery refused"
+    );
 }

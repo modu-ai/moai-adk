@@ -75,7 +75,7 @@ fn request(release: &[String], project_current: Option<&str>) -> Value {
         "go_release": {"version": "v3.2.1", "sha256": release},
         "selections": [{
             "source": ".moai/config/language.json",
-            "target": ".moai-cli/imports/language.json",
+            "target": ".moai/imports/language.json",
             "recorded_sha256": hash(CONFIG),
             "project_current": project_current,
         }],
@@ -121,11 +121,11 @@ fn plan_apply_recover_round_trip_through_the_cli() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(
         v["result"]["imports"],
-        json!([".moai-cli/imports/language.json"])
+        json!([".moai/imports/language.json"])
     );
     assert_eq!(v["result"]["backup"], d.as_str());
     assert_eq!(
-        fs::read(home.join(".moai-cli/imports/language.json")).unwrap(),
+        fs::read(home.join(".moai/imports/language.json")).unwrap(),
         CONFIG
     );
     assert_eq!(
@@ -160,7 +160,7 @@ fn plan_apply_recover_round_trip_through_the_cli() {
     );
     assert_ne!(code, 0);
     assert_eq!(v["error"]["kind"], "stale_plan", "{v}");
-    assert!(home.join(".moai-cli/imports/language.json").is_file());
+    assert!(home.join(".moai/imports/language.json").is_file());
 
     let (code, v) = env.run(
         &[
@@ -177,7 +177,7 @@ fn plan_apply_recover_round_trip_through_the_cli() {
     );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["result"]["actions"], json!(["removed_import"]));
-    assert!(!home.join(".moai-cli/imports/language.json").exists());
+    assert!(!home.join(".moai/imports/language.json").exists());
     assert!(home.join(".moai/config/language.json").is_file());
     assert!(home.join(".moai-go-backup").join(&d).join("0").is_file());
 }
@@ -270,7 +270,7 @@ fn update_conflict_preview_shows_project_and_target_conflicts_and_blocks_apply()
         v["result"]["conflict_preview"],
         json!([{
             "source": ".moai/config/language.json",
-            "target": ".moai-cli/imports/language.json",
+            "target": ".moai/imports/language.json",
             "project_current": "project/.moai/config/language.json",
             "reason": "project_differs",
         }])
@@ -299,8 +299,8 @@ fn update_conflict_preview_shows_project_and_target_conflicts_and_blocks_apply()
     assert_ne!(code, 0);
     assert_eq!(v["error"]["kind"], "invalid_input", "{v}");
 
-    fs::create_dir_all(home.join(".moai-cli/imports")).unwrap();
-    fs::write(home.join(".moai-cli/imports/language.json"), b"existing").unwrap();
+    fs::create_dir_all(home.join(".moai/imports")).unwrap();
+    fs::write(home.join(".moai/imports/language.json"), b"existing").unwrap();
     let (_, v) = env.run(&["migrate-plan", h], &request(&[hash(CONFIG)], None));
     assert_eq!(
         v["result"]["conflict_preview"][0]["reason"],

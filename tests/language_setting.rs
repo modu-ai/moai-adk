@@ -14,7 +14,7 @@ use std::{
 use tempfile::TempDir;
 
 const EXE: &str = crate::common::MOAI_BIN;
-const PROFILE: &str = ".moai-cli/project.yaml";
+const PROFILE: &str = ".moai/project.yaml";
 
 fn project(language: Option<Value>) -> TempDir {
     let root = TempDir::new().unwrap();
