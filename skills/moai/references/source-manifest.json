@@ -131,7 +131,7 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "091edc43bfed90d3964f72f5ebb99a6f32ba996401a08746cbfec2f1a85a3493",
+      "sha256": "8e29275b26c932700ec24474450732190dd9674dfd68ec9b3d91b21ed7d0a4f2",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
@@ -140,7 +140,7 @@
       }
     },
     "references/home/routing.md": {
-      "sha256": "b92620de66e2dc068ce776d567239d7398c8631d0709cdaa10a42f146f9399a2",
+      "sha256": "48868b83d33212a07848d159ff3bd6cd4e2aa305f1773482d81e88dbb95d91bd",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-routing",

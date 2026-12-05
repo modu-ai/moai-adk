@@ -3259,7 +3259,7 @@ fn partial_landing_finish_names_the_criteria_a_passing_audit_note_covers() {
         "report",
         "audit-pass",
         &format!(
-            "AUDIT {card} (scope) head {} base {} — verdict: PASS\n\n기준 1~2 가 원장에서 met 이에요\n",
+            "AUDIT {card} (scope) head {} base {} — verdict: PASS\n\n기준 1~2 가 레저에서 met 이에요\n",
             w.head, w.tip
         ),
     );

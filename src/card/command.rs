@@ -464,6 +464,16 @@ fn insert_card(
         criteria: req.criteria,
     })
     .map_err(|e| format!("card add refused: {e}"))?;
+    // The Korean coinage screen (SPEC-20261204-plain-terms-source REQ-3): the body is kept for
+    // good, so the refusal names the replacement word. The title is a name, not a body.
+    if let Some(why) = crate::card::note_terms::refusal(req.body) {
+        return Err(format!("card add refused: {why}"));
+    }
+    for criterion in req.criteria {
+        if let Some(why) = crate::card::note_terms::refusal(criterion) {
+            return Err(format!("card add refused: {why}"));
+        }
+    }
     // The reservation limits too (64 entries, 512 characters each), so the card can be taken
     // with its own scope (card C-53 audit N4).
     super::dispatch::checked_scope("add", req.scope)?;
