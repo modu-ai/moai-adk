@@ -989,6 +989,12 @@ fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'stati
         }
         None => None,
     };
+    // A role whose row is not saved keeps the launch shape it had before C-745: `-l` falls back
+    // to the flat entry (or the default alias `opus`) rather than discovering the default
+    // table's full leader id, and a resumed `-a -r` without an agent row does the same.
+    if saved.is_none() {
+        return apply_flat_choice(r);
+    }
     let from_saved = saved.is_some();
     let Some(choice) =
         saved.or_else(|| crate::model_effort_settings::default_choice(&r.host, role))
