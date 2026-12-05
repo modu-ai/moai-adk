@@ -3686,19 +3686,30 @@ enum Reuse {
     /// This run holds the inputs' lock, or gave it up after the bounded wait. On a PASS its
     /// record is written and the lock is let go; a FAIL or a cancellation records nothing.
     Run(ReuseRun),
-    /// A passed record of the same inputs: this run cites it, runs no step, and held the lock
-    /// only while reading. The seconds it waited for the other run are carried too (REQ-4).
-    Hit(serde_json::Value, u64),
+    /// Passed records of the same inputs were found, but which of them this run may cite is
+    /// not decided yet: a record stands for one runner's result (REQ-3 counts the runner
+    /// among the inputs), and this run learns its own runner from the probe under the held
+    /// slot, which starts no cargo on a refused or a stopped run. The probe happens just
+    /// before the first heavy step; until then this run runs only the cheap steps and holds
+    /// the lock, so a second run of the same inputs still waits instead of racing.
+    Candidate {
+        run: ReuseRun,
+        candidates: Vec<serde_json::Value>,
+        waited: u64,
+    },
 }
 
-/// What [`Reuse::Run`] carries: the lock file of the inputs (`None` when the bounded wait
-/// expired or the lock could not be taken), and the inputs themselves, so the record written
-/// at the end names what it stands for.
+/// What [`Reuse::Run`] and [`Reuse::Candidate`] carry: the lock file of the inputs (`None`
+/// when the bounded wait expired or the lock could not be taken), and the inputs themselves,
+/// so the record written at the end names what it stands for. `runner` is this run's runner
+/// word once the probe named it, empty before: the record file name carries it, so a record
+/// of nextest and a record of `cargo test` are different inputs that never reuse each other.
 struct ReuseRun {
     lock: Option<std::fs::File>,
     key: String,
     tree: String,
     fingerprint: String,
+    runner: String,
 }
 
 /// The folder of the reuse records, beside the build outputs of the tree a record describes.
@@ -3706,12 +3717,14 @@ fn reuse_folder(target: &Path) -> std::path::PathBuf {
     target.join("check-affected-reuse")
 }
 
-/// The toolchain fingerprint of a run (REQ-3): the runner the tree uses, the compiler version
-/// `rustc -vV` reports (the same toolchain identity `cargo -vV` wraps, spelled through rustc so
-/// a refused slot starts no cargo step — the exit-code contract of the exit-code tests), and
-/// the build-number variables as the caller holds them (a check step strips them, so a
-/// differently numbered caller can never reuse another's result). A piece that cannot be read
-/// is named, never guessed.
+/// The toolchain fingerprint of a run (REQ-3): the compiler version `rustc -vV` reports (the
+/// same toolchain identity `cargo -vV` wraps, spelled through rustc so no cargo starts on the
+/// paths that must start none — the exit-code contract of the exit-code tests), and the
+/// build-number variables as the caller holds them (a check step strips them, so a differently
+/// numbered caller can never reuse another's result). The test runner (nextest or cargo test)
+/// is how the same toolchain runs the same tests, not an input of them: it is probed only
+/// under the held slot just before the first heavy step, so the fingerprint asks it nothing
+/// and starts no cargo here. A piece that cannot be read is named, never guessed.
 fn toolchain_fingerprint(dir: &Path) -> String {
     let mut probe = Command::new("rustc");
     unnumbered(&mut probe);
@@ -3724,8 +3737,7 @@ fn toolchain_fingerprint(dir: &Path) -> String {
         .unwrap_or_else(|_| "unavailable".to_string());
     let numbered = |key: &str| std::env::var(key).unwrap_or_else(|_| "unset".to_string());
     format!(
-        "runner={} rustc_version={version} {}={} {}={}",
-        runner_in(dir).word(),
+        "rustc_version={version} {}={} {}={}",
         crate::local_build::ENV,
         numbered(crate::local_build::ENV),
         crate::local_build::CI_ENV,
@@ -3735,8 +3747,11 @@ fn toolchain_fingerprint(dir: &Path) -> String {
 
 /// The inputs a reuse record stands for (REQ-3): the base, the head tree, the selection and
 /// the toolchain fingerprint, hashed to one name. Two runs of the same name checked the same
-/// tree with the same selection and the same tools. The tree SHA and the fingerprint come
-/// back beside the name, so the record written at the end can cite them.
+/// tree with the same selection and the same tools. The runner is deliberately not hashed:
+/// asking for it would start the probe on the paths that must start no cargo, so the record
+/// file name carries it instead and the probe under the held slot compares it (see
+/// [`Reuse::Candidate`]). The tree SHA and the fingerprint come back beside the name, so the
+/// record written at the end can cite them.
 fn reuse_inputs(
     dir: &Path,
     base: &str,
@@ -3780,12 +3795,13 @@ const REUSE_WAIT_ENV: &str = "MOAI_CHECK_REUSE_WAIT_SECS";
 const REUSE_WAIT_DEFAULT: u64 = 600;
 const REUSE_WAIT_POLL_MS: u64 = 200;
 
-/// Decide what this run does about the reuse records: a passed record of the same inputs is
-/// cited ([`Reuse::Hit`]); otherwise this run takes the inputs' lock — a second run of the
-/// same inputs waits (bounded, [`REUSE_WAIT_ENV`]) and then reuses — and, if every step
+/// Decide what this run does about the reuse records: passed records of the same inputs are
+/// collected ([`Reuse::Candidate`]); otherwise this run takes the inputs' lock — a second run
+/// of the same inputs waits (bounded, [`REUSE_WAIT_ENV`]) and then reuses — and, if every step
 /// passes, writes its own record before letting the lock go, so exactly one check of the same
-/// inputs runs. A run that cannot read or write what it needs proceeds as today, with no
-/// reuse; it never fails because of the records.
+/// inputs runs. Which candidate record this run may cite is decided later, under the held
+/// slot ([`Reuse::Candidate`]). A run that cannot read or write what it needs proceeds as
+/// today, with no reuse; it never fails because of the records.
 fn reuse_prepare(
     dir: &Path,
     target: &Path,
@@ -3799,6 +3815,7 @@ fn reuse_prepare(
         key: String::new(),
         tree: String::new(),
         fingerprint: String::new(),
+        runner: String::new(),
     };
     let Ok((key, tree, fingerprint)) = reuse_inputs(dir, base, head, sel, pick) else {
         return Reuse::Run(plain);
@@ -3810,6 +3827,7 @@ fn reuse_prepare(
             key,
             tree,
             fingerprint,
+            runner: String::new(),
         });
     }
     let lock_path = folder.join(format!("{key}.lock"));
@@ -3828,6 +3846,7 @@ fn reuse_prepare(
                 key,
                 tree,
                 fingerprint,
+                runner: String::new(),
             });
         };
         match file.try_lock() {
@@ -3843,6 +3862,7 @@ fn reuse_prepare(
                     key,
                     tree,
                     fingerprint,
+                    runner: String::new(),
                 });
             }
         }
@@ -3857,21 +3877,28 @@ fn reuse_prepare(
     };
     match lock {
         Some(file) => {
-            let record = std::fs::read(folder.join(format!("{key}.json")))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-            match record {
-                Some(record) => {
-                    let waited = waited_from.map_or(0, |at| at.elapsed().as_secs());
-                    drop(file);
-                    Reuse::Hit(record, waited)
-                }
-                None => Reuse::Run(ReuseRun {
+            let candidates = reuse_candidates(&folder, &key);
+            if candidates.is_empty() {
+                Reuse::Run(ReuseRun {
                     lock: Some(file),
                     key,
                     tree,
                     fingerprint,
-                }),
+                    runner: String::new(),
+                })
+            } else {
+                let waited = waited_from.map_or(0, |at| at.elapsed().as_secs());
+                Reuse::Candidate {
+                    run: ReuseRun {
+                        lock: Some(file),
+                        key,
+                        tree,
+                        fingerprint,
+                        runner: String::new(),
+                    },
+                    candidates,
+                    waited,
+                }
             }
         }
         None => Reuse::Run(ReuseRun {
@@ -3879,17 +3906,57 @@ fn reuse_prepare(
             key,
             tree,
             fingerprint,
+            runner: String::new(),
         }),
     }
 }
 
-/// Writes `record` at `<folder>/<key>.json`, a temp name first and one rename, so the run
-/// that takes the lock next reads a whole record or none. Called with the inputs' lock held.
-fn write_reuse_record(folder: &Path, key: &str, record: &serde_json::Value) {
+/// The passed records written for the same inputs, under every runner that wrote one. The
+/// record file name is `<key>-<runner>.json` (`<key>.json` for a run with no heavy step, so
+/// no runner either); the runner of a record is read from its own `runner` field, never from
+/// the file name.
+fn reuse_candidates(folder: &Path, key: &str) -> Vec<serde_json::Value> {
+    let Ok(dir) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let wanted = format!("{key}-");
+        let plain = format!("{key}.json");
+        if name != plain && (!name.starts_with(&wanted) || !name.ends_with(".json")) {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(entry.path()) {
+            if let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                found.push(record);
+            }
+        }
+    }
+    found
+}
+
+/// Writes `record` at `<folder>/<key>-<runner>.json` (`<key>.json` when `runner` is empty: a
+/// run with no heavy step has no runner), a temp name first and one rename, so the run that
+/// takes the lock next reads a whole record or none. Called with the inputs' lock held.
+fn write_reuse_record(
+    folder: &Path,
+    key: &str,
+    runner: &str,
+    record: &serde_json::Value,
+) {
     if key.is_empty() {
         return;
     }
-    let path = folder.join(format!("{key}.json"));
+    let name = if runner.is_empty() {
+        format!("{key}.json")
+    } else {
+        format!("{key}-{runner}.json")
+    };
+    let path = folder.join(name);
     let mut tmp = path.clone().into_os_string();
     tmp.push(format!(".tmp-{}", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp);
@@ -4024,18 +4091,22 @@ fn run_measured(
     // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC), and a
     // refused slot reads and writes none: the run verifies nothing, so a record of it would
     // stand for nothing, and the read would start the runner probe the refusal forbids.
-    let reuse = if opts.full || refused.is_some() {
+    let mut reuse = if opts.full || refused.is_some() {
         Reuse::Off
     } else {
         reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
     };
-    if let Reuse::Hit(record, waited) = &reuse {
+    // The answer of a reused record. The candidate records are cited only after this run knows
+    // its own runner (below, at the probe): a record stands for one runner's result (REQ-3),
+    // and a record of another runner is a different input. A record with no runner at all is
+    // the run of a project with no heavy step, and only such a run may cite it.
+    let reuse_answer = |record: &serde_json::Value, waited: u64| {
         let mut line = format!(
             "{} reused_of={}",
             record["summary"].as_str().unwrap_or_default(),
             record["out"].as_str().unwrap_or_default()
         );
-        if *waited > 0 {
+        if waited > 0 {
             line.push_str(&format!(" reuse_wait={waited}"));
         }
         // The receipt the caller writes from the answer needs the folder even when the reused
@@ -4062,22 +4133,25 @@ fn run_measured(
         answer["flaky"] = serde_json::json!([]);
         answer["rerun_of"] = serde_json::Value::Null;
         answer["reused_of"] = record["out"].clone();
-        return Ok(answer);
-    }
-    // The runner is asked only under a held slot: the plan above kept nextest's shape until the
-    // slot answered, so a refused slot starts no cargo at all. The labels do not depend on the
-    // runner.
-    if held.is_some() {
-        let r = runner_in(dir);
-        planned = tuned(plan(
-            &in_process,
-            plan_steps(&facts, &sel, &range3, r, cap_for(r)),
-        ));
-        if let Some(theirs) = caller_threads(r, env) {
-            shown = theirs;
+        answer
+    };
+    if let Reuse::Candidate { run, candidates, waited } = &reuse {
+        if run.runner.is_empty() {
+            if let Some(record) = candidates
+                .iter()
+                .find(|r| r["runner"].as_str().is_none())
+            {
+                return Ok(reuse_answer(record, *waited));
+            }
         }
-        runner = rust.then_some(r);
     }
+    // The runner is probed only just before the first heavy step runs, in the loop below: the
+    // probe is itself a cargo start, so a refused slot starts no cargo at all (REQ-7), and a
+    // cheap step that failed first leaves nothing heavy behind it, the probe included (the
+    // exit-code contract of a stopped run). Until then the plan above kept nextest's shape;
+    // the labels, the step count and the cheap/heavy split do not depend on the runner, so
+    // the loop index stays valid across the replan.
+    let mut probed = false;
     // The cheap steps are the ones planned before the first heavy step. They all run; after that
     // no step starts once one has failed, unless `keep_going` (SPEC-20261125-check-affected-exit-code).
     let cheap = planned.iter().take_while(|s| !s.heavy).count();
@@ -4091,6 +4165,54 @@ fn run_measured(
                 stopped_at = Some(label);
                 skipped = planned[i..].iter().map(|s| s.label.clone()).collect();
                 break;
+            }
+        }
+        // The runner probe and the replan happen only under a held slot, just before the first
+        // heavy step runs: a refused slot never reaches here (`held` is empty), and a stopped
+        // run breaks above before it (see the `probed` note above).
+        if planned[i].heavy && !probed && held.is_some() {
+            probed = true;
+            let r = runner_in(dir);
+            planned = tuned(plan(
+                &in_process,
+                plan_steps(&facts, &sel, &range3, r, cap_for(r)),
+            ));
+            if let Some(theirs) = caller_threads(r, env) {
+                shown = theirs;
+            }
+            runner = rust.then_some(r);
+            // The candidate records of the same inputs are cited only by a record of this
+            // runner: another runner is a different input (REQ-3), so the run keeps the lock
+            // and writes its own record under its runner at the end. A run with no candidates
+            // carries its runner word on from here.
+            let word = runner
+                .as_ref()
+                .map(|x| x.word().to_string())
+                .unwrap_or_default();
+            match reuse {
+                Reuse::Candidate {
+                    run,
+                    candidates,
+                    waited,
+                } => {
+                    let hit = candidates
+                        .iter()
+                        .find(|rec| rec["runner"].as_str() == Some(word.as_str()));
+                    if let Some(record) = hit {
+                        return Ok(reuse_answer(record, waited));
+                    }
+                    reuse = Reuse::Run(ReuseRun {
+                        lock: run.lock,
+                        key: run.key,
+                        tree: run.tree,
+                        fingerprint: run.fingerprint,
+                        runner: word,
+                    });
+                }
+                Reuse::Run(ref mut run) => {
+                    run.runner = word;
+                }
+                Reuse::Off => {}
             }
         }
         // Every step after the first heavy one is heavy, so the slot is let go once the loop
@@ -4252,6 +4374,12 @@ fn run_measured(
         extra.push("names=unreadable".to_string());
     }
     let line = crate::check_flaky::with_words(&line, &extra);
+    // A run with no heavy step never probed a runner: the runner-less records it may cite were
+    // checked before the loop, so any candidate left here stays unused, and this run keeps its
+    // lock to write its own record, with no runner in the name.
+    if let Reuse::Candidate { run, .. } = reuse {
+        reuse = Reuse::Run(run);
+    }
     // SPEC-20261204-check-affected-defaults REQ-3: only a passed run is recorded for reuse —
     // a failed, cancelled or `not_run` run records nothing, so nothing that did not pass is
     // ever reused. The record is written while the inputs' lock is still held.
@@ -4270,12 +4398,17 @@ fn run_measured(
                 "targets": sel.rust,
                 "scans": sel.scans.word(),
                 "toolchain": run.fingerprint,
+                "runner": if run.runner.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::String(run.runner.clone())
+                },
                 "summary": line,
                 "out": out.to_string_lossy(),
                 "result": "PASS",
                 "recorded_at": now,
             });
-            write_reuse_record(&reuse_folder(&target), &run.key, &record);
+            write_reuse_record(&reuse_folder(&target), &run.key, &run.runner, &record);
         }
     }
     let mut answer = serde_json::json!({

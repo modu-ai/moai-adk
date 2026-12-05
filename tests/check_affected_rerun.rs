@@ -423,6 +423,18 @@ fn ac4_an_unusable_earlier_run_gives_the_full_set() {
     }
 }
 
+/// The reuse records of the fixture's tree (SPEC-20261204-check-affected-defaults REQ-3): a
+/// flaky run ends PASS, so it writes one, and a second run of the same inputs would cite it
+/// and run nothing — no new flaky row. The repeat below must run again, so the records go
+/// before the second run, the way the exit-code fixtures clear theirs.
+fn clear_reuse(fx: &Fixture) {
+    match fs::remove_dir_all(fx.root().join("target").join("check-affected-reuse")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("cannot clear the reuse records: {e}"),
+    }
+}
+
 /// AC-5 (REQ-9, REQ-10): each FLAKY name is appended to the ledger, `moai check flaky` counts it
 /// and marks a name seen twice `fix`, and an unwritable ledger does not change the run result.
 #[test]
@@ -438,6 +450,7 @@ fn ac5_the_flaky_ledger_counts_names_and_marks_a_repeat() {
     assert_eq!(row["name"], "moai-cli::update_command_cli t_c", "{v}");
     assert_eq!(row["count"], 1, "{v}");
     assert_ne!(row["status"], "fix", "{v}");
+    clear_reuse(&fx);
     r.go(&fx, &[], "", "t_c", "");
     let twice = r.flaky_cmd(&fx);
     let text = String::from_utf8_lossy(&twice.stdout).to_string();
