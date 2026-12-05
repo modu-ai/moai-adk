@@ -44,9 +44,28 @@ pub fn refusal(text: &str) -> Option<String> {
     ))
 }
 
+/// The rewrite for text a card already holds (C-802): `card submit` copies a criterion's stored
+/// evidence or reason into the READY note it writes, and the screen checks that note whole —
+/// so text recorded before the word list existed would refuse the submit for a word its author
+/// never typed again. Every occurrence of every pair is replaced with the word to write
+/// instead, the 감사 nuance included (the screen refuses a thanks too). The caller says in the
+/// note that stored text was rewritten; the stored text on the card itself stays as it was.
+/// Returns the rewritten text and whether anything changed.
+pub fn rewrite(text: &str) -> (String, bool) {
+    let mut out = text.to_string();
+    let mut changed = false;
+    for (banned, replacement) in BANNED {
+        if out.contains(banned) {
+            out = out.replace(banned, replacement);
+            changed = true;
+        }
+    }
+    (out, changed)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::refusal;
+    use super::{refusal, rewrite};
 
     #[test]
     fn a_body_with_coinages_is_refused_with_the_replacements_named() {
@@ -60,5 +79,19 @@ mod tests {
     fn a_body_without_coinages_passes() {
         assert!(refusal("the check receipt says PASS").is_none());
         assert!(refusal("감사합니다, 좋은 리뷰였어요").is_some());
+    }
+
+    #[test]
+    fn a_rewrite_replaces_every_coinage_with_the_word_to_write_instead() {
+        let (out, changed) = rewrite("the fixture 영수증 holds 시험을 and 감사합니다");
+        assert!(changed, "{out}");
+        assert_eq!(out, "the fixture 체크 결과 holds 테스트을 and 리뷰합니다");
+    }
+
+    #[test]
+    fn a_rewrite_of_clean_text_changes_nothing() {
+        let (out, changed) = rewrite("clean English and 체크 결과");
+        assert!(!changed, "{out}");
+        assert_eq!(out, "clean English and 체크 결과");
     }
 }
