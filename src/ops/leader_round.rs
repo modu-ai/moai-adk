@@ -113,7 +113,7 @@ fn stalled_reservations(project: &Path, home: Option<&Path>, now: i64) -> Value 
             return out;
         }
     };
-    let ledger = match moai_cli::ledger::open_read_only(&home, &id) {
+    let ledger = match moai_cli::ledger::open_read_only(home, &id) {
         Ok(ledger) => ledger,
         Err(e) => {
             out["reason"] = json!(e.to_string());

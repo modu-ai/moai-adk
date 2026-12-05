@@ -1103,6 +1103,20 @@ mod tests {
         }
     }
 
+    /// C-751: one line per stalled card — the card number, whole hours since the lease ran
+    /// out, and the last note id; a lease not yet over reads as zero hours, never negative.
+    #[test]
+    fn stalled_lines_name_the_card_the_hours_and_the_last_note() {
+        let lines = super::stalled_lines(&[(700, 1_000, 12_771), (673, 1_800, 0)], 10_000);
+        assert_eq!(
+            lines,
+            vec![
+                "C-700 stalled 2h since the lease ran out, last note 12771",
+                "C-673 stalled 2h since the lease ran out, last note 0",
+            ]
+        );
+    }
+
     /// #2948 audit I2: a snapshot read only in part never reports the round's shared parts as
     /// `ok`, and a whole one does.
     #[test]
