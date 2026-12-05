@@ -5,7 +5,7 @@
 use std::{fs, path::Path};
 
 fn work() -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/work.md"))
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/agent.md"))
         .unwrap()
 }
 
@@ -15,15 +15,15 @@ fn work() -> String {
 fn the_agent_loop_runs_lane_next_and_goes_on_with_reversible_defaults() {
     let text = work();
     // Card C-53 S5: the next task comes from the ledger (`moai card next`); `lane-next` reads
-    // Issue claims, so the loop no longer names it. WORK opens no pull request, so the pull
+    // Issue claims, so the loop no longer names it. AGENT opens no pull request, so the pull
     // request, draft, decision-applied and tip-repair phrases left with MODE-AGENT.
     for phrase in [
         "Read the state afresh each time (`moai card next`) — never what you remember",
         "a restart, a usage-limit stop or a compacted conversation misses nothing",
     ] {
-        assert!(text.contains(phrase), "work.md must say `{phrase}`");
+        assert!(text.contains(phrase), "agent.md must say `{phrase}`");
     }
-    assert!(!text.contains("lane-next"), "work.md names `lane-next`");
+    assert!(!text.contains("lane-next"), "agent.md names `lane-next`");
 }
 
 /// #2880 W4 (AC-3), retired by the local card ledger (user decision 2026-11-16) and
@@ -37,7 +37,7 @@ fn the_retired_plan_comment_rule_stays_retired() {
 }
 
 /// The principles of the command forms the host worktree guard, the boundary hook and the
-/// SPEC-branch preflight accept, in the order `work.md` states them: one paragraph, each a
+/// SPEC-branch preflight accept, in the order `agent.md` states them: one paragraph, each a
 /// sentence of reasons and rules, never a list of refused words.
 const COMMAND_FORM_SENTENCES: [&str; 7] = [
     "Write each shell call in a form the host and the hooks can read before it runs.",
@@ -51,7 +51,7 @@ const COMMAND_FORM_SENTENCES: [&str; 7] = [
 
 /// C-606: the lane reads, in the skill text it is given, the command forms that the host
 /// worktree guard, the boundary hook and the SPEC-branch preflight accept, as principles with
-/// the reason for each; the sentences stand in one paragraph of `work.md`, in this order, after
+/// the reason for each; the sentences stand in one paragraph of `agent.md`, in this order, after
 /// the paragraph about hook settings and before the closing paragraph about lane commands.
 #[test]
 fn work_md_teaches_the_command_forms_the_guards_accept() {
@@ -60,7 +60,7 @@ fn work_md_teaches_the_command_forms_the_guards_accept() {
     for sentence in COMMAND_FORM_SENTENCES {
         let at = text[from..]
             .find(sentence)
-            .unwrap_or_else(|| panic!("work.md lacks, in order, `{sentence}`"));
+            .unwrap_or_else(|| panic!("agent.md lacks, in order, `{sentence}`"));
         from += at + sentence.len();
     }
     let first = text.find(COMMAND_FORM_SENTENCES[0]).unwrap();
@@ -78,17 +78,17 @@ fn work_md_teaches_the_command_forms_the_guards_accept() {
         .find(
             "Never edit the project's or the user's `.claude/settings.json` to quiet the warning.",
         )
-        .expect("work.md has the hook settings paragraph");
+        .expect("agent.md has the hook settings paragraph");
     let tail = text
         .find("\nWhere the project offers lane commands")
-        .expect("work.md has the lane commands paragraph");
+        .expect("agent.md has the lane commands paragraph");
     assert!(
         hooks < first && first < tail,
         "the paragraph is out of place: {hooks} {first} {tail}"
     );
 }
 
-/// C-606: the refusal bullet of the lane texts and the last sentence of `work.md` point at the
+/// C-606: the refusal bullet of the lane texts and the last sentence of `agent.md` point at the
 /// reference that holds the refusal rule; the pointer must not dangle.
 #[test]
 fn the_shell_guards_reference_holds_the_refusal_rule() {

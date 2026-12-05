@@ -2324,7 +2324,7 @@ mod skill_package {
     /// The route table (SPEC-20261122-next-flow-skills-agents REQ-1, ten routes since
     /// the apply/revert slice added IMPROVE to SPEC-20261124-moai-leader-route REQ-1's nine).
     const ROUTES: [&str; 10] = [
-        "READ", "PLAN", "RUN", "AUDIT", "SYNC", "PROJECT", "UPDATE", "WORK", "LEADER", "IMPROVE",
+        "READ", "PLAN", "RUN", "AUDIT", "SYNC", "PROJECT", "UPDATE", "AGENT", "LEADER", "IMPROVE",
     ];
     /// The intents the legacy asset map counts its rows by (`rows_by_intent`). SETUP and VERIFY
     /// left the route table (SPEC-20261122-next-flow-skills-agents REQ-2) but stay keys there.

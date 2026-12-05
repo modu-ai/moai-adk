@@ -15,7 +15,7 @@ fn repo_text(rel: &str) -> String {
         "skills/moai/workflows/plan.md" => include_str!("../skills/moai/workflows/plan.md"),
         "skills/moai/workflows/run.md" => include_str!("../skills/moai/workflows/run.md"),
         "skills/moai/workflows/sync.md" => include_str!("../skills/moai/workflows/sync.md"),
-        "skills/moai/workflows/work.md" => include_str!("../skills/moai/workflows/work.md"),
+        "skills/moai/workflows/agent.md" => include_str!("../skills/moai/workflows/agent.md"),
         other => panic!("{other} is not a pinned file of this test"),
     }
     .to_string()
@@ -99,10 +99,10 @@ fn chains_and_audit_name_the_lane_delegation() {
     let row = chains
         .lines()
         .find(|l| l.starts_with("| Work through the cards |"))
-        .expect("the chain table has the WORK row");
+        .expect("the chain table has the AGENT row");
     assert!(
-        row.contains("| WORK | moai-plan, moai-impl, moai-docs |"),
-        "the WORK row: {row}"
+        row.contains("| AGENT | moai-plan, moai-impl, moai-docs |"),
+        "the AGENT row: {row}"
     );
     let missing = lacking(
         &chains,
@@ -143,12 +143,12 @@ fn chains_name_the_large_research_model_raise() {
 /// branch name, the status line before a wait and the `## Base agents` rules.
 #[test]
 fn work_route_delegates_plan_impl_and_docs_in_turn() {
-    let text = repo_text("skills/moai/workflows/work.md");
+    let text = repo_text("skills/moai/workflows/agent.md");
     let procedure = text
         .split("## Procedure\n")
         .nth(1)
         .and_then(|rest| rest.split("\n## ").next())
-        .expect("work.md has a Procedure section");
+        .expect("agent.md has a Procedure section");
     let keys: Vec<&str> = procedure
         .lines()
         .filter_map(|l| l.split_once(". **"))
@@ -192,7 +192,7 @@ fn work_route_delegates_plan_impl_and_docs_in_turn() {
             "They work in this worktree (`moai-impl` sets `isolation: none`)",
         ],
     );
-    assert!(missing.is_empty(), "workflows/work.md lacks {missing:?}");
+    assert!(missing.is_empty(), "workflows/agent.md lacks {missing:?}");
     assert_eq!(text.matches("## Base agents\n").count(), 1);
 }
 
@@ -213,7 +213,7 @@ fn sub_agents_run_mutants_and_checks_in_the_foreground() {
         ],
     );
     assert!(missing.is_empty(), "agents/impl.md lacks {missing:?}");
-    let work = repo_text("skills/moai/workflows/work.md");
+    let work = repo_text("skills/moai/workflows/agent.md");
     let missing = lacking(
         &work,
         &[
@@ -221,7 +221,7 @@ fn sub_agents_run_mutants_and_checks_in_the_foreground() {
             "read `git diff` for the mutant edit it left",
         ],
     );
-    assert!(missing.is_empty(), "workflows/work.md lacks {missing:?}");
+    assert!(missing.is_empty(), "workflows/agent.md lacks {missing:?}");
 }
 
 /// The project's lint command runs before the card check: a lane that left a lint finding to the
@@ -239,11 +239,11 @@ fn a_lane_lints_before_the_card_check() {
         ],
     );
     assert!(missing.is_empty(), "agents/impl.md lacks {missing:?}");
-    let work = repo_text("skills/moai/workflows/work.md");
+    let work = repo_text("skills/moai/workflows/agent.md");
     let step = work
         .lines()
         .find(|l| l.contains(". **submit** — "))
-        .expect("work.md has the submit step");
+        .expect("agent.md has the submit step");
     let first = "First run the project's lint command";
     let missing = lacking(
         step,

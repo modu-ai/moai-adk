@@ -801,7 +801,7 @@ fn skill_text(name: &str) -> String {
 #[test]
 fn ac12_the_workflow_texts_name_the_leader_release_and_its_refusals() {
     let leader = skill_text("leader.md");
-    let work = skill_text("work.md");
+    let work = skill_text("agent.md");
     let mut missing = Vec::new();
     if !leader
         .lines()
@@ -819,7 +819,7 @@ fn ac12_the_workflow_texts_name_the_leader_release_and_its_refusals() {
     }
     for needle in ["--by leader", "reclaim_limit"] {
         if !work.contains(needle) {
-            missing.push(format!("work.md: `{needle}`"));
+            missing.push(format!("agent.md: `{needle}`"));
         }
     }
     assert!(

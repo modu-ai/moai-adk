@@ -222,7 +222,7 @@ fn no_other_shipped_skill_text_points_progress_to_the_task_list() {
         "workflows/run.md",
         "workflows/sync.md",
         "workflows/update.md",
-        "workflows/work.md",
+        "workflows/agent.md",
     ];
     for file in files {
         let text = fs::read_to_string(package().join(file))

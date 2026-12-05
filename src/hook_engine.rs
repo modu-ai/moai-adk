@@ -414,8 +414,8 @@ fn render_claude(event: Event, verdict: Verdict) -> Answer {
 /// https://code.claude.com/docs/en/hooks, read 2026-11-15); `PreCompact` and `PostCompact`
 /// cannot put text into the context. The text is fixed: it names no instruction
 /// the user gave and echoes nothing from the input. The hook reads no comment, claim or pull
-/// request, so it cannot say that an instruction is done; it says how to find out (as the WORK
-/// route does in `skills/moai/workflows/work.md`: read the state afresh, never from memory, so a
+/// request, so it cannot say that an instruction is done; it says how to find out (as the AGENT
+/// route does in `skills/moai/workflows/agent.md`: read the state afresh, never from memory, so a
 /// compacted conversation misses nothing) and that a standing instruction still applies
 /// (audit B1 of #3075).
 const COMPACTED: &str =

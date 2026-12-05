@@ -30,7 +30,7 @@ fn assert_has(file: &str, text: &str, needle: &str) {
     );
 }
 
-const WORK: &str = "workflows/work.md";
+const WORK: &str = "workflows/agent.md";
 const LEADER: &str = "workflows/leader.md";
 const ENTRY: &str = "SKILL.md";
 const TABLE: &str = "references/flows/team-messages.md";
@@ -61,20 +61,20 @@ fn the_agent_workflow_tells_this_agent_from_base_agents_and_subagents() {
     }
 }
 
-/// REQ-15, REQ-27: the skill entry and the route table pick WORK for `agent` and LEADER for
+/// REQ-15, REQ-27: the skill entry and the route table pick AGENT for `agent` and LEADER for
 /// `leader`; `work` and `worker` are not route words; no `/moai work` form is left in the package.
 #[test]
 fn the_entry_and_the_route_table_name_agent_and_leader_and_not_work() {
     let entry = package(ENTRY);
     for needle in [
-        "`/moai agent` picks WORK",
-        "A request whose first word after the skill name is `agent` picks WORK, and one whose first word is `leader` picks LEADER",
+        "`/moai agent` picks AGENT",
+        "A request whose first word after the skill name is `agent` picks AGENT, and one whose first word is `leader` picks LEADER",
         "`work` and `worker` are not route words, not even as an alias",
     ] {
         assert_has(ENTRY, &entry, needle);
     }
     let routes: serde_json::Value = serde_json::from_str(&raw("references/routes.json")).unwrap();
-    assert_eq!(routes["routes"]["WORK"]["entry_word"], "agent");
+    assert_eq!(routes["routes"]["AGENT"]["entry_word"], "agent");
     assert_eq!(routes["routes"]["LEADER"]["entry_word"], "leader");
     let mut checked = 0;
     for rel in [

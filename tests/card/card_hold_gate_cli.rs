@@ -710,7 +710,7 @@ fn hold_candidates_lists_free_text_holds_read_only_until_a_person_moves_one() {
 #[test]
 fn guidance_tells_a_lane_to_read_hold_and_prerequisites_before_it_creates_a_worktree() {
     // Compiled in, not read at run time: the repository scan table counts a run-time read.
-    let work = include_str!("../../skills/moai/workflows/work.md");
+    let work = include_str!("../../skills/moai/workflows/agent.md");
     for phrase in [
         "Read the HOLD and the prerequisites of a card before you create a worktree for it",
         "the reason `hold` or `prerequisite`",
@@ -718,7 +718,7 @@ fn guidance_tells_a_lane_to_read_hold_and_prerequisites_before_it_creates_a_work
         "gets no worktree",
         "only a person lifts it with the unhold command",
     ] {
-        assert!(work.contains(phrase), "{phrase} missing in work.md");
+        assert!(work.contains(phrase), "{phrase} missing in agent.md");
     }
 }
 
