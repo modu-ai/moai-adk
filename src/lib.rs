@@ -264,23 +264,23 @@ pub const LONG_VERSION: &str = concat!(
 #[macro_export]
 macro_rules! project_state {
     () => {
-        ".moai-cli"
+        ".moai"
     };
     ($sub:literal) => {
-        concat!(".moai-cli/", $sub)
+        concat!(".moai/", $sub)
     };
 }
-/// Paths that keep the `.moai-cli` name when the project state moves (#2725 decisions
-/// 6854854683): the clone-shared state under the git common dir (D3), files under HOME (D4),
-/// the lane worktrees until #2723 moves them (D6) and the earlier project root read as a
-/// legacy location (D7).
+/// Paths that keep their own name when the project state moves (#2725 decisions
+/// 6854854683, renamed by SPEC-20261205-plain-state-dir): the clone-shared state under the git
+/// common dir (D3, now `moai`), the lane worktrees under the primary checkout (D6) and the
+/// earlier project root read as a legacy location (D7).
 #[macro_export]
 macro_rules! fixed_state {
     () => {
-        ".moai-cli"
+        "moai"
     };
     ($sub:literal) => {
-        concat!(".moai-cli/", $sub)
+        concat!("moai/", $sub)
     };
 }
 /// Project state directory of the Rust RC. The Go generation keeps `.moai/`; both coexist
@@ -290,13 +290,102 @@ pub const PROJECT_STATE_DIR: &str = project_state!();
 pub const CLONE_STATE_DIR: &str = fixed_state!();
 /// Lane worktrees of the primary checkout, relative to it; they stay here until #2723 (#2725 D6).
 pub const WORKTREES_DIR: &str = fixed_state!("worktrees");
-/// The earlier user-home state root (`~/.moai-cli`). [`home_root::dir`]/[`home_root::path`] give
-/// `~/.moai` for every HOME and never this name (SPEC-20261123-home-state-retire REQ-16).
-pub const HOME_STATE_DIR: &str = ".moai-cli";
-
 pub fn digest(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
+
+/// The first command that resolves a project's state carries the earlier `.moai-cli` folder into
+/// `.moai` (SPEC-20261205-plain-state-dir REQ-5..7): every entry moves, an entry that exists on
+/// both sides stops the move before anything is overwritten (the already-moved entries go back,
+/// the answer names both folders and the way to go on), and once every entry moved and read back
+/// equal the emptied earlier folder is removed once. A project without the earlier folder is
+/// untouched.
+pub fn ensure_project_state(project: &std::path::Path) -> Result<()> {
+    use std::path::PathBuf;
+    let earlier = project.join(".moai-cli");
+    let newer = project.join(".moai");
+    let earlier = match std::fs::symlink_metadata(&earlier) {
+        Ok(m) if m.is_dir() => earlier,
+        Ok(_) => {
+            return Err(format!(
+                "{} is not a folder; nothing moved",
+                earlier.display()
+            ))
+        }
+        Err(_) => return Ok(()),
+    };
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let go_on = "run the same command again after sorting the two folders out".to_string();
+    let mut move_back = |done: &[(PathBuf, PathBuf)]| {
+        for (from, to) in done.iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
+    };
+    let mut stack: Vec<PathBuf> = vec![earlier.clone()];
+    while let Some(from) = stack.pop() {
+        for entry in std::fs::read_dir(&from)
+            .map_err(|e| format!("{} could not be read: {e}", from.display()))?
+        {
+            let entry = entry.map_err(|e| format!("{e}"))?;
+            let source = entry.path();
+            let rel = source
+                .strip_prefix(&earlier)
+                .expect("the walk starts at the earlier folder");
+            let target = newer.join(rel);
+            let target_exists = std::fs::symlink_metadata(&target).is_ok();
+            let source_is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if target_exists && source_is_dir {
+                stack.push(source.clone());
+                continue;
+            }
+            if target_exists {
+                move_back(&moved);
+                return Err(format!(
+                    "the move stopped: {} exists in both {} and {} with \
+                     different bytes; nothing was overwritten. Sort the two out by hand (keep \
+                     the one you want in {}), then {}",
+                    rel.display(),
+                    earlier.display(),
+                    newer.display(),
+                    newer.display(),
+                    go_on
+                ));
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{} could not be made: {e}", parent.display()))?;
+            }
+            std::fs::rename(&source, &target).map_err(|e| {
+                move_back(&moved);
+                format!(
+                    "moving {} failed: {e}; the already-moved entries went back to {} and \
+                     nothing was overwritten. Sort the two folders out, then {}",
+                    rel.display(),
+                    earlier.display(),
+                    go_on
+                )
+            })?;
+            moved.push((source, target));
+        }
+    }
+    for (_, target) in &moved {
+        if std::fs::symlink_metadata(target).is_err() {
+            move_back(&moved);
+            return Err(format!(
+                "the moved {} could not be read back; everything went back",
+                target.display()
+            ));
+        }
+    }
+    std::fs::remove_dir_all(&earlier).map_err(|e| {
+        move_back(&moved);
+        format!(
+            "the emptied {earlier:?} could not be removed: {e}; everything went back and the \
+             data is safe in the earlier folder"
+        )
+    })
+}
+
 /// Credential-shaped substrings of the conservative profile filter, lower-cased. Shared with
 /// the common redaction module (`crate::redact`, 03-B #1996) so both refuse the same shapes;
 /// this is not a general secret detector.

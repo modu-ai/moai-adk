@@ -108,7 +108,7 @@ const SPELLINGS: [&str; 2] = ["PROJECT_STATE_DIR", ".moai-cli"];
 /// file may spell it less often and still pass; a file that is not here, or spells it more
 /// often, fails the scan. A spelling that is deliberate (a read of the earlier folder, the
 /// resolver, the move) is added here by a card whose scope names this file.
-const BASELINE: [(&str, usize); 16] = [
+const BASELINE: [(&str, usize); 17] = [
     ("agents.rs", 5),
     ("apply.rs", 1),
     ("bin_names.rs", 1),
@@ -118,7 +118,8 @@ const BASELINE: [(&str, usize); 16] = [
     ("go_state.rs", 1),
     ("help.rs", 10),
     ("hook_guards.rs", 4),
-    ("lib.rs", 19),
+    ("home_state_retire.rs", 1),
+    ("lib.rs", 15),
     ("main.rs", 1),
     ("ops/star_ask.rs", 1),
     ("project_detect.rs", 3),
@@ -225,8 +226,12 @@ fn a_new_spelling_outside_the_baseline_fails_the_scan_and_a_lower_count_passes()
 }
 
 #[test]
+/// Only the state folder of the one remaining name is skipped (SPEC-20261205-plain-state-dir
+/// REQ-3: the earlier `.moai-cli` name is retired with its reads, so a leftover folder is just a
+/// folder whose contents detect sees).
+#[test]
 fn detect_skips_the_state_folder_of_either_name() {
-    for folder in [".moai", ".moai-cli"] {
+    for folder in [".moai"] {
         let project = tempfile::tempdir().unwrap();
         let dir = project.path().join(folder).join("tools");
         fs::create_dir_all(&dir).unwrap();
@@ -242,6 +247,13 @@ fn detect_skips_the_state_folder_of_either_name() {
         let d = detect(project.path()).unwrap();
         assert_eq!(d.languages, ["python"], "{folder}");
     }
+    // A leftover earlier folder is a plain folder now: its contents are seen, not skipped.
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path().join(".moai-cli").join("tools");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("helper.py"), "print(1)\n").unwrap();
+    let d = detect(project.path()).unwrap();
+    assert_eq!(d.languages, ["python"], "the earlier folder is plain now");
 }
 
 // --- SPEC-20261205-plain-state-dir: the first command moves the earlier folder ---------------
@@ -254,7 +266,7 @@ fn earlier_project() -> (tempfile::TempDir, std::path::PathBuf) {
     fs::create_dir_all(repo.join(".moai-cli/cards")).unwrap();
     fs::write(
         repo.join(".moai-cli/project.yaml"),
-        "schema_version: 1\nproject_id: demo\npurpose: fixture\n",
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
     )
     .unwrap();
     fs::write(repo.join(".moai-cli/cards/one.md"), "# c1\n").unwrap();
@@ -271,6 +283,7 @@ fn earlier_project() -> (tempfile::TempDir, std::path::PathBuf) {
 fn run_card_add(repo: &Path) -> std::process::Output {
     let home = repo.parent().unwrap().join("home");
     fs::create_dir_all(&home).unwrap();
+    moai_cli::ledger::register(&home, "demo").unwrap();
     std::process::Command::new(env!("CARGO_BIN_EXE_moai"))
         .current_dir(repo)
         .env("HOME", home)
@@ -294,7 +307,7 @@ fn the_first_command_moves_the_earlier_folder_into_moai() {
         String::from_utf8_lossy(&out.stderr)
     );
     let moved = fs::read_to_string(repo.join(".moai/project.yaml")).expect("moved project.yaml");
-    assert!(moved.contains("project_id: demo"), "{moved}");
+    assert!(moved.contains("\"project_id\":\"demo\""), "{moved}");
     assert!(repo.join(".moai/cards/one.md").exists(), "the cards moved");
 }
 
@@ -316,18 +329,21 @@ fn a_name_on_both_sides_stops_the_move_and_restores_the_earlier_folder() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(message.contains(".moai"), "the answer names the new folder: {message}");
+    assert!(
+        message.contains(".moai"),
+        "the answer names the new folder: {message}"
+    );
     assert!(
         message.contains(".moai-cli"),
         "the answer names the earlier folder: {message}"
     );
     assert!(
-        message.contains("go on") || message.contains("continue") || message.contains("계속"),
+        message.contains("run the same command again"),
         "the answer says how to go on: {message}"
     );
     assert_eq!(
         fs::read_to_string(repo.join(".moai-cli/project.yaml")).expect("restored"),
-        "schema_version: 1\nproject_id: demo\n",
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
         "the earlier folder holds the original state again"
     );
     assert_eq!(
@@ -346,10 +362,17 @@ fn a_name_on_both_sides_stops_the_move_and_restores_the_earlier_folder() {
 fn the_emptied_earlier_folder_is_removed_once_after_the_move() {
     let (_dir, repo) = earlier_project();
     let out = run_card_add(&repo);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(
         !repo.join(".moai-cli").exists(),
         "the emptied earlier folder is removed after the move proved"
     );
-    assert!(repo.join(".moai/cards/one.md").exists(), "the data lives in .moai");
+    assert!(
+        repo.join(".moai/cards/one.md").exists(),
+        "the data lives in .moai"
+    );
 }
