@@ -589,18 +589,60 @@ fn front_ac3_a_caller_named_leader_queues_in_arrival_order() {
     assert!(lab.at("L1") < lab.at("LD"), "{:?}", lab.order());
 }
 
-/// An entry that is not in leader mode confers nothing.
+/// An entry that is not in leader mode confers nothing. Two worlds pin it: an agent-mode
+/// entry named `leader` alone is a registry with lanes and no live leader, so the wide-set
+/// gate refuses the full run (it names its way out and never takes the front); with a live
+/// leader entry of another session beside it, the agent-mode entry's own session still
+/// queues in arrival order behind the lane.
 #[test]
 fn front_ac3_an_entry_without_leader_mode_queues_in_arrival_order() {
     let lab = Lab::new(0);
     let o = lab.register(AGENT, "leader", &["--mode", "agent"]);
     assert!(o.status.success(), "{o:?}");
+    let agent_only = lab.work.path().join("agent-only.logs");
+    fs::create_dir_all(&agent_only).unwrap();
+    let o = lab
+        .check_command(
+            "C",
+            &Call {
+                sid: Some(AGENT),
+                ..Call::leader()
+            },
+            &agent_only,
+        )
+        .output()
+        .unwrap();
+    assert!(
+        !o.status.success(),
+        "the wide set ran over a registry with no live leader: {:?}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        stdout.contains("run this change with `--card`"),
+        "the refusal names its way out: {stdout}"
+    );
+
+    // The same agent-mode entry beside a live leader entry of another session: the wide set
+    // runs, and the agent-mode session still queues in arrival order behind the lane.
+    let leader = lab.register(LEADER, "leader-leader", &["--mode", "leader"]);
+    assert!(leader.status.success(), "{leader:?}");
+    let slot = lab.hold(0);
+    let l1 = lab.lane("L1", "lane-1", Some(LEADER));
     let call = Call {
         sid: Some(AGENT),
         ..Call::leader()
     };
-    let log = arrives_behind_a_lane(&lab, &call);
-    assert!(log.contains("arrival order"), "{log}");
+    let (c, logs) = lab.check("C", &call);
+    assert!(
+        text(&logs.join("heavy-slot.log")).contains("arrival order"),
+        "the agent session took a front place: {}",
+        text(&logs.join("heavy-slot.log"))
+    );
+    drop(slot);
+    ok(l1);
+    ok(c);
+    assert!(lab.at("L1") < lab.at("C cargo clippy"), "{:?}", lab.order());
 }
 
 /// An entry whose lease has passed confers nothing.

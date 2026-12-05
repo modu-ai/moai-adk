@@ -27,6 +27,19 @@
 //! file that a run left behind (it died before it finished) is read by the next run. A line a
 //! hook wrote into the taken file after it was read goes back to the queue.
 //!
+//! SPEC-20261204-worktree-gc-moai-evidence (REQ-5, REQ-8, D-5): every run adds one bounded
+//! trim-only sweep pass over the preserved place (`<primary>/.claude/worktrees/`) after the
+//! own-card pass, on the existing trim machinery (`Pace::trim_place` together with
+//! [`Pace::claude_place_only`], which bounds the listing to the place's direct children) and
+//! under the same automatic permission reference. Only the cargo build folders the trim
+//! boundary names are freed; every guard of the plan and its apply holds; and the sweep marks
+//! nothing `settled`, so the recent-change window stays in force — a worktree a lane still
+//! works in looks fresh and is kept. The sweep's answer sits under the run's `sweep` key:
+//! per-worktree action, reasons and status, and the bytes and files the pass freed (REQ-8). A
+//! problem in the sweep is that key's `error`, never the run's: the own-card pass has already
+//! acted when the sweep runs. The next landing's sweep is the retry of a trim this one refused,
+//! as a queue line is the retry of a removal.
+//!
 //! A cleanup never fails the call that started it: [`run`] answers a value, and a problem is its
 //! `error` key.
 
@@ -123,12 +136,16 @@ pub fn run(project: &Path, home: &Path, req: &Request<'_>) -> Value {
     }
 }
 
-/// True when the answer of [`run`] says it removed or trimmed something.
+/// True when the answer of [`run`] says it removed or trimmed something — in the own-card pass
+/// or in the sweep pass.
 pub fn wrote(answer: &Value) -> bool {
-    answer["worktrees"].as_array().is_some_and(|list| {
-        list.iter()
-            .any(|w| matches!(w["status"].as_str(), Some("removed" | "trimmed")))
-    })
+    let acted = |list: Option<&Vec<Value>>| {
+        list.is_some_and(|list| {
+            list.iter()
+                .any(|w| matches!(w["status"].as_str(), Some("removed" | "trimmed")))
+        })
+    };
+    acted(answer["worktrees"].as_array()) || acted(answer["sweep"]["worktrees"].as_array())
 }
 
 fn now_seam() -> Option<u64> {
@@ -372,14 +389,17 @@ fn clean(
         "plan_digest": Value::Null,
         "applied": false,
         "error": Value::Null,
+        "sweep": Value::Null,
     });
-    if paths.is_empty() {
-        return Ok((answer, Vec::new()));
-    }
-
     let recent = Duration::from_secs(worktree_gc::DEFAULT_RECENT_MINUTES * 60);
     let budget = Duration::from_millis(worktree_gc::DEFAULT_BUDGET_MS);
     let now = now_seam();
+    if paths.is_empty() {
+        // No worktree of the card and nothing queued: the sweep is still this run's pass over
+        // the preserved place, and the next landing's sweep is a refused trim's retry.
+        answer["sweep"] = sweep_pass(project, home, req, recent, budget, now);
+        return Ok((answer, Vec::new()));
+    }
     let pace = Pace {
         only: paths.clone(),
         ..Pace::default()
@@ -438,6 +458,8 @@ fn clean(
     );
     answer["plan_digest"] = json!(digest);
     answer["applied"] = json!(acts);
+    // REQ-5: the sweep runs whatever the own-card pass decided (see the module doc).
+    answer["sweep"] = sweep_pass(project, home, req, recent, budget, now);
 
     // A queue line goes back when one of its worktrees was skipped for a temporary reason.
     let primary_real = fs::canonicalize(primary).unwrap_or_else(|_| primary.to_path_buf());
@@ -473,6 +495,104 @@ fn clean(
         .map(|(full, _)| full.clone())
         .collect();
     Ok((answer, keep))
+}
+
+/// The sweep pass of SPEC-20261204-worktree-gc-moai-evidence (REQ-5, REQ-8, D-5): one plan and,
+/// when it holds a trim candidate, one apply over the preserved place — the existing trim
+/// machinery ([`Pace::trim_place`] narrows the actions to trim, [`Pace::claude_place_only`]
+/// bounds the listing to the place's direct children) under the same automatic permission
+/// reference the own-card pass uses. `settled` stays empty, so the recent-change window stays
+/// in force for the sweep. Never fails the run: a problem is the block's `error`.
+/// @cc:careful what the sweep frees for a place worktree is its cargo build folders
+/// (`build_folders`), not every `split_target` cargo-owned entry: `target/tmp`,
+/// `CACHEDIR.TAG` and `.rustc_info.json` stay, exactly as every other `Pace::trim_place` run
+/// frees — the machinery is reused unchanged, nothing of the boundary is widened here.
+fn sweep_pass(
+    project: &Path,
+    home: &Path,
+    req: &Request<'_>,
+    recent: Duration,
+    budget: Duration,
+    now: Option<u64>,
+) -> Value {
+    let pace = Pace {
+        trim_place: true,
+        claude_place_only: true,
+        ..Pace::default()
+    };
+    let plan = match worktree_gc::plan_settled(
+        project,
+        req.integration_ref,
+        recent,
+        budget,
+        now,
+        false,
+        &pace,
+        &[],
+        Some(home),
+    ) {
+        Ok(p) => p,
+        Err(e) => {
+            return json!({
+                "worktrees": [], "trim_bytes": 0, "trim_files": 0, "error": e,
+            });
+        }
+    };
+    let candidates = plan["candidates"].as_array().cloned().unwrap_or_default();
+    let mut results: Vec<Value> = Vec::new();
+    let mut error = Value::Null;
+    if candidates
+        .iter()
+        .any(|c| c["action"].as_str() == Some("trim"))
+    {
+        // The apply recomputes the sweep plan and refuses unless its digest is the one just
+        // read, as the own-card apply does.
+        let digest = plan["plan_digest"].as_str().unwrap_or_default().to_string();
+        match worktree_gc::apply_settled(
+            project,
+            req.integration_ref,
+            recent,
+            budget,
+            now,
+            &pace,
+            &[],
+            Some(home),
+            &digest,
+            &format!("worktree-cleanup {} C-{}", req.trigger.word(), req.card_id),
+        ) {
+            Ok(applied) => {
+                results = applied["results"].as_array().cloned().unwrap_or_default();
+            }
+            Err(e) => error = json!(e),
+        }
+    }
+    let rows: Vec<Value> = candidates
+        .iter()
+        .map(|c| {
+            let path = c["path"].clone();
+            let done = results.iter().find(|r| r["path"] == path);
+            let status = done.map_or(json!("not_acted"), |r| r["status"].clone());
+            // REQ-8: what this pass freed. A trim the apply refused or failed freed nothing.
+            let freed = status == json!("trimmed");
+            json!({
+                "path": path,
+                "action": c["action"],
+                "reasons": c["reasons"],
+                "status": status,
+                "detail": done.map_or(Value::Null, |r| r["detail"].clone()),
+                "trim_bytes": if freed { c["trim_bytes"].clone() } else { json!(0) },
+                "trim_files": if freed { c["trim_files"].clone() } else { json!(0) },
+            })
+        })
+        .collect();
+    let trim_bytes: u64 = rows.iter().filter_map(|r| r["trim_bytes"].as_u64()).sum();
+    let trim_files: u64 = rows.iter().filter_map(|r| r["trim_files"].as_u64()).sum();
+    json!({
+        "worktrees": rows,
+        "trim_bytes": trim_bytes,
+        "trim_files": trim_files,
+        "error": error,
+    })
 }
 
 #[cfg(test)]

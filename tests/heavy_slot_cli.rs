@@ -668,16 +668,28 @@ fn status_says_whether_the_recorded_pid_is_alive() {
             assert!(!keys.contains_key("holders_source"), "{body}: {held}");
         }
     }
-    // The record's own keys come back unchanged next to `alive`.
+    // The record's own keys come back unchanged next to `alive`. REQ-1 adds held_secs, the
+    // seconds the holder has held the slot, computed at read time — a value that moves, so
+    // the record is asserted field by field and held_secs only for its presence.
     let d = tempfile::tempdir().unwrap();
     let _lock = held_slot(
         d.path(),
         r#"{"name":"lane","command":["a","b"],"pid":1,"started_unix":5,"slot":0}"#,
     );
     let held = status(d.path())["held"][0].clone();
-    assert_eq!(
-        held,
-        serde_json::json!({"name":"lane","command":["a","b"],"pid":1,"started_unix":5,"slot":0,"alive":true})
+    for (key, want) in [
+        ("name", serde_json::json!("lane")),
+        ("command", serde_json::json!(["a", "b"])),
+        ("pid", serde_json::json!(1)),
+        ("started_unix", serde_json::json!(5)),
+        ("slot", serde_json::json!(0)),
+        ("alive", serde_json::json!(true)),
+    ] {
+        assert_eq!(held[key], want, "{key}: {held}");
+    }
+    assert!(
+        held["held_secs"].is_u64(),
+        "REQ-1 adds the hold seconds: {held}"
     );
 }
 
@@ -2858,7 +2870,12 @@ fn a_short_run_takes_its_reserved_slot_while_long_runs_hold_the_main_ones() {
     let long = spawn(c);
     wait_for("long started", || s1.exists());
 
-    let mut c2 = acquire(d.path(), "1", "long-2", &["sh", "-c", &hold(&s2, &m.path().join("r2"))]);
+    let mut c2 = acquire(
+        d.path(),
+        "1",
+        "long-2",
+        &["sh", "-c", &hold(&s2, &m.path().join("r2"))],
+    );
     c2.stdout(Stdio::piped()).stderr(Stdio::piped());
     let long2 = spawn(c2);
     wait_for("long-2 waiting", || {

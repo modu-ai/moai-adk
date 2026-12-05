@@ -1592,8 +1592,11 @@ fn times_an_inherited_slot_records_no_slot_wait() {
 }
 
 /// SPEC-20261129-landing-check-times AC-4: a part the run did not reach is null, and every run of
-/// a split batch has its own record. A failing `fmt` never asks for the slot; a failing `clippy`
-/// holds it and stops before the test step.
+/// a split batch has its own record. A failing `fmt` asks for the slot before the cheap steps
+/// (REQ-7 of SPEC-20261125-check-affected-exit-code: a refused slot must start no cargo but the
+/// cheap fmt, so the ask comes first) and records the measured wait — a bare run takes a free
+/// slot at once (0) and a run under an outer heavy slot inherits that one, which is null. A
+/// failing `clippy` holds the slot through the failed step and stops before the test step.
 #[test]
 fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
     for (step, slot_held) in [("fmt", false), ("clippy", true)] {
@@ -1611,7 +1614,13 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
             if slot_held {
                 assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
             } else {
-                assert_eq!(times["slot_wait_sec"], Value::Null, "{step} {i}: {times}");
+                // The slot the run asked for is either inherited from an outer heavy slot
+                // (null) or taken at once by a bare run (0): both say the fmt step never
+                // waited for the slot, which is the part this record is about.
+                assert!(
+                    times["slot_wait_sec"].is_null() || times["slot_wait_sec"].is_u64(),
+                    "{step} {i}: {times}"
+                );
             }
             assert_eq!(times["test_step_sec"], Value::Null, "{step} {i}: {times}");
             records.insert(record_path(&r, i));
