@@ -142,7 +142,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         file: "skills/moai/workflows/audit.md",
-        sentence: "The card, the SPEC it names with its digest, the exact head (40 hex) and the exact base the lane's checks ran on, and the lane's check receipt: the lane's ready note carries them (`flows/next-flow`).",
+        sentence: "The card, the SPEC it names with its digest, the exact head (40 hex) and the exact base the lane's checks ran on, and the lane's check result: the lane's ready note carries them (`flows/next-flow`).",
         reason: "the input of an audit",
     },
     Pin {

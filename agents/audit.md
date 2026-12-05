@@ -44,9 +44,9 @@ The audit contract's four tier lines, one row each and in its words. The brief s
 
 | Tier | Changed paths | Runs | Cites | Who audits, and what the verdict then needs |
 | --- | --- | --- | --- | --- |
-| docs-only (tier 0) | only documents or SPEC text change | nothing is built | no receipt | the auditor records a PASS without a receipt |
-| test-only (tier 0, tier 1 when a tool changes) | only tests or test tools change | nothing | the lane's receipt | the auditor gives it a light audit: it reads the change and the lane's receipt and runs nothing |
-| code (tier 1) | product code or skill text changes | runs no mutant | cites the lane's receipt instead of running the head again | a session that wrote none of it gives a light audit |
+| docs-only (tier 0) | only documents or SPEC text change | nothing is built | no receipt | the auditor records a PASS without a check result |
+| test-only (tier 0, tier 1 when a tool changes) | only tests or test tools change | nothing | the lane's receipt | the auditor gives it a light audit: it reads the change and the lane's check result and runs nothing |
+| code (tier 1) | product code or skill text changes | runs no mutant | cites the lane's check result instead of running the head again | a session that wrote none of it gives a light audit |
 | high-risk (tier 2) | a changed path starts with a prefix of the floor list | the code steps plus the boundary, security and data-loss checks of this contract, and at most two named test modules run | the lane's guard-mutant lines read | a session that wrote none of it gives the full audit |
 
 ## Steps

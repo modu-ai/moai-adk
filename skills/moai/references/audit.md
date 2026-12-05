@@ -6,7 +6,7 @@ When to read: before you audit a change, as `moai-audit` or the auditing session
 
 - The exact head (40 hex) and the exact base the lane's checks ran on, as the lane's ready note names them (`references/flows/next-flow.md`).
 - The card, the SPEC it names with its acceptance criteria, and the change's write scope.
-- The lane's check result for that head, when the lane posted one.
+- The lane's check result, when the lane posted one.
 - The review instructions from the base commit only: `REVIEW.md`, its `@` includes and the subdirectory `REVIEW.md` files, with the project's instruction files as context. A change cannot weaken the rules it is judged by. `moai review-package` builds that package.
 - An instruction to stay read-only.
 
