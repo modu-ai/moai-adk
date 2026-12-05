@@ -180,15 +180,10 @@ mod style_banner {
     const OLD_NAME: &str = "MoAI-Easy";
 
     /// Every file that may still hold the earlier name, each with the reason it keeps it.
-    const OLD_NAME_ALLOWED: [(&str, &str); 30] = [
+    const OLD_NAME_ALLOWED: [(&str, &str); 29] = [
         (
             "src/home_style.rs",
             "the move's source: the earlier file name and value `moai update` moves away from",
-        ),
-        (
-            "tests/update_screen_words_cli.rs",
-            "the update screen's keep message names the user's output-style file; the wording is \
-             pinned by the update-install-inspect-output landing",
         ),
         (
             "src/claude.rs",
