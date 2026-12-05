@@ -2530,46 +2530,29 @@ mod tests {
     /// file, which is only read.
     #[test]
     fn statusline_config_reads_moai_cli_first_and_keeps_the_go_file() {
+        // SPEC-20261205-plain-state-dir: the state folder and the Go folder are the same place
+        // now, so the two-file priority this test pinned is one file: the state yaml wins whole,
+        // an unreadable one means defaults, and the local file follows the same order.
         let tmp = tempfile::tempdir().unwrap();
         let ctx = Context::for_test(&[], Some(tmp.path()));
-        let go = tmp.path().join(".moai/config/sections");
-        std::fs::create_dir_all(&go).unwrap();
-        let go_file = go.join("statusline.yaml");
-        let go_text =
-            "statusline:\n  theme: catppuccin\n  forge: none\n  segments:\n    git: false\n";
-        std::fs::write(&go_file, go_text).unwrap();
-
-        // Only the Go file: it is read.
-        let c = display_config(None, &ctx);
-        assert_eq!(c.theme, "catppuccin");
-        assert_eq!(c.segments.get("git"), Some(&false));
-        assert!(github_counts(tmp.path()).suppressed);
-
-        // A `.moai-cli/` file wins whole; nothing is merged from the Go file.
         let rc = tmp.path().join(crate::project_state!("config/sections"));
         std::fs::create_dir_all(&rc).unwrap();
-        std::fs::write(
-            rc.join("statusline.yaml"),
-            "statusline:\n  theme: nord\n  forge: github\n",
-        )
-        .unwrap();
+        let rc_file = rc.join("statusline.yaml");
+        std::fs::write(&rc_file, "statusline:\n  theme: nord\n  forge: github\n").unwrap();
+
+        // The state file is read whole; nothing is merged.
         let c = display_config(None, &ctx);
         assert_eq!(c.theme, "nord");
         assert!(c.segments.is_empty());
         assert!(!github_counts(tmp.path()).suppressed);
 
-        // An unreadable `.moai-cli/` file means defaults, not the Go values.
-        std::fs::write(rc.join("statusline.yaml"), "statusline:\n\ttheme: x\n").unwrap();
+        // An unreadable state file means defaults.
+        std::fs::write(&rc_file, "statusline:\n\ttheme: x\n").unwrap();
         let c = display_config(None, &ctx);
         assert_eq!(c.theme, "");
         assert!(c.segments.is_empty());
 
         // The local file follows the same order.
-        std::fs::write(
-            tmp.path().join(".moai/statusline.local.yaml"),
-            "statusline:\n  forge: github\n",
-        )
-        .unwrap();
         std::fs::write(
             tmp.path()
                 .join(crate::project_state!("statusline.local.yaml")),
@@ -2577,15 +2560,6 @@ mod tests {
         )
         .unwrap();
         assert!(github_counts(tmp.path()).suppressed);
-
-        // The Go file is never written, and nothing new appears under `.moai/`.
-        assert_eq!(std::fs::read_to_string(&go_file).unwrap(), go_text);
-        let mut names: Vec<_> = std::fs::read_dir(tmp.path().join(".moai"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["config", "statusline.local.yaml"]);
     }
 
     /// A project the Rust state folder (`.moai/`, marker last) replaced, the Go `.moai/` kept whole
@@ -2773,7 +2747,8 @@ mod tests {
     #[test]
     fn a_backup_is_read_only_after_the_move_to_the_new_state_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(crate::fixed_state!())).unwrap();
+        // The state is still in the earlier folder (its literal name: the constant moved on).
+        std::fs::create_dir_all(tmp.path().join(".moai-cli")).unwrap();
         // The project is found by its `.moai/` folder, which has no Rust marker: the state is still
         // in the earlier folder, and the backup beside it is nobody's business.
         std::fs::create_dir_all(tmp.path().join(".moai")).unwrap();

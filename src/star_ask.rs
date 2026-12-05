@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn an_earlier_folder_takes_no_marker() {
         let home = home();
-        let earlier = home.path().join(crate::HOME_STATE_DIR);
+        let earlier = home.path().join(".moai-cli");
         std::fs::create_dir_all(&earlier).unwrap();
         assert_eq!(dismiss_star_ask(home.path()), WriteOutcome::Written);
         assert!(star_ask_dismissed(home.path()));

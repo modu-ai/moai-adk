@@ -538,7 +538,7 @@ mod state_dir_tests {
         // or the constants built from them; only src/lib.rs spells the name.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let lib = root.join("lib.rs");
-        let mut stack = vec![root];
+        let mut stack = vec![root.clone()];
         let mut found = Vec::new();
         let mut files = 0;
         while let Some(dir) = stack.pop() {
@@ -547,7 +547,32 @@ mod state_dir_tests {
                 if path.is_dir() {
                     stack.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs") && path != lib {
+                    // Deliberate spellings of the earlier folder (SPEC-20261205-plain-state-dir):
+                    // the migration tests (their subject is the move), the HOME-side mover (it
+                    // names the folder it archives) and the unit-test fixtures that create the
+                    // earlier folder by name to show nothing is written in it.
+                    let rel = path
+                        .strip_prefix(&root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let deliberate = matches!(
+                        rel.as_str(),
+                        "path_root_direct_sites.rs"
+                            | "home_state_retire.rs"
+                            | "state_root.rs"
+                            | "apply.rs"
+                            | "star_ask.rs"
+                            | "home_root.rs"
+                            | "project_home.rs"
+                            | "usage_limit.rs"
+                            | "statusline/state.rs"
+                            | "card/early_reclaim.rs"
+                    );
                     files += 1;
+                    if deliberate {
+                        continue;
+                    }
                     let text = std::fs::read_to_string(&path).unwrap();
                     for line in spelled_outside_lib(&text) {
                         found.push(format!("{}: {}", path.display(), line.trim()));
@@ -579,11 +604,11 @@ mod state_dir_tests {
         }
         assert_eq!(
             crate::project_state!("manifests/a.json"),
-            ".moai-cli/manifests/a.json"
+            ".moai/manifests/a.json"
         );
-        assert_eq!(crate::PROJECT_STATE_DIR, ".moai-cli");
-        assert_eq!(crate::CLONE_STATE_DIR, ".moai-cli");
-        assert_eq!(crate::WORKTREES_DIR, ".moai-cli/worktrees");
+        assert_eq!(crate::PROJECT_STATE_DIR, ".moai");
+        assert_eq!(crate::CLONE_STATE_DIR, "moai");
+        assert_eq!(crate::WORKTREES_DIR, "moai/worktrees");
     }
 
     /// Production lines (before the file's first test module) that name the earlier project
@@ -620,19 +645,9 @@ mod state_dir_tests {
                 "`render` without a project keeps the earlier spelling",
             ),
             (
-                "go_state.rs",
-                1,
-                "the Go move carries the earlier root's product state into .moai/ (#2696)",
-            ),
-            (
                 "migrate.rs",
                 2,
                 "HOME migration rehearsal targets (#2459 HOLD)",
-            ),
-            (
-                "project_detect.rs",
-                2,
-                "the code walk skips the earlier root",
             ),
             (
                 "scope.rs",

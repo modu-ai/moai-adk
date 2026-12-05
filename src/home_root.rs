@@ -1,5 +1,6 @@
 //! Which folder under HOME holds this generation's state: always `~/.moai`
-//! (SPEC-20261123-home-state-retire REQ-16). The earlier `~/.moai-cli` ([`crate::HOME_STATE_DIR`])
+//! (SPEC-20261123-home-state-retire REQ-16). The earlier `~/.moai-cli`
+//! ([`crate::home_state_retire::EARLIER_HOME_STATE`])
 //! is neither asked about nor written; [`crate::home_state_retire`] is what moves it aside. What a
 //! writer does under a Go, mixed, interrupted or refused `~/.moai` is the answer of
 //! [`crate::home_write::check`], not of the resolver. A schema-2 marker (#2871 I2 R1,
@@ -124,12 +125,12 @@ mod tests {
         assert_eq!(adopt_new(home.path(), "test"), Ok(false), "only once");
         // Only an earlier `~/.moai-cli`: a new HOME, and the earlier folder stays empty.
         let earlier = tempfile::tempdir().unwrap();
-        fs::create_dir(earlier.path().join(crate::HOME_STATE_DIR)).unwrap();
+        fs::create_dir(earlier.path().join(".moai-cli")).unwrap();
         assert!(is_new_home(earlier.path()));
         assert_eq!(adopt_new(earlier.path(), "test"), Ok(true));
         assert!(earlier.path().join(".moai/moai.json").is_file());
         assert_eq!(
-            fs::read_dir(earlier.path().join(crate::HOME_STATE_DIR))
+            fs::read_dir(earlier.path().join(".moai-cli"))
                 .unwrap()
                 .count(),
             0
@@ -176,33 +177,7 @@ mod tests {
     /// names are meant, plus unit-test fixtures of the earlier layout.
     #[test]
     fn home_state_paths_are_resolved_per_home() {
-        let allowed: &[(&str, usize, &str)] = &[
-            (
-                "star_ask.rs",
-                1,
-                "the unit test creates the earlier folder to show nothing is written in it; the code asks home_root::path",
-            ),
-            (
-                "home_state_retire.rs",
-                2,
-                "the one place that names the earlier folder on purpose: the archive step's source path and one unit-test fixture",
-            ),
-            (
-                "hooks.rs",
-                1,
-                "hooks are refused inside either HOME state root",
-            ),
-            (
-                "project_home.rs",
-                1,
-                "the unit test creates the earlier folder to show it is not answered; the code asks home_root::path",
-            ),
-            (
-                "usage_limit.rs",
-                2,
-                "unit-test fixture of the earlier layout",
-            ),
-        ];
+        let allowed: &[(&str, usize, &str)] = &[];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![root.clone()];
         let mut found = std::collections::BTreeMap::new();

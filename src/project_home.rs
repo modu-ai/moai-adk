@@ -237,7 +237,7 @@ mod tests {
             .starts_with(plain.path().join(crate::state_root::MOAI_DIR)));
         // A HOME that has the earlier folder: `.moai` all the same.
         let legacy = tempfile::tempdir().unwrap();
-        fs::create_dir(legacy.path().join(crate::HOME_STATE_DIR)).unwrap();
+        fs::create_dir(legacy.path().join(".moai-cli")).unwrap();
         let ph = resolve(legacy.path(), project.path()).unwrap();
         assert!(ph
             .dir

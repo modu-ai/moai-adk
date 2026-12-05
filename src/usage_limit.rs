@@ -532,10 +532,10 @@ mod tests {
     fn a_symlinked_home_state_folder_is_never_followed() {
         let home = Place::new();
         let elsewhere = TempDir::new().unwrap();
-        std::fs::create_dir_all(home.path().join(crate::HOME_STATE_DIR)).unwrap();
+        std::fs::create_dir_all(home.path().join(".moai-cli")).unwrap();
         std::os::unix::fs::symlink(
             elsewhere.path(),
-            home.path().join(crate::HOME_STATE_DIR).join("state"),
+            home.path().join(".moai-cli").join("state"),
         )
         .unwrap();
         let w = windows(Some(win(95.0, NOW + 60)), None);

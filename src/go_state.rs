@@ -153,7 +153,7 @@ pub(crate) fn unrecorded_limit() -> u64 {
     200_000
 }
 /// The earlier Rust project root whose product state moves into `.moai/` (#2696).
-const LEGACY_ROOT: &str = crate::PROJECT_STATE_DIR;
+const LEGACY_ROOT: &str = crate::state_root::EARLIER_PROJECT_DIR;
 /// The earlier root's entries that are product state and move into `.moai/` (design
 /// 6862154151). Everything else there stays: `worktrees/` until #2723 moves them (D6),
 /// `reports/` (D5), `backups/` where earlier go-state receipts expect it, and anything else.
