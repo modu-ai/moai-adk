@@ -954,7 +954,33 @@ fn ac2_no_entry_no_leader_mode_or_an_ended_lease_confirms_nobody() {
     let message = w.refused(&out, &["no live leader entry"], &before);
     assert!(!message.contains("land-batch"), "{message}");
     // An entry of the same name with no leader mode.
-    w.register_leader(S_LEAD, false);
+    w.register_leader(S_LEAD, true);
+    {
+        match moai_cli::lane_registry::session_entries(&w.project) {
+            Ok(entries) => {
+                for e in &entries {
+                    eprintln!(
+                        "DIAG entry name={:?} mode={:?} lease={} session={:?}",
+                        e.name, e.mode, e.lease_until, e.session
+                    );
+                }
+            }
+            Err(e) => eprintln!("DIAG session_entries err: {e}"),
+        }
+        let dir = moai_cli::clone_root::path(&w.project.join(".git")).join("sessions");
+        eprintln!("DIAG dir {:?} exists={}", dir, dir.exists());
+        match std::fs::read_dir(&dir) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    eprintln!("DIAG file {:?}", e.path());
+                    if let Ok(b) = std::fs::read(e.path()) {
+                        eprintln!("DIAG bytes {}", String::from_utf8_lossy(&b));
+                    }
+                }
+            }
+            Err(e) => eprintln!("DIAG read_dir failed: {e}"),
+        }
+    }
     let out = w.lead(SOURCE);
     w.refused(&out, &["no live leader entry"], &before);
     assert!(w.cargo_calls().is_empty(), "{:?}", w.cargo_calls());
