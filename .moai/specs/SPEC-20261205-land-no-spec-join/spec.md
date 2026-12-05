@@ -26,7 +26,7 @@ land-batch가 SPEC 없는 카드를 below-tier-2 규칙으로 드롭할 때, 이
 
 ## Requirements
 
-- REQ-1: The `no_spec` drop reason shall name the check that actually refused — for a head whose own change touches tier 2 floor paths it shall say those paths and that a SPEC approval is needed for its join, for a verdict record stating tier 2 it shall say that, for what could not be read it shall say which part, and for a head the tip already holds it shall say so — instead of the one sentence about naming a SPEC. · failure: none — a dropped card's author reads the true blocker and the way out, so the stall ends without a round trip
+- REQ-1: The `no_spec` drop reason shall name the check that actually refused instead of the one sentence about naming a SPEC — saying the touched tier 2 floor paths and the SPEC approval the join needs for a floor-touching head, the verdict tier for a tier 2 record, the unreadable part for an unreadable change, and the containment for a head the tip already holds. · failure: none — a dropped card's author reads the true blocker and the way out, so the stall ends without a round trip
 
 ## Acceptance
 
