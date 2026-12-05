@@ -211,7 +211,7 @@ impl Fixture {
 /// The first line of the fixture: the project names no integration branch and the checkout is
 /// the main one, so the line carries no where item (C-727: the `🌳` item is a linked worktree's
 /// alone and the `🅱️` item needs a known integration branch).
-const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0";
+const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0 | 🅱️ main +1";
 /// The flow line of the [`MIX`] ledger with the note of [`Fixture::with_mix`]: 3 submitted (2
 /// review, 1 by its note), 2 stale, 5 on hold, 20 draft, 25 ready, 12 done today, no card of
 /// mine (the session holds none). The drafts are not on the line, the 2 stale cards are drawn
@@ -284,7 +284,7 @@ fn the_flow_line_keeps_its_place_without_fresh_forge_counts() {
     // never a zero and never a hidden segment.
     assert_eq!(
         f.line1(),
-        "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ n/a 🔀 n/a",
+        "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ n/a 🔀 n/a | 🅱️ main +1",
         "without fresh forge counts the slots say unknown, with the comma kept"
     );
     assert_eq!(f.flow_line(), flow_mix());
@@ -435,6 +435,7 @@ fn a_registered_ledger_without_cards_shows_no_flow_line() {
     let f = fixture();
     let baseline = f.plain();
     f.register();
+    // The un-profiled main checkout carries the branch item now (WITHOUT_CARDS holds it).
     assert_eq!(f.line1(), WITHOUT_CARDS);
     assert_eq!(
         f.plain(),
@@ -606,7 +607,7 @@ fn line_main(tip: &str) -> String {
 }
 /// The first line of a project without an integration branch: a main checkout shows no where
 /// item, and no count against its own upstream.
-const LINE_GENERIC: &str = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🔗 #88 approved";
+const LINE_GENERIC: &str = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🅱️ feature/login +4 | 🔗 #88 approved";
 
 /// One session: a HOME, the folder it runs in and the JSON the host would write on stdin.
 struct Session {
@@ -865,7 +866,7 @@ fn line_one_items_generic_project() {
 fn line_one_items_merge_request() {
     let mut s = generic_session();
     s.stdin["pr"] = serde_json::json!({"number": 31, "review_state": "pending", "kind": "mr"});
-    let want = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🔗 !31 pending";
+    let want = "🧠 Sonnet 5.5 | 📡 acme/webapp | 🅱️ feature/login +4 | 🔗 !31 pending";
     assert_eq!(s.first_line(&[]), want);
     assert_eq!(s.first_line_colored().1, want);
     for kind in [
@@ -881,8 +882,8 @@ fn line_one_items_merge_request() {
     s.stdin["pr"] = serde_json::Value::Null;
     assert_eq!(
         s.first_line(&[]),
-        "🧠 Sonnet 5.5 | 📡 acme/webapp",
-        "no request: no item and no separator"
+        "🧠 Sonnet 5.5 | 📡 acme/webapp | 🅱️ feature/login +4",
+        "no request: the forge item and its separator go, the branch item stays"
     );
 }
 
@@ -891,7 +892,7 @@ fn line_one_items_merge_request() {
 #[test]
 fn line_one_items_missing_model() {
     let mut s = generic_session();
-    let rest = "📡 acme/webapp | 🔗 #88 approved";
+    let rest = "📡 acme/webapp | 🅱️ feature/login +4 | 🔗 #88 approved";
     s.stdin["model"] = serde_json::Value::Null;
     assert_eq!(s.first_line(&[]), rest);
     s.stdin["model"] = serde_json::json!({});
