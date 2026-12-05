@@ -612,7 +612,7 @@ fn a_second_run_of_the_same_inputs_waits_and_reuses_the_first() {
         .env("MOAI_TEST_MACHINE", ROOMY)
         .env("MOAI_CHECK_REUSE_WAIT_SECS", "60")
         .env("PATH", path.clone())
-        .env("FAKE_CALLS", &r.calls())
+        .env("FAKE_CALLS", r.calls())
         .env("FAKE_TESTS", tests)
         .env("FAKE_FAIL", "")
         .env("FAKE_SLEEP", "4")

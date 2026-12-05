@@ -697,14 +697,11 @@ fn select_pick_in(
         // rule's territory alone (SPEC-20261126 REQ-10): a look-alike line such as a commented
         // out or quoted declaration is not a declaration, so the text match must not pick it
         // either — lines without the marker are the text match's own.
-        for t in tests
-            .iter()
-            .filter(|t| {
-                t.text
-                    .lines()
-                    .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
-            })
-        {
+        for t in tests.iter().filter(|t| {
+            t.text
+                .lines()
+                .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+        }) {
             rust.insert(t.name.clone());
         }
         // The home-write scan re-classifies every HOME root use in src, so a changed src Rust
@@ -3942,12 +3939,7 @@ fn reuse_candidates(folder: &Path, key: &str) -> Vec<serde_json::Value> {
 /// Writes `record` at `<folder>/<key>-<runner>.json` (`<key>.json` when `runner` is empty: a
 /// run with no heavy step has no runner), a temp name first and one rename, so the run that
 /// takes the lock next reads a whole record or none. Called with the inputs' lock held.
-fn write_reuse_record(
-    folder: &Path,
-    key: &str,
-    runner: &str,
-    record: &serde_json::Value,
-) {
+fn write_reuse_record(folder: &Path, key: &str, runner: &str, record: &serde_json::Value) {
     if key.is_empty() {
         return;
     }
@@ -4135,12 +4127,14 @@ fn run_measured(
         answer["reused_of"] = record["out"].clone();
         answer
     };
-    if let Reuse::Candidate { run, candidates, waited } = &reuse {
+    if let Reuse::Candidate {
+        run,
+        candidates,
+        waited,
+    } = &reuse
+    {
         if run.runner.is_empty() {
-            if let Some(record) = candidates
-                .iter()
-                .find(|r| r["runner"].as_str().is_none())
-            {
+            if let Some(record) = candidates.iter().find(|r| r["runner"].as_str().is_none()) {
                 return Ok(reuse_answer(record, *waited));
             }
         }
