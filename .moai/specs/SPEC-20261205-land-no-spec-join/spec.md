@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261205-land-no-spec-join
 title: "SPEC 없는 카드의 land-batch 조인이 카드를 이름으로: Moai-Card 트레일러"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-05
 branch: spec/land-no-spec-join-20261205
+approval: {by: user, at: 2026-12-05, basis: "리더 ANSWER(2026-12-05): 사용자가 두 가지를 승인했어요 — ① Moai-Card 트레일러 조인 방식 승인(추천), ② 카드 번호는 트레일러 줄에만(추천), 제목은 head만. 리더가 승인 질문에 넣은 다이제스트를 다시 읽어 대조했어요 — 표시값(파일 sha256) sha256:795b795a46848a5c21d3b4fd7ec7c08c5e20bf1966edfeee078e4709dd6f1882 이고, 아래 digest 는 같은 개정 1 내용의 ledger 기록값인 approval_digest(spec show, approval@2)예요.", digest: "sha256:8ab28846f8be472ea6029b8bea855386061b792de1469c963717b204a75734fa"}
 ---
 
 # SPEC 없는 카드의 land-batch 조인이 카드를 이름으로: Moai-Card 트레일러
