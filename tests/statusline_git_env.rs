@@ -92,9 +92,13 @@ fn an_inherited_git_dir_cannot_change_the_rendered_branch_or_counts() {
 
     let clean = render(&home, &project, &[], WITHIN);
     // C-727: a main checkout with no known integration branch carries no where item, so the
-    // other repository's branch and counts cannot leak into this render either.
+    // other repository's branch and counts cannot leak into this render either. The branch
+    // item shows this project's own branch and the render's own state folder in the dirty
+    // count — never the `intruder` branch and never the other repository's three files.
     let first_line = clean.lines().next().unwrap();
-    assert_eq!(first_line, "🧠 Opus", "{clean}");
+    // This fixture's repository is clean, so the branch item carries no dirty count.
+    assert_eq!(first_line, "🧠 Opus | 🅱️ main", "{clean}");
+    assert!(!first_line.contains("intruder"), "{clean}");
     assert!(!clean.contains('🌳'), "{clean}");
     assert!(!clean.contains("📁"), "{clean}");
 
@@ -134,12 +138,14 @@ fn an_expired_render_budget_drops_the_git_numbers() {
     let within = render(&home, &project, &[], WITHIN);
     assert_eq!(
         within.lines().next(),
-        Some("🧠 Opus"),
-        "a main checkout with no known integration branch carries no where item: {within}"
+        Some("🧠 Opus | 🅱️ main +1"),
+        "a main checkout with no known integration branch carries no where item and no distance; the branch and the dirt stay: {within}"
     );
     for _ in 0..5 {
         let over = render(&home, &project, &[], 0);
-        assert_eq!(over.lines().next(), Some("🧠 Opus"), "{over}");
+        // The expired budget drops the git numbers (the status read and the distance); the
+        // branch itself comes from the cheap `HEAD` read and stays.
+        assert_eq!(over.lines().next(), Some("🧠 Opus | 🅱️ main"), "{over}");
         assert!(!over.contains("📁") && !over.contains("📡"), "{over}");
         assert_eq!(
             over.lines().skip(1).collect::<Vec<_>>(),
@@ -390,8 +396,8 @@ fn head_file_and_process_count_branch() {
     let out = s.run(T, "s-branch");
     let line = branch_line(&out);
     assert!(
-        line == "🧠 Opus",
-        "a main checkout with no known integration branch carries no where item: {out}"
+        line == "🧠 Opus | 🅱️ main +1",
+        "the un-profiled main checkout carries the branch item (the HEAD branch, the canned status's one change) and no where item: {out}"
     );
     assert!(
         !out.contains("elsewhere"),
