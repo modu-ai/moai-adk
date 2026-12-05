@@ -547,3 +547,199 @@ fn the_wired_withdraw_takes_a_card_by_its_source_number() {
         ["hold"]
     );
 }
+
+// ---- the legacy `hold` card (C-752): a state of `hold` with no close event behind it ------------
+//
+// The historical ledger carries cards whose state is `hold` with no `card.withdraw` or
+// `card.fold` event behind it and no structured HOLD in force. Closing such a card is the
+// leader's: a non-leader is refused naming `--by leader`, a structured HOLD names `card
+// unhold`, and a card that already carries its close event keeps the plain wrong-state refusal.
+
+/// A legacy `hold` card nobody holds is withdrawn only by the leader: the non-leader call is
+/// refused naming `--by leader` and writes nothing; the leader's call keeps the state `hold`
+/// and writes one `card.withdraw` carrying the reason and the by and no `released` part
+/// (nothing held the card); the default `card list` then hides the card while `--all` keeps
+/// showing it, and `card take` refuses it naming the reason.
+#[test]
+fn a_legacy_hold_card_is_withdrawn_only_by_the_leader() {
+    let (home, p) = two_ready_cards();
+    sql(
+        &home,
+        "UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 2",
+    );
+    let call = |by: &str| {
+        run(
+            &home,
+            &[
+                "card",
+                "withdraw",
+                "C-2",
+                "--reason",
+                "closed long ago as a legacy hold",
+                "--by",
+                by,
+                &p,
+            ],
+        )
+    };
+
+    let before = dump(&home);
+    let v = refusal(&call("lane"));
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--by leader"),
+        "the refusal names the leader word: {v}"
+    );
+    assert!(dump(&home) == before, "a refused withdraw wrote something");
+    assert_eq!(
+        rows(
+            &home,
+            "SELECT CAST(count(*) AS TEXT) FROM event \
+             WHERE card_id = 2 AND kind = 'card.withdraw'"
+        ),
+        ["0"]
+    );
+
+    let v = result(&call("leader"));
+    assert_eq!(v["state"], json!("hold"), "{v}");
+    let events = rows(
+        &home,
+        "SELECT payload FROM event WHERE card_id = 2 AND kind = 'card.withdraw'",
+    );
+    assert_eq!(events.len(), 1, "{events:?}");
+    let payload: Value = serde_json::from_str(&events[0]).unwrap();
+    assert_eq!(
+        payload["reason"],
+        json!("closed long ago as a legacy hold"),
+        "{payload}"
+    );
+    assert_eq!(payload["by"], json!("leader"), "{payload}");
+    assert!(
+        payload["released"].is_null(),
+        "no reservation existed: {payload}"
+    );
+
+    let listed = result(&run(&home, &["card", "list", &p]));
+    assert_eq!(listed["count"], json!(1), "{listed}");
+    assert_eq!(listed["cards"][0]["name"], json!("C-1"), "{listed}");
+    let all = result(&run(&home, &["card", "list", "--all", &p]));
+    assert_eq!(all["count"], json!(2), "{all}");
+
+    let r = refusal(&run(&home, &["card", "take", "C-2", "--project", &p]));
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("withdrawn: closed long ago as a legacy hold"),
+        "{r}"
+    );
+}
+
+/// A legacy `hold` card whose reservation lease lapsed ends that reservation in the same
+/// close: the reservation is `released` and the event carries the former holder, generation
+/// and lease; the state stays `hold`. A caller that is not the leader is refused naming
+/// `--by leader` and writes nothing.
+#[test]
+fn a_legacy_hold_card_with_a_lapsed_lease_ends_the_reservation_for_the_leader() {
+    let (home, p) = two_ready_cards();
+    result(&run(&home, &["card", "take", "C-1", "--project", &p]));
+    sql(
+        &home,
+        "UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 1; \
+         UPDATE reservation SET lease_until = unixepoch() - 5 WHERE card_id = 1",
+    );
+
+    let before = dump(&home);
+    let err = withdraw_as(&home, 1, "lane").unwrap_err();
+    assert!(
+        err.to_string().contains("--by leader"),
+        "the refusal names the leader word: {err}"
+    );
+    assert!(dump(&home) == before, "a refused withdraw wrote something");
+
+    withdraw_as(&home, 1, "leader").unwrap();
+    assert_eq!(
+        rows(&home, "SELECT state FROM card WHERE card_id = 1"),
+        ["hold"]
+    );
+    assert_eq!(
+        rows(&home, "SELECT status FROM reservation WHERE card_id = 1"),
+        ["released"]
+    );
+    let events = rows(
+        &home,
+        "SELECT payload FROM event WHERE card_id = 1 AND kind = 'card.withdraw'",
+    );
+    assert_eq!(events.len(), 1, "{events:?}");
+    let payload: Value = serde_json::from_str(&events[0]).unwrap();
+    assert_eq!(payload["released"]["holder"], json!(S_A), "{payload}");
+    assert_eq!(payload["released"]["generation"], json!(1), "{payload}");
+    assert!(payload["released"]["lease_until"].is_i64(), "{payload}");
+}
+
+/// A legacy `hold` state with a structured HOLD still in force is not closable: the leader's
+/// withdraw is refused naming `card unhold` and writes nothing; after the HOLD is lifted the
+/// same call succeeds.
+#[test]
+fn a_structured_hold_still_requires_unhold() {
+    let (home, p) = two_ready_cards();
+    result(&run(
+        &home,
+        &[
+            "card",
+            "hold",
+            "C-1",
+            "--category",
+            "other",
+            "--reason",
+            "waiting on the decision",
+            "--by",
+            "goos",
+            "--project",
+            &p,
+        ],
+    ));
+    // The historical shape: the state moved to `hold` while the HOLD stayed in force.
+    sql(
+        &home,
+        "UPDATE card SET state = 'hold', updated_at = unixepoch() WHERE card_id = 1",
+    );
+
+    let before = dump(&home);
+    let err = withdraw_as(&home, 1, "leader").unwrap_err();
+    assert!(
+        err.to_string().contains("card unhold"),
+        "the refusal names the lift: {err}"
+    );
+    assert!(dump(&home) == before, "a refused withdraw wrote something");
+
+    result(&run(
+        &home,
+        &[
+            "card",
+            "unhold",
+            "C-1",
+            "--reason",
+            "the decision is made",
+            "--by",
+            "goos",
+            "--project",
+            &p,
+        ],
+    ));
+    withdraw_as(&home, 1, "leader").unwrap();
+    assert_eq!(
+        rows(&home, "SELECT state FROM card WHERE card_id = 1"),
+        ["hold"]
+    );
+    assert_eq!(
+        rows(
+            &home,
+            "SELECT CAST(count(*) AS TEXT) FROM event \
+             WHERE card_id = 1 AND kind = 'card.withdraw'"
+        ),
+        ["1"]
+    );
+}
