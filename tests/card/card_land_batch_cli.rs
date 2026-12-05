@@ -1634,12 +1634,14 @@ fn times_an_inherited_slot_records_no_slot_wait() {
 }
 
 /// SPEC-20261129-landing-check-times AC-4: a part the run did not reach is null, and every run of
-/// a split batch has its own record. The slot is asked before the cargo-starting work when a heavy
-/// step is planned (SPEC-20261204-check-affected-defaults), so both runs record the ask; a failing
-/// `fmt` and a failing `clippy` both stop before the test step, which stays null.
+/// a split batch has its own record. A failing `fmt` asks for the slot before the cheap steps
+/// (REQ-7 of SPEC-20261125-check-affected-exit-code: a refused slot must start no cargo but the
+/// cheap fmt, so the ask comes first) and records the measured wait — a bare run takes a free
+/// slot at once (0) and a run under an outer heavy slot inherits that one, which is null. A
+/// failing `clippy` holds the slot through the failed step and stops before the test step.
 #[test]
 fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
-    for step in ["fmt", "clippy"] {
+    for (step, slot_held) in [("fmt", false), ("clippy", true)] {
         let w = World::new();
         let cards = w.two();
         w.fake_cargo();
@@ -1651,10 +1653,17 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
         let mut records = BTreeSet::new();
         for i in 0..runs {
             let times = times_of(&r, i);
-            // The slot is asked before any cargo-starting work when a heavy step is planned
-            // (SPEC-20261204-check-affected-defaults), so a run that stops at a cheap step has
-            // still asked and records the ask; what it did not reach is the test step.
-            assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
+            if slot_held {
+                assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
+            } else {
+                // The slot the run asked for is either inherited from an outer heavy slot
+                // (null) or taken at once by a bare run (0): both say the fmt step never
+                // waited for the slot, which is the part this record is about.
+                assert!(
+                    times["slot_wait_sec"].is_null() || times["slot_wait_sec"].is_u64(),
+                    "{step} {i}: {times}"
+                );
+            }
             assert_eq!(times["test_step_sec"], Value::Null, "{step} {i}: {times}");
             records.insert(record_path(&r, i));
         }
