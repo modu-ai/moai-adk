@@ -111,3 +111,7 @@ AC 예시 줄마다의 바꾸기 전·후 답이에요. 전은 머지된 tip 의
 - 넓게 읽는 곳(EXTRA): `exec eval`, `time eval`, `(eval "…")`, `/usr/local/bin/eval`, `eval "true # ; git push"`, 치환 안의 주석 줄은 후에 예요(전에는 아니오). `noglob`·`nocorrect`·`-`·`if…then`·`{ }`·`!`·`eval -x/-p` 는 전·후 모두 아니오.
 - 후의 기존 테스트: hooks_cli 71, hook_dispatch_cli 53, hook_line_continuation_cli 9, hook_mode_cli 5, hook_preflight_bypass_cli 10 passed, exit 0. 기존 테스트 중 새 읽기와 어긋나는 것은 없었어요.
 - 아직: 실제 구현과 새 테스트(AC-1..AC-10 의 verify 명령), guard-mutant, `moai check affected --card`. 승인 뒤 구현 단계에서 진행해요.
+
+### AC-10 처리(리더 결정, 카드 노트 13055), 2026-12-06 KST
+
+- AC-10: met, 문서 글을 읽는 스캔 테스트 두 대상(shipped_text_never_runs_moai_cli, cli_text_citations) exit 0 — 공개 트리 문서 대신 모듈 주석 + 스캔 테스트(1cfa947c5b 이후 docs/ 비추적): hooks 문서가 공개 트리에 들어갈 자리가 없어져, 같은 내용(claim 읽기가 보는 것과 안 보는 것)을 `runs_git`·`hook_cli` 모듈 주석에 적었고 스캔 테스트가 통과해요(리더 결정 13055).
