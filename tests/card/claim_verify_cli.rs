@@ -17,7 +17,9 @@ use moai_cli::forge::policy::{parse_utc, Clock};
 use moai_cli::forge::transport::{Exchange, RecordedTransport};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
 
