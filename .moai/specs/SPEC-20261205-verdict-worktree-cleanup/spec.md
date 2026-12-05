@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261205-verdict-worktree-cleanup
 title: "Recording a verdict cleans up the audit worktree; nested and build-folder worktrees are refused"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-05
-approval: {by: user, at: 2026-12-05, basis: "승인 (추천)", digest: "sha256:49d53e08250f45d402676cbe09b746d42cd73938c5444b21a5f4f8f5149d7ac8"}
 ---
 
 # Recording a verdict cleans up the audit worktree; nested and build-folder worktrees are refused
@@ -27,6 +26,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-2 (REQ-1): IF a worktree of that card cannot be removed because it was not made by the kit, is not merged into the integration branch, or holds tracked changes or user files, THEN the command shall keep that worktree and name it with the reason in the answer's list.
 - REQ-3: When a worktree creation command would create a worktree inside another worktree or inside a build folder, the command shall refuse and name the reason. · failure: none — the refusal itself is the safe outcome; nothing is created.
 - REQ-4: A verdict that records nothing (a refusal or an error) shall start no cleanup.
+- REQ-5: When a reviewer creates an audit worktree for a card, the kit shall register that worktree for the card, so the verdict cleanup of REQ-1 knows it.
+- REQ-6 (REQ-5): IF an audit worktree of a card is not registered, THEN the verdict cleanup shall keep it and name it in the answer's list.
 
 ## Acceptance
 
