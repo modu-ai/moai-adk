@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261205-land-no-spec-join
 title: "no_spec 드롭 이유가 실제로 막은 검사를 이름으로"
-status: draft
+status: approved
 revision: 4
 created: 2026-12-05
 branch: spec/land-no-spec-join-20261205
+approval: {by: user, at: 2026-12-05, basis: "리더 ANSWER(2026-12-05): 사용자가 개정 4를 승인 (추천)으로 골랐어요(문구만 고치기 결정의 재확인). 승인 질문이 보여 준 표시값(파일 sha256) sha256:0214daf2f735208585870aae7616c80d1feeddff0a82c8e90c5379fae7545cd4를 리더가 다시 읽어 대조했어요. 아래 digest 는 같은 개정 4 내용의 ledger 기록값인 approval_digest(spec show, approval@2)예요.", digest: "sha256:4db6af31cb6f1d0030f469b8fdd0bec3327f92e3e551491c66bc2c8b85824713"}
 ---
 
 # no_spec 드롭 이유가 실제로 막은 검사를 이름으로
