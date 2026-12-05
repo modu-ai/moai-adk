@@ -506,10 +506,8 @@ fn package_version() -> String {
         .to_string()
 }
 
-/// What `--version` prints: the clap command name, the package version and the generation
-/// mark that `VERSION_SIGNATURE` in src/lib.rs appends. Read from the source, so a README
-/// that quotes an older output fails here.
-fn version_signature() -> String {
+/// The clap command name from the first `#[command(` attribute in src/main.rs.
+fn version_name() -> String {
     let main = read_rel("src/main.rs");
     let mut name = None;
     let mut from = 0;
@@ -542,19 +540,53 @@ fn version_signature() -> String {
         }
         from += at + "#[command(".len();
     }
+    name.expect("command name not found in src/main.rs")
+}
+
+/// The HeadVer head from the tracked `HEADVER` file at the repository root: the `{head}`
+/// of the build version build.rs derives for `--version`.
+fn version_head() -> String {
+    let head = read_rel("HEADVER").trim().to_string();
+    assert!(!head.is_empty(), "HEADVER holds no head number");
+    assert!(
+        head.bytes().all(|b| b.is_ascii_digit()),
+        "HEADVER must hold only digits: {head}"
+    );
+    head
+}
+
+/// The generation mark `VERSION_SIGNATURE` in src/lib.rs appends to the build version,
+/// with its leading space (for example ` (rust)`).
+fn version_mark() -> String {
     let lib = read_rel("src/lib.rs");
     const MARK_HEAD: &str = "VERSION_SIGNATURE: &str = concat!(env!(\"MOAI_BUILD_VERSION\"), \"";
     let mark_at = lib
         .find(MARK_HEAD)
         .unwrap_or_else(|| panic!("VERSION_SIGNATURE mark not found in src/lib.rs"));
     let rest = &lib[mark_at + MARK_HEAD.len()..];
-    let mark = &rest[..rest.find('"').expect("the mark literal closes")];
-    format!(
-        "{} {}{}",
-        name.expect("command name not found in src/main.rs"),
-        package_version(),
-        mark
-    )
+    rest[..rest.find('"').expect("the mark literal closes")].to_string()
+}
+
+/// Does a backticked span quote the real `moai --version` signature, the shape
+/// `{prefix}<yearweek>.<build>{mark}` with `prefix = moai <head>.`? The shape is asserted
+/// instead of one build's numbers because build.rs sets the yearweek and the build number
+/// per build — a development build's build number ends with `-dev`, a release build's is
+/// bare — while the head comes from the tracked `HEADVER` file.
+fn quotes_the_signature_shape(span: &str, prefix: &str, mark: &str) -> bool {
+    let Some(rest) = span.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_suffix(mark) else {
+        return false;
+    };
+    let Some((yearweek, build)) = rest.split_once('.') else {
+        return false;
+    };
+    if yearweek.len() != 4 || !yearweek.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let build = build.strip_suffix("-dev").unwrap_or(build);
+    !build.is_empty() && build.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The one line of a file that starts with `prefix`, or a failure naming the count.
@@ -683,21 +715,31 @@ fn readmes_name_every_binary() {
 
 #[test]
 fn readmes_quote_the_version_signature() {
-    let signature = version_signature();
-    let stale = signature
-        .rsplit_once(' ')
-        .expect("a signature with a mark")
-        .0;
+    // `moai --version` prints `moai <head>.<yearweek>.<build><mark>`; the yearweek and the
+    // build are set per build, so the READMEs must quote the signature's shape, not one
+    // build's numbers. The head comes from the tracked `HEADVER` file.
+    let name = version_name();
+    let head = version_head();
+    let mark = version_mark();
+    let prefix = format!("moai {head}.");
+    // The package-version signature the documents quoted before the docs rewrite; the
+    // binary never prints it, so no document may quote it again.
+    let retired = format!("`{name} {}{}`", package_version(), mark);
     for rel in ["README.md", "README.ko.md", "SUPPORT.md"] {
         let text = read_rel(rel);
         assert!(
-            !text.contains(&format!("`{stale}`")),
-            "{rel} quotes the stale line"
+            !text.contains(&retired),
+            "{rel} quotes the retired package-version line {retired}"
         );
         if rel.starts_with("README") {
+            let quoted = text
+                .split('`')
+                .enumerate()
+                .any(|(i, span)| i % 2 == 1 && quotes_the_signature_shape(span, &prefix, &mark));
             assert!(
-                text.contains(&format!("`{signature}`")),
-                "{rel} misses `{signature}`"
+                quoted,
+                "{rel} misses a backticked `{prefix}<yearweek>.<build>{mark}` signature (a \
+                 development build's build number ends with `-dev`)"
             );
         }
     }
@@ -706,14 +748,10 @@ fn readmes_quote_the_version_signature() {
 #[test]
 fn support_names_the_version_command_and_its_mark() {
     // SUPPORT tells the generations apart by the `--version` line's generation mark.
-    let signature = version_signature();
-    let mark = signature
-        .rsplit_once(' ')
-        .expect("a signature with a mark")
-        .1;
+    let mark = version_mark();
     let text = read_rel("SUPPORT.md");
     assert!(text.contains("`moai --version`"));
-    assert!(text.contains(&format!("`{mark}`")));
+    assert!(text.contains(&format!("`{}`", mark.trim())));
 }
 
 #[test]
@@ -737,7 +775,9 @@ fn alias_sameness_is_claimed_only_for_the_version_line() {
 
 #[test]
 fn signature_reader_reads_the_source() {
-    let signature = version_signature();
+    // The composed signature reads the sources the build reads: the command name from
+    // src/main.rs, the head from the tracked HEADVER file and the mark from src/lib.rs.
+    let signature = format!("{} {}.0{}", version_name(), version_head(), version_mark());
     assert!(signature.starts_with("moai "), "{signature}");
     assert!(signature.ends_with(" (rust)"), "{signature}");
 }
