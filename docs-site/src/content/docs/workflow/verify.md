@@ -20,7 +20,7 @@ flowchart TD
 
 ## The heavy slot
 
-Heavy commands run in a **machine-wide slot** (a lock that lets one heavy job run at a time across every session on the machine), so parallel sessions do not stampede the box: `moai heavy-slot-acquire --name <lane> --max <n> -- <command>` acquires a slot and runs the command inside it, and `moai heavy-slot-status` lists the slots held now.
+Heavy commands run in a **machine-wide slot** (a lock that lets at most three heavy jobs run at a time across every session on the machine; a caller's `--max` can lower the count for its own runs), so parallel sessions do not stampede the box: `moai heavy-slot-acquire --name <lane> --max <n> -- <command>` acquires a slot and runs the command inside it, and `moai heavy-slot-status` lists the slots held now.
 
 ## Project-declared checks
 

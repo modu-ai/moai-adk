@@ -143,6 +143,24 @@ fn acquire(dir: &Path, max: &str, name: &str, cmd: &[&str]) -> Command {
     c
 }
 
+fn acquire_short(dir: &Path, max: &str, name: &str, cmd: &[&str]) -> Command {
+    let mut c = Command::new(EXE);
+    c.env("MOAI_TEST_MACHINE", ROOMY)
+        .args([
+            "heavy-slot-acquire",
+            "--short",
+            "--max",
+            max,
+            "--name",
+            name,
+            "--dir",
+        ])
+        .arg(dir)
+        .arg("--")
+        .args(cmd);
+    c
+}
+
 fn status(dir: &Path) -> Value {
     let out = Command::new(EXE)
         .args(["heavy-slot-status", "--dir"])
@@ -650,16 +668,28 @@ fn status_says_whether_the_recorded_pid_is_alive() {
             assert!(!keys.contains_key("holders_source"), "{body}: {held}");
         }
     }
-    // The record's own keys come back unchanged next to `alive`.
+    // The record's own keys come back unchanged next to `alive`. REQ-1 adds held_secs, the
+    // seconds the holder has held the slot, computed at read time — a value that moves, so
+    // the record is asserted field by field and held_secs only for its presence.
     let d = tempfile::tempdir().unwrap();
     let _lock = held_slot(
         d.path(),
         r#"{"name":"lane","command":["a","b"],"pid":1,"started_unix":5,"slot":0}"#,
     );
     let held = status(d.path())["held"][0].clone();
-    assert_eq!(
-        held,
-        serde_json::json!({"name":"lane","command":["a","b"],"pid":1,"started_unix":5,"slot":0,"alive":true})
+    for (key, want) in [
+        ("name", serde_json::json!("lane")),
+        ("command", serde_json::json!(["a", "b"])),
+        ("pid", serde_json::json!(1)),
+        ("started_unix", serde_json::json!(5)),
+        ("slot", serde_json::json!(0)),
+        ("alive", serde_json::json!(true)),
+    ] {
+        assert_eq!(held[key], want, "{key}: {held}");
+    }
+    assert!(
+        held["held_secs"].is_u64(),
+        "REQ-1 adds the hold seconds: {held}"
     );
 }
 
@@ -2819,4 +2849,134 @@ fn cpu_ac6_the_module_documentation_names_the_cpu_rule_the_cap_and_the_waited_se
         head[lo..hi].to_ascii_lowercase().contains("cap")
     });
     assert!(together, "the module doc names no cap of 300 seconds");
+}
+
+/// SPEC-20261205-heavy-slot-guards REQ-5: a short run takes a slot of its reserved short-run
+/// folder at once while long runs hold every main slot, and the short folder's slot is never
+/// taken by a long run.
+#[test]
+fn a_short_run_takes_its_reserved_slot_while_long_runs_hold_the_main_ones() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (s1, r1, s2, s3, r3) = (
+        m.path().join("s1"),
+        m.path().join("r1"),
+        m.path().join("s2"),
+        m.path().join("s3"),
+        m.path().join("r3"),
+    );
+    let mut c = acquire(d.path(), "1", "long", &["sh", "-c", &hold(&s1, &r1)]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let long = spawn(c);
+    wait_for("long started", || s1.exists());
+
+    let mut c2 = acquire(
+        d.path(),
+        "1",
+        "long-2",
+        &["sh", "-c", &hold(&s2, &m.path().join("r2"))],
+    );
+    c2.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let long2 = spawn(c2);
+    wait_for("long-2 waiting", || {
+        fs::read_dir(d.path().join("waiting"))
+            .map(|r| r.count() == 1)
+            .unwrap_or(false)
+    });
+
+    // The short run skips the whole main folder — the holder and the queue alike. If it ends
+    // without starting, its stderr names the refusal instead of hiding it behind the guard.
+    let mut c3 = acquire_short(d.path(), "1", "short", &["sh", "-c", &hold(&s3, &r3)]);
+    c3.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut short = spawn(c3);
+    {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !s3.exists() && Instant::now() < deadline {
+            let ended = short
+                .child
+                .as_mut()
+                .and_then(|child| child.try_wait().ok().flatten());
+            if ended.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !s3.exists() {
+            kill_group(short.group);
+            let out = short
+                .child
+                .take()
+                .map(|c| c.wait_with_output())
+                .expect("short child lost")
+                .expect("short run lost");
+            panic!(
+                "short run ended without starting (stderr: {} | stdout: {})",
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
+    }
+
+    // A long run never reaches the short folder: it still queues in the main one.
+    wait_for("long-2 still waiting", || {
+        fs::read_dir(d.path().join("waiting"))
+            .map(|r| r.count() == 1)
+            .unwrap_or(false)
+    });
+
+    fs::write(&r3, "").unwrap();
+    let sh = short.finish();
+    assert!(sh.status.success(), "{}", text(&sh));
+    fs::write(&r1, "").unwrap();
+    let a = long.finish();
+    // long-2 was parked in the main queue on purpose and never gets its release file; ending
+    // the run stops the wrapper's process group instead of waiting for a line that never
+    // comes, so the killed wrapper's status carries no success to assert.
+    kill_group(long2.group);
+    let _ = long2.finish();
+    assert!(a.status.success(), "{}", text(&a));
+}
+#[test]
+fn a_slot_record_carries_the_wait_the_kind_and_the_hold_seconds() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (s1, r1, s2, r2) = (
+        m.path().join("s1"),
+        m.path().join("r1"),
+        m.path().join("s2"),
+        m.path().join("r2"),
+    );
+    let mut c = acquire(d.path(), "1", "first", &["sh", "-c", &hold(&s1, &r1)]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let first = spawn(c);
+    wait_for("first started", || s1.exists());
+    // The first holder took a free slot at once: its record names the kind and no wait.
+    let held = status(d.path());
+    assert_eq!(held["held"][0]["name"], "first", "{held}");
+    assert_eq!(held["held"][0]["kind"], "acquired", "{held}");
+    assert_eq!(held["held"][0]["wait_secs"], 0, "{held}");
+    assert!(held["held"][0]["held_secs"].is_u64(), "{held}");
+
+    let mut c = acquire(d.path(), "1", "second", &["sh", "-c", &hold(&s2, &r2)]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let second = spawn(c);
+    wait_for("second waiting", || {
+        fs::read_dir(d.path().join("waiting"))
+            .map(|r| r.count() == 1)
+            .unwrap_or(false)
+    });
+    fs::write(&r1, "").unwrap();
+    wait_for("second started", || s2.exists());
+    // The queued caller's record names the kind, the wait it went through, and the hold.
+    let held = status(d.path());
+    assert_eq!(held["held"][0]["name"], "second", "{held}");
+    assert_eq!(held["held"][0]["kind"], "queued", "{held}");
+    assert!(held["held"][0]["wait_secs"].is_u64(), "{held}");
+    assert!(held["held"][0]["held_secs"].is_u64(), "{held}");
+    let a = first.finish();
+    fs::write(&r2, "").unwrap();
+    let b = second.finish();
+    assert!(a.status.success(), "{}", text(&a));
+    assert!(b.status.success(), "{}", text(&b));
+    assert_eq!(status(d.path())["held"], serde_json::json!([]));
 }

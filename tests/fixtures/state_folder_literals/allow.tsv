@@ -163,7 +163,7 @@ tests/launcher_permissions_setting.rs	6	0
 tests/launcher_skill_check.rs	2	0
 tests/layout_cli.rs	20	0
 tests/leader_cli.rs	2	0
-tests/leader_round_cli.rs	2	0
+tests/leader_round_cli.rs	2	4
 tests/message_cli.rs	1	23
 tests/migrate_cli.rs	9	19
 tests/migration_fixture.rs	17	29

@@ -825,3 +825,190 @@ fn tree_snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     walk(&mut out, root, "");
     out
 }
+
+/// C-751: an active card whose reservation lease ran out with nobody taking over shows one
+/// stalled line in the round output — the card number, how long, the last note id. A clean
+/// project lists nothing.
+#[test]
+fn the_round_lists_a_card_whose_reservation_expired_with_no_takeover() {
+    let f = fixture();
+    fs::create_dir_all(f.primary.join(".moai")).unwrap();
+    fs::write(
+        f.primary.join(".moai/project.yaml"),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    )
+    .unwrap();
+    moai_cli::ledger::register(&f.home, "demo").unwrap();
+    let session = "01234567-89ab-cdef-0123-456789abcdef";
+    fs::create_dir_all(f.primary.join("wt/x")).unwrap();
+    moai_env(
+        &f,
+        &f.primary,
+        &["card", "add", "--title", "stalled probe"],
+        &[("CLAUDE_CODE_SESSION_ID", session)],
+    );
+    moai_env(
+        &f,
+        &f.primary,
+        &[
+            "card",
+            "criterion-add",
+            "C-1",
+            "--ac",
+            "any",
+            "--by",
+            "fixture",
+        ],
+        &[],
+    );
+    moai_env(&f, &f.primary, &["card", "ready", "C-1"], &[]);
+    moai_env(
+        &f,
+        &f.primary,
+        &[
+            "card",
+            "take",
+            "C-1",
+            "--scope",
+            "tests/x",
+            "--worktree",
+            f.primary.join("wt/x").to_str().unwrap(),
+            "--branch",
+            "probe/x",
+            "--lease-secs",
+            "60",
+        ],
+        &[("CLAUDE_CODE_SESSION_ID", session)],
+    );
+    let (note_code, note_out, note_err) = moai_run(
+        &f,
+        &f.primary,
+        &["card", "note", "C-1", "--kind", "comment"],
+        &[],
+        Some("the last word"),
+    );
+    assert_eq!(note_code, 0, "the note: {note_out}{note_err}");
+    let now: i64 = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 7_200) as i64;
+    let now_text = moai_cli::forge::policy::format_utc(now);
+    let mut args = inputs(&f, &observations(&f), None);
+    // The harness pins its own --now; the planted lease is judged against this render's clock.
+    if let Some(i) = args.iter().position(|a| a == "--now") {
+        args[i + 1] = now_text;
+    } else {
+        args.push("--now".into());
+        args.push(now_text);
+    }
+    let out = run_round_args(&f, &args);
+    let Some(cards) = out["stalled_reservations"]["cards"].as_array() else {
+        panic!(
+            "no cards list: {} | args: {args:?}",
+            serde_json::to_string(&out).unwrap_or_default()
+        )
+    };
+    let lines: Vec<String> = cards
+        .iter()
+        .map(|c| c.as_str().unwrap_or_default().to_string())
+        .collect();
+    let full = serde_json::to_string(&out).unwrap_or_default();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("C-1") && l.contains("last note 1")),
+        "the expired card is listed: {lines:?} | full: {full}"
+    );
+
+    // A project whose ledger has no expired active card lists nothing.
+    let clean = fixture();
+    fs::create_dir_all(clean.primary.join(".moai")).unwrap();
+    fs::write(
+        clean.primary.join(".moai/project.yaml"),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    )
+    .unwrap();
+    moai_cli::ledger::register(&clean.home, "demo").unwrap();
+    let out = round(&clean, &observations(&clean), None);
+    assert_eq!(
+        out["stalled_reservations"]["cards"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(0),
+        "{}",
+        serde_json::to_string(&out["stalled_reservations"]).unwrap_or_default()
+    );
+}
+
+/// [`moai`] in the folder `cwd`, with extra environment values and an optional stdin text (a
+/// card note reads its body there). Returns the exit code and both streams.
+fn moai_run(
+    f: &Fixture,
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    stdin_text: Option<&str>,
+) -> (i64, String, String) {
+    use std::io::Write as _;
+    let mut cmd = Command::new(crate::common::MOAI_BIN);
+    cmd.clean_env()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &f.home)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .current_dir(cwd);
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    cmd.args(args);
+    if stdin_text.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
+    let mut child = cmd.spawn().unwrap();
+    if let (Some(text), Some(mut stdin)) = (stdin_text, child.stdin.take()) {
+        stdin.write_all(text.as_bytes()).unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code().unwrap_or(-1).into(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// [`moai_run`] asserting success (the planted commands' envelopes are not read).
+fn moai_env(f: &Fixture, cwd: &Path, args: &[&str], envs: &[(&str, &str)]) {
+    let (code, stdout, stderr) = moai_run(f, cwd, args, envs, None);
+    assert_eq!(code, 0, "{}: {}{}", args.join(" "), stdout, stderr);
+}
+
+/// [`run_round`] with caller-built arguments (they already start with the subcommand).
+fn run_round_args(f: &Fixture, args: &[String]) -> Value {
+    let out = Command::new(crate::common::MOAI_BIN)
+        .clean_env()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &f.home)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .args(args)
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        panic!(
+            "the round refused: {:?} | argv: {args:?} | stdout: {} | stderr: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    if out.stdout.is_empty() {
+        panic!("the round wrote no stdout | argv: {args:?}");
+    }
+    let parsed: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+    parsed
+        .get("result")
+        .cloned()
+        .unwrap_or_else(|| panic!("no result in the envelope: {parsed}"))
+}
