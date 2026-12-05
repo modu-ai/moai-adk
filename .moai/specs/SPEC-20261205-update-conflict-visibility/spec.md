@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261205-update-conflict-visibility
 title: "moai update 충돌 가시성: 대기 파일 이름, 요약 한 줄, 비교 방법"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-05
 branch: spec/update-conflict-visibility-20261205
+approval: {by: user, at: 2026-12-05, basis: "리더 ANSWER(2026-12-05): 사용자가 리더 창의 선택 질문에서 \"승인 (추천)\"을 골랐어요 — SPEC-20261205-update-conflict-visibility 개정 1(노트 12983, 커밋 6fc6eb1; 레인이 물은 쉬운 말 문안: ① 대기 파일의 ~ 경로를 안내 줄이 직접 말하고 파일당 한 번 ② 계층 요약이 파일당 한 줄로 접힘 ③ 충돌 안내가 내 경로·새 파일 경로·diff 명령을 말함; 봉투에 agents_dir 필드 추가; 화면 문구와 봉투 필드 하나만 변경, 스키마·statusline·by_state 불변). 리더 결정 노트 12984. 아래 digest는 승인 질문이 보여 준 값(레인이 다시 읽어 대조 — 같음)인 approval@2 ledger 기록값이에요.", digest: "sha256:0b7ea5e5ebdb6fa80f727e5bf30c3dd291110ce78943121d04178a3a9e84ee01"}
 ---
 
 # moai update 충돌 가시성: 대기 파일 이름, 요약 한 줄, 비교 방법
