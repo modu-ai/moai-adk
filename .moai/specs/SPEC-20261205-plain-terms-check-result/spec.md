@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261205-plain-terms-check-result
 title: "체크 결과 용어를 영어 원문에서 check result로: READY 게이트·도움말·스캔 거절·스킬 안내"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-05
 branch: spec/plain-terms-check-result-20261205
+approval: {by: user, at: 2026-12-05, basis: "리더 ANSWER(2026-12-05): 사용자가 두 가지를 모두 승인했어요 — ① 이 SPEC 개정 1, ② CLAUDE.md Verify 절 문장 변경(the READY receipt is the card set → the READY check result is the card set). 리더가 다이제스트를 다시 읽어 대조했어요. 승인 질문에 넣은 digest 는 이 SPEC 이 승인 전에 기록한 값이에요.", digest: "sha256:09c8a0cbf7cc9ca8b37e377f251e5c826f5b73b0ebbab7902ee6f0fe2b492156"}
 ---
 
 # 체크 결과 용어를 영어 원문에서 check result로: READY 게이트·도움말·스캔 거절·스킬 안내
