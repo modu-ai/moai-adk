@@ -204,6 +204,10 @@ pub struct GitStatus {
     pub changed: i64,
     pub behind: i64,
     pub ahead: i64,
+    /// The upstream of the integration branch was found, so `ahead` and `behind` are a real
+    /// count (a zero included, C-727); `false` when no upstream is known and the render must
+    /// stay silent about the distance.
+    pub distance_known: bool,
 }
 
 /// `Status` line parsing plus `parseStatusBranchHeader` (manager.go).

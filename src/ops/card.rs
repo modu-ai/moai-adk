@@ -348,7 +348,9 @@ enum Action {
     /// free event kind, not a new value. A `draft`, `ready`, `active` or `review` card that
     /// nobody holds is withdrawn by anyone. A card whose `held` lease has ended is withdrawn only
     /// with `--by leader`, which ends that reservation as `released` and records who held it; a
-    /// live lease, and a reservation that is not `held`, are refused.
+    /// live lease, and a reservation that is not `held`, are refused. A legacy `hold` card — no
+    /// structured HOLD in force and no `card.withdraw` or `card.fold` event — is closed only
+    /// with `--by leader`.
     Withdraw {
         /// The card to withdraw (`C-12` or `#3066`).
         card: String,
@@ -377,7 +379,8 @@ enum Action {
     /// hides it (`--all` shows it). The target must exist and must not be `hold`. The card must
     /// be one `card withdraw` takes, with the same rule for a lapsed lease: only `--by leader`
     /// folds a card whose `held` lease has ended, and that ends the reservation as `released`.
-    /// `card ready` takes a folded card back.
+    /// `card ready` takes a folded card back. A legacy `hold` card — no structured HOLD in force
+    /// and no `card.withdraw` or `card.fold` event — is closed only with `--by leader`.
     Fold {
         /// The card to fold (`C-12` or `#3066`).
         card: String,
