@@ -693,8 +693,18 @@ fn select_pick_in(
         // The tests whose source names a changed path by name: the skills and docs rule of the
         // precise-selection SPEC (REQ-6) generalized to every tracked path (C-743 note 12753),
         // so a README change reaches the tests that read README.md again and a missed text pin
-        // cannot land a red tip.
-        for t in tests.iter().filter(|t| t.text.contains(path.as_str())) {
+        // cannot land a red tip. A line that carries the declaration marker is the declaration
+        // rule's territory alone (SPEC-20261126 REQ-10): a look-alike line such as a commented
+        // out or quoted declaration is not a declaration, so the text match must not pick it
+        // either — lines without the marker are the text match's own.
+        for t in tests
+            .iter()
+            .filter(|t| {
+                t.text
+                    .lines()
+                    .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+            })
+        {
             rust.insert(t.name.clone());
         }
         // The home-write scan re-classifies every HOME root use in src, so a changed src Rust
@@ -1335,12 +1345,18 @@ pub fn select_card_with_registry(
     });
     // The tests whose source names any changed path by name join the card set too: the same
     // rule the lane and the full set apply to every tracked path (C-743 note 12753), added the
-    // way the binary rules are, never replacing a pick.
+    // way the binary rules are, never replacing a pick. Like there, a line that carries the
+    // when-changed declaration marker is the declaration rule's territory alone, so the text
+    // match reads only lines without the marker.
     for path in changed {
         rust.extend(
             tests
                 .iter()
-                .filter(|t| t.text.contains(path.as_str()))
+                .filter(|t| {
+                    t.text
+                        .lines()
+                        .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+                })
                 .map(|t| t.name.clone()),
         );
     }
@@ -3687,12 +3703,14 @@ fn reuse_folder(target: &Path) -> std::path::PathBuf {
     target.join("check-affected-reuse")
 }
 
-/// The toolchain fingerprint of a run (REQ-3): the runner the tree uses, the compiler and
-/// cargo version `cargo -vV` reports, and the build-number variables as the caller holds them
-/// (a check step strips them, so a differently numbered caller can never reuse another's
-/// result). A piece that cannot be read is named, never guessed.
+/// The toolchain fingerprint of a run (REQ-3): the runner the tree uses, the compiler version
+/// `rustc -vV` reports (the same toolchain identity `cargo -vV` wraps, spelled through rustc so
+/// a refused slot starts no cargo step — the exit-code contract of the exit-code tests), and
+/// the build-number variables as the caller holds them (a check step strips them, so a
+/// differently numbered caller can never reuse another's result). A piece that cannot be read
+/// is named, never guessed.
 fn toolchain_fingerprint(dir: &Path) -> String {
-    let mut probe = Command::new("cargo");
+    let mut probe = Command::new("rustc");
     unnumbered(&mut probe);
     let version = probe
         .args(["-vV"])
@@ -3703,7 +3721,7 @@ fn toolchain_fingerprint(dir: &Path) -> String {
         .unwrap_or_else(|_| "unavailable".to_string());
     let numbered = |key: &str| std::env::var(key).unwrap_or_else(|_| "unset".to_string());
     format!(
-        "runner={} cargo_version={version} {}={} {}={}",
+        "runner={} rustc_version={version} {}={} {}={}",
         runner_in(dir).word(),
         crate::local_build::ENV,
         numbered(crate::local_build::ENV),
@@ -3935,49 +3953,6 @@ fn run_measured(
         .out
         .clone()
         .unwrap_or_else(|| target.join(format!("check-affected-{}", short(&facts.head))));
-    // SPEC-20261204-check-affected-defaults REQ-3, REQ-4: a passed check of the same inputs is
-    // reused without a rerun, and a second run of the same inputs waits for the first instead
-    // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC).
-    let reuse = if opts.full {
-        Reuse::Off
-    } else {
-        reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
-    };
-    if let Reuse::Hit(record, waited) = &reuse {
-        let mut line = format!(
-            "{} reused_of={}",
-            record["summary"].as_str().unwrap_or_default(),
-            record["out"].as_str().unwrap_or_default()
-        );
-        if *waited > 0 {
-            line.push_str(&format!(" reuse_wait={waited}"));
-        }
-        // The receipt the caller writes from the answer needs the folder even when the reused
-        // run names another `--out` of its own.
-        let _ = std::fs::create_dir_all(&out);
-        let mut answer = serde_json::json!({
-            "action": "affected",
-            "mode": "run",
-            "selection": pick.word(),
-            "range_note": range_note(&facts, opts.integration_ref.as_deref()),
-            "base_given": base_given,
-            "summary": line,
-            "result": Verdict::Pass.word(),
-            "stopped_at": serde_json::Value::Null,
-            "skipped": [],
-            "runner": serde_json::Value::Null,
-            "refresh": {"touched": refresh.touched, "skipped": refresh.skipped},
-            "steps": [],
-            "test_tmpdir": tmp::not_run(),
-            "out": out.to_string_lossy(),
-            "writes": true,
-        });
-        card_fields(&chosen, &mut answer);
-        answer["flaky"] = serde_json::json!([]);
-        answer["rerun_of"] = serde_json::Value::Null;
-        answer["reused_of"] = record["out"].clone();
-        return Ok(answer);
-    }
     // SPEC-20261125-check-affected-rerun: what an earlier failed run of this project lets this run
     // skip. A moved head selects the targets of the diff between the two heads instead.
     let rerun = crate::check_flaky::plan(dir, &facts, pick, opts.full, &out);
@@ -4020,15 +3995,89 @@ fn run_measured(
     })?;
     let mut results: Vec<(String, i32)> = Vec::new();
     let mut records = Vec::new();
-    // The cheap steps are the ones planned before the first heavy step. They all run; after that
-    // no step starts once one has failed, unless `keep_going` (SPEC-20261125-check-affected-exit-code).
-    let cheap = planned.iter().take_while(|s| !s.heavy).count();
     let mut stopped_at: Option<String> = None;
     let mut skipped: Vec<String> = Vec::new();
-    let mut tried = false;
     let mut held: Option<(crate::heavy_slot::Held, usize)> = None;
     let mut refused: Option<i32> = None;
     let mut runner: Option<Runner> = None;
+    // The slot is asked before any cargo-starting work: the runner probe and the reuse
+    // fingerprint both start a tool, and a run whose slot is refused must start no cargo but the
+    // cheap `fmt` (REQ-7). A plan with no heavy step asks for no slot and reads the reuse
+    // records as before.
+    if planned.iter().any(|s| s.heavy) {
+        let asked = std::time::Instant::now();
+        match hold_slot(opts, &out, dir) {
+            Ok(h) => {
+                if !h.0.inherited() {
+                    times.slot_wait_sec = Some(asked.elapsed().as_secs());
+                }
+                held = Some(h);
+            }
+            Err(code) => refused = Some(code),
+        }
+    }
+    // SPEC-20261204-check-affected-defaults REQ-3, REQ-4: a passed check of the same inputs is
+    // reused without a rerun, and a second run of the same inputs waits for the first instead
+    // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC), and a
+    // refused slot reads and writes none: the run verifies nothing, so a record of it would
+    // stand for nothing, and the read would start the runner probe the refusal forbids.
+    let reuse = if opts.full || refused.is_some() {
+        Reuse::Off
+    } else {
+        reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
+    };
+    if let Reuse::Hit(record, waited) = &reuse {
+        let mut line = format!(
+            "{} reused_of={}",
+            record["summary"].as_str().unwrap_or_default(),
+            record["out"].as_str().unwrap_or_default()
+        );
+        if *waited > 0 {
+            line.push_str(&format!(" reuse_wait={waited}"));
+        }
+        // The receipt the caller writes from the answer needs the folder even when the reused
+        // run names another `--out` of its own. The slot taken above is let go with the guard.
+        let _ = std::fs::create_dir_all(&out);
+        let mut answer = serde_json::json!({
+            "action": "affected",
+            "mode": "run",
+            "selection": pick.word(),
+            "range_note": range_note(&facts, opts.integration_ref.as_deref()),
+            "base_given": base_given,
+            "summary": line,
+            "result": Verdict::Pass.word(),
+            "stopped_at": serde_json::Value::Null,
+            "skipped": [],
+            "runner": serde_json::Value::Null,
+            "refresh": {"touched": refresh.touched, "skipped": refresh.skipped},
+            "steps": [],
+            "test_tmpdir": tmp::not_run(),
+            "out": out.to_string_lossy(),
+            "writes": true,
+        });
+        card_fields(&chosen, &mut answer);
+        answer["flaky"] = serde_json::json!([]);
+        answer["rerun_of"] = serde_json::Value::Null;
+        answer["reused_of"] = record["out"].clone();
+        return Ok(answer);
+    }
+    // The runner is asked only under a held slot: the plan above kept nextest's shape until the
+    // slot answered, so a refused slot starts no cargo at all. The labels do not depend on the
+    // runner.
+    if held.is_some() {
+        let r = runner_in(dir);
+        planned = tuned(plan(
+            &in_process,
+            plan_steps(&facts, &sel, &range3, r, cap_for(r)),
+        ));
+        if let Some(theirs) = caller_threads(r, env) {
+            shown = theirs;
+        }
+        runner = rust.then_some(r);
+    }
+    // The cheap steps are the ones planned before the first heavy step. They all run; after that
+    // no step starts once one has failed, unless `keep_going` (SPEC-20261125-check-affected-exit-code).
+    let cheap = planned.iter().take_while(|s| !s.heavy).count();
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
     let mut windows_not_run = false;
@@ -4039,28 +4088,6 @@ fn run_measured(
                 stopped_at = Some(label);
                 skipped = planned[i..].iter().map(|s| s.label.clone()).collect();
                 break;
-            }
-        }
-        if planned[i].heavy && !tried {
-            tried = true;
-            let asked = std::time::Instant::now();
-            match hold_slot(opts, &out, dir) {
-                Ok(h) => {
-                    if !h.0.inherited() {
-                        times.slot_wait_sec = Some(asked.elapsed().as_secs());
-                    }
-                    let r = runner_in(dir);
-                    planned = tuned(plan(
-                        &in_process,
-                        plan_steps(&facts, &sel, &range3, r, cap_for(r)),
-                    ));
-                    if let Some(theirs) = caller_threads(r, env) {
-                        shown = theirs;
-                    }
-                    runner = rust.then_some(r);
-                    held = Some(h);
-                }
-                Err(code) => refused = Some(code),
             }
         }
         // Every step after the first heavy one is heavy, so the slot is let go once the loop
