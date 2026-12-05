@@ -279,9 +279,11 @@ fn write_saved_rows(home: &Path) {
     let config = home.join(".moai/config");
     fs::create_dir_all(&config).unwrap();
     // `user_launcher` returns the value of the `launcher` key, so the models live under it.
+    // The agent row carries values the roleless defaults cannot produce, so this test also
+    // proves the saved row was read at all.
     fs::write(
         config.join("launcher.yaml"),
-        r#"{"launcher":{"models":{"claude":{"agent":{"model":"claude-sonnet-5-5","effort":"high"},"leader":{"model":"claude-opus-5-5","effort":"max"}}}}}"#,
+        r#"{"launcher":{"models":{"claude":{"agent":{"model":"claude-haiku-5-5","effort":"xhigh"},"leader":{"model":"claude-opus-5-5","effort":"max"}}}}}"#,
     )
     .unwrap();
 }
@@ -306,9 +308,9 @@ fn a_lane_resume_reads_the_agent_row_of_the_saved_models() {
     );
     let argv = argv_of(&v);
     let model_at = argv.iter().position(|a| a == "--model").unwrap();
-    assert_eq!(argv[model_at + 1], "claude-sonnet-5-5", "{v}");
+    assert_eq!(argv[model_at + 1], "claude-haiku-5-5", "{v}");
     let effort_at = argv.iter().position(|a| a == "--effort").unwrap();
-    assert_eq!(argv[effort_at + 1], "high", "{v}");
+    assert_eq!(argv[effort_at + 1], "xhigh", "{v}");
     assert!(
         !v["notes"].to_string().contains("no role"),
         "a resumed lane session is not reported as roleless: {v}"
