@@ -4790,14 +4790,14 @@ mod user_layer_tests {
             // A linked row naming that default file: it folds into the default row, no line of
             // its own.
             row(
-                "/home/u/.orca",
-                "/home/u/.orca/rules/moai.md",
+                "/home/u/.claude-work",
+                "/home/u/.claude-work/rules/moai.md",
                 Some(section("linked", default_file)),
             ),
             // A linked row whose default row is absent: it keeps its own line.
             row(
-                "/home/u/.codex",
-                "/home/u/.codex/rules/moai.md",
+                "/home/u/.zed",
+                "/home/u/.zed/rules/moai.md",
                 Some(section("linked", "/home/u/.cursor/rules/moai.md")),
             ),
         ];

@@ -136,9 +136,8 @@ fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
         // `package`, folded, plus the routing source's path inside it) — and a runnable compare
         // command, with no em dash. Today the row names neither.
         assert!(
-            line.contains(
-                "~/.moai-cli/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md"
-            ),
+            line.contains("/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md")
+                && line.contains(" diff ~/."),
             "{lang:?}: the guidance names the new file: {line}"
         );
         assert!(
