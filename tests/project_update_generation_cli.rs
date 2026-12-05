@@ -612,13 +612,19 @@ fn keep_choice_clears_the_update_mark() {
     let keep = choice(step(&fx.plan(), "generation"), KEEP).clone();
     let applied = fx.apply(&keep);
     assert_eq!(applied["ok"], json!(true), "{applied}");
-    // (c) The manifest now records this build; every other field is as it was.
+    // (c) The manifest now records this build and the keep choice; every other field is as
+    // it was.
     let mut before = fx.manifest();
     before
         .as_object_mut()
         .unwrap()
         .remove("generator_version")
         .expect("the manifest records a generator_version");
+    before
+        .as_object_mut()
+        .unwrap()
+        .remove("project_files_kept")
+        .expect("the settle records the keep choice");
     let mut after = fx.manifest();
     let recorded = after
         .as_object_mut()
@@ -626,18 +632,20 @@ fn keep_choice_clears_the_update_mark() {
         .remove("generator_version")
         .expect("the settle keeps a generator_version");
     assert_eq!(recorded, json!(moai_cli::BUILD_VERSION), "{recorded}");
+    assert_eq!(after.remove("project_files_kept"), json!(true));
     assert_eq!(after, before, "every other manifest field stayed");
     // (d) A new render shows no mark.
     let out = fx.render("settle-2");
     assert!(!out.contains(MARK), "{out}");
-    // (e) The held step stays held, but offers no choice any more.
+    // (e) The kept stage reads unchanged and offers no choice any more (C-801): the update
+    // no longer asks, and the mark cannot come back.
     let plan = fx.plan();
     let generation = step(&plan, "generation");
-    assert_eq!(generation["state"], "needs_decision", "{generation}");
+    assert_eq!(generation["state"], "unchanged", "{generation}");
     assert!(
         generation["reason"]
             .as_str()
-            .is_some_and(|r| r.contains("request is not recorded")),
+            .is_some_and(|r| r.contains("the project agent and skill files are kept")),
         "{generation}"
     );
     assert!(
