@@ -7,6 +7,8 @@
 // check-affected: every-source-change
 #![cfg(unix)]
 
+mod common;
+
 use moai_cli::go_settings_clean::{
     chosen_launcher, launcher_shown, launcher_state, rust_status_line, LauncherState,
 };
@@ -270,12 +272,8 @@ fn earlier_project() -> (tempfile::TempDir, std::path::PathBuf) {
     .unwrap();
     fs::write(repo.join(".moai-cli/cards/one.md"), "# c1\n").unwrap();
     fs::write(repo.join("a.txt"), "a\n").unwrap();
-    let init = std::process::Command::new("git")
-        .current_dir(&repo)
-        .args(["init", "-q", "-b", "main"])
-        .status()
-        .unwrap();
-    assert!(init.success(), "git init");
+    let init = common::git::git_raw(&repo, &["init", "-q", "-b", "main"]);
+    assert!(init.success, "git init");
     (dir, repo)
 }
 

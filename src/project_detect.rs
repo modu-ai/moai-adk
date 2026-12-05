@@ -19,7 +19,6 @@
 //! dependencies that name `databases` stay a root-only fact (#2535). The tools those names
 //! imply are reported beside `detected` for the tools question.
 
-use crate::state_root::MOAI_DIR;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
