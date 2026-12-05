@@ -243,3 +243,113 @@ fn detect_skips_the_state_folder_of_either_name() {
         assert_eq!(d.languages, ["python"], "{folder}");
     }
 }
+
+// --- SPEC-20261205-plain-state-dir: the first command moves the earlier folder ---------------
+
+/// A project whose state folder is the earlier `.moai-cli`, holding a project.yaml and a state
+/// entry — the data a first command must carry into `.moai` (REQ-5).
+fn earlier_project() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(repo.join(".moai-cli/cards")).unwrap();
+    fs::write(
+        repo.join(".moai-cli/project.yaml"),
+        "schema_version: 1\nproject_id: demo\npurpose: fixture\n",
+    )
+    .unwrap();
+    fs::write(repo.join(".moai-cli/cards/one.md"), "# c1\n").unwrap();
+    fs::write(repo.join("a.txt"), "a\n").unwrap();
+    let init = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args(["init", "-q", "-b", "main"])
+        .status()
+        .unwrap();
+    assert!(init.success(), "git init");
+    (dir, repo)
+}
+
+fn run_card_add(repo: &Path) -> std::process::Output {
+    let home = repo.parent().unwrap().join("home");
+    fs::create_dir_all(&home).unwrap();
+    std::process::Command::new(env!("CARGO_BIN_EXE_moai"))
+        .current_dir(repo)
+        .env("HOME", home)
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .args(["card", "add", "--title", "first", "--project", "."])
+        .output()
+        .expect("run moai card add")
+}
+
+/// REQ-5: the first command that resolves the project state moves the earlier folder's entries
+/// into `.moai` and goes on under the new name.
+#[test]
+fn the_first_command_moves_the_earlier_folder_into_moai() {
+    let (_dir, repo) = earlier_project();
+    let out = run_card_add(&repo);
+    assert!(
+        out.status.success(),
+        "the first command goes on: {} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let moved = fs::read_to_string(repo.join(".moai/project.yaml")).expect("moved project.yaml");
+    assert!(moved.contains("project_id: demo"), "{moved}");
+    assert!(repo.join(".moai/cards/one.md").exists(), "the cards moved");
+}
+
+/// REQ-6: an entry that exists on both sides stops the move before anything is overwritten, the
+/// already-moved entries go back, and the answer names both folders and the way to go on.
+#[test]
+fn a_name_on_both_sides_stops_the_move_and_restores_the_earlier_folder() {
+    let (_dir, repo) = earlier_project();
+    fs::create_dir_all(repo.join(".moai/cards")).unwrap();
+    fs::write(repo.join(".moai/cards/one.md"), "# mine, kept\n").unwrap();
+    let out = run_card_add(&repo);
+    assert!(
+        !out.status.success(),
+        "the move stops instead of overwriting: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let message = format!(
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(message.contains(".moai"), "the answer names the new folder: {message}");
+    assert!(
+        message.contains(".moai-cli"),
+        "the answer names the earlier folder: {message}"
+    );
+    assert!(
+        message.contains("go on") || message.contains("continue") || message.contains("계속"),
+        "the answer says how to go on: {message}"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join(".moai-cli/project.yaml")).expect("restored"),
+        "schema_version: 1\nproject_id: demo\n",
+        "the earlier folder holds the original state again"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join(".moai/cards/one.md")).expect("kept"),
+        "# mine, kept\n",
+        "the file on the new side is never overwritten"
+    );
+    assert!(
+        !repo.join(".moai/project.yaml").exists(),
+        "the moved-back entry left the new folder"
+    );
+}
+
+/// REQ-7: after every entry moved and read back equal, the emptied earlier folder is removed once.
+#[test]
+fn the_emptied_earlier_folder_is_removed_once_after_the_move() {
+    let (_dir, repo) = earlier_project();
+    let out = run_card_add(&repo);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        !repo.join(".moai-cli").exists(),
+        "the emptied earlier folder is removed after the move proved"
+    );
+    assert!(repo.join(".moai/cards/one.md").exists(), "the data lives in .moai");
+}
