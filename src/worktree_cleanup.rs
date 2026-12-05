@@ -14,8 +14,13 @@
 //!   empty-worktree guard (a lane lands within hours of its last change, and a closed card never
 //!   comes back to this trigger). A claim of another card, a process inside, a dirty or unmerged
 //!   tree and the other reasons still keep a worktree;
-//! - a verdict: [`run`] with [`Trigger::Verdict`], the entry the verdict step calls for the
-//!   audited card (it is not wired to a command yet).
+//! - a verdict: [`run`] with [`Trigger::Verdict`], which `card verdict` reaches through
+//!   [`crate::card::cleanup::run_verdict`] after it recorded the verdict
+//!   (SPEC-20261205-verdict-worktree-cleanup REQ-1). Beside the card's reservations it names the
+//!   audit worktrees the registration file ([`audit_registrations`]) records, and for those the
+//!   plan also drops the recent-change window and the empty-worktree guard: they were made for
+//!   this audit. A claim of another card, a process inside, a dirty or unmerged tree and the
+//!   other reasons still keep a worktree.
 //!
 //! Both also read the queue the `reference-transaction` hook fills ([`QUEUE_FILE`]): one line
 //! per deleted branch. A line is a hint. The ref is read again, a ref that exists is dropped,
@@ -86,6 +91,42 @@ pub fn reserved_path(primary: &Path, named: &str) -> PathBuf {
 /// `/tmp` and `/var` behind links); only the element the cleanup would remove is refused.
 pub fn last_element_is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// The file registering a card's audit worktree (SPEC-20261205-verdict-worktree-cleanup REQ-5):
+/// `<project>/.moai/audit-worktrees/C-<id>.json`, holding one object
+/// `{"path": "<absolute worktree path>"}` — the shape `tests/card/card_verdict_cli.rs` pins. One
+/// path per file; the next registration overwrites it. The folder is
+/// [`crate::state_root::MOAI_DIR`] beside the project, not the project's resolved state folder:
+/// the registration the creation writes and the verdict's read must name the same file whatever
+/// earlier state folder the project still holds.
+pub fn audit_registration_path(project: &Path, card_id: i64) -> PathBuf {
+    project
+        .join(crate::state_root::MOAI_DIR)
+        .join("audit-worktrees")
+        .join(format!("C-{card_id}.json"))
+}
+
+/// The audit worktree paths the card's registration file records. A missing or malformed file, a
+/// file that is not a regular file and a record without a path answer an empty list: knowing
+/// nothing removes nothing, the safe direction of every cleanup here. A link is never followed.
+pub fn audit_registrations(project: &Path, card_id: i64) -> Vec<String> {
+    let file = audit_registration_path(project, card_id);
+    // Only a regular file is read: a link is not followed (it may name anything), and reading a
+    // FIFO would wait for a writer that never comes.
+    if !fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+        return Vec::new();
+    }
+    let Ok(bytes) = fs::read(&file) else {
+        return Vec::new();
+    };
+    let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
+    match record["path"].as_str() {
+        Some(p) if !p.is_empty() => vec![p.to_string()],
+        _ => Vec::new(),
+    }
 }
 
 /// What started the cleanup.
@@ -301,7 +342,15 @@ fn clean(
     let conn = read.conn();
     let own: Vec<String> =
         reservation::worktrees_of_card(conn, req.card_id).map_err(|e| e.to_string())?;
+    let audit_named: Vec<String> = if req.trigger == Trigger::Verdict {
+        audit_registrations(project, req.card_id)
+    } else {
+        Vec::new()
+    };
     let mut wanted: Vec<String> = own.clone();
+    // A verdict also names the audit worktrees the registration file records (the verdict command
+    // and the kit's own creation write it), whatever the reservations say.
+    wanted.extend(audit_named.iter().cloned());
     // The queue: a ref that is still there was only a pack or a move, so its line is dropped.
     let mut gone = Vec::new();
     let mut still_there = Vec::new();
@@ -354,11 +403,13 @@ fn clean(
     }
     paths.sort();
     paths.dedup();
-    // A landing closed the card: its own worktrees are settled (no reservation of it is left).
-    let mut settled: Vec<PathBuf> = if req.trigger == Trigger::Landing {
-        own.iter().filter_map(|w| registered(w)).collect()
-    } else {
-        Vec::new()
+    // A landing closed the card: its own worktrees are settled (no reservation of it is left). A
+    // verdict settles the registered audit worktrees the same way (SPEC-20261205-verdict-worktree-
+    // cleanup REQ-1): they were made for the audit this verdict records, so the recent-change
+    // window and the empty-worktree guard do not keep them.
+    let mut settled: Vec<PathBuf> = match req.trigger {
+        Trigger::Landing => own.iter().filter_map(|w| registered(w)).collect(),
+        Trigger::Verdict => audit_named.iter().filter_map(|w| registered(w)).collect(),
     };
     settled.sort();
     settled.dedup();
