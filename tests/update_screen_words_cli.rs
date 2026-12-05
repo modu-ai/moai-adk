@@ -85,6 +85,11 @@ fn a_stale_link_version_is_named_as_the_link_not_installed() {
 fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
     let file = "/home/u/.claude/rules/moai.md";
     for lang in [Lang::En, Lang::Ko] {
+        let conflict = if lang == Lang::Ko {
+            "충돌"
+        } else {
+            "conflict"
+        };
         let mut v = preview("preview-changes", |_| {});
         v["routing"]["hosts"] = json!([
             {
@@ -100,6 +105,8 @@ fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
                 "flow": null
             }
         ]);
+        // REQ-4 covers the agents rows too: one file of the host is in conflict.
+        v["agents"]["hosts"][0]["files"][0]["action"] = json!("conflict");
         // Wide enough not to wrap the row; the no-color view the golden routing tests read.
         let wide = View {
             painter: Painter {
@@ -124,6 +131,35 @@ fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
         };
         assert!(line.contains(guidance), "{lang:?}: {line}");
         assert!(!line.contains("/home/u/"), "{lang:?}: {line}");
+        // SPEC-20261205-update-conflict-visibility AC-4 (REQ-4): the guidance names the new
+        // file's folded path — the installed package's routing source (the envelope's
+        // `package`, folded, plus the routing source's path inside it) — and a runnable compare
+        // command, with no em dash. Today the row names neither.
+        assert!(
+            line.contains(
+                "~/.moai-cli/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md"
+            ),
+            "{lang:?}: the guidance names the new file: {line}"
+        );
+        assert!(
+            line.contains("diff "),
+            "{lang:?}: the guidance names the compare command: {line}"
+        );
+        assert!(!line.contains('—'), "{lang:?}: {line}");
+        // The agents row: the conflicting file's folded path in the host's agents dir and the
+        // compare command. Today the row names the bare file name only.
+        let agents_line = q
+            .lines()
+            .find(|l| l.contains("moai-audit.md") && l.contains(conflict))
+            .unwrap_or_else(|| panic!("{lang:?}: no agents conflict row: {q}"));
+        assert!(
+            agents_line.contains("~/.claude/agents/moai-audit.md"),
+            "{lang:?}: the agents row names the file's folded path: {agents_line}"
+        );
+        assert!(
+            agents_line.contains("diff "),
+            "{lang:?}: the agents row names the compare command: {agents_line}"
+        );
     }
 }
 

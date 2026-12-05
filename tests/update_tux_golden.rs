@@ -1132,6 +1132,41 @@ fn the_screen_shows_a_conflict_once_and_a_held_file_not_as_linked() {
     }
 }
 
+/// SPEC-20261205-update-conflict-visibility AC-1 (REQ-1, REQ-2): a routing conflict holds the
+/// flow file behind it and the waiting notice names the waiting file's home-folded path,
+/// keeping the waiting wording — once per real file, however many profile folders read it
+/// through a link. A linked clone carries the same flow path and detail (the plan-level shape
+/// is pinned in tests/home_routing_rules.rs); today the screen prints the detail once per
+/// routing host and names no path.
+#[test]
+fn the_waiting_notice_names_the_flow_file_once_per_real_file() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut p = routing_preview("conflict", true);
+        let flow = serde_json::json!({
+            "path": "/home/u/.claude/rules/moai-flow.md",
+            "action": "held",
+            "detail": "rules/moai.md is a conflict; this file waits until that is resolved"
+        });
+        for h in p["routing"]["hosts"].as_array_mut().unwrap() {
+            h["flow"] = flow.clone();
+        }
+        let text = screen(&p, Asked::NotAsked, &view(lang, Look::Plain, 400, None));
+        assert!(
+            text.contains("~/.claude/rules/moai-flow.md"),
+            "{lang:?}: the waiting notice names the flow file's folded path: {text}"
+        );
+        assert!(
+            text.contains("waits"),
+            "{lang:?}: the waiting wording stays: {text}"
+        );
+        assert_eq!(
+            text.matches("~/.claude/rules/moai-flow.md").count(),
+            1,
+            "{lang:?}: the waiting file is named once per real file: {text}"
+        );
+    }
+}
+
 /// SPEC-20261203-update-screen-cleanup AC-3 (REQ-4, D-5): a routing conflict row and an agents
 /// conflict row name the conflicting file's path and the next action that resolves it, not
 /// only the conflict word.

@@ -4726,6 +4726,91 @@ mod user_layer_tests {
         );
     }
 
+    /// SPEC-20261205-update-conflict-visibility AC-3 (REQ-3): the summary's routing block speaks
+    /// one line per distinct routing file — a `linked` row folds into the default row it names
+    /// (`routing_summary_file`), so a linked duplicate adds no line, and a linked row whose
+    /// default row is absent keeps its own line. Hand-built rows on a real plan of an empty
+    /// HOME; no file and no environment variable is read beyond the package staging.
+    #[test]
+    fn the_summary_speaks_one_line_per_distinct_routing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pkg = root.join("skills/moai");
+        let agents = root.join(crate::agent_defs::SOURCE_DIR);
+        let mut layer =
+            user_layer_plan(&home, &pkg, &agents, &stage_package(&pkg).unwrap()).unwrap();
+        let section = |action: &str, path: &str| crate::agents::FilePlan {
+            path: path.into(),
+            action: action.into(),
+            tracked_by_default: false,
+            expected_sha256: None,
+            section_id: None,
+            baseline_sha256: None,
+            rendered_sha256: None,
+            detail: None,
+        };
+        let row = |config_dir: &str, file: &str, section: Option<crate::agents::FilePlan>| {
+            crate::home_routing::HostPlan {
+                host: "claude".into(),
+                config_dir: config_dir.into(),
+                file: file.into(),
+                preflight: "ok".into(),
+                blocked_reason: None,
+                section,
+                flow: None,
+                old_block: None,
+                legacy_flow: None,
+                backup_blocked: Vec::new(),
+            }
+        };
+        let default_file = "/home/u/.claude/rules/moai.md";
+        layer.routing.hosts = vec![
+            // The default row: the file moai writes, in conflict.
+            row(
+                "/home/u/.claude",
+                default_file,
+                Some(section("conflict", default_file)),
+            ),
+            // A linked row naming that default file: it folds into the default row, no line of
+            // its own.
+            row(
+                "/home/u/.orca",
+                "/home/u/.orca/rules/moai.md",
+                Some(section("linked", default_file)),
+            ),
+            // A linked row whose default row is absent: it keeps its own line.
+            row(
+                "/home/u/.codex",
+                "/home/u/.codex/rules/moai.md",
+                Some(section("linked", "/home/u/.cursor/rules/moai.md")),
+            ),
+        ];
+        let text = layer_summary(&layer);
+        let routing = text
+            .split("routing section\n")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no routing section: {text}"))
+            .split("output style\n")
+            .next()
+            .unwrap();
+        assert_eq!(routing.lines().count(), 2, "{routing}");
+        assert_eq!(
+            routing.lines().filter(|l| l.contains(default_file)).count(),
+            1,
+            "the linked duplicate folds into the default row: {routing}"
+        );
+        assert_eq!(
+            routing
+                .lines()
+                .filter(|l| l.contains("/home/u/.cursor/rules/moai.md"))
+                .count(),
+            1,
+            "a linked row whose default row is absent keeps its own line: {routing}"
+        );
+    }
+
     fn package(dir: &Path, routing: &str) {
         fs::create_dir_all(dir.join("references/home")).unwrap();
         fs::write(

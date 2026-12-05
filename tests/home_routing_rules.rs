@@ -72,9 +72,14 @@ mod linked_unix {
             .unwrap_or_else(|| panic!("no flow plan on the linked row: {row:?}"));
         assert_eq!(flow.action, "held", "{flow:?}");
         assert_ne!(flow.action, "linked", "{flow:?}");
+        // SPEC-20261205-update-conflict-visibility AC-2 (REQ-1): the held flow's detail names
+        // the waiting file (its name moai-flow.md) and keeps the waiting wording. Today the
+        // detail names only the conflicting routing file.
         assert!(
-            flow.detail.as_deref().is_some_and(|d| d.contains("waits")),
-            "the held flow names what it waits for: {flow:?}"
+            flow.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("moai-flow.md") && d.contains("waits")),
+            "the held flow names the waiting file and keeps the waiting wording: {flow:?}"
         );
     }
 }
