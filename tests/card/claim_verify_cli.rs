@@ -8,15 +8,16 @@ use moai_cli::claim::{
     Journal, Owner, SpecRef, TaskRef, WorktreeId,
 };
 use moai_cli::claim_verify::{
-    classify_comment, evaluate, hook_cli, is_commit_or_push, refusal, render_handoff_line,
-    render_release_line, verify_cli, CommentKind, IssueComment, Verifier, VerifyRequest,
+    classify_comment, evaluate, hook_cli, is_commit, is_commit_or_push, refusal,
+    render_handoff_line, render_release_line, verify_cli, CommentKind, IssueComment, Verifier,
+    VerifyRequest,
 };
 use moai_cli::contract::{classify, Kind};
 use moai_cli::forge::policy::{parse_utc, Clock};
 use moai_cli::forge::transport::{Exchange, RecordedTransport};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Command, Stdio};
 
@@ -24,6 +25,59 @@ const NOW: &str = "2026-11-09T05:00:00Z";
 const LIVE: &str = "2026-11-09T09:00:00Z";
 const EXPIRED: &str = "2026-11-09T04:00:00Z";
 const URL: &str = "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100";
+
+/// SPEC-20261202-claim-check-eval AC-1: the command rows whose joined builtin arguments hold a
+/// commit or push. The last two rows carry a backslash-newline inside the quoted script.
+const AC1_ROWS: &[&str] = &[
+    r#"eval "git commit -m x""#,
+    r#"eval 'git push origin HEAD'"#,
+    r#"eval git push"#,
+    r#"eval "git" "commit" -m x"#,
+    r#"eval "cd x && git commit -m x""#,
+    r#"cargo test && eval "git push""#,
+    r#"eval "$(true); git push""#,
+    r#"eval -- git push"#,
+    r#"eval -- "git commit -m x""#,
+    r#"eval - git push"#,
+    r#"command eval git push"#,
+    r#"builtin eval "git push""#,
+    r#"A=1 eval git commit"#,
+    r#"\eval git push"#,
+    r#"eval "git -c alias.ci=commit ci -m x""#,
+    "eval 'git \\\npush origin feature'",
+    "eval true # \\\ngit push origin feature",
+];
+
+/// SPEC-20261202-claim-check-eval AC-2: ordinary lines whose word only appears in an argument,
+/// a read command or an empty argument list stay quiet, before and after the change.
+const AC2_ROWS: &[&str] = &[
+    r#"eval "$(ssh-agent -s)""#,
+    r#"eval $(ssh-agent -s)"#,
+    r#"eval "$(direnv export zsh)""#,
+    r#"eval "$(/opt/homebrew/bin/brew shellenv)""#,
+    r#"eval "export HEAD_SHA=$(git rev-parse HEAD)""#,
+    r#"eval "$(git config --get alias.ci)""#,
+    r#"eval 'git status'"#,
+    r#"eval "git log --grep push""#,
+    r#"eval echo git push"#,
+    r#"eval 'echo "git commit"'"#,
+    r#"eval 'msg="git push"'"#,
+    r#"echo eval git push"#,
+    r#"grep -n 'eval git push' notes.md"#,
+    r#"./run.sh --eval 'git push'"#,
+    r#"eval"#,
+    r#"eval --"#,
+];
+
+/// SPEC-20261202-claim-check-eval AC-3: a script standing a second level deep, a variable or a
+/// command substitution result, and a second `--` are not read (the one-level limit).
+const AC3_ROWS: &[&str] = &[
+    r#"sh -c 'eval "git push"'"#,
+    r#"eval "sh -c 'git push'""#,
+    r#"eval 'eval "git push"'"#,
+    r#"eval "$PUSH_CMD""#,
+    r#"eval -- -- git push"#,
+];
 
 struct FixedClock(i64);
 impl Clock for FixedClock {
@@ -654,6 +708,49 @@ fn commit_or_push_detection_sees_through_wrappers_and_quoting() {
     // this text detector and stays invisible.
     assert!(!is_commit_or_push("$'git' push"));
     assert!(!is_commit_or_push("bash -c \"$'git' push\""));
+}
+
+/// SPEC-20261202-claim-check-eval AC-1 (REQ-1): the arguments of the shell builtin are joined
+/// with spaces (after one leading `--` or `-`) and read as one script, so every commit or push
+/// the SPEC lists is found; the six rows whose wrapped script starts a `git commit` are also
+/// found as commits. Before the change all rows are missed.
+#[test]
+fn commit_or_push_is_read_in_joined_builtin_arguments() {
+    for row in AC1_ROWS {
+        assert!(is_commit_or_push(row), "{}", row.replace('\n', "\u{23ce}"));
+    }
+    for row in [
+        r#"eval "git commit -m x""#,
+        r#"eval "git" "commit" -m x"#,
+        r#"eval "cd x && git commit -m x""#,
+        r#"eval -- "git commit -m x""#,
+        r#"A=1 eval git commit"#,
+        r#"eval "git -c alias.ci=commit ci -m x""#,
+    ] {
+        assert!(is_commit(row), "{}", row.replace('\n', "\u{23ce}"));
+    }
+}
+
+/// SPEC-20261202-claim-check-eval AC-2 (REQ-4): ordinary lines — preparation scripts, read
+/// commands, mentions in strings, other options named like the builtin, empty argument lists —
+/// stay neither commits nor pushes, before and after the change.
+#[test]
+fn ordinary_lines_with_joined_arguments_stay_quiet() {
+    for row in AC2_ROWS {
+        assert!(!is_commit_or_push(row), "{}", row.replace('\n', "\u{23ce}"));
+        assert!(!is_commit(row), "{}", row.replace('\n', "\u{23ce}"));
+    }
+}
+
+/// SPEC-20261202-claim-check-eval AC-3 (REQ-6): a script a second level deep (either order of
+/// the two wrappers), a variable or a command substitution result, and a second `--` are not
+/// read; the joined reading opens one script only.
+#[test]
+fn joined_arguments_are_read_one_script_deep() {
+    for row in AC3_ROWS {
+        assert!(!is_commit_or_push(row), "{}", row.replace('\n', "\u{23ce}"));
+        assert!(!is_commit(row), "{}", row.replace('\n', "\u{23ce}"));
+    }
 }
 
 #[test]
@@ -1652,6 +1749,116 @@ fn hook_binary_exits_2_on_a_lane_branch_without_a_token() {
     assert_eq!(refused.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("claim verify: uncertain"));
     assert_eq!(run("cargo test").status.code(), Some(0));
+}
+
+/// A `gh` stand-in that records every call in `stub-gh.log` and answers `STUB_JSON`, so a
+/// hook run can prove it refused before any GitHub read (SPEC-20261202-claim-check-eval).
+#[cfg(unix)]
+fn recording_gh_stub(root: &Path) -> (PathBuf, PathBuf) {
+    let stub = root.join("stub-gh");
+    let log = root.join("stub-gh.log");
+    common::write_executable(
+        &stub,
+        "#!/bin/sh\necho called >> \"$STUB_LOG\"\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' \"$STUB_JSON\"\n",
+    );
+    (stub, log)
+}
+
+/// One live member-written claim comment (id 100) the stand-in answers if it is called.
+#[cfg(unix)]
+fn live_claim_comments() -> String {
+    let lease = moai_cli::forge::policy::format_utc(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            + 3600,
+    );
+    json!([
+        {"id": 100, "user": {"login": "GoosLab"}, "author_association": "MEMBER",
+         "body": format!("moai-claim: session=agent-1-abc epoch=1 lease_until={lease}")}
+    ])
+    .to_string()
+}
+
+/// Runs the binary `claim-verify . --hook` over `command` in the lane repository, with the
+/// recording `gh` stand-in and a temporary HOME. The log is cleared before the run; returns
+/// the exit code, the stderr and whether the stand-in was called.
+#[cfg(unix)]
+fn run_claim_hook(
+    root: &Path,
+    home: &Path,
+    stub: &Path,
+    log: &Path,
+    command: &str,
+) -> (Option<i32>, String, bool) {
+    let _ = fs::remove_file(log);
+    let mut child = Command::new(crate::common::MOAI_BIN)
+        .args(["claim-verify", ".", "--hook"])
+        .current_dir(root)
+        .env("HOME", home)
+        .env("MOAI_FORGE_GH_BIN", stub)
+        .env("STUB_LOG", log)
+        .env("STUB_JSON", live_claim_comments())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed_stdin(&mut child, &hook_input(command, root));
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        log.exists(),
+    )
+}
+
+/// SPEC-20261202-claim-check-eval AC-4 (REQ-2): on a lane branch the binary refuses a
+/// tokenless commit or push joined from the builtin's arguments — exit 2, the uncertain
+/// refusal, before any GitHub read — and still lets a preparation script through.
+#[cfg(unix)]
+#[test]
+fn hook_binary_refuses_a_tokenless_commit_or_push_in_joined_arguments() {
+    let (_d, root) = lane_repo("issue/7-widget");
+    let home = tempfile::TempDir::new().unwrap();
+    let (stub, log) = recording_gh_stub(&root);
+    for command in [r#"eval "git commit -m work""#, "eval -- git push"] {
+        let (code, stderr, gh_called) = run_claim_hook(&root, home.path(), &stub, &log, command);
+        assert_eq!(code, Some(2), "{command}: {stderr}");
+        assert!(
+            stderr.contains("claim verify: uncertain"),
+            "{command}: {stderr}"
+        );
+        assert!(!gh_called, "{command}: the gh stand-in was called");
+    }
+    let (code, stderr, _) =
+        run_claim_hook(&root, home.path(), &stub, &log, r#"eval "$(ssh-agent -s)""#);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+/// SPEC-20261202-claim-check-eval AC-5 (REQ-5): a wrapped commit that carries the token after
+/// a bare push keeps the push's earlier refusal — exit 2, no GitHub read. Once the reading
+/// opens the builtin's arguments, this holds only while the check the hook already ran stays
+/// in place (D-2); a reading that replaces it turns this test red.
+#[cfg(unix)]
+#[test]
+fn hook_keeps_the_earlier_refusal_when_a_script_adds_a_commit() {
+    let (_d, root) = lane_repo("issue/7-widget");
+    let home = tempfile::TempDir::new().unwrap();
+    let (stub, log) = recording_gh_stub(&root);
+    let (code, stderr, gh_called) = run_claim_hook(
+        &root,
+        home.path(),
+        &stub,
+        &log,
+        r#"git push && eval "git commit -m 'x Moai-Claim: 7#100'""#,
+    );
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("claim verify: uncertain"), "{stderr}");
+    assert!(!gh_called, "the gh stand-in was called");
 }
 
 // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `mode_agent_workflow_names_claim_verify_before_writes` pinned the lane's claim-verify step, which left with the route.
