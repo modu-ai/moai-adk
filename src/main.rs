@@ -1266,7 +1266,16 @@ fn launch(
         (false, _) => settings.access,
     };
     let mut request = SessionRequest {
-        role: None,
+        // A resumed role session is that role's session (C-745 review F1): the flags fill the
+        // role, so the saved agent/leader row and the role notes key on it, never on the first
+        // input a resume clears.
+        role: if o.leader {
+            Some("leader".into())
+        } else if o.agent {
+            Some("agent".into())
+        } else {
+            None
+        },
         host: host.into(),
         name: o.name,
         model: o.model,

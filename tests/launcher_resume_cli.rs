@@ -272,3 +272,73 @@ fn a_resume_id_cannot_start_with_a_dash() {
         "the flag-shaped id is refused, not passed through: {text}"
     );
 }
+
+/// The saved models of the test HOME: the agent and leader rows of `claude`, each a supported
+/// id of the support table.
+fn write_saved_rows(home: &Path) {
+    let config = home.join(".moai/config");
+    fs::create_dir_all(&config).unwrap();
+    // `user_launcher` returns the value of the `launcher` key, so the models live under it.
+    fs::write(
+        config.join("launcher.yaml"),
+        r#"{"launcher":{"models":{"claude":{"agent":{"model":"claude-sonnet-5-5","effort":"high"},"leader":{"model":"claude-opus-5-5","effort":"max"}}}}}"#,
+    )
+    .unwrap();
+}
+
+/// A resumed `-a -r` reads the agent row of the saved models — the same model and effort a new
+/// `moai cc -a` takes (the review finding F1: it must not fall back to the roleless defaults).
+#[test]
+fn a_lane_resume_reads_the_agent_row_of_the_saved_models() {
+    let home = tempfile::TempDir::new().unwrap();
+    write_saved_rows(home.path());
+    let v = dry_run(
+        home.path(),
+        &[
+            "cc",
+            "-a",
+            "--name",
+            "agent-resume",
+            "-r",
+            "sess-123",
+            "--dry-run",
+        ],
+    );
+    let argv = argv_of(&v);
+    let model_at = argv.iter().position(|a| a == "--model").unwrap();
+    assert_eq!(argv[model_at + 1], "claude-sonnet-5-5", "{v}");
+    let effort_at = argv.iter().position(|a| a == "--effort").unwrap();
+    assert_eq!(argv[effort_at + 1], "high", "{v}");
+    assert!(
+        !v["notes"].to_string().contains("no role"),
+        "a resumed lane session is not reported as roleless: {v}"
+    );
+}
+
+/// A resumed `-l -r` reads the leader row the same way.
+#[test]
+fn a_leader_resume_reads_the_leader_row_of_the_saved_models() {
+    let home = tempfile::TempDir::new().unwrap();
+    write_saved_rows(home.path());
+    let v = dry_run(
+        home.path(),
+        &[
+            "cc",
+            "-l",
+            "--name",
+            "leader-test-resume",
+            "-r",
+            "sess-abc",
+            "--dry-run",
+        ],
+    );
+    let argv = argv_of(&v);
+    let model_at = argv.iter().position(|a| a == "--model").unwrap();
+    assert_eq!(argv[model_at + 1], "claude-opus-5-5", "{v}");
+    let effort_at = argv.iter().position(|a| a == "--effort").unwrap();
+    assert_eq!(argv[effort_at + 1], "max", "{v}");
+    assert!(
+        !argv.contains(&"claude-sonnet-5-5".to_string()),
+        "the leader row, not the agent row: {v}"
+    );
+}

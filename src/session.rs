@@ -970,8 +970,9 @@ fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'stati
         return Ok((r.clone(), Vec::new()));
     }
     // REQ-28: `-a` reads the agent row, like a role session; `-l` and a launch without a role
-    // flag read the flat entry as before.
-    let agent_flag = r.role.is_none() && r.first_input.as_deref() == Some(FIRST_INPUT_AGENT);
+    // flag read the flat entry as before. The launcher fills `role` from its flags (C-745), so
+    // this judgment keys on the role only — never on the first input, which a resume clears.
+    let agent_flag = r.role.as_deref() == Some("agent");
     let Some(role) = r.role.as_deref().or(agent_flag.then_some("agent")) else {
         return apply_flat_choice(r);
     };
