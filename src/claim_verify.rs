@@ -1088,23 +1088,45 @@ fn runs_git_at(command: &str, verbs: &[&str], depth: u8, open_builtin: bool) -> 
             return git_runs_verb(args, verbs);
         }
         // The claim reading opens `eval` and a `/eval`-suffixed name (SPEC-20261202-claim-check-eval
-        // D-1, D-3): the builtin takes `--` (zsh also `-`) as the end of its options, and one is
-        // dropped. `script_run_by` stays unchanged: the other guards keep their reading.
-        let builtin = name == "eval" || name.ends_with("/eval");
-        if builtin {
-            let mut args = args;
-            if matches!(args.first().map(String::as_str), Some("--" | "-")) {
-                args = &args[1..];
-            }
+        // D-1, D-3). `script_run_by` stays unchanged: the other guards keep their reading.
+        if name == "eval" || name.ends_with("/eval") {
             return open_builtin
                 && depth == 0
-                && script_run_by("eval", args)
+                && builtin_joined_script(name, args)
                     .is_some_and(|script| runs_git_at(&script, verbs, depth + 1, open_builtin));
         }
         depth == 0
             && SHELLS.contains(&name)
             && shell_script(args)
                 .is_some_and(|script| runs_git_at(script, verbs, depth + 1, open_builtin))
+    })
+}
+
+/// The script the builtin's arguments hold, joined with spaces after one leading `--` or `-`
+/// (SPEC-20261202-claim-check-eval D-1), when `name` names the builtin or a `/eval`-suffixed
+/// program; `script_run_by` itself stays unchanged (D-1).
+fn builtin_joined_script(name: &str, args: &[String]) -> Option<String> {
+    if name != "eval" && !name.ends_with("/eval") {
+        return None;
+    }
+    let mut args = args;
+    if matches!(args.first().map(String::as_str), Some("--" | "-")) {
+        args = &args[1..];
+    }
+    script_run_by("eval", args)
+}
+
+/// True when opening the builtin's arguments finds a `git <verb>` that the closed reading does
+/// not find — the line whose findings the two readings disagree on, so the hook runs its
+/// earlier check and this one (SPEC-20261202-claim-check-eval D-2). A line without a builtin
+/// segment is judged once.
+fn builtin_reading_adds_a_run(command: &str, verbs: &[&str]) -> bool {
+    shell_segments(command).iter().any(|words| {
+        let Some(i) = command_index(words) else {
+            return false;
+        };
+        builtin_joined_script(command_name(&words[i]), &words[i + 1..])
+            .is_some_and(|script| runs_git_at(&script, verbs, 1, true))
     })
 }
 
@@ -1384,13 +1406,24 @@ pub fn hook_cli<T: Transport, C: Clock>(
     if input["tool_name"] == json!("Bash") {
         for &reading in line_readings(command) {
             read_as(reading, || -> Result<()> {
-                for open in [false, true] {
-                    if with_open_builtin(open, || commits_or_pushes(command)) {
-                        let verdict = with_open_builtin(open, || {
-                            check_commit_or_push(project, &input, command, transport, clock)
-                        })?;
-                        passed.get_or_insert(verdict);
-                    }
+                // The earlier reading is checked wherever it finds a run; the open reading adds
+                // a check only where it finds a run the earlier one misses, so a line both
+                // readings agree on is judged once (SPEC-20261202-claim-check-eval D-2).
+                if with_open_builtin(false, || commits_or_pushes(command)) {
+                    let verdict = with_open_builtin(false, || {
+                        check_commit_or_push(project, &input, command, transport, clock)
+                    })?;
+                    passed.get_or_insert(verdict);
+                }
+                if with_open_builtin(true, || commits_or_pushes(command))
+                    && with_open_builtin(true, || {
+                        builtin_reading_adds_a_run(command, &["commit", "push"])
+                    })
+                {
+                    let verdict = with_open_builtin(true, || {
+                        check_commit_or_push(project, &input, command, transport, clock)
+                    })?;
+                    passed.get_or_insert(verdict);
                 }
                 Ok(())
             })?;
