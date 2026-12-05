@@ -40,7 +40,7 @@ host가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 �
 | 상태 폴더 | `.moai/`(새 프로젝트. 이전 RC로 시작한 프로젝트는 `.moai-cli/`를 그대로 씀), `~/.moai/`(사용자. Go 세대 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면 쓰기를 거절함) | `.moai/`, `~/.moai/` |
 | host 진입 | Claude Code `/moai <요청>`, Codex `$moai <요청>` | Claude Code의 `/moai` 명령 |
 
-두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 폴더를 쓸 수 있으므로, RC1은 그 폴더에 무엇이든 바꾸기 전에 안의 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 세대 모두 명령 이름이 `moai`이므로 `moai --version`으로 구별합니다(릴리스 후보는 줄 끝에 `(rust)`가 붙습니다). 이름을 바꾸기 전의 빌드는 `moai-cli`라는 파일도 설치했습니다. 릴리스 후보는 `moai`만 설치하며, 설치나 업데이트는 이미 있는 `moai-cli`는 그대로 둡니다.
+두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 폴더를 쓸 수 있으므로, RC1은 그 폴더에 무엇이든 바꾸기 전에 안의 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 세대 모두 명령 이름이 `moai`이므로 `moai --version`으로 구별합니다(릴리스 후보는 줄 끝에 `(rust)`가 붙고, 이 세대는 첫 줄에 HeadVer 빌드 버전을 표시합니다. 예: `moai 4.2649.0-dev (rust)`). 이름을 바꾸기 전의 빌드는 `moai-cli`라는 파일도 설치했습니다. 릴리스 후보는 `moai`만 설치하며, 설치나 업데이트는 이미 있는 `moai-cli`는 그대로 둡니다.
 
 **RC1 목표 범위**는 Apple silicon macOS(`aarch64-apple-darwin`)에서 쓰는 Claude Code와 Codex입니다. 이것은 목표이지 지원 보증이 아닙니다. host가 skill을 읽는 종단 간 시험은 아직 돌리지 않았습니다. Linux, Intel macOS, Windows는 RC1 범위 밖입니다(일부는 CI에서 빌드와 시험만 합니다). 조합별 측정 상태는 프로젝트의 내부 문서에 있습니다.
 

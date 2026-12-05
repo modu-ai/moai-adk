@@ -690,10 +690,30 @@ fn select_pick_in(
     let mut scans = Scans::None;
     let rust_names: BTreeSet<&str> = tests.iter().map(|t| t.name.as_str()).collect();
     for path in changed {
-        if path.starts_with("skills/") || path.starts_with("docs/") {
-            for t in tests.iter().filter(|t| t.text.contains(path.as_str())) {
-                rust.insert(t.name.clone());
-            }
+        // The tests whose source names a changed path by name: the skills and docs rule of the
+        // precise-selection SPEC (REQ-6) generalized to every tracked path (C-743 note 12753),
+        // so a README change reaches the tests that read README.md again and a missed text pin
+        // cannot land a red tip. A line that carries the declaration marker is the declaration
+        // rule's territory alone (SPEC-20261126 REQ-10): a look-alike line such as a commented
+        // out or quoted declaration is not a declaration, so the text match must not pick it
+        // either — lines without the marker are the text match's own.
+        for t in tests.iter().filter(|t| {
+            t.text
+                .lines()
+                .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+        }) {
+            rust.insert(t.name.clone());
+        }
+        // The home-write scan re-classifies every HOME root use in src, so a changed src Rust
+        // file can add or change a HOME use and must be re-scanned before landing (C-743 note
+        // 12788, the red tip of the auto-update landing). The full pick is untouched: the
+        // leader's batch check already runs everything.
+        if pick != Pick::Full
+            && path.starts_with("src/")
+            && path.ends_with(".rs")
+            && rust_names.contains("home_write_scan")
+        {
+            rust.insert("home_write_scan".to_string());
         }
         // SPEC-20261126-affected-card-readers REQ-1 to REQ-3: the tests that read a changed
         // module join the full set and the lane set.
@@ -1102,7 +1122,8 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a s
 /// Pick the test targets one card's change reaches (SPEC-20261124-card-select-batch-land REQ-1 to
 /// REQ-3, SPEC-20261125-check-affected-card-areas): the tests the range changes or adds, the tests
 /// whose source names a changed module or whose name carries its word, the targets of each scan a
-/// changed path touches, and the tests that name a changed `skills/` or `docs/` path. A source path
+/// changed path touches, and the tests that name a changed path by name, whatever it is (every
+/// tracked path — C-743 note 12753). A source path
 /// that no name word narrows (a `mod.rs`, a word that more than [`COMMON_WORD_CAP`] targets
 /// carry, a path that reaches no test) takes the carrying targets of its table area, or the whole
 /// area, never the full set; the library's unit tests narrow to the changed modules. A wide path
@@ -1319,6 +1340,34 @@ pub fn select_card_with_registry(
         reason,
         paths: wide_paths.iter().map(|(_, p)| p.clone()).collect(),
     });
+    // The tests whose source names any changed path by name join the card set too: the same
+    // rule the lane and the full set apply to every tracked path (C-743 note 12753), added the
+    // way the binary rules are, never replacing a pick. Like there, a line that carries the
+    // when-changed declaration marker is the declaration rule's territory alone, so the text
+    // match reads only lines without the marker.
+    for path in changed {
+        rust.extend(
+            tests
+                .iter()
+                .filter(|t| {
+                    t.text
+                        .lines()
+                        .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+                })
+                .map(|t| t.name.clone()),
+        );
+    }
+    // The home-write scan re-classifies every HOME root use in src, so a changed src Rust file
+    // can add or change a HOME use and must be re-scanned before landing (C-743 note 12788, the
+    // red tip of the auto-update landing). Added the way the name rule above is, never replacing
+    // a pick; the full set a wide card upgrades to runs everything already.
+    if tests.iter().any(|t| t.name == "home_write_scan")
+        && changed
+            .iter()
+            .any(|p| p.starts_with("src/") && p.ends_with(".rs"))
+    {
+        rust.insert("home_write_scan".to_string());
+    }
     // The tests that drive the built binary join whatever the rules above decided
     // (SPEC-20261126-affected-binary-tests REQ-5).
     rust.extend(binary_rules(changed, tests));
@@ -3580,7 +3629,43 @@ pub fn run_with(
     opts: &RunOptions,
     keep_going: bool,
 ) -> Result<serde_json::Value> {
+    // SPEC-20261204-check-affected-defaults REQ-5: the wide set is the registered leader's one
+    // batch check. In a clone whose registry shows lanes and no live leader, the bare command
+    // is refused with the way out named; `--card`, `--lane` and `--list` stay open, and the
+    // batch's wide check runs through [`run_timed`], not here.
+    if opts.pick == Pick::Full && wide_set_refused(dir) {
+        return Err(
+            "check affected refused: the wide set is the registered leader session's one batch check; run this change with `--card`, or preview a set with `--list`"
+                .to_string(),
+        );
+    }
     run_measured(dir, range, opts, keep_going, &mut Times::default())
+}
+
+/// REQ-5: whether the wide set is refused here. The session registry of the clone is where a
+/// lane world is visible, and it answers by lease the way `session-register --lane-check`
+/// does: a live entry of mode `leader` lets the wide set through (the coordination window's
+/// lease runs), a live entry of a lane without a live leader is the multi-session world whose
+/// wide set belongs to the leader alone, and no live entry at all — a solo checkout, or the
+/// command's own fixtures — keeps the wide set as it was. A registry that cannot be read is
+/// no proof of a lane world and refuses nothing.
+///
+/// @cc:careful the allow side never asks the caller to prove it is the leader window: a live
+/// leader entry is read as "the leader is here", so a lane can run the wide set while the
+/// leader's lease still runs. Narrowing that means matching the caller's own host session id
+/// (`session-current`) against the entry, which the S1 fixtures do not pin.
+fn wide_set_refused(dir: &Path) -> bool {
+    let Ok(entries) = crate::lane_registry::session_entries(dir) else {
+        return false;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let any_live = entries.iter().any(|e| e.lease_until > now);
+    let leader_live = entries
+        .iter()
+        .any(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now);
+    any_live && !leader_live
 }
 
 /// [`run_with`] without `--keep-going`, with what the run measured.
@@ -3588,6 +3673,294 @@ pub fn run_timed(dir: &Path, range: &str, opts: &RunOptions) -> Result<(serde_js
     let mut times = Times::default();
     let answer = run_measured(dir, range, opts, false, &mut times)?;
     Ok((answer, times))
+}
+
+/// What a run does about the reuse records (SPEC-20261204-check-affected-defaults REQ-3, REQ-4).
+enum Reuse {
+    /// `--full`: no record is read and none is written; the wide batch check always runs and
+    /// its evidence stays its own.
+    Off,
+    /// This run holds the inputs' lock, or gave it up after the bounded wait. On a PASS its
+    /// record is written and the lock is let go; a FAIL or a cancellation records nothing.
+    Run(ReuseRun),
+    /// Passed records of the same inputs were found, but which of them this run may cite is
+    /// not decided yet: a record stands for one runner's result (REQ-3 counts the runner
+    /// among the inputs), and this run learns its own runner from the probe under the held
+    /// slot, which starts no cargo on a refused or a stopped run. The probe happens just
+    /// before the first heavy step; until then this run runs only the cheap steps and holds
+    /// the lock, so a second run of the same inputs still waits instead of racing.
+    Candidate {
+        run: ReuseRun,
+        candidates: Vec<serde_json::Value>,
+        waited: u64,
+    },
+}
+
+/// What [`Reuse::Run`] and [`Reuse::Candidate`] carry: the lock file of the inputs (`None`
+/// when the bounded wait expired or the lock could not be taken), and the inputs themselves,
+/// so the record written at the end names what it stands for. `runner` is this run's runner
+/// word once the probe named it, empty before: the record file name carries it, so a record
+/// of nextest and a record of `cargo test` are different inputs that never reuse each other.
+struct ReuseRun {
+    lock: Option<std::fs::File>,
+    key: String,
+    tree: String,
+    fingerprint: String,
+    runner: String,
+}
+
+/// The folder of the reuse records, beside the build outputs of the tree a record describes.
+fn reuse_folder(target: &Path) -> std::path::PathBuf {
+    target.join("check-affected-reuse")
+}
+
+/// The toolchain fingerprint of a run (REQ-3): the compiler version `rustc -vV` reports (the
+/// same toolchain identity `cargo -vV` wraps, spelled through rustc so no cargo starts on the
+/// paths that must start none — the exit-code contract of the exit-code tests), and the
+/// build-number variables as the caller holds them (a check step strips them, so a differently
+/// numbered caller can never reuse another's result). The test runner (nextest or cargo test)
+/// is how the same toolchain runs the same tests, not an input of them: it is probed only
+/// under the held slot just before the first heavy step, so the fingerprint asks it nothing
+/// and starts no cargo here. A piece that cannot be read is named, never guessed.
+fn toolchain_fingerprint(dir: &Path) -> String {
+    let mut probe = Command::new("rustc");
+    unnumbered(&mut probe);
+    let version = probe
+        .args(["-vV"])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|_| "unavailable".to_string());
+    let numbered = |key: &str| std::env::var(key).unwrap_or_else(|_| "unset".to_string());
+    format!(
+        "rustc_version={version} {}={} {}={}",
+        crate::local_build::ENV,
+        numbered(crate::local_build::ENV),
+        crate::local_build::CI_ENV,
+        numbered(crate::local_build::CI_ENV),
+    )
+}
+
+/// The inputs a reuse record stands for (REQ-3): the base, the head tree, the selection and
+/// the toolchain fingerprint, hashed to one name. Two runs of the same name checked the same
+/// tree with the same selection and the same tools. The runner is deliberately not hashed:
+/// asking for it would start the probe on the paths that must start no cargo, so the record
+/// file name carries it instead and the probe under the held slot compares it (see
+/// [`Reuse::Candidate`]). The tree SHA and the fingerprint come back beside the name, so the
+/// record written at the end can cite them.
+fn reuse_inputs(
+    dir: &Path,
+    base: &str,
+    head: &str,
+    sel: &Selection,
+    pick: Pick,
+) -> Result<(String, String, String)> {
+    let tree = git(dir, &["rev-parse", &format!("{head}^{{tree}}")])?
+        .trim()
+        .to_string();
+    let fingerprint = toolchain_fingerprint(dir);
+    let joined = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(" ");
+    let text = format!(
+        "check-affected-reuse v1\nbase {base}\ntree {tree}\npick {}\ntargets {}\nscans {}\nunits {}\nwhole {}\nlib_tests {}\nareas {}\ntoolchain {fingerprint}\n",
+        pick.word(),
+        joined(&sel.rust),
+        sel.scans.word(),
+        sel.units.join(" "),
+        joined(&sel.whole),
+        joined(&sel.lib_tests),
+        sel.areas
+            .iter()
+            .map(|(k, v)| format!("{k}:{v}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    use sha2::{Digest, Sha256};
+    let mut d = Sha256::new();
+    d.update(text.as_bytes());
+    let hex = d
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    Ok((hex[..32].to_string(), tree, fingerprint))
+}
+
+/// How long a run of inputs waits for another run of the same inputs to finish (REQ-4); the
+/// bound is real, and a run that waited past it proceeds as today, with no reuse read.
+const REUSE_WAIT_ENV: &str = "MOAI_CHECK_REUSE_WAIT_SECS";
+const REUSE_WAIT_DEFAULT: u64 = 600;
+const REUSE_WAIT_POLL_MS: u64 = 200;
+
+/// Decide what this run does about the reuse records: passed records of the same inputs are
+/// collected ([`Reuse::Candidate`]); otherwise this run takes the inputs' lock — a second run
+/// of the same inputs waits (bounded, [`REUSE_WAIT_ENV`]) and then reuses — and, if every step
+/// passes, writes its own record before letting the lock go, so exactly one check of the same
+/// inputs runs. Which candidate record this run may cite is decided later, under the held
+/// slot ([`Reuse::Candidate`]). A run that cannot read or write what it needs proceeds as
+/// today, with no reuse; it never fails because of the records.
+fn reuse_prepare(
+    dir: &Path,
+    target: &Path,
+    base: &str,
+    head: &str,
+    sel: &Selection,
+    pick: Pick,
+) -> Reuse {
+    let plain = ReuseRun {
+        lock: None,
+        key: String::new(),
+        tree: String::new(),
+        fingerprint: String::new(),
+        runner: String::new(),
+    };
+    let Ok((key, tree, fingerprint)) = reuse_inputs(dir, base, head, sel, pick) else {
+        return Reuse::Run(plain);
+    };
+    let folder = reuse_folder(target);
+    if std::fs::create_dir_all(&folder).is_err() {
+        return Reuse::Run(ReuseRun {
+            lock: None,
+            key,
+            tree,
+            fingerprint,
+            runner: String::new(),
+        });
+    }
+    let lock_path = folder.join(format!("{key}.lock"));
+    let started = std::time::Instant::now();
+    let mut waited_from: Option<std::time::Instant> = None;
+    let lock = loop {
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path);
+        let Ok(file) = opened else {
+            return Reuse::Run(ReuseRun {
+                lock: None,
+                key,
+                tree,
+                fingerprint,
+                runner: String::new(),
+            });
+        };
+        match file.try_lock() {
+            Ok(()) => break Some(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if waited_from.is_none() {
+                    waited_from = Some(std::time::Instant::now());
+                }
+            }
+            Err(std::fs::TryLockError::Error(_)) => {
+                return Reuse::Run(ReuseRun {
+                    lock: None,
+                    key,
+                    tree,
+                    fingerprint,
+                    runner: String::new(),
+                });
+            }
+        }
+        let bound = std::env::var(REUSE_WAIT_ENV)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(REUSE_WAIT_DEFAULT);
+        if started.elapsed() >= std::time::Duration::from_secs(bound) {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(REUSE_WAIT_POLL_MS));
+    };
+    match lock {
+        Some(file) => {
+            let candidates = reuse_candidates(&folder, &key);
+            if candidates.is_empty() {
+                Reuse::Run(ReuseRun {
+                    lock: Some(file),
+                    key,
+                    tree,
+                    fingerprint,
+                    runner: String::new(),
+                })
+            } else {
+                let waited = waited_from.map_or(0, |at| at.elapsed().as_secs());
+                Reuse::Candidate {
+                    run: ReuseRun {
+                        lock: Some(file),
+                        key,
+                        tree,
+                        fingerprint,
+                        runner: String::new(),
+                    },
+                    candidates,
+                    waited,
+                }
+            }
+        }
+        None => Reuse::Run(ReuseRun {
+            lock: None,
+            key,
+            tree,
+            fingerprint,
+            runner: String::new(),
+        }),
+    }
+}
+
+/// The passed records written for the same inputs, under every runner that wrote one. The
+/// record file name is `<key>-<runner>.json` (`<key>.json` for a run with no heavy step, so
+/// no runner either); the runner of a record is read from its own `runner` field, never from
+/// the file name.
+fn reuse_candidates(folder: &Path, key: &str) -> Vec<serde_json::Value> {
+    let Ok(dir) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let wanted = format!("{key}-");
+        let plain = format!("{key}.json");
+        if name != plain && (!name.starts_with(&wanted) || !name.ends_with(".json")) {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(entry.path()) {
+            if let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                found.push(record);
+            }
+        }
+    }
+    found
+}
+
+/// Writes `record` at `<folder>/<key>-<runner>.json` (`<key>.json` when `runner` is empty: a
+/// run with no heavy step has no runner), a temp name first and one rename, so the run that
+/// takes the lock next reads a whole record or none. Called with the inputs' lock held.
+fn write_reuse_record(folder: &Path, key: &str, runner: &str, record: &serde_json::Value) {
+    if key.is_empty() {
+        return;
+    }
+    let name = if runner.is_empty() {
+        format!("{key}.json")
+    } else {
+        format!("{key}-{runner}.json")
+    };
+    let path = folder.join(name);
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(format!(".tmp-{}", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    let written =
+        std::fs::write(&tmp, format!("{record}\n")).and_then(|()| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        eprintln!(
+            "check affected: the reuse record at {} was not written: {e}",
+            path.display()
+        );
+    }
 }
 
 fn run_measured(
@@ -3684,15 +4057,98 @@ fn run_measured(
     })?;
     let mut results: Vec<(String, i32)> = Vec::new();
     let mut records = Vec::new();
-    // The cheap steps are the ones planned before the first heavy step. They all run; after that
-    // no step starts once one has failed, unless `keep_going` (SPEC-20261125-check-affected-exit-code).
-    let cheap = planned.iter().take_while(|s| !s.heavy).count();
     let mut stopped_at: Option<String> = None;
     let mut skipped: Vec<String> = Vec::new();
-    let mut tried = false;
     let mut held: Option<(crate::heavy_slot::Held, usize)> = None;
     let mut refused: Option<i32> = None;
     let mut runner: Option<Runner> = None;
+    // The slot is asked before any cargo-starting work: the runner probe and the reuse
+    // fingerprint both start a tool, and a run whose slot is refused must start no cargo but the
+    // cheap `fmt` (REQ-7). A plan with no heavy step asks for no slot and reads the reuse
+    // records as before.
+    if planned.iter().any(|s| s.heavy) {
+        let asked = std::time::Instant::now();
+        match hold_slot(opts, &out, dir) {
+            Ok(h) => {
+                if !h.0.inherited() {
+                    times.slot_wait_sec = Some(asked.elapsed().as_secs());
+                }
+                held = Some(h);
+            }
+            Err(code) => refused = Some(code),
+        }
+    }
+    // SPEC-20261204-check-affected-defaults REQ-3, REQ-4: a passed check of the same inputs is
+    // reused without a rerun, and a second run of the same inputs waits for the first instead
+    // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC), and a
+    // refused slot reads and writes none: the run verifies nothing, so a record of it would
+    // stand for nothing, and the read would start the runner probe the refusal forbids.
+    let mut reuse = if opts.full || refused.is_some() {
+        Reuse::Off
+    } else {
+        reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
+    };
+    // The answer of a reused record. The candidate records are cited only after this run knows
+    // its own runner (below, at the probe): a record stands for one runner's result (REQ-3),
+    // and a record of another runner is a different input. A record with no runner at all is
+    // the run of a project with no heavy step, and only such a run may cite it.
+    let reuse_answer = |record: &serde_json::Value, waited: u64| {
+        let mut line = format!(
+            "{} reused_of={}",
+            record["summary"].as_str().unwrap_or_default(),
+            record["out"].as_str().unwrap_or_default()
+        );
+        if waited > 0 {
+            line.push_str(&format!(" reuse_wait={waited}"));
+        }
+        // The receipt the caller writes from the answer needs the folder even when the reused
+        // run names another `--out` of its own. The slot taken above is let go with the guard.
+        let _ = std::fs::create_dir_all(&out);
+        let mut answer = serde_json::json!({
+            "action": "affected",
+            "mode": "run",
+            "selection": pick.word(),
+            "range_note": range_note(&facts, opts.integration_ref.as_deref()),
+            "base_given": base_given,
+            "summary": line,
+            "result": Verdict::Pass.word(),
+            "stopped_at": serde_json::Value::Null,
+            "skipped": [],
+            "runner": serde_json::Value::Null,
+            "refresh": {"touched": refresh.touched, "skipped": refresh.skipped},
+            "steps": [],
+            "test_tmpdir": tmp::not_run(),
+            "out": out.to_string_lossy(),
+            "writes": true,
+        });
+        card_fields(&chosen, &mut answer);
+        answer["flaky"] = serde_json::json!([]);
+        answer["rerun_of"] = serde_json::Value::Null;
+        answer["reused_of"] = record["out"].clone();
+        answer
+    };
+    if let Reuse::Candidate {
+        run,
+        candidates,
+        waited,
+    } = &reuse
+    {
+        if run.runner.is_empty() {
+            if let Some(record) = candidates.iter().find(|r| r["runner"].as_str().is_none()) {
+                return Ok(reuse_answer(record, *waited));
+            }
+        }
+    }
+    // The runner is probed only just before the first heavy step runs, in the loop below: the
+    // probe is itself a cargo start, so a refused slot starts no cargo at all (REQ-7), and a
+    // cheap step that failed first leaves nothing heavy behind it, the probe included (the
+    // exit-code contract of a stopped run). Until then the plan above kept nextest's shape;
+    // the labels, the step count and the cheap/heavy split do not depend on the runner, so
+    // the loop index stays valid across the replan.
+    let mut probed = false;
+    // The cheap steps are the ones planned before the first heavy step. They all run; after that
+    // no step starts once one has failed, unless `keep_going` (SPEC-20261125-check-affected-exit-code).
+    let cheap = planned.iter().take_while(|s| !s.heavy).count();
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
     let mut windows_not_run = false;
@@ -3705,26 +4161,52 @@ fn run_measured(
                 break;
             }
         }
-        if planned[i].heavy && !tried {
-            tried = true;
-            let asked = std::time::Instant::now();
-            match hold_slot(opts, &out, dir) {
-                Ok(h) => {
-                    if !h.0.inherited() {
-                        times.slot_wait_sec = Some(asked.elapsed().as_secs());
+        // The runner probe and the replan happen only under a held slot, just before the first
+        // heavy step runs: a refused slot never reaches here (`held` is empty), and a stopped
+        // run breaks above before it (see the `probed` note above).
+        if planned[i].heavy && !probed && held.is_some() {
+            probed = true;
+            let r = runner_in(dir);
+            planned = tuned(plan(
+                &in_process,
+                plan_steps(&facts, &sel, &range3, r, cap_for(r)),
+            ));
+            if let Some(theirs) = caller_threads(r, env) {
+                shown = theirs;
+            }
+            runner = rust.then_some(r);
+            // The candidate records of the same inputs are cited only by a record of this
+            // runner: another runner is a different input (REQ-3), so the run keeps the lock
+            // and writes its own record under its runner at the end. A run with no candidates
+            // carries its runner word on from here.
+            let word = runner
+                .as_ref()
+                .map(|x| x.word().to_string())
+                .unwrap_or_default();
+            match reuse {
+                Reuse::Candidate {
+                    run,
+                    candidates,
+                    waited,
+                } => {
+                    let hit = candidates
+                        .iter()
+                        .find(|rec| rec["runner"].as_str() == Some(word.as_str()));
+                    if let Some(record) = hit {
+                        return Ok(reuse_answer(record, waited));
                     }
-                    let r = runner_in(dir);
-                    planned = tuned(plan(
-                        &in_process,
-                        plan_steps(&facts, &sel, &range3, r, cap_for(r)),
-                    ));
-                    if let Some(theirs) = caller_threads(r, env) {
-                        shown = theirs;
-                    }
-                    runner = rust.then_some(r);
-                    held = Some(h);
+                    reuse = Reuse::Run(ReuseRun {
+                        lock: run.lock,
+                        key: run.key,
+                        tree: run.tree,
+                        fingerprint: run.fingerprint,
+                        runner: word,
+                    });
                 }
-                Err(code) => refused = Some(code),
+                Reuse::Run(ref mut run) => {
+                    run.runner = word;
+                }
+                Reuse::Off => {}
             }
         }
         // Every step after the first heavy one is heavy, so the slot is let go once the loop
@@ -3886,6 +4368,43 @@ fn run_measured(
         extra.push("names=unreadable".to_string());
     }
     let line = crate::check_flaky::with_words(&line, &extra);
+    // A run with no heavy step never probed a runner: the runner-less records it may cite were
+    // checked before the loop, so any candidate left here stays unused, and this run keeps its
+    // lock to write its own record, with no runner in the name.
+    if let Reuse::Candidate { run, .. } = reuse {
+        reuse = Reuse::Run(run);
+    }
+    // SPEC-20261204-check-affected-defaults REQ-3: only a passed run is recorded for reuse —
+    // a failed, cancelled or `not_run` run records nothing, so nothing that did not pass is
+    // ever reused. The record is written while the inputs' lock is still held.
+    if let Reuse::Run(run) = &reuse {
+        if verdict == Verdict::Pass && run.lock.is_some() && !run.key.is_empty() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let record = serde_json::json!({
+                "key": run.key,
+                "pick": pick.word(),
+                "base": facts.base,
+                "head": facts.head,
+                "tree": run.tree,
+                "targets": sel.rust,
+                "scans": sel.scans.word(),
+                "toolchain": run.fingerprint,
+                "runner": if run.runner.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::String(run.runner.clone())
+                },
+                "summary": line,
+                "out": out.to_string_lossy(),
+                "result": "PASS",
+                "recorded_at": now,
+            });
+            write_reuse_record(&reuse_folder(&target), &run.key, &run.runner, &record);
+        }
+    }
     let mut answer = serde_json::json!({
         "action": "affected",
         "mode": "run",

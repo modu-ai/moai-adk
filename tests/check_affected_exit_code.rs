@@ -379,6 +379,17 @@ fn short(sha: &str) -> &str {
     &sha[..12]
 }
 
+/// Removes the reuse records of a fixture repository, so the next run is a real run whose
+/// summary line carries the shapes these tests assert (the reuse itself is proven by the
+/// dedicated tests of the defaults SPEC). A folder that is already gone stays gone.
+fn clear_reuse(repo: &Repo) {
+    match fs::remove_dir_all(repo.root().join("target").join("check-affected-reuse")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("cannot clear the reuse records: {e}"),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // AC-1 (REQ-1, REQ-2): the exit code follows the result word.
 
@@ -569,6 +580,7 @@ fn ac2_a_run_without_a_failure_skips_nothing() {
 #[test]
 fn ac2_a_refused_slot_still_gives_its_code_to_every_heavy_step() {
     let repo = Repo::rust();
+    clear_reuse(&repo);
     let run = Run::with(0, "");
     let o = run.exec(&repo, &[]);
     let line = o.line();
@@ -619,6 +631,7 @@ fn ac3_a_base_ahead_of_the_lane_is_replaced_by_the_fork_point() {
         "the fixture's fork point"
     );
     for extra in [&["--card"][..], &[][..]] {
+        clear_reuse(&repo);
         let o = Run::new().exec(&repo, extra);
         let line = o.line();
         assert_eq!(o.answer()["result"], "PASS", "{extra:?}: {line}");
@@ -679,6 +692,7 @@ fn ac3_an_ancestor_base_writes_the_line_as_before() {
             o.answer()
         );
     }
+    clear_reuse(&repo);
     let o = Run::new().exec(&repo, &[]);
     assert_eq!(
         keys(o.line()),

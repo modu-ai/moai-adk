@@ -107,6 +107,10 @@ pub fn asked() -> Asked {
 enum W {
     Installed,
     Package,
+    /// The state folder's execution link names a version folder; when it is not the running
+    /// build, that side is named as the link, not as the installed one
+    /// (SPEC-20261202-update-install-inspect-output REQ-1).
+    Link,
     NotInstalled,
     ProjectWord,
     Checking,
@@ -115,6 +119,10 @@ enum W {
     Skills,
     Agents,
     Routing,
+    /// The preview counts line's labels: what each number counts
+    /// (SPEC-20261202-update-install-inspect-output REQ-6).
+    Checked,
+    Folders,
     Style,
     BinNames,
     Hooks,
@@ -238,6 +246,13 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "package"
             }
         }
+        Link => {
+            if ko {
+                "링크"
+            } else {
+                "link"
+            }
+        }
         NotInstalled => {
             if ko {
                 "없음"
@@ -292,6 +307,20 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "라우팅"
             } else {
                 "routing"
+            }
+        }
+        Checked => {
+            if ko {
+                "검사"
+            } else {
+                "checked"
+            }
+        }
+        Folders => {
+            if ko {
+                "폴더"
+            } else {
+                "folders"
             }
         }
         Style => {
@@ -781,9 +810,9 @@ fn w(lang: Lang, word: W) -> &'static str {
         }
         SwitchHeld => {
             if ko {
-                "기다려요 — 옆의 moai-cli 가 Rust 빌드인지 보이지 않아요"
+                "기다려요 — 이 빌드가 상태 폴더의 versions/<v>/bin/ 안에 없어요. 그쪽에 설치하고 미리보기를 다시 하세요"
             } else {
-                "waits — the launcher moai-cli beside it is not shown to be the Rust build"
+                "waits — this build is not inside the state folder's versions/<v>/bin/, so no launcher link can be made; install it there, then preview again"
             }
         }
         SwitchNext => {
@@ -911,18 +940,19 @@ struct Row {
 }
 
 /// The row label and reason of one `skipped` entry. The label is the part and the host, on the
-/// preview and the apply screens alike; the reason is printed as the command gave it.
-fn skipped_row(lang: Lang, s: &Value) -> (String, String) {
+/// preview and the apply screens alike; the reason keeps the command's text, with the HOME
+/// prefix folded for the screen (SPEC-20261202-update-install-inspect-output REQ-4).
+fn skipped_row(lang: Lang, s: &Value, home: &str) -> (String, String) {
     let part = s["part"].as_str().unwrap_or("");
     let host = s["host"].as_str().unwrap_or("");
     let label = format!("{part} {host}").trim().to_string();
-    let reason = s["reason"].as_str().unwrap_or("");
+    let reason = fold_home(home, s["reason"].as_str().unwrap_or(""));
     (label, format!("{}: {reason}", w(lang, W::Skipped)))
 }
 
 /// One row of the `notices` list (SPEC-20261122-output-style-install-checks): something to
 /// know that is no skipped write, with its own word and a warning mark.
-fn notice_rows(lang: Lang, v: &Value) -> Vec<Row> {
+fn notice_rows(lang: Lang, v: &Value, home: &str) -> Vec<Row> {
     v["notices"]
         .as_array()
         .into_iter()
@@ -943,7 +973,7 @@ fn notice_rows(lang: Lang, v: &Value) -> Vec<Row> {
                 format!(
                     "{}: {}",
                     w(lang, W::Notice),
-                    n["reason"].as_str().unwrap_or("")
+                    fold_home(home, n["reason"].as_str().unwrap_or(""))
                 ),
             )
         })
@@ -1037,12 +1067,12 @@ fn style_key_rows(lang: Lang, targets: &[Value]) -> Vec<Row> {
     rows
 }
 
-fn blocked_row(lang: Lang, label: String, reason: &Value) -> Row {
+fn blocked_row(lang: Lang, label: String, reason: &Value, home: &str) -> Row {
     let reason = reason.as_str().unwrap_or("");
     row(
         Mark::Error,
         label,
-        format!("{}: {}", w(lang, W::Blocked), reason),
+        format!("{}: {}", w(lang, W::Blocked), fold_home(home, reason)),
     )
 }
 
@@ -1058,12 +1088,12 @@ fn extra_label(lang: Lang, p: &Value) -> String {
 }
 
 /// One preview row per skill folder beside the moai skill, like the moai skill's row.
-fn extra_preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
+fn extra_preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     for p in v["extra_skills"]["parts"].as_array().into_iter().flatten() {
         let label = extra_label(lang, p);
         if p["preflight"].as_str() != Some("ok") {
-            rows.push(blocked_row(lang, label, &p["blocked_reason"]));
+            rows.push(blocked_row(lang, label, &p["blocked_reason"], home));
             continue;
         }
         let (m, text) = tally_text(lang, tally(p["files"].as_array().map_or(&[], |a| a)));
@@ -1077,7 +1107,7 @@ fn extra_preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
 
 /// The applied rows of the skill folders beside the moai skill, the files they wrote and whether
 /// one did not land.
-fn extra_applied_rows(v: &Value, lang: Lang) -> (Vec<Row>, usize, bool) {
+fn extra_applied_rows(v: &Value, lang: Lang, home: &str) -> (Vec<Row>, usize, bool) {
     let r = &v["extra_skills_result"];
     let (mut rows, mut total, mut bad) = (Vec::new(), 0usize, false);
     if r.is_null() {
@@ -1128,7 +1158,7 @@ fn extra_applied_rows(v: &Value, lang: Lang) -> (Vec<Row>, usize, bool) {
                             .find_map(|f| f["error"].as_str().map(str::to_string))
                     })
                     .unwrap_or_default();
-                rows.push(blocked_row(lang, label, &Value::String(reason)));
+                rows.push(blocked_row(lang, label, &Value::String(reason), home));
             }
         }
     }
@@ -1154,7 +1184,7 @@ fn conflict_next_text(lang: Lang, host: &Value, digest: &str) -> String {
 }
 
 /// The `검사` rows of a preview, one per layer (skills per host).
-fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
+fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     for h in v["plan"]["hosts"].as_array().into_iter().flatten() {
         let label = format!(
@@ -1163,7 +1193,7 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
             h["host"].as_str().unwrap_or("")
         );
         if h["preflight"].as_str() != Some("ok") {
-            rows.push(blocked_row(lang, label, &h["blocked_reason"]));
+            rows.push(blocked_row(lang, label, &h["blocked_reason"], home));
             continue;
         }
         let (m, text) = tally_text(lang, tally(h["files"].as_array().map_or(&[], |a| a)));
@@ -1184,7 +1214,7 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
         }
     }
     // SPEC-20261122-html-report-install: each skill folder beside the moai skill, its own row.
-    rows.extend(extra_preview_rows(v, lang));
+    rows.extend(extra_preview_rows(v, lang, home));
     // Agents: one row over the hosts.
     let hosts: Vec<&Value> = v["agents"]["hosts"]
         .as_array()
@@ -1301,7 +1331,7 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
             parts.push(format!(
                 "{file} {}: {}",
                 w(lang, W::Blocked),
-                h["blocked_reason"].as_str().unwrap_or("")
+                fold_home(home, h["blocked_reason"].as_str().unwrap_or(""))
             ));
             continue;
         }
@@ -1336,20 +1366,22 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
                 .as_str()
                 .filter(|d| !d.trim().is_empty())
                 .unwrap_or_else(|| w(lang, W::NoCopyHere));
-            parts.push(format!("{file} {word}: {reason}"));
+            parts.push(format!("{file} {word}: {}", fold_home(home, reason)));
         } else if folded {
             // Shown on the default entry.
         } else if noted[idx] {
             parts.push(format!("{file} {word} {}", w(lang, W::LinkedNote)));
         } else if action == "conflict" {
-            // REQ-4: the row names the conflicting file's path and the next action that
-            // resolves it, not only the mark word.
+            // One part per real file: the row names the conflicting file's home-folded path
+            // (SPEC-20261202-update-install-inspect-output REQ-3, REQ-4) and the next action
+            // that resolves it (SPEC-20261203-update-screen-cleanup D-5), not only the mark.
             let path = h["section"]["path"]
                 .as_str()
                 .filter(|p| !p.is_empty())
                 .unwrap_or(file.as_str());
             parts.push(format!(
-                "{path} {word}: {}",
+                "{} {word}: {}",
+                fold_home(home, path),
                 conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""))
             ));
         } else {
@@ -1388,7 +1420,7 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
                 w(lang, W::Style),
                 short(t["path"].as_str().unwrap_or(""))
             );
-            rows.push(blocked_row(lang, label, &t["detail"]));
+            rows.push(blocked_row(lang, label, &t["detail"], home));
         }
     }
     // Command names.
@@ -1405,7 +1437,7 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
             "create" | "replace_copy" => {
                 row(Mark::Update, label, format!("moai {}", w(lang, W::Linked)))
             }
-            _ => blocked_row(lang, label, &b["reason"]),
+            _ => blocked_row(lang, label, &b["reason"], home),
         });
     }
     // Hooks.
@@ -1435,10 +1467,10 @@ fn preview_rows(v: &Value, lang: Lang) -> Vec<Row> {
     }
     rows.extend(key_rows(v, lang));
     for s in v["skipped"].as_array().into_iter().flatten() {
-        let (label, text) = skipped_row(lang, s);
+        let (label, text) = skipped_row(lang, s, home);
         rows.push(row(Mark::Skip, label, text));
     }
-    rows.extend(notice_rows(lang, v));
+    rows.extend(notice_rows(lang, v, home));
     // #2872 stage 2: Go leftovers the cleanup would archive (confirmed apart, never by the y).
     let c = &v["cleanup"];
     if c["confirm_token"].is_string() && v["cleanup_result"].is_null() {
@@ -1548,6 +1580,38 @@ fn short(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
+/// The view HOME's own prefix in `s` folded to `~`, the one match [`Out::home`] has always
+/// used (the home itself, or a path under it), applied at every place it occurs as a path:
+/// a reason or a detail keeps its JSON value and is folded only when printed
+/// (SPEC-20261202-update-install-inspect-output REQ-4, D-3). A name that merely contains the
+/// home (`/data/home/u`) is never folded.
+fn fold_home(view_home: &str, s: &str) -> String {
+    let h = view_home.trim_end_matches('/');
+    if h.is_empty() {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(h) {
+        let after = &rest[i + h.len()..];
+        // A path boundary on the left too: the character before the match must not continue a
+        // longer name, and the match itself must end at a `/` (or the end of the string).
+        let start = match rest[..i].chars().next_back() {
+            None => true,
+            Some(c) => !(c.is_alphanumeric() || c == '/' || c == '_' || c == '-' || c == '.'),
+        };
+        if start && (after.is_empty() || after.starts_with('/')) {
+            out.push_str(&rest[..i]);
+            out.push('~');
+        } else {
+            out.push_str(&rest[..i + h.len()]);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 // --- drawing -------------------------------------------------------------------------------
 
 fn cells(s: &str) -> usize {
@@ -1627,12 +1691,7 @@ impl Out<'_> {
         self.v.painter.lang
     }
     fn home(&self, s: &str) -> String {
-        let h = self.v.home.trim_end_matches('/');
-        if !h.is_empty() && (s == h || s.starts_with(&format!("{h}/"))) {
-            format!("~{}", &s[h.len()..])
-        } else {
-            s.to_string()
-        }
+        fold_home(&self.v.home, s)
     }
     fn blank(&mut self) {
         self.buf.push('\n');
@@ -1753,9 +1812,18 @@ impl Out<'_> {
             "->"
         };
         if !plan.is_null() {
+            // The execution link's version is a fact about the state folder's link, not about
+            // what is installed: when it differs from the running build the side is named as
+            // the link (SPEC-20261202-update-install-inspect-output REQ-1); equal or missing
+            // keeps today's wording (REQ-2).
+            let from_word = if v["installed_version"].is_string() && from != to {
+                w(lang, W::Link)
+            } else {
+                w(lang, W::Installed)
+            };
             self.muted(&format!(
                 "{} {from} {arrow} {} {to}",
-                w(lang, W::Installed),
+                from_word,
                 w(lang, W::Package)
             ));
         } else {
@@ -1846,7 +1914,7 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!("{}: {}", w(lang, W::HomeFailed), visible(msg)),
+                &format!("{}: {}", w(lang, W::HomeFailed), visible(&self.home(msg))),
             );
             return;
         }
@@ -2015,7 +2083,7 @@ impl Out<'_> {
                     let line = format!(
                         "{}: {}",
                         step_words(b["step"].as_str().unwrap_or("")),
-                        b["reason"].as_str().unwrap_or("")
+                        self.home(b["reason"].as_str().unwrap_or(""))
                     );
                     if !lines.contains(&line) {
                         lines.push(line);
@@ -2133,7 +2201,7 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!("{}: {}", w(lang, W::SwitchFailed), visible(msg)),
+                &format!("{}: {}", w(lang, W::SwitchFailed), visible(&self.home(msg))),
             );
             return;
         }
@@ -2168,7 +2236,11 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!("{}: {}", w(lang, W::GitHooksFailed), visible(msg)),
+                &format!(
+                    "{}: {}",
+                    w(lang, W::GitHooksFailed),
+                    visible(&self.home(msg))
+                ),
             );
             return;
         }
@@ -2205,7 +2277,11 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!("{}: {}", w(lang, W::CleanupFailed), visible(msg)),
+                &format!(
+                    "{}: {}",
+                    w(lang, W::CleanupFailed),
+                    visible(&self.home(msg))
+                ),
             );
             return;
         }
@@ -2454,7 +2530,7 @@ pub fn question(preview: &Value, view: &View) -> String {
     o.header(preview);
     o.blank();
     o.heading(W::Checking);
-    let rows = preview_rows(preview, o.lang());
+    let rows = preview_rows(preview, o.lang(), &view.home);
     o.rows(&rows);
     o.project_line();
     o.changes(preview);
@@ -2475,7 +2551,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         buf: String::new(),
     };
     let lang = o.lang();
-    let rows = preview_rows(result, lang);
+    let rows = preview_rows(result, lang, &view.home);
     let blocked = rows.iter().any(|r| r.mark == Mark::Error);
     let open = open_labels(&rows);
     match asked {
@@ -2508,13 +2584,16 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         } else {
             o.nothing_left(Mark::Warn, &open);
         }
+        // SPEC-20261202-update-install-inspect-output REQ-6: the counts line labels what each
+        // number is — the files checked per layer, the routing folders.
         let mut totals = Vec::new();
         for h in result["plan"]["hosts"].as_array().into_iter().flatten() {
             totals.push(format!(
-                "{} {} {}",
+                "{} {} {} {}",
                 w(lang, W::Skills),
                 h["host"].as_str().unwrap_or(""),
-                h["files"].as_array().map_or(0, Vec::len)
+                h["files"].as_array().map_or(0, Vec::len),
+                w(lang, W::Checked)
             ));
         }
         for p in result["extra_skills"]["parts"]
@@ -2534,9 +2613,17 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
             .flatten()
             .map(|h| h["files"].as_array().map_or(0, Vec::len))
             .sum();
-        totals.push(format!("{} {agents}", w(lang, W::Agents)));
+        totals.push(format!(
+            "{} {agents} {}",
+            w(lang, W::Agents),
+            w(lang, W::Checked)
+        ));
         let routing = result["routing"]["hosts"].as_array().map_or(0, Vec::len);
-        totals.push(format!("{} {routing}", w(lang, W::Routing)));
+        totals.push(if lang == Lang::Ko {
+            format!("{} {} {routing}", w(lang, W::Routing), w(lang, W::Folders))
+        } else {
+            format!("{} {routing} {}", w(lang, W::Routing), w(lang, W::Folders))
+        });
         o.muted(&totals.join(" · "));
         let others: Vec<Row> = rows
             .into_iter()
@@ -2694,11 +2781,11 @@ fn applied(v: &Value, view: &View) -> String {
                             .find_map(|f| f["error"].as_str().map(str::to_string))
                     })
                     .unwrap_or_default();
-                rows.push(blocked_row(lang, label, &Value::String(reason)));
+                rows.push(blocked_row(lang, label, &Value::String(reason), &view.home));
             }
         }
     }
-    let (extra_rows, extra_total, extra_bad) = extra_applied_rows(v, lang);
+    let (extra_rows, extra_total, extra_bad) = extra_applied_rows(v, lang, &view.home);
     rows.extend(extra_rows);
     total += extra_total;
     bad |= extra_bad;
@@ -2760,7 +2847,7 @@ fn applied(v: &Value, view: &View) -> String {
     part(W::Hooks, &v["hooks_result"], &mut rows);
     part(W::Keys, &v["keys_result"], &mut rows);
     for s in v["skipped"].as_array().into_iter().flatten() {
-        let (label, text) = skipped_row(lang, s);
+        let (label, text) = skipped_row(lang, s, &view.home);
         rows.push(row(Mark::Skip, label, text));
     }
     // C-513 S7: a written skill file that did not read back as written is named by its row.
@@ -2787,7 +2874,7 @@ fn applied(v: &Value, view: &View) -> String {
             ),
         ));
     }
-    rows.extend(notice_rows(lang, v));
+    rows.extend(notice_rows(lang, v, &view.home));
     // A blank line after the answer typed at the question.
     o.blank();
     o.heading(W::Applying);
