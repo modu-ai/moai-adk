@@ -530,6 +530,29 @@ fn a_stale_head_is_warned_with_the_join_procedure_and_not_refused() {
     );
 }
 
+/// AC-1: a head whose base equals the local integration tip draws no stale_base warning. The
+/// warnings used to compare the branch name against commit hashes, so every such submit was
+/// warned (four lanes re-measured and reported the same misfire).
+#[test]
+fn a_head_based_on_the_local_tip_is_not_warned_as_stale() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let seam = w.seam("PASS");
+
+    let got = result(&w.submit(&card, g, &[], Some(&seam)));
+    assert_eq!(got["state"], json!("review"), "{got}");
+    let text = warnings_text(&got);
+    assert!(
+        !text.contains("first-parent"),
+        "no stale_base warning on a tip-equal base: {text}"
+    );
+    assert!(
+        !text.contains("older than the integration tip"),
+        "no old-base warning: {text}"
+    );
+}
+
 /// AC-4 (second half): a commit of the submitted range whose patch-id equals a commit already on
 /// the integration branch is warned about, not refused.
 #[test]

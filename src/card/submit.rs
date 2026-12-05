@@ -187,7 +187,14 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     let tier = floor_tier(project, &base, &head, 0).map_err(refuse)?;
     let mutants = read_mutants(req.mutants, tier).map_err(refuse)?;
     // ---- 3b. the stale and copy warnings: advisory, never a refusal --------------------------
-    let stale = stale_warnings(project, &worktree, &head, &base, &integration).map_err(refuse)?;
+    // The warnings compare commits, so the tip is resolved to its hash here: the branch name
+    // compares unequal to every hash and made the stale_base warnings fire on a head whose
+    // base equals the local integration tip (four lanes re-measured the same misfire).
+    let tip = git_out(project, &["rev-parse", &integration])
+        .map_err(refuse)?
+        .trim()
+        .to_string();
+    let stale = stale_warnings(project, &worktree, &head, &base, &tip).map_err(refuse)?;
 
     // ---- 4. the fast gates, every one, before any long step ---------------------------------
     let logs = worktree
