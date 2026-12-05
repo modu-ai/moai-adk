@@ -2,7 +2,7 @@
 id: SPEC-20261205-verdict-worktree-cleanup
 title: "Recording a verdict cleans up the audit worktree; nested and build-folder worktrees are refused"
 status: draft
-revision: 2
+revision: 3
 created: 2026-12-05
 ---
 
@@ -24,7 +24,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 -->
 - REQ-1: When `card verdict` records a verdict for a card, the command shall run the worktree cleanup for that card's audit worktrees with trigger `verdict`, under the same safe criteria the landing cleanup uses. · failure: none — the cleanup never fails its starter; a problem is reported in its answer value.
 - REQ-2 (REQ-1): IF a worktree of that card cannot be removed because it was not made by the kit, is not merged into the integration branch, or holds tracked changes or user files, THEN the command shall keep that worktree and name it with the reason in the answer's list.
-- REQ-3: When a worktree creation command would create a worktree inside another worktree or inside a build folder, the command shall refuse and name the reason. · failure: none — the refusal itself is the safe outcome; nothing is created.
+The nested-creation refusal of the original REQ-3 moved to a separate card (C-793, the hook): the kit's own creation commands cannot land there (src/worktree_new.rs targets the primary's worktrees folder only).
 - REQ-4: A verdict that records nothing (a refusal or an error) shall start no cleanup.
 - REQ-5: When a reviewer creates an audit worktree for a card, the kit shall register that worktree for the card, so the verdict cleanup of REQ-1 knows it.
 - REQ-6 (REQ-5): IF an audit worktree of a card is not registered, THEN the verdict cleanup shall keep it and name it in the answer's list.
@@ -32,7 +32,6 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2): a temp-repo fixture records a verdict for an audit worktree the kit made, merged and clean, and the worktree is gone; a twin fixture whose worktree holds a user file keeps it with the reason named · verify: `cargo test --offline --locked --test card_verdict_cli`
-- AC-2 (REQ-3): a worktree creation inside a linked worktree and inside `target/` is refused with the reason named · verify: `cargo test --offline --locked --test worktree_new_cli`
 - AC-3 (REQ-4): a refused verdict recording starts no cleanup · verify: `cargo test --offline --locked --test card_verdict_cli`
 
 ## Scope
