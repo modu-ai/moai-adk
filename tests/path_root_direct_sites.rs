@@ -231,23 +231,22 @@ fn a_new_spelling_outside_the_baseline_fails_the_scan_and_a_lower_count_passes()
 /// REQ-3: the earlier `.moai-cli` name is retired with its reads, so a leftover folder is just a
 /// folder whose contents detect sees).
 #[test]
-fn detect_skips_the_state_folder_of_either_name() {
-    for folder in [".moai"] {
-        let project = tempfile::tempdir().unwrap();
-        let dir = project.path().join(folder).join("tools");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("helper.py"), "print(1)\n").unwrap();
-        fs::write(dir.join("package.json"), "{}\n").unwrap();
-        let d = detect(project.path()).unwrap();
-        assert!(d.languages.is_empty(), "{folder}: {:?}", d.languages);
-        assert!(d.manifests.is_empty(), "{folder}: {:?}", d.manifests);
-        assert_eq!(d.project_kind, "new", "{folder}");
+fn detect_skips_the_state_folder() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path().join(".moai").join("tools");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("helper.py"), "print(1)\n").unwrap();
+    fs::write(dir.join("package.json"), "{}\n").unwrap();
+    let d = detect(project.path()).unwrap();
+    assert!(d.languages.is_empty(), "{:?}", d.languages);
+    assert!(d.manifests.is_empty(), "{:?}", d.manifests);
+    assert_eq!(d.project_kind, "new");
 
-        // The same file beside the state folder counts.
-        fs::write(project.path().join("helper.py"), "print(1)\n").unwrap();
-        let d = detect(project.path()).unwrap();
-        assert_eq!(d.languages, ["python"], "{folder}");
-    }
+    // The same file beside the state folder counts.
+    fs::write(project.path().join("helper.py"), "print(1)\n").unwrap();
+    let d = detect(project.path()).unwrap();
+    assert_eq!(d.languages, ["python"]);
+
     // A leftover earlier folder is a plain folder now: its contents are seen, not skipped.
     let project = tempfile::tempdir().unwrap();
     let dir = project.path().join(".moai-cli").join("tools");
