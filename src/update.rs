@@ -2555,9 +2555,18 @@ pub fn layer_summary(p: &UserLayerPlan) -> String {
         ));
     }
     out.push_str("routing section\n");
+    // One line per distinct routing file (SPEC-20261205-update-conflict-visibility REQ-3, D-2):
+    // a row read through a link names the default row's file (`routing_summary_file`), the rows
+    // come with the default rows first, and only the first row per file speaks — a linked
+    // duplicate adds no line, a linked row whose default row is absent keeps its own.
+    let mut named: Vec<&str> = Vec::new();
     for h in &p.routing.hosts {
-        let action = h.section.as_ref().map_or("—", |s| s.action.as_str());
         let file = routing_summary_file(h);
+        if named.contains(&file) {
+            continue;
+        }
+        named.push(file);
+        let action = h.section.as_ref().map_or("—", |s| s.action.as_str());
         out.push_str(&format!(
             "  {}: {} — {action} {file}\n",
             h.host, h.preflight
@@ -2680,6 +2689,10 @@ fn update_command_core(
         .to_str()
         .ok_or("non UTF-8 package path")?
         .to_string();
+    // The installed agents source dir, beside the package in the preview envelope so the screen
+    // can name an agents conflict's new file without cutting the package string
+    // (SPEC-20261205-update-conflict-visibility REQ-5, D-3).
+    let agents_dir_text = agents_dir.to_string_lossy().into_owned();
     // #2540: a plan that would write nothing (every host blocked or unchanged) is shown, never
     // asked about.
     let writes = plan_writes_anything(&layer.skills)
@@ -2731,6 +2744,7 @@ fn update_command_core(
             "applied": false,
             "nothing_to_apply": !writes,
             "package": package_text,
+            "agents_dir": agents_dir_text,
             "plan_digest": layer.plan_digest,
             "plan": layer.skills,
             "agents": layer.agents,

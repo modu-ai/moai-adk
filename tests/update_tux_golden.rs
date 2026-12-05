@@ -899,14 +899,16 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
             "up to date",
             "(this folder is read through a link)",
             "conflict",
-            "to resolve, compare yours with the new file and keep one",
+            "to resolve, compare yours with the new file and keep one: diff \
+             ~/.moai-cli/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md",
         ),
         (
             Lang::Ko,
             "최신",
             "(이 프로필은 링크로 읽어요)",
             "충돌",
-            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요",
+            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요: diff \
+             ~/.moai-cli/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md",
         ),
     ] {
         let (alone, alone_mark) = routing_line(&routing_preview("unchanged", false), lang);
@@ -1183,12 +1185,16 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
         "flow": null
     }]);
     p["agents"]["hosts"] = serde_json::json!([{
-        "host": "claude", "preflight": "ok", "blocked_reason": null,
+        "host": "claude", "dir": "/home/u/.claude/agents",
+        "preflight": "ok", "blocked_reason": null,
         "files": [
             {"file": "moai-update.md", "action": "conflict"},
             {"file": "moai-audit.md", "action": "unchanged"},
         ]
     }]);
+    // The new file's paths come from the envelope: the installed package's routing source for the
+    // routing row, the installed agents source dir for the agents row (D-3).
+    p["agents_dir"] = serde_json::json!("/home/u/.moai-cli/versions/2026.11.0-rc.1/agents");
     for (lang, conflict, resolve) in [
         (Lang::En, "conflict", "resolve"),
         (Lang::Ko, "충돌", "해결"),
@@ -1206,6 +1212,22 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
             routing.contains(resolve),
             "{lang:?}: the routing row names a next action: {routing}"
         );
+        // SPEC-20261205-update-conflict-visibility AC-5 (REQ-4): the row names the conflicting
+        // file's folded path, the new file's folded path and the compare command.
+        assert!(
+            routing.contains("~/.claude/rules/moai.md"),
+            "{lang:?}: the routing row names the folded path: {routing}"
+        );
+        assert!(
+            routing.contains(
+                "~/.moai-cli/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md"
+            ),
+            "{lang:?}: the routing row names the new file: {routing}"
+        );
+        assert!(
+            routing.contains("diff "),
+            "{lang:?}: the routing row names the compare command: {routing}"
+        );
         let agents = q
             .lines()
             .find(|l| l.contains("moai-update.md") && l.contains(conflict))
@@ -1213,6 +1235,18 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
         assert!(
             agents.contains(resolve),
             "{lang:?}: the agents row names a next action: {q}"
+        );
+        assert!(
+            agents.contains("~/.claude/agents/moai-update.md"),
+            "{lang:?}: the agents row names the file's folded path: {agents}"
+        );
+        assert!(
+            agents.contains("~/.moai-cli/versions/2026.11.0-rc.1/agents/moai-update.md"),
+            "{lang:?}: the agents row names the new file: {agents}"
+        );
+        assert!(
+            agents.contains("diff "),
+            "{lang:?}: the agents row names the compare command: {agents}"
         );
     }
 }
