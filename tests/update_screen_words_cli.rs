@@ -132,7 +132,7 @@ fn one_conflict_part_per_real_file_with_a_home_path_and_a_hint() {
 /// `/home/u` prefix never reaches the screen. The JSON value stays as it is.
 #[test]
 fn reason_and_detail_paths_are_folded_to_the_home() {
-    let reason = "kept your file /home/u/.claude/output-styles/MoAI-Easy.md; merge it by hand";
+    let reason = "kept your file /home/u/.claude/output-styles/MoAI-Style.md; merge it by hand";
     for lang in [Lang::En, Lang::Ko] {
         let r = preview("preview-latest", |v| {
             v["skipped"] = json!([{"part": "style", "host": "claude", "reason": reason}]);
