@@ -472,3 +472,187 @@ fn range_from_an_old_fork_point_carries_a_note() {
         "a range from the merge base is not noted: {narrow}"
     );
 }
+
+/// The profile the interview writes for a project whose declared checks are `(id, command)`.
+fn checks_profile(checks: &[(&str, &str)]) -> String {
+    let rows: Vec<Value> = checks
+        .iter()
+        .map(|(id, command)| serde_json::json!({"id": id, "command": command}))
+        .collect();
+    serde_json::json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "A small web app",
+        "tools": ["TypeScript"], "development_methods": ["TDD"], "hosts": ["claude"],
+        "checks": rows,
+    })
+    .to_string()
+}
+
+/// A non-Rust repository whose profile declares `checks` (no `Cargo.toml`, no tracked `.rs`):
+/// its run plans `diff_check` and one `sh -c` step per check. Returns `(root, range, head)`.
+fn web_repo(checks: &[(&str, &str)]) -> (tempfile::TempDir, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    init(p);
+    put(p, "package.json", "{}\n");
+    put(p, "src/index.ts", "export const a = 1;\n");
+    put(p, ".moai/project.yaml", &checks_profile(checks));
+    let base = commit_all(p, "base");
+    put(p, "src/index.ts", "export const a = 2;\n");
+    let head = commit_all(p, "change");
+    (dir, format!("{base}..{head}"), head)
+}
+
+/// A slot folder of the run's own, so the machine's heavy slots are not used.
+fn own_slots() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("limits.json"),
+        r#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    )
+    .unwrap();
+    d
+}
+
+/// Waits until the run itself wrote `path`, bounded by `secs`: progress-bound, never a bare
+/// sleep with no ceiling. Panics when the ceiling passes first.
+fn wait_for_step_log(path: &Path, secs: u64) {
+    let started = std::time::Instant::now();
+    while !path.exists() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(secs),
+            "the run never wrote its step log {}: the run may be hung",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+/// Spawns a real run of `check affected` over `range` in `root` with its own slot folder and
+/// temporary HOME: the real tools, the real HOME and the machine's heavy slots are not used.
+/// `home` must outlive the child.
+fn spawn_run(root: &Path, range: &str, slots: &Path, home: &Path) -> std::process::Child {
+    Command::new(BIN)
+        .args(["check", "affected", range, "--dir"])
+        .arg(root)
+        .arg("--slot-dir")
+        .arg(slots)
+        .env("HOME", home)
+        .env_remove("MOAI_HOME")
+        .env_remove("CARGO_TARGET_DIR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+// SPEC-20261203-check-affected-stale-checkout AC-1 (REQ-1, REQ-2): the checkout moves while the
+// run is mid-flight; the run stops before the remaining steps at the first step boundary after
+// the move, keeps the logs of the steps already run, and ends result=STALE with
+// stopped_at=checkout_moved instead of a PASS or FAIL over the moved tree.
+#[test]
+fn a_run_whose_checkout_moves_mid_run_ends_stale() {
+    let (dir, range, head) = web_repo(&[("wait", "sleep 3"), ("late", "true")]);
+    let root = dir.path();
+    // The branch a person checks out mid-run: one commit ahead of the range's head.
+    git_ok(root, &["switch", "-q", "-c", "moved"]);
+    put(root, "src/index.ts", "export const a = 3;\n");
+    commit_all(root, "moved");
+    git_ok(root, &["switch", "-q", "main"]);
+
+    let slots = own_slots();
+    let home = tempfile::tempdir().unwrap();
+    let child = spawn_run(root, &range, slots.path(), home.path());
+    // Progress-bound: the first step's log says the run is stepping; the second's says the first
+    // boundary passed with the checkout still at the head. The move then lands while the
+    // `sleep 3` check runs, so the next boundary sees it.
+    let out = root
+        .join("target")
+        .join(format!("check-affected-{}", &head[..12]));
+    wait_for_step_log(&out.join("01-diff_check.log"), 60);
+    wait_for_step_log(&out.join("02-check_wait.log"), 60);
+    git_ok(root, &["switch", "-q", "moved"]);
+
+    let finished = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&finished.stdout).to_string();
+    let v: Value = serde_json::from_str(text.lines().next().unwrap_or("")).unwrap_or_else(|_| {
+        panic!(
+            "no answer: {text} / {}",
+            String::from_utf8_lossy(&finished.stderr)
+        )
+    });
+    assert_eq!(v["ok"], Value::Bool(true), "{v}");
+    let r = &v["result"];
+    assert_eq!(r["result"], "STALE", "{v}");
+    assert_eq!(r["stopped_at"], "checkout_moved", "{v}");
+    assert_eq!(r["skipped"], serde_json::json!(["check:late"]), "{v}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(
+        line.ends_with(" stopped_at=checkout_moved result=STALE"),
+        "{line}"
+    );
+    // The steps that already ran keep their logs; the skipped step wrote none.
+    assert!(out.join("01-diff_check.log").exists(), "{v}");
+    assert!(out.join("02-check_wait.log").exists(), "{v}");
+    assert!(
+        !out.join("03-check_late.log").exists(),
+        "the skipped step wrote no log: {v}"
+    );
+    assert_eq!(r["steps"].as_array().unwrap().len(), 2, "{v}");
+}
+
+// SPEC-20261203-check-affected-stale-checkout AC-2 (REQ-3): a run whose range head is not the
+// checkout HEAD is refused with today's message before any step runs and exits non-zero, and
+// the output folder of that invocation holds no step log.
+#[test]
+fn a_start_head_mismatch_refuses_before_any_step_log() {
+    let (dir, range, head) = web_repo(&[("lint", "echo lint")]);
+    let root = dir.path();
+    // The checkout stays on `moved`, one commit ahead of the range's head.
+    git_ok(root, &["switch", "-q", "-c", "moved"]);
+    put(root, "src/index.ts", "export const a = 3;\n");
+    commit_all(root, "moved");
+
+    let slots = own_slots();
+    let home = tempfile::tempdir().unwrap();
+    let finished = Command::new(BIN)
+        .args(["check", "affected", &range, "--dir"])
+        .arg(root)
+        .arg("--slot-dir")
+        .arg(slots.path())
+        .env("HOME", home.path())
+        .env_remove("MOAI_HOME")
+        .env_remove("CARGO_TARGET_DIR")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        !finished.status.success(),
+        "the refused run must exit non-zero: {:?}",
+        finished.status.code()
+    );
+    let text = String::from_utf8_lossy(&finished.stdout).to_string();
+    let v: Value = serde_json::from_str(text.lines().next().unwrap_or(""))
+        .unwrap_or_else(|_| panic!("no answer: {text}"));
+    assert_eq!(v["ok"], Value::Bool(false), "{v}");
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("check affected refused: the checkout is at"),
+        "{message}"
+    );
+    assert!(message.contains("check out the head first"), "{message}");
+    // No step ran, so the run's output folder holds no step log (today it is not even created).
+    let out = root
+        .join("target")
+        .join(format!("check-affected-{}", &head[..12]));
+    let wrote_step_log = out.exists()
+        && fs::read_dir(&out).unwrap().filter_map(|e| e.ok()).any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with('0') && name.ends_with(".log")
+        });
+    assert!(
+        !wrote_step_log,
+        "the refused run wrote a step log into {}",
+        out.display()
+    );
+}

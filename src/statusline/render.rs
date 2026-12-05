@@ -611,8 +611,9 @@ impl Renderer {
                 };
                 if v.behind {
                     // The mark is part of the version item, so the two show and drop together
-                    // (SPEC-20261202-flow-icons REQ-11).
-                    let mark = width::icon_text("🙏", "update");
+                    // (SPEC-20261202-flow-icons REQ-11); it names the command that applies the
+                    // update (SPEC-20261204-auto-install-update REQ-4).
+                    let mark = width::icon_text("🙏", "/moai update");
                     text = format!("{text} ({mark})");
                 }
                 vec![Piece {

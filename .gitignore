@@ -301,7 +301,9 @@ node_modules/
 
 # Internal development documentation is private (SPEC-20261202-internal-docs-private): the
 # working tree keeps every file, git stops tracking them and a fresh clone does not fetch them.
-docs/
+# The leading slash anchors the rule to the repository root: a bare `docs/` would also match
+# every directory named docs at any depth (C-736: it swallowed docs-site/src/content/docs/).
+/docs/
 # Local-only development files that were never tracked.
 .mcp.json
 /references/

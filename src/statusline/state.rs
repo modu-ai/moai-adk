@@ -821,11 +821,24 @@ fn llm_context_windows(ctx: &Context) -> Vec<(String, i64)> {
 fn collect_version(ctx: &Context, binary: &str) -> Version {
     let trim = |v: &str| v.strip_prefix('v').unwrap_or(v).to_string();
     let bv = trim(binary);
+    // SPEC-20261204-auto-install-update: a version the background check installed and this
+    // build has not applied yet shows the arrow to it, and the mark names the command that
+    // applies it. One small file is read; the HOME is never created or written.
+    let pending = ctx
+        .home_dir()
+        .and_then(|home| crate::update::read_installed_pending(&home));
     if let Some(state) = applied_state(ctx) {
         return Version {
+            behind: crate::agents::project_apply_is_older(&state) || pending.is_some(),
+            latest: pending,
             current: bv,
-            latest: None,
-            behind: crate::agents::project_apply_is_older(&state),
+        };
+    }
+    if let Some(installed) = pending {
+        return Version {
+            behind: true,
+            latest: Some(installed),
+            current: bv,
         };
     }
     let Some(template) = template_version(ctx) else {
@@ -2399,6 +2412,43 @@ mod tests {
         );
         std::fs::write(sections.join("system.yaml"), "moai:\n  version: 3.2.1\n").unwrap();
         assert_eq!(collect_version(&ctx, "v3.2.1").latest, None);
+    }
+
+    /// SPEC-20261204-auto-install-update: the version the background check installed and
+    /// this build has not applied yet shows as the update target and turns the mark on;
+    /// without the pending marker nothing changes (REQ-7).
+    #[test]
+    fn the_pending_installed_version_shows_as_the_update_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let ctx = Context::for_test(&[("HOME", home.to_str().unwrap())], Some(tmp.path()));
+        assert_eq!(
+            collect_version(&ctx, "4.2649.0"),
+            Version {
+                current: "4.2649.0".into(),
+                latest: None,
+                behind: false
+            }
+        );
+        let pending = crate::update::installed_pending_file(&home);
+        std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+        std::fs::write(
+            &pending,
+            format!(
+                "{{\"schema_version\":{},\"version\":\"4.2650.0\"}}",
+                crate::update::AUTO_UPDATE_PENDING_SCHEMA
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            collect_version(&ctx, "4.2649.0"),
+            Version {
+                current: "4.2649.0".into(),
+                latest: Some("4.2650.0".into()),
+                behind: true
+            }
+        );
     }
 
     /// Card C-67 S1 (SPEC-20261117-headver-version AC-5): when both versions are ones the
