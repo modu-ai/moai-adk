@@ -577,6 +577,19 @@ pub fn handoff_candidates(snap: &Snapshot, now: i64) -> Vec<Value> {
 /// What the whole round shares. Without a snapshot every part is `not_run` with the reason;
 /// without `repo` the gate line is. The parts read from a snapshot whose `partial` names a
 /// gap are `partial`, never `ok` (#2948 audit I2).
+/// One line per card whose reservation expired with nobody taking over (C-751): the card
+/// number, how long the lease has been over in whole hours, and the card's last note id. The
+/// caller reads the ledger and the session registry; this formats what it gathered.
+pub fn stalled_lines(cards: &[(i64, i64, i64)], now: i64) -> Vec<String> {
+    cards
+        .iter()
+        .map(|(card, lease_until, last_note)| {
+            let hours = (now - lease_until).max(0) / 3_600;
+            format!("C-{card} stalled {hours}h since the lease ran out, last note {last_note}")
+        })
+        .collect()
+}
+
 pub fn round(snap: Option<&Snapshot>, repo: Option<&str>, project: &Path, now: i64) -> Value {
     // The registration part reads only the clone's local registry, so it is there with or
     // without a GitHub snapshot (SPEC REQ-13).

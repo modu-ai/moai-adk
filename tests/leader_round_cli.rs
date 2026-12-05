@@ -825,3 +825,130 @@ fn tree_snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     walk(&mut out, root, "");
     out
 }
+
+/// C-751: an active card whose reservation lease ran out with nobody taking over shows one
+/// stalled line in the round output — the card number, how long, the last note id. A clean
+/// project lists nothing.
+#[test]
+fn the_round_lists_a_card_whose_reservation_expired_with_no_takeover() {
+    let f = fixture();
+    fs::create_dir_all(f.primary.join(".moai")).unwrap();
+    fs::write(
+        f.primary.join(".moai/project.yaml"),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    )
+    .unwrap();
+    moai_cli::ledger::register(&f.home, "demo").unwrap();
+    let session = "01234567-89ab-cdef-0123-456789abcdef";
+    fs::create_dir_all(f.primary.join("wt/x")).unwrap();
+    moai_env(
+        &f,
+        &["card", "add", "--title", "stalled probe"],
+        &[("CLAUDE_CODE_SESSION_ID", session)],
+    );
+    moai_env(
+        &f,
+        &[
+            "card",
+            "take",
+            "C-1",
+            "--scope",
+            "tests/x",
+            "--worktree",
+            f.primary.join("wt/x").to_str().unwrap(),
+            "--branch",
+            "probe/x",
+            "--lease-secs",
+            "60",
+        ],
+        &[("CLAUDE_CODE_SESSION_ID", session)],
+    );
+    moai_env(
+        &f,
+        &["card", "note", "C-1", "--kind", "comment", "--body", "the last word"],
+        &[],
+    );
+    let now: i64 = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 7_200) as i64;
+    let now_text = moai_cli::forge::policy::format_utc(now);
+    let mut args = inputs(&f, &observations(&f), None);
+    args.push("--now".into());
+    args.push(now_text);
+    let out = run_round_args(&f, &args);
+    let lines: Vec<String> = out["stalled_reservations"]["cards"]
+        .as_array()
+        .expect("stalled_reservations.cards is a list")
+        .iter()
+        .map(|c| c["line"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("C-1") && l.contains("last note 1")),
+        "the expired card is listed: {lines:?}"
+    );
+
+    // A project whose ledger has no expired active card lists nothing.
+    let clean = fixture();
+    fs::create_dir_all(clean.primary.join(".moai")).unwrap();
+    fs::write(
+        clean.primary.join(".moai/project.yaml"),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    )
+    .unwrap();
+    moai_cli::ledger::register(&clean.home, "demo").unwrap();
+    let out = round(&clean, &observations(&clean), None);
+    assert_eq!(
+        out["stalled_reservations"]["cards"].as_array().map(|a| a.len()),
+        Some(0),
+        "{}",
+        serde_json::to_string(&out["stalled_reservations"]).unwrap_or_default()
+    );
+}
+
+/// [`moai`] with extra environment values (the reservation holder is the session id env).
+fn moai_env(f: &Fixture, args: &[&str], envs: &[(&str, &str)]) -> Value {
+    let mut cmd = Command::new(crate::common::MOAI_BIN);
+    cmd.clean_env()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &f.home)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    cmd.args(args);
+    let out = cmd.output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "{e}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+/// [`run_round`] with caller-built arguments.
+fn run_round_args(f: &Fixture, args: &[String]) -> Value {
+    let mut full: Vec<String> = vec!["leader-round".into()];
+    full.extend_from_slice(args);
+    let out = Command::new(crate::common::MOAI_BIN)
+        .clean_env()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &f.home)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .args(&full)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "{e}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
