@@ -755,6 +755,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "CODE_OF_CONDUCT.md",
             "CONTRIBUTING.md",
             "Cargo.toml",
+            "HEADVER",
             "LICENSE",
             "README.ko.md",
             "README.md",
@@ -763,7 +764,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "src/lib.rs",
             "src/main.rs",
         ],
-        "the ported oss-docs hygiene checks: the tracked public files are the subject of the scan itself, and src/main.rs, src/lib.rs and Cargo.toml are read to state the `--version` line the documents must quote",
+        "the ported oss-docs hygiene checks: the tracked public files are the subject of the scan itself, and src/main.rs, src/lib.rs, Cargo.toml and HEADVER are read to state the `--version` line the documents must quote",
     ),
     (
         "tests/freshness_fixture.rs",
