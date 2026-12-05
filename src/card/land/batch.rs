@@ -280,58 +280,6 @@ pub(super) fn leader_reason(
     };
     let entries = crate::lane_registry::session_entries(project)
         .map_err(|why| refused(format!("the lane registry cannot be read ({why})")))?;
-    {
-        let id = crate::identity::identity_in(project, None);
-        let regdir = crate::lane_registry::registry_dir(project);
-        let listing = regdir
-            .as_ref()
-            .ok()
-            .and_then(|d| std::fs::read_dir(d).ok())
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.file_name().to_string_lossy().to_string())
-                    .collect::<Vec<_>>()
-            });
-        let cls = regdir
-            .as_ref()
-            .map(|d| {
-                let common = d
-                    .parent()
-                    .and_then(|p| p.parent())
-                    .map(|p| p.to_path_buf());
-                common
-                    .map(|c| {
-                        let k = crate::state_root::classify(&c);
-                        (
-                            k.generation,
-                            format!("{:?}", std::fs::read_dir(c.join(".moai")).map(|rd| {
-                                rd.flatten()
-                                    .map(|e| e.file_name().to_string_lossy().to_string())
-                                    .collect::<Vec<_>>()
-                            })),
-                            crate::clone_root::dir(&c),
-                            crate::CLONE_STATE_DIR,
-                            crate::state_root::MOAI_DIR,
-                            c.join("moai").exists(),
-                            c.join(".moai").exists(),
-                        )
-                    })
-                    .unwrap_or_else(|| ("<none>".into(), "<none>".into(), "", "", "", false, false))
-            })
-            .unwrap_or_else(|_| ("<no dir>".into(), "<no dir>".into(), "", "", "", false, false));
-        let line = format!(
-            "DIAGGATE project={project:?} me={me:?} now={now} entries={:?}\nDIAGID {id:?}\nDIAGDIR {regdir:?} listing={listing:?}\nDIAGCLS {cls:?}\n",
-            entries
-                .iter()
-                .map(|e| (e.name.clone(), e.mode.clone(), e.lease_until, e.session.clone()))
-                .collect::<Vec<_>>()
-        );
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("/Users/goos/MoAI/moai-adk/.claude/worktrees/c753-plain-state-dir/target/leader/gatediag.txt")
-            .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
-    }
     let live = entries
         .iter()
         .find(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now);
