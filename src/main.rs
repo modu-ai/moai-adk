@@ -253,7 +253,11 @@ enum Command {
     /// COMMAND's code (#2677). Same folder and lock as the removed `tools/heavy_check_slot.py`; while
     /// waiting and when COMMAND ends it prints the load averages and free disk space. The machine's
     /// limits come from `limits.json` in the slot folder (defaults 3 slots, 50 GB, 80 % swap on
-    /// Linux, 10 % memory free on macOS); a flag only tightens them (#2930). Unix only.
+    /// Linux, 10 % memory free on macOS); a flag only tightens them (#2930). A run that passes
+    /// its time limit (`--time-limit`, default 3600 s; 0 disables) is ended with its process
+    /// group — TERM, then KILL — and the wrapper exits 124. A slot whose recorded holder was
+    /// killed is taken back by the next caller, which ends the dead holder's leftover
+    /// processes and process group first. Unix only.
     HeavySlotAcquire {
         /// Slot count; only a value below `limits.json`'s (default 3) takes effect.
         #[arg(long)]
@@ -264,6 +268,10 @@ enum Command {
         /// Slot folder (default `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`).
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// End the command and its process group (TERM, then KILL) after this many seconds
+        /// and exit 124. Default 3600 (1 h); 0 disables.
+        #[arg(long, value_name = "SECONDS")]
+        time_limit: Option<u64>,
         /// Start nothing (exit 75) while the working folder's file system has less free space,
         /// in decimal GB; only a value above `limits.json`'s (default 50) takes effect.
         #[arg(long)]
@@ -3061,6 +3069,7 @@ pub(crate) fn main() -> ExitCode {
         max,
         name,
         dir,
+        time_limit,
         min_free_gb,
         max_swap_pct,
         min_mem_free_pct,
@@ -3116,8 +3125,15 @@ pub(crate) fn main() -> ExitCode {
         ) {
             eprintln!("{note}");
         }
+        // Absent flag: the default limit. `--time-limit 0` stays `Some(0)` and disables the
+        // limit; any other value is its seconds.
         return ExitCode::from(moai_cli::heavy_slot::acquire(
-            &dir, max, name, command, limits,
+            &dir,
+            max,
+            name,
+            command,
+            limits,
+            time_limit.map(std::time::Duration::from_secs),
         ));
     }
     // A host hook blocks a tool call only on exit 2 (Claude Code and Codex hooks docs); the
