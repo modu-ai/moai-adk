@@ -672,8 +672,8 @@ fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
 }
 
 /// SPEC-20261205-verdict-worktree-cleanup AC-1 (REQ-6): an audit worktree no registration
-/// covers and no `--worktree` names is kept naturally: the cleanup runs blind, so the answer's
-/// list has no entry for the path and the worktree simply stays.
+/// covers and no `--worktree` names is kept naturally with no entry in any list of the
+/// answer: the cleanup runs blind and the worktree simply stays.
 #[test]
 fn an_unregistered_audit_worktree_is_kept_naturally_with_no_list_entry() {
     let w = World::new();
@@ -708,6 +708,14 @@ fn an_unregistered_audit_worktree_is_kept_naturally_with_no_list_entry() {
             .iter()
             .all(|e| e["path"] != json!(wt.to_str().unwrap())),
         "the unregistered worktree is listed: {got}"
+    );
+    assert!(
+        cleanup["not_a_worktree"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .is_empty(),
+        "the cleanup names a worktree nothing registered: {got}"
     );
     assert!(wt.exists(), "the unregistered worktree was removed: {got}");
     assert!(
