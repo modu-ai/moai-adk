@@ -840,3 +840,316 @@ fn a_refused_removal_after_the_moves_recovers_as_a_plain_remove() {
         reasons(e)
     );
 }
+
+// ---- REQ-5, REQ-8, AC-6: the landing cleanup sweep over the preserved place -----------------
+//
+// In production `card land` drives the landing cleanup; these fixtures drive the same seam the
+// cleanup module exposes — `worktree_cleanup::run` with `Trigger::Landing`, the exact entry
+// `card land` calls (`tests/worktree_cleanup_triggers.rs` drives the same seam). The plan and
+// the apply under the answer are the pair the cleanup itself runs, so the sweep is exercised
+// as it ships, not through a re-planned copy. The process HOME points at the fixture's
+// temporary home while the cleanup runs (the plan reads worktree locations and card claims
+// through the HOME it is started with), one fixture at a time under a lock so tests sharing a
+// process never point HOME at another fixture's folder.
+
+static SWEEP_HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const SWEEP_S1: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+const SWEEP_S2: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
+
+/// The landing-cleanup seam over an [`Fx`] fixture.
+struct SweepCase {
+    fx: Fx,
+    _lock: std::sync::MutexGuard<'static, ()>,
+    taken: u32,
+}
+
+impl SweepCase {
+    fn new() -> SweepCase {
+        let lock = SWEEP_HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture();
+        std::env::set_var("HOME", fx.home.path());
+        SweepCase {
+            fx,
+            _lock: lock,
+            taken: 0,
+        }
+    }
+
+    /// A card whose reservation names `wt`, taken by `session`.
+    fn card(&mut self, wt: &Path, session: &str) -> String {
+        self.taken += 1;
+        let scope = format!("sweep-apps/{}/", self.taken);
+        let p = self.fx.project.to_str().unwrap();
+        let added = self.moai(
+            session,
+            &[
+                "card",
+                "add",
+                "--title",
+                "t",
+                "--ac",
+                "fixture",
+                "--scope",
+                &scope,
+                "--project",
+                p,
+            ],
+        );
+        let name = added["result"]["name"].as_str().unwrap().to_string();
+        self.moai(session, &["card", "ready", &name, "--project", p]);
+        self.moai(
+            session,
+            &[
+                "card",
+                "take",
+                &name,
+                "--worktree",
+                wt.to_str().unwrap(),
+                "--project",
+                p,
+            ],
+        );
+        name
+    }
+
+    /// Ends the reservation, the way a landing's close ends its card's reservations.
+    fn release(&self, name: &str) {
+        let p = self.fx.project.to_str().unwrap();
+        self.moai(
+            SWEEP_S1,
+            &["card", "release", name, "--generation", "1", "--project", p],
+        );
+    }
+
+    /// Runs the binary from the fixture home as `session`, with an empty process table.
+    fn moai(&self, session: &str, args: &[&str]) -> Value {
+        let out = self
+            .fx
+            .home
+            .command(args)
+            .current_dir(self.fx.home.path())
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("MOAI_TEST_PROCESS_TABLE", "empty")
+            .output()
+            .expect("run moai");
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(v["ok"], json!(true), "{args:?}: {v}");
+        v
+    }
+
+    /// The landing cleanup of `card`'s worktrees — the seam `card land` calls.
+    fn clean(&self, card: &str) -> Value {
+        moai_cli::worktree_cleanup::run(
+            &self.fx.project,
+            self.fx.home.path(),
+            &moai_cli::worktree_cleanup::Request {
+                card_id: card.trim_start_matches("C-").parse().unwrap(),
+                integration_ref: "integ",
+                trigger: moai_cli::worktree_cleanup::Trigger::Landing,
+            },
+        )
+    }
+}
+
+/// The completed cases' worktree shape: a landed worktree in the claude place whose `target/`
+/// holds the declared build output (`target/debug/`, a real cargo profile folder with files)
+/// beside kept evidence (`target/check-affected-<head12>/` and a `target/notes.md` note).
+/// Not aged — a case that sits outside the recent window calls [`age`] itself.
+fn built_with_kept(fx: &Fx, name: &str) -> (PathBuf, String) {
+    let wt = fx.landed(name);
+    let head = git(&wt, &["rev-parse", "HEAD"]);
+    let head12 = head.get(..12).unwrap_or(head.as_str()).to_string();
+    let base = git(&wt, &["rev-parse", "HEAD~1"]);
+    let base12 = base.get(..12).unwrap_or(base.as_str()).to_string();
+    write(&wt.join("target/debug/.cargo-lock"), "");
+    write(&wt.join("target/debug/deps/lib_gc.rlib"), "bytes");
+    fx.receipt_folder(&wt, &head12, &base12);
+    write(&wt.join("target/notes.md"), "lane notes\n");
+    (wt, head12)
+}
+
+fn sweep_entry<'a>(sweep: &'a Value, path: &Path) -> &'a Value {
+    let want = path.to_str().unwrap();
+    sweep["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no sweep worktrees: {sweep}"))
+        .iter()
+        .find(|w| {
+            w["path"]
+                .as_str()
+                .is_some_and(|p| p == want || want.ends_with(&format!("/{p}")))
+        })
+        .unwrap_or_else(|| panic!("no sweep entry for {want}: {sweep}"))
+}
+
+/// Nothing was freed and every kept entry stands: the shared tail of the four keep cases.
+fn sweep_kept(got: &Value, sweep: &Value, e: &Value, wt: &Path, why: &str) {
+    assert_eq!(got["error"], Value::Null, "{got}");
+    assert!(sweep["error"].is_null(), "{got}");
+    assert_eq!(e["action"], json!("skip"), "{sweep}");
+    assert!(
+        reasons(e).contains(&why.to_string()),
+        "{why} not in {:?}: {sweep}",
+        reasons(e)
+    );
+    assert_eq!(e["status"], json!("not_acted"), "{sweep}");
+    assert_eq!(e["trim_bytes"], json!(0), "{sweep}");
+    assert_eq!(e["trim_files"], json!(0), "{sweep}");
+    assert_eq!(sweep["trim_bytes"], json!(0), "{sweep}");
+    assert_eq!(sweep["trim_files"], json!(0), "{sweep}");
+    assert!(
+        wt.join("target/debug").is_dir(),
+        "the build folder was taken: {sweep}"
+    );
+    assert!(
+        wt.join("target/notes.md").is_file(),
+        "the note was taken: {sweep}"
+    );
+}
+
+// SPEC-20261204-worktree-gc-moai-evidence AC-6 (REQ-5, REQ-8): the completed case — the sweep
+// frees the declared build output, keeps the receipt and the note, and never removes the
+// worktree.
+#[test]
+fn the_sweep_frees_the_declared_build_output_and_keeps_the_evidence_and_notes() {
+    let mut sc = SweepCase::new();
+    let (wt, head12) = built_with_kept(&sc.fx, "gc-done");
+    age(&wt, 30);
+    let card = sc.card(&wt, SWEEP_S1);
+    sc.release(&card);
+
+    let got = sc.clean(&card);
+    assert_eq!(got["error"], Value::Null, "{got}");
+    // The own-card pass still answers today's skip for a worktree of the preserved place; the
+    // sweep is the pass that acts on it.
+    assert_eq!(got["worktrees"][0]["action"], json!("skip"), "{got}");
+    let sweep = &got["sweep"];
+    assert!(sweep["error"].is_null(), "{got}");
+    let e = sweep_entry(sweep, &wt);
+    assert_eq!(e["action"], json!("trim"), "{sweep}");
+    assert_eq!(e["status"], json!("trimmed"), "{sweep}");
+    assert_eq!(e["reasons"], json!([]), "{sweep}");
+    assert!(
+        e["trim_bytes"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no freed bytes: {sweep}"))
+            > 0,
+        "{sweep}"
+    );
+    assert!(
+        e["trim_files"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no freed file count: {sweep}"))
+            > 0,
+        "{sweep}"
+    );
+    assert_eq!(sweep["trim_bytes"], e["trim_bytes"], "{sweep}");
+    assert_eq!(sweep["trim_files"], e["trim_files"], "{sweep}");
+
+    // Trim, never remove: the build folder went, every kept entry and the worktree itself
+    // stayed.
+    assert!(!wt.join("target/debug").exists(), "{sweep}");
+    assert!(
+        wt.join("target/notes.md").is_file(),
+        "the note was taken: {sweep}"
+    );
+    assert!(
+        wt.join("target")
+            .join(format!("check-affected-{head12}"))
+            .join("summary.txt")
+            .is_file(),
+        "the receipt was taken: {sweep}"
+    );
+    assert!(
+        wt.is_dir() && sc.fx.registered(&wt),
+        "the worktree was removed: {sweep}"
+    );
+}
+
+// SPEC-20261204-worktree-gc-moai-evidence AC-6 (REQ-5, REQ-7): the active case — the newest
+// change sits inside the recent window, which the sweep keeps (it marks nothing `settled`).
+#[test]
+fn the_sweep_keeps_a_worktree_with_a_recent_change() {
+    let mut sc = SweepCase::new();
+    let (wt, _head12) = built_with_kept(&sc.fx, "gc-active");
+    let card = sc.card(&wt, SWEEP_S1);
+    sc.release(&card);
+
+    let got = sc.clean(&card);
+    let sweep = &got["sweep"];
+    let e = sweep_entry(sweep, &wt);
+    sweep_kept(&got, sweep, e, &wt, "recent_change");
+    assert!(sc.fx.registered(&wt), "{sweep}");
+}
+
+// SPEC-20261204-worktree-gc-moai-evidence AC-6 (REQ-5, REQ-7): the dirty case — an uncommitted
+// tracked edit keeps the worktree whole.
+#[test]
+fn the_sweep_keeps_a_worktree_with_a_tracked_change() {
+    let mut sc = SweepCase::new();
+    let (wt, _head12) = built_with_kept(&sc.fx, "gc-dirty");
+    age(&wt, 30);
+    fs::write(wt.join("a.txt"), "changed\n").unwrap();
+    let card = sc.card(&wt, SWEEP_S1);
+    sc.release(&card);
+
+    let got = sc.clean(&card);
+    let sweep = &got["sweep"];
+    let e = sweep_entry(sweep, &wt);
+    sweep_kept(&got, sweep, e, &wt, "tracked_changes");
+    assert!(sc.fx.registered(&wt), "{sweep}");
+}
+
+// SPEC-20261204-worktree-gc-moai-evidence AC-6 (REQ-5, REQ-7): the in-review case — a live
+// card reservation naming the worktree keeps it.
+#[test]
+fn the_sweep_keeps_a_worktree_with_a_live_claim() {
+    let mut sc = SweepCase::new();
+    let (wt, _head12) = built_with_kept(&sc.fx, "gc-claim");
+    age(&wt, 30);
+    let landed = sc.card(&wt, SWEEP_S1);
+    sc.release(&landed);
+    sc.card(&wt, SWEEP_S2);
+
+    let got = sc.clean(&landed);
+    let sweep = &got["sweep"];
+    let e = sweep_entry(sweep, &wt);
+    sweep_kept(&got, sweep, e, &wt, "live_claim");
+    assert!(sc.fx.registered(&wt), "{sweep}");
+}
+
+// SPEC-20261204-worktree-gc-moai-evidence AC-6 (REQ-5, REQ-7): the aborted-recovery case — the
+// reservation ended but the head is not merged, so the sweep keeps everything.
+#[test]
+fn the_sweep_keeps_a_worktree_whose_head_is_not_merged() {
+    let mut sc = SweepCase::new();
+    let wt = sc.fx.fresh("gc-recover", &sc.fx.place("gc-recover"));
+    write(&wt.join("gc-recover.txt"), "work\n");
+    git(&wt, &["add", "gc-recover.txt"]);
+    git(&wt, &["commit", "-q", "-m", "not on integ"]);
+    write(&wt.join("target/debug/.cargo-lock"), "");
+    write(&wt.join("target/debug/deps/lib_gc.rlib"), "bytes");
+    write(&wt.join("target/notes.md"), "lane notes\n");
+    age(&wt, 30);
+    let card = sc.card(&wt, SWEEP_S1);
+    sc.release(&card);
+
+    let got = sc.clean(&card);
+    let sweep = &got["sweep"];
+    let e = sweep_entry(sweep, &wt);
+    sweep_kept(&got, sweep, e, &wt, "not_merged");
+    assert!(sc.fx.registered(&wt), "{sweep}");
+}

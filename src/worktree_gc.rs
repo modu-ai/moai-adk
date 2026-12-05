@@ -303,6 +303,34 @@ pub fn split_target(target: &Path) -> (Vec<PathBuf>, Vec<String>) {
     (cargo, other)
 }
 
+/// The freed file count of a trim (SPEC-20261204-worktree-gc-moai-evidence REQ-8): the regular
+/// files the trim paths name — a file entry counts one, a folder counts the files it holds.
+/// Links are not followed (the rule [`bytes_under`] walks by); a missing or unreadable path
+/// counts nothing. Bounded by `deadline` like [`bytes_under`]: past it the count stops, so the
+/// figure is a lower bound.
+fn count_files_under(paths: &[PathBuf], deadline: Instant) -> u64 {
+    let mut total = 0u64;
+    let mut stack: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        stack.push(p.clone());
+        while let Some(path) = stack.pop() {
+            if Instant::now() >= deadline {
+                return total;
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(m) if m.is_dir() => {
+                    if let Ok(rd) = fs::read_dir(&path) {
+                        stack.extend(rd.flatten().map(|e| e.path()));
+                    }
+                }
+                Ok(m) if m.is_file() => total += 1,
+                _ => {}
+            }
+        }
+    }
+    total
+}
+
 /// The cargo build folders of `wt` (SPEC-20261129-worktree-build-trim D-10): real folders that
 /// hold a real `.cargo-lock` file at `target/<name>` or `target/<name>/<name>`, with no link on
 /// the way. `target/tmp` is never looked into, and a `CACHEDIR.TAG` alone makes no build folder:
@@ -1867,6 +1895,11 @@ pub fn plan_settled(
         } else {
             bytes_under(trim_paths, deadline)
         };
+        let trim_files = if action == "skip" || pace.trim_place {
+            0
+        } else {
+            count_files_under(trim_paths, deadline)
+        };
         if pace.trim_place && action != "skip" {
             unmeasured.push((candidates.len(), trim_paths.clone()));
         }
@@ -1890,6 +1923,7 @@ pub fn plan_settled(
             "evidence_kinds": evidence_kinds_json(&f),
             "change_age_secs": f.change_age_secs,
             "trim_bytes": trim_bytes,
+            "trim_files": trim_files,
             "bytes_partial": partial,
             "lifecycle": lifecycle(
                 &path,
@@ -1904,6 +1938,7 @@ pub fn plan_settled(
     for (at, paths) in unmeasured {
         let (bytes, partial) = bytes_under(&paths, deadline);
         candidates[at]["trim_bytes"] = json!(bytes);
+        candidates[at]["trim_files"] = json!(count_files_under(&paths, deadline));
         candidates[at]["bytes_partial"] = json!(partial);
     }
     candidates.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
