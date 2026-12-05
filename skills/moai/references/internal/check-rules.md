@@ -2,7 +2,7 @@
 
 When to read: in RUN step 5, before you decide which checks you run yourself and whether a remote run may stand in for one, and again from the failure-table row for a red check.
 
-The receipt is RUN step 7 and the wide set belongs to the lander; neither is restated here. The tier line of a head and the floor list of paths stand only in the audit contract's section "Audit tiers".
+The check result is RUN step 7 and the wide set belongs to the lander; neither is restated here. The tier line of a head and the floor list of paths stand only in the audit contract's section "Audit tiers".
 
 ## Who runs which check
 
@@ -11,7 +11,7 @@ The receipt is RUN step 7 and the wide set belongs to the lander; neither is res
 | Author: new or changed code | every check of each language and suite the change touches, on the exact tree | no for what the change touches; a remote run there is extra evidence, never a replacement |
 | Author: a language or suite the change does not touch (for example the Rust suite of a change that touches only documents) | nothing for that suite; record its local run as `not_run` | yes, under the citation conditions |
 | Repair lane: the repair changes code | every check on the repair head | no |
-| Auditor: the audited head changes code | what the tier line of the head says: the lane's receipt is cited, the head is not run again, no mutant | no |
+| Auditor: the audited head changes code | what the tier line of the head says: the lane's check result is cited, the head is not run again, no mutant | no |
 | Delta auditor: merge-only delta (the merge-tree result equals the pushed tree and the lane changed nothing itself) | only the tests that target the files the merge brought in; the local full suite is `not_run` | yes, under the citation conditions |
 | Author: a skill package file changes | the file's sha256 entry refreshed in the package's source manifest in the same commit (`shasum -a 256 <file>`), then the package's manifest and route tests | no for the package tests; the rest follows the rows above |
 

@@ -2293,7 +2293,7 @@ fn land_scans_the_flow_names_repo_scans_the_merge_tree_and_the_receipt_step() {
         "--refs <tip> <head>",
         "merge tree",
         "`scan:<id>`",
-        "receipt step",
+        "check-result step",
         "moai card land",
     ] {
         assert!(
@@ -2480,7 +2480,7 @@ const SELF_CHECK_ITEM3_TAIL: &str = "The set before READY is that receipt and no
 const SELF_CHECK_ITEM5_TAIL: &str = "`moai repo-scans --refs <tip> HEAD` lists the repo-wide scans the change set needs; run only their `cargo` checks, as `moai card land` asks for cargo checks only.";
 
 /// The audit-brief bullet of the flow reference, the whole line.
-const FLOW_AUDIT_BRIEF_BULLET: &str = "- Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a receipt step `scan:<id>` of the PASS for `moai card land`.";
+const FLOW_AUDIT_BRIEF_BULLET: &str = "- Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a check-result step `scan:<id>` of the PASS for `moai card land`.";
 
 /// What item 5 (`Files tests read:`) gets wrong: the repo-scans command must be named and its
 /// list read as cargo checks only. The item is read whole from its command to the end of its
@@ -2596,7 +2596,7 @@ fn self_check_pins_reject_reversed_sentences() {
 
 /// What the audit-brief bullet of the flow reference lacks of its restored meanings, beside the
 /// cargo-only reading: the brief names the scan tests the command picks, and each is recorded as a
-/// receipt step of the PASS. The whole line is read, so `never name`, `never record` and a word
+/// check-result step of the PASS. The whole line is read, so `never name`, `never record` and a word
 /// after the phrases are not the sentence.
 fn flow_scan_receipt_problems(flow: &str) -> Vec<String> {
     let mut problems = repo_scans_cargo_only_problems(flow);
@@ -2613,7 +2613,7 @@ fn flow_scan_receipt_problems(flow: &str) -> Vec<String> {
 }
 
 /// SPEC-20261123-self-check-rust-only AC-6 (REQ-5, REQ-6): the audit-brief bullet names the scan
-/// tests and records each as a receipt step of the PASS, and the flow reference stays at the size
+/// tests and records each as a check-result step of the PASS, and the flow reference stays at the size
 /// the integration tip has.
 #[test]
 fn land_scans_the_flow_names_the_scan_tests_and_the_pass_receipt_step() {

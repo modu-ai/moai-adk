@@ -21,7 +21,7 @@ Read the diff and the command output yourself; the author's own list of what cha
 
 ## When the change alters an output
 
-A change to what a command prints, how a file is laid out or which rows a table lists can break a test that never names it. The implementation agent finds every test that reads that output (search the test folders for the command, the file, its golden file and the changed text) and runs all of them. The audit agent lists those tests and checks that the lane's receipt ran each: a light audit runs nothing and a high-risk audit runs only the modules its brief names, so the auditor never reruns them all; a test the receipt did not run is a finding, and a test the auditor did not run itself is `not_run`.
+A change to what a command prints, how a file is laid out or which rows a table lists can break a test that never names it. The implementation agent finds every test that reads that output (search the test folders for the command, the file, its golden file and the changed text) and runs all of them. The audit agent lists those tests and checks that the lane's check result ran each: a light audit runs nothing and a high-risk audit runs only the modules its brief names, so the auditor never reruns them all; a test the check result did not run is a finding, and a test the auditor did not run itself is `not_run`.
 
 ## For the implementation agent
 

@@ -57,8 +57,8 @@ fn missing_line(missing: &[&Needed]) -> String {
         })
         .collect();
     format!(
-        "the merge tree needs these repo-wide scan tests and no PASS receipt of this head covers \
-         them: {}",
+        "the merge tree needs these repo-wide scan tests and no PASS check result of this head \
+         covers them: {}",
         parts.join("; ")
     )
 }
