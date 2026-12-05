@@ -937,7 +937,7 @@ fn card_land_boundary_batch_drop_reasons_keep_their_text() {
         json!([
             {
                 "card": b.cards[0].0, "head": b.cards[0].1,
-                "reason": "no_spec: the card names no SPEC, so its join commit cannot name one",
+                "reason": "no_spec: the head changes tier 2 floor paths (src/gate_fixture.rs): a SPEC approval is needed for its join",
             },
             {
                 "card": b.cards[3].0, "head": b.cards[3].1,
