@@ -3854,10 +3854,7 @@ mod tests {{
 
     // A constant or a `let` name that points at a name the earlier rules take for the state
     // folder is an alias of it, whatever that name's value spells.
-    let root = format!(
-        "pub const HOME_STATE_DIR: &str = \"{}\";\n",
-        moai_cli::HOME_STATE_DIR
-    );
+    let root = format!("pub const HOME_STATE_DIR: &str = \"{}\";\n", ".moai-cli");
     let pointing = r#"
 const OLD: &str = crate::HOME_STATE_DIR;
 static OLD_AGAIN: &str = OLD;

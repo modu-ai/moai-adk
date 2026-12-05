@@ -170,7 +170,7 @@ fn ac2_the_line_comes_from_the_ui_text_table_in_both_languages() {
 #[test]
 fn dismiss_on_a_home_with_the_earlier_folder_writes_under_moai_only() {
     let home = TempHome::new();
-    let earlier = home.path().join(moai_cli::HOME_STATE_DIR);
+    let earlier = home.path().join(".moai-cli");
     fs::create_dir_all(&earlier).unwrap();
     let v = dismiss(&home);
     assert_eq!(v["dismissed"]["written"], json!(true), "{v}");

@@ -687,7 +687,7 @@ fn install_inspect_names_the_home_state_root_by_its_marker() {
         "go HOME: {go}"
     );
     assert!(
-        fs::symlink_metadata(home.join(moai_cli::HOME_STATE_DIR)).is_err(),
+        fs::symlink_metadata(home.join(".moai-cli")).is_err(),
         "go HOME: the earlier state folder was created"
     );
     // This generation's marker alone.

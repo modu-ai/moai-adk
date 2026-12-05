@@ -435,7 +435,7 @@ fn in_order(text: &str, words: &[&str]) -> Result<(), String> {
 fn the_state_folder_sentences_match_the_state_root_rules() {
     let new_dir = moai_cli::state_root::MOAI_DIR;
     let kept: Vec<&str> = {
-        let mut v = vec![moai_cli::PROJECT_STATE_DIR, moai_cli::HOME_STATE_DIR];
+        let mut v = vec![moai_cli::PROJECT_STATE_DIR, ".moai-cli"];
         v.dedup();
         v
     };

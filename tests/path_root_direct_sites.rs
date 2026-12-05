@@ -225,7 +225,6 @@ fn a_new_spelling_outside_the_baseline_fails_the_scan_and_a_lower_count_passes()
     assert!(over_baseline(&[base("state_root.rs", "fn quiet() {}\n")]).is_empty());
 }
 
-#[test]
 /// Only the state folder of the one remaining name is skipped (SPEC-20261205-plain-state-dir
 /// REQ-3: the earlier `.moai-cli` name is retired with its reads, so a leftover folder is just a
 /// folder whose contents detect sees).

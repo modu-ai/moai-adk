@@ -316,7 +316,7 @@ pub fn ensure_project_state(project: &std::path::Path) -> Result<()> {
     };
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     let go_on = "run the same command again after sorting the two folders out".to_string();
-    let mut move_back = |done: &[(PathBuf, PathBuf)]| {
+    let move_back = |done: &[(PathBuf, PathBuf)]| {
         for (from, to) in done.iter().rev() {
             let _ = std::fs::rename(to, from);
         }

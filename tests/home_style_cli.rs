@@ -705,7 +705,7 @@ fn installing_into_a_second_config_folder_creates_nothing_under_the_earlier_stat
     let (_t, home) = home();
     assert!(moai_cli::home_root::adopt_new(&home, "test").unwrap());
     // The earlier generation's HOME state folder, by its named constant.
-    let earlier = home.join(moai_cli::HOME_STATE_DIR);
+    let earlier = home.join(".moai-cli");
     fs::create_dir_all(earlier.join("keep")).unwrap();
     fs::write(earlier.join("keep/a.txt"), "a\n").unwrap();
     let before = listing(&earlier);
@@ -720,7 +720,7 @@ fn installing_into_a_second_config_folder_creates_nothing_under_the_earlier_stat
     let (_t2, fresh) = project_with(&[]);
     assert!(moai_cli::home_root::adopt_new(&fresh, "test").unwrap());
     folder_install(&fresh, Some(&fresh.join("p")));
-    assert!(!fresh.join(moai_cli::HOME_STATE_DIR).exists());
+    assert!(!fresh.join(".moai-cli").exists());
 }
 
 /// AC-6 (REQ-7): while the HOME's state root is not this generation's, a second folder is blocked
@@ -729,7 +729,7 @@ fn installing_into_a_second_config_folder_creates_nothing_under_the_earlier_stat
 fn a_second_folder_is_blocked_while_the_state_root_is_not_this_generations() {
     let (_t, home) = home();
     // A HOME on the earlier generation's state folder (by its named constant).
-    fs::create_dir_all(home.join(moai_cli::HOME_STATE_DIR)).unwrap();
+    fs::create_dir_all(home.join(".moai-cli")).unwrap();
     let second = home.join("profiles/b");
     let h = home.to_str().unwrap();
     let pkg = package();
@@ -775,7 +775,7 @@ fn a_blocked_second_folder_names_the_way_out_without_internal_words() {
     let h = home.to_str().unwrap();
     let pkg = package();
     let pkg = pkg.to_str().unwrap();
-    fs::create_dir_all(home.join(moai_cli::HOME_STATE_DIR)).unwrap();
+    fs::create_dir_all(home.join(".moai-cli")).unwrap();
     let second = home.join("profiles/b");
     let planned = folder_run(&home, Some(&second), &["home-style-plan", h, pkg]);
     let targets = planned["result"]["targets"].as_array().unwrap();
