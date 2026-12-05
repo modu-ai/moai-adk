@@ -21,6 +21,7 @@
 use super::input;
 use super::land::check::floor_tier;
 use super::landed;
+use super::note_terms;
 use super::work;
 use crate::check_affected;
 use crate::ledger::reservation;
@@ -876,20 +877,31 @@ fn ready_text(p: &NoteParts<'_>) -> String {
         .collect();
     out.push_str(&format!("fast gates: {}\n", gates.join(" ")));
     out.push_str("criteria:\n");
+    // C-802: the copied evidence and reason are text the card already holds, recorded maybe
+    // before the word list existed. The note screen checks the whole body, so the copy is
+    // rewritten with the word to write instead and one line says so; the stored text on the
+    // card stays as it was.
+    let mut stored_rewritten = 0usize;
     for c in p.criteria {
         match c.status.as_str() {
-            "met" => out.push_str(&format!(
-                "  {} met: {}\n",
-                c.seq,
-                c.evidence.as_deref().unwrap_or("")
-            )),
-            _ => out.push_str(&format!(
-                "  {} {}: {}\n",
-                c.seq,
-                c.status,
-                c.reason.as_deref().unwrap_or(&c.text)
-            )),
+            "met" => {
+                let (evidence, changed) = note_terms::rewrite(c.evidence.as_deref().unwrap_or(""));
+                stored_rewritten += usize::from(changed);
+                out.push_str(&format!("  {} met: {}\n", c.seq, evidence));
+            }
+            _ => {
+                let copied = c.reason.as_deref().unwrap_or(&c.text);
+                let (reason, changed) = note_terms::rewrite(copied);
+                stored_rewritten += usize::from(changed);
+                out.push_str(&format!("  {} {}: {}\n", c.seq, c.status, reason));
+            }
         }
+    }
+    if stored_rewritten > 0 {
+        out.push_str(&format!(
+            "stored-terms: {stored_rewritten} copied text(s) rewritten with the word list's \
+             replacements; the stored evidence on the card stays as it was\n"
+        ));
     }
     if p.outside.is_empty() {
         out.push_str("outside-scope: none\n");
