@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261205-verdict-worktree-cleanup
 title: "Recording a verdict cleans up the audit worktree; nested and build-folder worktrees are refused"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-05
+approval: {by: user, at: 2026-12-05, basis: "승인 (추천)", digest: "sha256:24cbb1e0e302f996a5bdd0f242498d723fef5b3c86279b6318a47557fe045c10"}
 ---
 
 # Recording a verdict cleans up the audit worktree; nested and build-folder worktrees are refused
