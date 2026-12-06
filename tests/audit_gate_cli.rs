@@ -609,3 +609,133 @@ fn a_release_summary_comment_decides_the_gate() {
     bad["release_base"] = json!(5);
     assert_eq!(run(&bad, &[]).status.code(), Some(1));
 }
+
+/// SPEC-20261126-release-summary-parts AC-8 (REQ-10, REQ-14, REQ-22 to REQ-25): a release summary
+/// in two parts with a `PRE` line decides the gate through the command: the `PRE` line counts
+/// before the cutoff and the result says how many, a `PRE` line at the cutoff is a landing
+/// without a verdict, a part that is not posted is `missing` and a wrong `pre` count is `fail`.
+#[test]
+fn a_pre_line_set_decides_the_gate() {
+    use moai_cli::release_audit_summary::{
+        self as summary, Kind, Line, PartInfo, Summary, Verdict, PRE_CUTOFF_UNIX,
+    };
+
+    const MB: &str = "4444444444444444444444444444444444444444";
+    const S_AUTH: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+    const S_REV: &str = "cccccccc-0000-4000-8000-00000000000c";
+
+    let pass = Kind::Pass(vec![Verdict {
+        card: 1,
+        head: "abcdef012345".into(),
+        tier: 0,
+        reviewer: 1,
+        excluded: vec![0],
+        event: 7,
+    }]);
+    let pre = |t: u64| Kind::Pre {
+        t,
+        cards: vec![2],
+        title: "an early direct commit".into(),
+    };
+    // Three landings from `MB` to `H`, the first two in part 1 and the last in part 2.
+    let (a, b) = ("5".repeat(40), "6".repeat(40));
+    let parts = |first: Kind| -> Vec<(Summary, PartInfo)> {
+        let part = |lines: Vec<Line>, index: usize, from: &str| {
+            let to = lines.last().unwrap().sha.clone();
+            (
+                Summary {
+                    head: H.into(),
+                    base: MB.into(),
+                    sessions: vec![S_AUTH.into(), S_REV.into()],
+                    lines,
+                },
+                PartInfo {
+                    index,
+                    of: 2,
+                    set: "0".repeat(64),
+                    from: from.into(),
+                    to,
+                },
+            )
+        };
+        let line = |sha: &str, parent: &str, kind: Kind| Line {
+            sha: sha.into(),
+            parent: parent[..12].into(),
+            kind,
+        };
+        let mut parts = vec![
+            part(vec![line(&a, MB, first), line(&b, &a, pass.clone())], 1, MB),
+            part(vec![line(H, &b, pass.clone())], 2, &b),
+        ];
+        let set = summary::set_id(&parts);
+        for (_, info) in &mut parts {
+            info.set = set.clone();
+        }
+        parts
+    };
+    let comments = |parts: &[(Summary, PartInfo)], ids: &[u64]| -> Vec<Value> {
+        parts
+            .iter()
+            .zip(ids)
+            .map(|((s, info), id)| {
+                json!({"id": id, "author_association": "MEMBER",
+                       "body": summary::part_comment(s, info).unwrap()})
+            })
+            .collect()
+    };
+    let release = |comments: Vec<Value>| -> Value {
+        json!({"schema_version": 1, "pr": 9, "head": H, "release_base": MB,
+               "body": "audit-tier: 2 release\n\nbody", "comments": comments})
+    };
+
+    // Before the cutoff the `PRE` line counts, and the result names the count.
+    let early = parts(pre(PRE_CUTOFF_UNIX - 1));
+    let r = decide(&release(comments(&early, &[41, 42])));
+    assert_eq!(r["state"], "pass", "{r}");
+    assert_eq!(r["rule"], "release-summary", "{r}");
+    assert_eq!(r["comment"], json!(41), "{r}");
+    assert_eq!(r["pre_counted"], json!(1), "{r}");
+    let ok = run(&release(comments(&early, &[41, 42])), &["--require-pass"]);
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // At the cutoff it is a landing with no verdict, by name.
+    let late = parts(pre(PRE_CUTOFF_UNIX));
+    let r = decide(&release(comments(&late, &[41, 42])));
+    assert_eq!(
+        (r["state"].clone(), r["rule"].clone()),
+        (json!("missing"), json!("summary-landings")),
+        "{r}"
+    );
+    assert!(r["reason"].as_str().unwrap().contains(&a[..12]), "{r}");
+
+    // Part 2 is not posted: missing at every tier.
+    let one = comments(&early, &[41, 42])[..1].to_vec();
+    let r = decide(&release(one));
+    assert_eq!(
+        (r["state"].clone(), r["rule"].clone()),
+        (json!("missing"), json!("summary-parts")),
+        "{r}"
+    );
+    assert!(r["reason"].as_str().unwrap().contains("part(s) 2"), "{r}");
+
+    // A `pre` count that is wrong or 0 is a comment that does not read.
+    for wrong in [" pre=2", " pre=0"] {
+        let mut broken = comments(&early, &[41, 42]);
+        let text = broken[0]["body"]
+            .as_str()
+            .unwrap()
+            .replacen(" pre=1", wrong, 1);
+        broken[0]["body"] = json!(text);
+        let r = decide(&release(broken));
+        assert_eq!(
+            (r["state"].clone(), r["rule"].clone()),
+            (json!("fail"), json!("summary-malformed")),
+            "{wrong}: {r}"
+        );
+    }
+}
