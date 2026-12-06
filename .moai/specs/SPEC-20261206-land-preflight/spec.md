@@ -2,10 +2,10 @@
 id: SPEC-20261206-land-preflight
 title: "랜딩이 자격을 체크 전에 보고 바로 알리게: 미리보기와 즉시 알림"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-06
 branch: spec/land-preflight-20261206
-approval: {by: user, at: 2026-12-06, basis: "사용자 결정 2026-12-06 19:49 KST: 리더 대화에서 개정 1 승인 (추천), Q1 제출을 거절 (추천), Q2 바꾸지 않기 (추천)을 골랐어요(결정 노트 13224, 결정 기록 같은 시각 줄). 승인 질문은 노트 13221의 질문이고, 대상은 개정 1 커밋 d31a7c58f6이에요. digest는 moai spec show로 다시 읽은 approval_digest이고 리더가 읽은 값과 같아요.", digest: "sha256:9b647fbb321c14b4dde2ea43f75aa9d07bacfacb7490df9385266972561cf44e"}
+approval: {by: user, at: 2026-12-06, basis: "개정 2: 사용자 결정 2026-12-06 22:29 KST, 리더 대화에서 개정 2를 승인 (추천)으로 골랐어요(결정 노트 13245, 결정 기록 같은 시각 줄). 내용의 선택은 노트 13243(22:26 KST)이고 질문은 노트 13241이에요. 대상은 개정 2 draft 커밋 696d5cf1b4이고, digest는 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:7ba3115ce5225839202672c4c04316aaeaaf4323237ee5394f9e9844d15251b9"}
 ---
 
 # 랜딩이 자격을 체크 전에 보고 바로 알리게: 미리보기와 즉시 알림
@@ -16,7 +16,7 @@ approval: {by: user, at: 2026-12-06, basis: "사용자 결정 2026-12-06 19:49 K
 
 ## Docs
 
-리더는 묶음을 시작하기 전에 `moai card land-batch <card>=<head> <card>=<head> --by leader --preflight`로 어느 head가 들어가고 어느 head가 어떤 이유로 빠지는지 몇 초 만에 봐요. 체크도 쓰기도 없어요. 예: `would_land: <card>`, `dropped: <card> no_spec: a verdict of the card states tier 2 ...`. 묶음을 실제로 돌릴 때도 체크 전에 빠지는 head는 그 순간 표준 오류에 `drop <card>: no_spec ...` 한 줄로 나와서, 한 시간 뒤 답을 기다리지 않아도 돼요. `moai card land C-n --head <head> --by leader --preflight`는 한 카드의 같은 판정만 돌려줘요. 레인은 `card submit` 때 tier 2 바닥 경로를 바꾸는데 승인된 SPEC이 없으면 체크를 돌리기 전에 거절돼요.
+리더는 묶음을 시작하기 전에 `moai card land-batch <card>=<head> <card>=<head> --by leader --preflight`로 어느 head가 들어가고 어느 head가 어떤 이유로 빠지는지 몇 초 만에 봐요. 체크도 쓰기도 없어요. 예: `would_land: <card>`, `dropped: <card> no_spec: a verdict of the card states tier 2 ...`. 묶음을 실제로 돌릴 때도 체크 전에 빠지는 head는 그 순간 표준 오류에 `drop <card> <short head>: no_spec ...` 한 줄로 나와서, 한 시간 뒤 답을 기다리지 않아도 돼요. `moai card land C-n --head <head> --by leader --preflight`는 한 카드의 같은 판정만 돌려줘요. 레인은 `card submit` 때 tier 2 바닥 경로를 바꾸는데 승인된 SPEC이 없으면 체크를 돌리기 전에 거절돼요. 제출 단계의 SPEC 확인은 레인 워크트리의 SPEC 파일을 읽는 이른 안내이고 게이트가 아니에요. 랜딩이 같은 판정을 다시 해요.
 
 ## Non-goals
 
@@ -37,15 +37,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-4: While `--preflight` runs, the command shall start no check, write no ledger row and move no ref.
 - REQ-5: When `card land` is given `--preflight`, the command shall run the refusals of the landing up to its first write and answer `would_land` or the refusal. · failure: none — a refusal is the answer.
 - REQ-6: The reason of a refusal shall be the same text in the preview, in the notice and in the landing's own refusal.
-- REQ-7: When `card submit` finds that the range changes a tier 2 floor path and the card names no approved SPEC, the command shall refuse before the check starts and name the paths and `moai card spec`.
-- REQ-8 (REQ-7): IF the changed paths cannot be read, THEN `card submit` shall go on as it does today and say the floor was not judged.
+- REQ-7: When `card submit` finds that the range changes a tier 2 floor path and the card names no approved SPEC, the command shall refuse before the check starts and name the paths and `moai card spec`. · failure: none — a range whose changed paths cannot be read is refused as it always was, before this check.
 
 ## Acceptance
 
 - AC-1 (REQ-1): a batch with a head whose card names no SPEC and has a tier 2 verdict writes the drop line to standard error before the check program runs, and still lists the head in `dropped` of the answer · verify: `cargo nextest run --offline --locked --test card -E 'test(card_land_preflight_cli::notice_)'`
 - AC-2 (REQ-2, REQ-3, REQ-4, REQ-6): `land-batch --preflight` over a head that would land, a head with no PASS and a head with no SPEC at tier 2 answers `would_land` for the first and the landing's own reason text for the others, a head whose refusal cannot be read is `unjudged`, the check program never ran, and the ledger event count and the integration ref are the same before and after · verify: `cargo nextest run --offline --locked --test card -E 'test(card_land_preflight_cli::batch_preview_)'`
 - AC-3 (REQ-5, REQ-6): `card land --preflight` answers `would_land` for a landable head and the same refusal text as a real `card land` for a head with no PASS, and writes nothing · verify: `cargo nextest run --offline --locked --test card -E 'test(card_land_preflight_cli::single_preview_)'`
-- AC-4 (REQ-7, REQ-8): `card submit` refuses a range that changes a tier 2 floor path when the card names no approved SPEC, before the check program runs, and goes on with a note when the floor cannot be judged · verify: `cargo nextest run --offline --locked --test card -E 'test(card_submit_cli::floor_spec_)'`
+- AC-4 (REQ-7): `card submit` refuses a range that changes a tier 2 floor path when the card names no approved SPEC, before the check program runs · verify: `cargo nextest run --offline --locked --test card -E 'test(card_submit_cli::floor_spec_)'`
 - AC-5 (REQ-2, REQ-4): the landing gate is not weaker: the existing landing refusals and the batch tests pass as they are, apart from the help text that lists the new option · verify: `cargo nextest run --offline --locked --test card -E 'test(card_land_cli) | test(card_land_batch_cli) | test(card_land_boundary_cli)'`
 
 ## Scope
@@ -67,7 +66,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 2. 알림: `attach_specs`와 `join`이 head를 `dropped`에 넣는 자리마다, 그리고 SPEC-20261206-batch-landing-reuse의 REQ-1이 만드는 체크 전 판정이 head를 빼는 자리마다 한 줄을 표준 오류에 써요. 답의 모양은 그대로예요.
 3. 미리보기: `BatchRequest`에 `preflight: bool`을 두어 `land_batch`가 `attach_specs`와 조인(커밋 객체만 만들고 ref는 옮기지 않아요) 뒤 `land_preflight`를 head마다 `scans_by_run=true`로 부르고 `would_land[]`, `dropped[]`, `unjudged[]`만 답해요. 체크 호출 앞에서 끝내요. `card land --preflight`는 `land_preflight(parent=tip)`를 한 카드에 불러요.
 4. 이유 문장: 세 자리(미리보기, 알림, 랜딩)가 같은 함수가 돌려준 문장을 그대로 써요(새 문장을 만들지 않아요).
-5. READY 거절: `card submit`이 범위의 바뀐 경로를 읽어 `floor_tier`(`src/card/land/check.rs:550`)로 tier 2인지 보고, 카드의 SPEC 연결과 승인 상태가 없으면 체크 전에 거절해요. 경로를 못 읽으면 지금처럼 가고 노트에 못 봤다고 적어요.
+5. READY 거절: `card submit`이 범위의 바뀐 경로를 읽어 `floor_tier`(`src/card/land/check.rs:550`)로 tier 2인지 보고, 카드의 SPEC 연결과 승인 상태가 없으면 체크 전에 거절해요. 경로를 못 읽으면 지금처럼 그 앞에서 거절해요.
 6. 테스트: 새 모듈 `tests/card/card_land_preflight_cli.rs`(접두 `notice_`, `batch_preview_`, `single_preview_`)와 `card_submit_cli`의 `floor_spec_`로 AC-1~4를 핀하고, 기존 경계 핀과 도움말 골든 파일은 새 옵션 한 줄만 고쳐요.
 7. 구현 순서: SPEC-20261206-batch-landing-reuse의 슬라이스 2가 랜딩된 뒤 그 위에서 해요. 그 슬라이스가 `batch.rs`의 같은 자리(체크 전 판정)를 바꾸기 때문이에요.
 8. `cargo fmt --all` 뒤 AC-1~5의 verify를 적은 그대로 돌리고, READY에서 `moai check affected --card <base>..<head>`를 감싸지 않고 한 번 돌려요.
@@ -82,8 +81,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 레인이 READY를 낼 때 tier 2 바닥 경로를 바꾸는데 승인된 SPEC이 없는 카드를 체크 전에 거절하나요? → A: 거절해요(사용자 선택 "제출을 거절 (추천)", 2026-12-06 19:49 KST). 이유와 고칠 명령(`moai card spec`)을 알려요(REQ-7, REQ-8).
+- Q1: 레인이 READY를 낼 때 tier 2 바닥 경로를 바꾸는데 승인된 SPEC이 없는 카드를 체크 전에 거절하나요? → A: 거절해요(사용자 선택 "제출을 거절 (추천)", 2026-12-06 19:49 KST). 이유와 고칠 명령(`moai card spec`)을 알려요(REQ-7).
 - Q2: 리뷰어가 판정을 기록할 때(`card verdict`)도 같은 거절이나 경고를 하나요? → A: 바꾸지 않아요(사용자 선택 "바꾸지 않기 (추천)", 같은 시각). 리뷰어는 SPEC을 고칠 수 없어서 거기서는 거절하지 않아요(D-2).
+- Q3: 개정 2에서 `card submit`이 바뀐 경로를 못 읽을 때 "지금처럼 가고 못 판정했다고 말한다"는 문장을 어떻게 하나요? → A: 문장을 지워 코드에 맞춰요(사용자 선택 "A. 문장을 지워 코드에 맞춤 (추천)", 2026-12-06 22:26 KST, 결정 노트 13243). 동작은 지금 그대로 못 읽으면 거절이고, 그 문장은 REQ-8과 AC-4의 해당 절과 함께 없어져요.
+- Q4: 개정 2에서 문장을 코드에 맞출 때 Docs에 두 줄을 더하나요? → A: 둘 다 넣어요(사용자 선택 "둘 다 넣기 (추천)", 같은 시각, 같은 결정 노트). Docs 예시에 짧은 head를 넣고, 제출 단계의 SPEC 확인은 이른 안내이고 판정은 랜딩이 다시 한다는 한 줄을 더해요.
 
 ## Decisions
 

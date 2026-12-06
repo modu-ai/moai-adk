@@ -7,7 +7,10 @@
 //! 1. the tip is read and the pending heads are joined onto it in order (a head the tip already
 //!    holds or stands on needs no join; a head that cannot be joined is dropped);
 //! 2. every head is judged with the landing's read-only refusals before the first check, and a
-//!    refused head leaves with no check run for it (SPEC-20261206-batch-landing-reuse);
+//!    refused head leaves with no check run for it (SPEC-20261206-batch-landing-reuse). A head
+//!    that leaves before a check writes one line to standard error as it leaves, and
+//!    `--preflight` stops at this step and answers `would_land`, `dropped` and `unjudged` for
+//!    every head ([`preview`], SPEC-20261206-land-preflight);
 //! 3. the check runs on the last join, in the one private worktree of the batch that each run
 //!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). On PASS the heads
 //!    land in order, each by its own compare-and-swap; the tip has moved, so what is still pending
@@ -68,6 +71,9 @@ pub struct BatchRequest<'a> {
     /// at the join and passes with exit 0. `None` runs the wide `check affected` in this process.
     /// The command line has no flag for it: the tests set it through the environment.
     pub check_cmd: Option<&'a Path>,
+    /// `--preflight`: judge every head with the refusals of the landing and answer for each head,
+    /// with no check, no ledger row and no ref moved (SPEC-20261206-land-preflight REQ-2, REQ-4).
+    pub preflight: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -131,12 +137,14 @@ fn parse_pairs(pairs: &[String]) -> Result<Vec<Item>> {
 
 /// Fill each item's SPEC from the ledger. A card that names none stays in the batch only below
 /// tier 2 ([`below_tier_two_reason`]); otherwise it is dropped with the reason of the refusing
-/// check, since a tier 2 change lands under a SPEC.
+/// check, since a tier 2 change lands under a SPEC. `notify` writes the line of [`leaves_now`] for
+/// each drop as it is found (SPEC-20261206-land-preflight REQ-1).
 fn attach_specs(
     project: &Path,
     home: &Path,
     branch: &str,
     items: Vec<Item>,
+    notify: bool,
 ) -> Result<(Vec<Item>, Vec<Value>)> {
     let (_, ledger) = crate::card::command::open_for_write(project, home).map_err(refused)?;
     let mut kept = Vec::new();
@@ -158,7 +166,11 @@ fn attach_specs(
             let reason = below_tier_two_reason(project, ledger.conn(), id, &tip, &item.head);
             start_tip = Some(tip);
             if let Some(reason) = reason {
-                dropped.push(entry(&item, Some(&reason)));
+                dropped.push(if notify {
+                    leaves_now(&item, &reason)
+                } else {
+                    entry(&item, Some(&reason))
+                });
                 continue;
             }
         }
@@ -891,6 +903,79 @@ fn entry(item: &Item, why: Option<&str>) -> Value {
     }
 }
 
+/// The entry of a head that leaves the batch before a check runs and, as it leaves, one line on
+/// standard error: `drop <card> <short head>: <reason>`. The reason is the text the answer carries
+/// for the head, so the line and the answer cannot differ (SPEC-20261206-land-preflight REQ-1,
+/// REQ-6). A line that cannot be written changes nothing: the drop stays in the answer.
+fn leaves_now(item: &Item, why: &str) -> Value {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "drop {} {}: {why}",
+        item.name,
+        short(&item.head)
+    );
+    entry(item, Some(why))
+}
+
+/// Whether a reason says that the judgment could not be made, rather than what it found: the
+/// preview answers such a head `unjudged`, never `would_land` (SPEC-20261206-land-preflight REQ-3).
+fn says_unreadable(why: &str) -> bool {
+    why.contains("cannot be read")
+}
+
+/// `land-batch --preflight` (SPEC-20261206-land-preflight REQ-2 to REQ-4, REQ-6): the heads that
+/// [`attach_specs`] kept are joined (commit objects only, no ref moves) and judged by the landing's
+/// own refusals ([`refused_by_landing`]), the way the batch judges them before its first check; a
+/// refused head leaves the set and the rest is joined and judged again, so every head ends in
+/// `would_land`, `dropped` or `unjudged`. The scans a PASS would cover are assumed (D-3). No check
+/// starts, no ledger row is written and no ref moves; the landing judges again with the state of
+/// its own time.
+fn preview(
+    project: &Path,
+    home: &Path,
+    req: &BatchRequest<'_>,
+    branch: &str,
+    mut set: Vec<Item>,
+    first_drops: Vec<Value>,
+) -> Result<Value> {
+    let (mut unjudged, mut dropped): (Vec<Value>, Vec<Value>) = first_drops
+        .into_iter()
+        .partition(|e| e["reason"].as_str().is_some_and(says_unreadable));
+    let mut would_land: Vec<Value> = Vec::new();
+    // Each pass settles the set or takes one head out of it, so the loop ends.
+    while !set.is_empty() {
+        let tip = landed::tip_of(project, branch).map_err(refused)?;
+        let (cands, bad) = join(project, req.session, branch, &tip, &set)?;
+        let mut leaving: Vec<(Item, String)> = bad;
+        if leaving.is_empty() && cands.iter().any(|c| landed_moves(project, &c.commit, &tip)) {
+            if let Some((item, why)) = refused_by_landing(project, home, req, &cands, &tip, true) {
+                leaving.push((item, format!("land_refused: {why}")));
+            }
+        }
+        if leaving.is_empty() {
+            would_land = cands.iter().map(|c| entry(&c.item, None)).collect();
+            break;
+        }
+        for (item, why) in leaving {
+            set.retain(|p| p.name != item.name);
+            let sorted = entry(&item, Some(&why));
+            if says_unreadable(&why) {
+                unjudged.push(sorted);
+            } else {
+                dropped.push(sorted);
+            }
+        }
+    }
+    let mut answer = json!({
+        "action": "land-batch", "preflight": true, "branch": branch,
+        "would_land": would_land, "dropped": dropped, "unjudged": unjudged,
+        "checks_run": 0, "writes": false,
+    });
+    super::warn_in_linked_worktree(&mut answer);
+    Ok(answer)
+}
+
 /// `card land-batch`: see the module comment.
 pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result<Value> {
     if req.by != LEADER_BY {
@@ -908,7 +993,10 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             "a landing is made on the integration branch, and the profile gives none ({why})"
         ))
     })?;
-    let (mut pending, mut dropped) = attach_specs(project, home, &branch, parsed)?;
+    let (mut pending, mut dropped) = attach_specs(project, home, &branch, parsed, !req.preflight)?;
+    if req.preflight {
+        return preview(project, home, req, &branch, pending, dropped);
+    }
 
     let mut landed_cards: Vec<Value> = Vec::new();
     let mut runs: Vec<Value> = Vec::new();
@@ -929,7 +1017,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             let (cands, bad) = join(project, req.session, &branch, &tip, &set)?;
             if !bad.is_empty() {
                 for (item, why) in &bad {
-                    dropped.push(entry(item, Some(why)));
+                    dropped.push(leaves_now(item, why));
                     pending.retain(|p| p.name != item.name);
                 }
                 continue 'outer;
@@ -945,7 +1033,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 if let Some((item, why)) =
                     refused_by_landing(project, home, req, &cands, &tip, true)
                 {
-                    dropped.push(entry(&item, Some(&format!("land_refused: {why}"))));
+                    dropped.push(leaves_now(&item, &format!("land_refused: {why}")));
                     pending.retain(|p| p.name != item.name);
                     continue 'outer;
                 }

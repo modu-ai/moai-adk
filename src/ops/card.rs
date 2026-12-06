@@ -1334,6 +1334,11 @@ enum Action {
     /// them under `held`. A rerun of a head the branch already holds also reads the holds of the
     /// head itself and, for a merge, of its second parent. A rerun that closes after a hold was
     /// released judges the verdicts again; it never relies on a PASS that held.
+    ///
+    /// With `--preflight` the call runs every refusal of the landing up to its first write and
+    /// stops: it starts no check, writes no ledger row and moves no ref. A head that would land
+    /// answers `would_land: true`; a head that would be refused answers the same refusal, with
+    /// the same text, that a landing gives now. The landing itself judges again when it runs.
     Land {
         /// The card to land (`C-12`).
         card: String,
@@ -1353,6 +1358,9 @@ enum Action {
         /// Land a slice: record the landing and close nothing; the answer names the open criteria.
         #[arg(long)]
         keep_open: bool,
+        /// Judge the landing only: every refusal up to the first write, no check, nothing written.
+        #[arg(long)]
+        preflight: bool,
         /// The project folder (its profile holds the project id and the integration branch).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -1378,6 +1386,12 @@ enum Action {
     /// passing check is joined and checked again, three times at most (`tip_kept_moving`). The
     /// answer has `landed`, `dropped` (with the reason), `not_run`, `runs` (the range, exit, log
     /// and scan cover of each check) and `stopped`.
+    ///
+    /// A head that leaves before the first check is named on standard error as it leaves
+    /// (`drop <card> <short head>: <reason>`), with the reason the answer carries. With
+    /// `--preflight` the call joins and judges every head with the refusals of the landing, starts
+    /// no check, writes no ledger row and moves no ref, and answers `would_land`, `dropped` (with
+    /// the reason) and `unjudged` (a head whose refusal could not be read, with the reason).
     LandBatch {
         /// Each `C-n=<head>`: a card and its audited head (40 lowercase hex), 2 to 4 in all.
         #[arg(required = true)]
@@ -1385,6 +1399,9 @@ enum Action {
         /// Who lands: only `leader` is accepted, from the registered leader session.
         #[arg(long)]
         by: String,
+        /// Judge the heads only: every refusal of the landing, no check, nothing written.
+        #[arg(long)]
+        preflight: bool,
         /// The project folder (its profile holds the project id and the integration branch).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -2392,34 +2409,38 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             generation,
             by,
             keep_open,
+            preflight,
             project,
             home,
         } => {
             let session = d::session_holder("land", env).ok();
-            let mut landed = moai_cli::card::land::land(
-                &project,
-                &resolve_home(home)?,
-                &card,
-                &moai_cli::card::land::LandRequest {
-                    session: session.as_deref(),
-                    head: &head,
-                    met: &met,
-                    generation,
-                    by: &by,
-                    keep_open,
-                    audited: None,
-                },
-            )?;
-            // The remote copy never fails the landing; its state rides in the answer.
-            let copy = moai_cli::card::remote_copy::copy(&project, "land");
-            if let serde_json::Value::Object(map) = &mut landed {
-                map.insert("remote_copy".to_string(), copy.json());
+            let request = moai_cli::card::land::LandRequest {
+                session: session.as_deref(),
+                head: &head,
+                met: &met,
+                generation,
+                by: &by,
+                keep_open,
+                audited: None,
+            };
+            if preflight {
+                // Judged only: nothing is written, so there is no remote copy to make.
+                moai_cli::card::land::land_preview(&project, &resolve_home(home)?, &card, &request)
+            } else {
+                let mut landed =
+                    moai_cli::card::land::land(&project, &resolve_home(home)?, &card, &request)?;
+                // The remote copy never fails the landing; its state rides in the answer.
+                let copy = moai_cli::card::remote_copy::copy(&project, "land");
+                if let serde_json::Value::Object(map) = &mut landed {
+                    map.insert("remote_copy".to_string(), copy.json());
+                }
+                Ok(landed)
             }
-            Ok(landed)
         }
         Action::LandBatch {
             pairs,
             by,
+            preflight,
             project,
             home,
         } => {
@@ -2438,6 +2459,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     by: &by,
                     pairs: &pairs,
                     check_cmd: check_cmd.as_deref(),
+                    preflight,
                 },
             )?;
             // One copy for the whole batch, after the last landing.

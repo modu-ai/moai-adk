@@ -406,6 +406,34 @@ pub fn land_preflight(
     land_inner(project, home, reference, req, Some(parent), scans_by_run)
 }
 
+/// `card land --preflight` (SPEC-20261206-land-preflight REQ-5, REQ-6): every refusal of [`land`]
+/// up to its first write, for the one head named, and nothing written, no ref moved. A head that
+/// would land answers `would_land: true`; a head that would be refused is the same refusal, with
+/// the same text, that `card land` gives now. The scans are read as `card land` reads them, since
+/// no check of a batch stands behind this head. The landing itself judges again at its own time.
+pub fn land_preview(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    req: &LandRequest<'_>,
+) -> Result<Value> {
+    let tip = landed::integration_branch(project)
+        .and_then(|branch| landed::tip_of(project, &branch))
+        .map_err(|why| {
+            warn_refusal(unchanged(format!(
+                "the integration tip cannot be read ({why})"
+            )))
+        })?;
+    match land_preflight(project, home, reference, req, &tip, false) {
+        Ok(mut answer) => {
+            answer["would_land"] = json!(true);
+            warn_in_linked_worktree(&mut answer);
+            Ok(answer)
+        }
+        Err(why) => Err(warn_refusal(why)),
+    }
+}
+
 fn land_inner(
     project: &Path,
     home: &Path,
