@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261206-operating-rules
 title: "운영 규칙 정리: 부하 기준, 빌드 폴더 삭제 제거, 중복 검사와 모순 규칙 통일"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
 branch: spec/operating-rules-20261206
+approval: {by: user, at: 2026-12-06, basis: "사용자 결정 2026-12-06 19:58 KST: 리더 대화에서 선택 질문에 모두 추천안을 골랐어요(결정 노트 13225, 결정 기록 같은 시각 줄). 승인 대상은 개정 1 커밋 e721ff7da9예요. D-1 (a), D-2 (a), D-3 (a), D-4 (a), D-5 적음. 작성 레인이 digest를 노트 13225, 결정 기록 305행, 그 커밋에서 읽은 moai spec show의 approval_digest와 대조하고 옮겨 적었어요.", digest: "sha256:665d4835be51d7b81b0b54387a5695ff11c2b7e08896274ccbf46ef8f497c774"}
 ---
 
 # 운영 규칙 정리: 부하 기준, 빌드 폴더 삭제 제거, 중복 검사와 모순 규칙 통일
@@ -113,7 +114,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- none: 이 SPEC은 리더가 사용자 지시(2026-12-06 19:12 KST, 순서 2번)로 연 카드의 본문이 정한 항목을 문서로 옮겨요. 사용자가 고를 것은 Decisions에 있어요.
+- Q1: 새 카드를 줄 기준은 무엇인가요? → A: 병목 카드가 열려 있지 않고 `heavy-slot-status`가 `busy`가 아닐 때만(추천, 2026-12-06 19:58 KST).
+- Q2: 기계 전체에서 동시에 도는 카드 체크는 몇 개인가요? → A: 하나이고 랜딩 체크는 따로 하나(추천).
+- Q3: 에이전트가 끝날 때 빌드 폴더를 지우지 않으면 누가 치우나요? 증분 컴파일은요? → A: 카드가 랜딩되거나 반납된 뒤 `worktree-gc`가 치우고 증분은 지금처럼 꺼 둬요(추천).
+- Q4: 이 SPEC을 승인하고, 레인이 SPEC 승인 줄을 옮겨 적는 규칙을 `CLAUDE.md`에 적을까요? → A: 승인(추천). 옮겨 적기는 리더의 USER-DECISION 노트, 결정 기록, `moai spec show`의 approval_digest 세 곳이 같을 때만이에요.
 
 ## Decisions
 
