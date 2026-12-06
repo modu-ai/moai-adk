@@ -614,3 +614,79 @@ fn a_home_given_as_the_project_is_never_moved() {
     }
     kept();
 }
+
+/// Update, the status line and the card commands in a new project and a new HOME never make the
+/// earlier folder anywhere.
+#[test]
+fn a_new_project_and_home_never_gain_the_earlier_folder() {
+    use std::io::Write;
+    let (tmp, home, exe) = update_world();
+    let repo = fs::canonicalize(tmp.path()).unwrap().join("repo");
+    let scratch = tmp.path().join("scratch");
+    fs::create_dir_all(&scratch).unwrap();
+    fs::create_dir_all(repo.join(moai_cli::PROJECT_STATE_DIR)).unwrap();
+    fs::write(
+        repo.join(moai_cli::project_state!("project.yaml")),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    )
+    .unwrap();
+    assert!(
+        common::git::git_raw(&repo, &["init", "-q", "-b", "main"]).success,
+        "git init"
+    );
+
+    let preview = run_update(&exe, &home, &repo, &[]);
+    let digest = preview["plan_digest"].as_str().unwrap().to_string();
+    run_update(&exe, &home, &repo, &["--confirm", &digest]);
+
+    moai_cli::ledger::register(&home, "demo").unwrap();
+    let session = serde_json::json!({
+        "cwd": &repo,
+        "model": {"display_name": "Opus"},
+        "workspace": {"current_dir": &repo, "project_dir": &repo},
+    })
+    .to_string();
+    for args in [
+        &["card", "add", "--title", "first", "--project", "."][..],
+        &["card", "list", "--project", "."][..],
+        &["statusline", "--render-budget-ms", "3600000"][..],
+    ] {
+        let mut child = std::process::Command::new(&exe)
+            .args(args)
+            .clean_env()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("TMPDIR", &scratch)
+            .env("LC_ALL", "C")
+            .current_dir(&repo)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A command that reads no stdin may close the pipe first; that is not this test's matter.
+        let _ = child.stdin.take().unwrap().write_all(session.as_bytes());
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let mut stack = vec![tmp.path().to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            assert_ne!(
+                entry.file_name(),
+                moai_cli::state_root::EARLIER_PROJECT_DIR,
+                "made in {}",
+                dir.display()
+            );
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+}
