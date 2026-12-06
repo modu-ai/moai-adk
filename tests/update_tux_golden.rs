@@ -899,14 +899,14 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
             "up to date",
             "(this folder is read through a link)",
             "conflict",
-            "to resolve, compare yours with the new file and keep one",
+            "to resolve, compare yours with the new file and keep one: diff",
         ),
         (
             Lang::Ko,
             "최신",
             "(이 프로필은 링크로 읽어요)",
             "충돌",
-            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요",
+            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요: diff",
         ),
     ] {
         let (alone, alone_mark) = routing_line(&routing_preview("unchanged", false), lang);
@@ -930,6 +930,10 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
         assert!(
             line.contains(&format!("~/.claude/rules/moai.md {conflict}: {hint}")),
             "{lang:?}: {line}"
+        );
+        assert!(
+            line.contains("/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md"),
+            "{lang:?}: the guidance names the new file: {line}"
         );
         assert_eq!(mark, alone_mark, "{lang:?}: {line} / {alone}");
         // SPEC-20261203-update-screen-cleanup D-2: a default file in conflict is named on one
@@ -1132,6 +1136,41 @@ fn the_screen_shows_a_conflict_once_and_a_held_file_not_as_linked() {
     }
 }
 
+/// SPEC-20261205-update-conflict-visibility AC-1 (REQ-1, REQ-2): a routing conflict holds the
+/// flow file behind it and the waiting notice names the waiting file's home-folded path,
+/// keeping the waiting wording — once per real file, however many profile folders read it
+/// through a link. A linked clone carries the same flow path and detail (the plan-level shape
+/// is pinned in tests/home_routing_rules.rs); today the screen prints the detail once per
+/// routing host and names no path.
+#[test]
+fn the_waiting_notice_names_the_flow_file_once_per_real_file() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut p = routing_preview("conflict", true);
+        let flow = serde_json::json!({
+            "path": "/home/u/.claude/rules/moai-flow.md",
+            "action": "held",
+            "detail": "rules/moai.md is a conflict; this file waits until that is resolved"
+        });
+        for h in p["routing"]["hosts"].as_array_mut().unwrap() {
+            h["flow"] = flow.clone();
+        }
+        let text = screen(&p, Asked::NotAsked, &view(lang, Look::Plain, 400, None));
+        assert!(
+            text.contains("~/.claude/rules/moai-flow.md"),
+            "{lang:?}: the waiting notice names the flow file's folded path: {text}"
+        );
+        assert!(
+            text.contains("waits"),
+            "{lang:?}: the waiting wording stays: {text}"
+        );
+        assert_eq!(
+            text.matches("~/.claude/rules/moai-flow.md").count(),
+            1,
+            "{lang:?}: the waiting file is named once per real file: {text}"
+        );
+    }
+}
+
 /// SPEC-20261203-update-screen-cleanup AC-3 (REQ-4, D-5): a routing conflict row and an agents
 /// conflict row name the conflicting file's path and the next action that resolves it, not
 /// only the conflict word.
@@ -1148,12 +1187,16 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
         "flow": null
     }]);
     p["agents"]["hosts"] = serde_json::json!([{
-        "host": "claude", "preflight": "ok", "blocked_reason": null,
+        "host": "claude", "dir": "/home/u/.claude/agents",
+        "preflight": "ok", "blocked_reason": null,
         "files": [
             {"file": "moai-update.md", "action": "conflict"},
             {"file": "moai-audit.md", "action": "unchanged"},
         ]
     }]);
+    // The new file's paths come from the envelope: the installed package's routing source for the
+    // routing row, the installed agents source dir for the agents row (D-3).
+    p["agents_dir"] = serde_json::json!("/home/u/.moai/versions/2026.11.0-rc.1/agents");
     for (lang, conflict, resolve) in [
         (Lang::En, "conflict", "resolve"),
         (Lang::Ko, "충돌", "해결"),
@@ -1171,6 +1214,20 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
             routing.contains(resolve),
             "{lang:?}: the routing row names a next action: {routing}"
         );
+        // SPEC-20261205-update-conflict-visibility AC-5 (REQ-4): the row names the conflicting
+        // file's folded path, the new file's folded path and the compare command.
+        assert!(
+            routing.contains("~/.claude/rules/moai.md"),
+            "{lang:?}: the routing row names the folded path: {routing}"
+        );
+        assert!(
+            routing.contains("/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md"),
+            "{lang:?}: the routing row names the new file: {routing}"
+        );
+        assert!(
+            routing.contains("diff "),
+            "{lang:?}: the routing row names the compare command: {routing}"
+        );
         let agents = q
             .lines()
             .find(|l| l.contains("moai-update.md") && l.contains(conflict))
@@ -1178,6 +1235,18 @@ fn the_conflict_rows_name_the_file_and_the_next_step() {
         assert!(
             agents.contains(resolve),
             "{lang:?}: the agents row names a next action: {q}"
+        );
+        assert!(
+            agents.contains("~/.claude/agents/moai-update.md"),
+            "{lang:?}: the agents row names the file's folded path: {agents}"
+        );
+        assert!(
+            agents.contains("~/.moai/versions/2026.11.0-rc.1/agents/moai-update.md"),
+            "{lang:?}: the agents row names the new file: {agents}"
+        );
+        assert!(
+            agents.contains("diff "),
+            "{lang:?}: the agents row names the compare command: {agents}"
         );
     }
 }

@@ -241,7 +241,8 @@ tests/update_moved_receipts.rs	8	13
 tests/update_route.rs	3	20
 tests/update_switch_cli.rs	0	5
 tests/update_switch_layer.rs	0	3
-tests/update_tux_golden.rs	2	8
+tests/update_screen_words_cli.rs	1	0
+tests/update_tux_golden.rs	2	10
 tests/update_user_layer_cli.rs	0	5
 tests/versioning_cli.rs	0	3
 tests/work_flow_plan_cli.rs	3	0
