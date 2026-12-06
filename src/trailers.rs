@@ -945,15 +945,15 @@ fn draft_spec_findings(text: &str, dir: &Path) -> Result<Vec<Value>> {
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    // Not a repository: the path query fails and no rule applies.
-    let Some(merge_head) = git(&["rev-parse", "--git-path", "MERGE_HEAD"]) else {
-        return Ok(Vec::new());
-    };
-    // The range check skips merge commits, so a merge in progress is not judged either.
-    if dir.join(merge_head.trim()).exists() {
-        return Ok(Vec::new());
+    // The range check skips merge commits, so a merge in progress is not judged either. A folder
+    // that is no repository has no such file; the branch query below ends that case.
+    if let Some(merge_head) = git(&["rev-parse", "--git-path", "MERGE_HEAD"]) {
+        if dir.join(merge_head.trim()).exists() {
+            return Ok(Vec::new());
+        }
     }
-    // A detached HEAD has no symbolic name; an unborn branch still has one.
+    // Not a repository or a detached HEAD: no symbolic name, so no rule applies. An unborn branch
+    // still has a name.
     let Some(branch) = git(&["symbolic-ref", "--short", "-q", "HEAD"]) else {
         return Ok(Vec::new());
     };
@@ -976,7 +976,8 @@ fn draft_spec_findings(text: &str, dir: &Path) -> Result<Vec<Value>> {
     Ok(findings(&c, branch, true, false, Some(&specs_dir))
         .into_iter()
         .filter(|f| {
-            f["fails"] == json!(true) && matches!(f["kind"].as_str(), Some("missing_spec" | "malformed_spec"))
+            f["fails"] == json!(true)
+                && matches!(f["kind"].as_str(), Some("missing_spec" | "malformed_spec"))
         })
         .map(|mut f| {
             if let Some(o) = f.as_object_mut() {

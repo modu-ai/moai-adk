@@ -460,7 +460,12 @@ fn moai_check(root: &Path, tools: &Path, slots: &Path, args: &[&str], fail_ledge
 #[cfg(unix)]
 #[test]
 fn a_failed_ledger_step_stops_clippy_and_test() {
-    let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
+    // A Rust path changes, so the card plan still holds `clippy` and `test` (a range without one
+    // plans neither, SPEC-20261206-cheap-checks-first REQ-7).
+    let fx = Fixture::new(&[
+        ("docs/ok.md", b"fine\n"),
+        ("src/lib.rs", b"pub fn a() {}\n"),
+    ]);
     let tools = process_tools();
     let slots = slot_dir();
     let ran = moai_check(
