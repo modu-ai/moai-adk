@@ -1908,6 +1908,7 @@
         "bundle_build_cli",
         "bundle_verify_cli",
         "cargo_env_developer_dir",
+        "check_affected_test_phases",
         "check_pipeline_config",
         "claude_md_home_cli",
         "claude_python_adapter_removed",
@@ -1956,6 +1957,7 @@
         "tests/bundle_verify_cli.rs",
         "tests/card/card_generated_scope.rs",
         "tests/cargo_env_developer_dir.rs",
+        "tests/check_affected_test_phases.rs",
         "tests/check_pipeline_config.rs",
         "tests/claude_md_home_cli.rs",
         "tests/claude_python_adapter_removed.rs",
@@ -2571,6 +2573,9 @@
         },
         {
           "prefix": "src/bundle.rs"
+        },
+        {
+          "prefix": "src/check_affected.rs"
         },
         {
           "prefix": "src/claim.rs"

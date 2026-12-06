@@ -64,7 +64,10 @@ fn mentions_orca(text: &str) -> bool {
 /// (`leader_round.rs`, `ops/leader_round.rs`). None of those starts the program; the one file
 /// that does is `lane_send.rs` (`ProcessOrca`, see its entry below), which the rows for
 /// `lane-screen` and `lane-send` of C-120 add.
-const SRC_ORCA_FILES: [&str; 17] = [
+const SRC_ORCA_FILES: [&str; 18] = [
+    // The scan group of `check affected` (SPEC-20261206-test-split) lists this test's binary by
+    // name; the file starts no program.
+    "src/check_affected.rs",
     "src/claude.rs",
     "src/go_hooks.rs",
     // The `session_cwd` example of `lane-safe-to-reset` names the source `orca` (#3015 C1); the
