@@ -164,6 +164,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 슬라이스마다 이 SPEC 의 카드 READY 노트에 그때의 head, 체크 결과, 기준별 증거가 있어요. 이 줄은 슬라이스가 무엇을 바꿨는지만 적어요.
 
+- AC-1: met — 슬라이스 3~4 에서 랜딩, `ended_holder_` 테스트(READY 노트의 체크 결과 PASS).
+- AC-2: met — 슬라이스 1 에서 랜딩, `dead_auditor_` 테스트.
+- AC-3: met — 슬라이스 1 에서 랜딩, `submit_renews_` 테스트.
+- AC-4: met — 슬라이스 3~4 에서 랜딩, `base_failure_` 테스트.
+- AC-5: met — 슬라이스 1 에서 랜딩, `scope_refusal_` 테스트.
+- AC-6: met — `open_count_` 테스트(`--test card`, `--test statusline_flow`)와 상태줄에 paused 항목이 없다는 단언, 마지막 슬라이스의 체크 결과 PASS.
+- AC-7: met — `stats_` 테스트 14개 통과, 마지막 슬라이스의 체크 결과 PASS.
+- AC-8: partial — `needs_a_hand_` 테스트가 손 개수와 첫 카드를 증명하고 읽기 문장은 4개 그대로예요. 그리기 시간 전후 측정은 하지 못했어요(`HOME` 을 직접 지정하는 명령이 가드에 거절돼서 `not_run`).
+- AC-9: met — `leader_route` 20개 통과(`leader.md` 10879 / 상한 10880 바이트), `lane_limit_resume_cli` 12개 통과.
+- AC-10: met — 슬라이스 2 에서 랜딩, `submit_keep_open_` 테스트.
+
 - 슬라이스 1 (REQ-3~6, REQ-10~11): 판정 거절 안내가 지정된 세션의 상태와 `card assign` 줄을 말해요. `card submit` 이 체크 전에 자기 임대를 한 번 갱신해요. 범위 밖 거절이 정확한 `card scope` 명령과 넓히는 조건을 출력해요. 랜딩됐어요.
 - 슬라이스 2 (REQ-20~25, D-6): `card submit --keep-open <기준 번호>` 가 슬라이스 카드를 손 단계 없이 제출해요. 랜딩됐어요.
 - 슬라이스 3~4 (REQ-1~2, REQ-7~9): 작업 한도가 끝난 세션의 예약을 `holder ended` 로 따로 두고, 실패한 체크가 base 의 기록된 체크도 실패한 테스트를 따로 이름 붙여요. 랜딩됐어요.
