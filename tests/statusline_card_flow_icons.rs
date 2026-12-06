@@ -10,7 +10,7 @@ mod common;
 use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::statusline::icons::{
-    self, BLOCKED, CHECK, DONE, PAUSED, QUESTION, READY, RETIRED, TODO, WORK,
+    self, BLOCKED, CHECK, DONE, HAND, PAUSED, QUESTION, READY, RETIRED, TODO, WORK,
 };
 use rusqlite::{params, Connection};
 use std::fs;
@@ -140,8 +140,12 @@ fn flow_line(f: &Fixture, columns: Option<&str>) -> String {
 }
 
 /// One card in every stage of the road, three cards beside it (one blocked, a withdrawn and a
-/// folded hold card, two plain hold cards) and a draft that is on no part of the line.
-fn build_every_stage(f: &Fixture) {
+/// folded hold card, two plain hold cards) and a draft that is on no part of the line. Every card
+/// is 30 days old at the render's clock, so the cards past the limit of their situation make the
+/// hand: the three ready cards, the passed head, the decision request and the draft. Returns the
+/// number of the blocked card, the first of the hand.
+fn build_every_stage(f: &Fixture) -> i64 {
+    let mut blocked = 0;
     let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
     l.with_write_tx(|tx, _| {
         let live = T0 + HOUR;
@@ -176,7 +180,8 @@ fn build_every_stage(f: &Fixture) {
         let c = card(tx, "active", None);
         reservation(tx, c, "held", taken, live);
         note(tx, c, "LANE-BLOCKED kind=decision C-1 which option", later);
-        // paused: a withdrawn and a folded hold card.
+        blocked = c;
+        // withdrawn and folded hold cards: the line counts them nowhere.
         for kind in ["card.withdraw", "card.fold"] {
             let c = card(tx, "hold", None);
             event(tx, c, kind);
@@ -185,29 +190,33 @@ fn build_every_stage(f: &Fixture) {
         for _ in 0..2 {
             card(tx, "hold", None);
         }
-        // a draft: on no part of the line.
+        // a draft: on no part of the road.
         card(tx, "draft", None);
         Ok(())
     })
     .unwrap();
+    blocked
 }
 
 /// AC-2 (REQ-2, REQ-3, REQ-4): a card in every stage draws the road in the order of the table,
-/// the blocked, paused and question counts stand beside it, and the withdrawn and the folded hold
-/// cards are paused while the plain ones are questions.
+/// the blocked and question counts stand beside it, the plain hold cards are questions, and the
+/// withdrawn and the folded hold cards are counted nowhere (SPEC-20261206-dead-session-blockers
+/// REQ-13). The hand item names the blocked card, the first of the cards past their limit.
 #[test]
 fn every_stage_draws_its_item_of_the_table() {
     let f = fixture();
-    build_every_stage(&f);
+    let blocked = build_every_stage(&f);
     assert_eq!(
         flow_line(&f, None),
         format!(
-            "{TODO} 3 → {WORK} 2 → {CHECK} 1 → {READY} 1 → {DONE} 2 | {BLOCKED} 1 {PAUSED} 2 {QUESTION} 2"
+            "{TODO} 3 → {WORK} 2 → {CHECK} 1 → {READY} 1 → {DONE} 2 | {BLOCKED} 1 {QUESTION} 2 {HAND} 6 ({BLOCKED} {blocked})"
         )
     );
 }
 
-/// AC-2 (REQ-3): `🙋` shows only when a user question exists, `⏸️` shows what was withdrawn.
+/// AC-2 (REQ-3): `🙋` shows only when a user question exists, and a withdrawn or a folded card is
+/// no item of the line at all (SPEC-20261206-dead-session-blockers REQ-13). The ready card is 30
+/// days old at the render's clock, so it is the one card of the hand.
 #[test]
 fn the_question_item_shows_only_when_a_user_pick_is_owed() {
     let f = fixture();
@@ -223,7 +232,10 @@ fn the_question_item_shows_only_when_a_user_pick_is_owed() {
         })
         .unwrap();
     }
-    assert_eq!(flow_line(&f, None), format!("{TODO} 1 | {PAUSED} 2"));
+    assert_eq!(
+        flow_line(&f, None),
+        format!("{TODO} 1 | {HAND} 1 ({TODO} 1)")
+    );
     {
         let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
         l.with_write_tx(|tx, _| {
@@ -234,7 +246,7 @@ fn the_question_item_shows_only_when_a_user_pick_is_owed() {
     }
     assert_eq!(
         flow_line(&f, None),
-        format!("{TODO} 1 | {PAUSED} 2 {QUESTION} 1")
+        format!("{TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} 1)")
     );
 }
 
@@ -243,8 +255,8 @@ fn the_question_item_shows_only_when_a_user_pick_is_owed() {
 #[test]
 fn a_narrow_width_drops_the_road_and_keeps_what_stands_beside_it() {
     let f = fixture();
-    build_every_stage(&f);
-    let beside = format!("{BLOCKED} 1 {PAUSED} 2 {QUESTION} 2");
+    let blocked = build_every_stage(&f);
+    let beside = format!("{BLOCKED} 1 {QUESTION} 2 {HAND} 6 ({BLOCKED} {blocked})");
     let narrow = flow_line(&f, Some("24"));
     assert!(narrow.ends_with(&beside), "{narrow}");
     assert!(!narrow.contains(TODO), "{narrow}");

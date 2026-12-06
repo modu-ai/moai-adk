@@ -159,3 +159,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | base 실패의 출처는 이미 남은 체크 로그를 읽기만 해요(추천 A). 다른 선택 B: 로그가 없으면 실패한 테스트만 base 에서 돌려 봐요(정확하지만 빌드가 한 번 더 들어요) | 사용자 선택 대기 | 출처 함수 한 곳 |
 | D-5 | 임대 갱신은 `card submit` 에만 둬요(추천). `check affected --card` 는 세션 id 를 비워서 도니 스스로 갱신할 수 없어요. 카드 기준 3 의 문장을 그에 맞게 좁혀요 | 사용자 선택 대기. 카드 기준을 바꾸는 일이라 리더의 결정이 필요해요 | 카드 기준 문장 |
 | D-6 | 리뷰 PASS 카드가 active 로 남아 랜딩이 거절되는 왕복은 `card submit --keep-open <기준 번호>` 로 없애요(A): 열어 둘 기준을 이름으로 적으면 슬라이스 카드도 손 단계 없이 제출하고 끝에 review 로 가요. 손으로 쓴 READY 노트가 상태를 바꾸는 B 는 하지 않아요. 랜딩의 소유권 관문과 READY 관문은 그대로예요 | 사용자 선택(2026-12-06 17:52 KST, 리더 USER-DECISION 노트 13202, 결정 기록 17:52 KST 줄): 추천 A. 조사 근거는 카드 노트 13201 | `--keep-open` 옵션과 그 테스트 |
+
+## Result
+
+슬라이스마다 이 SPEC 의 카드 READY 노트에 그때의 head, 체크 결과, 기준별 증거가 있어요. 이 줄은 슬라이스가 무엇을 바꿨는지만 적어요.
+
+- 슬라이스 1 (REQ-3~6, REQ-10~11): 판정 거절 안내가 지정된 세션의 상태와 `card assign` 줄을 말해요. `card submit` 이 체크 전에 자기 임대를 한 번 갱신해요. 범위 밖 거절이 정확한 `card scope` 명령과 넓히는 조건을 출력해요. 랜딩됐어요.
+- 슬라이스 2 (REQ-20~25, D-6): `card submit --keep-open <기준 번호>` 가 슬라이스 카드를 손 단계 없이 제출해요. 랜딩됐어요.
+- 슬라이스 3~4 (REQ-1~2, REQ-7~9): 작업 한도가 끝난 세션의 예약을 `holder ended` 로 따로 두고, 실패한 체크가 base 의 기록된 체크도 실패한 테스트를 따로 이름 붙여요. 랜딩됐어요.
+- 슬라이스 5 (REQ-12~16, D-1, D-3): 열린 카드 정의 한 곳(`ledger::close::OPEN_CARD_WHERE`)과 읽기 전용 `moai card stats`: 열린 카드 수, PASS 랜딩 대기, 끝난 세션의 예약과 죽은 리뷰어 지정, 답 없는 결정 요청, 기준 시간을 넘긴 카드마다 처리 제안 하나, 읽지 못한 부분은 `unread`. 랜딩 제안은 `moai card land-batch C-n=<head> --by leader` 이고, 끝난 세션 판정은 세 부분 증명(`holder_launcher_proof`)을 써요. 리뷰 PASS.
+- 슬라이스 6 (REQ-13, REQ-17~19, D-2, D-3): 상태줄이 같은 열린 카드 정의를 쓰고 `⏸️` 항목을 없앴어요. 손이 필요한 카드를 `✋ <개수> (<단계 아이콘> <카드>)` 로 보여 줘요. `card stats` 와 같은 함수(`needs_a_hand`)를 부르고, 읽기에는 문장을 더하지 않아요(`FLOW_STATEMENTS` 는 4개 그대로, 첫 문장이 `updated_at` 을 함께 읽어요). 상태줄의 손은 읽기 문장 4개가 가진 사실(draft, ready, PASS 대기, 결정 요청, 일부만 랜딩)만 쓰고, 끝난 세션의 예약과 죽은 리뷰어는 `card stats` 에만 있어요. `leader.md` 라운드 단계가 `card stats` 의 제안을 한 번에 보여 주라고 적고(크기 상한 안), 소스 매니페스트 해시를 갱신했어요. 그리기 시간 전후와 체크 결과는 READY 노트에 있어요.

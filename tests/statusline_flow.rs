@@ -13,7 +13,7 @@ mod common;
 use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::statusline::icons::{
-    BLOCKED, CHECK, DONE, PARTIAL, PAUSED, QUESTION, READY, TODO, WORK,
+    BLOCKED, CHECK, DONE, HAND, PARTIAL, PAUSED, QUESTION, READY, TODO, WORK,
 };
 use moai_cli::statusline::width::{display_width, ICONS, LINE_MARGIN};
 use std::io::Write;
@@ -201,7 +201,7 @@ fn the_card_held_in_this_worktree_counts_in_its_stage_item() {
     assert_eq!(line(&out, 1), format!("{} | {CHECK} 1", moai()), "{out}");
     f.note(card, "LANE-BLOCKED kind=decision which option");
     let out = f.render(&wt, "this-session", Some("demo-1-work"));
-    // Blocked stands beside the flow; the zeros of paused and question are hidden.
+    // Blocked stands beside the flow; the zero of the question item is hidden.
     assert_eq!(line(&out, 1), format!("{} | {BLOCKED} 1", moai()), "{out}");
 }
 
@@ -303,9 +303,9 @@ fn three_lines_have_their_roles() {
     }
 }
 
-/// Every icon the flow line writes is followed by exactly one space in the real output, `⏸️`
-/// (written with a variation selector) too, and the line holds none of the icons that left the
-/// set.
+/// Every icon the flow line writes is followed by exactly one space in the real output, and the
+/// line holds none of the icons that left the set. A withdrawn card is no paused item any more
+/// (SPEC-20261206-dead-session-blockers REQ-13).
 #[test]
 fn icon_spacing_in_the_real_output() {
     let f = fixture();
@@ -333,7 +333,7 @@ fn icon_spacing_in_the_real_output() {
                  VALUES ('t', 'done', 'test', ?1, ?1, ?1)",
                 rusqlite::params![now],
             )?;
-            // A withdrawn hold card: it is paused, and no pick is owed for it.
+            // A withdrawn hold card: no pick is owed for it and the line counts it nowhere.
             tx.execute(
                 "INSERT INTO card (title, state, created_by, created_at, updated_at) \
                  VALUES ('t', 'hold', 'test', ?1, ?1)",
@@ -354,14 +354,15 @@ fn icon_spacing_in_the_real_output() {
     assert_eq!(
         flow,
         format!(
-            "{} | {TODO} 1 → {DONE} 1 | {BLOCKED} 1 {PAUSED} 1 {QUESTION} 1",
+            "{} | {TODO} 1 → {DONE} 1 | {BLOCKED} 1 {QUESTION} 1",
             moai()
         ),
         "{out}"
     );
-    for icon in [BLOCKED, PAUSED, QUESTION, TODO, DONE] {
+    for icon in [BLOCKED, QUESTION, TODO, DONE] {
         assert!(flow.contains(icon), "{icon} missing in {flow}");
     }
+    assert!(!flow.contains(PAUSED), "no paused item: {flow}");
     for icon in ICONS {
         for (at, _) in flow.match_indices(icon) {
             let after = &flow[at + icon.len()..];
@@ -375,6 +376,126 @@ fn icon_spacing_in_the_real_output() {
     for gone in moai_cli::statusline::icons::RETIRED {
         assert!(!out.contains(gone), "{gone} left the set: {out}");
     }
+}
+
+/// One `card` row with its own `updated_at`, `age_secs` before the ledger's clock; the card number.
+fn insert_card(f: &Fixture, state: &str, age_secs: i64) -> i64 {
+    let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
+    let mut id = 0;
+    l.with_write_tx(|tx, now| {
+        tx.execute(
+            "INSERT INTO card (title, state, created_by, created_at, updated_at) \
+             VALUES ('t', ?1, 'test', ?2, ?2)",
+            rusqlite::params![state, now - age_secs],
+        )?;
+        id = tx.last_insert_rowid();
+        Ok(())
+    })
+    .unwrap();
+    id
+}
+
+/// The `result` of `moai card <args>` run in the fixture's project.
+fn card_result(f: &Fixture, args: &[&str]) -> serde_json::Value {
+    let mut all = vec!["card"];
+    all.extend_from_slice(args);
+    let out = f
+        .home
+        .command(&all)
+        .current_dir(&f.project)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    envelope["result"].clone()
+}
+
+/// SPEC-20261206-dead-session-blockers AC-6 (REQ-12, REQ-13): a ledger with open, done, withdrawn
+/// and folded cards has one open count in `card list` and `card stats`, the line draws the open
+/// cards it draws and no paused item, and a withdrawn or folded card is in none of the counts.
+#[test]
+fn open_count_card_list_card_stats_and_the_line_agree() {
+    let f = fixture();
+    insert_card(&f, "draft", 0);
+    insert_card(&f, "ready", 0);
+    insert_card(&f, "hold", 0);
+    {
+        let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
+        l.with_write_tx(|tx, now| {
+            tx.execute(
+                "INSERT INTO card (title, state, created_by, created_at, updated_at, closed_at) \
+                 VALUES ('t', 'done', 'test', ?1, ?1, ?1)",
+                rusqlite::params![now],
+            )?;
+            for kind in ["card.withdraw", "card.fold"] {
+                tx.execute(
+                    "INSERT INTO card (title, state, created_by, created_at, updated_at) \
+                     VALUES ('t', 'hold', 'test', ?1, ?1)",
+                    rusqlite::params![now],
+                )?;
+                let closed = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                     VALUES (?1, ?2, 'test', ?3, ?4, '{}')",
+                    rusqlite::params![format!("{kind}-fixture"), now, closed, kind],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    // Open: the draft, the ready card and the plain hold card. The line draws the ready card, the
+    // hold card and the card closed today; the draft is not drawn, and nothing is paused.
+    let listed = card_result(&f, &["list"]);
+    let stats = card_result(&f, &["stats"]);
+    assert_eq!(listed["open"], serde_json::json!(3), "{listed}");
+    assert_eq!(stats["open"], serde_json::json!(3), "{stats}");
+    assert_eq!(stats["closed"], serde_json::json!(2), "{stats}");
+    let out = f.render(&f.project, "this-session", None);
+    assert_eq!(
+        line(&out, 1),
+        format!("{} | {TODO} 1 → {DONE} 1 | {QUESTION} 1", moai()),
+        "{out}"
+    );
+    assert!(!out.contains(PAUSED), "no paused item: {out}");
+}
+
+/// SPEC-20261206-dead-session-blockers AC-8 (REQ-17, REQ-18): the line counts the cards that
+/// need a hand with `✋` and names the first of them by the icon of its stage and its number, from
+/// the same cards `card stats` makes a proposal for; a card inside its limit is not counted. The render reads the ledger without writing (`render` compares the HOME before and
+/// after) and the card read stays at four statements (a unit test in `statusline::state`).
+#[test]
+fn needs_a_hand_the_line_counts_the_cards_past_their_limit_and_names_the_first() {
+    const DAY: i64 = 86_400;
+    let f = fixture();
+    let ready = insert_card(&f, "ready", 2 * DAY);
+    insert_card(&f, "draft", 8 * DAY);
+    // Inside its limit (a draft stays 7 days): not in the hand.
+    insert_card(&f, "draft", DAY);
+    let out = f.render(&f.project, "this-session", None);
+    // The ready card is the one card of the road; the hand holds it and the old draft, the ready
+    // card first (the order of the situations); no hold card is in the count.
+    assert_eq!(
+        line(&out, 1),
+        format!("{} | {TODO} 1 | {HAND} 2 ({TODO} {ready})", moai()),
+        "{out}"
+    );
+    let stats = card_result(&f, &["stats"]);
+    assert_eq!(stats["needs_a_hand"]["count"], serde_json::json!(2));
+    assert_eq!(
+        stats["needs_a_hand"]["first"]["card_id"],
+        serde_json::json!(ready),
+        "{stats}"
+    );
+    // A ledger with nothing past a limit has no hand item.
+    let quiet = fixture();
+    insert_card(&quiet, "draft", 0);
+    let out = quiet.render(&quiet.project, "this-session", None);
+    assert!(!out.contains(HAND), "{out}");
 }
 
 // ---- the update mark (SPEC-20261201-statusline-update-mark, reshaped by

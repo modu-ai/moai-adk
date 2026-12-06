@@ -11,7 +11,7 @@ mod common;
 
 use common::home::TempHome;
 use moai_cli::ledger;
-use moai_cli::statusline::icons::{BLOCKED, CHECK, DONE, PAUSED, QUESTION, READY, TODO, WORK};
+use moai_cli::statusline::icons::{BLOCKED, CHECK, DONE, HAND, QUESTION, READY, TODO, WORK};
 use rusqlite::{params, Connection};
 use std::io::Write;
 use std::path::PathBuf;
@@ -106,7 +106,12 @@ fn audit_pass(card: i64) -> String {
 }
 
 /// The ledger of 2026-11-24T07:32Z. Old numbers in the comments are what the status line drew.
-fn build_ledger(f: &Fixture) {
+/// Every card is 30 days old at the render's clock, so the cards past the limit of their
+/// situation make the hand item: 77 ready cards, 5 passed heads (2 on ready cards, 3 on active
+/// ones), 3 drafts and 4 unanswered decision requests. Returns the number of the first of those
+/// decision requests, the first card of the hand.
+fn build_ledger(f: &Fixture) -> i64 {
+    let mut first_blocked = 0;
     let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
     l.with_write_tx(|tx, _| {
         let now = T0;
@@ -227,8 +232,11 @@ fn build_ledger(f: &Fixture) {
 
         // ⛔ 8 = LANE-BLOCKED as the newest marker; 4 of them were answered by the leader's
         // decision note and the lane works on (live lease).
-        for _ in 0..4 {
+        for i in 0..4 {
             let c = card(tx, "active", now, None);
+            if i == 0 {
+                first_blocked = c;
+            }
             reservation(tx, c, 1, "held", taken, ended);
             note(
                 tx,
@@ -278,6 +286,7 @@ fn build_ledger(f: &Fixture) {
         Ok(())
     })
     .unwrap();
+    first_blocked
 }
 
 // ---- the render --------------------------------------------------------------------------
@@ -346,16 +355,18 @@ fn count(line: &str, icon: &str) -> i64 {
 /// 👀 9 → ⏳ 6 → ✅ 50 | ⛔ 8 🙋 96` in the stage names as SPEC-20261202-flow-icons spells them;
 /// every row of the table of the SPEC lands in the item the table names, and the drawn items
 /// add up. The icons are the table's (SPEC-20261124-card-flow-icons): the 96 withdrawn hold
-/// cards are `paused`, no pick is owed.
+/// cards are in no count of the line, no pick is owed (SPEC-20261206-dead-session-blockers
+/// REQ-13). The ledger is 30 days old at the render's clock, so the cards past their limit make
+/// the hand item: 77 + 5 + 3 + 4 cards, the first of them the first unanswered decision request.
 #[test]
 fn the_0732z_ledger_shape_draws_what_the_ledger_holds() {
     let f = fixture();
-    build_ledger(&f);
+    let first_blocked = build_ledger(&f);
     let line = flow_line(&f, Some("UTC"));
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 77 → {WORK} 12 → {CHECK} 12 → {READY} 7 → {DONE} 50 | {BLOCKED} 4 {PAUSED} 96",
+            "{} | {TODO} 77 → {WORK} 12 → {CHECK} 12 → {READY} 7 → {DONE} 50 | {BLOCKED} 4 {HAND} 89 ({BLOCKED} {first_blocked})",
             moai()
         )
     );
@@ -430,10 +441,13 @@ fn an_old_submission_on_a_ready_card_counts_as_ready() {
         .unwrap();
     }
     let line = flow_line(&f, Some("UTC"));
+    // The hand holds the three ready cards, the passed head and the draft; the passed head is the
+    // first (the order of the situations).
+    let audited = counted[5];
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 3 → {CHECK} 4 → {READY} 1 | {QUESTION} 1",
+            "{} | {TODO} 3 → {CHECK} 4 → {READY} 1 | {QUESTION} 1 {HAND} 5 ({READY} {audited})",
             moai()
         ),
         "{line}"
@@ -461,11 +475,14 @@ fn the_done_count_follows_the_local_day() {
     assert_eq!(count(&line, DONE), 103, "{line}");
 }
 
-/// AC-3: a hold card that was withdrawn (or folded) is no card the user owes a pick: it is
-/// counted as paused; one that was not is a question, and the item is hidden at 0.
+/// AC-3: a hold card that was withdrawn (or folded) is no card the user owes a pick and no item
+/// of the line at all (SPEC-20261206-dead-session-blockers REQ-13); one that was not is a
+/// question, and the item is hidden at 0. The ready card is 30 days old at the render's clock, so
+/// it is the one card of the hand.
 #[test]
 fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     let f = fixture();
+    let mut ready = 0;
     {
         let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
         l.with_write_tx(|tx, _| {
@@ -473,7 +490,7 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
                 let c = card(tx, "hold", T0, None);
                 event(tx, c, kind, T0 - HOUR);
             }
-            card(tx, "ready", T0, None);
+            ready = card(tx, "ready", T0, None);
             Ok(())
         })
         .unwrap();
@@ -481,7 +498,7 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     let line = flow_line(&f, Some("UTC"));
     assert_eq!(
         line,
-        format!("{} | {TODO} 1 | {PAUSED} 2", moai()),
+        format!("{} | {TODO} 1 | {HAND} 1 ({TODO} {ready})", moai()),
         "{line}"
     );
     {
@@ -495,7 +512,10 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     let line = flow_line(&f, Some("UTC"));
     assert_eq!(
         line,
-        format!("{} | {TODO} 1 | {PAUSED} 2 {QUESTION} 1", moai()),
+        format!(
+            "{} | {TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} {ready})",
+            moai()
+        ),
         "{line}"
     );
 }

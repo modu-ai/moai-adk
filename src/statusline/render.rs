@@ -160,6 +160,21 @@ fn join_group<'a>(group: &'a [Piece], write: impl Fn(&'a Piece) -> String) -> St
     text
 }
 
+/// The icon of the stage a card of `situation` (a name `card stats` prints as `situation`) is in:
+/// a decision request is `⛔`, a passed head that waits to land `⏳`, a card whose holder ended
+/// `🚀`, one whose auditor ended or that has none `👀`, a partial landing `☑️`, and a ready or a
+/// draft card that nobody took `📋`.
+fn hand_icon(situation: &str) -> &'static str {
+    match situation {
+        "decision_unanswered" => icons::BLOCKED,
+        "pass_waiting_to_land" => icons::READY,
+        "holder_ended" => icons::WORK,
+        "auditor_ended" | "review_unassigned" => icons::CHECK,
+        "partial_landing" => icons::PARTIAL,
+        _ => icons::TODO,
+    }
+}
+
 /// The plain text of a form: its groups, each group's pieces joined by a space (a glued piece
 /// without one), the groups joined by the separator. Its display width is what the form picker
 /// measures.
@@ -576,16 +591,18 @@ impl Renderer {
     /// The forms of the second line from the widest to the narrowest, never an empty one. The
     /// widest form is the two versions, the flow and what stands beside it:
     /// `🤖 <Claude Code version> | 🗿 <MoAI version> | 📋 <ready> → 🚀 <working> → 👀 <submitted>
-    /// → ⏳ <audited + landed> → ✅ <done today> | ⛔ <blocked> ⏸️ <paused> 🙋 <hold>` (the icons
-    /// of [`icons`](super::icons), SPEC-20261124-card-flow-icons, re-picked by
-    /// SPEC-20261202-flow-icons).
+    /// → ⏳ <audited + landed> → ✅ <done today> | ⛔ <blocked> 🙋 <hold> ✋ <hand> (<icon> <card>)`
+    /// (the icons of [`icons`](super::icons), SPEC-20261124-card-flow-icons, re-picked by
+    /// SPEC-20261202-flow-icons; the `✋` item counts the cards past their limit and names the
+    /// first of them, SPEC-20261206-dead-session-blockers REQ-17, and the paused item is gone,
+    /// REQ-13).
     /// An item without its input is left out with its separator: a line with no flow holds the
     /// versions alone, one with no version the flow alone, and the options `claude_version`,
     /// `moai_version` and `cards` each hide their own items.
     ///
     /// While the width budget is smaller than the form, the Claude Code version drops first, then
     /// the MoAI version with its update arrow or mark, then the leftmost item of the flow (`📋`
-    /// first, `✅` last); `⛔ ⏸️ 🙋` and the partial piece stay in every form
+    /// first, `✅` last); `⛔ 🙋 ✋` and the partial piece stay in every form
     /// (SPEC-20261123-statusline-order-bars REQ-2, D-5).
     fn flow_forms(&self, s: &Status) -> Vec<Vec<Group>> {
         let t = &self.theme;
@@ -671,11 +688,12 @@ impl Renderer {
     /// the order of SPEC-20261123-statusline-order-bars REQ-1): the flow, then what stands beside
     /// it. There is no letter code, an item whose count is zero is left out with its arrow
     /// or its separator, and the drafts are not on the line. A card whose lease ended without a
-    /// hand-back is in `🚀` with the working ones, `⏸️` counts the hold cards that were withdrawn
-    /// or folded and `🙋` the hold cards nobody withdrew (SPEC-20261124-statusline-counts-truth,
-    /// SPEC-20261124-card-flow-icons).
+    /// hand-back is in `🚀` with the working ones and `🙋` counts the hold cards nobody withdrew;
+    /// a withdrawn or folded card is in no count (SPEC-20261124-statusline-counts-truth,
+    /// SPEC-20261206-dead-session-blockers REQ-13). `✋ <n> (<stage icon> <card>)` is the number
+    /// of cards past the limit of their situation and the first of them (REQ-17).
     /// Each narrower form drops the leftmost item still in the flow — `📋` first, `✅` last —
-    /// while `⛔ ⏸️ 🙋` and the partial piece stay. An unsplit [`Flow`] (the notes could not be
+    /// while `⛔ 🙋 ✋` and the partial piece stay. An unsplit [`Flow`] (the notes could not be
     /// read) has one form, `📋 <ready> 🚀 <working>` without an arrow, never a guess. One empty
     /// form is returned when there is nothing to show.
     fn flow_tails(&self, f: &Flow) -> Vec<Vec<Group>> {
@@ -722,7 +740,7 @@ impl Renderer {
         .collect();
         // A landed card that keeps open criteria: the partial icon, the number of cards and, in
         // parentheses, the criteria they still keep open (SPEC-20261202-flow-icons REQ-2). It
-        // stands beside the road, so a narrow line keeps it like `⛔ ⏸️ 🙋`.
+        // stands beside the road, so a narrow line keeps it like `⛔ 🙋`.
         let partial = (f.partial > 0).then(|| {
             piece(
                 t.issues,
@@ -730,11 +748,30 @@ impl Renderer {
                 format!("{}({})", f.partial, f.partial_open),
             )
         });
+        // `✋` counts the cards past the limit of their situation, the number `card stats` prints
+        // as `needs_a_hand`, and names the first of them in parentheses by the icon of its stage
+        // and its number, `✋ 6 (⛔ 12)` (SPEC-20261206-dead-session-blockers REQ-17). It stands
+        // after the hold cards, which `🙋` counts; the line holds no letters.
+        let hand = f
+            .hand
+            .first
+            .filter(|_| f.hand.count > 0)
+            .map(|(card, situation)| {
+                piece(
+                    t.issues,
+                    icons::HAND,
+                    format!(
+                        "{} ({})",
+                        f.hand.count,
+                        width::icon_text(hand_icon(situation), &card.to_string())
+                    ),
+                )
+            });
         let beside: Group = [
             partial,
             item(t.issues, icons::BLOCKED, f.blocked),
-            item(t.issues, icons::PAUSED, f.paused),
             item(t.issues, icons::QUESTION, f.hold),
+            hand,
         ]
         .into_iter()
         .flatten()
@@ -1084,7 +1121,7 @@ mod tests {
             partial_open: 0,
             blocked: 3,
             hold: 7,
-            paused: 0,
+            hand: crate::card::stats::Hand::default(),
             done_today: 19,
             split: true,
         }
@@ -1931,7 +1968,7 @@ mod tests {
 mod flow_line_tests {
     use super::*;
     use crate::statusline::icons::{
-        BLOCKED, CHECK, DONE, PARTIAL, PAUSED, QUESTION, READY, TODO, WORK,
+        BLOCKED, CHECK, DONE, HAND, PARTIAL, QUESTION, READY, TODO, WORK,
     };
     use crate::statusline::state::Version;
 
@@ -1949,7 +1986,7 @@ mod flow_line_tests {
             partial_open: 0,
             blocked: 3,
             hold: 7,
-            paused: 0,
+            hand: crate::card::stats::Hand::default(),
             done_today: 19,
             split: true,
         }
@@ -2101,8 +2138,8 @@ mod flow_line_tests {
     /// Every form is exactly its string, with its width, and changes at its boundary: a budget
     /// equal to the width keeps the form, one less drops to the next. The forms of the SPEC's
     /// Layouts table start with the two versions, which drop first (the Claude Code version,
-    /// then the MoAI version), then the leftmost item of the flow; the blocked, paused and
-    /// question items stay in every form, and no own-card piece is drawn
+    /// then the MoAI version), then the leftmost item of the flow; the blocked and question
+    /// items stay in every form, and no own-card piece is drawn
     /// (SPEC-20261202-flow-icons REQ-9).
     #[test]
     fn every_form_is_exactly_its_string_and_changes_at_its_boundary() {
@@ -2221,35 +2258,80 @@ mod flow_line_tests {
                 ),
             }
         }
-        // Beside the flow: each of the three on its own, and no group without them.
+        // Beside the flow: each of the two icons on its own, and no group without them. The
+        // paused item is gone (SPEC-20261206-dead-session-blockers REQ-13).
         let chain = format!("{TODO} 150 → {WORK} 14 → {CHECK} 11 → {READY} 3 → {DONE} 19");
-        let with = |blocked, paused, hold| Flow {
+        let with = |blocked, hold| Flow {
             blocked,
-            paused,
             hold,
             ..no_card()
         };
         assert_eq!(
-            line(with(0, 0, 7)),
+            line(with(0, 7)),
             format!("{chain} | {QUESTION} 7"),
             "blocked hidden"
         );
         assert_eq!(
-            line(with(3, 0, 0)),
+            line(with(3, 0)),
             format!("{chain} | {BLOCKED} 3"),
             "question hidden"
         );
         assert_eq!(
-            line(with(0, 5, 0)),
-            format!("{chain} | {PAUSED} 5"),
-            "paused on its own"
+            line(with(3, 7)),
+            format!("{chain} | {BLOCKED} 3 {QUESTION} 7"),
+            "both, in the order of the table"
+        );
+        assert_eq!(line(with(0, 0)), chain);
+        // The cards that need a hand: the `✋` item stands after the hold cards and names the
+        // first one by the icon of its stage and its number (SPEC-20261206-dead-session-
+        // blockers REQ-17); with no first card there is no item.
+        let hand = |count, card, situation| crate::card::stats::Hand {
+            count,
+            first: Some((card, situation)),
+        };
+        assert_eq!(
+            line(Flow {
+                hand: hand(3, 12, "decision_unanswered"),
+                ..with(3, 7)
+            }),
+            format!("{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3 ({BLOCKED} 12)"),
+            "the hand item comes last"
         );
         assert_eq!(
-            line(with(3, 5, 7)),
-            format!("{chain} | {BLOCKED} 3 {PAUSED} 5 {QUESTION} 7"),
-            "all three, in the order of the table"
+            line(Flow {
+                hand: hand(1, 5, "pass_waiting_to_land"),
+                ..with(0, 0)
+            }),
+            format!("{chain} | {HAND} 1 ({READY} 5)")
         );
-        assert_eq!(line(with(0, 0, 0)), chain);
+        for (situation, icon) in [
+            ("holder_ended", WORK),
+            ("auditor_ended", CHECK),
+            ("review_unassigned", CHECK),
+            ("partial_landing", PARTIAL),
+            ("ready_idle", TODO),
+            ("draft_idle", TODO),
+        ] {
+            assert_eq!(
+                line(Flow {
+                    hand: hand(1, 8, situation),
+                    ..with(0, 0)
+                }),
+                format!("{chain} | {HAND} 1 ({icon} 8)"),
+                "{situation}"
+            );
+        }
+        assert_eq!(
+            line(Flow {
+                hand: crate::card::stats::Hand {
+                    count: 2,
+                    first: None
+                },
+                ..with(0, 4)
+            }),
+            format!("{chain} | {QUESTION} 4"),
+            "a count with no first card is not drawn"
+        );
         // A landed card that keeps open criteria stands beside the flow, before the three, with
         // the partial icon and the number of cards and of open criteria; none of it without a
         // card (SPEC-20261202-flow-icons REQ-2 and REQ-3).
@@ -2257,7 +2339,7 @@ mod flow_line_tests {
             line(Flow {
                 partial: 2,
                 partial_open: 5,
-                ..with(3, 0, 7)
+                ..with(3, 7)
             }),
             format!("{chain} | {PARTIAL} 2(5) {BLOCKED} 3 {QUESTION} 7"),
             "a partial landing is shown apart"
@@ -2266,7 +2348,7 @@ mod flow_line_tests {
             line(Flow {
                 partial: 1,
                 partial_open: 1,
-                ..with(0, 0, 0)
+                ..with(0, 0)
             }),
             format!("{chain} | {PARTIAL} 1(1)")
         );
@@ -2368,7 +2450,7 @@ mod flow_line_tests {
 
     /// SPEC-20261123-statusline-order-bars REQ-1, with the own-card piece gone
     /// (SPEC-20261202-flow-icons REQ-9): the line is the Claude Code version, the MoAI version,
-    /// the flow, and the blocked, paused and question items, in that order. Without a flow it
+    /// the flow, and the blocked and question items, in that order. Without a flow it
     /// holds the two versions alone, without a version the flow alone, and the `claude_version`,
     /// `moai_version` and `cards` options each hide their own items and nothing else.
     #[test]
@@ -2547,10 +2629,13 @@ mod flow_line_tests {
                 ready: 169,
                 ..empty()
             },
-            // The paused item and the partial piece stand beside the flow: the scan covers
-            // their icons too.
+            // The hand item (a stage icon in parentheses) and the partial piece stand beside
+            // the flow: the scan covers their icons too.
             Flow {
-                paused: 5,
+                hand: crate::card::stats::Hand {
+                    count: 5,
+                    first: Some((12, "decision_unanswered")),
+                },
                 ..no_card()
             },
             Flow {
@@ -2614,7 +2699,7 @@ mod flow_line_tests {
         }
         printed.sort_unstable();
         let mut flow_icons = vec![
-            TODO, WORK, CHECK, READY, DONE, PARTIAL, BLOCKED, PAUSED, QUESTION, "🤖", "🗿",
+            TODO, WORK, CHECK, READY, DONE, PARTIAL, BLOCKED, QUESTION, HAND, "🤖", "🗿",
         ];
         flow_icons.sort_unstable();
         assert_eq!(printed, flow_icons);

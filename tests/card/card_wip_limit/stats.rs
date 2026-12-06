@@ -204,7 +204,7 @@ fn stats_prints_every_field_of_a_fixture_ledger() {
 }
 
 /// AC-7 (REQ-16): each situation gets its proposal after its limit and not before: a passed head
-/// after 2 hours (the exact `card land` command), a decision request after 1 hour (the question),
+/// after 2 hours (the exact `card land-batch` command), a decision request after 1 hour (the question),
 /// a ready card after a day and a draft after 7 days.
 #[test]
 fn stats_proposals_come_only_after_the_limit_of_each_situation() {
@@ -227,6 +227,11 @@ fn stats_proposals_come_only_after_the_limit_of_each_situation() {
     age_notes(&w, &asked, HOUR - MINUTE);
     let got = stats_of(&w);
     assert_eq!(got["proposals"], json!([]), "{got}");
+    assert_eq!(
+        got["needs_a_hand"],
+        json!({"count": 0, "first": null}),
+        "{got}"
+    );
 
     // Past the limits: 2h01m, 25h, 8 days, 61 minutes.
     age_verdict(&w, &passed, 2 * HOUR + MINUTE);
@@ -235,14 +240,21 @@ fn stats_proposals_come_only_after_the_limit_of_each_situation() {
     age_notes(&w, &asked, HOUR + MINUTE);
     let got = stats_of(&w);
     assert_eq!(got["proposals"].as_array().unwrap().len(), 4, "{got}");
+    // REQ-17: the hand counts the same four cards and names the decision request first.
+    assert_eq!(got["needs_a_hand"]["count"], json!(4), "{got}");
+    assert_eq!(
+        got["needs_a_hand"]["first"],
+        json!({
+            "card": asked, "card_id": card_id(&asked),
+            "situation": "decision_unanswered",
+        }),
+        "{got}"
+    );
     let landing = proposal_of(&got, &passed).unwrap();
     assert_eq!(landing["action"], json!("land"), "{got}");
     assert_eq!(
         landing["command"],
-        json!(format!(
-            "moai card land {passed} --head {} --by leader",
-            c.a
-        )),
+        json!(format!("moai card land-batch {passed}={} --by leader", c.a)),
         "{got}"
     );
     assert_eq!(landing["question"], Value::Null, "{got}");
@@ -336,8 +348,10 @@ fn stats_a_withdrawn_or_folded_card_is_closed_and_has_no_proposal() {
     assert!(proposal_of(&got, &open).is_none(), "{got}");
 }
 
-/// AC-7 (REQ-14): the auditor assigned to a card in review whose launcher has exited is listed and
-/// proposed at once with the `card assign` command; an auditor whose launcher holds its lock is not.
+/// AC-7 (REQ-14): the auditor assigned to a card in review is listed and proposed at once with the
+/// `card assign` command when the three-part proof of the work limit holds (the launcher exited,
+/// its lock file is there and free, its registry lease ended); an auditor whose launcher holds its
+/// lock, or whose registry lease still runs, is not.
 #[test]
 fn stats_an_ended_auditor_is_listed_and_a_live_one_is_not() {
     let w = world(None);
@@ -366,6 +380,17 @@ fn stats_an_ended_auditor_is_listed_and_a_live_one_is_not() {
     assert!(proposal_of(&got, &card).is_none(), "{got}");
     drop(lock);
 
+    // The lock is free and the lock file is there, but the registry lease still runs: the proof
+    // the work limit uses has one part missing, so the auditor stays alive.
+    let got = stats_of(&w);
+    assert_eq!(
+        got["ended_auditors"],
+        json!([]),
+        "an auditor whose registry lease has not ended is alive: {got}"
+    );
+    assert!(proposal_of(&got, &card).is_none(), "{got}");
+
+    w.expire("agent-9");
     let got = stats_of(&w);
     assert_eq!(
         cards_in(&got["ended_auditors"]),

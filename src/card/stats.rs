@@ -13,7 +13,6 @@
 //! several situations gets the one with the smallest [`Situation::rank`] (D-3).
 
 use super::{inbox, input, wip_limit};
-use crate::lane_registry::{liveness_of_session, Liveness};
 use crate::ledger::{self, close, workflow, LedgerError};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -137,7 +136,8 @@ fn proposal(fact: &Fact) -> Value {
         ),
         Situation::PassWaiting { head } => (
             "land",
-            Some(format!("moai card land {name} --head {head} --by leader")),
+            // A single landing skips the wide check of this project: the batch command lands it.
+            Some(format!("moai card land-batch {name}={head} --by leader")),
             None,
         ),
         Situation::EndedReservation { generation } => (
@@ -191,9 +191,10 @@ fn proposal(fact: &Fact) -> Value {
     })
 }
 
-/// One proposal for each card that has stayed in a situation longer than its limit, by card
-/// number. A card in several situations gets the one of the smallest rank (REQ-16).
-pub fn proposals(facts: &[Fact]) -> Vec<Value> {
+/// The fact each card is proposed for: the card has stayed in that situation longer than its
+/// limit, and a card in several situations keeps the one of the smallest rank (REQ-16). By card
+/// number. [`proposals`] and [`needs_a_hand`] both start here, so they name the same cards.
+fn due(facts: &[Fact]) -> BTreeMap<i64, &Fact> {
     let mut best: BTreeMap<i64, &Fact> = BTreeMap::new();
     for fact in facts.iter().filter(|f| f.situation.is_over(f.age_secs)) {
         best.entry(fact.card_id)
@@ -204,7 +205,51 @@ pub fn proposals(facts: &[Fact]) -> Vec<Value> {
             })
             .or_insert(fact);
     }
-    best.values().map(|fact| proposal(fact)).collect()
+    best
+}
+
+/// One proposal for each card that has stayed in a situation longer than its limit, by card
+/// number. A card in several situations gets the one of the smallest rank (REQ-16).
+pub fn proposals(facts: &[Fact]) -> Vec<Value> {
+    due(facts).values().map(|fact| proposal(fact)).collect()
+}
+
+/// How many cards need a hand and the first of them: what `card stats` prints as `needs_a_hand`
+/// and the status line draws (REQ-17). The count is the number of proposals; the first is the
+/// card of the smallest rank (the D-3 order: a decision request before a landing and so on), the
+/// oldest first within a rank, then the smallest card number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hand {
+    pub count: usize,
+    /// The card number and the situation name of the first card (`card stats` prints the same
+    /// name as `situation`).
+    pub first: Option<(i64, &'static str)>,
+}
+
+/// The [`Hand`] of the facts, from the same cards [`proposals`] makes a proposal for.
+pub fn needs_a_hand(facts: &[Fact]) -> Hand {
+    let over = due(facts);
+    let first = over
+        .values()
+        .min_by_key(|f| (f.situation.rank(), std::cmp::Reverse(f.age_secs), f.card_id))
+        .map(|f| (f.card_id, f.situation.code()));
+    Hand {
+        count: over.len(),
+        first,
+    }
+}
+
+impl Hand {
+    /// The JSON `card stats` prints as `needs_a_hand`.
+    fn to_json(self) -> Value {
+        json!({
+            "count": self.count,
+            "first": self.first.map(|(card_id, situation)| json!({
+                "card": input::card_name(card_id), "card_id": card_id,
+                "situation": situation,
+            })),
+        })
+    }
 }
 
 /// Names a part that could not be read and gives its value back when it could.
@@ -362,9 +407,17 @@ struct AuditorFacts {
     unassigned: Vec<i64>,
 }
 
-/// The assigned auditors that have ended (the launcher exited, as `card verdict` reads it) and
-/// the cards in review with no auditor assigned. A card whose head is passed is not asked about.
-fn auditors(project: &Path, conn: &Connection, open: &BTreeSet<i64>) -> Result<AuditorFacts> {
+/// The assigned auditors that have ended and the cards in review with no auditor assigned. An
+/// auditor counts as ended only on the three-part proof the work limit uses for a holder
+/// ([`super::early_reclaim::holder_launcher_proof`]: the launcher exited, its `.live` file exists
+/// and is free, its registry lease ended); a part that is missing, unknown or unreadable leaves
+/// the auditor alive. A card whose head is passed is not asked about.
+fn auditors(
+    project: &Path,
+    conn: &Connection,
+    open: &BTreeSet<i64>,
+    now: i64,
+) -> Result<AuditorFacts> {
     let mut stmt = conn
         .prepare("SELECT card_id FROM card WHERE state = 'review' ORDER BY card_id")
         .map_err(db)?;
@@ -384,7 +437,7 @@ fn auditors(project: &Path, conn: &Connection, open: &BTreeSet<i64>) -> Result<A
             Some(auditor) => {
                 // The assigned identity is a session id, optionally `:<12hex>`.
                 let session = auditor.split(':').next().unwrap_or(&auditor);
-                if liveness_of_session(project, session).0 == Liveness::LauncherExited {
+                if super::early_reclaim::holder_launcher_proof(project, session, now).is_ok() {
                     ended.push((id, auditor));
                 }
             }
@@ -481,7 +534,7 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
                 "now": null, "open": 0, "closed": 0,
                 "waiting_to_land": {"count": 0, "oldest_age_secs": null, "cards": []},
                 "ended_reservations": [], "ended_auditors": [], "decisions": [],
-                "proposals": [], "unread": [],
+                "proposals": [], "needs_a_hand": {"count": 0, "first": null}, "unread": [],
             }));
         }
         Err(e) => return Err(e.to_string()),
@@ -521,7 +574,7 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
         part(
             "ended_auditors",
             &mut unread,
-            auditors(project, conn, &open_set),
+            auditors(project, conn, &open_set, now),
         )
     } else {
         None
@@ -644,6 +697,7 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
     unread.sort();
     unread.dedup();
     let (open_count, closed_count) = counted.unzip();
+    let hand = needs_a_hand(&facts).to_json();
     Ok(json!({
         "action": "stats", "project_id": id, "ledger": "ready", "writes": false,
         "now": now, "open": open_count, "closed": closed_count,
@@ -652,6 +706,7 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
         "ended_auditors": auditors_json,
         "decisions": decisions_json,
         "proposals": proposals(&facts),
+        "needs_a_hand": hand,
         "unread": unread,
     }))
 }
@@ -730,7 +785,7 @@ mod tests {
         )]);
         assert_eq!(
             got[0]["command"],
-            format!("moai card land C-5 --head {head} --by leader")
+            format!("moai card land-batch C-5={head} --by leader")
         );
         assert!(got[0]["question"].is_null());
     }
@@ -745,6 +800,36 @@ mod tests {
         let got = proposals(&facts);
         let cards: Vec<i64> = got.iter().map(|p| p["card_id"].as_i64().unwrap()).collect();
         assert_eq!(cards, vec![2, 9]);
+    }
+
+    /// REQ-17: the count is the number of proposals and the first card is the one of the
+    /// smallest rank (a decision request before a draft), the oldest first within a rank.
+    #[test]
+    fn stats_needs_a_hand_counts_the_proposals_and_names_the_first() {
+        let facts = [
+            fact(9, 8 * DAY, Situation::Draft),
+            fact(7, 5 * HOUR, decision()),
+            fact(3, 9 * HOUR, decision()),
+            // Inside its limit: no proposal, so not counted.
+            fact(1, HOUR, decision()),
+        ];
+        let hand = needs_a_hand(&facts);
+        assert_eq!(hand.count, proposals(&facts).len());
+        assert_eq!(hand.count, 3);
+        assert_eq!(hand.first, Some((3, "decision_unanswered")));
+        assert_eq!(needs_a_hand(&[]), Hand::default());
+    }
+
+    /// REQ-17: a card in two situations is one card of the hand, named by its smaller rank.
+    #[test]
+    fn stats_needs_a_hand_counts_a_card_once() {
+        let facts = [
+            fact(4, 10 * DAY, Situation::Draft),
+            fact(4, 3 * HOUR, decision()),
+        ];
+        let hand = needs_a_hand(&facts);
+        assert_eq!(hand.count, 1);
+        assert_eq!(hand.first, Some((4, "decision_unanswered")));
     }
 
     #[test]

@@ -512,7 +512,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "0325a2a33d3d35ab2feacebe815aa753b2a074fe85887e8f14ef0c7e302b4dae"
+      "sha256": "81cd7baa7cb6bef3c56e19bae373a7d5c722ed7a2d9bf1371d85144349bf3daf"
     },
     "workflows/plan.md": {
       "sha256": "29af809527cc2af9bf6516c9686a8acf14afb66e6c1dc933216e7b0a27becf86",

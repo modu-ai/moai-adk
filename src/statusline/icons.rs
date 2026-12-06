@@ -31,6 +31,10 @@ pub const READY: &str = "⏳";
 /// Landed, and the card keeps open criteria: the status line's own count piece
 /// (SPEC-20261202-flow-icons REQ-2). Written with the variation selector U+FE0F like [`PAUSED`].
 pub const PARTIAL: &str = "☑️";
+/// Cards past the limit of their situation, the number `card stats` prints as `needs_a_hand`:
+/// the status line's own count piece beside the road like [`PARTIAL`], in no table of the set
+/// (SPEC-20261206-dead-session-blockers REQ-17).
+pub const HAND: &str = "✋";
 /// Landed or closed.
 pub const DONE: &str = "✅";
 /// The lane asked for a decision.

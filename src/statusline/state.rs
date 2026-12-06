@@ -30,6 +30,7 @@
 use super::config::{self, Node};
 use super::input::{self, Input};
 use super::segments::{self, ContextReading, GitStatus};
+use crate::card::stats::{needs_a_hand, Fact, Hand, Situation};
 use crate::ledger::partial::partial_landing_where;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -256,9 +257,13 @@ pub struct Flow {
     pub blocked: i64,
     /// The hold cards that were not withdrawn: the cards that wait for the user's pick.
     pub hold: i64,
-    /// The hold cards with a withdraw or fold event: nobody owes them anything. They are in no
-    /// stage and not in `open` (SPEC-20261124-card-flow-icons REQ-4).
-    pub paused: i64,
+    /// The cards that need a hand: how many and the first of them, from the cards past the limit
+    /// of their situation that the four statements can tell (a decision request, a passed head
+    /// that waits to land, a card that landed with open criteria, a ready card nobody took, a
+    /// draft), through [`crate::card::stats::needs_a_hand`], the function `card stats` prints
+    /// its `needs_a_hand` with (SPEC-20261206-dead-session-blockers REQ-17). A withdrawn or
+    /// folded card is in no stage and in no count (REQ-13).
+    pub hand: Hand,
     /// The cards closed at or after the start of the day of the render's clock in the zone of
     /// [`Context::day_zone`] (the machine's local day; SPEC-20261124-statusline-counts-truth).
     pub done_today: i64,
@@ -1751,6 +1756,11 @@ const _: () = assert!(CARDS_BUSY_TIMEOUT.as_millis() <= 100);
 /// older ledger's, keeps every note as it did); a landing counts when it is at or after that
 /// reservation (REQ-6).
 ///
+/// SPEC-20261206-dead-session-blockers REQ-17: the first statement's third column is the card's
+/// `updated_at` for an open card (it was a constant `0`), so the age of a draft, a ready card
+/// and a partial landing can be told for the hand count; it stays one SELECT and the count stays
+/// four (REQ-18).
+///
 /// SPEC-20261126-statusline-stale-submit: the notes statement also selects each note's
 /// `created_at` as its fifth column, so the age of the marker note can be told from the render's
 /// clock; it stays one SELECT and the count stays four.
@@ -1758,7 +1768,7 @@ const FLOW_STATEMENTS: [&str; 4] = [
     "SELECT card_id, \
             CASE WHEN state = 'hold' AND card_id IN \
                       (SELECT card_id FROM event WHERE kind IN ('card.withdraw', 'card.fold')) \
-                 THEN 'withdrawn' ELSE state END, 0 FROM card WHERE state <> 'done' \
+                 THEN 'withdrawn' ELSE state END, updated_at FROM card WHERE state <> 'done' \
      UNION ALL SELECT -1, 'done_today', count(*) FROM card \
      WHERE state = 'done' AND closed_at >= ?1",
     // `NOTE_HEAD_CHARS` is 1000: the literal keeps the statement a constant.
@@ -1902,7 +1912,8 @@ fn read_flow_in(
             ))
         })
         .ok()?;
-    let mut open: Vec<(i64, String)> = Vec::new();
+    // The open cards with their `updated_at` (the third column of an open row).
+    let mut open: Vec<(i64, String, i64)> = Vec::new();
     let mut flow = Flow::default();
     for row in rows {
         let (card, state, n) = row.ok()?;
@@ -1911,19 +1922,16 @@ fn read_flow_in(
             "draft" => flow.draft += 1,
             "ready" => flow.ready += 1,
             "hold" => flow.hold += 1,
-            // A withdrawn or folded card is on hold in the ledger and asks nothing of the user
-            // (counts-truth REQ-8): it is in no stage the line draws, and it is counted as
-            // paused (card-flow-icons REQ-4).
-            "withdrawn" => {
-                flow.paused += 1;
-                continue;
-            }
+            // A withdrawn or folded card is on hold in the ledger and asks nothing of anyone
+            // (counts-truth REQ-8): it is in no stage and in no count of the line, not even a
+            // paused one (SPEC-20261206-dead-session-blockers REQ-13, D-2).
+            "withdrawn" => continue,
             // `active` and `review` stay whole until the notes are read.
             "active" | "review" => flow.working += 1,
             _ => continue,
         }
         if state != "done_today" {
-            open.push((card, state));
+            open.push((card, state, n));
         }
     }
     drop(stmt);
@@ -1938,7 +1946,7 @@ fn read_flow_in(
 fn split_flow(
     conn: &rusqlite::Connection,
     now: i64,
-    open: &[(i64, String)],
+    open: &[(i64, String, i64)],
     spent: &dyn Fn() -> bool,
     unsplit: Flow,
 ) -> Option<Flow> {
@@ -2052,7 +2060,11 @@ fn split_flow(
         split: true,
         ..unsplit
     };
-    for (card, state) in open {
+    // The cards past the limit of their situation that these statements can tell, for the hand
+    // count; the age of a card is counted from the note that put it in the situation (a decision
+    // request, a passed head) or from its `updated_at`.
+    let mut facts: Vec<Fact> = Vec::new();
+    for (card, state, updated) in open {
         let (marker, noted_at) = markers
             .get(card)
             .map_or((None, 0), |(marker, at)| (Some(*marker), *at));
@@ -2071,21 +2083,58 @@ fn split_flow(
             if let Some(open_criteria) = partial.get(card) {
                 flow.partial += 1;
                 flow.partial_open += open_criteria;
+                facts.push(Fact {
+                    card_id: *card,
+                    age_secs: now.saturating_sub(*updated),
+                    situation: Situation::Partial,
+                });
                 continue;
             }
         }
+        let (age_noted, age_updated) = (now.saturating_sub(noted_at), now.saturating_sub(*updated));
         match stage {
             // Counted by their ledger state already.
-            Stage::Draft | Stage::Hold => {}
-            Stage::Ready => flow.ready += 1,
+            Stage::Draft => facts.push(Fact {
+                card_id: *card,
+                age_secs: age_updated,
+                situation: Situation::Draft,
+            }),
+            Stage::Hold => {}
+            Stage::Ready => {
+                flow.ready += 1;
+                facts.push(Fact {
+                    card_id: *card,
+                    age_secs: age_updated,
+                    situation: Situation::ReadyIdle,
+                });
+            }
             Stage::Working => flow.working += 1,
             Stage::Stale => flow.stale += 1,
             Stage::Submitted => flow.submitted += 1,
-            Stage::Audited => flow.audited += 1,
+            Stage::Audited => {
+                flow.audited += 1;
+                facts.push(Fact {
+                    card_id: *card,
+                    age_secs: age_noted,
+                    situation: Situation::PassWaiting {
+                        head: String::new(),
+                    },
+                });
+            }
             Stage::Landed => flow.landed += 1,
-            Stage::Blocked => flow.blocked += 1,
+            Stage::Blocked => {
+                flow.blocked += 1;
+                facts.push(Fact {
+                    card_id: *card,
+                    age_secs: age_noted,
+                    situation: Situation::Decision {
+                        line: String::new(),
+                    },
+                });
+            }
         }
     }
+    flow.hand = needs_a_hand(&facts);
     Some(flow)
 }
 
@@ -4740,9 +4789,70 @@ mod stage_tests_after_reserve {
         f.card("hold", &[]);
         let flow = flow(&f);
         assert_eq!(flow.hold, 1);
-        // SPEC-20261124-card-flow-icons REQ-4: what was withdrawn or folded is counted as
-        // paused, so the two counts together are every hold card.
-        assert_eq!(flow.paused, 2);
+        // SPEC-20261206-dead-session-blockers REQ-13: what was withdrawn or folded is in no count
+        // of the line (it was a paused count before D-2), however old it is: the one open hold
+        // card is the only card the line holds.
+        assert_eq!(
+            flow,
+            Flow {
+                hold: 1,
+                split: true,
+                ..Flow::default()
+            },
+            "{flow:?}"
+        );
+    }
+
+    /// REQ-17: the hand counts the cards past the limit of their situation that the four
+    /// statements can tell: a decision request after an hour, a passed head after two hours, a
+    /// ready card after a day and a draft after seven days; the first is the decision request.
+    #[test]
+    fn needs_a_hand_counts_the_cards_past_their_limit() {
+        let f = fx();
+        let hour = 3600;
+        let day = 24 * hour;
+        // The fixture writes `updated_at` at the wall clock; the render clock below is placed
+        // after it, so the age of a ready card and a draft is the distance from `t0`.
+        let t0 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let render = t0 + 2 * hour;
+        // Two lanes blocked on a decision: the notes are 61 and 59 minutes old at the render.
+        let late = f.card("active", &[]);
+        f.reserve(late, "s-1", "held", t0 - 100, render + hour, None);
+        f.note_at(
+            late,
+            "report",
+            "test",
+            "LANE-BLOCKED kind=decision which one?",
+            render - (hour + 60),
+        );
+        let fresh = f.card("active", &[]);
+        f.reserve(fresh, "s-2", "held", t0 - 100, render + hour, None);
+        f.note_at(
+            fresh,
+            "report",
+            "test",
+            "LANE-BLOCKED kind=decision and this?",
+            render - (hour - 60),
+        );
+        // A ready card and a draft, both far inside their limits at the render.
+        f.card("ready", &[]);
+        f.card("draft", &[]);
+        let flow = f.flow(render);
+        assert_eq!(flow.blocked, 2, "{flow:?}");
+        assert_eq!(flow.hand.count, 1, "{flow:?}");
+        assert_eq!(flow.hand.first, Some((late, "decision_unanswered")));
+        // Eight days later the ready card (past a day) and the draft (past seven days) are in the
+        // hand too, and both decision requests: the oldest decision request stays first.
+        let flow = f.flow(t0 + 8 * day);
+        assert_eq!(flow.hand.count, 4, "{flow:?}");
+        assert_eq!(flow.hand.first, Some((late, "decision_unanswered")));
+        // A ledger with no card past a limit has an empty hand.
+        let quiet = fx();
+        quiet.card("draft", &[]);
+        assert_eq!(quiet.flow(t0 + hour).hand, Hand::default());
     }
 }
 
