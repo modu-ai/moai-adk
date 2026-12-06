@@ -95,3 +95,23 @@ approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13193(A
 5. Rust 변경 없음(REQ-7~8): 계획 함수에서 `--card` 요청이고 Rust 경로가 없을 때만 clippy 와 단위 테스트 선택을 빼기. 빈 선택은 테스트 단계를 빼기. `windows.rs` 는 `rust_path` 를 `pub(super)` 로 여는 것만.
 6. 위험 경로: 임시 저장소에서 fmt 가 실패하는 범위와 트레일러 없는 커밋을 앞뒤로 돌려 READY 에 싣고, 자리를 다른 프로세스가 쥔 상태에서 걸린 시간을 앞뒤로 재요. 새 가드 테스트마다 `guard-mutant:` 한 줄이에요.
 7. 랜딩 뒤 리더가 새 빌드를 설치해야 커밋 훅이 이 규칙을 써요.
+
+## Result
+
+- base `f42501cebc39975ebfeb35a384a238e3771016f7`, 코드 커밋 5개: `bfcc0815b0`(REQ-1~3), `8554bde7fb`(REQ-4~6), `34b02fd6be`(REQ-7~8), `5774aad7a9`(가짜 PASS 고침), `b54aeb3f6f`(가드와 테스트 후속 고침).
+- 바뀐 경로: `src/check_affected.rs`, `src/check_affected/windows.rs`(`rust_path` 를 `pub(super)` 로만 염), `src/check_fast.rs`, `src/trailers.rs`, `src/ops/trailer_check.rs`, `tests/check_affected_modes_cli.rs`, `tests/check_affected_selection.rs`, `tests/check_fast_cli.rs`, `tests/card/trailer_check_cli.rs`, `tests/repo_scans_table.rs`. 마지막 파일은 `FILE_READ_EXEMPT` 표의 한 줄만 넓혔고, 카드 범위를 이유와 함께 넓혀서(`card scope`, 겹침 없음) 고쳤어요. 이 SPEC 의 `## Scope` 줄은 바꾸지 않았어요.
+- 바뀐 동작: (REQ-1~3) `check affected` 는 가벼운 단계를 모두 끝낸 뒤에 실행 자리를 요청해요. 가벼운 단계가 실패하면 자리 요청, 슬롯 기록, 실행기 확인 없이 끝나요. 같은 입력의 통과 기록이 있으면 자리 요청 전에 기록으로 답하고, 기록이 있는 실행만 먼저 실행기를 확인해요. (REQ-4, 5) 커밋 메시지 초안 검사(`moai trailer-check --message-file`)가 `--dir` 의 저장소를 읽고, `spec/` 브랜치에서 유효한 `Moai-Spec` 이 하나 없는 초안을 실패로 판정해요(`missing_spec`, `malformed_spec`, SPEC id 는 브랜치에서 읽음). 저장소 밖, 다른 브랜치, 분리된 HEAD, 병합 중에는 이 규칙이 없어요. (REQ-6) `check fast` 는 판정이 실패할 때만 `trailers` 단계를 보여요. (REQ-7) Rust 경로가 없는 범위의 `--card` 는 clippy 와 `--lib`·`--bin` 선택을 계획하지 않고, 선택된 테스트가 없으면 테스트 단계도 계획하지 않아요. (REQ-8) 맨 몸, `--lane`, `--full`, 랜딩 체크(`wide_options`)는 그대로예요.
+- AC-1: met — `cargo nextest run --locked --offline --test check_affected_modes_cli cheap_first_` 5개 통과(Acceptance 에 적힌 대로 실행).
+- AC-2: met — `cargo nextest run --locked --offline --test check_affected_modes_cli cheap_first_reuse_` 3개 통과(Acceptance 에 적힌 대로 실행).
+- AC-3: met — `cargo nextest run --locked --offline --test card commit_msg_draft_` 5개 통과. 커밋 훅(`git commit`)을 거치는 실행은 not_run 이에요(아래 위험 경로 참고).
+- AC-4: met — `cargo nextest run --locked --offline --test check_fast_cli check_fast_trailers_` 2개 통과.
+- AC-5: met — `cargo nextest run --locked --offline --test check_affected_selection card_without_rust_` 2개 통과.
+- AC-6: met — `cargo nextest run --locked --offline --test check_affected_selection landing_keeps_` 1개 통과.
+- AC-7: met — `--test check_affected_one_slot --test check_affected_trailers --test check_fast_cli` 21개 통과(테스트 픽스처를 고친 뒤). 단언은 약해지지 않았어요.
+- 그 밖의 검사: `cargo fmt --all` 종료 코드 0 다음 `cargo fmt --all -- --check` 종료 코드 0, `cargo build --locked --offline --bin moai` 종료 코드 0, lib `check_affected::tests::` 59개 통과, `--test repo_scans_table` 34개 통과, 더 넓은 lib 묶음 122개 통과. 이 숫자는 검증 하위 에이전트가 무거운 단계 자리 아래서 돌린 결과이고, 부모 세션은 그 보고와 diff 를 읽었으며 직접 다시 돌리지 않았어요.
+- 검증 중 찾아서 고친 것: (1) `--keep-going` 에서 실패한 가벼운 단계가 자리를 쥔 채 실행기 확인까지 가고, fmt 가 실패했는데 일치하는 통과 기록이 `result=PASS` 로 답했어요. 기록은 실패한 단계가 없을 때만 답하게 고쳤어요(`5774aad7a9`, 고침이 없으면 실패하는 테스트 추가). (2) `tests/check_fast_cli.rs` 의 `a_failed_ledger_step_stops_clippy_and_test` 는 문서만 바뀐 카드 범위에 clippy 와 test 가 있다고 가정했어요. 픽스처가 `src/lib.rs` 를 바꾸게 했고(REQ-7 의 결과) 단언은 그대로예요. (3) 초안 검사에 같은 저장소 밖 경우를 끝내는 가드가 둘 있었어요(동등 뮤턴트, 종료 코드 0). 하나만 남겼어요. (4) `tests/check_affected_selection.rs` 의 표 줄을 넓혔어요(새 줄을 넣으면 같은 파일이 두 번 나와요).
+- 위험 경로(`target/c814/danger` 의 임시 저장소, git init 을 먼저 하고 임시 HOME, 앞 = 설치된 `moai 4.2649.90-dev`, 뒤 = `target/debug/moai`): (a) 다른 프로세스가 하나뿐인 자리를 쥔 상태에서 fmt 가 실패하는 범위: 앞 37초, `stopped_at` fmt, `heavy-slot.log` 있음, `waiting 1 of 1 for 1 slot(s)`. 뒤 0초, `stopped_at` fmt, `heavy-slot.log` 없음, clippy 와 test 는 건너뜀. (b) `spec/` 브랜치에서 트레일러 없는 초안: 앞 종료 코드 0(통과), 뒤 종료 코드 1 `missing_spec`(`moai trailers --spec SPEC-20261206-danger` 를 알려 줘요). 트레일러가 있으면 종료 코드 0, `main` 에서 트레일러가 없어도 종료 코드 0. (b) 는 `moai trailer-check --dir <repo> --message-file <draft>` 를 직접 불러 확인했어요. 하네스가 `PATH=... git commit`(PATH 를 정하는 명령)을 거절해서 커밋 훅 경로 자체는 not_run 이에요.
+- 가드 뮤턴트(tier 2): 17줄, 모두 종료 코드 100(`target/c814/mutants.txt`, READY 노트와 `card submit --mutants` 에 실려요). 동등 뮤턴트 1개(종료 코드 0)는 중복 가드를 지워서 고쳤어요.
+- 이 SPEC 에 포함되지 않은 것: 시간 제한은 D-2 에 따라 테스트 묶음 SPEC 의 레인이 맡아요. 그 레인이 리더에게 빠른 묶음의 안전 한도에 SPEC 개정이 필요하다고 알릴 거예요. 카드 기준 4번은 D-2 에 따라 그쪽으로 옮겨요.
+- 절차 메모: 슬라이스 2와 3 은 리더의 2026-12-06 20:15 KST 부하 순서 때문에 cargo 없이 먼저 커밋했고 이번 턴에서야 검증했어요. `windows.rs` 의 `pub(super)` 는 `card check` 직전에 고쳤고(바로 뒤 `allowed: true`) 예약 임대가 턴 중에 끝나서 보유자가 `card renew` 로 갱신했어요. 하위 에이전트의 첫 실행은 끝난 임대에서 멈췄고 우회하지 않았어요.
+- 남은 일: `check affected --card` 영수증은 READY 노트에 채워요(이 줄을 쓸 때는 not_run). 랜딩 뒤 리더가 새 빌드를 설치해야 커밋 훅이 새 규칙을 써요.
