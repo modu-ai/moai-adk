@@ -2291,11 +2291,17 @@ mod tests {
             title: "a late FAIL".into(),
         };
         let failing = set_of(six(fail), [30, 31, 32]);
+        // Part 3 is not posted: the set is incomplete, and the FAIL line in part 2 still decides.
+        let incomplete = failing[..2].to_vec();
         let (_, passing) = three_parts([30, 31, 32]);
         let mut unreadable = passing.clone();
         unreadable[0].body = edit(&unreadable[0].body, "landings=2", "landings=9");
-        for (what, comments) in [("a FAIL line", failing), ("an unreadable part", unreadable)] {
-            let rule = if what == "a FAIL line" {
+        for (what, comments) in [
+            ("a FAIL line", failing),
+            ("a FAIL line in an incomplete set", incomplete),
+            ("an unreadable part", unreadable),
+        ] {
+            let rule = if what.starts_with("a FAIL line") {
                 "summary-fail"
             } else {
                 "summary-malformed"
