@@ -120,7 +120,7 @@ impl Fixture {
 fn options(tools: &Path, slots: &Path, out: &Path, fail_ledger: bool) -> Options {
     Options {
         slot_dir: Some(slots.to_path_buf()),
-        max: 4,
+        max: Some(4),
         min_free_gb: 0,
         out: Some(out.to_path_buf()),
         integration_ref: None,

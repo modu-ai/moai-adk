@@ -475,7 +475,7 @@ pub(super) fn receipt_covers(line: &str, last: &str) -> bool {
 pub(super) fn wide_options() -> crate::check_affected::RunOptions {
     crate::check_affected::RunOptions {
         slot_dir: None,
-        max: 4,
+        max: None,
         min_free_gb: 50,
         out: None,
         pick: crate::check_affected::Pick::Full,
