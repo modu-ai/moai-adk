@@ -5054,6 +5054,7 @@ mod tests {
             tracked: None,
             moved: paths(moved),
             stack: Stack::Rust,
+            detected: Vec::new(),
         }
     }
 
