@@ -1097,6 +1097,45 @@ fn held_worktrees(project: &Path, sessions: &[String]) -> Result<Vec<String>, St
     }
 }
 
+/// The names of the registry entries of the project at `project` whose session, or a listed
+/// previous session, is the holder of a `held` reservation in the card ledger
+/// (SPEC-20261206-lane-restart-takeover REQ-11). The launcher leaves these names out of its
+/// random pick. `Err` names what could not be read, the session registry or the card ledger
+/// (REQ-12). A registry with no entry needs no ledger, and a project without a ledger holds no
+/// name; a folder outside a git repository has no registry, so it holds none. Reads only.
+pub fn held_lane_names(project: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+    if crate::session::agent_seq_dir(project).is_err() {
+        return Ok(Default::default());
+    }
+    let entries = session_entries(project)?;
+    if entries.is_empty() {
+        return Ok(Default::default());
+    }
+    let root = worktree_of(project).map_or_else(|| project.to_path_buf(), PathBuf::from);
+    let ledger = |why: String| format!("card ledger cannot be read: {why}");
+    let Some(id) = crate::project_id::read(&root).map_err(ledger)? else {
+        return Ok(Default::default());
+    };
+    let home = crate::ledger::command::resolve_home(None).map_err(ledger)?;
+    let holders = match crate::ledger::open_read_only(&home, &id) {
+        Ok(opened) => {
+            crate::ledger::adopt::held_holders(opened.conn()).map_err(|e| ledger(e.to_string()))?
+        }
+        Err(crate::ledger::LedgerError::Absent) => return Ok(Default::default()),
+        Err(e) => return Err(ledger(e.to_string())),
+    };
+    Ok(entries
+        .into_iter()
+        .filter(|e| {
+            e.session
+                .iter()
+                .chain(&e.previous_sessions)
+                .any(|s| holders.contains(s))
+        })
+        .map(|e| e.name)
+        .collect())
+}
+
 /// Whether `running` is a worktree that a `held` reservation of the entry's session or of a
 /// listed previous session records (SPEC-20261206-lane-restart-takeover REQ-3). A ledger that
 /// cannot be read records none, so the entry's own worktree decides alone (REQ-4).

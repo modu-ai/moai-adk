@@ -1212,7 +1212,7 @@ fn launch(
     let mut alternatives: Vec<String> = Vec::new();
     let machine_wide = first_input.is_some();
     if machine_wide {
-        use moai_cli::session::machine_names::{plan_fixed, plan_lane};
+        use moai_cli::session::machine_names::{plan_fixed, plan_lane, without_holder_names};
         let here = std::env::current_dir()
             .map_err(|_| "the current directory is unreadable".to_string())?;
         let home = moai_cli::home_workdir::home()?;
@@ -1223,7 +1223,8 @@ fn launch(
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs() as i64);
-                plan_lane(&home, moai_cli::session::agent_candidates(&here, now)?)?
+                let picked = moai_cli::session::agent_candidates(&here, now)?;
+                plan_lane(&home, without_holder_names(&here, picked)?)?
             }
         };
         // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME

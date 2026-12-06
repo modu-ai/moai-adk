@@ -104,6 +104,20 @@ pub fn held_worktrees(conn: &Connection, holders: &[String]) -> Result<Vec<Strin
     Ok(out.into_iter().collect())
 }
 
+/// The holders of every `held` reservation, each once and sorted. The launcher reads them to
+/// leave out the names of lanes that hold a card (SPEC-20261206-lane-restart-takeover REQ-11).
+/// Read-only: it works on a [`super::ReadLedger::conn`].
+pub fn held_holders(conn: &Connection) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT holder FROM reservation WHERE status = 'held' ORDER BY holder")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for holder in rows {
+        out.push(holder?);
+    }
+    Ok(out)
+}
+
 /// The reservation `adopt` would take over, read on any connection: the answer `reclaim` gives
 /// for the same state when the card cannot be taken over. Nothing is written.
 pub fn peek(conn: &Connection, card_id: i64, generation: i64) -> Result<Reservation, ReclaimError> {
