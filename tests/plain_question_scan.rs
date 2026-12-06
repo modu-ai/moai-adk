@@ -162,7 +162,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         file: "skills/moai/workflows/project.md",
-        sentence: "The applied profile's digest matches the approved plan, `detected` matches a fresh `project-detect`, no MCP configuration was created or changed, no index was built without approval, and every unanswered axis is recorded as HOLD, and earlier-generation state, if there is any, was left for `/moai update` and not touched here.",
+        sentence: "The applied profile's digest matches the approved plan, `detected` matches a fresh `project-detect`, no MCP configuration was created or changed (a .mcp.json entry written for a yes answer to the browser question is the one exception), no index was built without approval, and every unanswered axis is recorded as HOLD, and earlier-generation state, if there is any, was left for `/moai update` and not touched here.",
         reason: "a completion check of the applied profile",
     },
     Pin {

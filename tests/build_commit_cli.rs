@@ -248,6 +248,57 @@ fn the_ci_workflows_export_the_build_commit() {
     }
 }
 
+// SPEC-20261203-build-commit-metadata REQ-1: cargo treats a watched path that does not exist
+// as changed and recompiles the package on every build, so each `rerun-if-changed` of this
+// build's script must exist; and the git files watched are this work tree's own — in a linked
+// worktree `.git` is a file, and the HEAD files sit in the folder it names.
+#[test]
+fn the_build_script_watches_existing_paths_and_this_work_trees_head() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = concat!(env!("OUT_DIR"), "/../output");
+    let text = fs::read_to_string(output).unwrap_or_else(|e| panic!("{output}: {e}"));
+    let watched: Vec<PathBuf> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("cargo:rerun-if-changed="))
+        .map(|path| manifest.join(path))
+        .collect();
+    assert!(
+        watched.contains(&manifest.join("build.rs")),
+        "{output} holds no rerun-if-changed line for build.rs: {text:?}"
+    );
+    for path in &watched {
+        assert!(
+            path.exists(),
+            "the build script watches a path that does not exist: {}",
+            path.display()
+        );
+    }
+
+    let dot_git = manifest.join(".git");
+    let expected = if dot_git.is_dir() {
+        vec![dot_git.join("HEAD")]
+    } else if dot_git.is_file() {
+        let pointer = fs::read_to_string(&dot_git).unwrap();
+        let gitdir = pointer
+            .trim()
+            .strip_prefix("gitdir:")
+            .unwrap_or_else(|| panic!(".git names no gitdir: {pointer:?}"));
+        let gitdir = manifest.join(gitdir.trim());
+        let mut files = vec![gitdir.join("HEAD")];
+        files.extend(Some(gitdir.join("logs/HEAD")).filter(|log| log.exists()));
+        files
+    } else {
+        Vec::new()
+    };
+    for path in expected {
+        assert!(
+            watched.contains(&path),
+            "the build script does not watch {}",
+            path.display()
+        );
+    }
+}
+
 // Preservation guard for REQ-4 (PASS on the base, never expected red): `-V` keeps exactly one
 // line, the first line's signature, unchanged.
 #[test]
