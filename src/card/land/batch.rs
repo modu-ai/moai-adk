@@ -667,7 +667,7 @@ impl<'a> Checker<'a> {
             .map_err(|e| format!("check_not_started: no folder for the heavy slot: {e}"))?;
         let (max, limits, _) = crate::heavy_slot::resolve(
             &folder,
-            Some(opts.max as usize),
+            opts.max.map(|m| m as usize),
             Some(u64::from(opts.min_free_gb)),
             None,
             None,
