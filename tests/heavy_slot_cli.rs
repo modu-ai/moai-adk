@@ -133,9 +133,14 @@ fn run(mut c: Command) -> Output {
 /// disk (a CI runner has well under 50 GB) must not decide the outcome (debug-only seam).
 const ROOMY: &str = "free_gb=1000,swap_pct=0";
 
+// @cc:careful both helpers drop the outer wrapper variables: the product keeps a wrapper the
+// caller set, and `moai check affected` runs the tests with RUSTC_WRAPPER set, so the tests would
+// read the outer value. A test that wants a wrapper sets it with `.env` after the helper.
 fn acquire(dir: &Path, max: &str, name: &str, cmd: &[&str]) -> Command {
     let mut c = Command::new(EXE);
     c.env("MOAI_TEST_MACHINE", ROOMY)
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .args(["heavy-slot-acquire", "--max", max, "--name", name, "--dir"])
         .arg(dir)
         .arg("--")
@@ -146,6 +151,8 @@ fn acquire(dir: &Path, max: &str, name: &str, cmd: &[&str]) -> Command {
 fn acquire_short(dir: &Path, max: &str, name: &str, cmd: &[&str]) -> Command {
     let mut c = Command::new(EXE);
     c.env("MOAI_TEST_MACHINE", ROOMY)
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .args([
             "heavy-slot-acquire",
             "--short",
