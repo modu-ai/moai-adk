@@ -2343,18 +2343,31 @@ fn other_steps(checks: &[CheckEntry], present: &[String], range: &str) -> Vec<St
 }
 
 /// The steps of a range for the repository's stack: [`steps_for`] for a Rust repository, the
-/// declared checks otherwise.
+/// declared checks otherwise. `card` is true for a `--card` request: when the range then changes
+/// no Rust path ([`windows::rust_path`]), the plan holds no `clippy` step and no library or binary
+/// unit tests (SPEC-20261206-cheap-checks-first REQ-7). A bare, `--lane` or `--full` request, and
+/// the landing check, pass `false` and keep every step (REQ-8).
 pub fn plan_steps(
     facts: &Facts,
     sel: &Selection,
     range: &str,
     runner: Runner,
     threads: Option<usize>,
+    card: bool,
 ) -> Vec<Step> {
     match &facts.stack {
         Stack::Rust => {
             let names = crate_names(&facts.root);
-            let mut planned = steps_for(&names, sel, &facts.present, range, runner, threads);
+            let rust_free = card && !facts.changed.iter().any(|p| windows::rust_path(p));
+            let mut planned = steps_for(
+                &names,
+                sel,
+                &facts.present,
+                range,
+                runner,
+                threads,
+                !rust_free,
+            );
             windows::plan(&mut planned, facts);
             // The ledger tests are the first heavy step, so a hand-kept table that was not
             // updated stops the run before `clippy` and `test` (SPEC-20261125-check-fast-and-fix
@@ -2553,6 +2566,7 @@ fn steps_for(
     range: &str,
     runner: Runner,
     threads: Option<usize>,
+    unit_tests: bool,
 ) -> Vec<Step> {
     let mut out = vec![
         step("diff_check", "git", &["diff", "--check", range], false),
@@ -2577,22 +2591,29 @@ fn steps_for(
             false,
         ));
     }
-    out.push(cargo_step(
-        "clippy",
-        &["clippy"],
-        &["--all-targets", "--", "-D", "warnings"],
-    ));
+    // `unit_tests` is false only for a `--card` range that changes no Rust path (REQ-7): clippy
+    // and the library and binary tests cannot be changed by it, so they are not planned.
+    if unit_tests {
+        out.push(cargo_step(
+            "clippy",
+            &["clippy"],
+            &["--all-targets", "--", "-D", "warnings"],
+        ));
+    }
     // The library, binary and selected target tests in one call (SPEC-20261122-check-affected-
     // one-slot REQ-3): one build graph and, with nextest, the binaries run side by side. The
     // binary tests are the one binary that runs tests: `--bins` would also build and run the
     // harness of every other binary, even one whose `[[bin]]` says `test = false` (D-5). A tree
     // whose names cannot be read runs every target, so nothing is picked by a guessed name.
     let mut rest = vec!["--no-fail-fast".to_string()];
+    let mut picked = 0;
     if let Ok(names) = names {
-        rest.push("--lib".to_string());
-        if let Some(bin) = &names.bin {
-            rest.push("--bin".to_string());
-            rest.push(bin.clone());
+        if unit_tests {
+            rest.push("--lib".to_string());
+            if let Some(bin) = &names.bin {
+                rest.push("--bin".to_string());
+                rest.push(bin.clone());
+            }
         }
         // A selected name that is a module of an area crate runs through that crate, built once
         // (SPEC-20261123-test-area-crates REQ-5). Nextest narrows the crate to the selected
@@ -2604,11 +2625,20 @@ fn steps_for(
             if built.insert(target.as_str()) {
                 rest.push("--test".to_string());
                 rest.push(target.clone());
+                picked += 1;
             }
         }
-        if runner == Runner::Nextest && (!sel.areas.is_empty() || !sel.units.is_empty()) {
+        // Without the unit tests the filterset names no library or binary part, and only a
+        // selection of area modules needs it (the `units` narrow the library alone).
+        let narrows = !sel.areas.is_empty() || (unit_tests && !sel.units.is_empty());
+        if runner == Runner::Nextest && narrows {
             rest.push("-E".to_string());
-            rest.push(area_filterset(sel));
+            rest.push(area_filterset(sel, unit_tests));
+        }
+        // A readable tree with no unit tests and no selected target has nothing to run: the
+        // step is left out, never planned as a bare `nextest run` that would run every target.
+        if !unit_tests && picked == 0 {
+            return out;
         }
     }
     let refs: Vec<&str> = rest.iter().map(String::as_str).collect();
@@ -2632,19 +2662,22 @@ fn steps_for(
 /// tests: the library tests (all of them, or only the changed modules' when the selection names
 /// `units`), the binary tests, every target of its own, and in each area crate only the selected
 /// modules, or the crate itself when every module is selected.
-fn area_filterset(sel: &Selection) -> String {
-    let mut parts = if sel.units.is_empty() {
-        vec!["kind(lib)".to_string()]
-    } else {
-        sel.units
-            .iter()
-            .map(|u| format!("(kind(lib) & test(/^{u}::/))"))
-            .collect()
-    };
-    parts.push("kind(bin)".to_string());
-    if !sel.units.is_empty() {
-        let named = sel.lib_tests.iter();
-        parts.extend(named.map(|n| format!("(kind(lib) & test(/{n}/))")));
+fn area_filterset(sel: &Selection, unit_tests: bool) -> String {
+    let mut parts = Vec::new();
+    if unit_tests {
+        parts = if sel.units.is_empty() {
+            vec!["kind(lib)".to_string()]
+        } else {
+            sel.units
+                .iter()
+                .map(|u| format!("(kind(lib) & test(/^{u}::/))"))
+                .collect()
+        };
+        parts.push("kind(bin)".to_string());
+        if !sel.units.is_empty() {
+            let named = sel.lib_tests.iter();
+            parts.extend(named.map(|n| format!("(kind(lib) & test(/{n}/))")));
+        }
     }
     let mut modules: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     for t in &sel.rust {
@@ -3275,6 +3308,7 @@ pub fn list(
             &format!("{}...{}", facts.base, facts.head),
             runner,
             None,
+            chosen.card.is_some(),
         ),
     );
     let rust = facts.stack == Stack::Rust;
@@ -4084,6 +4118,8 @@ fn run_measured(
     // slot starts no cargo at all. The labels do not depend on the runner.
     let in_process = in_process_steps(&facts);
     let rust = facts.stack == Stack::Rust;
+    // A `--card` request (a wide card pick included); the landing and the bare check pass none.
+    let card_run = chosen.card.is_some();
     let mut planned = tuned(plan(
         &in_process,
         plan_steps(
@@ -4092,6 +4128,7 @@ fn run_measured(
             &range3,
             Runner::Nextest,
             cap_for(Runner::Nextest),
+            card_run,
         ),
     ));
     // The earlier folder a narrowed run continues is kept (moved aside when it sits at `out`).
@@ -4269,7 +4306,7 @@ fn run_measured(
             let r = probed_runner.take().unwrap_or_else(|| runner_in(dir));
             planned = tuned(plan(
                 &in_process,
-                plan_steps(&facts, &sel, &range3, r, cap_for(r)),
+                plan_steps(&facts, &sel, &range3, r, cap_for(r), card_run),
             ));
             if let Some(theirs) = caller_threads(r, env) {
                 shown = theirs;
@@ -4720,7 +4757,42 @@ mod tests {
             lib: "moai_cli".to_string(),
             bin: Some("moai-cli".to_string()),
         });
-        steps_for(&names, sel, present, range, runner, threads)
+        steps_for(&names, sel, present, range, runner, threads, true)
+    }
+
+    /// REQ-7 at the step level: without the unit tests a selection of one target plans no
+    /// `clippy`, no `--lib` and no `--bin`, and a selection of none plans no test step at all.
+    #[test]
+    fn steps_without_unit_tests_keep_only_the_selected_targets() {
+        let names = Ok(CrateNames {
+            package: "moai-cli".to_string(),
+            lib: "moai_cli".to_string(),
+            bin: Some("moai-cli".to_string()),
+        });
+        let mut sel = Selection {
+            rust: BTreeSet::new(),
+            scans: Scans::None,
+            areas: Default::default(),
+            units: Vec::new(),
+            whole: BTreeSet::new(),
+            lib_tests: BTreeSet::new(),
+        };
+        let none = steps_for(&names, &sel, &[], "a...b", Runner::Nextest, None, false);
+        let labels: Vec<&str> = none.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["diff_check", "fmt"], "{none:?}");
+        sel.rust.insert("one".to_string());
+        let one = steps_for(&names, &sel, &[], "a...b", Runner::Nextest, None, false);
+        let labels: Vec<&str> = one.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["diff_check", "fmt", "test"], "{one:?}");
+        let test = one.iter().find(|s| s.label == "test").unwrap();
+        assert!(test.args.iter().any(|a| a == "--test"), "{test:?}");
+        assert!(
+            !test.args.iter().any(|a| a == "--lib" || a == "--bin"),
+            "{test:?}"
+        );
+        let full = steps_for(&names, &sel, &[], "a...b", Runner::Nextest, None, true);
+        let labels: Vec<&str> = full.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["diff_check", "fmt", "clippy", "test"], "{full:?}");
     }
 
     #[test]
