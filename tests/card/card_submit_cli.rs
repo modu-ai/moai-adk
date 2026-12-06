@@ -273,11 +273,13 @@ impl World {
     /// spec`, and the lane commits it, so its worktree reads it as the hand-in does.
     fn approve_spec(&self, card: &str) {
         let id = "SPEC-20261125-fixture";
-        let path = format!(".moai/specs/{id}/spec.md");
-        let primary = self.project.join(&path);
+        let sub = format!("specs/{id}/spec.md");
+        let primary = moai_cli::state_root::path(&self.project, &sub);
         fs::create_dir_all(primary.parent().unwrap()).unwrap();
         fs::write(&primary, APPROVED_SPEC).unwrap();
-        self.commit(&path, APPROVED_SPEC, &signed("the approved SPEC"));
+        let in_lane = moai_cli::state_root::path(&self.wt, &sub);
+        let relative = in_lane.strip_prefix(&self.wt).unwrap().to_str().unwrap();
+        self.commit(relative, APPROVED_SPEC, &signed("the approved SPEC"));
         result(&self.card(None, &["spec", card, id]));
     }
 
