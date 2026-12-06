@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261206-land-preflight
 title: "랜딩이 자격을 체크 전에 보고 바로 알리게: 미리보기와 즉시 알림"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
 branch: spec/land-preflight-20261206
+approval: {by: user, at: 2026-12-06, basis: "사용자 결정 2026-12-06 19:49 KST: 리더 대화에서 개정 1 승인 (추천), Q1 제출을 거절 (추천), Q2 바꾸지 않기 (추천)을 골랐어요(결정 노트 13224, 결정 기록 같은 시각 줄). 승인 질문은 노트 13221의 질문이고, 대상은 개정 1 커밋 d31a7c58f6이에요. digest는 moai spec show로 다시 읽은 approval_digest이고 리더가 읽은 값과 같아요.", digest: "sha256:9b647fbb321c14b4dde2ea43f75aa9d07bacfacb7490df9385266972561cf44e"}
 ---
 
 # 랜딩이 자격을 체크 전에 보고 바로 알리게: 미리보기와 즉시 알림
@@ -78,6 +79,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `batch.rs`는 SPEC-20261206-batch-landing-reuse(체크 전 판정·자리·로그·의심 head)와 `ops/card.rs`는 다른 열린 카드와 겹쳐요. 이 SPEC의 구현은 그 SPEC의 슬라이스 2 뒤에, `ops/card.rs`는 `card line-lease`로만 써요.
 - 새 테스트 모듈과 새 옵션은 여러 게이트에 걸려요: 경계 핀과 도움말 골든 파일, 상태 폴더 낱말 표, `tests/areas.toml`(모듈 이름의 낱말 `land`가 이미 있어요), `card line-lease`로 쓰는 공유 파일. 구현 때 READY 전에 한 번에 확인해요.
 - `card submit`의 새 거절은 SPEC이 늦게 승인된 카드를 READY에서 멈춰 세워요. 그 카드는 SPEC을 먼저 승인받아야 하고, 이것이 이 SPEC이 노리는 시점(랜딩이 아니라 READY)이에요.
+
+## Interview
+
+- Q1: 레인이 READY를 낼 때 tier 2 바닥 경로를 바꾸는데 승인된 SPEC이 없는 카드를 체크 전에 거절하나요? → A: 거절해요(사용자 선택 "제출을 거절 (추천)", 2026-12-06 19:49 KST). 이유와 고칠 명령(`moai card spec`)을 알려요(REQ-7, REQ-8).
+- Q2: 리뷰어가 판정을 기록할 때(`card verdict`)도 같은 거절이나 경고를 하나요? → A: 바꾸지 않아요(사용자 선택 "바꾸지 않기 (추천)", 같은 시각). 리뷰어는 SPEC을 고칠 수 없어서 거기서는 거절하지 않아요(D-2).
 
 ## Decisions
 
