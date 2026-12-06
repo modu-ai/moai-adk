@@ -2575,6 +2575,9 @@
           "prefix": "src/bundle.rs"
         },
         {
+          "prefix": "src/check_affected.rs"
+        },
+        {
           "prefix": "src/claim.rs"
         },
         {
