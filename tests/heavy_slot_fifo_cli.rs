@@ -202,6 +202,9 @@ fn a_newcomer_waits_behind_an_earlier_live_waiter() {
     let home = tempfile::tempdir().unwrap();
     let (ran1, ran2) = (m.path().join("ran1"), m.path().join("ran2"));
     let (out1, out2) = (m.path().join("out1"), m.path().join("out2"));
+    // A machine of one slot: a waiter file without a `--max` can use any slot of the folder, so
+    // the folder must hold just the one slot this test is about.
+    fs::write(d.path().join("limits.json"), r#"{"max":1}"#).unwrap();
 
     // A dead waiter (an unlocked file) that arrived first is not counted: the free slot is
     // taken at once.
