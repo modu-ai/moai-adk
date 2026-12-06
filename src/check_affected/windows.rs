@@ -68,7 +68,7 @@ fn wanted(host_windows: bool, declared: bool, changed: &[String]) -> bool {
 }
 
 /// Whether a changed path (a deleted one included) can change what the Rust lint says.
-fn rust_path(path: &str) -> bool {
+pub(super) fn rust_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.ends_with(".rs")
         || matches!(

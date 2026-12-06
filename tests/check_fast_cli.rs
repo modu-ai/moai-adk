@@ -207,6 +207,85 @@ fn check_fast_passes_a_clean_range() {
     assert!(summary.ends_with("result=PASS"), "{summary}");
 }
 
+const TRAILER_BRANCH: &str = "spec/x-20261206";
+
+/// The fixture's checkout moved onto a `spec/` branch at its head (no commit is made).
+fn on_spec_branch(fx: &Fixture) {
+    git_ok(fx.root(), &["switch", "-q", "-c", TRAILER_BRANCH]);
+}
+
+/// SPEC-20261206-cheap-checks-first REQ-6, AC-4: `check fast` over a `spec/` range that holds a
+/// commit without `Moai-Spec` lists a failing `trailers` step after the end-line check and before
+/// the ledger step, names the commit and the SPEC id read from the branch, and still runs the
+/// ledger step (every light step runs, then the ledger).
+#[test]
+fn check_fast_trailers_fail_a_spec_range_without_moai_spec() {
+    let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
+    on_spec_branch(&fx);
+    let tools = tempfile::tempdir().unwrap();
+    let slots = slot_dir();
+    let out = tempfile::tempdir().unwrap();
+    let opts = options(tools.path(), slots.path(), out.path(), false);
+    let answer = check_fast::run(fx.root(), &fx.range(), &opts).expect("the run answers");
+    assert_eq!(answer["result"], "FAIL", "{answer}");
+    assert_eq!(
+        labels(&answer, "steps"),
+        ["diff_check", "fmt", "endline", "trailers", "ledger"],
+        "{answer}"
+    );
+    assert_eq!(labels(&answer, "failures"), ["trailers"], "{answer}");
+    let failure = &answer["failures"].as_array().unwrap()[0];
+    assert_eq!(failure["exit"], 1, "{answer}");
+    let log = fs::read_to_string(failure["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains(&fx.head), "{log}");
+    assert!(log.contains("missing_spec"), "{log}");
+    assert!(log.contains("SPEC-20261206-x"), "{log}");
+    let calls = fs::read_to_string(tools.path().join("calls.log")).unwrap();
+    assert!(
+        calls.contains("nextest run --locked --offline --no-fail-fast"),
+        "the ledger step ran after the failed trailers step: {calls}"
+    );
+}
+
+/// REQ-6, AC-4 (the miss direction): a `spec/` range whose commits carry `Moai-Spec` lists no
+/// `trailers` step, and a range without the trailer on another branch lists none either; the
+/// labels of a clean run stay as before.
+#[test]
+fn check_fast_trailers_are_not_listed_for_a_clean_range() {
+    let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
+    let tools = tempfile::tempdir().unwrap();
+    let slots = slot_dir();
+    let out = tempfile::tempdir().unwrap();
+    let opts = options(tools.path(), slots.path(), out.path(), false);
+    let plain = ["diff_check", "fmt", "endline", "ledger"];
+    // The fixture's commits have no trailer and sit on `main`: no rule, no step.
+    let answer = check_fast::run(fx.root(), &fx.range(), &opts).expect("the run answers");
+    assert_eq!(labels(&answer, "steps"), plain, "{answer}");
+    assert_eq!(answer["result"], "PASS", "{answer}");
+    // On a `spec/` branch a commit with the trailer is clean.
+    on_spec_branch(&fx);
+    put(fx.root(), "docs/more.md", b"more\n");
+    git_ok(fx.root(), &["add", "-A"]);
+    git_ok(
+        fx.root(),
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "docs: more\n\nMoai-Spec: SPEC-20261206-x",
+        ],
+    );
+    let head = git(fx.root(), &["rev-parse", "HEAD"]);
+    let range = format!("{}..{head}", fx.head);
+    let answer = check_fast::run(fx.root(), &range, &opts).expect("the run answers");
+    assert_eq!(labels(&answer, "steps"), plain, "{answer}");
+    assert_eq!(answer["result"], "PASS", "{answer}");
+    assert!(
+        answer["failures"].as_array().unwrap().is_empty(),
+        "{answer}"
+    );
+}
+
 /// The run refuses a checkout that is not at the range head and one with a modified tracked file,
 /// and starts nothing.
 #[test]
@@ -381,7 +460,12 @@ fn moai_check(root: &Path, tools: &Path, slots: &Path, args: &[&str], fail_ledge
 #[cfg(unix)]
 #[test]
 fn a_failed_ledger_step_stops_clippy_and_test() {
-    let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
+    // A Rust path changes, so the card plan still holds `clippy` and `test` (a range without one
+    // plans neither, SPEC-20261206-cheap-checks-first REQ-7).
+    let fx = Fixture::new(&[
+        ("docs/ok.md", b"fine\n"),
+        ("src/lib.rs", b"pub fn a() {}\n"),
+    ]);
     let tools = process_tools();
     let slots = slot_dir();
     let ran = moai_check(

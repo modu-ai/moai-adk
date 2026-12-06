@@ -523,3 +523,127 @@ fn the_new_rules_only_add_targets() {
         }
     }
 }
+
+/// The manifest of the Rust fixtures below: one package with a library and no binary, so the
+/// plan names `--lib` and no `--bin`.
+const MANIFEST: &str = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+/// A repository like [`Fixture::new`] whose base commit also holds a manifest and a library file,
+/// so the checked tree is a Rust one with readable names.
+fn rust_fixture(tests: &[(String, String)], changed: &[&str]) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git_ok(p, &["init", "-q", "-b", "main"]);
+    git_ok(p, &["config", "user.email", "t@example.invalid"]);
+    git_ok(p, &["config", "user.name", "t"]);
+    put(p, "notes.txt", "x\n");
+    put(p, "tests/areas.toml", AREAS);
+    put(p, "Cargo.toml", MANIFEST);
+    put(p, "src/lib.rs", "// lib\n");
+    for (name, text) in tests {
+        put(p, &format!("tests/{name}.rs"), text);
+    }
+    for path in changed {
+        put(p, path, "// a\n");
+    }
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "base"]);
+    let base = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    for path in changed {
+        put(p, path, "// b\n");
+    }
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "change"]);
+    let head = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    Fixture {
+        dir,
+        range: format!("{base}..{head}"),
+    }
+}
+
+/// The planned steps of a `--list` answer as `(label, command words)`.
+fn planned_steps(answer: &Value) -> Vec<(String, Vec<String>)> {
+    answer["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let words = s["command"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w.as_str().unwrap().to_string())
+                .collect();
+            (s["label"].as_str().unwrap().to_string(), words)
+        })
+        .collect()
+}
+
+fn has_word(steps: &[(String, Vec<String>)], label: &str, word: &str) -> bool {
+    steps
+        .iter()
+        .any(|(l, words)| l == label && words.iter().any(|w| w == word))
+}
+
+fn has_label(steps: &[(String, Vec<String>)], label: &str) -> bool {
+    steps.iter().any(|(l, _)| l == label)
+}
+
+/// SPEC-20261206-cheap-checks-first REQ-7, AC-5: `--card` over a range that changes no Rust path
+/// plans no `clippy` and no library or binary unit tests, and a selected target still runs.
+#[test]
+fn card_without_rust_plans_no_clippy_and_no_unit_tests() {
+    let tests = [
+        file("spec_base_cli", "fn main() {}\n"),
+        file(
+            "docs_guide_reader",
+            "const P: &str = \"docs/guide.md\";\nfn main() {}\n",
+        ),
+    ];
+    let fx = rust_fixture(&tests, &["docs/guide.md"]);
+    let card = planned_steps(&fx.list(&["--card"]));
+    assert!(!has_label(&card, "clippy"), "{card:?}");
+    for word in ["--lib", "--bin"] {
+        assert!(!has_word(&card, "test", word), "{word}: {card:?}");
+    }
+    assert!(has_word(&card, "test", "docs_guide_reader"), "{card:?}");
+}
+
+/// REQ-7, AC-5 (the miss direction): a `.rs` change keeps `clippy` and the unit tests of the card
+/// set, and a docs range with no selected target plans no bare test step that would run all.
+#[test]
+fn card_without_rust_keeps_both_for_a_rust_change_and_plans_no_bare_test_step() {
+    let fx = rust_fixture(&[file("spec_base_cli", "fn main() {}\n")], &["src/lone.rs"]);
+    let card = planned_steps(&fx.list(&["--card"]));
+    assert!(has_label(&card, "clippy"), "{card:?}");
+    assert!(has_word(&card, "test", "--lib"), "{card:?}");
+    let docs = rust_fixture(
+        &[file("spec_base_cli", "fn main() {}\n")],
+        &["docs/lonely.md"],
+    );
+    let card = planned_steps(&docs.list(&["--card"]));
+    assert!(!has_label(&card, "clippy"), "{card:?}");
+    for (label, words) in &card {
+        if label == "test" {
+            assert!(
+                words.iter().any(|w| w == "--test"),
+                "a bare run of all: {card:?}"
+            );
+        }
+    }
+}
+
+/// REQ-8, AC-6: the full pick (what the bare command and the landing check ask for) and the lane
+/// pick keep `clippy` and the unit tests on the same docs-only range.
+#[test]
+fn landing_keeps_clippy_and_unit_tests_for_a_docs_only_range() {
+    let fx = rust_fixture(
+        &[file("spec_base_cli", "fn main() {}\n")],
+        &["docs/guide.md"],
+    );
+    for extra in [&[][..], &["--lane"]] {
+        let steps = planned_steps(&fx.list(extra));
+        assert!(has_label(&steps, "clippy"), "{extra:?}: {steps:?}");
+        assert!(has_word(&steps, "test", "--lib"), "{extra:?}: {steps:?}");
+    }
+}

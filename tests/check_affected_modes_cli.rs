@@ -656,3 +656,277 @@ fn a_start_head_mismatch_refuses_before_any_step_log() {
         out.display()
     );
 }
+
+/// Fake tools, a repository on a Rust-shaped tree and the files a run writes, shared by the
+/// cases that show the order of the cheap steps and the heavy-slot seat.
+#[cfg(unix)]
+mod cheap_first_support {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A fake `cargo` that records every call; `fmt` exits with `$FAKE_FMT_EXIT`, every other
+    /// call succeeds. `rustfmt` succeeds.
+    const FAKE_CARGO: &str = "#!/bin/sh\necho \"cargo $*\" >> \"$FAKE_CALLS\"\nif [ \"$1\" = fmt ]; then exit \"${FAKE_FMT_EXIT:-0}\"; fi\nexit 0\n";
+
+    /// A repository whose one range changes `src/update_models.rs`; `branch` is the branch the
+    /// range sits on (a `spec/` branch makes a missing `Moai-Spec` trailer a failing finding).
+    pub fn repo(branch: &str) -> Repo {
+        let repo = Repo::new(
+            &[
+                ("Cargo.toml", common::FIXTURE_MANIFEST),
+                ("src/update_models.rs", "// a\n"),
+                ("tests/update_command_cli.rs", "fn main() {}\n"),
+            ],
+            &[("src/update_models.rs", "// b\n")],
+        );
+        if branch != "main" {
+            git_ok(&repo.root(), &["switch", "-q", "-c", branch]);
+        }
+        repo
+    }
+
+    /// The fake tool folder, a slot folder and a temporary HOME of one invocation.
+    pub struct Tools {
+        pub dir: tempfile::TempDir,
+        pub slots: tempfile::TempDir,
+        pub out: tempfile::TempDir,
+        pub home: tempfile::TempDir,
+    }
+
+    impl Tools {
+        /// `max` is the slot count of the limits file; 0 makes every seat request refuse.
+        pub fn new(max: u32) -> Tools {
+            let dir = tempfile::tempdir().unwrap();
+            for (n, body) in [("cargo", FAKE_CARGO), ("rustfmt", "#!/bin/sh\nexit 0\n")] {
+                let path = dir.path().join(n);
+                fs::write(&path, body).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let slots = tempfile::tempdir().unwrap();
+            fs::write(
+                slots.path().join("limits.json"),
+                format!(
+                    r#"{{"max":{max},"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}}"#
+                ),
+            )
+            .unwrap();
+            Tools {
+                dir,
+                slots,
+                out: tempfile::tempdir().unwrap(),
+                home: tempfile::tempdir().unwrap(),
+            }
+        }
+
+        fn calls_path(&self) -> PathBuf {
+            self.dir.path().join("calls.log")
+        }
+
+        /// The calls the fake `cargo` recorded, oldest first.
+        pub fn calls(&self) -> Vec<String> {
+            fs::read_to_string(self.calls_path())
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect()
+        }
+
+        /// What the run left in its output folder under this name.
+        pub fn out_file(&self, name: &str) -> PathBuf {
+            self.out.path().join(name)
+        }
+
+        /// The entries of the slot folder besides the limits file: a slot record or a queue
+        /// file shows here.
+        pub fn slot_records(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(self.slots.path())
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n != "limits.json")
+                .collect();
+            names.sort();
+            names
+        }
+
+        /// The `result` of `moai check affected <range> --card` with the fakes on PATH and
+        /// `fmt_exit` as the exit code of `cargo fmt`.
+        pub fn go(&self, repo: &Repo, fmt_exit: &str) -> Value {
+            self.go_with(repo, fmt_exit, &[])
+        }
+
+        /// [`Tools::go`] with `extra` arguments after the fixed ones.
+        pub fn go_with(&self, repo: &Repo, fmt_exit: &str, extra: &[&str]) -> Value {
+            let git_dir = Command::new("sh")
+                .args(["-c", "dirname \"$(command -v git)\""])
+                .output()
+                .unwrap();
+            let path = format!(
+                "{}:{}:/usr/bin:/bin",
+                self.dir.path().display(),
+                String::from_utf8_lossy(&git_dir.stdout).trim()
+            );
+            let out = Command::new(BIN)
+                .args(["check", "affected", &repo.range, "--card", "--dir"])
+                .arg(repo.root())
+                .arg("--slot-dir")
+                .arg(self.slots.path())
+                .arg("--out")
+                .arg(self.out.path())
+                .args(extra)
+                .env("HOME", self.home.path())
+                .env_remove("MOAI_HOME")
+                .env_remove("XDG_CACHE_HOME")
+                .env_remove("CARGO_TARGET_DIR")
+                .env_remove("MOAI_HEAVY_SLOT_FD")
+                .env_remove("RUST_TEST_THREADS")
+                .env_remove("NEXTEST_TEST_THREADS")
+                .env_remove("CLAUDE_CODE_SESSION_ID")
+                .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
+                .env("PATH", path)
+                .env("FAKE_CALLS", self.calls_path())
+                .env("FAKE_FMT_EXIT", fmt_exit)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            let at = text.find('{').unwrap_or(0);
+            let v: Value = serde_json::from_str(&text[at..])
+                .unwrap_or_else(|_| panic!("{text} / {}", String::from_utf8_lossy(&out.stderr)));
+            assert_eq!(v["ok"], Value::Bool(true), "{v}");
+            v["result"].clone()
+        }
+
+        /// A run that stopped at the cheap step `step` asked for no seat: no `heavy-slot.log`,
+        /// no slot record, no runner probe and no heavy cargo call, and the answer names the
+        /// step.
+        pub fn assert_stopped_before_any_seat(&self, v: &Value, step: &str) {
+            assert_eq!(v["stopped_at"], step, "{v}");
+            assert_eq!(v["result"], "FAIL", "{v}");
+            let line = v["summary"].as_str().unwrap();
+            assert!(line.contains(&format!(" stopped_at={step} ")), "{line}");
+            assert!(
+                !self.out_file("heavy-slot.log").exists(),
+                "a seat was requested: {}",
+                fs::read_to_string(self.out_file("heavy-slot.log")).unwrap_or_default()
+            );
+            assert_eq!(self.slot_records(), Vec::<String>::new());
+            assert_eq!(v["runner"], Value::Null, "{v}");
+            let calls = self.calls();
+            assert!(
+                calls.iter().all(|c| c.starts_with("cargo fmt ")),
+                "a cargo call besides fmt (a probe or a heavy step) started: {calls:?}"
+            );
+        }
+    }
+}
+
+// SPEC-20261206-cheap-checks-first AC-1 (REQ-1, REQ-2): a failing `fmt` ends the run at `fmt`
+// before any seat is asked, although the slot folder would give a seat.
+#[cfg(unix)]
+#[test]
+fn cheap_first_a_failing_fmt_asks_for_no_seat() {
+    let repo = cheap_first_support::repo("main");
+    let t = cheap_first_support::Tools::new(4);
+    let v = t.go(&repo, "1");
+    t.assert_stopped_before_any_seat(&v, "fmt");
+    let skipped = v["skipped"].as_array().unwrap();
+    assert!(
+        skipped.iter().any(|s| s == "clippy") && skipped.iter().any(|s| s == "test"),
+        "{v}"
+    );
+}
+
+// SPEC-20261206-cheap-checks-first AC-1 (REQ-1, REQ-2): on a `spec/` branch a commit without
+// `Moai-Spec` fails the in-process `trailers` step, and the run ends there before any seat.
+#[cfg(unix)]
+#[test]
+fn cheap_first_a_failing_trailers_step_asks_for_no_seat() {
+    let repo = cheap_first_support::repo("spec/demo-20261206");
+    let t = cheap_first_support::Tools::new(4);
+    let v = t.go(&repo, "0");
+    t.assert_stopped_before_any_seat(&v, "trailers");
+}
+
+// SPEC-20261206-cheap-checks-first AC-2 (REQ-3): a passed record of the same inputs answers the
+// next run with no seat request. The second run's slot folder refuses every seat, so a request
+// would show as a 125 on the heavy steps; the only cargo calls are `fmt` and the one runner probe.
+#[cfg(unix)]
+#[test]
+fn cheap_first_reuse_answers_from_a_passed_record_with_no_seat() {
+    let repo = cheap_first_support::repo("main");
+    let first = cheap_first_support::Tools::new(4);
+    let v = first.go(&repo, "0");
+    assert_eq!(v["result"], "PASS", "{v}");
+
+    let second = cheap_first_support::Tools::new(0);
+    let v = second.go(&repo, "0");
+    assert_eq!(v["result"], "PASS", "{v}");
+    assert!(v["reused_of"].is_string(), "the record is cited: {v}");
+    assert!(
+        !second.out_file("heavy-slot.log").exists(),
+        "a seat was requested"
+    );
+    assert_eq!(second.slot_records(), Vec::<String>::new());
+    let calls = second.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("cargo nextest --version"))
+            .count(),
+        1,
+        "the runner is probed once to match the record: {calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.starts_with("cargo fmt ") || c.starts_with("cargo nextest --version")),
+        "a heavy step started: {calls:?}"
+    );
+}
+
+// SPEC-20261206-cheap-checks-first AC-2 (REQ-3): with no record and a refused seat the run starts
+// no cargo besides `cargo fmt`, the runner probe included: it is asked only when a record exists.
+#[cfg(unix)]
+#[test]
+fn cheap_first_reuse_cold_run_with_a_refused_seat_starts_only_fmt() {
+    let repo = cheap_first_support::repo("main");
+    let t = cheap_first_support::Tools::new(0);
+    let v = t.go(&repo, "0");
+    let line = v["summary"].as_str().unwrap();
+    assert!(line.ends_with(" clippy=125 test=125 result=FAIL"), "{line}");
+    assert!(
+        t.out_file("heavy-slot.log").exists(),
+        "the heavy steps asked for a seat"
+    );
+    let calls = t.calls();
+    assert!(!calls.is_empty(), "the cheap fmt step ran");
+    assert!(
+        calls.iter().all(|c| c.starts_with("cargo fmt ")),
+        "a cargo call besides fmt started: {calls:?}"
+    );
+}
+
+// SPEC-20261206-cheap-checks-first AC-2 (REQ-3): a record answers only when every cheap step
+// passed; with a passed record and a failing `fmt` the run still ends at `fmt` and cites nothing.
+#[cfg(unix)]
+#[test]
+fn cheap_first_reuse_is_not_cited_when_a_cheap_step_fails() {
+    let repo = cheap_first_support::repo("main");
+    let first = cheap_first_support::Tools::new(4);
+    let v = first.go(&repo, "0");
+    assert_eq!(v["result"], "PASS", "{v}");
+
+    let second = cheap_first_support::Tools::new(4);
+    let v = second.go(&repo, "1");
+    assert!(v["reused_of"].is_null(), "{v}");
+    second.assert_stopped_before_any_seat(&v, "fmt");
+
+    // With `--keep-going` the run goes on past the failed cheap step, so only the passed-cheap
+    // condition keeps a record from answering for it: the run fails at `fmt` and cites nothing.
+    let third = cheap_first_support::Tools::new(4);
+    let v = third.go_with(&repo, "1", &["--keep-going"]);
+    assert!(v["reused_of"].is_null(), "{v}");
+    assert_eq!(v["result"], "FAIL", "{v}");
+    assert_eq!(v["stopped_at"], serde_json::Value::Null, "{v}");
+}

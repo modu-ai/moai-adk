@@ -741,8 +741,8 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     ),
     (
         "tests/check_affected_selection.rs",
-        &["skills/moai/SKILL.md"],
-        "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds",
+        &["skills/moai/SKILL.md", "Cargo.toml", "src/lib.rs"],
+        "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds; `put(p, ..)` writes Cargo.toml and src/lib.rs into the temporary Rust project its fixture builds, never reads the checkout's own",
     ),
     (
         "tests/claude_code_cli.rs",

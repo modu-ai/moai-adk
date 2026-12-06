@@ -886,8 +886,22 @@ fn split_trailer_detail(key: &str, line: usize) -> String {
 }
 
 /// Judges one draft commit message (the commit-msg hook's input) with the card-number scan and
-/// the split-trailer scan always on. Reads the file only.
+/// the split-trailer scan always on, and no `Moai-Spec` rule (no repository is read). Reads the
+/// file only.
 pub fn message_file_check(path: &Path) -> Result<Value> {
+    judge_draft(path, None)
+}
+
+/// [`message_file_check`] plus the `Moai-Spec` rule of the repository at `dir`
+/// (SPEC-20261206-cheap-checks-first REQ-4, REQ-5): on a `spec/` branch a draft without one valid
+/// `Moai-Spec` trailer fails with the finding and detail the range check gives. The rule is off
+/// outside a git repository, on another branch, on a detached HEAD and while a merge is in
+/// progress. Only the presence and the value shape of the trailer are judged. Reads only.
+pub fn message_file_check_in(path: &Path, dir: &Path) -> Result<Value> {
+    judge_draft(path, Some(dir))
+}
+
+fn judge_draft(path: &Path, dir: Option<&Path>) -> Result<Value> {
     let bytes = std::fs::read(path)
         .map_err(|e| format!("cannot read the message file {}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -910,9 +924,113 @@ pub fn message_file_check(path: &Path) -> Result<Value> {
             }));
         }
     }
-    let failing = findings.len();
+    if let Some(dir) = dir {
+        findings.extend(draft_spec_findings(&text, dir)?);
+    }
+    let failing = findings
+        .iter()
+        .filter(|f| f["fails"] == json!(true))
+        .count();
     Ok(json!({"message_file": path.display().to_string(),
               "findings": findings, "failing": failing, "ok": failing == 0}))
+}
+
+/// The `missing_spec` or `malformed_spec` finding of a draft, judged by the range check's own
+/// reading of one commit on the branch `dir` has checked out; empty when no rule applies (not a
+/// repository, no branch, a branch other than `spec/`, a merge in progress).
+fn draft_spec_findings(text: &str, dir: &Path) -> Result<Vec<Value>> {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = crate::audit_delta::command(dir).args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    // The range check skips merge commits, so a merge in progress is not judged either. A folder
+    // that is no repository has no such file; the branch query below ends that case.
+    if let Some(merge_head) = git(&["rev-parse", "--git-path", "MERGE_HEAD"]) {
+        if dir.join(merge_head.trim()).exists() {
+            return Ok(Vec::new());
+        }
+    }
+    // Not a repository or a detached HEAD: no symbolic name, so no rule applies. An unborn branch
+    // still has a name.
+    let Some(branch) = git(&["symbolic-ref", "--short", "-q", "HEAD"]) else {
+        return Ok(Vec::new());
+    };
+    let branch = branch.trim();
+    if !branch.starts_with("spec/") {
+        return Ok(Vec::new());
+    }
+    let specs = draft_trailer_values(text, dir)?;
+    let c = CommitTrailers {
+        sha: String::new(),
+        specs,
+        sessions: Vec::new(),
+        verified: Vec::new(),
+        subject: String::new(),
+        body: String::new(),
+        cloud_sessions: Vec::new(),
+        garbled: false,
+    };
+    let specs_dir = dir.join(".moai/specs");
+    Ok(findings(&c, branch, true, false, Some(&specs_dir))
+        .into_iter()
+        .filter(|f| {
+            f["fails"] == json!(true)
+                && matches!(f["kind"].as_str(), Some("missing_spec" | "malformed_spec"))
+        })
+        .map(|mut f| {
+            if let Some(o) = f.as_object_mut() {
+                o.remove("sha");
+            }
+            f
+        })
+        .collect())
+}
+
+/// The `Moai-Spec` values git reads from the trailer block of a draft, the way `git log` reads
+/// them from a commit: the message without its comment lines and without the diff after a
+/// verbose-commit scissors line goes through `git interpret-trailers --parse`.
+fn draft_trailer_values(text: &str, dir: &Path) -> Result<Vec<String>> {
+    use std::io::Write;
+    let mut message = String::new();
+    for line in text.lines() {
+        if line.starts_with("# ------------------------ >8") {
+            break;
+        }
+        if !line.starts_with('#') {
+            message.push_str(line);
+            message.push('\n');
+        }
+    }
+    let mut child = crate::audit_delta::command(dir)
+        .args(["interpret-trailers", "--parse"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot execute git interpret-trailers: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(message.as_bytes())
+            .map_err(|e| format!("cannot hand the draft to git interpret-trailers: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("git interpret-trailers failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git interpret-trailers failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(k, _)| k.trim().eq_ignore_ascii_case(SPEC_KEY))
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .collect())
 }
 
 /// The commits a standard revert message (`This reverts commit <sha>`, the text `git revert`

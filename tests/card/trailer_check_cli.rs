@@ -725,3 +725,201 @@ fn a_clean_block_and_a_signed_off_by_block_raise_no_unread_finding() {
     // Every commit the range reads is judged (the merge is skipped).
     assert_eq!(v["result"]["commits"], json!(3), "{v}");
 }
+
+/// A repository at `dir` on `branch` holding one commit, so the branch is born and can be
+/// detached. The repository is checked to exist: a missing `git init` would let git climb to a
+/// parent repository and judge that one.
+fn draft_repo(dir: &Path, branch: &str) {
+    common::git::git_ok(dir, &["init", "-q", "-b", branch]);
+    assert!(
+        dir.join(".git").exists(),
+        "git init made no repository at {}",
+        dir.display()
+    );
+    commit(dir, "base");
+}
+
+/// Judges `draft` the way the commit-msg hook calls the scan: the message file in a folder of its
+/// own, the command run from `dir` with no `--dir` (git runs a hook from the working tree).
+fn judge_draft(dir: &Path, home: &Path, draft: &str) -> (Option<i32>, Value) {
+    let msg = tempfile::tempdir().unwrap();
+    let file = msg.path().join("COMMIT_EDITMSG");
+    std::fs::write(&file, draft).unwrap();
+    moai(
+        dir,
+        home,
+        &["trailer-check", "--message-file", file.to_str().unwrap()],
+        &[],
+    )
+}
+
+/// The `Moai-Spec` findings of one draft answer, as (kind, fails, detail).
+fn spec_findings(v: &Value) -> Vec<(String, bool, String)> {
+    v["result"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| matches!(f["kind"].as_str(), Some("missing_spec" | "malformed_spec")))
+        .map(|f| {
+            (
+                f["kind"].as_str().unwrap().to_string(),
+                f["fails"] == json!(true),
+                f["detail"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+const DRAFT_ID: &str = "SPEC-20261206-x";
+const DRAFT_BRANCH: &str = "spec/x-20261206";
+const DRAFT_BARE: &str = "feat(x): a change\n\nWhat changed and why.\n";
+
+/// SPEC-20261206-cheap-checks-first REQ-4, AC-3: on a `spec/` branch a draft without a
+/// `Moai-Spec` trailer is refused with the finding and the detail the range check gives, naming
+/// the SPEC id read from the branch; the same draft with the trailer passes; a malformed value, a
+/// commented trailer line and a branch name that reads no SPEC id are judged the same way.
+#[test]
+fn commit_msg_draft_on_a_spec_branch_needs_a_moai_spec_trailer() {
+    let (tmp, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    draft_repo(tmp.path(), DRAFT_BRANCH);
+    let (code, v) = judge_draft(tmp.path(), home.path(), DRAFT_BARE);
+    assert_eq!(code, Some(1), "{v}");
+    assert_eq!(v["result"]["ok"], json!(false), "{v}");
+    assert_eq!(v["result"]["failing"], json!(1), "{v}");
+    let found = spec_findings(&v);
+    assert_eq!(found.len(), 1, "{v}");
+    let (kind, fails, detail) = &found[0];
+    assert_eq!((kind.as_str(), *fails), ("missing_spec", true), "{v}");
+    assert!(detail.contains(DRAFT_ID), "{detail}");
+    assert!(
+        detail.contains(&format!("moai trailers --spec {DRAFT_ID}")),
+        "{detail}"
+    );
+    // The same message is what the range check says of the same commit.
+    commit(tmp.path(), DRAFT_BARE);
+    let (_, range) = moai(
+        tmp.path(),
+        home.path(),
+        &["trailer-check", "HEAD~1..HEAD"],
+        &[],
+    );
+    assert_eq!(spec_findings(&range), found, "{range}");
+
+    let with = format!("{DRAFT_BARE}\nMoai-Spec: {DRAFT_ID}\n");
+    let (code, v) = judge_draft(tmp.path(), home.path(), &with);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["result"]["ok"], json!(true), "{v}");
+    assert!(spec_findings(&v).is_empty(), "{v}");
+    // A session or a verified line is not required of a draft (the range check never fails them).
+    assert_eq!(v["result"]["failing"], json!(0), "{v}");
+
+    let bad = format!("{DRAFT_BARE}\nMoai-Spec: not-a-spec-id\n");
+    let (code, v) = judge_draft(tmp.path(), home.path(), &bad);
+    assert_eq!(code, Some(1), "{v}");
+    let found = spec_findings(&v);
+    assert_eq!(found.len(), 1, "{v}");
+    assert_eq!(
+        (found[0].0.as_str(), found[0].1),
+        ("malformed_spec", true),
+        "{v}"
+    );
+
+    // A line the draft comments out is no trailer, and the verbose-commit diff is not the message.
+    let commented = format!("{DRAFT_BARE}\n# Moai-Spec: {DRAFT_ID}\n");
+    let (code, v) = judge_draft(tmp.path(), home.path(), &commented);
+    assert_eq!(code, Some(1), "{v}");
+    let scissors = format!(
+        "{DRAFT_BARE}\n# ------------------------ >8 ------------------------\n\nMoai-Spec: {DRAFT_ID}\n"
+    );
+    let (code, v) = judge_draft(tmp.path(), home.path(), &scissors);
+    assert_eq!(code, Some(1), "{v}");
+
+    // A name that reads no SPEC id is still a `spec/` branch: refused, with the plain detail.
+    let other = tempfile::tempdir().unwrap();
+    draft_repo(other.path(), "spec/x");
+    let (code, v) = judge_draft(other.path(), home.path(), DRAFT_BARE);
+    assert_eq!(code, Some(1), "{v}");
+    let found = spec_findings(&v);
+    assert_eq!(found.len(), 1, "{v}");
+    assert_eq!(found[0].2, "no Moai-Spec trailer", "{v}");
+}
+
+/// REQ-5, AC-3 (the miss direction): another branch gets no `Moai-Spec` rule, as the range check
+/// never fails a missing trailer there.
+#[test]
+fn commit_msg_draft_applies_no_spec_rule_on_another_branch() {
+    let home = tempfile::tempdir().unwrap();
+    for branch in ["main", "card/x-20261206", "feature/spec/x-20261206"] {
+        let tmp = tempfile::tempdir().unwrap();
+        draft_repo(tmp.path(), branch);
+        let (code, v) = judge_draft(tmp.path(), home.path(), DRAFT_BARE);
+        assert_eq!(code, Some(0), "{branch}: {v}");
+        assert_eq!(v["result"]["ok"], json!(true), "{branch}: {v}");
+        assert!(spec_findings(&v).is_empty(), "{branch}: {v}");
+    }
+    // The other scans of the draft still run there.
+    let tmp = tempfile::tempdir().unwrap();
+    draft_repo(tmp.path(), "main");
+    let (code, v) = judge_draft(tmp.path(), home.path(), "fix: wording after C-9\n");
+    assert_eq!(code, Some(1), "{v}");
+}
+
+/// REQ-5, AC-3: while a merge is in progress (`MERGE_HEAD` in the git folder of the working
+/// tree, a linked worktree's own folder included) the draft gets no `Moai-Spec` rule, so a lane's
+/// join merge is not refused; the same draft is refused before the merge starts.
+#[test]
+fn commit_msg_draft_applies_no_spec_rule_during_a_merge() {
+    let (tmp, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let main = tmp.path().join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    draft_repo(&main, DRAFT_BRANCH);
+    let linked = tmp.path().join("linked");
+    common::git::git_ok(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "spec/y-20261206",
+            linked.to_str().unwrap(),
+        ],
+    );
+    for dir in [&main, &linked] {
+        let (code, v) = judge_draft(dir, home.path(), DRAFT_BARE);
+        assert_eq!(code, Some(1), "before the merge, {}: {v}", dir.display());
+        let head = common::git::git(dir, &["rev-parse", "HEAD"]);
+        let marker = common::git::git(dir, &["rev-parse", "--git-path", "MERGE_HEAD"]);
+        std::fs::write(dir.join(&marker), format!("{head}\n")).unwrap();
+        let (code, v) = judge_draft(dir, home.path(), "Merge branch 'side'\n");
+        assert_eq!(code, Some(0), "in a merge, {}: {v}", dir.display());
+        assert!(spec_findings(&v).is_empty(), "{v}");
+        // The other scans of the draft still run during a merge.
+        let (code, v) = judge_draft(dir, home.path(), "Merge after C-9\n");
+        assert_eq!(code, Some(1), "{v}");
+    }
+}
+
+/// REQ-5, AC-3: a detached HEAD names no branch, so the draft gets no `Moai-Spec` rule.
+#[test]
+fn commit_msg_draft_applies_no_spec_rule_on_a_detached_head() {
+    let (tmp, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    draft_repo(tmp.path(), DRAFT_BRANCH);
+    let (code, v) = judge_draft(tmp.path(), home.path(), DRAFT_BARE);
+    assert_eq!(code, Some(1), "{v}");
+    common::git::git_ok(tmp.path(), &["checkout", "-q", "--detach"]);
+    let (code, v) = judge_draft(tmp.path(), home.path(), DRAFT_BARE);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(spec_findings(&v).is_empty(), "{v}");
+}
+
+/// REQ-5, AC-3: outside a git repository there is no branch and no rule.
+#[test]
+fn commit_msg_draft_applies_no_spec_rule_outside_a_repository() {
+    let (tmp, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    assert!(!tmp.path().join(".git").exists());
+    let (code, v) = judge_draft(tmp.path(), home.path(), DRAFT_BARE);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["result"]["ok"], json!(true), "{v}");
+    assert!(spec_findings(&v).is_empty(), "{v}");
+}

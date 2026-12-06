@@ -4,8 +4,8 @@
 //! ledger list are pure; [`run`] is the one place that starts programs.
 
 use crate::check_affected::{
-    judged_test_paths, read_facts, scan_violations, step, table_violations_judging, Facts, Runner,
-    Stack, Step, TestFile,
+    judged_test_paths, read_facts, scan_violations, step, table_violations_judging, trailers_step,
+    Facts, Runner, Stack, Step, TestFile,
 };
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -517,6 +517,11 @@ pub fn plan(facts: &Facts, runner: Runner) -> Vec<Step> {
     }
     out.extend(table_step(facts));
     out.push(endline_step(facts));
+    // The range's trailers, as `check affected` reads them: listed only when a finding fails. A
+    // folder that is no checkout has no range to read, so it lists nothing.
+    if facts.root.join(".git").exists() {
+        out.extend(trailers_step(facts));
+    }
     if rust {
         out.extend(ledger_step(facts, runner));
     }
