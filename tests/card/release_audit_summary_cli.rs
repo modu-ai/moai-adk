@@ -1379,6 +1379,73 @@ fn a_range_over_the_cap_is_planned_as_parts() {
     assert_eq!(w.plan(&base, &head)["plan_digest"], plan["plan_digest"]);
 }
 
+/// SPEC-20261126-release-summary-parts AC-6 (REQ-10): the parts the command prints are what the
+/// audit gate reads. A range of 700 commits before the cutoff is all `PRE` lines, so its parts
+/// pass the gate as printed; a part left out, a part with one letter changed and a part of
+/// another head each decide by the gate's own rules.
+#[test]
+fn the_parts_the_command_prints_are_what_audit_gate_reads() {
+    let w = World::new();
+    let base = w.head();
+    w.fast_history_at(700, summary::PRE_CUTOFF_UNIX - 100_000);
+    let head = w.head();
+    let plan = w.plan(&base, &head);
+    assert_eq!(plan["complete"], json!(true), "{plan}");
+    let parts = parts_of(&plan);
+    assert!(parts.len() >= 2, "{} parts", parts.len());
+
+    let gate = |texts: Vec<(u64, String)>, merge_base: &str| -> Value {
+        let comments: Vec<Value> = texts
+            .iter()
+            .map(|(id, body)| json!({"id": id, "body": body, "author_association": "MEMBER"}))
+            .collect();
+        let input: audit_gate::Input = serde_json::from_value(json!({
+            "schema_version": 1, "pr": 9, "head": head, "body": "audit-tier: 2\n\nbody",
+            "comments": comments, "release_base": merge_base,
+        }))
+        .unwrap();
+        audit_gate::decide(&input)
+    };
+    let posted: Vec<(u64, String)> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, (text, _))| (31 + i as u64, text.clone()))
+        .collect();
+
+    // As printed: the chain, the set id and every line read, and every `PRE` line is counted.
+    let decided = gate(posted.clone(), &base);
+    assert_eq!(decided["state"], "pass", "{decided}");
+    assert_eq!(decided["rule"], "release-summary", "{decided}");
+    assert_eq!(decided["comment"], json!(31), "{decided}");
+    assert_eq!(decided["pre_counted"], json!(700), "{decided}");
+
+    // The last part left out: the gate asks for it.
+    let short = posted[..posted.len() - 1].to_vec();
+    let decided = gate(short, &base);
+    assert_eq!(decided["state"], "missing", "{decided}");
+    assert_eq!(decided["rule"], "summary-parts", "{decided}");
+
+    // One landing line changed by hand in the first part: the set id no longer matches.
+    let mut edited = posted.clone();
+    let first_line = edited[0]
+        .1
+        .lines()
+        .find(|l| l.starts_with("L "))
+        .unwrap()
+        .to_string();
+    let changed = first_line.replacen(" PRE t=", " PRE t=1", 1);
+    assert_ne!(changed, first_line);
+    edited[0].1 = edited[0].1.replacen(&first_line, &changed, 1);
+    let decided = gate(edited, &base);
+    assert_eq!(decided["state"], "fail", "{decided}");
+    assert_eq!(decided["rule"], "summary-malformed", "{decided}");
+
+    // The merge base the PR reads decides, as for a single summary.
+    let decided = gate(posted, &head);
+    assert_eq!(decided["state"], "missing", "{decided}");
+    assert_eq!(decided["rule"], "summary-base", "{decided}");
+}
+
 /// SPEC-20261126-release-summary-parts AC-2 (REQ-7): every refusal comes before the first send:
 /// a digest of another plan, a missing permission reference and an incomplete summary without
 /// `--allow-incomplete`.

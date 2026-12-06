@@ -610,6 +610,136 @@ fn a_release_summary_comment_decides_the_gate() {
     assert_eq!(run(&bad, &[]).status.code(), Some(1));
 }
 
+/// SPEC-20261126-release-summary-parts AC-6 (REQ-10, REQ-14): a release summary in two parts
+/// decides the gate through the command: both parts pass and `--require-pass` exits 0, a part
+/// that is not posted is `missing`, another merge base is `missing`, a FAIL line fails.
+#[test]
+fn a_release_summary_part_set_decides_the_gate() {
+    use moai_cli::release_audit_summary::{
+        self as summary, Kind, Line, PartInfo, Summary, Verdict,
+    };
+
+    const MB: &str = "4444444444444444444444444444444444444444";
+    const S_AUTH: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+    const S_REV: &str = "cccccccc-0000-4000-8000-00000000000c";
+
+    let pass = || {
+        Kind::Pass(vec![Verdict {
+            card: 1,
+            head: "abcdef012345".into(),
+            tier: 0,
+            reviewer: 1,
+            excluded: vec![0],
+            event: 7,
+        }])
+    };
+    // Three landings from `MB` to `H`: the first two in part 1, the last one in part 2.
+    let (a, b) = ("5".repeat(40), "6".repeat(40));
+    let parts = |last: Kind| -> Vec<(Summary, PartInfo)> {
+        let part = |lines: Vec<Line>, index: usize, from: &str| {
+            let to = lines.last().unwrap().sha.clone();
+            (
+                Summary {
+                    head: H.into(),
+                    base: MB.into(),
+                    sessions: vec![S_AUTH.into(), S_REV.into()],
+                    lines,
+                },
+                PartInfo {
+                    index,
+                    of: 2,
+                    set: "0".repeat(64),
+                    from: from.into(),
+                    to,
+                },
+            )
+        };
+        let line = |sha: &str, parent: &str, kind: Kind| Line {
+            sha: sha.into(),
+            parent: parent[..12].into(),
+            kind,
+        };
+        let mut parts = vec![
+            part(vec![line(&a, MB, pass()), line(&b, &a, pass())], 1, MB),
+            part(vec![line(H, &b, last)], 2, &b),
+        ];
+        let set = summary::set_id(&parts);
+        for (_, info) in &mut parts {
+            info.set = set.clone();
+        }
+        parts
+    };
+    let comments = |parts: &[(Summary, PartInfo)], ids: &[u64]| -> Vec<Value> {
+        parts
+            .iter()
+            .zip(ids)
+            .map(|((s, info), id)| {
+                json!({"id": id, "author_association": "MEMBER",
+                       "body": summary::part_comment(s, info).unwrap()})
+            })
+            .collect()
+    };
+    let release = |comments: Vec<Value>, merge_base: &str| -> Value {
+        json!({"schema_version": 1, "pr": 9, "head": H, "release_base": merge_base,
+               "body": "audit-tier: 2 release\n\nbody", "comments": comments})
+    };
+    let verdict_of = |r: &Value| (r["state"].clone(), r["rule"].clone());
+
+    // Both parts, posted in reverse order: pass, comment of part 1, exit 0.
+    let good = parts(pass());
+    let mut posted = comments(&good, &[41, 42]);
+    posted.reverse();
+    let r = decide(&release(posted.clone(), MB));
+    assert_eq!(
+        verdict_of(&r),
+        (json!("pass"), json!("release-summary")),
+        "{r}"
+    );
+    assert_eq!(r["comment"], json!(41), "{r}");
+    assert_eq!(r["pre_counted"], json!(0), "{r}");
+    let ok = run(&release(posted, MB), &["--require-pass"]);
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // Part 2 is not posted: missing, by name, and the job's exit code is 1.
+    let one = comments(&good, &[41, 42])[..1].to_vec();
+    let gap = release(one, MB);
+    let r = decide(&gap);
+    assert_eq!(
+        verdict_of(&r),
+        (json!("missing"), json!("summary-parts")),
+        "{r}"
+    );
+    assert!(r["reason"].as_str().unwrap().contains("part(s) 2"), "{r}");
+    assert_eq!(run(&gap, &["--require-pass"]).status.code(), Some(1));
+
+    // Another merge base does not match the PR.
+    let r = decide(&release(comments(&good, &[41, 42]), H));
+    assert_eq!(
+        verdict_of(&r),
+        (json!("missing"), json!("summary-base")),
+        "{r}"
+    );
+
+    // A FAIL line in the last part fails the gate.
+    let fail = Kind::Fail {
+        why: "late_fail".into(),
+        cards: vec![2],
+        title: "a late FAIL".into(),
+    };
+    let r = decide(&release(comments(&parts(fail), &[41, 42]), MB));
+    assert_eq!(
+        verdict_of(&r),
+        (json!("fail"), json!("summary-fail")),
+        "{r}"
+    );
+    assert_eq!(r["comment"], json!(42), "{r}");
+}
+
 /// SPEC-20261126-release-summary-parts AC-8 (REQ-10, REQ-14, REQ-22 to REQ-25): a release summary
 /// in two parts with a `PRE` line decides the gate through the command: the `PRE` line counts
 /// before the cutoff and the result says how many, a `PRE` line at the cutoff is a landing

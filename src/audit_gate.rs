@@ -2270,6 +2270,193 @@ mod tests {
         assert_eq!(v["comment"], 70, "{v}");
     }
 
+    /// The parts of `kinds` in three parts of two lines each, as comments with these ids.
+    fn set_of(kinds: Vec<Kind>, ids: [u64; 3]) -> Vec<Comment> {
+        split_at(&standard(kinds), &[2, 2, 2])
+            .iter()
+            .zip(ids)
+            .map(|(part, id)| member(id, part_text(part)))
+            .collect()
+    }
+
+    fn six(kind_at_three: Kind) -> Vec<Kind> {
+        vec![pass(), pass(), kind_at_three, pass(), pass(), pass()]
+    }
+
+    #[test]
+    fn a_fail_line_or_an_unreadable_part_fails_at_every_tier() {
+        let fail = Kind::Fail {
+            why: "late_fail".into(),
+            cards: vec![2],
+            title: "a late FAIL".into(),
+        };
+        let failing = set_of(six(fail), [30, 31, 32]);
+        let (_, passing) = three_parts([30, 31, 32]);
+        let mut unreadable = passing.clone();
+        unreadable[0].body = edit(&unreadable[0].body, "landings=2", "landings=9");
+        for (what, comments) in [("a FAIL line", failing), ("an unreadable part", unreadable)] {
+            let rule = if what == "a FAIL line" {
+                "summary-fail"
+            } else {
+                "summary-malformed"
+            };
+            fails(&release_input(Some(MB), comments.clone()), rule);
+            fails(&tier_1(comments.clone()), rule);
+            fails(&input("0", &["docs/a.md"], &[], comments.clone()), rule);
+            // An old PASS of the head does not help, at tier 1 either.
+            let mut with_pass = comments;
+            with_pass.push(verdict(5, H, "PASS", "agent-7"));
+            fails(&tier_1(with_pass), rule);
+        }
+    }
+
+    #[test]
+    fn a_part_set_on_another_base_or_with_an_uncounted_line_is_missing() {
+        let (_, comments) = three_parts([30, 31, 32]);
+        // The set names the merge base of the PR, nothing else: another one is `missing`.
+        for base in [Some(OTHER_HEAD), None] {
+            assert_eq!(
+                state(&release_input(base, comments.clone())),
+                missing("summary-base"),
+                "{base:?}"
+            );
+        }
+        // A line whose auditor is one of the sessions that held the card is not counted.
+        let own = Kind::Pass(vec![pass_verdict(1, 1, vec![0, 1])]);
+        let uncounted_line = set_of(six(own), [30, 31, 32]);
+        let v = decide(&release_input(Some(MB), uncounted_line.clone()));
+        assert_eq!(
+            (v["state"].as_str(), v["rule"].as_str()),
+            (Some("missing"), Some("summary-landings")),
+            "{v}"
+        );
+        assert_eq!(v["comment"], 31, "{v}");
+        assert!(
+            v["reason"]
+                .as_str()
+                .unwrap()
+                .contains(&landing_sha(2)[..12]),
+            "{v}"
+        );
+        assert_eq!(state(&tier_1(uncounted_line)), missing("summary-landings"));
+    }
+
+    #[test]
+    fn identical_copies_of_a_part_are_one_part() {
+        let (_, comments) = three_parts([30, 31, 32]);
+        // Every part posted again with the same content, under larger ids.
+        let mut doubled = comments.clone();
+        for (i, c) in comments.iter().enumerate() {
+            doubled.push(member(50 + i as u64, c.body.clone()));
+        }
+        let v = decide(&release_input(Some(MB), doubled));
+        assert_eq!(v["state"], "pass", "{v}");
+        assert_eq!(v["rule"], "release-summary", "{v}");
+        assert_eq!(v["comment"], 30, "the first comment of part 1: {v}");
+        assert!(
+            v["reason"].as_str().unwrap().contains("6 landing(s)"),
+            "a copy adds no landing: {v}"
+        );
+        // A copy fills no gap: part 2 is still absent when only its copy of part 1 is there.
+        let only_copies = vec![comments[0].clone(), member(51, comments[0].body.clone())];
+        assert_eq!(
+            state(&release_input(Some(MB), only_copies)),
+            missing("summary-parts")
+        );
+    }
+
+    #[test]
+    fn parts_of_two_sets_never_complete_each_other() {
+        let (a, a_comments) = three_parts([30, 31, 32]);
+        let other = standard(vec![pass(), pass(), pass(), pass(), pass(), unverdicted(8)]);
+        let b = split_at(&other, &[2, 2, 2]);
+        assert_ne!(a[0].1.set, b[0].1.set);
+        // Each set lacks one part that the other one has: neither is complete.
+        for (name, comments) in [
+            (
+                "a1 a3 b2",
+                vec![
+                    a_comments[0].clone(),
+                    member(41, part_text(&b[1])),
+                    a_comments[2].clone(),
+                ],
+            ),
+            (
+                "a1 b2 b3",
+                vec![
+                    a_comments[0].clone(),
+                    member(41, part_text(&b[1])),
+                    member(42, part_text(&b[2])),
+                ],
+            ),
+            (
+                "b1 a2 a3",
+                vec![
+                    member(40, part_text(&b[0])),
+                    a_comments[1].clone(),
+                    a_comments[2].clone(),
+                ],
+            ),
+        ] {
+            for i in [
+                release_input(Some(MB), comments.clone()),
+                tier_1(comments.clone()),
+                input("0", &["docs/a.md"], &[], comments.clone()),
+            ] {
+                assert_eq!(state(&i), missing("summary-parts"), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_summary_and_set_of_the_head_must_pass() {
+        let (_, set_ok) = three_parts([30, 31, 32]);
+        let single_ok = posted(60, &standard(vec![pass(), pass()]));
+        let single_open = posted(61, &standard(vec![pass(), unverdicted(3)]));
+        let set_open = set_of(six(unverdicted(4)), [70, 71, 72]);
+        let at = |comments: Vec<Comment>| state(&release_input(Some(MB), comments));
+        let join = |a: &[Comment], b: &[Comment]| [a, b].concat();
+        let pass_state = ("pass".to_string(), "release-summary".to_string());
+        // Both pass.
+        assert_eq!(at(join(&set_ok, &[single_ok.clone()])), pass_state);
+        // Whichever one fails, in either order of the ids, the head does not pass.
+        assert_eq!(
+            at(join(&set_ok, &[single_open.clone()])),
+            missing("summary-landings")
+        );
+        assert_eq!(
+            at(join(&set_open, &[single_ok.clone()])),
+            missing("summary-landings")
+        );
+        assert_eq!(at(join(&set_open, &set_ok)), missing("summary-landings"));
+        // A set that passes covers neither an old summary with a FAIL line nor an unreadable one.
+        let single_fail = posted(
+            62,
+            &standard(vec![
+                pass(),
+                Kind::Fail {
+                    why: "late_fail".into(),
+                    cards: vec![2],
+                    title: "x".into(),
+                },
+            ]),
+        );
+        fails(
+            &release_input(Some(MB), join(&set_ok, &[single_fail])),
+            "summary-fail",
+        );
+        let garbled = member(
+            63,
+            summary::comment(&standard(vec![pass(), pass()]))
+                .unwrap()
+                .replace("landings=2", "landings=3"),
+        );
+        fails(
+            &release_input(Some(MB), join(&set_ok, &[garbled])),
+            "summary-malformed",
+        );
+    }
+
     #[test]
     fn collect_reads_the_merge_base_when_only_parts_are_posted() {
         let api = "https://api.github.com/repos/o/r";
