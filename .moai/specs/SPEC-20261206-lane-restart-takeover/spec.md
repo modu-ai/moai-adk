@@ -100,3 +100,27 @@ approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13091(A
 4. 이름 고르기(REQ-11~12).
 5. 위험 경로: 임시 프로젝트에서 재시작 시나리오를 고치기 전과 후에 실행해 READY 에 실어요. 새 가드 테스트마다 `guard-mutant:` 한 줄, `moai check affected --card` 는 `--max 2` 슬롯 규칙을 따라요.
 6. 랜딩 뒤 리더가 새 빌드를 설치하고 스킬 사본을 맞춰야 동작해요.
+
+## Result
+
+- 변경: 머리 `822ee20c9cbd10a30e98fa445a66089814d0e48c`, 기준 `f3b5a1ac8ebbebcc72fab66aafd87f504b7895b1`. 커밋 순서는 `714ba76e9f` 등록(REQ-1~4), `c8e2cc7c72` 호스트 프로세스 증거(REQ-5~7), `7c75166415` 넘김과 고정(REQ-8~10), `822ee20c9c` 이름 고르기(REQ-11~12)예요.
+- AC-1: met — `cargo nextest run --locked --offline --test session_registry_cli keep_evidence_` 6개 중 6개 통과
+- AC-2: met — `cargo nextest run --locked --offline --test card --test lane_team_names restart_takeover_` 6개 중 6개 통과
+- AC-3: met — `cargo nextest run --locked --offline --test card holder_process_` 10개 중 10개 통과
+- AC-4: met — `cargo nextest run --locked --offline --test card handover_pin_` 8개 중 8개 통과
+- AC-5: met — `cargo nextest run --locked --offline --test launcher_machine_names_cli holder_name_` 4개 중 4개 통과
+- 영수증: 위 범위에 `moai check affected --card --max 2` 를 돌려 `result=PASS`, selection=card, targets=356, 테스트 7334개 실행에 7334개 통과(느린 것 2개), 5개 건너뜀이에요. diff_check, fmt, ops_rustfmt, ledger, clippy, windows_clippy, test 가 모두 exit 0 이고, 로그 폴더는 `target/check-affected-822ee20c9cbd/` 예요. 위 AC 테스트는 영수증 안에서도 다시 실행됐어요.
+- 가드 뮤턴트: 등록 12개, 프로세스 증거 6개, 넘김과 고정 4개, 이름 고르기 3개예요. 모두 해당 테스트가 실패했고(exit 100), 처음에 살아남은 하나(exit 0)는 케이스를 추가해 고쳤어요.
+- SPEC이 정하지 않아 고른 것 (1): REQ-8 의 넘김은 보유자의 적어 둔 호스트 프로세스가 끝난 것이 증명될 때만 적용돼요. 런처 잠금으로 푸는 길은 커밋 안 된 변경이나 푸시 안 된 커밋이 있으면 계속 거절해요.
+- SPEC이 정하지 않아 고른 것 (2): 워크트리도 브랜치도 대지 않은 `card take` 는 고정된 짝을 써요.
+- SPEC이 정하지 않아 고른 것 (3): 다음 보유자가 정상적으로 해제하면 고정은 사라져요.
+- SPEC이 정하지 않아 고른 것 (4): 런처 후보 이름이 모두 보유자 이름이면 거절하고 `--name` 을 요청해요.
+- SPEC이 정하지 않아 고른 것 (5): 이름 항목이 없는 `--continue` 는 일반 등록으로 보고 REQ-1 로 판단해요.
+- SPEC이 정하지 않아 고른 것 (6): HOME 이 없거나 프로필에 프로젝트 id 가 없으면 원장을 못 읽는 것으로 봐요(REQ-2).
+- SPEC이 정하지 않아 고른 것 (7): 같은 세션이 일반 재등록을 하면 `previous_sessions` 를 유지해요.
+- SPEC이 정하지 않아 고른 것 (8): 기록된 프로세스는 `host_process` 키가 있는 가장 새 보유자 이벤트예요. 그래서 빈 갱신이 오래된 기록을 무효로 해요.
+- 남은 틈: `card repair` 는 다음 `card take` 전에는 고정된 워크트리를 바꿀 수 없지만, 고정된 take 뒤에는 새 보유자가 repair 로 고정된 짝에서 벗어날 수 있어요(바꾸지 않았어요).
+- 남은 틈: Windows 와 Linux 는 돌리지 않았어요. unix 가 아닌 곳의 프로세스 조회는 알 수 없음으로 답하고 지금의 증거 규칙으로 돌아가요.
+- 남은 틈: 이 변경 전에 잡은 예약은 적어 둔 프로세스가 없어서 임대 끝까지 기다려요(D-4).
+- 남은 틈: 랜딩 뒤 리더가 설치된 `moai` 와 스킬 사본을 새로 빌드해 맞춰야 이 변경이 동작해요.
+- 과정 기록: 구현 에이전트 하나가 `python3 --version` 을 한 번 실행했고(스크립트는 아님), 다른 하나가 테스트가 남긴 sleep 을 지우려고 `pkill -f "sleep 30"` 을 한 번 실행했어요. 둘 다 프로젝트 규칙에 어긋나서 기록하고 되풀이하지 않아요.
