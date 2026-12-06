@@ -768,7 +768,7 @@ fn refuse_a_check_that_cannot_start_lands_nothing() {
 }
 
 #[test]
-fn refuse_a_head_with_no_verdict_is_dropped_before_any_head_lands_and_the_rest_is_rechecked() {
+fn refuse_a_head_with_no_verdict_is_dropped_before_any_check_runs_and_the_rest_is_checked_once() {
     let w = World::new();
     let c1 = w.review_card("apps/1/");
     let c2 = w.review_card("apps/2/");
@@ -781,9 +781,9 @@ fn refuse_a_head_with_no_verdict_is_dropped_before_any_head_lands_and_the_rest_i
     w.pass(&c3, &h3);
     let check = w.script("check.sh", CHECK);
     let r = result(&w.batch(&[(&c1, &h1), (&c2, &h2), (&c3, &h3)], &check));
-    // The refusal is found before the first head lands (N2): the branch never stops at a join of
-    // the first heads that no check ran on, and the heads that can land are joined without it and
-    // checked again.
+    // The refusal is found before the first check (SPEC-20261206-batch-landing-reuse REQ-1): no
+    // check runs on a join that holds the refused head, and the heads that can land are joined
+    // without it and checked once.
     assert_eq!(names(&r["dropped"]), vec![c2.clone()], "{r}");
     assert!(
         r["dropped"][0]["reason"]
@@ -797,11 +797,11 @@ fn refuse_a_head_with_no_verdict_is_dropped_before_any_head_lands_and_the_rest_i
     assert_eq!(w.state(&c1), "done");
     assert_eq!(w.state(&c3), "done");
     assert_ne!(w.state(&c2), "done");
-    // Every check ran on a join that holds exactly the heads that then landed: the second run is
-    // the one of the two that remained, and the branch moved only to joins of that run.
+    // The one check ran on a join that holds exactly the heads that then landed, and the branch
+    // moved only to joins of that run.
     let ranges = w.ranges();
-    assert_eq!(ranges.len(), 2, "{ranges:?}");
-    let last = ranges[1].split("..").nth(1).unwrap().to_string();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    let last = ranges[0].split("..").nth(1).unwrap().to_string();
     assert!(
         w.is_ancestor(&h1, &last) && w.is_ancestor(&h3, &last),
         "{ranges:?}"
@@ -1343,7 +1343,9 @@ fn specless_head_with_no_verdict_is_refused_at_preflight_and_the_rest_land() {
         "{r}"
     );
     assert!(r["stopped"].is_null(), "{r}");
-    assert_eq!(r["checks_run"], 2, "{r}");
+    // The refused head leaves before the first check (SPEC-20261206-batch-landing-reuse REQ-1), so
+    // the one check runs on the join of the two that land.
+    assert_eq!(r["checks_run"], 1, "{r}");
     assert_ne!(w.state(&card), "done");
     assert!(!w.is_ancestor(&head, &w.integ()));
 }
@@ -1654,7 +1656,14 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
         for i in 0..runs {
             let times = times_of(&r, i);
             if slot_held {
-                assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
+                // The batch takes its one slot before the first run and the later runs inherit
+                // it (SPEC-20261206-batch-landing-reuse REQ-3): the first run records the
+                // batch's wait, the others none.
+                if i == 0 {
+                    assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
+                } else {
+                    assert!(times["slot_wait_sec"].is_null(), "{step} {i}: {times}");
+                }
             } else {
                 // The slot the run asked for is either inherited from an outer heavy slot
                 // (null) or taken at once by a bare run (0): both say the fmt step never
@@ -2382,4 +2391,329 @@ fn receipt_a_head_with_no_verdict_is_not_landed_by_its_receipt() {
     assert_ne!(w.state(&c1), "done", "{r}");
     assert_eq!(r["checks_run"], json!(1), "{r}");
     assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+}
+
+// ---- SPEC-20261206-batch-landing-reuse -----------------------------------------------------------
+
+impl World {
+    /// The repository ignores `target/` as the real one does, so a worktree that moves to the next
+    /// join keeps its build folder.
+    fn ignore_target(&self) {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.project.join(".git/info/exclude"))
+            .unwrap();
+        writeln!(file, "target/").unwrap();
+    }
+
+    /// `count` cards with a PASS whose heads each add `tests/card/t<n>.rs`; the heads listed in
+    /// `bad` add a file that holds the word `bad`.
+    fn test_heads(&self, count: usize, bad: &[usize]) -> Vec<(String, String)> {
+        (0..count)
+            .map(|n| {
+                let card = self.review_card(&format!("apps/{n}/"));
+                let content = if bad.contains(&n) { "bad\n" } else { "ok\n" };
+                let head = self.lane(&format!("tests/card/t{n}.rs"), content);
+                self.pass(&card, &head);
+                (card, head)
+            })
+            .collect()
+    }
+}
+
+/// A check script that fails where a `tests/card/*.rs` file holds `bad` and leaves the test log a
+/// nextest run leaves: one `FAIL` line naming `test`, in the log folder of the run's join.
+/// `test` may use `$M`, the module name of the file that holds `bad`.
+fn failing_test_check(test: &str) -> String {
+    format!(
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nLAST=\"${{1#*..}}\"\nH=$(printf %s \"$LAST\" | cut -c1-12)\nF=$(grep -l bad tests/card/*.rs 2>/dev/null | head -1)\nif [ -n \"$F\" ]; then\n  M=$(basename \"$F\" .rs)\n  mkdir -p \"target/check-affected-$H\"\n  echo \"        FAIL [   0.1s] moai::card {test}\" > \"target/check-affected-$H/06-test.log\"\n  exit 3\nfi\nexit 0\n"
+    )
+}
+
+/// The names the answer lists under `key`, with their reasons.
+fn reasons(r: &Value, key: &str) -> Vec<(String, String)> {
+    r[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["card"].as_str().unwrap().to_string(),
+                e["reason"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// REQ-1: a head the landing would refuse is dropped before any check, and the check runs once on
+/// the join of the others.
+#[test]
+fn early_a_head_without_a_verdict_leaves_before_the_first_check() {
+    let w = World::new();
+    let c1 = w.review_card("apps/1/");
+    let c2 = w.review_card("apps/2/");
+    let h1 = w.lane("notes/1.md", "ok\n");
+    let h2 = w.lane("notes/2.md", "ok\n");
+    // Only the second head has a verdict.
+    w.pass(&c2, &h2);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&c1, &h1), (&c2, &h2)], &check));
+    assert_eq!(names(&r["dropped"]), vec![c1.clone()], "{r}");
+    assert!(
+        reason_of(&r, &c1).starts_with("land_refused: card land refused: no_pass"),
+        "{r}"
+    );
+    assert_eq!(names(&r["landed"]), vec![c2.clone()], "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let ranges = w.ranges();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    let last = ranges[0].split("..").nth(1).unwrap().to_string();
+    assert!(
+        !w.is_ancestor(&h1, &last),
+        "no check ran on the refused head"
+    );
+}
+
+/// REQ-2: a refusal that only the check can tell (the scans a PASS covers) still drops the head
+/// after the check, as before; the early judgment assumes the scans and refuses nothing for them.
+#[test]
+fn early_a_refusal_only_the_check_can_tell_still_drops_the_head_after_the_check() {
+    let w = enforcing();
+    let cards = w.three(None);
+    let check = w.script("check.sh", &summary_script(" scans=listed:1", "PASS"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(names(&r["dropped"]).len(), 3, "{r}");
+    assert!(r["checks_run"].as_u64().unwrap() >= 1, "{r}");
+    for (card, _) in &cards {
+        assert!(reason_of(&r, card).starts_with("land_refused"), "{r}");
+    }
+}
+
+/// REQ-5, REQ-7: the second check runs in the folder of the first, with the build marker the first
+/// left, on the join under test; no private worktree stays after the batch.
+#[test]
+fn reuse_the_second_check_runs_in_the_folder_of_the_first_and_nothing_stays() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.three(Some(1));
+    let work_log = w.scripts.path().join("work.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORK_LOG", work_log.clone().into_os_string()));
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nM=no; [ -e target/marker ] && M=yes\nS=no; [ -e stray.txt ] && S=yes\nHEAD=$(\"$MOAI_GIT_BIN\" rev-parse HEAD)\necho \"$(pwd) $M ${1#*..} $HEAD $S\" >> \"$BATCH_WORK_LOG\"\nmkdir -p target; touch target/marker stray.txt\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n",
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let text = fs::read_to_string(&work_log).unwrap();
+    let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split(' ').collect()).collect();
+    assert!(rows.len() >= 2, "{text}");
+    assert_eq!(rows[0][1], "no", "{text}");
+    for row in &rows {
+        assert_eq!(row[0], rows[0][0], "one folder for every check: {text}");
+        assert_eq!(
+            row[2], row[3],
+            "the worktree is at the join under test: {text}"
+        );
+    }
+    for row in &rows[1..] {
+        assert_eq!(row[1], "yes", "the build folder carried over: {text}");
+        // The untracked file the earlier check left is gone: the move cleans what is not ignored.
+        assert_eq!(row[4], "no", "an untracked file carried over: {text}");
+    }
+    assert!(r.get("worktree_left").is_none(), "{r}");
+    assert!(
+        !Path::new(rows[0][0]).exists(),
+        "the private worktree stays: {text}"
+    );
+    let listed = git(&w.project, &["worktree", "list"]);
+    assert_eq!(listed.lines().count(), 1, "{listed}");
+}
+
+/// REQ-1 and REQ-3: with a wide run of this program, the batch takes one slot and the second
+/// check inherits it; the first run records the batch's wait, the second none.
+#[test]
+fn slot_a_second_check_inherits_the_slot_the_batch_took() {
+    let w = World::new();
+    let cards = w.three(Some(1));
+    w.fake_cargo();
+    w.fake_cargo_doing("if [ -e notes/poison.md ]; then exit 1; fi");
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert!(r["runs"].as_array().unwrap().len() >= 2, "{r}");
+    let first = times_of(&r, 0);
+    assert!(first["slot_wait_sec"].as_u64().is_some(), "{first}");
+    let second = times_of(&r, 1);
+    assert!(second["slot_wait_sec"].is_null(), "{second}");
+}
+
+/// REQ-4: a slot that is refused stops the batch with `check_not_started`; nothing lands.
+#[test]
+fn slot_a_refused_slot_stops_the_batch_and_lands_nothing() {
+    let w = World::new();
+    let cards = w.two();
+    w.fake_cargo();
+    let slots = w.slots(2);
+    fs::write(
+        slots.join(moai_cli::heavy_slot::LIMITS_FILE),
+        "{\"bogus\": 1}",
+    )
+    .unwrap();
+    let before = w.integ();
+    let r = w.batch_wide(&cards);
+    assert_eq!(r["stopped"]["code"], json!("check_not_started"), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(w.integ(), before);
+}
+
+/// REQ-9: the log folder of a failed check stays under the primary `target/land-batch/` after the
+/// batch ended, and the answer names it.
+#[test]
+fn logs_a_failed_check_keeps_its_log_folder_after_the_batch() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(2, &[1]);
+    let check = w.script("check.sh", &failing_test_check("nowhere::case"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]), vec![cards[0].0.clone()], "{r}");
+    let failed: Vec<&Value> = r["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["exit"] != json!(0))
+        .collect();
+    assert!(!failed.is_empty(), "{r}");
+    let base = w.project.join("target").join("land-batch");
+    for run in failed {
+        let kept = PathBuf::from(run["logs"].as_str().unwrap_or_else(|| panic!("{run}")));
+        assert!(kept.starts_with(&base), "{}", kept.display());
+        let log = fs::read_to_string(kept.join("06-test.log")).unwrap();
+        assert!(log.contains("FAIL ["), "{log}");
+    }
+}
+
+/// REQ-10: a check that leaves no log folder says so in the answer, and the set is halved.
+#[test]
+fn logs_a_check_that_leaves_no_log_folder_says_so() {
+    let w = World::new();
+    let cards = w.three(Some(1));
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    let run = &r["runs"][0];
+    assert_eq!(run["exit"], json!(3), "{r}");
+    assert!(run["logs"].is_null(), "{r}");
+    assert_eq!(run["logs_note"], json!("the run left no log folder"), "{r}");
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+}
+
+/// REQ-10 and REQ-8: a log folder that cannot be moved is told, the set is halved as before, and a
+/// worktree that cannot be removed is named in the answer.
+#[test]
+fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(2, &[1]);
+    // The check makes the build folder of the worktree read-only before it fails, so the log
+    // folder in it cannot be moved out and the worktree cannot be removed at the end; the folder
+    // where the batch writes its own logs stays writable.
+    let check = w.script(
+        "check.sh",
+        &failing_test_check("$M::case").replace("exit 3", "chmod 555 target\n  exit 3"),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    let base = w.project.join("target").join("land-batch");
+    let left = r["worktree_left"].as_str().unwrap_or_else(|| panic!("{r}"));
+    // Let the fixture be deleted again.
+    fs::set_permissions(
+        Path::new(left).join("target"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let run = &r["runs"][0];
+    assert_eq!(run["exit"], json!(3), "{r}");
+    assert!(run["logs"].is_null(), "{r}");
+    assert!(
+        run["logs_note"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be moved"),
+        "{r}"
+    );
+    // No estimate without the log: the set was halved, as before.
+    assert!(r["runs"].as_array().unwrap().len() >= 2, "{r}");
+    assert!(Path::new(left).starts_with(&base), "{left}");
+}
+
+/// REQ-11, REQ-13: with four heads and one bad head whose test file the failing log names, the
+/// batch runs two checks, lands the other three and drops the bad head with the test and the file.
+#[test]
+fn suspect_one_bad_head_of_four_costs_two_checks_and_is_named() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(4, &[1]);
+    let check = w.script("check.sh", &failing_test_check("$M::case"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone(), cards[3].0.clone()],
+        "{r}"
+    );
+    assert_eq!(r["checks_run"], json!(2), "{r}");
+    let dropped = reasons(&r, "dropped");
+    assert_eq!(dropped.len(), 1, "{r}");
+    assert_eq!(dropped[0].0, cards[1].0, "{r}");
+    assert!(dropped[0].1.starts_with("suspect_check_failed"), "{r}");
+    assert!(dropped[0].1.contains("t1::case"), "{r}");
+    assert!(dropped[0].1.contains("tests/card/t1.rs"), "{r}");
+    assert_ne!(w.state(&cards[1].0), "done");
+    assert!(!w.is_ancestor(&cards[1].1, &w.integ()));
+}
+
+/// REQ-12: a log whose failing test belongs to no file is no estimate: the set is halved as before.
+#[test]
+fn suspect_a_log_that_names_no_file_halves_the_set_as_before() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(3, &[1]);
+    let check = w.script("check.sh", &failing_test_check("nowhere::case"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert!(
+        reasons(&r, "dropped")[0].1.starts_with("check_failed"),
+        "{r}"
+    );
+    assert_eq!(w.ranges().len(), 6, "the same runs as the halving of today");
+}
+
+/// REQ-12: two bad heads: the set without the first suspect fails again, so the suspect goes back
+/// and the set is halved; every head ends landed or dropped by what a check showed.
+#[test]
+fn suspect_a_set_without_the_suspect_that_fails_again_puts_it_back() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(4, &[1, 3]);
+    let check = w.script("check.sh", &failing_test_check("$M::case"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    let mut dropped = names(&r["dropped"]);
+    dropped.sort();
+    let mut bad = vec![cards[1].0.clone(), cards[3].0.clone()];
+    bad.sort();
+    assert_eq!(dropped, bad, "{r}");
+    for head in [&cards[1].1, &cards[3].1] {
+        assert!(!w.is_ancestor(head, &w.integ()));
+    }
 }

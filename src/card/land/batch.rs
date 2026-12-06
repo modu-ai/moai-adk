@@ -6,11 +6,18 @@
 //!
 //! 1. the tip is read and the pending heads are joined onto it in order (a head the tip already
 //!    holds or stands on needs no join; a head that cannot be joined is dropped);
-//! 2. the check runs on the last join. On PASS the heads land in order, each by its own
-//!    compare-and-swap; the tip has moved, so what is still pending is joined and checked again.
-//!    A tip that moved between the run and the landing sends the same set through step 1 again;
-//! 3. on FAIL a set of one head drops that head; a larger set is cut to its first half and that
-//!    half runs on its own. A passing half lands; the rest is checked again on the new tip.
+//! 2. every head is judged with the landing's read-only refusals before the first check, and a
+//!    refused head leaves with no check run for it (SPEC-20261206-batch-landing-reuse);
+//! 3. the check runs on the last join, in the one private worktree of the batch that each run
+//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). On PASS the heads
+//!    land in order, each by its own compare-and-swap; the tip has moved, so what is still pending
+//!    is joined and checked again. A tip that moved between the run and the landing sends the same
+//!    set through step 1 again;
+//! 4. on FAIL a set of one head drops that head. The log folder of the failed run is kept under
+//!    `target/land-batch/`; when its failing tests belong to the file one head changed
+//!    ([`check::suspect_of`]), the set without that head runs once, and a passing set lands and
+//!    drops the suspect. Otherwise a larger set is cut to its first half and that half runs on its
+//!    own. A passing half lands; the rest is checked again on the new tip.
 //!
 //! Each head is judged by the landing itself (verdict, scans, stale tip): a refusal stops the
 //! batch at that head and the heads after it are reported as not run. A join candidate is landed
@@ -31,7 +38,7 @@
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
-use super::LandRequest;
+use super::{check, LandRequest};
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
 use crate::landcore;
@@ -619,10 +626,214 @@ pub(super) struct Run {
     pub(super) log: PathBuf,
     /// The run passed and left a full-selection PASS summary of the join: its scans are covered.
     pub(super) scans_covered: bool,
+    /// A failed run: where its log folder was kept (SPEC-20261206-batch-landing-reuse REQ-9).
+    pub(super) logs: Option<PathBuf>,
+    /// A failed run whose logs were not kept: why.
+    pub(super) logs_note: Option<String>,
 }
 
-/// Run the check on `last` in a private worktree under `<project>/target/land-batch/`, which the
-/// run removes again. `Err` means the check could not start; an exit code other than 0 is a FAIL.
+/// What one batch keeps across its checks (SPEC-20261206-batch-landing-reuse): the heavy slot of
+/// its in-process checks, taken once with the queue's front place, and the one private worktree
+/// under `<project>/target/land-batch/`, which each later check moves to its join so that the
+/// build folder of the earlier check carries over. Both go back when the batch ends: the explicit
+/// [`Checker::finish`] says what stayed, and dropping the value on an error path does the same
+/// without an answer.
+pub(super) struct Checker<'a> {
+    project: &'a Path,
+    work: Option<PathBuf>,
+    slot: Option<crate::heavy_slot::Held>,
+    /// The seconds the batch queued for its slot, recorded with the first run that used it.
+    slot_wait: Option<u64>,
+    env_set: bool,
+}
+
+impl<'a> Checker<'a> {
+    pub(super) fn new(project: &'a Path) -> Self {
+        Checker {
+            project,
+            work: None,
+            slot: None,
+            slot_wait: None,
+            env_set: false,
+        }
+    }
+
+    /// Takes the heavy slot of the batch once: the leader's front place, held until the batch ends,
+    /// and handed to each in-process check by the variable that `check affected` reads, so no check
+    /// queues again (REQ-3). A refusal is `check_not_started` and nothing lands (REQ-4).
+    fn take_slot(&mut self, base: &Path, last: &str) -> Result<()> {
+        let opts = wide_options();
+        let folder = crate::heavy_slot::default_dir()
+            .map_err(|e| format!("check_not_started: no folder for the heavy slot: {e}"))?;
+        let (max, limits, _) = crate::heavy_slot::resolve(
+            &folder,
+            Some(opts.max as usize),
+            Some(u64::from(opts.min_free_gb)),
+            None,
+            None,
+        )
+        .map_err(|e| format!("check_not_started: the heavy slot is refused: {e}"))?;
+        let mut progress: Box<dyn std::io::Write> =
+            match std::fs::File::create(base.join(format!("{}-slot.log", short(last)))) {
+                Ok(file) => Box::new(file),
+                Err(_) => Box::new(std::io::sink()),
+            };
+        let command: Vec<String> = std::env::args_os()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let asked = std::time::Instant::now();
+        let held = crate::heavy_slot::hold_ordered(
+            &folder,
+            max,
+            "land-batch",
+            &command,
+            limits,
+            &mut *progress,
+            true,
+        )
+        .map_err(|code| {
+            format!("check_not_started: no heavy slot (exit {code}); nothing was landed")
+        })?;
+        if !held.inherited() {
+            self.slot_wait = Some(asked.elapsed().as_secs());
+        }
+        std::env::set_var(crate::heavy_slot::SLOT_FD_ENV, held.env_value());
+        self.env_set = true;
+        self.slot = Some(held);
+        Ok(())
+    }
+
+    /// The private worktree at `last`: the first check makes it, each later one moves it (REQ-5);
+    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6).
+    fn place(&mut self, base: &Path, last: &str, number: usize) -> Result<PathBuf> {
+        if let Some(work) = self.work.clone() {
+            if landcore::worktree::move_detached(&work, last).is_ok() {
+                return Ok(work);
+            }
+            let text = work.to_string_lossy().to_string();
+            let _ = landcore::worktree::remove(self.project, &text);
+            let _ = landcore::worktree::prune(self.project);
+            self.work = None;
+        }
+        let work = base.join(format!("{}-{number}", short(last)));
+        let text = work.to_string_lossy().to_string();
+        landcore::worktree::add_detached(self.project, &text, last).map_err(|why| {
+            format!("check_not_started: the private worktree cannot be made: {why}")
+        })?;
+        self.work = Some(work.clone());
+        Ok(work)
+    }
+
+    /// Removes the private worktree. `Some(folder)` names a folder that stayed (REQ-8).
+    pub(super) fn finish(mut self) -> Option<String> {
+        self.release()
+    }
+
+    fn release(&mut self) -> Option<String> {
+        if self.env_set {
+            std::env::remove_var(crate::heavy_slot::SLOT_FD_ENV);
+            self.env_set = false;
+        }
+        self.slot = None;
+        let work = self.work.take()?;
+        let text = work.to_string_lossy().to_string();
+        let _ = landcore::worktree::remove(self.project, &text);
+        let _ = landcore::worktree::prune(self.project);
+        std::fs::symlink_metadata(&work).is_ok().then_some(text)
+    }
+
+    /// Run the check on `last` in the private worktree of the batch. `Err` means the check could
+    /// not start; an exit code other than 0 is a FAIL, and the log folder of a failed run is moved
+    /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9).
+    pub(super) fn run(
+        &mut self,
+        check: Option<&Path>,
+        tip: &str,
+        last: &str,
+        number: usize,
+    ) -> Result<Run> {
+        let project = self.project;
+        let base = project.join("target").join("land-batch");
+        std::fs::create_dir_all(&base)
+            .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
+        if check.is_none() && self.slot.is_none() {
+            self.take_slot(&base, last)?;
+        }
+        let work = self.place(&base, last, number)?;
+        let log = base.join(format!("{}-{number}.log", short(last)));
+        let range = format!("{tip}..{last}");
+        let slot_wait = self.slot_wait.take();
+        let result = match check {
+            Some(program) => {
+                let file = std::fs::File::create(&log)
+                    .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()));
+                match file {
+                    Err(e) => Err(e),
+                    Ok(file) => {
+                        let again = file
+                            .try_clone()
+                            .map_err(|e| format!("check_not_started: {e}"));
+                        match again {
+                            Err(e) => Err(e),
+                            Ok(again) => Command::new(program)
+                                .arg(&range)
+                                .current_dir(&work)
+                                .stdin(Stdio::null())
+                                .stdout(file)
+                                .stderr(again)
+                                .status()
+                                .map(|s| s.code().unwrap_or(1))
+                                .map_err(|e| {
+                                    format!(
+                                        "check_not_started: {} cannot run: {e}",
+                                        program.display()
+                                    )
+                                }),
+                        }
+                    }
+                }
+            }
+            None => {
+                let opts = wide_options();
+                match crate::check_affected::run_timed(&work, &range, &opts) {
+                    Ok((answer, mut times)) => {
+                        let summary = answer["summary"].as_str().unwrap_or_default();
+                        let _ = std::fs::write(&log, format!("{summary}\n"));
+                        record_summary(&answer);
+                        // The check inherited the slot the batch took, so its own wait is none; the
+                        // first run records the wait of the batch for it.
+                        if times.slot_wait_sec.is_none() {
+                            times.slot_wait_sec = slot_wait;
+                        }
+                        record_times(&log, times);
+                        Ok(i32::from(answer["result"] != "PASS"))
+                    }
+                    Err(why) => Err(format!("check_not_started: {why}")),
+                }
+            }
+        };
+        // The receipt of the run is read before the worktree goes (SPEC D-11). Only this program's own
+        // wide run covers the scans (REQ-20): a replaced check program may write any line.
+        let scans_covered = check.is_none()
+            && matches!(result, Ok(0))
+            && read_run_receipt(&work, last).is_some_and(|line| receipt_covers(&line, last));
+        // A failed run keeps its log folder before the worktree moves on or goes (REQ-9, REQ-10).
+        let (logs, logs_note) = match &result {
+            Ok(exit) if *exit != 0 => keep_logs(&work, &base, last, number),
+            _ => (None, None),
+        };
+        result.map(|exit| Run {
+            exit,
+            log,
+            scans_covered,
+            logs,
+            logs_note,
+        })
+    }
+}
+
+/// One check in a private worktree of its own, removed when the check ended: what `card land-sync`
+/// needs, a single run with nothing to carry over.
 pub(super) fn run_check(
     project: &Path,
     check: Option<&Path>,
@@ -630,69 +841,47 @@ pub(super) fn run_check(
     last: &str,
     number: usize,
 ) -> Result<Run> {
-    let base = project.join("target").join("land-batch");
-    std::fs::create_dir_all(&base)
-        .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
-    let work = base.join(format!("{}-{number}", short(last)));
-    let log = base.join(format!("{}-{number}.log", short(last)));
-    let work_text = work.to_string_lossy().to_string();
-    landcore::worktree::add_detached(project, &work_text, last)
-        .map_err(|why| format!("check_not_started: the private worktree cannot be made: {why}"))?;
-    let range = format!("{tip}..{last}");
-    let result = match check {
-        Some(program) => {
-            let file = std::fs::File::create(&log)
-                .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()));
-            match file {
-                Err(e) => Err(e),
-                Ok(file) => {
-                    let again = file
-                        .try_clone()
-                        .map_err(|e| format!("check_not_started: {e}"));
-                    match again {
-                        Err(e) => Err(e),
-                        Ok(again) => Command::new(program)
-                            .arg(&range)
-                            .current_dir(&work)
-                            .stdin(Stdio::null())
-                            .stdout(file)
-                            .stderr(again)
-                            .status()
-                            .map(|s| s.code().unwrap_or(1))
-                            .map_err(|e| {
-                                format!("check_not_started: {} cannot run: {e}", program.display())
-                            }),
-                    }
-                }
-            }
+    let mut checker = Checker::new(project);
+    let run = checker.run(check, tip, last, number);
+    let _ = checker.finish();
+    run
+}
+
+impl Drop for Checker<'_> {
+    /// An error path leaves the batch without [`Checker::finish`]: the worktree and the slot still
+    /// go back.
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
+/// Moves the log folder of the failed run of `last` out of the private worktree to a free name
+/// under `base`, which is under the primary checkout's `target/land-batch/`. The answer is the new
+/// path, or why there is none.
+fn keep_logs(
+    work: &Path,
+    base: &Path,
+    last: &str,
+    number: usize,
+) -> (Option<PathBuf>, Option<String>) {
+    let from = work
+        .join("target")
+        .join(format!("check-affected-{}", short(last)));
+    if !from.is_dir() {
+        return (None, Some("the run left no log folder".to_string()));
+    }
+    for n in 0..100 {
+        let stem = format!("{}-{number}-failed", short(last));
+        let to = base.join(if n == 0 { stem } else { format!("{stem}-{n}") });
+        if std::fs::symlink_metadata(&to).is_ok() {
+            continue;
         }
-        None => {
-            let opts = wide_options();
-            match crate::check_affected::run_timed(&work, &range, &opts) {
-                Ok((answer, times)) => {
-                    let summary = answer["summary"].as_str().unwrap_or_default();
-                    let _ = std::fs::write(&log, format!("{summary}\n"));
-                    record_summary(&answer);
-                    record_times(&log, times);
-                    Ok(i32::from(answer["result"] != "PASS"))
-                }
-                Err(why) => Err(format!("check_not_started: {why}")),
-            }
-        }
-    };
-    // The receipt of the run is read before the worktree goes (SPEC D-11). Only this program's own
-    // wide run covers the scans (REQ-20): a replaced check program may write any line.
-    let scans_covered = check.is_none()
-        && matches!(result, Ok(0))
-        && read_run_receipt(&work, last).is_some_and(|line| receipt_covers(&line, last));
-    // The worktree is the run's own: git removes it with its checkout.
-    let _ = landcore::worktree::remove(project, &work_text);
-    let _ = landcore::worktree::prune(project);
-    result.map(|exit| Run {
-        exit,
-        log,
-        scans_covered,
-    })
+        return match std::fs::rename(&from, &to) {
+            Ok(()) => (Some(to), None),
+            Err(e) => (None, Some(format!("the log folder cannot be moved: {e}"))),
+        };
+    }
+    (None, Some("no free name for the log folder".to_string()))
 }
 
 fn entry(item: &Item, why: Option<&str>) -> Value {
@@ -728,12 +917,15 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     let mut moved_tips = 0usize;
     // The lane receipts that stood in for a check, for the heads that then landed.
     let mut receipts_used: Vec<Value> = Vec::new();
+    let mut checker = Checker::new(project);
 
     'outer: while !pending.is_empty() {
-        let mut take = pending.len();
+        // The heads this round checks, in landing order, and the head left out of the set for the
+        // estimate run (SPEC-20261206-batch-landing-reuse REQ-11).
+        let mut set: Vec<Item> = pending.clone();
+        let mut aside: Option<Cut> = None;
         loop {
             let tip = landed::tip_of(project, &branch).map_err(refused)?;
-            let set: Vec<Item> = pending[..take].to_vec();
             let (cands, bad) = join(project, req.session, &branch, &tip, &set)?;
             if !bad.is_empty() {
                 for (item, why) in &bad {
@@ -745,6 +937,19 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             let last = cands.last().map(|c| c.commit.clone()).unwrap_or_default();
             // Heads the tip already holds need no check; a set of them lands as it is.
             let moves = cands.iter().any(|c| landed_moves(project, &c.commit, &tip));
+            // Every head is judged before the first check, with what the landing refuses without
+            // a write: a head that would be refused after the check leaves now, with no check run
+            // for it (REQ-1). The scans a PASS covers are only known after the check, so this
+            // judgment assumes them; the judgment after the check is the real one (REQ-2).
+            if moves {
+                if let Some((item, why)) =
+                    refused_by_landing(project, home, req, &cands, &tip, true)
+                {
+                    dropped.push(entry(&item, Some(&format!("land_refused: {why}"))));
+                    pending.retain(|p| p.name != item.name);
+                    continue 'outer;
+                }
+            }
             let mut scans_covered = false;
             // A set whose every head has the full-run PASS receipt of its lane on the commit it
             // lands on needs no new check (SPEC-20261206-batch-landing-reuse REQ-15); any other
@@ -755,21 +960,30 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             } else {
                 None
             };
+            let mut failed_logs: Option<PathBuf> = None;
             let exit = if let Some(used) = reused {
                 used_now = used;
                 scans_covered = true;
                 0
             } else if moves {
-                match run_check(project, req.check_cmd, &tip, &last, runs.len() + 1) {
+                match checker.run(req.check_cmd, &tip, &last, runs.len() + 1) {
                     Ok(run) => {
-                        runs.push(json!({
+                        let mut record = json!({
                             "cards": set.iter().map(|i| i.name.clone()).collect::<Vec<_>>(),
                             "range": format!("{tip}..{last}"),
                             "exit": run.exit,
                             "log": run.log.to_string_lossy(),
                             "scans_covered": run.scans_covered,
-                        }));
+                        });
+                        if run.exit != 0 {
+                            record["logs"] = json!(run.logs.as_ref().map(|p| p.to_string_lossy()));
+                            if let Some(note) = &run.logs_note {
+                                record["logs_note"] = json!(note);
+                            }
+                        }
+                        runs.push(record);
                         scans_covered = run.scans_covered;
+                        failed_logs = run.logs;
                         run.exit
                     }
                     Err(why) => {
@@ -781,8 +995,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 0
             };
             if exit != 0 {
-                if take == 1 {
-                    let item = pending.remove(0);
+                if set.len() == 1 {
+                    let item = set[0].clone();
+                    pending.retain(|p| p.name != item.name);
                     dropped.push(entry(
                         &item,
                         Some(&format!(
@@ -791,7 +1006,42 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                     ));
                     continue 'outer;
                 }
-                take = take.div_ceil(2);
+                if let Some(cut) = aside.take() {
+                    // The set without the suspect failed too: the suspect is not the cause alone.
+                    // It goes back and the set it was cut from is halved (REQ-12).
+                    set = cut.before;
+                    set.truncate(set.len().div_ceil(2));
+                    continue;
+                }
+                let estimate = failed_logs
+                    .as_deref()
+                    .and_then(check::failed_tests_in)
+                    .and_then(|failed| {
+                        let heads: Vec<(String, Vec<String>)> = set
+                            .iter()
+                            .map(|i| {
+                                Some((
+                                    i.name.clone(),
+                                    check::head_paths(project, &tip, &i.head).ok()?,
+                                ))
+                            })
+                            .collect::<Option<_>>()?;
+                        check::suspect_of(project, &last, &failed, &heads)
+                    });
+                if let Some(found) = estimate {
+                    if let Some(item) = set.iter().find(|i| i.name == found.card).cloned() {
+                        let before = set.clone();
+                        set.retain(|i| i.name != found.card);
+                        aside = Some(Cut {
+                            item,
+                            test: found.test,
+                            file: found.file,
+                            before,
+                        });
+                        continue;
+                    }
+                }
+                set.truncate(set.len().div_ceil(2));
                 continue;
             }
             // A tip that moved since the run has no say in this result: join and check again.
@@ -815,34 +1065,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             // joined and checked again. Otherwise the branch would stop at a join of the first
             // heads that no check ever ran on. The heads then land in order, each on the way to
             // the join that was checked.
-            let mut parent = tip.clone();
-            let mut refused_head: Option<(Item, String)> = None;
-            for cand in &cands {
-                let one = LandRequest {
-                    session: req.session,
-                    head: &cand.commit,
-                    met: &[],
-                    generation: None,
-                    by: req.by,
-                    keep_open: false,
-                    audited: cand.joined.then_some(cand.item.head.as_str()),
-                };
-                match super::land_preflight(
-                    project,
-                    home,
-                    &cand.item.name,
-                    &one,
-                    &parent,
-                    scans_covered,
-                ) {
-                    Ok(_) => parent = cand.commit.clone(),
-                    Err(why) => {
-                        refused_head = Some((cand.item.clone(), why));
-                        break;
-                    }
-                }
-            }
-            if let Some((item, why)) = refused_head {
+            if let Some((item, why)) =
+                refused_by_landing(project, home, req, &cands, &tip, scans_covered)
+            {
                 dropped.push(entry(&item, Some(&format!("land_refused: {why}"))));
                 pending.retain(|p| p.name != item.name);
                 continue 'outer;
@@ -890,6 +1115,20 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                     }
                 }
             }
+            // The set without the suspect passed and landed: the suspect leaves this batch, with
+            // the test and the file that named it (REQ-13). It is not checked alone; whoever
+            // submits it again gets that check.
+            if let Some(cut) = aside.take() {
+                pending.retain(|p| p.name != cut.item.name);
+                dropped.push(entry(
+                    &cut.item,
+                    Some(&format!(
+                        "suspect_check_failed: the set failed on {} and passed without this \
+                         head, which changed {}",
+                        cut.test, cut.file
+                    )),
+                ));
+            }
             continue 'outer;
         }
     }
@@ -899,6 +1138,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             Some("not run: the batch stopped before this head"),
         ));
     }
+    let worktree_left = checker.finish();
     let mut answer = json!({
         "action": "land-batch", "branch": branch,
         "landed": landed_cards, "dropped": dropped, "not_run": not_run,
@@ -906,6 +1146,10 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "receipts_used": receipts_used,
         "writes": !landed_cards.is_empty(),
     });
+    // A private worktree that could not be removed is named, so it is not lost (REQ-8).
+    if let Some(folder) = worktree_left {
+        answer["worktree_left"] = json!(folder);
+    }
     // RC1 observes a record that names another branch than the profile and refuses nothing.
     if let Some(stale) = crate::card::guard::repoint::observation(project) {
         answer["guard_record_stale"] = stale;
@@ -942,6 +1186,47 @@ fn receipts_cover(project: &Path, tip: &str, cands: &[Candidate]) -> Option<Vec<
         parent = cand.commit.clone();
     }
     (!used.is_empty()).then_some(used)
+}
+
+/// A head left out of the set for the estimate run (SPEC-20261206-batch-landing-reuse REQ-11): the
+/// failing test and the file that named it, and the set it was cut from, which is halved when the
+/// set without it fails too.
+struct Cut {
+    item: Item,
+    test: String,
+    file: String,
+    before: Vec<Item>,
+}
+
+/// The first head of `cands` that the landing would refuse, with its reason, judged with the
+/// landing's read-only checks on the chain of joins from `tip`; `None` when every head passes.
+/// `scans_covered` is what the batch's own run says about the scans of the merge tree: before the
+/// first check it is assumed, after the check it is read.
+fn refused_by_landing(
+    project: &Path,
+    home: &Path,
+    req: &BatchRequest<'_>,
+    cands: &[Candidate],
+    tip: &str,
+    scans_covered: bool,
+) -> Option<(Item, String)> {
+    let mut parent = tip.to_string();
+    for cand in cands {
+        let one = LandRequest {
+            session: req.session,
+            head: &cand.commit,
+            met: &[],
+            generation: None,
+            by: req.by,
+            keep_open: false,
+            audited: cand.joined.then_some(cand.item.head.as_str()),
+        };
+        match super::land_preflight(project, home, &cand.item.name, &one, &parent, scans_covered) {
+            Ok(_) => parent = cand.commit.clone(),
+            Err(why) => return Some((cand.item.clone(), why)),
+        }
+    }
+    None
 }
 
 /// Whether landing `commit` on `tip` changes the branch (it is not inside the tip).
