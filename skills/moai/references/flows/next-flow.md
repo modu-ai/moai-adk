@@ -1,6 +1,6 @@
 # NeXT-Flow
 
-When to read: before you take, run, audit or land a card (card session: `workflows/agent.md`).
+When to read: before you take, run, audit or land a card (lane: `workflows/agent.md`).
 
 ## The name
 
