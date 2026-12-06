@@ -186,6 +186,30 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
         .cloned()
         .collect();
     let tier = floor_tier(project, &base, &head, 0).map_err(refuse)?;
+    // A tier 2 change lands under an approved SPEC (SPEC-20261206-land-preflight REQ-7): the hand-in
+    // says so now, before any check, instead of the landing saying so an hour later. Paths that
+    // cannot be read refuse above, as they always did.
+    if tier >= 2 {
+        if let Some(problem) =
+            spec_problem(project, &worktree, home, card_id, &name).map_err(refuse)?
+        {
+            let floor: Vec<&str> = changed
+                .iter()
+                .map(String::as_str)
+                .filter(|p| crate::gate::TIER2_PREFIXES.iter().any(|f| p.starts_with(f)))
+                .take(3)
+                .collect();
+            let listed = if floor.is_empty() {
+                "a tier 2 floor path".to_string()
+            } else {
+                floor.join("; ")
+            };
+            return Err(refuse(format!(
+                "the range changes tier 2 floor paths ({listed}), which land only under an \
+                 approved SPEC: {problem}; no check was started and the ledger is unchanged"
+            )));
+        }
+    }
     let mutants = read_mutants(req.mutants, tier).map_err(refuse)?;
     // ---- 3b. the stale and copy warnings: advisory, never a refusal --------------------------
     // The warnings compare commits, so the tip is resolved to its hash here: the branch name
@@ -348,6 +372,33 @@ fn read_card(
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok((held, rows))
+}
+
+/// Why the card has no approved SPEC to land a tier 2 change under: `Some` when the card changes
+/// the repository and names no SPEC or one that is not approved (the text of
+/// [`super::spec_link::status`]), `None` when its SPEC is approved. `Err` when the ledger cannot
+/// answer.
+fn spec_problem(
+    project: &Path,
+    worktree: &Path,
+    home: &Path,
+    card_id: i64,
+    name: &str,
+) -> Result<Option<String>> {
+    let id = ledger::command::project_id_of(project)?;
+    let ledger = match ledger::open_read_only(home, &id) {
+        Ok(l) => l,
+        Err(LedgerError::Absent) => return Err("the project has no ledger".to_string()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let Some((kind, spec)) = super::spec_link::kind_and_spec(ledger.conn(), card_id)
+        .map_err(|e| e.to_string())?
+    else {
+        return Err(format!("{name} is not in the ledger"));
+    };
+    // The SPEC is read from the lane's worktree (clean, at the head): a SPEC the lane brings is in
+    // its branch, not yet in the primary checkout.
+    Ok(super::spec_link::status(worktree, name, &kind, spec.as_deref()).1)
 }
 
 /// The paths a recorded line-lease of the card covers: every `card.scope` event whose reason is
