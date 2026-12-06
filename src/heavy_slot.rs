@@ -1953,7 +1953,10 @@ mod sys {
             }
         }
         let blocked = project_blocked(notes.get(me), &counts, cap);
-        Share { left: free, blocked }
+        Share {
+            left: free,
+            blocked,
+        }
     }
 
     /// A slot held by this process or inherited from the one that started it. Dropping it lets
@@ -4062,9 +4065,9 @@ mod share_tests {
         take_one_for_test, Share,
     };
     use super::{
-        build_jobs_cap, effective, offered_range, parallelism, parallelism_here,
-        parse_queue_note, project_cap, project_key_of, queue_note, reserved_slot, LimitsFile,
-        QueueNote, DEFAULT_MAX, DEFAULT_TEST_THREADS, LIMITS_FILE,
+        build_jobs_cap, effective, offered_range, parallelism, parallelism_here, parse_queue_note,
+        project_cap, project_key_of, queue_note, reserved_slot, LimitsFile, QueueNote, DEFAULT_MAX,
+        DEFAULT_TEST_THREADS, LIMITS_FILE,
     };
     use serde_json::{json, Value};
     use std::collections::HashMap;

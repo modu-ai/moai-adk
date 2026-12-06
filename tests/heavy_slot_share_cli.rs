@@ -629,9 +629,19 @@ fn share_ac4_a_linked_worktree_has_the_key_of_its_main_checkout() {
     let linked = m.path().join("linked-tree");
     crate::common::git::git_in(
         &repo,
-        &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
     );
-    assert!(linked.join(".git").exists(), "git worktree add made no tree");
+    assert!(
+        linked.join(".git").exists(),
+        "git worktree add made no tree"
+    );
     let linked = fs::canonicalize(&linked).unwrap();
     let key = moai_cli::heavy_slot::project_key_of(&repo);
     let from_linked = start_holder(d.path(), home.path(), &[], &linked, "linked", m.path());
@@ -756,7 +766,11 @@ fn share_ac8_status_reports_the_recorded_project_and_leaves_the_folder_as_it_was
         "status changed something in the slot folder"
     );
     for v in [&s, &again] {
-        assert_eq!(v["held"][0]["project"], json!("recorded-0123456789ab"), "{v}");
+        assert_eq!(
+            v["held"][0]["project"],
+            json!("recorded-0123456789ab"),
+            "{v}"
+        );
         assert_eq!(v["held"][0]["name"], json!("lane"), "{v}");
         assert_eq!(v["machine_max"], json!(3), "{v}");
         assert_eq!(v["writes"], json!(false), "{v}");
@@ -869,14 +883,25 @@ fn share_ac8_a_waiting_file_carries_the_project_and_the_landing_flag() {
             .collect();
         assert_eq!(names.len(), 1, "{label}: {names:?}");
         let parts: Vec<&str> = names[0].split('-').collect();
-        assert_eq!(parts.len(), 3, "{label}: the name keeps its three parts: {names:?}");
+        assert_eq!(
+            parts.len(),
+            3,
+            "{label}: the name keeps its three parts: {names:?}"
+        );
         assert_eq!(parts[0].len(), 20, "{label}: {names:?}");
         assert!(parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())));
-        assert_eq!(parts[2], "1", "{label}: the end of the lane's range: {names:?}");
+        assert_eq!(
+            parts[2], "1",
+            "{label}: the end of the lane's range: {names:?}"
+        );
         let content = text(&d.path().join("waiting").join(&names[0]));
         let note: Value = serde_json::from_str(&content)
             .unwrap_or_else(|e| panic!("{label}: the waiting file is no JSON ({e}): {content:?}"));
-        assert_eq!(note["project"], json!(project.unwrap_or("")), "{label}: {note}");
+        assert_eq!(
+            note["project"],
+            json!(project.unwrap_or("")),
+            "{label}: {note}"
+        );
         assert_eq!(note["landing"], json!(false), "{label}: {note}");
         assert_eq!(
             moai_cli::heavy_slot::parse_queue_note(content.as_bytes()),
@@ -1280,11 +1305,7 @@ fn share_ac4_a_dead_holder_or_a_slot_let_go_does_not_count_toward_the_cap() {
     let o = caller.finish();
     assert!(o.status.success(), "{o:?}");
     assert!(ran.exists(), "the command did not run");
-    assert!(
-        stderr(&o).contains("taken by caller"),
-        "{}",
-        stderr(&o)
-    );
+    assert!(stderr(&o).contains("taken by caller"), "{}", stderr(&o));
     drop(held);
 }
 

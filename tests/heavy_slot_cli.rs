@@ -3352,7 +3352,10 @@ fn share_ac9_the_module_doc_and_build_slots_name_the_same_rules() {
         .join(" ");
     let build_slots = include_str!("../skills/moai/references/internal/build-slots.md");
     let docs = [
-        ("the module doc of src/heavy_slot.rs", one_spaced(&module_doc)),
+        (
+            "the module doc of src/heavy_slot.rs",
+            one_spaced(&module_doc),
+        ),
         ("build-slots.md", one_spaced(build_slots)),
     ];
     for phrase in [
