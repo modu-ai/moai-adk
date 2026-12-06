@@ -6,7 +6,10 @@
 use super::command::open_for_write;
 use super::input::{self, CardRef};
 use super::land::check::git_text;
-use crate::ledger::workflow::{self, NewVerdict, VerdictReceipt, VerdictStep, WorkflowError};
+use crate::lane_registry::Liveness;
+use crate::ledger::workflow::{
+    self, NewVerdict, VerdictReceipt, VerdictStep, VerdictWriterBlock, WorkflowError,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -74,6 +77,48 @@ fn step_of(text: &str) -> Result<VerdictStep> {
         name: name.to_string(),
         exit,
     })
+}
+
+/// SPEC-20261206-dead-session-blockers REQ-3 and REQ-4: when the refusal `why` is the one for an
+/// assigned auditor that is another session, adds whether that session's launcher has exited
+/// (`launcher exited`, `still running`, or `unknown: <reason>` when the registry cannot say) and
+/// the `card assign` line that names this session. Any other refusal comes back as it is. Reads
+/// only: the refusal wrote nothing, and nothing is written here. The refusal is raised inside the
+/// ledger write transaction, which has no project path, so the liveness is read here.
+fn with_auditor_state(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    card: i64,
+    reviewer: &str,
+    why: String,
+) -> String {
+    let Ok(Some(block)) = workflow::verdict_writer_block(conn, card, reviewer) else {
+        return why;
+    };
+    let VerdictWriterBlock::OtherAuditor(auditor) = &block else {
+        return why;
+    };
+    if why != block.refusal(card) {
+        return why;
+    }
+    // An assigned identity may carry a `:<12hex>` worktree key; the registry names the session id.
+    let session = auditor.split(':').next().unwrap_or(auditor.as_str());
+    let (liveness, detail) = crate::lane_registry::liveness_of_session(project, session);
+    let state = match liveness {
+        Liveness::Alive => "still running".to_string(),
+        Liveness::LauncherExited => "launcher exited".to_string(),
+        Liveness::Unknown => format!(
+            "unknown: {}",
+            detail["reason"]
+                .as_str()
+                .unwrap_or("the registry gave no reason")
+        ),
+    };
+    format!(
+        "{why}; the assigned session: {state}; the leader can assign this session instead with: \
+         moai card assign {} --auditor {reviewer} --by leader",
+        input::card_name(card)
+    )
 }
 
 /// `card verdict C-n --head H --base B --verdict pass|fail --tier N --evidence TEXT
@@ -179,7 +224,13 @@ pub fn verdict(
         },
     )
     .map_err(|e| match e {
-        WorkflowError::InvalidInput(why) => refused(why),
+        WorkflowError::InvalidInput(why) => refused(with_auditor_state(
+            project,
+            ledger.conn(),
+            card,
+            reviewer,
+            why,
+        )),
         other => other.to_string(),
     })?;
     let mut answer = json!({

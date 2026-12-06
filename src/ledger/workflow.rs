@@ -2453,6 +2453,15 @@ pub fn record_verdict(
 /// The event kind of an audit assignment (`card assign`, SPEC-20261122-card-roles).
 pub const AUDIT_ASSIGNED_KIND: &str = "card.audit_assigned";
 
+/// Why a session may not write a verdict of the card ([`verdict_writer_block`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerdictWriterBlock {
+    /// The session holds or ever held a reservation of the card.
+    Author,
+    /// An auditor was assigned and it is another session: its identity as assigned.
+    OtherAuditor(String),
+}
+
 /// The reason a session may not write a verdict of the card, or `None` when it may: it holds or
 /// ever held a reservation of the card (the agent that implemented a change never writes its
 /// verdict), or an auditor was assigned and it is another session.
@@ -2461,16 +2470,40 @@ fn verdict_writer_refusal(
     card_id: i64,
     reviewer: &str,
 ) -> Result<Option<String>, LedgerError> {
-    let name = format!("C-{card_id}");
+    Ok(verdict_writer_block(conn, card_id, reviewer)?.map(|block| block.refusal(card_id)))
+}
+
+impl VerdictWriterBlock {
+    /// The refusal text of a verdict write that this block stops.
+    pub fn refusal(&self, card_id: i64) -> String {
+        let name = format!("C-{card_id}");
+        match self {
+            VerdictWriterBlock::Author => format!(
+                "this session held {name}, and the agent that implemented a change never writes \
+                 its verdict; nothing was written"
+            ),
+            VerdictWriterBlock::OtherAuditor(auditor) => format!(
+                "the auditor assigned to {name} is {auditor}, not this session; nothing was \
+                 written"
+            ),
+        }
+    }
+}
+
+/// The typed form of [`verdict_writer_refusal`]: why `reviewer` may not write a verdict of the
+/// card, or `None` when it may. `card verdict` reads it again after a refusal, to say more about
+/// the assigned auditor (SPEC-20261206-dead-session-blockers REQ-3).
+pub fn verdict_writer_block(
+    conn: &Connection,
+    card_id: i64,
+    reviewer: &str,
+) -> Result<Option<VerdictWriterBlock>, LedgerError> {
     let holders = reservation_holders(conn, card_id)?;
     if holders
         .iter()
         .any(|h| crate::trailers::same_identity(h, reviewer))
     {
-        return Ok(Some(format!(
-            "this session held {name}, and the agent that implemented a change never writes its \
-             verdict; nothing was written"
-        )));
+        return Ok(Some(VerdictWriterBlock::Author));
     }
     let assigned: Option<String> = conn
         .query_row(
@@ -2483,9 +2516,9 @@ fn verdict_writer_refusal(
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|v| v.get("auditor")?.as_str().map(str::to_string));
     Ok(match assigned {
-        Some(auditor) if !crate::trailers::same_identity(&auditor, reviewer) => Some(format!(
-            "the auditor assigned to {name} is {auditor}, not this session; nothing was written"
-        )),
+        Some(auditor) if !crate::trailers::same_identity(&auditor, reviewer) => {
+            Some(VerdictWriterBlock::OtherAuditor(auditor))
+        }
         _ => None,
     })
 }
