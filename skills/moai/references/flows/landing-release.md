@@ -20,7 +20,7 @@ When a release or release candidate is prepared, run `internal/versioning` `## A
 
 Record each external effect with a stable operation marker and an outbox. Before the send run `moai effect-intend --task <task> --epoch <epoch> --operation <operation> --project-id <repository id> --local-id <local id> --attempt <n> --kind <kind> <project>` with the payload JSON on stdin; after the response run `moai effect-confirm --task <task> --operation-id <operation id> --observed-state <state> <project>` (`uncertain` marks an interrupted write). The marker's project slot is the repository id (`gh api repos/<owner>/<repo> --jq .id`), never the repository name, which a rename or transfer changes.
 
-The effects stay with the lander's own session: a base agent writes files and reports, and never sends anything. The work ledger is the project's card ledger, read and written with `moai card` as the WORK workflow does; Issues are not the work ledger. Without the `moai` command there is no card ledger: the ledger is reported as unavailable (`blocked`) instead of falling back to another store.
+The effects stay with the lander's own session: a base agent writes files and reports, and never sends anything. The work ledger is the project's card ledger, read and written with `moai card` as the AGENT workflow does; Issues are not the work ledger. Without the `moai` command there is no card ledger: the ledger is reported as unavailable (`blocked`) instead of falling back to another store.
 
 ## Landing
 

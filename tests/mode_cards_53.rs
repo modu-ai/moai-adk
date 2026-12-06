@@ -1,7 +1,7 @@
 //! Card C-53: MODE-AGENT and MODE-LEADER ran their round on the local card ledger. Both left the
 //! package with their routes (SPEC-20261122-next-flow-skills-agents REQ-2); the file stays because
 //! `docs/rule-history.md` names it (D-11). Pinned here now: every
-//! `moai card <action> --flag` the WORK workflow shows, checked against `--help` of this build.
+//! `moai card <action> --flag` the AGENT workflow shows, checked against `--help` of this build.
 //!
 //! The binary runs with a temporary HOME; only `--help` is called and no ledger is made.
 
@@ -10,7 +10,7 @@ mod common;
 use common::home::TempHome;
 use std::{fs, path::Path};
 
-/// The card actions the WORK workflow uses. A lane lands nothing (C-493), so `land` is not one of
+/// The card actions the AGENT workflow uses. A lane lands nothing (C-493), so `land` is not one of
 /// them; it submits, takes a card back for a repair and records a verdict when it audits. It
 /// renews its own lease before a wait, and the route names `reclaim` as what a holder does not use
 /// on its own card (SPEC-20261127-waiting-card-lease).
@@ -135,7 +135,7 @@ fn the_card_sections_show_only_actions_and_options_this_build_has() {
     }
     // Re-pointed to WORK with the retired modes (SPEC-20261122-next-flow-skills-agents REQ-3).
     {
-        let name = "work.md";
+        let name = "agent.md";
         let text = workflow(name);
         assert!(
             card_spans(&text).len() >= ACTIONS.len(),

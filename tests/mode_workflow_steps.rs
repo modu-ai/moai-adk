@@ -1,7 +1,7 @@
 //! #2497: the MODE-AGENT and MODE-LEADER workflows as testable step lists. Both left the package
 //! with their routes (SPEC-20261122-next-flow-skills-agents REQ-2); the file stays because
 //! `docs/rule-history.md` names it (D-11). What still holds is pinned here: the
-//! WORK workflow's card take and blocked note, and the AUDIT, SKILL.md, core-rules, PROJECT and
+//! AGENT workflow's card take and blocked note, and the AUDIT, SKILL.md, core-rules, PROJECT and
 //! UPDATE sentences the old tests also read.
 
 use std::{fs, path::Path};
@@ -15,11 +15,11 @@ fn workflow(name: &str) -> String {
     .unwrap()
 }
 
-// Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `mode_agent_first_run_steps_are_fixed` pinned the lane procedure keys; WORK pins its own in tests/next_flow_skill_scan.rs.
+// Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `mode_agent_first_run_steps_are_fixed` pinned the lane procedure keys; AGENT pins its own in tests/next_flow_skill_scan.rs.
 
 // Retired with the MODE-LEADER route (SPEC-20261122-next-flow-skills-agents REQ-2): `mode_leader_first_run_steps_are_fixed` pinned the leader procedure keys.
 
-// Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `ops_named_by_the_mode_workflows_exist_with_their_flags` checked the ops both mode files named; the card commands WORK names are checked in tests/mode_cards_53.rs.
+// Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `ops_named_by_the_mode_workflows_exist_with_their_flags` checked the ops both mode files named; the card commands AGENT names are checked in tests/mode_cards_53.rs.
 
 // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `spans_parse_ops_and_flags` tested the span reader only the retired op check used.
 
@@ -29,7 +29,7 @@ fn workflow(name: &str) -> String {
 
 // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `self_opening_rules_are_pinned_in_both_mode_workflows` pinned the pull-request opening gate and the merge train.
 
-// Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `the_round_keeps_going_until_its_end_condition` pinned the keep-going, wake and supervise steps; WORK repeats until no card is left.
+// Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `the_round_keeps_going_until_its_end_condition` pinned the keep-going, wake and supervise steps; AGENT repeats until no card is left.
 
 // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `bottleneck_rules_are_pinned_in_both_mode_workflows` pinned the lane and leader bottleneck rules.
 
@@ -100,12 +100,12 @@ fn skill_requests_delegation_with_each_hosts_subagent_tool() {
 /// `moai card next`, and an empty or failed output is never read as a count; the name stays.
 #[test]
 fn state_and_claim_read_the_free_card_list() {
-    let work = workflow("work.md");
+    let work = workflow("agent.md");
     for p in [
         "Run `moai card next` and take the card its `next` names: a card in `mine` first (it is already yours), else the first `ready` one",
         "an empty or failed output is not a count",
     ] {
-        assert!(work.contains(p), "work.md must say `{p}`");
+        assert!(work.contains(p), "agent.md must say `{p}`");
     }
     assert!(!work.contains("queue-free"), "the Issue buckets are gone");
 }
@@ -165,20 +165,20 @@ fn the_modes_never_ask_through_a_non_blocking_question_tool() {
     )
     .unwrap();
     for p in [
-        "In WORK a card that needs a decision ends in `LANE-BLOCKED kind=decision …` as a note on the card",
+        "In AGENT a card that needs a decision ends in `LANE-BLOCKED kind=decision …` as a note on the card",
         "never a question to the user and never a question through a non-blocking question tool",
     ] {
         assert!(decide.contains(p), "decide.md must say `{p}`");
     }
-    let work = workflow("work.md");
+    let work = workflow("agent.md");
     for p in [
         "write `LANE-BLOCKED kind=decision <card>",
         "as a note on the card, never a question to the user",
     ] {
-        assert!(work.contains(p), "work.md must say `{p}`");
+        assert!(work.contains(p), "agent.md must say `{p}`");
     }
     for tool in ["request_user_input", "AskUserQuestion"] {
-        assert!(!work.contains(tool), "work.md names {tool}");
+        assert!(!work.contains(tool), "agent.md names {tool}");
     }
 }
 
@@ -233,16 +233,16 @@ fn omp_has_an_entry_spelling_and_a_wake_that_a_lane_can_end() {
 
 // Retired with the MODE-AGENT route (SPEC-20261122-next-flow-skills-agents REQ-2): `a_message_is_received_when_its_ack_line_is_read_and_orca_abilities_are_judged_apart` pinned the Orca acknowledgement rules of both modes.
 
-/// SPEC-20261123-work-flow-readers REQ-4 (D-3): the WORK take step tells the session to read the
+/// SPEC-20261123-work-flow-readers REQ-4 (D-3): the AGENT take step tells the session to read the
 /// flow and the integration branch from the profile with `moai work-flow-plan`, and to name both
 /// in its first card note. The values are read, never typed into the text.
 #[test]
 fn work_take_reads_the_profile_flow_and_integration_branch() {
-    let work = workflow("work.md");
+    let work = workflow("agent.md");
     let take = work
         .lines()
         .find(|l| l.starts_with("1. **take**"))
-        .expect("work.md has a take step");
+        .expect("agent.md has a take step");
     for text in [
         "`moai work-flow-plan --project .`",
         "flow and the integration branch",

@@ -20,7 +20,7 @@ fn next_flow() -> String {
 }
 
 fn work() -> String {
-    package("workflows/work.md")
+    package("workflows/agent.md")
 }
 
 fn assert_has(text: &str, file: &str, needle: &str) {
@@ -62,10 +62,10 @@ const GAP: &str = "No `moai` command sends this message yet: `moai host-wake` ad
 /// REQ-9: the language of the leader's lines.
 const LANG: &str = "The lane's message and the leader's dispatch, answer and line after `/clear` are written in the user's conversation language; only a prompt to a subagent is English, and commands, paths, card ids and protocol lines stay verbatim.";
 /// Audit #373 B2: a blocked card moves the lane on only when no leader is registered.
-const BLOCKED: &str = "A decision the lane cannot make goes on the card as a blocked note (`workflows/work.md`); with no registered leader the lane takes the next card, and with a registered leader it waits for that leader's dispatch.";
+const BLOCKED: &str = "A decision the lane cannot make goes on the card as a blocked note (`workflows/agent.md`); with no registered leader the lane takes the next card, and with a registered leader it waits for that leader's dispatch.";
 
 const NEXT_FLOW: &str = "references/flows/next-flow.md";
-const WORK: &str = "workflows/work.md";
+const WORK: &str = "workflows/agent.md";
 
 #[test]
 fn ac1_the_lane_hands_back_then_sends_one_message_and_falls_back_to_the_ledger() {
@@ -179,7 +179,7 @@ fn ac6_a_blocked_card_moves_the_lane_on_only_when_no_leader_is_registered() {
 /// SPEC-20261123-lane-next-card-rule REQ-1, REQ-2: `CLAUDE.md` says the same thing in both places.
 const CLAUDE_BLOCKED: &str = "as a note on the card; with no registered leader take the next card, otherwise wait for that leader's dispatch.";
 const CLAUDE_STEP9: &str = "nothing uncommitted is lost; with no registered leader take the next card, otherwise wait for that leader's dispatch.";
-/// REQ-3: step 7 (repeat) of `work.md`.
+/// REQ-3: step 7 (repeat) of `agent.md`.
 const WORK_REPEAT: &str = "is not the start signal: with no registered leader, take the next card once, when the ledger shows the previous card done or released (`flows/next-flow`); with a registered leader, wait for that leader's dispatch.";
 /// REQ-4: the general `/clear` line of the Transition part.
 const CLEAR_LINE: &str = "The leader sends `/clear` to the exact existing window only after the ledger shows the lane's card done or released, and only when nothing is open:";

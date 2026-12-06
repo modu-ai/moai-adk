@@ -35,8 +35,8 @@
       "reference": "../workflows/update.md",
       "requires_binary": true
     },
-    "WORK": {
-      "reference": "../workflows/work.md",
+    "AGENT": {
+      "reference": "../workflows/agent.md",
       "requires_binary": true,
       "entry_word": "agent"
     },

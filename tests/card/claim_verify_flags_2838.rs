@@ -278,17 +278,17 @@ fn a_missing_flag_is_a_usage_error_that_names_it() {
 #[test]
 fn mode_agent_shows_the_flag_form() {
     let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/work.md"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/agent.md"),
     )
     .unwrap();
     for phrase in [
         "`moai card check <card> --generation <g> --path <p>`",
         "with every path the change touches; write only when it answers `allowed: true`",
     ] {
-        assert!(doc.contains(phrase), "work.md must say `{phrase}`");
+        assert!(doc.contains(phrase), "agent.md must say `{phrase}`");
     }
     assert!(
         !doc.contains("moai claim-verify . --issue"),
-        "the Issue claim request is gone from WORK"
+        "the Issue claim request is gone from AGENT"
     );
 }

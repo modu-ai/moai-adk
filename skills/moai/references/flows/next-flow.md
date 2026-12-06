@@ -1,6 +1,6 @@
 # NeXT-Flow
 
-When to read: before you take, run, audit or land a card (card session: `workflows/work.md`).
+When to read: before you take, run, audit or land a card (card session: `workflows/agent.md`).
 
 ## The name
 
@@ -20,7 +20,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - A lane submits two things and nothing else: its head commit and the base its checks ran on, by `moai card submit <card> --generation <g>`. Its note starts `LANE-READY-INTEGRATION <card> head=<40 hex>` and names the base below it. Before checks, run the `format_command` of `moai check affected --list <range>`.
 - At tier 2 the READY note carries one line per new guard test: `guard-mutant: <test> | <code removed or flipped> | exit <n>`, where `<n>` is the non-zero exit code the test gave on a copy without the guarded code, or `guard-mutant: none | <reason>` when the change adds no guard test; the lane runs each mutant once before READY. Below tier 2 none is asked for. `moai bundle check` lists a missing, unreadable or `exit 0` line as a warning.
 - Work cap: one card check at a time machine-wide, one landing check beside it; at `busy` or with a bottleneck card open, take no new card and help check and land.
-- A decision the lane cannot make goes on the card as a blocked note (`workflows/work.md`); with no registered leader the lane takes the next card, and with a registered leader it waits for that leader's dispatch.
+- A decision the lane cannot make goes on the card as a blocked note (`workflows/agent.md`); with no registered leader the lane takes the next card, and with a registered leader it waits for that leader's dispatch.
 - A `LANE-READY-INTEGRATION`, READY, REPAIRED or MERGE-READY note and a `LANE-DONE` line on the screen hand a card back; none of them is done in the ledger, and the READY note is the submission signal, not the ledger state `ready`.
 
 ### Completion message (a lane to the leader)

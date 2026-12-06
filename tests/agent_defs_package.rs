@@ -654,7 +654,7 @@ fn chains_name_real_routes_agents_and_references() {
         }
     }
     for route in [
-        "PLAN", "RUN", "AUDIT", "READ", "PROJECT", "SYNC", "WORK", "LEADER",
+        "PLAN", "RUN", "AUDIT", "READ", "PROJECT", "SYNC", "AGENT", "LEADER",
     ] {
         assert!(covered.contains(&route), "{route} has no chain");
     }
@@ -1346,12 +1346,12 @@ fn change_claims_rules_are_in_the_shipped_agents_and_reference() {
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
-/// SPEC-20261126-change-claims-and-test-guard AC-8 (REQ-12): the work route tells a lane that
+/// SPEC-20261126-change-claims-and-test-guard AC-8 (REQ-12): the AGENT route tells a lane that
 /// a repair's ready note answers each finding with its probe on both heads, and that work the
 /// lane could not do outside its scope is handed over, never put in a commit message.
 #[test]
 fn the_repair_ready_note_names_each_finding_with_its_probe() {
-    let work = std::fs::read_to_string(package().join("workflows/work.md")).unwrap();
+    let work = std::fs::read_to_string(package().join("workflows/agent.md")).unwrap();
     let mut missing: Vec<String> = Vec::new();
     for needle in [
         "each finding it answers",
@@ -1361,7 +1361,7 @@ fn the_repair_ready_note_names_each_finding_with_its_probe() {
         "never in a commit message",
     ] {
         if !work.contains(needle) {
-            missing.push(format!("work.md lacks {needle:?}"));
+            missing.push(format!("agent.md lacks {needle:?}"));
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));

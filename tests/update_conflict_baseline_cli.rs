@@ -28,7 +28,7 @@ use tempfile::TempDir;
 
 const EXE: &str = crate::common::MOAI_BIN;
 /// A file every package carries, edited per generation below.
-const FILE: &str = "workflows/work.md";
+const FILE: &str = "workflows/agent.md";
 /// The HOME state folder of the earlier name and the one of the new name, from the library, so
 /// this file spells neither.
 const EARLIER: &str = ".moai-cli";
@@ -301,12 +301,12 @@ fn ac4_an_applied_host_names_the_files_that_stayed_in_conflict() {
     let mut v = fixture("applied");
     assert_eq!(v["result"]["hosts"][0]["status"], json!("applied"));
     let files = v["result"]["hosts"][0]["files"].as_array_mut().unwrap();
-    files.push(conflict_file("workflows/work.md"));
+    files.push(conflict_file("workflows/agent.md"));
     files.push(conflict_file("references/flows/next-flow.md"));
 
     for lang in [Lang::En, Lang::Ko] {
         let out = screen(&v, Asked::Yes, &view(lang));
-        assert!(out.contains("workflows/work.md"), "{lang:?}: {out}");
+        assert!(out.contains("workflows/agent.md"), "{lang:?}: {out}");
         assert!(
             out.contains("references/flows/next-flow.md"),
             "{lang:?}: {out}"
@@ -320,7 +320,7 @@ fn ac4_an_applied_host_names_the_files_that_stayed_in_conflict() {
     }
 
     let clean = screen(&fixture("applied"), Asked::Yes, &view(Lang::En));
-    assert!(!clean.contains("workflows/work.md"), "{clean}");
+    assert!(!clean.contains("workflows/agent.md"), "{clean}");
     assert!(!clean.contains("conflict"), "no conflict, no line: {clean}");
 }
 
