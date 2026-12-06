@@ -153,7 +153,9 @@ fn builders_delete_nothing_and_leave_the_cleanup_to_the_card_end() {
             .unwrap_or_else(|| panic!("{flow}: no cleanup rule"));
         assert!(
             rule.contains("deletes nothing in `target/`")
-                && rule.contains("`worktree-gc` trims it after the card has landed or been given back"),
+                && rule.contains(
+                    "`worktree-gc` trims it after the card has landed or been given back"
+                ),
             "{flow}: {rule}"
         );
         assert!(
