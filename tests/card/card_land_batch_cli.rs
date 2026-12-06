@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_AUD: &str = "cccccccc-0000-4000-8000-00000000000c";
-const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
+pub(crate) const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
 const WORKTREE_KEY: &str = "0123456789ab";
 /// The SPEC every fixture card names; the join commits are named for it.
 const SPEC: &str = "SPEC-20261124-fixture";
@@ -27,9 +27,9 @@ const PROFILE: &[u8] = b"{\"schema_version\": 1, \"project_id\": \"demo\", \"pur
 
 /// A script that logs the range it was given and fails (exit 3) where the checkout holds
 /// `notes/poison.md`.
-const CHECK: &str = "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n";
+pub(crate) const CHECK: &str ="#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n";
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let mut all = vec![
         "-c",
         "user.name=fixture",
@@ -112,7 +112,7 @@ fn git_executable() -> PathBuf {
         .expect("a git on PATH")
 }
 
-fn envelope(out: &Output) -> Value {
+pub(crate) fn envelope(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
             "stdout is not JSON ({e}): {} {}",
@@ -122,7 +122,7 @@ fn envelope(out: &Output) -> Value {
     })
 }
 
-fn result(out: &Output) -> Value {
+pub(crate) fn result(out: &Output) -> Value {
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -151,21 +151,21 @@ fn filled(text: &str) -> String {
     out
 }
 
-struct World {
-    home: TempHome,
-    project: PathBuf,
+pub(crate) struct World {
+    pub(crate) home: TempHome,
+    pub(crate) project: PathBuf,
     p: String,
     git_bin: PathBuf,
-    scripts: tempfile::TempDir,
+    pub(crate) scripts: tempfile::TempDir,
     c0: String,
     profile: std::cell::RefCell<Vec<u8>>,
     /// Environment every `moai` child of the world gets besides its clean one.
-    extra_env: std::cell::RefCell<Vec<(&'static str, std::ffi::OsString)>>,
+    pub(crate) extra_env: std::cell::RefCell<Vec<(&'static str, std::ffi::OsString)>>,
 }
 
 impl World {
     /// A world whose leader session `S_LEAD` is registered, as `/moai leader` registers it.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let w = World::bare(None, PROFILE);
         w.register_leader(S_LEAD, true);
         w
@@ -330,7 +330,7 @@ impl World {
             .unwrap_or_else(|| dir.join("leader.json"))
     }
 
-    fn script(&self, name: &str, text: &str) -> PathBuf {
+    pub(crate) fn script(&self, name: &str, text: &str) -> PathBuf {
         let path = self.scripts.path().join(name);
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -342,7 +342,7 @@ impl World {
     }
 
     /// The ranges the check program was given, one per run, in order.
-    fn ranges(&self) -> Vec<String> {
+    pub(crate) fn ranges(&self) -> Vec<String> {
         fs::read_to_string(self.log())
             .unwrap_or_default()
             .lines()
@@ -356,6 +356,18 @@ impl World {
 
     /// `run`, with the check program that the test seam `MOAI_TEST_LAND_BATCH_CHECK` names.
     fn run_with(&self, session: Option<&str>, args: &[&str], check: Option<&Path>) -> Output {
+        self.run_to(session, args, check, None)
+    }
+
+    /// [`World::run_with`] with standard error written to `stderr` as the command goes, so that a
+    /// script the command starts can read what the command has written so far.
+    pub(crate) fn run_to(
+        &self,
+        session: Option<&str>,
+        args: &[&str],
+        check: Option<&Path>,
+        stderr: Option<&Path>,
+    ) -> Output {
         let mut cmd: Command = self.home.command(args);
         cmd.env("MOAI_GIT_BIN", &self.git_bin);
         cmd.env("BATCH_LOG", self.log());
@@ -368,15 +380,34 @@ impl World {
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
         }
+        if let Some(file) = stderr {
+            cmd.stderr(Stdio::from(fs::File::create(file).unwrap()));
+        }
         cmd.stdin(Stdio::null());
         cmd.output().expect("run moai")
     }
 
-    fn card(&self, session: Option<&str>, args: &[&str]) -> Output {
+    pub(crate) fn card(&self, session: Option<&str>, args: &[&str]) -> Output {
         self.card_with(session, args, None)
     }
 
-    fn card_with(&self, session: Option<&str>, args: &[&str], check: Option<&Path>) -> Output {
+    pub(crate) fn card_with(
+        &self,
+        session: Option<&str>,
+        args: &[&str],
+        check: Option<&Path>,
+    ) -> Output {
+        self.card_to(session, args, check, None)
+    }
+
+    /// [`World::card_with`] with standard error written to `stderr` as the command goes.
+    pub(crate) fn card_to(
+        &self,
+        session: Option<&str>,
+        args: &[&str],
+        check: Option<&Path>,
+        stderr: Option<&Path>,
+    ) -> Output {
         // The state folder is the new folder now (SPEC-20261205-plain-state-dir); the scene's live
         // profile sits under the new name and the helper seed under it is overwritten.
         let cfg = self.project.join(moai_cli::project_state!("project.yaml"));
@@ -385,16 +416,16 @@ impl World {
         let mut all = vec!["card"];
         all.extend_from_slice(args);
         all.extend_from_slice(&["--project", &self.p]);
-        self.run_with(session, &all, check)
+        self.run_to(session, &all, check, stderr)
     }
 
     /// A card with its own scope, taken by the lane and sent to review; returns its name.
-    fn review_card(&self, scope: &str) -> String {
+    pub(crate) fn review_card(&self, scope: &str) -> String {
         self.review_card_linked(scope, Some(SPEC))
     }
 
     /// [`World::review_card`] with the SPEC the card names, or none.
-    fn review_card_linked(&self, scope: &str, spec: Option<&str>) -> String {
+    pub(crate) fn review_card_linked(&self, scope: &str, spec: Option<&str>) -> String {
         let added = result(&self.card(
             None,
             &[
@@ -441,7 +472,7 @@ impl World {
     }
 
     /// A lane head on the base commit that adds `path`.
-    fn lane(&self, path: &str, content: &str) -> String {
+    pub(crate) fn lane(&self, path: &str, content: &str) -> String {
         put_on(
             &self.project,
             &self.c0,
@@ -452,13 +483,13 @@ impl World {
     }
 
     /// A PASS of `head` by the independent reviewer, written as `card verdict` writes it.
-    fn pass(&self, card: &str, head: &str) {
+    pub(crate) fn pass(&self, card: &str, head: &str) {
         self.verdict_row(card, &self.verdict(head, "pass", 0));
     }
 
     /// The payload of a verdict of the independent reviewer on `head` that states `tier`, with a
     /// check receipt of that head (a landing of tier 1 or more asks for one).
-    fn verdict(&self, head: &str, verdict: &str, tier: u8) -> Value {
+    pub(crate) fn verdict(&self, head: &str, verdict: &str, tier: u8) -> Value {
         json!({
             "head": head, "base": self.c0, "verdict": verdict, "tier": tier,
             "evidence": "the fixture's evidence",
@@ -468,7 +499,7 @@ impl World {
     }
 
     /// One `card.verdict` row of `card` with `payload`, readable or not.
-    fn verdict_row(&self, card: &str, payload: &Value) {
+    pub(crate) fn verdict_row(&self, card: &str, payload: &Value) {
         let conn =
             Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
         let rows: i64 = conn
@@ -501,11 +532,11 @@ impl World {
         self.card_with(session, &args, Some(check))
     }
 
-    fn integ(&self) -> String {
+    pub(crate) fn integ(&self) -> String {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
     }
 
-    fn state(&self, card: &str) -> String {
+    pub(crate) fn state(&self, card: &str) -> String {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         l.conn()
             .query_row(
@@ -543,7 +574,7 @@ fn pairs(v: &[(String, String)]) -> Vec<(&str, &str)> {
     v.iter().map(|(c, h)| (c.as_str(), h.as_str())).collect()
 }
 
-fn names(v: &Value) -> Vec<String> {
+pub(crate) fn names(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap()
         .iter()
