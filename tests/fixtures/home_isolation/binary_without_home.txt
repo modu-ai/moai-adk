@@ -12,7 +12,6 @@ tests/atlas_tag_cli.rs
 tests/atlas_three_arm.rs
 tests/banner_golden.rs
 tests/boundary_repro.rs
-tests/card/claim_verify_cli.rs
 tests/card/close_check_cli.rs
 tests/card/close_step_2903.rs
 tests/card/decision_append_cli.rs
