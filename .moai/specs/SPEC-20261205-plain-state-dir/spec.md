@@ -88,3 +88,21 @@ approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13107(2
 - Q2: 옮기는 도중에 실패하면 데이터가 사라지나요? → A: 사라지지 않아요. 옮긴 항목을 되돌리고 답이 두 폴더와 계속 방법을 알려 줘요(REQ-6).
 - Q3: 언제 옮기나요? → A: 직접 실행하는 쓰기 command에서만 해요(노트 13072).
 - Q4: `CLAUDE.md`의 "earlier `.moai-cli/` … read only where they exist" 문장은요? → A: 결정과 어긋나는 부분은 바뀐 문장을 사용자에게 보여 주고 승인을 받아요(카드 본문 할일 5).
+
+## Result
+
+각 줄은 해당 기준의 verify 명령과 같은 대상을 개별로 돌린 결과예요(로그는 target/c753/ 의 tests4.log, green3.log, crit2.log). 머지한 최신 NeXT에서 도는 넓은 묶음 결과는 READY 노트에 따로 인용해요.
+
+- AC-1: met — path_root_direct_sites 와 state_folder_literal_scan 이 통과했어요(70개 중 70 통과, crit2.log). 표기 스캔의 허용 표는 이름을 일부러 쓰는 예전 구조 픽스처 파일만 올렸어요.
+- AC-2: met — worktree_place_cli 가 통과했어요(green3.log). 새 이름 상수 WORKTREES_DIR 은 lib 단위 테스트가 고정하고, 예전 워크트리 제외는 baseline_git_env 의 the_earlier_lane_worktrees_stay_excluded 가 고정해요.
+- AC-3: met — home_retire_cli, apply_recover_home, home_write_scan 이 통과했어요(tests4.log). HOME_STATE_DIR 상수와 해석기의 예전 홈 폴더 읽기는 없어졌고, 보호 판단은 EARLIER_HOME_STATE 로 base 그대로예요.
+- AC-4: met — update_moves_the_earlier_folder_only_after_a_confirmed_apply 가 미리보기에서 그대로이고 확인된 적용 뒤 .moai 로 옮겨지는 것을 실제 바이너리로 관찰했고, a_read_command_leaves_the_earlier_folder_alone 이 읽기 command 에서 그대로인 것을 관찰했어요. 적용 조건을 지운 가드 뮤턴트가 첫 테스트를 죽였어요(exit 100).
+- AC-5: met — a_name_on_both_sides_stops_the_move_and_restores_the_earlier_folder, a_link_inside_moai_stops_the_move, an_unreadable_folder_midway_moves_everything_back 가 통과했어요. 되돌리기와 겹침 중단을 지운 가드 뮤턴트가 각각 죽었어요(exit 100).
+- AC-6: met — lib state_dir_tests::a_folder_that_gained_a_file_is_not_removed 와 통합 테스트 the_emptied_earlier_folder_is_removed_once_after_the_move(path_root_direct_sites)가 통과했어요. remove_dir 을 remove_dir_all 로 바꾼 가드 뮤턴트가 죽었어요(exit 100).
+- AC-7: met — a_go_owned_moai_is_never_written, a_linked_moai_is_never_followed, an_earlier_folder_with_go_markers_stays, an_earlier_folder_with_worktrees_stays, a_leftover_beside_our_own_moai_is_left_alone 가 통과했어요. 분류·Go 표식·워크트리 확인을 지운 가드 뮤턴트가 각각 죽었어요(exit 100).
+- AC-8: met — path_root_default 와 lib clone_root 가 통과했어요(green3.log, tests4.log). 클론 해석기는 네 갈래예요.
+- AC-9: met, 범위 주의 — verify 명령(path_root_direct_sites)은 탐지 건너뛰기(detect_skips_the_state_folder_of_either_name)와 표기 스캔을 덮어요. 상태줄 우선순위(lib statusline::state), 예전 reports(optimize_plan_cli a_migrated_project_keeps_the_reports_of_both_roots), 예전 워크트리 제외(baseline_git_env), 남은 폴더 안내(lib project_update::leftovers)는 각자의 테스트가 덮고 모두 통과했어요.
+
+승인 뒤 바뀐 점: ① HOME 을 프로젝트로 준 command 는 아무것도 옮기지 않아요(a_home_given_as_the_project_is_never_moved, 가드 뮤턴트 exit 100). ② 노트 13089 의 guide.rs·.moai/worktrees 항목은 하지 않았어요(제품 코드가 이미 예전 이름을 보고, 워크트리를 만드는 곳이 없어요). ③ 카드 기준 1 은 개정 3 문구의 기준 3 으로 바꿨어요(노트 13132).
+
+남은 것과 빈틈: `update` 가 적용할 것이 없을 때(미리보기만 나올 때)는 옮기지 않아요(확인된 적용에서만). 이 저장소의 .moai-cli 는 워크트리가 있어 옮겨지지 않아요(REQ-8).
