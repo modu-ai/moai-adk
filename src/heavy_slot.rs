@@ -1413,6 +1413,12 @@ mod sys {
         Ok(None)
     }
 
+    /// [`take_one`] for the unit tests of `share_tests`, which cannot name the private `Open`.
+    #[cfg(test)]
+    pub(super) fn take_one_for_test(folder: &Path, slots: &[usize]) -> Option<(usize, File)> {
+        take_one(folder, slots).ok().flatten()
+    }
+
     /// The slots of `0..max` nobody holds now, lowest first: a slot file that does not exist yet
     /// counts as free. Reads only (a shared try-lock that is let go at once).
     fn free_slots(folder: &Path, max: usize) -> std::result::Result<Vec<usize>, Open> {
@@ -3241,5 +3247,116 @@ intr 12345
         assert_eq!(limit(&f), 0);
         // A file without the key keeps the default.
         assert_eq!(limit(&LimitsFile::default()), 0);
+    }
+}
+
+/// SPEC-20261206-slot-share AC-1 and AC-2: the caller's `--max` follows the machine value of
+/// `limits.json`, and a slot is taken from the highest number of the caller's range down, so a
+/// caller with a narrow range keeps its low slots beside a wide caller.
+#[cfg(all(test, unix))]
+mod share_tests {
+    use super::sys::{my_slots, take_one_for_test};
+    use super::{effective, LimitsFile, DEFAULT_MAX, LIMITS_FILE};
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn file_with_max(max: usize) -> LimitsFile {
+        LimitsFile {
+            max: Some(max),
+            ..LimitsFile::default()
+        }
+    }
+
+    #[test]
+    fn share_ac1_a_max_above_the_machine_value_is_cut_to_it_with_one_note() {
+        let (max, _, notes) = effective(Some(&file_with_max(3)), Some(4), None, None, None);
+        assert_eq!(max, 3);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("--max 4"), "{notes:?}");
+        assert!(
+            notes[0].contains(&format!("looser than {LIMITS_FILE} (3)")),
+            "{notes:?}"
+        );
+        // A value at or below the machine value is kept and says nothing.
+        let (max, _, notes) = effective(Some(&file_with_max(3)), Some(2), None, None, None);
+        assert_eq!((max, notes.len()), (2, 0), "{notes:?}");
+    }
+
+    #[test]
+    fn share_ac1_no_max_uses_the_machine_value_and_says_nothing() {
+        let (max, _, notes) = effective(Some(&file_with_max(3)), None, None, None, None);
+        assert_eq!((max, notes.len()), (3, 0), "{notes:?}");
+        // Without a limits file the machine value is the default.
+        let (max, _, notes) = effective(None, None, None, None, None);
+        assert_eq!((max, notes.len()), (DEFAULT_MAX, 0), "{notes:?}");
+    }
+
+    /// `check fast` asks for no slot count of its own: its options carry no `--max`, so the
+    /// machine value applies and no "looser than" note is written.
+    #[test]
+    fn share_ac1_the_default_options_of_check_fast_ask_for_no_max() {
+        let max = crate::check_fast::Options::default().max;
+        assert_eq!(format!("{max:?}"), "None");
+    }
+
+    #[test]
+    fn share_ac2_a_slot_is_taken_from_the_highest_offered_number_down() {
+        let d = tempfile::tempdir().unwrap();
+        let wide = [0, 1, 2];
+        let first = take_one_for_test(d.path(), &wide).unwrap();
+        let second = take_one_for_test(d.path(), &wide).unwrap();
+        let third = take_one_for_test(d.path(), &wide).unwrap();
+        assert_eq!((first.0, second.0, third.0), (2, 1, 0));
+        assert!(take_one_for_test(d.path(), &wide).is_none());
+        // The slots freed go back in the same order: a released slot is the next one taken.
+        drop(second);
+        assert_eq!(take_one_for_test(d.path(), &wide).unwrap().0, 1);
+    }
+
+    #[test]
+    fn share_ac2_a_narrow_range_keeps_its_slot_while_a_wide_caller_holds_one() {
+        let d = tempfile::tempdir().unwrap();
+        let wide = take_one_for_test(d.path(), &[0, 1, 2]).unwrap();
+        assert_eq!(wide.0, 2, "the wide caller took the highest slot");
+        let narrow = take_one_for_test(d.path(), &[0]).unwrap();
+        assert_eq!(narrow.0, 0, "the narrow caller's own slot was free");
+        // Once the narrow range is full it has nothing, as before.
+        assert!(take_one_for_test(d.path(), &[0]).is_none());
+    }
+
+    #[test]
+    fn share_ac2_an_earlier_waiter_is_given_the_highest_slot_it_can_use() {
+        let me = "00000000000000000005-9-3";
+        let (wide, mid, narrow, no_max) = (
+            "00000000000000000001-7-3",
+            "00000000000000000001-7-2",
+            "00000000000000000001-7-1",
+            "00000000000000000001-7",
+        );
+        // A waiter as wide as the caller takes the highest slot, so the caller keeps the rest.
+        assert_eq!(my_slots(vec![0, 1, 2], &names(&[wide, me]), me), vec![0, 1]);
+        // A waiter with `--max 2` cannot use slot 2: it takes slot 1.
+        assert_eq!(my_slots(vec![0, 1, 2], &names(&[mid, me]), me), vec![0, 2]);
+        // A waiter with `--max 1` can use slot 0 only.
+        assert_eq!(
+            my_slots(vec![0, 1, 2], &names(&[narrow, me]), me),
+            vec![1, 2]
+        );
+        // A name with no max can use any slot: the highest.
+        assert_eq!(
+            my_slots(vec![0, 1, 2], &names(&[no_max, me]), me),
+            vec![0, 1]
+        );
+        // With slot 2 not free, the same waiter takes the highest that is.
+        assert_eq!(my_slots(vec![0, 1], &names(&[wide, me]), me), vec![0]);
+        assert_eq!(my_slots(vec![0, 2], &names(&[wide, me]), me), vec![0]);
+        // Two earlier wide waiters take the two highest slots in their arrival order.
+        let second = "00000000000000000002-8-3";
+        assert_eq!(
+            my_slots(vec![0, 1, 2], &names(&[wide, second, me]), me),
+            vec![0]
+        );
     }
 }
