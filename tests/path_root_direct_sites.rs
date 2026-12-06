@@ -372,3 +372,122 @@ fn the_emptied_earlier_folder_is_removed_once_after_the_move() {
         "the data lives in .moai"
     );
 }
+
+/// Both state files the earlier folder started with are where they were.
+fn assert_earlier_untouched(repo: &Path) {
+    assert_eq!(
+        fs::read_to_string(repo.join(".moai-cli/project.yaml")).expect("project.yaml stays"),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join(".moai-cli/cards/one.md")).expect("card stays"),
+        "# c1\n"
+    );
+}
+
+/// A `.moai` that is the Go generation's is never written: nothing moves, and the command goes on
+/// with the earlier folder the resolver already reads.
+#[test]
+fn a_go_owned_moai_is_never_written() {
+    let (_dir, repo) = earlier_project();
+    fs::create_dir_all(repo.join(".moai")).unwrap();
+    fs::write(repo.join(".moai/manifest.json"), "{}\n").unwrap();
+    moai_cli::ensure_project_state(&repo).expect("a Go folder is left alone, not an error");
+    assert_earlier_untouched(&repo);
+    let names: Vec<_> = fs::read_dir(repo.join(".moai"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["manifest.json"], "nothing entered the Go folder");
+}
+
+/// A linked `.moai` is never followed: the folder it points at stays empty.
+#[test]
+fn a_linked_moai_is_never_followed() {
+    let (dir, repo) = earlier_project();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join(".moai")).unwrap();
+    moai_cli::ensure_project_state(&repo).expect("a link is left alone, not an error");
+    assert_earlier_untouched(&repo);
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "nothing left the project"
+    );
+}
+
+/// An earlier folder that holds Go marker shapes would turn `.moai` into a Go folder: it stays.
+#[test]
+fn an_earlier_folder_with_go_markers_stays() {
+    let (_dir, repo) = earlier_project();
+    fs::create_dir_all(repo.join(".moai-cli/config")).unwrap();
+    fs::write(repo.join(".moai-cli/config/config.yaml"), "a: 1\n").unwrap();
+    moai_cli::ensure_project_state(&repo).expect("left alone, not an error");
+    assert_earlier_untouched(&repo);
+    assert!(!repo.join(".moai").exists(), "nothing was made");
+}
+
+/// REQ-6: a link where the new side should hold a folder is a clash, not a way in.
+#[test]
+fn a_link_inside_moai_stops_the_move() {
+    let (dir, repo) = earlier_project();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::create_dir(repo.join(".moai")).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join(".moai/cards")).unwrap();
+    let error = moai_cli::ensure_project_state(&repo).expect_err("the link stops the move");
+    assert!(error.contains(".moai-cli"), "{error}");
+    assert_earlier_untouched(&repo);
+    assert!(!repo.join(".moai/project.yaml").exists(), "moved back");
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "nothing left the project"
+    );
+}
+
+/// REQ-6: any failed step, reading a folder included, puts the moved entries back.
+#[test]
+fn an_unreadable_folder_midway_moves_everything_back() {
+    let (_dir, repo) = earlier_project();
+    let locked = repo.join(".moai-cli/locked");
+    fs::create_dir(&locked).unwrap();
+    fs::create_dir_all(repo.join(".moai/locked")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = moai_cli::ensure_project_state(&repo);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = result.expect_err("the unreadable folder stops the move");
+    assert!(error.contains(".moai-cli"), "{error}");
+    assert_earlier_untouched(&repo);
+    assert!(!repo.join(".moai/project.yaml").exists(), "moved back");
+}
+
+/// A `.moai` this generation already owns is what every reader reads: the earlier folder is a
+/// leftover, so its entries are never merged into the live state.
+#[test]
+fn a_leftover_beside_our_own_moai_is_left_alone() {
+    let (_dir, repo) = earlier_project();
+    fs::create_dir(repo.join(".moai")).unwrap();
+    fs::write(
+        repo.join(".moai/moai.json"),
+        "{\"schema_version\":1,\"generation\":\"moai\"}\n",
+    )
+    .unwrap();
+    moai_cli::ensure_project_state(&repo).expect("a leftover is not an error");
+    assert_earlier_untouched(&repo);
+    assert!(!repo.join(".moai/cards").exists(), "nothing was merged");
+}
+
+/// Renaming a linked worktree breaks its git registration: while the earlier folder holds
+/// worktrees nothing moves, and the command goes on with the earlier folder.
+#[test]
+fn an_earlier_folder_with_worktrees_stays() {
+    let (_dir, repo) = earlier_project();
+    fs::create_dir_all(repo.join(".moai-cli/worktrees/lane-1")).unwrap();
+    fs::write(repo.join(".moai-cli/worktrees/lane-1/.git"), "gitdir: x\n").unwrap();
+    moai_cli::ensure_project_state(&repo).expect("left alone, not an error");
+    assert_earlier_untouched(&repo);
+    assert!(repo.join(".moai-cli/worktrees/lane-1/.git").is_file());
+    assert!(!repo.join(".moai").exists(), "nothing was made");
+}
