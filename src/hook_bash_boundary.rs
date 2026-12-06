@@ -4242,6 +4242,234 @@ fn hook_checks(name: &str, p: &Parsed, rest: &[Word]) -> Verdict {
     Ok(())
 }
 
+// ------------------------------------------------------------ bare heavy runs
+
+/// The cargo subcommands that belong in a heavy-run slot (SPEC-20261206-load-control, REQ-9).
+const HEAVY_CARGO: &[&str] = &["test", "nextest", "clippy", "build"];
+
+/// Whether the command line certainly starts `cargo test`, `nextest`, `clippy` or `build` outside
+/// `moai heavy-slot-acquire` (SPEC-20261206-load-control, REQ-9 and REQ-10). An entry of its own,
+/// beside the boundary judgment: it shares the lexer and the wrapper peeling and none of the
+/// checks, and `cargo` is no trigger word of [`needs_walk`]. `false` when the line holds no such
+/// run and also when it cannot be read with certainty, so the caller neither denies nor records
+/// what it does not know. Only `moai heavy-slot-acquire` marks a command as inside a slot. Reads
+/// the text only; scripts, Makefiles and the output of a substitution are not followed.
+pub fn bare_heavy_run(command: &str) -> bool {
+    command.len() <= MAX_BYTES && may_name_cargo(command) && heavy_in(command, 0) == Some(true)
+}
+
+/// The cheap exit: whether `cargo` stands in the text once quotes, backslashes and line
+/// continuations are taken out, as [`needs_walk`] prepares its scan, so a word split by quoting
+/// is still seen and a line with no such word is never lexed.
+fn may_name_cargo(command: &str) -> bool {
+    let flat: String = command
+        .replace("\\\n", "")
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    flat.contains("cargo")
+}
+
+/// Whether a command of `src` starts a bare heavy run; `None` when the text cannot be read with
+/// certainty: a line the lexer cannot split, unbalanced parentheses, a function definition, a
+/// `case`, a `function` or a `coproc`, a nesting deeper than [`MAX_DEPTH`], or a shell string that
+/// is itself unreadable. A single command whose command word or options are computed is not read
+/// and does not make the rest of the line unreadable.
+fn heavy_in(src: &str, depth: usize) -> Option<bool> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let script = lex(src);
+    if script.unsupported || !parens_balanced(&script.items) {
+        return None;
+    }
+    let mut found = false;
+    let mut just_opened = false;
+    for item in &script.items {
+        let cmd = match item {
+            Item::Open => {
+                just_opened = true;
+                continue;
+            }
+            // `name () { … }` defines a function: its body does not run here.
+            Item::Close if just_opened => return None,
+            Item::Close => continue,
+            Item::Cmd(cmd) => cmd,
+        };
+        just_opened = false;
+        let subs = cmd.words.iter().chain(&cmd.herestr).chain(&cmd.redirs);
+        for sub in subs.flat_map(|w| &w.subs) {
+            found |= heavy_in(sub, depth + 1)?;
+        }
+        found |= heavy_command(&cmd.words, depth)?;
+    }
+    Some(found)
+}
+
+/// One simple command: assignments, reserved words and wrapper programs are passed over until the
+/// program that runs. `Some(false)` when that program is not cargo or is not read; `None` as in
+/// [`heavy_in`].
+fn heavy_command(mut words: &[Word], depth: usize) -> Option<bool> {
+    loop {
+        while let Some(first) = words.first() {
+            let bare = !first.dynamic && first.chars.iter().all(|&(_, b)| b);
+            if split_assign(first).is_some()
+                || (bare && RESERVED_BEFORE_COMMAND.contains(&first.text().as_str()))
+            {
+                words = &words[1..];
+            } else {
+                break;
+            }
+        }
+        let Some((first, args)) = words.split_first() else {
+            return Some(false);
+        };
+        if command_word_unreadable(first) {
+            return Some(false);
+        }
+        let text = first.text();
+        let name = basename(&text);
+        match name {
+            "case" | "function" | "coproc" => return None,
+            "cargo" => return Some(starts_heavy_cargo(args)),
+            "env" => match env_command(args) {
+                Some(at) => {
+                    words = &args[at..];
+                    continue;
+                }
+                None => return Some(false),
+            },
+            // A line lease runs its command outside any slot; every other `moai` call, the
+            // `heavy-slot-acquire` one among them, puts nothing here outside a slot.
+            "moai" | "moai-cli" => match leased_command(args) {
+                Some(at) => {
+                    words = &args[at..];
+                    continue;
+                }
+                None => return Some(false),
+            },
+            _ => {}
+        }
+        if SHELLS.contains(&name) {
+            return match shell_command_string(args) {
+                Some(script) => heavy_in(&script, depth + 1),
+                None => Some(false),
+            };
+        }
+        let Some(spec) = wrap_spec(name) else {
+            return Some(false);
+        };
+        match peel(&spec, args) {
+            Ok(at) => words = &args[at..],
+            Err(_) => return Some(false),
+        }
+    }
+}
+
+/// Whether the words after `cargo` start a heavy subcommand. The toolchain word (`+nightly`) and
+/// cargo's own leading options are passed over; an option the list lacks, or a computed word,
+/// leaves the call unread. `--help` and `--version` after the subcommand only print text.
+fn starts_heavy_cargo(args: &[Word]) -> bool {
+    let mut at = 0;
+    while let Some(w) = args.get(at) {
+        at += 1;
+        if command_word_unreadable(w) {
+            return false;
+        }
+        let text = w.text();
+        if at == 1 && text.starts_with('+') {
+            continue;
+        }
+        match text.as_str() {
+            "--color" | "--config" | "-C" | "-Z" => at += 1,
+            "-v" | "-vv" | "--verbose" | "-q" | "--quiet" | "--locked" | "--offline"
+            | "--frozen" => {}
+            o if o.starts_with("--color=") || o.starts_with("--config=") => {}
+            o if o.len() > 2 && (o.starts_with("-C") || o.starts_with("-Z")) => {}
+            // `--version`, `--list`, `--help` and every option outside this list.
+            o if o.starts_with('-') => return false,
+            sub => {
+                let prints_text = args[at..]
+                    .iter()
+                    .map(Word::text)
+                    .take_while(|t| t != "--")
+                    .any(|t| matches!(t.as_str(), "--help" | "-h" | "--version" | "-V"));
+                return HEAVY_CARGO.contains(&sub) && !prints_text;
+            }
+        }
+    }
+    false
+}
+
+/// Where the command of `env` starts: assignments and the options that take no part in naming it
+/// are passed over. `None` for a computed word or an option the list lacks (`-S` splits a string
+/// into a command).
+fn env_command(args: &[Word]) -> Option<usize> {
+    let mut at = 0;
+    while let Some(w) = args.get(at) {
+        if split_assign(w).is_some() {
+            at += 1;
+            continue;
+        }
+        if w.dynamic {
+            return None;
+        }
+        match w.text().as_str() {
+            "-i" | "-0" | "-v" | "--ignore-environment" | "--null" | "--" => at += 1,
+            "-u" | "-C" | "--unset" | "--chdir" => at += 2,
+            t if t.starts_with("--unset=") || t.starts_with("--chdir=") => at += 1,
+            t if t.starts_with('-') && t.len() > 1 => return None,
+            _ => break,
+        }
+    }
+    Some(at.min(args.len()))
+}
+
+/// Where the command of `moai card line-lease … -- COMMAND` starts, `None` for any other `moai`
+/// call. Only the words before the first literal `--` are moai's own.
+fn leased_command(args: &[Word]) -> Option<usize> {
+    let dashes = args.iter().position(|w| !w.dynamic && w.text() == "--")?;
+    let mut operands = args[..dashes].iter().filter(|w| !w.is_option());
+    let (card, lease) = (operands.next()?, operands.next()?);
+    (card.text() == "card" && lease.text() == "line-lease").then_some(dashes + 1)
+}
+
+/// The `-c` string of a shell start, `None` when there is none or its options cannot be read
+/// (read from the same tables as the boundary's own shell reading).
+fn shell_command_string(args: &[Word]) -> Option<String> {
+    let mut command_string = false;
+    let mut at = 0;
+    while let Some(w) = args.get(at) {
+        at += 1;
+        if w.dynamic {
+            return None;
+        }
+        let text = w.text();
+        if text == "--" {
+            return args
+                .get(at)
+                .filter(|s| command_string && !s.dynamic)
+                .map(Word::text);
+        }
+        if matches!(text.as_str(), "--rcfile" | "--init-file") {
+            at += 1;
+        } else if text.starts_with("--") {
+            if !SHELL_LONG_OPTIONS.contains(&text.as_str()) {
+                return None;
+            }
+        } else if text.starts_with(['-', '+']) {
+            let scan = read_short_options(&text)?;
+            command_string |= scan.command_string;
+            if scan.takes_name {
+                at += 1;
+            }
+        } else {
+            return command_string.then_some(text);
+        }
+    }
+    None
+}
+
 /// D-16: the one rule for a long git option written as a prefix of its name (AC-16).
 #[cfg(test)]
 mod long_option_rule_tests {

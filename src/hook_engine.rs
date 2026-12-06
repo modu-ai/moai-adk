@@ -595,6 +595,17 @@ fn tool_preflight(
             break;
         }
     }
+    // SPEC-20261206-load-control (REQ-9, D-2): judged once, after every refusal above, so a call
+    // they deny or ask about keeps its answer. A denied call is not recorded; an asked one is,
+    // as `observe` does for the merge rule, and only an otherwise allowed call is ever denied.
+    if !matches!(strongest, Verdict::Deny(_)) {
+        if let Some(reason) = bare_heavy_run_deny(input, cwd, config, &mut log) {
+            if strongest == Verdict::Allow {
+                *fixed_reason = Some(reason);
+                strongest = Verdict::Deny(reason.to_string());
+            }
+        }
+    }
     strongest
 }
 
@@ -878,6 +889,46 @@ fn apply_rule_mode(
             Verdict::Allow
         }
         RuleMode::Enforce => Verdict::Ask(reason.to_string()),
+    }
+}
+
+/// The rule id of the bare heavy-run rule in `[hooks.modes]` and in the engine log.
+const BARE_HEAVY_RUN_RULE: &str = "bare_heavy_run";
+
+/// The fixed sentence of the bare heavy-run refusal: the slot command, and nothing of the input.
+const BARE_HEAVY_RUN: &str = "MoAI tool-preflight: cargo test, nextest, clippy and build run in a machine-wide heavy-run slot in a MoAI project. Run it as `moai heavy-slot-acquire --name <name> -- cargo <subcommand> ...`.";
+
+/// The refusal of the bare heavy-run rule (SPEC-20261206-load-control, REQ-9 and REQ-10) when
+/// `[hooks.modes]` says `enforce`, else `None`. Only a Bash line of a MoAI project that certainly
+/// starts `cargo test`, `nextest`, `clippy` or `build` outside `moai heavy-slot-acquire` is
+/// judged, so the mode is read first (`off` returns before the line is read or anything is
+/// written) and a line that cannot be read with certainty ([`crate::hook_bash_boundary::bare_heavy_run`])
+/// is neither refused nor recorded. The project is found as [`bypass_boundary_deny`] finds it. In
+/// `observe` mode, the default, [`apply_rule_mode`] writes the one `would_block` line and the call
+/// goes on; `enforce` is a deny here, where that function would ask.
+fn bare_heavy_run_deny(
+    input: &Value,
+    cwd: &Path,
+    config: &crate::hook_config::HookConfig,
+    log: &mut CallLog,
+) -> Option<&'static str> {
+    use crate::hook_config::RuleMode;
+    if input["tool_name"] != json!("Bash") || config.mode_of(BARE_HEAVY_RUN_RULE) == RuleMode::Off {
+        return None;
+    }
+    let command = input["tool_input"]["command"].as_str()?;
+    if !crate::hook_bash_boundary::bare_heavy_run(command) {
+        return None;
+    }
+    let project_dir = std::env::var_os("CLAUDE_PROJECT_DIR").filter(|v| !v.is_empty());
+    let root = project_dir.as_deref().map_or(cwd, Path::new);
+    if !std::fs::metadata(crate::state_root::path(root, "project.yaml")).is_ok_and(|m| m.is_file())
+    {
+        return None;
+    }
+    match apply_rule_mode(BARE_HEAVY_RUN_RULE, BARE_HEAVY_RUN, input, cwd, config, log) {
+        Verdict::Ask(_) => Some(BARE_HEAVY_RUN),
+        _ => None,
     }
 }
 
