@@ -590,7 +590,8 @@ pub fn failed_tests(log: &str) -> Vec<String> {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub slot_dir: Option<PathBuf>,
-    pub max: u32,
+    /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
+    pub max: Option<u32>,
     pub min_free_gb: u32,
     /// Where each step's log goes (default: `<root>/target/check-fast-<head12>`).
     pub out: Option<PathBuf>,
@@ -603,7 +604,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             slot_dir: None,
-            max: 4,
+            max: None,
             min_free_gb: 50,
             out: None,
             integration_ref: None,
@@ -749,7 +750,7 @@ fn hold_slot(
     };
     let (max, limits, notes) = match crate::heavy_slot::resolve(
         &folder,
-        Some(opts.max as usize),
+        opts.max.map(|m| m as usize),
         Some(u64::from(opts.min_free_gb)),
         None,
         None,

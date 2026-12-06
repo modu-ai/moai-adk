@@ -3333,7 +3333,8 @@ pub struct Times {
 /// How a run holds the one heavy slot of its cargo steps.
 pub struct RunOptions {
     pub slot_dir: Option<std::path::PathBuf>,
-    pub max: u32,
+    /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
+    pub max: Option<u32>,
     pub min_free_gb: u32,
     /// Where each step's log goes (default: `<dir>/target/check-affected-<head12>`).
     pub out: Option<std::path::PathBuf>,
@@ -3560,7 +3561,7 @@ fn hold_slot(
     };
     let (max, limits, notes) = match crate::heavy_slot::resolve(
         &folder,
-        Some(opts.max as usize),
+        opts.max.map(|m| m as usize),
         Some(u64::from(opts.min_free_gb)),
         None,
         None,

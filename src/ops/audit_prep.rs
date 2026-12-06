@@ -42,9 +42,10 @@ pub struct Args {
     /// The heavy slot folder (default: the machine's).
     #[arg(long)]
     slot_dir: Option<PathBuf>,
-    /// The most heavy builds at once.
-    #[arg(long, default_value_t = 4)]
-    max: u32,
+    /// The most heavy builds at once; only a value below the machine's takes effect
+    /// (`limits.json` of the slot folder, 3 without one).
+    #[arg(long)]
+    max: Option<u32>,
     /// The free disk space, in GB, a heavy build needs.
     #[arg(long, default_value_t = 50)]
     min_free_gb: u32,
