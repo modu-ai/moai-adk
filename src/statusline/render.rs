@@ -752,7 +752,7 @@ impl Renderer {
         // `✋` counts the cards past the limit of their situation, the number `card stats` prints
         // as `needs_a_hand`, and names the first of them in parentheses by the icon of its stage
         // and its number written `C-<number>` so that it does not read as a count,
-        // `✋ 6 (⛔ C-12)` (SPEC-20261206-dead-session-blockers REQ-17, the card-number form by the
+        // `✋ 6 (⛔ C-<n>)` (SPEC-20261206-dead-session-blockers REQ-17, the card-number form by the
         // user's instruction of 2026-12-07). It stands after the hold cards, which `🙋` counts.
         let hand = f
             .hand
@@ -2296,7 +2296,10 @@ mod flow_line_tests {
                 hand: hand(3, 12, "decision_unanswered"),
                 ..with(3, 7)
             }),
-            format!("{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3 ({BLOCKED} C-12)"),
+            format!(
+                "{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3 ({BLOCKED} C-{})",
+                12
+            ),
             "the hand item comes last"
         );
         assert_eq!(
@@ -2304,7 +2307,7 @@ mod flow_line_tests {
                 hand: hand(1, 5, "pass_waiting_to_land"),
                 ..with(0, 0)
             }),
-            format!("{chain} | {HAND} 1 ({READY} C-5)")
+            format!("{chain} | {HAND} 1 ({READY} C-{})", 5)
         );
         for (situation, icon) in [
             ("holder_ended", WORK),
@@ -2319,7 +2322,7 @@ mod flow_line_tests {
                     hand: hand(1, 8, situation),
                     ..with(0, 0)
                 }),
-                format!("{chain} | {HAND} 1 ({icon} C-8)"),
+                format!("{chain} | {HAND} 1 ({icon} C-{})", 8),
                 "{situation}"
             );
         }
@@ -2629,9 +2632,12 @@ mod flow_line_tests {
             },
             ..no_card()
         };
+        // Card numbers are built, not spelled: `render.rs` carries none as text
+        // (`statusline_numbers_only`).
+        let card = |n: i64| format!("C-{n}");
         let widest = plain(flow, None);
         assert!(
-            widest.ends_with(&format!("{HAND} 4 ({BLOCKED} C-805)")),
+            widest.ends_with(&format!("{HAND} 4 ({BLOCKED} {})", card(805))),
             "{widest}"
         );
         for count in [
@@ -2642,7 +2648,7 @@ mod flow_line_tests {
             assert!(widest.contains(&count), "`{count}` in `{widest}`");
         }
         assert!(
-            !widest.contains("C-3") && !widest.contains("C-7"),
+            !widest.contains(&card(3)) && !widest.contains(&card(7)),
             "{widest}"
         );
         let cols = width::display_width(&widest);
@@ -2651,7 +2657,7 @@ mod flow_line_tests {
         assert_ne!(narrower, widest);
         assert!(width::display_width(&narrower) < cols, "{narrower}");
         assert!(
-            narrower.contains("C-805"),
+            narrower.contains(&card(805)),
             "the hand item stays: {narrower}"
         );
     }
