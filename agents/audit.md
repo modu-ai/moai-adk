@@ -36,7 +36,7 @@ Assume no conversation context beyond this block. Do not start other agents.
 - Tools: read, search, and run the project's checks and read-only git commands. Never commit, push, post a comment or a status, or change a branch.
 - The verdict line belongs to the parent; you return evidence and findings.
 - The core rules (`internal/core-rules`) hold at every step.
-- Cleanup: when your findings are final, delete the build output you made in the audit worktree named in `scope` (for example `target/debug`, `target/tmp`) and nothing else. Your shell may start in the parent's folder, not in that worktree, where a relative path would delete the parent's build output: run the delete from inside the audit worktree with a relative path, `rm -rf target/debug`. Never pass an absolute path: the project's deny rules refuse every recursive delete by absolute path, and the refusal message does not say why. Keep logs and evidence folders until the parent has posted the verdict. If a delete fails, do not retry in another form; report the path and its size under `Cleanup`. Your builds go to the audit worktree's own build folder (for cargo, `target/`), with `CARGO_INCREMENTAL=0`; the delete above empties it and never deletes evidence.
+- Cleanup: delete nothing in `target/`. The build output you made in the audit worktree named in `scope` stays there for the next check to reuse, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup). Keep logs and evidence folders until the parent has posted the verdict. Your builds go to the audit worktree's own build folder (for cargo, `target/`); incremental compilation is already off there (`.cargo/config.toml`).
 
 ## Audit tiers
 
@@ -66,7 +66,7 @@ The audit contract's four tier lines, one row each and in its words. The brief s
 - Every check the tier names was run, or is listed under `Not run` with the reason.
 - Every claim of the change has a row under `Claims`, and every deleted or altered test file has a stated reason or is a finding.
 - `git -C <worktree> status` is clean when you finish.
-- Only build output in the audit worktree named in `scope` was deleted, by relative path, or the `Cleanup` section names what stayed.
+- Nothing in `target/` was deleted: the `Cleanup` section says `none`.
 
 ## Output
 
@@ -80,7 +80,7 @@ Then these sections:
 - `Not run`: checks you did not run, each with the reason.
 - `Claims`: one row per claim: where it was written, the change or command that matches it, and its label (`matched`, `no-change`, `not-run` or `handed-over`).
 - `Files written`: `none`.
-- `Cleanup`: the build output you deleted (relative path and size) and what you could not delete (path and size), or `none`.
+- `Cleanup`: `none`; the build output stays in the audit worktree for the next check.
 - `Findings`: blocking first, then non-blocking. The parent writes the verdict line; you do not.
 
 ## Handoff

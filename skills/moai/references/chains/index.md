@@ -20,7 +20,7 @@ A chain is the order in which the parent session uses agents for one kind of req
 
 Rules for every chain:
 
-- Every change that modifies the repository has a SPEC, and the order of the stages is the one `internal/sdd` gives: SYNC writes the SPEC Result, documents and `@cc:` comments (agents and tools add and link them automatically) on the same branch, and AUDIT only checks them.
+- Only a tier 2 change (deleting, permissions, gates, HOME, or a path of the audit floor list) needs a SPEC; a tier 0 or 1 card's body and criteria are its design (`workflows/plan.md`, "Card branches"). The order of the stages is the one `internal/sdd` gives: SYNC writes the SPEC Result, documents and `@cc:` comments (agents and tools add and link them automatically) on the same branch, and AUDIT only checks them.
 - The agent that implemented a change never audits it. `moai-audit` runs in a separate context on the exact head, and the agent never writes the verdict; who records it is the audit contract's rule (`references/audit.md`, "Who records the verdict").
 - A bug fix starts with a test that fails for the reported reason (`moai-impl` reads `internal/test-design`).
 - A flaky test is classified from evidence only (the same head, the same job, the failing and the passing run) and recorded once per test until a change repairs it; a rerun that turns green is not a fix (`internal/check-rules`).

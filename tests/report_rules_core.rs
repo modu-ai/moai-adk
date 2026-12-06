@@ -19,7 +19,7 @@ fn repo(rel: &str) -> String {
 const COMPLETION: &str = "Report completion only after verifying the actual changes and confirming an independent AUDIT result. A command acknowledgement or the existence of a file is not success. A local report file is saved under `~/.moai/reports/<project>/` in the user-level MoAI home, never under the repository.";
 
 /// The report-number rule, word for word as the skill entry carried it.
-const NUMBERS: &str = "Take every number and state in a report from a command run for that report, and name the command next to it. An empty output is not zero: say whether the command prints nothing for \"none\" or also on a failure, and count a paged list only after reading every page. After a write, read the written thing back and report what the read shows, not what was sent. Write a time only from a clock read in the same step (`date -u`).";
+const NUMBERS: &str = "Take every number and state in a report from a command run for that report, and name the command next to it. An empty output is not zero: say whether the command prints nothing for \"none\" or also on a failure, and count a paged list only after reading every page. After a write, read the written thing back and report what the read shows, not what was sent. Write a time only from a clock read in the same step, in local time with the zone (`date +'%Y-%m-%d %H:%M %Z'`).";
 
 #[test]
 fn the_core_rules_carry_the_moved_report_rules() {

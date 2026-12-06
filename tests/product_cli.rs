@@ -2732,7 +2732,7 @@ mod skill_package {
             "Take every number and state in a report from a command run for that report, and name the command next to it.",
             "An empty output is not zero: say whether the command prints nothing for \"none\" or also on a failure, and count a paged list only after reading every page.",
             "After a write, read the written thing back and report what the read shows, not what was sent.",
-            "Write a time only from a clock read in the same step (`date -u`).",
+            "Write a time only from a clock read in the same step, in local time with the zone (`date +'%Y-%m-%d %H:%M %Z'`).",
         ] {
             assert!(core.contains(line), "core-rules.md lacks: {line}");
         }

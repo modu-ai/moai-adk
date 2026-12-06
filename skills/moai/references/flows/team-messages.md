@@ -16,7 +16,7 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 | Repair request | leader | author agent | `REPAIR <card> fail head=<audited head>`; the findings are a note on the card |
 | Landing notice | leader | agents concerned | `LANDED <card> landed head=<landed head>` after `moai card land` answered |
 | Completion | agent | leader | `LANE-DONE <card> <state> head=<its head> (<name>)` where the state is READY, REPAIRED, AUDIT PASS, AUDIT FAIL or BLOCKED; once, after the note |
-| Next card | leader | agent | a `DISPATCH`, sent in the same round once the ledger shows the previous card done or released |
+| Next card | leader | agent | a `DISPATCH`, sent once the ledger shows the previous card done or released and only while no bottleneck card is open and `moai heavy-slot-status` does not answer `busy`; otherwise the lane rests |
 
 ## A message is a notice
 

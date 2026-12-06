@@ -74,7 +74,7 @@ const BUILD_RULE: [&str; 8] = [
     "`cp -c -R -p seed/target <slot>/target`",
     "After the card lands, a lane removes its own merged card worktree",
     "an audit worktree goes when its verdict is posted",
-    "by relative path (`rm -rf target/debug`), never through an absolute or home path",
+    "Delete from inside the worktree by relative path, never through an absolute or home path",
 ];
 
 /// The lander's landing and release reference, where the lander's part of SYNC went
@@ -2005,16 +2005,16 @@ fn refs_audit_cleanup_names_the_scope_worktree() {
             "agents/audit.md, Cleanup",
             line_starting("agents/audit.md", &agent, "- Cleanup:"),
             vec![
+                "delete nothing in `target/`",
                 "in the audit worktree named in `scope`",
-                "may start in the parent's folder",
-                "from inside the audit worktree",
-                "with a relative path, `rm -rf target/debug`",
+                "stays there for the next check to reuse",
+                "`worktree-gc` trims it after the card has landed or been given back",
             ],
         ),
         (
             "agents/audit.md, Verification",
-            line_starting("agents/audit.md", &agent, "- Only build output"),
-            vec!["in the audit worktree named in `scope` was deleted, by relative path"],
+            line_starting("agents/audit.md", &agent, "- Nothing in `target/`"),
+            vec!["was deleted: the `Cleanup` section says `none`"],
         ),
         (
             "agents/audit.md, first step",
@@ -2030,7 +2030,8 @@ fn refs_audit_cleanup_names_the_scope_worktree() {
             line_starting("workflows/audit.md", &audit, "- Cleanup:"),
             vec![
                 "in the audit worktree named in `scope`",
-                "from inside that worktree and by relative path (`rm -rf target/debug`)",
+                "deletes nothing in `target/`",
+                "`worktree-gc` trims it after the card has landed or been given back",
             ],
         ),
         (
@@ -2038,7 +2039,8 @@ fn refs_audit_cleanup_names_the_scope_worktree() {
             line_starting("workflows/run.md", &run, "- Cleanup:"),
             vec![
                 "in the worktree it works in",
-                "from inside that worktree and by relative path (`rm -rf target/debug`)",
+                "deletes nothing in `target/`",
+                "`worktree-gc` trims it after the card has landed or been given back",
             ],
         ),
     ];

@@ -510,7 +510,7 @@ fn card_branch_ac1_plan_has_a_branch_for_each_tier() {
         "3. **Tier 2: SPEC and approval.**",
         "`## Interview`",
         "hand only the approved revision to RUN",
-        "never recorded by the lane",
+        "a lane writes the approval line only from the leader's `USER-DECISION` note",
     ] {
         assert!(
             part.contains(phrase),
