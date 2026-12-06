@@ -461,6 +461,32 @@ fn a_receipt_of_the_same_head_is_quoted_and_without_one_the_check_runs_once() {
     assert_ne!(card, "", "the first card was used");
 }
 
+/// A reused check result ends with `reused_of=<folder>` after its `result=PASS`; it is still the
+/// receipt of its head, so the submission passes without a new run and quotes the line.
+#[test]
+fn a_reused_summary_passes_the_ready_without_a_new_run() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let seam = w.seam("PASS");
+    let dir =
+        w.wt.join(format!("target/check-affected-{}", &w.head()[..12]));
+    fs::create_dir_all(&dir).unwrap();
+    let line = format!(
+        "{} reused_of=/x/check-affected-aaaaaaaaaaaa",
+        w.summary_line("PASS")
+    );
+    fs::write(dir.join("summary.txt"), format!("{line}\n")).unwrap();
+    let got = result(&w.submit(&card, g, &[], Some(&seam)));
+    assert_eq!(got["receipt"]["reused"], json!(true), "{got}");
+    assert!(
+        !w.marker().exists(),
+        "the check ran although a receipt existed"
+    );
+    let notes = w.shown(&card)["notes"].to_string();
+    assert!(notes.contains("reused_of="), "{notes}");
+}
+
 /// A check that does not pass refuses the submission: the summary is named and nothing is
 /// written.
 #[test]
