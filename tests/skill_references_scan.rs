@@ -19,7 +19,7 @@ const LANGUAGES: &str = "skills/moai/references/languages";
 const GUIDE_LIMIT: usize = 4096;
 /// Detected languages that have no guide yet. A name leaves this list when its guide is written;
 /// the test below fails on a name that has a row or that the detector no longer reports.
-const NO_GUIDE_YET: [&str; 1] = ["lua"];
+const NO_GUIDE_YET: [&str; 0] = [];
 /// Files that tests write into a temporary project, by the test that names them (each path
 /// without its `skills/` head, so that this list is no reference itself). Only these pairs may
 /// miss in the checked-in tree, and a pair that no longer occurs fails the scan.

@@ -293,7 +293,7 @@
       }
     },
     "references/internal/quality.md": {
-      "sha256": "a2f0636a1451142334164d97296e01f92a1fcfacd75227ec19e0ae394d575844",
+      "sha256": "2025eb013987b2bc886dcc1bc6a11e4400fb12ca0bb39e2b19c30a7f34dbd361",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-quality",
@@ -431,6 +431,15 @@
         "template_id": "language-guide",
         "adoption": "new",
         "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected languages javascript and typescript (package manager by lockfile, scripts first, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/lua.md": {
+      "sha256": "645e6226894b974b3b989d7e6e2fb7f93fc83c56ecddcca185cc920a5c2f077f",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261204-check-affected-defaults slice S2 (REQ-8): the Lua guide the mapping row names, the shipped catalog 14th language — interpreter forms (lua vs LuaJIT), defaults with the evidence each needs (stylua, luacheck, busted, luarocks), the dependency existence check and traps for agents. Written new; nothing copied from the Go-era language rules."
       }
     },
     "references/languages/php.md": {
