@@ -1046,13 +1046,38 @@ pub(crate) fn git_subcommands(args: &[String]) -> Vec<GitSub> {
 
 /// True when one segment of a shell command line runs `git <verb>`. The segment's command is
 /// found past assignments and wrapper words (`env`, `command`, `nice`, `sudo`, `xargs`, ...),
-/// after quotes and backslashes are removed (`\git`, `"git"`); a shell's `-c` script is judged
-/// one level deep. A `git` that is only an argument (`echo git commit`) does not count.
+/// after quotes and backslashes are removed (`\git`, `"git"`). A shell's `-c` script and the
+/// arguments of the `eval` builtin (or of a name ending in `/eval`) are judged one level deep;
+/// the builtin's arguments are joined with spaces after one leading `--` or `-`. Not read: a
+/// script a second level deep (either wrapper inside the other), a variable or command
+/// substitution result, `git -C` standing only inside a script, and the builtin behind a shell
+/// reserved word (`then`, `do`), `!`, `{`, or a zsh precursion (`noglob`, `nocorrect`, `-`). A
+/// `git` that is only an argument (`echo git commit`) does not count
+/// (SPEC-20261202-claim-check-eval).
 fn runs_git(command: &str, verbs: &[&str]) -> bool {
-    runs_git_at(command, verbs, 0)
+    runs_git_at(command, verbs, 0, builtin_open())
 }
 
-fn runs_git_at(command: &str, verbs: &[&str], depth: u8) -> bool {
+thread_local! {
+    /// The claim reading opens the arguments of the `eval` builtin while this stands true
+    /// (SPEC-20261202-claim-check-eval D-1); the earlier reading left them closed.
+    static OPEN_BUILTIN: Cell<bool> = const { Cell::new(false) };
+}
+
+fn builtin_open() -> bool {
+    OPEN_BUILTIN.with(Cell::get)
+}
+
+/// Runs `f` with the claim reading's builtin-argument switch set, restoring it after.
+fn with_open_builtin<T>(open: bool, f: impl FnOnce() -> T) -> T {
+    let prev = OPEN_BUILTIN.with(Cell::get);
+    OPEN_BUILTIN.with(|c| c.set(open));
+    let out = f();
+    OPEN_BUILTIN.with(|c| c.set(prev));
+    out
+}
+
+fn runs_git_at(command: &str, verbs: &[&str], depth: u8, open_builtin: bool) -> bool {
     shell_segments(command).iter().any(|words| {
         let Some(i) = command_index(words) else {
             return false;
@@ -1062,18 +1087,58 @@ fn runs_git_at(command: &str, verbs: &[&str], depth: u8) -> bool {
         if name == "git" {
             return git_runs_verb(args, verbs);
         }
+        // The claim reading opens `eval` and a `/eval`-suffixed name (SPEC-20261202-claim-check-eval
+        // D-1, D-3). `script_run_by` stays unchanged: the other guards keep their reading.
+        if name == "eval" || name.ends_with("/eval") {
+            return open_builtin
+                && depth == 0
+                && builtin_joined_script(name, args)
+                    .is_some_and(|script| runs_git_at(&script, verbs, depth + 1, open_builtin));
+        }
         depth == 0
             && SHELLS.contains(&name)
-            && shell_script(args).is_some_and(|script| runs_git_at(script, verbs, depth + 1))
+            && shell_script(args)
+                .is_some_and(|script| runs_git_at(script, verbs, depth + 1, open_builtin))
+    })
+}
+
+/// The script the builtin's arguments hold, joined with spaces after one leading `--` or `-`
+/// (SPEC-20261202-claim-check-eval D-1), when `name` names the builtin or a `/eval`-suffixed
+/// program; `script_run_by` itself stays unchanged (D-1).
+fn builtin_joined_script(name: &str, args: &[String]) -> Option<String> {
+    if name != "eval" && !name.ends_with("/eval") {
+        return None;
+    }
+    let mut args = args;
+    if matches!(args.first().map(String::as_str), Some("--" | "-")) {
+        args = &args[1..];
+    }
+    script_run_by("eval", args)
+}
+
+/// True when opening the builtin's arguments finds a `git <verb>` that the closed reading does
+/// not find — the line whose findings the two readings disagree on, so the hook runs its
+/// earlier check and this one (SPEC-20261202-claim-check-eval D-2). A line without a builtin
+/// segment is judged once.
+fn builtin_reading_adds_a_run(command: &str, verbs: &[&str]) -> bool {
+    shell_segments(command).iter().any(|words| {
+        let Some(i) = command_index(words) else {
+            return false;
+        };
+        builtin_joined_script(command_name(&words[i]), &words[i + 1..])
+            .is_some_and(|script| runs_git_at(&script, verbs, 1, true))
     })
 }
 
 /// True when a shell command line runs `git commit` or `git push` in any of its segments, under
-/// any of its [`line_readings`].
+/// any of its [`line_readings`] with the builtin arguments open or closed.
 pub fn is_commit_or_push(command: &str) -> bool {
-    line_readings(command)
-        .iter()
-        .any(|&reading| read_as(reading, || commits_or_pushes(command)))
+    line_readings(command).iter().any(|&reading| {
+        read_as(reading, || {
+            with_open_builtin(false, || commits_or_pushes(command))
+                || with_open_builtin(true, || commits_or_pushes(command))
+        })
+    })
 }
 
 /// [`is_commit_or_push`] under the reading the thread has now.
@@ -1081,9 +1146,11 @@ fn commits_or_pushes(command: &str) -> bool {
     runs_git(command, &["commit", "push"])
 }
 
-/// True when a shell command line runs `git commit` in any of its segments.
+/// True when a shell command line runs `git commit` in any of its segments, with the builtin
+/// arguments open or closed.
 pub fn is_commit(command: &str) -> bool {
-    runs_git(command, &["commit"])
+    with_open_builtin(false, || runs_git(command, &["commit"]))
+        || with_open_builtin(true, || runs_git(command, &["commit"]))
 }
 
 /// The one folder a command line's `git <verb>` (one of `verbs`) runs in (#2673): `cwd`
@@ -1323,8 +1390,9 @@ fn record_for(records: Vec<ClaimRecord>, cwd: &Path) -> Option<ClaimRecord> {
 /// `claim-verify --hook`: the host `PreToolUse` guard. Allows everything except a Bash
 /// `git commit` / `git push` inside a worktree with an active claim record, which it
 /// verifies; a refusal is an error the CLI turns into exit 2 so the host blocks the call. The
-/// command is checked under each of its [`line_readings`] that finds a commit or push, and the
-/// first refusal refuses the call; when every check passes, the first one answers
+/// command is checked under each of its [`line_readings`] that finds a commit or push, with
+/// the `eval` builtin's arguments open and closed (SPEC-20261202-claim-check-eval D-2), and
+/// the first refusal refuses the call; when every check passes, the first one answers
 /// (SPEC-20261201-force-push-line-continuation).
 pub fn hook_cli<T: Transport, C: Clock>(
     project: &Path,
@@ -1338,8 +1406,23 @@ pub fn hook_cli<T: Transport, C: Clock>(
     if input["tool_name"] == json!("Bash") {
         for &reading in line_readings(command) {
             read_as(reading, || -> Result<()> {
-                if commits_or_pushes(command) {
-                    let verdict = check_commit_or_push(project, &input, command, transport, clock)?;
+                // The earlier reading is checked wherever it finds a run; the open reading adds
+                // a check only where it finds a run the earlier one misses, so a line both
+                // readings agree on is judged once (SPEC-20261202-claim-check-eval D-2).
+                if with_open_builtin(false, || commits_or_pushes(command)) {
+                    let verdict = with_open_builtin(false, || {
+                        check_commit_or_push(project, &input, command, transport, clock)
+                    })?;
+                    passed.get_or_insert(verdict);
+                }
+                if with_open_builtin(true, || commits_or_pushes(command))
+                    && with_open_builtin(true, || {
+                        builtin_reading_adds_a_run(command, &["commit", "push"])
+                    })
+                {
+                    let verdict = with_open_builtin(true, || {
+                        check_commit_or_push(project, &input, command, transport, clock)
+                    })?;
                     passed.get_or_insert(verdict);
                 }
                 Ok(())
