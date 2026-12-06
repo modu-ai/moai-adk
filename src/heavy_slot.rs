@@ -4,24 +4,31 @@
 //!
 //! `heavy-slot-acquire [--max N] --name LANE [--dir DIR] -- COMMAND…` waits for one of N slots,
 //! runs COMMAND and returns COMMAND's exit code (128 + the signal number when it ends on a
-//! signal). A slot is a file `slot-<i>` with an exclusive `flock` (std `File::try_lock`); the
+//! signal; 124 when the run passes `--time-limit` and is ended with its process group). A
+//! slot is a file `slot-<i>` with an exclusive `flock` (std `File::try_lock`); the
 //! open file is handed to COMMAND, so a nested caller in COMMAND can reuse the slot. The
 //! holder unlocks the slot when the holder ends (SPEC-20261125-heavy-slot-release-on-exit):
 //! `flock(LOCK_UN)` on the holder's own open file description frees the slot for every
 //! descriptor that shares it, so a child or descendant of COMMAND that outlives it (a
 //! background process, a test child) and still has the file open no longer keeps the slot. A
 //! caller that only reuses an inherited slot never unlocks the outer holder's slot. A holder
-//! killed by SIGKILL cannot unlock: the slot then stays held until the wrapper's command and
-//! every descendant that has the file open are gone, and the operating system frees it — no
-//! slot file is left to clean. `status` then lists the slot with the wrapper's recorded pid,
+//! killed by SIGKILL cannot unlock, and its slot file is never edited or deleted by hand:
+//! the next caller that could take the slot ends the dead holder's leftover run for it and
+//! then takes the slot back. The processes ended are the ones that have the slot file open
+//! (`holders`) and the run's recorded process group (`pgid`, the group the command led —
+//! TERM, then KILL after a short grace), which reaches members that hold no descriptor; a
+//! descendant that escaped the group with `setsid` is not covered. When the sources cannot
+//! say who has the file open (`unavailable` — which is not "nobody"), nothing is ended and
+//! the caller keeps waiting. A nested caller that still runs under a SIGKILLed outer holder
+//! is ended with the rest: the whole run belongs to the dead holder, and its slot is taken
+//! back with it. `status` then lists the slot with the wrapper's recorded pid,
 //! which is dead. Each `held` entry of `status` says so (`alive`: true, false, or null when
 //! the record names no process); for a dead pid it also lists the processes that have the slot
 //! file open (`holders`, `pid` and `comm`, from `/proc` or `lsof`; `unavailable` with
 //! `holders` null is not "nobody"), carries one `warning` line naming the slot, the dead pid
 //! and those processes, and the same line is in the top-level `warnings` array (empty when no
 //! slot has one). That is the list of processes with the file open, not a proof of who owns
-//! the lock. Ending such a process is for its owner; a slot file is never edited or deleted
-//! by hand. The Python twin has no `alive` or `holders`. A waiter holds `waiting/<ns>-<pid>-<max>` (its own `--max` last), and
+//! the lock. The Python twin has no `alive` or `holders`. A waiter holds `waiting/<ns>-<pid>-<max>` (its own `--max` last), and
 //! its place is its rank among live waiters by name. Waiters start in arrival order
 //! (SPEC-20261122-check-affected-one-slot REQ-4): every caller first creates and locks its own
 //! waiting file. On each look it lists the free slots of its own `0..max`, lowest first, and
@@ -59,7 +66,10 @@
 //! holder's own description handed down to this process, never for the slot file opened anew
 //! (REQ-5). While waiting, and in the one exit line every started COMMAND gets on stderr
 //! (`heavy-slot: <name> exited <code>; …`, 0 included), the load averages and the
-//! free disk space of the working folder are printed (AC-2). A machine below `--min-free-gb`
+//! free disk space of the working folder are printed (AC-2). A run that passes its time
+//! limit (`--time-limit`, [`DEFAULT_TIME_LIMIT`] seconds; 0 switches it off) is ended with
+//! its whole process group — TERM, then KILL after a short grace — and the wrapper exits
+//! [`TIMED_OUT`]; the exit line then says `exited 124 (time limit <n>s)`. A machine below `--min-free-gb`
 //! free or above `--max-swap-pct` swap use starts nothing and exits 75 with the measured
 //! values (leader's numbers 50 GB and 80 %, Issue #2677 comment 6850581277), judged before
 //! queueing and again after a wait. On macOS (card C-88) memory is judged on the kernel's
@@ -116,6 +126,13 @@ pub const USAGE: u8 = 2;
 /// The machine is too short of disk or memory to start a heavy run now: the
 /// wrapper's own "try again later" code (sysexits `EX_TEMPFAIL`), apart from COMMAND's codes.
 pub const BUSY: u8 = 75;
+/// COMMAND was still running when this caller's time limit passed and was ended with its
+/// whole process group (TERM, then KILL after a short grace): the code of GNU `timeout(1)`,
+/// the precedent [`REFUSED`] cites too. The exit line says `exited 124 (time limit <n>s)`.
+pub const TIMED_OUT: u8 = 124;
+/// The time limit of a held run without `--time-limit`, in seconds: one hour. `--time-limit 0`
+/// switches the limit off (today's unbounded wait).
+pub const DEFAULT_TIME_LIMIT: u64 = 3600;
 
 /// Where a new heavy run is not started (#2677, item 3 of the leader's measurement record,
 /// comment 6850581277: "남은 공간 < 50 GB 또는 swap 사용 > 80% 면 새 빌드·시험을 시작하지 않고
@@ -952,6 +969,7 @@ pub fn acquire(
     _name: &str,
     _command: &[String],
     _limits: Limits,
+    _time_limit: Option<std::time::Duration>,
 ) -> u8 {
     eprintln!("heavy-slot: flock is unavailable on this platform");
     USAGE
@@ -982,8 +1000,9 @@ mod sys {
         DEFAULT_LIMITS, REFUSED, USAGE,
     };
     use serde_json::json;
+    use std::collections::HashMap;
     use std::fs::{self, File, OpenOptions, TryLockError};
-    use std::io::{Seek, SeekFrom, Write};
+    use std::io::{Read, Seek, SeekFrom, Write};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::os::unix::io::AsRawFd;
@@ -994,6 +1013,12 @@ mod sys {
     /// How often the line "waiting for CPU headroom" is printed again while the wait lasts.
     const CPU_SAY_EVERY: Duration = Duration::from_secs(30);
     const FORWARDED: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+    /// The grace a group gets between its TERM and its KILL — at the time limit of a held
+    /// run and on a dead holder's take-back — so its members can end themselves cleanly.
+    const GROUP_TERM_GRACE: Duration = Duration::from_secs(2);
+    /// The pause between takes-back tried on one slot: a dead holder's processes are
+    /// signalled once and then given time to end, not chased every look.
+    const RECLAIM_RETRY: Duration = Duration::from_secs(5);
 
     pub fn load() -> Option<[f64; 3]> {
         let mut l = [0f64; 3];
@@ -1423,6 +1448,119 @@ mod sys {
         take_one(folder, slots).ok().flatten()
     }
 
+    /// A process of a dead holder's run to end so its slot can be taken back: one pid that
+    /// has the slot file open, or the whole recorded process group (which reaches members
+    /// that hold no descriptor).
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Target {
+        /// A pid the holder lookup found with the slot file open (already without this
+        /// caller); it gets SIGKILL at once.
+        Pid(i64),
+        /// The group `-pgid` of the recorded run: TERM first, KILL after [`GROUP_TERM_GRACE`].
+        Group(i64),
+    }
+
+    /// The take-back targets for a slot whose recorded holder is dead — pure, so the tests
+    /// pin every rule. Empty unless [`alive_of`] says the holder is solidly dead. The pids
+    /// are the holder lookup's answer (every one of them has this slot file open, so they
+    /// descend from the dead run); `holders_source` `unavailable` reaches here as an empty
+    /// slice, and a caller must pass no targets on at all then — "unavailable" is not
+    /// "nobody". A `pgid` of the record joins when it is a real group (2..=i32::MAX, not
+    /// this caller's own, `kill(-pgid, 0)` answers), and a group that no longer exists or
+    /// was never recorded is simply not added.
+    pub(super) fn reclaim_targets(record: &Value, holder_pids: &[i64]) -> Vec<Target> {
+        if alive_of(record) != Some(false) {
+            return Vec::new();
+        }
+        let mut targets: Vec<Target> = holder_pids
+            .iter()
+            .copied()
+            .filter(|p| (1..=i64::from(i32::MAX)).contains(p))
+            .map(Target::Pid)
+            .collect();
+        if let Some(pgid) = record.get("pgid").and_then(Value::as_i64) {
+            let mine = i64::from(unsafe { libc::getpgrp() });
+            if (2..=i64::from(i32::MAX)).contains(&pgid) && pgid != mine {
+                // SAFETY: signal 0 only probes whether the group still exists.
+                if unsafe { libc::kill(-(pgid as libc::pid_t), 0) } == 0 {
+                    targets.push(Target::Group(pgid));
+                }
+            }
+        }
+        targets
+    }
+
+    /// Ends the leftover processes of one dead holder so the next look can take the slot:
+    /// SIGKILL to every pid that has the slot file open, TERM to the recorded group, and —
+    /// after [`GROUP_TERM_GRACE`], once a group was signalled — KILL to the group. The kills
+    /// then let the slot's last descriptor close; the loop keeps polling and `take_one`
+    /// picks the slot up.
+    fn reclaim_kill(targets: &[Target]) {
+        let groups: Vec<i64> = targets
+            .iter()
+            .filter_map(|t| match *t {
+                Target::Pid(_) => None,
+                Target::Group(pgid) => Some(pgid),
+            })
+            .collect();
+        for t in targets {
+            match *t {
+                Target::Pid(pid) => {
+                    // SAFETY: kill(2) to a pid the holder lookup found; ESRCH when it just
+                    // ended on its own.
+                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                }
+                Target::Group(pgid) => {
+                    // SAFETY: kill(2) with a negative pid signals the process group; ESRCH
+                    // when it is already gone.
+                    unsafe { libc::kill(-(pgid as libc::pid_t), libc::SIGTERM) };
+                }
+            }
+        }
+        if !groups.is_empty() {
+            std::thread::sleep(GROUP_TERM_GRACE);
+            for pgid in groups {
+                // SAFETY: as above; the group may have ended in the grace.
+                unsafe { libc::kill(-(pgid as libc::pid_t), libc::SIGKILL) };
+            }
+        }
+    }
+
+    /// The take-back itself, at most once per [`RECLAIM_RETRY`] per slot: a slot of `held`
+    /// (the caller's `0..max` that is held right now) whose record names a solidly dead
+    /// holder (`alive_of` false) has its leftover run ended through [`reclaim_kill`]. The
+    /// holder pids come from a source that read the open files (`/proc` or `lsof`); when the
+    /// source answers nothing (`unavailable` is not "nobody") nothing is killed and the
+    /// caller keeps waiting. Records without a usable pid or without a dead one are left
+    /// alone; a slot whose holder is alive is never touched.
+    fn reclaim_held(folder: &Path, held: &[usize], last: &mut HashMap<usize, Instant>) {
+        for &i in held {
+            if last.get(&i).is_some_and(|t| t.elapsed() < RECLAIM_RETRY) {
+                continue;
+            }
+            let path = folder.join(format!("slot-{i}"));
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            if !record.is_object() || alive_of(&record) != Some(false) {
+                continue;
+            }
+            // From here this slot has had its attempt, whatever it ends with.
+            last.insert(i, Instant::now());
+            let Some((holders, _)) = super::holders::find(&path) else {
+                continue;
+            };
+            let pids: Vec<i64> = holders.iter().map(|h| h.pid).collect();
+            let targets = reclaim_targets(&record, &pids);
+            if !targets.is_empty() {
+                reclaim_kill(&targets);
+            }
+        }
+    }
+
     /// The slots of `0..max` nobody holds now, lowest first: a slot file that does not exist yet
     /// counts as free. Reads only (a shared try-lock that is let go at once).
     fn free_slots(folder: &Path, max: usize) -> std::result::Result<Vec<usize>, Open> {
@@ -1622,14 +1760,41 @@ mod sys {
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");
         }
+
+        /// Adds the command's process-group id (`pgid`) to the record [`write_record`]
+        /// wrote, once the command has started and leads the group: a take-back of this
+        /// slot reaches the group even when a member holds no descriptor. Read-modify-write
+        /// like `status` reads it; an inherited slot keeps its owner's record.
+        fn patch_record_pgid(&mut self, pgid: i64) {
+            let Some(file) = self.file.as_mut() else {
+                return;
+            };
+            let mut record = {
+                let mut buf = Vec::new();
+                let _ = file.seek(SeekFrom::Start(0));
+                if file.read_to_end(&mut buf).is_ok() {
+                    serde_json::from_slice::<Value>(&buf)
+                        .ok()
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({}))
+                } else {
+                    json!({})
+                }
+            };
+            record["pgid"] = json!(pgid);
+            let _ = file.set_len(0);
+            let _ = file.seek(SeekFrom::Start(0));
+            let _ = writeln!(file, "{record}");
+        }
     }
 
     /// A holder that took the slot gives it back when it ends: `flock(LOCK_UN)` on its own open
     /// file description unlocks it for every descriptor that shares that description, so a
     /// descendant that outlives the command and still has the descriptor open (a test child, a
     /// background process) no longer keeps the slot. A holder killed by SIGKILL never gets here;
-    /// the slot then stays held until every process with the file is gone. An inherited slot
-    /// (`file` is `None`) belongs to the outer holder and is never unlocked here.
+    /// the next caller that could take the slot then ends the dead holder's leftover processes
+    /// and takes the slot back (the module doc). An inherited slot (`file` is `None`) belongs
+    /// to the outer holder and is never unlocked here.
     impl Drop for Held {
         fn drop(&mut self) {
             if self.file.is_some() {
@@ -1870,6 +2035,8 @@ mod sys {
         let mut cpu_capped = false;
         // The reading of the latest look, for the slot line.
         let mut cpu_free;
+        // Per slot, the last take-back tried on a dead holder's slot (`reclaim_held`).
+        let mut reclaimed: HashMap<usize, Instant> = HashMap::new();
         let taken = loop {
             // Read at every look, so a reading is always the last pause's and not an older one;
             // before the queue is read, since the first reading may wait out the sample gap.
@@ -1877,9 +2044,18 @@ mod sys {
             // One read of the queue per look serves both the turn and the place.
             let live = live_waiters(&waiting, &me);
             let mut cpu_hold = false;
-            match free_slots(folder, max).map(|free| my_slots(free, &live, &me)) {
+            let look = free_slots(folder, max).map(|free| {
+                // The slots of `0..max` held right now are the take-back candidates; the
+                // free ones are not (one may be handed to an earlier waiter, and a free
+                // slot has no dead holder to end).
+                let held = (0..max)
+                    .filter(|i| !free.contains(i))
+                    .collect::<Vec<usize>>();
+                (my_slots(free, &live, &me), held)
+            });
+            match look {
                 Err(e) => break Err(e),
-                Ok(mine) => {
+                Ok((mine, held)) => {
                     // The rule only holds back a caller that could take a slot now: time spent
                     // behind other callers is the queue's wait, not the CPU's.
                     let low = cpu_free.filter(|&f| !mine.is_empty() && f < limits.min_cpu_free_pct);
@@ -1915,7 +2091,10 @@ mod sys {
                     if !cpu_hold {
                         match take_one(folder, &mine) {
                             Ok(Some(t)) => break Ok(Some(t)),
-                            Ok(None) => {}
+                            // Nothing of `0..max` is free: a solidly dead holder's slot is
+                            // taken back for its dead owner (the module doc), then the loop
+                            // keeps polling until the last descriptor is closed.
+                            Ok(None) => reclaim_held(folder, &held, &mut reclaimed),
                             Err(e) => break Err(e),
                         }
                     }
@@ -2014,12 +2193,16 @@ mod sys {
     /// Waits for a slot ([`hold`], waiting lines on stdout), runs `command` holding it, returns
     /// its exit code or the refusal of [`hold`]. The line that names the slot taken and the exit
     /// line go to stderr, so stdout carries nothing of the wrapper once COMMAND runs.
+    /// `time_limit` bounds the run: `None` is [`DEFAULT_TIME_LIMIT`], an explicit zero
+    /// switches the limit off, and a run that passes it is ended with its process group and
+    /// answered [`TIMED_OUT`].
     pub fn acquire(
         folder: &Path,
         max: usize,
         name: &str,
         command: &[String],
         limits: Limits,
+        time_limit: Option<Duration>,
     ) -> u8 {
         if max < 1 || command.is_empty() {
             eprintln!("heavy-slot: acquire needs --max >= 1 and a command after --");
@@ -2031,10 +2214,56 @@ mod sys {
         };
         eprintln!("{}", held.taken_line(name));
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
-        run_holding(held, name, command, &cwd, max)
+        run_holding(held, name, command, &cwd, max, time_limit)
     }
 
-    fn run_holding(held: Held, name: &str, command: &[String], cwd: &Path, max: usize) -> u8 {
+    /// COMMAND's own code as the wrapper returns it: the exit code, 128 + the signal it
+    /// ended on, else 1.
+    fn command_code(s: &std::process::ExitStatus) -> u8 {
+        s.code()
+            .map(|c| c as u8)
+            .or_else(|| s.signal().map(|n| (128 + n) as u8))
+            .unwrap_or(1)
+    }
+
+    /// The run passed its time limit: TERM to its whole group, a [`GROUP_TERM_GRACE`] wait
+    /// for the leader to end, then KILL to the group while the leader is still unreaped —
+    /// the unreaped zombie owns the group, so a recycled one is never hit (the guard of
+    /// `headless_run::poll_unreaped`) — and the final reaping wait. The leader led the
+    /// group (it was started with `process_group(0)`), so its pid is the pgid. The answer
+    /// is [`super::TIMED_OUT`], `timeout(1)`'s code, whatever ended the leader.
+    fn end_at_deadline(child: &mut std::process::Child, pgid: libc::pid_t) -> u8 {
+        let group = |sig: libc::c_int| {
+            if pgid > 1 {
+                // SAFETY: kill(2) with a negative pid signals the process group; failure
+                // (the group is already gone) is fine at the deadline.
+                unsafe { libc::kill(-pgid, sig) };
+            }
+        };
+        group(libc::SIGTERM);
+        let until = Instant::now() + GROUP_TERM_GRACE;
+        let mut gone = false;
+        while !gone && Instant::now() < until {
+            gone = matches!(child.try_wait(), Ok(Some(_)));
+            if !gone {
+                std::thread::sleep(POLL);
+            }
+        }
+        if !gone {
+            group(libc::SIGKILL);
+        }
+        let _ = child.wait();
+        super::TIMED_OUT
+    }
+
+    fn run_holding(
+        mut held: Held,
+        name: &str,
+        command: &[String],
+        cwd: &Path,
+        max: usize,
+        time_limit: Option<Duration>,
+    ) -> u8 {
         // Forwarded signals are blocked before the command starts, so none lands in a gap
         // where the wrapper dies and leaves the command running; a waiter thread receives them
         // with sigwait and passes them on. The command unblocks them before it execs.
@@ -2070,6 +2299,11 @@ mod sys {
         if let Some(found) = wants_cache.then(super::sccache_on_path).flatten() {
             cmd.env("RUSTC_WRAPPER", found);
         }
+        // The command leads a process group of its own, so the descendants it starts inherit
+        // the group: a forwarded signal and the time limit reach them too (the group kill of
+        // `headless_run`; `edit_diagnostics` runs its checker the same way). A normal end
+        // touches nothing outside the run; the slot record below names the group.
+        cmd.process_group(0);
         let unblock = set;
         // SAFETY: pthread_sigmask is async-signal-safe; nothing else runs between fork and exec.
         unsafe {
@@ -2086,31 +2320,51 @@ mod sys {
             }
         };
         let pid = child.id() as libc::pid_t;
+        // The record names the group the command leads, for `status` and for the take-back
+        // of this slot by the next caller when this holder dies (an inherited slot keeps
+        // its owner's record, and the group below is this run's own).
+        held.patch_record_pgid(i64::from(pid));
         std::thread::spawn(move || loop {
             let mut sig: libc::c_int = 0;
-            // SAFETY: sigwait on the set blocked above; kill to the child's pid.
-            if unsafe { libc::sigwait(&set, &mut sig) } == 0 {
-                unsafe { libc::kill(pid, sig) };
+            // SAFETY: sigwait on the set blocked above; the kill goes to the child's whole
+            // group (its pid is the pgid), so the descendants it started get it too.
+            if unsafe { libc::sigwait(&set, &mut sig) } == 0 && pid > 1 {
+                unsafe { libc::kill(-pid, sig) };
             }
         });
-        let code = match child.wait() {
-            Ok(s) => s
-                .code()
-                .map(|c| c as u8)
-                .or_else(|| s.signal().map(|n| (128 + n) as u8))
-                .unwrap_or(1),
-            Err(_) => 1,
+        // `None` is the default limit; an explicit 0 waits unbounded, as before the flag.
+        let limit = time_limit.unwrap_or(Duration::from_secs(super::DEFAULT_TIME_LIMIT));
+        let deadline = (!limit.is_zero()).then(|| Instant::now() + limit);
+        let mut timed_out = false;
+        let code = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break command_code(&s),
+                Ok(None) => {
+                    if deadline.is_some_and(|d| Instant::now() >= d) {
+                        timed_out = true;
+                        break end_at_deadline(&mut child, pid);
+                    }
+                    std::thread::sleep(POLL);
+                }
+                Err(_) => break 1,
+            }
         };
         let cpu_waited = held.cpu_waited_secs();
         drop(held);
         // Every started command ends with one exit line, 0 included, so a shell waiting for
         // that line ends on success too (SPEC-20261122-heavy-slot-exit-line). A caller that
-        // waited for CPU headroom ends it with the seconds it waited.
+        // waited for CPU headroom ends it with the seconds it waited; a run ended at its
+        // time limit names the limit.
         let waited = cpu_waited
             .map(|s| format!("; waited {s}s for CPU headroom"))
             .unwrap_or_default();
+        let reason = if timed_out {
+            format!(" (time limit {}s)", limit.as_secs())
+        } else {
+            String::new()
+        };
         eprintln!(
-            "heavy-slot: {name} exited {code}; {}{waited}",
+            "heavy-slot: {name} exited {code}{reason}; {}{waited}",
             machine_line(cwd)
         );
         code
@@ -2712,6 +2966,121 @@ mod alive_tests {
             let e = held_entry_with(bytes, Path::new("slot-0"), asked);
             assert_eq!(e["alive"], Value::Null, "{e}");
             assert!(e.get("holders").is_none(), "{e}");
+        }
+    }
+}
+
+/// C-778: the take-back targets of a dead holder's slot — the pure rules every kill on the
+/// acquire path goes through.
+#[cfg(all(test, unix))]
+mod reclaim_tests {
+    use super::sys::{reclaim_targets, Target};
+    use serde_json::json;
+    use std::os::unix::process::CommandExt;
+
+    /// A pid that was alive a moment ago and has been reaped.
+    fn dead_pid() -> i64 {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = i64::from(child.id());
+        child.wait().unwrap();
+        pid
+    }
+
+    #[test]
+    fn a_dead_holder_and_holder_pids_give_pid_targets() {
+        let record = json!({"pid": dead_pid(), "name": "lane"});
+        assert_eq!(
+            reclaim_targets(&record, &[41, 42]),
+            vec![Target::Pid(41), Target::Pid(42)]
+        );
+        // A pid out of range is not a kill target.
+        assert_eq!(reclaim_targets(&record, &[0, -5, 2_147_483_648]), vec![]);
+    }
+
+    #[test]
+    fn a_record_without_pgid_targets_the_holder_pids_only() {
+        let record = json!({"pid": dead_pid(), "command": ["cargo"]});
+        assert_eq!(reclaim_targets(&record, &[7]), vec![Target::Pid(7)]);
+    }
+
+    /// A pgid this test's own child leads: a real group that exists and is not ours.
+    struct OwnGroup(std::process::Child);
+    impl OwnGroup {
+        fn pgid(&mut self) -> i64 {
+            i64::from(self.0.id())
+        }
+    }
+    impl Drop for OwnGroup {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn a_valid_existing_pgid_adds_the_group_target() {
+        let mut g = OwnGroup({
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30").process_group(0);
+            c.spawn().unwrap()
+        });
+        let pgid = g.pgid();
+        let record = json!({"pid": dead_pid(), "pgid": pgid});
+        assert_eq!(
+            reclaim_targets(&record, &[9]),
+            vec![Target::Pid(9), Target::Group(pgid)]
+        );
+        assert_eq!(reclaim_targets(&record, &[]), vec![Target::Group(pgid)]);
+    }
+
+    #[test]
+    fn a_gone_or_unusable_pgid_is_not_a_target() {
+        let dead = dead_pid();
+        // Not a group a kill can name: 0 would mean our own, 1 is init's, negative and
+        // beyond a group id are out of range.
+        for pgid in [0_i64, 1, -3, 2_147_483_648] {
+            let record = json!({"pid": dead, "pgid": pgid});
+            assert_eq!(reclaim_targets(&record, &[]), vec![], "pgid {pgid}");
+        }
+        // A group that no longer exists: one this test ended and reaped.
+        let mut child = {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30").process_group(0);
+            c.spawn().unwrap()
+        };
+        let pgid = i64::from(child.id());
+        let _ = child.kill();
+        child.wait().unwrap();
+        let record = json!({"pid": dead, "pgid": pgid});
+        assert_eq!(
+            reclaim_targets(&record, &[]),
+            vec![],
+            "group {pgid} is gone"
+        );
+        // Text and a fractional pgid are no group either.
+        for pgid in [json!("5"), json!(5.5), json!(null)] {
+            let record = json!({"pid": dead, "pgid": pgid});
+            assert_eq!(reclaim_targets(&record, &[]), vec![]);
+        }
+    }
+
+    #[test]
+    fn our_own_group_is_never_a_target() {
+        let mine = i64::from(unsafe { libc::getpgrp() });
+        let record = json!({"pid": dead_pid(), "pgid": mine});
+        // The group exists (we live in it), so only the own-group rule keeps it off.
+        assert_eq!(reclaim_targets(&record, &[]), vec![]);
+    }
+
+    #[test]
+    fn a_live_holder_or_a_record_without_pid_targets_nothing() {
+        // A live recorded holder: nothing is built, whatever the lookup answered.
+        let live = json!({"pid": i64::from(std::process::id())});
+        assert_eq!(reclaim_targets(&live, &[41]), vec![]);
+        // No usable pid: the same. A caller whose holder source answered `unavailable`
+        // passes an empty slice and — this record without a pgid — gets no target at all.
+        for record in [json!({}), json!({"name": "lane"}), json!({"pid": "7"})] {
+            assert_eq!(reclaim_targets(&record, &[]), vec![]);
         }
     }
 }
