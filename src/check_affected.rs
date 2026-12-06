@@ -3731,10 +3731,11 @@ enum Reuse {
     Run(ReuseRun),
     /// Passed records of the same inputs were found, but which of them this run may cite is
     /// not decided yet: a record stands for one runner's result (REQ-3 counts the runner
-    /// among the inputs), and this run learns its own runner from the probe under the held
-    /// slot, which starts no cargo on a refused or a stopped run. The probe happens just
-    /// before the first heavy step; until then this run runs only the cheap steps and holds
-    /// the lock, so a second run of the same inputs still waits instead of racing.
+    /// among the inputs), and this run learns its own runner from the probe, which starts no
+    /// cargo on a stopped run. The records are read once every cheap step passed, and the
+    /// probe follows at once, before any seat is asked: a matching record answers with no
+    /// seat. A run with no heavy step reads them before its steps and holds the lock, so a
+    /// second run of the same inputs still waits instead of racing.
     Candidate {
         run: ReuseRun,
         candidates: Vec<serde_json::Value>,
@@ -4108,32 +4109,20 @@ fn run_measured(
     let mut held: Option<(crate::heavy_slot::Held, usize)> = None;
     let mut refused: Option<i32> = None;
     let mut runner: Option<Runner> = None;
-    // The slot is asked before any cargo-starting work: the runner probe and the reuse
-    // fingerprint both start a tool, and a run whose slot is refused must start no cargo but the
-    // cheap `fmt` (REQ-7). A plan with no heavy step asks for no slot and reads the reuse
-    // records as before.
-    if planned.iter().any(|s| s.heavy) {
-        let asked = std::time::Instant::now();
-        match hold_slot(opts, &out, dir) {
-            Ok(h) => {
-                if !h.0.inherited() {
-                    times.slot_wait_sec = Some(asked.elapsed().as_secs());
-                }
-                held = Some(h);
-            }
-            Err(code) => refused = Some(code),
-        }
-    }
+    // SPEC-20261206-cheap-checks-first REQ-1: the slot is not asked here. Every cheap step runs
+    // first, and the seat is requested at the first heavy step (in the loop below), so a cheap
+    // step that fails ends the run with no seat request, no slot record and no runner probe. A
+    // plan with no heavy step asks for no slot at all.
+    let has_heavy = planned.iter().any(|s| s.heavy);
     // SPEC-20261204-check-affected-defaults REQ-3, REQ-4: a passed check of the same inputs is
     // reused without a rerun, and a second run of the same inputs waits for the first instead
     // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC), and a
     // refused slot reads and writes none: the run verifies nothing, so a record of it would
-    // stand for nothing, and the read would start the runner probe the refusal forbids. A
-    // non-Rust stack reads and writes no record either (the leader decision of the S2 slice):
-    // the toolchain fingerprint is a rustc read, so two runs of different language runtimes
-    // would share one key and a PASS could be reused wrongly.
+    // stand for nothing. A non-Rust stack reads and writes no record either (the leader decision
+    // of the S2 slice): the toolchain fingerprint is a rustc read, so two runs of different
+    // language runtimes would share one key and a PASS could be reused wrongly.
     let stack_is_rust = facts.stack == Stack::Rust;
-    let reuse_off_reason = (!stack_is_rust && !opts.full && refused.is_none()).then(|| {
+    let mut reuse_off_reason = (!stack_is_rust && !opts.full).then(|| {
         format!(
             "reuse off: no toolchain fingerprint for {}",
             if facts.detected.is_empty() {
@@ -4143,7 +4132,10 @@ fn run_measured(
             }
         )
     });
-    let mut reuse = if opts.full || refused.is_some() || !stack_is_rust {
+    // A plan with a heavy step reads the records after its cheap steps passed (in the loop
+    // below), so a failing cheap step never waits on another run's lock; a plan with none reads
+    // them here, as before.
+    let mut reuse = if opts.full || has_heavy || !stack_is_rust {
         Reuse::Off
     } else {
         reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
@@ -4206,6 +4198,7 @@ fn run_measured(
     // the labels, the step count and the cheap/heavy split do not depend on the runner, so
     // the loop index stays valid across the replan.
     let mut probed = false;
+    let mut probed_runner: Option<Runner> = None;
     // The cheap steps are the ones planned before the first heavy step. They all run; after that
     // no step starts once one has failed, unless `keep_going` (SPEC-20261125-check-affected-exit-code).
     let cheap = planned.iter().take_while(|s| !s.heavy).count();
@@ -4221,15 +4214,59 @@ fn run_measured(
                 break;
             }
         }
+        // SPEC-20261206-cheap-checks-first REQ-1, REQ-3: the first heavy step is reached only
+        // when every cheap step passed (or `--keep-going`), so this is where the records are
+        // read and the seat is asked. A passed record of the same inputs answers before any
+        // seat is requested; only a run that has such a record probes the runner here (the
+        // probe is a cargo start), and a run with none asks the seat first and probes under it.
+        if i == cheap {
+            if !opts.full && stack_is_rust {
+                reuse = reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick);
+            }
+            if stack_is_rust
+                && matches!(reuse, Reuse::Candidate { .. })
+                && first_failed(&results).is_none()
+            {
+                let r = runner_in(dir);
+                probed_runner = Some(r);
+                if let Reuse::Candidate {
+                    candidates, waited, ..
+                } = &reuse
+                {
+                    let hit = candidates
+                        .iter()
+                        .find(|rec| rec["runner"].as_str() == Some(r.word()));
+                    if let Some(record) = hit {
+                        return Ok(reuse_answer(record, *waited));
+                    }
+                }
+            }
+            let asked = std::time::Instant::now();
+            match hold_slot(opts, &out, dir) {
+                Ok(h) => {
+                    if !h.0.inherited() {
+                        times.slot_wait_sec = Some(asked.elapsed().as_secs());
+                    }
+                    held = Some(h);
+                }
+                Err(code) => {
+                    // A refused slot reads and writes no record: the run verifies nothing.
+                    refused = Some(code);
+                    reuse = Reuse::Off;
+                    reuse_off_reason = None;
+                }
+            }
+        }
         // The runner probe and the replan happen only under a held slot, just before the first
         // heavy step runs: a refused slot never reaches here (`held` is empty), and a stopped
-        // run breaks above before it (see the `probed` note above).
+        // run breaks above before it (see the `probed` note above). A run that probed the
+        // runner to match a record above reuses that probe.
         // A non-Rust stack probes nothing (REQ-9): its heavy steps are the declared checks,
         // which cargo cannot plan, so the runner of such a run stays unnamed and no cargo
         // starts for the probe.
         if planned[i].heavy && !probed && held.is_some() && stack_is_rust {
             probed = true;
-            let r = runner_in(dir);
+            let r = probed_runner.take().unwrap_or_else(|| runner_in(dir));
             planned = tuned(plan(
                 &in_process,
                 plan_steps(&facts, &sel, &range3, r, cap_for(r)),
