@@ -568,3 +568,193 @@ fn changed_paths(project: &Path, base: &str, head: &str) -> Result<Vec<String>> 
         .map(str::to_string)
         .collect())
 }
+
+// ---- the head a failed check points at (SPEC-20261206-batch-landing-reuse) ------------------------
+
+/// The head a failed check of a batch points at: the card, the failing test that names it and the
+/// file that test maps to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Suspect {
+    pub(super) card: String,
+    pub(super) test: String,
+    pub(super) file: String,
+}
+
+/// The most failing tests the estimate reads: a log that fails more says the failure is wide.
+const MAX_FAILED: usize = 64;
+
+/// The most bytes of one log file the estimate reads.
+const MAX_LOG_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The tests a test log reports as failed, as `(binary, test)`: nextest `FAIL [..] <binary> <test>`
+/// lines (a retry's `TRY n` prefix and the `(..)` column that may follow the time are skipped) and
+/// libtest `test <name> ... FAILED` lines, whose binary is empty. Each test is listed once, in the
+/// order it was first reported.
+pub(super) fn failed_tests(log: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in log.lines() {
+        let line = line.trim();
+        let found = nextest_failure(line).or_else(|| {
+            let name = line.strip_prefix("test ")?.strip_suffix(" ... FAILED")?;
+            Some((String::new(), name.trim().to_string()))
+        });
+        if let Some(found) = found {
+            if !found.1.is_empty() && !out.contains(&found) {
+                out.push(found);
+            }
+        }
+    }
+    out
+}
+
+fn nextest_failure(line: &str) -> Option<(String, String)> {
+    let mut rest = line;
+    if let Some(after) = rest.strip_prefix("TRY ") {
+        rest = after.split_once(' ')?.1.trim_start();
+    }
+    let rest = rest.strip_prefix("FAIL [")?;
+    let mut rest = rest.split_once(']')?.1.trim_start();
+    if rest.starts_with('(') {
+        rest = rest.split_once(')')?.1.trim_start();
+    }
+    let mut words = rest.split_whitespace();
+    let binary = words.next()?;
+    let test = words.next()?;
+    Some((binary.to_string(), test.to_string()))
+}
+
+/// The failing tests that the test logs in `folder` report, or `None` when the folder holds no
+/// readable test log.
+pub(super) fn failed_tests_in(folder: &Path) -> Option<Vec<(String, String)>> {
+    use std::io::Read;
+    let mut text = String::new();
+    let mut read_any = false;
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.ends_with(".log") && name.contains("test")) {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(entry.path()) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file.take(MAX_LOG_BYTES).read_to_end(&mut bytes).is_ok() {
+            read_any = true;
+            text.push_str(&String::from_utf8_lossy(&bytes));
+            text.push('\n');
+        }
+    }
+    read_any.then(|| failed_tests(&text))
+}
+
+/// The paths `head` changed since it left `tip`: against the merge base, so what the tip changed
+/// on its own is not the head's (the same base the floor of the tier reads).
+pub(super) fn head_paths(project: &Path, tip: &str, head: &str) -> Result<Vec<String>> {
+    let base = landcore::merge_base_text(project, tip, head)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| tip.to_string());
+    changed_paths(project, &base, head)
+}
+
+/// The file in `commit` that a failing test belongs to, or `None` when no file of the usual
+/// places holds it. An integration test `<crate>::<bin> <module>::<test>` is in
+/// `tests/<bin>/<module>.rs`, `tests/<bin>/<module>/mod.rs`, `tests/<bin>.rs` or
+/// `tests/<bin>/main.rs`; a unit test `<module path>::<test>` is in the longest prefix of its
+/// module path that is a file under `src/`.
+fn test_file(project: &Path, commit: &str, binary: &str, test: &str) -> Option<String> {
+    // A landing file hands git no argument list (the landing boundary scan): the entry of `path`
+    // in `commit` comes from the landcore wrapper, and a path it does not hold lists nothing.
+    let exists = |path: &str| {
+        landcore::tree_entry(project, commit, path)
+            .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
+    };
+    let segments: Vec<&str> = test.split("::").collect();
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some((_, bin)) = binary.split_once("::") {
+        if segments.len() > 1 {
+            candidates.push(format!("tests/{bin}/{}.rs", segments[0]));
+            candidates.push(format!("tests/{bin}/{}/mod.rs", segments[0]));
+        }
+        candidates.push(format!("tests/{bin}.rs"));
+        candidates.push(format!("tests/{bin}/main.rs"));
+    } else {
+        let mut modules = &segments[..segments.len().saturating_sub(1)];
+        if matches!(modules.last(), Some(&"tests") | Some(&"test")) {
+            modules = &modules[..modules.len() - 1];
+        }
+        for n in (1..=modules.len()).rev() {
+            let path = modules[..n].join("/");
+            candidates.push(format!("src/{path}.rs"));
+            candidates.push(format!("src/{path}/mod.rs"));
+        }
+    }
+    candidates.into_iter().find(|path| exists(path))
+}
+
+/// The one head that every failing test points at, or `None`. A test points at a head when the
+/// file it belongs to ([`test_file`], read in `commit`) is among the paths the head changed
+/// (`heads`: the card and the paths of its head). The estimate holds only when every failing test
+/// has a file, every file was changed by some head and all of them name the same head: a test with
+/// no file, a file no head changed, several heads or too many failures give `None`, and the batch
+/// halves the set as before.
+pub(super) fn suspect_of(
+    project: &Path,
+    commit: &str,
+    failed: &[(String, String)],
+    heads: &[(String, Vec<String>)],
+) -> Option<Suspect> {
+    if failed.is_empty() || failed.len() > MAX_FAILED {
+        return None;
+    }
+    let mut found: Option<Suspect> = None;
+    for (binary, test) in failed {
+        let file = test_file(project, commit, binary, test)?;
+        let mut owners = heads
+            .iter()
+            .filter(|(_, paths)| paths.contains(&file))
+            .map(|(card, _)| card.as_str());
+        let owner = owners.next()?;
+        if owners.next().is_some() {
+            return None;
+        }
+        match &found {
+            Some(first) if first.card != owner => return None,
+            Some(_) => {}
+            None => {
+                found = Some(Suspect {
+                    card: owner.to_string(),
+                    test: test.clone(),
+                    file,
+                })
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod suspect_tests {
+    use super::*;
+
+    /// SPEC-20261206-batch-landing-reuse REQ-11: the failing tests are read from nextest lines
+    /// (with a retry prefix and the slot column) and from libtest lines, each once.
+    #[test]
+    fn failing_tests_are_read_from_nextest_and_libtest_lines() {
+        let log = "\
+        PASS [   0.1s] moai::card ok_test\n\
+  TRY 1 FAIL [  17.294s] (─────────) moai::update_git_hooks_cli a_pending_hook\n\
+        FAIL [   0.7s] ( 3/10) moai::card card_land_batch_cli::split_x\n\
+        FAIL [   0.7s] ( 3/10) moai::card card_land_batch_cli::split_x\n\
+test cli::tests::unit_y ... FAILED\n\
+test cli::tests::unit_z ... ok\n\
+     TIMEOUT [  60.0s] moai::card slow_one\n";
+        assert_eq!(
+            failed_tests(log),
+            vec![
+                ("moai::update_git_hooks_cli".into(), "a_pending_hook".into()),
+                ("moai::card".into(), "card_land_batch_cli::split_x".into()),
+                (String::new(), "cli::tests::unit_y".into()),
+            ]
+        );
+    }
+}

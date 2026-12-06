@@ -16,6 +16,15 @@ pub(crate) fn add_detached(project: &Path, work: &str, commit: &str) -> Text {
     git_text(project, &["worktree", "add", "--detach", work, commit])
 }
 
+/// Moves the detached worktree at `work` to `commit` so that a later check of a batch builds on the
+/// folder of the earlier one: the tracked files become the ones of `commit`, the untracked files
+/// that are not ignored are removed, and the ignored build folder stays. The worktree is the
+/// batch's own, so nothing of anyone else's is lost.
+pub(crate) fn move_detached(work: &Path, commit: &str) -> Text {
+    git_text(work, &["checkout", "--detach", "--force", commit])?;
+    git_text(work, &["clean", "-fdq"])
+}
+
 /// Removes the worktree at `work`, changes and all.
 pub(crate) fn remove(project: &Path, work: &str) -> Text {
     git_text(project, &["worktree", "remove", "--force", work])
