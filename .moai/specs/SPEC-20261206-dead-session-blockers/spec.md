@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-dead-session-blockers
 title: "끝난 세션과 낡은 기록이 모두를 막지 않게: 작업 한도, 리뷰어 지정, 임대, tip 빨간불 진단, 손이 필요한 것과 상태줄"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
+approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13154(AskUserQuestion, 14:29 KST, 결정 기록 14:29 KST 줄): 추천대로 승인, D-1~D-5 모두 추천안, SPEC은 나누지 않음. 작성 레인이 digest를 다시 읽어 같은지 확인하고 옮겨 적음", digest: "sha256:f64b609ec543c92e9307cc377d3fdf47192199f84d0fae273a53dd5aad98fef8"}
 ---
 
 # 끝난 세션과 낡은 기록이 모두를 막지 않게: 작업 한도, 리뷰어 지정, 임대, tip 빨간불 진단, 손이 필요한 것과 상태줄
@@ -24,6 +25,10 @@ created: 2026-12-06
 - `moai card stats` (읽기 전용 JSON) 는 열린 카드 수, 랜딩 대기, 끝난 세션의 예약, 죽은 리뷰어 지정, 답 없는 결정 요청, 오래 머문 카드마다 처리 제안 하나를 보여 줘요. 상태줄과 `card list` 는 같은 열린 카드 정의를 써요.
 
 예: `moai card stats` 가 `{"open": 105, "pass_waiting": {"count": 5, "oldest_age_secs": 61200, ...}, "proposals": [{"card": "<카드 이름>", "action": "land", "command": "moai card land-batch ..."}]}` 처럼 한 번에 답해요.
+
+## Interview
+
+- none: 레인은 사용자에게 직접 묻지 않아요. 열린 선택 5가지는 `## Decisions` 와 카드의 결정 노트에 있고, 사용자가 추천대로 골랐어요.
 
 ## Non-goals
 
