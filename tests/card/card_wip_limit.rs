@@ -1761,3 +1761,8 @@ fn ended_holder_an_unregistered_holder_still_counts() {
     assert!(left_out(&got).is_empty(), "{got}");
     assert_eq!(got["wip"]["at_limit"], json!(true), "{got}");
 }
+
+// The `card stats` tests (SPEC-20261206-dead-session-blockers REQ-12 to REQ-16) reuse this file's
+// world, so their module is a child of this one.
+#[path = "card_stats_cli.rs"]
+mod card_stats_cli;

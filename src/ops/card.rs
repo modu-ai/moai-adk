@@ -866,6 +866,30 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger and the session registry only. Tell what needs a hand: counts and proposals
+    ///
+    /// Reads the ledger, the session registry and the reservations only, and prints one JSON
+    /// object: `open` (cards that are not `done` and not withdrawn or folded, the count `card
+    /// list` prints too) and `closed` (withdrawn or folded), `waiting_to_land` (the cards in
+    /// review whose current head passed, with the oldest age), `ended_reservations` (cards whose
+    /// holder session has ended, with the time the lease runs out), `ended_auditors` (assigned
+    /// auditors whose launcher has exited), `decisions` (decision requests nobody answered) and
+    /// `proposals`: one for each card that has stayed in its situation longer than that
+    /// situation's limit, naming the action and the exact command or the question for the user.
+    /// A part that cannot be read is `null` and named in `unread`; the others are still printed.
+    /// A project without a ledger prints zero counts (`ledger: "absent"`, exit 0) and nothing is
+    /// created.
+    Stats {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Reads the ledger only. Answer many cards, the live reservations and notes by number in one call
     ///
     /// Reads the ledger only. Pick at least one of `--card`, `--reservations` and `--note`; the
@@ -2126,6 +2150,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             &resolve_home(home)?,
             leader.as_deref(),
         ),
+        Action::Stats {
+            project,
+            project_flag,
+            home,
+        } => moai_cli::card::stats::stats(&project_flag.unwrap_or(project), &resolve_home(home)?),
         Action::Query {
             card,
             reservations,

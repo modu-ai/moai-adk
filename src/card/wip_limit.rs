@@ -283,7 +283,7 @@ fn head_and_verdicts(
 /// The current head of the card when it is passed: a verdict names exactly that head, every
 /// reviewer's newest verdict on it is PASS and so is the card's newest verdict on any head. A
 /// verdict row that cannot be read leaves the card not passed.
-fn passed_head(conn: &Connection, card_id: i64) -> Result<Option<String>, String> {
+pub(super) fn passed_head(conn: &Connection, card_id: i64) -> Result<Option<String>, String> {
     let Some((head, verdicts)) = head_and_verdicts(conn, card_id)? else {
         return Ok(None);
     };

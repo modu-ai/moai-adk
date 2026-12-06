@@ -141,7 +141,7 @@ pub fn list_filtered(
         Err(LedgerError::Absent) => {
             return Ok(json!({
                 "action": "list", "project_id": id, "ledger": "absent",
-                "count": 0, "cards": [], "writes": false,
+                "count": 0, "open": 0, "cards": [], "writes": false,
             }));
         }
         Err(e) => return Err(e.to_string()),
@@ -212,9 +212,22 @@ pub fn list_filtered(
             card["open_criteria"] = json!(left);
         }
     }
+    // The open count is the ledger's, whatever `--state`, `--title-prefix` and `--all` show: one
+    // definition with `card stats` and the status line (SPEC-20261206-dead-session-blockers
+    // REQ-12).
+    let open: i64 = conn
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM card WHERE {}",
+                ledger::close::OPEN_CARD_WHERE
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| LedgerError::from(e).to_string())?;
     Ok(json!({
         "action": "list", "project_id": id, "ledger": "ready",
-        "count": cards.len(), "cards": cards, "writes": false,
+        "count": cards.len(), "open": open, "cards": cards, "writes": false,
     }))
 }
 

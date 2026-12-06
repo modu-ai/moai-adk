@@ -47,6 +47,21 @@ pub fn display_state<'a>(state: &'a str, close_kind: Option<&str>) -> &'a str {
     }
 }
 
+/// The one definition of an open card (SPEC-20261206-dead-session-blockers REQ-12), as a SQL
+/// condition written against the unaliased `card` table: the card is not `done`, and it is not a
+/// `hold` card that a withdraw or a fold closed. `card list`, `card stats` and the status line
+/// count open cards through this condition or through [`is_open`], and a test holds the two
+/// together.
+pub const OPEN_CARD_WHERE: &str = "(card.state <> 'done' \
+     AND NOT (card.state = 'hold' AND EXISTS (SELECT 1 FROM event e \
+              WHERE e.card_id = card.card_id AND e.kind IN ('card.withdraw', 'card.fold'))))";
+
+/// [`OPEN_CARD_WHERE`] for a state as [`display_state`] names it: every state but `done`,
+/// `withdrawn` and `folded` is open.
+pub fn is_open(displayed_state: &str) -> bool {
+    !matches!(displayed_state, "done" | "withdrawn" | "folded")
+}
+
 /// Why a fold or a withdraw did not happen. Every refusal writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseError {
@@ -537,7 +552,65 @@ pub fn stale_facts(conn: &Connection, now: i64) -> Result<StaleFacts, LedgerErro
 
 #[cfg(test)]
 mod tests {
-    use super::display_state;
+    use super::{display_state, is_open, OPEN_CARD_WHERE};
+
+    /// REQ-12: the SQL condition and the function name the same cards open.
+    #[test]
+    fn open_count_the_sql_condition_and_the_state_function_agree() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE card (card_id INTEGER PRIMARY KEY, state TEXT NOT NULL); \
+             CREATE TABLE event (event_id INTEGER PRIMARY KEY, card_id INTEGER, kind TEXT);",
+        )
+        .unwrap();
+        let cases: [(&str, Option<&str>); 8] = [
+            ("draft", None),
+            ("ready", None),
+            ("active", None),
+            ("review", None),
+            ("hold", None),
+            ("hold", Some("card.withdraw")),
+            ("hold", Some("card.fold")),
+            ("done", None),
+        ];
+        for (i, (state, close)) in cases.iter().enumerate() {
+            let id = i as i64 + 1;
+            conn.execute(
+                "INSERT INTO card (card_id, state) VALUES (?1, ?2)",
+                rusqlite::params![id, state],
+            )
+            .unwrap();
+            if let Some(kind) = close {
+                conn.execute(
+                    "INSERT INTO event (card_id, kind) VALUES (?1, ?2)",
+                    rusqlite::params![id, kind],
+                )
+                .unwrap();
+            }
+        }
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT card_id FROM card WHERE {OPEN_CARD_WHERE} ORDER BY card_id"
+            ))
+            .unwrap();
+        let by_sql: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let by_function: Vec<i64> = cases
+            .iter()
+            .enumerate()
+            .filter(|(_, (state, close))| is_open(display_state(state, *close)))
+            .map(|(i, _)| i as i64 + 1)
+            .collect();
+        assert_eq!(by_sql, by_function);
+        assert_eq!(
+            by_sql,
+            vec![1, 2, 3, 4, 5],
+            "done, withdrawn and folded are not open"
+        );
+    }
 
     #[test]
     fn display_state_names_the_close_of_a_hold() {

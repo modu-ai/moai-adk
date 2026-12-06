@@ -11,6 +11,7 @@
 
 use super::input;
 use crate::ledger::{self, LedgerError};
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -153,6 +154,33 @@ pub fn inbox(project: &Path, home: &Path, leader: Option<&str>) -> Result<Value>
     let now: i64 = conn
         .query_row("SELECT unixepoch()", [], |r| r.get(0))
         .map_err(db)?;
+    let (rows, cards) = read_rows(conn)?;
+    let items: Vec<Value> = pending(&rows, &leader)
+        .into_iter()
+        .map(|(family, row)| {
+            let (title, state) = &cards[&row.card_id];
+            json!({
+                "card": input::card_name(row.card_id), "card_id": row.card_id,
+                "title": title, "state": state, "family": family.code(),
+                "note_id": row.note_id, "author": row.author, "created_at": row.created_at,
+                "age_secs": (now - row.created_at).max(0), "line": shown(&row.line),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "action": "inbox", "project_id": id, "ledger": "ready", "leader": leader,
+        "now": now, "count": items.len(), "items": items, "writes": false,
+    }))
+}
+
+/// The title and the state of each card that has a note in [`read_rows`].
+pub(super) type CardInfo = BTreeMap<i64, (String, String)>;
+
+/// The local notes of the cards that are not `done`, oldest first, with the first line of each
+/// and the title and state of each card. `card inbox` and `card stats` both judge these rows
+/// with [`pending`].
+pub(super) fn read_rows(conn: &Connection) -> Result<(Vec<Row>, CardInfo)> {
+    let db = |e: rusqlite::Error| LedgerError::from(e).to_string();
     // Only the first line of each note leaves the database: a note can be 1 MiB.
     let mut stmt = conn
         .prepare(
@@ -167,7 +195,7 @@ pub fn inbox(project: &Path, home: &Path, leader: Option<&str>) -> Result<Value>
         )
         .map_err(db)?;
     let mut rows: Vec<Row> = Vec::new();
-    let mut cards: BTreeMap<i64, (String, String)> = BTreeMap::new();
+    let mut cards: CardInfo = BTreeMap::new();
     let mapped = stmt
         .query_map([], |r| {
             Ok((
@@ -188,22 +216,7 @@ pub fn inbox(project: &Path, home: &Path, leader: Option<&str>) -> Result<Value>
         cards.entry(row.card_id).or_insert((title, state));
         rows.push(row);
     }
-    let items: Vec<Value> = pending(&rows, &leader)
-        .into_iter()
-        .map(|(family, row)| {
-            let (title, state) = &cards[&row.card_id];
-            json!({
-                "card": input::card_name(row.card_id), "card_id": row.card_id,
-                "title": title, "state": state, "family": family.code(),
-                "note_id": row.note_id, "author": row.author, "created_at": row.created_at,
-                "age_secs": (now - row.created_at).max(0), "line": shown(&row.line),
-            })
-        })
-        .collect();
-    Ok(json!({
-        "action": "inbox", "project_id": id, "ledger": "ready", "leader": leader,
-        "now": now, "count": items.len(), "items": items, "writes": false,
-    }))
+    Ok((rows, cards))
 }
 
 #[cfg(test)]
