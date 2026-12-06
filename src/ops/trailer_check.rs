@@ -15,7 +15,9 @@ use std::path::PathBuf;
 /// that commit whose subject or body carries the card-number shape `C-<n>` or `c-<n>` fails as
 /// `card_number` (quoted ledger output, `AC-<n>`, versions and hexadecimal SHAs pass); without
 /// the flag the rule is off. `--message-file` judges one draft commit message with that scan
-/// instead of a range, always on — the commit-msg hook's mode. `ok` is true when nothing
+/// instead of a range, always on — the commit-msg hook's mode; there a draft without a valid
+/// `Moai-Spec` fails on a `spec/` branch of the repository at `--dir` (no rule outside a
+/// repository, on another branch, on a detached HEAD or during a merge). `ok` is true when nothing
 /// fails; otherwise the result is printed and the command exits 1. A value holding the log's
 /// field separator is `malformed_trailers`. Reads only.
 #[derive(clap::Args)]
@@ -53,7 +55,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         {
             return Err("give --message-file alone: the draft scan needs no range or rules".into());
         }
-        return moai_cli::trailers::message_file_check(file);
+        return moai_cli::trailers::message_file_check_in(file, &args.dir);
     }
     let range = args.range.as_deref().ok_or(
         "give a revision range such as <base>..HEAD, or --message-file for one draft message",

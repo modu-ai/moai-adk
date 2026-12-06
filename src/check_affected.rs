@@ -2465,7 +2465,7 @@ fn table_step(facts: &Facts) -> Option<Step> {
 /// `moai trailer-check` applied to the range on the checkout's branch. `None` when no finding
 /// fails, so the plan, the log and the summary of every other run stay as they were. A range that
 /// cannot be read fails the step: an unread range is not a clean one.
-fn trailers_step(facts: &Facts) -> Option<Step> {
+pub(crate) fn trailers_step(facts: &Facts) -> Option<Step> {
     let range = format!("{}..{}", facts.base, facts.head);
     let lines: Vec<String> = match crate::trailers::check(&facts.root, &range, None, None) {
         Ok(answer) => answer["findings"]
