@@ -267,11 +267,26 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 integration_ref,
                 full,
             };
-            let answer = moai_cli::check_affected::run_with(&dir, &range, &opts, keep_going)?;
+            let mut answer = moai_cli::check_affected::run_with(&dir, &range, &opts, keep_going)?;
             // SPEC-20261124-ready-receipt-gate: the summary line is the receipt `card note` reads.
-            if let (Some(out), Some(summary)) = (answer["out"].as_str(), answer["summary"].as_str())
-            {
-                moai_cli::card::ready_receipt::write_summary(std::path::Path::new(out), summary)?;
+            let written = match (answer["out"].as_str(), answer["summary"].as_str()) {
+                (Some(out), Some(summary)) => {
+                    let out = std::path::PathBuf::from(out);
+                    moai_cli::card::ready_receipt::write_summary(&out, summary)?;
+                    Some((out, summary.to_string()))
+                }
+                _ => None,
+            };
+            // SPEC-20261206-batch-runner-row: the runner's own ledger row, which a batch asks for
+            // before it reuses the file. A row that cannot be written changes no result.
+            if let Some((out, summary)) = written {
+                let row = match moai_cli::ledger::command::resolve_home(None) {
+                    Ok(home) => {
+                        moai_cli::card::land::runner_row::record(&dir, &home, &out, &summary)
+                    }
+                    Err(why) => serde_json::json!({"written": false, "why": why}),
+                };
+                answer["runner_row"] = row;
             }
             Ok(answer)
         }

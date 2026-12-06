@@ -39,13 +39,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-1 (REQ-1): a full-run PASS `summary.txt` written by hand, with no row, lands the batch through its own wide check and `receipts_refused` names `no_runner_row` · verify: `cargo nextest run --offline --locked --test card -E 'test(receipt_a_hand_made_receipt_without_a_runner_row)'`
 - AC-2 (REQ-2): a stack whose receipts each have a matching row lands with no check run and `receipts_used` lists them · verify: `cargo nextest run --offline --locked --test card -E 'test(receipt_a_stack_with_full_run_receipts_lands_without_a_check)'`
 - AC-3 (REQ-3): a file changed after its row was written is not reused, the check runs and `receipts_refused` names `digest_differs` · verify: `cargo nextest run --offline --locked --test card -E 'test(receipt_a_file_that_differs_from_its_row)'`
-- AC-4 (REQ-4): the runner's row holds the head, the base and the digest of the summary line, and a second row for the same file is not added · verify: `cargo nextest run --offline --locked --lib -E 'test(runner_row::)'`
+- AC-4 (REQ-4): the runner's row holds the head, the base and the digest of the summary line, and a second row for the same file is not added · verify: `cargo nextest run --offline --locked --test card -E 'test(receipt_the_runner_row_holds_the_head_the_base_and_the_digest)'`
 
 ## Scope
 
 - write: `src/card/land/batch.rs`
 - write: `src/card/land/runner_row.rs`
-- write: `src/card/land/mod.rs`
+- write: `src/card/land.rs`
 - write: `src/ops/check.rs`
 - write: `tests/card/card_land_batch_cli.rs`
 - write: `.moai/specs/SPEC-20261206-batch-runner-row/**`
