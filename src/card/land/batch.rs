@@ -997,6 +997,24 @@ mod tests {
         }
     }
 
+    /// C-818 (C-812 REQ-16 guard): a reused result names the current head and ends in its
+    /// reuse mark, so it is a READY receipt but never a cover of the landing's scans. The mark
+    /// stays after the result word, and a wide reuse that also names its wait covers nothing.
+    #[test]
+    fn a_reused_result_covers_nothing_even_when_it_names_the_head() {
+        use crate::check_affected::Pick;
+        let full = made(Pick::Full, LAST, true);
+        assert!(receipt_covers(&full, LAST), "{full}");
+        for mark in [" reused_of=/t/out", " reused_of=/t/out reuse_wait=4"] {
+            let reused = format!("{full}{mark}");
+            assert!(
+                reused.contains(&format!("head={}", short(LAST))),
+                "{reused}"
+            );
+            assert!(!receipt_covers(&reused, LAST), "{reused}");
+        }
+    }
+
     /// Audit B1 of the follow-up: the in-process run of the batch returns its answer without
     /// writing `summary.txt` (the command line does), so the batch records the line itself, and
     /// what it reads back from the private worktree is the line the real writer made.

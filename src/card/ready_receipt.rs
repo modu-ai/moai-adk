@@ -308,6 +308,30 @@ mod tests {
         }
     }
 
+    /// C-818: a reused result carries `reused_of=` (and maybe `reuse_wait=`) after its result
+    /// word; the gate reads the one `result=` word wherever it stands, and a second or a failing
+    /// one is no receipt.
+    #[test]
+    fn a_reused_summary_is_a_receipt_wherever_its_result_word_stands() {
+        let own = short(HEAD);
+        let line = |tail: &str| {
+            format!("check-affected base=aaaaaaaaaaaa head={own} targets=1 scans=none test-threads=4 test=0 result=PASS{tail}\n")
+        };
+        let pass = Receipt::Pass("aaaaaaaaaaaa".to_string());
+        assert_eq!(judge(&line(" reused_of=/t/out"), HEAD), pass);
+        assert_eq!(judge(&line(" reused_of=/t/out reuse_wait=3"), HEAD), pass);
+        // The result word stays the verdict: a failure, or two words, is no receipt.
+        let failed = line("").replace("result=PASS", "result=FAIL");
+        assert_eq!(
+            judge(&format!("{} reused_of=/t/out\n", failed.trim_end()), HEAD),
+            Receipt::Not("result=FAIL".to_string())
+        );
+        match judge(&line(" result=FAIL reused_of=/t/out"), HEAD) {
+            Receipt::Not(why) => assert!(why.contains("result"), "{why}"),
+            other => panic!("two result words were taken as a receipt: {other:?}"),
+        }
+    }
+
     #[test]
     fn a_lane_summary_line_is_no_receipt() {
         let own = short(HEAD);
