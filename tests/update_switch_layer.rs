@@ -420,7 +420,7 @@ fn plan_is_held_for_a_build_not_in_this_state_folders_versions() {
     let _g = gate();
     // The script lies in the HOME state folder; `HOME_STATE_DIR` is the earlier state folder.
     for rel in [
-        format!("{}/versions/a/bin", moai_cli::HOME_STATE_DIR),
+        format!("{}/versions/a/bin", ".moai-cli"),
         format!("{}/other/a/bin", moai_cli::home_root::MOAI_DIR),
     ] {
         let h = Home::new();

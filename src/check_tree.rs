@@ -69,9 +69,12 @@ fn in_scope_bytes(path: &[u8]) -> bool {
         return false;
     };
     let first = &path[..slash];
-    [crate::state_root::MOAI_DIR, crate::PROJECT_STATE_DIR]
-        .iter()
-        .any(|d| first.eq_ignore_ascii_case(d.as_bytes()))
+    [
+        crate::state_root::MOAI_DIR,
+        crate::state_root::EARLIER_PROJECT_DIR,
+    ]
+    .iter()
+    .any(|d| first.eq_ignore_ascii_case(d.as_bytes()))
 }
 
 fn name_byte(b: u8) -> bool {
@@ -383,7 +386,7 @@ mod tests {
 
     #[test]
     fn the_scope_is_the_two_folders_at_the_top() {
-        let earlier = crate::PROJECT_STATE_DIR;
+        let earlier = crate::state_root::EARLIER_PROJECT_DIR;
         for p in [
             ".moai/project.yaml".to_string(),
             format!("{earlier}/state/x"),

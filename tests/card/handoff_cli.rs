@@ -167,7 +167,9 @@ fn git_repo(dir: &Path) {
 }
 
 fn journal_dir(repo: &Path) -> PathBuf {
-    repo.join(".git").join(".moai-cli").join("claims")
+    // The clone-shared claim journal sits in the state folder the clone resolves to
+    // (SPEC-20261205-plain-state-dir); the resolver answers it.
+    moai_cli::clone_root::path(&repo.join(".git")).join("claims")
 }
 
 fn journal_of(repo: &Path) -> Journal {

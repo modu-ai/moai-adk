@@ -29,7 +29,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
 fn make_repo(dir: &Path) -> String {
     fs::create_dir_all(dir).unwrap();
     git(dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join(".gitignore"), "/.moai-cli/worktrees/\n").unwrap();
+    // The worktrees folder the claims must not stage: the state folder is the new folder now
+    // (SPEC-20261205-plain-state-dir).
+    let ignored = format!("/{}/\n", moai_cli::project_state!("worktrees"));
+    fs::write(dir.join(".gitignore"), ignored).unwrap();
     git(dir, &["add", ".gitignore"]);
     git(dir, &["commit", "-q", "-m", "init"]);
     git(dir, &["rev-parse", "HEAD"])
@@ -53,7 +56,9 @@ fn record(key: &str, logical: &str, base: &str, scope: &[&str]) -> Value {
 }
 
 fn journal_dir(repo: &Path) -> PathBuf {
-    repo.join(".git").join(".moai-cli").join("claims")
+    // The clone-shared claim journal sits in the state folder the clone resolves to; the
+    // resolver answers it (SPEC-20261205-plain-state-dir), so no folder name is spelled here.
+    moai_cli::clone_root::path(&repo.join(".git")).join("claims")
 }
 
 fn seed(repo: &Path, records: &[Value]) {

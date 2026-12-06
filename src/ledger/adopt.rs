@@ -86,6 +86,38 @@ fn state_of(
     Ok(Ok((state, old)))
 }
 
+/// The worktrees that the `held` reservations of the sessions `holders` record, each once and
+/// sorted. `session-register` reads them to keep the ids those sessions are proven by, and to
+/// know the worktrees a lane's own cards are in (SPEC-20261206-lane-restart-takeover REQ-1,
+/// REQ-3). Read-only: it works on a [`super::ReadLedger::conn`].
+pub fn held_worktrees(conn: &Connection, holders: &[String]) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT worktree FROM reservation \
+         WHERE holder = ?1 AND status = 'held' AND worktree IS NOT NULL",
+    )?;
+    let mut out = std::collections::BTreeSet::new();
+    for holder in holders {
+        for worktree in stmt.query_map([holder], |r| r.get::<_, String>(0))? {
+            out.insert(worktree?);
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The holders of every `held` reservation, each once and sorted. The launcher reads them to
+/// leave out the names of lanes that hold a card (SPEC-20261206-lane-restart-takeover REQ-11).
+/// Read-only: it works on a [`super::ReadLedger::conn`].
+pub fn held_holders(conn: &Connection) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT holder FROM reservation WHERE status = 'held' ORDER BY holder")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for holder in rows {
+        out.push(holder?);
+    }
+    Ok(out)
+}
+
 /// The reservation `adopt` would take over, read on any connection: the answer `reclaim` gives
 /// for the same state when the card cannot be taken over. Nothing is written.
 pub fn peek(conn: &Connection, card_id: i64, generation: i64) -> Result<Reservation, ReclaimError> {
@@ -122,6 +154,7 @@ pub fn adopt(
             "lease_secs {lease_secs} is outside {MIN_LEASE_SECS}..={MAX_LEASE_SECS}"
         )));
     }
+    let host_process = crate::host_wake::recorded_host_process(to_holder);
     w.with_write_tx(|tx, now| {
         let (state, old) = match state_of(tx, card_id, generation)? {
             Ok(found) => found,
@@ -175,6 +208,7 @@ pub fn adopt(
             "branch": old.branch,
             "previous_sessions": proof.previous_sessions,
             "card_state": state,
+            "host_process": host_process,
         });
         add_event(tx, now, proof.lane, card_id, "card.adopt", &payload)?;
         let previous = load_reservation(tx, card_id, generation)?

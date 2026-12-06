@@ -443,15 +443,20 @@ fn home_install_inspect_in_an_empty_temporary_home_reports_moai() {
 #[test]
 fn clone_with_nothing_resolves_to_moai() {
     let c = TempHome::new();
-    assert_eq!(clone_root::dir(c.path()), NOW);
-    assert_eq!(clone_root::path(c.path()), c.path().join(".moai"));
+    assert_eq!(clone_root::dir(c.path()), moai_cli::CLONE_STATE_DIR);
+    assert_eq!(
+        clone_root::path(c.path()),
+        c.path().join(moai_cli::CLONE_STATE_DIR)
+    );
 }
 
 #[test]
 fn clone_with_only_the_earlier_folder_stays_on_it() {
+    // The clone-shared state keeps its own earlier name (`moai`, the constant): a clone whose
+    // claims already live there stays on it until a leader moves them (D-C4-1).
     let c = TempHome::new();
-    fs::create_dir_all(c.path().join(".moai-cli/claims")).unwrap();
-    assert_eq!(clone_root::dir(c.path()), EARLIER);
+    fs::create_dir_all(c.path().join(moai_cli::CLONE_STATE_DIR).join("claims")).unwrap();
+    assert_eq!(clone_root::dir(c.path()), moai_cli::CLONE_STATE_DIR);
 }
 
 #[test]
@@ -479,17 +484,24 @@ fn clone_with_files_in_moai_and_no_marker_and_no_earlier_folder_resolves_to_moai
 
 #[test]
 fn clone_with_an_empty_moai_follows_the_earlier_folder_only_where_it_exists() {
+    // The earlier folder of the CLONE state is `moai` (the constant), not the project side's
+    // `.moai-cli`: an empty new folder is not ours only while the clone's own earlier folder
+    // stands beside it.
     let beside = TempHome::new();
-    fs::create_dir_all(beside.path().join(".moai-cli/claims")).unwrap();
+    fs::create_dir_all(beside.path().join(moai_cli::CLONE_STATE_DIR).join("claims")).unwrap();
     fs::create_dir(beside.path().join(".moai")).unwrap();
     assert_eq!(
         clone_root::dir(beside.path()),
-        EARLIER,
+        moai_cli::CLONE_STATE_DIR,
         "an empty .moai is not ours"
     );
     let alone = TempHome::new();
     fs::create_dir(alone.path().join(".moai")).unwrap();
-    assert_eq!(clone_root::dir(alone.path()), NOW);
+    assert_eq!(
+        clone_root::dir(alone.path()),
+        moai_cli::CLONE_STATE_DIR,
+        "an empty .moai alone holds no state"
+    );
 }
 
 // ---- read only -------------------------------------------------------------------------------

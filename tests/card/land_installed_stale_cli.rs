@@ -191,7 +191,9 @@ impl World {
     }
 
     fn card(&self, session: Option<&str>, args: &[&str]) -> Output {
-        let cfg = self.project.join(".moai-cli/project.yaml");
+        // The state folder is the new folder now (SPEC-20261205-plain-state-dir); the scene's live
+        // profile sits under the new name and the helper seed under it is overwritten.
+        let cfg = self.project.join(moai_cli::project_state!("project.yaml"));
         fs::create_dir_all(cfg.parent().unwrap()).unwrap();
         fs::write(&cfg, PROFILE).unwrap();
         let mut all = vec!["card"];

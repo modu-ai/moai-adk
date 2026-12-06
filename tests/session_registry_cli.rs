@@ -1264,6 +1264,277 @@ fn continue_with_no_entry_is_an_ordinary_registration() {
     assert!(entry_json(&fx, "agent-9")["previous_sessions"].is_null());
 }
 
+// ---- evidence a held reservation keeps (SPEC-20261206-lane-restart-takeover) ----
+
+const PROJECT_ID: &str = "demo";
+/// After the four-hour lease of a registration made at `T0`.
+const LATER: &str = "2026-11-13T15:00:00Z";
+
+/// Gives the fixture's repository the profile that names its ledger.
+fn with_profile(fx: &Fixture) {
+    let state = fx.repo.join(moai_cli::PROJECT_STATE_DIR);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(
+        state.join("project.yaml"),
+        format!("{{\"schema_version\":2,\"project_id\":\"{PROJECT_ID}\"}}\n"),
+    )
+    .unwrap();
+}
+
+/// A profile and an empty ledger in the fixture's temporary HOME.
+fn with_ledger(fx: &Fixture) {
+    with_profile(fx);
+    moai_cli::ledger::register(&fx.home, PROJECT_ID).unwrap();
+}
+
+/// A new card that `holder` holds, its reservation recording `worktree`.
+fn hold_card(fx: &Fixture, holder: &str, worktree: Option<&Path>, scope: &str) -> i64 {
+    let mut w = moai_cli::ledger::open_write(&fx.home, PROJECT_ID).unwrap();
+    let card = w
+        .with_write_tx(|tx, now| {
+            tx.execute(
+                "INSERT INTO card (title, state, created_by, created_at, updated_at) \
+                 VALUES ('card', 'ready', 'test', ?1, ?1)",
+                [now],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+        .unwrap();
+    moai_cli::ledger::reservation::reserve(
+        &mut w,
+        card,
+        holder,
+        &[scope.to_string()],
+        3600,
+        worktree.map(|p| p.to_str().unwrap()),
+        Some("lane"),
+    )
+    .unwrap();
+    card
+}
+
+/// `session-register` for `name` from the main checkout as `session`, judged at `now`.
+fn register_at(
+    fx: &Fixture,
+    session: &str,
+    name: &str,
+    now: &str,
+    extra: &[&str],
+) -> std::process::Output {
+    let repo = repo_arg(fx);
+    let mut args = vec![repo.as_str(), "--name", name, "--now", now];
+    args.extend_from_slice(extra);
+    run_as(fx, &fx.repo, Some(session), &args)
+}
+
+/// Every file of the registry folder with its bytes.
+fn registry_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = fs::read_dir(fx.sessions())
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A refusal that keeps the registry byte for byte; returns its message.
+fn kept(fx: &Fixture, out: &Output, before: &[(String, Vec<u8>)], label: &str) -> String {
+    let (kind, message) = refused(out);
+    assert_eq!(kind, "conflict", "{label}: {message}");
+    assert_eq!(
+        registry_files(fx),
+        before,
+        "{label}: the registry is as it was"
+    );
+    message
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-1 (REQ-1): a plain registration that would drop the
+/// session id of a held card is refused, names `--continue` and each worktree, and leaves the
+/// entry as it was; the continuation it names goes through.
+#[test]
+fn keep_evidence_a_plain_registration_over_a_held_reservation_is_refused() {
+    let fx = Fixture::new();
+    with_ledger(&fx);
+    let wt_a = linked_worktree(&fx, "lane-a");
+    let wt_b = linked_worktree(&fx, "lane-b");
+    let first = ok(&register_at(&fx, &sid(1), "agent-9", T0, &[]));
+    hold_card(&fx, &sid(1), Some(&wt_a), "src/a/");
+    hold_card(&fx, &sid(1), Some(&wt_b), "src/b/");
+    let before = registry_files(&fx);
+
+    let instance = first["instance"].as_str().unwrap();
+    let cases: [(&str, &str, &[&str]); 2] = [
+        ("an ended lease", LATER, &[]),
+        (
+            "an ended lease with its instance",
+            LATER,
+            &["--instance", instance],
+        ),
+    ];
+    for (label, now, extra) in cases {
+        let out = register_at(&fx, &sid(2), "agent-9", now, extra);
+        let message = kept(&fx, &out, &before, label);
+        for needle in ["--continue", wt_a.to_str().unwrap(), wt_b.to_str().unwrap()] {
+            assert!(message.contains(needle), "{label}: {needle}: {message}");
+        }
+    }
+
+    let got = ok(&register_at(
+        &fx,
+        &sid(2),
+        "agent-9",
+        LATER,
+        &["--continue"],
+    ));
+    assert_eq!(got["status"], "continued", "{got}");
+    assert_eq!(
+        entry_json(&fx, "agent-9")["previous_sessions"],
+        json!([sid(1)])
+    );
+}
+
+/// AC-1 (REQ-1): an id the entry only lists as a previous session is evidence too.
+#[test]
+fn keep_evidence_a_listed_previous_session_is_kept_too() {
+    let fx = Fixture::new();
+    with_ledger(&fx);
+    let wt = linked_worktree(&fx, "lane-a");
+    ok(&register_at(&fx, &sid(1), "agent-9", T0, &[]));
+    ok(&register_at(&fx, &sid(2), "agent-9", T0, &["--continue"]));
+    hold_card(&fx, &sid(1), Some(&wt), "src/a/");
+    let before = registry_files(&fx);
+    let out = register_at(&fx, &sid(3), "agent-9", LATER, &[]);
+    let message = kept(&fx, &out, &before, "a previous session");
+    assert!(message.contains(wt.to_str().unwrap()), "{message}");
+}
+
+/// AC-1 (REQ-1): a session that registers another name has its old entry removed, with the ids
+/// that entry lists; that removal is refused the same way.
+#[test]
+fn keep_evidence_a_registration_under_another_name_keeps_them_too() {
+    let fx = Fixture::new();
+    with_ledger(&fx);
+    let wt = linked_worktree(&fx, "lane-a");
+    ok(&register_at(&fx, &sid(1), "agent-9", T0, &[]));
+    ok(&register_at(&fx, &sid(2), "agent-9", T0, &["--continue"]));
+    hold_card(&fx, &sid(1), Some(&wt), "src/a/");
+    let before = registry_files(&fx);
+    let out = register_at(&fx, &sid(2), "agent-8", T0, &[]);
+    let message = kept(&fx, &out, &before, "another name");
+    assert!(message.contains("agent-9"), "{message}");
+}
+
+/// AC-1 (REQ-1): a plain re-registration by the session the entry already names keeps the ids
+/// the entry lists, so it removes nothing and is not refused.
+#[test]
+fn keep_evidence_a_same_session_registration_keeps_the_old_ids() {
+    let fx = Fixture::new();
+    with_ledger(&fx);
+    let wt = linked_worktree(&fx, "lane-a");
+    ok(&register_at(&fx, &sid(1), "agent-9", T0, &[]));
+    ok(&register_at(&fx, &sid(2), "agent-9", T0, &["--continue"]));
+    hold_card(&fx, &sid(1), Some(&wt), "src/a/");
+    let got = ok(&register_at(&fx, &sid(2), "agent-9", LATER, &[]));
+    assert_eq!(got["status"], "registered", "{got}");
+    assert_eq!(got["previous"], "expired", "{got}");
+    let entry = entry_json(&fx, "agent-9");
+    assert_eq!(entry["session"], sid(2).as_str(), "{entry}");
+    assert_eq!(entry["previous_sessions"], json!([sid(1)]), "{entry}");
+}
+
+/// AC-1 (REQ-2): when it cannot be told whether the removed id holds a card, the registration is
+/// refused; a registration that removes no id does not need the ledger.
+#[test]
+fn keep_evidence_an_unreadable_ledger_refuses() {
+    for label in [
+        "a ledger that is no database",
+        "a profile with no project id",
+    ] {
+        let fx = Fixture::new();
+        with_ledger(&fx);
+        ok(&register_at(&fx, &sid(1), "agent-9", T0, &[]));
+        if label == "a ledger that is no database" {
+            let path = moai_cli::ledger::ledger_path(&fx.home, PROJECT_ID).unwrap();
+            fs::write(path, "not a database").unwrap();
+        } else {
+            let state = fx.repo.join(moai_cli::PROJECT_STATE_DIR);
+            fs::write(state.join("project.yaml"), "{}\n").unwrap();
+        }
+        let before = registry_files(&fx);
+        let out = register_at(&fx, &sid(2), "agent-9", LATER, &[]);
+        let message = kept(&fx, &out, &before, label);
+        assert!(message.contains("--continue"), "{label}: {message}");
+        assert!(message.contains("cannot be read"), "{label}: {message}");
+
+        let got = ok(&register_at(&fx, &sid(1), "agent-9", LATER, &[]));
+        assert_eq!(got["status"], "registered", "{label}: {got}");
+    }
+}
+
+/// AC-1 (REQ-1): without a `held` reservation of the removed id whose recorded worktree exists,
+/// the registration is the ordinary one.
+#[test]
+fn keep_evidence_without_a_held_card_the_registration_is_as_before() {
+    for label in [
+        "no ledger",
+        "no reservation",
+        "another session's reservation",
+        "a worktree folder that is gone",
+        "a reservation with no worktree",
+        "a released reservation",
+        "a reservation held for review",
+    ] {
+        let fx = Fixture::new();
+        with_profile(&fx);
+        let wt = linked_worktree(&fx, "lane-a");
+        ok(&register_at(&fx, &sid(1), "agent-9", T0, &[]));
+        if label != "no ledger" {
+            moai_cli::ledger::register(&fx.home, PROJECT_ID).unwrap();
+        }
+        let set_status = |status: &str| {
+            let card = hold_card(&fx, &sid(1), Some(&wt), "src/a/");
+            let mut w = moai_cli::ledger::open_write(&fx.home, PROJECT_ID).unwrap();
+            w.with_write_tx(|tx, _| {
+                tx.execute_batch(&format!(
+                    "UPDATE reservation SET status = '{status}' WHERE card_id = {card}"
+                ))?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        match label {
+            "another session's reservation" => {
+                hold_card(&fx, &sid(7), Some(&wt), "src/a/");
+            }
+            "a worktree folder that is gone" => {
+                let gone = fx.repo.parent().unwrap().join("gone");
+                hold_card(&fx, &sid(1), Some(&gone), "src/a/");
+            }
+            "a reservation with no worktree" => {
+                hold_card(&fx, &sid(1), None, "src/a/");
+            }
+            "a released reservation" => set_status("released"),
+            "a reservation held for review" => set_status("held_for_review"),
+            _ => {}
+        }
+        let got = ok(&register_at(&fx, &sid(2), "agent-9", LATER, &[]));
+        assert_eq!(got["status"], "registered", "{label}: {got}");
+        assert_eq!(got["previous"], "expired", "{label}: {got}");
+        assert_eq!(
+            entry_json(&fx, "agent-9")["session"],
+            sid(2).as_str(),
+            "{label}"
+        );
+    }
+}
+
 /// `--continue` takes no instance, no release and no show: a usage error (exit 2).
 #[test]
 fn continue_does_not_combine_with_instance_release_or_show() {

@@ -745,7 +745,7 @@ fn ignore_block(root: &Path, list_local: bool, ignore_text: Option<&str>) -> Res
             return Err(format!(
                 "git tracks {}/{name}, a name a .gitignore line cannot hold (it has a line break); \
                  rename it before the update",
-                crate::PROJECT_STATE_DIR
+                state_root::EARLIER_PROJECT_DIR
             ));
         }
         moved.push((name, path));
@@ -784,7 +784,7 @@ fn ignore_block(root: &Path, list_local: bool, ignore_text: Option<&str>) -> Res
                 h.rule,
                 h.origin,
                 h.path,
-                crate::PROJECT_STATE_DIR
+                state_root::EARLIER_PROJECT_DIR
             ),
             None => format!(
                 "left ignored by your rule `{}` in {}: {}",
@@ -804,7 +804,7 @@ fn ignore_block(root: &Path, list_local: bool, ignore_text: Option<&str>) -> Res
         }
         shown.push(format!(
             "kept because git tracks {}/{name}, which the update moves to {path}",
-            crate::PROJECT_STATE_DIR
+            state_root::EARLIER_PROJECT_DIR
         ));
         allow.push(path);
     }
@@ -1531,7 +1531,7 @@ fn tracked_in_earlier_folder(
     }
     let Some(stdout) = ask_project(
         root,
-        &["ls-files", "-z", "--", crate::PROJECT_STATE_DIR],
+        &["ls-files", "-z", "--", state_root::EARLIER_PROJECT_DIR],
         "which files git tracks in the earlier state folder",
         notes,
     )?
@@ -1543,7 +1543,7 @@ fn tracked_in_earlier_folder(
         let path = std::str::from_utf8(path).map_err(|_| {
             format!(
                 "git tracks a name under {}/ that is not UTF-8 text; rename it before the update",
-                crate::PROJECT_STATE_DIR
+                state_root::EARLIER_PROJECT_DIR
             )
         })?;
         let Some((_, rest)) = path.split_once('/') else {

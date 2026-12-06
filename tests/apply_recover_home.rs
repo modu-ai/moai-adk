@@ -403,7 +403,7 @@ fn every_road_to_a_home_file_asks() {
 
     for folder in [
         moai_cli::state_root::MOAI_DIR,
-        moai_cli::HOME_STATE_DIR,
+        ".moai-cli",
         ".claude",
         ".codex",
         ".omp",

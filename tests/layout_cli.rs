@@ -36,7 +36,9 @@ fn setup_project(home: &Path) -> (PathBuf, PathBuf) {
         b"{\"o\":1}",
     )
     .unwrap();
-    let claims = project.join(".git/.moai-cli/claims");
+    // The clone state the clone resolves to (SPEC-20261205-plain-state-dir): the claim
+    // journal lives there, so the commands find it.
+    let claims = moai_cli::clone_root::path(&project.join(".git")).join("claims");
     fs::create_dir_all(&claims).unwrap();
     fs::create_dir_all(home).unwrap();
     (project, home.to_path_buf())
@@ -116,7 +118,9 @@ fn home_layout_opt_in_moves_without_deleting_and_reverts() {
     );
     let v = envelope(&out);
     assert_eq!(v["result"]["outcome"], json!("unclaimed"));
-    assert!(project.join(".git/.moai-cli/claims").is_dir());
+    assert!(moai_cli::clone_root::path(&project.join(".git"))
+        .join("claims")
+        .is_dir());
 
     // Plan: binds entries and digests, writes nothing on either side.
     let home_before = hash_tree(&home);
@@ -325,7 +329,9 @@ fn layout_default_keeps_project_side() {
     );
     assert!(out.status.success());
     assert!(
-        project.join(".git/.moai-cli/claims").is_dir(),
+        moai_cli::clone_root::path(&project.join(".git"))
+            .join("claims")
+            .is_dir(),
         "the claim journal still resolves project-side by default"
     );
 }
@@ -450,7 +456,7 @@ fn layout_apply_refuses_while_the_claim_journal_is_busy() {
 
     // Hold the same advisory lock a claim-acquire holds (cross-process, so the
     // subprocess below really sees busy).
-    let claims = project.join(".git/.moai-cli/claims");
+    let claims = moai_cli::clone_root::path(&project.join(".git")).join("claims");
     let journal = moai_cli::claim::Journal::open(&claims).unwrap();
     assert!(
         journal.try_lock().unwrap(),

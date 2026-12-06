@@ -392,3 +392,195 @@ fn named_beside_a_role_flag_is_claimed_and_alone_is_not() {
     );
     assert!(!machine_dir(&e2).exists());
 }
+
+// ---- names of lanes that hold a card (SPEC-20261206-lane-restart-takeover REQ-11, REQ-12) ----
+
+const LEDGER_ID: &str = "demo";
+
+/// The registry entry of the lane `lane`: its host session `session` and the ids it had before.
+/// The lease has ended, so the entry holds the name only through what it lists.
+fn lane_entry(p: &Path, lane: &str, session: &str, previous: &[String]) {
+    let dir = clone_sessions(p);
+    fs::create_dir_all(&dir).unwrap();
+    let entry = serde_json::json!({
+        "schema_version": 1,
+        "name": lane,
+        "instance": "0123456789abcdef0123456789abcdef",
+        "lease_until": 0,
+        "mode": "agent",
+        "session": session,
+        "previous_sessions": previous,
+    });
+    fs::write(
+        dir.join(format!("{lane}.json")),
+        serde_json::to_vec(&entry).unwrap(),
+    )
+    .unwrap();
+}
+
+/// The project profile that names the ledger, and an empty ledger in the temporary HOME.
+fn with_ledger(e: &Env, p: &Path) {
+    assert!(
+        p.join(".git").exists(),
+        "the project must be a git repository"
+    );
+    let profile = moai_cli::state_root::path(p, "project.yaml");
+    fs::write(
+        profile,
+        format!("{{\"schema_version\":2,\"project_id\":\"{LEDGER_ID}\"}}\n"),
+    )
+    .unwrap();
+    moai_cli::ledger::register(e.home.path(), LEDGER_ID).unwrap();
+}
+
+/// A new card that `holder` holds, in a scope of its own.
+fn hold_card(e: &Env, holder: &str, scope: &str) {
+    let mut w = moai_cli::ledger::open_write(e.home.path(), LEDGER_ID).unwrap();
+    let card = w
+        .with_write_tx(|tx, now| {
+            tx.execute(
+                "INSERT INTO card (title, state, created_by, created_at, updated_at) \
+                 VALUES ('card', 'ready', 'test', ?1, ?1)",
+                [now],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+        .unwrap();
+    moai_cli::ledger::reservation::reserve(
+        &mut w,
+        card,
+        holder,
+        &[scope.to_string()],
+        3600,
+        None,
+        Some("lane"),
+    )
+    .unwrap();
+}
+
+/// Every name of the launcher's list except `except` has a registry entry, and the host session
+/// of each, or one it had before (alternating), holds a card: the registry lists the holders of
+/// the names, the ledger says they hold.
+fn all_but_one_are_holder_names(e: &Env, p: &Path, except: &str) {
+    for (i, n) in moai_cli::session::AGENT_NAMES.iter().enumerate() {
+        if *n == except {
+            continue;
+        }
+        let holder = format!("holder-{i}");
+        let lane = format!("agent-{n}");
+        if i % 2 == 0 {
+            lane_entry(p, &lane, &holder, &[]);
+        } else {
+            let before = ["older".to_string(), holder.clone()];
+            lane_entry(p, &lane, &format!("later-{i}"), &before);
+        }
+        hold_card(e, &holder, &format!("scope-{i}/"));
+    }
+}
+
+/// AC-5 (REQ-11): every name but one belongs to a holder of a `held` reservation, as its session
+/// or as a previous one, so the dry run names the remaining one, however often it is asked.
+#[test]
+fn holder_name_all_but_one_picks_the_remaining_name() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    let free = moai_cli::session::AGENT_NAMES[11];
+    all_but_one_are_holder_names(&e, p.path(), free);
+    for _ in 0..3 {
+        let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+        assert_eq!(name(&out), format!("agent-{free}"));
+        assert!(
+            out.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// Ends the reservations of `holder`, as a lane that finished its card does.
+fn release_cards_of(e: &Env, holder: &str) {
+    let mut w = moai_cli::ledger::open_write(e.home.path(), LEDGER_ID).unwrap();
+    w.with_write_tx(|tx, _| {
+        tx.execute(
+            "UPDATE reservation SET status = 'released' WHERE holder = ?1",
+            [holder],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// AC-5 (REQ-11): a name is skipped only for a `held` reservation. Other launchers hold every
+/// name but `keep` machine-wide, so the pick is `keep` or nothing: a released reservation of the
+/// session its entry lists, a card of a session no entry lists, and an entry with no card skip
+/// nothing, and the name goes only when that session holds a card again.
+#[test]
+fn holder_name_without_a_held_reservation_is_picked_as_before() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    let keep = moai_cli::session::AGENT_NAMES[7];
+    lane_entry(p.path(), &format!("agent-{keep}"), "holder-keep", &[]);
+    let _held = hold_all_but(&e, Some(keep));
+    let picked = |p: &Path| run(&e, p, &["cc", "-a", "--dry-run"]);
+    // An entry that lists a session which holds no card.
+    let out = picked(p.path());
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    assert!(out.stderr.is_empty());
+    // A released reservation of that session, and a held one of a session no entry lists.
+    hold_card(&e, "holder-keep", "scope-a/");
+    release_cards_of(&e, "holder-keep");
+    hold_card(&e, "nobody-lists-this-session", "scope-b/");
+    let out = picked(p.path());
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    assert!(out.stderr.is_empty());
+    // The session holds a card again: the only name left is skipped, so no name is left.
+    hold_card(&e, "holder-keep", "scope-c/");
+    let err = refused(&picked(p.path()));
+    assert!(err.contains("--name"), "{err}");
+}
+
+/// AC-5 (REQ-12): a ledger that is no database cannot be read: the launcher picks as it does
+/// today (the holder names are not skipped, so only the machine-wide locks narrow the pick) and
+/// says in one line that the ledger could not be read.
+#[test]
+fn holder_name_unreadable_ledger_picks_as_today_and_says_so_once() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    let remaining = moai_cli::session::AGENT_NAMES[5];
+    all_but_one_are_holder_names(&e, p.path(), remaining);
+    let path = moai_cli::ledger::ledger_path(e.home.path(), LEDGER_ID).unwrap();
+    fs::write(path, "not a database").unwrap();
+    let keep = moai_cli::session::AGENT_NAMES[20];
+    let _held = hold_all_but(&e, Some(keep));
+    let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("ledger"), "{stderr}");
+    assert!(stderr.contains("cannot be read"), "{stderr}");
+}
+
+/// AC-5 (REQ-12): a registry that cannot be read is named in the one line, and the pick is as
+/// today.
+#[test]
+fn holder_name_unreadable_registry_picks_as_today_and_says_so_once() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    // An entry that is a link makes the registry unreadable for the strict reader.
+    let dir = clone_sessions(p.path());
+    fs::create_dir_all(&dir).unwrap();
+    let target = p.path().join("elsewhere.json");
+    fs::write(&target, "{}").unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("agent-ann.json")).unwrap();
+    let keep = moai_cli::session::AGENT_NAMES[20];
+    let _held = hold_all_but(&e, Some(keep));
+    let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("session registry"), "{stderr}");
+}

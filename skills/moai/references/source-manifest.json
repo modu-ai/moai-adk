@@ -512,7 +512,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "31a26aed8a4d9c4c30cd33159a80bebcc876f46a0d0551896e52226acc429449"
+      "sha256": "1d04d507282c6210b7cdd7c3e9c124b549a8b13facf7c9cc69e4fb2ad12ded56"
     },
     "workflows/plan.md": {
       "sha256": "f5391486a1ec24d20803b8c3c55914c6e4ec34c8293b56e30a90f7be84134f53",
@@ -575,7 +575,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins."
       },
-      "sha256": "c66385f1baaa318200e629ef60e35ab57ec45c14a04b5404de9306b353a13879"
+      "sha256": "aa17de6593adbb09b231034811e06be687862ea63b34d35e97de47c7a024023a"
     }
   }
 }

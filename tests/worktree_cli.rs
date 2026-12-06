@@ -100,9 +100,10 @@ fn record_args(dir: &Path, rec: &Value, comment: &Value) -> Vec<String> {
     ]
 }
 
-/// Seeds the clone's claim journal (06-A layout) with the given records.
+/// Seeds the clone's claim journal (06-A layout) with the given records. The journal lives in
+/// the clone state the clone resolves to (SPEC-20261205-plain-state-dir).
 fn seed_journal(repo: &Path, records: &[Value]) {
-    let dir = repo.join(".git").join(".moai-cli").join("claims");
+    let dir = moai_cli::clone_root::path(&repo.join(".git")).join("claims");
     fs::create_dir_all(&dir).unwrap();
     let lines: String = records
         .iter()

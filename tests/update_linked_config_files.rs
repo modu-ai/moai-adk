@@ -61,7 +61,7 @@ fn fixture(prepare: impl FnOnce(&Path)) -> Fixture {
 
 /// A temporary HOME on the earlier generation's state folder (no marker of this generation).
 fn earlier_home() -> Fixture {
-    fixture(|home| fs::create_dir_all(home.join(moai_cli::HOME_STATE_DIR)).unwrap())
+    fixture(|home| fs::create_dir_all(home.join(".moai-cli")).unwrap())
 }
 
 /// A temporary HOME whose state folder is this generation's (the marker is there).

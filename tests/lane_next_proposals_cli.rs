@@ -39,7 +39,8 @@ impl Fixture {
     }
 
     fn proposals(&self) -> PathBuf {
-        self.repo.join(".git/.moai-cli/sessions/proposals")
+        // The clone state the clone resolves to (SPEC-20261205-plain-state-dir).
+        moai_cli::clone_root::path(&self.repo.join(".git")).join("sessions/proposals")
     }
 
     fn register(&self, name: &str) {

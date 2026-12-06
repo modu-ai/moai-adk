@@ -1388,7 +1388,7 @@ fn outside_project_writes_follow_the_config() {
         moai_cli::hook_config::HOOK_CONFIG_FILE
     );
     assert!(reason.contains(&named), "{reason}");
-    assert!(!reason.contains(moai_cli::HOME_STATE_DIR), "{reason}");
+    assert!(!reason.contains(".moai-cli"), "{reason}");
     assert_allow(&dispatch(
         "tool-preflight",
         &root,

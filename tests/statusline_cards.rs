@@ -4,7 +4,7 @@
 //! on a line of its own between the first line and the usage windows, behind the two versions
 //! (SPEC-20261123-statusline-order-bars): `🗿 4.2648.20 | 📋 25 → 👀 3 → ✅ 12 | 🙋 5`. The first
 //! line says who and where (SPEC-20261123-statusline-order-bars):
-//! `🧠 Opus | 📡 owner/repo, ⬇️ 46 🔀 0 | 🅱️ <integration>(🏷️ <tip>) | 🌳 <branch>`.
+//! `🧠 Opus | 📡 owner/repo, 📮 46 🔀 0 | 🅱️ <integration>(🏷️ <tip>) | 🌳 <branch>`.
 //!
 //! Every case runs the real binary through `TempHome` (a temporary HOME, nothing of the real
 //! environment but a PATH for git) against a ledger built in that HOME. The read is local and
@@ -31,7 +31,11 @@ const MIX: [(&str, usize); 6] = [
     ("done", 12),
 ];
 
-const FORGE_CACHE: &str = ".moai-cli/state/github/counts.json";
+/// The forge counts cache, found through the resolver (SPEC-20261205-plain-state-dir): the
+/// scene plants it where the render reads it, so no earlier folder is ever created.
+fn forge_cache(project: &Path) -> PathBuf {
+    moai_cli::state_root::path(project, "state/github/counts.json")
+}
 
 /// The MoAI version item of this build. The fixture's input carries no Claude Code version, so
 /// this item alone opens the second line, in front of the flow (SPEC-20261123-statusline-order-bars
@@ -55,9 +59,10 @@ fn fixture() -> Fixture {
         &project,
         &["commit", "-q", "--allow-empty", "-m", "fixture"],
     );
-    std::fs::create_dir_all(project.join(FORGE_CACHE).parent().unwrap()).unwrap();
+    let cache = forge_cache(&project);
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
     std::fs::write(
-        project.join(FORGE_CACHE),
+        cache,
         "{\"open_issues\":46,\"open_prs\":0,\"fetched_at\":4102444800}\n",
     )
     .unwrap();
@@ -211,7 +216,7 @@ impl Fixture {
 /// The first line of the fixture: the project names no integration branch and the checkout is
 /// the main one, so the line carries no where item (C-727: the `🌳` item is a linked worktree's
 /// alone and the `🅱️` item needs a known integration branch).
-const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0 | 🅱️ main +1";
+const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, 📮 46 🔀 0 | 🅱️ main +1";
 /// The flow line of the [`MIX`] ledger with the note of [`Fixture::with_mix`]: 3 submitted (2
 /// review, 1 by its note), 2 stale, 5 on hold, 20 draft, 25 ready, 12 done today, no card of
 /// mine (the session holds none). The drafts are not on the line, the 2 stale cards are drawn
@@ -279,12 +284,12 @@ fn active_cards_nobody_holds_are_stale_and_review_cards_are_submitted() {
 fn the_flow_line_keeps_its_place_without_fresh_forge_counts() {
     let f = fixture();
     f.with_mix();
-    std::fs::remove_file(f.project.join(FORGE_CACHE)).unwrap();
+    std::fs::remove_file(forge_cache(&f.project)).unwrap();
     // SPEC-20261121-statusline-detached REQ-3: a failed forge read says `n/a` in place —
     // never a zero and never a hidden segment.
     assert_eq!(
         f.line1(),
-        "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ n/a 🔀 n/a | 🅱️ main +1",
+        "🧠 Opus | 📡 modu-ai/moai-adk, 📮 n/a 🔀 n/a | 🅱️ main +1",
         "without fresh forge counts the slots say unknown, with the comma kept"
     );
     assert_eq!(f.flow_line(), flow_mix());
@@ -399,7 +404,9 @@ fn width_ladder_writes_the_widest_form_without_a_usable_columns() {
 fn width_ladder_subtracts_the_configured_padding() {
     let f = fixture();
     f.with_mix();
-    let config = f.project.join(".moai-cli/config/sections/statusline.yaml");
+    // The config sits under the state folder the resolver names
+    // (SPEC-20261205-plain-state-dir).
+    let config = moai_cli::state_root::path(&f.project, "config/sections/statusline.yaml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let widest = flow_mix_line();
     let w = display_width(&widest);
@@ -515,7 +522,7 @@ fn the_cards_option_hides_the_segment() {
     let f = fixture();
     let baseline = f.plain();
     f.with_mix();
-    let config = f.project.join(".moai-cli/config/sections/statusline.yaml");
+    let config = moai_cli::state_root::path(&f.project, "config/sections/statusline.yaml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "statusline:\n  segments:\n    cards: false\n").unwrap();
     assert_eq!(f.plain(), baseline);
@@ -597,13 +604,13 @@ fn write_the_golden_ledger_fixture() {
 /// distance to the integration branch although the lane is three commits ahead, and no `↑ ↓` as
 /// `next` has no upstream here.
 fn line_worktree(tip: &str) -> String {
-    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 statusline-flow +2 | 🔗 #12 pending")
+    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 statusline-flow +2 | 🔗 #12 pending")
 }
 /// The first line of the main checkout on the integration branch: the `🅱️` item alone names
 /// `next` with its tip, two commits ahead of its upstream, and the changed file rides it (C-727:
 /// the main checkout grows no `🌳` item).
 fn line_main(tip: &str) -> String {
-    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) ↑2 +1 | 🔗 #12 pending")
+    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 7 🔀 3 | 🅱️ next(🏷️ {tip}) ↑2 +1 | 🔗 #12 pending")
 }
 /// The first line of a project without an integration branch: a main checkout shows no where
 /// item, and no count against its own upstream.
@@ -628,7 +635,7 @@ fn write_profile(project: &Path, integration: Option<&str>) {
 }
 
 fn write_forge_counts(project: &Path, issues: i64, prs: i64) {
-    let file = project.join(FORGE_CACHE);
+    let file = forge_cache(project);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         file,

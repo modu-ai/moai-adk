@@ -680,7 +680,7 @@ mod tests {
             std::fs::write(path, bytes).unwrap();
         };
         let stamp = "20261101T000000Z";
-        let area = format!("{}/backups/{stamp}", crate::PROJECT_STATE_DIR);
+        let area = format!("{}/backups/{stamp}", crate::state_root::EARLIER_PROJECT_DIR);
         let bytes = serde_json::to_vec(old).unwrap();
         let receipt = json!({
             "schema_version": 1, "project": root.to_string_lossy(), "backup": stamp,

@@ -24,7 +24,7 @@ pub const SHARED_INTERFACE_PATHS: &[&str] = &[
     "Cargo.lock",
     "Cargo.toml",
     ".github/**",
-    crate::project_state!("manifests/**"),
+    crate::state_root::EARLIER_MANIFESTS_GLOB,
     // #2696 C2: a migrated project keeps its manifests in `.moai/` (state_root `rust`).
     ".moai/manifests/**",
     "AGENTS.md",

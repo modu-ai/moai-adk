@@ -80,7 +80,9 @@ fn record(key: &str, issue: i64, state: &str, effects: Vec<Value>) -> Value {
 }
 
 fn seed(root: &Path, other: Value) {
-    let dir = root.join(".git/.moai-cli/claims");
+    // The claim journal sits in the clone state the clone resolves to
+    // (SPEC-20261205-plain-state-dir); the resolver answers it.
+    let dir = moai_cli::clone_root::path(&root.join(".git")).join("claims");
     fs::create_dir_all(&dir).unwrap();
     let lines: String = [record(KEY_A, 1, "running", vec![]), other]
         .iter()

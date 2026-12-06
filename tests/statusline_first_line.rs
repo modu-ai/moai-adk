@@ -1,5 +1,5 @@
 //! The first line of the status line (SPEC-20261123-statusline-order-bars REQ-8 to REQ-11, AC-10
-//! to AC-14): `🧠 <model> | 📡 <repository>, ⬇️ <issues> 🔀 <requests> | 🅱️ <integration>(🏷️ <tip>) |
+//! to AC-14): `🧠 <model> | 📡 <repository>, 📮 <issues> 🔀 <requests> | 🅱️ <integration>(🏷️ <tip>) |
 //! 🌳 <checked-out branch> | 🔗 <request>`. The integration item is the configured local
 //! integration branch with the first seven characters of the commit its local ref names; the
 //! checked-out item is the branch the `HEAD` file names, and a detached `HEAD` leaves it out.
@@ -154,7 +154,7 @@ impl Repo {
 /// forge counts, the integration item with `tip` and the changed files it carries (C-727: the
 /// checked-out lane branch grows no item of its own), then the request.
 fn lane_line(tip: &str, dirty: &str) -> String {
-    format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ {tip}){dirty} | 🔗 #1234 pending")
+    format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ {tip}){dirty} | 🔗 #1234 pending")
 }
 
 /// AC-10: on a lane branch two commits ahead of the integration branch the first line names the
@@ -188,7 +188,7 @@ fn a_detached_leader_shows_the_integration_item_and_no_checked_out_item() {
     assert_eq!(
         line,
         format!(
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ {tip})"
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ {tip})"
         ),
         "{line}"
     );
@@ -260,14 +260,14 @@ fn an_integration_branch_without_a_local_ref_says_n_a() {
     let line = repo.first_line(true, None);
     assert_eq!(
         line,
-        format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ n/a) | 🔗 #1234 pending"),
+        format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ n/a) | 🔗 #1234 pending"),
         "{line}"
     );
     repo.git(&["checkout", "-q", "--detach", "HEAD"]);
     let line = repo.first_line(false, None);
     assert_eq!(
         line,
-        format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ n/a)"),
+        format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ n/a)"),
         "{line}"
     );
 }
@@ -296,6 +296,6 @@ fn the_main_checkout_carries_its_changed_files_on_the_integration_item() {
     for mark in ["🧭", "↑", "↓", "🌳"] {
         assert!(!line.contains(mark), "{mark} in {line}");
     }
-    assert!(line.contains("⬇️ 1 🔀 0"), "the repository counts: {line}");
+    assert!(line.contains("📮 1 🔀 0"), "the repository counts: {line}");
     assert!(line.ends_with("🔗 #1234 pending"), "the request: {line}");
 }

@@ -3276,7 +3276,10 @@ fn a_tracked_entry_set_aside_is_not_blocked_by_the_team_gitignore() {
 fn a_hidden_marker_blocks_the_plan_when_only_a_set_aside_entry_is_tracked() {
     // The folder names come from the library constants: the test builds no earlier layout of
     // its own beyond what `kept_fixture` writes.
-    let (earlier, moai) = (moai_cli::PROJECT_STATE_DIR, moai_cli::state_root::MOAI_DIR);
+    let (earlier, moai) = (
+        moai_cli::state_root::EARLIER_PROJECT_DIR,
+        moai_cli::state_root::MOAI_DIR,
+    );
     let marker = format!("{moai}/{}", moai_cli::state_root::RUST_MARKER);
     let hidden = format!(
         "/{moai}/*\n!/{moai}/project.yaml\n!/{moai}/specs/\n!/{moai}/evals/\n!/{moai}/manifests/\n"

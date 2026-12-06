@@ -52,7 +52,7 @@ pub struct Theme {
     pub version: &'static str,
     /// `📡` repository (blue).
     pub repo: &'static str,
-    /// `⬇️` open Issues (peach).
+    /// `📮` open Issues (peach).
     pub issues: &'static str,
     /// `🔀` open pull requests and `🔗` the request of the branch (pink).
     pub prs: &'static str,
@@ -357,7 +357,7 @@ impl Renderer {
                     } else {
                         ("n/a".to_string(), "n/a".to_string(), t.muted, t.muted)
                     };
-                    group.push(piece(issues_color, width::icon_text("⬇️", &issues)));
+                    group.push(piece(issues_color, width::icon_text("📮", &issues)));
                     group.push(piece(prs_color, width::icon_text("🔀", &prs)));
                 }
                 form.push(group);
@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(
             plain(&full_status(), &[]),
             format!(
-                "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3\n{FULL_VERSIONS}\n{FULL_WINDOWS}"
+                "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🌳 main +3\n{FULL_VERSIONS}\n{FULL_WINDOWS}"
             )
         );
     }
@@ -1020,7 +1020,7 @@ mod tests {
             let line = plain(&status, &[]).lines().next().unwrap().to_string();
             assert_eq!(
                 line,
-                format!("🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3){marks} | 🌳 main")
+                format!("🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3){marks} | 🌳 main")
             );
         }
     }
@@ -1117,7 +1117,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 0 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) ↑207 | 🌳 v2026.11.0 +11\n\
+                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 0 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) ↑207 | 🌳 v2026.11.0 +11\n\
                  {flow}\n\
                  🪫 CW █████████░ 97% | 🔋 7D ██░░░░░░░░ 21% (6d 21h)",
                 flow = p0_with_versions()
@@ -1137,13 +1137,13 @@ mod tests {
             ..Default::default()
         });
         let line = plain(&status, &[]).lines().next().unwrap().to_string();
-        assert_eq!(line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3", "{line}");
+        assert_eq!(line, "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3", "{line}");
         assert!(!line.contains("a1b2c3d") && !line.contains('🌳'), "{line}");
         status.integration = Some("next".into());
         status.integration_tip = "b3ba2b3".into();
         let line = plain(&status, &[]).lines().next().unwrap().to_string();
         assert_eq!(
-            line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3)",
+            line, "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3)",
             "{line}"
         );
         status.integration = None;
@@ -1152,7 +1152,7 @@ mod tests {
         status.git = Some(segments::GitStatus::default());
         let line = plain(&status, &[]).lines().next().unwrap().to_string();
         assert_eq!(
-            line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3",
+            line, "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3",
             "no branch and no SHA leaves the branch item out"
         );
     }
@@ -1166,11 +1166,11 @@ mod tests {
         status.github.available = false;
         let line = plain(&status, &[]).lines().next().unwrap().to_string();
         assert_eq!(
-            line, "🧠 Opus high·t | 📡 owner/repo, ⬇️ n/a 🔀 n/a | 🌳 main +3",
+            line, "🧠 Opus high·t | 📡 owner/repo, 📮 n/a 🔀 n/a | 🌳 main +3",
             "{line}"
         );
         assert!(
-            !line.contains("⬇️ 0"),
+            !line.contains("📮 0"),
             "a failed lookup is never zero: {line}"
         );
         status.repo = None;
@@ -1386,17 +1386,17 @@ mod tests {
             ..Default::default()
         };
         let with_zero = plain(&status, &[]);
-        assert!(with_zero.contains("📡 owner/repo, ⬇️ 0 🔀 0 | 🌳 main"));
+        assert!(with_zero.contains("📡 owner/repo, 📮 0 🔀 0 | 🌳 main"));
         // #2559: icons, not the old letter labels.
         assert!(!with_zero.contains("I: ") && !with_zero.contains("PR: "));
         // A failed query says `n/a`, never a zero and never a hidden segment (REQ-3).
         status.github.available = false;
         let unknown = plain(&status, &[]);
         assert!(
-            unknown.contains("📡 owner/repo, ⬇️ n/a 🔀 n/a | 🌳 main"),
+            unknown.contains("📡 owner/repo, 📮 n/a 🔀 n/a | 🌳 main"),
             "{unknown}"
         );
-        assert!(!unknown.contains("⬇️ 0"), "{unknown}");
+        assert!(!unknown.contains("📮 0"), "{unknown}");
         // A user switch keeps the counts hidden.
         status.github.available = true;
         status.github.suppressed = true;
@@ -1413,7 +1413,7 @@ mod tests {
         status.repo = None;
         let nameless = plain(&status, &[]);
         assert!(
-            !nameless.contains('📡') && !nameless.contains("⬇️"),
+            !nameless.contains('📡') && !nameless.contains("📮"),
             "{nameless}"
         );
     }
@@ -1494,18 +1494,18 @@ mod tests {
         let full = line(&status, &[]);
         assert_eq!(
             full,
-            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3 | 🔗 #42 pending"
+            "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3 | 🔗 #42 pending"
         );
         assert!(
             !full.replace("owner/repo", "").contains('/'),
             "no slash inside an item: {full}"
         );
         let at = |icon: &str| full.find(icon).unwrap();
-        assert!(at("🧠") < at("📡") && at("📡") < at("⬇️") && at("⬇️") < at("🔀"));
+        assert!(at("🧠") < at("📡") && at("📡") < at("📮") && at("📮") < at("🔀"));
         assert!(at("🔀") < at("🅱️") && at("🅱️") < at("🌳") && at("🌳") < at("🔗"));
         // The comma sits right after the repository name, inside the item: no separator
         // between the repository and the forge counts.
-        assert!(full.contains("owner/repo, ⬇️ 7 🔀 3 | "), "{full}");
+        assert!(full.contains("owner/repo, 📮 7 🔀 3 | "), "{full}");
         // The versions are on the windows line, not on line 1.
         assert!(!full.contains("🤖") && !full.contains("🗿"), "{full}");
         // The flow line is line 2, behind the versions, and the windows alone are line 3.
@@ -1528,7 +1528,7 @@ mod tests {
         // The pull request keeps the last place of line 1.
         assert_eq!(
             line(&status, &["pr"]),
-            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3"
+            "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🅱️ next(🏷️ b3ba2b3) ↑5 ↓2 | 🌳 main +3"
         );
     }
 
@@ -1678,7 +1678,7 @@ mod tests {
         let base = line1(&status, &[]);
         assert_eq!(
             base,
-            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3"
+            "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🌳 main +3"
         );
         for name in ["host-name", "main", "wt"] {
             status.worktree = name.into();
@@ -1688,7 +1688,7 @@ mod tests {
         status.worktree = "host-name".into();
         assert_eq!(
             line1(&status, &["worktree"]),
-            "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3"
+            "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3"
         );
         assert_eq!(
             line1(&status, &["git_branch"]),
@@ -1714,7 +1714,7 @@ mod tests {
         let out = plain(&status, &[]);
         let lines: Vec<_> = out.lines().collect();
         assert_eq!(
-            lines[0], "🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3 | 🔗 #42 pending",
+            lines[0], "🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🌳 main +3 | 🔗 #42 pending",
             "no cache segment: {}",
             lines[0]
         );
@@ -1746,7 +1746,7 @@ mod tests {
         status.worktree.clear();
         assert_eq!(
             plain(&status, &[]).lines().next(),
-            Some("🧠 Opus high·t | 📡 owner/repo, ⬇️ 7 🔀 3 | 🌳 main +3"),
+            Some("🧠 Opus high·t | 📡 owner/repo, 📮 7 🔀 3 | 🌳 main +3"),
             "no empty `| |`"
         );
     }
@@ -1882,7 +1882,7 @@ mod tests {
                     (t.version, "🤖 2.1.293"),
                     (t.version, "🗿 2.0 -> 3.0"),
                     (t.repo, "📡 owner/repo,"),
-                    (t.issues, "⬇️ 7"),
+                    (t.issues, "📮 7"),
                     (t.prs, "🔀 3"),
                     (t.branch, "🌳 main +3"),
                 ] {
@@ -2634,7 +2634,7 @@ mod line_one_form_tests {
     /// (SPEC-20261122-statusline-limits-left REQ-5), and their display widths.
     const L: [(&str, usize); 5] = [
         (
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
             137,
         ),
         (
@@ -2656,17 +2656,17 @@ mod line_one_form_tests {
     ];
     /// The detached leader: no `🌳`, and no request either (the fixture has none).
     const DETACHED: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3)",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3)",
         81,
     );
     /// The integration ref cannot be read: `n/a`, never a guessed commit.
     const NO_REF: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ v2026.11.0(🏷️ n/a) | 🌳 spec/ready-mutant-line-20261123",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ n/a) | 🌳 spec/ready-mutant-line-20261123",
         114,
     );
     /// Neither the profile nor the remote names an integration branch: no `🅱️` item.
     const UNKNOWN: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🌳 main",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🌳 main",
         63,
     );
     /// The narrowest form of the detached leader: the model and the integration name.
@@ -2935,7 +2935,7 @@ mod line_one_form_tests {
         );
         assert_eq!(
             first_line_with(&status, None, None, &["worktree"]),
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🔗 #1234 pending"
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🔗 #1234 pending"
         );
     }
 
@@ -3007,7 +3007,7 @@ mod line_one_form_tests {
 
     /// REQ-10 of SPEC-20261122-statusline-where, and REQ-5 of
     /// SPEC-20261122-statusline-limits-left: every icon of the first line is followed by exactly
-    /// one space, `⬇️`, `🅱️` and `🏷️` too.
+    /// one space, `📮`, `🅱️` and `🏷️` too.
     #[test]
     fn every_icon_of_the_first_line_is_followed_by_one_space() {
         for (status, expected) in [(lane_session(), 8), (detached_leader(), 6)] {

@@ -1,4 +1,4 @@
-//! Issue #2588: the statusline `⬇️ issues 🔀 PRs` counts are refreshed by a detached
+//! Issue #2588: the statusline `📮 issues 🔀 PRs` counts are refreshed by a detached
 //! child the render starts, and the render never waits for it.
 //!
 //! Every case runs the real binary with a cleared environment, a temporary HOME and a
@@ -155,7 +155,7 @@ fn a_stale_cache_is_refreshed_in_the_background_and_the_go_file_is_left_alone() 
     // `n/a` (SPEC-20261121-statusline-detached REQ-3) — never the stale numbers.
     let (first, _) = render(&f);
     assert!(
-        !first.contains("⬇️ 7") && !first.contains("🔀 3"),
+        !first.contains("📮 7") && !first.contains("🔀 3"),
         "stale counts shown: {first}"
     );
     assert!(first.contains("n/a"), "the failed read says so: {first}");
@@ -171,7 +171,7 @@ fn a_stale_cache_is_refreshed_in_the_background_and_the_go_file_is_left_alone() 
         (Some(12), Some(5))
     );
     let (second, _) = render(&f);
-    assert!(second.contains("⬇️ 12 🔀 5"), "{second}");
+    assert!(second.contains("📮 12 🔀 5"), "{second}");
     assert_eq!(std::fs::read_to_string(f.repo.join(GO_CACHE)).unwrap(), go);
     assert_eq!(
         gh_calls(&f),
@@ -187,8 +187,13 @@ fn a_stale_cache_is_refreshed_in_the_background_and_the_go_file_is_left_alone() 
 #[test]
 fn a_marked_checkout_with_a_tracked_earlier_folder_writes_the_cache_under_the_new_folder() {
     let f = with_gh("https://github.com/acme/widgets.git", 0);
-    let earlier = f.repo.join(moai_cli::PROJECT_STATE_DIR);
-    let tracked = format!("{}/reports/tracked.md", moai_cli::PROJECT_STATE_DIR);
+    // The earlier folder keeps its own name (SPEC-20261205-plain-state-dir): the tracked
+    // report sits there, and the refresh must leave that folder alone.
+    let earlier = f.repo.join(moai_cli::state_root::EARLIER_PROJECT_DIR);
+    let tracked = format!(
+        "{}/reports/tracked.md",
+        moai_cli::state_root::EARLIER_PROJECT_DIR
+    );
     write(&f.repo, &tracked, "tracked report\n");
     let marker = f
         .repo

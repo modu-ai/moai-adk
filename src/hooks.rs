@@ -313,7 +313,7 @@ pub(crate) fn project_root(project: &Path, home: Option<&Path>) -> Result<PathBu
             ".codex",
             ".omp",
             ".agents",
-            crate::HOME_STATE_DIR,
+            crate::home_state_retire::EARLIER_HOME_STATE,
         ]
         .iter()
         .any(|d| root.starts_with(home.join(d)));

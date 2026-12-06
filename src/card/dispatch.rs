@@ -614,7 +614,7 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
     }
     .map_err(|e| e.to_string())?;
     let mut warnings: Vec<String> = warning.into_iter().collect();
-    if worktree.is_none() {
+    if r.worktree.is_none() {
         warnings.push(format!(
             "{}: the reservation records no worktree (no `--worktree` and the running folder is \
              not inside a git worktree); `card adopt` needs one, so pass `--worktree`",
@@ -739,7 +739,8 @@ pub fn release_by_leader(
             "card release refused: conflict in leader: not_leader: {inner}; nothing was changed"
         ));
     }
-    let early = early_reclaim::assess(project, home, card_id, session.unwrap_or_default());
+    let early =
+        early_reclaim::assess_with(project, home, card_id, session.unwrap_or_default(), true);
     let proof = match &early {
         early_reclaim::Early::Proven(proof) => Some(reservation::EarlyProof {
             holder: &proof.holder,
@@ -1076,6 +1077,34 @@ pub(super) fn worktree_gate(project: &Path, worktree: Option<&str>) -> Result<()
         ));
     }
     Ok(())
+}
+
+/// The work a leader's release of a proven-gone holder hands over in place: the counts of
+/// uncommitted changes and unpushed commits of the recorded worktree
+/// (SPEC-20261206-lane-restart-takeover REQ-8).
+pub(super) struct Handover {
+    pub uncommitted: u64,
+    pub unpushed: u64,
+}
+
+/// [`worktree_gate`] for the leader's release of a holder whose process is proven gone: the same
+/// reads and the same refusals for a worktree that cannot be read, but uncommitted changes and
+/// unpushed commits are not refused; they are returned so the release hands them over where they
+/// are. `Ok(None)` when the worktree is gone, absent from the reservation or holds no work.
+pub(super) fn worktree_gate_or_handover(
+    project: &Path,
+    worktree: Option<&str>,
+) -> Result<Option<Handover>> {
+    let Some(read) = read_worktree(project, worktree)? else {
+        return Ok(None);
+    };
+    if read.uncommitted == 0 && read.unpushed == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Handover {
+        uncommitted: read.uncommitted,
+        unpushed: read.unpushed,
+    }))
 }
 
 /// What the takeover gate keeps: the unpushed commits of the recorded worktree. The new holder
