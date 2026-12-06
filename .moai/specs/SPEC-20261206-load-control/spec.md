@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261206-load-control
 title: "무거운 실행의 부하 자동 조절: CPU·load 관문, 슬롯 수와 병렬도 조정, 슬롯 밖 cargo 훅"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
 branch: spec/load-control-20261206
+approval: {by: user, at: 2026-12-06, basis: "카드 노트 13127(리더 대화의 선택 질문, 2026-12-06 11:31 KST)과 결정 기록의 같은 시각 줄: 권장안 그대로 승인. D-1 남은 CPU와 1분 load 둘 다일 때만, D-2 슬롯 밖 cargo는 기록만, D-4 개인 설정 우선, D-3·D-5·D-6 기본값 승인. 작성 레인이 digest를 다시 확인하고 옮겨 적었어요.", digest: "sha256:a0123498f63f73d2af43a70d89ed0cc8265b94fbf2bd48e1e7b48cb93b3c6d9e"}
 ---
 
 # 무거운 실행의 부하 자동 조절
@@ -137,4 +138,5 @@ S1~S5는 커밋으로 나누고 한 번에 랜딩해요. READY에는 임시 프�
 
 ## Result
 
-- P0: 진행 중이에요. 다른 조각은 승인 전이라 시작하지 않았어요.
+- P0: 랜딩했어요(커밋 ac88e7176e, 2026-12-06). 바깥 `RUSTC_WRAPPER`를 켠 `heavy_slot_cli` 61개 통과, card 체크 `result=PASS`(2879 통과), 작성자가 아닌 레인의 light 리뷰 PASS.
+- S0~S5: 아직 시작하지 않았어요.

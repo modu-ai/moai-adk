@@ -37,7 +37,7 @@ pub fn pick(widths: &[usize], budget: Option<usize>) -> usize {
 }
 
 /// `<icon> <text>`: exactly one space after every icon, also after one that is narrow by default
-/// and written with the variation selector U+FE0F (`⏸️`, `🅱️`, `⬇️`), which used to take two
+/// and written with the variation selector U+FE0F (`⏸️`, `🅱️`), which used to take two
 /// (SPEC-20261122-statusline-limits-left REQ-5). The width of the result is counted from the
 /// text itself ([`display_width`]), so the form picker measures what is written.
 pub fn icon_text(icon: &str, text: &str) -> String {
@@ -49,7 +49,7 @@ pub fn icon_text(icon: &str, text: &str) -> String {
 pub const ICONS: [&str; 24] = [
     // Line 1: who and where. The tag icon belongs to the integration item `(🏷️ <commit>)`; the
     // distance icon is gone with the item (SPEC-20261123-statusline-order-bars REQ-11).
-    "🧠", "🤔", "📡", "⬇️", "🔀", "🌳", "🅱️", "🏷️", "🔗",
+    "🧠", "🤔", "📡", "📮", "🔀", "🌳", "🅱️", "🏷️", "🔗",
     // The flow line: the icons of `icons` (the card-flow set of the progress board and the lane
     // reports) and the partial piece (SPEC-20261202-flow-icons REQ-2). The card-in-hand piece
     // `🎯` is gone with the piece (REQ-9).
@@ -160,7 +160,7 @@ mod tests {
     }
 
     /// SPEC-20261122-statusline-limits-left REQ-5: exactly one space follows every icon, the
-    /// ones written with a variation selector (`⏸️`, `🅱️`, `⬇️`) too.
+    /// ones written with a variation selector (`⏸️`, `🅱️`) too.
     #[test]
     fn one_space_follows_every_icon() {
         for icon in ICONS {
@@ -171,7 +171,7 @@ mod tests {
             format!("{} 150", icons::PAUSED)
         );
         assert_eq!(icon_text("🅱️", "main"), "🅱️ main");
-        assert_eq!(icon_text("⬇️", "7"), "⬇️ 7");
+        assert_eq!(icon_text("📮", "7"), "📮 7");
         assert_eq!(icon_text("✅", "19"), "✅ 19");
     }
 
