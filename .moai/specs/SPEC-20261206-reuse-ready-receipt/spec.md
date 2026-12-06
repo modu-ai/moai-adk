@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-reuse-ready-receipt
 title: "재사용된 체크 결과도 READY 체크 결과로 읽기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
+approval: {by: user, at: 2026-12-06, basis: "사용자 결정 2026-12-06 18:26 KST: 리더 대화에서 승인 (추천)을 골랐어요(결정 노트 13215, 결정 기록 같은 시각 줄). 승인 질문은 노트 13213의 질문이고, 대상은 개정 1 커밋 adecd026b6이에요. digest는 moai spec show로 다시 읽은 approval_digest이고 리더가 읽은 값과 같아요.", digest: "sha256:64415c0686fd452d89a1e896253e4543b674b1e9beebf28251b00a2b643469d0"}
 ---
 
 # 재사용된 체크 결과도 READY 체크 결과로 읽기
@@ -62,6 +63,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - `src/card/land/batch.rs`는 tier 2 바닥 경로예요. 이 SPEC은 그 파일에 테스트만 더해서 `land-batch`의 동작은 바뀌지 않아요.
 - 같은 두 파일(`ready_receipt.rs`, `batch.rs`)을 SPEC-20261206-batch-landing-reuse의 슬라이스 1도 고쳐요. 먼저 랜딩되는 쪽 뒤에 다른 쪽이 새 tip을 머지해요.
+
+## Interview
+
+- Q1: 이미 리뷰를 받은 코드에 SPEC과 승인을 뒤에 붙여도 되나요? → A: 사용자가 승인 (추천)을 골랐어요(2026-12-06 18:26 KST). 코드는 바뀌지 않고, 승인 뒤 이 SPEC 커밋 head로 READY를 새로 내서 다시 리뷰받아요.
 
 ## Decisions
 
