@@ -351,7 +351,9 @@ fn with_one_slot_the_second_caller_waits_its_turn() {
 }
 
 /// The lock lives on the file handed to the command: killing the wrapper with SIGKILL keeps
-/// the slot held while the command runs, and the slot is free once the command ends.
+/// the slot held while the command runs, and the slot is free once the command ends. No
+/// second caller is involved here, so nothing is taken back; that case is
+/// `a_dead_holders_slot_is_taken_back_by_the_next_acquire` (C-778).
 #[test]
 fn the_slot_stays_held_by_the_command_after_the_wrapper_is_killed() {
     let d = tempfile::tempdir().unwrap();
@@ -523,6 +525,123 @@ fn release_ac2_a_wrapper_killed_by_sigkill_keeps_the_slot_while_the_command_runs
     wait_for("slot released", || {
         status(d.path())["held"].as_array().unwrap().is_empty()
     });
+}
+
+/// The pids a hang-family fixture recorded: the shell first, its background sleeper second.
+fn recorded_pids(pids: &Path) -> Vec<i32> {
+    fs::read_to_string(pids)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
+
+/// The shell of the hang family: it records its own pid, starts a background sleeper (the
+/// wrapper's grandchild, in the shell's group) and waits for it.
+fn hang_family(pids: &Path, secs: &str) -> String {
+    format!(
+        "echo $$ > '{}'; sleep {secs} & echo $! >> '{}'; wait",
+        pids.display(),
+        pids.display()
+    )
+}
+
+/// C-778: `--time-limit 2` ends a run that passes it — the command and the process group it
+/// led (its background sleeper included) get TERM, then KILL — and the wrapper answers 124
+/// with the limit named in the exit line. A bystander the test started outside the group is
+/// never touched.
+#[test]
+fn a_time_limit_ends_a_stuck_child_and_its_grandchild() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let pids = m.path().join("pids");
+    // A process of the test's own, in a group of its own: no wrapper may reach it.
+    let mut bystander = {
+        let mut c = Command::new("sleep");
+        c.arg("60").process_group(0);
+        c.spawn().unwrap()
+    };
+    let bystander_pid = i32::try_from(bystander.id()).unwrap();
+    let _keep = KillOnDrop(bystander_pid);
+    assert!(
+        pid_is_alive(bystander_pid),
+        "the bystander must start alive"
+    );
+
+    let script = hang_family(&pids, "30");
+    let mut c = Command::new(EXE);
+    c.env("MOAI_TEST_MACHINE", ROOMY)
+        .args([
+            "heavy-slot-acquire",
+            "--max",
+            "1",
+            "--name",
+            "stuck",
+            "--dir",
+        ])
+        .arg(d.path())
+        .args(["--time-limit", "2"])
+        .args(["--", "sh", "-c", &script]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let out = spawn(c).finish();
+    assert_eq!(out.status.code(), Some(124), "{}", text(&out));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("exited 124 (time limit 2s)"), "{err}");
+
+    // The group kill reached the grandchild: both recorded pids are dead.
+    let recorded = recorded_pids(&pids);
+    assert_eq!(recorded.len(), 2, "shell and sleeper pids: {recorded:?}");
+    for pid in &recorded {
+        wait_for(&format!("pid {pid} is dead"), || !pid_is_alive(*pid));
+    }
+    // The test's own bystander, in another group, is untouched.
+    assert!(
+        pid_is_alive(bystander_pid),
+        "the bystander was killed with the run"
+    );
+    let _ = bystander.kill();
+    let _ = bystander.wait();
+}
+
+/// C-778: a holder killed with SIGKILL cannot unlock, so the next caller takes the slot
+/// back — it ends the dead holder's leftover shell and its background sleeper (the recorded
+/// process group included) and then runs its own command. The old pin above stays: without
+/// a second caller the slot stays held until the leftovers end by themselves.
+#[test]
+fn a_dead_holders_slot_is_taken_back_by_the_next_acquire() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let pids = m.path().join("pids");
+    let script = hang_family(&pids, "60");
+    let mut c = acquire(d.path(), "1", "holder", &["sh", "-c", &script]);
+    c.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut wrapper = spawn(c);
+    wait_for("the hang family is up", || {
+        fs::read_to_string(&pids)
+            .map(|s| s.lines().count() == 2)
+            .unwrap_or(false)
+    });
+    // Whatever happens below, the leftovers do not outlive the test.
+    let _leftovers: Vec<KillOnDrop> = recorded_pids(&pids).into_iter().map(KillOnDrop).collect();
+    wrapper.kill_wrapper_only();
+    let held = status(d.path());
+    assert_eq!(held["held"].as_array().unwrap().len(), 1, "{held}");
+    assert_eq!(held["held"][0]["name"], "holder", "{held}");
+    assert_eq!(held["held"][0]["alive"], false, "{held}");
+
+    // The next acquire ends the leftovers and takes the slot; its hang guard turns a
+    // non-reclaiming regression into a failure, not a hang.
+    let mut c = acquire(d.path(), "1", "next", &["true"]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let out = spawn(c).finish();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    for pid in recorded_pids(&pids) {
+        wait_for(&format!("leftover pid {pid} is dead"), || {
+            !pid_is_alive(pid)
+        });
+    }
+    assert_eq!(status(d.path())["held"], serde_json::json!([]));
 }
 
 /// AC-3: a leftover child that asks for a slot with the descriptor and `MOAI_HEAVY_SLOT_FD` it
@@ -950,18 +1069,31 @@ fn a_symlink_among_the_waiters_is_skipped_never_written() {
     assert_eq!(fs::read_to_string(&victim).unwrap(), "precious\n");
 }
 
-/// SIGKILL of the whole group of a holder frees its slot at once: the next caller takes slot 0
-/// on its first try, never queues, and nothing stays held.
+/// SIGKILL of the whole run of a holder frees its slot at once: the next caller takes slot 0
+/// on its first try, never queues, and nothing stays held. The command leads a process group
+/// of its own now (C-778), so the fixture kills that group beside the wrapper's — the run's
+/// every process dies at once and no take-back is needed.
 #[test]
 fn killing_a_holders_whole_group_frees_the_slot_at_once() {
     let d = tempfile::tempdir().unwrap();
-    let mut c = acquire(d.path(), "1", "victim", &["sleep", "60"]);
+    let m = tempfile::tempdir().unwrap();
+    let pidfile = m.path().join("cmd.pid");
+    // Two commands, so `sh` does not exec the sleeper and stays its group's leader: $$ is
+    // the pgid the wrapper gave it.
+    let script = format!("echo $$ > '{}'; sleep 60", pidfile.display());
+    let mut c = acquire(d.path(), "1", "victim", &["sh", "-c", &script]);
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
     let holder = spawn(c);
     wait_for("the holder is listed", || {
         status(d.path())["held"][0]["name"] == "victim"
     });
+    let cmd_pid: i32 = fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
     kill_group(holder.group);
+    kill_group(cmd_pid);
     wait_for("the killed holder's slot is free", || {
         status(d.path())["held"] == serde_json::json!([])
     });
@@ -989,6 +1121,48 @@ fn bad_arguments_are_refused() {
     let out = run(c);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
     assert!(!slots.exists());
+}
+
+/// C-778: the time-limit option is on the help screen with its default (3600) and its exit
+/// code (124).
+#[test]
+fn the_time_limit_default_and_option_are_in_the_help() {
+    let mut c = Command::new(EXE);
+    c.args(["heavy-slot-acquire", "--help"]);
+    let out = run(c);
+    let help = String::from_utf8_lossy(&out.stdout);
+    for want in ["--time-limit", "3600", "124"] {
+        assert!(help.contains(want), "the help lacks {want:?}: {help}");
+    }
+}
+
+/// C-778: `--time-limit 0` switches the limit off — a short run is not ended by any limit
+/// and its own code comes back, with no time-limit text anywhere.
+#[test]
+fn a_time_limit_zero_disables() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Command::new(EXE);
+    c.env("MOAI_TEST_MACHINE", ROOMY)
+        .args(["heavy-slot-acquire", "--max", "1", "--name", "z", "--dir"])
+        .arg(d.path())
+        .args(["--time-limit", "0"])
+        .args(["--", "sh", "-c", "sleep 1; exit 0"]);
+    let out = run(c);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(!text(&out).contains("time limit"), "{}", text(&out));
+}
+
+/// C-778: a `--time-limit` that is not a number is a usage error (2), like the other flags.
+#[test]
+fn a_non_numeric_time_limit_is_a_usage_error() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Command::new(EXE);
+    c.env("MOAI_TEST_MACHINE", ROOMY)
+        .args(["heavy-slot-acquire", "--max", "1", "--name", "z", "--dir"])
+        .arg(d.path())
+        .args(["--time-limit", "soon", "--", "true"]);
+    let out = run(c);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
 }
 
 /// Item 3 (leader's numbers, #2677 comment 6850581277): below 50 GB free or above 80 % swap
