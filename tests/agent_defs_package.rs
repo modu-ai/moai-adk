@@ -90,12 +90,14 @@ fn every_agent_defines_purpose_boundaries_verification_and_handoff() {
     }
 }
 
-/// #3054 AC1: the agents that build (`moai-impl`, `moai-audit`) and the AUDIT and RUN workflows
-/// say how to clean up: inside the agent's own worktree, by relative path, only its own build
-/// output, never by an absolute path, and logs stay until the verdict. No instruction text
-/// shows a recursive delete of an absolute path, which the project's deny rules refuse.
+/// #3054 AC1, changed by SPEC-20261206-operating-rules REQ-5 and REQ-6: the agents that build
+/// (`moai-impl`, `moai-audit`) and the AUDIT and RUN workflows say that an agent deletes nothing
+/// in `target/` (the next check reuses the build output and `worktree-gc` trims it after the
+/// card has landed or been given back), and logs stay until the verdict. No instruction text
+/// shows a recursive delete of an absolute path, which the project's deny rules refuse, and the
+/// lane's own cleanup in `internal/build-slots` stays by relative path.
 #[test]
-fn builders_clean_up_by_relative_path_inside_their_own_worktree() {
+fn builders_delete_nothing_and_leave_the_cleanup_to_the_card_end() {
     for d in package_agents(&agents(), &package()).unwrap() {
         if d.name != "moai-impl" && d.name != "moai-audit" {
             continue;
@@ -106,25 +108,18 @@ fn builders_clean_up_by_relative_path_inside_their_own_worktree() {
             .find(|l| l.starts_with("- Cleanup: "))
             .unwrap_or_else(|| panic!("{}: no `- Cleanup: ` rule in Boundaries", d.name));
         // The implementation agent has a worktree of its own; the audit agent has none and
-        // cleans the audit worktree named in `scope` (SPEC-20261123-audit-scope-worktree-text).
-        let (made_in, inside) = if d.name == "moai-audit" {
-            (
-                "build output you made in the audit worktree named in `scope`",
-                "from inside the audit worktree with a relative path",
-            )
+        // builds in the audit worktree named in `scope` (SPEC-20261123-audit-scope-worktree-text).
+        let made_in = if d.name == "moai-audit" {
+            "build output you made in the audit worktree named in `scope`"
         } else {
-            (
-                "build output you made in your own worktree",
-                "from inside your own worktree with a relative path",
-            )
+            "build output you made in your own worktree"
         };
         for needle in [
+            "delete nothing in `target/`",
             made_in,
-            inside,
-            "rm -rf target/debug",
-            "Never pass an absolute path",
+            "stays there for the next check to reuse",
+            "`worktree-gc` trims it after the card has landed or been given back",
             "Keep logs and evidence folders until",
-            "report the path and its size under `Cleanup`",
         ] {
             assert!(
                 rule.contains(needle),
@@ -132,6 +127,11 @@ fn builders_clean_up_by_relative_path_inside_their_own_worktree() {
                 d.name
             );
         }
+        assert!(
+            !rule.contains("rm -rf"),
+            "{}: the cleanup rule tells the agent to delete: {rule}",
+            d.name
+        );
         assert!(
             d.body.contains("- `Cleanup`: "),
             "{}: Output lacks `Cleanup`",
@@ -152,27 +152,35 @@ fn builders_clean_up_by_relative_path_inside_their_own_worktree() {
             .find(|l| l.starts_with("- Cleanup: ") || l.starts_with("- Cleanup ("))
             .unwrap_or_else(|| panic!("{flow}: no cleanup rule"));
         assert!(
-            rule.contains("relative path") && rule.contains("`rm -rf target/debug`"),
+            rule.contains("deletes nothing in `target/`")
+                && rule.contains(
+                    "`worktree-gc` trims it after the card has landed or been given back"
+                ),
             "{flow}: {rule}"
         );
         assert!(
-            rule.contains("never") && rule.contains("absolute path"),
-            "{flow}: {rule}"
+            !rule.contains("rm -rf target/debug"),
+            "{flow}: the cleanup rule tells the agent to delete: {rule}"
         );
         assert!(
             !text.contains("rm -rf /"),
             "{flow}: absolute recursive delete shown"
         );
     }
-    // The cleanup rule of the cargo output moved into `internal/build-slots`, which RUN step 1
-    // names (SPEC-20261125-run-sync-procedure-receipt): it deletes by relative path too.
+    // The lane's own cleanup of the cargo output lives in `internal/build-slots`, which RUN step 1
+    // names (SPEC-20261125-run-sync-procedure-receipt): after the card ends, by relative path.
     let slots =
         std::fs::read_to_string(package().join("references/internal/build-slots.md")).unwrap();
     assert!(
         slots.contains(
-            "by relative path (`rm -rf target/debug`), never through an absolute or home path"
+            "Delete from inside the worktree by relative path, never through an absolute or home path"
         ),
         "build-slots.md: the cleanup rule does not say relative path and never absolute"
+    );
+    assert!(
+        slots.contains("An agent deletes nothing in `target/`")
+            && slots.contains("After its card has landed or been given back, a lane removes only"),
+        "build-slots.md: the cleanup does not wait for the end of the card"
     );
     assert!(
         !slots.contains("rm -rf /") && !slots.contains("rm -rf ~"),
@@ -1233,17 +1241,19 @@ fn build_rule_lives_in_run_and_the_builders_point_to_it() {
     assert!(!run.contains("internal/build-folder"), "workflows/run.md");
 }
 
-/// SPEC-20261124-check-affected-touch AC-5 (REQ-4, REQ-5): the guard-mutant line of the
-/// self-check page tells a lane how to restore a mutated file: `git checkout` or a plain `cp`,
-/// never `cp -p`, with the reason (the old file time makes cargo keep the mutant build).
+/// SPEC-20261124-check-affected-touch AC-5 (REQ-4, REQ-5), moved by SPEC-20261206-operating-rules
+/// REQ-14: the mutation procedure lives in item 4 of the test-design page and tells a lane how to
+/// restore a mutated file: `git checkout` or a plain `cp`, never `cp -p`, with the reason (the old
+/// file time makes cargo keep the mutant build). The Guards line of the self-check page, which
+/// holds the `guard-mutant:` record, points to that item instead of repeating it.
 #[test]
 fn the_guard_mutant_line_names_the_restore_rule() {
-    let page =
-        std::fs::read_to_string(package().join("references/internal/self-check.md")).unwrap();
-    let line = page
+    let design =
+        std::fs::read_to_string(package().join("references/internal/test-design.md")).unwrap();
+    let item = design
         .lines()
-        .find(|l| l.starts_with("2. Guards:") && l.contains("guard-mutant:"))
-        .expect("the Guards line of the Tests list");
+        .find(|l| l.starts_with("4. At audit tier 2 only"))
+        .expect("item 4 of the test-design list");
     for needle in [
         "`git checkout -- <path>`",
         "plain `cp`",
@@ -1251,10 +1261,24 @@ fn the_guard_mutant_line_names_the_restore_rule() {
         "file time",
     ] {
         assert!(
-            line.contains(needle),
-            "the Guards line lacks {needle}: {line}"
+            item.contains(needle),
+            "test-design item 4 lacks {needle}: {item}"
         );
     }
+    let page =
+        std::fs::read_to_string(package().join("references/internal/self-check.md")).unwrap();
+    let line = page
+        .lines()
+        .find(|l| l.starts_with("2. Guards:") && l.contains("guard-mutant:"))
+        .expect("the Guards line of the Tests list");
+    assert!(
+        line.contains("`internal/test-design` item 4"),
+        "the Guards line does not point to the mutation procedure: {line}"
+    );
+    assert!(
+        !line.contains("never `cp -p`"),
+        "the Guards line repeats the restore rule: {line}"
+    );
 }
 
 /// True when some line of `text` starts with `- ` and names the `Claims` output section.

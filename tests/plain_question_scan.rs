@@ -117,7 +117,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         file: PLAN,
-        sentence: "A lane files the SPEC's digest and the open choices as a `LANE-BLOCKED kind=decision` note on the card and waits; the approval is the user's selection and is never recorded by the lane.",
+        sentence: "A lane files the SPEC's digest and the open choices as a `LANE-BLOCKED kind=decision` note on the card and waits; the approval is the user's selection, and a lane writes the approval line only from the leader's `USER-DECISION` note that names the digest, after the decisions log line and the `approval_digest` of `moai spec show` at the exact head say the same value (`CLAUDE.md`, flow step 3).",
         reason: "the digest goes into a card note, a record",
     },
     Pin {
