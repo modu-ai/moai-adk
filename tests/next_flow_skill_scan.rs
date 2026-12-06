@@ -42,7 +42,7 @@ fn route_keys() -> Vec<String> {
 /// REQ-1 of SPEC-20261124-moai-leader-route (it changes the parent's eight to nine) and
 /// SPEC-20261121-self-improvement-loop AC-34 (it adds IMPROVE): the ten routes, sorted.
 const ROUTES: [&str; 10] = [
-    "AUDIT", "IMPROVE", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE", "WORK",
+    "AGENT", "AUDIT", "IMPROVE", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE",
 ];
 
 /// REQ-2, the files text slices A, B and C and Plan step 6 remove. Slice B adds
@@ -132,9 +132,10 @@ const MODE_SPELLINGS: [&str; 5] = [
 const DASH_SENTENCE: &str =
     "A word of the request that is not a route, a dash option included, is request text and picks no route.";
 
-/// REQ-3: the sentence of SKILL.md that picks WORK by the leading word (the word is `agent` since
+/// REQ-3: the sentence of SKILL.md that picks AGENT by the leading word (the word is `agent` since
 /// SPEC-20261125-agent-team-session-names REQ-15; `work` is no route word).
-const WORK_SENTENCE: &str = "A request whose first word after the skill name is `agent` picks WORK";
+const AGENT_SENTENCE: &str =
+    "A request whose first word after the skill name is `agent` picks AGENT";
 
 /// SPEC-20261124-moai-leader-route REQ-2: the part of the same SKILL.md sentence that picks
 /// LEADER by the leading word.
@@ -478,8 +479,8 @@ fn routes_chain_table_uses_only_table_routes() {
         }
     }
     assert!(
-        rows.iter().any(|r| r.iter().any(|route| route == "WORK")),
-        "the chain table has a WORK row"
+        rows.iter().any(|r| r.iter().any(|route| route == "AGENT")),
+        "the chain table has an AGENT row"
     );
     // SPEC-20261124-moai-leader-route REQ-11: one LEADER row.
     assert_eq!(
@@ -503,24 +504,24 @@ fn routes_leader_is_picked_by_the_leading_word() {
         "SKILL.md lacks {LEADER_SENTENCE:?}"
     );
     assert!(
-        skill.contains(WORK_SENTENCE),
-        "the sentence that picks WORK stays in SKILL.md"
+        skill.contains(AGENT_SENTENCE),
+        "the sentence that picks AGENT stays in SKILL.md"
     );
 }
 
 #[test]
 fn work_steps_run_in_order() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     let steps = step_keys(section(&work, "Procedure"));
     let numbers: Vec<usize> = steps.iter().map(|(n, _)| *n).collect();
     let keys: Vec<&str> = steps.iter().map(|(_, k)| k.as_str()).collect();
-    assert_eq!(keys, WORK_STEPS, "the WORK steps");
+    assert_eq!(keys, WORK_STEPS, "the AGENT steps");
     assert_eq!(numbers, (1..=WORK_STEPS.len()).collect::<Vec<_>>());
 }
 
 #[test]
 fn work_takes_with_card_next_and_submits_with_card_submit() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     for command in [
         "`moai card next`",
         "`moai card take",
@@ -529,22 +530,22 @@ fn work_takes_with_card_next_and_submits_with_card_submit() {
         "`moai check affected --card <base>..<head>`",
         "`moai card review <card> --generation <g>`",
     ] {
-        assert!(work.contains(command), "work.md lacks {command}");
+        assert!(work.contains(command), "agent.md lacks {command}");
     }
     // C-493: a lane audits and lands nothing, so no step lands a head.
     assert!(
         !work.contains("moai card land"),
-        "work.md tells a lane to land a head"
+        "agent.md tells a lane to land a head"
     );
 }
 
 #[test]
 fn work_waits_and_goes_back_until_no_card_is_left() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     let wait = section(&work, "Procedure")
         .lines()
         .find(|l| l.contains(". **wait** — "))
-        .expect("work.md has a wait step");
+        .expect("agent.md has a wait step");
     assert!(
         wait.contains("until no card is left"),
         "the wait step: {wait}"
@@ -553,16 +554,16 @@ fn work_waits_and_goes_back_until_no_card_is_left() {
 
 #[test]
 fn work_decision_becomes_a_blocked_note_on_the_card() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     for phrase in [
         "`LANE-BLOCKED kind=decision",
         "as a note on the card",
         "never a question to the user",
     ] {
-        assert!(work.contains(phrase), "work.md lacks {phrase:?}");
+        assert!(work.contains(phrase), "agent.md lacks {phrase:?}");
     }
     for tool in ["AskUserQuestion", "request_user_input", "question tool"] {
-        assert!(!work.contains(tool), "work.md names {tool}");
+        assert!(!work.contains(tool), "agent.md names {tool}");
     }
 }
 
@@ -586,9 +587,9 @@ const WORK_NO_PROMPT_SENTENCE: &str =
 
 #[test]
 fn work_leaves_the_card_worktree_after_the_hand_back() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     for sentence in WORK_EXIT_SENTENCES {
-        assert!(work.contains(sentence), "work.md lacks {sentence:?}");
+        assert!(work.contains(sentence), "agent.md lacks {sentence:?}");
     }
     // One paragraph, the sentences in order.
     let paragraph = work
@@ -606,24 +607,24 @@ fn work_leaves_the_card_worktree_after_the_hand_back() {
     // It stands after the hand-back paragraph and before the exceptions.
     let hand_back = work
         .find("When a card is handed back, write the READY")
-        .expect("work.md has the hand-back paragraph");
+        .expect("agent.md has the hand-back paragraph");
     let exit = work.find(WORK_EXIT_SENTENCES[0]).unwrap();
     let exceptions = work
         .find("\n## Exceptions and Permissions\n")
-        .expect("work.md has the exceptions section");
+        .expect("agent.md has the exceptions section");
     assert!(
         hand_back < exit && exit < exceptions,
         "the exit paragraph is out of place: {hand_back} {exit} {exceptions}"
     );
     assert!(
         !work.contains("ExitWorktree(remove)"),
-        "work.md tells a lane to remove a worktree"
+        "agent.md tells a lane to remove a worktree"
     );
 }
 
 #[test]
 fn work_asks_by_note_and_never_by_a_selection_prompt() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     let exceptions = section(&work, "Exceptions and Permissions");
     assert!(
         exceptions.contains(WORK_NO_PROMPT_SENTENCE),
@@ -647,22 +648,22 @@ fn work_is_picked_by_the_leading_word() {
         "SKILL.md still names `/moai work`"
     );
     assert!(
-        skill.contains(WORK_SENTENCE),
-        "SKILL.md lacks {WORK_SENTENCE:?}"
+        skill.contains(AGENT_SENTENCE),
+        "SKILL.md lacks {AGENT_SENTENCE:?}"
     );
 }
 
 /// SPEC-20261127-waiting-card-lease REQ-3: the one sentence that tells a lane to renew its held
-/// card before it waits, and to renew rather than reclaim a lease of its own that ended. The WORK
+/// card before it waits, and to renew rather than reclaim a lease of its own that ended. The AGENT
 /// route carries it whole.
 const WORK_RENEW_SENTENCE: &str = "Before you wait for the leader's answer or for another card's landing, run `moai card renew <card> --generation <g> --lease-secs 86400`; when your own lease has already ended, run the same command instead of `moai card reclaim`, which counts against the three-reclaim limit.";
 
 #[test]
 fn work_renews_before_waiting() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     assert!(
         work.contains(WORK_RENEW_SENTENCE),
-        "work.md lacks {WORK_RENEW_SENTENCE:?}"
+        "agent.md lacks {WORK_RENEW_SENTENCE:?}"
     );
 }
 
@@ -1076,7 +1077,7 @@ fn scrub_shipped_texts_name_no_pull_request_verdict_or_claim() {
 }
 
 /// Slice B audit N3: where a route starts work, the flow reference is named by its entry — in
-/// SKILL.md (whose one package path stays the route table), in WORK's input, and in the WORK row
+/// SKILL.md (whose one package path stays the route table), in AGENT's input, and in the AGENT row
 /// of the chain table beside `internal/git-safety`, each entry of that cell a package file under
 /// `references/`.
 #[test]
@@ -1089,25 +1090,25 @@ fn refs_route_start_names_the_flow_reference() {
         read("SKILL.md").contains(&format!("`{entry}`")),
         "SKILL.md does not name {entry}"
     );
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     assert!(
         section(&work, "Input").contains(&format!("`{entry}`")),
-        "work.md's input does not name {entry}"
+        "agent.md's input does not name {entry}"
     );
     let chains = read("references/chains/index.md");
     let row = chains
         .lines()
         .find(|l| l.starts_with("| Work through the cards |"))
-        .expect("the chain table has the WORK row");
+        .expect("the chain table has the AGENT row");
     let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
     let reads: Vec<&str> = cells[3].split(", ").collect();
     for want in ["internal/git-safety", entry] {
-        assert!(reads.contains(&want), "the WORK row lacks {want}: {row}");
+        assert!(reads.contains(&want), "the AGENT row lacks {want}: {row}");
     }
     for r in reads {
         assert!(
             package().join(format!("references/{r}.md")).is_file(),
-            "the WORK row names {r}, which is no package file"
+            "the AGENT row names {r}, which is no package file"
         );
     }
 }
@@ -1554,13 +1555,13 @@ fn refs_sync_names_a_pull_request_only_for_a_release() {
     assert!(hits.is_empty(), "landing-release.md: {hits:#?}");
 }
 
-/// Follow-up F3 of the slice C verdict: SYNC's work ledger is the card ledger WORK reads.
+/// Follow-up F3 of the slice C verdict: SYNC's work ledger is the card ledger AGENT reads.
 #[test]
 fn refs_sync_work_ledger_is_the_card_ledger() {
     let sync = read("workflows/sync.md");
     assert!(
-        read("workflows/work.md").contains("The project's card ledger"),
-        "work.md no longer reads the card ledger"
+        read("workflows/agent.md").contains("The project's card ledger"),
+        "agent.md no longer reads the card ledger"
     );
     assert!(
         sync.contains("The work ledger is the project's card ledger"),
@@ -1644,7 +1645,7 @@ fn scrub_shipped_texts_name_no_retired_tool() {
 
 #[test]
 fn scrub_finds_a_word_planted_in_a_copy() {
-    let planted = "skills/moai/workflows/work.md";
+    let planted = "skills/moai/workflows/agent.md";
     for (word, scan) in [
         (
             "Run it as `$moai work` in Codex CLI.",
@@ -2874,7 +2875,7 @@ fn every_word_of_a_pinned_sentence_is_read() {
     }
 }
 
-/// SPEC-20261124-worktree-entry-no-prompt REQ-1 to REQ-6: the one paragraph of `work.md` that
+/// SPEC-20261124-worktree-entry-no-prompt REQ-1 to REQ-6: the one paragraph of `agent.md` that
 /// says how a lane makes the worktree of a card. Each sentence is compared whole, so a mutant
 /// that drops one word of one sentence fails the test that holds it.
 const WORKTREE_ENTRY_SENTENCES: [&str; 5] = [
@@ -2885,11 +2886,11 @@ const WORKTREE_ENTRY_SENTENCES: [&str; 5] = [
     "Never make a card worktree with `EnterWorktree` and a `name`: it branches from the remote default branch, not from the integration branch.",
 ];
 
-/// The paragraph of `work.md` that holds the first sentence of `WORKTREE_ENTRY_SENTENCES`.
+/// The paragraph of `agent.md` that holds the first sentence of `WORKTREE_ENTRY_SENTENCES`.
 fn worktree_entry_paragraph(work: &str) -> &str {
     work.split("\n\n")
         .find(|p| p.contains(WORKTREE_ENTRY_SENTENCES[0]))
-        .expect("work.md has the card worktree paragraph")
+        .expect("agent.md has the card worktree paragraph")
 }
 
 /// Positions of `sentences` in `paragraph`, each of which must be present.
@@ -2909,7 +2910,7 @@ fn positions_in(paragraph: &str, sentences: &[&str]) -> Vec<usize> {
 /// paragraph and before the closing paragraph about lane commands.
 #[test]
 fn worktree_entry_work_creates_by_absolute_path() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     let paragraph = worktree_entry_paragraph(&work);
     let at = positions_in(
         paragraph,
@@ -2921,11 +2922,11 @@ fn worktree_entry_work_creates_by_absolute_path() {
     );
     let exit = work
         .find(WORK_EXIT_SENTENCES[4])
-        .expect("work.md has the closing sentence of the exit paragraph");
+        .expect("agent.md has the closing sentence of the exit paragraph");
     let entry = work.find(WORKTREE_ENTRY_SENTENCES[0]).unwrap();
     let tail = work
         .find("\nWhere the project offers lane commands")
-        .expect("work.md has the lane commands paragraph");
+        .expect("agent.md has the lane commands paragraph");
     assert!(
         exit < entry && entry < tail,
         "the card worktree paragraph is out of place: {exit} {entry} {tail}"
@@ -2936,7 +2937,7 @@ fn worktree_entry_work_creates_by_absolute_path() {
 /// before the entry, and an unlisted path is never entered, with the reason.
 #[test]
 fn worktree_entry_work_reads_back_before_entering() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     let paragraph = worktree_entry_paragraph(&work);
     let at = positions_in(
         paragraph,
@@ -2952,7 +2953,7 @@ fn worktree_entry_work_reads_back_before_entering() {
 /// paragraph, and leaving the entered worktree comes before the create command.
 #[test]
 fn worktree_entry_work_bans_name_and_exits_first() {
-    let work = read("workflows/work.md");
+    let work = read("workflows/agent.md");
     let paragraph = worktree_entry_paragraph(&work);
     let at = positions_in(paragraph, &WORKTREE_ENTRY_SENTENCES);
     assert!(
@@ -2966,7 +2967,7 @@ fn worktree_entry_work_bans_name_and_exits_first() {
 }
 
 /// AC-4 (REQ-7): the Claude Code row of the git safety reference names the absolute path and
-/// points to `work.md`; it does not spell the create command again.
+/// points to `agent.md`; it does not spell the create command again.
 #[test]
 fn worktree_entry_git_safety_points_to_work() {
     let safety = read("references/internal/git-safety.md");
@@ -2974,7 +2975,11 @@ fn worktree_entry_git_safety_points_to_work() {
         .lines()
         .find(|l| l.starts_with("| Claude Code |"))
         .expect("git-safety.md has the Claude Code row");
-    for want in ["an absolute path", "`workflows/work.md`", "never by `name`"] {
+    for want in [
+        "an absolute path",
+        "`workflows/agent.md`",
+        "never by `name`",
+    ] {
         assert!(row.contains(want), "the Claude Code row lacks {want:?}");
     }
     assert!(

@@ -372,18 +372,18 @@ fn ac6_the_help_has_no_option_that_forces_deletes_prunes_or_moves() {
     }
 }
 
-/// REQ-7: work.md names the command where it makes a card's worktree, in the numbered step and
+/// REQ-7: agent.md names the command where it makes a card's worktree, in the numbered step and
 /// in the paragraph that gives the order.
 #[test]
 fn ac7_work_md_names_the_command_in_both_worktree_places() {
     let text = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/work.md"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/agent.md"),
     )
     .unwrap();
     let step = text
         .lines()
         .find(|l| l.starts_with("2. **worktree**"))
-        .expect("the worktree step of work.md");
+        .expect("the worktree step of agent.md");
     assert!(step.contains("moai worktree-new"), "{step}");
     let paragraph = text
         .lines()

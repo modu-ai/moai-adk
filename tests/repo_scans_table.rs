@@ -1119,7 +1119,7 @@ fn scans_not_running_readers(scans: &[Value]) -> Vec<String> {
 fn file_read_paths_finds_what_a_reader_spells_and_skips_the_rest() {
     let tracked = Tracked::from_paths([
         "skills/moai/SKILL.md",
-        "skills/moai/workflows/work.md",
+        "skills/moai/workflows/agent.md",
         "docs/a.md",
         "src/lib.rs",
         "src/ops/x.rs",

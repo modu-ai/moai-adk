@@ -1200,7 +1200,7 @@ fn unquoted(value: &str) -> String {
 
 /// The routes the skill's `routes.json` has to name.
 const ROUTE_NAMES: [&str; 10] = [
-    "AUDIT", "IMPROVE", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE", "WORK",
+    "AGENT", "AUDIT", "IMPROVE", "LEADER", "PLAN", "PROJECT", "READ", "RUN", "SYNC", "UPDATE",
 ];
 
 /// The problem with a path that `routes.json` gives relative to `<skill>/references/`, if any.
@@ -1649,7 +1649,7 @@ fn scenario_installed_ancestors_hold_no_context_file() {
 const READY_TEXTS: [&str; 4] = [
     "references/internal/self-check.md",
     "workflows/run.md",
-    "workflows/work.md",
+    "workflows/agent.md",
     "references/flows/next-flow.md",
 ];
 
