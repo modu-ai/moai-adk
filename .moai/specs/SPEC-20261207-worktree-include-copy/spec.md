@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261207-worktree-include-copy
 title: "moai 가 만드는 레인 워크트리에 .worktreeinclude 가 고른 로컬 파일이 복사되고, .gitignore 의 낡은 줄이 정리돼요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-07
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "사용자가 리더 세션의 질문 도구에서 직접 고른 답(카드 노트 13317, 결정 로그 12-07 07:1x 줄 ⑰): 개정 2 승인, D-1 CLAUDE.local.md 를 목록에 넣고 경고를 없앰, D-2 settings.local.json 복사, D-3 worktree-new 와 worktree-apply 둘 다; 리더가 head 8a0fb0fd9e 에서 moai spec show 로 approval_digest 를 읽었고 저도 같은 값을 다시 읽었어요"
+  digest: "sha256:a3f91c66e4b37d193ea62b0b9be0192c5cb435325b00f04db0a84a7185a81644"
 ---
 
 # moai 가 만드는 레인 워크트리에 .worktreeinclude 가 고른 로컬 파일이 복사되고, .gitignore 의 낡은 줄이 정리돼요
