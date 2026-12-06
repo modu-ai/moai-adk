@@ -391,8 +391,8 @@ fn spec_problem(
         Err(LedgerError::Absent) => return Err("the project has no ledger".to_string()),
         Err(e) => return Err(e.to_string()),
     };
-    let Some((kind, spec)) = super::spec_link::kind_and_spec(ledger.conn(), card_id)
-        .map_err(|e| e.to_string())?
+    let Some((kind, spec)) =
+        super::spec_link::kind_and_spec(ledger.conn(), card_id).map_err(|e| e.to_string())?
     else {
         return Err(format!("{name} is not in the ledger"));
     };

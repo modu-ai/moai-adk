@@ -576,7 +576,12 @@ fn floor_spec_a_tier_two_range_with_no_approved_spec_is_refused_before_the_check
     let out = w.submit(&card, g, &[], Some(&seam));
     let why = w.refuse(
         &out,
-        &[".github/ci.yml", "tier 2 floor", "names no SPEC", "moai card spec"],
+        &[
+            ".github/ci.yml",
+            "tier 2 floor",
+            "names no SPEC",
+            "moai card spec",
+        ],
         &before,
     );
     assert!(!why.contains("--mutants"), "the SPEC comes first: {why}");
