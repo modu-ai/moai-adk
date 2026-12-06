@@ -152,7 +152,7 @@
       }
     },
     "references/internal/build-slots.md": {
-      "sha256": "57d86df24b282655946f4be9085ab241ec12b0feb0b9a152e84a95cbb6c3a539",
+      "sha256": "c47d16594ef31817ba08a8fc0a4a291b504a251411167597226c45c91532ff23",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-build-slots",

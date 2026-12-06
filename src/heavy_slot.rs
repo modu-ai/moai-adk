@@ -32,7 +32,8 @@
 //! its place is its rank among live waiters by name. Waiters start in arrival order
 //! (SPEC-20261122-check-affected-one-slot REQ-4): every caller first creates and locks its own
 //! waiting file. On each look it lists the free slots of the whole folder (the machine's slot
-//! count of `limits.json`, or a wider `--max`), lowest first, and
+//! count of `limits.json`; the `--short` folder has none and uses the caller's `--max`), lowest
+//! first, and
 //! gives away one of them to every live (locked) waiter that arrived earlier and can use one of
 //! those left — the highest it can use, which is the slot that waiter takes itself; a waiting file
 //! without a `<max>` (the Python twin, an older build) can use any slot. The `<max>` of a waiting
@@ -59,8 +60,11 @@
 //! folder of the slot folder: it is opened once without following a symlink, and every look at
 //! it and every removal in it goes through that descriptor (`openat`, `unlinkat`), so a link in
 //! its place is refused (exit 125, nothing created, listed or removed behind it) and `status`
-//! counts zero (REQ-5). Every command the wrapper starts gets
-//! `CARGO_BUILD_JOBS` = the logical CPUs shared out over the `--max` slots, at least 2, unless
+//! counts zero (REQ-5). Build jobs and test threads come from one function,
+//! `heavy_slot::parallelism` (SPEC-20261206-slot-share REQ-12), which every heavy command uses:
+//! the build jobs are the cores shared out over the slots, at least 2, and the test threads are 4.
+//! Every command the wrapper starts gets
+//! `CARGO_BUILD_JOBS` = those build jobs for the `--max` slots, unless
 //! the caller or an outer holder already set a non-empty one; `status` prints that cap
 //! (`build_jobs_cap`) for the slot count of `limits.json` (or the default), the most slots any
 //! caller can use, so it is the lowest cap a caller gets: one that asks for fewer slots with a
@@ -97,7 +101,9 @@
 //! Unix only; elsewhere both operations refuse.
 //!
 //! #2930 R-2: the machine's limits live in one file beside the slots, `<folder>/limits.json`
-//! (`max`, `min_free_gb`, `max_swap_pct`, `min_mem_free_pct`; defaults 3, 50, 80, 10). A
+//! (`max`, `min_free_gb`, `max_swap_pct`, `min_mem_free_pct`; defaults 3, 50, 80, 10). The
+//! machine's slot count is `max` of `limits.json` (default 3), in that one place
+//! (SPEC-20261206-slot-share REQ-1); a caller's `--max` can only narrow it. A
 //! caller's flag wins only when it is stricter. A limits file that is not a plain file of at most 4096 bytes holding only
 //! those keys, or that sets `max` 0, is refused: acquire exits 125 without running COMMAND.
 //!
@@ -120,6 +126,30 @@
 //! `cpu free <n>% (rule off)`.
 //! `status` reports `cpu_free_pct` (`null` when the machine gives no reading), `cpu_cores`,
 //! `min_cpu_free_pct` and `heavy_runs` (every held slot, one held by a dead pid included).
+//!
+//! The project key (SPEC-20261206-slot-share REQ-7, REQ-8, D-8): a holder that runs inside a git
+//! repository records `project` in its slot record and in the content of its waiting file
+//! (`{"project":"<key>","landing":<bool>}`), where the key is the main checkout's folder name and
+//! the first 12 hex digits of the sha256 of its full path ([`project_key`]). A caller outside a
+//! git repository has no key: the record has no `project` and the note an empty one. A reader
+//! takes an empty or unreadable waiting file as "no key, not the landing" ([`parse_queue_note`]);
+//! the file's name and an older build's reading of it do not change. `status` reports
+//! `machine_max`, `reserved_slot`, `project_cap` and the `project` of every held slot.
+//!
+//! The project cap (SPEC-20261206-slot-share REQ-9 to REQ-11, D-2, D-5, D-7): at most
+//! [`project_cap`] runs of one project (half of the machine's slot count, rounded up) hold slots
+//! at once. On each look a caller counts, read only, the held slots whose record names its
+//! project; a record without a key (an older build, a caller outside a git repository) and a
+//! record whose recorded holder is dead count for nobody. A caller at the cap takes no slot, keeps
+//! its place and its waiting file, and prints one line that names the project cap; it starts when
+//! a slot of its project frees. The landing is never held back by the cap but counts toward it,
+//! a caller without a key is neither counted nor capped, and a count of 0 (the `--short` folder)
+//! applies no cap. An earlier waiter that its own project cap holds back is passed over when the
+//! free slots are given out, so it does not keep a free slot from a later waiter of another
+//! project; waiters of one project keep their arrival order, and an earlier waiter of the same
+//! project that is given a slot counts as one more run of it. Two callers of one project that
+//! look at the same moment can take the cap's last slot together, so a project may briefly hold
+//! one more than the cap (D-7).
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -236,6 +266,100 @@ pub fn offered_range(machine_max: usize, max: usize, front: bool) -> std::ops::R
         max
     };
     0..end
+}
+
+/// The slot kept for the landing (SPEC-20261206-slot-share REQ-5): the top slot, `machine_max - 1`,
+/// when the machine has two or more slots; `None` for one slot or for 0 (the `--short` folder),
+/// where nothing is kept back. [`offered_range`] is the rule a hold follows; this is the value
+/// `heavy-slot-status` reports (`reserved_slot`).
+pub fn reserved_slot(machine_max: usize) -> Option<usize> {
+    if machine_max >= 2 {
+        Some(machine_max - 1)
+    } else {
+        None
+    }
+}
+
+/// The most heavy runs one project may have at once (SPEC-20261206-slot-share REQ-9, D-2): half
+/// of the machine's slot count, rounded up (3 slots give 2, 5 give 3, 1 gives 1). A count of 0
+/// (the `--short` folder) gives 0: that folder's runs are not counted against a project (D-5), so
+/// no caller applies the cap there. `heavy-slot-status` reports it as `project_cap`.
+pub fn project_cap(machine_max: usize) -> usize {
+    machine_max.div_ceil(2)
+}
+
+/// How many hex digits of the path hash a project key keeps (SPEC-20261206-slot-share REQ-7).
+const PROJECT_HASH_DIGITS: usize = 12;
+
+/// The project key of the main checkout at `main_checkout` (SPEC-20261206-slot-share REQ-7, D-8):
+/// its folder name, a dash, and the first 12 hex digits of the sha256 of its full path, for
+/// example `moai-adk-3fa9c1d2e4b5`. The same path always gives the same key and two checkouts
+/// that share a folder name give different ones. A path without a folder name (a root) is named
+/// `project`.
+pub fn project_key_of(main_checkout: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let name = main_checkout
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "project".to_string());
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(main_checkout.to_string_lossy().as_bytes())
+    );
+    format!("{name}-{}", &digest[..PROJECT_HASH_DIGITS])
+}
+
+/// The project key of the caller whose working folder is `cwd`, or `None` when `cwd` is not in a
+/// git repository or git cannot say (SPEC-20261206-slot-share REQ-7, REQ-8, D-8). The project is
+/// the main checkout, the first entry of `git worktree list`, so every worktree of one repository
+/// and every folder inside it give the same key. It reads only (one `git worktree list`, with the
+/// environment scrubbed like every other git call of the crate) and writes nothing; a caller asks
+/// it once per run.
+pub fn project_key(cwd: &Path) -> Option<String> {
+    let main = crate::lane_env::worktrees(cwd).ok()?.into_iter().next()?;
+    Some(project_key_of(&main))
+}
+
+/// What a waiting file says about its waiter (SPEC-20261206-slot-share REQ-7): the project key and
+/// whether the waiter is the landing. The file keeps its name `<stamp>-<pid>-<max>` and only its
+/// content is new, so a build that does not read the content is not affected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueueNote {
+    /// The waiter's project key; `None` for a caller outside a git repository, an empty note or
+    /// a note that cannot be read.
+    pub project: Option<String>,
+    /// Whether the waiter queued as the landing (the registered leader's wide check).
+    pub landing: bool,
+}
+
+/// The content a waiter writes into its own waiting file: one JSON line with `project` (the key,
+/// or an empty text without one) and `landing`.
+pub fn queue_note(project: Option<&str>, landing: bool) -> String {
+    format!(
+        "{}\n",
+        serde_json::json!({"project": project.unwrap_or(""), "landing": landing})
+    )
+}
+
+/// The note a waiting file holds. An empty file (the waiter may still be writing, or it is an
+/// older build or the Python twin), text that is not a JSON object, and a field of the wrong
+/// type all read as "no key, not the landing", never as an error.
+pub fn parse_queue_note(bytes: &[u8]) -> QueueNote {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return QueueNote::default();
+    };
+    QueueNote {
+        project: value
+            .get("project")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string),
+        landing: value
+            .get("landing")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
 }
 
 /// The `CARGO_BUILD_JOBS` every command started under a slot gets when the caller set none: the
@@ -1692,21 +1816,147 @@ mod sys {
         max.parse().ok()
     }
 
-    /// The slots `me` may take now, lowest first: its `free` slots (ascending) that remain once
-    /// every live waiter of `live` that arrived before it has been given, in arrival order, the
-    /// highest remaining slot it can use (below its own `--max`) — the slot it takes itself
-    /// ([`take_one`] goes from the top). Empty: `me` waits (REQ-4).
-    pub(super) fn my_slots(mut free: Vec<usize>, live: &[String], me: &str) -> Vec<usize> {
+    /// The slots `me` may take now, lowest first, without the project cap: [`share_out`] for a
+    /// machine with no cap and no waiter notes. Kept for the unit tests of the plain handout.
+    #[cfg(test)]
+    pub(super) fn my_slots(free: Vec<usize>, live: &[String], me: &str) -> Vec<usize> {
+        share_out(free, live, &HashMap::new(), me, &HashMap::new(), 0).left
+    }
+
+    /// The live heavy runs of each project: one count per project key over the slot `records` of
+    /// the slots held now (SPEC-20261206-slot-share REQ-9, REQ-10). A record whose recorded
+    /// holder is solidly dead (`alive_of` false; its leftover run is being taken back) counts for
+    /// nobody, and neither does a record without a `project` key (an older build, a caller
+    /// outside a git repository, an empty or unreadable record). A landing run counts like any
+    /// other. Pure.
+    pub(super) fn count_by_project(records: &[Value]) -> HashMap<String, usize> {
+        let mut counts = HashMap::new();
+        for rec in records {
+            if alive_of(rec) == Some(false) {
+                continue;
+            }
+            if let Some(p) = rec
+                .get("project")
+                .and_then(Value::as_str)
+                .filter(|p| !p.is_empty())
+            {
+                *counts.entry(p.to_string()).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    /// [`count_by_project`] over the slots of `0..width` that are not in `free` (the ones held
+    /// now). Reads only: each record is read as it is, and one that cannot be read or parsed (a
+    /// holder that is rewriting it) counts for nobody this look.
+    fn held_project_counts(folder: &Path, width: usize, free: &[usize]) -> HashMap<String, usize> {
+        let records: Vec<Value> = (0..width)
+            .filter(|i| !free.contains(i))
+            .filter_map(|i| fs::read(folder.join(format!("slot-{i}"))).ok())
+            .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .collect();
+        count_by_project(&records)
+    }
+
+    /// The notes of the live waiters that matter to `me`: its own (`mine`, known without reading
+    /// a file) and those of the waiters that arrived before it, read from the content of their
+    /// waiting files. A file that cannot be opened as a plain file is left out, which reads as
+    /// "no key, not the landing" ([`super::parse_queue_note`]). Reads only.
+    fn waiter_notes(
+        waiting: &WaitDir,
+        live: &[String],
+        me: &str,
+        mine: &super::QueueNote,
+    ) -> HashMap<String, super::QueueNote> {
+        let mut notes = HashMap::new();
+        for name in live {
+            if name.as_str() == me {
+                notes.insert(name.clone(), mine.clone());
+            } else if name.as_str() < me {
+                if let Ok(mut f) = open_plain_in(waiting, name, false, false) {
+                    let mut bytes = Vec::new();
+                    let _ = f.read_to_end(&mut bytes);
+                    notes.insert(name.clone(), super::parse_queue_note(&bytes));
+                }
+            }
+        }
+        notes
+    }
+
+    /// Whether the waiter with `note` is held back by its project's cap right now
+    /// (SPEC-20261206-slot-share REQ-9, REQ-10): its project already has `cap` runs in `counts`.
+    /// A landing, a waiter without a project key or without a note, and a cap of 0 (the
+    /// `--short` folder, D-5) are never held back. Pure.
+    pub(super) fn project_blocked(
+        note: Option<&super::QueueNote>,
+        counts: &HashMap<String, usize>,
+        cap: usize,
+    ) -> bool {
+        let Some(note) = note else {
+            return false;
+        };
+        if cap == 0 || note.landing {
+            return false;
+        }
+        note.project
+            .as_deref()
+            .is_some_and(|p| counts.get(p).copied().unwrap_or(0) >= cap)
+    }
+
+    /// What one look hands to the caller: the slots left once the earlier waiters have theirs,
+    /// and whether the caller's own project cap holds it back.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct Share {
+        /// The `free` slots (ascending) that remain for `me`, whatever its project cap says.
+        pub(super) left: Vec<usize>,
+        /// The caller's project is at its cap after the earlier waiters took theirs: the caller
+        /// takes none of `left` and waits (REQ-9).
+        pub(super) blocked: bool,
+    }
+
+    /// The slots `me` may take now: its `free` slots (ascending) that remain once every live
+    /// waiter of `live` that arrived before it has been given, in arrival order, the highest
+    /// remaining slot it can use (below its own `--max`) — the slot it takes itself
+    /// ([`take_one`] goes from the top) — and whether its project's cap holds `me` back
+    /// (SPEC-20261206-slot-share REQ-4, REQ-9 to REQ-11).
+    ///
+    /// `held` is the live runs per project (the slots held now) and `cap` the most one project may
+    /// have; `notes` the waiting-file notes by waiting-file name. An earlier waiter that its own
+    /// project cap holds back right now ([`project_blocked`]) is skipped, so the slot it could
+    /// not take stays for a later waiter of another project (REQ-11); an earlier waiter that is
+    /// not held back is given its slot and counts as one more run of its project, so a later
+    /// waiter of the same project meets the cap in the arrival order (REQ-9). A cap of 0 and
+    /// waiters without notes give the plain handout. Pure.
+    pub(super) fn share_out(
+        mut free: Vec<usize>,
+        live: &[String],
+        notes: &HashMap<String, super::QueueNote>,
+        me: &str,
+        held: &HashMap<String, usize>,
+        cap: usize,
+    ) -> Share {
+        let mut counts = held.clone();
         for w in live.iter().filter(|n| n.as_str() < me) {
             if free.is_empty() {
                 break;
             }
+            let note = notes.get(w.as_str());
+            if project_blocked(note, &counts, cap) {
+                continue;
+            }
             let can = waiter_max(w).unwrap_or(usize::MAX);
             if let Some(i) = free.iter().rposition(|&s| s < can) {
                 free.remove(i);
+                if let Some(p) = note.and_then(|n| n.project.as_deref()) {
+                    *counts.entry(p.to_string()).or_insert(0) += 1;
+                }
             }
         }
-        free
+        let blocked = project_blocked(notes.get(me), &counts, cap);
+        Share {
+            left: free,
+            blocked,
+        }
     }
 
     /// A slot held by this process or inherited from the one that started it. Dropping it lets
@@ -1728,6 +1978,10 @@ mod sys {
         slot_wait: Option<u64>,
         /// How the caller got the slot: `inherited`, `queued`, or `acquired` (REQ-1).
         kind: &'static str,
+        /// The caller's project key ([`super::project_key`]), written into the slot record;
+        /// `None` outside a git repository and for an inherited slot, whose record is its
+        /// owner's (SPEC-20261206-slot-share REQ-7, REQ-8).
+        project: Option<String>,
     }
 
     /// A wait for CPU headroom that happened: the whole seconds spent held back (rounded up, at
@@ -1807,17 +2061,14 @@ mod sys {
             let Some(file) = self.file.as_mut() else {
                 return;
             };
-            let record = json!({
-                "name": name,
-                "command": command,
-                "pid": std::process::id(),
-                "started_unix": SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-                "slot": self.slot,
-                // REQ-1 (SPEC-20261205-heavy-slot-guards): how long the caller queued and
-                // which way it got the slot, so the status and the flow measure read the wait.
-                "wait_secs": self.slot_wait.unwrap_or(0),
-                "kind": self.kind,
-            });
+            let record = slot_record(
+                name,
+                command,
+                self.slot,
+                self.slot_wait.unwrap_or(0),
+                self.kind,
+                self.project.as_deref(),
+            );
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");
@@ -1930,6 +2181,7 @@ mod sys {
             cpu_wait: None,
             slot_wait: None,
             kind: "inherited",
+            project: None,
         })
     }
 
@@ -1948,6 +2200,35 @@ mod sys {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
+    }
+
+    /// The slot record a holder writes (`status` reads it): the keys of every earlier build, and
+    /// one optional key, `project`, the caller's project key, present only when there is one
+    /// (SPEC-20261206-slot-share REQ-7, REQ-8). A reader that does not know the key ignores it, and
+    /// a record without it (an older build, a caller outside a git repository) is read as before.
+    pub(super) fn slot_record(
+        name: &str,
+        command: &[String],
+        slot: usize,
+        wait_secs: u64,
+        kind: &str,
+        project: Option<&str>,
+    ) -> Value {
+        let mut record = json!({
+            "name": name,
+            "command": command,
+            "pid": std::process::id(),
+            "started_unix": SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            "slot": slot,
+            // REQ-1 (SPEC-20261205-heavy-slot-guards): how long the caller queued and
+            // which way it got the slot, so the status and the flow measure read the wait.
+            "wait_secs": wait_secs,
+            "kind": kind,
+        });
+        if let Some(project) = project {
+            record["project"] = json!(project);
+        }
+        record
     }
 
     fn refused(p: &Path) -> u8 {
@@ -2069,6 +2350,16 @@ mod sys {
         // REQ-5, REQ-6). The width is never narrower than the caller's own `--max`.
         let offered = super::offered_range(limits.machine_max, max, front);
         let width = limits.machine_max.max(max);
+        // The caller's project, asked of git once per run (SPEC-20261206-slot-share REQ-7); none
+        // outside a git repository (REQ-8). The waiting file and the slot record both carry it.
+        let project = super::project_key(&cwd);
+        let note = super::queue_note(project.as_deref(), front);
+        // The most runs this caller's project may have at once (REQ-9); 0 for the `--short`
+        // folder, which applies no cap (D-5). A caller without a key and the landing are never
+        // held back by it (REQ-8, REQ-10); the caller's own note is read back the way another
+        // waiter reads it, so both sides see the same project and landing flag.
+        let cap = super::project_cap(limits.machine_max);
+        let my_note = super::parse_queue_note(note.as_bytes());
         // Every caller queues first, so one that arrived earlier is never passed (REQ-4); the
         // name ends with the number of slots this caller can use (the end of its offered range),
         // so the others know which slots it can use: a lane's name never covers the top slot.
@@ -2080,8 +2371,12 @@ mod sys {
         );
         let wait_path = waiting.display(&me);
         let queue = || -> std::result::Result<File, Open> {
-            let f = open_plain_in(&waiting, &me, true, true)?;
+            let mut f = open_plain_in(&waiting, &me, true, true)?;
             lock_own(&f, &wait_path, OWN_LOCK_TRIES, OWN_LOCK_PAUSE).map_err(Open::Io)?;
+            // The waiter's note, written once the file is locked as its own. A reader that
+            // finds the file empty or half written reads "no key, not the landing"
+            // ([`super::parse_queue_note`]); a failed write leaves it empty, which is the same.
+            let _ = f.write_all(note.as_bytes());
             Ok(f)
         };
         let mut wait_file = match queue() {
@@ -2106,6 +2401,10 @@ mod sys {
         let mut cpu_free;
         // Per slot, the last take-back tried on a dead holder's slot (`reclaim_held`).
         let mut reclaimed: HashMap<usize, Instant> = HashMap::new();
+        // Whether the project cap is what holds this caller back at the latest look (set at every
+        // look), and whether its line has been printed for the present stretch of waiting.
+        let mut cap_wait;
+        let mut cap_said = false;
         let taken = loop {
             // Read at every look, so a reading is always the last pause's and not an older one;
             // before the queue is read, since the first reading may wait out the sample gap.
@@ -2121,17 +2420,33 @@ mod sys {
                     .clone()
                     .filter(|i| !free.contains(i))
                     .collect::<Vec<usize>>();
-                // The earlier waiters are given their slots out of the whole folder, then
-                // this caller keeps only the ones it may take.
-                let mine = my_slots(free, &live, &me)
+                // The runs of every project in the slots held now, and the notes of the
+                // earlier waiters, read only when a cap applies (REQ-9, REQ-11).
+                let (counts, notes) = if cap > 0 {
+                    (
+                        held_project_counts(folder, width, &free),
+                        waiter_notes(&waiting, &live, &me, &my_note),
+                    )
+                } else {
+                    (HashMap::new(), HashMap::new())
+                };
+                // The earlier waiters are given their slots out of the whole folder (one that
+                // its own project cap holds back is passed over), then this caller keeps only
+                // the ones it may take, and none when its own project is at the cap.
+                let share = share_out(free, &live, &notes, &me, &counts, cap);
+                let usable = share
+                    .left
                     .into_iter()
                     .filter(|i| offered.contains(i))
                     .collect::<Vec<usize>>();
-                (mine, held)
+                let capped = share.blocked && !usable.is_empty();
+                let mine = if share.blocked { Vec::new() } else { usable };
+                (mine, held, capped)
             });
             match look {
                 Err(e) => break Err(e),
-                Ok((mine, held)) => {
+                Ok((mine, held, capped)) => {
+                    cap_wait = capped;
                     // The rule only holds back a caller that could take a slot now: time spent
                     // behind other callers is the queue's wait, not the CPU's.
                     let low = cpu_free.filter(|&f| !mine.is_empty() && f < limits.min_cpu_free_pct);
@@ -2177,6 +2492,15 @@ mod sys {
                 }
             }
             if !cpu_hold {
+                // The project cap holds this caller although a slot it may take is free: say so
+                // once per stretch of waiting, so the wait is not read as a missing slot.
+                if cap_wait && !cap_said {
+                    let _ = writeln!(
+                        progress,
+                        "heavy-slot: waiting for the project cap; this project may hold at most {cap} slot(s) at once, and the free slot is left to other projects"
+                    );
+                }
+                cap_said = cap_wait;
                 let place = queue_place(&live, &me);
                 if last != Some(place) {
                     let _ = writeln!(
@@ -2261,6 +2585,7 @@ mod sys {
             // zero is an acquisition at once, a wait past it a queued start.
             slot_wait: Some(began.elapsed().as_secs()),
             kind: if waited { "queued" } else { "acquired" },
+            project,
         };
         held.write_record(name, command);
         Ok(held)
@@ -2487,6 +2812,15 @@ mod sys {
                 .map_or(0, |d| d.as_secs());
             rec["held_secs"] = json!(now.saturating_sub(started));
         }
+        // SPEC-20261206-slot-share REQ-8: the project key the holder recorded, a text, or null for
+        // a record without one (an older build, a caller outside a git repository) or one whose
+        // `project` is not a non-empty text.
+        let project = rec
+            .get("project")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string);
+        rec["project"] = json!(project);
         let alive = alive_of(&rec);
         rec["alive"] = json!(alive);
         if alive == Some(false) {
@@ -2531,6 +2865,10 @@ mod sys {
     /// The slots held now (their records, each with `alive`) and slot paths that are not plain
     /// files, with the CPU readings of the CPU rule (`cpu_free_pct`, `null` when the machine
     /// gives none, `cpu_cores`, `min_cpu_free_pct`) and `heavy_runs`, the number of held slots.
+    /// It also gives the machine's slot count (`machine_max`), the slot kept for the landing
+    /// (`reserved_slot`, `null` below two slots), the most runs one project may have
+    /// (`project_cap`, half of `machine_max` rounded up), and per held slot the `project` key its
+    /// holder recorded (`null` when none) — SPEC-20261206-slot-share REQ-13.
     /// Reads only; the CPU free percentage is taken over two readings 100 ms apart, once.
     pub fn status(folder: &Path) -> Result<Value> {
         let free = CpuGauge::new().read();
@@ -2563,26 +2901,40 @@ mod sys {
             .map_or(0, |w| stale_waiters(&w, "").len());
         // The cap a command under a slot gets, from the slot count of `limits.json` (or the
         // default); `null` when that file cannot be used, since acquire refuses then too.
-        let (build_jobs_cap, min_cpu_free_pct) = match super::read_limits_file(folder) {
-            Ok(file) => {
-                let slots = file
-                    .as_ref()
-                    .and_then(|f| f.max)
-                    .unwrap_or(super::DEFAULT_MAX);
-                let min_cpu = file
-                    .and_then(|f| f.min_cpu_free_pct)
-                    .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
-                (
-                    json!({
-                        "slots": slots,
-                        "cpus": logical_cpus(),
-                        "jobs": super::build_jobs_cap(slots),
-                    }),
-                    json!(min_cpu),
-                )
-            }
-            Err(_) => (Value::Null, Value::Null),
-        };
+        // The same slot count is the machine's total (`machine_max`), the slot kept for the landing
+        // (`reserved_slot`, `null` below two slots) and the most one project may run
+        // (`project_cap`), SPEC-20261206-slot-share REQ-13; all three are `null` when the limits
+        // file cannot be used, like the cap.
+        let (build_jobs_cap, min_cpu_free_pct, machine_max, reserved_slot, project_cap) =
+            match super::read_limits_file(folder) {
+                Ok(file) => {
+                    let slots = file
+                        .as_ref()
+                        .and_then(|f| f.max)
+                        .unwrap_or(super::DEFAULT_MAX);
+                    let min_cpu = file
+                        .and_then(|f| f.min_cpu_free_pct)
+                        .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
+                    (
+                        json!({
+                            "slots": slots,
+                            "cpus": logical_cpus(),
+                            "jobs": super::build_jobs_cap(slots),
+                        }),
+                        json!(min_cpu),
+                        json!(slots),
+                        json!(super::reserved_slot(slots)),
+                        json!(super::project_cap(slots)),
+                    )
+                }
+                Err(_) => (
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                ),
+            };
         // The warning line of every held slot that has one, so a reader finds them in one place.
         let warnings: Vec<Value> = held
             .iter()
@@ -2598,6 +2950,9 @@ mod sys {
             "cpu_free_pct": cpu_free,
             "cpu_cores": cores,
             "min_cpu_free_pct": min_cpu_free_pct,
+            "machine_max": machine_max,
+            "reserved_slot": reserved_slot,
+            "project_cap": project_cap,
             "stale_waiting": stale_waiting,
             "machine": machine_line(folder),
             "writes": false,
@@ -3705,11 +4060,18 @@ intr 12345
 /// caller with a narrow range keeps its low slots beside a wide caller.
 #[cfg(all(test, unix))]
 mod share_tests {
-    use super::sys::{my_slots, take_one_for_test};
-    use super::{
-        build_jobs_cap, effective, offered_range, parallelism, parallelism_here, LimitsFile,
-        DEFAULT_MAX, DEFAULT_TEST_THREADS, LIMITS_FILE,
+    use super::sys::{
+        count_by_project, held_entry_with, my_slots, project_blocked, share_out, slot_record,
+        take_one_for_test, Share,
     };
+    use super::{
+        build_jobs_cap, effective, offered_range, parallelism, parallelism_here, parse_queue_note,
+        project_cap, project_key_of, queue_note, reserved_slot, LimitsFile, QueueNote, DEFAULT_MAX,
+        DEFAULT_TEST_THREADS, LIMITS_FILE,
+    };
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::path::Path;
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -3964,5 +4326,507 @@ mod share_tests {
         for (name, text, call) in asks {
             assert!(text.contains(call), "{name} does not call {call}");
         }
+    }
+
+    /// AC-4 (REQ-7, D-8): a project key is the folder name of the main checkout, a dash, and the
+    /// first 12 hex digits of the sha256 of its full path. The rule is written out again here
+    /// (the SPEC's words) so the test does not repeat the product's own function.
+    #[test]
+    fn share_ac4_the_project_key_is_the_folder_name_and_twelve_hex_digits_of_the_path_hash() {
+        use sha2::{Digest, Sha256};
+        let key = project_key_of(Path::new("/work/moai-adk"));
+        let digest = format!("{:x}", Sha256::digest(b"/work/moai-adk"));
+        assert_eq!(key, format!("moai-adk-{}", &digest[..12]));
+        let (name, hash) = key.rsplit_once('-').unwrap();
+        assert_eq!(name, "moai-adk");
+        assert_eq!(hash.len(), 12, "{key}");
+        assert!(
+            hash.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "{key}"
+        );
+    }
+
+    /// AC-4 (REQ-7): the key is stable for one path, and two checkouts with the same folder name
+    /// in different places do not share a key.
+    #[test]
+    fn share_ac4_the_same_path_gives_the_same_key_and_another_path_another_key() {
+        let one = project_key_of(Path::new("/one/moai-adk"));
+        assert_eq!(one, project_key_of(Path::new("/one/moai-adk")));
+        let two = project_key_of(Path::new("/two/moai-adk"));
+        assert_ne!(one, two);
+        assert!(one.starts_with("moai-adk-") && two.starts_with("moai-adk-"));
+        assert_eq!(one.len(), two.len(), "{one} / {two}");
+    }
+
+    /// AC-4: a path with no folder name (the root) still gets a key of the same shape.
+    #[test]
+    fn share_ac4_a_path_without_a_folder_name_is_named_project() {
+        let key = project_key_of(Path::new("/"));
+        assert!(key.starts_with("project-"), "{key}");
+        assert_eq!(key.len(), "project-".len() + 12, "{key}");
+    }
+
+    /// AC-4 (REQ-13): the slot kept for the landing is the top one from two slots up, and the
+    /// project cap is half of the machine's count rounded up; both are the numbers `status`
+    /// reports. The reserved slot is the one a lane's range leaves out.
+    #[test]
+    fn share_ac4_the_reserved_slot_and_the_project_cap_follow_the_machine_count() {
+        for (machine, reserved, cap) in [
+            (0usize, None::<usize>, 0usize),
+            (1, None, 1),
+            (2, Some(1), 1),
+            (3, Some(2), 2),
+            (4, Some(3), 2),
+            (5, Some(4), 3),
+            (8, Some(7), 4),
+        ] {
+            assert_eq!(reserved_slot(machine), reserved, "{machine} slots");
+            assert_eq!(project_cap(machine), cap, "{machine} slots");
+        }
+        for machine in 2usize..=8 {
+            let top = reserved_slot(machine).unwrap();
+            assert!(
+                !offered_range(machine, machine, false).contains(&top),
+                "{machine} slots"
+            );
+            assert!(
+                offered_range(machine, machine, true).contains(&top),
+                "{machine} slots"
+            );
+        }
+    }
+
+    /// AC-8 (REQ-7): the note a waiter writes is one JSON line that reads back as the same
+    /// project and landing flag; no key is written as an empty text and reads back as none.
+    #[test]
+    fn share_ac8_a_queue_note_round_trips_the_project_and_the_landing_flag() {
+        for (project, landing) in [
+            (Some("moai-adk-3fa9c1d2e4b5"), false),
+            (Some("p-1"), true),
+            (None, false),
+            (None, true),
+        ] {
+            let text = queue_note(project, landing);
+            assert!(
+                text.ends_with('\n') && !text[..text.len() - 1].contains('\n'),
+                "one line: {text:?}"
+            );
+            assert_eq!(
+                parse_queue_note(text.as_bytes()),
+                QueueNote {
+                    project: project.map(str::to_string),
+                    landing,
+                },
+                "{text:?}"
+            );
+        }
+    }
+
+    /// AC-8 (REQ-7): an empty waiting file (still being written, an older build, the Python
+    /// twin), a half-written note, text that is not a JSON object and a field of the wrong type
+    /// all read as "no key, not the landing". An empty project text is no key; the landing flag
+    /// beside it still counts.
+    #[test]
+    fn share_ac8_an_empty_or_unreadable_queue_file_is_no_key_and_not_the_landing() {
+        let none = QueueNote {
+            project: None,
+            landing: false,
+        };
+        assert_eq!(QueueNote::default(), none);
+        for text in [
+            "",
+            "{",
+            "not json",
+            "[1]",
+            "null",
+            "7",
+            r#"{"project":5,"landing":"yes"}"#,
+            r#"{"landing":1}"#,
+            r#"{"project":null}"#,
+            "{}",
+        ] {
+            assert_eq!(parse_queue_note(text.as_bytes()), none, "{text:?}");
+        }
+        let full = queue_note(Some("p-1"), true);
+        assert_eq!(
+            parse_queue_note(&full.as_bytes()[..full.len() / 2]),
+            none,
+            "a half-written note"
+        );
+        assert_eq!(
+            parse_queue_note(br#"{"project":"","landing":true}"#),
+            QueueNote {
+                project: None,
+                landing: true,
+            }
+        );
+    }
+
+    /// AC-8 (REQ-7, REQ-8, REQ-14): the slot record keeps every key it had and adds one optional
+    /// key, `project`, only when the caller has a key.
+    #[test]
+    fn share_ac8_the_slot_record_has_the_old_keys_and_a_project_only_when_there_is_one() {
+        let command = vec!["cargo".to_string(), "test".to_string()];
+        let without = slot_record("lane", &command, 1, 7, "queued", None);
+        let mut old: Vec<&str> = without
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        old.sort_unstable();
+        assert_eq!(
+            old,
+            [
+                "command",
+                "kind",
+                "name",
+                "pid",
+                "slot",
+                "started_unix",
+                "wait_secs"
+            ]
+        );
+        assert_eq!(without["name"], json!("lane"));
+        assert_eq!(without["command"], json!(["cargo", "test"]));
+        assert_eq!(without["slot"], json!(1));
+        assert_eq!(without["wait_secs"], json!(7));
+        assert_eq!(without["kind"], json!("queued"));
+        let with = slot_record(
+            "lane",
+            &command,
+            1,
+            7,
+            "queued",
+            Some("moai-adk-3fa9c1d2e4b5"),
+        );
+        assert_eq!(with["project"], json!("moai-adk-3fa9c1d2e4b5"));
+        let mut keys: Vec<&str> = with
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|k| *k != "project")
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, old, "the other keys are the same");
+    }
+
+    /// AC-8 (REQ-8, REQ-13): a held entry of `status` names the project its record carries, and
+    /// `null` for a record without one (an older build, a caller outside a repository), for a
+    /// `project` that is not a non-empty text, and for bytes that are no record. The record's own
+    /// keys stay.
+    #[test]
+    fn share_ac8_a_held_entry_names_its_project_or_null() {
+        let me = i64::from(std::process::id());
+        let entry = |record: Value| {
+            held_entry_with(
+                Some(record.to_string().into_bytes()),
+                Path::new("slot-0"),
+                |_| None,
+            )
+        };
+        let e = entry(json!({"pid": me, "name": "a", "project": "moai-adk-3fa9c1d2e4b5"}));
+        assert_eq!(e["project"], json!("moai-adk-3fa9c1d2e4b5"), "{e}");
+        assert_eq!(e["name"], json!("a"), "{e}");
+        let e = entry(json!({"pid": me, "name": "a"}));
+        assert!(e["project"].is_null(), "{e}");
+        assert_eq!(e["name"], json!("a"), "{e}");
+        for project in [json!(5), json!(""), json!(null), json!(["x"])] {
+            let e = entry(json!({"pid": me, "project": project}));
+            assert!(e["project"].is_null(), "{project}: {e}");
+        }
+        for bytes in [None, Some(b"not json".to_vec()), Some(b"[1]".to_vec())] {
+            let e = held_entry_with(bytes, Path::new("slot-0"), |_| None);
+            assert!(e["project"].is_null(), "{e}");
+        }
+    }
+
+    fn note_of(project: Option<&str>, landing: bool) -> QueueNote {
+        QueueNote {
+            project: project.map(str::to_string),
+            landing,
+        }
+    }
+
+    fn counts_of(pairs: &[(&str, usize)]) -> HashMap<String, usize> {
+        pairs.iter().map(|(p, n)| (p.to_string(), *n)).collect()
+    }
+
+    fn notes_of(pairs: &[(&str, QueueNote)]) -> HashMap<String, QueueNote> {
+        pairs
+            .iter()
+            .map(|(name, note)| (name.to_string(), note.clone()))
+            .collect()
+    }
+
+    /// AC-4 (REQ-9, REQ-10, REQ-8): the runs of a project are counted over the records of the held
+    /// slots. A record without a key, with an empty or non-text key, one that is no object, and one
+    /// whose recorded holder is dead count for nobody; a record with a key and no pid counts
+    /// (nothing says its holder is dead); a landing is a record like any other.
+    #[test]
+    fn share_ac4_the_count_per_project_skips_runs_without_a_key_and_dead_holders() {
+        let me = i64::from(std::process::id());
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = i64::from(child.id());
+        child.wait().unwrap();
+        let records = vec![
+            json!({"pid": me, "project": "a-1"}),
+            json!({"pid": me, "project": "a-1", "name": "check-affected"}),
+            json!({"pid": me, "project": "b-2"}),
+            json!({"pid": me}),
+            json!({"pid": me, "project": ""}),
+            json!({"pid": me, "project": 5}),
+            json!({"pid": dead, "project": "a-1"}),
+            json!({"project": "c-3"}),
+            json!([1]),
+            json!(null),
+        ];
+        let counts = count_by_project(&records);
+        assert_eq!(counts.get("a-1"), Some(&2), "{counts:?}");
+        assert_eq!(counts.get("b-2"), Some(&1), "{counts:?}");
+        assert_eq!(counts.get("c-3"), Some(&1), "{counts:?}");
+        assert_eq!(counts.len(), 3, "{counts:?}");
+        assert!(count_by_project(&[]).is_empty());
+    }
+
+    /// AC-4 (REQ-9): the cap is met at exactly `project_cap` runs: one below passes, the cap and one
+    /// above hold the caller back, and an empty count passes. The cap is 1, 2 and 3 for a machine of
+    /// 1, 3 and 5 slots.
+    #[test]
+    fn share_ac4_a_project_is_held_back_at_the_cap_and_not_one_run_below_it() {
+        let note = note_of(Some("p-1"), false);
+        for (machine, cap) in [(1usize, 1usize), (3, 2), (5, 3)] {
+            assert_eq!(project_cap(machine), cap, "{machine} slots");
+            let held = |n: usize| counts_of(&[("p-1", n)]);
+            assert!(!project_blocked(Some(&note), &held(cap - 1), cap), "{cap}");
+            assert!(project_blocked(Some(&note), &held(cap), cap), "{cap}");
+            assert!(project_blocked(Some(&note), &held(cap + 1), cap), "{cap}");
+            assert!(
+                !project_blocked(Some(&note), &HashMap::new(), cap),
+                "an empty count holds nobody back"
+            );
+            // The runs of another project do not hold this one back.
+            let other = counts_of(&[("q-2", cap + 5)]);
+            assert!(!project_blocked(Some(&note), &other, cap), "{cap}");
+        }
+    }
+
+    /// AC-4 (REQ-8, REQ-10, D-5): the landing, a caller without a key, a waiter without a note and a
+    /// cap of 0 (the `--short` folder, whose runs are not counted) are never held back, however
+    /// many runs the counts show.
+    #[test]
+    fn share_ac4_the_landing_a_run_without_a_key_and_the_short_folder_are_never_held_back() {
+        let full = counts_of(&[("p-1", 9)]);
+        assert!(!project_blocked(
+            Some(&note_of(Some("p-1"), true)),
+            &full,
+            2
+        ));
+        assert!(!project_blocked(Some(&note_of(None, false)), &full, 2));
+        assert!(!project_blocked(None, &full, 2));
+        assert!(!project_blocked(
+            Some(&note_of(Some("p-1"), false)),
+            &full,
+            0
+        ));
+        assert_eq!(project_cap(0), 0);
+        // The same caller with a key and no landing flag is held back at that count.
+        assert!(project_blocked(
+            Some(&note_of(Some("p-1"), false)),
+            &full,
+            2
+        ));
+    }
+
+    /// AC-4 (REQ-9, REQ-10): in the handout a caller whose project is at the cap gets nothing and is
+    /// told so; the same caller as the landing, or without a key, keeps the slots it is offered;
+    /// with the cap off (0) the plain handout is unchanged.
+    #[test]
+    fn share_ac4_a_caller_at_the_cap_is_given_no_slot_and_the_landing_is_given_one() {
+        let me = "00000000000000000005-9-3";
+        let live = names(&[me]);
+        let held = counts_of(&[("p-1", 2)]);
+        let lane = notes_of(&[(me, note_of(Some("p-1"), false))]);
+        assert_eq!(
+            share_out(vec![0, 1], &live, &lane, me, &held, 2),
+            Share {
+                left: vec![0, 1],
+                blocked: true
+            }
+        );
+        let landing = notes_of(&[(me, note_of(Some("p-1"), true))]);
+        assert_eq!(
+            share_out(vec![0, 1], &live, &landing, me, &held, 2),
+            Share {
+                left: vec![0, 1],
+                blocked: false
+            }
+        );
+        let keyless = notes_of(&[(me, note_of(None, false))]);
+        assert!(!share_out(vec![0, 1], &live, &keyless, me, &held, 2).blocked);
+        assert!(!share_out(vec![0, 1], &live, &lane, me, &held, 0).blocked);
+        // One run below the cap the caller is given its slots.
+        let below = counts_of(&[("p-1", 1)]);
+        assert!(!share_out(vec![0, 1], &live, &lane, me, &below, 2).blocked);
+        // No notes at all: the handout is `my_slots` with nothing held back.
+        for free in [vec![0], vec![0, 1], vec![1, 2], vec![]] {
+            assert_eq!(
+                share_out(free.clone(), &live, &HashMap::new(), me, &held, 2),
+                Share {
+                    left: my_slots(free, &live, me),
+                    blocked: false
+                }
+            );
+        }
+    }
+
+    /// AC-5 (REQ-11): an earlier waiter whose project is at the cap is passed over, so the free slot
+    /// goes to a later waiter of another project. Without the rule (the plain handout) that waiter
+    /// would be given the slot and the later one would get none.
+    #[test]
+    fn share_ac5_an_earlier_waiter_held_by_its_cap_does_not_take_a_slot_from_another_project() {
+        let (earlier, me) = ("00000000000000000001-7-3", "00000000000000000005-9-3");
+        let live = names(&[earlier, me]);
+        let notes = notes_of(&[
+            (earlier, note_of(Some("a-1"), false)),
+            (me, note_of(Some("b-2"), false)),
+        ]);
+        let held = counts_of(&[("a-1", 2)]);
+        assert_eq!(
+            my_slots(vec![2], &live, me),
+            Vec::<usize>::new(),
+            "the plain handout gives the slot to the earlier waiter"
+        );
+        assert_eq!(
+            share_out(vec![2], &live, &notes, me, &held, 2),
+            Share {
+                left: vec![2],
+                blocked: false
+            }
+        );
+        // A caller of the blocked project itself is still held back, in the same look.
+        let same = notes_of(&[
+            (earlier, note_of(Some("a-1"), false)),
+            (me, note_of(Some("a-1"), false)),
+        ]);
+        assert!(share_out(vec![2], &live, &same, me, &held, 2).blocked);
+        // Below the cap the earlier waiter is not held back and takes the slot as before.
+        let below = counts_of(&[("a-1", 1)]);
+        assert_eq!(
+            share_out(vec![2], &live, &notes, me, &below, 2).left,
+            Vec::<usize>::new()
+        );
+    }
+
+    /// AC-5 (REQ-9, REQ-11): waiters of one project keep their arrival order. An earlier waiter that
+    /// is not held back is given its slot and counts as one more run of its project, so a later
+    /// waiter of the same project meets the cap while a later waiter of another project does not;
+    /// a landing ahead takes a slot, counts, and is never passed over itself.
+    #[test]
+    fn share_ac5_an_earlier_waiter_given_a_slot_counts_toward_its_project_cap() {
+        let (first, me) = ("00000000000000000001-7-4", "00000000000000000005-9-4");
+        let live = names(&[first, me]);
+        let held = counts_of(&[("a-1", 1)]);
+        // The earlier waiter of a-1 (one run, cap 2) takes slot 3; the later one of a-1 is now at
+        // the cap, and the later one of b-2 is not.
+        let same = notes_of(&[
+            (first, note_of(Some("a-1"), false)),
+            (me, note_of(Some("a-1"), false)),
+        ]);
+        assert_eq!(
+            share_out(vec![1, 3], &live, &same, me, &held, 2),
+            Share {
+                left: vec![1],
+                blocked: true
+            }
+        );
+        let other = notes_of(&[
+            (first, note_of(Some("a-1"), false)),
+            (me, note_of(Some("b-2"), false)),
+        ]);
+        assert_eq!(
+            share_out(vec![1, 3], &live, &other, me, &held, 2),
+            Share {
+                left: vec![1],
+                blocked: false
+            }
+        );
+        // An earlier landing of a-1 is given a slot although a-1 is at the cap, and it counts.
+        let at_cap = counts_of(&[("a-1", 2)]);
+        let landing = notes_of(&[
+            (first, note_of(Some("a-1"), true)),
+            (me, note_of(Some("a-1"), false)),
+        ]);
+        assert_eq!(
+            share_out(vec![1, 3], &live, &landing, me, &at_cap, 2),
+            Share {
+                left: vec![1],
+                blocked: true
+            }
+        );
+        // An earlier waiter without a key takes its slot and counts for no project.
+        let keyless = notes_of(&[
+            (first, note_of(None, false)),
+            (me, note_of(Some("a-1"), false)),
+        ]);
+        assert_eq!(
+            share_out(vec![1, 3], &live, &keyless, me, &held, 2),
+            Share {
+                left: vec![1],
+                blocked: false
+            }
+        );
+        // With the cap off (0) nothing is passed over and nobody is held back.
+        assert_eq!(
+            share_out(vec![1, 3], &live, &same, me, &counts_of(&[("a-1", 9)]), 0),
+            Share {
+                left: vec![1],
+                blocked: false
+            }
+        );
+    }
+
+    /// AC-5 (REQ-11): several earlier waiters: the ones held back by their cap are passed over one
+    /// by one, the others are given the highest slot they can use in their arrival order. A waiter
+    /// that arrived after the caller is not considered at all.
+    #[test]
+    fn share_ac5_only_the_earlier_waiters_that_the_cap_holds_back_are_passed_over() {
+        let (a1, b1, a2, me, late) = (
+            "00000000000000000001-7-4",
+            "00000000000000000002-7-4",
+            "00000000000000000003-7-4",
+            "00000000000000000005-9-4",
+            "00000000000000000009-7-4",
+        );
+        let live = names(&[a1, b1, a2, me, late]);
+        let notes = notes_of(&[
+            (a1, note_of(Some("a-1"), false)),
+            (b1, note_of(Some("b-2"), false)),
+            (a2, note_of(Some("a-1"), false)),
+            (me, note_of(Some("b-2"), false)),
+            (late, note_of(Some("c-3"), false)),
+        ]);
+        // a-1 is at its cap of 3 (machine 5): both a-1 waiters are passed over; b-2's earlier waiter
+        // takes slot 3, and the caller keeps slots 0 to 2.
+        let held = counts_of(&[("a-1", 3)]);
+        assert_eq!(
+            share_out(vec![0, 1, 2, 3], &live, &notes, me, &held, 3),
+            Share {
+                left: vec![0, 1, 2],
+                blocked: false
+            }
+        );
+        // With a-1 one below its cap the first a-1 waiter takes slot 3 and the second a-1 waiter
+        // is then at the cap and passed over; b-2's earlier waiter takes slot 2.
+        let below = counts_of(&[("a-1", 2)]);
+        assert_eq!(
+            share_out(vec![0, 1, 2, 3], &live, &notes, me, &below, 3),
+            Share {
+                left: vec![0, 1],
+                blocked: false
+            }
+        );
     }
 }
