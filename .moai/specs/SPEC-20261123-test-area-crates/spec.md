@@ -345,3 +345,24 @@ Repair after the audit (2026-11-25, same branch, the leader's one-time instructi
 - Not done: REQ-11 stays open (audit N2, AC-3 stays partial). The merged tree was built by the checks above and the receipt of the repaired head, not by a whole `cargo test` (the leader's).
 
 Gaps: (1) the figures are one run each under changing load. (2) Windows and Linux were not run. (3) REQ-11 is open, so a crate that fails to build is not reported per module. (4) The open card C-117 adds `tests/card_heartbeat_cli.rs`; the layout scan will refuse it at the top level (D-8). (5) `docs/release-rehearsal-2026-11-12.md` names `--test release_suite` as a record and is read through the table, not rewritten. (6) The shared files `src/check_affected.rs`, `tools/repo_scans.json` and `tests/fixtures/state_folder_literals/allow.tsv` were edited under a line lease, and `cargo fmt` later re-wrapped two lines of the new unit tests in `src/check_affected.rs` outside one. (7) The scope of the card grew twice with a reason (the readers, the home guard baseline). (8) The self-starting tests of four modules got a module-path prefix on the child name; that is the one change inside moved bodies, and without it eleven of them wait for a racer that never starts. (9) The scan table precheck does not read a module added to a moved area (audit N1); the allow list precheck does. The audit's N4 and N5 (the spec check size warning, about 55 lines of docs that name the old paths) are not part of this repair; N6 (a non-ASCII arrow in the new `areas` doc comment) is fixed, and the same arrow in the helper's own doc comment is now plain words too.
+
+### 슬라이스 2: repo 영역 시범의 측정과 판정 (2026-12-07, 카드 C-819)
+
+옮긴 것: repo 영역의 최상위 테스트 파일 47개 중 42개를 `tests/repo/main.rs`의 모듈로 옮겼어요(`git mv`, 모듈마다 `mod` 한 줄, `mod common;`은 `use crate::common;`). `cargo_env_developer_dir`, `e2e_temp_home_cli`, `git_env_scrub`, `repo_scans_table`, `windows_unix_gate_scan`은 `src/check_affected.rs`, `src/check_fast.rs`와 nextest scan 프로필이 이름으로 묶고 있어서(REQ-19) 따로 남기고 `tests/areas.toml`의 `solo`에 넣었어요. 이름이 따라가야 하는 곳은 `tools/repo_scans.json`(검사가 크레이트와 모듈 필터를 이름, REQ-13), `.config/nextest.toml`의 느린 목록 세 곳, 상태 폴더 허용 목록, HOME 격리 목록, `repo_scans_table`의 예외 표, `test_area_layout`의 solo 고정이었어요. 상대 경로를 쓰는 여섯 파일(`include_str!`와 `#[path]`)은 새 폴더에 맞췄고, 세 `prop_*` 모듈은 모듈 경로 아래 자기 테스트를 각각 지키려고 `#[allow(clippy::duplicate_mod)]`로 공유 생성기를 따로 읽어요. `repo_scans_table`의 읽는 코드는 `<모듈>::<함수>` 필터도 읽게 넓혔어요(검사는 약해지지 않았어요). 이 변경은 커밋 `7eb8c523cd`이고 카드 브랜치에는 없어요. 되돌린 슬라이스는 브랜치 `spec/test-area-crates-slice2-20261207`에 남아 있어요(전 기준은 `e1b4840845`, 새 tip `a627914553` 위).
+
+측정(D-10): 같은 머신과 같은 명령 `cargo test --locked --offline --no-run`(`CARGO_INCREMENTAL=0`은 추적되는 `.cargo/config.toml`의 몫), `git archive`로 낸 폴더 둘(전 `e1b4840845`, 후 `7eb8c523cd`), 한 heavy slot 안에서 차례로, 각 한 번씩이에요. 스크립트와 로그는 카드 워크트리의 `target/c819/measure.sh`, `measure.log`, `measure/*.log`이고, 요약은 카드 노트 13285에 있어요. 부하(load average)는 전 11.7, 후 13.1로 후 쪽이 높았어요.
+
+| 빌드 | 전 wall / CPU(user+sys) | 후 wall / CPU | 변화 |
+| --- | --- | --- | --- |
+| 차가운 빌드 | 90.91 s / 465.86 s | 90.64 s / 471.69 s | wall −0.3%, CPU +1.3% (+5.83 s) |
+| 변경 없음 | 1.17 s / 1.09 s | 1.09 s / 1.02 s | wall −6.8%, CPU −6.4% |
+| 테스트 파일 하나 touch | 1.28 s / 1.42 s | 3.20 s / 4.80 s | wall +150%, CPU +238% |
+| `tests/common/mod.rs` touch | 49.63 s / 312.04 s | 53.67 s / 334.20 s | wall +8.1%, CPU +7.1% |
+
+실행 파일은 572개에서 531개로(−41), `target/`은 2,763,128 KB에서 2,679,760 KB로(−3.0%), 파일은 6,237개에서 5,868개로(−5.9%) 줄었어요.
+
+판정(D-12, 승인 때 사용자가 고른 기준 (a), 카드 노트 13212): 합친 실행 파일 41개에 대해 차가운 빌드 CPU가 줄지 않고 5.83초 늘었어요(바이너리당 +0.14초, 필요한 값은 −0.4초 이하). 테스트 파일 하나를 고친 뒤 재빌드는 wall +150%, CPU +238%로 10%를 넘었어요(절대값은 1.3초에서 3.2초). 나머지 두 빌드는 10% 안이에요. 그래서 기준에 맞지 않고 REQ-20에 따라 슬라이스를 되돌렸어요. 슬라이스 1(card)의 바이너리당 CPU 0.81초 감소는 repo 영역에서 다시 나오지 않았고, R-5(영역 크레이트 하나가 컴파일 단위 하나)가 테스트 파일 하나를 고친 뒤의 재빌드에서 나타났어요.
+
+돌린 것(모두 heavy slot 안): `repo` 크레이트와 읽는 쪽 12묶음 `cargo nextest run`으로 647개 중 646개 통과, 1개 실패(`repo_scans_table`이 `<모듈>::<함수>` 필터를 읽지 못함, 읽는 코드를 넓힌 뒤 `repo_scans_table`, `test_area_layout`, `check_affected_scans_cli` 56개 모두 통과). 위 네 빌드. 돌리지 않은 것: 슬라이스 head의 `check affected --card`, `cargo nextest list` 개수 비교(AC-7), 전체 `cargo test`(슬라이스가 되돌려져서 필요하지 않아요). AC-8은 이 단락의 표로 채워요: 기준은 (a), 네 빌드의 전후를 적었고 판정은 되돌림이에요.
+
+남은 일: 시범 뒤 범위(카드를 닫을지, 다른 영역을 시도할지)는 사용자에게 다시 묻는 리더의 몫이에요(승인 줄과 D-12, D-13의 "숫자를 보고 다시 묻기"). 이 단락은 승인 줄과 개정 번호를 바꾸지 않아요.
