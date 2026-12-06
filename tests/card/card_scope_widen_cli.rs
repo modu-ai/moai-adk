@@ -543,3 +543,68 @@ fn the_help_names_the_rule() {
         assert!(help.contains(phrase), "{phrase} missing: {help}");
     }
 }
+
+/// SPEC-20261206-dead-session-blockers REQ-10: the refusal of a path outside the reservation
+/// prints the exact `card scope` command that widens it (every current pattern kept) and the
+/// condition under which the lane widens it itself.
+#[test]
+fn scope_refusal_names_the_exact_widening_command_and_the_condition() {
+    let w = world();
+    let card = w.held(S_A, "narrow", &["src/a/"]);
+    let out = w.card(
+        Some(S_A),
+        &["check", &card, "--generation", "1", "--path", "docs/x.md"],
+    );
+    let (_, message) = refusal(&out);
+    assert!(message.contains("is not under what"), "{message}");
+    for needle in [
+        format!("card scope {card} --generation 1 --by"),
+        "--scope src/a/ --scope docs/x.md".to_string(),
+        "--reason".to_string(),
+        "no other open card's scope covers the path".to_string(),
+        "neither a shared file nor under the tier 2 floor list".to_string(),
+    ] {
+        assert!(message.contains(&needle), "lacks {needle}: {message}");
+    }
+    assert!(!message.contains("line-lease"), "{message}");
+}
+
+/// REQ-11: a shared file of the profile keeps the `card line-lease` command and is not offered
+/// `card scope`.
+#[test]
+fn scope_refusal_for_a_shared_file_keeps_the_line_lease_command() {
+    let w = world();
+    let profile = moai_cli::state_root::path(std::path::Path::new(&w.project), "project.yaml");
+    std::fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    std::fs::write(
+        &profile,
+        json!({
+            "schema_version": 1, "project_id": "demo", "purpose": "fixture", "tools": ["rust"],
+            "development_methods": ["sdd"], "hosts": ["claude"],
+            "work_flow": {"flow": "m-flow", "integration_branch": "integ"},
+            "shared_files": ["tools/lock.json"],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let card = w.held(S_A, "narrow", &["src/a/"]);
+    let out = w.card(
+        Some(S_A),
+        &[
+            "check",
+            &card,
+            "--generation",
+            "1",
+            "--path",
+            "tools/lock.json",
+        ],
+    );
+    let (_, message) = refusal(&out);
+    assert!(
+        message.contains(&format!(
+            "card line-lease {card} --generation 1 --path tools/lock.json"
+        )),
+        "{message}"
+    );
+    assert!(!message.contains("card scope"), "{message}");
+}
