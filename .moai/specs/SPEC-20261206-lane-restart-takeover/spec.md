@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-lane-restart-takeover
 title: "재시작한 레인이 자기 카드를 이어받고, 종료가 증명된 보유자의 작업은 그 자리에서 넘겨요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
+approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13091(AskUserQuestion, 09:54 KST): 기본값대로 승인, Q1~Q5 A. 옮겨 적기는 노트 13094(09:56 KST, 작성 레인이 옮겨 적기). 작성 레인이 digest를 다시 읽어 같은지 확인", digest: "sha256:9d514447c3a9c5cc67dfb6fc6c6b893bbb4901028d648719d75dbeefec042bf5"}
 ---
 
 # 재시작한 레인이 자기 카드를 이어받고, 종료가 증명된 보유자의 작업은 그 자리에서 넘겨요
