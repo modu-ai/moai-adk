@@ -377,6 +377,189 @@ fn write_line_to_socket(_socket: &str, _line: &str) -> Result<SendShape, String>
     Err("wake send is unix-only: on this platform the wake path is a Claude session's SendMessage tool".into())
 }
 
+// ---- host process of a session ----------------------------------------------------------------
+
+/// The host process a session record names: its pid and its start in the `ps -o lstart=` form,
+/// in UTC (the form the host writes as `procStart`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostProcess {
+    pub pid: u32,
+    pub start: String,
+}
+
+impl HostProcess {
+    /// The ledger form of the record: `{"pid": .., "start": ..}`.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({"pid": self.pid, "start": self.start})
+    }
+}
+
+/// What a probe of one recorded process answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessState {
+    /// The pid runs and its start is the recorded one.
+    Running,
+    /// The pid does not run, or runs with another start (the pid was reused).
+    Exited,
+    /// The probe cannot tell: no `ps`, a failed `ps`, a blank start or a platform without a probe.
+    Unknown,
+}
+
+/// One host session record: the three keys read from `<config dir>/sessions/<pid>.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostRecord {
+    pub pid: u32,
+    /// `procStart` when the record has one.
+    pub start: Option<String>,
+}
+
+/// The config root of the host: `CLAUDE_CONFIG_DIR` when set, else `.claude` under `HOME`.
+pub fn host_config_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
+}
+
+/// The most a session record may be: a bigger file is no record.
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+
+/// The records of `config_dir/sessions` that name `session`. Only files named `*.json` are read,
+/// and only the keys `sessionId`, `pid` and `procStart`; the key files beside them are never
+/// opened. A missing folder holds no record (`Ok` and empty); a folder that exists and cannot be
+/// read is an error, so the caller never takes it for "no record".
+pub fn host_records_of(
+    config_dir: &std::path::Path,
+    session: &str,
+) -> Result<Vec<HostRecord>, String> {
+    let dir = config_dir.join("sessions");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("the host session folder cannot be read: {e}")),
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if value["sessionId"].as_str() != Some(session) {
+            continue;
+        }
+        let Some(pid) = value["pid"]
+            .as_u64()
+            .and_then(|p| u32::try_from(p).ok())
+            .filter(|p| *p > 0)
+        else {
+            continue;
+        };
+        found.push(HostRecord {
+            pid,
+            start: value["procStart"]
+                .as_str()
+                .map(str::to_string)
+                .filter(|s| !s.trim().is_empty()),
+        });
+    }
+    found.sort_by_key(|r| r.pid);
+    Ok(found)
+}
+
+/// Both sides of a start comparison with runs of blanks folded (`ps` pads a one-digit day).
+fn folded(start: &str) -> String {
+    start.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The start of process `pid` as `ps -o lstart=` prints it in UTC: `Ok(Some)` when it runs,
+/// `Ok(None)` when `ps` says there is no such process (exit 1, nothing printed), `Err` for every
+/// other outcome, which is no answer.
+#[cfg(unix)]
+fn start_of_process(pid: u32) -> Result<Option<String>, String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("ps unavailable: {e}"))?;
+    let start = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() {
+        if out.status.code() == Some(1) && start.is_empty() && out.stderr.is_empty() {
+            return Ok(None);
+        }
+        return Err("ps failed".to_string());
+    }
+    if start.is_empty() {
+        return Err("ps printed no start time".to_string());
+    }
+    Ok(Some(start))
+}
+
+/// A platform without `ps -o lstart=` cannot compare a process start.
+#[cfg(not(unix))]
+fn start_of_process(_pid: u32) -> Result<Option<String>, String> {
+    Err("no process probe on this platform".to_string())
+}
+
+/// Whether the process `pid` that was recorded with `start` still runs, the way
+/// `handoff::probe_liveness_with` reads it: a pid with another start is a reused pid, so the
+/// recorded process has exited; anything the probe cannot answer is [`ProcessState::Unknown`].
+pub fn process_state(pid: u32, start: &str) -> ProcessState {
+    if folded(start).is_empty() {
+        return ProcessState::Unknown;
+    }
+    match start_of_process(pid) {
+        Ok(None) => ProcessState::Exited,
+        Ok(Some(now)) if folded(&now) == folded(start) => ProcessState::Running,
+        Ok(Some(_)) => ProcessState::Exited,
+        Err(_) => ProcessState::Unknown,
+    }
+}
+
+/// The host process whose session record in `config_dir` names `session`, as it runs now: the
+/// record's pid must run, and when the record has a `procStart` it must be that process's start.
+/// `None` when nothing can be read or compared; with several matches the highest pid answers.
+pub fn host_process_of_session(config_dir: &std::path::Path, session: &str) -> Option<HostProcess> {
+    let records = host_records_of(config_dir, session).ok()?;
+    records.iter().rev().find_map(|record| {
+        let Ok(Some(now)) = start_of_process(record.pid) else {
+            return None;
+        };
+        match &record.start {
+            Some(recorded) if folded(recorded) != folded(&now) => None,
+            _ => Some(HostProcess {
+                pid: record.pid,
+                start: now,
+            }),
+        }
+    })
+}
+
+/// The ledger value of [`host_process_of_session`] for the caller `session` in the host's config
+/// root: the record, or JSON null when `session` is no host session id or nothing is readable.
+pub fn recorded_host_process(session: &str) -> serde_json::Value {
+    if !crate::session_current::well_formed(session) {
+        return serde_json::Value::Null;
+    }
+    host_process_of_session(&host_config_dir(), session)
+        .map_or(serde_json::Value::Null, |p| p.to_json())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

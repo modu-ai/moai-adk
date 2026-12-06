@@ -828,3 +828,668 @@ fn ac12_the_workflow_texts_name_the_leader_release_and_its_refusals() {
         missing.join("; ")
     );
 }
+
+/// The start of process `pid` in the form the host writes to its session record: `ps -o lstart=`
+/// in UTC.
+fn process_start_utc(pid: u32) -> String {
+    let out = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .expect("run ps");
+    assert!(out.status.success(), "ps -p {pid}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Ends a helper process and waits for it, so its pid no longer runs.
+fn reap(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+impl World {
+    /// The host's session record folder under the temporary HOME: the default config root.
+    fn host_sessions(&self) -> PathBuf {
+        self.home.path().join(".claude").join("sessions")
+    }
+
+    /// A host session record that names `session` for process `pid` and `start`.
+    fn host_record(&self, session: &str, pid: u32, start: &str) {
+        let dir = self.host_sessions();
+        fs::create_dir_all(&dir).unwrap();
+        let record = json!({"sessionId": session, "pid": pid, "procStart": start});
+        fs::write(
+            dir.join(format!("{pid}.json")),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// A host record that names `session` for the running `child`, with its real start.
+    fn host_record_of(&self, session: &str, child: &Child) -> String {
+        let start = process_start_utc(child.id());
+        self.host_record(session, child.id(), &start);
+        start
+    }
+
+    /// Rewrites the `previous_sessions` of the entry of lane `name`.
+    fn set_previous_sessions(&self, name: &str, previous: &[String]) {
+        let file = moai_cli::lane_registry::entry_file(&self.sessions_dir(), name)
+            .ok()
+            .flatten()
+            .unwrap();
+        let mut entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        entry["previous_sessions"] = json!(previous);
+        fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
+    }
+
+    /// The payloads of the card's events of `kind`, oldest first.
+    fn payloads(&self, card: &str, kind: &str) -> Vec<Value> {
+        self.rows(&format!(
+            "SELECT payload FROM event WHERE card_id = {} AND kind = '{kind}' ORDER BY event_id",
+            id_of(card)
+        ))
+        .iter()
+        .map(|r| serde_json::from_str(r[0].as_str().unwrap()).unwrap())
+        .collect()
+    }
+
+    /// A card taken by `sid(1)` while a host process of that session ran; the process has ended
+    /// by the time this returns. The leader is registered; no entry names the holder.
+    fn card_of_an_exited_host(&self, scope: &str) -> String {
+        self.register_leader(&sid(LEADER));
+        let mut host = sleeper_in(self.host.path());
+        self.host_record_of(&sid(1), &host);
+        let card = self.taken(&sid(1), &self.wt, scope);
+        reap(&mut host);
+        card
+    }
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-3 (REQ-5, REQ-6): a take records the pid and the start
+/// of the host process whose session record names the caller, and when that process has ended the
+/// leader releases the live reservation with no registry entry and no `.live` file of the holder.
+#[test]
+fn holder_process_that_exited_is_released_without_a_registry_entry() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    let start = w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/exited/");
+
+    let reserve = w.payloads(&card, "reserve");
+    assert_eq!(reserve.len(), 1, "{reserve:?}");
+    assert_eq!(
+        reserve[0]["host_process"],
+        json!({"pid": host.id(), "start": start}),
+        "REQ-5: the take records the host process: {}",
+        reserve[0]
+    );
+
+    reap(&mut host);
+    let lease = w.count("SELECT lease_until - unixepoch() FROM reservation WHERE card_id = 1");
+    assert!(lease > 3000, "the lease is live: {lease} s left");
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(
+        w.rows("SELECT state FROM card WHERE card_id = 1"),
+        vec![json!(["ready"])]
+    );
+    let events = w.release_events(&card);
+    assert_eq!(events.len(), 1, "{events:?}");
+    let proof = &events[0]["early_proof"];
+    assert_eq!(proof["liveness"], json!("host-process-exited"), "{proof}");
+    assert_eq!(proof["host_process"]["pid"], json!(host.id()), "{proof}");
+    assert_eq!(
+        w.count("SELECT count(*) FROM event WHERE kind = 'card.reclaim'"),
+        0
+    );
+}
+
+/// AC-3 (REQ-6, REQ-7): a registry entry that names the holder and whose lease runs, or whose
+/// launcher lock is held, keeps today's proofs even when the recorded process has ended.
+#[test]
+fn holder_process_exited_but_a_registry_entry_of_the_holder_runs_is_refused() {
+    // The entry of the holder has a running lease.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/lease/");
+    w.register(NAME, &sid(1));
+    w.set_registry_lease(NAME, 3600);
+    let before = w.dump();
+    w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+
+    // The launcher of the holder's entry is running: its lock is held.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/lock/");
+    w.register("agent-3", &sid(1));
+    let held = moai_cli::session::lock_named_live(&w.sessions_dir(), "agent-3").unwrap();
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("launcher is still running"), "{m}");
+    drop(held);
+}
+
+/// AC-3 (REQ-6): a new launcher of the same lane name, whose entry names another session and lists
+/// the holder only as a previous session, does not keep the exited holder's reservation.
+#[test]
+fn holder_process_exited_is_released_beside_a_new_launcher_of_the_same_name() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/renamed/");
+    w.register(NAME, &sid(9));
+    w.set_previous_sessions(NAME, &[sid(1)]);
+    w.set_registry_lease(NAME, 3600);
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(got["early_proof"]["liveness"], json!("host-process-exited"));
+}
+
+/// AC-3 (REQ-7): a recorded process that still runs is no proof: with no registry entry the
+/// release is refused with today's answer.
+#[test]
+fn holder_process_that_still_runs_is_refused() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/runs/");
+    let before = w.dump();
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut host);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+
+    // The same with the host's session record gone: the recorded process alone says it runs.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/runs-alone/");
+    fs::remove_file(w.host_sessions().join(format!("{}.json", host.id()))).unwrap();
+    let before = w.dump();
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut host);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+}
+
+/// AC-3 (REQ-6, REQ-7): the recorded process has ended, but a host session record names the same
+/// session id for a process that runs (the conversation was resumed in another process): refused.
+#[test]
+fn holder_process_session_alive_in_a_host_record_is_refused() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/resumed/");
+    let mut resumed = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &resumed);
+    let before = w.dump();
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut resumed);
+    w.refused_and_unchanged(refused, "lease_live", &before);
+    // Once that process has ended too, the release goes through.
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+}
+
+/// AC-3 (REQ-6): a host record that names the session for a pid that runs now with another start
+/// is a reused pid, not the session: the exited holder is released.
+#[test]
+fn holder_process_reused_pid_does_not_keep_the_reservation() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/reused/");
+    let mut other = sleeper_in(w.host.path());
+    w.host_record(&sid(1), other.id(), "Mon Jan  1 00:00:00 2001");
+    let got = result(&w.release_as_leader(&card, "1"));
+    reap(&mut other);
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+}
+
+/// AC-3 (REQ-5, REQ-7; D-4): a take with no readable host record, or with a record whose start
+/// does not match its process, records nothing, and a reservation with nothing recorded is not
+/// released: the answer is today's.
+#[test]
+fn holder_process_nothing_recorded_is_refused() {
+    // No host record at all.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/none/");
+    let reserve = w.payloads(&card, "reserve");
+    assert!(reserve[0]["host_process"].is_null(), "{}", reserve[0]);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+
+    // A record whose start is not the start of its process: not comparable, so blank.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record(&sid(1), host.id(), "Mon Jan  1 00:00:00 2001");
+    let card = w.taken(&sid(1), &w.wt, "src/stale/");
+    let reserve = w.payloads(&card, "reserve");
+    assert!(reserve[0]["host_process"].is_null(), "{}", reserve[0]);
+    reap(&mut host);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+}
+
+/// AC-3 (REQ-6): the worktree proofs stay: a process whose working folder is the worktree keeps
+/// the reservation even when the host process has ended.
+#[test]
+fn holder_process_exited_with_a_process_in_the_worktree_is_refused() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/inside/");
+    let before = w.dump();
+    let mut inside = sleeper_in(&w.wt);
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut inside);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("running process"), "{m}");
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+}
+
+/// AC-3 (REQ-5): a renew and a reclaim record the host process of their caller too, and the
+/// renew replaces the process the take recorded.
+#[test]
+fn holder_process_is_recorded_by_renew_and_reclaim() {
+    let w = world();
+    let mut first = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &first);
+    let card = w.taken(&sid(1), &w.wt, "src/renew/");
+    reap(&mut first);
+
+    // The conversation continues in another process.
+    fs::remove_file(w.host_sessions().join(format!("{}.json", first.id()))).unwrap();
+    let mut second = sleeper_in(w.host.path());
+    let start = w.host_record_of(&sid(1), &second);
+    result(&w.card(Some(&sid(1)), &["renew", &card, "--generation", "1"]));
+    let renews = w.payloads(&card, "renew");
+    assert_eq!(renews.len(), 1, "{renews:?}");
+    assert_eq!(
+        renews[0]["host_process"],
+        json!({"pid": second.id(), "start": start}),
+        "{}",
+        renews[0]
+    );
+
+    // Another session reclaims the card after the lease: its process is recorded.
+    w.end_lease(&card);
+    let mut third = sleeper_in(w.host.path());
+    let start = w.host_record_of(&sid(2), &third);
+    result(&w.reclaim(&sid(2), &card, "1"));
+    let reclaims = w.payloads(&card, "card.reclaim");
+    assert_eq!(reclaims.len(), 1, "{reclaims:?}");
+    assert_eq!(
+        reclaims[0]["host_process"],
+        json!({"pid": third.id(), "start": start}),
+        "{}",
+        reclaims[0]
+    );
+    reap(&mut second);
+    reap(&mut third);
+}
+
+/// Every file below `dir` outside `.git`, as (relative path, bytes), sorted.
+fn files_below(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_path_buf();
+                out.push((rel, fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// What a release must leave alone in a worktree: its files, HEAD, status and stash list.
+#[derive(Debug, PartialEq, Eq)]
+struct TreeState {
+    files: Vec<(PathBuf, Vec<u8>)>,
+    head: String,
+    status: String,
+    stashes: String,
+}
+
+fn tree_state(dir: &Path) -> TreeState {
+    TreeState {
+        files: files_below(dir),
+        head: git(dir, &["rev-parse", "HEAD"]),
+        status: git(dir, &["status", "--porcelain=v1", "--untracked-files=all"]),
+        stashes: git(dir, &["stash", "list"]),
+    }
+}
+
+impl World {
+    /// Leaves committed (unpushed) and uncommitted work in the worktree: a new commit, a changed
+    /// tracked file and an untracked file.
+    fn leave_work_in_wt(&self) {
+        fs::write(self.wt.join("c.txt"), "committed\n").unwrap();
+        git_in(&self.wt, &["add", "c.txt"]);
+        git_in(&self.wt, &["commit", "-q", "-m", "unpushed work"]);
+        fs::write(self.wt.join("a.txt"), "a changed\n").unwrap();
+        fs::write(self.wt.join("d.txt"), "draft\n").unwrap();
+    }
+
+    /// A second git checkout that no reservation records, for a take that names another folder.
+    fn other_checkout(&self) -> PathBuf {
+        let other = self.host.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        git_in(&other, &["init", "-q", "-b", "main"]);
+        other
+    }
+
+    /// The refusal of a take that pins the worktree: a conflict that names the pinned worktree and
+    /// branch, and it wrote nothing.
+    fn refused_by_the_pin(&self, out: Output, before: &[String]) -> String {
+        let m = self.refused_and_unchanged(out, "handed over", before);
+        assert!(
+            m.contains(self.wt.to_str().unwrap()),
+            "pinned worktree: {m}"
+        );
+        assert!(m.contains("main"), "pinned branch: {m}");
+        m
+    }
+
+    /// A card whose exited holder left committed and uncommitted work in the worktree, released
+    /// by the leader.
+    fn handed_over_card(&self, scope: &str) -> String {
+        let card = self.card_of_an_exited_host(scope);
+        self.leave_work_in_wt();
+        result(&self.release_as_leader(&card, "1"));
+        card
+    }
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-4 (REQ-8): the holder's process has exited and the
+/// worktree holds a commit and uncommitted changes, with another branch's stash entry beside them.
+/// The leader's release goes through without touching a file: the files, HEAD, status and stash
+/// list are the same afterwards, and the event marks the worktree and branch as handed over.
+#[test]
+fn handover_pin_releases_committed_and_uncommitted_work_in_place() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/handover/");
+    // A stash entry of another branch stays where it is; one of the reserved branch would refuse.
+    git_in(&w.wt, &["checkout", "-q", "-b", "side"]);
+    fs::write(w.wt.join("a.txt"), "side draft\n").unwrap();
+    git_in(&w.wt, &["stash", "push", "-q", "-m", "side-draft"]);
+    git_in(&w.wt, &["checkout", "-q", "main"]);
+    w.leave_work_in_wt();
+    let before = tree_state(&w.wt);
+    assert!(before.stashes.contains("side-draft"), "{}", before.stashes);
+    assert!(before.status.contains("d.txt"), "{}", before.status);
+    let events = w.count("SELECT count(*) FROM event");
+
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(
+        tree_state(&w.wt),
+        before,
+        "the release changed the worktree"
+    );
+    assert_eq!(w.count("SELECT count(*) FROM event"), events + 1);
+    assert_eq!(
+        w.rows("SELECT state FROM card WHERE card_id = 1"),
+        vec![json!(["ready"])]
+    );
+    let released = w.release_events(&card);
+    assert_eq!(released.len(), 1, "{released:?}");
+    assert_eq!(
+        released[0]["handed_over"],
+        json!({"worktree": w.wt.to_str().unwrap(), "branch": "main"}),
+        "{}",
+        released[0]
+    );
+    let handover = &released[0]["early_proof"]["handover"];
+    assert_eq!(handover["uncommitted"], json!(2), "{handover}");
+    assert_eq!(handover["unpushed"], json!(1), "{handover}");
+    assert_eq!(
+        w.count("SELECT count(*) FROM event WHERE kind = 'card.reclaim'"),
+        0
+    );
+}
+
+/// AC-4 (REQ-9): with committed and uncommitted work in the worktree, every other missing proof
+/// still refuses with `lease_live`, names the proof, and writes nothing to the ledger or the
+/// worktree.
+#[test]
+fn handover_pin_refuses_when_any_other_proof_is_missing() {
+    // A process has the worktree as its working folder.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-proc/");
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let mut inside = sleeper_in(&w.wt);
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut inside);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("running process"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // A stash entry of the reserved branch would be orphaned.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-stash/");
+    w.leave_work_in_wt();
+    git_in(&w.wt, &["stash", "push", "-q", "-u", "-m", "own-draft"]);
+    fs::write(w.wt.join("e.txt"), "more\n").unwrap();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("stash entr"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // An ignored file somebody kept out of git may be a draft.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-ignored/");
+    w.leave_work_in_wt();
+    let exclude = w.wt.join(".git").join("info").join("exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "notes.tmp\n").unwrap();
+    fs::write(w.wt.join("notes.tmp"), "keep\n").unwrap();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("ignored entry"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // The holder's recorded process still runs.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/h-runs/");
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut host);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // Nothing was recorded about the holder's process.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/h-none/");
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// AC-4 (REQ-9): a worktree that is not on the reserved branch, or a reservation that records no
+/// branch, is never handed over: `lease_live` and nothing written.
+#[test]
+fn handover_pin_work_on_another_branch_is_lease_live() {
+    // The worktree is on another branch.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-branch/");
+    git_in(&w.wt, &["checkout", "-q", "-b", "other"]);
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("not on the reserved branch"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // HEAD is detached.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-detached/");
+    git_in(&w.wt, &["checkout", "-q", "--detach"]);
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("not on the reserved branch"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // The reservation records no branch.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let added = result(&w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "t",
+            "--scope",
+            "src/h-nobranch/",
+            "--ac",
+            "fixture",
+        ],
+    ));
+    let card = added["name"].as_str().unwrap().to_string();
+    result(&w.card(None, &["ready", &card]));
+    result(&w.card(
+        Some(&sid(1)),
+        &["take", &card, "--worktree", w.wt.to_str().unwrap()],
+    ));
+    reap(&mut host);
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("records no branch"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// AC-4 (REQ-10): the next take of a handed-over card names the pinned worktree and branch; another
+/// folder or another branch is refused with a message that names the pinned ones and writes
+/// nothing, and the pinned pair is accepted.
+#[test]
+fn handover_pin_next_take_must_use_the_pinned_worktree_and_branch() {
+    let w = world();
+    let card = w.handed_over_card("src/pin/");
+    let other = w.other_checkout();
+    let before = w.dump();
+
+    // Another worktree, the pinned branch.
+    w.refused_by_the_pin(w.take(&sid(2), &card, &other), &before);
+    // The pinned worktree, another branch.
+    let elsewhere = w.card(
+        Some(&sid(2)),
+        &[
+            "take",
+            &card,
+            "--worktree",
+            w.wt.to_str().unwrap(),
+            "--branch",
+            "elsewhere",
+        ],
+    );
+    w.refused_by_the_pin(elsewhere, &before);
+
+    // The pinned pair is accepted and keeps the files where they are.
+    let tree = tree_state(&w.wt);
+    let got = result(&w.take(&sid(2), &card, &w.wt));
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(w.wt.to_str().unwrap())
+    );
+    assert_eq!(got["reservation"]["branch"], json!("main"));
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// AC-4 (REQ-10): a take that names no worktree and no branch continues in the pinned ones.
+#[test]
+fn handover_pin_take_without_a_worktree_uses_the_pinned_one() {
+    let w = world();
+    let card = w.handed_over_card("src/pin-fill/");
+    let got = result(&w.card(Some(&sid(2)), &["take", &card]));
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(w.wt.to_str().unwrap())
+    );
+    assert_eq!(got["reservation"]["branch"], json!("main"));
+    let warnings = got["warnings"].to_string();
+    assert!(!warnings.contains("records no worktree"), "{warnings}");
+}
+
+/// AC-4 (REQ-10): once the handed-over folder is gone the normal rules apply.
+#[test]
+fn handover_pin_ends_when_the_folder_is_gone() {
+    let w = world();
+    let card = w.handed_over_card("src/pin-gone/");
+    let other = w.other_checkout();
+    fs::remove_dir_all(&w.wt).unwrap();
+    let got = result(&w.take(&sid(2), &card, &other));
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(other.to_str().unwrap())
+    );
+}
+
+/// AC-4 (REQ-8, REQ-10): a release that hands nothing over pins nothing: a clean worktree, and a
+/// dirty one whose lease had ended (no early proof was used).
+#[test]
+fn handover_pin_a_release_that_hands_nothing_over_pins_nothing() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/pin-clean/");
+    result(&w.release_as_leader(&card, "1"));
+    let released = w.release_events(&card);
+    assert!(released[0].get("handed_over").is_none(), "{}", released[0]);
+    let other = w.other_checkout();
+    let got = result(&w.take(&sid(2), &card, &other));
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(other.to_str().unwrap())
+    );
+
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/pin-ended/");
+    w.leave_work_in_wt();
+    w.end_lease(&card);
+    result(&w.release_as_leader(&card, "1"));
+    let released = w.release_events(&card);
+    assert!(released[0].get("handed_over").is_none(), "{}", released[0]);
+    let other = w.other_checkout();
+    result(&w.take(&sid(2), &card, &other));
+}
+
+/// AC-4: `card reclaim` is as it was: a worktree with uncommitted changes refuses the takeover,
+/// with a live lease and with an ended one, and nothing is written.
+#[test]
+fn handover_pin_card_reclaim_still_refuses_a_dirty_worktree() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/reclaim/");
+    w.register_gone(NAME, &sid(1));
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    assert!(m.contains("uncommitted"), "{m}");
+
+    w.end_lease(&card);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    assert!(m.contains("uncommitted"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}

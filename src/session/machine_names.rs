@@ -196,6 +196,34 @@ pub fn plan_fixed(home: &Path, name: &str) -> Result<Plan, String> {
     })
 }
 
+/// `candidates` without the names of lanes that hold a card: those whose registry entry lists as
+/// its session or a previous session the holder of a `held` reservation, so a lane started
+/// fresh never takes the name a restarted lane is looked up by (SPEC-20261206-lane-restart-
+/// takeover REQ-11). The order is kept. When the registry or the ledger cannot be read, the
+/// candidates are returned as they are and one line on stderr names what could not be read
+/// (REQ-12). Reads only. Every name left out is an error that names `--name`.
+pub fn without_holder_names(here: &Path, candidates: Vec<String>) -> Result<Vec<String>, String> {
+    let held = match crate::lane_registry::held_lane_names(here) {
+        Ok(held) => held,
+        Err(why) => {
+            let line = why.lines().next().unwrap_or_default();
+            eprintln!("moai: lane names that hold a card are not skipped: {line}");
+            return Ok(candidates);
+        }
+    };
+    let count = candidates.len();
+    let free: Vec<String> = candidates
+        .into_iter()
+        .filter(|name| !held.contains(name))
+        .collect();
+    if free.is_empty() && count > 0 {
+        return Err(format!(
+            "every name of the launcher's list ({count} names) belongs to a lane that holds a card: name this session with `--name <name>`"
+        ));
+    }
+    Ok(free)
+}
+
 /// A lane name chosen from `candidates` (in the launcher's seeded order): the first that no
 /// launcher of the machine holds; the ones after it are kept for a race at the claim (REQ-1, REQ-2).
 pub fn plan_lane(home: &Path, candidates: Vec<String>) -> Result<Plan, String> {

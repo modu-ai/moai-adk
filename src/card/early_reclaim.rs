@@ -14,7 +14,10 @@
 //! rule stays as it was. The proof writes nothing; the ledger transaction that uses it re-checks
 //! the holder and the generation ([`crate::ledger::reservation::reclaim_early`]).
 
-use super::dispatch::worktree_gate;
+use super::dispatch::{worktree_gate, worktree_gate_or_handover};
+use crate::host_wake::{
+    host_config_dir, host_records_of, process_state, HostProcess, ProcessState,
+};
 use crate::ledger::{self, reservation};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -70,6 +73,19 @@ pub enum Early {
 /// Looks at the card's current reservation and, when it is held by another session with a lease
 /// that has not ended, collects the three proofs. Reads only.
 pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Early {
+    assess_with(project, home, card_id, to_holder, false)
+}
+
+/// [`assess`], and with `by_process` (the leader's release) a holder whose recorded host process
+/// has exited may be proven gone without its registry entry (SPEC-20261206-lane-restart-takeover
+/// REQ-6); every other holder is judged by the proofs above exactly as before (REQ-7).
+pub fn assess_with(
+    project: &Path,
+    home: &Path,
+    card_id: i64,
+    to_holder: &str,
+    by_process: bool,
+) -> Early {
     let Ok(id) = crate::ledger::command::project_id_of(project) else {
         return Early::NotNeeded;
     };
@@ -91,7 +107,10 @@ pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Ear
     if reservation::lease_ended(cur.lease_until, now) {
         return Early::NotNeeded;
     }
-    match prove(project, &cur, now) {
+    let host = by_process
+        .then(|| reservation::host_process_of(ro.conn(), card_id, cur.generation, &cur.holder))
+        .flatten();
+    match prove(project, &cur, now, host.as_ref()) {
         Ok(proof) => Early::Proven(proof),
         Err(why) => Early::Unproven(why),
     }
@@ -99,7 +118,12 @@ pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Ear
 
 /// The three proofs for one live reservation, in the order the refusal names them. `now` is the
 /// ledger's clock, the one the reservation lease is read against.
-fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Proof, String> {
+fn prove(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: Option<&HostProcess>,
+) -> Result<Proof, String> {
     let Some(worktree) = cur.worktree.as_deref().filter(|w| !w.is_empty()) else {
         return Err(
             "the reservation records no worktree, so nothing shows that no work is \
@@ -107,6 +131,49 @@ fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Pro
                 .to_string(),
         );
     };
+    // The holder's recorded host process has exited: the launcher proofs are not read at all.
+    // Everything else, a process that still runs included, is judged by them as before.
+    let exited = host.filter(|h| process_exit_proven(project, cur, now, h));
+    let name = match exited {
+        Some(_) => String::new(),
+        None => launcher_proofs(project, cur, now)?,
+    };
+    worktree_proofs(project, cur, worktree, &name, exited)
+}
+
+/// Whether the host process the holder recorded has exited and nothing else shows the holder
+/// alive (SPEC-20261206-lane-restart-takeover REQ-6, REQ-7): the recorded pid no longer runs
+/// with its recorded start, no readable host session record names the holder session for a
+/// process that runs (or whose start cannot be compared), and no registry entry that names the
+/// holder session runs. A host session folder that exists and cannot be read proves nothing.
+fn process_exit_proven(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: &HostProcess,
+) -> bool {
+    if process_state(host.pid, &host.start) != ProcessState::Exited {
+        return false;
+    }
+    let Ok(records) = host_records_of(&host_config_dir(), &cur.holder) else {
+        return false;
+    };
+    let session_runs = records.iter().any(|r| {
+        r.start
+            .as_deref()
+            .is_none_or(|start| process_state(r.pid, start) != ProcessState::Exited)
+    });
+    !session_runs
+        && crate::lane_registry::running_entry_of_session(project, &cur.holder, now).is_none()
+}
+
+/// The launcher proofs of [`prove`]: the liveness lookup, the `.live` file and the registry lease.
+/// `Ok` names the registry entry of the holder session.
+fn launcher_proofs(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+) -> Result<String, String> {
     let (live, why) = crate::lane_registry::liveness_of_session(project, &cur.holder);
     let name = why["name"].as_str().unwrap_or("").to_string();
     match live {
@@ -143,23 +210,80 @@ fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Pro
             trace.lease_until - now
         ));
     }
+    Ok(name)
+}
+
+/// The worktree proofs of [`prove`] and the proof itself; `name` is the holder's registry entry,
+/// and `exited` the recorded host process when that is what showed the holder gone.
+fn worktree_proofs(
+    project: &Path,
+    cur: &reservation::Reservation,
+    worktree: &str,
+    name: &str,
+    exited: Option<&HostProcess>,
+) -> Result<Proof, String> {
     // The clean-or-gone gate every takeover passes: a path that exists with uncommitted or
     // unpushed work, or that cannot be told apart from "gone", is refused.
-    worktree_gate(project, Some(worktree)).map_err(|e| e.replace("card conflict in ", ""))?;
+    // A holder whose recorded process exited hands its uncommitted changes and unpushed commits
+    // over in place (SPEC-20261206-lane-restart-takeover REQ-8); every other proof stands, and the
+    // takeover of `card reclaim` and `card take` keeps the strict gate (REQ-9).
+    let handover = if exited.is_some() {
+        worktree_gate_or_handover(project, Some(worktree))
+    } else {
+        worktree_gate(project, Some(worktree)).map(|()| None)
+    }
+    .map_err(|e| e.replace("card conflict in ", ""))?;
     let path = Path::new(worktree);
     let gone = !path.try_exists().unwrap_or(true);
-    let shape = if gone { "gone" } else { "clean" };
+    let shape = match (gone, &handover) {
+        (true, _) => "gone",
+        (false, Some(_)) => "handed over",
+        (false, None) => "clean",
+    };
+    let mut handed = None;
     if !gone {
+        if handover.is_some() {
+            // Work on another branch is not the card's work as the reservation names it.
+            on_reserved_branch(path, cur.branch.as_deref())?;
+        }
         // A live lease makes a missed draft cost more than an expired one does, so the early
         // path also counts what the takeover gate leaves out (REQ-3): a stash entry, the
-        // reserved branch and an ignored draft.
-        remaining_work(project, path, cur.branch.as_deref())?;
+        // reserved branch and an ignored draft. A handover keeps its unpushed commits.
+        remaining_work(project, path, cur.branch.as_deref(), handover.is_some())?;
         let here = processes_in(path)?;
         if here > 0 {
             return Err(format!(
                 "{here} running process(es) have the worktree as their working folder"
             ));
         }
+        handed = handover.as_ref().map(|h| {
+            json!({
+                "worktree": worktree,
+                "branch": cur.branch,
+                "uncommitted": h.uncommitted,
+                "unpushed": h.unpushed,
+            })
+        });
+    }
+    if let Some(host) = exited {
+        let mut detail = json!({
+            "liveness": "host-process-exited",
+            "host_process": host.to_json(),
+            "worktree": shape,
+            "processes_in_worktree": 0,
+        });
+        if let Some(handed) = handed {
+            detail["handover"] = handed;
+        }
+        return Ok(Proof {
+            holder: cur.holder.clone(),
+            text: format!(
+                "early release: host process {} of the holder exited; worktree {shape}; no \
+                 process in it",
+                host.pid
+            ),
+            detail,
+        });
     }
     Ok(Proof {
         holder: cur.holder.clone(),
@@ -193,16 +317,42 @@ fn is_regenerable_ignored(state: &str, entry: &str) -> bool {
         || entry.contains("/__pycache__/")
 }
 
+/// Whether the worktree `path` is on the branch the reservation names: a handover is only made
+/// for work on that branch. `Err` names what is missing or could not be read.
+fn on_reserved_branch(path: &Path, reserved: Option<&str>) -> Result<(), String> {
+    let Some(reserved) = reserved.filter(|b| !b.is_empty()) else {
+        return Err(
+            "the reservation records no branch, so the work in the worktree cannot be tied to \
+             the card's branch"
+                .to_string(),
+        );
+    };
+    let head = super::dispatch::git_output(path, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .ok_or_else(|| "git could not read the branch of the worktree".to_string())?;
+    let head = head.trim();
+    if head != reserved {
+        let on = if head == "HEAD" { "no branch" } else { head };
+        return Err(format!(
+            "the worktree is not on the reserved branch {reserved} (it is on {on}); work on \
+             another branch is never handed over"
+        ));
+    }
+    Ok(())
+}
+
 /// What the early reclaim counts as work beyond the takeover gate (REQ-3): a stash entry of the
 /// worktree's own branch, unpushed commits on the branch the reservation names (HEAD's are the
 /// gate's; every other local branch of the clone belongs to nobody here and is not counted), and
 /// an ignored entry that is not on the regenerable list. A commit that is in the local
 /// integration branch of an m-flow project is not unpushed (REQ-13). `Err` names the first one
-/// found, or what could not be read: unreadable is unproven, never "none".
+/// found, or what could not be read: unreadable is unproven, never "none". With `keep_commits`
+/// (a handover) the unpushed commits of the reserved branch stay where they are and are not
+/// counted; the stash and the ignored entries still are.
 fn remaining_work(
     project: &Path,
     path: &Path,
     reserved_branch: Option<&str>,
+    keep_commits: bool,
 ) -> Result<(), String> {
     let unreadable = |what: &str| format!("git could not read {what} of the worktree");
     let git = |args: &[&str], what: &str| {
@@ -236,7 +386,7 @@ fn remaining_work(
         ));
     }
     // The reservation's own branch, when this clone has it: it may not be the one HEAD is on.
-    if let Some(own) = reserved_branch.filter(|b| !b.is_empty()) {
+    if let Some(own) = reserved_branch.filter(|b| !b.is_empty() && !keep_commits) {
         let full = format!("refs/heads/{own}");
         if super::dispatch::git_output(path, &["rev-parse", "--verify", "--quiet", &full]).is_some()
         {

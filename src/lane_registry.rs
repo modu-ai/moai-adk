@@ -652,6 +652,29 @@ pub fn launcher_trace_of_session(project: &Path, session: &str) -> Result<Launch
     })
 }
 
+/// Whether a registry entry that names `session` as its own session id still runs at ledger-clock
+/// second `now`: its registry lease has not ended, or the lock of its launcher is held. The text
+/// says which. An entry of another session that only lists `session` as a previous one is not an
+/// entry of it, and neither is no entry at all: both answer `None`. Reads only.
+pub fn running_entry_of_session(project: &Path, session: &str, now: i64) -> Option<String> {
+    let trace = launcher_trace_of_session(project, session).ok()?;
+    if trace.lease_until > now {
+        return Some(format!(
+            "the registry lease of the holder session {} has not ended ({} s left)",
+            trace.name,
+            trace.lease_until - now
+        ));
+    }
+    match liveness_of_session(project, session).0 {
+        Liveness::LauncherExited => None,
+        // A lock that is held, or one that cannot be read, never lets the entry pass as ended.
+        Liveness::Alive | Liveness::Unknown => Some(format!(
+            "the launcher of the holder session {} is running or cannot be read",
+            trace.name
+        )),
+    }
+}
+
 /// [`registered_name_of`] with the lease of the entry it picked.
 fn registered_entry_of(project: &Path, session: &str) -> Option<(i64, String)> {
     // N5: the unlinked check walks the path below the clone and refuses a link at any step,
@@ -1054,13 +1077,146 @@ pub fn register(
     register_with(project, name, instance, lease_secs, mode, now, false)
 }
 
+/// The worktrees that the `held` reservations of `sessions` record in the card ledger of the
+/// project at `project`; none when the project has no ledger. `Err` when that cannot be told: a
+/// profile that gives no project id, no HOME, or a ledger that is there and cannot be read.
+/// Reads only.
+fn held_worktrees(project: &Path, sessions: &[String]) -> Result<Vec<String>, String> {
+    // The profile is at the top of the checkout, also when `project` is a folder inside it.
+    let root = worktree_of(project).map_or_else(|| project.to_path_buf(), PathBuf::from);
+    let Some(id) = crate::project_id::read(&root)? else {
+        return Ok(Vec::new());
+    };
+    let home = crate::ledger::command::resolve_home(None)?;
+    match crate::ledger::open_read_only(&home, &id) {
+        Ok(ledger) => {
+            crate::ledger::adopt::held_worktrees(ledger.conn(), sessions).map_err(|e| e.to_string())
+        }
+        Err(crate::ledger::LedgerError::Absent) => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The names of the registry entries of the project at `project` whose session, or a listed
+/// previous session, is the holder of a `held` reservation in the card ledger
+/// (SPEC-20261206-lane-restart-takeover REQ-11). The launcher leaves these names out of its
+/// random pick. `Err` names what could not be read, the session registry or the card ledger
+/// (REQ-12). A registry with no entry needs no ledger, and a project without a ledger holds no
+/// name; a folder outside a git repository has no registry, so it holds none. Reads only.
+pub fn held_lane_names(project: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+    if crate::session::agent_seq_dir(project).is_err() {
+        return Ok(Default::default());
+    }
+    let entries = session_entries(project)?;
+    if entries.is_empty() {
+        return Ok(Default::default());
+    }
+    let root = worktree_of(project).map_or_else(|| project.to_path_buf(), PathBuf::from);
+    let ledger = |why: String| format!("card ledger cannot be read: {why}");
+    let Some(id) = crate::project_id::read(&root).map_err(ledger)? else {
+        return Ok(Default::default());
+    };
+    let home = crate::ledger::command::resolve_home(None).map_err(ledger)?;
+    let holders = match crate::ledger::open_read_only(&home, &id) {
+        Ok(opened) => {
+            crate::ledger::adopt::held_holders(opened.conn()).map_err(|e| ledger(e.to_string()))?
+        }
+        Err(crate::ledger::LedgerError::Absent) => return Ok(Default::default()),
+        Err(e) => return Err(ledger(e.to_string())),
+    };
+    Ok(entries
+        .into_iter()
+        .filter(|e| {
+            e.session
+                .iter()
+                .chain(&e.previous_sessions)
+                .any(|s| holders.contains(s))
+        })
+        .map(|e| e.name)
+        .collect())
+}
+
+/// Whether `running` is a worktree that a `held` reservation of the entry's session or of a
+/// listed previous session records (SPEC-20261206-lane-restart-takeover REQ-3). A ledger that
+/// cannot be read records none, so the entry's own worktree decides alone (REQ-4).
+fn reserved_by_the_lane(project: &Path, entry: &SessionEntry, running: &str) -> bool {
+    let sessions: Vec<String> = entry
+        .session
+        .iter()
+        .chain(&entry.previous_sessions)
+        .cloned()
+        .collect();
+    held_worktrees(project, &sessions)
+        .unwrap_or_default()
+        .iter()
+        .any(|w| fs::canonicalize(w).is_ok_and(|w| w.to_str() == Some(running)))
+}
+
+/// Refuses a write that would remove from the registry the id of another session whose `held`
+/// reservation records a worktree that still exists, since `card adopt` knows the same lane by
+/// that id (SPEC-20261206-lane-restart-takeover REQ-1), and a write that removes an id while
+/// the ledger cannot be read (REQ-2). `written` is the entry to be written, `files` every file
+/// it overwrites or replaces and `own` the running session. Reads only.
+fn keep_card_evidence<'a>(
+    project: &Path,
+    written: &Value,
+    own: Option<&str>,
+    files: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), String> {
+    let stays: Vec<&str> = written["session"]
+        .as_str()
+        .into_iter()
+        .chain(
+            written["previous_sessions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .collect();
+    let mut gone: Vec<String> = Vec::new();
+    let mut lanes = std::collections::BTreeSet::new();
+    for file in files {
+        let Some(old) = read_any(file)? else {
+            continue;
+        };
+        for id in old.session.iter().chain(&old.previous_sessions) {
+            if own != Some(id.as_str()) && !stays.contains(&id.as_str()) {
+                gone.push(id.clone());
+                lanes.insert(old.name.clone());
+            }
+        }
+    }
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let lanes = lanes.into_iter().collect::<Vec<_>>().join("`, `");
+    let mut held = held_worktrees(project, &gone).map_err(|why| {
+        format!(
+            "conflict in session registry: this registration would remove a session id from the entry of `{lanes}`, and whether that session still holds a card cannot be read: {why}. Repair what the message names, or take the entry over with `session-register --continue` under that name"
+        )
+    })?;
+    // A worktree that is gone holds nothing to adopt; one that cannot be looked at may.
+    held.retain(|w| Path::new(w).try_exists().unwrap_or(true));
+    if held.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "conflict in session registry: this registration would remove from the entry of `{lanes}` the id of a session that still holds a card, and `card adopt` could then not take it over. Run `session-register --continue` under that name from the card's worktree instead: {}",
+        held.join(", ")
+    ))
+}
+
 /// The proofs `--continue` needs and the entry it replaces, as one refusal naming the first
 /// missing proof (SPEC-20261123-lane-continues-card REQ-2). `own` is the running session's host
-/// id and `worktree` the canonical worktree of the running folder.
+/// id and `worktree` the canonical worktree of the running folder; `reserved` says a held card
+/// of the entry's lane is in that worktree, which then counts as the entry's own
+/// (SPEC-20261206-lane-restart-takeover REQ-3).
 fn continue_proof(
     current: &SessionEntry,
     own: Option<&str>,
     worktree: Option<&str>,
+    reserved: bool,
 ) -> Result<(), String> {
     let refuse = |why: String| Err(format!("session-register --continue refused: {why}"));
     let Some(own) = own else {
@@ -1076,6 +1232,7 @@ fn continue_proof(
         return refuse(format!("the entry of `{name}` names no host session id"));
     };
     match current.worktree.as_deref() {
+        _ if reserved => {}
         None => return refuse(format!("the entry of `{name}` records no worktree")),
         Some(w) if w != worktree => {
             return refuse(format!("the entry of `{name}` records another worktree"))
@@ -1097,6 +1254,10 @@ fn continue_proof(
 /// left as it was; without an entry it is an ordinary registration
 /// (SPEC-20261123-lane-continues-card REQ-1, REQ-2). Every registration records the canonical
 /// worktree of the running folder (REQ-3).
+///
+/// A registration that continues nothing is refused when it would remove the id a held card is
+/// adopted by, and a continuation or a renewal accepts a worktree of the lane's held cards
+/// (SPEC-20261206-lane-restart-takeover REQ-1 to REQ-4).
 pub fn register_with(
     project: &Path,
     name: &str,
@@ -1156,12 +1317,23 @@ pub fn register_with(
         }
     }
     let current = held.map(|h| h.entry.clone());
+    // Whether the running folder is not the entry's worktree but one of the lane's held cards.
+    let in_a_card_worktree = |cur: &SessionEntry| {
+        running_worktree.as_deref().is_some_and(|w| {
+            cur.worktree.as_deref() != Some(w) && reserved_by_the_lane(project, cur, w)
+        })
+    };
     let previous = match (&current, instance) {
         (None, _) => "none",
         // The proofs are read under the registry lock; a lease that has ended does not matter
         // here, the entry names the session that held the name last.
         (Some(cur), None) if continue_session => {
-            continue_proof(cur, own.as_deref(), running_worktree.as_deref())?;
+            continue_proof(
+                cur,
+                own.as_deref(),
+                running_worktree.as_deref(),
+                in_a_card_worktree(cur),
+            )?;
             "other_session"
         }
         (Some(cur), _) if cur.lease_until <= now => "expired",
@@ -1224,22 +1396,29 @@ pub fn register_with(
         entry["session"] = json!(s);
     }
     // SPEC-20261123-lane-continues-card REQ-3: the worktree the session registered from. A
-    // renewal keeps the one the entry has; a folder outside git leaves the key out.
-    let worktree = match (&current, renewed) {
-        (Some(cur), true) if cur.worktree.is_some() => cur.worktree.clone(),
+    // renewal keeps the one the entry has, unless it runs in a worktree of the lane's held
+    // cards (SPEC-20261206-lane-restart-takeover REQ-3); a folder outside git leaves the key
+    // out.
+    let keeps_its_worktree = renewed
+        && current
+            .as_ref()
+            .is_some_and(|cur| cur.worktree.is_some() && !in_a_card_worktree(cur));
+    let worktree = match &current {
+        Some(cur) if keeps_its_worktree => cur.worktree.clone(),
         _ => running_worktree,
     };
     if let Some(w) = &worktree {
         entry["worktree"] = json!(w);
     }
     // The ids this lane name had before: a continuation puts the replaced session first, a
-    // renewal keeps the list, any other registration starts a new one.
+    // renewal and a registration by the session the entry names keep the list, any other
+    // registration starts a new one.
     let mut previous_sessions: Vec<String> = Vec::new();
     if let Some(cur) = &current {
         if previous == "other_session" {
             previous_sessions.extend(cur.session.clone());
             previous_sessions.extend(cur.previous_sessions.iter().cloned());
-        } else if renewed {
+        } else if renewed || (own.is_some() && cur.session == own) {
             previous_sessions.extend(cur.previous_sessions.iter().cloned());
         }
     }
@@ -1303,6 +1482,12 @@ pub fn register_with(
     replaced.retain(|f| *f != file);
     replaced.sort();
     replaced.dedup();
+    // @cc:careful judged before the first write, so a refusal leaves every entry as it was; a
+    // continuation keeps the ids in its own list and is not judged.
+    if previous != "other_session" {
+        let files = std::iter::once(&file).chain(&replaced);
+        keep_card_evidence(project, &entry, own.as_deref(), files)?;
+    }
     let mut tmp_name = file.clone().into_os_string();
     tmp_name.push(format!(".tmp-{}", std::process::id()));
     let tmp = PathBuf::from(tmp_name);

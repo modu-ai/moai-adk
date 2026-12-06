@@ -395,6 +395,157 @@ fn card_number(card: &str) -> i64 {
     card.trim_start_matches("C-").parse().unwrap()
 }
 
+impl World {
+    /// `session-register --instance` for `name` from `cwd`, as `session`.
+    fn renew(&self, name: &str, session: &str, cwd: &Path, instance: &str) -> Value {
+        let project = self.project.to_str().unwrap();
+        let args = [
+            "session-register",
+            project,
+            "--name",
+            name,
+            "--instance",
+            instance,
+        ];
+        result(&self.run(cwd, Some(session), &args))
+    }
+
+    /// A third linked worktree, which no reservation records.
+    fn unrelated_worktree(&self) -> PathBuf {
+        let path = fs::canonicalize(self.host.path()).unwrap().join("lane-c");
+        git_in(
+            &self.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "lane-c",
+                path.to_str().unwrap(),
+            ],
+        );
+        fs::canonicalize(path).unwrap()
+    }
+}
+
+/// `--continue` of `NAME` from `cwd` is refused for the worktree and keeps the registry.
+fn continue_refused(w: &World, session: &str, cwd: &Path, label: &str) {
+    let before = w.registry_bytes();
+    let (kind, message) = refusal(&w.register(NAME, session, cwd, true));
+    assert_eq!(kind, "invalid_input", "{label}: {message}");
+    assert!(
+        message.contains("records another worktree"),
+        "{label}: {message}"
+    );
+    assert_eq!(w.registry_bytes(), before, "{label}: the registry");
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-2 (REQ-3): a restarted lane whose entry records another
+/// folder continues from a worktree its reservation records and adopts that card; for the next
+/// card it renews in that card's worktree and adopts it too.
+#[test]
+fn restart_takeover_continue_and_adopt_from_a_reservation_worktree() {
+    let w = world();
+    let first = w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    let second = w.taken(&sid(1), &w.wt_b, "lane-b", "src/other/");
+    result(&w.register(NAME, &sid(1), &w.project, false));
+
+    let continued = w.clear(NAME, &sid(2), &w.wt_a);
+    assert_eq!(w.entry(NAME)["worktree"], json!(w.wt_a.to_str().unwrap()));
+    let got = result(&w.adopt(&w.wt_a, &sid(2), &first, "1"));
+    assert_eq!(got["reservation"]["holder"], json!(sid(2)));
+
+    let instance = continued["instance"].as_str().unwrap();
+    let renewed = w.renew(NAME, &sid(2), &w.wt_b, instance);
+    assert_eq!(renewed["status"], json!("renewed"), "{renewed}");
+    let entry = w.entry(NAME);
+    assert_eq!(
+        entry["worktree"],
+        json!(w.wt_b.to_str().unwrap()),
+        "{entry}"
+    );
+    assert_eq!(entry["previous_sessions"], json!([sid(1)]), "{entry}");
+    let got = result(&w.adopt(&w.wt_b, &sid(2), &second, "1"));
+    assert_eq!(got["reservation"]["holder"], json!(sid(2)));
+}
+
+/// AC-2 (REQ-3): the reservation of a session the entry only lists as previous counts.
+#[test]
+fn restart_takeover_a_listed_previous_session_counts() {
+    let w = world();
+    let card = w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    result(&w.register(NAME, &sid(1), &w.project, false));
+    w.clear(NAME, &sid(2), &w.project);
+    w.clear(NAME, &sid(3), &w.wt_a);
+    assert_eq!(w.entry(NAME)["worktree"], json!(w.wt_a.to_str().unwrap()));
+    let got = result(&w.adopt(&w.wt_a, &sid(3), &card, "1"));
+    assert_eq!(got["reservation"]["holder"], json!(sid(3)));
+}
+
+/// AC-2 (REQ-3): an entry that records no worktree continues from a reservation worktree.
+#[test]
+fn restart_takeover_an_entry_with_no_worktree_continues_from_a_reservation_worktree() {
+    let w = world();
+    w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    w.forged_entry(NAME, &sid(1), None, &[]);
+    w.clear(NAME, &sid(2), &w.wt_a);
+    assert_eq!(w.entry(NAME)["worktree"], json!(w.wt_a.to_str().unwrap()));
+}
+
+/// AC-2 (REQ-4): an unrelated folder, another lane's reservation worktree and the worktree of a
+/// released reservation are refused as before, and a renewal there keeps the entry's worktree.
+#[test]
+fn restart_takeover_other_folders_are_refused_as_before() {
+    let w = world();
+    let unrelated = w.unrelated_worktree();
+    w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    w.taken(&sid(5), &w.wt_b, "lane-b", "src/other/");
+    result(&w.register("agent-2", &sid(5), &w.wt_b, false));
+    let first = result(&w.register(NAME, &sid(1), &w.project, false));
+
+    continue_refused(&w, &sid(2), &w.wt_b, "another lane's reservation");
+    continue_refused(&w, &sid(2), &unrelated, "an unrelated folder");
+
+    let released = w.taken(&sid(1), &unrelated, "lane-c", "src/third/");
+    result(&w.card(Some(&sid(1)), &["release", &released, "--generation", "1"]));
+    continue_refused(&w, &sid(2), &unrelated, "a released reservation");
+
+    let instance = first["instance"].as_str().unwrap();
+    for (label, cwd) in [("another lane", &w.wt_b), ("unrelated", &unrelated)] {
+        let renewed = w.renew(NAME, &sid(1), cwd, instance);
+        assert_eq!(renewed["status"], json!("renewed"), "{label}: {renewed}");
+        assert_eq!(
+            w.entry(NAME)["worktree"],
+            json!(w.project.canonicalize().unwrap().to_str().unwrap()),
+            "{label}"
+        );
+    }
+}
+
+/// AC-2 (REQ-4): with a ledger that cannot be read the entry's worktree alone decides.
+#[test]
+fn restart_takeover_an_unreadable_ledger_decides_from_the_entry_alone() {
+    let w = world();
+    w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    let first = result(&w.register(NAME, &sid(1), &w.project, false));
+    fs::write(
+        ledger::ledger_path(w.home.path(), "demo").unwrap(),
+        "not a database",
+    )
+    .unwrap();
+
+    continue_refused(&w, &sid(2), &w.wt_a, "an unreadable ledger");
+    let instance = first["instance"].as_str().unwrap();
+    let renewed = w.renew(NAME, &sid(1), &w.wt_a, instance);
+    assert_eq!(renewed["status"], json!("renewed"), "{renewed}");
+    assert_eq!(
+        w.entry(NAME)["worktree"],
+        json!(w.project.canonicalize().unwrap().to_str().unwrap())
+    );
+    let continued = w.clear(NAME, &sid(2), &w.project);
+    assert_eq!(continued["previous"], json!("other_session"), "{continued}");
+}
+
 /// AC-3 (REQ-4, REQ-11): after the /clear of the same lane `card adopt` moves the reservation
 /// to the new session at generation + 1 with the same scope, worktree and branch and a four hour
 /// lease; notes, criteria and links are as before; the old session's `card check` at the old
@@ -934,4 +1085,55 @@ fn ac12_adoptions_do_not_use_up_the_reclaim_allowance() {
     let (kind, message) = refusal(&out);
     assert_eq!(kind, "conflict", "{message}");
     assert!(message.contains("reclaim limit"), "{message}");
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-3 (REQ-5): an adoption records the pid and the start of
+/// the host process whose session record names the adopting session; with no readable record the
+/// field is blank and the adoption still goes through.
+#[test]
+fn holder_process_adopt_records_the_host_process_of_the_adopter() {
+    let w = world();
+    let card = w.cleared_lane();
+    let mut host = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("start sleep");
+    let start = {
+        let out = Command::new("ps")
+            .args(["-p", &host.id().to_string(), "-o", "lstart="])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .expect("run ps");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let dir = w.home.path().join(".claude").join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let record = json!({"sessionId": sid(2), "pid": host.id(), "procStart": start});
+    fs::write(
+        dir.join(format!("{}.json", host.id())),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+
+    result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+    let _ = host.kill();
+    let _ = host.wait();
+    let events = w.events_of("card.adopt");
+    let p: Value = serde_json::from_str(events[0][2].as_str().unwrap()).unwrap();
+    assert_eq!(
+        p["host_process"],
+        json!({"pid": host.id(), "start": start}),
+        "{p}"
+    );
+
+    // No host record: the field is blank and the next adoption is not refused for it.
+    let w = world();
+    let card = w.cleared_lane();
+    result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+    let events = w.events_of("card.adopt");
+    let p: Value = serde_json::from_str(events[0][2].as_str().unwrap()).unwrap();
+    assert!(p["host_process"].is_null(), "{p}");
+    assert!(p.get("host_process").is_some(), "the key is written: {p}");
 }

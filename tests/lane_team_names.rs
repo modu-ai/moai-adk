@@ -363,6 +363,27 @@ fn the_agent_workflow_orders_registration_renewal_and_release() {
     );
 }
 
+/// SPEC-20261206-lane-restart-takeover AC-2 (REQ-3): the registration paragraph tells a restarted
+/// or cleared lane to continue its entry from its card worktree before it adopts, and to do so
+/// before the ordinary registration of a `free` name.
+#[test]
+fn restart_takeover_the_agent_workflow_orders_continue_before_adopt() {
+    let text = raw(WORK);
+    let registration = text
+        .split("\n\n")
+        .find(|p| p.contains("answers `free`, register the session with"))
+        .expect("the registration paragraph")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let restart = "A restarted or cleared lane that still holds a card does this first, in place of that registration: from the card's worktree it runs `moai session-register . --name <its name> --mode agent --continue`, then `moai card adopt <card> --generation <g>`; for each further card it holds, it renews with `--instance` in that card's worktree, then adopts that card.";
+    assert_has(WORK, &registration, restart);
+    assert!(
+        registration.find(restart) < registration.find("answers `free`, register the session with"),
+        "the restart procedure comes before the ordinary registration"
+    );
+}
+
 /// A temporary clone whose folder is named `demo`, so the project name is `demo`; the lane names
 /// are `agent-<name>` (SPEC-20261127-launcher-session-names) and the earlier `demo-agent-<name>`
 /// still counts as taken; and the folder of its session registry.
