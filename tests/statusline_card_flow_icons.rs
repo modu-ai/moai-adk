@@ -209,7 +209,7 @@ fn every_stage_draws_its_item_of_the_table() {
     assert_eq!(
         flow_line(&f, None),
         format!(
-            "{TODO} 3 → {WORK} 2 → {CHECK} 1 → {READY} 1 → {DONE} 2 | {BLOCKED} 1 {QUESTION} 2 {HAND} 6 ({BLOCKED} {blocked})"
+            "{TODO} 3 → {WORK} 2 → {CHECK} 1 → {READY} 1 → {DONE} 2 | {BLOCKED} 1 {QUESTION} 2 {HAND} 6 ({BLOCKED} C-{blocked})"
         )
     );
 }
@@ -234,7 +234,7 @@ fn the_question_item_shows_only_when_a_user_pick_is_owed() {
     }
     assert_eq!(
         flow_line(&f, None),
-        format!("{TODO} 1 | {HAND} 1 ({TODO} 1)")
+        format!("{TODO} 1 | {HAND} 1 ({TODO} C-1)")
     );
     {
         let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
@@ -246,7 +246,7 @@ fn the_question_item_shows_only_when_a_user_pick_is_owed() {
     }
     assert_eq!(
         flow_line(&f, None),
-        format!("{TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} 1)")
+        format!("{TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} C-1)")
     );
 }
 
@@ -256,7 +256,7 @@ fn the_question_item_shows_only_when_a_user_pick_is_owed() {
 fn a_narrow_width_drops_the_road_and_keeps_what_stands_beside_it() {
     let f = fixture();
     let blocked = build_every_stage(&f);
-    let beside = format!("{BLOCKED} 1 {QUESTION} 2 {HAND} 6 ({BLOCKED} {blocked})");
+    let beside = format!("{BLOCKED} 1 {QUESTION} 2 {HAND} 6 ({BLOCKED} C-{blocked})");
     let narrow = flow_line(&f, Some("24"));
     assert!(narrow.ends_with(&beside), "{narrow}");
     assert!(!narrow.contains(TODO), "{narrow}");
