@@ -26,9 +26,11 @@
 //! (SPEC-20261122-check-affected-one-slot REQ-4): every caller first creates and locks its own
 //! waiting file. On each look it lists the free slots of its own `0..max`, lowest first, and
 //! gives away one of them to every live (locked) waiter that arrived earlier and can use one of
-//! those left — the lowest it can use, which is the slot that waiter takes itself; a waiting file
-//! without a `<max>` (the Python twin, an older build) can use any slot. The caller takes a slot
-//! that is still left, or waits when none is: so a caller never passes an earlier waiter that
+//! those left — the highest it can use, which is the slot that waiter takes itself; a waiting file
+//! without a `<max>` (the Python twin, an older build) can use any slot. The caller takes the
+//! highest slot that is still left, or waits when none is (SPEC-20261206-slot-share REQ-4: a
+//! caller fills its range from the top, so a caller with a narrower `--max` keeps its low slots
+//! beside a wide one, REQ-3): so a caller never passes an earlier waiter that
 //! can use the same slot, and never waits for a free slot of its own that no earlier waiter can
 //! use (a narrower waiter queued ahead keeps no wider caller off a slot it cannot take itself).
 //! One caller queues at the front: [`hold_ordered`] with `front` writes the stamp of its waiting
@@ -1400,12 +1402,14 @@ mod sys {
         }
     }
 
-    /// The first of `slots` this caller can lock, with its index.
+    /// The highest of `slots` (ascending) this caller can lock, with its index: a wide caller
+    /// fills a range from the top, so a caller with a narrower range keeps its low slots
+    /// (SPEC-20261206-slot-share REQ-3, REQ-4).
     fn take_one(
         folder: &Path,
         slots: &[usize],
     ) -> std::result::Result<Option<(usize, File)>, Open> {
-        for &i in slots {
+        for &i in slots.iter().rev() {
             if let Some(f) = try_exclusive(&folder.join(format!("slot-{i}")), false)? {
                 return Ok(Some((i, f)));
             }
@@ -1488,17 +1492,17 @@ mod sys {
         max.parse().ok()
     }
 
-    /// The slots `me` may take now, lowest first: its `free` slots that remain once every live
-    /// waiter of `live` that arrived before it has been given, in arrival order, the lowest
-    /// remaining slot it can use (below its own `--max`) — the slot it takes itself. Empty: `me`
-    /// waits (REQ-4).
+    /// The slots `me` may take now, lowest first: its `free` slots (ascending) that remain once
+    /// every live waiter of `live` that arrived before it has been given, in arrival order, the
+    /// highest remaining slot it can use (below its own `--max`) — the slot it takes itself
+    /// ([`take_one`] goes from the top). Empty: `me` waits (REQ-4).
     pub(super) fn my_slots(mut free: Vec<usize>, live: &[String], me: &str) -> Vec<usize> {
         for w in live.iter().filter(|n| n.as_str() < me) {
             if free.is_empty() {
                 break;
             }
             let can = waiter_max(w).unwrap_or(usize::MAX);
-            if let Some(i) = free.iter().position(|&s| s < can) {
+            if let Some(i) = free.iter().rposition(|&s| s < can) {
                 free.remove(i);
             }
         }
@@ -2773,13 +2777,14 @@ mod queue_tests {
         assert_eq!(my_slots(vec![1], &names(&[narrow, me]), me), vec![1]);
         // With both free, slot 0 is left to the narrower waiter and the caller gets slot 1.
         assert_eq!(my_slots(vec![0, 1], &names(&[narrow, me]), me), vec![1]);
-        // A waiter as wide as the caller, or one whose name gives no max, takes the lowest.
+        // A waiter as wide as the caller, or one whose name gives no max, takes the highest
+        // (SPEC-20261206-slot-share REQ-4), so with both free the caller is left slot 0.
         for ahead in ["00000000000000000001-7-2", "00000000000000000001-7"] {
             assert_eq!(
                 my_slots(vec![1], &names(&[ahead, me]), me),
                 Vec::<usize>::new()
             );
-            assert_eq!(my_slots(vec![0, 1], &names(&[ahead, me]), me), vec![1]);
+            assert_eq!(my_slots(vec![0, 1], &names(&[ahead, me]), me), vec![0]);
         }
         // Waiters that arrived later never count.
         let later = "00000000000000000009-7-2";

@@ -140,7 +140,9 @@ fn status(dir: &Path, home: &Path) -> Value {
         .output()
         .unwrap();
     assert!(o.status.success(), "{o:?}");
-    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"))
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    assert_eq!(v["operation"], "heavy_slot.status", "{v}");
+    v["result"].clone()
 }
 
 fn marker(dir: &Path, name: &str) -> PathBuf {
