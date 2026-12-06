@@ -1132,7 +1132,9 @@ enum Action {
     /// (never a refusal), the `--mutants` lines and `leftovers: none`; (5) the card goes to
     /// `review` and its paths are given back, as `card review` does. The answer names the head,
     /// the tier and the next card. It writes no verdict and lands nothing. A failing step
-    /// leaves the ledger as it was and names the step and its log.
+    /// leaves the ledger as it was and names the step and its log. A slice of a card whose
+    /// other criteria stay open hands in with `--keep-open N,M`: step (1) accepts exactly those
+    /// open criteria, the note lists each as `open (kept)` and the card still ends in `review`.
     Submit {
         /// `C-12`.
         card: String,
@@ -1143,6 +1145,11 @@ enum Action {
         /// needs it (`guard-mutant: none | <reason>` for no new guard test).
         #[arg(long)]
         mutants: Option<PathBuf>,
+        /// The open criteria this hand-in leaves open, as `N,M` (a slice of a card): all of the
+        /// open ones must be named, and a number that is no criterion or not open stops the
+        /// command before any check. Without it an open criterion is refused.
+        #[arg(long, value_delimiter = ',')]
+        keep_open: Vec<i64>,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -2297,6 +2304,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             card,
             generation,
             mutants,
+            keep_open,
             project,
             home,
         } => {
@@ -2314,6 +2322,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     holder: &d::session_holder("submit", env)?,
                     generation,
                     mutants: mutants.as_deref(),
+                    keep_open: &keep_open,
                     check_cmd: submit_check,
                 },
             )

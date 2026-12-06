@@ -4,7 +4,9 @@
 //! In this order, and the ledger is written only after every step before it passed:
 //!
 //! 1. the preconditions: the caller holds the card at the generation, the reserved worktree is
-//!    clean, its HEAD is the tip of the reserved branch, no criterion is still `open`;
+//!    clean, its HEAD is the tip of the reserved branch, no criterion is still `open` (except
+//!    those `--keep-open N,M` names: a slice of a card hands in with the rest left open, and the
+//!    note lists each as `open (kept)`);
 //! 2. the fast gates, all of them, so one refusal lists every failure: `diff_check`, `fmt`,
 //!    `ops_rustfmt`, `tables` and `trailers`. A failing gate starts no long step;
 //! 3. the receipt: a PASS summary of the same head and base is quoted, otherwise
@@ -42,6 +44,9 @@ pub struct SubmitRequest<'a> {
     pub generation: i64,
     /// `--mutants FILE`: the lane's `guard-mutant:` lines, needed for a tier 2 head.
     pub mutants: Option<&'a Path>,
+    /// `--keep-open N,M`: the open criteria this hand-in leaves open (SPEC-20261206-dead-session-
+    /// blockers D-6). Empty means the option is absent and an open criterion is refused.
+    pub keep_open: &'a [i64],
     /// A program that stands in for `moai check affected` (a debug build's test seam): run as
     /// `<program> <worktree> <base> <head> <out folder>`.
     pub check_cmd: Option<PathBuf>,
@@ -149,11 +154,41 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
             short(&tip)
         ));
     }
-    for c in criteria.iter().filter(|c| c.status == "open") {
-        problems.push(format!(
-            "criterion {} is still open (\"{}\"); mark it with `card criterion {name} {} --generation {} --met --evidence REF` or withdraw it",
-            c.seq, c.text, c.seq, req.generation
-        ));
+    let mut kept: Vec<i64> = req.keep_open.to_vec();
+    kept.sort_unstable();
+    kept.dedup();
+    if kept.is_empty() {
+        for c in criteria.iter().filter(|c| c.status == "open") {
+            problems.push(format!(
+                "criterion {} is still open (\"{}\"); mark it with `card criterion {name} {} --generation {} --met --evidence REF` or withdraw it",
+                c.seq, c.text, c.seq, req.generation
+            ));
+        }
+    } else {
+        // `--keep-open` names the open criteria this hand-in leaves open, all of them: a number
+        // that is no criterion or not open, and an open criterion left out, each stop the command
+        // here, before any gate or check, with the ledger unchanged (REQ-21).
+        for n in &kept {
+            match criteria.iter().find(|c| c.seq == *n) {
+                None => problems.push(format!(
+                    "--keep-open names criterion {n}, which {name} does not have"
+                )),
+                Some(c) if c.status != "open" => problems.push(format!(
+                    "--keep-open names criterion {n}, which is {} and not open; it keeps open criteria only",
+                    c.status
+                )),
+                Some(_) => {}
+            }
+        }
+        for c in criteria
+            .iter()
+            .filter(|c| c.status == "open" && !kept.contains(&c.seq))
+        {
+            problems.push(format!(
+                "criterion {} is open and not named in --keep-open (\"{}\"); name it there, or mark it with `card criterion {name} {} --generation {} --met --evidence REF` or withdraw it",
+                c.seq, c.text, c.seq, req.generation
+            ));
+        }
     }
     if criteria.iter().all(|c| c.status != "met") && problems.is_empty() {
         problems.push("no criterion of the card is met".to_string());
@@ -290,6 +325,7 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
         criteria: &criteria,
         outside: &outside,
         mutants: &mutants,
+        kept: &kept,
     });
     let noted = work::note(
         project,
@@ -937,6 +973,8 @@ struct NoteParts<'a> {
     criteria: &'a [Criterion],
     outside: &'a [String],
     mutants: &'a [String],
+    /// The open criteria `--keep-open` named: each is listed as `open (kept)`.
+    kept: &'a [i64],
 }
 
 /// The READY note. The first line is the submission marker the receipt gate reads; the last is
@@ -978,6 +1016,11 @@ fn ready_text(p: &NoteParts<'_>) -> String {
     let mut stored_rewritten = 0usize;
     for c in p.criteria {
         match c.status.as_str() {
+            "open" if p.kept.contains(&c.seq) => {
+                let (text, changed) = note_terms::rewrite(&c.text);
+                stored_rewritten += usize::from(changed);
+                out.push_str(&format!("  {} open (kept): {}\n", c.seq, text));
+            }
             "met" => {
                 let (evidence, changed) = note_terms::rewrite(c.evidence.as_deref().unwrap_or(""));
                 stored_rewritten += usize::from(changed);
@@ -1096,6 +1139,32 @@ mod tests {
         assert!(
             pass_summary(&path, "aaaaaaaaaaaabcdef0123456789abcdef01234567", base).is_none(),
             "another head"
+        );
+    }
+
+    /// SPEC-20261206-dead-session-blockers REQ-6: a renewal the ledger refuses ends the hand-in
+    /// before the long check starts. The holder and generation preconditions of `submit` catch
+    /// every ledger reason first, so no command line reaches this refusal and a CLI test cannot
+    /// make it happen; the test pins the two calls the guarantee stands on in the code above the
+    /// test module: the renewal keeps its `?`, and it comes before the check is started.
+    #[test]
+    fn the_renewal_refusal_ends_the_hand_in_before_the_check_starts() {
+        let source = include_str!("submit.rs");
+        let (code, _) = source.split_once("#[cfg(test)]").expect("the test module");
+        let renew = "renew_before_check(project, home, &name, req.holder, req.generation)?;";
+        let check = "run_check(&worktree, &base, &head, &receipt_dir, &logs, req)?;";
+        let at_renew = code
+            .find(renew)
+            .expect("the renewal is called and its refusal is returned");
+        let at_check = code.find(check).expect("the check is started once");
+        assert!(
+            at_renew < at_check,
+            "the renewal comes before the check is started"
+        );
+        assert_eq!(
+            code.matches("renew_before_check(").count(),
+            2,
+            "the definition and one call, so no second call whose refusal is dropped"
         );
     }
 }

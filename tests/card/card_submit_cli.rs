@@ -144,6 +144,40 @@ fn dump_tables(conn: &Connection, tables: &[&str]) -> Vec<String> {
     out
 }
 
+/// The rows of `sql`, one line each under `label`, without the columns named in `skip`.
+fn dump_rows(conn: &Connection, label: &str, sql: &str, skip: &[&str]) -> Vec<String> {
+    let mut st = conn.prepare(sql).unwrap();
+    let names: Vec<String> = st.column_names().map(|n| n.to_string()).collect();
+    let rows = st
+        .query_map([], |r| {
+            let mut line = format!("{label}:");
+            for (i, name) in names.iter().enumerate() {
+                if !skip.contains(&name.as_str()) {
+                    line.push_str(&format!("{:?}|", r.get_ref(i)?));
+                }
+            }
+            Ok(line)
+        })
+        .unwrap();
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.unwrap());
+    }
+    out
+}
+
+/// The text of the READY note of a shown card, or a panic when it has none.
+fn ready_note(shown: &Value) -> String {
+    shown["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["body"].as_str())
+        .find(|b| b.starts_with("LANE-READY-INTEGRATION"))
+        .unwrap_or_else(|| panic!("no READY note on the card: {shown}"))
+        .to_string()
+}
+
 struct World {
     home: TempHome,
     project: PathBuf,
@@ -358,6 +392,31 @@ impl World {
         )
     }
 
+    /// The ledger as [`World::dump`] reads it, without what one lease renewal changes and nothing
+    /// else: the reservation's `lease_until` and `updated_at`, and the one `renew` event that
+    /// names no `reason` (the extension `card review` gives names one).
+    fn dump_minus_renewal(&self) -> Vec<String> {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        let mut out = dump_tables(
+            l.conn(),
+            &["card", "card_ac", "card_note", "reservation_scope"],
+        );
+        out.extend(dump_rows(
+            l.conn(),
+            "reservation",
+            "SELECT * FROM reservation ORDER BY 1, 2",
+            &["lease_until", "updated_at"],
+        ));
+        out.extend(dump_rows(
+            l.conn(),
+            "event",
+            "SELECT * FROM event WHERE NOT (kind = 'renew' \
+             AND json_extract(payload, '$.reason') IS NULL) ORDER BY 1, 2",
+            &[],
+        ));
+        out
+    }
+
     fn shown(&self, card: &str) -> Value {
         result(&self.card(None, &["show", card]))
     }
@@ -566,7 +625,7 @@ fn a_failed_check_refuses_and_writes_nothing() {
     let (card, g) = w.taken_met("docs/a/", &["one"]);
     w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
     let seam = w.seam("FAIL");
-    let before = w.dump();
+    let before = w.dump_minus_renewal();
 
     let out = w.submit(&card, g, &[], Some(&seam));
     assert_eq!(out.status.code(), Some(1));
@@ -574,19 +633,13 @@ fn a_failed_check_refuses_and_writes_nothing() {
     let message = v["error"]["message"].as_str().unwrap();
     assert!(message.contains("result=FAIL"), "{message}");
     // The one write the refused call leaves is the lease renewal before the check
-    // (SPEC-20261206-dead-session-blockers REQ-5): no note, no review, no criterion change.
-    let after = w.dump();
-    let untouched = |lines: &[String]| -> Vec<String> {
-        lines
-            .iter()
-            .filter(|l| !l.starts_with("reservation:") && !l.starts_with("event:"))
-            .cloned()
-            .collect()
-    };
+    // (SPEC-20261206-dead-session-blockers REQ-5): the reservation's lease columns and one
+    // `renew` event. Every other row of every table, the other reservation columns and every other
+    // event are as they were.
     assert_eq!(
-        untouched(&after),
-        untouched(&before),
-        "a card table changed"
+        w.dump_minus_renewal(),
+        before,
+        "the refused call wrote more than the lease renewal"
     );
     assert_eq!(
         w.renew_events(&card),
@@ -641,6 +694,116 @@ fn submit_renews_refusal_names_the_card_and_writes_nothing() {
     assert!(err.contains("lease renewal"), "{err}");
     assert_eq!(w.dump(), before, "the refused renewal wrote to the ledger");
     assert_eq!(w.renew_events(&card), 0);
+}
+
+/// REQ-20, REQ-23, REQ-24, REQ-25 (AC-10): `--keep-open 2,3` hands in a card whose criteria 2 and
+/// 3 are still open. The card ends in `review`, both stay `open`, and the READY note lists each
+/// as `open (kept)` above exactly one `leftovers:` line.
+#[test]
+fn submit_keep_open_hands_in_with_the_named_criteria_still_open() {
+    let w = World::new();
+    let (card, g) = w.taken("docs/a/", &["one", "two", "three"]);
+    w.met(&card, g, 1, "the fixture test");
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    w.plant("PASS");
+
+    let got = result(&w.submit(&card, g, &["--keep-open", "2,3"], None));
+    assert_eq!(got["state"], json!("review"), "{got}");
+
+    let shown = w.shown(&card);
+    assert_eq!(shown["state"], json!("review"), "{shown}");
+    let status = |seq: i64| -> String {
+        shown["criteria"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["seq"] == json!(seq))
+            .unwrap()["status"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(status(1), "met");
+    assert_eq!(status(2), "open", "a kept criterion stays open");
+    assert_eq!(status(3), "open", "a kept criterion stays open");
+    let ready = ready_note(&shown);
+    for line in [
+        "1 met: the fixture test",
+        "2 open (kept): two",
+        "3 open (kept): three",
+        "result=PASS",
+    ] {
+        assert!(ready.contains(line), "the note lacks {line}: {ready}");
+    }
+    let leftovers = ready
+        .lines()
+        .filter(|l| l.starts_with("leftovers:"))
+        .count();
+    assert_eq!(leftovers, 1, "exactly one leftovers line: {ready}");
+}
+
+/// REQ-21 (AC-10): a number that names no criterion, a number whose criterion is not open and an
+/// open criterion left out of the list each stop the command before any gate or check, name the
+/// criterion and leave the ledger as it was.
+#[test]
+fn submit_keep_open_refuses_a_wrong_list_before_any_check_and_writes_nothing() {
+    let w = World::new();
+    let (card, g) = w.taken("docs/a/", &["one", "two", "three"]);
+    w.met(&card, g, 1, "the fixture test");
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let seam = w.seam("PASS");
+    let before = w.dump();
+
+    // 9 is no criterion of the card (and 3 is left out).
+    let out = w.submit(&card, g, &["--keep-open", "2,9"], Some(&seam));
+    w.refuse(&out, &["criterion 9", "criterion 3 is open"], &before);
+    // 1 is met, not open.
+    let out = w.submit(&card, g, &["--keep-open", "1,2,3"], Some(&seam));
+    w.refuse(&out, &["criterion 1, which is met"], &before);
+    // 3 is open and left out.
+    let out = w.submit(&card, g, &["--keep-open", "2"], Some(&seam));
+    let message = w.refuse(
+        &out,
+        &["criterion 3 is open and not named in --keep-open", "three"],
+        &before,
+    );
+    assert!(
+        message.contains("ledger unchanged"),
+        "the refusal says so: {message}"
+    );
+    assert!(!w.marker().exists(), "a check was started");
+}
+
+/// REQ-22 (AC-10): without `--keep-open` an open criterion is refused by name, as before.
+#[test]
+fn submit_keep_open_absent_still_refuses_an_open_criterion() {
+    let w = World::new();
+    let (card, g) = w.taken("docs/a/", &["one", "two"]);
+    w.met(&card, g, 1, "the fixture test");
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    w.plant("PASS");
+    let before = w.dump();
+
+    let out = w.submit(&card, g, &[], None);
+    let message = w.refuse(&out, &["criterion 2 is still open"], &before);
+    assert!(
+        !message.contains("--keep-open names") && !message.contains("not named in --keep-open"),
+        "the old refusal, not the new one: {message}"
+    );
+}
+
+/// REQ-20 (AC-10): `--keep-open` accepts open criteria and changes no other step: a card with no
+/// criterion met is still refused.
+#[test]
+fn submit_keep_open_does_not_accept_a_card_with_no_criterion_met() {
+    let w = World::new();
+    let (card, g) = w.taken("docs/a/", &["one", "two"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    w.plant("PASS");
+    let before = w.dump();
+
+    let out = w.submit(&card, g, &["--keep-open", "1,2"], None);
+    w.refuse(&out, &["no criterion of the card is met"], &before);
 }
 
 /// The tier is the floor of the changed paths; a tier 2 head needs the lane's guard-mutant lines
