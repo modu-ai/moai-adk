@@ -48,6 +48,7 @@ tests/card/card_show_notes_cli.rs	0	1
 tests/card/card_spec_cli.rs	0	7
 tests/card/card_timeline_cli.rs	0	1
 tests/card/card_times_cli.rs	4	0
+tests/card/card_verdict_cli.rs	0	1
 tests/card/card_withdraw_cli.rs	0	1
 tests/card/card_work_cli.rs	0	1
 tests/card/claim_cli.rs	0	10
@@ -140,6 +141,7 @@ tests/index_cli.rs	2	1
 tests/index_state_folders_cli.rs	6	21
 tests/install_candidates.rs	0	5
 tests/install_cli.rs	3	15
+tests/install_inspect_terminal_cli.rs	0	1
 tests/install_script_cli.rs	7	4
 tests/instruction_languages.rs	9	4
 tests/key_import_cli.rs	1	9
@@ -162,7 +164,7 @@ tests/launcher_permissions_setting.rs	6	0
 tests/launcher_skill_check.rs	2	0
 tests/layout_cli.rs	20	0
 tests/leader_cli.rs	2	0
-tests/leader_round_cli.rs	2	0
+tests/leader_round_cli.rs	2	4
 tests/message_cli.rs	1	23
 tests/migrate_cli.rs	9	19
 tests/migration_fixture.rs	17	29
@@ -218,7 +220,7 @@ tests/state_root_cli.rs	13	35
 tests/status_line_cli.rs	7	3
 tests/statusline_cards.rs	3	0
 tests/statusline_counts_refresh.rs	3	2
-tests/statusline_flow.rs	0	1
+tests/statusline_flow.rs	2	3
 tests/statusline_git_env.rs	0	3
 tests/statusline_golden.rs	0	6
 tests/statusline_home_state.rs	0	8

@@ -366,8 +366,9 @@ impl Renderer {
         if self.enabled("git_branch") {
             // REQ-9: the configured integration branch with the first seven characters of the
             // commit its local ref names — `n/a` when the ref cannot be read, never a guessed
-            // commit, and never the commit of `HEAD`. Without an integration branch there is no
-            // item.
+            // commit, and never the commit of `HEAD`. Without a configured integration branch
+            // the item carries the branch `HEAD` names with the dirty count and no distance
+            // (the user decision: the branch and the dirt stay, only the distance goes).
             if let Some(name) = s.integration.as_deref().filter(|n| !n.is_empty()) {
                 let mut text = width::icon_text("🅱️", name);
                 if step < 4 {
@@ -379,14 +380,35 @@ impl Renderer {
                     text.push_str(&format!("({})", width::icon_text("🏷️", tip)));
                 }
                 if let Some(git) = &s.git {
-                    text.push_str(&count('↑', git.ahead));
-                    text.push_str(&count('↓', git.behind));
+                    // In a linked worktree the marks show as before; in the main
+                    // checkout they show only when the upstream is known, and the equal
+                    // distance is a real zero the marks name.
+                    if s.worktree_linked || git.distance_known {
+                        text.push_str(&count('↑', git.ahead));
+                        text.push_str(&count('↓', git.behind));
+                        if !s.worktree_linked && git.ahead == 0 && git.behind == 0 {
+                            text.push_str(" ↑0 ↓0");
+                        }
+                    }
+                    // In the main checkout the dirty count rides the `🅱️` item; a linked
+                    // worktree keeps it on its `🌳` item below.
+                    if !s.worktree_linked {
+                        text.push_str(&count('+', git.changed));
+                    }
                 }
                 form.push(vec![piece(t.branch, text)]);
+            } else if !s.worktree_linked {
+                if let Some(git) = s.git.as_ref().filter(|g| !g.branch.is_empty()) {
+                    let mut text = width::icon_text("🅱️", &git.branch);
+                    text.push_str(&count('+', git.changed));
+                    form.push(vec![piece(t.branch, text)]);
+                }
             }
             // REQ-10: the branch the `HEAD` file names, never the name of the working folder; a
-            // detached or unreadable `HEAD` has none and no name is invented.
-            if self.enabled("worktree") {
+            // detached or unreadable `HEAD` has none and no name is invented. Only a
+            // linked worktree grows a `🌳` item — the main checkout's branch is the `🅱️`
+            // integration item above.
+            if self.enabled("worktree") && s.worktree_linked {
                 if let Some(git) = s.git.as_ref().filter(|g| !g.branch.is_empty()) {
                     let mut text = width::icon_text("🌳", &git.branch);
                     text.push_str(&count('+', git.changed));
@@ -589,8 +611,9 @@ impl Renderer {
                 };
                 if v.behind {
                     // The mark is part of the version item, so the two show and drop together
-                    // (SPEC-20261202-flow-icons REQ-11).
-                    let mark = width::icon_text("🙏", "update");
+                    // (SPEC-20261202-flow-icons REQ-11); it names the command that applies the
+                    // update (SPEC-20261204-auto-install-update REQ-4).
+                    let mark = width::icon_text("🙏", "/moai update");
                     text = format!("{text} ({mark})");
                 }
                 vec![Piece {
@@ -948,6 +971,8 @@ mod tests {
             git: Some(segments::parse_porcelain(
                 "## main...origin/main [ahead 5, behind 2]\n M a\nA  b\n?? c\n",
             )),
+            // The `🌳` item of this fixture is a linked worktree's checked-out branch.
+            worktree_linked: true,
             ..Default::default()
         }
     }
@@ -1036,6 +1061,9 @@ mod tests {
             worktree: "c135".into(),
             integration: Some("v2026.11.0".into()),
             integration_tip: "b3ba2b3".into(),
+            // The example session sits in a linked worktree: the `🌳` item is its
+            // checked-out branch.
+            worktree_linked: true,
             ..Default::default()
         }
     }
@@ -2675,6 +2703,7 @@ mod line_one_form_tests {
             integration: Some("v2026.11.0".into()),
             integration_tip: "b3ba2b3".into(),
             pr: pull_request(1234, "pending", false),
+            worktree_linked: true,
             ..Default::default()
         }
     }

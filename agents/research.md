@@ -4,6 +4,8 @@ description: MoAI research agent. Answers one question from official documents o
 readonly: true
 isolation: none
 shape: fanout
+model: haiku
+effort: medium
 reads: internal/core-rules, internal/code-atlas
 ---
 

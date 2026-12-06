@@ -358,6 +358,18 @@ fn a_refused_slot_marks_every_cargo_step_and_runs_none() {
     }
 }
 
+/// The reuse records of the fixture's tree (SPEC-20261204-check-affected-defaults REQ-3): a
+/// passed check writes one beside the build outputs, and a second check of the same inputs
+/// cites it and runs no heavy step. The runs below must run their own heavy steps to show
+/// their jobs, so each leg clears the records first, the way the exit-code fixtures do.
+fn clear_reuse(fx: &Fixture) {
+    match fs::remove_dir_all(fx.root().join("target").join("check-affected-reuse")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("cannot clear the reuse records: {e}"),
+    }
+}
+
 /// AC-4 (REQ-6): without a caller value every heavy cargo step gets `CARGO_BUILD_JOBS` = the
 /// larger of 2 and the logical CPUs divided by the effective slot count; a caller's value passes
 /// through unchanged.
@@ -367,6 +379,7 @@ fn cargo_build_jobs_defaults_from_the_slot_count_and_a_caller_value_wins() {
     let cpus = std::thread::available_parallelism().unwrap().get();
     // The limits file allows 4; `--max 2` is stricter and wins, so the effective count is 2.
     for (flags, slots) in [(&[][..], 4usize), (&["--max", "2"][..], 2)] {
+        clear_reuse(&fx);
         let r = Run::new(true, 4);
         let mut cmd = r.command(&fx, flags);
         cmd.env_remove("CARGO_BUILD_JOBS");
@@ -387,6 +400,7 @@ fn cargo_build_jobs_defaults_from_the_slot_count_and_a_caller_value_wins() {
             assert_eq!(seen(l, "JOBS"), want, "{slots} slots, {cpus} cpus: {l}");
         }
     }
+    clear_reuse(&fx);
     let r = Run::new(true, 4);
     let mut cmd = r.command(&fx, &[]);
     cmd.env("CARGO_BUILD_JOBS", "7");

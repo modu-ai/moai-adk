@@ -11,6 +11,7 @@
 mod common;
 use common::pty::{output_within, Terminal};
 use common::CleanEnv;
+use serde_json::{json, Value};
 use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
@@ -186,4 +187,22 @@ fn a_rust_first_moai_prints_nothing_on_a_terminal() {
     );
     assert_eq!(t.stdout, p.stdout, "the envelope is byte-identical");
     assert!(p.stdout.contains("\"generation\":\"rust\""), "{}", p.stdout);
+}
+
+/// SPEC-20261202-update-install-inspect-output AC-6 (REQ-7): `install-inspect` reports the
+/// current state folder in `home_state_root`. A regression pin, not a behaviour change: the tip
+/// already reports the current folder (fixed by ac72cf1296); the user's build 69 predates that
+/// fix and printed the retired folder (measured 2026-12-02).
+#[test]
+fn install_inspect_reports_the_current_state_folder() {
+    let f = fx();
+    let run = piped(&f, &f.rust, &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let envelope: Value = serde_json::from_str(&run.stdout).expect("the JSON envelope on stdout");
+    assert_eq!(
+        envelope["result"]["home_state_root"],
+        json!(format!("{}/.moai", f.home.display())),
+        "{}",
+        run.stdout
+    );
 }

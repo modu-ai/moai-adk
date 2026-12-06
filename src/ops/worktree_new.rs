@@ -24,6 +24,11 @@ pub struct Args {
     /// The commit the branch starts at (default: the integration branch's tip).
     #[arg(long)]
     base: Option<String>,
+    /// Refuse the make when the linked-worktree count or the free disk share breaks the
+    /// worktree-slot caps. Without it the same breach only warns in the answer: repositories
+    /// that already sit over the cap keep their lanes working.
+    #[arg(long)]
+    enforce_limits: bool,
     /// The project folder (any checkout of the repository).
     #[arg(long, default_value = ".")]
     project: PathBuf,
@@ -37,5 +42,6 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         &args.name,
         &args.branch,
         args.base.as_deref(),
+        args.enforce_limits,
     )
 }

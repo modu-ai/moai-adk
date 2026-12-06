@@ -27,7 +27,7 @@ moai worktree-new lane-a --branch spec/my-feature-20261201
 
 ## Fixed slots
 
-`moai worktree-slot` manages fixed slots instead of per-card folders. `worktree-slot plan` lists the slots — `lane-01` to `lane-10`, `audit-1` to `audit-3`, and `seed` — with their state and the caps. `worktree-slot ensure` adds a missing slot detached at a commit and, when the slot has no `target/` while the seed has one, copies the seed's build output into it (an APFS clone on macOS), so the slot's first build starts warm. Past the worktree cap (`--max-worktrees`, 25 by default) or under the free-disk floor (`--min-free-percent`, 15 by default) a slot is refused.
+`moai worktree-slot` manages fixed slots instead of per-card folders. `worktree-slot plan` lists the slots — `lane-01` to `lane-10`, `audit-1` to `audit-3`, and `seed` — with their state and the caps. `worktree-slot ensure` adds a missing slot detached at a commit and, when the slot has no `target/` while the seed has one, copies the seed's build output into it (an APFS clone on macOS), so the slot's first build starts warm. Past the worktree cap (`--max-worktrees`, 25 by default) or under the free-disk floor (`--min-free-percent`, 10 by default) a slot is refused.
 
 ## Move them
 

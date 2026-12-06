@@ -6,6 +6,7 @@ use std::{
     process::ExitCode,
 };
 
+mod auto_update;
 mod hook_entry;
 mod hook_latency;
 mod ops;
@@ -274,6 +275,10 @@ enum Command {
         /// Slot folder (default `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`).
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Take the slot from the short-run folder beside the main one (`<dir>-short`), so a
+        /// short run does not queue behind long ones (SPEC-20261205-heavy-slot-guards REQ-5).
+        #[arg(long)]
+        short: bool,
         /// Start nothing (exit 75) while the working folder's file system has less free space,
         /// in decimal GB; only a value above `limits.json`'s (default 50) takes effect.
         #[arg(long)]
@@ -952,6 +957,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Install a newer binary release in the background
+    ///
+    /// The once-a-day check a `moai` run or a status line refresh schedules
+    /// (SPEC-20261204-auto-install-update): reads the installed binary's release channel,
+    /// fetches the channel's newest release metadata, downloads the release's binary asset,
+    /// verifies its checksum asset, expands the bytes into the versions folder and swaps the
+    /// bin link atomically. Every failure stays quiet and nothing is printed. A scheduled run
+    /// passes no flag; `--base-url` is the seam a test points at a local release server.
+    #[command(hide = true)]
+    AutoUpdateCheck {
+        /// Release source base URL override (the test seam; the default names the GitHub
+        /// releases API of this repository).
+        #[arg(long, hide = true, value_name = "URL")]
+        base_url: Option<String>,
+    },
     /// Preview moving the Go-era .moai folder
     ///
     /// Read-only preview of the Go-generation state in PROJECT (#2561): which files the Go
@@ -1408,6 +1428,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         AtlasMap { .. } => "atlas.map",
         AtlasGraph { .. } => "atlas.graph",
         Update { .. } => "update.run",
+        AutoUpdateCheck { .. } => "auto_update.check",
         UpdateApply { .. } => "update.apply",
         GoStatePlan { .. } => "go_state.plan",
         GoStateApply { .. } => "go_state.apply",
@@ -2925,6 +2946,14 @@ fn hook_entry_main(name: &str) -> ExitCode {
 
 /// Entry point of both binaries: `moai-cli` (this file) and `moai` (`src/bin/moai.rs` loads
 /// this file as a module and calls this function; #2790 R1).
+/// The HOME the environment names, when it names a non-empty one (the `update` command's
+/// rule). Reads only.
+fn env_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
 pub(crate) fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     if argv.get(1).is_some_and(|w| w == GO_HOOK_WORD) {
@@ -2984,6 +3013,18 @@ pub(crate) fn main() -> ExitCode {
         Err(e) => return usage_error(e),
     };
     moai_cli::ui::set_color_choice(cli.color);
+    // The scheduled check child (SPEC-20261204-auto-install-update): it runs the check
+    // itself, quietly, and never schedules another one and never prints the notice.
+    if let Some(Command::AutoUpdateCheck { base_url }) = &cli.command {
+        if let Some(home) = env_home() {
+            auto_update::run_check(&auto_update::Opts {
+                home,
+                base_url: base_url.clone(),
+                channel_override: None,
+            });
+        }
+        return ExitCode::SUCCESS;
+    }
     if let Some(Command::Statusline {
         refresh_counts: true,
         board_root: Some(root),
@@ -2999,6 +3040,11 @@ pub(crate) fn main() -> ExitCode {
         ..
     }) = cli.command
     {
+        // The status line refresh schedules the once-a-day check too (D-1), before the
+        // render, and prints nothing of it.
+        if let Some(home) = env_home() {
+            auto_update::maybe_schedule(&home);
+        }
         let budget = render_budget_ms
             .map(std::time::Duration::from_millis)
             .unwrap_or(moai_cli::statusline::RENDER_BUDGET);
@@ -3013,6 +3059,19 @@ pub(crate) fn main() -> ExitCode {
     }
     if let Some(Command::LaneEnv { lane, base }) = &cli.command {
         return lane_env(lane, base.as_deref());
+    }
+    // SPEC-20261204-auto-install-update (REQ-1, REQ-4): a user-facing run schedules the
+    // once-a-day background check without waiting on it, and a version the check installed
+    // names itself with the `/moai update` command on the next run, on stderr so the JSON
+    // envelope and the screens stay parseable. Hook runs answer a host protocol and get
+    // neither.
+    if !hook_mode {
+        if let Some(home) = env_home() {
+            auto_update::maybe_schedule(&home);
+            if let Some(version) = moai_cli::update::read_installed_pending(&home) {
+                eprintln!("{}", moai_cli::update::installed_notice_line(&version));
+            }
+        }
     }
     let op = cli.command.as_ref().and_then(operation);
     let Some(op) = op else {
@@ -3038,6 +3097,7 @@ pub(crate) fn main() -> ExitCode {
         max,
         name,
         dir,
+        short,
         min_free_gb,
         max_swap_pct,
         min_mem_free_pct,
@@ -3055,6 +3115,22 @@ pub(crate) fn main() -> ExitCode {
                 eprintln!("heavy-slot: {e}");
                 return ExitCode::from(moai_cli::heavy_slot::USAGE);
             }
+        };
+        // REQ-5 (SPEC-20261205-heavy-slot-guards): a short run takes its slot from the folder
+        // beside the main one, so it never queues behind the long runs there; the limits file
+        // stays the main folder's. A long run never reaches the short folder — it is the
+        // `--short` caller only.
+        let slot_dir = if *short {
+            let mut name_part = dir
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
+            name_part.push("-short");
+            let mut short_dir = dir.to_path_buf();
+            short_dir.set_file_name(name_part);
+            short_dir
+        } else {
+            dir.clone()
         };
         // #2930 R-2: the machine's limits file beside the slots; a flag only tightens it.
         let file = match moai_cli::heavy_slot::read_limits_file(&dir) {
@@ -3094,7 +3170,7 @@ pub(crate) fn main() -> ExitCode {
             eprintln!("{note}");
         }
         return ExitCode::from(moai_cli::heavy_slot::acquire(
-            &dir, max, name, command, limits,
+            &slot_dir, max, name, command, limits,
         ));
     }
     // A host hook blocks a tool call only on exit 2 (Claude Code and Codex hooks docs); the
@@ -3426,6 +3502,10 @@ mod help_rules {
     fn words() -> Vec<String> {
         Cli::command()
             .get_subcommands()
+            // The hidden internal commands (the scheduled check child,
+            // SPEC-20261204-auto-install-update) are none of the people's command list; the
+            // table rule and its guard below still hold them to their hiding.
+            .filter(|s| !s.is_hide_set())
             .map(|s| s.get_name().to_string())
             .filter(|w| w != "help")
             .collect()
@@ -3482,6 +3562,19 @@ mod help_rules {
         assert_eq!(unique.len(), listed.len(), "a command is listed twice");
         let all: BTreeSet<_> = words().into_iter().collect();
         assert_eq!(unique, all, "the help table and the command list differ");
+        // The guard for the hidden ones: a hidden internal command never renders in the
+        // help people see (SPEC-20261204-auto-install-update `auto-update-check`).
+        let text =
+            moai_cli::help::configure(Cli::command(), "moai", moai_cli::BUILD_VERSION, false)
+                .render_help()
+                .to_string();
+        for s in Cli::command().get_subcommands().filter(|s| s.is_hide_set()) {
+            assert!(
+                !text.contains(s.get_name()),
+                "{} is hidden but renders in help",
+                s.get_name()
+            );
+        }
     }
 
     /// Every command's one-line about follows the rule (#2802 S1b; S1a listed the root 30).
@@ -3662,12 +3755,15 @@ mod help_rules {
         }
     }
 
-    /// Every command's `--help` carries an `Examples:` section (#2802 S1c).
+    /// Every command's `--help` carries an `Examples:` section (#2802 S1c). A hidden
+    /// internal command renders no help, so it holds no examples
+    /// (SPEC-20261204-auto-install-update).
     #[test]
     fn every_command_has_examples() {
         let cmd = configured();
         let missing: Vec<_> = cmd
             .get_subcommands()
+            .filter(|s| !s.is_hide_set())
             .filter(|s| s.get_name() != "help")
             .filter(|s| {
                 !s.get_after_long_help()

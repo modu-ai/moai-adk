@@ -1001,6 +1001,18 @@ fn generation_step(root: &Path, shown: &str, profile: &Profile) -> Result<Step> 
         .into_iter()
         .map(String::from)
         .collect();
+    if manifest["project_files_kept"] == json!(true) {
+        // The user chose keep-project-files (note 12989): the project agent and skill files
+        // stay as they are and the record follows the running build, so no build asks again.
+        return Ok(Step {
+            name: "generation",
+            state: "unchanged",
+            reason: "the project agent and skill files are kept".into(),
+            preview: json!({"not_rebuilt": kept}),
+            plan_digest: None,
+            apply: None,
+        });
+    }
     if !kept.is_empty() {
         return unrecorded_step(root, shown, profile, &manifest, kept);
     }
