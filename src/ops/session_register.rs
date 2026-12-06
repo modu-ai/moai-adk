@@ -10,7 +10,9 @@ use std::path::PathBuf;
 /// a session without a usable id) before claiming (#2592 S-C). A name another instance holds
 /// under a live lease is refused (`conflict`); the first call returns a fresh `instance`, and
 /// later calls with `--instance` renew the lease. `--release` frees the name before the
-/// session is cleared. `--show` reads the holder without writing and may leave PROJECT out (the
+/// session is cleared. Without `--continue`, a registration that would drop the id of a session
+/// that still holds a card in an existing worktree is refused, also when the card ledger cannot
+/// be read. `--show` reads the holder without writing and may leave PROJECT out (the
 /// clone of the current folder is read; #3015 C3); the leader then releases
 /// that instance with `--release --by leader` (#2902 O3a). `--mode leader|agent` records the
 /// session's mode for the statusline tag (#2928).
@@ -73,11 +75,13 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["show", "release"], value_parser = moai_cli::lane_registry::MODES.to_vec())]
     mode: Option<String>,
     /// After a `/clear` or a restart: take over the entry of this name when it names another
-    /// host session in the same git worktree. The entry then lists the replaced session id first
+    /// host session in the same git worktree, or in a worktree that a held card of that session
+    /// or of a previous one records. The entry then lists the replaced session id first
     /// in `previous_sessions` and gets a fresh `instance` (`continued`); `card adopt` reads that
     /// list. Refused, with the missing proof named and the entry left as it was, when the entry
-    /// names no session or no worktree, names another worktree, or this session has no host id or
-    /// runs outside a git worktree. With no entry it is an ordinary registration.
+    /// names no session, the running worktree is neither the entry's nor such a card's, or this
+    /// session has no host id or runs outside a git worktree. With no entry it is an ordinary
+    /// registration.
     #[arg(long = "continue", conflicts_with_all = ["instance", "release", "show", "liveness_of"])]
     continue_session: bool,
     /// `YYYY-MM-DDTHH:MM:SSZ` to judge leases against; the system clock when absent.

@@ -86,6 +86,24 @@ fn state_of(
     Ok(Ok((state, old)))
 }
 
+/// The worktrees that the `held` reservations of the sessions `holders` record, each once and
+/// sorted. `session-register` reads them to keep the ids those sessions are proven by, and to
+/// know the worktrees a lane's own cards are in (SPEC-20261206-lane-restart-takeover REQ-1,
+/// REQ-3). Read-only: it works on a [`super::ReadLedger::conn`].
+pub fn held_worktrees(conn: &Connection, holders: &[String]) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT worktree FROM reservation \
+         WHERE holder = ?1 AND status = 'held' AND worktree IS NOT NULL",
+    )?;
+    let mut out = std::collections::BTreeSet::new();
+    for holder in holders {
+        for worktree in stmt.query_map([holder], |r| r.get::<_, String>(0))? {
+            out.insert(worktree?);
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
 /// The reservation `adopt` would take over, read on any connection: the answer `reclaim` gives
 /// for the same state when the card cannot be taken over. Nothing is written.
 pub fn peek(conn: &Connection, card_id: i64, generation: i64) -> Result<Reservation, ReclaimError> {
