@@ -943,7 +943,7 @@ fn refs_audit_contract_states_the_five_side_rules() {
         "A local code review of the `<base>..<head>` range is allowed evidence",
         "never with its `--fix` or `--comment` option",
         "A re-audit goes to the first auditor",
-        "A lane's tree-bound check receipt may be cited",
+        "A lane's tree-bound check result may be cited",
         "No forked session and no advisor session audits",
         NO_FILE_LINE,
     ] {
@@ -1948,7 +1948,7 @@ fn refs_audit_brief_names_receipt_and_merged_tree() {
     let audit = read("workflows/audit.md");
     let brief = section(&audit, "Base agents");
     for phrase in [
-        "A ready note whose receipt has a non-zero step is not ready",
+        "A ready note whose check result has a non-zero step is not ready",
         "Only the lander runs the merged tree, and only when the tip moved and the changed files overlap",
     ] {
         assert!(brief.contains(phrase), "the lander's brief lacks {phrase:?}");
@@ -2109,7 +2109,7 @@ fn tier_key_word_problems(text: &str, lead: &str) -> Vec<String> {
                 "tier 0, tier 1 when a tool changes",
                 "only tests or test tools change",
                 "the auditor gives it a light audit",
-                "reads the change and the lane's receipt and runs nothing",
+                "reads the change and the lane's check result and runs nothing",
             ],
         ),
         (
@@ -2117,7 +2117,7 @@ fn tier_key_word_problems(text: &str, lead: &str) -> Vec<String> {
             &[
                 "product code or skill text changes",
                 "a session that wrote none of it gives a light audit",
-                "cites the lane's receipt instead of running the head again",
+                "cites the lane's check result instead of running the head again",
                 "runs no mutant",
             ],
         ),
@@ -2155,9 +2155,9 @@ fn tier_key_word_problems(text: &str, lead: &str) -> Vec<String> {
 const AGENT_TIER_TABLE: [&str; 6] = [
     "| Tier | Changed paths | Runs | Cites | Who audits, and what the verdict then needs |",
     "| --- | --- | --- | --- | --- |",
-    "| docs-only (tier 0) | only documents or SPEC text change | nothing is built | no receipt | the auditor records a PASS without a receipt |",
-    "| test-only (tier 0, tier 1 when a tool changes) | only tests or test tools change | nothing | the lane's receipt | the auditor gives it a light audit: it reads the change and the lane's receipt and runs nothing |",
-    "| code (tier 1) | product code or skill text changes | runs no mutant | cites the lane's receipt instead of running the head again | a session that wrote none of it gives a light audit |",
+    "| docs-only (tier 0) | only documents or SPEC text change | nothing is built | no receipt | the auditor records a PASS without a check result |",
+    "| test-only (tier 0, tier 1 when a tool changes) | only tests or test tools change | nothing | the lane's receipt | the auditor gives it a light audit: it reads the change and the lane's check result and runs nothing |",
+    "| code (tier 1) | product code or skill text changes | runs no mutant | cites the lane's check result instead of running the head again | a session that wrote none of it gives a light audit |",
     "| high-risk (tier 2) | a changed path starts with a prefix of the floor list | the code steps plus the boundary, security and data-loss checks of this contract, and at most two named test modules run | the lane's guard-mutant lines read | a session that wrote none of it gives the full audit |",
 ];
 
@@ -2296,7 +2296,7 @@ fn land_scans_the_flow_names_repo_scans_the_merge_tree_and_the_receipt_step() {
         "--refs <tip> <head>",
         "merge tree",
         "`scan:<id>`",
-        "receipt step",
+        "check-result step",
         "moai card land",
     ] {
         assert!(
@@ -2453,8 +2453,8 @@ fn item_holding<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
 /// gets wrong: it must say that the set before READY is that receipt and no other, that tests are
 /// Rust only, and name no Python test.
 fn self_check_tests_item_problems(text: &str) -> Vec<String> {
-    let Some(item) = item_holding(text, "Receipt:") else {
-        return vec![format!("{SELF_CHECK} has no `Receipt:` item")];
+    let Some(item) = item_holding(text, "Check result:") else {
+        return vec![format!("{SELF_CHECK} has no `Check result:` item")];
     };
     let lower = item.to_lowercase();
     let mut problems: Vec<String> = ["python", "unittest"]
@@ -2476,14 +2476,14 @@ fn self_check_tests_item_problems(text: &str) -> Vec<String> {
 /// Item 3 of the self-check list from `The set before READY` to the end of its line. The
 /// whole-binaries run and the table checks that the older sentence listed are retired
 /// (SPEC-20261125-run-sync-procedure-receipt D-5): the receipt of RUN step 7 is the set.
-const SELF_CHECK_ITEM3_TAIL: &str = "The set before READY is that receipt and no other. Tests are Rust only. Write each command with its exit code in the READY note, and read every failing CI leg before you repair it.";
+const SELF_CHECK_ITEM3_TAIL: &str = "The set before READY is that check result and no other. Tests are Rust only. Write each command with its exit code in the READY note, and read every failing CI leg before you repair it.";
 
 /// Item 5 of the self-check list from its repo-scans command to the end of its line. The word
 /// Python left the item with the same SPEC; the flow reference's audit-brief bullet keeps its own.
 const SELF_CHECK_ITEM5_TAIL: &str = "`moai repo-scans --refs <tip> HEAD` lists the repo-wide scans the change set needs; run only their `cargo` checks, as `moai card land` asks for cargo checks only.";
 
 /// The audit-brief bullet of the flow reference, the whole line.
-const FLOW_AUDIT_BRIEF_BULLET: &str = "- Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a receipt step `scan:<id>` of the PASS for `moai card land`.";
+const FLOW_AUDIT_BRIEF_BULLET: &str = "- Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a check-result step `scan:<id>` of the PASS for `moai card land`.";
 
 /// What item 5 (`Files tests read:`) gets wrong: the repo-scans command must be named and its
 /// list read as cargo checks only. The item is read whole from its command to the end of its
@@ -2525,7 +2525,7 @@ fn self_check_repo_scans_item_runs_cargo_checks_only() {
 #[test]
 fn self_check_pins_reject_reversed_sentences() {
     let text = read(SELF_CHECK);
-    let item3 = item_holding(&text, "Receipt:")
+    let item3 = item_holding(&text, "Check result:")
         .unwrap_or_else(|| panic!("{SELF_CHECK} has no `Receipt:` item"))
         .to_string();
     let item5 = item_holding(&text, "Files tests read:")
@@ -2546,11 +2546,17 @@ fn self_check_pins_reject_reversed_sentences() {
         ),
         (
             "receipt sentence removed",
-            item3.replace("The set before READY is that receipt and no other.", ""),
+            item3.replace(
+                "The set before READY is that check result and no other.",
+                "",
+            ),
         ),
         (
             "receipt widened with its words kept",
-            item3.replace("that receipt and no other", "that receipt and others"),
+            item3.replace(
+                "that check result and no other",
+                "that check result and others",
+            ),
         ),
         (
             "Rust-only sentence disowned with its words kept",
@@ -2599,7 +2605,7 @@ fn self_check_pins_reject_reversed_sentences() {
 
 /// What the audit-brief bullet of the flow reference lacks of its restored meanings, beside the
 /// cargo-only reading: the brief names the scan tests the command picks, and each is recorded as a
-/// receipt step of the PASS. The whole line is read, so `never name`, `never record` and a word
+/// check-result step of the PASS. The whole line is read, so `never name`, `never record` and a word
 /// after the phrases are not the sentence.
 fn flow_scan_receipt_problems(flow: &str) -> Vec<String> {
     let mut problems = repo_scans_cargo_only_problems(flow);
@@ -2616,7 +2622,7 @@ fn flow_scan_receipt_problems(flow: &str) -> Vec<String> {
 }
 
 /// SPEC-20261123-self-check-rust-only AC-6 (REQ-5, REQ-6): the audit-brief bullet names the scan
-/// tests and records each as a receipt step of the PASS, and the flow reference stays at the size
+/// tests and records each as a check-result step of the PASS, and the flow reference stays at the size
 /// the integration tip has.
 #[test]
 fn land_scans_the_flow_names_the_scan_tests_and_the_pass_receipt_step() {
@@ -2736,7 +2742,7 @@ fn pinned_sentences() -> Vec<Pinned> {
             .unwrap_or_else(|| panic!("{from:?} is not in {item:?}"));
         item[at..].to_string()
     };
-    let item3 = item_holding(&self_check, "Receipt:").expect("item 3");
+    let item3 = item_holding(&self_check, "Check result:").expect("item 3");
     let item5 = item_holding(&self_check, "Files tests read:").expect("item 5");
     let bullet = flow
         .lines()
@@ -2776,8 +2782,8 @@ fn pinned_sentences_are_read_to_their_end() {
             "item 3",
             "a word after the receipt sentence",
             by("item 3").region.replace(
-                "that receipt and no other.",
-                "that receipt left out and no other.",
+                "that check result and no other.",
+                "that check result left out and no other.",
             ),
         ),
         (
@@ -2785,14 +2791,14 @@ fn pinned_sentences_are_read_to_their_end() {
             "the receipt turned into another one",
             by("item 3")
                 .region
-                .replace("is that receipt", "is another receipt"),
+                .replace("is that check result", "is another check result"),
         ),
         (
             "item 3",
             "the receipt sentence turned into a never",
             by("item 3")
                 .region
-                .replace("is that receipt", "is never that receipt"),
+                .replace("is that check result", "is never that check result"),
         ),
         (
             "item 3",
