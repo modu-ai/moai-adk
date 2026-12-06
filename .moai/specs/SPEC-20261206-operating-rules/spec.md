@@ -15,7 +15,7 @@ branch: spec/operating-rules-20261206
 
 보고서를 그대로 옮기지 않고 인용된 줄을 현재 tip(`5c8b360d63`)의 원문에서 다시 읽었어요(2026-12-06 19:18 KST). 읽은 결과가 보고서와 다른 곳이 있어요.
 
-- A5 빌드 폴더: 구현·감사 에이전트가 끝날 때 `target/debug`를 지우는 문장은 `agents/impl.md:46`, `agents/audit.md:39`, `skills/moai/workflows/run.md:54`에 맞게 있어요. 같은 문장이 `skills/moai/workflows/audit.md:60`에도 있고, 보고서에 없던 `skills/moai/references/internal/build-slots.md:35`는 레인이 "감사와 테스트가 끝나면" 지우라고 해요. 다음 체크가 처음부터 빌드하게 만드는 것은 이 삭제예요.
+- A5 빌드 폴더: 구현·리뷰 에이전트가 끝날 때 `target/debug`를 지우는 문장은 `agents/impl.md:46`, `agents/audit.md:39`, `skills/moai/workflows/run.md:54`에 맞게 있어요. 같은 문장이 `skills/moai/workflows/audit.md:60`에도 있고, 보고서에 없던 `skills/moai/references/internal/build-slots.md:35`는 레인이 "리뷰와 테스트가 끝나면" 지우라고 해요. 다음 체크가 처음부터 빌드하게 만드는 것은 이 삭제예요.
 - A5 증분: `CARGO_INCREMENTAL=0`은 삭제와 다른 이야기예요. 증분 끄기는 `.cargo/config.toml`의 `incremental = false`(SPEC-20261122-check-light-stop REQ-7)와 `moai lane-env`가 이미 정하고, 이유는 디스크예요(증분 데이터가 워크트리 빌드 폴더 55개 중 52개에 각 약 6.5 GiB, 같은 파일의 주석). 에이전트 문장에서 이 말을 빼도 빌드 동작은 바뀌지 않고, 증분을 켜는 것은 이 SPEC이 하지 않아요(D-4).
 - C6 `--name leader`: `internal/loop.md`에서 이 문자열은 7행이 아니라 8행에 있어요. 게다가 `moai session-register --name leader`의 이름은 복제본마다 따로 있는 레지스트리 항목 이름이라서 다른 저장소 세션과 겹치지 않아요(`session-register --help`: 항목 파일은 "clone common dir" 아래). 겹치는 것은 호스트 세션 목록의 행 이름 `leader`이고 그 줄은 이미 `--lane-check`와 `card note` 규칙이 막아요. 스킬과 테스트 8곳이 `--name leader`를 읽으므로 바꾸지 않아요(R-1).
 - A8 우선순위: `moai card next`는 이미 "우선순위, 그다음 번호" 순서로 `ready` 카드를 줘요(`card next --help`). 우선순위가 없다는 지적은 맞지 않아요. 라운드 순서(dispatch→audit→land)만 실제 문제예요(R-2).
@@ -28,7 +28,7 @@ branch: spec/operating-rules-20261206
 - 새 카드를 줄지 정하는 신호가 "레인이 비었다"에서 "병목 카드가 열려 있지 않고 `moai heavy-slot-status`가 `busy`가 아니다"로 바뀌어요. 예: 레인 둘이 쉬는 동안 tip 병목 카드가 열려 있으면 리더는 둘에게 새 카드를 주지 않고, 병목 카드가 랜딩된 라운드에 준다.
 - 리더의 한 라운드는 land → audit → dispatch 순서로 돌아요. 먼저 랜딩해야 새 일이 옛 tip 위에서 시작하지 않아요.
 - 작업 한도는 카드 수가 아니라 돌고 있는 카드 체크 수와 부하 상태로 정해요. 기계 전체에서 카드 체크는 한 번에 하나, 랜딩 체크는 따로 하나예요.
-- 구현·감사 에이전트는 끝날 때 빌드 폴더를 지우지 않아요. 지우는 일은 카드가 랜딩되거나 반납된 뒤 `worktree-gc`가 해요. 체크는 같은 워크트리의 빌드 폴더를 계속 써요.
+- 구현·리뷰 에이전트는 끝날 때 빌드 폴더를 지우지 않아요. 지우는 일은 카드가 랜딩되거나 반납된 뒤 `worktree-gc`가 해요. 체크는 같은 워크트리의 빌드 폴더를 계속 써요.
 - 무거운 실행은 카드당 `check affected --card` 하나예요. 앞 단계는 과제나 기준이 이름 붙인 테스트와 lint 한 번만 돌려요.
 - 구현 에이전트의 cargo 명령은 `moai heavy-slot-acquire --name <lane> --max <n> -- <command>` 안에서 돌아요.
 - 묶음에서 머지가 충돌해 빠진 head(`join_failed`)는 FAIL이 아니에요. 랜딩하는 쪽이 자기 워크트리에서 다시 합치고, 바뀐 줄만 가볍게 리뷰해요. 체크가 실패한 head(`check_failed`)만 작성자에게 돌아가요.
