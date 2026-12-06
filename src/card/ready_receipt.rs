@@ -130,24 +130,30 @@ fn judge(text: &str, head: &str) -> Receipt {
     }
 }
 
-fn read_receipt(path: &Path, head: &str) -> Receipt {
+/// The text of the receipt file at `path`, or what is wrong with it in words: it is a small regular
+/// file of UTF-8 text.
+fn receipt_text(path: &Path) -> std::result::Result<String, String> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return not("missing"),
-        Err(e) => return not(format!("unreadable ({e})")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("missing".into()),
+        Err(e) => return Err(format!("unreadable ({e})")),
     };
     if !meta.is_file() {
-        return not("not a regular file");
+        return Err("not a regular file".into());
     }
     if meta.len() > MAX_RECEIPT_BYTES {
-        return not("larger than a receipt line");
+        return Err("larger than a receipt line".into());
     }
     match fs::read(path) {
-        Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(text) => judge(&text, head),
-            Err(_) => not("not UTF-8 text"),
-        },
-        Err(e) => not(format!("unreadable ({e})")),
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string()),
+        Err(e) => Err(format!("unreadable ({e})")),
+    }
+}
+
+fn read_receipt(path: &Path, head: &str) -> Receipt {
+    match receipt_text(path) {
+        Ok(text) => judge(&text, head),
+        Err(why) => not(why),
     }
 }
 
@@ -212,6 +218,69 @@ pub fn check_note(project: &Path, card: &str, text: &str) -> Result<()> {
          worktree that is at that head until it ends in `result=PASS`, then write the note again.",
         seen.join("\n")
     ))
+}
+
+/// The words of a summary line that are counts, not steps: every other `<key>=<digits>` word is a
+/// step's exit code.
+const COUNT_WORDS: [&str; 3] = ["targets", "test-threads", "reuse_wait"];
+
+/// The base a receipt line names when it is the summary of a full run of `head` that passed
+/// whole (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16): the line is a PASS of `head` (what
+/// [`judge`] reads) and
+/// - has no `selection=` word, so it is no `--card` or `--lane` run that checked a part;
+/// - has no `reused_of=` or `rerun_of=` word, so no step stands on an earlier run's result;
+/// - has no `stopped_at=` word and every step word (`<key>=<exit code>`) is 0.
+///
+/// `Err` says in words which of these the line breaks.
+pub fn full_run_base(text: &str, head: &str) -> Result<String> {
+    let base = match judge(text, head) {
+        Receipt::Pass(base) => base,
+        Receipt::Not(why) => return Err(why),
+    };
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    for word in line.split(' ') {
+        if word.starts_with("selection=") {
+            return Err(format!("a part run ({word}), not a full run"));
+        }
+        if word.starts_with("reused_of=") || word.starts_with("rerun_of=") {
+            return Err("a run that stands on an earlier run's result".to_string());
+        }
+        if word.starts_with("stopped_at=") {
+            return Err("a run that stopped early".to_string());
+        }
+        if let Some((key, value)) = word.split_once('=') {
+            let is_code = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+            if is_code && !COUNT_WORDS.contains(&key) && value != "0" {
+                return Err(format!("a step did not exit 0 ({word})"));
+            }
+        }
+    }
+    Ok(base)
+}
+
+/// The base and the file of a full-run PASS receipt of `head`, read from a worktree of this
+/// repository that has `head` as its HEAD (the receipt of `moai check affected`, written to
+/// `target/check-affected-<head12>/summary.txt`; like the READY gate, a check against going on
+/// without the run, not a security boundary). `Err` lists, in words, what each worktree's file
+/// lacked.
+pub fn full_pass_receipt(project: &Path, head: &str) -> Result<(String, PathBuf)> {
+    let worktrees = worktrees_at(project, head)?;
+    let mut seen = Vec::new();
+    for wt in &worktrees {
+        let path = wt
+            .join("target")
+            .join(format!("check-affected-{}", short(head)))
+            .join(SUMMARY_FILE);
+        let judged = receipt_text(&path).and_then(|text| full_run_base(&text, head));
+        match judged {
+            Ok(base) => return Ok((base, path)),
+            Err(why) => seen.push(format!("{}: {why}", path.display())),
+        }
+    }
+    if worktrees.is_empty() {
+        seen.push(format!("no worktree has {head} as its HEAD"));
+    }
+    Err(seen.join("; "))
 }
 
 /// Writes the summary line of a finished `moai check affected` run to `<out>/summary.txt`.
@@ -455,5 +524,51 @@ mod tests {
             fs::read_to_string(free.path().join(SUMMARY_FILE)).unwrap(),
             "check-affected y\n"
         );
+    }
+
+    /// SPEC-20261206-batch-landing-reuse REQ-15, REQ-16: only the summary of a full run that passed
+    /// whole names its base; a part run, a run that stands on an earlier result, a stopped run, a
+    /// failed step, another head and a FAIL are each refused.
+    #[test]
+    fn full_run_base_accepts_only_a_whole_full_pass() {
+        let line = |extra: &str, result: &str| {
+            format!(
+                "check-affected base=aaaaaaaaaaaa head={} targets=3 scans=listed:2{extra} \
+                 test-threads=4 diff_check=0 fmt=0 ledger=0 clippy=0 test=0 result={result}",
+                &HEAD[..12]
+            )
+        };
+        assert_eq!(
+            full_run_base(&line("", "PASS"), HEAD),
+            Ok("aaaaaaaaaaaa".to_string())
+        );
+        assert_eq!(
+            full_run_base(&format!("{}\n", line("", "PASS")), HEAD),
+            Ok("aaaaaaaaaaaa".to_string())
+        );
+        for (extra, result) in [
+            (" selection=card", "PASS"),
+            (" selection=card card_by=area:spec", "PASS"),
+            (" selection=lane", "PASS"),
+            (" rerun_of=/somewhere/check-affected-bbbbbbbbbbbb", "PASS"),
+            (" reused_of=/somewhere/check-affected-bbbbbbbbbbbb", "PASS"),
+            (" stopped_at=test", "PASS"),
+            ("", "FAIL"),
+            ("", "STALE"),
+        ] {
+            assert!(
+                full_run_base(&line(extra, result), HEAD).is_err(),
+                "{extra} {result}"
+            );
+        }
+        let failed_step = line("", "PASS").replace("clippy=0", "clippy=101");
+        assert!(full_run_base(&failed_step, HEAD)
+            .unwrap_err()
+            .contains("clippy=101"));
+        let other = line("", "PASS").replace(&HEAD[..12], "ffffffffffff");
+        assert!(full_run_base(&other, HEAD).is_err());
+        // The counts are no steps: a run of many targets and threads is still whole.
+        let wide = line("", "PASS").replace("targets=3", "targets=213");
+        assert!(full_run_base(&wide, HEAD).is_ok());
     }
 }

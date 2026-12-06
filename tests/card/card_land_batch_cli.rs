@@ -2195,3 +2195,191 @@ fn batch_landing_of_an_untracking_head_keeps_the_files_on_disk() {
     assert_eq!(w.state(&untrack), "done", "{r}");
     assert_eq!(w.state(&other), "done", "{r}");
 }
+
+// ---- SPEC-20261206-batch-landing-reuse, slice 1: a lane's full PASS stands in for the check ------
+
+impl World {
+    /// Two cards stacked on the tip: the first head sits on the base, the second on the first, each
+    /// with its PASS. Returns `(card, head)` for both.
+    fn stack(&self) -> Vec<(String, String)> {
+        let c1 = self.review_card("apps/1/");
+        let h1 = self.lane("notes/1.md", "ok\n");
+        self.pass(&c1, &h1);
+        let c2 = self.review_card("apps/2/");
+        let h2 = put_on(
+            &self.project,
+            &h1,
+            "notes/2.md",
+            "ok\n",
+            &signed("the lane change", S_A),
+        );
+        self.pass(&c2, &h2);
+        vec![(c1, h1), (c2, h2)]
+    }
+
+    /// The summary line of a run of `head` on `base`, `extra` between the counts and the steps.
+    fn summary(head: &str, base: &str, extra: &str) -> String {
+        format!(
+            "check-affected base={} head={} targets=2 scans=none{extra} test-threads=4 \
+             diff_check=0 fmt=0 ledger=0 clippy=0 test=0 result=PASS",
+            &base[..12],
+            &head[..12]
+        )
+    }
+
+    /// A worktree at `head` that holds `line` as its receipt, as a lane's worktree does after its
+    /// READY check. Returns the receipt file.
+    fn receipt(&self, head: &str, line: &str) -> PathBuf {
+        let at = self.scripts.path().join(format!("lane-{}", &head[..12]));
+        git(
+            &self.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                at.to_str().unwrap(),
+                head,
+            ],
+        );
+        let dir = at
+            .join("target")
+            .join(format!("check-affected-{}", &head[..12]));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("summary.txt");
+        fs::write(&file, format!("{line}\n")).unwrap();
+        file
+    }
+}
+
+/// REQ-15: two stacked heads, each with the full-run PASS receipt of its lane on the commit before
+/// it, land with no check run — also in enforce mode, where the receipts cover the scans.
+#[test]
+fn receipt_a_stack_with_full_run_receipts_lands_without_a_check() {
+    let w = enforcing();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let files = [
+        w.receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, "")),
+        w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, "")),
+    ];
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(0), "{r}");
+    assert!(w.ranges().is_empty(), "no check ran: {:?}", w.ranges());
+    let used = r["receipts_used"].as_array().unwrap();
+    assert_eq!(used.len(), 2, "{r}");
+    for (i, file) in files.iter().enumerate() {
+        assert_eq!(used[i]["card"], json!(cards[i].0), "{r}");
+        assert_eq!(used[i]["head"], json!(cards[i].1), "{r}");
+        // The temporary folder may be reached through a link (`/var` is `/private/var` on macOS).
+        let named = fs::canonicalize(used[i]["receipt"].as_str().unwrap()).unwrap();
+        assert_eq!(named, fs::canonicalize(file).unwrap(), "{r}");
+    }
+    assert_eq!(w.integ(), cards[1].1);
+    assert_eq!(w.state(&cards[0].0), "done");
+    assert_eq!(w.state(&cards[1].0), "done");
+}
+
+/// REQ-16: a receipt that is missing, a part run, another base or a run that stands on an earlier
+/// result leaves the check to run as before; the heads still land on its PASS.
+#[test]
+fn receipt_a_receipt_that_does_not_qualify_leaves_the_check_to_run() {
+    type Make = fn(&World, &[(String, String)]);
+    let cases: [(&str, Make); 5] = [
+        ("missing", |_, _| {}),
+        ("part run", |w, c| {
+            w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
+            w.receipt(
+                &c[1].1,
+                &World::summary(&c[1].1, &c[0].1, " selection=card"),
+            );
+        }),
+        ("another base", |w, c| {
+            w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
+            w.receipt(&c[1].1, &World::summary(&c[1].1, &w.c0, ""));
+        }),
+        ("rerun", |w, c| {
+            w.receipt(
+                &c[0].1,
+                &World::summary(&c[0].1, &w.c0, " rerun_of=/x/check-affected-aaaaaaaaaaaa"),
+            );
+            w.receipt(&c[1].1, &World::summary(&c[1].1, &c[0].1, ""));
+        }),
+        ("only the first has one", |w, c| {
+            w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
+        }),
+    ];
+    for (name, make) in cases {
+        let w = World::new();
+        let cards = w.stack();
+        make(&w, &cards);
+        let check = w.script("check.sh", CHECK);
+        let r = result(&w.batch(&pairs(&cards), &check));
+        assert_eq!(names(&r["landed"]).len(), 2, "{name}: {r}");
+        assert_eq!(r["checks_run"], json!(1), "{name}: {r}");
+        assert!(
+            r["receipts_used"].as_array().unwrap().is_empty(),
+            "{name}: {r}"
+        );
+    }
+}
+
+/// REQ-16: a tip that is not the base of the first receipt leaves the check to run: the heads are
+/// joined onto the moved tip, and a join has no receipt.
+#[test]
+fn receipt_a_moved_tip_leaves_the_check_to_run() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    w.receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, ""));
+    w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, ""));
+    // The integration branch moves before the batch: a commit of another change on the base.
+    let moved = put_on(
+        &w.project,
+        &c0,
+        "other.txt",
+        "x\n",
+        &signed("another change", S_AUD),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &moved, &c0]);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+}
+
+/// REQ-14: the receipts stand in for the check only; a head with no verdict is not landed by them.
+#[test]
+fn receipt_a_head_with_no_verdict_is_not_landed_by_its_receipt() {
+    let w = World::new();
+    let c1 = w.review_card("apps/1/");
+    let h1 = w.lane("notes/1.md", "ok\n");
+    let c2 = w.review_card("apps/2/");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "notes/2.md",
+        "ok\n",
+        &signed("the lane change", S_A),
+    );
+    // Only the second head has a verdict.
+    w.pass(&c2, &h2);
+    w.receipt(&h1, &World::summary(&h1, &w.c0, ""));
+    w.receipt(&h2, &World::summary(&h2, &h1, ""));
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&c1, &h1), (&c2, &h2)], &check));
+    // The landing's own refusal still drops the head with no verdict, receipt or not; the other
+    // head's receipt names the first head as its base, which is no longer the commit before it,
+    // so its check runs.
+    assert_eq!(names(&r["dropped"]), vec![c1.clone()], "{r}");
+    assert!(
+        reason_of(&r, &c1).starts_with("land_refused: card land refused: no_pass"),
+        "{r}"
+    );
+    assert_ne!(w.state(&c1), "done", "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+}

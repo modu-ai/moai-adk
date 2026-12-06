@@ -726,6 +726,8 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     let mut stopped: Value = Value::Null;
     let mut not_run: Vec<Value> = Vec::new();
     let mut moved_tips = 0usize;
+    // The lane receipts that stood in for a check, for the heads that then landed.
+    let mut receipts_used: Vec<Value> = Vec::new();
 
     'outer: while !pending.is_empty() {
         let mut take = pending.len();
@@ -744,7 +746,20 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             // Heads the tip already holds need no check; a set of them lands as it is.
             let moves = cands.iter().any(|c| landed_moves(project, &c.commit, &tip));
             let mut scans_covered = false;
-            let exit = if moves {
+            // A set whose every head has the full-run PASS receipt of its lane on the commit it
+            // lands on needs no new check (SPEC-20261206-batch-landing-reuse REQ-15); any other
+            // set is checked as before (REQ-16).
+            let mut used_now: Vec<Value> = Vec::new();
+            let reused = if moves {
+                receipts_cover(project, &tip, &cands)
+            } else {
+                None
+            };
+            let exit = if let Some(used) = reused {
+                used_now = used;
+                scans_covered = true;
+                0
+            } else if moves {
                 match run_check(project, req.check_cmd, &tip, &last, runs.len() + 1) {
                     Ok(run) => {
                         runs.push(json!({
@@ -832,6 +847,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 pending.retain(|p| p.name != item.name);
                 continue 'outer;
             }
+            receipts_used.append(&mut used_now);
             for cand in &cands {
                 let answer = super::land_in_batch(
                     project,
@@ -887,6 +903,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "action": "land-batch", "branch": branch,
         "landed": landed_cards, "dropped": dropped, "not_run": not_run,
         "runs": runs, "checks_run": runs.len(), "stopped": stopped,
+        "receipts_used": receipts_used,
         "writes": !landed_cards.is_empty(),
     });
     // RC1 observes a record that names another branch than the profile and refuses nothing.
@@ -895,6 +912,36 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     }
     super::warn_in_linked_worktree(&mut answer);
     Ok(answer)
+}
+
+/// The receipts that stand in for a check of `cands` landed on `tip`, or `None` when the check must
+/// run (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16). Every head that moves the branch must
+/// stand on the commit before it in the chain (it is no join) and have the full-run PASS receipt
+/// of its lane ([`ready_receipt::full_pass_receipt`]) whose base is that commit: the tip for the
+/// first, the commit of the head before for the next. A head the tip already holds needs none.
+/// One entry per receipt used: the card, the head, the base and the file.
+fn receipts_cover(project: &Path, tip: &str, cands: &[Candidate]) -> Option<Vec<Value>> {
+    let mut parent = tip.to_string();
+    let mut used = Vec::new();
+    for cand in cands {
+        if !landed_moves(project, &cand.commit, tip) {
+            continue;
+        }
+        if cand.joined {
+            return None;
+        }
+        let (base, file) =
+            crate::card::ready_receipt::full_pass_receipt(project, &cand.commit).ok()?;
+        if !parent.starts_with(&base) {
+            return None;
+        }
+        used.push(json!({
+            "card": cand.item.name, "head": cand.commit, "base": base,
+            "receipt": file.to_string_lossy(),
+        }));
+        parent = cand.commit.clone();
+    }
+    (!used.is_empty()).then_some(used)
 }
 
 /// Whether landing `commit` on `tip` changes the branch (it is not inside the tip).
