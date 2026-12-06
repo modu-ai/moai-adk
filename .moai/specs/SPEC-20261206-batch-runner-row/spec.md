@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-batch-runner-row
 title: "land-batch는 체크 러너가 쓴 장부 행이 있을 때만 레인 체크 결과를 재사용"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
+approval: {by: user, at: 2026-12-07, basis: "사용자 결정 2026-12-07: 리더 세션 질문 도구에서 승인 (Recommended)을 골랐어요(결정 노트 13303, 결정 기록 12-07 ⑬). 대상은 개정 1 커밋 a9c788a13e와 af7cd75250이고, digest는 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:7d955921b875a253176a859bf044ef0cc7ae0e75febfda746728507ed1f90563"}
 ---
 
 # land-batch는 체크 러너가 쓴 장부 행이 있을 때만 레인 체크 결과를 재사용
@@ -67,6 +68,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - The same `batch.rs` and `tests/card` are held by other open cards; the one that lands first is joined by the other onto the new tip.
 - A receipt written before this change has no row, so the first batches after the landing run their wide check once more; nothing else changes for them.
 - The ledger is a file a session with write access can edit; the row raises the cost of a forged receipt, it does not make one impossible (Non-goals).
+
+## Interview
+
+- Q1: 레인이 쓰는 체크 결과 파일로 넓은 체크를 건너뛰는 일을 그대로 둘까요, 끌까요, 체크 러너가 쓴 장부 행이나 키에 묶을까요? → A: 사용자가 장부 행에 묶는 쪽(선택 (나))을 골랐어요(2026-12-07). 재사용은 두고 키(HMAC)는 이번 범위가 아니에요.
+- Q2: 이 SPEC을 승인할까요? → A: 사용자가 승인 (Recommended)을 골랐어요(2026-12-07, 결정 노트 13303). 승인 뒤 코드의 빌드와 테스트, 카드 체크는 리더가 차례를 알린 뒤에 돌려요.
 
 ## Decisions
 
