@@ -81,6 +81,19 @@ fn select(base: &str, head: &str) -> Option<Selected> {
     Some(Selected { targets, lib })
 }
 
+/// A replay that replayed no range proves no omission: it is an error that names how many ranges it
+/// could not replay (SPEC-20261206-test-split AC-6). A clone that lacks the commits of every range
+/// (a shallow clone, a remote run) fails here instead of passing on an empty loop.
+fn replayed_some(kind: &str, replayed: usize, unreplayed: usize) -> Result<(), String> {
+    if replayed == 0 {
+        return Err(format!(
+            "{kind}: no range could be replayed ({unreplayed} unreplayed); a replay of nothing \
+             proves no omission"
+        ));
+    }
+    Ok(())
+}
+
 /// The expected targets that a selection lacks, each named with its sample. The scan group runs
 /// whole whatever the selection, so its binaries are never missing.
 fn missing(sample: &str, selected: &BTreeSet<String>, expected: &[String]) -> Vec<String> {
@@ -116,6 +129,18 @@ fn samples_the_fixed_ranges_select_every_target_of_their_expectation() {
         }
     }
     eprintln!("samples replayed={replayed} unreplayed={unreplayed}");
+    replayed_some("samples", replayed, unreplayed).unwrap();
+}
+
+#[test]
+fn samples_a_replay_of_no_range_fails_and_names_how_many_it_could_not_replay() {
+    let err = replayed_some("past failures", 0, 24).unwrap_err();
+    assert!(
+        err.contains("past failures") && err.contains("24 unreplayed"),
+        "{err}"
+    );
+    // One replayed range is enough to judge; the rest stay counted as unreplayed.
+    assert_eq!(replayed_some("samples", 1, 3), Ok(()));
 }
 
 #[test]
@@ -198,6 +223,7 @@ fn past_failures_every_replayable_range_selects_the_failing_test() {
         }
     }
     eprintln!("past failures: ranges replayed={replayed} unreplayed={unreplayed} tests={tests}");
+    replayed_some("past failures", replayed, unreplayed).unwrap();
     assert!(
         lacking.is_empty(),
         "the selection omitted failing tests: {lacking:#?}"
