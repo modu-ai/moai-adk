@@ -150,24 +150,25 @@ impl Repo {
     }
 }
 
-/// The first line of a lane session: the model, the repository with its forge counts, the
-/// integration item with `tip`, the checked-out `branch` and the request.
-fn lane_line(tip: &str, branch: &str) -> String {
-    format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ {tip}) | 🌳 {branch} | 🔗 #1234 pending")
+/// The first line of a lane session in the main checkout: the model, the repository with its
+/// forge counts, the integration item with `tip` and the changed files it carries (C-727: the
+/// checked-out lane branch grows no item of its own), then the request.
+fn lane_line(tip: &str, dirty: &str) -> String {
+    format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ {tip}){dirty} | 🔗 #1234 pending")
 }
 
 /// AC-10: on a lane branch two commits ahead of the integration branch the first line names the
-/// integration branch with the tip of its ref (not the commit `HEAD` is at), then the lane
-/// branch, then the request — and no `🧭`, `↑`, `↓` or `+N`.
+/// integration branch with the tip of its ref (not the commit `HEAD` is at), then the request —
+/// and no `🧭`, `↑`, `↓`, `+N` or `🌳`: the lane branch grows no item in the main checkout.
 #[test]
-fn the_lane_branch_shows_the_integration_tip_and_the_checked_out_branch() {
+fn the_main_checkout_lane_shows_the_integration_tip() {
     let repo = Repo::new();
     repo.lane_two_ahead();
     let tip = repo.tip();
     assert_ne!(tip, repo.head(), "HEAD is at another commit than the tip");
     let line = repo.first_line(true, None);
-    assert_eq!(line, lane_line(&tip, LANE), "{line}");
-    for mark in ["🧭", "↑", "↓", "+"] {
+    assert_eq!(line, lane_line(&tip, ""), "{line}");
+    for mark in ["🧭", "↑", "↓", "+", "🌳"] {
         assert!(!line.contains(mark), "{mark} in {line}");
     }
 }
@@ -241,7 +242,7 @@ fn the_tip_is_the_commit_of_the_integration_ref_and_never_the_one_of_head() {
     repo.git(&["reset", "-q", "--hard", &format!("{LANE}~1")]);
     assert_ne!(repo.head(), moved);
     let line = repo.first_line(true, None);
-    assert_eq!(line, lane_line(&moved, LANE), "{line}");
+    assert_eq!(line, lane_line(&moved, ""), "{line}");
 }
 
 /// AC-13: an integration branch the profile names, with no local ref, says `n/a` — never a guess —
@@ -259,7 +260,7 @@ fn an_integration_branch_without_a_local_ref_says_n_a() {
     let line = repo.first_line(true, None);
     assert_eq!(
         line,
-        format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ n/a) | 🌳 {LANE} | 🔗 #1234 pending"),
+        format!("🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 1 🔀 0 | 🅱️ {INTEGRATION}(🏷️ n/a) | 🔗 #1234 pending"),
         "{line}"
     );
     repo.git(&["checkout", "-q", "--detach", "HEAD"]);
@@ -273,10 +274,11 @@ fn an_integration_branch_without_a_local_ref_says_n_a() {
 
 /// AC-14 and revision 2 of SPEC-20261122-statusline-where: a lane that is ahead of the
 /// integration branch and behind it at once shows no distance (`🧭`, `↑`, `↓`, as the integration
-/// branch has no upstream here), counts its changed files behind the checked-out branch — a file
-/// staged and changed again once — and keeps the repository counts and the request.
+/// branch has no upstream here), and its changed files — a file staged and changed again once —
+/// ride the integration item (C-727: the main checkout grows no checked-out item). The
+/// repository counts and the request stay.
 #[test]
-fn the_lane_shows_its_changed_files_and_no_distance_to_the_integration_branch() {
+fn the_main_checkout_carries_its_changed_files_on_the_integration_item() {
     let repo = Repo::new();
     repo.git(&["checkout", "-q", "-b", LANE, INTEGRATION]);
     repo.git(&["checkout", "-q", INTEGRATION]);
@@ -290,8 +292,8 @@ fn the_lane_shows_its_changed_files_and_no_distance_to_the_integration_branch() 
     std::fs::write(repo.project.join("untracked.txt"), "u\n").unwrap();
     let tip = repo.tip();
     let line = repo.first_line(true, None);
-    assert_eq!(line, lane_line(&tip, &format!("{LANE} +2")), "{line}");
-    for mark in ["🧭", "↑", "↓"] {
+    assert_eq!(line, lane_line(&tip, " +2"), "{line}");
+    for mark in ["🧭", "↑", "↓", "🌳"] {
         assert!(!line.contains(mark), "{mark} in {line}");
     }
     assert!(line.contains("⬇️ 1 🔀 0"), "the repository counts: {line}");

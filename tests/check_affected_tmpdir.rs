@@ -292,6 +292,14 @@ fn a_caller_tmpdir_that_breaks_a_condition_is_not_the_root() {
         ("inside a git repository", repo_elsewhere),
         ("a session id shape", shaped),
     ] {
+        // A PASS of the same inputs writes a reuse record (REQ-3), and the next leg of the
+        // same tree would cite it and run no test step — no TMPDIR to inspect. Every leg
+        // clears the records first, the way the exit-code fixtures do.
+        match fs::remove_dir_all(fx.root().join("target").join("check-affected-reuse")) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("cannot clear the reuse records: {e}"),
+        }
         let run = affected(&fx, &caller, "0");
         assert_eq!(run.answer["result"], "PASS", "{what}: {}", run.answer);
         let seen = run.test_tmpdir();

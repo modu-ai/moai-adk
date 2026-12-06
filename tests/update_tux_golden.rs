@@ -893,14 +893,21 @@ fn routing_line(p: &Value, lang: Lang) -> (String, String) {
 /// profile row folds into the one conflict row and no note is shown.
 #[test]
 fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
-    for (lang, up_to_date, note, conflict) in [
+    for (lang, up_to_date, note, conflict, hint) in [
         (
             Lang::En,
             "up to date",
             "(this folder is read through a link)",
             "conflict",
+            "to resolve, compare yours with the new file and keep one",
         ),
-        (Lang::Ko, "최신", "(이 프로필은 링크로 읽어요)", "충돌"),
+        (
+            Lang::Ko,
+            "최신",
+            "(이 프로필은 링크로 읽어요)",
+            "충돌",
+            "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요",
+        ),
     ] {
         let (alone, alone_mark) = routing_line(&routing_preview("unchanged", false), lang);
         let (line, mark) = routing_line(&routing_preview("unchanged", true), lang);
@@ -914,17 +921,21 @@ fn a_linked_profile_routing_row_is_the_default_entry_with_a_note() {
             "{lang:?}: the mark stays Ok: {line} / {alone}"
         );
 
+        // SPEC-20261202-update-install-inspect-output: a conflict part is one per real file and
+        // names the file's home-folded path and the way out; the linked row adds no part of its
+        // own when its default row is not Ok.
         let (alone, alone_mark) = routing_line(&routing_preview("conflict", false), lang);
         let (line, mark) = routing_line(&routing_preview("conflict", true), lang);
         assert!(!line.contains(note), "{lang:?}: {line}");
         assert!(
-            line.contains(&format!("moai.md {conflict}")),
+            line.contains(&format!("~/.claude/rules/moai.md {conflict}: {hint}")),
             "{lang:?}: {line}"
         );
         assert_eq!(mark, alone_mark, "{lang:?}: {line} / {alone}");
         // SPEC-20261203-update-screen-cleanup D-2: a default file in conflict is named on one
         // row; the linked profile folds into it instead of repeating the conflict per profile.
         assert_eq!(line.matches("moai.md").count(), 1, "{lang:?}: {line}");
+        assert!(!line.contains("/home/u"), "{lang:?}: {line}");
     }
 }
 
@@ -950,7 +961,12 @@ fn a_not_linked_profile_row_shows_its_reason_as_a_warning() {
     ] {
         let (_, warn_mark) = routing_line(&routing_preview("conflict", false), lang);
         for (detail, shown) in [
-            (serde_json::json!(reason), reason),
+            // The detail's JSON value keeps the raw paths; the screen shows them folded
+            // (SPEC-20261202-update-install-inspect-output REQ-4).
+            (
+                serde_json::json!(reason),
+                "moai keeps the one copy in ~/.claude; it writes none here. link ~/.orca/rules to ~/.claude/rules",
+            ),
             (serde_json::Value::Null, plain),
             (serde_json::json!(""), plain),
         ] {
@@ -965,7 +981,14 @@ fn a_not_linked_profile_row_shows_its_reason_as_a_warning() {
                 "{lang:?}: {line}"
             );
             assert!(!line.contains(skipped), "{lang:?}: {line}");
-            assert_eq!(mark, warn_mark, "{lang:?}: the row is a warning: {line}");
+            // The mark symbol is the first token of the prefix; since
+            // SPEC-20261202-update-install-inspect-output a conflict part starts with its word
+            // and folded path, so the conflict line's prefix is no longer the bare mark.
+            assert_eq!(
+                mark.trim_start().split(' ').next(),
+                warn_mark.trim_start().split(' ').next(),
+                "{lang:?}: the row is a warning: {line}"
+            );
         }
     }
 }

@@ -172,6 +172,10 @@ pub struct Status {
     /// local ref `refs/heads/<integration>` names; empty when no integration branch is known or
     /// its ref cannot be read.
     pub integration_tip: String,
+    /// C-727: the checkout is a linked worktree — its `.git` is a file naming a worktree git
+    /// dir — so the `🌳` item names the checked-out branch; in the main checkout the branch
+    /// item is the `🅱️` integration item alone.
+    pub worktree_linked: bool,
 }
 
 /// The `pr` fields the status line shows.
@@ -297,6 +301,7 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
         status.git = Some(read.git);
         status.integration = read.integration;
         status.integration_tip = read.integration_tip;
+        status.worktree_linked = read.linked;
     }
     let Some(input) = input else {
         return status;
@@ -862,9 +867,22 @@ fn applied_state(ctx: &Context) -> Option<PathBuf> {
     let root = nearest_root(ctx, |dir| {
         dir.join(crate::state_root::MOAI_DIR).exists() || crate::state_root::path(dir, "").exists()
     })?;
+    // A linked worktree carries the tracked snapshot of an older manifest scheme, not state
+    // (note 12998): the project's record lives in the primary checkout's state folder, so the
+    // worktree's display follows it when the primary holds a generation manifest. The primary
+    // itself resolves to its own folder, so nothing changes there.
+    if let Some(primary) = main_checkout_of(&root) {
+        let primary_state = crate::state_root::path(&primary, "");
+        if primary != root
+            && std::fs::symlink_metadata(primary_state.join("manifests/generation.json")).is_ok()
+        {
+            return Some(primary_state);
+        }
+    }
     let state = crate::state_root::path(&root, "");
-    let manifest = state.join("manifests/generation.json");
-    std::fs::symlink_metadata(manifest).is_ok().then_some(state)
+    std::fs::symlink_metadata(state.join("manifests/generation.json"))
+        .is_ok()
+        .then_some(state)
 }
 
 /// The nearest `system.yaml` above the cwd, below HOME only (see `project_config_dirs`).
@@ -1159,6 +1177,11 @@ struct Counts {
     modified: i64,
     untracked: i64,
     changed: i64,
+    /// The upstream of the integration branch was found, so `ahead` and `behind` are a real
+    /// count (zero included, C-727); `false` when no upstream is known and no distance can be
+    /// told.
+    #[serde(default)]
+    distance_known: bool,
 }
 
 /// What the cache file holds (REQ-5): the key (the canonical git directory that holds the `HEAD`
@@ -1180,11 +1203,13 @@ struct CacheRecord {
 }
 
 /// What a render reads about git: the facts of the status line, the integration branch and the
-/// first seven characters of the commit its local ref names (empty when the ref cannot be read).
+/// first seven characters of the commit its local ref names (empty when the ref cannot be read),
+/// and whether the checkout is a linked worktree.
 struct GitRead {
     git: GitStatus,
     integration: Option<String>,
     integration_tip: String,
+    linked: bool,
 }
 
 /// Where the git directory of a checkout and the common directory of its repository are.
@@ -1193,6 +1218,9 @@ struct GitDirs {
     git_dir: PathBuf,
     /// The folder holding `refs/` and `packed-refs`.
     common: PathBuf,
+    /// The checkout is a linked worktree: its `.git` is a file naming a worktree git dir,
+    /// not the repository folder itself (C-727).
+    linked: bool,
 }
 
 /// The git directories above the canonical `dir`, found on disk without a process.
@@ -1202,6 +1230,7 @@ fn git_dirs(dir: &Path) -> Option<GitDirs> {
         return Some(GitDirs {
             git_dir: dot_git.clone(),
             common: dot_git,
+            linked: false,
         });
     }
     let text = read_small(&dot_git, SMALL_FILE_CAP)?;
@@ -1217,7 +1246,11 @@ fn git_dirs(dir: &Path) -> Option<GitDirs> {
             || git_dir.clone(),
             |c| if c.is_absolute() { c } else { git_dir.join(c) },
         );
-    Some(GitDirs { git_dir, common })
+    Some(GitDirs {
+        git_dir,
+        common,
+        linked: true,
+    })
 }
 
 /// A small regular file as text: a link, a pipe, a folder, a file over `cap` bytes or text that
@@ -1307,6 +1340,7 @@ fn read_git(
                 git,
                 integration,
                 integration_tip,
+                linked: dirs.linked,
             });
         }
     };
@@ -1339,10 +1373,12 @@ fn read_git(
     git.modified = counts.modified;
     git.untracked = counts.untracked;
     git.changed = counts.changed;
+    git.distance_known = counts.distance_known;
     Some(GitRead {
         git,
         integration,
         integration_tip,
+        linked: dirs.linked,
     })
 }
 
@@ -1396,17 +1432,28 @@ fn git_counts(
         modified: parsed.modified,
         untracked: parsed.untracked,
         changed: parsed.changed,
+        // The distance is a real count only once it was measured (C-727): a failed
+        // `git rev-list` stays unknown and never reads as an equal zero.
+        distance_known: false,
         ..Counts::default()
     };
-    // The same commit on both sides is zero ahead and zero behind: no process is needed.
-    if !upstream.is_empty() && upstream != commit {
+    if upstream.is_empty() {
+        // Nothing to measure against: the distance stays unknown.
+    } else if upstream == commit {
+        // The same commit on both sides is zero ahead and zero behind: no process is needed,
+        // and the zero is a real zero.
+        counts.distance_known = true;
+    } else {
         let range = distance_args(upstream, commit);
         let range: Vec<&str> = range.iter().map(String::as_str).collect();
         match run_git(dir, &range, ctx)
             .as_deref()
             .and_then(parse_distance)
         {
-            Some((behind, ahead)) => (counts.ahead, counts.behind) = (ahead, behind),
+            Some((behind, ahead)) => {
+                (counts.ahead, counts.behind) = (ahead, behind);
+                counts.distance_known = true;
+            }
             None => return counts,
         }
     }
@@ -2916,6 +2963,51 @@ mod tests {
         cmd.args(["init", "-q", "-b", "main"]).current_dir(dir);
         crate::identity::scrub_git_env(&mut cmd);
         assert!(cmd.status().unwrap().success());
+    }
+
+    /// The statusline mark of a linked worktree follows the primary checkout's record (note
+    /// 12998): the worktree carries the tracked snapshot of an older manifest scheme, not
+    /// state, so applied_state answers the primary's state folder when the primary holds a
+    /// generation manifest.
+    #[test]
+    fn applied_state_of_a_worktree_follows_the_primary_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let main = root.join("repo");
+        std::fs::create_dir_all(&main).unwrap();
+        git_init(&main);
+        std::fs::write(main.join("a.txt"), "a\n").unwrap();
+        let git = |args: &[&str], dir: &Path| {
+            let mut cmd = Command::new("git");
+            cmd.args(args).current_dir(dir);
+            crate::identity::scrub_git_env(&mut cmd);
+            assert!(cmd.status().unwrap().success(), "{args:?}");
+        };
+        git(&["add", "a.txt"], &main);
+        git(&["commit", "-q", "-m", "init"], &main);
+        let wt = root.join("wt");
+        git(
+            &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+            &main,
+        );
+        // The primary holds the kept record; the worktree carries the tracked snapshot of the
+        // older scheme.
+        let primary_state = crate::state_root::path(&main, "");
+        std::fs::create_dir_all(primary_state.join("manifests")).unwrap();
+        std::fs::write(
+            primary_state.join("manifests/generation.json"),
+            br#"{"generator_version": "2026.11.0-rc.1", "project_files_kept": true}"#,
+        )
+        .unwrap();
+        let wt_state = crate::state_root::path(&wt, "");
+        std::fs::create_dir_all(wt_state.join("manifests")).unwrap();
+        std::fs::write(
+            wt_state.join("manifests/generation.json"),
+            br#"{"generator_version": "2026.11.0-rc.1"}"#,
+        )
+        .unwrap();
+        let ctx = Context::for_test(&[], Some(&wt));
+        assert_eq!(applied_state(&ctx), Some(primary_state));
     }
 
     #[test]
@@ -5038,6 +5130,30 @@ mod where_tests {
             distance_args("1111", "2222"),
             ["rev-list", "--left-right", "--count", "1111...2222", "--"]
         );
+    }
+
+    /// C-727 fail-closed: a distance that could not be measured (the render deadline spent, so
+    /// no git runs) is unknown — never an equal zero the `↑0 ↓0` marks would name.
+    #[test]
+    fn a_distance_that_could_not_be_measured_stays_unknown() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut late = Context::for_test(&[], None);
+        late.deadline = Some(Instant::now() - Duration::from_millis(1));
+        let counts = git_counts(
+            dir.path(),
+            &late,
+            &CacheKey {
+                folder: "probe",
+                state: "s",
+            },
+            "ref: refs/heads/main\n",
+            "1111",
+            "2222",
+            None,
+        );
+        assert!(!counts.distance_known);
+        assert_eq!(counts.ahead, 0);
+        assert_eq!(counts.behind, 0);
     }
 
     /// The upstream of a branch as its config text names it, with git's rules for letter case,

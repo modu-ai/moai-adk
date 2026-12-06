@@ -701,8 +701,8 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
         "tests/path_root_direct_sites.rs",
-        &[".moai-cli/project.yaml", ".moai/project.yaml"],
-        "opens the state files of the temporary project its migration tests build",
+        &[".moai-cli/project.yaml", ".moai/project.yaml", "skills/moai"],
+        "opens the state files of the temporary project its migration tests build, and writes the skills/moai package into the temporary home of its update world; the checked-in package is never opened",
     ),
     (
         "tests/launcher_auto_init.rs",
@@ -760,6 +760,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "CODE_OF_CONDUCT.md",
             "CONTRIBUTING.md",
             "Cargo.toml",
+            "HEADVER",
             "LICENSE",
             "README.ko.md",
             "README.md",
@@ -768,7 +769,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "src/lib.rs",
             "src/main.rs",
         ],
-        "the ported oss-docs hygiene checks: the tracked public files are the subject of the scan itself, and src/main.rs, src/lib.rs and Cargo.toml are read to state the `--version` line the documents must quote",
+        "the ported oss-docs hygiene checks: the tracked public files are the subject of the scan itself, and src/main.rs, src/lib.rs, Cargo.toml and HEADVER are read to state the `--version` line the documents must quote",
     ),
     (
         "tests/freshness_fixture.rs",

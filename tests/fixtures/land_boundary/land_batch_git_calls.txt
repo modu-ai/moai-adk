@@ -5,6 +5,8 @@
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","--is-ancestor","<id1>","<id2>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","<id2>","<id1>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","diff","--name-only","--no-renames","-z","<id3>","<id1>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","<id2>","<id1>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","diff","--name-only","--no-renames","-z","<id3>","<id1>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-parse","--verify","--quiet","refs/heads/integ^{commit}"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-parse","--verify","--quiet","<id4>^{commit}"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","--is-ancestor","<id4>","<id2>"]

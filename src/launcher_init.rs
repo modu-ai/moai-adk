@@ -671,7 +671,8 @@ fn default_profile(folder: &str, _host: &str) -> Result<profile::Profile, String
         "decisions": [
             {"id": "auto-init-tools", "topic": "tools", "value": "unspecified", "source": "default", "scope": "project"},
             {"id": "auto-init-methods", "topic": "development_methods", "value": "unspecified", "source": "default", "scope": "project"},
-            {"id": "auto-init-hosts", "topic": "hosts", "value": host, "source": "default", "scope": "project"}
+            {"id": "auto-init-hosts", "topic": "hosts", "value": host, "source": "default", "scope": "project"},
+            {"id": "auto-init-purpose", "topic": "purpose", "value": "Created by moai on first launch; refine it in the project interview", "source": "default", "scope": "project"}
         ]
     });
     serde_json::from_value(value).map_err(|_| "default project profile is invalid".into())

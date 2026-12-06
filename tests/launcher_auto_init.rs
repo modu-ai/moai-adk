@@ -230,6 +230,36 @@ fn the_first_launch_outside_git_initializes_the_folder_on_every_host() {
     }
 }
 
+/// C-754 (G4): the first launch marks the placeholder purpose with a `source: default`
+/// decision, so the project interview (`internal/interview`, `workflows/project.md`) can tell
+/// the launcher's placeholder from an answer and asks the purpose question. The tip before the
+/// fix marked tools, development methods and hosts but not the purpose, so the placeholder
+/// sentence read as an answer and the first `/moai project` skipped its purpose question
+/// (`project.md` asks the purpose only when the profile has none).
+#[test]
+fn the_first_launch_marks_the_purpose_for_the_interview() {
+    for host in ["cc", "glm"] {
+        let f = fixture();
+        let plain = tempfile::tempdir().unwrap();
+        let out = run_in(&f, plain.path(), &[host, "--name", "lane-9"]);
+        json(&out);
+        let p = profile(plain.path());
+        let marker = p["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["topic"] == "purpose")
+            .unwrap_or_else(|| panic!("no purpose decision on the first-launch profile: {p}"));
+        assert_eq!(marker["id"], "auto-init-purpose", "{host}: {marker}");
+        assert_eq!(marker["source"], "default", "{host}: {marker}");
+        assert_eq!(
+            marker["value"], "Created by moai on first launch; refine it in the project interview",
+            "{host}: {marker}"
+        );
+        assert_eq!(marker["scope"], "project", "{host}: {marker}");
+    }
+}
+
 #[test]
 fn named_and_unnamed_launches_initialize_too() {
     for args in [&["cc", "--name", "lane-2"][..], &["cc"][..]] {

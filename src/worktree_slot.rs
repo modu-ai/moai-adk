@@ -152,7 +152,7 @@ pub(crate) fn linked(primary: &Path) -> Result<Vec<WorktreeEntry>> {
 
 /// The free share of the disk that holds `path`, in whole percent, from `df -P -k`. A `df`
 /// that fails or prints no block counts refuses.
-fn free_percent(path: &Path) -> Result<u64> {
+pub(crate) fn free_percent(path: &Path) -> Result<u64> {
     let out = Command::new("df")
         .args(["-P", "-k"])
         .arg(path)

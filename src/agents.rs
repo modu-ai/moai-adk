@@ -215,6 +215,11 @@ struct Manifest {
     /// so such a manifest keeps its bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation_request: Option<Value>,
+    /// The user chose keep-project-files for the held generation step (C-801, user decision
+    /// note 12989): the project agent and skill files stay as they are, the record follows the
+    /// running build, and no build asks again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_files_kept: Option<bool>,
     activation_status: String,
 }
 
@@ -1910,6 +1915,11 @@ pub fn project_apply_is_older(state_dir: &Path) -> bool {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|m| {
+            if m["project_files_kept"] == serde_json::json!(true) {
+                // The user kept the project files (note 12989): the record follows the running
+                // build and the mark waits for a managed file that really changes.
+                return Some(false);
+            }
             let recorded = m["generator_version"].as_str()?;
             Some(crate::headver::is_newer(crate::BUILD_VERSION, recorded))
         })
@@ -1986,6 +1996,7 @@ fn compose_manifest(
         owned_files: owned,
         created_once: created,
         generation_request,
+        project_files_kept: None,
         activation_status: "pending-validation".into(),
     }
 }
@@ -3074,6 +3085,28 @@ mod tests {
         assert!(!project_apply_is_older(state.path()));
     }
 
+    /// The kept marker (note 12989) ends the mark: a manifest that records the keep choice
+    /// never reads as older, whatever its recorded build — the record follows the running
+    /// build and the mark waits for a managed file that really changes.
+    #[test]
+    fn project_apply_is_older_ignores_a_kept_manifest() {
+        let state = tempfile::TempDir::new().unwrap();
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let manifest = |kept: bool, version: &str| {
+            let bytes = serde_json::to_vec_pretty(&json!({
+                "generator_version": version, "project_files_kept": kept,
+            }))
+            .unwrap();
+            fs::write(state.path().join("manifests/generation.json"), &bytes).unwrap();
+        };
+        manifest(true, "2026.11.0-rc.1");
+        assert!(!project_apply_is_older(state.path()));
+        manifest(true, crate::BUILD_VERSION);
+        assert!(!project_apply_is_older(state.path()));
+        manifest(false, "2026.11.0-rc.1");
+        assert!(project_apply_is_older(state.path()));
+    }
+
     /// C-69: the managed section names the versioning scheme when the profile records one,
     /// in the section's language; a profile without the key renders byte for byte as before,
     /// and a custom text cannot open or close a managed block.
@@ -3571,6 +3604,7 @@ mod tests {
             canonical_sha256: None,
             projections: Vec::new(),
             generation_request: None,
+            project_files_kept: None,
             owned_files: owned
                 .iter()
                 .map(|(path, section)| OwnedFile {

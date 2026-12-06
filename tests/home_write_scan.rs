@@ -213,7 +213,7 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 38] = [
+const RESOLVER_CALLS: [(&str, &str); 39] = [
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
     ("src/claim.rs", "journal_root_in"),
@@ -251,6 +251,7 @@ const RESOLVER_CALLS: [(&str, &str); 38] = [
     ("src/user_assets.rs", "journal_path"),
     ("src/user_assets.rs", "lock_path"),
     ("src/user_assets.rs", "manifest_path"),
+    ("src/worktree_gc.rs", "evidence_reports_dir"),
     ("src/worktree_gc.rs", "work_roots"),
 ];
 
@@ -5864,8 +5865,9 @@ const CALL_ROWS: &[Row] = &[
     // Its only write under HOME goes through `Journal::open`, which checks a journal switched
     // into a HOME before it makes anything.
     ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
+    ("src/worktree_gc.rs", "apply_settled", 1, Class::Entry, "cli: worktree-remove-apply, worktree-gc-apply and the landing cleanup"),
     ("src/worktree_gc.rs", "check_homes_touched", 1, Class::Entry, "cli: worktree-gc-apply"),
-    ("src/worktree_gc.rs", "plan_settled", 1, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
+    ("src/worktree_gc.rs", "plan_settled", 2, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
 ];
 
 /// The later resolver call table of the checked-in sources: the uses of a listed function that
@@ -5883,6 +5885,11 @@ const LATER_CALL_ROWS: &[Row] = &[
     // and `generation-apply`), `profile::apply_in_asking`, `ci_apply` and the apply of
     // `src/github_templates.rs`.
     ("src/apply.rs", "save", 1, Class::Under, "src/apply.rs::check_switched_receipts"),
+    // The auto-update child SPEC-20261204-auto-install-update added: the check child runs
+    // quietly from the scheduler, `install` swaps the verified bytes into the versions folder.
+    ("src/auto_update.rs", "install", 1, Class::Under, "src/auto_update.rs::check"),
+    ("src/auto_update.rs", "installed_build", 1, Class::Read, "reads the bin link the launcher names; writes nothing"),
+    ("src/auto_update.rs", "off_by_setting", 1, Class::Read, "reads the auto-update setting; a key that is not a boolean counts as off; writes nothing"),
     ("src/branch_gc.rs", "reserved", 1, Class::Read, "reads the active reservations of the ledger opened read-only; writes nothing"),
     ("src/card/precheck.rs", "precheck", 1, Class::Read, "reads the ledger opened read-only and the git state; writes nothing"),
     ("src/claim.rs", "acquire_cli", 1, Class::Under, "src/claim.rs::open"),
@@ -6224,6 +6231,7 @@ const ROWS: &[Row] = &[
     ("src/user_assets.rs", "manifest_path", 1, Class::Resolver, "returns the bundle record path"),
     ("src/user_assets.rs", "remove", 0, Class::Entry, "cli: bundle remove"),
     ("src/worktree_gc.rs", "check_homes_touched", 0, Class::Entry, "cli: worktree-gc-apply"),
+    ("src/worktree_gc.rs", "evidence_reports_dir", 1, Class::Resolver, "resolves the reports folder the evidence moves land in; reads only"),
     ("src/worktree_gc.rs", "work_roots", 1, Class::Resolver, "returns the folders worktrees are looked for in"),
     ("src/worktree_move.rs", "check_home_touched", 0, Class::Entry, "cli: worktree-move-apply"),
     ("src/worktree_move.rs", "plan", 1, Class::Read, "worktree move preview; writes nothing"),

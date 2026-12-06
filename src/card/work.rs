@@ -19,6 +19,7 @@ use super::command::{actor, open_for_write, ABSENT_HINT};
 use super::dispatch::{checked_scope, reservation_json, DEFAULT_LEASE_SECS};
 use super::input::{self, CardRef};
 use super::landed;
+use super::note_terms;
 use super::spec_link;
 use super::stale;
 use super::take_scope;
@@ -361,6 +362,11 @@ pub fn note_at(
             input::secret_refusal(&at)
         ));
     }
+    // The Korean coinage screen (SPEC-20261204-plain-terms-source REQ-3): the user's word list
+    // replaced these words; a note is kept for good, so the refusal names the replacement.
+    if let Some(why) = note_terms::refusal(text) {
+        return Err(format!("card note refused: {why}"));
+    }
     // C-68 AC-3: the one-line fields pass the same screen as the body.
     if let Some(r) = req.reference {
         let at = input::secret_positions(r);
@@ -461,15 +467,24 @@ pub fn criterion(
 ) -> Result<Value> {
     let card_id = card_id("criterion", reference)?;
     // C-68 AC-3: the one-line fields pass the same screen as the note body.
-    let (what, at) = match &change {
-        CriterionChange::Met { evidence } => ("the evidence", input::secret_positions(evidence)),
-        CriterionChange::Withdrawn { reason } => ("the reason", input::secret_positions(reason)),
+    let (what, at, text) = match &change {
+        CriterionChange::Met { evidence } => {
+            ("the evidence", input::secret_positions(evidence), *evidence)
+        }
+        CriterionChange::Withdrawn { reason } => {
+            ("the reason", input::secret_positions(reason), *reason)
+        }
     };
     if !at.is_empty() {
         return Err(format!(
             "card criterion refused: {what} has {}",
             input::secret_refusal(&at)
         ));
+    }
+    // The Korean coinage screen (SPEC-20261204-plain-terms-source REQ-3): the criterion text is
+    // the card's evidence for good, so the refusal names the replacement word.
+    if let Some(why) = note_terms::refusal(text) {
+        return Err(format!("card criterion refused: {what}: {why}"));
     }
     let (id, mut ledger) = open_for_write(project, home)?;
     let c = workflow::set_criterion(&mut ledger, card_id, holder, generation, seq, change)

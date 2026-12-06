@@ -79,6 +79,31 @@ fn put_on(project: &Path, parent: &str, path: &str, content: &str, message: &str
     )
 }
 
+/// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
+/// that has the branch checked out); no ref moves.
+fn take_off(project: &Path, parent: &str, path: &str, message: &str) -> String {
+    let index = project.join(".git/put-on-index");
+    let with_index = |args: &[&str]| -> String {
+        let out = common::git::command()
+            .arg("-C")
+            .arg(project)
+            .args(args)
+            .env("GIT_INDEX_FILE", &index)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    with_index(&["read-tree", parent]);
+    with_index(&["update-index", "--force-remove", path]);
+    let tree = with_index(&["write-tree"]);
+    fs::remove_file(&index).unwrap();
+    git(
+        project,
+        &["commit-tree", &tree, "-p", parent, "-m", message],
+    )
+}
+
 fn git_executable() -> PathBuf {
     let path = std::env::var_os("PATH").expect("PATH");
     std::env::split_paths(&path)
@@ -901,7 +926,7 @@ fn a_join_commit_names_the_spec_and_no_card_number() {
 }
 
 /// The drop reason of a card with no SPEC that a batch does not take.
-const NO_SPEC: &str = "no_spec: the card names no SPEC, so its join commit cannot name one";
+const FLOOR_JOIN: &str = "a SPEC approval is needed for its join";
 
 /// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1, REQ-3): heads of tier 0 and tier 1 whose
 /// cards name no SPEC land with a SPEC head after one wide check, and their join commits are named
@@ -954,8 +979,9 @@ fn specless_tier_zero_and_one_heads_join_a_batch_and_name_their_head() {
 }
 
 /// Runs a batch of a SPEC head, the SPEC-less `card` with `head` and another SPEC head, and
-/// asserts that only the SPEC-less one is dropped, as `no_spec`, while the other two land.
-fn assert_specless_head_is_dropped(w: &World, card: &str, head: &str) {
+/// asserts that only the SPEC-less one is dropped, with a reason that names every part in
+/// `reason_parts`, while the other two land.
+fn assert_specless_head_is_dropped(w: &World, card: &str, head: &str, reason_parts: &[&str]) {
     let first = w.review_card("apps/first/");
     let last = w.review_card("apps/last/");
     let h_first = w.lane("notes/first.md", "ok\n");
@@ -967,11 +993,14 @@ fn assert_specless_head_is_dropped(w: &World, card: &str, head: &str) {
         &[(&first, &h_first), (card, head), (&last, &h_last)],
         &check,
     ));
-    assert_eq!(
-        r["dropped"],
-        json!([{"card": card, "head": head, "reason": NO_SPEC}]),
-        "{r}"
-    );
+    assert_eq!(r["dropped"].as_array().map(Vec::len), Some(1), "{r}");
+    let dropped = &r["dropped"][0];
+    assert_eq!(dropped["card"], json!(card), "{r}");
+    assert_eq!(dropped["head"], json!(head), "{r}");
+    let reason = dropped["reason"].as_str().unwrap_or_default();
+    for part in reason_parts {
+        assert!(reason.contains(part), "{part:?} lacks in {reason}");
+    }
     assert_eq!(
         names(&r["landed"]),
         vec![first.clone(), last.clone()],
@@ -991,7 +1020,16 @@ fn specless_head_that_changes_a_floor_path_is_dropped() {
     let card = w.review_card_linked("apps/floor/", None);
     let head = w.lane("src/gate_fixture.rs", "ok\n");
     w.pass(&card, &head);
-    assert_specless_head_is_dropped(&w, &card, &head);
+    assert_specless_head_is_dropped(
+        &w,
+        &card,
+        &head,
+        &[
+            "the head changes tier 2 floor paths",
+            "src/gate_fixture.rs",
+            FLOOR_JOIN,
+        ],
+    );
 }
 
 /// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2, D-3): one verdict record that states
@@ -1004,7 +1042,15 @@ fn specless_head_of_a_card_a_verdict_judged_tier_two_is_dropped() {
     let head = w.lane("notes/judged.md", "ok\n");
     w.verdict_row(&card, &w.verdict(&older, "fail", 2));
     w.pass(&card, &head);
-    assert_specless_head_is_dropped(&w, &card, &head);
+    assert_specless_head_is_dropped(
+        &w,
+        &card,
+        &head,
+        &[
+            "a verdict of the card states tier 2",
+            "a SPEC-approved head",
+        ],
+    );
 }
 
 /// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a `card.verdict` row that does not read
@@ -1016,7 +1062,12 @@ fn specless_head_of_a_card_with_an_unreadable_verdict_row_is_dropped() {
     let head = w.lane("notes/unread.md", "ok\n");
     w.verdict_row(&card, &json!({"verdict": "pass"}));
     w.pass(&card, &head);
-    assert_specless_head_is_dropped(&w, &card, &head);
+    assert_specless_head_is_dropped(
+        &w,
+        &card,
+        &head,
+        &["a verdict record of the card cannot be read"],
+    );
 }
 
 /// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): a head whose changed paths cannot be
@@ -1027,7 +1078,12 @@ fn specless_head_whose_floor_cannot_be_read_is_dropped() {
     let card = w.review_card_linked("apps/gone/", None);
     let head = "0123456789abcdef0123456789abcdef01234567";
     w.pass(&card, head);
-    assert_specless_head_is_dropped(&w, &card, head);
+    assert_specless_head_is_dropped(
+        &w,
+        &card,
+        head,
+        &["the changed paths of the head cannot be read"],
+    );
 }
 
 /// SPEC-20261129-batch-lands-specless-heads AC-2 (REQ-2): the paths a SPEC-less head changed cannot
@@ -1057,14 +1113,16 @@ fn specless_head_the_tip_already_holds_is_dropped() {
         &[(&plain, &h_plain), (&floor, &h_floor), (&named, &h_named)],
         &check,
     ));
-    assert_eq!(
-        r["dropped"],
-        json!([
-            {"card": &plain, "head": &h_plain, "reason": NO_SPEC},
-            {"card": &floor, "head": &h_floor, "reason": NO_SPEC},
-        ]),
-        "{r}"
-    );
+    assert_eq!(r["dropped"].as_array().map(Vec::len), Some(2), "{r}");
+    for row in r["dropped"].as_array().expect("two drops") {
+        assert_eq!(
+            row["reason"].as_str().unwrap_or_default(),
+            "no_spec: the integration tip already holds the head, so there is no change to judge",
+            "{row}"
+        );
+    }
+    assert_eq!(&r["dropped"][0]["card"], &json!(&plain), "{r}");
+    assert_eq!(&r["dropped"][1]["card"], &json!(&floor), "{r}");
     assert_eq!(names(&r["landed"]), vec![named.clone()], "{r}");
     assert!(r["stopped"].is_null(), "{r}");
     assert_ne!(w.state(&plain), "done");
@@ -1145,9 +1203,13 @@ fn specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped() {
             }
             pairs.push((other.as_str(), h_other.as_str()));
             let r = result(&w.batch(&pairs, &check));
-            let dropped = json!([{"card": &b, "head": &h_b, "reason": NO_SPEC}]);
+            let reason = r["dropped"][0]["reason"].as_str().unwrap_or_default();
+            let dropped_ok = r["dropped"].as_array().map(Vec::len) == Some(1)
+                && r["dropped"][0]["card"] == json!(&b)
+                && reason.contains("changes tier 2 floor paths")
+                && reason.contains(FLOOR_JOIN);
             let files = git(&w.project, &["ls-tree", "-r", "--name-only", &w.integ()]);
-            if r["dropped"] != dropped {
+            if !dropped_ok {
                 problems.push(format!("{label}: dropped {}", r["dropped"]));
             }
             if !files.lines().any(|f| f == "src/gate_fixture.rs") {
@@ -1243,7 +1305,12 @@ fn specless_head_with_an_edited_merge_is_dropped() {
     let added = commit_tree_of(&w, &with_floor, &[&x, &y], "merge and add");
     let head = commit_tree_of(&w, &both, &[&added, &y], "merge and take back");
     w.pass(&card, &head);
-    assert_specless_head_is_dropped(&w, &card, &head);
+    assert_specless_head_is_dropped(
+        &w,
+        &card,
+        &head,
+        &["changes tier 2 floor paths", FLOOR_JOIN],
+    );
 }
 
 /// SPEC-20261129-batch-lands-specless-heads REQ-4: a SPEC-less head with no verdict joins, and the
@@ -1569,8 +1636,11 @@ fn times_an_inherited_slot_records_no_slot_wait() {
 }
 
 /// SPEC-20261129-landing-check-times AC-4: a part the run did not reach is null, and every run of
-/// a split batch has its own record. A failing `fmt` never asks for the slot; a failing `clippy`
-/// holds it and stops before the test step.
+/// a split batch has its own record. A failing `fmt` asks for the slot before the cheap steps
+/// (REQ-7 of SPEC-20261125-check-affected-exit-code: a refused slot must start no cargo but the
+/// cheap fmt, so the ask comes first) and records the measured wait — a bare run takes a free
+/// slot at once (0) and a run under an outer heavy slot inherits that one, which is null. A
+/// failing `clippy` holds the slot through the failed step and stops before the test step.
 #[test]
 fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
     for (step, slot_held) in [("fmt", false), ("clippy", true)] {
@@ -1588,7 +1658,13 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
             if slot_held {
                 assert!(times["slot_wait_sec"].is_u64(), "{step} {i}: {times}");
             } else {
-                assert_eq!(times["slot_wait_sec"], Value::Null, "{step} {i}: {times}");
+                // The slot the run asked for is either inherited from an outer heavy slot
+                // (null) or taken at once by a bare run (0): both say the fmt step never
+                // waited for the slot, which is the part this record is about.
+                assert!(
+                    times["slot_wait_sec"].is_null() || times["slot_wait_sec"].is_u64(),
+                    "{step} {i}: {times}"
+                );
             }
             assert_eq!(times["test_step_sec"], Value::Null, "{step} {i}: {times}");
             records.insert(record_path(&r, i));
@@ -2089,4 +2165,35 @@ mod floor_bases {
             assert_eq!(file_on_integ(&w, FLOOR), "t", "names_t1={names_t1}");
         }
     }
+}
+
+/// C-741's defect, through the batch path: every head lands through `card land`, and the head
+/// here untracks `a.txt` while the project folder has the integration branch checked out. The
+/// follow must leave the file on disk instead of deleting it.
+#[test]
+fn batch_landing_of_an_untracking_head_keeps_the_files_on_disk() {
+    let w = World::new();
+    // The integration branch checked out in the project folder, the shape of the real primary.
+    git(&w.project, &["checkout", "-q", "integ"]);
+    // The batch wants two to four pairs: one head untracks a.txt, the other is an ordinary lane
+    // commit that adds a note.
+    let untrack = w.review_card("apps/0/");
+    let head_off = take_off(&w.project, &w.c0, "a.txt", &signed("the lane change", S_A));
+    w.pass(&untrack, &head_off);
+    let other = w.review_card("apps/1/");
+    let head_on = w.lane("notes/1.md", "ok\n");
+    w.pass(&other, &head_on);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[
+            (untrack.as_str(), head_off.as_str()),
+            (other.as_str(), head_on.as_str()),
+        ],
+        &check,
+    ));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let on_disk = fs::read(w.project.join("a.txt")).unwrap();
+    assert_eq!(on_disk, b"a\n", "the untracked file must stay on disk");
+    assert_eq!(w.state(&untrack), "done", "{r}");
+    assert_eq!(w.state(&other), "done", "{r}");
 }

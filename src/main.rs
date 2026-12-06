@@ -264,6 +264,10 @@ enum Command {
         /// Slot folder (default `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`).
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Take the slot from the short-run folder beside the main one (`<dir>-short`), so a
+        /// short run does not queue behind long ones (SPEC-20261205-heavy-slot-guards REQ-5).
+        #[arg(long)]
+        short: bool,
         /// Start nothing (exit 75) while the working folder's file system has less free space,
         /// in decimal GB; only a value above `limits.json`'s (default 50) takes effect.
         #[arg(long)]
@@ -3061,6 +3065,7 @@ pub(crate) fn main() -> ExitCode {
         max,
         name,
         dir,
+        short,
         min_free_gb,
         max_swap_pct,
         min_mem_free_pct,
@@ -3078,6 +3083,22 @@ pub(crate) fn main() -> ExitCode {
                 eprintln!("heavy-slot: {e}");
                 return ExitCode::from(moai_cli::heavy_slot::USAGE);
             }
+        };
+        // REQ-5 (SPEC-20261205-heavy-slot-guards): a short run takes its slot from the folder
+        // beside the main one, so it never queues behind the long runs there; the limits file
+        // stays the main folder's. A long run never reaches the short folder — it is the
+        // `--short` caller only.
+        let slot_dir = if *short {
+            let mut name_part = dir
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
+            name_part.push("-short");
+            let mut short_dir = dir.to_path_buf();
+            short_dir.set_file_name(name_part);
+            short_dir
+        } else {
+            dir.clone()
         };
         // #2930 R-2: the machine's limits file beside the slots; a flag only tightens it.
         let file = match moai_cli::heavy_slot::read_limits_file(&dir) {
@@ -3117,7 +3138,7 @@ pub(crate) fn main() -> ExitCode {
             eprintln!("{note}");
         }
         return ExitCode::from(moai_cli::heavy_slot::acquire(
-            &dir, max, name, command, limits,
+            &slot_dir, max, name, command, limits,
         ));
     }
     // A host hook blocks a tool call only on exit 2 (Claude Code and Codex hooks docs); the
