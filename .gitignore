@@ -247,7 +247,6 @@ node_modules/
 # the earlier rule was the user decision 2026-11-13, Issue #2667).
 # ===========================================
 /.claude/*
-!/.claude/settings.json
 # SPECs are shared project files and stay in git (user decision 2026-11-17, SDD always;
 # SPEC-20261117-sdd-foundation). git cannot re-include a child of an excluded folder, so the
 # folder's contents are excluded instead of the folder itself, and `specs/` is re-included.
@@ -267,10 +266,10 @@ node_modules/
 /.moai/specs/**/*.key
 /.moai/specs/**/id_rsa*
 /.moai/specs/**/secrets.*
-# Rust build output of the root package (isolated builds use CARGO_TARGET_DIR)
+# Rust build output of the root package (each worktree builds in its own target/)
 /target/
-# Lane worktrees for every host (user decision 2026-11-08): inside the primary checkout so the Go hook allows
-# edits, outside .claude/; a nested worktree holds a .git file, so git lists it as untracked unless ignored here
+# Earlier lane worktrees (user decision 2026-11-08) inside the primary checkout; new ones are made under
+# .claude/worktrees/, ignored above. A nested worktree holds a .git file, so git lists it as untracked unless ignored
 /.moai-cli/worktrees/
 # Apply receipts and their before-bytes stay local (#2590, docs/rust-product-path.md "Per-file receipts
 # and recovery"); the profile baseline .moai-cli/manifests/profile-baseline.json is tracked with project.yaml
@@ -294,8 +293,6 @@ node_modules/
 /.moai-cli/check-flaky.jsonl
 # Go-generation MoAI state at any depth (user instruction 2026-11-08; the root entries above cover the primary).
 # The `.moai/` line matches below the root only (`*/**/`), so it does not undo `!/.moai/specs/` above.
-.claude/*
-!.claude/settings.json
 */**/.moai/
 !.moai/project.yaml
 
@@ -310,7 +307,6 @@ node_modules/
 /.claudeignore
 /.git_hooks/
 /.gitlab/
-/.worktreeinclude
 *.tip-merged
 # One-off research inventories under the manifests folder stay local (D-1); the four keeper
 # manifests (legacy-asset-map.json, generation.json, github-forms.sha256, profile-baseline.json)

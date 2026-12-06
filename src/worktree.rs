@@ -688,6 +688,12 @@ pub fn apply(
                 .starts_with(resolve_existing(&primary.join(".claude").join("worktrees")))
         })
         .and_then(|primary| crate::home_workdir::ensure_place_ignored(&primary).err());
+    // SPEC-20261207-worktree-include-copy: the git-ignored files the primary's include list
+    // selects are copied into the new worktree; a list that cannot be used or a copy that fails
+    // is named in the answer and never undoes the creation.
+    let include = entries
+        .first()
+        .map(|e| crate::worktree_include::copy_selected(Path::new(&e.path), &target));
     let id = identity(&target)?;
     // WT-5: warn when the project's worktrees hold more than the warning line. The size
     // walk is bounded; a partial total is a lower bound and says so.
@@ -725,6 +731,9 @@ pub fn apply(
     }
     if let Some(err) = place_exclude_error {
         out["place_exclude_error"] = json!(err);
+    }
+    if let Some(include) = include {
+        out["include"] = include;
     }
     Ok(out)
 }

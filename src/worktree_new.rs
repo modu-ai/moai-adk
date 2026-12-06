@@ -181,6 +181,9 @@ pub fn make(
         return Err(format!("git worktree add failed: {why}; nothing was made"));
     }
     read_back(&primary, &target, branch, &sha)?;
+    // SPEC-20261207-worktree-include-copy: the git-ignored files the primary's include list
+    // selects; a list that cannot be used or a copy that fails is named, never a failure here.
+    let include = crate::worktree_include::copy_selected(&primary, &target);
     Ok(json!({
         "path": path_arg,
         "name": name,
@@ -190,6 +193,7 @@ pub fn make(
         "from": from,
         "primary": primary.to_string_lossy(),
         "warning": warning,
+        "include": include,
     }))
 }
 
