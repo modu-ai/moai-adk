@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261205-plain-state-dir
 title: "프로젝트 상태 폴더 상수를 .moai로: .moai-cli 사용 종료(사용자 결정)"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-05
 branch: spec/plain-state-dir-20261205
+approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13107(2026-12-06 10:24 KST): 사용자가 개정 3을 승인했어요(노트 13106의 바뀐 항목 1~6). 옮겨 적기는 사용자 결정 노트 13094에 따라 작성 레인이 같은 approval digest를 다시 확인한 뒤 했어요.", digest: "sha256:7e566d7a38970ae20063e11ee0ba76884b5a270446b1d923fb3ab61ec3a910c8"}
 ---
 
 # 프로젝트 상태 폴더 상수를 .moai로: .moai-cli 사용 종료(사용자 결정)
