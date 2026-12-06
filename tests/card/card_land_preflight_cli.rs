@@ -383,17 +383,20 @@ fn single_preview_a_card_already_done_with_the_head_does_not_say_would_land() {
 #[test]
 fn batch_preview_says_that_the_scans_were_assumed() {
     let w = World::new();
-    let card = w.review_card("apps/one/");
-    let head = w.lane("notes/one.md", "ok\n");
-    w.pass(&card, &head);
+    let c1 = w.review_card("apps/1/");
+    let c2 = w.review_card("apps/2/");
+    let h1 = w.lane("notes/1.md", "ok\n");
+    let h2 = w.lane("notes/2.md", "ok\n");
+    w.pass(&c1, &h1);
+    w.pass(&c2, &h2);
     let check = w.script("check.sh", CHECK);
     let r = result(&batch(
         &w,
-        &[(&card, &head)],
+        &[(&c1, &h1), (&c2, &h2)],
         &check,
         None,
         &["--preflight"],
     ));
-    assert_eq!(names(&r["would_land"]), vec![card.clone()], "{r}");
+    assert_eq!(names(&r["would_land"]), vec![c1.clone(), c2.clone()], "{r}");
     assert_eq!(r["scans_assumed"], json!(true), "{r}");
 }
