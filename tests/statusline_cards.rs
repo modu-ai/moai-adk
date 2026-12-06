@@ -4,7 +4,7 @@
 //! on a line of its own between the first line and the usage windows, behind the two versions
 //! (SPEC-20261123-statusline-order-bars): `🗿 4.2648.20 | 📋 25 → 👀 3 → ✅ 12 | 🙋 5`. The first
 //! line says who and where (SPEC-20261123-statusline-order-bars):
-//! `🧠 Opus | 📡 owner/repo, ⬇️ 46 🔀 0 | 🅱️ <integration>(🏷️ <tip>) | 🌳 <branch>`.
+//! `🧠 Opus | 📡 owner/repo, 📮 46 🔀 0 | 🅱️ <integration>(🏷️ <tip>) | 🌳 <branch>`.
 //!
 //! Every case runs the real binary through `TempHome` (a temporary HOME, nothing of the real
 //! environment but a PATH for git) against a ledger built in that HOME. The read is local and
@@ -211,7 +211,7 @@ impl Fixture {
 /// The first line of the fixture: the project names no integration branch and the checkout is
 /// the main one, so the line carries no where item (C-727: the `🌳` item is a linked worktree's
 /// alone and the `🅱️` item needs a known integration branch).
-const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ 46 🔀 0 | 🅱️ main +1";
+const WITHOUT_CARDS: &str = "🧠 Opus | 📡 modu-ai/moai-adk, 📮 46 🔀 0 | 🅱️ main +1";
 /// The flow line of the [`MIX`] ledger with the note of [`Fixture::with_mix`]: 3 submitted (2
 /// review, 1 by its note), 2 stale, 5 on hold, 20 draft, 25 ready, 12 done today, no card of
 /// mine (the session holds none). The drafts are not on the line, the 2 stale cards are drawn
@@ -284,7 +284,7 @@ fn the_flow_line_keeps_its_place_without_fresh_forge_counts() {
     // never a zero and never a hidden segment.
     assert_eq!(
         f.line1(),
-        "🧠 Opus | 📡 modu-ai/moai-adk, ⬇️ n/a 🔀 n/a | 🅱️ main +1",
+        "🧠 Opus | 📡 modu-ai/moai-adk, 📮 n/a 🔀 n/a | 🅱️ main +1",
         "without fresh forge counts the slots say unknown, with the comma kept"
     );
     assert_eq!(f.flow_line(), flow_mix());
@@ -597,13 +597,13 @@ fn write_the_golden_ledger_fixture() {
 /// distance to the integration branch although the lane is three commits ahead, and no `↑ ↓` as
 /// `next` has no upstream here.
 fn line_worktree(tip: &str) -> String {
-    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 statusline-flow +2 | 🔗 #12 pending")
+    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 7 🔀 3 | 🅱️ next(🏷️ {tip}) | 🌳 statusline-flow +2 | 🔗 #12 pending")
 }
 /// The first line of the main checkout on the integration branch: the `🅱️` item alone names
 /// `next` with its tip, two commits ahead of its upstream, and the changed file rides it (C-727:
 /// the main checkout grows no `🌳` item).
 fn line_main(tip: &str) -> String {
-    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, ⬇️ 7 🔀 3 | 🅱️ next(🏷️ {tip}) ↑2 +1 | 🔗 #12 pending")
+    format!("🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 7 🔀 3 | 🅱️ next(🏷️ {tip}) ↑2 +1 | 🔗 #12 pending")
 }
 /// The first line of a project without an integration branch: a main checkout shows no where
 /// item, and no count against its own upstream.
