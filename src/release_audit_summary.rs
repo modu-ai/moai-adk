@@ -780,14 +780,32 @@ pub struct Request<'a> {
 /// The summary of a range and what the command shows of it.
 pub struct Built {
     pub project_id: String,
+    /// The whole range, whatever the number of comments.
     pub summary: Summary,
-    /// The exact comment that would be posted, marker included.
-    pub comment: String,
+    /// The comments that would be posted, in order: one for a range that fits, 2 to 99 parts
+    /// otherwise (SPEC-20261126-release-summary-parts REQ-1, REQ-2).
+    pub comments: Vec<Planned>,
+    /// The set id of the parts; `None` for a single comment.
+    pub set: Option<String>,
     pub digest: String,
     /// One entry per `NONE` or `FAIL` line.
     pub missing: Vec<Value>,
     /// `PASS`, `ABS`, `NONE` and `FAIL` lines.
     pub counts: [usize; 4],
+    /// `PRE` lines (not part of `counts`: they do not make the summary incomplete).
+    pub pre: usize,
+}
+
+/// One comment the command would post.
+#[derive(Clone, Debug)]
+pub struct Planned {
+    /// The part fields; `None` for the single comment of a range.
+    pub part: Option<PartInfo>,
+    pub marker: String,
+    /// The text the connector is given (the marker is appended by [`summary_comment_body`]).
+    pub body: String,
+    /// The exact comment that would be posted, marker included.
+    pub text: String,
 }
 
 impl Built {
@@ -809,11 +827,36 @@ impl Built {
             },
             "complete": self.complete(),
             "missing": self.missing,
-            "marker": marker(&self.summary.head),
-            "text": self.comment,
-            "bytes": self.comment.len(),
             "plan_digest": self.digest,
         });
+        // `counts.pre` is there only when a `PRE` line is: the four older counts stay as they were.
+        if self.pre > 0 {
+            out["counts"]["pre"] = json!(self.pre);
+        }
+        // A single comment prints its text, marker and size; a split plan prints the parts and
+        // no top-level text, so that no part is read as the whole (SPEC Design).
+        match (self.comments.as_slice(), &self.set) {
+            ([one], None) => {
+                out["marker"] = json!(one.marker);
+                out["text"] = json!(one.text);
+                out["bytes"] = json!(one.text.len());
+            }
+            (many, set) => {
+                out["set"] = json!(set);
+                out["parts"] = Value::Array(
+                    many.iter()
+                        .map(|c| {
+                            json!({
+                                "part": c.part.as_ref().map(|p| p.index),
+                                "marker": c.marker,
+                                "bytes": c.text.len(),
+                                "text": c.text,
+                            })
+                        })
+                        .collect(),
+                );
+            }
+        }
         for (key, value) in extra.as_object().into_iter().flatten() {
             out[key] = value.clone();
         }
@@ -1271,20 +1314,209 @@ pub fn build(req: &Request) -> Result<Built> {
         sessions,
         lines,
     };
-    let comment = comment(&summary).map_err(|why| {
+    let (comments, set, digest) = plan_comments(&summary).map_err(|why| {
         format!(
             "the summary for {} landings cannot be posted: {why}",
             summary.lines.len()
         )
     })?;
+    let pre = pre_count(&summary.lines);
     Ok(Built {
         project_id,
-        digest: plan_digest(&comment),
-        comment,
+        digest,
+        comments,
+        set,
         summary,
         missing,
         counts,
+        pre,
     })
+}
+
+/// The comments of a range: the one comment it has always had while that fits the cap (REQ-1,
+/// the same bytes, marker and digest), else parts (REQ-2). The digest of a single comment is the
+/// digest of its bytes; the digest of a split plan is that of the JSON array of the comments'
+/// bytes, markers included, so what a person approved is what is posted.
+fn plan_comments(summary: &Summary) -> Result<(Vec<Planned>, Option<String>, String), String> {
+    if let Ok(text) = comment(summary) {
+        let digest = plan_digest(&text);
+        let one = Planned {
+            part: None,
+            marker: marker(&summary.head),
+            body: render(summary),
+            text,
+        };
+        return Ok((vec![one], None, digest));
+    }
+    let mut parts: Vec<(Summary, PartInfo)> = split(summary)?;
+    let set = set_id(&parts);
+    for (_, info) in &mut parts {
+        info.set = set.clone();
+    }
+    let mut comments = Vec::with_capacity(parts.len());
+    for (part, info) in &parts {
+        comments.push(Planned {
+            part: Some(info.clone()),
+            marker: part_marker(&part.head, &info.set, info.index, info.of),
+            body: render_part(part, info),
+            text: part_comment(part, info)?,
+        });
+    }
+    let texts: Vec<&str> = comments.iter().map(|c| c.text.as_str()).collect();
+    let digest = plan_digest(&serde_json::to_string(&texts).unwrap_or_default());
+    Ok((comments, Some(set), digest))
+}
+
+/// The lines of `lines` with the session table of one part: sessions are numbered again from
+/// `s1` in the order the part first uses them (the reviewer, then the excluded sessions), the
+/// order [`build`] numbers a single summary in.
+fn part_lines(whole: &Summary, lines: &[Line]) -> (Vec<String>, Vec<Line>) {
+    let mut table: Vec<String> = Vec::new();
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let kind = match &line.kind {
+            Kind::Pass(verdicts) => {
+                let mut renumbered = Vec::with_capacity(verdicts.len());
+                for v in verdicts {
+                    let reviewer = intern(&mut table, &whole.sessions[v.reviewer]);
+                    let mut excluded = Vec::with_capacity(v.excluded.len());
+                    for &i in &v.excluded {
+                        excluded.push(intern(&mut table, &whole.sessions[i]));
+                    }
+                    renumbered.push(Verdict {
+                        reviewer,
+                        excluded,
+                        ..v.clone()
+                    });
+                }
+                Kind::Pass(renumbered)
+            }
+            other => other.clone(),
+        };
+        out.push(Line {
+            sha: line.sha.clone(),
+            parent: line.parent.clone(),
+            kind,
+        });
+    }
+    (table, out)
+}
+
+/// Splits a range that does not fit one comment into parts (SPEC Design "Splitting"): each part
+/// takes the oldest lines that fit, a cut after line `i` is allowed only when no `ABS` line up to
+/// `i` points past `i`, and a part fits when its text, written as `part=99/99` with CRLF counted,
+/// is at most [`MAX_COMMENT_BYTES`]. The result is the same for the same input. A range with a
+/// block that cannot be cut and does not fit, or that needs more than [`MAX_PARTS`] parts, is
+/// refused (REQ-4). The set id of the returned infos is not filled in yet.
+fn split(whole: &Summary) -> Result<Vec<(Summary, PartInfo)>, String> {
+    let n = whole.lines.len();
+    // `reach[i]`: the furthest line an `ABS` line up to `i` points at (`i` itself when none does).
+    let mut reach: Vec<usize> = Vec::with_capacity(n);
+    let mut furthest = 0usize;
+    for (i, line) in whole.lines.iter().enumerate() {
+        furthest = furthest.max(i);
+        if let Kind::Abs { target } = &line.kind {
+            if let Some(at) = whole.lines[i + 1..]
+                .iter()
+                .position(|l| l.sha[..12] == *target)
+            {
+                furthest = furthest.max(i + 1 + at);
+            }
+        }
+        reach.push(furthest);
+    }
+    let allowed = |end: usize| end == n || reach[end - 1] < end;
+    let draft = |start: usize, end: usize| -> (Summary, PartInfo) {
+        let (sessions, lines) = part_lines(whole, &whole.lines[start..end]);
+        let from = if start == 0 {
+            whole.base.clone()
+        } else {
+            whole.lines[start - 1].sha.clone()
+        };
+        (
+            Summary {
+                head: whole.head.clone(),
+                base: whole.base.clone(),
+                sessions,
+                lines,
+            },
+            PartInfo {
+                index: MAX_PARTS,
+                of: MAX_PARTS,
+                set: "0".repeat(64),
+                from,
+                to: whole.lines[end - 1].sha.clone(),
+            },
+        )
+    };
+    let fits = |start: usize, end: usize| {
+        let (part, info) = draft(start, end);
+        part_comment(&part, &info).is_ok()
+    };
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    while start < n {
+        if !fits(start, start + 1) {
+            return Err(format!(
+                "no split keeps every part within the {MAX_COMMENT_BYTES} byte cap: landing {} \
+                 alone does not fit",
+                start + 1
+            ));
+        }
+        // The largest end that fits (the fit only gets worse as the part grows): double the
+        // stride until a part does not fit, then halve between the two.
+        let (mut low, mut high) = (start + 1, n);
+        let mut stride = 1;
+        while low < n {
+            let probe = (low + stride).min(n);
+            if fits(start, probe) {
+                low = probe;
+                stride *= 2;
+            } else {
+                high = probe - 1;
+                break;
+            }
+        }
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if fits(start, mid) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        let Some(end) = (start + 1..=low).rev().find(|&end| allowed(end)) else {
+            return Err(format!(
+                "no split keeps every part within the {MAX_COMMENT_BYTES} byte cap: the lines \
+                 from landing {} hold a block of absorbed commits that cannot be cut",
+                start + 1
+            ));
+        };
+        cuts.push((start, end));
+        if cuts.len() > MAX_PARTS {
+            return Err(format!(
+                "no split keeps the set within {MAX_PARTS} parts of at most {MAX_COMMENT_BYTES} \
+                 bytes"
+            ));
+        }
+        start = end;
+    }
+    if cuts.len() < 2 {
+        return Err(
+            "a range that does not fit one comment has no split into 2 or more parts".into(),
+        );
+    }
+    let of = cuts.len();
+    Ok(cuts
+        .iter()
+        .enumerate()
+        .map(|(i, &(start, end))| {
+            let (part, mut info) = draft(start, end);
+            info.index = i + 1;
+            info.of = of;
+            (part, info)
+        })
+        .collect())
 }
 
 /// The preview: the comment, its digest and the missing landings. Reads, sends nothing.
@@ -1332,11 +1564,20 @@ pub struct PostArgs<'a> {
 /// A summary that passed every check of `--post`: nothing has been sent yet.
 pub struct Approved {
     target: SummaryTarget,
-    body: String,
-    marker: String,
+    /// The comments in order: one for a single summary, the parts of a set otherwise.
+    posts: Vec<Post>,
+    set: Option<String>,
     digest: String,
     project_id: String,
     landings: usize,
+}
+
+/// One comment of an approved plan.
+struct Post {
+    /// The part number; `None` for the single comment of a range.
+    part: Option<usize>,
+    body: String,
+    marker: String,
 }
 
 /// Every refusal of `--post`, before anything is sent (REQ-9): a value that is missing, the plan
@@ -1382,37 +1623,104 @@ pub fn approve(req: &Request, post: &PostArgs) -> Result<Approved> {
             project,
             number: pr,
         },
-        body: render(&built.summary),
-        marker: marker(&built.summary.head),
+        posts: built
+            .comments
+            .iter()
+            .map(|c| Post {
+                part: c.part.as_ref().map(|p| p.index),
+                body: c.body.clone(),
+                marker: c.marker.clone(),
+            })
+            .collect(),
+        set: built.set.clone(),
         digest: built.digest,
         project_id: built.project_id,
         landings: built.summary.lines.len(),
     })
 }
 
-/// Posts an approved summary once through the connector: a member's comment with the marker
-/// (or one by the token's own account) already on the pull request means nothing is posted.
+/// Posts an approved summary through the connector, one comment at a time in part order: a
+/// member's comment with the marker (or one by the token's own account) already on the pull
+/// request means that comment is not posted again, so a second run sends only the parts that are
+/// missing (REQ-6). The first part that cannot be posted ends the run with an error that names the
+/// parts posted, the parts already present and the parts not sent (REQ-8).
 pub fn apply(approved: &Approved, connector: &dyn HostConnector) -> Result<Value> {
     if connector.host() != approved.target.project.host() {
         return Err("the connector is for another host than the target".to_string());
     }
-    let outcome = connector
-        .post_summary(&approved.target, &approved.body, &approved.marker)
-        .map_err(|e| e.to_string())?;
-    let (state, comment_id) = match outcome {
-        SummaryOutcome::Posted { comment_id } => ("posted", comment_id),
-        SummaryOutcome::AlreadyPosted { comment_id } => ("already_posted", comment_id),
+    let mut done: Vec<(Option<usize>, &str, u64)> = Vec::new();
+    for (at, post) in approved.posts.iter().enumerate() {
+        let outcome = connector
+            .post_summary(&approved.target, &post.body, &post.marker)
+            .map_err(|e| e.to_string());
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(why) if post.part.is_none() => return Err(why),
+            Err(why) => {
+                let named = |state: &str| -> String {
+                    let list: Vec<String> = done
+                        .iter()
+                        .filter(|(_, s, _)| *s == state)
+                        .filter_map(|(part, _, _)| part.map(|p| p.to_string()))
+                        .collect();
+                    if list.is_empty() {
+                        "none".to_string()
+                    } else {
+                        list.join(", ")
+                    }
+                };
+                let unsent: Vec<String> = approved.posts[at..]
+                    .iter()
+                    .filter_map(|p| p.part.map(|n| n.to_string()))
+                    .collect();
+                return Err(format!(
+                    "part {} of {} could not be posted: {why}; posted: {}; already present: {}; \
+                     not sent: {}",
+                    post.part.unwrap_or(0),
+                    approved.posts.len(),
+                    named("posted"),
+                    named("already_posted"),
+                    unsent.join(", ")
+                ));
+            }
+        };
+        let (state, comment_id) = match outcome {
+            SummaryOutcome::Posted { comment_id } => ("posted", comment_id),
+            SummaryOutcome::AlreadyPosted { comment_id } => ("already_posted", comment_id),
+        };
+        done.push((post.part, state, comment_id));
+    }
+    let any_posted = done.iter().any(|(_, state, _)| *state == "posted");
+    let state = if any_posted {
+        "posted"
+    } else {
+        "already_posted"
     };
-    Ok(json!({
+    let mut out = json!({
         "action": "release-audit-summary",
         "project_id": approved.project_id,
         "state": state,
-        "comment_id": comment_id,
-        "marker": approved.marker,
         "plan_digest": approved.digest,
         "landings": approved.landings,
-        "writes": state == "posted",
-    }))
+        "writes": any_posted,
+    });
+    match (approved.posts.as_slice(), done.as_slice()) {
+        ([post], [(_, _, comment_id)]) if approved.set.is_none() => {
+            out["comment_id"] = json!(comment_id);
+            out["marker"] = json!(post.marker);
+        }
+        _ => {
+            out["set"] = json!(approved.set);
+            out["parts"] = Value::Array(
+                done.iter()
+                    .map(|(part, state, comment_id)| {
+                        json!({"part": part, "state": state, "comment_id": comment_id})
+                    })
+                    .collect(),
+            );
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2072,6 +2380,215 @@ mod tests {
             refused.contains("60000") && refused.contains("CRLF"),
             "{refused}"
         );
+    }
+
+    /// The largest `n` for which `many(n)` still fits one comment.
+    fn largest_single() -> u64 {
+        let mut fits = 1;
+        while comment(&many(fits + 1)).is_ok() {
+            fits += 1;
+        }
+        fits
+    }
+
+    #[test]
+    fn a_range_within_the_cap_keeps_the_single_comment_bytes() {
+        let summary = sample();
+        let (comments, set, digest) = plan_comments(&summary).expect("a small range plans");
+        let text = comment(&summary).unwrap();
+        assert_eq!(comments.len(), 1);
+        assert_eq!(set, None);
+        assert_eq!(comments[0].part, None);
+        assert_eq!(comments[0].text, text);
+        assert_eq!(comments[0].marker, marker(&summary.head));
+        assert_eq!(comments[0].body, render(&summary));
+        assert_eq!(digest, plan_digest(&text));
+        // At the very edge of the cap the range is still one comment, with the same bytes.
+        let edge = many(largest_single());
+        let (comments, set, digest) = plan_comments(&edge).expect("the edge fits");
+        assert_eq!((comments.len(), set), (1, None));
+        let text = comment(&edge).unwrap();
+        assert_eq!(comments[0].text, text);
+        assert_eq!(digest, plan_digest(&text));
+    }
+
+    #[test]
+    fn a_range_over_the_cap_splits_into_parts_that_hold_every_line_once() {
+        let whole = many(largest_single() + 1);
+        let (comments, set, digest) = plan_comments(&whole).expect("a range over the cap splits");
+        let set = set.expect("a split has a set id");
+        assert!(comments.len() >= 2, "{} comments", comments.len());
+        let mut seen: Vec<String> = Vec::new();
+        let mut parts: Vec<(Summary, PartInfo)> = Vec::new();
+        let mut previous_to = whole.base.clone();
+        for (i, c) in comments.iter().enumerate() {
+            assert!(
+                crlf_len(&c.text) <= MAX_COMMENT_BYTES,
+                "part {} is {} bytes with CRLF counted",
+                i + 1,
+                crlf_len(&c.text)
+            );
+            let read = parse_any(&c.text).expect("a posted part reads");
+            let info = read.part.clone().expect("a part comment");
+            assert_eq!((info.index, info.of), (i + 1, comments.len()));
+            assert_eq!(info.set, set);
+            assert_eq!(info.from, previous_to, "the parts form one chain");
+            previous_to = info.to.clone();
+            assert_eq!(read.summary.head, whole.head);
+            assert_eq!(read.summary.base, whole.base);
+            seen.extend(read.summary.lines.iter().map(|l| l.sha.clone()));
+            parts.push((read.summary, info));
+        }
+        assert_eq!(previous_to, whole.head);
+        let expected: Vec<String> = whole.lines.iter().map(|l| l.sha.clone()).collect();
+        assert_eq!(seen, expected, "every line once, in first-parent order");
+        assert_eq!(set_id(&parts), set, "the gate computes the id it reads");
+        let texts: Vec<&str> = comments.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(
+            digest,
+            plan_digest(&serde_json::to_string(&texts).unwrap()),
+            "the digest covers every comment's bytes"
+        );
+        // The same input gives the same split.
+        assert_eq!(plan_comments(&whole).unwrap().2, digest);
+        // A part is full: the part before it plus the next line would not have fit.
+        let (first, info) = &parts[0];
+        let mut longer = first.clone();
+        longer.lines.push(parts[1].0.lines[0].clone());
+        // Measured the way the split measures: as `part=99/99`.
+        let mut longer_info = info.clone();
+        longer_info.index = MAX_PARTS;
+        longer_info.of = MAX_PARTS;
+        longer_info.to = parts[1].0.lines[0].sha.clone();
+        assert!(
+            part_comment(&longer, &longer_info).is_err(),
+            "the first part leaves room for the next line"
+        );
+    }
+
+    /// `n` PASS lines over three sessions, a chain from sha(0).
+    fn many_pass(n: u64) -> Summary {
+        let verdict = |i: u64| Verdict {
+            card: i as i64,
+            head: twelve(i + 1000),
+            tier: 2,
+            reviewer: (i % 3) as usize,
+            excluded: vec![((i + 1) % 3) as usize],
+            event: i as i64 + 1,
+        };
+        let lines = (1..=n)
+            .map(|i| chain_line(i, Kind::Pass(vec![verdict(i)])))
+            .collect();
+        Summary {
+            head: sha(n),
+            base: sha(0),
+            sessions: vec![S_REVIEW.into(), S_AUTHOR.into(), S_LEGACY.into()],
+            lines,
+        }
+    }
+
+    #[test]
+    fn a_split_numbers_the_sessions_of_each_part_from_s1() {
+        let whole = many_pass(800);
+        assert!(comment(&whole).is_err(), "800 PASS lines are over the cap");
+        let (comments, _, _) = plan_comments(&whole).expect("a range over the cap splits");
+        assert!(comments.len() >= 2);
+        let mut at = 0usize;
+        for c in &comments {
+            let read = parse_any(&c.text).expect("a part reads");
+            assert!(read.summary.sessions.len() <= 3);
+            let Kind::Pass(first) = &read.summary.lines[0].kind else {
+                panic!("a PASS line");
+            };
+            assert_eq!(first[0].reviewer, 0, "the first reviewer of a part is s1");
+            for line in &read.summary.lines {
+                let (Kind::Pass(got), Kind::Pass(want)) = (&line.kind, &whole.lines[at].kind)
+                else {
+                    panic!("a PASS line");
+                };
+                let name = |s: &Summary, i: usize| s.sessions[i].clone();
+                assert_eq!(
+                    name(&read.summary, got[0].reviewer),
+                    name(&whole, want[0].reviewer)
+                );
+                let got_excluded: Vec<String> = got[0]
+                    .excluded
+                    .iter()
+                    .map(|&i| name(&read.summary, i))
+                    .collect();
+                let want_excluded: Vec<String> =
+                    want[0].excluded.iter().map(|&i| name(&whole, i)).collect();
+                assert_eq!(got_excluded, want_excluded);
+                assert_eq!(line.sha, whole.lines[at].sha);
+                at += 1;
+            }
+        }
+        assert_eq!(at, whole.lines.len());
+    }
+
+    #[test]
+    fn a_split_never_separates_an_absorbed_line_from_its_target() {
+        let fits = largest_single();
+        // Forty absorbed lines around the point where the first part would end, all pointing at
+        // the line after them (the lines are shorter than the others, so the part would reach
+        // into the block).
+        let (from, to) = (fits - 20, fits + 21);
+        let mut whole = many(fits * 2);
+        for i in from..to {
+            whole.lines[(i - 1) as usize].kind = Kind::Abs { target: twelve(to) };
+        }
+        let (comments, _, _) = plan_comments(&whole).expect("a block that fits in a part splits");
+        assert!(comments.len() >= 2);
+        for c in &comments {
+            // `parse_any` refuses an `ABS` line whose target is no later line of the same part.
+            parse_any(&c.text).expect("every absorbed line sits with its target");
+        }
+        let abs = format!("ABS {}", twelve(to));
+        let holders = comments.iter().filter(|c| c.text.contains(&abs)).count();
+        assert_eq!(holders, 1, "one part holds the whole block");
+    }
+
+    #[test]
+    fn a_block_that_cannot_be_cut_and_does_not_fit_is_refused() {
+        let mut whole = many(900);
+        for line in &mut whole.lines[..899] {
+            line.kind = Kind::Abs {
+                target: twelve(900),
+            };
+        }
+        assert!(
+            comment(&whole).is_err(),
+            "900 absorbed lines are over the cap"
+        );
+        let why = plan_comments(&whole).expect_err("no split exists");
+        assert!(why.contains("cannot be cut"), "{why}");
+    }
+
+    #[test]
+    fn a_set_of_more_than_99_parts_is_refused() {
+        let verdicts = |i: u64| -> Vec<Verdict> {
+            (0..100)
+                .map(|k| Verdict {
+                    card: (i * 100 + k + 1) as i64,
+                    head: twelve(7),
+                    tier: 2,
+                    reviewer: 0,
+                    excluded: vec![1],
+                    event: (i * 100 + k + 1) as i64,
+                })
+                .collect()
+        };
+        let lines = (1..=1600)
+            .map(|i| chain_line(i, Kind::Pass(verdicts(i))))
+            .collect();
+        let whole = Summary {
+            head: sha(1600),
+            base: sha(0),
+            sessions: vec![S_REVIEW.into(), S_AUTHOR.into()],
+            lines,
+        };
+        let why = plan_comments(&whole).expect_err("more than 99 parts are refused");
+        assert!(why.contains("99 parts"), "{why}");
     }
 
     #[test]

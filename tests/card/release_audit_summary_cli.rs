@@ -26,13 +26,22 @@ const S_REV2: &str = "dddddddd-0000-4000-8000-00000000000d";
 const S_HOLD: &str = "eeeeeeee-0000-4000-8000-00000000000e";
 
 /// The fake `gh`: logs every call, answers `GET /user` as `bot`, serves the comments of the pull
-/// request (none before a POST, the comment the POST left after it) and takes a POST once.
+/// request (none before a POST, the comments a test left after it) and takes each POST: the body
+/// of the k-th POST is kept as `post-k.txt` (and the last one as `post-body.txt`), and the POST
+/// the file `fail-post-at` names is answered with a 500 and leaves no comment.
 const GH_SCRIPT: &str = "#!/bin/sh\n\
 printf '%s\\n' \"$*\" >> '@LOG@'\n\
 url=''\n\
 for a in \"$@\"; do case \"$a\" in https://*) url=\"$a\";; esac; done\n\
 if [ \"$3\" = POST ]; then\n\
-  cat > '@DIR@/post-body.txt'\n\
+  n=1\n\
+  while [ -f \"@DIR@/post-$n.txt\" ]; do n=$((n+1)); done\n\
+  cat > \"@DIR@/post-$n.txt\"\n\
+  cp \"@DIR@/post-$n.txt\" '@DIR@/post-body.txt'\n\
+  if [ -f '@DIR@/fail-post-at' ] && [ \"$(cat '@DIR@/fail-post-at')\" = \"$n\" ]; then\n\
+    printf 'HTTP/2.0 500 Internal Server Error\\r\\n\\r\\n{}'\n\
+    exit 1\n\
+  fi\n\
   : > '@DIR@/posted'\n\
   printf 'HTTP/2.0 201 Created\\r\\n\\r\\n{\"id\": 9001}'\n\
   exit 0\n\
@@ -196,15 +205,22 @@ impl World {
         .collect()
     }
 
-    /// `count` direct commits in one `git fast-import` run, each with a long subject.
+    /// `count` direct commits in one `git fast-import` run, each with a long subject, committed
+    /// after the `PRE` cutoff of the first v4 (so they are `NONE` lines).
     fn fast_history(&self, count: usize) {
+        self.fast_history_at(count, 1_800_000_000);
+    }
+
+    /// `count` direct commits like [`World::fast_history`], the first committed at `start` (unix
+    /// seconds) and each later one a second after.
+    fn fast_history_at(&self, count: usize, start: u64) {
         let from = self.head();
         let mut stream = String::new();
         for i in 0..count {
             let message = format!("a direct commit with a long subject, number {i:06}");
             stream.push_str(&format!(
                 "commit refs/heads/main\ncommitter fixture <fixture@example.invalid> {} +0000\ndata {}\n{message}\n",
-                1_700_000_000 + i,
+                start + i as u64,
                 message.len()
             ));
             if i == 0 {
@@ -370,6 +386,51 @@ impl World {
             comments.to_string(),
         )
         .unwrap();
+    }
+
+    /// What the fake `gh` answers to a comments request once a POST succeeded: `markers` as
+    /// comments of its own account (the way a part that is already on the pull request looks).
+    fn comments_after_the_post(&self, markers: &[String]) {
+        let comments: Vec<Value> = markers
+            .iter()
+            .enumerate()
+            .map(|(i, marker)| {
+                json!({
+                    "id": 9001 + i, "body": format!("summary\n\n{marker}"),
+                    "user": {"login": "bot"}, "author_association": "CONTRIBUTOR",
+                    "updated_at": "2026-11-03T00:00:00Z"
+                })
+            })
+            .collect();
+        fs::write(
+            self.host.path().join("posted-comments.json"),
+            Value::Array(comments).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The POST with this number (from 1) fails with a 500 and leaves no comment; `None` lifts it.
+    fn fail_post(&self, number: Option<usize>) {
+        let path = self.host.path().join("fail-post-at");
+        match number {
+            Some(n) => fs::write(&path, n.to_string()).unwrap(),
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
+    /// The bodies of every POST the fake `gh` took, in order.
+    fn posted_bodies(&self) -> Vec<String> {
+        (1..)
+            .map(|n| self.host.path().join(format!("post-{n}.txt")))
+            .take_while(|path| path.exists())
+            .map(|path| {
+                let value: Value =
+                    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+                value["body"].as_str().unwrap().to_string()
+            })
+            .collect()
     }
 
     fn calls(&self) -> Vec<String> {
@@ -1138,20 +1199,24 @@ fn a_changed_ledger_or_range_after_the_plan_posts_nothing() {
     assert!(w.calls().is_empty(), "{:?}", w.calls());
 }
 
-/// AC-3 (REQ-10): a summary over 60000 bytes is refused whole, in the preview and on the post;
-/// nothing is cut and nothing is sent.
+/// SPEC-20261126-release-summary-parts AC-1 (REQ-4): a range over 60000 bytes whose lines cannot
+/// be cut apart (900 commits of one fast-forwarded lane, each absorbed by the landing at its end)
+/// is refused whole, in the preview and on the post; nothing is cut and nothing is sent.
 #[test]
 fn a_summary_over_the_cap_is_refused_not_cut() {
     let w = World::new();
     let base = w.head();
-    w.fast_history(700);
+    w.fast_history(900);
     let head = w.head();
-    assert_eq!(w.first_parent(&base, &head).len(), 700);
+    assert_eq!(w.first_parent(&base, &head).len(), 900);
+    let card = w.passed(&head, S_REV);
+    w.started(card, &head, &base);
 
     let why = refusal(&w.preview(&base, &head, &[]));
     assert!(why.contains("60000"), "{why}");
+    assert!(why.contains("cannot be cut"), "{why}");
     assert!(
-        why.contains("700"),
+        why.contains("900"),
         "the refusal names the size of the range: {why}"
     );
     let why = refusal(&w.post(&base, &head, "sha256:0", &["--allow-incomplete"]));
@@ -1164,6 +1229,230 @@ fn a_summary_over_the_cap_is_refused_not_cut() {
     assert_eq!(plan["landings"], json!(200));
     assert_eq!(read(&plan).lines.len(), 200);
     assert!(plan["bytes"].as_u64().unwrap() <= 60_000);
+}
+
+/// The parts of a split plan: their texts, in order, and what each says of itself.
+fn parts_of(plan: &Value) -> Vec<(String, summary::Parsed)> {
+    plan["parts"]
+        .as_array()
+        .expect("a split plan lists its parts")
+        .iter()
+        .map(|p| {
+            let text = p["text"].as_str().expect("a part has a text").to_string();
+            let read = summary::parse_any(&text)
+                .unwrap_or_else(|e| panic!("a part does not parse ({e}): {text}"));
+            (text, read)
+        })
+        .collect()
+}
+
+/// SPEC-20261126-release-summary-parts AC-1 (REQ-2, REQ-3): a range whose one comment would be
+/// over the cap is planned as parts that hold every first-parent commit once, in order, under one
+/// set id and one plan digest, and the plan has no top-level text that could be read as the whole.
+#[test]
+fn a_range_over_the_cap_is_planned_as_parts() {
+    let w = World::new();
+    let base = w.head();
+    w.fast_history(700);
+    let head = w.head();
+    let plan = w.plan(&base, &head);
+    assert_eq!(plan["landings"], json!(700), "{plan}");
+    for key in ["text", "marker", "bytes"] {
+        assert!(plan.get(key).is_none(), "a split plan has no `{key}`");
+    }
+    let parts = parts_of(&plan);
+    assert!(parts.len() >= 2, "{} parts", parts.len());
+    let set = plan["set"].as_str().expect("a split plan has a set id");
+    let mut listed: Vec<String> = Vec::new();
+    for (i, (text, read)) in parts.iter().enumerate() {
+        assert!(summary::crlf_len(text) <= summary::MAX_COMMENT_BYTES);
+        let info = read.part.as_ref().expect("a part comment");
+        assert_eq!(
+            (info.index, info.of, info.set.as_str()),
+            (i + 1, parts.len(), set)
+        );
+        let entry = &plan["parts"][i];
+        assert_eq!(entry["part"], json!(i + 1));
+        assert_eq!(entry["bytes"], json!(text.len()));
+        assert_eq!(
+            entry["marker"],
+            json!(summary::part_marker(&head, set, i + 1, parts.len()))
+        );
+        assert!(text.ends_with(entry["marker"].as_str().unwrap()), "{text}");
+        listed.extend(read.summary.lines.iter().map(|l| l.sha.clone()));
+    }
+    assert_eq!(listed, w.first_parent(&base, &head), "every commit once");
+    let texts: Vec<&str> = parts.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(
+        plan["plan_digest"],
+        json!(summary::plan_digest(
+            &serde_json::to_string(&texts).unwrap()
+        ))
+    );
+    // The same range plans the same bytes.
+    assert_eq!(w.plan(&base, &head)["plan_digest"], plan["plan_digest"]);
+}
+
+/// SPEC-20261126-release-summary-parts AC-2 (REQ-7): every refusal comes before the first send:
+/// a digest of another plan, a missing permission reference and an incomplete summary without
+/// `--allow-incomplete`.
+#[test]
+fn posting_parts_refuses_before_the_first_send() {
+    let w = World::new();
+    let base = w.head();
+    w.fast_history(700);
+    let head = w.head();
+    let digest = w.plan(&base, &head)["plan_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let why = refusal(&w.post(&base, &head, "sha256:0", &["--allow-incomplete"]));
+    assert!(why.contains("stale or altered plan"), "{why}");
+    let why = refusal(&w.post(&base, &head, &digest, &[]));
+    assert!(why.contains("--allow-incomplete"), "{why}");
+    let no_reference = w.preview(
+        &base,
+        &head,
+        &[
+            "--post",
+            "--pr",
+            "7",
+            "--repo",
+            "acme/widgets",
+            "--plan-digest",
+            digest.as_str(),
+            "--allow-incomplete",
+        ],
+    );
+    let why = refusal(&no_reference);
+    assert!(why.contains("permission reference"), "{why}");
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    assert_eq!(w.posts(), 0);
+}
+
+/// SPEC-20261126-release-summary-parts AC-2 (REQ-6, REQ-9): one approval posts every part once,
+/// in part order, with exactly the planned bytes, and the command never edits or deletes a comment.
+#[test]
+fn one_approval_posts_every_part_once_in_order() {
+    let w = World::new();
+    let base = w.head();
+    w.fast_history(700);
+    let head = w.head();
+    let plan = w.plan(&base, &head);
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let parts = parts_of(&plan);
+    w.comments_after_the_post(&[]);
+
+    let out = result(&w.post(&base, &head, digest, &["--allow-incomplete"]));
+    assert_eq!(out["state"], json!("posted"), "{out}");
+    assert_eq!(out["writes"], json!(true));
+    assert_eq!(out["plan_digest"], json!(digest));
+    assert_eq!(out["set"], plan["set"]);
+    for key in ["comment_id", "marker"] {
+        assert!(
+            out.get(key).is_none(),
+            "a split run has no top-level `{key}`"
+        );
+    }
+    let states: Vec<(Value, Value)> = out["parts"]
+        .as_array()
+        .expect("the run lists its parts")
+        .iter()
+        .map(|p| (p["part"].clone(), p["state"].clone()))
+        .collect();
+    let want: Vec<(Value, Value)> = (1..=parts.len())
+        .map(|i| (json!(i), json!("posted")))
+        .collect();
+    assert_eq!(states, want);
+    assert_eq!(w.posts(), parts.len(), "{:?}", w.calls());
+    let bodies = w.posted_bodies();
+    let texts: Vec<&String> = parts.iter().map(|(t, _)| t).collect();
+    assert_eq!(
+        bodies.iter().collect::<Vec<_>>(),
+        texts,
+        "planned bytes, in order"
+    );
+    for call in w.calls() {
+        assert!(
+            !call.contains("-X PATCH") && !call.contains("-X DELETE"),
+            "no comment is edited or deleted: {call}"
+        );
+    }
+}
+
+/// SPEC-20261126-release-summary-parts AC-2 (REQ-6, REQ-8): a part that cannot be posted ends the
+/// run with an error that names the parts posted, present and not sent; the same command again
+/// sends only the parts that are not on the pull request.
+#[test]
+fn a_retry_after_a_partial_post_sends_only_the_missing_parts() {
+    let w = World::new();
+    let base = w.head();
+    w.fast_history(700);
+    let head = w.head();
+    let plan = w.plan(&base, &head);
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let parts = parts_of(&plan);
+    let markers: Vec<String> = (1..=parts.len())
+        .map(|i| summary::part_marker(&head, plan["set"].as_str().unwrap(), i, parts.len()))
+        .collect();
+
+    // The second POST fails: part 1 is posted, parts 2 and later are not sent.
+    w.comments_after_the_post(&[]);
+    w.fail_post(Some(2));
+    let why = refusal(&w.post(&base, &head, digest, &["--allow-incomplete"]));
+    assert!(why.contains("part 2"), "{why}");
+    assert!(why.contains("posted: 1;"), "{why}");
+    assert!(why.contains("already present: none;"), "{why}");
+    let not_sent: Vec<String> = (2..=parts.len()).map(|i| i.to_string()).collect();
+    assert!(
+        why.contains(&format!("not sent: {}", not_sent.join(", "))),
+        "{why}"
+    );
+    assert_eq!(w.posts(), 2, "the run stopped at the first failure");
+
+    // Part 1 is on the pull request now; the same command sends parts 2 and later once each.
+    w.fail_post(None);
+    w.comments_after_the_post(&markers[..1]);
+    let out = result(&w.post(&base, &head, digest, &["--allow-incomplete"]));
+    assert_eq!(out["state"], json!("posted"), "{out}");
+    let states: Vec<String> = out["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["state"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(states[0], "already_posted", "{out}");
+    assert!(states[1..].iter().all(|s| s == "posted"), "{out}");
+    assert_eq!(w.posts(), 2 + parts.len() - 1, "{:?}", w.calls());
+    let bodies = w.posted_bodies();
+    let retried: Vec<&String> = bodies[2..].iter().collect();
+    let missing: Vec<&String> = parts[1..].iter().map(|(t, _)| t).collect();
+    assert_eq!(retried, missing, "only the missing parts, in order");
+}
+
+/// SPEC-20261126-release-summary-parts AC-2 (REQ-7): a ledger that changed after a partial post
+/// is another plan: the retry posts nothing.
+#[test]
+fn a_changed_ledger_after_a_partial_post_posts_nothing() {
+    let w = World::new();
+    let base = w.head();
+    w.fast_history(700);
+    let head = w.head();
+    let plan = w.plan(&base, &head);
+    let digest = plan["plan_digest"].as_str().unwrap();
+    w.comments_after_the_post(&[]);
+    w.fail_post(Some(2));
+    refusal(&w.post(&base, &head, digest, &["--allow-incomplete"]));
+    assert_eq!(w.posts(), 2);
+
+    // A card landed one of the commits: its line is another line, so the set is another set.
+    w.fail_post(None);
+    let somewhere = w.first_parent(&base, &head)[10].clone();
+    w.passed(&somewhere, S_REV);
+    let why = refusal(&w.post(&base, &head, digest, &["--allow-incomplete"]));
+    assert!(why.contains("stale or altered plan"), "{why}");
+    assert_eq!(w.posts(), 2, "{:?}", w.calls());
 }
 
 /// The arguments are read before anything else: a range that is not a first-parent line from
