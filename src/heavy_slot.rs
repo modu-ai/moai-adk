@@ -2526,6 +2526,64 @@ mod holders_tests {
 /// that outlives the command keeps the slot, status shows who, and no one edits a slot file.
 /// (A fourth place, the Python tool's own text, went with the tool.)
 #[cfg(test)]
+mod self_wait_tests {
+    /// SPEC-20261205-heavy-slot-guards REQ-2 (the C-799 deadlock): a second `hold` of the same
+    /// folder **by this process** — the in-process check of a land-batch while the batch holds
+    /// the slot — must reuse that slot instead of queueing behind itself. Before REQ-2 the
+    /// second hold sat in the waiting queue next to its own slot file and never started, which
+    /// is the deadlock the user saw; the guard turns that hang into this test's failure.
+    #[test]
+    fn a_second_hold_of_the_same_folder_by_this_process_reuses_its_slot() {
+        use super::{hold, Held};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slot-test");
+
+        // The first hold stands in for the land-batch itself: it holds the slot the whole time
+        // and is only released at the end, like the in-process check of a wide batch.
+        let first: Held = hold(
+            &folder,
+            1,
+            "the-batch",
+            &["sh".to_string(), "-c".to_string(), "sleep 30".to_string()],
+            super::DEFAULT_LIMITS,
+            &mut std::io::sink(),
+        )
+        .expect("the first hold refused");
+
+        // The second hold is the same process asking again. Under REQ-2 it reuses the slot
+        // without queueing; the hang guard turns the old queue-forever behavior into this
+        // failure instead of a three-hour park.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let second: Held = loop {
+            match hold(
+                &folder,
+                1,
+                "the-second-ask",
+                &["true".to_string()],
+                super::DEFAULT_LIMITS,
+                &mut std::io::sink(),
+            ) {
+                Ok(h) => break h,
+                Err(101) => {} // BUSY: still queued behind itself, the old behavior
+                Err(code) => panic!("the second hold failed with exit {code}"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the second hold of the same folder queued behind its own slot: deadlock"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+
+        // The reused hold answers the same slot, and the first hold is untouched by it.
+        assert_eq!(second.slot(), first.slot());
+        drop(second);
+        drop(first);
+    }
+}
+
+#[cfg(test)]
 mod docs_tests {
     #[test]
     fn the_three_descriptions_name_the_leftover_child_and_the_hands_off_rule() {
