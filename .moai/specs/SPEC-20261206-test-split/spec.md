@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-test-split
 title: "체크 한 번의 테스트를 빠른 묶음과 느린 묶음으로 나누고 영향받는 것만 돌려요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
+approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13169(D-1 조건부 인정과 SPEC 승인)와 13175(D-5 추가), 결정 기록 293·294행(15:34 KST): 추천대로 승인. 작성 레인이 digest를 다시 읽어 같은지 확인하고 옮겨 적음", digest: "sha256:9b758812c0dc5063b343daa5c28807a10d6a876f80f25bbb197786d419771e94"}
 ---
 
 # 체크 한 번의 테스트를 빠른 묶음과 느린 묶음으로 나누고 영향받는 것만 돌려요
@@ -25,6 +26,10 @@ So the cost has three parts: failures found late, work that no change touched, a
 ## Docs
 
 none: the groups, the time limit and the summary words are developer-facing; the lane guide names the new `stopped_at=test_scan` style and `timeout=` words in the same change that adds them.
+
+## Interview
+
+- none: 레인은 사용자에게 직접 묻지 않아요. 열린 선택은 `## Decisions` 와 카드의 결정 노트에 있고, 사용자가 D-1(조건부 인정)과 D-5를 추천대로 골랐어요.
 
 ## Non-goals
 
