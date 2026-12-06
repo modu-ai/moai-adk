@@ -652,6 +652,29 @@ pub fn launcher_trace_of_session(project: &Path, session: &str) -> Result<Launch
     })
 }
 
+/// Whether a registry entry that names `session` as its own session id still runs at ledger-clock
+/// second `now`: its registry lease has not ended, or the lock of its launcher is held. The text
+/// says which. An entry of another session that only lists `session` as a previous one is not an
+/// entry of it, and neither is no entry at all: both answer `None`. Reads only.
+pub fn running_entry_of_session(project: &Path, session: &str, now: i64) -> Option<String> {
+    let trace = launcher_trace_of_session(project, session).ok()?;
+    if trace.lease_until > now {
+        return Some(format!(
+            "the registry lease of the holder session {} has not ended ({} s left)",
+            trace.name,
+            trace.lease_until - now
+        ));
+    }
+    match liveness_of_session(project, session).0 {
+        Liveness::LauncherExited => None,
+        // A lock that is held, or one that cannot be read, never lets the entry pass as ended.
+        Liveness::Alive | Liveness::Unknown => Some(format!(
+            "the launcher of the holder session {} is running or cannot be read",
+            trace.name
+        )),
+    }
+}
+
 /// [`registered_name_of`] with the lease of the entry it picked.
 fn registered_entry_of(project: &Path, session: &str) -> Option<(i64, String)> {
     // N5: the unlinked check walks the path below the clone and refuses a link at any step,

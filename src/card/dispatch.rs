@@ -739,7 +739,8 @@ pub fn release_by_leader(
             "card release refused: conflict in leader: not_leader: {inner}; nothing was changed"
         ));
     }
-    let early = early_reclaim::assess(project, home, card_id, session.unwrap_or_default());
+    let early =
+        early_reclaim::assess_with(project, home, card_id, session.unwrap_or_default(), true);
     let proof = match &early {
         early_reclaim::Early::Proven(proof) => Some(reservation::EarlyProof {
             holder: &proof.holder,

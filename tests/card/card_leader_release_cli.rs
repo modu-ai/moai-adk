@@ -828,3 +828,303 @@ fn ac12_the_workflow_texts_name_the_leader_release_and_its_refusals() {
         missing.join("; ")
     );
 }
+
+/// The start of process `pid` in the form the host writes to its session record: `ps -o lstart=`
+/// in UTC.
+fn process_start_utc(pid: u32) -> String {
+    let out = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .expect("run ps");
+    assert!(out.status.success(), "ps -p {pid}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Ends a helper process and waits for it, so its pid no longer runs.
+fn reap(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+impl World {
+    /// The host's session record folder under the temporary HOME: the default config root.
+    fn host_sessions(&self) -> PathBuf {
+        self.home.path().join(".claude").join("sessions")
+    }
+
+    /// A host session record that names `session` for process `pid` and `start`.
+    fn host_record(&self, session: &str, pid: u32, start: &str) {
+        let dir = self.host_sessions();
+        fs::create_dir_all(&dir).unwrap();
+        let record = json!({"sessionId": session, "pid": pid, "procStart": start});
+        fs::write(
+            dir.join(format!("{pid}.json")),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// A host record that names `session` for the running `child`, with its real start.
+    fn host_record_of(&self, session: &str, child: &Child) -> String {
+        let start = process_start_utc(child.id());
+        self.host_record(session, child.id(), &start);
+        start
+    }
+
+    /// Rewrites the `previous_sessions` of the entry of lane `name`.
+    fn set_previous_sessions(&self, name: &str, previous: &[String]) {
+        let file = moai_cli::lane_registry::entry_file(&self.sessions_dir(), name)
+            .ok()
+            .flatten()
+            .unwrap();
+        let mut entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        entry["previous_sessions"] = json!(previous);
+        fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
+    }
+
+    /// The payloads of the card's events of `kind`, oldest first.
+    fn payloads(&self, card: &str, kind: &str) -> Vec<Value> {
+        self.rows(&format!(
+            "SELECT payload FROM event WHERE card_id = {} AND kind = '{kind}' ORDER BY event_id",
+            id_of(card)
+        ))
+        .iter()
+        .map(|r| serde_json::from_str(r[0].as_str().unwrap()).unwrap())
+        .collect()
+    }
+
+    /// A card taken by `sid(1)` while a host process of that session ran; the process has ended
+    /// by the time this returns. The leader is registered; no entry names the holder.
+    fn card_of_an_exited_host(&self, scope: &str) -> String {
+        self.register_leader(&sid(LEADER));
+        let mut host = sleeper_in(self.host.path());
+        self.host_record_of(&sid(1), &host);
+        let card = self.taken(&sid(1), &self.wt, scope);
+        reap(&mut host);
+        card
+    }
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-3 (REQ-5, REQ-6): a take records the pid and the start
+/// of the host process whose session record names the caller, and when that process has ended the
+/// leader releases the live reservation with no registry entry and no `.live` file of the holder.
+#[test]
+fn holder_process_that_exited_is_released_without_a_registry_entry() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    let start = w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/exited/");
+
+    let reserve = w.payloads(&card, "reserve");
+    assert_eq!(reserve.len(), 1, "{reserve:?}");
+    assert_eq!(
+        reserve[0]["host_process"],
+        json!({"pid": host.id(), "start": start}),
+        "REQ-5: the take records the host process: {}",
+        reserve[0]
+    );
+
+    reap(&mut host);
+    let lease = w.count("SELECT lease_until - unixepoch() FROM reservation WHERE card_id = 1");
+    assert!(lease > 3000, "the lease is live: {lease} s left");
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(
+        w.rows("SELECT state FROM card WHERE card_id = 1"),
+        vec![json!(["ready"])]
+    );
+    let events = w.release_events(&card);
+    assert_eq!(events.len(), 1, "{events:?}");
+    let proof = &events[0]["early_proof"];
+    assert_eq!(proof["liveness"], json!("host-process-exited"), "{proof}");
+    assert_eq!(proof["host_process"]["pid"], json!(host.id()), "{proof}");
+    assert_eq!(
+        w.count("SELECT count(*) FROM event WHERE kind = 'card.reclaim'"),
+        0
+    );
+}
+
+/// AC-3 (REQ-6, REQ-7): a registry entry that names the holder and whose lease runs, or whose
+/// launcher lock is held, keeps today's proofs even when the recorded process has ended.
+#[test]
+fn holder_process_exited_but_a_registry_entry_of_the_holder_runs_is_refused() {
+    // The entry of the holder has a running lease.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/lease/");
+    w.register(NAME, &sid(1));
+    w.set_registry_lease(NAME, 3600);
+    let before = w.dump();
+    w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+
+    // The launcher of the holder's entry is running: its lock is held.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/lock/");
+    w.register("agent-3", &sid(1));
+    let held = moai_cli::session::lock_named_live(&w.sessions_dir(), "agent-3").unwrap();
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("launcher is still running"), "{m}");
+    drop(held);
+}
+
+/// AC-3 (REQ-6): a new launcher of the same lane name, whose entry names another session and lists
+/// the holder only as a previous session, does not keep the exited holder's reservation.
+#[test]
+fn holder_process_exited_is_released_beside_a_new_launcher_of_the_same_name() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/renamed/");
+    w.register(NAME, &sid(9));
+    w.set_previous_sessions(NAME, &[sid(1)]);
+    w.set_registry_lease(NAME, 3600);
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(got["early_proof"]["liveness"], json!("host-process-exited"));
+}
+
+/// AC-3 (REQ-7): a recorded process that still runs is no proof: with no registry entry the
+/// release is refused with today's answer.
+#[test]
+fn holder_process_that_still_runs_is_refused() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/runs/");
+    let before = w.dump();
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut host);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+
+    // The same with the host's session record gone: the recorded process alone says it runs.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/runs-alone/");
+    fs::remove_file(w.host_sessions().join(format!("{}.json", host.id()))).unwrap();
+    let before = w.dump();
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut host);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+}
+
+/// AC-3 (REQ-6, REQ-7): the recorded process has ended, but a host session record names the same
+/// session id for a process that runs (the conversation was resumed in another process): refused.
+#[test]
+fn holder_process_session_alive_in_a_host_record_is_refused() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/resumed/");
+    let mut resumed = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &resumed);
+    let before = w.dump();
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut resumed);
+    w.refused_and_unchanged(refused, "lease_live", &before);
+    // Once that process has ended too, the release goes through.
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+}
+
+/// AC-3 (REQ-6): a host record that names the session for a pid that runs now with another start
+/// is a reused pid, not the session: the exited holder is released.
+#[test]
+fn holder_process_reused_pid_does_not_keep_the_reservation() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/reused/");
+    let mut other = sleeper_in(w.host.path());
+    w.host_record(&sid(1), other.id(), "Mon Jan  1 00:00:00 2001");
+    let got = result(&w.release_as_leader(&card, "1"));
+    reap(&mut other);
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+}
+
+/// AC-3 (REQ-5, REQ-7; D-4): a take with no readable host record, or with a record whose start
+/// does not match its process, records nothing, and a reservation with nothing recorded is not
+/// released: the answer is today's.
+#[test]
+fn holder_process_nothing_recorded_is_refused() {
+    // No host record at all.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/none/");
+    let reserve = w.payloads(&card, "reserve");
+    assert!(reserve[0]["host_process"].is_null(), "{}", reserve[0]);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+
+    // A record whose start is not the start of its process: not comparable, so blank.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record(&sid(1), host.id(), "Mon Jan  1 00:00:00 2001");
+    let card = w.taken(&sid(1), &w.wt, "src/stale/");
+    let reserve = w.payloads(&card, "reserve");
+    assert!(reserve[0]["host_process"].is_null(), "{}", reserve[0]);
+    reap(&mut host);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+}
+
+/// AC-3 (REQ-6): the worktree proofs stay: a process whose working folder is the worktree keeps
+/// the reservation even when the host process has ended.
+#[test]
+fn holder_process_exited_with_a_process_in_the_worktree_is_refused() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/inside/");
+    let before = w.dump();
+    let mut inside = sleeper_in(&w.wt);
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut inside);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("running process"), "{m}");
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+}
+
+/// AC-3 (REQ-5): a renew and a reclaim record the host process of their caller too, and the
+/// renew replaces the process the take recorded.
+#[test]
+fn holder_process_is_recorded_by_renew_and_reclaim() {
+    let w = world();
+    let mut first = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &first);
+    let card = w.taken(&sid(1), &w.wt, "src/renew/");
+    reap(&mut first);
+
+    // The conversation continues in another process.
+    fs::remove_file(w.host_sessions().join(format!("{}.json", first.id()))).unwrap();
+    let mut second = sleeper_in(w.host.path());
+    let start = w.host_record_of(&sid(1), &second);
+    result(&w.card(Some(&sid(1)), &["renew", &card, "--generation", "1"]));
+    let renews = w.payloads(&card, "renew");
+    assert_eq!(renews.len(), 1, "{renews:?}");
+    assert_eq!(
+        renews[0]["host_process"],
+        json!({"pid": second.id(), "start": start}),
+        "{}",
+        renews[0]
+    );
+
+    // Another session reclaims the card after the lease: its process is recorded.
+    w.end_lease(&card);
+    let mut third = sleeper_in(w.host.path());
+    let start = w.host_record_of(&sid(2), &third);
+    result(&w.reclaim(&sid(2), &card, "1"));
+    let reclaims = w.payloads(&card, "card.reclaim");
+    assert_eq!(reclaims.len(), 1, "{reclaims:?}");
+    assert_eq!(
+        reclaims[0]["host_process"],
+        json!({"pid": third.id(), "start": start}),
+        "{}",
+        reclaims[0]
+    );
+    reap(&mut second);
+    reap(&mut third);
+}

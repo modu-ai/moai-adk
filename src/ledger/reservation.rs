@@ -802,6 +802,7 @@ fn reserve_in_tx(
     sweep_grace_secs: Option<i64>,
     gate: bool,
 ) -> Result<Reservation, ReserveError> {
+    let host_process = crate::host_wake::recorded_host_process(holder);
     w.with_write_tx(|tx, now| {
         let Some((mut state, generation)) = card_row(tx, card_id)? else {
             return Ok(Err(ReserveError::CardNotFound(card_id)));
@@ -909,6 +910,7 @@ fn reserve_in_tx(
                 "write_scope": scope,
                 "worktree": worktree,
                 "branch": branch,
+                "host_process": host_process,
             }),
         )?;
         let made = load_reservation(tx, card_id, next)?.ok_or_else(|| {
@@ -916,6 +918,38 @@ fn reserve_in_tx(
         })?;
         Ok(Ok(made))
     })?
+}
+
+/// The host process the holder recorded for the reservation at `generation`: the newest event of
+/// the holder's own writes (a take, an adoption, a reclaim or a renew) that carries a
+/// `host_process` key. Events written for another actor (the review lease extension) carry no
+/// such key and never replace it. `None` when nothing was recorded, or when the newest record is
+/// blank: an earlier record belongs to an earlier process of the session and says nothing about
+/// the current one.
+pub fn host_process_of(
+    conn: &Connection,
+    card_id: i64,
+    generation: i64,
+    holder: &str,
+) -> Option<crate::host_wake::HostProcess> {
+    let (pid, start): (Option<i64>, Option<String>) = conn
+        .query_row(
+            "SELECT json_extract(payload, '$.host_process.pid'), \
+                    json_extract(payload, '$.host_process.start') \
+             FROM event \
+             WHERE card_id = ?1 AND kind IN ('reserve', 'card.adopt', 'card.reclaim', 'renew') \
+               AND json_extract(payload, '$.generation') = ?2 \
+               AND json_extract(payload, '$.holder') = ?3 \
+               AND json_type(payload, '$.host_process') IS NOT NULL \
+             ORDER BY event_id DESC LIMIT 1",
+            params![card_id, generation, holder],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()??;
+    let pid = u32::try_from(pid?).ok().filter(|p| *p > 0)?;
+    let start = start.filter(|s| !s.trim().is_empty())?;
+    Some(crate::host_wake::HostProcess { pid, start })
 }
 
 /// Whether a lease has ended at ledger-clock second `now`: the lease-end second itself no longer
@@ -1045,6 +1079,7 @@ pub fn renew(
 ) -> Result<Reservation, FenceError> {
     check_holder(holder).map_err(FenceError::InvalidInput)?;
     check_lease(lease_secs).map_err(FenceError::InvalidInput)?;
+    let host_process = crate::host_wake::recorded_host_process(holder);
     fenced(
         w,
         "renew",
@@ -1065,7 +1100,7 @@ pub fn renew(
                 holder,
                 card_id,
                 "renew",
-                &json!({"generation": generation, "holder": holder, "lease_until": until, "was_ended": was_ended}),
+                &json!({"generation": generation, "holder": holder, "lease_until": until, "was_ended": was_ended, "host_process": host_process}),
             )?;
             load_reservation(tx, card_id, generation)?
                 .ok_or_else(|| LedgerError::Sql("the renewed reservation cannot be read".into()))
@@ -1937,6 +1972,7 @@ fn reclaim_with(
     check_label("by", by, MAX_BY_LEN)?;
     check_label("reason", reason, MAX_REASON_LEN)?;
     check_lease(lease_secs).map_err(ReclaimError::InvalidInput)?;
+    let host_process = crate::host_wake::recorded_host_process(to_holder);
     w.with_write_tx(|tx, now| {
         let Some((state, current)) = card_row(tx, card_id)? else {
             return Ok(Err(ReclaimError::CardNotFound(card_id)));
@@ -2076,6 +2112,7 @@ fn reclaim_with(
             "worktree": worktree,
             "branch": old.branch,
             "counted": counted,
+            "host_process": host_process,
         });
         if filled {
             payload["worktree_filled"] = json!(true);

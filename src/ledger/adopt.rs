@@ -140,6 +140,7 @@ pub fn adopt(
             "lease_secs {lease_secs} is outside {MIN_LEASE_SECS}..={MAX_LEASE_SECS}"
         )));
     }
+    let host_process = crate::host_wake::recorded_host_process(to_holder);
     w.with_write_tx(|tx, now| {
         let (state, old) = match state_of(tx, card_id, generation)? {
             Ok(found) => found,
@@ -193,6 +194,7 @@ pub fn adopt(
             "branch": old.branch,
             "previous_sessions": proof.previous_sessions,
             "card_state": state,
+            "host_process": host_process,
         });
         add_event(tx, now, proof.lane, card_id, "card.adopt", &payload)?;
         let previous = load_reservation(tx, card_id, generation)?

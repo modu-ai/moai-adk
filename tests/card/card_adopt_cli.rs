@@ -1086,3 +1086,54 @@ fn ac12_adoptions_do_not_use_up_the_reclaim_allowance() {
     assert_eq!(kind, "conflict", "{message}");
     assert!(message.contains("reclaim limit"), "{message}");
 }
+
+/// SPEC-20261206-lane-restart-takeover AC-3 (REQ-5): an adoption records the pid and the start of
+/// the host process whose session record names the adopting session; with no readable record the
+/// field is blank and the adoption still goes through.
+#[test]
+fn holder_process_adopt_records_the_host_process_of_the_adopter() {
+    let w = world();
+    let card = w.cleared_lane();
+    let mut host = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("start sleep");
+    let start = {
+        let out = Command::new("ps")
+            .args(["-p", &host.id().to_string(), "-o", "lstart="])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .expect("run ps");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let dir = w.home.path().join(".claude").join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let record = json!({"sessionId": sid(2), "pid": host.id(), "procStart": start});
+    fs::write(
+        dir.join(format!("{}.json", host.id())),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+
+    result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+    let _ = host.kill();
+    let _ = host.wait();
+    let events = w.events_of("card.adopt");
+    let p: Value = serde_json::from_str(events[0][2].as_str().unwrap()).unwrap();
+    assert_eq!(
+        p["host_process"],
+        json!({"pid": host.id(), "start": start}),
+        "{p}"
+    );
+
+    // No host record: the field is blank and the next adoption is not refused for it.
+    let w = world();
+    let card = w.cleared_lane();
+    result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+    let events = w.events_of("card.adopt");
+    let p: Value = serde_json::from_str(events[0][2].as_str().unwrap()).unwrap();
+    assert!(p["host_process"].is_null(), "{p}");
+    assert!(p.get("host_process").is_some(), "the key is written: {p}");
+}

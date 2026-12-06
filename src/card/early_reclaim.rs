@@ -15,6 +15,9 @@
 //! the holder and the generation ([`crate::ledger::reservation::reclaim_early`]).
 
 use super::dispatch::worktree_gate;
+use crate::host_wake::{
+    host_config_dir, host_records_of, process_state, HostProcess, ProcessState,
+};
 use crate::ledger::{self, reservation};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -70,6 +73,19 @@ pub enum Early {
 /// Looks at the card's current reservation and, when it is held by another session with a lease
 /// that has not ended, collects the three proofs. Reads only.
 pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Early {
+    assess_with(project, home, card_id, to_holder, false)
+}
+
+/// [`assess`], and with `by_process` (the leader's release) a holder whose recorded host process
+/// has exited may be proven gone without its registry entry (SPEC-20261206-lane-restart-takeover
+/// REQ-6); every other holder is judged by the proofs above exactly as before (REQ-7).
+pub fn assess_with(
+    project: &Path,
+    home: &Path,
+    card_id: i64,
+    to_holder: &str,
+    by_process: bool,
+) -> Early {
     let Ok(id) = crate::ledger::command::project_id_of(project) else {
         return Early::NotNeeded;
     };
@@ -91,7 +107,10 @@ pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Ear
     if reservation::lease_ended(cur.lease_until, now) {
         return Early::NotNeeded;
     }
-    match prove(project, &cur, now) {
+    let host = by_process
+        .then(|| reservation::host_process_of(ro.conn(), card_id, cur.generation, &cur.holder))
+        .flatten();
+    match prove(project, &cur, now, host.as_ref()) {
         Ok(proof) => Early::Proven(proof),
         Err(why) => Early::Unproven(why),
     }
@@ -99,7 +118,12 @@ pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Ear
 
 /// The three proofs for one live reservation, in the order the refusal names them. `now` is the
 /// ledger's clock, the one the reservation lease is read against.
-fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Proof, String> {
+fn prove(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: Option<&HostProcess>,
+) -> Result<Proof, String> {
     let Some(worktree) = cur.worktree.as_deref().filter(|w| !w.is_empty()) else {
         return Err(
             "the reservation records no worktree, so nothing shows that no work is \
@@ -107,6 +131,49 @@ fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Pro
                 .to_string(),
         );
     };
+    // The holder's recorded host process has exited: the launcher proofs are not read at all.
+    // Everything else, a process that still runs included, is judged by them as before.
+    let exited = host.filter(|h| process_exit_proven(project, cur, now, h));
+    let name = match exited {
+        Some(_) => String::new(),
+        None => launcher_proofs(project, cur, now)?,
+    };
+    worktree_proofs(project, cur, worktree, &name, exited)
+}
+
+/// Whether the host process the holder recorded has exited and nothing else shows the holder
+/// alive (SPEC-20261206-lane-restart-takeover REQ-6, REQ-7): the recorded pid no longer runs
+/// with its recorded start, no readable host session record names the holder session for a
+/// process that runs (or whose start cannot be compared), and no registry entry that names the
+/// holder session runs. A host session folder that exists and cannot be read proves nothing.
+fn process_exit_proven(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: &HostProcess,
+) -> bool {
+    if process_state(host.pid, &host.start) != ProcessState::Exited {
+        return false;
+    }
+    let Ok(records) = host_records_of(&host_config_dir(), &cur.holder) else {
+        return false;
+    };
+    let session_runs = records.iter().any(|r| {
+        r.start
+            .as_deref()
+            .is_none_or(|start| process_state(r.pid, start) != ProcessState::Exited)
+    });
+    !session_runs
+        && crate::lane_registry::running_entry_of_session(project, &cur.holder, now).is_none()
+}
+
+/// The launcher proofs of [`prove`]: the liveness lookup, the `.live` file and the registry lease.
+/// `Ok` names the registry entry of the holder session.
+fn launcher_proofs(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+) -> Result<String, String> {
     let (live, why) = crate::lane_registry::liveness_of_session(project, &cur.holder);
     let name = why["name"].as_str().unwrap_or("").to_string();
     match live {
@@ -143,6 +210,18 @@ fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Pro
             trace.lease_until - now
         ));
     }
+    Ok(name)
+}
+
+/// The worktree proofs of [`prove`] and the proof itself; `name` is the holder's registry entry,
+/// and `exited` the recorded host process when that is what showed the holder gone.
+fn worktree_proofs(
+    project: &Path,
+    cur: &reservation::Reservation,
+    worktree: &str,
+    name: &str,
+    exited: Option<&HostProcess>,
+) -> Result<Proof, String> {
     // The clean-or-gone gate every takeover passes: a path that exists with uncommitted or
     // unpushed work, or that cannot be told apart from "gone", is refused.
     worktree_gate(project, Some(worktree)).map_err(|e| e.replace("card conflict in ", ""))?;
@@ -160,6 +239,22 @@ fn prove(project: &Path, cur: &reservation::Reservation, now: i64) -> Result<Pro
                 "{here} running process(es) have the worktree as their working folder"
             ));
         }
+    }
+    if let Some(host) = exited {
+        return Ok(Proof {
+            holder: cur.holder.clone(),
+            text: format!(
+                "early release: host process {} of the holder exited; worktree {shape}; no \
+                 process in it",
+                host.pid
+            ),
+            detail: json!({
+                "liveness": "host-process-exited",
+                "host_process": host.to_json(),
+                "worktree": shape,
+                "processes_in_worktree": 0,
+            }),
+        });
     }
     Ok(Proof {
         holder: cur.holder.clone(),
