@@ -788,7 +788,7 @@ fn pass_summary(path: &Path, head: &str, base: &str) -> Option<String> {
         && named("head=") == Some(short(head))
         && same_base
         && !words.contains(&"selection=lane")
-        && words.last() == Some(&"result=PASS"))
+        && super::ready_receipt::result_of(&words) == Ok("PASS"))
     .then(|| line.to_string())
 }
 
