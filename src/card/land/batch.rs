@@ -993,8 +993,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             "a landing is made on the integration branch, and the profile gives none ({why})"
         ))
     })?;
-    let (mut pending, mut dropped) =
-        attach_specs(project, home, &branch, parsed, !req.preflight)?;
+    let (mut pending, mut dropped) = attach_specs(project, home, &branch, parsed, !req.preflight)?;
     if req.preflight {
         return preview(project, home, req, &branch, pending, dropped);
     }

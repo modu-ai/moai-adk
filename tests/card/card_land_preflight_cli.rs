@@ -111,7 +111,8 @@ fn notice_a_head_with_no_spec_at_tier_two_is_named_before_the_check() {
     ));
     assert_eq!(names(&r["dropped"]), vec![second.clone()], "{r}");
     assert!(
-        reason_in(&r, "dropped", &second).starts_with("no_spec: a verdict of the card states tier 2"),
+        reason_in(&r, "dropped", &second)
+            .starts_with("no_spec: a verdict of the card states tier 2"),
         "{r}"
     );
     assert_eq!(names(&r["landed"]), vec![first.clone()], "{r}");
@@ -326,10 +327,7 @@ fn single_preview_a_landable_head_would_land_and_writes_nothing() {
     let head = w.lane("notes/one.md", "ok\n");
     w.pass(&card, &head);
     let (tip, rows) = (w.integ(), events(&w));
-    let r = result(&w.card(
-        Some(S_LEAD),
-        &land_args(&card, &head, &["--preflight"]),
-    ));
+    let r = result(&w.card(Some(S_LEAD), &land_args(&card, &head, &["--preflight"])));
     assert_eq!(r["would_land"], json!(true), "{r}");
     assert_eq!(r["preflight"], json!(true), "{r}");
     assert_eq!(r["writes"], json!(false), "{r}");
