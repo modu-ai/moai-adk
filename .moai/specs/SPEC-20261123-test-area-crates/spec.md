@@ -2,10 +2,10 @@
 id: SPEC-20261123-test-area-crates
 title: "The integration tests run from eight area crates, one area moved per slice, with test names kept as module paths and check affected building only area crates"
 status: draft
-revision: 3
+revision: 4
 created: 2026-11-23
 parent: null
-branch: spec/20261123-test-area-crates-card
+branch: spec/test-area-crates-20261123
 ---
 
 # Integration tests in area crates
@@ -24,6 +24,8 @@ This SPEC merges the integration tests into eight area crates (`tests/<area>/mai
 
 This SPEC plans the work only. No file moves before build 19 is made (leader decision 6961).
 
+개정 4(2026-12-06, 카드 C-819, 파일럿 카드 C-804를 합친 카드)는 팁을 다시 재서 얻을 수 있는 몫의 크기를 정해요. 최근 체크 로그 59건에서 테스트 단계의 cargo 빌드는 nextest 실행 시간의 4.4%(바이너리 100개 이상인 26건의 중앙값, 범위 0.4~7.8%)이고, `clippy --all-targets`는 체크의 약 7%, nextest 실행이 나머지 약 90%예요. 바이너리를 합쳐도 실행이 하는 일(같은 테스트, nextest에서는 테스트마다 프로세스 하나)은 그대로라서 실행 시간은 줄지 않아요. 합쳐서 줄일 수 있는 것은 빌드와 `clippy`의 몫(체크의 약 10%)과 새 워크트리의 차가운 첫 빌드예요. 슬라이스 1은 실행 파일 520개의 차가운 `--no-run` 빌드를 161.49초로 쟀고, 합친 바이너리 하나당 wall 0.16초(CPU 0.81초)를 줄였어요. 이를 남은 562개 파일에 선형으로 늘리면 wall 약 88초예요(변하는 부하에서 한 번씩 잰 값의 직선 추정이고 상한이 아니에요, "팁 `f42501cebc`에서 다시 잰 값" 참고). 그래서 남은 일은 차가운 체크마다 약 1~1.5분의 한정된 절약이고, 파일 이동은 체크의 실행 시간을 맡는 카드(SPEC-20261206-test-split)가 먼저 랜딩한 뒤에 해요(D-13).
+
 ### Measurements (tip `4b173d8849`, 2026-11-22T20:0xZ–20:11Z, read only, nothing built)
 
 | item | value | command |
@@ -41,6 +43,44 @@ This SPEC plans the work only. No file moves before build 19 is made (leader dec
 | `src/` files naming `tests/<name>.rs` | 13 | `git grep -l` |
 | `tests/*.rs` files changed on the 40 newest unmerged `spec/` branches | 103 (project 29, update 15, home 14, spec 11, lane 11, screen 9, card 8, repo 2, not on tip 4) | `git diff --name-only <merge-base> <branch> -- 'tests/*.rs'` per branch |
 
+### 팁 `f42501cebc`에서 다시 잰 값 (2026-12-06, 읽기만, cargo는 돌리지 않았어요, 카드 C-819 노트 13206)
+
+위 표 이후로 트리가 바뀌었어요. card 영역은 이미 크레이트 하나이고 파일 수도 늘었어요.
+
+| 항목 | 값 | 읽은 방법 |
+| --- | --- | --- |
+| 최상위 `tests/*.rs` | 566개, 모든 첫 단어가 `tests/areas.toml`에 있어요(매핑 안 된 단어 없음) | `ls tests/*.rs`, 첫 단어를 영역 표와 대조 |
+| 이미 크레이트 하나인 card 영역 | `tests/card/main.rs`와 모듈 파일 131개, `#[test]` 함수 1,828개 | `ls tests/card/*.rs`, `grep -c` |
+| `mod common;`을 선언한 파일 | 459개 | `grep -l` |
+| 따로 두는 파일(`solo`) | 4개 | `tests/areas.toml` |
+
+아직 최상위에 있는 영역별 파일과 `#[test]` 함수(전체 566개 파일, 테스트 7,235개):
+
+| 영역 | 파일 | 테스트 | 합치지 않은 브랜치가 바꾼 테스트 파일(브랜치×파일 쌍) |
+| --- | --- | --- | --- |
+| project | 121 | 1,648 | 26 |
+| spec | 123 | 1,510 | 31 |
+| update | 83 | 1,248 | 22 |
+| home | 76 | 952 | 19 |
+| lane | 72 | 925 | 30 |
+| repo | 47 | 465 | 11 |
+| screen | 40 | 386 | 15 |
+| solo | 4 | 101 | (그대로 둬요) |
+
+마지막 열은 합치지 않은 최신 `spec/`·`card/` 브랜치 40개를 통합 팁과 비교해서 읽었어요(`git diff --name-only <merge-base> <branch> -- 'tests/*.rs' 'tests/card/*.rs'`). 40개 중 30개가 테스트 파일을 바꾸고, card는 `tests/card/`와 최상위 card 파일을 합쳐 30쌍이에요. 그래서 D-5의 "건드리는 곳이 적은 순서"는 repo, screen, home, update, project, lane, spec이에요.
+
+체크 시간이 어디로 가는지는 모든 워크트리의 최신 `05-test.log` 59건과, 가장 넓은 12건의 단계 로그 수정 시각에서 읽었어요(`Finished … in`은 cargo 빌드, `Summary [ …s]`는 nextest 실행이에요).
+
+| 항목 | 값 |
+| --- | --- |
+| 빌드와 실행 합 중 빌드의 몫, 59건 전체 | 중앙값 6.1%(0.4~50.7%) |
+| 같은 값, 바이너리 100개 이상인 26건 | 중앙값 4.4%(0.4~7.8%) |
+| 가장 넓은 12건(바이너리 189~285개) | cargo 빌드 18~88초, nextest 실행 458~1,457초, `clippy` 37~91초, ledger 36~92초, test 단계 478~1,550초 |
+| 체크 전체 중 빌드와 `clippy`의 몫 | 약 10%(예: 554초 중 18.4초+39초, 1,721초 중 88초+86초) |
+| test 단계에서 빌드와 실행을 뺀 시간(목록과 시작), 가장 넓은 12건 | 1~5초 |
+
+확인하지 못한 것: 이 빌드들이 차가운 빌드였는지(폴더를 재사용하면 cargo 빌드가 짧아져요), 바이너리별 컴파일과 링크의 분리(`cargo build --timings`가 필요한데 돌리지 않았어요, 리더의 2026-12-06 결정: 측정하려고 전체 빌드나 테스트를 돌리지 않아요), 테스트 실행 파일의 크기.
+
 ### Sources (read whole)
 
 - `~/.moai/reports/moai-adk/test-load-redesign-2026-11-21.md`:
@@ -49,7 +89,25 @@ This SPEC plans the work only. No file moves before build 19 is made (leader dec
   - §9.3, matklad "Delete Cargo Integration Tests": "compile … decreased 3x", "artifacts decreased 5x".
   - §9.3, nextest "process-per-test": isolation is kept when crates merge.
 - Leader decision 6961 (the ledger card's note): the four questions this SPEC answers, and no code before build 19.
-- Cargo target auto-discovery: a folder `tests/<name>/main.rs` is a test target named `<name>`, and `tests/<name>/<other>.rs` is not a target of its own. This is the Cargo Book, "Target auto-discovery"; it was not re-read in this lane, which has no network. U-1 makes it a check before slice 1.
+- Cargo의 타깃 자동 발견: `tests/<name>/main.rs`는 `<name>`이라는 테스트 타깃이고 `tests/<name>/<other>.rs`는 타깃이 아니에요. 개정 4에서 읽었어요(아래 "개정 4에서 읽은 자료").
+
+### 개정 4에서 읽은 자료 (읽기 전용 조사 에이전트 둘, 2026-12-06 17:55~17:58 KST)
+
+문서 페이지는 `doc.rust-lang.org/cargo/...`와 `/1.94.0/cargo/` 경로로, 소스는 cargo `master`로 읽었어요. 체크섬은 기록하지 않았어요(웹 읽기에는 체크섬이 나오지 않아요). 아래 인용은 에이전트의 보고에서 옮긴 것이고 읽은 쪽이 원문이에요.
+
+- Cargo, 프로젝트 배치(`guide/project-layout.html`): "If a binary, example, bench, or integration test consists of multiple source files, place a main.rs file along with the extra modules within a subdirectory of the src/bin, examples, benches, or tests directory. The name of the executable will be the directory name." `tests/<name>/<other>.rs`가 타깃이 아니라는 직접 문장은 문서에 없고, cargo master의 `src/workspace/parser/targets.rs`(`infer_from_directory`, 주석 "test -> tests/*.rs, tests/*/main.rs")만 그걸 보여줘요. 1.94.1 소스는 읽지 않았어요. 이 저장소의 `tests/card/main.rs`는 슬라이스 1에서 실제로 `card` 타깃으로 빌드돼서 U-1은 해소됐어요.
+- Cargo, 타깃(`reference/cargo-targets.html`): "When you run cargo test, Cargo will compile each of these files as a separate crate, and execute them." "Each integration test results in a separate executable binary". 권고: "In some cases this can be inefficient, as it can take longer to compile, and may not make full use of multiple CPUs when running the tests. If you have a lot of integration tests, you may want to consider creating a single integration test, and split the tests into multiple modules." `autotests = false`는 자동 발견만 끄고 직접 쓴 `[[test]]`만 빌드해요.
+- Cargo, 프로필(`reference/profiles.html`): `dev`의 기본값은 `debug = true`, `incremental = true`, `codegen-units = 256`(증분일 때), macOS의 `split-debuginfo`는 `unpacked`이고 `[profile.test]`는 `dev`를 상속해요. 증분은 워크스페이스 멤버와 path 의존성에만 쓰여요.
+- Cargo, `--timings`: 1.60부터 stable이고 사람이 읽는 HTML만 나와요. 컴파일 시간과 링크 시간을 따로 보여준다는 문장은 문서에 없어요. 그래서 이 개정은 링크 시간을 따로 재지 못했고, 한 번 돌려도 나눠졌을지 알 수 없어요.
+- Cargo, fresh 판정(`fingerprint/mod.rs`, master): 소스 파일의 mtime을 dep-info 파일의 mtime과 비교하고, 소스 목록은 rustc가 낸 dep-info에서 가져와요. 모듈 하나를 고치면 그 타깃 전체가 dirty라는 것은 이 판정에서 읽어낸 추론이에요(문서 문장은 아니에요). 증분을 켰을 때 실제 재컴파일 범위는 문서에 없고, rustc-dev-guide의 CGU 단위 재사용 설명이 가장 가까워요.
+- nextest(`nexte.st`): "Process-per-test: Each test lives in its own process."라서 전역 상태가 합친 바이너리 안에서도 테스트끼리 섞이지 않아요(`cargo test`는 한 프로세스의 스레드예요). 필터셋: `/regex/`는 앵커 없는 정규식이라 전체에 맞추려면 `/^regex$/`, `test()`의 기본은 contains, `binary()`와 `binary_id()`의 기본은 glob(0.9.64부터), `=`는 정확히 같음. 테스트 이름에는 바이너리 id가 붙지 않아요(`basic::retry_overrides_ignored`). 통합 테스트의 binary id는 `crate::bin`이에요. `nextest list`는 제외되지 않은 모든 바이너리를 실행해서 목록을 얻어요("If a filterset always excludes a particular binary, it will not be run, even to get the list of tests within it."). 바이너리 수와 list 시간을 잰 공개 자료는 없고, 이 저장소의 가장 넓은 체크 12건에서 test 단계의 목록과 시작 시간은 1~5초예요.
+- 공개 측정(다른 프로젝트, 각각 한 번의 측정):
+  - Cargo PR #5022 댓글(2018-02-10, 병합되지 않음): `cargo test --no-run` 68.87 s → 19.95 s, target 5.8 GB → 1.1 GB. 그러나 테스트 파일 하나를 고친 뒤 재빌드는 3.38 s → 4.96 s로 46.75% 느려졌어요.
+  - matklad, "Delete Cargo Integration Tests"(2021-02-27): 컴파일 시간 3배, 산출물 크기 5배 감소, 실행 20 s → 13 s(이름 없는 프로젝트). 단점은 글에 없어요.
+  - uv(astral-sh): 91개 바이너리를 하나로 합쳐 벤치마크가 35 s에서 9~14 s가 됐다가, 2026-06-10에 12개 harness로 다시 나눴어요. 이유: "changing one localized test relinks the entire integration suite." 표: 하나는 국소 수정 뒤 7.52 s에 실행 파일 96.5 MiB, 12개는 2.60 s에 591.2 MiB, 62개(파일당)는 2.58 s에 1,700.9 MiB.
+  - Rune: 59개 바이너리를 하나로 합쳐 `cargo test` 43.697 s → 11.912 s(글의 날짜는 불명).
+  - ndarray(Rust internals 스레드, 2021-11-20): 12코어에서 `touch src/lib.rs && cargo test --no-run -q`가 wall 2.28 s(하나) 대 2.47 s(여럿), CPU 5.91 s 대 25.27 s. 관리자는 합쳐도 즉각적인 이득이 크지 않고 파일 하나 재실행이 약간 느려지며 `cargo test --test <영역>`으로 영역만 고르던 방식이 사라진다고 했어요.
+- 읽지 못했거나 확인하지 못한 것: `tests/<name>/main.rs` 형식이 처음 문서화된 Cargo 버전, 링크 시간과 `strip`·`debug`·`split-debuginfo`가 macOS 링크 시간에 주는 영향의 크기, 증분을 켠 상태에서 모듈 하나를 고쳤을 때 실제 재컴파일 범위, nextest `list` 시간과 바이너리 수의 관계, 필터 형태가 각각 처음 들어간 nextest 버전(확인된 것: 0.9.13 실험적 필터, 0.9.25 `kind`·`binary`·`-E`, 0.9.64 glob·`binary_id`), 현재 폴더가 테스트마다 격리된다는 직접 문장(프로세스 격리에서 따라 나오는 추론), `test(/^module::/)` 예제(문서에 없고 정규식 규칙과 list 출력에서 정리한 것). nextest 쪽 에이전트는 웹 도구 없이 `curl`로 읽었어요.
 
 ## Non-goals
 
@@ -79,6 +137,9 @@ This SPEC plans the work only. No file moves before build 19 is made (leader dec
 - REQ-17 (REQ-3): The home guard baseline shall name a moved test by the area crate as its binary and `<module>::<fn>` as its name.
 - REQ-18 (REQ-2): A test that starts its own test binary again shall name the child test by its module path when the file is a module of an area crate.
 - REQ-19 (REQ-1): The test tree shall keep a target of its own for each top-level test file that a `src/` unit test or a file held by another open card names by its top-level path.
+- REQ-20 (REQ-10): A slice shall stay in the tree only while its numbers of REQ-10 and D-10 meet the criterion that the user chose at approval (D-12); otherwise it is reverted.
+- REQ-21 (REQ-7): A slice shall change in the target lists (`tools/repo_scans.json`, `.config/nextest.toml`, `tools/ci_scope.py`) only the names of the targets it moves.
+- REQ-22 (REQ-5): A slice shall leave the order of the check's steps, the rule that picks tests, and the groups and time limits of the nextest profile to SPEC-20261206-cheap-checks-first and SPEC-20261206-test-split, apart from the names of the targets it moves.
 
 ## Acceptance
 
@@ -96,6 +157,8 @@ This SPEC plans the work only. No file moves before build 19 is made (leader dec
   verify: `cargo test --locked --offline --test test_area_layout solo_`
 - AC-7 (REQ-10): the slice's READY quotes the before-and-after numbers of a cold `cargo test --no-run` in a throwaway worktree, and the equal nextest counts.
   verify: `cargo nextest list --locked --offline --workspace`
+- AC-8 (REQ-20): the slice's READY names the criterion chosen at approval, quotes the four builds of D-10 before and after on the same machine, and states keep or revert · manual: read the READY note and the Result table of the slice
+- AC-9 (REQ-21, REQ-22): the diff of a slice in `.config/nextest.toml`, `tools/repo_scans.json`, `tools/ci_scope.py` and `src/check_affected.rs` changes only names of the targets the slice moves, apart from the one change REQ-11 asks for in `src/check_affected.rs` · manual: the reviewer reads `git diff <base>..<head>` of those four paths
 
 ### The area table (first word of the file name → area; measured counts at `4b173d8849`)
 
@@ -150,7 +213,7 @@ The run time stays about the same because the same tests run. The saving is in c
 ## Plan
 
 0. Slice 0: the table, the layout scan (it passes with nothing moved yet), check affected's area build with module filters, and the AC lint resolution. No file moves.
-1. One slice per area, in this order. The order is by the measured count of open-branch changes to the area's files, fewest first: repo (2), card (8), screen (9), lane (11), spec (11), home (14), update (15), project (29).
+1. One slice per area, in this order. 순서는 열린 브랜치가 그 영역의 파일을 바꾼 횟수를 재서 적은 것부터예요. card 영역은 D-6에 따라 먼저 갔고 끝났어요(슬라이스 1). 2026-12-06에 다시 잰 나머지는 repo(11), screen(15), home(19), update(22), project(26), lane(30), spec(31)이에요. 슬라이스 2는 아래 repo 시범이고, 그 뒤 슬라이스는 시범의 유지·되돌림 판정(D-12)이 나고 사용자가 이 SPEC을 승인한 뒤에(D-11, D-13) 시작해요.
 
    Each slice does the following:
    - re-measure the open branches;
@@ -177,8 +240,10 @@ REQ-11(영역 바이너리 빌드 실패를 고른 모듈마다 보고)은 이 �
 
 - R-1: Conflicts with open branches. A moved file that a branch edits becomes a rename conflict. The order and one area per slice keep each wave small; project, with 29 open edits, goes last.
 - R-2: One process for an area under `cargo test`. Shared state across threads could make a test flaky. REQ-8 and the nine statics check guard it; nextest keeps process-per-test.
-- R-3: The always-on scan list spans every area, so every check builds all eight crates. Each is bigger than one old binary. If one area crate's link time exceeds the old per-target sum, the slice's measurement shows it, and the area splits in two (the table allows up to 12).
+- R-3: The always-on scan list spans every area, so every check builds all eight crates. Each is bigger than one old binary. If one area crate's link time exceeds the old per-target sum, the slice's measurement shows it, and the area splits in two (the table allows up to 12). uv의 측정도 같은 범위를 가리켜요(개정 4 추가): 바이너리 91개를 하나로 합친 뒤 테스트 하나만 고쳐도 묶음 전체가 다시 링크돼서 12개 harness로 다시 나눴고(하나는 7.52초, 12개는 2.60초, 파일당 62개는 2.58초에 실행 파일 합 1,700.9 MiB), 그래서 영역은 8~12개가 쓸 만한 크기예요(D-1).
 - R-4: `ac_command_lint` builds a target during a test when a recorded command names one outside the selection. With area crates it builds a whole area. Slice 0 resolves names through the table without building.
+- R-5: 합친 영역의 테스트 파일 하나를 고치면 영역 크레이트 전체가 다시 컴파일돼요(크레이트 하나가 컴파일 단위 하나이고 Cargo의 fresh 판정은 파일 수정 시각이에요). 지금은 작은 바이너리 하나만 다시 컴파일돼요. 레인이 가장 자주 반복하는 빌드가 바로 이것이라서 D-10이 세 번째 빌드로 재고, D-12가 이를 10%보다 더 느리게 만드는 슬라이스를 되돌려요. 증분 컴파일(`dev`와 그 상속인 `test`의 기본)이 비용을 줄이는데 여기서는 재지 않았어요. 공개 측정이 같은 방향이에요(Cargo PR #5022에서 파일 하나를 고친 뒤 재빌드가 3.38초에서 4.96초, uv에서 하나로는 7.52초에 12개로는 2.60초).
+- R-6: 전체 이동이 줄일 수 있는 몫은 작은데(차가운 빌드의 약 1~1.5분, 체크의 약 10%, 위 다시 잰 값) 파일 562개와 공유 목록을 건드려요. 순서, 슬라이스마다 영역 하나, D-12와 D-13이 단계를 작고 되돌릴 수 있게 하고, 시범 뒤에 멈추는 것도 유효한 결과예요.
 
 ## Decisions
 
@@ -195,12 +260,22 @@ REQ-11(영역 바이너리 빌드 실패를 고른 모듈마다 보고)은 이 �
 | D-9 | The repo area is the next slice and a pilot (card C-804): `repo_scans_table`, `git_env_scrub` and `e2e_temp_home_cli` stay targets of their own (REQ-19), so `src/check_affected.rs`, `src/check_fast.rs` and `src/heavy_slot.rs` are not changed. | The unit tests of the first two files read them as top-level targets; `tests/skill_references_scan.rs`, held by another open card, names the third. | Changing those `src/` files in this slice. |
 | D-10 | The pilot measures four builds before and after: cold, nothing changed, one test file touched, and `tests/common/mod.rs` or a `src/` file touched. Which of them decide keeping or reverting the slice is the user's choice at approval, from the before numbers. | Merging can speed up one build and slow another down; no number is measured yet. | Choosing the measure from reasoning alone. |
 | D-11 | Files move only after the user's approval and after the card that now edits the same test ledgers (C-753) has landed. The before numbers that decide are taken again on that tip. | Both change `tests/repo_scans_table.rs`, `tests/state_folder_mentions.rs` and the state folder allow list. | Moving on today's tip. |
+| D-12 | 시범과 이후 슬라이스는 사용자가 승인 때 고른 기준이 D-10의 네 가지 빌드에서 맞을 때만 유지해요. 추천 기준: 차가운 빌드가 합친 바이너리 하나당 CPU 0.4초 이상 줄고(슬라이스 1은 0.81초), 나머지 세 빌드는 10%보다 더 느려지지 않아요. | 얻을 수 있는 몫이 작아서(체크의 약 10%, 위 다시 잰 값) 레인이 가장 자주 반복하는 빌드(테스트 파일 하나 수정)를 느리게 하는 슬라이스는 차가운 빌드에서 줄인 것보다 더 많이 잃어요. SPEC-20261206-lane-build-dir처럼 전체 빌드의 25%를 기준으로 삼으면 어떤 영역도 통과하지 못해요(47개 파일은 바이너리의 약 8%예요). 공개 측정도 같은 쪽이에요: Cargo PR #5022는 파일 하나를 고친 뒤 재빌드가 46.75% 느려졌고, uv는 하나로 합쳤다가 12개로 다시 나눴어요. | 슬라이스마다 차가운 빌드 25% 단축을 기준으로 삼기, 기준 없이 모든 슬라이스를 유지하기. |
+| D-13 | 이 SPEC이 승인되고, 같은 테스트 표를 잡고 있던 카드(C-753)가 랜딩되고(랜딩됨), 체크의 실행 시간을 맡는 카드(SPEC-20261206-test-split, C-817)가 랜딩되기 전에는 파일을 옮기지 않아요. | 실행이 체크의 약 90%이고(위 다시 잰 값), 그 카드가 nextest 프로필을 바이너리 이름으로 바꾸는데 이동이 그 이름을 바꾸기 때문이에요. 2026-12-06 노트 13206의 측정 뒤 리더의 지시이고 사용자 승인이 아니에요. | 지금 repo 영역을 C-817과 동시에 옮기기. |
+| D-14 | 같은 선택 코드와 `.config/nextest.toml`을 바꾸는 두 카드와의 경계("체크 카드와의 경계" 참고). | 세 카드가 `src/check_affected.rs`와 `.config/nextest.toml`을 고쳐요. 사실마다 주인이 하나면 슬라이스가 다른 카드의 규칙을 다시 쓰지 않아요. | 세 카드를 한 SPEC으로 묶기. |
+
+### 체크 카드와의 경계
+
+- 이 SPEC(카드 C-819)은 테스트 파일이 어디에 있는지(`tests/<area>/`), `tests/areas.toml`, 옮긴 옛 타깃 이름을 영역 크레이트와 모듈 필터로 바꾸는 일(`steps()`와 스캔 목록, REQ-5와 REQ-15), 세 타깃 목록에 적힌 옮긴 타깃의 이름을 맡아요.
+- SPEC-20261206-test-split(카드 C-817)은 scan·fast·slow 묶음에 어떤 테스트가 드는지, 느린 테스트의 시간 제한, 테스트 스레드 수, 고정 선택 표본과 재생, 랜딩이 선택 결과를 인정하는지를 맡아요. 그 묶음의 필터셋은 바이너리 이름(`state_folder_literal_scan`, `test_area_layout`와 그 REQ-3의 나머지)으로 적혀 있어요. 그중 하나를 옮기는 슬라이스는 그 이름만 `binary(=<영역>) & test(/^<모듈>::/)`로 바꾸고 묶음의 나머지는 건드리지 않아요.
+- SPEC-20261206-cheap-checks-first(카드 C-814)는 체크 단계의 순서, 순서표 자리를 요청하기 전에 일찍 끝내기, 범위가 어떤 단계를 계획하는지(예: Rust 경로가 안 바뀌면 `clippy` 없음), 커밋 때의 검사를 맡아요. 슬라이스는 이 중 아무것도 바꾸지 않아요.
+- 셋 중 하나가 먼저 랜딩하면 공유 파일의 line lease 아래에서 나머지 브랜치에 머지해요. 영역 표와 nextest 이름이 접점이에요. C-817이 랜딩된 뒤에는 그 재생 테스트(고정 표본 셋과 기록된 실패)가 모든 슬라이스에서 초록이어야 해요. 옮긴 타깃은 영역 표로 읽으므로, 재생이 누락을 보고하게 만드는 슬라이스는 되돌려요.
 
 ### Unsettled
 
-- U-1: Confirm Cargo's auto-discovery of `tests/<dir>/main.rs` on rustc 1.94.1 by building one empty area crate in slice 0, before any file moves.
+- U-1: (해소, 개정 4) Cargo의 `tests/<dir>/main.rs` 자동 발견은 이 저장소에서 슬라이스 1이 `tests/card/main.rs`를 `card` 타깃으로 실제로 빌드하고 실행해서 확인됐어요(Result).
 - U-2: Check the nine files with a process-global static one by one. Each either reads a constant once or needs REQ-8.
-- U-3: The real saving per area. The report's 3x and 5x come from another project.
+- U-3: 영역마다 실제로 줄어드는 몫. 보고서의 3배와 5배는 다른 프로젝트의 값이에요. 개정 4에서 공개 측정 다섯 건을 읽었고(위 "개정 4에서 읽은 자료"), 이 저장소의 값은 슬라이스 1의 한 번 측정(바이너리당 wall 0.16초, CPU 0.81초)뿐이라서 시범이 영역마다 다시 재요(D-10, D-12).
 
 ## Result
 
