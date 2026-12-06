@@ -179,12 +179,42 @@ pub const LIMITS_FILE: &str = "limits.json";
 /// slot file and where it is. A nested caller in the same folder reuses that slot (REQ-5).
 pub const SLOT_FD_ENV: &str = "MOAI_HEAVY_SLOT_FD";
 
+/// The test threads of the `test` step: the one source of the number. The slots' `limits.json`
+/// does not carry it, and it does not depend on the cores or the slot count.
+pub const DEFAULT_TEST_THREADS: usize = 4;
+
+/// The parallelism of a heavy command: cargo's build jobs and the test threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parallelism {
+    /// The `CARGO_BUILD_JOBS` value: the cores shared out over the slots, at least 2.
+    pub build_jobs: usize,
+    /// The test-thread cap of the `test` step.
+    pub test_threads: usize,
+}
+
+/// The only place that computes the build jobs and the test threads (SPEC-20261206-slot-share
+/// REQ-12): `cores` shared out over `slots` (a count of 0 counts as 1), at least 2, and the
+/// fixed test-thread cap. `check affected`, `check fast`, `audit-prep` and a command run under a
+/// held slot all take their numbers from here, so they give the same ones.
+pub fn parallelism(cores: usize, slots: usize) -> Parallelism {
+    Parallelism {
+        build_jobs: (cores / slots.max(1)).max(2),
+        test_threads: DEFAULT_TEST_THREADS,
+    }
+}
+
+/// `parallelism` for this machine's logical CPUs: what a caller that has no core count of its own
+/// asks for.
+pub fn parallelism_here(slots: usize) -> Parallelism {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    parallelism(cores, slots)
+}
+
 /// The `CARGO_BUILD_JOBS` every command started under a slot gets when the caller set none: the
 /// logical CPUs shared out over the `slots`, at least 2 (SPEC-20261123-heavy-slot-leftover REQ-1;
 /// the rule of `check affected`, so both give the same number).
 pub fn build_jobs_cap(slots: usize) -> usize {
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    crate::check_affected::default_jobs(cpus, slots)
+    parallelism_here(slots).build_jobs
 }
 
 /// The arrival stamp a waiting file starts with (SPEC-20261126-leader-slot-front REQ-3): the time
@@ -3630,7 +3660,10 @@ intr 12345
 #[cfg(all(test, unix))]
 mod share_tests {
     use super::sys::{my_slots, take_one_for_test};
-    use super::{effective, LimitsFile, DEFAULT_MAX, LIMITS_FILE};
+    use super::{
+        build_jobs_cap, effective, parallelism, parallelism_here, LimitsFile, DEFAULT_MAX,
+        DEFAULT_TEST_THREADS, LIMITS_FILE,
+    };
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -3732,5 +3765,78 @@ mod share_tests {
             my_slots(vec![0, 1, 2], &names(&[wide, second, me]), me),
             vec![0]
         );
+    }
+
+    /// REQ-12 / AC-6: the one function gives today's numbers — the build jobs are the cores
+    /// shared out over the slots (a count of 0 counts as 1), at least 2, and the test threads
+    /// are 4 whatever the cores and the slots are. The rule is written out again here so the
+    /// test does not repeat the product's own function.
+    #[test]
+    fn share_ac6_parallelism_gives_todays_build_jobs_and_four_test_threads() {
+        for cores in [1usize, 2, 4, 16, 64] {
+            for slots in 0usize..=4 {
+                let got = parallelism(cores, slots);
+                let want = (cores / slots.max(1)).max(2);
+                assert_eq!(got.build_jobs, want, "{cores} cores / {slots} slots");
+                assert_eq!(got.test_threads, 4, "{cores} cores / {slots} slots");
+            }
+        }
+        assert_eq!(DEFAULT_TEST_THREADS, 4);
+        // The callers that read this machine's cores and the cap under a slot agree with it.
+        let here = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for slots in 0usize..=4 {
+            assert_eq!(
+                parallelism_here(slots),
+                parallelism(here, slots),
+                "{slots} slots"
+            );
+            assert_eq!(
+                build_jobs_cap(slots),
+                parallelism(here, slots).build_jobs,
+                "{slots} slots"
+            );
+        }
+    }
+
+    /// REQ-12 / AC-6: no other file keeps its own copy of the formula. `check affected`,
+    /// `check fast` and `audit-prep` neither name the old jobs function nor read the cores
+    /// themselves; each asks `heavy_slot` instead. The scanned files are not this one, so the
+    /// words below never match their own text.
+    #[test]
+    fn share_ac6_no_other_file_computes_the_jobs_or_threads() {
+        let files = [
+            ("src/check_affected.rs", include_str!("check_affected.rs")),
+            ("src/check_fast.rs", include_str!("check_fast.rs")),
+            ("src/audit_prep.rs", include_str!("audit_prep.rs")),
+        ];
+        for (name, text) in files {
+            for banned in ["default_jobs(", "available_parallelism"] {
+                assert!(
+                    !text.contains(banned),
+                    "{name} computes the parallelism itself ({banned})"
+                );
+            }
+        }
+        // Each of them still gets its number from the one function.
+        let asks = [
+            (
+                "src/check_affected.rs",
+                include_str!("check_affected.rs"),
+                "parallelism_here(",
+            ),
+            (
+                "src/check_fast.rs",
+                include_str!("check_fast.rs"),
+                "parallelism_here(",
+            ),
+            (
+                "src/audit_prep.rs",
+                include_str!("audit_prep.rs"),
+                "build_jobs_cap(",
+            ),
+        ];
+        for (name, text, call) in asks {
+            assert!(text.contains(call), "{name} does not call {call}");
+        }
     }
 }
