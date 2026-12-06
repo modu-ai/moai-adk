@@ -868,7 +868,26 @@ impl Built {
 struct Entry {
     sha: String,
     parents: Vec<String>,
+    /// The committer time in unix seconds; `None` when git's answer is not a number (REQ-26).
+    time: Option<u64>,
     subject: String,
+}
+
+/// The line of a commit that has no passing verdict (SPEC-20261126-release-summary-parts
+/// REQ-18, REQ-20, REQ-21, REQ-26): a `FAIL` line when a `FAIL` verdict stands against it (never
+/// a `PRE` line, whatever its time), else a `PRE` line when its committer time is known and
+/// before [`PRE_CUTOFF_UNIX`], else a `NONE` line.
+fn without_verdict(
+    time: Option<u64>,
+    failed: Option<String>,
+    cards: Vec<i64>,
+    title: String,
+) -> Kind {
+    match (failed, time) {
+        (Some(why), _) => Kind::Fail { why, cards, title },
+        (None, Some(t)) if t < PRE_CUTOFF_UNIX => Kind::Pre { t, cards, title },
+        (None, _) => Kind::None { cards, title },
+    }
 }
 
 /// One `card.landed` row of the ledger for a commit of the range.
@@ -925,7 +944,7 @@ fn read_entries(project: &Path, base: &str, head: &str) -> Result<Vec<Entry>> {
             "log",
             "--first-parent",
             "--reverse",
-            "--format=%H%x1f%P%x1f%s%x1e",
+            "--format=%H%x1f%P%x1f%ct%x1f%s%x1e",
             &range,
         ],
     )?;
@@ -935,15 +954,16 @@ fn read_entries(project: &Path, base: &str, head: &str) -> Result<Vec<Entry>> {
         if record.trim().is_empty() {
             continue;
         }
-        let mut fields = record.splitn(3, '\u{1f}');
-        let (Some(sha), Some(parents), Some(subject)) =
-            (fields.next(), fields.next(), fields.next())
+        let mut fields = record.splitn(4, '\u{1f}');
+        let (Some(sha), Some(parents), Some(time), Some(subject)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
         else {
             return Err("git log answered a record this command cannot read".to_string());
         };
         entries.push(Entry {
             sha: sha.to_string(),
             parents: parents.split_whitespace().map(str::to_string).collect(),
+            time: time.trim().parse::<u64>().ok(),
             subject: subject.to_string(),
         });
     }
@@ -1260,14 +1280,19 @@ pub fn build(req: &Request) -> Result<Built> {
                     "commit": entry.sha, "state": "FAIL", "cards": card_names(&cards),
                     "why": why, "reasons": reasons,
                 }));
-                Kind::Fail { why, cards, title }
+                without_verdict(entry.time, Some(why), cards, title)
             } else if !reasons.is_empty() {
-                counts[2] += 1;
-                missing.push(json!({
-                    "commit": entry.sha, "state": "NONE", "cards": card_names(&cards),
-                    "why": reasons[0]["why"], "reasons": reasons,
-                }));
-                Kind::None { cards, title }
+                let kind = without_verdict(entry.time, None, cards.clone(), title);
+                // A `PRE` line is a landing the first v4 does not ask a verdict for: it makes
+                // the summary neither incomplete nor a `missing` entry (REQ-18).
+                if !matches!(kind, Kind::Pre { .. }) {
+                    counts[2] += 1;
+                    missing.push(json!({
+                        "commit": entry.sha, "state": "NONE", "cards": card_names(&cards),
+                        "why": reasons[0]["why"], "reasons": reasons,
+                    }));
+                }
+                kind
             } else {
                 counts[0] += 1;
                 let verdicts = judged
@@ -1292,15 +1317,15 @@ pub fn build(req: &Request) -> Result<Built> {
                 Kind::Pass(verdicts)
             }
         } else {
-            counts[2] += 1;
-            missing.push(json!({
-                "commit": entry.sha, "state": "NONE", "cards": [],
-                "why": "no_landing_row", "reasons": [],
-            }));
-            Kind::None {
-                cards: Vec::new(),
-                title,
+            let kind = without_verdict(entry.time, None, Vec::new(), title);
+            if !matches!(kind, Kind::Pre { .. }) {
+                counts[2] += 1;
+                missing.push(json!({
+                    "commit": entry.sha, "state": "NONE", "cards": [],
+                    "why": "no_landing_row", "reasons": [],
+                }));
             }
+            kind
         };
         lines.push(Line {
             sha: entry.sha.clone(),
@@ -2589,6 +2614,71 @@ mod tests {
         };
         let why = plan_comments(&whole).expect_err("more than 99 parts are refused");
         assert!(why.contains("99 parts"), "{why}");
+    }
+
+    fn line_of(time: Option<u64>, failed: Option<&str>) -> Kind {
+        without_verdict(
+            time,
+            failed.map(str::to_string),
+            vec![5],
+            "a commit".to_string(),
+        )
+    }
+
+    #[test]
+    fn a_commit_before_the_cutoff_without_a_verdict_is_a_pre_line() {
+        for t in [0, 1_700_000_000, PRE_CUTOFF_UNIX - 1] {
+            assert_eq!(
+                line_of(Some(t), None),
+                Kind::Pre {
+                    t,
+                    cards: vec![5],
+                    title: "a commit".into()
+                },
+                "t={t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_commit_at_or_after_the_cutoff_without_a_verdict_stays_none() {
+        for t in [PRE_CUTOFF_UNIX, PRE_CUTOFF_UNIX + 1, u64::MAX] {
+            assert_eq!(
+                line_of(Some(t), None),
+                Kind::None {
+                    cards: vec![5],
+                    title: "a commit".into()
+                },
+                "t={t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fail_before_the_cutoff_is_never_a_pre_line() {
+        for time in [
+            Some(0),
+            Some(PRE_CUTOFF_UNIX - 1),
+            Some(PRE_CUTOFF_UNIX),
+            None,
+        ] {
+            let kind = line_of(time, Some("verdict_fail"));
+            assert!(
+                matches!(&kind, Kind::Fail { why, .. } if why == "verdict_fail"),
+                "{time:?}: {kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_commit_with_an_unreadable_time_stays_none() {
+        assert_eq!(
+            line_of(None, None),
+            Kind::None {
+                cards: vec![5],
+                title: "a commit".into()
+            }
+        );
     }
 
     #[test]

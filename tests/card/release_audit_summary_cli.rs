@@ -1231,6 +1231,92 @@ fn a_summary_over_the_cap_is_refused_not_cut() {
     assert!(plan["bytes"].as_u64().unwrap() <= 60_000);
 }
 
+/// SPEC-20261126-release-summary-parts AC-7 (REQ-18 to REQ-21, REQ-26, REQ-1): a commit committed
+/// before the cutoff with no verdict is a `PRE` line with its time, a `FAIL` one is still `FAIL`,
+/// a later one is still `NONE`; `PRE` lines are no `missing` entry and do not make the summary
+/// incomplete; the header and `counts.pre` carry the count only when there is a `PRE` line; and
+/// the gate reads what the command printed.
+#[test]
+fn pre_lines_and_their_count_are_in_the_preview() {
+    let w = World::new();
+    let base = w.head();
+    let before = summary::PRE_CUTOFF_UNIX - 1000;
+    w.fast_history_at(4, before);
+    let early = w.first_parent(&base, &w.head());
+    let failed = w.card();
+    w.verdict(failed, &early[3], false, S_REV);
+    w.landed(failed, &early[3], None);
+    let late = w.commit("committed after the cutoff", Some(S_AUTH));
+    let passing = w.commit("a passing landing", Some(S_AUTH));
+    w.passed(&passing, S_REV);
+
+    let plan = w.plan(&base, &passing);
+    let s = read(&plan);
+    for (i, sha) in early[..3].iter().enumerate() {
+        assert!(
+            matches!(&s.lines[i].kind, Kind::Pre { t, cards, .. }
+                if *t == before + i as u64 && cards.is_empty()),
+            "{sha}: {:?}",
+            s.lines[i].kind
+        );
+        assert_eq!(&s.lines[i].sha, sha);
+    }
+    assert!(
+        matches!(&s.lines[3].kind, Kind::Fail { cards, .. } if cards == &vec![failed]),
+        "a FAIL before the cutoff stays FAIL: {:?}",
+        s.lines[3].kind
+    );
+    assert!(
+        matches!(&s.lines[4].kind, Kind::None { .. }) && s.lines[4].sha == late,
+        "a commit after the cutoff stays NONE: {:?}",
+        s.lines[4].kind
+    );
+    assert!(matches!(s.lines[5].kind, Kind::Pass(_)));
+    assert_eq!(
+        plan["counts"],
+        json!({"pass": 1, "abs": 0, "none": 1, "fail": 1, "pre": 3}),
+        "{plan}"
+    );
+    let states: Vec<&str> = plan["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["FAIL", "NONE"], "PRE lines are no missing entry");
+    let header = plan["text"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(header.contains(" landings=6 pre=3"), "{header}");
+
+    // A range of `PRE` lines only is complete, and the gate counts them.
+    let only = w.plan(&base, &early[2]);
+    assert_eq!(only["complete"], json!(true), "{only}");
+    assert_eq!(
+        only["counts"],
+        json!({"pass": 0, "abs": 0, "none": 0, "fail": 0, "pre": 3})
+    );
+    let input: audit_gate::Input = serde_json::from_value(json!({
+        "schema_version": 1, "pr": 9, "head": early[2], "body": "audit-tier: 2\n\nbody",
+        "comments": [{"id": 31, "body": only["text"], "author_association": "MEMBER"}],
+        "release_base": base,
+    }))
+    .unwrap();
+    let decided = audit_gate::decide(&input);
+    assert_eq!(decided["state"], "pass", "{decided}");
+    assert_eq!(decided["rule"], "release-summary", "{decided}");
+    assert_eq!(decided["pre_counted"], json!(3), "{decided}");
+
+    // A range with no `PRE` line has no `pre` field and the bytes it always had.
+    let none = w.plan(&early[3], &passing);
+    assert!(none["counts"].get("pre").is_none(), "{none}");
+    assert!(!none["text"].as_str().unwrap().contains(" pre="), "{none}");
+}
+
 /// The parts of a split plan: their texts, in order, and what each says of itself.
 fn parts_of(plan: &Value) -> Vec<(String, summary::Parsed)> {
     plan["parts"]
