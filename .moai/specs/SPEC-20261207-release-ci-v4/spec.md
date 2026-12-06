@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-release-ci-v4
 title: "v4 릴리스 CI: release/** 푸시 한 번에 세 OS 체크와 빌드, 그 밖에는 아무것도 돌지 않게"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: spec/release-ci-v4-20261207
+approval: {by: user, at: 2026-12-07, basis: "사용자 결정 2026-12-07 08:4x KST, 리더 세션의 질문 도구에서 기본값으로 승인 (Recommended)을 골랐어요: ci.yml·candidate.yml 파일째 삭제, 집계 체크 이름 ci 유지, moai-label-sync.yml PR 트리거 삭제(결정 로그 ㉑ 줄, 카드 노트 note:831:56cbd19dcaec6f7d8b2fb4832ed9ca55). 대상은 draft 커밋 7494df9ca9이고, digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:c9cb193a616bb470cb66741251d6d9cd35055d1e616fe3096a779024b8299bb8"}
 ---
 
 # v4 릴리스 CI: release/** 푸시 한 번에 세 OS 체크와 빌드, 그 밖에는 아무것도 돌지 않게
