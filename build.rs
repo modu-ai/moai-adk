@@ -5,7 +5,10 @@
 //! file there: no shared line in `src/main.rs` or a shared document list changes, so two
 //! branches that each add an operation merge without a conflict.
 
-use std::{env, fs, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 // `version` (the earlier `+local.<n>` form) is not used here.
 #[allow(dead_code)]
@@ -22,6 +25,38 @@ mod headver;
 #[path = "src/build_commit.rs"]
 mod build_commit;
 
+/// The git files watched so that a changed commit re-runs the script. A primary checkout
+/// (`.git` is a folder): `.git/HEAD`, which a branch switch changes and a commit on a branch
+/// does not. A linked worktree (`.git` is a file naming `gitdir: <path>`, absolute or relative
+/// to the manifest folder): that folder's `HEAD`, and its `logs/HEAD`, which a commit or a
+/// reset changes too; with no log, the loose ref file HEAD names in the common folder. Only
+/// existing paths are returned: cargo takes a missing watched path as changed and recompiles
+/// on every build.
+// @cc:careful an edit of a source file alone does not re-run the script, so the commit's
+// `-dirty` mark is the one of the script's last run.
+fn git_watch(root: &Path) -> Vec<PathBuf> {
+    let dot_git = root.join(".git");
+    let mut watch = Vec::new();
+    if dot_git.is_dir() {
+        watch.push(PathBuf::from(".git/HEAD"));
+    } else if let Ok(pointer) = fs::read_to_string(&dot_git) {
+        if let Some(path) = pointer.trim().strip_prefix("gitdir:") {
+            let gitdir = root.join(path.trim());
+            let (head, log) = (gitdir.join("HEAD"), gitdir.join("logs/HEAD"));
+            if !log.exists() {
+                let text = fs::read_to_string(&head).unwrap_or_default();
+                if let Some(name) = text.trim().strip_prefix("ref:") {
+                    let common = fs::read_to_string(gitdir.join("commondir")).unwrap_or_default();
+                    watch.push(gitdir.join(common.trim()).join(name.trim()));
+                }
+            }
+            watch.extend([head, log]);
+        }
+    }
+    watch.retain(|path| root.join(path).exists());
+    watch
+}
+
 /// `MOAI_BUILD_VERSION` and `MOAI_BUILD_NOTE` for `crate::BUILD_VERSION` and
 /// `crate::BUILD_NOTE` (card C-67 S1): HeadVer `{head}.{yearweek}.{build}` from the `HEADVER`
 /// file, the UTC build date (`SOURCE_DATE_EPOCH` when it is set, else the clock) and
@@ -32,12 +67,13 @@ fn build_version() {
     println!("cargo:rerun-if-env-changed={}", local_build::ENV);
     println!("cargo:rerun-if-env-changed={}", local_build::CI_ENV);
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    // SPEC-20261203-build-commit-metadata: a caller-set commit re-runs the script; the tracked
-    // HEAD file is watched for a changed commit (a linked worktree's real HEAD file sits at the
-    // path its `.git` file names, so this one stays absent — the SPEC Risks accept the stale
-    // value until the next full script run).
+    // SPEC-20261203-build-commit-metadata: a caller-set commit re-runs the script, and so does
+    // a change of the git files `git_watch` names.
     println!("cargo:rerun-if-env-changed={}", build_commit::CALLER_ENV);
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    let root = env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
+    for path in git_watch(Path::new(&root)) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/local_build.rs");
     println!("cargo:rerun-if-changed=src/headver.rs");
@@ -50,7 +86,6 @@ fn build_version() {
     let raw_ci = env::var(local_build::CI_ENV).ok();
     let ci = local_build::number_of(local_build::CI_ENV, raw_ci.as_deref())
         .unwrap_or_else(|reason| panic!("{reason}"));
-    let root = env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
     let head = fs::read_to_string(Path::new(&root).join(headver::HEAD_FILE)).ok();
     let now = match env::var("SOURCE_DATE_EPOCH") {
         Ok(s) => s.parse::<i64>().unwrap_or_else(|_| {
