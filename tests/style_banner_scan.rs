@@ -262,12 +262,8 @@ mod style_banner {
             "a snapshot of the Go generation detection source",
         ),
         (
-            "skills/moai-html-report/SKILL.md",
+            "skills/moai/references/report/report.md",
             "the tier map keeps the earlier name for sessions started before the rename",
-        ),
-        (
-            "templates/bundle-packs/.claude/skills/moai-domain-html-report/SKILL.md",
-            "the same tier map in the bundle-pack copy",
         ),
         (
             "templates/claude/output-styles/moai-easy.md",
@@ -348,14 +344,11 @@ mod style_banner {
         }
     }
 
-    /// AC-13 (REQ-21): the tier map of the html-report skill and of its bundle-pack copy resolves
+    /// AC-13 (REQ-21): the tier map of the html report reference resolves
     /// `MoAI-Style` to `basic` and keeps `MoAI-Easy` resolving to `basic` as the earlier name.
     #[test]
     fn ac13_the_html_report_tier_map_knows_the_new_and_the_earlier_style_name() {
-        for rel in [
-            "skills/moai-html-report/SKILL.md",
-            "templates/bundle-packs/.claude/skills/moai-domain-html-report/SKILL.md",
-        ] {
+        for rel in ["skills/moai/references/report/report.md"] {
             let text = fs::read_to_string(Path::new(ROOT).join(rel)).unwrap();
             for name in ["MoAI-Style", "MoAI-Easy"] {
                 let row = format!("| `{name}` | `basic` |");

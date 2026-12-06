@@ -277,7 +277,7 @@ rules — says `accent` or `surface`, and looks the value up here. Swapping the
 skin therefore means editing this one table; nothing downstream changes.
 
 The default skin is aligned to the project design system
-(`moai-domain-html-report` tokens): warm ivory paper, clay terracotta accent,
+(the `references/report/design-tokens.md` tokens of the moai skill): warm ivory paper, clay terracotta accent,
 warm near-black ink. The skill keeps its own copy of the values — it does not
 read a runtime token file — so the diagram renders offline. Substitute a
 project's own tokens freely, but substitute the whole set, so the contrast

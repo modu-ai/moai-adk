@@ -1,15 +1,21 @@
-//! SPEC-20261122-html-report-skill AC-1 to AC-4: the moai package carries the internal
-//! html-report skill (`skills/moai-html-report`). The four tests read a fixed list of the eleven
-//! package files and walk no folder: the frontmatter and the withdrawn Go-era text (AC-1), the
-//! html head fonts and the mustache braces of the six templates (AC-2), the artifact page text
-//! (AC-3) and the delivery order of SKILL.md (AC-4).
+//! SPEC-20261207-html-report-in-moai: the html report rules and templates live in one reference
+//! of the moai skill (`skills/moai/references/report`), and the separate report skill, its bundle
+//! pack copy and the entry text that sends a report request there are pinned here. The first four
+//! tests read a fixed list of the eleven package files and walk no folder: the files, their size
+//! cap and the withdrawn Go-era text (AC-1), the html head fonts and the mustache braces of the
+//! six templates, the artifact page text and the delivery order of `report.md`. The last four
+//! tests pin the entry text of `skills/moai/SKILL.md` (AC-2), the removed folders and the one
+//! skill left under `skills/` (AC-3) and the bundle pack text (AC-4).
 
 use std::fs;
 use std::path::Path;
 
 use moai_cli::home_root::MOAI_DIR;
 
-const DIR: &str = "skills/moai-html-report";
+const DIR: &str = "skills/moai/references/report";
+const ENTRY: &str = "report.md";
+/// The one cap a package file has (SPEC-20261207-html-report-in-moai REQ-1).
+const FILE_CAP: u64 = 65_536;
 const REFERENCES: [&str; 4] = [
     "artifact-contract.md",
     "craft-fundamentals.md",
@@ -22,10 +28,10 @@ const PRETENDARD: &str = r#"<link rel="stylesheet" href="https://cdn.jsdelivr.ne
 const MONO: &str = r#"<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">"#;
 const MERMAID: &str = "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js";
 
-/// The eleven package files, relative to the skill folder.
+/// The eleven package files, relative to the report reference folder.
 fn skill_files() -> Vec<String> {
-    let mut files = vec!["SKILL.md".to_string()];
-    files.extend(REFERENCES.iter().map(|r| format!("references/{r}")));
+    let mut files = vec![ENTRY.to_string()];
+    files.extend(REFERENCES.iter().map(|r| r.to_string()));
     files.extend(template_files());
     files
 }
@@ -33,7 +39,7 @@ fn skill_files() -> Vec<String> {
 fn template_files() -> Vec<String> {
     TEMPLATES
         .iter()
-        .map(|t| format!("references/templates/{t}.html.mustache"))
+        .map(|t| format!("templates/{t}.html.mustache"))
         .collect()
 }
 
@@ -93,18 +99,18 @@ fn brace_errors(text: &str) -> Vec<String> {
     errors
 }
 
-/// The `## Delivery` section of SKILL.md, up to the next `## ` heading.
+/// The `## Delivery` section of report.md, up to the next `## ` heading.
 fn delivery_section(skill: &str) -> &str {
     let start = skill
         .find("\n## Delivery\n")
-        .expect("SKILL.md has a `## Delivery` section");
+        .expect("report.md has a `## Delivery` section");
     let body = &skill[start + 1..];
     let end = body[3..].find("\n## ").map_or(body.len(), |i| i + 3);
     &body[..end]
 }
 
 #[test]
-fn the_package_carries_the_internal_skill_with_no_go_era_text() {
+fn the_moai_skill_carries_the_report_reference_with_no_go_era_text() {
     // The project-folder matcher in both directions.
     let reports = reports_dir();
     assert!(project_report_paths(&format!("in `~/{reports}moai-adk/`")).is_empty());
@@ -117,24 +123,22 @@ fn the_package_carries_the_internal_skill_with_no_go_era_text() {
     for rel in skill_files() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR).join(&rel);
         assert!(path.is_file(), "{DIR}/{rel} is missing");
+        let size = fs::metadata(&path).expect("metadata").len();
+        assert!(
+            size <= FILE_CAP,
+            "{DIR}/{rel} is {size} bytes, over {FILE_CAP}"
+        );
     }
 
-    let skill = read("SKILL.md");
+    // The entry is a reference page, not a skill: no frontmatter, a title first.
+    let entry = read(ENTRY);
     assert!(
-        skill.starts_with("---\n"),
-        "SKILL.md starts with frontmatter"
-    );
-    let end = skill[4..]
-        .find("\n---\n")
-        .expect("SKILL.md frontmatter is closed");
-    let frontmatter: Vec<&str> = skill[4..4 + end].lines().collect();
-    assert!(
-        frontmatter.contains(&"name: moai-html-report"),
-        "{frontmatter:?}"
+        entry.starts_with("# "),
+        "{ENTRY} starts with a title, not frontmatter"
     );
     assert!(
-        frontmatter.contains(&"user-invocable: false"),
-        "{frontmatter:?}"
+        !entry.contains("user-invocable"),
+        "{ENTRY} still talks about being a skill"
     );
 
     for rel in skill_files() {
@@ -189,24 +193,24 @@ fn the_html_head_loads_pretendard_and_html_fields_use_three_braces() {
         assert_eq!(brace_errors(&text), Vec::<String>::new(), "{rel}");
     }
 
-    let skill = read("SKILL.md");
+    let skill = read(ENTRY);
     assert!(
         skill.contains(MERMAID),
-        "SKILL.md names the exact mermaid script"
+        "report.md names the exact mermaid script"
     );
     assert!(
         skill.contains("mmd-fallback"),
-        "SKILL.md names the visible fallback"
+        "report.md names the visible fallback"
     );
     assert!(
         !skill.contains("mermaid@11/"),
-        "SKILL.md keeps a version range"
+        "report.md keeps a version range"
     );
 }
 
 #[test]
 fn the_artifact_text_names_google_fonts_noto_by_language_and_pre_mermaid() {
-    let text = read("references/artifact-contract.md");
+    let text = read("artifact-contract.md");
     for name in [
         "fonts.googleapis.com",
         "fonts.gstatic.com",
@@ -236,7 +240,7 @@ fn the_artifact_text_names_google_fonts_noto_by_language_and_pre_mermaid() {
 
 #[test]
 fn the_delivery_section_follows_the_report_rule() {
-    let skill = read("SKILL.md");
+    let skill = read(ENTRY);
     let delivery = delivery_section(&skill);
     let steps = [
         "**The md record.**",
@@ -256,7 +260,7 @@ fn the_delivery_section_follows_the_report_rule() {
         delivery.contains(&format!("~/{}", reports_dir())),
         "{delivery}"
     );
-    // Every `references/...` file SKILL.md points to ships: in this skill or in the moai skill.
+    // Every `references/...` file report.md points to ships in the moai skill.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills");
     // A path with a `<placeholder>` is a pattern, not a file.
     let named: Vec<&str> = skill
@@ -265,25 +269,128 @@ fn the_delivery_section_follows_the_report_rule() {
         .filter(|rel| !rel.contains('<'))
         .collect();
     assert!(
-        named.contains(&"references/artifact-contract.md"),
+        named.contains(&"references/report/artifact-contract.md"),
         "{named:?}"
     );
     for rel in named {
-        let ships = |skill_dir: &str| {
-            let path = root.join(skill_dir).join(rel);
-            if rel.ends_with('/') {
-                path.is_dir()
-            } else {
-                path.is_file()
-            }
+        let path = root.join("moai").join(rel);
+        let ships = if rel.ends_with('/') {
+            path.is_dir()
+        } else {
+            path.is_file()
         };
         assert!(
-            ships("moai-html-report") || ships("moai"),
-            "SKILL.md points to {rel}, which no shipped skill holds"
+            ships,
+            "report.md points to {rel}, which the moai skill does not hold"
         );
     }
     assert!(
         !skill.contains("xdg-open"),
-        "SKILL.md still opens a browser"
+        "report.md still opens a browser"
     );
+}
+
+fn repo(rel: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+}
+
+/// The text of `skills/moai/SKILL.md` without its frontmatter, and the frontmatter alone.
+fn moai_skill() -> (String, String) {
+    let text = fs::read_to_string(repo("skills/moai/SKILL.md")).expect("skills/moai/SKILL.md");
+    let end = text[4..].find("\n---\n").expect("frontmatter is closed") + 4;
+    (text[4..end].to_string(), text[end + 5..].to_string())
+}
+
+#[test]
+fn report_entry_the_moai_skill_sends_an_artifact_or_html_report_request_to_the_reference() {
+    let (frontmatter, body) = moai_skill();
+    let description = frontmatter
+        .lines()
+        .find(|l| l.starts_with("description:"))
+        .expect("the skill has a description");
+    for word in ["artifact", "html report"] {
+        assert!(
+            description.to_lowercase().contains(word),
+            "the moai description does not name `{word}`: {description}"
+        );
+    }
+    // The start order names the reference and the three words a person types for a report.
+    assert!(
+        body.contains("`references/report/report.md`"),
+        "SKILL.md does not name the report reference"
+    );
+    for word in ["아티팩트", "html 보고서", "HTML report"] {
+        assert!(body.contains(word), "SKILL.md does not name `{word}`");
+    }
+    assert!(
+        repo("skills/moai/references/report/report.md").is_file(),
+        "the reference SKILL.md names is missing"
+    );
+    // The report is no route of its own: the entry text sends the request (SPEC D-3).
+    let routes = fs::read_to_string(repo("skills/moai/references/routes.json")).expect("routes");
+    assert!(
+        !routes.to_lowercase().contains("report"),
+        "routes.json names a report route"
+    );
+}
+
+#[test]
+fn report_removed_the_separate_skill_and_the_bundle_pack_copy_are_gone() {
+    for gone in [
+        "skills/moai-html-report",
+        "templates/bundle-packs/.claude/skills/moai-domain-html-report",
+        "src/update/extra_skill.rs",
+    ] {
+        assert!(!repo(gone).exists(), "{gone} still exists");
+    }
+    let packs = fs::read_to_string(repo("templates/bundle-packs/packs.json")).expect("packs.json");
+    for name in ["moai-html-report", "moai-domain-html-report"] {
+        assert!(!packs.contains(name), "packs.json still names {name}");
+    }
+}
+
+/// Moved here from the Python dist include check (the user's pick U-1 of the SPEC): everything
+/// under `skills/` ships, and it is the moai skill package alone, with its `SKILL.md`.
+#[test]
+fn report_removed_the_skills_folder_holds_the_moai_skill_package_alone() {
+    let mut names: Vec<String> = fs::read_dir(repo("skills"))
+        .expect("skills folder")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["moai"], "{names:?}");
+    assert!(
+        repo("skills/moai/SKILL.md").is_file(),
+        "skills/moai/SKILL.md is missing"
+    );
+}
+
+#[test]
+fn report_pack_text_no_pack_file_names_the_removed_skill_and_siblings_name_the_reference() {
+    let root = repo("templates/bundle-packs");
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(text) = fs::read_to_string(&path) {
+                assert!(
+                    !text.contains("moai-domain-html-report"),
+                    "{} names moai-domain-html-report",
+                    path.display()
+                );
+            }
+        }
+    }
+    for rel in [
+        "templates/bundle-packs/.claude/skills/moai-domain-design-dna/SKILL.md",
+        "templates/bundle-packs/.claude/skills/moai-domain-svg-infographic/SKILL.md",
+    ] {
+        let text = fs::read_to_string(repo(rel)).expect(rel);
+        assert!(
+            text.contains("references/report/report.md"),
+            "{rel} does not name the moai report reference"
+        );
+    }
 }

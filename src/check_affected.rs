@@ -991,12 +991,11 @@ pub(crate) fn wide_class(path: &str) -> Option<&'static str> {
 /// list: the landing code under `src/card/land/`. The floor entry `src/card/land` also holds
 /// `src/card/land.rs`, `src/card/landed.rs` and any other path that starts the same way; those are
 /// not narrowed and stay on the audit floor.
-const NARROWED_FLOOR: [&str; 8] = [
+const NARROWED_FLOOR: [&str; 7] = [
     "src/update.rs",
     "src/update_models.rs",
     "src/update_tux.rs",
     "src/update/switch.rs",
-    "src/update/extra_skill.rs",
     "src/home_style.rs",
     "src/home_routing.rs",
     "src/home_routing/rules.rs",

@@ -796,7 +796,6 @@ fn screen_result_run_record_leaves_tidy_remaining_when_not_committed() {
     // built here from an edited result with no skill files in it, so nothing is read from disk.
     let mut edited = partial.clone();
     edited["result"] = Value::Null;
-    edited["extra_skills_result"] = Value::Null;
     edited["tidy_result"]["receipt"] = json!("not_written");
     let run = moai_cli::update::run_receipt::build(&skipping.home, &edited);
     assert!(names_tidy(&run["remaining"]), "{run}");

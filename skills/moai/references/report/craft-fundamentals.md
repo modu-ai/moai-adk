@@ -24,7 +24,7 @@ statement twitch; tabular digits align by place value.
 ## Neutrals are choices
 
 A dead-center mid-grey (`#808080`) announces that nobody thought about it. Tint
-the neutral faintly toward the accent instead. This skill's greyscale
+the neutral faintly toward the accent instead. This reference's greyscale
 (`--g100` / `--g300` / `--g500` / `--g700`) is already warm-tinted to sit with
 `--clay`; use it deliberately rather than reaching for a raw grey.
 
@@ -35,7 +35,7 @@ does (someone manages *notifications*, never *webhook config*). Verbs stay
 active; every control declares its exact effect. An error message diagnoses the
 failure and prescribes the fix — never groveling, never hand-waving. Precision
 outperforms wit. Write every word in the user's conversation language, the way
-a native writer would (`SKILL.md` § Language).
+a native writer would (`report.md` § Language).
 
 ## Make structure mean something
 
@@ -59,7 +59,7 @@ on composition, not on the cliché.
 
 Non-void elements closed, attributes double-quoted, keyboard focus visible,
 `prefers-reduced-motion` respected. When the rendering question is
-structural-diagram vs quantitative-chart, the answer is in `SKILL.md`
+structural-diagram vs quantitative-chart, the answer is in `report.md`
 § Diagram Policy — this file does not override it.
 
 ---
@@ -67,5 +67,5 @@ structural-diagram vs quantitative-chart, the answer is in `SKILL.md`
 ## Cross-references
 
 - `design-tokens.md` — the fixed palette (the authority; this file never changes a token)
-- `SKILL.md` § Diagram Policy — diagram selection and the JS rule
-- `SKILL.md` § Audience Tiers — what depth each tier adds (craft is orthogonal to tier)
+- `report.md` § Diagram Policy — diagram selection and the JS rule
+- `report.md` § Audience Tiers — what depth each tier adds (craft is orthogonal to tier)

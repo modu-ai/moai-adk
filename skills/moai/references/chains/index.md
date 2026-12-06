@@ -38,3 +38,4 @@ Rules for every chain:
 - AGENT takes one card at a time, hands its plan, implementation and documents to `moai-plan`, `moai-impl` and `moai-docs` in turn, and hands the card back for audit; its own steps are in `workflows/agent.md`. It audits and lands nothing.
 - A timer that repeats the leader round (`/loop`, a cron task or a wakeup) is armed only as `internal/loop` says.
 - When the host cannot start agents, the parent session follows the same order itself and keeps the implementing and auditing contexts apart.
+- A request for an artifact or an html report (아티팩트, html 보고서, HTML report), and every report a route writes, reads `report/report.md` before the md record, the html and the artifact are made; the report is no route and no agent of its own.

@@ -2,7 +2,7 @@
 
 What the artifact version of a report satisfies before it is published as a
 Claude Artifact. Modes, audience tiers and the md record stay owned by
-`SKILL.md`; this page covers only the hosted page. Load the host's
+`report.md`; this page covers only the hosted page. Load the host's
 `artifact-design` skill before the publish: it holds the full page contract,
 and this page is its summary for reports.
 
@@ -181,4 +181,4 @@ Inline SVG charts stay as they are.
   and publish it as its own call.
 
 The delivery order (md record, html, one publish, the refusal line) is in
-`SKILL.md` § Delivery.
+`report.md` § Delivery.

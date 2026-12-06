@@ -2,7 +2,6 @@
  "schema_version": 1,
  "base_names": [
   "moai",
-  "moai-html-report",
   "moai-plan",
   "moai-ref-cross-model-audit",
   "moai-ref-owasp-checklist",
@@ -87,14 +86,6 @@
      "root": "claude-skills",
      "path": ".claude/skills/moai-domain-design-dna",
      "sha256": "cf40ecbaacbd0279f372eed515ef7143710ae86a40a033c884a6ec7897dd82f9",
-     "depends_skills": []
-    },
-    {
-     "name": "moai-domain-html-report",
-     "kind": "skill",
-     "root": "claude-skills",
-     "path": ".claude/skills/moai-domain-html-report",
-     "sha256": "3ab57e1cff0f480221614925dcb1b0fdf8226447831e2d160eb02da59fe740c3",
      "depends_skills": []
     },
     {

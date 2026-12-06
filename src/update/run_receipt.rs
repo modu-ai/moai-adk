@@ -7,7 +7,7 @@
 //! compared with the `after_sha256` the result names. The end screen is drawn from this record, not
 //! from the parts one by one.
 //!
-//! Only the files of the moai skill and of the skill folders beside it carry an expected digest in
+//! Only the files of the moai skill carry an expected digest in
 //! the result. Every other part of a run is listed in `not_compared` with a reason and its own
 //! receipt, whatever its state: it either writes files the result gives no digest for, or only
 //! moves and links. A skill part is listed too when a file it planned to change was not compared.
@@ -18,7 +18,7 @@
 //! leaves the folder as it was, its `run` still sits in the result. A write failure is
 //! reported as `receipt_error` and never replaces the apply result.
 
-use super::{current_install_id, now_rfc3339, projection_root, sha256_hex, skills_parent};
+use super::{current_install_id, now_rfc3339, projection_root, sha256_hex};
 use crate::apply::{publish_replace, read_opt};
 use serde_json::{json, Value};
 use std::{
@@ -122,52 +122,6 @@ fn skill_parts(r: &Value) -> Vec<Part> {
     out
 }
 
-/// The parts of the skill folders beside the moai skill. A result without `parts` is a refused or
-/// failed step and counts as one open part.
-fn extra_parts(r: &Value) -> Vec<Part> {
-    if r.is_null() {
-        return Vec::new();
-    }
-    let Some(parts) = r["parts"].as_array() else {
-        return vec![Part {
-            part: "extra_skills",
-            host: None,
-            skill: None,
-            state: r["state"].as_str().unwrap_or("").to_string(),
-            end: End::Open,
-            reason: text(&r["reason"]).or_else(|| text(&r["message"])),
-        }];
-    };
-    parts
-        .iter()
-        .map(|p| {
-            let status = p["status"].as_str().unwrap_or("").to_string();
-            let held = conflicts(&p["files"]);
-            let (end, reason) = match status.as_str() {
-                "applied" | "unchanged" if held == 0 => (End::Done, None),
-                "applied" | "unchanged" | "conflict" => {
-                    (End::Held, Some(format!("{held} in conflict")))
-                }
-                _ => (
-                    End::Open,
-                    text(&p["blocked_reason"])
-                        .or_else(|| text(&p["reason"]))
-                        .or_else(|| text(&p["message"]))
-                        .or_else(|| text(&p["status"])),
-                ),
-            };
-            Part {
-                part: "extra_skills",
-                host: text(&p["host"]),
-                skill: text(&p["skill"]),
-                state: status,
-                end,
-                reason,
-            }
-        })
-        .collect()
-}
-
 /// A part that reports `state` and `written`; `done` says which states end it cleanly.
 fn state_part(part: &'static str, r: &Value, done: impl Fn(&Value) -> bool) -> Option<Part> {
     if r.is_null() {
@@ -212,7 +166,6 @@ fn applied_or_unchanged(r: &Value) -> bool {
 /// Every part of a finished run, in the order the run applies them.
 fn parts_of(out: &Value) -> Vec<Part> {
     let mut parts = skill_parts(&out["result"]);
-    parts.extend(extra_parts(&out["extra_skills_result"]));
     for (name, key) in [
         ("agents", "agents_result"),
         ("routing", "routing_result"),
@@ -316,7 +269,7 @@ fn written(files: &Value) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// Reads back every skill file this run wrote: the moai skill and the folders beside it.
+/// Reads back every skill file this run wrote: the moai skill.
 fn check_files(home: &Path, out: &Value) -> Vec<Value> {
     let mut checks = Vec::new();
     for h in out["result"]["hosts"].as_array().into_iter().flatten() {
@@ -328,35 +281,13 @@ fn check_files(home: &Path, out: &Value) -> Vec<Value> {
             checks.push(check_one("skills", host, rel, &root, expected));
         }
     }
-    for p in out["extra_skills_result"]["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let (Some(host), Some(skill)) = (p["host"].as_str(), p["skill"].as_str()) else {
-            continue;
-        };
-        let Some(root) = skills_parent(home, host)
-            .ok()
-            .and_then(|parent| inside(&parent, skill))
-        else {
-            continue;
-        };
-        for (rel, expected) in written(&p["files"]) {
-            checks.push(check_one("extra_skills", host, rel, &root, expected));
-        }
-    }
     checks
 }
 
 /// The files a skill part set out to change, published or not: a file left in conflict or kept
 /// for the person counts.
-fn planned_files(out: &Value, part: &str) -> usize {
-    let entries = if part == "skills" {
-        &out["result"]["hosts"]
-    } else {
-        &out["extra_skills_result"]["parts"]
-    };
+fn planned_files(out: &Value) -> usize {
+    let entries = &out["result"]["hosts"];
     entries
         .as_array()
         .into_iter()
@@ -395,8 +326,8 @@ fn not_compared(out: &Value, parts: &[Part], checks: &[Value]) -> Vec<Value> {
         let same = || parts.iter().filter(|q| q.part == p.part);
         let mut state = &p.state;
         let mut v = json!({"part": p.part});
-        if matches!(p.part, "skills" | "extra_skills") {
-            let planned = planned_files(out, p.part);
+        if p.part == "skills" {
+            let planned = planned_files(out);
             let compared = checks
                 .iter()
                 .filter(|c| {
@@ -640,10 +571,6 @@ mod tests {
                 {"path": "mine.md", "action": "conflict", "published": false},
                 {"path": "same.md", "action": "unchanged", "published": false},
             ]}]},
-            "extra_skills_result": {"parts": [
-                {"host": "claude", "skill": "x", "status": "unchanged",
-                 "files": [{"path": "same.md", "action": "unchanged", "published": false}]},
-            ]},
             "agents_result": {"state": "partial", "kept": ["x.md"], "written": ["y.md"],
                 "receipt": "agents-1"},
             "style_result": done("unchanged"),
@@ -691,15 +618,6 @@ mod tests {
             json!("1 of 1 planned files were not compared"),
             "{skills}"
         );
-        // A skill folder with nothing planned is not listed.
-        assert!(
-            !run["not_compared"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p["part"] == "extra_skills"),
-            "{run}"
-        );
     }
 
     #[test]
@@ -710,7 +628,6 @@ mod tests {
                 {"path": "gone.md", "action": "create", "published": true,
                  "after_sha256": "sha256:00"},
             ]}]},
-            "extra_skills_result": {"state": "refused", "reason": "no package"},
         });
         let run = build(Path::new("/nonexistent-home"), &out);
         assert_eq!(run["files"][0]["check"], json!("missing"), "{run}");
@@ -722,12 +639,23 @@ mod tests {
             .collect();
         assert_eq!(
             list,
-            [
-                ("skills", "1 of 1 planned files were not compared"),
-                ("extra_skills", "the part did not apply"),
-            ],
+            [("skills", "1 of 1 planned files were not compared")],
             "{run}"
         );
+        // A skill part that did not apply and planned nothing is listed with that reason.
+        let out = json!({
+            "applied": true,
+            "result": {"hosts": [{"host": "claude", "status": "blocked", "files": [],
+                "blocked_reason": "symlink"}]},
+        });
+        let run = build(Path::new("/nonexistent-home"), &out);
+        let list: Vec<(&str, &str)> = run["not_compared"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["part"].as_str().unwrap(), p["reason"].as_str().unwrap()))
+            .collect();
+        assert_eq!(list, [("skills", "the part did not apply")], "{run}");
     }
 
     #[test]

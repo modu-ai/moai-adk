@@ -5842,7 +5842,6 @@ const CALL_ROWS: &[Row] = &[
     ("src/update.rs", "run_backup_then_replace", 1, Class::Under, "src/update.rs::apply_update_in"),
     // The callers in `src/recovery.rs` run under `recovery_apply`, after its own check.
     ("src/update.rs", "save_host_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/extra_skill.rs", "apply", 1, Class::Under, "src/update.rs::update_command_core"),
     ("src/update/switch.rs", "apply_for", 1, Class::Entry, "cli: update --confirm-switch"),
     ("src/update/switch.rs", "plan_for", 1, Class::Read, "previews the name switch; it may start the build's launcher with `--version` and writes nothing itself"),
     ("src/update/switch.rs", "revert", 1, Class::Entry, "cli: update --revert-switch"),
@@ -6204,9 +6203,6 @@ const ROWS: &[Row] = &[
     ("src/update.rs", "known_good_copies", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update.rs", "refuse_backup_roots", 1, Class::Read, "refuses a link on the way to the backup and state folders; reads only"),
     ("src/update.rs", "resolve_host_receipt", 1, Class::Resolver, "finds the host receipt; reads only"),
-    ("src/update/extra_skill.rs", "known_good_copies", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/extra_skill.rs", "receipt_path", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/extra_skill.rs", "resolve_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update/run_receipt.rs", "write_record", 1, Class::Under, "src/update.rs::apply_update_in"),
     // Replaces the name-switch script, and puts the saved one back.
     ("src/update/switch.rs", "apply_for", 0, Class::Entry, "cli: update --confirm-switch"),

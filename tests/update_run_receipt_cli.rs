@@ -22,7 +22,6 @@ use tempfile::TempDir;
 
 const EXE: &str = crate::common::MOAI_BIN;
 const AGENTS_FAULT: (&str, &str) = ("MOAI_TEST_FAULT", "update_part_agents");
-const HTML_REPORT: &str = moai_cli::update::extra_skill::SKILLS[0];
 
 fn repo() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -201,16 +200,11 @@ fn a_failure_behind_the_skills_ends_partial_names_what_is_left_and_a_rerun_finis
 }
 
 /// AC-2: every skill file the run wrote is read back from disk and its digest is compared with
-/// the one the result named; the moai skill and the folder beside it are both covered, and the
+/// the one the result named; the moai skill covers every written file, and the
 /// digests the record shows are the ones of the bytes on disk.
 #[test]
 fn every_written_skill_file_is_read_back_and_its_digest_compared() {
     let (_t, home, exe) = setup();
-    let pkg = versions(&home).join("a/skills");
-    copy_tree(
-        &repo().join("skills").join(HTML_REPORT),
-        &pkg.join(HTML_REPORT),
-    );
     let top = digest_of(&result(&run(&exe, &home, &["update"])));
     let r = result(&run(&exe, &home, &["update", "--confirm", &top]));
     let rec = &r["run"];
@@ -220,7 +214,6 @@ fn every_written_skill_file_is_read_back_and_its_digest_compared() {
         .as_array()
         .unwrap()
         .iter()
-        .chain(r["extra_skills_result"]["parts"].as_array().unwrap())
         .flat_map(|h| h["files"].as_array().unwrap())
         .filter(|f| f["published"] == json!(true))
         .count();
@@ -237,7 +230,6 @@ fn every_written_skill_file_is_read_back_and_its_digest_compared() {
         assert_eq!(f["check"], json!("match"), "{f}");
         let root = match f["part"].as_str().unwrap() {
             "skills" => skills.join("moai"),
-            "extra_skills" => skills.join(HTML_REPORT),
             other => panic!("unexpected part {other}"),
         };
         let on_disk = fs::read(root.join(f["path"].as_str().unwrap())).unwrap();
@@ -251,10 +243,7 @@ fn every_written_skill_file_is_read_back_and_its_digest_compared() {
         assert_eq!(bare("expected_sha256"), sha256(&on_disk), "{f}");
         seen.insert(f["part"].as_str().unwrap().to_string());
     }
-    assert_eq!(
-        seen.into_iter().collect::<Vec<_>>(),
-        ["extra_skills", "skills"]
-    );
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["skills"]);
     // The parts that wrote files this record does not read back are named, not hidden.
     let names: Vec<&str> = rec["not_compared"]
         .as_array()

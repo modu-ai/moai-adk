@@ -3102,9 +3102,8 @@ mod skill_package {
         assert!(String::from_utf8_lossy(&out.stderr).contains("SKILL.md"));
     }
 
-    /// SPEC-20261122-html-report-install REQ-4: every skill folder the package installs, and
-    /// every folder `moai update` copies beside the moai skill, is a bundle base name, so
-    /// `moai bundle remove` never deletes an installed skill file.
+    /// SPEC-20261122-html-report-install REQ-4: every skill folder the package installs is a
+    /// bundle base name, so `moai bundle remove` never deletes an installed skill file.
     #[test]
     fn the_bundle_base_names_hold_every_installed_skill_folder() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3129,9 +3128,6 @@ mod skill_package {
             checked += 1;
         }
         assert!(checked > 0, "no skill folder checked");
-        for skill in moai_cli::update::extra_skill::SKILLS {
-            assert!(base.contains(&skill), "{skill} is not a bundle base name");
-        }
     }
 }
 
