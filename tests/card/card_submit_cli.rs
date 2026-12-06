@@ -306,6 +306,21 @@ impl World {
         result(&self.card(None, &["show", card]))
     }
 
+    /// How many lease renewals the ledger holds for the card. The extension that `card review`
+    /// gives is also a `renew` event, and it names a `reason`; a renewal by itself does not.
+    fn renew_events(&self, card: &str) -> i64 {
+        let id: i64 = card.trim_start_matches("C-").parse().unwrap();
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row(
+                "SELECT count(*) FROM event WHERE card_id = ?1 AND kind = 'renew' \
+                 AND json_extract(payload, '$.reason') IS NULL",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
     /// Asserts a refusal that wrote nothing: exit 1, `ok` false, a message that holds every
     /// needle and the ledger as it was. Returns the message.
     fn refuse(&self, out: &Output, needles: &[&str], before: &[String]) -> String {
@@ -472,7 +487,78 @@ fn a_failed_check_refuses_and_writes_nothing() {
     let before = w.dump();
 
     let out = w.submit(&card, g, &[], Some(&seam));
-    w.refuse(&out, &["result=FAIL"], &before);
+    assert_eq!(out.status.code(), Some(1));
+    let v = envelope(&out);
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.contains("result=FAIL"), "{message}");
+    // The one write the refused call leaves is the lease renewal before the check
+    // (SPEC-20261206-dead-session-blockers REQ-5): no note, no review, no criterion change.
+    let after = w.dump();
+    let untouched = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|l| !l.starts_with("reservation:") && !l.starts_with("event:"))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(
+        untouched(&after),
+        untouched(&before),
+        "a card table changed"
+    );
+    assert_eq!(
+        w.renew_events(&card),
+        1,
+        "the lease renewal is the one write"
+    );
+}
+
+/// REQ-5: a check that runs is preceded by one renewal of the lane's own reservation, so a long
+/// check cannot end the lease it runs under.
+#[test]
+fn submit_renews_the_lease_once_before_the_check_runs() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let seam = w.seam("PASS");
+    assert_eq!(w.renew_events(&card), 0);
+
+    result(&w.submit(&card, g, &[], Some(&seam)));
+    assert_eq!(fs::read_to_string(w.marker()).unwrap().lines().count(), 1);
+    assert_eq!(w.renew_events(&card), 1, "one renewal for one check");
+}
+
+/// REQ-5: with a PASS receipt of the head no check runs, so nothing is renewed.
+#[test]
+fn submit_renews_nothing_when_a_receipt_of_the_head_is_quoted() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    w.plant("PASS");
+    let seam = w.seam("PASS");
+
+    result(&w.submit(&card, g, &[], Some(&seam)));
+    assert!(
+        !w.marker().exists(),
+        "the check ran although a receipt existed"
+    );
+    assert_eq!(w.renew_events(&card), 0);
+}
+
+/// REQ-6: a renewal the ledger refuses stops the hand-in before the check and writes nothing.
+#[test]
+fn submit_renews_refusal_names_the_card_and_writes_nothing() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    let before = w.dump();
+
+    let err =
+        moai_cli::card::submit::renew_before_check(&w.project, w.home.path(), &card, S_A, g + 1)
+            .expect_err("another generation cannot be renewed");
+    assert!(err.contains(&card), "{err}");
+    assert!(err.contains("lease renewal"), "{err}");
+    assert_eq!(w.dump(), before, "the refused renewal wrote to the ledger");
+    assert_eq!(w.renew_events(&card), 0);
 }
 
 /// The tier is the floor of the changed paths; a tier 2 head needs the lane's guard-mutant lines

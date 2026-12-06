@@ -228,6 +228,7 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     let (summary, reused) = match pass_summary(&summary_path, &head, &base) {
         Some(line) => (line, true),
         None => {
+            renew_before_check(project, home, &name, req.holder, req.generation)?;
             let code = run_check(&worktree, &base, &head, &receipt_dir, &logs, req)?;
             match pass_summary(&summary_path, &head, &base) {
                 Some(line) => (line, false),
@@ -236,7 +237,7 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
                         .map(|s| s.trim().to_string())
                         .unwrap_or_else(|_| "no summary was written".to_string());
                     return Err(refuse(format!(
-                        "the check did not end in result=PASS; the ledger is unchanged\n  - summary: {said}\n  - check program exit {code} (the summary decides)\n  - log folder: {}",
+                        "the check did not end in result=PASS; no note and no review were written (only the lease renewal before the check is in the ledger)\n  - summary: {said}\n  - check program exit {code} (the summary decides)\n  - log folder: {}",
                         receipt_dir.display()
                     )));
                 }
@@ -783,6 +784,41 @@ fn pass_summary(path: &Path, head: &str, base: &str) -> Option<String> {
         && !words.contains(&"selection=lane")
         && words.last() == Some(&"result=PASS"))
     .then(|| line.to_string())
+}
+
+/// Renews the lane's own reservation once, right before the long check starts, so a check that
+/// outlasts the lease cannot end the lease it runs under
+/// (SPEC-20261206-dead-session-blockers REQ-5). A renewal the ledger refuses (another holder or
+/// generation) stops the hand-in before the check and writes nothing (REQ-6).
+pub fn renew_before_check(
+    project: &Path,
+    home: &Path,
+    card: &str,
+    holder: &str,
+    generation: i64,
+) -> Result<()> {
+    let refused = |e: String| {
+        format!(
+            "card submit refused: the lease renewal of {card} before the check was refused \
+             ({e}); the check was not started and the ledger is unchanged"
+        )
+    };
+    // A refused fenced write records its rejection in the ledger, so the reservation is read
+    // first, read-only and with the rule the renewal itself uses (an ended lease still renews).
+    let card_id = match input::parse_ref(card).map_err(|e| refused(e.to_string()))? {
+        input::CardRef::Id(n) => n,
+        input::CardRef::SourceNumber(_) => {
+            return Err(refused("name the card by its C-number".into()))
+        }
+    };
+    let id = ledger::command::project_id_of(project).map_err(refused)?;
+    let ro = ledger::open_read_only(home, &id).map_err(|e| refused(e.to_string()))?;
+    reservation::fence_check_with(&ro, card_id, holder, generation, false)
+        .map_err(|e| refused(e.to_string()))?;
+    drop(ro);
+    work::renew(project, home, card, holder, generation, None)
+        .map(|_| ())
+        .map_err(refused)
 }
 
 /// Runs the long check once: the test seam when the caller gave one, else `moai check affected
