@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261207-land-batch-leader-expiry-message
 title: "리더 등록 임대가 끝났을 때 land-batch 거절 문장이 끝난 시각과 그대로 칠 수 있는 재등록 명령을 알려요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "사용자가 리더 세션의 질문 도구에서 직접 고른 답(카드 노트 13293, 결정 로그 12-07 06:4x 줄): \"승인\", D-1 은 SPEC 초안대로 자리표; 리더가 기록 직전에 head 77195c99d5 에서 moai spec show 로 approval_digest 를 읽었고 저도 같은 값을 다시 읽었어요"
+  digest: "sha256:dfe14dc33e07c9595155b6980a1cfcd27fde86f9922b5c5f4d70b4ae4a46ff5d"
 ---
 
 # 리더 등록 임대가 끝났을 때 land-batch 거절 문장이 끝난 시각과 그대로 칠 수 있는 재등록 명령을 알려요
@@ -69,3 +74,11 @@ created: 2026-12-07
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
 | D-1 | 만료된 항목이 없을 때의 명령에는 `--name <name>` 자리표를 둬요(추천). 다른 선택: 이 프로젝트의 리더 이름 규칙(`leader-<project>`)을 코드에서 계산해 채워요 | 사용자 선택 대기. 추천 이유: 이름 규칙은 `moai session-register --names` 가 이미 말하고, 문장은 읽기만 해야 해요 | 문장 한 곳 |
+
+## Result
+
+각 줄은 이 SPEC 의 검증 명령을 적힌 그대로 힙 슬롯에서 돌린 결과예요(`target/c823/ac.out`, 같은 커밋의 문장 변경 위에서).
+
+- AC-1: met — `cargo nextest run --locked --offline --lib card::land::batch::tests::the_four_refusals` exit 0, 2 passed.
+- AC-2: met — `cargo nextest run --locked --offline --test card leader_no_entry_` exit 0, 1 passed.
+- AC-3: met — `cargo nextest run --locked --offline --test card card_land_batch_cli card_land_sync_cli` exit 0, 85 passed.
