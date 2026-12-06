@@ -292,9 +292,9 @@ type PartRead = (u64, Summary, summary::PartInfo);
 /// present; the contradiction, if any, is the first the parts show (REQ-11).
 fn read_set(set: &str, found: Vec<PartRead>) -> (Unit, Option<(u64, String)>) {
     let (of, base) = (found[0].2.of, found[0].1.base.clone());
-    let mut contradiction: Option<(u64, String)> = None;
-    let mut note = |id: u64, why: String| {
-        contradiction.get_or_insert((id, why));
+    let contradiction: std::cell::RefCell<Option<(u64, String)>> = std::cell::RefCell::new(None);
+    let note = |id: u64, why: String| {
+        contradiction.borrow_mut().get_or_insert((id, why));
     };
     let mut kept: Vec<PartRead> = Vec::new();
     for (id, s, info) in found {
@@ -354,7 +354,7 @@ fn read_set(set: &str, found: Vec<PartRead>) -> (Unit, Option<(u64, String)>) {
     let absent: Vec<usize> = (1..=of)
         .filter(|i| !kept.iter().any(|(_, _, info)| info.index == *i))
         .collect();
-    if absent.is_empty() && contradiction.is_none() {
+    if absent.is_empty() && contradiction.borrow().is_none() {
         let parts: Vec<(Summary, summary::PartInfo)> = kept
             .iter()
             .map(|(_, s, info)| (s.clone(), info.clone()))
@@ -376,7 +376,7 @@ fn read_set(set: &str, found: Vec<PartRead>) -> (Unit, Option<(u64, String)>) {
         }),
         parts: kept.into_iter().map(|(id, s, _)| (id, s)).collect(),
     };
-    (unit, contradiction)
+    (unit, contradiction.into_inner())
 }
 
 /// The member summaries of a PR: the units that name `head` and read, the comments that do not
