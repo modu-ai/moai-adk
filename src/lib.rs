@@ -294,18 +294,20 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
-/// The first command that resolves a project's state carries the earlier `.moai-cli` folder into
-/// `.moai` (SPEC-20261205-plain-state-dir REQ-5..7): every entry moves, an entry that exists on
-/// both sides stops the move before anything is overwritten (the already-moved entries go back,
-/// the answer names both folders and the way to go on), and once every entry moved and read back
-/// equal the emptied earlier folder is removed once. A project without the earlier folder is
-/// untouched.
+/// Carries a project's earlier `.moai-cli` folder into `.moai`
+/// (SPEC-20261205-plain-state-dir REQ-5..7). Every entry moves; a clash or any failed step puts
+/// the moved entries back and answers with both folder names; the earlier folder goes only once
+/// it is empty.
+///
+/// Nothing moves, and the command goes on with whatever the resolver reads, while the project has
+/// no earlier folder, or `.moai` is not nobody's (Go, mixed, interrupted, refused, a link
+/// included, or already ours with the earlier folder a leftover), or the earlier folder holds Go
+/// marker shapes or worktrees (renaming a linked worktree breaks its git registration).
 pub fn ensure_project_state(project: &std::path::Path) -> Result<()> {
-    use std::path::PathBuf;
     let earlier = project.join(".moai-cli");
     let newer = project.join(".moai");
-    let earlier = match std::fs::symlink_metadata(&earlier) {
-        Ok(m) if m.is_dir() => earlier,
+    match std::fs::symlink_metadata(&earlier) {
+        Ok(m) if m.is_dir() => {}
         Ok(_) => {
             return Err(format!(
                 "{} is not a folder; nothing moved",
@@ -313,76 +315,96 @@ pub fn ensure_project_state(project: &std::path::Path) -> Result<()> {
             ))
         }
         Err(_) => return Ok(()),
-    };
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let go_on = "run the same command again after sorting the two folders out".to_string();
-    let move_back = |done: &[(PathBuf, PathBuf)]| {
-        for (from, to) in done.iter().rev() {
-            let _ = std::fs::rename(to, from);
-        }
-    };
-    let mut stack: Vec<PathBuf> = vec![earlier.clone()];
+    }
+    let worktrees = earlier.join("worktrees");
+    let holds_worktrees = std::fs::symlink_metadata(&worktrees).is_ok()
+        && !std::fs::read_dir(&worktrees).is_ok_and(|mut entries| entries.next().is_none());
+    if !matches!(
+        state_root::classify(project).generation,
+        "none" | "empty" | "unknown"
+    ) || !state_root::go_markers(&earlier).is_empty()
+        || holds_worktrees
+    {
+        return Ok(());
+    }
+    let mut moved = Vec::new();
+    let mut merged = vec![earlier.clone()];
+    move_entries(&earlier, &newer, &mut moved, &mut merged)
+        .and_then(|()| remove_emptied(&merged))
+        .map_err(|why| {
+            for (from, to) in moved.iter().rev() {
+                if let Some(parent) = from.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::rename(to, from);
+            }
+            format!(
+                "the move stopped: {why}. Nothing was overwritten and the moved entries went \
+                 back to {}. Sort {} and {} out by hand, then run the same command again",
+                earlier.display(),
+                earlier.display(),
+                newer.display()
+            )
+        })
+}
+
+/// Renames every entry of `earlier` to the same place under `newer`. A folder both sides hold is
+/// walked and noted in `merged` (always after its parent); any other shared name stops the walk.
+/// Every rename is noted in `moved` so the caller can undo it.
+fn move_entries(
+    earlier: &std::path::Path,
+    newer: &std::path::Path,
+    moved: &mut Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    merged: &mut Vec<std::path::PathBuf>,
+) -> Result<()> {
+    let mut stack = vec![earlier.to_path_buf()];
     while let Some(from) = stack.pop() {
-        for entry in std::fs::read_dir(&from)
-            .map_err(|e| format!("{} could not be read: {e}", from.display()))?
-        {
-            let entry = entry.map_err(|e| format!("{e}"))?;
+        let unread = |e: std::io::Error| format!("{} could not be read: {e}", from.display());
+        // Listed in full first: renaming out of a folder while reading it can skip entries.
+        let entries = std::fs::read_dir(&from)
+            .map_err(unread)?
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(unread)?;
+        for entry in entries {
             let source = entry.path();
             let rel = source
-                .strip_prefix(&earlier)
-                .expect("the walk starts at the earlier folder");
+                .strip_prefix(earlier)
+                .map_err(|_| format!("{} is outside the earlier folder", source.display()))?;
             let target = newer.join(rel);
-            let target_exists = std::fs::symlink_metadata(&target).is_ok();
-            let source_is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if target_exists && source_is_dir {
-                stack.push(source.clone());
-                continue;
+            let source_is_dir = entry.file_type().map_err(unread)?.is_dir();
+            // `symlink_metadata`: a link on the new side is a clash, never a way in.
+            match std::fs::symlink_metadata(&target) {
+                Ok(there) if there.is_dir() && source_is_dir => {
+                    merged.push(source.clone());
+                    stack.push(source);
+                    continue;
+                }
+                Ok(_) => return Err(format!("{} exists on both sides", rel.display())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("{} could not be checked: {e}", target.display())),
             }
-            if target_exists {
-                move_back(&moved);
-                return Err(format!(
-                    "the move stopped: {} exists in both {} and {} with \
-                     different bytes; nothing was overwritten. Sort the two out by hand (keep \
-                     the one you want in {}), then {}",
-                    rel.display(),
-                    earlier.display(),
-                    newer.display(),
-                    newer.display(),
-                    go_on
-                ));
-            }
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("{} could not be made: {e}", parent.display()))?;
-            }
-            std::fs::rename(&source, &target).map_err(|e| {
-                move_back(&moved);
-                format!(
-                    "moving {} failed: {e}; the already-moved entries went back to {} and \
-                     nothing was overwritten. Sort the two folders out, then {}",
-                    rel.display(),
-                    earlier.display(),
-                    go_on
-                )
-            })?;
+            std::fs::create_dir_all(newer)
+                .map_err(|e| format!("{} could not be made: {e}", newer.display()))?;
+            std::fs::rename(&source, &target)
+                .map_err(|e| format!("moving {} failed: {e}", rel.display()))?;
             moved.push((source, target));
         }
     }
-    for (_, target) in &moved {
-        if std::fs::symlink_metadata(target).is_err() {
-            move_back(&moved);
-            return Err(format!(
-                "the moved {} could not be read back; everything went back",
-                target.display()
-            ));
-        }
+    match moved
+        .iter()
+        .find(|(_, to)| std::fs::symlink_metadata(to).is_err())
+    {
+        Some((_, to)) => Err(format!("the moved {} could not be read back", to.display())),
+        None => Ok(()),
     }
-    std::fs::remove_dir_all(&earlier).map_err(|e| {
-        move_back(&moved);
-        format!(
-            "the emptied {earlier:?} could not be removed: {e}; everything went back and the \
-             data is safe in the earlier folder"
-        )
+}
+
+/// Removes the emptied folders, children first. `remove_dir` refuses a folder that holds
+/// anything, so a file that appeared during the move is never deleted.
+fn remove_emptied(folders: &[std::path::PathBuf]) -> Result<()> {
+    folders.iter().rev().try_for_each(|folder| {
+        std::fs::remove_dir(folder)
+            .map_err(|e| format!("{} could not be removed: {e}", folder.display()))
     })
 }
 
@@ -518,6 +540,19 @@ pub fn resolve(root: &Path, repo: Option<&Path>, user: Option<&Path>) -> Result<
 
 #[cfg(test)]
 mod state_dir_tests {
+    /// SPEC-20261205-plain-state-dir REQ-7: a file that appeared in an emptied folder during the
+    /// move stays, and the removal says so.
+    #[test]
+    fn a_folder_that_gained_a_file_is_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let earlier = dir.path().join("earlier");
+        std::fs::create_dir(&earlier).unwrap();
+        std::fs::write(earlier.join("late.txt"), "late\n").unwrap();
+        let error = super::remove_emptied(std::slice::from_ref(&earlier)).unwrap_err();
+        assert!(error.contains("could not be removed"), "{error}");
+        assert!(earlier.join("late.txt").is_file());
+    }
+
     /// Code lines outside this file that spell a `.moai-cli` path as a string literal.
     /// Comments are skipped; a literal counts when it is `".moai-cli"` or starts with
     /// `".moai-cli/` (`.moai-cli-synthetic-home` is another name).
@@ -630,11 +665,6 @@ mod state_dir_tests {
         // state folder. These files keep the earlier root on purpose, each for its reason.
         let allowed: &[(&str, usize, &str)] = &[
             (
-                "apply.rs",
-                1,
-                "the earlier receipt store stays out of recovery too",
-            ),
-            (
                 "check_tree.rs",
                 1,
                 "the check looks at both MoAI folders by name, the earlier one included: a tracked earlier folder is what it warns about (#3009 S3a)",
@@ -646,7 +676,7 @@ mod state_dir_tests {
             ),
             (
                 "migrate.rs",
-                2,
+                1,
                 "HOME migration rehearsal targets (#2459 HOLD)",
             ),
             (

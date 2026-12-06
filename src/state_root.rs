@@ -191,7 +191,7 @@ fn system_yaml_has_version(text: &str) -> bool {
     false
 }
 
-fn go_markers(moai: &Path) -> Vec<String> {
+pub(crate) fn go_markers(moai: &Path) -> Vec<String> {
     let mut found = Vec::new();
     if regular_file(moai, &["manifest.json"]).is_some() {
         found.push(format!("{MOAI_DIR}/manifest.json"));
