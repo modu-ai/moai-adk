@@ -572,7 +572,23 @@ const PRIVATE_TMP: &str = "private-tmp";
 fn config_without_overrides(config: &str) -> String {
     let mut out = String::new();
     let mut skipping = false;
+    // The test group profiles (SPEC-20261206-test-split) name this repository's binaries in their
+    // default filters and the slow profile's override; a section runs to the next header.
+    let mut skipping_profile = false;
     for line in config.lines() {
+        let header = line.trim();
+        if header.starts_with('[') {
+            skipping_profile = matches!(
+                header,
+                "[profile.scan]"
+                    | "[profile.fast]"
+                    | "[profile.slow]"
+                    | "[[profile.slow.overrides]]"
+            );
+        }
+        if skipping_profile {
+            continue;
+        }
         if line.trim() == "[[profile.default.overrides]]" {
             skipping = true;
             continue;

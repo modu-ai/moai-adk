@@ -3423,6 +3423,184 @@ fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString
     let Ok(file) = std::fs::File::create(log) else {
         return 127;
     };
+    run_step_into(dir, s, file, extra)
+}
+
+/// The nextest profiles of the test groups (SPEC-20261206-test-split REQ-1, REQ-3), run in this
+/// order. `.config/nextest.toml` defines each profile's filterset and the time limit of `slow`.
+pub const TEST_GROUPS: [&str; 3] = ["scan", "fast", "slow"];
+
+/// The test binaries of the scan group (REQ-3): the repository-wide scan and table tests. The
+/// profile `scan` of `.config/nextest.toml` names the same binaries (a test pins both lists);
+/// the group runs whole whatever the selection (D-5).
+pub const SCAN_BINARIES: &[&str] = &[
+    "ac_command_lint",
+    "cargo_env_developer_dir",
+    "orca_optional_3005",
+    "repo_scans_table",
+    "source_manifest_facts",
+    "spec_cli",
+    "state_folder_literal_scan",
+    "test_area_layout",
+    "test_identity_list_2878",
+    "windows_unix_gate_scan",
+];
+
+/// One group of the test step: its name and the whole `cargo` argument list that runs it.
+pub type TestGroup = (&'static str, Vec<String>);
+
+/// Splits a nextest `test` step into the scan, fast and slow runs (SPEC-20261206-test-split
+/// REQ-1). The scan run names its binaries itself, so a narrowed selection never narrows it
+/// (D-5); the fast and slow runs keep the step's own selection and only add their profile, whose
+/// default filter intersects it. A tree without the three profiles in `.config/nextest.toml`, a
+/// `cargo test` step, or a step that is not the selection shape gives no groups: the step runs
+/// as one command, as before.
+pub fn test_groups(dir: &Path, args: &[String]) -> Vec<TestGroup> {
+    if args.first().map(String::as_str) != Some("nextest")
+        || args.get(1).map(String::as_str) != Some("run")
+    {
+        return Vec::new();
+    }
+    let Some(at) = args.iter().position(|a| a == "--no-fail-fast") else {
+        return Vec::new();
+    };
+    let profiles = std::fs::read_to_string(dir.join(".config").join("nextest.toml"))
+        .map(|text| {
+            TEST_GROUPS
+                .iter()
+                .all(|g| text.contains(&format!("[profile.{g}]")))
+        })
+        .unwrap_or(false);
+    if !profiles {
+        return Vec::new();
+    }
+    let (prefix, selection) = args.split_at(at);
+    let with_profile = |group: &str, rest: &[String]| -> Vec<String> {
+        let mut out = prefix.to_vec();
+        out.extend(["--no-fail-fast".to_string(), "--no-tests=pass".to_string()]);
+        out.extend(["--profile".to_string(), group.to_string()]);
+        out.extend(rest.iter().cloned());
+        out
+    };
+    let scan_targets: Vec<String> = SCAN_BINARIES
+        .iter()
+        .filter(|b| {
+            dir.join("tests").join(format!("{b}.rs")).is_file()
+                || dir.join("tests").join(b).join("main.rs").is_file()
+        })
+        .flat_map(|b| ["--test".to_string(), b.to_string()])
+        .collect();
+    // The selection without its own leading `--no-fail-fast` (the groups add it).
+    let tail = &selection[1..];
+    vec![
+        ("scan", with_profile("scan", &scan_targets)),
+        ("fast", with_profile("fast", tail)),
+        ("slow", with_profile("slow", tail)),
+    ]
+}
+
+/// What the groups of one test step did (SPEC-20261206-test-split REQ-2, REQ-12).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct GroupReport {
+    /// Whole seconds of each group that ran, in order.
+    pub seconds: Vec<(&'static str, u64)>,
+    /// The group that failed, when one did; the groups after it did not start.
+    pub failed: Option<&'static str>,
+    /// The groups that did not start.
+    pub not_run: Vec<&'static str>,
+}
+
+impl GroupReport {
+    /// The summary words of the report: `scan_s=`, `fast_s=`, `slow_s=` for the groups that ran,
+    /// then, for a failed group, `stopped_at=test_<group>` and `test_not_run=<groups joined by +>`.
+    pub fn words(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .seconds
+            .iter()
+            .map(|(group, secs)| format!("{group}_s={secs}"))
+            .collect();
+        if let Some(group) = self.failed {
+            out.push(format!("stopped_at=test_{group}"));
+            if !self.not_run.is_empty() {
+                out.push(format!("test_not_run={}", self.not_run.join("+")));
+            }
+        }
+        out
+    }
+}
+
+/// One `timeout=<test name>` word for each test that a nextest `TIMEOUT` line of the log names
+/// (SPEC-20261206-test-split REQ-5), once each, in the order of the log. A log without such a
+/// line gives none.
+pub fn timeout_words(log: &str) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for line in log.lines() {
+        let line = line.trim_start();
+        let Some(rest) = line.strip_prefix("TIMEOUT [") else {
+            continue;
+        };
+        // `TIMEOUT [   2.003s] (1/1) <binary id> <test name>`: the name is the last word.
+        let Some(after) = rest.split_once("] ").map(|(_, r)| r) else {
+            continue;
+        };
+        let words: Vec<&str> = after.split_whitespace().collect();
+        let name = match words.as_slice() {
+            [] => continue,
+            [.., last] => *last,
+        };
+        if !seen.iter().any(|s| s == name) {
+            seen.push(name.to_string());
+        }
+    }
+    seen.into_iter().map(|n| format!("timeout={n}")).collect()
+}
+
+/// Runs the groups of a test step one after the other into one log: the first group that fails
+/// ends the step with its exit code and the later groups do not start (REQ-2). Each group's
+/// output follows a `== group <name>` line.
+pub fn run_test_groups(
+    dir: &Path,
+    s: &Step,
+    groups: &[TestGroup],
+    log: &Path,
+    extra: &[(&str, std::ffi::OsString)],
+) -> (i32, GroupReport) {
+    use std::io::Write as _;
+    let mut report = GroupReport::default();
+    let Ok(file) = std::fs::File::create(log) else {
+        return (127, report);
+    };
+    let mut code = 0;
+    for (i, (name, args)) in groups.iter().enumerate() {
+        let Ok(mut head) = file.try_clone() else {
+            return (127, report);
+        };
+        let _ = writeln!(head, "== group {name}: {} {}", s.program, args.join(" "));
+        let Ok(out) = file.try_clone() else {
+            return (127, report);
+        };
+        let group_step = Step {
+            args: args.clone(),
+            ..s.clone()
+        };
+        let started = std::time::Instant::now();
+        code = run_step_into(dir, &group_step, out, extra);
+        report.seconds.push((name, started.elapsed().as_secs()));
+        if code != 0 {
+            report.failed = Some(name);
+            report.not_run = groups[i + 1..].iter().map(|(n, _)| *n).collect();
+            break;
+        }
+    }
+    (code, report)
+}
+
+fn run_step_into(
+    dir: &Path,
+    s: &Step,
+    file: std::fs::File,
+    extra: &[(&str, std::ffi::OsString)],
+) -> i32 {
     let Ok(err) = file.try_clone() else {
         return 127;
     };
@@ -4152,6 +4330,8 @@ fn run_measured(
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
     let mut windows_not_run = false;
+    // The summary words of the test groups (scan_s=, fast_s=, slow_s=, stopped_at=test_<group>).
+    let mut group_words: Vec<String> = Vec::new();
     for i in 0..planned.len() {
         // A refused slot gives its code to every heavy step, so no stop lies between them (REQ-7).
         if !keep_going && i >= cheap && refused.is_none() {
@@ -4265,7 +4445,22 @@ fn run_measured(
                     }
                 }
                 let started = std::time::Instant::now();
-                let code = run_step(dir, s, &log, &extra);
+                // SPEC-20261206-test-split REQ-1: a nextest test step of a tree with the three
+                // group profiles runs scan, fast, slow in that order; any other step is one run.
+                let groups = if s.label == "test" {
+                    test_groups(dir, &s.args)
+                } else {
+                    Vec::new()
+                };
+                let code = if groups.is_empty() {
+                    run_step(dir, s, &log, &extra)
+                } else {
+                    let (code, report) = run_test_groups(dir, s, &groups, &log, &extra);
+                    group_words = report.words();
+                    let text = std::fs::read_to_string(&log).unwrap_or_default();
+                    group_words.extend(timeout_words(&text));
+                    code
+                };
                 if s.label == "test" {
                     times.test_step_sec = Some(started.elapsed().as_secs());
                 }
@@ -4367,6 +4562,7 @@ fn run_measured(
         eprintln!("check affected: FLAKY not fully recorded: {why}");
     }
     let mut extra = rerun.words(kept.as_deref());
+    extra.extend(group_words.iter().cloned());
     if !flaky.is_empty() {
         extra.push(format!("flaky={}", flaky.len()));
     }
