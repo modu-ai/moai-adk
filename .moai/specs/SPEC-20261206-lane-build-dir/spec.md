@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261206-lane-build-dir
 title: "새 카드의 워크트리가 빈 target/ 대신 복제한 빌드 폴더로 시작하고, sccache가 워크트리 경로를 넘어 적중해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
 branch: spec/lane-build-dir-20261206
+approval: {by: user, at: 2026-12-06, basis: "카드 노트 13168(리더 대화의 선택 질문, 2026-12-06 15:2x KST)과 결정 기록의 같은 시각 줄: 권장안 그대로 승인. D-1 (a) 복제 시작, D-2 sccache 업그레이드는 측정에서 적중률이 낮다고 확인된 뒤 사용자에게 따로 물음, D-3 첫 체크 중앙값 25% 이상 줄 때만 채택. 작성 레인이 digest를 지금 head에서 다시 확인하고 옮겨 적었어요.", digest: "sha256:f41d20ad3930487547c6119421fe7658b2e97e061445c6ffb390e15a580efec9"}
 ---
 
 # 새 카드의 워크트리가 빈 target/ 대신 복제한 빌드 폴더로 시작하고, sccache가 워크트리 경로를 넘어 적중해요
