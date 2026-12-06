@@ -523,3 +523,153 @@ fn a_lane_receipt_is_refused_with_the_bare_command() {
     let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
     assert!(ok, "the bare receipt is kept: {text}");
 }
+
+// ---- SPEC-20261206-dead-session-blockers REQ-7 to REQ-9: a FAIL refusal names the base failures --
+
+/// The text of a nextest log in which `failing` did not pass: the line of each failing test when
+/// it ended, and the recap after the summary, as `check affected` leaves it in `06-test.log`.
+fn nextest_log(failing: &[&str]) -> String {
+    let mut text = String::from("        PASS [   0.010s] (1/9) demo tests::fine\n");
+    for (i, name) in failing.iter().enumerate() {
+        text.push_str(&format!(
+            "        FAIL [   0.020s] ({}/9) demo {name}\n",
+            i + 2
+        ));
+    }
+    text.push_str(&format!(
+        "     Summary [   1.0s] 9 tests run: {} failed\n",
+        failing.len()
+    ));
+    for (i, name) in failing.iter().enumerate() {
+        text.push_str(&format!(
+            "        FAIL [   0.020s] ({}/9) demo {name}\n",
+            i + 2
+        ));
+    }
+    text
+}
+
+impl World {
+    /// The FAIL receipt of the head, whose range began at the base, and a test log in which
+    /// `failing` did not pass; the folder.
+    fn head_fails(&self, failing: &[&str]) -> PathBuf {
+        let dir = ready_receipt::receipt_dir(&self.project, &self.head);
+        fs::create_dir_all(&dir).unwrap();
+        let line = ready_receipt::summary_line_based(&self.head, &self.base, "FAIL");
+        fs::write(dir.join("summary.txt"), format!("{line}\n")).unwrap();
+        fs::write(dir.join("06-test.log"), nextest_log(failing)).unwrap();
+        dir
+    }
+
+    /// The recorded check of the base commit: its summary names the base as its head and its test
+    /// log lists `failing`; the folder.
+    fn base_recorded(&self, failing: &[&str]) -> PathBuf {
+        let dir = ready_receipt::receipt_dir(&self.project, &self.base);
+        fs::create_dir_all(&dir).unwrap();
+        let line = ready_receipt::summary_line(&self.base, "FAIL");
+        fs::write(dir.join("summary.txt"), format!("{line}\n")).unwrap();
+        fs::write(dir.join("06-test.log"), nextest_log(failing)).unwrap();
+        dir
+    }
+}
+
+/// AC-4 (REQ-7, REQ-9): the refusal of a FAIL receipt lists, apart, the failing tests that the
+/// recorded check of the base lists as failing too, with that log folder, and names no other
+/// test; the note is refused as before.
+#[test]
+fn base_failure_a_fail_refusal_lists_the_tests_the_base_log_also_lists() {
+    let w = World::new();
+    let card = w.new_card();
+    w.head_fails(&["shared::one", "shared::two", "only_in_head::three"]);
+    let base_dir = w.base_recorded(&["shared::two", "shared::one", "only_in_base::four"]);
+    let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
+    assert!(!ok, "{text}");
+    assert!(text.contains("card note refused"), "{text}");
+    assert!(text.contains("result=FAIL"), "{text}");
+    assert!(
+        text.contains("2 of the 3 failing test(s) also fail in the recorded check of the base"),
+        "{text}"
+    );
+    for name in ["demo shared::one", "demo shared::two"] {
+        assert!(text.contains(name), "{name} is missing: {text}");
+    }
+    for name in ["only_in_head::three", "only_in_base::four"] {
+        assert!(!text.contains(name), "{name} is listed: {text}");
+    }
+    let folder = fs::canonicalize(&base_dir).unwrap();
+    assert!(
+        text.contains(folder.to_str().unwrap()),
+        "the base log folder is missing: {text}"
+    );
+    assert_eq!(w.note_count(&card), 0, "the FAIL is refused as before");
+}
+
+/// AC-4 (REQ-8, REQ-9): with no recorded check of the base the refusal says so, and the note is
+/// refused as before.
+#[test]
+fn base_failure_no_base_log_says_no_record() {
+    let w = World::new();
+    let card = w.new_card();
+    w.head_fails(&["shared::one"]);
+    let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("no record of the base's failures was found"),
+        "{text}"
+    );
+    assert!(!text.contains("also fail in the recorded check"), "{text}");
+    assert_eq!(w.note_count(&card), 0);
+}
+
+/// AC-4 (REQ-7): a recorded check of the base that lists none of the failing tests says that, and
+/// names no test.
+#[test]
+fn base_failure_a_base_log_that_lists_none_of_them_says_so() {
+    let w = World::new();
+    let card = w.new_card();
+    w.head_fails(&["only_in_head::one"]);
+    w.base_recorded(&["only_in_base::two"]);
+    let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains(
+            "none of the 1 failing test(s) is listed as failing in the recorded check of the base"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("only_in_base::two"), "{text}");
+    assert_eq!(w.note_count(&card), 0);
+}
+
+/// AC-4 (REQ-8): a folder named after the base whose summary names another commit is no record of
+/// the base, even with a log that lists the same failures.
+#[test]
+fn base_failure_a_folder_of_another_commit_is_no_record() {
+    let w = World::new();
+    let card = w.new_card();
+    w.head_fails(&["shared::one"]);
+    let dir = w.base_recorded(&["shared::one"]);
+    let other = ready_receipt::summary_line(&w.head, "FAIL");
+    fs::write(dir.join("summary.txt"), format!("{other}\n")).unwrap();
+    let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("no record of the base's failures was found"),
+        "{text}"
+    );
+    assert!(!text.contains("also fail in the recorded check"), "{text}");
+}
+
+/// AC-4 (REQ-9): a PASS receipt is kept and its note carries no base diagnosis; the diagnosis is
+/// for a FAIL only.
+#[test]
+fn base_failure_a_pass_receipt_is_kept_with_no_diagnosis() {
+    let w = World::new();
+    let card = w.new_card();
+    w.base_recorded(&["shared::one"]);
+    ready_receipt::write_receipt(&w.project, &w.head, "PASS");
+    let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
+    assert!(ok, "{text}");
+    assert!(!text.contains("recorded check of the base"), "{text}");
+    assert_eq!(w.note_count(&card), 1);
+}

@@ -25,6 +25,7 @@
 //! number in one call (`card query`, SPEC-20261126-card-read-queries).
 
 pub mod adopt;
+pub mod base_failures;
 pub mod cleanup;
 pub mod command;
 pub mod dispatch;

@@ -1635,3 +1635,129 @@ fn all_unreadable_ac3_wip_limit_zero_stays_off() {
     let got = result(&w.next(&sid(1)));
     assert_eq!(got["wip"]["at_limit"], json!(false), "{got}");
 }
+
+// ---- SPEC-20261206-dead-session-blockers REQ-1, REQ-2: a card of an ended session is not counted --
+
+/// Two lanes, `agent-1` (session 1, the holder) and `agent-2` (session 2, stays live), and two
+/// cards taken by session 1. While both lanes are live the limit is four and the two cards count.
+fn ended_holder_world() -> (World, Vec<String>) {
+    let w = world(None);
+    w.lane("agent-1", &sid(1));
+    w.lane("agent-2", &sid(2));
+    let held = w.working(&sid(1), 2);
+    (w, held)
+}
+
+/// The launcher of `name` has left behind: its `.live` file exists, nobody holds the lock, and the
+/// registry lease of its entry has ended.
+fn launcher_left_behind(w: &World, name: &str) {
+    fs::write(sessions_dir(w).join(format!("{name}.live")), b"").unwrap();
+    w.expire(name);
+}
+
+/// The `name` and `reason` of each card the count leaves out, in the order `card next` lists them.
+fn left_out(got: &Value) -> Vec<(String, String)> {
+    got["wip"]["not_counted"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no `not_counted` list in wip: {got}"))
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// AC-1 (REQ-1): the cards of a holder whose launcher exited (the lock file is there and free and
+/// the registry lease ended) are left out of the count and listed apart as `holder ended`; the two
+/// cards that were filling the limit make room for two takes of the live lane, and a third refuses
+/// again with the two cards named apart from the counted ones.
+#[test]
+fn ended_holder_cards_of_an_ended_session_are_left_out_and_listed_apart() {
+    let (w, held) = ended_holder_world();
+    launcher_left_behind(&w, "agent-1");
+
+    let got = result(&w.next(&sid(3)));
+    assert_eq!(got["wip"]["count"], json!(0), "{got}");
+    assert_eq!(got["wip"]["lanes"], json!(1), "{got}");
+    assert_eq!(got["wip"]["at_limit"], json!(false), "{got}");
+    let want: Vec<(String, String)> = held
+        .iter()
+        .map(|c| (c.clone(), "holder ended".to_string()))
+        .collect();
+    assert_eq!(left_out(&got), want, "{got}");
+
+    let third = w.ready_card("src/third/");
+    let fourth = w.ready_card("src/fourth/");
+    let fifth = w.ready_card("src/fifth/");
+    result(&w.take(&sid(2), &third));
+    result(&w.take(&sid(2), &fourth));
+    let (kind, message) = refusal(&w.take(&sid(2), &fifth));
+    assert_eq!(kind, "conflict", "{message}");
+    let (counted, apart) = message
+        .split_once("not counted")
+        .unwrap_or_else(|| panic!("the refusal has no `not counted` part: {message}"));
+    for card in &held {
+        assert!(!counted.contains(card.as_str()), "{card}: {message}");
+        assert!(apart.contains(card.as_str()), "{card}: {message}");
+    }
+    assert!(apart.contains("holder ended"), "{message}");
+    for card in [&third, &fourth] {
+        assert!(counted.contains(card.as_str()), "{card}: {message}");
+    }
+}
+
+/// AC-1 (REQ-2): a holder with no `.live` lock file is no proof: the registry lease ended and the
+/// lookup answers `launcher exited`, but nothing shows a launcher ever ran, so the two cards still
+/// count and nothing is listed apart.
+#[test]
+fn ended_holder_a_missing_lock_file_still_counts() {
+    let (w, held) = ended_holder_world();
+    w.expire("agent-1");
+
+    let got = result(&w.next(&sid(3)));
+    assert_eq!(got["wip"]["count"], json!(held.len()), "{got}");
+    assert!(left_out(&got).is_empty(), "{got}");
+    assert_eq!(got["wip"]["at_limit"], json!(true), "{got}");
+}
+
+/// AC-1 (REQ-2): a holder whose registry lease has not ended is no proof, whatever its lock file:
+/// the two cards still count.
+#[test]
+fn ended_holder_a_registry_lease_that_still_runs_still_counts() {
+    let (w, held) = ended_holder_world();
+    fs::write(sessions_dir(&w).join("agent-1.live"), b"").unwrap();
+
+    let got = result(&w.next(&sid(3)));
+    assert_eq!(got["wip"]["count"], json!(held.len()), "{got}");
+    assert!(left_out(&got).is_empty(), "{got}");
+}
+
+/// AC-1 (REQ-2): a holder whose launcher still holds the `.live` lock is alive, even when its
+/// registry lease ended: the two cards still count.
+#[test]
+fn ended_holder_a_held_lock_still_counts() {
+    let (w, held) = ended_holder_world();
+    w.expire("agent-1");
+    let _lock = moai_cli::session::lock_named_live(&sessions_dir(&w), "agent-1").unwrap();
+
+    let got = result(&w.next(&sid(3)));
+    assert_eq!(got["wip"]["count"], json!(held.len()), "{got}");
+    assert!(left_out(&got).is_empty(), "{got}");
+}
+
+/// AC-1 (REQ-2): a holder no registry entry names has no readable liveness, so its two cards still
+/// count (the limit is two with the one live lane, and it is reached).
+#[test]
+fn ended_holder_an_unregistered_holder_still_counts() {
+    let w = world(None);
+    w.lane("agent-1", &sid(1));
+    w.working(&sid(5), 2);
+
+    let got = result(&w.next(&sid(3)));
+    assert_eq!(got["wip"]["count"], json!(2), "{got}");
+    assert!(left_out(&got).is_empty(), "{got}");
+    assert_eq!(got["wip"]["at_limit"], json!(true), "{got}");
+}

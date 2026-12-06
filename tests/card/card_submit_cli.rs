@@ -367,6 +367,45 @@ impl World {
         self.home.path().join("seam-ran")
     }
 
+    /// The FAIL program of [`World::seam`] that also leaves `log` in its out folder as
+    /// `06-test.log`, the test log of a run that failed.
+    fn seam_failing(&self, log: &Path) -> PathBuf {
+        let inner = self.seam("FAIL");
+        let script = self.home.path().join("seam-FAIL-log.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n'{}' \"$@\"\ncp '{}' \"$4/06-test.log\"\n",
+                inner.display(),
+                log.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        script
+    }
+
+    /// The recorded check of the base (the integration tip): its summary names the base as its
+    /// head and its test log lists `failing`; the folder, in the primary worktree.
+    fn base_recorded(&self, failing: &[&str]) -> PathBuf {
+        let base12 = self.base()[..12].to_string();
+        let dir = self.project.join(format!("target/check-affected-{base12}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("summary.txt"),
+            format!(
+                "check-affected base={base12} head={base12} targets=3 scans=listed:0 test-threads=5 diff_check=0 fmt=0 clippy=0 test=1 result=FAIL\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("06-test.log"), nextest_log(failing)).unwrap();
+        dir
+    }
+
     fn submit(&self, card: &str, generation: i64, extra: &[&str], seam: Option<&Path>) -> Output {
         let generation = generation.to_string();
         let mut args = vec!["submit", card, "--generation", &generation];
@@ -646,6 +685,96 @@ fn a_failed_check_refuses_and_writes_nothing() {
         1,
         "the lease renewal is the one write"
     );
+}
+
+/// The text of a nextest log in which `failing` did not pass: the line of each failing test when
+/// it ended, and the recap after the summary, as `check affected` leaves it in `06-test.log`.
+fn nextest_log(failing: &[&str]) -> String {
+    let mut text = String::from("        PASS [   0.010s] (1/9) demo tests::fine\n");
+    for (i, name) in failing.iter().enumerate() {
+        text.push_str(&format!(
+            "        FAIL [   0.020s] ({}/9) demo {name}\n",
+            i + 2
+        ));
+    }
+    text.push_str(&format!(
+        "     Summary [   1.0s] 9 tests run: {} failed\n",
+        failing.len()
+    ));
+    for (i, name) in failing.iter().enumerate() {
+        text.push_str(&format!(
+            "        FAIL [   0.020s] ({}/9) demo {name}\n",
+            i + 2
+        ));
+    }
+    text
+}
+
+/// SPEC-20261206-dead-session-blockers AC-4 (REQ-7, REQ-9): a FAIL check stops the submission as
+/// before and the message lists, apart, the failing tests that the recorded check of the base
+/// lists too, with that log folder; a test only this head fails is not listed.
+#[test]
+fn base_failure_a_failed_submit_lists_the_tests_the_base_log_also_lists() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let base_dir = w.base_recorded(&["shared::one", "only_in_base::two"]);
+    let log = w.home.path().join("head-test.log");
+    fs::write(&log, nextest_log(&["shared::one", "only_in_head::three"])).unwrap();
+    let seam = w.seam_failing(&log);
+    let before = w.dump_minus_renewal();
+
+    let out = w.submit(&card, g, &[], Some(&seam));
+    assert_eq!(out.status.code(), Some(1));
+    let v = envelope(&out);
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.contains("result=FAIL"), "{message}");
+    assert!(
+        message.contains("1 of the 2 failing test(s) also fail in the recorded check of the base"),
+        "{message}"
+    );
+    assert!(message.contains("demo shared::one"), "{message}");
+    for name in ["only_in_head::three", "only_in_base::two"] {
+        assert!(!message.contains(name), "{name} is listed: {message}");
+    }
+    let folder = fs::canonicalize(&base_dir).unwrap();
+    assert!(
+        message.contains(folder.to_str().unwrap()),
+        "the base log folder is missing: {message}"
+    );
+    assert_eq!(
+        w.dump_minus_renewal(),
+        before,
+        "the refused call wrote more than the lease renewal"
+    );
+}
+
+/// SPEC-20261206-dead-session-blockers AC-4 (REQ-8, REQ-9): with no recorded check of the base
+/// the message says that no record was found, and the submission is refused as before.
+#[test]
+fn base_failure_a_failed_submit_without_a_base_log_says_no_record() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let log = w.home.path().join("head-test.log");
+    fs::write(&log, nextest_log(&["shared::one"])).unwrap();
+    let seam = w.seam_failing(&log);
+    let before = w.dump_minus_renewal();
+
+    let out = w.submit(&card, g, &[], Some(&seam));
+    assert_eq!(out.status.code(), Some(1));
+    let v = envelope(&out);
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.contains("result=FAIL"), "{message}");
+    assert!(
+        message.contains("no record of the base's failures was found"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("also fail in the recorded check"),
+        "{message}"
+    );
+    assert_eq!(w.dump_minus_renewal(), before);
 }
 
 /// REQ-5: a check that runs is preceded by one renewal of the lane's own reservation, so a long

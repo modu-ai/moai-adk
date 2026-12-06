@@ -215,7 +215,15 @@ pub fn check_note(project: &Path, card: &str, text: &str) -> Result<()> {
                     path.display()
                 ));
             }
-            Receipt::Not(why) => seen.push(format!("  - {}: {why}", path.display())),
+            Receipt::Not(why) => {
+                seen.push(format!("  - {}: {why}", path.display()));
+                // A FAIL names the failing tests that the base's recorded check lists too
+                // (SPEC-20261206-dead-session-blockers REQ-7, REQ-8); the refusal stays as it is
+                // (REQ-9).
+                if why == "result=FAIL" {
+                    seen.push(format!("  - {}", fail_diagnosis(project, &path)));
+                }
+            }
         }
     }
     if worktrees.is_empty() {
@@ -230,6 +238,19 @@ pub fn check_note(project: &Path, card: &str, text: &str) -> Result<()> {
          worktree that is at that head until it ends in `result=PASS`, then write the note again.",
         seen.join("\n")
     ))
+}
+
+/// The base-failure part of the refusal of a FAIL receipt (SPEC-20261206-dead-session-blockers
+/// REQ-7, REQ-8): the base the summary line names, and the log folder the summary stands in.
+fn fail_diagnosis(project: &Path, summary: &Path) -> String {
+    let base = receipt_text(summary)
+        .ok()
+        .and_then(|text| {
+            text.split_whitespace()
+                .find_map(|word| word.strip_prefix("base=").map(str::to_string))
+        })
+        .unwrap_or_default();
+    super::base_failures::diagnosis(project, &base, summary.parent().unwrap_or(summary))
 }
 
 /// The words of a summary line that are counts, not steps: every other `<key>=<digits>` word is a
