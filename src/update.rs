@@ -3279,6 +3279,18 @@ pub fn update_command_full(
         process_home,
         ask,
     )?;
+    // SPEC-20261205-plain-state-dir REQ-5: a confirmed update carries the earlier state folder
+    // of the folder it runs in into `.moai`, after the apply; a preview moves nothing. A move
+    // that stopped is reported beside the apply, which stays.
+    if out["mode"] == json!("applied") {
+        if let Err(why) = std::env::current_dir()
+            .map_err(|_| "current directory unavailable".to_string())
+            .and_then(|cwd| crate::ensure_project_state(&cwd))
+        {
+            eprintln!("{why}");
+            out["project_state_result"] = json!({"state": "error", "message": why});
+        }
+    }
     // A preview keeps exactly the keys it had (#2872 stage 2); only an applied result is
     // extended. One preview is also extended: the one that has nothing to apply, on a person's
     // terminal with no saved model setting, because the model step still has to be reachable

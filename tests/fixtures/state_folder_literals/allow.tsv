@@ -16,7 +16,7 @@ tests/archive_move_fixture_test.rs	11	0
 tests/archive_plan_fixture_test.rs	9	0
 tests/archive_privacy_suite.rs	15	0
 tests/audit_copy_guard.rs	17	0
-tests/baseline_git_env.rs	3	1
+tests/baseline_git_env.rs	4	1
 tests/binary_state_cli.rs	3	0
 tests/boundary_output_scope.rs	1	0
 tests/boundary_repro.rs	2	0
@@ -177,7 +177,7 @@ tests/ops_table_gen_cli.rs	0	1
 tests/optimize_plan_cli.rs	16	19
 tests/output_names_moai.rs	9	0
 tests/path_root_default.rs	10	57
-tests/path_root_direct_sites.rs	29	38
+tests/path_root_direct_sites.rs	33	40
 tests/placeholder_profile_guard.rs	0	1
 tests/process_scan_cost_cli.rs	0	5
 tests/process_scan_snapshot_cli.rs	6	16

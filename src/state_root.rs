@@ -70,6 +70,9 @@ pub const HOME_MARKER_SCHEMA: u64 = 2;
 /// The earlier generation's project root folder, for the one place that states it as a leftover
 /// and for the workflow reference that still names it (#2936 L2b).
 pub const EARLIER_PROJECT_DIR: &str = ".moai-cli";
+/// Where an earlier build nested lane worktrees inside the project; they stay out of the
+/// project's own changes while any remain.
+pub(crate) const EARLIER_WORKTREES_PREFIX: &str = ".moai-cli/worktrees/";
 /// The name `go-state-apply` gives the Go folder (#2725 rev2 D2); never overwritten.
 pub const GO_BACKUP: &str = ".moai-backup";
 /// The receipt a `go-state-apply` that moved the Go folder keeps under `.moai/backups/<UTC>/`.

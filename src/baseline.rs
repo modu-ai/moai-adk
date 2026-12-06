@@ -22,7 +22,7 @@ type Result<T> = std::result::Result<T, String>;
 /// Lane worktrees nest inside the primary checkout; they are not part of its state.
 const EXCLUDED_PREFIXES: [&str; 3] = [
     ".claude/worktrees/",
-    crate::fixed_state!("worktrees/"),
+    crate::state_root::EARLIER_WORKTREES_PREFIX,
     ".worktrees/",
 ];
 const HOME_ENTRIES: [&str; 3] = [".claude", ".moai", ".agents"];

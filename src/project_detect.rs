@@ -63,6 +63,7 @@ const EXTENSION_FILE: &str = "config/detect-catalog.json";
 const HOST_AND_STATE_DIRS: &[&str] = &[
     ".git",
     crate::state_root::MOAI_DIR,
+    crate::state_root::EARLIER_PROJECT_DIR,
     ".claude",
     ".codex",
     ".omp",

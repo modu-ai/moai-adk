@@ -906,11 +906,9 @@ pub fn plan(req: &Request) -> Result<Value> {
     // Reports are kept, never trimmed. A migration leaves them in the earlier root (#2725 D5),
     // and a project on `.moai/` may write new ones there (#2696 C4d): both are listed.
     let mut report_dirs = vec![crate::state_root::rel(&primary, "reports")];
-    if !report_dirs
-        .iter()
-        .any(|d| d == crate::fixed_state!("reports"))
-    {
-        report_dirs.push(crate::fixed_state!("reports").to_string());
+    let earlier_reports = format!("{}/reports", crate::state_root::EARLIER_PROJECT_DIR);
+    if !report_dirs.contains(&earlier_reports) {
+        report_dirs.push(earlier_reports);
     }
     // C-126: reports are saved outside the repository, in `<HOME>/.moai/reports/<project>`
     // (the resolver `home_workdir::reports_dir`). That folder holds space too, so it is listed

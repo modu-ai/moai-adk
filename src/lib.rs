@@ -303,7 +303,13 @@ pub fn digest(bytes: &[u8]) -> String {
 /// no earlier folder, or `.moai` is not nobody's (Go, mixed, interrupted, refused, a link
 /// included, or already ours with the earlier folder a leftover), or the earlier folder holds Go
 /// marker shapes or worktrees (renaming a linked worktree breaks its git registration).
+/// A command run with the HOME itself as its project moves nothing either.
 pub fn ensure_project_state(project: &std::path::Path) -> Result<()> {
+    // The HOME is not a project: its folders are HOME state, retired only by `home-retire`.
+    let home = std::env::var_os("HOME").and_then(|home| std::fs::canonicalize(home).ok());
+    if home.is_some() && std::fs::canonicalize(project).ok() == home {
+        return Ok(());
+    }
     let earlier = project.join(".moai-cli");
     let newer = project.join(".moai");
     match std::fs::symlink_metadata(&earlier) {
