@@ -1376,6 +1376,22 @@ pub fn check(
                         "; a shared file is written in short with: card line-lease C-{card_id} \
                          --generation {generation} --path {path}"
                     ));
+                } else {
+                    // SPEC-20261206-dead-session-blockers REQ-10: a held card's scope only grows,
+                    // so the command keeps every current pattern and adds the path.
+                    let kept: String = held
+                        .write_scope
+                        .iter()
+                        .map(|s| format!("--scope {s} "))
+                        .collect();
+                    refusal.push_str(&format!(
+                        "; to widen it run: card scope C-{card_id} --generation {generation} \
+                         --by <your name> --reason <why> {kept}--scope {path}\n\
+                         You may widen it yourself when no other open card's scope covers the \
+                         path and the path is neither a shared file nor under the tier 2 floor \
+                         list; say so in --reason. Otherwise ask the leader with a LANE-BLOCKED \
+                         note."
+                    ));
                 }
                 return Err(refusal);
             }
