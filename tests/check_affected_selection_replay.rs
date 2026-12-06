@@ -41,9 +41,13 @@ struct Selected {
 
 fn select(base: &str, head: &str) -> Option<Selected> {
     let range = format!("{base}..{head}");
+    // The listing reads the repository and writes nothing, but a test never runs the binary on the
+    // real HOME: it gets a temporary one.
+    let home = crate::common::home::TempHome::new();
     let out = Command::new(BIN)
         .args(["check", "affected", "--card", "--list", &range])
         .current_dir(root())
+        .env("HOME", home.path())
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .output()
         .unwrap();
