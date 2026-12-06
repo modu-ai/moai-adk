@@ -166,6 +166,12 @@ impl Lab {
     /// The limits file allows one heavy run and, when `cpu` is more than 0, holds a run back
     /// while the CPU free percentage is below it.
     fn new(cpu: u32) -> Lab {
+        Lab::with_max(cpu, 1)
+    }
+
+    /// [`Lab::new`] with a limits file that allows `max` heavy runs on the machine (a temporary
+    /// slot folder; never the machine's own).
+    fn with_max(cpu: u32, max: u32) -> Lab {
         let tools = tempfile::tempdir().unwrap();
         for n in ["cargo", "python3", "rustfmt"] {
             let script =
@@ -178,7 +184,7 @@ impl Lab {
         fs::write(
             slots.path().join("limits.json"),
             format!(
-                r#"{{"max":1,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0,"min_cpu_free_pct":{cpu}}}"#
+                r#"{{"max":{max},"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0,"min_cpu_free_pct":{cpu}}}"#
             ),
         )
         .unwrap();
@@ -257,13 +263,18 @@ impl Lab {
     /// A lane run (`heavy-slot-acquire --name <name>`) whose command writes `tag` to the call log;
     /// returned once it waits in the queue.
     fn lane(&self, tag: &str, name: &str, sid: Option<&str>) -> Spawned {
+        self.lane_max(tag, name, sid, "1")
+    }
+
+    /// [`Lab::lane`] that asks for `max` slots (`--max`).
+    fn lane_max(&self, tag: &str, name: &str, sid: Option<&str>, max: &str) -> Spawned {
         let out = self.work.path().join(format!("{tag}.out"));
         let mut c = Command::new(BIN);
         self.env(&mut c, tag);
         if let Some(sid) = sid {
             c.env("CLAUDE_CODE_SESSION_ID", sid);
         }
-        c.args(["heavy-slot-acquire", "--max", "1", "--name", name, "--dir"])
+        c.args(["heavy-slot-acquire", "--max", max, "--name", name, "--dir"])
             .arg(self.slots.path())
             .args(["--", "sh", "-c", "echo \"$FAKE_TAG\" >> \"$FAKE_CALLS\""]);
         let s = spawn(c, &out, &self.work.path().join(format!("{tag}.err")));
@@ -775,4 +786,51 @@ fn front_ac4_the_log_names_the_front_place_or_the_arrival_order_and_why() {
     for log in [&front, &no_id, &other, &bare] {
         assert_eq!(log.matches("heavy-slot: slot ").count(), 1, "{log}");
     }
+}
+
+// ---- SPEC-20261206-slot-share AC-3 (REQ-5, REQ-6) --------------------------------------------
+
+/// Three slots on the machine, two of them held: a lane run that asks for all three waits, because
+/// the top slot is the landing's; the registered leader's `--full` run takes that slot at once
+/// and finishes while the lane run still waits; the lane run starts only when a lane slot frees.
+#[test]
+fn share_ac3_the_leader_full_run_takes_the_reserved_slot_a_lane_run_cannot() {
+    let lab = Lab::with_max(0, 3);
+    lab.register_leader();
+    let (slot0, slot1) = (lab.hold(0), lab.hold(1));
+    let l1 = lab.lane_max("L1", "lane-1", None, "3");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        !lab.order().iter().any(|l| l.starts_with("L1")),
+        "the lane run took the reserved slot: {:?}",
+        lab.order()
+    );
+    let call = Call {
+        max: "3",
+        ..Call::leader()
+    };
+    let (a, logs) = lab.check_unwaited("A", &call);
+    ok(a);
+    let log = text(&logs.join("heavy-slot.log"));
+    assert!(log.contains("front place"), "{log}");
+    assert!(
+        !log.contains("heavy-slot: waiting"),
+        "the landing run waited: {log}"
+    );
+    assert!(
+        log.contains("slot 2 taken by check-affected"),
+        "the landing run did not take the top slot: {log}"
+    );
+    let a_at = lab.at("A cargo clippy");
+    // The lane run still waits: the slot the landing run freed is the reserved one.
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        !lab.order().iter().any(|l| l.starts_with("L1")),
+        "the lane run took the reserved slot after the landing run: {:?}",
+        lab.order()
+    );
+    drop(slot1);
+    ok(l1);
+    assert!(a_at < lab.at("L1"), "{:?}", lab.order());
+    drop(slot0);
 }

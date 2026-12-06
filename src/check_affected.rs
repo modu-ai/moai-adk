@@ -3710,26 +3710,20 @@ fn run_step_into(
     }
 }
 
-/// The `CARGO_BUILD_JOBS` of a cargo step when the caller set none: the logical CPUs shared out
-/// over the slots, at least 2 (SPEC-20261122-check-affected-one-slot REQ-6).
-pub fn default_jobs(cpus: usize, slots: usize) -> usize {
-    (cpus / slots.max(1)).max(2)
-}
-
 /// The jobs value to add to the heavy steps' environment: `None` when the caller set
-/// `CARGO_BUILD_JOBS` (theirs passes through unchanged).
+/// `CARGO_BUILD_JOBS` (theirs passes through unchanged). The number comes from
+/// `heavy_slot::parallelism`.
 fn build_jobs(slots: usize) -> Option<std::ffi::OsString> {
     if std::env::var_os("CARGO_BUILD_JOBS").is_some() {
         return None;
     }
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    Some(default_jobs(cpus, slots).to_string().into())
+    Some(
+        crate::heavy_slot::parallelism_here(slots)
+            .build_jobs
+            .to_string()
+            .into(),
+    )
 }
-
-/// The test-thread cap of the `test` step (SPEC-20261120-test-parallelism-cap REQ-1). The slots'
-/// `limits.json` does not carry it yet: `heavy_slot::LimitsFile` refuses unknown keys, so the key
-/// and its refusal of a bad value wait for the slice that adds the field there.
-pub const DEFAULT_TEST_THREADS: usize = 4;
 
 /// The value the caller already set for the test step's thread knob, if any: nextest's
 /// `NEXTEST_TEST_THREADS` or libtest's `RUST_TEST_THREADS`, `get` being the environment lookup.
@@ -4256,7 +4250,8 @@ fn run_measured(
     // The tree is clean here, so only the file times change: a restored file is newer than the
     // last build (SPEC-20261124-check-affected-touch).
     let refresh = refresh_changed(dir, &facts.present);
-    let threads = DEFAULT_TEST_THREADS;
+    // The test threads do not depend on the slot count; the one function gives the cap.
+    let threads = crate::heavy_slot::parallelism_here(1).test_threads;
     let names = crate_names(&facts.root);
     let mut chosen = choose_with_registry(
         lib_of(&names),
@@ -6163,7 +6158,8 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     /// REQ-1: the cap is 4 until the slots' `limits.json` can carry a value of its own.
     #[test]
     fn the_default_cap_is_four() {
-        assert_eq!(DEFAULT_TEST_THREADS, 4);
+        assert_eq!(crate::heavy_slot::DEFAULT_TEST_THREADS, 4);
+        assert_eq!(crate::heavy_slot::parallelism(16, 3).test_threads, 4);
     }
 
     /// REQ-1: the caller's own knob is kept — nextest's for nextest, libtest's for `cargo test`,
@@ -6212,7 +6208,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             (3, 1, 3),
             (16, 0, 16),
         ] {
-            assert_eq!(default_jobs(cpus, slots), jobs, "{cpus} / {slots}");
+            assert_eq!(
+                crate::heavy_slot::parallelism(cpus, slots).build_jobs,
+                jobs,
+                "{cpus} / {slots}"
+            );
         }
     }
 

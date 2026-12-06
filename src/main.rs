@@ -3118,13 +3118,17 @@ pub(crate) fn main() -> ExitCode {
                 return ExitCode::from(moai_cli::heavy_slot::REFUSED);
             }
         };
-        let (max, limits, notes) = moai_cli::heavy_slot::effective(
+        let (max, mut limits, notes) = moai_cli::heavy_slot::effective(
             file.as_ref(),
             *max,
             *min_free_gb,
             *max_swap_pct,
             *min_mem_free_pct,
         );
+        // The short folder keeps no slot back for the landing: it is a place of its own.
+        if *short {
+            limits.machine_max = 0;
+        }
         for note in notes {
             eprintln!("{note}");
         }

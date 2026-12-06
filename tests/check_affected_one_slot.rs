@@ -260,8 +260,10 @@ fn one_run_takes_one_slot_and_one_nextest_call() {
         1,
         "one slot record: {log}"
     );
-    // The folder allows 4 slots and a slot is taken from the highest number down (slot-share).
-    assert!(log.contains("slot 3 taken by check-affected"), "{log}");
+    // The folder allows 4 slots, a slot is taken from the highest number down, and the top one
+    // (slot 3) is kept for the landing: this run is no landing, so its highest slot is 2
+    // (SPEC-20261206-slot-share REQ-4, REQ-5).
+    assert!(log.contains("slot 2 taken by check-affected"), "{log}");
     // One test call, by nextest, with the library, the `moai-cli` binary (not every binary's
     // harness: no `--bins`, D-5) and the selected target.
     let nextest = r.tools.starting("cargo nextest run ");
@@ -282,7 +284,7 @@ fn one_run_takes_one_slot_and_one_nextest_call() {
     let clippy = r.tools.starting("cargo clippy ");
     assert_eq!(clippy.len(), 1, "{:?}", r.tools.lines());
     let fd = seen(&clippy[0], "FD");
-    assert!(fd.ends_with("/slot-3") && fd.contains(':'), "{fd}");
+    assert!(fd.ends_with("/slot-2") && fd.contains(':'), "{fd}");
     assert_eq!(seen(&nextest[0], "FD"), fd);
     // The cheap `fmt` step runs before the slot is taken.
     assert_eq!(seen(&r.tools.starting("cargo fmt ")[0], "FD"), "");

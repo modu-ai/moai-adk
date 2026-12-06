@@ -858,8 +858,7 @@ pub fn run(dir: &Path, range: &str, opts: &Options) -> Result<serde_json::Value>
             (None, true, Some((h, slots)), _) => {
                 let mut extra = vec![(crate::heavy_slot::SLOT_FD_ENV, h.env_value())];
                 if std::env::var_os("CARGO_BUILD_JOBS").is_none() {
-                    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-                    let jobs = crate::check_affected::default_jobs(cpus, *slots);
+                    let jobs = crate::heavy_slot::parallelism_here(*slots).build_jobs;
                     extra.push(("CARGO_BUILD_JOBS", jobs.to_string().into()));
                 }
                 run_step(root, &program, s, &log, &extra)

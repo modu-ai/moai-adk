@@ -31,11 +31,18 @@
 //! the lock. The Python twin has no `alive` or `holders`. A waiter holds `waiting/<ns>-<pid>-<max>` (its own `--max` last), and
 //! its place is its rank among live waiters by name. Waiters start in arrival order
 //! (SPEC-20261122-check-affected-one-slot REQ-4): every caller first creates and locks its own
-//! waiting file. On each look it lists the free slots of its own `0..max`, lowest first, and
+//! waiting file. On each look it lists the free slots of the whole folder (the machine's slot
+//! count of `limits.json`, or a wider `--max`), lowest first, and
 //! gives away one of them to every live (locked) waiter that arrived earlier and can use one of
 //! those left — the highest it can use, which is the slot that waiter takes itself; a waiting file
-//! without a `<max>` (the Python twin, an older build) can use any slot. The caller takes the
-//! highest slot that is still left, or waits when none is (SPEC-20261206-slot-share REQ-4: a
+//! without a `<max>` (the Python twin, an older build) can use any slot. The `<max>` of a waiting
+//! file is the end of the range its caller may take: with two or more slots on the machine, the
+//! top slot is kept for the landing (`check affected --full` of the registered leader, and the
+//! wide check of `card land-batch`), so the `<max>` of any other caller stops one slot short of
+//! the machine's count and that caller never takes the top slot, not even when it is the only
+//! free one; `--short` keeps nothing back (SPEC-20261206-slot-share REQ-5, REQ-6). The caller
+//! takes the highest slot of its range that is still left, or waits when none is
+//! (SPEC-20261206-slot-share REQ-4: a
 //! caller fills its range from the top, so a caller with a narrower `--max` keeps its low slots
 //! beside a wide one, REQ-3): so a caller never passes an earlier waiter that
 //! can use the same slot, and never waits for a free slot of its own that no earlier waiter can
@@ -151,6 +158,11 @@ pub struct Limits {
     /// Lowest CPU free percentage at which a caller takes a slot at once; below it the caller
     /// waits (at most [`CPU_WAIT_CAP`]). 0 switches the rule off.
     pub min_cpu_free_pct: u64,
+    /// The machine-wide slot count: `max` of `limits.json`, or the default. It is the width of
+    /// the slot folder, apart from the `max` a caller names (the range that caller may use).
+    /// From 2 up, the top slot is kept for the landing ([`offered_range`]); 0 keeps nothing
+    /// back, as for the `--short` folder (SPEC-20261206-slot-share REQ-5, REQ-6).
+    pub machine_max: usize,
 }
 
 /// The leader's numbers (comment 6850581277); `min_mem_free_pct` 10 is card C-88's. The CPU
@@ -160,6 +172,7 @@ pub const DEFAULT_LIMITS: Limits = Limits {
     max_swap_pct: 80,
     min_mem_free_pct: 10,
     min_cpu_free_pct: 0,
+    machine_max: DEFAULT_MAX,
 };
 
 /// The longest a caller waits for CPU headroom; after it COMMAND starts anyway.
@@ -179,12 +192,57 @@ pub const LIMITS_FILE: &str = "limits.json";
 /// slot file and where it is. A nested caller in the same folder reuses that slot (REQ-5).
 pub const SLOT_FD_ENV: &str = "MOAI_HEAVY_SLOT_FD";
 
+/// The test threads of the `test` step: the one source of the number. The slots' `limits.json`
+/// does not carry it, and it does not depend on the cores or the slot count.
+pub const DEFAULT_TEST_THREADS: usize = 4;
+
+/// The parallelism of a heavy command: cargo's build jobs and the test threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parallelism {
+    /// The `CARGO_BUILD_JOBS` value: the cores shared out over the slots, at least 2.
+    pub build_jobs: usize,
+    /// The test-thread cap of the `test` step.
+    pub test_threads: usize,
+}
+
+/// The only place that computes the build jobs and the test threads (SPEC-20261206-slot-share
+/// REQ-12): `cores` shared out over `slots` (a count of 0 counts as 1), at least 2, and the
+/// fixed test-thread cap. `check affected`, `check fast`, `audit-prep` and a command run under a
+/// held slot all take their numbers from here, so they give the same ones.
+pub fn parallelism(cores: usize, slots: usize) -> Parallelism {
+    Parallelism {
+        build_jobs: (cores / slots.max(1)).max(2),
+        test_threads: DEFAULT_TEST_THREADS,
+    }
+}
+
+/// `parallelism` for this machine's logical CPUs: what a caller that has no core count of its own
+/// asks for.
+pub fn parallelism_here(slots: usize) -> Parallelism {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    parallelism(cores, slots)
+}
+
+/// The slots a caller may take (SPEC-20261206-slot-share REQ-5, REQ-6): `0..max`, the range the
+/// caller named, less the top slot of the machine when the machine has two or more slots
+/// (`machine_max`) and the caller is not the landing (`front`). The top slot is kept for the
+/// landing, so a lane never takes it, not even when it is the only free one. A `machine_max` of 0
+/// (the `--short` folder) or 1 keeps nothing back. A caller's own `max` is never raised: a
+/// landing that asked for fewer slots keeps that range.
+pub fn offered_range(machine_max: usize, max: usize, front: bool) -> std::ops::Range<usize> {
+    let end = if !front && machine_max >= 2 {
+        max.min(machine_max - 1)
+    } else {
+        max
+    };
+    0..end
+}
+
 /// The `CARGO_BUILD_JOBS` every command started under a slot gets when the caller set none: the
 /// logical CPUs shared out over the `slots`, at least 2 (SPEC-20261123-heavy-slot-leftover REQ-1;
 /// the rule of `check affected`, so both give the same number).
 pub fn build_jobs_cap(slots: usize) -> usize {
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    crate::check_affected::default_jobs(cpus, slots)
+    parallelism_here(slots).build_jobs
 }
 
 /// The arrival stamp a waiting file starts with (SPEC-20261126-leader-slot-front REQ-3): the time
@@ -385,6 +443,8 @@ pub fn effective(
             max_swap_pct,
             min_mem_free_pct,
             min_cpu_free_pct,
+            // The machine's own count, whatever range the caller narrowed itself to.
+            machine_max: base_max,
         },
         notes,
     )
@@ -1561,11 +1621,13 @@ mod sys {
         }
     }
 
-    /// The slots of `0..max` nobody holds now, lowest first: a slot file that does not exist yet
-    /// counts as free. Reads only (a shared try-lock that is let go at once).
-    fn free_slots(folder: &Path, max: usize) -> std::result::Result<Vec<usize>, Open> {
+    /// The slots of `0..width` nobody holds now, lowest first: a slot file that does not exist
+    /// yet counts as free. `width` is the whole folder (the machine's slot count, or a wider
+    /// `--max`), not the caller's own range. Reads only (a shared try-lock that is let go at
+    /// once).
+    fn free_slots(folder: &Path, width: usize) -> std::result::Result<Vec<usize>, Open> {
         let mut free = Vec::new();
-        for i in 0..max {
+        for i in 0..width {
             let path = folder.join(format!("slot-{i}"));
             match fs::symlink_metadata(&path) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => free.push(i),
@@ -2002,12 +2064,19 @@ mod sys {
             Err(Open::NotFolder(p)) => return Err(refused_folder(&p)),
             Err(Open::NotPlain(p)) => return Err(refused(&p)),
         };
+        // The slots this caller may take, and the width of the folder it looks at: the landing
+        // sees the whole machine and a lane never takes the top slot (SPEC-20261206-slot-share
+        // REQ-5, REQ-6). The width is never narrower than the caller's own `--max`.
+        let offered = super::offered_range(limits.machine_max, max, front);
+        let width = limits.machine_max.max(max);
         // Every caller queues first, so one that arrived earlier is never passed (REQ-4); the
-        // name ends with this caller's `--max`, so the others know which slots it can use.
+        // name ends with the number of slots this caller can use (the end of its offered range),
+        // so the others know which slots it can use: a lane's name never covers the top slot.
         let me = format!(
-            "{:020}-{}-{max}",
+            "{:020}-{}-{}",
             super::waiting_stamp(front, now_ns()),
-            std::process::id()
+            std::process::id(),
+            offered.end
         );
         let wait_path = waiting.display(&me);
         let queue = || -> std::result::Result<File, Open> {
@@ -2044,14 +2113,21 @@ mod sys {
             // One read of the queue per look serves both the turn and the place.
             let live = live_waiters(&waiting, &me);
             let mut cpu_hold = false;
-            let look = free_slots(folder, max).map(|free| {
-                // The slots of `0..max` held right now are the take-back candidates; the
-                // free ones are not (one may be handed to an earlier waiter, and a free
-                // slot has no dead holder to end).
-                let held = (0..max)
+            let look = free_slots(folder, width).map(|free| {
+                // The offered slots held right now are the take-back candidates; the free
+                // ones are not (one may be handed to an earlier waiter, and a free slot has
+                // no dead holder to end).
+                let held = offered
+                    .clone()
                     .filter(|i| !free.contains(i))
                     .collect::<Vec<usize>>();
-                (my_slots(free, &live, &me), held)
+                // The earlier waiters are given their slots out of the whole folder, then
+                // this caller keeps only the ones it may take.
+                let mine = my_slots(free, &live, &me)
+                    .into_iter()
+                    .filter(|i| offered.contains(i))
+                    .collect::<Vec<usize>>();
+                (mine, held)
             });
             match look {
                 Err(e) => break Err(e),
@@ -3630,7 +3706,10 @@ intr 12345
 #[cfg(all(test, unix))]
 mod share_tests {
     use super::sys::{my_slots, take_one_for_test};
-    use super::{effective, LimitsFile, DEFAULT_MAX, LIMITS_FILE};
+    use super::{
+        build_jobs_cap, effective, offered_range, parallelism, parallelism_here, LimitsFile,
+        DEFAULT_MAX, DEFAULT_TEST_THREADS, LIMITS_FILE,
+    };
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -3732,5 +3811,158 @@ mod share_tests {
             my_slots(vec![0, 1, 2], &names(&[wide, second, me]), me),
             vec![0]
         );
+    }
+
+    /// AC-3 (REQ-5): with two or more slots on the machine a caller that is not the landing is
+    /// offered every slot but the top one; the top slot is `machine_max - 1`.
+    #[test]
+    fn share_ac3_a_lane_is_offered_every_slot_but_the_top_one() {
+        assert_eq!(offered_range(2, 2, false), 0..1);
+        assert_eq!(offered_range(3, 3, false), 0..2);
+        assert_eq!(offered_range(4, 4, false), 0..3);
+        // A narrower `--max` stays narrower; it is never raised to the machine's range.
+        assert_eq!(offered_range(3, 2, false), 0..2);
+        assert_eq!(offered_range(3, 1, false), 0..1);
+        assert_eq!(offered_range(4, 2, false), 0..2);
+        // The top slot is in no lane's range, whatever the machine size.
+        for machine in 2usize..=8 {
+            for max in 1..=machine {
+                assert!(
+                    !offered_range(machine, max, false).contains(&(machine - 1)),
+                    "{machine} slots, --max {max}"
+                );
+            }
+        }
+    }
+
+    /// AC-3 (REQ-6): the landing is offered the whole range up to the machine's count, and a
+    /// landing that asked for fewer slots keeps the fewer.
+    #[test]
+    fn share_ac3_the_landing_is_offered_the_top_slot_too() {
+        assert_eq!(offered_range(2, 2, true), 0..2);
+        assert_eq!(offered_range(3, 3, true), 0..3);
+        assert_eq!(offered_range(4, 4, true), 0..4);
+        assert_eq!(offered_range(3, 1, true), 0..1);
+        for machine in 2usize..=8 {
+            assert!(
+                offered_range(machine, machine, true).contains(&(machine - 1)),
+                "{machine} slots"
+            );
+        }
+    }
+
+    /// AC-3 (REQ-5, last words): with one slot on the machine nothing is reserved, and a count of
+    /// 0 (the `--short` folder) keeps nothing back either.
+    #[test]
+    fn share_ac3_with_one_slot_or_the_short_folder_nothing_is_reserved() {
+        assert_eq!(offered_range(1, 1, false), 0..1);
+        assert_eq!(offered_range(1, 1, true), 0..1);
+        assert_eq!(offered_range(0, 1, false), 0..1);
+        assert_eq!(offered_range(0, 3, false), 0..3);
+        assert_eq!(offered_range(0, 3, true), 0..3);
+    }
+
+    /// AC-3 (REQ-4 beside REQ-5): a slot is still taken from the highest offered number down, so
+    /// a lane fills the slots below the top one from the top of its range, and the landing's first
+    /// slot is the top one.
+    #[test]
+    fn share_ac3_the_offered_slots_are_taken_from_the_top_of_the_range_down() {
+        let d = tempfile::tempdir().unwrap();
+        let lane: Vec<usize> = offered_range(3, 3, false).collect();
+        let first = take_one_for_test(d.path(), &lane).unwrap();
+        let second = take_one_for_test(d.path(), &lane).unwrap();
+        assert_eq!((first.0, second.0), (1, 0));
+        assert!(
+            take_one_for_test(d.path(), &lane).is_none(),
+            "a lane found the reserved slot free"
+        );
+        // The slot the lanes never take is still free, and the landing takes it first.
+        let landing: Vec<usize> = offered_range(3, 3, true).collect();
+        assert_eq!(take_one_for_test(d.path(), &landing).unwrap().0, 2);
+    }
+
+    /// AC-3: `effective` hands the machine's count on whatever range the caller narrowed itself
+    /// to, with the file's value or the default.
+    #[test]
+    fn share_ac3_effective_carries_the_machine_count_apart_from_the_callers_max() {
+        let (max, limits, _) = effective(Some(&file_with_max(3)), Some(1), None, None, None);
+        assert_eq!((max, limits.machine_max), (1, 3));
+        let (max, limits, _) = effective(Some(&file_with_max(3)), Some(4), None, None, None);
+        assert_eq!((max, limits.machine_max), (3, 3));
+        let (max, limits, _) = effective(None, None, None, None, None);
+        assert_eq!((max, limits.machine_max), (DEFAULT_MAX, DEFAULT_MAX));
+    }
+
+    /// REQ-12 / AC-6: the one function gives today's numbers — the build jobs are the cores
+    /// shared out over the slots (a count of 0 counts as 1), at least 2, and the test threads
+    /// are 4 whatever the cores and the slots are. The rule is written out again here so the
+    /// test does not repeat the product's own function.
+    #[test]
+    fn share_ac6_parallelism_gives_todays_build_jobs_and_four_test_threads() {
+        for cores in [1usize, 2, 4, 16, 64] {
+            for slots in 0usize..=4 {
+                let got = parallelism(cores, slots);
+                let want = (cores / slots.max(1)).max(2);
+                assert_eq!(got.build_jobs, want, "{cores} cores / {slots} slots");
+                assert_eq!(got.test_threads, 4, "{cores} cores / {slots} slots");
+            }
+        }
+        assert_eq!(DEFAULT_TEST_THREADS, 4);
+        // The callers that read this machine's cores and the cap under a slot agree with it.
+        let here = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for slots in 0usize..=4 {
+            assert_eq!(
+                parallelism_here(slots),
+                parallelism(here, slots),
+                "{slots} slots"
+            );
+            assert_eq!(
+                build_jobs_cap(slots),
+                parallelism(here, slots).build_jobs,
+                "{slots} slots"
+            );
+        }
+    }
+
+    /// REQ-12 / AC-6: no other file keeps its own copy of the formula. `check affected`,
+    /// `check fast` and `audit-prep` neither name the old jobs function nor read the cores
+    /// themselves; each asks `heavy_slot` instead. The scanned files are not this one, so the
+    /// words below never match their own text.
+    #[test]
+    fn share_ac6_no_other_file_computes_the_jobs_or_threads() {
+        let files = [
+            ("src/check_affected.rs", include_str!("check_affected.rs")),
+            ("src/check_fast.rs", include_str!("check_fast.rs")),
+            ("src/audit_prep.rs", include_str!("audit_prep.rs")),
+        ];
+        for (name, text) in files {
+            for banned in ["default_jobs(", "available_parallelism"] {
+                assert!(
+                    !text.contains(banned),
+                    "{name} computes the parallelism itself ({banned})"
+                );
+            }
+        }
+        // Each of them still gets its number from the one function.
+        let asks = [
+            (
+                "src/check_affected.rs",
+                include_str!("check_affected.rs"),
+                "parallelism_here(",
+            ),
+            (
+                "src/check_fast.rs",
+                include_str!("check_fast.rs"),
+                "parallelism_here(",
+            ),
+            (
+                "src/audit_prep.rs",
+                include_str!("audit_prep.rs"),
+                "build_jobs_cap(",
+            ),
+        ];
+        for (name, text, call) in asks {
+            assert!(text.contains(call), "{name} does not call {call}");
+        }
     }
 }
