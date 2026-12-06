@@ -3,6 +3,7 @@
 //! `.config/nextest.toml` are one partition; a `TIMEOUT` line is named in the summary; the group
 //! times are summary words. None of these tests starts cargo or nextest.
 
+use moai_cli::card::ready_receipt::full_run_base;
 use moai_cli::check_affected::{
     run_test_groups, test_groups, timeout_words, GroupReport, Step, SCAN_BINARIES, TEST_GROUPS,
 };
@@ -238,6 +239,42 @@ fn times_a_passing_run_names_the_seconds_of_every_group_and_no_stop() {
             "test_not_run=slow"
         ]
     );
+}
+
+#[test]
+fn times_the_group_words_leave_a_full_pass_summary_a_receipt_of_a_full_run() {
+    // `full_run_base` (landing batch receipt reuse) reads every all-digit word that is not a known
+    // count as a step's exit code, so the group seconds must not be all digits. The line below is
+    // the shape of a real summary (head and base as `moai check affected` writes them).
+    let head = "210c54868ace799970de5ed34a54793ec9626cb4";
+    let line = |words: &[String]| {
+        format!(
+            "check-affected base=53ac3baff2e4 head=210c54868ace targets=356 scans=listed:205 \
+             test-threads=5 diff_check=0 fmt=0 test_tables=0 ledger=0 clippy=0 windows_clippy=0 \
+             test=0 {} result=PASS\n",
+            words.join(" ")
+        )
+    };
+    let passing = GroupReport {
+        seconds: vec![("scan", 8), ("fast", 1093), ("slow", 180)],
+        failed: None,
+        not_run: vec![],
+    }
+    .words();
+    assert_eq!(
+        full_run_base(&line(&passing), head),
+        Ok("53ac3baff2e4".to_string())
+    );
+    // A run that stopped at a group carries `stopped_at=` and is refused as a stopped run, never as
+    // a step that failed to exit 0 because of one of the new words.
+    let stopped = GroupReport {
+        seconds: vec![("scan", 8), ("fast", 12)],
+        failed: Some("fast"),
+        not_run: vec!["slow"],
+    }
+    .words();
+    let why = full_run_base(&line(&stopped), head).unwrap_err();
+    assert!(why.contains("stopped early"), "{why}");
 }
 
 #[test]
