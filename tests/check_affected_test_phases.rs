@@ -217,7 +217,9 @@ fn times_a_passing_run_names_the_seconds_of_every_group_and_no_stop() {
         // A number followed by `s`, never all digits: the receipt reader of a landing batch takes
         // an all-digit word for a step's exit code.
         assert!(
-            value.strip_suffix('s').is_some_and(|n| n.parse::<u64>().is_ok()),
+            value
+                .strip_suffix('s')
+                .is_some_and(|n| n.parse::<u64>().is_ok()),
             "{word}"
         );
     }
