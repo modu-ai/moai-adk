@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-batch-landing-reuse
 title: "묶음 랜딩이 같은 일을 반복하지 않게: 자격 검사를 체크 앞으로, 워크트리와 자리 유지, 실패 로그 보존, 실패 테스트로 나쁜 head 추정"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-06
+approval: {by: user, at: 2026-12-06, basis: "개정 2: 사용자 결정 노트 13160(2026-12-06 15:05 KST, 진행하라)과 결정 기록 같은 시각 줄, 리더의 대조 노트 13161(15:10 KST)을 읽어 대조했어요. 개정 1의 승인(노트 13153)은 개정 2에도 이어져요(노트 13161). digest는 moai spec show로 다시 읽은 approval_digest예요.", digest: "sha256:789fef82cc1a8a9da621e57639653788b018eace361fd8b546d1c193e0307d03"}
 ---
 
 # 묶음 랜딩이 같은 일을 반복하지 않게: 자격 검사를 체크 앞으로, 워크트리와 자리 유지, 실패 로그 보존, 실패 테스트로 나쁜 head 추정
