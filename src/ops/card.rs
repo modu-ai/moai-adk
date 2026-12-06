@@ -2427,12 +2427,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 // Judged only: nothing is written, so there is no remote copy to make.
                 moai_cli::card::land::land_preview(&project, &resolve_home(home)?, &card, &request)
             } else {
-                let mut landed = moai_cli::card::land::land(
-                    &project,
-                    &resolve_home(home)?,
-                    &card,
-                    &request,
-                )?;
+                let mut landed =
+                    moai_cli::card::land::land(&project, &resolve_home(home)?, &card, &request)?;
                 // The remote copy never fails the landing; its state rides in the answer.
                 let copy = moai_cli::card::remote_copy::copy(&project, "land");
                 if let serde_json::Value::Object(map) = &mut landed {
