@@ -2418,14 +2418,17 @@ mod tests {
         let join = |a: &[Comment], b: &[Comment]| [a, b].concat();
         let pass_state = ("pass".to_string(), "release-summary".to_string());
         // Both pass.
-        assert_eq!(at(join(&set_ok, &[single_ok.clone()])), pass_state);
+        assert_eq!(
+            at(join(&set_ok, std::slice::from_ref(&single_ok))),
+            pass_state
+        );
         // Whichever one fails, in either order of the ids, the head does not pass.
         assert_eq!(
-            at(join(&set_ok, &[single_open.clone()])),
+            at(join(&set_ok, std::slice::from_ref(&single_open))),
             missing("summary-landings")
         );
         assert_eq!(
-            at(join(&set_open, &[single_ok.clone()])),
+            at(join(&set_open, std::slice::from_ref(&single_ok))),
             missing("summary-landings")
         );
         assert_eq!(at(join(&set_open, &set_ok)), missing("summary-landings"));
