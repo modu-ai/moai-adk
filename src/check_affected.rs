@@ -3557,13 +3557,17 @@ pub struct GroupReport {
 }
 
 impl GroupReport {
-    /// The summary words of the report: `scan_s=`, `fast_s=`, `slow_s=` for the groups that ran,
-    /// then, for a failed group, `stopped_at=test_<group>` and `test_not_run=<groups joined by +>`.
+    /// The summary words of the report: `scan_s=<n>s`, `fast_s=<n>s`, `slow_s=<n>s` for the groups
+    /// that ran, then, for a failed group, `stopped_at=test_<group>` and
+    /// `test_not_run=<groups joined by +>`. The seconds carry an `s` so that no value is all digits:
+    /// `ready_receipt::full_run_base` reads every all-digit word that is not a known count as a
+    /// step's exit code and refuses a receipt with a non-zero one, which would turn the receipt
+    /// reuse of a landing batch off.
     pub fn words(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .seconds
             .iter()
-            .map(|(group, secs)| format!("{group}_s={secs}"))
+            .map(|(group, secs)| format!("{group}_s={secs}s"))
             .collect();
         if let Some(group) = self.failed {
             out.push(format!("stopped_at=test_{group}"));

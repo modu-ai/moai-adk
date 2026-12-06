@@ -213,7 +213,13 @@ fn times_a_passing_run_names_the_seconds_of_every_group_and_no_stop() {
     assert_eq!(words.len(), 3, "{words:?}");
     for (word, group) in words.iter().zip(TEST_GROUPS) {
         assert!(word.starts_with(&format!("{group}_s=")), "{words:?}");
-        assert!(word[group.len() + 3..].parse::<u64>().is_ok(), "{word}");
+        let value = &word[group.len() + 3..];
+        // A number followed by `s`, never all digits: the receipt reader of a landing batch takes
+        // an all-digit word for a step's exit code.
+        assert!(
+            value.strip_suffix('s').is_some_and(|n| n.parse::<u64>().is_ok()),
+            "{word}"
+        );
     }
     // A report with canned seconds prints them in order, and a stop adds its two words.
     let canned = GroupReport {
@@ -224,8 +230,8 @@ fn times_a_passing_run_names_the_seconds_of_every_group_and_no_stop() {
     assert_eq!(
         canned.words(),
         [
-            "scan_s=12",
-            "fast_s=340",
+            "scan_s=12s",
+            "fast_s=340s",
             "stopped_at=test_fast",
             "test_not_run=slow"
         ]
