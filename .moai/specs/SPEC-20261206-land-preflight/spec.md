@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261206-land-preflight
 title: "랜딩이 자격을 체크 전에 보고 바로 알리게: 미리보기와 즉시 알림"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-06
 branch: spec/land-preflight-20261206
+approval: {by: user, at: 2026-12-06, basis: "개정 2: 사용자 결정 2026-12-06 22:29 KST, 리더 대화에서 개정 2를 승인 (추천)으로 골랐어요(결정 노트 13245, 결정 기록 같은 시각 줄). 내용의 선택은 노트 13243(22:26 KST)이고 질문은 노트 13241이에요. 대상은 개정 2 draft 커밋 696d5cf1b4이고, digest는 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:7ba3115ce5225839202672c4c04316aaeaaf4323237ee5394f9e9844d15251b9"}
 ---
 
 # 랜딩이 자격을 체크 전에 보고 바로 알리게: 미리보기와 즉시 알림
