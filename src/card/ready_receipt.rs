@@ -233,10 +233,8 @@ const COUNT_WORDS: [&str; 3] = ["targets", "test-threads", "reuse_wait"];
 ///
 /// `Err` says in words which of these the line breaks.
 pub fn full_run_base(text: &str, head: &str) -> Result<String> {
-    let base = match judge(text, head) {
-        Receipt::Pass(base) => base,
-        Receipt::Not(why) => return Err(why),
-    };
+    // The words come first, so no change of what [`judge`] accepts (it reads a reused result as a
+    // receipt once the result word may stand anywhere) can let such a line through.
     let line = text.strip_suffix('\n').unwrap_or(text);
     for word in line.split(' ') {
         if word.starts_with("selection=") {
@@ -255,7 +253,10 @@ pub fn full_run_base(text: &str, head: &str) -> Result<String> {
             }
         }
     }
-    Ok(base)
+    match judge(text, head) {
+        Receipt::Pass(base) => Ok(base),
+        Receipt::Not(why) => Err(why),
+    }
 }
 
 /// The base and the file of a full-run PASS receipt of `head`, read from a worktree of this
@@ -560,6 +561,16 @@ mod tests {
                 full_run_base(&line(extra, result), HEAD).is_err(),
                 "{extra} {result}"
             );
+        }
+        // A reused result carries its mark after `result=PASS`. Whether the READY gate reads such a
+        // line as a receipt or not, it is no full run of this head, so it never stands in for a
+        // check: the mark is refused wherever the result word stands.
+        for tail in [
+            " reused_of=/somewhere/check-affected-bbbbbbbbbbbb",
+            " reused_of=/somewhere/check-affected-bbbbbbbbbbbb reuse_wait=3",
+        ] {
+            let reused = format!("{}{tail}", line("", "PASS"));
+            assert!(full_run_base(&reused, HEAD).is_err(), "{reused}");
         }
         let failed_step = line("", "PASS").replace("clippy=0", "clippy=101");
         assert!(full_run_base(&failed_step, HEAD)
