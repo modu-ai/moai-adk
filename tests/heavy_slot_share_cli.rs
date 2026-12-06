@@ -241,10 +241,12 @@ fn share_ac1_the_max_of_check_affected_check_fast_and_audit_prep_has_no_default(
 }
 
 /// AC-2 (REQ-3): a wide caller holds a slot; a `--max 1` caller, whose range has a free slot,
-/// starts at once. The wide caller took the highest slot of its range, so slot 0 was free.
+/// starts at once. The wide caller took the highest slot of its range, so slot 0 was free. The
+/// machine has 4 slots, so the `--max 3` caller's range is whole: the top slot (3) is the
+/// landing's and does not cut it (AC-3).
 #[test]
 fn share_ac2_a_narrow_caller_starts_at_once_beside_a_wide_holder() {
-    let d = slots_with(3);
+    let d = slots_with(4);
     let m = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let ready = marker(m.path(), "ready");
@@ -286,10 +288,11 @@ fn share_ac2_a_narrow_caller_starts_at_once_beside_a_wide_holder() {
     drop(wide);
 }
 
-/// AC-2 (REQ-4): with every slot free, a caller takes the highest slot of its own range.
+/// AC-2 (REQ-4): with every slot free, a caller takes the highest slot of its own range. The
+/// machine has 4 slots, so no `--max` here reaches the top slot, which is the landing's (AC-3).
 #[test]
 fn share_ac2_an_uncontended_caller_takes_the_highest_slot_of_its_range() {
-    let d = slots_with(3);
+    let d = slots_with(4);
     let m = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     for (max, name, slot) in [("3", "three", 2), ("2", "two", 1), ("1", "one", 0)] {
@@ -309,4 +312,178 @@ fn share_ac2_an_uncontended_caller_takes_the_highest_slot_of_its_range() {
             stderr(&o)
         );
     }
+}
+
+/// How long a caller that must keep waiting is watched: several looks of 200 ms.
+const STAYS_WAITING: Duration = Duration::from_millis(1000);
+
+/// AC-3 (REQ-5): with slots 0 and 1 held and the top slot 2 free, a lane caller whose range is
+/// the whole `--max 3` waits; the top slot is the landing's, and the lane never opens it. A
+/// caller named `leader` is a lane here too: only the registered leader's `check affected
+/// --full` and the landing's check queue as the landing. When slot 1 frees, the lane takes it.
+#[test]
+fn share_ac3_a_lane_waits_although_only_the_top_slot_is_free() {
+    for name in ["lane", "leader"] {
+        let d = slots_with(3);
+        let m = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut held = vec![hold_slot(d.path(), 0), hold_slot(d.path(), 1)];
+        let out = marker(m.path(), "out");
+        let ran = marker(m.path(), "ran");
+        let caller = acquire(
+            d.path(),
+            home.path(),
+            Some("3"),
+            name,
+            &format!("touch '{}'", ran.display()),
+            &out,
+        );
+        wait_within(AT_ONCE, "the caller never waited", || {
+            text(&out).contains("heavy-slot: waiting")
+        });
+        std::thread::sleep(STAYS_WAITING);
+        assert!(!ran.exists(), "{name}: ran on the reserved slot");
+        assert!(
+            !d.path().join("slot-2").exists(),
+            "{name}: the reserved slot was opened by a lane"
+        );
+        // Slot 1 frees; the lane takes it and still leaves slot 2 alone.
+        drop(held.pop());
+        let o = caller.finish();
+        assert!(o.status.success(), "{name}: {o:?}");
+        assert!(
+            stderr(&o).contains(&format!("slot 1 taken by {name}")),
+            "{name}: {}",
+            stderr(&o)
+        );
+        assert!(ran.exists(), "{name}: the command did not run");
+        assert!(!d.path().join("slot-2").exists(), "{name}: slot 2 appeared");
+        drop(held);
+    }
+}
+
+/// AC-3 (REQ-5): on a three-slot machine two lane callers fill slots 1 and 0, a third waits
+/// (slot 2 is free and stays the landing's), and it starts on slot 1 once the first lane ends.
+#[test]
+fn share_ac3_two_lanes_fill_the_slots_below_the_top_one_and_a_third_waits() {
+    let d = slots_with(3);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let (ready_a, ready_b) = (marker(m.path(), "ready-a"), marker(m.path(), "ready-b"));
+    let a = acquire(
+        d.path(),
+        home.path(),
+        None,
+        "a",
+        &format!("touch '{}'; sleep 120", ready_a.display()),
+        &marker(m.path(), "a-out"),
+    );
+    wait_within(AT_ONCE, "lane a never started", || ready_a.exists());
+    let b = acquire(
+        d.path(),
+        home.path(),
+        None,
+        "b",
+        &format!("touch '{}'; sleep 120", ready_b.display()),
+        &marker(m.path(), "b-out"),
+    );
+    wait_within(AT_ONCE, "lane b never started", || ready_b.exists());
+    let (ran, out_c) = (marker(m.path(), "ran"), marker(m.path(), "c-out"));
+    let c = acquire(
+        d.path(),
+        home.path(),
+        None,
+        "c",
+        &format!("touch '{}'", ran.display()),
+        &out_c,
+    );
+    wait_within(AT_ONCE, "lane c never waited", || {
+        text(&out_c).contains("heavy-slot: waiting")
+    });
+    std::thread::sleep(STAYS_WAITING);
+    assert!(!ran.exists(), "a third lane ran on the reserved slot");
+    let held = status(d.path(), home.path())["held"].clone();
+    let mut slots: Vec<u64> = held
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["slot"].as_u64().unwrap())
+        .collect();
+    slots.sort_unstable();
+    assert_eq!(slots, vec![0, 1], "{held}");
+    // Lane a took the highest slot it was offered, 1; ending it frees that slot for lane c.
+    drop(a);
+    wait_within(AT_ONCE, "lane c did not start on the freed slot", || {
+        ran.exists()
+    });
+    let o = c.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("slot 1 taken by c"), "{}", stderr(&o));
+    drop(b);
+}
+
+/// AC-3 (REQ-5): a two-slot machine keeps its top slot too, so one lane runs at a time (slot 0)
+/// and a second lane waits with slot 1 free.
+#[test]
+fn share_ac3_with_two_slots_a_lane_gets_slot_zero_and_the_next_lane_waits() {
+    let d = slots_with(2);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let ready = marker(m.path(), "ready");
+    let a = acquire(
+        d.path(),
+        home.path(),
+        None,
+        "a",
+        &format!("touch '{}'; sleep 120", ready.display()),
+        &marker(m.path(), "a-out"),
+    );
+    wait_within(AT_ONCE, "lane a never started", || ready.exists());
+    let held = status(d.path(), home.path())["held"].clone();
+    assert_eq!(held.as_array().unwrap().len(), 1, "{held}");
+    assert_eq!(held[0]["slot"], 0, "{held}");
+    let (ran, out_b) = (marker(m.path(), "ran"), marker(m.path(), "b-out"));
+    let b = acquire(
+        d.path(),
+        home.path(),
+        None,
+        "b",
+        &format!("touch '{}'", ran.display()),
+        &out_b,
+    );
+    wait_within(AT_ONCE, "lane b never waited", || {
+        text(&out_b).contains("heavy-slot: waiting")
+    });
+    std::thread::sleep(STAYS_WAITING);
+    assert!(!ran.exists(), "a second lane ran on the reserved slot");
+    assert!(!d.path().join("slot-1").exists(), "slot 1 was opened");
+    drop(a);
+    wait_within(AT_ONCE, "lane b did not start on slot 0", || ran.exists());
+    let o = b.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("slot 0 taken by b"), "{}", stderr(&o));
+}
+
+/// AC-3 (REQ-5, last words): with one slot on the machine nothing is reserved; the lane takes
+/// slot 0 at once.
+#[test]
+fn share_ac3_with_one_slot_nothing_is_reserved() {
+    let d = slots_with(1);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let o = acquire(
+        d.path(),
+        home.path(),
+        None,
+        "solo",
+        "true",
+        &marker(m.path(), "out"),
+    )
+    .finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stderr(&o).contains("slot 0 taken by solo"),
+        "{}",
+        stderr(&o)
+    );
 }
