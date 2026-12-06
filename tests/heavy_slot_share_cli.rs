@@ -1,12 +1,17 @@
 //! SPEC-20261206-slot-share (AC-1, AC-2): the number of heavy runs at once is the machine value of
 //! the slot folder's `limits.json` and nothing else, and a slot is taken from the highest number
 //! of the caller's range down, so a caller with a narrow `--max` keeps its low slots beside a
-//! wide caller. Every case uses its own temporary slot folder and a temporary HOME; the machine's
-//! disk and memory are injected (`MOAI_TEST_MACHINE`); waits are bounded.
+//! wide caller. AC-4 and AC-8 (project key, REQ-7, REQ-8, REQ-13): a run started inside a git
+//! repository records the key of its main checkout in its slot record and in its waiting file,
+//! a run outside any repository records none, and `heavy-slot-status` reports the machine count,
+//! the reserved slot, the project cap and the key of every held slot without writing anything.
+//! Every case uses its own temporary slot folder and a temporary HOME; the machine's
+//! disk and memory are injected (`MOAI_TEST_MACHINE`); waits are bounded; a repository is a
+//! throwaway one under a temporary folder, created with `git init` first and checked to exist.
 #![cfg(unix)]
 mod common;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -68,14 +73,31 @@ fn acquire(
     script: &str,
     stdout: &Path,
 ) -> Spawned {
+    let max_flag: Vec<&str> = max.map_or_else(Vec::new, |m| vec!["--max", m]);
+    acquire_with(dir, home, &max_flag, None, name, script, stdout)
+}
+
+/// [`acquire`] with the flags before `--name` given as they are (`--max 2`, `--short`) and the
+/// working folder the wrapper starts in (`cwd`; the test's own when `None`): the project key is
+/// read from there.
+fn acquire_with(
+    dir: &Path,
+    home: &Path,
+    flags: &[&str],
+    cwd: Option<&Path>,
+    name: &str,
+    script: &str,
+    stdout: &Path,
+) -> Spawned {
     let mut c = Command::new(EXE);
     c.env("HOME", home)
         .env("MOAI_TEST_MACHINE", ROOMY)
         .env_remove("XDG_CACHE_HOME")
         .env_remove("MOAI_HEAVY_SLOT_FD")
-        .arg("heavy-slot-acquire");
-    if let Some(max) = max {
-        c.args(["--max", max]);
+        .arg("heavy-slot-acquire")
+        .args(flags);
+    if let Some(cwd) = cwd {
+        c.current_dir(cwd);
     }
     c.args(["--name", name, "--dir"])
         .arg(dir)
@@ -486,4 +508,466 @@ fn share_ac3_with_one_slot_nothing_is_reserved() {
         "{}",
         stderr(&o)
     );
+}
+
+/// A throwaway repository with one commit at `<parent>/<name>`: `git init` comes first and its
+/// result is checked before anything else runs. Returns the real path of the repository.
+fn make_repo(parent: &Path, name: &str) -> PathBuf {
+    let repo = parent.join(name);
+    fs::create_dir_all(&repo).unwrap();
+    crate::common::git::git_in(&repo, &["init", "-q"]);
+    assert!(
+        repo.join(".git").exists(),
+        "git init made no .git in {}",
+        repo.display()
+    );
+    crate::common::git::git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    fs::canonicalize(&repo).unwrap()
+}
+
+/// A folder in which git finds no repository. A temporary folder normally has none above it; when
+/// the temporary root lies inside a repository (a scratch folder under a worktree), a gitfile that
+/// leads nowhere makes git refuse in this folder instead of looking further up. Either way the
+/// folder is checked with git itself before it is returned.
+fn folder_without_repo(parent: &Path) -> PathBuf {
+    let dir = parent.join("no-repo");
+    fs::create_dir_all(&dir).unwrap();
+    let finds = |d: &Path| crate::common::git::git_raw(d, &["rev-parse", "--git-dir"]).success;
+    if finds(&dir) {
+        fs::write(dir.join(".git"), "gitdir: ./missing\n").unwrap();
+    }
+    assert!(
+        !finds(&dir),
+        "git still finds a repository at {}",
+        dir.display()
+    );
+    fs::canonicalize(&dir).unwrap()
+}
+
+/// The command a holder runs: it marks that it started, then stays until the test ends it.
+fn hold_script(ready: &Path) -> String {
+    format!("touch '{}'; sleep 120", ready.display())
+}
+
+/// A held run of `name` started from `cwd` with `flags`, and the wait until it runs.
+fn start_holder(
+    dir: &Path,
+    home: &Path,
+    flags: &[&str],
+    cwd: &Path,
+    name: &str,
+    scratch: &Path,
+) -> Spawned {
+    let ready = marker(scratch, &format!("ready-{name}"));
+    let holder = acquire_with(
+        dir,
+        home,
+        flags,
+        Some(cwd),
+        name,
+        &hold_script(&ready),
+        &marker(scratch, &format!("out-{name}")),
+    );
+    wait_within(AT_ONCE, &format!("the run {name} never started"), || {
+        ready.exists()
+    });
+    holder
+}
+
+/// The `held` entry of `status` for the run named `name`.
+fn held_named(dir: &Path, home: &Path, name: &str) -> Value {
+    let held = status(dir, home)["held"].clone();
+    held.as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["name"] == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("no held run named {name}: {held}"))
+}
+
+/// AC-4 (REQ-7, REQ-8): `status` names, per held run, the project key of a run started inside a
+/// git repository (from a subfolder of it too), and `null` for a run started where git finds no
+/// repository. The expected key is what the product makes of the repository's real path.
+#[test]
+fn share_ac4_status_names_the_project_of_a_run_in_a_repository_and_null_outside() {
+    let d = slots_with(4);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = make_repo(m.path(), "keyed-project");
+    let inside_dir = repo.join("src");
+    fs::create_dir_all(&inside_dir).unwrap();
+    let bare = folder_without_repo(m.path());
+    let key = moai_cli::heavy_slot::project_key_of(&repo);
+    assert!(key.starts_with("keyed-project-"), "{key}");
+    let inside = start_holder(d.path(), home.path(), &[], &inside_dir, "inside", m.path());
+    let outside = start_holder(d.path(), home.path(), &[], &bare, "outside", m.path());
+    assert_eq!(
+        held_named(d.path(), home.path(), "inside")["project"],
+        json!(key)
+    );
+    let out = held_named(d.path(), home.path(), "outside");
+    assert!(out["project"].is_null(), "{out}");
+    assert!(
+        out.as_object().unwrap().contains_key("project"),
+        "the key is there, as null: {out}"
+    );
+    drop((inside, outside));
+}
+
+/// AC-4 (REQ-7, D-8): every worktree of one repository, and every folder inside it, gives the
+/// key of the main checkout, so a linked worktree counts with the project it belongs to.
+#[test]
+fn share_ac4_a_linked_worktree_has_the_key_of_its_main_checkout() {
+    let d = slots_with(4);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = make_repo(m.path(), "main-checkout");
+    let linked = m.path().join("linked-tree");
+    crate::common::git::git_in(
+        &repo,
+        &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()],
+    );
+    assert!(linked.join(".git").exists(), "git worktree add made no tree");
+    let linked = fs::canonicalize(&linked).unwrap();
+    let key = moai_cli::heavy_slot::project_key_of(&repo);
+    let from_linked = start_holder(d.path(), home.path(), &[], &linked, "linked", m.path());
+    let from_main = start_holder(d.path(), home.path(), &[], &repo, "main", m.path());
+    for name in ["linked", "main"] {
+        assert_eq!(
+            held_named(d.path(), home.path(), name)["project"],
+            json!(key),
+            "{name}"
+        );
+    }
+    drop((from_linked, from_main));
+}
+
+/// AC-4 (REQ-13): `status` reports the machine's slot count, the slot kept for the landing (the
+/// top one from two slots up, else `null`) and the project cap (half of the count, rounded up),
+/// for the count of `limits.json`; without a file the default count; `null` for all three when
+/// the file cannot be used. Every key `status` had is still there.
+#[test]
+fn share_ac4_status_reports_the_machine_count_the_reserved_slot_and_the_project_cap() {
+    let home = tempfile::tempdir().unwrap();
+    for (max, reserved, cap) in [
+        (1usize, None::<usize>, 1usize),
+        (2, Some(1), 1),
+        (3, Some(2), 2),
+        (5, Some(4), 3),
+    ] {
+        let d = slots_with(max);
+        let s = status(d.path(), home.path());
+        assert_eq!(s["machine_max"], json!(max), "max {max}: {s}");
+        assert_eq!(s["reserved_slot"], json!(reserved), "max {max}: {s}");
+        assert_eq!(s["project_cap"], json!(cap), "max {max}: {s}");
+    }
+    // No limits file: the default count (3), whose top slot is 2 and whose cap is 2.
+    let d = tempfile::tempdir().unwrap();
+    let s = status(d.path(), home.path());
+    assert_eq!(
+        s["machine_max"],
+        json!(moai_cli::heavy_slot::DEFAULT_MAX),
+        "{s}"
+    );
+    assert_eq!(s["reserved_slot"], json!(2), "{s}");
+    assert_eq!(s["project_cap"], json!(2), "{s}");
+    // A limits file `acquire` would refuse: the three values are `null`, like the jobs cap.
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"bogus":1}"#).unwrap();
+    let s = status(d.path(), home.path());
+    for key in ["machine_max", "reserved_slot", "project_cap"] {
+        assert!(s.as_object().unwrap().contains_key(key), "{key}: {s}");
+        assert!(s[key].is_null(), "{key}: {s}");
+    }
+    // Nothing `status` had before is gone.
+    for key in [
+        "folder",
+        "heavy_runs",
+        "held",
+        "warnings",
+        "refused",
+        "build_jobs_cap",
+        "cpu_free_pct",
+        "cpu_cores",
+        "min_cpu_free_pct",
+        "stale_waiting",
+        "machine",
+        "writes",
+    ] {
+        assert!(s.as_object().unwrap().contains_key(key), "{key}: {s}");
+    }
+    assert_eq!(s["writes"], json!(false), "{s}");
+}
+
+/// Every entry below `dir` (folders too) with its bytes and modification time, in path order.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>, std::time::SystemTime)>) {
+        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        paths.sort();
+        for p in paths {
+            let meta = fs::symlink_metadata(&p).unwrap();
+            let bytes = if meta.is_dir() {
+                Vec::new()
+            } else {
+                fs::read(&p).unwrap()
+            };
+            out.push((p.clone(), bytes, meta.modified().unwrap()));
+            if meta.is_dir() {
+                walk(&p, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, &mut out);
+    out
+}
+
+/// AC-8 (REQ-13): `status` reads the project key from the slot record and the machine values
+/// from `limits.json` and writes nothing: the folder's names, bytes and modification times are
+/// the same after it, with a held record that names a project and a live waiting file.
+#[test]
+fn share_ac8_status_reports_the_recorded_project_and_leaves_the_folder_as_it_was() {
+    let d = slots_with(3);
+    let home = tempfile::tempdir().unwrap();
+    let record = json!({
+        "name": "lane",
+        "command": ["a"],
+        "pid": std::process::id(),
+        "started_unix": 5,
+        "slot": 1,
+        "project": "recorded-0123456789ab",
+    });
+    fs::write(d.path().join("slot-1"), format!("{record}\n")).unwrap();
+    let _slot = hold_slot(d.path(), 1);
+    let _waiter = live_waiter(d.path(), 1, 2);
+    let before = snapshot(d.path());
+    let s = status(d.path(), home.path());
+    let again = status(d.path(), home.path());
+    assert_eq!(
+        before,
+        snapshot(d.path()),
+        "status changed something in the slot folder"
+    );
+    for v in [&s, &again] {
+        assert_eq!(v["held"][0]["project"], json!("recorded-0123456789ab"), "{v}");
+        assert_eq!(v["held"][0]["name"], json!("lane"), "{v}");
+        assert_eq!(v["machine_max"], json!(3), "{v}");
+        assert_eq!(v["writes"], json!(false), "{v}");
+    }
+}
+
+/// The record `name` wrote into the slot folder `dir`, once it can be read whole (a holder
+/// rewrites it when it adds the process group, so a read may catch it empty).
+fn wait_for_record(dir: &Path, name: &str, slots: usize) -> Value {
+    let mut found = None;
+    wait_within(AT_ONCE, &format!("no readable record of {name}"), || {
+        found = (0..slots).find_map(|i| {
+            let v: Value = serde_json::from_str(&text(&dir.join(format!("slot-{i}")))).ok()?;
+            (v["name"] == name).then_some(v)
+        });
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+/// AC-8 (REQ-7, REQ-8, REQ-14): the slot record of a run started inside a repository carries the
+/// project key; the one of a run started where git finds no repository has no `project` key at
+/// all; and both keep exactly the keys a record had before (`pgid` joins once the command runs).
+#[test]
+fn share_ac8_the_slot_record_carries_the_project_key_only_for_a_run_in_a_repository() {
+    let d = slots_with(4);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = make_repo(m.path(), "recorded-project");
+    let bare = folder_without_repo(m.path());
+    let key = moai_cli::heavy_slot::project_key_of(&repo);
+    let inside = start_holder(d.path(), home.path(), &[], &repo, "inside", m.path());
+    let outside = start_holder(d.path(), home.path(), &[], &bare, "outside", m.path());
+    let with = wait_for_record(d.path(), "inside", 4);
+    let without = wait_for_record(d.path(), "outside", 4);
+    assert_eq!(with["project"], json!(key), "{with}");
+    assert!(
+        !without.as_object().unwrap().contains_key("project"),
+        "a run without a key records none: {without}"
+    );
+    let base = [
+        "command",
+        "kind",
+        "name",
+        "pid",
+        "slot",
+        "started_unix",
+        "wait_secs",
+    ];
+    for (rec, extra) in [(&with, "project"), (&without, "pgid")] {
+        let keys = rec.as_object().unwrap();
+        for k in base {
+            assert!(keys.contains_key(k), "{k} is missing: {rec}");
+        }
+        for k in keys.keys() {
+            assert!(
+                base.contains(&k.as_str()) || k == "pgid" || k == extra,
+                "new key {k}: {rec}"
+            );
+        }
+    }
+    drop((inside, outside));
+}
+
+/// A waiting file that names a live waiter: `<ns>-<pid>-<max>`, its lock held by this test until
+/// the returned file is dropped, empty as a waiter of an older build leaves it.
+fn live_waiter(dir: &Path, ns: u64, max: usize) -> fs::File {
+    let waiting = dir.join("waiting");
+    fs::create_dir_all(&waiting).unwrap();
+    let path = waiting.join(format!("{ns:020}-{}-{max}", std::process::id()));
+    let f = fs::File::create(path).unwrap();
+    f.lock().unwrap();
+    f
+}
+
+/// AC-8 (REQ-7, REQ-8, REQ-14): a caller that has to wait leaves a waiting file that keeps its
+/// name (`<20 digits>-<pid>-<end of its range>`) and holds one JSON note: the project key (an
+/// empty text without one) and `landing`, false for a lane. The product's own reader gives the
+/// same project back.
+#[test]
+fn share_ac8_a_waiting_file_carries_the_project_and_the_landing_flag() {
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = make_repo(m.path(), "waiting-project");
+    let bare = folder_without_repo(m.path());
+    let key = moai_cli::heavy_slot::project_key_of(&repo);
+    for (label, cwd, project) in [
+        ("inside", &repo, Some(key.as_str())),
+        ("outside", &bare, None),
+    ] {
+        // Two slots: the lane's range is slot 0 alone, held by this test, so the caller waits.
+        let d = slots_with(2);
+        let _slot0 = hold_slot(d.path(), 0);
+        let out = marker(m.path(), &format!("{label}-wait-out"));
+        let caller = acquire_with(
+            d.path(),
+            home.path(),
+            &[],
+            Some(cwd.as_path()),
+            label,
+            "true",
+            &out,
+        );
+        wait_within(AT_ONCE, &format!("{label} never waited"), || {
+            text(&out).contains("heavy-slot: waiting")
+        });
+        let names: Vec<String> = fs::read_dir(d.path().join("waiting"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 1, "{label}: {names:?}");
+        let parts: Vec<&str> = names[0].split('-').collect();
+        assert_eq!(parts.len(), 3, "{label}: the name keeps its three parts: {names:?}");
+        assert_eq!(parts[0].len(), 20, "{label}: {names:?}");
+        assert!(parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())));
+        assert_eq!(parts[2], "1", "{label}: the end of the lane's range: {names:?}");
+        let content = text(&d.path().join("waiting").join(&names[0]));
+        let note: Value = serde_json::from_str(&content)
+            .unwrap_or_else(|e| panic!("{label}: the waiting file is no JSON ({e}): {content:?}"));
+        assert_eq!(note["project"], json!(project.unwrap_or("")), "{label}: {note}");
+        assert_eq!(note["landing"], json!(false), "{label}: {note}");
+        assert_eq!(
+            moai_cli::heavy_slot::parse_queue_note(content.as_bytes()),
+            moai_cli::heavy_slot::QueueNote {
+                project: project.map(str::to_string),
+                landing: false,
+            },
+            "{label}"
+        );
+        drop(caller);
+    }
+}
+
+/// Coverage of the `--short` folder (REQ-14, D-5): it keeps no slot back for the landing, so a
+/// short run takes the slot a lane's range of the main folder leaves out. Slot 0 is held in both
+/// folders of a two-slot machine; a lane in the main folder has only slot 0 in its range and
+/// waits, the `--short` caller takes slot 1 of its own folder at once.
+#[test]
+fn share_ac5_short_a_short_run_takes_the_slot_a_lane_cannot_in_the_main_folder() {
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let main = m.path().join("slots");
+    let short = m.path().join("slots-short");
+    fs::create_dir_all(&main).unwrap();
+    fs::create_dir_all(&short).unwrap();
+    fs::write(main.join("limits.json"), r#"{"max":2}"#).unwrap();
+    let _main0 = hold_slot(&main, 0);
+    let _short0 = hold_slot(&short, 0);
+    let (ran_lane, out_lane) = (marker(m.path(), "ran-lane"), marker(m.path(), "lane-out"));
+    let lane = acquire_with(
+        &main,
+        home.path(),
+        &["--max", "2"],
+        None,
+        "lane",
+        &format!("touch '{}'", ran_lane.display()),
+        &out_lane,
+    );
+    wait_within(AT_ONCE, "the lane never waited", || {
+        text(&out_lane).contains("heavy-slot: waiting")
+    });
+    std::thread::sleep(STAYS_WAITING);
+    assert!(!ran_lane.exists(), "the lane ran on the landing's slot");
+    let (ran_short, out_short) = (marker(m.path(), "ran-short"), marker(m.path(), "short-out"));
+    let o = acquire_with(
+        &main,
+        home.path(),
+        &["--short", "--max", "2"],
+        None,
+        "shorty",
+        &format!("touch '{}'", ran_short.display()),
+        &out_short,
+    )
+    .finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stderr(&o).contains("slot 1 taken by shorty"),
+        "the short folder keeps nothing back: {}",
+        stderr(&o)
+    );
+    assert!(ran_short.exists(), "the short run did not run");
+    assert!(!ran_lane.exists(), "the lane started in the meantime");
+    drop(lane);
+}
+
+/// Coverage of the folder width (REQ-3, REQ-5): a lane with `--max 1` on a three-slot machine
+/// still looks at the whole folder, so an earlier live waiter whose range reaches the top slot
+/// (a landing) is given that slot and not the lane's own slot 0. With a width cut to the lane's
+/// `--max` the earlier waiter would be given slot 0 and the lane would wait.
+#[test]
+fn share_ac5_width_a_narrow_caller_leaves_the_top_slot_to_an_earlier_landing_waiter() {
+    let d = slots_with(3);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let landing = live_waiter(d.path(), 1, 3);
+    let (ran, out) = (marker(m.path(), "ran"), marker(m.path(), "out"));
+    let narrow = acquire(
+        d.path(),
+        home.path(),
+        Some("1"),
+        "narrow",
+        &format!("touch '{}'", ran.display()),
+        &out,
+    );
+    wait_within(
+        AT_ONCE,
+        "the narrow caller waited although the earlier waiter takes the top slot",
+        || ran.exists(),
+    );
+    let o = narrow.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stderr(&o).contains("slot 0 taken by narrow"),
+        "{}",
+        stderr(&o)
+    );
+    drop(landing);
 }
