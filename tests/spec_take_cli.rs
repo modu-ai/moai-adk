@@ -144,7 +144,7 @@ impl World {
         );
         // The live profile sits under the state folder the scene resolves to
         // (SPEC-20261205-plain-state-dir), overwriting the helper's minimal file.
-        let path = self.project.join(".moai").join("project.yaml");
+        let path = self.project.join(moai_cli::project_state!("project.yaml"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, body).unwrap();
         self.git(&["add", "-A"]);

@@ -57,7 +57,7 @@ fn worktree_place_host_made_is_accepted_and_outside_is_other() {
 /// folder, the Go generation folder and the project state folder's own worktrees place,
 /// which the resolver names (SPEC-20261205-plain-state-dir REQ-2): a project whose earlier
 /// folder stands calls `.moai-cli/worktrees` project, and with nothing on disk the fresh
-/// `.moai` name takes over.
+/// new name takes over.
 #[test]
 fn worktree_place_old_places_keep_their_names() {
     let h = Path::new("/home/u");
@@ -65,7 +65,8 @@ fn worktree_place_old_places_keep_their_names() {
     let loc = |s: &str| home_workdir::location_of(Path::new(s), h, p);
     assert_eq!(loc("/home/u/.moai/worktrees/repo-1-k"), "home");
     assert_eq!(loc("/home/u/.moai/worktrees/projects/repo/feat"), "go");
-    assert_eq!(loc("/src/repo/.moai/worktrees/2811-x"), "project");
+    let new_place = format!("/src/repo/{}/2811-x", moai_cli::project_state!("worktrees"));
+    assert_eq!(loc(&new_place), "project");
     assert_eq!(loc("/src/repo/.claude/worktrees/agent-1"), "claude");
     assert_eq!(loc("/elsewhere/wt"), "other");
     let dir = tempfile::tempdir().unwrap();

@@ -580,16 +580,21 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     let parts = named_parts(rel);
     let current = crate::state_root::rel(root, "receipts");
     let legacy = format!("{}/receipts", crate::state_root::EARLIER_PROJECT_DIR);
-    // `.moai` is the live state folder of every project of this generation
-    // (SPEC-20261205-plain-state-dir): recovery restores work files, never state, so nothing
-    // under it — the live profile included — comes back through a receipt. The earlier
-    // folder's own receipt store is blocked with the current one; a leftover earlier folder
-    // is a plain folder whose work files stay recoverable.
-    let blocked = vec![
+    let mut blocked = vec![
         (current.as_str(), "receipt store path"),
         (legacy.as_str(), "receipt store path"),
-        (crate::state_root::MOAI_DIR, "state folder path"),
     ];
+    if crate::state_root::dir(root) != crate::state_root::MOAI_DIR {
+        // In a mixed layout a write follows the read (SPEC-20261121-mixed-profile-read): the
+        // receipt's own `.moai/project.yaml` is this apply's publish and stays recoverable,
+        // with its before bytes; every other `.moai/` path is still the Go generation's state.
+        // Only that exact name is the exception (REQ-5): another letter case is not.
+        let own_profile =
+            parts == ["project.yaml"] || parts == [crate::state_root::MOAI_DIR, "project.yaml"];
+        if !(own_profile && crate::profile::reads_newer_profile(root)) {
+            blocked.push((crate::state_root::MOAI_DIR, "go generation state path"));
+        }
+    }
     for (prefix, why) in blocked {
         if under_by_name(&parts, prefix) || leads_to_folder(root, &parts, prefix)? {
             return Err(format!("receipt names a {why}; refused"));
@@ -1236,35 +1241,37 @@ mod tests {
     }
 
     #[test]
-    fn recover_guard_blocks_state_and_receipt_paths() {
-        // An earlier-root project (an earlier `.moai-cli` written by an old binary): the live
-        // state `.moai` and both receipt stores are never recoverable.
+    fn recover_guard_blocks_go_and_receipt_paths() {
+        // An earlier-root project (an earlier `.moai-cli`, no `.moai/` marker): `.moai` is Go
+        // state.
         let legacy = tempfile::tempdir().unwrap();
         fs::create_dir(legacy.path().join(".moai-cli")).unwrap();
         let g = |rel: &str| guard_recoverable_path(legacy.path(), rel);
         assert!(g("AGENTS.md").is_ok());
-        assert!(g(".moai/manifests/generation.json").is_err());
+        assert!(g(".moai-cli/manifests/generation.json").is_ok());
         assert!(g(".moai/state/x.json").is_err());
         assert!(g(".moai").is_err());
-        assert!(g(".moai/receipts/x.json").is_err());
         assert!(g(".moai-cli/receipts/x.json").is_err());
         assert!(g("/abs").is_err());
         assert!(g("a/../b").is_err());
     }
 
     #[test]
-    fn recover_guard_blocks_the_live_state_folder() {
-        // SPEC-20261205-plain-state-dir: `.moai` is the live state of every project of this
-        // generation, marker or not — nothing under it is recoverable, and the receipts store
-        // it holds is blocked with the earlier one.
+    fn recover_guard_in_a_moai_state_project() {
+        // #2725 S2b: with a valid marker `.moai/` is this generation's state: its files are
+        // recoverable, both receipt stores are not.
         let p = tempfile::tempdir().unwrap();
         fs::create_dir_all(p.path().join(".moai")).unwrap();
+        fs::write(
+            p.path().join(".moai/moai-cli.json"),
+            r#"{"schema_version":1,"generation":"moai-cli"}"#,
+        )
+        .unwrap();
         let g = |rel: &str| guard_recoverable_path(p.path(), rel);
-        assert!(g(".moai/manifests/generation.json").is_err());
-        assert!(g(".moai/project.yaml").is_err());
+        assert!(g(".moai/manifests/generation.json").is_ok());
         assert!(g(".moai/receipts/x.json").is_err());
         assert!(g(".moai/receipts").is_err());
-        assert!(g(crate::project_state!("receipts/x.json")).is_err());
+        assert!(g(".moai-cli/receipts/x.json").is_err());
         assert_eq!(receipts_rel(p.path()), ".moai/receipts");
     }
 

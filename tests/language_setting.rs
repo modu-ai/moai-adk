@@ -14,12 +14,12 @@ use std::{
 use tempfile::TempDir;
 
 const EXE: &str = crate::common::MOAI_BIN;
-const PROFILE: &str = ".moai/project.yaml";
+const PROFILE: &str = moai_cli::project_state!("project.yaml");
 
 fn project(language: Option<Value>) -> TempDir {
     let root = TempDir::new().unwrap();
     fs::create_dir_all(root.path().join("skills/moai/workflows")).unwrap();
-    fs::create_dir_all(root.path().join(".moai-cli")).unwrap();
+    fs::create_dir_all(root.path().join(moai_cli::PROJECT_STATE_DIR)).unwrap();
     let mut profile = json!({"schema_version":2,"project_id":"demo","purpose":"Build a small editor","tools":["Rust"],"development_methods":["TDD"],"hosts":["claude","codex"]});
     if let Some(l) = language {
         profile["language"] = l;
@@ -556,31 +556,21 @@ fn the_stored_instruction_language_writes_the_managed_section() {
     );
 }
 
-/// #2696 C2: in a migrated project (the profile under `.moai/`, marker present) the managed
-/// block names the folder the project's state actually lives in. The CLAUDE.md block names no
-/// profile path any more (SPEC-20261122-claude-md-layout REQ-3); its SPEC place carries the
-/// folder.
+/// #2696 C2: the managed block names the folder the project's state actually lives in, also for
+/// a project whose state is still in the earlier folder. The CLAUDE.md block names no profile
+/// path any more (SPEC-20261122-claude-md-layout REQ-3); its SPEC place carries the folder.
 #[test]
 fn a_migrated_project_names_its_own_state_folder() {
     let root = project(Some(json!({"user_chat": "en", "code_comments": "en"})));
-    fs::create_dir(root.path().join(".moai")).unwrap();
-    fs::rename(
-        root.path().join(PROFILE),
-        root.path().join(".moai/project.yaml"),
-    )
-    .unwrap();
-    fs::write(
-        root.path().join(".moai/moai-cli.json"),
-        r#"{"schema_version":1,"generation":"moai-cli","created_by":"moai-cli test"}"#,
-    )
-    .unwrap();
+    let earlier = root.path().join(".moai-cli");
+    fs::rename(root.path().join(moai_cli::PROJECT_STATE_DIR), &earlier).unwrap();
     plan_then_apply(&root, "agents", &agents_request("en"));
     let text = claude_md(&root);
     let state = moai_cli::state_root::dir(root.path());
     assert_ne!(
         state,
         moai_cli::PROJECT_STATE_DIR,
-        "the project is migrated"
+        "the project is still on the earlier folder"
     );
     assert!(text.contains(&format!("SPECs: `{state}/specs/`")), "{text}");
     assert!(

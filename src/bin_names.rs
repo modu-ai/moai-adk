@@ -118,25 +118,20 @@ fn finish(
 
 /// The `versions` folder a binary's `bin/` folder sits in, when it sits exactly in the layout
 /// `<home>/<state folder>/versions/<v>/bin/`. The state folder is the one the HOME resolves to
-/// ([`crate::home_root::path`]) or the earlier name it was built under
-/// ([`crate::home_root::MOAI_DIR`], [`crate::home_state_retire::EARLIER_HOME_STATE`]): a binary
-/// in a version folder under the earlier name is in the layout all the same as one under
-/// `~/.moai/versions` (SPEC-20261123-update-adopt-unowned REQ-9). Only the folder the binary
-/// really sits in is accepted; nothing else under either name is read. Both paths are canonical.
+/// ([`crate::home_root::path`]) or either of the two names ([`crate::home_root::MOAI_DIR`],
+/// [`crate::home_state_retire::EARLIER_HOME_STATE`]): a binary in a version folder under the earlier name is in the
+/// layout all the same as one under `~/.moai/versions` (SPEC-20261123-update-adopt-unowned
+/// REQ-9). Only the folder the binary really sits in is accepted; nothing else under either
+/// name is read. Both paths are canonical.
 pub(crate) fn versions_dir_of(canonical_home: &Path, bin: &Path) -> Option<PathBuf> {
     if bin.file_name()? != "bin" {
         return None;
     }
     let versions = bin.parent()?.parent()?;
     let state = versions.parent()?;
-    // The live state folder, or the earlier name a pre-retire install sits under
-    // (SPEC-20261205-plain-state-dir REQ-3 keeps the earlier name only here and in the retire
-    // module): adopting an earlier install must see both.
     let under_a_state_folder = versions.file_name()? == "versions"
         && state.parent()? == canonical_home
-        && (state.file_name()? == std::ffi::OsStr::new(crate::home_root::MOAI_DIR)
-            || state.file_name()?
-                == std::ffi::OsStr::new(crate::home_state_retire::EARLIER_HOME_STATE));
+        && crate::home_root::is_state_dir_name(state.file_name()?);
     (under_a_state_folder || versions == crate::home_root::path(canonical_home).join("versions"))
         .then(|| versions.to_path_buf())
 }

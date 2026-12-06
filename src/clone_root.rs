@@ -4,8 +4,10 @@
 //! the place: `<common>/.moai` once [`crate::state_root::classify`] says `rust` there (a
 //! valid marker `<common>/.moai/moai.json`, or the earlier marker name
 //! `<common>/.moai/moai-cli.json`), and the real data folder `<common>/.moai-cli`
-//! ([`crate::state_root::EARLIER_PROJECT_DIR`], D-C4-1) while it exists. A common folder
-//! with neither resolves to the fixed name `moai`. Read both, one writes.
+//! ([`crate::state_root::EARLIER_PROJECT_DIR`], D-C4-1) while it exists. An earlier build
+//! also wrote a new clone's state to `<common>/.moai` with no marker, so a non-empty one is
+//! still read. A common folder with none of these resolves to the fixed name `moai`. Read
+//! both, one writes.
 //!
 //! The fixed name is where the guard record already lives
 //! ([`crate::card::guard::RECORD_FILE`] spells `moai/integration-branch`), so a fresh clone
@@ -21,7 +23,7 @@
 use std::path::{Path, PathBuf};
 
 /// `.moai` when `common/.moai` is this generation's (verdict `rust`), `.moai-cli` while the
-/// earlier data folder exists, else the fixed name `moai`.
+/// earlier data folder exists, `.moai` when it holds unmarked state, else the fixed name `moai`.
 pub fn dir(common: &Path) -> &'static str {
     match crate::state_root::classify(common).generation {
         // A common dir this generation owns (a valid marker) keeps `.moai`.
@@ -34,6 +36,8 @@ pub fn dir(common: &Path) -> &'static str {
         {
             crate::state_root::EARLIER_PROJECT_DIR
         }
+        // Unmarked state an earlier build wrote there: its sessions and claims stay found.
+        "unknown" => crate::state_root::MOAI_DIR,
         // A common folder with neither holds the fixed name (D-3). The guard record lives
         // here, so its folder flips nothing.
         _ => crate::CLONE_STATE_DIR,

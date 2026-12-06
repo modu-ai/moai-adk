@@ -120,11 +120,11 @@ fn world_flow(flow: Option<&str>) -> (TempHome, String, i64, String) {
     moai_cli::ledger::workflow::review(&mut w, 1, S_A, generation).unwrap();
     drop(w);
     // The profile goes last: some card commands rewrite it (the id stub), and done must read
-    // the m-flow work_flow from the final bytes. The state folder is `.moai` now
+    // the m-flow work_flow from the final bytes. The state folder is the new folder now
     // (SPEC-20261205-plain-state-dir) and no earlier folder is made, so the reader's own law
     // answers this path.
     if let Some(flow) = flow {
-        let cfg = project.join(".moai/project.yaml");
+        let cfg = project.join(moai_cli::project_state!("project.yaml"));
         std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
         std::fs::write(
             &cfg,
@@ -333,7 +333,9 @@ const PROFILE_BROKEN: &str = "{\"schema_version\": 1, \"project_id\": \"demo\", 
 fn world_with_profiles(files: &[(&str, &str)]) -> (TempHome, String, String) {
     let (home, p, _card, head) = world(false);
     let project = Path::new(&p).to_path_buf();
-    let _ = std::fs::remove_file(project.join(".moai-cli/project.yaml"));
+    // The world writes the live profile; a scene starts with none and writes its own.
+    let _ = std::fs::remove_file(project.join(moai_cli::project_state!("project.yaml")));
+    let _ = std::fs::remove_dir(project.join(moai_cli::PROJECT_STATE_DIR));
     for (rel, bytes) in files {
         let path = project.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -413,7 +415,7 @@ fn done_events(home: &TempHome) -> i64 {
 fn a_mixed_layout_reads_the_newer_profile_and_closes_on_the_landing() {
     let (home, p, head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_MFLOW),
+        (moai_cli::project_state!("project.yaml"), PROFILE_MFLOW),
     ]);
     land(&home, &p, &head);
     let v = result(&done(&home, &p));
@@ -428,7 +430,7 @@ fn a_mixed_layout_reads_the_newer_profile_and_closes_on_the_landing() {
 fn an_unreadable_newer_profile_is_named_and_the_earlier_one_is_no_fallback() {
     let (home, p, head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_MFLOW),
-        (".moai/project.yaml", PROFILE_BROKEN),
+        (moai_cli::project_state!("project.yaml"), PROFILE_BROKEN),
     ]);
     land(&home, &p, &head);
     let v = refusal(&done(&home, &p));
@@ -438,7 +440,10 @@ fn an_unreadable_newer_profile_is_named_and_the_earlier_one_is_no_fallback() {
         "{message}"
     );
     assert!(message.contains("a local landing is recorded"), "{message}");
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(message.contains("could not be read"), "{message}");
     assert_eq!(done_events(&home), 0);
 }
@@ -447,7 +452,8 @@ fn an_unreadable_newer_profile_is_named_and_the_earlier_one_is_no_fallback() {
 /// profile and the reason.
 #[test]
 fn an_unreadable_profile_is_named_in_the_refusal() {
-    let (home, p, head) = world_with_profiles(&[(".moai/project.yaml", PROFILE_BROKEN)]);
+    let (home, p, head) =
+        world_with_profiles(&[(moai_cli::project_state!("project.yaml"), PROFILE_BROKEN)]);
     land(&home, &p, &head);
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
@@ -456,7 +462,10 @@ fn an_unreadable_profile_is_named_in_the_refusal() {
         "{message}"
     );
     assert!(message.contains("a local landing is recorded"), "{message}");
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(message.contains("could not be read"), "{message}");
     assert_eq!(done_events(&home), 0);
 }
@@ -469,7 +478,8 @@ fn a_profile_that_is_not_m_flow_is_named_when_a_landing_is_on_record() {
         (PROFILE_PLAIN, "no work_flow"),
         (PROFILE_GITHUB, "github-flow"),
     ] {
-        let (home, p, head) = world_with_profiles(&[(".moai/project.yaml", bytes)]);
+        let (home, p, head) =
+            world_with_profiles(&[(moai_cli::project_state!("project.yaml"), bytes)]);
         land(&home, &p, &head);
         let v = refusal(&done(&home, &p));
         let message = message_of(&v);
@@ -478,7 +488,10 @@ fn a_profile_that_is_not_m_flow_is_named_when_a_landing_is_on_record() {
             "{message}"
         );
         assert!(message.contains("a local landing is recorded"), "{message}");
-        assert!(message.contains(".moai/project.yaml"), "{message}");
+        assert!(
+            message.contains(moai_cli::project_state!("project.yaml")),
+            "{message}"
+        );
         assert!(message.contains(why), "{why}: {message}");
         assert_eq!(done_events(&home), 0);
     }
@@ -516,7 +529,10 @@ const PROFILE_NOT_JSON: &str = "{not json";
 fn an_m_flow_without_an_integration_branch_names_the_profile_in_the_hint() {
     let (home, p, head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_MFLOW_NO_BRANCH),
+        (
+            moai_cli::project_state!("project.yaml"),
+            PROFILE_MFLOW_NO_BRANCH,
+        ),
     ]);
     land(&home, &p, &head);
     let v = refusal(&done(&home, &p));
@@ -526,7 +542,7 @@ fn an_m_flow_without_an_integration_branch_names_the_profile_in_the_hint() {
         "{message}"
     );
     assert!(
-        message.contains(".moai/project.yaml"),
+        message.contains(moai_cli::project_state!("project.yaml")),
         "the hint names the profile: {message}"
     );
     assert!(
@@ -542,11 +558,14 @@ fn an_m_flow_without_an_integration_branch_names_the_profile_in_the_hint() {
 fn a_broken_newer_profile_is_refused_with_its_path() {
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_NOT_JSON),
+        (moai_cli::project_state!("project.yaml"), PROFILE_NOT_JSON),
     ]);
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(
         message.contains("existing YAML requires preservation review"),
         "{message}"
@@ -559,11 +578,14 @@ fn a_broken_newer_profile_is_refused_with_its_path() {
 fn two_profiles_with_different_project_ids_are_refused() {
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_OTHER_ID),
-        (".moai/project.yaml", PROFILE_MFLOW),
+        (moai_cli::project_state!("project.yaml"), PROFILE_MFLOW),
     ]);
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(message.contains(".moai-cli/project.yaml"), "{message}");
     assert!(message.contains("`demo`"), "{message}");
     assert!(message.contains("`other`"), "{message}");
@@ -579,7 +601,7 @@ fn two_profiles_with_different_project_ids_are_refused() {
 fn a_mixed_layout_write_updates_the_newer_profile_and_is_read_back() {
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_MFLOW),
+        (moai_cli::project_state!("project.yaml"), PROFILE_MFLOW),
     ]);
     let project = Path::new(&p).to_path_buf();
     // The plan/apply dance writes the whole profile: the desired one (schema v2, what
@@ -598,9 +620,10 @@ fn a_mixed_layout_write_updates_the_newer_profile_and_is_read_back() {
         ],
         plan.to_string().as_bytes(),
     ));
-    let newer: Value =
-        serde_json::from_str(&std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap())
-            .unwrap();
+    let newer: Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(moai_cli::project_state!("project.yaml"))).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         newer["language"]["documents"],
         json!("ja"),
@@ -632,10 +655,11 @@ fn a_mixed_layout_write_updates_the_newer_profile_and_is_read_back() {
 fn recover_reverts_the_mixed_layout_profile_its_receipt_wrote() {
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_MFLOW),
+        (moai_cli::project_state!("project.yaml"), PROFILE_MFLOW),
     ]);
     let project = Path::new(&p).to_path_buf();
-    let before = std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap();
+    let before =
+        std::fs::read_to_string(project.join(moai_cli::project_state!("project.yaml"))).unwrap();
     let desired = "{\"schema_version\": 2, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"}, \"language\": {\"user_chat\": \"en\", \"commit_messages\": \"en\", \"documents\": \"ja\", \"instruction_files\": \"en\"}}";
     let plan = result(&run_stdin(&home, &["project-plan", &p], desired.as_bytes()));
     let applied = result(&run_stdin(
@@ -665,8 +689,9 @@ fn recover_reverts_the_mixed_layout_profile_its_receipt_wrote() {
     assert_eq!(recovered["state"], json!("reverted"), "{recovered}");
     assert!(recovered["reverted"]
         .to_string()
-        .contains(".moai/project.yaml"));
-    let now = std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap();
+        .contains(moai_cli::project_state!("project.yaml")));
+    let now =
+        std::fs::read_to_string(project.join(moai_cli::project_state!("project.yaml"))).unwrap();
     assert_eq!(now, before, "the newer profile is back at its before bytes");
 }
 
@@ -678,13 +703,16 @@ fn an_io_refusal_names_the_profile_path() {
     use std::os::unix::fs::PermissionsExt;
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_MFLOW),
+        (moai_cli::project_state!("project.yaml"), PROFILE_MFLOW),
     ]);
-    let newer = Path::new(&p).join(".moai/project.yaml");
+    let newer = Path::new(&p).join(moai_cli::project_state!("project.yaml"));
     std::fs::set_permissions(&newer, std::fs::Permissions::from_mode(0o000)).unwrap();
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(message.contains("target read failed"), "{message}");
     std::fs::set_permissions(&newer, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
@@ -695,7 +723,10 @@ fn an_io_refusal_names_the_profile_path() {
 fn an_open_criterion_refusal_carries_no_landing_hint() {
     let (home, p, head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_MFLOW_NO_BRANCH),
+        (
+            moai_cli::project_state!("project.yaml"),
+            PROFILE_MFLOW_NO_BRANCH,
+        ),
     ]);
     land(&home, &p, &head);
     // The criterion goes back to open, so done refuses for that reason, with a hint available.
@@ -729,7 +760,7 @@ fn an_open_criterion_refusal_carries_no_landing_hint() {
 fn work_flow_plan_names_a_broken_profile_with_its_path() {
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_NOT_JSON),
+        (moai_cli::project_state!("project.yaml"), PROFILE_NOT_JSON),
     ]);
     let out = run_in(&home, Path::new(&p), &["work-flow-plan"]);
     assert!(
@@ -738,7 +769,10 @@ fn work_flow_plan_names_a_broken_profile_with_its_path() {
         String::from_utf8_lossy(&out.stdout)
     );
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(text.contains(".moai/project.yaml"), "{text}");
+    assert!(
+        text.contains(moai_cli::project_state!("project.yaml")),
+        "{text}"
+    );
     assert!(
         text.contains("existing YAML requires preservation review"),
         "{text}"
@@ -752,7 +786,7 @@ fn work_flow_plan_names_a_broken_profile_with_its_path() {
 fn a_mixed_layout_write_is_read_back_by_work_flow_plan() {
     let (home, p, _head) = world_with_profiles(&[
         (".moai-cli/project.yaml", PROFILE_PLAIN),
-        (".moai/project.yaml", PROFILE_PLAIN),
+        (moai_cli::project_state!("project.yaml"), PROFILE_PLAIN),
     ]);
     let project = Path::new(&p).to_path_buf();
     let desired = "{\"schema_version\": 2, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"}}";
@@ -769,9 +803,10 @@ fn a_mixed_layout_write_is_read_back_by_work_flow_plan() {
         ],
         plan.to_string().as_bytes(),
     ));
-    let newer: Value =
-        serde_json::from_str(&std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap())
-            .unwrap();
+    let newer: Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(moai_cli::project_state!("project.yaml"))).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         newer["work_flow"]["integration_branch"],
         json!("integ"),
@@ -865,12 +900,16 @@ fn an_io_refusal_names_a_single_profile_path() {
 /// still names the broken file.
 #[test]
 fn a_broken_rust_layout_profile_names_its_path() {
-    let (home, p, _head) = world_with_profiles(&[(".moai/project.yaml", PROFILE_NOT_JSON)]);
+    let (home, p, _head) =
+        world_with_profiles(&[(moai_cli::project_state!("project.yaml"), PROFILE_NOT_JSON)]);
     let project = Path::new(&p).to_path_buf();
     mark_rust(&project);
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(
         message.contains("existing YAML requires preservation review"),
         "{message}"
@@ -882,19 +921,23 @@ fn a_broken_rust_layout_profile_names_its_path() {
 #[cfg(unix)]
 fn an_io_refusal_names_a_rust_layout_profile_path() {
     use std::os::unix::fs::PermissionsExt;
-    let (home, p, _head) = world_with_profiles(&[(".moai/project.yaml", PROFILE_MFLOW)]);
+    let (home, p, _head) =
+        world_with_profiles(&[(moai_cli::project_state!("project.yaml"), PROFILE_MFLOW)]);
     let project = Path::new(&p).to_path_buf();
     mark_rust(&project);
-    let file = project.join(".moai/project.yaml");
+    let file = project.join(moai_cli::project_state!("project.yaml"));
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
     let v = refusal(&done(&home, &p));
     let message = message_of(&v);
-    assert!(message.contains(".moai/project.yaml"), "{message}");
+    assert!(
+        message.contains(moai_cli::project_state!("project.yaml")),
+        "{message}"
+    );
     assert!(message.contains("target read failed"), "{message}");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
 
-/// M10: in a mixed layout a `.moai/` path that is not the live profile stays refused — the
+/// M10: in a mixed layout a new state folder path that is not the live profile stays refused — the
 /// state folder is never recoverable (SPEC-20261205-plain-state-dir).
 #[test]
 fn a_mixed_layout_keeps_other_moai_paths_refused() {
@@ -916,18 +959,16 @@ fn a_mixed_layout_keeps_other_moai_paths_refused() {
         ],
     ));
     let message = message_of(&v);
-    assert!(message.contains("state folder path"), "{message}");
+    assert!(message.contains("go generation state path"), "{message}");
     assert!(!project.join(".moai/state").exists(), "{message}");
 }
 
-/// A receipt naming a path inside the live state folder is refused: recovery restores work
-/// files, never state (SPEC-20261205-plain-state-dir). The earlier folder beside it stays a
-/// plain folder either way.
+/// M11: outside a mixed layout (no `.moai` file beside the own one) `.moai/project.yaml` stays
+/// refused even though a mixed layout would allow exactly that path.
 #[test]
-fn a_receipt_naming_a_state_path_is_refused() {
+fn an_own_layout_still_refuses_the_moai_profile_path() {
     let (home, p, _head) = world_with_profiles(&[(".moai-cli/project.yaml", PROFILE_PLAIN)]);
     let project = Path::new(&p).to_path_buf();
-    let profile_before = std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap();
     craft_receipt(&project, "manual-own-moai", ".moai/project.yaml");
     let v = refusal(&run(
         &home,
@@ -941,10 +982,6 @@ fn a_receipt_naming_a_state_path_is_refused() {
         ],
     ));
     let message = message_of(&v);
-    assert!(message.contains("state folder path"), "{message}");
-    assert_eq!(
-        std::fs::read_to_string(project.join(".moai/project.yaml")).unwrap(),
-        profile_before,
-        "the live profile is untouched: recovery refused"
-    );
+    assert!(message.contains("go generation state path"), "{message}");
+    assert!(!project.join(".moai").exists(), "{message}");
 }

@@ -138,7 +138,7 @@ impl World {
     /// Overwrites the project profile with a valid one carrying the work flow the
     /// scene wants; `home.project` writes a minimal file that `read_profile`
     /// refuses, so every scene that needs a readable profile calls this. The state
-    /// folder is `.moai` now (SPEC-20261205-plain-state-dir), so the live profile is
+    /// folder is the new state folder now (SPEC-20261205-plain-state-dir), so the live profile is
     /// written over the helper's.
     fn write_profile(&self, work_flow: Option<Value>) {
         let mut profile = serde_json::json!({
@@ -150,7 +150,7 @@ impl World {
         if let Some(wf) = work_flow {
             profile["work_flow"] = wf;
         }
-        let path = Path::new(&self.project).join(".moai").join("project.yaml");
+        let path = Path::new(&self.project).join(moai_cli::project_state!("project.yaml"));
         fs::write(path, profile.to_string()).unwrap();
     }
 

@@ -29,9 +29,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
 fn make_repo(dir: &Path) -> String {
     fs::create_dir_all(dir).unwrap();
     git(dir, &["init", "-q", "-b", "main"]);
-    // The worktrees folder the claims must not stage: the state folder is `.moai` now
+    // The worktrees folder the claims must not stage: the state folder is the new folder now
     // (SPEC-20261205-plain-state-dir).
-    fs::write(dir.join(".gitignore"), "/.moai/worktrees/\n").unwrap();
+    let ignored = format!("/{}/\n", moai_cli::project_state!("worktrees"));
+    fs::write(dir.join(".gitignore"), ignored).unwrap();
     git(dir, &["add", ".gitignore"]);
     git(dir, &["commit", "-q", "-m", "init"]);
     git(dir, &["rev-parse", "HEAD"])
