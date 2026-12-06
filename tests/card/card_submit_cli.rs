@@ -105,7 +105,7 @@ fn dump_tables(conn: &Connection, tables: &[&str]) -> Vec<String> {
 /// The rows of `sql`, one line each under `label`, without the columns named in `skip`.
 fn dump_rows(conn: &Connection, label: &str, sql: &str, skip: &[&str]) -> Vec<String> {
     let mut st = conn.prepare(sql).unwrap();
-    let names: Vec<String> = st.column_names().iter().map(|n| n.to_string()).collect();
+    let names: Vec<String> = st.column_names().map(|n| n.to_string()).collect();
     let rows = st
         .query_map([], |r| {
             let mut line = format!("{label}:");
