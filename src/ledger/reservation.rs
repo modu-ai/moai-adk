@@ -108,6 +108,13 @@ pub enum ReserveError {
     /// reservation transaction by the gate of `card take` (the two sweeping entry points). The
     /// text is the refusal `card take` also gives before it reserves, so both read the same.
     HoldGate(String),
+    /// The last release of the card handed its worktree and branch over, and the reservation
+    /// names another worktree or branch while that folder still exists
+    /// (SPEC-20261206-lane-restart-takeover REQ-10).
+    HandoverPinned {
+        worktree: String,
+        branch: String,
+    },
     /// The ledger itself failed (busy, unavailable, constraint ...).
     Ledger(LedgerError),
 }
@@ -115,6 +122,7 @@ pub enum ReserveError {
 impl ReserveError {
     pub fn code(&self) -> &'static str {
         match self {
+            ReserveError::HandoverPinned { .. } => "handover_pinned",
             ReserveError::InvalidInput(_) => "invalid_input",
             ReserveError::EmptyScope => "empty_scope",
             ReserveError::CardNotFound(_) => "card_not_found",
@@ -150,6 +158,13 @@ impl std::fmt::Display for ReserveError {
                 "reservation conflict in card: already held by {holder:?} at generation {generation}"
             ),
             ReserveError::HoldGate(why) => f.write_str(why),
+            ReserveError::HandoverPinned { worktree, branch } => write!(
+                f,
+                "reservation conflict in card: the work in worktree {worktree} on branch {branch} \
+                 was handed over by the last release, so the next reservation must use that \
+                 worktree and branch while the folder exists (pass --worktree {worktree} \
+                 --branch {branch}); nothing was taken"
+            ),
             ReserveError::Ledger(e) => e.fmt(f),
         }
     }
@@ -871,6 +886,23 @@ fn reserve_in_tx(
                 return Ok(Err(ReserveError::HoldGate(why)));
             }
         }
+        // A card whose last release handed its work over continues in that worktree and branch
+        // while the folder exists (REQ-10); a reservation that names none takes the pinned ones.
+        let pinned = handover_pin(tx, card_id, generation)?;
+        let (worktree, branch) = match &pinned {
+            Some((pinned_wt, pinned_branch)) => {
+                let other_wt = worktree.is_some_and(|w| !same_folder(w, pinned_wt));
+                let other_branch = branch.is_some_and(|b| b != pinned_branch);
+                if other_wt || other_branch {
+                    return Ok(Err(ReserveError::HandoverPinned {
+                        worktree: pinned_wt.clone(),
+                        branch: pinned_branch.clone(),
+                    }));
+                }
+                (Some(pinned_wt.as_str()), Some(pinned_branch.as_str()))
+            }
+            None => (worktree, branch),
+        };
         let next = generation + 1;
         tx.execute(
             "UPDATE card SET generation = ?1, state = 'active' WHERE card_id = ?2",
@@ -918,6 +950,53 @@ fn reserve_in_tx(
         })?;
         Ok(Ok(made))
     })?
+}
+
+/// The worktree and branch the leader's release of reservation `generation` handed over, while
+/// that worktree folder still exists; `None` when the release marked nothing, when there was no
+/// such release, or when the folder is gone (the ordinary rules apply then). A folder whose
+/// existence cannot be read counts as existing.
+fn handover_pin(
+    tx: &Connection,
+    card_id: i64,
+    generation: i64,
+) -> Result<Option<(String, String)>, LedgerError> {
+    let payload: Option<String> = tx
+        .query_row(
+            "SELECT payload FROM event WHERE card_id = ?1 AND kind = 'card.release' \
+             AND json_extract(payload, '$.from_generation') = ?2 \
+             ORDER BY event_id DESC LIMIT 1",
+            params![card_id, generation],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let Ok(payload) = serde_json::from_str::<Value>(&payload) else {
+        return Ok(None);
+    };
+    let handed = &payload["handed_over"];
+    let (Some(worktree), Some(branch)) = (handed["worktree"].as_str(), handed["branch"].as_str())
+    else {
+        return Ok(None);
+    };
+    if !std::path::Path::new(worktree).try_exists().unwrap_or(true) {
+        return Ok(None);
+    }
+    Ok(Some((worktree.to_string(), branch.to_string())))
+}
+
+/// Whether two worktree paths name the same folder: the same text, or the same folder once both
+/// are resolved.
+fn same_folder(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// The host process the holder recorded for the reservation at `generation`: the newest event of
@@ -2286,6 +2365,12 @@ pub fn release_by_leader(
         });
         if let Some(p) = early {
             payload["early_proof"] = p.detail.clone();
+            // The proof found work in the worktree and let the release go on: the worktree and
+            // branch are marked as handed over, and the next reservation of the card must use
+            // them while the folder exists (`handover_pin`).
+            if p.detail.get("handover").is_some_and(Value::is_object) {
+                payload["handed_over"] = json!({"worktree": old.worktree, "branch": old.branch});
+            }
         }
         add_event(tx, now, by, card_id, "card.release", &payload)?;
         let previous = load_reservation(tx, card_id, current)?

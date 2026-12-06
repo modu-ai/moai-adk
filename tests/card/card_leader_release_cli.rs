@@ -1128,3 +1128,368 @@ fn holder_process_is_recorded_by_renew_and_reclaim() {
     reap(&mut second);
     reap(&mut third);
 }
+
+/// Every file below `dir` outside `.git`, as (relative path, bytes), sorted.
+fn files_below(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_path_buf();
+                out.push((rel, fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// What a release must leave alone in a worktree: its files, HEAD, status and stash list.
+#[derive(Debug, PartialEq, Eq)]
+struct TreeState {
+    files: Vec<(PathBuf, Vec<u8>)>,
+    head: String,
+    status: String,
+    stashes: String,
+}
+
+fn tree_state(dir: &Path) -> TreeState {
+    TreeState {
+        files: files_below(dir),
+        head: git(dir, &["rev-parse", "HEAD"]),
+        status: git(dir, &["status", "--porcelain=v1", "--untracked-files=all"]),
+        stashes: git(dir, &["stash", "list"]),
+    }
+}
+
+impl World {
+    /// Leaves committed (unpushed) and uncommitted work in the worktree: a new commit, a changed
+    /// tracked file and an untracked file.
+    fn leave_work_in_wt(&self) {
+        fs::write(self.wt.join("c.txt"), "committed\n").unwrap();
+        git_in(&self.wt, &["add", "c.txt"]);
+        git_in(&self.wt, &["commit", "-q", "-m", "unpushed work"]);
+        fs::write(self.wt.join("a.txt"), "a changed\n").unwrap();
+        fs::write(self.wt.join("d.txt"), "draft\n").unwrap();
+    }
+
+    /// A second git checkout that no reservation records, for a take that names another folder.
+    fn other_checkout(&self) -> PathBuf {
+        let other = self.host.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        git_in(&other, &["init", "-q", "-b", "main"]);
+        other
+    }
+
+    /// The refusal of a take that pins the worktree: a conflict that names the pinned worktree and
+    /// branch, and it wrote nothing.
+    fn refused_by_the_pin(&self, out: Output, before: &[String]) -> String {
+        let m = self.refused_and_unchanged(out, "handed over", before);
+        assert!(
+            m.contains(self.wt.to_str().unwrap()),
+            "pinned worktree: {m}"
+        );
+        assert!(m.contains("main"), "pinned branch: {m}");
+        m
+    }
+
+    /// A card whose exited holder left committed and uncommitted work in the worktree, released
+    /// by the leader.
+    fn handed_over_card(&self, scope: &str) -> String {
+        let card = self.card_of_an_exited_host(scope);
+        self.leave_work_in_wt();
+        result(&self.release_as_leader(&card, "1"));
+        card
+    }
+}
+
+/// SPEC-20261206-lane-restart-takeover AC-4 (REQ-8): the holder's process has exited and the
+/// worktree holds a commit and uncommitted changes, with another branch's stash entry beside them.
+/// The leader's release goes through without touching a file: the files, HEAD, status and stash
+/// list are the same afterwards, and the event marks the worktree and branch as handed over.
+#[test]
+fn handover_pin_releases_committed_and_uncommitted_work_in_place() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/handover/");
+    // A stash entry of another branch stays where it is; one of the reserved branch would refuse.
+    git_in(&w.wt, &["checkout", "-q", "-b", "side"]);
+    fs::write(w.wt.join("a.txt"), "side draft\n").unwrap();
+    git_in(&w.wt, &["stash", "push", "-q", "-m", "side-draft"]);
+    git_in(&w.wt, &["checkout", "-q", "main"]);
+    w.leave_work_in_wt();
+    let before = tree_state(&w.wt);
+    assert!(before.stashes.contains("side-draft"), "{}", before.stashes);
+    assert!(before.status.contains("d.txt"), "{}", before.status);
+    let events = w.count("SELECT count(*) FROM event");
+
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(
+        tree_state(&w.wt),
+        before,
+        "the release changed the worktree"
+    );
+    assert_eq!(w.count("SELECT count(*) FROM event"), events + 1);
+    assert_eq!(
+        w.rows("SELECT state FROM card WHERE card_id = 1"),
+        vec![json!(["ready"])]
+    );
+    let released = w.release_events(&card);
+    assert_eq!(released.len(), 1, "{released:?}");
+    assert_eq!(
+        released[0]["handed_over"],
+        json!({"worktree": w.wt.to_str().unwrap(), "branch": "main"}),
+        "{}",
+        released[0]
+    );
+    let handover = &released[0]["early_proof"]["handover"];
+    assert_eq!(handover["uncommitted"], json!(2), "{handover}");
+    assert_eq!(handover["unpushed"], json!(1), "{handover}");
+    assert_eq!(
+        w.count("SELECT count(*) FROM event WHERE kind = 'card.reclaim'"),
+        0
+    );
+}
+
+/// AC-4 (REQ-9): with committed and uncommitted work in the worktree, every other missing proof
+/// still refuses with `lease_live`, names the proof, and writes nothing to the ledger or the
+/// worktree.
+#[test]
+fn handover_pin_refuses_when_any_other_proof_is_missing() {
+    // A process has the worktree as its working folder.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-proc/");
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let mut inside = sleeper_in(&w.wt);
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut inside);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("running process"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // A stash entry of the reserved branch would be orphaned.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-stash/");
+    w.leave_work_in_wt();
+    git_in(&w.wt, &["stash", "push", "-q", "-u", "-m", "own-draft"]);
+    fs::write(w.wt.join("e.txt"), "more\n").unwrap();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("stash entr"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // An ignored file somebody kept out of git may be a draft.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-ignored/");
+    w.leave_work_in_wt();
+    let exclude = w.wt.join(".git").join("info").join("exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "notes.tmp\n").unwrap();
+    fs::write(w.wt.join("notes.tmp"), "keep\n").unwrap();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("ignored entry"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // The holder's recorded process still runs.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt, "src/h-runs/");
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let refused = w.release_as_leader(&card, "1");
+    reap(&mut host);
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // Nothing was recorded about the holder's process.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/h-none/");
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("liveness is unknown"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// AC-4 (REQ-9): a worktree that is not on the reserved branch, or a reservation that records no
+/// branch, is never handed over: `lease_live` and nothing written.
+#[test]
+fn handover_pin_work_on_another_branch_is_lease_live() {
+    // The worktree is on another branch.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-branch/");
+    git_in(&w.wt, &["checkout", "-q", "-b", "other"]);
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("not on the reserved branch"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // HEAD is detached.
+    let w = world();
+    let card = w.card_of_an_exited_host("src/h-detached/");
+    git_in(&w.wt, &["checkout", "-q", "--detach"]);
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("not on the reserved branch"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // The reservation records no branch.
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let mut host = sleeper_in(w.host.path());
+    w.host_record_of(&sid(1), &host);
+    let added = result(&w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "t",
+            "--scope",
+            "src/h-nobranch/",
+            "--ac",
+            "fixture",
+        ],
+    ));
+    let card = added["name"].as_str().unwrap().to_string();
+    result(&w.card(None, &["ready", &card]));
+    result(&w.card(
+        Some(&sid(1)),
+        &["take", &card, "--worktree", w.wt.to_str().unwrap()],
+    ));
+    reap(&mut host);
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("records no branch"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// AC-4 (REQ-10): the next take of a handed-over card names the pinned worktree and branch; another
+/// folder or another branch is refused with a message that names the pinned ones and writes
+/// nothing, and the pinned pair is accepted.
+#[test]
+fn handover_pin_next_take_must_use_the_pinned_worktree_and_branch() {
+    let w = world();
+    let card = w.handed_over_card("src/pin/");
+    let other = w.other_checkout();
+    let before = w.dump();
+
+    // Another worktree, the pinned branch.
+    w.refused_by_the_pin(w.take(&sid(2), &card, &other), &before);
+    // The pinned worktree, another branch.
+    let elsewhere = w.card(
+        Some(&sid(2)),
+        &[
+            "take",
+            &card,
+            "--worktree",
+            w.wt.to_str().unwrap(),
+            "--branch",
+            "elsewhere",
+        ],
+    );
+    w.refused_by_the_pin(elsewhere, &before);
+
+    // The pinned pair is accepted and keeps the files where they are.
+    let tree = tree_state(&w.wt);
+    let got = result(&w.take(&sid(2), &card, &w.wt));
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(w.wt.to_str().unwrap())
+    );
+    assert_eq!(got["reservation"]["branch"], json!("main"));
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// AC-4 (REQ-10): a take that names no worktree and no branch continues in the pinned ones.
+#[test]
+fn handover_pin_take_without_a_worktree_uses_the_pinned_one() {
+    let w = world();
+    let card = w.handed_over_card("src/pin-fill/");
+    let got = result(&w.card(Some(&sid(2)), &["take", &card]));
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(w.wt.to_str().unwrap())
+    );
+    assert_eq!(got["reservation"]["branch"], json!("main"));
+    let warnings = got["warnings"].to_string();
+    assert!(!warnings.contains("records no worktree"), "{warnings}");
+}
+
+/// AC-4 (REQ-10): once the handed-over folder is gone the normal rules apply.
+#[test]
+fn handover_pin_ends_when_the_folder_is_gone() {
+    let w = world();
+    let card = w.handed_over_card("src/pin-gone/");
+    let other = w.other_checkout();
+    fs::remove_dir_all(&w.wt).unwrap();
+    let got = result(&w.take(&sid(2), &card, &other));
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(other.to_str().unwrap())
+    );
+}
+
+/// AC-4 (REQ-8, REQ-10): a release that hands nothing over pins nothing: a clean worktree, and a
+/// dirty one whose lease had ended (no early proof was used).
+#[test]
+fn handover_pin_a_release_that_hands_nothing_over_pins_nothing() {
+    let w = world();
+    let card = w.card_of_an_exited_host("src/pin-clean/");
+    result(&w.release_as_leader(&card, "1"));
+    let released = w.release_events(&card);
+    assert!(released[0].get("handed_over").is_none(), "{}", released[0]);
+    let other = w.other_checkout();
+    let got = result(&w.take(&sid(2), &card, &other));
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(other.to_str().unwrap())
+    );
+
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/pin-ended/");
+    w.leave_work_in_wt();
+    w.end_lease(&card);
+    result(&w.release_as_leader(&card, "1"));
+    let released = w.release_events(&card);
+    assert!(released[0].get("handed_over").is_none(), "{}", released[0]);
+    let other = w.other_checkout();
+    result(&w.take(&sid(2), &card, &other));
+}
+
+/// AC-4: `card reclaim` is as it was: a worktree with uncommitted changes refuses the takeover,
+/// with a live lease and with an ended one, and nothing is written.
+#[test]
+fn handover_pin_card_reclaim_still_refuses_a_dirty_worktree() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/reclaim/");
+    w.register_gone(NAME, &sid(1));
+    w.leave_work_in_wt();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    assert!(m.contains("uncommitted"), "{m}");
+
+    w.end_lease(&card);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    assert!(m.contains("uncommitted"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}
