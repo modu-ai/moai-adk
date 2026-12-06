@@ -3,7 +3,7 @@
 //! N seconds. This module only builds what the skill needs for that: the checked instruction,
 //! the interval and the argument list of the one `orca terminal send` call. It never runs
 //! `orca`, never sleeps and never reads a terminal; the loop and the call belonged to the skill's
-//! leader workflow, which left the package (the card loop is `skills/moai/workflows/work.md`).
+//! leader workflow, which left the package (the card loop is `skills/moai/workflows/agent.md`).
 //!
 //! Rules the output carries (decision 3=A): a pulse whose turn did not start is reported, not
 //! sent again; the command never creates a terminal or a session.

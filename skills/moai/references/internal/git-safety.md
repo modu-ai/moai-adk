@@ -2,7 +2,7 @@
 
 When to read: before you commit, push, merge or switch branches in a worktree.
 
-1. Write only while you hold the card: run `moai card check` for the files you are about to write before every commit and every push. A refusal stops the write and is reported as it is (the WORK route, `/moai agent`).
+1. Write only while you hold the card: run `moai card check` for the files you are about to write before every commit and every push. A refusal stops the write and is reported as it is (the AGENT route, `/moai agent`).
 2. Keep the trailer paragraph last: the `Moai-Spec` and `Moai-Session` trailers and the attribution line, nothing after them; no card number goes into a commit message, a branch name or a pull request. Confirm each new commit with `git interpret-trailers --parse`. Write the message in the project's `language.commit_messages` (read it from the project profile).
 3. Work in your own worktree, with its one build folder inside it (`workflows/run.md`, step 1). Never write in another worktree and never share a build folder with another worktree; after switching worktrees, trust only a run whose `Compiling` line names the worktree you are checking. New worktrees go to the project's `.claude/worktrees/<name>` (`workflows/run.md`, step 1); never move or remove a worktree you did not create.
 4. Never force-push, `reset --hard`, `clean`, delete a branch or rewrite history that others may have. Never use a bare `git stash`; the stash stack is shared between worktrees.
@@ -13,6 +13,6 @@ When to read: before you commit, push, merge or switch branches in a worktree.
 
 | Host | Enter and leave a worktree | Git inside it |
 | --- | --- | --- |
-| Claude Code | `EnterWorktree` (`path` for an existing one) and `ExitWorktree`; a subagent works in its parent's worktree, never in one of its own (`workflows/run.md`). `EnterWorktree` with a `name` branches from the remote default branch, so for another base create the worktree with `git worktree add` first and enter it by `path`; give `git worktree add` an absolute path and follow `workflows/work.md` (never by `name`). | Plain `git <verb>`, or `git -C <own worktree> <verb>`. Its built-in guard refuses a line that runs git next to a shell expansion (`$VAR`, `$?`, `$(…)`) or `-C` to the shared checkout; split such work into plain, separate commands as the refusal names, one git command per line, and never put git into a script file. |
+| Claude Code | `EnterWorktree` (`path` for an existing one) and `ExitWorktree`; a subagent works in its parent's worktree, never in one of its own (`workflows/run.md`). `EnterWorktree` with a `name` branches from the remote default branch, so for another base create the worktree with `git worktree add` first and enter it by `path`; give `git worktree add` an absolute path and follow `workflows/agent.md` (never by `name`). | Plain `git <verb>`, or `git -C <own worktree> <verb>`. Its built-in guard refuses a line that runs git next to a shell expansion (`$VAR`, `$?`, `$(…)`) or `-C` to the shared checkout; split such work into plain, separate commands as the refusal names, one git command per line, and never put git into a script file. |
 
 Sources, read 2026-11-13: https://code.claude.com/docs/en/worktrees.md and https://code.claude.com/docs/en/tools-reference.md. The Claude Code guard behaviour was measured on 2.1.323.
