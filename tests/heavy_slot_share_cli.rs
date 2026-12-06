@@ -5,6 +5,10 @@
 //! repository records the key of its main checkout in its slot record and in its waiting file,
 //! a run outside any repository records none, and `heavy-slot-status` reports the machine count,
 //! the reserved slot, the project cap and the key of every held slot without writing anything.
+//! AC-4 and AC-5 (project cap, REQ-9 to REQ-11): a project with as many held runs as the cap
+//! waits and a run of another project starts, a run without a key is neither counted nor capped,
+//! only the runs holding a slot now count, and an earlier waiter that its own project cap holds
+//! back does not keep a free slot from a later caller of another project.
 //! Every case uses its own temporary slot folder and a temporary HOME; the machine's
 //! disk and memory are injected (`MOAI_TEST_MACHINE`); waits are bounded; a repository is a
 //! throwaway one under a temporary folder, created with `git init` first and checked to exist.
@@ -970,4 +974,418 @@ fn share_ac5_width_a_narrow_caller_leaves_the_top_slot_to_an_earlier_landing_wai
         stderr(&o)
     );
     drop(landing);
+}
+
+// ---- AC-4 (REQ-9, REQ-10) and AC-5 (REQ-11): the project cap ---------------------------------
+
+/// A held run whose slot ends when the file `release` exists (or after two minutes, so a run
+/// the test leaves behind ends by itself): started from `cwd`, returned once it runs.
+fn start_releasable(
+    dir: &Path,
+    home: &Path,
+    cwd: &Path,
+    name: &str,
+    scratch: &Path,
+    release: &Path,
+) -> Spawned {
+    let ready = marker(scratch, &format!("ready-{name}"));
+    let script = format!(
+        "touch '{}'; i=0; while [ ! -e '{}' ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done",
+        ready.display(),
+        release.display()
+    );
+    let holder = acquire_with(
+        dir,
+        home,
+        &[],
+        Some(cwd),
+        name,
+        &script,
+        &marker(scratch, &format!("out-{name}")),
+    );
+    wait_within(AT_ONCE, &format!("the run {name} never started"), || {
+        ready.exists()
+    });
+    holder
+}
+
+/// Slot `i` of `dir` held by this test with a record the way a wrapper writes it: the holder's
+/// `pid` and the `project` key it names.
+fn plant_held(dir: &Path, i: usize, pid: i64, project: &str) -> fs::File {
+    let record = json!({
+        "name": format!("planted-{i}"),
+        "command": ["x"],
+        "pid": pid,
+        "started_unix": 5,
+        "slot": i,
+        "project": project,
+    });
+    fs::write(dir.join(format!("slot-{i}")), format!("{record}\n")).unwrap();
+    hold_slot(dir, i)
+}
+
+/// [`live_waiter`] with a note in the waiting file, as a waiter of this build writes it.
+fn live_waiter_with(dir: &Path, ns: u64, max: usize, note: &str) -> fs::File {
+    let waiting = dir.join("waiting");
+    fs::create_dir_all(&waiting).unwrap();
+    let path = waiting.join(format!("{ns:020}-{}-{max}", std::process::id()));
+    fs::write(&path, note).unwrap();
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    f.lock().unwrap();
+    f
+}
+
+/// A pid that was alive a moment ago and has been reaped.
+fn dead_pid() -> i64 {
+    let mut child = Command::new("true").spawn().unwrap();
+    let pid = i64::from(child.id());
+    child.wait().unwrap();
+    pid
+}
+
+/// The names of the slots in `held` (the `held` array of `status`), sorted.
+fn held_slots(held: &Value) -> Vec<u64> {
+    let mut slots: Vec<u64> = held
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["slot"].as_u64().unwrap())
+        .collect();
+    slots.sort_unstable();
+    slots
+}
+
+/// AC-4 (REQ-9): on a five-slot machine the project cap is 3 and a lane may use slots 0 to 3.
+/// Three runs of one project hold slots 3, 2 and 1; a fourth run of the same project waits,
+/// although slot 0 is free and inside its range, and says that the project cap holds it. When one
+/// of the three ends the fourth starts.
+#[test]
+fn share_ac4_a_fourth_run_of_one_project_waits_until_one_of_its_runs_ends() {
+    let d = slots_with(5);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = make_repo(m.path(), "capped-project");
+    let key = moai_cli::heavy_slot::project_key_of(&repo);
+    assert_eq!(moai_cli::heavy_slot::project_cap(5), 3);
+    let release = |name: &str| marker(m.path(), &format!("release-{name}"));
+    let mut holders = Vec::new();
+    for name in ["a1", "a2", "a3"] {
+        holders.push(start_releasable(
+            d.path(),
+            home.path(),
+            &repo,
+            name,
+            m.path(),
+            &release(name),
+        ));
+        // The record names the project before the next run looks at the folder.
+        wait_for_record(d.path(), name, 5);
+        assert_eq!(
+            held_named(d.path(), home.path(), name)["project"],
+            json!(key),
+            "{name}"
+        );
+    }
+    let (ran, out) = (marker(m.path(), "ran-a4"), marker(m.path(), "out-a4"));
+    let fourth = acquire_with(
+        d.path(),
+        home.path(),
+        &[],
+        Some(&repo),
+        "a4",
+        &format!("touch '{}'", ran.display()),
+        &out,
+    );
+    wait_within(AT_ONCE, "the fourth run never waited", || {
+        text(&out).contains("heavy-slot: waiting")
+    });
+    std::thread::sleep(STAYS_WAITING);
+    assert!(
+        !ran.exists(),
+        "a fourth run of one project ran at the cap: {}",
+        text(&out)
+    );
+    assert!(
+        text(&out).contains("project cap"),
+        "the wait does not name the project cap: {}",
+        text(&out)
+    );
+    let held = status(d.path(), home.path())["held"].clone();
+    assert_eq!(held_slots(&held), vec![1, 2, 3], "{held}");
+    // One of the three ends: the project is below the cap and the fourth run starts.
+    fs::write(release("a1"), "").unwrap();
+    wait_within(
+        AT_ONCE,
+        "the fourth run did not start after a run of its project ended",
+        || ran.exists(),
+    );
+    let o = fourth.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("taken by a4"), "{}", stderr(&o));
+    drop(holders);
+}
+
+/// AC-4 (REQ-9): a project at its cap does not hold back another project: with three runs of one
+/// project holding slots 3, 2 and 1, a run of another project starts at once on slot 0.
+#[test]
+fn share_ac4_a_run_of_another_project_starts_at_once_while_a_project_is_at_its_cap() {
+    let d = slots_with(5);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo_a = make_repo(m.path(), "project-a");
+    let repo_b = make_repo(m.path(), "project-b");
+    let key_b = moai_cli::heavy_slot::project_key_of(&repo_b);
+    let mut holders = Vec::new();
+    for name in ["a1", "a2", "a3"] {
+        holders.push(start_holder(
+            d.path(),
+            home.path(),
+            &[],
+            &repo_a,
+            name,
+            m.path(),
+        ));
+        wait_for_record(d.path(), name, 5);
+    }
+    // The run of the other project: `start_holder` fails the case when it does not start in time.
+    holders.push(start_holder(
+        d.path(),
+        home.path(),
+        &[],
+        &repo_b,
+        "b1",
+        m.path(),
+    ));
+    let b = held_named(d.path(), home.path(), "b1");
+    assert_eq!(b["project"], json!(key_b), "{b}");
+    assert_eq!(b["slot"], json!(0), "{b}");
+    let held = status(d.path(), home.path())["held"].clone();
+    assert_eq!(held_slots(&held), vec![0, 1, 2, 3], "{held}");
+    drop(holders);
+}
+
+/// AC-4 (REQ-8): a run started where git finds no repository has no project key, so it is
+/// neither counted nor capped. Four such runs fill the four lane slots of a five-slot machine
+/// (the cap of one project is 3), and with three runs of one project holding slots a keyless run
+/// starts at once beside them.
+#[test]
+fn share_ac4_a_run_outside_any_repository_is_neither_counted_nor_capped() {
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let bare = folder_without_repo(m.path());
+    {
+        let d = slots_with(5);
+        let mut holders = Vec::new();
+        for name in ["k1", "k2", "k3", "k4"] {
+            // A fourth keyless run that was capped would never start, and the case would fail here.
+            holders.push(start_holder(
+                d.path(),
+                home.path(),
+                &[],
+                &bare,
+                name,
+                m.path(),
+            ));
+        }
+        let held = status(d.path(), home.path())["held"].clone();
+        assert_eq!(held_slots(&held), vec![0, 1, 2, 3], "{held}");
+        drop(holders);
+    }
+    let d = slots_with(5);
+    let repo = make_repo(m.path(), "counted-project");
+    let mut holders = Vec::new();
+    for name in ["a1", "a2", "a3"] {
+        holders.push(start_holder(
+            d.path(),
+            home.path(),
+            &[],
+            &repo,
+            name,
+            m.path(),
+        ));
+        wait_for_record(d.path(), name, 5);
+    }
+    holders.push(start_holder(
+        d.path(),
+        home.path(),
+        &[],
+        &bare,
+        "keyless",
+        m.path(),
+    ));
+    let k = held_named(d.path(), home.path(), "keyless");
+    assert!(k["project"].is_null(), "{k}");
+    drop(holders);
+}
+
+/// AC-4 (REQ-9): only the runs that hold a slot now count. Three held slots whose records name
+/// the project but whose recorded holder is dead leave the project at 0, so its caller starts at
+/// once; the same three with a live holder put it at the cap, so its caller waits and says so, and
+/// starts when one of the three slots is let go although that slot's record still names the project.
+#[test]
+fn share_ac4_a_dead_holder_or_a_slot_let_go_does_not_count_toward_the_cap() {
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = make_repo(m.path(), "counted-project");
+    let key = moai_cli::heavy_slot::project_key_of(&repo);
+    // Dead holders: nothing counts.
+    {
+        let d = slots_with(5);
+        let dead = dead_pid();
+        let _held: Vec<fs::File> = (0..3)
+            .map(|i| plant_held(d.path(), i, dead, &key))
+            .collect();
+        let o = acquire_with(
+            d.path(),
+            home.path(),
+            &[],
+            Some(&repo),
+            "caller",
+            "true",
+            &marker(m.path(), "dead-out"),
+        )
+        .finish();
+        assert!(o.status.success(), "{o:?}");
+        assert!(
+            stderr(&o).contains("slot 3 taken by caller"),
+            "{}",
+            stderr(&o)
+        );
+    }
+    // Live holders: the project is at the cap until one slot is let go.
+    let d = slots_with(5);
+    let me = i64::from(std::process::id());
+    let mut held: Vec<fs::File> = (0..3).map(|i| plant_held(d.path(), i, me, &key)).collect();
+    let (ran, out) = (marker(m.path(), "ran-live"), marker(m.path(), "live-out"));
+    let caller = acquire_with(
+        d.path(),
+        home.path(),
+        &[],
+        Some(&repo),
+        "caller",
+        &format!("touch '{}'", ran.display()),
+        &out,
+    );
+    wait_within(AT_ONCE, "the caller never waited", || {
+        text(&out).contains("heavy-slot: waiting")
+    });
+    std::thread::sleep(STAYS_WAITING);
+    assert!(!ran.exists(), "the caller ran at the cap: {}", text(&out));
+    assert!(text(&out).contains("project cap"), "{}", text(&out));
+    drop(held.pop());
+    let o = caller.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(ran.exists(), "the command did not run");
+    assert!(
+        stderr(&o).contains("taken by caller"),
+        "{}",
+        stderr(&o)
+    );
+    drop(held);
+}
+
+/// The scene of the two fairness cases: a five-slot machine whose slots 0, 1 and 2 are held by
+/// live runs of project A (the cap is 3, so A is at it), slot 3 free for a lane, slot 4 the
+/// landing's. An earlier live waiter of A, with `note` as its waiting file's content, sits ahead
+/// of the caller from another repository.
+struct Fairness {
+    d: tempfile::TempDir,
+    m: tempfile::TempDir,
+    home: tempfile::TempDir,
+    _held: Vec<fs::File>,
+    waiter: fs::File,
+    caller: Spawned,
+    ran: PathBuf,
+    out: PathBuf,
+}
+
+fn fairness(note: &str) -> Fairness {
+    let d = slots_with(5);
+    let m = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let key_a = "project-a-0123456789ab";
+    let me = i64::from(std::process::id());
+    let held: Vec<fs::File> = (0..3).map(|i| plant_held(d.path(), i, me, key_a)).collect();
+    // Stamp 1 sorts ahead of every real waiting file; the range ends at 4, so the waiter can
+    // use slot 3 as a lane.
+    let waiter = live_waiter_with(d.path(), 1, 4, note);
+    let repo_b = make_repo(m.path(), "project-b");
+    let (ran, out) = (marker(m.path(), "ran-b"), marker(m.path(), "out-b"));
+    let caller = acquire_with(
+        d.path(),
+        home.path(),
+        &[],
+        Some(&repo_b),
+        "caller-b",
+        &format!("touch '{}'", ran.display()),
+        &out,
+    );
+    Fairness {
+        d,
+        m,
+        home,
+        _held: held,
+        waiter,
+        caller,
+        ran,
+        out,
+    }
+}
+
+/// AC-5 (REQ-11): an earlier waiter of project A, held back by A's cap, does not keep the free
+/// slot from a later caller of project B: the caller starts at once on slot 3.
+#[test]
+fn share_ac5_an_earlier_waiter_held_by_its_project_cap_does_not_block_another_project() {
+    let note = moai_cli::heavy_slot::queue_note(Some("project-a-0123456789ab"), false);
+    let f = fairness(&note);
+    wait_within(
+        AT_ONCE,
+        "the caller of another project waited for an earlier waiter that its project cap holds back",
+        || f.ran.exists(),
+    );
+    let o = f.caller.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stderr(&o).contains("slot 3 taken by caller-b"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(!text(&f.out).contains("project cap"), "{}", text(&f.out));
+    drop((f.waiter, f.d, f.m, f.home));
+}
+
+/// AC-5 (REQ-11), the other direction: an earlier waiter whose waiting file says nothing (an older
+/// build, no key) is not held back by any cap, so it keeps its place ahead of the later caller and
+/// the free slot is its own; the caller starts only when that waiter leaves.
+#[test]
+fn share_ac5_an_earlier_waiter_without_a_key_keeps_its_place_before_a_later_caller() {
+    let f = fairness("");
+    wait_within(AT_ONCE, "the caller never waited", || {
+        text(&f.out).contains("heavy-slot: waiting")
+    });
+    std::thread::sleep(STAYS_WAITING);
+    assert!(
+        !f.ran.exists(),
+        "the caller passed an earlier waiter that nothing holds back: {}",
+        text(&f.out)
+    );
+    // The waiter leaves; the free slot is the caller's.
+    drop(f.waiter);
+    wait_within(
+        AT_ONCE,
+        "the caller did not start after the earlier waiter left",
+        || f.ran.exists(),
+    );
+    let o = f.caller.finish();
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stderr(&o).contains("slot 3 taken by caller-b"),
+        "{}",
+        stderr(&o)
+    );
+    drop((f.d, f.m, f.home));
 }
