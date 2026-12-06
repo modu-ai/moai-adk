@@ -976,7 +976,10 @@ fn a_staying_folder_names_a_backup_only_when_a_file_moves() {
     // The state folder in use is not `.moai/`: that folder is the one that stays.
     assert_eq!(
         one["backup_to"],
-        json!(format!("{}/backups/<UTC>", moai_cli::PROJECT_STATE_DIR)),
+        json!(format!(
+            "{}/backups/<UTC>",
+            moai_cli::state_root::EARLIER_PROJECT_DIR
+        )),
         "N=1: {one}"
     );
     assert_embedded(&fx, &one);
@@ -991,7 +994,10 @@ fn a_staying_folder_names_a_backup_only_when_a_file_moves() {
 fn layout_legacy_into_new_moves_the_earlier_root_into_a_new_moai() {
     let fx = GoFx::new();
     fx.write(
-        &format!("{}/specs/SPEC-1/spec.md", moai_cli::PROJECT_STATE_DIR),
+        &format!(
+            "{}/specs/SPEC-1/spec.md",
+            moai_cli::state_root::EARLIER_PROJECT_DIR
+        ),
         "# spec\n",
     );
     let plan = fx.plan();

@@ -501,14 +501,10 @@ impl SyntheticHome {
         let mut seen = BTreeSet::new();
         let mut entries = Vec::new();
         for s in selections {
-            // The imports land in the HOME's state folder (`~/.moai/imports`): the gate spelled
-            // this prefix through the project-state macro before the rename, which happened to
-            // spell the home name too; the home root names it now
-            // (SPEC-20261205-plain-state-dir).
-            if !s
-                .target
-                .starts_with(&format!("{}/imports/", crate::state_root::MOAI_DIR))
-                || !seen.insert(s.target.clone())
+            if !s.target.starts_with(&format!(
+                "{}/imports/",
+                crate::state_root::EARLIER_PROJECT_DIR
+            )) || !seen.insert(s.target.clone())
             {
                 return Err("distinct import targets required".into());
             }
@@ -672,11 +668,10 @@ impl SyntheticHome {
         }
         let mut actions = Vec::new();
         for (i, e) in receipt.plan.entries.iter().enumerate() {
-            if !e
-                .selection
-                .target
-                .starts_with(crate::project_state!("imports/"))
-            {
+            if !e.selection.target.starts_with(&format!(
+                "{}/imports/",
+                crate::state_root::EARLIER_PROJECT_DIR
+            )) {
                 return Err("invalid recovery target".into());
             }
             let backup = self

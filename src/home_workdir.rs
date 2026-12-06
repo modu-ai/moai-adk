@@ -676,7 +676,7 @@ mod tests {
             // The primary's state folder does not exist under /src/repo, so the resolver
             // answers the fresh `.moai` name (SPEC-20261205-plain-state-dir).
             loc(&format!(
-                "/src/repo/{}/2811-x",
+                "{}/2811-x",
                 crate::state_root::path(Path::new("/src/repo"), WORKTREES).display()
             )),
             "project"

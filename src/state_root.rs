@@ -73,6 +73,9 @@ pub const EARLIER_PROJECT_DIR: &str = ".moai-cli";
 /// Where an earlier build nested lane worktrees inside the project; they stay out of the
 /// project's own changes while any remain.
 pub(crate) const EARLIER_WORKTREES_PREFIX: &str = ".moai-cli/worktrees/";
+/// The manifests an earlier build kept under the project's earlier state folder; claims that
+/// both reach them still conflict.
+pub(crate) const EARLIER_MANIFESTS_GLOB: &str = ".moai-cli/manifests/**";
 /// The name `go-state-apply` gives the Go folder (#2725 rev2 D2); never overwritten.
 pub const GO_BACKUP: &str = ".moai-backup";
 /// The receipt a `go-state-apply` that moved the Go folder keeps under `.moai/backups/<UTC>/`.

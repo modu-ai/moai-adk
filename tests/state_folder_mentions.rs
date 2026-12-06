@@ -46,6 +46,7 @@ const KEPT: &[(&str, usize)] = &[
     ("tests/launcher_glm_key_file.rs", 1),
     ("tests/no_moai_on_path.rs", 1),
     ("tests/output_names_moai.rs", 3),
+    ("tests/path_root_direct_sites.rs", 1),
     ("tests/repo_claude_md.rs", 1),
     ("tests/update_backup_replace.rs", 1),
     ("tests/update_cli.rs", 1),

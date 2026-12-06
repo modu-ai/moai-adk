@@ -669,28 +669,11 @@ mod state_dir_tests {
     fn project_state_paths_are_resolved_per_project() {
         // #2725 S2b: production code asks `state_root::{dir, path, rel}` for the project's
         // state folder. These files keep the earlier root on purpose, each for its reason.
-        let allowed: &[(&str, usize, &str)] = &[
-            (
-                "check_tree.rs",
-                1,
-                "the check looks at both MoAI folders by name, the earlier one included: a tracked earlier folder is what it warns about (#3009 S3a)",
-            ),
-            (
-                "forge/report.rs",
-                1,
-                "`render` without a project keeps the earlier spelling",
-            ),
-            (
-                "migrate.rs",
-                1,
-                "HOME migration rehearsal targets (#2459 HOLD)",
-            ),
-            (
-                "scope.rs",
-                1,
-                "the shared-interface glob (REQ-06C-06, pinned by worktree_cli)",
-            ),
-        ];
+        let allowed: &[(&str, usize, &str)] = &[(
+            "forge/report.rs",
+            1,
+            "`render` without a project keeps the earlier spelling",
+        )];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![root.clone()];
         let mut found = std::collections::BTreeMap::new();
