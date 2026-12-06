@@ -66,14 +66,24 @@ impl Repo {
 
     /// The repository the interview's TypeScript project would be: no `Cargo.toml`, no `.rs`.
     fn web(profile_text: Option<&str>) -> Repo {
-        let mut base = vec![
-            ("package.json", "{}\n"),
-            ("src/index.ts", "export const a = 1;\n"),
-        ];
+        Repo::stack(
+            &[
+                ("package.json", "{}\n"),
+                ("src/index.ts", "export const a = 1;\n"),
+            ],
+            "src/index.ts",
+            profile_text,
+        )
+    }
+
+    /// A repository of the `base` files whose one change rewrites `source`, with the profile
+    /// `profile_text` when it is given.
+    fn stack(base: &[(&str, &str)], source: &str, profile_text: Option<&str>) -> Repo {
+        let mut files = base.to_vec();
         if let Some(text) = profile_text {
-            base.push((".moai/project.yaml", text));
+            files.push((".moai/project.yaml", text));
         }
-        Repo::new(&base, &[("src/index.ts", "export const a = 2;\n")])
+        Repo::new(&files, &[(source, "export const a = 2;\n")])
     }
 
     fn root(&self) -> PathBuf {
@@ -383,13 +393,10 @@ fn each_adapter_is_named_from_its_manifest_and_runs_only_the_declared_command() 
             "python",
         ),
     ] {
-        let repo = Repo::new(
-            &[
-                (manifest, text),
-                (source, "a\n"),
-                (".moai/project.yaml", &declared),
-            ],
-            &[(source, "b\n")],
+        let repo = Repo::stack(
+            &[(manifest, text), (source, "a\n")],
+            source,
+            Some(&declared),
         );
         let r = list(&repo);
         assert_eq!(r["stack"], "declared", "{manifest}: {r}");
