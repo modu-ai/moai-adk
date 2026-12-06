@@ -1462,6 +1462,13 @@ fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
         said(&out)
     );
     assert_eq!(w.integ(), before, "no entry: the branch must not move");
+    // The command the refusal names carries a name slot, so typed as written it is not refused
+    // again for the missing `--name`.
+    assert!(
+        said(&out).contains("moai session-register . --name <name> --mode leader"),
+        "{}",
+        said(&out)
+    );
     // An entry of the same name with no leader mode.
     w.register_leader(S_LEAD, false);
     let out = w.batch(&pairs(&cards), &check);
@@ -1494,6 +1501,14 @@ fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
         "{}",
         said(&out)
     );
+    // The refusal says the entry expired, when, and the command that renews it under its name.
+    let name = entry["name"].as_str().unwrap();
+    for want in [
+        "expired at 1970-01-01T00:00:01Z".to_string(),
+        format!("moai session-register . --name {name} --mode leader"),
+    ] {
+        assert!(said(&out).contains(&want), "{want}: {}", said(&out));
+    }
     assert!(w.ranges().is_empty());
     assert_eq!(
         w.integ(),

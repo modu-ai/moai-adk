@@ -449,11 +449,29 @@ pub(super) fn leader_reason(
         .iter()
         .find(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now);
     match live {
-        None => Err(refused(
-            "no live leader entry in mode `leader` for this session is registered: the leader \
-             window registers itself with `moai session-register . --mode leader` (`/moai leader`)"
-                .to_string(),
-        )),
+        None => {
+            // The newest leader entry of this very session whose lease ended: the refusal names
+            // when it ended and the command that renews it under its own name. Without one the
+            // command carries a `--name` placeholder: `session-register` refuses a call with no
+            // name, so a command typed as written must name it.
+            let ended = entries
+                .iter()
+                .filter(|e| e.mode.as_deref() == Some("leader") && e.session.as_deref() == Some(me))
+                .max_by_key(|e| e.lease_until);
+            let said = "no live leader entry in mode `leader` for this session is registered:";
+            Err(refused(match ended {
+                Some(entry) => format!(
+                    "{said} its entry `{name}` expired at {at}; the leader window renews it with \
+                     `moai session-register . --name {name} --mode leader` (`/moai leader`)",
+                    name = entry.name,
+                    at = crate::baseline::utc_from_epoch(entry.lease_until),
+                ),
+                None => format!(
+                    "{said} the leader window registers itself with `moai session-register . \
+                     --name <name> --mode leader` (`/moai leader`)"
+                ),
+            }))
+        }
         Some(entry) if entry.session.as_deref() == Some(me) => Ok(()),
         Some(_) => Err(refused(
             "this session is not the session of the registered leader entry".to_string(),
@@ -1602,17 +1620,31 @@ mod tests {
             call(ok.path(), Some(LANE)).unwrap_err(),
             format!("{prefix}this session is not the session of the registered leader entry{tail}")
         );
+        // No entry: the command to type has a `--name` placeholder, because `session-register`
+        // refuses a call with no name.
         let none_live = "no live leader entry in mode `leader` for this session is registered: \
                          the leader window registers itself with \
-                         `moai session-register . --mode leader` (`/moai leader`)";
+                         `moai session-register . --name <name> --mode leader` (`/moai leader`)";
         let nobody = registry(&[]);
         assert_eq!(
             call(nobody.path(), Some(ME)).unwrap_err(),
             format!("{prefix}{none_live}{tail}")
         );
+        // The entry of this session whose lease ended: the refusal says `expired`, when the lease
+        // ended and the command that renews it with the entry's own name.
         let ended = registry(&[("leader.json", entry_text("leader", "leader", ME, 100))]);
         assert_eq!(
             call(ended.path(), Some(ME)).unwrap_err(),
+            format!(
+                "{prefix}no live leader entry in mode `leader` for this session is registered: \
+                 its entry `leader` expired at 1970-01-01T00:01:40Z; the leader window renews it \
+                 with `moai session-register . --name leader --mode leader` (`/moai leader`){tail}"
+            )
+        );
+        // An ended entry of another session is no entry of this one: the placeholder sentence.
+        let other_ended = registry(&[("leader.json", entry_text("leader", "leader", LANE, 100))]);
+        assert_eq!(
+            call(other_ended.path(), Some(ME)).unwrap_err(),
             format!("{prefix}{none_live}{tail}")
         );
         let lane_mode = registry(&[("leader.json", entry_text("leader", "agent", ME, 1_000))]);
