@@ -117,16 +117,28 @@ fn judge(text: &str, head: &str) -> Receipt {
         );
     }
     let base = words.iter().find_map(|w| w.strip_prefix("base="));
-    match words.last().and_then(|w| w.strip_prefix("result=")) {
-        Some("PASS") => match base {
+    match result_of(&words) {
+        Ok("PASS") => match base {
             Some(b) if (12..=40).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_hexdigit()) => {
                 Receipt::Pass(b.to_string())
             }
             Some(b) => not(format!("names a base that is no commit id ({b})")),
             None => not("names no base"),
         },
-        Some(other) => not(format!("result={other}")),
-        None => not("has no result word"),
+        Ok(other) => not(format!("result={other}")),
+        Err(why) => not(why),
+    }
+}
+
+/// The one `result=` word of a summary line, wherever it stands: a reused result carries
+/// `reused_of=` (and maybe `reuse_wait=`) after it. The verdict is one word, so a line with none or
+/// with more than one has no verdict (C-818).
+pub(crate) fn result_of<'a>(words: &[&'a str]) -> std::result::Result<&'a str, &'static str> {
+    let mut found = words.iter().filter_map(|w| w.strip_prefix("result="));
+    match (found.next(), found.next()) {
+        (Some(word), None) => Ok(word),
+        (None, _) => Err("has no result word"),
+        (Some(_), Some(_)) => Err("has more than one result word"),
     }
 }
 
@@ -375,6 +387,30 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(marker_of_line(line), want, "{line:?}");
+        }
+    }
+
+    /// C-818: a reused result carries `reused_of=` (and maybe `reuse_wait=`) after its result
+    /// word; the gate reads the one `result=` word wherever it stands, and a second or a failing
+    /// one is no receipt.
+    #[test]
+    fn a_reused_summary_is_a_receipt_wherever_its_result_word_stands() {
+        let own = short(HEAD);
+        let line = |tail: &str| {
+            format!("check-affected base=aaaaaaaaaaaa head={own} targets=1 scans=none test-threads=4 test=0 result=PASS{tail}\n")
+        };
+        let pass = Receipt::Pass("aaaaaaaaaaaa".to_string());
+        assert_eq!(judge(&line(" reused_of=/t/out"), HEAD), pass);
+        assert_eq!(judge(&line(" reused_of=/t/out reuse_wait=3"), HEAD), pass);
+        // The result word stays the verdict: a failure, or two words, is no receipt.
+        let failed = line("").replace("result=PASS", "result=FAIL");
+        assert_eq!(
+            judge(&format!("{} reused_of=/t/out\n", failed.trim_end()), HEAD),
+            Receipt::Not("result=FAIL".to_string())
+        );
+        match judge(&line(" result=FAIL reused_of=/t/out"), HEAD) {
+            Receipt::Not(why) => assert!(why.contains("result"), "{why}"),
+            other => panic!("two result words were taken as a receipt: {other:?}"),
         }
     }
 

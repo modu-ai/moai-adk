@@ -517,6 +517,45 @@ fn a_passed_check_of_the_same_inputs_is_reused_without_a_rerun() {
     );
 }
 
+/// C-818: the same tree under a new head (a reworded commit) reuses the passed check, and the
+/// reused summary names the head of THIS run, not the earlier one, while `reused_of=` still names
+/// the run it comes from. The READY gates judge the summary by the head it names.
+#[test]
+fn a_reused_summary_names_the_current_head_and_keeps_its_source() {
+    let fx = Fixture::code();
+    let r = Run::new();
+    let first = r.go(&fx, &["--card"], "");
+    assert_eq!(first["result"], "PASS", "{first}");
+    let old_head = fx.head();
+    git_ok(
+        fx.root(),
+        &["commit", "-q", "--amend", "-m", "change, reworded"],
+    );
+    let head = fx.head();
+    assert_ne!(head, old_head, "the amend made a new head");
+
+    let second = r.go(&fx, &["--card"], "");
+    assert_eq!(second["result"], "PASS", "{second}");
+    assert_eq!(r.nextest_runs().len(), 1, "{:?}", r.nextest_runs());
+    let line = summary(&second);
+    assert!(
+        line.split(' ')
+            .any(|w| w == format!("head={}", &head[..12])),
+        "the reused summary names the current head: {line}"
+    );
+    assert!(
+        !line.contains(&old_head[..12]),
+        "the earlier head is gone from the summary: {line}"
+    );
+    assert!(
+        line.contains(" reused_of="),
+        "the source stays named: {line}"
+    );
+    assert_eq!(second["reused_of"], first["out"], "{second}");
+    let text = fs::read_to_string(r.out().join("summary.txt")).unwrap();
+    assert_eq!(text.trim_end(), line, "{text}");
+}
+
 /// REQ-3 (S1): a failed check is never reused and never cached; the next run continues it as
 /// today's narrowed rerun.
 #[test]

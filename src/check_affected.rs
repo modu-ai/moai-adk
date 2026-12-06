@@ -4154,9 +4154,25 @@ fn run_measured(
     // and a record of another runner is a different input. A record with no runner at all is
     // the run of a project with no heavy step, and only such a run may cite it.
     let reuse_answer = |record: &serde_json::Value, waited: u64| {
+        // The record belongs to the same tree, maybe under another head (a reworded commit): the
+        // summary names the head of THIS run, so a READY gate that judges the summary by the head
+        // finds its own, and `reused_of=` names the run it comes from (C-818).
+        let own_head = format!("head={}", short(&facts.head));
+        let recorded = record["summary"]
+            .as_str()
+            .unwrap_or_default()
+            .split(' ')
+            .map(|word| {
+                if word.starts_with("head=") {
+                    own_head.as_str()
+                } else {
+                    word
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut line = format!(
-            "{} reused_of={}",
-            record["summary"].as_str().unwrap_or_default(),
+            "{recorded} reused_of={}",
             record["out"].as_str().unwrap_or_default()
         );
         if waited > 0 {

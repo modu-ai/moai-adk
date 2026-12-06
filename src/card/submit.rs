@@ -788,7 +788,7 @@ fn pass_summary(path: &Path, head: &str, base: &str) -> Option<String> {
         && named("head=") == Some(short(head))
         && same_base
         && !words.contains(&"selection=lane")
-        && words.last() == Some(&"result=PASS"))
+        && super::ready_receipt::result_of(&words) == Ok("PASS"))
     .then(|| line.to_string())
 }
 
@@ -926,6 +926,26 @@ fn ready_text(p: &NoteParts<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C-818: a reused result (`reused_of=` after its result word) is a receipt of the head it
+    /// names, so a submit quotes it instead of running the check again and refusing the answer.
+    #[test]
+    fn a_reused_summary_is_quoted_as_the_receipt_of_its_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("summary.txt");
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let base = "aaaaaaaaaaaabbbbbbbbbbbbccccccccccccdddd";
+        let line = "check-affected base=aaaaaaaaaaaa head=0123456789ab targets=1 scans=none selection=card test-threads=4 test=0 result=PASS reused_of=/t/out reuse_wait=2".to_string();
+        fs::write(&path, format!("{line}\n")).unwrap();
+        assert_eq!(pass_summary(&path, head, base), Some(line.clone()));
+        // The verdict stays the one result word: a failure after the reuse mark is no receipt.
+        let failed = line.replace("result=PASS", "result=FAIL");
+        fs::write(&path, format!("{failed}\n")).unwrap();
+        assert_eq!(pass_summary(&path, head, base), None);
+        let twice = format!("{line} result=FAIL");
+        fs::write(&path, format!("{twice}\n")).unwrap();
+        assert_eq!(pass_summary(&path, head, base), None);
+    }
 
     /// The test seam for the long check is read by a debug build only: the line that reads
     /// `MOAI_TEST_SUBMIT_CHECK` stands under `cfg(debug_assertions)` and a release build takes
