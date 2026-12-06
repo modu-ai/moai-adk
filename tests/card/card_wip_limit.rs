@@ -1763,6 +1763,5 @@ fn ended_holder_an_unregistered_holder_still_counts() {
 }
 
 // The `card stats` tests (SPEC-20261206-dead-session-blockers REQ-12 to REQ-16) reuse this file's
-// world, so their module is a child of this one.
-#[path = "card_stats_cli.rs"]
-mod card_stats_cli;
+// world, so their module is a child of this one (`card_wip_limit/stats.rs`).
+mod stats;

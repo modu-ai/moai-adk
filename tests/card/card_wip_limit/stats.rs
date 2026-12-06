@@ -1,7 +1,7 @@
 //! `moai card stats` (SPEC-20261206-dead-session-blockers REQ-12 to REQ-16): what needs a hand,
 //! read from the ledger, the session registry and the reservations only.
 //!
-//! This module is a child of `card_wip_limit`, so it reuses that file's world: the lanes of the
+//! This module (`card_wip_limit/stats.rs`) is a child of `card_wip_limit`, so it reuses that file's world: the lanes of the
 //! registry, a card in review that a reviewer passed, and a holder whose launcher left. Ages are
 //! set with SQL, so the limit of each situation is crossed exactly. Every command runs against a
 //! temporary HOME; the real home folder and the real session registry are never read or written.
