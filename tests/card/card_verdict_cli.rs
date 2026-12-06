@@ -761,3 +761,173 @@ fn a_refused_verdict_starts_no_cleanup() {
     assert!(wt.join("user.txt").exists(), "the user file was lost");
     assert!(w.events(&card).is_empty(), "a verdict event was written");
 }
+
+// ---- SPEC-20261206-dead-session-blockers: a refused verdict names the assigned session's state --
+
+/// The name the assigned auditor's launcher registers under in these tests.
+const AUDITOR_NAME: &str = "agent-aud";
+
+impl World {
+    /// The folder of the session registry of the fixture project.
+    fn sessions_dir(&self) -> PathBuf {
+        moai_cli::clone_root::path(&self.project.join(".git")).join("sessions")
+    }
+
+    /// `moai session-register` for `name` as the host session `session`. The registry lookup
+    /// spawns `git`, so the runner's `git` directory goes back into a minimal PATH.
+    fn register(&self, name: &str, session: &str) {
+        let out = self
+            .home
+            .command(&["session-register", &self.p, "--name", name])
+            .env("PATH", Self::path_env())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env(SESSION_VAR, session)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run moai session-register");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    fn path_env() -> std::ffi::OsString {
+        let mut path = std::env::var_os("PATH")
+            .and_then(|p| {
+                std::env::split_paths(&p)
+                    .find(|d| d.join("git").is_file())
+                    .map(|d| d.into_os_string())
+            })
+            .unwrap_or_default();
+        path.push(":/usr/bin:/bin");
+        path
+    }
+
+    /// Ends the registry lease of the entry named `name`, as a launcher that left behind.
+    fn end_registry_lease(&self, name: &str) {
+        let file = moai_cli::lane_registry::entry_file(&self.sessions_dir(), name)
+            .unwrap()
+            .expect("the entry exists");
+        let mut entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        entry["lease_until"] = json!(0);
+        fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
+    }
+
+    /// A reviewed card whose auditor was assigned as `<S_AUD>:<key>` (a session id with a worktree
+    /// key, as a lane's identity is written), and the refusal `S_OTHER` gets for a PASS verdict.
+    /// The ledger dump before and after the refusal is the same.
+    fn refusal_for_other(&self, card: &str, before: &[String]) -> String {
+        let mut cmd = self.home.command(&[
+            "card",
+            "verdict",
+            card,
+            "--head",
+            &self.head,
+            "--base",
+            &self.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "0",
+            "--evidence",
+            "read the diff",
+            "--project",
+            &self.p,
+        ]);
+        let out = cmd
+            .env("PATH", Self::path_env())
+            .env(SESSION_VAR, S_OTHER)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run moai");
+        self.refused(&out, "the auditor assigned to", before);
+        envelope(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn assign_with_key(&self, card: &str) {
+        let auditor = format!("{S_AUD}:0123456789ab");
+        result(&self.card_cmd(
+            None,
+            &["assign", card, "--auditor", &auditor, "--by", "leader"],
+        ));
+    }
+}
+
+/// SPEC-20261206-dead-session-blockers AC-2 (REQ-3): the refusal for a session that is not the
+/// assigned auditor says the assigned session's launcher has exited when its `.live` file is not
+/// locked and its registry lease ended, prints the exact `card assign` line for this session, and
+/// writes nothing.
+#[test]
+fn dead_auditor_launcher_exited_is_named_with_the_assign_line() {
+    let w = World::new();
+    let name = w.reviewed_card();
+    w.register(AUDITOR_NAME, S_AUD);
+    fs::write(w.sessions_dir().join(format!("{AUDITOR_NAME}.live")), b"").unwrap();
+    w.end_registry_lease(AUDITOR_NAME);
+    w.assign_with_key(&name);
+    let before = w.dump();
+    let message = w.refusal_for_other(&name, &before);
+    assert!(message.contains("launcher exited"), "{message}");
+    assert!(!message.contains("still running"), "{message}");
+    assert!(!message.contains("unknown"), "{message}");
+    let line = format!("moai card assign {name} --auditor {S_OTHER} --by leader");
+    assert!(
+        message.contains(&line),
+        "the line {line:?} is missing: {message}"
+    );
+    assert!(w.events(&name).is_empty());
+}
+
+/// SPEC-20261206-dead-session-blockers AC-2 (REQ-3): a held `.live` lock reads as `still running`,
+/// and the `card assign` line is printed all the same.
+#[test]
+fn dead_auditor_still_running_is_named_with_the_assign_line() {
+    let w = World::new();
+    let name = w.reviewed_card();
+    w.register(AUDITOR_NAME, S_AUD);
+    let _held = moai_cli::session::lock_named_live(&w.sessions_dir(), AUDITOR_NAME).unwrap();
+    w.assign_with_key(&name);
+    let before = w.dump();
+    let message = w.refusal_for_other(&name, &before);
+    assert!(message.contains("still running"), "{message}");
+    assert!(!message.contains("launcher exited"), "{message}");
+    assert!(!message.contains("unknown"), "{message}");
+    let line = format!("moai card assign {name} --auditor {S_OTHER} --by leader");
+    assert!(
+        message.contains(&line),
+        "the line {line:?} is missing: {message}"
+    );
+    assert!(w.events(&name).is_empty());
+}
+
+/// SPEC-20261206-dead-session-blockers AC-2 (REQ-4): an assigned session no registry entry names
+/// has no readable liveness: the refusal says `unknown` with the reason the registry reader gives,
+/// prints the `card assign` line, and writes nothing.
+#[test]
+fn dead_auditor_unreadable_liveness_says_unknown_with_the_assign_line() {
+    let w = World::new();
+    let name = w.reviewed_card();
+    w.assign_with_key(&name);
+    let before = w.dump();
+    let message = w.refusal_for_other(&name, &before);
+    let (state, detail) = moai_cli::lane_registry::liveness_of_session(&w.project, S_AUD);
+    assert!(matches!(state, moai_cli::lane_registry::Liveness::Unknown));
+    let reason = detail["reason"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("unknown: {reason}")),
+        "the reason {reason:?} is missing: {message}"
+    );
+    assert!(!message.contains("launcher exited"), "{message}");
+    assert!(!message.contains("still running"), "{message}");
+    let line = format!("moai card assign {name} --auditor {S_OTHER} --by leader");
+    assert!(
+        message.contains(&line),
+        "the line {line:?} is missing: {message}"
+    );
+    assert!(w.events(&name).is_empty());
+}
