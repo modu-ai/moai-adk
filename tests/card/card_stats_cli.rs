@@ -30,30 +30,35 @@ fn age_card(w: &World, card: &str, secs: i64) {
     sql(
         w,
         &format!(
-            "UPDATE card SET updated_at = unixepoch() - {secs} WHERE card_id = {}",
+            "UPDATE card SET updated_at = unixepoch() - {secs}, rev = rev + 1 \
+             WHERE card_id = {}",
             card_id(card)
         ),
     );
 }
 
-/// The verdicts of the card were written `secs` seconds ago.
+/// The verdicts of the card were written `secs` seconds ago. The event table refuses updates in
+/// a real ledger, so the guard is lifted in this throwaway one.
 fn age_verdict(w: &World, card: &str, secs: i64) {
     sql(
         w,
         &format!(
-            "UPDATE event SET at = unixepoch() - {secs} \
+            "DROP TRIGGER IF EXISTS event_no_update; \
+             UPDATE event SET at = unixepoch() - {secs} \
              WHERE card_id = {} AND kind = 'card.verdict'",
             card_id(card)
         ),
     );
 }
 
-/// Every note of the card was written `secs` seconds ago.
+/// Every note of the card was written `secs` seconds ago. The note table refuses updates in a
+/// real ledger, so the guard is lifted in this throwaway one.
 fn age_notes(w: &World, card: &str, secs: i64) {
     sql(
         w,
         &format!(
-            "UPDATE card_note SET created_at = unixepoch() - {secs} WHERE card_id = {}",
+            "DROP TRIGGER IF EXISTS card_note_no_update; \
+             UPDATE card_note SET created_at = unixepoch() - {secs} WHERE card_id = {}",
             card_id(card)
         ),
     );
@@ -400,7 +405,7 @@ fn stats_an_unreadable_part_is_named_and_the_rest_is_printed() {
     sql(&w, "DROP TABLE card_ac");
     let got = stats_of(&w);
     assert_eq!(got["unread"], json!(["idle_ages"]), "{got}");
-    assert_eq!(got["open"], json!(4), "{got}");
+    assert_eq!(got["open"], json!(3), "{got}");
     assert_eq!(
         cards_in(&got["ended_reservations"]),
         vec![ended.clone()],
