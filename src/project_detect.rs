@@ -48,6 +48,11 @@ pub struct Detected {
     pub mcp_servers: Vec<String>,
     /// Database kinds named by dependencies or a schema file.
     pub databases: Vec<String>,
+    /// Whether the package.json dependencies name a frontend framework: the PROJECT route's
+    /// browser question fires only for one (SPEC-20261204-browser-support). False is left out
+    /// of the bytes, so a profile written before this field stays byte-identical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_frontend: bool,
 }
 
 /// The manifest catalog (SPEC-20261124-project-detect-monorepo): which file names and name
@@ -1005,6 +1010,17 @@ fn python_dependency_names(root: &Path) -> BTreeSet<String> {
     names.into_iter().map(|n| n.to_ascii_lowercase()).collect()
 }
 
+/// The frontend frameworks that mark a package.json project as a web frontend
+/// (SPEC-20261204-browser-support): the PROJECT route's browser question fires only for one.
+const WEB_FRONTEND_DEPS: [&str; 6] = ["react", "next", "vite", "svelte", "vue", "angular"];
+
+/// Whether the root package.json dependencies name one of [`WEB_FRONTEND_DEPS`].
+fn is_web_frontend(root: &Path) -> bool {
+    dependency_names(root)
+        .iter()
+        .any(|name| WEB_FRONTEND_DEPS.contains(&name.to_ascii_lowercase().as_str()))
+}
+
 /// Dependency names declared in the root manifests (names only; versions are ignored).
 fn dependency_names(root: &Path) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
@@ -1165,6 +1181,7 @@ pub(crate) fn detect_full(root: &Path) -> Result<Detection> {
         lsp: capped(lsp),
         mcp_servers: capped(mcp_servers(root)),
         databases: capped(databases),
+        web_frontend: is_web_frontend(root),
     };
     Ok(Detection {
         detected,

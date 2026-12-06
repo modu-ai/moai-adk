@@ -698,3 +698,44 @@ fn the_registered_leader_session_runs_the_wide_set() {
     );
     assert_eq!(r.nextest_runs().len(), 1, "{:?}", r.nextest_runs());
 }
+
+/// Criterion 7 (note 13067): a changed `tests/**` file selects the repository scans that read it.
+/// The scan reads other tests' sources, so its own rule files do not change; the card set takes it
+/// by its scope, and so is a scan over the whole tree, which reads that file too. A source change
+/// takes neither: for any other path the card set still asks for a changed rule file.
+#[test]
+fn a_changed_test_file_selects_the_scans_that_read_it() {
+    const SCANS: &str = r#"{"about":"fixture","scans":[
+      {"id":"home","checks":["cargo test --offline --locked --test home_isolation_scan"],
+       "scope":[{"prefix":"tests/","suffixes":[".rs"]}],"rules":["tests/home_isolation_scan.rs"]},
+      {"id":"every","checks":["cargo test --offline --locked --test whole_tree_scan"],
+       "scope":[{"prefix":""}],"rules":["tests/whole_tree_scan.rs"]}]}"#;
+    let base: &[(&str, &str)] = &[
+        ("Cargo.toml", "[package]\nname = \"x\"\n"),
+        ("tools/repo_scans.json", SCANS),
+        ("src/update_models.rs", "// a\n"),
+        ("tests/update_models_cli.rs", "fn main() {}\n"),
+        ("tests/card_cli.rs", "fn main() {}\n"),
+        ("tests/home_isolation_scan.rs", "fn main() {}\n"),
+        ("tests/whole_tree_scan.rs", "fn main() {}\n"),
+    ];
+    let scan = "home_isolation_scan".to_string();
+
+    let fx = Fixture::new(base, &[("tests/card_cli.rs", "fn main() { /* b */ }\n")]);
+    let answer = list_of(fx.root(), &fx.range(), &["--card"]);
+    let got = targets(&answer);
+    assert!(got.contains(&scan), "the reading scan joins: {answer}");
+    assert!(
+        got.contains(&"whole_tree_scan".to_string()),
+        "a whole-tree scan reads the changed test too: {answer}"
+    );
+
+    let fx = Fixture::new(base, &[("src/update_models.rs", "// b\n")]);
+    let answer = list_of(fx.root(), &fx.range(), &["--card"]);
+    assert!(answer["card_wide"].is_null(), "{answer}");
+    let got = targets(&answer);
+    assert!(
+        !got.contains(&scan) && !got.contains(&"whole_tree_scan".to_string()),
+        "a source change reaches neither: {answer}"
+    );
+}

@@ -66,14 +66,24 @@ impl Repo {
 
     /// The repository the interview's TypeScript project would be: no `Cargo.toml`, no `.rs`.
     fn web(profile_text: Option<&str>) -> Repo {
-        let mut base = vec![
-            ("package.json", "{}\n"),
-            ("src/index.ts", "export const a = 1;\n"),
-        ];
+        Repo::stack(
+            &[
+                ("package.json", "{}\n"),
+                ("src/index.ts", "export const a = 1;\n"),
+            ],
+            "src/index.ts",
+            profile_text,
+        )
+    }
+
+    /// A repository of the `base` files whose one change rewrites `source`, with the profile
+    /// `profile_text` when it is given.
+    fn stack(base: &[(&str, &str)], source: &str, profile_text: Option<&str>) -> Repo {
+        let mut files = base.to_vec();
         if let Some(text) = profile_text {
-            base.push((".moai/project.yaml", text));
+            files.push((".moai/project.yaml", text));
         }
-        Repo::new(&base, &[("src/index.ts", "export const a = 2;\n")])
+        Repo::new(&files, &[(source, "export const a = 2;\n")])
     }
 
     fn root(&self) -> PathBuf {
@@ -330,5 +340,79 @@ fn a_rust_repository_keeps_its_steps() {
             ["diff_check", "fmt", "clippy", "test"],
             "{what}: {r}"
         );
+    }
+}
+
+// SPEC-20261204-check-affected-defaults REQ-9 (leader decision of the S2 slice): the answer names
+// the stack and the detected languages, and a non-Rust run is never reused: there is no toolchain
+// fingerprint to key it on, so the answer says reuse is off and the checks run again.
+#[test]
+fn a_non_rust_run_names_its_stack_and_is_never_reused() {
+    let repo = Repo::web(Some(&profile(DECLARED)));
+    let listed = list(&repo);
+    assert_eq!(listed["stack"], "declared", "{listed}");
+    let detected = listed["detected"].as_array().cloned().unwrap_or_default();
+    assert!(!detected.is_empty(), "package.json is detected: {listed}");
+
+    for turn in ["first", "second"] {
+        let r = run(&repo);
+        assert_eq!(r["result"], "PASS", "{turn}: {r}");
+        assert_eq!(r["stack"], "declared", "{turn}: {r}");
+        assert_eq!(r["detected"], listed["detected"], "{turn}: {r}");
+        let why = r["reuse_off"].as_str().unwrap_or_default();
+        assert!(
+            why.starts_with("reuse off: no toolchain fingerprint for "),
+            "{turn}: {r}"
+        );
+        assert!(
+            why.contains(detected[0].as_str().unwrap()),
+            "{turn}: names the language: {r}"
+        );
+        assert!(
+            labels(&r).contains(&"check:test".to_string()),
+            "{turn}: the declared check ran: {r}"
+        );
+        assert!(r["rerun_of"].is_null(), "{turn}: nothing is cited: {r}");
+    }
+}
+
+// SPEC-20261204-check-affected-defaults REQ-9 (decision 12735): each representative adapter is
+// named from its own manifest, and the command that runs is the one the user declared, never one
+// invented for the language.
+#[test]
+fn each_adapter_is_named_from_its_manifest_and_runs_only_the_declared_command() {
+    let declared = profile(&[("test", "echo test")]);
+    for (manifest, text, source, language) in [
+        ("package.json", "{}\n", "src/index.js", "javascript"),
+        ("tsconfig.json", "{}\n", "src/index.ts", "typescript"),
+        ("go.mod", "module demo\n", "main.go", "go"),
+        (
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\n",
+            "app.py",
+            "python",
+        ),
+    ] {
+        let repo = Repo::stack(
+            &[(manifest, text), (source, "a\n")],
+            source,
+            Some(&declared),
+        );
+        let r = list(&repo);
+        assert_eq!(r["stack"], "declared", "{manifest}: {r}");
+        let detected: Vec<String> = r["detected"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(str::to_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            detected.iter().any(|l| l == language),
+            "{manifest} names {language}: {r}"
+        );
+        assert_eq!(labels(&r), ["diff_check", "check:test"], "{manifest}: {r}");
     }
 }

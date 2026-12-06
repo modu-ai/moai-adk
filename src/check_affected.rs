@@ -1379,10 +1379,17 @@ pub fn select_card_with_registry(
                 lib_tests = scan_library_tests(&entries, changed, &mut units);
                 // A scan's scope is what it reads, often the whole tree; the landing asks for
                 // those receipts (SPEC-20261123-land-repo-scans) and the batch's wide check runs
-                // them. The card set takes a scan only when one of its rule files changed (D-6).
+                // them. The card set takes a scan when one of its rule files changed (D-6), and
+                // when a changed `tests/` file is in its scope: such a scan reads the test sources
+                // themselves, so its own rule files stay unchanged while a new test breaks it.
                 let picked: BTreeSet<String> = entries
                     .into_iter()
-                    .filter(|e| changed.iter().any(|p| e.rules.iter().any(|r| r == p)))
+                    .filter(|e| {
+                        changed.iter().any(|p| {
+                            e.rules.iter().any(|r| r == p)
+                                || (p.starts_with("tests/") && e.covers(p))
+                        })
+                    })
                     .flat_map(|e| e.targets)
                     .collect();
                 scans = Scans::Listed(picked.len());
@@ -2250,10 +2257,33 @@ pub enum Stack {
 /// What the answer says when nothing could be verified: the result is `not_run`, never `PASS`.
 const NOT_RUN_NEXT: &str = "declare the project's check commands as `checks` (a list of {\"id\": \"test\", \"command\": \"<one-line command>\"}) in .moai/project.yaml, commit it, and run `moai check affected` again; the `/moai project` interview saves them. Until then nothing was verified.";
 
-/// The answer's `not_run` object, `Null` unless the stack has no declared check.
-fn not_run_note(stack: &Stack) -> serde_json::Value {
+/// The answer's one word for the stack (REQ-9): what was and was not verified is said per
+/// adapter.
+fn stack_word(stack: &Stack) -> &'static str {
     match stack {
-        Stack::Undeclared(reason) => serde_json::json!({"reason": reason, "next": NOT_RUN_NEXT}),
+        Stack::Rust => "rust",
+        Stack::Declared(_) => "declared",
+        Stack::Undeclared(_) => "undeclared",
+    }
+}
+
+/// The answer's `not_run` object, `Null` unless the stack has no declared check. The `next`
+/// text names the languages the manifests detected (REQ-9) and keeps the pinned shape of the
+/// declared-checks guidance; it invents no command per language (decision 12735).
+fn not_run_note(stack: &Stack, detected: &[String]) -> serde_json::Value {
+    match stack {
+        Stack::Undeclared(reason) => {
+            let langs = if detected.is_empty() {
+                "no language".to_string()
+            } else {
+                detected.join(", ")
+            };
+            serde_json::json!({
+                "reason": reason,
+                "detected": detected,
+                "next": format!("the manifests name {langs}; {NOT_RUN_NEXT}"),
+            })
+        }
         _ => serde_json::Value::Null,
     }
 }
@@ -2677,6 +2707,10 @@ pub struct Facts {
     pub moved: Vec<String>,
     /// How the repository is verified: the cargo steps, or the profile's declared checks.
     pub stack: Stack,
+    /// The languages the project's own manifests name (SPEC-20261204-check-affected-defaults
+    /// REQ-9): the adapter of a non-Rust stack names them in the answer and in the not_run
+    /// note, and no command is invented per language (decision 12735).
+    pub detected: Vec<String>,
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -2834,6 +2868,9 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         &mut unreadable,
     );
     let stack = read_stack(dir, &head);
+    // The languages the project's manifests name (REQ-9), read in-process with no process
+    // start: the answer names them and never turns one into a command (decision 12735).
+    let detected = crate::project_detect::manifest_languages(dir);
     Ok(Facts {
         root,
         base,
@@ -2850,6 +2887,7 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         tracked,
         moved,
         stack,
+        detected,
     })
 }
 
@@ -3221,7 +3259,13 @@ pub fn list(
     // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
     let spec_unread = add_spec_targets(&facts, pick, &mut chosen.selection);
     let sel = chosen.selection.clone();
-    let runner = runner_in(&facts.root);
+    // The runner is probed only for a Rust stack (REQ-9): a non-Rust plan has no cargo test
+    // step, so probing would start cargo for nothing and the runner of such a run is none.
+    let runner = if facts.stack == Stack::Rust {
+        runner_in(&facts.root)
+    } else {
+        Runner::CargoTest
+    };
     // `--list` reads nothing from the slot folder, so it names no cap.
     let planned = plan(
         &in_process_steps(&facts),
@@ -3243,6 +3287,8 @@ pub fn list(
         "head": facts.head,
         "changed": facts.changed.len(),
         "host_os": host_os(),
+        "stack": stack_word(&facts.stack),
+        "detected": facts.detected.clone(),
         "runner": rust.then(|| runner.word()),
         "scans": sel.scans.word(),
         "rust_targets": sel.rust,
@@ -3269,7 +3315,7 @@ pub fn list(
         }
     }
     if let Stack::Undeclared(_) = &facts.stack {
-        answer["not_run"] = not_run_note(&facts.stack);
+        answer["not_run"] = not_run_note(&facts.stack, &facts.detected);
     }
     Ok(answer)
 }
@@ -4260,8 +4306,22 @@ fn run_measured(
     // reused without a rerun, and a second run of the same inputs waits for the first instead
     // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC), and a
     // refused slot reads and writes none: the run verifies nothing, so a record of it would
-    // stand for nothing, and the read would start the runner probe the refusal forbids.
-    let mut reuse = if opts.full || refused.is_some() {
+    // stand for nothing, and the read would start the runner probe the refusal forbids. A
+    // non-Rust stack reads and writes no record either (the leader decision of the S2 slice):
+    // the toolchain fingerprint is a rustc read, so two runs of different language runtimes
+    // would share one key and a PASS could be reused wrongly.
+    let stack_is_rust = facts.stack == Stack::Rust;
+    let reuse_off_reason = (!stack_is_rust && !opts.full && refused.is_none()).then(|| {
+        format!(
+            "reuse off: no toolchain fingerprint for {}",
+            if facts.detected.is_empty() {
+                "a stack with no rust toolchain".to_string()
+            } else {
+                facts.detected.join(", ")
+            }
+        )
+    });
+    let mut reuse = if opts.full || refused.is_some() || !stack_is_rust {
         Reuse::Off
     } else {
         reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
@@ -4344,7 +4404,10 @@ fn run_measured(
         // The runner probe and the replan happen only under a held slot, just before the first
         // heavy step runs: a refused slot never reaches here (`held` is empty), and a stopped
         // run breaks above before it (see the `probed` note above).
-        if planned[i].heavy && !probed && held.is_some() {
+        // A non-Rust stack probes nothing (REQ-9): its heavy steps are the declared checks,
+        // which cargo cannot plan, so the runner of such a run stays unnamed and no cargo
+        // starts for the probe.
+        if planned[i].heavy && !probed && held.is_some() && stack_is_rust {
             probed = true;
             let r = runner_in(dir);
             planned = tuned(plan(
@@ -4623,6 +4686,9 @@ fn run_measured(
         "stopped_at": stopped_at,
         "skipped": skipped,
         "runner": runner.map(Runner::word),
+        "stack": stack_word(&facts.stack),
+        "detected": facts.detected.clone(),
+        "reuse_off": reuse_off_reason,
         "refresh": {"touched": refresh.touched, "skipped": refresh.skipped},
         "steps": records,
         "test_tmpdir": test_tmpdir,
@@ -4639,7 +4705,7 @@ fn run_measured(
         .collect::<Vec<_>>());
     answer["rerun_of"] = serde_json::json!(kept.as_ref().map(|p| p.to_string_lossy().into_owned()));
     if verdict == Verdict::NotRun {
-        answer["not_run"] = not_run_note(&facts.stack);
+        answer["not_run"] = not_run_note(&facts.stack, &facts.detected);
     }
     Ok(answer)
 }
@@ -5199,6 +5265,7 @@ mod tests {
             tracked: None,
             moved: paths(moved),
             stack: Stack::Rust,
+            detected: Vec::new(),
         }
     }
 
