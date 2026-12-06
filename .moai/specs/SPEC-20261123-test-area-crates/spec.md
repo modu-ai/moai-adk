@@ -1,11 +1,12 @@
 ---
 id: SPEC-20261123-test-area-crates
 title: "The integration tests run from eight area crates, one area moved per slice, with test names kept as module paths and check affected building only area crates"
-status: draft
+status: approved
 revision: 4
 created: 2026-11-23
 parent: null
 branch: spec/test-area-crates-20261123
+approval: {by: user, at: 2026-12-06, basis: "카드 노트 13212(리더 대화의 선택 질문, 2026-12-06 18:14 KST)와 결정 기록의 같은 시각 줄: SPEC 개정 4 승인, 유지 기준 (a) 실행 파일당 차가운 빌드 CPU 0.4초 이상 감소이고 나머지 빌드가 10% 넘게 느려지지 않으면 유지, 시범 뒤 범위 (a) repo 영역만 옮기고 숫자를 보고 다시 묻기, D-13 파일 이동은 C-817 랜딩 뒤", digest: "sha256:898b98114accb5d8fa8beb2bdc72152572361d1382d0e1a17f9c4d5f39b3b139"}
 ---
 
 # Integration tests in area crates
@@ -108,6 +109,10 @@ This SPEC plans the work only. No file moves before build 19 is made (leader dec
   - Rune: 59개 바이너리를 하나로 합쳐 `cargo test` 43.697 s → 11.912 s(글의 날짜는 불명).
   - ndarray(Rust internals 스레드, 2021-11-20): 12코어에서 `touch src/lib.rs && cargo test --no-run -q`가 wall 2.28 s(하나) 대 2.47 s(여럿), CPU 5.91 s 대 25.27 s. 관리자는 합쳐도 즉각적인 이득이 크지 않고 파일 하나 재실행이 약간 느려지며 `cargo test --test <영역>`으로 영역만 고르던 방식이 사라진다고 했어요.
 - 읽지 못했거나 확인하지 못한 것: `tests/<name>/main.rs` 형식이 처음 문서화된 Cargo 버전, 링크 시간과 `strip`·`debug`·`split-debuginfo`가 macOS 링크 시간에 주는 영향의 크기, 증분을 켠 상태에서 모듈 하나를 고쳤을 때 실제 재컴파일 범위, nextest `list` 시간과 바이너리 수의 관계, 필터 형태가 각각 처음 들어간 nextest 버전(확인된 것: 0.9.13 실험적 필터, 0.9.25 `kind`·`binary`·`-E`, 0.9.64 glob·`binary_id`), 현재 폴더가 테스트마다 격리된다는 직접 문장(프로세스 격리에서 따라 나오는 추론), `test(/^module::/)` 예제(문서에 없고 정규식 규칙과 list 출력에서 정리한 것). nextest 쪽 에이전트는 웹 도구 없이 `curl`로 읽었어요.
+
+## Interview
+
+- none: 범위는 리더의 카드 C-819예요(사용자의 2026-12-06 15:14 KST 우선순위 지시에서 나온 카드). 열려 있던 선택(유지 기준과 시범 뒤 범위)은 2026-12-06 18:14 KST에 사용자에게 물었고 승인 줄과 D-12, D-13에 기록돼 있어요.
 
 ## Non-goals
 
