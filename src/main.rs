@@ -142,7 +142,8 @@ struct LaunchOpts {
     /// <id>`) resumes that session by its id or name, bare `-r`/`--resume` opens the host's
     /// session picker. The mode, effort, key helper and permission flags of a new launch stay
     /// the same, the session keeps its name, and no first input is sent: the conversation
-    /// already holds the role mode. Refused with `--continue`.
+    /// already holds the role mode. With `-a`, give `--name` unless the value is the lane's
+    /// `agent-` name: no new name is picked. Refused with `--continue`.
     #[arg(short = 'r', long, value_name = "ID", num_args = 0..=1)]
     resume: Option<Option<String>>,
     /// Continue the most recent conversation in the current directory (`--continue`). Same
@@ -1232,6 +1233,29 @@ fn launch(
     };
     if first_input.is_some() && resume.is_none() && prompt.is_some() {
         return Err("a PROMPT cannot be given with `-l` or `-a`: those hand the host the first input themselves, and instructions arrive as a message".into());
+    }
+    // A resumed lane keeps the name it had (C-745): the launcher never picks one for a
+    // conversation that already has a name. A `--resume` value that is a lane name says it; an
+    // id, the picker and `--continue` do not, so the person gives `--name`. A leader needs
+    // neither: its name follows from the project.
+    if let (true, None, Some(resume)) = (o.agent, &o.name, &resume) {
+        use moai_cli::session::Resume;
+        let form = match resume {
+            Resume::Id(id)
+                if id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
+                    && moai_cli::lane_registry::valid_name(id) =>
+            {
+                o.name = Some(id.clone());
+                None
+            }
+            Resume::Id(id) => Some(format!("-r {id}")),
+            Resume::Picker => Some("-r".into()),
+            Resume::Continue => Some("-c".into()),
+        };
+        if let Some(form) = form {
+            let cli = if host == "glm" { "glm" } else { "cc" };
+            return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had"));
+        }
     }
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
     // or `agent-<name>`, and the name is looked up machine-wide without making anything (REQ-5,

@@ -333,3 +333,52 @@ fn a_leader_resume_takes_the_model_and_effort_of_a_new_leader_launch() {
     assert_eq!(model_and_effort(&new), default, "{new}");
     assert_eq!(model_and_effort(&resumed), default, "{resumed}");
 }
+
+/// A resumed lane whose name the launcher cannot know is refused: a resume never picks a new
+/// lane name. The refusal shows the command to run again.
+#[test]
+fn a_lane_resume_without_a_known_name_is_refused_with_the_command_to_run() {
+    let home = tempfile::TempDir::new().unwrap();
+    for (resume, again) in [
+        (
+            &["-r", "sess-123"][..],
+            "moai cc -a -r sess-123 --name agent-<name>",
+        ),
+        (&["-r"][..], "moai cc -a -r --name agent-<name>"),
+        (&["--continue"][..], "moai cc -a -c --name agent-<name>"),
+    ] {
+        let out = Command::new(crate::common::MOAI_BIN)
+            .current_dir(project())
+            .env("HOME", home.path())
+            .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
+            .args(["cc", "-a"])
+            .args(resume)
+            .arg("--dry-run")
+            .output()
+            .expect("moai runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!out.status.success(), "{resume:?}: {said}");
+        // The error is printed as JSON too, which escapes nothing in this command line.
+        assert!(said.contains(again), "{resume:?}: {said}");
+        assert!(!said.contains("\"argv\""), "{resume:?}: {said}");
+    }
+}
+
+/// A resume value that is a lane name is that lane's name: no `--name` is needed and no other
+/// name is picked.
+#[test]
+fn a_lane_resume_by_a_lane_name_keeps_that_name() {
+    let home = tempfile::TempDir::new().unwrap();
+    let v = dry_run(
+        home.path(),
+        &["cc", "-a", "-r", "agent-resume-by-name", "--dry-run"],
+    );
+    assert_eq!(v["name"], json!("agent-resume-by-name"), "{v}");
+    let argv = argv_of(&v);
+    let at = argv.iter().position(|a| a == "--name").expect("--name");
+    assert_eq!(argv[at + 1], "agent-resume-by-name", "{v}");
+}
