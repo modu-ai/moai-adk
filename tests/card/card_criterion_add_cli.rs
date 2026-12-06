@@ -750,7 +750,7 @@ fn the_help_names_the_session_and_the_row_count() {
 }
 
 #[test]
-fn the_help_and_the_ops_doc_name_the_rule() {
+fn the_help_names_the_rule() {
     let w = world();
     let out = w
         .home
@@ -770,22 +770,5 @@ fn the_help_and_the_ops_doc_name_the_rule() {
         "a `done` card is refused",
     ] {
         assert!(help.contains(phrase), "{phrase} missing: {help}");
-    }
-    let doc = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/card.md"),
-    )
-    .unwrap();
-    let row = doc
-        .lines()
-        .find(|line| line.starts_with("| `card criterion-add"))
-        .expect("the card criterion-add row");
-    for phrase in [
-        "`workflow::add_criteria`",
-        "더하기만",
-        "세대가 필요 없",
-        "`done` 카드는 거절",
-    ] {
-        assert!(row.contains(phrase), "{phrase} missing in the row: {row}");
     }
 }

@@ -407,24 +407,34 @@ fn hook_first_then_branch_create_is_refused() {
 
 /// REQ-4, the case the hook cannot cover: with `core.hooksPath` set, git runs no hook from
 /// `.git/hooks`, so a hand move goes through although the apply wrote the hook and the record.
-/// The apply answers `not_active` with the folder git reads, and step 9 reads the same setting
-/// and never calls the branch protected then.
+/// The plan holds under a foreign `core.hooksPath` — nothing installs and the answer names the
+/// folder git reads — and step 9 reads the same setting and never calls the branch protected
+/// then (SPEC-20261204-git-hooks-common-folder REQ-2).
 #[test]
 fn hooks_path_leaves_the_hook_unused_and_step_9_says_so() {
     let fx = Fx::new();
     fx.apply_profile(&profile(Some(BRANCH)));
     fx.git(&["branch", BRANCH, &fx.tip]);
     fx.git(&["config", "core.hooksPath", ".husky"]);
-    let applied = fx.install_hook();
-    assert_eq!(applied["guard"]["record"], "not_active", "{applied}");
+    let plan = fx.moai(&["git-hooks-plan", fx.repo_arg()], None);
+    assert_eq!(
+        plan["install"],
+        json!([]),
+        "nothing installs while git reads hooks from another folder: {plan}"
+    );
+    assert!(plan["confirm_token"].is_null(), "{plan}");
     assert!(
-        applied["guard"]["hooks_path"]
+        plan["hooks_path"]
             .as_str()
             .is_some_and(|p| p.ends_with(".husky")),
-        "the answer names the folder git reads: {applied}"
+        "the answer names the folder git reads: {plan}"
     );
-    assert!(applied["guard"]["why"].is_string(), "{applied}");
-    assert!(fx.hook().exists(), "{applied}");
+    let reason = plan["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("git runs hooks from"),
+        "the reason is the wording step 9 prints: {plan}"
+    );
+    assert!(!fx.hook().exists(), "{plan}");
     let other = fx.git(&[
         "commit-tree",
         &format!("{}^{{tree}}", fx.tip),

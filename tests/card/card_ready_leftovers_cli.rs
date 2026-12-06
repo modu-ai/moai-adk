@@ -181,20 +181,10 @@ fn repo_file(rel: &str) -> String {
 
 #[test]
 fn the_lane_guidance_names_the_throwaway_place() {
-    for rel in [
-        "docs/lane-rules.md",
-        "skills/moai/references/internal/self-check.md",
-    ] {
-        let text = repo_file(rel);
-        for needle in ["target/<name>/", "TMPDIR", "relative path", "leftovers:"] {
-            assert!(text.contains(needle), "{rel} lacks `{needle}`");
-        }
+    let text = repo_file("skills/moai/references/internal/self-check.md");
+    for needle in ["target/<name>/", "TMPDIR", "relative path", "leftovers:"] {
+        assert!(text.contains(needle), "self-check.md lacks `{needle}`");
     }
-    let rules = repo_file("docs/lane-rules.md");
-    assert!(
-        rules.contains("<worktree>/target/<name>/"),
-        "docs/lane-rules.md names the place as <worktree>/target/<name>/"
-    );
 }
 
 #[test]
@@ -466,22 +456,6 @@ fn a_card_without_a_reservation_is_not_checked_and_the_note_is_kept() {
 
 #[test]
 fn the_leftovers_line_is_shown_where_a_lane_looks() {
-    for rel in [
-        "docs/lane-rules.md",
-        "docs/design-review/appendix/operations/card.md",
-    ] {
-        assert!(
-            repo_file(rel).contains("leftovers:"),
-            "{rel} shows the `leftovers:` line"
-        );
-    }
-    let rules = repo_file("docs/lane-rules.md");
-    let hand_off = rules
-        .split("## Hand-off")
-        .nth(1)
-        .and_then(|s| s.split("\n## ").next())
-        .expect("the Hand-off section");
-    assert!(hand_off.contains("leftovers:"), "the Hand-off section");
     let w = TempHome::new();
     let out = w
         .command(&["card", "note", "--help"])

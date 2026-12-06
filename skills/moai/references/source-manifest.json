@@ -77,7 +77,7 @@
       }
     },
     "references/chains/index.md": {
-      "sha256": "11cab25ef4aee94acc5f1686803132a43d4aff7c51e1a0c0323c5681a9df9139",
+      "sha256": "7ee18f5e05d9906c0e2bca1c16a72fea6e9c4280625528e607154eb16834c989",
       "origin": {
         "kind": "design-spec",
         "template_id": "chains-index",
@@ -122,7 +122,7 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "091edc43bfed90d3964f72f5ebb99a6f32ba996401a08746cbfec2f1a85a3493",
+      "sha256": "8e29275b26c932700ec24474450732190dd9674dfd68ec9b3d91b21ed7d0a4f2",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
@@ -131,7 +131,7 @@
       }
     },
     "references/home/routing.md": {
-      "sha256": "b92620de66e2dc068ce776d567239d7398c8631d0709cdaa10a42f146f9399a2",
+      "sha256": "48868b83d33212a07848d159ff3bd6cd4e2aa305f1773482d81e88dbb95d91bd",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-routing",
@@ -257,7 +257,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "c02d3d6fae8eaa79bf1b2752eaf30e25af4eefeb9985fdf7f47891799364e1cd",
+      "sha256": "8141ff38461bd63288c9a4cef9c4d78e8207fa9d61cd6d0a8b746c303742c181",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -515,7 +515,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "abb0ddc628154c7bea602b5d8dbf21be29a74e983bed0127a8069e6a290f1d4c",
+      "sha256": "af81d9e5aa484b3a12aea1b0e3715b4c34e50276b1cb6f4eaa413698becdee49",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",

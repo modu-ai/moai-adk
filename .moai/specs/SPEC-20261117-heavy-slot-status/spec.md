@@ -64,7 +64,7 @@ created: 2026-11-19
 1. 2026-11-15 관찰(이 기기, 읽기만): 슬롯 1 의 기록 pid 75578 은 끝났고, 실제 잠금은 bun 후손이 FD 로 쥐고 있었어요 — Issue #3033.
 2. 계획(카드 노트 1964)과 리더 결정(노트 1965: L1–L5 전부 기본값)으로 설계 확정 — 락 의미 유지, 회수 명령 없음, 그룹 신호 없음, Python 키 없음, 키 이름 `alive`.
 3. PR #3093 이 구현(`alive`·`holders`·`holders_source`, 문서 4곳, 매니페스트 동기)을 2026-11-16 에 병합했어요.
-4. 이 라운드(2026-11-19): 이 SPEC 을 tip `924da079d5` 위에서 쓰고, Result 의 모든 검사를 이 워크트리(`/Users/goos/.moai/worktrees/moai-adk-39`, 가지 `spec/20261119-heavy-slot-status`)에서 다시 재어요 — 코드 차이는 없고 SPEC 파일 하나뿐이에요.
+4. 이 라운드(2026-11-19): 이 SPEC 을 tip `924da079d5` 위에서 쓰고, Result 의 모든 검사를 이 워크트리(`~/.moai/worktrees/moai-adk-39`, 가지 `spec/20261119-heavy-slot-status`)에서 다시 재어요 — 코드 차이는 없고 SPEC 파일 하나뿐이에요.
 
 ## Risks
 
@@ -84,7 +84,7 @@ created: 2026-11-19
 
 ## Result
 
-검증 트리: tip `924da079d5` 위에 이 SPEC 파일 하나(코드 차이 없음), 워크트리 `/Users/goos/.moai/worktrees/moai-adk-39`, heavy-slot 안에서 측정(2026-11-19, agent-18).
+검증 트리: tip `924da079d5` 위에 이 SPEC 파일 하나(코드 차이 없음), 워크트리 `~/.moai/worktrees/moai-adk-39`, heavy-slot 안에서 측정(2026-11-19, agent-18).
 
 - AC-1: met — `heavy_slot_cli` 21 passed 0 failed(빌드 25.5s, 시험 5.6s, slot 0; `status_says_whether_the_recorded_pid_is_alive` 포함), `alive_tests` 3 passed 0 failed(1450 filtered out; `the_recorded_pid_decides_alive` 포함).
 - AC-2: met — 같은 21 passed 실행에서 `a_command_that_leaves_a_background_child_keeps_the_slot_and_status_shows_a_dead_pid` 와 `status_reads_only` 통과, `alive_tests` 의 `unreadable_holders_are_unavailable_never_an_empty_list`·`only_a_dead_pid_asks_for_holders` 통과.

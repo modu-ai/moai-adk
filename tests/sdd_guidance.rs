@@ -244,31 +244,6 @@ fn the_old_cc_sentences_are_gone() {
     }
 }
 
-/// SPEC-20261120-acc-auto-link AC-1: the decisions log has the 2026-11-20 row that names the
-/// 2026-11-17 ACC row and supersedes its clause; that row is left as it was.
-#[test]
-fn the_decisions_log_supersedes_the_acc_clause() {
-    let log = read("docs/decisions-2026-11-08.md");
-    let row = log
-        .lines()
-        .find(|l| l.starts_with("| ") && l.contains("(11-20)") && l.contains("ACC @cc"))
-        .expect("a 2026-11-20 ACC row");
-    for phrase in [
-        "2026-11-17",
-        "ACC 코드 표식",
-        "대체",
-        "달고 자동으로 연결한다",
-        "SPEC-20261120-acc-auto-link",
-    ] {
-        assert!(row.contains(phrase), "the new row lacks {phrase:?}: {row}");
-    }
-    assert!(
-        log.lines()
-            .any(|l| l.contains("(11-17)") && l.contains("에이전트는 자동 생성하지 않는다")),
-        "the 2026-11-17 row was changed"
-    );
-}
-
 #[test]
 fn no_card_number_or_ddd_wording_in_the_package_and_agents() {
     let card = |s: &str| {

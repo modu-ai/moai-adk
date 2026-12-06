@@ -2080,10 +2080,11 @@ fn ac10_a_landed_card_with_an_ended_lease_is_finished_and_the_next_card_is_taken
 // ---- AC-12: help and document ---------------------------------------------------------------
 
 /// AC-12: the help of `card finish` starts with `Writes the ledger.` and names its options;
-/// the card operations document names the command, its two evidence kinds and the
-/// already_landed reason.
+/// the help names the command, its two evidence kinds and the already_landed reason (the card
+/// operations document half retired with SPEC-20261202-internal-docs-private: that document
+/// leaves the public tree and a public-repo test may not open it).
 #[test]
-fn ac12_the_help_and_the_card_document_name_the_finish_command() {
+fn ac12_the_help_names_the_finish_command() {
     let home = TempHome::new();
     let out = home
         .command(&["card", "finish", "--help"])
@@ -2115,27 +2116,6 @@ fn ac12_the_help_and_the_card_document_name_the_finish_command() {
     assert!(
         text.contains("open_criteria") && text.contains("Writes the ledger"),
         "the help says it writes the ledger and what a landing-only call answers: {text}"
-    );
-
-    let doc = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/design-review/appendix/operations/card.md"
-    ))
-    .unwrap();
-    let missing: Vec<&str> = [
-        "card finish",
-        "already_landed",
-        "--evidence-report",
-        "--evidence-note",
-        "--generation",
-        "open_criteria",
-    ]
-    .into_iter()
-    .filter(|word| !doc.contains(word))
-    .collect();
-    assert!(
-        missing.is_empty(),
-        "the card operations document lacks: {missing:?}"
     );
 }
 
@@ -3279,7 +3259,7 @@ fn partial_landing_finish_names_the_criteria_a_passing_audit_note_covers() {
         "report",
         "audit-pass",
         &format!(
-            "AUDIT {card} (scope) head {} base {} — verdict: PASS\n\n기준 1~2 가 원장에서 met 이에요\n",
+            "AUDIT {card} (scope) head {} base {} — verdict: PASS\n\n기준 1~2 가 레저에서 met 이에요\n",
             w.head, w.tip
         ),
     );

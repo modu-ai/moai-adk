@@ -2,7 +2,7 @@
 
 **English** · [한국어](README.ko.md) · [日本語](README.ja.md) · [中文](README.zh.md)
 
-MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code and Codex through a single shared `moai` skill, with GitHub Issues as the work ledger.
+MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger.
 
 > **Status: release candidate, not yet released.** This branch (`v2026.11.0`) holds the Rust generation, version `2026.11.0-rc.1` (command `moai`). No release assets are published for it yet. The stable release today is the Go 3.x generation on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch ([releases](https://github.com/modu-ai/moai-adk/releases)).
 
@@ -13,7 +13,7 @@ Developers and teams who build software with Claude Code or Codex and want every
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     I["SPEC and card<br/>design and scope"] --> C["Take the card"]
     C --> W["Isolated worktree"]
     W --> R["Implement"]
@@ -40,11 +40,13 @@ The workflow text the hosts load is in [skills/moai/](skills/moai/SKILL.md).
 | State folders | `.moai/` (new project; a project that began on the earlier RC keeps its `.moai-cli/`), `~/.moai/` (user; a write there is refused while it holds Go-generation files, was left by a stopped move or cannot be used) | `.moai/`, `~/.moai/` |
 | Host entry | `/moai <request>` in Claude Code, `$moai <request>` in Codex | `/moai` commands in Claude Code |
 
-The two generations do not update each other. Both can use a folder named `.moai`, so RC1 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart (the release candidate ends its line with `(rust)`). Builds from before the rename also installed a file named `moai-cli`; the release candidate installs only `moai`, and an install or update will leave an existing `moai-cli` as it is.
+The two generations do not update each other. Both can use a folder named `.moai`, so RC1 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart (the release candidate ends its line with `(rust)`; on this generation the first line names the HeadVer build, for example `moai 4.2649.0-dev (rust)`). Builds from before the rename also installed a file named `moai-cli`; the release candidate installs only `moai`, and an install or update will leave an existing `moai-cli` as it is.
 
 **Supported platforms** (decided 2026-11-17, `SPEC-20261117-supported-platforms`): macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported: CI does not run them and the install scripts stop with an "Unsupported platform" message. CI tests Linux x86_64 and macOS arm64 and builds Windows x86_64; release archives are still published for macOS arm64 only.
 
-**RC1 target scope** is macOS on Apple silicon (`aarch64-apple-darwin`) with Claude Code or Codex. This is a target, not a support guarantee: end-to-end tests of the hosts loading the skill have not run yet. The measured state of every combination is in [docs/support-matrix.md](docs/support-matrix.md) and [docs/host-support-matrix.md](docs/host-support-matrix.md).
+**RC1 target scope** is macOS on Apple silicon (`aarch64-apple-darwin`) with Claude Code or Codex. This is a target, not a support guarantee: end-to-end tests of the hosts loading the skill have not run yet. The measured state of every combination is in the project's internal documentation.
+
+The project's documentation is the Astro site in `docs-site/` in this repository; build it with `npm --prefix docs-site run build`.
 
 ## Install
 
@@ -60,23 +62,9 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-No Rust release exists yet (`gh release list` showed only Go 3.x releases on 2026-11-26), so until one is made these addresses serve the Go edition's scripts. To run RC1 now, build it from source (below). What the scripts do and which options they take is in [install/README.md](install/README.md). Release files will be verifiable with GitHub artifact attestations ([docs/release-attestation.md](docs/release-attestation.md)).
+No Rust release exists yet (`gh release list` showed only Go 3.x releases on 2026-11-26), so until one is made these addresses serve the Go edition's scripts. To run RC1 now, build it from source — the steps are in [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source). What the scripts do and which options they take is in [install/README.md](install/README.md). Release files will be verifiable with GitHub artifact attestations.
 
 > 💡 **To cut costs — z.ai GLM recommended**: signing up via [this link](https://z.ai/subscribe?ic=1NDV03BGWU) grants bonus tokens. The link is also a way to sponsor moai-adk open-source development. Free models (GLM-4.7-Flash, GLM-4.5-Flash) exist too — see the [z.ai pricing](https://docs.z.ai/guides/overview/pricing).
-
-### Build from source
-
-Requirements: Git and [rustup](https://rustup.rs/). The toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (Rust 1.94.1).
-
-```sh
-git clone https://github.com/modu-ai/moai-adk.git
-cd moai-adk
-git checkout v2026.11.0
-cargo build --release --locked
-./target/release/moai --version
-```
-
-The last command prints `moai 2026.11.0-rc.1 (rust)`; `./target/release/moai --version` prints the same line (the run on 2026-11-14 read it under the earlier file name `moai-cli`). These commands were run on 2026-11-14 on macOS 27.0.1 (arm64) with an empty Cargo home, at branch commit `0e9ad36fc4`; the release build took about 1 minute 26 seconds after the crate download, into an empty build folder on a heavily loaded machine. Other platforms were not tried with these exact steps.
 
 ## First run
 
@@ -91,7 +79,7 @@ The draft user flow also words the first request in natural language, in the hos
 - Claude Code: `/moai read this project and set it up`
 - Codex: `$moai read this project and set it up`
 
-Adding the `moai` skill to a project and these first-run steps and requests have **not been tested end to end yet** (`not_run`, pending the RC1 release). The draft user flow is in [docs/user-entry-draft.md](docs/user-entry-draft.md).
+Adding the `moai` skill to a project and these first-run steps and requests have **not been tested end to end yet** (`not_run`, pending the RC1 release). The draft user flow is in the project's internal documentation.
 
 `moai --help` lists the internal commands the workflow calls. They are building blocks for the skill, not a daily interface.
 
@@ -110,13 +98,13 @@ Adding the `moai` skill to a project and these first-run steps and requests have
 ## FAQ
 
 **How is RC1 different from Go 3.x?**
-RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is in `~/.moai/`. While that folder holds Go 3.x files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup. See [docs/rust-product-path.md](docs/rust-product-path.md).
+RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is in `~/.moai/`. While that folder holds Go 3.x files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup. See the project's internal documentation.
 
 **Can I use it today?**
 You can build it from source and read the code and documents. It is not released, and the host end-to-end tests have not run. For daily use, the stable choice is still Go 3.x on `main`.
 
 **Do I need both Claude Code and Codex?**
-No. Either host is a target on its own. The same workflow text serves both; host differences are listed in [docs/host-support-matrix.md](docs/host-support-matrix.md).
+No. Either host is a target on its own. The same workflow text serves both; host differences are listed in the project's internal documentation.
 
 **Does it change files in my home directory?**
 RC1 keeps its user state in `~/.moai/`. While that folder holds the Go generation's files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps.

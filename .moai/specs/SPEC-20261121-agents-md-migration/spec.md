@@ -79,7 +79,7 @@ What counts as the person's text: everything in `AGENTS.md` outside MoAI's own m
 
 What was built: `src/agents_local_merge.rs` gained a public `Kind` (`Local`, `Guidance`) and `plan_for`, `apply_for` and `revert_for`; the earlier `plan`, `apply` and `revert` call them with `Local`. The guidance kind reads `AGENTS.md`, takes out MoAI's managed section and the block an earlier personal-file merge wrote, and moves the rest into `CLAUDE.md` between `moai:merged-agents` markers. A project with only MoAI's section, or that section plus the one `# title` line MoAI writes, has no text to move. A `CLAUDE.md` that imports `AGENTS.md` (the word `@AGENTS.md` or `@./AGENTS.md` outside a code fence and outside backticks) is `unchanged`. The receipt id starts `agents-md-migrate-`, and a receipt id of one kind is unknown to the other. No `moai` command carries the kind yet (see follow-ups).
 
-Evidence (commands run in the SPEC's own worktree, build folder `/Users/goos/.moai/build/moai-adk-c306`):
+Evidence (commands run in the SPEC's own worktree, build folder `~/.moai/build/moai-adk-c306`):
 - RED: `cargo test --offline --locked --test agents_migrate_cli` before any implementation failed to compile on the four missing names (`target/red2.log`).
 - GREEN: `--test agents_migrate_cli` 9 passed and `--test agents_local_merge_cli` 21 passed (`target/green1.log`); `--lib agents_local_merge::` 18 passed (`target/green2.log`).
 - Mutants (`target/mutants2.py`, `target/mut2.log`), all killed: a join that drops a blank line, a fence that never holds code, guidance receipts with the personal prefix, the import check skipped, the earlier personal block not taken out.

@@ -523,23 +523,10 @@ fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-fn assert_not_active(applied: &Value, folder: &Path) {
-    let guard = &applied["guard"];
-    assert_eq!(guard["record"], "not_active", "{applied}");
-    assert_eq!(
-        guard["hooks_path"].as_str(),
-        Some(folder.to_str().unwrap()),
-        "{applied}"
-    );
-    assert_eq!(guard["branch"], BRANCH, "{applied}");
-    let why = guard["why"].as_str().unwrap();
-    assert!(why.contains("core.hooksPath"), "{applied}");
-    assert_eq!(why.lines().count(), 1, "{applied}");
-}
-
-/// With `core.hooksPath` naming another folder git runs nothing from `.git/hooks`: the apply
-/// says `not_active` with the folder git reads, both when it writes the record and when the record
-/// is already there, and writes nothing into that folder.
+/// With `core.hooksPath` naming another folder git runs nothing from `.git/hooks`: the plan
+/// installs nothing and carries the reason `/moai project` step 9 prints with the folder git
+/// reads, and nothing lands in that folder or in the record
+/// (SPEC-20261204-git-hooks-common-folder REQ-2).
 #[test]
 fn a_hooks_path_elsewhere_answers_not_active_and_writes_nothing_there() {
     let fx = Fx::new(Some(BRANCH));
@@ -553,31 +540,42 @@ fn a_hooks_path_elsewhere_answers_not_active_and_writes_nothing_there() {
     );
     let before = files_of(&theirs);
 
-    let applied = fx.install();
-    assert_not_active(&applied, &theirs);
+    let plan = fx.plan();
     assert_eq!(
-        fs::read_to_string(fx.record()).unwrap(),
-        format!("refs/heads/{BRANCH}\n")
+        names(&plan["install"]),
+        Vec::<String>::new(),
+        "nothing installs while git reads hooks elsewhere: {plan}"
     );
-
-    fs::remove_file(fx.hooks().join("reference-transaction")).unwrap();
-    // The retire folder of an apply is named by the second of the clock.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    assert_not_active(&fx.install(), &theirs);
+    let named = PathBuf::from(plan["hooks_path"].as_str().expect("hooks path"));
+    assert_eq!(
+        fs::canonicalize(&named).unwrap(),
+        theirs,
+        "the answer names the folder git reads: {plan}"
+    );
+    let reason = plan["reason"].as_str().unwrap();
+    assert!(reason.contains("git runs hooks from"), "{plan}");
+    assert!(plan["confirm_token"].is_null(), "{plan}");
     assert_eq!(files_of(&theirs), before);
+    assert!(
+        !fx.record().exists(),
+        "the apply never runs, so no guard record is written"
+    );
 }
 
-/// A relative `core.hooksPath` is a folder of the worktree; the apply names it and does not make
-/// it.
+/// A relative `core.hooksPath` is a folder of the worktree; the plan names it absolute and does
+/// not make it.
 #[test]
 fn a_relative_hooks_path_answers_not_active_and_makes_no_folder() {
     let fx = Fx::new(Some(BRANCH));
     fx.git(&fx.repo, &["config", "core.hooksPath", ".husky"]);
     let folder = fs::canonicalize(&fx.repo).unwrap().join(".husky");
-    let applied = fx.install();
-    let named = applied["guard"]["hooks_path"].as_str().unwrap().to_owned();
-    assert_eq!(applied["guard"]["record"], "not_active", "{applied}");
-    assert!(Path::new(&named).ends_with("r/.husky"), "{named}");
+    let plan = fx.plan();
+    let named = plan["hooks_path"].as_str().unwrap_or("MISSING").to_owned();
+    assert!(
+        Path::new(&named).ends_with("r/.husky"),
+        "named {named} of the plan: {plan}"
+    );
+    assert!(plan["confirm_token"].is_null(), "{plan}");
     assert!(!folder.exists(), "the folder of the setting is not made");
 }
 
@@ -588,18 +586,10 @@ fn the_named_folder_is_absolute_when_the_project_is_the_dot() {
     fx.git(&fx.repo, &["config", "core.hooksPath", ".husky"]);
     let (code, plan) = fx.moai(&fx.repo, None, &["git-hooks-plan", "."]);
     assert_eq!(code, 0, "{plan}");
-    let token = plan["result"]["confirm_token"].as_str().expect("a token");
-    let (code, applied) = fx.moai(
-        &fx.repo,
-        None,
-        &["git-hooks-apply", ".", "--confirm-git-hooks", token],
-    );
-    assert_eq!(code, 0, "{applied}");
-    let guard = &applied["result"]["guard"];
-    assert_eq!(guard["record"], "not_active", "{applied}");
-    let named = Path::new(guard["hooks_path"].as_str().unwrap());
-    assert!(named.is_absolute(), "{applied}");
-    assert!(named.ends_with("r/.husky"), "{applied}");
+    let named = Path::new(plan["result"]["hooks_path"].as_str().unwrap());
+    assert!(named.is_absolute(), "{plan}");
+    assert!(named.ends_with("r/.husky"), "{plan}");
+    assert!(plan["result"]["confirm_token"].is_null(), "{plan}");
 }
 
 /// The setting of the user's global git configuration counts the same.
@@ -614,7 +604,18 @@ fn a_global_hooks_path_answers_not_active() {
         format!("[core]\n\thooksPath = {}\n", theirs.display()),
     )
     .unwrap();
-    assert_not_active(&fx.install(), &theirs);
+    let plan = fx.plan();
+    assert_eq!(
+        names(&plan["install"]),
+        Vec::<String>::new(),
+        "nothing installs while the user's global config moves the hooks: {plan}"
+    );
+    let named = PathBuf::from(plan["hooks_path"].as_str().expect("hooks path"));
+    assert_eq!(
+        fs::canonicalize(&named).unwrap(),
+        theirs,
+        "the answer names the folder git reads: {plan}"
+    );
     assert!(files_of(&theirs).is_empty());
 }
 
@@ -778,37 +779,6 @@ fn ac3_card_land_of_an_audited_head_moves_the_branch_under_the_installed_guard()
 }
 
 // ---- AC-7 -----------------------------------------------------------------------------------
-
-fn doc(name: &str) -> String {
-    fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations")
-            .join(name),
-    )
-    .unwrap()
-}
-
-/// AC-7: the three operations documents say what a person now sees and types.
-#[test]
-fn ac7_the_operations_documents_name_the_third_hook_the_record_the_line_and_the_codes() {
-    let plan = doc("git_hooks_plan.md");
-    let apply = doc("git_hooks_apply.md");
-    let card = doc("card.md");
-    for text in [&plan, &apply] {
-        assert!(text.contains("reference-transaction"));
-    }
-    assert!(plan.contains("is not guarded"), "the session-start line");
-    for word in [
-        "written",
-        "present",
-        "not_written",
-        "not_active",
-        "hooks_path",
-    ] {
-        assert!(apply.contains(word), "{word}");
-    }
-    assert!(apply.contains("moai/integration-branch"));
-    for code in ["no_verdict", "verdict_other_head", "verdict_fail"] {
-        assert!(card.contains(code), "{code}");
-    }
-}
+// The AC-7 test that read the three operations documents (git_hooks_plan.md,
+// git_hooks_apply.md, card.md) retired with SPEC-20261202-internal-docs-private: those
+// documents leave the public tree and a public-repo test may not open them (REQ-5, REQ-6).

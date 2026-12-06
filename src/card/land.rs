@@ -762,10 +762,12 @@ fn land_inner(
             RefMove::Moved => {
                 moved = true;
                 if let Some(plan) = &follow_plan {
-                    follow::apply(plan)
+                    let restored = follow::apply(plan)
                         .map_err(|why| refused(follow::stopped(&why, &branch, req.head)))?;
                     worktree_follow =
                         follow::answer(Some(&plan.tree), "followed", &plan.from, &plan.to, None);
+                    worktree_follow["untracked_kept"] = json!(plan.untracked.len());
+                    worktree_follow["untracked_restored"] = json!(restored);
                 }
             }
             RefMove::Lost(why) => {
@@ -792,10 +794,12 @@ fn land_inner(
         let rerun = follow::rerun(project, ledger.conn(), card_id, &full, &branch, req.head);
         match rerun.map_err(|why| refused(follow::stopped(&why, &branch, req.head)))? {
             follow::Rerun::Needed(plan) => {
-                follow::apply(&plan)
+                let restored = follow::apply(&plan)
                     .map_err(|why| refused(follow::stopped(&why, &branch, req.head)))?;
                 worktree_follow =
                     follow::answer(Some(&plan.tree), "finished", &plan.from, &plan.to, None);
+                worktree_follow["untracked_kept"] = json!(plan.untracked.len());
+                worktree_follow["untracked_restored"] = json!(restored);
             }
             follow::Rerun::Nothing(seen) => worktree_follow = seen,
         }

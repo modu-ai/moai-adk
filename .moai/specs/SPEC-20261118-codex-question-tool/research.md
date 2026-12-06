@@ -101,7 +101,7 @@ This is why a case-(2) question must not go on by best judgment when nothing com
 
 ## OMP
 
-Source kind: the installed package `@oh-my-pi/pi-coding-agent` 18.18.7 (`omp --version` printed `omp/18.18.7`, run 2026-11-18T06:14:21Z; the package ships its source but no markdown docs) and the upstream repository `https://github.com/can1357/oh-my-pi` (named by the installed `package.json`), whose `docs/` were read from the `main` branch, which may be newer than 18.18.7. A `url:` that starts with `/` is a file of the installed package, relative to `/Users/goos/.bun/install/global/node_modules/@oh-my-pi/pi-coding-agent`. No live `omp` session was run. The facts were read by a research agent (not this session) and the read times are the ones it measured with `date -u`.
+Source kind: the installed package `@oh-my-pi/pi-coding-agent` 18.18.7 (`omp --version` printed `omp/18.18.7`, run 2026-11-18T06:14:21Z; the package ships its source but no markdown docs) and the upstream repository `https://github.com/can1357/oh-my-pi` (named by the installed `package.json`), whose `docs/` were read from the `main` branch, which may be newer than 18.18.7. A `url:` that starts with `/` is a file of the installed package, relative to `~/.bun/install/global/node_modules/@oh-my-pi/pi-coding-agent`. No live `omp` session was run. The facts were read by a research agent (not this session) and the read times are the ones it measured with `date -u`.
 
 ### Tool name and parameters
 

@@ -41,6 +41,7 @@ pub mod inbox;
 pub mod input;
 pub mod land;
 pub mod landed;
+pub mod note_terms;
 pub mod offer;
 pub mod orchestrate;
 pub mod precheck;

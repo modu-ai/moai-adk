@@ -528,9 +528,9 @@ fn an_integration_ref_that_looks_like_a_git_option_is_a_ref_not_an_option() {
 #[test]
 fn a_criteria_token_that_starts_with_hangul_does_not_panic_the_word_scan() {
     let w = World::new();
-    let card = w.card_with(&["src/a.rs"], &["원장에서는 카드를 읽어요"]);
-    w.note(1, "decision", "DECISION: 그원장에서는 다르게 해요", None);
-    let word = w.note(1, "decision", "DECISION: 원장에서는 같은 말이에요", None);
+    let card = w.card_with(&["src/a.rs"], &["레저에서는 카드를 읽어요"]);
+    w.note(1, "decision", "DECISION: 그레저에서는 다르게 해요", None);
+    let word = w.note(1, "decision", "DECISION: 레저에서는 같은 말이에요", None);
     let v = ok(&w.card(&["precheck", &card, "--integration-ref", "main"]));
     let notes = v["decision_notes"].as_array().unwrap();
     assert_eq!(notes.len(), 1, "{v}");

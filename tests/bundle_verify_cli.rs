@@ -1246,7 +1246,7 @@ fn verify_writes_no_ref_and_no_ledger_row() {
 }
 
 #[test]
-fn the_help_and_the_ops_doc_name_what_verify_does() {
+fn the_help_names_what_verify_does() {
     let w = World::new();
     let out = w
         .home
@@ -1272,27 +1272,6 @@ fn the_help_and_the_ops_doc_name_what_verify_does() {
             text.contains(word),
             "the verify help lacks `{word}`: {text}"
         );
-    }
-    // The page is a frozen design record (SPEC-20261129-retire-moai-cli-name leaves
-    // docs/design-review as written), so it still spells the build command with the earlier name.
-    let doc = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/bundle.md"),
-    )
-    .expect("the operations page for bundle");
-    for word in [
-        "bundle verify",
-        "Runs commands.",
-        "run.json",
-        "not_run",
-        "unattributed",
-        "heavy-slot-acquire",
-        "cargo build --locked --offline --bin moai-cli",
-        "python3 -m unittest discover -s tests -p '*_test.py'",
-        "result_coverage",
-        "--self-audit",
-    ] {
-        assert!(doc.contains(word), "the operations page lacks `{word}`");
     }
 }
 

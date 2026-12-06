@@ -461,7 +461,7 @@ fn a_busy_ledger_a_missing_card_and_bad_input_use_the_existing_envelope() {
 }
 
 #[test]
-fn the_timeline_help_and_the_operations_table_say_it_reads_the_ledger_only() {
+fn the_timeline_help_says_it_reads_the_ledger_only() {
     let w = world();
     let help = w
         .home
@@ -472,15 +472,4 @@ fn the_timeline_help_and_the_operations_table_say_it_reads_the_ledger_only() {
     let head = String::from_utf8_lossy(&help.stdout).into_owned();
     let first = head.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     assert!(first.starts_with("Reads the ledger only."), "{first}");
-
-    let table = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/design-review/appendix/operations/card.md"),
-    )
-    .unwrap();
-    let row = table
-        .lines()
-        .find(|l| l.starts_with("| `card timeline"))
-        .expect("a row for card timeline in the operations table");
-    assert!(row.contains("읽기만"), "{row}");
 }

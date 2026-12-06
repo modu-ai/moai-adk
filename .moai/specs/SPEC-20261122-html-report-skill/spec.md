@@ -19,7 +19,7 @@ parent: SPEC-20261122-report-rules
 
 부모가 `SPEC-20261122-report-rules` 인 까닭: 그 SPEC 이 보고서의 기록(md)과 그 옆의 html, 한 번의 비공개 게시를 정했고, 이 스킬은 그 html 과 아티팩트를 그리는 쪽이에요.
 
-원본은 끝까지 읽었어요(2026-11-22, `/Users/goos/moai/moai-adk-go/.claude/skills/moai-domain-html-report`, 11개 파일, 165,402 바이트). 저장소의 `templates/bundle-packs/.claude/skills/moai-domain-html-report/` 는 원본과 같은 사본이고, 지금은 사용자가 고를 때만 까는 `creative` 묶음에 들어 있어요(`moai bundle add`). 리더 검토 보고서(`~/.moai/reports/moai-adk/html-report-skill-review-2026-11-22.md`, 91개 항목)도 끝까지 읽었어요. 리더가 설치본에서 고친 두 가지는 이 SPEC 이 패키지 쪽에 옮겨요. 하나는 아티팩트 글꼴 블록이 html 머리에 새는 문제(A6)이고, 다른 하나는 HTML 칸이 중괄호 두 개라서 태그가 글자로 보이는 문제(I1, P1, X1, R1)예요.
+원본은 끝까지 읽었어요(2026-11-22, `~/moai/moai-adk-go/.claude/skills/moai-domain-html-report`, 11개 파일, 165,402 바이트). 저장소의 `templates/bundle-packs/.claude/skills/moai-domain-html-report/` 는 원본과 같은 사본이고, 지금은 사용자가 고를 때만 까는 `creative` 묶음에 들어 있어요(`moai bundle add`). 리더 검토 보고서(`~/.moai/reports/moai-adk/html-report-skill-review-2026-11-22.md`, 91개 항목)도 끝까지 읽었어요. 리더가 설치본에서 고친 두 가지는 이 SPEC 이 패키지 쪽에 옮겨요. 하나는 아티팩트 글꼴 블록이 html 머리에 새는 문제(A6)이고, 다른 하나는 HTML 칸이 중괄호 두 개라서 태그가 글자로 보이는 문제(I1, P1, X1, R1)예요.
 
 지금 `moai update` 는 `moai` 스킬 하나만 복사해요(`src/update.rs` 의 `SKILL_DIR = "moai"`). 미리보기도 스킬 하나만 보여 줄 수 있어요. 그래서 설치는 코드 변경이고, 그 파일들은 다른 카드가 잡고 있어서 조각 B 로 나눠요.
 

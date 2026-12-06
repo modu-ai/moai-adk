@@ -830,6 +830,37 @@ pub fn default_dir() -> Result<PathBuf> {
     Ok(cache_dir()?.join("moai").join("heavy-slots"))
 }
 
+/// Whether the command builds a release profile (REQ-7/D-6 of
+/// SPEC-20261205-heavy-slot-guards): the `--release` and `-r` flags, or a `--profile release`
+/// / `--profile=release` in either spelling — a `dist` profile inherits release, so it is a
+/// release build too. Never called with an empty command.
+pub fn is_release_build(command: &[String]) -> bool {
+    let mut args = command[1..].iter();
+    while let Some(a) = args.next() {
+        if a == "--release" || a == "-r" || a == "--profile=release" || a == "--profile=dist" {
+            return true;
+        }
+        if a == "--profile" {
+            let value = args.next().map(|v| v.as_str()).unwrap_or("");
+            if value == "release" || value == "dist" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The `sccache` on this process's PATH, for the automatic build cache of the slots
+/// (SPEC-20261205-heavy-slot-guards REQ-7): the first `sccache` file on it, or `None` when the
+/// machine has none — the child then runs exactly as before, quietly.
+pub fn sccache_on_path() -> Option<std::ffi::OsString> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("sccache"))
+        .find(|p| p.is_file())
+        .map(|p| p.into_os_string())
+}
+
 /// The folder of the builds from before the name change, `<cache>/moai-cli/heavy-slots`, when
 /// `folder` is the default folder: only then does the earlier folder matter. It is read, never
 /// written, moved or made (SPEC-20261121-moai-name D-10, D-11).
@@ -1482,6 +1513,11 @@ mod sys {
         cpu_seen: Option<(u64, u64)>,
         /// The wait for CPU headroom this caller went through; `None` when it did not wait.
         cpu_wait: Option<CpuWaited>,
+        /// The seconds this caller spent in the queue before it took the slot; `None` when the
+        /// slot came inherited (SPEC-20261205-heavy-slot-guards REQ-1).
+        slot_wait: Option<u64>,
+        /// How the caller got the slot: `inherited`, `queued`, or `acquired` (REQ-1).
+        kind: &'static str,
     }
 
     /// A wait for CPU headroom that happened: the whole seconds spent held back (rounded up, at
@@ -1500,6 +1536,17 @@ mod sys {
         /// it did not wait.
         pub fn cpu_waited_secs(&self) -> Option<u64> {
             self.cpu_wait.as_ref().map(|w| w.secs)
+        }
+
+        /// The seconds this caller spent in the slot queue before it took the slot; `None` when
+        /// the slot came inherited (REQ-1).
+        pub fn slot_waited_secs(&self) -> Option<u64> {
+            self.slot_wait
+        }
+
+        /// How this caller got the slot: `inherited`, `queued`, or `acquired` (REQ-1).
+        pub fn kind(&self) -> &'static str {
+            self.kind
         }
 
         /// Whether the slot came from the process that started this one (REQ-5).
@@ -1556,6 +1603,10 @@ mod sys {
                 "pid": std::process::id(),
                 "started_unix": SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
                 "slot": self.slot,
+                // REQ-1 (SPEC-20261205-heavy-slot-guards): how long the caller queued and
+                // which way it got the slot, so the status and the flow measure read the wait.
+                "wait_secs": self.slot_wait.unwrap_or(0),
+                "kind": self.kind,
             });
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
@@ -1640,6 +1691,8 @@ mod sys {
             fd,
             cpu_seen: None,
             cpu_wait: None,
+            slot_wait: None,
+            kind: "inherited",
         })
     }
 
@@ -1753,6 +1806,8 @@ mod sys {
         if let Some(held) = inherited(folder) {
             return Ok(held);
         }
+        // The queue wait starts here: the inherited path above never queues (REQ-1).
+        let began = Instant::now();
         // The first CPU reading of the CPU rule; a limit of 0 switches the rule off and takes none.
         let mut gauge = (limits.min_cpu_free_pct > 0).then(CpuGauge::new);
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
@@ -1937,6 +1992,10 @@ mod sys {
             fd,
             cpu_seen: cpu_free.map(|f| (f, limits.min_cpu_free_pct)),
             cpu_wait,
+            // REQ-1: the seconds in the queue and how the caller got the slot — a wait of
+            // zero is an acquisition at once, a wait past it a queued start.
+            slot_wait: Some(began.elapsed().as_secs()),
+            kind: if waited { "queued" } else { "acquired" },
         };
         held.write_record(name, command);
         Ok(held)
@@ -1989,6 +2048,17 @@ mod sys {
         // An empty value is no value: cargo cannot read it, so it gets the cap too.
         if std::env::var_os("CARGO_BUILD_JOBS").is_none_or(|v| v.is_empty()) {
             cmd.env("CARGO_BUILD_JOBS", super::build_jobs_cap(max).to_string());
+        }
+        // SPEC-20261205-heavy-slot-guards REQ-7: the test and check builds a slot runs get the
+        // build cache automatically (the 2026-11-22 user decision). A release build is not
+        // that build — the `--release` and `-r` flags and a release or dist profile all name
+        // one (D-6) — a wrapper the caller set is kept as it is, and a machine whose PATH has
+        // no sccache runs exactly as before, quietly.
+        let wants_cache = command[0] == "cargo"
+            && !super::is_release_build(command)
+            && std::env::var_os("RUSTC_WRAPPER").is_none_or(|v| v.is_empty());
+        if let Some(found) = wants_cache.then(super::sccache_on_path).flatten() {
+            cmd.env("RUSTC_WRAPPER", found);
         }
         let unblock = set;
         // SAFETY: pthread_sigmask is async-signal-safe; nothing else runs between fork and exec.
@@ -2069,6 +2139,14 @@ mod sys {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
+        // REQ-1 (SPEC-20261205-heavy-slot-guards): the seconds the holder has held the slot,
+        // so a reader sees a stalled candidate before it parks for hours.
+        if let Some(started) = rec["started_unix"].as_u64() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            rec["held_secs"] = json!(now.saturating_sub(started));
+        }
         let alive = alive_of(&rec);
         rec["alive"] = json!(alive);
         if alive == Some(false) {
@@ -2501,10 +2579,9 @@ mod docs_tests {
                 "skills/moai/references/internal/build-slots.md",
                 include_str!("../skills/moai/references/internal/build-slots.md"),
             ),
-            (
-                "docs/rust-product-path.md",
-                include_str!("../docs/rust-product-path.md"),
-            ),
+            // The third text, `docs/rust-product-path.md`, went private with
+            // SPEC-20261202-internal-docs-private (REQ-6): its assertions are retired, not
+            // copied here. @cc:careful: do not re-add it — the AC-4 gate bans docs/ includes.
         ];
         for (name, text) in docs {
             assert!(text.contains("descendant"), "{name}: leftover descendant");

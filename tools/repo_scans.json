@@ -420,12 +420,6 @@
       ],
       "scope": [
         {
-          "prefix": "docs/",
-          "suffixes": [
-            ".md"
-          ]
-        },
-        {
           "prefix": ".moai-cli/reports/",
           "suffixes": [
             ".md"
@@ -443,28 +437,20 @@
     {
       "id": "operation-files",
       "tests": [
-        "tests/hot_file_ops_merge.rs::the_registry_holds_every_operation_file",
-        "src/main.rs::operations_doc_matches_code",
-        "src/main.rs::fragment_mutations_are_detected"
+        "tests/hot_file_ops_merge.rs::the_registry_holds_every_operation_file"
       ],
       "test_targets": [
         "hot_file_ops_merge"
       ],
-      "checks": [
-        "cargo test --offline --locked --bin moai -- operations_doc_matches_code fragment_mutations_are_detected"
-      ],
+      "checks": [],
       "rules": [
         "build.rs",
         "tests/hot_file_ops_merge.rs",
-        "src/main.rs",
-        "docs/design-review/appendix/interfaces.md"
+        "src/main.rs"
       ],
       "scope": [
         {
           "prefix": "src/ops/"
-        },
-        {
-          "prefix": "docs/design-review/appendix/operations/"
         }
       ],
       "rejects": "an op file without its docs fragment or registry entry, or a non-.md fragment"
@@ -727,28 +713,6 @@
       "rejects": "a workflow, check set script, candidate target list or protected path list that breaks its workflow rule, or a jq that cannot be started"
     },
     {
-      "id": "design-review-fixes",
-      "tests": [
-        "tests/space_applied_record_test.py (3)"
-      ],
-      "checks": [
-        "python3 -m unittest tests.space_applied_record_test"
-      ],
-      "rules": [
-        "tests/space_applied_record_test.py",
-        "docs/design-review/applied.md"
-      ],
-      "scope": [
-        {
-          "prefix": "docs/design-review/fixes/",
-          "suffixes": [
-            ".md"
-          ]
-        }
-      ],
-      "rejects": "a fix file set other than the applied.md table, a missing tip-recheck section"
-    },
-    {
       "id": "no-shipped-worktreeinclude",
       "tests": [
         "tests/worktree_include_guard.rs::no_shipped_or_embedded_file_is_a_worktreeinclude"
@@ -811,18 +775,6 @@
         "tests/claude_python_adapter_removed.rs"
       ],
       "scope": [
-        {
-          "prefix": "docs/",
-          "suffixes": [
-            ".md",
-            ".rs",
-            ".py",
-            ".yml",
-            ".yaml",
-            ".toml",
-            ".sh"
-          ]
-        },
         {
           "prefix": "skills/",
           "suffixes": [
@@ -1279,60 +1231,6 @@
           "prefix": "docs-site/"
         },
         {
-          "prefix": "docs/2383-statusline-switch-design.md"
-        },
-        {
-          "prefix": "docs/claude-md-rule-provenance.md"
-        },
-        {
-          "prefix": "docs/design-review"
-        },
-        {
-          "prefix": "docs/github-plan-proposal.md"
-        },
-        {
-          "prefix": "docs/home-layout-p09.md"
-        },
-        {
-          "prefix": "docs/hooks-generation.md"
-        },
-        {
-          "prefix": "docs/host-live-session-checklist.md"
-        },
-        {
-          "prefix": "docs/host-support-matrix.md"
-        },
-        {
-          "prefix": "docs/key-vault-design-2026-11-10.md"
-        },
-        {
-          "prefix": "docs/lane-loop-contract.md"
-        },
-        {
-          "prefix": "docs/later.md"
-        },
-        {
-          "prefix": "docs/local-rc1-kit.md"
-        },
-        {
-          "prefix": "docs/product-naming-inventory.md"
-        },
-        {
-          "prefix": "docs/release-notes/"
-        },
-        {
-          "prefix": "docs/rust-product-path.md"
-        },
-        {
-          "prefix": "docs/session-hub-research-2026-11-08.md"
-        },
-        {
-          "prefix": "docs/user-entry-draft.md"
-        },
-        {
-          "prefix": "docs/worktree-strategy-2026-11-10.md"
-        },
-        {
           "prefix": "install/"
         },
         {
@@ -1443,9 +1341,6 @@
         "tests/card/card_generated_scope.rs"
       ],
       "scope": [
-        {
-          "prefix": "docs/design-review/appendix/ledger_reservation.md"
-        },
         {
           "prefix": "src/ledger/reservation.rs"
         }
@@ -1592,9 +1487,6 @@
       ],
       "scope": [
         {
-          "prefix": "docs/rust-product-path.md"
-        },
-        {
           "prefix": "skills/moai/workflows/update.md"
         }
       ],
@@ -1740,25 +1632,6 @@
       "rejects": "a change to a file that tests/project_detect_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
     },
     {
-      "id": "include-str-release-suite",
-      "always": true,
-      "tests": [
-        "tests/card/release_suite.rs (all)"
-      ],
-      "checks": [
-        "cargo test --offline --locked --test card release_suite::"
-      ],
-      "rules": [
-        "tests/card/release_suite.rs"
-      ],
-      "scope": [
-        {
-          "prefix": "docs/release-attestation.md"
-        }
-      ],
-      "rejects": "a change to a file that tests/card/release_suite.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
-    },
-    {
       "id": "include-str-statusline-numbers-only",
       "always": true,
       "tests": [
@@ -1771,9 +1644,6 @@
         "tests/statusline_numbers_only.rs"
       ],
       "scope": [
-        {
-          "prefix": "docs/rust-product-path.md"
-        },
         {
           "prefix": "src/statusline/render.rs"
         },
@@ -1829,7 +1699,6 @@
         "launcher_retire_role_flags",
         "launcher_role_flags",
         "launcher_settings_receipt",
-        "leader_reclaim_guidance",
         "manifest_merge_driver_cli",
         "next_flow_skill_scan",
         "ops_table_gen_cli",
@@ -1841,12 +1710,10 @@
         "repo_small_mismatches",
         "report_rules_core",
         "retired_host_words",
-        "rule_history_guard",
         "sdd_guidance",
         "skill_references_scan",
         "skill_text_fixtures",
         "spec_approval_digest",
-        "troubleshooting_doc",
         "worktree_place_cli"
       ],
       "checks": [
@@ -1879,7 +1746,6 @@
         "tests/launcher_retire_role_flags.rs",
         "tests/launcher_role_flags.rs",
         "tests/launcher_settings_receipt.rs",
-        "tests/leader_reclaim_guidance.rs",
         "tests/manifest_merge_driver_cli.rs",
         "tests/next_flow_skill_scan.rs",
         "tests/ops_table_gen_cli.rs",
@@ -1891,90 +1757,16 @@
         "tests/repo_small_mismatches.rs",
         "tests/report_rules_core.rs",
         "tests/retired_host_words.rs",
-        "tests/rule_history_guard.rs",
         "tests/sdd_guidance.rs",
         "tests/skill_references_scan.rs",
         "tests/skill_text_fixtures.rs",
         "tests/spec_approval_digest.rs",
-        "tests/troubleshooting_doc.rs",
         "tests/worktree_place_cli.rs",
         "tests/repo_scans_table.rs"
       ],
       "scope": [
         {
           "prefix": "docs-site/src/content/docs/setup/keys-and-models.md"
-        },
-        {
-          "prefix": "docs/agent-model-effort-inheritance.md"
-        },
-        {
-          "prefix": "docs/agents-md-maintenance.md"
-        },
-        {
-          "prefix": "docs/claude-md-rule-provenance.md"
-        },
-        {
-          "prefix": "docs/decisions-2026-11-08.md"
-        },
-        {
-          "prefix": "docs/design-review/appendix/interfaces.md"
-        },
-        {
-          "prefix": "docs/design-review/appendix/operations"
-        },
-        {
-          "prefix": "docs/design-review/appendix/state-vocabulary-crosswalk.md"
-        },
-        {
-          "prefix": "docs/design-review/autonomy-modes-spec.md"
-        },
-        {
-          "prefix": "docs/e2e-matrix.md"
-        },
-        {
-          "prefix": "docs/host-live-session-checklist.md"
-        },
-        {
-          "prefix": "docs/host-support-matrix.md"
-        },
-        {
-          "prefix": "docs/lane-loop-contract.md"
-        },
-        {
-          "prefix": "docs/lane-rules.md"
-        },
-        {
-          "prefix": "docs/later.md"
-        },
-        {
-          "prefix": "docs/leader-rules.md"
-        },
-        {
-          "prefix": "docs/llms.txt"
-        },
-        {
-          "prefix": "docs/product-naming-inventory.md"
-        },
-        {
-          "prefix": "docs/protocol-v1.md"
-        },
-        {
-          "prefix": "docs/rule-history.md"
-        },
-        {
-          "prefix": "docs/rust-product-path.md"
-        },
-        {
-          "prefix": "docs/support-matrix.md"
-        },
-        {
-          "prefix": "docs/troubleshooting.md"
-        },
-        {
-          "prefix": "docs/user-entry-draft.md"
-        },
-        {
-          "prefix": "docs/zcode-support.md"
         }
       ],
       "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
@@ -2460,7 +2252,6 @@
         "revert_twice_cli",
         "review_check_cli",
         "review_checklist_cli",
-        "rule_history_guard",
         "run_sync_text",
         "sdd_guidance",
         "self_audit_cli",
@@ -2587,7 +2378,6 @@
         "tests/revert_twice_cli.rs",
         "tests/review_check_cli.rs",
         "tests/review_checklist_cli.rs",
-        "tests/rule_history_guard.rs",
         "tests/sdd_guidance.rs",
         "tests/self_audit_cli.rs",
         "tests/skill_entry_order.rs",
@@ -3122,18 +2912,6 @@
           "prefix": "build.rs"
         },
         {
-          "prefix": "docs/e2e-matrix.md"
-        },
-        {
-          "prefix": "docs/lane-loop-contract.md"
-        },
-        {
-          "prefix": "docs/message-test-isolation.md"
-        },
-        {
-          "prefix": "docs/protocol-v1.md"
-        },
-        {
           "prefix": "skills/moai/SKILL.md"
         },
         {
@@ -3297,20 +3075,16 @@
       "id": "table-step-matches-the-two-repository-tests",
       "tests": [
         "src/check_affected.rs::tests::the_repository_tests_pass_the_table_step_as_added_files",
-        "src/check_affected.rs::tests::the_guidance_says_where_a_new_test_file_registers",
         "src/check_affected.rs::tests::the_repository_tests_pass_the_scan_step_as_added_files"
       ],
       "checks": [
         "cargo test --offline --locked --lib the_repository_tests_pass_the_table_step_as_added_files",
-        "cargo test --offline --locked --lib the_guidance_says_where_a_new_test_file_registers",
         "cargo test --offline --locked --lib the_repository_tests_pass_the_scan_step_as_added_files"
       ],
       "rules": [
         "src/check_affected.rs",
         "tests/areas.toml",
         "tests/fixtures/state_folder_literals/allow.tsv",
-        "docs/lane-rules.md",
-        "docs/design-review/appendix/operations/check.md",
         "tests/repo_scans_table.rs",
         "tools/repo_scans.json"
       ],
@@ -3325,12 +3099,6 @@
         },
         {
           "prefix": "tools/repo_scans.json"
-        },
-        {
-          "prefix": "docs/lane-rules.md"
-        },
-        {
-          "prefix": "docs/design-review/appendix/operations/check.md"
         }
       ],
       "rejects": "a change to a tests/*.rs file, to tests/areas.toml, to the state-folder allow list or to the two guidance pages, or to the scan list, that the check-affected table step, which reads them at run time, did not re-run on the merge tree (SPEC-20261124-new-test-file-precheck, SPEC-20261124-repo-scans-precheck)"
@@ -3677,15 +3445,6 @@
         },
         {
           "prefix": "agents/"
-        },
-        {
-          "prefix": "docs/lane-rules.md"
-        },
-        {
-          "prefix": "docs/leader-rules.md"
-        },
-        {
-          "prefix": "docs/design-review/appendix/operations/"
         }
       ],
       "rejects": "a cd or git -C in an audit text under skills/, agents/ or docs/ that the baseline of tests/audit_reads_by_object_id.rs does not cover"
@@ -3731,39 +3490,6 @@
           "prefix": "SECURITY.md"
         },
         {
-          "prefix": "docs/ci-rc-ci-spec.md"
-        },
-        {
-          "prefix": "docs/claude-owned-update.md"
-        },
-        {
-          "prefix": "docs/e2e-matrix.md"
-        },
-        {
-          "prefix": "docs/hooks-generation.md"
-        },
-        {
-          "prefix": "docs/local-rc1-kit.md"
-        },
-        {
-          "prefix": "docs/release-attestation.md"
-        },
-        {
-          "prefix": "docs/release-checklist.md"
-        },
-        {
-          "prefix": "docs/release-notes/2026.11.0-rc.1.md"
-        },
-        {
-          "prefix": "docs/rust-product-path.md"
-        },
-        {
-          "prefix": "docs/support-matrix.md"
-        },
-        {
-          "prefix": "docs/user-entry-draft.md"
-        },
-        {
           "prefix": "Cargo.toml"
         },
         {
@@ -3795,6 +3521,31 @@
         }
       ],
       "rejects": "a shipped text, README, help text or help golden that names `moai-cli` as a command to run, or a living guide that writes a `moai-cli` command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3), a Cargo manifest that declares more than the one package and binary `moai`, or a build tool that builds or runs the earlier name (AC-4, AC-8)"
+    },
+    {
+      "id": "reads-gitignore-docs-anchor",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "gitignore_docs_anchor",
+        "repo_scans_table"
+      ],
+      "rules": [
+        ".gitignore",
+        "tests/gitignore_docs_anchor.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": "docs-site/"
+        }
+      ],
+      "rejects": "a .gitignore edit that moves the root docs rule without the fixture test re-running on the merge tree"
     }
   ]
 }

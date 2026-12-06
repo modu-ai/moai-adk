@@ -215,6 +215,11 @@ struct Manifest {
     /// so such a manifest keeps its bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation_request: Option<Value>,
+    /// The user chose keep-project-files for the held generation step (C-801, user decision
+    /// note 12989): the project agent and skill files stay as they are, the record follows the
+    /// running build, and no build asks again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_files_kept: Option<bool>,
     activation_status: String,
 }
 
@@ -1880,7 +1885,7 @@ fn carried(
 
 /// The build an apply records in `generator_version` (SPEC-20261201-harness-behind-notice):
 /// the running build, unless the manifest already records a newer one.
-fn recorded_build(previous: Option<String>) -> String {
+pub(crate) fn recorded_build(previous: Option<String>) -> String {
     previous
         .filter(|p| crate::headver::is_newer(p, crate::BUILD_VERSION))
         .unwrap_or_else(|| crate::BUILD_VERSION.into())
@@ -1910,6 +1915,11 @@ pub fn project_apply_is_older(state_dir: &Path) -> bool {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|m| {
+            if m["project_files_kept"] == serde_json::json!(true) {
+                // The user kept the project files (note 12989): the record follows the running
+                // build and the mark waits for a managed file that really changes.
+                return Some(false);
+            }
             let recorded = m["generator_version"].as_str()?;
             Some(crate::headver::is_newer(crate::BUILD_VERSION, recorded))
         })
@@ -1986,6 +1996,7 @@ fn compose_manifest(
         owned_files: owned,
         created_once: created,
         generation_request,
+        project_files_kept: None,
         activation_status: "pending-validation".into(),
     }
 }
@@ -3051,6 +3062,51 @@ mod tests {
         assert!(median <= std::time::Duration::from_millis(5), "{median:?}");
     }
 
+    /// SPEC-20261201-harness-behind-notice: the `generator_version` record behind
+    /// [`project_apply_is_older`] compares through [`crate::headver::compare`], so a
+    /// record of the earlier scheme (`2026.11.0-rc.1`) is older than this HeadVer
+    /// build, while the running build itself, a newer HeadVer record and a missing
+    /// manifest are all not older.
+    #[test]
+    fn project_apply_is_older_reads_the_earlier_scheme_record_as_older() {
+        let state = tempfile::TempDir::new().unwrap();
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let manifest = |version: &str| {
+            let bytes = serde_json::to_vec_pretty(&json!({"generator_version": version})).unwrap();
+            fs::write(state.path().join("manifests/generation.json"), &bytes).unwrap();
+        };
+        manifest("2026.11.0-rc.1");
+        assert!(project_apply_is_older(state.path()));
+        manifest(crate::BUILD_VERSION);
+        assert!(!project_apply_is_older(state.path()));
+        manifest("9999.2653.1");
+        assert!(!project_apply_is_older(state.path()));
+        fs::remove_file(state.path().join("manifests/generation.json")).unwrap();
+        assert!(!project_apply_is_older(state.path()));
+    }
+
+    /// The kept marker (note 12989) ends the mark: a manifest that records the keep choice
+    /// never reads as older, whatever its recorded build — the record follows the running
+    /// build and the mark waits for a managed file that really changes.
+    #[test]
+    fn project_apply_is_older_ignores_a_kept_manifest() {
+        let state = tempfile::TempDir::new().unwrap();
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let manifest = |kept: bool, version: &str| {
+            let bytes = serde_json::to_vec_pretty(&json!({
+                "generator_version": version, "project_files_kept": kept,
+            }))
+            .unwrap();
+            fs::write(state.path().join("manifests/generation.json"), &bytes).unwrap();
+        };
+        manifest(true, "2026.11.0-rc.1");
+        assert!(!project_apply_is_older(state.path()));
+        manifest(true, crate::BUILD_VERSION);
+        assert!(!project_apply_is_older(state.path()));
+        manifest(false, "2026.11.0-rc.1");
+        assert!(project_apply_is_older(state.path()));
+    }
+
     /// C-69: the managed section names the versioning scheme when the profile records one,
     /// in the section's language; a profile without the key renders byte for byte as before,
     /// and a custom text cannot open or close a managed block.
@@ -3548,6 +3604,7 @@ mod tests {
             canonical_sha256: None,
             projections: Vec::new(),
             generation_request: None,
+            project_files_kept: None,
             owned_files: owned
                 .iter()
                 .map(|(path, section)| OwnedFile {

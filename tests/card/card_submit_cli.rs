@@ -613,3 +613,78 @@ fn warnings_text(got: &Value) -> String {
         })
         .unwrap_or_default()
 }
+
+/// C-802: criterion evidence recorded before the word list existed — a banned coinage in the
+/// stored text — must not make submit refuse. The READY note copies the stored evidence and the
+/// note screen checks the whole body, so submit rewrites the copied text with the word list's
+/// replacement and says so in one line, while the stored evidence stays as it was.
+#[test]
+fn submit_rewrites_a_stored_coinage_evidence_into_the_ready_note() {
+    let w = World::new();
+    let (card, g) = w.taken("src/", &["first"]);
+    w.met(&card, g, 1, "the fixture test");
+    // The stored state of a card recorded before the word list existed: `card criterion`
+    // refuses the coinage now, so the fixture plants it straight into the ledger. The name
+    // `C-<n>` carries the card id itself.
+    let card_id: i64 = card.trim_start_matches("C-").parse().unwrap();
+    let l = ledger::open_write(w.home.path(), "demo").unwrap();
+    l.conn()
+        .execute(
+            "UPDATE card_ac SET evidence_ref = ?1 WHERE card_id = ?2 AND seq = 1",
+            rusqlite::params!["the fixture 영수증 says PASS", card_id],
+        )
+        .unwrap();
+    w.plant("PASS");
+
+    let got = result(&w.submit(&card, g, &[], None));
+    assert_eq!(got["state"], json!("review"), "{got}");
+    let shown = w.shown(&card);
+    let ready = shown["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| {
+            n["body"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("LANE-READY-INTEGRATION")
+        })
+        .expect("the READY note")["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The copied evidence is rewritten with the word to write instead, never the coinage.
+    assert!(ready.contains("체크 결과"), "{ready}");
+    assert!(!ready.contains("영수증"), "{ready}");
+    // The note says that stored text was rewritten, and how many strings it touched.
+    assert!(ready.contains("stored-terms: 1"), "{ready}");
+    // The stored evidence itself stays as it was: only the copied text is rewritten.
+    assert_eq!(
+        shown["criteria"][0]["evidence_ref"],
+        json!("the fixture 영수증 says PASS"),
+        "{shown}"
+    );
+}
+
+/// C-802 criterion 2: the screen does not loosen — a criterion evidence typed now with a banned
+/// coinage is still refused and nothing is written.
+#[test]
+fn a_coinage_typed_now_is_still_refused() {
+    let w = World::new();
+    let (card, g) = w.taken("src/", &["first"]);
+    let before = w.dump();
+    let out = w.card(
+        Some(S_A),
+        &[
+            "criterion",
+            &card,
+            "1",
+            "--generation",
+            &g.to_string(),
+            "--met",
+            "--evidence",
+            "영수증으로 확인",
+        ],
+    );
+    w.refuse(&out, &["체크 결과"], &before);
+}

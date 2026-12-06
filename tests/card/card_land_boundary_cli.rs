@@ -133,7 +133,9 @@ const REMOTE_COPY_KEYS: &str = "remote_copy remote_copy.at remote_copy.branch re
 
 const LAND_KEYS: &str = "action audited_head branch by card_id cleanup cleanup.applied \
     cleanup.error cleanup.integration_ref cleanup.not_a_worktree cleanup.plan_digest \
-    cleanup.queue cleanup.queue.gone cleanup.queue.still_there cleanup.trigger cleanup.worktrees \
+    cleanup.queue cleanup.queue.gone cleanup.queue.still_there cleanup.sweep \
+    cleanup.sweep.error cleanup.sweep.trim_bytes cleanup.sweep.trim_files \
+    cleanup.sweep.worktrees cleanup.trigger cleanup.worktrees \
     cleanup_outbox cleanup_outbox.error cleanup_outbox.requests cleanup_outbox.requests[0].attempt \
     cleanup_outbox.requests[0].branches cleanup_outbox.requests[0].card_id \
     cleanup_outbox.requests[0].cleanup cleanup_outbox.requests[0].cleanup.applied \
@@ -142,6 +144,10 @@ const LAND_KEYS: &str = "action audited_head branch by card_id cleanup cleanup.a
     cleanup_outbox.requests[0].cleanup.plan_digest cleanup_outbox.requests[0].cleanup.queue \
     cleanup_outbox.requests[0].cleanup.queue.gone \
     cleanup_outbox.requests[0].cleanup.queue.still_there \
+    cleanup_outbox.requests[0].cleanup.sweep cleanup_outbox.requests[0].cleanup.sweep.error \
+    cleanup_outbox.requests[0].cleanup.sweep.trim_bytes \
+    cleanup_outbox.requests[0].cleanup.sweep.trim_files \
+    cleanup_outbox.requests[0].cleanup.sweep.worktrees \
     cleanup_outbox.requests[0].cleanup.trigger cleanup_outbox.requests[0].cleanup.worktrees \
     cleanup_outbox.requests[0].queue cleanup_outbox.requests[0].request \
     cleanup_outbox.requests[0].status cleanup_outbox.requests[0].worktrees \
@@ -931,7 +937,7 @@ fn card_land_boundary_batch_drop_reasons_keep_their_text() {
         json!([
             {
                 "card": b.cards[0].0, "head": b.cards[0].1,
-                "reason": "no_spec: the card names no SPEC, so its join commit cannot name one",
+                "reason": "no_spec: the head changes tier 2 floor paths (src/gate_fixture.rs): a SPEC approval is needed for its join",
             },
             {
                 "card": b.cards[3].0, "head": b.cards[3].1,

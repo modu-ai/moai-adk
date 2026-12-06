@@ -115,13 +115,13 @@ fn identifiers_stay_as_they_were() {
             .any(|s| s["step"] == "generation"),
         "{install}"
     );
-    // The source still names the step by its id everywhere it builds the step: the two `Step`
-    // values and the two waiting forms. A third form would be a new place to read, so the count
-    // is exact.
+    // The source still names the step by its id everywhere it builds the step: the three `Step`
+    // values (the kept branch of C-801 added one) and the two waiting forms. A new form would
+    // be a new place to read, so the count is exact.
     let source = repo_file("src/project_update.rs");
     assert_eq!(
         source.matches("name: \"generation\"").count(),
-        2,
+        3,
         "the `Step` values built for the generation step"
     );
     for form in [
