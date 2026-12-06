@@ -231,7 +231,7 @@ tests/status_line_cli.rs	7	3
 tests/statusline_cards.rs	3	0
 tests/statusline_counts_refresh.rs	3	2
 tests/statusline_flow.rs	2	3
-tests/statusline_git_env.rs	0	3
+tests/statusline_git_env.rs	1	5
 tests/statusline_golden.rs	0	6
 tests/statusline_home_state.rs	0	8
 tests/statusline_tag_order.rs	0	1
