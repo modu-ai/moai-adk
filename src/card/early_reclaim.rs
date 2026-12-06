@@ -174,7 +174,19 @@ fn launcher_proofs(
     cur: &reservation::Reservation,
     now: i64,
 ) -> Result<String, String> {
-    let (live, why) = crate::lane_registry::liveness_of_session(project, &cur.holder);
+    holder_launcher_proof(project, &cur.holder, now)
+}
+
+/// The launcher proofs about the session `holder` alone: the same three facts [`launcher_proofs`]
+/// reads, for a caller that has no reservation in hand. The work limit leaves a card out of its
+/// count only on this proof (SPEC-20261206-dead-session-blockers REQ-1, REQ-2): `Err` names the
+/// first missing part, and every part that is missing, unknown or unreadable is an `Err`.
+pub(super) fn holder_launcher_proof(
+    project: &Path,
+    holder: &str,
+    now: i64,
+) -> Result<String, String> {
+    let (live, why) = crate::lane_registry::liveness_of_session(project, holder);
     let name = why["name"].as_str().unwrap_or("").to_string();
     match live {
         crate::lane_registry::Liveness::LauncherExited => {}
@@ -193,10 +205,9 @@ fn launcher_proofs(
     // launcher, and is not gone for that. The launcher counts only when its lock file exists
     // (and nobody holds it, the answer above) and the registry lease of the session has ended
     // (SPEC-20261120-reclaim-dead-holder REQ-1; audit of the early reclaim, B1).
-    let trace =
-        crate::lane_registry::launcher_trace_of_session(project, &cur.holder).map_err(|e| {
-            format!("the holder session's launcher record cannot be read, never a proof: {e}")
-        })?;
+    let trace = crate::lane_registry::launcher_trace_of_session(project, holder).map_err(|e| {
+        format!("the holder session's launcher record cannot be read, never a proof: {e}")
+    })?;
     if !trace.live_file {
         return Err(format!(
             "the holder session {name} has no launcher lock file (.live), so nothing shows that a \

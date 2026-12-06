@@ -3,7 +3,11 @@
 //! most `wip_limit` (profile key `work_flow.wip_limit`, default [`DEFAULT_PER_LANE`]) times the
 //! live registered lanes. Only a card whose reservation of the current generation has a lease that
 //! has not ended is counted (SPEC-20261125-wip-limit-live-leases, user decision 2026-11-25); the
-//! others are listed apart in a refusal and in `card next`. A `review` card with a live lease
+//! others are listed apart in a refusal and in `card next`. A card whose live lease belongs to a
+//! session proven gone (the launcher exited, its `.live` file exists and is free, its registry
+//! lease ended) is not counted either and is listed apart as `holder ended`; a proof with any part
+//! missing, unknown or unreadable counts the card as before
+//! (SPEC-20261206-dead-session-blockers REQ-1, REQ-2). A `review` card with a live lease
 //! whose current head is passed only waits for its landing, so it is listed apart too. At the
 //! limit a session helps with a check or a landing instead of
 //! taking a card, so `card take` and `card add` refuse and `card next` names the cards that wait
@@ -148,6 +152,9 @@ pub enum Lease {
     Live,
     /// A reservation whose lease ended at this time (Unix seconds).
     Ended(i64),
+    /// Held with a lease that has not ended, by a session whose launcher is proven gone
+    /// (SPEC-20261206-dead-session-blockers REQ-1).
+    HolderEnded,
     /// No reservation of the current generation, or one that was released or reclaimed.
     NoReservation,
 }
@@ -158,6 +165,7 @@ impl Lease {
         match self {
             Lease::Live => "live lease",
             Lease::Ended(_) => "lease ended",
+            Lease::HolderEnded => "holder ended",
             Lease::NoReservation => "no reservation",
         }
     }
@@ -297,11 +305,15 @@ fn passed_head(conn: &Connection, card_id: i64) -> Result<Option<String>, String
 
 /// Every `active` and `review` card, oldest first, with the state of its current reservation read
 /// against the ledger's own clock (the clock the other lease checks use) and, for a `review` card
-/// with a live lease, its passed head.
-pub fn in_work(conn: &Connection) -> Result<Vec<InWork>, String> {
+/// with a live lease, its passed head. A card with a live lease whose holder session is proven
+/// gone ([`super::early_reclaim::holder_launcher_proof`]: the launcher exited, its `.live` file
+/// exists and is free, its registry lease ended) reads as [`Lease::HolderEnded`]; any part of that
+/// proof that is missing, unknown or unreadable leaves the lease live (REQ-1, REQ-2). The proof is
+/// read once for each holder.
+pub fn in_work(project: &Path, conn: &Connection) -> Result<Vec<InWork>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT c.card_id, c.state, c.title, r.status, r.lease_until, unixepoch() \
+            "SELECT c.card_id, c.state, c.title, r.status, r.lease_until, unixepoch(), r.holder \
              FROM card c \
              LEFT JOIN reservation r ON r.card_id = c.card_id AND r.generation = c.generation \
              WHERE c.state IN ('active', 'review') ORDER BY c.card_id",
@@ -319,16 +331,35 @@ pub fn in_work(conn: &Connection) -> Result<Vec<InWork>, String> {
                 }
                 _ => Lease::NoReservation,
             };
-            Ok(InWork {
-                card_id: r.get(0)?,
-                state: r.get(1)?,
-                title: r.get(2)?,
-                lease,
-                passed_head: None,
-            })
+            let holder: Option<String> = r.get(6)?;
+            Ok((
+                InWork {
+                    card_id: r.get(0)?,
+                    state: r.get(1)?,
+                    title: r.get(2)?,
+                    lease,
+                    passed_head: None,
+                },
+                holder,
+                now,
+            ))
         })
         .map_err(|e| e.to_string())?;
-    let mut cards: Vec<InWork> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let found: Vec<(InWork, Option<String>, i64)> =
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let mut gone: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+    let mut cards: Vec<InWork> = Vec::with_capacity(found.len());
+    for (mut card, holder, now) in found {
+        if let (Lease::Live, Some(holder)) = (card.lease, holder.as_deref()) {
+            let ended = *gone.entry(holder.to_string()).or_insert_with(|| {
+                super::early_reclaim::holder_launcher_proof(project, holder, now).is_ok()
+            });
+            if ended {
+                card.lease = Lease::HolderEnded;
+            }
+        }
+        cards.push(card);
+    }
     for card in &mut cards {
         if card.state == "review" && card.lease == Lease::Live {
             card.passed_head = passed_head(conn, card.card_id)?;
@@ -399,7 +430,7 @@ pub fn read(project: &Path, conn: &Connection) -> Result<Reading, String> {
     let per_lane = per_lane(project);
     let found = live_lanes(project);
     let lanes = found.live;
-    let (cards, not_counted): (Vec<InWork>, Vec<InWork>) = in_work(conn)?
+    let (cards, not_counted): (Vec<InWork>, Vec<InWork>) = in_work(project, conn)?
         .into_iter()
         .partition(|c| c.lease == Lease::Live && c.passed_head.is_none());
     Ok(Reading {
