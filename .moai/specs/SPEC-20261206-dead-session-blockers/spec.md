@@ -4,7 +4,7 @@ title: "끝난 세션과 낡은 기록이 모두를 막지 않게: 작업 한도
 status: approved
 revision: 1
 created: 2026-12-06
-approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13154(AskUserQuestion, 14:29 KST, 결정 기록 14:29 KST 줄): 추천대로 승인, D-1~D-5 모두 추천안, SPEC은 나누지 않음. 작성 레인이 digest를 다시 읽어 같은지 확인하고 옮겨 적음", digest: "sha256:f64b609ec543c92e9307cc377d3fdf47192199f84d0fae273a53dd5aad98fef8"}
+approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13154(AskUserQuestion, 14:29 KST, 결정 기록 14:29 KST 줄): 추천대로 승인, D-1~D-5 모두 추천안, SPEC은 나누지 않음. D-6 은 노트 13202와 digest 를 대조한 노트 13204(17:52 KST 결정, 결정 기록 17:52 KST 줄)로 사용자가 A 를 골랐어요. 작성 레인이 노트, 결정 기록, moai spec show 의 digest 를 다시 읽어 같은지 확인하고 옮겨 적음", digest: "sha256:9a6af1c39a35b56b8dda13f5a0a1098a92280fce0637e49d0e21599720b53284"}
 ---
 
 # 끝난 세션과 낡은 기록이 모두를 막지 않게: 작업 한도, 리뷰어 지정, 임대, tip 빨간불 진단, 손이 필요한 것과 상태줄
@@ -20,6 +20,7 @@ approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13154(A
 - 작업 한도는 보유 세션이 끝난 것이 증명된 예약을 세지 않아요. 증명이 안 되면 지금처럼 세요.
 - `card verdict` 가 지정된 리뷰어 때문에 거절되면, 그 세션이 끝났는지와 리더가 실행할 `card assign` 한 줄이 같이 나와요.
 - `card submit` 은 체크를 시작할 때 자기 예약을 한 번 갱신해요.
+- `card submit --keep-open <기준 번호>` 로 일부 기준을 열어 둔 슬라이스 카드도 손 단계 없이 제출하고 `review` 로 가요.
 - 체크가 FAIL 이면 "이 N개는 base 에서도 실패" 가 따로 나와요. 제출 게이트는 그대로예요.
 - 범위 밖 거절에는 정확한 `card scope` 명령과 직접 넓혀도 되는 조건이 나와요.
 - `moai card stats` (읽기 전용 JSON) 는 열린 카드 수, 랜딩 대기, 끝난 세션의 예약, 죽은 리뷰어 지정, 답 없는 결정 요청, 오래 머문 카드마다 처리 제안 하나를 보여 줘요. 상태줄과 `card list` 는 같은 열린 카드 정의를 써요.
@@ -33,7 +34,7 @@ approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13154(A
 ## Non-goals
 
 - 리뷰어 지정을 자동으로 바꾸는 것(리더만 지정해요, 사용자 결정 없음)
-- READY 게이트와 랜딩 게이트를 느슨하게 하는 것
+- READY 게이트와 랜딩 게이트를 느슨하게 하는 것: 랜딩이 살아 있는 예약을 넘어가게 하는 것, 손으로 쓴 READY 노트가 카드 상태를 바꾸게 하는 것(D-6 의 B)도 하지 않아요
 - 원장 스키마의 state 값 변경, `card review` 의 24시간 임대 변경
 - base 에서 실패하는 테스트를 레인이 직접 돌려 보는 것(D-4 의 다른 선택)
 - 닫힌 카드를 지우거나 상태를 바꾸는 것
@@ -63,6 +64,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-17: When the status line renders, it shall show the number of cards that need a hand and the first of them, read through the same function as `card stats`. · failure: none — a read that fails leaves the item out as the line does today
 - REQ-18: The status line card read shall stay within the render budget the line has today and add no statement to the pinned count of its read.
 - REQ-19: When the leader round starts, the leader workflow shall tell the leader to run `card stats` and show its proposals to the user in one message. · failure: none — the text is a workflow instruction
+- REQ-20: When `card submit` is given `--keep-open` with the numbers of open criteria, the command shall accept those criteria as open and run every other step exactly as it does today.
+- REQ-21 (REQ-20): IF a listed number names no criterion or a criterion that is not open, or an open criterion is left out of the list, THEN `card submit` shall stop before any check, name that criterion and leave the ledger unchanged.
+- REQ-22: While `--keep-open` is absent, `card submit` shall refuse an open criterion exactly as it does today.
+- REQ-23: When `card submit --keep-open` passes every step, the card shall be in `review` with the kept criteria still `open`, as after a submit without it. · failure: none — a failing step leaves the ledger as it was, as today
+- REQ-24: When `card submit --keep-open` writes the READY note, the note shall list each kept criterion as `open (kept)`. · failure: none — a note that cannot be written leaves the ledger as it was, as today
+- REQ-25: While `--keep-open` is given, the READY note shall carry exactly one `leftovers:` line.
 
 ## Acceptance
 
@@ -75,6 +82,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-7 (REQ-14, REQ-15, REQ-16): `card stats` on a fixture ledger prints every field, names an unreadable part in `unread`, and prints one proposal per card past its limit · verify: `cargo nextest run --locked --offline --test card stats_`
 - AC-8 (REQ-17, REQ-18): the status line shows the needs-a-hand count and its first item from a fixture ledger; the card read adds no statement; the render time before and after is quoted in the READY note · verify: `cargo nextest run --locked --offline --test statusline_flow needs_a_hand_`
 - AC-9 (REQ-19): the leader workflow names `card stats` and the one-message proposals, and stays within its byte budget · verify: `cargo nextest run --locked --offline --test leader_route end_workflow_`
+- AC-10 (REQ-20, REQ-21, REQ-22, REQ-23, REQ-24, REQ-25): `card submit --keep-open 2,3` on a card with criteria 2 and 3 open hands in and moves the card to `review` with both still open and listed `open (kept)`; an unknown, a non-open or a missing number stops before any check with the ledger unchanged; without the option an open criterion is refused as before · verify: `cargo nextest run --locked --offline --test card submit_keep_open_`
 
 ## Scope
 
@@ -121,7 +129,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 이 SPEC 은 다음 SPEC 의 문장을 바꿔요: `SPEC-20261125-wip-limit-live-leases` REQ-1 (끝난 세션의 예약은 증명되면 세지 않아요), `SPEC-20261124-card-flow-icons` REQ-4 (닫힌 카드를 멈춘 일로 세지 않아요, D-2 선택에 따라), `SPEC-20261124-statusline-counts-truth` REQ-8 (닫힌 카드 읽기를 한 정의로 모아요).
 
-순서: 파일이 겹치는 카드가 먼저 랜딩된 tip 에서 시작해요.
+순서: 파일이 겹치는 카드가 먼저 랜딩된 tip 에서 시작해요. 사용자가 D-6 으로 고른 `card submit --keep-open`(REQ-20~25)은 레인의 손 왕복을 바로 없애는 일이라 승인된 슬라이스 중 가장 먼저 해요(`src/card/submit.rs`, `src/card/command.rs`, 한 줄씩 `card line-lease` 로 `src/ops/card.rs`, 도움말과 도움말 fixture).
 1. 시작 조건: 이어받기 카드(`SPEC-20261206-lane-restart-takeover`)가 랜딩되어 `early_reclaim` 의 증명 함수와 `lane_registry` 가 바뀐 뒤, 그리고 상태줄을 건드리는 카드(`src/statusline/state.rs`, `tests/*.rs` 를 잡은 것)가 랜딩된 뒤에 시작해요. 시작 전에 `card check` 로 겹침을 다시 읽어요.
 2. 작업 한도(REQ-1~2): 실패하는 테스트 → 증명 함수를 `wip_limit` 이 부르도록 → 목록에 `holder ended`.
 3. 판정 거절 안내(REQ-3~4), 임대 갱신(REQ-5~6), 범위 거절 안내(REQ-10~11): 각각 실패하는 테스트 → 문구와 한 번의 갱신.
@@ -150,3 +158,4 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | 상태줄의 "손이 필요한 것" 순서(추천): 답 없는 결정 요청 → PASS 랜딩 대기 → 끝난 세션의 예약 → 죽은 리뷰어 지정 → 오래 머문 카드. 폭이 모자라면 앞의 것부터 남겨요 | 사용자 선택 대기. 추천 이유: 사용자를 기다리는 것이 가장 비싸고, 랜딩 대기가 그다음이에요 | 순서 표 한 곳 |
 | D-4 | base 실패의 출처는 이미 남은 체크 로그를 읽기만 해요(추천 A). 다른 선택 B: 로그가 없으면 실패한 테스트만 base 에서 돌려 봐요(정확하지만 빌드가 한 번 더 들어요) | 사용자 선택 대기 | 출처 함수 한 곳 |
 | D-5 | 임대 갱신은 `card submit` 에만 둬요(추천). `check affected --card` 는 세션 id 를 비워서 도니 스스로 갱신할 수 없어요. 카드 기준 3 의 문장을 그에 맞게 좁혀요 | 사용자 선택 대기. 카드 기준을 바꾸는 일이라 리더의 결정이 필요해요 | 카드 기준 문장 |
+| D-6 | 리뷰 PASS 카드가 active 로 남아 랜딩이 거절되는 왕복은 `card submit --keep-open <기준 번호>` 로 없애요(A): 열어 둘 기준을 이름으로 적으면 슬라이스 카드도 손 단계 없이 제출하고 끝에 review 로 가요. 손으로 쓴 READY 노트가 상태를 바꾸는 B 는 하지 않아요. 랜딩의 소유권 관문과 READY 관문은 그대로예요 | 사용자 선택(2026-12-06 17:52 KST, 리더 USER-DECISION 노트 13202, 결정 기록 17:52 KST 줄): 추천 A. 조사 근거는 카드 노트 13201 | `--keep-open` 옵션과 그 테스트 |
