@@ -302,10 +302,23 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
                     let said = fs::read_to_string(&summary_path)
                         .map(|s| s.trim().to_string())
                         .unwrap_or_else(|_| "no summary was written".to_string());
-                    return Err(refuse(format!(
+                    let mut message = format!(
                         "the check did not end in result=PASS; no note and no review were written (only the lease renewal before the check is in the ledger)\n  - summary: {said}\n  - check program exit {code} (the summary decides)\n  - log folder: {}",
                         receipt_dir.display()
-                    )));
+                    );
+                    // A FAIL gets the failing tests that the base's recorded check lists too
+                    // (SPEC-20261206-dead-session-blockers REQ-7, REQ-8); the refusal is the
+                    // same with or without them (REQ-9).
+                    let words: Vec<&str> = said.split(' ').collect();
+                    if super::ready_receipt::result_of(&words) == Ok("FAIL") {
+                        message.push_str("\n  - ");
+                        message.push_str(&super::base_failures::diagnosis(
+                            project,
+                            &base,
+                            &receipt_dir,
+                        ));
+                    }
+                    return Err(refuse(message));
                 }
             }
         }
