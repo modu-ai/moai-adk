@@ -5,15 +5,25 @@
 //! sides cannot drift apart.
 //!
 //! ```text
-//! RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> landings=<N>
+//! RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> landings=<N> [pre=<K>]
 //! S s1 <session id>                      (one line per session, numbered from 1)
 //! L <sha40> p=<first parent 12hex> PASS v=<card>:<head12>:<tier>:<sN>:<sN.sN|->:<event> [v=...]
 //! L <sha40> p=<12hex> ABS <target sha12>
 //! L <sha40> p=<12hex> NONE c=<card,card|-> | <title, at most 40 bytes>
+//! L <sha40> p=<12hex> PRE t=<unix seconds> c=<card,card|-> | <title>
 //! L <sha40> p=<12hex> FAIL why=<code> c=<card,card|-> | <title>
 //!
 //! <!-- moai-release-audit-summary <head 40hex> -->
 //! ```
+//!
+//! A range whose single comment is over the cap is split into 2 to 99 part comments
+//! (SPEC-20261126-release-summary-parts): the same lines in the same order, a header that adds
+//! `part=<i>/<n> set=<64hex> from=<40hex> to=<40hex>` after `landings=` (and `pre=`), and a marker
+//! that names the head, the set and the part. `head` and `base` stay those of the whole range;
+//! `from` (excluded) and `to` bound the part's own chain.
+//!
+//! A `PRE` line is a `NONE` line of a commit committed before [`PRE_CUTOFF_UNIX`] (the first v4's
+//! D-1 rule); `pre=<K>`, written only when K is at least 1, says how many there are.
 //!
 //! The first line never starts with `AUDIT #`, so the older reader of verdict comments never takes
 //! the summary for one of its own lines. The body holds only hex, ids and numbers except the
@@ -24,6 +34,7 @@ use crate::forge::connector::{
     summary_comment_body, HostConnector, HostKind, ProjectRef, SummaryOutcome, SummaryTarget,
 };
 use crate::forge::public_text::clean_public_text;
+use crate::forge::transport::redact;
 use crate::ledger::{self, workflow, LedgerError};
 use crate::trailers;
 use rusqlite::Connection;
@@ -40,6 +51,16 @@ pub const MAX_COMMENT_BYTES: usize = 60_000;
 
 /// The most bytes of a line's title.
 pub const TITLE_MAX_BYTES: usize = 40;
+
+/// The most part comments one range is split into (SPEC-20261126-release-summary-parts D-10).
+pub const MAX_PARTS: usize = 99;
+
+/// The cutoff of the first v4's D-1 rule (SPEC-20261126-release-summary-parts D-13):
+/// 2026-11-25T00:00:00Z, 2026-11-25 09:00 KST. A commit committed before it that has no passing
+/// verdict and no `FAIL` is a `PRE` line instead of a `NONE` line; the command that builds the
+/// comment and the gate that reads it use this one value. The first `card.verdict` row of the
+/// ledger is 2026-11-24T16:18:10Z, and from this day on most landings name a verdict.
+pub const PRE_CUTOFF_UNIX: u64 = 1_795_564_800;
 
 const MARKER_PREFIX: &str = "<!-- moai-release-audit-summary ";
 
@@ -76,6 +97,13 @@ pub enum Kind {
     /// No passing verdict: a commit with no landing row, a card with no usable verdict, or a
     /// reviewer who is no independent one.
     None { cards: Vec<i64>, title: String },
+    /// Like `None`, for a commit committed before [`PRE_CUTOFF_UNIX`] (`t` is its committer time,
+    /// unix seconds). The gate counts it only when `t` is before the cutoff.
+    Pre {
+        t: u64,
+        cards: Vec<i64>,
+        title: String,
+    },
     /// A FAIL verdict stands against the commit.
     Fail {
         why: String,
@@ -156,14 +184,74 @@ fn cards_text(cards: &[i64]) -> String {
     }
 }
 
+/// The header fields only a part comment has (SPEC-20261126-release-summary-parts REQ-5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartInfo {
+    /// 1 to `of`.
+    pub index: usize,
+    /// 2 to [`MAX_PARTS`]: a set of one part does not exist.
+    pub of: usize,
+    /// The set id, 64 lowercase hex ([`set_id`]).
+    pub set: String,
+    /// The commit before the part's first line, 40 hex: the range's base for part 1, else the
+    /// last commit of the part before.
+    pub from: String,
+    /// The part's last commit, 40 hex: the head for the last part.
+    pub to: String,
+}
+
+/// One comment as read: its lines, and the part fields when it is a part comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parsed {
+    /// `head` and `base` are those of the whole range, also for a part.
+    pub summary: Summary,
+    pub part: Option<PartInfo>,
+}
+
+/// How many lines of `lines` are `PRE` lines.
+pub fn pre_count(lines: &[Line]) -> usize {
+    lines
+        .iter()
+        .filter(|l| matches!(l.kind, Kind::Pre { .. }))
+        .count()
+}
+
+/// The marker a part comment ends with: it names the head, the set and the part, and is no
+/// substring of a single comment's marker nor the other way round (D-1).
+pub fn part_marker(head: &str, set: &str, index: usize, of: usize) -> String {
+    format!("{MARKER_PREFIX}{head} set={set} part={index}/{of} -->")
+}
+
 /// The summary as text, without the marker.
 pub fn render(summary: &Summary) -> String {
+    render_text(summary, None)
+}
+
+/// A part comment as text, without the marker.
+pub fn render_part(summary: &Summary, part: &PartInfo) -> String {
+    render_text(summary, Some((part, true)))
+}
+
+/// The text of a summary or a part; for a part, `with_set` says whether the `set=` field is
+/// written (the set id is computed over the text without it).
+fn render_text(summary: &Summary, part: Option<(&PartInfo, bool)>) -> String {
     let mut out = format!(
         "{HEADER} head={} base={} landings={}",
         summary.head,
         summary.base,
         summary.lines.len()
     );
+    let pre = pre_count(&summary.lines);
+    if pre > 0 {
+        out.push_str(&format!(" pre={pre}"));
+    }
+    if let Some((info, with_set)) = part {
+        out.push_str(&format!(" part={}/{}", info.index, info.of));
+        if with_set {
+            out.push_str(&format!(" set={}", info.set));
+        }
+        out.push_str(&format!(" from={} to={}", info.from, info.to));
+    }
     for (i, id) in summary.sessions.iter().enumerate() {
         out.push_str(&format!("\nS {} {id}", session_ref(i)));
     }
@@ -196,12 +284,51 @@ pub fn render(summary: &Summary) -> String {
             Kind::None { cards, title } => {
                 out.push_str(&format!("NONE c={} | {title}", cards_text(cards)))
             }
+            Kind::Pre { t, cards, title } => {
+                out.push_str(&format!("PRE t={t} c={} | {title}", cards_text(cards)))
+            }
             Kind::Fail { why, cards, title } => {
                 out.push_str(&format!("FAIL why={why} c={} | {title}", cards_text(cards)))
             }
         }
     }
     out
+}
+
+/// The id of a set of part comments (D-3): the SHA-256, 64 lowercase hex, of the JSON array of
+/// every part's redacted text without its `set=` field, in part order. The gate computes it again
+/// from the parts it reads, so a line edited by hand changes the id.
+pub fn set_id(parts: &[(Summary, PartInfo)]) -> String {
+    let texts: Vec<String> = parts
+        .iter()
+        .map(|(summary, info)| redact(&render_text(summary, Some((info, false)))))
+        .collect();
+    let json = serde_json::to_string(&texts).unwrap_or_default();
+    crate::digest(json.as_bytes())
+        .trim_start_matches("sha256:")
+        .to_string()
+}
+
+/// The size of a comment with CRLF line ends counted (D-12): GitHub may hand a comment back with
+/// `\r\n`, and a part near the cap must still read.
+pub fn crlf_len(text: &str) -> usize {
+    text.len() + text.matches('\n').count()
+}
+
+/// The exact comment the connector posts for one part: the cleaned body, a blank line and the
+/// part's marker. A part over the cap with CRLF counted is refused.
+pub fn part_comment(summary: &Summary, part: &PartInfo) -> Result<String, String> {
+    let marker = part_marker(&summary.head, &part.set, part.index, part.of);
+    let text = summary_comment_body(&render_part(summary, part), &marker);
+    let bytes = crlf_len(&text);
+    if bytes > MAX_COMMENT_BYTES {
+        return Err(format!(
+            "part {}/{} would be {bytes} bytes with CRLF counted, over the {MAX_COMMENT_BYTES} \
+             byte cap; refused, not cut",
+            part.index, part.of
+        ));
+    }
+    Ok(text)
 }
 
 /// Refuses a comment of `bytes` bytes when it is longer than [`MAX_COMMENT_BYTES`].
@@ -229,10 +356,23 @@ pub fn plan_digest(comment: &str) -> String {
     crate::digest(comment.as_bytes())
 }
 
-/// Reads a comment: with or without the trailing marker, with LF or CRLF line ends. A comment
-/// that does not form one unbroken chain from `base` to `head` is refused (REQ-11), so the
-/// caller has to compare only [`Summary::head`] and [`Summary::base`] with what it knows.
+/// Reads a single summary comment: with or without the trailing marker, with LF or CRLF line
+/// ends. A comment that does not form one unbroken chain from `base` to `head` is refused
+/// (REQ-11), so the caller has to compare only [`Summary::head`] and [`Summary::base`] with what
+/// it knows. A part comment is no single summary: it is refused here and read by [`parse_any`].
 pub fn parse(text: &str) -> Result<Summary, String> {
+    let parsed = parse_any(text)?;
+    if parsed.part.is_some() {
+        return Err("a part comment is read with parse_any, not as a single summary".to_string());
+    }
+    Ok(parsed.summary)
+}
+
+/// Reads a single summary or a part comment. One part is checked on its own (SPEC
+/// REQ-10): the header, part 1 starting at `base` and part `n` ending at `head`, the unbroken
+/// chain from `from` to `to`, the line counts (`landings=`, `pre=`), the marker, the cap and the
+/// session table.
+pub fn parse_any(text: &str) -> Result<Parsed, String> {
     if text.len() > MAX_COMMENT_BYTES {
         return Err(format!(
             "a summary comment is at most {MAX_COMMENT_BYTES} bytes; this one has {}",
@@ -257,10 +397,22 @@ pub fn parse(text: &str) -> Result<Summary, String> {
     };
     let mut rest = lines.into_iter().enumerate();
     let (_, first) = rest.next().ok_or("the comment is empty")?;
-    let (head, base, landings) = parse_header(first)?;
+    let Header {
+        head,
+        base,
+        landings,
+        pre,
+        part,
+    } = parse_header(first)?;
     if let Some(found) = marker_line {
-        if found != marker(&head) {
-            return Err("the marker names another head than the first line".to_string());
+        let expected = match &part {
+            None => marker(&head),
+            Some(info) => part_marker(&head, &info.set, info.index, info.of),
+        };
+        if found != expected {
+            return Err(
+                "the marker names another head, set or part than the first line".to_string(),
+            );
         }
     }
     let mut sessions: Vec<String> = Vec::new();
@@ -303,12 +455,37 @@ pub fn parse(text: &str) -> Result<Summary, String> {
             parsed.len()
         ));
     }
-    check_chain(&parsed, &base, &head)?;
-    Ok(Summary {
-        head,
-        base,
-        sessions,
-        lines: parsed,
+    let pres = pre_count(&parsed);
+    if pres != pre {
+        return Err(format!(
+            "the first line says {} PRE lines but the comment has {pres}",
+            if pre == 0 {
+                "no `pre=` count, so no".to_string()
+            } else {
+                pre.to_string()
+            }
+        ));
+    }
+    match &part {
+        None => check_chain(&parsed, &base, &head)?,
+        Some(info) => {
+            check_chain(&parsed, &info.from, &info.to)?;
+            if info.index == 1 && info.from != base {
+                return Err("part 1 starts at the base of the range".to_string());
+            }
+            if info.index == info.of && info.to != head {
+                return Err("the last part ends at the head of the range".to_string());
+            }
+        }
+    }
+    Ok(Parsed {
+        summary: Summary {
+            head,
+            base,
+            sessions,
+            lines: parsed,
+        },
+        part,
     })
 }
 
@@ -330,13 +507,22 @@ fn number(text: &str, min: u64) -> Result<u64, String> {
         .ok_or_else(|| format!("`{text}` is not a number of at least {min}"))
 }
 
-fn parse_header(line: &str) -> Result<(String, String, usize), String> {
+/// What the first line says.
+struct Header {
+    head: String,
+    base: String,
+    landings: usize,
+    /// The `pre=` count, 0 when the field is absent.
+    pre: usize,
+    part: Option<PartInfo>,
+}
+
+fn parse_header(line: &str) -> Result<Header, String> {
+    let shape = "the first line is `RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> landings=<N> \
+                 [pre=<K>] [part=<i>/<n> set=<64hex> from=<40hex> to=<40hex>]`";
     let tokens: Vec<&str> = line.split(' ').collect();
-    let [name, head, base, landings] = tokens.as_slice() else {
-        return Err(
-            "the first line is `RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> landings=<N>`"
-                .into(),
-        );
+    let [name, head, base, landings, rest @ ..] = tokens.as_slice() else {
+        return Err(shape.into());
     };
     if *name != HEADER {
         return Err(format!("the first word is not {HEADER}"));
@@ -352,8 +538,49 @@ fn parse_header(line: &str) -> Result<(String, String, usize), String> {
     if !is_hex(&head, 40) || !is_hex(&base, 40) {
         return Err("head and base are 40 lowercase hex digits".into());
     }
-    let landings = number(&field(landings, "landings=")?, 1)?;
-    Ok((head, base, landings as usize))
+    let landings = number(&field(landings, "landings=")?, 1)? as usize;
+    let (pre, rest) = match rest.split_first() {
+        Some((token, tail)) if token.starts_with("pre=") => {
+            (number(&field(token, "pre=")?, 1)? as usize, tail)
+        }
+        _ => (0, rest),
+    };
+    let part = match rest {
+        [] => None,
+        [part, set, from, to] => {
+            let place = field(part, "part=")?;
+            let (index, of) = place
+                .split_once('/')
+                .ok_or("the part field is `part=<i>/<n>`")?;
+            let (index, of) = (number(index, 1)? as usize, number(of, 2)? as usize);
+            if of > MAX_PARTS || index > of {
+                return Err(format!(
+                    "`part={place}`: n is 2 to {MAX_PARTS} and i is 1 to n"
+                ));
+            }
+            let set = field(set, "set=")?;
+            let from = field(from, "from=")?;
+            let to = field(to, "to=")?;
+            if !is_hex(&set, 64) || !is_hex(&from, 40) || !is_hex(&to, 40) {
+                return Err("set is 64 and from and to are 40 lowercase hex digits".into());
+            }
+            Some(PartInfo {
+                index,
+                of,
+                set,
+                from,
+                to,
+            })
+        }
+        _ => return Err(shape.into()),
+    };
+    Ok(Header {
+        head,
+        base,
+        landings,
+        pre,
+        part,
+    })
 }
 
 fn parse_session(token: &str, sessions: usize) -> Result<usize, String> {
@@ -454,6 +681,20 @@ fn parse_landing(entry: &str, sessions: usize) -> Result<Line, String> {
                 .ok_or("a NONE line is `NONE c=<cards> | <title>`")?;
             Kind::None {
                 cards: parse_cards(cards.strip_prefix("c=").ok_or("a NONE line has `c=`")?)?,
+                title: parse_title(title)?,
+            }
+        }
+        ("PRE", Some(tail)) => {
+            let (left, title) = tail
+                .split_once(" | ")
+                .ok_or("a PRE line is `PRE t=<unix seconds> c=<cards> | <title>`")?;
+            let tokens: Vec<&str> = left.split(' ').collect();
+            let [time, cards] = tokens.as_slice() else {
+                return Err("a PRE line has `t=` and `c=`".into());
+            };
+            Kind::Pre {
+                t: number(time.strip_prefix("t=").ok_or("a PRE line has `t=`")?, 0)?,
+                cards: parse_cards(cards.strip_prefix("c=").ok_or("a PRE line has `c=`")?)?,
                 title: parse_title(title)?,
             }
         }
@@ -1591,5 +1832,293 @@ mod tests {
             title: "another".into(),
         };
         assert_ne!(plan_digest(&comment(&other).unwrap()), plan_digest(&posted));
+    }
+
+    fn chain_line(n: u64, kind: Kind) -> Line {
+        Line {
+            sha: sha(n),
+            parent: twelve(n - 1),
+            kind,
+        }
+    }
+
+    fn direct(n: u64) -> Line {
+        chain_line(
+            n,
+            Kind::None {
+                cards: vec![],
+                title: format!("direct {n}"),
+            },
+        )
+    }
+
+    /// Two parts of the range base = sha(0), head = sha(5): lines 1 and 2, then 3 to 5; the set
+    /// id is filled in.
+    fn two_parts() -> Vec<(Summary, PartInfo)> {
+        let part = |index: usize, from: u64, to: u64, lines: Vec<Line>| {
+            (
+                Summary {
+                    head: sha(5),
+                    base: sha(0),
+                    sessions: vec![],
+                    lines,
+                },
+                PartInfo {
+                    index,
+                    of: 2,
+                    set: "0".repeat(64),
+                    from: sha(from),
+                    to: sha(to),
+                },
+            )
+        };
+        let mut parts = vec![
+            part(1, 0, 2, vec![direct(1), direct(2)]),
+            part(2, 2, 5, vec![direct(3), direct(4), direct(5)]),
+        ];
+        let set = set_id(&parts);
+        for (_, info) in &mut parts {
+            info.set = set.clone();
+        }
+        parts
+    }
+
+    #[test]
+    fn part_render_and_parse_round_trip() {
+        let parts = two_parts();
+        for (summary, info) in &parts {
+            let expected = Parsed {
+                summary: summary.clone(),
+                part: Some(info.clone()),
+            };
+            let body = render_part(summary, info);
+            assert_eq!(parse_any(&body), Ok(expected.clone()), "{body}");
+            let posted = part_comment(summary, info).expect("a small part is under the cap");
+            assert_eq!(parse_any(&posted), Ok(expected.clone()), "{posted}");
+            assert_eq!(parse_any(&posted.replace('\n', "\r\n")), Ok(expected));
+            let marker = part_marker(&summary.head, &info.set, info.index, info.of);
+            assert!(posted.ends_with(&marker), "{posted}");
+            assert_eq!(posted, summary_comment_body(&body, &marker));
+            // The reader of single summaries never takes a part for one.
+            assert!(parse(&posted).is_err());
+        }
+        // A single comment reads through the same function with no part fields.
+        let single = parse_any(&render(&sample())).expect("a single summary reads");
+        assert_eq!(single.part, None);
+        assert_eq!(single.summary, sample());
+    }
+
+    #[test]
+    fn the_first_line_of_a_part_never_starts_like_an_audit_verdict() {
+        let parts = two_parts();
+        let body = render_part(&parts[0].0, &parts[0].1);
+        let first = body.lines().next().unwrap();
+        assert!(first.starts_with("RELEASE-AUDIT-SUMMARY head="), "{first}");
+        assert!(first.contains(" part=1/2 set="), "{first}");
+        assert!(!first.starts_with("AUDIT #"), "{first}");
+        assert_eq!(crate::comment_authority::control_kind(first), None);
+        assert!(!crate::comment_authority::looks_like_control_line(first));
+    }
+
+    #[test]
+    fn a_part_marker_fits_the_connector_limit() {
+        let set = "f".repeat(64);
+        let longest = part_marker(&sha(5), &set, 99, 99);
+        assert_eq!(longest.len(), 156);
+        assert!(longest.len() <= crate::forge::connector::MARKER_MAX_BYTES);
+        assert!(crate::forge::connector::check_marker(&longest).is_ok());
+        // No marker of this family holds another: the connector finds one by substring.
+        let single = marker(&sha(5));
+        assert!(!longest.contains(&single) && !single.contains(&longest));
+        for i in 1..=MAX_PARTS {
+            for j in 1..=MAX_PARTS {
+                if i != j {
+                    let (a, b) = (
+                        part_marker(&sha(5), &set, i, MAX_PARTS),
+                        part_marker(&sha(5), &set, j, MAX_PARTS),
+                    );
+                    assert!(!a.contains(&b), "{a} holds {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_set_id_changes_with_any_line_part_or_order() {
+        let parts = two_parts();
+        let id = set_id(&parts);
+        assert_eq!(id.len(), 64);
+        assert!(is_hex(&id, 64));
+        assert_eq!(id, parts[0].1.set);
+        let mut edited = parts.clone();
+        edited[1].0.lines[0].kind = Kind::None {
+            cards: vec![],
+            title: "edited".into(),
+        };
+        assert_ne!(set_id(&edited), id);
+        let swapped = vec![parts[1].clone(), parts[0].clone()];
+        assert_ne!(set_id(&swapped), id);
+        // The set field itself is not part of what is digested.
+        let mut other = parts.clone();
+        other[0].1.set = "9".repeat(64);
+        assert_eq!(set_id(&other), id);
+    }
+
+    #[test]
+    fn a_broken_part_is_refused() {
+        let parts = two_parts();
+        let first = render_part(&parts[0].0, &parts[0].1);
+        let last = render_part(&parts[1].0, &parts[1].1);
+        let set = parts[0].1.set.clone();
+        assert!(parse_any(&first).is_ok() && parse_any(&last).is_ok());
+        let from = |n: u64| format!("from={}", sha(n));
+        let to = |n: u64| format!("to={}", sha(n));
+        let cases: Vec<(&str, String)> = vec![
+            (
+                "part 1 not starting at the base",
+                first.replacen(&from(0), &from(1), 1),
+            ),
+            (
+                "the last part not ending at the head",
+                last.replacen(&to(5), &to(4), 1),
+            ),
+            ("a gap before part 2", last.replacen(&from(2), &from(1), 1)),
+            ("part 3 of 2", first.replacen("part=1/2", "part=3/2", 1)),
+            (
+                "a set of one part",
+                first.replacen("part=1/2", "part=1/1", 1),
+            ),
+            (
+                "a set of 100 parts",
+                first.replacen("part=1/2", "part=1/100", 1),
+            ),
+            ("part 0", first.replacen("part=1/2", "part=0/2", 1)),
+            ("a set that is no hex", first.replacen(&set, "xyz", 1)),
+            ("no set", first.replacen(&format!(" set={set}"), "", 1)),
+            ("no to", first.replacen(&format!(" {}", to(2)), "", 1)),
+            (
+                "a pre count of 0",
+                first.replacen(" part=", " pre=0 part=", 1),
+            ),
+            (
+                "a pre count without a PRE line",
+                first.replacen(" part=", " pre=1 part=", 1),
+            ),
+            (
+                "a count too high",
+                first.replacen("landings=2", "landings=3", 1),
+            ),
+            (
+                "a marker of another set",
+                format!("{first}\n\n{}", part_marker(&sha(5), &"e".repeat(64), 1, 2)),
+            ),
+            (
+                "a marker of another part",
+                format!("{first}\n\n{}", part_marker(&sha(5), &set, 2, 2)),
+            ),
+            (
+                "the marker of a single summary",
+                format!("{first}\n\n{}", marker(&sha(5))),
+            ),
+            (
+                "over the cap",
+                format!("{first}\n{}", "x".repeat(MAX_COMMENT_BYTES)),
+            ),
+        ];
+        for (what, text) in cases {
+            assert!(parse_any(&text).is_err(), "{what} was read: {text}");
+        }
+        // A single summary with part fields stripped from a part is refused as a single one too.
+        assert!(parse(&first).is_err());
+    }
+
+    #[test]
+    fn a_part_is_measured_with_crlf_counted() {
+        assert_eq!(crlf_len(""), 0);
+        assert_eq!(crlf_len("a\nb\n"), 6);
+        let part_of = |n: u64| {
+            (
+                many(n),
+                PartInfo {
+                    index: 1,
+                    of: 2,
+                    set: "a".repeat(64),
+                    from: sha(0),
+                    to: sha(n),
+                },
+            )
+        };
+        let mut fits = 1;
+        loop {
+            let (s, info) = part_of(fits + 1);
+            if part_comment(&s, &info).is_err() {
+                break;
+            }
+            fits += 1;
+        }
+        let (s, info) = part_of(fits + 1);
+        let text = summary_comment_body(
+            &render_part(&s, &info),
+            &part_marker(&s.head, &info.set, 1, 2),
+        );
+        assert!(
+            text.len() <= MAX_COMMENT_BYTES,
+            "one more line still fits with LF ends: {}",
+            text.len()
+        );
+        assert!(crlf_len(&text) > MAX_COMMENT_BYTES);
+        let refused = part_comment(&s, &info).expect_err("over the cap with CRLF counted");
+        assert!(
+            refused.contains("60000") && refused.contains("CRLF"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn the_pre_count_is_in_the_header_only_when_positive() {
+        let none = sample();
+        assert!(!render(&none).lines().next().unwrap().contains("pre="));
+        let pre = |title: &str| Kind::Pre {
+            t: PRE_CUTOFF_UNIX - 1,
+            cards: vec![],
+            title: title.into(),
+        };
+        let mut one = sample();
+        one.lines[3].kind = pre("a direct commit");
+        let body = render(&one);
+        let first = body.lines().next().unwrap();
+        assert!(first.ends_with(" landings=5 pre=1"), "{first}");
+        assert!(body.contains(&format!(
+            "PRE t={} c=- | a direct commit",
+            PRE_CUTOFF_UNIX - 1
+        )));
+        assert_eq!(parse(&body), Ok(one.clone()));
+        let mut two = one.clone();
+        two.lines[0].kind = pre("another one");
+        let body2 = render(&two);
+        assert!(body2.lines().next().unwrap().ends_with(" landings=5 pre=2"));
+        assert_eq!(parse(&body2), Ok(two));
+        // The count has to match the lines, and 0 is never written.
+        assert!(parse(&body.replacen("pre=1", "pre=2", 1)).is_err());
+        assert!(parse(&body.replacen(" pre=1", "", 1)).is_err(), "no count");
+        assert!(parse(&body.replacen("pre=1", "pre=0", 1)).is_err());
+        let no_line = render(&none).replacen("landings=5", "landings=5 pre=1", 1);
+        assert!(parse(&no_line).is_err(), "a count with no PRE line");
+        assert!(parse(&body.replace("PRE t=", "PRE x=")).is_err());
+        // A part carries the count of its own lines.
+        let mut parts = two_parts();
+        parts[1].0.lines[0].kind = pre("early");
+        let set = set_id(&parts);
+        for (_, info) in &mut parts {
+            info.set = set.clone();
+        }
+        let text = render_part(&parts[1].0, &parts[1].1);
+        assert!(text
+            .lines()
+            .next()
+            .unwrap()
+            .contains(" landings=3 pre=1 part=2/2 "));
+        assert!(parse_any(&text).is_ok());
+        assert!(parse_any(&text.replacen("pre=1", "pre=2", 1)).is_err());
     }
 }

@@ -287,7 +287,11 @@ fn uncounted(s: &Summary) -> Vec<String> {
         .iter()
         .filter_map(|line| match &line.kind {
             Kind::Abs { .. } => None,
-            Kind::None { cards, .. } | Kind::Fail { cards, .. } => Some(name(line, cards)),
+            // A `PRE` line is read like a `NONE` line until the gate counts it by its time and
+            // count (SPEC-20261126-release-summary-parts REQ-22): closed by default.
+            Kind::None { cards, .. } | Kind::Pre { cards, .. } | Kind::Fail { cards, .. } => {
+                Some(name(line, cards))
+            }
             Kind::Pass(verdicts) => {
                 let bad: Vec<i64> = verdicts
                     .iter()
