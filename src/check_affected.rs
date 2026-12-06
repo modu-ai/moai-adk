@@ -4329,7 +4329,9 @@ fn run_measured(
                     let hit = candidates
                         .iter()
                         .find(|rec| rec["runner"].as_str() == Some(word.as_str()));
-                    if let Some(record) = hit {
+                    // A record answers only when every cheap step passed (REQ-3): with
+                    // `--keep-going` a failed one reaches here, and its FAIL stands.
+                    if let Some(record) = hit.filter(|_| first_failed(&results).is_none()) {
                         return Ok(reuse_answer(record, waited));
                     }
                     reuse = Reuse::Run(ReuseRun {

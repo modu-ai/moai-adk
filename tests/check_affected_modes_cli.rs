@@ -752,6 +752,11 @@ mod cheap_first_support {
         /// The `result` of `moai check affected <range> --card` with the fakes on PATH and
         /// `fmt_exit` as the exit code of `cargo fmt`.
         pub fn go(&self, repo: &Repo, fmt_exit: &str) -> Value {
+            self.go_with(repo, fmt_exit, &[])
+        }
+
+        /// [`Tools::go`] with `extra` arguments after the fixed ones.
+        pub fn go_with(&self, repo: &Repo, fmt_exit: &str, extra: &[&str]) -> Value {
             let git_dir = Command::new("sh")
                 .args(["-c", "dirname \"$(command -v git)\""])
                 .output()
@@ -768,6 +773,7 @@ mod cheap_first_support {
                 .arg(self.slots.path())
                 .arg("--out")
                 .arg(self.out.path())
+                .args(extra)
                 .env("HOME", self.home.path())
                 .env_remove("MOAI_HOME")
                 .env_remove("XDG_CACHE_HOME")
@@ -915,4 +921,12 @@ fn cheap_first_reuse_is_not_cited_when_a_cheap_step_fails() {
     let v = second.go(&repo, "1");
     assert!(v["reused_of"].is_null(), "{v}");
     second.assert_stopped_before_any_seat(&v, "fmt");
+
+    // With `--keep-going` the run goes on past the failed cheap step, so only the passed-cheap
+    // condition keeps a record from answering for it: the run fails at `fmt` and cites nothing.
+    let third = cheap_first_support::Tools::new(4);
+    let v = third.go_with(&repo, "1", &["--keep-going"]);
+    assert!(v["reused_of"].is_null(), "{v}");
+    assert_eq!(v["result"], "FAIL", "{v}");
+    assert_eq!(v["stopped_at"], serde_json::Value::Null, "{v}");
 }
