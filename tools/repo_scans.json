@@ -1529,9 +1529,12 @@
       "scope": [
         {
           "prefix": "src/heavy_slot.rs"
+        },
+        {
+          "prefix": "skills/moai/references/internal/build-slots.md"
         }
       ],
-      "rejects": "a change to src/heavy_slot.rs whose module documentation tests/heavy_slot_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261125-heavy-slot-release-on-exit)"
+      "rejects": "a change to src/heavy_slot.rs (its module documentation) or to build-slots.md, which tests/heavy_slot_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261125-heavy-slot-release-on-exit)"
     },
     {
       "id": "include-str-hook-entry-cli",
@@ -1674,25 +1677,6 @@
         }
       ],
       "rejects": "a change to a file that tests/statusline_tag_order.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
-    },
-    {
-      "id": "include-str-heavy-slot-cli",
-      "always": true,
-      "tests": [
-        "tests/heavy_slot_cli.rs (all)"
-      ],
-      "test_targets": [
-        "heavy_slot_cli"
-      ],
-      "rules": [
-        "tests/heavy_slot_cli.rs"
-      ],
-      "scope": [
-        {
-          "prefix": "skills/moai/references/internal/build-slots.md"
-        }
-      ],
-      "rejects": "a change to a file that tests/heavy_slot_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
     },
     {
       "id": "reads-docs",
