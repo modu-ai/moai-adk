@@ -332,3 +332,80 @@ fn a_rust_repository_keeps_its_steps() {
         );
     }
 }
+
+// SPEC-20261204-check-affected-defaults REQ-9 (leader decision of the S2 slice): the answer names
+// the stack and the detected languages, and a non-Rust run is never reused: there is no toolchain
+// fingerprint to key it on, so the answer says reuse is off and the checks run again.
+#[test]
+fn a_non_rust_run_names_its_stack_and_is_never_reused() {
+    let repo = Repo::web(Some(&profile(DECLARED)));
+    let listed = list(&repo);
+    assert_eq!(listed["stack"], "declared", "{listed}");
+    let detected = listed["detected"].as_array().cloned().unwrap_or_default();
+    assert!(!detected.is_empty(), "package.json is detected: {listed}");
+
+    for turn in ["first", "second"] {
+        let r = run(&repo);
+        assert_eq!(r["result"], "PASS", "{turn}: {r}");
+        assert_eq!(r["stack"], "declared", "{turn}: {r}");
+        assert_eq!(r["detected"], listed["detected"], "{turn}: {r}");
+        let why = r["reuse_off"].as_str().unwrap_or_default();
+        assert!(
+            why.starts_with("reuse off: no toolchain fingerprint for "),
+            "{turn}: {r}"
+        );
+        assert!(
+            why.contains(detected[0].as_str().unwrap()),
+            "{turn}: names the language: {r}"
+        );
+        assert!(
+            labels(&r).contains(&"check:test".to_string()),
+            "{turn}: the declared check ran: {r}"
+        );
+        assert!(r["rerun_of"].is_null(), "{turn}: nothing is cited: {r}");
+    }
+}
+
+// SPEC-20261204-check-affected-defaults REQ-9 (decision 12735): each representative adapter is
+// named from its own manifest, and the command that runs is the one the user declared, never one
+// invented for the language.
+#[test]
+fn each_adapter_is_named_from_its_manifest_and_runs_only_the_declared_command() {
+    let declared = profile(&[("test", "echo test")]);
+    for (manifest, text, source, language) in [
+        ("package.json", "{}\n", "src/index.js", "javascript"),
+        ("tsconfig.json", "{}\n", "src/index.ts", "typescript"),
+        ("go.mod", "module demo\n", "main.go", "go"),
+        (
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\n",
+            "app.py",
+            "python",
+        ),
+    ] {
+        let repo = Repo::new(
+            &[
+                (manifest, text),
+                (source, "a\n"),
+                (".moai/project.yaml", &declared),
+            ],
+            &[(source, "b\n")],
+        );
+        let r = list(&repo);
+        assert_eq!(r["stack"], "declared", "{manifest}: {r}");
+        let detected: Vec<String> = r["detected"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(str::to_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            detected.iter().any(|l| l == language),
+            "{manifest} names {language}: {r}"
+        );
+        assert_eq!(labels(&r), ["diff_check", "check:test"], "{manifest}: {r}");
+    }
+}

@@ -1379,10 +1379,17 @@ pub fn select_card_with_registry(
                 lib_tests = scan_library_tests(&entries, changed, &mut units);
                 // A scan's scope is what it reads, often the whole tree; the landing asks for
                 // those receipts (SPEC-20261123-land-repo-scans) and the batch's wide check runs
-                // them. The card set takes a scan only when one of its rule files changed (D-6).
+                // them. The card set takes a scan when one of its rule files changed (D-6), and
+                // when a changed `tests/` file is in its scope: such a scan reads the test sources
+                // themselves, so its own rule files stay unchanged while a new test breaks it.
                 let picked: BTreeSet<String> = entries
                     .into_iter()
-                    .filter(|e| changed.iter().any(|p| e.rules.iter().any(|r| r == p)))
+                    .filter(|e| {
+                        changed.iter().any(|p| {
+                            e.rules.iter().any(|r| r == p)
+                                || (p.starts_with("tests/") && e.covers(p))
+                        })
+                    })
                     .flat_map(|e| e.targets)
                     .collect();
                 scans = Scans::Listed(picked.len());
@@ -4126,10 +4133,7 @@ fn run_measured(
     // the toolchain fingerprint is a rustc read, so two runs of different language runtimes
     // would share one key and a PASS could be reused wrongly.
     let stack_is_rust = facts.stack == Stack::Rust;
-    let reuse_off_reason = (!stack_is_rust
-        && !opts.full
-        && refused.is_none())
-    .then(|| {
+    let reuse_off_reason = (!stack_is_rust && !opts.full && refused.is_none()).then(|| {
         format!(
             "reuse off: no toolchain fingerprint for {}",
             if facts.detected.is_empty() {

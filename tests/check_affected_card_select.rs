@@ -172,10 +172,16 @@ fn card_set_of_non_hub_modules_is_small_and_names_no_ignored_word() {
         assert!(!rust.contains(&t), "{t} in {rust:?}");
     }
     assert!(!rust.contains(&"scan_docs_only".to_string()), "{rust:?}");
-    // A scan that reads the whole tree is the landing's and the batch's, not the card's.
-    for broad in ["scan_reads_src", "scan_reads_tests"] {
-        assert!(!rust.contains(&broad.to_string()), "{broad} in {rust:?}");
-    }
+    // A source scan is the landing's and the batch's, not the card's; the scan that reads the
+    // test sources joins because the range adds a test.
+    assert!(
+        !rust.contains(&"scan_reads_src".to_string()),
+        "scan_reads_src in {rust:?}"
+    );
+    assert!(
+        rust.contains(&"scan_reads_tests".to_string()),
+        "scan_reads_tests in {rust:?}"
+    );
     // No path of the range names a word that more than 10 targets share.
     assert!(names(&card["card_ignored_words"]).is_empty(), "{card}");
     assert!(card["card_wide"].is_null(), "{card}");
@@ -200,12 +206,13 @@ fn card_set_holds_a_changed_test_a_named_module_and_a_touched_scan_and_nothing_e
     assert!(ok, "{r}");
     let rust: std::collections::BTreeSet<String> = names(&r["rust_targets"]).into_iter().collect();
     // The changed test, the module-naming test, the test that names the changed doc, the scan
-    // the doc touches.
+    // the doc touches, the scan that reads the changed test.
     let want: std::collections::BTreeSet<String> = [
         "card_other_3",
         "pins_card_work",
         "names_the_note",
         "scan_docs_only",
+        "scan_reads_tests",
     ]
     .iter()
     .map(|s| s.to_string())
