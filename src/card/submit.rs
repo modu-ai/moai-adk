@@ -935,9 +935,7 @@ mod tests {
         let path = dir.path().join("summary.txt");
         let head = "0123456789abcdef0123456789abcdef01234567";
         let base = "aaaaaaaaaaaabbbbbbbbbbbbccccccccccccdddd";
-        let line = format!(
-            "check-affected base=aaaaaaaaaaaa head=0123456789ab targets=1 scans=none selection=card test-threads=4 test=0 result=PASS reused_of=/t/out reuse_wait=2"
-        );
+        let line = "check-affected base=aaaaaaaaaaaa head=0123456789ab targets=1 scans=none selection=card test-threads=4 test=0 result=PASS reused_of=/t/out reuse_wait=2".to_string();
         fs::write(&path, format!("{line}\n")).unwrap();
         assert_eq!(pass_summary(&path, head, base), Some(line.clone()));
         // The verdict stays the one result word: a failure after the reuse mark is no receipt.
