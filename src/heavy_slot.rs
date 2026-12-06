@@ -32,7 +32,8 @@
 //! its place is its rank among live waiters by name. Waiters start in arrival order
 //! (SPEC-20261122-check-affected-one-slot REQ-4): every caller first creates and locks its own
 //! waiting file. On each look it lists the free slots of the whole folder (the machine's slot
-//! count of `limits.json`, or a wider `--max`), lowest first, and
+//! count of `limits.json`; the `--short` folder has none and uses the caller's `--max`), lowest
+//! first, and
 //! gives away one of them to every live (locked) waiter that arrived earlier and can use one of
 //! those left — the highest it can use, which is the slot that waiter takes itself; a waiting file
 //! without a `<max>` (the Python twin, an older build) can use any slot. The `<max>` of a waiting
@@ -59,8 +60,11 @@
 //! folder of the slot folder: it is opened once without following a symlink, and every look at
 //! it and every removal in it goes through that descriptor (`openat`, `unlinkat`), so a link in
 //! its place is refused (exit 125, nothing created, listed or removed behind it) and `status`
-//! counts zero (REQ-5). Every command the wrapper starts gets
-//! `CARGO_BUILD_JOBS` = the logical CPUs shared out over the `--max` slots, at least 2, unless
+//! counts zero (REQ-5). Build jobs and test threads come from one function,
+//! `heavy_slot::parallelism` (SPEC-20261206-slot-share REQ-12), which every heavy command uses:
+//! the build jobs are the cores shared out over the slots, at least 2, and the test threads are 4.
+//! Every command the wrapper starts gets
+//! `CARGO_BUILD_JOBS` = those build jobs for the `--max` slots, unless
 //! the caller or an outer holder already set a non-empty one; `status` prints that cap
 //! (`build_jobs_cap`) for the slot count of `limits.json` (or the default), the most slots any
 //! caller can use, so it is the lowest cap a caller gets: one that asks for fewer slots with a
@@ -97,7 +101,9 @@
 //! Unix only; elsewhere both operations refuse.
 //!
 //! #2930 R-2: the machine's limits live in one file beside the slots, `<folder>/limits.json`
-//! (`max`, `min_free_gb`, `max_swap_pct`, `min_mem_free_pct`; defaults 3, 50, 80, 10). A
+//! (`max`, `min_free_gb`, `max_swap_pct`, `min_mem_free_pct`; defaults 3, 50, 80, 10). The
+//! machine's slot count is `max` of `limits.json` (default 3), in that one place
+//! (SPEC-20261206-slot-share REQ-1); a caller's `--max` can only narrow it. A
 //! caller's flag wins only when it is stricter. A limits file that is not a plain file of at most 4096 bytes holding only
 //! those keys, or that sets `max` 0, is refused: acquire exits 125 without running COMMAND.
 //!

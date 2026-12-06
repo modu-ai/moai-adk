@@ -3333,3 +3333,50 @@ fn a_release_profile_build_in_any_spelling_does_not_get_the_wrapper() {
         );
     }
 }
+
+/// AC-9 (REQ-1, REQ-4, REQ-5, REQ-9, REQ-12 of SPEC-20261206-slot-share): the module documentation
+/// of `src/heavy_slot.rs` and `skills/moai/references/internal/build-slots.md` say the machine's
+/// slot count, the slot kept for the landing, the highest-slot-first rule, the project cap and the
+/// one parallelism function in the same words. Removing a phrase from either text fails this test.
+#[test]
+fn share_ac9_the_module_doc_and_build_slots_name_the_same_rules() {
+    // The words of a text with one space between them, so a phrase may cross a line break.
+    fn one_spaced(s: &str) -> String {
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    let module_doc = include_str!("../src/heavy_slot.rs")
+        .lines()
+        .take_while(|l| l.starts_with("//!"))
+        .map(|l| l.trim_start_matches("//!"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let build_slots = include_str!("../skills/moai/references/internal/build-slots.md");
+    let docs = [
+        ("the module doc of src/heavy_slot.rs", one_spaced(&module_doc)),
+        ("build-slots.md", one_spaced(build_slots)),
+    ];
+    for phrase in [
+        "`limits.json`",
+        "machine's slot count is `max` of `limits.json` (default 3), in that one place",
+        "a caller's `--max` can only narrow it",
+        "takes the highest slot of its range",
+        "the top slot is kept for the landing",
+        "`check affected --full`",
+        "the `--short` folder",
+        "project cap",
+        "half of the machine's slot count, rounded up",
+        "the first 12 hex digits of the sha256 of its full path",
+        "neither counted nor capped",
+        "`machine_max`",
+        "`reserved_slot`",
+        "`project_cap`",
+        "one function, `heavy_slot::parallelism`",
+        "which every heavy command uses",
+        "the build jobs are the cores shared out over the slots, at least 2",
+        "the test threads are 4",
+    ] {
+        for (name, text) in &docs {
+            assert!(text.contains(phrase), "{name} lacks {phrase:?}");
+        }
+    }
+}
