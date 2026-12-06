@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-html-report-in-moai
 title: "The html report rules and templates live in one reference of the moai skill, and the separate report skill, its bundle pack copy and the update layer that installs it are removed"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: spec/html-report-in-moai-20261207
+approval: {by: user, at: 2026-12-07, basis: "카드 노트 13327(리더 대화의 선택 질문, 2026-12-07 07:5x KST)과 결정 기록 ⑲의 같은 시각 줄: 사용자가 승인을 골랐어요(D-3 새 라우트 없이 진입점 문장으로, D-4 references/report/). 승인 대상 digest는 리더가 head f4ace34287의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:6b774e44b92a906da38ed3357813836afeeb9a1b91628c681889d7e96db307d5"}
 ---
 
 # The html report rules and templates live in one reference of the moai skill, and the separate report skill, its bundle pack copy and the update layer that installs it are removed
