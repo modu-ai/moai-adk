@@ -8,6 +8,7 @@
 #![cfg(unix)]
 
 mod common;
+use common::CleanEnv;
 
 use moai_cli::go_settings_clean::{
     chosen_launcher, launcher_shown, launcher_state, rust_status_line, LauncherState,
@@ -227,33 +228,24 @@ fn a_new_spelling_outside_the_baseline_fails_the_scan_and_a_lower_count_passes()
     assert!(over_baseline(&[base("state_root.rs", "fn quiet() {}\n")]).is_empty());
 }
 
-/// Only the state folder of the one remaining name is skipped (SPEC-20261205-plain-state-dir
-/// REQ-3: the earlier `.moai-cli` name is retired with its reads, so a leftover folder is just a
-/// folder whose contents detect sees).
 #[test]
-fn detect_skips_the_state_folder() {
-    let project = tempfile::tempdir().unwrap();
-    let dir = project.path().join(".moai").join("tools");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("helper.py"), "print(1)\n").unwrap();
-    fs::write(dir.join("package.json"), "{}\n").unwrap();
-    let d = detect(project.path()).unwrap();
-    assert!(d.languages.is_empty(), "{:?}", d.languages);
-    assert!(d.manifests.is_empty(), "{:?}", d.manifests);
-    assert_eq!(d.project_kind, "new");
+fn detect_skips_the_state_folder_of_either_name() {
+    for folder in [".moai", ".moai-cli"] {
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path().join(folder).join("tools");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("helper.py"), "print(1)\n").unwrap();
+        fs::write(dir.join("package.json"), "{}\n").unwrap();
+        let d = detect(project.path()).unwrap();
+        assert!(d.languages.is_empty(), "{folder}: {:?}", d.languages);
+        assert!(d.manifests.is_empty(), "{folder}: {:?}", d.manifests);
+        assert_eq!(d.project_kind, "new", "{folder}");
 
-    // The same file beside the state folder counts.
-    fs::write(project.path().join("helper.py"), "print(1)\n").unwrap();
-    let d = detect(project.path()).unwrap();
-    assert_eq!(d.languages, ["python"]);
-
-    // A leftover earlier folder is a plain folder now: its contents are seen, not skipped.
-    let project = tempfile::tempdir().unwrap();
-    let dir = project.path().join(".moai-cli").join("tools");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("helper.py"), "print(1)\n").unwrap();
-    let d = detect(project.path()).unwrap();
-    assert_eq!(d.languages, ["python"], "the earlier folder is plain now");
+        // The same file beside the state folder counts.
+        fs::write(project.path().join("helper.py"), "print(1)\n").unwrap();
+        let d = detect(project.path()).unwrap();
+        assert_eq!(d.languages, ["python"], "{folder}");
+    }
 }
 
 // --- SPEC-20261205-plain-state-dir: the first command moves the earlier folder ---------------
@@ -490,4 +482,135 @@ fn an_earlier_folder_with_worktrees_stays() {
     assert_earlier_untouched(&repo);
     assert!(repo.join(".moai-cli/worktrees/lane-1/.git").is_file());
     assert!(!repo.join(".moai").exists(), "nothing was made");
+}
+
+/// A temp HOME holding one installed version of this build, so `moai update` has a plan to
+/// confirm. Nothing outside the temporary folder is read or written.
+fn update_world() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap().join("home");
+    let folder = moai_cli::home_root::path(&home).join("versions/a");
+    fs::create_dir_all(folder.join("bin")).unwrap();
+    let exe = folder.join("bin/moai");
+    common::copy_executable(std::path::Path::new(env!("CARGO_BIN_EXE_moai")), &exe);
+    fs::hard_link(&exe, folder.join("bin/moai-cli")).unwrap();
+    let skill = folder.join("skills/moai");
+    fs::create_dir_all(skill.join("workflows")).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: moai\ndescription: fixture package\n---\n# MoAI\nbody\n",
+    )
+    .unwrap();
+    fs::write(skill.join("workflows/update.md"), "# UPDATE\nv1\n").unwrap();
+    fs::create_dir_all(folder.join("agents")).unwrap();
+    fs::write(
+        folder.join("agents/fake.md"),
+        "---\nname: moai-fake\ndescription: fake agent fixture\nreadonly: true\nisolation: none\nshape: sequential\n---\n\nFake agent body.\n",
+    )
+    .unwrap();
+    (tmp, home, exe)
+}
+
+fn run_update(
+    exe: &std::path::Path,
+    home: &std::path::Path,
+    cwd: &std::path::Path,
+    extra: &[&str],
+) -> serde_json::Value {
+    let out = std::process::Command::new(exe)
+        .arg("update")
+        .args(extra)
+        .clean_env()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("LC_ALL", "C")
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run moai update");
+    let envelope: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(envelope["ok"], serde_json::json!(true), "{envelope}");
+    envelope["result"].clone()
+}
+
+/// REQ-5: a confirmed `moai update` moves the earlier folder; its preview does not.
+#[test]
+fn update_moves_the_earlier_folder_only_after_a_confirmed_apply() {
+    let (_tmp, home, exe) = update_world();
+    let (_dir, repo) = earlier_project();
+
+    let preview = run_update(&exe, &home, &repo, &[]);
+    assert_earlier_untouched(&repo);
+
+    let digest = preview["plan_digest"].as_str().unwrap().to_string();
+    let applied = run_update(&exe, &home, &repo, &["--confirm", &digest]);
+    assert_eq!(applied["mode"], "applied", "{applied}");
+    assert!(
+        repo.join(".moai/cards/one.md").is_file(),
+        "the entries moved: {applied}"
+    );
+    assert!(
+        !repo.join(".moai-cli").exists(),
+        "the emptied folder is gone"
+    );
+}
+
+/// REQ-5: a read command moves nothing.
+#[test]
+fn a_read_command_leaves_the_earlier_folder_alone() {
+    let (dir, repo) = earlier_project();
+    let home = dir.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    moai_cli::ledger::register(&home, "demo").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_moai"))
+        .current_dir(&repo)
+        .clean_env()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .args(["card", "list", "--project", "."])
+        .output()
+        .expect("run moai card list");
+    let _ = out;
+    assert_earlier_untouched(&repo);
+}
+
+/// The HOME is not a project: `~/.moai-cli` is HOME state, retired only by `home-retire`, so a
+/// write command run from the HOME moves nothing out of it.
+#[test]
+fn a_home_given_as_the_project_is_never_moved() {
+    let (_tmp, home, exe) = update_world();
+    fs::create_dir_all(home.join(".moai-cli/state")).unwrap();
+    fs::write(home.join(".moai-cli/state/kept"), "home state\n").unwrap();
+    let kept = || {
+        assert_eq!(
+            fs::read_to_string(home.join(".moai-cli/state/kept"))
+                .ok()
+                .as_deref(),
+            Some("home state\n"),
+            "the earlier HOME folder stays where it is"
+        );
+        assert!(!home.join(".moai/state/kept").exists());
+    };
+
+    moai_cli::ledger::register(&home, "demo").unwrap();
+    std::process::Command::new(&exe)
+        .current_dir(&home)
+        .clean_env()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .args(["card", "add", "--title", "first", "--project", "."])
+        .output()
+        .expect("run moai card add");
+    kept();
+
+    let preview = run_update(&exe, &home, &home, &[]);
+    if let Some(digest) = preview["plan_digest"].as_str() {
+        run_update(&exe, &home, &home, &["--confirm", digest]);
+    }
+    kept();
 }
