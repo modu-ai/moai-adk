@@ -356,3 +356,47 @@ fn single_preview_a_head_with_no_pass_is_refused_with_the_text_of_the_landing() 
     assert_eq!(w.integ(), tip);
     assert_eq!(events(&w), rows);
 }
+
+/// C-822: a card that is already done with this very head is answered as done by a real landing,
+/// and nothing would land, so the preview says `would_land: false` with the reason `already_done`.
+#[test]
+fn single_preview_a_card_already_done_with_the_head_does_not_say_would_land() {
+    let w = World::new();
+    let card = w.review_card("apps/one/");
+    let head = w.lane("notes/one.md", "ok\n");
+    w.pass(&card, &head);
+    let landed = w.card(Some(S_LEAD), &land_args(&card, &head, &[]));
+    assert_eq!(envelope(&landed)["ok"], json!(true), "{landed:?}");
+    assert_eq!(w.state(&card), "done");
+    let (tip, rows) = (w.integ(), events(&w));
+
+    let r = result(&w.card(Some(S_LEAD), &land_args(&card, &head, &["--preflight"])));
+    assert_eq!(r["would_land"], json!(false), "{r}");
+    assert_eq!(r["reason"], json!("already_done"), "{r}");
+    assert_eq!(r["preflight"], json!(true), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(w.integ(), tip);
+    assert_eq!(events(&w), rows);
+}
+
+/// C-822: the batch preview assumes the scans of a PASS (D-3) and its answer says so.
+#[test]
+fn batch_preview_says_that_the_scans_were_assumed() {
+    let w = World::new();
+    let c1 = w.review_card("apps/1/");
+    let c2 = w.review_card("apps/2/");
+    let h1 = w.lane("notes/1.md", "ok\n");
+    let h2 = w.lane("notes/2.md", "ok\n");
+    w.pass(&c1, &h1);
+    w.pass(&c2, &h2);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&batch(
+        &w,
+        &[(&c1, &h1), (&c2, &h2)],
+        &check,
+        None,
+        &["--preflight"],
+    ));
+    assert_eq!(names(&r["would_land"]), vec![c1.clone(), c2.clone()], "{r}");
+    assert_eq!(r["scans_assumed"], json!(true), "{r}");
+}
