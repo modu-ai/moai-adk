@@ -513,12 +513,13 @@ pub struct SessionRequest {
     pub prompt: Option<String>,
     /// The first input a role flag hands the host: [`FIRST_INPUT_LEADER`] or [`FIRST_INPUT_AGENT`],
     /// the last argument of the host command (SPEC-20261125-agent-team-session-names REQ-7 and
-    /// REQ-8). `None` hands the host nothing. A resumed conversation carries no first input: the
-    /// role mode is already in the conversation it continues.
+    /// REQ-8). `None` hands the host nothing. It also says which role flag was given, so a
+    /// resumed request keeps it (same model, effort and notes as a new launch) and the host
+    /// command leaves it out: the role mode is already in the conversation it continues.
     #[serde(default)]
     pub first_input: Option<String>,
-    /// The resume mode (C-745): `Some` hands the host `--resume [<id>]` or `--continue` and
-    /// replaces the first input with nothing.
+    /// The resume mode (C-745): `Some` hands the host `--resume [<id>]` or `--continue`, and
+    /// then no first input.
     #[serde(default)]
     pub resume: Option<Resume>,
     #[serde(default = "default_claude_bin")]
@@ -970,9 +971,8 @@ fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'stati
         return Ok((r.clone(), Vec::new()));
     }
     // REQ-28: `-a` reads the agent row, like a role session; `-l` and a launch without a role
-    // flag read the flat entry as before. The launcher fills `role` from its flags (C-745), so
-    // this judgment keys on the role only — never on the first input, which a resume clears.
-    let agent_flag = r.role.as_deref() == Some("agent");
+    // flag read the flat entry as before.
+    let agent_flag = r.role.is_none() && r.first_input.as_deref() == Some(FIRST_INPUT_AGENT);
     let Some(role) = r.role.as_deref().or(agent_flag.then_some("agent")) else {
         return apply_flat_choice(r);
     };
@@ -989,12 +989,6 @@ fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'stati
         }
         None => None,
     };
-    // A role whose row is not saved keeps the launch shape it had before C-745: `-l` falls back
-    // to the flat entry (or the default alias `opus`) rather than discovering the default
-    // table's full leader id, and a resumed `-a -r` without an agent row does the same.
-    if saved.is_none() {
-        return apply_flat_choice(r);
-    }
     let from_saved = saved.is_some();
     let Some(choice) =
         saved.or_else(|| crate::model_effort_settings::default_choice(&r.host, role))
@@ -1081,6 +1075,9 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         } else {
             "no role: a plain host session; no role or session name is added (#2053)"
         });
+        if r.resume.is_some() && r.first_input.is_some() {
+            notes.push("a resumed conversation takes no first input: the role mode is already in the conversation it continues");
+        }
         if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
             notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role, else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
         } else {

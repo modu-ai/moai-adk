@@ -1191,8 +1191,9 @@ fn launch(
     if o.resume.is_some() && o.continue_conversation {
         return Err("`--resume` (-r) and `--continue` (-c) cannot be used together: each one alone names what to continue".into());
     }
-    // The resume mode the host flag carries; a resumed conversation takes no first input, so a
-    // role flag beside it keeps its shape (name, mode, model, effort) without one.
+    // The resume mode the host flag carries. A role flag beside it keeps the whole shape of a new
+    // role launch (name, mode, model, effort, notes), all read from `first_input`; the host
+    // command alone leaves the first input out of a resumed conversation.
     let resume = o.resume.clone().map(|id| {
         id.map_or(
             moai_cli::session::Resume::Picker,
@@ -1202,16 +1203,14 @@ fn launch(
     let resume = resume.or(o
         .continue_conversation
         .then_some(moai_cli::session::Resume::Continue));
-    let first_input = if resume.is_some() {
-        None
-    } else if o.leader {
+    let first_input = if o.leader {
         Some(moai_cli::session::FIRST_INPUT_LEADER)
     } else if o.agent {
         Some(moai_cli::session::FIRST_INPUT_AGENT)
     } else {
         None
     };
-    if first_input.is_some() && prompt.is_some() {
+    if first_input.is_some() && resume.is_none() && prompt.is_some() {
         return Err("a PROMPT cannot be given with `-l` or `-a`: those hand the host the first input themselves, and instructions arrive as a message".into());
     }
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
@@ -1219,9 +1218,7 @@ fn launch(
     // REQ-8); the claim itself is made further down, after every refusal that takes no lock. A
     // `--name` beside a role flag is looked up the same way (D-3).
     let mut alternatives: Vec<String> = Vec::new();
-    // The role flags decide the machine-wide name, not the first input: a resumed role session
-    // keeps its name and its lock the same way (C-745), so `-l -r` still holds the leader lock.
-    let machine_wide = o.leader || o.agent;
+    let machine_wide = first_input.is_some();
     if machine_wide {
         use moai_cli::session::machine_names::{plan_fixed, plan_lane};
         let here = std::env::current_dir()
@@ -1255,27 +1252,16 @@ fn launch(
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
     .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
-    // user setting `launcher.role_access` only decides a launch without a role flag. The key is
-    // the role flags themselves, never the resume mode: a roleless resume (cc -r <id>, -c) is a
-    // plain launch of this folder and lands in the host's own mode like any other (a bypass
-    // through `-r` would be a permission escalation).
-    let role_flag = o.leader || o.agent;
-    let access = match (role_flag, o.permissions) {
+    // user setting `launcher.role_access` only decides a launch without a role flag. The resume
+    // options never enter this choice: a roleless resume (`-r`, `-c`) is a plain launch in the
+    // host's own mode, since a bypass through them would be a permission escalation.
+    let access = match (first_input.is_some(), o.permissions) {
         (true, false) => moai_cli::session::Access::Full,
         (true, true) => moai_cli::session::Access::Prompt,
         (false, _) => settings.access,
     };
     let mut request = SessionRequest {
-        // A resumed role session is that role's session (C-745 review F1): the flags fill the
-        // role, so the saved agent/leader row and the role notes key on it, never on the first
-        // input a resume clears.
-        role: if o.leader {
-            Some("leader".into())
-        } else if o.agent {
-            Some("agent".into())
-        } else {
-            None
-        },
+        role: None,
         host: host.into(),
         name: o.name,
         model: o.model,

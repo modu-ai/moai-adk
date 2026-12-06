@@ -288,59 +288,48 @@ fn write_saved_rows(home: &Path) {
     .unwrap();
 }
 
-/// A resumed `-a -r` reads the agent row of the saved models — the same model and effort a new
-/// `moai cc -a` takes (the review finding F1: it must not fall back to the roleless defaults).
+/// The `--model` and `--effort` values of a dry run.
+fn model_and_effort(v: &Value) -> (String, String) {
+    let argv = argv_of(v);
+    let after = |flag: &str| {
+        let at = argv
+            .iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("no {flag}: {v}"));
+        argv[at + 1].clone()
+    };
+    (after("--model"), after("--effort"))
+}
+
+/// A resumed `-a -r` takes the model and effort a new `moai cc -a` takes: the saved agent row
+/// (the review finding F1: it must not fall back to the roleless defaults).
 #[test]
-fn a_lane_resume_reads_the_agent_row_of_the_saved_models() {
+fn a_lane_resume_takes_the_model_and_effort_of_a_new_lane_launch() {
     let home = tempfile::TempDir::new().unwrap();
     write_saved_rows(home.path());
-    let v = dry_run(
-        home.path(),
-        &[
-            "cc",
-            "-a",
-            "--name",
-            "agent-resume",
-            "-r",
-            "sess-123",
-            "--dry-run",
-        ],
-    );
-    let argv = argv_of(&v);
-    let model_at = argv.iter().position(|a| a == "--model").unwrap();
-    assert_eq!(argv[model_at + 1], "claude-haiku-5-5", "{v}");
-    let effort_at = argv.iter().position(|a| a == "--effort").unwrap();
-    assert_eq!(argv[effort_at + 1], "xhigh", "{v}");
+    let base = ["cc", "-a", "--name", "agent-resume", "--dry-run"];
+    let new = dry_run(home.path(), &base);
+    let resumed = dry_run(home.path(), &[&base[..], &["-r", "sess-123"]].concat());
+    let saved = ("claude-haiku-5-5".to_string(), "xhigh".to_string());
+    assert_eq!(model_and_effort(&new), saved, "{new}");
+    assert_eq!(model_and_effort(&resumed), saved, "{resumed}");
     assert!(
-        !v["notes"].to_string().contains("no role"),
-        "a resumed lane session is not reported as roleless: {v}"
+        !resumed["notes"].to_string().contains("no role"),
+        "a resumed lane session is not reported as roleless: {resumed}"
     );
 }
 
-/// A resumed `-l -r` reads the leader row the same way.
+/// A resumed `-l -r` takes the model and effort a new `moai cc -l` takes. Neither reads a saved
+/// `leader` row (SPEC-20261124-launcher-retire-role-flags REQ-5, SPEC-20261125-agent-team-
+/// session-names AC-5): `-l` keeps the flat entry or the host default.
 #[test]
-fn a_leader_resume_reads_the_leader_row_of_the_saved_models() {
+fn a_leader_resume_takes_the_model_and_effort_of_a_new_leader_launch() {
     let home = tempfile::TempDir::new().unwrap();
     write_saved_rows(home.path());
-    let v = dry_run(
-        home.path(),
-        &[
-            "cc",
-            "-l",
-            "--name",
-            "leader-test-resume",
-            "-r",
-            "sess-abc",
-            "--dry-run",
-        ],
-    );
-    let argv = argv_of(&v);
-    let model_at = argv.iter().position(|a| a == "--model").unwrap();
-    assert_eq!(argv[model_at + 1], "claude-opus-5-5", "{v}");
-    let effort_at = argv.iter().position(|a| a == "--effort").unwrap();
-    assert_eq!(argv[effort_at + 1], "max", "{v}");
-    assert!(
-        !argv.contains(&"claude-sonnet-5-5".to_string()),
-        "the leader row, not the agent row: {v}"
-    );
+    let base = ["cc", "-l", "--name", "leader-test-resume", "--dry-run"];
+    let new = dry_run(home.path(), &base);
+    let resumed = dry_run(home.path(), &[&base[..], &["-r", "sess-abc"]].concat());
+    let default = ("opus".to_string(), "medium".to_string());
+    assert_eq!(model_and_effort(&new), default, "{new}");
+    assert_eq!(model_and_effort(&resumed), default, "{resumed}");
 }
