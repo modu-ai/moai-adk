@@ -28,6 +28,7 @@ When to read: at VERIFY, and at RUN before the first check run, in a project MoA
 | cpp | languages/c-cpp.md |
 | csharp | languages/csharp.md |
 | swift | languages/swift.md |
+| lua | languages/lua.md |
 
 The guides live under `references/languages/` of this skill. A language the detector does not know gets no guide: use the project's own declarations only and say that no guide exists.
 

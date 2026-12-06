@@ -974,6 +974,7 @@ mod tests {
             tracked: None,
             moved: Vec::new(),
             stack: Stack::Rust,
+            detected: Vec::new(),
         }
     }
 

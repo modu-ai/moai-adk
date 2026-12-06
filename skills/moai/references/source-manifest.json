@@ -58,15 +58,6 @@
         "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. A request is routed to READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, WORK or LEADER through references/routes.json; an open question is sorted before anyone is asked; a report figure names its command (an empty output is not zero); and the skill asks the host's agent tool for delegation."
       }
     },
-    "references/adapters/aside.md": {
-      "sha256": "821ba6c058e265aa2d65dc64dd69bdc8212f487b095ab8fdc5822d99ce99ec46",
-      "origin": {
-        "kind": "design-spec",
-        "template_id": "adapter-aside",
-        "adoption": "new",
-        "reason": "Written for the Aside adapter: when MoAI uses Aside, the commands that print Aside's version-matched guides (aside guide, aside skills), the permission lines (Guard by default, full-access only with the user's confirmation), CLI only and never MCP, and the fallback when Aside is missing. Checked against https://docs.aside.com/help/developers and /help/security and the Aside CLI 1.26.1111.1046 help (read 2026-11-13). No design-22 template exists for adapters."
-      }
-    },
     "references/adapters/orca.md": {
       "sha256": "d5703011558e4ed46df0c82997577f2fcefabd1ff54f8a6c6c5f4605f9ef3e4d",
       "origin": {
@@ -293,7 +284,7 @@
       }
     },
     "references/internal/quality.md": {
-      "sha256": "a2f0636a1451142334164d97296e01f92a1fcfacd75227ec19e0ae394d575844",
+      "sha256": "2025eb013987b2bc886dcc1bc6a11e4400fb12ca0bb39e2b19c30a7f34dbd361",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-quality",
@@ -380,7 +371,7 @@
       }
     },
     "references/internal/web-pages.md": {
-      "sha256": "fcbc89dd2e25cfaac597728d27dbea477a924877ca07d161d37b65c88c57f760",
+      "sha256": "b6c20b3c7724a1baea129b4fe49870074a759d863d09ba73af7a9f1eb7c93536",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-web-pages",
@@ -431,6 +422,15 @@
         "template_id": "language-guide",
         "adoption": "new",
         "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected languages javascript and typescript (package manager by lockfile, scripts first, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/lua.md": {
+      "sha256": "645e6226894b974b3b989d7e6e2fb7f93fc83c56ecddcca185cc920a5c2f077f",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261204-check-affected-defaults slice S2 (REQ-8): the Lua guide the mapping row names, the shipped catalog 14th language — interpreter forms (lua vs LuaJIT), defaults with the evidence each needs (stylua, luacheck, busted, luarocks), the dependency existence check and traps for agents. Written new; nothing copied from the Go-era language rules."
       }
     },
     "references/languages/php.md": {
@@ -488,7 +488,7 @@
       }
     },
     "workflows/audit.md": {
-      "sha256": "85a84a7fd50cb134c3858bc0e4e20c742033ac2e29ecb943699964732c4c634c",
+      "sha256": "4f5d5272e9c0ed7a1c383db6ad8e83e050bb153ccd8098176757f08e7595b54f",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",
@@ -524,7 +524,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "4cb8a049de7352b3828ed6603fd1085ffddfb0a65e75c68815fe9344b8f5f4fe",
+      "sha256": "af81d9e5aa484b3a12aea1b0e3715b4c34e50276b1cb6f4eaa413698becdee49",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",

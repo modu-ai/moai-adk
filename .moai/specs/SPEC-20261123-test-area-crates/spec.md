@@ -2,7 +2,7 @@
 id: SPEC-20261123-test-area-crates
 title: "The integration tests run from eight area crates, one area moved per slice, with test names kept as module paths and check affected building only area crates"
 status: draft
-revision: 2
+revision: 3
 created: 2026-11-23
 parent: null
 branch: spec/20261123-test-area-crates-card
@@ -78,6 +78,7 @@ This SPEC plans the work only. No file moves before build 19 is made (leader dec
 - REQ-16 (REQ-14): The exemption and baseline tables of those scans shall name a moved file by its `tests/<area>/<module>.rs` path.
 - REQ-17 (REQ-3): The home guard baseline shall name a moved test by the area crate as its binary and `<module>::<fn>` as its name.
 - REQ-18 (REQ-2): A test that starts its own test binary again shall name the child test by its module path when the file is a module of an area crate.
+- REQ-19 (REQ-1): The test tree shall keep a target of its own for each top-level test file that a `src/` unit test or a file held by another open card names by its top-level path.
 
 ## Acceptance
 
@@ -162,6 +163,16 @@ The run time stays about the same because the same tests run. The saving is in c
    - READY.
 2. A lane whose open branch changes a moved file merges the tip once and moves its edit into the module (the scan of REQ-4 points it there). The lander states in each MERGED note which area moved.
 
+### 슬라이스 2: repo 영역 (카드 C-804, 개정 3)
+
+`f3b5a1ac8e`에서 repo 영역의 최상위 테스트 파일은 47개입니다. 44개를 `tests/repo/` 모듈로 옮기고 3개는 따로 남깁니다(D-9).
+
+쓰는 곳: `tests/repo/**`, 옮기는 `tests/*.rs`, `tests/areas.toml`과 `tools/repo_scans.json`(둘 다 line lease), `tests/test_area_layout.rs`, `tests/repo_scans_table.rs`, `tests/state_folder_mentions.rs`, `tests/process_table_default.rs`, `tests/fixtures/state_folder_literals/allow.tsv`, `tests/fixtures/home_isolation/binary_without_home.txt`.
+
+확인: AC-1, AC-5, AC-6, AC-7을 이 슬라이스에 적용하고, `moai check affected --list`가 `tests/repo/` 파일 하나의 변경에서 `--test repo`와 모듈 필터를 고르는지 출력으로 남깁니다. 전후 측정은 D-10의 네 가지를 같은 머신, 같은 명령으로 합니다. 사용자가 고른 기준이 나아지지 않으면 되돌립니다.
+
+REQ-11(영역 바이너리 빌드 실패를 고른 모듈마다 보고)은 이 슬라이스에서도 열린 채입니다. 등록부를 늘리기가 아닌 방식으로 바꾸므로 tier 2이고, READY 체크는 넓은 세트가 돕니다.
+
 ## Risks
 
 - R-1: Conflicts with open branches. A moved file that a branch edits becomes a rename conflict. The order and one area per slice keep each wave small; project, with 29 open edits, goes last.
@@ -181,6 +192,9 @@ The run time stays about the same because the same tests run. The saving is in c
 | D-6 | Slice 1 moves the card area first, ahead of the order of D-5 (leader dispatch, note 8564): the area that changes most often is where the saving counts. One area per slice still holds; the open branch that holds `tests/card_heartbeat_cli.rs` (C-117) is not moved yet. | The leader's priority; the conflict is one file, left on top. | Waiting for the fewest-edits order. |
 | D-7 | `card_cleanup_outbox_cli` stays a top-level target (REQ-8: it calls `set_var`). | A process-global call must not share one process with other modules. | Moving it and rewriting its test. |
 | D-8 | `tests/card_heartbeat_cli.rs` is a new file of the open card C-117 and is not on the integration tip, so slice 1 does not move it and does not write it. The layout scan (REQ-4) refuses a top-level `tests/card_*.rs` once the card area has moved, so C-117 adds it as `tests/card/card_heartbeat_cli.rs` with one `mod` line in `tests/card/main.rs` when it merges the tip. | C-117 holds the path; the scan points its author to the module. | Waiting for C-117 to land before moving the area. |
+| D-9 | The repo area is the next slice and a pilot (card C-804): `repo_scans_table`, `git_env_scrub` and `e2e_temp_home_cli` stay targets of their own (REQ-19), so `src/check_affected.rs`, `src/check_fast.rs` and `src/heavy_slot.rs` are not changed. | The unit tests of the first two files read them as top-level targets; `tests/skill_references_scan.rs`, held by another open card, names the third. | Changing those `src/` files in this slice. |
+| D-10 | The pilot measures four builds before and after: cold, nothing changed, one test file touched, and `tests/common/mod.rs` or a `src/` file touched. Which of them decide keeping or reverting the slice is the user's choice at approval, from the before numbers. | Merging can speed up one build and slow another down; no number is measured yet. | Choosing the measure from reasoning alone. |
+| D-11 | Files move only after the user's approval and after the card that now edits the same test ledgers (C-753) has landed. The before numbers that decide are taken again on that tip. | Both change `tests/repo_scans_table.rs`, `tests/state_folder_mentions.rs` and the state folder allow list. | Moving on today's tip. |
 
 ### Unsettled
 

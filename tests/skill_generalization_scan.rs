@@ -1,5 +1,5 @@
 //! Generalization scan of the shipped skill texts that no other change rewrites: the adapter
-//! note, the git-safety, commit-trailers and loop references, the output style and the ten
+//! note, the git-safety, commit-trailers and loop references, the output style and the eleven
 //! language texts. A user project reads them, so they carry no retired host, no Issue, pull
 //! request or card number, no internal tool path and no empty cell in a defaults table; the
 //! manifest's origin reasons carry no retired host either.
@@ -32,7 +32,7 @@ fn covered() -> Vec<String> {
         .map(|n| format!("languages/{n}"))
         .collect();
     languages.sort();
-    assert_eq!(languages.len(), 10, "the language texts: {languages:?}");
+    assert_eq!(languages.len(), 11, "the language texts: {languages:?}");
     files.extend(languages);
     files
 }
