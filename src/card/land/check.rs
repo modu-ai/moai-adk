@@ -662,9 +662,11 @@ pub(super) fn head_paths(project: &Path, tip: &str, head: &str) -> Result<Vec<St
 /// `tests/<bin>/main.rs`; a unit test `<module path>::<test>` is in the longest prefix of its
 /// module path that is a file under `src/`.
 fn test_file(project: &Path, commit: &str, binary: &str, test: &str) -> Option<String> {
+    // A landing file hands git no argument list (the landing boundary scan): the entry of `path`
+    // in `commit` comes from the landcore wrapper, and a path it does not hold lists nothing.
     let exists = |path: &str| {
-        landcore::git(project, &["cat-file", "-e", &format!("{commit}:{path}")])
-            .is_ok_and(|out| out.status.success())
+        landcore::tree_entry(project, commit, path)
+            .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
     };
     let segments: Vec<&str> = test.split("::").collect();
     let mut candidates: Vec<String> = Vec::new();
