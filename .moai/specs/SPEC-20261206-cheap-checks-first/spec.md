@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261206-cheap-checks-first
 title: "가벼운 검사는 순서표 자리를 잡기 전에 끝내고, 커밋 때 거르고, Rust가 안 바뀌면 무거운 단계를 빼요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-06
+approval: {by: user, at: 2026-12-06, basis: "리더 USER-DECISION 노트 13193(AskUserQuestion, 17:04 KST): 추천대로 승인, Q0 승인, Q1~Q6 A. 결정 기록 17:04 KST 줄과 같음. 옮겨 적기는 노트 13094 방식(작성 레인이 옮겨 적기). 작성 레인이 digest를 다시 읽어 같은지 확인", digest: "sha256:504d4e42ecd7f7fa8f8d1fd8c5c750f72cd6b64e4d69e2e1f06437f5ee69638d"}
 ---
 
 # 가벼운 검사는 순서표 자리를 잡기 전에 끝내고, 커밋 때 거르고, Rust가 안 바뀌면 무거운 단계를 빼요
