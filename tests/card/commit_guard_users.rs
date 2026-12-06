@@ -174,7 +174,9 @@ fn an_unreadable_registry_keeps_the_guard_on() {
     let (_d, root) = repo("issue/12-fix-typo");
     let elsewhere = root.join("home/elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
-    let clone_state = root.join(".git/.moai-cli");
+    // The clone state folder the clone resolves to (SPEC-20261205-plain-state-dir): the
+    // resolver answers it, so no folder name is spelled here.
+    let clone_state = moai_cli::clone_root::path(&root.join(".git"));
     fs::create_dir_all(&clone_state).unwrap();
     std::os::unix::fs::symlink(&elsewhere, clone_state.join("sessions")).unwrap();
     assert_eq!(guards(&root, PLAIN), (true, Some(2)));
@@ -192,15 +194,17 @@ fn a_linked_clone_state_folder_keeps_the_guard_on() {
         if with_sessions {
             fs::create_dir(empty.join("sessions")).unwrap();
         }
-        std::os::unix::fs::symlink(&empty, root.join(".git/.moai-cli")).unwrap();
+        // The clone state folder the clone resolves to (SPEC-20261205-plain-state-dir).
+        let clone_state = moai_cli::clone_root::path(&root.join(".git"));
+        std::os::unix::fs::symlink(&empty, &clone_state).unwrap();
         assert_eq!(
             guards(&root, PLAIN),
             (true, Some(2)),
             "with_sessions={with_sessions}"
         );
         // The same layout as a real folder is an empty registry: no lane, no guard.
-        fs::remove_file(root.join(".git/.moai-cli")).unwrap();
-        fs::create_dir_all(root.join(".git/.moai-cli/sessions")).unwrap();
+        fs::remove_file(&clone_state).unwrap();
+        fs::create_dir_all(clone_state.join("sessions")).unwrap();
         assert_eq!(guards(&root, PLAIN), (false, Some(0)));
     }
 }

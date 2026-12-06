@@ -1,5 +1,5 @@
 //! Which folder under HOME holds this generation's state: always `~/.moai`
-//! (SPEC-20261123-home-state-retire REQ-16). The earlier `~/.moai-cli` ([`crate::HOME_STATE_DIR`])
+//! (SPEC-20261123-home-state-retire REQ-16). The earlier `~/.moai-cli` ([`crate::home_state_retire::EARLIER_HOME_STATE`])
 //! is neither asked about nor written; [`crate::home_state_retire`] is what moves it aside. What a
 //! writer does under a Go, mixed, interrupted or refused `~/.moai` is the answer of
 //! [`crate::home_write::check`], not of the resolver. A schema-2 marker (#2871 I2 R1,
@@ -77,12 +77,12 @@ pub fn adopt_new(home: &Path, created_by: &str) -> Result<bool, String> {
 /// Both HOME state folders under `home`, this generation's and the earlier one, for a judgement
 /// that must see both. Writes nothing and makes no file-system call.
 pub(crate) fn both_state_dirs(home: &Path) -> [PathBuf; 2] {
-    [MOAI_DIR, crate::HOME_STATE_DIR].map(|name| home.join(name))
+    [MOAI_DIR, crate::home_state_retire::EARLIER_HOME_STATE].map(|name| home.join(name))
 }
 
 /// A folder name that is a HOME state root of either name (walks that look for the root).
 pub fn is_state_dir_name(name: &std::ffi::OsStr) -> bool {
-    name == crate::HOME_STATE_DIR || name == MOAI_DIR
+    name == crate::home_state_retire::EARLIER_HOME_STATE || name == MOAI_DIR
 }
 
 #[cfg(test)]
@@ -94,13 +94,13 @@ mod tests {
     fn home_state_is_always_moai_and_both_names_are_state_folders() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        fs::create_dir(h.join(crate::HOME_STATE_DIR)).unwrap();
+        fs::create_dir(h.join(crate::home_state_retire::EARLIER_HOME_STATE)).unwrap();
         assert_eq!(dir(h), MOAI_DIR);
         assert_eq!(path(h), h.join(".moai"));
         assert_eq!(backup_root(h), Ok(h.join(".moai/backups")));
         assert!(is_state_dir_name(std::ffi::OsStr::new(".moai")));
         assert!(is_state_dir_name(std::ffi::OsStr::new(
-            crate::HOME_STATE_DIR
+            crate::home_state_retire::EARLIER_HOME_STATE
         )));
         assert!(!is_state_dir_name(std::ffi::OsStr::new(".moai-backup")));
     }
@@ -111,7 +111,10 @@ mod tests {
         let h = home.path();
         assert_eq!(
             both_state_dirs(h),
-            [h.join(".moai"), h.join(crate::HOME_STATE_DIR)]
+            [
+                h.join(".moai"),
+                h.join(crate::home_state_retire::EARLIER_HOME_STATE)
+            ]
         );
         assert_eq!(fs::read_dir(h).unwrap().count(), 0, "nothing is made");
     }
@@ -130,14 +133,23 @@ mod tests {
         assert_eq!(adopt_new(home.path(), "test"), Ok(false), "only once");
         // Only an earlier `~/.moai-cli`: a new HOME, and the earlier folder stays empty.
         let earlier = tempfile::tempdir().unwrap();
-        fs::create_dir(earlier.path().join(crate::HOME_STATE_DIR)).unwrap();
+        fs::create_dir(
+            earlier
+                .path()
+                .join(crate::home_state_retire::EARLIER_HOME_STATE),
+        )
+        .unwrap();
         assert!(is_new_home(earlier.path()));
         assert_eq!(adopt_new(earlier.path(), "test"), Ok(true));
         assert!(earlier.path().join(".moai/moai.json").is_file());
         assert_eq!(
-            fs::read_dir(earlier.path().join(crate::HOME_STATE_DIR))
-                .unwrap()
-                .count(),
+            fs::read_dir(
+                earlier
+                    .path()
+                    .join(crate::home_state_retire::EARLIER_HOME_STATE)
+            )
+            .unwrap()
+            .count(),
             0
         );
         // A Go `~/.moai`: not ours, nothing written into it.
@@ -184,29 +196,14 @@ mod tests {
     fn home_state_paths_are_resolved_per_home() {
         let allowed: &[(&str, usize, &str)] = &[
             (
-                "star_ask.rs",
-                1,
-                "the unit test creates the earlier folder to show nothing is written in it; the code asks home_root::path",
-            ),
-            (
                 "home_state_retire.rs",
-                2,
-                "the one place that names the earlier folder on purpose: the archive step's source path and one unit-test fixture",
+                3,
+                "the one place that names the earlier folder on purpose: the constant, the archive step's source path and one unit-test fixture",
             ),
             (
                 "hooks.rs",
                 1,
                 "hooks are refused inside either HOME state root",
-            ),
-            (
-                "project_home.rs",
-                1,
-                "the unit test creates the earlier folder to show it is not answered; the code asks home_root::path",
-            ),
-            (
-                "usage_limit.rs",
-                2,
-                "unit-test fixture of the earlier layout",
             ),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -234,7 +231,7 @@ mod tests {
                     .unwrap()
                     .lines()
                     .filter(|l| !l.trim_start().starts_with("//"))
-                    .filter(|l| l.contains("HOME_STATE_DIR"))
+                    .filter(|l| l.contains("EARLIER_HOME_STATE"))
                     .count();
                 if n > 0 {
                     found.insert(rel, n);

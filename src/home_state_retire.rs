@@ -35,6 +35,9 @@ pub const ARCHIVE_DIR: &str = "archive";
 pub const KIND: &str = "state-retire";
 const MANIFEST_PREFIX: &str = "state-retire-manifest-";
 const ARCHIVE_PREFIX: &str = "moai-cli-";
+/// The earlier HOME state folder this step archives (SPEC-20261205-plain-state-dir REQ-3): this
+/// module is the one place that names it on purpose — as the source of the one-rename move.
+pub const EARLIER_HOME_STATE: &str = ".moai-cli";
 /// Test seam of the apply: stop at a step like a crash would (debug builds only):
 /// `after_manifest_tmp` (this module's, the manifest is whole under its temporary name),
 /// `after_manifest` (this module's, between the manifest and the journal) or a point of
@@ -78,7 +81,7 @@ impl Confirm {
 
 /// The earlier state folder. This module is the one place that names it on purpose.
 fn earlier(home: &Path) -> PathBuf {
-    home.join(crate::HOME_STATE_DIR)
+    home.join(EARLIER_HOME_STATE)
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -601,7 +604,7 @@ mod tests {
     #[test]
     fn path_entries_keep_only_the_entries_under_the_earlier_folder() {
         let home = tempfile::tempdir().unwrap();
-        let old = home.path().join(crate::HOME_STATE_DIR);
+        let old = home.path().join(EARLIER_HOME_STATE);
         let path = std::env::join_paths([
             old.join("path"),
             PathBuf::from("/usr/bin"),

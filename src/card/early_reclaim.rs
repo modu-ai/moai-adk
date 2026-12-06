@@ -588,13 +588,13 @@ mod cache_tests {
     fn an_old_layout_runtime_state_folder_is_not_work() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let earlier = root.join(crate::PROJECT_STATE_DIR);
+        let earlier = root.join(".moai-cli");
         std::fs::create_dir_all(&earlier).unwrap();
         std::fs::write(earlier.join("project.yaml"), "schema_version: 2\n").unwrap();
         let state = crate::state_root::rel(root, "state");
         assert_eq!(
             state,
-            format!("{}/state", crate::PROJECT_STATE_DIR),
+            format!("{}/state", crate::state_root::EARLIER_PROJECT_DIR),
             "the resolver picks the earlier layout"
         );
         let go = format!("{}/state", crate::state_root::MOAI_DIR);
@@ -602,7 +602,10 @@ mod cache_tests {
         let is = |line: &str| is_tool_cache_entry(&super::state_prefix(root), line);
         assert!(is(&format!("?? {state}/github/counts.json")));
         assert!(is(&format!("?? {go}/github/counts.json")));
-        assert!(!is(&format!("?? {}/other.json", crate::PROJECT_STATE_DIR)));
+        assert!(!is(&format!(
+            "?? {}/other.json",
+            crate::state_root::EARLIER_PROJECT_DIR
+        )));
         // The ignored-entry rule takes the same two folders, and each on its own (REQ-5).
         let regenerable =
             |entry: &str| super::is_regenerable_ignored(&super::state_prefix(root), entry);

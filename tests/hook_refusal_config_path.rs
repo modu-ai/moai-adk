@@ -184,9 +184,6 @@ fn each_refusal_names_the_older_file_read_when_it_is_alone() {
 #[test]
 fn no_refusal_names_the_earlier_home_folder() {
     for (rule, sentence) in refusals() {
-        assert!(
-            !sentence.contains(moai_cli::HOME_STATE_DIR),
-            "{rule}: {sentence}"
-        );
+        assert!(!sentence.contains(".moai-cli"), "{rule}: {sentence}");
     }
 }

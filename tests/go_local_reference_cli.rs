@@ -510,7 +510,10 @@ fn apply_rewrites_only_the_references_keeps_the_rules_and_reaches_a_profile() {
         &serde_json::to_vec(&plan).unwrap(),
     );
     assert!(fx.root.join(go("project.yaml")).is_file());
-    assert!(!fx.root.join(moai_cli::PROJECT_STATE_DIR).exists());
+    assert!(!fx
+        .root
+        .join(moai_cli::state_root::EARLIER_PROJECT_DIR)
+        .exists());
     let update = fx.ok(&["project-update-plan", fx.shown()], b"");
     let go_state = step(&update, "go-state");
     assert_ne!(go_state["state"], json!("blocked"), "{go_state}");
@@ -898,7 +901,9 @@ fn update_prints_the_picked_command_and_running_it_moves_the_folder() {
         assert!(fx.root.join(&moved).is_file(), "{others_move}");
         assert!(fx.read(LOCAL).contains(&moved), "{}", fx.read(LOCAL));
         assert!(
-            !fx.root.join(moai_cli::PROJECT_STATE_DIR).exists(),
+            !fx.root
+                .join(moai_cli::state_root::EARLIER_PROJECT_DIR)
+                .exists(),
             "{others_move}: no earlier state folder"
         );
     }

@@ -19,7 +19,6 @@
 //! dependencies that name `databases` stay a root-only fact (#2535). The tools those names
 //! imply are reported beside `detected` for the tools question.
 
-use crate::PROJECT_STATE_DIR;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -68,8 +67,8 @@ const EXTENSION_FILE: &str = "config/detect-catalog.json";
 /// They are not tied to a language; every other name to skip comes from the catalog.
 const HOST_AND_STATE_DIRS: &[&str] = &[
     ".git",
-    PROJECT_STATE_DIR,
     crate::state_root::MOAI_DIR,
+    crate::state_root::EARLIER_PROJECT_DIR,
     ".claude",
     ".codex",
     ".omp",

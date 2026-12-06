@@ -110,8 +110,11 @@ fn world() -> (TempHome, String, String) {
     fs::write(wt.join("note.md"), "work in the worktree\n").unwrap();
 
     // The older system's records: a claim journal and proposals beside the project state, a
-    // session entry where a real checkout's clone-common area would keep it.
+    // session entry where a real checkout's clone-common area would keep it. The earlier
+    // folder is a leftover a new generation does not create (SPEC-20261205-plain-state-dir),
+    // so the scene makes it on purpose.
     let state = project.join(".moai-cli");
+    fs::create_dir_all(&state).unwrap();
     fs::write(state.join("journal.log"), "claim session=a lane=agent-9\n").unwrap();
     fs::create_dir_all(state.join("proposals")).unwrap();
     fs::write(state.join("proposals").join("p-1.md"), "# proposal\nkeep\n").unwrap();

@@ -46,6 +46,7 @@ const KEPT: &[(&str, usize)] = &[
     ("tests/launcher_glm_key_file.rs", 1),
     ("tests/no_moai_on_path.rs", 1),
     ("tests/output_names_moai.rs", 3),
+    ("tests/path_root_direct_sites.rs", 1),
     ("tests/repo_claude_md.rs", 1),
     ("tests/update_backup_replace.rs", 1),
     ("tests/update_cli.rs", 1),
@@ -187,7 +188,7 @@ fn help_about_the_user_home_does_not_name_the_earlier_folder() {
 #[test]
 fn a_new_mention_outside_the_kept_list_fails() {
     // The name this file builds is the one the code holds.
-    assert_eq!(earlier(), moai_cli::HOME_STATE_DIR);
+    assert_eq!(earlier(), ".moai-cli");
     let file = |path: &str, text: String| (path.to_string(), text);
     // Written out here, apart from [`spellings`], so a spelling dropped or changed there fails.
     for home in ["~", "$HOME", "<home>"] {

@@ -134,7 +134,7 @@ fn scope_symlink_escape_must_be_blocked() {
         "comment_id":1,"claim_token":"Moai-Claim: 2392#1","lease_until":"2099-01-01T00:00:00Z",
         "state":"running","effects":[],"last_observed_at":"2026-11-11T21:00:00Z"
     });
-    let journal = root.join(".git/.moai-cli/claims");
+    let journal = moai_cli::clone_root::path(&root.join(".git")).join("claims");
     fs::create_dir_all(&journal).unwrap();
     fs::write(
         journal.join("journal.log"),

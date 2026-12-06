@@ -234,3 +234,28 @@ fn a_commit_only_in_the_go_repo_is_read_from_it() {
     let with = run(&["--go-repo".as_ref(), go.path().as_os_str()]);
     assert_eq!(with["source"], "go-repo", "{with}");
 }
+
+/// SPEC-20261205-plain-state-dir REQ-2: lane worktrees an earlier build nested under the
+/// project's earlier state folder stay out of the project's own changes.
+#[test]
+fn the_earlier_lane_worktrees_stay_excluded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let project = root.join("repo");
+    fs::create_dir_all(&project).unwrap();
+    repo(&project, "p");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let (out, v) = inventory(&project, &[("HOME", &home)]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(
+        v["inventory"]["excluded_prefixes"],
+        serde_json::json!([".claude/worktrees/", ".moai-cli/worktrees/", ".worktrees/"]),
+        "{}",
+        v["inventory"]
+    );
+}

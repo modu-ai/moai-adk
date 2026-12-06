@@ -443,7 +443,7 @@ mod tests {
         }
         // The folder is the project's own: a project on the earlier layout expects the cache in
         // its own state folder, not in the other one.
-        let earlier = format!("{}/state", crate::PROJECT_STATE_DIR);
+        let earlier = format!("{}/state", crate::state_root::EARLIER_PROJECT_DIR);
         assert!(is_expected(&format!("{earlier}/x"), &earlier));
         assert!(!is_expected(&format!("{dir}/state/x"), &earlier));
         assert!(!is_expected(&format!("{earlier}/x"), &cache()));

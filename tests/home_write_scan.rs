@@ -308,7 +308,7 @@ const FS_WRITES: [&str; 11] = [
 const OPEN_WRITES: [&str; 5] = ["write", "append", "create", "create_new", "truncate"];
 
 /// Constants that name a state folder; joined onto a value whose name holds `home` they count.
-const FOLDER_NAMES: [&str; 2] = ["MOAI_DIR", "HOME_STATE_DIR"];
+const FOLDER_NAMES: [&str; 3] = ["MOAI_DIR", "HOME_STATE_DIR", "EARLIER_HOME_STATE"];
 
 /// A string that spells the state folder, alone or with a path below it: joined the same way it
 /// counts like a constant. A name that only starts the same does not.
@@ -3855,10 +3855,7 @@ mod tests {{
 
     // A constant or a `let` name that points at a name the earlier rules take for the state
     // folder is an alias of it, whatever that name's value spells.
-    let root = format!(
-        "pub const HOME_STATE_DIR: &str = \"{}\";\n",
-        moai_cli::HOME_STATE_DIR
-    );
+    let root = format!("pub const HOME_STATE_DIR: &str = \"{}\";\n", ".moai-cli");
     let pointing = r#"
 const OLD: &str = crate::HOME_STATE_DIR;
 static OLD_AGAIN: &str = OLD;

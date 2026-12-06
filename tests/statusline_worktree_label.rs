@@ -267,7 +267,9 @@ fn the_worktree_option_off_hides_the_item_on_every_line() {
     let f = fixture();
     let wt = f.worktree("demo-1-work", "spec/20260101-demo-work");
     f.reserve("active", "held", &wt.dir, "spec/20260101-demo-work");
-    let config = f.project.join(".moai-cli/config/sections/statusline.yaml");
+    // The config sits under the state folder the resolver names
+    // (SPEC-20261205-plain-state-dir).
+    let config = moai_cli::state_root::path(&f.project, "config/sections/statusline.yaml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "statusline:\n  segments:\n    worktree: false\n").unwrap();
     let out = f.plain(Some(&wt));

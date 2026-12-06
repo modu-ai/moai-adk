@@ -579,7 +579,7 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     }
     let parts = named_parts(rel);
     let current = crate::state_root::rel(root, "receipts");
-    let legacy = format!("{}/receipts", crate::PROJECT_STATE_DIR);
+    let legacy = format!("{}/receipts", crate::state_root::EARLIER_PROJECT_DIR);
     let mut blocked = vec![
         (current.as_str(), "receipt store path"),
         (legacy.as_str(), "receipt store path"),
@@ -1245,13 +1245,13 @@ mod tests {
         // An earlier-root project (an earlier `.moai-cli`, no `.moai/` marker): `.moai` is Go
         // state.
         let legacy = tempfile::tempdir().unwrap();
-        fs::create_dir(legacy.path().join(crate::PROJECT_STATE_DIR)).unwrap();
+        fs::create_dir(legacy.path().join(".moai-cli")).unwrap();
         let g = |rel: &str| guard_recoverable_path(legacy.path(), rel);
         assert!(g("AGENTS.md").is_ok());
-        assert!(g(crate::project_state!("manifests/generation.json")).is_ok());
+        assert!(g(".moai-cli/manifests/generation.json").is_ok());
         assert!(g(".moai/state/x.json").is_err());
         assert!(g(".moai").is_err());
-        assert!(g(crate::project_state!("receipts/x.json")).is_err());
+        assert!(g(".moai-cli/receipts/x.json").is_err());
         assert!(g("/abs").is_err());
         assert!(g("a/../b").is_err());
     }
@@ -1271,7 +1271,7 @@ mod tests {
         assert!(g(".moai/manifests/generation.json").is_ok());
         assert!(g(".moai/receipts/x.json").is_err());
         assert!(g(".moai/receipts").is_err());
-        assert!(g(crate::project_state!("receipts/x.json")).is_err());
+        assert!(g(".moai-cli/receipts/x.json").is_err());
         assert_eq!(receipts_rel(p.path()), ".moai/receipts");
     }
 

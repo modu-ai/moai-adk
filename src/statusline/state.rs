@@ -2593,7 +2593,10 @@ mod tests {
         assert!(github_counts(tmp.path()).suppressed);
 
         // A `.moai-cli/` file wins whole; nothing is merged from the Go file.
-        let rc = tmp.path().join(crate::project_state!("config/sections"));
+        let rc = tmp.path().join(format!(
+            "{}/config/sections",
+            crate::state_root::EARLIER_PROJECT_DIR
+        ));
         std::fs::create_dir_all(&rc).unwrap();
         std::fs::write(
             rc.join("statusline.yaml"),
@@ -2618,8 +2621,10 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            tmp.path()
-                .join(crate::project_state!("statusline.local.yaml")),
+            tmp.path().join(format!(
+                "{}/statusline.local.yaml",
+                crate::state_root::EARLIER_PROJECT_DIR
+            )),
             "statusline:\n  forge: none\n",
         )
         .unwrap();
@@ -2820,7 +2825,8 @@ mod tests {
     #[test]
     fn a_backup_is_read_only_after_the_move_to_the_new_state_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(crate::fixed_state!())).unwrap();
+        // The state is still in the earlier folder (its literal name: the constant moved on).
+        std::fs::create_dir_all(tmp.path().join(".moai-cli")).unwrap();
         // The project is found by its `.moai/` folder, which has no Rust marker: the state is still
         // in the earlier folder, and the backup beside it is nobody's business.
         std::fs::create_dir_all(tmp.path().join(".moai")).unwrap();

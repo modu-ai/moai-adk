@@ -606,7 +606,7 @@ fn a_go_home_update_runs_the_clean_up_first_and_then_confirms() {
 // Slice 3 of SPEC-20261127-home-write-check: the command table of both slices, run on refused
 // and on ready HOMEs, and the ways out of a refused HOME.
 
-use moai_cli::HOME_STATE_DIR;
+use moai_cli::home_state_retire::EARLIER_HOME_STATE;
 use std::os::unix::fs::PermissionsExt;
 
 /// The permission reference the apply and revert rows pass.
@@ -686,7 +686,7 @@ fn fixture_state(home: &TempHome) -> PathBuf {
     if holds {
         home_root::path(home.path())
     } else {
-        home.path().join(HOME_STATE_DIR)
+        home.path().join(EARLIER_HOME_STATE)
     }
 }
 
@@ -1499,7 +1499,7 @@ fn synthetic_migration(case: &mut Case) -> (PathBuf, PathBuf, Value) {
         "go_release": {"version": "v3.2.1", "sha256": [moai_cli::migrate::hash(CONFIG.as_bytes())]},
         "selections": [{
             "source": source,
-            "target": format!("{HOME_STATE_DIR}/imports/language.json"),
+            "target": format!("{EARLIER_HOME_STATE}/imports/language.json"),
             "recorded_sha256": moai_cli::migrate::hash(CONFIG.as_bytes()),
             "project_current": Value::Null,
         }],
@@ -3048,7 +3048,11 @@ fn archive_command(home: &TempHome, package: &Installed, case: &mut Case) {
 }
 
 fn earlier_file(home: &TempHome) {
-    write(home.path(), &format!("{HOME_STATE_DIR}/note.txt"), "mine\n");
+    write(
+        home.path(),
+        &format!("{EARLIER_HOME_STATE}/note.txt"),
+        "mine\n",
+    );
 }
 
 /// A stub `gh` outside the HOME that serves one open issue with an acceptance table.
@@ -3313,7 +3317,7 @@ fn ready_slice4_row(label: &str, home: &TempHome, package: &Installed) -> Result
         }
         "home-archive-apply" | "home-archive-revert" => {
             earlier_file(home);
-            watched = home.path().join(HOME_STATE_DIR).join("note.txt");
+            watched = home.path().join(EARLIER_HOME_STATE).join("note.txt");
             archive_command(home, package, &mut case);
             if label == "home-archive-revert" {
                 let out = case.run(home, package);

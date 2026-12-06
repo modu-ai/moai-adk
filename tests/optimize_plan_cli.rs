@@ -633,7 +633,7 @@ const T0: u64 = 1_800_000_000;
 
 fn project_log(fx: &Fixture) -> PathBuf {
     fx.root
-        .join(moai_cli::PROJECT_STATE_DIR)
+        .join(moai_cli::state_root::EARLIER_PROJECT_DIR)
         .join("receipts")
         .join("hooks.jsonl")
 }
@@ -662,7 +662,7 @@ fn write_log(path: &Path, first_unix: u64) {
 }
 
 fn give_project_an_id(fx: &Fixture, id: &str) {
-    let state = fx.root.join(moai_cli::PROJECT_STATE_DIR);
+    let state = fx.root.join(moai_cli::state_root::EARLIER_PROJECT_DIR);
     fs::create_dir_all(&state).unwrap();
     fs::write(
         state.join("project.yaml"),
@@ -715,7 +715,10 @@ fn the_projects_own_hook_log_is_listed_with_its_size_and_oldest_line_and_is_kept
     assert_eq!(row["side"], "project");
     assert_eq!(
         row["path"],
-        format!("{}/receipts/hooks.jsonl", moai_cli::PROJECT_STATE_DIR)
+        format!(
+            "{}/receipts/hooks.jsonl",
+            moai_cli::state_root::EARLIER_PROJECT_DIR
+        )
     );
     assert_eq!(row["action"], "keep");
     assert_eq!(row["reasons"], json!(["hook_log_kept"]));

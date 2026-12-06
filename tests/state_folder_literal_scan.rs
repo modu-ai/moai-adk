@@ -747,7 +747,7 @@ fn the_state_folder_helpers_agree_with_the_resolver() {
 
     let old = TempHome::new();
     let earlier_dir = old.make_earlier_state_dir();
-    assert_eq!(earlier_dir, old.path().join(moai_cli::HOME_STATE_DIR));
+    assert_eq!(earlier_dir, old.path().join(".moai-cli"));
     assert!(earlier_dir.is_dir(), "{earlier_dir:?} is created");
     assert_eq!(
         moai_cli::home_root::dir(old.path()),

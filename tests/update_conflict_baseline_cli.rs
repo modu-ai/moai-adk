@@ -31,7 +31,7 @@ const EXE: &str = crate::common::MOAI_BIN;
 const FILE: &str = "workflows/work.md";
 /// The HOME state folder of the earlier name and the one of the new name, from the library, so
 /// this file spells neither.
-const EARLIER: &str = moai_cli::HOME_STATE_DIR;
+const EARLIER: &str = ".moai-cli";
 const NEWER: &str = moai_cli::home_root::MOAI_DIR;
 
 fn package() -> PathBuf {

@@ -91,7 +91,7 @@ fn remaining(path: &str, line: &str, rows: &[Row], used: &mut [bool]) -> String 
             used[i] = true;
         }
     }
-    rest.replace(moai_cli::HOME_STATE_DIR, "")
+    rest.replace(".moai-cli", "")
 }
 
 /// Whether `line` of `path` still spells the word.
@@ -213,7 +213,7 @@ fn build_tools_name_moai() {
     for rel in BUILD_TOOLS {
         let text = fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
         for (n, line) in text.lines().enumerate() {
-            if command_form(&line.replace(moai_cli::HOME_STATE_DIR, "")) {
+            if command_form(&line.replace(".moai-cli", "")) {
                 findings.push(format!("{rel}:{}: {}", n + 1, line.trim()));
             }
         }
@@ -258,7 +258,7 @@ fn shipped_text_never_runs_moai_cli() {
         &fake,
         &mut used
     ));
-    let state_line = format!("keeps {}/path", moai_cli::HOME_STATE_DIR);
+    let state_line = format!("keeps {}/path", ".moai-cli");
     assert!(!leftover("a.md", &state_line, &fake, &mut used));
     assert!(parse("a.md\tthe `moai-cli` link\tshort\n").is_err());
     assert!(

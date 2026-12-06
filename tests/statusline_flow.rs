@@ -675,7 +675,11 @@ fn a_linked_worktree_keeps_the_worktree_item() {
 #[test]
 fn an_unprofiled_main_checkout_keeps_the_branch_and_dirty_without_distance() {
     let f = fixture();
-    std::fs::write(f.project.join(".gitignore"), ".moai-cli/\n").unwrap();
+    std::fs::write(
+        f.project.join(".gitignore"),
+        format!("{}/\n", moai_cli::PROJECT_STATE_DIR),
+    )
+    .unwrap();
     common::git::git_in(&f.project, &["add", ".gitignore"]);
     common::git::git_in(&f.project, &["commit", "-q", "-m", "gitignore"]);
     std::fs::write(f.project.join("tracked.txt"), "x\n").unwrap();

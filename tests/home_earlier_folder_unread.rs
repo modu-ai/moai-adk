@@ -5,7 +5,7 @@
 //! Every case uses a temporary HOME whose schema marker is made first, so the resolver answers
 //! this generation's folder; the bait is then planted in the earlier folder and a read is
 //! judged by the bait showing up in an answer. The earlier folder's name is built from
-//! `moai_cli::HOME_STATE_DIR`, never spelled here. The real HOME is never read or written.
+//! `".moai-cli"`, never spelled here. The real HOME is never read or written.
 #![cfg(unix)]
 
 mod common;
@@ -24,7 +24,7 @@ const BAIT_KEY: &str = "glm-test-key-0001";
 
 /// The earlier HOME state folder under `home`.
 fn earlier(home: &Path) -> PathBuf {
-    home.join(moai_cli::HOME_STATE_DIR)
+    home.join(".moai-cli")
 }
 
 /// A HOME whose resolver answers this generation's folder (schema marker made) and whose earlier
@@ -457,7 +457,7 @@ fn dangerous_path_real_binary_never_opens_the_earlier_folder() {
         (&project, &["ledger-register-plan", project_arg]),
         (&project, &["help", "--all"]),
     ];
-    let needle = format!("{}{}", moai_cli::HOME_STATE_DIR, std::path::MAIN_SEPARATOR);
+    let needle = format!("{}{}", ".moai-cli", std::path::MAIN_SEPARATOR);
     for (cwd, args) in runs {
         let mut cmd = h.command(args);
         cmd.current_dir(cwd)
@@ -721,7 +721,7 @@ fn never_reads_the_earlier_folder_recovery_backup() {
     let mut receipt = r.receipt(&r.id);
     receipt["backup"]["dir"] = json!(moved.to_str().unwrap());
     r.save_receipt(&r.id, &receipt);
-    let before = r.entries_under(moai_cli::HOME_STATE_DIR);
+    let before = r.entries_under(".moai-cli");
     let installed = r.entries_under(".claude");
     let plan = r.recovery_plan();
     let row = claude_host(&plan)["restore_backup"].clone();
@@ -744,7 +744,7 @@ fn never_reads_the_earlier_folder_recovery_backup() {
         ],
         Some(&plan),
     );
-    assert_eq!(r.entries_under(moai_cli::HOME_STATE_DIR), before);
+    assert_eq!(r.entries_under(".moai-cli"), before);
     assert_eq!(r.entries_under(".claude"), installed);
 }
 
@@ -774,13 +774,13 @@ fn never_reads_the_earlier_folder_recovery_prior_backup() {
     receipt["backup"]["dir"] = json!(used.to_str().unwrap());
     r.save_receipt(&newer, &receipt);
 
-    let before = r.entries_under(moai_cli::HOME_STATE_DIR);
+    let before = r.entries_under(".moai-cli");
     let row = r.offer();
     assert!(
         row.is_null(),
         "the plan fell back to an older backup: {row}"
     );
-    assert_eq!(r.entries_under(moai_cli::HOME_STATE_DIR), before);
+    assert_eq!(r.entries_under(".moai-cli"), before);
 }
 
 // SPEC-20261123-home-state-retire AC-13: a folder at a known place that is a link into the

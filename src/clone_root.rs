@@ -1,28 +1,46 @@
 //! #2696 C4c: which folder under the git common dir holds the clone-shared state (claims,
-//! goal, sessions, run receipts) — the clone twin of [`crate::state_root::dir`]. `<common>/.moai`
-//! once [`crate::state_root::classify`] says `rust` there (a valid marker
-//! `<common>/.moai/moai.json`, or the earlier name `<common>/.moai/moai-cli.json`), otherwise the earlier
-//! `<common>/.moai-cli`
-//! ([`crate::CLONE_STATE_DIR`]) where that folder exists; a common folder with neither resolves
-//! to `.moai` ([`crate::state_root::resolves_to_moai`], SPEC-20261121-path-root-moai-default).
-//! Read both, one writes.
+//! goal, sessions, run receipts) — the clone twin of [`crate::state_root::dir`]. The fixed
+//! name is [`crate::CLONE_STATE_DIR`] (`moai`, D-3), and two earlier folders can still own
+//! the place: `<common>/.moai` once [`crate::state_root::classify`] says `rust` there (a
+//! valid marker `<common>/.moai/moai.json`, or the earlier marker name
+//! `<common>/.moai/moai-cli.json`), and the real data folder `<common>/.moai-cli`
+//! ([`crate::state_root::EARLIER_PROJECT_DIR`], D-C4-1) while it exists. An earlier build
+//! also wrote a new clone's state to `<common>/.moai` with no marker, so a non-empty one is
+//! still read. A common folder with none of these resolves to the fixed name `moai`. Read
+//! both, one writes.
+//!
+//! The fixed name is where the guard record already lives
+//! ([`crate::card::guard::RECORD_FILE`] spells `moai/integration-branch`), so a fresh clone
+//! and a guarded clone resolve alike and the record's folder flips nothing. The earlier
+//! argument must be the old data name, never the fixed name: a reversed argument made the
+//! register write `.git/.moai` on a fresh clone and a later `card land` — which creates the
+//! guard record's folder — read `.git/moai` instead (C-753).
 //!
 //! Nothing moves this state and nothing writes that marker yet (decision D-C4-1 default,
 //! #2696 6867006943): running lanes keep their claims and sessions in `.moai-cli` until the
-//! leader picks the time for an explicit move. Reads only.
+//! user picks the time for an explicit move. Reads only.
 
 use std::path::{Path, PathBuf};
 
-/// `.moai` when `common/.moai` is this generation's (verdict `rust`), else `.moai-cli`.
+/// `.moai` when `common/.moai` is this generation's (verdict `rust`), `.moai-cli` while the
+/// earlier data folder exists, `.moai` when it holds unmarked state, else the fixed name `moai`.
 pub fn dir(common: &Path) -> &'static str {
-    if crate::state_root::resolves_to_moai(
-        crate::state_root::classify(common).generation,
-        common,
-        crate::CLONE_STATE_DIR,
-    ) {
-        crate::state_root::MOAI_DIR
-    } else {
-        crate::CLONE_STATE_DIR
+    match crate::state_root::classify(common).generation {
+        // A common dir this generation owns (a valid marker) keeps `.moai`.
+        "rust" | "rust-first" => crate::state_root::MOAI_DIR,
+        // The real data of an existing clone stays readable where it is (D-C4-1). A link
+        // counts and is never followed, exactly as `resolves_to_moai` reads the earlier
+        // folder.
+        _ if std::fs::symlink_metadata(common.join(crate::state_root::EARLIER_PROJECT_DIR))
+            .is_ok() =>
+        {
+            crate::state_root::EARLIER_PROJECT_DIR
+        }
+        // Unmarked state an earlier build wrote there: its sessions and claims stay found.
+        "unknown" => crate::state_root::MOAI_DIR,
+        // A common folder with neither holds the fixed name (D-3). The guard record lives
+        // here, so its folder flips nothing.
+        _ => crate::CLONE_STATE_DIR,
     }
 }
 
@@ -37,13 +55,49 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn the_marker_alone_moves_clone_state_to_moai() {
+    fn the_fixed_name_is_the_default_and_the_earlier_folders_own_the_place() {
         let common = tempfile::tempdir().unwrap();
         let c = common.path();
-        assert_eq!(dir(c), ".moai", "nothing there: the new root");
-        fs::create_dir_all(c.join(crate::CLONE_STATE_DIR).join("claims")).unwrap();
+        assert_eq!(
+            dir(c),
+            crate::CLONE_STATE_DIR,
+            "nothing there: the fixed name (D-3)"
+        );
+        // The guard record's fixed-name folder (the file `card land` writes) flips nothing:
+        // a clone that registered before its first landing keeps reading the same folder
+        // afterwards (C-753). The record spells the fixed name — pin the coupling, so a
+        // rename of one cannot silently leave the other behind.
+        assert!(
+            crate::card::guard::RECORD_FILE
+                .strip_prefix(crate::CLONE_STATE_DIR)
+                .is_some_and(|rest| rest.starts_with('/')),
+            "the guard record lives under the fixed name: {}",
+            crate::card::guard::RECORD_FILE
+        );
+        fs::create_dir_all(c.join(crate::CLONE_STATE_DIR)).unwrap();
+        fs::write(c.join(crate::card::guard::RECORD_FILE), "refs/heads/NeXT\n").unwrap();
+        assert_eq!(
+            dir(c),
+            crate::CLONE_STATE_DIR,
+            "the guard record's folder is not an earlier one"
+        );
+        // The real data of an existing clone (D-C4-1) owns the place while it exists, even
+        // beside the guard record.
+        fs::create_dir_all(
+            c.join(crate::state_root::EARLIER_PROJECT_DIR)
+                .join("sessions"),
+        )
+        .unwrap();
+        assert_eq!(dir(c), crate::state_root::EARLIER_PROJECT_DIR);
+        assert_eq!(path(c), c.join(crate::state_root::EARLIER_PROJECT_DIR));
+        // An empty `.moai` is nobody's.
         fs::create_dir(c.join(".moai")).unwrap();
-        assert_eq!(dir(c), crate::CLONE_STATE_DIR, "an empty .moai is not ours");
+        assert_eq!(
+            dir(c),
+            crate::state_root::EARLIER_PROJECT_DIR,
+            "still the earlier data"
+        );
+        // A marker this generation owns moves the place to `.moai`.
         fs::write(
             c.join(".moai/moai-cli.json"),
             r#"{"schema_version":1,"generation":"moai-cli"}"#,

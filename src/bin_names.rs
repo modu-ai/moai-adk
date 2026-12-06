@@ -119,7 +119,7 @@ fn finish(
 /// The `versions` folder a binary's `bin/` folder sits in, when it sits exactly in the layout
 /// `<home>/<state folder>/versions/<v>/bin/`. The state folder is the one the HOME resolves to
 /// ([`crate::home_root::path`]) or either of the two names ([`crate::home_root::MOAI_DIR`],
-/// [`crate::HOME_STATE_DIR`]): a binary in a version folder under the earlier name is in the
+/// [`crate::home_state_retire::EARLIER_HOME_STATE`]): a binary in a version folder under the earlier name is in the
 /// layout all the same as one under `~/.moai/versions` (SPEC-20261123-update-adopt-unowned
 /// REQ-9). Only the folder the binary really sits in is accepted; nothing else under either
 /// name is read. Both paths are canonical.

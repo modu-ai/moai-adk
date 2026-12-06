@@ -66,7 +66,8 @@ fn fixture() -> Fixture {
 }
 
 fn journal(f: &Fixture) -> std::path::PathBuf {
-    f.root.join(".git/.moai-cli/claims/journal.log")
+    // The clone state the clone resolves to (SPEC-20261205-plain-state-dir).
+    moai_cli::clone_root::path(&f.root.join(".git")).join("claims/journal.log")
 }
 
 fn seed(f: &Fixture, records: &[Value]) {

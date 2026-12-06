@@ -69,7 +69,13 @@ pub const MARKER_SCHEMA: u64 = 1;
 pub const HOME_MARKER_SCHEMA: u64 = 2;
 /// The earlier generation's project root folder, for the one place that states it as a leftover
 /// and for the workflow reference that still names it (#2936 L2b).
-pub const EARLIER_PROJECT_DIR: &str = crate::PROJECT_STATE_DIR;
+pub const EARLIER_PROJECT_DIR: &str = ".moai-cli";
+/// Where an earlier build nested lane worktrees inside the project; they stay out of the
+/// project's own changes while any remain.
+pub(crate) const EARLIER_WORKTREES_PREFIX: &str = ".moai-cli/worktrees/";
+/// The manifests an earlier build kept under the project's earlier state folder; claims that
+/// both reach them still conflict.
+pub(crate) const EARLIER_MANIFESTS_GLOB: &str = ".moai-cli/manifests/**";
 /// The name `go-state-apply` gives the Go folder (#2725 rev2 D2); never overwritten.
 pub const GO_BACKUP: &str = ".moai-backup";
 /// The receipt a `go-state-apply` that moved the Go folder keeps under `.moai/backups/<UTC>/`.
@@ -128,7 +134,7 @@ impl Classified {
             "rust_marker": self.rust_marker,
             "interrupted": self.interrupted,
             "entries": self.entries,
-            "legacy_root": self.legacy_root.then_some(crate::PROJECT_STATE_DIR),
+            "legacy_root": self.legacy_root.then_some(EARLIER_PROJECT_DIR),
             "reason": self.reason,
         });
         // Only a `rust-first` verdict carries the key, so every other verdict's JSON is unchanged.
@@ -191,7 +197,7 @@ fn system_yaml_has_version(text: &str) -> bool {
     false
 }
 
-fn go_markers(moai: &Path) -> Vec<String> {
+pub(crate) fn go_markers(moai: &Path) -> Vec<String> {
     let mut found = Vec::new();
     if regular_file(moai, &["manifest.json"]).is_some() {
         found.push(format!("{MOAI_DIR}/manifest.json"));
@@ -552,8 +558,8 @@ fn classify_inner(
     };
     // @cc:careful `specs_as_absent` is true only for the project verdict ([`classify`]); the HOME
     // verdicts must make no call on the earlier folder (SPEC-20261123-home-state-retire REQ-18).
-    let legacy_root = specs_as_absent
-        && regular_file(root, &[crate::PROJECT_STATE_DIR, "project.yaml"]).is_some();
+    let legacy_root =
+        specs_as_absent && regular_file(root, &[EARLIER_PROJECT_DIR, "project.yaml"]).is_some();
     let (go, found, entries) = if moai_dir == "folder" {
         let entries = fs::read_dir(&moai).map(|rd| rd.count() as u64).unwrap_or(0);
         (go_markers(&moai), rust_marker(&moai, accept), entries)
@@ -669,10 +675,12 @@ fn classify_inner(
     }
 }
 
-/// The one rule of the project and clone resolvers ([`dir`], [`crate::clone_root::dir`];
-/// SPEC-20261121-path-root-moai-default): does `root` resolve to `.moai`? `generation` is the
-/// verdict of the classification of `root/.moai`. The HOME resolver does not ask: it always
-/// answers `.moai` ([`crate::home_root`]).
+/// The one rule of the project resolver ([`dir`]; SPEC-20261121-path-root-moai-default): does
+/// `root` resolve to `.moai`? `generation` is the verdict of the classification of `root/.moai`.
+/// The clone resolver keeps its own three-way law ([`crate::clone_root::dir`]: the fixed name
+/// `moai` is the default, the earlier `.moai-cli` data owns the place while it exists, a `rust`
+/// marker keeps `.moai`). The HOME resolver does not ask: it always answers `.moai`
+/// ([`crate::home_root`]).
 ///
 /// | verdict | earlier folder present | answer |
 /// | --- | --- | --- |
@@ -683,8 +691,7 @@ fn classify_inner(
 ///
 /// One exception, made by the caller and not by this rule: the project resolver [`dir`] passes a
 /// `mixed` verdict whose marker is a valid `moai.json` as `rust`, so that case answers `.moai`
-/// with or without the earlier folder (SPEC-20261121-resurrected-marker REQ-9). The clone
-/// resolver passes the verdict as it is.
+/// with or without the earlier folder (SPEC-20261121-resurrected-marker REQ-9).
 ///
 /// The earlier folder is present when `root/<earlier>` exists in any form; a link counts and
 /// is never followed. An `unknown` verdict is this generation's here: a project's tracked part of
@@ -716,17 +723,17 @@ pub fn dir(root: &Path) -> &'static str {
     } else {
         classified.generation
     };
-    if resolves_to_moai(generation, root, crate::PROJECT_STATE_DIR) {
+    if resolves_to_moai(generation, root, EARLIER_PROJECT_DIR) {
         MOAI_DIR
     } else {
-        crate::PROJECT_STATE_DIR
+        EARLIER_PROJECT_DIR
     }
 }
 
 /// #2696 C2b: a project with no MoAI state at all — verdict `none` (no `.moai` of any kind,
 /// no stopped migration) and no earlier `.moai-cli` — starts on this generation's folder.
 pub fn is_new_project(root: &Path) -> bool {
-    fs::symlink_metadata(root.join(crate::PROJECT_STATE_DIR)).is_err()
+    fs::symlink_metadata(root.join(EARLIER_PROJECT_DIR)).is_err()
         && classify(root).generation == "none"
 }
 
@@ -1599,14 +1606,14 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             write(tmp.path(), rel, text);
             assert_eq!(classify(tmp.path()).generation, "go", "{rel}");
-            assert_eq!(dir(tmp.path()), crate::PROJECT_STATE_DIR, "{rel}");
+            assert_eq!(dir(tmp.path()), EARLIER_PROJECT_DIR, "{rel}");
 
             // The older marker name beside the Go marker: still `mixed`, not owned.
             let tmp = tempfile::tempdir().unwrap();
             put(tmp.path(), "moai-cli.json", &body("moai-cli", 1));
             write(tmp.path(), rel, text);
             assert_eq!(classify(tmp.path()).generation, "mixed", "{rel}");
-            assert_eq!(dir(tmp.path()), crate::PROJECT_STATE_DIR, "{rel}");
+            assert_eq!(dir(tmp.path()), EARLIER_PROJECT_DIR, "{rel}");
 
             // A newer or unreadable `moai.json` is refused and owns nothing.
             for bad in [body("moai", 99), "not json".to_string()] {
@@ -1614,7 +1621,7 @@ mod tests {
                 put(tmp.path(), "moai.json", &bad);
                 write(tmp.path(), rel, text);
                 assert_eq!(classify(tmp.path()).generation, "refuse", "{rel} {bad}");
-                assert_eq!(dir(tmp.path()), crate::PROJECT_STATE_DIR, "{rel} {bad}");
+                assert_eq!(dir(tmp.path()), EARLIER_PROJECT_DIR, "{rel} {bad}");
             }
         }
     }
@@ -1928,16 +1935,10 @@ mod tests {
 
     #[test]
     fn the_legacy_root_is_reported_beside_the_verdict() {
-        let c = verdict(|r| {
-            write(
-                r,
-                &format!("{}/project.yaml", crate::PROJECT_STATE_DIR),
-                "{}",
-            )
-        });
+        let c = verdict(|r| write(r, &format!("{}/project.yaml", EARLIER_PROJECT_DIR), "{}"));
         assert_eq!(c.generation, "none");
         assert!(c.legacy_root);
-        assert_eq!(c.to_json()["legacy_root"], json!(crate::PROJECT_STATE_DIR));
+        assert_eq!(c.to_json()["legacy_root"], json!(EARLIER_PROJECT_DIR));
         assert_eq!(verdict(|_| {}).to_json()["legacy_root"], Value::Null);
     }
 
@@ -1951,11 +1952,7 @@ mod tests {
         // `legacy_root` is judged on this folder name (the one `PROJECT_STATE_DIR` names); the
         // HOME constant is not spelled here, so `home_state_paths_are_resolved_per_home` keeps
         // counting only the places that mean the earlier HOME folder.
-        write(
-            h,
-            &format!("{}/project.yaml", crate::PROJECT_STATE_DIR),
-            "{}",
-        );
+        write(h, &format!("{}/project.yaml", EARLIER_PROJECT_DIR), "{}");
         assert!(
             classify(h).legacy_root,
             "the project verdict still reports the folder"
