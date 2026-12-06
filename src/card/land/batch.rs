@@ -928,9 +928,9 @@ fn says_unreadable(why: &str) -> bool {
 /// [`attach_specs`] kept are joined (commit objects only, no ref moves) and judged by the landing's
 /// own refusals ([`refused_by_landing`]), the way the batch judges them before its first check; a
 /// refused head leaves the set and the rest is joined and judged again, so every head ends in
-/// `would_land`, `dropped` or `unjudged`. The scans a PASS would cover are assumed (D-3). No check
-/// starts, no ledger row is written and no ref moves; the landing judges again with the state of
-/// its own time.
+/// `would_land`, `dropped` or `unjudged`. The scans a PASS would cover are assumed (D-3), and the
+/// answer says so with `scans_assumed: true`. No check starts, no ledger row is written and no ref
+/// moves; the landing judges again with the state of its own time.
 fn preview(
     project: &Path,
     home: &Path,
@@ -970,7 +970,7 @@ fn preview(
     let mut answer = json!({
         "action": "land-batch", "preflight": true, "branch": branch,
         "would_land": would_land, "dropped": dropped, "unjudged": unjudged,
-        "checks_run": 0, "writes": false,
+        "scans_assumed": true, "checks_run": 0, "writes": false,
     });
     super::warn_in_linked_worktree(&mut answer);
     Ok(answer)

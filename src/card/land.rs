@@ -426,7 +426,15 @@ pub fn land_preview(
         })?;
     match land_preflight(project, home, reference, req, &tip, false) {
         Ok(mut answer) => {
-            answer["would_land"] = json!(true);
+            // A card that is already done with this head is answered as done by the landing, and
+            // nothing would land: the preview says so instead of promising a landing.
+            if answer["already_done"] == json!(true) {
+                answer["preflight"] = json!(true);
+                answer["would_land"] = json!(false);
+                answer["reason"] = json!("already_done");
+            } else {
+                answer["would_land"] = json!(true);
+            }
             warn_in_linked_worktree(&mut answer);
             Ok(answer)
         }
