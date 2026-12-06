@@ -71,11 +71,7 @@ mod tests {
             crate::card::guard::RECORD_FILE
         );
         fs::create_dir_all(c.join(crate::CLONE_STATE_DIR)).unwrap();
-        fs::write(
-            c.join(crate::card::guard::RECORD_FILE),
-            "refs/heads/NeXT\n",
-        )
-        .unwrap();
+        fs::write(c.join(crate::card::guard::RECORD_FILE), "refs/heads/NeXT\n").unwrap();
         assert_eq!(
             dir(c),
             crate::CLONE_STATE_DIR,
@@ -83,13 +79,20 @@ mod tests {
         );
         // The real data of an existing clone (D-C4-1) owns the place while it exists, even
         // beside the guard record.
-        fs::create_dir_all(c.join(crate::state_root::EARLIER_PROJECT_DIR).join("sessions"))
-            .unwrap();
+        fs::create_dir_all(
+            c.join(crate::state_root::EARLIER_PROJECT_DIR)
+                .join("sessions"),
+        )
+        .unwrap();
         assert_eq!(dir(c), crate::state_root::EARLIER_PROJECT_DIR);
         assert_eq!(path(c), c.join(crate::state_root::EARLIER_PROJECT_DIR));
         // An empty `.moai` is nobody's.
         fs::create_dir(c.join(".moai")).unwrap();
-        assert_eq!(dir(c), crate::state_root::EARLIER_PROJECT_DIR, "still the earlier data");
+        assert_eq!(
+            dir(c),
+            crate::state_root::EARLIER_PROJECT_DIR,
+            "still the earlier data"
+        );
         // A marker this generation owns moves the place to `.moai`.
         fs::write(
             c.join(".moai/moai-cli.json"),
