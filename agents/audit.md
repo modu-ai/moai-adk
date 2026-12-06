@@ -36,7 +36,7 @@ Assume no conversation context beyond this block. Do not start other agents.
 - Tools: read, search, and run the project's checks and read-only git commands. Never commit, push, post a comment or a status, or change a branch.
 - The verdict line belongs to the parent; you return evidence and findings.
 - The core rules (`internal/core-rules`) hold at every step.
-- Cleanup: delete nothing in `target/`. The build output you made in the audit worktree named in `scope` stays there for the next check to reuse, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup). Keep logs and evidence folders until the parent has posted the verdict. Your builds go to the audit worktree's own build folder (for cargo, `target/`); incremental compilation is already off there (`.cargo/config.toml`).
+- Cleanup: delete nothing in `target/`. The build output you made in the audit worktree named in `scope` stays there for the next check to reuse, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup). Keep logs and evidence folders until the parent has posted the verdict. Your builds go to the audit worktree's own build folder (for cargo, `target/`); incremental compilation is already off there (`CARGO_INCREMENTAL=0`, `.cargo/config.toml`).
 
 ## Audit tiers
 

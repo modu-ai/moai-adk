@@ -18,7 +18,7 @@ A patch, receipts from actual verification, and the remaining gaps. Each check i
 4. Hand each planned change to `moai-impl`, one at a time; change only the allowed scope.
 5. Check commands come from `internal/quality`. Run every `verify:` command of the SPEC's acceptance criteria on the exact tree, recording command, start, end and exit code; SYNC writes them into the SPEC's `## Result` before the audit. Who runs which check, and citing a remote run: `internal/check-rules`.
 6. Run each line of `internal/self-check` that fits; any other goes under `Not run` with the reason.
-7. Run `moai check affected --card <base>..<head>` once, at READY, on the checkout at the head; never run it again on a tree that already passed it; the wide set (a bare `moai check affected`) belongs to the lander's `moai card land-batch`. The card check at READY is the one heavy run of a card: a step before it runs only the tests a criterion or the task names and the lint once, and a command a step already ran on the same head is cited in the READY note, never run again.
+7. Run `moai check affected --card <base>..<head>` once, at READY, on the checkout at the head, the one heavy run of a card, so no earlier step repeats it; never run it again on a tree that already passed it; the wide set (a bare `moai check affected`) belongs to the lander's `moai card land-batch`.
 8. Hand the verified exact head to SYNC on the same branch, and only then to a separate AUDIT.
 
 ## When a step stops
@@ -51,7 +51,7 @@ RUN hands every planned change to `moai-impl` with the host's agent tool; do not
 
 - Claude Code: the installed agent file sets `isolation: none`, so it works in this worktree. `isolation: worktree` would make a second worktree from the remote default branch and build it from nothing. Pass `base`; the agent confirms `git rev-parse HEAD` equals it before writing and ends `blocked` when it does not.
 - Claude Code runs a spawned agent in the background and sends a notice when it finishes; wait for that notice before you read its result or start the next step.
-- Cleanup: the agent deletes nothing in `target/`; the build output it made in the worktree it works in stays for the next check, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup).
+- Cleanup: the agent deletes nothing in `target/`: its build output in the worktree it works in stays, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup).
 
 ## Resume
 

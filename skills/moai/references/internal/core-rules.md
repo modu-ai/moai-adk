@@ -1,8 +1,8 @@
 # Internal: core-rules
 
-When to read: once per session, before the first step of any route or agent task. These rules hold for every route and every host.
+When to read: once per session, before the first step of any route or agent task. These rules hold for every route and host.
 
-Numbering is fixed so that a reference such as "core rule 7" stays stable; a rule that moves keeps its number.
+Numbering is fixed so a reference such as "core rule 7" stays stable; a rule that moves keeps its number.
 
 ## Working
 
@@ -44,7 +44,7 @@ Numbering is fixed so that a reference such as "core rule 7" stays stable; a rul
 ## Reports
 
 23. Report completion only after verifying the actual changes and confirming an independent AUDIT result. A command acknowledgement or the existence of a file is not success. A local report file is saved under `~/.moai/reports/<project>/` in the user-level MoAI home, never under the repository.
-24. Take every number and state in a report from a command run for that report, and name the command next to it. An empty output is not zero: say whether the command prints nothing for "none" or also on a failure, and count a paged list only after reading every page. After a write, read the written thing back and report what the read shows, not what was sent. Write a time only from a clock read in the same step, in local time with the zone (`date +'%Y-%m-%d %H:%M %Z'`).
+24. Take every number and state in a report from a command run for that report, and name the command next to it. An empty output is not zero: say whether the command prints nothing for "none" or also on a failure, and count a paged list only after reading every page. After a write, read the written thing back and report what the read shows, not what was sent. Write a time only from a clock read in the same step (`date +'%Y-%m-%d %H:%M %Z'`).
 
 ## Code navigation
 

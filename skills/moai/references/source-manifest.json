@@ -209,7 +209,7 @@
       }
     },
     "references/internal/core-rules.md": {
-      "sha256": "b8d5fcb4050c88e9ee1f68400c52a36be27e3aa0ac1ed0ec1835402b49c08b92",
+      "sha256": "98195e8aeb85f91d644ed8c444e2ee8d45ebb58a3320f13f2f1fa28a69de46ff",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-core-rules",
@@ -323,7 +323,7 @@
       }
     },
     "references/internal/self-check.md": {
-      "sha256": "83b6f52f38139a88ec21cdb3684f8df1fde1b7e08d20ee8a42c63054054c9ece",
+      "sha256": "164a7a0737ee4dba707d9262da82cf0652a0152bc243ded7d6c8b2be25790a72",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-self-check",
@@ -512,7 +512,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "3f8a5918cecf6c209c5e60f5e37e53d6ad2c983dca5b9f2ba9c1f337bbb3974c"
+      "sha256": "0325a2a33d3d35ab2feacebe815aa753b2a074fe85887e8f14ef0c7e302b4dae"
     },
     "workflows/plan.md": {
       "sha256": "29af809527cc2af9bf6516c9686a8acf14afb66e6c1dc933216e7b0a27becf86",
@@ -542,7 +542,7 @@
       }
     },
     "workflows/run.md": {
-      "sha256": "9823684f7429ec877381f41676ce9d3cf42de9b6ced067c1c6d3d4d58c76a7a7",
+      "sha256": "adeee965b1d5b27097fc64bdd5b8045d497b6a3300534f8199cba2824c2b38e1",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-run",
