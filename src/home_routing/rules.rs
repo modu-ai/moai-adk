@@ -649,12 +649,15 @@ pub(super) fn plan_folder(
         whole_file_plan(&path, &cur, state.flow_sha256.as_deref(), t)
     });
     // `update` asks the routing row alone whether anything is written, so a flow write behind a
-    // routing conflict would make its "nothing to apply" untrue: the flow file waits.
+    // routing conflict would make its "nothing to apply" untrue: the flow file waits. The detail
+    // names the waiting file by its raw path so the JSON and the screen tell the same fact; the
+    // screen folds the path when it prints (SPEC-20261205-update-conflict-visibility D-1).
     if routing.action == "conflict" {
         if let Some(f) = flow.as_mut().filter(|f| is_write(&f.action)) {
             f.action = "held".into();
             f.detail = Some(format!(
-                "{RULES_FILE} is a conflict; this file waits until that is resolved"
+                "{RULES_FILE} is a conflict; {} waits until that is resolved",
+                f.path
             ));
         }
     }

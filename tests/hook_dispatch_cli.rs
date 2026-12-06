@@ -188,6 +188,39 @@ fn commit_with_the_branch_token_is_allowed() {
     ));
 }
 
+/// SPEC-20261202-claim-check-eval AC-6 (REQ-3): on an `issue/<n>` lane branch a tokenless
+/// commit joined from the builtin's arguments is denied with the branch's token named; a
+/// wrapped commit with the token, a wrapped push and a preparation script go on, as before.
+#[test]
+fn a_tokenless_commit_in_joined_arguments_is_denied_on_a_lane_branch() {
+    let (_d, root) = repo("issue/77-k");
+    let r = dispatch(
+        "tool-preflight",
+        &root,
+        &pre_tool(r#"eval "git commit -m x""#, &root),
+        &[],
+    );
+    assert!(assert_deny(&r).contains("Moai-Claim: 77#"));
+    assert_allow(&dispatch(
+        "tool-preflight",
+        &root,
+        &pre_tool(r#"eval "git commit -m 'x Moai-Claim: 77#5'""#, &root),
+        &[],
+    ));
+    assert_allow(&dispatch(
+        "tool-preflight",
+        &root,
+        &pre_tool(r#"eval "git push""#, &root),
+        &[],
+    ));
+    assert_allow(&dispatch(
+        "tool-preflight",
+        &root,
+        &pre_tool(r#"eval "$(ssh-agent -s)""#, &root),
+        &[],
+    ));
+}
+
 #[test]
 fn non_lane_branch_non_commit_and_non_bash_are_allowed() {
     let (_d, root) = repo("main");
@@ -1705,6 +1738,64 @@ fn git_dash_c_names_the_worktree_the_commit_runs_in() {
         &[],
     ));
     assert!(reason.contains("more than one folder"), "{reason}");
+}
+
+/// Runs the binary `claim-verify . --hook` over the same PreToolUse input, for the second
+/// entrance of SPEC-20261202-claim-check-eval AC-7.
+fn claim_hook(cwd: &Path, command: &str) -> Run {
+    run_program(
+        Path::new(BIN),
+        &["claim-verify", ".", "--hook"],
+        cwd,
+        &pre_tool(command, cwd),
+        &[],
+    )
+    .unwrap()
+}
+
+/// SPEC-20261202-claim-check-eval AC-7 (REQ-7): a `git -C` that stands only inside a script is
+/// judged by the session folder, the same answer a `sh -c` script already gets: the wrapped
+/// commit from the primary checkout on `main` passes both entrances, the wrapped commit from
+/// the lane worktree `wt77` is refused by both.
+#[test]
+fn the_commit_check_of_a_script_reads_the_session_folder() {
+    let (_a, primary) = repo("main");
+    git(
+        &primary,
+        &["worktree", "add", "-q", "-b", "issue/77-k", "wt77"],
+    );
+    // A lane worktree belongs to a lane clone (SPEC-20261117-commit-guard-users).
+    common::register_lane(&primary);
+    let wt = primary.join("wt77");
+    // From the primary checkout on `main`, the wrapped commit is not a lane call.
+    assert_allow(&dispatch(
+        "tool-preflight",
+        &primary,
+        &pre_tool(r#"eval "git -C wt77 commit -m x""#, &primary),
+        &[],
+    ));
+    assert_eq!(
+        claim_hook(&primary, r#"eval "git -C wt77 commit -m x""#).code,
+        0
+    );
+    // From the lane worktree, the wrapped `git -C ..` is refused at both entrances, exactly
+    // like the same script through `sh -c`.
+    let r = dispatch(
+        "tool-preflight",
+        &wt,
+        &pre_tool(r#"eval "git -C .. commit -m x""#, &wt),
+        &[],
+    );
+    assert!(assert_deny(&r).contains("Moai-Claim: 77#"));
+    assert_eq!(claim_hook(&wt, r#"eval "git -C .. commit -m x""#).code, 2);
+    let r = dispatch(
+        "tool-preflight",
+        &wt,
+        &pre_tool("sh -c 'git -C .. commit -m x'", &wt),
+        &[],
+    );
+    assert!(assert_deny(&r).contains("Moai-Claim: 77#"));
+    assert_eq!(claim_hook(&wt, "sh -c 'git -C .. commit -m x'").code, 2);
 }
 
 /// The `additionalContext` a session-check answers for this `source` value (`None` leaves the

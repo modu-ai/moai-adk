@@ -1168,8 +1168,11 @@ fn extra_applied_rows(v: &Value, lang: Lang, home: &str) -> (Vec<Row>, usize, bo
 /// The next action a routing or agents conflict row shows (REQ-4, D-5): the apply command when
 /// the host carries a conflict-replace flag, else the manual guidance. conflict-replace stays
 /// host-config only: routing and agents carry no flag today, so their rows name the manual
-/// guidance.
-fn conflict_next_text(lang: Lang, host: &Value, digest: &str) -> String {
+/// guidance. That guidance ends in the compare command `diff` against the new file's folded
+/// path (SPEC-20261205-update-conflict-visibility D-3); the row already names the conflicting
+/// file's folded path in front of it, and the screen pins count one occurrence of the file per
+/// row, so the command carries the new file alone.
+fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) -> String {
     if let Some(flag) = host["conflict_replace"]["apply_flag"]
         .as_str()
         .filter(|f| !f.is_empty())
@@ -1177,9 +1180,9 @@ fn conflict_next_text(lang: Lang, host: &Value, digest: &str) -> String {
         return format!("moai update --confirm {digest} {flag}");
     }
     if lang == Lang::Ko {
-        "해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요".to_string()
+        format!("해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요: diff {new_file}")
     } else {
-        "to resolve, compare yours with the new file and keep one".to_string()
+        format!("to resolve, compare yours with the new file and keep one: diff {new_file}")
     }
 }
 
@@ -1250,8 +1253,13 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         // REQ-5: an open agents row is listed under the closing wording, which carries no em
         // dash, so the separator is the middle dot here too.
         let mut text = format!("{} · {text}", names.join(" · "));
-        // REQ-4: each conflicting agents file is named on the row with its next action.
+        // REQ-4: each conflicting agents file is named on the row with its next action. The part
+        // names the file by its home-folded path in the host's agents dir (the plan's `dir`; a
+        // host without one keeps the bare name), and the guidance ends in the compare command
+        // against the installed agents source: the envelope's `agents_dir` plus the file name,
+        // folded (SPEC-20261205-update-conflict-visibility D-3).
         let digest = v["plan_digest"].as_str().unwrap_or("");
+        let agents_src = v["agents_dir"].as_str().unwrap_or("");
         let conflicts: Vec<String> = hosts
             .iter()
             .filter(|h| h["preflight"].as_str() == Some("ok"))
@@ -1262,11 +1270,21 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                     .iter()
                     .filter(|f| f["action"].as_str() == Some("conflict"))
                     .map(|f| {
+                        let name = f["file"].as_str().unwrap_or("");
+                        let file = match h["dir"].as_str().filter(|d| !d.is_empty()) {
+                            Some(dir) => fold_home(home, &format!("{dir}/{name}")),
+                            None => name.to_string(),
+                        };
                         format!(
                             "{} {}: {}",
-                            f["file"].as_str().unwrap_or(""),
+                            file,
                             w(lang, W::Conflict),
-                            conflict_next_text(lang, h, digest)
+                            conflict_next_text(
+                                lang,
+                                h,
+                                digest,
+                                &fold_home(home, &format!("{agents_src}/{name}"))
+                            )
                         )
                     })
             })
@@ -1283,6 +1301,9 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
     // Routing: the files and their state.
     let mut parts = Vec::new();
     let mut flow_notes: Vec<String> = Vec::new();
+    // The folded flow paths already named by a waiting notice (D-4): linked clones of the same
+    // flow file carry the same path, so the path decides and the file is named once.
+    let mut waited: Vec<String> = Vec::new();
     let mut worst = Mark::Ok;
     let routing_hosts: Vec<&Value> = v["routing"]["hosts"]
         .as_array()
@@ -1379,18 +1400,38 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                 .as_str()
                 .filter(|p| !p.is_empty())
                 .unwrap_or(file.as_str());
+            // The new file is the installed package's routing source: the envelope's `package`
+            // (the installed version folder's skills/moai) plus the source's path inside it,
+            // folded whole at print (SPEC-20261205-update-conflict-visibility D-3).
+            let package = v["package"].as_str().unwrap_or("");
+            let new_file = fold_home(home, &format!("{package}/{}", crate::home_routing::SOURCE));
             parts.push(format!(
                 "{} {word}: {}",
                 fold_home(home, path),
-                conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""))
+                conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""), &new_file)
             ));
         } else {
             parts.push(format!("{file} {word}"));
         }
         // The flow rule's own detail, such as an earlier build's file left in place for the user
-        // to delete, is a line of its own.
+        // to delete, is a line of its own. A held flow's waiting notice is composed from the
+        // flow file's home-folded path and the waiting wording (D-1: the JSON detail and the
+        // screen tell the same fact), named once per real file however many profile folders read
+        // it through a link (D-4); any other detail renders verbatim, as it always has.
         if let Some(detail) = h["flow"]["detail"].as_str() {
-            flow_notes.push(detail.to_string());
+            let held_path = (h["flow"]["action"].as_str() == Some("held"))
+                .then(|| h["flow"]["path"].as_str())
+                .flatten()
+                .filter(|p| !p.is_empty());
+            if let Some(p) = held_path {
+                let folded = fold_home(home, p);
+                if !waited.contains(&folded) {
+                    waited.push(folded.clone());
+                    flow_notes.push(format!("{folded} waits until that is resolved"));
+                }
+            } else {
+                flow_notes.push(detail.to_string());
+            }
         }
     }
     if !parts.is_empty() {

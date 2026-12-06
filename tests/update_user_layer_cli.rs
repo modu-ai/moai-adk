@@ -661,11 +661,12 @@ fn go_leftovers(home: &Path) {
     );
 }
 
-const PREVIEW_KEYS: [&str; 14] = [
+const PREVIEW_KEYS: [&str; 15] = [
     "mode",
     "applied",
     "nothing_to_apply",
     "package",
+    "agents_dir",
     "plan_digest",
     "plan",
     "agents",
