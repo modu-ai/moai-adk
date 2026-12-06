@@ -830,6 +830,37 @@ pub fn default_dir() -> Result<PathBuf> {
     Ok(cache_dir()?.join("moai").join("heavy-slots"))
 }
 
+/// Whether the command builds a release profile (REQ-7/D-6 of
+/// SPEC-20261205-heavy-slot-guards): the `--release` and `-r` flags, or a `--profile release`
+/// / `--profile=release` in either spelling — a `dist` profile inherits release, so it is a
+/// release build too. Never called with an empty command.
+pub fn is_release_build(command: &[String]) -> bool {
+    let mut args = command[1..].iter();
+    while let Some(a) = args.next() {
+        if a == "--release" || a == "-r" || a == "--profile=release" || a == "--profile=dist" {
+            return true;
+        }
+        if a == "--profile" {
+            let value = args.next().map(|v| v.as_str()).unwrap_or("");
+            if value == "release" || value == "dist" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The `sccache` on this process's PATH, for the automatic build cache of the slots
+/// (SPEC-20261205-heavy-slot-guards REQ-7): the first `sccache` file on it, or `None` when the
+/// machine has none — the child then runs exactly as before, quietly.
+pub fn sccache_on_path() -> Option<std::ffi::OsString> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("sccache"))
+        .find(|p| p.is_file())
+        .map(|p| p.into_os_string())
+}
+
 /// The folder of the builds from before the name change, `<cache>/moai-cli/heavy-slots`, when
 /// `folder` is the default folder: only then does the earlier folder matter. It is read, never
 /// written, moved or made (SPEC-20261121-moai-name D-10, D-11).
@@ -2017,6 +2048,17 @@ mod sys {
         // An empty value is no value: cargo cannot read it, so it gets the cap too.
         if std::env::var_os("CARGO_BUILD_JOBS").is_none_or(|v| v.is_empty()) {
             cmd.env("CARGO_BUILD_JOBS", super::build_jobs_cap(max).to_string());
+        }
+        // SPEC-20261205-heavy-slot-guards REQ-7: the test and check builds a slot runs get the
+        // build cache automatically (the 2026-11-22 user decision). A release build is not
+        // that build — the `--release` and `-r` flags and a release or dist profile all name
+        // one (D-6) — a wrapper the caller set is kept as it is, and a machine whose PATH has
+        // no sccache runs exactly as before, quietly.
+        let wants_cache = command[0] == "cargo"
+            && !super::is_release_build(command)
+            && std::env::var_os("RUSTC_WRAPPER").is_none_or(|v| v.is_empty());
+        if let Some(found) = wants_cache.then(super::sccache_on_path).flatten() {
+            cmd.env("RUSTC_WRAPPER", found);
         }
         let unblock = set;
         // SAFETY: pthread_sigmask is async-signal-safe; nothing else runs between fork and exec.

@@ -24,6 +24,29 @@ use super::{LedgerError, WriteLedger};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+/// The close kind of a card — the newest `card.withdraw` or `card.fold` event behind it — as a
+/// scalar subquery written against the unaliased `card` table, in the shape of
+/// `spec_link::LINKED_COLUMN`. `NULL` when no close event stands behind the card's state.
+pub const CLOSE_KIND_COLUMN: &str = "(SELECT e.kind FROM event e \
+     WHERE e.card_id = card.card_id AND e.kind IN ('card.withdraw', 'card.fold') \
+     ORDER BY e.event_id DESC LIMIT 1)";
+
+/// The state a card displays: a `hold` closed by a withdraw reads `withdrawn` and one closed by
+/// a fold reads `folded`, so `card show` and `card list` name the close without moving the
+/// stored row. A structured HOLD in force or a legacy hold with no close event keeps `hold`,
+/// and every other state passes through as it is stored. The label borrows `state`: the close
+/// names are the function's own, everything else is the stored state back as it came.
+pub fn display_state<'a>(state: &'a str, close_kind: Option<&str>) -> &'a str {
+    if state != "hold" {
+        return state;
+    }
+    match close_kind {
+        Some("card.withdraw") => "withdrawn",
+        Some("card.fold") => "folded",
+        _ => state,
+    }
+}
+
 /// Why a fold or a withdraw did not happen. Every refusal writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseError {
@@ -510,4 +533,28 @@ pub fn stale_facts(conn: &Connection, now: i64) -> Result<StaleFacts, LedgerErro
             conn,
         )?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_state;
+
+    #[test]
+    fn display_state_names_the_close_of_a_hold() {
+        assert_eq!(display_state("hold", Some("card.withdraw")), "withdrawn");
+        assert_eq!(display_state("hold", Some("card.fold")), "folded");
+    }
+
+    #[test]
+    fn display_state_keeps_a_hold_without_a_close_event() {
+        // A structured HOLD in force and an unclosed legacy hold both read `hold`.
+        assert_eq!(display_state("hold", None), "hold");
+    }
+
+    #[test]
+    fn display_state_passes_a_non_hold_state_through() {
+        // A close event behind a card that left `hold` no longer names its state.
+        assert_eq!(display_state("ready", Some("card.withdraw")), "ready");
+        assert_eq!(display_state("done", Some("card.fold")), "done");
+    }
 }

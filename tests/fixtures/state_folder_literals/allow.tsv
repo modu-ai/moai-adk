@@ -48,6 +48,7 @@ tests/card/card_show_notes_cli.rs	0	1
 tests/card/card_spec_cli.rs	0	7
 tests/card/card_timeline_cli.rs	0	1
 tests/card/card_times_cli.rs	4	0
+tests/card/card_verdict_cli.rs	0	1
 tests/card/card_withdraw_cli.rs	0	1
 tests/card/card_work_cli.rs	0	1
 tests/card/claim_cli.rs	0	10

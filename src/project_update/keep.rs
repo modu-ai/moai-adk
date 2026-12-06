@@ -163,6 +163,13 @@ pub fn keep(project: &Path, reference: &str) -> Result<Value> {
         .as_deref()
         .is_some_and(|r| crate::headver::is_newer(crate::BUILD_VERSION, r));
     if !older {
+        if manifest["project_files_kept"] != json!(true) {
+            manifest["project_files_kept"] = json!(true);
+            let rel = write(&root, before.as_deref(), &manifest)?;
+            return Ok(json!({
+                "step": "generation", "state": "kept", "record": rel, "writes": [rel],
+            }));
+        }
         return Ok(
             json!({"step": "generation", "state": "unchanged", "record": rel, "writes": []}),
         );
@@ -175,6 +182,7 @@ pub fn keep(project: &Path, reference: &str) -> Result<Value> {
         );
     }
     manifest["generator_version"] = json!(crate::agents::recorded_build(recorded));
+    manifest["project_files_kept"] = json!(true);
     let rel = write(&root, before.as_deref(), &manifest)?;
     Ok(json!({
         "step": "generation", "state": "kept", "record": rel, "writes": [rel],
