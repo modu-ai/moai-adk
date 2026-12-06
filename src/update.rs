@@ -2555,9 +2555,18 @@ pub fn layer_summary(p: &UserLayerPlan) -> String {
         ));
     }
     out.push_str("routing section\n");
+    // One line per distinct routing file (SPEC-20261205-update-conflict-visibility REQ-3, D-2):
+    // a row read through a link names the default row's file (`routing_summary_file`), the rows
+    // come with the default rows first, and only the first row per file speaks — a linked
+    // duplicate adds no line, a linked row whose default row is absent keeps its own.
+    let mut named: Vec<&str> = Vec::new();
     for h in &p.routing.hosts {
-        let action = h.section.as_ref().map_or("—", |s| s.action.as_str());
         let file = routing_summary_file(h);
+        if named.contains(&file) {
+            continue;
+        }
+        named.push(file);
+        let action = h.section.as_ref().map_or("—", |s| s.action.as_str());
         out.push_str(&format!(
             "  {}: {} — {action} {file}\n",
             h.host, h.preflight
@@ -2680,6 +2689,10 @@ fn update_command_core(
         .to_str()
         .ok_or("non UTF-8 package path")?
         .to_string();
+    // The installed agents source dir, beside the package in the preview envelope so the screen
+    // can name an agents conflict's new file without cutting the package string
+    // (SPEC-20261205-update-conflict-visibility REQ-5, D-3).
+    let agents_dir_text = agents_dir.to_string_lossy().into_owned();
     // #2540: a plan that would write nothing (every host blocked or unchanged) is shown, never
     // asked about.
     let writes = plan_writes_anything(&layer.skills)
@@ -2731,6 +2744,7 @@ fn update_command_core(
             "applied": false,
             "nothing_to_apply": !writes,
             "package": package_text,
+            "agents_dir": agents_dir_text,
             "plan_digest": layer.plan_digest,
             "plan": layer.skills,
             "agents": layer.agents,
@@ -4735,6 +4749,91 @@ mod user_layer_tests {
         assert_eq!(
             routing_summary_file(&row(None)),
             "/home/u/profiles/p/rules/moai.md"
+        );
+    }
+
+    /// SPEC-20261205-update-conflict-visibility AC-3 (REQ-3): the summary's routing block speaks
+    /// one line per distinct routing file — a `linked` row folds into the default row it names
+    /// (`routing_summary_file`), so a linked duplicate adds no line, and a linked row whose
+    /// default row is absent keeps its own line. Hand-built rows on a real plan of an empty
+    /// HOME; no file and no environment variable is read beyond the package staging.
+    #[test]
+    fn the_summary_speaks_one_line_per_distinct_routing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pkg = root.join("skills/moai");
+        let agents = root.join(crate::agent_defs::SOURCE_DIR);
+        let mut layer =
+            user_layer_plan(&home, &pkg, &agents, &stage_package(&pkg).unwrap()).unwrap();
+        let section = |action: &str, path: &str| crate::agents::FilePlan {
+            path: path.into(),
+            action: action.into(),
+            tracked_by_default: false,
+            expected_sha256: None,
+            section_id: None,
+            baseline_sha256: None,
+            rendered_sha256: None,
+            detail: None,
+        };
+        let row = |config_dir: &str, file: &str, section: Option<crate::agents::FilePlan>| {
+            crate::home_routing::HostPlan {
+                host: "claude".into(),
+                config_dir: config_dir.into(),
+                file: file.into(),
+                preflight: "ok".into(),
+                blocked_reason: None,
+                section,
+                flow: None,
+                old_block: None,
+                legacy_flow: None,
+                backup_blocked: Vec::new(),
+            }
+        };
+        let default_file = "/home/u/.claude/rules/moai.md";
+        layer.routing.hosts = vec![
+            // The default row: the file moai writes, in conflict.
+            row(
+                "/home/u/.claude",
+                default_file,
+                Some(section("conflict", default_file)),
+            ),
+            // A linked row naming that default file: it folds into the default row, no line of
+            // its own.
+            row(
+                "/home/u/.claude-work",
+                "/home/u/.claude-work/rules/moai.md",
+                Some(section("linked", default_file)),
+            ),
+            // A linked row whose default row is absent: it keeps its own line.
+            row(
+                "/home/u/.zed",
+                "/home/u/.zed/rules/moai.md",
+                Some(section("linked", "/home/u/.cursor/rules/moai.md")),
+            ),
+        ];
+        let text = layer_summary(&layer);
+        let routing = text
+            .split("routing section\n")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no routing section: {text}"))
+            .split("output style\n")
+            .next()
+            .unwrap();
+        assert_eq!(routing.lines().count(), 2, "{routing}");
+        assert_eq!(
+            routing.lines().filter(|l| l.contains(default_file)).count(),
+            1,
+            "the linked duplicate folds into the default row: {routing}"
+        );
+        assert_eq!(
+            routing
+                .lines()
+                .filter(|l| l.contains("/home/u/.cursor/rules/moai.md"))
+                .count(),
+            1,
+            "a linked row whose default row is absent keeps its own line: {routing}"
         );
     }
 

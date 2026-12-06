@@ -2080,11 +2080,12 @@ fn inuse_a_held_session_lock_or_a_linked_state_folder_keeps_the_retired_items() 
 
 /// The keys of a preview without any optional part, in order: a copy of `PREVIEW_KEYS` of
 /// `tests/update_user_layer_cli.rs`.
-const PREVIEW_KEYS: [&str; 14] = [
+const PREVIEW_KEYS: [&str; 15] = [
     "mode",
     "applied",
     "nothing_to_apply",
     "package",
+    "agents_dir",
     "plan_digest",
     "plan",
     "agents",
