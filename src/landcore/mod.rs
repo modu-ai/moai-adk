@@ -144,6 +144,23 @@ pub(crate) fn changed_names(project: &Path, base: &str, head: &str) -> Text {
     )
 }
 
+/// The unified diff from `base` to `head` with no context lines and no rename detection, the text
+/// the weakened-test scan reads.
+pub(crate) fn diff_text(project: &Path, base: &str, head: &str) -> Text {
+    git_text(
+        project,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            "--no-renames",
+            "--unified=0",
+            base,
+            head,
+        ],
+    )
+}
+
 /// [`changed_names`] with every path from the top of the repository.
 pub(crate) fn changed_names_from_top(project: &Path, base: &str, head: &str) -> Raw {
     git(

@@ -23,9 +23,10 @@
 //! The receipt file is a check against going on without the run, not a security boundary: like
 //! the READY note gate, it can be written by hand.
 
-use super::check::{floor_tier, git_text, Input, Refusal, Relied};
+use super::check::{floor_tier, Input, Refusal, Relied};
 use crate::card::ready_receipt;
 use crate::gate;
+use crate::landcore;
 use rusqlite::Connection;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,7 +83,11 @@ fn note_bodies(conn: &Connection, card_id: i64) -> Result<Vec<String>> {
 /// The worktrees of the repository that have `head` as their HEAD (`git worktree list
 /// --porcelain`).
 fn worktrees_at(project: &Path, head: &str) -> Result<Vec<PathBuf>> {
-    let text = git_text(project, &["worktree", "list", "--porcelain"])?;
+    let out = landcore::worktree::list(project)?;
+    if !out.status.success() {
+        return Err("git worktree list failed".to_string());
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let mut found = Vec::new();
     for block in text.split("\n\n") {
         let path = block.lines().find_map(|l| l.strip_prefix("worktree "));
@@ -176,7 +181,7 @@ fn card_set_receipt(project: &Path, head: &str) -> std::result::Result<(PathBuf,
             .join("summary.txt");
         match receipt_text(&path).and_then(|text| judge_line(&text, head)) {
             Ok(base) => {
-                if git_text(project, &["merge-base", "--is-ancestor", &base, head]).is_ok() {
+                if landcore::is_ancestor(project, &base, head).is_ok_and(|o| o.status.success()) {
                     return Ok((path, base));
                 }
                 seen.push(format!(
@@ -196,20 +201,8 @@ fn card_set_receipt(project: &Path, head: &str) -> std::result::Result<(PathBuf,
 /// The weakened-test findings of what `head` changes against `tip`, or `None` when the diff cannot
 /// be read or is too long to read (unknown is never an empty list).
 fn weakened(project: &Path, tip: &str, head: &str) -> Option<Vec<String>> {
-    let base = git_text(project, &["merge-base", tip, head]).ok()?;
-    let diff = git_text(
-        project,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-color",
-            "--no-renames",
-            "--unified=0",
-            base.trim(),
-            head,
-        ],
-    )
-    .ok()?;
+    let base = landcore::merge_base_text(project, tip, head).ok()?;
+    let diff = landcore::diff_text(project, base.trim(), head).ok()?;
     crate::gate_collect::weakened_in(&diff)
 }
 
