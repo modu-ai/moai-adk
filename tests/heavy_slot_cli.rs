@@ -3659,8 +3659,8 @@ fn a_caller_outside_the_holders_tree_still_waits_without_the_environment() {
 /// profile has a slow-timeout that terminates a test after ten periods of sixty seconds.
 #[test]
 fn the_default_nextest_profile_ends_a_hung_test() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/nextest.toml");
-    let doc: toml_edit::DocumentMut = fs::read_to_string(path).unwrap().parse().unwrap();
+    // Read at compile time: a run-time read of a rule file needs a row in the repo scans table.
+    let doc: toml_edit::DocumentMut = include_str!("../.config/nextest.toml").parse().unwrap();
     let limit = doc["profile"]["default"]["slow-timeout"]
         .as_inline_table()
         .expect("profile.default has a slow-timeout");
