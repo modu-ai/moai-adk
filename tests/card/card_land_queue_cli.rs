@@ -3,6 +3,7 @@
 //! group through the batch. The tests run the real binary on a temporary project, a temporary
 //! HOME and a recording check script; the integration branch is a local ref of the fixture and no
 //! user state is read or written.
+#![cfg(unix)]
 
 use super::card_land_batch_cli::{names, World, CHECK, S_LEAD};
 use serde_json::{json, Value};
