@@ -236,7 +236,7 @@ fn a_conflict_row_with_an_offer_shows_the_replace_command() {
     let offer = |token: &str, path: &str| {
         json!({
             "files": [{"path": path, "current_sha256": "sha256:aa", "new_sha256": "sha256:bb"}],
-            "backup_root": "/home/u/.moai/backups",
+            "backup_root": format!("/home/u/{}/backups", moai_cli::home_root::MOAI_DIR),
             "backup_layout": "x",
             "confirm_token": token,
             "apply_flag": format!("--confirm-conflict-replace {token}"),
