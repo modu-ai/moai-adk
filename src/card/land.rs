@@ -31,6 +31,8 @@
 
 pub mod batch;
 pub mod check;
+/// `moai card land-queue`: the heads of the cards in review, grouped and landed through the batch.
+pub mod queue;
 pub mod runner_row;
 pub mod scans;
 pub mod sync;

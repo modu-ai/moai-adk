@@ -562,7 +562,7 @@ impl World {
             .unwrap()
     }
 
-    fn is_ancestor(&self, head: &str, of: &str) -> bool {
+    pub(crate) fn is_ancestor(&self, head: &str, of: &str) -> bool {
         common::git::git_raw(&self.project, &["merge-base", "--is-ancestor", head, of]).success
     }
 
