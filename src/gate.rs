@@ -1709,9 +1709,49 @@ pub fn check(s: &Snapshot) -> Result<(String, Vec<String>), Stop> {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_body_tier, parse_local_check, parse_local_check_evidence, tier0_safe,
-        LocalCheckEvidence,
+        parse_body_tier, parse_local_check, parse_local_check_evidence, tier0_safe, tier_of,
+        tier_of_changes, ChangedFile, LocalCheckEvidence,
     };
+
+    /// SPEC-20261207-lean-checks-auto-landing REQ-9: the tier of a head is the higher of the tier
+    /// its ready note states and the floor of its changed paths, so a lane that states tier 0
+    /// cannot take a floor path below tier 2, and a path off the floor keeps the stated tier
+    /// (raised to 1 unless the path is tier 0 safe).
+    #[test]
+    fn a_lane_cannot_state_a_tier_below_the_floor_of_its_paths() {
+        for path in [
+            "src/hook_bash_boundary.rs",
+            "src/card/land/receipt.rs",
+            "src/gate.rs",
+            "CLAUDE.md",
+        ] {
+            for stated in [0u8, 1, 2] {
+                assert_eq!(
+                    tier_of(Some(stated), &[path.to_string()]),
+                    2,
+                    "{path} stated {stated}"
+                );
+                assert_eq!(
+                    tier_of_changes(Some(stated), &[ChangedFile::named(path)]),
+                    2,
+                    "{path} stated {stated} (changes)"
+                );
+            }
+        }
+        // A floor path among many decides.
+        assert_eq!(
+            tier_of(
+                Some(0),
+                &["docs/a.md".to_string(), "src/hook_x.rs".to_string()]
+            ),
+            2
+        );
+        // Off the floor the stated tier stays, and a path that is not tier 0 safe raises it to 1.
+        assert_eq!(tier_of(Some(0), &["docs/a.md".to_string()]), 0);
+        assert_eq!(tier_of(Some(0), &["src/lib.rs".to_string()]), 1);
+        assert_eq!(tier_of(Some(1), &["docs/a.md".to_string()]), 1);
+        assert_eq!(tier_of(Some(2), &["docs/a.md".to_string()]), 2);
+    }
 
     /// #2906 T: `audit-tier: <0|1|2>` at column 0, then the end of the line or a space.
     #[test]

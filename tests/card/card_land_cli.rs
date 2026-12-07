@@ -3991,3 +3991,154 @@ fn ac_held_keeps_the_refusal_for_a_live_lease_of_another_session() {
     let out = w.land_plain(Some(S_LEAD), &card, &cand, &[]);
     w.refuse(&out, "conflict", &["held by"], &before, &w.tip);
 }
+
+// ---- SPEC-20261207-lean-checks-auto-landing REQ-9, REQ-11: a head below tier 2 on its receipt ----
+
+/// A READY-class note of `card` for `head` that states `tier`, written as the ledger keeps notes.
+fn ready_note(w: &World, card: &str, head: &str, tier: Option<u8>) {
+    let tier_line = tier.map_or(String::new(), |t| format!("audit-tier: {t}\n"));
+    let body = format!("LANE-READY-INTEGRATION {card} head={head}\n{tier_line}leftovers: none\n");
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    conn.execute(
+        "INSERT INTO card_note (card_id, kind, author, body, created_at) \
+         VALUES (?1, 'report', 'agent-fixture', ?2, unixepoch())",
+        rusqlite::params![number(card), body],
+    )
+    .unwrap();
+}
+
+/// A linked worktree at `head` that holds `line` as the summary of a check of that head.
+fn receipt_worktree(w: &World, name: &str, head: &str, line: &str) -> PathBuf {
+    let at = fs::canonicalize(w.dir.path()).unwrap().join(name);
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            at.to_str().unwrap(),
+            head,
+        ],
+    );
+    let folder = at
+        .join("target")
+        .join(format!("check-affected-{}", &head[..12]));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("summary.txt"), format!("{line}\n")).unwrap();
+    at
+}
+
+/// The summary line of a card-set check of `head` that began at `base`.
+fn pass_line(base: &str, head: &str, extra: &str) -> String {
+    format!(
+        "check-affected base={} head={} targets=3 scans=listed:0 selection=card diff_check=0 \
+         fmt=0 test=0 {extra}result=PASS",
+        &base[..12],
+        &head[..12]
+    )
+}
+
+/// AC-8 (REQ-9, REQ-11): a head whose tier by code is below 2 lands on the passing card-set check
+/// its READY note names, with no verdict on it; a head of tier 2 still needs an independent PASS
+/// (`no_pass`), whatever tier its note states; a verdict on the head is never overridden.
+#[test]
+fn a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass() {
+    // Enforce mode: no READY note, then a note with no receipt, then the receipt.
+    let w = World::enforced();
+    let card = w.review_card(&["one"]);
+    let lane = w.lane_adding("notes/x.md", S_A);
+    let cand = w.join(&lane, S_LEAD);
+    let before = w.dump();
+    let out = w.land_as(Some(S_LEAD), &card, &cand);
+    w.refuse(&out, "invalid_input", &["no_verdict"], &before, &w.tip);
+
+    ready_note(&w, &card, &lane, Some(0));
+    let before = w.dump();
+    let out = w.land_as(Some(S_LEAD), &card, &cand);
+    w.refuse(&out, "invalid_input", &["receipt_missing"], &before, &w.tip);
+
+    receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+    let got = result(&w.land_as(Some(S_LEAD), &card, &cand));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["verdict"]["via"], json!("receipt"), "{got}");
+    assert_eq!(got["verdict"]["tier"], json!(0), "{got}");
+    assert_eq!(w.integ(), cand);
+    assert_eq!(w.events(&card, "card.verdict"), 0);
+    assert_eq!(
+        w.text(&format!(
+            "SELECT state FROM card WHERE card_id = {}",
+            number(&card)
+        )),
+        "done"
+    );
+
+    // A note that states no tier is tier 2 (unknown is audited), and a note that states tier 2
+    // is not on the route.
+    for stated in [None, Some(2u8)] {
+        let w = World::enforced();
+        let card = w.review_card(&["one"]);
+        let lane = w.lane_adding("notes/x.md", S_A);
+        let cand = w.join(&lane, S_LEAD);
+        ready_note(&w, &card, &lane, stated);
+        receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+        let before = w.dump();
+        let out = w.land_as(Some(S_LEAD), &card, &cand);
+        w.refuse(&out, "invalid_input", &["no_verdict"], &before, &w.tip);
+    }
+
+    // A head that changes a floor path is tier 2 whatever its note states: in observe mode the
+    // refusal is `no_pass`, in enforce mode the verdict check's own code.
+    for enforce in [false, true] {
+        let w = if enforce {
+            World::enforced()
+        } else {
+            World::new()
+        };
+        let card = w.review_card(&["one"]);
+        let lane = w.lane_adding("src/card/land/zz.rs", S_A);
+        let cand = w.join(&lane, S_LEAD);
+        ready_note(&w, &card, &lane, Some(0));
+        receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+        let before = w.dump();
+        let out = w.land_as(Some(S_LEAD), &card, &cand);
+        let needle = if enforce { "no_verdict" } else { "no_pass" };
+        w.refuse(&out, "invalid_input", &[needle], &before, &w.tip);
+    }
+
+    // The receipt must be of a card-set run that passed whole: a run that stopped, one that
+    // stands on an earlier run and one that names another head are no receipt.
+    for (extra, other_head) in [
+        ("stopped_at=test_fast ", false),
+        ("rerun_of=/x ", false),
+        ("", true),
+    ] {
+        let w = World::enforced();
+        let card = w.review_card(&["one"]);
+        let lane = w.lane_adding("notes/x.md", S_A);
+        let cand = w.join(&lane, S_LEAD);
+        ready_note(&w, &card, &lane, Some(1));
+        let line = if other_head {
+            pass_line(&w.head, &w.head, "")
+        } else {
+            pass_line(&w.head, &lane, extra)
+        };
+        receipt_worktree(&w, "lane-receipt", &lane, &line);
+        let before = w.dump();
+        let out = w.land_as(Some(S_LEAD), &card, &cand);
+        w.refuse(&out, "invalid_input", &["receipt_missing"], &before, &w.tip);
+    }
+
+    // A FAIL on the head is never overridden by a receipt.
+    let w = World::enforced();
+    let card = w.review_card(&["one"]);
+    let lane = w.lane_adding("notes/x.md", S_A);
+    let cand = w.join(&lane, S_LEAD);
+    ready_note(&w, &card, &lane, Some(0));
+    receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+    w.verdict(&card, &lane, false, 0, S_AUD, None);
+    let before = w.dump();
+    let out = w.land_as(Some(S_LEAD), &card, &cand);
+    w.refuse(&out, "invalid_input", &["verdict_fail"], &before, &w.tip);
+}

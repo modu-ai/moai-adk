@@ -33,6 +33,8 @@ pub mod batch;
 pub mod check;
 /// `moai card land-queue`: the heads of the cards in review, grouped and landed through the batch.
 pub mod queue;
+/// The landing route of a head of tier 0 or 1 that lands on its card-set check with no verdict.
+pub mod receipt;
 pub mod runner_row;
 pub mod scans;
 pub mod sync;
@@ -150,7 +152,12 @@ fn covering(
         return Ok(Covering::Own);
     };
     let ids: Vec<&str> = line.split_whitespace().collect();
-    if ids.len() != 3 || !events.iter().any(|e| e.head == ids[2]) {
+    // The second parent counts when the card has a verdict on it or, for a head on its card-set
+    // check (SPEC-20261207-lean-checks-auto-landing REQ-11), a READY note that names it.
+    if ids.len() != 3
+        || !(events.iter().any(|e| e.head == ids[2])
+            || receipt::ready_note_of(conn, card_id, ids[2])?.is_some())
+    {
         return Ok(Covering::Own);
     }
     let (first, second) = (ids[1], ids[2]);

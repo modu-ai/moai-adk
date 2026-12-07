@@ -62,14 +62,21 @@ pub struct Relied {
     /// The effective tier.
     pub tier: u8,
     pub lander: Option<String>,
+    /// `Some("receipt")` for a head of tier 0 or 1 that landed on its card-set check with no
+    /// verdict on it ([`super::receipt`]); `event` is 0 then and `reviewer` names no session.
+    pub via: Option<&'static str>,
 }
 
 impl Relied {
     pub fn json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "event": self.event, "reviewer": self.reviewer, "tier": self.tier,
             "lander": self.lander,
-        })
+        });
+        if let Some(via) = self.via {
+            out["via"] = json!(via);
+        }
+        out
     }
 }
 
@@ -209,10 +216,13 @@ fn read_start_row(input: &Input<'_>, mode: Mode, closes: bool) -> Result<Reading
 pub fn judge(input: &Input<'_>) -> Result<Outcome> {
     let events = workflow::verdict_events(input.conn, input.card_id).map_err(|e| e.to_string())?;
     let Some(newest_any) = events.last() else {
-        return Ok(refused(
-            "no_verdict",
-            "the card has no verdict record (a session that audited the head records one with \
-             `card verdict`; the text of a note is not read)",
+        return Ok(or_receipt(
+            input,
+            refused(
+                "no_verdict",
+                "the card has no verdict record (a session that audited the head records one \
+                 with `card verdict`; the text of a note is not read)",
+            ),
         ));
     };
     let on_head: Vec<&VerdictEvent> = events
@@ -220,12 +230,15 @@ pub fn judge(input: &Input<'_>) -> Result<Outcome> {
         .filter(|e| e.head == input.verdict_head)
         .collect();
     if on_head.is_empty() {
-        return Ok(refused(
-            "verdict_other_head",
-            format!(
-                "the card has verdicts only for other heads; the newest is for {} (a verdict \
-                 names one exact head)",
-                newest_any.head
+        return Ok(or_receipt(
+            input,
+            refused(
+                "verdict_other_head",
+                format!(
+                    "the card has verdicts only for other heads; the newest is for {} (a \
+                     verdict names one exact head)",
+                    newest_any.head
+                ),
             ),
         ));
     }
@@ -264,6 +277,17 @@ pub fn judge(input: &Input<'_>) -> Result<Outcome> {
 
 fn refused(code: &'static str, why: impl Into<String>) -> Outcome {
     Outcome::Refused(Refusal::new(code, why))
+}
+
+/// A head with no verdict on it: the route of a head of tier 0 or 1 that lands on its card-set
+/// check ([`super::receipt::route`], SPEC-20261207-lean-checks-auto-landing REQ-11), or `refusal`
+/// when the head is not on that route. Called only when the card has no verdict for this head.
+fn or_receipt(input: &Input<'_>, refusal: Outcome) -> Outcome {
+    match super::receipt::route(input) {
+        super::receipt::Route::NotOnRoute => refusal,
+        super::receipt::Route::Relied(relied) => Outcome::Relied(relied),
+        super::receipt::Route::Held(held) => Outcome::Refused(held),
+    }
 }
 
 /// One PASS against rules 3 to 6: `Ok(Ok(..))` relies on it, `Ok(Err(..))` is its refusal.
@@ -342,6 +366,7 @@ fn judge_pass(
         reviewer: event.reviewer.clone(),
         tier,
         lander: input.lander.map(str::to_string),
+        via: None,
     }))
 }
 

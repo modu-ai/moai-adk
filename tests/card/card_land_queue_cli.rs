@@ -5,8 +5,9 @@
 //! user state is read or written.
 #![cfg(unix)]
 
-use super::card_land_batch_cli::{names, World, CHECK, S_LEAD};
+use super::card_land_batch_cli::{git, names, World, CHECK, S_LEAD};
 use serde_json::{json, Value};
+use std::fs;
 use std::process::Output;
 
 const S_OTHER: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -294,4 +295,135 @@ fn the_queue_reads_only_the_project_it_is_given() {
     let check = b.script("check.sh", CHECK);
     let r = answer(&queue(&b, Some(S_LEAD), &[], &check));
     assert!(r["queued"].as_array().unwrap().is_empty(), "{r}");
+}
+
+// ---- REQ-11, REQ-12: a head of tier 0 or 1 on its READY note and its card-set check -----------
+
+/// A READY-class note of `card` for `head` that states `tier`.
+fn ready_note(w: &World, card: &str, head: &str, tier: u8) {
+    let body =
+        format!("LANE-READY-INTEGRATION {card} head={head}\naudit-tier: {tier}\nleftovers: none\n");
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    conn.execute(
+        "INSERT INTO card_note (card_id, kind, author, body, created_at) \
+         VALUES (?1, 'report', 'agent-fixture', ?2, unixepoch())",
+        rusqlite::params![card.trim_start_matches("C-").parse::<i64>().unwrap(), body],
+    )
+    .expect("insert note");
+}
+
+/// A linked worktree at `head` that holds the passing card-set summary of that head.
+fn receipt_worktree(w: &World, name: &str, head: &str) {
+    let base = git(&w.project, &["rev-parse", &format!("{head}^")]);
+    let at = fs::canonicalize(w.home.path()).unwrap().join(name);
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            at.to_str().unwrap(),
+            head,
+        ],
+    );
+    let folder = at
+        .join("target")
+        .join(format!("check-affected-{}", &head[..12]));
+    fs::create_dir_all(&folder).unwrap();
+    let line = format!(
+        "check-affected base={} head={} targets=3 scans=listed:0 selection=card diff_check=0 \
+         fmt=0 test=0 result=PASS\n",
+        &base[..12],
+        &head[..12]
+    );
+    fs::write(folder.join("summary.txt"), line).unwrap();
+}
+
+/// A card in review whose head is `path` with `content`, a READY note that states `tier` and a
+/// passing card-set check of that head: no verdict is recorded.
+fn on_receipt(w: &World, n: usize, path: &str, content: &str, tier: u8) -> (String, String) {
+    let card = w.review_card(&format!("apps/r{n}/"));
+    let head = w.lane(path, content);
+    ready_note(w, &card, &head, tier);
+    receipt_worktree(w, &format!("wt-r{n}"), &head);
+    (card, head)
+}
+
+/// REQ-11: the queue lands the heads of tier 0 or 1 that stand on a READY note and a passing
+/// card-set check, with no verdict, and still lands the heads that stand on a PASS in the same
+/// run.
+#[test]
+fn heads_on_a_receipt_and_heads_on_a_pass_land_in_one_queue() {
+    let w = World::new();
+    let passed = many(&w, 1);
+    let on_receipt: Vec<(String, String)> = (0..2)
+        .map(|n| on_receipt(&w, n, &format!("notes/r{n}.md"), "ok\n", 0))
+        .collect();
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    let mut want: Vec<String> = passed.iter().map(|(c, _)| c.clone()).collect();
+    want.extend(on_receipt.iter().map(|(c, _)| c.clone()));
+    assert_eq!(names(&r["landed"]), want, "{r}");
+    assert!(r["exceptions"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["groups"].as_array().unwrap().len(), 1, "{r}");
+    for (card, head) in passed.iter().chain(&on_receipt) {
+        assert!(w.is_ancestor(head, &w.integ()), "{head}");
+        assert_eq!(w.state(card), "done", "{card}");
+    }
+}
+
+/// AC-9 (REQ-12): a head of tier 0 or 1 that weakens a test, and one whose weakened-test scan
+/// cannot be read, are not landed by the queue: each is an exception with its reason and its card
+/// stays in review. The same run lands the heads that read clean; `--preflight` says the same and
+/// writes nothing.
+#[test]
+fn a_weakened_test_or_an_unreadable_scan_holds_a_low_tier_head() {
+    let w = World::new();
+    let clean: Vec<(String, String)> = (0..2)
+        .map(|n| on_receipt(&w, n, &format!("notes/c{n}.md"), "ok\n", 1))
+        .collect();
+    let (weak, weak_head) =
+        on_receipt(&w, 2, "tests/weak.rs", "#[test]\n#[ignore]\nfn t() {}\n", 0);
+    // A diff longer than the scan reads is unknown, never an empty list.
+    let big = "x".repeat(9 * 1024 * 1024);
+    let (huge, huge_head) = on_receipt(&w, 3, "docs/big.txt", &big, 0);
+
+    let check = w.script("check.sh", CHECK);
+    let before_events = events_in_ledger(&w);
+    let before_tip = w.integ();
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(events_in_ledger(&w), before_events);
+    assert_eq!(w.integ(), before_tip);
+    let reason_of = |r: &Value, card: &str| -> String {
+        r["exceptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["card"] == json!(card))
+            .map(|e| e["reason"].as_str().unwrap().to_string())
+            .unwrap_or_else(|| panic!("{card} in {r}"))
+    };
+    assert!(reason_of(&r, &weak).contains("weakened_test"), "{r}");
+    assert!(reason_of(&r, &huge).contains("scan_unreadable"), "{r}");
+
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        clean.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert!(reason_of(&r, &weak).contains("weakened_test"), "{r}");
+    assert!(reason_of(&r, &huge).contains("scan_unreadable"), "{r}");
+    for (card, head) in [(&weak, &weak_head), (&huge, &huge_head)] {
+        assert_eq!(w.state(card), "review", "{card}");
+        assert!(!w.is_ancestor(head, &w.integ()), "{head}");
+    }
+    for (card, _) in &clean {
+        assert_eq!(w.state(card), "done", "{card}");
+    }
 }
