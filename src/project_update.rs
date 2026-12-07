@@ -2762,11 +2762,27 @@ fn claude_md_step(root: &Path, shown: &str, backup: &[Step], pick_only: bool) ->
             "apply": {"argv": declined::decline_argv(shown, NAME, sha), "stdin": Value::Null},
         }));
     }
+    // C-863: what the apply `claude-md-plan` prints changes, for every pick: each source moves
+    // into the dated backup area (its receipt lives there too), and a new `CLAUDE.md` is written.
+    // A pick can add two more files, so the note names them.
+    let mut files: Vec<Value> = Vec::new();
+    if reasons.is_empty() {
+        for source in plan["sources"].as_array().into_iter().flatten() {
+            if let Some(path) = source["path"].as_str() {
+                files.push(json!({"path": path, "action": "move"}));
+            }
+        }
+        files.push(json!({"path": state_root::rel(root, "backups/<UTC>"), "action": "create"}));
+        files.push(json!({"path": "CLAUDE.md", "action": "create"}));
+    }
     let step = Step {
         name: NAME,
         state: "needs_decision",
         reason,
         preview: json!({
+            "files": files,
+            "files_note": "CLAUDE.local.md is also written when a hunk is kept `personal`, and \
+                           .gitignore gains a CLAUDE.local.md line where git does not ignore that file",
             "go_claude_md": plan["go_claude_md"],
             "go_manifest": plan["go_manifest"],
             "sources": plan["sources"],
