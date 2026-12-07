@@ -1,9 +1,11 @@
 ---
 id: SPEC-20261208-hook-kill-by-name
 title: "The Bash boundary hook refuses ending processes by name or pattern in a lane session"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
+branch: card/hook-kill-by-name-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 결정 로그 74(2026-12-08 03:55 KST): 사용자가 리더 채팅의 선택 질문에서 '승인 (Recommended)'을 골랐어요(D-1 레인만, D-2 xargs kill 모두 거절, 둘 다 초안의 제안과 같아 본문은 바뀌지 않았어요). 승인 digest는 리더가 head 2f0d22023120d43203b3f8c6d87ac538c32a5960의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 head에서 같은 값을 노트와 결정 로그 줄에 맞춰 다시 읽어 옮겨 적었어요.", digest: "sha256:15b5b4a215b07c6a573f19e360be6cd395e02ef7a8873671577d4358e7947c29"}
 ---
 
 # The Bash boundary hook refuses ending processes by name or pattern in a lane session
@@ -85,6 +87,12 @@ created: 2026-12-08
 - R-2: A name-based search spelled in a way the closed list does not read (`kill $(jobs -p)`, `kill $(< file)` of a file another command filled, `python -c 'os.kill'`, `osascript`) still passes. The rule closes the observed forms, not every way to end a process; Non-goals names the gaps.
 - R-3: `xargs kill` is denied whatever feeds it, so `cat pidfile | xargs kill` is denied too; `kill "$(cat pidfile)"` is the allowed form (D-2).
 - R-4: The hook change takes effect only after the installed `moai` is rebuilt, so a session started before that still runs the old guard.
+
+## Interview
+
+- Q1: 이 규칙을 어느 세션에 적용할까요(D-1)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '레인만 (Recommended)'. 자기 워크트리에서 일하는 세션만이고 주 체크아웃의 리더는 제외예요.
+- Q2: `xargs kill`을 무엇이 먹이든 거절할까요(D-2)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '모두 거절 (Recommended)'. 입력과 상관없이 거절하고 `kill "$(cat <pidfile>)"`를 안내해요.
+- Q3: 이 SPEC의 승인은? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) 승인('승인 (Recommended)').
 
 ## Decisions
 
