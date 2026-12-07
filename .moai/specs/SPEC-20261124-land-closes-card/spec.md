@@ -2,13 +2,13 @@
 id: SPEC-20261124-land-closes-card
 title: "감사 PASS 가 기록된 head 를 착지하면 카드가 닫혀요: land 가 PASS 기록으로 열린 기준을 met 으로 만들고, 슬라이스는 --keep-open 일 때만 열린 채 남아요"
 status: approved
-revision: 1
+revision: 2
 created: 2026-11-24
 approval:
   by: leader
-  at: 2026-11-24
-  basis: "리더 결정 노트 8023 (2026-11-24T00:05:26Z, 사용자 위임 2026-11-23T13:57Z, 리더 판단, 사용자 직접 선택 아님, 노트 8019 에 대한 답): 판 1 승인, D-1~D-6 기본값 그대로예요; 리더가 노트에 적었고 레인은 그 노트를 옮겨 적었어요"
-  digest: "sha256:6489768c92a4e73c2717cb1835ba6bf31037efc41499b823746d53460fc27493"
+  at: 2026-12-07
+  basis: "revision 2: 리더 결정 노트 13399 (카드 C-833, 2026-12-07, 사용자가 리더 채팅에서 위임한 goal 아래의 리더 결정이고 사용자 직접 선택 아님)와 결정 로그 ㉛; 노트가 이름 붙인 digest가 head d34b4d93eb에서 moai spec show가 출력한 approval_digest와 같아요; 레인은 그 노트를 옮겨 적었어요. revision 1: 리더 결정 노트 8023 (2026-11-24, 리더 판단, 사용자 직접 선택 아님)"
+  digest: "sha256:da8a1f577708726c24eb09db4e747c344535f647af897e03f52c2677b64e9ce8"
 ---
 
 # 감사 PASS 가 기록된 head 를 착지하면 카드가 닫혀요: land 가 PASS 기록으로 열린 기준을 met 으로 만들고, 슬라이스는 --keep-open 일 때만 열린 채 남아요
@@ -57,9 +57,9 @@ approval:
 ## Requirements
 
 <!-- This SPEC adds a refusal that blocks (`no_pass`) at the landing. It does not use the observe mode of land_verdict, because the card asks for the refusal as the rule (D-1); the existing check in observe mode stays as it is for a --keep-open landing (REQ-6). -->
-- REQ-1: When the card land command lands a head that the verdict check relies on a PASS for and no --keep-open is given, the card land command shall mark every open criterion of the card met with the verdict event as its evidence and close the card · failure: none — a refusal of the close is one of the finish checks and is checked by AC-1 and AC-10.
-- REQ-2: When the card land command is given a --met option for an open criterion and relies on a PASS, the card land command shall keep the given reference for that criterion and use the verdict event for the other open criteria · failure: none — a --met that names a criterion that is not open stays refused as before.
-- REQ-3: The card land command shall write the evidence of a criterion it marks met as one line that names the verdict event number and the verdict word PASS and the first twelve hex digits of the head · failure: none — the line is made from values the check already holds.
+- REQ-1: When the card land command lands a head that the verdict check relies on a PASS for and no --keep-open is given, the card land command shall record the landing and close the card only when every open criterion of the card is named by a --met option, and otherwise leave the card and each unnamed open criterion open and list them in open_criteria as the card finish command does · failure: none — a refusal of the close is one of the finish checks and is checked by AC-1 and AC-10.
+- REQ-2: When the card land command is given a --met option for every open criterion and relies on a PASS, the card land command shall keep the given reference of each criterion and close the card · failure: none — a --met that names a criterion that is not open stays refused as before.
+- REQ-3: The card land command shall never mark a criterion met on the strength of a verdict event; a criterion becomes met only by a --met option of the call or by the lane's own `card criterion --met` · failure: none — the verdict only decides whether the head may land.
 - REQ-4 (REQ-1): IF the card land command has no relied PASS for the head and no --keep-open is given, THEN the card land command shall refuse with the code `no_pass` and write nothing, whatever mode work_flow.land_verdict names.
 - REQ-5: When --keep-open is given, the card land command shall record the landing and close nothing and answer closed false with the numbers of every open criterion · failure: none — the landing-only answer is the one the finish command already gives.
 - REQ-6 (REQ-5): IF --keep-open is given and work_flow.land_verdict is enforce and the verdict check refuses the head, THEN the card land command shall refuse with that check's code and write nothing.
@@ -67,21 +67,22 @@ approval:
 - REQ-8: When the card land command records a --keep-open landing, the card land command shall write keep_open true into the payload of the card.landed event · failure: none — a head that was recorded before writes no second event, and the first event stays as it was written.
 - REQ-9: When the card land command is run again for a head that the integration branch already holds and whose start row names a verdict event, the card land command shall close the card on that verdict event and not read the verdicts again · failure: none — this is the rerun after a stopped landing of SPEC-20261123-landing-reads-verdict REQ-15, and a card whose head the branch holds by another route is judged by the verdict events as before.
 - REQ-10: When the card next command reads a ready card whose newest landed head carries keep_open true, the card next command shall list the card in ready and not skip it as already_landed · failure: none — a card with no keep_open mark is skipped as before.
-- REQ-11: When the card land command closes a card, the card land command shall give the answer the same keys as before and add the met list with the verdict evidence of every criterion it marked · failure: none — the keys `met`, `closed` and `open_criteria` already exist in the answer.
+- REQ-11: When the card land command closes a card, the card land command shall give the answer the same keys as before, with the met list naming the criteria that the call's --met options marked and their references · failure: none — the keys `met`, `closed` and `open_criteria` already exist in the answer.
+- REQ-12: When the card land-batch command lands a card that stays open, the card land-batch command shall list open_criteria in the entry of that card · failure: none — the entry of a card that closes keeps its keys.
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-3, REQ-11): a card with three open criteria and a head with an independent PASS on it lands in one call: the card is done, the three criteria are met with the line that names the event, PASS and the twelve hex digits, and the answer's `met` lists the three · verify: `cargo test --locked --offline --test card_land_cli ac_closes_`
-- AC-2 (REQ-2): a call with `--met 2=<ref>` keeps that reference for criterion 2 and gives the verdict line to criteria 1 and 3 · verify: `cargo test --locked --offline --test card_land_cli ac_keeps_met_`
+- AC-1 (REQ-1, REQ-3, REQ-11, REQ-12): a card with three open criteria and a head with an independent PASS on it lands with no --met: the branch moves and one `card.landed` event is written, the three criteria stay open, the card is not done, and the answer has `closed` false, `met` empty and `open_criteria` [1, 2, 3]; a land-batch entry of such a card lists `open_criteria` too · verify: `cargo test --locked --offline --test card -- ac_a_pass_does_not_mark land_batch_leaves_an_open_criterion`
+- AC-2 (REQ-2): a call with a `--met` for every open criterion keeps each given reference and closes the card; no verdict line is written as evidence · verify: `cargo test --locked --offline --test card -- ac_a_met_for_every_open_criterion`
 - AC-3 (REQ-4): a head with no verdict, a head with a PASS for another head and a head whose newest verdict is FAIL each refuse without --keep-open: the first two as `no_pass`, the FAIL with the check's own `verdict_fail`; the branch and the ledger are unchanged, also in observe mode, and a `--met` option for every criterion does not bypass it · verify: `cargo test --locked --offline --test card_land_cli ac_no_pass_`
 - AC-4 (REQ-5, REQ-8): `--keep-open` on a head with no verdict lands in observe mode: the branch moves, one `card.landed` event carries `keep_open` true, the card keeps its state and its criteria stay open, and the answer names them · verify: `cargo test --locked --offline --test card_land_cli ac_keep_open_`
 - AC-5 (REQ-6): the same call with the profile on `enforce` refuses with the check's code and writes nothing, and the same call with an independent PASS lands · verify: `cargo test --locked --offline --test card_land_cli ac_keep_enforce_`
 - AC-6 (REQ-7): `--keep-open` with `--met` and `--keep-open` on a card with every criterion met each refuse and write nothing · verify: `cargo test --locked --offline --test card_land_cli ac_keep_invalid_`
 - AC-7 (REQ-10): a slice landed with `--keep-open` and then released to `ready` is listed in `ready` of `card next`, and a card landed by `card finish` in landing-only form is still skipped as `already_landed` · verify: `cargo test --locked --offline --test card_finish_cli ac_keep_open_next_`
-- AC-8 (REQ-8): the slice of AC-4 landed again with the same head and an independent PASS and no `--keep-open` closes the card with one `card.landed` event in total and the criteria met · verify: `cargo test --locked --offline --test card_land_cli ac_slice_then_close_`
+- AC-8 (REQ-8): the slice of AC-4 landed again with the same head and an independent PASS and no `--keep-open` and no --met closes nothing; landed again with a `--met` for every criterion it closes the card with one `card.landed` event in total and the criteria met with the given references · verify: `cargo test --locked --offline --test card -- ac_slice_then_close_`
 - AC-9 (REQ-9): a landing stopped after the branch moved and before the close, run again with no `--keep-open`, closes on the verdict event the start row names, also after a later FAIL was recorded · verify: `cargo test --locked --offline --test card_land_cli ac_rerun_closes_`
 - AC-10 (REQ-1): a card whose newest reservation another session holds with a live lease keeps today's refusal (the finish check), and a `review` card of the holder is closed as today · verify: `cargo test --locked --offline --test card_land_cli ac_held_`
-- AC-11 (REQ-1, REQ-4): every test that landed a card before this SPEC passes after the fixture of that test records the verdict it needs or names `--keep-open`; none passes by a weaker assertion · verify: `cargo test --locked --offline --test card_land_cli --test card_land_scans_cli --test card_remote_copy_cli --test card_cleanup_outbox_cli --test branch_gc_cli --test e2e_temp_home_cli --test mode_cards_53 --test leader_route`
+- AC-11 (REQ-1, REQ-4): every test that landed a card before this SPEC passes after the fixture of that test records the verdict it needs, records each criterion as met before the review as a lane does (or names a `--met` for it), or names `--keep-open`; none passes by a weaker assertion · verify: `cargo test --locked --offline --test card_land_cli --test card_land_scans_cli --test card_remote_copy_cli --test card_cleanup_outbox_cli --test branch_gc_cli --test e2e_temp_home_cli --test mode_cards_53 --test leader_route`
 - AC-12 (REQ-4): the `no_pass` refusal comes before the start row and before the intent record: a refused call leaves no `card.land_started` event and no file under the common git folder's `moai/` · verify: `cargo test --locked --offline --test card_land_cli ac_no_pass_writes_nothing_`
 
 ## Scope
@@ -127,6 +128,16 @@ approval:
 | D-4 | `--keep-open` is an option of `card land` only; `card finish` keeps its implicit landing-only form. | The card names `card land`; the implicit form of `card finish` is how the 61 open cards came about but it is also the form the spec-less close-out uses. | Add the option to `card finish`. |
 | D-5 | The slice mark is the payload key `keep_open` of `card.landed`; `next` reads it, and no schema change is made. | `src/ledger/workflow.rs` notes: events have free payloads and the `done` trigger reads only `card.landed`. | A column or a card state `slice` in another SPEC. |
 | D-6 | An explicit `--met` for an open criterion wins over the verdict line for that criterion. | The lander may know a better reference; the verdict line only fills the rest, and REQ-1 never leaves a criterion open. | Ignore `--met` when a PASS is relied on. |
+
+## Revision 2 (2026-12-07, C-833)
+
+리더가 2026-12-07 14:3x KST에 결정했어요(리더 결정이고 사용자가 직접 고른 것이 아니에요. 결정 로그에는 리더가 적어요). 승인 블록은 revision 1의 것 그대로이고, 이 개정은 사용자의 승인을 새로 받은 것이 아니에요.
+
+- 까닭: 오늘 22차 묶음이 C-563의 열린 기준 1~3(작성자가 READY 13338에서 범위 밖 `not_met`으로 적은 것)을 evidence "verdict event 35225 PASS"로 met 처리하고 카드를 `done`으로 닫았어요. C-831에서도 같은 일이 있었어요(리더 실측). 랜딩이 기준을 대신 채우면 안 돼요.
+- 바뀐 것: `card land`와 `card land-batch`는 리뷰 판정으로 열린 기준을 met 처리하지 않아요. `--met`이 이름 붙이지 않은 열린 기준은 열린 채로 남고, 랜딩만 기록되고 카드는 닫히지 않고, 응답에 `open_criteria`가 나와요(`card finish`와 같은 동작). 모든 열린 기준에 `--met N=REF`를 적거나 레인이 미리 `card criterion --met`으로 닫아 두면 카드가 닫혀요. `no_pass`, `--keep-open`, 판정에 걸린 hold(`--open`)는 그대로예요.
+- 이 개정이 대신하는 것: REQ-1, REQ-2, REQ-3, REQ-11(REQ-12는 새로 세웠어요), AC-1, AC-2, AC-8, AC-11, 결정 D-2(met 기준의 증거는 판정 사건)와 D-6(`--met`이 판정 줄보다 앞서요: 이제 판정 줄은 쓰이지 않아요), 위험 R-3.
+- 게이트 완화가 아니에요: 카드를 덜 닫는 쪽으로 엄격해져요. 랜딩이 요구하는 PASS와 그 확인은 바뀌지 않아요.
+- 아래 Result의 AC-1, AC-2, AC-8 줄은 revision 1의 측정이에요. revision 2의 확인은 C-833 카드의 READY 노트에 있어요.
 
 ## Result
 

@@ -241,6 +241,30 @@ impl World {
     }
 
     /// A task card with one open criterion, taken by `S_A` and sent to review; its name.
+    fn review_card_open(&self) -> String {
+        let added = result(&self.card(
+            None,
+            &[
+                "add",
+                "--title",
+                "fixture card",
+                "--kind",
+                "task",
+                "--scope",
+                "apps/a/",
+                "--ac",
+                "one",
+            ],
+        ));
+        let name = added["name"].as_str().unwrap().to_string();
+        result(&self.card(None, &["ready", &name]));
+        result(&self.card(Some(S_A), &["take", &name]));
+        result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
+        name
+    }
+
+    /// A task card with one criterion, taken by `S_A`, recorded met by the lane (a landing never
+    /// does it, C-833) and sent to review; its name.
     fn review_card(&self) -> String {
         let added = result(&self.card(
             None,
@@ -259,6 +283,19 @@ impl World {
         let name = added["name"].as_str().unwrap().to_string();
         result(&self.card(None, &["ready", &name]));
         result(&self.card(Some(S_A), &["take", &name]));
+        result(&self.card(
+            Some(S_A),
+            &[
+                "criterion",
+                &name,
+                "1",
+                "--generation",
+                "1",
+                "--met",
+                "--evidence",
+                "the lane's receipt",
+            ],
+        ));
         result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
         name
     }
@@ -431,11 +468,9 @@ fn a_clean_merge_of_the_audited_head_closes_the_card_in_one_call() {
         assert_eq!(got["head"], json!(merge), "{mode}: {got}");
         assert_eq!(got["audited_head"], json!(lane), "{mode}: {got}");
         assert_eq!(got["open_criteria"], json!([]), "{mode}: {got}");
-        assert_eq!(
-            got["met"][0]["evidence"],
-            json!(format!("verdict event {event} PASS head {}", &lane[..12])),
-            "{mode}: {got}"
-        );
+        assert_eq!(got["met"], json!([]), "{mode}: {got}");
+        assert_eq!(got["verdict"]["event"], json!(event), "{mode}: {got}");
+        assert_eq!(got["verdict"]["reviewer"], json!(S_AUD), "{mode}: {got}");
         assert_eq!(w.integ(), merge, "{mode}: the branch is at the merge");
         assert_eq!(w.events(&card, "card.landed"), 1, "{mode}");
     }
@@ -640,11 +675,8 @@ fn a_verdict_on_the_merge_itself_decides_and_the_second_parent_is_not_read() {
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(got["audited_head"], Value::Null, "{got}");
     assert_eq!(got["verdict"]["event"], json!(event), "{got}");
-    assert_eq!(
-        got["met"][0]["evidence"],
-        json!(format!("verdict event {event} PASS head {}", &merge[..12])),
-        "{got}"
-    );
+    assert_eq!(got["verdict"]["reviewer"], json!(S_AUD), "{got}");
+    assert_eq!(got["met"], json!([]), "{got}");
 }
 
 /// A slice (`--keep-open`) of a merge that holds an edit is not refused by the covering rule: it
@@ -654,7 +686,7 @@ fn a_verdict_on_the_merge_itself_decides_and_the_second_parent_is_not_read() {
 fn a_slice_of_an_edited_merge_follows_the_mode_of_the_check() {
     for mode in ["observe", "enforce"] {
         let w = World::plain(mode);
-        let card = w.review_card();
+        let card = w.review_card_open();
         let lane = w.lane_adding("notes/x.md");
         let clean = w.join(&w.tip, &lane);
         let edited_on = put_on(
@@ -723,10 +755,8 @@ fn a_merge_made_by_git_merge_lands_in_one_call() {
     assert_eq!(got["moved"], json!(true), "{got}");
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(got["audited_head"], json!(lane), "{got}");
-    assert_eq!(
-        got["met"][0]["evidence"],
-        json!(format!("verdict event {event} PASS head {}", &lane[..12])),
-        "{got}"
-    );
+    assert_eq!(got["verdict"]["event"], json!(event), "{got}");
+    assert_eq!(got["verdict"]["reviewer"], json!(S_AUD), "{got}");
+    assert_eq!(got["met"], json!([]), "{got}");
     assert_eq!(w.integ(), merge);
 }

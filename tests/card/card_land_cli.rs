@@ -3766,46 +3766,45 @@ impl World {
     }
 }
 
-/// The evidence line the landing writes for a criterion it marks met.
-fn pass_line(event: i64, head: &str) -> String {
-    format!("verdict event {event} PASS head {}", &head[..12])
-}
-
-/// AC-1 (REQ-1, REQ-3, REQ-11): a head with an independent PASS lands with no `--met` of its own,
-/// every open criterion becomes met with the verdict line and the card is done.
+/// C-833 AC-1 (card criteria 1 and 2): a head with an independent PASS lands with no `--met` of
+/// its own and every criterion open: the branch moves, the landing is recorded, every criterion
+/// stays open, the card stays open and the answer names the open criteria. A verdict never fills a
+/// criterion (it reverses REQ-1 and REQ-3 of SPEC-20261124-land-closes-card).
 #[test]
-fn ac_closes_a_head_with_a_pass_marks_every_open_criterion_met() {
+fn ac_a_pass_does_not_mark_an_open_criterion_met() {
     let w = World::new();
     let (card, cand) = w.signed_card(&["one", "two", "three"]);
-    let event = w.verdict(&card, &cand, true, 0, S_AUD, None);
+    w.verdict(&card, &cand, true, 0, S_AUD, None);
     let got = result(&w.land_plain(Some(S_LEAD), &card, &cand, &[]));
     assert_eq!(got["moved"], json!(true), "{got}");
-    assert_eq!(got["closed"], json!(true), "{got}");
-    assert_eq!(got["state"], json!("done"), "{got}");
-    assert_eq!(got["open_criteria"], json!([]), "{got}");
-    let line = pass_line(event, &cand);
+    assert_eq!(got["closed"], json!(false), "{got}");
+    assert_eq!(got["open_criteria"], json!([1, 2, 3]), "{got}");
+    assert_eq!(got["met"], json!([]), "{got}");
     for seq in 1..=3 {
-        assert_eq!(w.criterion_row(&card, seq), format!("met|{line}"));
+        assert_eq!(w.criterion_row(&card, seq), "open|", "criterion {seq}");
     }
-    let met = got["met"].as_array().unwrap();
-    assert_eq!(met.len(), 3, "{got}");
-    assert!(met.iter().all(|m| m["evidence"] == json!(line)), "{got}");
-    assert_eq!(w.state_of(&card), "done");
-    assert_eq!(w.events(&card, "card.finish"), 1);
+    assert_ne!(w.state_of(&card), "done");
+    assert_eq!(w.events(&card, "card.landed"), 1);
+    assert_eq!(w.events(&card, "card.finish"), 0);
 }
 
-/// AC-2 (REQ-2): an explicit `--met` keeps its own reference and the verdict line fills the rest.
+/// C-833 AC-2: a `--met` for every open criterion keeps its own reference and closes the card; the
+/// verdict line is never written as the evidence of a criterion.
 #[test]
-fn ac_keeps_met_a_given_reference_and_fills_the_others_from_the_verdict() {
+fn ac_a_met_for_every_open_criterion_closes_with_its_own_reference() {
     let w = World::new();
-    let (card, cand) = w.signed_card(&["one", "two", "three"]);
-    let event = w.verdict(&card, &cand, true, 0, S_AUD, None);
-    let got = result(&w.land_plain(Some(S_LEAD), &card, &cand, &["--met", "2=my own reference"]));
+    let (card, cand) = w.signed_card(&["one", "two"]);
+    w.verdict(&card, &cand, true, 0, S_AUD, None);
+    let got = result(&w.land_plain(
+        Some(S_LEAD),
+        &card,
+        &cand,
+        &["--met", "1=first reference", "--met", "2=second reference"],
+    ));
     assert_eq!(got["closed"], json!(true), "{got}");
-    let line = pass_line(event, &cand);
-    assert_eq!(w.criterion_row(&card, 1), format!("met|{line}"));
-    assert_eq!(w.criterion_row(&card, 2), "met|my own reference");
-    assert_eq!(w.criterion_row(&card, 3), format!("met|{line}"));
+    assert_eq!(got["open_criteria"], json!([]), "{got}");
+    assert_eq!(w.criterion_row(&card, 1), "met|first reference");
+    assert_eq!(w.criterion_row(&card, 2), "met|second reference");
 }
 
 /// AC-3 (REQ-4): without a relied PASS and without `--keep-open` the landing refuses in observe
@@ -3929,15 +3928,24 @@ fn ac_slice_then_close_lands_once_and_closes_on_the_later_pass() {
     result(&w.land_plain(Some(S_LEAD), &card, &cand, &["--keep-open"]));
     assert_eq!(w.state_of(&card), "review");
 
-    let event = w.verdict(&card, &cand, true, 0, S_AUD, None);
+    w.verdict(&card, &cand, true, 0, S_AUD, None);
+    // The later PASS alone closes nothing (C-833): the criteria are named by a `--met` each.
     let got = result(&w.land_plain(Some(S_LEAD), &card, &cand, &[]));
+    assert_eq!(got["closed"], json!(false), "{got}");
+    assert_eq!(got["open_criteria"], json!([1, 2]), "{got}");
+    assert_eq!(w.state_of(&card), "review");
+    let got = result(&w.land_plain(
+        Some(S_LEAD),
+        &card,
+        &cand,
+        &["--met", "1=first reference", "--met", "2=second reference"],
+    ));
     assert_eq!(got["moved"], json!(false), "{got}");
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(w.events(&card, "card.landed"), 1);
     assert_eq!(w.events(&card, "card.finish"), 1);
-    let line = pass_line(event, &cand);
-    assert_eq!(w.criterion_row(&card, 1), format!("met|{line}"));
-    assert_eq!(w.criterion_row(&card, 2), format!("met|{line}"));
+    assert_eq!(w.criterion_row(&card, 1), "met|first reference");
+    assert_eq!(w.criterion_row(&card, 2), "met|second reference");
     assert_eq!(w.state_of(&card), "done");
 }
 
@@ -3956,13 +3964,17 @@ fn ac_rerun_closes_on_the_verdict_the_start_row_names() {
 
     w.verdict(&card, &cand, false, 0, S_OTHER, None);
     *w.git_bin.borrow_mut() = git_executable();
-    let rerun = result(&w.land_plain(Some(S_LEAD), &card, &cand, &[]));
+    let rerun = result(&w.land_plain(
+        Some(S_LEAD),
+        &card,
+        &cand,
+        &["--met", "1=first reference", "--met", "2=second reference"],
+    ));
     assert_eq!(rerun["moved"], json!(false), "{rerun}");
     assert_eq!(rerun["closed"], json!(true), "{rerun}");
     assert_eq!(rerun["verdict"]["event"], json!(event), "{rerun}");
-    let line = pass_line(event, &cand);
-    assert_eq!(w.criterion_row(&card, 1), format!("met|{line}"));
-    assert_eq!(w.criterion_row(&card, 2), format!("met|{line}"));
+    assert_eq!(w.criterion_row(&card, 1), "met|first reference");
+    assert_eq!(w.criterion_row(&card, 2), "met|second reference");
 }
 
 /// AC-10 (REQ-1): a card that another session holds in `active` with a live lease keeps today's

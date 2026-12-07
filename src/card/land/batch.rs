@@ -1210,9 +1210,16 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         e["candidate"] = json!(cand.commit);
                         e["moved"] = done["moved"].clone();
                         e["closed"] = done["closed"].clone();
-                        // A held head stays open: the batch says which verdicts hold it.
+                        // A held head stays open: the batch says which verdicts hold it. A card
+                        // with an open criterion that no `--met` names stays open too (C-833):
+                        // the entry lists those criteria, as the landing's own answer does.
                         if let Some(held) = done.get("held") {
                             e["held"] = held.clone();
+                        }
+                        let open_left = done["open_criteria"]
+                            .as_array()
+                            .is_some_and(|left| !left.is_empty());
+                        if done.get("held").is_some() || open_left {
                             e["open_criteria"] = done["open_criteria"].clone();
                         }
                         // What the Docs check would have refused under `enforce`.

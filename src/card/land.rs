@@ -700,43 +700,12 @@ fn land_inner(
     // (SPEC-20261124-land-closes-card REQ-4): `no_pass` for a head with no usable verdict, the
     // check's own code and reason for a FAIL or anything else it found. A slice (`--keep-open`)
     // goes on as the mode says. A held head asked to close needs that PASS too, so a hold lets
-    // through nothing that was refused before it, and it fills no criterion. Nothing has been
-    // written yet.
-    let met = if req.keep_open {
-        met
-    } else {
-        let Some(relied) = relied.as_ref() else {
-            return Err(unchanged(no_pass_reason(would_refuse.as_ref())));
-        };
-        let Some(event) = relied["event"].as_i64() else {
-            return Err(unchanged(
-                "no_pass: the verdict the landing relies on names no event, so it cannot be \
-                 cited as evidence",
-            ));
-        };
-        let line = format!("verdict event {event} PASS head {}", &verdict_head[..12]);
-        let mut filled = met;
-        if held.is_empty() {
-            for seq in &open {
-                if !filled.iter().any(|(named, _)| named == seq) {
-                    filled.push((*seq, line.clone()));
-                }
-            }
-        }
-        // The same checks again with the criteria filled, still before the first write.
-        workflow::finish_preflight(
-            ledger.conn(),
-            card_id,
-            req.session,
-            req.by,
-            &evidence,
-            &filled,
-            req.generation,
-            &held,
-        )
-        .map_err(finish_refusal)?;
-        filled
-    };
+    // through nothing that was refused before it. A verdict never marks a criterion met
+    // (C-833): an open criterion that no `--met` names stays open, the landing is only recorded
+    // and the answer lists `open_criteria`, as `card finish` does. Nothing has been written yet.
+    if !req.keep_open && relied.is_none() {
+        return Err(unchanged(no_pass_reason(would_refuse.as_ref())));
+    }
 
     // The scans the merge tree needs (SPEC-20261123-land-repo-scans): only a landing that moves the
     // branch asks for them; a head the branch already holds was judged when it moved (REQ-9).

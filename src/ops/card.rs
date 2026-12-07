@@ -1353,9 +1353,11 @@ enum Action {
     /// already `done` with the same head answers done and writes nothing.
     ///
     /// The close needs an independent PASS of the exact head (SPEC-20261124-land-closes-card): when
-    /// `card verdict` recorded one that the verdict check relies on, every open criterion not
-    /// named by a `--met` becomes met with the line `verdict event <n> PASS head <12 hex>` and the
-    /// card is done. Without such a PASS the call is refused as `no_pass` in every mode of
+    /// `card verdict` recorded one that the verdict check relies on, the card is done once every
+    /// open criterion is named by a `--met`. A verdict never marks a criterion met: an open
+    /// criterion that no `--met` names stays open, the landing is only recorded (`card.landed`),
+    /// the card stays open and the answer lists `open_criteria`, as `card finish` does. Without
+    /// such a PASS the call is refused as `no_pass` in every mode of
     /// `work_flow.land_verdict`. `--keep-open` lands a slice instead: the landing is recorded
     /// (`card.landed` with `keep_open` true), nothing is closed and the answer names the open
     /// criteria; the mode of `land_verdict` still judges the verdict, and `--keep-open` is refused
