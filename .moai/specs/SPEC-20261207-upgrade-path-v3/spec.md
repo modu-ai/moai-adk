@@ -58,16 +58,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-6 (REQ-6): A newer release installs bin and package, the link switches, and the next `moai update` from the installed binary exits 0 · verify: `cargo nextest run --locked --offline --test auto_update_cli a_newer_release_installs_its_whole_version_before_the_link_switches`
 - AC-7 (REQ-7): A binary whose package check exits 1 leaves the link and the pending marker as they were and removes only its own folder · verify: `cargo nextest run --locked --offline --test auto_update_cli a_failed_package_check_leaves_the_previous_link`
 - AC-8 (REQ-8): A link read-back mismatch restores the previous target · verify: `cargo nextest run --locked --offline --bin moai auto_update::link_readback_mismatch_restores_the_previous_target`
-- AC-9 (REQ-9): The workflow text names the v3 archive form and the `checksums.txt` line form, and a model of the v3 checker reads a `v4.…` tag with those assets as newer than 3.1.2 · verify: `cargo nextest run --locked --offline --test release_suite v4_tag_is_found_by_the_v3_model`
-- AC-10 (REQ-10): The workflow has no `gh release` call, no release-asset upload and no latest flag · verify: `cargo nextest run --locked --offline --test release_suite the_release_workflow_publishes_nothing`
+- AC-9 (REQ-9): The workflow text names the v3 archive form and the `checksums.txt` line form, and a model of the v3 checker reads a `v4.…` tag with those assets as newer than 3.1.2 · verify: `cargo nextest run --locked --offline --test card release_suite::v4_tag_is_found_by_the_v3_model`
+- AC-10 (REQ-10): The workflow has no `gh release` call, no release-asset upload and no latest flag · verify: `cargo nextest run --locked --offline --test card release_suite::the_release_workflow_publishes_nothing`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261207-upgrade-path-v3/spec.md`
-- write: `build.rs`, `src/package_embed.rs`, `src/self_package.rs`, `src/ops/package_ensure.rs`, `src/update.rs`, `src/auto_update.rs`, `src/main.rs`
+- write: `build.rs`, `src/package_embed.rs`, `src/self_package.rs`, `src/update.rs`, `src/auto_update.rs`, `src/main.rs`
 - write (shared file, line-lease): `src/lib.rs`
 - write: `.github/workflows/release.yml`
-- write: `tests/self_package_cli.rs`, `tests/auto_update_cli.rs`, and the tests that pin the changed workflow or auto-update text (`tests/card/release_suite.rs`, `tests/card/release_branch_version.rs`, `tests/card/release_ci_v4.rs`, `tests/card/github_workflow_rules.rs`, `tests/workflow_ci_steps.rs`)
+- write: `tests/self_package_cli.rs`, `tests/auto_update_cli.rs`, and the tests that read the changed workflow, auto-update or update text (`tests/card/release_suite.rs`, `tests/card/release_branch_version.rs`, `tests/card/release_ci_v4.rs`, `tests/update_command_cli.rs`, `tests/update_user_layer_cli.rs`)
 - read-only: `src/bin_names.rs`, `src/install.rs`, `install/install.sh`, `dist-workspace.toml`, the `moai-adk-go` sources `internal/update/` and `internal/cli/update.go`
 - forbidden: `.moai/project.yaml`, `CLAUDE.md`; tests use a temporary HOME only and never the installed user state, and no official v3 binary runs
 
@@ -84,7 +84,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 공식 v3 바이너리는 실행하지 않아서 "v3가 v4를 찾아 설치한다"는 끝에서 끝까지의 실측이 없어요(`not_run`). AC-9는 v3 소스를 읽어 만든 모델(`release_suite`)로 확인하고, 읽은 소스가 v3.1.2 릴리스 바이너리와 같은지는 확인하지 못했어요.
 - v3 stable 클라이언트는 저장소의 latest 릴리스 하나만 읽고(`/releases/latest`) 태그의 숫자 비교로 새 버전인지 판단해요. `moai-adk-v4.2650.N`은 `[0,2650,N]`로 읽혀 3.1.2보다 낮아서 v3가 찾지 못해요. v3가 찾으려면 태그가 `v4.2650.N`이어야 하고 그 릴리스가 latest여야 해요. 이 SPEC은 파일만 만들어요. 그 릴리스를 게시하면 현재의 `--latest=false` 격리 정책이 뒤집히고 모든 v3 stable 사용자에게 v4가 보여요. 이 선택은 게시할 때마다 사용자의 확인이 필요하고 이 SPEC이 대신하지 않아요(D-3).
 - 옛 바이너리는 새 버전의 내장 패키지를 풀 수 없어서 자동 업데이트는 새 바이너리를 자식으로 실행해 확인해요(REQ-6). 자식 실행은 시간 한도를 두고 `MOAI_AUTO_UPDATE=0`, stdio는 null로 돌려서 재귀하지 않아요.
-- 새 `package-ensure` 명령(`src/ops/package_ensure.rs`)이 도움말 목록과 문서 목록 테스트에 걸릴 수 있어요. 구현할 때 그 테스트를 함께 맞춰요.
+- 새 `package-ensure` 명령은 `auto-update-check`처럼 숨은 명령이에요(`src/main.rs`). 도움말 테스트(`help_layout`)와 `home_write_scan`은 구현 뒤에도 그대로 통과했어요.
+- 릴리스 workflow가 올리는 것은 릴리스 자산이 아니라 워크플로 산출물이에요(`actions/upload-artifact` v7.0.2, `actions/download-artifact` v8.0.2, 보관 14일). 두 SHA는 `gh api`로 2026-12-07에 읽은 태그의 커밋이고, 게이트 테스트(`release_branch_version`)의 고정 표가 이 둘만 `candidate-target.yml` 밖에서 허용해요. Windows `.zip` 단계(`pwsh`의 `Compress-Archive`)는 실제 러너에서 돌려 보지 못했어요(`not_verified`).
 - v3가 새 바이너리를 `syscall.Exec`로 다시 실행하면서 붙이는 `--moai-reexeced`는 v3 소스를 읽은 값이에요(`internal/cli/update.go`). v4가 이 플래그를 모르면 usage 오류로 끝나요(REQ-5).
 - `src/auto_update.rs`, `.github/workflows/release.yml`, `src/main.rs`는 쓰는 중인 다른 작업이 있어요. 랜딩 순서는 리더가 장부를 보고 정해요.
 
