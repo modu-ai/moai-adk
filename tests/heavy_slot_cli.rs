@@ -3636,7 +3636,7 @@ fn a_caller_outside_the_holders_tree_still_waits_without_the_environment() {
         "outsider",
         &["/bin/sh", "-c", &format!(": > '{}'", marker.display())],
     );
-    c.env_clear()
+    c.clean_env()
         .env("MOAI_TEST_MACHINE", ROOMY)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
