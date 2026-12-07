@@ -642,6 +642,19 @@ fn a_dead_holders_slot_is_taken_back_by_the_next_acquire() {
         });
     }
     assert_eq!(status(d.path())["held"], serde_json::json!([]));
+
+    // C-838: the take-back wrote one line to the slot folder's log, naming the caller, the
+    // dead holder and the processes it ended, and nothing of the command.
+    let log = fs::read_to_string(d.path().join("reclaim.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    for want in ["slot-0", "by=next", "holder"] {
+        assert!(lines[0].contains(want), "{want} is missing: {log}");
+    }
+    assert!(
+        !lines[0].contains("sleep"),
+        "the command is in the log: {log}"
+    );
 }
 
 /// AC-3: a leftover child that asks for a slot with the descriptor and `MOAI_HEAVY_SLOT_FD` it
