@@ -2285,8 +2285,24 @@ impl World {
     }
 
     /// A worktree at `head` that holds `line` as its receipt, as a lane's worktree does after its
-    /// READY check. Returns the receipt file.
+    /// READY check, and the ledger row the check runner appends beside the file. Returns the
+    /// receipt file.
     fn receipt(&self, head: &str, line: &str) -> PathBuf {
+        let file = self.hand_made_receipt(head, line);
+        self.runner_row(line, file.parent().unwrap());
+        file
+    }
+
+    /// The `check.run` row of the runner for the summary `line` written in the folder `out`.
+    fn runner_row(&self, line: &str, out: &Path) {
+        let answer =
+            moai_cli::card::land::runner_row::record(&self.project, self.home.path(), out, line);
+        assert_eq!(answer["written"], json!(true), "{answer}");
+    }
+
+    /// The same worktree and file as [`World::receipt`] with no row in the ledger: a file written
+    /// by hand.
+    fn hand_made_receipt(&self, head: &str, line: &str) -> PathBuf {
         let at = self.scripts.path().join(format!("lane-{}", &head[..12]));
         git(
             &self.project,
@@ -2327,6 +2343,7 @@ fn receipt_a_stack_with_full_run_receipts_lands_without_a_check() {
     assert!(w.ranges().is_empty(), "no check ran: {:?}", w.ranges());
     let used = r["receipts_used"].as_array().unwrap();
     assert_eq!(used.len(), 2, "{r}");
+    assert!(r["receipts_refused"].as_array().unwrap().is_empty(), "{r}");
     for (i, file) in files.iter().enumerate() {
         assert_eq!(used[i]["card"], json!(cards[i].0), "{r}");
         assert_eq!(used[i]["head"], json!(cards[i].1), "{r}");
@@ -2406,6 +2423,117 @@ fn receipt_a_moved_tip_leaves_the_check_to_run() {
     assert_eq!(r["checks_run"], json!(1), "{r}");
     assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
     assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+}
+
+/// SPEC-20261206-batch-runner-row REQ-1: a full-run PASS file written by hand, with no row of the
+/// check runner in the ledger, leaves the check to run and is named with the reason.
+#[test]
+fn receipt_a_hand_made_receipt_without_a_runner_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    w.hand_made_receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, ""));
+    w.hand_made_receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, ""));
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        r["receipts_refused"],
+        json!([{"card": cards[0].0, "head": cards[0].1, "why": "no_runner_row"}]),
+        "{r}"
+    );
+}
+
+/// SPEC-20261206-batch-runner-row REQ-4: the runner's row holds the head and the base its line
+/// names and the digest of the line; the same line written again adds no second row.
+#[test]
+fn receipt_the_runner_row_holds_the_head_the_base_and_the_digest() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let line = World::summary(&cards[0].1, &c0, "");
+    let file = w.receipt(&cards[0].1, &line);
+    w.runner_row(&line, file.parent().unwrap());
+    let l = ledger::open_read_only(w.home.path(), "demo").unwrap();
+    let mut stmt = l
+        .conn()
+        .prepare("SELECT payload FROM event WHERE kind = 'check.run'")
+        .unwrap();
+    let rows: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row: Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["head"], json!(&cards[0].1[..12]), "{row}");
+    assert_eq!(row["base"], json!(&c0[..12]), "{row}");
+    assert_eq!(
+        row["summary_digest"],
+        json!(moai_cli::card::land::runner_row::line_digest(&line)),
+        "{row}"
+    );
+}
+
+/// SPEC-20261206-batch-runner-row REQ-4: the same line written again adds no second row, and a
+/// different line of the same head (a later run) adds its own, so that the file of the later run is
+/// confirmed beside the file of the earlier one.
+#[test]
+fn receipt_a_second_run_of_a_head_adds_its_own_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let line = World::summary(&cards[0].1, &c0, "");
+    let file = w.receipt(&cards[0].1, &line);
+    let out = file.parent().unwrap();
+    w.runner_row(&line, out);
+    w.runner_row(&line, out);
+    let later = line.replace("targets=2", "targets=3");
+    w.runner_row(&later, out);
+    let l = ledger::open_read_only(w.home.path(), "demo").unwrap();
+    let rows: i64 = l
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM event WHERE kind = 'check.run'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 2, "one row per distinct line of the head");
+    let head12 = &cards[0].1[..12];
+    for text in [&line, &later] {
+        assert_eq!(
+            moai_cli::card::land::runner_row::confirms(&w.project, w.home.path(), head12, text),
+            Ok(()),
+            "{text}"
+        );
+    }
+}
+
+/// SPEC-20261206-batch-runner-row REQ-3: a file changed after its row was written is not reused:
+/// the check runs and the answer names the head and `digest_differs`.
+#[test]
+fn receipt_a_file_that_differs_from_its_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let first = w.receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, ""));
+    w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, ""));
+    // A count word still reads as a full run, so only the digest tells the file from its row.
+    let text = fs::read_to_string(&first).unwrap();
+    fs::write(&first, text.replace("targets=2", "targets=3")).unwrap();
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        r["receipts_refused"],
+        json!([{"card": cards[0].0, "head": cards[0].1, "why": "digest_differs"}]),
+        "{r}"
+    );
 }
 
 /// REQ-14: the receipts stand in for the check only; a head with no verdict is not landed by them.

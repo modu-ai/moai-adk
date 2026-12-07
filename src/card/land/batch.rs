@@ -1023,6 +1023,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     let mut moved_tips = 0usize;
     // The lane receipts that stood in for a check, for the heads that then landed.
     let mut receipts_used: Vec<Value> = Vec::new();
+    // The lane receipts that qualified but that the ledger does not confirm, with the reason
+    // (SPEC-20261206-batch-runner-row REQ-3).
+    let mut receipts_refused: Vec<Value> = Vec::new();
     let mut checker = Checker::new(project);
 
     'outer: while !pending.is_empty() {
@@ -1062,7 +1065,13 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             // set is checked as before (REQ-16).
             let mut used_now: Vec<Value> = Vec::new();
             let reused = if moves {
-                receipts_cover(project, &tip, &cands)
+                let (used, refused) = receipts_cover(project, home, &tip, &cands);
+                for entry in refused {
+                    if !receipts_refused.contains(&entry) {
+                        receipts_refused.push(entry);
+                    }
+                }
+                used
             } else {
                 None
             };
@@ -1250,6 +1259,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "landed": landed_cards, "dropped": dropped, "not_run": not_run,
         "runs": runs, "checks_run": runs.len(), "stopped": stopped,
         "receipts_used": receipts_used,
+        "receipts_refused": receipts_refused,
         "writes": !landed_cards.is_empty(),
     });
     // A private worktree that could not be removed is named, so it is not lost (REQ-8).
@@ -1270,20 +1280,41 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
 /// of its lane ([`ready_receipt::full_pass_receipt`]) whose base is that commit: the tip for the
 /// first, the commit of the head before for the next. A head the tip already holds needs none.
 /// One entry per receipt used: the card, the head, the base and the file.
-fn receipts_cover(project: &Path, tip: &str, cands: &[Candidate]) -> Option<Vec<Value>> {
+///
+/// A file the lane wrote is reused only when the ledger holds the row of the check runner for its
+/// head with the digest of the file's line ([`super::runner_row::confirms`], SPEC-20261206-batch-
+/// runner-row REQ-1 to REQ-3). A file that qualifies but is not confirmed leaves the check to run
+/// and is named in the second answer with the reason.
+fn receipts_cover(
+    project: &Path,
+    home: &Path,
+    tip: &str,
+    cands: &[Candidate],
+) -> (Option<Vec<Value>>, Vec<Value>) {
     let mut parent = tip.to_string();
     let mut used = Vec::new();
+    let mut refused = Vec::new();
     for cand in cands {
         if !landed_moves(project, &cand.commit, tip) {
             continue;
         }
         if cand.joined {
-            return None;
+            return (None, refused);
         }
-        let (base, file) =
-            crate::card::ready_receipt::full_pass_receipt(project, &cand.commit).ok()?;
+        let Ok((base, file)) = crate::card::ready_receipt::full_pass_receipt(project, &cand.commit)
+        else {
+            return (None, refused);
+        };
         if !parent.starts_with(&base) {
-            return None;
+            return (None, refused);
+        }
+        let confirmed = match std::fs::read_to_string(&file) {
+            Ok(line) => super::runner_row::confirms(project, home, short(&cand.commit), &line),
+            Err(_) => Err(super::runner_row::NO_ROW),
+        };
+        if let Err(why) = confirmed {
+            refused.push(json!({"card": cand.item.name, "head": cand.commit, "why": why}));
+            return (None, refused);
         }
         used.push(json!({
             "card": cand.item.name, "head": cand.commit, "base": base,
@@ -1291,7 +1322,7 @@ fn receipts_cover(project: &Path, tip: &str, cands: &[Candidate]) -> Option<Vec<
         }));
         parent = cand.commit.clone();
     }
-    (!used.is_empty()).then_some(used)
+    ((!used.is_empty()).then_some(used), refused)
 }
 
 /// A head left out of the set for the estimate run (SPEC-20261206-batch-landing-reuse REQ-11): the

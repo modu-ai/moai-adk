@@ -31,6 +31,7 @@
 
 pub mod batch;
 pub mod check;
+pub mod runner_row;
 pub mod scans;
 pub mod sync;
 
