@@ -23,7 +23,7 @@ metadata:
   updated: "2026-07-24"
   modularized: "true"
   tags: "svg, infographic, diagram, architecture, flow, png, chromium, cjk, layout"
-  related-skills: "moai-domain-html-report"
+  related-skills: "moai-domain-design-dna"
 
 # MoAI Extension: Progressive Disclosure
 progressive_disclosure:
@@ -315,8 +315,8 @@ HTML output variants which this one forbids.
 
 ## Relationship to the report renderer
 
-`moai-domain-html-report` renders a markdown report into one self-contained HTML
-file and may embed mermaid inside it. That skill owns reports; this one owns
+The moai skill's `references/report/report.md` renders a markdown report into one self-contained HTML
+file and may embed mermaid inside it. That reference owns reports; this one owns
 standalone diagram images. They compose — a report may link or embed a PNG this
 skill produced — and neither replaces the other.
 

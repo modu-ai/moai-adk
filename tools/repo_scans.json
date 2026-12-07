@@ -2049,6 +2049,7 @@
         "claude_python_adapter_removed",
         "docs_installer_paths",
         "git_hooks_cli",
+        "html_report_skill",
         "integration_guard_install",
         "launcher_reads_models",
         "launcher_retire_role_flags",
@@ -2079,6 +2080,7 @@
         "tests/claude_python_adapter_removed.rs",
         "tests/docs_installer_paths.rs",
         "tests/git_hooks_cli.rs",
+        "tests/html_report_skill.rs",
         "tests/integration_guard_install.rs",
         "tests/card/github_cli.rs",
         "tests/card/github_product_templates.rs",
@@ -2436,9 +2438,6 @@
         },
         {
           "prefix": "skills/moai"
-        },
-        {
-          "prefix": "skills/moai-html-report"
         }
       ],
       "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
@@ -2769,9 +2768,6 @@
         },
         {
           "prefix": "src/update.rs"
-        },
-        {
-          "prefix": "src/update/extra_skill.rs"
         },
         {
           "prefix": "src/update/switch.rs"

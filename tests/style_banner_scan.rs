@@ -180,7 +180,7 @@ mod style_banner {
     const OLD_NAME: &str = "MoAI-Easy";
 
     /// Every file that may still hold the earlier name, each with the reason it keeps it.
-    const OLD_NAME_ALLOWED: [(&str, &str); 29] = [
+    const OLD_NAME_ALLOWED: [(&str, &str); 28] = [
         (
             "src/home_style.rs",
             "the move's source: the earlier file name and value `moai update` moves away from",
@@ -262,12 +262,8 @@ mod style_banner {
             "a snapshot of the Go generation detection source",
         ),
         (
-            "skills/moai-html-report/SKILL.md",
+            "skills/moai/references/report/report.md",
             "the tier map keeps the earlier name for sessions started before the rename",
-        ),
-        (
-            "templates/bundle-packs/.claude/skills/moai-domain-html-report/SKILL.md",
-            "the same tier map in the bundle-pack copy",
         ),
         (
             "templates/claude/output-styles/moai-easy.md",
@@ -348,23 +344,19 @@ mod style_banner {
         }
     }
 
-    /// AC-13 (REQ-21): the tier map of the html-report skill and of its bundle-pack copy resolves
+    /// AC-13 (REQ-21): the tier map of the html report reference resolves
     /// `MoAI-Style` to `basic` and keeps `MoAI-Easy` resolving to `basic` as the earlier name.
     #[test]
     fn ac13_the_html_report_tier_map_knows_the_new_and_the_earlier_style_name() {
-        for rel in [
-            "skills/moai-html-report/SKILL.md",
-            "templates/bundle-packs/.claude/skills/moai-domain-html-report/SKILL.md",
-        ] {
-            let text = fs::read_to_string(Path::new(ROOT).join(rel)).unwrap();
-            for name in ["MoAI-Style", "MoAI-Easy"] {
-                let row = format!("| `{name}` | `basic` |");
-                assert_eq!(text.matches(&row).count(), 1, "{rel}: one `{row}` row");
-            }
-            assert!(
-                text.contains("With `MoAI-Style` active, this resolves to the `basic` tier"),
-                "{rel}: the worked example names the new style"
-            );
+        let rel = "skills/moai/references/report/report.md";
+        let text = fs::read_to_string(Path::new(ROOT).join(rel)).unwrap();
+        for name in ["MoAI-Style", "MoAI-Easy"] {
+            let row = format!("| `{name}` | `basic` |");
+            assert_eq!(text.matches(&row).count(), 1, "{rel}: one `{row}` row");
         }
+        assert!(
+            text.contains("With `MoAI-Style` active, this resolves to the `basic` tier"),
+            "{rel}: the worked example names the new style"
+        );
     }
 }

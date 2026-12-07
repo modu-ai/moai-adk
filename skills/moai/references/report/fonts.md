@@ -1,7 +1,7 @@
 # Font Policy — html-report
 
-The webfont CDN URLs, licenses and preconnect patterns of the html-report
-skill. This page is the source for font loading in all six mode templates.
+The webfont CDN URLs, licenses and preconnect patterns of the html report
+reference. This page is the source for font loading in all six mode templates.
 
 The html files use Pretendard (jsDelivr) and JetBrains Mono (Google Fonts) in
 every mode, headings included; the artifact version uses the Noto Sans family of

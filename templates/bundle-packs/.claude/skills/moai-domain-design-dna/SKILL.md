@@ -15,7 +15,7 @@ when_to_use: >
   reproduced — "build this in the same style as this screenshot", "extract the
   design tokens from this site", "make a page that feels like this reference" —
   or when a Design DNA JSON already exists and a new artifact must be generated
-  from it. Not for report rendering (moai-domain-html-report), static diagrams
+  from it. Not for report rendering (the moai skill's references/report/report.md), static diagrams
   (moai-domain-svg-infographic), or charts (dataviz).
 
 license: Apache-2.0
@@ -26,7 +26,7 @@ metadata:
   version: "1.0.0"
   category: domain
   status: active
-  related-skills: moai-ref-ui-polish, moai-domain-html-report, moai-domain-svg-infographic
+  related-skills: moai-ref-ui-polish, moai-domain-svg-infographic
 ---
 
 # Design DNA
@@ -142,8 +142,8 @@ difference between a copy and a clone.
 
 **Default output is a self-contained file** — inline CSS and JS, no build
 step — unless a framework was specified. The self-contained convention itself
-is documented once in `moai-domain-html-report` § output; the difference here
-is scope: that skill renders a *report* from markdown, this one generates a
+is documented once in `references/report/report.md` of the moai skill § output; the difference here
+is scope: that reference renders a *report* from markdown, this one generates a
 *designed artifact* from a DNA profile.
 
 ## Profile persistence
@@ -185,7 +185,7 @@ already right.
 
 | Request | Owner |
 |---|---|
-| Markdown report → HTML | `moai-domain-html-report` |
+| Markdown report → HTML | `references/report/report.md` (moai skill) |
 | Architecture / flow diagram | `moai-domain-svg-infographic` |
 | Chart, dashboard, or categorical palette | `dataviz` |
 | Component-level finish: concentric radius, optical alignment, hit areas, easing craft | `moai-ref-ui-polish` |

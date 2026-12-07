@@ -690,7 +690,6 @@ fn screen_facts_ac1_only_a_visible_change_opens_the_model_step() {
         ("style_result", json!({"state": "applied"})),
         ("bin_names_result", json!({"state": "applied"})),
         ("hooks_result", json!({"state": "partial"})),
-        ("extra_skills_result", json!({"state": "applied"})),
         ("keys_result", json!({"state": "applied"})),
     ] {
         let v = applied_with(json!({ key: state.clone() }));

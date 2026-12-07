@@ -50,7 +50,7 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "3f5334a2296f93f142a9e5719be54da07cd90794b93ade7ca69d1d4444940a08",
+      "sha256": "764db240b4e724787d35c3148c36ba4e0ba62553bee91261e7709edaa33b3ea8",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
@@ -77,7 +77,7 @@
       }
     },
     "references/chains/index.md": {
-      "sha256": "925d8761de8f404a103c48be2b75fc2bb1eb79ca8bf01dc098aa46c6c9ea931f",
+      "sha256": "84384c2f804006db366aaf9c44aaaf0323451bdfcef61507645dfe66edb960a2",
       "origin": {
         "kind": "design-spec",
         "template_id": "chains-index",
@@ -476,6 +476,105 @@
         "template_id": "language-guide",
         "adoption": "new",
         "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language swift (SwiftPM or Xcode by its files, format and lint with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/report/artifact-contract.md": {
+      "sha256": "5c5be66748b2d22c35963e49520d28e7bce2dd8d7ec4acb3a7bd37c9e8c82ef8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-artifact-contract-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the Claude Artifact page contract of the html report."
+      }
+    },
+    "references/report/craft-fundamentals.md": {
+      "sha256": "d6b328a61cfb2f07793068210e89b5c7a2a4f7ecac9d78f7348908de6c52f2d0",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-craft-fundamentals-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; spacing, numerals, neutrals and copy rules of the html report."
+      }
+    },
+    "references/report/design-tokens.md": {
+      "sha256": "8bdbb0338bbd49df3c251d113014886d19d2c8239f0a3b6a02ec09b86658a972",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-design-tokens-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the CSS variable contract of the html report templates."
+      }
+    },
+    "references/report/fonts.md": {
+      "sha256": "d54182deed8b9cea997ced99c8b5b50f1fae6b0fd0ffc8b2c67c8950cd53b013",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-fonts-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; font mapping, CDN URLs and the preconnect pattern of the html report."
+      }
+    },
+    "references/report/report.md": {
+      "sha256": "2fba9ea6bdecd9ebe7f3c71e16097ad0ad1efb8709943ab99e1b7e8e0f2a9f33",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-report-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the entry page: modes, audience tiers, delivery order and rules of the html report."
+      }
+    },
+    "references/report/templates/explainer.html.mustache": {
+      "sha256": "99daed52c4b52a4aece1ed9b496db7517f7edd39e4bf5d66ad8b701238cda6c8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-explainer-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the explainer mode template."
+      }
+    },
+    "references/report/templates/financial.html.mustache": {
+      "sha256": "89bb280eed3461db6252e86d1ed8f634ce88f0dd416149b210bfcfef3066110e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-financial-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the financial mode template."
+      }
+    },
+    "references/report/templates/incident.html.mustache": {
+      "sha256": "594f492b52e1e0de9da65acc09526e73ba7a78e9cda884a7fe7796c56741a7a2",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-incident-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the incident mode template."
+      }
+    },
+    "references/report/templates/plan.html.mustache": {
+      "sha256": "eec3ee73d9d49b9b63fd1bc4c181477bf4128771a137c329bc3bc607e2b9e02d",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-plan-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the plan mode template."
+      }
+    },
+    "references/report/templates/pr.html.mustache": {
+      "sha256": "0620cf992d2e5c276d961701db098e8a188cf7f97895e9c5bb7eb6228f0d4113",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-pr-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the pr mode template."
+      }
+    },
+    "references/report/templates/status.html.mustache": {
+      "sha256": "340d92faf6e07a31c55a842183d68e69a881ded420943992f57eb5a3762577dd",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-status-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the status mode template."
       }
     },
     "references/routes.json": {

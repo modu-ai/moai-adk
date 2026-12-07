@@ -1,36 +1,10 @@
----
-name: moai-html-report
-description: >
-  Renders the html file and the Claude artifact of every report moai writes:
-  the html goes beside the md record in ~/.moai/reports/<project>/, and a
-  private artifact is published once when the session can publish. Six modes
-  (status, incident, plan, explainer, financial, pr) chosen by report type,
-  crossed with three audience tiers (expert, basic, learn) taken from the
-  active output style; the basic and learn tiers add plain-language leads,
-  worked examples and mermaid diagrams to the html, never new facts. Charts
-  are inline SVG; fonts and the mermaid script load from CDNs.
+# html report — the html file and the Claude artifact of a moai report
 
-when_to_use: >
-  Use whenever moai writes a report to ~/.moai/reports/<project>/: after the
-  md record is written, render the html beside it and publish the artifact
-  version once when the session offers the Artifact tool.
-
-license: Apache-2.0
-compatibility: Designed for Claude Code
-allowed-tools: Read Write Edit Bash(mkdir -p *)
-user-invocable: false
----
-
-# html-report — renders moai reports as an html file and a Claude artifact
-
-This is an internal skill: it is not in the `/` menu (`user-invocable: false`),
-and Claude loads it whenever a report is rendered. `allowed-tools` pre-allows
-reading, writing and `mkdir -p`; Artifact publishing is deliberately not
-pre-allowed, so every publish asks for approval.
+When to read: whenever moai writes a report to `~/.moai/reports/<project>/`, and whenever a person asks for an artifact or an html report (아티팩트, html 보고서, HTML report). After the md record is written, render the html beside it and publish the artifact version once when the session offers the Artifact tool. Publishing is never pre-approved: every publish asks for approval.
 
 ## Purpose and Scope
 
-Every report moai writes has one md record. This skill renders that md as one
+Every report moai writes has one md record. This reference renders that md as one
 html file beside it and, when the session can publish, as one private Claude
 artifact.
 
@@ -78,13 +52,13 @@ it as its md record, and use that.
 
 | Argument | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `markdown` | yes | — | The md record, written first (§ Delivery) |
-| `mode` | yes | — | `status` \| `incident` \| `plan` \| `explainer` \| `financial` \| `pr` |
-| `audience` | no | from the output style | `expert` \| `basic` \| `learn` — see § Audience Tiers |
-| `slug` | no | from the title | ASCII file-name slug (§ Delivery) |
+| **markdown** | yes | — | The md record, written first (§ Delivery) |
+| **mode** | yes | — | `status` \| `incident` \| `plan` \| `explainer` \| `financial` \| `pr` |
+| **audience** | no | from the output style | `expert` \| `basic` \| `learn` — see § Audience Tiers |
+| **slug** | no | from the title | ASCII file-name slug (§ Delivery) |
 
-`mode` and `audience` are **orthogonal**: `mode` picks the report's
-*structure* (which sections exist), `audience` picks its *depth* (how much
+The mode and the audience are **orthogonal**: the mode picks the report's
+*structure* (which sections exist), the audience picks its *depth* (how much
 explanation each section carries). Every mode renders at every tier.
 
 ---
@@ -111,7 +85,7 @@ Every report goes out in this order:
    (§ Render order) and write `<stem>.html` in the same folder.
 3. **The Artifact publish, once.** When the session offers the Artifact tool,
    load the `artifact-design` skill, build the artifact version as
-   `<stem>.artifact.html` beside the pair (`references/artifact-contract.md`)
+   `<stem>.artifact.html` beside the pair (`references/report/artifact-contract.md`)
    and publish it once: `icon` one generic word on the first publish, a
    one-sentence `description`, private. Give the private link with the two
    file paths, and write the link into the md as `Artifact: <url>`. Never
@@ -167,7 +141,7 @@ html.
 There is no mustache engine: the agent reads the template and writes the
 finished html itself.
 
-1. **Pick the mode template**: `references/templates/<mode>.html.mustache`.
+1. **Pick the mode template**: `references/report/templates/<mode>.html.mustache`.
 2. **Shape the data** from the md record into the fields the template names
    (§ Six Modes, and the comment above each template section).
 3. **Escape every outside text** — PR bodies, logs, issue text, command
@@ -182,7 +156,7 @@ finished html itself.
    list's section with its heading).
 7. **Write the html** (§ Delivery step 2).
 8. **Build the artifact version** when publishing
-   (`references/artifact-contract.md` § 1).
+   (`references/report/artifact-contract.md` § 1).
 
 ### Final check before the publish
 
@@ -331,7 +305,7 @@ The `expert` tier adds no mermaid diagram.
 
 The artifact version keeps each `pre.mermaid` block and carries no mermaid
 script and no `.mmd-fallback` block: the artifact viewer renders `pre.mermaid`
-itself (`references/artifact-contract.md` § 7). Inline SVG charts and diagram
+itself (`references/report/artifact-contract.md` § 7). Inline SVG charts and diagram
 selection are unchanged.
 
 ### Diagram selection
@@ -388,14 +362,14 @@ list-length sections, which only some mustache engines read.
   only from Google Fonts.
 
 URLs, the preconnect pattern and the token values are in
-[`references/fonts.md`](references/fonts.md).
+[`references/report/fonts.md`](fonts.md).
 
 ---
 
 ## Design tokens and width
 
 The palette, font, layout and print tokens and the contrast table are in
-[`references/design-tokens.md`](references/design-tokens.md), the single
+[`references/report/design-tokens.md`](design-tokens.md), the single
 source for every template. The warm palette (ivory ground, clay accent) stays
 by user decision. Each template sets its own `--max-width`:
 
@@ -409,7 +383,7 @@ by user decision. Each template sets its own `--max-width`:
 | `pr` | 1040px |
 
 Print rules (`@media print`) live in each template under
-[`references/templates/`](references/templates/).
+[`references/report/templates/`](templates/).
 
 ---
 
@@ -475,7 +449,7 @@ The explicit `audience: expert` wins over the derived tier, so no primers or dia
 ## Non-goals
 
 - Does not replace the md record: the md is written first and stays the record.
-- The artifact is a private copy of the html, published once when the session can publish; this skill never shares or deletes it.
+- The artifact is a private copy of the html, published once when the session can publish; this reference never shares or deletes it.
 - Does not pull in a CSS or JS framework (React, Vue, Tailwind, Chart.js, D3). Charting stays inline SVG at every tier; mermaid never replaces a chart.
 - Does not introduce a build step (webpack, vite, esbuild) or a mustache engine.
 - Does not split the human-facing report across several files: the report is one `.html` beside its `.md`.
@@ -486,18 +460,18 @@ The explicit `audience: expert` wins over the derived tier, so no primers or dia
 ## References
 
 ### Design documents
-- [`references/artifact-contract.md`](references/artifact-contract.md) — the Claude Artifact page contract: no skeleton, title rule, dark-mode blocks, safe-area padding, allowed hosts, fonts by language, `pre.mermaid`, things not to use, publish arguments
-- [`references/fonts.md`](references/fonts.md) — font mapping, CDN URLs, preconnect pattern
-- [`references/design-tokens.md`](references/design-tokens.md) — palette, dark values, font and layout tokens, print block, contrast table
-- [`references/craft-fundamentals.md`](references/craft-fundamentals.md) — spacing, numerals, neutrals, copy, structure
+- [`references/report/artifact-contract.md`](artifact-contract.md) — the Claude Artifact page contract: no skeleton, title rule, dark-mode blocks, safe-area padding, allowed hosts, fonts by language, `pre.mermaid`, things not to use, publish arguments
+- [`references/report/fonts.md`](fonts.md) — font mapping, CDN URLs, preconnect pattern
+- [`references/report/design-tokens.md`](design-tokens.md) — palette, dark values, font and layout tokens, print block, contrast table
+- [`references/report/craft-fundamentals.md`](craft-fundamentals.md) — spacing, numerals, neutrals, copy, structure
 - The host's `artifact-design` skill — load it before every publish
 
 ### Templates
-- [`references/templates/status.html.mustache`](references/templates/status.html.mustache) — status mode
-- [`references/templates/incident.html.mustache`](references/templates/incident.html.mustache) — incident mode
-- [`references/templates/plan.html.mustache`](references/templates/plan.html.mustache) — plan mode
-- [`references/templates/explainer.html.mustache`](references/templates/explainer.html.mustache) — explainer mode
-- [`references/templates/financial.html.mustache`](references/templates/financial.html.mustache) — financial mode
-- [`references/templates/pr.html.mustache`](references/templates/pr.html.mustache) — pr mode
+- [`references/report/templates/status.html.mustache`](templates/status.html.mustache) — status mode
+- [`references/report/templates/incident.html.mustache`](templates/incident.html.mustache) — incident mode
+- [`references/report/templates/plan.html.mustache`](templates/plan.html.mustache) — plan mode
+- [`references/report/templates/explainer.html.mustache`](templates/explainer.html.mustache) — explainer mode
+- [`references/report/templates/financial.html.mustache`](templates/financial.html.mustache) — financial mode
+- [`references/report/templates/pr.html.mustache`](templates/pr.html.mustache) — pr mode
 
 Design reference: [Thariq Shihipar, "The Unreasonable Effectiveness of HTML"](https://thariqs.github.io/html-effectiveness/) — the origin of the single-file HTML approach.

@@ -1,13 +1,12 @@
 # Design Tokens — html-report
 
-The CSS variable contract (single source of truth) for the html-report skill.
-All mode templates in `templates/` MUST consume the tokens defined in this document verbatim.
+The CSS variable contract of the html report reference. All mode templates in
+`templates/` use the tokens defined here. The warm palette stays by user
+decision (see `craft-fundamentals.md`).
 
 ---
 
 ## Palette
-
-Anthropic-inspired palette. Common extracted values across the reference sample set.
 
 | CSS variable | Hex | Use |
 |--------------|-----|-----|
@@ -28,22 +27,38 @@ Anthropic-inspired palette. Common extracted values across the reference sample 
 | `--g500` | `#87867F` | Secondary text / label |
 | `--g700` | `#3D3D3A` | Mid-intensity text / author name |
 
+### Dark values
+
+Each template carries the two dark-mode blocks (`artifact-contract.md` § 3)
+with these values; both blocks set `color-scheme: dark`.
+
+| CSS variable | Dark hex |
+|--------------|----------|
+| `--ivory` | `#17150F` |
+| `--paper` | `#201E19` |
+| `--slate` | `#F0EEE6` |
+| `--clay` | `#E08B6D` |
+| `--clay-d` | `#EC9F82` |
+| `--oat` | `#2E2B24` |
+| `--olive` | `#97A87B` |
+| `--g100` | `#26241E` |
+| `--g300` | `#3D3B33` |
+| `--g500` | `#87867F` |
+| `--g700` | `#C4C2B8` |
+
 ---
 
 ## Font Variable Contract
 
+Every mode uses the same three font tokens. In html files they hold
+Pretendard and JetBrains Mono; the artifact version swaps `--sans` and
+`--serif` to the Noto Sans family of the report's language (`fonts.md`).
+
 ```css
 :root {
   --sans:  "Pretendard", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --serif: "Pretendard", ui-serif, Georgia, "Times New Roman", serif;
+  --serif: "Pretendard", ui-serif, Georgia, serif;
   --mono:  "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
-```
-
-Mode-specific override example (plan mode):
-```css
-:root {
-  --serif: "Noto Serif KR", ui-serif, Georgia, serif;
 }
 ```
 
@@ -53,13 +68,15 @@ Mode-specific override example (plan mode):
 
 | CSS variable | Value | Use |
 |--------------|-------|-----|
-| `--max-width` | `860px` | Report container (report / status / financial) |
-| `--max-width-wide` | `1120px` | Index / dashboard (index reference only) |
+| `--max-width` | per mode, see `report.md` § Design tokens and width | Report container |
+| `--content-max` | `680px` | Prose column (explainer) |
 | `--radius-panel` | `12px` | Card / chart panel border-radius |
 | `--radius-row` | `8px` | Table row border-radius |
 | `--border` | `1.5px solid var(--g300)` | Standard border |
-| `--body-lh` | `1.6` | Body line-height |
-| `--heading-ls` | `-0.01em` | Heading letter-spacing |
+
+Body line-height is `1.6` (explainer `1.65`, pr `1.55`); heading
+letter-spacing is `-0.01em`. Both are set in each template's rules, not as
+tokens.
 
 ---
 
@@ -83,9 +100,9 @@ Mode-specific override example (plan mode):
   --g700: #3D3D3A;
 
   /* Fonts */
-  --sans:  "Pretendard", system-ui, -apple-system, sans-serif;
+  --sans:  "Pretendard", system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: "Pretendard", ui-serif, Georgia, serif;
-  --mono:  "JetBrains Mono", ui-monospace, "SF Mono", monospace;
+  --mono:  "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Layout */
   --max-width:    860px;
@@ -99,7 +116,7 @@ Mode-specific override example (plan mode):
 
 ## Print Tokens (`@media print` Pattern)
 
-Every template MUST include the following `@media print` block.
+Every template includes the following `@media print` block.
 
 ```css
 @media print {
@@ -136,23 +153,34 @@ Every template MUST include the following `@media print` block.
 
 ---
 
-## Accessibility: Contrast Verification Table (WCAG AA ≥ 4.5:1)
+## Accessibility: Contrast Table (light theme, WCAG AA)
 
-| Foreground | Background | Contrast ratio | AA pass |
-|------------|------------|----------------|---------|
-| `--slate` `#141413` | `--ivory` `#FAF9F5` | 17.9:1 | ✓ |
-| `--slate` `#141413` | `--paper` `#FFFFFF` | 18.1:1 | ✓ |
-| `--slate` `#141413` | `--g100` `#F0EEE6` | 16.2:1 | ✓ |
-| `--g700` `#3D3D3A` | `--ivory` `#FAF9F5` | 8.6:1 | ✓ |
-| `--g700` `#3D3D3A` | `--paper` `#FFFFFF` | 8.8:1 | ✓ |
-| `--g500` `#87867F` | `--ivory` `#FAF9F5` | 3.7:1 | ✗ (secondary text only, passes AA for large text ≥14px) |
-| `--clay` `#D97757` | `--ivory` `#FAF9F5` | 3.2:1 | ✗ (decorative / background use only) |
-| `--paper` `#FFFFFF` | `--clay` `#D97757` (background) | 3.2:1 | ✗ (not for text — background accent only) |
+Ratios computed with the WCAG 2 relative-luminance formula. AA asks 4.5:1 for
+body text and 3:1 for large text, which is 24px and up, or 18.66px and up in
+bold.
+
+| Foreground | Background | Contrast ratio | AA body text |
+|------------|------------|----------------|--------------|
+| `--slate` `#141413` | `--ivory` `#FAF9F5` | 17.50:1 | ✓ |
+| `--slate` `#141413` | `--paper` `#FFFFFF` | 18.43:1 | ✓ |
+| `--slate` `#141413` | `--g100` `#F0EEE6` | 15.87:1 | ✓ |
+| `--g700` `#3D3D3A` | `--ivory` `#FAF9F5` | 10.34:1 | ✓ |
+| `--g700` `#3D3D3A` | `--paper` `#FFFFFF` | 10.90:1 | ✓ |
+| `--g500` `#87867F` | `--ivory` `#FAF9F5` | 3.47:1 | ✗ (large text only) |
+| `--g500` `#87867F` | `--paper` `#FFFFFF` | 3.65:1 | ✗ (large text only) |
+| `--olive` `#788C5D` | `--ivory` `#FAF9F5` | 3.49:1 | ✗ (large text only) |
+| `--clay` `#D97757` | `--ivory` `#FAF9F5` | 2.96:1 | ✗ (decorative only) |
+| `--paper` `#FFFFFF` | `--clay` `#D97757` (background) | 3.12:1 | ✗ (large text only) |
+| `--paper` `#FFFFFF` | `--clay-d` `#B85C3E` (background) | 4.53:1 | ✓ |
 
 **Rules**:
-- `--g500` is allowed only for secondary labels (`font-size: 11–12px`) (passes AA for large text)
-- `--clay` is used only for accent lines / background accents / link color. Never put white text on a clay background
-- Body text (`font-size: 14–16px`) MUST use `--slate` or `--g700`
+- `--g500` is for secondary labels only; small body text in `--g500` misses AA.
+- `--clay` is for accent lines, background accents and link color. White
+  text on a `--clay` background misses AA at body size.
+- Body text (`font-size: 14–16px`) uses `--slate` or `--g700`.
+
+Several templates still use `--g500` for small text and white text on
+`--clay`; the token values above are unchanged until those are fixed.
 
 ---
 
@@ -184,7 +212,8 @@ Every template MUST include the following `@media print` block.
 - Peak bar: fill `var(--clay)` (`#D97757`)
 - Gridline (major): stroke `var(--g300)` (`#D1CFC5`)
 - Gridline (minor): stroke `var(--g100)` (`#F0EEE6`)
-- Text: fill `var(--g500)` (`#87867F`), font-family system-ui (CSS variables not supported inside SVG)
+- Text: fill `var(--g500)` (`#87867F`), font-family system-ui (the templates
+  set SVG colors as hex attributes today)
 
 ### Carryover Panel
 - Background: `--oat`
