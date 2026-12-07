@@ -49,6 +49,7 @@ const BY_SEARCH: &[&str] = &[
     "kill -TERM \"$(pgrep zzmark)\"",
     "sudo kill $(pgrep zzmark)",
     "echo go; kill $(pidof zzmark)",
+    "kill $(echo $(pgrep zzmark))",
 ];
 
 /// REQ-3: `xargs` that runs `kill`, whatever feeds it (D-2).

@@ -48,6 +48,7 @@ enum Class {
     GitState,
     ProtectedRef,
     HookSkip,
+    ProcessKill,
     Unreadable,
 }
 
@@ -58,6 +59,7 @@ impl Class {
             Class::GitState => "git-state",
             Class::ProtectedRef => "protected-ref",
             Class::HookSkip => "hook-skip",
+            Class::ProcessKill => "process-kill",
             Class::Unreadable => "unreadable",
         }
     }
@@ -68,6 +70,7 @@ impl Class {
             Class::GitState => "this git command changes the state of a checkout that is not this session's own, or moves a branch in the shared primary checkout. Work in your own worktree; in a project whose setup has not finished, creating one of its new branches is allowed.",
             Class::ProtectedRef => "an integration or protected branch is changed by hand here. Land through `moai card land`; other branches can be changed freely.",
             Class::HookSkip => "commit hooks are skipped or replaced here. Fix what the hook reports and run the command again without the skip.",
+            Class::ProcessKill => "this command ends processes by name or pattern (`pkill`, `killall`, a `kill` filled by `pgrep`, `pidof`, `ps`, `lsof` or `fuser`, or `xargs kill`), which can reach the processes of other sessions. End only a pid that a command of this session recorded, for example `kill \"$(cat <pidfile>)\"` after `echo $! > <pidfile>`.",
             Class::Unreadable => "a value this check needs cannot be read from the command text (an expansion, a substitution, a glob root, an alias, a computed command word, or syntax that cannot be split). Write the path, branch or command literally.",
         };
         format!("moai-boundary/{}: {}", self.word(), text)
@@ -323,6 +326,8 @@ const TRIGGERS_MORE: &[&str] = &[
     "stdbuf",
     "ionice",
     "caffeinate",
+    // `kill`, `pkill` and `killall` end processes; the rule for a lane session reads them.
+    "kill",
     // The words that change how a command word or a `cd` operand is looked up (D-12).
     "alias",
     "enable",
@@ -1888,7 +1893,41 @@ fn is_runner(name: &str) -> bool {
     RUNNERS.contains(&name) || RUNNERS_MORE.contains(&name)
 }
 
+/// The commands that list processes; a `kill` operand they fill is a by-name form
+/// (SPEC-20261208-hook-kill-by-name, D-5).
+const FINDERS: &[&str] = &["pgrep", "pidof", "ps", "lsof", "fuser"];
+
+/// Whether the script of a substitution runs a finding command as the command word of any of its
+/// commands, also through a substitution inside one of their words (`kill $(echo $(pgrep x))`).
+/// A script that cannot be split holds none: the walk has already refused it as unreadable. Past
+/// the walk's own depth bound the answer is yes, so the rule fails closed.
+fn script_runs_finder(src: &str, depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return true;
+    }
+    let script = lex(src);
+    !script.unsupported
+        && script.items.iter().any(|item| match item {
+            Item::Cmd(cmd) => {
+                command_words(&cmd.words)
+                    .first()
+                    .is_some_and(|w| !w.dynamic && FINDERS.contains(&basename(&w.text())))
+                    || cmd
+                        .words
+                        .iter()
+                        .any(|w| w.subs.iter().any(|s| script_runs_finder(s, depth + 1)))
+            }
+            Item::Open | Item::Close => false,
+        })
+}
+
 impl Walker<'_> {
+    /// Whether the session works in a linked worktree of the project (a lane): its checkout is
+    /// known and is not the primary one.
+    fn in_lane(&self) -> bool {
+        self.world.own.as_ref().is_some_and(|c| !c.primary)
+    }
+
     fn walk(&mut self, src: &str, state: &mut State, depth: usize) -> Verdict {
         if depth > MAX_DEPTH {
             self.note(Unread::Unnamed);
@@ -2115,7 +2154,27 @@ impl Walker<'_> {
                 "git" => return self.git(args, &prefix, state, depth),
                 "eval" => return self.eval(args, &with_prefix(state, &prefix), depth),
                 "emulate" => return self.emulate(args, &with_prefix(state, &prefix), depth),
-                "xargs" => return xargs(args),
+                "xargs" => return xargs(args, self.in_lane()),
+                // SPEC-20261208-hook-kill-by-name: a lane session does not end processes by name
+                // or pattern. Any other session is not judged by this rule.
+                "pkill" | "killall" => {
+                    return if self.in_lane() {
+                        Err(Class::ProcessKill)
+                    } else {
+                        Ok(())
+                    };
+                }
+                "kill" => {
+                    return if self.in_lane()
+                        && args
+                            .iter()
+                            .any(|w| w.subs.iter().any(|s| script_runs_finder(s, 0)))
+                    {
+                        Err(Class::ProcessKill)
+                    } else {
+                        Ok(())
+                    };
+                }
                 "parallel" => {
                     return if args
                         .iter()
@@ -3641,7 +3700,7 @@ fn option_values(rest: &[Word], shorts: &[char], longs: &[&str], out: &mut Vec<S
     Ok(())
 }
 
-fn xargs(args: &[Word]) -> Verdict {
+fn xargs(args: &[Word], lane: bool) -> Verdict {
     let mut i = 0;
     while i < args.len() {
         let w = &args[i];
@@ -3678,6 +3737,8 @@ fn xargs(args: &[Word]) -> Verdict {
         None => Ok(()),
         Some(w) if command_word_unreadable(w) => Err(Class::Unreadable),
         Some(w) if is_runner(basename(&w.text())) => Err(Class::Unreadable),
+        // A lane does not run `kill` through `xargs` whatever feeds it (SPEC-20261208-hook-kill-by-name D-2).
+        Some(w) if lane && basename(&w.text()) == "kill" => Err(Class::ProcessKill),
         Some(_) => Ok(()),
     }
 }
