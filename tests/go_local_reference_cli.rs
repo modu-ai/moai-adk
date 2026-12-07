@@ -418,8 +418,8 @@ fn home_references_keep_the_folder_and_the_pick_refuses_them() {
         } else {
             form.to_string()
         };
-        // A HOME path in a status line command still holds the folder; only the `.moai/bin`
-        // entry of an `env.PATH` is exempt (D-5, `bin_` tests below).
+        // A HOME path in a status line command still holds the folder; only the bin entry of
+        // an `env.PATH` is exempt (D-5, `bin_` tests below).
         let path = format!("{prefix}/{}", go("status_line.sh"));
         fx.local(&status(&format!("bash {path}")));
         let plain = fx.plan(false);
@@ -497,15 +497,15 @@ fn bin_a_string_that_mixes_in_another_path_or_another_bin_holds() {
     let home = fs::canonicalize(fx.home.path()).unwrap();
     let home = home.to_str().unwrap();
     for path in [
-        // Another HOME `.moai` path in the same string.
+        // Another path of the Go folder under HOME in the same string.
         format!("~/{}:~/{}", go("bin"), go("hooks")),
-        // A `.moai/bin` that is not HOME's.
+        // A bin folder of the Go layout that is not HOME's.
         format!("/usr/bin:/opt/tools/{}", go("bin")),
         format!("/usr/bin:{home}/other/{}", go("bin")),
         // A longer name, a trailing slash.
         format!("~/{}2", go("bin")),
         format!("~/{}/", go("bin")),
-        // The project's own `.moai/bin`.
+        // The project's own bin folder of the Go layout.
         format!("/usr/bin:{}/{}", fx.shown(), go("bin")),
     ] {
         fx.local(&json!({"env": {"PATH": path}}).to_string());
@@ -517,7 +517,7 @@ fn bin_a_string_that_mixes_in_another_path_or_another_bin_holds() {
 
 #[test]
 fn bin_a_project_that_is_home_itself_gets_no_exemption() {
-    // `~/.moai/bin` is then the project's own folder, so the entry is a real reference.
+    // The bin entry of HOME is then the project's own folder, so the entry is a real reference.
     let home = TempHome::new();
     let root = fs::canonicalize(home.path()).unwrap();
     let mut fx = Fx {
