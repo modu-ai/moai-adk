@@ -140,3 +140,27 @@ comm -23 target/agent-ruth/doc-commands.txt target/agent-ruth/cmd-names.txt | te
 | D-6 | 문서 표기: 지원 host는 Claude Code(론처로 GLM)만. Codex 문장은 없애요 | 사용자 결정 2026-11-21(SPEC-20261121-remove-codex-support); `docs/host-support-matrix.md` 83행과 tip의 `moai codex` 거절 문구 | 해당 본문 되돌리기 |
 | D-7 | C-657의 이름 키는 이 SPEC에 없고, C-657 랜딩 뒤 이 카드에서 더해요 | 카드 노트 11984·12013 | 해당 없음 |
 | D-8 | 쪽 수와 정보 구조는 하네스 IA 25쪽 그대로. 새 쪽을 만들지 않아요 | 하네스 D-3; 사용자 선택(노트 11853) "하네스와 구조는 지금" | 쪽 추가는 SPEC 개정 |
+
+## Result
+
+2026-12-08 KST, agent-aaron, 이어받은 head `0735a96c7a` 기준으로 AC마다 직접 돌린 결과예요. 돌리지 않은 것은 `not_run`이에요. 카드 체크(`check affected --card`, 77개 대상)는 `result=PASS`였고 `target/check-affected-0735a96c7a82/summary.txt`에 있어요. 이 줄들은 카드를 닫는 최종 체크 전의 중간 기록이고, 릴리스 팁 재확인(카드 기준 13)과 사용자 미리보기(기준 4)는 열려 있어요.
+
+- AC-1: met · `moai spec check SPEC-20261201-docs-content-v4 --project .`가 errors 0, warnings 2(요구 22개, 카드 번호 관찰)로 끝났어요.
+- AC-2: met 승인 digest 부분 · `moai spec show`의 `approval_digest`가 승인 블록의 `sha256:643784ab…516`과 같아요. 첫 구현 커밋이 승인 커밋보다 오래되지 않은지는 다시 읽지 않았어요: not_run.
+- AC-3: met · `npm ci`와 `npm run build`(Node 24.22.1)가 exit 0, `109 page(s) built`예요(`target/c601/build.log`). `--cache "$PWD/target/npm-cache"` 없이 기본 캐시로 설치했어요.
+- AC-4: met · 자리표시 문장 패턴 `grep … | wc -l`이 `0`이에요.
+- AC-5: met · 문서가 이름 짓는 명령 229개 중 도움말에 없는 것은 `help` 하나뿐이에요. `help`는 도움말 명령 자신이라 빠진 명령이 아니에요(`target/c601/doc-commands-missing.txt`). 팁이 아니라 설치된 `4.2650.100-dev`의 `moai help --all`과 비교했고 `cargo run`은 쓰지 않았어요.
+- AC-6: met · `data-language="mermaid"`가 들어간 HTML이 76쪽이에요. SPEC에 적힌 `language-mermaid` 패턴은 0쪽이고, 확정 패턴이 `data-language="mermaid"`라는 것은 레저 노트 12079가 적었어요.
+- AC-7: not_run · 브라우저로 다이어그램을 본 마지막 기록은 레저 노트 12104(2026-12-02)이고 이 head에서는 보지 않았어요.
+- AC-8: not_run · 그릴 수 없는 소스의 오류 표시는 노트 12079 이후 다시 보지 않았어요.
+- AC-9: met · 복사 버튼(`class="copy"`)이 코드 블록이 있는 84쪽 모두에 있어요(`<pre`가 있는 HTML 84쪽). 프레임 CSS는 `--ec-frm-trmTtbDotsOpa`가 `dist/_astro`의 1파일에 있어요. `Copy to clipboard` 문구는 21쪽에만 있고(문구 패턴이 바뀐 것), `terminalTitlebarDotsOpacity`는 줄여 쓴 이름이라 0건이에요.
+- AC-10: met · `fonts.googleapis.com/css2`와 `pretendard`가 `dist/_astro/middleware.*.css` 1파일에 함께 있어요. 글꼴 링크가 HTML이 아니라 CSS로 옮겨져 SPEC의 HTML 패턴은 0쪽이에요.
+- AC-11: not_run · 언어별 계산된 글꼴은 노트 12104(2026-12-02) 이후 다시 읽지 않았어요.
+- AC-12: not_run · 라이트·다크와 375px·1280px 눈 확인은 이 head에서 하지 않았어요.
+- AC-13: met · `moai docs-sync --project . | jq -e '.result.result=="PASS" and .result.readmes.files==4 and (.result.readmes.problems|length)==0'`가 `true`예요(설치된 `moai`로 실행).
+- AC-14: not_run · `docs_installer_paths`와 `host_small_fixes_cli` 테스트를 이 head에서 이름으로 돌리지 않았어요.
+- AC-15: not_run · README 명령을 임시 프로젝트에서 돌린 결과는 이 head에서 다시 만들지 않았어요(카드 기준 1은 앞선 레인이 met로 표시했어요).
+- AC-16: met · `moai docs-sync --project .`가 `PASS`, 번역 81쪽 모두 fresh, stale 0, missing 0이에요. SPEC에 고정된 `fresh==75`는 쪽이 늘어서 맞지 않고(원본 27쪽, 번역 81쪽), 승인된 문구라 고치지 않았어요.
+- AC-17: not_run · 언어별 대표 쪽 세 개씩 읽는 기록은 이 head에서 만들지 않았어요.
+- AC-18: not_run · 계획만 있는 항목(C-657 이름 키, 사이트 게시)의 표기를 이 head에서 다시 읽지 않았어요.
+- AC-19: met · 카드 기준 13(릴리스 팁 재확인)과 4(사용자 go)가 `moai card show C-601`에서 open이에요.
