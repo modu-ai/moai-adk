@@ -3380,8 +3380,20 @@ fn a_task_card_with_a_pass_verdict_closes_on_an_evidence_note() {
     );
 }
 
-/// A `task` card with no verdict event at all is refused by `--evidence-note` with today's
-/// message, byte for byte, and nothing is written.
+/// The refusal of `--evidence-note` on a card that changes the repository and has no qualifying
+/// pass verdict: the standing words, then the route that does close such a card.
+fn note_refusal(kind: &str) -> String {
+    format!(
+        "card finish refused: --evidence-note is for a research or audit card; a `{kind}` card \
+         changes the repository and closes on a landing (--head); a card with no commit of its \
+         own closes on --evidence-note once a session other than its authors has recorded a pass \
+         verdict whose head equals its base inside the integration branch (`card verdict \
+         --head <tip> --base <tip> --verdict pass`); nothing was changed"
+    )
+}
+
+/// A `task` card with no verdict event at all is refused by `--evidence-note` with the standing
+/// message plus the route to close it, byte for byte, and nothing is written.
 #[test]
 fn a_task_card_without_a_verdict_is_refused_by_an_evidence_note() {
     let w = World::new();
@@ -3428,10 +3440,101 @@ fn a_task_card_without_a_verdict_is_refused_by_an_evidence_note() {
     let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
     assert_eq!(
         message,
-        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
-         changes the repository and closes on a landing (--head); nothing was changed",
-        "the refusal is today's message, byte for byte"
+        note_refusal("task"),
+        "the refusal is the standing message plus the note close route, byte for byte"
     );
+}
+
+/// A report card that changed no file (kind `chore`, no commit of its own): a call with no head
+/// is refused and the refusal names the route that closes it; the route then closes it (a pass
+/// verdict of a session other than the caller, head equal to base inside the integration
+/// branch, and `--evidence-note`), and an open criterion left out of `--met` is refused on the
+/// route and on the landing path alike.
+#[test]
+fn a_no_commit_chore_card_is_refused_naming_the_route_and_closes_by_that_route() {
+    let w = World::new();
+    // Added and readied by hand: `card_named` would also record a pass verdict of its own.
+    let added = result(&w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "fixture card",
+            "--kind",
+            "chore",
+            "--scope",
+            "apps/a/",
+            "--ac",
+            "one",
+            "--ac",
+            "two",
+        ],
+    ));
+    let card = added["name"].as_str().unwrap().to_string();
+    result(&w.card(None, &["ready", &card]));
+    let id: i64 = card.trim_start_matches("C-").parse().unwrap();
+    w.note(
+        &card,
+        "report",
+        "findings",
+        "the report of a card that changed no file",
+    );
+    let before = w.dump();
+    let open_criterion = ["open criterion", "open criteria", "criterion"];
+
+    // Every criterion met, no head, no verdict: refused, and the refusal names the route.
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &["--met", "1=r1", "--met", "2=r2", "--by", "leader"],
+    );
+    let message = w.refuse(&out, "invalid_input", &["no landing is recorded"], &before);
+    for word in [
+        "--evidence-note",
+        "a session other than its authors",
+        "pass verdict whose head equals its base",
+        "card verdict",
+    ] {
+        assert!(message.contains(word), "{word} is missing: {message}");
+    }
+
+    // The route with a criterion left open is refused, with nothing written.
+    w.verdict(id, S_V, &w.head, &w.head, "pass");
+    let before = w.dump();
+    let out = w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--by",
+            "leader",
+        ],
+    );
+    w.refuse(&out, "invalid_input", &open_criterion, &before);
+
+    // The route with every criterion met closes the card on the note, with no head.
+    let got = result(&w.finish(
+        Some(S_L),
+        &card,
+        &[
+            "--evidence-note",
+            "findings",
+            "--met",
+            "1=r1",
+            "--met",
+            "2=r2",
+            "--by",
+            "leader",
+        ],
+    ));
+    assert_eq!(got["state"], json!("done"), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["via"], json!("note"), "{got}");
+    assert_eq!(got["head"], Value::Null, "{got}");
+    assert_eq!(got["open_criteria"], json!([]), "{got}");
 }
 
 /// A repository-changing card that already carries landing evidence (a recorded `card.landed`
@@ -3491,8 +3594,7 @@ fn a_superseded_pass_verdict_is_refused_by_an_evidence_note() {
     let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
     assert_eq!(
         message,
-        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
-         changes the repository and closes on a landing (--head); nothing was changed",
+        note_refusal("task"),
         "a superseded PASS is no pass: the standing refusal stands"
     );
 }
@@ -3595,8 +3697,7 @@ fn a_pass_verdict_of_a_range_with_commits_is_refused_by_an_evidence_note() {
     let message = w.refuse(&out, "invalid_input", &["research or audit card"], &before);
     assert_eq!(
         message,
-        "card finish refused: --evidence-note is for a research or audit card; a `task` card \
-         changes the repository and closes on a landing (--head); nothing was changed",
+        note_refusal("task"),
         "a range with commits keeps the standing refusal"
     );
 }
