@@ -1,11 +1,10 @@
 ---
 id: SPEC-20261208-hook-kill-by-name
 title: "The Bash boundary hook refuses ending processes by name or pattern in a lane session"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-08
 branch: card/hook-kill-by-name-20261208
-approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 결정 로그 74(2026-12-08 03:55 KST): 사용자가 리더 채팅의 선택 질문에서 '승인 (Recommended)'을 골랐어요(D-1 레인만, D-2 xargs kill 모두 거절, 둘 다 초안의 제안과 같아 본문은 바뀌지 않았어요). 승인 digest는 리더가 head 2f0d22023120d43203b3f8c6d87ac538c32a5960의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 head에서 같은 값을 노트와 결정 로그 줄에 맞춰 다시 읽어 옮겨 적었어요.", digest: "sha256:15b5b4a215b07c6a573f19e360be6cd395e02ef7a8873671577d4358e7947c29"}
 ---
 
 # The Bash boundary hook refuses ending processes by name or pattern in a lane session
@@ -15,6 +14,8 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 �
 레인(자기 워크트리에서 일하는 세션)은 테스트가 띄운 자식 프로세스를 정리하다가 `pkill -TERM -f 'sleep 300'` 같은 명령을 쓴 적이 있어요(2026-12-08 새벽, 한 레인 세션). 이름이나 패턴으로 프로세스를 끝내는 명령은 같은 기계에서 도는 다른 세션과 테스트의 프로세스에도 닿을 수 있어요. 레인 규칙("강제 삭제나 프로세스 종료 없음")은 문서에만 있고, `moai hook bash-boundary`는 지금 이런 명령을 막지 않아요(`src/hook_bash_boundary.rs`에는 `pkill`·`killall`을 읽는 곳이 없어요).
 
 이 SPEC은 Bash 경계 훅에 판정 한 가지를 더해요: 자기 워크트리에서 일하는 세션이 `pkill`, `killall`을 쓰거나, `kill`의 피연산자를 `pgrep` 같은 찾기 명령의 결과로 채우거나, `xargs kill`을 쓰면 호출을 거절하고, "이 세션의 명령이 직접 기록한 pid만 끝내라"고 알려 줘요. 판정은 더 엄격해지는 방향으로만 바뀌고, 지금 통과하는 다른 명령은 그대로 통과해요.
+
+리비전 2(바뀐 이유): 리비전 1(승인 digest `sha256:15b5b4a215b0…`)의 REQ-5와 AC-5는 거절마다 훅이 기록 한 줄을 남긴다고 썼지만, 훅 진입점은 읽지 못한 입력만 기록해서(`src/hook_entry.rs`) 그런 기록이 없어요. 두 줄을 "거절이 아무것도 쓰지 않는다"로 바꿨고(D-6), 기능 범위는 그대로예요.
 
 | 명령 모양 | 레인 세션에서 지금 → 이 SPEC |
 | --- | --- |
@@ -46,7 +47,7 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 �
 - REQ-2: IF a Bash command of such a session runs `kill` and one of its operands is a command substitution, a backtick substitution or a process substitution that runs `pgrep`, `pidof`, `ps`, `lsof` or `fuser` as the command word of any of its commands, THEN the hook shall deny the call with the class `process-kill`.
 - REQ-3: IF a Bash command of such a session runs `xargs` with `kill` as the command it runs, THEN the hook shall deny the call with the class `process-kill`.
 - REQ-4: When the hook denies under REQ-1, REQ-2 or REQ-3, the hook shall begin the reason with `moai-boundary/process-kill:`, name the cause, name the one allowed way (end only a pid that a command of this session recorded, for example `kill "$(cat <pidfile>)"`) and keep it under 600 bytes, with no byte of the command text in it · failure: none — the reason is fixed text per class.
-- REQ-5: When the hook denies under REQ-1, REQ-2 or REQ-3, the hook shall write the one receipt line it writes for every class, with the reason word `process-kill`, and no byte of the command · failure: none — the same receipt path as the other classes, whose own failure rule stays.
+- REQ-5: When the hook denies under REQ-1, REQ-2 or REQ-3, the hook shall write no file under HOME or in the project, as the denials of its other classes write none · failure: none — the hook writes nothing, so no write can fail.
 - REQ-6: The hook shall judge nothing it does not judge today for a command of a session in the primary checkout, in a folder without a MoAI project and for every command in a linked-worktree session that has none of the forms of REQ-1, REQ-2 and REQ-3, among them `kill` with a literal pid, with a variable or with `$(cat <file>)`.
 - REQ-7: IF the command text cannot be split into commands or a command word is decided by an expansion, THEN the hook shall apply the class `unreadable` as today.
 - REQ-8: The class `process-kill` shall add no command that the hook reads as `unreadable` and does not read as such today.
@@ -57,7 +58,7 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 �
 - AC-2 (REQ-2): in the same setting, each of `kill $(pgrep -f x)`, ``kill `pidof x` ``, `kill -9 $(ps aux | awk '{print $2}')`, `kill $(lsof -t -i :80)`, `kill $(fuser x 2>/dev/null)` and `kill -TERM "$(pgrep x)"` is denied with the class `process-kill` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac2_/)'`
 - AC-3 (REQ-3): `pgrep -f x | xargs kill` and `xargs -n1 kill -9 < pids` are denied with the class `process-kill` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac3_/)'`
 - AC-4 (REQ-6): in the same setting `kill 12345`, `kill -TERM 12345`, `kill "$pid"`, `kill $(cat target/x/pid)`, `kill %1`, `pgrep -f x`, `ps aux`, `wait`, `kill -l` and `echo pkill` get no denial from the entry, and neither do `pkill x` and `kill $(pgrep x)` in a session whose folder is the primary checkout or a plain folder, and in a project without `.moai/project.yaml` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac4_/)'`
-- AC-5 (REQ-5): a denial under each of REQ-1, REQ-2 and REQ-3 adds exactly one receipt line with the reason word `process-kill` and no byte of the command, and the call is still denied when the receipt cannot be written · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac5_/)'`
+- AC-5 (REQ-5): a denial under each of REQ-1, REQ-2 and REQ-3 leaves every file of the temporary HOME, the project and its worktrees as it was (the same paths and sizes before and after), with stderr empty · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac5_/)'`
 - AC-6 (REQ-7): `pkill` spelled by an expansion (`$cmd x`, `"$(echo pkill)" x`) is judged as `unreadable` as before, and no command that was readable before becomes `unreadable` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac6_/)'`
 - AC-7 (REQ-1, REQ-6): the earlier targets of the Bash boundary pass unchanged · verify: `cargo nextest run --test hook_bash_boundary_cli --test hook_conformance_cli --test hook_latency_cli`
 - AC-8 (REQ-1…REQ-7): the SPEC itself passes the spec check · verify: `moai spec check SPEC-20261208-hook-kill-by-name`
@@ -92,7 +93,7 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 �
 
 - Q1: 이 규칙을 어느 세션에 적용할까요(D-1)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '레인만 (Recommended)'. 자기 워크트리에서 일하는 세션만이고 주 체크아웃의 리더는 제외예요.
 - Q2: `xargs kill`을 무엇이 먹이든 거절할까요(D-2)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '모두 거절 (Recommended)'. 입력과 상관없이 거절하고 `kill "$(cat <pidfile>)"`를 안내해요.
-- Q3: 이 SPEC의 승인은? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) 승인('승인 (Recommended)').
+- Q3: 리비전 2(REQ-5와 AC-5를 기록 한 줄에서 아무것도 쓰지 않는다로 바꾼 것)를 승인하나요? → A: 아직 묻지 않았어요. 사용자 선택 뒤에 기록해요(리비전 1의 승인은 이 변경에 이어지지 않아요).
 
 ## Decisions
 
@@ -100,6 +101,7 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 �
 | --- | --- | --- | --- |
 | D-1 | The rule applies to a session whose checkout is a linked worktree of a MoAI project (a lane), as the folder rule of the same module does, and not to the primary checkout. | The lane rule forbids a process kill; the leader's session in the primary checkout may need `pkill` for the user's own stuck processes. Proposal of the implementing lane, subject to approval. | Judge every session of a MoAI project. |
 | D-2 | `xargs kill` is denied whatever feeds it. | The module sees only that the command is piped, not which command feeds it; a closed form (`kill "$(cat <pidfile>)"`) exists for the legitimate case. | Deny only a pipeline whose first command is a finding command. |
-| D-3 | A new class word `process-kill`, not an existing one. | The reason must tell the lane what to do instead, and the receipt must show the class; the delete and git classes name other causes. | Reuse `unreadable` with a new reason. |
+| D-3 | A new class word `process-kill`, not an existing one. | The reason must tell the lane what to do instead and name the class; the delete and git classes name other causes. | Reuse `unreadable` with a new reason. |
 | D-4 | `kill` with a literal pid, a variable or `$(cat <file>)` passes. | They are how a command ends a pid it recorded; the module cannot tell a recorded pid from another one, so it judges only the by-name forms. | Deny every `kill` whose operand is not a literal pid. |
 | D-5 | The finding commands that make a `kill` operand a by-name form are the closed list `pgrep`, `pidof`, `ps`, `lsof`, `fuser`. | The forms the lane and the later line named, plus the two that give the same list. | Extend the list by a SPEC revision. |
+| D-6 | A denial of the new class writes nothing (REQ-5), like the denials of the other classes. | `src/hook_entry.rs` records only an input it cannot read (module text, lines 10 to 16); the entry's `decide` returns a handler's denial without a receipt, so revision 1 assumed a record that does not exist. | Add a receipt line for every class by its own SPEC. |
