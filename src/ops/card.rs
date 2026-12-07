@@ -231,7 +231,11 @@ enum Action {
         differs_from: Vec<String>,
         /// Why the card is different from the ones in `--differs-from`: one line, at most 300
         /// characters; kept on the `card.add` event.
-        #[arg(long = "differs-because", value_name = "TEXT", requires = "differs_from")]
+        #[arg(
+            long = "differs-because",
+            value_name = "TEXT",
+            requires = "differs_from"
+        )]
         differs_because: Option<String>,
         /// Who adds the card (default `user`).
         #[arg(long)]
