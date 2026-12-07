@@ -1499,7 +1499,7 @@ mod sys {
                 0,
             )
         };
-        (rc == 0 && len == std::mem::size_of::<u64>()).then(|| bytes / 1_000_000_000)
+        (rc == 0 && len == std::mem::size_of::<u64>()).then_some(bytes / 1_000_000_000)
     }
 
     #[cfg(not(target_os = "macos"))]
