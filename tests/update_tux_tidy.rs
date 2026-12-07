@@ -1117,6 +1117,45 @@ fn a_plan_whose_scan_hits_its_limit_is_marked_partial() {
         "the reports candidate stays listed beside the limit: {plan}"
     );
     assert_eq!(plan["partial"], json!(true), "{plan}");
+    // SPEC-20261207-update-tidy-stable REQ-3, REQ-6: no digest, and `tidy-apply` refuses the
+    // partial walk before anything moves, whatever digest it is given.
+    assert!(plan["digest"].is_null(), "{plan}");
+    let picks = ["reports/p/day-0001.md".to_string()];
+    for confirm in [moai_cli::digest(b""), "sha256:anything".to_string()] {
+        let request = moai_cli::tidy::apply::Request {
+            picks: &picks,
+            confirm: &confirm,
+            permission: "tidy-stable test pick",
+        };
+        let refused = moai_cli::tidy::apply::apply(home, &opts, &request).unwrap_err();
+        assert!(refused.contains("partial"), "{refused}");
+        assert!(refused.contains("nothing applied"), "{refused}");
+    }
+    assert!(moai.join("reports/p/day-0001.md").exists());
+}
+
+// SPEC-20261207-update-tidy-stable AC-5 (REQ-5): a partial plan has no digest and no confirm
+// command, so the candidates it did reach are listed with the reason instead of a pick command.
+#[test]
+fn screen_preview_a_partial_plan_says_why_it_has_no_confirm_command() {
+    let up = ready();
+    let mut p = preview(&up);
+    p["tidy"]["partial"] = json!(true);
+    p["tidy"]["digest"] = json!(null);
+    p["tidy"].as_object_mut().unwrap().remove("confirm_with");
+    for lang in LANGS {
+        let reason = if lang == Lang::Ko {
+            "확인할 수 없어요"
+        } else {
+            "cannot be confirmed"
+        };
+        let out = drawn(&up, &p, lang);
+        assert!(out.contains(reason), "{lang:?}: no reason line:\n{out}");
+        assert!(
+            !out.contains("--confirm-tidy"),
+            "{lang:?}: a pick command for a partial plan:\n{out}"
+        );
+    }
 }
 
 // SPEC-20261204-update-progress-tidy AC-2 (REQ-4): the tidy row names a partial scan in both
