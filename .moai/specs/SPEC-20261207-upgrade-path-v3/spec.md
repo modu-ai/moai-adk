@@ -104,3 +104,27 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | 자동 업데이트는 새 바이너리를 자식으로 돌려 패키지 확인이 통과한 뒤에만 링크를 바꾸고, 실패하면 이전 링크를 지킨다. | 카드 기준 1의 문구. 구현 레인의 제안이고 승인 대상이에요. | 링크를 먼저 바꾸던 옛 순서로 돌아가요. |
 | D-3 | 릴리스 workflow는 v3용 아카이브와 `checksums.txt`를 파일로만 만들고, `v…` 태그 릴리스의 게시와 latest 지정은 사람이 사용자 확인을 받아 한다. | 카드 기준 3("만들거나, 만들지 않는 이유를 SPEC이 적어요")과 현재 격리 정책. 게시를 사용자가 고른 것은 아니에요. | workflow에서 그 단계를 지워요. |
 | D-4 | 바이너리가 버전 폴더 밖에 있고 패키지가 없으면 스스로 자리를 잡지 않고 설치 명령을 안내한다. | 카드 기준 2가 "안내"를 허용해요. 스스로 복사하고 다시 실행하는 길(3b)은 더 커서 사용자가 원할 때 따로 해요. | 별도 카드로 자기 복사 후 exec를 더해요. |
+
+## Result
+
+구현 head `7f6540020460b66ebb63aa60b420e8f1c21a18d2`(이 Result 커밋은 그 위에 문서만 더해요). 카드 체크 `check-affected base=19bfeb92d235 head=7f6540020460 targets=300 … diff_check=0 fmt=0 test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0 … result=PASS`(selection=full)가 아래 테스트 전부를 포함해요. 이 PASS 앞에 내 결함으로 멈춘 실행이 둘 있었어요(`test_tables`, `windows_clippy`). 둘 다 고친 뒤의 PASS만 증거예요.
+
+| AC | 결과 | 증거 |
+| --- | --- | --- |
+| AC-1 | met | `self_package_cli embedded_package_digest_equals_source_tree` 통과. 뮤턴트(`build.rs`에서 `agents` 내장 제외)가 이 테스트를 실패시켰어요(exit 100). |
+| AC-2 | met | `a_version_folder_without_package_unpacks_it_on_update` 통과. 뮤턴트(펼치기 호출 제거) exit 100. |
+| AC-3 | met | `a_linked_unpack_target_is_refused` 통과. 뮤턴트(링크 허용) exit 100. |
+| AC-4 | met | `a_binary_outside_the_layout_prints_the_install_command` 통과. 뮤턴트(설치 명령 문구 제거) exit 100. |
+| AC-5 | met | `moai_reexeced_leading_flag_is_accepted` 통과. 뮤턴트(선행 플래그를 남김) exit 100. |
+| AC-6 | met | `auto_update_cli a_newer_release_installs_its_whole_version_before_the_link_switches` 통과: 임시 서버가 실제 `moai`(디버그 빌드 88 MB)를 내려주고, 링크가 바뀐 뒤 설치된 `moai update`가 exit 0으로 끝나요. |
+| AC-7 | met | `a_failed_package_check_leaves_the_previous_link` 통과. 뮤턴트(패키지 확인 분기 제거) exit 100. |
+| AC-8 | met | `--bin moai auto_update::tests::link_readback_mismatch_restores_the_previous_target` 통과(유닉스 전용). 뮤턴트(복원 제거) exit 100. |
+| AC-9 | met | `--test card release_suite::v4_tag_is_found_by_the_v3_model` 통과: workflow 텍스트의 아카이브 이름과 `checksums.txt` 줄 형식을 고정하고, 읽은 v3 소스를 따라 만든 모델이 `v4.…` 태그를 3.1.2보다 새것으로 읽으며 이름 붙은 태그는 못 읽는 것을 확인해요. |
+| AC-10 | met | `release_suite::the_release_workflow_publishes_nothing`과 `release_branch_version::the_workflow_publishes_nothing` 통과. artifact 보관 7일은 `the_jobs_keep_their_settings`가 고정하고 뮤턴트(90일)가 그 테스트를 실패시켰어요(exit 100). |
+
+### not_run (실행하지 않았어요)
+
+- 공식 v3 바이너리로 임시 HOME에서 `moai update`를 돌려 v4를 찾아 설치하는 끝에서 끝까지의 실측(저장소 규칙상 레인이 실행할 수 없어요; 카드 기준 2는 리더 결정으로 철회). v3 쪽은 읽은 소스를 따라 만든 모델로만 확인했고, 그 소스가 배포된 v3.1.2와 같은지는 미확인이에요. 실제 v3 업그레이드는 릴리스 뒤 사람이 확인해요.
+- 실제 GitHub 러너에서 release workflow 실행. 특히 Windows `.zip` 단계(`pwsh`의 `Compress-Archive`, `moai.exe` 이름을 v3 갱신기가 받는지)는 한 번도 돌려 보지 못했어요.
+- Windows와 Linux에서 `update`와 자동 갱신 실행. 이 Mac(Darwin, APFS)에서만 돌렸고 링크 관련 테스트는 유닉스 전용이에요. Windows 컴파일은 `windows_clippy` 단계(exit 0)가 확인했을 뿐 실행은 아니에요.
+- RED를 단독 실행으로 보지 못했어요: 테스트와 코드를 같은 묶음에서 썼고, 위 뮤턴트가 각 가드의 테스트를 실패시키는 것으로 대신 확인했어요(뮤턴트는 head `aa7a9619ae` 시점, 그 뒤 커밋은 스캔 표와 import 한 줄뿐).
