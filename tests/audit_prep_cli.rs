@@ -152,7 +152,9 @@ fn artifacts(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// `(name, kind)` of the artifacts under `folder` that Cargo compiled (not `Fresh`).
+/// `(name, kind)` of the artifacts under `folder` that Cargo compiled (not `Fresh`). Only the
+/// macOS test below reads it, so a Linux build leaves it out instead of failing on dead code.
+#[cfg(target_os = "macos")]
 fn compiled_in(list: &[Value], folder: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = list
         .iter()
