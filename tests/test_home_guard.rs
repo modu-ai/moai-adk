@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const SCRIPT: &str = "tools/test_home_guard.sh";
+const GIT_PATH_SCRIPT: &str = "tools/test_git_path.sh";
 const CONFIG: &str = ".config/nextest.toml";
 
 /// The decoy a test would read when it opens the user's own state.
@@ -624,6 +625,13 @@ fn scratch_crate(wrapper: Wrapper) -> TempDir {
     .unwrap();
     fs::write(p.join("src/lib.rs"), PLANTS).unwrap();
     fs::write(p.join(CONFIG), config_without_overrides(&config_text())).unwrap();
+    // The configuration's git-path setup rule names this script too; every variant
+    // copies it, or the scratch run fails before any test starts (a missing setup script).
+    fs::copy(
+        Path::new(ROOT).join(GIT_PATH_SCRIPT),
+        p.join(GIT_PATH_SCRIPT),
+    )
+    .unwrap();
     match wrapper {
         Wrapper::Repository => {
             fs::copy(script(), p.join(SCRIPT)).unwrap();
@@ -947,8 +955,8 @@ fn an_allowlist_entry_outside_the_wrapper_filter_is_refused() {
 fn the_configuration_enables_the_wrapper_feature_and_pins_a_nextest_version() {
     let cfg = config_text();
     assert!(
-        cfg.contains(r#"experimental = ["wrapper-scripts"]"#),
-        "the wrapper-scripts feature is not enabled"
+        cfg.contains(r#"experimental = ["wrapper-scripts", "setup-scripts"]"#),
+        "the wrapper-scripts and setup-scripts features are not enabled"
     );
     assert!(
         cfg.contains("nextest-version"),
