@@ -178,10 +178,11 @@ pub struct Profile {
     /// unchanged and the managed section renders as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versioning: Option<crate::versioning::VersioningSettings>,
-    /// The git work flow the project follows (card C-70): `m-flow` (MoAI's own, the
-    /// recommended default), `github-flow`, `trunk-based` or `git-flow`, with the integration
-    /// branch when it was named. Absent means the interview recorded no choice; a profile
-    /// written before this key reads unchanged.
+    /// The git work flow the project follows (card C-70):
+    /// `github-flow` (the recommended default), `next-flow` (MoAI's own; old name `m-flow`),
+    /// `trunk-based` or `git-flow`, with the integration branch when it was named. Absent
+    /// means the interview recorded no choice; a profile written before this key reads
+    /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_flow: Option<WorkFlowSettings>,
     /// The pick of running a lane non-stop or one card at a time (SPEC-20261122-nonstop-lane
