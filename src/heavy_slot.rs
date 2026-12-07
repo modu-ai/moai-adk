@@ -2639,7 +2639,7 @@ mod sys {
                 size,
             )
         };
-        (got == size).then(|| info.pbi_ppid as libc::pid_t)
+        (got == size).then_some(info.pbi_ppid as libc::pid_t)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
