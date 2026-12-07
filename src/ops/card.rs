@@ -1810,6 +1810,18 @@ fn criterion_add(
     }))
 }
 
+/// The tests' seam for the check program of `card land-batch` and `card land-queue`: the one place
+/// that reads `MOAI_TEST_LAND_BATCH_CHECK`. The command line has no flag for it and a release
+/// build does not read the variable at all.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn land_check_seam(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let check_cmd: Option<PathBuf> = None;
+    check_cmd
+}
+
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     use moai_cli::card::command as c;
     use moai_cli::card::dispatch as d;
@@ -2566,12 +2578,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             home,
         } => {
             let session = d::session_holder("land", env).ok();
-            // The tests' seam for the check program; the command line has no flag for it and a
-            // release build does not read the variable at all.
-            #[cfg(debug_assertions)]
-            let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
-            #[cfg(not(debug_assertions))]
-            let check_cmd: Option<PathBuf> = None;
+            let check_cmd = land_check_seam(env);
             let mut answer = moai_cli::card::land::batch::land_batch(
                 &project,
                 &resolve_home(home)?,
@@ -2597,12 +2604,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             home,
         } => {
             let session = d::session_holder("land", env).ok();
-            // The tests' seam for the check program of the batches; the same variable as `card
-            // land-batch`, debug builds only.
-            #[cfg(debug_assertions)]
-            let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
-            #[cfg(not(debug_assertions))]
-            let check_cmd: Option<PathBuf> = None;
+            let check_cmd = land_check_seam(env);
             let mut answer = moai_cli::card::land::queue::land_queue(
                 &project,
                 &resolve_home(home)?,
