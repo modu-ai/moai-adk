@@ -3029,7 +3029,8 @@ mod tests {
         let conflicts = ["statusLine".to_string()];
         let stdin: Map<String, Value> =
             serde_json::from_value(json!({"statusLine": {"command": "mine"}})).unwrap();
-        let make = |plan: Value| keep_mine_choice("/p", &conflicts, &plan, stdin.clone());
+        let make =
+            |plan: Value| keep_mine_choice(Path::new("/p"), "/p", &conflicts, &plan, stdin.clone());
         for plan in [
             json!({"action": "conflict", "plan_digest": "sha256:d", "conflicts": ["statusLine"]}),
             json!({"action": "unchanged", "plan_digest": "sha256:d"}),
