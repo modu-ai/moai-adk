@@ -19,7 +19,33 @@ use std::{
 };
 
 const EXE: &str = crate::common::MOAI_BIN;
-const HANG: Duration = Duration::from_secs(120);
+/// The hang guard of every wait. Wide enough for a machine at ten times its quiet load (a spawn
+/// of the wrapper alone takes seconds then), and under the 300 s that the fast group of the
+/// check allows a test (`.config/nextest.toml`), so a stuck wait ends as a failure that names
+/// itself before nextest has to terminate the process.
+const HANG: Duration = Duration::from_secs(240);
+/// How long `Spawned::finish` waits for a pipe to reach its end once the wrapper has ended: a
+/// process that still holds it (a command that leads a group of its own, which the group kill
+/// does not reach) must not hold the test.
+const PIPE_GRACE: Duration = Duration::from_secs(10);
+
+/// Reads `pipe` to its end on a thread of its own; the receiver answers what was read.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    match pipe {
+        Some(mut p) => {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = p.read_to_end(&mut bytes);
+                let _ = tx.send(bytes);
+            });
+        }
+        None => {
+            let _ = tx.send(Vec::new());
+        }
+    }
+    rx
+}
 
 /// A spawned wrapper in a process group of its own. Whatever happens to the test — a failed
 /// assertion, a hang — the whole group (the wrapper and the command it started) is killed on
@@ -66,13 +92,12 @@ impl Spawned {
             std::thread::sleep(Duration::from_millis(20));
         };
         kill_group(self.group);
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        if let Some(mut o) = child.stdout.take() {
-            o.read_to_end(&mut stdout).unwrap();
-        }
-        if let Some(mut e) = child.stderr.take() {
-            e.read_to_end(&mut stderr).unwrap();
-        }
+        // The pipes are read on threads and waited for a bounded time: a command the wrapper
+        // started leads a group of its own, so the kill above may not reach it, and it keeps
+        // the pipe open for as long as it runs.
+        let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+        let stdout = out.recv_timeout(PIPE_GRACE).unwrap_or_default();
+        let stderr = err.recv_timeout(PIPE_GRACE).unwrap_or_default();
         Output {
             status,
             stdout,
@@ -1100,11 +1125,21 @@ fn killing_a_holders_whole_group_frees_the_slot_at_once() {
     wait_for("the holder is listed", || {
         status(d.path())["held"][0]["name"] == "victim"
     });
-    let cmd_pid: i32 = fs::read_to_string(&pidfile)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    // The slot record is written before the command starts, so the pid file may not be there yet
+    // (or may be created and still empty) when the holder is first listed: wait for the number.
+    let mut cmd_pid = 0;
+    wait_for("the command wrote its pid", || {
+        match fs::read_to_string(&pidfile)
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok())
+        {
+            Some(p) => {
+                cmd_pid = p;
+                true
+            }
+            None => false,
+        }
+    });
     kill_group(holder.group);
     kill_group(cmd_pid);
     wait_for("the killed holder's slot is free", || {
@@ -3159,13 +3194,17 @@ fn a_short_run_takes_its_reserved_slot_while_long_runs_hold_the_main_ones() {
     fs::write(&r3, "").unwrap();
     let sh = short.finish();
     assert!(sh.status.success(), "{}", text(&sh));
-    fs::write(&r1, "").unwrap();
-    let a = long.finish();
-    // long-2 was parked in the main queue on purpose and never gets its release file; ending
-    // the run stops the wrapper's process group instead of waiting for a line that never
-    // comes, so the killed wrapper's status carries no success to assert.
+    // long-2 was parked in the main queue on purpose and never gets its release file. It is
+    // ended while `long` still holds the slot, so it has not started its command: the command
+    // leads a group of its own, which the wrapper's group kill does not reach, and a long-2 that
+    // took the slot after `long` ended would leave a loop running that holds its pipes open
+    // (this test once stood for over an hour on a loaded machine for that reason). The killed
+    // wrapper's status carries no success to assert.
     kill_group(long2.group);
     let _ = long2.finish();
+    assert!(!s2.exists(), "long-2 started although the slot was held");
+    fs::write(&r1, "").unwrap();
+    let a = long.finish();
     assert!(a.status.success(), "{}", text(&a));
 }
 #[test]
@@ -3186,7 +3225,11 @@ fn a_slot_record_carries_the_wait_the_kind_and_the_hold_seconds() {
     let held = status(d.path());
     assert_eq!(held["held"][0]["name"], "first", "{held}");
     assert_eq!(held["held"][0]["kind"], "acquired", "{held}");
-    assert_eq!(held["held"][0]["wait_secs"], 0, "{held}");
+    // `wait_secs` counts the whole start of the wrapper, so a machine at ten times its quiet load
+    // can show a second or two without any queueing (a card check failed on 1 here at load 27);
+    // `kind` is what says that nobody waited.
+    let wait = held["held"][0]["wait_secs"].as_u64();
+    assert!(wait.is_some_and(|w| w < 30), "{held}");
     assert!(held["held"][0]["held_secs"].is_u64(), "{held}");
 
     let mut c = acquire(d.path(), "1", "second", &["sh", "-c", &hold(&s2, &r2)]);
@@ -3395,4 +3438,131 @@ fn share_ac9_the_module_doc_and_build_slots_name_the_same_rules() {
             assert!(text.contains(phrase), "{name} lacks {phrase:?}");
         }
     }
+}
+
+/// A 16-core, 128 GB machine with the given 1-minute load, for the C-854 cases below.
+fn sized_machine(load1: &str) -> String {
+    format!("free_gb=1000,swap_pct=0,cpu_cores=16,mem_gb=128,load1={load1}")
+}
+
+/// `heavy-slot-status` on `slots` for the machine `machine` (the debug seam), as its JSON result.
+fn status_on(slots: &Path, machine: &str) -> Value {
+    let out = Command::new(EXE)
+        .env("MOAI_TEST_MACHINE", machine)
+        .args(["heavy-slot-status", "--dir"])
+        .arg(slots)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["result"].clone()
+}
+
+/// C-854 criterion 1 and 3: `{"max":"auto"}` sizes the machine's slots from its cores and
+/// memory (16 cores, 128 GB: 4), switches the load rule on at 150 percent of the cores (24), and
+/// `status` says how.
+#[test]
+fn auto_max_sizes_the_slots_from_the_machine_and_status_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let s = status_on(d.path(), &sized_machine("1.0"));
+    assert_eq!(s["slots_auto"], true, "{s}");
+    assert_eq!(s["machine_max"], 4, "{s}");
+    assert_eq!(s["max_load_pct"], 150, "{s}");
+    assert_eq!(s["load_limit"], 24.0, "{s}");
+    assert_eq!(s["load_1m"], 1.0, "{s}");
+    assert_eq!(s["allowed_now"], 4, "{s}");
+    let reason = s["slots_reason"].as_str().unwrap();
+    for want in ["auto", "16 cores", "128 GB", "= 4"] {
+        assert!(reason.contains(want), "{reason}");
+    }
+}
+
+/// C-854 criterion 3: over the load limit `status` allows no new run (`allowed_now` is the runs
+/// that hold a slot) and gives the reason; the slot count itself does not change.
+#[test]
+fn status_allows_no_new_run_while_the_load_is_over_the_limit() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let s = status_on(d.path(), &sized_machine("40.0"));
+    assert_eq!(s["machine_max"], 4, "{s}");
+    assert_eq!(s["heavy_runs"], 0, "{s}");
+    assert_eq!(s["allowed_now"], 0, "{s}");
+    let why = s["allowed_reason"].as_str().unwrap();
+    assert!(why.contains("40.00") && why.contains("24.00"), "{why}");
+}
+
+/// C-854 criterion 4: without `auto` the count and the rules stay as they were: the default
+/// folder says 3 with the load rule off, whatever the load.
+#[test]
+fn without_auto_status_keeps_the_fixed_count_and_the_load_rule_off() {
+    let d = tempfile::tempdir().unwrap();
+    let s = status_on(d.path(), &sized_machine("500.0"));
+    assert_eq!(s["slots_auto"], false, "{s}");
+    assert_eq!(s["machine_max"], 3, "{s}");
+    assert_eq!(s["max_load_pct"], 0, "{s}");
+    assert_eq!(s["load_limit"], Value::Null, "{s}");
+    assert_eq!(s["allowed_now"], 3, "{s}");
+    fs::write(d.path().join("limits.json"), r#"{"max":2}"#).unwrap();
+    let s = status_on(d.path(), &sized_machine("500.0"));
+    assert_eq!(
+        (s["machine_max"].clone(), s["allowed_now"].clone()),
+        (2.into(), 2.into())
+    );
+    assert!(
+        s["slots_reason"].as_str().unwrap().starts_with("fixed"),
+        "{s}"
+    );
+}
+
+/// C-854 criterion 2: a caller waits for CPU headroom while the load is over the limit (with the
+/// load in the line), takes its slot once the load falls, and says how long it waited.
+#[test]
+fn a_caller_waits_while_the_load_is_over_the_limit_and_runs_once_it_falls() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let machine = m.path().join("machine");
+    fs::write(&machine, sized_machine("40.0")).unwrap();
+    let started = m.path().join("started");
+    let mut c = acquire(
+        d.path(),
+        "1",
+        "loaded",
+        &["sh", "-c", &format!("touch '{}'", started.display())],
+    );
+    c.env("MOAI_TEST_MACHINE", format!("@{}", machine.display()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let run = spawn(c);
+    // The caller could take a slot, so the load holds it: it has not started a second later.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !started.exists(),
+        "the command started under a load over the limit"
+    );
+    fs::write(&machine, sized_machine("2.0")).unwrap();
+    wait_for("the command started once the load fell", || {
+        started.exists()
+    });
+    let out = run.finish();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let all = text(&out);
+    assert!(
+        all.contains("waiting for CPU headroom; load 40.00 is above 24.00 (150% of 16 cores)"),
+        "{all}"
+    );
+    assert!(all.contains("for CPU headroom"), "{all}");
+}
+
+/// C-854 criterion 4: a numeric `max` runs at once however high the load, as before.
+#[test]
+fn a_numeric_max_is_not_held_back_by_the_load() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":2}"#).unwrap();
+    let mut c = acquire(d.path(), "1", "calm", &["true"]);
+    c.env("MOAI_TEST_MACHINE", sized_machine("500.0"));
+    let out = run(c);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(!text(&out).contains("CPU headroom"), "{}", text(&out));
 }

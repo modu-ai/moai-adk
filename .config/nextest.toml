@@ -109,6 +109,12 @@ default-filter = '''
   | (binary_id(=moai::worktree_gc_install_dir) & (test(=an_installed_worktree_is_a_preview_fact_and_is_never_removed)))
     )
 '''
+# A test that hangs ends as a failure instead of holding the whole check: none of these takes
+# 20 s in a quiet run (that is what puts a test in the slow list), so 300 s (period 60 s,
+# terminate-after 5) leaves room for a loaded machine and still stops a hang in minutes, not
+# hours (SPEC-less card C-854, criterion 6; a `heavy_slot_cli` hang held a landing check for over
+# an hour on 2026-12-07). tests/check_affected_test_phases.rs pins the numbers.
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.slow]
 default-filter = '''

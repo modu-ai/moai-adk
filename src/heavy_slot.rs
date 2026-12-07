@@ -127,6 +127,23 @@
 //! `status` reports `cpu_free_pct` (`null` when the machine gives no reading), `cpu_cores`,
 //! `min_cpu_free_pct` and `heavy_runs` (every held slot, one held by a dead pid included).
 //!
+//! The automatic slot count and the load rule (card C-854): `"max": "auto"` in `limits.json`
+//! gives the machine `min(cores / 4, memory GB / 8)` slots, at least 1 and at most 8
+//! ([`auto_slots`]; a machine that does not tell its memory is judged on its cores), so the
+//! number follows the machine and not a hand-written count. The key `max_load_pct` (0 to 1000,
+//! 0 is off) holds back a caller that could take a slot while the 1-minute load average is over
+//! `cores * max_load_pct / 100`: the caller keeps its place and waits with the CPU rule's line
+//! (`waiting for CPU headroom; load <n> is above <limit> (<pct>% of <cores> cores)`), cap and
+//! `waited <n>s for CPU headroom` accounting, and runs already holding a slot are never touched.
+//! With `"max": "auto"` the threshold is 150 unless the file names one; with a number or without
+//! `max` the rule is off unless the file names `max_load_pct`, and the count stays `max` or 3. A
+//! caller's `--max` still only narrows. An earlier build refuses a file with `"auto"` or
+//! `max_load_pct` (exit 125), so write them once every build that reads the folder knows them.
+//! `status` adds `slots_auto`, `slots_reason` (how the count came about), `max_load_pct`,
+//! `load_1m`, `load_limit` (`null` when the rule is off or the machine gives no load),
+//! `allowed_now` (the slot count, or the number of runs holding a slot while the load is over the
+//! limit, when nobody new starts) and `allowed_reason`.
+//!
 //! The project key (SPEC-20261206-slot-share REQ-7, REQ-8, D-8): a holder that runs inside a git
 //! repository records `project` in its slot record and in the content of its waiting file
 //! (`{"project":"<key>","landing":<bool>}`), where the key is the main checkout's folder name and
@@ -188,6 +205,10 @@ pub struct Limits {
     /// Lowest CPU free percentage at which a caller takes a slot at once; below it the caller
     /// waits (at most [`CPU_WAIT_CAP`]). 0 switches the rule off.
     pub min_cpu_free_pct: u64,
+    /// The 1-minute load average, in percent of the logical CPUs, above which a caller that could
+    /// take a slot waits (card C-854; the wait is the CPU rule's, capped by [`CPU_WAIT_CAP`]). 0
+    /// switches the rule off.
+    pub max_load_pct: u64,
     /// The machine-wide slot count: `max` of `limits.json`, or the default. It is the width of
     /// the slot folder, apart from the `max` a caller names (the range that caller may use).
     /// From 2 up, the top slot is kept for the landing ([`offered_range`]); 0 keeps nothing
@@ -202,6 +223,7 @@ pub const DEFAULT_LIMITS: Limits = Limits {
     max_swap_pct: 80,
     min_mem_free_pct: 10,
     min_cpu_free_pct: 0,
+    max_load_pct: 0,
     machine_max: DEFAULT_MAX,
 };
 
@@ -214,6 +236,67 @@ pub const CRITICAL_PRESSURE_LEVEL: u64 = 4;
 
 /// The slot count when neither the limits file nor the caller names one (#2930 R-2).
 pub const DEFAULT_MAX: usize = 3;
+
+/// `"max": "auto"` (card C-854): one slot for every this many logical CPUs ...
+pub const AUTO_CORES_PER_RUN: u64 = 4;
+/// ... and one for every this many GB of memory, whichever gives fewer, ...
+pub const AUTO_GB_PER_RUN: u64 = 8;
+/// ... and never more than this many slots.
+pub const AUTO_MAX_SLOTS: usize = 8;
+/// The load threshold of an `auto` machine, in percent of the logical CPUs, when `limits.json`
+/// has no `max_load_pct`: above it (the 1-minute load average over `cores * pct / 100`) a caller
+/// that could take a slot waits. A numeric `max` keeps the rule off unless the file names it.
+pub const AUTO_LOAD_PCT: u64 = 150;
+/// The largest `max_load_pct` a limits file may name (ten times the CPUs); 0 is off.
+pub const MAX_LOAD_PCT_LIMIT: u64 = 1000;
+
+/// The slot count `"max": "auto"` gives a machine of `cores` logical CPUs and `mem_gb` GB of
+/// memory: `min(cores / 4, mem_gb / 8)` kept between 1 and [`AUTO_MAX_SLOTS`]. A machine that
+/// does not tell its memory is judged on its CPUs alone.
+pub fn auto_slots(cores: u64, mem_gb: Option<u64>) -> usize {
+    let by_cpu = cores / AUTO_CORES_PER_RUN;
+    let by_mem = mem_gb.map_or(u64::MAX, |g| g / AUTO_GB_PER_RUN);
+    usize::try_from(by_cpu.min(by_mem))
+        .unwrap_or(AUTO_MAX_SLOTS)
+        .clamp(1, AUTO_MAX_SLOTS)
+}
+
+/// The machine's logical CPUs and memory in whole GB, as the `auto` slot count reads them: the
+/// numbers a debug build is injected with (`cpu_cores`, `mem_gb` of [`injected_machine`]),
+/// otherwise the system's.
+fn machine_size() -> (u64, Option<u64>) {
+    let injected = injected_machine();
+    let cores = injected
+        .as_ref()
+        .and_then(|m| m.cpu_cores)
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()) as u64);
+    let mem_gb = match &injected {
+        Some(m) => m.mem_gb,
+        None => sys::total_memory_gb(),
+    };
+    (cores, mem_gb)
+}
+
+/// The 1-minute load average: the injected one in a debug build that has a machine (`load1`,
+/// none without the key), otherwise the system's.
+#[cfg(unix)]
+fn load_1m() -> Option<f64> {
+    match injected_machine() {
+        Some(m) => m.load1,
+        None => sys::load().map(|l| l[0]),
+    }
+}
+
+/// The load a machine of `cores` CPUs may carry at `pct` percent; `None` when the rule is off.
+pub fn load_limit(cores: u64, pct: u64) -> Option<f64> {
+    (pct > 0).then(|| cores as f64 * pct as f64 / 100.0)
+}
+
+/// Whether the 1-minute load average `load1` is over `limit` (a reading and a limit both
+/// present); no reading never holds a caller back.
+pub fn load_is_over(load1: Option<f64>, limit: Option<f64>) -> bool {
+    matches!((load1, limit), (Some(l), Some(m)) if l > m)
+}
 
 /// The machine's limits, beside the slots: `<slot folder>/limits.json` (#2930 R-2, D-a).
 pub const LIMITS_FILE: &str = "limits.json";
@@ -414,6 +497,32 @@ pub struct LimitsFile {
     pub max_swap_pct: Option<u64>,
     pub min_mem_free_pct: Option<u64>,
     pub min_cpu_free_pct: Option<u64>,
+    /// 0 to [`MAX_LOAD_PCT_LIMIT`]; 0 switches the load rule off (card C-854).
+    pub max_load_pct: Option<u64>,
+    /// `"max": "auto"` was written: the slot count comes from the machine ([`auto_slots`]).
+    /// Never read from the file under this name: [`read_limits_in`] sets it.
+    #[serde(skip)]
+    pub auto: bool,
+}
+
+impl LimitsFile {
+    /// The machine's slot count this file gives: the machine-sized count for `"max": "auto"`,
+    /// else `max`, else [`DEFAULT_MAX`].
+    pub fn slots(&self) -> usize {
+        if self.auto {
+            let (cores, mem_gb) = machine_size();
+            auto_slots(cores, mem_gb)
+        } else {
+            self.max.unwrap_or(DEFAULT_MAX)
+        }
+    }
+
+    /// The load threshold in percent of the CPUs: the file's, else [`AUTO_LOAD_PCT`] for an
+    /// `auto` machine, else 0 (off).
+    pub fn load_pct(&self) -> u64 {
+        self.max_load_pct
+            .unwrap_or(if self.auto { AUTO_LOAD_PCT } else { 0 })
+    }
 }
 
 /// The limits file in `folder`: `None` when there is none. A path that is not a plain file
@@ -465,10 +574,29 @@ fn read_limits_in(folder: &Path) -> Result<Option<LimitsFile>> {
         ));
     }
     // An object only: serde would also read a struct from a JSON array.
-    let value: Value =
+    let mut value: Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     if !value.is_object() {
         return Err(format!("{}: not a JSON object", path.display()));
+    }
+    // `"max": "auto"` (card C-854): taken out of the value before serde reads `max` as a number,
+    // and remembered. Any other text stays and is refused by serde as before.
+    let auto = value
+        .get("max")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s == "auto");
+    if auto {
+        if let Some(o) = value.as_object_mut() {
+            o.remove("max");
+        }
+    }
+    if let Some(v) = value.get("max_load_pct").filter(|v| !v.is_null()) {
+        if v.as_u64().is_none_or(|p| p > MAX_LOAD_PCT_LIMIT) {
+            return Err(format!(
+                "{}: max_load_pct must be a whole number from 0 to {MAX_LOAD_PCT_LIMIT} (0 switches the rule off), not {v}",
+                path.display()
+            ));
+        }
     }
     // Read from the value before serde sees it, so the refusal names the key: a negative
     // number, a text or a fraction would otherwise only say "expected u64".
@@ -481,8 +609,9 @@ fn read_limits_in(folder: &Path) -> Result<Option<LimitsFile>> {
             ));
         }
     }
-    let file: LimitsFile =
+    let mut file: LimitsFile =
         serde_json::from_value(value).map_err(|e| format!("{}: {e}", path.display()))?;
+    file.auto = auto;
     if file.max == Some(0) {
         return Err(format!("{}: max must be at least 1", path.display()));
     }
@@ -499,7 +628,7 @@ pub fn effective(
     caller_swap: Option<u64>,
     caller_mem_free: Option<u64>,
 ) -> (usize, Limits, Vec<String>) {
-    let base_max = file.and_then(|f| f.max).unwrap_or(DEFAULT_MAX);
+    let base_max = file.map_or(DEFAULT_MAX, LimitsFile::slots);
     let base_free = file
         .and_then(|f| f.min_free_gb)
         .unwrap_or(DEFAULT_LIMITS.min_free_gb);
@@ -513,6 +642,8 @@ pub fn effective(
     let min_cpu_free_pct = file
         .and_then(|f| f.min_cpu_free_pct)
         .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
+    // The load rule, likewise the file's alone: its own value, else on for an `auto` machine.
+    let max_load_pct = file.map_or(DEFAULT_LIMITS.max_load_pct, LimitsFile::load_pct);
     let source = if file.is_some() {
         LIMITS_FILE
     } else {
@@ -567,6 +698,7 @@ pub fn effective(
             max_swap_pct,
             min_mem_free_pct,
             min_cpu_free_pct,
+            max_load_pct,
             // The machine's own count, whatever range the caller narrowed itself to.
             machine_max: base_max,
         },
@@ -617,6 +749,11 @@ struct Machine {
     /// The injected CPU count (`cpu_cores`).
     #[cfg_attr(not(unix), allow(dead_code))]
     cpu_cores: Option<u64>,
+    /// The injected memory in whole GB (`mem_gb`), for the `auto` slot count.
+    mem_gb: Option<u64>,
+    /// The injected 1-minute load average (`load1`); a machine injected without it gives none.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    load1: Option<f64>,
 }
 
 /// The machine a debug build is told to have: `MOAI_TEST_MACHINE`, or `None` when it is unset
@@ -637,6 +774,8 @@ fn injected_machine() -> Option<Machine> {
             memory: None,
             cpu_free_pct: None,
             cpu_cores: None,
+            mem_gb: None,
+            load1: None,
         };
         for part in s.trim().split(',') {
             match part.split_once('=') {
@@ -650,6 +789,8 @@ fn injected_machine() -> Option<Machine> {
                 }
                 Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
                 Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
+                Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
+                Some(("load1", v)) => m.load1 = v.parse().ok(),
                 _ => {}
             }
         }
@@ -670,6 +811,8 @@ fn measured(folder: &Path) -> Machine {
         memory: sys::memory(),
         cpu_free_pct: None,
         cpu_cores: None,
+        mem_gb: None,
+        load1: None,
     }
 }
 
@@ -1174,14 +1317,17 @@ mod sys {
     pub fn memory() -> Option<super::Memory> {
         None
     }
+    pub fn total_memory_gb() -> Option<u64> {
+        None
+    }
 }
 
 #[cfg(unix)]
 mod sys {
     use super::{
-        cpu_cores, cpu_wait_decision, logical_cpus, low_space_line, machine_line, measured,
-        over_limits, CpuGauge, CpuStep, Limits, Path, PathBuf, Result, Value, BUSY, CPU_WAIT_CAP,
-        DEFAULT_LIMITS, REFUSED, USAGE,
+        cpu_cores, cpu_wait_decision, load_1m, load_is_over, load_limit, logical_cpus,
+        low_space_line, machine_line, measured, over_limits, CpuGauge, CpuStep, Limits, Path,
+        PathBuf, Result, Value, BUSY, CPU_WAIT_CAP, DEFAULT_LIMITS, REFUSED, USAGE,
     };
     use serde_json::json;
     use std::collections::HashMap;
@@ -1334,6 +1480,36 @@ mod sys {
     #[cfg(not(target_os = "macos"))]
     pub fn memory() -> Option<super::Memory> {
         None
+    }
+
+    /// The installed memory in whole GB (10^9 bytes, rounded down), for the `auto` slot count
+    /// (card C-854): macOS `hw.memsize`, Linux `MemTotal` of `/proc/meminfo`; `None` when the
+    /// system does not give it.
+    #[cfg(target_os = "macos")]
+    pub fn total_memory_gb() -> Option<u64> {
+        let mut bytes: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: sysctlbyname writes at most `len` bytes into the u64 it is given.
+        let rc = unsafe {
+            libc::sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&mut bytes as *mut u64).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (rc == 0 && len == std::mem::size_of::<u64>()).then_some(bytes / 1_000_000_000)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn total_memory_gb() -> Option<u64> {
+        let text = fs::read_to_string("/proc/meminfo").ok()?;
+        let kb: u64 = text
+            .lines()
+            .find_map(|l| l.strip_prefix("MemTotal:"))
+            .and_then(|r| r.trim().trim_end_matches("kB").trim().parse().ok())?;
+        Some(kb.saturating_mul(1024) / 1_000_000_000)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -2424,6 +2600,8 @@ mod sys {
         let began = Instant::now();
         // The first CPU reading of the CPU rule; a limit of 0 switches the rule off and takes none.
         let mut gauge = (limits.min_cpu_free_pct > 0).then(CpuGauge::new);
+        // The load rule's threshold, once per run (card C-854); `None` when the rule is off.
+        let load_cap = load_limit(cpu_cores(), limits.max_load_pct);
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
         if let Some(why) = over_limits(&cwd, limits) {
             return Err(busy(name, &why, &cwd));
@@ -2546,9 +2724,28 @@ mod sys {
                     // The rule only holds back a caller that could take a slot now: time spent
                     // behind other callers is the queue's wait, not the CPU's.
                     let low = cpu_free.filter(|&f| !mine.is_empty() && f < limits.min_cpu_free_pct);
+                    // The load rule (card C-854) is one more reason to wait for CPU headroom, with
+                    // the same line family, cap and accounting: the 1-minute load average over
+                    // the threshold holds back a caller that could take a slot now.
+                    let load_now = load_cap.and_then(|_| load_1m());
+                    let load_high = !mine.is_empty() && load_is_over(load_now, load_cap);
+                    let reason = match (low, load_now) {
+                        (Some(f), _) => Some(format!(
+                            "cpu free {f}% is below {}% ({} cores)",
+                            limits.min_cpu_free_pct,
+                            cpu_cores()
+                        )),
+                        (None, Some(l)) if load_high => Some(format!(
+                            "load {l:.2} is above {:.2} ({}% of {} cores)",
+                            load_cap.unwrap_or(0.0),
+                            limits.max_load_pct,
+                            cpu_cores()
+                        )),
+                        _ => None,
+                    };
                     let now = Instant::now();
-                    match low {
-                        Some(f) => {
+                    match reason {
+                        Some(text) => {
                             let since = *low_since.get_or_insert(now);
                             match cpu_wait_decision(true, cpu_waited + now.duration_since(since)) {
                                 CpuStep::Wait => {
@@ -2558,9 +2755,7 @@ mod sys {
                                     {
                                         let _ = writeln!(
                                             progress,
-                                            "heavy-slot: waiting for CPU headroom; cpu free {f}% is below {}% ({} cores)",
-                                            limits.min_cpu_free_pct,
-                                            cpu_cores()
+                                            "heavy-slot: waiting for CPU headroom; {text}"
                                         );
                                         cpu_said = Some(now);
                                     }
@@ -3001,13 +3196,77 @@ mod sys {
         // (`reserved_slot`, `null` below two slots) and the most one project may run
         // (`project_cap`), SPEC-20261206-slot-share REQ-13; all three are `null` when the limits
         // file cannot be used, like the cap.
-        let (build_jobs_cap, min_cpu_free_pct, machine_max, reserved_slot, project_cap) =
-            match super::read_limits_file(folder) {
+        let limits_read = super::read_limits_file(folder);
+        // The automatic slot count and the load rule (card C-854): whether `"max": "auto"` is on
+        // and why the count is what it is, the threshold in percent, the 1-minute load average,
+        // the load limit, and the number of runs allowed now (`machine_max`, or the runs that
+        // hold a slot while the load is over the limit: nobody new starts until it falls).
+        // All `null` (`slots_auto` false) when the limits file cannot be used.
+        let load1 = load_1m();
+        let (slots_auto, slots_reason, max_load_pct, load_limit_now, allowed_now, allowed_reason) =
+            match &limits_read {
                 Ok(file) => {
-                    let slots = file
+                    let auto = file.as_ref().is_some_and(|f| f.auto);
+                    let slots = file.as_ref().map_or(super::DEFAULT_MAX, |f| f.slots());
+                    let pct = file
                         .as_ref()
-                        .and_then(|f| f.max)
-                        .unwrap_or(super::DEFAULT_MAX);
+                        .map_or(DEFAULT_LIMITS.max_load_pct, |f| f.load_pct());
+                    let reason = if auto {
+                        let (c, m) = super::machine_size();
+                        match m {
+                            Some(g) => format!(
+                                "auto: min({c} cores / {}, {g} GB / {}) = {slots} (1 to {})",
+                                super::AUTO_CORES_PER_RUN,
+                                super::AUTO_GB_PER_RUN,
+                                super::AUTO_MAX_SLOTS
+                            ),
+                            None => format!(
+                                "auto: {c} cores / {} = {slots}; memory unknown (1 to {})",
+                                super::AUTO_CORES_PER_RUN,
+                                super::AUTO_MAX_SLOTS
+                            ),
+                        }
+                    } else if file.as_ref().is_some_and(|f| f.max.is_some()) {
+                        format!("fixed: max {slots} in limits.json")
+                    } else {
+                        format!("default: {slots}")
+                    };
+                    let limit = load_limit(cores, pct);
+                    let over = load_is_over(load1, limit);
+                    let (allowed, why) = if over {
+                        (
+                            held.len(),
+                            format!(
+                                "load {:.2} is above {:.2} ({pct}% of {cores} cores): no new run starts until it falls",
+                                load1.unwrap_or(0.0),
+                                limit.unwrap_or(0.0)
+                            ),
+                        )
+                    } else {
+                        (slots, "the slot count".to_string())
+                    };
+                    (
+                        json!(auto),
+                        json!(reason),
+                        json!(pct),
+                        json!(limit),
+                        json!(allowed),
+                        json!(why),
+                    )
+                }
+                Err(_) => (
+                    json!(false),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                ),
+            };
+        let (build_jobs_cap, min_cpu_free_pct, machine_max, reserved_slot, project_cap) =
+            match limits_read {
+                Ok(file) => {
+                    let slots = file.as_ref().map_or(super::DEFAULT_MAX, |f| f.slots());
                     let min_cpu = file
                         .and_then(|f| f.min_cpu_free_pct)
                         .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
@@ -3046,6 +3305,13 @@ mod sys {
             "cpu_free_pct": cpu_free,
             "cpu_cores": cores,
             "min_cpu_free_pct": min_cpu_free_pct,
+            "slots_auto": slots_auto,
+            "slots_reason": slots_reason,
+            "max_load_pct": max_load_pct,
+            "load_1m": load1,
+            "load_limit": load_limit_now,
+            "allowed_now": allowed_now,
+            "allowed_reason": allowed_reason,
             "machine_max": machine_max,
             "reserved_slot": reserved_slot,
             "project_cap": project_cap,
@@ -3958,6 +4224,7 @@ mod limits_tests {
             max_swap_pct: swap,
             min_mem_free_pct: None,
             min_cpu_free_pct: None,
+            ..LimitsFile::default()
         }
     }
 
@@ -5147,5 +5414,130 @@ mod share_tests {
                 blocked: false
             }
         );
+    }
+}
+
+/// Card C-854 criteria 1 to 4: the `auto` slot count from the machine's size, the load rule's
+/// threshold and the limits file keys that switch them on.
+#[cfg(test)]
+mod auto_tests {
+    use super::{
+        auto_slots, effective, load_is_over, load_limit, read_limits_file, LimitsFile,
+        AUTO_LOAD_PCT, AUTO_MAX_SLOTS, DEFAULT_MAX,
+    };
+
+    fn read(text: &str) -> Result<Option<LimitsFile>, String> {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(super::LIMITS_FILE), text).unwrap();
+        read_limits_file(d.path())
+    }
+
+    #[test]
+    fn auto_slots_is_the_smaller_of_cores_and_memory_kept_between_one_and_eight() {
+        // (cores, memory GB, slots)
+        for (cores, mem, want) in [
+            (16, Some(128), 4),
+            (8, Some(64), 2),
+            (4, Some(128), 1),
+            (2, Some(128), 1),
+            (0, Some(0), 1),
+            (64, Some(512), AUTO_MAX_SLOTS),
+            (32, Some(16), 2),
+            (16, None, 4),
+            (0, None, 1),
+            (u64::MAX, None, AUTO_MAX_SLOTS),
+        ] {
+            assert_eq!(auto_slots(cores, mem), want, "{cores} cores, {mem:?} GB");
+        }
+    }
+
+    #[test]
+    fn the_load_limit_is_the_percent_of_the_cores_and_zero_is_off() {
+        assert_eq!(load_limit(16, 150), Some(24.0));
+        assert_eq!(load_limit(16, 0), None);
+        assert!(load_is_over(Some(24.5), Some(24.0)));
+        assert!(!load_is_over(Some(24.0), Some(24.0)));
+        assert!(!load_is_over(None, Some(24.0)));
+        assert!(!load_is_over(Some(99.0), None));
+    }
+
+    #[test]
+    fn max_auto_is_read_as_the_machine_sized_count_and_turns_the_load_rule_on() {
+        let f = read(r#"{"max":"auto"}"#).unwrap().unwrap();
+        assert!(f.auto);
+        assert_eq!(f.max, None);
+        assert_eq!(f.load_pct(), AUTO_LOAD_PCT);
+        let (max, limits, notes) = effective(Some(&f), None, None, None, None);
+        assert!((1..=AUTO_MAX_SLOTS).contains(&max), "{max}");
+        assert_eq!(limits.machine_max, max);
+        assert_eq!(limits.max_load_pct, AUTO_LOAD_PCT);
+        assert!(notes.is_empty(), "{notes:?}");
+        // The file's own value wins over the auto default, and 0 switches the rule off.
+        let pct = |text: &str| {
+            let f = read(text).unwrap().unwrap();
+            effective(Some(&f), None, None, None, None).1.max_load_pct
+        };
+        assert_eq!(pct(r#"{"max":"auto","max_load_pct":200}"#), 200);
+        assert_eq!(pct(r#"{"max":"auto","max_load_pct":0}"#), 0);
+    }
+
+    #[test]
+    fn a_number_or_no_file_keeps_todays_count_and_the_load_rule_off() {
+        let f = read(r#"{"max":2}"#).unwrap().unwrap();
+        assert!(!f.auto);
+        let (max, limits, _) = effective(Some(&f), None, None, None, None);
+        assert_eq!((max, limits.max_load_pct), (2, 0));
+        let (max, limits, _) = effective(None, None, None, None, None);
+        assert_eq!((max, limits.max_load_pct), (DEFAULT_MAX, 0));
+        // Without a `max` key the default stays, with the rule off.
+        let f = read(r#"{"min_free_gb":60}"#).unwrap().unwrap();
+        let (max, limits, _) = effective(Some(&f), None, None, None, None);
+        assert_eq!((max, limits.max_load_pct), (DEFAULT_MAX, 0));
+        // An explicit threshold turns the rule on for a numeric `max` too.
+        let f = read(r#"{"max":3,"max_load_pct":120}"#).unwrap().unwrap();
+        assert_eq!(
+            effective(Some(&f), None, None, None, None).1.max_load_pct,
+            120
+        );
+    }
+
+    #[test]
+    fn a_flag_still_only_narrows_an_auto_count() {
+        let f = read(r#"{"max":"auto"}"#).unwrap().unwrap();
+        let (machine, _, _) = effective(Some(&f), None, None, None, None);
+        let (max, _, notes) = effective(Some(&f), Some(machine + 1), None, None, None);
+        assert_eq!(max, machine);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let (max, _, notes) = effective(Some(&f), Some(1), None, None, None);
+        assert_eq!(max, 1);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn a_bad_max_text_or_load_value_is_refused_naming_the_key() {
+        for text in [
+            r#"{"max":"fast"}"#,
+            r#"{"max":"AUTO"}"#,
+            r#"{"max":"auto "}"#,
+        ] {
+            let e = read(text).unwrap_err();
+            assert!(e.contains("limits.json"), "{text}: {e}");
+        }
+        for text in [
+            r#"{"max_load_pct":1001}"#,
+            r#"{"max_load_pct":-1}"#,
+            r#"{"max_load_pct":"high"}"#,
+            r#"{"max_load_pct":1.5}"#,
+        ] {
+            let e = read(text).unwrap_err();
+            assert!(e.contains("max_load_pct"), "{text}: {e}");
+        }
+        // The `auto` flag is not a key of the file.
+        assert!(read(r#"{"auto":true}"#).is_err());
+        // `max_load_pct` null is not set; 1000 is the largest.
+        assert!(read(r#"{"max_load_pct":null}"#).is_ok());
+        assert!(read(r#"{"max_load_pct":1000}"#).is_ok());
+        // `max` 0 is still refused.
+        assert!(read(r#"{"max":0}"#).is_err());
     }
 }
