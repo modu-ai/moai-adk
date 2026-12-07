@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261207-worktree-include-copy
 title: "moai 가 만드는 레인 워크트리에 .worktreeinclude 가 고른 로컬 파일이 복사되고, .gitignore 의 낡은 줄이 정리돼요"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-07
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "사용자가 리더 세션의 질문 도구에서 직접 고른 답(카드 노트 13441, 결정 로그 ㊸; 충돌 선택은 ㊶): 개정 3 승인, 옛 SPEC-20261203-project-hooks-default 의 REQ-10 때문에 `!/.claude/settings.json` 줄을 남기고 나머지만 정리; 리더가 head a48b8e1e67 에서 moai spec show 로 approval_digest 를 읽었고 저도 같은 값을 다시 읽었어요"
+  digest: "sha256:6e4f9ae495926bc6e9827a110b585eabd8a5f7f2ca09f83aa07526cc548891c9"
 ---
 
 # moai 가 만드는 레인 워크트리에 .worktreeinclude 가 고른 로컬 파일이 복사되고, .gitignore 의 낡은 줄이 정리돼요
