@@ -89,7 +89,7 @@ No pull request is opened in this path, per card or per lane.
 
 Only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip. This is the only release branch form. `{head}` is the generation number `4`, `{yearweek}` is the ISO week-year and week as four digits, and `n` counts the releases of that week from 0.
 
-That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes and uploads nothing. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
+That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it only keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
 
 One release pull request goes to `v4`. It starts only two checks, `audit-gate` and `check-guard`, with no test run, and an independent review by a session that wrote none of its commits. A push to the integration branch, an ordinary pull request and a push to a `candidate/**` branch run nothing on GitHub.
 

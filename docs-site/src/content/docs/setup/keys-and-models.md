@@ -66,6 +66,34 @@ Two commands undo one confirmed `moai update`; each starts from the receipt id t
 - `moai keys-revert --receipt <keys-id> --permission-reference <ref> ~` removes a vault entry the update imported, only while the entry still holds what the update wrote; an entry changed since is skipped and named. The original key file is never touched.
 - `moai models-revert --receipt <models-id> --permission-reference <ref> ~` puts the launcher settings file back as the update's model save kept it: the text before the save, byte for byte, or no file when there was none. A file changed since is left alone and named.
 
+## What the GLM route does not offer
+
+A `moai glm` session reaches Claude Code through the z.ai gateway, and some Claude Code features need something the gateway does not provide. For some of them Claude Code still lists a tool, so a tool that is offered is not always a tool you can use. These are not available on the GLM route:
+
+- Artifact publishing
+- claude.ai connectors
+- Code Mode
+- The advisor
+- Web-fetch subagents
+- The gateway's WebSearch
+- Remote Control
+- Channels
+- Chrome
+- Voice dictation
+
+Remote Control and voice dictation need a claude.ai identity, which a GLM session does not have. The list is kept as text on this page; no command checks it at run time.
+
+## The beta switch
+
+The launcher sets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` for a GLM session. It removes the Anthropic beta headers that the gateway rejects. The same switch also turns off four things:
+
+- Context management
+- The beta fields in tool schemas
+- The format field of structured output
+- MCP tool search
+
+Claude Code 2.1.304 or later also retries without the context-management fields on its own when the gateway rejects them.
+
 ## Models and effort
 
 Which model and effort a session starts with is a launcher choice, not a key setting. The defaults and the flags that override them are in [Sessions](/setup/sessions/).

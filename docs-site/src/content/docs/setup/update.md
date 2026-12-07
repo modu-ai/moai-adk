@@ -18,12 +18,22 @@ flowchart TD
 
 `moai update` installs the copies the host needs from the package that came with this binary: the `moai` skill (the instruction package Claude Code loads so it can run the workflow) and the base agents, plus MoAI's managed sections in the host's settings files. It shows what it checked, what changes and what to do next, then asks once; only a yes writes. Runs that cannot ask pass the preview's digest instead: `moai update --confirm <plan-digest>`. On a terminal the output is a readable summary; a pipe gets the JSON envelope, and `--json` asks for the envelope on a terminal too. When everything is already installed and current, it says so.
 
-The update also carries the Go-era clean-ups behind their own confirm options: archiving Go leftovers (`--confirm-cleanup`), retiring the Go `~/.moai` items (`--confirm-home`), the tidy step (`--confirm-tidy`), switching the `moai` name script to this build (`--confirm-switch`) and replacing Go-generation git hooks (`--confirm-git-hooks`). Without `--confirm` each of them stays a preview. They belong to [Migrate from Go](/start/migrate-from-go/).
+The update also carries the Go-era clean-ups behind their own confirm options: archiving Go leftovers (`--confirm-cleanup`), retiring the Go `~/.moai` items (`--confirm-home`), the tidy step (`--confirm-tidy`), switching the `moai` name script to this build (`--confirm-switch`) and replacing Go-generation git hooks (`--confirm-git-hooks`). Files in conflict have their own option, `--confirm-conflict-replace` (see below), and so does a v3 `moai` that is first on PATH, `--confirm-go-aside <token>`, which runs alone (see [Migrate from Go](/start/migrate-from-go/)). Without `--confirm` each of them stays a preview. They belong to [Migrate from Go](/start/migrate-from-go/).
 
 Two boundaries to keep in mind:
 
 - `moai update` refreshes host copies, not a project's applied files. What it means when a project's applied files are older than the installed build is the next section.
 - `moai update` never installs hooks where none are. A project that already installed the MoAI hook set has its set rewritten by the update; a project that wants the hooks first runs `hooks-plan` and `hooks-apply` (see [Host settings](/setup/host-settings/)).
+
+## When a file is in conflict
+
+The preview marks a file `conflict` when its bytes differ from what MoAI would write and MoAI has no record that it wrote them: you edited it, or an earlier install left no record. An update never overwrites a conflict by itself. For the skill, the agents and the rules files (`~/.claude/rules/moai.md`, `~/.claude/rules/moai-flow.md`) the preview offers a replacement instead: it names the files, the backup folder and a **confirm token** (a short code that binds the layer, the host and the exact bytes of each file). Add the token to the confirmed run:
+
+```sh
+moai update --confirm <plan-digest> --confirm-conflict-replace <token>
+```
+
+With the token the update copies every conflicting file of that layer into `~/.moai/backups/` first (`<UTC>-<host>-conflict` for the skill, `<UTC>-claude-agents-conflict` for the agents, `<UTC>-claude-routing-conflict` for the rules), reads each copy back to check it, and only then writes the package bytes. If a copy fails or a file changed after the preview, none of that layer's conflicting files is written. Without the token every file stays as it is, and a token that matches nothing in the plan stops the update before it writes anything. A token covers one layer, so replace the agents and the rules with their own tokens. A link, a file outside the layer's folder, an older flat agent file (the terminal asks about those one by one) and a home state folder that cannot take a backup get no replacement offer; the preview names what is left undone.
 
 ## The plan/apply pair
 

@@ -3,7 +3,7 @@ title: 命令
 description: 按帮助分组列出全部 moai 命令，从帮助列表誊录，并附上哪一页讲解什么的索引。
 sidebar:
   order: 2
-source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
+source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
 ---
 
 本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致（同一份列表也以占位版本保存在仓库的 `tests/fixtures/help/all.txt`，因此页面与帮助不会互相漂移）。任何命令的选项和示例请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
@@ -91,7 +91,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | 命令 | 一行帮助 |
 | --- | --- |
-| `update` | Update MoAI from the installed package |
+| `update` | Install or update the MoAI skill and agents |
 | `go-state-plan` | Preview moving the Go-era .moai folder |
 | `go-state-apply` | Move a previewed Go-era .moai folder |
 | `go-state-revert-plan` | Preview undoing a Go-era folder move |
@@ -149,10 +149,10 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | 命令 | 一行帮助 |
 | --- | --- |
-| `key-set` | Store a provider key in the vault |
-| `key-status` | Check a provider key without showing it |
-| `key-remove` | Remove a provider key from the vault |
-| `key-use` | Choose the named glm key of this project |
+| `key-set` | Store a provider key |
+| `key-status` | Check a key without showing it |
+| `key-remove` | Remove a stored key |
+| `key-use` | Choose this project's GLM key |
 | `key-which` | Say which glm key a launch from this folder uses |
 | `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
@@ -166,8 +166,8 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 | 命令 | 一行帮助 |
 | --- | --- |
 | `claude-doctor` | 检查 Claude Code 是否读取了你自己的 AGENTS.md |
-| `doctor` | Diagnose the moai layer of your Claude Code setup |
-| `install-inspect` | Show the installed MoAI binaries |
+| `doctor` | Check the MoAI part of your Claude Code setup |
+| `install-inspect` | Show the installed MoAI |
 | `identity` | Show where a path sits in its clone |
 | `worktree-report` | Report the space worktrees use |
 | `optimize-plan` | Preview space that can be freed |

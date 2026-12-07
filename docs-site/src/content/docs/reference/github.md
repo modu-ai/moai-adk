@@ -1,6 +1,6 @@
 ---
 title: GitHub
-description: What the moai commands do on GitHub: templates, CI workflow files, labels, the release pull request and its audit status, Issue claims. GitHub carries releases, CI and the release gate; the work ledger is local.
+description: "What the moai commands do on GitHub: templates, CI workflow files, labels, the release pull request and its audit status, Issue claims. GitHub carries releases, CI and the release gate; the work ledger is local."
 sidebar:
   order: 1
 ---

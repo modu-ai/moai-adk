@@ -64,6 +64,10 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 目前还没有 v4 发行版（2026-12-07 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在第一个发行版发布之前，这些地址提供的是 Go 版脚本。脚本的行为和可用选项见 [install/README.md](install/README.md)。
 
+### 这台机器上已经有 v3 时
+
+如果 PATH 上第一个 `moai` 是 v3，安装脚本会问两个问题，每个问题都展示回答“是”会做的事。对第一个问题回答“是”，它会停止用该文件运行的 v3 进程（只用 SIGTERM，从不用 SIGKILL）。对第二个问题回答“是”，它会把 Go 世代的 `~/.moai` 移入备份，并安装技能和代理。最后，在 v3 文件所在的文件夹里把它重命名为 `moai.v3-backup-<UTC>`。不会删除任何东西，并会打印一行撤销重命名的命令。回答“否”、没有终端或文件夹不可写时，该步骤不改动任何东西，只打印确切的命令。具体步骤以及另一条路径（v3 的 `moai update`）见[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
+
 ### 通过源码安装
 
 现在想运行 v4，需要从源码构建。步骤见 [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)。

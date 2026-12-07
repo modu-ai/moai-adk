@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，逐宿主应用写入，并在更新把宿主留在 pending 时恢复。
 sidebar:
   order: 4
-source_blob: "e3d573b716c785671cb9ed2e799254c69eea54aa"
+source_blob: "fbd988801e811d01e4a266ade21e43b25dfee0e1"
 ---
 
 `moai update` 从已安装的包更新 MoAI：它先预览将要写入的内容，询问一次，只有回答“是”才写入。当一次更新把某个**宿主**（这台机器上的 Claude Code 安装）留在做了一半的状态（已经开始但没有完成）时，恢复命令会把它显示出来并撤销。本页介绍更新命令、它之下的低层 plan/apply 组合、恢复，以及修复一次 apply 所发布的文件。
@@ -19,12 +19,22 @@ flowchart TD
 
 `moai update` 从随这个二进制文件一起提供的包中，安装宿主需要的副本：`moai` 技能（Claude Code 加载以运行工作流的指令包）和基础代理，以及宿主设置文件里 MoAI 的受管小节。它先显示检查了什么、会改变什么、接下来该做什么，然后询问一次；只有回答“是”才写入。无法询问的运行，改为传入预览的摘要：`moai update --confirm <plan-digest>`。在终端里输出的是易读的摘要；管道得到的是 JSON 信封，`--json` 可以让终端里也输出信封。如果一切都已安装且是最新的，它会这样说明。
 
-更新还把 Go 时代的清理工作放在各自的确认选项后面一并携带：归档 Go 遗留文件（`--confirm-cleanup`）、让 Go 的 `~/.moai` 项目退役（`--confirm-home`）、整理步骤（`--confirm-tidy`）、把 `moai` 名称脚本切换到当前构建（`--confirm-switch`），以及替换 Go 世代的 git 钩子（`--confirm-git-hooks`）。没有 `--confirm` 时，它们各自仍只是预览。这些属于[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)。
+更新还把 Go 时代的清理工作放在各自的确认选项后面一并携带：归档 Go 遗留文件（`--confirm-cleanup`）、让 Go 的 `~/.moai` 项目退役（`--confirm-home`）、整理步骤（`--confirm-tidy`）、把 `moai` 名称脚本切换到当前构建（`--confirm-switch`），以及替换 Go 世代的 git 钩子（`--confirm-git-hooks`）。处于冲突的文件有自己的选项 `--confirm-conflict-replace`（见下文），PATH 上第一个 `moai` 是 v3 的情况也有自己的选项 `--confirm-go-aside <token>`，它单独运行（见[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)）。没有 `--confirm` 时，它们各自仍只是预览。这些属于[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)。
 
 有两条边界需要记住：
 
 - `moai update` 刷新的是宿主副本，不是项目已应用的文件。项目已应用的文件比已安装的构建旧时意味着什么，见下一节。
 - `moai update` 不会在没有钩子的地方安装钩子。已经安装过 MoAI 钩子集合的项目，更新会重写这个集合；想要钩子的项目要先运行 `hooks-plan` 和 `hooks-apply`（见[宿主设置](/zh/setup/host-settings/)）。
+
+## 文件冲突时
+
+当文件的字节与 MoAI 要写入的内容不同，而且 MoAI 没有写过它的记录时，预览会把该文件标为 `conflict`：可能是你改过它，也可能是更早的安装没有留下记录。更新不会自己覆盖冲突文件。对于技能、代理和规则文件（`~/.claude/rules/moai.md`、`~/.claude/rules/moai-flow.md`），预览会改为提供替换方案：列出文件、备份文件夹和一个**确认令牌**（一段短代码，绑定层、宿主和每个文件的确切字节）。把令牌加到确认的那次运行里：
+
+```sh
+moai update --confirm <plan-digest> --confirm-conflict-replace <token>
+```
+
+带上令牌后，更新会先把该层所有冲突文件复制到 `~/.moai/backups/`（技能用 `<UTC>-<host>-conflict`，代理用 `<UTC>-claude-agents-conflict`，规则用 `<UTC>-claude-routing-conflict`），读回每份副本核对，然后才写入包中的字节。如果复制失败，或预览之后文件又变了，该层的冲突文件一个也不会写。没有令牌时所有文件保持原样，与计划不匹配的令牌会在写入任何内容之前让更新停止。一个令牌只覆盖一层，所以代理和规则要各用各的令牌。链接、层文件夹之外的文件、旧的平铺代理文件（终端会逐个询问）以及无法创建备份的主目录状态文件夹，都不提供替换方案；预览会说明还剩什么没做。
 
 ## plan/apply 组合
 

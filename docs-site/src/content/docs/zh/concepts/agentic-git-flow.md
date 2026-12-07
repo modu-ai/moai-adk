@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: 并行工作。落地一次。原则、角色、分支、一张卡片的流程，以及发布如何离开本机。
 sidebar:
   order: 2
-source_blob: "98f403a0c3076ab93738cf8d5e72a689dc55fba7"
+source_blob: "7528e53904a2c82964323d8e4d102f825f4976bd"
 ---
 
 MoAI 的开发流程是 **Agentic Git Flow**，在产品自己的文件里叫 *NeXT-Flow*（`skills/moai/references/flows/next-flow.md`）。**NeXT**（New · engineering · eXperience · Together — 人和代理各司其职，并肩构建同一个产品）同时也是**集成分支**（所有完成的变更加入的唯一本地分支，名字由项目在 `.moai/project.yaml` 中设定）的默认名字。整个理念就一句话：**并行工作。落地一次。**多个变更同时准备，互不干扰，集成分支一次接收一个**落地**（landing，用命令把一个完成且已通过评审的 head 合并进来）。
@@ -90,7 +90,7 @@ flowchart TD
 
 只有真正的发布才会到达 GitHub。人从验证过的本地 tip 做出一个分支 `release/v{head}.{yearweek}.{n}` 并推送。发布分支只有这一种形式。`{head}` 是世代号 `4`，`{yearweek}` 是 ISO 周年和周数的四位数字，`n` 是该周发布的计数，从 0 开始。
 
-这一次推送是唯一的 CI 运行：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发布构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传任何东西。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布 release 是人的步骤。
+这一次推送是唯一的 CI 运行：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发布构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传发布资产；它只把 v3 格式的归档和 `checksums.txt` 留作工作流产物。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布 release 是人的步骤。
 
 一个发布 pull request 指向 `v4`。它只启动两个检查，`audit-gate` 和 `check-guard`（没有测试运行），并由一个没有写过其中任何提交的会话做独立评审。推送到集成分支、普通 pull request、推送到 `candidate/**` 分支，都不会在 GitHub 上运行任何东西。
 

@@ -3,7 +3,7 @@ title: 密钥与模型
 description: 把 GLM 密钥存入保险库，选择一次启动使用哪个密钥，并撤销更新所做的改动。
 sidebar:
   order: 2
-source_blob: "a4372a96c230e7b7f7ce3d29eca1b667c1aebe71"
+source_blob: "2b0eb7c57a9f6fb4ba736848b08840d817e48141"
 ---
 
 MoAI 可以通过同一个 Claude Code 启动器运行 GLM（z.ai）会话，命令是 `moai glm`。如果你要注册 z.ai，可以使用[推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)。这个推荐链接及其带来的推荐额度，都用于 moai-adk 的开源开发。z.ai 也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash），参见 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
@@ -66,6 +66,34 @@ GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中�
 
 - `moai keys-revert --receipt <keys-id> --permission-reference <ref> ~` 删除更新导入的保险库条目，前提是该条目仍是更新写入的内容；之后被改动过的条目会被跳过并点名。原始密钥文件绝不会被触碰。
 - `moai models-revert --receipt <models-id> --permission-reference <ref> ~` 把启动器设置文件恢复成更新的模型保存所记下的样子：保存前的文本逐字节还原，原本没有文件就恢复为没有文件。之后被改动过的文件原样保留并点名。
+
+## GLM 路径上不能用的功能
+
+`moai glm` 会话通过 z.ai 网关连到 Claude Code。Claude Code 的一些功能需要网关没有提供的东西。其中一部分功能，Claude Code 仍然把工具列在清单里，所以看得到的工具不一定能用。GLM 路径上不能用的有：
+
+- 发布 Artifact
+- claude.ai 连接器
+- Code Mode
+- advisor
+- 网页抓取（web-fetch）子代理
+- 网关的 WebSearch
+- Remote Control
+- 频道
+- Chrome
+- 语音听写
+
+Remote Control 和语音听写需要 claude.ai 身份，而 GLM 会话没有。这份清单只作为本页的文字维护，没有命令在运行时检查它。
+
+## beta 开关
+
+启动器会为 GLM 会话设置 `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`。它去掉网关会拒绝的 Anthropic beta 请求头。同一个开关还会一并关掉四样东西：
+
+- 上下文管理
+- 工具 schema 里的 beta 字段
+- 结构化输出的格式字段
+- MCP 工具搜索
+
+Claude Code 2.1.304 及以上版本在网关拒绝上下文管理字段时，会自己去掉这些字段重试。
 
 ## 模型与 effort
 
