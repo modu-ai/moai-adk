@@ -182,7 +182,7 @@
       }
     },
     "references/internal/check-rules.md": {
-      "sha256": "bddaaf107a615d76a2203e231463c050d93c363382319bb19de37dedb775fca1",
+      "sha256": "2b0ce311072fad3a2999ffe6f6e91dd113da20c1dfd922f36bfa5adca3ee0760",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-check-rules",
@@ -593,7 +593,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
       },
-      "sha256": "456ab4c45c83f17d129c48f4f49f2f350bc2b8e66f0607eb6ad6b58d9c1fb3bf"
+      "sha256": "4e02e94dcfc3b57129cae1e963fb38c177bf9538a47e4b295b0a78635516ec1a"
     },
     "workflows/audit.md": {
       "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
