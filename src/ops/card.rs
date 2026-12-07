@@ -996,7 +996,7 @@ enum Action {
     /// a head back and must read `<marker> <card> head=<40 lowercase hex>`. It is kept only when
     /// a worktree that is at that head holds `target/check-affected-<head12>/summary.txt` with
     /// the `result=PASS` line of a bare or `--card` `moai check affected` run of that head (a
-    /// `--lane` run is no receipt). Otherwise the note is refused with the way out and nothing is written.
+    /// `--lane` run is no check result). Otherwise the note is refused with the way out and nothing is written.
     /// A first line with a blank before the marker is refused the same way, and the `base` of the
     /// receipt's summary line must be an ancestor of that head.
     ///
@@ -1142,7 +1142,7 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
-    /// Writes the ledger. Hand in a finished card: gates, receipt, READY note and review in one
+    /// Writes the ledger. Hand in a finished card: gates, check result, READY note and review in one
     ///
     /// Writes the ledger, and only after every step before the write passed. As this session,
     /// holding the card at `--generation`: (1) the reserved worktree is clean, its HEAD is the
@@ -1150,8 +1150,8 @@ enum Action {
     /// (2) the fast gates all run, so one refusal lists every failure: `diff_check`, `fmt`,
     /// `ops_rustfmt`, `tables` and `trailers`; a failing gate starts no long step; (3) a PASS
     /// summary of the same head and base is quoted, otherwise `check affected --card` runs once;
-    /// (4) the READY note is written from the receipt: first line `LANE-READY-INTEGRATION
-    /// <card> head=<40hex>`, base, tier (the floor of the changed paths), receipt line, fast-gate
+    /// (4) the READY note is written from the check result: first line `LANE-READY-INTEGRATION
+    /// <card> head=<40hex>`, base, tier (the floor of the changed paths), check result line, fast-gate
     /// exits, each criterion, the paths outside the reserved scope on one `outside-scope:` line
     /// (never a refusal), the `--mutants` lines and `leftovers: none`; (5) the card goes to
     /// `review` and its paths are given back, as `card review` does. The answer names the head,
@@ -1476,7 +1476,7 @@ enum Action {
     /// Writes one `card.verdict` event of the card: the head and the base it was judged against
     /// (40 lowercase hex, commits of this repository, the base an ancestor of the head), `pass`
     /// or `fail`, the tier the reviewer judged (0 to 2), the evidence (one line that passes the
-    /// secret screen) and, for a PASS above tier 0, the check receipt (`--receipt-head` and
+    /// secret screen) and, for a PASS above tier 0, the check result (`--receipt-head` and
     /// `--receipt-step NAME=EXIT` for each step). The reviewer is the session id the host sets;
     /// no option names one. The same call again writes nothing and answers the event it wrote,
     /// unless it changes what a PASS of this reviewer holds on the head now.
@@ -1502,10 +1502,10 @@ enum Action {
         /// What was read and run, on one line.
         #[arg(long)]
         evidence: String,
-        /// The head the check receipt names.
+        /// The head the check result names.
         #[arg(long)]
         receipt_head: Option<String>,
-        /// One step of the receipt, `NAME=EXIT`; repeat for each step.
+        /// One step of the check result, `NAME=EXIT`; repeat for each step.
         #[arg(long = "receipt-step", requires = "receipt_head")]
         receipt_step: Vec<String>,
         /// A criterion this PASS holds open; repeat for each.

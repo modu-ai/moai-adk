@@ -1085,7 +1085,7 @@ fn self_check_lists_the_pre_pr_checks_and_is_named_by_impl_and_the_chains() {
         "`git diff --check <base>...HEAD`",
         "no commit message, branch name or pull request title carries a card number",
         // The receipt of RUN step 7, the mutants of audit tier 2, and the manifest hash.
-        "Receipt: run the `verify:` commands of the SPEC's criteria, then the receipt of `workflows/run.md`, step 7.",
+        "Check result: run the `verify:` commands of the SPEC's criteria, then the check result of `workflows/run.md`, step 7.",
         "at audit tier 2 only, one mutation per new guard, the riskiest first, at most 12; below tier 2 none is asked for",
         "`shasum -a 256`",
     ] {
@@ -1326,7 +1326,7 @@ fn change_claims_rules_are_in_the_shipped_agents_and_reference() {
         "`no-change`",
         "`not-run`",
         "`handed-over`",
-        "a test the receipt did not run is a finding",
+        "a test the check result did not run is a finding",
     ] {
         want("change-claims.md", &reference, needle);
     }
