@@ -1585,6 +1585,102 @@ fn a_go_candidate_behind_a_rust_first_moai_names_nothing_to_move() {
     assert!(!r.stdout.contains("Move it aside"), "{}", r.stdout);
 }
 
+/// The first `pwsh` on the test process's own PATH, if any: PowerShell runs `install.ps1` on
+/// macOS and Linux too, with the same `.tar.xz` archive.
+#[cfg(unix)]
+fn pwsh() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("pwsh"))
+        .find(|p| p.is_file())
+}
+
+/// An `install.ps1` run under `pwsh` with the same environment as `run_sh_env` and the Go shim
+/// first on PATH. This is PowerShell on this host, not Windows: no Windows result follows.
+#[cfg(unix)]
+fn run_ps1_go(f: &Fixture, g: &GoOnPath, pwsh: &Path, args: &[&str]) -> Run {
+    let mut cmd = Command::new(pwsh);
+    cmd.args(["-NoProfile", "-NonInteractive", "-File"]);
+    cmd.arg(install_ps1());
+    cmd.args(args);
+    cmd.clean_env();
+    cmd.env("HOME", &f.home);
+    cmd.env("PATH", &g.path);
+    cmd.env("LC_ALL", "C");
+    cmd.env("FAKE_LOG", &f.log);
+    cmd.env(
+        "MOAI_RELEASE_BASE",
+        format!("file://{}", f.release.download.display()),
+    );
+    cmd.env(
+        "MOAI_RELEASE_FEED",
+        format!("file://{}", f.release.root.join("releases.atom").display()),
+    );
+    cmd.env(
+        "MOAI_RELEASE_API",
+        format!("file://{}", f.release.root.join("releases.json").display()),
+    );
+    cmd.env("FAKE_GEN", "go");
+    cmd.env("FAKE_FIRST_PATH", &g.shim);
+    cmd.current_dir(&f.home);
+    let out = cmd.output().expect("pwsh runs");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// REQ-9 under `pwsh` (not Windows): with `-yes` the Go `moai` that is first on PATH is renamed
+/// in its folder, byte for byte, and the installed one is then first.
+#[cfg(unix)]
+#[test]
+fn the_ps1_installer_moves_a_go_moai_aside_under_pwsh_with_yes() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let r = run_ps1_go(&f, &g, &pwsh, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(!g.shim.exists(), "the Go moai is still first: {}", r.text());
+    let backups = g.backups();
+    assert_eq!(backups.len(), 1, "{backups:?}: {}", r.text());
+    assert_eq!(fs::read(g.dir.join(&backups[0])).expect("backup"), g.bytes);
+    assert!(
+        r.stdout.contains("now the one just installed"),
+        "{}",
+        r.text()
+    );
+    assert!(r.stdout.contains("Move-Item -LiteralPath"), "{}", r.text());
+}
+
+/// The same run without `--yes` and without a terminal changes nothing and prints the command.
+#[cfg(unix)]
+#[test]
+fn the_ps1_installer_changes_nothing_under_pwsh_without_yes() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let r = run_ps1_go(&f, &g, &pwsh, &[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    assert!(r.stdout.contains("was not changed"), "{}", r.text());
+    assert!(r.stdout.contains("Move-Item -LiteralPath"), "{}", r.text());
+    assert!(!r.stdout.contains("[y/N]"), "{}", r.text());
+}
+
 /// AC-8 (REQ-9): the PowerShell installer carries the same flow and the same name rule. This
 /// reads the file only; no Windows result is claimed (not_verified).
 #[test]
