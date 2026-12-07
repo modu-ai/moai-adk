@@ -5,7 +5,7 @@
 //! the places the scan lists. Everything is read offline from the checked-in files.
 
 use crate::github_yaml_read::{file_text, read, Yaml};
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{collections::BTreeSet, fs, path::Path};
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const WORKFLOW_DIR: &str = ".github/workflows";
@@ -226,7 +226,7 @@ fn release_run_aggregate_is_named_ci_waits_for_every_job_and_is_never_skipped() 
 #[cfg(unix)]
 mod aggregate_script {
     use super::*;
-    use std::process::Stdio;
+    use std::process::{Command, Stdio};
     use tempfile::TempDir;
 
     /// The env variable each needed job's result arrives in, and the job name the script reports.
