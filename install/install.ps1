@@ -15,9 +15,11 @@
 # (SPEC-20261127-installed-binary-name-moai). A `moai-cli` that an earlier install left is never
 # changed or removed.
 #
-# The User PATH and shell profiles are never edited, and an existing Go-edition `moai` is never
-# touched: the script prints what to run next instead. Requires PowerShell 5.1 or later; on
-# macOS and Linux `pwsh` runs the same flow with the `.tar.xz` archive.
+# The User PATH and shell profiles are never edited. A Go-edition `moai` that is first on PATH is
+# shown and asked about once (--yes answers); on a yes it is renamed in its own folder to
+# `moai.v3-backup-<UTC>.exe`, never deleted, and otherwise left as it is while the script prints
+# the exact `Move-Item` command and what to run next (SPEC-20261207-install-go-aside). Requires
+# PowerShell 5.1 or later; on macOS and Linux `pwsh` runs the same flow with the `.tar.xz` archive.
 #
 # The language of the conversation with the model comes from --language, else
 # MOAI_LANGUAGE, else (at a terminal) a numbered menu, else the locale, else English. After the
@@ -73,9 +75,11 @@ function Show-Usage {
     Write-Host "  --language CODE       Language of your conversation with the model, for example en, ko, ja or"
     Write-Host "                        zh (default: asked at a terminal, else MOAI_LANGUAGE, else your locale,"
     Write-Host "                        else en). MoAI's own messages stay English."
-    Write-Host "  --yes                 Install the MoAI skill and agents into the hosts found without asking"
-    Write-Host "                        (the preview is still shown); without a terminal and without --yes"
-    Write-Host "                        nothing is written into your home folder's host settings"
+    Write-Host "  --yes                 Answer yes to the questions: install the MoAI skill and agents into the"
+    Write-Host "                        hosts found (the preview is still shown) and rename a Go edition moai"
+    Write-Host "                        that is first on your PATH to moai.v3-backup-<UTC> in its own folder;"
+    Write-Host "                        without a terminal and without --yes nothing is written into your home"
+    Write-Host "                        folder's host settings and the Go moai is left as it is"
     Write-Host "  -h, --help            Show this help message"
     Write-Host ""
     Write-Host "Examples:"
@@ -370,6 +374,100 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
     return $true
 }
 
+# Whether a file can be created in $Dir: a file of a name no one has is made and removed again.
+function Test-Writable([string]$Dir) {
+    $probe = Join-Path $Dir (".moai-write-check-" + [System.Guid]::NewGuid().ToString("N"))
+    try {
+        [System.IO.File]::WriteAllText($probe, "")
+        Remove-Item -LiteralPath $probe -Force
+        return $true
+    }
+    catch { return $false }
+}
+
+# The Go edition's moai first on PATH (SPEC-20261207-install-go-aside): shown, asked about once,
+# and, on a yes, renamed to moai.v3-backup-<UTC> in its own folder: never deleted, its bytes
+# never changed. A no, no terminal to ask at without --yes, a folder the person cannot write to
+# and a backup name already taken change nothing and print the exact Move-Item command. This
+# script never raises its rights. Returns $true when the caller must print the PATH hint (the
+# installed moai is not the first on PATH), and runs $RelinkCommands after a move, since the Go
+# moai may have sat in the folder the new command is linked into. Windows results are not verified from a Mac (the same text runs under pwsh there).
+function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$Yes, [scriptblock]$RelinkCommands) {
+    Write-Host ""
+    $item = $null
+    if ($GoPath -and [System.IO.Path]::IsPathRooted($GoPath) -and -not $GoPath.Contains("'") -and $GoPath -notmatch "[\r\n]") {
+        $item = Get-Item -LiteralPath $GoPath -Force -ErrorAction SilentlyContinue
+    }
+    $here = Get-Command moai -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $item -or -not $here -or -not [string]::Equals([string]$here.Source, $GoPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Print-Warning "The moai first on your PATH is the Go edition; it was not changed."
+        Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
+        Write-Host "  $Cli update"
+        return $false
+    }
+    $dir = Split-Path -Parent $GoPath
+    $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd'T'HHmmss'Z'")
+    $base = Join-Path $dir "moai.v3-backup-$stamp"
+    $backup = "$base$Exe"
+    $firstName = $backup
+    $n = 2
+    while (Test-Path -LiteralPath $backup) { $backup = "$base-$n$Exe"; $n++ }
+    Print-Warning "The moai first on your PATH is the Go edition (v3):"
+    Write-Host "  $GoPath"
+    if ($item.LinkType) { Write-Host "  a link to: $($item.Target)" }
+    $consent = $false
+    $sep = [System.IO.Path]::PathSeparator
+    if (-not (Test-Writable $dir)) {
+        Print-Warning "$dir is not writable by you, so it cannot be moved from here."
+    }
+    elseif ($backup -ne $firstName) {
+        Print-Warning "$firstName already exists; it is never overwritten."
+    }
+    else {
+        Print-Info "Move it aside so the moai you just installed is found instead? It is only renamed in its own folder, never deleted:"
+        Write-Host "  $GoPath -> $backup"
+        if (-not ("$sep$env:PATH$sep".Contains("$sep$LinkDir$sep"))) {
+            Print-Warning "$LinkDir is not on your PATH: after the move, moai is not found until you add it (the line is shown below)."
+        }
+        if ($Yes) { $consent = $true; Print-Info "--yes: moving it aside" }
+        elseif (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+            $answer = Read-Answer "Move it aside now? [y/N]"
+            if ("$answer".Trim() -in "y", "yes") { $consent = $true }
+        }
+        else { Print-Info "No terminal to ask at, so nothing was moved (run this installer with --yes to move it)." }
+    }
+    $moved = $false
+    if ($consent) {
+        try {
+            Move-Item -LiteralPath $GoPath -Destination $backup -ErrorAction Stop
+            $moved = $true
+            Print-Success "Moved aside, nothing was deleted: $GoPath -> $backup"
+            Print-Info "To undo it:"
+            Write-Host "  Move-Item -LiteralPath '$backup' -Destination '$GoPath'"
+        }
+        catch { Print-Warning "Could not move it: $($_.Exception.Message)" }
+    }
+    $shown = $false
+    if ($moved) {
+        $null = & $RelinkCommands
+        $first = Get-Command moai -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $mine = Join-Path $LinkDir "moai$Exe"
+        if ($first -and [string]::Equals([string]$first.Source, $mine, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Print-Success "The moai first on your PATH is now the one just installed: $($first.Source)"
+        }
+        else { $shown = $true }
+    }
+    else {
+        Print-Info "The Go edition's moai was not changed. To move it aside yourself:"
+        Write-Host "  Move-Item -LiteralPath '$GoPath' -Destination '$backup'"
+        if (-not (Test-Writable $dir)) { Print-Info "Run it as a user who can write to $dir." }
+        $shown = $true
+    }
+    Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
+    Write-Host "  $Cli update"
+    return $shown
+}
+
 function Main {
     param($Arguments)
 
@@ -493,6 +591,9 @@ function Main {
         Fail "The downloaded moai did not name an absolute state folder: nothing is installed"
     }
     $goOnPath = ("$($inspect.result.path_first_moai.generation)" -eq "go")
+    # The path comes from that same object, so another candidate being Go never names the file to
+    # move (SPEC-20261207-install-go-aside).
+    $goPath = if ($goOnPath) { [string]$inspect.result.path_first_moai.path } else { "" }
 
     # Place: a new version folder is staged beside its final name and renamed into place; an
     # existing one is kept when it holds these bytes and refused otherwise.
@@ -530,43 +631,47 @@ function Main {
     $linkDir = if ($InstallDir) { $InstallDir } else { Join-Path $stateHome "path" }
     New-Item -ItemType Directory -Path $linkDir -Force | Out-Null
     $versionsPrefix = (Join-Path $stateHome "versions") + [System.IO.Path]::DirectorySeparatorChar
-    # The command `moai` only; a `moai-cli` an earlier install left is never touched.
-    foreach ($name in @("moai$Exe")) {
-        $link = Join-Path $linkDir $name
-        $src = Join-Path (Join-Path $dest "bin") $name
-        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-        $tmp = Join-Path $linkDir ".$name.install-$PID"
-        if ($IsWin) {
-            if ($item) {
-                $have = Get-Sha256 $link
-                if ($have -eq (Get-Sha256 $src)) { continue }
-                # A copy of a version this installer placed is its own and is replaced on an
-                # upgrade; any other file is someone else's.
-                $owned = Get-ChildItem -LiteralPath (Join-Path $stateHome "versions") -Directory -ErrorAction SilentlyContinue |
-                    Where-Object { $f = Join-Path (Join-Path $_.FullName "bin") $name; (Test-Path -LiteralPath $f) -and ((Get-Sha256 $f) -eq $have) }
-                if (-not $owned) { Print-Warning "$link is not a copy this installer placed; left as it is"; continue }
-            }
-            Copy-Item -LiteralPath $src -Destination $tmp
-            Move-Item -LiteralPath $tmp -Destination $link -Force
-            Print-Success "Copied: $link"
-            continue
-        }
-        if ($item -and -not $item.LinkType) { Print-Warning "$link is not a link made by this installer; left as it is"; continue }
-        if ($item) {
-            $current = "$($item.Target)"
-            if ($current -eq $src) { continue }
-            # Only a link into a version folder this installer placed is replaced; a link to the
-            # Go edition's moai, say, is someone else's.
-            if (-not $current.StartsWith($versionsPrefix)) {
-                Print-Warning "$link points to $current, not a version this installer placed; left as it is"
+    # The command `moai` only; a `moai-cli` an earlier install left is never touched. It is a
+    # block of its own so that it can run again after a Go `moai` was moved out of this folder.
+    $linkCommands = {
+        foreach ($name in @("moai$Exe")) {
+            $link = Join-Path $linkDir $name
+            $src = Join-Path (Join-Path $dest "bin") $name
+            $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+            $tmp = Join-Path $linkDir ".$name.install-$PID"
+            if ($IsWin) {
+                if ($item) {
+                    $have = Get-Sha256 $link
+                    if ($have -eq (Get-Sha256 $src)) { continue }
+                    # A copy of a version this installer placed is its own and is replaced on an
+                    # upgrade; any other file is someone else's.
+                    $owned = Get-ChildItem -LiteralPath (Join-Path $stateHome "versions") -Directory -ErrorAction SilentlyContinue |
+                        Where-Object { $f = Join-Path (Join-Path $_.FullName "bin") $name; (Test-Path -LiteralPath $f) -and ((Get-Sha256 $f) -eq $have) }
+                    if (-not $owned) { Print-Warning "$link is not a copy this installer placed; left as it is"; continue }
+                }
+                Copy-Item -LiteralPath $src -Destination $tmp
+                Move-Item -LiteralPath $tmp -Destination $link -Force
+                Print-Success "Copied: $link"
                 continue
             }
+            if ($item -and -not $item.LinkType) { Print-Warning "$link is not a link made by this installer; left as it is"; continue }
+            if ($item) {
+                $current = "$($item.Target)"
+                if ($current -eq $src) { continue }
+                # Only a link into a version folder this installer placed is replaced; a link to the
+                # Go edition's moai, say, is someone else's.
+                if (-not $current.StartsWith($versionsPrefix)) {
+                    Print-Warning "$link points to $current, not a version this installer placed; left as it is"
+                    continue
+                }
+            }
+            # Made under a temporary name and renamed over the old link, so moai never goes missing.
+            New-Item -ItemType SymbolicLink -Path $tmp -Target $src | Out-Null
+            Move-Item -LiteralPath $tmp -Destination $link -Force
+            Print-Success "Linked: $link -> $src"
         }
-        # Made under a temporary name and renamed over the old link, so moai never goes missing.
-        New-Item -ItemType SymbolicLink -Path $tmp -Target $src | Out-Null
-        Move-Item -LiteralPath $tmp -Destination $link -Force
-        Print-Success "Linked: $link -> $src"
     }
+    & $linkCommands
 
     # Record the language once, with the installed moai. It passes the record-once mode
     # (--if-absent), so a value that is already recorded is never overwritten: only an explicit
@@ -592,16 +697,14 @@ function Main {
 
     Remove-Temp
     Write-Host (& $cli --version | Out-String).Trim()
-    if ($goOnPath) {
-        Write-Host ""
-        Print-Warning "The moai first on your PATH is the Go edition; it was not changed."
-        Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
-        Write-Host "  $cli update"
-    }
+    $needPathHint = $false
+    if ($goOnPath) { $needPathHint = [bool](Invoke-GoAside $goPath $cli $linkDir $Yes $linkCommands) }
     $sep = [System.IO.Path]::PathSeparator
-    if (-not ("$sep$env:PATH$sep".Contains("$sep$linkDir$sep"))) {
+    $linkDirOnPath = "$sep$env:PATH$sep".Contains("$sep$linkDir$sep")
+    if ($needPathHint -or -not $linkDirOnPath) {
         Write-Host ""
-        Print-Info "$linkDir is not on your PATH. Add it (this installer does not edit PATH):"
+        if ($linkDirOnPath) { Print-Info "$linkDir is on your PATH but another moai comes first. Put it first (this installer does not edit PATH):" }
+        else { Print-Info "$linkDir is not on your PATH. Add it (this installer does not edit PATH):" }
         if ($IsWin) { Write-Host "  [Environment]::SetEnvironmentVariable('Path', '$linkDir;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')" }
         else { Write-Host "  export PATH=""$linkDir`:`$PATH""" }
     }

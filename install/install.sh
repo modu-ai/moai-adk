@@ -17,8 +17,11 @@
 #
 # <state home> is the `home_state_root` that `moai install-inspect` reports, so the one
 # rule for it lives in the binary, not here. The shell configuration and PATH are
-# never edited, and an existing Go-edition `moai` is never touched: the script prints what to
-# run next instead. POSIX sh, so it runs under `sh` and `bash` alike.
+# never edited. A Go-edition `moai` that is first on PATH is shown and asked about once (--yes
+# answers); on a yes it is renamed in its own folder to `moai.v3-backup-<UTC>`, never deleted,
+# and otherwise left as it is while the script prints the exact `mv` command and what to run
+# next (SPEC-20261207-install-go-aside). The script never raises its rights.
+# POSIX sh, so it runs under `sh` and `bash` alike.
 #
 # The language of the conversation with the model comes from --language, else
 # MOAI_LANGUAGE, else (at a terminal) a numbered menu, else the locale, else English. After the
@@ -82,9 +85,11 @@ Options:
   --language CODE       Language of your conversation with the model, for example en, ko, ja or
                         zh (default: asked at a terminal, else MOAI_LANGUAGE, else your locale,
                         else en). MoAI's own messages stay English.
-  --yes                 Install the MoAI skill and agents into the hosts found without asking
-                        (the preview is still shown); without a terminal and without --yes
-                        nothing is written into your home folder's host settings
+  --yes                 Answer yes to the questions: install the MoAI skill and agents into the
+                        hosts found (the preview is still shown) and rename a Go edition moai
+                        that is first on your PATH to moai.v3-backup-<UTC> in its own folder;
+                        without a terminal and without --yes nothing is written into your home
+                        folder's host settings and the Go moai is left as it is
   -h, --help            Show this help message
 
 Examples:
@@ -406,8 +411,19 @@ inspect() {
         *) die "The downloaded moai did not name an absolute state folder: nothing is installed" ;;
     esac
     GO_ON_PATH=""
+    GO_PATH=""
     case "$out" in
         *'"path_first_moai":{'*'"generation":"go"'*) GO_ON_PATH=1 ;;
+    esac
+    # The path of that first `moai` is read from its own object only, and only when that object
+    # says Go: another candidate being Go must never name the file to move
+    # (SPEC-20261207-install-go-aside). A path that cannot be read leaves GO_PATH empty and the
+    # file untouched.
+    first_obj=$(printf '%s' "$out" | sed -n 's/.*"path_first_moai":{\([^}]*\)}.*/\1/p')
+    case "$first_obj" in
+        *'"generation":"go"'*)
+            GO_PATH=$(printf '%s' "$first_obj" | sed -n 's/.*"path":"\([^"\\]*\)".*/\1/p')
+            ;;
     esac
 }
 
@@ -561,22 +577,156 @@ link_commands() {
     done
 }
 
-finish() {
-    "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
-    if [ -n "$GO_ON_PATH" ]; then
-        echo ""
+NL='
+'
+
+# Follows a link to the file it leads to, one step at a time (a relative target is read against
+# the folder of the link that holds it; twenty steps at most). Prints the path.
+resolve_link() {
+    rl_path=$1
+    rl_steps=0
+    while [ -L "$rl_path" ] && [ "$rl_steps" -lt 20 ]; do
+        rl_target=$(readlink "$rl_path") || break
+        case "$rl_target" in
+            /*) rl_path=$rl_target ;;
+            *) rl_path="$(dirname "$rl_path")/$rl_target" ;;
+        esac
+        rl_steps=$((rl_steps + 1))
+    done
+    printf '%s' "$rl_path"
+}
+
+# Whether GO_PATH names a file this installer may offer to rename: an absolute path with no
+# quote or line break in it (it is printed inside a command), that exists, and that is the
+# `moai` this shell finds first too, so the file the binary named and the one on PATH agree.
+go_path_usable() {
+    case "$GO_PATH" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "$GO_PATH" in
+        *\'* | *"$NL"*) return 1 ;;
+    esac
+    [ -e "$GO_PATH" ] || [ -L "$GO_PATH" ] || return 1
+    go_here=$(command -v moai 2>/dev/null) || return 1
+    [ "$go_here" -ef "$GO_PATH" ]
+}
+
+# The PATH hint, in the words of the one the installer always had: the link folder is missing
+# from PATH, or another moai comes before it.
+print_path_line() {
+    case ":$PATH:" in
+        *":$LINK_DIR:"*) print_info "$LINK_DIR is on your PATH but another moai comes first. Put it first in ~/.zshrc or ~/.bashrc:" ;;
+        *) print_info "$LINK_DIR is not on your PATH. Add it to ~/.zshrc or ~/.bashrc:" ;;
+    esac
+    echo "  export PATH=\"$LINK_DIR:\$PATH\""
+    PATH_SHOWN=1
+}
+
+# The Go edition's `moai` first on PATH (SPEC-20261207-install-go-aside): shown, asked about
+# once, and, on a yes, renamed to `moai.v3-backup-<UTC>` in its own folder: never deleted, its
+# bytes never changed. A no, no terminal to ask at without --yes, a folder the person cannot
+# write to and a backup name already taken change nothing and print the exact `mv` command.
+# This script never raises its rights: it does not run a privileged command.
+go_aside() {
+    [ -n "$GO_ON_PATH" ] || return 0
+    echo ""
+    if ! go_path_usable; then
         print_warning "The moai first on your PATH is the Go edition; it was not changed."
         print_info "Preview what moving to the Rust edition changes (writes nothing):"
         echo "  $DEST/bin/moai update"
+        return 0
     fi
-    case ":$PATH:" in
-        *":$LINK_DIR:"*) ;;
-        *)
-            echo ""
-            print_info "$LINK_DIR is not on your PATH. Add it to ~/.zshrc or ~/.bashrc:"
-            echo "  export PATH=\"$LINK_DIR:\$PATH\""
-            ;;
-    esac
+    GO_DIR=$(dirname "$GO_PATH")
+    go_base="$GO_DIR/moai.v3-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+    GO_BACKUP="$go_base"
+    go_n=2
+    while [ -e "$GO_BACKUP" ] || [ -L "$GO_BACKUP" ]; do
+        GO_BACKUP="$go_base-$go_n"
+        go_n=$((go_n + 1))
+    done
+    print_warning "The moai first on your PATH is the Go edition (v3):"
+    echo "  $GO_PATH"
+    if [ -L "$GO_PATH" ]; then
+        echo "  a link to: $(resolve_link "$GO_PATH")"
+    fi
+    consent=""
+    if [ ! -w "$GO_DIR" ]; then
+        print_warning "$GO_DIR is not writable by you, so it cannot be moved from here."
+    elif [ "$GO_BACKUP" != "$go_base" ]; then
+        print_warning "$go_base already exists; it is never overwritten."
+    else
+        print_info "Move it aside so the moai you just installed is found instead? It is only renamed in its own folder, never deleted:"
+        echo "  $GO_PATH -> $GO_BACKUP"
+        case ":$PATH:" in
+            *":$LINK_DIR:"*) ;;
+            *) print_warning "$LINK_DIR is not on your PATH: after the move, moai is not found until you add it (the line is shown below)." ;;
+        esac
+        if [ -n "$YES" ]; then
+            consent=1
+            print_info "--yes: moving it aside"
+        elif answer_source && [ -n "$ANSWER_FROM" ]; then
+            printf 'Move it aside now? [y/N] '
+            if ! ask_line; then
+                echo ""
+                answer=""
+            fi
+            case "$answer" in
+                y | Y | yes | Yes | YES) consent=1 ;;
+            esac
+        else
+            print_info "No terminal to ask at, so nothing was moved (run this installer with --yes to move it)."
+        fi
+    fi
+    GO_MOVED=""
+    if [ -n "$consent" ]; then
+        if mv -- "$GO_PATH" "$GO_BACKUP" 2>"$TMP_DIR/mv.err"; then
+            GO_MOVED=1
+            print_success "Moved aside, nothing was deleted: $GO_PATH -> $GO_BACKUP"
+            print_info "To undo it:"
+            echo "  mv -- '$GO_BACKUP' '$GO_PATH'"
+            # When the Go moai sat in the folder the new command is linked into, that place is
+            # free now: link again (a link already made stays as it is).
+            link_commands
+            hash -r 2>/dev/null || true
+        else
+            print_warning "Could not move it: $(head -n 1 "$TMP_DIR/mv.err" 2>/dev/null)"
+        fi
+    fi
+    if [ -z "$GO_MOVED" ]; then
+        print_info "The Go edition's moai was not changed. To move it aside yourself:"
+        echo "  mv -- '$GO_PATH' '$GO_BACKUP'"
+        if [ ! -w "$GO_DIR" ]; then
+            print_info "Run it as a user who can write to $GO_DIR."
+        fi
+        print_info "Or put the moai you just installed first on your PATH instead:"
+        echo "  export PATH=\"$LINK_DIR:\$PATH\""
+        PATH_SHOWN=1
+    else
+        go_first=$(command -v moai 2>/dev/null || true)
+        if [ -n "$go_first" ] && [ "$go_first" -ef "$LINK_DIR/moai" ]; then
+            print_success "The moai first on your PATH is now the one just installed: $go_first"
+        else
+            print_path_line
+        fi
+    fi
+    print_info "Preview what moving to the Rust edition changes (writes nothing):"
+    echo "  $DEST/bin/moai update"
+}
+
+finish() {
+    "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
+    PATH_SHOWN=""
+    go_aside
+    if [ -z "$PATH_SHOWN" ]; then
+        case ":$PATH:" in
+            *":$LINK_DIR:"*) ;;
+            *)
+                echo ""
+                print_path_line
+                ;;
+        esac
+    fi
     echo ""
     print_success "Installation complete!"
     echo ""
