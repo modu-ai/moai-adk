@@ -123,3 +123,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | The gate and review rules stay in the floor, as the fifth class. The card names four classes; this draft reads the gates as the thing that makes tier 0 and 1 safe, because a weakened gate is a FAIL class and below tier 2 nothing reads a change. Open for the user. | CLAUDE.md Flow 6 (FAIL classes) and the standing rule that a gate is never weakened. | Drop the gate paths from the floor, if the user wants exactly four classes. |
 | D-5 | The exact lists come from a code inventory in Plan step 4, are shown in the READY and get a full review, not from this text. | The classes are the decision; the paths are facts of the code. | Change the list in one place, `gate::TIER2_PREFIXES`, and its text. |
 | D-6 | "Better than before" means the P50 of pass to landed under 135 minutes and a help-text card check under 22 minutes, read with `moai flow-measure --hours 72` and the check summary line. Open for the user. | The card's criterion 5; the numbers are the 2026-12-07 baseline. | The user sets other numbers. |
+
+## Result
+
+- AC-1: met · `check_affected::tests::a_wide_path_defers_to_the_landing_and_keeps_the_card_set`(여섯 종류가 카드 세트를 유지하고 `card_deferred=<이유>`를 적어요)와 `only_a_missing_table_keeps_the_card_pick_the_full_set`가 8d513598e8의 카드 체크에서 통과했어요(요약 줄 `targets=126 selection=card … result=PASS`, 카드 노트 13499). 넓은 경로를 전체 세트로 못 박았던 테스트도 함께 고쳤어요: `check_affected_card_select`, `check_affected_card_areas`, `check_affected_registry_add`, `check_affected_selection`, `check_affected_binary_tests`, `check_fast::tests::the_plan_of_a_wide_change_holds_every_ledger_target`, 그리고 과거 실패 재생은 지연된 범위를 넓은 세트로 판정해요.
+- AC-2: not_run · C-862(배치 랜딩의 넓은 체크를 못 박는 테스트 `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head`가 아직 없어요)
+- AC-3: not_run · C-862
+- AC-4: not_run · C-862
+- AC-5: not_run · C-862
+- AC-6: not_run · C-862
+- AC-7: not_run · C-862
+- AC-8: not_run · C-862
+- AC-9: not_run · C-862
+- AC-10: not_run · C-862
+- AC-11: not_run · C-862(72시간 측정은 전체 변경이 랜딩된 뒤에 해요)
+- 2026-12-08: 사용자가 개정 1을 승인했어요(노트 13483, 결정 로그 63). 랜딩 큐, tier 계산, receipt 규칙은 카드 C-862로 옮겼고 이 카드는 첫 부분인 REQ-1, REQ-2로 닫혀요.
