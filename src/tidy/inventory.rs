@@ -124,6 +124,10 @@ fn special_type_name(_: &fs::FileType) -> &'static str {
 struct Ctx {
     left: usize,
     deadline: Instant,
+    /// Whether the deadline stops this walk. A candidate kind's walk is stopped by the entry
+    /// limit alone (SPEC-20261207-update-tidy-stable REQ-1): the items that decide the plan
+    /// digest must not depend on the clock or the load of the machine.
+    clocked: bool,
     over: bool,
     partial: bool,
     mode: Option<ItemMode>,
@@ -136,7 +140,7 @@ struct Ctx {
 
 impl Ctx {
     fn spend(&mut self) -> bool {
-        if self.left == 0 || Instant::now() > self.deadline {
+        if self.left == 0 || (self.clocked && Instant::now() > self.deadline) {
             self.over = true;
             return false;
         }
@@ -250,6 +254,7 @@ pub fn scan(moai: &Path, limits: Limits, thresholds: &Thresholds) -> Result<Scan
         let mut ctx = Ctx {
             left: limits.entries,
             deadline,
+            clocked: !full_walk(&name),
             over: false,
             partial: false,
             mode: kind.map(rules::item_mode),

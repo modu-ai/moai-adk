@@ -77,11 +77,6 @@ fn plan_with(opts: &Options, home: &Path) -> Result<Value> {
     Ok(plan)
 }
 
-/// [`plan_with`] at the update's own default limits.
-fn plan(home: &Path) -> Result<Value> {
-    plan_with(&options()?, home)
-}
-
 /// The preview's `tidy` key: `None` on a HOME that takes no write, when the plan cannot be
 /// computed, or when it has nothing to archive or delete. Reads only. Also `None` on a target
 /// without the tidy writes (SPEC-20261129-windows-type-check REQ-5).
@@ -113,12 +108,21 @@ fn preview_on(writes: bool, home: &Path, opts: &Options) -> Option<Value> {
             fields.remove("kind");
         }
     }
+    // SPEC-20261207-update-tidy-stable REQ-3, REQ-4: a partial plan carries no digest and no
+    // confirm command, so the list a stopped walk reached is never offered for approval.
+    if partial {
+        return Some(json!({
+            "items": items,
+            "digest": Value::Null,
+            "partial": true,
+        }));
+    }
     let digest = plan["digest"].as_str()?;
     Some(json!({
         "items": items,
         "digest": digest,
         "confirm_with": format!("moai update --confirm-tidy {digest} --tidy-pick <path>"),
-        "partial": partial,
+        "partial": false,
     }))
 }
 
@@ -133,8 +137,24 @@ fn check_on(writes: bool, home: &Path, pick: Pick) -> Result<()> {
     if !writes {
         return Err(tidy::UNSUPPORTED.into());
     }
+    // The write check stays in this entry function: `tests/home_write_scan.rs` holds the entry
+    // row `check_on` to a call of it.
     crate::home_write::check(home)?;
-    let plan = plan(home).map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
+    let opts = options().map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
+    check_with(&opts, home, pick)
+}
+
+/// [`check_on`] on a target with the tidy writes, at `opts` (the seam a test limits the walk
+/// through, as [`preview_on`] has); the write check of the HOME has run in `check_on`.
+fn check_with(opts: &Options, home: &Path, pick: Pick) -> Result<()> {
+    let plan =
+        plan_with(opts, home).map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
+    // SPEC-20261207-update-tidy-stable REQ-6: a walk a limit stopped is no plan to confirm.
+    if plan["partial"].as_bool() == Some(true) {
+        return Err(
+            "--confirm-tidy: the tidy walk stopped at its limit, so the plan is partial and cannot be confirmed; preview again when the machine is idle, nothing applied".into(),
+        );
+    }
     if plan["digest"] != pick.confirm {
         return Err(
             "--confirm-tidy differs from the digest of the tidy plan now; preview again, nothing applied".into(),
@@ -245,7 +265,9 @@ mod tests {
                 .all(|i| i["action"] == "keep"),
             "only keeps were reached: {shown}"
         );
-        assert!(shown["digest"].is_string(), "{shown}");
+        // SPEC-20261207-update-tidy-stable REQ-3, REQ-4: a partial plan is never confirmable.
+        assert!(shown["digest"].is_null(), "{shown}");
+        assert!(shown.get("confirm_with").is_none(), "{shown}");
 
         let defaults = Options::new(
             &[],
@@ -259,6 +281,134 @@ mod tests {
             None,
             "a complete all-keep plan is no key"
         );
+    }
+
+    /// `n` reports of one project, each older than the 90-day archive rule, so a project over the
+    /// default 2000-file threshold has every one of them as an archive candidate.
+    fn old_reports(home: &Path, project: &str, n: usize) {
+        let dir = home
+            .join(crate::home_root::MOAI_DIR)
+            .join("reports")
+            .join(project);
+        fs::create_dir_all(&dir).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(120 * 86_400);
+        for i in 0..n {
+            let file = dir.join(format!("day-{i:04}.md"));
+            fs::write(&file, b"r").unwrap();
+            fs::File::open(&file).unwrap().set_modified(then).unwrap();
+        }
+    }
+
+    fn archive_paths(shown: &Value) -> Vec<String> {
+        shown["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["action"] == "archive")
+            .map(|i| i["path"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn defaults() -> Options {
+        Options::new(
+            &[],
+            Vec::new(),
+            tidy::DEFAULT_ENTRY_LIMIT,
+            tidy::DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap()
+    }
+
+    /// SPEC-20261207-update-tidy-stable AC-1 (REQ-2, REQ-7): two previews in a row on one HOME
+    /// give the same items and digest, the digest is not the empty-input hash, and a pick
+    /// confirmed with it applies.
+    #[cfg(unix)]
+    #[test]
+    fn two_previews_of_one_home_give_the_same_digest_and_the_digest_confirms() {
+        let home = tempfile::tempdir().unwrap();
+        old_reports(home.path(), "proj", 2100);
+        let first = preview_on(true, home.path(), &defaults()).expect("a tidy step");
+        let second = preview_on(true, home.path(), &defaults()).expect("a tidy step");
+        assert_eq!(first, second, "two previews of one HOME differ");
+        assert_eq!(first["partial"], json!(false), "{first}");
+        assert_eq!(archive_paths(&first).len(), 2100, "{first}");
+        let digest = first["digest"].as_str().expect("a digest");
+        assert_ne!(
+            digest,
+            crate::digest(b""),
+            "the empty-input hash is no plan digest"
+        );
+
+        let picked = archive_paths(&first)[0].clone();
+        let paths = [picked.clone()];
+        let pick = Pick {
+            confirm: digest,
+            paths: &paths,
+        };
+        assert_eq!(check_on(true, home.path(), pick), Ok(()));
+        let done = apply(home.path(), pick, "tidy-stable test pick").expect("the pick applies");
+        assert_eq!(done["state"], json!("committed"), "{done}");
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        assert!(!moai.join(&picked).exists(), "{picked} was archived");
+    }
+
+    /// AC-2 (REQ-1): the time limit stops no candidate kind, so a spent clock gives the
+    /// reports the same items and digest as the default limits.
+    #[test]
+    fn a_time_limit_does_not_cut_a_candidate_kind() {
+        let home = tempfile::tempdir().unwrap();
+        old_reports(home.path(), "proj", 2100);
+        let whole = preview_on(true, home.path(), &defaults()).expect("a tidy step");
+        let spent = Options::new(&[], Vec::new(), tidy::DEFAULT_ENTRY_LIMIT, 0).unwrap();
+        let cut = preview_on(true, home.path(), &spent).expect("a tidy step");
+        assert_eq!(archive_paths(&cut), archive_paths(&whole), "{cut}");
+        assert_eq!(cut["digest"], whole["digest"], "{cut}");
+        assert_eq!(cut["partial"], json!(false), "{cut}");
+    }
+
+    /// AC-3 (REQ-3, REQ-4): a plan the entry limit stopped has no digest and no confirm command,
+    /// even when the walk reached no archive item at all (the empty-input hash case).
+    #[test]
+    fn a_partial_plan_has_no_digest_and_no_confirm_command() {
+        let home = tempfile::tempdir().unwrap();
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        fs::create_dir_all(moai.join("build")).unwrap();
+        for n in 0..40 {
+            fs::write(moai.join(format!("build/f{n:02}")), b"x").unwrap();
+        }
+        old_reports(home.path(), "proj", 2100);
+        for entries in [1, 30, 500] {
+            let limited =
+                Options::new(&[], Vec::new(), entries, tidy::DEFAULT_TIME_LIMIT_SECS).unwrap();
+            let shown = preview_on(true, home.path(), &limited).expect("a partial plan is shown");
+            assert_eq!(shown["partial"], json!(true), "{entries}: {shown}");
+            assert!(shown["digest"].is_null(), "{entries}: {shown}");
+            assert!(shown.get("confirm_with").is_none(), "{entries}: {shown}");
+        }
+    }
+
+    /// AC-4 (REQ-6): a pick against a partial plan is refused in the update check, whatever
+    /// digest it carries, and before anything is moved.
+    #[cfg(unix)]
+    #[test]
+    fn a_pick_against_a_partial_plan_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        old_reports(home.path(), "proj", 2100);
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        let limited = Options::new(&[], Vec::new(), 30, tidy::DEFAULT_TIME_LIMIT_SECS).unwrap();
+        let plan = plan_with(&limited, home.path()).unwrap();
+        assert_eq!(plan["partial"], json!(true), "{plan}");
+        let paths = ["reports/proj/day-0000.md".to_string()];
+        for confirm in [crate::digest(b""), "sha256:anything".to_string()] {
+            let pick = Pick {
+                confirm: &confirm,
+                paths: &paths,
+            };
+            let refused = check_with(&limited, home.path(), pick).unwrap_err();
+            assert!(refused.contains("partial"), "{refused}");
+            assert!(refused.contains("nothing applied"), "{refused}");
+        }
+        assert!(moai.join("reports/proj/day-0000.md").exists());
     }
 
     // SPEC-20261129-windows-type-check AC-4 (REQ-5): the answers of a target without the tidy

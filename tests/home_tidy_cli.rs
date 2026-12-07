@@ -1541,16 +1541,35 @@ fn protected_private_keys_are_never_opened_by_the_apply() {
 }
 
 #[test]
-fn protected_an_item_the_walk_could_not_finish_cannot_be_picked() {
+fn protected_an_item_the_plan_keeps_cannot_be_picked() {
     let fx = apply_fixture();
-    // `run` holds more than one entry: the plan keeps it, so the apply refuses the pick.
+    // `releases` is kept by the plan (go run data), so the apply refuses the pick.
+    let p = plan(&fx, &OVER);
+    assert_eq!(p["partial"], false, "{p}");
+    assert_eq!(item(&p, "releases")["action"], "keep", "{p}");
+    let args = apply_args(&fx, &["releases"], text(&p["digest"]), PERMIT);
+    let before = snap(&fx.home);
+    let out = call(&args);
+    assert!(!out.ok && all(&out).contains("`releases`"), "{}", all(&out));
+    assert_eq!(snap(&fx.home), before);
+}
+
+#[test]
+fn an_apply_against_a_plan_the_walk_could_not_finish_is_refused_whole() {
+    let fx = apply_fixture();
+    // The entry limit stops the walk, so the plan is partial and has no digest to confirm.
     let p = plan(&fx, &[OVER[0], OVER[1], "--entry-limit", "1"]);
-    assert_eq!(item(&p, "run")["action"], "keep", "{p}");
-    let mut args = apply_args(&fx, &["run"], text(&p["digest"]), PERMIT);
+    assert_eq!(p["partial"], true, "{p}");
+    assert!(p["digest"].is_null(), "{p}");
+    let mut args = apply_args(&fx, &["run"], &token(&fx), PERMIT);
     args.extend(["--entry-limit".to_string(), "1".to_string()]);
     let before = snap(&fx.home);
     let out = call(&args);
-    assert!(!out.ok && all(&out).contains("`run`"), "{}", all(&out));
+    assert!(
+        !out.ok && all(&out).contains("partial") && all(&out).contains("nothing applied"),
+        "{}",
+        all(&out)
+    );
     assert_eq!(snap(&fx.home), before);
 }
 
