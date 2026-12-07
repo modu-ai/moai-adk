@@ -48,6 +48,13 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - With no registered leader the agent reserves the next eligible card once, and a restart passes the HOLD, ownership, priority and safety checks.
 - No leader: flow ends at submission. Waiting for an audit and a hand-back are separate from done and start nothing.
 
+## Opening a card
+
+- Look before you add: a card or SPEC that already covers the outcome is updated (`moai card note`, `moai card criterion-add`, `moai card scope`), never repeated. `moai card add` looks too: it compares the new card with every open card (not `done`, withdrawn or folded) by the words of the title and body, a shared `--scope` path and the card numbers the text names.
+- When an open card looks like the new one, `card add` writes nothing and refuses with the candidates (name, state, title, why). Read each candidate and update the card that fits; that is the first choice.
+- Only when the new card is a different one, add it again with `--differs-from <card>` for every candidate listed and `--differs-because "<why it is different>"`. The reason stays on the `card.add` event; a candidate left out refuses again.
+- The screen is a text match, a hypothesis: it names cards to read, it does not decide that two cards are the same. `card split` and the cards other commands make do not go through it.
+
 ## Landing
 
 - A card lands exactly once, by the lander: the leader session, the command's only caller. The command is `moai card land <card> --head <40 hex> --by leader` (`flows/landing-release`).

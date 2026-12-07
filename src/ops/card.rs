@@ -170,6 +170,13 @@ enum Action {
     /// Writes the ledger. Stores one `draft` card, its acceptance criteria (numbered from 1 in the
     /// order given) and one `card.add` event in a single transaction. The ledger must already
     /// exist; this action never creates it (`ledger-register-plan`, then `ledger-register-apply`).
+    ///
+    /// An open card (not `done`, withdrawn or folded) that looks like the new one, by the words of
+    /// the title and body, a shared `--scope` path or a card number the text names, refuses the
+    /// add and writes nothing: the answer lists the candidates (name, state, title, why). Update
+    /// that card instead (`card note`, `card criterion-add`, `card scope`). When the new card is a
+    /// different one, add it again with `--differs-from <card>` for every candidate and
+    /// `--differs-because "<why>"`; the reason is kept on the `card.add` event.
     Add {
         /// The card's title: one line, 1 to 300 characters.
         #[arg(long)]
@@ -214,6 +221,18 @@ enum Action {
         /// With `--spec`: the card this one is split from; it must name the same SPEC.
         #[arg(long = "split-of", requires = "spec", value_name = "CARD")]
         split_of: Option<String>,
+        /// An open card that looks like this one and is a different card (repeat for more); it
+        /// needs `--differs-because`. Name every candidate the refusal lists.
+        #[arg(
+            long = "differs-from",
+            value_name = "CARD",
+            requires = "differs_because"
+        )]
+        differs_from: Vec<String>,
+        /// Why the card is different from the ones in `--differs-from`: one line, at most 300
+        /// characters; kept on the `card.add` event.
+        #[arg(long = "differs-because", value_name = "TEXT", requires = "differs_from")]
+        differs_because: Option<String>,
         /// Who adds the card (default `user`).
         #[arg(long)]
         by: Option<String>,
@@ -1895,6 +1914,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             follow_up,
             follow_up_of,
             split_of,
+            differs_from,
+            differs_because,
             by,
             project,
             home,
@@ -1912,8 +1933,12 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 criteria: &criteria,
                 by: by.as_deref(),
             };
+            let differs = moai_cli::card::similar::Differs {
+                from: &differs_from,
+                because: differs_because.as_deref(),
+            };
             match spec.as_deref() {
-                None => c::add(&project, &resolve_home(home)?, &request),
+                None => c::add_checked(&project, &resolve_home(home)?, &request, &differs),
                 Some(spec) => {
                     use moai_cli::card::spec_link::Relation;
                     let relation = match (follow_up, follow_up_of.as_deref(), split_of.as_deref()) {
@@ -1922,7 +1947,14 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                         (false, None, Some(origin)) => Relation::SplitOf(origin),
                         (false, None, None) => Relation::Plain,
                     };
-                    c::add_with_spec(&project, &resolve_home(home)?, &request, spec, relation)
+                    c::add_with_spec_checked(
+                        &project,
+                        &resolve_home(home)?,
+                        &request,
+                        spec,
+                        relation,
+                        &differs,
+                    )
                 }
             }
         }
