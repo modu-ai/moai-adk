@@ -5757,8 +5757,8 @@ fn the_repository_run_judges_the_remaining_rules_with_their_switch() {
 /// function has been read; a function that no class describes truthfully gets none, so its use
 /// stays a line that fails the run.
 const CALL_ROWS: &[Row] = &[
-    ("src/agent_install.rs", "apply_with_choices", 2, Class::Entry, "cli: agents-home-apply"),
-    ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_choices"),
+    ("src/agent_install.rs", "apply_with_replace", 2, Class::Entry, "cli: agents-home-apply"),
+    ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_replace"),
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
     ("src/agent_install.rs", "revert_in", 3, Class::Entry, "cli: agents-home-revert"),
     ("src/apply.rs", "before_bytes_path", 1, Class::Read, "finds the kept before bytes of a file and reads their link status; writes nothing"),
@@ -5779,8 +5779,8 @@ const CALL_ROWS: &[Row] = &[
     ("src/home_layout.rs", "rust_path_in", 1, Class::Resolver, "returns a path below the layout root"),
     ("src/home_root.rs", "backup_root", 1, Class::Resolver, "returns the backup folder, or refuses a HOME that cannot take one; writes nothing"),
     ("src/home_root.rs", "is_not_a_folder", 1, Class::Read, "reads the metadata of the state root; writes nothing"),
-    ("src/home_routing.rs", "apply_with", 1, Class::Entry, "cli: home-routing-apply"),
-    ("src/home_routing.rs", "new_receipt_dir", 2, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing.rs", "apply_with_replace", 1, Class::Entry, "cli: home-routing-apply"),
+    ("src/home_routing.rs", "new_receipt_dir", 2, Class::Under, "src/home_routing.rs::apply_with_replace"),
     ("src/home_routing.rs", "read_state", 1, Class::Read, "reads the routing state record; writes nothing"),
     ("src/home_routing.rs", "revert_in", 2, Class::Entry, "cli: home-routing-revert"),
     ("src/home_state_retire.rs", "apply", 2, Class::Entry, "cli: home-archive-apply"),
@@ -5898,7 +5898,7 @@ const LATER_CALL_ROWS: &[Row] = &[
     ("src/handoff.rs", "open_journal", 1, Class::Under, "src/claim.rs::open"),
     ("src/home_layout.rs", "rust_path", 1, Class::Resolver, "returns the path of a HOME item in this generation's layout"),
     ("src/home_routing/rules.rs", "plan_folder", 1, Class::Read, "plans the routing of one rules folder, naming the backup folder; writes nothing"),
-    ("src/home_routing/rules.rs", "remove_legacy_flow", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing/rules.rs", "remove_legacy_flow", 1, Class::Under, "src/home_routing.rs::apply_with_replace"),
     ("src/home_workdir.rs", "go_worktrees_root", 1, Class::Resolver, "returns the Go generation's worktrees folder below the state folder"),
     ("src/home_workdir.rs", "location_of", 2, Class::Read, "compares a path with the worktree folders of the HOME and the project; writes nothing"),
     ("src/home_workdir.rs", "projects_root", 1, Class::Resolver, "returns the projects folder of the state folder"),
@@ -6012,13 +6012,13 @@ const REMAINING_CALL_ROWS: &[Row] = &[
     ("src/home_routing/rules.rs", "read_rules_state", 2, Class::Read, "reads the link status of the routing state folder and the state file of a config folder; writes nothing"),
     ("src/home_routing/rules.rs", "recorded_legacy_flow_digests", 1, Class::Read, "lists the routing receipts and reads the flow rule digests they record; writes nothing"),
     // Only `apply_folder` calls it, and only `apply_with` calls that, after its own check.
-    ("src/home_routing/rules.rs", "remove_old_block", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing/rules.rs", "remove_old_block", 1, Class::Under, "src/home_routing.rs::apply_with_replace"),
     // Only `revert_in` calls it, after its own check.
     ("src/home_routing/rules.rs", "revert_entry", 1, Class::Under, "src/home_routing.rs::revert_in"),
     ("src/home_routing/rules.rs", "state_file", 1, Class::Resolver, "returns the state file path of a config folder; writes nothing"),
     // `write_rules_file` calls it under `apply_with`; `revert_entry` calls it too, under the
     // check of `revert_in`.
-    ("src/home_routing/rules.rs", "update_rules_state", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing/rules.rs", "update_rules_state", 1, Class::Under, "src/home_routing.rs::apply_with_replace"),
 ];
 
 /// The join table of these rules: the home-function joins that may be on a HOME.
@@ -6075,7 +6075,7 @@ const METHOD_WRITE_EXCEPTIONS: &[HelperException] = &[];
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
 /// `cli: <command>`, or says why there is none as `no_runtime: <reason>`.
 const ROWS: &[Row] = &[
-    ("src/agent_install.rs", "apply_with_choices", 0, Class::Entry, "cli: agents-home-apply"),
+    ("src/agent_install.rs", "apply_with_replace", 0, Class::Entry, "cli: agents-home-apply"),
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
     ("src/agent_install.rs", "revert_in", 0, Class::Entry, "cli: agents-home-revert"),
     ("src/agent_install.rs", "state_root", 1, Class::Resolver, "returns the agents state root"),
@@ -6114,7 +6114,7 @@ const ROWS: &[Row] = &[
     ("src/home_retire.rs", "revert", 1, Class::WayOut, "go clean-up revert: renames the items back; same stops"),
     ("src/home_root.rs", "adopt_new", 2, Class::Resolver, "defines the HOME resolver; creates the folder only for a new HOME and checks that itself"),
     ("src/home_root.rs", "path", 1, Class::Resolver, "defines the HOME resolver; reads only"),
-    ("src/home_routing.rs", "apply_with", 0, Class::Entry, "cli: home-routing-apply"),
+    ("src/home_routing.rs", "apply_with_replace", 0, Class::Entry, "cli: home-routing-apply"),
     ("src/home_routing.rs", "new_receipt_dir", 1, Class::Resolver, "makes the receipt folder for the apply entries"),
     ("src/home_routing.rs", "read_state", 1, Class::Read, "reads the earlier block's state record; writes nothing"),
     ("src/home_routing.rs", "revert_in", 1, Class::Entry, "cli: home-routing-revert"),

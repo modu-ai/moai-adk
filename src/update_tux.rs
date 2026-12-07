@@ -1111,12 +1111,12 @@ fn blocked_row(lang: Lang, label: String, reason: &Value, home: &str) -> Row {
 }
 
 /// The next action a routing or agents conflict row shows (REQ-4, D-5): the apply command when
-/// the host carries a conflict-replace flag, else the manual guidance. conflict-replace stays
-/// host-config only: routing and agents carry no flag today, so their rows name the manual
-/// guidance. That guidance ends in the compare command `diff` against the new file's folded
-/// path (SPEC-20261205-update-conflict-visibility D-3); the row already names the conflicting
-/// file's folded path in front of it, and the screen pins count one occurrence of the file per
-/// row, so the command carries the new file alone.
+/// the host carries a conflict-replace flag for that file (the agents and the rules layers carry
+/// one since SPEC-20261207-update-conflict-replace; their rows hand in the host only when the
+/// offer names the row's file), else the manual guidance. That guidance ends in the compare
+/// command `diff` against the new file's folded path (SPEC-20261205-update-conflict-visibility
+/// D-3); the row already names the conflicting file's folded path in front of it, and the screen
+/// pins count one occurrence of the file per row, so the command carries the new file alone.
 fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) -> String {
     if let Some(flag) = host["conflict_replace"]["apply_flag"]
         .as_str()
@@ -1128,6 +1128,22 @@ fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) ->
         format!("해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요: diff {new_file}")
     } else {
         format!("to resolve, compare yours with the new file and keep one: diff {new_file}")
+    }
+}
+
+/// What an agents or rules row hands to [`conflict_next_text`] (SPEC-20261207-update-conflict-
+/// replace REQ-7): the host when its `conflict_replace` offer names a file for which `named`
+/// answers true, else an empty value, so a conflict the offer leaves out keeps its `diff`
+/// guidance (a flat agent file, a rules file that is a link).
+fn offer_host(host: &Value, named: impl Fn(&str) -> bool) -> &Value {
+    static NO_OFFER: Value = Value::Null;
+    let offered = host["conflict_replace"]["files"]
+        .as_array()
+        .is_some_and(|files| files.iter().any(|f| f["path"].as_str().is_some_and(&named)));
+    if offered {
+        host
+    } else {
+        &NO_OFFER
     }
 }
 
@@ -1238,7 +1254,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                             w(lang, W::Conflict),
                             conflict_next_text(
                                 lang,
-                                h,
+                                offer_host(h, |p| p == name),
                                 digest,
                                 &fold_home(home, &format!("{agents_src}/{name}"))
                             )
@@ -1365,7 +1381,12 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             parts.push(format!(
                 "{} {word}: {}",
                 fold_home(home, path),
-                conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""), &new_file)
+                conflict_next_text(
+                    lang,
+                    offer_host(h, |p| path.ends_with(&format!("/{p}"))),
+                    v["plan_digest"].as_str().unwrap_or(""),
+                    &new_file,
+                )
             ));
         } else {
             parts.push(format!("{file} {word}"));

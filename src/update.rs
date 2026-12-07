@@ -340,6 +340,72 @@ fn conflict_files(files: &[FilePlan]) -> Vec<ConflictFile> {
         .collect()
 }
 
+/// The offer of the agents layer or the rules layer for the conflicting files of one host
+/// (SPEC-20261207-update-conflict-replace REQ-1, REQ-2, REQ-8, REQ-10): the token binds the layer,
+/// the host and each file's path and both sha256 values. `offered` holds the files the layer found
+/// in conflict, as plain paths below the folder the backup reads them from. With no file nothing
+/// is offered; with a HOME that cannot take a backup the step is named instead of the offer.
+pub(crate) fn layer_conflict_offer(
+    layer: &str,
+    host: &str,
+    offered: Vec<ConflictFile>,
+    backup_root: &std::result::Result<PathBuf, String>,
+) -> (Option<ConflictReplace>, Option<BackupBlocked>) {
+    if offered.is_empty() {
+        return (None, None);
+    }
+    let root = match backup_root {
+        Ok(root) => root,
+        Err(why) => {
+            return (
+                None,
+                Some(BackupBlocked {
+                    step: "conflict-replace".into(),
+                    reason: why.clone(),
+                }),
+            )
+        }
+    };
+    let listing: String = offered
+        .iter()
+        .map(|f| format!("{}\t{}\t{}\n", f.path, f.current_sha256, f.new_sha256))
+        .collect();
+    let digest = sha256_hex(format!("{layer}\n{host}\n{listing}").as_bytes());
+    let hex = digest.strip_prefix("sha256:").unwrap_or(&digest);
+    let token = format!("conflict-replace:{layer}:{host}:{}", &hex[..16]);
+    let offer = ConflictReplace {
+        files: offered,
+        backup_root: root.to_string_lossy().into_owned(),
+        backup_layout: format!(
+            "<apply UTC>-{host}-{layer}-conflict/{ADOPT_MANIFEST} and <apply UTC>-{host}-{layer}-\
+             conflict/{ADOPT_FILES}/<path> (a copy of every replaced file, taken before any file \
+             is written; a second run in the same second uses <apply UTC>.2-{host}-{layer}-\
+             conflict)"
+        ),
+        apply_flag: format!("--confirm-conflict-replace {token}"),
+        confirm_token: token,
+    };
+    (Some(offer), None)
+}
+
+/// The conflict offers of the agents and the rules layer of a layer plan, in plan order.
+fn layer_offers<'a>(
+    agents: &'a crate::agent_install::Plan,
+    routing: &'a crate::home_routing::Plan,
+) -> Vec<&'a ConflictReplace> {
+    agents
+        .hosts
+        .iter()
+        .filter_map(|h| h.conflict_replace.as_ref())
+        .chain(
+            routing
+                .hosts
+                .iter()
+                .filter_map(|h| h.conflict_replace.as_ref()),
+        )
+        .collect()
+}
+
 /// The offer for the conflicting files of one host; `None` when no file is in conflict with a
 /// package file to write.
 fn conflict_offer(host: &str, files: &[FilePlan], backup_root: &Path) -> Option<ConflictReplace> {
@@ -2508,6 +2574,7 @@ fn routing_part(
     hosts: &[&str],
     previewed: &crate::home_routing::Plan,
     permission: &str,
+    replace: &[String],
 ) -> Result<serde_json::Value> {
     let p = crate::home_routing::plan_for(home, package, hosts)?;
     if routing_recheck_moved(hosts, previewed, &p) {
@@ -2515,7 +2582,15 @@ fn routing_part(
             json!({"state": "refused", "reason": "the routing plan changed after the confirmed preview; nothing written"}),
         );
     }
-    crate::home_routing::apply_for(home, package, hosts, &p.plan_digest, permission)
+    crate::home_routing::apply_with_replace(
+        home,
+        package,
+        hosts,
+        &crate::home_routing::Options::default(),
+        &p.plan_digest,
+        permission,
+        replace,
+    )
 }
 
 /// Whether the agents part has something to confirm: a write, or a flat-file conflict the person
@@ -2903,6 +2978,39 @@ fn update_command_core(
     if fresh.plan_digest != digest {
         return Err("stale or altered plan; re-preview required".into());
     }
+    // Every conflict replacement token must name an offer of this plan, in any layer, before the
+    // first write (SPEC-20261207-update-conflict-replace REQ-6). The skills apply takes the
+    // tokens of the skill hosts; the agents and the rules part take the ones of their layers.
+    let skill_offered = |t: &String| {
+        fresh.skills.hosts.iter().any(|h| {
+            h.conflict_replace
+                .as_ref()
+                .is_some_and(|c| &c.confirm_token == t)
+        })
+    };
+    let layer_tokens: Vec<String> = confirm_conflict_replace
+        .iter()
+        .filter(|t| {
+            layer_offers(&fresh.agents, &fresh.routing)
+                .iter()
+                .any(|c| &c.confirm_token == *t)
+        })
+        .cloned()
+        .collect();
+    let skill_tokens: Vec<String> = confirm_conflict_replace
+        .iter()
+        .filter(|t| skill_offered(t))
+        .cloned()
+        .collect();
+    if confirm_conflict_replace
+        .iter()
+        .any(|t| !skill_tokens.contains(t) && !layer_tokens.contains(t))
+    {
+        return Err(
+            "confirmation token does not match any conflict replacement in the plan; nothing written"
+                .into(),
+        );
+    }
     let skills = apply_update_in(
         home,
         &staged,
@@ -2910,7 +3018,7 @@ fn update_command_core(
         &fresh.skills.plan_digest,
         PERMISSION,
         &[],
-        confirm_conflict_replace,
+        &skill_tokens,
         allow_older,
     )?;
     let gate = gate_on_skills(&skills, &fresh);
@@ -2960,7 +3068,7 @@ fn update_command_core(
             }
             Vec::new()
         };
-        crate::agent_install::apply_with_choices(
+        crate::agent_install::apply_with_replace(
             home,
             &package,
             &agents_dir,
@@ -2968,12 +3076,19 @@ fn update_command_core(
             &p.plan_digest,
             PERMISSION,
             &chosen,
+            &layer_tokens,
         )
     })());
-    let routing =
-        part(test_fault("update_part_routing").and_then(|()| {
-            routing_part(home, &package, &routing_hosts, &fresh.routing, PERMISSION)
-        }));
+    let routing = part(test_fault("update_part_routing").and_then(|()| {
+        routing_part(
+            home,
+            &package,
+            &routing_hosts,
+            &fresh.routing,
+            PERMISSION,
+            &layer_tokens,
+        )
+    }));
     // #2875: the style, for the same confirmed hosts whose skill copy applied.
     let style = part((|| {
         test_fault("update_part_style")?;
@@ -4068,7 +4183,7 @@ pub(crate) fn create_backup_dir(backups: &Path, stamp: &str, host: &str) -> Resu
 ///
 /// Revision 2 of SPEC-20261125-update-conflict-baseline takes the same copy (`kind` `conflict`,
 /// folder `<stamp>-<host>-conflict`) of the files a confirmed replacement overwrites.
-fn adopt_backup(
+pub(crate) fn adopt_backup(
     home: &Path,
     host: &str,
     root: &Path,
@@ -4094,7 +4209,9 @@ fn adopt_backup(
         }
         copies.push((a.path.clone(), bytes, file_mode(&meta)));
     }
-    if kind == "conflict" {
+    // The skill conflicts (`conflict`) and the agents and rules layers (`agents-conflict`,
+    // `routing-conflict`) share one fault point.
+    if kind.ends_with("conflict") {
         test_fault("conflict_backup_copy")?;
     }
     let backups = crate::home_root::backup_root(home)?;
@@ -4847,6 +4964,7 @@ mod user_layer_tests {
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         };
         assert_eq!(
             routing_summary_file(&row(Some(section("linked")))),
@@ -4902,6 +5020,7 @@ mod user_layer_tests {
                 old_block: None,
                 legacy_flow: None,
                 backup_blocked: Vec::new(),
+                conflict_replace: None,
             }
         };
         let default_file = "/home/u/.claude/rules/moai.md";
@@ -5165,6 +5284,7 @@ mod routing_recheck_tests {
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         }
     }
 
@@ -5266,12 +5386,12 @@ mod routing_recheck_tests {
             "conflict"
         );
         fs::remove_file(rules.join("moai.md")).unwrap();
-        let out = routing_part(&home, &pkg, &["claude"], &previewed, PERMISSION).unwrap();
+        let out = routing_part(&home, &pkg, &["claude"], &previewed, PERMISSION, &[]).unwrap();
         assert_eq!(out["state"], json!("refused"), "{out}");
         assert_eq!(fs::read_dir(&rules).unwrap().count(), 0, "{out}");
         // Control: the plan the preview saw is applied, so the refusal above is the re-check's.
         let fresh = crate::home_routing::plan_for(&home, &pkg, &["claude"]).unwrap();
-        let out = routing_part(&home, &pkg, &["claude"], &fresh, PERMISSION).unwrap();
+        let out = routing_part(&home, &pkg, &["claude"], &fresh, PERMISSION, &[]).unwrap();
         assert_eq!(out["state"], json!("applied"), "{out}");
         assert!(rules.join("moai.md").is_file());
     }

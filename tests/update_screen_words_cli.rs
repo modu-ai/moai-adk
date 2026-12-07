@@ -227,3 +227,75 @@ fn the_counts_line_labels_what_each_number_is() {
         assert!(line.contains(folders), "{lang:?}: {line}");
     }
 }
+
+/// SPEC-20261207-update-conflict-replace AC-5 (REQ-7): a conflict row of the agents or rules
+/// layer whose host offers the replacement for that file shows the command with its token; a
+/// conflict the offer leaves out keeps the `diff` guidance. Both languages.
+#[test]
+fn a_conflict_row_with_an_offer_shows_the_replace_command() {
+    let offer = |token: &str, path: &str| {
+        json!({
+            "files": [{"path": path, "current_sha256": "sha256:aa", "new_sha256": "sha256:bb"}],
+            "backup_root": format!("/home/u/{}/backups", moai_cli::home_root::MOAI_DIR),
+            "backup_layout": "x",
+            "confirm_token": token,
+            "apply_flag": format!("--confirm-conflict-replace {token}"),
+        })
+    };
+    let agents_token = "conflict-replace:agents:claude:0123456789abcdef";
+    let routing_token = "conflict-replace:routing:claude:fedcba9876543210";
+    let file = "/home/u/.claude/rules/moai.md";
+    for lang in [Lang::En, Lang::Ko] {
+        let mut v = preview("preview-changes", |_| {});
+        v["agents"]["hosts"][0]["dir"] = json!("/home/u/.claude/agents/moai");
+        // moai-impl.md is offered; moai-audit.md is a conflict the offer leaves out.
+        v["agents"]["hosts"][0]["files"][0]["action"] = json!("conflict");
+        v["agents"]["hosts"][0]["files"][2]["action"] = json!("conflict");
+        v["agents"]["hosts"][0]["conflict_replace"] = offer(agents_token, "moai-impl.md");
+        v["routing"]["hosts"] = json!([{
+            "host": "claude", "config_dir": "/home/u/.claude",
+            "file": file, "preflight": "ok", "blocked_reason": null,
+            "section": {"path": file, "action": "conflict", "detail": null},
+            "flow": null,
+            "conflict_replace": offer(routing_token, "rules/moai.md")
+        }]);
+        let wide = View {
+            painter: Painter {
+                color: false,
+                unicode: false,
+                lang,
+            },
+            width: 400,
+            home: "/home/u".into(),
+            project: None,
+        };
+        let q = question(&v, &wide).replace('\u{a0}', " ");
+        // A row names its conflicts as parts joined by ` · `: one part per file.
+        let line_of = |name: &str| {
+            q.lines()
+                .flat_map(|l| l.split(" · "))
+                .find(|p| p.contains(name))
+                .unwrap_or_else(|| panic!("{lang:?}: no part for {name}: {q}"))
+                .to_string()
+        };
+        let plan_id = v["plan_digest"].as_str().unwrap();
+        let impl_line = line_of("moai-impl.md");
+        assert!(
+            impl_line.contains(&format!(
+                "moai update --confirm {plan_id} --confirm-conflict-replace {agents_token}"
+            )),
+            "{lang:?}: {impl_line}"
+        );
+        let audit_line = line_of("moai-audit.md");
+        assert!(audit_line.contains("diff "), "{lang:?}: {audit_line}");
+        assert!(
+            !audit_line.contains("--confirm-conflict-replace"),
+            "{lang:?}: {audit_line}"
+        );
+        let rules_line = line_of("moai.md");
+        assert!(
+            rules_line.contains(&format!("--confirm-conflict-replace {routing_token}")),
+            "{lang:?}: {rules_line}"
+        );
+    }
+}
