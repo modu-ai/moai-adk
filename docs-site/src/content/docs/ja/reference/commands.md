@@ -91,7 +91,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | コマンド | 1 行ヘルプ |
 | --- | --- |
-| `update` | Update MoAI from the installed package |
+| `update` | Install or update the MoAI skill and agents |
 | `go-state-plan` | Preview moving the Go-era .moai folder |
 | `go-state-apply` | Move a previewed Go-era .moai folder |
 | `go-state-revert-plan` | Preview undoing a Go-era folder move |
@@ -149,10 +149,10 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | コマンド | 1 行ヘルプ |
 | --- | --- |
-| `key-set` | Store a provider key in the vault |
-| `key-status` | Check a provider key without showing it |
-| `key-remove` | Remove a provider key from the vault |
-| `key-use` | Choose the named glm key of this project |
+| `key-set` | Store a provider key |
+| `key-status` | Check a key without showing it |
+| `key-remove` | Remove a stored key |
+| `key-use` | Choose this project's GLM key |
 | `key-which` | Say which glm key a launch from this folder uses |
 | `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
@@ -166,8 +166,8 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 | コマンド | 1 行ヘルプ |
 | --- | --- |
 | `claude-doctor` | Check that Claude Code reads your own AGENTS.md |
-| `doctor` | Diagnose the moai layer of your Claude Code setup |
-| `install-inspect` | Show the installed MoAI binaries |
+| `doctor` | Check the MoAI part of your Claude Code setup |
+| `install-inspect` | Show the installed MoAI |
 | `identity` | Show where a path sits in its clone |
 | `worktree-report` | Report the space worktrees use |
 | `optimize-plan` | Preview space that can be freed |
