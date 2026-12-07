@@ -245,57 +245,20 @@ const MANIFEST: &str = "skills/moai/references/source-manifest.json";
 /// The files that judge a pull request are here too, one entry per entry of
 /// `tools/protected_checks.json` (the list `check-guard` reads from the base branch):
 /// `tests/protected_paths_one_list.rs` fails when an entry of that list is not judged tier 2.
-pub const TIER2_PREFIXES: &[&str] = &[
-    "src/gate",
-    "src/test_weakening",
-    "src/ops/gate",
-    "src/flow.rs",
-    "src/card/land",
-    "src/hook",
-    "src/ops/hook",
-    "src/go_hooks",
-    "src/ops/go_hooks",
-    ".github/",
-    "tools/local_check.sh",
-    "install",
-    "scripts/install",
-    "src/install",
-    "src/agent_install",
-    "src/update",
-    "src/self_update",
-    "src/home",
-    "src/ops/home",
-    "src/ops/agents_home",
-    "src/migrat",
-    "src/go_state",
-    "src/go_settings",
-    "src/ops/go_settings",
-    "src/state_root",
-    "src/secret",
-    "src/vault",
-    "src/keys",
-    "src/key_vault",
-    "src/redact",
-    "src/forge/audit_status",
-    "src/forge/transport",
-    "src/worktree_include",
-    concat!(".worktree", "include"),
-    ".claude/",
-    ".codex/",
-    "tools/ci_scope.py",
-    "tools/check_guard.py",
-    "tools/protected_checks.json",
-    "tools/repo_scans.json",
-    "tools/self_check.sh",
-    "tools/review_checklist.json",
-    "src/audit_gate.rs",
-    "src/review_names",
-    "REVIEW.md",
-    "agents/audit.md",
-    "skills/moai/workflows/audit.md",
-    "AGENTS.md",
-    "CLAUDE.md",
-];
+///
+/// The list is built from [`FLOOR_CLASSES`], the one table that names each entry and its class.
+pub const TIER2_PREFIXES: &[&str] = &FLOOR_PREFIXES;
+
+/// The prefixes of [`FLOOR_CLASSES`], in its order.
+const FLOOR_PREFIXES: [&str; FLOOR_CLASSES.len()] = {
+    let mut out = [""; FLOOR_CLASSES.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = FLOOR_CLASSES[i].0;
+        i += 1;
+    }
+    out
+};
 
 /// The five classes of path the tier 2 floor may hold (SPEC-20261207-lean-checks-auto-landing
 /// REQ-10). Every entry of [`TIER2_PREFIXES`] names one in [`FLOOR_CLASSES`]; a path that fits
@@ -1809,7 +1772,7 @@ mod tests {
         let named: Vec<&str> = FLOOR_CLASSES.iter().map(|(p, _)| *p).collect();
         assert_eq!(
             named, TIER2_PREFIXES,
-            "the two tables list the same entries"
+            "the prefix list is the class table's"
         );
         for (i, p) in named.iter().enumerate() {
             assert!(!named[..i].contains(p), "`{p}` is listed twice");
