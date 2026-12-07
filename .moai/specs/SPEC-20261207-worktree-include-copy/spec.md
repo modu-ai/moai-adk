@@ -105,3 +105,21 @@ approval:
 | D-2 | `.claude/settings.local.json` is on the list | the user's pick of 2026-12-07: the recommended choice. The file may hold a person's local allow rules, so it is the line to look at first if a copy is ever questioned | one list line |
 | D-3 | Both `moai worktree-new` and the claim path of `src/worktree.rs` (`moai worktree-apply`, `git worktree add --lock`) copy | the user's pick of 2026-12-07: not the recommended choice (which was `worktree-new` only); revision 2 of this SPEC widens REQ-1, REQ-2, REQ-3, REQ-6, the scope, the plan and the acceptance to the claim path | the claim path's call in `apply` |
 | D-4 | The root line `!/.claude/settings.json` stays in `.gitignore`; REQ-9 drops only the unanchored repeat lines and the two outdated comments | the user's pick of 2026-12-07 (decision log ㊶): the recommended choice, after the check of revision 2 found that `SPEC-20261203-project-hooks-default` REQ-10 keeps the repository's own `.gitignore` tracking that file and its test `the_generated_gitignore_tracks_settings_and_ignores_local` pins the line; the primary's untracked `.claude/settings.json` keeps showing as `?? .claude/` until it is committed or excluded locally | one line |
+
+## Result
+
+작업: 이 SPEC(revision 3, 승인 digest `sha256:6e4f9ae495926bc6e9827a110b585eabd8a5f7f2ca09f83aa07526cc548891c9`). 코드는 `a20d67d858` 이후 `src/`가 바뀌지 않았고, 개정 3은 `.gitignore`의 `!/.claude/settings.json` 줄과 `gitignore_` 테스트 2개, 이 SPEC만 바꿨어요. 기준(base)은 통합 브랜치 끝 `a627914553`이에요. 이 Result를 적은 커밋은 승인 줄 커밋 `a96807ff23` 위에서 이 파일만 바꿔요.
+
+바뀐 것: `src/worktree_include.rs`(`copy_selected`와 그 도우미, `CLAUDE.local.md` 줄 경고 삭제), `src/worktree_new.rs`와 `src/worktree.rs`(`apply`)가 만든 뒤 복사를 부르고 답에 `include`를 더해요. 루트 `.worktreeinclude`(7줄)를 추적하고 `.gitignore`에서 중복 `.claude/*`와 `!.claude/settings.json`, `/.worktreeinclude`, 낡은 주석 2개를 정리했어요(루트 `!/.claude/settings.json`은 남겨요, D-4). 테스트는 `tests/worktree_include_copy.rs`(새 파일), `tests/worktree_place_cli.rs`(새 기준), `tests/repo_scans_table.rs`와 `tools/repo_scans.json`(등록)이에요. 이 clone의 `.git/info/exclude` 24행이 `/.worktreeinclude`를 무시해서 `.worktreeinclude`는 `git add -f`로 추적을 시작했어요(추적된 뒤에는 그 줄이 영향이 없어요).
+
+검증:
+- AC-1~AC-4 명령은 위 Acceptance의 `verify` 그대로예요. 개정 3 head에서 이 명령들을 돌린 결과(통과한 개수와 `check affected`의 test 단계 줄)는 READY 노트가 인용하는 `target/check-affected-<head12>/summary.txt`와 그 로그에 있어요. 개정 2 head(`7210a5f2ba`)에서는 AC-1 12개, AC-2 2개, AC-3 1개, AC-4 33개, 스캔 표 34개가 통과했고, 개정 3에서 바뀐 테스트(`gitignore_` 2개와 un-select 테스트)는 아직 이 문서를 쓴 시점에 돌리지 않았어요(not_run).
+- 가드 뮤턴트(코드를 지우고 이름 붙인 테스트를 돌린 뒤 되돌렸어요, 코드는 그 뒤로 그대로예요): 비밀 이름 검사 제거 → `copy_names_a_secret_name_a_link_and_an_oversized_file_and_copies_nothing_for_them` exit 100, 링크·크기 검사 제거 → 같은 테스트 exit 100, 200개 상한 제거 → `copy_stops_at_the_cap_and_names_the_rest` exit 100.
+- 개정 2 head `7b61d98918`의 `check affected` 한 번은 `launcher_auto_init::the_generated_gitignore_tracks_settings_and_ignores_local`이 실패해서(옛 SPEC `SPEC-20261203-project-hooks-default` REQ-10과 이 SPEC의 REQ-9 충돌) 증거가 아니에요. 그 전 `04f7c306b2`의 실행도 `test_tables`에서 멈춰 무효예요. 개정 3(사용자 선택 ㊶, ㊸)이 이 충돌을 풀어요.
+
+Acceptance:
+- AC-1: 개정 3 head의 실행 결과가 READY 노트에 있어요(이 문서를 쓴 시점에는 not_run, 개정 2 head에서는 통과).
+- AC-2: 개정 3의 `gitignore_` 2개가 바뀌었어요(이 문서를 쓴 시점에는 not_run).
+- AC-3: 개정 2 head에서 통과, 그 뒤 해당 테스트와 코드는 바뀌지 않았어요(READY 노트의 실행 결과를 봐요).
+- AC-4: 개정 2 head에서 통과, `tests/worktree_cli.rs`와 `src/worktree.rs`의 이 변경 부분은 그 뒤로 그대로예요(READY 노트의 실행 결과를 봐요).
+- AC-5: met — 카드 노트 13443(2026-12-07 17:44 KST): 이후 워크트리는 `include.copied`에 `.claude/agents/probe-ac5.md`와 `CLAUDE.local.md`를 답했고 `claude -p` 한 번에서 표지와 `probe-ac5`가 보였어요. 이전 워크트리는 파일이 없는 목록만 봤어요(세션 호출은 한 번만 하기로 했어요). `CLAUDE.local.md`는 이전에도 주 체크아웃에서 읽혔을 수 있어요.
