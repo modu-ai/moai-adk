@@ -103,4 +103,19 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-아직 구현 전이에요.
+구현이 끝났고 카드 체크 결과는 아래 "카드 체크" 줄이 정해요. 확인한 머리 커밋은 이 문서를 고치기 전의 `0bc57485877d` 예요.
+
+- AC-1: met · `go_moai_first_on_path_is_moved_aside_with_yes` 통과(백업 바이트 동일, 설치한 v4 가 먼저 잡힘, 되돌리는 명령과 `moai update` 안내 출력), `target/c852/green3.out`.
+- AC-2: met · `an_answer_yes_at_a_terminal_moves_the_go_moai_aside` 통과(가짜 터미널에서 `[y/N] ` 에 `y`).
+- AC-3: met · `a_declined_question_changes_nothing_and_prints_the_command` 통과(v3 바이트 그대로, `mv` 명령과 PATH 줄만 출력).
+- AC-4: met · `no_terminal_and_no_yes_changes_nothing_and_prints_the_command` 통과(묻지 않고 같은 출력).
+- AC-5: met · `a_folder_that_cannot_be_written_gets_the_command_only` 와 `an_existing_backup_name_is_never_overwritten` 통과.
+- AC-6: met · `a_go_moai_behind_a_link_moves_the_link_and_keeps_the_file` 통과(링크만 옮기고 실제 파일은 그대로).
+- AC-7: met · `the_path_line_is_shown_when_the_installed_moai_is_not_first` 통과.
+- AC-8: met 텍스트 부분과 `pwsh` 실행 부분 · `the_ps1_installer_has_the_same_go_aside_flow_in_text` 와 이 Mac 의 `pwsh` 로 돌린 `the_ps1_installer_moves_a_go_moai_aside_under_pwsh_with_yes`, `the_ps1_installer_changes_nothing_under_pwsh_without_yes` 통과. Windows 에서 돌린 결과는 없어요: not_verified.
+- AC-9: met · 카드 체크의 테스트 단계에서 `install_script_cli` 의 기존 테스트와 새 테스트가 모두 통과했어요(`target/check-affected-0bc57485877d/07-test.log`).
+- 새 테스트는 모두 15개예요(셸 13개, `pwsh` 실행 2개; 텍스트 확인 1개는 셸 13개에 들어 있어요). 위 AC 줄에 없는 안전 조건도 고정해요: 셸이 처음 찾는 파일과 같은 파일만 옮김, 따옴표가 든 경로는 옮기지 않음, 링크 폴더의 Go `moai` 는 새 링크로 바뀜, Rust 가 먼저인 경우 아무것도 옮기지 않음.
+- 뮤턴트(가드 하나씩 빼고 겨냥한 테스트가 실패하는지 확인, 모두 되돌림): 셸 일치 확인 → `a_file_that_is_not_the_moai_the_shell_finds_first_is_not_moved` 실패 exit 101, 따옴표 거절 → `a_path_with_a_quote_is_not_moved` 실패 exit 101, 나머지 여섯(쓰기 권한 확인, 백업 이름 중복 확인, 터미널 없음에서 동의, 거절을 동의로 처리, 후보 판정 범위, 이동 뒤 다시 링크)은 한 번에 적용해 여섯 테스트가 실패 exit 101, PowerShell 의 터미널 없음 동의 → `the_ps1_installer_changes_nothing_under_pwsh_without_yes` 실패 exit 101. 여섯을 한 번에 적용했기 때문에 가드와 테스트의 일대일 대응은 이름으로만 읽어요(`target/c852/mut1.out`, `mut2.out`, `mut3.out`, `ps1mut.out`).
+- 위험 경로: 이름 바꾸기는 테스트마다 만든 일회용 임시 HOME 과 임시 PATH 폴더 안에서만 돌았어요(가짜 `moai`, 가짜 `date`). 실제 HOME 의 `moai` 는 읽지도 바꾸지도 않았어요. 권한 없는 폴더, 이미 있는 백업 이름, 링크, 따옴표 경로 경우도 같은 임시 폴더에서 돌았어요.
+- 카드 체크: 첫 실행(head `3dac5087bf`)은 `test_scan` 에서 FAIL 이었고 원인은 제 테스트 헬퍼의 `.env_clear()` 였어요(`.clean_env()` 로 고침). 두 번째 실행(head `0bc57485877d`)은 3632개 중 3631개 통과, `heavy_slot_cli` 의 `a_slot_record_carries_the_wait_the_kind_and_the_hold_seconds` 한 개가 실패해 `result=FAIL` 이에요. 이 테스트는 제 변경과 겹치지 않고(`src/` 를 바꾸지 않음), 리더가 알려진 부하 민감 테스트로 C-854 에서 고친다고 전했어요. C-854 가 랜딩된 새 팁에서 한 번 더 돌려 모든 단계가 exit 0 이어야 랜딩해요: 아직 not_run.
+- 한계: 설치 스크립트는 Windows 에서 돌리지 않았어요. 실제 사용자 HOME 에서의 설치도 돌리지 않았어요.
