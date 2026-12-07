@@ -5,8 +5,11 @@
 //!
 //! What a head needs to qualify is what the landing itself asks, read before anything is written:
 //!
-//! - the card's newest verdict is a PASS and names the head (a card with no verdict, or whose
-//!   newest verdict is a FAIL, is an exception);
+//! - the card's newest verdict is a PASS and names the head; a card with no verdict, or whose
+//!   newest verdict is a FAIL on an older head than its newest READY note, is asked about the head
+//!   that note names, which the batch lands only on a passing card-set check, a tier below 2 and
+//!   no weakened test ([`super::receipt`], REQ-11, REQ-12); any other card without a PASS is an
+//!   exception;
 //! - no HOLD is in force on the card;
 //! - the head is not the head of another card of the queue;
 //! - the batch can join it onto the tip and the landing's read-only refusals pass (a tier 2 head
@@ -24,6 +27,7 @@
 //! of the lane registry may call it, as for `card land-batch`.
 
 use super::batch::{self, BatchRequest, MAX_HEADS};
+use super::receipt;
 use crate::card::input;
 use crate::card::landed;
 use crate::ledger::{self, workflow, workflow::LEADER_BY, LedgerError};
@@ -51,8 +55,12 @@ fn refused(why: impl std::fmt::Display) -> String {
 struct Pick {
     name: String,
     head: String,
-    /// The event id of the PASS, which orders the queue (the first review first).
+    /// The event id of the PASS, which orders the queue (the first review first); 0 for a head
+    /// that stands on its READY note.
     event: i64,
+    /// The head stands on the card-set check its READY note names, not on a verdict.
+    by_receipt: bool,
+    card_id: i64,
 }
 
 fn exception(card: &str, head: Option<&str>, reason: &str) -> Value {
@@ -108,28 +116,52 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                 continue;
             }
         };
-        let Some(newest) = events.last() else {
-            exceptions.push(exception(
-                &name,
-                None,
-                "no_verdict: no PASS is recorded yet",
-            ));
-            continue;
+        // The head to ask of the batch: the head of a newest PASS, or, when the card has no
+        // verdict (or its newest FAIL is on an older head than its newest READY note), the head
+        // that note names; the batch judges that one on its card-set check, tier and the
+        // weakened-test scan (SPEC-20261207-lean-checks-auto-landing REQ-11, REQ-12).
+        let ready = match receipt::newest_ready_head(conn, card_id) {
+            Ok(head) => head,
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    None,
+                    &format!("the notes cannot be read ({e})"),
+                ));
+                continue;
+            }
         };
-        if !newest.pass {
-            exceptions.push(exception(
-                &name,
-                Some(&newest.head),
-                "verdict_fail: the newest verdict of the card is a FAIL",
-            ));
-            continue;
-        }
+        let (head, event, by_receipt) = match events.last() {
+            Some(newest) if newest.pass => (newest.head.clone(), newest.event_id, false),
+            Some(newest) => match ready {
+                Some(ready) if ready != newest.head => (ready, 0, true),
+                _ => {
+                    exceptions.push(exception(
+                        &name,
+                        Some(&newest.head),
+                        "verdict_fail: the newest verdict of the card is a FAIL",
+                    ));
+                    continue;
+                }
+            },
+            None => match ready {
+                Some(ready) => (ready, 0, true),
+                None => {
+                    exceptions.push(exception(
+                        &name,
+                        None,
+                        "no_verdict: no PASS is recorded yet and no READY note names a head",
+                    ));
+                    continue;
+                }
+            },
+        };
         match workflow::current_hold(conn, card_id) {
             Ok(None) => {}
             Ok(Some(hold)) => {
                 exceptions.push(exception(
                     &name,
-                    Some(&newest.head),
+                    Some(&head),
                     &format!("hold: {} ({})", hold.reason, hold.category),
                 ));
                 continue;
@@ -137,27 +169,31 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
             Err(e) => {
                 exceptions.push(exception(
                     &name,
-                    Some(&newest.head),
+                    Some(&head),
                     &format!("the hold cannot be read ({e})"),
                 ));
                 continue;
             }
         }
-        if let Some(other) = found.iter().find(|p| p.head == newest.head) {
+        if let Some(other) = found.iter().find(|p| p.head == head) {
             exceptions.push(exception(
                 &name,
-                Some(&newest.head),
+                Some(&head),
                 &format!("same_head: the head is also the head of {}", other.name),
             ));
             continue;
         }
         found.push(Pick {
             name,
-            head: newest.head.clone(),
-            event: newest.event_id,
+            head,
+            event,
+            by_receipt,
+            card_id,
         });
     }
-    found.sort_by_key(|p| p.event);
+    // The cards on a PASS first, by the time of that PASS; the cards on a receipt after them, by
+    // card number.
+    found.sort_by_key(|p| (p.by_receipt, if p.by_receipt { p.card_id } else { p.event }));
     Ok((found, exceptions))
 }
 
