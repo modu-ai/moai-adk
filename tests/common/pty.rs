@@ -690,7 +690,7 @@ fn child_cpu_seconds(pid: u32) -> Option<f64> {
     let fields = after_comm.split_whitespace().collect::<Vec<_>>();
     // `after_comm` starts at field 3 (`state`), so `utime` (14) sits at 11 and `stime` (15)
     // at 12 here.
-    let ticks: u64 = fields.get(11)?.parse().ok()? + fields.get(12)?.parse().ok()?;
+    let ticks: u64 = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
     let tcks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     if tcks <= 0 {
         return None;
