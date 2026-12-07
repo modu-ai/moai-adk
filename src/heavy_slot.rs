@@ -3653,13 +3653,6 @@ mod reclaim_tests {
         Reap(c.spawn().unwrap())
     }
 
-    fn holder_of(child: &Reap) -> Holder {
-        Holder {
-            pid: child.pid(),
-            comm: "sleep".into(),
-        }
-    }
-
     /// `slot-0` of `folder` holds the record of a holder whose pid is dead; `extra` adds keys.
     /// The command carries a secret that must never reach the log.
     fn dead_record(folder: &Path, name: &str, extra: serde_json::Value) -> i64 {
@@ -3706,16 +3699,13 @@ mod reclaim_tests {
         let d = tempfile::tempdir().unwrap();
         let dead = dead_record(d.path(), "holder-lane", json!({}));
         let mut leftover = sleeper(false);
-        let listed = vec![holder_of(&leftover)];
+        let l = leftover.pid();
         look(d.path(), |_| {
             Some((
-                listed
-                    .iter()
-                    .map(|h| Holder {
-                        pid: h.pid,
-                        comm: h.comm.clone(),
-                    })
-                    .collect(),
+                vec![Holder {
+                    pid: l,
+                    comm: "sleep".into(),
+                }],
                 "proc",
             ))
         });
