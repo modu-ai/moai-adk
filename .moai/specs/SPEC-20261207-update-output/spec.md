@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-update-output
 title: "moai update 출력: 자르지 않는 안내 경로, 충돌로 남은 층 목록, ~/.claude 경로, 빠진 파일 제거"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/update-output-20261207
+approval: {by: user, at: 2026-12-07, basis: "카드 노트 13436(USER-DECISION, 리더 채팅의 선택 질문)과 결정 로그 ㊷: D-1~D-3 승인, D-4 '보관 폴더로 옮기기' 선택. 작성 레인이 digest를 커밋 488f610e27에서 moai spec show로 다시 읽어 노트의 값과 같음을 확인하고 옮겨 적었어요.", digest: "sha256:bacbd15ed0de98ad466c62ac6b3cd34ebd4dc13fa7d874c99c7066a8186d33de"}
 ---
 
 # moai update 출력: 자르지 않는 안내 경로, 충돌로 남은 층 목록, ~/.claude 경로, 빠진 파일 제거
@@ -25,6 +26,11 @@ branch: card/update-output-20261207
 - agents의 설치 기록 없는 파일(baseline 없음)은 따로 열린 agents 카드가 맡아요. 이 SPEC은 agents를 바꾸지 않아요.
 - 사용자가 치운 스킬 폴더를 update가 다시 만드는 문제(⑥)는 따로 열린 카드가 맡아요.
 - 설치 기록이 없는 파일, 사용자가 고친 파일은 지우지도 옮기지도 않아요.
+
+## Interview
+
+- Q1: 이 작업의 범위와 방향은? → A: (사용자가 붙인 moai update 화면, 2026-12-07 07:3x KST, 카드 본문) 잘린 안내 경로, 빠진 남은 층 목록, 링크 따라간 프로필 경로를 고치고, 리더 메모(노트 13332)로 새 버전이 뺀 파일의 제거를 더했어요.
+- Q2: 남은 선택은 무엇인가? → A: 아래 Decisions D-1~D-4예요. 사용자가 리더 채팅의 선택 질문에서 D-1~D-3은 승인, D-4는 '보관 폴더로 옮기기'를 골랐어요(노트 13436).
 
 ## Decisions
 
@@ -78,4 +84,4 @@ branch: card/update-output-20261207
 
 ## Result
 
-(초안: 승인 전이에요)
+- 2026-12-07: 개정 1을 사용자가 승인했어요(노트 13436). 코드는 아직 없어요.
