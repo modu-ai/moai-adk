@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-release-smoke-nextest-pin
 title: "The release check runs the smoke harness on all three platforms and fails when the installed nextest is not the pinned version"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/release-smoke-nextest-pin-20261207
+approval: {by: user, at: 2026-12-07, basis: "리더의 USER-DECISION 노트 note:835:13444와 결정 로그 ㊺(2026-12-07 17:51 KST): 사용자가 승인을 골랐어요. 승인 digest는 리더가 head d6f1e76abf의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:64bdb0d2728bf7cd18e64b1563118de4753af44647a5131e47bc9093b8a85882"}
 ---
 
 # The release check runs the smoke harness on all three platforms and fails when the installed nextest is not the pinned version
