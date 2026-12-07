@@ -30,6 +30,7 @@ const NEWER: &str = moai_cli::home_root::MOAI_DIR;
 const OLD_IMPL: &str = "an earlier moai-impl written before receipts existed\n";
 /// A flat agent file of the earlier layout that is not ours: its nested copy is a flat conflict.
 const FLAT_AUDIT: &str = "my own audit agent\n";
+const NESTED_AUDIT: &str = "a nested audit agent that differs from the package's\n";
 const OLD_RULES: &str = "an earlier rules/moai.md\n";
 const OLD_FLOW: &str = "an earlier rules/moai-flow.md\n";
 
@@ -117,6 +118,9 @@ fn conflict_home() -> (Home, PathBuf) {
     let exe = install(&h.home);
     put(&agent_file(&h.home, "moai-impl.md"), OLD_IMPL);
     put(&h.home.join(".claude/agents/moai-audit.md"), FLAT_AUDIT);
+    // The nested copy of the same name exists too and differs: the flat file is what makes it a
+    // flat-file conflict, which keeps its own question and is never part of the offer.
+    put(&agent_file(&h.home, "moai-audit.md"), NESTED_AUDIT);
     put(&rules_file(&h.home, "moai.md"), OLD_RULES);
     put(&rules_file(&h.home, "moai-flow.md"), OLD_FLOW);
     (h, exe)
@@ -329,11 +333,12 @@ fn ac3_the_tokens_back_the_files_up_and_replace_them_and_nothing_without_them() 
         new_rules
     );
     assert_ne!(read(&rules_file(&h.home, "moai-flow.md")), "", "flow rule");
-    // The flat file of someone else's is still theirs.
+    // The flat file of someone else's is still theirs, and its nested namesake is not replaced.
     assert_eq!(
         read(&h.home.join(".claude/agents/moai-audit.md")),
         FLAT_AUDIT
     );
+    assert_eq!(read(&agent_file(&h.home, "moai-audit.md")), NESTED_AUDIT);
 
     let dirs = backup_dirs(&h.home, "-claude-agents-conflict");
     assert_eq!(dirs.len(), 1, "{dirs:?}");
