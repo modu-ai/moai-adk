@@ -1436,7 +1436,7 @@ fn settings_from_plan(shown: &str, plan: &Value, owned: Map<String, Value>) -> S
         preview: json!({
             "action": plan["action"],
             "settings_path": plan["settings_path"],
-            "files": settings_files(&plan),
+            "files": settings_files(plan),
             "conflicts": plan["conflicts"],
             "confirm_replace": plan.get("confirm_replace"),
         }),
