@@ -907,7 +907,7 @@ enum Command {
     /// `moai-audit-claim` comment, then re-reads. The lowest reservation id on the head wins
     /// (user decision #2403 c6784520362). Start the audit only when `outcome` is `reserved`.
     AuditClaim,
-    /// Update MoAI from the installed package
+    /// Install or update the MoAI skill and agents
     ///
     /// Update the skill from the package installed with this binary (#2522): previews like
     /// update-plan and writes nothing unless confirmed — in a terminal it asks once; elsewhere
@@ -3884,11 +3884,10 @@ mod help_rules {
                 tree.find_subcommand(word).is_some(),
                 "`moai {text}`: `{word}` is no command of this build"
             );
-            let on_the_root = moai_cli::help::GROUPS
-                .iter()
-                .flat_map(|g| g.commands.iter())
-                .any(|(w, root)| *w == word && *root);
-            assert!(on_the_root, "`moai {word}` is not a root command");
+            assert!(
+                moai_cli::help::ENGLISH_ROOT.contains(&word),
+                "`moai {word}` is not a root command"
+            );
             let argv: Vec<&str> = std::iter::once("moai").chain(words).collect();
             let parsed = configured()
                 .try_get_matches_from(&argv)
@@ -3897,7 +3896,7 @@ mod help_rules {
             assert_eq!(parsed, Ok(()), "`moai {text}` does not parse");
         }
         assert_eq!(slash, ["/moai project"]);
-        assert!(shell >= 6, "{shell} shell commands");
+        assert!(shell >= 5, "{shell} shell commands");
     }
 
     /// Attaching the examples keeps the commands in their declared order (#2839 audit N1).

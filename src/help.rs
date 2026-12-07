@@ -19,8 +19,9 @@ pub struct Group {
 }
 
 /// Every command word in exactly one group (pinned by `help_table_names_every_command_once`).
-/// `true` marks the commands the root help shows (#2799 B 6865555998, root draft 6865796537);
-/// the rest appear only in `help --all`.
+/// `true` marks the commands the Korean root help shows (#2799 B 6865555998, root draft
+/// 6865796537); the English root help shows [`ENGLISH_ROOT`], the commands a person types
+/// (user instruction 2026-12-07). The rest appear only in `help --all`.
 pub const GROUPS: &[Group] = &[
     Group {
         heading: "Start",
@@ -1034,7 +1035,7 @@ pub fn arg_help(command: &str, id: &str) -> Option<&'static str> {
 
 /// The launchers the root help shows on one line.
 const LAUNCHERS: [&str; 2] = ["cc", "glm"];
-const LAUNCHER_LINE: (&str, &str) = ("cc, glm", "Start a Claude Code or GLM session");
+const LAUNCHER_LINE: (&str, &str) = ("cc, glm", "Start a session (-r resume, -c continue)");
 
 /// The Korean one-line about of each command the root help shows (S6d, #2825; design 8). The
 /// other commands keep their English about in `help --all` until S6e moves the command help.
@@ -1201,6 +1202,20 @@ pub fn render_groups_in(cmd: &Command, all: bool, width: usize, lang: Lang) -> S
     out
 }
 
+/// The commands the English root help lists, and no others: what a person types. Every other
+/// command stays in `help --all` (`the_commands_taken_off_the_root_help_stay_in_help_all`).
+pub const ENGLISH_ROOT: &[&str] = &[
+    "cc",
+    "glm",
+    "update",
+    "key-set",
+    "key-status",
+    "key-remove",
+    "key-use",
+    "doctor",
+    "install-inspect",
+];
+
 /// The first steps the root help names, in the order a new person takes them (#3004 P1): the
 /// command after the binary name and what it does. A command starting with `/` is typed inside
 /// the session, not to the shell. `the_getting_started_and_example_commands_exist` (in
@@ -1208,27 +1223,34 @@ pub fn render_groups_in(cmd: &Command, all: bool, width: usize, lang: Lang) -> S
 /// `update` comes before the session (SPEC-20261117-installer-skill-agents REQ-11): it installs
 /// the skill that `/moai project` needs.
 pub const GETTING_STARTED: &[(&str, &str)] = &[
-    ("install-inspect", "Check the installed MoAI"),
     ("update", "Install or update the MoAI skill and agents"),
-    ("cc", "Start a session in this folder (or: glm)"),
+    ("cc", "Start a Claude Code session here (or: glm)"),
     ("/moai project", "In the session: set up this project"),
 ];
 
 /// A few commands to copy, each with what it does (#3004 P1); parsed against the real command
 /// tree by the same test.
 pub const ROOT_EXAMPLES: &[(&str, &str)] = &[
-    // SPEC-20261124-launcher-retire-role-flags: a session is named by `--name` and the role
-    // is entered inside it; at 60 columns this ends before column 59, so it never wraps.
-    ("cc --name lane-1", "start a named session"),
+    ("cc", "start a session in this folder"),
+    ("cc -r", "resume the last session"),
     ("update", "preview and apply an update"),
-    ("project-detect .", "show the facts of this project"),
 ];
 
 /// Where the root help sends a reader for more: the word after the binary name and why.
 const ROOT_MORE: &[(&str, &str)] = &[
     ("help --all", "every command"),
-    ("<command> --help", "options and examples of one command"),
+    ("<command> --help", "options of one command"),
 ];
+
+/// The heading the root help gives a group: the update group lists only `update` there, so it
+/// reads `Update`; `help --all` keeps the full heading.
+fn root_heading(heading: &'static str) -> &'static str {
+    if heading == "Update and move" {
+        "Update"
+    } else {
+        heading
+    }
+}
 
 /// One row of the root help: `lead` spaces, the left cell (`plain` is what it reads, `styled`
 /// the same with style codes), then the about in the column every block shares.
@@ -1277,6 +1299,7 @@ pub fn render_root(cmd: &Command, bin: &str, width: usize, color: bool) -> Strin
     }
     let mut commands = Vec::new();
     for (heading, list) in group_rows(cmd, false, Lang::En) {
+        let heading = root_heading(heading);
         // A group heading is a row without an about: its own line, one level in.
         commands.push(Row {
             lead: 2,
@@ -1354,7 +1377,11 @@ fn group_rows(cmd: &Command, all: bool, lang: Lang) -> Vec<(&'static str, Vec<(S
     for g in GROUPS {
         let mut list = Vec::new();
         for (word, root) in g.commands {
-            if !all && !root {
+            let on_root = match lang {
+                Lang::En => ENGLISH_ROOT.contains(word),
+                Lang::Ko => *root,
+            };
+            if !all && !on_root {
                 continue;
             }
             if !all && LAUNCHERS.contains(word) {
@@ -1472,7 +1499,7 @@ pub fn configure_styled(
     };
     // The English root help ends with its own "More" block instead of the footer lines.
     let template = if root_en {
-        format!("MoAI-ADK {version} — agentic development kit\n\n{usage_lines}\n\n{groups}")
+        format!("MoAI-ADK {version} — agentic development kit\n\nUsage: {bin} <command> [options]\n\n{groups}")
     } else {
         format!(
             "MoAI-ADK {version} — agentic development kit\n\n{usage_lines}\n\n{groups}{options}\n{footer}\n"
@@ -2724,8 +2751,12 @@ mod tests {
         assert!(ko.starts_with("시작\n  cc, glm  "), "{ko}");
         assert!(ko.contains(LAUNCHER_LINE_KO), "{ko}");
         assert!(!ko.contains("About "), "{ko}");
+        // The Korean root list keeps its own commands (its abouts are keyed on the `true`
+        // flags); the English root help lists only ENGLISH_ROOT, a subset of them.
         assert!(ko.contains("  project-detect  "), "{ko}");
-        assert_eq!(ko.lines().count(), en.lines().count());
+        for word in ENGLISH_ROOT.iter().filter(|w| !LAUNCHERS.contains(w)) {
+            assert!(ko.contains(&format!("  {word}  ")), "{word}: {ko}");
+        }
     }
 
     /// `text` without its SGR style codes (`ESC [ … m`).
@@ -2767,10 +2798,7 @@ mod tests {
                 text.contains("\n\nCommands\n  Start\n    cc, glm  "),
                 "{text}"
             );
-            assert!(
-                text.contains("\n\nExamples\n  moai cc --name lane-1  "),
-                "{text}"
-            );
+            assert!(text.contains("\n\nExamples\n  moai cc  "), "{text}");
             assert!(text.ends_with("command\n"), "{text}");
             assert!(!text.contains("\n\n\n"), "{text}");
             for line in text.lines() {
@@ -2783,8 +2811,8 @@ mod tests {
                 .lines()
                 .filter_map(|l| {
                     [
-                        "  1. moai install-inspect",
-                        "  moai cc --name lane-1",
+                        "  1. moai update",
+                        "  moai update",
                         "  moai help --all",
                         "    cc, glm",
                     ]
@@ -2808,10 +2836,7 @@ mod tests {
             styled.contains("\x1b[1mGetting started\x1b[0m"),
             "{styled:?}"
         );
-        assert!(
-            styled.contains("\x1b[1mmoai install-inspect\x1b[0m"),
-            "{styled:?}"
-        );
+        assert!(styled.contains("\x1b[1mmoai update\x1b[0m"), "{styled:?}");
         assert_eq!(without_styles(&styled), plain);
     }
 
@@ -2819,12 +2844,7 @@ mod tests {
     /// tree is checked in `main.rs`), and the binary name is the one given.
     #[test]
     fn the_first_steps_name_root_commands_and_the_given_binary() {
-        let root_words: std::collections::BTreeSet<&str> = GROUPS
-            .iter()
-            .flat_map(|g| g.commands.iter())
-            .filter(|(_, root)| *root)
-            .map(|(w, _)| *w)
-            .collect();
+        let root_words: std::collections::BTreeSet<&str> = ENGLISH_ROOT.iter().copied().collect();
         for (text, _) in GETTING_STARTED.iter().chain(ROOT_EXAMPLES.iter()) {
             if text.starts_with('/') {
                 continue;
@@ -2833,7 +2853,7 @@ mod tests {
             assert!(root_words.contains(word), "{text}");
         }
         let text = render_root(&root_cmd(), "bin-x", 80, false);
-        assert!(text.contains("  1. bin-x install-inspect  "), "{text}");
+        assert!(text.contains("  1. bin-x update  "), "{text}");
         assert!(!text.contains(" moai "), "{text}");
     }
 
@@ -2850,7 +2870,7 @@ mod tests {
         assert!(at("update") < at("cc"));
         assert!(at("cc") < at("/moai project"));
         let text = render_root(&root_cmd(), "moai", 80, false);
-        assert!(text.contains("  2. moai update  "), "{text}");
+        assert!(text.contains("  1. moai update  "), "{text}");
     }
 
     /// S6d AC-2: `help --all` shows the root commands in Korean and keeps the other abouts in
@@ -3006,7 +3026,7 @@ mod tests {
         };
         let en = render(false, Lang::En);
         assert!(
-            en.contains("\nUsage: moai <command> [options]\n       moai cc|"),
+            en.contains("\nUsage: moai <command> [options]\n\nGetting started\n"),
             "{en}"
         );
         // The English root help ends with its "More" block (#3004 P1), not the footer lines;

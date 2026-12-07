@@ -1,7 +1,7 @@
 //! `key-use` (SPEC-20261201-glm-key-modes): binds the current project to a named glm key, or
 //! removes that binding. No key entry is changed and no key is read out.
 
-/// Choose the named glm key of this project
+/// Choose this project's GLM key
 ///
 /// Record in the vault that this project uses the glm key stored under a name with
 /// `moai key-set glm --name <name>`, or remove that record with `--clear`. The record stays on
