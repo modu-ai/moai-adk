@@ -416,6 +416,136 @@ fn step_named(plan: &Value, name: &str) -> Value {
         .unwrap_or_else(|| panic!("no {name} step: {plan}"))
 }
 
+/// The user's own settings a Go project holds: the shared file moves into the backup with the Go
+/// folder, so none of these keys may name `.moai/`.
+fn user_settings() -> Value {
+    json!({
+        "permissions": {"allow": ["Bash(git status)"], "deny": ["Read(./.env)"],
+                        "additionalDirectories": ["/tmp/elsewhere"]},
+        "env": {"EDITOR": "vim"},
+        "model": "opus",
+        "outputStyle": "Explanatory",
+        "statusLine": {"type": "command", "command": "my-status"},
+        "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "my-check"}]}]},
+        "enabledPlugins": {"x@y": false},
+    })
+}
+
+/// A Go project whose recorded settings and local settings `go-state-apply` will move and copy.
+fn go_project_with_user_settings() -> GoFx {
+    let mut fx = GoFx::new();
+    fx.deployed(".moai/config/sections/a.yaml", "a: 1\n");
+    fx.deployed(".claude/settings.json", &user_settings().to_string());
+    fx.write(".claude/settings.local.json", "{\"model\":\"local\"}\n");
+    fx.manifest();
+    fx
+}
+
+/// The apply's UTC stamp (`20261207T224438Z`) read as the plan's `<UTC>` placeholder.
+fn stamp_placeholder(path: &str) -> String {
+    let is_stamp = |part: &str| {
+        part.len() == 16
+            && part.as_bytes()[8] == b'T'
+            && part.ends_with('Z')
+            && part[..8].bytes().all(|b| b.is_ascii_digit())
+            && part[9..15].bytes().all(|b| b.is_ascii_digit())
+    };
+    path.split('/')
+        .map(|part| if is_stamp(part) { "<UTC>" } else { part })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// [`go_compare`] for a step whose preview names a folder where the apply moves the folder's
+/// files: a row covers the file named by it or any file under it, every changed file is covered
+/// by a row, and every row covers a changed file.
+fn go_compare_folders(fx: &GoFx, step: &Value) {
+    let id = step["step"].as_str().unwrap().to_string();
+    let said = previewed(step).unwrap_or_else(|e| panic!("{e}"));
+    let before = go_files(fx);
+    let v = fx.apply_step(step);
+    assert_eq!(v["ok"], json!(true), "{id}: {v}");
+    let did: BTreeSet<String> = written(&before, &go_files(fx))
+        .iter()
+        .map(|p| stamp_placeholder(p))
+        .collect();
+    let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
+    let uncovered: Vec<&String> = did
+        .iter()
+        .filter(|f| !said.iter().any(|r| covers(r, f)))
+        .collect();
+    let idle: Vec<&String> = said
+        .iter()
+        .filter(|r| !did.iter().any(|f| covers(r, f)))
+        .collect();
+    assert!(
+        uncovered.is_empty() && idle.is_empty(),
+        "step {id}: changed files the preview does not name {uncovered:?}; rows that change \
+         nothing {idle:?}; rows {said:?}; changed {did:?}"
+    );
+}
+
+#[test]
+fn the_go_state_preview_names_the_files_and_folders_go_state_apply_moves() {
+    let fx = go_project_with_user_settings();
+    let step = step_named(&fx.update_plan(), "go-state");
+    assert_eq!(step["state"], json!("needs_decision"), "{step}");
+    assert_eq!(step["apply"]["argv"][1], json!("go-state-apply"), "{step}");
+    go_compare_folders(&fx, &step);
+}
+
+#[test]
+fn the_go_residue_preview_names_the_files_go_residue_apply_moves() {
+    let mut fx = GoFx::new();
+    // A Rust state (marker and profile) beside files the Go generation left, proven by a manifest
+    // and byte-identical to what it deployed, in a git repository that tracks them.
+    fx.write(
+        ".moai/moai.json",
+        &json!({"generation": "moai", "created_by": "moai-cli test",
+                "go_backup": ".moai-backup"})
+        .to_string(),
+    );
+    fx.write(".moai/project.yaml", "schema_version: 2\n");
+    fx.deployed(".moai/policies/core/a.md", "# core policy\n");
+    fx.deployed(".moai/workflows/gtd.md", "# gtd workflow\n");
+    fx.manifest();
+    common::git::git_ok(&fx.root, &["init", "-q"]);
+    common::git::git_ok(&fx.root, &["add", "-A"]);
+    common::git::git_ok(
+        &fx.root,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "fixture",
+        ],
+    );
+    let step = step_named(&fx.update_plan(), "go-residue");
+    assert!(step["apply"].is_object(), "{step}");
+    go_compare_folders(&fx, &step);
+}
+
+#[test]
+fn the_settings_merge_preview_names_the_files_claude_settings_apply_writes() {
+    let fx = go_project_with_user_settings();
+    let moved = step_named(&fx.update_plan(), "go-state");
+    assert_eq!(fx.apply_step(&moved)["ok"], json!(true));
+    fx.with_profile();
+    for step in steps(&fx.update_plan())
+        .into_iter()
+        .filter(|s| s["state"] == json!("ready"))
+    {
+        assert_eq!(fx.apply_step(&step)["ok"], json!(true), "{step}");
+    }
+    let step = step_named(&fx.update_plan(), "claude-settings-merge");
+    assert_eq!(step["state"], json!("needs_decision"), "{step}");
+    go_compare(&fx, &step);
+}
+
 #[test]
 fn the_go_settings_preview_names_the_file_go_settings_apply_cleans() {
     let fx = go_project_with_plans_key();

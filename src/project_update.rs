@@ -463,6 +463,13 @@ fn go_state_step(
         .any(|i| i.path == state_root::MOAI_DIR && i.action == "move");
     if moves {
         let mut step = go_state_preview_step(root, shown, &picked, settings)?;
+        // The pick also rewrites the local settings file in place, after its backup copy.
+        if let (Some(files), Some(local)) = (
+            step.preview["files"].as_array_mut(),
+            picked.local_references.as_ref(),
+        ) {
+            files.push(json!({"path": local.file, "action": "update"}));
+        }
         if let Some((words, _)) = &mut step.apply {
             words.push(go_state::REWRITE_PICK.into());
             step.reason = format!(
@@ -528,6 +535,9 @@ fn go_state_preview_step(
         *classes.entry(i.class.as_str()).or_insert(0) += 1;
     }
     let mut preview = json!({
+        // C-863: what the printed `go-state-apply` moves, copies or creates; none while nothing
+        // moves.
+        "files": if pending { go_state_files(root, plan) } else { Vec::new() },
         "classes": classes,
         "kinds": plan.kinds,
         "counterparts": plan.counterparts,
@@ -2323,6 +2333,13 @@ fn claude_settings_merge_step(root: &Path, shown: &str, install_pending: bool) -
         "settings_path": plan["settings_path"],
         "conflicts": plan["conflicts"],
     }));
+    // C-863: what `claude-settings-apply` writes with this stdin; only the command the step
+    // prints writes anything.
+    pv["files"] = Value::Array(if state == "needs_decision" {
+        settings_apply_rows(root, &plan)
+    } else {
+        Vec::new()
+    });
     if state == "conflict" && !conflicts.is_empty() {
         let keep = claude::current_settings(root).ok().and_then(|current| {
             let mut mine = stdin.clone();
@@ -2335,7 +2352,7 @@ fn claude_settings_merge_step(root: &Path, shown: &str, install_pending: bool) -
             let desired =
                 claude::user_settings_desired_in(root, &mine, SettingsScope::Project).ok()?;
             let plan = claude::settings_plan_in(root, &desired, SettingsScope::Project).ok()?;
-            keep_mine_choice(shown, &conflicts, &plan, mine)
+            keep_mine_choice(root, shown, &conflicts, &plan, mine)
         });
         let skip = json!({
             "id": "skip",
@@ -2365,6 +2382,7 @@ fn claude_settings_merge_step(root: &Path, shown: &str, install_pending: bool) -
 /// key at the file's value. `plan` is the plan made with that stdin; with a conflict left, or with
 /// nothing to write, there is no such command and the choice is left out.
 fn keep_mine_choice(
+    root: &Path,
     shown: &str,
     conflicts: &[String],
     plan: &Value,
@@ -2382,8 +2400,65 @@ fn keep_mine_choice(
             conflicts.join(", ")
         ),
         "plan_digest": digest,
+        "files": settings_apply_rows(root, plan),
         "apply": {"argv": argv("claude-settings-apply", shown, digest), "stdin": Value::Object(stdin)},
     }))
+}
+
+/// C-863: the files a `claude-settings-apply` of `plan` writes: the settings file and MoAI's
+/// record of the keys it owns (the receipt log aside); nothing when the plan writes nothing.
+fn settings_apply_rows(root: &Path, plan: &Value) -> Vec<Value> {
+    let mut rows = settings_files(plan);
+    if !rows.is_empty() {
+        let record = state_root::rel(root, "manifests/claude-settings.json");
+        rows.extend(file_rows(root, &[record]));
+    }
+    rows
+}
+
+/// C-863: the files and folders a `go-state-apply` of `plan` moves, copies or creates. A folder
+/// row covers every file under it (the Go folder's rename, the dated backup area, whose
+/// `<UTC>` is the apply's stamp); the receipt inside the backup area is covered by its row.
+fn go_state_files(root: &Path, plan: &go_state::GoStatePlan) -> Vec<Value> {
+    let row = |path: &str, action: &str| json!({"path": path, "action": action});
+    let mut rows = Vec::new();
+    for item in plan.items.iter().filter(|i| i.action == "move") {
+        rows.push(row(&item.path, "move"));
+    }
+    if let Some(backup) = &plan.go_backup {
+        rows.push(row(backup, "create"));
+    }
+    for m in &plan.state_moves {
+        match m.action.as_str() {
+            "move" => {
+                rows.push(row(&m.from, "move"));
+                rows.push(row(&m.to, "create"));
+            }
+            "set-aside" => rows.push(row(&m.from, "move")),
+            _ => {}
+        }
+    }
+    for r in plan.restores.iter().filter(|r| r.action == "copy") {
+        rows.push(row(&r.to, "create"));
+    }
+    for f in plan.root_files.iter().filter(|f| f.action == "move") {
+        rows.push(row(&f.path, "move"));
+    }
+    if let Some(area) = &plan.backup_to {
+        rows.push(row(area, "create"));
+        if let Some((folder, _)) = area.rsplit_once('/') {
+            let ignore = format!("{folder}/.gitignore");
+            // The apply writes the backup area's `.gitignore` only where there is none.
+            if plan.layout == "folder_moves" || !root.join(&ignore).exists() {
+                rows.push(row(&ignore, "create"));
+            }
+        }
+    }
+    if matches!(plan.layout, "folder_moves" | "legacy_into_new") {
+        let marker = format!("{}/{}", state_root::MOAI_DIR, state_root::NEW_MARKER);
+        rows.push(row(&marker, "create"));
+    }
+    rows
 }
 
 fn agents_local_merge_step(root: &Path, shown: &str) -> Result<Step> {
@@ -2590,6 +2665,17 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
     );
     let mut preview = crate::go_residue::preview(&survey);
     preview["bundles"] = json!({"proven": proven, "changed": changed});
+    // C-863: what the printed `--bundle proven` command moves: each proven file, and the dated
+    // backup folder (with its receipt) it moves into.
+    let mut files: Vec<Value> = Vec::new();
+    if apply.is_some() {
+        for c in found.iter().filter(|c| c.class == "go_same") {
+            files.push(json!({"path": c.path, "action": "move"}));
+        }
+        let area = format!("{}/backups/<UTC>", state_root::MOAI_DIR);
+        files.push(json!({"path": area, "action": "create"}));
+    }
+    preview["files"] = Value::Array(files);
     Ok(Step {
         name: "go-residue",
         state,
