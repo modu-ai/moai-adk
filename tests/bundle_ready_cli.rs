@@ -494,7 +494,7 @@ fn without_a_recorded_branch_the_old_tip_default_stays() {
     assert_eq!(code, 1, "no recorded branch keeps the old default: {v}");
     let message = v["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("origin/v2026.11.0"),
+        message.contains("origin/v4"),
         "the refusal names the old default: {v}"
     );
 }
@@ -513,7 +513,7 @@ fn a_github_flow_profile_keeps_the_old_tip_default() {
     assert_eq!(code, 1, "github-flow keeps the old default: {v}");
     let message = v["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("origin/v2026.11.0"),
+        message.contains("origin/v4"),
         "the refusal names the old default, not the recorded branch: {v}"
     );
 }

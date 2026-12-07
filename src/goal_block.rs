@@ -137,7 +137,7 @@ pub fn build(fixture: &Value) -> Result<Value, String> {
         Some(Value::String(s)) => s.as_str(),
         Some(v) => {
             return Err(invalid(&format!(
-                "milestone must be a string (for example \"v2026.11.0\"), got {}",
+                "milestone must be a string (for example \"v4\"), got {}",
                 kind_of(v)
             )))
         }
@@ -282,7 +282,7 @@ mod tests {
             assert_eq!(
                 err(json!({"milestone": value})),
                 format!(
-                    "invalid fixture: milestone must be a string (for example \"v2026.11.0\"), got {kind}"
+                    "invalid fixture: milestone must be a string (for example \"v4\"), got {kind}"
                 )
             );
         }

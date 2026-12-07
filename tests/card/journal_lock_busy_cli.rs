@@ -366,7 +366,7 @@ fn every_journal_writing_op_answers_one_busy_envelope() {
                 "--base-sha".into(),
                 head.clone(),
                 "--base-branch".into(),
-                "v2026.11.0".into(),
+                "v4".into(),
                 "--default-branch".into(),
                 "main".into(),
             ],

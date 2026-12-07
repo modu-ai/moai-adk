@@ -28,7 +28,7 @@
 # --offline --locked --bin moai`. A Windows type check is not an item: see
 # docs/ci-rc-ci-spec.md.
 #
-# The base of diff-check is SELF_CHECK_BASE (default: the local branch v2026.11.0, not its
+# The base of diff-check is SELF_CHECK_BASE (default: the local branch v4, not its
 # remote copy, which stays behind until someone pushes); the change is everything from its
 # merge base with HEAD to the working folder, untracked files included. A base that does not
 # resolve makes diff-check not_run (with --pre-ready: diff-check and spec-check).
@@ -82,7 +82,7 @@ slot_max="${MOAI_HEAVY_SLOT_MAX:-3}"
 slot_min_free="${MOAI_HEAVY_SLOT_MIN_FREE_GB:-50}"
 folder="$(printf '%s' "$(basename "$root")" | tr -c 'A-Za-z0-9._-' '_')"
 slot_name="${MOAI_HEAVY_SLOT_NAME:-self-check-${folder}-$$}"
-base_ref="${SELF_CHECK_BASE:-v2026.11.0}"
+base_ref="${SELF_CHECK_BASE:-v4}"
 head="$(git rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null || echo unknown)"
 failed=""
 not_run=""

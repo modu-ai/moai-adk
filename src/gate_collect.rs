@@ -22,7 +22,7 @@ pub struct Target<'a> {
     pub owner: &'a str,
     pub repo: &'a str,
     pub pr: u64,
-    /// A local ref or SHA for the integration tip (for example `refs/remotes/origin/v2026.11.0`).
+    /// A local ref or SHA for the integration tip (for example `refs/remotes/origin/v4`).
     pub tip: &'a str,
     /// PR numbers whose REVIEW.md draft the user confirmed.
     pub review_confirmed_prs: Vec<u64>,

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,
-    /// Local ref of the integration branch, e.g. `origin/v2026.11.0`; a worktree whose
+    /// Local ref of the integration branch, e.g. `origin/v4`; a worktree whose
     /// HEAD it contains counts as merged. Nothing is fetched.
     #[arg(long)]
     integration_ref: String,

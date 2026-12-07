@@ -220,12 +220,10 @@ fn the_remote_default_branch_is_recommended_before_the_current_one() {
 #[test]
 fn a_rerun_recommends_the_recorded_branch() {
     let w = World::new();
-    w.branch("v2026.11.0");
-    w.write_profile(Some(
-        json!({"flow": "m-flow", "integration_branch": "v2026.11.0"}),
-    ));
+    w.branch("v4");
+    w.write_profile(Some(json!({"flow": "m-flow", "integration_branch": "v4"})));
     let v = w.plan();
-    assert_eq!(v["recommendation"]["branch"], "v2026.11.0");
+    assert_eq!(v["recommendation"]["branch"], "v4");
     let reason = v["recommendation"]["reason"].as_str().unwrap();
     assert!(reason.contains("recorded"), "reason: {reason}");
 }
@@ -274,15 +272,13 @@ fn a_missing_recorded_target_is_reported() {
 #[test]
 fn an_occupied_worktree_is_reported() {
     let w = World::new();
-    w.branch("v2026.11.0");
+    w.branch("v4");
     let other = w.project.parent().unwrap().join("demo-occupied");
     git(
         &w.project,
-        &["worktree", "add", other.to_str().unwrap(), "v2026.11.0"],
+        &["worktree", "add", other.to_str().unwrap(), "v4"],
     );
-    w.write_profile(Some(
-        json!({"flow": "m-flow", "integration_branch": "v2026.11.0"}),
-    ));
+    w.write_profile(Some(json!({"flow": "m-flow", "integration_branch": "v4"})));
     let before = w.branches();
     let v = w.plan();
     assert_eq!(v["state"]["kind"], "occupied-worktree");

@@ -4,7 +4,7 @@
 
 MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Code 中运行同一套工作流（读取 → 计划 → 执行 → 验证 → 审计 → 同步）。
 
-> **状态：候选版本，尚未发布。** 本分支（`v2026.11.0`）包含的是 Rust 世代的 `2026.11.0-rc.1` 版本（命令为 `moai`），目前还没有发布任何发行资产。现在的稳定版是 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x 世代（[发行列表](https://github.com/modu-ai/moai-adk/releases)）。
+> **状态：候选版本，尚未发布。** 本分支（`v4`）包含的是 Rust 世代的 `2026.11.0-rc.1` 版本（命令为 `moai`），目前还没有发布任何发行资产。现在的稳定版是 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x 世代（[发行列表](https://github.com/modu-ai/moai-adk/releases)）。
 
 ## 适用人群
 
@@ -32,7 +32,7 @@ flowchart TD
 
 ## 状态与兼容性
 
-| 项目 | RC1（`v2026.11.0` 分支） | Go 3.x（`main` 分支） |
+| 项目 | RC1（`v4` 分支） | Go 3.x（`main` 分支） |
 | --- | --- | --- |
 | 语言 | Rust | Go |
 | 命令 | `moai` | `moai` |

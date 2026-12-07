@@ -5136,8 +5136,8 @@ mod where_tests {
             Head::Branch("feature/login")
         );
         assert_eq!(
-            head_of("ref: refs/heads/v2026.11.0\n"),
-            Head::Branch("v2026.11.0")
+            head_of("ref: refs/heads/v4.2650.10\n"),
+            Head::Branch("v4.2650.10")
         );
         assert_eq!(head_of(&format!("{FULL_SHA}\n")), Head::Detached("0123456"));
         assert_eq!(head_of(FULL_SHA), Head::Detached("0123456"));
@@ -5165,7 +5165,7 @@ mod where_tests {
         }
     }
 
-    const PROFILE: &str = r#"{"schema_version":2,"project_id":"p","work_flow":{"flow":"m-flow","integration_branch":"v2026.11.0"}}"#;
+    const PROFILE: &str = r#"{"schema_version":2,"project_id":"p","work_flow":{"flow":"m-flow","integration_branch":"v4.2650.10"}}"#;
 
     /// Risk 3 of the SPEC: the profile names the integration branch and else the remote's
     /// default branch; a repository with neither shows no item.
@@ -5174,11 +5174,11 @@ mod where_tests {
         let origin = "ref: refs/remotes/origin/main\n";
         assert_eq!(
             integration_from(Some(PROFILE), Some(origin)).as_deref(),
-            Some("v2026.11.0")
+            Some("v4.2650.10")
         );
         assert_eq!(
             integration_from(Some(PROFILE), None).as_deref(),
-            Some("v2026.11.0")
+            Some("v4.2650.10")
         );
         assert_eq!(
             integration_from(None, Some(origin)).as_deref(),

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 pub struct Args {
     /// Any checkout of the repository.
     project: PathBuf,
-    /// Local ref of the integration branch, e.g. `origin/v2026.11.0`. Nothing is fetched.
+    /// Local ref of the integration branch, e.g. `origin/v4`. Nothing is fetched.
     #[arg(long)]
     integration_ref: String,
     /// A change newer than this many minutes keeps a row (at least 60).

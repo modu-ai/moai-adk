@@ -383,7 +383,7 @@ function Main {
         if ($arg -in "--version", "-version") {
             if ($i + 1 -ge $Arguments.Count) { Fail "--version needs a value" }
             $given = [string]$Arguments[++$i]
-            # `v2026.11.0` and the tag `moai-adk-v2026.11.0` name the same version.
+            # `v4.2650.0` and the tag `moai-adk-v4.2650.0` name the same version.
             $Version = $given
             if ($Version.StartsWith($TagPrefix)) { $Version = $Version.Substring($TagPrefix.Length) }
             if ($Version.StartsWith("v")) { $Version = $Version.Substring(1) }

@@ -4,7 +4,7 @@
 
 MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger.
 
-> **Status: release candidate, not yet released.** This branch (`v2026.11.0`) holds the Rust generation, version `2026.11.0-rc.1` (command `moai`). No release assets are published for it yet. The stable release today is the Go 3.x generation on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch ([releases](https://github.com/modu-ai/moai-adk/releases)).
+> **Status: release candidate, not yet released.** This branch (`v4`) holds the Rust generation, version `2026.11.0-rc.1` (command `moai`). No release assets are published for it yet. The stable release today is the Go 3.x generation on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch ([releases](https://github.com/modu-ai/moai-adk/releases)).
 
 ## Who it is for
 
@@ -32,7 +32,7 @@ The workflow text the hosts load is in [skills/moai/](skills/moai/SKILL.md).
 
 ## Status and compatibility
 
-| Item | RC1 (`v2026.11.0` branch) | Go 3.x (`main` branch) |
+| Item | RC1 (`v4` branch) | Go 3.x (`main` branch) |
 | --- | --- | --- |
 | Language | Rust | Go |
 | Command | `moai` | `moai` |

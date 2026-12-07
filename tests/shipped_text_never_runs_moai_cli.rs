@@ -71,9 +71,8 @@ const GUIDES: [&str; 1] = ["SECURITY.md"];
 
 /// The workflows, scripts and scan list that build or run the executable
 /// (SPEC-20261129-retire-moai-cli-name AC-8).
-const BUILD_TOOLS: [&str; 7] = [
+const BUILD_TOOLS: [&str; 6] = [
     ".github/workflows/release.yml",
-    ".github/workflows/ci.yml",
     "tools/self_check.sh",
     "tools/smoke/run.sh",
     "scripts/benchmark.sh",

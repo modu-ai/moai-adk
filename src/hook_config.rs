@@ -13,7 +13,7 @@
 //! [hooks.primary_checkout]         # B3
 //! enabled = true
 //! repos = ["/Users/me/src/moai-adk"]
-//! allow_commands = ["git switch v2026.11.0"]
+//! allow_commands = ["git switch v4"]
 //! deny_commits_on = ["main"]       # #2878: no commit/revert/cherry-pick on these branches
 //!
 //! [hooks.commit_identity]          # #2878: no commit under a test identity

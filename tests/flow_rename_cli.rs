@@ -61,7 +61,7 @@ fn base() -> Value {
 
 fn with(flow: &str) -> Value {
     let mut profile = base();
-    profile["work_flow"] = json!({"flow": flow, "integration_branch": "v2026.11.0"});
+    profile["work_flow"] = json!({"flow": flow, "integration_branch": "v4"});
     profile
 }
 

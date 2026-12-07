@@ -3,12 +3,11 @@
 # `workflow_dispatch` run with `apply: true`, and even then this workflow only CREATES the
 # missing labels listed under `added`. It never edits, renames, recolours or deletes a label
 # (HOLD-00B-1: the label taxonomy is undecided).
+# It has no `pull_request` trigger (SPEC-20261207-release-ci-v4): the only workflows that run on a
+# pull request to `v4` are `audit-gate` and `check-guard`.
 name: moai-label-sync
 
 on:
-  pull_request:
-    branches: [v2026.11.0]
-    paths: [".github/moai/labels.yml", ".github/workflows/moai-label-sync.yml"]
   workflow_dispatch:
     inputs:
       apply:

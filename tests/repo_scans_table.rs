@@ -740,6 +740,21 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "writes `HEADVER` into the temporary repository it builds and plans a release there",
     ),
     (
+        "tests/card/release_ci_v4.rs",
+        &[
+            "CLAUDE.md",
+            "docs-site/src/content/docs/concepts/agentic-git-flow.md",
+            "docs-site/src/content/docs/ja/concepts/agentic-git-flow.md",
+            "docs-site/src/content/docs/ko/concepts/agentic-git-flow.md",
+            "docs-site/src/content/docs/zh/concepts/agentic-git-flow.md",
+            "src/branch_gc.rs",
+            "src/headver.rs",
+            "src/versioning.rs",
+            "tools/local_check.sh",
+        ],
+        "the entries of its history list: path text compared with the `git ls-files` list, never opened by name; the old-branch-name scan opens every tracked text file through that list and runs in the wide set",
+    ),
+    (
         "tests/check_affected_selection.rs",
         &["skills/moai/SKILL.md", "Cargo.toml", "src/lib.rs"],
         "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds; `put(p, ..)` writes Cargo.toml and src/lib.rs into the temporary Rust project its fixture builds, never reads the checkout's own",

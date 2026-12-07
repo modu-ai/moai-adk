@@ -1,19 +1,17 @@
-//! The workflows under `.github/workflows/`: permissions, pinned actions, the `ci` matrix and its
-//! caches, the candidate verification, label sync and check-guard, with the check set script and
-//! the protected path list they rely on. Each rule takes a file name and its text and names the
-//! file when it refuses; each test runs it on the checked-in files and on broken copies.
+//! The workflows under `.github/workflows/`: permissions, pinned actions, the release workflow's
+//! platforms, the reusable target check, label sync and check-guard, with the check set script
+//! and the protected path list they rely on. Each rule takes a file name and its text and names
+//! the file when it refuses; each test runs it on the checked-in files and on broken copies.
 //! Everything is read offline: nothing here shows how GitHub evaluates an expression, what a
 //! token may do or how a run ends. Text that later changes to the workflows and scripts edit
-//! sits in the tests ending in `_pinned_text`, and in one whole test without that ending:
-//! `every_full_scope_job_sets_the_scope_and_keeps_the_diff_base`.
+//! sits in the tests ending in `_pinned_text`.
 
 use crate::github_yaml_read::{
     crlf, file_text, hidden_breaks_are_refused, not_allowed, read, Yaml,
 };
-use moai_cli::flow::is_candidate_check;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs,
     io::Write,
     path::Path,
@@ -27,20 +25,17 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const WORKFLOW_DIR: &str = ".github/workflows";
 const AUDIT_GATE: &str = ".github/workflows/audit-gate.yml";
 const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
-const CANDIDATE: &str = ".github/workflows/candidate.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
-const CI: &str = ".github/workflows/ci.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
+const RELEASE: &str = ".github/workflows/release.yml";
 const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 7] = [
+const WORKFLOWS: [&str; 5] = [
     "audit-gate.yml",
     "candidate-target.yml",
-    "candidate.yml",
     "check-guard.yml",
-    "ci.yml",
     "moai-label-sync.yml",
     "release.yml",
 ];
@@ -60,10 +55,7 @@ const TARGETS: [(&str, &str); 3] = [
 ];
 
 const BASE_SHA: &str = "${{ github.event.pull_request.base.sha }}";
-const CHECK_NAME: &str = "ci / ${{ matrix.target }} / ${{ matrix.leg }}";
 const NEXTEST_STEP: &str = "cargo-nextest (pinned, sha256-checked)";
-const SUPERSEDED_RUN: &str = "./target/debug/moai gate-ci-superseded";
-const CANDIDATE_RUN: &str = "./target/debug/moai gate-candidate-summary";
 
 // ---- reading ----
 
@@ -218,27 +210,12 @@ fn step<'a>(file: &str, steps: &'a [Yaml], name: &str) -> Result<(usize, &'a Yam
     }
 }
 
-fn step_with_id<'a>(file: &str, steps: &'a [Yaml], id: &str) -> Result<&'a Yaml, String> {
-    steps
-        .iter()
-        .find(|step| step.get("id").and_then(Yaml::str) == Some(id))
-        .ok_or_else(|| format!("{file}: no step with id `{id}`"))
-}
-
 fn run_of<'a>(file: &str, step: &'a Yaml) -> Result<&'a str, String> {
     text_at(file, step, "run")
 }
 
 fn uses_of(step: &Yaml) -> &str {
     step.get("uses").and_then(Yaml::str).unwrap_or("")
-}
-
-fn joined_runs(steps: &[Yaml]) -> String {
-    steps
-        .iter()
-        .map(|step| step.get("run").and_then(Yaml::str).unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn is_hex(text: &str, len: usize) -> bool {
@@ -296,7 +273,7 @@ fn decided_set(dir: &str, names: &[String]) -> Checked {
 }
 
 #[test]
-fn workflow_set_is_exactly_the_decided_seven() {
+fn workflow_set_is_exactly_the_decided_five() {
     let names = workflow_names();
     decided_set(WORKFLOW_DIR, &names).unwrap();
     let mut extra = names.clone();
@@ -425,572 +402,6 @@ fn every_action_is_pinned_to_a_commit_sha() {
     );
 }
 
-// ---- ci ----
-
-fn ci_build_numbers(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    for job in ["check", "windows-build"] {
-        let env = at(file, &flow, &format!("jobs.{job}.env"))?;
-        is_text(
-            file,
-            env,
-            "MOAI_BUILD_NUMBER",
-            "${{ github.run_attempt == '1' && github.run_number || '' }}",
-        )?;
-        need(
-            env.get("MOAI_LOCAL_BUILD").is_none(),
-            file,
-            format!("job `{job}` sets MOAI_LOCAL_BUILD"),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn ci_builds_carry_the_run_number_on_the_first_attempt_only() {
-    holds(
-        CI,
-        &repo(CI),
-        ci_build_numbers,
-        &[
-            (
-                "github.run_attempt == '1' && github.run_number || ''",
-                "github.run_number",
-                "`MOAI_BUILD_NUMBER`",
-            ),
-            (
-                "      CARGO_TERM_COLOR: never\n",
-                "      MOAI_LOCAL_BUILD: 1\n",
-                "sets MOAI_LOCAL_BUILD",
-            ),
-        ],
-    );
-}
-
-fn targets_checkout_and_check_name(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.targets.steps")?;
-    let checkout = steps
-        .iter()
-        .rev()
-        .find(|step| matches!(step.get("name"), None | Some(Yaml::Null)))
-        .or_else(|| steps.first())
-        .ok_or_else(|| format!("{file}: the targets job has no step"))?;
-    is_text(file, checkout, "with.ref", BASE_SHA)?;
-    is_text(file, &flow, "jobs.check.name", CHECK_NAME)
-}
-
-#[test]
-fn ci_targets_decide_scope_from_the_base_commit() {
-    holds(
-        CI,
-        &repo(CI),
-        targets_checkout_and_check_name,
-        &[
-            (BASE_SHA, "${{ github.sha }}", "`with.ref`"),
-            (
-                "name: ci / ${{ matrix.target }} / ${{ matrix.leg }}",
-                "name: ci / ${{ matrix.target }}",
-                "`jobs.check.name`",
-            ),
-        ],
-    );
-}
-
-fn decide_script_text(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.targets.steps")?;
-    let script = run_of(file, step(file, steps, "Decide check matrix")?.1)?;
-    for needle in ["matrix=\"$full\"", "github.event_name"] {
-        has(file, script, needle)?;
-    }
-    // No path is read or classified: nothing may narrow the matrix.
-    for gone in ["ci_scope", "git diff", "python"] {
-        lacks(file, script, gone)?;
-    }
-    // `gh` as a word of its own: `through` ends in the same two letters.
-    need(
-        !script
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-            .any(|word| word == "gh"),
-        file,
-        "the decide script calls gh",
-    )?;
-    full_matrix(file, text).map(|_| ())
-}
-
-#[test]
-fn ci_targets_decide_scope_from_the_base_commit_pinned_text() {
-    holds(
-        CI,
-        &repo(CI),
-        decide_script_text,
-        &[
-            (
-                "matrix=\"$full\"",
-                "matrix=\"$linux\"",
-                "no `matrix=\"$full\"`",
-            ),
-            (
-                "github.event_name",
-                "github.event",
-                "no `github.event_name`",
-            ),
-            (
-                "release=false\n",
-                "release=false\n          gh api x\n",
-                "the decide script calls gh",
-            ),
-            (
-                "release=false\n",
-                "release=false\n          python3 x.py\n",
-                "holds `python`",
-            ),
-            (
-                "release=false\n",
-                "release=false\n          git diff --name-only\n",
-                "holds `git diff`",
-            ),
-            (
-                "release=false\n",
-                "release=false\n          matrix='[]'\n",
-                "the matrix is not assigned the full list only",
-            ),
-        ],
-    );
-}
-
-/// The include list every run of the ci matrix gets: the one list `full`, assigned to `matrix`
-/// by the only assignment the decide script has.
-fn full_matrix(file: &str, text: &str) -> Result<Vec<Value>, String> {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.targets.steps")?;
-    let run = run_of(file, step_with_id(file, steps, "decide")?)?;
-    let assigned: Vec<&str> = run
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("matrix="))
-        .collect();
-    need(
-        assigned == ["matrix=\"$full\""],
-        file,
-        format!("the matrix is not assigned the full list only: {assigned:?}"),
-    )?;
-    let first = steps
-        .first()
-        .ok_or_else(|| format!("{file}: the targets job has no step"))?;
-    need(
-        first
-            .get("with")
-            .and_then(|w| w.get("ref"))
-            .and_then(Yaml::str)
-            == Some(BASE_SHA),
-        file,
-        "the targets job lost its base checkout",
-    )?;
-    let found: Vec<&str> = run
-        .lines()
-        .filter_map(|line| line.strip_prefix("full='")?.strip_suffix('\''))
-        .collect();
-    match found[..] {
-        [one] => serde_json::from_str(one).map_err(|e| format!("{file}: `full` list: {e}")),
-        _ => Err(format!("{file}: {} `full` lists", found.len())),
-    }
-}
-
-fn field<'a>(file: &str, entry: &'a Value, key: &str) -> Result<&'a str, String> {
-    entry[key]
-        .as_str()
-        .ok_or_else(|| format!("{file}: a matrix entry has no `{key}`"))
-}
-
-fn legs(file: &str, entries: &[Value]) -> Result<BTreeSet<(String, String)>, String> {
-    entries
-        .iter()
-        .map(|e| {
-            Ok((
-                field(file, e, "target")?.to_string(),
-                field(file, e, "leg")?.to_string(),
-            ))
-        })
-        .collect()
-}
-
-fn runners(file: &str, entries: &[Value]) -> Result<BTreeMap<String, String>, String> {
-    entries
-        .iter()
-        .map(|e| {
-            Ok((
-                field(file, e, "target")?.to_string(),
-                field(file, e, "runner")?.to_string(),
-            ))
-        })
-        .collect()
-}
-
-fn full_matrix_after_merge(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    is(file, &flow, "on.push.branches", &list(&["v2026.11.0"]))?;
-    at(file, &flow, "on.workflow_dispatch")?;
-    is_text(
-        file,
-        &flow,
-        "concurrency.cancel-in-progress",
-        "${{ github.event_name == 'pull_request' }}",
-    )?;
-    need(
-        text_at(file, &flow, "concurrency.group")?.contains("github.sha"),
-        file,
-        "`concurrency.group` has no github.sha",
-    )?;
-    is_text(
-        file,
-        &flow,
-        "jobs.windows-build.if",
-        "${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') }}",
-    )?;
-    need(
-        at(file, &flow, "jobs.check")?.get("if").is_none(),
-        file,
-        "job `check` has an `if`",
-    )
-}
-
-#[test]
-fn rc_ci_moves_the_full_matrix_after_merge_without_cancelling_it() {
-    holds(
-        CI,
-        &repo(CI),
-        full_matrix_after_merge,
-        &[
-            (
-                "  push:\n    branches: [v2026.11.0]",
-                "  push:\n    branches: [main]",
-                "`on.push.branches`",
-            ),
-            (
-                "  workflow_dispatch:\n",
-                "",
-                "nothing at `on.workflow_dispatch`",
-            ),
-            (
-                "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-                "cancel-in-progress: true",
-                "`concurrency.cancel-in-progress`",
-            ),
-            (
-                "github.event.pull_request.number || github.sha",
-                "github.event.pull_request.number || github.ref",
-                "has no github.sha",
-            ),
-            (
-                "if: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') }}",
-                "if: ${{ github.event_name != 'pull_request' }}",
-                "`jobs.windows-build.if`",
-            ),
-            (
-                "    needs: [targets]\n    runs-on: ${{ matrix.runner }}",
-                "    needs: [targets]\n    if: false\n    runs-on: ${{ matrix.runner }}",
-                "job `check` has an `if`",
-            ),
-        ],
-    );
-}
-
-fn macos_waits_are_replaced(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let concurrency = at(file, &flow, "jobs.check.concurrency")?;
-    is(file, concurrency, "cancel-in-progress", &Yaml::Bool(false))?;
-    let group: Vec<&str> = text_at(file, concurrency, "group")?
-        .split_whitespace()
-        .collect();
-    need(
-        group.join(" ")
-            == "${{ github.event_name == 'push' && github.run_attempt == '1' \
-                && startsWith(matrix.target, 'macos-') \
-                && format('ci-push-{0}-{1}', matrix.target, matrix.leg) \
-                || format('ci-run-{0}-{1}-{2}-{3}', github.run_id, github.run_attempt, \
-                matrix.target, matrix.leg) }}",
-        file,
-        "`jobs.check.concurrency.group` is not the per macOS target and leg group",
-    )?;
-    let after_merge = full_matrix(file, text)?;
-    let mut shared = Vec::new();
-    for entry in &after_merge {
-        let target = field(file, entry, "target")?;
-        if target.starts_with("macos-") {
-            shared.push((target, field(file, entry, "leg")?));
-        }
-    }
-    shared.sort_unstable();
-    need(
-        shared == [("macos-arm64", "nextest"), ("macos-arm64", "rest")],
-        file,
-        format!("the shared macOS entries are {shared:?}"),
-    )?;
-    for job in ["ci", "windows-build"] {
-        need(
-            at(file, &flow, &format!("jobs.{job}"))?
-                .get("concurrency")
-                .is_none(),
-            file,
-            format!("job `{job}` has its own concurrency"),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn rc_ci_post_merge_macos_waits_are_replaced_by_a_newer_merge() {
-    holds(
-        CI,
-        &repo(CI),
-        macos_waits_are_replaced,
-        &[
-            (
-                "      cancel-in-progress: false\n    strategy:",
-                "      cancel-in-progress: true\n    strategy:",
-                "`cancel-in-progress`",
-            ),
-            (
-                "&& github.run_attempt == '1'\n",
-                "\n",
-                "not the per macOS target and leg group",
-            ),
-            (
-                "{\"target\":\"macos-arm64\",\"runner\":\"macos-15\",\"timeout\":45,\"leg\":\"rest\"}",
-                "{\"target\":\"macos-arm64\",\"runner\":\"macos-15\",\"timeout\":45,\"leg\":\"other\"}",
-                "the shared macOS entries",
-            ),
-            (
-                "    name: windows-build\n",
-                "    name: windows-build\n    concurrency: x\n",
-                "job `windows-build` has its own concurrency",
-            ),
-            (
-                "  ci:\n    name: ci\n",
-                "  ci:\n    name: ci\n    concurrency: x\n",
-                "job `ci` has its own concurrency",
-            ),
-        ],
-    );
-}
-
-/// Every run is a full run (SPEC-20261130-ci-python-removal): the jobs whose steps hang on the
-/// scope set it to `full` themselves and no step changes it, and the diff check of `check` keeps
-/// its base commit.
-fn full_scope_jobs(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let mut seen = Vec::new();
-    for (name, job) in map_at(file, &flow, "jobs")? {
-        let steps = job_steps(file, job)?;
-        for step in steps {
-            let writes = step
-                .get("run")
-                .and_then(Yaml::str)
-                .is_some_and(|run| run.contains("CI_SCOPE="));
-            need(
-                !writes && step.get("env").and_then(|e| e.get("CI_SCOPE")).is_none(),
-                file,
-                format!("job `{name}`: a step changes the scope"),
-            )?;
-        }
-        if steps.iter().any(|step| {
-            step.get("if")
-                .and_then(Yaml::str)
-                .is_some_and(|c| c.contains("env.CI_SCOPE"))
-        }) {
-            seen.push(name.as_str());
-        }
-    }
-    seen.sort_unstable();
-    need(
-        seen == ["check", "windows-build"],
-        file,
-        format!("the jobs whose steps hang on the scope are {seen:?}"),
-    )?;
-    for name in seen {
-        is_text(file, &flow, &format!("jobs.{name}.env.CI_SCOPE"), "full")?;
-    }
-    let checkout = seq_at(file, &flow, "jobs.check.steps")?
-        .first()
-        .filter(|step| uses_of(step).starts_with("actions/checkout@"))
-        .ok_or_else(|| format!("{file}: job `check` does not start with a checkout"))?;
-    let depth = checkout
-        .get("with")
-        .and_then(|with| with.get("fetch-depth"));
-    need(
-        matches!(depth, Some(Yaml::Int(0))),
-        file,
-        format!("job `check`: fetch-depth {depth:?}"),
-    )
-}
-
-#[test]
-fn every_full_scope_job_sets_the_scope_and_keeps_the_diff_base() {
-    holds(
-        CI,
-        &repo(CI),
-        full_scope_jobs,
-        &[
-            (
-                "      CI_SCOPE: full\n      PYTHONDONTWRITEBYTECODE",
-                "      PYTHONDONTWRITEBYTECODE",
-                "nothing at `jobs.check.env.CI_SCOPE`",
-            ),
-            (
-                "CI_SCOPE: full\n      # SPEC-20261117",
-                "CI_SCOPE: docs-only\n      # SPEC-20261117",
-                "`jobs.windows-build.env.CI_SCOPE`",
-            ),
-            (
-                "run: cargo fetch --locked\n",
-                "run: echo CI_SCOPE=docs-only >> \"$GITHUB_ENV\"\n",
-                "a step changes the scope",
-            ),
-            (
-                "      - name: Build the verdict command\n",
-                "      - name: Build the verdict command\n        if: ${{ env.CI_SCOPE == 'full' }}\n",
-                "the jobs whose steps hang on the scope are",
-            ),
-            ("fetch-depth: 0", "fetch-depth: 1", "fetch-depth Some"),
-        ],
-    );
-}
-
-fn cache_is_written_after_merge(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.check.steps")?;
-    let (cache_at, cache) = step(file, steps, "Dependency cache")?;
-    need(
-        pinned_to_sha(uses_of(cache), "Swatinem/rust-cache"),
-        file,
-        "the dependency cache is not the pinned Swatinem/rust-cache",
-    )?;
-    is_text(
-        file,
-        cache,
-        "with.save-if",
-        "${{ github.event_name == 'push' }}",
-    )?;
-    is_text(file, cache, "with.key", "leg-${{ matrix.leg }}")?;
-    let (check_at, check) = step(file, steps, "Check set")?;
-    need(
-        cache_at < check_at,
-        file,
-        "the dependency cache comes after the check set",
-    )?;
-    let script = run_of(file, check)?;
-    has(file, script, "cargo fetch --locked")?;
-    lacks(file, script, "dependencies: no cache")
-}
-
-#[test]
-fn rc_ci_dependency_cache_is_written_only_by_post_merge_runs() {
-    holds(
-        CI,
-        &repo(CI),
-        cache_is_written_after_merge,
-        &[
-            (
-                "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
-                "Swatinem/rust-cache@v2",
-                "not the pinned Swatinem/rust-cache",
-            ),
-            (
-                "save-if: ${{ github.event_name == 'push' }}",
-                "save-if: true",
-                "`with.save-if`",
-            ),
-            (
-                "key: leg-${{ matrix.leg }}",
-                "key: leg",
-                "`with.key`",
-            ),
-            (
-                "      - name: Dependency cache\n",
-                "      - name: Check set\n        run: cargo fetch --locked\n      - name: Dependency cache\n",
-                "2 steps named `Check set`",
-            ),
-            (
-                "cargo fetch --locked",
-                "cargo fetch",
-                "no `cargo fetch --locked`",
-            ),
-            (
-                "set -u\n          # Docs-only light CI",
-                "set -u\n          echo 'dependencies: no cache'\n          # Docs-only light CI",
-                "holds `dependencies: no cache`",
-            ),
-        ],
-    );
-    // The cache step moved behind the check set.
-    let text = repo(CI);
-    let moved = broken(
-        &broken(
-            &text,
-            "- name: Dependency cache\n",
-            "- name: Early cache\n",
-        ),
-        "      - name: Smoke harness (install, update)\n",
-        "      - name: Dependency cache\n        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0\n        with:\n          key: leg-${{ matrix.leg }}\n          save-if: ${{ github.event_name == 'push' }}\n      - name: Smoke harness (install, update)\n",
-    );
-    refused(
-        cache_is_written_after_merge(CI, &moved),
-        CI,
-        "comes after the check set",
-    );
-}
-
-/// A line that names `target` in a `case` pattern and gives it a 64-hex `sum=`.
-fn sum_pinned(script: &str, target: &str) -> bool {
-    script.lines().any(|line| {
-        [")", "|"].iter().any(|end| {
-            let pattern = format!("{target}{end}");
-            line.split_once(&pattern).is_some_and(|(_, rest)| {
-                rest.split("sum=").skip(1).any(|after| {
-                    let digits = after
-                        .find(|c: char| !c.is_ascii_hexdigit())
-                        .unwrap_or(after.len());
-                    is_hex(&after[..digits], 64)
-                })
-            })
-        })
-    })
-}
-
-fn nextest_is_pinned(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.check.steps")?;
-    let (install_at, install) = step(file, steps, NEXTEST_STEP)?;
-    let script = run_of(file, install)?;
-    has(file, script, "version=0.9.151")?;
-    has(file, script, "releases/download/cargo-nextest-${version}/")?;
-    let after_merge = full_matrix(file, text)?;
-    for entry in &after_merge {
-        let target = field(file, entry, "target")?;
-        need(
-            sum_pinned(script, target),
-            file,
-            format!("no sha256 recorded for {target}"),
-        )?;
-    }
-    has(file, script, "if [ \"$actual\" != \"$sum\" ]; then")?;
-    let falls_back = script
-        .split("||")
-        .skip(1)
-        .any(|rest| rest.trim_start().starts_with("true"))
-        || script.contains("cargo install");
-    need(!falls_back, file, "the nextest install has a fallback")?;
-    let (check_at, check) = step(file, steps, "Check set")?;
-    need(
-        install_at < check_at,
-        file,
-        "nextest is installed after the check set",
-    )?;
-    has(file, run_of(file, check)?, "bash tools/local_check.sh")
-}
-
 fn check_set_runs_nextest_and_doc_tests(file: &str, text: &str) -> Checked {
     let text = &file_text(file, text)?;
     for start in [
@@ -1008,53 +419,6 @@ fn check_set_runs_nextest_and_doc_tests(file: &str, text: &str) -> Checked {
 
 #[test]
 fn rc_ci_runs_tests_with_pinned_nextest_and_doc_tests_separately() {
-    holds(
-        CI,
-        &repo(CI),
-        nextest_is_pinned,
-        &[
-            (
-                "version=0.9.151",
-                "version=latest",
-                "no `version=0.9.151`",
-            ),
-            (
-                "releases/download/cargo-nextest-${version}/",
-                "releases/latest/",
-                "no `releases/download",
-            ),
-            (
-                "sum=d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd ;;",
-                "sum=d1d7 ;;",
-                "no sha256 recorded for macos-arm64",
-            ),
-            (
-                "if [ \"$actual\" != \"$sum\" ]; then",
-                "if false; then",
-                "no `if [",
-            ),
-            (
-                "cargo nextest --version",
-                "cargo nextest --version ||  true",
-                "has a fallback",
-            ),
-            (
-                "cargo nextest --version",
-                "cargo install cargo-nextest",
-                "has a fallback",
-            ),
-            (
-                "bash tools/local_check.sh",
-                "bash other.sh",
-                "no `bash tools/local_check.sh`",
-            ),
-            (
-                "      - name: cargo-nextest (pinned, sha256-checked)\n",
-                "      - name: Check set\n        run: bash tools/local_check.sh\n      - name: cargo-nextest (pinned, sha256-checked)\n",
-                "2 steps named `Check set`",
-            ),
-        ],
-    );
     holds(
         LOCAL_CHECK,
         &repo(LOCAL_CHECK),
@@ -1079,259 +443,9 @@ fn rc_ci_runs_tests_with_pinned_nextest_and_doc_tests_separately() {
     );
 }
 
-fn two_legs_per_target(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let check = at(file, &flow, "jobs.check")?;
-    is_text(file, check, "name", CHECK_NAME)?;
-    is_text(
-        file,
-        check,
-        "strategy.matrix.include",
-        "${{ fromJSON(needs.targets.outputs.matrix) }}",
-    )?;
-    let after_merge = full_matrix(file, text)?;
-    let want = |targets: &[&str]| -> BTreeSet<(String, String)> {
-        targets
-            .iter()
-            .flat_map(|t| ["nextest", "rest"].map(|leg| (t.to_string(), leg.to_string())))
-            .collect()
-    };
-    need(
-        legs(file, &after_merge)? == want(&["linux-x86_64", "macos-arm64"]),
-        file,
-        "the full matrix is not both targets times the two legs",
-    )?;
-    for entry in &after_merge {
-        let mac = field(file, entry, "target")? == "macos-arm64";
-        let runner = if mac { "macos-15" } else { "ubuntu-24.04" };
-        need(
-            entry["runner"] == runner && entry["timeout"] == if mac { 45 } else { 30 },
-            file,
-            format!("a matrix entry has the wrong runner or timeout: {entry}"),
-        )?;
-    }
-    let steps = seq_at(file, check, "steps")?;
-    is_text(
-        file,
-        step(file, steps, NEXTEST_STEP)?.1,
-        "if",
-        "${{ env.CI_SCOPE == 'full' && matrix.leg == 'nextest' }}",
-    )?;
-    let (_, check_set) = step(file, steps, "Check set")?;
-    is_text(file, check_set, "env.LOCAL_CHECK_LEG", "${{ matrix.leg }}")?;
-    let run = run_of(file, check_set)?;
-    lacks(file, run, "matrix.leg")?;
-    has(file, run, "bash tools/local_check.sh")?;
-    at(file, check, "env.MOAI_BUILD_NUMBER").map(|_| ())
-}
-
-#[test]
-fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg() {
-    holds(
-        CI,
-        &repo(CI),
-        two_legs_per_target,
-        &[
-            (
-                "name: ci / ${{ matrix.target }} / ${{ matrix.leg }}",
-                "name: ci / ${{ matrix.target }}",
-                "`name`",
-            ),
-            (
-                "include: ${{ fromJSON(needs.targets.outputs.matrix) }}",
-                "include: []",
-                "`strategy.matrix.include`",
-            ),
-            (
-                "{\"target\":\"macos-arm64\",\"runner\":\"macos-15\",\"timeout\":45,\"leg\":\"nextest\"},",
-                "",
-                "the full matrix is not",
-            ),
-            (
-                "\"runner\":\"macos-15\"",
-                "\"runner\":\"macos-14\"",
-                "wrong runner or timeout",
-            ),
-            ("\"timeout\":45", "\"timeout\":40", "wrong runner or timeout"),
-            (
-                "if: ${{ env.CI_SCOPE == 'full' && matrix.leg == 'nextest' }}",
-                "if: ${{ env.CI_SCOPE == 'full' }}",
-                "`if`",
-            ),
-            (
-                "LOCAL_CHECK_LEG: ${{ matrix.leg }}",
-                "LOCAL_CHECK_LEG: rest",
-                "`env.LOCAL_CHECK_LEG`",
-            ),
-            (
-                "summary=\"$GITHUB_STEP_SUMMARY\"\n          failed=0",
-                "summary=\"${{ matrix.leg }}\"\n          failed=0",
-                "holds `matrix.leg`",
-            ),
-            (
-                "bash tools/local_check.sh",
-                "bash other.sh",
-                "no `bash tools/local_check.sh`",
-            ),
-            (
-                "      MOAI_BUILD_NUMBER: ${{ github.run_attempt == '1' && github.run_number || '' }}\n      # SPEC-20261203-build-commit-metadata: the build records the commit it came from.\n      MOAI_BUILD_COMMIT: ${{ github.sha }}\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          fetch-depth: 0",
-                "      OTHER: 1\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n          fetch-depth: 0",
-                "nothing at `env.MOAI_BUILD_NUMBER`",
-            ),
-        ],
-    );
-}
-
-/// The one matrix the decide step writes reaches `check`: the job output is that step's output,
-/// the full list is written once in the file and the output is read once.
-fn matrix_handed_to_check(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    is_text(
-        file,
-        &flow,
-        "jobs.targets.outputs.matrix",
-        "${{ steps.decide.outputs.matrix }}",
-    )?;
-    full_matrix(file, text)?;
-    for once in [
-        "fromJSON(needs.targets.outputs.matrix)",
-        "{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"}",
-    ] {
-        let found = text.matches(once).count();
-        need(
-            found == 1,
-            file,
-            format!("{found} times, not once: `{once}`"),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn rc_ci_hands_the_decided_matrix_from_targets_to_check() {
-    holds(
-        CI,
-        &repo(CI),
-        matrix_handed_to_check,
-        &[
-            (
-                "matrix: ${{ steps.decide.outputs.matrix }}",
-                "matrix: '[{\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"}]'",
-                "`jobs.targets.outputs.matrix`",
-            ),
-            (
-                "runs-on: ${{ matrix.runner }}",
-                "runs-on: ${{ matrix.runner }} # fromJSON(needs.targets.outputs.matrix)",
-                "2 times, not once: `fromJSON",
-            ),
-            (
-                "release=false\n",
-                "release=false\n          # {\"target\":\"linux-x86_64\",\"runner\":\"ubuntu-24.04\",\"timeout\":30,\"leg\":\"nextest\"}\n",
-                "2 times, not once: `{",
-            ),
-            (
-                "ref: ${{ github.event.pull_request.base.sha }}",
-                "ref: ${{ github.event.pull_request.head.sha }}",
-                "lost its base checkout",
-            ),
-        ],
-    );
-}
-
-fn rest_leg_build_and_summary_rows(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.check.steps")?;
-    let (build_at, build) = step(file, steps, "Build moai (unittest input)")?;
-    is_text(
-        file,
-        build,
-        "if",
-        "${{ env.CI_SCOPE == 'full' && matrix.leg == 'rest' }}",
-    )?;
-    is_text(file, build, "run", "cargo build --locked --bin moai")?;
-    let (check_at, check_set) = step(file, steps, "Check set")?;
-    need(
-        build_at < check_at,
-        file,
-        "moai is built after the check set",
-    )?;
-    // Each leg's job summary keeps its own macOS-only rows.
-    let run = run_of(file, check_set)?;
-    let first = index_of(file, run, "[ \"${LOCAL_CHECK_LEG:-}\" != rest ]")?;
-    let second = index_of(file, run, "[ \"${LOCAL_CHECK_LEG:-}\" != nextest ]")?;
-    let rust_rows = index_of(file, run, "for t in e2e_never_writes_outside_temp_home")?;
-    let python_rows = index_of(file, run, "for t in e2e_host_claude_verdict_test")?;
-    need(
-        first < rust_rows && rust_rows < second && second < python_rows,
-        file,
-        "a leg's summary rows are outside its own guard",
-    )
-}
-
-#[test]
-fn rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg_pinned_text() {
-    holds(
-        CI,
-        &repo(CI),
-        rest_leg_build_and_summary_rows,
-        &[
-            (
-                "if: ${{ env.CI_SCOPE == 'full' && matrix.leg == 'rest' }}",
-                "if: ${{ env.CI_SCOPE == 'full' }}",
-                "`if`",
-            ),
-            (
-                "run: cargo build --locked --bin moai",
-                "run: cargo check",
-                "`run`",
-            ),
-            (
-                "      - name: Build moai (unittest input)\n",
-                "      - name: Check set\n        run: x\n      - name: Build moai (unittest input)\n",
-                "2 steps named `Check set`",
-            ),
-            (
-                "\"${LOCAL_CHECK_LEG:-}\" != rest",
-                "\"${LOCAL_CHECK_LEG:-}\" != other",
-                "!= rest ]`",
-            ),
-            (
-                "\"${LOCAL_CHECK_LEG:-}\" != nextest",
-                "\"${LOCAL_CHECK_LEG:-}\" != other",
-                "!= nextest ]`",
-            ),
-            (
-                "for t in e2e_never_writes_outside_temp_home",
-                "for t in other",
-                "no `for t in e2e_never",
-            ),
-            (
-                "for t in e2e_host_claude_verdict_test",
-                "for t in other",
-                "no `for t in e2e_host",
-            ),
-            (
-                "echo \"### macOS-only cases\"",
-                "for t in e2e_host_claude_verdict_test; do :; done",
-                "outside its own guard",
-            ),
-        ],
-    );
-}
-
-fn integration_branch_check(ci: &str, text: &str, script: &str) -> Checked {
-    let script = &file_text(LOCAL_CHECK, script)?;
-    let flow = load(ci, text)?;
-    is(
-        ci,
-        &flow,
-        "on.pull_request.branches",
-        &list(&["v2026.11.0"]),
-    )?;
-    is_text(ci, &flow, "jobs.ci.name", "ci")?;
-    let runs = joined_runs(seq_at(ci, &flow, "jobs.check.steps")?);
-    has(ci, &runs, "bash tools/local_check.sh")?;
-    let all = format!("{runs}\n{script}");
+/// The check set script runs the whole check set a release run and a local check rely on.
+fn check_set_script_runs_the_commands(file: &str, text: &str) -> Checked {
+    let script = &file_text(file, text)?;
     for command in [
         "cargo test --offline --locked",
         "cargo clippy --offline --locked --all-targets -- -D warnings",
@@ -1339,7 +453,7 @@ fn integration_branch_check(ci: &str, text: &str, script: &str) -> Checked {
         "git diff --check",
         "GITHUB_STEP_SUMMARY",
     ] {
-        has(ci, &all, command)?;
+        has(file, script, command)?;
     }
     Ok(())
 }
@@ -1347,30 +461,7 @@ fn integration_branch_check(ci: &str, text: &str, script: &str) -> Checked {
 #[test]
 fn rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch() {
     let script = repo(LOCAL_CHECK);
-    let ci = repo(CI);
-    holds(
-        CI,
-        &ci,
-        |file, text| integration_branch_check(file, text, &script),
-        &[
-            (
-                "  pull_request:\n    branches: [v2026.11.0]",
-                "  pull_request:\n    branches: [main]",
-                "`on.pull_request.branches`",
-            ),
-            (
-                "  ci:\n    name: ci\n",
-                "  ci:\n    name: all\n",
-                "`jobs.ci.name`",
-            ),
-            (
-                "bash tools/local_check.sh",
-                "bash other.sh",
-                "no `bash tools/local_check.sh`",
-            ),
-        ],
-    );
-    // The commands are looked for in the workflow's runs and in the check set script.
+    check_set_script_runs_the_commands(LOCAL_CHECK, &script).unwrap();
     for (command, other) in [
         ("cargo test --offline --locked", "cargo test"),
         (
@@ -1381,282 +472,36 @@ fn rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch() {
         ("git diff --check", "git diff"),
         ("GITHUB_STEP_SUMMARY", "STEP_SUMMARY_FILE"),
     ] {
-        let text = ci.replace(command, other);
         let without = broken(&script, command, other);
         refused(
-            integration_branch_check(CI, &text, &without),
-            CI,
+            check_set_script_runs_the_commands(LOCAL_CHECK, &without),
+            LOCAL_CHECK,
             &format!("no `{command}`"),
         );
     }
 }
 
-fn check_set_runs_the_python_tests(ci: &str, text: &str, script: &str) -> Checked {
-    let script = &file_text(LOCAL_CHECK, script)?;
-    let flow = load(ci, text)?;
-    let runs = joined_runs(seq_at(ci, &flow, "jobs.check.steps")?);
-    has(
-        ci,
-        &format!("{runs}\n{script}"),
-        "unittest discover -v -s tests -p '*_test.py'",
-    )
+fn check_set_runs_the_python_tests(file: &str, text: &str) -> Checked {
+    let script = &file_text(file, text)?;
+    has(file, script, "unittest discover -v -s tests -p '*_test.py'")
 }
 
 #[test]
 fn rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch_pinned_text() {
-    let ci = repo(CI);
     let script = repo(LOCAL_CHECK);
-    check_set_runs_the_python_tests(CI, &ci, &script).unwrap();
+    check_set_runs_the_python_tests(LOCAL_CHECK, &script).unwrap();
     let without = broken(&script, "unittest discover", "unittest");
     refused(
-        check_set_runs_the_python_tests(CI, &ci, &without),
-        CI,
+        check_set_runs_the_python_tests(LOCAL_CHECK, &without),
+        LOCAL_CHECK,
         "no `unittest discover",
-    );
-}
-
-fn supported_targets_all_count(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let check = at(file, &flow, "jobs.check")?;
-    is(file, check, "strategy.fail-fast", &Yaml::Bool(false))?;
-    is(file, check, "needs", &list(&["targets"]))?;
-    let after_merge = full_matrix(file, text)?;
-    let want: BTreeMap<String, String> = TARGETS[..2]
-        .iter()
-        .map(|(t, r)| (t.to_string(), r.to_string()))
-        .collect();
-    need(
-        runners(file, &after_merge)? == want,
-        file,
-        "the full matrix does not name the supported targets and runners",
-    )?;
-    is_text(file, check, "runs-on", "${{ matrix.runner }}")?;
-    let mut caps = BTreeMap::new();
-    for entry in &after_merge {
-        caps.insert(field(file, entry, "target")?, entry["timeout"].as_i64());
-    }
-    need(
-        caps == BTreeMap::from([("linux-x86_64", Some(30)), ("macos-arm64", Some(45))]),
-        file,
-        format!("the timeout caps are {caps:?}"),
-    )?;
-    is_text(file, check, "timeout-minutes", "${{ matrix.timeout }}")?;
-    let aggregate = at(file, &flow, "jobs.ci")?;
-    is(
-        file,
-        aggregate,
-        "needs",
-        &list(&["check", "ci-verdict", "windows-x86_64", "targets"]),
-    )?;
-    is_text(
-        file,
-        &flow,
-        "jobs.windows-x86_64.uses",
-        "./.github/workflows/candidate-target.yml",
-    )?;
-    is_text(
-        file,
-        &flow,
-        "jobs.windows-x86_64.if",
-        "${{ needs.targets.outputs.release == 'true' }}",
-    )?;
-    is_text(
-        file,
-        &flow,
-        "jobs.targets.outputs.release",
-        "${{ steps.decide.outputs.release }}",
-    )?;
-    // Runs after a failed target, not after a cancellation; skipped only when superseded.
-    is_text(
-        file,
-        aggregate,
-        "if",
-        "${{ !cancelled() && needs.ci-verdict.outputs.state != 'superseded' }}",
-    )?;
-    has(
-        file,
-        &joined_runs(seq_at(file, aggregate, "steps")?),
-        "[ \"${{ needs.check.result }}\" = \"success\" ]",
-    )
-}
-
-#[test]
-fn rc_ci_runs_the_supported_targets_and_fails_when_any_fails() {
-    holds(
-        CI,
-        &repo(CI),
-        supported_targets_all_count,
-        &[
-            (
-                "fail-fast: false",
-                "fail-fast: true",
-                "`strategy.fail-fast`",
-            ),
-            (
-                "    needs: [targets]\n    runs-on: ${{ matrix.runner }}",
-                "    needs: []\n    runs-on: ${{ matrix.runner }}",
-                "`needs`",
-            ),
-            (
-                "\"runner\":\"macos-15\"",
-                "\"runner\":\"macos-14\"",
-                "supported targets and runners",
-            ),
-            (
-                "runs-on: ${{ matrix.runner }}",
-                "runs-on: ubuntu-24.04",
-                "`runs-on`",
-            ),
-            ("\"timeout\":45", "\"timeout\":40", "the timeout caps"),
-            (
-                "timeout-minutes: ${{ matrix.timeout }}",
-                "timeout-minutes: 60",
-                "`timeout-minutes`",
-            ),
-            (
-                "needs: [check, ci-verdict, windows-x86_64, targets]",
-                "needs: [check, ci-verdict, targets]",
-                "`needs`",
-            ),
-            (
-                "uses: ./.github/workflows/candidate-target.yml",
-                "uses: ./.github/workflows/candidate.yml",
-                "`jobs.windows-x86_64.uses`",
-            ),
-            (
-                "if: ${{ needs.targets.outputs.release == 'true' }}",
-                "if: false",
-                "`jobs.windows-x86_64.if`",
-            ),
-            (
-                "release: ${{ steps.decide.outputs.release }}",
-                "release: false",
-                "`jobs.targets.outputs.release`",
-            ),
-            (
-                "if: ${{ !cancelled() && needs.ci-verdict.outputs.state != 'superseded' }}",
-                "if: ${{ always() }}",
-                "`if`",
-            ),
-            (
-                "[ \"${{ needs.check.result }}\" = \"success\" ]",
-                "true",
-                "no `[ \"${{ needs.check.result }}",
-            ),
-        ],
-    );
-}
-
-fn superseded_verdict(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let verdict = at(file, &flow, "jobs.ci-verdict")?;
-    is(file, verdict, "needs", &list(&["check"]))?;
-    is_text(
-        file,
-        verdict,
-        "if",
-        "${{ !cancelled() && github.event_name == 'push' && needs.check.result == 'cancelled' }}",
-    )?;
-    is_map(
-        file,
-        verdict,
-        "permissions",
-        &[
-            ("actions", s("read")),
-            ("checks", s("read")),
-            ("contents", s("read")),
-        ],
-    )?;
-    is_map(
-        file,
-        verdict,
-        "outputs",
-        &[("state", s("${{ steps.verdict.outputs.state }}"))],
-    )?;
-    let step = step_with_id(file, seq_at(file, verdict, "steps")?, "verdict")?;
-    is_text(file, step, "env.CHECK_RESULT", "${{ needs.check.result }}")?;
-    is_text(file, step, "env.EVENT", "${{ github.event_name }}")?;
-    need(
-        verdict.get("concurrency").is_none(),
-        file,
-        "job `ci-verdict` has its own concurrency",
-    )
-}
-
-#[test]
-fn rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict() {
-    holds(
-        CI,
-        &repo(CI),
-        superseded_verdict,
-        &[
-            ("    needs: [check]\n", "    needs: [targets]\n", "`needs`"),
-            ("&& needs.check.result == 'cancelled' }}", "}}", "`if`"),
-            (
-                "      actions: read\n",
-                "      actions: write\n",
-                "`permissions`",
-            ),
-            (
-                "state: ${{ steps.verdict.outputs.state }}",
-                "state: superseded",
-                "`outputs`",
-            ),
-            (
-                "CHECK_RESULT: ${{ needs.check.result }}",
-                "CHECK_RESULT: cancelled",
-                "`env.CHECK_RESULT`",
-            ),
-            (
-                "EVENT: ${{ github.event_name }}",
-                "EVENT: push",
-                "`env.EVENT`",
-            ),
-            (
-                "    name: ci-verdict\n",
-                "    name: ci-verdict\n    concurrency: x\n",
-                "has its own concurrency",
-            ),
-        ],
-    );
-}
-
-fn superseded_script_text(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.ci-verdict.steps")?;
-    // The step runs the command and nothing else, so its exit code is the step's.
-    is_text(
-        file,
-        step_with_id(file, steps, "verdict")?,
-        "run",
-        SUPERSEDED_RUN,
-    )
-}
-
-#[test]
-fn rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict_pinned_text() {
-    holds(
-        CI,
-        &repo(CI),
-        superseded_script_text,
-        &[
-            (
-                "moai gate-ci-superseded\n",
-                "moai gate-candidate-summary\n",
-                "`run` is",
-            ),
-            (
-                "moai gate-ci-superseded\n",
-                "moai gate-ci-superseded || true\n",
-                "`run` is",
-            ),
-        ],
     );
 }
 
 // ---- audit gate ----
 
-fn audit_gate_is_read_only(file: &str, text: &str, ci_text: &str) -> Checked {
+/// `reference_text` is `candidate-target.yml`: every action the gate uses is one it pins too.
+fn audit_gate_is_read_only(file: &str, text: &str, reference_text: &str) -> Checked {
     let text = &file_text(file, text)?;
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
@@ -1676,11 +521,11 @@ fn audit_gate_is_read_only(file: &str, text: &str, ci_text: &str) -> Checked {
             ("statuses", s("write")),
         ],
     )?;
-    let ci = load(CI, ci_text)?;
-    let mut ci_uses = BTreeSet::new();
-    for (_, job) in map_at(CI, &ci, "jobs")? {
-        for step in job_steps(CI, job)? {
-            ci_uses.extend(step.get("uses").and_then(Yaml::str));
+    let reference = load(CANDIDATE_TARGET, reference_text)?;
+    let mut reference_uses = BTreeSet::new();
+    for (_, job) in map_at(CANDIDATE_TARGET, &reference, "jobs")? {
+        for step in job_steps(CANDIDATE_TARGET, job)? {
+            reference_uses.extend(step.get("uses").and_then(Yaml::str));
         }
     }
     let steps = seq_at(file, job, "steps")?;
@@ -1690,9 +535,9 @@ fn audit_gate_is_read_only(file: &str, text: &str, ci_text: &str) -> Checked {
         .map(uses_of)
         .collect();
     need(
-        !uses.is_empty() && uses.iter().all(|u| ci_uses.contains(u)),
+        !uses.is_empty() && uses.iter().all(|u| reference_uses.contains(u)),
         file,
-        format!("uses an action ci does not use: {uses:?}"),
+        format!("uses an action candidate-target.yml does not use: {uses:?}"),
     )?;
     let checkouts: Vec<&Yaml> = steps
         .iter()
@@ -1735,11 +580,11 @@ fn audit_gate_is_read_only(file: &str, text: &str, ci_text: &str) -> Checked {
 
 #[test]
 fn audit_gate_reads_verdicts_with_a_read_only_token() {
-    let ci = repo(CI);
+    let reference = repo(CANDIDATE_TARGET);
     holds(
         AUDIT_GATE,
         &repo(AUDIT_GATE),
-        |file, text| audit_gate_is_read_only(file, text, &ci),
+        |file, text| audit_gate_is_read_only(file, text, &reference),
         &[
             (
                 "  pull_request:\n",
@@ -1765,7 +610,7 @@ fn audit_gate_reads_verdicts_with_a_read_only_token() {
             (
                 "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
                 "Swatinem/rust-cache@0000000000000000000000000000000000000000",
-                "an action ci does not use",
+                "an action candidate-target.yml does not use",
             ),
             (
                 "      - name: Toolchain",
@@ -1880,7 +725,7 @@ fn no_dropped_platform(file: &str, text: &str) -> Checked {
     Ok(())
 }
 
-/// `text` is `ci.yml` followed by `candidate.yml`.
+/// `text` is `release.yml`, which names the three supported platforms.
 fn supported_platforms_named(file: &str, text: &str) -> Checked {
     let text = &file_text(file, text)?;
     for kept in ["linux-x86_64", "macos-arm64", "windows-2025"] {
@@ -1894,7 +739,7 @@ fn no_workflow_names_a_dropped_platform() {
     for (file, text) in all_workflows() {
         no_dropped_platform(&file, &text).unwrap();
     }
-    let ci = repo(CI);
+    let release = repo(RELEASE);
     for gone in [
         "macos-15-intel",
         "macos-x86_64",
@@ -1904,15 +749,14 @@ fn no_workflow_names_a_dropped_platform() {
         "aarch64-unknown-linux-gnu",
     ] {
         refused(
-            no_dropped_platform(CI, &format!("{ci}# {gone}\n")),
-            CI,
+            no_dropped_platform(RELEASE, &format!("{release}# {gone}\n")),
+            RELEASE,
             &format!("holds `{gone}`"),
         );
     }
-    let both = format!("{ci}{}", repo(CANDIDATE));
     holds(
-        CI,
-        &both,
+        RELEASE,
+        &release,
         supported_platforms_named,
         &[
             ("linux-x86_64", "linux", "no `linux-x86_64`"),
@@ -1922,7 +766,7 @@ fn no_workflow_names_a_dropped_platform() {
     );
 }
 
-// ---- candidate verification ----
+// ---- the reusable target check ----
 
 fn no_concurrency(file: &str, flow: &Yaml) -> Checked {
     need(flow.get("concurrency").is_none(), file, "has concurrency")?;
@@ -1936,39 +780,6 @@ fn no_concurrency(file: &str, flow: &Yaml) -> Checked {
     Ok(())
 }
 
-fn candidate_starts_from_its_branch(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    keys_are(file, &flow, "on", &["push"])?;
-    is_map(
-        file,
-        &flow,
-        "on.push",
-        &[("branches", list(&["candidate/**"]))],
-    )?;
-    no_concurrency(file, &flow)?;
-    let pin = at(file, &flow, "jobs.pin")?;
-    let steps = seq_at(file, pin, "steps")?;
-    need(steps.len() == 1, file, "the pin job is not one step")?;
-    is_map(
-        file,
-        &steps[0],
-        "env",
-        &[
-            ("REF_NAME", s("${{ github.ref_name }}")),
-            ("PUSHED", s("${{ github.sha }}")),
-        ],
-    )?;
-    let run = run_of(file, &steps[0])?;
-    has(file, run, "^candidate/[0-9a-f]{40}$")?;
-    has(file, run, "[ \"$named\" != \"$PUSHED\" ]")?;
-    is_map(
-        file,
-        pin,
-        "outputs",
-        &[("sha", s("${{ steps.pin.outputs.sha }}"))],
-    )
-}
-
 fn candidate_target_is_only_called(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     keys_are(file, &flow, "on", &["workflow_call"])?;
@@ -1976,43 +787,7 @@ fn candidate_target_is_only_called(file: &str, text: &str) -> Checked {
 }
 
 #[test]
-fn candidate_verification_starts_only_from_a_push_to_a_candidate_branch() {
-    holds(
-        CANDIDATE,
-        &repo(CANDIDATE),
-        candidate_starts_from_its_branch,
-        &[
-            ("on:\n", "on:\n  workflow_dispatch:\n", "`on` has the keys"),
-            (
-                "branches: ['candidate/**']",
-                "branches: ['candidate/**', 'main']",
-                "`on.push`",
-            ),
-            ("jobs:\n", "concurrency: x\n\njobs:\n", "has concurrency"),
-            (
-                "    name: candidate / pin\n",
-                "    name: candidate / pin\n    concurrency: x\n",
-                "job `pin` has concurrency",
-            ),
-            (
-                "      - name: Branch name carries the pushed commit\n",
-                "      - run: true\n      - name: Branch name carries the pushed commit\n",
-                "not one step",
-            ),
-            (
-                "PUSHED: ${{ github.sha }}",
-                "PUSHED: ${{ github.ref }}",
-                "`env`",
-            ),
-            ("^candidate/[0-9a-f]{40}$", "^candidate/", "no `^candidate/"),
-            ("[ \"$named\" != \"$PUSHED\" ]", "false", "no `[ \"$named\""),
-            (
-                "sha: ${{ steps.pin.outputs.sha }}",
-                "sha: ${{ github.sha }}",
-                "`outputs`",
-            ),
-        ],
-    );
+fn candidate_target_is_started_only_by_a_call() {
     holds(
         CANDIDATE_TARGET,
         &repo(CANDIDATE_TARGET),
@@ -2042,252 +817,16 @@ fn values_reach_scripts_through_env(file: &str, text: &str) -> Checked {
 
 #[test]
 fn candidate_values_reach_scripts_through_env_only() {
-    for (file, from) in [
-        (CANDIDATE, "named=\"${REF_NAME#candidate/}\""),
-        (CANDIDATE_TARGET, "echo \"candidate commit: $head\""),
-    ] {
-        holds(
-            file,
-            &repo(file),
-            values_reach_scripts_through_env,
-            &[(
-                from,
-                "echo \"${{ github.ref_name }}\"",
-                "an expression inside a run script",
-            )],
-        );
-    }
-}
-
-fn three_targets_one_verdict(file: &str, text: &str, ci_text: &str) -> Checked {
-    let ci_text = &file_text(CI, ci_text)?;
-    let flow = load(file, text)?;
-    let mut jobs = vec!["pin", "candidate"];
-    jobs.extend(TARGETS.map(|(target, _)| target));
-    keys_are(file, &flow, "jobs", &jobs)?;
-    let after_merge = full_matrix(CI, ci_text)?;
-    for (key, runner) in TARGETS {
-        let job = at(file, &flow, &format!("jobs.{key}"))?;
-        is_text(
-            file,
-            job,
-            "uses",
-            "./.github/workflows/candidate-target.yml",
-        )?;
-        is(file, job, "needs", &list(&["pin"]))?;
-        is_text(file, job, "name", &format!("candidate / {key}"))?;
-        is_text(file, job, "with.sha", "${{ needs.pin.outputs.sha }}")?;
-        is_text(file, job, "with.target", key)?;
-        is_text(file, job, "with.runner", runner)?;
-        let sum = text_at(file, job, "with.nextest_sha256")?;
-        need(
-            is_hex(sum, 64),
-            file,
-            format!("job `{key}`: `{sum}` is no sha256"),
-        )?;
-        // The Unix targets carry the same nextest pins as ci.
-        if !key.starts_with("windows") {
-            need(
-                ci_text.contains(sum),
-                file,
-                format!("job `{key}`: ci does not carry its nextest pin"),
-            )?;
-        }
-    }
-    is_text(
-        file,
-        &flow,
-        "jobs.windows-x86_64.with.nextest_asset",
-        "x86_64-pc-windows-msvc",
-    )?;
-    let unix: BTreeMap<String, String> = TARGETS
-        .iter()
-        .filter(|(target, _)| !target.starts_with("windows"))
-        .map(|(t, r)| (t.to_string(), r.to_string()))
-        .collect();
-    need(
-        runners(CI, &after_merge)? == unix,
-        file,
-        "the Unix targets and runners differ from ci",
-    )?;
-    let summary = at(file, &flow, "jobs.candidate")?;
-    is_text(file, summary, "name", "candidate")?;
-    is_text(file, summary, "if", "${{ !cancelled() }}")?;
-    let needs: BTreeSet<Option<&str>> = seq_at(file, summary, "needs")?
-        .iter()
-        .map(Yaml::str)
-        .collect();
-    let want: BTreeSet<Option<&str>> = std::iter::once("pin")
-        .chain(TARGETS.map(|(target, _)| target))
-        .map(Some)
-        .collect();
-    need(
-        needs == want,
-        file,
-        "the verdict does not need pin and all targets",
-    )?;
-    let steps = seq_at(file, summary, "steps")?;
-    let (_, verdict) = step(file, steps, "Verdict")?;
-    is_map(
-        file,
-        verdict,
-        "env",
-        &[("NEEDS", s("${{ toJSON(needs) }}"))],
-    )?;
-    // The checkout, the build of the command and the verdict, and nothing else.
-    let names: Vec<&str> = steps
-        .iter()
-        .map(|step| step.get("name").and_then(Yaml::str).unwrap_or(""))
-        .collect();
-    need(
-        names
-            == [
-                "",
-                "Toolchain (rust-toolchain.toml)",
-                "Dependency cache (restore only)",
-                "Build the verdict command",
-                "Verdict",
-            ]
-            && uses_of(&steps[0]).starts_with("actions/checkout@"),
-        file,
-        "the verdict job is not its five steps",
-    )
-}
-
-#[test]
-fn candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them() {
-    let ci = repo(CI);
     holds(
-        CANDIDATE,
-        &repo(CANDIDATE),
-        |file, text| three_targets_one_verdict(file, text, &ci),
-        &[
-            (
-                "jobs:\n",
-                "jobs:\n  extra:\n    name: x\n",
-                "`jobs` has the keys",
-            ),
-            (
-                "uses: ./.github/workflows/candidate-target.yml\n    with:\n      sha: ${{ needs.pin.outputs.sha }}\n      target: linux-x86_64",
-                "uses: ./other.yml\n    with:\n      sha: ${{ needs.pin.outputs.sha }}\n      target: linux-x86_64",
-                "`uses`",
-            ),
-            (
-                "    name: candidate / macos-arm64\n    needs: [pin]",
-                "    name: candidate / macos-arm64\n    needs: []",
-                "`needs`",
-            ),
-            (
-                "name: candidate / linux-x86_64",
-                "name: candidate / linux",
-                "`name`",
-            ),
-            (
-                "      sha: ${{ needs.pin.outputs.sha }}\n      target: linux-x86_64",
-                "      sha: ${{ github.sha }}\n      target: linux-x86_64",
-                "`with.sha`",
-            ),
-            ("target: macos-arm64\n", "target: macos\n", "`with.target`"),
-            ("runner: windows-2025", "runner: windows-2022", "`with.runner`"),
-            (
-                "nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
-                "nextest_sha256: e51bdb",
-                "is no sha256",
-            ),
-            (
-                "d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd",
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "ci does not carry its nextest pin",
-            ),
-            (
-                "nextest_asset: x86_64-pc-windows-msvc",
-                "nextest_asset: x86_64-pc-windows-gnu",
-                "`jobs.windows-x86_64.with.nextest_asset`",
-            ),
-            (
-                "  candidate:\n    name: candidate\n",
-                "  candidate:\n    name: verdict\n",
-                "`name`",
-            ),
-            (
-                "if: ${{ !cancelled() }}",
-                "if: ${{ success() }}",
-                "`if`",
-            ),
-            (
-                "needs: [pin, linux-x86_64, macos-arm64, windows-x86_64]",
-                "needs: [pin, linux-x86_64, macos-arm64]",
-                "does not need pin and all targets",
-            ),
-            (
-                "      - name: Verdict\n",
-                "      - run: true\n      - name: Verdict\n",
-                "not its five steps",
-            ),
-            (
-                "NEEDS: ${{ toJSON(needs) }}",
-                "NEEDS: ${{ toJSON(github) }}",
-                "`env`",
-            ),
-            // The build step takes the name `Verdict` and the last step, which holds `env`, loses
-            // it: the script rule reads the step by its name, so `env` is read there too.
-            (
-                "      - name: Build the verdict command\n        shell: bash\n        run: cargo build --locked --bin moai\n      - name: Verdict\n",
-                "      - name: Verdict\n        shell: bash\n        run: cargo build --locked --bin moai\n      - name: Summary\n",
-                "nothing at `env`",
-            ),
-        ],
+        CANDIDATE_TARGET,
+        &repo(CANDIDATE_TARGET),
+        values_reach_scripts_through_env,
+        &[(
+            "echo \"candidate commit: $head\"",
+            "echo \"${{ github.ref_name }}\"",
+            "an expression inside a run script",
+        )],
     );
-    // ci moving a Unix target to another runner than the candidate's.
-    let other = broken(&ci, "\"runner\":\"macos-15\"", "\"runner\":\"macos-14\"");
-    refused(
-        three_targets_one_verdict(CANDIDATE, &repo(CANDIDATE), &other),
-        CANDIDATE,
-        "differ from ci",
-    );
-}
-
-fn verdict_script_text(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    let steps = seq_at(file, &flow, "jobs.candidate.steps")?;
-    let (_, verdict) = step(file, steps, "Verdict")?;
-    // The step runs the command and nothing else, so its exit code is the step's.
-    is_text(file, verdict, "run", CANDIDATE_RUN)
-}
-
-#[test]
-fn candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them_pinned_text() {
-    holds(
-        CANDIDATE,
-        &repo(CANDIDATE),
-        verdict_script_text,
-        &[
-            (
-                "run: ./target/debug/moai gate-candidate-summary\n",
-                "run: ./target/debug/moai gate-ci-superseded\n",
-                "`run` is",
-            ),
-            (
-                "run: ./target/debug/moai gate-candidate-summary\n",
-                "run: ./target/debug/moai gate-candidate-summary || true\n",
-                "`run` is",
-            ),
-        ],
-    );
-}
-
-/// A check run of any caller job must be one the tip judgments leave out.
-fn candidate_job_names_are_ignored(file: &str, text: &str) -> Checked {
-    let flow = load(file, text)?;
-    for (job_id, _) in map_at(file, &flow, "jobs")? {
-        let name = text_at(file, &flow, &format!("jobs.{job_id}.name"))?;
-        need(
-            is_candidate_check(name),
-            file,
-            format!("job `{job_id}`: `{name}` would be read as a job of the tip"),
-        )?;
-    }
-    Ok(())
 }
 
 /// The reusable job is reported as `<caller job name> / check`.
@@ -2297,23 +836,6 @@ fn reusable_job_is_named_check(file: &str, text: &str) -> Checked {
 
 #[test]
 fn candidate_check_names_are_the_ones_the_tip_gate_ignores() {
-    holds(
-        CANDIDATE,
-        &repo(CANDIDATE),
-        candidate_job_names_are_ignored,
-        &[
-            (
-                "name: candidate / pin",
-                "name: candidates / pin",
-                "would be read as a job of the tip",
-            ),
-            (
-                "  candidate:\n    name: candidate\n",
-                "  candidate:\n    name: candidate-verdict\n",
-                "would be read as a job of the tip",
-            ),
-        ],
-    );
     holds(
         CANDIDATE_TARGET,
         &repo(CANDIDATE_TARGET),
@@ -2603,21 +1125,19 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
 
 #[test]
 fn candidate_path_has_no_release_publish_secret_or_write_scope() {
-    for file in [CANDIDATE, CANDIDATE_TARGET] {
-        let text = repo(file);
-        no_release_secret_or_write(file, &text).unwrap();
-        for added in [
-            "# ${{ secrets.X }}",
-            "# secrets: inherit",
-            "# GITHUB_TOKEN",
-            "# id-token",
-        ] {
-            refused(
-                no_release_secret_or_write(file, &format!("{text}{added}\n")),
-                file,
-                "reads a secret or a token",
-            );
-        }
+    let text = repo(CANDIDATE_TARGET);
+    no_release_secret_or_write(CANDIDATE_TARGET, &text).unwrap();
+    for added in [
+        "# ${{ secrets.X }}",
+        "# secrets: inherit",
+        "# GITHUB_TOKEN",
+        "# id-token",
+    ] {
+        refused(
+            no_release_secret_or_write(CANDIDATE_TARGET, &format!("{text}{added}\n")),
+            CANDIDATE_TARGET,
+            "reads a secret or a token",
+        );
     }
     let mut cases = vec![
         (
@@ -2626,8 +1146,8 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
             "`permissions`".to_string(),
         ),
         (
-            "    name: candidate / pin\n".to_string(),
-            "    name: candidate / pin\n    secrets: all\n".to_string(),
+            "    name: check\n".to_string(),
+            "    name: check\n    secrets: all\n".to_string(),
             "passes secrets".to_string(),
         ),
         (
@@ -2650,16 +1170,16 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
         "gh issue",
     ] {
         cases.push((
-            "echo \"sha=${PUSHED}\"".to_string(),
-            format!("{word} x; echo \"sha=${{PUSHED}}\""),
+            "echo \"candidate commit: $head\"".to_string(),
+            format!("{word} x; echo \"candidate commit: $head\""),
             format!("holds `{}`", word.to_ascii_lowercase()),
         ));
     }
-    let text = repo(CANDIDATE);
+    let text = repo(CANDIDATE_TARGET);
     for (from, to, why) in &cases {
         refused(
-            no_release_secret_or_write(CANDIDATE, &broken(&text, from, to)),
-            CANDIDATE,
+            no_release_secret_or_write(CANDIDATE_TARGET, &broken(&text, from, to)),
+            CANDIDATE_TARGET,
             why,
         );
     }
@@ -2671,12 +1191,7 @@ fn check_guard_judges_from_the_base(file: &str, text: &str) -> Checked {
     let text = &file_text(file, text)?;
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
-    is(
-        file,
-        &flow,
-        "on.pull_request.branches",
-        &list(&["v2026.11.0"]),
-    )?;
+    is(file, &flow, "on.pull_request.branches", &list(&["v4"]))?;
     let pinned = text.split("uses: actions/checkout@").skip(1).any(|rest| {
         let end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -2724,7 +1239,7 @@ fn check_guard_workflow_judges_from_the_base_checkout() {
                 "holds `pull_request_target:`",
             ),
             (
-                "branches: [v2026.11.0]",
+                "branches: [v4]",
                 "branches: [main]",
                 "`on.pull_request.branches`",
             ),
@@ -3027,7 +1542,7 @@ fn check_guard_reads_files_and_body_from_the_api() {
 #[test]
 fn a_permission_hidden_behind_a_lone_cr_is_refused() {
     let text = repo(AUDIT_GATE);
-    let ci = repo(CI);
+    let reference = repo(CANDIDATE_TARGET);
     let at = "permissions:\n  contents: read\n";
     let grant = "  packages: write\n";
     // With a line break everyone reads, the same grant is refused.
@@ -3038,7 +1553,7 @@ fn a_permission_hidden_behind_a_lone_cr_is_refused() {
         "`permissions`",
     );
     refused(
-        audit_gate_is_read_only(AUDIT_GATE, &seen, &ci),
+        audit_gate_is_read_only(AUDIT_GATE, &seen, &reference),
         AUDIT_GATE,
         "`permissions`",
     );
@@ -3049,7 +1564,7 @@ fn a_permission_hidden_behind_a_lone_cr_is_refused() {
     let why = not_allowed(AUDIT_GATE, line, '\r');
     refused(least_privilege(AUDIT_GATE, &hidden), AUDIT_GATE, &why);
     refused(
-        audit_gate_is_read_only(AUDIT_GATE, &hidden, &ci),
+        audit_gate_is_read_only(AUDIT_GATE, &hidden, &reference),
         AUDIT_GATE,
         &why,
     );
@@ -3057,29 +1572,33 @@ fn a_permission_hidden_behind_a_lone_cr_is_refused() {
 
 #[test]
 fn a_step_hidden_behind_a_lone_cr_is_refused() {
-    let text = repo(CANDIDATE);
-    let ci = repo(CI);
-    let at = "      - name: Verdict\n";
+    let text = repo(CANDIDATE_TARGET);
+    // The step goes behind the last step of the file, where `Tests ran` must stay last.
+    assert!(text.ends_with('\n'));
     let step = "      - uses: someone/action@main\n";
-    let seen = broken(&text, at, &format!("#\n{step}{at}"));
+    let seen = format!("{text}#\n{step}");
     refused(
-        actions_pinned(CANDIDATE, &seen),
-        CANDIDATE,
+        actions_pinned(CANDIDATE_TARGET, &seen),
+        CANDIDATE_TARGET,
         "not a commit SHA",
     );
     refused(
-        three_targets_one_verdict(CANDIDATE, &seen, &ci),
-        CANDIDATE,
-        "not its five steps",
+        target_checks_out_the_pinned_commit(CANDIDATE_TARGET, &seen),
+        CANDIDATE_TARGET,
+        "is not the last step",
     );
 
-    let hidden = broken(&text, at, &format!("#\r{step}{at}"));
-    let line = text[..text.find(at).unwrap()].lines().count() + 1;
-    let why = not_allowed(CANDIDATE, line, '\r');
-    refused(actions_pinned(CANDIDATE, &hidden), CANDIDATE, &why);
+    let hidden = format!("{text}#\r{step}");
+    let line = text.lines().count() + 1;
+    let why = not_allowed(CANDIDATE_TARGET, line, '\r');
     refused(
-        three_targets_one_verdict(CANDIDATE, &hidden, &ci),
-        CANDIDATE,
+        actions_pinned(CANDIDATE_TARGET, &hidden),
+        CANDIDATE_TARGET,
+        &why,
+    );
+    refused(
+        target_checks_out_the_pinned_commit(CANDIDATE_TARGET, &hidden),
+        CANDIDATE_TARGET,
         &why,
     );
 }
@@ -3115,32 +1634,18 @@ fn text_rules() -> Vec<TextRule> {
     let mut rules = vec![
         on(AUDIT_GATE, least_privilege),
         on(AUDIT_GATE, actions_pinned),
-        on(CI, ci_build_numbers),
-        on(CI, targets_checkout_and_check_name),
-        on(CI, decide_script_text),
-        on(CI, full_matrix_after_merge),
-        on(CI, macos_waits_are_replaced),
-        on(CI, full_scope_jobs),
-        on(CI, cache_is_written_after_merge),
-        on(CI, nextest_is_pinned),
         on(LOCAL_CHECK, check_set_runs_nextest_and_doc_tests),
-        on(CI, two_legs_per_target),
-        on(CI, matrix_handed_to_check),
-        on(CI, rest_leg_build_and_summary_rows),
-        on(CI, supported_targets_all_count),
-        on(CI, superseded_verdict),
-        on(CI, superseded_script_text),
+        on(LOCAL_CHECK, check_set_script_runs_the_commands),
+        on(LOCAL_CHECK, check_set_runs_the_python_tests),
         on(LABEL_SYNC, label_sync_is_a_dry_run),
-        on(CI, no_dropped_platform),
-        on(CANDIDATE, candidate_starts_from_its_branch),
+        on(RELEASE, no_dropped_platform),
+        on(RELEASE, supported_platforms_named),
         on(CANDIDATE_TARGET, candidate_target_is_only_called),
-        on(CANDIDATE, values_reach_scripts_through_env),
-        on(CANDIDATE, verdict_script_text),
-        on(CANDIDATE, candidate_job_names_are_ignored),
+        on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
         on(CANDIDATE_TARGET, target_checks_out_the_pinned_commit),
         on(CANDIDATE_TARGET, windows_tools_are_checksummed_first),
-        on(CANDIDATE, no_release_secret_or_write),
+        on(CANDIDATE_TARGET, no_release_secret_or_write),
         on(CHECK_GUARD, check_guard_judges_from_the_base),
         on(CHECK_GUARD, check_guard_runs_its_script_once),
         on(CHECK_GUARD, gh_json_fields_are_known),
@@ -3148,39 +1653,14 @@ fn text_rules() -> Vec<TextRule> {
         on(CHECK_GUARD, check_guard_reads_the_api),
     ];
     // The rules with another shape, and the second text of a rule that takes two.
-    let more: [TextRule; 10] = [
-        (CI, Box::new(|text| full_matrix(CI, text).map(|_| ()))),
-        (
-            CI,
-            Box::new(|text| integration_branch_check(CI, text, &repo(LOCAL_CHECK))),
-        ),
-        (
-            LOCAL_CHECK,
-            Box::new(|script| integration_branch_check(CI, &repo(CI), script)),
-        ),
-        (
-            CI,
-            Box::new(|text| check_set_runs_the_python_tests(CI, text, &repo(LOCAL_CHECK))),
-        ),
-        (
-            LOCAL_CHECK,
-            Box::new(|script| check_set_runs_the_python_tests(CI, &repo(CI), script)),
-        ),
+    let more: [TextRule; 3] = [
         (
             AUDIT_GATE,
-            Box::new(|text| audit_gate_is_read_only(AUDIT_GATE, text, &repo(CI))),
+            Box::new(|text| audit_gate_is_read_only(AUDIT_GATE, text, &repo(CANDIDATE_TARGET))),
         ),
         (
-            CI,
-            Box::new(|ci| audit_gate_is_read_only(AUDIT_GATE, &repo(AUDIT_GATE), ci)),
-        ),
-        (
-            CANDIDATE,
-            Box::new(|text| three_targets_one_verdict(CANDIDATE, text, &repo(CI))),
-        ),
-        (
-            CI,
-            Box::new(|ci| three_targets_one_verdict(CANDIDATE, &repo(CANDIDATE), ci)),
+            CANDIDATE_TARGET,
+            Box::new(|reference| audit_gate_is_read_only(AUDIT_GATE, &repo(AUDIT_GATE), reference)),
         ),
         (
             CHECK_GUARD,
@@ -3188,11 +1668,6 @@ fn text_rules() -> Vec<TextRule> {
         ),
     ];
     rules.extend(more);
-    // The platform rule reads `ci.yml` with `candidate.yml` behind it.
-    rules.push((
-        CI,
-        Box::new(|text| supported_platforms_named(CI, &format!("{text}{}", repo(CANDIDATE)))),
-    ));
     rules
 }
 

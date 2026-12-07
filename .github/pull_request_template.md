@@ -1,6 +1,6 @@
 <!--
 RC1 PR 본문 양식 (00-E #2020 1차, 확장은 06-C #2007).
-GitHub는 기본 브랜치에 있는 PR 템플릿만 자동으로 채운다. `v2026.11.0` 대상 PR에는 이 파일이
+GitHub는 기본 브랜치에 있는 PR 템플릿만 자동으로 채운다. `v4` 대상 PR에는 이 파일이
 자동 적용되지 않으므로, 이 양식을 복사해 채운 뒤 `gh pr create --body-file <파일>`로 연다.
 Issue는 `Refs #<n>`으로만 연결한다. `Closes`·`Fixes` 같은 자동 종료 키워드는 쓰지 않는다
 (기본 브랜치가 아닌 곳의 merge는 Issue를 닫지 않고, 종료는 리더 통합 기록으로 판단한다).
@@ -13,7 +13,7 @@ Refs #<Issue 번호>
 - 대상 Issue: #<n> (<논리 키, 예: 00-E>)
 - claim 토큰: `Moai-Claim: <n>#<claim 댓글 id>`
 - merge train: `<순번 또는 끼워 넣기(문서 전용)>` · base 병합은 자기 차례에 1회만 · 미리 쌓기라면 앞 PR #<n>의 감사된 head `<40자 SHA>` (#2388)
-- base: `v2026.11.0` @ `<base 40자 SHA>`
+- base: `v4` @ `<base 40자 SHA>`
 - candidate head: `<head 40자 SHA>` (exact SHA, 독립 review가 본 SHA와 같아야 한다)
 - SPEC: `<SPEC id>` · revision `<revision>` · digest `<digest 또는 null>`
 

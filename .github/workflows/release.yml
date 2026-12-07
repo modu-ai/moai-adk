@@ -1,11 +1,11 @@
-# HeadVer release plan and build check (SPEC-20261125-headver-weekly-release, which replaces the
-# branch and numbering rules of SPEC-20261119-headver-release-workflow; user decisions of
-# 2026-11-25).
+# HeadVer release plan, three-OS check and three-OS build (SPEC-20261125-headver-weekly-release,
+# which replaces the branch and numbering rules of SPEC-20261119-headver-release-workflow; user
+# decisions of 2026-11-25; SPEC-20261207-release-ci-v4 makes this the only workflow that tests
+# or builds: nothing else runs on a push or an ordinary pull request).
 #
 # A person starts it by pushing one branch named after the release version:
 #
 #   git push origin <sha>:refs/heads/release/v{head}.{yearweek}.{n}       a release
-#   git push origin <sha>:refs/heads/release/rc/v{head}.{yearweek}.{n}    a release candidate
 #
 # The version is `{head}.{release week}.{serial}`: `head` from the tracked HEADVER file of the
 # pushed commit, `yearweek` the ISO week-year and week of the NEXT Monday after one UTC clock
@@ -16,14 +16,17 @@
 # pushed commit is on the remote NeXT branch.
 #
 # `workflow_dispatch` is not used: it needs the file on the default branch, which has no
-# workflows (the same reason as candidate.yml). A push runs this file from the pushed commit.
-# The branch is deleted after use.
+# workflows. A push runs this file from the pushed commit. The branch is deleted after use.
 #
 # What it does: (1) `plan` numbers the release and names the tag `moai-adk-v{version}` (no
-# suffix; a `release/rc/…` branch marks a pre-release); (2) `build` builds the commit with
+# suffix); (2) `check-<target>` runs the check set
+# on linux-x86_64, macos-arm64 and windows-x86_64 for the planned commit through
+# `candidate-target.yml`; (3) `build` builds the commit on the same three targets with
 # `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
-# `release build`), fails unless both binaries and the tag agree on the version, and writes the
-# release note to the job summary.
+# `release build`), fails unless the binary and the tag agree on the version, and writes the
+# release note to the job summary; (4) `ci` is the one aggregate check of the run, and it
+# succeeds only when every job above succeeded. The release pull request (to `v4`) reads that
+# `ci` on its head commit, with `moai/audit`; no other workflow tests or builds.
 #
 # What it never does: create a tag, create or publish a release, upload anything, call the
 # GitHub API or read a secret; its token is read-only. Pushing the tag and publishing the
@@ -31,7 +34,7 @@
 # (tests/release_branch_version.rs pins them):
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer run never cancels an older one;
-#   - every `uses` is pinned to a full commit SHA, the one ci.yml uses.
+#   - every `uses` is pinned to a full commit SHA, the one the other workflows use.
 name: release
 
 on:
@@ -58,7 +61,6 @@ jobs:
       serial: ${{ steps.plan.outputs.serial }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
-      prerelease: ${{ steps.plan.outputs.prerelease }}
       epoch: ${{ steps.plan.outputs.epoch }}
     steps:
       # The tags and every branch come with the checkout, so the plan reads the tags and the
@@ -76,14 +78,13 @@ jobs:
         run: |
           fail() { echo "$1" >&2; exit 1; }
 
-          # The branch name says release or release candidate and spells the version.
-          shape='^release/(rc/)?v(0|[1-9][0-9]{0,3})\.([0-9]{4})\.(0|[1-9][0-9]{0,9})$'
+          # The branch name spells the release version: release/v{head}.{yearweek}.{n}.
+          shape='^release/v(0|[1-9][0-9]{0,3})\.([0-9]{4})\.(0|[1-9][0-9]{0,9})$'
           [[ "$REF_NAME" =~ $shape ]] \
-            || fail "the branch must be release/v{head}.{yearweek}.{n} or release/rc/v{head}.{yearweek}.{n} (for example release/v4.2649.0); ${REF_NAME} is not"
-          if [ -n "${BASH_REMATCH[1]}" ]; then prerelease=true; else prerelease=false; fi
-          branch_version="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[4]}"
-          [ "${BASH_REMATCH[4]}" -le 4294967295 ] \
-            || fail "the serial ${BASH_REMATCH[4]} is over 4294967295"
+            || fail "the branch must be release/v{head}.{yearweek}.{n} (for example release/v4.2649.0); ${REF_NAME} is not"
+          branch_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          [ "${BASH_REMATCH[3]}" -le 4294967295 ] \
+            || fail "the serial ${BASH_REMATCH[3]} is over 4294967295"
           [[ "$PUSHED" =~ ^[0-9a-f]{40}$ ]] || fail "the pushed commit is not 40 lowercase hex characters"
 
           # The pushed commit must already be on the remote NeXT branch (a landed commit).
@@ -158,18 +159,82 @@ jobs:
             echo "serial=${serial}"
             echo "version=${version}"
             echo "tag=${tag}"
-            echo "prerelease=${prerelease}"
             echo "epoch=${epoch}"
           } >> "$GITHUB_OUTPUT"
-          echo "planned ${tag} (pre-release: ${prerelease}) for ${PUSHED}"
+          echo "planned ${tag} for ${PUSHED}"
 
-  build:
-    name: release / build
+
+  # The check set on each supported platform for the planned commit (SPEC-20261207-release-ci-v4):
+  # the same reusable target workflow the candidate verification used, called once per target
+  # with that target's runner, timeout and pinned nextest asset. It checks out exactly the
+  # planned commit and fails when no test ran, so a build below never starts on a commit a
+  # target did not check.
+  check-linux-x86_64:
+    name: release / check / linux-x86_64
     needs: plan
-    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      target: linux-x86_64
+      runner: ubuntu-24.04
+      timeout: 30
+      nextest_asset: x86_64-unknown-linux-gnu
+      nextest_sha256: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
+
+  check-macos-arm64:
+    name: release / check / macos-arm64
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      target: macos-arm64
+      runner: macos-15
+      timeout: 45
+      nextest_asset: universal-apple-darwin
+      nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
+
+  # Windows runs the tests, not only the build: the same check set as every other target.
+  check-windows-x86_64:
+    name: release / check / windows-x86_64
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      target: windows-x86_64
+      runner: windows-2025
+      timeout: 60
+      nextest_asset: x86_64-pc-windows-msvc
+      nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
+
+  # The release build on each supported platform, after all three checks succeeded. `exe` is the
+  # binary's file name on that platform. The Windows leg has not run on a real runner yet: its
+  # first run is its evidence.
+  build:
+    name: release / build / ${{ matrix.target }}
+    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            exe: moai
+          - target: macos-arm64
+            runner: macos-15
+            exe: moai
+          - target: windows-x86_64
+            runner: windows-2025
+            exe: moai.exe
     defaults:
       run:
         shell: bash
@@ -186,7 +251,7 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      # The same toolchain step as ci.yml (rust-toolchain.toml, at most 3 attempts).
+      # The same toolchain step as the check set (rust-toolchain.toml, at most 3 attempts).
       - name: Toolchain (rust-toolchain.toml)
         run: |
           channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
@@ -211,43 +276,75 @@ jobs:
           SERIAL: ${{ needs.plan.outputs.serial }}
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ needs.plan.outputs.sha }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
         run: |
           fail() { echo "$1" >&2; exit 1; }
 
           [ "$TAG" = "moai-adk-v${VERSION}" ] || fail "the tag ${TAG} does not spell the version: expected moai-adk-v${VERSION}"
           [ "${VERSION##*.}" = "$SERIAL" ] || fail "the serial ${SERIAL} is not the last number of ${VERSION}"
           case "$REF_NAME" in
-            "release/v${VERSION}"|"release/rc/v${VERSION}") ;;
+            "release/v${VERSION}") ;;
             *) fail "the branch ${REF_NAME} does not spell release/v${VERSION}" ;;
           esac
-          for name in moai; do
-            path="target/release/${name}"
-            [ -x "$path" ] || fail "${path} is missing"
-            out="$("$path" --version)" || fail "${path} --version failed"
-            first="$(printf '%s\n' "$out" | sed -n 1p)"
-            second="$(printf '%s\n' "$out" | sed -n 2p)"
-            case "$first" in
-              "moai ${VERSION} (rust)"|"moai-cli ${VERSION} (rust)") ;;
-              *) fail "${path} reports '${first}', expected 'moai ${VERSION} (rust)' or 'moai-cli ${VERSION} (rust)'" ;;
-            esac
-            case "$second" in
-              "release build ${SERIAL} (MOAI_RELEASE_VERSION), built "*) ;;
-              *) fail "${path} second line is '${second}', expected it to begin 'release build ${SERIAL} (MOAI_RELEASE_VERSION), built'" ;;
-            esac
-          done
+          path="target/release/${EXE}"
+          [ -x "$path" ] || fail "${path} is missing"
+          out="$("$path" --version)" || fail "${path} --version failed"
+          first="$(printf '%s\n' "$out" | sed -n 1p)"
+          second="$(printf '%s\n' "$out" | sed -n 2p)"
+          case "$first" in
+            "moai ${VERSION} (rust)"|"moai-cli ${VERSION} (rust)") ;;
+            *) fail "${path} reports '${first}', expected 'moai ${VERSION} (rust)' or 'moai-cli ${VERSION} (rust)'" ;;
+          esac
+          case "$second" in
+            "release build ${SERIAL} (MOAI_RELEASE_VERSION), built "*) ;;
+            *) fail "${path} second line is '${second}', expected it to begin 'release build ${SERIAL} (MOAI_RELEASE_VERSION), built'" ;;
+          esac
 
-          if [ "$PRERELEASE" = "true" ]; then mark="yes"; else mark="no"; fi
           {
-            echo "## Release note: ${TAG}"
+            echo "## Release note: ${TAG} (${TARGET})"
             echo
             echo "- version: ${VERSION}"
             echo "- tag: ${TAG}"
             echo "- commit: ${SHA}"
             echo "- serial: ${SERIAL} (the release number inside its week, counted from 0)"
             echo "- --version: ${first}; release build ${SERIAL} (MOAI_RELEASE_VERSION)"
-            echo "- pre-release: ${mark}"
             echo
             echo "This run made no tag and no release and uploaded nothing. Pushing the tag and publishing the release are the person's steps."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The one aggregate check of a release run. `!cancelled()` (as the old `ci` aggregate, #2312):
+  # a failed, cancelled or skipped job must fail this check, not skip it. The ruleset's required
+  # check `ci` and the merge-gate code read this name on the release pull request's head commit,
+  # which is the commit this run was pushed on. Every result reaches the script through `env:`.
+  ci:
+    name: ci
+    if: ${{ !cancelled() }}
+    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        id: aggregate
+        env:
+          PLAN: ${{ needs.plan.result }}
+          CHECK_LINUX: ${{ needs.check-linux-x86_64.result }}
+          CHECK_MACOS: ${{ needs.check-macos-arm64.result }}
+          CHECK_WINDOWS: ${{ needs.check-windows-x86_64.result }}
+          BUILD: ${{ needs.build.result }}
+        shell: bash
+        run: |
+          failed=0
+          for pair in "plan=$PLAN" "check-linux-x86_64=$CHECK_LINUX" "check-macos-arm64=$CHECK_MACOS" "check-windows-x86_64=$CHECK_WINDOWS" "build=$BUILD"; do
+            name="${pair%%=*}"
+            result="${pair#*=}"
+            echo "${name}: ${result}"
+            if [ "$result" != success ]; then
+              echo "ci: ${name} did not succeed (${result})" >&2
+              failed=1
+            fi
+          done
+          echo "## ci: plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, builds ${BUILD}" >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

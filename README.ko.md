@@ -4,7 +4,7 @@
 
 MoAI ADK는 Claude Code와 Codex 안에서 하나의 공통 `moai` skill로 같은 작업 흐름(읽기 → 계획 → 실행 → 검증 → 감사 → 동기화)을 돌리고, GitHub Issues를 작업 장부로 쓰는 오픈소스 개발 도구입니다.
 
-> **상태: 출시 전 릴리스 후보(RC)입니다.** 이 가지(`v2026.11.0`)에는 Rust 세대 버전 `2026.11.0-rc.1`(명령 `moai`)이 있습니다. 아직 릴리스 자산은 게시되지 않았습니다. 지금의 안정판은 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 가지의 Go 3.x 세대입니다([릴리스 목록](https://github.com/modu-ai/moai-adk/releases)).
+> **상태: 출시 전 릴리스 후보(RC)입니다.** 이 가지(`v4`)에는 Rust 세대 버전 `2026.11.0-rc.1`(명령 `moai`)이 있습니다. 아직 릴리스 자산은 게시되지 않았습니다. 지금의 안정판은 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 가지의 Go 3.x 세대입니다([릴리스 목록](https://github.com/modu-ai/moai-adk/releases)).
 
 ## 누구를 위한 것인가
 
@@ -32,7 +32,7 @@ host가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 �
 
 ## 상태와 호환
 
-| 항목 | RC1 (`v2026.11.0` 가지) | Go 3.x (`main` 가지) |
+| 항목 | RC1 (`v4` 가지) | Go 3.x (`main` 가지) |
 | --- | --- | --- |
 | 언어 | Rust | Go |
 | 명령 | `moai` | `moai` |

@@ -4232,7 +4232,7 @@ mod tests {
             "git push origin main",
             "git push --force origin feature",
             "git push -f origin issue/1-x",
-            "git push --force origin v2026.11.0",
+            "git push --force origin v4",
             // The first word is the remote, even when it is spelled like a protected branch.
             "git push --force master feature",
             "git branch -d main",
@@ -5023,7 +5023,7 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git/worktrees/lane-1")).unwrap();
         let rule = crate::hook_config::PrimaryRule {
             repos: vec![repo.clone()],
-            allow_commands: vec!["git switch v2026.11.0".into()],
+            allow_commands: vec!["git switch v4".into()],
             deny_commits_on: vec![],
         };
         for (cmd, want) in [
@@ -5042,7 +5042,7 @@ mod tests {
             ("git stash show", None),
             ("git status", None),
             ("git log --oneline", None),
-            ("git switch v2026.11.0", None),
+            ("git switch v4", None),
             ("echo git switch main", None),
         ] {
             assert_eq!(primary_checkout_guard(cmd, &repo, &rule), want, "{cmd}");

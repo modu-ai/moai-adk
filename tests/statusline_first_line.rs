@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 /// The integration branch the project profile names.
-const INTEGRATION: &str = "v2026.11.0";
+const INTEGRATION: &str = "v4.2650.10";
 /// The lane branch of the fixtures.
 const LANE: &str = "spec/ready-mutant-line-20261123";
 /// The forge counts file the status line reads (`1` issue, `0` requests, fresh for good).

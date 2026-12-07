@@ -119,7 +119,7 @@ fn remote(reverse: bool) -> Vec<Exchange> {
         }
     }
     let mut out = vec![get(
-        &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+        &format!("{API}/pulls?state=open&base=v4&per_page=100"),
         Value::Array(prs),
     )];
     for (n, list) in comments {
@@ -154,7 +154,7 @@ fn request(lanes: Value, decisions: Value) -> LaneStatusRequest {
         "schema_version": 1,
         "owner": "acme",
         "repo": "widgets",
-        "base_branch": "v2026.11.0",
+        "base_branch": "v4",
         "issues": [19, 11, 12, 13, 14, 15, 16, 17, 18, 13],
         "lanes": lanes,
         "pending_decisions": decisions,
@@ -593,7 +593,7 @@ fn duplicate_out_of_order_and_unreported_heads() {
 #[test]
 fn page_limit_at_its_edge() {
     let tmp = tempfile::tempdir().unwrap();
-    let list = format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100");
+    let list = format!("{API}/pulls?state=open&base=v4&per_page=100");
     let paged = |pages: usize| -> Vec<Exchange> {
         let mut out = Vec::new();
         for k in 1..=pages {
@@ -613,7 +613,7 @@ fn page_limit_at_its_edge() {
     let req = || -> LaneStatusRequest {
         serde_json::from_value(json!({
             "schema_version": 1, "owner": "acme", "repo": "widgets",
-            "base_branch": "v2026.11.0", "issues": [1],
+            "base_branch": "v4", "issues": [1],
         }))
         .unwrap()
     };
@@ -643,7 +643,7 @@ fn request_limits_at_their_edges() {
             .collect();
         serde_json::from_value(json!({
             "schema_version": 1, "owner": "acme", "repo": "widgets",
-            "base_branch": "v2026.11.0", "issues": issues, "lanes": lanes,
+            "base_branch": "v4", "issues": issues, "lanes": lanes,
         }))
         .unwrap()
     };
@@ -673,7 +673,7 @@ fn request_limits_at_their_edges() {
     ] {
         let r: LaneStatusRequest = serde_json::from_value(json!({
             "schema_version": 1, "owner": "acme", "repo": "widgets",
-            "base_branch": "v2026.11.0", "issues": [1], "lanes": lanes,
+            "base_branch": "v4", "issues": [1], "lanes": lanes,
         }))
         .unwrap();
         assert_eq!(
@@ -682,7 +682,7 @@ fn request_limits_at_their_edges() {
         );
     }
     let r: LaneStatusRequest = serde_json::from_value(json!({
-        "schema_version": 1, "owner": "acme", "repo": "widgets", "base_branch": "v2026.11.0",
+        "schema_version": 1, "owner": "acme", "repo": "widgets", "base_branch": "v4",
         "issues": [1], "pending_decisions": [{"issue": 1, "source": "", "recorded_at": "t"}],
     }))
     .unwrap();
@@ -769,7 +769,7 @@ fn audit_remote(reverse: bool) -> Vec<Exchange> {
     ];
     let commits = vec![
         json!({"sha": h1, "commit": {"message": "feat: x\n\nMoai-Claim: 21#2101\n"}}),
-        json!({"sha": hm, "commit": {"message": "Merge branch 'v2026.11.0' into issue/21-x"}}),
+        json!({"sha": hm, "commit": {"message": "Merge branch 'v4' into issue/21-x"}}),
         // 2101 repeats (listed once), 2102 is the handoff line (not a claim: unresolved),
         // 2199 names no comment (unresolved), 99#… is another Issue (ignored).
         json!({"sha": h2, "commit": {"message": "fix: y\n\nMoai-Claim: 21#2101\nMoai-Claim: 21#2103\nMoai-Claim: 21#2102\nMoai-Claim: 21#2199\nMoai-Claim: 99#9901\n"}}),
@@ -780,7 +780,7 @@ fn audit_remote(reverse: bool) -> Vec<Exchange> {
     }
     vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([{"number": 121, "head": {"sha": h2, "ref": "issue/21-x"}, "body": "Refs #21"}]),
         ),
         get(&format!("{API}/issues/21"), issue(21, "Blocked-By: 없음")),
@@ -801,7 +801,7 @@ fn audit_remote(reverse: bool) -> Vec<Exchange> {
 
 fn audit_request() -> LaneStatusRequest {
     serde_json::from_value(json!({
-        "schema_version": 1, "owner": "acme", "repo": "widgets", "base_branch": "v2026.11.0",
+        "schema_version": 1, "owner": "acme", "repo": "widgets", "base_branch": "v4",
         "issues": [21], "lanes": [], "pending_decisions": [],
     }))
     .unwrap()
@@ -878,7 +878,7 @@ fn audit_remote_with(
     let h2 = sha('2');
     vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([{"number": 121, "head": {"sha": h2, "ref": "issue/21-x"}, "body": "Refs #21"}]),
         ),
         get(&format!("{API}/issues/21"), issue(21, "Blocked-By: 없음")),
@@ -1047,7 +1047,7 @@ fn s6_packet(id: u64, mut m: moai_cli::message::Message, ack: bool) -> Value {
 fn s6_run(p: &Path, comments: Vec<Value>, offset: i64, packets: bool) -> Value {
     let mut exchanges = vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([]),
         ),
         get(
@@ -1419,7 +1419,7 @@ fn s6_review_incomplete_pagination_cannot_become_a_complete_snapshot() {
         );
     let t = RecordedTransport::new(vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([]),
         ),
         get(
@@ -1453,7 +1453,7 @@ fn s6_review_identity_is_immutable_across_inspected_issues() {
     other.task.issue_number = 22;
     let t = RecordedTransport::new(vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([]),
         ),
         get(
@@ -1496,7 +1496,7 @@ fn b1_numeric_comment_pages(
         .with_header("link", format!("<{next}>; rel=\"next\""));
     let transport = RecordedTransport::new(vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([]),
         ),
         get(
@@ -1563,7 +1563,7 @@ fn b1_public_pr_pagination_preserves_page_two_pr_and_audit() {
     let transport = RecordedTransport::new(vec![
         common::exchange(
             "GET",
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             common::json_response(200, json!(first))
                 .with_header("link", format!("<{next}>; rel=\"next\"")),
         ),

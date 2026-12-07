@@ -15,13 +15,13 @@
 # judges it. `pull_request` only (no `pull_request_target`): a fork PR gets no secrets, and the
 # token's one write is the `moai/audit` status itself (statuses: write, card C-95). A verdict
 # posted after the run does not start a new one (an
-# `issue_comment` workflow runs from the default branch, which is not v2026.11.0): re-run this
+# `issue_comment` workflow runs from the default branch, which is not v4): re-run this
 # job after posting a verdict (`gh run rerun <run-id>`); the job reads the comments when it runs.
 name: audit-gate
 
 on:
   pull_request:
-    branches: [v2026.11.0]
+    branches: [v4]
     types: [opened, synchronize, reopened, edited]
 
 permissions:

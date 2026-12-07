@@ -128,7 +128,7 @@ fn render(repo: &Path, base: &str, source: &[&str]) -> Value {
         "--base-sha",
         base,
         "--base-branch",
-        "v2026.11.0",
+        "v4",
         "--default-branch",
         "main",
     ];

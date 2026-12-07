@@ -1573,7 +1573,7 @@ fn check_commit_or_push<T: Transport, C: Clock>(
     if push {
         // No recorded base. The lane's own commits are those not on any other `origin`
         // branch: the integration branch need not share history with the default branch
-        // (this repository's `v2026.11.0` and `main` have none), so no single base is assumed.
+        // (this repository's `v4` and `main` have none), so no single base is assumed.
         // With no other remote branch every commit is checked, and the push is refused.
         // With `--remotes`, `--exclude` matches the name without `refs/remotes/` (git
         // rev-parse docs), so the branch's own remote ref is `origin/<branch>`.

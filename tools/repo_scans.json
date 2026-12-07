@@ -2067,7 +2067,7 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_ci_v4:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2095,6 +2095,7 @@
         "tests/product_cli.rs",
         "tests/protected_paths_one_list.rs",
         "tests/card/release_branch_version.rs",
+        "tests/card/release_ci_v4.rs",
         "tests/card/release_pr_three_os.rs",
         "tests/repo_claude_md.rs",
         "tests/retired_host_words.rs",

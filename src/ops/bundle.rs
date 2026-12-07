@@ -51,7 +51,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -89,7 +89,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -128,7 +128,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -160,7 +160,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -222,7 +222,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -246,7 +246,7 @@ enum Action {
 
 pub const OPERATION: &str = "bundle";
 
-const DEFAULT_TIP: &str = "origin/v2026.11.0";
+const DEFAULT_TIP: &str = "origin/v4";
 
 /// The tip an action judges: an explicit `--tip` wins; without one, the project
 /// profile's NeXT-Flow integration branch becomes the local `refs/heads/<branch>` of the

@@ -51,7 +51,7 @@ fn one_pr_by(
     }
     vec![
         get(
-            &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+            &format!("{API}/pulls?state=open&base=v4&per_page=100"),
             json!([{"number": 5, "head": {"sha": head}, "body": "x\n\nRefs #7\n"}]),
         ),
         get(
@@ -75,7 +75,7 @@ fn request(lanes: &[&str]) -> TickRequest {
         schema_version: 1,
         owner: "acme".into(),
         repo: "widgets".into(),
-        base_branch: "v2026.11.0".into(),
+        base_branch: "v4".into(),
         lanes: lanes.iter().map(|l| l.to_string()).collect(),
     }
 }
@@ -258,7 +258,7 @@ fn the_summary_counts_every_pull_request_and_change() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
     let mut two = vec![get(
-        &format!("{API}/pulls?state=open&base=v2026.11.0&per_page=100"),
+        &format!("{API}/pulls?state=open&base=v4&per_page=100"),
         json!([
             {"number": 5, "head": {"sha": "h5"}, "body": "x\n\nRefs #7\n"},
             {"number": 6, "head": {"sha": "h6"}, "body": "x\n\nRefs #8\n"}
