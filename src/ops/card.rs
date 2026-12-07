@@ -553,6 +553,36 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Writes the ledger. Move the open criteria of a landed card to a new card
+    ///
+    /// Writes the ledger. For a card in `active` or `review` whose `--head` landed on the
+    /// integration branch but that still has open criteria: proves and records the landing, takes
+    /// the reservation over as this session unless its own live lease holds it (a refused
+    /// `card reclaim` stops the command with nothing else changed), adds a new `draft` card that
+    /// carries the open criteria (linked `--split-of` when the card names a SPEC), withdraws each
+    /// of them on the old card with `moved to C-n`, and closes the old card on the landing; a card
+    /// with no met criterion is withdrawn instead, because a card closes only with one met. A
+    /// card with no open criterion is refused (use `card finish`). A second run moves only what
+    /// is still open.
+    Split {
+        /// The card to split (`C-12`).
+        card: String,
+        /// The head that landed (40 lowercase hex).
+        #[arg(long)]
+        head: String,
+        /// The new card's title (default: the old card's name and `remaining criteria`).
+        #[arg(long)]
+        title: Option<String>,
+        /// Who splits the card (one line, 1..=200 characters).
+        #[arg(long)]
+        by: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Name the auditor of a card in review
     ///
     /// Writes the ledger. One `card.audit_assigned` event for a card in `review` with the
@@ -1955,6 +1985,24 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => w::landed(&project, &resolve_home(home)?, &card, &head, &by),
+        Action::Split {
+            card,
+            head,
+            title,
+            by,
+            project,
+            home,
+        } => moai_cli::card::split::split(
+            &project,
+            &resolve_home(home)?,
+            &card,
+            &moai_cli::card::split::SplitRequest {
+                session: &d::session_holder("split", env)?,
+                head: &head,
+                by: &by,
+                title: title.as_deref(),
+            },
+        ),
         Action::Take {
             card,
             lease_secs,
