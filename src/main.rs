@@ -954,6 +954,13 @@ enum Command {
         /// bytes over them. Repeatable; applied together with --confirm, never alone.
         #[arg(long, value_name = "TOKEN")]
         confirm_conflict_replace: Vec<String>,
+        /// The preview's `go_aside.confirm_token`: when the first `moai` on PATH is the Go
+        /// edition, send SIGTERM once to the processes that run that file (never any other
+        /// signal), wait up to 10 seconds and rename the file to `moai.v3-backup-<UTC>` in its
+        /// own folder. Runs alone (not combinable with another confirming flag); a plain yes at
+        /// the question never applies it.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_go_aside: Option<String>,
         /// Put back the old name-switch script saved as `moai.before-<STAMP>` by an earlier
         /// --confirm-switch; runs alone (not combinable with a --confirm flag), nothing else changes.
         #[arg(long, value_name = "STAMP")]
@@ -2207,6 +2214,7 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             confirm_switch,
             confirm_git_hooks,
             confirm_conflict_replace,
+            confirm_go_aside,
             revert_switch,
             allow_older,
             json: _,
@@ -2219,46 +2227,60 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             // The shared confirm prompt (#2806): same terminal rule and question as before. With
             // screens on (#2894) the question shows the check and change lists instead of the
             // summary text, and what was answered is kept for the end screen.
-            let result = moai_cli::update::update_command_full(
-                &home,
-                confirm.as_deref(),
-                confirm_cleanup.as_deref(),
-                confirm_home.as_deref(),
-                confirm_switch.as_deref(),
-                confirm_git_hooks.as_deref(),
-                &confirm_conflict_replace,
-                confirm_tidy.as_deref(),
-                &tidy_pick,
-                revert_switch.as_deref(),
-                allow_older,
-                Some(&home),
-                |summary, preview| {
-                    use moai_cli::ui_text::Msg;
-                    if !tux::human() {
-                        return moai_cli::progress::ask_terminal(
-                            |p| format!("{}\n{summary}", p.text(Msg::UpdatePreview)),
+            let go_aside_others = confirm.is_some()
+                || confirm_cleanup.is_some()
+                || confirm_home.is_some()
+                || confirm_tidy.is_some()
+                || !tidy_pick.is_empty()
+                || confirm_switch.is_some()
+                || confirm_git_hooks.is_some()
+                || !confirm_conflict_replace.is_empty()
+                || revert_switch.is_some();
+            let result = if let Some(token) = confirm_go_aside.as_deref() {
+                // Runs alone: it stops a process, which no screen question may confirm.
+                moai_cli::update::update_command_go_aside(token, go_aside_others)
+            } else {
+                moai_cli::update::update_command_full(
+                    &home,
+                    confirm.as_deref(),
+                    confirm_cleanup.as_deref(),
+                    confirm_home.as_deref(),
+                    confirm_switch.as_deref(),
+                    confirm_git_hooks.as_deref(),
+                    &confirm_conflict_replace,
+                    confirm_tidy.as_deref(),
+                    &tidy_pick,
+                    revert_switch.as_deref(),
+                    allow_older,
+                    Some(&home),
+                    |summary, preview| {
+                        use moai_cli::ui_text::Msg;
+                        if !tux::human() {
+                            return moai_cli::progress::ask_terminal(
+                                |p| format!("{}\n{summary}", p.text(Msg::UpdatePreview)),
+                                Msg::ApplyUpdate,
+                            );
+                        }
+                        let asked = tux::can_ask();
+                        // The question screen paints itself (its result text is made visible
+                        // inside), so it is written as it is (PR #2908 review 4572504804).
+                        let yes = moai_cli::progress::ask_terminal_screen(
+                            |p| {
+                                let mut view = tux::view_for(moai_cli::ui::Stream::Stderr);
+                                view.painter = *p;
+                                tux::question(preview, &view)
+                            },
                             Msg::ApplyUpdate,
-                        );
-                    }
-                    let asked = tux::can_ask();
-                    // The question screen paints itself (its result text is made visible
-                    // inside), so it is written as it is (PR #2908 review 4572504804).
-                    let yes = moai_cli::progress::ask_terminal_screen(
-                        |p| {
-                            let mut view = tux::view_for(moai_cli::ui::Stream::Stderr);
-                            view.painter = *p;
-                            tux::question(preview, &view)
-                        },
-                        Msg::ApplyUpdate,
-                    )?;
-                    tux::set_asked(match (asked, yes) {
-                        (false, _) => Asked::NotAsked,
-                        (true, true) => Asked::Yes,
-                        (true, false) => Asked::No,
-                    });
-                    Ok(yes)
-                },
-            );
+                        )?;
+                        tux::set_asked(match (asked, yes) {
+                            (false, _) => Asked::NotAsked,
+                            (true, true) => Asked::Yes,
+                            (true, false) => Asked::No,
+                        });
+                        Ok(yes)
+                    },
+                )
+            };
             match result {
                 // Confirmed on the screen, but the plan or the package moved before the write
                 // (the combined digest check, or the package re-read): refused, nothing written,

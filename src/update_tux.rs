@@ -1907,6 +1907,36 @@ impl Out<'_> {
         );
         self.buf.push_str(&line);
     }
+    /// SPEC-20261207-v3-stop-and-update-aside: the Go `moai` first on PATH is stopped and moved
+    /// aside only with its own token, never by the `y`; the step and the command are shown whole
+    /// so they can be copied.
+    fn go_aside_next(&mut self, v: &Value) {
+        let Some(flag) = v["go_aside"]["apply_flag"].as_str() else {
+            return;
+        };
+        if !v["go_aside_result"].is_null() {
+            return;
+        }
+        let ko = self.lang() == Lang::Ko;
+        self.blank();
+        let head = if ko {
+            "PATH 의 첫 moai 가 Go 세대(v3)예요. 돌고 있으면 종료하고(SIGTERM 한 번) 백업 이름으로 옮기려면:"
+        } else {
+            "The first moai on PATH is the Go edition (v3). To stop it if it runs (SIGTERM once) and move it aside:"
+        };
+        let line = format!("{} {}\n", self.p().mark(Token::Info), visible(head));
+        self.buf.push_str(&line);
+        if let Some(text) = v["go_aside"]["summary"].as_str() {
+            let line = format!("  {}\n", visible(text));
+            self.buf.push_str(&line);
+        }
+        let line = format!(
+            "  {}\n",
+            self.p()
+                .paint(Token::Code, &visible(&format!("moai update {flag}")))
+        );
+        self.buf.push_str(&line);
+    }
     /// SPEC-20261121-go-path-removal: the git hooks are confirmed with their own token too; the
     /// command is shown whole so it can be copied.
     fn git_hooks_next(&mut self, v: &Value) {
@@ -2482,6 +2512,9 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
     if result["mode"].as_str() == Some("revert_switch") {
         return reverted_switch(result, view);
     }
+    if result["mode"].as_str() == Some("go_aside") {
+        return go_aside_done(result, view);
+    }
     let mut o = Out {
         v: view,
         buf: String::new(),
@@ -2498,6 +2531,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
             o.home_next(result);
             o.tidy_next(result);
             o.switch_next(result);
+            o.go_aside_next(result);
             o.git_hooks_next(result);
             o.conflict_next(result);
             o.models_done(result);
@@ -2566,6 +2600,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         o.tidy_next(result);
         o.switch_done(result, true);
         o.switch_next(result);
+        o.go_aside_next(result);
         o.git_hooks_done(result, true);
         o.git_hooks_next(result);
         o.conflict_next(result);
@@ -2601,6 +2636,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
     o.tidy_next(result);
     o.switch_done(result, true);
     o.switch_next(result);
+    o.go_aside_next(result);
     o.git_hooks_done(result, true);
     o.git_hooks_next(result);
     o.conflict_next(result);
@@ -2625,6 +2661,86 @@ fn reverted_switch(v: &Value, view: &View) -> String {
             Mark::Error,
             &format!("{}: {}", w(lang, W::SwitchFailed), visible(state)),
         );
+    }
+    o.buf
+}
+
+/// The end of `--confirm-go-aside` (SPEC-20261207-v3-stop-and-update-aside): which processes got
+/// SIGTERM, which still run, where the Go file went and the command that puts it back.
+fn go_aside_done(v: &Value, view: &View) -> String {
+    let mut o = Out {
+        v: view,
+        buf: String::new(),
+    };
+    let ko = o.lang() == Lang::Ko;
+    let r = &v["go_aside_result"];
+    let pids = |key: &str| -> String {
+        r[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .map(|p| format!("pid {p}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if r["state"].as_str() == Some("applied") {
+        let line = if ko {
+            format!(
+                "Go moai 를 옮겼어요, 아무것도 지우지 않았어요: {}",
+                r["saved_as"].as_str().unwrap_or("")
+            )
+        } else {
+            format!(
+                "Moved the Go moai aside, nothing was deleted: {}",
+                r["saved_as"].as_str().unwrap_or("")
+            )
+        };
+        o.status(Mark::Ok, &visible(&line));
+    } else {
+        let line = if ko {
+            format!(
+                "Go moai 를 옮기지 못했어요: {}",
+                r["error"].as_str().unwrap_or("")
+            )
+        } else {
+            format!(
+                "Could not move the Go moai: {}",
+                r["error"].as_str().unwrap_or("")
+            )
+        };
+        o.status(Mark::Error, &visible(&line));
+    }
+    for (key, ko_word, en_word) in [
+        ("signalled", "SIGTERM 을 보낸 프로세스", "Sent SIGTERM to"),
+        (
+            "no_longer_that_file",
+            "더 이상 그 파일이 아니라 건드리지 않은 프로세스",
+            "Left alone (no longer that file)",
+        ),
+        (
+            "still_running",
+            "10초 뒤에도 돌고 있는 프로세스(다시 건드리지 않아요)",
+            "Still running after 10 seconds (not signalled again)",
+        ),
+    ] {
+        let list = pids(key);
+        if !list.is_empty() {
+            let line = format!("  {}: {}\n", if ko { ko_word } else { en_word }, list);
+            o.buf.push_str(&line);
+        }
+    }
+    if let Some(undo) = r["undo"].as_str() {
+        let line = format!(
+            "  {} {}\n",
+            if ko {
+                "되돌리려면:"
+            } else {
+                "To undo it:"
+            },
+            o.p().paint(Token::Code, &visible(undo))
+        );
+        o.buf.push_str(&line);
     }
     o.buf
 }
@@ -2855,6 +2971,7 @@ fn applied(v: &Value, view: &View) -> String {
     o.switch_done(v, false);
     // A switch the update did not confirm still waits for its own token.
     o.switch_next(v);
+    o.go_aside_next(v);
     o.git_hooks_done(v, false);
     // Its restore command is already among the revert lines above.
     o.tidy_done(v, false);
