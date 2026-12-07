@@ -101,3 +101,26 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | 플래그가 있는 실행은 버전 폴더에 설치한 뒤 옛 경로를 `<state>/path/moai`로 가는 링크로 바꿔요(Unix). 못 바꾸면 v4 파일을 그대로 두고 이유를 알려요. | 사용자 지시(옛 경로 정리)와 카드 기준 2(링크로 바뀌거나 그대로 v4로 남아요). 링크로 바꾸어야 PATH의 `moai`가 자동 업데이트를 따라가요. 구현 레인의 제안이고 승인 대상이에요. | 옛 경로를 건드리지 않고 v4 파일로 두는 쪽으로 돌아가요. |
 | D-3 | v3 백업은 지우지 않고 출력이 경로와 되돌리는 명령을 보여 줘요. | 카드 기준 2. 지우는 일은 이 SPEC 범위 밖이에요. | 해당 없음. |
 | D-4 | 설치 뒤 `update`는 새 버전 폴더의 바이너리를 자식으로 돌려 이어요. | 옛 경로의 바이너리는 계속 레이아웃 밖이라 패키지를 옆에서 읽지 못해요(`installed_package_dir`). 자식 실행은 Unix와 Windows에서 같아요. | 같은 프로세스에서 패키지 경로를 직접 넘겨요. |
+
+## Result
+
+구현 head `534ccd57c66682d149d38f69ed641e1e4d8dcd37`, 카드 체크 `check-affected base=43e6c984d105 head=534ccd57c666 targets=217 … diff_check=0 fmt=0 test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0 … flaky=1 result=PASS`(selection=card). `flaky=1`은 이 변경과 무관한 `card_land_batch_cli::receipt_a_hand_made_receipt_without_a_runner_row`가 부하에서 한 번 실패하고 재시도에서 통과한 것이에요. 구현 전에 새 테스트 9개가 실패하는 것(RED)을 먼저 봤고, 가드마다 코드를 하나씩 뺀 뮤턴트 7개가 각자의 테스트를 실패시켰어요(모두 exit 100).
+
+- AC-1: met · `self_install_cli a_reexeced_update_outside_the_layout_settles_into_the_state_folder` 통과: 임시 폴더의 옛 경로 `moai`(이 빌드의 복사본)와 `moai.backup.<unix>`에서 `moai --moai-reexeced update`를 돌리면 버전 폴더에 `bin/moai`(같은 바이트), 내장 skills와 agents가 생기고 exit 0이에요.
+- AC-2: met · `a_linked_or_unwritable_state_folder_changes_nothing_and_prints_the_install_command` 통과: 링크인 상태 폴더, 링크인 `versions`, 쓸 수 없는 상태 폴더 세 경우 모두 아무것도 쓰지 않고 설치 명령을 안내해요. 뮤턴트(폴더 검사에서 링크 거절 제거)가 이 테스트를 실패시켰어요.
+- AC-3: met · `a_version_folder_with_a_different_binary_is_refused` 통과. 뮤턴트(바이트 비교 제거) exit 100.
+- AC-4: met · `the_bin_link_is_made_and_the_next_update_exits_zero` 통과: 링크 모양은 `../versions/<버전>/bin/moai`이고 설치된 바이너리의 다음 `moai update`가 exit 0이에요.
+- AC-5: met · `the_old_path_becomes_a_link_to_the_installed_binary` 통과: 옛 경로가 `<state>/path/moai`로 가는 링크가 되고 실행하면 설치된 바이너리가 돌아요.
+- AC-6: met · `a_failed_old_path_link_keeps_the_v4_binary_and_says_why` 통과: 옛 경로 폴더를 쓸 수 없게 하면 v4 파일이 그대로 남고 설치는 끝나 있으며 출력이 이유와 `ln -sf` 명령을 보여 줘요. 뮤턴트(`ln -sf` 안내 제거) exit 100.
+- AC-7: met · `the_v3_backup_stays_and_its_restore_command_is_printed` 통과: 백업 두 개가 바이트까지 그대로이고 가장 새 백업의 경로와 `rm <옛 경로> && cp <백업> <옛 경로>`를 출력해요. 뮤턴트(되돌리기 명령 변경) exit 100.
+- AC-8: met · `the_run_continues_as_the_installed_binary` 통과: 출력이 설치된 버전 폴더를 이름으로 대고, 같은 인자의 종료 코드가 설치된 바이너리를 직접 돌린 것과 같아요.
+- AC-9: met · `without_the_flag_only_the_install_command_is_printed` 통과. 뮤턴트(플래그 조건 제거) exit 100.
+- AC-10: met · `a_failed_link_switch_leaves_the_previous_link_and_removes_only_its_own_folder` 통과: `path`를 쓸 수 없게 하면 이전 링크, 이전 버전 폴더, 옛 경로 폴더가 그대로이고 이 실행이 만든 버전 폴더만 지워져요. 뮤턴트(정리 호출 제거) exit 100.
+- 승인된 REQ-2 안의 경로(별도 AC 없음, 테스트 둘): `~/.moai`가 Go 세대이면 자리 잡기를 하지 않고 HOME 쓰기 확인의 정리 안내(`--confirm-home`)와 설치 명령만 출력하고 HOME은 바뀌지 않아요(`a_go_generation_home_gets_the_clean_up_guidance_and_nothing_is_written`). 정리가 끝난 HOME에서는 같은 `--moai-reexeced update`가 자리를 잡아요(`after_the_clean_up_the_same_run_settles`, 정리 단계 자체는 돌리지 않고 정리 뒤의 HOME을 만들어 썼어요). 뮤턴트(HOME 쓰기 확인 제거) exit 100.
+
+### not_run (실행하지 않았어요)
+
+- 공식 v3 바이너리로 임시 HOME에서 v3 `moai update`를 돌려 v4를 받아 이 경로를 타는 끝에서 끝까지의 실측(저장소 규칙상 하지 않아요). 이 SPEC의 v3 쪽은 읽은 소스(`update_version.go`, `update.go`, `rollback.go`)와 임시 폴더의 v3 모델로만 확인했고, 읽은 소스와 배포된 v3 바이너리의 일치는 `unverified`예요.
+- 실제 사용자 HOME에서의 실행. 실제 v3 사용자의 `~/.moai` 모양(Go 세대 표지가 있는지)은 보지 않았어요.
+- Go 세대 HOME의 정리 단계(`moai update --confirm-home <토큰>`)를 옛 경로의 바이너리에서 직접 돌리는 일: `moai update`는 정리 단계보다 먼저 옆의 패키지를 찾아서(`installed_package_dir`) 레이아웃 밖의 바이너리는 거기까지 가지 못해요. 그래서 이 경우 출력은 정리 안내와 설치 명령을 함께 보여 주고, 설치 명령으로 만든 버전 폴더의 `moai update`가 정리 단계를 보여 줘요.
+- 디스크가 가득 찬 오류, Windows(옛 경로를 그대로 두고 설치 명령을 안내하는 것으로 정했어요), Linux 실행. 이 Mac에서만 돌렸어요.
