@@ -2022,10 +2022,16 @@
           "prefix": "LICENSE"
         },
         {
+          "prefix": "README.ja.md"
+        },
+        {
           "prefix": "README.ko.md"
         },
         {
           "prefix": "README.md"
+        },
+        {
+          "prefix": "README.zh.md"
         },
         {
           "prefix": "REVIEW.md"
