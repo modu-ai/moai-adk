@@ -17,6 +17,8 @@ const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 /// The lane that holds the card, and the leader that splits it.
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
+/// The reviewer whose PASS verdict the landed head carries.
+const S_AUD: &str = "cccccccc-0000-4000-8000-00000000000c";
 const WORKTREE_KEY: &str = "0123456789ab";
 const SPEC: &str = "SPEC-20261124-fixture";
 const PROFILE: &str = r#"{"schema_version": 1, "project_id": "demo", "purpose": "fixture",
@@ -294,6 +296,30 @@ impl World {
         head
     }
 
+    /// A PASS verdict of `head` by the reviewer that holds the criteria `open` open, as the
+    /// landing of a real card carries; a verdict pushes the lease back, so the caller ends it
+    /// afterwards.
+    fn pass(&self, card: &str, head: &str, open: &[&str]) {
+        let mut args = vec![
+            "verdict",
+            card,
+            "--head",
+            head,
+            "--base",
+            &self.c0,
+            "--verdict",
+            "pass",
+            "--tier",
+            "0",
+            "--evidence",
+            "the fixture's evidence",
+        ];
+        for n in open {
+            args.extend(["--open", n]);
+        }
+        result(&self.card(Some(S_AUD), &args));
+    }
+
     fn split(&self, card: &str, head: &str) -> Output {
         self.card(
             Some(S_LEAD),
@@ -342,6 +368,7 @@ fn split_moves_the_open_criteria_and_closes_the_old_card() {
     let card = w.review_card(&["one", "two", "three"]);
     w.met(&card, 1);
     let head = w.landed_head();
+    w.pass(&card, &head, &["2", "3"]);
     w.end_lease(&card);
     let answer = result(&w.split(&card, &head));
     let new = answer["new_card"].as_str().unwrap().to_string();
@@ -365,7 +392,8 @@ fn split_moves_the_open_criteria_and_closes_the_old_card() {
 }
 
 /// AC-2: a card none of whose criteria was met cannot close, so it is withdrawn, and the new
-/// card carries every criterion.
+/// card carries every criterion. A withdrawal needs a lease that ended, so there is no reclaim
+/// and the old criteria stay open on the withdrawn card.
 #[test]
 fn split_withdraws_a_card_with_no_met_criterion() {
     let w = World::new();
@@ -375,13 +403,29 @@ fn split_withdraws_a_card_with_no_met_criterion() {
     let answer = result(&w.split(&card, &head));
     let new = answer["new_card"].as_str().unwrap().to_string();
     assert_eq!(answer["closed_by"], json!("withdraw"), "{answer}");
+    assert_eq!(answer["criteria_left_open"], json!(true), "{answer}");
+    assert_eq!(answer["moved"], json!([1, 2]), "{answer}");
     assert_eq!(w.state(&card), "hold");
+    assert_eq!(w.state(&new), "draft");
     let texts: Vec<String> = w.criteria(&new).into_iter().map(|c| c.0).collect();
     assert_eq!(texts, ["one", "two"]);
-    assert!(w
-        .criteria(&card)
-        .iter()
-        .all(|(_, status, _)| status == "withdrawn"));
+    let statuses: Vec<String> = w.criteria(&card).into_iter().map(|c| c.1).collect();
+    assert_eq!(statuses, ["open", "open"]);
+    assert_eq!(w.cards(), 2);
+}
+
+/// A card none of whose criteria was met and whose lease still runs is refused before any write:
+/// no landing record, no new card.
+#[test]
+fn a_withdrawn_card_with_a_live_lease_moves_nothing() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    let why = refusal(&w.split(&card, &head));
+    assert!(why.contains("nothing was moved"), "{why}");
+    assert!(why.contains("still runs"), "{why}");
+    assert_eq!(w.cards(), 1);
+    assert_eq!(w.state(&card), "review");
 }
 
 /// AC-3 (the measured case of 2026-12-07, C-507 and C-815): a refused reclaim stops the command.
@@ -406,8 +450,8 @@ fn a_refused_reclaim_stops_with_nothing_moved() {
     assert_eq!(statuses, ["met", "open"]);
 }
 
-/// AC-3b: a card whose holder's lease still runs is refused before any write other than the
-/// landing record, whoever asks.
+/// AC-3b: a card whose holder's lease still runs is refused by the reclaim, before any write
+/// other than the landing record, whoever asks.
 #[test]
 fn a_live_lease_of_another_session_moves_nothing() {
     let w = World::new();
@@ -415,7 +459,10 @@ fn a_live_lease_of_another_session_moves_nothing() {
     w.met(&card, 1);
     let head = w.landed_head();
     let why = refusal(&w.split(&card, &head));
-    assert!(why.contains("nothing was moved"), "{why}");
+    assert!(
+        why.contains("the criteria and the card are unchanged"),
+        "{why}"
+    );
     assert_eq!(w.cards(), 1);
     assert_eq!(w.state(&card), "review");
     let statuses: Vec<String> = w.criteria(&card).into_iter().map(|c| c.1).collect();

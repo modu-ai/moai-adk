@@ -15,6 +15,11 @@
 //! 4. Each open criterion of the old card is withdrawn with the new card's name as the reason.
 //! 5. The old card closes (`card finish --head`), or `card withdraw` when no criterion is met.
 //!
+//! A card none of whose criteria was met takes a shorter way: `card withdraw` refuses a lease
+//! that still runs, and a reclaim makes the lease live, so there is no reclaim and the criteria
+//! are copied, not withdrawn one by one. The card is refused first unless its lease ended; its
+//! criteria stay open on the withdrawn card and its withdrawal names the new card.
+//!
 //! A stop after step 2 leaves this session holding the card; a stop after step 3 leaves the new
 //! card beside the old criteria. A second run reads the ledger again and moves only what is still
 //! open, so it never copies a criterion twice.
@@ -166,6 +171,25 @@ pub fn split(
         )));
     }
     let head12 = req.head.get(..12).unwrap_or(req.head);
+    // A card none of whose criteria was met cannot close: it is withdrawn, and `card withdraw`
+    // refuses a lease that still runs, so no reclaim comes first (a reclaim makes the lease
+    // live). Its criteria are copied and stay open on the withdrawn card. The refusal comes
+    // before any write.
+    let withdrawn_whole = before.met == 0;
+    if withdrawn_whole {
+        match &before.reservation {
+            None => {}
+            Some((_, _, status, false)) if status == "held" => {}
+            Some((generation, holder, status, live)) => {
+                return Err(refused(format!(
+                    "{name} has no met criterion, so it is withdrawn, and only once its lease \
+                     ended: generation {generation} is `{status}` for {holder}{}; nothing was \
+                     moved",
+                    if *live { " and still runs" } else { "" }
+                )))
+            }
+        }
+    }
 
     // 1. Prove and record the landing. With no `--met` this never closes a card that has an
     // open criterion; it refuses a head that git does not show inside the integration branch.
@@ -187,10 +211,11 @@ pub fn split(
 
     // 2. Hold the card as this session: reclaim it unless this session's own lease is live.
     let generation = match &before.reservation {
+        _ if withdrawn_whole => None,
         Some((generation, holder, status, live))
             if holder == req.session && *live && status != "reclaimed" && status != "released" =>
         {
-            *generation
+            Some(*generation)
         }
         Some((generation, ..)) => {
             let taken = dispatch::reclaim(
@@ -211,9 +236,9 @@ pub fn split(
             .map_err(|why| {
                 format!("{why}; the landing is recorded, the criteria and the card are unchanged")
             })?;
-            taken["reservation"]["generation"].as_i64().ok_or_else(|| {
+            Some(taken["reservation"]["generation"].as_i64().ok_or_else(|| {
                 refused("the new generation is missing from the answer of card reclaim")
-            })?
+            })?)
         }
         None => {
             return Err(refused(format!(
@@ -252,16 +277,24 @@ pub fn split(
         ),
         None => command::add(project, home, &add),
     }
-    .map_err(|why| {
-        format!("{why}; this session holds {name} at generation {generation}, no criterion moved")
+    .map_err(|why| match generation {
+        Some(generation) => format!(
+            "{why}; this session holds {name} at generation {generation}, no criterion moved"
+        ),
+        None => format!("{why}; the landing is recorded, no criterion moved"),
     })?;
     let new_id = new_card_id(&added)?;
     let new_name = input::card_name(new_id);
 
-    // 4. Withdraw each moved criterion on the old card.
+    // 4. Withdraw each moved criterion on the old card (a card that is withdrawn whole keeps
+    // its criteria as they were: the withdrawal of the card says where they went).
     let reason = format!("moved to {new_name}");
     let mut moved = Vec::new();
     for (seq, _) in &before.open {
+        let Some(generation) = generation else {
+            moved.push(*seq);
+            continue;
+        };
         work::criterion(
             project,
             home,
@@ -292,7 +325,7 @@ pub fn split(
                 met: &[],
                 evidence_report: None,
                 evidence_note: None,
-                generation: Some(generation),
+                generation,
                 by: req.by,
             },
         )
@@ -315,6 +348,7 @@ pub fn split(
         "head": req.head, "by": req.by,
         "new_card": new_name, "new_card_id": new_id, "new_state": "draft",
         "moved": moved, "generation": generation,
+        "criteria_left_open": withdrawn_whole,
         "closed": closed, "closed_by": how,
         "landing": landing["via"],
         "writes": true,

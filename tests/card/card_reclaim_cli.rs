@@ -1202,6 +1202,12 @@ impl World {
         fs::write(wt.join("f.txt"), "one\n").unwrap();
         common::git::git_in(&wt, &["add", "."]);
         common::git::git_in(&wt, &["commit", "-m", "one"]);
+        // Pushed, so git can count the commits no remote holds (the clean case of `git_worktree`).
+        let bare = self.dir.join(format!("bare-{name}.git"));
+        fs::create_dir_all(&bare).unwrap();
+        common::git::git_in(&bare, &["init", "--bare"]);
+        common::git::git_in(&wt, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        common::git::git_in(&wt, &["push", "origin", "HEAD"]);
         if dirty {
             fs::write(wt.join("g.txt"), "two\n").unwrap();
         }

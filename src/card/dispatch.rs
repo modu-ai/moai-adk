@@ -1237,7 +1237,9 @@ fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<Worktr
     let unpushed = unpushed_commits(path, "HEAD", integration.as_deref())
         .ok_or_else(|| unreadable("git could not count its unpushed commits"))?;
     Ok(Some(WorktreeRead {
-        wt: wt.to_string(),
+        // The folder that was read (the resolved one for a relative record), because the callers
+        // run git in it again.
+        wt: path.to_string_lossy().into_owned(),
         uncommitted,
         unpushed,
         integration,

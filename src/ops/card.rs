@@ -560,10 +560,12 @@ enum Action {
     /// the reservation over as this session unless its own live lease holds it (a refused
     /// `card reclaim` stops the command with nothing else changed), adds a new `draft` card that
     /// carries the open criteria (linked `--split-of` when the card names a SPEC), withdraws each
-    /// of them on the old card with `moved to C-n`, and closes the old card on the landing; a card
-    /// with no met criterion is withdrawn instead, because a card closes only with one met. A
-    /// card with no open criterion is refused (use `card finish`). A second run moves only what
-    /// is still open.
+    /// of them on the old card with `moved to C-n`, and closes the old card on the landing. A
+    /// card with no met criterion cannot close, so it is withdrawn instead, without a reclaim
+    /// and only once its lease ended: its criteria are copied and stay open on the withdrawn
+    /// card, and a lease that still runs is refused before anything is written. A card with no
+    /// open criterion is refused (use `card finish`). A second run moves only what is still
+    /// open.
     Split {
         /// The card to split (`C-12`).
         card: String,
