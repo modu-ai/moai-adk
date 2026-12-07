@@ -225,6 +225,7 @@ fn an_enabled_setting_generates_one_hook_line_for_claude_code_only() {
         vec![
             json!({"event": "PostToolUse", "matcher": "Write|Edit|MultiEdit",
                     "command": "moai hook-dispatch --host claude --event edit-diagnostics",
+                    "does": "runs the configured checker after an edit and reports its findings; never blocks",
                     "timeout": 12})
         ]
     );
