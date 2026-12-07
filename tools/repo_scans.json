@@ -2069,12 +2069,13 @@
         "repo_scans_table",
         "retired_host_words",
         "sdd_guidance",
+        "self_package_cli",
         "skill_references_scan",
         "style_banner_scan",
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_ci_v4:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_ci_v4:: release_pr_three_os:: release_suite:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2105,9 +2106,11 @@
         "tests/card/release_branch_version.rs",
         "tests/card/release_ci_v4.rs",
         "tests/card/release_pr_three_os.rs",
+        "tests/card/release_suite.rs",
         "tests/repo_claude_md.rs",
         "tests/retired_host_words.rs",
         "tests/sdd_guidance.rs",
+        "tests/self_package_cli.rs",
         "tests/skill_references_scan.rs",
         "tests/style_banner_scan.rs",
         "tests/card/trailer_check_cli.rs",
@@ -2269,6 +2272,7 @@
         "run_sync_text",
         "sdd_guidance",
         "self_audit_cli",
+        "self_package_cli",
         "skill_entry_order",
         "skill_generalization_scan",
         "skill_references_scan",
@@ -2307,7 +2311,8 @@
       "checks": [
         "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
         "cargo test --offline --locked --test home_routing_rules a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan",
-        "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form"
+        "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form",
+        "cargo test --offline --locked --test self_package_cli embedded_package_digest_equals_source_tree"
       ],
       "rules": [
         "tests/agent_defs_package.rs",
@@ -2394,6 +2399,7 @@
         "tests/review_checklist_cli.rs",
         "tests/sdd_guidance.rs",
         "tests/self_audit_cli.rs",
+        "tests/self_package_cli.rs",
         "tests/skill_entry_order.rs",
         "tests/skill_references_scan.rs",
         "tests/skill_text_fixtures.rs",
