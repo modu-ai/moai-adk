@@ -221,6 +221,87 @@ fn release_run_aggregate_is_named_ci_waits_for_every_job_and_is_never_skipped() 
     );
 }
 
+// ---- the one release branch form (user decision 2026-12-07) ----
+
+#[test]
+fn release_run_has_no_candidate_form_and_no_prerelease_flag() {
+    let text = repo(RELEASE);
+    for gone in ["release/rc", "prerelease", "PRERELEASE", "pre-release"] {
+        assert!(
+            !text.to_lowercase().contains(&gone.to_lowercase()),
+            "{RELEASE} still names `{gone}`"
+        );
+    }
+    let flow = workflow(RELEASE);
+    assert!(
+        at(&flow, "jobs.plan.outputs")
+            .map()
+            .expect("plan outputs")
+            .iter()
+            .all(|(key, _)| key != "prerelease"),
+        "the plan has a prerelease output"
+    );
+}
+
+/// Runs the plan step's own branch-name regex over names, with bash as the runner does.
+#[cfg(unix)]
+mod plan_shape {
+    use super::*;
+    use std::process::Command;
+
+    /// The `shape=` line of the plan step: the regex the branch name must match.
+    fn shape_line() -> String {
+        let flow = workflow(RELEASE);
+        let steps = at(&flow, "jobs.plan.steps").seq().expect("steps");
+        let step = steps
+            .iter()
+            .find(|s| s.get("id").and_then(Yaml::str) == Some("plan"))
+            .expect("the plan step");
+        text_at(step, "run")
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("shape="))
+            .expect("a shape line in the plan step")
+            .to_string()
+    }
+
+    fn takes(name: &str) -> bool {
+        let script = format!("{}\n[[ \"$1\" =~ $shape ]]", shape_line());
+        Command::new("bash")
+            .args(["-c", &script, "plan", name])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[test]
+    fn release_run_plan_takes_the_release_form_and_refuses_the_candidate_form() {
+        for name in [
+            "release/v4.2649.0",
+            "release/v0.2701.12",
+            "release/v9999.2653.4294967295",
+        ] {
+            assert!(takes(name), "the plan refuses {name}");
+        }
+        for name in [
+            "release/rc/v4.2649.0",
+            "release/rc/v4.2650.3",
+            "rc/v4.2649.0",
+            "release/4.2649.0",
+            "release/v4.2649",
+            "release/v4.264.0",
+            "release/v04.2649.0",
+            "release/v4.2649.01",
+            "release/v10000.2649.0",
+            "release/v4.2649.0-rc1",
+            "release/v4.2649.0/extra",
+            "feature/release/v4.2649.0",
+        ] {
+            assert!(!takes(name), "the plan takes {name}");
+        }
+    }
+}
+
 // ---- the aggregate script (REQ-2) ----
 
 #[cfg(unix)]

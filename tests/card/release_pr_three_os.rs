@@ -1,6 +1,6 @@
 //! SPEC-20261120-release-pr-three-os, as SPEC-20261207-release-ci-v4 leaves it: the release
-//! workflow names its branch after the release version (`release/v{head}.{yearweek}.{n}` or
-//! `release/rc/v{head}.{yearweek}.{n}`, the names of SPEC-20261125-headver-weekly-release) and the
+//! workflow names its branch after the release version (`release/v{head}.{yearweek}.{n}`, the
+//! name of SPEC-20261125-headver-weekly-release; the `release/rc/…` form is gone) and the
 //! branch name is a pusher's text. The `ci` workflow, its decide step and its Windows jobs are
 //! gone: the release workflow runs the three-OS check and build itself. The tests run the
 //! release workflow's real plan step in a temporary folder. Unix only: the step is a bash script.
@@ -114,12 +114,13 @@ fn release_workflow_plan_accepts(name: &str) -> bool {
     !ran.ok && !ran.stderr.contains("the branch must be release/")
 }
 
-/// The names the release workflow's plan step numbers are exactly the two release shapes of one
+/// The names the release workflow's plan step numbers are exactly the one release shape of one
 /// list; the real script answers for each name.
 #[test]
 fn the_release_plan_accepts_exactly_the_release_branch_names() {
     let names = [
         "release/v4.2649.0".to_string(),
+        // The release candidate shape is gone: `release/rc/…` names are refused.
         "release/rc/v4.2649.0".to_string(),
         // The earlier shape, a commit id, is no release name any more.
         format!("release/{HEX}"),
@@ -138,8 +139,8 @@ fn the_release_plan_accepts_exactly_the_release_branch_names() {
         .collect();
     assert_eq!(
         accepted,
-        [&names[0], &names[1]],
-        "the list holds two release names and nine others"
+        [&names[0]],
+        "the list holds one release name and ten others"
     );
 }
 

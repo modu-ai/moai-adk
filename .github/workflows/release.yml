@@ -6,7 +6,6 @@
 # A person starts it by pushing one branch named after the release version:
 #
 #   git push origin <sha>:refs/heads/release/v{head}.{yearweek}.{n}       a release
-#   git push origin <sha>:refs/heads/release/rc/v{head}.{yearweek}.{n}    a release candidate
 #
 # The version is `{head}.{release week}.{serial}`: `head` from the tracked HEADVER file of the
 # pushed commit, `yearweek` the ISO week-year and week of the NEXT Monday after one UTC clock
@@ -20,7 +19,7 @@
 # workflows. A push runs this file from the pushed commit. The branch is deleted after use.
 #
 # What it does: (1) `plan` numbers the release and names the tag `moai-adk-v{version}` (no
-# suffix; a `release/rc/…` branch marks a pre-release); (2) `check-<target>` runs the check set
+# suffix); (2) `check-<target>` runs the check set
 # on linux-x86_64, macos-arm64 and windows-x86_64 for the planned commit through
 # `candidate-target.yml`; (3) `build` builds the commit on the same three targets with
 # `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
@@ -62,7 +61,6 @@ jobs:
       serial: ${{ steps.plan.outputs.serial }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
-      prerelease: ${{ steps.plan.outputs.prerelease }}
       epoch: ${{ steps.plan.outputs.epoch }}
     steps:
       # The tags and every branch come with the checkout, so the plan reads the tags and the
@@ -80,14 +78,13 @@ jobs:
         run: |
           fail() { echo "$1" >&2; exit 1; }
 
-          # The branch name says release or release candidate and spells the version.
-          shape='^release/(rc/)?v(0|[1-9][0-9]{0,3})\.([0-9]{4})\.(0|[1-9][0-9]{0,9})$'
+          # The branch name spells the release version: release/v{head}.{yearweek}.{n}.
+          shape='^release/v(0|[1-9][0-9]{0,3})\.([0-9]{4})\.(0|[1-9][0-9]{0,9})$'
           [[ "$REF_NAME" =~ $shape ]] \
-            || fail "the branch must be release/v{head}.{yearweek}.{n} or release/rc/v{head}.{yearweek}.{n} (for example release/v4.2649.0); ${REF_NAME} is not"
-          if [ -n "${BASH_REMATCH[1]}" ]; then prerelease=true; else prerelease=false; fi
-          branch_version="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[4]}"
-          [ "${BASH_REMATCH[4]}" -le 4294967295 ] \
-            || fail "the serial ${BASH_REMATCH[4]} is over 4294967295"
+            || fail "the branch must be release/v{head}.{yearweek}.{n} (for example release/v4.2649.0); ${REF_NAME} is not"
+          branch_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          [ "${BASH_REMATCH[3]}" -le 4294967295 ] \
+            || fail "the serial ${BASH_REMATCH[3]} is over 4294967295"
           [[ "$PUSHED" =~ ^[0-9a-f]{40}$ ]] || fail "the pushed commit is not 40 lowercase hex characters"
 
           # The pushed commit must already be on the remote NeXT branch (a landed commit).
@@ -162,10 +159,9 @@ jobs:
             echo "serial=${serial}"
             echo "version=${version}"
             echo "tag=${tag}"
-            echo "prerelease=${prerelease}"
             echo "epoch=${epoch}"
           } >> "$GITHUB_OUTPUT"
-          echo "planned ${tag} (pre-release: ${prerelease}) for ${PUSHED}"
+          echo "planned ${tag} for ${PUSHED}"
 
 
   # The check set on each supported platform for the planned commit (SPEC-20261207-release-ci-v4):
@@ -280,7 +276,6 @@ jobs:
           SERIAL: ${{ needs.plan.outputs.serial }}
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ needs.plan.outputs.sha }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           REF_NAME: ${{ github.ref_name }}
           TARGET: ${{ matrix.target }}
           EXE: ${{ matrix.exe }}
@@ -290,7 +285,7 @@ jobs:
           [ "$TAG" = "moai-adk-v${VERSION}" ] || fail "the tag ${TAG} does not spell the version: expected moai-adk-v${VERSION}"
           [ "${VERSION##*.}" = "$SERIAL" ] || fail "the serial ${SERIAL} is not the last number of ${VERSION}"
           case "$REF_NAME" in
-            "release/v${VERSION}"|"release/rc/v${VERSION}") ;;
+            "release/v${VERSION}") ;;
             *) fail "the branch ${REF_NAME} does not spell release/v${VERSION}" ;;
           esac
           path="target/release/${EXE}"
@@ -307,7 +302,6 @@ jobs:
             *) fail "${path} second line is '${second}', expected it to begin 'release build ${SERIAL} (MOAI_RELEASE_VERSION), built'" ;;
           esac
 
-          if [ "$PRERELEASE" = "true" ]; then mark="yes"; else mark="no"; fi
           {
             echo "## Release note: ${TAG} (${TARGET})"
             echo
@@ -316,7 +310,6 @@ jobs:
             echo "- commit: ${SHA}"
             echo "- serial: ${SERIAL} (the release number inside its week, counted from 0)"
             echo "- --version: ${first}; release build ${SERIAL} (MOAI_RELEASE_VERSION)"
-            echo "- pre-release: ${mark}"
             echo
             echo "This run made no tag and no release and uploaded nothing. Pushing the tag and publishing the release are the person's steps."
           } >> "$GITHUB_STEP_SUMMARY"

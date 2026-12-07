@@ -2,7 +2,7 @@
 id: SPEC-20261207-release-ci-v4
 title: "v4 릴리스 CI: release/** 푸시 한 번에 세 OS 체크와 빌드, 그 밖에는 아무것도 돌지 않게"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-07
 branch: spec/release-ci-v4-20261207
 approval: {by: user, at: 2026-12-07, basis: "사용자 결정 2026-12-07 08:4x KST, 리더 세션의 질문 도구에서 기본값으로 승인 (Recommended)을 골랐어요: ci.yml·candidate.yml 파일째 삭제, 집계 체크 이름 ci 유지, moai-label-sync.yml PR 트리거 삭제(결정 로그 ㉑ 줄, 카드 노트 note:831:56cbd19dcaec6f7d8b2fb4832ed9ca55). 대상은 draft 커밋 7494df9ca9이고, digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:c9cb193a616bb470cb66741251d6d9cd35055d1e616fe3096a779024b8299bb8"}
@@ -19,7 +19,7 @@ approval: {by: user, at: 2026-12-07, basis: "사용자 결정 2026-12-07 08:4x K
 이 저장소를 만지는 사람과 릴리스를 하는 사람이 읽는 변화예요.
 
 - 평소(NeXT 푸시, 카드 랜딩, 일반 PR, `candidate/**` 푸시)에는 GitHub Actions가 아무것도 돌리지 않아요.
-- 릴리스는 `git push origin <sha>:refs/heads/release/v{head}.{yearweek}.{n}` 한 번으로 시작해요(`release/rc/…`는 프리릴리스). 그 한 번의 실행이 `plan`(번호 정하기) → 세 OS 체크(`candidate-target.yml` 재사용) → 세 OS 빌드를 하고, 마지막 집계 체크 `ci`가 모두 성공했을 때만 성공해요.
+- 릴리스는 `git push origin <sha>:refs/heads/release/v{head}.{yearweek}.{n}` 한 번으로 시작해요. 릴리스 브랜치 형식은 이것 하나뿐이고(사용자 결정 2026-12-07, 결정 로그 ㉔) `release/rc/…`는 `plan`이 거절해요. 프리릴리스 표시는 없어졌어요. 그 한 번의 실행이 `plan`(번호 정하기) → 세 OS 체크(`candidate-target.yml` 재사용) → 세 OS 빌드를 하고, 마지막 집계 체크 `ci`가 모두 성공했을 때만 성공해요.
 - 릴리스 PR은 `release/…` 브랜치에서 `v4`로 열어요. 그 PR에서는 `audit-gate`와 `check-guard`만 돌고, 필수 체크는 그 푸시 실행의 `ci`와 `moai/audit`예요.
 - 한 줄 예: `git push origin 828d92c59e3c:refs/heads/release/v4.2650.0` 다음에 `gh pr create --base v4 …`.
 
@@ -147,6 +147,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `moai gate-ci-superseded`, `moai gate-candidate-summary`를 부르는 워크플로우가 없어졌어요. 명령과 테스트는 그대로 두고 `docs/later.md`에 줄을 남겼어요.
 - 릴리스 실행의 체크 이름은 `release / check / <target> / check` 꼴이에요. `is_candidate_check`가 이 이름을 어떻게 읽는지는 AC-9 실행에서 확인해요(`not_run`).
 - Windows 빌드와 `--version` 확인 스크립트는 실제 Windows 러너에서 돌려 보지 못했어요(`not_run`).
+- 사용자 결정 ㉔(2026-12-07, 리더 세션에서 직접 "release/v{head}.{yearweek}.{n} 형식만 사용한다")에 맞춰 개정 2에서 `release.yml`의 `plan`은 이 형식 하나만 받고 `release/rc/…`를 거절해요. `prerelease` 출력, `PRERELEASE` 환경 변수와 릴리스 노트의 `pre-release` 줄도 없어졌어요. CLAUDE.md §8과 릴리스 묶음 줄, 테스트(`release_ci_v4`가 rc 거절을 확인)를 맞췄어요. 승인 다이제스트는 개정 2에서도 같아요(요구·수락 기준은 그대로이고 Intent 문구만 바뀌었어요).
+- 이 카드 밖에 rc 형식이 남은 곳(리더가 README와 docs-site는 별도 카드로 하기로 했어요): `skills/moai/references/internal/versioning.md`의 59·84행과 그 글을 고정하는 `tests/versioning_release_texts.rs`(rc 이름이 있어야 통과해요), README 계열, docs-site.
 
 ### 지운 테스트와 이유
 

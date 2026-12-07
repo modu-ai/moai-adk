@@ -213,18 +213,13 @@ fn a_push_names_the_next_mondays_week_with_serial_zero() {
         ("head", "4"),
         ("yearweek", "2649"),
         ("serial", "0"),
-        ("prerelease", "false"),
     ] {
         assert_eq!(run.outputs[key], want, "{key}: {:?}", run.outputs);
     }
     assert_eq!(run.outputs["sha"], r.sha);
     assert_eq!(run.outputs["epoch"], noon(2026, 11, 25).to_string());
-    // A release candidate is the same version on a `release/rc/` branch, marked a pre-release.
-    let rc = plan(&r, "release/rc/v4.2649.0", &r.sha, noon(2026, 11, 25));
-    assert!(rc.ok, "{}", rc.stderr);
-    assert_eq!(rc.outputs["version"], "4.2649.0");
-    assert_eq!(rc.outputs["tag"], "moai-adk-v4.2649.0");
-    assert_eq!(rc.outputs["prerelease"], "true");
+    // There is no pre-release mark any more: the plan writes no such output.
+    assert!(!run.outputs.contains_key("prerelease"), "{:?}", run.outputs);
     // The head comes from HEADVER: a repository at head 12 plans 12.2649.0.
     let twelve = repo(Some("12\n"));
     let run = plan(
@@ -410,16 +405,41 @@ fn a_name_that_spells_another_version_is_refused() {
     for name in [
         "release/v5.2649.0", // head is not the HEADVER head
         "release/v3.2649.0",
-        "release/v4.2648.0",    // this week, not the next Monday's
-        "release/v4.2650.0",    // two weeks on
-        "release/v4.2649.1",    // a serial no tag precedes
-        "release/rc/v4.2650.0", // the rc shape is held to the same rule
+        "release/v4.2648.0", // this week, not the next Monday's
+        "release/v4.2650.0", // two weeks on
+        "release/v4.2649.1", // a serial no tag precedes
     ] {
         let run = plan(&r, name, &r.sha, clock);
         assert!(!run.ok, "{name} was accepted");
         assert!(
             run.stderr
                 .contains("the version of this release is 4.2649.0"),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(
+            run.outputs.is_empty(),
+            "{name} wrote outputs: {:?}",
+            run.outputs
+        );
+    }
+}
+
+/// The release candidate form `release/rc/v{head}.{yearweek}.{n}` is gone: the plan refuses it at
+/// the shape check, even when it spells the very version the release should have, and names the
+/// one shape that is left.
+#[test]
+fn a_release_candidate_branch_is_refused() {
+    let r = repo(Some("4\n"));
+    let clock = noon(2026, 11, 25);
+    // The same name without `rc/` is accepted at this clock, so only the shape differs.
+    assert!(plan(&r, "release/v4.2649.0", &r.sha, clock).ok);
+    for name in ["release/rc/v4.2649.0", "release/rc/v4.2650.0"] {
+        let run = plan(&r, name, &r.sha, clock);
+        assert!(!run.ok, "{name} was accepted");
+        assert!(
+            run.stderr
+                .contains("the branch must be release/v{head}.{yearweek}.{n}"),
             "{name}: {}",
             run.stderr
         );
@@ -582,11 +602,10 @@ struct Verify {
     summary: String,
 }
 
-/// The matrix leg a verification runs for, and whether the release is a pre-release.
+/// The matrix leg a verification runs for.
 struct Leg<'a> {
     target: &'a str,
     exe: &'a str,
-    prerelease: &'a str,
 }
 
 fn verify(
@@ -601,7 +620,6 @@ fn verify(
     let leg = Leg {
         target: target.0,
         exe: target.1,
-        prerelease: "false",
     };
     verify_with(first, second, version, serial, tag, branch, &leg)
 }
@@ -632,7 +650,6 @@ fn verify_with(
         .env("SERIAL", serial)
         .env("TAG", tag)
         .env("SHA", "a".repeat(40))
-        .env("PRERELEASE", leg.prerelease)
         .env("REF_NAME", branch)
         .env("TARGET", leg.target)
         .env("EXE", leg.exe)
@@ -673,27 +690,26 @@ fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str)) {
         format!("## Release note: moai-adk-v4.2649.0 ({})", target.0).as_str(),
         "- version: 4.2649.0",
         "- serial: 0",
-        "- pre-release: no",
     ] {
         assert!(good.summary.contains(text), "{text}: {}", good.summary);
     }
-    // The `moai` binary may say `moai` and the release candidate branch is accepted.
-    let rc = verify_with(
+    // The note has no pre-release line any more.
+    assert!(
+        !good.summary.contains("pre-release"),
+        "the note names a pre-release: {}",
+        good.summary
+    );
+    // The first line of the binary may say `moai` instead of `moai-cli`.
+    let moai = verify(
         "moai 4.2649.0 (rust)",
         RELEASE_LINE,
         "4.2649.0",
         "0",
         "moai-adk-v4.2649.0",
-        "release/rc/v4.2649.0",
-        &Leg {
-            target: target.0,
-            exe: target.1,
-            prerelease: "true",
-        },
+        "release/v4.2649.0",
+        target,
     );
-    assert!(rc.ok, "{target:?}: {}", rc.stderr);
-    // A candidate's note says it is a pre-release.
-    assert!(rc.summary.contains("- pre-release: yes"), "{}", rc.summary);
+    assert!(moai.ok, "{target:?}: {}", moai.stderr);
 
     let bad: Vec<(&str, &str, &str, &str, &str, &str)> = vec![
         // The first line carries another version, a suffix, or the wrong generation mark.
@@ -803,6 +819,15 @@ fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str)) {
             "moai-adk-v4.2649.0",
             "release/4.2649.0",
         ),
+        // The release candidate branch no longer passes, even when it spells the version.
+        (
+            "moai-cli 4.2649.0 (rust)",
+            RELEASE_LINE,
+            "4.2649.0",
+            "0",
+            "moai-adk-v4.2649.0",
+            "release/rc/v4.2649.0",
+        ),
     ];
     for (first, second, version, serial, tag, branch) in bad {
         let run = verify(first, second, version, serial, tag, branch, target);
@@ -831,7 +856,6 @@ fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str)) {
         .env("SERIAL", "0")
         .env("TAG", "moai-adk-v4.2649.0")
         .env("SHA", "a".repeat(40))
-        .env("PRERELEASE", "false")
         .env("REF_NAME", "release/v4.2649.0")
         .env("TARGET", target.0)
         .env("EXE", target.1)
