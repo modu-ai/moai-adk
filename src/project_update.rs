@@ -2494,11 +2494,24 @@ fn agents_local_merge_step(root: &Path, shown: &str) -> Result<Step> {
         }
         _ => None,
     };
+    // C-863: what the printed `agents-merge-apply` writes: the personal file, and `.gitignore`
+    // where the plan adds a line (the receipt folder aside); the source file stays.
+    let mut written: Vec<String> = Vec::new();
+    if state == "needs_decision" {
+        if let Some(path) = plan["target"]["path"].as_str() {
+            written.push(path.to_string());
+        }
+        if plan["gitignore"]["action"] == "add" || plan["gitignore"]["receipts"]["action"] == "add"
+        {
+            written.push(".gitignore".into());
+        }
+    }
     Ok(Step {
         name: "agents-local-merge",
         state,
         reason,
         preview: json!({
+            "files": file_rows(root, &written),
             "action": plan["action"],
             "source": plan["source"],
             "target": plan["target"],

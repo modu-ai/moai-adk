@@ -494,6 +494,94 @@ fn the_go_state_preview_names_the_files_and_folders_go_state_apply_moves() {
     go_compare_folders(&fx, &step);
 }
 
+/// A settled project: a profile, then every ready step applied one at a time, each against a
+/// fresh plan, until none is left.
+fn settled() -> Fx {
+    let fx = Fx::new();
+    fx.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    fx.with_profile();
+    for _ in 0..12 {
+        let plan = fx.plan();
+        let Some(step) = steps(&plan)
+            .into_iter()
+            .find(|s| s["state"] == json!("ready") && s["apply"].is_object())
+        else {
+            return fx;
+        };
+        let v = fx.apply_step(&step);
+        assert_eq!(v["ok"], json!(true), "{step}: {v}");
+    }
+    panic!("the project never settled: {}", fx.plan());
+}
+
+#[test]
+fn the_agents_local_merge_preview_names_the_files_agents_merge_apply_writes() {
+    let fx = settled();
+    // `CLAUDE.md` imports `AGENTS.md`, so the merge step (not the picks) offers the personal file.
+    let claude = fs::read_to_string(fx.root.join("CLAUDE.md")).unwrap();
+    fx.write("CLAUDE.md", &format!("{claude}\n@AGENTS.md\n"));
+    fx.write("AGENTS.local.md", "# My notes\n\nReply in Korean.\n");
+    let step = step_named(&fx.plan(), "agents-local-merge");
+    assert_eq!(step["state"], json!("needs_decision"), "{step}");
+    let said = previewed(&step).unwrap_or_else(|e| panic!("{e}"));
+    let before = fx.files();
+    let v = fx.apply_step(&step);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let did = written(&before, &fx.files());
+    assert!(did.contains("CLAUDE.local.md"), "{did:?}");
+    assert_eq!(said, did, "the preview and the apply differ");
+}
+
+/// The picks step of a settled project that holds a personal `AGENTS.local.md`.
+fn picks_project() -> Fx {
+    let fx = settled();
+    fx.write("AGENTS.local.md", "# My notes\n\nReply in Korean.\n");
+    fx
+}
+
+#[test]
+fn every_agents_pick_previews_the_files_its_apply_writes_and_deletes() {
+    let mut checked = 0;
+    for id in ["move", "remove-originals"] {
+        let fx = picks_project();
+        let pick = |id: &str| -> Value {
+            let step = step_named(&fx.plan(), "agents-picks");
+            step["preview"]["choices"]
+                .as_array()
+                .and_then(|all| all.iter().find(|c| c["id"] == json!(id)))
+                .unwrap_or_else(|| panic!("no `{id}` choice: {step}"))
+                .clone()
+        };
+        // The originals are offered for removal only after the move.
+        if id == "remove-originals" {
+            assert_eq!(fx.apply_step(&pick("move"))["ok"], json!(true));
+        }
+        let choice = pick(id);
+        let listed = |key: &str| -> Vec<String> {
+            choice[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| p["path"].as_str().or(p.as_str()).unwrap().to_string())
+                .collect()
+        };
+        let said: BTreeSet<String> = listed("writes")
+            .into_iter()
+            .chain(listed("deletes"))
+            .collect();
+        let before = fx.files();
+        let v = fx.apply_step(&choice);
+        assert_eq!(v["ok"], json!(true), "{id}: {v}");
+        let did = written(&before, &fx.files());
+        assert_eq!(said, did, "choice {id}: the preview and the apply differ");
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
 #[test]
 fn the_go_residue_preview_names_the_files_go_residue_apply_moves() {
     let mut fx = GoFx::new();
