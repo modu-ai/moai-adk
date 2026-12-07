@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261207-v3-stop-and-update-aside
 title: "v3가 돌고 있으면 확인받고 종료한 뒤 옮기고, moai update도 같은 일을 해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "리더 USER-DECISION 노트 13491(결정 로그 66, 2026-12-07 23:58 KST, 시각은 정정 노트 13493이 바로잡았어요): 사용자가 리더 채팅의 질문에 '승인 (Recommended)'을 골랐어요(D-1, D-2, D-4, D-5, D-6 제안대로). 리더가 head 05a84a82e9 에서 moai spec show 로 직접 읽은 approval_digest 를 노트가 이름으로 적었고 결정 로그 66번 줄과 아래 digest 와 같아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요."
+  digest: "sha256:4dd627292826f169a1ec5a2be9abc49d0b1e815d0f24e397b8c3cf5f4b89d267"
 ---
 
 # v3가 돌고 있으면 확인받고 종료한 뒤 옮기고, moai update도 같은 일을 해요
