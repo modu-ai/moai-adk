@@ -50,6 +50,32 @@ pub enum Handler {
     EditDiagnostics,
 }
 
+impl Handler {
+    /// One line for a person reading a preview: what this hook does once installed. The hook
+    /// commands are run by the host, not typed, so the root `moai --help` does not list them;
+    /// `hooks-plan` and `hooks-apply` carry this line next to each command instead. It stays
+    /// out of the settings file and out of the plan digest.
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Handler::Receipt => {
+                "records which hook ran, with allow-listed fields only; never blocks a call"
+            }
+            Handler::ClaimGuard => {
+                "refuses a git commit or push in a lane worktree whose card claim does not verify"
+            }
+            Handler::Preflight => {
+                "refuses dangerous commands and writes to .git internals, credential folders and private keys"
+            }
+            Handler::SessionCheck => {
+                "tells the model at session start the project state folder, the lane branch and the claim"
+            }
+            Handler::EditDiagnostics => {
+                "runs the configured checker after an edit and reports its findings; never blocks"
+            }
+        }
+    }
+}
+
 /// The handler timeout of the edit-diagnostics hook when it is generated: the checker's own
 /// `timeout_secs` plus 5 seconds, so the host does not cancel the hook before MoAI stops the
 /// checker. `None` (no hook line) for any host but Claude Code, for the legacy binary name, and
@@ -288,14 +314,14 @@ fn hook_list_with(binary: &str, host: &str, home: Option<&Path>) -> Value {
         .into_iter()
         .map(|(event, matcher, handler)| {
             json!({"event": event, "matcher": matcher, "command": command_with(binary, host, handler),
-                   "timeout": HOOK_TIMEOUT_SECS})
+                   "does": handler.purpose(), "timeout": HOOK_TIMEOUT_SECS})
         })
         .collect();
     if let Some(timeout) = edit_diagnostics_timeout_in(binary, host, home) {
         list.push(
             json!({"event": "PostToolUse", "matcher": crate::edit_diagnostics::MATCHER,
                          "command": command_with(binary, host, Handler::EditDiagnostics),
-                         "timeout": timeout}),
+                         "does": Handler::EditDiagnostics.purpose(), "timeout": timeout}),
         );
     }
     Value::Array(list)
