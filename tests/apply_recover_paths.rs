@@ -17,6 +17,10 @@ const CURRENT: &[u8] = b"current\n";
 const EARLIER: &[u8] = b"earlier\n";
 /// An ordinary file listed first in every refused receipt: a refusal leaves it alone too.
 const BYSTANDER: &str = "notes.txt";
+/// A profile the store lookup can read (a switched layout is found through the profile's id).
+const FULL_PROFILE: &[u8] = br#"{"schema_version": 1, "project_id": "demo", "purpose": "fixture",
+    "tools": ["rust"], "development_methods": ["sdd"], "hosts": ["claude"]}
+"#;
 
 /// Makes one temporary project.
 type Project = fn() -> TempDir;
@@ -370,11 +374,7 @@ fn a_path_into_the_switched_receipt_store_is_refused() {
     ];
     for spelled in &spellings {
         let root = current_project();
-        write(
-            root.path(),
-            &format!("{state}/project.yaml"),
-            b"{\"schema_version\":2,\"project_id\":\"demo\"}\n",
-        );
+        write(root.path(), &format!("{state}/project.yaml"), FULL_PROFILE);
         let home = root.path().join("h");
         write(
             &home,
@@ -398,11 +398,7 @@ fn a_path_into_the_switched_receipt_store_is_refused() {
     // Control: the same project with its store on the project side has no switched store, so the
     // same path is no store path (it is a HOME file, which the recovery asks about instead).
     let root = current_project();
-    write(
-        root.path(),
-        &format!("{state}/project.yaml"),
-        b"{\"schema_version\":2,\"project_id\":\"demo\"}\n",
-    );
+    write(root.path(), &format!("{state}/project.yaml"), FULL_PROFILE);
     let home = root.path().join("h");
     fs::create_dir_all(&home).unwrap();
     write(root.path(), &saved, CURRENT);
@@ -412,6 +408,42 @@ fn a_path_into_the_switched_receipt_store_is_refused() {
     assert!(!ok, "{v}");
     assert!(!message.contains("receipt names a "), "{v}");
     assert_eq!(fs::read(root.path().join(&saved)).unwrap(), CURRENT);
+}
+
+/// REQ-6 by name: HOME is a link inside the project, so the disk comparison stops at the link
+/// part and only the names can tell that the path leads into the switched store. The receipt is
+/// still refused with the store message, not left to the link refusal after it.
+#[cfg(unix)]
+#[test]
+fn a_path_into_the_switched_receipt_store_through_a_linked_home_is_refused_by_name() {
+    let state = MOAI_DIR;
+    let root = current_project();
+    let top = fs::canonicalize(root.path()).unwrap();
+    write(&top, &format!("{state}/project.yaml"), FULL_PROFILE);
+    let real = top.join("real-h");
+    write(
+        &real,
+        &format!("{state}/projects/demo/layout.json"),
+        b"{\"switched\":true}\n",
+    );
+    std::os::unix::fs::symlink(&real, top.join("h")).unwrap();
+    let saved = format!("h/{state}/projects/demo/receipts/kept.json");
+    write(&top, &saved, CURRENT);
+    write(&top, BYSTANDER, CURRENT);
+    receipt_in(
+        &real.join(format!("{state}/projects/demo/receipts")),
+        "manual-1",
+        &[BYSTANDER, &saved],
+    );
+    let (ok, v) = recover_with_home(&top, &top.join("h"), "manual-1");
+    assert!(!ok, "{v}");
+    let message = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("receipt names a receipt store path"),
+        "{v}"
+    );
+    assert_eq!(fs::read(top.join(&saved)).unwrap(), CURRENT);
+    assert_eq!(fs::read(top.join(BYSTANDER)).unwrap(), CURRENT);
 }
 
 #[test]
