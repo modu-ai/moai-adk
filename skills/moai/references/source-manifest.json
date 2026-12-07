@@ -50,7 +50,7 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "d839e14bd3198806d7fc25849a30e8a5b8a2670377602c5cb604bfa2fd06ed29",
+      "sha256": "764db240b4e724787d35c3148c36ba4e0ba62553bee91261e7709edaa33b3ea8",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
@@ -515,7 +515,7 @@
       }
     },
     "references/report/report.md": {
-      "sha256": "aa6997951092471ecfb513a948af8b9999bedbef1b78a28f990d8b869588fb05",
+      "sha256": "2fba9ea6bdecd9ebe7f3c71e16097ad0ad1efb8709943ab99e1b7e8e0f2a9f33",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-report-md",

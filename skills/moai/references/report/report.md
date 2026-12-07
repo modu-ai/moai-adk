@@ -52,13 +52,13 @@ it as its md record, and use that.
 
 | Argument | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `markdown` | yes | — | The md record, written first (§ Delivery) |
-| `mode` | yes | — | `status` \| `incident` \| `plan` \| `explainer` \| `financial` \| `pr` |
-| `audience` | no | from the output style | `expert` \| `basic` \| `learn` — see § Audience Tiers |
-| `slug` | no | from the title | ASCII file-name slug (§ Delivery) |
+| **markdown** | yes | — | The md record, written first (§ Delivery) |
+| **mode** | yes | — | `status` \| `incident` \| `plan` \| `explainer` \| `financial` \| `pr` |
+| **audience** | no | from the output style | `expert` \| `basic` \| `learn` — see § Audience Tiers |
+| **slug** | no | from the title | ASCII file-name slug (§ Delivery) |
 
-`mode` and `audience` are **orthogonal**: `mode` picks the report's
-*structure* (which sections exist), `audience` picks its *depth* (how much
+The mode and the audience are **orthogonal**: the mode picks the report's
+*structure* (which sections exist), the audience picks its *depth* (how much
 explanation each section carries). Every mode renders at every tier.
 
 ---

@@ -314,9 +314,10 @@ fn report_entry_the_moai_skill_sends_an_artifact_or_html_report_request_to_the_r
             "the moai description does not name `{word}`: {description}"
         );
     }
-    // The start order names the reference and the three words a person types for a report.
+    // The start order names the reference (as `report/report.md` of the references folder, so the
+    // body keeps its four start-order paths) and the three words a person types for a report.
     assert!(
-        body.contains("`references/report/report.md`"),
+        body.contains("`report/report.md`") && body.contains("references folder"),
         "SKILL.md does not name the report reference"
     );
     for word in ["아티팩트", "html 보고서", "HTML report"] {
