@@ -37,7 +37,7 @@ flowchart TD
 | 语言 | Rust | Go |
 | 命令 | `moai` | `moai` |
 | 版本 | `4.<yearweek>.<n>`（尚无发行版） | 最新发行版 `v3.1.2` |
-| 状态目录 | `.moai/`、`~/.moai/` | `.moai/`、`~/.moai/` |
+| 状态目录 | `.moai/`（新项目；用早期构建初始化的项目继续使用 `.moai-cli/`），`~/.moai/`（用户级；当其中带有 Go 世代的文件、迁移中途停止或无法使用时，拒绝写入） | `.moai/`、`~/.moai/` |
 | 宿主入口 | 在 Claude Code 中使用 `/moai <request>`；`moai glm` 在 z.ai GLM 上启动同样的会话 | Claude Code 中的 `/moai` 命令 |
 
 两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 v4 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两者的命令都叫 `moai`，用 `moai --version` 区分：v4 的第一行以 `(rust)` 结尾，并带有 HeadVer 构建版本，例如开发构建会显示 `moai 4.2649.97-dev (rust)`。
@@ -84,7 +84,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 这些首次运行步骤和请求**都还没有做过端到端测试**（`not_run`，目前没有可供测试的 v4 发行版）。
 
-`moai --help` 列出可以直接使用的命令，`moai help --all` 列出全部命令，包括供 skill 调用的基础组件。
+`moai --help` 列出可以直接使用的命令。要列出全部命令（包括供 skill 调用的基础组件），请给 `help` 命令加上 `--all` 选项。
 
 ## 基本信息
 
@@ -96,7 +96,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 - 宿主：Claude Code，以及通过同一个启动器使用的 z.ai GLM
 - 平台：macOS arm64、Linux x86_64、Windows x86_64
 - 工作账本：本地卡片（`moai card`）
-- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `v4` 的拉取请求
+- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `v4` 的拉取请求；合并关卡是 `moai/audit` 提交状态，由 `audit-gate` 读取对拉取请求 head 的独立评审后发布
 - 上一世代：`main` 分支上的 Go 版 `moai` 3.x
 - 网站：https://adk.mo.ai.kr （在第一个 v4 发行版之前提供的是 Go 3.x 世代的文档）
 

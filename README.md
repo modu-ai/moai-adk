@@ -37,7 +37,7 @@ The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
 | Language | Rust | Go |
 | Command | `moai` | `moai` |
 | Version | `4.<yearweek>.<n>` (no release yet) | latest release `v3.1.2` |
-| State folders | `.moai/`, `~/.moai/` | `.moai/`, `~/.moai/` |
+| State folders | `.moai/` (new project; a project that began on an earlier build keeps its `.moai-cli/`), `~/.moai/` (user; a write there is refused while it holds Go-generation files, was left by a stopped move or cannot be used) | `.moai/`, `~/.moai/` |
 | Host entry | `/moai <request>` in Claude Code; `moai glm` starts the same session on z.ai GLM | `/moai` commands in Claude Code |
 
 The two generations do not update each other. Both can use a folder named `.moai`, so v4 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart: the first line of v4 ends with `(rust)` and carries the HeadVer build, for example `moai 4.2649.97-dev (rust)` for a development build.
@@ -84,7 +84,7 @@ After that you can word the first request in natural language, in the Claude Cod
 
 These first-run steps and requests have **not been tested end to end yet** (`not_run`, no v4 release exists to test against).
 
-`moai --help` lists the commands you use directly; `moai help --all` lists every command, including the building blocks the skill calls.
+`moai --help` lists the commands you use directly. To list every command, including the building blocks the skill calls, give the `help` command the `--all` option.
 
 ## Facts
 
@@ -96,7 +96,7 @@ These first-run steps and requests have **not been tested end to end yet** (`not
 - Host: Claude Code, and z.ai GLM through the same launcher
 - Platforms: macOS arm64, Linux x86_64, Windows x86_64
 - Work ledger: local cards (`moai card`)
-- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`
+- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`; merge gate: the `moai/audit` commit status, posted by `audit-gate` from an independent review of the pull request head
 - Previous generation: Go `moai` 3.x on the `main` branch
 - Website: https://adk.mo.ai.kr (serves the Go 3.x generation until the first v4 release)
 

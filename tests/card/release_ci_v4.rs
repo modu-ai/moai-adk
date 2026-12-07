@@ -504,26 +504,10 @@ fn triggers_every_workflow_file_is_judged_here() {
 
 /// Where the old branch name may stay, each with its reason. An entry ending in `/` covers a
 /// folder. The list only shrinks: an entry that no longer matches fails the test.
-const HISTORY: [(&str, &str); 16] = [
+const HISTORY: [(&str, &str); 12] = [
     (
         "CLAUDE.md",
         "names the local recovery ref, the earlier remote name and the archive tag on purpose",
-    ),
-    (
-        "docs-site/src/content/docs/concepts/agentic-git-flow.md",
-        "lists the earlier-generation refs as preserved history",
-    ),
-    (
-        "docs-site/src/content/docs/ja/concepts/agentic-git-flow.md",
-        "lists the earlier-generation refs as preserved history",
-    ),
-    (
-        "docs-site/src/content/docs/ko/concepts/agentic-git-flow.md",
-        "lists the earlier-generation refs as preserved history",
-    ),
-    (
-        "docs-site/src/content/docs/zh/concepts/agentic-git-flow.md",
-        "lists the earlier-generation refs as preserved history",
     ),
     (
         "src/branch_gc.rs",

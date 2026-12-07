@@ -3,12 +3,14 @@ title: キーとモデル
 description: GLM のキーをボールトに保存し、起動がどのキーを使うかを選び、アップデートが変えたものを元に戻します。
 sidebar:
   order: 2
-source_blob: "3a55e0a8a9a119b749b2c68a19e11f703dfd37c5"
+source_blob: "a4372a96c230e7b7f7ce3d29eca1b667c1aebe71"
 ---
 
 MoAI は同じ Claude Code ランチャーで GLM(z.ai)のセッションを実行できます。コマンドは `moai glm` です。z.ai に登録するなら、[紹介リンク](https://z.ai/subscribe?ic=1NDV03BGWU)を使えます。この紹介リンクと、それで得られる紹介クレジットは、moai-adk のオープンソース開発に使われます。z.ai には無料モデル(GLM-4.7-Flash、GLM-4.5-Flash)もあります。[z.ai の料金](https://docs.z.ai/guides/overview/pricing)を参照してください。
 
 GLM のキーは、このマシン上の moai 専用のキーボールト(`~/.moai/vault`)に置かれます。キーの名前とプロジェクトへの紐付けはボールトにだけ保存され、リポジトリにコミットされることはありません。どのコマンドも、キーの値、長さ、フィンガープリントを表示しません。唯一の例外は `key-helper` で、端末ではない標準出力に、Claude Code の `apiKeyHelper` へ渡すキーを出力します。
+
+キーのコマンドは `key-set`、`key-use`、`key-which`、`key-list` で、`key-status` と `key-helper` が加わります。どれも `moai <コマンド>` として実行します。
 
 ## このページで扱うこと
 

@@ -37,7 +37,7 @@ flowchart TD
 | 언어 | Rust | Go |
 | 명령 | `moai` | `moai` |
 | 버전 | `4.<yearweek>.<n>` (릴리스 아직 없음) | 최신 릴리스 `v3.1.2` |
-| 상태 폴더 | `.moai/`, `~/.moai/` | `.moai/`, `~/.moai/` |
+| 상태 폴더 | `.moai/`(새 프로젝트. 이전 빌드로 시작한 프로젝트는 `.moai-cli/`를 그대로 씀), `~/.moai/`(사용자. Go 세대 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면 쓰기를 거절함) | `.moai/`, `~/.moai/` |
 | 호스트 진입 | Claude Code의 `/moai <요청>`. `moai glm`은 같은 세션을 z.ai GLM에서 시작 | Claude Code의 `/moai` 명령 |
 
 두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 폴더를 쓸 수 있으므로, v4는 그 폴더에 무엇이든 바꾸기 전에 안의 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 세대 모두 명령 이름이 `moai`이므로 `moai --version`으로 구별합니다. v4의 첫 줄은 `(rust)`로 끝나고 HeadVer 빌드 버전을 보여 줍니다. 개발 빌드는 예를 들어 `moai 4.2649.97-dev (rust)`입니다.
@@ -84,7 +84,7 @@ v4 릴리스는 아직 없습니다(2026-12-07에 `gh release list`가 보여 �
 
 이 첫 실행 단계와 요청은 **아직 종단 간으로 테스트하지 않았습니다**(`not_run`, 테스트할 v4 릴리스가 아직 없습니다).
 
-`moai --help`는 직접 쓰는 명령을 보여 주고, `moai help --all`은 스킬이 부르는 부품까지 모든 명령을 보여 줍니다.
+`moai --help`는 직접 쓰는 명령을 보여 줍니다. 스킬이 부르는 부품까지 모든 명령을 보려면 `help` 명령에 `--all` 옵션을 줍니다.
 
 ## 사실 정리
 
@@ -96,7 +96,7 @@ v4 릴리스는 아직 없습니다(2026-12-07에 `gh release list`가 보여 �
 - 호스트: Claude Code, 같은 런처로 쓰는 z.ai GLM
 - 플랫폼: macOS arm64, Linux x86_64, Windows x86_64
 - 작업 레저: 로컬 카드(`moai card`)
-- 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `v4`로 가는 풀 리퀘스트 하나
+- 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `v4`로 가는 풀 리퀘스트 하나. 머지 게이트는 `moai/audit` 커밋 상태이고, `audit-gate`가 풀 리퀘스트 head의 독립 리뷰를 읽어 올립니다
 - 이전 세대: `main` 브랜치의 Go `moai` 3.x
 - 웹사이트: https://adk.mo.ai.kr (첫 v4 릴리스 전까지는 Go 3.x 세대 문서)
 

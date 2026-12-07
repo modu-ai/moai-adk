@@ -986,7 +986,7 @@ fn versioning_reference_states_headver_numbers_and_the_release_checklist() {
         "`date -u +%g%V`",
         "Observed in the author's team screenshot (the article's image 07), not a rule: development builds tagged with a `-dev` suffix",
         "A release tag on the same build number as its `-dev` tag names the same build, so it is not a reuse.",
-        "MoAI's rule: a HeadVer release candidate carries no suffix; it is a build tag marked as a pre-release on the release page",
+        "MoAI's rule: HeadVer has no release candidate form; a release has one branch form, `release/v{head}.{yearweek}.{n}`, and no pre-release marking or suffix. The only suffix MoAI writes is `-dev`, and only on a development build.",
         "MoAI's rule: never use such an alias.",
         "UTC is MoAI's choice, since the article names no time zone",
     ] {

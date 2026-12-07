@@ -9,6 +9,8 @@ MoAI can run a session on GLM (z.ai) through the same Claude Code launcher: `moa
 
 GLM keys live in moai's own key vault on this machine (`~/.moai/vault`). Key names and project bindings are stored only in the vault and are never committed to a repository. No command prints a key value, its length or a fingerprint; the one exception is `key-helper`, which hands the key to Claude Code's `apiKeyHelper` on a stdout that is not a terminal.
 
+The key commands are `key-set`, `key-use`, `key-which` and `key-list`, with `key-status` and `key-helper` beside them; each runs as `moai <command>`.
+
 ## What this page covers
 
 - Storing GLM keys and naming them

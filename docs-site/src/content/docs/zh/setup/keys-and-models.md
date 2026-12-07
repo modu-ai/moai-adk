@@ -3,12 +3,14 @@ title: 密钥与模型
 description: 把 GLM 密钥存入保险库，选择一次启动使用哪个密钥，并撤销更新所做的改动。
 sidebar:
   order: 2
-source_blob: "3a55e0a8a9a119b749b2c68a19e11f703dfd37c5"
+source_blob: "a4372a96c230e7b7f7ce3d29eca1b667c1aebe71"
 ---
 
 MoAI 可以通过同一个 Claude Code 启动器运行 GLM（z.ai）会话，命令是 `moai glm`。如果你要注册 z.ai，可以使用[推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)。这个推荐链接及其带来的推荐额度，都用于 moai-adk 的开源开发。z.ai 也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash），参见 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
 
 GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中。密钥名称和项目绑定只存放在保险库里，不会提交到任何仓库。没有任何命令会打印密钥的值、长度或指纹，唯一的例外是 `key-helper`：它只向非终端的标准输出，把密钥交给 Claude Code 的 `apiKeyHelper`。
+
+密钥命令有 `key-set`、`key-use`、`key-which` 和 `key-list`，另有 `key-status` 和 `key-helper`；都以 `moai <命令>` 的形式运行。
 
 ## 本页内容
 

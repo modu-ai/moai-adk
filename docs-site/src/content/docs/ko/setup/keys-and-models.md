@@ -3,12 +3,14 @@ title: 키와 모델
 description: GLM 키를 볼트에 저장하고, 실행이 어느 키를 쓰는지 고르고, 업데이트가 바꾼 것을 되돌립니다.
 sidebar:
   order: 2
-source_blob: "3a55e0a8a9a119b749b2c68a19e11f703dfd37c5"
+source_blob: "a4372a96c230e7b7f7ce3d29eca1b667c1aebe71"
 ---
 
 MoAI는 같은 Claude Code 런처로 GLM(z.ai) 세션을 실행할 수 있습니다. 명령어는 `moai glm`입니다. z.ai에 가입한다면 [레퍼럴 링크](https://z.ai/subscribe?ic=1NDV03BGWU)를 쓸 수 있습니다. 이 레퍼럴 링크와 그로 얻는 레퍼럴 크레딧은 moai-adk 오픈소스 개발에 사용됩니다. z.ai에는 무료 모델(GLM-4.7-Flash, GLM-4.5-Flash)도 있습니다. [z.ai 요금제](https://docs.z.ai/guides/overview/pricing)를 참고하세요.
 
 GLM 키는 이 머신의 moai 전용 키 볼트(`~/.moai/vault`)에 있습니다. 키 이름과 프로젝트 연결은 볼트에만 저장되고 저장소에 커밋되지 않습니다. 어떤 명령어도 키 값이나 길이, 지문을 출력하지 않습니다. 유일한 예외는 `key-helper`로, 터미널이 아닌 표준 출력으로 Claude Code의 `apiKeyHelper`에 키를 넘깁니다.
+
+키 명령은 `key-set`, `key-use`, `key-which`, `key-list`이고 `key-status`와 `key-helper`가 곁들여집니다. 모두 `moai <명령>`으로 실행합니다.
 
 ## 이 페이지에서 다루는 것
 
