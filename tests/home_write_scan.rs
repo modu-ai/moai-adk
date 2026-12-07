@@ -6081,6 +6081,7 @@ const ROWS: &[Row] = &[
     ("src/agent_install.rs", "state_root", 1, Class::Resolver, "returns the agents state root"),
     ("src/agents.rs", "agents_apply_amended_asking", 0, Class::Entry, "cli: agents-apply"),
     ("src/apply.rs", "check_switched_receipts", 0, Class::Entry, "cli: project-apply"),
+    ("src/apply.rs", "guard_recoverable_path", 1, Class::Read, "names the receipt store a switched layout keeps in HOME, to refuse a recovery path into it; writes nothing"),
     ("src/apply.rs", "receipts_dir", 1, Class::Resolver, "returns the project receipts folder through the layout"),
     // The background auto-update install (SPEC-20261204-auto-install-update): the hidden
     // auto-update-check command is the entry; `check` gates it with the off setting, the off
