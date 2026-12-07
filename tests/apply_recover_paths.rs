@@ -70,7 +70,11 @@ fn mixed_project() -> TempDir {
 /// request: its current content is [`CURRENT`] and the stored backup is [`EARLIER`]. A path whose
 /// parent the disk does not have stays unwritten.
 fn receipt(root: &Path, state: &str, id: &str, replaced: &[&str]) {
-    let store = root.join(state).join("receipts");
+    receipt_in(&root.join(state).join("receipts"), id, replaced);
+}
+
+/// [`receipt`] into the store folder `store`.
+fn receipt_in(store: &Path, id: &str, replaced: &[&str]) {
     let backups = store.join(format!("{id}.before"));
     fs::create_dir_all(&backups).unwrap();
     let entries: Vec<Value> = replaced
@@ -328,6 +332,86 @@ fn a_created_file_named_through_another_spelling_is_not_removed() {
     assert!(ok, "{v}");
     assert_eq!(v["result"]["reverted"], json!([BYSTANDER]));
     assert!(!root.path().join(BYSTANDER).exists());
+}
+
+/// The recovery of `id` with `home` as the HOME of the command.
+fn recover_with_home(root: &Path, home: &Path, id: &str) -> (bool, Value) {
+    let out = TempHome::new()
+        .command(&[
+            "apply-recover",
+            root.to_str().unwrap(),
+            "--receipt",
+            id,
+            "--permission-reference",
+            "fixture-approved",
+        ])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        serde_json::from_slice(&out.stdout).unwrap(),
+    )
+}
+
+/// SPEC-20261202-receipt-save-path-guard revision 2 (REQ-6, AC-6): a project whose receipts are
+/// switched into HOME, with HOME inside the project, so a published path can lead into the store
+/// in HOME. The store is `h/<state>/projects/demo/receipts` of the project, and the HOME of the
+/// command is `h`.
+#[test]
+fn a_path_into_the_switched_receipt_store_is_refused() {
+    let state = MOAI_DIR;
+    let saved = format!("h/{state}/projects/demo/receipts/kept.json");
+    let spellings = [
+        saved.clone(),
+        saved.to_uppercase(),
+        format!("./h//{state}/projects//demo/./receipts/kept.json"),
+    ];
+    for spelled in &spellings {
+        let root = current_project();
+        write(
+            root.path(),
+            &format!("{state}/project.yaml"),
+            b"{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        );
+        let home = root.path().join("h");
+        write(
+            &home,
+            &format!("{state}/projects/demo/layout.json"),
+            b"{\"switched\":true}\n",
+        );
+        write(root.path(), &saved, CURRENT);
+        write(root.path(), BYSTANDER, CURRENT);
+        let store = home.join(format!("{state}/projects/demo/receipts"));
+        receipt_in(&store, "manual-1", &[BYSTANDER, spelled]);
+        let (ok, v) = recover_with_home(root.path(), &home, "manual-1");
+        assert!(!ok, "{spelled}: {v}");
+        let message = v["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("receipt names a receipt store path"),
+            "{spelled}: {v}"
+        );
+        assert_eq!(fs::read(root.path().join(&saved)).unwrap(), CURRENT);
+        assert_eq!(fs::read(root.path().join(BYSTANDER)).unwrap(), CURRENT);
+    }
+    // Control: the same project with its store on the project side has no switched store, so the
+    // same path is no store path (it is a HOME file, which the recovery asks about instead).
+    let root = current_project();
+    write(
+        root.path(),
+        &format!("{state}/project.yaml"),
+        b"{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    );
+    let home = root.path().join("h");
+    fs::create_dir_all(&home).unwrap();
+    write(root.path(), &saved, CURRENT);
+    receipt(root.path(), state, "manual-1", &[&saved]);
+    let (ok, v) = recover_with_home(root.path(), &home, "manual-1");
+    let message = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(!ok, "{v}");
+    assert!(!message.contains("receipt names a "), "{v}");
+    assert_eq!(fs::read(root.path().join(&saved)).unwrap(), CURRENT);
 }
 
 #[test]
