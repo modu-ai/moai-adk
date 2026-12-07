@@ -87,4 +87,10 @@ approval: {by: user, at: 2026-12-07, basis: "카드 노트 13436(USER-DECISION, 
 - 2026-12-07: 개정 1을 사용자가 승인했어요(노트 13436).
 - 2026-12-07 22:34 KST: S1(화면, `src/update_tux.rs`)과 S2(`src/update.rs`, 옮기기)를 구현했어요. 안내 명령의 경로는 자르지 않고, 끝 화면은 남은 부분과 충돌로 남은 부분을 두 줄로 나눠 이름으로 보이고, `.claude`로 가는 링크는 `~/.claude` 경로로 보여요. 새 패키지가 뺀 파일 중 설치 기록이 소유하고 바이트가 그대로인 것은 계획에서 `remove`로 보이고, 적용하면 `<stamp>-<host>-remove` 보관 폴더에 복사·읽어 확인한 뒤 원본을 치워요.
 - 승인된 문장과 어긋난 점: AC-6은 기존 `remove_blocked` 단정이 그대로 통과한다고 했지만, D-4가 손대지 않은 옛 파일을 `remove`로 바꾸므로 `update_user_layer_cli`, `update_cli`, `update_backup_replace`의 단정을 D-4에 맞게 고쳤어요. 승인 digest를 바꾸지 않으려고 AC-6 문장은 고치지 않았어요.
-- 결과 증거는 카드 노트의 READY에 있어요(체크 기록, 가드 뮤턴트, 임시 HOME 실행).
+- AC-1: met · `update_tux_golden::a_narrow_screen_keeps_the_compare_command_paths_whole`가 폭 30·40·59, 두 언어, 두 모양에서 안내 경로를 통째로 확인해요. 가드 뮤턴트(`wrap`이 다시 자름) exit 101.
+- AC-2: met · `update_tux_golden::the_end_screen_names_every_layer_left_in_conflict`가 "남은 부분"과 "충돌로 남은 부분" 두 줄에 모든 층 이름이 한 번씩 있는지 확인해요. 가드 뮤턴트(경고로 그린 층을 더하지 않음) exit 101.
+- AC-3: met · `update_tux_golden::a_path_through_a_link_into_dot_claude_is_shown_as_the_dot_claude_path`가 임시 HOME의 링크를 `~/.claude` 경로로, 끊어진 링크를 그대로 보이는지 확인해요. 가드 뮤턴트(링크 접기를 끔) exit 101.
+- AC-4: met · `update_remove_dropped_cli::a_dropped_file_we_installed_moves_into_the_backup_folder`와 `an_edited_dropped_file_stays`가 임시 HOME에서 실제 바이너리로 옮기기와 고친 파일이 남는 것을 확인해요. 가드 뮤턴트 둘(`fs::remove_file` 건너뜀, `untouched` 검사 끔) exit 101.
+- AC-5: met · `update_remove_dropped_cli::a_file_changed_after_the_plan_is_not_moved`와 `a_home_that_cannot_take_a_backup_leaves_the_files_in_place`가 계획 뒤에 바뀐 파일과 백업이 막힌 HOME에서 아무것도 옮기지 않는 것을 확인해요(Go 시대 파일이 남은 HOME은 apply 전체를 거부해서 계획의 `remove_blocked`까지 확인해요). 가드 뮤턴트(백업 조건을 뺌) exit 101, 세 겹 안전장치를 모두 뺀 뮤턴트 exit 101(한 겹이나 두 겹만 빼면 exit 0이에요).
+- AC-6: met · 통과해요. 다만 이 문장은 낡았어요: D-4가 손대지 않은 옛 파일 다섯 개를 `remove_blocked`에서 `remove`로 바꾸므로 `update_user_layer_cli`의 그 단정을 `remove`로 고쳤고, 같은 이유로 `update_cli`와 `update_backup_replace`의 단정도 D-4를 따라요. `preserved` 단정은 그대로예요. 승인 digest를 바꾸지 않으려고 AC-6 문장은 고치지 않았어요.
+- 전체 증거: 카드 체크 `check affected --card 48f6fa6776..34929f8dc8` result=PASS(173개 대상, 모든 단계 종료 코드 0), 카드 노트 READY 13482.
