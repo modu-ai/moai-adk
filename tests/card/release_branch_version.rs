@@ -1038,6 +1038,18 @@ fn the_jobs_keep_their_settings() {
         2,
         "upload-artifact appears outside its two pinned uses lines"
     );
+    // Each upload keeps its artifact for seven days at most (leader order 2026-12-07): the
+    // archives are a check copy for the person who publishes, not a store.
+    assert_eq!(
+        code.matches("retention-days: 7\n").count(),
+        2,
+        "each upload-artifact step keeps its files 7 days"
+    );
+    assert_eq!(
+        code.matches("retention-days").count(),
+        2,
+        "a retention-days line other than the two 7-day ones"
+    );
     let (plan_job, rest) = code.split_once("\n  build:\n").expect("a build job");
     let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
     assert!(plan_job.contains("\n  plan:\n"), "a plan job");

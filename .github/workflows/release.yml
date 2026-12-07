@@ -361,7 +361,7 @@ jobs:
           name: v3-${{ matrix.target }}
           path: dist-v3/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   # The three checksum lines of the build legs, joined into the one `checksums.txt` the v3
   # updater reads next to the archives, and kept with them as the artifact `moai-adk-v3-{version}`.
@@ -413,7 +413,7 @@ jobs:
           name: moai-adk-v3-${{ needs.plan.outputs.version }}
           path: dist-v3/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   # The one aggregate check of a release run. `!cancelled()` (as the old `ci` aggregate, #2312):
   # a failed, cancelled or skipped job must fail this check, not skip it. The ruleset's required
