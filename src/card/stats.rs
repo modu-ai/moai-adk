@@ -324,6 +324,9 @@ fn heads_held_by_the_branch(project: &Path, heads: &[&str]) -> BTreeSet<String> 
     held().unwrap_or_default()
 }
 
+/// A card in review with its passed head and the age of its newest verdict, in seconds.
+type PassedCard = (i64, String, i64);
+
 /// The cards in review whose current head is passed, each with that head and the age of its
 /// newest verdict: first those that still wait to land, then those whose head the integration
 /// branch already holds (landed, criteria still open).
@@ -332,7 +335,7 @@ fn waiting_to_land(
     conn: &Connection,
     open: &BTreeSet<i64>,
     now: i64,
-) -> Result<(Vec<(i64, String, i64)>, Vec<(i64, String, i64)>)> {
+) -> Result<(Vec<PassedCard>, Vec<PassedCard>)> {
     let mut stmt = conn
         .prepare("SELECT card_id FROM card WHERE state = 'review' ORDER BY card_id")
         .map_err(db)?;
