@@ -669,10 +669,32 @@ impl World {
         name
     }
 
-    /// [`World::ready_card`] taken by the lane and sent to review.
+    /// [`World::ready_card`] taken by the lane and sent to review, its criterion still open.
+    fn review_card_open(&self, scope: &str, spec: Option<&str>) -> String {
+        let name = self.ready_card(scope, spec);
+        result(&self.card(Some(S_A), &["take", &name]));
+        result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
+        name
+    }
+
+    /// [`World::review_card_open`] with the criterion recorded met by the lane before the review
+    /// (a landing never does it, C-833).
     fn review_card(&self, scope: &str, spec: Option<&str>) -> String {
         let name = self.ready_card(scope, spec);
         result(&self.card(Some(S_A), &["take", &name]));
+        result(&self.card(
+            Some(S_A),
+            &[
+                "criterion",
+                &name,
+                "1",
+                "--generation",
+                "1",
+                "--met",
+                "--evidence",
+                "the lane's receipt",
+            ],
+        ));
         result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
         name
     }
@@ -968,12 +990,25 @@ fn card_land_boundary_sync_check_failed_keeps_its_kind_and_text() {
 #[test]
 fn card_land_boundary_land_success_keys_and_events() {
     let w = World::new();
-    let card = w.review_card("apps/a/", None);
+    // The criterion stays open and the call names it, so the answer carries the `met` entry.
+    let card = w.review_card_open("apps/a/", None);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
     w.pass(&card, &head, false);
 
     let since = w.last_event();
-    let r = result(&w.land(None, &card, &head));
+    let r = result(&w.card(
+        None,
+        &[
+            "land",
+            &card,
+            "--head",
+            &head,
+            "--by",
+            "leader",
+            "--met",
+            "1=the lane's receipt",
+        ],
+    ));
     assert_eq!(
         (&r["moved"], &r["closed"]),
         (&json!(true), &json!(true)),
@@ -997,9 +1032,14 @@ fn card_land_boundary_batch_success_keys_and_events() {
     let r = result(&b.w.card_by(&real_git(), Some(S_LEAD), &args, &b.w.batch_env(), None));
     assert_eq!(r["landed"].as_array().unwrap().len(), 2, "{r}");
     assert_keys(&r, &format!("{BATCH_KEYS} {REMOTE_COPY_KEYS}"));
+    // The batch names no criterion: the lane recorded each one before the review, so the close
+    // event carries an empty `met` (C-833).
+    let mut closed_met_free = LANDING_EVENTS;
+    closed_met_free[2] = "card.finish: by closed_at from head met note previous \
+     previous.generation previous.holder previous.lease_until released report session tip via";
     assert_eq!(
         b.w.events_after(since),
-        [LANDING_EVENTS, LANDING_EVENTS].concat()
+        [closed_met_free, closed_met_free].concat()
     );
 }
 
@@ -1167,7 +1207,7 @@ fn card_land_boundary_git_calls_of_land() {
 
     // A slice, then the same call with the worktree left on the old tip.
     let w = World::new();
-    let card = w.review_card("apps/a/", None);
+    let card = w.review_card_open("apps/a/", None);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
     w.pass(&card, &head, false);
     let linked = w.check_out_integ();

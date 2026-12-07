@@ -627,7 +627,8 @@ fn a_rerun_after_a_later_verdict_keeps_the_hold() {
             (true, _) => later,
             (false, _) => release,
         };
-        let released = result(&w.land(&card, &merge, &[]));
+        let released =
+            result(&w.land(&card, &merge, &["--met", "1=ref one", "--met", "2=ref two"]));
         assert_eq!(released["closed"], json!(true), "{case}: {released}");
         assert!(released.get("held").is_none(), "{case}: {released}");
         assert_eq!(
@@ -635,10 +636,13 @@ fn a_rerun_after_a_later_verdict_keeps_the_hold() {
             json!(relied),
             "{case}: {released}"
         );
-        let cited = format!("verdict event {relied} PASS head ");
-        for (_, evidence) in w.criteria(&card) {
-            assert!(evidence.unwrap().starts_with(&cited), "{case}: {released}");
-        }
+        // The evidence is what the call named: the verdict never writes one (C-833).
+        let evidence: Vec<Option<String>> = w.criteria(&card).into_iter().map(|c| c.1).collect();
+        assert_eq!(
+            evidence,
+            [Some("ref one".to_string()), Some("ref two".to_string())],
+            "{case}: {released}"
+        );
         assert_eq!(w.state(&card), "done", "{case}");
     }
 }
@@ -700,7 +704,7 @@ fn a_hold_set_again_after_a_release_applies() {
     // The release is the same call as the first release, and it is written again.
     let released = result(&w.verdict(&card, &head, S_AUD, "pass", &[]));
     assert_eq!(released["written"], json!(true), "{released}");
-    let got = result(&w.land(&card, &head, &[]));
+    let got = result(&w.land(&card, &head, &["--met", "1=ref one", "--met", "2=ref two"]));
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(got["verdict"]["event"], released["event"], "{got}");
 
@@ -767,7 +771,18 @@ fn the_hold_is_the_union_of_each_reviewers_newest_pass() {
 
     // With both released the same head closes the card, and the answer names no hold.
     let release = w.pass(&card, &head, S_AUD2, &[]);
-    let got = result(&w.land(&card, &head, &[]));
+    let got = result(&w.land(
+        &card,
+        &head,
+        &[
+            "--met",
+            "1=ref one",
+            "--met",
+            "2=ref two",
+            "--met",
+            "3=ref three",
+        ],
+    ));
     assert_eq!(got["closed"], json!(true), "{got}");
     assert!(got.get("held").is_none(), "{got}");
     // The start row relied on a PASS that held, so the close relies on a release instead.
@@ -780,7 +795,10 @@ fn the_hold_is_the_union_of_each_reviewers_newest_pass() {
 fn land_batch_lands_a_held_head_as_a_slice() {
     let w = World::new();
     let held = w.review_card("apps/a/", 1);
-    let clean = w.review_card("apps/b/", 1);
+    // The clean card's lane records its criterion as met before the review (C-833).
+    let clean = w.active_card("apps/b/", 1);
+    w.met(&clean, 1, "the lane's receipt");
+    w.to_review(&clean);
     let held_head = w.lane("notes/a.md");
     let clean_head = w.lane("notes/b.md");
     let event = w.pass(&held, &held_head, S_AUD, &[1]);
@@ -868,6 +886,8 @@ fn a_withdrawn_criterion_is_held_no_longer() {
             "no longer needed",
         ],
     ));
+    // The lane records the other criterion as met (a landing never does it, C-833).
+    w.met(&card, 1, "the lane's receipt");
     w.to_review(&card);
 
     let got = result(&w.land(&card, &head, &[]));

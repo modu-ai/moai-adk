@@ -446,6 +446,21 @@ impl World {
         }
         result(&self.card(None, &["ready", &name]));
         result(&self.card(Some(S_A), &["take", &name]));
+        // The lane records its criterion as met before the review: a landing never does it
+        // (C-833).
+        result(&self.card(
+            Some(S_A),
+            &[
+                "criterion",
+                &name,
+                "1",
+                "--generation",
+                "1",
+                "--met",
+                "--evidence",
+                "the lane's receipt",
+            ],
+        ));
         result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
         name
     }
