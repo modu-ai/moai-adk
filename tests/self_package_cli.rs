@@ -206,7 +206,9 @@ fn package_ensure_exits_zero_only_when_the_package_sits_beside_the_binary() {
 }
 
 /// AC-5 (REQ-5): the v3 updater starts the new binary as `moai --moai-reexeced update …`; the
-/// flag is dropped and the rest runs as if it were not there.
+/// flag is dropped and the rest runs as if it were not there. A flagged `update` outside the
+/// layout now settles the binary (SPEC-20261207-v3-reexec-self-install), so the comparison runs
+/// on `package-ensure`, which the flag leaves alone.
 #[test]
 fn moai_reexeced_leading_flag_is_accepted() {
     let home = TempHome::new();
@@ -214,8 +216,8 @@ fn moai_reexeced_leading_flag_is_accepted() {
     fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("moai");
     common::copy_executable(Path::new(common::MOAI_BIN), &exe);
-    let plain = run(&home, &exe, &["update"]);
-    let flagged = run(&home, &exe, &["--moai-reexeced", "update"]);
+    let plain = run(&home, &exe, &["package-ensure"]);
+    let flagged = run(&home, &exe, &["--moai-reexeced", "package-ensure"]);
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&flagged.stdout),
@@ -224,4 +226,5 @@ fn moai_reexeced_leading_flag_is_accepted() {
     assert!(!text.contains("unexpected argument"), "{text}");
     assert_eq!(flagged.status.code(), plain.status.code(), "{text}");
     assert_eq!(flagged.stdout, plain.stdout, "the same answer");
+    assert_eq!(flagged.stderr, plain.stderr, "the same message");
 }
