@@ -170,7 +170,7 @@ const BATCH_KEYS: &str = "action branch checks_run dropped dropped[0].card dropp
     dropped[0].reason dropped[1].card dropped[1].head dropped[1].reason landed \
     landed[0].candidate landed[0].card landed[0].closed landed[0].head landed[0].moved \
     landed[1].candidate landed[1].card landed[1].closed landed[1].head landed[1].moved not_run \
-    receipts_used runs runs[0].cards runs[0].exit runs[0].log runs[0].logs runs[0].logs_note \
+    receipts_refused receipts_used runs runs[0].cards runs[0].exit runs[0].log runs[0].logs runs[0].logs_note \
     runs[0].range runs[0].scans_covered runs[1].cards runs[1].exit runs[1].log runs[1].range \
     runs[1].scans_covered runs[2].cards runs[2].exit runs[2].log runs[2].logs runs[2].logs_note \
     runs[2].range runs[2].scans_covered stopped writes";

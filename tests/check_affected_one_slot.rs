@@ -729,6 +729,7 @@ fn the_answer_and_step_keys_of_a_run_hold_no_timing() {
             "result",
             "reuse_off",
             "runner",
+            "runner_row",
             "selection",
             "skipped",
             "stack",
