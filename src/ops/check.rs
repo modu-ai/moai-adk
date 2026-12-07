@@ -48,7 +48,10 @@ enum Action {
     /// `selection=card` (only a `--card` run that narrowed writes it; its `summary.txt` is a
     /// check result for a READY or REPAIRED note, and a `--card` run that fell back to the full set
     /// writes the bare line) followed by `card_by=<reasons>` (the sorted `area:<name>`,
-    /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`),
+    /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`) and,
+    /// when the range holds a path the card set cannot narrow, `card_deferred=<reason>` (dependencies,
+    /// build-settings, common-settings, ledger-storage, permission or audit-floor: the landing's
+    /// wide check covers it),
     /// `test-threads=<n>` (the cap the
     /// `test` step ran with), the exit status of each step in the order they ran, then
     /// `result=PASS` when every status is 0 and `result=FAIL` otherwise. A run whose slot waited
