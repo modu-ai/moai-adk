@@ -319,6 +319,31 @@ mod aggregate_script {
     }
 }
 
+// ---- the required check names ----
+
+/// Ruleset 26791615 requires the checks `ci` and `check-guard` (GitHub Actions) beside
+/// `moai/audit`. A check run is named by its job's `name`, so a renamed job would leave the
+/// required check missing and block every release pull request.
+#[test]
+fn release_run_required_check_names_are_the_job_names() {
+    let release = workflow(RELEASE);
+    assert!(
+        keys(at(&release, "jobs")).contains("ci"),
+        "the `ci` job key"
+    );
+    assert_eq!(text_at(at(&release, "jobs.ci"), "name"), "ci");
+    let guard = workflow(&format!("{WORKFLOW_DIR}/check-guard.yml"));
+    assert_eq!(
+        keys(at(&guard, "jobs")),
+        names(&["check-guard"]),
+        "check-guard.yml holds one job"
+    );
+    assert_eq!(
+        text_at(at(&guard, "jobs.check-guard"), "name"),
+        "check-guard"
+    );
+}
+
 // ---- the triggers (REQ-8, REQ-9) ----
 
 /// The events a workflow file starts on, with the file's `on:` node.
