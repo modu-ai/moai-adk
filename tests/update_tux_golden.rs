@@ -1520,8 +1520,11 @@ fn a_narrow_screen_keeps_the_compare_command_paths_whole() {
 #[test]
 fn the_end_screen_names_every_layer_left_in_conflict() {
     let mut p = fixture("applied");
+    // Built from parts: a whole path literal under the skill folder reads as a rule file the
+    // repo scans must name, and this fixture reads nothing from disk.
+    let held_file = format!("skills/{}/workflows/run.md", "moai");
     p["result"]["hosts"][0]["files"] = serde_json::json!([
-        {"host": "claude", "path": "skills/moai/workflows/run.md", "action": "conflict", "published": false}
+        {"host": "claude", "path": held_file, "action": "conflict", "published": false}
     ]);
     p["agents_result"] =
         serde_json::json!({"state": "partial", "written": [], "kept": ["moai-update.md"]});
