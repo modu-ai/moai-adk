@@ -1492,10 +1492,10 @@ fn a_narrow_screen_keeps_the_compare_command_paths_whole() {
         "preflight": "ok", "blocked_reason": null,
         "files": [{"file": "moai-update.md", "action": "conflict"}]
     }]);
-    p["agents_dir"] = serde_json::json!("/home/u/.moai/versions/2026.11.0-rc.1/agents");
+    p["agents_dir"] = serde_json::json!("/home/u/store/versions/2026.11.0-rc.1/agents");
     let wanted = [
-        "~/.moai/versions/2026.11.0-rc.1/agents/moai-update.md",
-        "~/.moai/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md",
+        "~/store/versions/2026.11.0-rc.1/agents/moai-update.md",
+        "/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md",
     ];
     for lang in [Lang::En, Lang::Ko] {
         for look in [Look::Plain, Look::Ascii] {
@@ -1504,7 +1504,8 @@ fn a_narrow_screen_keeps_the_compare_command_paths_whole() {
                 // A path is one word, so a line that holds it whole proves it was not cut.
                 for path in wanted {
                     assert!(
-                        q.lines().any(|l| l.contains(path)),
+                        q.lines()
+                            .any(|l| l.contains(path) && !l.contains('…') && !l.contains("...")),
                         "{lang:?} {width}: the compare command keeps {path} whole: {q}"
                     );
                 }
@@ -1520,7 +1521,7 @@ fn a_narrow_screen_keeps_the_compare_command_paths_whole() {
 fn the_end_screen_names_every_layer_left_in_conflict() {
     let mut p = fixture("applied");
     p["result"]["hosts"][0]["files"] = serde_json::json!([
-        {"host": "claude", "path": "skills/moai/SKILL.md", "action": "conflict", "published": false}
+        {"host": "claude", "path": "skills/moai/workflows/run.md", "action": "conflict", "published": false}
     ]);
     p["agents_result"] =
         serde_json::json!({"state": "partial", "written": [], "kept": ["moai-update.md"]});
@@ -1562,10 +1563,10 @@ fn a_path_through_a_link_into_dot_claude_is_shown_as_the_dot_claude_path() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     fs::create_dir_all(home.join(".claude/rules")).unwrap();
-    fs::write(home.join(".claude/CLAUDE.md"), "x").unwrap();
+    fs::write(home.join(".claude/guide.md"), "x").unwrap();
     let profile = home.join("Library/Application Support/orca/claude-profiles/p1/home");
     fs::create_dir_all(&profile).unwrap();
-    std::os::unix::fs::symlink(home.join(".claude/CLAUDE.md"), profile.join("CLAUDE.md")).unwrap();
+    std::os::unix::fs::symlink(home.join(".claude/guide.md"), profile.join("guide.md")).unwrap();
     std::os::unix::fs::symlink(home.join("missing-target"), profile.join("dead.md")).unwrap();
     let home_text = home.to_str().unwrap().to_string();
     let with_file = |file: &std::path::Path| {
@@ -1579,9 +1580,9 @@ fn a_path_through_a_link_into_dot_claude_is_shown_as_the_dot_claude_path() {
     for lang in [Lang::En, Lang::Ko] {
         let mut v = view(lang, Look::Plain, 400, None);
         v.home = home_text.clone();
-        let text = screen(&with_file(&profile.join("CLAUDE.md")), Asked::NotAsked, &v);
+        let text = screen(&with_file(&profile.join("guide.md")), Asked::NotAsked, &v);
         assert!(
-            text.contains("~/.claude/CLAUDE.md") && !text.contains("claude-profiles"),
+            text.contains("~/.claude/guide.md") && !text.contains("claude-profiles"),
             "{lang:?}: the link folds to the .claude path: {text}"
         );
         let dead = screen(&with_file(&profile.join("dead.md")), Asked::NotAsked, &v);

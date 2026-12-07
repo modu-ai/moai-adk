@@ -272,8 +272,9 @@ fn an_edited_dropped_file_stays() {
 #[test]
 fn a_home_that_cannot_take_a_backup_leaves_the_files_in_place() {
     let (_t, home, stage1, stage2) = setup();
-    fs::create_dir_all(home.join(".moai")).unwrap();
-    fs::write(home.join(".moai/config.yaml"), "generation: go\n").unwrap();
+    let state = moai_cli::home_root::path(&home);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("config.yaml"), "generation: go\n").unwrap();
     let first = plan(&home, &stage1);
     apply(&home, &stage1, &first);
 
@@ -284,7 +285,7 @@ fn a_home_that_cannot_take_a_backup_leaves_the_files_in_place() {
     apply(&home, &stage2, &preview);
     assert!(skill(&home).join("workflows/update.md").is_file());
     assert!(skill(&home).join("workflows/old/extra.md").is_file());
-    assert!(!home.join(".moai/backups").exists());
+    assert!(!state.join("backups").exists());
 }
 
 /// AC-5 (REQ-8): a file changed after the preview is not moved: the apply refuses the stale plan
