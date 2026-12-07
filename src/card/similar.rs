@@ -19,10 +19,10 @@ pub const TEXT_ALIKE: f64 = 0.4;
 /// The least word overlap (title or title and body) that a shared write-scope path or a named
 /// card number needs beside it: the path or the number alone says nothing.
 pub const SUPPORT: f64 = 0.2;
-/// The fewest distinct words each of two texts needs before they are compared at all: `work` or
-/// `fixture card` says too little to call two cards alike, and fixture ledgers of tests title
-/// their cards that way. A title of one or two words, or a title and body of fewer than three,
-/// never makes a card look like another.
+/// The fewest distinct words the title of each of two cards needs before they are compared at
+/// all: `work` or `fixture card` says too little to call two cards alike, and fixture ledgers of
+/// tests title their cards that way. A card whose title has one or two words is never compared,
+/// whatever its body says, and never makes another card look like it.
 pub const MIN_WORDS: usize = 3;
 /// The most candidates one refusal lists, the likeliest first.
 const MAX_LISTED: usize = 5;
@@ -251,16 +251,12 @@ pub fn find(draft: &Draft<'_>, open: &[OpenCard]) -> Vec<Candidate> {
     let mut found: Vec<Candidate> = Vec::new();
     for (card, card_all) in open.iter().zip(&all) {
         let card_title = words(&card.title);
-        let by_title = if draft_title.len() >= MIN_WORDS && card_title.len() >= MIN_WORDS {
-            overlap(&draft_title, &card_title, &weight)
-        } else {
-            0.0
-        };
-        let by_text = if draft_all.len() >= MIN_WORDS && card_all.len() >= MIN_WORDS {
-            overlap(&draft_all, card_all, &weight)
-        } else {
-            0.0
-        };
+        // A card whose title is too short to say what it is, on either side, is not compared.
+        if draft_title.len() < MIN_WORDS || card_title.len() < MIN_WORDS {
+            continue;
+        }
+        let by_title = overlap(&draft_title, &card_title, &weight);
+        let by_text = overlap(&draft_all, card_all, &weight);
         let some_text = by_title >= SUPPORT || by_text >= SUPPORT;
         let mut signals = Vec::new();
         if by_title >= TITLE_ALIKE {
@@ -491,12 +487,17 @@ mod tests {
             let found = find(&draft(title, "see C-1 and C-2", &scope), &open);
             assert!(found.is_empty(), "{title}: {found:?}");
         }
-        // Three words make a title worth comparing.
+        // Three words make a title worth comparing; a short title is not compared whatever its
+        // body says, on the draft side or on the card's side.
         let three = [card(1, "first fixture card", "", &[])];
         assert_eq!(
             ids(&find(&draft("first fixture card", "", &[]), &three)),
             [1]
         );
+        let body = "first fixture card with the same words in a long body";
+        assert!(find(&draft("t", body, &[]), &three).is_empty());
+        let short_card = [card(1, "t", body, &[])];
+        assert!(find(&draft("first fixture card", body, &[]), &short_card).is_empty());
     }
 
     #[test]

@@ -243,8 +243,8 @@ fn ac2_differs_options_are_checked_before_anything_is_written() {
         assert!(out.stdout.is_empty() || envelope(&out)["ok"] == json!(false));
     }
     for (from, because, expect) in [
-        ("#3066", "why", "not a card number"),
-        ("12", "why", "not a card number"),
+        ("#3066", "why", "not a card name"),
+        ("12", "why", "not a card name"),
         ("C-1", "two\nlines", "one line"),
         ("C-1", "시험 결과", "literal coinage"),
         ("C-99", "why", "names no card"),

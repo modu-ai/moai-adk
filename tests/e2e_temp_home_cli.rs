@@ -980,8 +980,10 @@ fn scenario_card_cycle_takes_checks_audits_lands_and_names_the_next_card() {
         ok(&card(None, &["ready", &name], None));
         name
     };
-    let first = add("first fixture card");
-    let second = add("second fixture card");
+    // The titles share no words: the similar-card screen of `card add` would name two cards that
+    // differ by one word on one scope.
+    let first = add("take this one in a worktree of its own");
+    let second = add("the next card the cycle names afterwards");
 
     // Take in a worktree of its own, with the write check before and after.
     let wt = w.root.join("work/wt-first");

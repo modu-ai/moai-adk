@@ -130,17 +130,31 @@ fn note_with(home: &TempHome, project: &str, text: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Every card the ledger holds, as `--differs-from` options with their reason.
+fn differs_from_every_card(home: &TempHome, project: &str) -> Vec<String> {
+    let listed = result(&run(home, &["card", "list", "--all", "--project", project]));
+    let mut args = Vec::new();
+    for card in listed["cards"].as_array().unwrap() {
+        args.push("--differs-from".to_string());
+        args.push(card["name"].as_str().unwrap().to_string());
+    }
+    args.push("--differs-because".to_string());
+    args.push("another text of the same screen test".to_string());
+    args
+}
+
 /// The four text surfaces the screen covers: a note, a title, a body and an `--ac` entry.
 fn on_every_surface(home: &TempHome, project: &str, text: &str) -> Vec<(&'static str, Output)> {
     vec![
         ("note", note_with(home, project, text)),
-        (
-            "title",
-            run(
-                home,
-                &["card", "add", "--title", text, "--project", project],
-            ),
-        ),
+        ("title", {
+            // One screen test adds its texts one after another; the similar-card screen would
+            // name the card before it, so every card the ledger holds is named as different.
+            let differs = differs_from_every_card(home, project);
+            let mut args = vec!["card", "add", "--title", text, "--project", project];
+            args.extend(differs.iter().map(String::as_str));
+            run(home, &args)
+        }),
         (
             "body",
             run(
