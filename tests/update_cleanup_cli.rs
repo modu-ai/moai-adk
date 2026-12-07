@@ -1226,9 +1226,8 @@ fn the_clean_up_keeps_what_this_build_installs() {
         for gone in [PROVEN_SKILL, ".claude/agents/moai-zz.md"] {
             assert!(is_archived(&plan, gone), "{label} {gone}: {plan:?}");
         }
-        for kept in [".claude/agents/moai-plan.md"] {
-            assert!(!is_archived(&plan, kept), "{label} {kept}: {plan:?}");
-        }
+        let kept = ".claude/agents/moai-plan.md";
+        assert!(!is_archived(&plan, kept), "{label} {kept}: {plan:?}");
     };
     check("list in the state folder");
     u.confirm("--confirm-home", "home");

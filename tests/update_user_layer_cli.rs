@@ -275,23 +275,22 @@ fn update_previews_and_installs_the_whole_user_layer_then_has_nothing_to_apply()
     assert_eq!(settings["outputStyle"], json!("MoAI-Style"));
     // Every `references/…` path an installed agent names exists in the skill copy it reads.
     let mut checked = 0;
-    for host in ["claude"] {
-        let dir = agents_dir(&home, host);
-        let files: Vec<PathBuf> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .collect();
-        assert_eq!(files.len(), 5, "{host}: {files:?}");
-        for f in files {
-            let text = fs::read_to_string(&f).unwrap();
-            for part in text.split('`').filter(|s| s.starts_with("references/")) {
-                assert!(
-                    skill_dir(&home, host).join(part).is_file(),
-                    "{host} {}: {part}",
-                    f.display()
-                );
-                checked += 1;
-            }
+    let host = "claude";
+    let dir = agents_dir(&home, host);
+    let files: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 5, "{host}: {files:?}");
+    for f in files {
+        let text = fs::read_to_string(&f).unwrap();
+        for part in text.split('`').filter(|s| s.starts_with("references/")) {
+            assert!(
+                skill_dir(&home, host).join(part).is_file(),
+                "{host} {}: {part}",
+                f.display()
+            );
+            checked += 1;
         }
     }
     assert!(checked > 0, "no references checked");

@@ -348,16 +348,15 @@ mod style_banner {
     /// `MoAI-Style` to `basic` and keeps `MoAI-Easy` resolving to `basic` as the earlier name.
     #[test]
     fn ac13_the_html_report_tier_map_knows_the_new_and_the_earlier_style_name() {
-        for rel in ["skills/moai/references/report/report.md"] {
-            let text = fs::read_to_string(Path::new(ROOT).join(rel)).unwrap();
-            for name in ["MoAI-Style", "MoAI-Easy"] {
-                let row = format!("| `{name}` | `basic` |");
-                assert_eq!(text.matches(&row).count(), 1, "{rel}: one `{row}` row");
-            }
-            assert!(
-                text.contains("With `MoAI-Style` active, this resolves to the `basic` tier"),
-                "{rel}: the worked example names the new style"
-            );
+        let rel = "skills/moai/references/report/report.md";
+        let text = fs::read_to_string(Path::new(ROOT).join(rel)).unwrap();
+        for name in ["MoAI-Style", "MoAI-Easy"] {
+            let row = format!("| `{name}` | `basic` |");
+            assert_eq!(text.matches(&row).count(), 1, "{rel}: one `{row}` row");
         }
+        assert!(
+            text.contains("With `MoAI-Style` active, this resolves to the `basic` tier"),
+            "{rel}: the worked example names the new style"
+        );
     }
 }
