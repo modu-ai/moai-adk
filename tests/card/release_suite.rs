@@ -344,6 +344,100 @@ fn rust_final_release_hides_newer_go_release_from_stable_clients() {
     }
 }
 
+// --- v3 archives (SPEC-20261207-upgrade-path-v3) ---------------------------------------
+
+/// The release workflow, as the checked-in text.
+const RELEASE_WORKFLOW: &str = include_str!("../../.github/workflows/release.yml");
+
+/// REQ-9 / AC-9: the workflow names the v3 archive form and the `checksums.txt` line form the
+/// Go updater reads, and the model of that updater (read from its sources, never run) takes a
+/// `v4.…` tag with those assets as newer than the stable 3.x client's version. The same model
+/// does not find the namespaced tag `moai-adk-v…` the v4 release carries: the number it reads
+/// from it is lower, so only the `v…` release with the Go asset names reaches a v3 client.
+#[test]
+fn v4_tag_is_found_by_the_v3_model() {
+    // The workflow builds `moai-adk_{version}_{os}_{arch}.{tar.gz|zip}` with the Go names of the
+    // system and the architecture, and one `<sha256>  <file>` line per archive.
+    for text in [
+        "name=\"moai-adk_${VERSION}_${goos}_${goarch}.${ext}\"",
+        "linux-x86_64) goos=linux; goarch=amd64; ext=tar.gz ;;",
+        "macos-arm64) goos=darwin; goarch=arm64; ext=tar.gz ;;",
+        "windows-x86_64) goos=windows; goarch=amd64; ext=zip ;;",
+        "printf '%s  %s\\n' \"$hex\" \"$name\"",
+        "cat checksum-*.txt | sort -k 2 > checksums.txt",
+    ] {
+        assert!(
+            RELEASE_WORKFLOW.contains(text),
+            "the release workflow lacks {text:?}"
+        );
+    }
+    let archive = |os: &str, arch: &str| format!("moai-adk_4.2650.0_{os}_{arch}.tar.gz");
+    let assets = vec![
+        "checksums.txt".to_string(),
+        archive("linux", "amd64"),
+        archive("darwin", "arm64"),
+    ];
+    // A v4 release under the plain `v` tag and as the latest release: the stable client finds it.
+    let mut found = Repo::recorded();
+    found.publish(release("v4.2650.0", false, assets.clone()), true);
+    assert_eq!(go_check(&found, STABLE, false), up("v4.2650.0"));
+    // The namespaced tag the v4 release carries today is not newer for that client.
+    let mut hidden = Repo::recorded();
+    hidden.publish(release("moai-adk-v4.2650.0", false, assets.clone()), true);
+    assert_ne!(
+        go_check(&hidden, STABLE, false),
+        up("moai-adk-v4.2650.0"),
+        "the namespaced tag is not found by the stable v3 client"
+    );
+    // Without `checksums.txt` the same release is refused before any comparison.
+    let mut bare = Repo::recorded();
+    bare.publish(release("v4.2650.0", false, assets[1..].to_vec()), true);
+    assert_eq!(
+        go_check(&bare, STABLE, false),
+        Go::Error("checksum_unavailable")
+    );
+}
+
+/// REQ-10 / AC-10: the workflow publishes nothing: no release call, no API call, no latest mark,
+/// and its only actions are the checkout and the two artifact actions that keep the v3 archives
+/// as workflow artifacts.
+#[test]
+fn the_release_workflow_publishes_nothing() {
+    let code: String = RELEASE_WORKFLOW
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for word in [
+        "gh release",
+        "gh api",
+        "make_latest",
+        "--latest",
+        "action-gh-release",
+        "git tag",
+        "git push",
+        "GITHUB_TOKEN",
+        "secrets.",
+    ] {
+        assert!(!code.contains(word), "the release workflow holds {word:?}");
+    }
+    for line in code
+        .lines()
+        .filter(|l| l.trim_start().starts_with("- uses:"))
+    {
+        let action = line.trim_start().trim_start_matches("- uses:").trim();
+        let allowed = [
+            "actions/checkout@",
+            "actions/upload-artifact@",
+            "actions/download-artifact@",
+        ];
+        assert!(
+            allowed.iter().any(|a| action.starts_with(a)),
+            "an action outside the checkout and the artifact pair: {action}"
+        );
+    }
+}
+
 // --- release workflow trigger --------------------------------------------------------
 
 /// A GitHub Actions branch/tag filter pattern as an anchored regex, per the cheat sheet:

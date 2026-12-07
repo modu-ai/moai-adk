@@ -96,7 +96,7 @@ fn check_job_names() -> Vec<String> {
 #[test]
 fn release_run_holds_the_plan_three_checks_one_build_matrix_and_one_aggregate() {
     let flow = workflow(RELEASE);
-    let mut want: BTreeSet<String> = names(&["plan", "build", "ci"]);
+    let mut want: BTreeSet<String> = names(&["plan", "build", "v3-checksums", "ci"]);
     want.extend(check_job_names());
     assert_eq!(keys(at(&flow, "jobs")), want, "the jobs of {RELEASE}");
 }
@@ -212,7 +212,11 @@ fn release_run_aggregate_is_named_ci_waits_for_every_job_and_is_never_skipped() 
     let ci = at(&flow, "jobs.ci");
     assert_eq!(text_at(ci, "name"), "ci");
     assert_eq!(text_at(ci, "if"), "${{ !cancelled() }}");
-    let mut want = vec!["plan".to_string(), "build".to_string()];
+    let mut want = vec![
+        "plan".to_string(),
+        "build".to_string(),
+        "v3-checksums".to_string(),
+    ];
     want.extend(check_job_names());
     assert_eq!(
         needs(ci),
@@ -311,12 +315,13 @@ mod aggregate_script {
     use tempfile::TempDir;
 
     /// The env variable each needed job's result arrives in, and the job name the script reports.
-    const RESULTS: [(&str, &str); 5] = [
+    const RESULTS: [(&str, &str); 6] = [
         ("PLAN", "plan"),
         ("CHECK_LINUX", "check-linux-x86_64"),
         ("CHECK_MACOS", "check-macos-arm64"),
         ("CHECK_WINDOWS", "check-windows-x86_64"),
         ("BUILD", "build"),
+        ("V3_CHECKSUMS", "v3-checksums"),
     ];
 
     fn script() -> String {
@@ -330,7 +335,7 @@ mod aggregate_script {
     }
 
     /// Runs the real aggregate script the way the runner does, with these results.
-    fn run(results: [&str; 5]) -> (bool, String) {
+    fn run(results: [&str; 6]) -> (bool, String) {
         let dir = TempDir::new().unwrap();
         let summary = dir.path().join("summary.md");
         fs::write(&summary, "").unwrap();
@@ -352,7 +357,7 @@ mod aggregate_script {
 
     #[test]
     fn aggregate_succeeds_when_every_job_succeeded() {
-        let (ok, stderr) = run(["success"; 5]);
+        let (ok, stderr) = run(["success"; 6]);
         assert!(ok, "{stderr}");
     }
 
@@ -360,7 +365,7 @@ mod aggregate_script {
     fn aggregate_fails_and_names_each_job_that_did_not_succeed() {
         for (at_index, (_, job)) in RESULTS.iter().enumerate() {
             for result in ["failure", "cancelled", "skipped"] {
-                let mut results = ["success"; 5];
+                let mut results = ["success"; 6];
                 results[at_index] = result;
                 let (ok, stderr) = run(results);
                 assert!(!ok, "{job} {result}: the aggregate passed");
@@ -374,7 +379,14 @@ mod aggregate_script {
 
     #[test]
     fn aggregate_names_every_failed_job_not_only_the_first() {
-        let (ok, stderr) = run(["failure", "success", "failure", "success", "cancelled"]);
+        let (ok, stderr) = run([
+            "failure",
+            "success",
+            "failure",
+            "success",
+            "cancelled",
+            "success",
+        ]);
         assert!(!ok);
         for job in ["plan", "check-macos-arm64", "build"] {
             assert!(

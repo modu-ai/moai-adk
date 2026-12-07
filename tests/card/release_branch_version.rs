@@ -30,6 +30,18 @@ static WORKFLOW: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflow
 /// every action to the same commit it pins.
 static CANDIDATE_TARGET: LazyLock<String> =
     LazyLock::new(|| repo_text(".github/workflows/candidate-target.yml"));
+/// The two artifact actions of the v3 archives and the commits their tags name (read with
+/// `gh api` on 2026-12-07: upload-artifact v7.0.2, download-artifact v8.0.2).
+const ARTIFACT_PINS: [(&str, &str); 2] = [
+    (
+        "actions/upload-artifact",
+        "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    ),
+    (
+        "actions/download-artifact",
+        "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    ),
+];
 const NUMBER_STEP: &str = "Number the release";
 const VERIFY_STEP: &str = "Binaries, tag and release note agree";
 
@@ -907,8 +919,8 @@ fn the_workflow_publishes_nothing() {
         }
     }
     assert_eq!(
-        blocks, 6,
-        "the workflow, the plan, the three checks and the build"
+        blocks, 7,
+        "the workflow, the plan, the three checks, the build and the v3 checksums"
     );
     assert_eq!(
         lines
@@ -970,8 +982,12 @@ fn the_workflow_publishes_nothing() {
             sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
             "{spec}"
         );
+        // The two artifact actions that keep the v3 archives (SPEC-20261207-upgrade-path-v3,
+        // user decision 2026-12-07) are the only actions this file pins on its own; each SHA is
+        // the commit its tag names, read with `gh api` on 2026-12-07.
+        let artifact_pin = ARTIFACT_PINS.contains(&(action, sha));
         assert!(
-            CANDIDATE_TARGET.contains(&format!("{action}@{sha}")),
+            artifact_pin || CANDIDATE_TARGET.contains(&format!("{action}@{sha}")),
             "candidate-target.yml does not pin {spec}"
         );
         uses += 1;
@@ -994,7 +1010,6 @@ fn the_jobs_keep_their_settings() {
         "secrets:",
         "GITHUB_TOKEN",
         "id-token",
-        "upload-artifact",
         "attest",
         "gh release",
         "gh api",
@@ -1002,6 +1017,27 @@ fn the_jobs_keep_their_settings() {
     ] {
         assert!(!code.contains(word), "the workflow holds {word:?}");
     }
+    // The v3 archives are kept as workflow artifacts (SPEC-20261207-upgrade-path-v3, user
+    // decision 2026-12-07): the artifact actions appear only as their two pinned `uses` lines,
+    // two uploads (one per build leg, one for the joined set) and one download.
+    for (action, sha) in ARTIFACT_PINS {
+        let wanted = format!("uses: {action}@{sha} ");
+        let found = code.matches(&wanted).count();
+        let want = if action.ends_with("upload-artifact") {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            found, want,
+            "{action} is used {found} times, expected {want}"
+        );
+    }
+    assert_eq!(
+        code.matches("upload-artifact").count(),
+        2,
+        "upload-artifact appears outside its two pinned uses lines"
+    );
     let (plan_job, rest) = code.split_once("\n  build:\n").expect("a build job");
     let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
     assert!(plan_job.contains("\n  plan:\n"), "a plan job");
@@ -1036,7 +1072,7 @@ fn the_jobs_keep_their_settings() {
     assert!(build_job.contains("ref: ${{ needs.plan.outputs.sha }}"));
     assert!(build_job.contains("SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}"));
     // Every job that runs a script runs it under bash.
-    assert_eq!(code.matches("shell: bash").count(), 3);
+    assert_eq!(code.matches("shell: bash").count(), 4);
     assert!(
         plan_job.contains("shell: bash")
             && build_job.contains("shell: bash")
