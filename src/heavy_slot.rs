@@ -1710,6 +1710,9 @@ mod sys {
         }
     }
 
+    /// The pause between the two holder lookups of one take-back.
+    const HOLDER_CONFIRM_GAP: Duration = Duration::from_millis(300);
+
     /// The take-back itself, at most once per [`RECLAIM_RETRY`] per slot: a slot of `held`
     /// (the caller's `0..max` that is held right now) whose record names a solidly dead
     /// holder (`alive_of` false) has its leftover run ended through [`reclaim_kill`]. The
@@ -1717,7 +1720,35 @@ mod sys {
     /// source answers nothing (`unavailable` is not "nobody") nothing is killed and the
     /// caller keeps waiting. Records without a usable pid or without a dead one are left
     /// alone; a slot whose holder is alive is never touched.
-    fn reclaim_held(folder: &Path, held: &[usize], last: &mut HashMap<usize, Instant>) {
+    fn reclaim_held(folder: &Path, held: &[usize], last: &mut HashMap<usize, Instant>, by: &str) {
+        reclaim_held_with(
+            folder,
+            held,
+            last,
+            by,
+            super::holders::find,
+            HOLDER_CONFIRM_GAP,
+        );
+    }
+
+    /// [`reclaim_held`] with the holder lookup and the pause between its two looks passed in.
+    /// Having the slot file open is no proof of belonging to the dead holder: another waiter
+    /// opens it for a moment at every look, and the slot may pass to a new holder between the
+    /// record read and the kill (a record of a holder that ended normally stays in the file until
+    /// the next holder writes its own). So only a process listed by two looks `gap` apart is
+    /// ended, and only when the record, read again after both looks, is still the one that
+    /// named the dead holder. One line says what was ended (`take_back_line`, in the slot
+    /// folder's `reclaim.log` and on stderr).
+    pub(super) fn reclaim_held_with<F>(
+        folder: &Path,
+        held: &[usize],
+        last: &mut HashMap<usize, Instant>,
+        by: &str,
+        mut find: F,
+        gap: Duration,
+    ) where
+        F: FnMut(&Path) -> Option<(Vec<super::holders::Holder>, &'static str)>,
+    {
         for &i in held {
             if last.get(&i).is_some_and(|t| t.elapsed() < RECLAIM_RETRY) {
                 continue;
@@ -1734,14 +1765,79 @@ mod sys {
             }
             // From here this slot has had its attempt, whatever it ends with.
             last.insert(i, Instant::now());
-            let Some((holders, _)) = super::holders::find(&path) else {
+            let Some((first, _)) = find(&path) else {
                 continue;
             };
-            let pids: Vec<i64> = holders.iter().map(|h| h.pid).collect();
-            let targets = reclaim_targets(&record, &pids);
-            if !targets.is_empty() {
-                reclaim_kill(&targets);
+            std::thread::sleep(gap);
+            let Some((second, _)) = find(&path) else {
+                continue;
+            };
+            // The slot changed hands (or its record was rewritten) during the looks.
+            if fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+                continue;
             }
+            let pids: Vec<i64> = first
+                .iter()
+                .map(|h| h.pid)
+                .filter(|p| second.iter().any(|h| h.pid == *p))
+                .collect();
+            let targets = reclaim_targets(&record, &pids);
+            if targets.is_empty() {
+                continue;
+            }
+            let line = take_back_line(i, by, &record, &targets);
+            eprintln!("heavy-slot: {line}");
+            append_reclaim_log(folder, &line);
+            reclaim_kill(&targets);
+        }
+    }
+
+    /// A name cut and with control characters replaced, so a log line stays one line.
+    fn one_line(s: &str) -> String {
+        s.chars()
+            .map(|c| if c.is_control() { '?' } else { c })
+            .take(64)
+            .collect()
+    }
+
+    /// What one take-back says: who (`by`, this process) ended what on which slot, and whose.
+    /// Names and pids only — never the dead holder's command, which can carry secrets.
+    fn take_back_line(slot: usize, by: &str, record: &Value, targets: &[Target]) -> String {
+        let holder = record.get("name").and_then(Value::as_str).unwrap_or("?");
+        let pid = record.get("pid").and_then(Value::as_i64).unwrap_or(0);
+        let pids: Vec<String> = targets
+            .iter()
+            .filter_map(|t| match *t {
+                Target::Pid(p) => Some(p.to_string()),
+                Target::Group(_) => None,
+            })
+            .collect();
+        let mut line = format!(
+            "slot-{slot} by={} by_pid={}: ended what the dead holder {} (recorded pid={pid}) left running; pids=[{}]",
+            one_line(by),
+            std::process::id(),
+            one_line(holder),
+            pids.join(",")
+        );
+        for t in targets {
+            if let Target::Group(pgid) = *t {
+                line.push_str(&format!(" group={pgid}"));
+            }
+        }
+        line
+    }
+
+    /// Appends `line`, with the time, to `<folder>/reclaim.log`: a plain file opened without
+    /// following a link. A log that cannot be written never stops the take-back.
+    fn append_reclaim_log(folder: &Path, line: &str) {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut o = OpenOptions::new();
+        o.append(true).create(true).mode(0o600);
+        o.custom_flags(libc::O_NOFOLLOW);
+        if let Ok(mut f) = o.open(folder.join("reclaim.log")) {
+            let _ = f.write_all(format!("unix={secs} {line}\n").as_bytes());
         }
     }
 
@@ -2485,7 +2581,7 @@ mod sys {
                             // Nothing of `0..max` is free: a solidly dead holder's slot is
                             // taken back for its dead owner (the module doc), then the loop
                             // keeps polling until the last descriptor is closed.
-                            Ok(None) => reclaim_held(folder, &held, &mut reclaimed),
+                            Ok(None) => reclaim_held(folder, &held, &mut reclaimed, name),
                             Err(e) => break Err(e),
                         }
                     }
@@ -3405,9 +3501,13 @@ mod alive_tests {
 /// acquire path goes through.
 #[cfg(all(test, unix))]
 mod reclaim_tests {
-    use super::sys::{reclaim_targets, Target};
+    use super::holders::Holder;
+    use super::sys::{reclaim_held_with, reclaim_targets, Target};
     use serde_json::json;
+    use std::collections::HashMap;
     use std::os::unix::process::CommandExt;
+    use std::path::Path;
+    use std::time::Duration;
 
     /// A pid that was alive a moment ago and has been reaped.
     fn dead_pid() -> i64 {
@@ -3513,6 +3613,235 @@ mod reclaim_tests {
         for record in [json!({}), json!({"name": "lane"}), json!({"pid": "7"})] {
             assert_eq!(reclaim_targets(&record, &[]), vec![]);
         }
+    }
+
+    // ---- C-838: the take-back ends only what provably belongs to the dead holder -------------
+
+    /// A child that is ended and reaped when the test lets go of it.
+    struct Reap(std::process::Child);
+    impl Reap {
+        fn pid(&self) -> i64 {
+            i64::from(self.0.id())
+        }
+        fn running(&mut self) -> bool {
+            self.0.try_wait().unwrap().is_none()
+        }
+        /// Whether the child ended within a few seconds.
+        fn ended(&mut self) -> bool {
+            for _ in 0..200 {
+                if !self.running() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            false
+        }
+    }
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn sleeper(own_group: bool) -> Reap {
+        let mut c = std::process::Command::new("sleep");
+        c.arg("60");
+        if own_group {
+            c.process_group(0);
+        }
+        Reap(c.spawn().unwrap())
+    }
+
+    fn holder_of(child: &Reap) -> Holder {
+        Holder {
+            pid: child.pid(),
+            comm: "sleep".into(),
+        }
+    }
+
+    /// `slot-0` of `folder` holds the record of a holder whose pid is dead; `extra` adds keys.
+    /// The command carries a secret that must never reach the log.
+    fn dead_record(folder: &Path, name: &str, extra: serde_json::Value) -> i64 {
+        let pid = dead_pid();
+        let mut record = json!({
+            "name": name,
+            "command": ["secret-tool", "--token=hunter2"],
+            "pid": pid,
+            "started_unix": 1,
+            "slot": 0,
+            "wait_secs": 0,
+            "kind": "acquired",
+        });
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            record[k] = v.clone();
+        }
+        std::fs::write(folder.join("slot-0"), format!("{record}\n")).unwrap();
+        pid
+    }
+
+    /// One take-back look at slot 0 by a caller named `next`, with `find` as the holder lookup.
+    fn look(folder: &Path, find: impl FnMut(&Path) -> Option<(Vec<Holder>, &'static str)>) {
+        let mut last = HashMap::new();
+        reclaim_held_with(
+            folder,
+            &[0],
+            &mut last,
+            "next",
+            find,
+            Duration::from_millis(20),
+        );
+    }
+
+    fn log_lines(folder: &Path) -> Vec<String> {
+        std::fs::read_to_string(folder.join("reclaim.log"))
+            .map(|s| s.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    /// The leftover of a dead holder, listed by both lookups, is ended; the log gets one line
+    /// that says who ended what on whose slot, and carries nothing of the command.
+    #[test]
+    fn a_leftover_seen_in_both_lookups_is_ended_and_logged_in_one_line() {
+        let d = tempfile::tempdir().unwrap();
+        let dead = dead_record(d.path(), "holder-lane", json!({}));
+        let mut leftover = sleeper(false);
+        let listed = vec![holder_of(&leftover)];
+        look(d.path(), |_| {
+            Some((
+                listed
+                    .iter()
+                    .map(|h| Holder {
+                        pid: h.pid,
+                        comm: h.comm.clone(),
+                    })
+                    .collect(),
+                "proc",
+            ))
+        });
+        assert!(leftover.ended(), "the leftover of the dead holder lives");
+        let lines = log_lines(d.path());
+        assert_eq!(lines.len(), 1, "one line per take-back: {lines:?}");
+        let line = &lines[0];
+        for want in [
+            "slot-0".to_string(),
+            "by=next".to_string(),
+            "holder-lane".to_string(),
+            format!("pid={dead}"),
+            format!("{}", leftover.pid()),
+        ] {
+            assert!(line.contains(&want), "{want} is missing: {line}");
+        }
+        assert!(
+            !line.contains("hunter2") && !line.contains("secret-tool"),
+            "the command reached the log: {line}"
+        );
+    }
+
+    /// A process that only had the slot file open at one of the two lookups (another waiter's
+    /// look at the slot, a status read) is not a leftover and is left alone.
+    #[test]
+    fn a_process_seen_in_one_lookup_only_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        dead_record(d.path(), "holder-lane", json!({}));
+        let mut leftover = sleeper(false);
+        let mut passer = sleeper(false);
+        let (l, p) = (leftover.pid(), passer.pid());
+        let mut calls = 0;
+        look(d.path(), |_| {
+            calls += 1;
+            let mut found = vec![Holder {
+                pid: l,
+                comm: "sleep".into(),
+            }];
+            if calls == 1 {
+                found.push(Holder {
+                    pid: p,
+                    comm: "sleep".into(),
+                });
+            }
+            Some((found, "proc"))
+        });
+        assert!(leftover.ended(), "the leftover seen twice lives");
+        assert!(passer.running(), "a process seen once was ended");
+        let lines = log_lines(d.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(!lines[0].contains(&format!("{p}")), "{}", lines[0]);
+    }
+
+    /// The slot changed hands while the holders were being looked up: the new holder wrote its
+    /// own, live record, so what the first look read is stale and nothing is ended.
+    #[test]
+    fn a_slot_that_changed_hands_during_the_lookup_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        dead_record(d.path(), "old-lane", json!({}));
+        let mut newcomer = sleeper(false);
+        let n = newcomer.pid();
+        let folder = d.path().to_path_buf();
+        look(d.path(), |_| {
+            let live = json!({"name": "new-lane", "pid": std::process::id(), "slot": 0});
+            std::fs::write(folder.join("slot-0"), format!("{live}\n")).unwrap();
+            Some((
+                vec![Holder {
+                    pid: n,
+                    comm: "sleep".into(),
+                }],
+                "proc",
+            ))
+        });
+        assert!(newcomer.running(), "the new holder was ended");
+        assert_eq!(log_lines(d.path()), Vec::<String>::new());
+    }
+
+    /// A holder that is alive is never touched, and the holders are not even looked up.
+    #[test]
+    fn a_live_recorded_holder_is_never_looked_up_or_ended() {
+        let d = tempfile::tempdir().unwrap();
+        let live = json!({"name": "wrapper", "pid": std::process::id(), "slot": 0});
+        std::fs::write(d.path().join("slot-0"), format!("{live}\n")).unwrap();
+        let mut run = sleeper(false);
+        let r = run.pid();
+        let mut calls = 0;
+        look(d.path(), |_| {
+            calls += 1;
+            Some((
+                vec![Holder {
+                    pid: r,
+                    comm: "sleep".into(),
+                }],
+                "proc",
+            ))
+        });
+        assert_eq!(calls, 0, "the holders of a live holder were looked up");
+        assert!(run.running(), "the run of a live holder was ended");
+        assert_eq!(log_lines(d.path()), Vec::<String>::new());
+    }
+
+    /// A holder lookup that cannot answer is not "nobody": nothing is ended, not even the
+    /// recorded group, and nothing is logged.
+    #[test]
+    fn an_unavailable_lookup_ends_nothing_and_logs_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut group = sleeper(true);
+        dead_record(d.path(), "old-lane", json!({"pgid": group.pid()}));
+        look(d.path(), |_| None);
+        assert!(group.running(), "the group was ended without a lookup");
+        assert_eq!(log_lines(d.path()), Vec::<String>::new());
+    }
+
+    /// The recorded group of a dead holder is ended even when no process has the file open, and
+    /// the log line names the group.
+    #[test]
+    fn the_recorded_group_is_ended_and_named_in_the_log() {
+        let d = tempfile::tempdir().unwrap();
+        let mut group = sleeper(true);
+        let pgid = group.pid();
+        dead_record(d.path(), "old-lane", json!({"pgid": pgid}));
+        look(d.path(), |_| Some((Vec::new(), "proc")));
+        assert!(group.ended(), "the recorded group lives");
+        let lines = log_lines(d.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains(&format!("group={pgid}")), "{}", lines[0]);
     }
 }
 
