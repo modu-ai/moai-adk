@@ -39,10 +39,17 @@ fn binary_asset_name() -> String {
     )
 }
 
-/// The bytes of a fake release binary (a runnable shell script; the check never runs the
-/// installed binary, so its content only has to be exact bytes to compare).
+/// The bytes of a fake release binary (a runnable shell script). The check runs the written
+/// binary once as `package-ensure` before it switches the link (SPEC-20261207-upgrade-path-v3
+/// REQ-6): this fake answers that call the way a good build does, by laying out the package
+/// folders beside itself, and prints its version for any other call.
 fn release_bytes(version: &str) -> Vec<u8> {
-    format!("#!/bin/sh\necho {version}\n").into_bytes()
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = package-ensure ]; then\n  d=\"$(dirname \"$0\")/..\"\n  \
+         mkdir -p \"$d/skills/moai\" \"$d/agents\" || exit 1\n  \
+         echo ok > \"$d/skills/moai/SKILL.md\"\n  exit 0\nfi\necho {version}\n"
+    )
+    .into_bytes()
 }
 
 /// The checksum file one `sha256sum` line makes for `bytes`.
@@ -147,6 +154,10 @@ impl Server {
                         std::thread::sleep(Duration::from_millis(10));
                         continue;
                     };
+                    // A socket accepted from a non-blocking listener is non-blocking on macOS:
+                    // a body larger than the socket buffer (the real binary of AC-6) would be
+                    // cut short by `WouldBlock`, so the stream blocks like a plain one.
+                    stream.set_nonblocking(false).unwrap();
                     stream
                         .set_read_timeout(Some(Duration::from_secs(5)))
                         .unwrap();
@@ -845,4 +856,67 @@ fn a_plain_http_asset_on_another_host_is_skipped() {
         vec!["/releases".to_string()],
         "the check asked for an asset over plain http on another host"
     );
+}
+
+/// AC-6 (REQ-6): a newer release installs bin and package before the link switches, and the
+/// next `moai update` from the installed binary goes through. The server hands out this very
+/// build, so the written binary really is a moai that carries its package.
+#[test]
+fn a_newer_release_installs_its_whole_version_before_the_link_switches() {
+    let home = TempHome::new();
+    layout(&home, "4.2649.0");
+    let bytes = std::fs::read(common::MOAI_BIN).unwrap();
+    let server = Server::serve(vec![FeedRelease::binary("4.2650.0", bytes)]);
+    let out = run_check(&home, &server.base);
+    assert_quiet_success(&out);
+    let state = home.state_dir();
+    let folder = state.join("versions").join("4.2650.0");
+    let link = state.join("path").join(launcher());
+    assert_eq!(
+        std::fs::read_link(&link).unwrap().to_str().unwrap(),
+        format!("../versions/4.2650.0/bin/{}", launcher()),
+        "the link names the new version; the server saw {:?}, versions hold {:?}",
+        server.seen(),
+        TempHome::names_in(&state.join("versions"))
+    );
+    assert!(
+        folder.join("skills/moai/SKILL.md").is_file(),
+        "the skills sit beside the binary"
+    );
+    assert!(
+        folder.join("agents").is_dir(),
+        "the agents sit beside the binary"
+    );
+    // The next update, run from the installed binary, passes (a preview, nothing confirmed).
+    let installed = folder.join("bin").join(launcher());
+    let next = home
+        .command_for(&installed, &["update"])
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        next.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&next.stdout),
+        String::from_utf8_lossy(&next.stderr)
+    );
+}
+
+/// AC-7 (REQ-7): a written binary whose package check exits 1 leaves the link, the other
+/// version folders and the pending marker as they were, and the folder this run created is
+/// gone.
+#[test]
+fn a_failed_package_check_leaves_the_previous_link() {
+    let home = TempHome::new();
+    let (_, target) = layout(&home, "4.2649.0");
+    let server = Server::serve(vec![FeedRelease::binary(
+        "4.2650.0",
+        b"#!/bin/sh\nexit 1\n".to_vec(),
+    )]);
+    let out = run_check(&home, &server.base);
+    assert_quiet_success(&out);
+    assert_untouched(&home, "4.2649.0", &target);
 }
