@@ -27,6 +27,11 @@
 //!   (`<64 hex>  <asset name>`). The built-in client speaks plain HTTP only, so a release
 //!   flow that publishes over HTTPS is quietly waited for until a TLS client or a plain
 //!   HTTP mirror exists; every failure stays quiet and retries in the next window (REQ-2).
+//! - Input guard (SPEC-20261207-auto-update-version-guard): a release is used only when its tag
+//!   version is `<head>.<yearweek>.<build>` with an optional `-dev` ([`version_allowed`]) and
+//!   its asset URLs, like the base URL, are `https` or an `http` URL whose host is a loopback
+//!   name ([`url_allowed`], the seam the tests use); any other release is skipped before a
+//!   request. Signature verification is not part of it.
 //! - Channel (D-5): the installed binary's version decides — a version that carries a
 //!   pre-release suffix (any `-suffix` other than `dev`) follows the rc channel (newest
 //!   release whose `prerelease` is true), every other version the release channel (newest
@@ -359,6 +364,11 @@ fn newest_of_channel(
         let Some(version) = tag.strip_prefix("moai-adk-v") else {
             continue;
         };
+        // The version names an install folder and a link target: only the HeadVer shape goes
+        // on, the first candidate included (SPEC-20261207-auto-update-version-guard REQ-1..3).
+        if !version_allowed(version) {
+            continue;
+        }
         let prerelease = release
             .get("prerelease")
             .and_then(|p| p.as_bool())
@@ -385,6 +395,15 @@ fn newest_of_channel(
                 checksum_url = Some(url.to_string());
             }
         }
+        // A plain `http` URL on a host that is not a loopback name skips the release before any
+        // request (REQ-4, REQ-5); a checksum URL that is refused leaves the release without a
+        // checksum, which the install already refuses.
+        if !binary_url.as_deref().is_some_and(url_allowed) {
+            continue;
+        }
+        if !checksum_url.as_deref().is_none_or(url_allowed) {
+            continue;
+        }
         let Some(binary_url) = binary_url else {
             continue;
         };
@@ -397,6 +416,66 @@ fn newest_of_channel(
         }
     }
     best
+}
+
+/// Whether a release tag's version may name an install folder and a link target
+/// (SPEC-20261207-auto-update-version-guard REQ-1): `<head>.<yearweek>.<build>` with an
+/// optional `-dev`, digits only: head 1-4 digits, yearweek 4 digits whose week is 1-53, build
+/// 1-9 digits. Anything else — a path character, a space, another suffix, the earlier
+/// `YYYY.M.P[-rc.N]` scheme — is refused, so a tag never reaches a path or a link target.
+fn version_allowed(version: &str) -> bool {
+    let core = version.strip_suffix("-dev").unwrap_or(version);
+    let mut parts = core.split('.');
+    let (Some(head), Some(yearweek), Some(build), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let digits = |s: &str, min: usize, max: usize| {
+        (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    digits(head, 1, 4)
+        && digits(yearweek, 4, 4)
+        && digits(build, 1, 9)
+        && matches!(yearweek[2..].parse::<u32>(), Ok(1..=53))
+}
+
+/// Whether a metadata, binary or checksum URL may be fetched (REQ-4 to REQ-6): `https`, or
+/// `http` whose host is a loopback name (the seam the tests use). The authority is cut where
+/// [`parse_url`] cuts it, at the first `/`, and a character that could make the two readings
+/// differ (`@`, `#`, `?`, `\`, white space) refuses the URL.
+fn url_allowed(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority
+        .chars()
+        .any(|c| matches!(c, '@' | '#' | '?' | '\\') || c.is_whitespace())
+    {
+        return false;
+    }
+    // `host` and the rest (`:<port>` or nothing): a bracketed host ends at `]`, any other at
+    // the first `:`.
+    let (host, port) = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(i) => authority.split_at(i + 1),
+            None => return false,
+        }
+    } else {
+        match authority.find(':') {
+            Some(i) => authority.split_at(i),
+            None => (authority, ""),
+        }
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok && (host == "[::1]" || host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost"))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -659,6 +738,10 @@ fn parse_url(url: &str) -> Option<Url> {
 /// body that fits is a failure.
 fn fetch_bytes(url: &str, cap: usize) -> Result<Vec<u8>, ()> {
     use std::io::{Read as _, Write as _};
+    // The one choke point of every request, the base URL included (REQ-6).
+    if !url_allowed(url) {
+        return Err(());
+    }
     let url = parse_url(url).ok_or(())?;
     let addr = (url.host.as_str(), url.port)
         .to_socket_addrs()
@@ -825,6 +908,100 @@ fn read_line(pending: &mut Vec<u8>, mut stream: &TcpStream) -> Result<String, ()
         pending.extend_from_slice(&chunk[..n]);
         if pending.len() > HEAD_CAP {
             return Err(());
+        }
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::{url_allowed, version_allowed};
+
+    /// SPEC-20261207-auto-update-version-guard REQ-1: a version names an install folder only
+    /// as `<head>.<yearweek>.<build>` with an optional `-dev`.
+    #[test]
+    fn a_headver_version_is_allowed() {
+        for v in [
+            "4.2650.0",
+            "4.2650.12-dev",
+            "0.2601.1",
+            "9999.2653.999999999",
+        ] {
+            assert!(version_allowed(v), "{v:?} is a HeadVer version");
+        }
+    }
+
+    /// REQ-2: every other shape is refused: path characters, spaces, other suffixes, the
+    /// earlier `YYYY.M.P[-rc.N]` scheme, a wrong week, missing or extra parts.
+    #[test]
+    fn every_other_version_shape_is_refused() {
+        for v in [
+            "",
+            "4.2650",
+            "4.2650.0.1",
+            "4.265.0",
+            "4.26500.0",
+            "4.2600.0",
+            "4.2654.0",
+            "4.2650.0-rc.1",
+            "4.2650.0-DEV",
+            "4.2650.0-dev-x",
+            "4.2650.0/..",
+            "../4.2650.0",
+            "4.2650.1/../../x",
+            "4.2650.0 ",
+            " 4.2650.0",
+            "4.2650.-1",
+            "4.2650.",
+            "a.2650.0",
+            "4.2650.1234567890",
+            "12345.2650.0",
+            "2026.11.0-rc.1",
+            "..",
+        ] {
+            assert!(!version_allowed(v), "{v:?} must be refused");
+        }
+    }
+
+    /// REQ-4: `https` and a loopback `http` are fetched.
+    #[test]
+    fn an_https_or_loopback_http_url_is_allowed() {
+        for u in [
+            "https://api.github.com/repos/o/r/releases",
+            "https://example.com/x",
+            "http://127.0.0.1:8080/releases",
+            "http://127.0.0.1/x",
+            "http://localhost/x",
+            "http://LOCALHOST:9/x",
+            "http://[::1]:9/x",
+        ] {
+            assert!(url_allowed(u), "{u:?} is allowed");
+        }
+    }
+
+    /// REQ-5 and REQ-6: any other scheme or host is refused, a userinfo that fakes a loopback
+    /// host included.
+    #[test]
+    fn every_other_url_is_refused() {
+        for u in [
+            "",
+            "http://example.com/x",
+            "http://127.0.0.1.evil.example/x",
+            "http://127.0.0.1@evil.example/x",
+            "http://evil.example#@127.0.0.1/x",
+            "http://127.0.0.1#.evil.example/x",
+            "http://127.0.0.1?.evil.example/x",
+            "http://127.0.0.1:80:90/x",
+            "http://127.0.0.1:port/x",
+            "http://127.0.0.1 .evil.example/x",
+            "http://[::1]x/x",
+            "http://0.0.0.0:80/x",
+            "http://localhost.evil.example/x",
+            "ftp://127.0.0.1/x",
+            "file:///etc/passwd",
+            "//127.0.0.1/x",
+            "127.0.0.1/x",
+        ] {
+            assert!(!url_allowed(u), "{u:?} must be refused");
         }
     }
 }
