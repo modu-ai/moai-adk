@@ -897,7 +897,8 @@ fn remove_old_block(j: &mut Journal, dir: &Path, id: &str, plan: &OldBlockPlan) 
 }
 
 /// Writes one folder's files, the routing file, the flow file, then the removal of the earlier
-/// block; the paths written.
+/// block; the paths written. `replace` holds the confirmed conflict replacement tokens.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_folder(
     home: &Path,
     receipt_dir: &Path,

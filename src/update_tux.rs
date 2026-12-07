@@ -1101,7 +1101,7 @@ fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) ->
 /// replace REQ-7): the host when its `conflict_replace` offer names a file for which `named`
 /// answers true, else an empty value, so a conflict the offer leaves out keeps its `diff`
 /// guidance (a flat agent file, a rules file that is a link).
-fn offer_host<'a>(host: &'a Value, named: impl Fn(&str) -> bool) -> &'a Value {
+fn offer_host(host: &Value, named: impl Fn(&str) -> bool) -> &Value {
     static NO_OFFER: Value = Value::Null;
     let offered = host["conflict_replace"]["files"]
         .as_array()
