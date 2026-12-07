@@ -119,7 +119,7 @@ enum Session {
     Primary,
     /// A folder that is no repository and no project.
     Plain,
-    /// A linked worktree of a repository that has no `.moai/project.yaml`.
+    /// A linked worktree of a repository that has no project file.
     NoProjectLane,
 }
 
@@ -135,14 +135,7 @@ struct World {
 
 impl World {
     fn new() -> World {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("hook-kill-by-name-tests");
-        fs::create_dir_all(&base).unwrap();
-        let tmp = tempfile::Builder::new()
-            .prefix("hkn-")
-            .tempdir_in(&base)
-            .unwrap();
+        let tmp = tempfile::Builder::new().prefix("hkn-").tempdir().unwrap();
         let root = fs::canonicalize(tmp.path()).unwrap();
         let home = root.join("home");
         let primary = root.join("primary");
