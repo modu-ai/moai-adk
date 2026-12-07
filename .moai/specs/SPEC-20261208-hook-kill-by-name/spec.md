@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-hook-kill-by-name
 title: "The Bash boundary hook refuses ending processes by name or pattern in a lane session"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-08
 branch: card/hook-kill-by-name-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 결정 로그 75(2026-12-08 04:00 KST): 사용자가 리더 채팅의 선택 질문에서 리비전 2에 '승인 (Recommended)'을 골랐어요(REQ-5와 AC-5를 거절해도 HOME과 프로젝트에 아무것도 쓰지 않는 것으로 바꿈, D-1과 D-2는 결정 로그 74 그대로, 리비전 1의 digest를 대체해요). 승인 digest는 리더가 head e79893b85add3b3bd06d3869dc19b22ad7a5721d의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 head에서 같은 값을 노트와 결정 로그 줄에 맞춰 다시 읽어 옮겨 적었어요.", digest: "sha256:c1b1d3b398b4fed02a6ab9f205fa530446ff8a80996c335c9dffaaaaf9b7fbeb"}
 ---
 
 # The Bash boundary hook refuses ending processes by name or pattern in a lane session
@@ -93,7 +94,7 @@ branch: card/hook-kill-by-name-20261208
 
 - Q1: 이 규칙을 어느 세션에 적용할까요(D-1)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '레인만 (Recommended)'. 자기 워크트리에서 일하는 세션만이고 주 체크아웃의 리더는 제외예요.
 - Q2: `xargs kill`을 무엇이 먹이든 거절할까요(D-2)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '모두 거절 (Recommended)'. 입력과 상관없이 거절하고 `kill "$(cat <pidfile>)"`를 안내해요.
-- Q3: 리비전 2(REQ-5와 AC-5를 기록 한 줄에서 아무것도 쓰지 않는다로 바꾼 것)를 승인하나요? → A: 아직 묻지 않았어요. 사용자 선택 뒤에 기록해요(리비전 1의 승인은 이 변경에 이어지지 않아요).
+- Q3: 리비전 2(REQ-5와 AC-5를 기록 한 줄에서 아무것도 쓰지 않는다로 바꾼 것)를 승인하나요? → A: (사용자 선택, 2026-12-08 04:00 KST, 결정 로그 75) 승인('승인 (Recommended)'). 리비전 1의 승인을 대체해요.
 
 ## Decisions
 
