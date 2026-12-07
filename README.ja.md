@@ -64,6 +64,10 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 v4 のリリースはまだないため（2026-12-07 時点の `gh release list` には Go 3.x のリリースしかありませんでした）、最初のリリースが公開されるまで、これらのアドレスは Go 版のスクリプトを配信します。スクリプトの動作とオプションは [install/README.md](install/README.md) にあります。
 
+### このマシンにすでに v3 があるとき
+
+PATH の最初の `moai` が v3 なら、インストーラーは「はい」でやることをすべて見せて 1 回尋ねます。「はい」と答えると、そのファイルから動いている v3 プロセスを終了し(SIGTERM のみで SIGKILL は使いません)、Go 世代の `~/.moai` をバックアップに移し、スキルとエージェントをインストールしてから、v3 のファイルをそのフォルダの中で `moai.v3-backup-<UTC>` に名前変更します。削除するものはなく、名前変更を元に戻す 1 行のコマンドを表示します。「いいえ」、ターミナルなし、書き込めないフォルダのときは、何も変えず正確なコマンドだけを表示します。手順と、もう 1 つの道筋(v3 の `moai update`)は [v3.x から v4.x へのマイグレーション](docs-site/src/content/docs/ja/start/migrate-from-go.md)にあります。
+
 ### ソースから
 
 今 v4 を動かすには、ソースからビルドします。手順は [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source) にあります。

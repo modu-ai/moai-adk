@@ -3,7 +3,7 @@ title: GitHub
 description: moai 명령어가 GitHub에서 하는 일. 템플릿, CI 워크플로 파일, 라벨, 릴리스 풀 리퀘스트와 그 audit 상태, Issue 클레임. GitHub는 릴리스와 CI, 릴리스 게이트를 싣고, 작업 레저는 로컬에 있습니다.
 sidebar:
   order: 1
-source_blob: "03590e014c61fdee81e01f30a9a9a6356a182ee0"
+source_blob: "4c6c9cfb48344622a740cfd041e8e79217d54526"
 ---
 
 MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이트를 싣는 것입니다. GitHub는 작업 레저가 아닙니다. 작업 레저는 프로젝트의 로컬 카드 레저입니다([카드](/ko/workflow/cards/) 참고). 카드의 본문, 기준, 노트, 예약이 그 카드의 상태이고, 레인은 `moai card take`로 카드를 가져갑니다.

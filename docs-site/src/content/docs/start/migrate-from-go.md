@@ -7,6 +7,21 @@ sidebar:
 
 MoAI has two generations. The **Go generation** (v3.x, written in Go; its latest published release is `v3.1.2`) and the **Rust generation** (v4.x, written in Rust, built from source until the first v4 release; see [Install](/start/install/)) both install a command named `moai`. `moai --version` tells them apart: the v4.x generation's version line ends with `(rust)`. The generations do not update each other, so a machine moving from one to the other moves its state with the mover commands on this page.
 
+## Installing v4 on a machine that has v3
+
+If the `moai` command on your PATH is still v3, a fresh v4 install keeps v3 from shadowing it. The installer script (`install.sh`; `install.ps1` on Windows) installs v4 and links it, then checks which `moai` the shell finds first. When that is v3, it asks **one** question and shows everything it would do with that yes: the v3 file (and the real file behind it when it is a link), the pid of every v3 process still running from that file, and the backup folder for the Go-generation `~/.moai`. On a yes (a terminal answer of `y` or `yes`, or the `--yes` option) it works in this order:
+
+1. **Stops v3.** It sends each v3 process one termination signal (SIGTERM), waits up to 10 seconds and never sends SIGKILL. A process that is still alive after that is only named. Other `moai` programs (v4, a v3 in another folder, an unrelated tool of the same name) and the installer itself are never touched.
+2. **Backs up `~/.moai`.** The Go-generation state of your home moves to a backup folder through the same step that `moai update --confirm-home <token>` uses. Nothing is deleted.
+3. **Installs the skill and the agents**, the same step `moai update` does.
+4. **Renames the v3 file** inside its own folder to `moai.v3-backup-<UTC>` (on Windows `moai.v3-backup-<UTC>.exe`). A link is renamed and the file it points to stays where it is. The installer prints the one-line command that undoes the rename.
+
+On a no, with no terminal to ask at and no `--yes`, or when the folder of the v3 file is not writable, nothing changes and the installer prints the exact commands so you can run them yourself. It never uses `sudo` and never overwrites an existing backup name. Windows has no equivalent of SIGTERM, so `install.ps1` prints the pid and the `Stop-Process` command instead of stopping the process, and still renames the file after your yes; the Windows script has not been run on Windows yet (`not_verified`).
+
+When it is done the installer says whether the v4 `moai` is now the first on PATH and, if not, prints the exact line that puts it there. Project folders are not touched, because the installer does not know them: run `moai update` in each project to move its v3 `.moai/` (the plan comes first and writes nothing).
+
+If you update from inside v3 instead, a v3 `moai update` that fetches v4 leaves the v4 binary and its package under `~/.moai/versions/<version>/`; v4 sets itself up there and the path you started from becomes a link to it. The backup that v3 made (`moai.backup.<unix>`) is kept, and the output names it with the command that restores v3. When that cannot be done (the path is a link, you cannot write there, or the disk fails), nothing changes and the output shows the install command `curl -fsSL https://adk.mo.ai.kr/install.sh | sh`.
+
 ## The state folder rule
 
 A plain Rust-generation command keeps project state in the project's `.moai/` folder and user state in the `.moai/` folder of your home (`~/.moai/`). Before it changes anything in a `.moai/`, it reads the **markers** (small files inside the folder that record which generation owns it) and writes only when they say Rust. A plain command that would write into a folder holding Go-generation files, one a stopped move left half-done, or one that cannot be used, refuses and writes nothing, so running Rust-generation commands on a machine that still has Go state changes nothing. A **mover** (one of the migration commands below, which deliberately convert Go-generation state) does write across that line, and only after its checks pass.

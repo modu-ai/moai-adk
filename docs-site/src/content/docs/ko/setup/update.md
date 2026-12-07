@@ -3,7 +3,7 @@ title: 업데이트와 복구
 description: 설치된 패키지에서 MoAI를 갱신하고, 쓰기를 호스트별로 적용하고, 갱신이 호스트를 pending으로 남겨 두었을 때 복구합니다.
 sidebar:
   order: 4
-source_blob: "e3d573b716c785671cb9ed2e799254c69eea54aa"
+source_blob: "5f4e63ace1f3f2254a85e8e34551f813db275d43"
 ---
 
 `moai update`는 설치된 패키지에서 MoAI를 갱신합니다. 무엇을 쓸지 미리 보여 주고, 한 번 묻고, 예라고 답했을 때만 씁니다. 갱신이 **호스트**(이 머신의 Claude Code 설치)를 반쯤 하다 만 상태(시작은 했지만 끝나지 않은 상태)로 남기면, 복구 명령어가 그것을 보여 주고 되돌립니다. 이 페이지는 갱신 명령어, 그 아래의 저수준 plan/apply 쌍, 복구, 그리고 apply 한 번이 게시한 파일을 고치는 방법을 설명합니다.
@@ -19,12 +19,22 @@ flowchart TD
 
 `moai update`는 이 바이너리와 함께 온 패키지에서 호스트에 필요한 사본을 설치합니다. `moai` 스킬(Claude Code가 워크플로를 실행하려고 불러오는 지침 패키지)과 기본 에이전트, 그리고 호스트 설정 파일 안의 MoAI 관리 절입니다. 무엇을 확인했는지, 무엇이 바뀌는지, 다음에 무엇을 할지 보여 준 다음 한 번 묻고, 예라고 답해야만 씁니다. 물어볼 수 없는 실행은 미리보기의 다이제스트를 대신 넘깁니다. `moai update --confirm <plan-digest>`입니다. 터미널에서는 읽기 쉬운 요약이 나오고, 파이프에는 JSON 봉투가 나가며, `--json`은 터미널에서도 봉투를 요청합니다. 모두 이미 설치되어 최신이면 그렇게 알려 줍니다.
 
-갱신은 Go 시절의 정리 작업도 각자의 확인 옵션 뒤에 두고 함께 실어 나릅니다. Go 잔여물 보관(`--confirm-cleanup`), Go `~/.moai` 항목 은퇴(`--confirm-home`), 정리 단계(`--confirm-tidy`), `moai` 이름 스크립트를 이 빌드로 바꾸기(`--confirm-switch`), Go 세대 git 훅 교체(`--confirm-git-hooks`)입니다. `--confirm` 없이는 각각 미리보기로 남습니다. 이들은 [v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/)에 속합니다.
+갱신은 Go 시절의 정리 작업도 각자의 확인 옵션 뒤에 두고 함께 실어 나릅니다. Go 잔여물 보관(`--confirm-cleanup`), Go `~/.moai` 항목 은퇴(`--confirm-home`), 정리 단계(`--confirm-tidy`), `moai` 이름 스크립트를 이 빌드로 바꾸기(`--confirm-switch`), Go 세대 git 훅 교체(`--confirm-git-hooks`)입니다. 충돌한 파일에는 따로 `--confirm-conflict-replace` 옵션이 있습니다(아래 참고). `--confirm` 없이는 각각 미리보기로 남습니다. 이들은 [v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/)에 속합니다.
 
 기억해 둘 경계가 둘 있습니다.
 
 - `moai update`는 호스트 사본을 갱신하며, 프로젝트가 적용한 파일은 갱신하지 않습니다. 프로젝트가 적용한 파일이 설치된 빌드보다 오래되었을 때의 의미는 다음 절에 있습니다.
 - `moai update`는 훅이 없는 곳에 훅을 설치하지 않습니다. 이미 MoAI 훅 집합을 설치한 프로젝트는 갱신이 그 집합을 다시 쓰고, 훅을 원하는 프로젝트는 먼저 `hooks-plan`과 `hooks-apply`를 실행합니다([호스트 설정](/ko/setup/host-settings/) 참고).
+
+## 파일이 충돌할 때
+
+미리보기는 파일의 바이트가 MoAI가 쓸 내용과 다른데 MoAI가 그 파일을 썼다는 기록도 없으면 그 파일을 `conflict`로 표시합니다. 직접 고친 파일이거나, 이전 설치가 기록을 남기지 않은 경우입니다. 갱신은 충돌한 파일을 스스로 덮어쓰지 않습니다. 스킬, 에이전트, 규칙 파일(`~/.claude/rules/moai.md`, `~/.claude/rules/moai-flow.md`)에는 대신 교체 제안이 미리보기에 나옵니다. 제안은 파일 목록, 백업 폴더, **확인 토큰**(계층, 호스트, 각 파일의 정확한 바이트에 묶인 짧은 코드)을 보여 줍니다. 확인하는 실행에 그 토큰을 더하세요.
+
+```sh
+moai update --confirm <plan-digest> --confirm-conflict-replace <token>
+```
+
+토큰을 주면 갱신은 그 계층에서 충돌한 파일을 모두 먼저 `~/.moai/backups/`에 복사하고(스킬은 `<UTC>-<host>-conflict`, 에이전트는 `<UTC>-claude-agents-conflict`, 규칙은 `<UTC>-claude-routing-conflict`), 복사본을 다시 읽어 확인한 다음에야 패키지 바이트를 씁니다. 복사가 실패하거나 미리보기 뒤에 파일이 바뀌었으면 그 계층의 충돌 파일은 하나도 쓰지 않습니다. 토큰이 없으면 모든 파일이 그대로 남고, 계획에 없는 토큰은 아무것도 쓰기 전에 갱신을 멈춥니다. 토큰 하나는 계층 하나를 덮으므로 에이전트와 규칙은 각자의 토큰으로 교체하세요. 링크, 계층 폴더 밖의 파일, 예전의 평평한 에이전트 파일(터미널이 하나씩 묻습니다), 백업을 만들 수 없는 홈 상태 폴더에는 교체 제안이 없으며, 미리보기가 남은 일을 알려 줍니다.
 
 ## plan/apply 쌍
 

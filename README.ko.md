@@ -64,6 +64,10 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 v4 릴리스는 아직 없습니다(2026-12-07에 `gh release list`가 보여 준 것은 Go 3.x 릴리스뿐입니다). 그래서 첫 릴리스가 게시되기 전까지 이 주소들은 Go 판 스크립트를 내려 줍니다. 스크립트가 하는 일과 옵션은 [install/README.md](install/README.md)에 있습니다.
 
+### 이 머신에 이미 v3가 있을 때
+
+PATH의 첫 `moai`가 v3이면 설치 스크립트가 예 한 번으로 하게 될 일을 모두 보여 주며 한 번 묻습니다. 예라고 답하면 그 파일로 돌고 있는 v3 프로세스를 종료하고(SIGTERM만 쓰며 SIGKILL은 쓰지 않습니다), Go 세대 `~/.moai`를 백업으로 옮기고, 스킬과 에이전트를 설치한 뒤, v3 파일을 그 폴더 안에서 `moai.v3-backup-<UTC>`로 바꿉니다. 지우는 것은 없고 이름 바꾸기를 되돌리는 한 줄 명령을 출력합니다. 아니요, 터미널 없음, 쓸 수 없는 폴더에서는 아무것도 바꾸지 않고 정확한 명령만 출력합니다. 단계와 다른 경로(v3 `moai update`)는 [v3.x에서 v4.x로 마이그레이션](docs-site/src/content/docs/ko/start/migrate-from-go.md)에 있습니다.
+
 ### 소스에서 설치
 
 지금 v4를 쓰려면 소스에서 빌드해야 합니다. 절차는 [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)에 있습니다.
