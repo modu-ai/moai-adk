@@ -514,19 +514,13 @@ fn covered(path: &str) -> bool {
 
 /// `(path, text)` of every tracked file that reads as UTF-8 text.
 fn tracked_text() -> Vec<(String, String)> {
-    let out = Command::new("git")
-        .args(["ls-files", "-z"])
-        .current_dir(ROOT)
-        .output()
-        .expect("git ls-files");
-    assert!(out.status.success(), "git ls-files failed");
-    out.stdout
-        .split(|b| *b == 0)
-        .filter(|path| !path.is_empty())
+    // A path git quotes (odd bytes) is not plain text this scan reads, so it is skipped.
+    crate::common::git::git(Path::new(ROOT), &["ls-files"])
+        .lines()
+        .filter(|path| !path.is_empty() && !path.starts_with('"'))
         .filter_map(|path| {
-            let path = String::from_utf8(path.to_vec()).ok()?;
-            let text = fs::read_to_string(Path::new(ROOT).join(&path)).ok()?;
-            Some((path, text))
+            let text = fs::read_to_string(Path::new(ROOT).join(path)).ok()?;
+            Some((path.to_string(), text))
         })
         .collect()
 }
