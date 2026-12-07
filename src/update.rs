@@ -4816,6 +4816,7 @@ mod user_layer_tests {
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         };
         assert_eq!(
             routing_summary_file(&row(Some(section("linked")))),
@@ -4871,6 +4872,7 @@ mod user_layer_tests {
                 old_block: None,
                 legacy_flow: None,
                 backup_blocked: Vec::new(),
+                conflict_replace: None,
             }
         };
         let default_file = "/home/u/.claude/rules/moai.md";
@@ -5134,6 +5136,7 @@ mod routing_recheck_tests {
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         }
     }
 
@@ -5235,12 +5238,12 @@ mod routing_recheck_tests {
             "conflict"
         );
         fs::remove_file(rules.join("moai.md")).unwrap();
-        let out = routing_part(&home, &pkg, &["claude"], &previewed, PERMISSION).unwrap();
+        let out = routing_part(&home, &pkg, &["claude"], &previewed, PERMISSION, &[]).unwrap();
         assert_eq!(out["state"], json!("refused"), "{out}");
         assert_eq!(fs::read_dir(&rules).unwrap().count(), 0, "{out}");
         // Control: the plan the preview saw is applied, so the refusal above is the re-check's.
         let fresh = crate::home_routing::plan_for(&home, &pkg, &["claude"]).unwrap();
-        let out = routing_part(&home, &pkg, &["claude"], &fresh, PERMISSION).unwrap();
+        let out = routing_part(&home, &pkg, &["claude"], &fresh, PERMISSION, &[]).unwrap();
         assert_eq!(out["state"], json!("applied"), "{out}");
         assert!(rules.join("moai.md").is_file());
     }
