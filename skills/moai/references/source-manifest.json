@@ -182,7 +182,7 @@
       }
     },
     "references/internal/check-rules.md": {
-      "sha256": "477473dd3582d6c35519bcdd0a7026d7d3afbe0691143965eeb10d4619e2bba8",
+      "sha256": "bddaaf107a615d76a2203e231463c050d93c363382319bb19de37dedb775fca1",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-check-rules",
@@ -593,7 +593,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
       },
-      "sha256": "4fab28ffaf03a540358956ac9049642384c867a2947c7cf8b6d8cc297609dfb0"
+      "sha256": "456ab4c45c83f17d129c48f4f49f2f350bc2b8e66f0607eb6ad6b58d9c1fb3bf"
     },
     "workflows/audit.md": {
       "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
@@ -620,7 +620,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "bd6a8d39e8ac62b61f23dc836f9de7873ad254e41f5519c52d7e67f193007440"
+      "sha256": "560553dd8f08d79a0c684ca8eb6d9d939f0c3bbd6e289adc21e34012909420ec"
     },
     "workflows/plan.md": {
       "sha256": "29af809527cc2af9bf6516c9686a8acf14afb66e6c1dc933216e7b0a27becf86",
