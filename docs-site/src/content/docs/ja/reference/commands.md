@@ -3,7 +3,7 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
+source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
 ---
 
 このページはコマンドの全一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています(同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にプレースホルダー版として置かれているので、ページとヘルプがずれることはあり得ません)。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます — 起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
@@ -91,7 +91,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | コマンド | 1 行ヘルプ |
 | --- | --- |
-| `update` | Update MoAI from the installed package |
+| `update` | Install or update the MoAI skill and agents |
 | `go-state-plan` | Preview moving the Go-era .moai folder |
 | `go-state-apply` | Move a previewed Go-era .moai folder |
 | `go-state-revert-plan` | Preview undoing a Go-era folder move |
@@ -149,10 +149,10 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | コマンド | 1 行ヘルプ |
 | --- | --- |
-| `key-set` | Store a provider key in the vault |
-| `key-status` | Check a provider key without showing it |
-| `key-remove` | Remove a provider key from the vault |
-| `key-use` | Choose the named glm key of this project |
+| `key-set` | Store a provider key |
+| `key-status` | Check a key without showing it |
+| `key-remove` | Remove a stored key |
+| `key-use` | Choose this project's GLM key |
 | `key-which` | Say which glm key a launch from this folder uses |
 | `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
@@ -166,8 +166,8 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 | コマンド | 1 行ヘルプ |
 | --- | --- |
 | `claude-doctor` | Claude Code があなた自身の AGENTS.md を読んでいるかを確認します |
-| `doctor` | Diagnose the moai layer of your Claude Code setup |
-| `install-inspect` | Show the installed MoAI binaries |
+| `doctor` | Check the MoAI part of your Claude Code setup |
+| `install-inspect` | Show the installed MoAI |
 | `identity` | Show where a path sits in its clone |
 | `worktree-report` | Report the space worktrees use |
 | `optimize-plan` | Preview space that can be freed |

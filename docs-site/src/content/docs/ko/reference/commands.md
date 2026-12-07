@@ -3,7 +3,7 @@ title: 명령어
 description: 도움말 그룹별 전체 moai 명령어, 도움말 목록에서 옮겨 적음. 어느 페이지가 무엇을 설명하는지의 색인도 함께.
 sidebar:
   order: 2
-source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
+source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
 ---
 
 이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
@@ -91,7 +91,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `update` | 설치된 패키지에서 MoAI를 갱신합니다 |
+| `update` | MoAI 스킬과 에이전트를 설치하거나 업데이트합니다 |
 | `go-state-plan` | Go 세대 .moai 폴더의 이동을 미리 봅니다 |
 | `go-state-apply` | 미리 본 Go 세대 .moai 폴더를 옮깁니다 |
 | `go-state-revert-plan` | Go 세대 폴더 이동의 되돌리기를 미리 봅니다 |
@@ -149,10 +149,10 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `key-set` | 프로바이더 키를 볼트에 저장합니다 |
-| `key-status` | 프로바이더 키를 보여 주지 않고 검증합니다 |
-| `key-remove` | 프로바이더 키를 볼트에서 지웁니다 |
-| `key-use` | 이 프로젝트의 이름 붙은 glm 키를 고릅니다 |
+| `key-set` | 프로바이더 키를 저장합니다 |
+| `key-status` | 키를 보여 주지 않고 확인합니다 |
+| `key-remove` | 저장한 키를 지웁니다 |
+| `key-use` | 이 프로젝트가 쓸 GLM 키를 고릅니다 |
 | `key-which` | 이 폴더에서 시작한 실행이 어느 glm 키를 쓰는지 말해 줍니다 |
 | `key-list` | 저장된 이름 붙은 glm 키와 그에 연결된 프로젝트를 나열합니다 |
 | `key-helper` | Claude Code에 저장된 프로바이더 키를 출력합니다 |
@@ -166,8 +166,8 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
 | `claude-doctor` | Claude Code가 여러분의 AGENTS.md를 읽는지 검사합니다 |
-| `doctor` | Claude Code 설정의 moai 층을 진단합니다 |
-| `install-inspect` | 설치된 MoAI 바이너리를 보여 줍니다 |
+| `doctor` | Claude Code 설정 중 MoAI 부분을 점검합니다 |
+| `install-inspect` | 설치된 MoAI를 보여 줍니다 |
 | `identity` | 경로가 자기 클론 안에서 어디에 속하는지 보여 줍니다 |
 | `worktree-report` | 워크트리가 쓰는 공간을 보고합니다 |
 | `optimize-plan` | 비울 수 있는 공간을 미리 봅니다 |

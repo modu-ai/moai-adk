@@ -64,6 +64,10 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 No v4 release exists yet (`gh release list` showed only Go 3.x releases on 2026-12-07), so until the first one is published these addresses serve the Go edition's scripts. What the scripts do and which options they take is in [install/README.md](install/README.md).
 
+### If this machine already has v3
+
+When the first `moai` on your PATH is v3, the installer asks two questions, each showing what a yes will do. On a yes to the first it stops the v3 processes that run from that file (SIGTERM only, never SIGKILL). On a yes to the second it moves the Go-generation `~/.moai` into a backup and installs the skill and agents. Last, it renames the v3 file to `moai.v3-backup-<UTC>` in its own folder. It deletes nothing and prints the one-line command that undoes the rename. A no, no terminal, or a folder you cannot write changes nothing for that step and prints the exact commands. The steps, and the other way in (a v3 `moai update`), are in [Migrating from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
+
 ### From source
 
 To run v4 now, build it from source. The steps are in [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source).

@@ -3,7 +3,7 @@ title: GitHub
 description: moai コマンドが GitHub 上で行うこと。テンプレート、CI ワークフローファイル、ラベル、リリースのプルリクエストとその audit ステータス、Issue のクレーム。GitHub が運ぶのはリリース、CI、リリースゲートで、作業台帳はローカルにあります。
 sidebar:
   order: 1
-source_blob: "03590e014c61fdee81e01f30a9a9a6356a182ee0"
+source_blob: "4c6c9cfb48344622a740cfd041e8e79217d54526"
 ---
 
 MoAI の中での GitHub の役割は狭いものです。リリース、CI、リリースゲートを運びます。GitHub は作業台帳ではありません。作業台帳はプロジェクトのローカルなカード台帳です([カード](/ja/workflow/cards/) 参照)。カードの本文、基準、ノート、予約がそのカードの状態で、レーンは `moai card take` でカードを取ります。

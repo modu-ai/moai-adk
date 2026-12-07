@@ -3,7 +3,7 @@ title: GitHub
 description: moai 命令在 GitHub 上做什么：模板、CI 工作流文件、标签、发布 pull request 及其 audit 状态、Issue claim。GitHub 承载发布、CI 和发布门禁；工作台账在本地。
 sidebar:
   order: 1
-source_blob: "03590e014c61fdee81e01f30a9a9a6356a182ee0"
+source_blob: "4c6c9cfb48344622a740cfd041e8e79217d54526"
 ---
 
 GitHub 在 MoAI 中的职责很窄：承载发布、CI 和发布门禁。GitHub 不是工作台账。工作台账是项目的本地卡片台账（见[卡片](/zh/workflow/cards/)）。卡片的正文、标准、笔记和预留就是它的状态，通道用 `moai card take` 领取卡片。

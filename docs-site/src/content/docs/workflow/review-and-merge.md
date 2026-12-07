@@ -51,7 +51,7 @@ Every commit carries identity trailers: `Moai-Spec: <SPEC-ID>` when the change h
 
 ## The release pull request
 
-Only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip; that is the only form of a release branch, and the tag is `moai-adk-v{head}.{yearweek}.{n}`. That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes and uploads nothing; pushing the tag and publishing the release are a person's steps. A push to the integration branch runs nothing on GitHub.
+Only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip; that is the only form of a release branch, and the tag is `moai-adk-v{head}.{yearweek}.{n}`. That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it only keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag and publishing the release are a person's steps. A push to the integration branch runs nothing on GitHub.
 
 One release pull request goes to `v4`. It starts only two checks and no test run:
 
