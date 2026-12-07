@@ -24,11 +24,12 @@ On Windows `install.ps1` has no polite stop signal to send, so it ends no proces
 
 Project folders are not touched, because the installer does not know them: run `moai update` in each project to move its v3 `.moai/` (the plan comes first and writes nothing).
 
-If you update from inside v3 instead, the v3 `moai update` that fetches v4 puts the v4 binary at the path you started from. Its first run then settles in: it copies itself to `~/.moai/versions/<version>/bin/moai` together with the skill and the agents it carries, points `~/.moai/path/moai` at that copy and, on a platform with links, replaces the old path with a link to `~/.moai/path/moai`. The next `moai update` works from there. The backups v3 made (`moai.backup.<unix>`) are never removed; the output names the newest one and the command that puts it back. Three things can stop it short:
+If you update from inside v3 instead, the v3 `moai update` that fetches v4 puts the v4 binary at the path you started from. Its first run then settles in: it copies itself to `~/.moai/versions/<version>/bin/moai` together with the skill and the agents it carries, points `~/.moai/path/moai` at that copy and, on a platform with links, replaces the old path with a link to `~/.moai/path/moai`. The next `moai update` works from there. The backups v3 made (`moai.backup.<unix>`) are never removed; the output names the newest one and the command that puts it back. Four things can stop it short:
 
 - If the old path cannot be replaced by a link, the v4 binary stays at the old path, the install still finishes, and the output gives the reason and the command that links it by hand.
 - If a path it would write (or a folder above it) is a link, is not a regular file or folder, or cannot be written, or if an installed `bin/moai` of that version differs from the running binary, it writes nothing outside its own stage folder and names the path or prints the install command `curl -fsSL https://adk.mo.ai.kr/install.sh | sh`, and the update exits with an error.
 - If the link rename fails or the link read back does not name the new version, the previous `~/.moai/path/moai` stays as it was, only what this run created is removed, the install command is printed and the update exits with an error.
+- If `~/.moai` still holds v3 files, the first run settles nothing and changes nothing in `~/.moai`. It prints the home clean-up command `moai update --confirm-home <token>` together with the install command, and the update exits with an error. Run the install command: its second question names that clean-up and its backup folder, as described above.
 
 ## The state folder rule
 
