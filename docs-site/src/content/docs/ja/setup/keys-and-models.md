@@ -3,7 +3,7 @@ title: キーとモデル
 description: GLM のキーをボールトに保存し、起動がどのキーを使うかを選び、アップデートが変えたものを元に戻します。
 sidebar:
   order: 2
-source_blob: "a4372a96c230e7b7f7ce3d29eca1b667c1aebe71"
+source_blob: "2b0eb7c57a9f6fb4ba736848b08840d817e48141"
 ---
 
 MoAI は同じ Claude Code ランチャーで GLM(z.ai)のセッションを実行できます。コマンドは `moai glm` です。z.ai に登録するなら、[紹介リンク](https://z.ai/subscribe?ic=1NDV03BGWU)を使えます。この紹介リンクと、それで得られる紹介クレジットは、moai-adk のオープンソース開発に使われます。z.ai には無料モデル(GLM-4.7-Flash、GLM-4.5-Flash)もあります。[z.ai の料金](https://docs.z.ai/guides/overview/pricing)を参照してください。
@@ -66,6 +66,34 @@ GLM のキーは、このマシン上の moai 専用のキーボールト(`~/.mo
 
 - `moai keys-revert --receipt <keys-id> --permission-reference <ref> ~` は、アップデートが取り込んだボールトのエントリを削除します。エントリがまだアップデートの書いた内容のままのときだけです。その後に変わったエントリはスキップされ、名前が示されます。元のキーファイルには決して触れません。
 - `moai models-revert --receipt <models-id> --permission-reference <ref> ~` は、ランチャーの設定ファイルを、アップデートのモデル保存が残したとおりに戻します。保存前のテキストをバイト単位でそのまま、なかった場合はファイルなしに。その後に変わったファイルはそのままにされ、名前が示されます。
+
+## GLM 経路で使えないもの
+
+`moai glm` セッションは z.ai ゲートウェイを通って Claude Code に届きます。Claude Code の機能には、ゲートウェイが提供しないものを必要とするものがあります。その一部は Claude Code がツールを一覧に出し続けるため、表示されているツールが常に使えるツールとは限りません。GLM 経路で使えないものは次のとおりです。
+
+- アーティファクトの公開
+- claude.ai コネクタ
+- Code Mode
+- advisor
+- Web 取得（web-fetch）サブエージェント
+- ゲートウェイの WebSearch
+- Remote Control
+- チャンネル
+- Chrome
+- 音声入力
+
+Remote Control と音声入力には claude.ai のアイデンティティが必要ですが、GLM セッションにはありません。この一覧はこのページの文章として管理していて、実行時に確認するコマンドはありません。
+
+## ベータスイッチ
+
+ランチャーは GLM セッションに `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` を設定します。ゲートウェイが拒否する Anthropic のベータヘッダーを取り除く設定です。同じスイッチは次の 4 つも一緒に無効にします。
+
+- コンテキスト管理
+- ツールスキーマのベータフィールド
+- 構造化出力の形式フィールド
+- MCP ツール検索
+
+Claude Code 2.1.304 以降は、ゲートウェイがコンテキスト管理のフィールドを拒否すると、自分でそのフィールドなしに再試行します。
 
 ## モデルと effort
 
