@@ -1477,6 +1477,34 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Writes the integration branch and the ledger. Land the heads of the cards in review, grouped
+    ///
+    /// `card land-queue --by leader` reads the cards in `review`, takes the head of each card's
+    /// newest verdict when that verdict is a PASS and no HOLD is in force, orders them by the
+    /// time of that PASS, groups them 2 to 4 at a time (as few groups as the cap allows, as even
+    /// as possible) and lands each group through `card land-batch`, so the wide check runs once
+    /// per group and each head lands by its own compare-and-swap. A head the batch refuses (a
+    /// tier 2 head without an independent PASS of that exact head, no check receipt, a conflict
+    /// with the tip) is left out and listed in `exceptions` with its card, its head and the
+    /// reason; it never stops the rest. A single qualifying head has no partner and waits
+    /// (`waiting`). `--preflight` asks the batch for its own preflight of every group and writes
+    /// nothing: no ledger row, no worktree, no process that stays. Only the session of the live
+    /// `leader` entry of the lane registry may call it. The answer has `queued`, `groups` (the
+    /// answer of each batch), `landed`, `exceptions`, `waiting`, `not_run` and `stopped`.
+    LandQueue {
+        /// Who lands: only `leader` is accepted, from the registered leader session.
+        #[arg(long)]
+        by: String,
+        /// Judge every group only: the refusals of the landing, no check, nothing written.
+        #[arg(long)]
+        preflight: bool,
+        /// The project folder (its profile holds the project id and the integration branch).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the integration branch and the ledger. Merge another branch into the integration branch
     ///
     /// `card land-sync <from> --spec <SPEC-ID> --by leader` merges the tip of the local branch
@@ -1780,6 +1808,18 @@ fn criterion_add(
         "by": by, "session": session, "added": added.added, "criteria": added.total,
         "rev": added.rev, "events": 1, "writes": true,
     }))
+}
+
+/// The tests' seam for the check program of `card land-batch` and `card land-queue`: the one place
+/// that reads `MOAI_TEST_LAND_BATCH_CHECK`. The command line has no flag for it and a release
+/// build does not read the variable at all.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn land_check_seam(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let check_cmd: Option<PathBuf> = None;
+    check_cmd
 }
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
@@ -2538,12 +2578,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             home,
         } => {
             let session = d::session_holder("land", env).ok();
-            // The tests' seam for the check program; the command line has no flag for it and a
-            // release build does not read the variable at all.
-            #[cfg(debug_assertions)]
-            let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
-            #[cfg(not(debug_assertions))]
-            let check_cmd: Option<PathBuf> = None;
+            let check_cmd = land_check_seam(env);
             let mut answer = moai_cli::card::land::batch::land_batch(
                 &project,
                 &resolve_home(home)?,
@@ -2556,6 +2591,31 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 },
             )?;
             // One copy for the whole batch, after the last landing.
+            if answer["landed"].as_array().is_some_and(|l| !l.is_empty()) {
+                let copy = moai_cli::card::remote_copy::copy(&project, "land");
+                answer["remote_copy"] = copy.json();
+            }
+            Ok(answer)
+        }
+        Action::LandQueue {
+            by,
+            preflight,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("land", env).ok();
+            let check_cmd = land_check_seam(env);
+            let mut answer = moai_cli::card::land::queue::land_queue(
+                &project,
+                &resolve_home(home)?,
+                &moai_cli::card::land::queue::QueueRequest {
+                    session: session.as_deref(),
+                    by: &by,
+                    preflight,
+                    check_cmd: check_cmd.as_deref(),
+                },
+            )?;
+            // One copy for the whole queue, after the last landing.
             if answer["landed"].as_array().is_some_and(|l| !l.is_empty()) {
                 let copy = moai_cli::card::remote_copy::copy(&project, "land");
                 answer["remote_copy"] = copy.json();

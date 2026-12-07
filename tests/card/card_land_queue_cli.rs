@@ -1,0 +1,297 @@
+//! `moai card land-queue` (SPEC-20261207-lean-checks-auto-landing REQ-4 to REQ-8): the leader's
+//! one command picks the heads of the cards in review, groups them 2 to 4 at a time and lands each
+//! group through the batch. The tests run the real binary on a temporary project, a temporary
+//! HOME and a recording check script; the integration branch is a local ref of the fixture and no
+//! user state is read or written.
+#![cfg(unix)]
+
+use super::card_land_batch_cli::{names, World, CHECK, S_LEAD};
+use serde_json::{json, Value};
+use std::process::Output;
+
+const S_OTHER: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+
+/// The answer envelope of a `card land-queue` call.
+fn answer(out: &Output) -> Value {
+    super::card_land_batch_cli::result(out)
+}
+
+/// The text a call printed on both streams.
+fn said(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// `n` cards in review, each with its own lane head and a PASS of that head.
+fn many(w: &World, n: usize) -> Vec<(String, String)> {
+    (0..n)
+        .map(|i| {
+            let card = w.review_card(&format!("apps/{i}/"));
+            let head = w.lane(&format!("notes/{i}.md"), "ok\n");
+            w.pass(&card, &head);
+            (card, head)
+        })
+        .collect()
+}
+
+fn events_in_ledger(w: &World) -> i64 {
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    conn.query_row("SELECT count(*) FROM event", [], |r| r.get(0))
+        .expect("count events")
+}
+
+fn queue(w: &World, session: Option<&str>, extra: &[&str], check: &std::path::Path) -> Output {
+    let mut args = vec!["land-queue", "--by", "leader"];
+    args.extend_from_slice(extra);
+    w.card_with(session, &args, Some(check))
+}
+
+/// AC-3 (REQ-4, REQ-7): three qualifying heads land as one group with one check, each by the
+/// landing's own compare-and-swap, and their cards close.
+#[test]
+fn qualifying_heads_land_as_one_batch_through_card_land() {
+    let w = World::new();
+    let cards = many(&w, 3);
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        cards.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert_eq!(r["groups"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["exceptions"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["waiting"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(r["writes"], json!(true), "{r}");
+    // One wide check, on the range from the tip to the last join.
+    let ranges = w.ranges();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    for (card, head) in &cards {
+        assert!(w.is_ancestor(head, &w.integ()), "{head}");
+        assert_eq!(w.state(card), "done", "{card}");
+    }
+}
+
+/// AC-4 (REQ-5, REQ-8): a head that does not qualify is an exception with its card and a reason
+/// and does not stop the rest; `--preflight` writes nothing.
+#[test]
+fn a_head_that_does_not_qualify_is_an_exception_and_preflight_writes_nothing() {
+    let w = World::new();
+    let good = many(&w, 2);
+    // No verdict at all.
+    let silent = w.review_card("apps/silent/");
+    // The newest verdict is a FAIL.
+    let failed = w.review_card("apps/failed/");
+    let failed_head = w.lane("notes/failed.md", "x\n");
+    w.verdict_row(&failed, &w.verdict(&failed_head, "fail", 0));
+    // A tier 2 PASS that carries no check receipt.
+    let bare = w.review_card("apps/bare/");
+    let bare_head = w.lane("notes/bare.md", "x\n");
+    let mut payload = w.verdict(&bare_head, "pass", 2);
+    payload.as_object_mut().unwrap().remove("receipt");
+    w.verdict_row(&bare, &payload);
+
+    let check = w.script("check.sh", CHECK);
+    let before_events = events_in_ledger(&w);
+    let before_tip = w.integ();
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert_eq!(r["preflight"], json!(true), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    let excepted: Vec<String> = names(&r["exceptions"]);
+    for card in [&silent, &failed, &bare] {
+        assert!(excepted.contains(card), "{card} in {r}");
+    }
+    for e in r["exceptions"].as_array().unwrap() {
+        assert!(
+            !e["reason"].as_str().unwrap_or("").is_empty(),
+            "every exception says why: {e}"
+        );
+    }
+    // The queue's own step names the two causes it reads from the ledger, before the batch is
+    // asked, so a card whose verdict is missing or a FAIL never reaches the batch.
+    let reason = |card: &str| -> String {
+        r["exceptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["card"] == json!(card))
+            .map(|e| e["reason"].as_str().unwrap().to_string())
+            .unwrap_or_else(|| panic!("{card} in {r}"))
+    };
+    assert!(reason(&silent).starts_with("no_verdict:"), "{r}");
+    assert!(reason(&failed).starts_with("verdict_fail:"), "{r}");
+    assert!(
+        r["groups"].as_array().unwrap().iter().all(|g| {
+            let cards = g["cards"].as_array().unwrap();
+            !cards.iter().any(|c| {
+                let c = c.as_str().unwrap();
+                c.starts_with(&format!("{silent}=")) || c.starts_with(&format!("{failed}="))
+            })
+        }),
+        "neither card is asked of the batch: {r}"
+    );
+    for (card, _) in &good {
+        assert!(!excepted.contains(card), "{card} qualifies: {r}");
+    }
+    // Nothing was written: no ledger row, no moved ref, no check, no state change.
+    assert_eq!(events_in_ledger(&w), before_events);
+    assert_eq!(w.integ(), before_tip);
+    assert!(w.ranges().is_empty(), "no check ran");
+    for (card, _) in &good {
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+
+    // The real run lands the two that qualify and reports the same exceptions.
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        good.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    let excepted: Vec<String> = names(&r["exceptions"]);
+    for card in [&silent, &failed, &bare] {
+        assert!(excepted.contains(card), "{card} in {r}");
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+}
+
+/// A card with a HOLD in force is an exception whose reason names the hold.
+#[test]
+fn a_card_on_hold_is_an_exception_that_names_the_hold() {
+    let w = World::new();
+    let cards = many(&w, 3);
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    let id: i64 = cards[2].0.trim_start_matches("C-").parse().unwrap();
+    conn.execute(
+        "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+         VALUES ('test-hold-1', unixepoch(), ?1, ?2, 'card.hold', ?3)",
+        rusqlite::params![
+            S_LEAD,
+            id,
+            json!({"category": "decision", "reason": "waits for the user", "by": "leader"})
+                .to_string()
+        ],
+    )
+    .unwrap();
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    let held = r["exceptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["card"] == json!(cards[2].0))
+        .unwrap_or_else(|| panic!("{r}"));
+    assert!(
+        held["reason"].as_str().unwrap().starts_with("hold:"),
+        "{held}"
+    );
+    assert!(
+        held["reason"]
+            .as_str()
+            .unwrap()
+            .contains("waits for the user"),
+        "{held}"
+    );
+}
+
+/// AC-5 (REQ-6): the queue is the leader's: a session with no id, a session that is not the
+/// registered leader and a call that does not say `--by leader` are all refused before anything
+/// is read or written.
+#[test]
+fn only_the_leader_runs_it() {
+    let w = World::new();
+    let cards = many(&w, 2);
+    let check = w.script("check.sh", CHECK);
+    let tip = w.integ();
+    for (session, args) in [
+        (None, vec!["land-queue", "--by", "leader"]),
+        (Some(S_OTHER), vec!["land-queue", "--by", "leader"]),
+        (Some(S_LEAD), vec!["land-queue", "--by", "agent"]),
+        (
+            Some(S_OTHER),
+            vec!["land-queue", "--by", "leader", "--preflight"],
+        ),
+    ] {
+        let out = w.card_with(session, &args, Some(&check));
+        let text = said(&out);
+        assert!(!out.status.success(), "{args:?} {text}");
+        assert!(text.contains("card land-queue refused"), "{args:?} {text}");
+    }
+    assert_eq!(w.integ(), tip);
+    assert!(w.ranges().is_empty(), "no check ran");
+    for (card, _) in &cards {
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+}
+
+/// A head that qualifies alone has no partner: a batch is 2 to 4 heads and a single landing skips
+/// the wide check, so it waits and is named.
+#[test]
+fn a_single_head_waits_for_a_partner() {
+    let w = World::new();
+    let cards = many(&w, 1);
+    let check = w.script("check.sh", CHECK);
+    let tip = w.integ();
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["waiting"][0]["card"], json!(cards[0].0), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(w.integ(), tip);
+    assert_eq!(w.state(&cards[0].0), "review");
+}
+
+/// Nothing in review: nothing lands and the answer says so.
+#[test]
+fn nothing_in_review_lands_nothing_and_says_so() {
+    let w = World::new();
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["queued"].as_array().unwrap().is_empty(), "{r}");
+    assert!(
+        r["note"].as_str().unwrap().contains("nothing qualifies"),
+        "{r}"
+    );
+}
+
+/// Five heads are two groups of 3 and 2, never 4 and 1: each group runs its own check.
+#[test]
+fn five_heads_land_as_a_group_of_three_and_a_group_of_two() {
+    let w = World::new();
+    let cards = many(&w, 5);
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    let groups = r["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "{r}");
+    assert_eq!(groups[0]["cards"].as_array().unwrap().len(), 3, "{r}");
+    assert_eq!(groups[1]["cards"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        cards.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert_eq!(w.ranges().len(), 2, "one check per group");
+}
+
+/// The call needs no HOME of its own beyond the fixture's: a second world is untouched by the
+/// first (the queue reads only the ledger of the project it is given).
+#[test]
+fn the_queue_reads_only_the_project_it_is_given() {
+    let a = World::new();
+    let b = World::new();
+    many(&a, 2);
+    let check = b.script("check.sh", CHECK);
+    let r = answer(&queue(&b, Some(S_LEAD), &[], &check));
+    assert!(r["queued"].as_array().unwrap().is_empty(), "{r}");
+}
