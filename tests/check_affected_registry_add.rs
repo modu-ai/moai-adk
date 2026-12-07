@@ -301,7 +301,14 @@ fn an_unreadable_registry_gives_the_full_set() {
     let fx = Fixture::new(Some(&text(&base_registry())), "{ not json\n", &[]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
-    assert_full(&r, "audit floor", REGISTRY, "head text is not JSON");
+    // A scan table the head cannot read is no path class the landing covers: the full set stays
+    // (SPEC-20261207-lean-checks-auto-landing REQ-2), and the registry is the first wide reason.
+    assert_eq!(r["selection"], "full", "head text is not JSON: {r}");
+    assert_eq!(r["card_wide"]["reason"], "audit floor", "{r}");
+    assert!(
+        names(&r["card_wide"]["paths"]).contains(&REGISTRY.to_string()),
+        "{r}"
+    );
     // The base text is not JSON.
     let fx = Fixture::new(Some("{ not json\n"), &text(&registered()), &[]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
