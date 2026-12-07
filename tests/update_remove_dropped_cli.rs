@@ -51,8 +51,10 @@ fn setup() -> (TempDir, PathBuf, PathBuf, PathBuf) {
     (root, home, stage1, stage2)
 }
 
-fn run_cli(args: &[&str], stdin: Option<&Value>) -> std::process::Output {
+fn run_cli(home: &Path, args: &[&str], stdin: Option<&Value>) -> std::process::Output {
     let mut child = Command::new(EXE)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -84,6 +86,7 @@ fn ok_result(out: &std::process::Output) -> Value {
 
 fn plan(home: &Path, stage: &Path) -> Value {
     let out = run_cli(
+        home,
         &[
             "update-plan",
             home.to_str().unwrap(),
@@ -101,6 +104,7 @@ fn plan(home: &Path, stage: &Path) -> Value {
 
 fn apply_out(home: &Path, stage: &Path, plan: &Value) -> std::process::Output {
     run_cli(
+        home,
         &[
             "update-apply",
             home.to_str().unwrap(),
@@ -272,11 +276,13 @@ fn an_edited_dropped_file_stays() {
 #[test]
 fn a_home_that_cannot_take_a_backup_leaves_the_files_in_place() {
     let (_t, home, stage1, stage2) = setup();
-    let state = moai_cli::home_root::path(&home);
-    fs::create_dir_all(&state).unwrap();
-    fs::write(state.join("config.yaml"), "generation: go\n").unwrap();
     let first = plan(&home, &stage1);
     apply(&home, &stage1, &first);
+    // The Go generation's session registry appears after the install: the marker that makes the
+    // HOME refuse a backup.
+    let state = moai_cli::home_root::path(&home);
+    fs::create_dir_all(state.join("state")).unwrap();
+    fs::write(state.join("state/active-sessions.json"), "[]").unwrap();
 
     let preview = plan(&home, &stage2);
     assert_eq!(action(&preview, "workflows/update.md"), "remove_blocked");
