@@ -2276,3 +2276,297 @@ fn both_scripts_show_a_headver_example_and_the_prerelease_wording() {
         assert!(text.contains("HeadVer"), "{name}");
     }
 }
+
+// ---- SPEC-20261207-v3-stop-and-update-aside: a Go `moai` that is running ----
+
+/// The fake Go `moai` process. The test binary is copied to `moai` and started with this one
+/// test, so the running process is a real executable whose file is the Go `moai` (a script would
+/// run as its interpreter, and a copied system binary may not run at all on macOS). Without the
+/// environment variable the test is an empty one.
+#[test]
+fn fake_v3_sleeper() {
+    let Ok(ready) = std::env::var("MOAI_FAKE_V3_READY") else {
+        return;
+    };
+    #[cfg(unix)]
+    if std::env::var_os("MOAI_FAKE_V3_IGNORE_TERM").is_some() {
+        // SAFETY: setting a signal disposition has no memory effect.
+        unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+    }
+    fs::write(ready, "up").expect("ready file");
+    std::thread::sleep(std::time::Duration::from_secs(120));
+}
+
+/// A started fake process; dropping it ends it so a failed test leaves nothing running.
+#[cfg(unix)]
+struct Running(std::process::Child);
+
+#[cfg(unix)]
+impl Running {
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    /// The signal that ended it, once it has ended within `secs` seconds.
+    fn ended_by(&mut self, secs: u64) -> Option<i32> {
+        use std::os::unix::process::ExitStatusExt;
+        for _ in 0..secs * 10 {
+            if let Some(status) = self.0.try_wait().expect("try_wait") {
+                return Some(status.signal().unwrap_or(0));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        None
+    }
+
+    fn still_running(&mut self) -> bool {
+        self.0.try_wait().expect("try_wait").is_none()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// [`go_in_folder`] whose `moai` is a copy of this test binary, and the process started from it.
+#[cfg(unix)]
+fn go_running(f: &Fixture, folder: &str, ignore_term: bool) -> (GoOnPath, Running) {
+    let mut g = go_in_folder(f, folder, true);
+    fs::remove_file(&g.shim).expect("remove the script shim");
+    fs::copy(std::env::current_exe().expect("test exe"), &g.shim).expect("copy the test binary");
+    make_executable(&g.shim);
+    g.bytes = fs::read(&g.shim).expect("binary bytes");
+    let ready = f._tmp.path().join(format!("{folder}-ready"));
+    let mut cmd = Command::new(&g.shim);
+    cmd.args([
+        "--exact",
+        "fake_v3_sleeper",
+        "--nocapture",
+        "--test-threads=1",
+    ]);
+    cmd.env("MOAI_FAKE_V3_READY", &ready);
+    if ignore_term {
+        cmd.env("MOAI_FAKE_V3_IGNORE_TERM", "1");
+    }
+    cmd.stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = Running(cmd.spawn().expect("start the fake Go moai"));
+    for _ in 0..100 {
+        if ready.exists() {
+            return (g, child);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("the fake Go moai never reported ready");
+}
+
+/// A fake `lsof` first on PATH: `body` is its shell text.
+#[cfg(unix)]
+fn with_fake_lsof(f: &Fixture, g: &mut GoOnPath, body: &str) {
+    let bin = f._tmp.path().join("lsofbin");
+    fs::create_dir_all(&bin).expect("lsof dir");
+    let lsof = bin.join("lsof");
+    fs::write(&lsof, format!("#!/bin/sh\n{body}\n")).expect("fake lsof");
+    make_executable(&lsof);
+    g.path = format!("{}:{}", bin.display(), g.path);
+}
+
+/// AC-1 (REQ-1, REQ-2, REQ-3): `--yes` names the pid, ends the process with SIGTERM and moves
+/// the file aside, bytes unchanged.
+#[cfg(unix)]
+#[test]
+fn a_running_go_moai_is_stopped_with_term_and_moved_aside() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (g, mut v3) = go_running(&f, "godir", false);
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(
+        r.stdout.contains(&format!("pid {}", v3.pid())),
+        "the pid is not named: {}",
+        r.text()
+    );
+    assert_eq!(v3.ended_by(5), Some(15), "{}", r.text());
+    assert!(!g.shim.exists(), "{}", r.text());
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+}
+
+/// AC-2 (REQ-2): an answer yes at a terminal gives the same result, and the question names
+/// the pid.
+#[cfg(unix)]
+#[test]
+fn an_answer_yes_stops_the_running_go_moai_and_moves_it() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (g, mut v3) = go_running(&f, "godir", false);
+    let screen = run_go_at_terminal(&f, &g, b"y\n");
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert!(
+        screen.text.contains(&format!("pid {}", v3.pid())),
+        "{}",
+        screen.text
+    );
+    assert_eq!(v3.ended_by(5), Some(15), "{}", screen.text);
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+}
+
+/// AC-3 (REQ-7): no yes, no signal: a declined question and a run with nobody to ask leave the
+/// process running and the file where it is.
+#[cfg(unix)]
+#[test]
+fn no_consent_leaves_the_running_go_moai_alone() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (g, mut v3) = go_running(&f, "godir", false);
+    let r = run_go(&f, &g, &[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(v3.still_running(), "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    let screen = run_go_at_terminal(&f, &g, b"n\n");
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert!(v3.still_running(), "{}", screen.text);
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+}
+
+/// AC-4 (REQ-3, REQ-6): a process that ignores SIGTERM is still there after ten seconds; the
+/// installer sends nothing else, names its pid and still moves the file.
+#[cfg(unix)]
+#[test]
+fn a_process_that_ignores_term_is_listed_and_never_killed() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (g, mut v3) = go_running(&f, "godir", true);
+    let started = std::time::Instant::now();
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(started.elapsed().as_secs() >= 10, "it did not wait");
+    assert!(v3.still_running(), "{}", r.text());
+    assert!(
+        r.stdout.contains(&format!("still running: {}", v3.pid())),
+        "{}",
+        r.text()
+    );
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+}
+
+/// AC-5 (REQ-4): only the process of that file gets the signal: a `moai` of another folder and an
+/// unrelated process go on.
+#[cfg(unix)]
+#[test]
+fn only_the_process_of_that_file_gets_the_signal() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (other, mut other_v3) = go_running(&f, "otherdir", false);
+    let mut bystander = Running(
+        Command::new("/bin/sleep")
+            .arg("120")
+            .spawn()
+            .expect("sleep starts"),
+    );
+    let (g, mut v3) = go_running(&f, "godir", false);
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(v3.ended_by(5), Some(15), "{}", r.text());
+    assert!(other_v3.still_running(), "{}", r.text());
+    assert!(bystander.still_running(), "{}", r.text());
+    assert!(other.shim.exists());
+}
+
+/// AC-6 (REQ-5): a pid that is another program when the signal is due is skipped. A fake `lsof`
+/// lists a plain `sleep` as the Go moai's process, then says its executable is something else.
+#[cfg(unix)]
+#[test]
+fn a_pid_that_changed_program_is_skipped() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let mut g = go_in_folder(&f, "godir", true);
+    let mut other = Running(
+        Command::new("/bin/sleep")
+            .arg("120")
+            .spawn()
+            .expect("sleep starts"),
+    );
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    with_fake_lsof(
+        &f,
+        &mut g,
+        &format!(
+            "case \"$*\" in *' -p '*) printf 'n/bin/sleep\\n' ;; *) printf 'p{}\\nR1\\nu{}\\nftxt\\n' ;; esac",
+            other.pid(),
+            uid
+        ),
+    );
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(other.still_running(), "{}", r.text());
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+}
+
+/// AC-7 (REQ-8): a process list that cannot be read is said so; the file is still moved, and
+/// no signal is sent.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_process_list_moves_without_a_signal() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (mut g, mut v3) = go_running(&f, "godir", false);
+    with_fake_lsof(&f, &mut g, "echo 'lsof: broken' >&2\nexit 2");
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(
+        r.text().contains("could not list the processes"),
+        "{}",
+        r.text()
+    );
+    assert!(v3.still_running(), "{}", r.text());
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+}
+
+/// AC-8 (REQ-9): under `pwsh` (not Windows) the PowerShell installer names the pid and the
+/// `Stop-Process` command, ends nothing and still moves the file.
+#[cfg(unix)]
+#[test]
+fn the_ps1_installer_lists_pids_and_ends_nothing() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let (g, mut v3) = go_running(&f, "godir", false);
+    let r = run_ps1_go(&f, &g, &pwsh, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(
+        r.stdout.contains(&format!("pid {}", v3.pid())),
+        "{}",
+        r.text()
+    );
+    assert!(r.stdout.contains("Stop-Process -Id"), "{}", r.text());
+    assert!(v3.still_running(), "{}", r.text());
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+    let text = fs::read_to_string(install_ps1()).expect("install.ps1");
+    assert!(!text.contains("Stop-Process -Force"), "a forced stop");
+    assert!(!text.contains("-Force -Id"), "a forced stop");
+}
