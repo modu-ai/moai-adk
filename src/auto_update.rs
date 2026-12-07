@@ -900,6 +900,9 @@ fn read_line(pending: &mut Vec<u8>, mut stream: &TcpStream) -> Result<String, ()
 
 #[cfg(test)]
 mod tests {
+    // The only test is unix-only (it makes a symbolic link), so the import is too: a Windows
+    // build of the test target has nothing that uses it.
+    #[cfg(unix)]
     use super::*;
 
     /// AC-8 (REQ-8): when the link read back after the swap names another target, the previous
