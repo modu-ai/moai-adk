@@ -26,6 +26,15 @@ experimental = ["wrapper-scripts"]
 spawning-moai = { max-threads = 4 }
 time-budget = { max-threads = 1 }
 
+# A test that hangs ends as a failure in the default profile too (card C-841, C-803 criterion 4): a
+# plain `cargo nextest run` of a lane has no other time limit, and one hung test once held a
+# landing check for over an hour. 600 s (period 60 s, terminate-after 10) leaves room for the
+# longest known test on a machine at several times its quiet load (the slowest takes about 70 s
+# when loaded); the fast and slow profiles below set their own, shorter limits.
+# tests/heavy_slot_cli.rs pins the numbers.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 [[profile.default.overrides]]
 filter = 'binary(home_retire_cli) | binary(update_home_layer_cli) | binary(update_keys_cli)'
 test-group = 'spawning-moai'

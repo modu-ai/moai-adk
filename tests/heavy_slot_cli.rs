@@ -3566,3 +3566,243 @@ fn a_numeric_max_is_not_held_back_by_the_load() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(!text(&out).contains("CPU headroom"), "{}", text(&out));
 }
+
+/// C-841 (C-803 criterion 1): a caller that the holder's own command started, whose environment no
+/// longer carries `MOAI_HEAVY_SLOT_FD` (a test fixture's clean environment, `env -i`), is still
+/// inside the holder's process tree. It reuses the slot of its ancestor at once and never queues
+/// behind it: that wait is a deadlock, because the ancestor waits for the caller to end. The
+/// helper script bounds the nested call at 10 s so a missing fix shows as exit 7, not as a hang.
+#[test]
+fn a_nested_caller_that_lost_the_environment_reuses_its_ancestors_slot() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let marker = m.path().join("inner-ran");
+    let script = m.path().join("inner.sh");
+    fs::write(
+        &script,
+        format!(
+            "env -i MOAI_TEST_MACHINE='{ROOMY}' '{EXE}' heavy-slot-acquire --max 1 --name inner \
+             --dir '{dir}' -- /bin/sh -c ': > \"$0\"' '{marker}' &\n\
+             pid=$!\n\
+             i=0\n\
+             while kill -0 $pid 2>/dev/null && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done\n\
+             if kill -0 $pid 2>/dev/null; then kill $pid; wait $pid; exit 7; fi\n\
+             wait $pid\n",
+            dir = d.path().display(),
+            marker = marker.display(),
+        ),
+    )
+    .unwrap();
+    let out = run(acquire(
+        d.path(),
+        "1",
+        "outer",
+        &["sh", script.to_str().unwrap()],
+    ));
+    let all = text(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the nested caller queued behind its own ancestor: {all}"
+    );
+    assert!(marker.exists(), "the nested command did not run: {all}");
+    assert!(
+        all.contains("heavy-slot: inner reuses slot 0 it inherited"),
+        "{all}"
+    );
+    // The slot was the outer holder's all along: it is free again once the outer run ended.
+    assert_eq!(status(d.path())["held"], serde_json::json!([]));
+}
+
+/// C-841 (C-803 criterion 1): the tree rule is about ancestors only. A caller with the same lost
+/// environment that is not under the holder's command still waits its turn, so the shortcut
+/// never lets a stranger share a held slot.
+#[test]
+fn a_caller_outside_the_holders_tree_still_waits_without_the_environment() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (s1, r1, marker) = (
+        m.path().join("s1"),
+        m.path().join("r1"),
+        m.path().join("outsider-ran"),
+    );
+    let mut c = acquire(d.path(), "1", "holder", &["sh", "-c", &hold(&s1, &r1)]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let holder = spawn(c);
+    wait_for("the holder started", || s1.exists());
+    let mut c = acquire(
+        d.path(),
+        "1",
+        "outsider",
+        &["/bin/sh", "-c", &format!(": > '{}'", marker.display())],
+    );
+    c.env_clear()
+        .env("MOAI_TEST_MACHINE", ROOMY)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let outsider = spawn(c);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !marker.exists(),
+        "a caller outside the tree took a held slot"
+    );
+    fs::write(&r1, "").unwrap();
+    let h = holder.finish();
+    let o = outsider.finish();
+    assert!(h.status.success(), "{}", text(&h));
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(marker.exists());
+    assert!(!text(&o).contains("inherited"), "{}", text(&o));
+}
+
+/// C-841 (C-803 criterion 4): a plain `cargo nextest run` ends a hung test too: the default
+/// profile has a slow-timeout that terminates a test after ten periods of sixty seconds.
+#[test]
+fn the_default_nextest_profile_ends_a_hung_test() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/nextest.toml");
+    let doc: toml_edit::DocumentMut = fs::read_to_string(path).unwrap().parse().unwrap();
+    let limit = doc["profile"]["default"]["slow-timeout"]
+        .as_inline_table()
+        .expect("profile.default has a slow-timeout");
+    assert_eq!(limit.get("period").and_then(|v| v.as_str()), Some("60s"));
+    assert_eq!(
+        limit.get("terminate-after").and_then(|v| v.as_integer()),
+        Some(10)
+    );
+    // The two profiles of the check keep their own, shorter limits.
+    let fast = doc["profile"]["fast"]["slow-timeout"].as_inline_table();
+    assert_eq!(
+        fast.and_then(|t| t.get("terminate-after"))
+            .and_then(|v| v.as_integer()),
+        Some(5)
+    );
+}
+
+/// C-841 (C-803 criterion 3): a caller that has queued long says which holder has had the slot
+/// the longest, with its name, slot, hold time, pid and program, and none of its arguments.
+#[test]
+fn a_long_queue_names_the_slot_held_the_longest_and_never_the_arguments() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (s1, r1) = (m.path().join("s1"), m.path().join("r1"));
+    let mut c = acquire(
+        d.path(),
+        "1",
+        "holder-lane",
+        &["sh", "-c", &hold(&s1, &r1), "--token=hunter2"],
+    );
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let holder = spawn(c);
+    wait_for("the holder started", || s1.exists());
+    let mut c = acquire(d.path(), "1", "late", &["true"]);
+    // A queued caller says it after one second here instead of after ten minutes.
+    c.env("MOAI_TEST_MACHINE", format!("{ROOMY},long_wait_secs=1"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let late = spawn(c);
+    std::thread::sleep(Duration::from_millis(3500));
+    fs::write(&r1, "").unwrap();
+    let h = holder.finish();
+    let l = late.finish();
+    assert!(h.status.success(), "{}", text(&h));
+    assert_eq!(l.status.code(), Some(0), "{}", text(&l));
+    let said = text(&l);
+    let line = said
+        .lines()
+        .find(|l| l.contains("the longest holder is"))
+        .unwrap_or_else(|| panic!("no long-wait line: {said}"));
+    for want in [
+        "heavy-slot: waited ",
+        "s for a slot; the longest holder is holder-lane in slot 0, held ",
+        "(pid ",
+        ", sh)",
+    ] {
+        assert!(line.contains(want), "{want:?} missing: {line}");
+    }
+    assert!(!line.contains("hunter2") && !line.contains("-c"), "{line}");
+    // A queue that is not long says nothing of the kind.
+    assert!(!text(&h).contains("the longest holder is"), "{}", text(&h));
+}
+
+/// C-841 (C-803 criteria 3 and 6): `status` lists the callers in the queue with how long each has
+/// waited and the end of its slot range, and a slot held a short while is not marked stalled.
+#[test]
+fn status_lists_the_queued_callers_with_their_wait_and_no_early_stalled_mark() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (s1, r1) = (m.path().join("s1"), m.path().join("r1"));
+    assert_eq!(status(d.path())["waiting"], serde_json::json!([]));
+    let mut c = acquire(d.path(), "1", "first", &["sh", "-c", &hold(&s1, &r1)]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let first = spawn(c);
+    wait_for("the first started", || s1.exists());
+    let mut c = acquire(d.path(), "1", "second", &["true"]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let second = spawn(c);
+    let second_pid = i64::from(second.id());
+    wait_for("the second is listed as waiting", || {
+        status(d.path())["waiting"]
+            .as_array()
+            .is_some_and(|w| w.len() == 1)
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    let s = status(d.path());
+    let waiter = &s["waiting"][0];
+    assert_eq!(waiter["pid"], second_pid, "{s}");
+    assert!(waiter["wait_secs"].as_u64().is_some_and(|w| w >= 1), "{s}");
+    assert_eq!(waiter["max"], 1, "{s}");
+    assert_eq!(s["held"][0]["stalled"], false, "{s}");
+    fs::write(&r1, "").unwrap();
+    assert!(first.finish().status.success());
+    assert!(second.finish().status.success());
+    assert_eq!(status(d.path())["waiting"], serde_json::json!([]));
+}
+
+/// C-841 (C-803 criterion 7): a run from the `--short` folder ends at the short cap even when it
+/// asked for no time limit, and exits 124 with the limit named; the same command in the main
+/// folder, with the same machine, is not cut.
+#[test]
+fn a_short_run_ends_at_the_short_cap_but_a_run_in_the_main_folder_does_not() {
+    let machine = format!("{ROOMY},short_limit_secs=1");
+    let run_with = |short: bool, dir: &Path, cmd: &[&str]| {
+        let mut c = Command::new(EXE);
+        c.env("MOAI_TEST_MACHINE", &machine)
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+            .arg("heavy-slot-acquire");
+        if short {
+            c.arg("--short");
+        }
+        c.args([
+            "--time-limit",
+            "0",
+            "--max",
+            "1",
+            "--name",
+            "quick",
+            "--dir",
+        ])
+        .arg(dir)
+        .arg("--")
+        .args(cmd);
+        run(c)
+    };
+    let d = tempfile::tempdir().unwrap();
+    let started = Instant::now();
+    let out = run_with(true, d.path(), &["sleep", "30"]);
+    assert_eq!(out.status.code(), Some(124), "{}", text(&out));
+    assert!(
+        text(&out).contains("(time limit 1s)"),
+        "the cap is named: {}",
+        text(&out)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(25),
+        "the run was not cut"
+    );
+    // The main folder keeps `--time-limit 0` meaning no limit.
+    let d = tempfile::tempdir().unwrap();
+    let out = run_with(false, d.path(), &["sleep", "2"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(!text(&out).contains("time limit"), "{}", text(&out));
+}
