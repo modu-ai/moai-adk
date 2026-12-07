@@ -55,8 +55,9 @@ fn setup() -> (TempDir, PathBuf, PathBuf, PathBuf) {
 
 /// #2721 AC-3: an install from a package that still carried the agent sources inside the skill
 /// (`references/agents/`) moves to the new layout. The base agents are found by name, so they
-/// stay unchanged; the five old skill-tree files are reported `remove_blocked` and kept — no
-/// host loads an agent from a skill folder, and the updater never deletes.
+/// stay unchanged; the five old skill-tree files, installed by us and untouched since, are
+/// planned as `remove` (SPEC-20261207-update-output D-4: a confirmed update moves them into the
+/// backup folder, a preview moves nothing) — no host loads an agent from a skill folder.
 #[test]
 fn an_install_with_agents_inside_the_skill_moves_to_the_new_layout() {
     let (_t, home, exe, pkg) = setup();
@@ -94,7 +95,7 @@ fn an_install_with_agents_inside_the_skill_moves_to_the_new_layout() {
         })
         .map(|f| f["action"].as_str().unwrap())
         .collect();
-    assert_eq!(stale, ["remove_blocked"; 5], "{p}");
+    assert_eq!(stale, ["remove"; 5], "{p}");
     assert!(copied.is_file(), "a preview deletes nothing");
 }
 

@@ -216,7 +216,11 @@ fn walk_files(
 pub struct FilePlan {
     pub host: String,
     pub path: String,
-    /// create | update | unchanged | conflict | preserved | remove_blocked
+    /// create | update | unchanged | conflict | preserved | remove | remove_blocked
+    ///
+    /// `remove` (SPEC-20261207-update-output D-4) is a file we installed that the new package
+    /// dropped and whose bytes still equal the install record: a confirmed apply moves it into
+    /// the backup folder. `remove_blocked` is one we installed that was edited since.
     pub action: String,
     pub baseline_sha256: Option<String>,
     pub current_sha256: Option<String>,
@@ -315,7 +319,7 @@ pub struct ConflictReplace {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BackupBlocked {
-    /// `conflict-replace`, `adopt`, `backup-replace` or `flow-rule-removal`.
+    /// `conflict-replace`, `adopt`, `backup-replace`, `flow-rule-removal` or `remove-dropped`.
     pub step: String,
     /// Why the backup folder is unusable.
     pub reason: String,
@@ -1754,12 +1758,27 @@ pub fn plan_update_in(
                     continue;
                 }
                 let owned_here = owned.contains_key(rel);
+                // SPEC-20261207-update-output D-4: a file we applied that the new package
+                // dropped and that still has the bytes the install record owns is planned as
+                // `remove`: a confirmed apply moves it into the backup folder. An edited one
+                // stays `remove_blocked`; a HOME without a usable backup folder blocks them all.
+                let untouched = owned.get(rel) == Some(current_sha);
+                if owned_here && untouched {
+                    if let Err(why) = &backup_root {
+                        if !backup_blocked.iter().any(|b| b.step == "remove-dropped") {
+                            backup_blocked.push(BackupBlocked {
+                                step: "remove-dropped".into(),
+                                reason: why.clone(),
+                            });
+                        }
+                    }
+                }
                 files.push(FilePlan {
                     host: (*host).to_string(),
                     path: rel.clone(),
-                    action: if owned_here {
-                        // We applied it before and the new package dropped it: removal
-                        // would be needed, but RC1 never deletes (04-C decides).
+                    action: if owned_here && untouched && backup_root.is_ok() {
+                        "remove"
+                    } else if owned_here {
                         "remove_blocked"
                     } else {
                         "preserved"
@@ -3365,7 +3384,7 @@ pub fn plan_writes_anything(plan: &UpdatePlan) -> bool {
                 || baseline_moves(h).next().is_some()
                 || h.files
                     .iter()
-                    .any(|f| f.action == "create" || f.action == "update"))
+                    .any(|f| matches!(f.action.as_str(), "create" | "update" | "remove")))
     })
 }
 
@@ -3607,7 +3626,11 @@ fn apply_update_in(
         let conflict_only = host_files.iter().any(|f| f.action == "conflict");
 
         let moves: Vec<&FilePlan> = baseline_moves(host_plan).collect();
-        if writes.is_empty() && host_plan.adopt.is_none() && moves.is_empty() {
+        // SPEC-20261207-update-output D-4: the files the new package dropped, moved into the
+        // backup folder after the writes.
+        let removes: Vec<&FilePlan> = host_files.iter().filter(|f| f.action == "remove").collect();
+        if writes.is_empty() && host_plan.adopt.is_none() && moves.is_empty() && removes.is_empty()
+        {
             // Nothing to write: report, never touch (REQ-04B-07 rerun; conflicts keep
             // the user bytes, REQ-04B-09).
             let status = if conflict_only {
@@ -3862,6 +3885,17 @@ fn apply_update_in(
                 return Err("a file changed during apply; run recovery-plan".into());
             }
         }
+        // SPEC-20261207-update-output REQ-5, REQ-8: the dropped files move into the backup
+        // folder; a file that changed or a backup folder that cannot be used leaves it in place.
+        let moved = if removes.is_empty() {
+            DroppedMove::default()
+        } else {
+            move_dropped(&canonical_home, host, &root, &removes, plan_digest)
+        };
+        for path in &moved.moved {
+            owned_now.remove(path);
+        }
+        published_anywhere |= !moved.moved.is_empty();
         // SPEC-20261126-keep-restore-backup REQ-1, REQ-2: the restore offer stays. Recovery
         // restores only when every file under the root has an entry with its bytes, so each owned
         // path this apply did not write gets one after the writes. Only the commit save carries
@@ -3901,11 +3935,25 @@ fn apply_update_in(
             .iter()
             .filter(|f| f.action != "create" && f.action != "update")
         {
-            all.push(file_result(f, false, None));
+            if f.action != "remove" {
+                all.push(file_result(f, false, None));
+            } else if moved.moved.contains(&f.path) {
+                all.push(file_result(f, true, None));
+            } else {
+                // Left in place: reported as the blocked removal it is, with the reason.
+                let mut left = f.clone();
+                left.action = "remove_blocked".into();
+                let why = moved
+                    .left
+                    .iter()
+                    .find(|(p, _)| p == &f.path)
+                    .map(|(_, why)| why.clone());
+                all.push(file_result(&left, false, why));
+            }
         }
         // A host whose receipt alone moved (REQ-1) wrote no file: it is unchanged, or a conflict
         // when files of it are in conflict.
-        let wrote = host_published > 0 || host_plan.adopt.is_some();
+        let wrote = host_published > 0 || host_plan.adopt.is_some() || !moved.moved.is_empty();
         any_conflict_only |= !wrote && conflict_only;
         outcomes.push(HostOutcome {
             host: host.to_string(),
@@ -3922,7 +3970,9 @@ fn apply_update_in(
             reload_required: reload.into(),
             reload_basis: basis,
             blocked_reason: None,
-            backup_dir: conflict_backup_dir.or(adopt_backup_dir),
+            backup_dir: conflict_backup_dir
+                .or(adopt_backup_dir)
+                .or(moved.backup_dir),
         });
     }
 
@@ -4075,6 +4125,100 @@ fn adopt_backup(
         }
     }
     Ok(dir)
+}
+
+/// What a confirmed apply did with the files the new package dropped
+/// (SPEC-20261207-update-output D-4).
+#[derive(Default)]
+struct DroppedMove {
+    /// The paths moved into the backup folder: no longer on disk and no longer owned.
+    moved: Vec<String>,
+    /// The paths left in place, each with why.
+    left: Vec<(String, String)>,
+    /// The backup folder the moved files were copied into.
+    backup_dir: Option<String>,
+}
+
+/// SPEC-20261207-update-output REQ-5, REQ-6, REQ-8: moves each `remove` file of a host into a new
+/// `<stamp>-<host>-remove` folder under the HOME's `backups` (the copy and manifest of
+/// `adopt_backup`, each copy read back), and only then takes it off the skill folder. A file that
+/// is not a plain file, or whose bytes are not the plan's, stays where it is and is named in
+/// `left`; a backup folder that cannot be used leaves every file in place. Nothing is deleted
+/// without its verified copy, and an emptied folder inside the skill folder goes with its last
+/// file.
+fn move_dropped(
+    home: &Path,
+    host: &str,
+    root: &Path,
+    files: &[&FilePlan],
+    plan_digest: &str,
+) -> DroppedMove {
+    let mut out = DroppedMove::default();
+    let mut ready: Vec<AdoptFile> = Vec::new();
+    for f in files {
+        let target = root.join(&f.path);
+        let plain =
+            relative_ok(&f.path) && fs::symlink_metadata(&target).is_ok_and(|m| m.is_file());
+        let bytes = if plain {
+            read_opt(&target).ok().flatten()
+        } else {
+            None
+        };
+        match (bytes, &f.current_sha256) {
+            (Some(b), Some(want)) if &sha256_hex(&b) == want => ready.push(AdoptFile {
+                path: f.path.clone(),
+                sha256: want.clone(),
+                matched: "remove".into(),
+            }),
+            _ => out.left.push((
+                f.path.clone(),
+                "the file is not the one the plan saw; left in place".into(),
+            )),
+        }
+    }
+    if ready.is_empty() {
+        return out;
+    }
+    let dir = match adopt_backup(home, host, root, &ready, "remove", plan_digest) {
+        Ok(dir) => dir,
+        Err(why) => {
+            for a in ready {
+                out.left
+                    .push((a.path, format!("no backup folder: {why}; left in place")));
+            }
+            return out;
+        }
+    };
+    out.backup_dir = Some(dir.to_string_lossy().into_owned());
+    for a in ready {
+        let target = root.join(&a.path);
+        // Read again right before the file goes: it must still be the copied bytes.
+        let same = read_opt(&target)
+            .ok()
+            .flatten()
+            .is_some_and(|b| sha256_hex(&b) == a.sha256);
+        if !same {
+            out.left.push((
+                a.path,
+                "the file changed after its backup; left in place".into(),
+            ));
+            continue;
+        }
+        if let Err(e) = fs::remove_file(&target) {
+            out.left.push((a.path, format!("could not be moved: {e}")));
+            continue;
+        }
+        // A folder the move emptied goes too, never the skill folder itself.
+        let mut parent = target.parent().map(Path::to_path_buf);
+        while let Some(p) = parent {
+            if p == root || !p.starts_with(root) || fs::remove_dir(&p).is_err() {
+                break;
+            }
+            parent = p.parent().map(Path::to_path_buf);
+        }
+        out.moved.push(a.path);
+    }
+    out
 }
 
 /// #2483: one confirmed backup-then-replace. Order: fresh scan equal to the preview →

@@ -1783,8 +1783,17 @@ fn keep_restore_covers_what_another_build_wrote() {
 
     let rp = assert_offer_covers_root(&a, &f.home, &replaced, &p);
     assert_restores_original(&a, &f.home, &rp, &original[0]);
-    let kept = backup_of(&f.home, "claude").join("replaced/references/new.md");
-    assert_eq!(fs::read_to_string(kept).unwrap(), "added by b\n");
+    // The file the other build wrote is one this package drops, still as that build installed it:
+    // the apply moved it into its own `-remove` backup folder before the restore ran, so the
+    // restore finds nothing left to set aside and the bytes are kept there instead.
+    let moved = backups(&f.home)
+        .into_iter()
+        .find(|p| p.to_str().unwrap().ends_with("-claude-remove"))
+        .expect("a remove backup folder for the dropped file");
+    assert_eq!(
+        fs::read_to_string(moved.join("files/references/new.md")).unwrap(),
+        "added by b\n"
+    );
 }
 
 // ---- SPEC-20261127-recovery-prior-install: the restore offer survives a version upgrade ----

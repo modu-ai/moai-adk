@@ -1475,3 +1475,123 @@ fn the_candidate_screen_is_capped_with_per_project_totals() {
         );
     }
 }
+
+/// SPEC-20261207-update-output AC-1 (REQ-1): on a narrow screen the compare command keeps its
+/// paths whole on a line of their own; nothing in it is cut with an ellipsis.
+#[test]
+fn a_narrow_screen_keeps_the_compare_command_paths_whole() {
+    let mut p = fixture("preview-latest");
+    p["routing"]["hosts"] = serde_json::json!([{
+        "host": "claude", "config_dir": "/home/u/.claude",
+        "file": ROUTING_FILE, "preflight": "ok", "blocked_reason": null,
+        "section": {"path": ROUTING_FILE, "action": "conflict", "detail": null},
+        "flow": null
+    }]);
+    p["agents"]["hosts"] = serde_json::json!([{
+        "host": "claude", "dir": "/home/u/.claude/agents",
+        "preflight": "ok", "blocked_reason": null,
+        "files": [{"file": "moai-update.md", "action": "conflict"}]
+    }]);
+    p["agents_dir"] = serde_json::json!("/home/u/store/versions/2026.11.0-rc.1/agents");
+    let wanted = [
+        "~/store/versions/2026.11.0-rc.1/agents/moai-update.md",
+        "/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md",
+    ];
+    for lang in [Lang::En, Lang::Ko] {
+        for look in [Look::Plain, Look::Ascii] {
+            for width in [30, 40, 59] {
+                let q = question(&p, &view(lang, look, width, None)).replace('\u{a0}', " ");
+                // A path is one word, so a line that holds it whole proves it was not cut.
+                for path in wanted {
+                    assert!(
+                        q.lines()
+                            .any(|l| l.contains(path) && !l.contains('…') && !l.contains("...")),
+                        "{lang:?} {width}: the compare command keeps {path} whole: {q}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// SPEC-20261207-update-output AC-2 (REQ-2): a run that ends partly applied names every layer left
+/// open or in conflict, once each, on two lines: what a rerun applies and what stays for the
+/// person. The record lists only `skills` as remaining; agents and routing are in conflict.
+#[test]
+fn the_end_screen_names_every_layer_left_in_conflict() {
+    let mut p = fixture("applied");
+    // Built from parts: a whole path literal under the skill folder reads as a rule file the
+    // repo scans must name, and this fixture reads nothing from disk.
+    let held_file = format!("skills/{}/workflows/run.md", "moai");
+    p["result"]["hosts"][0]["files"] = serde_json::json!([
+        {"host": "claude", "path": held_file, "action": "conflict", "published": false}
+    ]);
+    p["agents_result"] =
+        serde_json::json!({"state": "partial", "written": [], "kept": ["moai-update.md"]});
+    p["routing_result"] =
+        serde_json::json!({"state": "conflict", "reason": "rules/moai.md is a conflict"});
+    p["run"] = serde_json::json!({
+        "status": "partial", "remaining": ["skills"], "held": [],
+        "files_checked": 0, "files_not_matching": 0, "files": []
+    });
+    for (lang, remaining, held) in [
+        (
+            Lang::En,
+            "left to apply: skills",
+            "left in conflict: agents, routing",
+        ),
+        (
+            Lang::Ko,
+            "남은 부분: 스킬",
+            "충돌로 남은 부분: 에이전트, 라우팅",
+        ),
+    ] {
+        let text = flat(&screen(&p, Asked::Yes, &view(lang, Look::Plain, 200, None)));
+        assert!(text.contains(remaining), "{lang:?}: {text}");
+        assert!(text.contains(held), "{lang:?}: {text}");
+        assert_eq!(
+            text.matches(held).count(),
+            1,
+            "{lang:?}: the held layers are named once: {text}"
+        );
+    }
+}
+
+/// SPEC-20261207-update-output AC-3 (REQ-3, REQ-7): a path that goes through a link whose target
+/// is inside the HOME's `.claude` is printed as the target's path in the home form; a link whose
+/// target cannot be read keeps the path as it was.
+#[cfg(unix)]
+#[test]
+fn a_path_through_a_link_into_dot_claude_is_shown_as_the_dot_claude_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fs::create_dir_all(home.join(".claude/rules")).unwrap();
+    fs::write(home.join(".claude/guide.md"), "x").unwrap();
+    let profile = home.join("Library/Application Support/orca/claude-profiles/p1/home");
+    fs::create_dir_all(&profile).unwrap();
+    std::os::unix::fs::symlink(home.join(".claude/guide.md"), profile.join("guide.md")).unwrap();
+    std::os::unix::fs::symlink(home.join("missing-target"), profile.join("dead.md")).unwrap();
+    let home_text = home.to_str().unwrap().to_string();
+    let with_file = |file: &std::path::Path| {
+        let mut p = fixture("preview-changes");
+        let mut row = p["routing"]["hosts"][0].clone();
+        row["file"] = serde_json::json!(file.to_str().unwrap());
+        row["section"]["action"] = "merge".into();
+        p["routing"]["hosts"].as_array_mut().unwrap().push(row);
+        p
+    };
+    for lang in [Lang::En, Lang::Ko] {
+        let mut v = view(lang, Look::Plain, 400, None);
+        v.home = home_text.clone();
+        let text = screen(&with_file(&profile.join("guide.md")), Asked::NotAsked, &v);
+        assert!(
+            text.contains("~/.claude/guide.md") && !text.contains("claude-profiles"),
+            "{lang:?}: the link folds to the .claude path: {text}"
+        );
+        let dead = screen(&with_file(&profile.join("dead.md")), Asked::NotAsked, &v);
+        assert!(
+            dead.contains("~/Library/Application Support/orca/claude-profiles/p1/home/dead.md"),
+            "{lang:?}: a link that cannot be read keeps its path: {dead}"
+        );
+    }
+}

@@ -174,6 +174,7 @@ enum W {
     BackupBlocked,
     HostBackup,
     ToAdopt,
+    ToRemove,
     Adopted,
     Held,
     ModelSaved,
@@ -201,6 +202,7 @@ enum W {
     KeyKeep,
     Remaining,
     RemainingNext,
+    HeldParts,
     NotMatching,
 }
 
@@ -371,6 +373,13 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "남은 부분"
             } else {
                 "left to apply"
+            }
+        }
+        HeldParts => {
+            if ko {
+                "충돌로 남은 부분"
+            } else {
+                "left in conflict"
             }
         }
         RemainingNext => {
@@ -717,6 +726,13 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "Backup folder made before the update wrote:"
             }
         }
+        ToRemove => {
+            if ko {
+                "제거"
+            } else {
+                "to remove"
+            }
+        }
         ToAdopt => {
             if ko {
                 "기록 예정"
@@ -993,10 +1009,21 @@ fn tally(files: &[Value]) -> (usize, usize, usize, usize, usize) {
             "create" | "append" | "merge" | "set" => t.1 += 1,
             "update" | "replace" | "replace_copy" | "retire" => t.2 += 1,
             "conflict" => t.3 += 1,
+            // Counted on its own by the skill rows (`removed_count`), never as "other".
+            "remove" => {}
             _ => t.4 += 1,
         }
     }
     t
+}
+
+/// How many files of a plan's list a confirmed update moves into the backup folder because the
+/// new package dropped them (SPEC-20261207-update-output D-4).
+fn removed_count(files: &[Value]) -> usize {
+    files
+        .iter()
+        .filter(|f| f["action"].as_str() == Some("remove"))
+        .count()
 }
 
 fn tally_text(lang: Lang, t: (usize, usize, usize, usize, usize)) -> (Mark, String) {
@@ -1028,6 +1055,13 @@ fn tally_text(lang: Lang, t: (usize, usize, usize, usize, usize)) -> (Mark, Stri
 
 /// The labels of the rows still open — in conflict, skipped for a reason that is not a plain note,
 /// or blocked — once each, in the order the rows are shown.
+/// `label` added to `open` once: the layer the end screen drew as a warning.
+fn note_open(open: &mut Vec<String>, label: &str) {
+    if !open.iter().any(|l| l == label) {
+        open.push(label.to_string());
+    }
+}
+
 fn open_labels(rows: &[Row]) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for r in rows
@@ -1110,7 +1144,21 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             rows.push(blocked_row(lang, label, &h["blocked_reason"], home));
             continue;
         }
-        let (m, text) = tally_text(lang, tally(h["files"].as_array().map_or(&[], |a| a)));
+        let host_files = h["files"].as_array().map_or(&[][..], |a| a);
+        let (m, text) = tally_text(lang, tally(host_files));
+        // SPEC-20261207-update-output REQ-4: the files the new package dropped show as removed.
+        let (m, text) = match removed_count(host_files) {
+            0 => (m, text),
+            n => {
+                let removed = counted(lang, W::ToRemove, n);
+                let text = if text.is_empty() {
+                    removed
+                } else {
+                    format!("{text} · {removed}")
+                };
+                (m.max(Mark::Update), text)
+            }
+        };
         // SPEC-20261125-update-screen-facts REQ-3: the files the update will adopt are counted.
         let adopt_n = h["adopt"]["files"].as_array().map_or(0, Vec::len);
         let (m, text) = if adopt_n > 0 {
@@ -1553,6 +1601,13 @@ fn fold_home(view_home: &str, s: &str) -> String {
         if start && (after.is_empty() || after.starts_with('/')) {
             out.push_str(&rest[..i]);
             out.push('~');
+            // A link into the HOME's `.claude` folder is shown as the path of its target
+            // (SPEC-20261207-update-output D-3).
+            if let Some((shown, used)) = through_link(h, after) {
+                out.push_str(&shown);
+                rest = &after[used..];
+                continue;
+            }
         } else {
             out.push_str(&rest[..i + h.len()]);
         }
@@ -1560,6 +1615,70 @@ fn fold_home(view_home: &str, s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The first link on the path `home` + `after` whose target is inside `home/.claude`: the text
+/// that replaces the path up to and including the link (it starts with `/.claude`, the `~`
+/// goes before it) and how many bytes of `after` it replaces. `after` starts with `/`. The path
+/// is read segment by segment (a name may hold a space); the last segment of a sentence ends at
+/// a space, so `…/CLAUDE.md conflict: …` finds `CLAUDE.md`. A missing or unreadable link, or a
+/// target outside `.claude`, gives `None`, and the caller keeps the path as it is
+/// (SPEC-20261207-update-output REQ-3, REQ-7).
+fn through_link(home: &str, after: &str) -> Option<(String, usize)> {
+    use std::path::Path;
+    // A path already inside `.claude` is shown as it is, a link there included.
+    let inside = after
+        .strip_prefix("/.claude")
+        .is_some_and(|r| r.is_empty() || r.starts_with(['/', ' ']));
+    if !after.starts_with('/') || inside {
+        return None;
+    }
+    let claude = std::fs::canonicalize(Path::new(home).join(".claude")).ok()?;
+    let mut from = 1;
+    loop {
+        let ends: Vec<usize> = match after[from..].find('/') {
+            Some(i) => vec![from + i],
+            None => after[from..]
+                .match_indices(' ')
+                .map(|(i, _)| from + i)
+                .chain(std::iter::once(after.len()))
+                .collect(),
+        };
+        let last = after[from..].find('/').is_none();
+        for end in ends {
+            let end = from
+                + after[from..end]
+                    .trim_end_matches([',', ';', ':', ')', '"', '\''])
+                    .len();
+            if end <= from {
+                continue;
+            }
+            let path = format!("{home}{}", &after[..end]);
+            match std::fs::symlink_metadata(&path) {
+                Err(_) => {
+                    if !last {
+                        return None;
+                    }
+                }
+                Ok(m) if m.file_type().is_symlink() => {
+                    let target = std::fs::canonicalize(&path).ok()?;
+                    let rel = target.strip_prefix(&claude).ok()?;
+                    let rel = rel.to_string_lossy();
+                    let shown = if rel.is_empty() {
+                        "/.claude".to_string()
+                    } else {
+                        format!("/.claude/{rel}")
+                    };
+                    return Some((shown, end));
+                }
+                Ok(_) => {}
+            }
+        }
+        if last {
+            return None;
+        }
+        from += after[from..].find('/')? + 1;
+    }
 }
 
 // --- drawing -------------------------------------------------------------------------------
@@ -1590,7 +1709,7 @@ fn cut(s: &str, max: usize, unicode: bool) -> String {
 }
 
 /// Lines of `text` (already safe) wrapped to `width` cells after `indent` spaces; the first
-/// line starts at `first` cells.
+/// line starts at `first` cells. A word longer than the room is never cut.
 fn wrap(text: &str, first: usize, indent: usize, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
@@ -1613,19 +1732,10 @@ fn wrap(text: &str, first: usize, indent: usize, width: usize) -> Vec<String> {
     if !cur.is_empty() {
         lines.push(cur);
     }
-    // A single word longer than the room is cut.
+    // A single word longer than the room keeps its own line whole, so a path or a command in
+    // the text can be copied: the line is wider than the screen and the terminal folds it
+    // (SPEC-20261207-update-output D-1).
     lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, l)| {
-            let r = if i == 0 {
-                width.saturating_sub(first)
-            } else {
-                width.saturating_sub(indent)
-            };
-            cut(&l, r.max(4), true)
-        })
-        .collect()
 }
 
 struct Out<'a> {
@@ -1659,7 +1769,11 @@ impl Out<'_> {
     }
     /// C-513 S7: what the run receipt says after the head: the written skill files that read back
     /// as written, and the parts left to apply with the one command that continues the run.
-    fn run_lines(&mut self, run: &Value) {
+    ///
+    /// `open` names the layers the screen drew as a warning, so a layer left in conflict or kept
+    /// for the person to choose is named even when the record's `held` does not list it; the
+    /// layers a rerun applies stay on their own line (SPEC-20261207-update-output D-2).
+    fn run_lines(&mut self, run: &Value, open: &[String]) {
         if !run.is_object() {
             return;
         }
@@ -1686,6 +1800,25 @@ impl Out<'_> {
                 &format!("{}: {}", w(lang, W::Remaining), left.join(", ")),
             );
             self.muted(w(lang, W::RemainingNext));
+        }
+        // Layers a rerun does not change: in conflict, or a file of the person's kept.
+        let mut held: Vec<String> = Vec::new();
+        let named = run["held"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| part_label(lang, p.as_str().unwrap_or("")))
+            .chain(open.iter().cloned());
+        for label in named {
+            if !left.contains(&label) && !held.contains(&label) {
+                held.push(label);
+            }
+        }
+        if !held.is_empty() {
+            self.status(
+                Mark::Warn,
+                &format!("{}: {}", w(lang, W::HeldParts), held.join(", ")),
+            );
         }
     }
     /// A status line at the left edge: mark, then the sentence.
@@ -2022,6 +2155,8 @@ impl Out<'_> {
                 ("backup-replace", false) => "backing up and replacing the folder",
                 ("flow-rule-removal", true) => "옛 flow 규칙 파일 지우기",
                 ("flow-rule-removal", false) => "removing the earlier flow rule file",
+                ("remove-dropped", true) => "새 버전에서 빠진 파일 치우기",
+                ("remove-dropped", false) => "moving the files the new version dropped",
                 (other, _) => other,
             }
             .to_string()
@@ -2292,7 +2427,13 @@ impl Out<'_> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|f| file_change(f, "path"))
+                .filter_map(|f| {
+                    // A skill file the new package dropped is listed: the update moves it away.
+                    file_change(f, "path").or_else(|| {
+                        (f["action"].as_str() == Some("remove"))
+                            .then(|| (Mark::Update, f["path"].as_str().unwrap_or("").to_string()))
+                    })
+                })
                 .collect();
             if !items.is_empty() {
                 groups.push((
@@ -2639,6 +2780,8 @@ fn applied(v: &Value, view: &View) -> String {
     let mut rows = Vec::new();
     let mut total = 0usize;
     let mut bad = false;
+    // The layers drawn as a warning: the end screen names them (`Out::run_lines`).
+    let mut open: Vec<String> = Vec::new();
     for h in v["result"]["hosts"].as_array().into_iter().flatten() {
         let label = format!(
             "{} {}",
@@ -2671,6 +2814,7 @@ fn applied(v: &Value, view: &View) -> String {
                     .collect();
                 if !left.is_empty() {
                     bad = true;
+                    note_open(&mut open, w(lang, W::Skills));
                     let shown = left.iter().take(4).copied().collect::<Vec<_>>().join(", ");
                     let more = left.len().saturating_sub(4);
                     let tail = if more > 0 {
@@ -2688,6 +2832,7 @@ fn applied(v: &Value, view: &View) -> String {
             "unchanged" => {}
             "conflict" => {
                 bad = true;
+                note_open(&mut open, w(lang, W::Skills));
                 let c = files
                     .iter()
                     .filter(|f| f["action"].as_str() == Some("conflict"))
@@ -2696,6 +2841,7 @@ fn applied(v: &Value, view: &View) -> String {
             }
             _ => {
                 bad = true;
+                note_open(&mut open, w(lang, W::Skills));
                 // A failed host names its error on the file that failed, not as a reason.
                 let reason = h["blocked_reason"]
                     .as_str()
@@ -2727,6 +2873,7 @@ fn applied(v: &Value, view: &View) -> String {
             // ends partly applied.
             Some("partial") => {
                 bad = true;
+                note_open(&mut open, &label);
                 let n = r["written"].as_array().map_or(0, Vec::len);
                 let kept = r["kept"].as_array().map_or(0, Vec::len);
                 total += n;
@@ -2746,6 +2893,7 @@ fn applied(v: &Value, view: &View) -> String {
             Some("unchanged") | None => {
                 if r["blocked"].as_array().is_some_and(|b| !b.is_empty()) {
                     bad = true;
+                    note_open(&mut open, &label);
                     let msg = r["reason"].as_str().unwrap_or("blocked");
                     rows.push(row(Mark::Warn, label, msg.to_string()));
                 }
@@ -2753,6 +2901,7 @@ fn applied(v: &Value, view: &View) -> String {
             Some("skipped") => rows.push(row(Mark::Skip, label, w(lang, W::Skipped).into())),
             Some(other) => {
                 bad = true;
+                note_open(&mut open, &label);
                 let msg = r["message"]
                     .as_str()
                     .or(r["reason"].as_str())
@@ -2820,7 +2969,7 @@ fn applied(v: &Value, view: &View) -> String {
         format!("{total} {}", w(lang, W::Changed))
     };
     o.status(m, &format!("{} — {total}", w(lang, head)));
-    o.run_lines(run);
+    o.run_lines(run, &open);
     // Last applied first, from the one order `update::revert_order` holds; the cleanup and home
     // commands are in it (their status rows follow, without a second revert line).
     let reverts: Vec<String> = crate::update::revert_order(&v["revert"])
