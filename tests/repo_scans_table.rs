@@ -743,10 +743,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/card/release_ci_v4.rs",
         &[
             "CLAUDE.md",
-            "docs-site/src/content/docs/concepts/agentic-git-flow.md",
-            "docs-site/src/content/docs/ja/concepts/agentic-git-flow.md",
-            "docs-site/src/content/docs/ko/concepts/agentic-git-flow.md",
-            "docs-site/src/content/docs/zh/concepts/agentic-git-flow.md",
             "src/branch_gc.rs",
             "src/headver.rs",
             "src/versioning.rs",
