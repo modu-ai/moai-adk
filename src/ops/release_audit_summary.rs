@@ -14,7 +14,12 @@ use std::path::PathBuf;
 /// comment, its `plan_digest`, the counts and the missing landings; it starts no `gh` and writes
 /// nothing. `--post` sends the comment once, and only with `--pr`, `--repo`, the `plan_digest`
 /// of the same run and a `--permission-reference`; a summary with a line that has no passing
-/// verdict also needs `--allow-incomplete`. A comment over 60000 bytes is refused, never cut.
+/// verdict also needs `--allow-incomplete`. A range whose one comment would be over 60000 bytes
+/// is planned as 2 to 99 part comments that hold every line once, in order, under one set id and
+/// one `plan_digest` (the plan lists `parts` and has no top-level `text`); `--post` sends them in
+/// part order, a second run sends only the parts that are not on the pull request, and the command
+/// never edits or deletes a comment. A range that cannot be split within the cap is refused,
+/// never cut.
 #[derive(clap::Args)]
 pub struct Args {
     /// The project folder (its profile holds the project id).
