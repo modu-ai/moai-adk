@@ -682,7 +682,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("audit-claim", &["audit-claim < request.json"]),
     ("audit-verdict-line", &["audit-verdict-line --pr 2850 --head <head> --verdict PASS --title <scope>", "audit-verdict-line --pr 2850 --head <head> --verdict FAIL --title <scope> --base <earlier-head>"]),
     ("trailers", &["trailers --spec SPEC-20261117-session-trailer"]),
-    ("trailer-check", &["trailer-check origin/v2026.11.0..HEAD"]),
+    ("trailer-check", &["trailer-check origin/v4..HEAD"]),
     ("bundle", &["bundle check C-1 C-2", "bundle build C-1 C-2"]),
     ("build-number", &["build-number next", "build-number show"]),
     (
@@ -755,8 +755,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("archive-restore", &["archive-restore --spec SPEC-001 --permission-reference <ref> ."]),
     ("archive-search", &["archive-search --query cache ."]),
     ("worktree-gc-plan", &["worktree-gc-plan --integration-ref origin/main .", "worktree-gc-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
-    ("branch-gc-plan", &["branch-gc-plan --integration-ref v2026.11.0 .", "branch-gc-apply --integration-ref v2026.11.0 --plan-digest <digest> --permission-reference <ref> ."]),
-    ("branch-gc-apply", &["branch-gc-apply --integration-ref v2026.11.0 --plan-digest <digest> --permission-reference <ref> ."]),
+    ("branch-gc-plan", &["branch-gc-plan --integration-ref v4 .", "branch-gc-apply --integration-ref v4 --plan-digest <digest> --permission-reference <ref> ."]),
+    ("branch-gc-apply", &["branch-gc-apply --integration-ref v4 --plan-digest <digest> --permission-reference <ref> ."]),
     ("worktree-slot", &["worktree-slot plan","worktree-slot ensure lane-01 --at origin/main"]),
     ("worktree-new", &["worktree-new lane-a --branch spec/<slug>-<yyyymmdd>"]),
     ("worktree-install-plan", &["worktree-install-plan --scope web ."]),
@@ -900,7 +900,7 @@ pub const ARG_HELP_FOR: &[(&str, &str, &str)] = &[
     (
         "worktree-gc-apply",
         "integration_ref",
-        "Local ref of the integration branch, e.g. `origin/v2026.11.0`; nothing is fetched",
+        "Local ref of the integration branch, e.g. `origin/v4`; nothing is fetched",
     ),
     (
         "worktree-gc-apply",
@@ -915,7 +915,7 @@ pub const ARG_HELP_FOR: &[(&str, &str, &str)] = &[
     (
         "worktree-remove-apply",
         "integration_ref",
-        "Local ref of the integration branch, e.g. `origin/v2026.11.0`; nothing is fetched",
+        "Local ref of the integration branch, e.g. `origin/v4`; nothing is fetched",
     ),
     (
         "worktree-remove-apply",
@@ -2000,7 +2000,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "optimize-plan",
         "integration_ref",
-        "통합 가지의 로컬 ref, 예: `origin/v2026.11.0`. 아무것도 fetch 하지 않음",
+        "통합 가지의 로컬 ref, 예: `origin/v4`. 아무것도 fetch 하지 않음",
     ),
     (
         "optimize-plan",

@@ -2359,7 +2359,7 @@ mod tests {
             assert!(read_profile(tmp.path()).is_err(), "{why}");
         }
         for good in [
-            json!({"flow": "m-flow", "integration_branch": "v2026.11.0"}),
+            json!({"flow": "m-flow", "integration_branch": "v4"}),
             json!({"flow": "m-flow"}),
             json!({"flow": "github-flow", "integration_branch": "main"}),
             json!({"flow": "trunk-based", "integration_branch": "trunk"}),
@@ -2528,8 +2528,8 @@ mod tests {
         for (work_flow, expected) in [
             (
                 json!({"flow": "m-flow", "integration_branch": "main",
-                       "sync_sources": ["sync-a", "release/next", "v2026.11.0"]}),
-                vec!["sync-a", "release/next", "v2026.11.0"],
+                       "sync_sources": ["sync-a", "release/next", "v4"]}),
+                vec!["sync-a", "release/next", "v4"],
             ),
             // The key does not need the integration branch.
             (

@@ -612,7 +612,7 @@ main() {
         case "$1" in
             --version)
                 [ $# -ge 2 ] || die "--version needs a value"
-                # `v2026.11.0` and the tag `moai-adk-v2026.11.0` name the same version.
+                # `v4.2650.0` and the tag `moai-adk-v4.2650.0` name the same version.
                 VERSION="${2#"$TAG_PREFIX"}"
                 VERSION="${VERSION#v}"
                 valid_version "$VERSION" || die "Not a version: '$2'"

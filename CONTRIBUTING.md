@@ -2,7 +2,7 @@
 
 Thank you for your interest in MoAI ADK. Anyone can contribute: bug reports, questions, documentation fixes and code are all welcome.
 
-This guide is for the Rust release candidate on the `v2026.11.0` branch. The Go 3.x generation lives on `main` and has its own guide there; please base work for the release candidate on `v2026.11.0`.
+This guide is for the Rust release candidate on the `v4` branch. The Go 3.x generation lives on `main` and has its own guide there; please base work for the release candidate on `v4`.
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -26,7 +26,7 @@ git clone https://github.com/<your-account>/moai-adk.git
 cd moai-adk
 git remote add upstream https://github.com/modu-ai/moai-adk.git
 git fetch upstream
-git checkout -b <your-branch> upstream/v2026.11.0
+git checkout -b <your-branch> upstream/v4
 cargo fetch --locked
 ```
 
@@ -39,7 +39,7 @@ You need Git and [rustup](https://rustup.rs/) — the toolchain version is pinne
 ```sh
 git clone https://github.com/modu-ai/moai-adk.git
 cd moai-adk
-git checkout v2026.11.0
+git checkout v4
 cargo build --release --locked
 ./target/release/moai --version
 ```
@@ -48,7 +48,7 @@ The last line should print `moai 2026.11.0-rc.1 (rust)`. Put the built binary so
 
 ## The check set
 
-Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — CI (`ci`) runs the same file, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest `v2026.11.0` tip on `origin` in a temporary worktree, so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
+Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — a release run (below) runs the same file on each platform, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest tip of the integration branch on `origin` in a temporary worktree (name it with `LOCAL_CHECK_BASE_BRANCH=v4`), so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
 
 The script runs exactly these steps, in this order:
 
@@ -63,7 +63,7 @@ python3 -m unittest discover -v -s tests -p '*_test.py'
 git diff --check <base>...<head>
 ```
 
-The Python tests need PyYAML; CI runs them with Python 3.12 and `PyYAML==6.0.2` (`python -m pip install "PyYAML==6.0.2"`). CI runs the same check set on every pull request to `v2026.11.0` and on every push to the branch, so each change is checked again there.
+The Python tests need PyYAML; CI runs them with Python 3.12 and `PyYAML==6.0.2` (`python -m pip install "PyYAML==6.0.2"`). CI does not run on an ordinary push or pull request: it runs once for a release, when a `release/**` branch is pushed, and then runs this check set and a build on Linux, macOS and Windows. A pull request to `v4` runs only the audit gate and the protected-check guard, so run the check set yourself before you open it.
 
 Rules that apply to every change:
 
@@ -91,7 +91,7 @@ After you bring a translated page back in line with its source, record the page 
 
 ## Commits and pull requests
 
-- **Target branch:** `v2026.11.0`.
+- **Target branch:** `v4`.
 - **Link the Issue with `Refs #<number>`** in the pull request description. Please do not use closing keywords such as `Closes` or `Fixes`; maintainers close Issues after integration.
 - **Commit messages:** a short imperative summary line, Conventional Commits style is welcome (`fix: …`, `docs: …`, `feat(scope): …`), followed by a body that explains why.
 - **Keep the pull request focused** on one Issue. Unrelated cleanups belong in their own pull request.

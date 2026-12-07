@@ -71,7 +71,7 @@ fn commit(repo: &Path, message: &str, trailer: Option<&str>) -> String {
 fn fixture_repo(parent: &Path) -> FixtureRepo {
     let root = parent.join("repo");
     std::fs::create_dir_all(&root).unwrap();
-    git(&root, &["init", "-b", "v2026.11.0"]);
+    git(&root, &["init", "-b", "v4"]);
     git(&root, &["config", "--local", "user.name", "t"]);
     git(
         &root,
@@ -104,7 +104,7 @@ fn base_request(repo: &Path, remote_head: &str) -> Value {
         "protocol_version": 1,
         "project": repo.to_str().unwrap(),
         "branch": "issue/2193-e1-dist",
-        "base_branch": "v2026.11.0",
+        "base_branch": "v4",
         "issue": 2193,
         "claim_comment_id": 6730943161u64,
         "handoff_claim_comment_ids": [],
@@ -371,7 +371,7 @@ fn tool_merge_commits_are_not_claim_checked() {
     let report = write_report(&repo.root);
     // Move the base forward on a separate file (no conflict with f.txt), then
     // merge it back with --no-ff and no claim line.
-    git(&repo.root, &["checkout", "v2026.11.0"]);
+    git(&repo.root, &["checkout", "v4"]);
     std::fs::write(repo.root.join("g.txt"), "new base\n").unwrap();
     git(&repo.root, &["add", "g.txt"]);
     git(
@@ -391,10 +391,10 @@ fn tool_merge_commits_are_not_claim_checked() {
         &repo.root,
         &[
             "merge",
-            "v2026.11.0",
+            "v4",
             "--no-ff",
             "-m",
-            "Merge branch v2026.11.0 (tool record, no claim)",
+            "Merge branch v4 (tool record, no claim)",
         ],
     );
     let head = git(&repo.root, &["rev-parse", "HEAD"]);

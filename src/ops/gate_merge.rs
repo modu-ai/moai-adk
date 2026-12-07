@@ -27,7 +27,7 @@ pub struct Args {
     #[arg(long, default_value = ".")]
     dir: PathBuf,
     /// Local ref or SHA of the integration tip.
-    #[arg(long, default_value = "refs/remotes/origin/v2026.11.0")]
+    #[arg(long, default_value = "refs/remotes/origin/v4")]
     tip: String,
     /// PR numbers whose REVIEW.md draft the user confirmed, comma-separated.
     #[arg(long, value_delimiter = ',')]

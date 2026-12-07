@@ -4,7 +4,7 @@
 
 MoAI ADK はオープンソースの開発キットです。1 つの `moai` スキルを通じて、同じワークフロー（読む → 計画 → 実行 → 検証 → 監査 → 同期）を Claude Code の中で回します。
 
-> **ステータス: リリース候補で、まだリリースしていません。** このブランチ（`v2026.11.0`）にあるのは Rust 世代のバージョン `2026.11.0-rc.1`（コマンドは `moai`）です。リリースアセットはまだ公開していません。現時点の安定版は [`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x 世代です（[リリース一覧](https://github.com/modu-ai/moai-adk/releases)）。
+> **ステータス: リリース候補で、まだリリースしていません。** このブランチ（`v4`）にあるのは Rust 世代のバージョン `2026.11.0-rc.1`（コマンドは `moai`）です。リリースアセットはまだ公開していません。現時点の安定版は [`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x 世代です（[リリース一覧](https://github.com/modu-ai/moai-adk/releases)）。
 
 ## 対象ユーザー
 
@@ -32,7 +32,7 @@ flowchart TD
 
 ## ステータスと互換性
 
-| 項目 | RC1（`v2026.11.0` ブランチ） | Go 3.x（`main` ブランチ） |
+| 項目 | RC1（`v4` ブランチ） | Go 3.x（`main` ブランチ） |
 | --- | --- | --- |
 | 言語 | Rust | Go |
 | コマンド | `moai` | `moai` |

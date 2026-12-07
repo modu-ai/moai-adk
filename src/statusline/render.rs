@@ -1092,11 +1092,11 @@ mod tests {
                 ..Default::default()
             },
             git: Some(segments::parse_porcelain(
-                "## v2026.11.0...origin/v2026.11.0 [ahead 207]\n M a\n M b\n M c\n M d\n M e\nA  f\nA  g\nA  h\n?? i\n?? j\n?? k\n",
+                "## v4.2650.10...origin/v4.2650.10 [ahead 207]\n M a\n M b\n M c\n M d\n M e\nA  f\nA  g\nA  h\n?? i\n?? j\n?? k\n",
             )),
             flow: Some(example_flow()),
             worktree: "c135".into(),
-            integration: Some("v2026.11.0".into()),
+            integration: Some("v4.2650.10".into()),
             integration_tip: "b3ba2b3".into(),
             // The example session sits in a linked worktree: the `🌳` item is its
             // checked-out branch.
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 0 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) ↑207 | 🌳 v2026.11.0 +11\n\
+                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 0 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3) ↑207 | 🌳 v4.2650.10 +11\n\
                  {flow}\n\
                  🪫 CW █████████░ 97% | 🔋 7D ██░░░░░░░░ 21% (6d 21h)",
                 flow = p0_with_versions()
@@ -2708,7 +2708,7 @@ mod flow_line_tests {
 
 /// SPEC-20261123-statusline-order-bars AC-15 (REQ-8 to REQ-12): the first line in each form of
 /// the Layouts section, exactly, changing at its width boundary. The integration branch of the
-/// fixtures is `v2026.11.0`, and its local ref is at `b3ba2b3`.
+/// fixtures is `v4.2650.10`, and its local ref is at `b3ba2b3`.
 #[cfg(test)]
 mod line_one_form_tests {
     use super::*;
@@ -2719,34 +2719,34 @@ mod line_one_form_tests {
     /// (SPEC-20261122-statusline-limits-left REQ-5), and their display widths.
     const L: [(&str, usize); 5] = [
         (
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
             137,
         ),
         (
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
             126,
         ),
         (
-            "🧠 Sonnet high | 📡 moai-adk | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
+            "🧠 Sonnet high | 📡 moai-adk | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
             104,
         ),
         (
-            "🧠 Sonnet | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
+            "🧠 Sonnet | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
             85,
         ),
         (
-            "🧠 Sonnet | 🅱️ v2026.11.0 | 🌳 spec/ready-mutant-line-20261123",
+            "🧠 Sonnet | 🅱️ v4.2650.10 | 🌳 spec/ready-mutant-line-20261123",
             62,
         ),
     ];
     /// The detached leader: no `🌳`, and no request either (the fixture has none).
     const DETACHED: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3)",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3)",
         81,
     );
     /// The integration ref cannot be read: `n/a`, never a guessed commit.
     const NO_REF: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ n/a) | 🌳 spec/ready-mutant-line-20261123",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ n/a) | 🌳 spec/ready-mutant-line-20261123",
         114,
     );
     /// Neither the profile nor the remote names an integration branch: no `🅱️` item.
@@ -2755,7 +2755,7 @@ mod line_one_form_tests {
         63,
     );
     /// The narrowest form of the detached leader: the model and the integration name.
-    const DETACHED_NARROWEST: &str = "🧠 Sonnet | 🅱️ v2026.11.0";
+    const DETACHED_NARROWEST: &str = "🧠 Sonnet | 🅱️ v4.2650.10";
 
     fn pull_request(number: i64, state: &str, merge_request: bool) -> Option<PrInfo> {
         Some(PrInfo {
@@ -2785,7 +2785,7 @@ mod line_one_form_tests {
                 branch: "spec/ready-mutant-line-20261123".into(),
                 ..Default::default()
             }),
-            integration: Some("v2026.11.0".into()),
+            integration: Some("v4.2650.10".into()),
             integration_tip: "b3ba2b3".into(),
             pr: pull_request(1234, "pending", false),
             worktree_linked: true,
@@ -2900,7 +2900,7 @@ mod line_one_form_tests {
         assert_eq!(plain(&detached, Some(DETACHED.1)), DETACHED.0);
         assert_eq!(
             plain(&detached, Some(DETACHED.1 - 1)),
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v2026.11.0(🏷️ b3ba2b3)"
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v4.2650.10(🏷️ b3ba2b3)"
         );
         assert_eq!(plain(&detached, Some(0)), DETACHED_NARROWEST);
 
@@ -2913,7 +2913,7 @@ mod line_one_form_tests {
         // At the narrowest step the commit part goes whether it is a commit or `n/a`.
         assert_eq!(
             plain(&no_ref, Some(0)),
-            "🧠 Sonnet | 🅱️ v2026.11.0 | 🌳 spec/ready-mutant-line-20261123"
+            "🧠 Sonnet | 🅱️ v4.2650.10 | 🌳 spec/ready-mutant-line-20261123"
         );
 
         let mut unknown = lane_session();
@@ -3005,7 +3005,7 @@ mod line_one_form_tests {
         });
         assert!(plain(&status, None).contains("(🏷️ b3ba2b3)"));
         status.integration_tip = "1234567".into();
-        assert!(plain(&status, None).contains("🅱️ v2026.11.0(🏷️ 1234567) | "));
+        assert!(plain(&status, None).contains("🅱️ v4.2650.10(🏷️ 1234567) | "));
         assert!(!plain(&status, None).contains("ffffff0"));
     }
 
@@ -3020,7 +3020,7 @@ mod line_one_form_tests {
         );
         assert_eq!(
             first_line_with(&status, None, None, &["worktree"]),
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🔗 #1234 pending"
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🔗 #1234 pending"
         );
     }
 
@@ -3067,12 +3067,12 @@ mod line_one_form_tests {
         status.pr = None;
         assert_eq!(
             plain(&status, None),
-            "🧠 Sonnet 5.5 high·t | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123"
+            "🧠 Sonnet 5.5 high·t | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123"
         );
         status.git = Some(GitStatus::default());
         assert_eq!(
             plain(&status, None),
-            "🧠 Sonnet 5.5 high·t | 🅱️ v2026.11.0(🏷️ b3ba2b3)"
+            "🧠 Sonnet 5.5 high·t | 🅱️ v4.2650.10(🏷️ b3ba2b3)"
         );
         assert_eq!(plain(&Status::default(), None), "MoAI");
     }

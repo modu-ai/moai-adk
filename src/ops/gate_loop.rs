@@ -31,13 +31,13 @@ pub struct Args {
     #[arg(long, default_value = "modu-ai/moai-adk")]
     repo: String,
     /// Integration branch whose pull requests are gated.
-    #[arg(long, default_value = "v2026.11.0")]
+    #[arg(long, default_value = "v4")]
     base: String,
     /// Local repository holding the heads and the tip.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
     /// Local ref or SHA of the integration tip.
-    #[arg(long, default_value = "refs/remotes/origin/v2026.11.0")]
+    #[arg(long, default_value = "refs/remotes/origin/v4")]
     tip: String,
     /// PR numbers whose REVIEW.md draft the user confirmed, comma-separated.
     #[arg(long, value_delimiter = ',')]

@@ -14,7 +14,7 @@ pub struct Args {
     /// The repository (default: the current folder).
     #[arg(default_value = ".")]
     project: PathBuf,
-    /// Local ref of the integration branch, e.g. `v2026.11.0` or `origin/v2026.11.0`; a branch
+    /// Local ref of the integration branch, e.g. `v4` or `origin/v4`; a branch
     /// whose tip it contains counts as merged. Nothing is fetched.
     #[arg(long)]
     integration_ref: String,

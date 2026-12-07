@@ -45,7 +45,7 @@ fn path_with_git() -> String {
     )
 }
 
-/// REQ-8: in a repository whose only integration branch is the local `v2026.11.0` and that has
+/// REQ-8: in a repository whose only integration branch is the local `v4` and that has
 /// no `origin`, the self check without `SELF_CHECK_BASE` runs its diff check against that
 /// branch: a trailing space committed on top of it fails the check (exit 2 of `git diff
 /// --check`), where an unresolved base would make it `not_run` (REQ-9).
@@ -53,7 +53,7 @@ fn path_with_git() -> String {
 fn the_self_check_base_is_the_local_integration_branch() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
-    git_ok(p, &["init", "-q", "-b", "v2026.11.0"]);
+    git_ok(p, &["init", "-q", "-b", "v4"]);
     git_ok(p, &["config", "user.email", "t@example.invalid"]);
     git_ok(p, &["config", "user.name", "t"]);
     fs::create_dir_all(p.join("tools")).unwrap();
@@ -94,7 +94,7 @@ fn the_self_check_base_is_the_local_integration_branch() {
     assert!(!line.contains("not_run"), "{line}");
     assert!(!line.contains("exit=0"), "{line}");
     assert!(
-        !text.contains("origin/v2026.11.0"),
+        !text.contains("origin/v4"),
         "the default no longer names the remote branch: {text}"
     );
 }

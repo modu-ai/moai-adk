@@ -86,7 +86,7 @@
       }
     },
     "references/flows/landing-release.md": {
-      "sha256": "bab8abd12f8d7022bceac37b0d59bb913023bc6dc58cc548dab1205ed2ddc07e",
+      "sha256": "3c9d0fe92cbc3625542f46b0f4ebedba5a733bbbcfcbfeee5df635139b403c26",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-landing-release",
@@ -182,7 +182,7 @@
       }
     },
     "references/internal/check-rules.md": {
-      "sha256": "3d22b021ae4a662eafa94fe9b11fc6a0232bd4e1905ae276a43120a16cc90343",
+      "sha256": "2b28d2810614b8a6db84841f5dee4ee225d5d9fd25a4365ecbfd694391f67abc",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-check-rules",
