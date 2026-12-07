@@ -138,6 +138,18 @@ struct LaunchOpts {
     /// `full` or `prompt` for every launch.
     #[arg(long)]
     permissions: bool,
+    /// Continue an existing conversation instead of opening a new one: `-r <id>` (or `--resume
+    /// <id>`) resumes that session by its id or name, bare `-r`/`--resume` opens the host's
+    /// session picker. The mode, effort, key helper and permission flags of a new launch stay
+    /// the same, the session keeps its name, and no first input is sent: the conversation
+    /// already holds the role mode. With `-a`, give `--name` unless the value is the lane's
+    /// `agent-` name: no new name is picked. Refused with `--continue`.
+    #[arg(short = 'r', long, value_name = "ID", num_args = 0..=1)]
+    resume: Option<Option<String>>,
+    /// Continue the most recent conversation in the current directory (`--continue`). Same
+    /// rules as `--resume`; refused with `--resume`.
+    #[arg(short = 'c', long = "continue", id = "continue")]
+    continue_conversation: bool,
     /// Print the composed command as JSON instead of starting the host.
     #[arg(long, visible_alias = "print-command")]
     dry_run: bool,
@@ -1203,6 +1215,23 @@ fn launch(
     if o.leader && o.agent {
         return Err("`-l` (--leader) and `-a` (--agent) cannot be used together: start one session for each".into());
     }
+    // C-745: a resume continues one conversation — `--resume` and `--continue` pick it in
+    // different ways, so giving both is refused before anything starts.
+    if o.resume.is_some() && o.continue_conversation {
+        return Err("`--resume` (-r) and `--continue` (-c) cannot be used together: each one alone names what to continue".into());
+    }
+    // The resume mode the host flag carries. A role flag beside it keeps the whole shape of a new
+    // role launch (name, mode, model, effort, notes), all read from `first_input`; the host
+    // command alone leaves the first input out of a resumed conversation.
+    let resume = o.resume.clone().map(|id| {
+        id.map_or(
+            moai_cli::session::Resume::Picker,
+            moai_cli::session::Resume::Id,
+        )
+    });
+    let resume = resume.or(o
+        .continue_conversation
+        .then_some(moai_cli::session::Resume::Continue));
     let first_input = if o.leader {
         Some(moai_cli::session::FIRST_INPUT_LEADER)
     } else if o.agent {
@@ -1210,8 +1239,31 @@ fn launch(
     } else {
         None
     };
-    if first_input.is_some() && prompt.is_some() {
+    if first_input.is_some() && resume.is_none() && prompt.is_some() {
         return Err("a PROMPT cannot be given with `-l` or `-a`: those hand the host the first input themselves, and instructions arrive as a message".into());
+    }
+    // A resumed lane keeps the name it had (C-745): the launcher never picks one for a
+    // conversation that already has a name. A `--resume` value that is a lane name says it; an
+    // id, the picker and `--continue` do not, so the person gives `--name`. A leader needs
+    // neither: its name follows from the project.
+    if let (true, None, Some(resume)) = (o.agent, &o.name, &resume) {
+        use moai_cli::session::Resume;
+        let form = match resume {
+            Resume::Id(id)
+                if id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
+                    && moai_cli::lane_registry::valid_name(id) =>
+            {
+                o.name = Some(id.clone());
+                None
+            }
+            Resume::Id(id) => Some(format!("-r {id}")),
+            Resume::Picker => Some("-r".into()),
+            Resume::Continue => Some("-c".into()),
+        };
+        if let Some(form) = form {
+            let cli = if host == "glm" { "glm" } else { "cc" };
+            return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had"));
+        }
     }
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
     // or `agent-<name>`, and the name is looked up machine-wide without making anything (REQ-5,
@@ -1253,7 +1305,9 @@ fn launch(
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
     .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
-    // user setting `launcher.role_access` only decides a launch without a role flag.
+    // user setting `launcher.role_access` only decides a launch without a role flag. The resume
+    // options never enter this choice: a roleless resume (`-r`, `-c`) is a plain launch in the
+    // host's own mode, since a bypass through them would be a permission escalation.
     let access = match (first_input.is_some(), o.permissions) {
         (true, false) => moai_cli::session::Access::Full,
         (true, true) => moai_cli::session::Access::Prompt,
@@ -1269,6 +1323,7 @@ fn launch(
         access,
         prompt,
         first_input: first_input.map(str::to_string),
+        resume,
         claude_bin: "claude".into(),
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
@@ -1499,6 +1554,7 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     access: moai_cli::session::Access::Prompt,
                     prompt: None,
                     first_input: None,
+                    resume: None,
                     claude_bin,
                 },
                 dry_run,

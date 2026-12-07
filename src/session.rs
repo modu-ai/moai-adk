@@ -472,6 +472,21 @@ pub enum Access {
     Prompt,
 }
 
+/// The resume mode of a launch (C-745): continue an existing conversation instead of opening
+/// a new one. `Id` and `Picker` hand the host `--resume` (with or without the id or name);
+/// `Continue` hands it `--continue`, the most recent conversation in this folder. The flags
+/// and their shapes are read from the official CLI reference (2026-12-04).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Resume {
+    /// `--resume <id or name>`: resume that session.
+    Id(String),
+    /// `--resume` with no argument: the host's session picker.
+    Picker,
+    /// `--continue`: the most recent conversation in the current directory.
+    Continue,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionRequest {
     /// `leader` or `agent`; `None` is a plain host session (#2053).
@@ -498,9 +513,15 @@ pub struct SessionRequest {
     pub prompt: Option<String>,
     /// The first input a role flag hands the host: [`FIRST_INPUT_LEADER`] or [`FIRST_INPUT_AGENT`],
     /// the last argument of the host command (SPEC-20261125-agent-team-session-names REQ-7 and
-    /// REQ-8). `None` hands the host nothing.
+    /// REQ-8). `None` hands the host nothing. It also says which role flag was given, so a
+    /// resumed request keeps it (same model, effort and notes as a new launch) and the host
+    /// command leaves it out: the role mode is already in the conversation it continues.
     #[serde(default)]
     pub first_input: Option<String>,
+    /// The resume mode (C-745): `Some` hands the host `--resume [<id>]` or `--continue`, and
+    /// then no first input.
+    #[serde(default)]
+    pub resume: Option<Resume>,
     #[serde(default = "default_claude_bin")]
     pub claude_bin: String,
 }
@@ -874,10 +895,31 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
         Access::Prompt if r.role.is_none() => notes.push("no permission flag: Claude Code starts in the mode the user's and project's settings choose (--permissions, or launcher.role_access prompt for every launch)"),
         Access::Prompt => {}
     }
-    // The first input is the last argument, after every option (REQ-7, REQ-8).
+    // A resume continues an existing conversation (C-745): the flag goes in before the first
+    // input would, and a resumed conversation carries no first input of its own.
+    if let Some(resume) = &r.resume {
+        match resume {
+            Resume::Id(id) => {
+                clean("resume id", id)?;
+                // The id names a session (an id, a name, or a transcript path) — a value that
+                // starts with `-` would be a flag on the host's command line, not a name.
+                if id.starts_with('-') {
+                    return Err("the resume id or name cannot start with `-`: it names a session, never a flag".into());
+                }
+                argv.push("--resume".into());
+                argv.push(id.clone());
+            }
+            Resume::Picker => argv.push("--resume".into()),
+            Resume::Continue => argv.push("--continue".into()),
+        }
+    }
+    // The first input is the last argument, after every option (REQ-7, REQ-8). A resumed
+    // conversation already holds the role mode, so it carries no first input.
     if let Some(input) = &r.first_input {
-        clean_input(input)?;
-        argv.push(input.clone());
+        if r.resume.is_none() {
+            clean_input(input)?;
+            argv.push(input.clone());
+        }
     }
     Ok(argv)
 }
@@ -1033,6 +1075,9 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         } else {
             "no role: a plain host session; no role or session name is added (#2053)"
         });
+        if r.resume.is_some() && r.first_input.is_some() {
+            notes.push("a resumed conversation takes no first input: the role mode is already in the conversation it continues");
+        }
         if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
             notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role, else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
         } else {

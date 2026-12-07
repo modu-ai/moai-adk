@@ -316,6 +316,15 @@ Options:
                            auto`), `glm` in the bypass (`--dangerously-skip-permissions`); the user
                            setting `launcher.role_access` sets `auto`, `full` or `prompt` for every
                            launch
+  -r, --resume [<ID>]      Continue an existing conversation instead of opening a new one: `-r <id>`
+                           (or `--resume <id>`) resumes that session by its id or name, bare
+                           `-r`/`--resume` opens the host's session picker. The mode, effort, key
+                           helper and permission flags of a new launch stay the same, the session
+                           keeps its name, and no first input is sent: the conversation already
+                           holds the role mode. With `-a`, give `--name` unless the value is the
+                           lane's `agent-` name: no new name is picked. Refused with `--continue`
+  -c, --continue           Continue the most recent conversation in the current directory
+                           (`--continue`). Same rules as `--resume`; refused with `--resume`
       --dry-run            Print the composed command as JSON instead of starting the host [aliases:
                            --print-command]
   -h, --help               Print help
