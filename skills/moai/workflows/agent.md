@@ -73,6 +73,8 @@ A lane hands each card's plan, implementation and documents to the base agents i
 
 ## Exceptions and Permissions
 
+A lane adds a card only when a card says so. Before `moai card add`, look at the open cards and update the one that covers the outcome; `moai card add` refuses a card that looks like an open one and names it, and `--differs-from <card> --differs-because "<why>"` is for a card that really is different (`workflows/leader` "Opening a card").
+
 A card that needs a user decision goes to the ledger: write `LANE-BLOCKED kind=decision <card> <the decision, its options and the default>` as a note on the card, never a question to the user. A session that works a card never opens a selection prompt for the person; whatever it needs decided goes in that note. With no registered leader, take the next card; with a registered leader, leave the blocked card as its note and wait for that leader's dispatch. A HOLD or a `guarded` choice is reported the same way and never decided here. Without the `moai` command there is no card ledger: take nothing and report it once.
 
 ## Completion Check
