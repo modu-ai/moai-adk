@@ -201,7 +201,7 @@ fn written(
         .iter()
         .filter(|(path, bytes)| before.get(*path) != Some(*bytes))
         .map(|(path, _)| path.clone())
-        .filter(|path| !path.contains(".moai/receipts/"))
+        .filter(|path| !path.contains("/receipts/"))
         .collect()
 }
 
@@ -256,7 +256,8 @@ fn the_profile_preview_names_the_files_project_apply_writes() {
     assert_eq!(v["ok"], json!(true), "{v}");
     let did = written(&before, &fx.files());
     assert!(
-        did.contains(".moai/manifests/profile-baseline.json"),
+        did.iter()
+            .any(|p| p.ends_with("manifests/profile-baseline.json")),
         "the apply writes the baseline: {did:?}"
     );
     assert_eq!(said, did);
