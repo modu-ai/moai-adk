@@ -690,8 +690,9 @@ impl Renderer {
     /// or its separator, and the drafts are not on the line. A card whose lease ended without a
     /// hand-back is in `🚀` with the working ones and `🙋` counts the hold cards nobody withdrew;
     /// a withdrawn or folded card is in no count (SPEC-20261124-statusline-counts-truth,
-    /// SPEC-20261206-dead-session-blockers REQ-13). `✋ <n> (<stage icon> <card>)` is the number
-    /// of cards past the limit of their situation and the first of them (REQ-17).
+    /// SPEC-20261206-dead-session-blockers REQ-13). `✋ <n> (<stage icon> C-<card number>)` is the
+    /// number of cards past the limit of their situation and the first of them (REQ-17); the
+    /// card is written `C-<number>` so that it does not read as a count.
     /// Each narrower form drops the leftmost item still in the flow — `📋` first, `✅` last —
     /// while `⛔ 🙋 ✋` and the partial piece stay. An unsplit [`Flow`] (the notes could not be
     /// read) has one form, `📋 <ready> 🚀 <working>` without an arrow, never a guess. One empty
@@ -750,8 +751,9 @@ impl Renderer {
         });
         // `✋` counts the cards past the limit of their situation, the number `card stats` prints
         // as `needs_a_hand`, and names the first of them in parentheses by the icon of its stage
-        // and its number, `✋ 6 (⛔ 12)` (SPEC-20261206-dead-session-blockers REQ-17). It stands
-        // after the hold cards, which `🙋` counts; the line holds no letters.
+        // and its number written `C-<number>` so that it does not read as a count,
+        // `✋ 6 (⛔ C-<n>)` (SPEC-20261206-dead-session-blockers REQ-17, the card-number form by the
+        // user's instruction of 2026-12-07). It stands after the hold cards, which `🙋` counts.
         let hand = f
             .hand
             .first
@@ -763,7 +765,7 @@ impl Renderer {
                     format!(
                         "{} ({})",
                         f.hand.count,
-                        width::icon_text(hand_icon(situation), &card.to_string())
+                        width::icon_text(hand_icon(situation), &format!("C-{card}"))
                     ),
                 )
             });
@@ -2294,7 +2296,10 @@ mod flow_line_tests {
                 hand: hand(3, 12, "decision_unanswered"),
                 ..with(3, 7)
             }),
-            format!("{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3 ({BLOCKED} 12)"),
+            format!(
+                "{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3 ({BLOCKED} C-{})",
+                12
+            ),
             "the hand item comes last"
         );
         assert_eq!(
@@ -2302,7 +2307,7 @@ mod flow_line_tests {
                 hand: hand(1, 5, "pass_waiting_to_land"),
                 ..with(0, 0)
             }),
-            format!("{chain} | {HAND} 1 ({READY} 5)")
+            format!("{chain} | {HAND} 1 ({READY} C-{})", 5)
         );
         for (situation, icon) in [
             ("holder_ended", WORK),
@@ -2317,7 +2322,7 @@ mod flow_line_tests {
                     hand: hand(1, 8, situation),
                     ..with(0, 0)
                 }),
-                format!("{chain} | {HAND} 1 ({icon} 8)"),
+                format!("{chain} | {HAND} 1 ({icon} C-{})", 8),
                 "{situation}"
             );
         }
@@ -2610,6 +2615,53 @@ mod flow_line_tests {
         }
     }
 
+    /// The hand item writes its card as `C-<number>` (the user's instruction of 2026-12-07), so
+    /// the parenthesis does not read as a count; the other items keep their plain counts; and
+    /// the form picker measures the two added columns: a budget one column short of the widest
+    /// form picks a narrower form.
+    #[test]
+    fn the_hand_item_names_its_card_as_a_card_number_and_the_other_items_keep_their_counts() {
+        let flow = Flow {
+            blocked: 3,
+            hold: 7,
+            partial: 2,
+            partial_open: 5,
+            hand: crate::card::stats::Hand {
+                count: 4,
+                first: Some((805, "decision_unanswered")),
+            },
+            ..no_card()
+        };
+        // Card numbers are built, not spelled: `render.rs` carries none as text
+        // (`statusline_numbers_only`).
+        let card = |n: i64| format!("C-{n}");
+        let widest = plain(flow, None);
+        assert!(
+            widest.ends_with(&format!("{HAND} 4 ({BLOCKED} {})", card(805))),
+            "{widest}"
+        );
+        for count in [
+            format!("{PARTIAL} 2(5)"),
+            format!("{BLOCKED} 3 "),
+            format!("{QUESTION} 7 "),
+        ] {
+            assert!(widest.contains(&count), "`{count}` in `{widest}`");
+        }
+        assert!(
+            !widest.contains(&card(3)) && !widest.contains(&card(7)),
+            "{widest}"
+        );
+        let cols = width::display_width(&widest);
+        assert_eq!(plain(flow, Some(cols)), widest, "the widest form fits");
+        let narrower = plain(flow, Some(cols - 1));
+        assert_ne!(narrower, widest);
+        assert!(width::display_width(&narrower) < cols, "{narrower}");
+        assert!(
+            narrower.contains(&card(805)),
+            "the hand item stays: {narrower}"
+        );
+    }
+
     /// Every form the line can print — each flow below at every budget from 0 to 95 columns and
     /// without one, with and without the two versions in front — has exactly one space after
     /// every icon, then a number, an arrow or a separator; holds no icon outside the table and
@@ -2673,8 +2725,13 @@ mod flow_line_tests {
                     let mut rest = after.chars();
                     assert_eq!(rest.next(), Some(' '), "{icon} in `{text}`");
                     let next = rest.next();
+                    // The card in the hand item is written `C-<number>` after its stage icon.
+                    let card_number = after
+                        .strip_prefix(" C-")
+                        .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()));
                     assert!(
-                        next.is_some_and(|c| c.is_ascii_digit() || matches!(c, '|' | '→')),
+                        next.is_some_and(|c| c.is_ascii_digit() || matches!(c, '|' | '→'))
+                            || card_number,
                         "{icon} is followed by {next:?} in `{text}`"
                     );
                 }
@@ -2689,9 +2746,18 @@ mod flow_line_tests {
                 "an icon outside the table in `{text}`"
             );
             assert!(!text.contains("  "), "two spaces in `{text}`");
-            // No letter code: the line holds no letters at all.
+            // No letter code: the line holds no letters at all, but the `C-` of a card number in
+            // the hand item, which must be followed by a digit.
+            for (at, _) in bare.match_indices("C-") {
+                assert!(
+                    bare[at + 2..].starts_with(|c: char| c.is_ascii_digit()),
+                    "a card number without digits in `{text}`"
+                );
+            }
             assert!(
-                bare.chars().all(|c| !c.is_ascii_alphabetic()),
+                bare.replace("C-", "")
+                    .chars()
+                    .all(|c| !c.is_ascii_alphabetic()),
                 "a letter code in `{text}`"
             );
             // The own-card piece is gone (SPEC-20261202-flow-icons REQ-9).

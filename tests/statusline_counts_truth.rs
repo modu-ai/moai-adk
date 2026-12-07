@@ -366,7 +366,7 @@ fn the_0732z_ledger_shape_draws_what_the_ledger_holds() {
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 77 → {WORK} 12 → {CHECK} 12 → {READY} 7 → {DONE} 50 | {BLOCKED} 4 {HAND} 89 ({BLOCKED} {first_blocked})",
+            "{} | {TODO} 77 → {WORK} 12 → {CHECK} 12 → {READY} 7 → {DONE} 50 | {BLOCKED} 4 {HAND} 89 ({BLOCKED} C-{first_blocked})",
             moai()
         )
     );
@@ -447,7 +447,7 @@ fn an_old_submission_on_a_ready_card_counts_as_ready() {
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 3 → {CHECK} 4 → {READY} 1 | {QUESTION} 1 {HAND} 5 ({READY} {audited})",
+            "{} | {TODO} 3 → {CHECK} 4 → {READY} 1 | {QUESTION} 1 {HAND} 5 ({READY} C-{audited})",
             moai()
         ),
         "{line}"
@@ -498,7 +498,7 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     let line = flow_line(&f, Some("UTC"));
     assert_eq!(
         line,
-        format!("{} | {TODO} 1 | {HAND} 1 ({TODO} {ready})", moai()),
+        format!("{} | {TODO} 1 | {HAND} 1 ({TODO} C-{ready})", moai()),
         "{line}"
     );
     {
@@ -513,7 +513,7 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} {ready})",
+            "{} | {TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} C-{ready})",
             moai()
         ),
         "{line}"

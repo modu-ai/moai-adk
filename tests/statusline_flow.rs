@@ -481,7 +481,7 @@ fn needs_a_hand_the_line_counts_the_cards_past_their_limit_and_names_the_first()
     // card first (the order of the situations); no hold card is in the count.
     assert_eq!(
         line(&out, 1),
-        format!("{} | {TODO} 1 | {HAND} 2 ({TODO} {ready})", moai()),
+        format!("{} | {TODO} 1 | {HAND} 2 ({TODO} C-{ready})", moai()),
         "{out}"
     );
     let stats = card_result(&f, &["stats"]);
