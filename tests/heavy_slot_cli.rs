@@ -19,7 +19,33 @@ use std::{
 };
 
 const EXE: &str = crate::common::MOAI_BIN;
-const HANG: Duration = Duration::from_secs(120);
+/// The hang guard of every wait. Wide enough for a machine at ten times its quiet load (a spawn
+/// of the wrapper alone takes seconds then), and under the 300 s that the fast group of the
+/// check allows a test (`.config/nextest.toml`), so a stuck wait ends as a failure that names
+/// itself before nextest has to terminate the process.
+const HANG: Duration = Duration::from_secs(240);
+/// How long `Spawned::finish` waits for a pipe to reach its end once the wrapper has ended: a
+/// process that still holds it (a command that leads a group of its own, which the group kill
+/// does not reach) must not hold the test.
+const PIPE_GRACE: Duration = Duration::from_secs(10);
+
+/// Reads `pipe` to its end on a thread of its own; the receiver answers what was read.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    match pipe {
+        Some(mut p) => {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = p.read_to_end(&mut bytes);
+                let _ = tx.send(bytes);
+            });
+        }
+        None => {
+            let _ = tx.send(Vec::new());
+        }
+    }
+    rx
+}
 
 /// A spawned wrapper in a process group of its own. Whatever happens to the test — a failed
 /// assertion, a hang — the whole group (the wrapper and the command it started) is killed on
@@ -66,13 +92,12 @@ impl Spawned {
             std::thread::sleep(Duration::from_millis(20));
         };
         kill_group(self.group);
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        if let Some(mut o) = child.stdout.take() {
-            o.read_to_end(&mut stdout).unwrap();
-        }
-        if let Some(mut e) = child.stderr.take() {
-            e.read_to_end(&mut stderr).unwrap();
-        }
+        // The pipes are read on threads and waited for a bounded time: a command the wrapper
+        // started leads a group of its own, so the kill above may not reach it, and it keeps
+        // the pipe open for as long as it runs.
+        let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+        let stdout = out.recv_timeout(PIPE_GRACE).unwrap_or_default();
+        let stderr = err.recv_timeout(PIPE_GRACE).unwrap_or_default();
         Output {
             status,
             stdout,
@@ -1100,11 +1125,21 @@ fn killing_a_holders_whole_group_frees_the_slot_at_once() {
     wait_for("the holder is listed", || {
         status(d.path())["held"][0]["name"] == "victim"
     });
-    let cmd_pid: i32 = fs::read_to_string(&pidfile)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    // The slot record is written before the command starts, so the pid file may not be there yet
+    // (or may be created and still empty) when the holder is first listed: wait for the number.
+    let mut cmd_pid = 0;
+    wait_for("the command wrote its pid", || {
+        match fs::read_to_string(&pidfile)
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok())
+        {
+            Some(p) => {
+                cmd_pid = p;
+                true
+            }
+            None => false,
+        }
+    });
     kill_group(holder.group);
     kill_group(cmd_pid);
     wait_for("the killed holder's slot is free", || {
@@ -3159,13 +3194,17 @@ fn a_short_run_takes_its_reserved_slot_while_long_runs_hold_the_main_ones() {
     fs::write(&r3, "").unwrap();
     let sh = short.finish();
     assert!(sh.status.success(), "{}", text(&sh));
-    fs::write(&r1, "").unwrap();
-    let a = long.finish();
-    // long-2 was parked in the main queue on purpose and never gets its release file; ending
-    // the run stops the wrapper's process group instead of waiting for a line that never
-    // comes, so the killed wrapper's status carries no success to assert.
+    // long-2 was parked in the main queue on purpose and never gets its release file. It is
+    // ended while `long` still holds the slot, so it has not started its command: the command
+    // leads a group of its own, which the wrapper's group kill does not reach, and a long-2 that
+    // took the slot after `long` ended would leave a loop running that holds its pipes open
+    // (this test once stood for over an hour on a loaded machine for that reason). The killed
+    // wrapper's status carries no success to assert.
     kill_group(long2.group);
     let _ = long2.finish();
+    assert!(!s2.exists(), "long-2 started although the slot was held");
+    fs::write(&r1, "").unwrap();
+    let a = long.finish();
     assert!(a.status.success(), "{}", text(&a));
 }
 #[test]

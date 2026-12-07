@@ -393,3 +393,28 @@ fn groups_the_slow_filter_holds_every_test_of_the_recorded_list_and_carries_the_
         Some(3)
     );
 }
+
+/// The fast group has a time limit per test as well, so one test that hangs ends as a failure and
+/// does not hold the whole landing check (C-854 criterion 6; a hung test held one for over an
+/// hour on 2026-12-07). The limit is 60 s x 5, wider than the slow group's 60 s x 3 because the
+/// slow list is the tests known to run long, and shorter than anything a quiet run needs.
+#[test]
+fn groups_the_fast_profile_ends_a_hung_test_after_five_minutes() {
+    let doc = profile_file();
+    let limit = doc["profile"]["fast"]["slow-timeout"]
+        .as_inline_table()
+        .expect("profile.fast has a slow-timeout");
+    assert_eq!(limit.get("period").and_then(|v| v.as_str()), Some("60s"));
+    assert_eq!(
+        limit.get("terminate-after").and_then(|v| v.as_integer()),
+        Some(5)
+    );
+    // The slow group keeps its own, shorter-period limit.
+    let slow_terminate = doc["profile"]["slow"]["overrides"]
+        .as_array_of_tables()
+        .and_then(|o| o.get(0))
+        .and_then(|ov| ov["slow-timeout"].as_inline_table())
+        .and_then(|t| t.get("terminate-after"))
+        .and_then(|v| v.as_integer());
+    assert_eq!(slow_terminate, Some(3));
+}
