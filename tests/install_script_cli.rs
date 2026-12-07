@@ -161,7 +161,7 @@ case "$1" in
           --confirm)
             if [ -e "$mark" ]; then want="@DIGEST2@"; else want="@DIGEST@"; fi
             if [ ! -e "$mark" ]; then
-              printf '{"ok":false,"error":{"kind":"usage","message":"~/.moai still holds files of the Go generation"}}\n'
+              printf '{"ok":false,"error":{"kind":"usage","message":"the home state folder still holds files of the Go generation"}}\n'
               exit 1
             fi
             [ "$3" = "$want" ] || { printf '{"ok":false,"error":{"kind":"usage","message":"the plan changed since the preview"}}\n'; exit 1; }
@@ -171,7 +171,7 @@ case "$1" in
             if [ -e "$mark" ]; then
               printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST2@","confirm_with":"moai update --confirm @DIGEST2@"}}\n' "$HOME" "$HOME"
             else
-              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"home":{"action":"retire","generation":"go","backup_root":"%s/.moai-retired","total":3,"confirm_token":"home:0123456789abcdef","apply_flag":"--confirm-home home:0123456789abcdef","original_kept":true,"writes":false},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$HOME" "$HOME" "$HOME"
+              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"home":{"action":"retire","generation":"go","backup_root":"%s/home-retired","total":3,"confirm_token":"home:0123456789abcdef","apply_flag":"--confirm-home home:0123456789abcdef","original_kept":true,"writes":false},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$HOME" "$HOME" "$HOME"
             fi
             ;;
         esac
@@ -2697,7 +2697,7 @@ fn a_home_cleanup_step_is_confirmed_before_the_plan() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.text());
-    let backup = format!("{}/.moai-retired", f.home.display());
+    let backup = format!("{}/home-retired", f.home.display());
     assert!(r.stdout.contains(&backup), "{}", r.text());
     assert!(
         r.stdout.contains("Installed the MoAI skill and agents"),
@@ -2727,7 +2727,7 @@ fn an_answer_yes_confirms_the_home_cleanup_first() {
     let (f, log) = home_fixture();
     let screen = home_at_terminal(&f, &log, b"y\n");
     assert_eq!(screen.code, Some(0), "{}", screen.text);
-    assert!(screen.text.contains(".moai-retired"), "{}", screen.text);
+    assert!(screen.text.contains("home-retired"), "{}", screen.text);
     assert_eq!(
         update_calls(&log),
         calls_of(&[
@@ -2901,7 +2901,7 @@ fn the_ps1_installer_confirms_the_home_cleanup_first() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(out.status.code(), Some(0), "{shown}");
-    assert!(shown.contains(".moai-retired"), "{shown}");
+    assert!(shown.contains("home-retired"), "{shown}");
     assert_eq!(
         update_calls(&log),
         calls_of(&[
