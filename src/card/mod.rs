@@ -53,6 +53,7 @@ pub mod remote_copy;
 pub mod repair;
 pub mod roles;
 pub mod spec_link;
+pub mod split;
 pub mod stale;
 pub mod stats;
 pub mod submit;
