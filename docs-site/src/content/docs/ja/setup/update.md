@@ -3,7 +3,7 @@ title: 更新とリカバリー
 description: インストール済みパッケージから MoAI を更新し、書き込みをホストごとに適用し、update がホストを pending のまま残したときに復元します。
 sidebar:
   order: 4
-source_blob: "5f4e63ace1f3f2254a85e8e34551f813db275d43"
+source_blob: "fbd988801e811d01e4a266ade21e43b25dfee0e1"
 ---
 
 `moai update` は、インストール済みのパッケージから MoAI を更新します。書き込む内容を先に表示し、1 回だけ尋ね、はいと答えたときだけ書き込みます。更新が**ホスト**(このマシンにある Claude Code のインストール)を中途半端な状態(始めたものの終わっていない状態)で残したときは、リカバリーコマンドがそれを表示して元に戻します。このページでは、update コマンド、その下にある低レベルの plan/apply の組、リカバリー、そして apply 1 回が公開したファイルの修復を扱います。
@@ -19,7 +19,7 @@ flowchart TD
 
 `moai update` は、このバイナリに付いてきたパッケージから、ホストが必要とするコピーをインストールします。`moai` スキル(Claude Code がワークフローを走らせるために読み込む指示パッケージ)と基本エージェント、それにホストの設定ファイルにある MoAI の管理セクションです。何を確認したか、何が変わるか、次に何をするかを表示してから 1 回尋ね、はいと答えたときだけ書き込みます。尋ねられない実行では、代わりにプレビューのダイジェストを渡します。`moai update --confirm <plan-digest>` です。ターミナルでは読みやすい要約が出力され、パイプには JSON のエンベロープが渡され、`--json` を付けるとターミナルでもエンベロープを求められます。すべてインストール済みで最新なら、そう伝えます。
 
-update は、Go 時代の片付けも、それぞれ専用の確認オプションの後ろに置いて運びます。Go の残り物のアーカイブ(`--confirm-cleanup`)、Go の `~/.moai` の項目の退役(`--confirm-home`)、整理のステップ(`--confirm-tidy`)、`moai` の名前用スクリプトをこのビルドに切り替えること(`--confirm-switch`)、Go 世代の git フックの置き換え(`--confirm-git-hooks`)です。競合したファイルには専用の `--confirm-conflict-replace` オプションがあります(下を参照)。`--confirm` が無ければ、それぞれプレビューのままです。これらは [v3.x から v4.x へのマイグレーション](/ja/start/migrate-from-go/)に属します。
+update は、Go 時代の片付けも、それぞれ専用の確認オプションの後ろに置いて運びます。Go の残り物のアーカイブ(`--confirm-cleanup`)、Go の `~/.moai` の項目の退役(`--confirm-home`)、整理のステップ(`--confirm-tidy`)、`moai` の名前用スクリプトをこのビルドに切り替えること(`--confirm-switch`)、Go 世代の git フックの置き換え(`--confirm-git-hooks`)です。競合したファイルには専用の `--confirm-conflict-replace` オプションがあり(下を参照)、PATH の最初の `moai` が v3 の場合にも専用の `--confirm-go-aside <token>` があって、こちらは単独で実行されます([v3.x から v4.x へのマイグレーション](/ja/start/migrate-from-go/)参照)。`--confirm` が無ければ、それぞれプレビューのままです。これらは [v3.x から v4.x へのマイグレーション](/ja/start/migrate-from-go/)に属します。
 
 押さえておく境界が 2 つあります。
 

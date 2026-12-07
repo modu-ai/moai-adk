@@ -3,7 +3,7 @@ title: 업데이트와 복구
 description: 설치된 패키지에서 MoAI를 갱신하고, 쓰기를 호스트별로 적용하고, 갱신이 호스트를 pending으로 남겨 두었을 때 복구합니다.
 sidebar:
   order: 4
-source_blob: "5f4e63ace1f3f2254a85e8e34551f813db275d43"
+source_blob: "fbd988801e811d01e4a266ade21e43b25dfee0e1"
 ---
 
 `moai update`는 설치된 패키지에서 MoAI를 갱신합니다. 무엇을 쓸지 미리 보여 주고, 한 번 묻고, 예라고 답했을 때만 씁니다. 갱신이 **호스트**(이 머신의 Claude Code 설치)를 반쯤 하다 만 상태(시작은 했지만 끝나지 않은 상태)로 남기면, 복구 명령어가 그것을 보여 주고 되돌립니다. 이 페이지는 갱신 명령어, 그 아래의 저수준 plan/apply 쌍, 복구, 그리고 apply 한 번이 게시한 파일을 고치는 방법을 설명합니다.
@@ -19,7 +19,7 @@ flowchart TD
 
 `moai update`는 이 바이너리와 함께 온 패키지에서 호스트에 필요한 사본을 설치합니다. `moai` 스킬(Claude Code가 워크플로를 실행하려고 불러오는 지침 패키지)과 기본 에이전트, 그리고 호스트 설정 파일 안의 MoAI 관리 절입니다. 무엇을 확인했는지, 무엇이 바뀌는지, 다음에 무엇을 할지 보여 준 다음 한 번 묻고, 예라고 답해야만 씁니다. 물어볼 수 없는 실행은 미리보기의 다이제스트를 대신 넘깁니다. `moai update --confirm <plan-digest>`입니다. 터미널에서는 읽기 쉬운 요약이 나오고, 파이프에는 JSON 봉투가 나가며, `--json`은 터미널에서도 봉투를 요청합니다. 모두 이미 설치되어 최신이면 그렇게 알려 줍니다.
 
-갱신은 Go 시절의 정리 작업도 각자의 확인 옵션 뒤에 두고 함께 실어 나릅니다. Go 잔여물 보관(`--confirm-cleanup`), Go `~/.moai` 항목 은퇴(`--confirm-home`), 정리 단계(`--confirm-tidy`), `moai` 이름 스크립트를 이 빌드로 바꾸기(`--confirm-switch`), Go 세대 git 훅 교체(`--confirm-git-hooks`)입니다. 충돌한 파일에는 따로 `--confirm-conflict-replace` 옵션이 있습니다(아래 참고). `--confirm` 없이는 각각 미리보기로 남습니다. 이들은 [v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/)에 속합니다.
+갱신은 Go 시절의 정리 작업도 각자의 확인 옵션 뒤에 두고 함께 실어 나릅니다. Go 잔여물 보관(`--confirm-cleanup`), Go `~/.moai` 항목 은퇴(`--confirm-home`), 정리 단계(`--confirm-tidy`), `moai` 이름 스크립트를 이 빌드로 바꾸기(`--confirm-switch`), Go 세대 git 훅 교체(`--confirm-git-hooks`)입니다. 충돌한 파일에는 따로 `--confirm-conflict-replace` 옵션이 있고(아래 참고), PATH의 첫 `moai`가 v3인 경우에도 `--confirm-go-aside <token>`이 따로 있으며 이 옵션은 혼자 실행됩니다([v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/) 참고). `--confirm` 없이는 각각 미리보기로 남습니다. 이들은 [v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/)에 속합니다.
 
 기억해 둘 경계가 둘 있습니다.
 

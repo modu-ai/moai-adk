@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，逐宿主应用写入，并在更新把宿主留在 pending 时恢复。
 sidebar:
   order: 4
-source_blob: "5f4e63ace1f3f2254a85e8e34551f813db275d43"
+source_blob: "fbd988801e811d01e4a266ade21e43b25dfee0e1"
 ---
 
 `moai update` 从已安装的包更新 MoAI：它先预览将要写入的内容，询问一次，只有回答“是”才写入。当一次更新把某个**宿主**（这台机器上的 Claude Code 安装）留在做了一半的状态（已经开始但没有完成）时，恢复命令会把它显示出来并撤销。本页介绍更新命令、它之下的低层 plan/apply 组合、恢复，以及修复一次 apply 所发布的文件。
@@ -19,7 +19,7 @@ flowchart TD
 
 `moai update` 从随这个二进制文件一起提供的包中，安装宿主需要的副本：`moai` 技能（Claude Code 加载以运行工作流的指令包）和基础代理，以及宿主设置文件里 MoAI 的受管小节。它先显示检查了什么、会改变什么、接下来该做什么，然后询问一次；只有回答“是”才写入。无法询问的运行，改为传入预览的摘要：`moai update --confirm <plan-digest>`。在终端里输出的是易读的摘要；管道得到的是 JSON 信封，`--json` 可以让终端里也输出信封。如果一切都已安装且是最新的，它会这样说明。
 
-更新还把 Go 时代的清理工作放在各自的确认选项后面一并携带：归档 Go 遗留文件（`--confirm-cleanup`）、让 Go 的 `~/.moai` 项目退役（`--confirm-home`）、整理步骤（`--confirm-tidy`）、把 `moai` 名称脚本切换到当前构建（`--confirm-switch`），以及替换 Go 世代的 git 钩子（`--confirm-git-hooks`）。处于冲突的文件有自己的选项 `--confirm-conflict-replace`（见下文）。没有 `--confirm` 时，它们各自仍只是预览。这些属于[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)。
+更新还把 Go 时代的清理工作放在各自的确认选项后面一并携带：归档 Go 遗留文件（`--confirm-cleanup`）、让 Go 的 `~/.moai` 项目退役（`--confirm-home`）、整理步骤（`--confirm-tidy`）、把 `moai` 名称脚本切换到当前构建（`--confirm-switch`），以及替换 Go 世代的 git 钩子（`--confirm-git-hooks`）。处于冲突的文件有自己的选项 `--confirm-conflict-replace`（见下文），PATH 上第一个 `moai` 是 v3 的情况也有自己的选项 `--confirm-go-aside <token>`，它单独运行（见[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)）。没有 `--confirm` 时，它们各自仍只是预览。这些属于[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)。
 
 有两条边界需要记住：
 
