@@ -204,7 +204,10 @@ fn bundle_pack_files() {
             .strip_prefix(&dir)
             .expect("under templates/bundle-packs")
             .to_string_lossy()
-            .into_owned();
+            // `/` between the parts on every host: a Windows build script sees `\`, which a
+            // string literal reads as an escape (`\a`, `\m`) and which would not match the
+            // `/` keys the readers look up.
+            .replace('\\', "/");
         out.push_str(&format!(
             "    ({rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/templates/bundle-packs/{rel}\"))),\n"
         ));
