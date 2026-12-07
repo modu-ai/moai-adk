@@ -346,11 +346,17 @@ fn go_settings_step(
         (Some(d), "ready") => Some((argv("go-settings-apply", shown, d), Value::Null)),
         _ => None,
     };
+    // C-863: the one file the apply replaces (its backup copy lives in the receipt).
+    let files: Vec<Value> = match (state, plan["settings"].as_str()) {
+        ("ready", Some(path)) => vec![json!({"path": path, "action": "update"})],
+        _ => Vec::new(),
+    };
     Ok(Step {
         name: "go-settings",
         state,
         reason,
         preview: json!({
+            "files": files,
             "action": plan["action"],
             "go_keys": plan["go_keys"],
             "kept": plan["kept"],
@@ -398,11 +404,27 @@ fn reports_step(root: &Path, shown: &str) -> Result<Step> {
         )),
         _ => None,
     };
+    // C-863: every file the apply moves, from the earlier folder to the user-level folder. A
+    // destination under HOME reads as `~/...`.
+    let mut preview = plan.preview();
+    let mut files: Vec<Value> = Vec::new();
+    if state == "ready" {
+        let place = Path::new(&plan.destination);
+        let shown_place = match place.strip_prefix(&home) {
+            Ok(rel) => format!("~/{}", rel.display()),
+            Err(_) => plan.destination.clone(),
+        };
+        for m in &plan.moves {
+            files.push(json!({"path": m.from, "action": "move"}));
+            files.push(json!({"path": format!("{shown_place}/{}", m.to), "action": "create"}));
+        }
+    }
+    preview["files"] = Value::Array(files);
     Ok(Step {
         name: "reports",
         state,
         reason,
-        preview: plan.preview(),
+        preview,
         plan_digest: Some(plan.plan_digest.clone()),
         apply,
     })
@@ -1464,7 +1486,7 @@ fn hooks_step(root: &Path, shown: &str, claude: bool) -> Result<Step> {
             .map(|a| a.iter().filter(|v| !v.is_null()).cloned().collect())
             .unwrap_or_default()
     };
-    let preview = json!({
+    let mut preview = json!({
         "action": plan["action"],
         "blocks": plan["blocks"],
         "go_entries": names("go_entries"),
@@ -1502,6 +1524,20 @@ fn hooks_step(root: &Path, shown: &str, claude: bool) -> Result<Step> {
             Ok::<_, String>((argv("go-hooks-apply", shown, d), Value::Null))
         })
         .transpose()?;
+    // C-863: what `go-hooks-apply` changes. Every Go hook script moves into the receipt's archive
+    // with its folder (the receipt aside), then the settings file and MoAI's ownership record
+    // are written, the two files `hooks-apply` writes.
+    if state == "ready" {
+        let moved: Vec<Value> = names("scripts")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| json!({"path": format!("{}/{s}", crate::go_hooks::GO_HOOK_DIR), "action": "move"}))
+            .collect();
+        let (paths, _) = crate::hooks::written_files(root, "claude")?;
+        let mut files = moved;
+        files.extend(file_rows(root, &paths));
+        preview["files"] = Value::Array(files);
+    }
     Ok(Step {
         name: "hooks",
         state,
@@ -1761,12 +1797,22 @@ fn ci_step(root: &Path, shown: &str) -> Result<Step> {
     {
         plan = project_ci_plan::ci_plan(root, request(Some("ko")))?;
     }
-    let files: Vec<Value> = plan
+    let mut files: Vec<Value> = plan
         .files
         .iter()
         .map(|f| json!({"path": f.path, "action": f.action, "jobs": f.jobs, "detail": f.detail}))
         .collect();
     let writes = |a: &str| matches!(a, "create" | "merge" | "remove");
+    // C-863: the apply also records the CI manifest, when its bytes change (receipts aside).
+    let publishes_files = plan
+        .files
+        .iter()
+        .any(|f| writes(&f.action) || f.adopt_baseline)
+        && !plan.files.iter().any(|f| f.action == "conflict");
+    if publishes_files && project_ci_plan::manifest_changes(root, &plan)? {
+        let rel = project_ci_plan::manifest_rel(root);
+        files.extend(file_rows(root, &[rel]));
+    }
     let (state, reason) = if plan.files.is_empty() {
         ("skip", "nothing is planned; the notes say why")
     } else if plan.files.iter().any(|f| f.action == "conflict") {

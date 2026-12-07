@@ -6,7 +6,11 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "common/go_project_real_run.rs"]
+mod go_project_real_run;
+
 use common::CleanEnv;
+use go_project_real_run::{install_step, GoFx, Node};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -111,13 +115,21 @@ impl Fx {
 
     /// The profile PROJECT writes: the detected facts through `project-plan`, then `project-apply`.
     fn with_profile(&self) {
+        self.with_profile_of(json!({}));
+    }
+
+    /// [`Fx::with_profile`] with `extra` keys (a `ci` answer, for one) merged into the profile.
+    fn with_profile_of(&self, extra: Value) {
         let detect = self.call(&["project-detect", self.p()], b"");
-        let profile = json!({
+        let mut profile = json!({
             "schema_version": 2, "project_id": "demo", "purpose": "Build a small editor",
             "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
             "github_issues": true,
             "detected": detect["detected"],
         });
+        for (key, value) in extra.as_object().unwrap() {
+            profile[key] = value.clone();
+        }
         let plan = self.call(
             &["project-plan", self.p()],
             &serde_json::to_vec(&profile).unwrap(),
@@ -175,8 +187,9 @@ fn steps(plan: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// The files a ready step's preview says its apply writes: the `files` rows that are not
-/// `unchanged` or `skip`.
+/// The files a ready step's preview says its apply writes: the `files` rows whose action
+/// writes (`create`, `update`, `merge`, `remove`, `move`, `copy`); a `stale`, `unchanged` or
+/// `skip` row writes nothing.
 fn previewed(step: &Value) -> Result<BTreeSet<String>, String> {
     let files = step["preview"]["files"].as_array().ok_or_else(|| {
         format!(
@@ -186,23 +199,84 @@ fn previewed(step: &Value) -> Result<BTreeSet<String>, String> {
     })?;
     Ok(files
         .iter()
-        .filter(|f| !matches!(f["action"].as_str(), Some("unchanged" | "skip")))
+        .filter(|f| {
+            matches!(
+                f["action"].as_str(),
+                Some("create" | "update" | "merge" | "remove" | "move" | "copy")
+            )
+        })
         .map(|f| f["path"].as_str().unwrap().to_string())
         .collect())
 }
 
-/// The files `after` holds that `before` did not hold or held with other bytes, leaving out the
-/// run's own receipt (its name carries the request id of that run).
+/// The files `after` holds that `before` did not hold or held with other bytes, and the files
+/// `before` held that `after` does not (a move or a removal), leaving out the run's own
+/// receipt (its name carries the request id of that run).
 fn written(
     before: &BTreeMap<String, Vec<u8>>,
     after: &BTreeMap<String, Vec<u8>>,
 ) -> BTreeSet<String> {
-    after
+    let changed = after
         .iter()
         .filter(|(path, bytes)| before.get(*path) != Some(*bytes))
-        .map(|(path, _)| path.clone())
+        .map(|(path, _)| path.clone());
+    let gone = before
+        .keys()
+        .filter(|path| !after.contains_key(*path))
+        .cloned();
+    changed
+        .chain(gone)
         .filter(|path| !path.contains("/receipts/"))
         .collect()
+}
+
+/// Every regular file and link under a Go fixture's project and HOME, keyed like [`Fx::files`]:
+/// a project file by its path inside the project, a HOME file as `~/<path>`. A link reads as the
+/// text `link:<target>`.
+fn go_files(fx: &GoFx) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    for (path, node) in fx.tree() {
+        let key = match path.strip_prefix(&fx.root) {
+            Ok(rel) => rel.to_str().unwrap().to_string(),
+            Err(_) => format!(
+                "~/{}",
+                path.strip_prefix(&fx.home).unwrap().to_str().unwrap()
+            ),
+        };
+        match node {
+            Node::File(bytes) => {
+                out.insert(key, bytes);
+            }
+            Node::Link(target) => {
+                out.insert(key, format!("link:{}", target.display()).into_bytes());
+            }
+            Node::Dir => {}
+        }
+    }
+    out
+}
+
+/// Applies the command `step` prints in the Go fixture and checks the files it changed against
+/// the files the step's preview names.
+fn go_compare(fx: &GoFx, step: &Value) {
+    let id = step["step"].as_str().unwrap().to_string();
+    let said = previewed(step).unwrap_or_else(|e| panic!("{e}"));
+    let before = go_files(fx);
+    let v = fx.apply_step(step);
+    assert_eq!(v["ok"], json!(true), "{id}: {v}");
+    let did = written(&before, &go_files(fx));
+    assert_eq!(said, did, "step {id}: the preview and the apply differ");
+}
+
+fn ci_answers() -> Value {
+    json!({
+        "ci": {"kind": "cli", "systems": ["linux"], "deploy": {"enabled": false},
+               "visibility": "public", "strict": "report"},
+        "checks": [
+            {"id": "build", "command": "cargo build"},
+            {"id": "test", "command": "cargo test"}
+        ],
+    })
 }
 
 /// Applies every ready step of the plan one by one and checks each against its preview.
@@ -282,4 +356,109 @@ fn every_ready_step_previews_the_files_its_apply_writes() {
             "github",
         ],
     );
+}
+
+#[test]
+fn the_ci_preview_names_the_files_project_ci_apply_writes() {
+    let fx = Fx::new();
+    fx.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    fx.with_profile_of(ci_answers());
+    let plan = fx.plan();
+    let ci = steps(&plan)
+        .into_iter()
+        .find(|s| s["step"] == json!("ci"))
+        .expect("a ci step");
+    assert_eq!(ci["state"], json!("ready"), "{ci}");
+    let said = previewed(&ci).unwrap_or_else(|e| panic!("{e}"));
+    let before = fx.files();
+    let v = fx.apply_step(&ci);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let did = written(&before, &fx.files());
+    assert!(
+        did.iter().any(|p| p.ends_with("manifests/ci.json")),
+        "the apply records the CI manifest: {did:?}"
+    );
+    assert_eq!(said, did, "the ci preview and the apply differ");
+}
+
+/// The settings step writes `.claude/settings.json` first; `hooks` is planned against that file.
+fn after_settings(fx: &GoFx) -> Value {
+    let plan = fx.update_plan();
+    let step = install_step(&plan, "claude-settings").expect("a claude-settings step");
+    if step["state"] == json!("ready") {
+        let out = fx.apply_step(step);
+        assert_eq!(out["ok"], json!(true), "{out}");
+    }
+    fx.update_plan()
+}
+
+/// A Go-generation project whose settings carry a Go-made `plansDirectory` (no launcher is
+/// needed to clean that key) and that the Go manifest does not record, so `go-settings` is the
+/// step that cleans it and `go-state` is not given the file.
+fn go_project_with_plans_key() -> GoFx {
+    let mut fx = GoFx::new();
+    fx.deployed(".moai/config/sections/a.yaml", "a: 1\n");
+    fx.write(
+        ".claude/settings.json",
+        r#"{"model":"opus","plansDirectory":".moai/plans"}"#,
+    );
+    fx.manifest();
+    fx
+}
+
+fn step_named(plan: &Value, name: &str) -> Value {
+    steps(plan)
+        .into_iter()
+        .find(|s| s["step"] == json!(name))
+        .unwrap_or_else(|| panic!("no {name} step: {plan}"))
+}
+
+#[test]
+fn the_go_settings_preview_names_the_file_go_settings_apply_cleans() {
+    let fx = go_project_with_plans_key();
+    let step = step_named(&fx.update_plan(), "go-settings");
+    assert_eq!(step["state"], json!("ready"), "{step}");
+    go_compare(&fx, &step);
+}
+
+#[test]
+fn the_reports_preview_names_the_files_reports_move_apply_moves() {
+    let fx = go_project_with_plans_key();
+    // The reports step asks git which files are tracked: the project is a repository.
+    common::git::git_ok(&fx.root, &["init", "-q"]);
+    let settings = step_named(&fx.update_plan(), "go-settings");
+    assert_eq!(fx.apply_step(&settings)["ok"], json!(true));
+    fx.write(".moai/reports/earlier.md", "an earlier report");
+    fx.write(".moai/reports/issue-bodies/1.md", "a body");
+    let step = step_named(&fx.update_plan(), "reports");
+    assert_eq!(step["state"], json!("ready"), "{step}");
+    go_compare(&fx, &step);
+}
+
+#[test]
+fn the_go_hooks_preview_names_the_files_go_hooks_apply_moves_and_writes() {
+    let fx = GoFx::new();
+    fx.write(".claude/hooks/moai/handle-a.sh", "#!/bin/sh\necho a\n");
+    fx.write(".claude/hooks/moai/handle-b.sh", "#!/bin/sh\necho b\n");
+    let handlers: Vec<Value> = ["handle-a.sh", "handle-b.sh"]
+        .iter()
+        .map(|s| json!({"type": "command", "command": format!("bash .claude/hooks/moai/{s}")}))
+        .collect();
+    fx.write(
+        ".claude/settings.json",
+        &json!({
+            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": handlers}]},
+            "permissions": {"deny": ["Bash(rm -rf:*)", "Read(./.env)"]},
+        })
+        .to_string(),
+    );
+    fx.with_profile();
+    let plan = after_settings(&fx);
+    let step = install_step(&plan, "hooks").expect("a hooks step");
+    assert_eq!(step["state"], json!("ready"), "{step}");
+    assert_eq!(step["apply"]["argv"][1], json!("go-hooks-apply"), "{step}");
+    go_compare(&fx, step);
 }
