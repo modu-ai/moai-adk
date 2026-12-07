@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261207-install-go-aside
 title: "새로 설치할 때 PATH 앞의 v3 moai를 확인받고 백업 이름으로 옮겨요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "리더 USER-DECISION 노트 13463(2026-12-07, 결정 로그 55): 사용자가 리더 채팅의 질문에 '승인 (Recommended)'을 골랐어요. 리더가 head 0b663c8d7c 에서 moai spec show 로 직접 읽은 approval_digest 를 노트가 이름으로 적었고 아래 digest 와 같아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요."
+  digest: "sha256:2ca9c6e4a6d3eca536d2f25d14f57ad8de7f0d3351c8154a5cc9aad94a39512b"
 ---
 
 # 새로 설치할 때 PATH 앞의 v3 moai를 확인받고 백업 이름으로 옮겨요
