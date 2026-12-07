@@ -230,22 +230,18 @@ fn install_inspect_names_the_build_commit() {
     assert_eq!(entry["receipt"]["build_commit"], json!(expected), "{entry}");
 }
 
-// SPEC-20261203-build-commit-metadata AC-6 (REQ-1), EXPECTED_RED on the base: both workflows
-// export MOAI_BUILD_COMMIT bound to github.sha, beside the build number's place (D-6). The base
-// names MOAI_BUILD_COMMIT nowhere, so the export assertion fails for each file.
+// SPEC-20261203-build-commit-metadata AC-6 (REQ-1): the workflow that builds exports
+// MOAI_BUILD_COMMIT bound to github.sha, beside the build number's place (D-6). Since
+// SPEC-20261207-release-ci-v4 the release workflow is the only one that builds.
 #[test]
 fn the_ci_workflows_export_the_build_commit() {
-    for name in ["release.yml"] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(".github/workflows")
-            .join(name);
-        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert!(
-            text.contains("MOAI_BUILD_COMMIT: ${{ github.sha }}"),
-            "{} exports no MOAI_BUILD_COMMIT bound to github.sha",
-            path.display()
-        );
-    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert!(
+        text.contains("MOAI_BUILD_COMMIT: ${{ github.sha }}"),
+        "{} exports no MOAI_BUILD_COMMIT bound to github.sha",
+        path.display()
+    );
 }
 
 // SPEC-20261203-build-commit-metadata REQ-1: cargo treats a watched path that does not exist
