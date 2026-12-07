@@ -121,3 +121,80 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | 체크 뒤에 빌드를 한다 | 사용자 결정 ⑳의 순서("체크 → 세 OS 빌드")예요. 체크가 실패하면 빌드 러너를 쓰지 않아요 | 병렬로 바꾸는 개정(`needs`만 달라져요) |
 | D-4 | `moai-label-sync.yml`에서 `pull_request` 트리거를 없앤다(기본값, Q3 답 대기) | 릴리스 PR에서 도는 것은 `audit-gate`와 `check-guard`뿐이어야 해요(결정 ⑳) | 트리거를 `v4`로 되돌리는 개정 |
 | D-5 | 집계 `ci`는 `needs` 결과를 보는 쉘 한 단계로 한다. 세 체크 호출이 이미 고정 커밋과 테스트 수를 스스로 확인해요 | `candidate-target.yml`이 고정 SHA 불일치와 "테스트 0개"를 실패로 처리해서 집계 명령 `moai gate-candidate-summary`의 재확인이 중복이고, 그 명령은 `pin` 작업 이름에 묶여 있어요 | 집계를 명령으로 바꾸는 개정 |
+
+## Result
+
+구현 커밋 두 개: `0e889333df`(워크플로우와 테스트), `c769f18cff`(v4 이름 바꾸기). AC-1~8의 verify 명령을 SPEC에 적힌 그대로 한 슬롯에서 돌렸고 모두 통과했어요(AC-6은 이력 목록에 `tests/card/release_branch_version.rs` 한 줄을 더해 다시 돌린 결과예요). AC-9(`check affected`)와 REQ-12의 원격 설정은 `not_run`이에요(점검 차례와 리더·사용자 몫).
+
+| AC | 테스트 | 결과 |
+| --- | --- | --- |
+| 1 | `release_ci_v4` `release_run_` | 5개 통과 |
+| 2 | `release_ci_v4` `aggregate_` | 5개 통과 |
+| 3 | `release_branch_version` `build_job` | 1개 통과 |
+| 4 | `release_branch_version` `publishes_nothing`, `jobs_keep_their_settings` | 2개 통과 |
+| 5 | `release_ci_v4` `triggers_` | 4개 통과 |
+| 6 | `release_ci_v4` `v4_scan_` | 2개 통과 |
+| 7 | `--lib` `tip_ci_judgment` | 2개 통과 |
+| 8 | `github_workflow_rules` | 28개 통과 |
+
+### 관찰과 빈틈
+
+- AC-2는 "일곱 job"이라고 적었지만 집계 `ci`가 보는 `needs`는 다섯이에요(`plan`, 세 체크, `build`; `build`는 세 target을 도는 행렬 하나). 승인된 문구를 바꾸면 다이제스트가 달라져서 그대로 두고, 테스트는 다섯 `needs`를 고정해요.
+- `tools/smoke/run.sh`를 부르던 `Smoke harness` 단계는 `ci.yml`에만 있어서 사라졌어요. 그 점검은 지금 CI도 테스트도 고정하지 않아요.
+- nextest 핀 검사 두 가지(`ci.yml`의 `version=`/`sum=`, `candidate.yml`의 64자리 형식)는 파일과 함께 없어졌어요. 64자리 형식은 `release_ci_v4`가 세 체크 job에서 다시 확인해요.
+- `tools/local_check.sh`, `tools/self_check.sh`와 `tests/local_check_test.py`는 기본 base 브랜치가 `v2026.11.0`인 채예요(No Python 지시로 파이썬 테스트를 못 바꿈). 스캔의 이력 목록에 이유와 함께 적었고 `docs/later.md`에 원인 줄을 남겼어요.
+- `moai gate-ci-superseded`, `moai gate-candidate-summary`를 부르는 워크플로우가 없어졌어요. 명령과 테스트는 그대로 두고 `docs/later.md`에 줄을 남겼어요.
+- 릴리스 실행의 체크 이름은 `release / check / <target> / check` 꼴이에요. `is_candidate_check`가 이 이름을 어떻게 읽는지는 AC-9 실행에서 확인해요(`not_run`).
+- Windows 빌드와 `--version` 확인 스크립트는 실제 Windows 러너에서 돌려 보지 못했어요(`not_run`).
+
+### 지운 테스트와 이유
+
+정확한 `#[test]` 수(앞 → 뒤): `github_workflow_rules.rs` 43 → 28, `release_pr_three_os.rs` 8 → 2, `release_branch_version.rs` 16 → 16, `workflow_ci_steps.rs` 59 → 37. 지운 테스트마다 그것을 쓸모없게 만든 파일이나 job을 적었어요. 목록은 앞의 이름 기준이라 이름만 바뀌어 남은 두 개(`the_decide_step_and_the_release_workflow_accept_the_same_branch_names` → `the_release_plan_accepts_exactly_the_release_branch_names`, `scope_the_four_workflows_run_python_only_to_install` → `scope_the_workflows_run_python_only_to_install`)가 들어 있어요. 이름이 바뀐 것을 빼면 줄어든 수와 같아요(15, 6, 22).
+
+```text
+tests/card/github_workflow_rules.rs::ci_builds_carry_the_run_number_on_the_first_attempt_only | ci.yml `check` and `windows-build` jobs removed (file deleted)
+tests/card/github_workflow_rules.rs::ci_targets_decide_scope_from_the_base_commit | ci.yml `targets` job and `check` name removed (file deleted)
+tests/card/github_workflow_rules.rs::ci_targets_decide_scope_from_the_base_commit_pinned_text | ci.yml `targets` decide step removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_moves_the_full_matrix_after_merge_without_cancelling_it | ci.yml triggers, concurrency and `windows-build` condition removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_post_merge_macos_waits_are_replaced_by_a_newer_merge | ci.yml `check` concurrency group and matrix removed (file deleted)
+tests/card/github_workflow_rules.rs::every_full_scope_job_sets_the_scope_and_keeps_the_diff_base | ci.yml `check` and `windows-build` CI_SCOPE jobs removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_dependency_cache_is_written_only_by_post_merge_runs | ci.yml `check` job dependency cache step removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg | ci.yml `check` matrix legs removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_hands_the_decided_matrix_from_targets_to_check | ci.yml `targets` -> `check` matrix hand-over removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_runs_every_target_as_a_nextest_and_a_rest_leg_pinned_text | ci.yml rest-leg build step and summary rows removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_runs_the_supported_targets_and_fails_when_any_fails | ci.yml `check`, `windows-x86_64` and aggregate `ci` jobs removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict | ci.yml `ci-verdict` job removed (file deleted)
+tests/card/github_workflow_rules.rs::rc_ci_reads_a_superseded_push_run_as_neutral_only_through_the_verdict_pinned_text | ci.yml `ci-verdict` step removed (file deleted)
+tests/card/github_workflow_rules.rs::candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them | candidate.yml `pin`, three target calls and `candidate` summary job removed (file deleted)
+tests/card/github_workflow_rules.rs::candidate_runs_the_three_targets_and_one_verdict_needs_all_of_them_pinned_text | candidate.yml `candidate` verdict step removed (file deleted)
+tests/card/release_pr_three_os.rs::a_release_pull_request_gets_the_full_matrix_and_the_windows_flag | ci.yml `decide` step removed (file deleted)
+tests/card/release_pr_three_os.rs::an_ordinary_pull_request_gets_the_full_matrix_and_no_windows_flag | ci.yml `decide` step removed (file deleted)
+tests/card/release_pr_three_os.rs::push_and_dispatch_keep_the_full_matrix | ci.yml `decide` step removed (file deleted)
+tests/card/release_pr_three_os.rs::the_windows_job_calls_the_candidate_target_with_the_candidates_windows_inputs | ci.yml `windows-x86_64` job and candidate.yml `windows-x86_64` job removed (both files deleted)
+tests/card/release_pr_three_os.rs::the_aggregate_fails_when_a_release_pull_requests_windows_check_did_not_succeed | ci.yml `ci` aggregate step (old shape with RELEASE/WINDOWS env) removed (file deleted)
+tests/card/release_pr_three_os.rs::the_build_job_runs_on_a_release_pull_request_and_as_before_after_a_merge | ci.yml `windows-build` job removed (file deleted)
+tests/card/release_pr_three_os.rs::the_decide_step_and_the_release_workflow_accept_the_same_branch_names | replaced by the_release_plan_accepts_exactly_the_release_branch_names: the ci.yml `decide` step half is gone, the release.yml plan half stays
+tests/workflow_ci_steps.rs::scope_the_check_job_runs_the_full_scope | ci.yml `check` job removed (file deleted)
+tests/workflow_ci_steps.rs::scope_the_windows_build_job_runs_the_full_scope | ci.yml `windows-build` job removed (file deleted)
+tests/workflow_ci_steps.rs::scope_every_job_that_reads_the_full_scope_sets_it | ci.yml jobs reading CI_SCOPE removed (file deleted)
+tests/workflow_ci_steps.rs::scope_the_targets_job_asks_no_classifier | ci.yml `targets` job removed (file deleted)
+tests/workflow_ci_steps.rs::scope_the_four_workflows_run_python_only_to_install | replaced by scope_the_workflows_run_python_only_to_install: ci.yml and candidate.yml removed from the list, release.yml added (renamed, `installs` is 1 now)
+tests/workflow_ci_steps.rs::candidate_the_verdict_step_ends_with_the_verdict | candidate.yml `candidate` job `Verdict` step removed (file deleted)
+tests/workflow_ci_steps.rs::candidate_the_verdict_job_builds_the_command_from_its_checkout | candidate.yml `candidate` job removed (file deleted)
+tests/workflow_ci_steps.rs::superseded_the_verdict_step_writes_a_state_only_for_a_read_run | ci.yml `ci-verdict` job `Superseded or failed` step removed (file deleted)
+tests/workflow_ci_steps.rs::superseded_the_verdict_job_builds_the_command_from_its_checkout | ci.yml `ci-verdict` job removed (file deleted)
+tests/workflow_ci_steps.rs::smoke_the_check_job_runs_the_harness_for_install_and_update | ci.yml `check` job `Smoke harness (install, update)` step removed (file deleted)
+tests/workflow_ci_steps.rs::smoke_a_workflow_without_the_step_says_so_and_nothing_else | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_the_step_in_another_job_is_not_the_check_job_step | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_the_step_before_the_check_set_is_refused | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_the_place_is_read_by_order_not_by_one_name | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_continue_on_error_is_refused | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_each_missing_part_is_named | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_the_build_after_the_harness_is_refused | same smoke step of ci.yml `check` (file deleted)
+tests/workflow_ci_steps.rs::smoke_the_step_comes_after_the_dependency_cache | ci.yml `check` job `Dependency cache` and smoke steps removed (file deleted)
+tests/workflow_ci_steps.rs::smoke_both_areas_passing_exits_zero | ran the ci.yml smoke step script (file deleted)
+tests/workflow_ci_steps.rs::smoke_a_failing_first_area_still_runs_the_second_and_exits_one | ran the ci.yml smoke step script (file deleted)
+tests/workflow_ci_steps.rs::smoke_a_failing_second_area_exits_one | ran the ci.yml smoke step script (file deleted)
+tests/workflow_ci_steps.rs::smoke_both_areas_failing_exits_one | ran the ci.yml smoke step script (file deleted)
+tests/workflow_ci_steps.rs::smoke_a_break_after_a_failure_is_seen_by_the_run | ran the ci.yml smoke step script (file deleted)
+```
