@@ -24,13 +24,19 @@
 # `candidate-target.yml`; (3) `build` builds the commit on the same three targets with
 # `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
 # `release build`), fails unless the binary and the tag agree on the version, and writes the
-# release note to the job summary; (4) `ci` is the one aggregate check of the run, and it
-# succeeds only when every job above succeeded. The release pull request (to `v4`) reads that
-# `ci` on its head commit, with `moai/audit`; no other workflow tests or builds.
+# release note to the job summary, and packs the v3 archive of its target
+# (`moai-adk_{version}_{os}_{arch}.tar.gz`, `.zip` on Windows: `moai`, `skills/` and `agents/`,
+# the form the v3 updater looks for) with its checksum line; (4) `v3-checksums` joins the three
+# lines into one `checksums.txt` and keeps it with the three archives; (5) `ci` is the one
+# aggregate check of the run, and it succeeds only when every job above succeeded. The release
+# pull request (to `v4`) reads that `ci` on its head commit, with `moai/audit`; no other workflow
+# tests or builds. SPEC-20261207-upgrade-path-v3 adds the v3 archives (user decision 2026-12-07).
 #
-# What it never does: create a tag, create or publish a release, upload anything, call the
-# GitHub API or read a secret; its token is read-only. Pushing the tag and publishing the
-# release are the person's steps (guarded, confirmed each time). Rules this file keeps
+# What it never does: create a tag, create or publish a release, call the GitHub API or read a
+# secret; its token is read-only. It uploads no release asset: the v3 archives are kept only as
+# workflow artifacts (`actions/upload-artifact`), which the person downloads when publishing.
+# Pushing the tag, publishing the release and marking it latest are the person's steps (guarded,
+# confirmed each time). Rules this file keeps
 # (tests/release_branch_version.rs pins them):
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer run never cancels an older one;
@@ -311,8 +317,103 @@ jobs:
             echo "- serial: ${SERIAL} (the release number inside its week, counted from 0)"
             echo "- --version: ${first}; release build ${SERIAL} (MOAI_RELEASE_VERSION)"
             echo
-            echo "This run made no tag and no release and uploaded nothing. Pushing the tag and publishing the release are the person's steps."
+            echo "This run made no tag and no release and uploaded no release asset. Pushing the tag and publishing the release are the person's steps."
           } >> "$GITHUB_STEP_SUMMARY"
+      # The v3 archive of this target, the form the v3 updater looks for: `moai-adk_{version}_
+      # {os}_{arch}`, with the Go names of the system and the architecture, holding `moai`,
+      # `skills/` and `agents/`. The checksum line is `<sha256>  <file>`, two spaces.
+      - name: v3 archive and its checksum line
+        id: v3
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          fail() { echo "$1" >&2; exit 1; }
+
+          case "$TARGET" in
+            linux-x86_64) goos=linux; goarch=amd64; ext=tar.gz ;;
+            macos-arm64) goos=darwin; goarch=arm64; ext=tar.gz ;;
+            windows-x86_64) goos=windows; goarch=amd64; ext=zip ;;
+            *) fail "no v3 archive name for the target ${TARGET}" ;;
+          esac
+          name="moai-adk_${VERSION}_${goos}_${goarch}.${ext}"
+          mkdir -p dist-v3/stage
+          cp "target/release/${EXE}" dist-v3/stage/
+          cp -R skills agents dist-v3/stage/
+          if [ "$ext" = tar.gz ]; then
+            tar -C dist-v3/stage -czf "dist-v3/${name}" .
+          else
+            pwsh -NoProfile -Command "Compress-Archive -Path 'dist-v3/stage/*' -DestinationPath 'dist-v3/${name}'"
+          fi
+          [ -s "dist-v3/${name}" ] || fail "dist-v3/${name} is missing or empty"
+          if command -v sha256sum >/dev/null 2>&1; then
+            hex="$(sha256sum "dist-v3/${name}" | cut -d ' ' -f 1)"
+          else
+            hex="$(shasum -a 256 "dist-v3/${name}" | cut -d ' ' -f 1)"
+          fi
+          [ "${#hex}" = 64 ] || fail "the checksum of ${name} is not 64 hex digits"
+          printf '%s  %s\n' "$hex" "$name" > "dist-v3/checksum-${TARGET}.txt"
+          rm -rf dist-v3/stage
+          echo "archive=${name}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: v3-${{ matrix.target }}
+          path: dist-v3/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The three checksum lines of the build legs, joined into the one `checksums.txt` the v3
+  # updater reads next to the archives, and kept with them as the artifact `moai-adk-v3-{version}`.
+  # Nothing is published: the person downloads the artifact when publishing the release.
+  v3-checksums:
+    name: release / v3 checksums
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: v3-*
+          path: dist-v3
+          merge-multiple: true
+      - name: Join the checksum lines
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          fail() { echo "$1" >&2; exit 1; }
+
+          cd dist-v3
+          count="$(ls checksum-*.txt | wc -l | tr -d ' ')"
+          [ "$count" = 3 ] || fail "expected 3 checksum lines files, found ${count}"
+          cat checksum-*.txt | sort -k 2 > checksums.txt
+          rm checksum-*.txt
+          [ "$(wc -l < checksums.txt | tr -d ' ')" = 3 ] || fail "checksums.txt does not hold 3 lines"
+          while read -r hex file; do
+            [ -s "$file" ] || fail "${file} is named by checksums.txt and missing"
+            case "$file" in
+              "moai-adk_${VERSION}_"*) ;;
+              *) fail "${file} does not carry the version ${VERSION}" ;;
+            esac
+          done < checksums.txt
+          {
+            echo "## v3 archives: ${VERSION}"
+            echo
+            echo '```'
+            cat checksums.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moai-adk-v3-${{ needs.plan.outputs.version }}
+          path: dist-v3/
+          if-no-files-found: error
+          retention-days: 7
 
   # The one aggregate check of a release run. `!cancelled()` (as the old `ci` aggregate, #2312):
   # a failed, cancelled or skipped job must fail this check, not skip it. The ruleset's required
@@ -321,7 +422,7 @@ jobs:
   ci:
     name: ci
     if: ${{ !cancelled() }}
-    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build]
+    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build, v3-checksums]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -334,10 +435,11 @@ jobs:
           CHECK_MACOS: ${{ needs.check-macos-arm64.result }}
           CHECK_WINDOWS: ${{ needs.check-windows-x86_64.result }}
           BUILD: ${{ needs.build.result }}
+          V3_CHECKSUMS: ${{ needs.v3-checksums.result }}
         shell: bash
         run: |
           failed=0
-          for pair in "plan=$PLAN" "check-linux-x86_64=$CHECK_LINUX" "check-macos-arm64=$CHECK_MACOS" "check-windows-x86_64=$CHECK_WINDOWS" "build=$BUILD"; do
+          for pair in "plan=$PLAN" "check-linux-x86_64=$CHECK_LINUX" "check-macos-arm64=$CHECK_MACOS" "check-windows-x86_64=$CHECK_WINDOWS" "build=$BUILD" "v3-checksums=$V3_CHECKSUMS"; do
             name="${pair%%=*}"
             result="${pair#*=}"
             echo "${name}: ${result}"
@@ -346,5 +448,5 @@ jobs:
               failed=1
             fi
           done
-          echo "## ci: plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, builds ${BUILD}" >> "$GITHUB_STEP_SUMMARY"
+          echo "## ci: plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, builds ${BUILD}, v3 archives ${V3_CHECKSUMS}" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"

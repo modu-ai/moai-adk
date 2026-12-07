@@ -90,7 +90,19 @@ fn leading_color(argv: &[String]) -> Option<(moai_cli::ui::ColorFlag, usize)> {
 /// the same word with or without it.
 fn command_argv() -> &'static [String] {
     static ARGV: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    ARGV.get_or_init(|| without_leading_color(std::env::args().collect()))
+    ARGV.get_or_init(|| without_leading_color(without_reexec_flag(std::env::args().collect())))
+}
+
+/// The word the v3 updater puts first when it starts the binary it just installed
+/// (`moai --moai-reexeced update …`); the rest of the line is the command as given
+/// (SPEC-20261207-upgrade-path-v3 REQ-5).
+const REEXEC_FLAG: &str = "--moai-reexeced";
+
+fn without_reexec_flag(mut argv: Vec<String>) -> Vec<String> {
+    if argv.get(1).is_some_and(|w| w == REEXEC_FLAG) {
+        argv.remove(1);
+    }
+    argv
 }
 
 fn without_leading_color(mut argv: Vec<String>) -> Vec<String> {
@@ -981,6 +993,14 @@ enum Command {
         #[arg(long, hide = true, value_name = "URL")]
         base_url: Option<String>,
     },
+    /// Check that this binary has its package beside it
+    ///
+    /// What the auto-update runs on a binary it has just written, before it switches the link
+    /// (SPEC-20261207-upgrade-path-v3): the package this binary carries is laid out in its
+    /// version folder when a target is missing, and the folder is read back. Exits 0 only when
+    /// `skills/moai` and `agents` sit beside the binary. Prints nothing.
+    #[command(hide = true)]
+    PackageEnsure,
     /// Preview moving the Go-era .moai folder
     ///
     /// Read-only preview of the Go-generation state in PROJECT (#2561): which files the Go
@@ -1462,6 +1482,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         AtlasGraph { .. } => "atlas.graph",
         Update { .. } => "update.run",
         AutoUpdateCheck { .. } => "auto_update.check",
+        PackageEnsure => "package.ensure",
         UpdateApply { .. } => "update.apply",
         GoStatePlan { .. } => "go_state.plan",
         GoStateApply { .. } => "go_state.apply",
@@ -2988,7 +3009,7 @@ fn env_home() -> Option<PathBuf> {
 }
 
 pub(crate) fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().collect();
+    let argv: Vec<String> = without_reexec_flag(std::env::args().collect());
     if argv.get(1).is_some_and(|w| w == GO_HOOK_WORD) {
         return hook_word_main(&argv);
     }
@@ -3057,6 +3078,22 @@ pub(crate) fn main() -> ExitCode {
             });
         }
         return ExitCode::SUCCESS;
+    }
+    // The package check the auto-update runs on a binary it has just written: quiet, exit 0 only
+    // when the package sits beside the binary.
+    if let Some(Command::PackageEnsure) = &cli.command {
+        let done = env_home()
+            .ok_or_else(|| "HOME is not set".to_string())
+            .and_then(|home| moai_cli::self_package::ensure(&home))
+            .and_then(|()| moai_cli::update::installed_package_dir())
+            .and_then(|_| moai_cli::update::installed_agents_dir());
+        return match done {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!("package-ensure: {reason}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Some(Command::Statusline {
         refresh_counts: true,

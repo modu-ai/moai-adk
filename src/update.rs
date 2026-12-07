@@ -1985,9 +1985,10 @@ pub fn installed_package_dir() -> Result<PathBuf> {
             Err("the installed skill package folder is a symlink; refused".into())
         }
         _ => Err(format!(
-            "no skill package installed with this binary (expected {}); use update-plan and \
-             update-apply with a package folder instead",
-            dir.display()
+            "no skill package installed with this binary (expected {}); install a whole version \
+             with `{}`, or use update-plan and update-apply with a package folder instead",
+            dir.display(),
+            crate::self_package::INSTALL_COMMAND
         )),
     }
 }
@@ -2682,6 +2683,9 @@ fn update_command_core(
     )?;
     const PERMISSION: &str = "moai-cli update confirmation";
     crate::progress::note_msg(crate::ui_text::Msg::UpdatePackage, &[]);
+    // A binary that landed alone in its version folder lays out the package it carries first
+    // (SPEC-20261207-upgrade-path-v3 REQ-2); a link at a target is refused (REQ-3).
+    crate::self_package::ensure(home)?;
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
     let staged = stage_package(&package)?;

@@ -99,18 +99,23 @@ fn an_install_with_agents_inside_the_skill_moves_to_the_new_layout() {
     assert!(copied.is_file(), "a preview deletes nothing");
 }
 
-/// #2721: a release folder without `agents/` (or with a symlink there) is refused with the
-/// expected path; nothing is written.
+/// #2721: a release folder with a symlink or a file where `agents/` belongs is refused with the
+/// path named; nothing is written. A folder without `agents/` gets the agents the binary carries
+/// (SPEC-20261207-upgrade-path-v3 REQ-2), so a missing folder is no longer an error there.
 #[test]
 fn a_release_without_a_real_agent_folder_is_refused() {
     let (_t, home, exe, pkg) = setup();
     let agents = pkg.parent().unwrap().parent().unwrap().join("agents");
     fs::remove_dir_all(&agents).unwrap();
-    let before = state(&home);
     let out = run(&exe, &home, &["update"]);
-    assert!(!out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("no agent sources installed"), "{text}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(agents.join("impl.md").is_file(), "the agents were unpacked");
+    fs::remove_dir_all(&agents).unwrap();
+    let before = state(&home);
     std::os::unix::fs::symlink(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("agents"),
         &agents,
@@ -118,10 +123,11 @@ fn a_release_without_a_real_agent_folder_is_refused() {
     .unwrap();
     let out = run(&exe, &home, &["update"]);
     assert!(!out.status.success());
-    // Refused where the release folder is resolved, before any source is read.
+    // Refused before anything is unpacked or read, with the path named.
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("installed agent source folder is a symlink"),
+        text.contains(&format!("{}", agents.display()))
+            && text.contains("is a link or not a folder"),
         "{text}"
     );
     // A file in its place is refused the same way.
@@ -130,7 +136,8 @@ fn a_release_without_a_real_agent_folder_is_refused() {
     let out = run(&exe, &home, &["update"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("the installed agent source path is not a folder"),
+        text.contains(&format!("{}", agents.display()))
+            && text.contains("is a link or not a folder"),
         "{text}"
     );
     assert_eq!(state(&home), before);
