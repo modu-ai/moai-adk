@@ -7,6 +7,8 @@ sidebar:
 
 This page is the complete command listing, grouped exactly as `moai help --all` prints it (the same listing lives in the repository at `tests/fixtures/help/all.txt`, with a placeholder version, so the page and the help cannot drift apart). Run `moai <command> --help` for any command's options and examples. `moai cc` and `moai glm` start sessions — their launch options are on [Sessions](/setup/sessions/) and with `moai --help`.
 
+Some commands in the Project, Lane and leader and Internal groups read or write GitHub (`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub is not the work ledger: the ledger is the local card ledger (`moai card`), and GitHub carries releases, CI and the release gate. The pull request those commands work on is the release pull request. See [GitHub](/reference/github/).
+
 ## Start
 
 | Command | One-line help |
@@ -23,6 +25,7 @@ This page is the complete command listing, grouped exactly as `moai help --all` 
 | `project-apply` | Write a previewed project profile |
 | `project-update-plan` | Preview the whole project update in one view |
 | `project-update-decline` | Decline a choice step of the project update, or ask again |
+| `project-update-keep` | Keep the held step's project files, clearing the mark |
 | `project-update-leftovers-apply` | Archive leftovers of an earlier generation into a backup |
 | `project-update-leftovers-revert` | Put archived leftovers back |
 | `work-flow-plan` | Reads only. Print the integration-branch question evidence |
@@ -40,6 +43,7 @@ This page is the complete command listing, grouped exactly as `moai help --all` 
 | `docs-sync` | Report missing and stale translations |
 | `docs-stamp` | Record the English source a translation was made from |
 | `tdd` | Record the TDD cycle that locks the RED tests during GREEN |
+| `ledger-export` | Commit the ledger events to the repository's ledger ref |
 | `ledger-register-plan` | Preview registering the project's ledger |
 | `ledger-register-apply` | Create the previewed project ledger |
 | `card-import-plan` | Preview importing a host's open issues as cards |
@@ -149,6 +153,7 @@ This page is the complete command listing, grouped exactly as `moai help --all` 
 | `key-remove` | Remove a provider key from the vault |
 | `key-use` | Choose the named glm key of this project |
 | `key-which` | Say which glm key a launch from this folder uses |
+| `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |
@@ -170,6 +175,8 @@ This page is the complete command listing, grouped exactly as `moai help --all` 
 | `improve-plan` | Plan lessons for a project skill or agent file |
 | `improve-note` | Append one observed problem to the project's notes file |
 | `improve-eval` | Judge recorded runs against the evaluation cases |
+| `improve-apply` | Apply saved improve plans to their targets |
+| `improve-revert` | Revert one applied improve round by its receipt |
 
 ## Lane and leader
 
@@ -308,6 +315,8 @@ This page is the complete command listing, grouped exactly as `moai help --all` 
 | `archive-search` | Search the archived SPECs |
 | `worktree-gc-plan` | Preview removing or trimming merged worktrees |
 | `worktree-gc-apply` | Remove or trim the previewed worktrees |
+| `worktree-remove-plan` | Preview the worktrees that may be removed |
+| `worktree-remove-apply` | Remove the confirmed worktrees |
 | `branch-gc-plan` | Preview deleting the merged, unused local branches |
 | `branch-gc-apply` | Delete the previewed local branches |
 | `worktree-slot` | Fixed worktree slots, warmed from the seed |
@@ -324,10 +333,10 @@ The groups map to the pages of this guide:
 | Group | Explained on |
 | --- | --- |
 | Start | [Sessions](/setup/sessions/) — launch options, roles, session names |
-| Project | [Project setup](/workflow/project-setup/) (project, agents, generation, language), [SPEC and TDD](/workflow/spec-and-tdd/) (spec, tdd), [Cards](/workflow/cards/) (card, ledger, card-import, card-summary), [Documentation](/workflow/docs/) (docs), [Claude Code and git settings](/setup/host-settings/) (claude-settings, secret-deny, hooks, git-hooks, go-hooks, go-settings, agents-merge, claude-md), [GitHub](/reference/github/) (github, project-ci, labels), [Checks](/workflow/verify/) (check, project-check), [Code index and search](/setup/code-map/) (index-build), [Diagnose problems](/help/diagnose/) (check-tree) |
-| Update and move | [Update and recovery](/setup/update/) (update, update-plan, update-apply, recovery, apply-recover), [Move from the Go generation](/start/migrate-from-go/) (go-state, go-residue, home-state, home-retire, home-archive, layout, migrate, skills-legacy, host-wake), [Cleanup](/help/cleanup/) (cleanup, tidy, reports-move), [Worktrees](/setup/worktrees/) (worktree-move), [Install](/start/install/) (bin-names) |
+| Project | [Project setup](/workflow/project-setup/) (project, agents, generation, language), [SPEC and TDD](/workflow/spec-and-tdd/) (spec, tdd), [Cards](/workflow/cards/) (card, ledger, card-import, card-summary), [Documentation](/workflow/docs/) (docs), [Claude Code and git settings](/setup/host-settings/) (claude-settings, secret-deny, hooks, git-hooks, go-hooks, go-settings, agents-merge), [Move from the Go generation](/start/migrate-from-go/) (claude-md), [GitHub](/reference/github/) (github, project-ci, labels), [Checks](/workflow/verify/) (check, project-check), [Code index and search](/setup/code-map/) (index-build), [Diagnose problems](/help/diagnose/) (check-tree) |
+| Update and move | [Update and recovery](/setup/update/) (update, update-plan, update-apply, recovery, apply-recover), [Move from the Go generation](/start/migrate-from-go/) (go-state, go-residue, home-state, home-retire, home-archive, layout, migrate, skills-legacy), [Cleanup](/help/cleanup/) (cleanup, tidy, reports-move), [Worktrees](/setup/worktrees/) (worktree-move) |
 | Keys | [Keys and models](/setup/keys-and-models/) |
-| Diagnose | [Diagnose problems](/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, optimize-plan, improve), [Worktrees](/setup/worktrees/) (worktree-report), [Install](/start/install/) (install-inspect) |
-| Lane and leader | [Leader and lane sessions](/workflow/team/) (leader, lane, dispatch, message, decision, goal, session, usage-limit, host-wake, flow), [Review and merge](/workflow/review-and-merge/) (audit-claim, audit-gate, audit-slot, audit-clone-plan, release-audit-summary, trailers, bundle, gate, build-number), [GitHub](/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [Worktrees](/setup/worktrees/) (worktree-plan, worktree-apply), [Checks](/workflow/verify/) (heavy-slot, scope-check) |
-| Checks | [Checks](/workflow/verify/) (repo-scans, pr-self-audit-check, flake, parity-check, plan-admit, run-verify), [Review and merge](/workflow/review-and-merge/) (review-package, review-check, audit-delta, audit-reduce) |
-| Internal | [Code index and search](/setup/code-map/) (index-query, atlas, search, context), [Files and folders](/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC and TDD](/workflow/spec-and-tdd/) (archive, plan-admit), [Worktrees](/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [Cleanup](/help/cleanup/) (hygiene), [Claude Code and git settings](/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [Diagnose problems](/help/diagnose/) (snapshot-describe), [Review and merge](/workflow/review-and-merge/) (cost-report) |
+| Diagnose | [Diagnose problems](/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, improve), [Cleanup](/help/cleanup/) (optimize-plan), [Worktrees](/setup/worktrees/) (worktree-report), [Install](/start/install/) (install-inspect) |
+| Lane and leader | [Leader and lane sessions](/workflow/team/) (leader, lane, goal, session, flow), [Sessions](/setup/sessions/) (usage-limit), [Review and merge](/workflow/review-and-merge/) (audit-claim, audit-gate, release-audit-summary, trailers, bundle, gate), [GitHub](/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [Checks](/workflow/verify/) (heavy-slot), [Install](/start/install/) (build-number) |
+| Checks | [Checks](/workflow/verify/) (repo-scans, flake, parity-check, run-verify), [SPEC and TDD](/workflow/spec-and-tdd/) (plan-admit), [Review and merge](/workflow/review-and-merge/) (review-package, review-check) |
+| Internal | [Code index and search](/setup/code-map/) (index-query, atlas, search, context), [Files and folders](/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC and TDD](/workflow/spec-and-tdd/) (plan-admit), [Worktrees](/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [Cleanup](/help/cleanup/) (hygiene), [Claude Code and git settings](/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [Diagnose problems](/help/diagnose/) (snapshot-describe), [Checks](/workflow/verify/) (cost-report) |

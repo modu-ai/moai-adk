@@ -1,110 +1,70 @@
 ---
 title: 密钥与模型
-description: 把提供方密钥存入 vault，验证并移除它们，在项目间共享密钥，以及撤销一次更新对密钥所做的操作。
+description: 把 GLM 密钥存入保险库，选择一次启动使用哪个密钥，并撤销更新所做的改动。
 sidebar:
   order: 2
-source_blob: "6918fbf94dea124753d0ec9778795eaf5f6a1300"
+source_blob: "3a55e0a8a9a119b749b2c68a19e11f703dfd37c5"
 ---
 
-一个**提供方密钥**（让会话向模型提供方认证的秘密，例如 z.ai GLM 密钥）只需在 **vault**（MoAI 位于 `~/.moai/vault` 的加密存储）里存一次，之后会话使用它，任何人都不必再看到值本身。本页介绍密钥的存储、检查和移除，密钥的挑选顺序，命名密钥，团队共享密钥，以及如何撤销一次更新对密钥所做的操作。
+MoAI 可以通过同一个 Claude Code 启动器运行 GLM（z.ai）会话，命令是 `moai glm`。如果你要注册 z.ai，可以使用[推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)。这个推荐链接及其带来的推荐额度，都用于 moai-adk 的开源开发。z.ai 也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash），参见 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
 
-## 为什么需要 vault
+GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中。密钥名称和项目绑定只存放在保险库里，不会提交到任何仓库。没有任何命令会打印密钥的值、长度或指纹，唯一的例外是 `key-helper`：它只向非终端的标准输出，把密钥交给 Claude Code 的 `apiKeyHelper`。
 
-vault 把每个密钥保存为一条加密条目。密钥命令从不回显值：存储或检查命令的应答从不包含它，状态应答从不显示值、其长度或指纹。第一次 `moai key-set` 会创建 vault 的机器密钥，之后存储的一切都由它加密。
+## 本页内容
 
-## 存储密钥
+- 保存 GLM 密钥并给它命名
+- 把项目绑定到具名密钥
+- 查看一次启动使用哪个密钥
+- 在不显示密钥的前提下检查、列出和删除密钥
+- 移动或重命名项目文件夹会发生什么
+- 导入旧的密钥文件，以及撤销更新所做的密钥操作和模型保存
 
-值从标准输入读取，而不是从命令行。在终端里，除非你要求隐藏提示，否则命令会拒绝：
+## 保存密钥
 
-```sh
-moai key-set glm --prompt
-```
+`moai key-set glm` 把 GLM 密钥存入保险库。值可以在隐藏提示符处输入（`moai key-set glm --prompt`），也可以从标准输入读取（`moai key-set glm < key.txt`）；提示符会隐藏输入，所以你键入的内容不会回显。`moai key-set glm --shared` 保存所有项目共用的密钥，也就是启动自己没有密钥时回退使用的共享条目。
 
-在隐藏提示中输入密钥（关闭回显）。否则，从文件或管道传入值：
+## 给密钥命名
 
-```sh
-moai key-set glm < key.txt
-```
+`moai key-set glm --name work --prompt` 以名称 `work` 保存密钥。有了具名密钥，同一台机器上的不同项目可以使用不同的密钥。
 
-## 检查它
+## 绑定项目
 
-```sh
-moai key-status glm
-```
+在项目文件夹中运行 `moai key-use glm work`，该项目之后就使用以 `work` 保存的密钥。`moai key-use glm --clear` 移除绑定，但不会删除已保存的密钥。
 
-`moai key-status` 报告条目是否存在、是否完整、能否解密 — 不显示值本身。这是存储之后要运行的检查：`exists and decrypts` 意味着会话可以使用这个密钥。
+## 一次启动使用哪个密钥
 
-## 移除它
+`moai key-which glm` 会说明在当前文件夹启动 `moai glm` 时使用哪个密钥，以及它的来源。环境变量 `ANTHROPIC_AUTH_TOKEN` 优先：设置了它，启动就使用它，不读取保险库；这时 `key-which glm` 还会给出被该变量绕过的保险库选择，也就是在没有该变量时保险库会选的来源和绑定的名称。
 
-```sh
-moai key-remove glm
-```
+## 选择顺序
 
-不带 `--yes` 时，命令只报告将会移除什么；`moai key-remove glm --yes` 才真正移除。vault 的机器密钥和磁盘上任何旧式密钥文件都原封不动。
+1. 环境变量 `ANTHROPIC_AUTH_TOKEN`
+2. 项目绑定的名称（`moai key-use glm`）
+3. 项目自己的保险库条目
+4. 共享条目（`moai key-set glm --shared`）
 
-## 挑选顺序
+如果启动选中了项目绑定的名称，而该密钥不存在或无法读取，启动就会停止。它不会回退到别的密钥；请先重新记录该密钥，或设置共享密钥，再启动。
 
-```mermaid
-flowchart TD
-    env["环境里的<br/>ANTHROPIC_AUTH_TOKEN"] -->|"已设置"| run["使用那个值"]
-    env -->|"未设置"| bound["绑定的名称<br/>本项目的命名密钥"]
-    bound -->|"找到"| run
-    bound -->|"缺失"| stop["启动就此停止<br/>不回退到其他密钥"]
-    bound -->|"未绑定"| proj["项目密钥<br/>本项目的 vault 条目"]
-    proj -->|"找到"| run
-    proj -->|"未找到"| shared["共享密钥<br/>vault 的共享条目"]
-```
+## 检查、列出和删除密钥
 
-GLM 会话用哪个密钥运行，按下面的顺序决定，先匹配者胜：
+`moai key-status glm` 报告选择顺序所选条目的状态，不显示密钥。`key-status glm --shared` 检查共享条目，`key-status glm --name <name>` 检查某个具名条目。在有绑定的项目里，答复会给出绑定的密钥名称，并指向 `moai key-which glm`，由它说明一次启动用哪个密钥。`moai key-list glm` 列出所有已保存的具名 glm 密钥，附带条目状态和绑定到它的项目文件夹；读不出的记录会被报告，不会被悄悄跳过。两个命令都不显示密钥的值、长度或指纹。
 
-1. **环境里的 `ANTHROPIC_AUTH_TOKEN`** — 提供方客户端读取的变量。若已设置，就用那个值，不查 vault。
-2. **绑定到本项目的名称** — 本项目选择的命名密钥（`moai key-use glm <name>`）。密钥缺失或不可读时，启动就地停止 — 不回退到下一步。
-3. **项目密钥** — 为当前项目存储的条目（不带 `--shared` 的 `moai key-set glm`）。
-4. **共享密钥** — 每个项目都使用的条目（`--shared`）。
+`moai key-remove glm` 只报告将要删除什么；`moai key-remove glm --yes` 才会删除。`--shared` 和 `--name <name>` 用来选择共享条目或某个具名密钥。删除具名密钥时，答复还会列出绑定到该名称的项目，它们的绑定保持不变：绑定了已删除密钥的项目，在拿到别的密钥之前，下次启动都会停止。保险库的机器密钥和任何旧的密钥文件都不会被触碰。
 
-## 团队共享密钥
+## 文件夹被移动的警告
 
-`--shared` 把每个项目都使用的密钥存储在 vault 的共享文件夹里 — 在一台为多个项目工作的机器上，设一次就够：
+保险库把项目密钥和绑定放在一个以项目名称生成的文件夹之下。重命名或移动主项目文件夹，会改变解析到的保险库文件夹，于是启动会回退到共享密钥，或者找不到密钥。如果名称前缀相同、十六进制部分不同的同级保险库文件夹里存有密钥或绑定，`moai key-which glm` 和启动器就会发出警告：可能是该文件夹以前的名称，也可能这个文件夹是同一项目的另一份克隆。可能性就这两种。警告会给出重新记录密钥的命令：`moai key-use glm <name>`，共享密钥则用 `moai key-set glm --shared`。
 
-```sh
-moai key-set glm --shared --prompt
-moai key-status glm --shared
-moai key-remove glm --shared --yes
-```
+## 导入旧的密钥文件
 
-## 命名密钥
+存放在普通文件里的密钥，分两步进入保险库。`moai key-import-plan glm` 预览导入（哪个文件，导入到哪个目标文件夹），从不打印值，也不写入任何东西。`moai key-import-apply --plan-digest <digest> --permission-reference <ref> glm` 把预览过的文件里的密钥复制进保险库；回读必须一致，旧文件保留不动。两个命令都可以加 `--shared`，改为导入共享条目而不是项目条目。
 
-一个项目可以保存多个带名字的密钥，并把自己绑定到其中一个。命名密钥的存储方式与普通密钥相同 — 隐藏提示、文件或管道：
+## 撤销更新所做的改动
 
-```sh
-moai key-set glm --name work --prompt
-```
+两个命令可以撤销一次已确认的 `moai update`，各自从该次更新打印的 receipt id 开始。
 
-`moai key-use glm work` 把本项目绑定到命名密钥；`moai key-use glm --clear` 解除绑定。`moai key-which glm` 报告从这个文件夹启动会读取哪个来源。任何命令都不显示密钥值。
-
-有绑定时，挑选顺序在环境与项目条目之间多出一步：环境里的 `ANTHROPIC_AUTH_TOKEN`，然后是绑定到本项目的名称，然后是项目条目，最后是 `_shared` 条目 — 先匹配者胜。当绑定名称的密钥缺失或不可读时，启动就此停止 — 不回退到其他密钥。
-
-名称与绑定只保存在这台机器的 `~/.moai/vault` 里，从不提交到仓库。项目的各工作树共享绑定；重命名或移动主文件夹后需要重新绑定。
-
-## `moai cc` 对密钥做什么
-
-`moai cc` 不读 vault：它启动的是自己登录的 Claude Code。GLM 会话才需要存储的密钥 — 启动器需要环境里的 `ANTHROPIC_AUTH_TOKEN` 或一个密钥文件 — 而 vault 经宿主自己的辅助命令喂给它们：`moai key-helper glm` 把存储的密钥（绑定名称的密钥，否则本项目条目，再否则共享条目）作为标准输出的唯一内容打印出来，Claude Code 把它作为 `apiKeyHelper`（宿主需要密钥时调用的辅助命令）运行。它只在标准输出不是终端时打印；遇到终端、缺失的条目或被阻塞的条目时，它会在标准错误上打印一行纯文本并以 1 退出。
-
-## 把旧密钥文件迁入
-
-存放在普通文件里的密钥可以分两步迁入 vault。`moai key-import-plan glm` 预览导入 — 哪个文件、哪个目标文件夹 — 从不打印值，也不写入任何东西。`moai key-import-apply --plan-digest <digest> --permission-reference <ref> glm` 把预览文件中的密钥复制进来；读回必须一致，旧文件保留。
-
-## 撤销一次更新的密钥操作
-
-两个 revert 命令撤销一次 `moai update` 所确认的操作，各自依据那次更新打印的回执 id：
-
-- `moai keys-revert --receipt <keys-id> --permission-reference <ref> ~` 移除更新导入的 vault 条目 — 只在该条目仍持有更新写入的内容时；此后被改动过的条目会被跳过，并在输出中点名。原始密钥文件原封不动。
-- `moai models-revert --receipt <models-id> --permission-reference <ref> ~` 把启动器设置文件恢复为更新保存模型时那份回执所记录的样子 — 保存之前的文本逐字节还原，原本没有文件就保持没有。此后被改动过的文件不动，并在输出中点名。
+- `moai keys-revert --receipt <keys-id> --permission-reference <ref> ~` 删除更新导入的保险库条目，前提是该条目仍是更新写入的内容；之后被改动过的条目会被跳过并点名。原始密钥文件绝不会被触碰。
+- `moai models-revert --receipt <models-id> --permission-reference <ref> ~` 把启动器设置文件恢复成更新的模型保存所记下的样子：保存前的文本逐字节还原，原本没有文件就恢复为没有文件。之后被改动过的文件原样保留并点名。
 
 ## 模型与 effort
 
-会话以哪个模型和 effort 启动是启动器的选择，不是密钥设置 — 各宿主和角色的默认值以及覆盖它们的参数，见[会话](/zh/setup/sessions/)。
-
-## 接下来该看哪里
-
-[会话](/zh/setup/sessions/)讲启动参数，[首次运行](/zh/start/first-run/)讲存储密钥在首次会话顺序中的位置。
+一个会话以什么模型和 effort 启动，是启动器的选择，不是密钥设置。默认值以及覆盖它们的参数见[会话](/zh/setup/sessions/)。

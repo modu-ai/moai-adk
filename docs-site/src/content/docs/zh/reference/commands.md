@@ -3,10 +3,12 @@ title: 命令
 description: 按帮助分组列出全部 moai 命令，从帮助列表誊录，并附上哪一页讲解什么的索引。
 sidebar:
   order: 2
-source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
+source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 ---
 
 本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致（同一份列表也以占位版本保存在仓库的 `tests/fixtures/help/all.txt`，因此页面与帮助不会互相漂移）。任何命令的选项和示例请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
+
+项目、通道与 leader、内部这几组中有一些命令会读写 GitHub（`claim-*`、`queue-*`、`gate-*`、`pr-*`、`audit-gate`、`forge-*`、`labels-*`、`card-import-*`、`card-summary-*`）。GitHub 不是工作台账：工作台账是本地卡片台账（`moai card`），GitHub 承载发布、CI 和发布门禁。这些命令处理的 pull request 是发布 pull request。见 [GitHub](/zh/reference/github/)。
 
 ## 开始
 
@@ -24,6 +26,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `project-apply` | Write a previewed project profile |
 | `project-update-plan` | Preview the whole project update in one view |
 | `project-update-decline` | Decline a choice step of the project update, or ask again |
+| `project-update-keep` | Keep the held step's project files, clearing the mark |
 | `project-update-leftovers-apply` | Archive leftovers of an earlier generation into a backup |
 | `project-update-leftovers-revert` | Put archived leftovers back |
 | `work-flow-plan` | Reads only. Print the integration-branch question evidence |
@@ -41,6 +44,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `docs-sync` | Report missing and stale translations |
 | `docs-stamp` | Record the English source a translation was made from |
 | `tdd` | Record the TDD cycle that locks the RED tests during GREEN |
+| `ledger-export` | Commit the ledger events to the repository's ledger ref |
 | `ledger-register-plan` | Preview registering the project's ledger |
 | `ledger-register-apply` | Create the previewed project ledger |
 | `card-import-plan` | Preview importing a host's open issues as cards |
@@ -150,6 +154,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `key-remove` | Remove a provider key from the vault |
 | `key-use` | Choose the named glm key of this project |
 | `key-which` | Say which glm key a launch from this folder uses |
+| `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |
@@ -171,6 +176,8 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `improve-plan` | Plan lessons for a project skill or agent file |
 | `improve-note` | Append one observed problem to the project's notes file |
 | `improve-eval` | Judge recorded runs against the evaluation cases |
+| `improve-apply` | Apply saved improve plans to their targets |
+| `improve-revert` | Revert one applied improve round by its receipt |
 
 ## 通道与 leader
 
@@ -309,6 +316,8 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `archive-search` | Search the archived SPECs |
 | `worktree-gc-plan` | Preview removing or trimming merged worktrees |
 | `worktree-gc-apply` | Remove or trim the previewed worktrees |
+| `worktree-remove-plan` | Preview the worktrees that may be removed |
+| `worktree-remove-apply` | Remove the confirmed worktrees |
 | `branch-gc-plan` | Preview deleting the merged, unused local branches |
 | `branch-gc-apply` | Delete the previewed local branches |
 | `worktree-slot` | Fixed worktree slots, warmed from the seed |
@@ -325,10 +334,10 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | 分组 | 讲解它的页面 |
 | --- | --- |
 | 开始 | [会话](/zh/setup/sessions/) — 启动选项、角色、会话名 |
-| 项目 | [项目设置](/zh/workflow/project-setup/)（project、agents、generation、language）、[SPEC 与 TDD](/zh/workflow/spec-and-tdd/)（spec、tdd）、[卡片](/zh/workflow/cards/)（card、ledger、card-import、card-summary）、[文档](/zh/workflow/docs/)（docs）、[Claude Code 与 git 设置](/zh/setup/host-settings/)（claude-settings、secret-deny、hooks、git-hooks、go-hooks、go-settings、agents-merge、claude-md）、[GitHub](/zh/reference/github/)（github、project-ci、labels）、[检查](/zh/workflow/verify/)（check、project-check）、[代码索引与搜索](/zh/setup/code-map/)（index-build）、[排查问题](/zh/help/diagnose/)（check-tree） |
-| 更新与移动 | [更新与恢复](/zh/setup/update/)（update、update-plan、update-apply、recovery、apply-recover）、[从 Go 世代迁移](/zh/start/migrate-from-go/)（go-state、go-residue、home-state、home-retire、home-archive、layout、migrate、skills-legacy、host-wake）、[清理](/zh/help/cleanup/)（cleanup、tidy、reports-move）、[工作树](/zh/setup/worktrees/)（worktree-move）、[安装](/zh/start/install/)（bin-names） |
+| 项目 | [项目设置](/zh/workflow/project-setup/)（project、agents、generation、language）、[SPEC 与 TDD](/zh/workflow/spec-and-tdd/)（spec、tdd）、[卡片](/zh/workflow/cards/)（card、ledger、card-import、card-summary）、[文档](/zh/workflow/docs/)（docs）、[Claude Code 与 git 设置](/zh/setup/host-settings/)（claude-settings、secret-deny、hooks、git-hooks、go-hooks、go-settings、agents-merge）、[从 Go 世代迁移](/zh/start/migrate-from-go/)（claude-md）、[GitHub](/zh/reference/github/)（github、project-ci、labels）、[检查](/zh/workflow/verify/)（check、project-check）、[代码索引与搜索](/zh/setup/code-map/)（index-build）、[排查问题](/zh/help/diagnose/)（check-tree） |
+| 更新与移动 | [更新与恢复](/zh/setup/update/)（update、update-plan、update-apply、recovery、apply-recover）、[从 Go 世代迁移](/zh/start/migrate-from-go/)（go-state、go-residue、home-state、home-retire、home-archive、layout、migrate、skills-legacy）、[清理](/zh/help/cleanup/)（cleanup、tidy、reports-move）、[工作树](/zh/setup/worktrees/)（worktree-move） |
 | 密钥 | [密钥与模型](/zh/setup/keys-and-models/) |
-| 诊断 | [排查问题](/zh/help/diagnose/)（doctor、claude-doctor、identity、baseline-inventory、optimize-plan、improve）、[工作树](/zh/setup/worktrees/)（worktree-report）、[安装](/zh/start/install/)（install-inspect） |
-| 通道与 leader | [Leader 与通道会话](/zh/workflow/team/)（leader、lane、dispatch、message、decision、goal、session、usage-limit、host-wake、flow）、[评审与合并](/zh/workflow/review-and-merge/)（audit-claim、audit-gate、audit-slot、audit-clone-plan、release-audit-summary、trailers、bundle、gate、build-number）、[GitHub](/zh/reference/github/)（claim、queue、close-check、card-times、wait、pr、effect、labels-check）、[工作树](/zh/setup/worktrees/)（worktree-plan、worktree-apply）、[检查](/zh/workflow/verify/)（heavy-slot、scope-check） |
-| 检查 | [检查](/zh/workflow/verify/)（repo-scans、pr-self-audit-check、flake、parity-check、plan-admit、run-verify）、[评审与合并](/zh/workflow/review-and-merge/)（review-package、review-check、audit-delta、audit-reduce） |
-| 内部 | [代码索引与搜索](/zh/setup/code-map/)（index-query、atlas、search、context）、[文件与文件夹](/zh/reference/files/)（package、project-skill、skill-manifest、manifest-merge-driver）、[SPEC 与 TDD](/zh/workflow/spec-and-tdd/)（archive、plan-admit）、[工作树](/zh/setup/worktrees/)（worktree-gc、branch-gc、worktree-slot、worktree-new、worktree-install-plan）、[清理](/zh/help/cleanup/)（hygiene）、[Claude Code 与 git 设置](/zh/setup/host-settings/)（statusline、hook-receipt、hook-dispatch）、[排查问题](/zh/help/diagnose/)（snapshot-describe）、[评审与合并](/zh/workflow/review-and-merge/)（cost-report） |
+| 诊断 | [排查问题](/zh/help/diagnose/)（doctor、claude-doctor、identity、baseline-inventory、improve）、[清理](/zh/help/cleanup/)（optimize-plan）、[工作树](/zh/setup/worktrees/)（worktree-report）、[安装](/zh/start/install/)（install-inspect） |
+| 通道与 leader | [Leader 与通道会话](/zh/workflow/team/)（leader、lane、goal、session、flow）、[会话](/zh/setup/sessions/)（usage-limit）、[评审与合并](/zh/workflow/review-and-merge/)（audit-claim、audit-gate、release-audit-summary、trailers、bundle、gate）、[GitHub](/zh/reference/github/)（claim、queue、close-check、card-times、wait、pr、effect、labels-check）、[检查](/zh/workflow/verify/)（heavy-slot）、[安装](/zh/start/install/)（build-number） |
+| 检查 | [检查](/zh/workflow/verify/)（repo-scans、flake、parity-check、run-verify）、[SPEC 与 TDD](/zh/workflow/spec-and-tdd/)（plan-admit）、[评审与合并](/zh/workflow/review-and-merge/)（review-package、review-check） |
+| 内部 | [代码索引与搜索](/zh/setup/code-map/)（index-query、atlas、search、context）、[文件与文件夹](/zh/reference/files/)（package、project-skill、skill-manifest、manifest-merge-driver）、[SPEC 与 TDD](/zh/workflow/spec-and-tdd/)（plan-admit）、[工作树](/zh/setup/worktrees/)（worktree-gc、branch-gc、worktree-slot、worktree-new、worktree-install-plan）、[清理](/zh/help/cleanup/)（hygiene）、[Claude Code 与 git 设置](/zh/setup/host-settings/)（statusline、hook-receipt、hook-dispatch）、[排查问题](/zh/help/diagnose/)（snapshot-describe）、[检查](/zh/workflow/verify/)（cost-report） |

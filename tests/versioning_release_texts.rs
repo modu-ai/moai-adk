@@ -35,17 +35,20 @@ fn section(text: &str, heading: &str) -> String {
 }
 
 #[test]
-fn the_release_forms_and_both_branch_names_are_stated() {
+fn the_release_forms_and_the_one_branch_name_are_stated_and_no_candidate_form_remains() {
     let text = skill("versioning.md");
     for form in [
         "{head}.{yearweek}.{build}-dev",
         "{head}.{release week}.{serial}",
         "`release/v{head}.{yearweek}.{n}`",
-        "`release/rc/v{head}.{yearweek}.{n}`",
     ] {
         assert!(text.contains(form), "versioning.md lacks {form:?}");
     }
-    for gone in ["release/<40hex>", "release/rc/<40hex>"] {
+    for gone in [
+        "release/<40hex>",
+        "release/rc/<40hex>",
+        "release/rc/v{head}.{yearweek}.{n}",
+    ] {
         assert!(!text.contains(gone), "versioning.md still names {gone:?}");
     }
 }
