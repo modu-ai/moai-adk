@@ -4,16 +4,10 @@
 // the test processes get. Without that wiring the first `git` on PATH is still the shim and
 // the assertion below names it — that is the RED this file was written for.
 //
-// On Linux and Windows the body returns immediately, so those platforms
-// keep today's behaviour whatever this file holds; the macOS-only work is compiled in only
-// for macOS.
+// On Linux and Windows the body is empty (the work is compiled in only for macOS), so those
+// platforms keep today's behaviour whatever this file holds.
 #[test]
 fn tests_resolve_git_without_the_xcrun_shim() {
-    #[cfg(not(target_os = "macos"))]
-    {
-        return;
-    }
-
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::PermissionsExt;
