@@ -2102,6 +2102,14 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     (
         "update",
+        "confirm_go_aside",
+        "미리 보기의 `go_aside.confirm_token`: PATH 의 첫 `moai` 가 Go 세대이면 그 파일로 도는 \
+         프로세스에 SIGTERM 을 한 번 보내고(다른 신호는 없음) 최대 10초 기다린 뒤 파일을 같은 \
+         폴더의 `moai.v3-backup-<UTC>` 로 옮김. 혼자 실행되며 다른 확인 플래그와 같이 못 쓰고, \
+         터미널의 일반 예 답으로는 적용되지 않음",
+    ),
+    (
+        "update",
         "revert_switch",
         "앞선 --confirm-switch 가 `moai.before-<STAMP>` 로 보관한 옛 전환 스크립트를 되돌림. \
          혼자 실행되며 --confirm 류 플래그와 같이 못 씀",
