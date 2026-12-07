@@ -127,6 +127,10 @@ const EXEMPT: &[(&str, &str)] = &[
     ),
     ("tests/worktree_report.rs", "read_dir of temporary worktrees"),
     (
+        "tests/worktree_include_copy.rs",
+        "read_dir of the temporary worktrees and folders it builds; the checkout's own tree is read only through the two named root files `.gitignore` and `.worktreeinclude`, which the `reads-root-files` scan names",
+    ),
+    (
         "tests/build_commit_cli.rs",
         "read_dir of temporary homes' installation folders; CARGO_MANIFEST_DIR names only the workflows the reads-workflow-ci-steps scan covers and the skills/moai it spells is written into its temporary home",
     ),
@@ -889,8 +893,18 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     ),
     (
         "tests/worktree_place_cli.rs",
-        &[".gitignore", "README.md"],
-        "both are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+        &[".gitignore", ".worktreeinclude", "README.md"],
+        "all three are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+    ),
+    (
+        "tests/worktree_include_copy.rs",
+        &["src/worktree.rs"],
+        "a write-scope text in a claim record handed to `worktree-apply`, never opened",
+    ),
+    (
+        "tests/worktree_include_guard.rs",
+        &[".worktreeinclude"],
+        "the file name the guard looks for among the shipped files and the text it forbids in the other sources; the guard never opens a `.worktreeinclude`",
     ),
     (
         "tests/build_commit_cli.rs",
