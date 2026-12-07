@@ -833,6 +833,43 @@ fn land_batch_lands_a_held_head_as_a_slice() {
     assert_eq!(w.state(&clean), "done");
 }
 
+/// C-833: a batch lands a head whose card still has an open criterion without marking it met: the
+/// landing is recorded, the card stays open and the entry lists `open_criteria`; the card whose
+/// criterion the lane recorded met closes.
+#[test]
+fn land_batch_leaves_an_open_criterion_open_and_closes_the_met_card() {
+    let w = World::new();
+    let open = w.review_card("apps/a/", 2);
+    let met = w.active_card("apps/b/", 1);
+    w.met(&met, 1, "the lane's receipt");
+    w.to_review(&met);
+    let open_head = w.lane("notes/a.md");
+    let met_head = w.lane("notes/b.md");
+    w.pass(&open, &open_head, S_AUD, &[]);
+    w.pass(&met, &met_head, S_AUD, &[]);
+    let check = w.scripts.path().join("check.sh");
+    fs::write(&check, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&check, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let open_pair = format!("{open}={open_head}");
+    let met_pair = format!("{met}={met_head}");
+    let got = result(&w.card_with(
+        Some(S_LEAD),
+        &["land-batch", &met_pair, &open_pair, "--by", "leader"],
+        Some(&check),
+    ));
+    assert!(got["stopped"].is_null(), "{got}");
+    assert_eq!(got["landed"][0]["card"], json!(met), "{got}");
+    assert_eq!(got["landed"][0]["closed"], json!(true), "{got}");
+    assert_eq!(got["landed"][1]["card"], json!(open), "{got}");
+    assert_eq!(got["landed"][1]["closed"], json!(false), "{got}");
+    assert_eq!(got["landed"][1]["open_criteria"], json!([1, 2]), "{got}");
+    assert_eq!(w.statuses(&open), ["open", "open"]);
+    assert_ne!(w.state(&open), "done");
+    assert_eq!(w.events(&open, "card.landed"), 1);
+    assert_eq!(w.state(&met), "done");
+}
+
 /// A hold opens no way around the PASS a closing landing needs: a head asked to close whose PASS
 /// the check does not rely on (tier 1 with no receipt) is refused as before, held or not.
 #[test]
