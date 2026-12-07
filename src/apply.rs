@@ -580,10 +580,34 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     let parts = named_parts(rel);
     let current = crate::state_root::rel(root, "receipts");
     let legacy = format!("{}/receipts", crate::state_root::EARLIER_PROJECT_DIR);
+    // SPEC-20261202-receipt-save-path-guard revision 2: the store a switched layout keeps in HOME
+    // is blocked too. It is named once relative to the project, when it lies inside it (the names
+    // are then compared as for the other folders), and once as the absolute folder, which the disk
+    // comparison reaches however the project path is spelled. Without a switched layout neither
+    // exists and nothing else changes.
+    let switched = crate::layout::switched_dir(root, "receipts");
+    let switched_rel = switched
+        .as_deref()
+        .and_then(|dir| dir.strip_prefix(root).ok())
+        .map(|rel| {
+            rel.components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .filter(|rel| !rel.is_empty());
+    let switched_abs = switched.as_deref().map(|dir| dir.to_string_lossy());
     let mut blocked = vec![
         (current.as_str(), "receipt store path"),
         (legacy.as_str(), "receipt store path"),
     ];
+    blocked.extend(
+        switched_rel
+            .as_deref()
+            .into_iter()
+            .chain(switched_abs.as_deref())
+            .map(|folder| (folder, "receipt store path")),
+    );
     if crate::state_root::dir(root) != crate::state_root::MOAI_DIR {
         // In a mixed layout a write follows the read (SPEC-20261121-mixed-profile-read): the
         // receipt's own `.moai/project.yaml` is this apply's publish and stays recoverable,
