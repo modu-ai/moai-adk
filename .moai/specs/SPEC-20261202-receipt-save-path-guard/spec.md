@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261202-receipt-save-path-guard
 title: "되돌리기가 영수증 저장 폴더를 다른 철자로 적은 경로도 거절"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-02
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "리더 USER-DECISION 노트 13452(2026-12-07, 결정 로그 ㊿): 사용자가 리더 채팅의 질문에 '승인 (Recommended)'을 골랐어요. 리더가 head c1738bd912 에서 moai spec show 로 직접 읽은 approval_digest 를 노트가 이름으로 적었고 아래 digest 와 같아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요."
+  digest: "sha256:6ad0f280aff0955d0366409e7652799f51548f40e2fafb4b64b53fadca98b63a"
 ---
 
 # 되돌리기가 영수증 저장 폴더를 다른 철자로 적은 경로도 거절
@@ -88,7 +93,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - Q1: 이 작업을 왜 열었나요? → A: HOME 파일 되돌리기 작업 중에 영수증 저장 경로 거절이 다른 철자로 지나가는 것이 측정됐고(원장 노트 12087), 리더가 별도 작업으로 배정했어요.
 - Q2: D-1 은? → A: 원장 노트 12133(리더 기록)에 따르면 사용자가 어디서나 막기를 골랐고 개정 1 을 승인했어요. 레인은 그 선택을 직접 보지 않았어요.
-- Q3: HOME 쪽으로 옮긴 영수증 저장 폴더도 막는 폴더에 더할까요(revision 2)? → A: 아직 사용자에게 묻지 않았어요. 사용자가 이 일을 배포에 넣기로 했다는 것만 리더가 전했어요(결정 로그 ㊳). 개정 내용의 승인은 리더가 digest 를 읽고 사용자에게 물은 뒤 승인 줄로 옮겨 적어요.
+- Q3: HOME 쪽으로 옮긴 영수증 저장 폴더도 막는 폴더에 더할까요(revision 2)? → A: 사용자가 승인을 골랐어요(리더 노트 13452, 결정 로그 ㊿). 그 전에 사용자가 이 일을 배포에 넣기로 했다고 리더가 전했어요(㊳). 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요.
 
 ## Result
 
