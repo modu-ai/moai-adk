@@ -109,18 +109,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 구현 head `7f6540020460b66ebb63aa60b420e8f1c21a18d2`(이 Result 커밋은 그 위에 문서만 더해요). 카드 체크 `check-affected base=19bfeb92d235 head=7f6540020460 targets=300 … diff_check=0 fmt=0 test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0 … result=PASS`(selection=full)가 아래 테스트 전부를 포함해요. 이 PASS 앞에 내 결함으로 멈춘 실행이 둘 있었어요(`test_tables`, `windows_clippy`). 둘 다 고친 뒤의 PASS만 증거예요.
 
-| AC | 결과 | 증거 |
-| --- | --- | --- |
-| AC-1 | met | `self_package_cli embedded_package_digest_equals_source_tree` 통과. 뮤턴트(`build.rs`에서 `agents` 내장 제외)가 이 테스트를 실패시켰어요(exit 100). |
-| AC-2 | met | `a_version_folder_without_package_unpacks_it_on_update` 통과. 뮤턴트(펼치기 호출 제거) exit 100. |
-| AC-3 | met | `a_linked_unpack_target_is_refused` 통과. 뮤턴트(링크 허용) exit 100. |
-| AC-4 | met | `a_binary_outside_the_layout_prints_the_install_command` 통과. 뮤턴트(설치 명령 문구 제거) exit 100. |
-| AC-5 | met | `moai_reexeced_leading_flag_is_accepted` 통과. 뮤턴트(선행 플래그를 남김) exit 100. |
-| AC-6 | met | `auto_update_cli a_newer_release_installs_its_whole_version_before_the_link_switches` 통과: 임시 서버가 실제 `moai`(디버그 빌드 88 MB)를 내려주고, 링크가 바뀐 뒤 설치된 `moai update`가 exit 0으로 끝나요. |
-| AC-7 | met | `a_failed_package_check_leaves_the_previous_link` 통과. 뮤턴트(패키지 확인 분기 제거) exit 100. |
-| AC-8 | met | `--bin moai auto_update::tests::link_readback_mismatch_restores_the_previous_target` 통과(유닉스 전용). 뮤턴트(복원 제거) exit 100. |
-| AC-9 | met | `--test card release_suite::v4_tag_is_found_by_the_v3_model` 통과: workflow 텍스트의 아카이브 이름과 `checksums.txt` 줄 형식을 고정하고, 읽은 v3 소스를 따라 만든 모델이 `v4.…` 태그를 3.1.2보다 새것으로 읽으며 이름 붙은 태그는 못 읽는 것을 확인해요. |
-| AC-10 | met | `release_suite::the_release_workflow_publishes_nothing`과 `release_branch_version::the_workflow_publishes_nothing` 통과. artifact 보관 7일은 `the_jobs_keep_their_settings`가 고정하고 뮤턴트(90일)가 그 테스트를 실패시켰어요(exit 100). |
+- AC-1: met · `self_package_cli embedded_package_digest_equals_source_tree` 통과. 뮤턴트(`build.rs`에서 `agents` 내장 제외)가 이 테스트를 실패시켰어요(exit 100).
+- AC-2: met · `a_version_folder_without_package_unpacks_it_on_update` 통과. 뮤턴트(펼치기 호출 제거) exit 100.
+- AC-3: met · `a_linked_unpack_target_is_refused` 통과. 뮤턴트(링크 허용) exit 100.
+- AC-4: met · `a_binary_outside_the_layout_prints_the_install_command` 통과. 뮤턴트(설치 명령 문구 제거) exit 100.
+- AC-5: met · `moai_reexeced_leading_flag_is_accepted` 통과. 뮤턴트(선행 플래그를 남김) exit 100.
+- AC-6: met · `auto_update_cli a_newer_release_installs_its_whole_version_before_the_link_switches` 통과: 임시 서버가 실제 `moai`(디버그 빌드 88 MB)를 내려주고, 링크가 바뀐 뒤 설치된 `moai update`가 exit 0으로 끝나요.
+- AC-7: met · `a_failed_package_check_leaves_the_previous_link` 통과. 뮤턴트(패키지 확인 분기 제거) exit 100.
+- AC-8: met · `--bin moai auto_update::tests::link_readback_mismatch_restores_the_previous_target` 통과(유닉스 전용). 뮤턴트(복원 제거) exit 100.
+- AC-9: met · `--test card release_suite::v4_tag_is_found_by_the_v3_model` 통과: workflow 텍스트의 아카이브 이름과 `checksums.txt` 줄 형식을 고정하고, 읽은 v3 소스를 따라 만든 모델이 `v4.…` 태그를 3.1.2보다 새것으로 읽으며 이름 붙은 태그는 못 읽는 것을 확인해요.
+- AC-10: met · `release_suite::the_release_workflow_publishes_nothing`과 `release_branch_version::the_workflow_publishes_nothing` 통과. artifact 보관 7일은 `the_jobs_keep_their_settings`가 고정하고 뮤턴트(90일)가 그 테스트를 실패시켰어요(exit 100).
 
 ### not_run (실행하지 않았어요)
 
