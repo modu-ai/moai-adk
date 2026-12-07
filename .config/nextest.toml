@@ -20,7 +20,7 @@
 # below, with one `# allow: <predicate> | reason: <why>` line above it; tests/test_home_guard.rs
 # fails on an entry that has no reason or names no test.
 nextest-version = { required = "0.9.99", recommended = "0.9.152" }
-experimental = ["wrapper-scripts"]
+experimental = ["wrapper-scripts", "setup-scripts"]
 
 [test-groups]
 spawning-moai = { max-threads = 4 }
@@ -45,6 +45,22 @@ command = { command-line = 'tools/test_home_guard.sh', relative-to = 'workspace-
 platform = { host = 'cfg(unix)' }
 filter = 'all()' # home-guard-filter
 run-wrapper = 'home-guard'
+
+# Git path: once per run, before any test starts, the setup script resolves the real git with
+# `xcrun -f git` and exports a folder holding only it first on PATH through $NEXTEST_ENV, so the
+# run's git calls execute real git directly instead of the xcrun shim /usr/bin/git
+# (tools/test_git_path.sh). Setup scripts are an experimental nextest feature like the wrapper
+# above (the `experimental` line at the top); the PATH-front line is a derivation of the documented
+# `MY_ENV_VAR` example, not a quote: nexte.st shows no PATH example. When the real git cannot be
+# resolved the script exports nothing and the run keeps today's PATH; a non-unix host never matches
+# this block at all.
+[scripts.setup.git-path]
+command = { command-line = 'tools/test_git_path.sh', relative-to = 'workspace-root' }
+
+[[profile.default.scripts]]
+platform = { host = 'cfg(unix)' }
+filter = 'all()' # git-path-filter
+setup = 'git-path'
 
 # Test groups of `moai check affected` (SPEC-20261206-test-split REQ-1 to REQ-4). The test step runs
 # three nextest runs in this order and stops at the first group that fails:
