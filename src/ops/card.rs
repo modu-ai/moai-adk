@@ -871,7 +871,10 @@ enum Action {
     /// Reads the ledger, the session registry and the reservations only, and prints one JSON
     /// object: `open` (cards that are not `done` and not withdrawn or folded, the count `card
     /// list` prints too) and `closed` (withdrawn or folded), `waiting_to_land` (the cards in
-    /// review whose current head passed, with the oldest age), `ended_reservations` (cards whose
+    /// review whose current head passed and that the integration branch does not hold yet, with
+    /// the oldest age), `landed_open_criteria` (the cards in review whose passed head the
+    /// integration branch already holds: landed, with criteria still open; read with one
+    /// read-only git question, and empty when the branch cannot be read), `ended_reservations` (cards whose
     /// holder session has ended, with the time the lease runs out), `ended_auditors` (assigned
     /// auditors whose launcher has exited), `decisions` (decision requests nobody answered) and
     /// `proposals`: one for each card that has stayed in its situation longer than that

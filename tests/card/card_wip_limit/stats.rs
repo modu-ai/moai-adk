@@ -111,6 +111,8 @@ fn stats_an_empty_ledger_prints_every_field() {
         Value::Null,
         "{got}"
     );
+    assert_eq!(got["landed_open_criteria"]["count"], json!(0), "{got}");
+    assert_eq!(got["landed_open_criteria"]["cards"], json!([]), "{got}");
     assert_eq!(got["ended_reservations"], json!([]), "{got}");
     assert_eq!(got["ended_auditors"], json!([]), "{got}");
     assert_eq!(got["decisions"], json!([]), "{got}");
@@ -469,4 +471,46 @@ fn open_count_card_list_and_card_stats_agree() {
     let filtered = result(&w.card(None, &["list", "--state", "ready"]));
     assert_eq!(filtered["count"], json!(1), "{filtered}");
     assert_eq!(filtered["open"], json!(2), "{filtered}");
+}
+
+/// C-830 AC-1 and AC-2: a card in review whose passed head the integration branch already holds is
+/// not waiting to land; it is counted apart as landed with criteria still open. A passed head the
+/// branch does not hold keeps waiting. With no readable integration branch nothing is split and
+/// nothing is unread.
+#[test]
+fn stats_a_head_the_integration_branch_holds_is_not_waiting_to_land() {
+    let (w, c, landed) = passed_world();
+    // No `integ` branch yet: the old answer, and the new list is there and empty.
+    let got = stats_of(&w);
+    assert_eq!(
+        cards_in(&got["waiting_to_land"]["cards"]),
+        vec![landed.clone()],
+        "{got}"
+    );
+    assert_eq!(got["landed_open_criteria"]["count"], json!(0), "{got}");
+    assert_eq!(got["landed_open_criteria"]["cards"], json!([]), "{got}");
+    assert_eq!(got["unread"], json!([]), "{got}");
+
+    // A second passed card whose head the branch will not hold.
+    let waiting = handed_back(&w, "src/other/", &c.b);
+    verdict(&w, &c, 7, &waiting, &c.b, "pass");
+    git_in(&w.project, &["branch", "integ", &c.a]);
+
+    let got = stats_of(&w);
+    assert_eq!(
+        cards_in(&got["waiting_to_land"]["cards"]),
+        vec![waiting.clone()],
+        "{got}"
+    );
+    assert_eq!(got["waiting_to_land"]["count"], json!(1), "{got}");
+    assert_eq!(
+        cards_in(&got["landed_open_criteria"]["cards"]),
+        vec![landed.clone()],
+        "{got}"
+    );
+    assert_eq!(got["landed_open_criteria"]["count"], json!(1), "{got}");
+    let entry = &got["landed_open_criteria"]["cards"][0];
+    assert_eq!(entry["head"], json!(c.a), "{got}");
+    assert!(entry["age_secs"].as_i64().is_some(), "{got}");
+    assert_eq!(got["unread"], json!([]), "{got}");
 }
