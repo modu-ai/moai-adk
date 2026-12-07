@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-hooks-preview-does
 title: "The hooks preview says in one line what each hook command it installs does"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/hooks-help-preview-20261207
+approval: {by: user, at: 2026-12-07, basis: "리더의 USER-DECISION 노트 note:730:13460과 결정 로그 51(2026-12-07 19:44 KST): 사용자가 D-1(루트 도움말 숨김 유지, 미리 보기가 설명)과 함께 승인을 골랐어요. 승인 digest는 리더가 head 6ac1422d9b의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:c68c097de39274e3f9183c9c4f070feccbfad20278f7f78732e3e7d1d820a213"}
 ---
 
 # The hooks preview says in one line what each hook command it installs does
