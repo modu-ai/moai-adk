@@ -146,4 +146,25 @@ SPEC 이 승인되면 코드 경로는 `moai card scope` 로 넓혀요. 공유 �
 
 ## Result
 
-아직 구현 전이에요.
+revision 3 구현 결과예요(2026-12-08, 이 Mac의 macOS, 테스트는 `cargo test --offline --locked` 이름 지정 실행이에요. verify 줄의 nextest 대신 같은 이름의 테스트를 cargo test 로 돌렸어요). 로그는 작업 트리의 `target/c857/` 에 있고 카드 노트에 요약을 남겨요.
+
+- AC-1: met · `a_running_go_moai_is_stopped_with_term_and_moved_aside` 통과(`install_script_cli` 63개 전체 ok, 같은 파일의 이전 실행도 ok).
+- AC-2: met · `an_answer_yes_stops_the_running_go_moai_and_moves_it` 통과(터미널에서 `y`, 종료 신호 15).
+- AC-3: met · `no_consent_leaves_the_running_go_moai_alone` 통과. 뮤턴트(동의 확인 제거)로 실패(exit 101)를 확인했어요.
+- AC-4: met · `a_process_that_ignores_term_is_listed_and_never_killed` 통과. 뮤턴트(`kill -TERM` 을 `-KILL` 로)로 실패(exit 101)를 확인했어요.
+- AC-5: partly met · `only_the_process_of_that_file_gets_the_signal` 통과(다른 폴더의 같은 이름 프로세스와 `sleep` 은 계속 돌고 목록에도 없어요). 뮤턴트(이름 `moai` 로 고르기)로 실패(exit 101)를 확인했어요. 설치 스크립트의 부모 프로세스를 빼는 일은 테스트가 없어요(not_run, 코드는 `go_ancestors` 가 해요).
+- AC-6: met · `a_pid_that_changed_program_is_skipped` 통과. 뮤턴트(재확인 제거)로 실패(exit 101)를 확인했어요.
+- AC-7: met · `an_unreadable_process_list_moves_without_a_signal` 통과. 뮤턴트(lsof 실패를 알아채지 않기)로 실패(exit 101)를 확인했어요.
+- AC-8: met on pwsh, Windows not_verified · `the_ps1_installer_lists_pids_and_ends_nothing` 통과(이 Mac 의 pwsh, 텍스트에 강제 종료 없음). Windows 결과는 주장하지 않아요.
+- AC-9: met · `the_preview_names_the_go_moai_its_pids_and_the_new_name` 통과(`update_go_aside` 8개 전체 ok).
+- AC-10: met · `the_confirmed_run_stops_and_moves_the_go_moai` 통과. 실제 바이너리로 일회용 폴더의 가짜 Go `moai` 에 맞는 토큰을 줘서 `moai.v3-backup-<UTC>` 로 옮겨지고 내용이 그대로인 것도 읽었어요(프로세스 없음).
+- AC-11: met · `a_wrong_token_or_a_plain_yes_applies_nothing` 통과. 뮤턴트(토큰 확인 두 곳 제거)로 실패했어요(update 뮤턴트 세 개를 한 번에 돌린 실행, exit 101, 실패한 테스트는 예상한 다섯 개예요). 실제 바이너리도 틀린 토큰과 다른 확인 플래그와의 결합을 거절하고 파일을 그대로 뒀어요.
+- AC-12: met · `no_kill_signal_is_sent_anywhere` 통과. 뮤턴트(`libc::SIGKILL`)로 실패했어요(같은 update 뮤턴트 실행).
+- AC-13: met · `install_script_cli` 63개와 `update_switch_layer` 18개, `update_switch_cli` 22개, `home_write_scan` 37개, `update_tux_golden` 27개 등 영향받을 수 있는 9개 파일이 통과했어요. 카드 체크(넓은 세트)는 병목 수정이 랜딩된 뒤에 따로 돌리고 그 결과는 카드 노트에 있어요.
+- AC-14: met · `a_home_cleanup_step_is_confirmed_before_the_plan` 통과(호출 순서 `update --json`, `--confirm-home`, `update --json`, `--confirm <새 digest>`).
+- AC-15: met · `an_answer_yes_confirms_the_home_cleanup_first` 통과.
+- AC-16: met · `a_failed_home_cleanup_stops_before_the_plan` 통과. 뮤턴트(실패 뒤 계속)로 실패(exit 101)를 확인했어요.
+- AC-17: met · `no_consent_leaves_home_alone_and_prints_both_commands` 통과. 뮤턴트(동의 없이 계속)로 실패(exit 101)를 확인했어요.
+- AC-18: met on pwsh, Windows not_verified · `the_ps1_installer_confirms_the_home_cleanup_first` 통과(이 Mac 의 pwsh).
+
+알려진 한계: 가짜 `moai update` 미리 보기로만 홈 정리 순서를 테스트했고, 실제 `moai update` 가 Go 세대 홈에서 `home` 부분과 `--confirm-home` 을 내는지는 이 구현에서 직접 돌려 보지 않았어요(unverified, `src/update_home.rs` 코드만 읽었어요). 실제 Go 세션이 돌고 있는 상태에서 `lsof` 로 읽는 경로는 가짜 v3 프로세스로만 확인했어요. Linux 의 `/proc/<pid>/exe` 경로와 Windows 는 이 Mac 에서 확인하지 못했어요. `moai update` 쪽 pid 재확인(`still_runs`)은 테스트가 없어요(설치 스크립트 쪽 `a_pid_that_changed_program_is_skipped` 만 있어요). 개발 빌드에는 스킬 패키지가 없어 `moai update --json` 미리 보기 전체는 이 빌드로 돌려 보지 못했고, 미리 보기는 라이브러리 테스트로 확인했어요.

@@ -2523,6 +2523,29 @@ fn only_the_process_of_that_file_gets_the_signal() {
     assert!(other_v3.still_running(), "{}", r.text());
     assert!(bystander.still_running(), "{}", r.text());
     assert!(other.shim.exists());
+    // The list itself names only that file's process, not only the re-check before the signal.
+    assert!(
+        r.stdout.contains(&format!("pid {}", v3.pid())),
+        "{}",
+        r.text()
+    );
+    // A pid is named when `pid <n>` is not followed by another digit (123 is not 1234).
+    let names = |pid: u32| {
+        let key = format!("pid {pid}");
+        r.stdout.match_indices(&key).any(|(at, _)| {
+            !r.stdout[at + key.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    };
+    for stranger in [other_v3.pid(), bystander.pid()] {
+        assert!(
+            !names(stranger),
+            "the list names pid {stranger}: {}",
+            r.text()
+        );
+    }
 }
 
 /// AC-6 (REQ-5): a pid that is another program when the signal is due is skipped. A fake `lsof`
