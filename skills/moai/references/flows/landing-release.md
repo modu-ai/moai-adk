@@ -1,6 +1,6 @@
 # Landing and release
 
-When to read: when you, as the lander, land an audited head, open or merge a release pull request, record an external effect or write the integration receipt. A lane's part is in the SYNC workflow, not here.
+When to read: when you, as the lander, land an audited head, open or merge a release pull request, record an external effect or write the integration check result. A lane's part is in the SYNC workflow, not here.
 
 ## Base and `needs_rebase`
 
@@ -48,8 +48,8 @@ The integration owner, not the author, merges the release pull request. A card i
 
 Read every external result back (the state and head of the release pull request, comment text, merge commit) before announcing it. After a timeout, do not repeat the write: run `moai effects-reconcile --task <task> <project>`, which looks the operation marker up and moves the uncertain effect to confirmed or not_performed without ever re-creating it; only a not_performed effect may be attempted again, as a new intent. An external write whose result was not read back is reconciled this way, never repeated. Report successes, failures, `not_run`, `blocked`, the remaining work and artifact retention.
 
-## Integration receipt fields
+## Integration check result fields
 
-The receipt is produced by this procedure with `git` and `moai card`, not by a dedicated command, and it is carried in a note on the card rather than in a file; every field that was not measured is written as `not_run`. Per-file apply receipts are a different record and stay under the project state directory's `receipts` folder.
+The check result is produced by this procedure with `git` and `moai card`, not by a dedicated command, and it is carried in a note on the card rather than in a file; every field that was not measured is written as `not_run`. Per-file apply receipts are a different record and stay under the project state directory's `receipts` folder.
 
 One JSON object, `schema_version` 1: `task_id`, `attempt`, `base_sha`, `candidate_sha`, `merge_base`, `spec_digest` (or `null` with "unapproved draft"), `audit_verdict_ref`, `local_checks[]` (`argv`, `exit_code`, `started`, `ended`), `ci_checks[]` (`name`, `head_sha`, `merge_sha`, `status`, `conclusion`, or `not_run`), `effects[]` (`kind`, `operation_id`, `status`), `status` (one of the states above). Generating it twice from the same inputs gives the same bytes and repeats no effect.

@@ -44,9 +44,9 @@ enum Action {
     /// (with its path), `left` (with the reason it was not removed), `inherited` (with the
     /// reason) or `not_run`. The answer has one `summary` line of `key=value` words in a fixed
     /// order: `check-affected`, base, head, targets, scans, `selection=lane` (only a `--lane` run
-    /// writes it: its `summary.txt` is no receipt for a READY or REPAIRED note, a bare run is),
+    /// writes it: its `summary.txt` is no check result for a READY or REPAIRED note, a bare run is),
     /// `selection=card` (only a `--card` run that narrowed writes it; its `summary.txt` is a
-    /// receipt for a READY or REPAIRED note, and a `--card` run that fell back to the full set
+    /// check result for a READY or REPAIRED note, and a `--card` run that fell back to the full set
     /// writes the bare line) followed by `card_by=<reasons>` (the sorted `area:<name>`,
     /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`),
     /// `test-threads=<n>` (the cap the
@@ -60,11 +60,11 @@ enum Action {
     /// `.moai/project.yaml` (a heavy step each, in the declared order). When it declares none (no
     /// profile, one that cannot be read, or no `checks`) and no step failed, the result is
     /// `not_run`, never `PASS`: the line ends in `result=not_run`, the answer's `not_run.next`
-    /// says what to write in the profile, and the READY note gate takes no receipt from it.
+    /// says what to write in the profile, and the READY note gate takes no check result from it.
     /// The command exits 0 only when the summary says `result=PASS`; `result=FAIL` and
     /// `result=not_run` exit 1 with the same answer printed (`--list` has no result and exits 0).
     /// Writes the step logs,
-    /// `heavy-slot.log` and `summary.txt` (the summary line, whatever its result: the receipt
+    /// `heavy-slot.log` and `summary.txt` (the summary line, whatever its result: the check result
     /// `card note` reads before it keeps a READY or REPAIRED note of this head) under
     /// `<build folder>/check-affected-<head>` (or `--out`). The bare command
     /// selects the full set; `--lane` selects the precise lane set, a subset of it: a scan of
@@ -158,7 +158,7 @@ enum Action {
     /// `PASS` or `FAIL`, and `FAIL` exits 1. The range is `<base>..<head>` and the checkout must
     /// be at the head with no modified tracked file, otherwise nothing runs. The ledger step
     /// runs under one heavy slot. The step logs go under `<build folder>/check-fast-<head>` (or
-    /// `--out`); no `summary.txt` is written, because only `check affected` writes the receipt
+    /// `--out`); no `summary.txt` is written, because only `check affected` writes the check result
     /// of a READY note.
     Fast {
         /// The range, `<base>..<head>`.

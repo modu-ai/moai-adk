@@ -632,8 +632,8 @@ fn ac6_sync_keeps_the_lane_part_and_the_rest_moved() {
         );
     }
     assert!(
-        landing.to_lowercase().contains("integration receipt"),
-        "landing-release.md lacks the integration receipt"
+        landing.to_lowercase().contains("integration check result"),
+        "landing-release.md lacks the integration check result"
     );
 }
 

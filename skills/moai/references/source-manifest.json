@@ -68,7 +68,7 @@
       }
     },
     "references/audit.md": {
-      "sha256": "d66543d16767351be7316da0f2fc439fbef3a53469e5e7f11e1b20f5df40f6f9",
+      "sha256": "afdd29436864d430e9ef900b9a447444ac887df975b33d8264d088c3bdb86617",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
@@ -86,7 +86,7 @@
       }
     },
     "references/flows/landing-release.md": {
-      "sha256": "2332f0951c8ceb8d6bf487632d3eee3e077b9391c504e163972f18391c13b425",
+      "sha256": "fd69d44163a9f9a5af0afc0d5b62e2967d63214fc26e2d0f5c1fb405f7fff8d7",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-landing-release",
@@ -95,7 +95,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "c4441c662f7228f13fa4cbf5f85f267d8acf34a85a00d7dcff38a6334e4a9201",
+      "sha256": "08f268edd335a1a60528b1728d8ad03d63855f0494d09fa6ee2c99850818cb58",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -104,7 +104,7 @@
       }
     },
     "references/flows/team-messages.md": {
-      "sha256": "f823e70bb7ba8b9a76b304bc35fec1caecf24401579eb5fc362582502e34dd07",
+      "sha256": "a2ac6d1195722740248dd8f669d939c58d108d347c559442c7bc2b17d8f9b6b3",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-team-messages",
@@ -161,7 +161,7 @@
       }
     },
     "references/internal/change-claims.md": {
-      "sha256": "136b2558a9b9dd9e29e21f2d69bdbaf758200a6c6becd77c398b905139243ae5",
+      "sha256": "168d1a039f8f4e82843f8451915e96da81dff29147df1905322f48698924eb25",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-change-claims",
@@ -182,7 +182,7 @@
       }
     },
     "references/internal/check-rules.md": {
-      "sha256": "f50026394252b473715fc5e197e06a9bf89bbcd6e14a7b1760c558b9e9a22aaf",
+      "sha256": "2b0ce311072fad3a2999ffe6f6e91dd113da20c1dfd922f36bfa5adca3ee0760",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-check-rules",
@@ -323,7 +323,7 @@
       }
     },
     "references/internal/self-check.md": {
-      "sha256": "164a7a0737ee4dba707d9262da82cf0652a0152bc243ded7d6c8b2be25790a72",
+      "sha256": "1b78a02a0df2ebcdda44d5ee36fb00bff34573daf85bf19523df94b2786f32ce",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-self-check",
@@ -596,7 +596,7 @@
       "sha256": "f6237c4d86147b0c2d6ea186109e06749bea9b8727c266e616a9fc27b5220b4a"
     },
     "workflows/audit.md": {
-      "sha256": "66a227f93d627fe7d24a8d9cb64b02e23f3894d62a771d52baad8442216e42d0",
+      "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",

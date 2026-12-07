@@ -484,6 +484,11 @@ fn ac1_a_new_test_file_needs_the_area_layout_scan_receipt() {
     assert!(message.contains("test-area-layout"), "{message}");
     assert!(message.contains(AREA_CHECK), "{message}");
     assert!(message.contains("scan:test-area-layout"), "{message}");
+    // The refusal names the check result, never a receipt (SPEC-20261205-plain-terms-check-result REQ-2).
+    assert!(
+        message.contains("no PASS check result of this head"),
+        "{message}"
+    );
     assert_eq!(w.events(&card, "card.land_started"), 0);
 }
 
