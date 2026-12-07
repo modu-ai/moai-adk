@@ -66,7 +66,7 @@ No v4 release exists yet (`gh release list` showed only Go 3.x releases on 2026-
 
 ### If this machine already has v3
 
-When the first `moai` on your PATH is v3, the installer asks one question that shows everything a yes will do. Then it stops the v3 processes that run from that file (SIGTERM only, never SIGKILL), moves the Go-generation `~/.moai` into a backup, installs the skill and agents, and renames the v3 file to `moai.v3-backup-<UTC>` in its own folder. It deletes nothing and prints the one-line command that undoes the rename. A no, no terminal, or a folder you cannot write changes nothing and prints the exact commands. The steps, and the other way in (a v3 `moai update`), are in [Migrating from v3.x to v4.x](docs-site/src/content/docs/start/migrate-from-go.md).
+When the first `moai` on your PATH is v3, the installer asks one question that shows everything a yes will do. Then it stops the v3 processes that run from that file (SIGTERM only, never SIGKILL), moves the Go-generation `~/.moai` into a backup, installs the skill and agents, and renames the v3 file to `moai.v3-backup-<UTC>` in its own folder. It deletes nothing and prints the one-line command that undoes the rename. A no, no terminal, or a folder you cannot write changes nothing and prints the exact commands. The steps, and the other way in (a v3 `moai update`), are in [Migrating from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
 
 ### From source
 

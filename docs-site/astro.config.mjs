@@ -1,4 +1,6 @@
 // @ts-check
+import { copyFileSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
@@ -50,9 +52,33 @@ const peleDiagrams = {
   },
 };
 
-// No `site` value until a domain is chosen, so the build writes no canonical link, no
-// `hreflang` and no sitemap (SPEC-20261201-docs-harness-v4 D-2).
+/*
+ * The two installer scripts are served from the site root (`/install.sh`, `/install.ps1`),
+ * the addresses the README gives. The source stays in `install/` at the repository root;
+ * this hook copies it into the build output and then reads both copies back, so a build
+ * whose copy differs from the source by one byte fails instead of publishing it.
+ */
+const installScripts = {
+  name: 'moai-install-scripts',
+  hooks: {
+    'astro:build:done': ({ dir }) => {
+      for (const name of ['install.sh', 'install.ps1']) {
+        const source = fileURLToPath(new URL(`../install/${name}`, import.meta.url));
+        const target = fileURLToPath(new URL(name, dir));
+        copyFileSync(source, target);
+        if (!readFileSync(source).equals(readFileSync(target))) {
+          throw new Error(`${name} in the build output differs from install/${name}`);
+        }
+      }
+    },
+  },
+};
+
+// The site lives at the same domain the Go edition used; once it is deployed the old site
+// comes down and this one goes up (user decision 2026-12-08, decisions log 70). With `site`
+// set, the build writes the canonical links, the `hreflang` alternates and the sitemap.
 export default defineConfig({
+  site: 'https://adk.mo.ai.kr',
   integrations: [
     starlight({
       expressiveCode: { plugins: [terminalFramesPlugin] },
@@ -86,5 +112,6 @@ export default defineConfig({
       ],
     }),
     peleDiagrams,
+    installScripts,
   ],
 });

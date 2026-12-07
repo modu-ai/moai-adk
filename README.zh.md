@@ -66,7 +66,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 ### 这台机器上已经有 v3 时
 
-如果 PATH 上第一个 `moai` 是 v3，安装脚本会问一次，并展示这一次“是”会做的所有事。回答“是”后，它会停止用该文件运行的 v3 进程（只用 SIGTERM，从不用 SIGKILL），把 Go 世代的 `~/.moai` 移入备份，安装技能和代理，然后在 v3 文件所在的文件夹里把它重命名为 `moai.v3-backup-<UTC>`。不会删除任何东西，并会打印一行撤销重命名的命令。回答“否”、没有终端或文件夹不可写时，不改动任何东西，只打印确切的命令。具体步骤以及另一条路径（v3 的 `moai update`）见[从 v3.x 迁移到 v4.x](docs-site/src/content/docs/zh/start/migrate-from-go.md)。
+如果 PATH 上第一个 `moai` 是 v3，安装脚本会问一次，并展示这一次“是”会做的所有事。回答“是”后，它会停止用该文件运行的 v3 进程（只用 SIGTERM，从不用 SIGKILL），把 Go 世代的 `~/.moai` 移入备份，安装技能和代理，然后在 v3 文件所在的文件夹里把它重命名为 `moai.v3-backup-<UTC>`。不会删除任何东西，并会打印一行撤销重命名的命令。回答“否”、没有终端或文件夹不可写时，不改动任何东西，只打印确切的命令。具体步骤以及另一条路径（v3 的 `moai update`）见[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
 
 ### 通过源码安装
 
