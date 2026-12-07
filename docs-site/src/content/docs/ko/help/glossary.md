@@ -1,6 +1,6 @@
 ---
 title: 용어집
-description: MoAI의 어휘를 항목마다 한두 줄로 정리합니다. 레저의 단어, 흐름의 단어, 그리고 문서 사이트 자체를 만드는 데 쓰는 도구.
+description: MoAI의 어휘를 항목마다 한두 줄로 정리합니다. 카드 장부의 단어, 흐름의 단어, 그리고 문서 사이트 자체를 만드는 데 쓰는 도구.
 sidebar:
   order: 3
 source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
@@ -10,7 +10,7 @@ source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
 
 - **auditor**: 변경을 쓰지 않은 세션. 제출된 정확한 리비전을 읽고 카드의 수용 기준과 비교해 판단하며, 판정을 직접 기록합니다. 작성자는 자기 변경을 리뷰하지 않습니다. ([리뷰와 머지](/ko/workflow/review-and-merge/))
 - **bundle**: `moai bundle` 명령어가 READY 헤드에서 조립하는 NeXT-Flow 번들. 헤드를 나열하고 판단하고 하나의 브랜치로 합치며, 어떤 동작도 푸시하거나 풀 리퀘스트를 열지 않습니다. 코드 쪽에서는 또 다른 뜻의 단어가 있습니다. **context bundle**은 읽은 사람이 무엇을 봤는지 증명하는, 다이제스트가 붙은 파일 범위입니다. ([리뷰와 머지](/ko/workflow/review-and-merge/), [코드 인덱스와 검색](/ko/setup/code-map/))
-- **card**: 프로젝트 레저의 작업 단위 하나. 본문, 수용 기준, 노트, 예약이 그 상태이고, 닫는 것은 랜딩뿐입니다. ([카드](/ko/workflow/cards/))
+- **card**: 프로젝트 카드 장부의 작업 단위 하나. 본문, 수용 기준, 노트, 예약이 그 상태이고, 닫는 것은 랜딩뿐입니다. ([카드](/ko/workflow/cards/))
 - **compare-and-swap (CAS)**: 브랜치가 명령어가 마지막에 본 자리를 아직 가리킬 때만 브랜치를 움직입니다. 랜딩이 통합 브랜치를 움직이는 유일한 방법이어서, 움직인 팁을 덮어쓰는 일이 없습니다. ([Agentic Git Flow](/ko/concepts/agentic-git-flow/))
 - **criterion**: 수용 여부를 판정하는, 검증할 수 있는 문장 하나. 증거와 명령어로만 met으로 표시하며, 문서나 다른 에이전트의 말만으로는 표시하지 않습니다. ([SPEC과 TDD](/ko/workflow/spec-and-tdd/))
 - **evidence**: 실행한 명령어와 그 출력, 종료 코드를 다음 사람이 찾을 수 있는 곳에 기록한 것. 체크는 그 명령어가 실행되고 출력을 확인했을 때만 통과로 칩니다. ([동작 방식](/ko/concepts/how-it-works/))
@@ -26,10 +26,10 @@ source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
 - **lane**: 자기 워크트리에서 카드를 한 번에 하나씩 수행하는 세션으로, 이름은 `agent-<english name>`입니다. ([리더와 레인 세션](/ko/workflow/team/))
 - **leader**: 프로젝트에 등록된 조율 창으로, 세션 이름은 `leader-<project name>`입니다. 레인을 감독하고, 결정을 전달하고, 리뷰를 마친 헤드를 랜딩합니다. ([리더와 레인 세션](/ko/workflow/team/))
 - **lease**: 카드 예약이 유지되는 동안의, 시간이 정해진 점유. 만료될 수 있으므로 긴 대기 전에 갱신합니다. ([카드](/ko/workflow/cards/))
-- **ledger**: 프로젝트가 자기 카드를 기록하는 로컬 기록으로, `moai card` 명령어가 읽고 씁니다. 곧 작업 레저입니다. GitHub는 릴리스와 CI, 릴리스 게이트를 담당할 뿐 레저가 아닙니다. ([카드](/ko/workflow/cards/))
+- **ledger**: 프로젝트가 자기 카드를 기록하는 로컬 기록으로, `moai card` 명령어가 읽고 씁니다. 곧 카드 장부입니다. GitHub는 릴리스와 CI, 릴리스 게이트를 담당할 뿐 카드 장부가 아닙니다. ([카드](/ko/workflow/cards/))
 - **line lease**: 공유 파일의 특정 줄에 대한 짧은 리스, `moai card line-lease`. 카드가 자기 범위에 넣을 수 없는 파일을 쓰는 방법이며, 쓰고 나면 바로 돌려줍니다. ([프로젝트 설정](/ko/workflow/project-setup/))
 - **Pele**: 이 문서 사이트가 Mermaid 펜스를 그리는 데 쓰는 다이어그램 도구. 각 페이지를 불러올 때 브라우저 안에서 실행되는 Mermaid-to-SVG 렌더러여서, 빌드 시점 파일 없이 다이어그램이 밝은 테마와 어두운 테마를 따라갑니다. ([문서](/ko/workflow/docs/))
-- **READY note**: 레인의 제출 신호로, 첫 줄은 `LANE-READY-INTEGRATION <card> head=<40hex>`입니다. 독립 리뷰를 시작시키는 알림이며, 레저 상태 `ready`가 아닙니다. ([카드](/ko/workflow/cards/))
+- **READY note**: 레인의 제출 신호로, 첫 줄은 `LANE-READY-INTEGRATION <card> head=<40hex>`입니다. 독립 리뷰를 시작시키는 알림이며, 카드 장부 상태 `ready`가 아닙니다. ([카드](/ko/workflow/cards/))
 - **receipt**: 한 단계가 실제로 한 일을 적은 기록. 체크 실행은 모든 명령어와 종료 코드를, apply는 옮기거나 쓴 모든 파일을 기록합니다. revert와 리뷰는 기억이 아니라 이 기록을 읽습니다. ([검사](/ko/workflow/verify/), [Claude Code와 git 설정](/ko/setup/host-settings/))
 - **release branch**: 릴리스에 쓰는 유일한 브랜치 형태 `release/v{head}.{yearweek}.{n}`으로, 사람이 검증된 로컬 팁에서 만듭니다. 이 브랜치의 푸시가 CI를 실행하는 유일한 경우이고, 풀 리퀘스트는 `v4`로 가는 릴리스 풀 리퀘스트 하나뿐이며 카드마다 열지 않습니다. ([GitHub](/ko/reference/github/))
 - **shared file**: 카드 둘 이상이 써야 할 수 있는 파일로, 프로젝트 프로파일에 이름이 올라 있습니다. 카드는 이 파일을 자기 범위에 넣지 않고 라인 리스로만 씁니다. ([프로젝트 설정](/ko/workflow/project-setup/))

@@ -165,7 +165,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 | 命令 | 一行帮助 |
 | --- | --- |
-| `claude-doctor` | Check that Claude Code reads your own AGENTS.md |
+| `claude-doctor` | 检查 Claude Code 是否读取了你自己的 AGENTS.md |
 | `doctor` | Diagnose the moai layer of your Claude Code setup |
 | `install-inspect` | Show the installed MoAI binaries |
 | `identity` | Show where a path sits in its clone |

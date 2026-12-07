@@ -34,7 +34,7 @@ Inside `~/.moai/`:
 - `holding/<UTC date>/`: where `hygiene-apply` moves lane-work leftovers instead of deleting them (see [Cleanup](/help/cleanup/)).
 - `hook-config.toml`: the hook config file a refusal names when a rule that is off by default needs turning on (see [Claude Code and git settings](/setup/host-settings/)).
 
-A project that began on an earlier RC may still have a `<project>/.moai-cli/` folder; MoAI only reads it where it exists, so `check-tree` warns about its tracked contents and `reports-move-plan` moves its untracked reports, and MoAI never creates or deletes it.
+A project that began on an earlier build may still have a `<project>/.moai-cli/` folder; MoAI only reads it where it exists, so `check-tree` warns about its tracked contents and `reports-move-plan` moves its untracked reports, and MoAI never creates or deletes it.
 
 ## Generated files
 

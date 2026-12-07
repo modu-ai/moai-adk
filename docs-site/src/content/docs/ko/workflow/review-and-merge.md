@@ -71,4 +71,4 @@ flowchart TD
 
 ## 다음으로
 
-[카드](/ko/workflow/cards/)에는 제출과 랜딩의 레저 쪽 내용이 있고, [체크](/ko/workflow/verify/)는 리뷰어가 읽는 체크 결과입니다. GitHub 명령어는 [GitHub](/ko/reference/github/)에 나열되어 있습니다.
+[카드](/ko/workflow/cards/)에는 제출과 랜딩의 카드 장부 쪽 내용이 있고, [체크](/ko/workflow/verify/)는 리뷰어가 읽는 체크 결과입니다. GitHub 명령어는 [GitHub](/ko/reference/github/)에 나열되어 있습니다.

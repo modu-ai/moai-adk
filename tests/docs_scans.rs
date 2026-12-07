@@ -686,6 +686,36 @@ fn readmes_link_each_other_and_keep_referral_link() {
     for text in [en, ko] {
         assert!(text.contains("https://z.ai/subscribe?ic=1NDV03BGWU"));
     }
+    // Every language of the README keeps the referral link and says that the link and its credit
+    // are used for moai-adk open-source development (user decision 2026-12-07).
+    for (rel, sentence) in [
+        (
+            "README.md",
+            "The referral link and the referral credit it earns are used for moai-adk open-source development.",
+        ),
+        (
+            "README.ko.md",
+            "이 레퍼럴 링크와 그로 얻는 레퍼럴 크레딧은 moai-adk 오픈소스 개발에 쓰입니다.",
+        ),
+        (
+            "README.ja.md",
+            "このリファラルリンクと、それで得られるリファラルクレジットは、moai-adk のオープンソース開発に使われます。",
+        ),
+        (
+            "README.zh.md",
+            "这个推荐链接以及由它获得的推荐奖励额度，都用于 moai-adk 的开源开发。",
+        ),
+    ] {
+        let text = read_rel(rel);
+        assert!(
+            text.contains("https://z.ai/subscribe?ic=1NDV03BGWU"),
+            "{rel}: the referral link is missing"
+        );
+        assert!(
+            text.contains(sentence),
+            "{rel}: the sentence that the referral link and credit fund open-source development is missing"
+        );
+    }
 }
 
 #[test]

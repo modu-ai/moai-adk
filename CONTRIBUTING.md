@@ -44,8 +44,7 @@ cargo build --release --locked
 ./target/release/moai --version
 ```
 
-The last line should print `moai 4.<yearweek>.0-dev (rust)`: `4` is the HeadVer head, the next number is the ISO week of the build, and `-dev` marks a development build, which no release is. Put the built binary somewhere on your PATH, or run it by path until you do. These steps were measured on 2026-11-14 on macOS 27.0.1 (arm64) with an empty Cargo home, at branch commit `0e9ad36fc4`; the release build took about 1 minute 26 seconds after the crate download, into an empty build folder on a heavily loaded machine. Other platforms were not tried with these exact steps.
-
+The last line should print `moai 4.<yearweek>.0-dev (rust)`: `4` is the HeadVer head, the next number is the ISO week of the build, and `-dev` marks a development build, which no release is. Put the built binary somewhere on your PATH, or run it by path until you do.
 ## The check set
 
 Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — a release run (below) runs the same file on each platform, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest tip of the integration branch on `origin` in a temporary worktree (name it with `LOCAL_CHECK_BASE_BRANCH=v4`), so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
