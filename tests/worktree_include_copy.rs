@@ -493,7 +493,8 @@ fn apply_worktree_apply_copies_the_selected_files_and_answers_include() {
 }
 
 /// REQ-7, REQ-8 (AC-2): the repository tracks a root include list with the seven paths, and the
-/// ignore list neither ignores it nor keeps the lines that REQ-9 removes.
+/// ignore list neither ignores it nor keeps the lines that REQ-9 removes; the root line that
+/// keeps `.claude/settings.json` tracked stays (SPEC-20261203-project-hooks-default REQ-10).
 #[test]
 fn gitignore_the_include_list_is_tracked_with_its_seven_paths_and_the_old_lines_are_gone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -508,7 +509,6 @@ fn gitignore_the_include_list_is_tracked_with_its_seven_paths_and_the_old_lines_
     let ignore_lines: Vec<&str> = ignore.lines().map(str::trim).collect();
     for gone in [
         "/.worktreeinclude",
-        "!/.claude/settings.json",
         "!.claude/settings.json",
         "# Rust build output of the root package (isolated builds use CARGO_TARGET_DIR)",
     ] {
@@ -517,6 +517,14 @@ fn gitignore_the_include_list_is_tracked_with_its_seven_paths_and_the_old_lines_
             "the ignore list still has: {gone}"
         );
     }
+    assert_eq!(
+        ignore_lines
+            .iter()
+            .filter(|l| **l == "!/.claude/settings.json")
+            .count(),
+        1,
+        "the root line that keeps .claude/settings.json tracked is not there exactly once"
+    );
     assert_eq!(
         ignore_lines.iter().filter(|l| **l == ".claude/*").count(),
         0,
@@ -529,8 +537,8 @@ fn gitignore_the_include_list_is_tracked_with_its_seven_paths_and_the_old_lines_
 }
 
 /// REQ-8, REQ-9 (AC-2): `git check-ignore` on the repository's own ignore list: the include list
-/// is not ignored, the local settings and the project settings file are, so a clean primary shows
-/// no `?? .claude/`.
+/// and the project settings file are not ignored, the local settings, the agents and the personal
+/// file are.
 #[test]
 fn gitignore_check_ignore_matches_the_local_files_and_not_the_include_list() {
     // The repository's own `.gitignore` in a temporary repository: the clone's
@@ -547,9 +555,12 @@ fn gitignore_check_ignore_matches_the_local_files_and_not_the_include_list() {
         common::git::git_raw(&root, &["check-ignore", "-q", "--no-index", path]).success
     };
     assert!(!ignored(".worktreeinclude"), ".worktreeinclude is ignored");
+    assert!(
+        !ignored(".claude/settings.json"),
+        ".claude/settings.json is ignored"
+    );
     for path in [
         ".claude/settings.local.json",
-        ".claude/settings.json",
         ".claude/agents/a.md",
         "CLAUDE.local.md",
     ] {

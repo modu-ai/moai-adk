@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261207-worktree-include-copy
 title: "moai 가 만드는 레인 워크트리에 .worktreeinclude 가 고른 로컬 파일이 복사되고, .gitignore 의 낡은 줄이 정리돼요"
-status: approved
-revision: 2
+status: draft
+revision: 3
 created: 2026-12-07
-approval:
-  by: user
-  at: 2026-12-07
-  basis: "사용자가 리더 세션의 질문 도구에서 직접 고른 답(카드 노트 13317, 결정 로그 12-07 07:1x 줄 ⑰): 개정 2 승인, D-1 CLAUDE.local.md 를 목록에 넣고 경고를 없앰, D-2 settings.local.json 복사, D-3 worktree-new 와 worktree-apply 둘 다; 리더가 head 8a0fb0fd9e 에서 moai spec show 로 approval_digest 를 읽었고 저도 같은 값을 다시 읽었어요"
-  digest: "sha256:a3f91c66e4b37d193ea62b0b9be0192c5cb435325b00f04db0a84a7185a81644"
 ---
 
 # moai 가 만드는 레인 워크트리에 .worktreeinclude 가 고른 로컬 파일이 복사되고, .gitignore 의 낡은 줄이 정리돼요
@@ -54,7 +49,7 @@ approval:
 - REQ-6: When the primary has no `.worktreeinclude`, or it is a link, not a regular file, over its size limit or not UTF-8, `moai worktree-new` and `moai worktree-apply` shall make the worktree with no copy and say why none was done. · failure: none — nothing is copied
 - REQ-7: The repository shall track a root `.worktreeinclude` that lists `CLAUDE.local.md`, `.claude/settings.local.json`, `.claude/agents/`, `.claude/skills/`, `.claude/rules/`, `.claude/hooks/` and `.claude/output-styles/`.
 - REQ-8: The `.gitignore` shall not ignore the root `.worktreeinclude`.
-- REQ-9: The `.gitignore` shall not carry the two re-include lines for `.claude/settings.json` that name an untracked file, the lines that repeat a root rule at lines 297 and 298, or the two outdated comments (`CARGO_TARGET_DIR`, "outside .claude/"), so that a clean primary checkout shows no `?? .claude/` line in `git status --short`.
+- REQ-9: The `.gitignore` shall keep its root line `!/.claude/settings.json` and drop the unanchored `.claude/*` and `!.claude/settings.json` lines that repeat the root rules and the two outdated comments (`CARGO_TARGET_DIR`, "outside .claude/").
 - REQ-10 (D-1): The read-only `.worktreeinclude` check shall stop naming a line that selects `CLAUDE.local.md`.
 - REQ-11: The read-only `.worktreeinclude` check shall keep naming the lines that select secret files.
 - REQ-12: `moai worktree-apply` shall keep every field and every refusal of its existing answer, so that the plan digest, the conflicts and the record update request are unchanged.
@@ -62,7 +57,7 @@ approval:
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-5, REQ-6): in a temporary repository with a temporary HOME, `moai worktree-new` and `moai worktree-apply` copy the selected ignored files, leaves tracked and existing files as they are, names a link, an outside path, a secret name, an oversized file and the files past the cap, and makes the worktree with no copy and a reason when the list is missing or unreadable · verify: `cargo nextest run --locked --offline --test worktree_include_copy`
-- AC-2 (REQ-7, REQ-8, REQ-9): the root `.worktreeinclude` lists the seven paths of REQ-7, `git check-ignore` does not match it, `.claude/settings.local.json` stays ignored, and the removed lines are gone · verify: `cargo nextest run --locked --offline --test worktree_include_copy gitignore_`
+- AC-2 (REQ-7, REQ-8, REQ-9): the root `.worktreeinclude` lists the seven paths of REQ-7, `git check-ignore` matches neither it nor `.claude/settings.json`, `.claude/settings.local.json` stays ignored, the root line `!/.claude/settings.json` is there once, and the removed lines are gone · verify: `cargo nextest run --locked --offline --test worktree_include_copy gitignore_`
 - AC-3 (REQ-10, REQ-11): the check names a secret line and no `CLAUDE.local.md` line · verify: `cargo nextest run --locked --offline --test worktree_place_cli worktree_place_include_`
 - AC-4 (REQ-12): the existing `worktree-apply` tests pass with their fields and refusals unchanged · verify: `cargo nextest run --locked --offline --test worktree_cli`
 - AC-5 (REQ-1): a lane worktree made by `moai worktree-new` loads `CLAUDE.local.md` and the project agents, measured before and after the change and written in the card note · verify: manual — the card note holds the two readings (the session's loaded-files line) and the time of each
@@ -104,24 +99,4 @@ approval:
 | D-1 | `CLAUDE.local.md` goes on the include list and the read-only check stops naming it (REQ-10). This reverses D-8 of `SPEC-20261122-worktree-place`; the check keeps naming secret lines | the user's pick of 2026-12-07 (decisions log, relayed by the leader): the recommended choice. It is the later user decision that D-8's Undo column allows | one list line and one check branch |
 | D-2 | `.claude/settings.local.json` is on the list | the user's pick of 2026-12-07: the recommended choice. The file may hold a person's local allow rules, so it is the line to look at first if a copy is ever questioned | one list line |
 | D-3 | Both `moai worktree-new` and the claim path of `src/worktree.rs` (`moai worktree-apply`, `git worktree add --lock`) copy | the user's pick of 2026-12-07: not the recommended choice (which was `worktree-new` only); revision 2 of this SPEC widens REQ-1, REQ-2, REQ-3, REQ-6, the scope, the plan and the acceptance to the claim path | the claim path's call in `apply` |
-
-## Result
-
-작업: 이 SPEC(revision 2, 승인 digest `sha256:a3f91c66e4b37d193ea62b0b9be0192c5cb435325b00f04db0a84a7185a81644`). 코드 head `a20d67d8585a0e44f0bc36141a595950b9c031a5`, 테스트 고침 `04f7c306b29d50bddb6f9ff1223212cf83674567`, 스캔 표 등록 `7210a5f2ba96522cb8384d29d38c4bbd3a97cb20`, 기준(base)은 통합 브랜치 끝 `a627914553520d4c76c8c9942ee9140f7b384587`이에요. 이 Result를 적은 커밋은 그 위에서 이 파일만 바꿔요.
-
-바뀐 것: `src/worktree_include.rs`(`copy_selected`와 그 도우미, `CLAUDE.local.md` 줄 경고 삭제), `src/worktree_new.rs`와 `src/worktree.rs`(`apply`)가 만든 뒤 복사를 부르고 답에 `include`를 더해요. 루트 `.worktreeinclude`(7줄)를 추적하고 `.gitignore`의 `!/.claude/settings.json`, 중복 `.claude/*`, `/.worktreeinclude` 등을 정리했어요. 테스트는 `tests/worktree_include_copy.rs`(새 파일 12개), `tests/worktree_place_cli.rs`(새 기준), `tests/repo_scans_table.rs`와 `tools/repo_scans.json`(등록).
-
-검증(돌린 명령과 결과, 슬롯 안에서 적힌 그대로):
-- AC-1: `cargo nextest run --locked --offline --test worktree_include_copy` — 12개 통과(첫 실행에서 1개가 실패했고, 폴더를 통째로 고른 줄 아래의 `!`는 git처럼 파일을 빼지 못하는데 테스트가 그걸 기대한 탓이라 테스트를 고쳤어요. 코드는 그대로예요).
-- AC-2: `cargo nextest run --locked --offline --test worktree_include_copy gitignore_` — 2개 통과.
-- AC-3: `cargo nextest run --locked --offline --test worktree_place_cli worktree_place_include_` — 1개 통과.
-- AC-4: `cargo nextest run --locked --offline --test worktree_cli` — 33개 통과(이 파일은 바꾸지 않았어요).
-- 스캔 표: `cargo nextest run --locked --offline --test repo_scans_table` — 34개 통과.
-- 가드 뮤턴트(코드를 지우고 이름 붙인 테스트를 돌린 뒤 되돌렸어요): 비밀 이름 검사 제거 → `copy_names_a_secret_name_a_link_and_an_oversized_file_and_copies_nothing_for_them` exit 100, 링크·크기 검사 제거 → 같은 테스트 exit 100, 200개 상한 제거 → `copy_stops_at_the_cap_and_names_the_rest` exit 100.
-
-Acceptance:
-- AC-1: met — 위 12개 통과.
-- AC-2: met — 위 2개 통과.
-- AC-3: met — 위 1개 통과.
-- AC-4: met — 위 33개 통과, 기존 `worktree_cli` 파일은 바뀌지 않았어요.
-- AC-5: not_run — 파일 쪽은 실제 `moai` 실행 파일을 임시 저장소에서 돌리는 테스트(`new_worktree_new_copies_the_selected_files_and_answers_include`, `apply_worktree_apply_copies_the_selected_files_and_answers_include`)가 봐요. Claude 세션이 복사된 `CLAUDE.local.md`와 에이전트를 실제로 읽는지(세션의 로드 파일 줄, 변경 전후)는 모델 호출이 들어가는 실측이라 아직 재지 않았어요.
+| D-4 | The root line `!/.claude/settings.json` stays in `.gitignore`; REQ-9 drops only the unanchored repeat lines and the two outdated comments | the user's pick of 2026-12-07 (decision log ㊶): the recommended choice, after the check of revision 2 found that `SPEC-20261203-project-hooks-default` REQ-10 keeps the repository's own `.gitignore` tracking that file and its test `the_generated_gitignore_tracks_settings_and_ignores_local` pins the line; the primary's untracked `.claude/settings.json` keeps showing as `?? .claude/` until it is committed or excluded locally | one line |
