@@ -182,7 +182,18 @@ jobs:
           fi
           mkdir -p "$HOME/.cargo/bin"
           tar xzf "$file" -C "$HOME/.cargo/bin" "$member"
-          cargo nextest --version
+          # The checksum above names the archive; this names the program that runs: its first
+          # version line must be exactly the pinned version, nothing before or after it.
+          reported="$(cargo nextest --version)"
+          first="$(printf '%s\n' "$reported" | sed -n 1p)"
+          echo "$first"
+          case "$first" in
+            "cargo-nextest ${version}" | "cargo-nextest ${version} "*) ;;
+            *)
+              echo "cargo-nextest ${version} is expected, but the installed version is: ${first:-none}" >&2
+              exit 1
+              ;;
+          esac
       - name: Check set
         id: check
         env:
@@ -208,6 +219,25 @@ jobs:
           # In place: this checkout already is the commit. The diff check reads the commit
           # against its first parent, the change the merge brought in.
           LOCAL_CHECK_MODE=in-place LOCAL_CHECK_KEEP_GOING=1 LOCAL_CHECK_BASE=HEAD~1 LOCAL_CHECK_DIFF_HEAD=HEAD bash tools/local_check.sh || failed=1
+          exit "$failed"
+      # The smoke harness boots the built binary through its install and update paths in a
+      # temporary HOME (SPEC-20261207-release-smoke-nextest-pin). It has no `if` and no
+      # `continue-on-error`: one failing area fails this job and so the aggregate `ci`. Both
+      # areas always run, so one run shows both results.
+      - name: Smoke
+        shell: bash
+        run: |
+          set -u
+          cargo build --locked --bin moai
+          failed=0
+          for area in install update; do
+            code=0
+            out="$(bash tools/smoke/run.sh "$area" 2>&1)" || code=$?
+            printf '%s\n' "$out"
+            last="$(printf '%s\n' "$out" | tail -n 1)"
+            echo "- smoke ${area}: exit ${code} · \`${last}\`" >> "$GITHUB_STEP_SUMMARY" || true
+            if [ "$code" -ne 0 ]; then failed=1; fi
+          done
           exit "$failed"
       # What the commit and the tests really were, whatever the check set did.
       - name: Record result

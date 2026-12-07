@@ -1009,6 +1009,315 @@ fn candidate_target_checks_out_the_pinned_commit_and_counts_the_tests() {
     );
 }
 
+// ---- the smoke step and the nextest version check (SPEC-20261207-release-smoke-nextest-pin) ----
+
+/// The `Smoke` step sits between `Check set` and `Record result`, runs both areas on a debug
+/// binary, fails the job when an area fails, cannot be skipped or ignored, and the nextest step
+/// compares the installed version with the pinned one.
+fn target_runs_the_smoke_step_and_pins_nextest(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let flow = load(file, text)?;
+    let steps = seq_at(file, &flow, "jobs.check.steps")?;
+    let (smoke_at, smoke) = step(file, steps, "Smoke")?;
+    let (check_at, _) = step(file, steps, "Check set")?;
+    let (record_at, _) = step(file, steps, "Record result")?;
+    need(
+        check_at < smoke_at && smoke_at < record_at,
+        file,
+        "the `Smoke` step is not between `Check set` and `Record result`",
+    )?;
+    is_text(file, smoke, "shell", "bash")?;
+    need(
+        smoke.get("if").is_none() && smoke.get("continue-on-error").is_none(),
+        file,
+        "the `Smoke` step is conditional",
+    )?;
+    let run = run_of(file, smoke)?;
+    has(file, run, "cargo build --locked --bin moai")?;
+    has(file, run, "for area in install update; do")?;
+    has(file, run, "bash tools/smoke/run.sh \"$area\"")?;
+    has(file, run, "GITHUB_STEP_SUMMARY")?;
+    has(file, run, "exit \"$failed\"")?;
+    let nextest = run_of(file, step(file, steps, NEXTEST_STEP)?.1)?;
+    has(file, nextest, "cargo nextest --version")?;
+    has(file, nextest, "cargo-nextest ${version}")?;
+    has(file, nextest, "is expected, but the installed version is")
+}
+
+/// `text` with the `Smoke` step moved behind `Record result`, so the rule sees it out of place.
+fn smoke_moved_after_record(text: &str) -> String {
+    let start = text.find("      - name: Smoke\n").expect("the Smoke step");
+    let end = text
+        .find("      # What the commit and the tests really were")
+        .expect("the comment before Record result");
+    let block = &text[start..end];
+    let rest = format!("{}{}", &text[..start], &text[end..]);
+    let tail = rest
+        .find("      # Compiling is not a pass")
+        .expect("the comment before Tests ran");
+    format!("{}{}{}", &rest[..tail], block, &rest[tail..])
+}
+
+#[test]
+fn candidate_target_runs_the_smoke_step_after_the_check_set() {
+    let text = repo(CANDIDATE_TARGET);
+    holds(
+        CANDIDATE_TARGET,
+        &text,
+        target_runs_the_smoke_step_and_pins_nextest,
+        &[
+            (
+                "      - name: Smoke\n",
+                "      - name: Smoked\n",
+                "0 steps named `Smoke`",
+            ),
+            (
+                "cargo build --locked --bin moai",
+                "cargo build --locked",
+                "no `cargo build --locked --bin moai`",
+            ),
+            (
+                "for area in install update; do",
+                "for area in install; do",
+                "no `for area in install update; do`",
+            ),
+            (
+                "bash tools/smoke/run.sh \"$area\"",
+                "true",
+                "no `bash tools/smoke/run.sh",
+            ),
+            (
+                "GITHUB_STEP_SUMMARY",
+                "GITHUB_OUTPUT",
+                "no `GITHUB_STEP_SUMMARY`",
+            ),
+            ("exit \"$failed\"", "exit 0", "no `exit \"$failed\"`"),
+            (
+                "      - name: Smoke\n        shell: bash\n",
+                "      - name: Smoke\n        shell: sh\n",
+                "`shell` is",
+            ),
+        ],
+    );
+    refused(
+        target_runs_the_smoke_step_and_pins_nextest(
+            CANDIDATE_TARGET,
+            &smoke_moved_after_record(&text),
+        ),
+        CANDIDATE_TARGET,
+        "not between `Check set` and `Record result`",
+    );
+}
+
+#[test]
+fn candidate_target_smoke_cannot_be_skipped_or_ignored() {
+    holds(
+        CANDIDATE_TARGET,
+        &repo(CANDIDATE_TARGET),
+        target_runs_the_smoke_step_and_pins_nextest,
+        &[
+            (
+                "      - name: Smoke\n",
+                "      - name: Smoke\n        if: ${{ always() }}\n",
+                "the `Smoke` step is conditional",
+            ),
+            (
+                "      - name: Smoke\n",
+                "      - name: Smoke\n        continue-on-error: true\n",
+                "the `Smoke` step is conditional",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn candidate_target_refuses_a_nextest_that_is_not_the_pinned_version() {
+    holds(
+        CANDIDATE_TARGET,
+        &repo(CANDIDATE_TARGET),
+        target_runs_the_smoke_step_and_pins_nextest,
+        &[
+            (
+                "cargo-nextest ${version}",
+                "cargo-nextest",
+                "no `cargo-nextest ${version}`",
+            ),
+            (
+                "is expected, but the installed version is",
+                "is wrong",
+                "no `is expected, but the installed version is`",
+            ),
+        ],
+    );
+}
+
+/// Runs the step bodies as the runner does, with fake programs first on PATH.
+#[cfg(unix)]
+mod step_bodies {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The `run` text of the step with this name in the target workflow.
+    fn body(name: &str) -> String {
+        let text = file_text(CANDIDATE_TARGET, &repo(CANDIDATE_TARGET)).unwrap();
+        let flow = load(CANDIDATE_TARGET, &text).unwrap();
+        let steps = seq_at(CANDIDATE_TARGET, &flow, "jobs.check.steps").unwrap();
+        run_of(
+            CANDIDATE_TARGET,
+            step(CANDIDATE_TARGET, steps, name).unwrap().1,
+        )
+        .unwrap()
+        .to_string()
+    }
+
+    fn write_script(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Runs `script` in `work` under `bash --noprofile --norc -eo pipefail`, the `shell: bash`
+    /// of the runner, with `work/fakes` ahead of the system programs. Answers the exit code
+    /// and the standard error.
+    fn run(work: &Path, script: &str, env: &[(&str, &str)]) -> (i32, String) {
+        let path = format!("{}/fakes:/usr/bin:/bin", work.display());
+        let mut command = Command::new("bash");
+        command
+            .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", script])
+            .current_dir(work)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", work)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let out = command.output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn lines(path: &Path) -> Vec<String> {
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// One run of the `Smoke` body where the fake harness fails for `failing` (or for none).
+    fn smoke(failing: &str) -> (i32, Vec<String>, Vec<String>) {
+        let work = TempDir::new().unwrap();
+        let calls = work.path().join("calls.log");
+        let summary = work.path().join("summary.md");
+        write_script(
+            &work.path().join("fakes/cargo"),
+            "#!/bin/sh\necho \"cargo $*\" >> \"$CALLS\"\n",
+        );
+        write_script(
+            &work.path().join("tools/smoke/run.sh"),
+            "#!/bin/sh\necho \"$1\" >> \"$CALLS\"\n\
+             if [ \"$1\" = \"$FAILING\" ]; then echo \"smoke: $1 fail steps=1\"; exit 1; fi\n\
+             echo \"smoke: $1 pass steps=1\"\n",
+        );
+        let (code, _) = run(
+            work.path(),
+            &body("Smoke"),
+            &[
+                ("CALLS", calls.to_str().unwrap()),
+                ("FAILING", failing),
+                ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
+            ],
+        );
+        (code, lines(&calls), lines(&summary))
+    }
+
+    #[test]
+    fn the_smoke_step_runs_both_areas_and_fails_when_one_fails() {
+        let (code, calls, summary) = smoke("none");
+        assert_eq!(code, 0, "{calls:?}");
+        assert_eq!(
+            calls,
+            ["cargo build --locked --bin moai", "install", "update"]
+        );
+        assert_eq!(summary.len(), 2, "{summary:?}");
+        assert!(
+            summary[0].contains("smoke install: exit 0")
+                && summary[1].contains("smoke update: exit 0"),
+            "{summary:?}"
+        );
+        for failing in ["install", "update"] {
+            let (code, calls, summary) = smoke(failing);
+            assert_eq!(code, 1, "{failing} failed but the step passed");
+            assert_eq!(
+                calls,
+                ["cargo build --locked --bin moai", "install", "update"],
+                "{failing} failed and the other area did not run"
+            );
+            assert!(
+                summary
+                    .iter()
+                    .any(|line| line.contains(&format!("smoke {failing}: exit 1"))),
+                "{summary:?}"
+            );
+        }
+    }
+
+    /// One run of the nextest step body with a fake download and a fake `cargo` that answers
+    /// `reported` as its version.
+    fn nextest(reported: &str) -> (i32, String) {
+        let work = TempDir::new().unwrap();
+        write_script(
+            &work.path().join("fakes/curl"),
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then : > \"$2\"; fi; shift; done\n",
+        );
+        write_script(
+            &work.path().join("fakes/sha256sum"),
+            "#!/bin/sh\necho \"$SUM  $1\"\n",
+        );
+        write_script(&work.path().join("fakes/tar"), "#!/bin/sh\nexit 0\n");
+        write_script(
+            &work.path().join("fakes/cargo"),
+            "#!/bin/sh\nprintf '%s\\n' \"$REPORTED\"\n",
+        );
+        run(
+            work.path(),
+            &body(NEXTEST_STEP),
+            &[
+                ("RUNNER_OS", "Linux"),
+                ("RUNNER_TEMP", work.path().to_str().unwrap()),
+                ("ASSET", "x86_64-unknown-linux-gnu"),
+                ("SUM", "abc"),
+                ("REPORTED", reported),
+            ],
+        )
+    }
+
+    #[test]
+    fn the_nextest_step_fails_for_any_version_but_the_pinned_one() {
+        let (code, err) = nextest("cargo-nextest 0.9.151 (0123456 2026-01-01)");
+        assert_eq!(code, 0, "{err}");
+        let (code, err) = nextest("cargo-nextest 0.9.151");
+        assert_eq!(code, 0, "{err}");
+        for other in [
+            "cargo-nextest 0.9.150 (0123456 2026-01-01)",
+            "cargo-nextest 0.9.1510 (0123456 2026-01-01)",
+            "cargo-nextest 1.9.151",
+            "",
+        ] {
+            let (code, err) = nextest(other);
+            assert_eq!(code, 1, "{other:?} passed: {err}");
+            assert!(
+                err.contains("0.9.151") && err.contains("is expected"),
+                "{other:?}: the message names no versions: {err}"
+            );
+        }
+    }
+}
+
 fn windows_tools_are_checksummed_first(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.check.steps")?;
@@ -1644,6 +1953,10 @@ fn text_rules() -> Vec<TextRule> {
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
         on(CANDIDATE_TARGET, target_checks_out_the_pinned_commit),
+        on(
+            CANDIDATE_TARGET,
+            target_runs_the_smoke_step_and_pins_nextest,
+        ),
         on(CANDIDATE_TARGET, windows_tools_are_checksummed_first),
         on(CANDIDATE_TARGET, no_release_secret_or_write),
         on(CHECK_GUARD, check_guard_judges_from_the_base),
