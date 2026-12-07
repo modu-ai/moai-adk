@@ -2796,6 +2796,84 @@ fn shown_path(from: &str) -> String {
         .collect()
 }
 
+/// The spellings of HOME's own `.moai/bin` directory as one entry of a `PATH` list: a tilde, the
+/// HOME variable with or without braces, and HOME's absolute path (as set and as the file system
+/// names it).
+fn home_bin_entries() -> Vec<String> {
+    let bin = format!("{MOAI_DIR}/bin");
+    let mut out: Vec<String> = ["~", "$HOME", "${HOME}"]
+        .iter()
+        .map(|home| format!("{home}/{bin}"))
+        .collect();
+    if let Some(home) = std::env::var_os("HOME")
+        .and_then(|h| h.into_string().ok())
+        .filter(|h| h.starts_with('/'))
+    {
+        out.push(format!("{}/{bin}", home.trim_end_matches('/')));
+        if let Some(real) = fs::canonicalize(&home)
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string))
+        {
+            out.push(format!("{}/{bin}", real.trim_end_matches('/')));
+        }
+    }
+    out
+}
+
+/// Whether `project` is the user's HOME itself, where `~/.moai/bin` is the project's own folder.
+fn project_is_home(project: &str) -> bool {
+    let real = |p: &Path| fs::canonicalize(p).ok();
+    match (std::env::var_os("HOME"), real(Path::new(project))) {
+        (Some(home), Some(project)) => real(Path::new(&home)).is_some_and(|h| h == project),
+        _ => false,
+    }
+}
+
+/// D-5 (SPEC-20261126-go-local-settings-reference revision 4): an `env.PATH` string whose every
+/// `.moai/` is the `.moai/bin` entry of HOME holds no folder. The Go tool copies the session
+/// `PATH` into this file, so such a string is no reference to the project's Go folder. Anything
+/// else (another pointer, a key, a longer name, a path that is not HOME's, a string that mixes
+/// such an entry with another `.moai/` path) is judged as before. `project` is `None` where the
+/// caller has already refused a project that is HOME itself.
+fn home_bin_only(s: &JsonString, project: Option<&str>) -> bool {
+    if s.key || s.pointer != "/env/PATH" || project.is_some_and(project_is_home) {
+        return false;
+    }
+    let homes = home_bin_entries();
+    let mut seen = false;
+    for entry in s.value.split(':') {
+        let named = entry.matches(FOLDER_REFERENCE).count();
+        if named == 0 {
+            continue;
+        }
+        if named != 1 || !homes.iter().any(|h| h == entry) {
+            return false;
+        }
+        seen = true;
+    }
+    seen
+}
+
+/// Whether the local settings text names the Go folder, leaving out the strings
+/// [`home_bin_only`] exempts. A text that is not a JSON object is judged as it is.
+fn local_names_folder(text: &str, project: &str) -> bool {
+    if !text.contains(FOLDER_REFERENCE) {
+        return false;
+    }
+    let object = serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object());
+    let Some(strings) = object.then(|| json_strings(text)).flatten() else {
+        return true;
+    };
+    let mut rest = String::new();
+    let mut done = 0;
+    for s in strings.iter().filter(|s| home_bin_only(s, Some(project))) {
+        rest.push_str(&text[done..s.start]);
+        done = s.end;
+    }
+    rest.push_str(&text[done..]);
+    rest.contains(FOLDER_REFERENCE)
+}
+
 /// The references of one settings text and why a rewrite of it is not possible.
 fn scan_local(text: &str, root: &str) -> (Vec<LocalReference>, Vec<String>) {
     let object = serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object());
@@ -2811,6 +2889,9 @@ fn scan_local(text: &str, root: &str) -> (Vec<LocalReference>, Vec<String>) {
     let mut blocked = Vec::new();
     let mut escaped = false;
     for s in &strings {
+        if home_bin_only(s, Some(root)) {
+            continue;
+        }
         let found: Vec<usize> = s
             .value
             .match_indices(FOLDER_REFERENCE)
@@ -2869,7 +2950,8 @@ fn rewritten_text(text: &str, strings: &[JsonString], go_backup: &str) -> String
     let mut done = 0;
     for s in strings {
         let token = &text[s.start..s.end];
-        if s.key || !token.contains(FOLDER_REFERENCE) {
+        // A project that is HOME itself was refused by the scan before a rewrite is reached.
+        if s.key || !token.contains(FOLDER_REFERENCE) || home_bin_only(s, None) {
             continue;
         }
         let twin = token.replace(FOLDER_REFERENCE, &moved);
@@ -3372,13 +3454,17 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
     let names_folder = |file: &str, text: &str| {
         if file == SETTINGS {
             crate::go_settings_clean::settings_name_folder(text, FOLDER_REFERENCE)
+        } else if file == SETTINGS_LOCAL {
+            local_names_folder(text, &project.to_string_lossy())
         } else {
             text.contains(FOLDER_REFERENCE)
         }
     };
     let local_references = settings
         .iter()
-        .find(|(f, text)| checked && *f == SETTINGS_LOCAL && text.contains(FOLDER_REFERENCE))
+        .find(|(f, text)| {
+            checked && *f == SETTINGS_LOCAL && local_names_folder(text, &project.to_string_lossy())
+        })
         .map(|(_, text)| {
             let (references, mut blocked) = scan_local(text, &project.to_string_lossy());
             blocked.extend(
