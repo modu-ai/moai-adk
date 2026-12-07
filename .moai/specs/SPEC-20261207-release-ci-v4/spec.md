@@ -142,7 +142,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-2는 "일곱 job"이라고 적었지만 집계 `ci`가 보는 `needs`는 다섯이에요(`plan`, 세 체크, `build`; `build`는 세 target을 도는 행렬 하나). 승인된 문구를 바꾸면 다이제스트가 달라져서 그대로 두고, 테스트는 다섯 `needs`를 고정해요.
 - `tools/smoke/run.sh`를 부르던 `Smoke harness` 단계는 `ci.yml`에만 있어서 사라졌어요. 그 점검은 지금 CI도 테스트도 고정하지 않아요.
 - nextest 핀 검사 두 가지(`ci.yml`의 `version=`/`sum=`, `candidate.yml`의 64자리 형식)는 파일과 함께 없어졌어요. 64자리 형식은 `release_ci_v4`가 세 체크 job에서 다시 확인해요.
-- `tools/local_check.sh`, `tools/self_check.sh`와 `tests/local_check_test.py`는 기본 base 브랜치가 `v2026.11.0`인 채예요(No Python 지시로 파이썬 테스트를 못 바꿈). 스캔의 이력 목록에 이유와 함께 적었고 `docs/later.md`에 원인 줄을 남겼어요.
+- `tools/local_check.sh`와 `tests/local_check_test.py`는 기본 base 브랜치가 `v2026.11.0`인 채예요(No Python 지시로 파이썬 테스트를 못 바꿈). 스캔의 이력 목록에 이유와 함께 적었고 `docs/later.md`에 원인 줄을 남겼어요. `tools/self_check.sh`는 파이썬과 묶여 있지 않아 기본값을 `v4`로 바꿨고 `check_pipeline_config`의 테스트와 맞아요.
+- 넓은 체크(`check affected --card`, audit floor 경로 때문에 `full` 선택, 498개)의 첫 완주가 테스트 8개를 더 찾았고 모두 고쳤어요: `ci.yml`을 읽던 두 테스트, 빌드 확인 스크립트가 읽는 `TARGET`·`EXE`, 배포 문서 두 줄의 금지어와 문구 규칙, CLAUDE.md 규칙 표의 앵커 두 개, 위의 `self_check.sh` 기본값. `tests/ci_install_ripgrep_test.py`는 지워진 `ci.yml`을 읽지만 파이썬이라 손대지 않았어요(로컬 체크는 파이썬 테스트를 고르지 않아요).
 - `moai gate-ci-superseded`, `moai gate-candidate-summary`를 부르는 워크플로우가 없어졌어요. 명령과 테스트는 그대로 두고 `docs/later.md`에 줄을 남겼어요.
 - 릴리스 실행의 체크 이름은 `release / check / <target> / check` 꼴이에요. `is_candidate_check`가 이 이름을 어떻게 읽는지는 AC-9 실행에서 확인해요(`not_run`).
 - Windows 빌드와 `--version` 확인 스크립트는 실제 Windows 러너에서 돌려 보지 못했어요(`not_run`).
