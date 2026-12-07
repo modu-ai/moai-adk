@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-v4-docs-followup
 title: "The v4 README and docs-site follow-up: no earlier-release wording, no retired ledger word, a pinned referral sentence, and a Cargo description and install menu that match"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/v4-readme-followup-20261207
+approval: {by: leader, at: 2026-12-07, basis: "카드 노트 13405(USER-DECISION C-836, 리더)와 결정 로그 ㉜의 같은 digest: 사용자가 리더 채팅에서 위임한 goal '네가 자율적으로 판단해서 모든 의사결정을 해서' 아래의 리더 결정이에요. 사용자가 이 SPEC을 직접 고른 것은 아니에요. 리더가 head 69b2c4194b4e686a39ecfe3ea9a1f9b793729ab6에서 `moai spec show`로 직접 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:66045c6d78b27057ea5b1d7ea2fb92c274cd334b6314ca7567cc6085deb5849a"}
 ---
 
 # The v4 README and docs-site follow-up: no earlier-release wording, no retired ledger word, a pinned referral sentence, and a Cargo description and install menu that match
