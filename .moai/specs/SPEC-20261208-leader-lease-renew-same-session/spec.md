@@ -21,7 +21,7 @@ branch: card/leader-lease-renew-20261208
 ## Docs
 
 - `moai card land-batch`는 호출한 세션 자신의 리더 항목이 끝난 임대여도 그 항목의 임대를 다시 늘리고 계속해요. `--preflight`도 같은 게이트를 지나서 같은 갱신이 일어나요(레지스트리 항목의 임대만 움직이고 카드와 브랜치는 그대로예요).
-- 리더 게이트의 "항목 없음" 거절문은 `moai session-register <project> --mode leader --name leader-<프로젝트 이름>`을 알려 줘요.
+- 리더 게이트의 "항목 없음" 거절문은 `moai session-register . --name leader-<프로젝트 이름> --mode leader`를 알려 줘요(끝난 항목이 있으면 그 항목의 이름으로 알려 주는 지금의 문구는 그대로예요).
 - `moai session-register`는 같은 이름의 살아 있는 항목이 같은 세션의 것이면 `--instance` 없이도 그 항목을 갱신해요. 다른 세션의 항목이면 지금처럼 거절해요.
 - 읽은 자료: 카드 본문과 노트 13155, 13164, 13177, 13513, `src/card/land/batch.rs`(`leader_reason`, `confirm_leader`, `land_batch`), `src/lane_registry.rs`(`register_with`), `src/card/land/sync.rs:416`, `src/card/dispatch.rs:731`, `src/check_affected.rs:3868`, 이전 head f08e012f12의 SPEC과 구현.
 
@@ -40,7 +40,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 -->
 - REQ-1: When `card land-batch` runs and the calling session owns a leader entry whose lease has ended, the command shall renew that entry's lease to the default lease under the registry write lock before it judges the gate.
 - REQ-2 (REQ-1): IF a live leader entry of another name exists, THEN the command shall refuse naming that entry, with the ended entry left as it is.
-- REQ-3: When a session that owns no leader entry meets the leader gate, the refusal shall name `moai session-register <project> --mode leader --name leader-<project name>`. · failure: none — the printed command is the way out.
+- REQ-3: When a session that owns no leader entry meets the leader gate, the refusal shall name `moai session-register . --name leader-<project name> --mode leader`. · failure: none — the printed command is the way out.
 - REQ-4: When `card land-sync`, `card release --by leader` or `check affected` meets a leader entry whose lease has ended, the command shall refuse as it does today and renew nothing. · failure: none — the refusal is today's behavior.
 - REQ-5: When `session-register` gets a name whose live entry names the calling host session and the call gives no `--instance`, the registration shall renew that entry. · failure: none — the entry is the caller's own.
 - REQ-6 (REQ-5): IF the live entry of the name names another host session, THEN `session-register` shall refuse with the message it gives today.
@@ -75,15 +75,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 갱신은 `land-batch`에만 두고 `land-sync`, `card release --by leader`, `check affected`는 끝난 임대를 지금처럼 거절하는 것이 맞나요? 카드 본문은 "리더 명령을 쓸 때마다 갱신"이라고 적었어요. → A: (리더 기록) 이전 SPEC의 Interview Q2가 이미 `land-batch`만으로 정했고, 다른 게이트의 "끝난 임대는 아무도 확인하지 않아요" 테스트가 그 결정을 고정해요. 이 SPEC 승인 질문에서 한 번 더 확인해요.
+- Q1: 갱신은 `land-batch`에만 두고 `land-sync`, `card release --by leader`, `check affected`는 끝난 임대를 지금처럼 거절하는 것이 맞나요? 카드 본문은 "리더 명령을 쓸 때마다 갱신"이라고 적었어요. → A: (사용자 결정, 2026-12-08 03:14 KST, 결정 로그 71) `land-batch`만이에요. 이전 SPEC의 Interview Q2와 같고, 다른 게이트의 "끝난 임대는 아무도 확인하지 않아요" 테스트가 이 결정을 고정해요.
+- Q2: `--preflight`도 임대를 늘려야 하나요? → A: (사용자 결정, 2026-12-08 03:14 KST, 결정 로그 71) 사전 점검도 늘려요(D-3). 움직이는 것은 레지스트리 항목의 임대뿐이에요.
 
 ## Decisions
 
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
-| D-1 | 갱신은 `land_batch` 안에서만 하고 공용 게이트 함수는 읽기만 해요. | 이전 시도가 공용 함수에 넣어 land-sync와 release 테스트를 깼어요(노트 13164). | `land_batch`의 호출 한 줄을 지워요. |
+| D-1 | 갱신은 `land_batch` 안에서만 하고 공용 게이트 함수는 읽기만 해요(사용자 결정, 결정 로그 71). | 이전 시도가 공용 함수에 넣어 land-sync와 release 테스트를 깼어요(노트 13164). | `land_batch`의 호출 한 줄을 지워요. |
 | D-2 | 같은 세션의 이름 갱신은 호스트 세션 id가 같은 살아 있는 항목에만 열어요. | 리더가 자기 이름을 못 갱신한 일(노트 13513)과 한 번에 하나의 조율 창 규칙을 함께 지켜요. | `register_with`의 같은 세션 분기를 지워요. |
-| D-3 | `--preflight`도 갱신해요. | 사전 점검이 끝난 임대로 거절되면 본 실행이 갱신해서 통과한다는 점과 어긋나요. | 사전 점검에서는 갱신을 건너뛰고 끝난 자기 항목을 통과로 읽어요. |
+| D-3 | `--preflight`도 갱신해요(사용자 결정, 결정 로그 71). | 사전 점검이 끝난 임대로 거절되면 본 실행이 갱신해서 통과한다는 점과 어긋나요. | 사전 점검에서는 갱신을 건너뛰고 끝난 자기 항목을 통과로 읽어요. |
 
 ## Result
 
