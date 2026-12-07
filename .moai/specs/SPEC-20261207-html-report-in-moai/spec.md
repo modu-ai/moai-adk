@@ -117,3 +117,40 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | 옛 `moai-html-report` 폴더를 HOME에서 옮기거나 지우는 코드는 만들지 않는다. | 사용자 선택(같은 시각): 배포 전이라 옮길 사용자가 없어요. | 정리 코드를 더하려면 새 SPEC이 필요해요. |
 | D-3 | 새 라우트를 만들지 않고 `SKILL.md`의 시작 순서 문장과 `description`, `chains/index.md`의 한 줄로 보고서 요청을 참조로 보낸다. | 작성 레인의 제안: 보고서는 다른 라우트가 쓰는 마무리 단계라서 라우트 하나로 가르면 `routes.json`(이름 바꿈 카드가 키 이름을 바꾸고 있어요)과 라우트 단어 규칙을 건드려요. 카드 기준 5가 "라우트(또는 진입점)"로 열어 뒀어요. 사용자 승인 때 정해져요. | 라우트 `REPORT`를 더해요(`routes.json`, `workflows/report.md`). |
 | D-4 | 참조 폴더 이름은 `skills/moai/references/report/`이고 진입 파일은 `report.md`다. | 작성 레인의 제안: 따로 된 스킬의 `SKILL.md` 본문을 그대로 `report.md`로 옮기고 `references/` 하위 구조를 한 단계 줄여요(`report/artifact-contract.md`, `report/templates/*.mustache`). | 폴더 이름을 바꾸는 한 커밋. |
+
+## Result
+
+작업: 따로 된 html 보고서 스킬의 규칙과 템플릿을 `skills/moai/references/report/`로 옮기고, 따로 된 스킬·번들 팩 복사본·설치 층을 없앴어요. 근거: 이 SPEC의 승인(결정 로그 ⑲)과 사용자 선택 U-1.
+
+체크한 개정: 체크는 `a2d8e13ef89f2e5264a04bad0d5a4510757d7af9`에서 했어요. 이 Result를 적은 커밋은 그 위에서 이 파일만 바꿔요. 기준(base)은 통합 브랜치 끝 `828d92c59e3cca8ffe596957bb4e53bc759dddf2`이고, 변경은 51개 파일(+527 −7399)이에요.
+
+바뀐 것:
+- S1 옮기기: 11개 파일을 `git mv`로 `skills/moai/references/report/`에 옮겼고(`SKILL.md`는 `report.md`로, 머리말과 "별도 스킬" 문단 제거), 규칙 내용은 그대로예요. 새 파일 11개의 `origin`을 손으로 쓰고 `moai skill-manifest write`로 매니페스트를 다시 썼어요(line lease 안에서).
+- S2 진입점: `skills/moai/SKILL.md`의 `description`과 시작 순서 문장에 요청 단어 셋을 적었고(참조는 `report/report.md`와 "references folder"로 적어요: 본문의 `references/` 경로가 네 개로 고정이라서), `chains/index.md`에는 표 행 대신 규칙 목록에 한 줄을 더했어요. `routes.json`은 건드리지 않았어요(D-3).
+- S3 번들 팩: 복사본 폴더와 `packs.json`의 `base_names`·`creative` 항목을 없애고, 형제 스킬 둘과 `authoring.md`의 문장을 새 참조로 바꿨어요. 항목 `sha256`은 바꾸지 않았어요(Go 자산 지도의 값이고 편집 때 갱신된 선례가 없어요).
+- S4 설치 층 삭제: `src/update/extra_skill.rs`와 `update.rs`, `update_tux.rs`, `run_receipt.rs`, `update_cleanup.rs`의 연결을 없앴어요. `NARROWED_FLOOR`(8→7개)와 `tools/repo_scans.json`의 경로 둘도 고쳤고(line lease 안에서), 새 테스트 파일을 읽기 스캔 `reads-shipped-files`에 등록했어요.
+- U-1: `tests/dist_include_test.py`에서 skills 폴더 목록 테스트 하나만 지웠고(Python은 쓰거나 돌리지 않았어요) 같은 확인을 `tests/html_report_skill.rs`의 Rust 테스트로 옮겼어요.
+
+검증(돌린 명령과 결과):
+- `cargo fmt --all` 뒤 `env -u CLAUDE_CODE_SESSION_ID moai check affected --card 828d92c59e..a2d8e13ef8`: `result=PASS`, diff_check 0, fmt 0, ledger 0, clippy 0, windows_clippy 0, test 0이고 테스트는 fast 5238개와 slow 32개가 통과했어요(`flaky=[]`, 로그 `target/check-affected-a2d8e13ef89f`). summary에 `selection=full`이 찍혀요. `card_wide` 사유가 audit floor이기 때문이고, 경로는 `src/home_install.rs`, `src/update/run_receipt.rs`, `src/update_cleanup.rs`, `tools/repo_scans.json`이에요. 그 실행은 앞 실행(`target/check-affected-73ba928dd382`)의 `rerun_of`이고, 이 체크 로그에서 AC 대상 바이너리(`html_report_skill`, `update_user_layer_cli`, `host_home_cli`, `update_run_receipt_cli`, `update_tux_tidy`, `update_cleanup_cli`, `check_affected_card_areas`, `home_write_scan`, `style_banner_scan`, `product_cli`, `next_flow_skill_scan`)의 통과 줄을 확인했어요.
+- 체크가 막힌 앞 네 번: test_tables(새 테스트를 읽기 스캔에 등록 안 함), 컴파일(`style_banner_scan` 배열 길이 29→28), clippy(한 요소 `for` 반복문 3곳), 테스트 2개(`SKILL.md` 본문의 경로 수, 백틱 `mode`). 모두 이 변경이 원인이라 고쳤어요.
+- `moai skill-manifest check --dir .`: `PASS`(`changed`와 `dropped`가 비어 있어요).
+- 새 가드 테스트의 뮤턴트(`target/c828/mutants.sh`, 한 번에 하나씩 heavy 슬롯 `--max 2`에서 이름 있는 테스트만): 기준 실행 M0은 exit 0이었고, 뮤턴트 11개는 모두 의도한 테스트가 단언으로 잡았어요(exit 101, 컴파일 오류 없음, 살아남은 것 없음). 옛 스킬 폴더 복귀, 엉뚱한 `skills/` 폴더, 번들 팩 복사본 복귀, `packs.json`과 팩 파일의 옛 이름, 형제 스킬의 참조 삭제, 진입 문장 삭제, 템플릿 삭제, 65,536바이트 초과, `update_cleanup`의 옛 폴더 건너뛰기, `run_receipt` 문구 변경이에요.
+
+Acceptance:
+- AC-1 met: `html_report_skill` 8개 테스트 통과, 크기 상한은 뮤턴트 M9가 잡았어요.
+- AC-2 met: `report_entry_` 통과, 뮤턴트 M7이 잡았어요.
+- AC-3 met: `report_removed_`와 `product_cli skill_package::` 통과, 뮤턴트 M1~M4가 잡았어요.
+- AC-4 met: `report_pack_text_` 통과, 뮤턴트 M5와 M6이 잡았어요.
+- AC-5 met: `update_user_layer_cli`, `host_home_cli`, `update_run_receipt_cli`, `update_tux_tidy` 통과, 뮤턴트 M11이 잡았어요.
+- AC-6 met: `update_cleanup_cli` 통과, 뮤턴트 M10이 잡았어요.
+- AC-7 met: `check_affected_card_areas`, `home_write_scan`, `style_banner_scan` 통과.
+- AC-8 met: `moai skill-manifest check --dir .` PASS.
+- AC-9 not_run(리뷰어 몫): 테스트 변경은 13개 파일 +228 −1007이에요. 보고서 테스트 `tests/html_report_skill.rs`의 `assert` 줄은 34개에서 45개로, 테스트 함수는 4개에서 8개로 늘었어요(기존 단언은 약하게 하지 않았어요).
+- 위 명령은 AC의 verify 줄 그대로 하나씩 돌린 것이 아니라, 같은 바이너리를 카드 체크가 돌린 결과예요.
+
+돌리지 못한 것과 남은 틈:
+- 위험 경로의 셸 실행(임시 HOME에서 옛 `moai-html-report` 폴더가 있는 설치에 `moai update`를 미리보기와 확정까지)은 `not_run`이에요. 명령에 `HOME=`을 붙이자 worktree 가드가 거절했고, 다른 방법으로 우회하지 않았어요. 대신 같은 경로를 임시 HOME에서 실제 CLI로 도는 `the_clean_up_treats_an_old_report_skill_folder_like_any_other_sibling`이 체크에서 통과했고, M10이 그 테스트의 단언이 실제로 걸리는 것을 보였어요.
+- 번들 팩의 옛 `moai-domain-html-report`와 패키지 `SKILL.md`는 앞 60줄만 비교했어요. 팩 쪽에만 있는 규칙이 있는지는 끝까지 보지 않았어요.
+- 한글 요청 단어(아티팩트, html 보고서)가 영어 전용 지침 파일 세 곳에 들어 있어요. 사용자가 치는 단어 그대로 필요해서 넣었어요.
+- 옛 보고서 SPEC 두 개의 본문은 건드리지 않았어요.
