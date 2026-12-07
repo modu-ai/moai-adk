@@ -1046,8 +1046,9 @@ mod tests {
     }
 
     /// AC-7: the ledger step of the plan holds every ledger test whatever the pick: the plan of a
-    /// wide change (the dependency file gives the full set) and the plan of a narrow one carry the
-    /// same ledger step, so the ledger runs in the wide check unchanged.
+    /// wide change (the dependency file, which a card check defers to the landing's wide check
+    /// and keeps the card set for, SPEC-20261207-lean-checks-auto-landing REQ-2) and the plan of a
+    /// narrow one carry the same ledger step, so the ledger runs in the wide check unchanged.
     #[test]
     fn the_plan_of_a_wide_change_holds_every_ledger_target() {
         let facts = live();
@@ -1062,8 +1063,17 @@ mod tests {
         );
         assert_eq!(
             chosen.pick,
-            Pick::Full,
-            "the dependency file is a wide path"
+            Pick::Card,
+            "the dependency file keeps the card set"
+        );
+        assert_eq!(
+            chosen
+                .card
+                .as_ref()
+                .and_then(|(w, _)| w.as_ref())
+                .map(|w| w.reason),
+            Some("dependencies"),
+            "and is named as the wide path the landing covers"
         );
         let ledger = |changed: &[&str]| {
             let mut f = live();
