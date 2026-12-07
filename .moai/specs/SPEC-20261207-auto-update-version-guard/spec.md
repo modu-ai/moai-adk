@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-auto-update-version-guard
 title: "The auto-update installs only releases whose version has the HeadVer shape and whose downloads come over https"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/auto-update-version-guard-20261207
+approval: {by: user, at: 2026-12-07, basis: "리더의 USER-DECISION 노트 note:811:c4973c14cfe5e57683c011b4cdeac3d2와 결정 로그 ㊱(2026-12-07 16:39 KST): 사용자가 D-1과 D-2(루프백 http 예외)를 함께 보고 승인을 골랐어요. 승인 digest는 리더가 head fcc55f7036의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:9e7cbfa664c392724fc1907b08cdfd5e40582ee95890a9b45c201cfd434f94ee"}
 ---
 
 # The auto-update installs only releases whose version has the HeadVer shape and whose downloads come over https
