@@ -1136,6 +1136,87 @@ pub fn held_lane_names(project: &Path) -> Result<std::collections::BTreeSet<Stri
         .collect())
 }
 
+/// The renewal of the `card land-batch` gate (C-739, SPEC-20261208-leader-lease-renew-same-session
+/// REQ-1, REQ-2): the caller's session owns a leader entry whose lease may have quietly ended, and
+/// this extends that entry's lease in place under the registry lock, so a coordination window
+/// that sits past its lease keeps landing. The entry names the caller's session already, so this
+/// is the registry's own maintenance write and no session proof is read again. Returns the name
+/// of the entry that is live afterwards, or `None` when the session owns no leader entry (the
+/// gate then refuses and names the register command). A live leader entry of another name is an
+/// error: one coordination window is in charge at a time, and the ended entry stays ended.
+pub fn renew_leader_lease(
+    project: &Path,
+    session: &str,
+    now: i64,
+) -> Result<Option<String>, String> {
+    let owns = |e: &SessionEntry| {
+        e.session.as_deref() == Some(session) && e.mode.as_deref() == Some("leader")
+    };
+    if !session_entries(project)?.iter().any(owns) {
+        return Ok(None);
+    }
+    let (dir, lock) = open_locked(project)?;
+    let _held = lock;
+    let entries = session_entries(project)?;
+    let Some(own) = entries.iter().find(|e| owns(e)) else {
+        return Ok(None);
+    };
+    if own.lease_until > now {
+        return Ok(Some(own.name.clone()));
+    }
+    if let Some(other) = entries
+        .iter()
+        .find(|e| e.name != own.name && e.mode.as_deref() == Some("leader") && e.lease_until > now)
+    {
+        return Err(format!(
+            "conflict in session registry: the leader entry `{}` is live until {}; one \
+             coordination window registers as leader at a time",
+            other.name,
+            crate::forge::policy::format_utc(other.lease_until)
+        ));
+    }
+    let found = scan_by_name(&dir, &own.name)?;
+    let Some(item) = found.iter().find(|f| owns(&f.entry)) else {
+        return Ok(None);
+    };
+    let mut renewed = json!({
+        "schema_version": 1,
+        "name": item.entry.name,
+        "instance": item.entry.instance,
+        "lease_until": now + DEFAULT_LEASE_SECS as i64,
+        "registered_at": now,
+        "mode": item.entry.mode,
+        "session": item.entry.session,
+    });
+    if let Some(w) = &item.entry.worktree {
+        renewed["worktree"] = json!(w);
+    }
+    if !item.entry.previous_sessions.is_empty() {
+        renewed["previous_sessions"] = json!(item.entry.previous_sessions);
+    }
+    refuse_symlink(&item.file)?;
+    let mut tmp_name = item.file.clone().into_os_string();
+    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_name);
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(format!("{renewed}\n").as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, &item.file));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "session registry entry {} write failed: {e}",
+            item.file.display()
+        ));
+    }
+    Ok(Some(own.name.clone()))
+}
+
 /// Whether `running` is a worktree that a `held` reservation of the entry's session or of a
 /// listed previous session records (SPEC-20261206-lane-restart-takeover REQ-3). A ledger that
 /// cannot be read records none, so the entry's own worktree decides alone (REQ-4).
@@ -1301,6 +1382,20 @@ pub fn register_with(
     let running_worktree = running_worktree();
     let (dir, lock) = open_locked(project)?;
     let found = scan_by_name(&dir, name)?;
+    // C-739 (SPEC-20261208-leader-lease-renew-same-session REQ-5, REQ-6): a session that
+    // registers the name its own live entry holds, with no instance of its own to give, renews
+    // that entry. The host session id is the proof, so the entry is not "another instance"; the
+    // live entry of another session keeps the name.
+    let own_instance = (instance.is_none() && !continue_session)
+        .then_some(own.as_deref())
+        .flatten()
+        .and_then(|me| {
+            found
+                .iter()
+                .find(|f| f.entry.session.as_deref() == Some(me) && f.entry.lease_until > now)
+        })
+        .map(|f| f.entry.instance.clone());
+    let instance = instance.or(own_instance.as_deref());
     // The entry that holds the name, in whichever file it is. Two live entries of one name exist
     // only by hand: it is a conflict unless every one carries the instance the caller gives.
     let held = holder(&found, now, instance);

@@ -1460,10 +1460,11 @@ fn leader_only_the_registered_leader_session_lands() {
     assert_eq!(names(&r["landed"]).len(), 3, "{r}");
 }
 
-/// REQ-21: no entry, an entry that is no leader entry, and a leader entry whose lease has ended
-/// confirm nobody, whatever session calls.
+/// REQ-21: no entry and an entry that is no leader entry confirm nobody, whatever session calls;
+/// a leader entry whose lease has ended is renewed by the batch of its own session
+/// (SPEC-20261208-leader-lease-renew-same-session REQ-1).
 #[test]
-fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
+fn leader_no_entry_or_no_leader_mode_confirms_nothing_and_an_ended_lease_is_renewed() {
     // No entry at all.
     let w = World::bare(None, PROFILE);
     let cards = w.three(None);
@@ -1477,10 +1478,12 @@ fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
         said(&out)
     );
     assert_eq!(w.integ(), before, "no entry: the branch must not move");
-    // The command the refusal names carries a name slot, so typed as written it is not refused
-    // again for the missing `--name`.
+    // The command the refusal names carries the project's own leader name, so typed as written it
+    // is neither refused for the missing `--name` nor left with a placeholder.
     assert!(
-        said(&out).contains("moai session-register . --name <name> --mode leader"),
+        said(&out).contains("moai session-register . --name leader-")
+            && said(&out).contains(" --mode leader` (`/moai leader`)")
+            && !said(&out).contains("<name>"),
         "{}",
         said(&out)
     );
@@ -1509,27 +1512,22 @@ fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
     let mut entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     entry["lease_until"] = json!(1);
     fs::write(&file, entry.to_string()).unwrap();
+    // SPEC-20261208-leader-lease-renew-same-session REQ-1: the batch renews the ended lease of the
+    // entry of its own session and goes on; the other leader gates keep refusing an ended lease.
     let out = w.batch(&pairs(&cards), &check);
-    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert!(
-        said(&out).contains("no live leader entry"),
+        !said(&out).contains("no live leader entry"),
         "{}",
         said(&out)
     );
-    // The refusal says the entry expired, when, and the command that renews it under its name.
-    let name = entry["name"].as_str().unwrap();
-    for want in [
-        "expired at 1970-01-01T00:00:01Z".to_string(),
-        format!("moai session-register . --name {name} --mode leader"),
-    ] {
-        assert!(said(&out).contains(&want), "{want}: {}", said(&out));
-    }
-    assert!(w.ranges().is_empty());
-    assert_eq!(
-        w.integ(),
-        before,
-        "an ended lease: the branch must not move"
+    let renewed: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(
+        renewed["lease_until"].as_i64().is_some_and(|u| u > 1),
+        "the entry carries a renewed lease: {renewed}"
     );
+    assert_eq!(renewed["name"], entry["name"], "the same entry, renewed");
+    assert_ne!(w.integ(), before, "the renewed leader lands the batch");
 }
 
 /// A check script that leaves the summary line a wide `check affected` of the join would leave:

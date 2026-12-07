@@ -466,9 +466,12 @@ pub(super) fn leader_reason(
                     name = entry.name,
                     at = crate::baseline::utc_from_epoch(entry.lease_until),
                 ),
+                // REQ-3: with no entry at all the command names the project's own leader name,
+                // so it works as printed.
                 None => format!(
                     "{said} the leader window registers itself with `moai session-register . \
-                     --name <name> --mode leader` (`/moai leader`)"
+                     --name leader-{} --mode leader` (`/moai leader`)",
+                    crate::session::project_names(project).current
                 ),
             }))
         }
@@ -1004,6 +1007,14 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    // C-739 (SPEC-20261208-leader-lease-renew-same-session REQ-1, REQ-2): the leader window's own
+    // lease ends quietly, and a batch refused for it stops every landing. An ended entry of this
+    // session is renewed here and nowhere else: `land-sync`, `card release` and `check affected`
+    // share the gate below and keep refusing an ended lease (REQ-4).
+    if let Some(me) = req.session {
+        crate::lane_registry::renew_leader_lease(project, me, now)
+            .map_err(|why| refused(format!("the leader lease cannot be renewed ({why})")))?;
+    }
     confirm_leader(project, req.session, now)?;
     let parsed = parse_pairs(req.pairs)?;
     let branch = landed::integration_branch(project).map_err(|why| {
@@ -1658,15 +1669,21 @@ mod tests {
             call(ok.path(), Some(LANE)).unwrap_err(),
             format!("{prefix}this session is not the session of the registered leader entry{tail}")
         );
-        // No entry: the command to type has a `--name` placeholder, because `session-register`
-        // refuses a call with no name.
-        let none_live = "no live leader entry in mode `leader` for this session is registered: \
-                         the leader window registers itself with \
-                         `moai session-register . --name <name> --mode leader` (`/moai leader`)";
+        // No entry: the command to type names the project's own leader name, because
+        // `session-register` refuses a call with no name and a placeholder would not run as
+        // printed (SPEC-20261208-leader-lease-renew-same-session REQ-3).
+        let none_live = |dir: &Path| {
+            format!(
+                "no live leader entry in mode `leader` for this session is registered: \
+                 the leader window registers itself with \
+                 `moai session-register . --name leader-{} --mode leader` (`/moai leader`)",
+                crate::session::project_names(dir).current
+            )
+        };
         let nobody = registry(&[]);
         assert_eq!(
             call(nobody.path(), Some(ME)).unwrap_err(),
-            format!("{prefix}{none_live}{tail}")
+            format!("{prefix}{}{tail}", none_live(nobody.path()))
         );
         // The entry of this session whose lease ended: the refusal says `expired`, when the lease
         // ended and the command that renews it with the entry's own name.
@@ -1679,16 +1696,16 @@ mod tests {
                  with `moai session-register . --name leader --mode leader` (`/moai leader`){tail}"
             )
         );
-        // An ended entry of another session is no entry of this one: the placeholder sentence.
+        // An ended entry of another session is no entry of this one: the sentence of no entry.
         let other_ended = registry(&[("leader.json", entry_text("leader", "leader", LANE, 100))]);
         assert_eq!(
             call(other_ended.path(), Some(ME)).unwrap_err(),
-            format!("{prefix}{none_live}{tail}")
+            format!("{prefix}{}{tail}", none_live(other_ended.path()))
         );
         let lane_mode = registry(&[("leader.json", entry_text("leader", "agent", ME, 1_000))]);
         assert_eq!(
             call(lane_mode.path(), Some(ME)).unwrap_err(),
-            format!("{prefix}{none_live}{tail}")
+            format!("{prefix}{}{tail}", none_live(lane_mode.path()))
         );
         // A registry that is a file, not a folder, cannot be read: a refusal, never a pass.
         let broken = registry(&[]);
