@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261126-go-local-settings-reference
 title: "A Go-generation project held by its local settings reference gets one pick-gated way to move on"
-status: draft
+status: approved
 revision: 4
 created: 2026-11-26
+approval: {by: user, at: 2026-12-07, basis: "리더 USER-DECISION 노트 13430(2026-12-07, 결정 로그 ㊲): 사용자가 리더 채팅의 질문에 '승인 (Recommended)'을 골랐어요. D-5는 사용자가 ㉝에서 직접 골랐어요. 리더가 head 9f84931deb에서 moai spec show 로 직접 읽은 approval_digest 를 노트가 이름으로 적었고 아래 digest 와 같아요.", digest: "sha256:d7ab14054853ed48fc03d5f46a1c820e90a3562317c9938ba27a25bb49d9f714"}
 ---
 
 # A Go-generation project held by its local settings reference gets one pick-gated way to move on
