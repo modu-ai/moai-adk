@@ -199,9 +199,11 @@ fn names(v: &Value) -> Vec<String> {
 
 const REGISTRY: &str = "tools/repo_scans.json";
 
-/// The answer is the full set, with `reason` as the first wide reason and `path` among its paths.
+/// The answer keeps the card set and defers the wide path to the landing's wide check
+/// (SPEC-20261207-lean-checks-auto-landing REQ-2), with `reason` as the first wide reason and
+/// `path` among its paths.
 fn assert_full(r: &Value, reason: &str, path: &str, what: &str) {
-    assert_eq!(r["selection"], "full", "{what}: {r}");
+    assert_eq!(r["selection"], "card", "{what}: {r}");
     assert_eq!(r["card_wide"]["reason"], reason, "{what}: {r}");
     assert!(
         names(&r["card_wide"]["paths"]).contains(&path.to_string()),
@@ -299,7 +301,14 @@ fn an_unreadable_registry_gives_the_full_set() {
     let fx = Fixture::new(Some(&text(&base_registry())), "{ not json\n", &[]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
-    assert_full(&r, "audit floor", REGISTRY, "head text is not JSON");
+    // A scan table the head cannot read is no path class the landing covers: the full set stays
+    // (SPEC-20261207-lean-checks-auto-landing REQ-2), and the registry is the first wide reason.
+    assert_eq!(r["selection"], "full", "head text is not JSON: {r}");
+    assert_eq!(r["card_wide"]["reason"], "audit floor", "{r}");
+    assert!(
+        names(&r["card_wide"]["paths"]).contains(&REGISTRY.to_string()),
+        "{r}"
+    );
     // The base text is not JSON.
     let fx = Fixture::new(Some("{ not json\n"), &text(&registered()), &[]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
@@ -321,7 +330,7 @@ fn another_wide_path_still_gives_the_full_set() {
     );
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
-    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
     // The reason is the other path's, and the registry is not named as a wide path.
     assert_eq!(r["card_wide"]["reason"], "dependencies", "{r}");
     assert_eq!(names(&r["card_wide"]["paths"]), vec!["Cargo.toml"], "{r}");
@@ -376,8 +385,8 @@ fn the_list_and_a_run_pick_the_same_set() {
     let line = run["summary"].as_str().unwrap();
     assert!(line.ends_with(" result=PASS"), "{line}");
     assert!(line.contains(" selection=card"), "{line}");
-    // An edit of the registry: both fall back to the full set, and the receipt says nothing of a
-    // selection.
+    // An edit of the registry: both keep the card set, and the receipt names the deferral to the
+    // landing's wide check (SPEC-20261207-lean-checks-auto-landing REQ-2).
     let mut edited = base_registry();
     edited["about"] = json!("edited");
     let fx = Fixture::registry(&edited);
@@ -385,10 +394,13 @@ fn the_list_and_a_run_pick_the_same_set() {
     assert!(ok, "{listed}");
     let (ok, run) = affected(&fx, &["--card", "--slot-dir", slot.as_str()], Some(&path));
     assert!(ok, "{run}");
-    assert_eq!(listed["selection"], "full", "{listed}");
-    assert_eq!(run["selection"], "full", "{run}");
+    assert_eq!(listed["selection"], "card", "{listed}");
+    assert_eq!(run["selection"], "card", "{run}");
     assert!(
-        !run["summary"].as_str().unwrap().contains("selection="),
+        run["summary"]
+            .as_str()
+            .unwrap()
+            .contains(" card_deferred=audit-floor"),
         "{run}"
     );
 }

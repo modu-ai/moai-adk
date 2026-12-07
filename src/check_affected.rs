@@ -860,6 +860,11 @@ const COMMON_WORD_CAP: usize = 10;
 pub struct Wide {
     pub reason: &'static str,
     pub paths: Vec<String>,
+    /// SPEC-20261207-lean-checks-auto-landing REQ-2: `true` when every wide path is of a class
+    /// the landing's wide check covers (dependencies, build settings, common settings, ledger
+    /// storage, permission, audit floor), so the card set is kept; `false` when the area table or
+    /// the scan table is missing, which only the full set can stand in for.
+    pub deferrable: bool,
 }
 
 /// What the card set decided (SPEC-20261124-card-select-batch-land).
@@ -1127,7 +1132,9 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a s
 /// carry, a path that reaches no test) takes the carrying targets of its table area, or the whole
 /// area, never the full set; the library's unit tests narrow to the changed modules. A wide path
 /// (see [`wide_class`]), a source path that needs the area table when it is absent, or a scan
-/// list that cannot be read sets `wide`: the caller then uses the full set.
+/// list that cannot be read sets `wide`. Only the last two make the caller use the full set
+/// (`Wide::deferrable` is false); a wide path of a class the landing's wide check covers keeps the
+/// card set and is named in the summary line (SPEC-20261207-lean-checks-auto-landing REQ-2).
 pub fn select_card(
     changed: &[String],
     tests: &[TestFile],
@@ -1338,6 +1345,7 @@ pub fn select_card_with_registry(
     let mut wide = wide_paths.first().map(|(reason, _)| Wide {
         reason,
         paths: wide_paths.iter().map(|(_, p)| p.clone()).collect(),
+        deferrable: wide_paths.iter().all(|(r, _)| *r != "area table"),
     });
     // The tests whose source names any changed path by name join the card set too: the same
     // rule the lane and the full set apply to every tracked path (C-743 note 12753), added the
@@ -1396,10 +1404,16 @@ pub fn select_card_with_registry(
             }
             None => {
                 scans = Scans::Unreadable;
-                wide.get_or_insert(Wide {
-                    reason: "scan table",
-                    paths: vec!["tools/repo_scans.json".to_string()],
-                });
+                match wide.as_mut() {
+                    Some(w) => w.deferrable = false,
+                    None => {
+                        wide = Some(Wide {
+                            reason: "scan table",
+                            paths: vec!["tools/repo_scans.json".to_string()],
+                            deferrable: false,
+                        })
+                    }
+                }
             }
         }
     }
@@ -1459,6 +1473,18 @@ impl Chosen {
             }
         })
     }
+
+    /// The words the summary line writes after `selection=card`: the `card_by=` word and, when
+    /// the range holds a path the card set cannot narrow, ` card_deferred=<reason>` naming why
+    /// the landing's wide check covers it (SPEC-20261207-lean-checks-auto-landing REQ-2; the
+    /// reason's spaces are hyphens so the line stays one word per key).
+    pub fn card_words(&self) -> Option<String> {
+        let by = self.card_by()?;
+        match self.card.as_ref().and_then(|(wide, _)| wide.as_ref()) {
+            Some(w) => Some(format!("{by} card_deferred={}", w.reason.replace(' ', "-"))),
+            None => Some(by),
+        }
+    }
 }
 
 pub fn choose(
@@ -1499,7 +1525,13 @@ pub fn choose_with_registry(
     let card = select_card_with_registry(
         lib, changed, tests, scan_list, areas_text, registry, host_os,
     );
-    if card.wide.is_some() {
+    // SPEC-20261207-lean-checks-auto-landing REQ-2: a path the selection cannot narrow (a
+    // dependency, build, common-settings, ledger-storage, permission or floor path) keeps the card
+    // set and names the deferral; the landing's wide check covers the full set. A missing area or
+    // scan table is no path class: the card set would miss tests for lack of a table, so the full
+    // set stays the answer there.
+    let deferrable = card.wide.as_ref().is_some_and(|w| w.deferrable);
+    if card.wide.is_some() && !deferrable {
         return Chosen {
             pick: Pick::Full,
             selection: select_pick_in(lib, Pick::Full, changed, tests, scan_list, host_os),
@@ -1510,7 +1542,7 @@ pub fn choose_with_registry(
     Chosen {
         pick: Pick::Card,
         selection: card.selection,
-        card: Some((None, card.ignored_words)),
+        card: Some((card.wide, card.ignored_words)),
         picks: card.picks,
     }
 }
@@ -4696,7 +4728,7 @@ fn run_measured(
                 pass: verdict == Verdict::Pass,
             },
             verdict,
-            chosen.card_by().as_deref(),
+            chosen.card_words().as_deref(),
         ),
         base_given.as_deref(),
     );
@@ -6346,6 +6378,57 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         assert_eq!(all.rust.len(), 2);
         let none = select(&paths(&["tests/card/notes.txt"]), &tests, None, "linux");
         assert!(none.rust.is_empty(), "{:?}", none.rust);
+    }
+
+    /// SPEC-20261207-lean-checks-auto-landing AC-1 (REQ-1, REQ-2): a range with a path the
+    /// selection cannot narrow keeps the card set, names the reason in the answer and in the
+    /// summary words, and does not choose the full set (the landing's wide check covers it).
+    #[test]
+    fn a_wide_path_defers_to_the_landing_and_keeps_the_card_set() {
+        let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
+        for (wide, reason, word) in [
+            ("Cargo.toml", "dependencies", "dependencies"),
+            (".cargo/config.toml", "build settings", "build-settings"),
+            (".moai/project.yaml", "common settings", "common-settings"),
+            ("src/ledger/schema.rs", "ledger storage", "ledger-storage"),
+            ("src/hook_guards.rs", "permission", "permission"),
+            ("tools/local_check.sh", "audit floor", "audit-floor"),
+        ] {
+            let changed = paths(&[wide, "tests/card/card_cli.rs"]);
+            let chosen = choose(Pick::Card, &changed, &tests, None, None, "linux");
+            assert_eq!(chosen.pick, Pick::Card, "{wide}");
+            assert!(chosen.selection.rust.contains("card_cli"), "{wide}");
+            assert!(!chosen.selection.rust.contains("solo_cli"), "{wide}");
+            let deferred = chosen.card.as_ref().and_then(|(w, _)| w.as_ref());
+            assert_eq!(deferred.map(|w| w.reason), Some(reason), "{wide}");
+            assert!(deferred.is_some_and(|w| w.paths == [wide]), "{wide}");
+            let words = chosen.card_words().unwrap();
+            assert!(
+                words.ends_with(&format!(" card_deferred={word}")),
+                "{wide}: {words}"
+            );
+        }
+    }
+
+    /// SPEC-20261207-lean-checks-auto-landing REQ-2: a range without a wide path says nothing
+    /// about a deferral, and a range whose source path needs an area table that is not there
+    /// still runs the full set, also next to a path that would defer (the card set would miss the
+    /// tests the missing table names).
+    #[test]
+    fn only_a_missing_table_keeps_the_card_pick_the_full_set() {
+        let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
+        let plain = paths(&["tests/card/card_cli.rs"]);
+        let chosen = choose(Pick::Card, &plain, &tests, None, None, "linux");
+        assert_eq!(chosen.pick, Pick::Card);
+        assert!(!chosen.card_words().unwrap().contains("card_deferred"));
+        for changed in [
+            paths(&["src/lonely.rs"]),
+            paths(&["Cargo.toml", "src/lonely.rs"]),
+        ] {
+            let chosen = choose(Pick::Card, &changed, &tests, None, None, "linux");
+            assert_eq!(chosen.pick, Pick::Full, "{changed:?}");
+            assert!(chosen.card_words().is_none(), "{changed:?}");
+        }
     }
 
     /// Audit B2: the card pick of a changed test module (`tests/card/<module>.rs`) names the

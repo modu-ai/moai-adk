@@ -251,17 +251,28 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
         let fx = Fixture::new(&[(path, "# changed\n"), ("src/card/work.rs", "// b\n")]);
         let (ok, r) = affected(&fx, &["--list", "--card"], None);
         assert!(ok, "{path}: {r}");
-        assert_eq!(r["selection"], "full", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], reason, "{path}: {r}");
         assert_eq!(
             r["card_wide"]["paths"],
             serde_json::json!([path]),
             "{path}: {r}"
         );
-        // The set is the one the bare command picks for the same range.
         let (ok, full) = affected(&fx, &["--list"], None);
         assert!(ok, "{full}");
-        assert_eq!(r["rust_targets"], full["rust_targets"], "{path}");
+        if reason == "area table" {
+            // A missing table is no path class the landing covers: the full set stays, and it is
+            // the one the bare command picks for the same range.
+            assert_eq!(r["selection"], "full", "{path}: {r}");
+            assert_eq!(r["rust_targets"], full["rust_targets"], "{path}");
+        } else {
+            // SPEC-20261207-lean-checks-auto-landing REQ-2: the card set stays, smaller than the
+            // full set the landing's wide check runs, and the reason is named.
+            assert_eq!(r["selection"], "card", "{path}: {r}");
+            assert!(
+                names(&r["rust_targets"]).len() < names(&full["rust_targets"]).len(),
+                "{path}: {r}"
+            );
+        }
     }
 }
 
@@ -368,8 +379,17 @@ fn receipt_a_card_run_writes_selection_card_and_a_wide_fallback_writes_none() {
         fs::read_to_string(out.join("summary.txt")).unwrap(),
         format!("{line}\n")
     );
-    // A fallback to the full set is a bare run for the reader of the receipt.
+    // A path the card set cannot narrow keeps the card set and names the deferral after
+    // `card_by=` (SPEC-20261207-lean-checks-auto-landing REQ-2).
     let fx = Fixture::new(&[("Cargo.lock", "# changed\n")]);
+    let (ok, r) = affected(&fx, &["--card", "--slot-dir", slot.as_str()], Some(&path));
+    assert!(ok, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.contains(" selection=card "), "{line}");
+    assert!(line.contains(" card_deferred=dependencies "), "{line}");
+    assert_eq!(r["selection"], "card", "{r}");
+    // A fallback to the full set (a missing area table) is a bare run for the reader of the receipt.
+    let fx = Fixture::new(&[("src/lonely.rs", "// changed\n")]);
     let (ok, r) = affected(&fx, &["--card", "--slot-dir", slot.as_str()], Some(&path));
     assert!(ok, "{r}");
     let line = r["summary"].as_str().unwrap();

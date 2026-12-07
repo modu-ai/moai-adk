@@ -39,13 +39,18 @@ struct Selected {
     lib: bool,
 }
 
-fn select(base: &str, head: &str) -> Option<Selected> {
-    let range = format!("{base}..{head}");
+/// One `check affected --list` answer of a range, asked for the card set or for the wide set.
+fn list(range: &str, card: bool) -> Option<Value> {
     // The listing reads the repository and writes nothing, but a test never runs the binary on the
     // real HOME: it gets a temporary one.
     let home = crate::common::home::TempHome::new();
+    let mut args = vec!["check", "affected", "--list"];
+    if card {
+        args.push("--card");
+    }
+    args.push(range);
     let out = Command::new(BIN)
-        .args(["check", "affected", "--card", "--list", &range])
+        .args(args)
         .current_dir(root())
         .env("HOME", home.path())
         .env_remove("CLAUDE_CODE_SESSION_ID")
@@ -54,7 +59,18 @@ fn select(base: &str, head: &str) -> Option<Selected> {
     if !out.status.success() {
         return None;
     }
-    let answer: Value = serde_json::from_slice(&out.stdout).ok()?;
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+fn select(base: &str, head: &str) -> Option<Selected> {
+    let range = format!("{base}..{head}");
+    let mut answer = list(&range, true)?;
+    // SPEC-20261207-lean-checks-auto-landing REQ-2: a range with a path the card set cannot
+    // narrow (a floor path, a dependency) keeps the card set and defers that path to the
+    // landing's wide check, so the failing test must be in the wide set of the same range.
+    if !answer["result"]["card_wide"].is_null() {
+        answer = list(&range, false)?;
+    }
     let result = &answer["result"];
     let mut targets: BTreeSet<String> = result["rust_targets"]
         .as_array()?

@@ -409,7 +409,8 @@ fn wide_paths_keep_the_full_set() {
     ] {
         let fx = Fixture::with(&[path]);
         let r = affected(&fx, &["--list", "--card"]);
-        assert_eq!(r["selection"], "full", "{path}: {r}");
+        // SPEC-20261207-lean-checks-auto-landing REQ-2: the wide path is named, the card set stays.
+        assert_eq!(r["selection"], "card", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], reason, "{path}: {r}");
     }
     // An absent table and a table with no area need an area they cannot give.
@@ -531,7 +532,9 @@ fn narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests() {
     ] {
         let fx = Fixture::with(&[path]);
         let r = affected(&fx, &["--list", "--card"]);
-        assert_eq!(r["selection"], "full", "{path}: {r}");
+        // SPEC-20261207-lean-checks-auto-landing REQ-2: the floor path is still named wide, and
+        // the card set stays (the landing's wide check covers the full set).
+        assert_eq!(r["selection"], "card", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], "audit floor", "{path}: {r}");
         assert_eq!(
             r["card_wide"]["paths"],
@@ -559,7 +562,7 @@ fn narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests() {
     // The gate next to it stays wide.
     let fx = Fixture::with(&["src/gate.rs", "src/update_models.rs"]);
     let r = affected(&fx, &["--list", "--card"]);
-    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
     assert_eq!(
         r["card_wide"]["paths"],
         serde_json::json!(["src/gate.rs"]),
@@ -587,7 +590,9 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
     ] {
         let fx = Fixture::with(&[path]);
         let r = affected(&fx, &["--list", "--card"]);
-        assert_eq!(r["selection"], "full", "{path}: {r}");
+        // SPEC-20261207-lean-checks-auto-landing REQ-2: the floor path is still named wide, and
+        // the card set stays (the landing's wide check covers the full set).
+        assert_eq!(r["selection"], "card", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], "audit floor", "{path}: {r}");
         assert_eq!(
             r["card_wide"]["paths"],
@@ -613,7 +618,7 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
     // A narrowed file changed together with a secret file: the secret file decides.
     let fx = Fixture::with(&["src/update.rs", "src/update_keys.rs"]);
     let r = affected(&fx, &["--list", "--card"]);
-    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
     assert_eq!(
         r["card_wide"]["paths"],
         serde_json::json!(["src/update_keys.rs"]),

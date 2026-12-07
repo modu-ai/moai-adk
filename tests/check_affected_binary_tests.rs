@@ -307,13 +307,9 @@ fn a_source_change_selects_the_marked_binary_tests() {
         let range = repo.change(&[path]);
         for (pick, flags) in PICKS {
             let got = repo.listed(&range, flags);
-            // A card request for a floor path answers the full set.
-            let answered = if pick == "card" && path == "src/gate.rs" {
-                "full"
-            } else {
-                pick
-            };
-            assert_eq!(got.selection, answered, "{path} {pick}");
+            // A card request for a floor path keeps the card set and defers the wide check to the
+            // landing (SPEC-20261207-lean-checks-auto-landing REQ-2).
+            assert_eq!(got.selection, pick, "{path} {pick}");
             if !got.targets.contains("update_marked_cli") {
                 misses.push(format!("{path} {pick}: missing update_marked_cli"));
             }
@@ -644,13 +640,9 @@ fn a_tools_change_selects_the_tests_that_name_the_path() {
         let range = repo.change(&[path]);
         for (pick, flags) in PICKS {
             let got = repo.listed(&range, flags);
-            // A card request for a floor path answers the full set.
-            let answered = if pick == "card" && path == "tools/self_check.sh" {
-                "full"
-            } else {
-                pick
-            };
-            assert_eq!(got.selection, answered, "{path} {pick}");
+            // A card request for a floor path keeps the card set and defers the wide check to the
+            // landing (SPEC-20261207-lean-checks-auto-landing REQ-2).
+            assert_eq!(got.selection, pick, "{path} {pick}");
             if !got.targets.contains(test) {
                 misses.push(format!("{path} {pick}: missing {test}"));
             }
