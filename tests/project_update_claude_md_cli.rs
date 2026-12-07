@@ -3809,6 +3809,79 @@ fn step_asks_replace_or_leave_beside_a_generation_that_cannot_rebuild() {
     );
 }
 
+/// C-863: the step's `files` rows name what the apply `claude-md-plan` prints changes: every
+/// source moves into the dated backup area (a folder row, `<UTC>` standing for the apply's own
+/// stamp, covers the copies and the receipt inside it) and a new `CLAUDE.md` is written.
+#[test]
+fn step_files_equal_the_files_the_printed_apply_changes() {
+    let fx = apply_project();
+    let plan = fx.update();
+    let step = update_step(&plan, STEP);
+    assert_eq!(step["state"], json!("needs_decision"), "{step}");
+    let said: std::collections::BTreeSet<String> = list(&step["preview"], "files")
+        .iter()
+        .map(|row| row["path"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        said.contains("CLAUDE.md") && said.contains("AGENTS.md"),
+        "{said:?}"
+    );
+
+    let before = fx.snapshot();
+    fx.apply(&fx.command(&[]));
+    let after = fx.snapshot();
+    let is_file =
+        |entry: &(String, Vec<u8>)| entry.0.starts_with("file") || entry.0.starts_with("link");
+    let relative = |path: &Path| -> Option<String> {
+        let rel = path.strip_prefix(&fx.root).ok()?.to_str()?.to_string();
+        // Git's own state and the apply's receipts are not project files the preview names.
+        (!rel.starts_with(".git/") && !rel.contains("/receipts/")).then_some(rel)
+    };
+    let stamp = |rel: String| -> String {
+        rel.split('/')
+            .map(|part| {
+                let b = part.as_bytes();
+                let is_stamp = b.len() == 16
+                    && b[8] == b'T'
+                    && b[15] == b'Z'
+                    && part[..8].bytes().all(|c| c.is_ascii_digit())
+                    && part[9..15].bytes().all(|c| c.is_ascii_digit());
+                if is_stamp {
+                    "<UTC>"
+                } else {
+                    part
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let mut did = std::collections::BTreeSet::new();
+    for (path, entry) in &after {
+        if is_file(entry) && before.get(path) != Some(entry) {
+            did.extend(relative(path).map(stamp));
+        }
+    }
+    for (path, entry) in &before {
+        if is_file(entry) && !after.contains_key(path) {
+            did.extend(relative(path).map(stamp));
+        }
+    }
+    let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
+    let uncovered: Vec<&String> = did
+        .iter()
+        .filter(|f| !said.iter().any(|r| covers(r, f)))
+        .collect();
+    let idle: Vec<&String> = said
+        .iter()
+        .filter(|r| !did.iter().any(|f| covers(r, f)))
+        .collect();
+    assert!(
+        uncovered.is_empty() && idle.is_empty(),
+        "changed files the preview does not name {uncovered:?}; rows that change nothing \
+         {idle:?}; rows {said:?}; changed {did:?}"
+    );
+}
+
 #[test]
 fn step_shows_for_a_go_file_that_gained_a_managed_block() {
     let fx = apply_project();

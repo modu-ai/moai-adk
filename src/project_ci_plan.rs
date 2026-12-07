@@ -411,6 +411,13 @@ impl ManifestWrite {
     }
 }
 
+/// Whether applying `p` would write the CI manifest: the same read-only judgement `ci_apply`
+/// makes before its first change, for a preview that names the files an apply writes.
+pub fn manifest_changes(root: &Path, p: &CiPlan) -> Result<bool> {
+    let root = root_of(root)?;
+    manifest_write(&root, &manifest_rel(&root), p).map(|m| m.changes())
+}
+
 /// Reads only, so that an apply can tell before its first change whether it writes anything.
 fn manifest_write(root: &Path, rel: &str, p: &CiPlan) -> Result<ManifestWrite> {
     let path = target(root, rel)?;
