@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-lean-checks-auto-landing
 title: "카드 체크는 고친 범위만, 랜딩 큐는 명령이 스스로, 리뷰는 위험한 경로에만"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: spec/lean-checks-auto-landing-20261207
+approval: {by: user, at: 2026-12-07, basis: "카드 노트 13483(USER-DECISION, 리더 채팅의 선택 질문)과 결정 로그 63의 2026-12-07 23:13 KST 줄: 사용자가 승인을 골랐고 D-2, D-4, D-6도 SPEC 그대로예요. 승인 대상 digest는 리더가 head 5fa39b0686의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 읽어 확인하고 옮겨 적었어요.", digest: "sha256:871ea65900ecb24ea241795fbba222ebe001d92c6f37d5f791758e86ceb39774"}
 ---
 
 # 카드 체크는 고친 범위만, 랜딩 큐는 명령이 스스로, 리뷰는 위험한 경로에만
@@ -110,7 +111,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: 이 방향을 진행할까요? → A: (사용자 결정, 2026-12-07 21:58 KST, 결정 로그 60, "제안대로 모두 진행") 검증은 랜딩에서 한 번, 랜딩 큐 자동화, 위험도별 게이트의 세 가지를 릴리스 직후 첫 작업으로 SPEC 한 장에 묶어 승인받기로 했어요.
-- Q2: 세 가지의 구체적인 모양(명령 이름과 실행 방식, 바닥 목록, 개선의 기준 값)은? → A: 사용자가 아직 고르지 않았어요. 이 초안이 작성 레인의 제안이고 승인 때 사용자가 고르거나 고쳐요(아래 D-2, D-4, D-6).
+- Q2: 세 가지의 구체적인 모양(명령 이름과 실행 방식, 바닥 목록, 개선의 기준 값)은? → A: (사용자 결정, 2026-12-07 23:13 KST, 카드 노트 13483, 결정 로그 63) 승인을 골랐어요. D-2(리더가 돌리는 명령), D-4(게이트·리뷰 규칙 코드는 tier 2), D-6(리뷰 PASS 이후 랜딩 중앙값 135분, 도움말 카드 체크 22분 미만)을 SPEC 그대로 받았어요.
 
 ## Decisions
 
