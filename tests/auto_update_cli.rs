@@ -97,13 +97,21 @@ impl Server {
     /// Serves `releases` as the whole feed; the metadata's asset URLs point back at this
     /// listener, absolute, the way the GitHub releases API names them.
     fn serve(releases: Vec<FeedRelease>) -> Server {
+        Server::serve_at(releases, None)
+    }
+
+    /// [`Server::serve`] with the host part of the asset URLs named by the metadata replaced
+    /// by `asset_host` (`0.0.0.0:<port>` still reaches this listener, but is not a loopback
+    /// name the update check accepts for a plain `http` URL).
+    fn serve_at(releases: Vec<FeedRelease>, asset_host: Option<&dyn Fn(u16) -> String>) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         // The seam names the metadata URL, the way the production default names `.../releases`;
         // the asset URLs are absolute and name the listener's own root.
         let root = format!("http://{addr}");
         let base = format!("{root}/releases");
-        let url = |name: &str| format!("{root}/assets/{name}");
+        let asset_root = asset_host.map_or_else(|| root.clone(), |host| host(addr.port()));
+        let url = |name: &str| format!("{asset_root}/assets/{name}");
         let metadata = json!(releases
             .iter()
             .map(|r| {
@@ -721,5 +729,120 @@ fn the_status_line_names_the_update_command_while_a_version_waits() {
     assert!(
         out.contains("-> 4.2650.0"),
         "the line names the installed version: {out}"
+    );
+}
+
+/// SPEC-20261207-auto-update-version-guard AC-2 and AC-6 (REQ-2, REQ-7): a release whose tag
+/// version is not `<head>.<yearweek>.<build>[-dev]` installs nothing: no folder (the path
+/// character ones would reach outside `versions/`), no link move, no marker, and the check
+/// asks for the metadata only, never for an asset.
+#[test]
+fn a_tag_version_that_is_not_headver_writes_nothing() {
+    for bad in [
+        "4.2650.1/../../x",
+        "../4.2650.1",
+        "4.2650.1 x",
+        "4.2650.1-rc.1",
+        "2026.11.0-rc.3",
+        "..",
+    ] {
+        let home = TempHome::new();
+        let (_, target) = layout(&home, "4.2649.0");
+        let server = Server::serve(vec![FeedRelease::binary(bad, release_bytes("4.2650.1"))]);
+        let out = run_check(&home, &server.base);
+        assert_quiet_success(&out);
+        assert_untouched(&home, "4.2649.0", &target);
+        assert!(
+            !home.state_dir().join("x").exists(),
+            "{bad:?} wrote beside the versions folder"
+        );
+        assert_eq!(
+            server.seen(),
+            vec!["/releases".to_string()],
+            "{bad:?}: the check asked for an asset of a release it must skip"
+        );
+    }
+}
+
+/// AC-3 (REQ-3): the first candidate is checked like every other. A bad tag listed first is
+/// skipped (it used to become the best candidate unread), and the good release behind it
+/// installs.
+#[test]
+fn a_bad_first_candidate_is_skipped_and_the_good_one_installs() {
+    let home = TempHome::new();
+    layout(&home, "4.2649.0");
+    let good = release_bytes("4.2650.0");
+    let server = Server::serve(vec![
+        FeedRelease::binary("4.2651.0/x", release_bytes("4.2651.0")),
+        FeedRelease::binary("4.2650.0", good.clone()),
+    ]);
+    let out = run_check(&home, &server.base);
+    assert_quiet_success(&out);
+    assert_eq!(
+        moai_cli::update::read_installed_pending(home.path()).as_deref(),
+        Some("4.2650.0"),
+        "the good release installed"
+    );
+    let installed = home
+        .state_dir()
+        .join("versions")
+        .join("4.2650.0")
+        .join("bin")
+        .join(launcher());
+    assert_eq!(std::fs::read(&installed).unwrap(), good);
+    let names: Vec<String> = std::fs::read_dir(home.state_dir().join("versions"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names.len(),
+        2,
+        "only the old and the good folder: {names:?}"
+    );
+}
+
+/// AC-5 (REQ-6): a base URL that is plain `http` on a host that is not a loopback name is not
+/// requested at all (`0.0.0.0` reaches this listener, so a fetch would be seen and installed).
+#[test]
+fn a_plain_http_base_url_on_another_host_is_not_requested() {
+    let home = TempHome::new();
+    let (_, target) = layout(&home, "4.2649.0");
+    let server = Server::serve(vec![FeedRelease::binary(
+        "4.2650.0",
+        release_bytes("4.2650.0"),
+    )]);
+    let other = server.base.replacen("127.0.0.1", "0.0.0.0", 1);
+    assert_ne!(
+        other, server.base,
+        "the base URL names the loopback address"
+    );
+    let out = run_check(&home, &other);
+    assert_quiet_success(&out);
+    assert_untouched(&home, "4.2649.0", &target);
+    assert!(
+        server.seen().is_empty(),
+        "the check requested a base URL it must refuse: {:?}",
+        server.seen()
+    );
+}
+
+/// AC-4 and AC-6 (REQ-5, REQ-7): asset URLs that are plain `http` on a host that is not a
+/// loopback name are skipped before any request: `0.0.0.0` reaches this very listener, so a
+/// check that fetched it would install, and the listener would see an asset request.
+#[test]
+fn a_plain_http_asset_on_another_host_is_skipped() {
+    let home = TempHome::new();
+    let (_, target) = layout(&home, "4.2649.0");
+    let server = Server::serve_at(
+        vec![FeedRelease::binary("4.2650.0", release_bytes("4.2650.0"))],
+        Some(&|port| format!("http://0.0.0.0:{port}")),
+    );
+    let out = run_check(&home, &server.base);
+    assert_quiet_success(&out);
+    assert_untouched(&home, "4.2649.0", &target);
+    assert_eq!(
+        server.seen(),
+        vec!["/releases".to_string()],
+        "the check asked for an asset over plain http on another host"
     );
 }
