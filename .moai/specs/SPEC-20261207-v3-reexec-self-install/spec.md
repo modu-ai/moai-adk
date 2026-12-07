@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-v3-reexec-self-install
 title: "A v4 binary that the v3 moai update left outside a version folder settles itself into the state folder and takes over the install"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/v3-reexec-self-install-20261207
+approval: {by: user, at: 2026-12-07, basis: "리더의 USER-DECISION 노트와 결정 로그 67(2026-12-07 23:58 KST): 사용자가 리더 채팅의 선택 질문에서 '승인 (Recommended)'을 골랐어요(Q1 옛 경로의 v4 파일을 링크로 바꾸기, Q2 --moai-reexeced가 있을 때만). 승인 digest는 리더가 head d0ecd9c2e11f46d6d6663bd2f5805b49a6b7e6d5의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 head에서 같은 값을 다시 읽어 옮겨 적었어요.", digest: "sha256:0166d118ecf38fb319c9e79293ac80538fcdd4f8dff22af2cb4858a569c67663"}
 ---
 
 # A v4 binary that the v3 moai update left outside a version folder settles itself into the state folder and takes over the install
@@ -88,9 +89,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: v3가 놓은 옛 경로의 v4 파일을 어떻게 할까요(D-2)? → A: (미결, 리더가 사용자 선택을 받아요) 기본은 `~/.moai`의 링크로 바꾸는 것이고, 다른 선택은 파일 그대로 두는 것이에요. 카드 기준 2가 둘 다 허용해요.
-- Q2: 이 일을 `--moai-reexeced` 첫 인자가 있을 때만 하나요(D-1)? → A: (미결, 기본) 그래요. 플래그 없는 실행은 지금처럼 설치 명령만 안내해요.
-- Q3: 이 SPEC의 승인은? → A: (미결)
+- Q1: v3가 놓은 옛 경로의 v4 파일을 어떻게 할까요(D-2)? → A: (사용자 선택, 2026-12-07, 결정 로그 67) `~/.moai`의 링크로 바꿔요. 못 바꾸면 파일 그대로 두고, Windows는 그대로 둬요.
+- Q2: 이 일을 `--moai-reexeced` 첫 인자가 있을 때만 하나요(D-1)? → A: (사용자 선택, 2026-12-07, 결정 로그 67) 그래요. 플래그 없는 실행은 지금처럼 설치 명령만 안내해요.
+- Q3: 이 SPEC의 승인은? → A: (사용자 선택, 2026-12-07, 결정 로그 67) 승인('승인 (Recommended)').
 
 ## Decisions
 
