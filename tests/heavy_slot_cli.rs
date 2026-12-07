@@ -3225,7 +3225,11 @@ fn a_slot_record_carries_the_wait_the_kind_and_the_hold_seconds() {
     let held = status(d.path());
     assert_eq!(held["held"][0]["name"], "first", "{held}");
     assert_eq!(held["held"][0]["kind"], "acquired", "{held}");
-    assert_eq!(held["held"][0]["wait_secs"], 0, "{held}");
+    // `wait_secs` counts the whole start of the wrapper, so a machine at ten times its quiet load
+    // can show a second or two without any queueing (a card check failed on 1 here at load 27);
+    // `kind` is what says that nobody waited.
+    let wait = held["held"][0]["wait_secs"].as_u64();
+    assert!(wait.is_some_and(|w| w < 30), "{held}");
     assert!(held["held"][0]["held_secs"].is_u64(), "{held}");
 
     let mut c = acquire(d.path(), "1", "second", &["sh", "-c", &hold(&s2, &r2)]);
