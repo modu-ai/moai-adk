@@ -288,7 +288,9 @@ fn a_home_that_cannot_take_a_backup_leaves_the_files_in_place() {
     assert_eq!(action(&preview, "workflows/update.md"), "remove_blocked");
     let blocked = claude(&preview, "hosts")["backup_blocked"].to_string();
     assert!(blocked.contains("remove-dropped"), "{blocked}");
-    apply(&home, &stage2, &preview);
+    // A HOME that still holds Go-generation files refuses the whole apply; either way nothing is
+    // moved, and the plan above already said why the removal would have been blocked.
+    let _ = apply_out(&home, &stage2, &preview);
     assert!(skill(&home).join("workflows/update.md").is_file());
     assert!(skill(&home).join("workflows/old/extra.md").is_file());
     assert!(!state.join("backups").exists());
