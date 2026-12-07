@@ -4,7 +4,7 @@
 
 use std::io::IsTerminal;
 
-/// Store a provider key in the vault
+/// Store a provider key
 ///
 /// Store a provider's key, encrypted, in the vault (#2393): for the current project, for
 /// every project with `--shared`, or as a named glm key with `--name`. The value is read

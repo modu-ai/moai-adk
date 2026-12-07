@@ -1,7 +1,7 @@
 //! `key-status` (#2393): whether a provider's vault entry exists, is safe and decrypts; never
 //! the value. Moved out of `src/main.rs` unchanged (#2834 R3).
 
-/// Check a provider key without showing it
+/// Check a key without showing it
 ///
 /// Whether a provider's entry (current project, `--shared`, or the named glm key of
 /// `--name`) exists, is safe and decrypts (#2393). Never the value, its length or a
