@@ -2462,6 +2462,41 @@ fn receipt_the_runner_row_holds_the_head_the_base_and_the_digest() {
     );
 }
 
+/// SPEC-20261206-batch-runner-row REQ-4: the same line written again adds no second row, and a
+/// different line of the same head (a later run) adds its own, so that the file of the later run is
+/// confirmed beside the file of the earlier one.
+#[test]
+fn receipt_a_second_run_of_a_head_adds_its_own_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let line = World::summary(&cards[0].1, &c0, "");
+    let file = w.receipt(&cards[0].1, &line);
+    let out = file.parent().unwrap();
+    w.runner_row(&line, out);
+    w.runner_row(&line, out);
+    let later = line.replace("targets=2", "targets=3");
+    w.runner_row(&later, out);
+    let l = ledger::open_read_only(w.home.path(), "demo").unwrap();
+    let rows: i64 = l
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM event WHERE kind = 'check.run'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 2, "one row per distinct line of the head");
+    let head12 = &cards[0].1[..12];
+    for text in [&line, &later] {
+        assert_eq!(
+            moai_cli::card::land::runner_row::confirms(&w.project, w.home.path(), head12, text),
+            Ok(()),
+            "{text}"
+        );
+    }
+}
+
 /// SPEC-20261206-batch-runner-row REQ-3: a file changed after its row was written is not reused:
 /// the check runs and the answer names the head and `digest_differs`.
 #[test]

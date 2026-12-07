@@ -752,3 +752,36 @@ fn the_answer_and_step_keys_of_a_run_hold_no_timing() {
         );
     }
 }
+
+/// SPEC-20261206-batch-runner-row REQ-3 (D-3): the command itself, not only `run_with`, appends
+/// the ledger row of its finished run: it names the head and holds the digest of the summary line
+/// the run wrote, which is the file a batch reads back before it reuses the run.
+#[test]
+fn a_finished_run_appends_its_runner_row_to_the_ledger() {
+    let fx = Fixture::rust_target();
+    let r = Run::new(true, 4);
+    put(
+        fx.root(),
+        &format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR),
+        "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+    );
+    moai_cli::ledger::register(r.home.path(), "demo").unwrap();
+    let v = run(r.command(&fx, &[]));
+    assert_eq!(v["runner_row"]["written"], true, "{v}");
+    let line = v["summary"].as_str().unwrap();
+    let ledger = moai_cli::ledger::open_read_only(r.home.path(), "demo").unwrap();
+    let digest: String = ledger
+        .conn()
+        .query_row(
+            "SELECT json_extract(payload, '$.summary_digest') FROM event \
+             WHERE kind = 'check.run' AND json_extract(payload, '$.head') = ?1",
+            [&fx.head[..12]],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|e| panic!("no check.run row for the head: {e} / {v}"));
+    assert_eq!(
+        digest,
+        moai_cli::card::land::runner_row::line_digest(line),
+        "{v}"
+    );
+}
