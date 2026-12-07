@@ -89,4 +89,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 기록해요)
+구현은 head 2eb9ac80ce에서 리뷰(PASS, tier 2 전체)를 거쳐 NeXT에 랜딩됐어요. 체크 결과는 그 head의 `check affected --card`(selection=card, targets=167)의 단계 7개가 모두 exit 0이에요(로그 폴더 `target/check-affected-2eb9ac80ceac`). 인수 기준별 결과예요.
+
+- AC-1: met · `tests/leader_lease_renew_cli.rs`의 `an_ended_leader_lease_is_renewed_by_the_batch`(임대가 옛 값 너머로 감)와 `a_live_leader_entry_of_another_name_stops_the_renewal`(그 이름을 대며 거절, 끝난 항목은 그대로)이 통과해요. 뮤턴트 하나(다른 이름 거절 조건을 항상 거짓으로)는 exit 101로 죽었어요.
+- AC-2: met · `the_refusal_names_a_register_command_that_works_as_printed`가 거절문의 등록 명령을 그대로 실행해 등록에 성공하는 것까지 확인해요.
+- AC-3: met · `land-sync`와 `card release --by leader`는 끝난 임대를 계속 거절해요. `tests/card/card_land_sync_cli.rs`의 `ac2_no_entry_no_leader_mode_or_an_ended_lease_confirms_nobody`와 `tests/card/card_leader_release_cli.rs`의 `ac9_a_release_by_anyone_but_the_registered_leader_is_refused`(임대를 -60초로 만든 항목이 `not_leader`로 거절돼요)가 그 거절을 고정하고, 둘 다 같은 체크의 지정 테스트에 들어 있어요.
+- AC-4: met · `a_session_renews_the_live_entry_of_its_own_name`(`--instance` 없이 갱신돼 더 긴 임대)과 `another_session_cannot_take_a_live_name`(지금의 거절문, 상대 항목은 그대로)이 통과해요. 뮤턴트 하나(같은 세션 비교를 지움)는 exit 101로 죽었어요.
+
+D-3(`--preflight`도 갱신)은 구현 때 전용 테스트가 없었고, 후속 카드에서 `a_preflight_renews_the_registry_entry_and_changes_no_card_and_no_branch`가 레지스트리 항목 임대만 늘고 ref와 레지스트리 밖 파일은 그대로임을 고정해요.

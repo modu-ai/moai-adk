@@ -54,6 +54,11 @@ fn world(entries: &[(&str, String)]) -> (TempHome, PathBuf) {
 /// `card land-batch --by leader` with two placeholder pairs (the pair count is checked after the
 /// leader gate, so the gate's answer is what this test reads), as the leader session.
 fn batch(home: &TempHome, project: &Path) -> Output {
+    batch_with(home, project, &[])
+}
+
+/// [`batch`] with more arguments after the project folder (for example `--preflight`).
+fn batch_with(home: &TempHome, project: &Path, extra: &[&str]) -> Output {
     let mut cmd = home.command(&[
         "card",
         "land-batch",
@@ -64,9 +69,37 @@ fn batch(home: &TempHome, project: &Path) -> Output {
         "--project",
     ]);
     cmd.arg(project)
+        .args(extra)
         .env(SESSION_VAR, S_LEAD)
         .stdin(Stdio::null());
     cmd.output().expect("run moai card land-batch")
+}
+
+/// Every file under `dir` as `relative path + size`, in order, leaving out the git folder's
+/// internals and the registry folder (`sessions`): what a command that must change nothing but
+/// a registry entry may not touch.
+fn files_but_registry(dir: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        let Ok(read) = fs::read_dir(dir) else { return };
+        for item in read.flatten() {
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().into_owned();
+            if name == ".git" || name == "sessions" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let size = fs::metadata(&path).map_or(0, |m| m.len());
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                out.push(format!("{} {size}", rel.display()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
 }
 
 /// The entry `name` of the fixture registry, as JSON.
@@ -107,6 +140,74 @@ fn an_ended_leader_lease_is_renewed_by_the_batch() {
             .as_i64()
             .is_some_and(|until| until > now()),
         "the renewed entry carries a lease past now: {entry}"
+    );
+}
+
+/// D-3 (user decision, decisions log 71): `--preflight` renews the ended lease of the caller's own
+/// entry exactly like the landing, so a preflight and the landing it announces agree on the gate.
+/// The renewal is the only write: the integration branch, every ref and every file outside the
+/// registry stay as they were, and the answer is a preflight answer.
+#[test]
+fn a_preflight_renews_the_registry_entry_and_changes_no_card_and_no_branch() {
+    let (home, project) = world(&[("leader.json", entry_text("leader", S_LEAD, 100))]);
+    // A NeXT-Flow profile with an integration branch, so the command passes the profile step and
+    // reaches the preview that `--preflight` ends at.
+    let profile = json!({
+        "schema_version": 1, "project_id": "demo", "purpose": "fixture", "tools": ["rust"],
+        "development_methods": ["sdd"], "hosts": ["claude"],
+        "work_flow": {"flow": "m-flow", "integration_branch": "integ"},
+    });
+    fs::write(
+        project
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("project.yaml"),
+        format!("{profile}\n"),
+    )
+    .unwrap();
+    common::git::git_ok(&project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
+    common::git::git_ok(&project, &["commit", "--allow-empty", "-q", "-m", "base"]);
+    // The ledger the preview reads (no card in it: both placeholder heads are unknown cards).
+    moai_cli::ledger::register(home.path(), "demo").unwrap();
+    let refs_before = common::git::git(
+        &project,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let files_before = files_but_registry(home.path());
+
+    let out = batch_with(&home, &project, &["--preflight"]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !said.contains("no live leader entry"),
+        "a preflight must renew an ended lease of its own entry: {said}"
+    );
+    assert!(
+        said.contains("preflight"),
+        "the answer is the preflight answer, so the command went past the gate: {said}"
+    );
+
+    let entry = entry_of(&project, "leader");
+    assert!(
+        entry["lease_until"]
+            .as_i64()
+            .is_some_and(|until| until > now()),
+        "the preflight renewed the entry's lease past now: {entry}"
+    );
+    assert_eq!(
+        common::git::git(
+            &project,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        refs_before,
+        "no ref moves in a preflight"
+    );
+    assert_eq!(
+        files_but_registry(home.path()),
+        files_before,
+        "no card, ledger or other file outside the registry changes in a preflight"
     );
 }
 
