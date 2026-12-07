@@ -108,7 +108,8 @@ if [ -d "$HOME/.moai-cli" ]; then state_root="$HOME/.moai-cli"; else state_root=
 if [ -n "${FAKE_STDIN_LOG:-}" ]; then printf '%s %s\n' "$1" "$(wc -c | tr -d ' ')" >> "$FAKE_STDIN_LOG"; fi
 case "$1" in
   install-inspect)
-    printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":null,"generation":"%s"},"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "${FAKE_GEN:-absent}"
+    if [ -n "${FAKE_FIRST_PATH:-}" ]; then first="\"$FAKE_FIRST_PATH\""; else first=null; fi
+    printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":%s,"generation":"%s"},"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "$first" "${FAKE_GEN:-absent}"
     ;;
   --version) echo "moai @VERSION@ (rust)" ;;
   language-set)
@@ -1096,6 +1097,431 @@ fn a_go_install_on_path_is_left_alone_and_pointed_to_update() {
     // The Python original pinned the pointer text `moai-cli update`; the tree's installer
     // points at the installed `moai`.
     assert!(r.stdout.contains("moai update"), "{}", r.stdout);
+}
+
+// ---- a Go moai first on PATH (SPEC-20261207-install-go-aside) ------------------------------
+
+/// The UTC stamp the fake `date` answers, so a backup name is known to the test.
+const STAMP: &str = "20261207T110000Z";
+
+/// A Go-generation `moai` shim: the first line of its `--version` is the Go signature.
+const GO_SHIM: &str = "#!/bin/sh\necho 'moai 3.1.5 (go)'\n";
+
+/// A Go-generation `moai` in a folder of its own, and the PATH that finds it first, then (when
+/// asked) the folder the installer links into by default, then the system folders. A fake
+/// `date` ahead of both answers `STAMP`.
+struct GoOnPath {
+    /// The entry the shell finds first.
+    shim: PathBuf,
+    /// The folder that holds it.
+    dir: PathBuf,
+    /// The bytes it held before the run.
+    bytes: Vec<u8>,
+    /// PATH for the run.
+    path: String,
+    /// The default link folder, `<state home>/path`.
+    link_dir: PathBuf,
+}
+
+fn go_on_path(f: &Fixture, link_dir_on_path: bool) -> GoOnPath {
+    let dir = f._tmp.path().join("godir");
+    fs::create_dir_all(&dir).expect("go dir");
+    let shim = dir.join("moai");
+    fs::write(&shim, GO_SHIM).expect("go shim");
+    make_executable(&shim);
+    let datebin = f._tmp.path().join("datebin");
+    fs::create_dir_all(&datebin).expect("date dir");
+    let date = datebin.join("date");
+    fs::write(&date, format!("#!/bin/sh\necho {STAMP}\n")).expect("fake date");
+    make_executable(&date);
+    let link_dir = f.st(&["path"]);
+    let path = if link_dir_on_path {
+        format!(
+            "{}:{}:{}:/usr/bin:/bin",
+            datebin.display(),
+            dir.display(),
+            link_dir.display()
+        )
+    } else {
+        format!("{}:{}:/usr/bin:/bin", datebin.display(), dir.display())
+    };
+    GoOnPath {
+        bytes: fs::read(&shim).expect("shim bytes"),
+        shim,
+        dir,
+        path,
+        link_dir,
+    }
+}
+
+impl GoOnPath {
+    /// The backup name the installer picks under the fake `date`.
+    fn backup(&self) -> PathBuf {
+        self.dir.join(format!("moai.v3-backup-{STAMP}"))
+    }
+
+    /// Every file of the Go folder whose name starts with the backup prefix.
+    fn backups(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.dir)
+            .expect("go dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("moai.v3-backup-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The command that moves the file aside, as the installer prints it.
+    fn mv_command(&self, to: &Path) -> String {
+        format!("mv -- '{}' '{}'", self.shim.display(), to.display())
+    }
+
+    /// The PATH line that puts the link folder first, as the installer prints it.
+    fn path_line(&self) -> String {
+        format!("export PATH=\"{}:$PATH\"", self.link_dir.display())
+    }
+}
+
+/// An installer run (no terminal) in which the Go shim is the first `moai` on PATH.
+fn run_go(f: &Fixture, g: &GoOnPath, args: &[&str]) -> Run {
+    let first = g.shim.to_string_lossy().into_owned();
+    f.run_sh_env(
+        args,
+        &[
+            ("FAKE_GEN", "go"),
+            ("FAKE_FIRST_PATH", first.as_str()),
+            ("PATH", g.path.as_str()),
+        ],
+    )
+}
+
+/// The same run at a terminal; `answer` is typed when the first question is on screen.
+#[cfg(unix)]
+fn run_go_at_terminal(f: &Fixture, g: &GoOnPath, answer: &[u8]) -> common::pty::Screen {
+    let first = g.shim.to_string_lossy().into_owned();
+    common::pty::Terminal::new("/bin/sh")
+        .args([
+            install_sh().to_string_lossy().into_owned(),
+            "--language".to_string(),
+            "en".to_string(),
+        ])
+        .env("HOME", &f.home)
+        .env("PATH", &g.path)
+        .env("LC_ALL", "C")
+        .env("FAKE_LOG", &f.log)
+        .env(
+            "MOAI_RELEASE_BASE",
+            format!("file://{}", f.release.download.display()),
+        )
+        .env(
+            "MOAI_RELEASE_FEED",
+            format!("file://{}", f.release.root.join("releases.atom").display()),
+        )
+        .env(
+            "MOAI_RELEASE_API",
+            format!("file://{}", f.release.root.join("releases.json").display()),
+        )
+        .env("FAKE_GEN", "go")
+        .env("FAKE_FIRST_PATH", first)
+        .cwd(&f.home)
+        .answer(answer)
+        .run()
+}
+
+/// What `command -v moai` answers under `path`, in a shell of its own.
+fn command_v_moai(path: &str) -> String {
+    let out = Command::new("/bin/sh")
+        .args(["-c", "command -v moai"])
+        .env_clear()
+        .env("PATH", path)
+        .output()
+        .expect("sh runs");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// AC-1 (REQ-1, REQ-2, REQ-5, REQ-6, REQ-7, REQ-8): with `--yes` the Go `moai` that is first on
+/// PATH is renamed in its own folder, byte for byte; the installed one is then found first; the
+/// output names the file, the undo command and the `moai update` preview.
+#[test]
+fn go_moai_first_on_path_is_moved_aside_with_yes() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    assert_eq!(command_v_moai(&g.path), g.shim.display().to_string());
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(!g.shim.exists(), "the Go moai is still first: {}", r.text());
+    assert_eq!(g.backups(), [format!("moai.v3-backup-{STAMP}")]);
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+    assert!(
+        r.stdout.contains(&g.shim.display().to_string()),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        r.stdout.contains(&format!(
+            "mv -- '{}' '{}'",
+            g.backup().display(),
+            g.shim.display()
+        )),
+        "the undo command is missing: {}",
+        r.stdout
+    );
+    assert!(r.stdout.contains("moai update"), "{}", r.stdout);
+    assert!(
+        r.stdout.contains("now the one just installed"),
+        "{}",
+        r.stdout
+    );
+    assert_eq!(
+        command_v_moai(&g.path),
+        g.link_dir.join("moai").display().to_string()
+    );
+}
+
+/// AC-2 (REQ-2, REQ-6): an answer yes at a terminal gives the same result.
+#[cfg(unix)]
+#[test]
+fn an_answer_yes_at_a_terminal_moves_the_go_moai_aside() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let screen = run_go_at_terminal(&f, &g, b"y\n");
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert!(
+        screen.text.contains("[y/N]"),
+        "no question: {}",
+        screen.text
+    );
+    assert!(!g.shim.exists(), "{}", screen.text);
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+    assert_eq!(
+        command_v_moai(&g.path),
+        g.link_dir.join("moai").display().to_string()
+    );
+}
+
+/// AC-3 (REQ-4, REQ-5): a declined question changes nothing; the exact `mv` command and the
+/// PATH line are printed instead.
+#[cfg(unix)]
+#[test]
+fn a_declined_question_changes_nothing_and_prints_the_command() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let screen = run_go_at_terminal(&f, &g, b"n\n");
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert!(
+        screen.text.contains("[y/N]"),
+        "no question: {}",
+        screen.text
+    );
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    assert!(
+        screen.text.contains(&g.mv_command(&g.backup())),
+        "the mv command is missing: {}",
+        screen.text
+    );
+    assert!(
+        screen.text.contains(&g.path_line()),
+        "the PATH line is missing: {}",
+        screen.text
+    );
+    assert!(screen.text.contains("was not changed"), "{}", screen.text);
+}
+
+/// AC-4 (REQ-4, REQ-5): with no terminal and no `--yes` nothing is asked and nothing is moved.
+#[test]
+fn no_terminal_and_no_yes_changes_nothing_and_prints_the_command() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let r = run_go(&f, &g, &[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    assert!(!r.stdout.contains("[y/N]"), "{}", r.stdout);
+    assert!(
+        r.stdout.contains(&g.mv_command(&g.backup())),
+        "the mv command is missing: {}",
+        r.stdout
+    );
+    assert!(r.stdout.contains(&g.path_line()), "{}", r.stdout);
+    assert!(r.stdout.contains("was not changed"), "{}", r.stdout);
+    assert!(r.stdout.contains("moai update"), "{}", r.stdout);
+}
+
+/// AC-5 (REQ-3, REQ-5): a folder the person cannot write to keeps its file even with `--yes`;
+/// the command is printed and no `sudo` is used.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_gets_the_command_only() {
+    use std::os::unix::fs::PermissionsExt;
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    fs::set_permissions(&g.dir, fs::Permissions::from_mode(0o555)).expect("lock the folder");
+    // A user who can write anyway (root) makes this case meaningless: the lock is not one.
+    let locked = fs::write(g.dir.join(".probe"), b"x").is_err();
+    let r = run_go(&f, &g, &["--yes"]);
+    fs::set_permissions(&g.dir, fs::Permissions::from_mode(0o755)).expect("unlock the folder");
+    if !locked {
+        eprintln!("not_run: this user can write a folder with mode 0555");
+        return;
+    }
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    assert!(
+        r.stdout.contains(&g.mv_command(&g.backup())),
+        "the mv command is missing: {}",
+        r.stdout
+    );
+    assert!(r.stdout.contains("not writable"), "{}", r.stdout);
+    assert!(!r.text().contains("sudo"), "{}", r.text());
+}
+
+/// AC-5 (REQ-3, REQ-5): a backup name that already exists is never overwritten; nothing moves
+/// and the printed command names the next free name.
+#[test]
+fn an_existing_backup_name_is_never_overwritten() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    fs::write(g.backup(), b"an earlier backup").expect("earlier backup");
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert_eq!(
+        fs::read(g.backup()).expect("earlier backup"),
+        b"an earlier backup"
+    );
+    assert_eq!(g.backups(), [format!("moai.v3-backup-{STAMP}")]);
+    let next = g.dir.join(format!("moai.v3-backup-{STAMP}-2"));
+    assert!(
+        r.stdout.contains(&g.mv_command(&next)),
+        "the mv command is missing: {}",
+        r.stdout
+    );
+    assert!(r.stdout.contains("already exists"), "{}", r.stdout);
+}
+
+/// AC-6 (REQ-1, REQ-2): a `moai` that is a link is renamed as a link; the file it leads to
+/// stays where it is, and both are named in the output.
+#[test]
+fn a_go_moai_behind_a_link_moves_the_link_and_keeps_the_file() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let real_dir = f._tmp.path().join("real");
+    fs::create_dir_all(&real_dir).expect("real dir");
+    let real = real_dir.join("moai");
+    fs::write(&real, GO_SHIM).expect("real go moai");
+    make_executable(&real);
+    fs::remove_file(&g.shim).expect("replace the shim by a link");
+    make_symlink(&real, &g.shim);
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(fs::symlink_metadata(&g.shim).is_err(), "{}", r.text());
+    let moved = fs::symlink_metadata(g.backup()).expect("the moved link");
+    assert!(moved.file_type().is_symlink(), "the link itself moves");
+    assert_eq!(fs::read_link(g.backup()).expect("target"), real);
+    assert_eq!(fs::read(&real).expect("real file"), g.bytes);
+    assert!(
+        r.stdout.contains(&real.display().to_string()),
+        "{}",
+        r.stdout
+    );
+}
+
+/// AC-7 (REQ-7): when the link folder is not on PATH the installed `moai` is not found after
+/// the move, and the exact PATH line is printed instead of a claim that it is first.
+#[test]
+fn the_path_line_is_shown_when_the_installed_moai_is_not_first() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, false);
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(!g.shim.exists(), "{}", r.text());
+    assert!(r.stdout.contains(&g.path_line()), "{}", r.stdout);
+    assert!(
+        !r.stdout.contains("now the one just installed"),
+        "{}",
+        r.stdout
+    );
+}
+
+/// The Go `moai` sits in the very folder the new link goes to: it is moved aside first, so the
+/// link of the installed `moai` takes its place.
+#[test]
+fn a_go_moai_in_the_link_folder_is_replaced_by_the_new_link() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, false);
+    let dir = g.dir.to_string_lossy().into_owned();
+    let r = run_go(&f, &g, &["--yes", "--install-dir", dir.as_str()]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+    let link = fs::read_link(&g.shim).expect("the new link");
+    assert!(link.ends_with("versions/1.2.3/bin/moai"), "{link:?}");
+    assert!(
+        r.stdout.contains("now the one just installed"),
+        "{}",
+        r.stdout
+    );
+}
+
+/// AC-8 (REQ-9): the PowerShell installer carries the same flow and the same name rule. This
+/// reads the file only; no Windows result is claimed (not_verified).
+#[test]
+fn the_ps1_installer_has_the_same_go_aside_flow_in_text() {
+    let ps1 = fs::read_to_string(install_ps1()).expect("install.ps1");
+    for needle in [
+        "moai.v3-backup-",
+        "Move-Item",
+        "Read-Answer",
+        "[y/N]",
+        "was not changed",
+        "now the one just installed",
+        "already exists",
+        "not writable",
+    ] {
+        assert!(ps1.contains(needle), "install.ps1 lacks {needle:?}");
+    }
+    assert!(ps1.contains("$Exe"), "the backup keeps the .exe extension");
+    for (name, text) in [
+        ("install.ps1", ps1),
+        (
+            "install.sh",
+            fs::read_to_string(install_sh()).expect("install.sh"),
+        ),
+    ] {
+        assert!(
+            !text.to_lowercase().contains("sudo"),
+            "{name} must never run sudo"
+        );
+    }
 }
 
 #[test]
