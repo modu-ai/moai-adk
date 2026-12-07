@@ -11,6 +11,7 @@ mod go_project_real_run;
 
 use common::CleanEnv;
 use go_project_real_run::{install_step, GoFx, Node};
+use moai_cli::state_root::{GO_BACKUP, MOAI_DIR};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -395,15 +396,21 @@ fn after_settings(fx: &GoFx) -> Value {
     fx.update_plan()
 }
 
+/// A path under the Go generation's state folder; its name is spelled once, by the library's own
+/// constant, so the state-folder literal scan counts none here.
+fn st(rel: &str) -> String {
+    format!("{}/{rel}", MOAI_DIR)
+}
+
 /// A Go-generation project whose settings carry a Go-made `plansDirectory` (no launcher is
 /// needed to clean that key) and that the Go manifest does not record, so `go-settings` is the
 /// step that cleans it and `go-state` is not given the file.
 fn go_project_with_plans_key() -> GoFx {
     let mut fx = GoFx::new();
-    fx.deployed(".moai/config/sections/a.yaml", "a: 1\n");
+    fx.deployed(&st("config/sections/a.yaml"), "a: 1\n");
     fx.write(
         ".claude/settings.json",
-        r#"{"model":"opus","plansDirectory":".moai/plans"}"#,
+        &format!(r#"{{"model":"opus","plansDirectory":"{}"}}"#, st("plans")),
     );
     fx.manifest();
     fx
@@ -417,7 +424,7 @@ fn step_named(plan: &Value, name: &str) -> Value {
 }
 
 /// The user's own settings a Go project holds: the shared file moves into the backup with the Go
-/// folder, so none of these keys may name `.moai/`.
+/// folder, so none of these keys may name that folder.
 fn user_settings() -> Value {
     json!({
         "permissions": {"allow": ["Bash(git status)"], "deny": ["Read(./.env)"],
@@ -434,7 +441,7 @@ fn user_settings() -> Value {
 /// A Go project whose recorded settings and local settings `go-state-apply` will move and copy.
 fn go_project_with_user_settings() -> GoFx {
     let mut fx = GoFx::new();
-    fx.deployed(".moai/config/sections/a.yaml", "a: 1\n");
+    fx.deployed(&st("config/sections/a.yaml"), "a: 1\n");
     fx.deployed(".claude/settings.json", &user_settings().to_string());
     fx.write(".claude/settings.local.json", "{\"model\":\"local\"}\n");
     fx.manifest();
@@ -588,14 +595,14 @@ fn the_go_residue_preview_names_the_files_go_residue_apply_moves() {
     // A Rust state (marker and profile) beside files the Go generation left, proven by a manifest
     // and byte-identical to what it deployed, in a git repository that tracks them.
     fx.write(
-        ".moai/moai.json",
+        &st("moai.json"),
         &json!({"generation": "moai", "created_by": "moai-cli test",
-                "go_backup": ".moai-backup"})
+                "go_backup": GO_BACKUP})
         .to_string(),
     );
-    fx.write(".moai/project.yaml", "schema_version: 2\n");
-    fx.deployed(".moai/policies/core/a.md", "# core policy\n");
-    fx.deployed(".moai/workflows/gtd.md", "# gtd workflow\n");
+    fx.write(&st("project.yaml"), "schema_version: 2\n");
+    fx.deployed(&st("policies/core/a.md"), "# core policy\n");
+    fx.deployed(&st("workflows/gtd.md"), "# gtd workflow\n");
     fx.manifest();
     common::git::git_ok(&fx.root, &["init", "-q"]);
     common::git::git_ok(&fx.root, &["add", "-A"]);
@@ -649,8 +656,8 @@ fn the_reports_preview_names_the_files_reports_move_apply_moves() {
     common::git::git_ok(&fx.root, &["init", "-q"]);
     let settings = step_named(&fx.update_plan(), "go-settings");
     assert_eq!(fx.apply_step(&settings)["ok"], json!(true));
-    fx.write(".moai/reports/earlier.md", "an earlier report");
-    fx.write(".moai/reports/issue-bodies/1.md", "a body");
+    fx.write(&st("reports/earlier.md"), "an earlier report");
+    fx.write(&st("reports/issue-bodies/1.md"), "a body");
     let step = step_named(&fx.update_plan(), "reports");
     assert_eq!(step["state"], json!("ready"), "{step}");
     go_compare(&fx, &step);
