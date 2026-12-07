@@ -2,7 +2,7 @@
 
 [English](README.md) · **한국어** · [日本語](README.ja.md) · [中文](README.zh.md)
 
-MoAI ADK는 Claude Code 안에서 하나의 공통 `moai` 스킬로 같은 작업 흐름(읽기 → 계획 → 실행 → 검증 → 리뷰 → 동기화)을 돌리고, 로컬 카드(`moai card`)를 작업 레저로 쓰는 오픈소스 개발 도구입니다. 버전 4는 Rust로 다시 만든 세대입니다.
+MoAI ADK는 Claude Code 안에서 하나의 공통 `moai` 스킬로 같은 작업 흐름(읽기 → 계획 → 실행 → 검증 → 리뷰 → 동기화)을 돌리고, 로컬 카드(`moai card`)를 카드 장부로 쓰는 오픈소스 개발 도구입니다. 버전 4는 Rust로 다시 만든 세대입니다.
 
 > **상태: 개발 중이며 v4 릴리스는 아직 없습니다.** 이 저장소에는 Rust 세대(v4, 명령 `moai`)가 있습니다. 버전 형식은 `4.<yearweek>.<n>`이고, 이 세대의 릴리스는 아직 게시되지 않았습니다. 지금 게시된 최신 릴리스는 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 브랜치의 Go 3.x 세대입니다(`v3.1.2`, [릴리스 목록](https://github.com/modu-ai/moai-adk/releases)).
 
@@ -95,7 +95,7 @@ v4 릴리스는 아직 없습니다(2026-12-07에 `gh release list`가 보여 �
 - 버전 형식: `4.<yearweek>.<n>` (HeadVer, v4 릴리스 아직 없음)
 - 호스트: Claude Code, 같은 런처로 쓰는 z.ai GLM
 - 플랫폼: macOS arm64, Linux x86_64, Windows x86_64
-- 작업 레저: 로컬 카드(`moai card`)
+- 카드 장부: 로컬 카드(`moai card`)
 - 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `v4`로 가는 풀 리퀘스트 하나. 머지 게이트는 `moai/audit` 커밋 상태이고, `audit-gate`가 풀 리퀘스트 head의 독립 리뷰를 읽어 올립니다
 - 이전 세대: `main` 브랜치의 Go `moai` 3.x
 - 웹사이트: https://adk.mo.ai.kr (첫 v4 릴리스 전까지는 Go 3.x 세대 문서)
@@ -103,7 +103,7 @@ v4 릴리스는 아직 없습니다(2026-12-07에 `gh release list`가 보여 �
 ## 자주 묻는 질문
 
 **v4는 Go 3.x와 무엇이 다른가요?**
-v4는 Rust로 새로 만든 세대이고, Claude Code용 공통 `moai` 스킬 하나를 둡니다. 작업 레저는 GitHub Issues가 아니라 로컬 카드이고, GitHub는 릴리스에만 씁니다. 상태는 `.moai/`와 `~/.moai/`에 둡니다. `~/.moai/`에 Go 3.x 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 v4 명령은 거절하고 아무것도 쓰지 않으므로 Go 3.x 설정을 건드리지 않습니다.
+v4는 Rust로 새로 만든 세대이고, Claude Code용 공통 `moai` 스킬 하나를 둡니다. 카드 장부는 GitHub Issues가 아니라 로컬 카드이고, GitHub는 릴리스에만 씁니다. 상태는 `.moai/`와 `~/.moai/`에 둡니다. `~/.moai/`에 Go 3.x 파일이 있거나 옮기기가 중간에 멈췄거나 쓸 수 없는 상태면, 거기에 쓰려는 평범한 v4 명령은 거절하고 아무것도 쓰지 않으므로 Go 3.x 설정을 건드리지 않습니다.
 
 **지금 바로 쓸 수 있나요?**
 소스에서 빌드하고 코드와 문서를 읽을 수는 있습니다. v4 릴리스는 아직 없고 호스트 종단 간 테스트도 돌리지 않았습니다. 일상 작업에는 지금도 `main`의 Go 3.x가 안정적인 선택입니다.

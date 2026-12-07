@@ -8,7 +8,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 
 이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
 
-프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 작업 레저가 아닙니다. 작업 레저는 로컬 카드 레저(`moai card`)이고, GitHub는 릴리스와 CI, 릴리스 게이트를 실습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. [GitHub](/ko/reference/github/)를 보세요.
+프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬 카드 장부(`moai card`)이고, GitHub는 릴리스와 CI, 릴리스 게이트를 실습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. [GitHub](/ko/reference/github/)를 보세요.
 
 ## 시작
 
@@ -35,7 +35,7 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 | `index-build` | 코드 맵 인덱스를 만듭니다 |
 | `check-tree` | 추적되는 MoAI 폴더가 실은 것을 경고합니다 |
 | `check` | 변경이 깰 수 있는 검사를 골라 돌립니다 |
-| `ledger-status` | 프로젝트 레저의 상태를 보여 줍니다 |
+| `ledger-status` | 프로젝트 카드 장부의 상태를 보여 줍니다 |
 | `card` | 프로젝트의 로컬 카드를 다룹니다 |
 | `spec` | 프로젝트 SPEC을 쓰고, 검사하고, 나열하고, 보여 주고, 가져가고, 닫습니다 |
 | `docs-inbox` | SPEC의 Docs 절을 가이드 수신함에 씁니다 |
@@ -44,15 +44,15 @@ source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 | `docs-sync` | 빠졌거나 낡은 번역을 보고합니다 |
 | `docs-stamp` | 번역이 만들어진 영어 원본을 기록합니다 |
 | `tdd` | GREEN 동안 RED 검사를 잠그는 TDD 사이클을 기록합니다 |
-| `ledger-export` | 레저 이벤트를 저장소의 레저 ref로 커밋합니다 |
-| `ledger-register-plan` | 프로젝트 레저의 등록을 미리 봅니다 |
-| `ledger-register-apply` | 미리 본 프로젝트 레저를 만듭니다 |
+| `ledger-export` | 카드 장부 이벤트를 저장소의 카드 장부 ref로 커밋합니다 |
+| `ledger-register-plan` | 프로젝트 카드 장부의 등록을 미리 봅니다 |
+| `ledger-register-apply` | 미리 본 프로젝트 카드 장부를 만듭니다 |
 | `card-import-plan` | 호스트의 열린 이슈를 카드로 임포트하는 것을 미리 봅니다 |
 | `card-import-apply` | 호스트의 열린 이슈를 카드로 임포트합니다. 미리 본 집합만 |
 | `card-summary-plan` | 카드가 자기 이슈에 올릴 요약을 미리 봅니다 |
 | `card-summary-apply` | 카드의 요약을 자기 이슈에 한 번 올립니다 |
-| `ledger-recover-plan` | 손상된 프로젝트 레저의 복구를 미리 봅니다 |
-| `ledger-recover-apply` | 미리 본 프로젝트 레저를 복구합니다 |
+| `ledger-recover-plan` | 손상된 프로젝트 카드 장부의 복구를 미리 봅니다 |
+| `ledger-recover-apply` | 미리 본 프로젝트 카드 장부를 복구합니다 |
 | `agents-plan` | CLAUDE.md 관리 절을 미리 봅니다 |
 | `agents-apply` | 미리 본 CLAUDE.md 관리 절을 씁니다 |
 | `generation-plan` | 프로젝트의 생성 에이전트와 스킬 파일을 미리 봅니다 |

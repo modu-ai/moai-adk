@@ -60,7 +60,7 @@ source_blob: "2f1f02f09239c1df9dd790d99b7415ef2ebae39c"
 
 `improve-*` 가족은 프로젝트가 이미 관찰한 문제를 읽어 프로젝트 자신의 스킬과 에이전트 파일에 쓸 교훈으로 바꿉니다. 관찰된 사실만 읽습니다. 에이전트 자신의 주장(READY, DONE, CANDIDATE, MERGE-READY 노트)도, 다른 도구의 기억도 읽지 않습니다.
 
-`moai improve-signals <PROJECT>`는 프로젝트의 관찰된 문제를 세어진 **클래스**(한 종류의 문제를 함께 센 것)로 읽습니다. 읽는 사실은 카드 레저의 리뷰 FAIL 노트와 `LANE-BLOCKED … kind=<kind>` 노트, `flaky: <test>`라는 제목의 카드와 그 재발 노트, 프로젝트의 `improve/notes.jsonl` 줄입니다. 각 사실은 신호이고, 한 문제의 신호가 모여 개수, 처음과 마지막 시각, 최대 다섯 개의 예를 가진 클래스가 됩니다. 한 번 본 클래스는 `observed_once`, 두 번 이상 본 클래스는 `candidate`입니다. 아무것도 쓰지 않고 아무것도 제안하지 않습니다. 레저나 노트 파일이 없는 프로젝트는 각각 `absent`로 보고합니다.
+`moai improve-signals <PROJECT>`는 프로젝트의 관찰된 문제를 세어진 **클래스**(한 종류의 문제를 함께 센 것)로 읽습니다. 읽는 사실은 카드 장부의 리뷰 FAIL 노트와 `LANE-BLOCKED … kind=<kind>` 노트, `flaky: <test>`라는 제목의 카드와 그 재발 노트, 프로젝트의 `improve/notes.jsonl` 줄입니다. 각 사실은 신호이고, 한 문제의 신호가 모여 개수, 처음과 마지막 시각, 최대 다섯 개의 예를 가진 클래스가 됩니다. 한 번 본 클래스는 `observed_once`, 두 번 이상 본 클래스는 `candidate`입니다. 아무것도 쓰지 않고 아무것도 제안하지 않습니다. 카드 장부나 노트 파일이 없는 프로젝트는 각각 `absent`로 보고합니다.
 
 `moai improve-note --kind <KIND> --key <KEY> --text <TEXT>`는 관찰된 문제 하나를 그 노트 파일에 덧붙이고, 폴더와 파일이 없으면 만듭니다. kind는 `correction`, `failure`, `false_claim` 중 하나입니다. key는 노트가 다루는 주제나 명령어로 80자 이하이고, text는 200자 이하입니다. 비밀 모양의 단어는 `[redacted]`로 씁니다. 경로 중에 링크나 일반 파일이 아닌 것이 있으면 따라가지 않고 거부합니다.
 

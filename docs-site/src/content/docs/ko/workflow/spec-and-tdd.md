@@ -47,4 +47,4 @@ flowchart TD
 
 ## 다음으로 볼 곳
 
-[카드](/ko/workflow/cards/)가 SPEC의 수용 기준을 레저로 옮겨 가고, [리뷰와 머지](/ko/workflow/review-and-merge/)가 승인되고 구현된 SPEC을 그 기준과 비교해 판정합니다.
+[카드](/ko/workflow/cards/)가 SPEC의 수용 기준을 카드 장부로 옮겨 가고, [리뷰와 머지](/ko/workflow/review-and-merge/)가 승인되고 구현된 SPEC을 그 기준과 비교해 판정합니다.

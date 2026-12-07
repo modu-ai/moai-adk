@@ -1,12 +1,12 @@
 ---
 title: GitHub
-description: moai 명령어가 GitHub에서 하는 일. 템플릿, CI 워크플로 파일, 라벨, 릴리스 풀 리퀘스트와 그 audit 상태, Issue 클레임. GitHub는 릴리스와 CI, 릴리스 게이트를 싣고, 작업 레저는 로컬에 있습니다.
+description: moai 명령어가 GitHub에서 하는 일. 템플릿, CI 워크플로 파일, 라벨, 릴리스 풀 리퀘스트와 그 audit 상태, Issue 클레임. GitHub는 릴리스와 CI, 릴리스 게이트를 싣고, 카드 장부는 로컬에 있습니다.
 sidebar:
   order: 1
 source_blob: "03590e014c61fdee81e01f30a9a9a6356a182ee0"
 ---
 
-MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이트를 싣는 것입니다. GitHub는 작업 레저가 아닙니다. 작업 레저는 프로젝트의 로컬 카드 레저입니다([카드](/ko/workflow/cards/) 참고). 카드의 본문, 기준, 노트, 예약이 그 카드의 상태이고, 레인은 `moai card take`로 카드를 가져갑니다.
+MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이트를 싣는 것입니다. GitHub는 카드 장부가 아닙니다. 카드는 프로젝트의 로컬 카드 장부에 있습니다([카드](/ko/workflow/cards/) 참고). 카드의 본문, 기준, 노트, 예약이 그 카드의 상태이고, 레인은 `moai card take`로 카드를 가져갑니다.
 
 이 저장소에서는 실제 릴리스만 GitHub에 닿습니다. 사람이 검증된 로컬 팁에서 만든 브랜치 하나, `release/v{head}.{yearweek}.{n}`을 푸시합니다. 그 푸시가 유일한 CI 실행입니다. 릴리스 풀 리퀘스트 하나가 `v4`로 갑니다. 이 풀 리퀘스트는 `audit-gate`와 `check-guard` 두 체크를 시작하고, 커밋을 하나도 쓰지 않은 세션의 독립 리뷰를 받습니다. 풀 리퀘스트를 카드나 레인마다 올리지 않고, 통합 브랜치로의 푸시는 GitHub에서 아무것도 실행하지 않습니다.
 
@@ -25,13 +25,13 @@ MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이�
 ## 릴리스 풀 리퀘스트와 audit 상태
 
 - `moai audit-gate`는 같은 이름의 CI 작업이 내리는 판정입니다. 풀 리퀘스트의 판정 댓글을 읽고 `pass`, `fail`, `missing`을 출력합니다. 같은 리뷰어가 나중에 PASS를 올리지 않은 FAIL은 모든 티어에서 `fail`입니다. 티어 1과 2에서 `missing`은 정확히 이 헤드에 대한 PASS가 없다는 뜻입니다. PASS는 `Moai-Session:` 작성자가 아닌 리뷰어 레인이 올려야 합니다. 멤버의 댓글만 셉니다. `--pr`을 주면 GitHub에서 풀 리퀘스트를 읽습니다(GET만). 아무것도 올리지 않습니다.
-- `moai release-audit-summary <PROJECT>`는 로컬 git 이력과 레저를 읽고 `audit-gate`가 읽는 댓글 하나를 출력합니다. `base..head`의 first-parent 커밋마다 한 줄이며, 오래된 것부터 나열합니다. 줄에는 그 커밋이 닫은 카드의 판정(`PASS`), 나중의 랜딩이 흡수한 커밋(`ABS`), 통과한 판정이 없는 모든 커밋(`NONE`, `FAIL`)이 적힙니다. 기본 실행은 출력만 합니다. `--post`는 댓글을 한 번 올리며, `--pr`, `--repo`, 같은 실행의 `plan_digest`, `--permission-reference`가 모두 있을 때만 됩니다.
+- `moai release-audit-summary <PROJECT>`는 로컬 git 이력과 카드 장부를 읽고 `audit-gate`가 읽는 댓글 하나를 출력합니다. `base..head`의 first-parent 커밋마다 한 줄이며, 오래된 것부터 나열합니다. 줄에는 그 커밋이 닫은 카드의 판정(`PASS`), 나중의 랜딩이 흡수한 커밋(`ABS`), 통과한 판정이 없는 모든 커밋(`NONE`, `FAIL`)이 적힙니다. 기본 실행은 출력만 합니다. `--post`는 댓글을 한 번 올리며, `--pr`, `--repo`, 같은 실행의 `plan_digest`, `--permission-reference`가 모두 있을 때만 됩니다.
 - `moai forge-audit-status`는 정확한 SHA에 `moai/audit` 커밋 상태를 올립니다. 이 저장소에서는 `audit-gate` 작업이 게이트의 판정으로 그 상태를 직접 올립니다. 통과하면 success, 아니면 failure입니다.
 
 ## 카드와 Issue
 
-- `moai card-import-plan --from <FROM> --repo <REPO> <PROJECT>`는 호스트 프로젝트의 열린 이슈를 로컬 레저의 카드로 바꾸는 일을 미리 봅니다. GET 요청만 보내고 아무것도 쓰지 않습니다. `moai card-import-apply`는 호스트가 지금 주는 이슈가 미리보기의 `plan_digest`와 여전히 같을 때만 그것들을 draft 카드로 씁니다. 예약되는 것도, 호스트에서 닫히거나 바뀌는 이슈도 없습니다.
-- `moai card-summary-plan --card <CARD> --to <TO> <PROJECT>`는 카드가 그 이슈나 풀 리퀘스트에 올릴 정확한 텍스트를 `plan_digest`와 함께 보여 줍니다. 로컬 레저만 읽습니다. `moai card-summary-apply`는 그 텍스트를 한 번 올립니다. 멤버의 댓글이 이미 그 카드의 마커를 갖고 있으면 아무것도 올리지 않고 `already_posted`로 답합니다. 이 명령어들 가운데 호스트에 쓰는 것은 이것 하나뿐입니다.
+- `moai card-import-plan --from <FROM> --repo <REPO> <PROJECT>`는 호스트 프로젝트의 열린 이슈를 로컬 카드 장부의 카드로 바꾸는 일을 미리 봅니다. GET 요청만 보내고 아무것도 쓰지 않습니다. `moai card-import-apply`는 호스트가 지금 주는 이슈가 미리보기의 `plan_digest`와 여전히 같을 때만 그것들을 draft 카드로 씁니다. 예약되는 것도, 호스트에서 닫히거나 바뀌는 이슈도 없습니다.
+- `moai card-summary-plan --card <CARD> --to <TO> <PROJECT>`는 카드가 그 이슈나 풀 리퀘스트에 올릴 정확한 텍스트를 `plan_digest`와 함께 보여 줍니다. 로컬 카드 장부만 읽습니다. `moai card-summary-apply`는 그 텍스트를 한 번 올립니다. 멤버의 댓글이 이미 그 카드의 마커를 갖고 있으면 아무것도 올리지 않고 `already_posted`로 답합니다. 이 명령어들 가운데 호스트에 쓰는 것은 이것 하나뿐입니다.
 
 ## Issue 클레임과 Issue 큐
 
@@ -61,4 +61,4 @@ MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이�
 
 ## 다음으로
 
-[카드](/ko/workflow/cards/)는 로컬 레저이고, [리뷰와 머지](/ko/workflow/review-and-merge/)는 릴리스 풀 리퀘스트가 읽는 판정을 내는 독립 리뷰입니다.
+[카드](/ko/workflow/cards/)는 로컬 카드 장부이고, [리뷰와 머지](/ko/workflow/review-and-merge/)는 릴리스 풀 리퀘스트가 읽는 판정을 내는 독립 리뷰입니다.

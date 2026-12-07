@@ -28,9 +28,9 @@ MoAI는 프로젝트의 작업을 두 세션 역할로 나눕니다. **리더**(
 | 수정 요청 | 리더 → 작성자 | `REPAIR <card> fail head=<reviewed head>`. 발견은 카드의 노트로 |
 | 랜딩 알림 | 리더 → 관련 레인 | `LANDED <card> landed head=<landed head>`. `moai card land`가 답한 뒤에 |
 | 완료 | 레인 → 리더 | `LANE-DONE <card> <state> head=<its head> (<name>)`. 노트 뒤에 한 번만 |
-| 다음 카드 | 리더 → 레인 | 다시 `DISPATCH`. 레저에서 이전 카드가 done 또는 released로 보이고, 병목 카드가 열려 있지 않으며 `moai heavy-slot-status`가 `busy`로 답하지 않을 때만. 아니면 레인은 쉽니다 |
+| 다음 카드 | 리더 → 레인 | 다시 `DISPATCH`. 카드 장부에서 이전 카드가 done 또는 released로 보이고, 병목 카드가 열려 있지 않으며 `moai heavy-slot-status`가 `busy`로 답하지 않을 때만. 아니면 레인은 쉽니다 |
 
-메시지는 알림이고 **레저가 기록**입니다. 받는 쪽은 행동하기 전에 레저를 읽고, 레저가 뒷받침하지 않는 메시지는 아무것도 시작시키지 않습니다. 이벤트 하나에 메시지 하나, 재시도 루프는 없습니다. 리더가 레인에 보내기 전에 `moai session-register --lane-check <listed name>`이 `lane`으로 답해야 하며, 리더는 맨 이름 `leader`로 고른 세션에 절대 보내지 않습니다. 다른 프로젝트의 세션이 그 이름을 쓸 수 있기 때문입니다.
+메시지는 알림이고 **카드 장부가 기록**입니다. 받는 쪽은 행동하기 전에 카드 장부를 읽고, 카드 장부가 뒷받침하지 않는 메시지는 아무것도 시작시키지 않습니다. 이벤트 하나에 메시지 하나, 재시도 루프는 없습니다. 리더가 레인에 보내기 전에 `moai session-register --lane-check <listed name>`이 `lane`으로 답해야 하며, 리더는 맨 이름 `leader`로 고른 세션에 절대 보내지 않습니다. 다른 프로젝트의 세션이 그 이름을 쓸 수 있기 때문입니다.
 
 ## 카드 하나, 메시지 하나씩
 
@@ -66,9 +66,9 @@ flowchart TD
 
 ## 리더 도우미와 흐름의 건강
 
-`moai leader brief`는 리더가 깨어날 때 읽는 짧은 상태를 출력합니다. 레저만 읽고, 메시지를 보내거나 세션을 시작하거나 카드를 랜딩하지 않습니다. `moai leader-run`은 프로젝트의 감독 리스를 잡고, 끝내고, 읽어서 감독 실행이 한 번에 하나만 있게 합니다. 흐름 자체의 건강은 추측이 아니라 측정합니다. `moai flow-measure`는 카드 흐름의 단계가 얼마나 걸렸는지, 예를 들어 제출에서 판정까지, 통과에서 done까지의 초를 보고합니다.
+`moai leader brief`는 리더가 깨어날 때 읽는 짧은 상태를 출력합니다. 카드 장부만 읽고, 메시지를 보내거나 세션을 시작하거나 카드를 랜딩하지 않습니다. `moai leader-run`은 프로젝트의 감독 리스를 잡고, 끝내고, 읽어서 감독 실행이 한 번에 하나만 있게 합니다. 흐름 자체의 건강은 추측이 아니라 측정합니다. `moai flow-measure`는 카드 흐름의 단계가 얼마나 걸렸는지, 예를 들어 제출에서 판정까지, 통과에서 done까지의 초를 보고합니다.
 
-[명령어 레퍼런스](/ko/reference/commands/)의 다른 명령어 중 `lane-next`, `lane-status`, `leader-tick` 같은 것은 GitHub 이슈나 풀 리퀘스트를 읽습니다. GitHub는 레저가 아니므로 이 페이지는 그것들을 설명하지 않습니다.
+[명령어 레퍼런스](/ko/reference/commands/)의 다른 명령어 중 `lane-next`, `lane-status`, `leader-tick` 같은 것은 GitHub 이슈나 풀 리퀘스트를 읽습니다. GitHub는 카드 장부가 아니므로 이 페이지는 그것들을 설명하지 않습니다.
 
 ## 다음으로
 

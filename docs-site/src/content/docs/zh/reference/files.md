@@ -3,7 +3,7 @@ title: 文件与文件夹
 description: MoAI 把状态放在哪里：项目和 HOME 状态文件夹、它生成的文件，以及随附的技能包。
 sidebar:
   order: 3
-source_blob: "4cad1a37fd081c17d8f31f2e9177238a6b6553b8"
+source_blob: "063269222e5ee2969f8e566b032a9575bff6c978"
 ---
 
 MoAI 的写入落在三类地方，分清它们就能解释其余大部分内容：**状态文件夹**（MoAI 存放记录和设置的文件夹）、**生成文件**（MoAI 的 apply 步骤写入项目的文件，每种都有自己的 plan → apply 配对），以及**技能包**（每个会话都会加载的指令包，在本仓库的 `skills/moai/` 中开发，由 `moai update` 复制到宿主上）。
@@ -35,7 +35,7 @@ flowchart TB
 - `holding/<UTC date>/`：`hygiene-apply` 把车道工作的遗留物移到的地方，而不是删除（参见[清理](/zh/help/cleanup/)）。
 - `hook-config.toml`：当需要开启某条默认关闭的规则时，拒绝信息所指明的钩子配置文件（参见 [Claude Code 与 git 设置](/zh/setup/host-settings/)）。
 
-始于更早 RC 的项目可能仍有一个 `<project>/.moai-cli/` 文件夹；MoAI 只在它存在的地方读取它，因此 `check-tree` 会对其中被跟踪的内容发出警告，`reports-move-plan` 会移动其中未被跟踪的报告，而 MoAI 从不创建或删除它。
+始于更早构建的项目可能仍有一个 `<project>/.moai-cli/` 文件夹；MoAI 只在它存在的地方读取它，因此 `check-tree` 会对其中被跟踪的内容发出警告，`reports-move-plan` 会移动其中未被跟踪的报告，而 MoAI 从不创建或删除它。
 
 ## 生成文件
 
