@@ -3008,7 +3008,45 @@ fn env_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// SPEC-20261207-v3-reexec-self-install: the v3 updater runs `moai --moai-reexeced update` from
+/// the old path, outside a version folder. That run settles the binary into the state folder,
+/// then continues as the installed binary with the arguments as given (the flag already
+/// dropped). `None` when there is nothing to settle and the update goes on as it is.
+fn settle_and_continue(argv: &[String]) -> Option<ExitCode> {
+    let home = env_home()?;
+    let old_path = std::env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::current_exe().ok())?;
+    match moai_cli::self_package::settle(&home, &old_path) {
+        Ok(moai_cli::self_package::Settle::NotNeeded) => None,
+        Ok(moai_cli::self_package::Settle::Done { new_exe, notes }) => {
+            for note in &notes {
+                eprintln!("{note}");
+            }
+            let status = std::process::Command::new(&new_exe)
+                .args(&argv[1..])
+                .status();
+            Some(match status {
+                Ok(s) => s
+                    .code()
+                    .map_or(ExitCode::FAILURE, |c| ExitCode::from(c as u8)),
+                Err(e) => {
+                    eprintln!("cannot run {}: {e}", new_exe.display());
+                    ExitCode::FAILURE
+                }
+            })
+        }
+        Err(reason) => {
+            eprintln!("{reason}");
+            Some(ExitCode::FAILURE)
+        }
+    }
+}
+
 pub(crate) fn main() -> ExitCode {
+    let reexeced = std::env::args().nth(1).is_some_and(|w| w == REEXEC_FLAG);
     let argv: Vec<String> = without_reexec_flag(std::env::args().collect());
     if argv.get(1).is_some_and(|w| w == GO_HOOK_WORD) {
         return hook_word_main(&argv);
@@ -3094,6 +3132,11 @@ pub(crate) fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    if reexeced && matches!(cli.command, Some(Command::Update { .. })) {
+        if let Some(code) = settle_and_continue(&argv) {
+            return code;
+        }
     }
     if let Some(Command::Statusline {
         refresh_counts: true,

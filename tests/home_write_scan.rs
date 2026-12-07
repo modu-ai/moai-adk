@@ -6167,6 +6167,7 @@ const ROWS: &[Row] = &[
     ("src/recovery.rs", "recovery_apply", 0, Class::Entry, "cli: recovery-apply"),
     ("src/reports_move.rs", "apply", 0, Class::Entry, "cli: reports-move-apply"),
     ("src/reports_move.rs", "plan", 3, Class::Read, "reports move preview; writes nothing"),
+    ("src/self_package.rs", "settle_steps", 1, Class::Entry, "cli: update, run as `moai --moai-reexeced update` from a binary outside a version folder; its first call is the HOME write check"),
     ("src/session.rs", "user_launcher", 1, Class::Read, "reads the user's launcher configuration; writes nothing"),
     ("src/session/machine_names.rs", "claim", 0, Class::Entry, "cli: cc -l"),
     ("src/session/machine_names.rs", "folder", 1, Class::Resolver, "returns the session names folder"),
