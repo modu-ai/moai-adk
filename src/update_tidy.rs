@@ -137,14 +137,16 @@ fn check_on(writes: bool, home: &Path, pick: Pick) -> Result<()> {
     if !writes {
         return Err(tidy::UNSUPPORTED.into());
     }
+    // The write check stays in this entry function: `tests/home_write_scan.rs` holds the entry
+    // row `check_on` to a call of it.
+    crate::home_write::check(home)?;
     let opts = options().map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
     check_with(&opts, home, pick)
 }
 
 /// [`check_on`] on a target with the tidy writes, at `opts` (the seam a test limits the walk
-/// through, as [`preview_on`] has).
+/// through, as [`preview_on`] has); the write check of the HOME has run in `check_on`.
 fn check_with(opts: &Options, home: &Path, pick: Pick) -> Result<()> {
-    crate::home_write::check(home)?;
     let plan =
         plan_with(opts, home).map_err(|e| format!("--confirm-tidy: {e}; nothing applied"))?;
     // SPEC-20261207-update-tidy-stable REQ-6: a walk a limit stopped is no plan to confirm.
