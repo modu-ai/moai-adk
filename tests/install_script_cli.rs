@@ -109,7 +109,7 @@ if [ -n "${FAKE_STDIN_LOG:-}" ]; then printf '%s %s\n' "$1" "$(wc -c | tr -d ' '
 case "$1" in
   install-inspect)
     if [ -n "${FAKE_FIRST_PATH:-}" ]; then first="\"$FAKE_FIRST_PATH\""; else first=null; fi
-    printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":%s,"generation":"%s"},"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "$first" "${FAKE_GEN:-absent}"
+    printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":%s,"generation":"%s"}%s,"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "$first" "${FAKE_GEN:-absent}" "${FAKE_AFTER:-}"
     ;;
   --version) echo "moai @VERSION@ (rust)" ;;
   language-set)
@@ -1124,7 +1124,12 @@ struct GoOnPath {
 }
 
 fn go_on_path(f: &Fixture, link_dir_on_path: bool) -> GoOnPath {
-    let dir = f._tmp.path().join("godir");
+    go_in_folder(f, "godir", link_dir_on_path)
+}
+
+/// [`go_on_path`] with the folder of the Go shim named by the test.
+fn go_in_folder(f: &Fixture, folder: &str, link_dir_on_path: bool) -> GoOnPath {
+    let dir = f._tmp.path().join(folder);
     fs::create_dir_all(&dir).expect("go dir");
     let shim = dir.join("moai");
     fs::write(&shim, GO_SHIM).expect("go shim");
@@ -1490,6 +1495,94 @@ fn a_go_moai_in_the_link_folder_is_replaced_by_the_new_link() {
         "{}",
         r.stdout
     );
+}
+
+/// REQ-5, D-3: the file the binary names must be the `moai` this shell finds first as well. When
+/// they differ nothing is moved, even with `--yes`, and the file the shell finds is left alone.
+#[test]
+fn a_file_that_is_not_the_moai_the_shell_finds_first_is_not_moved() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let other_dir = f._tmp.path().join("other");
+    fs::create_dir_all(&other_dir).expect("other dir");
+    let other = other_dir.join("moai");
+    fs::write(&other, GO_SHIM).expect("other shim");
+    make_executable(&other);
+    let named = other.to_string_lossy().into_owned();
+    let r = f.run_sh_env(
+        &["--yes"],
+        &[
+            ("FAKE_GEN", "go"),
+            ("FAKE_FIRST_PATH", named.as_str()),
+            ("PATH", g.path.as_str()),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the first moai"), g.bytes);
+    assert_eq!(
+        fs::read(&other).expect("the named file"),
+        GO_SHIM.as_bytes()
+    );
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    let moved = fs::read_dir(&other_dir)
+        .expect("other dir")
+        .flatten()
+        .any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("moai.v3-backup-")
+        });
+    assert!(!moved, "the named file was moved: {}", r.text());
+    assert!(r.stdout.contains("was not changed"), "{}", r.stdout);
+    assert!(!r.stdout.contains("Move it aside"), "{}", r.stdout);
+}
+
+/// REQ-5: a path with a quote in it would break the command that is printed, so it is never
+/// offered: nothing is moved and the old one-line warning stays.
+#[test]
+fn a_path_with_a_quote_is_not_moved() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_in_folder(&f, "go'dir", true);
+    let r = run_go(&f, &g, &["--yes"]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the Go moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    assert!(r.stdout.contains("was not changed"), "{}", r.stdout);
+    assert!(!r.stdout.contains("mv -- '"), "{}", r.stdout);
+}
+
+/// D-3: the generation of another candidate never names a file to move. The first `moai` is
+/// this generation's here and a Go one is listed after it: the Go one is not even looked for.
+#[test]
+fn a_go_candidate_behind_a_rust_first_moai_names_nothing_to_move() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    let first = g.shim.to_string_lossy().into_owned();
+    let r = f.run_sh_env(
+        &["--yes"],
+        &[
+            ("FAKE_GEN", "rust"),
+            ("FAKE_FIRST_PATH", first.as_str()),
+            ("PATH", g.path.as_str()),
+            (
+                "FAKE_AFTER",
+                r#","moai_candidates":{"items":[{"path":"/elsewhere/moai","generation":"go"}]}"#,
+            ),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read(&g.shim).expect("the first moai"), g.bytes);
+    assert!(g.backups().is_empty(), "{:?}", g.backups());
+    assert!(!r.stdout.contains("Move it aside"), "{}", r.stdout);
 }
 
 /// AC-8 (REQ-9): the PowerShell installer carries the same flow and the same name rule. This
