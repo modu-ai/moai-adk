@@ -551,7 +551,10 @@ fn install(home: &Path, version: &str, bytes: &[u8]) -> Result<(), ()> {
     if std::fs::symlink_metadata(&temp).is_ok() || std::fs::symlink_metadata(&temp_link).is_ok() {
         return Err(());
     }
-    // The first write: the verified bytes beside their final name.
+    // The first write: the verified bytes beside their final name. Whether this run creates the
+    // version folder is read before it does, so a failure removes only what this run made.
+    let version_dir = state.join("versions").join(version);
+    let created_version_folder = std::fs::symlink_metadata(&version_dir).is_err();
     std::fs::create_dir_all(&bin_dir).map_err(|_| ())?;
     write_new(&temp, bytes)?;
     #[cfg(unix)]
@@ -567,6 +570,18 @@ fn install(home: &Path, version: &str, bytes: &[u8]) -> Result<(), ()> {
         let _ = std::fs::remove_file(&temp);
         return Err(());
     }
+    // The whole version before the link (SPEC-20261207-upgrade-path-v3 REQ-6): the written
+    // binary lays out the package it carries and reads it back; only an exit 0 lets the link
+    // switch. A failed or timed out check leaves the link as it was and removes the version
+    // folder this run created (REQ-7), nothing else.
+    if !package_check(&exe) {
+        if created_version_folder {
+            let _ = std::fs::remove_dir_all(&version_dir);
+        }
+        return Err(());
+    }
+    // The target the link names now, read before the swap so a failed read-back can put it back.
+    let previous = std::fs::read_link(&link).map_err(|_| ())?;
     // The link swap: made beside, renamed over, so the name never goes missing and no
     // running binary is written in place.
     if make_link(&target, &temp_link).is_err() {
@@ -584,10 +599,64 @@ fn install(home: &Path, version: &str, bytes: &[u8]) -> Result<(), ()> {
     }
     sync_dir(&bin_dir);
     sync_dir(&path_dir);
-    // Read back: the link names the new version.
+    // Read back: the link names the new version; any other answer puts the previous target
+    // back (REQ-8).
     match std::fs::read_link(&link) {
         Ok(read) if read.to_str().is_some_and(|read| read == target) => Ok(()),
-        _ => Err(()),
+        _ => {
+            restore_link(&link, &temp_link, &previous);
+            Err(())
+        }
+    }
+}
+
+/// How long the written binary may take to lay out and read back its package.
+const PACKAGE_CHECK_LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs the binary at `exe` once as `package-ensure`, quiet, with the automatic check off so it
+/// schedules nothing, and answers whether it exited 0 within [`PACKAGE_CHECK_LIMIT`]. A binary
+/// that cannot start, exits otherwise or runs over the limit (killed) is a failed check.
+fn package_check(exe: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(exe)
+        .arg("package-ensure")
+        .env(OFF_ENV, "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + PACKAGE_CHECK_LIMIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+/// Puts `previous` back as the target of `link`: made beside at `temp_link`, renamed over, so
+/// the name never goes missing. Quiet on failure; the caller already answers `Err`.
+fn restore_link(link: &Path, temp_link: &Path, previous: &Path) {
+    let Some(previous) = previous.to_str() else {
+        return;
+    };
+    let _ = std::fs::remove_file(temp_link);
+    if make_link(previous, temp_link).is_err() {
+        let _ = std::fs::remove_file(temp_link);
+        return;
+    }
+    if std::fs::rename(temp_link, link).is_err() {
+        let _ = std::fs::remove_file(temp_link);
     }
 }
 
@@ -826,5 +895,30 @@ fn read_line(pending: &mut Vec<u8>, mut stream: &TcpStream) -> Result<String, ()
         if pending.len() > HEAD_CAP {
             return Err(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AC-8 (REQ-8): when the link read back after the swap names another target, the previous
+    /// target is put back and no temporary link is left.
+    #[cfg(unix)]
+    #[test]
+    fn link_readback_mismatch_restores_the_previous_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("moai");
+        let temp_link = dir.path().join(".moai.link-1");
+        std::os::unix::fs::symlink("../versions/new/bin/moai", &link).unwrap();
+        restore_link(&link, &temp_link, Path::new("../versions/old/bin/moai"));
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("../versions/old/bin/moai")
+        );
+        assert!(
+            std::fs::symlink_metadata(&temp_link).is_err(),
+            "no temporary link is left"
+        );
     }
 }

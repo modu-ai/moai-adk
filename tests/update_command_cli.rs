@@ -595,8 +595,13 @@ fn stdin_that_is_not_a_terminal_is_never_asked() {
 #[test]
 fn an_error_on_a_terminal_is_the_frame_not_json() {
     let f = fx();
-    let a = install_version(&f.home, "a", &v1());
-    fs::remove_dir_all(a.parent().unwrap().parent().unwrap().join("skills/moai")).unwrap();
+    // A binary outside a version folder: a version folder without its package now unpacks the
+    // one the binary carries (SPEC-20261207-upgrade-path-v3), so the no-package error is the
+    // one a binary elsewhere gets.
+    let bin = f.root.join("elsewhere/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let a = bin.join("moai-cli");
+    common::copy_executable(Path::new(EXE), &a);
     let s = at_terminal(&a, &f.home, &["update"]).run();
     assert_eq!(s.code, Some(1), "{}", s.text);
     assert!(s.text.contains("no skill package installed"), "{}", s.text);
@@ -653,7 +658,13 @@ fn a_linked_package_folder_is_refused() {
     let out = run(&a, &f.home, &["update"]);
     assert!(!out.status.success());
     let v = envelope(&out);
-    assert!(v.to_string().contains("symlink; refused"), "{v}");
+    // The package folder is a target of the unpack (SPEC-20261207-upgrade-path-v3 REQ-3), so the
+    // refusal names the path and says nothing was written.
+    let text = v.to_string();
+    assert!(
+        text.contains("skills/moai") && text.contains("is a link or not a folder"),
+        "{v}"
+    );
     assert_eq!(state(&f.home), before);
 }
 
