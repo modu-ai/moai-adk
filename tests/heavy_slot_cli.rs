@@ -3435,3 +3435,130 @@ fn share_ac9_the_module_doc_and_build_slots_name_the_same_rules() {
         }
     }
 }
+
+/// A 16-core, 128 GB machine with the given 1-minute load, for the C-854 cases below.
+fn sized_machine(load1: &str) -> String {
+    format!("free_gb=1000,swap_pct=0,cpu_cores=16,mem_gb=128,load1={load1}")
+}
+
+/// `heavy-slot-status` on `slots` for the machine `machine` (the debug seam), as its JSON result.
+fn status_on(slots: &Path, machine: &str) -> Value {
+    let out = Command::new(EXE)
+        .env("MOAI_TEST_MACHINE", machine)
+        .args(["heavy-slot-status", "--dir"])
+        .arg(slots)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["result"].clone()
+}
+
+/// C-854 criterion 1 and 3: `{"max":"auto"}` sizes the machine's slots from its cores and
+/// memory (16 cores, 128 GB: 4), switches the load rule on at 150 percent of the cores (24), and
+/// `status` says how.
+#[test]
+fn auto_max_sizes_the_slots_from_the_machine_and_status_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let s = status_on(d.path(), &sized_machine("1.0"));
+    assert_eq!(s["slots_auto"], true, "{s}");
+    assert_eq!(s["machine_max"], 4, "{s}");
+    assert_eq!(s["max_load_pct"], 150, "{s}");
+    assert_eq!(s["load_limit"], 24.0, "{s}");
+    assert_eq!(s["load_1m"], 1.0, "{s}");
+    assert_eq!(s["allowed_now"], 4, "{s}");
+    let reason = s["slots_reason"].as_str().unwrap();
+    for want in ["auto", "16 cores", "128 GB", "= 4"] {
+        assert!(reason.contains(want), "{reason}");
+    }
+}
+
+/// C-854 criterion 3: over the load limit `status` allows no new run (`allowed_now` is the runs
+/// that hold a slot) and gives the reason; the slot count itself does not change.
+#[test]
+fn status_allows_no_new_run_while_the_load_is_over_the_limit() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let s = status_on(d.path(), &sized_machine("40.0"));
+    assert_eq!(s["machine_max"], 4, "{s}");
+    assert_eq!(s["heavy_runs"], 0, "{s}");
+    assert_eq!(s["allowed_now"], 0, "{s}");
+    let why = s["allowed_reason"].as_str().unwrap();
+    assert!(why.contains("40.00") && why.contains("24.00"), "{why}");
+}
+
+/// C-854 criterion 4: without `auto` the count and the rules stay as they were: the default
+/// folder says 3 with the load rule off, whatever the load.
+#[test]
+fn without_auto_status_keeps_the_fixed_count_and_the_load_rule_off() {
+    let d = tempfile::tempdir().unwrap();
+    let s = status_on(d.path(), &sized_machine("500.0"));
+    assert_eq!(s["slots_auto"], false, "{s}");
+    assert_eq!(s["machine_max"], 3, "{s}");
+    assert_eq!(s["max_load_pct"], 0, "{s}");
+    assert_eq!(s["load_limit"], Value::Null, "{s}");
+    assert_eq!(s["allowed_now"], 3, "{s}");
+    fs::write(d.path().join("limits.json"), r#"{"max":2}"#).unwrap();
+    let s = status_on(d.path(), &sized_machine("500.0"));
+    assert_eq!(
+        (s["machine_max"].clone(), s["allowed_now"].clone()),
+        (2.into(), 2.into())
+    );
+    assert!(
+        s["slots_reason"].as_str().unwrap().starts_with("fixed"),
+        "{s}"
+    );
+}
+
+/// C-854 criterion 2: a caller waits for CPU headroom while the load is over the limit (with the
+/// load in the line), takes its slot once the load falls, and says how long it waited.
+#[test]
+fn a_caller_waits_while_the_load_is_over_the_limit_and_runs_once_it_falls() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let machine = m.path().join("machine");
+    fs::write(&machine, sized_machine("40.0")).unwrap();
+    let started = m.path().join("started");
+    let mut c = acquire(
+        d.path(),
+        "1",
+        "loaded",
+        &["sh", "-c", &format!("touch '{}'", started.display())],
+    );
+    c.env("MOAI_TEST_MACHINE", format!("@{}", machine.display()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let run = spawn(c);
+    // The caller could take a slot, so the load holds it: it has not started a second later.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !started.exists(),
+        "the command started under a load over the limit"
+    );
+    fs::write(&machine, sized_machine("2.0")).unwrap();
+    wait_for("the command started once the load fell", || {
+        started.exists()
+    });
+    let out = run.finish();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let all = text(&out);
+    assert!(
+        all.contains("waiting for CPU headroom; load 40.00 is above 24.00 (150% of 16 cores)"),
+        "{all}"
+    );
+    assert!(all.contains("for CPU headroom"), "{all}");
+}
+
+/// C-854 criterion 4: a numeric `max` runs at once however high the load, as before.
+#[test]
+fn a_numeric_max_is_not_held_back_by_the_load() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":2}"#).unwrap();
+    let mut c = acquire(d.path(), "1", "calm", &["true"]);
+    c.env("MOAI_TEST_MACHINE", sized_machine("500.0"));
+    let out = run(c);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(!text(&out).contains("CPU headroom"), "{}", text(&out));
+}
