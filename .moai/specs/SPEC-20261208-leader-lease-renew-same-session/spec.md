@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-leader-lease-renew-same-session
 title: "리더 임대가 조용히 끝나도 같은 세션이 land-batch를 계속하고 자기 이름을 다시 등록할 수 있어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: card/leader-lease-renew-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 note:739:13517과 결정 로그 72(2026-12-08 03:19 KST): 사용자가 Q1(land-batch만)·Q2(사전 점검도 갱신)의 답을 반영한 본문에 '승인'을 골랐어요. 승인 digest는 리더가 head c5d7d8b226의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:c0607a4ed07d8e305cd62446ff91e1ae3a66de5111ab816fb0ea624f29c5dd5d"}
 ---
 
 # 리더 임대가 조용히 끝나도 같은 세션이 land-batch를 계속하고 자기 이름을 다시 등록할 수 있어요
