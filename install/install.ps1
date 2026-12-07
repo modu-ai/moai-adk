@@ -341,29 +341,76 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
     $preview = Invoke-Update $Cli $Folder @("--json")
     if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
     $result = $preview.Json.result
-    if ($result.nothing_to_apply -eq $true) {
+    # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
+    # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
+    # `moai update` writes nothing else until that is done.
+    $homeToken = ""
+    $homeBackup = ""
+    if ($result.home -and "$($result.home.apply_flag)" -match '^--confirm-home (\S+)$') {
+        $homeToken = $Matches[1]
+        $homeBackup = [string]$result.home.backup_root
+    }
+    if ($result.nothing_to_apply -eq $true -and -not $homeToken) {
         Print-Success "The MoAI skill and agents are already installed and up to date"
         return $true
     }
     $digest = [string]$result.plan_digest
-    if ($digest -notmatch '^sha256:[0-9a-f]{64}$') {
+    if ($digest -notmatch '^sha256:[0-9a-f]{64}$' -and -not $homeToken) {
         Write-UpdateFailed ([pscustomobject]@{ Json = $null; Err = "the preview named no plan to confirm" })
         return $false
     }
     foreach ($h in @($result.plan.hosts)) { if ($h.projection_root) { Write-Host "  skill:  $($h.projection_root)" } }
     foreach ($h in @($result.agents.hosts)) { if ($h.dir) { Write-Host "  agents: $($h.dir)" } }
     Write-Host "  and MoAI's sections in those hosts' settings files (moai update lists every file)"
+    if ($homeToken) {
+        Print-Warning "Your home state folder still holds files of the Go edition; moai update writes nothing else until they are moved."
+        $where = if ($homeBackup) { $homeBackup } else { "a dated backup folder" }
+        Write-Host "  home:   the Go files move to $where (nothing is deleted)"
+    }
+    $byHand = {
+        if ($homeToken) {
+            Print-Info "To do it yourself, run these two commands, one after the other:"
+            Write-Host "  moai update --confirm-home $homeToken"
+            Write-Host "  moai update"
+        }
+    }
     if ($Yes) { Print-Info "--yes: installing them" }
     elseif (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
-        $answer = Read-Answer "Install them now? [y/N]"
+        $ask = if ($homeToken) { "Move the Go home files aside and install them now? [y/N]" } else { "Install them now? [y/N]" }
+        $answer = Read-Answer $ask
         if ("$answer".Trim() -notin "y", "yes") {
             Print-Info "Nothing was written to your home folder. Install them later with: moai update"
+            & $byHand
             return $false
         }
     }
     else {
         Print-Info "Nothing was written to your home folder (no terminal to ask at). Install them with: moai update (or run this installer with --yes)"
+        & $byHand
         return $false
+    }
+    if ($homeToken) {
+        $cleaned = Invoke-Update $Cli $Folder @("--confirm-home", $homeToken, "--json")
+        if ($cleaned.Code -ne 0 -or -not $cleaned.Json -or $cleaned.Json.ok -ne $true) {
+            Write-UpdateFailed $cleaned
+            Print-Info "Nothing else was changed. Run these two commands, one after the other:"
+            Write-Host "  moai update --confirm-home $homeToken"
+            Write-Host "  moai update"
+            return $false
+        }
+        Print-Success "Moved the Go files in your home state folder to $(if ($homeBackup) { $homeBackup } else { 'the backup folder' })"
+        $preview = Invoke-Update $Cli $Folder @("--json")
+        if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
+        if ($preview.Json.result.nothing_to_apply -eq $true) {
+            Print-Success "The MoAI skill and agents are already installed and up to date"
+            return $true
+        }
+        $digest = [string]$preview.Json.result.plan_digest
+        if ($digest -notmatch '^sha256:[0-9a-f]{64}$') {
+            Write-UpdateFailed ([pscustomobject]@{ Json = $null; Err = "the preview after the home clean-up named no plan to confirm" })
+            Print-Info "The home clean-up is done; install them with: moai update"
+            return $false
+        }
     }
     $applied = Invoke-Update $Cli $Folder @("--confirm", $digest, "--json")
     if ($applied.Code -ne 0 -or -not $applied.Json -or $applied.Json.ok -ne $true -or $applied.Json.result.applied -ne $true) {
@@ -392,6 +439,36 @@ function Test-Writable([string]$Dir) {
 # script never raises its rights. Returns $true when the caller must print the PATH hint (the
 # installed moai is not the first on PATH), and runs $RelinkCommands after a move, since the Go
 # moai may have sat in the folder the new command is linked into. Windows results are not verified from a Mac (the same text runs under pwsh there).
+# The processes whose program is the Go moai file (a link is followed to the file), without this
+# process and its parents. Ids is the list and Listed is false when the processes could not be
+# read. Windows has no polite stop signal, so this installer only names them (it ends nothing).
+function Get-GoProcesses([string]$GoPath, $Item) {
+    $result = @{ Ids = @(); Listed = $true }
+    try {
+        $real = $GoPath
+        if ($Item.LinkType) {
+            try { $target = $Item.ResolveLinkTarget($true); if ($target) { $real = $target.FullName } } catch { }
+        }
+        $skip = @($PID)
+        try {
+            $me = Get-Process -Id $PID -ErrorAction Stop
+            while ($me.Parent) { $skip += $me.Parent.Id; $me = $me.Parent }
+        }
+        catch { }
+        $ids = @()
+        foreach ($proc in (Get-Process -ErrorAction Stop)) {
+            $procPath = $null
+            try { $procPath = $proc.Path } catch { }
+            if ($procPath -and [string]::Equals($procPath, $real, [System.StringComparison]::OrdinalIgnoreCase) -and ($skip -notcontains $proc.Id)) {
+                $ids += $proc.Id
+            }
+        }
+        $result.Ids = $ids
+    }
+    catch { $result.Listed = $false }
+    return $result
+}
+
 function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$Yes, [scriptblock]$RelinkCommands) {
     Write-Host ""
     $item = $null
@@ -416,6 +493,7 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
     Write-Host "  $GoPath"
     if ($item.LinkType) { Write-Host "  a link to: $($item.Target)" }
     $consent = $false
+    $running = $null
     $sep = [System.IO.Path]::PathSeparator
     if (-not (Test-Writable $dir)) {
         Print-Warning "$dir is not writable by you, so it cannot be moved from here."
@@ -424,6 +502,14 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
         Print-Warning "$firstName already exists; it is never overwritten."
     }
     else {
+        $running = Get-GoProcesses $GoPath $item
+        if (-not $running.Listed) {
+            Print-Warning "This installer could not list the processes that run it (the move itself does not need that)."
+        }
+        elseif ($running.Ids.Count -gt 0) {
+            $pidText = ($running.Ids | ForEach-Object { "pid $_" }) -join ", "
+            Print-Warning "It is running now: $pidText. This installer ends no process on Windows; renaming a running file works, and they go on running from the moved file."
+        }
         Print-Info "Move it aside so the moai you just installed is found instead? It is only renamed in its own folder, never deleted:"
         Write-Host "  $GoPath -> $backup"
         if (-not ("$sep$env:PATH$sep".Contains("$sep$LinkDir$sep"))) {
@@ -435,6 +521,10 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
             if ("$answer".Trim() -in "y", "yes") { $consent = $true }
         }
         else { Print-Info "No terminal to ask at, so nothing was moved (run this installer with --yes to move it)." }
+    }
+    if ($running -and $running.Ids.Count -gt 0) {
+        Print-Info "To end them yourself (Stop-Process ends a process at once; Windows has no polite stop):"
+        Write-Host "  Stop-Process -Id $($running.Ids -join ',')"
     }
     $moved = $false
     if ($consent) {

@@ -97,6 +97,10 @@ const SUPPORTED_LINE: &str =
 
 // The preview digest the fake update answers with: "sha256:" + 64 a's.
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// The plan digest of the preview read again after the home clean-up.
+const DIGEST2: &str = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// The token the fake preview gives `--confirm-home`.
+const HOME_TOKEN: &str = "home:0123456789abcdef";
 
 /// The fake `moai` the archives and PATH fixtures carry: `install-inspect`, `--version` and
 /// `language-set` in miniature, plus the `update` preview/confirm the installer's skill step
@@ -139,6 +143,39 @@ case "$1" in
           printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":%s,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$fresh" "$HOME" "$HOME"
         fi
         ;;
+      home | home_fail)
+        # A Go-generation home state folder: the preview carries a `home` clean-up step and
+        # `--confirm` is refused until `--confirm-home <token>` has run; the preview after the
+        # clean-up has no `home` part and a new plan digest.
+        mark="$HOME/.fake-home-cleaned"
+        case "${2:-}" in
+          --confirm-home)
+            if [ "$FAKE_UPDATE" = home_fail ]; then
+              printf '{"ok":false,"error":{"kind":"usage","message":"the home clean-up refused"}}\n'
+              exit 1
+            fi
+            [ "$3" = "home:0123456789abcdef" ] || { printf '{"ok":false,"error":{"kind":"usage","message":"wrong home token"}}\n'; exit 1; }
+            : > "$mark"
+            printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"applied","applied":true}}\n'
+            ;;
+          --confirm)
+            if [ -e "$mark" ]; then want="@DIGEST2@"; else want="@DIGEST@"; fi
+            if [ ! -e "$mark" ]; then
+              printf '{"ok":false,"error":{"kind":"usage","message":"~/.moai still holds files of the Go generation"}}\n'
+              exit 1
+            fi
+            [ "$3" = "$want" ] || { printf '{"ok":false,"error":{"kind":"usage","message":"the plan changed since the preview"}}\n'; exit 1; }
+            printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"applied","applied":true}}\n'
+            ;;
+          *)
+            if [ -e "$mark" ]; then
+              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST2@","confirm_with":"moai update --confirm @DIGEST2@"}}\n' "$HOME" "$HOME"
+            else
+              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"home":{"action":"retire","generation":"go","backup_root":"%s/.moai-retired","total":3,"confirm_token":"home:0123456789abcdef","apply_flag":"--confirm-home home:0123456789abcdef","original_kept":true,"writes":false},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$HOME" "$HOME" "$HOME"
+            fi
+            ;;
+        esac
+        ;;
       fail)
         printf '{"protocol_version":1,"operation":"update.run","ok":false,"error":{"kind":"internal","message":"no skill package installed with this binary"}}\n'
         echo "no skill package installed with this binary" >&2
@@ -166,6 +203,7 @@ esac
 fn fake_cli(version: &str) -> String {
     FAKE_CLI_BODY
         .replace("@VERSION@", version)
+        .replace("@DIGEST2@", DIGEST2)
         .replace("@DIGEST@", DIGEST)
 }
 
@@ -2555,7 +2593,19 @@ fn the_ps1_installer_lists_pids_and_ends_nothing() {
         return;
     }
     let f = fixture();
-    let (g, mut v3) = go_running(&f, "godir", false);
+    let (mut g, mut v3) = go_running(&f, "godir", false);
+    // `Get-Process` reports the real path of a program (`/private/var/...` on macOS), so the
+    // folders are given to PowerShell by their real names.
+    let tmp = f._tmp.path().to_string_lossy().into_owned();
+    let real = fs::canonicalize(f._tmp.path())
+        .expect("real tmp")
+        .to_string_lossy()
+        .into_owned();
+    let swap = |p: &Path| PathBuf::from(p.to_string_lossy().replacen(&tmp, &real, 1));
+    g.shim = swap(&g.shim);
+    g.dir = swap(&g.dir);
+    g.link_dir = swap(&g.link_dir);
+    g.path = g.path.replace(&tmp, &real);
     let r = run_ps1_go(&f, &g, &pwsh, &["--yes"]);
     assert_eq!(r.code, 0, "{}", r.text());
     assert!(
@@ -2565,8 +2615,278 @@ fn the_ps1_installer_lists_pids_and_ends_nothing() {
     );
     assert!(r.stdout.contains("Stop-Process -Id"), "{}", r.text());
     assert!(v3.still_running(), "{}", r.text());
-    assert_eq!(fs::read(g.backup()).expect("backup"), g.bytes);
+    // PowerShell stamps the backup with its own clock, not the fake `date` of the shell tests.
+    let backups = g.backups();
+    assert_eq!(backups.len(), 1, "{}", r.text());
+    assert_eq!(
+        fs::read(g.dir.join(&backups[0])).expect("backup"),
+        g.bytes,
+        "{}",
+        r.text()
+    );
     let text = fs::read_to_string(install_ps1()).expect("install.ps1");
     assert!(!text.contains("Stop-Process -Force"), "a forced stop");
     assert!(!text.contains("-Force -Id"), "a forced stop");
+}
+
+// ---------------------------------------------------------------------------------------------
+// SPEC-20261207-v3-stop-and-update-aside revision 3, REQ-14 to REQ-18: the preview's home
+// clean-up step is shown in the question about the skill and the agents and applied first.
+// ---------------------------------------------------------------------------------------------
+
+/// The `moai update` calls the fake logged, one entry per call, without the working folder.
+fn update_calls(log: &Path) -> Vec<Vec<String>> {
+    let text = fs::read_to_string(log).unwrap_or_default();
+    text.split("\n--\n")
+        .filter(|block| !block.trim().is_empty())
+        .map(|block| block.lines().skip(1).map(str::to_string).collect())
+        .collect()
+}
+
+fn calls_of(args: &[&[&str]]) -> Vec<Vec<String>> {
+    args.iter()
+        .map(|a| a.iter().map(|s| s.to_string()).collect())
+        .collect()
+}
+
+/// A fixture whose HOME has a Claude Code folder, so the skill step runs, and the log the
+/// fake `moai update` writes.
+fn home_fixture() -> (Fixture, PathBuf) {
+    let f = fixture();
+    fs::create_dir_all(f.home.join(".claude")).expect("claude folder");
+    let log = f._tmp.path().join("update.log");
+    (f, log)
+}
+
+/// AC-14 (REQ-14, REQ-15): with `--yes` the question names the clean-up and its backup folder,
+/// `--confirm-home` runs first, the preview is read again and the new digest is confirmed.
+#[test]
+fn a_home_cleanup_step_is_confirmed_before_the_plan() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let (f, log) = home_fixture();
+    let r = f.run_sh_env(
+        &["--language", "en", "--yes"],
+        &[
+            ("FAKE_UPDATE", "home"),
+            ("FAKE_UPDATE_LOG", log.to_str().expect("utf8")),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    let backup = format!("{}/.moai-retired", f.home.display());
+    assert!(r.stdout.contains(&backup), "{}", r.text());
+    assert!(
+        r.stdout.contains("Installed the MoAI skill and agents"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(
+        update_calls(&log),
+        calls_of(&[
+            &["update", "--json"],
+            &["update", "--confirm-home", HOME_TOKEN, "--json"],
+            &["update", "--json"],
+            &["update", "--confirm", DIGEST2, "--json"],
+        ]),
+        "{}",
+        r.text()
+    );
+}
+
+/// AC-15 (REQ-15): a `y` at a terminal gives the same order.
+#[cfg(unix)]
+#[test]
+fn an_answer_yes_confirms_the_home_cleanup_first() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let (f, log) = home_fixture();
+    let screen = home_at_terminal(&f, &log, b"y\n");
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert!(screen.text.contains(".moai-retired"), "{}", screen.text);
+    assert_eq!(
+        update_calls(&log),
+        calls_of(&[
+            &["update", "--json"],
+            &["update", "--confirm-home", HOME_TOKEN, "--json"],
+            &["update", "--json"],
+            &["update", "--confirm", DIGEST2, "--json"],
+        ]),
+        "{}",
+        screen.text
+    );
+}
+
+/// AC-16 (REQ-16): a clean-up that fails stops before the plan, says so and names the commands.
+#[test]
+fn a_failed_home_cleanup_stops_before_the_plan() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let (f, log) = home_fixture();
+    let r = f.run_sh_env(
+        &["--language", "en", "--yes"],
+        &[
+            ("FAKE_UPDATE", "home_fail"),
+            ("FAKE_UPDATE_LOG", log.to_str().expect("utf8")),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(
+        update_calls(&log),
+        calls_of(&[
+            &["update", "--json"],
+            &["update", "--confirm-home", HOME_TOKEN, "--json"],
+        ]),
+        "{}",
+        r.text()
+    );
+    assert!(
+        r.stdout.contains("the home clean-up refused"),
+        "{}",
+        r.text()
+    );
+    assert!(r.stdout.contains("moai update"), "{}", r.text());
+    assert!(!f.home.join(".fake-home-cleaned").exists());
+}
+
+/// AC-17 (REQ-17): no yes at all (no terminal and no `--yes`, and a `n` at a terminal) calls
+/// neither `--confirm-home` nor `--confirm`, and prints both commands.
+#[cfg(unix)]
+#[test]
+fn no_consent_leaves_home_alone_and_prints_both_commands() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let (f, log) = home_fixture();
+    let r = f.run_sh_env(
+        &["--language", "en"],
+        &[
+            ("FAKE_UPDATE", "home"),
+            ("FAKE_UPDATE_LOG", log.to_str().expect("utf8")),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(
+        update_calls(&log),
+        calls_of(&[&["update", "--json"]]),
+        "{}",
+        r.text()
+    );
+    assert!(
+        r.stdout.contains("moai update --confirm-home"),
+        "{}",
+        r.text()
+    );
+    assert!(!f.home.join(".fake-home-cleaned").exists());
+    let (f2, log2) = home_fixture();
+    let screen = home_at_terminal(&f2, &log2, b"n\n");
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert_eq!(
+        update_calls(&log2),
+        calls_of(&[&["update", "--json"]]),
+        "{}",
+        screen.text
+    );
+    assert!(
+        screen.text.contains("moai update --confirm-home"),
+        "{}",
+        screen.text
+    );
+    assert!(!f2.home.join(".fake-home-cleaned").exists());
+}
+
+/// A run at a terminal with the fake `moai update` that has a home clean-up step.
+#[cfg(unix)]
+fn home_at_terminal(f: &Fixture, log: &Path, answer: &[u8]) -> common::pty::Screen {
+    common::pty::Terminal::new("/bin/sh")
+        .args([
+            install_sh().to_string_lossy().into_owned(),
+            "--language".to_string(),
+            "en".to_string(),
+        ])
+        .env("HOME", &f.home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .env("FAKE_LOG", &f.log)
+        .env("FAKE_UPDATE", "home")
+        .env("FAKE_UPDATE_LOG", log)
+        .env(
+            "MOAI_RELEASE_BASE",
+            format!("file://{}", f.release.download.display()),
+        )
+        .env(
+            "MOAI_RELEASE_FEED",
+            format!("file://{}", f.release.root.join("releases.atom").display()),
+        )
+        .env(
+            "MOAI_RELEASE_API",
+            format!("file://{}", f.release.root.join("releases.json").display()),
+        )
+        .cwd(&f.home)
+        .answer(answer)
+        .run()
+}
+
+/// AC-18 (REQ-18): `install.ps1` has the same order and the same words; checked in text and
+/// under `pwsh` on this host (not Windows: no Windows result follows).
+#[cfg(unix)]
+#[test]
+fn the_ps1_installer_confirms_the_home_cleanup_first() {
+    let text = fs::read_to_string(install_ps1()).expect("install.ps1");
+    assert!(
+        text.contains("--confirm-home"),
+        "no --confirm-home in install.ps1"
+    );
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH, text check only");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    let (f, log) = home_fixture();
+    let mut cmd = Command::new(&pwsh);
+    cmd.args(["-NoProfile", "-NonInteractive", "-File"]);
+    cmd.arg(install_ps1());
+    cmd.args(["--language", "en", "--yes"]);
+    cmd.clean_env();
+    cmd.env("HOME", &f.home);
+    cmd.env("PATH", "/usr/bin:/bin");
+    cmd.env("LC_ALL", "C");
+    cmd.env("FAKE_LOG", &f.log);
+    cmd.env("FAKE_UPDATE", "home");
+    cmd.env("FAKE_UPDATE_LOG", &log);
+    cmd.env(
+        "MOAI_RELEASE_BASE",
+        format!("file://{}", f.release.download.display()),
+    );
+    cmd.env(
+        "MOAI_RELEASE_FEED",
+        format!("file://{}", f.release.root.join("releases.atom").display()),
+    );
+    cmd.env(
+        "MOAI_RELEASE_API",
+        format!("file://{}", f.release.root.join("releases.json").display()),
+    );
+    cmd.current_dir(&f.home);
+    let out = cmd.output().expect("pwsh runs");
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.contains(".moai-retired"), "{shown}");
+    assert_eq!(
+        update_calls(&log),
+        calls_of(&[
+            &["update", "--json"],
+            &["update", "--confirm-home", HOME_TOKEN, "--json"],
+            &["update", "--json"],
+            &["update", "--confirm", DIGEST2, "--json"],
+        ]),
+        "{shown}"
+    );
 }
