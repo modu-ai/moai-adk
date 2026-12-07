@@ -423,8 +423,7 @@ fn triggers_every_workflow_file_is_judged_here() {
 
 /// Where the old branch name may stay, each with its reason. An entry ending in `/` covers a
 /// folder. The list only shrinks: an entry that no longer matches fails the test.
-const HISTORY: [(&str, &str); 18] = [
-    (".moai/specs/", "SPEC texts keep the names of their time"),
+const HISTORY: [(&str, &str); 17] = [
     (
         "CLAUDE.md",
         "names the local recovery ref, the earlier remote name and the archive tag on purpose",
@@ -495,8 +494,19 @@ const HISTORY: [(&str, &str); 18] = [
     ),
 ];
 
+/// A SPEC text (`<project state folder>/specs/<id>/spec.md`) keeps the names of its time. The
+/// folder is matched by its shape, not spelled, so this file names no state folder.
+fn is_spec_text(path: &str) -> bool {
+    let mut parts = path.split('/');
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(first), Some("specs")) if first.starts_with('.')
+    )
+}
+
 fn covered(path: &str) -> bool {
     path == "tests/card/release_ci_v4.rs"
+        || is_spec_text(path)
         || HISTORY
             .iter()
             .any(|(entry, _)| path == *entry || (entry.ends_with('/') && path.starts_with(entry)))
@@ -546,6 +556,12 @@ fn v4_scan_the_old_branch_name_stays_only_in_the_listed_places() {
 #[test]
 fn v4_scan_every_listed_place_exists_names_the_old_branch_and_says_why() {
     let files = tracked_text();
+    assert!(
+        files
+            .iter()
+            .any(|(path, text)| is_spec_text(path) && text.contains(OLD_BRANCH)),
+        "no SPEC text names {OLD_BRANCH} any more: drop the SPEC rule of the scan"
+    );
     for (entry, reason) in HISTORY {
         assert!(!reason.trim().is_empty(), "{entry}: no reason");
         let hit = files.iter().any(|(path, text)| {
