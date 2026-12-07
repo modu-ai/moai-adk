@@ -973,10 +973,7 @@ pub(crate) fn wide_class(path: &str) -> Option<&'static str> {
     // The audit floor (`gate::TIER2_PREFIXES`, the paths a full audit covers) and the git hooks: a
     // change there can break a test that does not name its module. The floor's ordinary source
     // paths (see [`NARROWED_FLOOR`]) take their area instead.
-    if (crate::gate::TIER2_PREFIXES
-        .iter()
-        .any(|p| path.starts_with(p))
-        && !narrowed_floor(path))
+    if (crate::gate::on_floor(path) && !narrowed_floor(path))
         || path.starts_with("install/git-hooks/")
         || path.starts_with("src/git_hooks/")
     {

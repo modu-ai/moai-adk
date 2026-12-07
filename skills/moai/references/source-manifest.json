@@ -68,7 +68,7 @@
       }
     },
     "references/audit.md": {
-      "sha256": "afdd29436864d430e9ef900b9a447444ac887df975b33d8264d088c3bdb86617",
+      "sha256": "8b749dc2d98fee3dd3b2fc233841b0c5b9766303eab42b2639d01548cc1c7fce",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
@@ -86,7 +86,7 @@
       }
     },
     "references/flows/landing-release.md": {
-      "sha256": "fd69d44163a9f9a5af0afc0d5b62e2967d63214fc26e2d0f5c1fb405f7fff8d7",
+      "sha256": "7463b9ff031df128e18313ae14f49ad5f57cd0cf5df1506b710c90166f86cc30",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-landing-release",
@@ -95,7 +95,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "08f268edd335a1a60528b1728d8ad03d63855f0494d09fa6ee2c99850818cb58",
+      "sha256": "b4cfb1a5ec277dfc024077974d222656a5dc955e1285defed16b31ff9e8467b0",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",

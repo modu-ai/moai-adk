@@ -273,7 +273,7 @@ fn floor_paths_between(
     Ok(names
         .split('\0')
         .filter(|p| !p.is_empty())
-        .filter(|p| crate::gate::TIER2_PREFIXES.iter().any(|f| p.starts_with(f)))
+        .filter(|p| crate::gate::on_floor(p))
         .map(str::to_string)
         .collect())
 }

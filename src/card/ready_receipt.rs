@@ -254,8 +254,9 @@ fn fail_diagnosis(project: &Path, summary: &Path) -> String {
 }
 
 /// The words of a summary line that are counts, not steps: every other `<key>=<digits>` word is a
-/// step's exit code.
-const COUNT_WORDS: [&str; 3] = ["targets", "test-threads", "reuse_wait"];
+/// step's exit code. `flaky` counts the tests that passed on a retry, so a run that passed whole
+/// can carry `flaky=1`.
+const COUNT_WORDS: [&str; 4] = ["targets", "test-threads", "reuse_wait", "flaky"];
 
 /// The base a receipt line names when it is the summary of a full run of `head` that passed
 /// whole (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16): the line is a PASS of `head` (what
@@ -266,11 +267,20 @@ const COUNT_WORDS: [&str; 3] = ["targets", "test-threads", "reuse_wait"];
 ///
 /// `Err` says in words which of these the line breaks.
 pub fn full_run_base(text: &str, head: &str) -> Result<String> {
+    passed_run_base(text, head, false)
+}
+
+/// [`full_run_base`], or with `part_ok` the same for the summary of a card-set run
+/// (`selection=card`), which checks the part of the tree a range changes or names (SPEC-20261207-
+/// lean-checks-auto-landing REQ-11). A `selection=lane` run is no receipt either way, and no run
+/// that stopped, stands on an earlier result or has a failing step is one. The landing's receipt
+/// route reads its card-set summary here, so the two readers cannot disagree about a line.
+pub(crate) fn passed_run_base(text: &str, head: &str, part_ok: bool) -> Result<String> {
     // The words come first, so no change of what [`judge`] accepts (it reads a reused result as a
     // receipt once the result word may stand anywhere) can let such a line through.
     let line = text.strip_suffix('\n').unwrap_or(text);
     for word in line.split(' ') {
-        if word.starts_with("selection=") {
+        if word.starts_with("selection=") && !(part_ok && word == "selection=card") {
             return Err(format!("a part run ({word}), not a full run"));
         }
         if word.starts_with("reused_of=") || word.starts_with("rerun_of=") {
@@ -638,5 +648,15 @@ mod tests {
         // The counts are no steps: a run of many targets and threads is still whole.
         let wide = line("", "PASS").replace("targets=3", "targets=213");
         assert!(full_run_base(&wide, HEAD).is_ok());
+        // A run in which a test passed on a retry carries `flaky=<n>`: a count, not a failed step.
+        let flaky = line("", "PASS").replace("test=0", "test=0 flaky=1");
+        assert!(full_run_base(&flaky, HEAD).is_ok(), "{flaky}");
+        // The same reader serves the card-set receipt of the landing, which allows `selection=card`
+        // and nothing else that stops it.
+        let card = line(" selection=card", "PASS");
+        assert!(passed_run_base(&card, HEAD, true).is_ok());
+        assert!(passed_run_base(&card, HEAD, false).is_err());
+        let lane = line(" selection=lane", "PASS");
+        assert!(passed_run_base(&lane, HEAD, true).is_err());
     }
 }

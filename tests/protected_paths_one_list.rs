@@ -162,6 +162,23 @@ fn every_protected_entry_is_judged_tier_2() {
     );
 }
 
+/// SPEC-20261207-lean-checks-auto-landing AC-7 (REQ-10): a screen file that stands outside the
+/// tier 2 floor by its exact name is never a path `check-guard` protects, and its judgment stays
+/// below 2 under `effective_tier` and `tier_of` alike.
+#[test]
+fn a_path_outside_the_floor_is_never_a_protected_path() {
+    let entries = protected_entries();
+    for path in moai_cli::gate::FLOOR_OUTSIDE {
+        assert!(
+            !entries
+                .iter()
+                .any(|e| e == path || (e.ends_with('/') && path.starts_with(e.as_str()))),
+            "`{path}` stands outside the floor but tools/protected_checks.json protects it"
+        );
+        assert_eq!(judged(path), 1, "`{path}` is judged by its change, tier 1");
+    }
+}
+
 /// AC-2 (REQ-2): the files that judge a pull request are protected by their exact names.
 #[test]
 fn the_judging_files_are_in_the_protected_list() {
