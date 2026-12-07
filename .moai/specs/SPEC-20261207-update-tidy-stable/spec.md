@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-update-tidy-stable
 title: "moai update의 tidy 미리보기는 같은 HOME에서 같은 항목과 digest를 내고, 한도에 걸린 계획은 digest와 확인 명령을 내지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: spec/update-tidy-stable-20261207
+approval: {by: user, at: 2026-12-07, basis: "카드 노트 13433(리더 대화의 선택 질문, 2026-12-07 16:41 KST)과 결정 기록 ㊴의 같은 시각 줄: 사용자가 승인을 골랐어요. 승인 대상 digest는 리더가 head 656530a655의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 읽어 확인하고 옮겨 적었어요. 부가 질문은 worktrees·build 한도를 지금처럼 최상위만 훑게 두고 SPEC에 적는 쪽을 골랐어요.", digest: "sha256:8807f860377611db09f9439fdee723fe062069e288b9e91e5f755e1cf9a15786"}
 ---
 
 # moai update의 tidy 미리보기는 같은 HOME에서 같은 항목과 digest를 내고, 한도에 걸린 계획은 digest와 확인 명령을 내지 않아요
@@ -78,6 +79,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - A non-candidate top-level folder that still meets the time limit makes the plan partial, so under heavy load the confirm command can still be withheld. That is the honest answer (the plan is not whole), and a preview on an idle machine confirms.
 - The cause in the Intent is read from code, not reproduced on the user's HOME (`not_run`). The leader previews again after the fixed build is installed.
 - `worktrees` and `build` limits stay silent (Non-goals); the audit note 12668 of SPEC-20261204-update-progress-tidy keeps that open.
+
+## Interview
+
+- Q1: 이 작업의 범위와 방향은? → A: (사용자 결정, 2026-12-07 16:41 KST, 카드 노트 13433) 미리보기가 같은 HOME에서 같은 항목과 digest를 내게 하고, 한도에 걸린 계획은 digest와 확인 명령을 내지 않게 하는 SPEC 초안을 그대로 승인했어요.
+- Q2: `worktrees`의 `max_count`·`max_gib`와 `build`의 `max_gib`가 훑기에서 발화하지 않는 것은? → A: (사용자 결정, 2026-12-07 16:41 KST, 카드 노트 13433) 지금처럼 최상위만 훑게 두고 SPEC에 적어요(D-3).
 
 ## Decisions
 
