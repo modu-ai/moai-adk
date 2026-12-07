@@ -1238,7 +1238,7 @@ fn run_go_at_terminal(f: &Fixture, g: &GoOnPath, answer: &[u8]) -> common::pty::
 fn command_v_moai(path: &str) -> String {
     let out = Command::new("/bin/sh")
         .args(["-c", "command -v moai"])
-        .env_clear()
+        .clean_env()
         .env("PATH", path)
         .output()
         .expect("sh runs");
