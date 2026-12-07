@@ -1153,6 +1153,32 @@ struct WorktreeRead {
     integration: Option<String>,
 }
 
+/// The folder a relative recorded worktree names when it is in the one shape the earlier takes
+/// wrote for a worktree of this project: `.claude/worktrees/<name>` (nothing else in the path),
+/// read from the primary checkout of `project`. `None` for any other relative path, for a project
+/// git cannot place, and for a folder that is not there: "not found" under a guessed base proves
+/// nothing, so those keep the refusal.
+fn resolve_conventional_worktree(project: &Path, wt: &str) -> Option<std::path::PathBuf> {
+    let name = wt.strip_prefix(".claude/worktrees/")?;
+    if name.is_empty()
+        || name
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+    {
+        return None;
+    }
+    let out = git_run(
+        project,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    let common = String::from_utf8_lossy(&out.stdout)
+        .trim_end_matches('\n')
+        .to_string();
+    let candidate = Path::new(&common).parent()?.join(wt);
+    candidate.try_exists().ok()?.then_some(candidate)
+}
+
 /// The one read both gates share: `Ok(None)` when no worktree is recorded or its path is known
 /// to be gone (nothing there can be orphaned), a refusal when the path cannot be told apart from
 /// "gone" or git cannot be read, else the counts of uncommitted changes and unpushed commits.
@@ -1165,15 +1191,23 @@ fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<Worktr
     let unreadable = |why: &str| {
         format!("card conflict in worktree unknown: the worktree {wt} could not be read: {why}")
     };
-    let path = Path::new(wt);
+    let given = Path::new(wt);
     // A relative path means a different folder under another working directory, so "it does
-    // not exist here" proves nothing (audit-c43 B1).
-    if !path.is_absolute() {
+    // not exist here" proves nothing (audit-c43 B1). One older shape is read anyway: a path under
+    // `.claude/worktrees/`, the place every new worktree goes to, taken from the primary
+    // checkout, and only when that folder exists (card C-783, the card C-569 case).
+    let resolved = if given.is_absolute() {
+        None
+    } else {
+        resolve_conventional_worktree(project, wt)
+    };
+    if !given.is_absolute() && resolved.is_none() {
         return Err(format!(
             "card conflict in worktree unknown: the recorded worktree {wt} is not an absolute \
              path, so it cannot be checked from here"
         ));
     }
+    let path = resolved.as_deref().unwrap_or(given);
     // `Path::exists` turns a permission error into "gone"; only a clean "not found" is gone.
     match path.try_exists() {
         Ok(false) => return Ok(None),
