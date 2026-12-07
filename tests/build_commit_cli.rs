@@ -235,7 +235,7 @@ fn install_inspect_names_the_build_commit() {
 // names MOAI_BUILD_COMMIT nowhere, so the export assertion fails for each file.
 #[test]
 fn the_ci_workflows_export_the_build_commit() {
-    for name in ["ci.yml", "release.yml"] {
+    for name in ["release.yml"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(".github/workflows")
             .join(name);

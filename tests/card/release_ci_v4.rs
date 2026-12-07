@@ -423,7 +423,7 @@ fn triggers_every_workflow_file_is_judged_here() {
 
 /// Where the old branch name may stay, each with its reason. An entry ending in `/` covers a
 /// folder. The list only shrinks: an entry that no longer matches fails the test.
-const HISTORY: [(&str, &str); 17] = [
+const HISTORY: [(&str, &str); 16] = [
     (
         "CLAUDE.md",
         "names the local recovery ref, the earlier remote name and the archive tag on purpose",
@@ -487,10 +487,6 @@ const HISTORY: [(&str, &str); 17] = [
     (
         "tools/local_check.sh",
         "the default base branch of the check script, moved with its Python test in a later change",
-    ),
-    (
-        "tools/self_check.sh",
-        "the default base branch of the check script, moved with the check script in a later change",
     ),
 ];
 
