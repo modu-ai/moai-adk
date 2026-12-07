@@ -163,10 +163,11 @@ fn copy_never_overwrites_a_path_that_exists() {
 }
 
 /// REQ-1: a file the list selects that git tracks is not copied (the worktree carries it), and a
-/// later `!` line un-selects a file.
+/// later `!` line un-selects a file the earlier line selected by a glob. A `!` cannot re-include a
+/// file under a folder a line selects as a whole, as in git (the second half of the test).
 #[test]
 fn copy_leaves_out_a_tracked_file_and_a_file_a_later_line_un_selects() {
-    let list = format!("{LIST}one.txt\n!.claude/agents/skip.md\n");
+    let list = "CLAUDE.local.md\none.txt\n.claude/agents/*\n!.claude/agents/skip.md\n";
     let w = world(Some(list.as_bytes()));
     put(&w.primary, ".claude/agents/a.md", b"agent\n", 0o644);
     put(&w.primary, ".claude/agents/skip.md", b"skip\n", 0o644);
@@ -174,6 +175,18 @@ fn copy_leaves_out_a_tracked_file_and_a_file_a_later_line_un_selects() {
     assert_eq!(strings(&out["copied"]), [".claude/agents/a.md"], "{out}");
     assert!(!w.target.join("one.txt").exists());
     assert!(!w.target.join(".claude/agents/skip.md").exists());
+
+    // The folder is selected as a whole: the later `!` does not take the file out again.
+    let list = format!("{LIST}!.claude/agents/skip.md\n");
+    let w = world(Some(list.as_bytes()));
+    put(&w.primary, ".claude/agents/a.md", b"agent\n", 0o644);
+    put(&w.primary, ".claude/agents/skip.md", b"skip\n", 0o644);
+    let out = copy_selected(&w.primary, &w.target);
+    assert_eq!(
+        strings(&out["copied"]),
+        [".claude/agents/a.md", ".claude/agents/skip.md"],
+        "{out}"
+    );
 }
 
 /// REQ-1: a wholly ignored folder that a line selects by name is copied, and a folder no line
