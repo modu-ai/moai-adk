@@ -106,3 +106,24 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트와 �
 | D-4 | `kill` with a literal pid, a variable or `$(cat <file>)` passes. | They are how a command ends a pid it recorded; the module cannot tell a recorded pid from another one, so it judges only the by-name forms. | Deny every `kill` whose operand is not a literal pid. |
 | D-5 | The finding commands that make a `kill` operand a by-name form are the closed list `pgrep`, `pidof`, `ps`, `lsof`, `fuser`. | The forms the lane and the later line named, plus the two that give the same list. | Extend the list by a SPEC revision. |
 | D-6 | A denial of the new class writes nothing (REQ-5), like the denials of the other classes. | `src/hook_entry.rs` records only an input it cannot read (module text, lines 10 to 16); the entry's `decide` returns a handler's denial without a receipt, so revision 1 assumed a record that does not exist. | Add a receipt line for every class by its own SPEC. |
+
+## Result
+
+구현 커밋은 `a163e8b31e77a906a9c2b3690ccb35b14f203431`이고 테스트를 먼저 쓴 커밋은 `4f61e50c5a`예요(구현 전 실행은 7개 중 4개 실패, 거절돼야 하는 명령이 거절되지 않아서였어요). 그 뒤 `103c1bc05a`가 테스트의 월드를 임시 폴더로 옮겼고 코드는 바꾸지 않았어요. 확인은 2026-12-08 macOS에서 했고 cargo 명령은 모두 `moai heavy-slot-acquire --name agent-lazarus --`로 감쌌어요. 카드 체크는 `check-affected base=a179a70d217a head=103c1bc05a4c targets=27 … test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0 … result=PASS`(selection=card, `card_deferred=permission`)예요. 이 커밋 뒤의 커밋은 이 SPEC 파일만 바꿔요. 승인은 리비전 1과 리비전 2 모두 결정 로그(74, 75)와 승인 줄에 있어요.
+
+- AC-1: met · `hook_kill_by_name_cli kill_ac1_pkill_and_killall_are_denied_in_a_lane_session_however_they_are_wrapped` 통과: 14개 형태(감싸는 명령, 셸 문자열, `nohup … &`, `moai … --`, 따옴표로 쪼갠 낱말)가 레인에서 `moai-boundary/process-kill:`로 거절되고 문구는 600바이트 미만이며 `kill "$(cat <pidfile>)"`를 알려 주고 명령의 낱말을 담지 않아요. 뮤턴트(레인 판정 뒤집기, 허용된 길 문구 빼기, 트리거 낱말 `kill` 빼기)가 이 테스트를 exit 100으로 실패시켰어요.
+- AC-2: met · `kill_ac2_a_kill_filled_by_a_finding_command_is_denied_in_a_lane_session` 통과: `pgrep`, `pidof`(백틱 포함), `ps`, `lsof`, `fuser`, 따옴표 안의 치환, `sudo kill`, 치환 안의 치환(`kill $(echo $(pgrep zzmark))`)이 거절돼요. 뮤턴트(`kill` 갈래가 거절하지 않기, 목록에서 `fuser` 빼기, 안쪽 치환 재귀 빼기)가 exit 100으로 실패시켰어요.
+- AC-3: met · `kill_ac3_xargs_kill_is_denied_in_a_lane_session_whatever_feeds_it` 통과: 파이프, 입력 리다이렉트, `cat … | xargs kill`, `xargs -r kill -TERM`이 거절돼요. 뮤턴트(`xargs kill` 거절 빼기) exit 100.
+- AC-4: met · `kill_ac4_a_lane_keeps_the_commands_that_end_no_process_by_name`(15개 형태: 리터럴 pid, `"$pid"`, `$(cat <파일>)`, `%1`, `pgrep`, `ps`, `wait`, `kill -l`, `echo pkill` 등)과 `kill_ac4_the_primary_checkout_a_plain_folder_and_a_folder_without_a_project_judge_nothing`(주 체크아웃, 일반 폴더, 프로젝트 파일이 없는 저장소의 연결된 워크트리) 통과. 뮤턴트(`pkill`을 모든 세션에서 거절, `kill`의 동적 피연산자를 읽을 수 없음으로 처리)가 exit 100으로 실패시켰어요.
+- AC-5: met · `kill_ac5_a_denial_writes_no_file_anywhere` 통과: 거절 형태 27개를 넣은 뒤 임시 HOME, 프로젝트, 워크트리의 파일 경로와 크기가 그대로이고 stderr가 비어 있어요. 이 테스트는 쓰기가 없다는 것을 고정하는 것이라 뮤턴트가 없어요(쓰기 경로를 새로 더하는 변경이 뮤턴트인데 코드에 그런 경로가 없어요).
+- AC-6: met · `kill_ac6_an_expanded_command_word_stays_unreadable_and_nothing_else_becomes_so` 통과: `$cmd zzmark`와 `"$(echo pkill)" zzmark`는 `unreadable`이고 다른 어떤 형태도 `unreadable`이 되지 않아요. 이 테스트로 돌린 뮤턴트는 없어요(`$cmd`의 `unreadable`은 기존 동작을 고정하는 것이고, 새로 읽을 수 없게 되는 경우는 AC-4의 뮤턴트가 잡았어요).
+- AC-7: met · `cargo nextest run --test hook_kill_by_name_cli --test hook_bash_boundary_cli --test hook_conformance_cli --test hook_latency_cli` exit 0, 58개 통과(커밋 `a163e8b31e`에서).
+- AC-8: met · `moai spec check SPEC-20261208-hook-kill-by-name` 오류 0, 경고 0.
+
+위험 경로 실행: 새로 빌드한 바이너리를 throwaway 프로젝트(주 체크아웃, 연결된 워크트리, 일반 폴더)에 대고 명령 13개의 판정을 읽었어요. 레인은 `pkill`, `killall`, `kill $(pgrep …)`, `pgrep … | xargs kill`, `sudo pkill`이 거절되고 `kill 12345`, `kill "$pid"`, `kill $(cat …)`, `pgrep`, `ps`는 통과했어요. 주 체크아웃과 일반 폴더는 거절 대상 세 개가 모두 통과했고 HOME 아래에 쓴 파일은 0개예요.
+
+### not_run (실행하지 않았어요)
+
+- 설치된 `moai`의 재빌드와 실제 레인 세션에서의 거절 확인. 훅 변경은 설치된 moai를 다시 빌드한 뒤에야 적용돼요.
+- Windows와 Linux. 이 Mac에서만 돌렸어요.
+- 자동 보안 리뷰가 짚은 틈 중 승인된 범위 밖이라 두지 않은 것: 찾기 명령을 `sudo`, `env`, `timeout` 같은 감싸는 명령이나 셸 문자열로 감싼 치환(`kill $(sudo pgrep x)`), `parallel kill`과 `find -exec kill` 같은 `xargs` 밖의 반복 실행, 변수나 파일에서 온 pid를 이름으로 구한 값으로 채우는 간접 흐름, `kill 0`, `kill -1`, 음수 pid(범위 밖으로 승인된 형태). 필요하면 SPEC 리비전으로 넣어요.
