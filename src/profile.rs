@@ -901,6 +901,42 @@ pub fn read_rel(root: &Path) -> String {
     )
 }
 
+/// The files `project-apply` writes for `p`, in order, as (project-relative path, `create` or
+/// `update`): the marker of a new project, the profile and the profile baseline. The run's own
+/// receipt is not listed (its name carries the request id), and a plan that is `unchanged` or a
+/// conflict writes none of these. The apply asks for HOME confirmation over this list and the
+/// `profile` step of `project-update-plan` previews it, so the two cannot differ (C-733).
+pub fn planned_writes(root: &Path, p: &Plan) -> Vec<(String, &'static str)> {
+    if !matches!(p.action.as_str(), "create" | "update") {
+        return Vec::new();
+    }
+    let put = |rel: String| {
+        let action = if fs::symlink_metadata(root.join(&rel)).is_ok() {
+            "update"
+        } else {
+            "create"
+        };
+        (rel, action)
+    };
+    let mut out = Vec::new();
+    if p.action == "create" && crate::state_root::is_new_project(root) {
+        out.push(put(crate::state_root::rel(
+            root,
+            crate::state_root::RUST_MARKER,
+        )));
+    }
+    out.push(put(if p.action == "create" {
+        crate::state_root::rel(root, "project.yaml")
+    } else {
+        read_rel(root)
+    }));
+    out.push(put(crate::state_root::rel(
+        root,
+        "manifests/profile-baseline.json",
+    )));
+    out
+}
+
 fn read_target(root: &Path) -> Result<PathBuf> {
     // `target` keeps the symlink and directory refusals of the layout's own folder.
     let own = target(root)?;
@@ -1553,29 +1589,17 @@ pub fn apply_in_asking(
     // change. A refused conflict is answered below as before; its receipt is the one write that
     // waits for the confirmation.
     let home_asked = {
-        let exists = |rel: &str| fs::symlink_metadata(root.join(rel)).is_ok();
-        let put = |rel: String| {
-            let action = if exists(&rel) { "replace" } else { "create" };
-            crate::apply::HomeWrite::at(root, action, &rel)
-        };
-        let mut writes = Vec::new();
-        if matches!(p.action.as_str(), "create" | "update") {
-            if p.action == "create" && crate::state_root::is_new_project(root) {
-                writes.push(put(crate::state_root::rel(
-                    root,
-                    crate::state_root::RUST_MARKER,
-                )));
-            }
-            writes.push(put(if p.action == "create" {
-                crate::state_root::rel(root, "project.yaml")
-            } else {
-                read_rel(root)
-            }));
-            writes.push(put(crate::state_root::rel(
-                root,
-                "manifests/profile-baseline.json",
-            )));
-        }
+        let mut writes: Vec<_> = planned_writes(root, &p)
+            .into_iter()
+            .map(|(rel, action)| {
+                let action = if action == "update" {
+                    "replace"
+                } else {
+                    "create"
+                };
+                crate::apply::HomeWrite::at(root, action, &rel)
+            })
+            .collect();
         let asked = crate::apply::HomeWrite::receipt(root).and_then(|receipt| {
             writes.push(receipt);
             crate::apply::confirm_home_writes(

@@ -797,7 +797,19 @@ fn profile_step(
             "a key changed by hand since the last apply; it is kept".to_string(),
         ),
     };
-    let mut preview = json!({"action": plan.action, "delta": plan.delta, "drift": plan.drift});
+    // The files `project-apply` writes, from the one list the apply itself asks HOME
+    // confirmation over (C-733): a preview that left the baseline out made a card's write scope
+    // too small.
+    let files: Vec<Value> = profile::planned_writes(root, &plan)
+        .into_iter()
+        .map(|(path, action)| json!({"path": path, "action": action}))
+        .collect();
+    let mut preview = json!({
+        "action": plan.action,
+        "delta": plan.delta,
+        "drift": plan.drift,
+        "files": files,
+    });
     // SPEC-20261124-project-detect-monorepo REQ-11: the recorded manifests the apply would
     // drop are named, so the user sees the loss before the plan digest is confirmed.
     let reason = if plan.dropped_manifests.is_empty() {
@@ -1301,6 +1313,19 @@ fn settings_step_with(
     let desired = claude::user_settings_desired_in(root, &owned, SettingsScope::Project)?;
     let plan = claude::settings_plan_in(root, &desired, SettingsScope::Project)?;
     let mut step = settings_from_plan(shown, &plan, owned);
+    // The apply also records which keys MoAI owns (C-733): that file is written with the settings.
+    if let Some(files) = step.preview["files"]
+        .as_array_mut()
+        .filter(|f| !f.is_empty())
+    {
+        let record = state_root::rel(root, "manifests/claude-settings.json");
+        let action = if root.join(&record).exists() {
+            "update"
+        } else {
+            "create"
+        };
+        files.push(json!({"path": record, "action": action}));
+    }
     step.preview["status_line_migration"] = status_line::migration(intent, verdict.as_ref());
     if let Some(Err(held)) = &verdict {
         // With nothing else to write, the hold is the news, not "current".
@@ -1338,6 +1363,32 @@ fn settings_step_with(
 fn settings_stdin(mut owned: Map<String, Value>) -> Map<String, Value> {
     owned.remove("hooks");
     owned
+}
+
+/// `{path, action}` rows for files an apply writes: `update` for one that exists, else `create`.
+fn file_rows(root: &Path, paths: &[String]) -> Vec<Value> {
+    paths
+        .iter()
+        .map(|path| {
+            let action = if root.join(path).exists() {
+                "update"
+            } else {
+                "create"
+            };
+            json!({"path": path, "action": action})
+        })
+        .collect()
+}
+
+/// The files the settings step's apply writes (C-733): the settings file when the plan creates
+/// or updates it, nothing for an unchanged file or a conflict.
+fn settings_files(plan: &Value) -> Vec<Value> {
+    match (plan["action"].as_str(), plan["settings_path"].as_str()) {
+        (Some(action @ ("create" | "update")), Some(path)) => {
+            vec![json!({"path": path, "action": action})]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The settings step from its plan; `owned` (without `hooks`) is the printed stdin.
@@ -1385,6 +1436,7 @@ fn settings_from_plan(shown: &str, plan: &Value, owned: Map<String, Value>) -> S
         preview: json!({
             "action": plan["action"],
             "settings_path": plan["settings_path"],
+            "files": settings_files(plan),
             "conflicts": plan["conflicts"],
             "confirm_replace": plan.get("confirm_replace"),
         }),
@@ -1556,6 +1608,11 @@ fn hooks_after_settings_move(
         )),
         _ => None,
     };
+    // The two files `hooks-apply` writes (C-733), from the list its own revert reads.
+    if state == "ready" {
+        let (paths, _) = crate::hooks::written_files(root, "claude")?;
+        preview["files"] = Value::Array(file_rows(root, &paths));
+    }
     Ok(Some(Step {
         name: "hooks",
         state,
@@ -1659,6 +1716,11 @@ fn github_step(root: &Path, shown: &str) -> Result<Step> {
     } else {
         ("unchanged", "every template is current")
     };
+    // The apply also records the templates' baselines in their manifest (C-733).
+    let mut files = files;
+    if state == "ready" {
+        files.extend(file_rows(root, &[github_templates::manifest_rel(root)]));
+    }
     let apply = (state == "ready")
         .then(|| {
             Ok::<_, String>((

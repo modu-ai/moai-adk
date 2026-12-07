@@ -668,7 +668,7 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "e6b32a542b3e399fb4edd1451a37db98766b64280eb2d833ece07bb933aa935d",
+      "sha256": "415a397938e9d938bd6cfd5ff6419a9214ae3460c21d6c6e471da5f1c3271f6c",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",
