@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261207-upgrade-path-v3
 title: "A v3 moai update and the v4 auto-update leave a working v4 install: the binary carries its own skills and agents"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/v3-upgrade-path-20261207
+approval: {by: user, at: 2026-12-07, basis: "리더의 USER-DECISION 노트 13449와 결정 로그 ㊽: 사용자가 리더 채팅의 선택 질문에서 승인, D-3(파일만 자동, 게시와 latest는 사람이), D-4(설치 명령 안내)를 골랐어요. 승인 digest는 리더가 head a950b8b97d0b09dc6d5508be8aa15393ff63edc7의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 확인하고 옮겨 적었어요.", digest: "sha256:9e1a183bc7acf67b9d3124677242e4146b85ca40ef0bd2ec19e749e8f338f476"}
 ---
 
 # A v3 moai update and the v4 auto-update leave a working v4 install: the binary carries its own skills and agents
@@ -86,6 +87,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 새 `package-ensure` 명령(`src/ops/package_ensure.rs`)이 도움말 목록과 문서 목록 테스트에 걸릴 수 있어요. 구현할 때 그 테스트를 함께 맞춰요.
 - v3가 새 바이너리를 `syscall.Exec`로 다시 실행하면서 붙이는 `--moai-reexeced`는 v3 소스를 읽은 값이에요(`internal/cli/update.go`). v4가 이 플래그를 모르면 usage 오류로 끝나요(REQ-5).
 - `src/auto_update.rs`, `.github/workflows/release.yml`, `src/main.rs`는 쓰는 중인 다른 작업이 있어요. 랜딩 순서는 리더가 장부를 보고 정해요.
+
+## Interview
+
+- Q1: 이번 배포에서 v3 사용자가 v4로 올라오는 길을 어디까지 넣나요? → A: (사용자 선택, 2026-12-07, 결정 로그 ㊻) 오늘 v3 자동 업그레이드까지 넣어요.
+- Q2: 릴리스 게시와 latest 지정은 어떻게 하나요(D-3)? → A: (사용자 선택, 2026-12-07, 결정 로그 ㊽) 파일만 자동으로 만들고, 게시와 latest는 사람이 해요.
+- Q3: 버전 폴더 밖에 있는 바이너리는 어떻게 하나요(D-4)? → A: (사용자 선택, 2026-12-07, 결정 로그 ㊽) 설치 명령을 안내해요.
+- Q4: 이 SPEC의 승인은? → A: (사용자 선택, 2026-12-07, 결정 로그 ㊽, 리더 노트 13449) 승인.
 
 ## Decisions
 
