@@ -3175,7 +3175,7 @@ mod tests {
             picks: Vec::new(),
         };
         let tools = format!("{}/tools/", state_root::dir(root.path()));
-        for language in ["en", "ko"] {
+        for language in ["en", "ko", "ja", "zh"] {
             let text = render_agents(&profile, &request(language), root.path());
             let named: Vec<&str> = text.lines().filter(|l| l.contains(&tools)).collect();
             assert_eq!(named.len(), 1, "{language}: {text}");
@@ -3184,10 +3184,31 @@ mod tests {
             }
             assert!(text.lines().count() - 2 <= BLOCK_MAX_LINES, "{text}");
         }
-        assert!(render_agents(&profile, &request("en"), root.path())
-            .contains(&format!("Project scripts: `{tools}`.\n")));
-        assert!(render_agents(&profile, &request("ko"), root.path())
-            .contains(&format!("프로젝트 스크립트: `{tools}`.\n")));
+        // C-724: the line says where new scripts go and that the folder may not exist yet; it is
+        // no statement that the folder is there (a project has none until a script needs it).
+        for (language, line) in [
+            (
+                "en",
+                format!("New project scripts go in `{tools}` (create it when it is missing).\n"),
+            ),
+            (
+                "ko",
+                format!("새 프로젝트 스크립트는 `{tools}`에 두세요(없으면 그때 만드세요).\n"),
+            ),
+            (
+                "ja",
+                format!("新しいプロジェクトスクリプトは `{tools}` に置いてください(なければそのとき作成してください)。\n"),
+            ),
+            (
+                "zh",
+                format!("新的项目脚本放在 `{tools}`（不存在时再创建）。\n"),
+            ),
+        ] {
+            assert!(
+                render_agents(&profile, &request(language), root.path()).contains(&line),
+                "{language}: the tools line is not the place-to-put wording"
+            );
+        }
     }
 
     /// SPEC-20261120-moai-layout REQ-16: the `moai-impl` agent definition puts the development
