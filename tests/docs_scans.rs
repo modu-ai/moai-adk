@@ -64,9 +64,9 @@ const TIME_PROMISE_FILES: &[&str] = &[
 const BINARY_LINES: &[(&str, &[&str])] = &[
     (
         "README.md",
-        &["- RC1 implementation language: ", "| Command | "],
+        &["- Implementation language: ", "| Command | "],
     ),
-    ("README.ko.md", &["- RC1 구현 언어: ", "| 명령 | "]),
+    ("README.ko.md", &["- 구현 언어: ", "| 명령 | "]),
     // The in-scope list a vulnerability reporter reads.
     ("SECURITY.md", &["- the `moai"]),
 ];
@@ -696,11 +696,11 @@ fn readmes_name_every_binary() {
         for prefix in *prefixes {
             let mut line = one_line(rel, prefix);
             if prefix.starts_with('|') {
-                // Only the RC1 cell: the Go 3.x cell after it is also `moai`.
+                // Only the v4 cell: the Go 3.x cell after it is also `moai`.
                 line = line
                     .split('|')
                     .nth(2)
-                    .expect("the table row has an RC1 cell")
+                    .expect("the table row has a v4 cell")
                     .to_string();
             }
             for name in &names {

@@ -3,49 +3,49 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，逐宿主应用写入，并在更新把宿主留在 pending 时恢复。
 sidebar:
   order: 4
-source_blob: "deeef3139d38069985c85449310cf3488edca3fa"
+source_blob: "e3d573b716c785671cb9ed2e799254c69eea54aa"
 ---
 
-`moai update` 从已安装的包更新 MoAI：它预览将要写入的内容，只问一次，只在得到肯定时写入。当一次更新把一个**宿主**（这台机器上的 Claude Code 安装）留在半途 — 开始了但没完成 — 恢复命令会显示并撤销它。本页介绍更新命令、它的底层 plan/apply 对、恢复，以及修复某次 apply 写入过的文件。
+`moai update` 从已安装的包更新 MoAI：它先预览将要写入的内容，询问一次，只有回答“是”才写入。当一次更新把某个**宿主**（这台机器上的 Claude Code 安装）留在做了一半的状态（已经开始但没有完成）时，恢复命令会把它显示出来并撤销。本页介绍更新命令、它之下的低层 plan/apply 组合、恢复，以及修复一次 apply 所发布的文件。
 
 ```mermaid
 flowchart TD
-    upd["moai update<br/>预览，只问一次，写入"] --> done["宿主已提交"]
-    upd -->|"某个宿主留在 pending"| rp["recovery-plan<br/>预览恢复"]
-    rp --> ra["recovery-apply<br/>在那里撤销更新"]
+    upd["moai update<br/>预览、询问一次、写入"] --> done["各宿主已提交"]
+    upd -->|"某个宿主停在 pending"| rp["recovery-plan<br/>预览恢复"]
+    rp --> ra["recovery-apply<br/>撤销该宿主上的更新"]
 ```
 
 ## moai update
 
-`moai update` 从随这个二进制一起发布的包安装宿主需要的副本：`moai` 技能（Claude Code 为运行工作流而加载的指令包）和基础代理，外加宿主设置文件中 MoAI 的受管段落。它展示检查了什么、什么会变化、接下来做什么，然后只问一次；只有肯定才写入。无法提问的运行改为传入预览的 digest：`moai update --confirm <plan-digest>`。在终端上输出是可读的摘要；管道得到 JSON 信封。当一切已安装且是最新时，它会照实说明。
+`moai update` 从随这个二进制文件一起提供的包中，安装宿主需要的副本：`moai` 技能（Claude Code 加载以运行工作流的指令包）和基础代理，以及宿主设置文件里 MoAI 的受管小节。它先显示检查了什么、会改变什么、接下来该做什么，然后询问一次；只有回答“是”才写入。无法询问的运行，改为传入预览的摘要：`moai update --confirm <plan-digest>`。在终端里输出的是易读的摘要；管道得到的是 JSON 信封，`--json` 可以让终端里也输出信封。如果一切都已安装且是最新的，它会这样说明。
 
-更新还带着需要各自确认 token 的 Go 世代清理（归档 Go 遗留物、退役 Go 的 `~/.moai` 条目、整理步骤、命令名切换）— 这些属于[从 Go 世代迁移](/zh/start/migrate-from-go/)。
+更新还把 Go 时代的清理工作放在各自的确认选项后面一并携带：归档 Go 遗留文件（`--confirm-cleanup`）、让 Go 的 `~/.moai` 项目退役（`--confirm-home`）、整理步骤（`--confirm-tidy`）、把 `moai` 名称脚本切换到当前构建（`--confirm-switch`），以及替换 Go 世代的 git 钩子（`--confirm-git-hooks`）。没有 `--confirm` 时，它们各自仍只是预览。这些属于[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)。
 
-要记住两条边界：
+有两条边界需要记住：
 
-- `moai update` 刷新宿主副本，不刷新项目已应用的文件。至于项目已应用的文件比安装的构建更旧意味着什么，见下一节。
-- `moai update` 绝不在没有钩子的地方安装钩子。已安装 MoAI 钩子集的项目，其钩子集由更新重写；想要钩子的项目先运行 `hooks-plan` 和 `hooks-apply`（见[Claude Code 与 git 设置](/zh/setup/host-settings/)）。
+- `moai update` 刷新的是宿主副本，不是项目已应用的文件。项目已应用的文件比已安装的构建旧时意味着什么，见下一节。
+- `moai update` 不会在没有钩子的地方安装钩子。已经安装过 MoAI 钩子集合的项目，更新会重写这个集合；想要钩子的项目要先运行 `hooks-plan` 和 `hooks-apply`（见[宿主设置](/zh/setup/host-settings/)）。
 
-## plan/apply 对
+## plan/apply 组合
 
-`moai update-plan <home> <stage>` 逐宿主预览更新写入宿主副本的内容。它是 `update` 底下的一层：要更新 MoAI，运行 `update` — 它用已安装的包预览并只问一次；要预览项目自己的文件，运行 `project-update-plan`（见[项目设置](/zh/workflow/project-setup/)）。只有同时持有 home 文件夹和一个暂存包（带着 `SKILL.md` 的包目录，update-apply 从它应用）时才用 `update-plan`。`moai update-apply` 逐宿主应用那份预览：plan 走标准输入，且必须与对同一输入重新计算的结果一致。
+`moai update-plan <home> <stage>` 逐宿主预览更新会向宿主副本写入什么。它是 `update` 之下的低层步骤：要更新 MoAI，请运行 `update`，它会用已安装的包预览并询问一次；要预览项目自己的文件，请运行 `project-update-plan`（见[项目设置](/zh/workflow/project-setup/)）。只有当你同时拥有主目录文件夹和一个暂存的包（带有 `SKILL.md` 的包目录，也就是 update-apply 所应用的状态）时，才使用 `update-plan`。`moai update-apply` 逐宿主应用该预览：plan 通过标准输入传入，并且必须与对相同输入重新计算的结果一致。
 
 ## 恢复
 
-`moai recovery-plan <home>` 预览恢复被更新留在 pending 的宿主 — 哪些宿主副本停在了 started 与 committed 之间的只读视图。`moai recovery-apply` 只在那些 pending 宿主上撤销那次更新的改动，遵循同样的纪律：plan 走标准输入，且必须与对同一输入重新计算的结果一致。
+`moai recovery-plan <home>` 预览如何恢复更新留在 pending 的宿主：只读地显示哪些宿主副本停在了“已开始”和“已提交”之间。`moai recovery-apply` 只撤销该次更新在这些 pending 宿主上的改动，遵循同样的纪律：plan 通过标准输入传入，并且必须与重新计算的结果一致。
 
 ## 修复一次 apply
 
-`moai apply-recover --receipt <id> <project>` 依据那次 apply 的回执，精确撤销该 apply 写入的文件。自 apply 之后被改动过的文件会被跳过，绝不覆盖。
+`moai apply-recover --receipt <id> <project>` 依据一次 apply 的 receipt（执行记录），精确撤销该次 apply 所发布的文件。apply 之后被改动过的文件会被跳过，绝不覆盖。
 
 ## 当项目落后时
 
-MoAI 在项目的 generation manifest 里记录上次应用项目文件的构建。当这条记录比现在安装的 moai 更旧时，会话开始文本里带一句话，让会话请你运行 `/moai update`；状态栏的 MoAI 项显示构建号，后面跟着 `(🙏 update)`。应用更新会重新记录当前构建，两个提示随之消失。本世代从未应用过的项目不带任何提示 — 两种显示见[项目设置](/zh/workflow/project-setup/)和[Claude Code 与 git 设置](/zh/setup/host-settings/)。
+MoAI 在项目的 generation manifest 中记录最后一次应用项目文件的构建。当这条记录比现在安装的 moai 旧时，会话开始文本里会带上一句话，让会话告诉你运行 `/moai update`，状态栏里的 MoAI 项会在构建号后面显示 `(🙏 update)`。应用更新会重新记录当前构建，两个提示都会消失。这一世代从未应用过的项目两个提示都没有；两处显示见[项目设置](/zh/workflow/project-setup/)和[宿主设置](/zh/setup/host-settings/)。
 
 ## MoAI 安装在哪里
 
-发行版安装把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接出 `moai` 命令，因此版本并排共存，升级只替换一个链接。`bin-names-plan` 和 `bin-names-apply` 辅助命令管理本次构建的版本文件夹内的链接 — 见[安装](/zh/start/install/)。
+安装脚本（见[安装](/zh/start/install/)）把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接 `moai` 命令，所以各版本并存，升级只替换一个链接。在首个 v4 发行版之前，脚本仍然提供 Go 版，v4 要从源码构建。
 
-## 接下来该看哪里
+## 接下来去哪里
 
-[Claude Code 与 git 设置](/zh/setup/host-settings/)是更新所刷新的内容，[安装](/zh/start/install/)是这些命令保持最新的首次安装。
+[宿主设置](/zh/setup/host-settings/)是更新所刷新的内容，[安装](/zh/start/install/)是这些命令所保持最新的首次安装。

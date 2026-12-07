@@ -367,7 +367,7 @@ struct Readme {
     install_heading: &'static str,
     first_run_heading: &'static str,
     state_row_label: &'static str,
-    /// The word that says the kept state folder belongs to the earlier RC.
+    /// The word that says the kept state folder belongs to an earlier build.
     earlier: &'static str,
     /// Wording that says the installer is not published, which the tree contradicts.
     banned: &'static [&'static str],
@@ -439,7 +439,7 @@ fn the_state_folder_sentences_match_the_state_root_rules() {
     for readme in &READMES {
         let file = readme.file;
         let text = read(file);
-        // The table row: the RC1 column names the new folder and the kept one.
+        // The table row: the v4 column names the new folder and the kept one.
         let row = text.lines().enumerate().find(|(_, l)| {
             l.starts_with('|')
                 && l.split('|')
@@ -456,7 +456,7 @@ fn the_state_folder_sentences_match_the_state_root_rules() {
                 for folder in std::iter::once(&new_dir).chain(kept.iter()) {
                     if !names_folder(cell, folder) {
                         problems.push(format!(
-                            "{file}:{}: the RC1 cell of the `{}` row is missing `{folder}`",
+                            "{file}:{}: the v4 cell of the `{}` row is missing `{folder}`",
                             i + 1,
                             readme.state_row_label
                         ));
@@ -465,7 +465,7 @@ fn the_state_folder_sentences_match_the_state_root_rules() {
             }
         }
         // Every sentence group (not a table row) that names the kept folder also names the new
-        // folder and says the kept one belongs to the earlier RC.
+        // folder and says the kept one belongs to an earlier build.
         let mut group: Vec<(usize, &str)> = Vec::new();
         let mut groups: Vec<Vec<(usize, &str)>> = Vec::new();
         for (n, line) in prose_lines(&text) {
@@ -490,7 +490,7 @@ fn the_state_folder_sentences_match_the_state_root_rules() {
             }
             if !body.contains(readme.earlier) {
                 problems.push(format!(
-                    "{file}:{at}: a sentence names `{}` without the word `{}` (the earlier RC's folder)",
+                    "{file}:{at}: a sentence names `{}` without the word `{}` (an earlier build's folder)",
                     kept[0], readme.earlier
                 ));
             }

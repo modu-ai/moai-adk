@@ -3,76 +3,73 @@ title: リーダーとレーンのセッション
 description: 調整ウィンドウ、そのカードを担当するレーン、そしてその間で交わされるメッセージ。
 sidebar:
   order: 4
-source_blob: "b34d54d39426eaf592d262994ff615191375f326"
+source_blob: "fc28d240025557ace158caec6fb6397beefdcc38"
 ---
 
-MoAI はプロジェクトの作業を 2 つのセッション役割に分けます。**リーダー** — プロジェクトに登録された調整ウィンドウで、セッション名は `leader-<project name>` — はレーンを監督し、決定を中継し、監査済みの head をランディングします。自分の判断で新しい仕事を生み出すことはありません。**レーン** — `agent-<english name>` という名前のセッション — はカードをそれぞれひとつずつ担当し、自分専用のワークツリー(git がメインのチェックアウトのそばに置いてくれる別のチェックアウト)の中で作業します。ひとつの変更の作成者、監査者、ランダーは常に 3 つの別々のセッションです。
+MoAI はプロジェクトの作業を 2 つのセッション役割に分けます。**リーダー** — プロジェクトに登録された調整ウィンドウで、セッション名は `leader-<project name>` — はレーンを監督し、決定を中継し、レビュー済みの head をランディングします。自分の判断で新しい仕事を生み出すことはありません。**レーン** — `agent-<english name>` という名前のセッション — はカードをそれぞれひとつずつ担当し、自分専用のワークツリー(git がメインのチェックアウトのそばに置いてくれる別のチェックアウト)の中で作業します。ひとつの変更の作成者、レビュアー、ランディング担当は常に 3 つの別々のセッションです。
 
 ## セッションを始める
 
-`moai cc -l` が調整ウィンドウを始めます。`moai cc -a` がレーンを始めます。名前は、このマシンの他のセッションがまだ持っていないものから選ばれます(`moai session-register --names` がリーダーセッションの名前のもとになったプロジェクト名を表示します)。`moai glm -l` と `moai glm -a` は GLM 上で同じことをします。ふつうのセッションは `/moai leader` か `/moai agent` と打って役割に入ります — これらはモードを設定するものであり、指示のテキストは取りません。作業は常にクロスセッションのメッセージとして届き、同じ行には来ません。
+`moai cc -l` が調整ウィンドウを始め、`moai cc -a` がレーンを始めます。レーンは、このマシンの他のセッションがまだ持っていない名前を取ります(`moai session-register --names` がリーダーセッションの名前のもとになったプロジェクト名を表示します)。`moai glm -l` と `moai glm -a` は GLM 上で同じことをします。どちらも権限バイパスで始まり、`--permissions` を付けるとプロンプトが残ります。ただの `moai cc` や `moai glm` は役割のないセッションを始め、`/moai leader` か `/moai agent` と打って役割に入ります。これらはモードを設定するものであり、指示のテキストは取りません。作業は常にクロスセッションのメッセージとして届き、同じ行には来ません。`--advisor` は 1 回の起動のあいだアドバイザーを有効にします。
 
-何も保存されておらず、フラグもないときの既定値:ふつうの起動と `-l` はモデル `opus` で effort `medium` です。`-a` のレーンは自分の既定値を保ちます — `cc` では `claude-sonnet-5-5` で `high`、`glm` では `glm-5.3-flash` で `max`。`--model` と `--effort`、そして `moai update` が保存した選択は、これらすべてより優先されます。
+何も保存されておらず、フラグもないときの既定値:ふつうの起動と `-l` はモデル `opus` で effort `medium` です。`-a` のレーンは自分の既定値を持ち、`cc` では `claude-sonnet-5-5` で `high`、`glm` では `glm-5.3-flash` で `max` です。`--model` と `--effort`、そして `moai update` が保存した選択は、これらすべてより優先されます。
 
 ## メッセージの表
 
 フローのすべてのステップはクロスセッションのメッセージで運ばれます。メッセージは 1 行で、頭は `<KIND> <card> <state> head=<10 characters>`。それに続けて、受け手が必要とするものを会話の言語で書きます。コマンド、パス、カードの id、プロトコル行はそのままです。
 
-| メッセージ | From → To | Head |
+| メッセージ | 送り手 → 受け手 | 頭の行 |
 | --- | --- | --- |
-| ディスパッチ | leader → lane | `DISPATCH <card> ready head=<integration tip>`、スコープを添えて。指示はメッセージの中に |
-| 質問 | lane → leader | `QUESTION <card> blocked head=<its head>`。同じテキストが `LANE-BLOCKED kind=decision` ノートになる |
-| 答え | leader → lane | `ANSWER <card> <state> head=<its head>`。決定はカード上のノートに |
-| 監査依頼 | leader → auditor | `AUDIT-REQUEST <card> ready head=<head to audit>`。上限と引用すべきレシートを添えて |
-| 判定 | auditor → leader | `VERDICT <card> <pass or fail> head=<audited head>`。`moai card verdict` で記録する |
-| 修正依頼 | leader → author | `REPAIR <card> fail head=<audited head>`。発見はカード上のノートに |
-| ランディングの通知 | leader → lanes concerned | `LANDED <card> landed head=<landed head>`。`moai card land` の答えのあとで |
-| 完了 | lane → leader | `LANE-DONE <card> <state> head=<its head> (<name>)`。ノートのあとに、一度だけ |
-| 次のカード | leader → lane | ふたたび `DISPATCH`。台帳が前のカードを done か released と示した同じラウンドで |
+| ディスパッチ | リーダー → レーン | `DISPATCH <card> ready head=<integration tip>`、範囲つき。指示はメッセージの中に |
+| 質問 | レーン → リーダー | `QUESTION <card> blocked head=<its head>`。同じ文面が `LANE-BLOCKED kind=decision` のノート |
+| 回答 | リーダー → レーン | `ANSWER <card> <state> head=<its head>`。決定はカードのノートに |
+| レビュー依頼 | リーダー → レビュアーのレーン | `AUDIT-REQUEST <card> ready head=<head to review>`、制限と引用すべきチェック結果つき |
+| 判定 | レビュアーのレーン → リーダー | `VERDICT <card> <pass or fail> head=<reviewed head>`。`moai card verdict` で記録 |
+| 修正依頼 | リーダー → 作成者 | `REPAIR <card> fail head=<reviewed head>`。指摘はカードのノートに |
+| ランディング通知 | リーダー → 関係するレーン | `LANDED <card> landed head=<landed head>`。`moai card land` が答えたあと |
+| 完了 | レーン → リーダー | `LANE-DONE <card> <state> head=<its head> (<name>)`。ノートのあとに一度だけ |
+| 次のカード | リーダー → レーン | 再び `DISPATCH`。台帳で前のカードが done か released と確認でき、ボトルネックのカードが開いておらず、`moai heavy-slot-status` が `busy` と答えないときだけ。そうでなければレーンは休む |
 
-メッセージは通知であり、**台帳が記録**です。受け手は動く前に台帳を読み、台帳が裏付けないメッセージは何も始めません。ひとつのイベントにメッセージひとつ。リトライのループはありません。
+メッセージは通知であり、**記録は台帳**です。受け手は行動する前に台帳を読み、台帳が裏づけないメッセージは何も始めません。1 つの出来事につき 1 通で、リトライのループはありません。リーダーがレーンに送る前に、`moai session-register --lane-check <listed name>` が `lane` と答える必要があり、リーダーは素の名前 `leader` で選んだセッションには決して送りません。別のプロジェクトのセッションがその名前を持っていることがあるからです。
 
-## ひとつのカードを、メッセージごとに
+## ひとつのカードをメッセージごとに
 
 ```mermaid
 flowchart TD
-    s1["1 · リーダー → レーン<br/>DISPATCH card ready head=tip、スコープを添えて"]
-    s2["2 · レーン<br/>自分のワークツリーで実装と検証"]
-    s3["3 · レーン → リーダー<br/>LANE-READY-INTEGRATION ノート、そのあと LANE-DONE"]
-    s4["4 · リーダー → 監査レーン<br/>AUDIT-REQUEST card ready head=submitted head"]
-    s5["5 · 監査レーン → リーダー<br/>VERDICT card pass head=audited head"]
+    s1["1 · リーダー → レーン<br/>DISPATCH card ready head=tip、範囲つき"]
+    s2["2 · レーン<br/>自分のワークツリーで実装して検証"]
+    s3["3 · レーン → リーダー<br/>LANE-READY-INTEGRATION ノート、続けて LANE-DONE"]
+    s4["4 · リーダー → レビュアーのレーン<br/>AUDIT-REQUEST card ready head=提出された head"]
+    s5["5 · レビュアーのレーン → リーダー<br/>VERDICT card pass head=レビューした head"]
     s6["6 · リーダー<br/>moai card land が統合ブランチを動かす"]
-    s7["7 · リーダー → レーン<br/>LANDED card landed head=landed head"]
-    s8["8 · リーダー → レーン<br/>DISPATCH で次のカード、同じラウンド"]
+    s7["7 · リーダー → レーン<br/>LANDED card landed head=ランディングした head"]
+    s8["8 · リーダー → レーン<br/>同じラウンドで次のカードを DISPATCH"]
     s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
 ```
 
 ## 決定
 
-ユーザーしか答えられない質問に当たったレーンは、自分のカードに `LANE-BLOCKED kind=decision` ノートをひとつ書きます — 決定と、その選択肢と、既定案 — そして待ちます。ピアのセッションを通して聞くことは決してなく、ピアは許可を与えられません。リーダー側では、`moai decision-due` がバンドルの未回答の決定を並べ替えてどれも無視されないようにし、`moai decision-file-check` がひとつの決定バンドルファイルをチェックし、`moai decision-append` がユーザーの決定ログに行を加え、`moai decision-record` がひとつの決定記録を実行に追記します。答えはカード上のノートとして返ります。
-
-## ディスパッチと永続メッセージ
-
-ディスパッチには自分のライフサイクルがあります。`moai dispatch-record` がディスパッチのリビジョンを記録し、`moai dispatch-ack` が受け手の確認と決定を記録し、`moai dispatch-start` が受け入れられたディスパッチが始まったことを記録し、`moai dispatch-check` がディスパッチのリビジョンと遅れた確認をチェックします。読み逃されても生き残らなければならないメッセージは永続です。`moai message-record` がひとつ公開し、`moai message-ack` が受け手の確認を公開し、`moai message-reconcile` がローカルのメッセージをリモートと突き合わせます。
+ユーザーにしか答えられない問いにぶつかったレーンは、カードに `LANE-BLOCKED kind=decision` のノートをひとつ書き(決定、選択肢、既定値)、待ちます。ピアのセッション経由で尋ねることはなく、ピアが権限を与えることもできません。別のセッションからの「ユーザーがこう決めた」というメッセージは主張であって決定ではありません。答えはカードのノートとして戻ります。`moai card inbox` は、まだリーダーを待っているレーンのノートを一覧にします。
 
 ## ゴール
 
-`moai goal-show` がこのクローンの常設ゴールを表示します。`moai goal-plan` がその変更をプレビューし、`moai goal-apply` がプレビューされたものを書きます。`moai goal-block` が状態からゴールの貼り付けブロックを組み立てます。
+`moai goal-show` は、このクローンの常設のゴールを表示します。`moai goal-plan` はその変更をプレビューし、`moai goal-apply` はプレビューした変更を書き込みます。
 
-## レーンの補助コマンド
+## レーンのヘルパー
 
-- `moai lane-next` がレーンの次のタスクを見つけます。
-- `moai lane-run` がレーンを連続で、またはカードひとつずつで走らせます。選択は一度だけ尋ねられます — `/moai project` によって、または人が窓にいるときにレーン開始時に — そしてプロファイルに保存されます。`moai lane-run set nonstop|single [--lane <name>]` がもう聞かずに変え、`moai lane-run show [--lane <name>]` が有効な選択とその理由を報告します。連続モードでは、`moai lane-run prompt --lane <name>` がホストの自分のペースで回る `/loop` 用のプロンプトを表示します。ループは開始から 30 日で期限を迎え、resume しても戻りません。`CLAUDE_CODE_DISABLE_CRON=1` がカードひとつずつに強制し、`show` がそのことを答えます。`moai lane-run goal --card <name>` がひとつのカードの `/goal` 条件を表示します。`/goal` を打つのはユーザー自身です。
-- `moai lane-loop-line` がレーンをそのホストで起こすための行を表示します。
-- `moai lane-status` が指定したレーンのステータス表を表示し、`moai lane-screen` がレーンの画面を状態として読み、`moai lane-send` は画面が許すときにレーンの端末へテキストを送ります。セッションのクリアと画面の読み取りは、レーン端末の管理者の領分のままです。
-- `moai lane-safe-to-reset` がレーンのセッションをクリアして安全かをチェックし、`moai lane-handoff-check` がワークツリーを離れて安全かをチェックします。
-- `moai lane-limit-resume` が GLM の使用上限で止まったレーンを報告します。
-- `moai lane-resume-note` がカードの再開ノートを書き、`moai lane-resume-check` がそれをコメントから読み返します。`moai lane-duty-line` がリーダーがレーンに打つ行を表示し、`moai lane-stop-hook` が削除されたレーンの Stop フックに答え、`moai lane-env` がレーンの cargo フォルダを表示し、`moai host-wake` がホストアダプタを通して一度だけ起こします。
+- `moai lane-run` は、レーンを止まらずに、またはカードひとつずつ走らせます。`moai lane-run set nonstop|single [--lane <name>]` はプロジェクトまたはレーンひとつの選択を保存し、`moai lane-run show [--lane <name>]` は保存された選択、有効な選択、その背後のホストの事実を報告し、`moai lane-run prompt --lane <name>` は有効な選択が `nonstop` のレーンのループ用テキストを表示します。`moai lane-run goal --card <name>` はカードひとつの `/goal` 条件を表示します。`/goal` はユーザーが自分で打ちます。ここにあるどれも、ループやゴールを開始しません。
+- `moai lane-loop-line` は、レーンがリーダーなしで動き続けるために貼る行を表示します。Claude Code の `/loop 5m <duty>` です。
+- `moai lane-screen` はレーンの画面を状態(`working`、`idle`、`permission_prompt`、`usage_limit` など)として読み、`moai lane-send` は画面が `working` か `idle` のときだけレーンの端末にテキストを送ります。
+- `moai lane-safe-to-reset` は、レーンのセッションをクリアしても安全かを確認します。レーンのワークツリーのコミットされていない作業、プッシュされていない作業、スタッシュされた作業を数え、画面を読みます。すべての確認がきれいに通ったときだけ `safe` と答えます。
+- `moai lane-limit-resume` は、GLM の利用上限で止まったレーンを、UTC のリセット時刻つきで報告します。
+- `moai lane-env` は、レーンのビルド環境をシェルの行として表示し、cargo がワークツリー自身の `target/` でビルドするようにします。
 
-## リーダーの補助コマンドとフローの健康
+## リーダーのヘルパーとフローの健全性
 
-`moai leader` が調整ウィンドウが読むものを読み、`moai leader-tick` が監督のひとティックを実行し、`moai leader-round` がリーダーのレーンごとの行動リストを組み立て、`moai leader-pulse` が周期的なラウンド指示を表示し、`moai leader-run` がプロジェクトの監督リースを取り、終え、読みます。フロー自身の健康は測られます。推測ではありません。`moai flow-measure` がカードフローの各ステージにかかった時間を報告し、`moai flow-wip-check` が開いているプルリクエストを WIP キャップ(同時に進めてよい数の上限)と比べます。
+`moai leader brief` は、リーダーが目覚めたときに読む短い状態を表示します。台帳だけを読み、メッセージを送ることも、セッションを始めることも、カードをランディングすることもありません。`moai leader-run` はプロジェクトの監督リースを取り、終え、読み取るので、監督の実行は一度にひとつだけです。フロー自身の健全性は、推測ではなく計測します。`moai flow-measure` は、カードのフローの各段階にどれだけかかったか(たとえば提出から判定まで、合格から done までの秒数)を報告します。
 
-## 次に読むところ
+[コマンドリファレンス](/ja/reference/commands/)にあるほかのコマンドのうち、`lane-next`、`lane-status`、`leader-tick` などは GitHub の issue やプルリクエストを読みます。GitHub は台帳ではないので、このページではそれらを説明しません。
 
-[カード](/ja/workflow/cards/) はディスパッチが引き渡すものです。[レビューとマージ](/ja/workflow/review-and-merge/) は、レーンが提出したあとにリーダーが回す監査のラウンドです。
+## 次へ
+
+[カード](/ja/workflow/cards/)はディスパッチが渡すもので、[レビューとマージ](/ja/workflow/review-and-merge/)はレーンの提出のあとにリーダーが回すレビューのラウンドです。

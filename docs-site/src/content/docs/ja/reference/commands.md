@@ -3,10 +3,12 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
+source_blob: "ed0e43f143328a8897bc637e64e1de7d29289267"
 ---
 
 このページはコマンドの全一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています(同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にプレースホルダー版として置かれているので、ページとヘルプがずれることはあり得ません)。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます — 起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
+
+プロジェクト、レーンとリーダー、内部のグループのコマンドには、GitHub を読んだり書いたりするものがあります(`claim-*`、`queue-*`、`gate-*`、`pr-*`、`audit-gate`、`forge-*`、`labels-*`、`card-import-*`、`card-summary-*`)。GitHub は作業台帳ではありません。作業台帳はローカルのカード台帳(`moai card`)で、GitHub が運ぶのはリリース、CI、リリースゲートです。これらのコマンドが扱うプルリクエストは、リリースのプルリクエストです。[GitHub](/ja/reference/github/) を参照してください。
 
 ## 開始
 
@@ -24,6 +26,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `project-apply` | Write a previewed project profile |
 | `project-update-plan` | Preview the whole project update in one view |
 | `project-update-decline` | Decline a choice step of the project update, or ask again |
+| `project-update-keep` | Keep the held step's project files, clearing the mark |
 | `project-update-leftovers-apply` | Archive leftovers of an earlier generation into a backup |
 | `project-update-leftovers-revert` | Put archived leftovers back |
 | `work-flow-plan` | Reads only. Print the integration-branch question evidence |
@@ -41,6 +44,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `docs-sync` | Report missing and stale translations |
 | `docs-stamp` | Record the English source a translation was made from |
 | `tdd` | Record the TDD cycle that locks the RED tests during GREEN |
+| `ledger-export` | Commit the ledger events to the repository's ledger ref |
 | `ledger-register-plan` | Preview registering the project's ledger |
 | `ledger-register-apply` | Create the previewed project ledger |
 | `card-import-plan` | Preview importing a host's open issues as cards |
@@ -150,6 +154,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `key-remove` | Remove a provider key from the vault |
 | `key-use` | Choose the named glm key of this project |
 | `key-which` | Say which glm key a launch from this folder uses |
+| `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |
@@ -171,6 +176,8 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `improve-plan` | Plan lessons for a project skill or agent file |
 | `improve-note` | Append one observed problem to the project's notes file |
 | `improve-eval` | Judge recorded runs against the evaluation cases |
+| `improve-apply` | Apply saved improve plans to their targets |
+| `improve-revert` | Revert one applied improve round by its receipt |
 
 ## レーンとリーダー
 
@@ -309,6 +316,8 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `archive-search` | Search the archived SPECs |
 | `worktree-gc-plan` | Preview removing or trimming merged worktrees |
 | `worktree-gc-apply` | Remove or trim the previewed worktrees |
+| `worktree-remove-plan` | Preview the worktrees that may be removed |
+| `worktree-remove-apply` | Remove the confirmed worktrees |
 | `branch-gc-plan` | Preview deleting the merged, unused local branches |
 | `branch-gc-apply` | Delete the previewed local branches |
 | `worktree-slot` | Fixed worktree slots, warmed from the seed |
@@ -325,10 +334,10 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | グループ | 説明しているページ |
 | --- | --- |
 | 開始 | [セッション](/ja/setup/sessions/) — 起動オプション、役割、セッション名 |
-| プロジェクト | [プロジェクトのセットアップ](/ja/workflow/project-setup/) (project、agents、generation、language)、[SPEC と TDD](/ja/workflow/spec-and-tdd/) (spec、tdd)、[カード](/ja/workflow/cards/) (card、ledger、card-import、card-summary)、[ドキュメント](/ja/workflow/docs/) (docs)、[Claude Code と git の設定](/ja/setup/host-settings/) (claude-settings、secret-deny、hooks、git-hooks、go-hooks、go-settings、agents-merge、claude-md)、[GitHub](/ja/reference/github/) (github、project-ci、labels)、[チェック](/ja/workflow/verify/) (check、project-check)、[コードのインデックスと検索](/ja/setup/code-map/) (index-build)、[問題の診断](/ja/help/diagnose/) (check-tree) |
-| 更新と移動 | [更新とリカバリー](/ja/setup/update/) (update、update-plan、update-apply、recovery、apply-recover)、[Go 世代からの移行](/ja/start/migrate-from-go/) (go-state、go-residue、home-state、home-retire、home-archive、layout、migrate、skills-legacy、host-wake)、[クリーンアップ](/ja/help/cleanup/) (cleanup、tidy、reports-move)、[ワークツリー](/ja/setup/worktrees/) (worktree-move)、[インストール](/ja/start/install/) (bin-names) |
+| プロジェクト | [プロジェクトのセットアップ](/ja/workflow/project-setup/) (project、agents、generation、language)、[SPEC と TDD](/ja/workflow/spec-and-tdd/) (spec、tdd)、[カード](/ja/workflow/cards/) (card、ledger、card-import、card-summary)、[ドキュメント](/ja/workflow/docs/) (docs)、[Claude Code と git の設定](/ja/setup/host-settings/) (claude-settings、secret-deny、hooks、git-hooks、go-hooks、go-settings、agents-merge)、[Go 世代からの移行](/ja/start/migrate-from-go/) (claude-md)、[GitHub](/ja/reference/github/) (github、project-ci、labels)、[チェック](/ja/workflow/verify/) (check、project-check)、[コードのインデックスと検索](/ja/setup/code-map/) (index-build)、[問題の診断](/ja/help/diagnose/) (check-tree) |
+| 更新と移動 | [更新とリカバリー](/ja/setup/update/) (update、update-plan、update-apply、recovery、apply-recover)、[Go 世代からの移行](/ja/start/migrate-from-go/) (go-state、go-residue、home-state、home-retire、home-archive、layout、migrate、skills-legacy)、[クリーンアップ](/ja/help/cleanup/) (cleanup、tidy、reports-move)、[ワークツリー](/ja/setup/worktrees/) (worktree-move) |
 | キー | [キーとモデル](/ja/setup/keys-and-models/) |
-| 診断 | [問題の診断](/ja/help/diagnose/) (doctor、claude-doctor、identity、baseline-inventory、optimize-plan、improve)、[ワークツリー](/ja/setup/worktrees/) (worktree-report)、[インストール](/ja/start/install/) (install-inspect) |
-| レーンとリーダー | [リーダーとレーンのセッション](/ja/workflow/team/) (leader、lane、dispatch、message、decision、goal、session、usage-limit、host-wake、flow)、[レビューとマージ](/ja/workflow/review-and-merge/) (audit-claim、audit-gate、audit-slot、audit-clone-plan、release-audit-summary、trailers、bundle、gate、build-number)、[GitHub](/ja/reference/github/) (claim、queue、close-check、card-times、wait、pr、effect、labels-check)、[ワークツリー](/ja/setup/worktrees/) (worktree-plan、worktree-apply)、[チェック](/ja/workflow/verify/) (heavy-slot、scope-check) |
-| 検査 | [チェック](/ja/workflow/verify/) (repo-scans、pr-self-audit-check、flake、parity-check、plan-admit、run-verify)、[レビューとマージ](/ja/workflow/review-and-merge/) (review-package、review-check、audit-delta、audit-reduce) |
-| 内部 | [コードのインデックスと検索](/ja/setup/code-map/) (index-query、atlas、search、context)、[ファイルとフォルダー](/ja/reference/files/) (package、project-skill、skill-manifest、manifest-merge-driver)、[SPEC と TDD](/ja/workflow/spec-and-tdd/) (archive、plan-admit)、[ワークツリー](/ja/setup/worktrees/) (worktree-gc、branch-gc、worktree-slot、worktree-new、worktree-install-plan)、[クリーンアップ](/ja/help/cleanup/) (hygiene)、[Claude Code と git の設定](/ja/setup/host-settings/) (statusline、hook-receipt、hook-dispatch)、[問題の診断](/ja/help/diagnose/) (snapshot-describe)、[レビューとマージ](/ja/workflow/review-and-merge/) (cost-report) |
+| 診断 | [問題の診断](/ja/help/diagnose/) (doctor、claude-doctor、identity、baseline-inventory、improve)、[クリーンアップ](/ja/help/cleanup/) (optimize-plan)、[ワークツリー](/ja/setup/worktrees/) (worktree-report)、[インストール](/ja/start/install/) (install-inspect) |
+| レーンとリーダー | [リーダーとレーンのセッション](/ja/workflow/team/) (leader、lane、goal、session、flow)、[セッション](/ja/setup/sessions/) (usage-limit)、[レビューとマージ](/ja/workflow/review-and-merge/) (audit-claim、audit-gate、release-audit-summary、trailers、bundle、gate)、[GitHub](/ja/reference/github/) (claim、queue、close-check、card-times、wait、pr、effect、labels-check)、[チェック](/ja/workflow/verify/) (heavy-slot)、[インストール](/ja/start/install/) (build-number) |
+| 検査 | [チェック](/ja/workflow/verify/) (repo-scans、flake、parity-check、run-verify)、[SPEC と TDD](/ja/workflow/spec-and-tdd/) (plan-admit)、[レビューとマージ](/ja/workflow/review-and-merge/) (review-package、review-check) |
+| 内部 | [コードのインデックスと検索](/ja/setup/code-map/) (index-query、atlas、search、context)、[ファイルとフォルダー](/ja/reference/files/) (package、project-skill、skill-manifest、manifest-merge-driver)、[SPEC と TDD](/ja/workflow/spec-and-tdd/) (plan-admit)、[ワークツリー](/ja/setup/worktrees/) (worktree-gc、branch-gc、worktree-slot、worktree-new、worktree-install-plan)、[クリーンアップ](/ja/help/cleanup/) (hygiene)、[Claude Code と git の設定](/ja/setup/host-settings/) (statusline、hook-receipt、hook-dispatch)、[問題の診断](/ja/help/diagnose/) (snapshot-describe)、[チェック](/ja/workflow/verify/) (cost-report) |

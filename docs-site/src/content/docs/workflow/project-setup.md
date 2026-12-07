@@ -19,14 +19,14 @@ flowchart TD
     upd --> run["/moai update<br/>applies the update from the<br/>installed package"]
 ```
 
-`/moai project` walks the first half of the picture. `moai project-detect <project>` reads the project's facts and writes nothing. `moai project-plan <project>` previews the profile it proposes. You answer the interview questions between plan and apply, and `moai project-apply` writes the profile only when it is given the digest of the plan you saw.
+Start a session in the project folder with `moai cc` (or `moai glm`) and type `/moai project`; it walks the first half of the picture. `moai project-detect <project>` reads the project's facts and writes nothing. `moai project-plan <project>` previews the profile it proposes. You answer the interview questions between plan and apply, and `moai project-apply` writes the profile only when it is given the digest of the plan you saw.
 
 ## What the profile records
 
 The profile is one YAML file and it records what detection and the interview confirmed:
 
 - `tools` — the languages and tool facts the interview confirmed.
-- `work_flow` — the work flow the project runs, including its **integration branch** (the one branch every finished change joins; a NeXT-Flow project names it `NeXT`).
+- `work_flow` — the work flow the project runs, including its **integration branch** (the one local branch every finished change joins; the default name is `NeXT`, and each project sets its own in this file).
 - `shared_files` — files more than one card may need to write. A card never puts them in its scope; it writes them only through a **line lease** (a short lease on specific lines of the file, `moai card line-lease`; see [Cards](/workflow/cards/)).
 - `forbidden_paths` — path patterns the session's own tools may not touch (next section).
 
@@ -57,7 +57,7 @@ Two related facts about the hook's settings:
 
 MoAI moves, and the project's applied files move with it only when the update is applied. `moai project-update-plan` previews the whole update in one view — every file, every choice, one plan. Where the preview offers a choice you would rather not answer now, `moai project-update-decline` declines that choice step (and can ask again later). Two commands handle what earlier generations left behind: `moai project-update-leftovers-apply` archives leftovers of an earlier generation into a backup, and `moai project-update-leftovers-revert` puts them back.
 
-The update also tidies the generation manifest — the record of which files MoAI's apply steps own. When a managed entry names a file that no longer exists and that no plan touches any more (an abandoned `AGENTS.md`, say), the preview carries a warning naming the file, and the apply drops that entry from the manifest. The file itself is not created and not deleted. Entries whose files still exist, entries the plan still writes (`CLAUDE.md`, `REVIEW.md`, `.gitignore`), and entries that record a file the plan remembers deleting, all stay.
+The update also tidies the generation manifest — the record of which files MoAI's apply steps own. When a managed entry names a file that no longer exists and that no plan touches any more, the preview carries a warning naming the file, and the apply drops that entry from the manifest. The file itself is not created and not deleted. Entries whose files still exist, entries the plan still writes (`CLAUDE.md`, `REVIEW.md`, `.gitignore`), and entries that record a file the plan remembers deleting, all stay.
 
 ### When the project is behind
 
@@ -72,4 +72,4 @@ MoAI records, in the project's generation manifest, the build that last applied 
 
 ## Where to go next
 
-The generated workflow's daily use lives on the other workflow pages: [Cards](/workflow/cards/) for the work ledger the profile points at, [Checks](/workflow/verify/) for verifying changes, and [Documentation](/workflow/docs/) for what every SPEC owes the project's docs.
+The generated workflow's daily use lives on the other workflow pages: [Cards](/workflow/cards/) for the local card ledger (the work ledger; GitHub is not the ledger), [Checks](/workflow/verify/) for verifying changes, and [Documentation](/workflow/docs/) for what every SPEC owes the project's docs.

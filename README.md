@@ -2,55 +2,55 @@
 
 **English** · [한국어](README.ko.md) · [日本語](README.ja.md) · [中文](README.zh.md)
 
-MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger.
+MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger. Version 4 is a rewrite in Rust.
 
-> **Status: release candidate, not yet released.** This branch (`v4`) holds the Rust generation, version `2026.11.0-rc.1` (command `moai`). No release assets are published for it yet. The stable release today is the Go 3.x generation on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch ([releases](https://github.com/modu-ai/moai-adk/releases)).
+> **Status: in development, no v4 release yet.** This repository holds the Rust generation (v4, command `moai`). Its version form is `4.<yearweek>.<n>`, and no release of it has been published. The latest published release is still the Go 3.x generation on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch (`v3.1.2`, [releases](https://github.com/modu-ai/moai-adk/releases)).
 
 ## Who it is for
 
-Developers and teams who build software with Claude Code or Codex and want every change to carry recorded verification and an independent review before it merges.
+Developers and teams who build software with Claude Code, or with z.ai GLM through the same launcher, and want every change to carry recorded verification and an independent review before it lands.
 
 ## How it works
 
 ```mermaid
 flowchart TD
     I["SPEC and card<br/>design and scope"] --> C["Take the card"]
-    C --> W["Isolated worktree"]
+    C --> W["Own worktree"]
     W --> R["Implement"]
     R --> V["Verify: run the checks,<br/>record exit codes"]
-    V --> P["Pull request<br/>Moai-Spec trailer"]
-    P --> A["Independent audit<br/>by another session"]
-    A --> S["moai/audit status<br/>on the exact head"]
-    S --> M["Merge"]
+    V --> A["Independent review<br/>by another session"]
+    A --> L["Land once on the<br/>local integration branch"]
+    L --> P["Release only: one release branch,<br/>one pull request to v4"]
 ```
 
 - **One card, one session.** The SPEC is the design; the card and its notes are the state.
 - **No unobserved claims.** A check counts as passed only when its command ran and its output was read. Checks that did not run are reported as `not_run`, never as passed.
-- **Independent audit.** A session other than the author reviews the exact head commit. The branch ruleset requires the `moai/audit` commit status before a pull request can merge.
+- **Independent review.** A session other than the author reviews the exact head commit and records a verdict. A change lands on the local integration branch only with its check results and a passing verdict, and it lands once.
+- **GitHub only for a release.** Pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `v4`.
 
-The workflow text the hosts load is in [skills/moai/](skills/moai/SKILL.md).
+The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
 
 ## Status and compatibility
 
-| Item | RC1 (`v4` branch) | Go 3.x (`main` branch) |
+| Item | v4 (Rust) | Go 3.x (`main` branch) |
 | --- | --- | --- |
 | Language | Rust | Go |
 | Command | `moai` | `moai` |
-| Version | `2026.11.0-rc.1` (prerelease, unreleased) | latest release `v3.1.2` |
-| State folders | `.moai/` (new project; a project that began on the earlier RC keeps its `.moai-cli/`), `~/.moai/` (user; a write there is refused while it holds Go-generation files, was left by a stopped move or cannot be used) | `.moai/`, `~/.moai/` |
-| Host entry | `/moai <request>` in Claude Code, `$moai <request>` in Codex | `/moai` commands in Claude Code |
+| Version | `4.<yearweek>.<n>` (no release yet) | latest release `v3.1.2` |
+| State folders | `.moai/` (new project; a project that began on an earlier build keeps its `.moai-cli/`), `~/.moai/` (user; a write there is refused while it holds Go-generation files, was left by a stopped move or cannot be used) | `.moai/`, `~/.moai/` |
+| Host entry | `/moai <request>` in Claude Code; `moai glm` starts the same session on z.ai GLM | `/moai` commands in Claude Code |
 
-The two generations do not update each other. Both can use a folder named `.moai`, so RC1 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart (the release candidate ends its line with `(rust)`; on this generation the first line names the HeadVer build, for example `moai 4.2649.0-dev (rust)`). Builds from before the rename also installed a file named `moai-cli`; the release candidate installs only `moai`, and an install or update will leave an existing `moai-cli` as it is.
+The two generations do not update each other. Both can use a folder named `.moai`, so v4 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart: the first line of v4 ends with `(rust)` and carries the HeadVer build, for example `moai 4.2649.97-dev (rust)` for a development build.
 
-**Supported platforms** (decided 2026-11-17, `SPEC-20261117-supported-platforms`): macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported: CI does not run them and the install scripts stop with an "Unsupported platform" message. CI tests Linux x86_64 and macOS arm64 and builds Windows x86_64; release archives are still published for macOS arm64 only.
+**Supported platforms:** macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported, and the install scripts stop with an "Unsupported platform" message. CI runs only for a release, and then it tests and builds all three.
 
-**RC1 target scope** is macOS on Apple silicon (`aarch64-apple-darwin`) with Claude Code or Codex. This is a target, not a support guarantee: end-to-end tests of the hosts loading the skill have not run yet. The measured state of every combination is in the project's internal documentation.
+The target is Claude Code on these platforms. This is a target, not a support guarantee: end-to-end tests of a host loading the skill have not run yet (`not_run`).
 
 The project's documentation is the Astro site in `docs-site/` in this repository; build it with `npm --prefix docs-site run build`.
 
 ## Install
 
-### From a release (no Rust release yet)
+### From a release (no v4 release yet)
 
 The tree holds two installer scripts: `install/install.sh` (macOS and Linux) and `install/install.ps1` (Windows). Their addresses are `https://adk.mo.ai.kr/install.sh` and `https://adk.mo.ai.kr/install.ps1`, and the one-line commands are:
 
@@ -62,9 +62,15 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-No Rust release exists yet (`gh release list` showed only Go 3.x releases on 2026-11-26), so until one is made these addresses serve the Go edition's scripts. To run RC1 now, build it from source — the steps are in [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source). What the scripts do and which options they take is in [install/README.md](install/README.md). Release files will be verifiable with GitHub artifact attestations.
+No v4 release exists yet (`gh release list` showed only Go 3.x releases on 2026-12-07), so until the first one is published these addresses serve the Go edition's scripts. What the scripts do and which options they take is in [install/README.md](install/README.md).
 
-> 💡 **To cut costs — z.ai GLM recommended**: signing up via [this link](https://z.ai/subscribe?ic=1NDV03BGWU) grants bonus tokens. The link is also a way to sponsor moai-adk open-source development. Free models (GLM-4.7-Flash, GLM-4.5-Flash) exist too — see the [z.ai pricing](https://docs.z.ai/guides/overview/pricing).
+### From source
+
+To run v4 now, build it from source. The steps are in [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source).
+
+### Lower the cost with z.ai GLM
+
+> 💡 **z.ai GLM recommended**: signing up via [this referral link](https://z.ai/subscribe?ic=1NDV03BGWU) grants bonus tokens. The referral link and the referral credit it earns are used for moai-adk open-source development. Free models (GLM-4.7-Flash, GLM-4.5-Flash) exist too; see the [z.ai pricing](https://docs.z.ai/guides/overview/pricing).
 
 ## First run
 
@@ -74,43 +80,42 @@ The installer ends by printing the next steps, in this order:
 2. In a project folder, start a session with `moai cc` (or `moai glm`).
 3. In the session, run `/moai project` to set the project up.
 
-The draft user flow also words the first request in natural language, in the host session at your project root:
+After that you can word the first request in natural language, in the Claude Code session at your project root: `/moai read this project and set it up`.
 
-- Claude Code: `/moai read this project and set it up`
-- Codex: `$moai read this project and set it up`
+These first-run steps and requests have **not been tested end to end yet** (`not_run`, no v4 release exists to test against).
 
-Adding the `moai` skill to a project and these first-run steps and requests have **not been tested end to end yet** (`not_run`, pending the RC1 release). The draft user flow is in the project's internal documentation.
-
-`moai --help` lists the internal commands the workflow calls. They are building blocks for the skill, not a daily interface.
+`moai --help` lists the commands you use directly. To list every command, including the building blocks the skill calls, give the `help` command the `--all` option.
 
 ## Facts
 
 - Name: MoAI ADK (Agentic Development Kit)
 - Repository: https://github.com/modu-ai/moai-adk
 - License: Apache-2.0 ([LICENSE](LICENSE))
-- RC1 implementation language: Rust; binary name `moai`
-- RC1 version: `2026.11.0-rc.1` (prerelease, not yet released)
-- RC1 target hosts: Claude Code and Codex on macOS arm64 (host end-to-end tests `not_run`)
-- Work ledger: local cards (`moai card`); merge gate: the `moai/audit` commit status
+- Implementation language: Rust; binary name `moai`
+- Version form: `4.<yearweek>.<n>` (HeadVer; no v4 release yet)
+- Host: Claude Code, and z.ai GLM through the same launcher
+- Platforms: macOS arm64, Linux x86_64, Windows x86_64
+- Work ledger: local cards (`moai card`)
+- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`; merge gate: the `moai/audit` commit status, posted by `audit-gate` from an independent review of the pull request head
 - Previous generation: Go `moai` 3.x on the `main` branch
-- Website: https://adk.mo.ai.kr (currently documents the Go 3.x generation)
+- Website: https://adk.mo.ai.kr (serves the Go 3.x generation until the first v4 release)
 
 ## FAQ
 
-**How is RC1 different from Go 3.x?**
-RC1 is a rewrite in Rust with one common `moai` skill shared by Claude Code. A new project starts with a `.moai/` folder, and a project that began on the earlier RC keeps its `.moai-cli/` folder. The user state is in `~/.moai/`. While that folder holds Go 3.x files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup. See the project's internal documentation.
+**How is v4 different from Go 3.x?**
+v4 is a rewrite in Rust with one common `moai` skill for Claude Code. The work ledger is local cards, not GitHub Issues, and GitHub is used only for a release. The state is in `.moai/` and `~/.moai/`. While `~/.moai/` holds Go 3.x files, was left by a stopped move or cannot be used, a plain v4 command that would write there refuses and writes nothing, so it does not touch a Go 3.x setup.
 
 **Can I use it today?**
-You can build it from source and read the code and documents. It is not released, and the host end-to-end tests have not run. For daily use, the stable choice is still Go 3.x on `main`.
+You can build it from source and read the code and documents. No v4 release exists yet, and the host end-to-end tests have not run. For daily use, the stable choice is still Go 3.x on `main`.
 
-**Do I need both Claude Code and Codex?**
-No. Either host is a target on its own. The same workflow text serves both; host differences are listed in the project's internal documentation.
+**Which host do I need?**
+Claude Code, which you install yourself. z.ai GLM runs through the same launcher with `moai glm`.
 
 **Does it change files in my home directory?**
-RC1 keeps its user state in `~/.moai/`. While that folder holds the Go generation's files, was left by a stopped move or cannot be used, a plain RC1 command that would write there refuses and writes nothing. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps.
+v4 keeps its user state in `~/.moai/`. While that folder holds the Go generation's files, was left by a stopped move or cannot be used, a plain v4 command that would write there refuses and writes nothing. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps.
 
 **How do I contribute?**
-Read [CONTRIBUTING.md](CONTRIBUTING.md). You do not need to follow the internal claim and audit procedure; maintainers handle it for external pull requests.
+Read [CONTRIBUTING.md](CONTRIBUTING.md). You do not need to follow the maintainers' internal card and review procedure; maintainers handle it for external pull requests.
 
 ## Contributing, support and security
 

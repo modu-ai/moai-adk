@@ -8,10 +8,6 @@ install/README.md	A `moai-cli` that an earlier install	reports a file an earlier
 install/README.md	a `moai-cli` link that an earlier install	reports a link an earlier install left in the link folder, as something that is left alone
 install/README.md	a fake `moai-cli` that	describes the test fixture that stands in for the archive file under its release name
 install/README.md	the real `moai-cli` when one is built	describes the Python install test, which still builds the file under its earlier name; C-199 decides that test
-README.md	also installed a file named `moai-cli`	says an earlier build installed that file, as history for readers of old installs
-README.md	leave an existing `moai-cli` as it is	tells readers that an install never removes a file an earlier install left
-README.ko.md	`moai-cli`라는 파일도 설치했습니다	says an earlier build installed that file, as history for readers of old installs
-README.ko.md	이미 있는 `moai-cli`는 그대로 둡니다	tells readers that an install never removes a file an earlier install left
 skills/moai/SKILL.md	prints `moai-cli <version> (rust)`	names the version line a build from before the rename prints, so the signature check still reads it
 skills/moai/references/internal/build-slots.md	~/.cache}/moai-cli/heavy-slots/	the cache folder of builds from before the rename, which the slot code still reads
 skills/moai/workflows/project.md	`.moai/moai-cli.json`	the earlier marker file name that the state check still reads

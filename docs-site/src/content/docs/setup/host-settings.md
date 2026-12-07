@@ -1,6 +1,6 @@
 ---
 title: Claude Code and git settings
-description: The managed pieces MoAI writes into Claude Code settings, git hooks and HOME — each previewed as a plan, applied from the plan, and reversible.
+description: The managed pieces MoAI writes into Claude Code settings, git hooks and HOME. Each is previewed as a plan, applied from the plan, and reversible.
 sidebar:
   order: 3
 ---
@@ -29,7 +29,7 @@ The pieces divide by where they write: project pieces go into the project's `.cl
 
 `moai hooks-plan --host claude <project>` previews the MoAI hook set for Claude Code, and `moai hooks-apply` writes it with the preview's digest. The set wires the host's hook events to MoAI's runner: the **PreToolUse** guard that checks tool calls before they run (the forbidden-paths check is part of it — see [Project setup](/workflow/project-setup/)), the session-start check, and the observe and validation events. Two internal commands do the work the installed settings call: `moai hook-receipt` records one receipt line from the host's hook input, and `moai hook-dispatch` runs one MoAI hook duty and prints the host's native answer — you rarely run either by hand. `moai hooks-revert --receipt <id>` undoes the hook layer one confirmed update applied, from its receipt.
 
-One update rule to know: `moai update` rewrites an installed hook set but never installs hooks where none are. A project that installed the set earlier reruns `hooks-plan` and `hooks-apply` (or `moai update`) to pick up newer coverage — without that rewrite the hook does not watch `Read`, `Grep` and `Glob` calls.
+One update rule to know: `moai update` rewrites an installed hook set but never installs hooks where none are. A project that installed the set earlier reruns `hooks-plan` and `hooks-apply` (or `moai update`) to pick up a newer hook set.
 
 ### Git hooks
 
@@ -59,7 +59,7 @@ Two pairs clean a project that still carries Go-generation pieces: `moai go-hook
 
 ## The status line
 
-`moai statusline` renders the Claude Code status line from the session JSON on standard input — the one MoAI command that prints raw text instead of the JSON envelope, because Claude Code shows its stdout as it is; it always exits 0. Its second line shows the MoAI item, and when the project's applied generation is older than the installed build, that item reads `🗿 <build> (🙏 update)`. Applying `moai update` re-records the build and the mark goes away; the mark drops together with the MoAI version when the line runs out of width, and both disappear when the `moai_version` option of `statusline.yaml` is off. A project this generation never applied, and a Go-generation project, keep their earlier display.
+`moai statusline` renders the Claude Code status line from the session JSON on standard input — the one MoAI command that prints raw text instead of the JSON envelope, because Claude Code shows its stdout as it is; it always exits 0. The status line has a MoAI version item; the `moai_version` option turns it off. Every item is explained on [Status line](/reference/statusline/).
 
 ## When a hook refusal asks for a setting
 

@@ -2,55 +2,55 @@
 
 [English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · **中文**
 
-MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Code 中运行同一套工作流（读取 → 计划 → 执行 → 验证 → 审计 → 同步）。
+MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Code 中运行同一套工作流（读取 → 计划 → 执行 → 验证 → 评审 → 同步），并以本地卡片（`moai card`）作为工作账本。第 4 版是用 Rust 重写的世代。
 
-> **状态：候选版本，尚未发布。** 本分支（`v4`）包含的是 Rust 世代的 `2026.11.0-rc.1` 版本（命令为 `moai`），目前还没有发布任何发行资产。现在的稳定版是 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x 世代（[发行列表](https://github.com/modu-ai/moai-adk/releases)）。
+> **状态：开发中，目前还没有 v4 发行版。** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。版本号形式为 `4.<yearweek>.<n>`，这一世代尚未发布任何发行版。目前已发布的最新发行版仍是 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x 世代（`v3.1.2`，[发行列表](https://github.com/modu-ai/moai-adk/releases)）。
 
 ## 适用人群
 
-适合使用 Claude Code 开发软件，并希望每项改动在合并前都带有验证记录和独立评审的开发者与团队。
+适合使用 Claude Code（或通过同一个启动器使用 z.ai GLM）开发软件，并希望每项改动在落地前都带有验证记录和独立评审的开发者与团队。
 
 ## 工作原理
 
 ```mermaid
 flowchart TD
-    I["SPEC and card<br/>design and scope"] --> C["Take the card"]
-    C --> W["Isolated worktree"]
-    W --> R["Implement"]
-    R --> V["Verify: run the checks,<br/>record exit codes"]
-    V --> P["Pull request<br/>Moai-Spec trailer"]
-    P --> A["Independent audit<br/>by another session"]
-    A --> S["moai/audit status<br/>on the exact head"]
-    S --> M["Merge"]
+    I["SPEC 与卡片<br/>设计与范围"] --> C["领取卡片"]
+    C --> W["自己的工作树"]
+    W --> R["实现"]
+    R --> V["验证：运行检查，<br/>记录退出码"]
+    V --> A["由另一个会话<br/>独立评审"]
+    A --> L["只在本地集成分支上<br/>落地一次"]
+    L --> P["仅发布时：一个发布分支，<br/>一个指向 v4 的拉取请求"]
 ```
 
 - **一张卡片，一个会话。** SPEC 是设计，卡片及其备注记录状态。
 - **没有亲眼看到，就不下结论。** 只有命令实际运行过、输出也读过，检查才算通过。没有运行的检查一律报告为 `not_run`，绝不算作通过。
-- **独立审计。** 由作者以外的会话评审确切的 head 提交。分支 ruleset 要求拉取请求在合并前带有 `moai/audit` 提交状态。
+- **独立评审。** 由作者以外的会话评审确切的 head 提交并记录结论。一项改动只有带着检查结果和通过的结论，才会落地到本地集成分支，而且只落地一次。
+- **GitHub 只用于发布。** 拉取请求和 CI 只在发布时出现：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的 CI 运行，以及一个指向 `v4` 的发布拉取请求。
 
 宿主加载的工作流正文位于 [skills/moai/](skills/moai/SKILL.md)。
 
 ## 状态与兼容性
 
-| 项目 | RC1（`v4` 分支） | Go 3.x（`main` 分支） |
+| 项目 | v4（Rust） | Go 3.x（`main` 分支） |
 | --- | --- | --- |
 | 语言 | Rust | Go |
 | 命令 | `moai` | `moai` |
-| 版本 | `2026.11.0-rc.1`（预发布，尚未发布） | 最新发行版 `v3.1.2` |
-| 状态目录 | `.moai/`（新项目；用早期 RC 初始化的项目继续使用 `.moai-cli/`），`~/.moai/`（用户级；当其中带有 Go 世代的文件、迁移中途停止或无法使用时，拒绝写入） | `.moai/`、`~/.moai/` |
-| 宿主入口 | 在 Claude Code 中使用 `/moai <request>` | Claude Code 中的 `/moai` 命令 |
+| 版本 | `4.<yearweek>.<n>`（尚无发行版） | 最新发行版 `v3.1.2` |
+| 状态目录 | `.moai/`（新项目；用早期构建初始化的项目继续使用 `.moai-cli/`），`~/.moai/`（用户级；当其中带有 Go 世代的文件、迁移中途停止或无法使用时，拒绝写入） | `.moai/`、`~/.moai/` |
+| 宿主入口 | 在 Claude Code 中使用 `/moai <request>`；`moai glm` 在 z.ai GLM 上启动同样的会话 | Claude Code 中的 `/moai` 命令 |
 
-两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 RC1 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两者的命令都叫 `moai`，用 `moai --version` 区分（候选版本的输出行以 `(rust)` 结尾）。
+两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 v4 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两者的命令都叫 `moai`，用 `moai --version` 区分：v4 的第一行以 `(rust)` 结尾，并带有 HeadVer 构建版本，例如开发构建会显示 `moai 4.2649.97-dev (rust)`。
 
-**支持的平台**：Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64：CI 不运行这些平台，安装脚本会输出 "Unsupported platform" 并停止。CI 在 Linux x86_64 和 macOS arm64 上运行测试，并构建 Windows x86_64；发行压缩包目前仍然只发布 macOS arm64 版本。
+**支持的平台：** Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64，安装脚本会输出 "Unsupported platform" 并停止。CI 只在发布时运行，届时会在这三个平台上测试并构建。
 
-**RC1 的目标范围**是 Apple silicon 上的 macOS（`aarch64-apple-darwin`）配合 Claude Code。这只是目标，不是支持承诺：宿主加载 skill 的端到端测试还没有运行过。各组合的实测状态见 [docs/support-matrix.md](docs/support-matrix.md) 和 [docs/host-support-matrix.md](docs/host-support-matrix.md)。
+目标是在这些平台上使用 Claude Code。这只是目标，不是支持承诺：宿主加载 skill 的端到端测试还没有运行过（`not_run`）。
+
+本项目的文档是本仓库 `docs-site/` 中的 Astro 站点，用 `npm --prefix docs-site run build` 构建。
 
 ## 安装
 
-本节介绍通过发行版安装（目前还没有 Rust 发行版）。
-
-### 通过发行版安装（目前还没有 Rust 发行版）
+### 通过发行版安装（目前还没有 v4 发行版）
 
 仓库里有两个安装脚本：`install/install.sh`（macOS 和 Linux）和 `install/install.ps1`（Windows）。它们的地址是 `https://adk.mo.ai.kr/install.sh` 和 `https://adk.mo.ai.kr/install.ps1`，一行安装命令如下：
 
@@ -62,7 +62,15 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-目前还没有 Rust 发行版（2026-11-26 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在 Rust 版发布之前，这些地址提供的是 Go 版脚本。现在想运行 RC1，需要从源码构建 — 步骤见 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source)。脚本的行为和可用选项见 [install/README.md](install/README.md)。发行文件将支持用 GitHub artifact attestations 校验。
+目前还没有 v4 发行版（2026-12-07 执行 `gh release list` 时只看到 Go 3.x 的发行版），所以在第一个发行版发布之前，这些地址提供的是 Go 版脚本。脚本的行为和可用选项见 [install/README.md](install/README.md)。
+
+### 通过源码安装
+
+现在想运行 v4，需要从源码构建。步骤见 [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)。
+
+### 用 z.ai GLM 降低成本
+
+> 💡 **推荐 z.ai GLM**：通过[这个推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)注册 z.ai 可获得赠送的额度（token）。这个推荐链接以及由它获得的推荐奖励额度，都用于 moai-adk 的开源开发。也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash），请参阅 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
 
 ## 首次运行
 
@@ -72,39 +80,42 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 2. 在项目目录中执行 `moai cc`（或 `moai glm`）启动会话。
 3. 在会话中运行 `/moai project` 完成项目设置。
 
-用户流程草案还给出了另一种写法：在项目根目录打开的宿主会话里，用自然语言发出第一个请求。
+之后，你可以在项目根目录打开的 Claude Code 会话里，用自然语言发出第一个请求：`/moai read this project and set it up`。
 
-- Claude Code: `/moai read this project and set it up`
+这些首次运行步骤和请求**都还没有做过端到端测试**（`not_run`，目前没有可供测试的 v4 发行版）。
 
-向项目添加 `moai` skill，以及上述首次运行步骤和请求，**都还没有做过端到端测试**（`not_run`，等待 RC1 发布）。用户流程草案见 [docs/user-entry-draft.md](docs/user-entry-draft.md)。
-
-`moai --help` 会列出工作流调用的内部命令。它们是供 skill 使用的基础组件，不是日常直接操作的界面。
+`moai --help` 列出可以直接使用的命令。要列出全部命令（包括供 skill 调用的基础组件），请给 `help` 命令加上 `--all` 选项。
 
 ## 基本信息
 
 - 名称：MoAI ADK（Agentic Development Kit）
 - 仓库：https://github.com/modu-ai/moai-adk
 - 许可证：Apache-2.0（[LICENSE](LICENSE)）
-- RC1 实现语言：Rust；可执行文件名为 `moai`
-- RC1 版本：`2026.11.0-rc.1`（预发布，尚未发布）
-- RC1 目标宿主：macOS arm64 上的 Claude Code（宿主端到端测试为 `not_run`）
-- 工作账本：本地卡片（`moai card`）；合并门禁：`moai/audit` 提交状态
+- 实现语言：Rust；可执行文件名为 `moai`
+- 版本号形式：`4.<yearweek>.<n>`（HeadVer，尚无 v4 发行版）
+- 宿主：Claude Code，以及通过同一个启动器使用的 z.ai GLM
+- 平台：macOS arm64、Linux x86_64、Windows x86_64
+- 工作账本：本地卡片（`moai card`）
+- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `v4` 的拉取请求；合并关卡是 `moai/audit` 提交状态，由 `audit-gate` 读取对拉取请求 head 的独立评审后发布
 - 上一世代：`main` 分支上的 Go 版 `moai` 3.x
-- 网站：https://adk.mo.ai.kr （目前提供的是 Go 3.x 世代的文档）
+- 网站：https://adk.mo.ai.kr （在第一个 v4 发行版之前提供的是 Go 3.x 世代的文档）
 
 ## 常见问题
 
-**RC1 和 Go 3.x 有什么区别？**
-RC1 是用 Rust 重写的版本，带有一个通用的 `moai` skill。新项目从 `.moai/` 目录开始，用早期 RC 初始化的项目保留原来的 `.moai-cli/` 目录。用户状态保存在 `~/.moai/`。当该目录带有 Go 3.x 的文件、迁移中途停止或无法使用时，需要写入该目录的普通 RC1 命令会拒绝执行且不写入任何内容，因此不会影响 Go 3.x 的环境。详见 [docs/rust-product-path.md](docs/rust-product-path.md)。
+**v4 和 Go 3.x 有什么区别？**
+v4 是用 Rust 重写的世代，带有一个面向 Claude Code 的通用 `moai` skill。工作账本是本地卡片，而不是 GitHub Issues，GitHub 只用于发布。状态保存在 `.moai/` 和 `~/.moai/`。当 `~/.moai/` 带有 Go 3.x 的文件、迁移中途停止或无法使用时，需要写入该目录的普通 v4 命令会拒绝执行且不写入任何内容，因此不会影响 Go 3.x 的环境。
 
 **现在能用吗？**
-可以从源码构建，并阅读代码和文档。但它尚未发布，宿主端到端测试也还没有运行。日常使用的话，稳定的选择仍然是 `main` 分支上的 Go 3.x。
+可以从源码构建，并阅读代码和文档。但目前还没有 v4 发行版，宿主端到端测试也还没有运行。日常使用的话，稳定的选择仍然是 `main` 分支上的 Go 3.x。
+
+**需要哪个宿主？**
+需要你自行安装的 Claude Code。z.ai GLM 通过同一个启动器，用 `moai glm` 运行。
 
 **它会修改我主目录里的文件吗？**
-RC1 把用户状态保存在 `~/.moai/`。当该目录带有 Go 世代的文件、迁移中途停止或无法使用时，需要写入该目录的普通 RC1 命令会拒绝执行且不写入任何内容。生成或应用托管文件的命令（例如项目设置、宿主设置、hook 和 skill 复制）都分为 plan → apply 两步：plan 步骤不写入任何内容，apply 步骤没有 plan 的 digest 就拒绝执行。把 skill 安装到宿主的 skill 目录，也属于这类需要显式执行的 apply 步骤。
+v4 把用户状态保存在 `~/.moai/`。当该目录带有 Go 世代的文件、迁移中途停止或无法使用时，需要写入该目录的普通 v4 命令会拒绝执行且不写入任何内容。生成或应用托管文件的命令（例如项目设置、宿主设置、hook 和 skill 复制）都分为 plan → apply 两步：plan 步骤不写入任何内容，apply 步骤没有 plan 的 digest 就拒绝执行。把 skill 安装到宿主的 skill 目录，也属于这类需要显式执行的 apply 步骤。
 
 **如何参与贡献？**
-请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。你不需要遵循内部的 claim 和审计流程；外部拉取请求的这部分由维护者处理。
+请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。你不需要遵循维护者内部的卡片和评审流程；外部拉取请求的这部分由维护者处理。
 
 ## 贡献、支持与安全
 
@@ -119,7 +130,7 @@ RC1 把用户状态保存在 `~/.moai/`。当该目录带有 Go 世代的文件�
 - MoAI ADK 不是 Anthropic 的产品：Anthropic 没有开发或认可它，也没有与之建立合作关系。
 - 它不使用 Claude Code 或 Anthropic 的名称或标志作为自己的名称或标志。
 - 它不修改 Claude Code 的可执行文件，而是按 Anthropic 发布的原样启动 Claude Code。
-- 它不索要、不保存、也不转发你的 Claude 账户凭据或会话令牌；登录仍由 Claude Code 负责。你选择使用的提供方密钥（例如 GLM 密钥）保存在 moai 自带的密钥库中（`moai key-set glm`）。
+- 它不索要、不保存、也不转发你的 Claude 账户凭据或会话令牌；登录仍由 Claude Code 负责。你选择使用的提供方密钥（例如 GLM 密钥）保存在 moai 自带的密钥库中（`moai key-set glm`）。`key-use` 把项目绑定到一个命名的密钥，`key-which` 显示某次启动使用哪个密钥，`key-list` 列出已保存的密钥及其绑定的项目。
 
 ## 许可证
 
