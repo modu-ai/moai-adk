@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261207-v3-stop-and-update-aside
 title: "v3가 돌고 있으면 확인받고 종료한 뒤 옮기고, moai update도 같은 일을 해요"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-07
+approval:
+  by: user
+  at: 2026-12-08
+  basis: "리더 USER-DECISION 노트(결정 로그 68·69, 2026-12-08 00:41 KST): 사용자가 리더 채팅에서 설치 때 자동 마이그레이션(68)과 'v3 종료를 먼저 (Recommended)'(69)를 골랐어요. 리더가 head 9e9fce6f42 에서 moai spec show 로 직접 읽은 approval_digest 를 노트가 이름으로 적었고 결정 로그 69번 행과 아래 digest 와 같아요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요."
+  digest: "sha256:739215fa1035bad7c302fdb0684aa8167bd5adde82ed75168525319bd1e21662"
 ---
 
 # v3가 돌고 있으면 확인받고 종료한 뒤 옮기고, moai update도 같은 일을 해요
