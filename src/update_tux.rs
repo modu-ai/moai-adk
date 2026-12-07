@@ -174,6 +174,7 @@ enum W {
     BackupBlocked,
     HostBackup,
     ToAdopt,
+    ToRemove,
     Adopted,
     Held,
     ModelSaved,
@@ -725,6 +726,13 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "Backup folder made before the update wrote:"
             }
         }
+        ToRemove => {
+            if ko {
+                "제거"
+            } else {
+                "to remove"
+            }
+        }
         ToAdopt => {
             if ko {
                 "기록 예정"
@@ -1001,10 +1009,21 @@ fn tally(files: &[Value]) -> (usize, usize, usize, usize, usize) {
             "create" | "append" | "merge" | "set" => t.1 += 1,
             "update" | "replace" | "replace_copy" | "retire" => t.2 += 1,
             "conflict" => t.3 += 1,
+            // Counted on its own by the skill rows (`removed_count`), never as "other".
+            "remove" => {}
             _ => t.4 += 1,
         }
     }
     t
+}
+
+/// How many files of a plan's list a confirmed update moves into the backup folder because the
+/// new package dropped them (SPEC-20261207-update-output D-4).
+fn removed_count(files: &[Value]) -> usize {
+    files
+        .iter()
+        .filter(|f| f["action"].as_str() == Some("remove"))
+        .count()
 }
 
 fn tally_text(lang: Lang, t: (usize, usize, usize, usize, usize)) -> (Mark, String) {
@@ -1125,7 +1144,21 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             rows.push(blocked_row(lang, label, &h["blocked_reason"], home));
             continue;
         }
-        let (m, text) = tally_text(lang, tally(h["files"].as_array().map_or(&[], |a| a)));
+        let host_files = h["files"].as_array().map_or(&[][..], |a| a);
+        let (m, text) = tally_text(lang, tally(host_files));
+        // SPEC-20261207-update-output REQ-4: the files the new package dropped show as removed.
+        let (m, text) = match removed_count(host_files) {
+            0 => (m, text),
+            n => {
+                let removed = counted(lang, W::ToRemove, n);
+                let text = if text.is_empty() {
+                    removed
+                } else {
+                    format!("{text} · {removed}")
+                };
+                (m.max(Mark::Update), text)
+            }
+        };
         // SPEC-20261125-update-screen-facts REQ-3: the files the update will adopt are counted.
         let adopt_n = h["adopt"]["files"].as_array().map_or(0, Vec::len);
         let (m, text) = if adopt_n > 0 {
@@ -2122,6 +2155,8 @@ impl Out<'_> {
                 ("backup-replace", false) => "backing up and replacing the folder",
                 ("flow-rule-removal", true) => "옛 flow 규칙 파일 지우기",
                 ("flow-rule-removal", false) => "removing the earlier flow rule file",
+                ("remove-dropped", true) => "새 버전에서 빠진 파일 치우기",
+                ("remove-dropped", false) => "moving the files the new version dropped",
                 (other, _) => other,
             }
             .to_string()
@@ -2392,7 +2427,13 @@ impl Out<'_> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|f| file_change(f, "path"))
+                .filter_map(|f| {
+                    // A skill file the new package dropped is listed: the update moves it away.
+                    file_change(f, "path").or_else(|| {
+                        (f["action"].as_str() == Some("remove"))
+                            .then(|| (Mark::Update, f["path"].as_str().unwrap_or("").to_string()))
+                    })
+                })
                 .collect();
             if !items.is_empty() {
                 groups.push((
