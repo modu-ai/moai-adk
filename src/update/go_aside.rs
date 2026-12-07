@@ -20,7 +20,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, String>;
@@ -30,8 +32,10 @@ const PREFIX: &str = "go-aside:";
 /// The name pattern the preview shows for the moved file.
 const SAVED_PATTERN: &str = "moai.v3-backup-<UTC>";
 /// How long the confirmed run waits for the processes it signalled.
+#[cfg(unix)]
 const WAIT: Duration = Duration::from_secs(10);
 /// The longest one `lsof` may run before the process list is called unreadable.
+#[cfg(unix)]
 const LSOF_LIMIT: Duration = Duration::from_secs(15);
 const NOT_REVIEWED: &str =
     "the go-aside token differs from the preview's; nothing applied, preview again";
