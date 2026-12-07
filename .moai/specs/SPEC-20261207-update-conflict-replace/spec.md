@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261207-update-conflict-replace
 title: "moai update 의 agents 층과 rules 층 conflict 도 백업 뒤 교체하는 확인 토큰을 내요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-07
 branch: card/update-conflict-replace-20261207
+approval:
+  by: user
+  at: 2026-12-07
+  basis: "사용자가 리더 세션의 질문 도구에서 직접 고른 답(카드 노트 13466, 결정 로그 58): '승인 (Recommended)', D-1~D-4 와 사용자가 고친 파일도 백업 뒤 교체된다는 주의를 함께 보고 골랐어요; 리더가 head ca2094af0d 에서 moai spec show 로 approval_digest 를 읽었고 저도 같은 값을 다시 읽었어요"
+  digest: "sha256:0eed0e6c0d325a2c622cd85f630c9d490741525ebece09aab90d0645027b14a6"
 ---
 
 # moai update 의 agents 층과 rules 층 conflict 도 백업 뒤 교체하는 확인 토큰을 내요
