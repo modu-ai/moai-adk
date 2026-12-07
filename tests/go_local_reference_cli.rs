@@ -437,7 +437,7 @@ fn home_references_keep_the_folder_and_the_pick_refuses_them() {
 
 // ---- AC-8: the HOME bin entry of env.PATH holds nothing (D-5) ----
 
-/// The four spellings of HOME, the last one its absolute path.
+/// The four spellings of HOME for `fx`, the last one its absolute path.
 fn home_forms(fx: &Fx) -> Vec<String> {
     let home = fs::canonicalize(fx.home.path()).unwrap();
     vec![
@@ -450,8 +450,10 @@ fn home_forms(fx: &Fx) -> Vec<String> {
 
 #[test]
 fn bin_a_home_bin_path_entry_alone_holds_nothing() {
-    for prefix in home_forms(&Fx::new()) {
+    for form in 0..4 {
+        // A project of its own per spelling: the absolute one names that project's HOME.
         let fx = Fx::new();
+        let prefix = home_forms(&fx)[form].clone();
         let text =
             json!({"env": {"PATH": format!("/usr/bin:{prefix}/{}:/bin", go("bin"))}}).to_string();
         fx.local(&text);
@@ -511,6 +513,25 @@ fn bin_a_string_that_mixes_in_another_path_or_another_bin_holds() {
         assert_eq!(plain["layout"], json!("folder_stays"), "{path}: {plain}");
         assert!(!references(&plain).is_empty(), "{path}: {plain}");
     }
+}
+
+#[test]
+fn bin_a_project_that_is_home_itself_gets_no_exemption() {
+    // `~/.moai/bin` is then the project's own folder, so the entry is a real reference.
+    let home = TempHome::new();
+    let root = fs::canonicalize(home.path()).unwrap();
+    let mut fx = Fx {
+        home,
+        root,
+        files: serde_json::Map::new(),
+    };
+    fx.deployed(&go("config/sections/a.yaml"), "a: 1\n");
+    fx.deployed(FREE, "# free\n");
+    fx.manifest();
+    fx.local(&json!({"env": {"PATH": format!("/usr/bin:~/{}", go("bin"))}}).to_string());
+    let plain = fx.plan(false);
+    assert_eq!(plain["layout"], json!("folder_stays"), "{plain}");
+    assert!(!references(&plain).is_empty(), "{plain}");
 }
 
 #[test]
@@ -935,7 +956,7 @@ fn next_step_is_named_by_the_update_plan_and_the_project_workflow() {
 
 /// A fixture whose local settings hold the Go folder through `env` and a status line, with or
 /// without a proven file outside the folder.
-fn held_by_local(others_move: bool, env_path: Option<&str>) -> Fx {
+fn held_by_local(others_move: bool, extra_env: Option<(&str, &str)>) -> Fx {
     let fx = Fx::new();
     if !others_move {
         fs::remove_file(fx.root.join(FREE)).unwrap();
@@ -944,8 +965,8 @@ fn held_by_local(others_move: bool, env_path: Option<&str>) -> Fx {
         "env": {"TOKEN": KEPT_VALUE},
         "statusLine": {"type": "command", "command": format!("bash {}", go("status_line.sh"))},
     });
-    if let Some(path) = env_path {
-        local["env"]["PATH"] = json!(path);
+    if let Some((key, value)) = extra_env {
+        local["env"][key] = json!(value);
     }
     fx.local(&local.to_string());
     fx
@@ -1034,13 +1055,14 @@ fn update_holds_the_later_steps_for_a_move_but_not_for_the_pick_alone() {
 fn update_with_a_value_the_pick_cannot_rewrite_prints_no_command_and_names_it() {
     // The state is the one the step had before: a decision while files move, else blocked.
     for (others_move, expected) in [(true, "needs_decision"), (false, "blocked")] {
-        let path = format!("/usr/bin:$HOME/{}", go("bin"));
-        let fx = held_by_local(others_move, Some(&path));
+        // A HOME path in a value other than the `env.PATH` entry (that one holds nothing, D-5).
+        let path = format!("$HOME/{}", go("hooks"));
+        let fx = held_by_local(others_move, Some(("EXTRA_DIR", &path)));
         let state = update_go_state(&fx);
         assert_eq!(state["state"], json!(expected), "{state}");
         assert_eq!(state["apply"], Value::Null, "{state}");
         let why = state["reason"].as_str().unwrap();
-        for needle in [PICK, "/env/PATH", "a session never edits"] {
+        for needle in [PICK, "/env/EXTRA_DIR", "a session never edits"] {
             assert!(why.contains(needle), "{needle:?}: {why}");
         }
         assert!(!why.contains("edit or remove these keys yourself"), "{why}");
