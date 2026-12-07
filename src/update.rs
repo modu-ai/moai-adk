@@ -40,6 +40,10 @@ pub mod run_receipt;
 /// The name-switch script part of `moai update` (card C-33 S3, SPEC-20261119-update-switch-layer).
 pub mod switch;
 
+/// The Go `moai` first on PATH, stopped if it runs and moved aside
+/// (SPEC-20261207-v3-stop-and-update-aside).
+pub mod go_aside;
+
 type Result<T> = std::result::Result<T, String>;
 
 const UPDATE_SCHEMA_VERSION: u32 = 1;
@@ -3299,6 +3303,31 @@ pub fn update_command(
     )
 }
 
+/// `moai update --confirm-go-aside <token>` (SPEC-20261207-v3-stop-and-update-aside REQ-11 to
+/// REQ-13): stops the processes that run the Go `moai` first on PATH (SIGTERM once, never
+/// anything else) and moves the file aside as `moai.v3-backup-<UTC>`. It runs alone: beside any
+/// other confirming flag it is refused before anything is read or written (`others` says one
+/// was given), and a token that is not the fresh preview's applies nothing. A plain yes at the
+/// terminal question never reaches this function.
+pub fn update_command_go_aside(token: &str, others: bool) -> Result<serde_json::Value> {
+    if others {
+        return Err(
+            "--confirm-go-aside runs alone and cannot be combined with another confirming flag; nothing changed"
+                .into(),
+        );
+    }
+    let cwd = std::env::current_dir().map_err(|_| "current directory unavailable")?;
+    let env = std::env::var("PATH").unwrap_or_default();
+    let layer = go_aside::plan_for(&env, &cwd);
+    go_aside::check_token(&layer, Some(token))?;
+    let r = go_aside::apply(&env, &cwd, token, &crate::audit::utc_now())?;
+    Ok(json!({
+        "mode": "go_aside",
+        "applied": r["state"] == json!("applied"),
+        "go_aside_result": r,
+    }))
+}
+
 /// [`update_command`] with the switch part (SPEC-20261119-update-switch-layer, ended by
 /// SPEC-20261121-go-path-removal): `confirm_switch` (`--confirm-switch`, the preview's
 /// `switch.confirm_token`) replaces the name-switch script `path/moai` by a link to the Rust
@@ -3397,6 +3426,17 @@ pub fn update_command_full(
         process_home,
         ask,
     )?;
+    // SPEC-20261207-v3-stop-and-update-aside REQ-10: a preview also names the Go `moai` first
+    // on PATH, the pids that run it and the name it would be moved to; the preview writes
+    // nothing and only `--confirm-go-aside <token>` applies the step.
+    if out["mode"] == json!("preview") {
+        if let Some(g) = std::env::current_dir()
+            .ok()
+            .and_then(|cwd| go_aside::plan(&cwd).to_json().cloned())
+        {
+            out["go_aside"] = g;
+        }
+    }
     // SPEC-20261205-plain-state-dir REQ-5: a confirmed update carries the earlier state folder
     // of the folder it runs in into `.moai`, after the apply; a preview moves nothing. A move
     // that stopped is reported beside the apply, which stays.

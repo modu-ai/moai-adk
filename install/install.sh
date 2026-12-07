@@ -475,6 +475,16 @@ update_failed() {
     print_info "The moai command is installed; try again later with: moai update"
 }
 
+# The commands that do by hand what a declined or unasked skill step did not: `moai update`
+# and, when the preview had a home clean-up step ($1 is its token), `--confirm-home` first.
+skill_commands_shown() {
+    if [ -n "$1" ]; then
+        print_info "To do it yourself, run these two commands, one after the other:"
+        echo "  moai update --confirm-home $1"
+        echo "  moai update"
+    fi
+}
+
 # Installs the skill and the agents into the hosts found, through `moai update` run from the
 # version folder (so the hooks of the project the user stands in are not part of the plan).
 install_skill() {
@@ -498,25 +508,40 @@ install_skill() {
         *'"ok":true'*) ;;
         *) update_failed "$preview"; return 0 ;;
     esac
+    # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
+    # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
+    # `moai update` writes nothing else until that is done.
+    home_token=$(printf '%s' "$preview" | sed -n 's/.*"apply_flag":"--confirm-home \([^"]*\)".*/\1/p')
+    home_backup=$(printf '%s' "$preview" | sed -n 's/.*"home":{[^}]*"backup_root":"\([^"]*\)".*/\1/p')
     case "$preview" in
         *'"nothing_to_apply":true'*)
-            print_success "The MoAI skill and agents are already installed and up to date"
-            SKILL_READY=1
-            return 0
+            if [ -z "$home_token" ]; then
+                print_success "The MoAI skill and agents are already installed and up to date"
+                SKILL_READY=1
+                return 0
+            fi
             ;;
     esac
     digest=$(printf '%s' "$preview" | sed -n 's/.*"confirm_with":"moai update --confirm \(sha256:[0-9a-f]\{64\}\)".*/\1/p')
-    if [ -z "$digest" ]; then
+    if [ -z "$digest" ] && [ -z "$home_token" ]; then
         update_failed '"message":"the preview named no plan to confirm"'
         return 0
     fi
     printf '%s' "$preview" | grep -o '"projection_root":"[^"]*"' | sed 's/^"projection_root":"\(.*\)"$/  skill:  \1/' || true
     printf '%s' "$preview" | grep -o '"dir":"[^"]*"' | sed 's/^"dir":"\(.*\)"$/  agents: \1/' || true
     echo "  and MoAI's sections in those hosts' settings files (moai update lists every file)"
+    if [ -n "$home_token" ]; then
+        print_warning "Your home state folder still holds files of the Go edition; moai update writes nothing else until they are moved."
+        echo "  home:   the Go files move to ${home_backup:-a dated backup folder} (nothing is deleted)"
+    fi
     if [ -n "$YES" ]; then
         print_info "--yes: installing them"
     elif answer_source && [ -n "$ANSWER_FROM" ]; then
-        printf 'Install them now? [y/N]: '
+        if [ -n "$home_token" ]; then
+            printf 'Move the Go home files aside and install them now? [y/N] '
+        else
+            printf 'Install them now? [y/N] '
+        fi
         if ! ask_line; then
             echo ""
             answer=""
@@ -525,12 +550,45 @@ install_skill() {
             y | Y | yes | Yes | YES) ;;
             *)
                 print_info "Nothing was written to your home folder. Install them later with: moai update"
+                skill_commands_shown "$home_token"
                 return 0
                 ;;
         esac
     else
         print_info "Nothing was written to your home folder (no terminal to ask at). Install them with: moai update (or run this installer with --yes)"
+        skill_commands_shown "$home_token"
         return 0
+    fi
+    if [ -n "$home_token" ]; then
+        if ! out=$(cd "$DEST" && "$DEST/bin/moai" update --confirm-home "$home_token" --json </dev/null 2>"$TMP_DIR/update.err"); then
+            update_failed "$out"
+            print_info "Nothing else was changed. Run these two commands, one after the other:"
+            echo "  moai update --confirm-home $home_token"
+            echo "  moai update"
+            return 0
+        fi
+        print_success "Moved the Go files in your home state folder to ${home_backup:-the backup folder}"
+        if ! preview=$(cd "$DEST" && "$DEST/bin/moai" update --json </dev/null 2>"$TMP_DIR/update.err"); then
+            update_failed "$preview"
+            return 0
+        fi
+        case "$preview" in
+            *'"ok":true'*) ;;
+            *) update_failed "$preview"; return 0 ;;
+        esac
+        case "$preview" in
+            *'"nothing_to_apply":true'*)
+                print_success "The MoAI skill and agents are already installed and up to date"
+                SKILL_READY=1
+                return 0
+                ;;
+        esac
+        digest=$(printf '%s' "$preview" | sed -n 's/.*"confirm_with":"moai update --confirm \(sha256:[0-9a-f]\{64\}\)".*/\1/p')
+        if [ -z "$digest" ]; then
+            update_failed '"message":"the preview after the home clean-up named no plan to confirm"'
+            print_info "The home clean-up is done; install them with: moai update"
+            return 0
+        fi
     fi
     if ! out=$(cd "$DEST" && "$DEST/bin/moai" update --confirm "$digest" --json </dev/null 2>"$TMP_DIR/update.err"); then
         update_failed "$out"
@@ -623,15 +681,185 @@ print_path_line() {
     PATH_SHOWN=1
 }
 
-# The Go edition's `moai` first on PATH (SPEC-20261207-install-go-aside): shown, asked about
-# once, and, on a yes, renamed to `moai.v3-backup-<UTC>` in its own folder: never deleted, its
-# bytes never changed. A no, no terminal to ask at without --yes, a folder the person cannot
-# write to and a backup name already taken change nothing and print the exact `mv` command.
-# This script never raises its rights: it does not run a privileged command.
-go_aside() {
+# The `lsof` program, also where it sits outside a short PATH (it is in /usr/sbin on macOS).
+find_lsof() {
+    fl_found=$(command -v lsof 2>/dev/null || true)
+    if [ -n "$fl_found" ]; then
+        printf '%s' "$fl_found"
+        return 0
+    fi
+    for fl_try in /usr/sbin/lsof /usr/bin/lsof; do
+        if [ -x "$fl_try" ]; then
+            printf '%s' "$fl_try"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# This shell and its parents, as " pid pid pid ": none of them is ever signalled, so a Go moai
+# that started this installer is left alone.
+go_ancestors() {
+    ga_list=" $$ "
+    ga_pid=$$
+    ga_n=0
+    while [ "$ga_n" -lt 64 ]; do
+        ga_parent=$(ps -o ppid= -p "$ga_pid" 2>/dev/null | tr -d ' ' || true)
+        case "$ga_parent" in
+            '' | 0 | 1 | *[!0-9]*) break ;;
+        esac
+        ga_list="$ga_list$ga_parent "
+        ga_pid=$ga_parent
+        ga_n=$((ga_n + 1))
+    done
+    printf '%s' "$ga_list"
+}
+
+# Whether a process is still there; a process that ended and waits to be collected is not.
+pid_alive() {
+    pa_state=$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ' || true)
+    [ -n "$pa_state" ] || return 1
+    case "$pa_state" in
+        Z*) return 1 ;;
+    esac
+    return 0
+}
+
+# The processes of this user that run the Go moai file (a link is followed to the file): GO_PIDS
+# is their pids, "123 456", and GO_LIST is `unreadable` when they cannot be listed. The file is
+# told by what the system says the process runs (`lsof` text entries, or /proc/<pid>/exe), never
+# by a name. This shell and its parents are left out.
+go_list_pids() {
+    GO_PIDS=""
+    GO_LIST=""
+    GO_REAL=$(resolve_link "$GO_PATH")
+    GO_LSOF=$(find_lsof || true)
+    gl_uid=$(id -u 2>/dev/null || true)
+    if [ -z "$gl_uid" ]; then
+        GO_LIST=unreadable
+        return 0
+    fi
+    gl_found=""
+    if [ -n "$GO_LSOF" ]; then
+        "$GO_LSOF" -nP -F pRuf -- "$GO_REAL" >"$TMP_DIR/lsof.out" 2>"$TMP_DIR/lsof.err" &
+        gl_job=$!
+        gl_i=0
+        while kill -0 "$gl_job" 2>/dev/null; do
+            if [ "$gl_i" -ge 15 ]; then
+                kill "$gl_job" 2>/dev/null || true
+                GO_LIST=unreadable
+                return 0
+            fi
+            sleep 1
+            gl_i=$((gl_i + 1))
+        done
+        gl_rc=0
+        wait "$gl_job" || gl_rc=$?
+        if [ "$gl_rc" -gt 1 ]; then
+            GO_LIST=unreadable
+            return 0
+        fi
+        gl_found=$(awk -v uid="$gl_uid" '
+            /^p/ { pid = substr($0, 2); owner = "" }
+            /^u/ { owner = substr($0, 2) }
+            /^ftxt/ { if (owner == uid && !(pid in seen)) { seen[pid] = 1; print pid } }
+        ' "$TMP_DIR/lsof.out")
+    elif [ -d /proc/self ]; then
+        for gl_exe in /proc/[0-9]*/exe; do
+            [ -e "$gl_exe" ] || continue
+            gl_p=${gl_exe#/proc/}
+            gl_p=${gl_p%/exe}
+            [ -O "/proc/$gl_p" ] || continue
+            if [ "$gl_exe" -ef "$GO_REAL" ]; then
+                gl_found="$gl_found$gl_p$NL"
+            fi
+        done
+    else
+        GO_LIST=unreadable
+        return 0
+    fi
+    gl_anc=$(go_ancestors)
+    for gl_pid in $gl_found; do
+        case "$gl_pid" in
+            *[!0-9]*) continue ;;
+        esac
+        case "$gl_anc" in
+            *" $gl_pid "*) continue ;;
+        esac
+        GO_PIDS="${GO_PIDS:+$GO_PIDS }$gl_pid"
+    done
+}
+
+# Whether the process still runs the Go moai file, read again just before it is signalled: a pid
+# can be given to another program between the listing and the signal.
+go_pid_is_go() {
+    if [ -n "$GO_LSOF" ]; then
+        gp_out=$("$GO_LSOF" -nP -a -p "$1" -d txt -F n 2>/dev/null || true)
+        printf '%s\n' "$gp_out" | sed -n 's/^n//p' >"$TMP_DIR/pidfiles"
+        while IFS= read -r gp_file; do
+            if [ -n "$gp_file" ] && [ "$gp_file" -ef "$GO_REAL" ]; then
+                return 0
+            fi
+        done <"$TMP_DIR/pidfiles"
+        return 1
+    fi
+    [ "/proc/$1/exe" -ef "$GO_REAL" ]
+}
+
+# SIGTERM, once, to each process of GO_PIDS that still runs the Go moai file, then up to ten
+# seconds of waiting. Nothing else is ever sent. GO_REMAIN is what is left.
+go_stop() {
+    gs_sent=""
+    GO_REMAIN=""
+    for gs_pid in $GO_PIDS; do
+        if ! go_pid_is_go "$gs_pid"; then
+            print_info "pid $gs_pid no longer runs it; not signalled."
+            continue
+        fi
+        if kill -TERM "$gs_pid" 2>/dev/null; then
+            gs_sent="${gs_sent:+$gs_sent }$gs_pid"
+            print_info "Sent SIGTERM to pid $gs_pid"
+        else
+            GO_REMAIN="${GO_REMAIN:+$GO_REMAIN }$gs_pid"
+        fi
+    done
+    gs_wait=0
+    while [ -n "$gs_sent" ] && [ "$gs_wait" -lt 10 ]; do
+        gs_left=""
+        for gs_pid in $gs_sent; do
+            if pid_alive "$gs_pid"; then
+                gs_left="${gs_left:+$gs_left }$gs_pid"
+            fi
+        done
+        gs_sent=$gs_left
+        [ -n "$gs_sent" ] || break
+        sleep 1
+        gs_wait=$((gs_wait + 1))
+    done
+    for gs_pid in $gs_sent; do
+        if pid_alive "$gs_pid"; then
+            GO_REMAIN="${GO_REMAIN:+$GO_REMAIN }$gs_pid"
+        fi
+    done
+    if [ -n "$GO_REMAIN" ]; then
+        print_warning "Not signalled again, still running: $GO_REMAIN (it goes on running from the moved file)"
+    fi
+}
+
+# The Go edition's `moai` first on PATH (SPEC-20261207-install-go-aside): shown and asked about
+# once, before the skill and agents are installed (SPEC-20261207-v3-stop-and-update-aside D-10),
+# so a running Go session no longer blocks the home clean-up of that step. On a yes the
+# processes that run the file get SIGTERM here (go_stop); the rename comes last (go_aside).
+# GO_STAGE is `unusable` when the file cannot be moved from here, `asked` otherwise.
+go_aside_ask() {
+    GO_CONSENT=""
+    GO_STAGE=""
+    GO_PIDS=""
+    GO_LIST=""
     [ -n "$GO_ON_PATH" ] || return 0
     echo ""
     if ! go_path_usable; then
+        GO_STAGE=unusable
         print_warning "The moai first on your PATH is the Go edition; it was not changed."
         print_info "Preview what moving to the Rust edition changes (writes nothing):"
         echo "  $DEST/bin/moai update"
@@ -650,12 +878,21 @@ go_aside() {
     if [ -L "$GO_PATH" ]; then
         echo "  a link to: $(resolve_link "$GO_PATH")"
     fi
-    consent=""
     if [ ! -w "$GO_DIR" ]; then
         print_warning "$GO_DIR is not writable by you, so it cannot be moved from here."
     elif [ "$GO_BACKUP" != "$go_base" ]; then
         print_warning "$go_base already exists; it is never overwritten."
     else
+        go_list_pids
+        if [ "$GO_LIST" = unreadable ]; then
+            print_warning "This installer could not list the processes that run it, so none will be stopped (the move itself does not need that)."
+        elif [ -n "$GO_PIDS" ]; then
+            go_pid_text=""
+            for go_one in $GO_PIDS; do
+                go_pid_text="${go_pid_text:+$go_pid_text, }pid $go_one"
+            done
+            print_warning "It is running now: $go_pid_text. Moving it aside first sends each of them SIGTERM (a request to stop, never SIGKILL) and waits up to 10 seconds."
+        fi
         print_info "Move it aside so the moai you just installed is found instead? It is only renamed in its own folder, never deleted:"
         echo "  $GO_PATH -> $GO_BACKUP"
         case ":$PATH:" in
@@ -663,23 +900,40 @@ go_aside() {
             *) print_warning "$LINK_DIR is not on your PATH: after the move, moai is not found until you add it (the line is shown below)." ;;
         esac
         if [ -n "$YES" ]; then
-            consent=1
+            GO_CONSENT=1
             print_info "--yes: moving it aside"
         elif answer_source && [ -n "$ANSWER_FROM" ]; then
-            printf 'Move it aside now? [y/N] '
+            if [ -n "$GO_PIDS" ]; then
+                printf 'Stop them and move it aside now? [y/N] '
+            else
+                printf 'Move it aside now? [y/N] '
+            fi
             if ! ask_line; then
                 echo ""
                 answer=""
             fi
             case "$answer" in
-                y | Y | yes | Yes | YES) consent=1 ;;
+                y | Y | yes | Yes | YES) GO_CONSENT=1 ;;
             esac
         else
             print_info "No terminal to ask at, so nothing was moved (run this installer with --yes to move it)."
         fi
     fi
+    GO_STAGE=asked
+    if [ -n "$GO_CONSENT" ] && [ -n "$GO_PIDS" ]; then
+        go_stop
+    fi
+}
+
+# The rename of the Go edition's `moai` to `moai.v3-backup-<UTC>` in its own folder, when the
+# one question was answered yes: never deleted, its bytes never changed. A no, no terminal to
+# ask at without --yes, a folder the person cannot write to and a backup name already taken
+# change nothing and print the exact `mv` command. This script never raises its rights.
+go_aside() {
+    [ "$GO_STAGE" = asked ] || return 0
+    echo ""
     GO_MOVED=""
-    if [ -n "$consent" ]; then
+    if [ -n "$GO_CONSENT" ]; then
         if mv -- "$GO_PATH" "$GO_BACKUP" 2>"$TMP_DIR/mv.err"; then
             GO_MOVED=1
             print_success "Moved aside, nothing was deleted: $GO_PATH -> $GO_BACKUP"
@@ -827,6 +1081,7 @@ main() {
     place
     link_commands
     record_language
+    go_aside_ask
     install_skill
     finish
 }
