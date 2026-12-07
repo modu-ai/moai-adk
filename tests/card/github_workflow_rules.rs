@@ -1155,6 +1155,7 @@ fn candidate_target_refuses_a_nextest_that_is_not_the_pinned_version() {
 #[cfg(unix)]
 mod step_bodies {
     use super::*;
+    use crate::common::CleanEnv;
     use std::os::unix::fs::PermissionsExt;
 
     /// The `run` text of the step with this name in the target workflow.
@@ -1185,7 +1186,7 @@ mod step_bodies {
         command
             .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", script])
             .current_dir(work)
-            .env_clear()
+            .clean_env()
             .env("PATH", path)
             .env("HOME", work)
             .stdout(Stdio::piped())
