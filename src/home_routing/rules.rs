@@ -317,6 +317,23 @@ pub(super) struct Folder {
 }
 
 impl Folder {
+    /// The rules files (`RULES_FILE`, `FLOW_FILE`) of this folder that a confirmed offer token in
+    /// `replace` replaces; empty when the folder has no offer or its token is not in the list.
+    pub fn replacing(&self, replace: &[String]) -> Vec<&'static str> {
+        let Some(offer) = self
+            .row
+            .conflict_replace
+            .as_ref()
+            .filter(|o| self.row.preflight == "ok" && replace.contains(&o.confirm_token))
+        else {
+            return Vec::new();
+        };
+        [RULES_FILE, FLOW_FILE]
+            .into_iter()
+            .filter(|rel| offer.files.iter().any(|c| c.path == *rel))
+            .collect()
+    }
+
     pub fn writes(&self) -> bool {
         self.row.preflight == "ok"
             && (self.routing.iter().any(|p| is_write(&p.action))
@@ -534,6 +551,7 @@ pub(super) fn consumer_folder(dir: &Path, default: &Folder) -> Folder {
         old_block: None,
         legacy_flow: None,
         backup_blocked: Vec::new(),
+        conflict_replace: None,
     };
     let folder = |row: HostPlan, routing: Option<FilePlan>, flow: Option<FilePlan>| Folder {
         row,
@@ -626,6 +644,7 @@ pub(super) fn plan_folder(
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         },
         dir: None,
         id: String::new(),
@@ -664,8 +683,29 @@ pub(super) fn plan_folder(
     // A flow rule an earlier build wrote below `rules/moai/` is offered for removal after a backup
     // when an earlier routing receipt recorded its digest; any other bytes stay where they are and
     // the preview names the file.
-    let (legacy, backup_blocked) =
-        legacy_flow_plan(home, &dir, &crate::home_root::backup_root(home));
+    let backups = crate::home_root::backup_root(home);
+    let (legacy, backup_blocked) = legacy_flow_plan(home, &dir, &backups);
+    // SPEC-20261207-update-conflict-replace REQ-2, REQ-8: the rules files that are in conflict
+    // (plain bytes that are not the ones moai last wrote; a link or a file that is not text has
+    // no digest and stays as the preview names it) are offered for a backup and a replacement.
+    // A flow file that waits behind a routing conflict is no conflict of its own.
+    let conflict_file = |rel: &str, p: &FilePlan| {
+        (p.action == "conflict")
+            .then(|| {
+                Some(crate::update::ConflictFile {
+                    path: rel.to_string(),
+                    current_sha256: p.expected_sha256.clone()?,
+                    new_sha256: p.rendered_sha256.clone()?,
+                })
+            })
+            .flatten()
+    };
+    let offered: Vec<crate::update::ConflictFile> = conflict_file(RULES_FILE, &routing)
+        .into_iter()
+        .chain(flow.as_ref().and_then(|f| conflict_file(FLOW_FILE, f)))
+        .collect();
+    let (conflict_replace, conflict_blocked) =
+        crate::update::layer_conflict_offer("routing", "claude", offered, &backups);
     if let Some(f) = flow.as_mut() {
         let old = dir.join(LEGACY_FLOW_FILE);
         if legacy.is_none() && backup_blocked.is_none() && fs::symlink_metadata(&old).is_ok() {
@@ -707,7 +747,8 @@ pub(super) fn plan_folder(
             flow: flow.clone(),
             old_block: old.clone(),
             legacy_flow: legacy.clone(),
-            backup_blocked: backup_blocked.into_iter().collect(),
+            backup_blocked: backup_blocked.into_iter().chain(conflict_blocked).collect(),
+            conflict_replace,
         },
         dir: Some(dir),
         id,
@@ -865,22 +906,72 @@ pub(super) fn apply_folder(
     routing_text: &str,
     flow_text: Option<&str>,
     removed: &mut Vec<serde_json::Value>,
+    replace: &[String],
 ) -> Result<Vec<String>> {
     let (Some(dir), true) = (&f.dir, f.row.preflight == "ok") else {
         return Ok(Vec::new());
     };
+    let plan_digest = receipt.plan_digest.clone();
     let mut j = Journal {
         home,
         receipt_dir,
         receipt,
     };
     let mut written = Vec::new();
-    if let Some(p) = f.routing.as_ref().filter(|p| is_write(&p.action)) {
-        write_rules_file(&mut j, dir, &f.id, "routing", RULES_FILE, p, routing_text)?;
+    // SPEC-20261207-update-conflict-replace REQ-3, REQ-4: a confirmed replacement copies the
+    // conflicting files into a backup folder before the first write; a copy that fails stops
+    // the folder with nothing written. The files are then written like a merge.
+    let replaced = f.replacing(replace);
+    if let Some(offer) = f
+        .row
+        .conflict_replace
+        .as_ref()
+        .filter(|_| !replaced.is_empty())
+    {
+        let named: Vec<crate::update::AdoptFile> = offer
+            .files
+            .iter()
+            .map(|c| crate::update::AdoptFile {
+                path: c.path.clone(),
+                sha256: c.current_sha256.clone(),
+                matched: "conflict".into(),
+            })
+            .collect();
+        let base = base_of(j.home, dir, RULES_FILE)?;
+        crate::update::adopt_backup(
+            j.home,
+            "claude",
+            &base,
+            &named,
+            "routing-conflict",
+            &plan_digest,
+        )
+        .map_err(|e| format!("conflict backup failed; nothing written: {e}"))?;
+    }
+    let as_write = |p: &FilePlan, rel: &str| {
+        let mut p = p.clone();
+        if replaced.contains(&rel) {
+            p.action = "merge".into();
+        }
+        p
+    };
+    if let Some(p) = f
+        .routing
+        .as_ref()
+        .map(|p| as_write(p, RULES_FILE))
+        .filter(|p| is_write(&p.action))
+    {
+        write_rules_file(&mut j, dir, &f.id, "routing", RULES_FILE, &p, routing_text)?;
         written.push(p.path.clone());
     }
-    if let (Some(p), Some(text)) = (f.flow.as_ref().filter(|p| is_write(&p.action)), flow_text) {
-        write_rules_file(&mut j, dir, &f.id, "moai_flow", FLOW_FILE, p, text)?;
+    if let (Some(p), Some(text)) = (
+        f.flow
+            .as_ref()
+            .map(|p| as_write(p, FLOW_FILE))
+            .filter(|p| is_write(&p.action)),
+        flow_text,
+    ) {
+        write_rules_file(&mut j, dir, &f.id, "moai_flow", FLOW_FILE, &p, text)?;
         written.push(p.path.clone());
     }
     if let Some(p) = f.row.legacy_flow.as_ref().filter(|p| p.action == "remove") {
