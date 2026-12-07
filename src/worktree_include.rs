@@ -17,8 +17,21 @@
 //! family, keys and certificates, credential files), so `.env.development` written out is
 //! caught too (pre-audit FAIL 6851377127). Names compare without case, as git does on the
 //! default macOS file system (`core.ignorecase`).
+//!
+//! SPEC-20261207-worktree-include-copy: [`copy_selected`] is the one place that copies. A
+//! worktree that `moai worktree-new` or `moai worktree-apply` makes with plain git is not one
+//! Claude Code creates, so the list is never applied to it by the host; the two commands call
+//! this after the add. It copies only the git-ignored regular files the list selects, never a
+//! link, a path outside the primary, a secret name or an oversized file (those are named), and
+//! never overwrites. A copy that fails is named and never undoes the worktree.
 
-use std::{fs, path::Path};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+    process::{Command, Stdio},
+};
 
 /// The file Claude Code reads at the project root.
 pub const FILE: &str = ".worktreeinclude";
@@ -253,24 +266,6 @@ pub fn secret_lines(text: &str) -> Vec<Finding> {
     findings
 }
 
-/// The personal instructions file Claude Code reads beside `CLAUDE.md`: one person's notes, never
-/// build input, so an include list must not copy it (SPEC-20261122-worktree-place REQ-15,
-/// REQ-16, leader note 6026).
-const LOCAL_INSTRUCTIONS: &str = "CLAUDE.local.md";
-
-/// The line of an include list that selects `CLAUDE.local.md` at the project root, decided as
-/// git reads the list (a later `!` for the file un-selects it).
-pub fn local_instructions_line(text: &str) -> Option<Finding> {
-    let rules = parse(text);
-    deciding_rule(&rules, LOCAL_INSTRUCTIONS)
-        .filter(|r| !r.negate)
-        .map(|r| Finding {
-            line: r.line,
-            pattern: r.text.clone(),
-            probes: vec![LOCAL_INSTRUCTIONS.to_string()],
-        })
-}
-
 /// One line of the include list or the ignore list that selects paths a move takes away
 /// (#2936 R-A).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -370,7 +365,9 @@ pub fn warnings(project: &Path) -> Vec<String> {
             )]
         }
     };
-    let mut lines: Vec<String> = secret_lines(&text)
+    // SPEC-20261207-worktree-include-copy D-1: a line that selects `CLAUDE.local.md` is no longer
+    // named (it reverses SPEC-20261122-worktree-place D-8); the secret lines still are.
+    secret_lines(&text)
         .into_iter()
         .map(|f| {
             format!(
@@ -381,15 +378,298 @@ pub fn warnings(project: &Path) -> Vec<String> {
                 f.probes.join(", ")
             )
         })
-        .collect();
-    if let Some(f) = local_instructions_line(&text) {
-        lines.push(format!(
-            "{FILE} line {} `{}` copies {LOCAL_INSTRUCTIONS} (one person's instructions, not build \
-             input) into every new Claude Code worktree; remove the line (not changed here)",
-            f.line, f.pattern
+        .collect()
+}
+
+/// Most files one copy writes (SPEC-20261207-worktree-include-copy REQ-5).
+pub const COPY_MAX_FILES: usize = 200;
+/// Largest file one copy writes (REQ-4).
+pub const COPY_MAX_BYTES: u64 = 1024 * 1024;
+/// Most folder entries one walk of an ignored folder reads.
+const WALK_MAX: usize = 20_000;
+
+/// Copies the git-ignored files the primary's include list selects into the new worktree at
+/// `target` and answers what it did: `copied`, `skipped` (the path already exists there) and
+/// `named` (`path` and `reason` of each file it refused or failed), plus a `note` when nothing
+/// was done at all. It never fails: a list that cannot be used or a copy that fails is named, and
+/// the worktree stays as it was made. Nothing is deleted or overwritten.
+pub fn copy_selected(primary: &Path, target: &Path) -> Value {
+    let mut copied: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut named: Vec<Value> = Vec::new();
+    let note = copy_run(primary, target, &mut copied, &mut skipped, &mut named).err();
+    json!({
+        "list": FILE,
+        "copied": copied,
+        "skipped": skipped,
+        "named": named,
+        "note": note,
+    })
+}
+
+fn name_it(named: &mut Vec<Value>, path: &str, reason: impl Into<String>) {
+    named.push(json!({"path": path, "reason": reason.into()}));
+}
+
+/// `Err(why)` when the list cannot be used (nothing copied); otherwise the three lists are
+/// filled in.
+fn copy_run(
+    primary: &Path,
+    target: &Path,
+    copied: &mut Vec<String>,
+    skipped: &mut Vec<String>,
+    named: &mut Vec<Value>,
+) -> Result<(), String> {
+    let list = primary.join(FILE);
+    let meta = match fs::symlink_metadata(&list) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(format!("{FILE} does not exist; nothing was copied"))
+        }
+        Err(e) => {
+            return Err(format!(
+                "{FILE} could not be inspected ({e}); nothing was copied"
+            ))
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "{FILE} is a link; not followed, nothing was copied"
         ));
     }
-    lines
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(format!(
+            "{FILE} is not a small regular file; not read, nothing was copied"
+        ));
+    }
+    let text = match fs::read(&list).map(String::from_utf8) {
+        Ok(Ok(t)) => t,
+        _ => return Err(format!("{FILE} is not readable UTF-8; nothing was copied")),
+    };
+    let rules = parse(&text);
+    if rules.is_empty() {
+        return Err(format!("{FILE} selects nothing; nothing was copied"));
+    }
+    let files = ignored_selected(primary, &rules, named)?;
+    for rel in files {
+        let last = rel.rsplit('/').next().unwrap_or(&rel);
+        if secret_name(last) {
+            name_it(named, &rel, "has a secret name; never copied");
+            continue;
+        }
+        if let Some(why) = source_problem(primary, &rel) {
+            name_it(named, &rel, why);
+            continue;
+        }
+        if copied.len() >= COPY_MAX_FILES {
+            name_it(
+                named,
+                &rel,
+                format!("past the cap of {COPY_MAX_FILES} files; not copied"),
+            );
+            continue;
+        }
+        match place(primary, target, &rel) {
+            Ok(true) => copied.push(rel),
+            Ok(false) => skipped.push(rel),
+            Err(why) => name_it(named, &rel, format!("copy failed: {why}")),
+        }
+    }
+    Ok(())
+}
+
+/// The primary's git-ignored files the rules select, sorted, `/`-separated from the primary's
+/// root. `git ls-files --others --ignored --directory` gives each wholly ignored folder as one
+/// entry; a folder is walked only when a rule selects it or an anchored rule names a path below
+/// it, so a large build folder is not read for a list that cannot reach it.
+fn ignored_selected(
+    primary: &Path,
+    rules: &[Rule],
+    named: &mut Vec<Value>,
+) -> Result<Vec<String>, String> {
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ])
+    .current_dir(primary)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    crate::identity::scrub_git_env(&mut cmd);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("git did not start ({e}); nothing was copied"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git could not list the ignored files ({}); nothing was copied",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let selects = |path: &str| deciding_rule(rules, path).is_some_and(|r| !r.negate);
+    let mut files: Vec<String> = Vec::new();
+    for raw in out.stdout.split(|b| *b == 0).filter(|b| !b.is_empty()) {
+        let Ok(entry) = std::str::from_utf8(raw) else {
+            name_it(
+                named,
+                &String::from_utf8_lossy(raw),
+                "the path is not UTF-8; not copied",
+            );
+            continue;
+        };
+        match entry.strip_suffix('/') {
+            Some(dir) => {
+                if reaches(rules, dir) {
+                    let mut seen = 0;
+                    if !walk(primary, rules, dir, &mut files, &mut seen) {
+                        name_it(
+                            named,
+                            dir,
+                            format!("the folder holds more than {WALK_MAX} entries; not listed"),
+                        );
+                    }
+                }
+            }
+            None => files.push(entry.to_string()),
+        }
+    }
+    files.retain(|f| selects(f));
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// Whether the folder `dir` can hold a selected file: a line selects the folder or a folder above
+/// it, or an anchored line names a path below it. A folder that no line reaches (a build folder,
+/// `.claude/worktrees`) is never read.
+fn reaches(rules: &[Rule], dir: &str) -> bool {
+    let parts: Vec<&str> = dir.split('/').collect();
+    for n in 1..=parts.len() {
+        let folder = parts[..n].join("/");
+        if rules
+            .iter()
+            .rev()
+            .find(|r| matches_at(r, &folder, false))
+            .is_some_and(|r| !r.negate)
+        {
+            return true;
+        }
+    }
+    let below = format!("{dir}/");
+    rules
+        .iter()
+        .any(|r| !r.negate && r.anchored && r.glob.starts_with(&below))
+}
+
+/// Adds every file and link below `dir` to `files`, entering only the folders [`reaches`] says a
+/// line can reach; a link is listed, never entered. `false` when the walk read more than
+/// [`WALK_MAX`] entries.
+fn walk(
+    primary: &Path,
+    rules: &[Rule],
+    dir: &str,
+    files: &mut Vec<String>,
+    seen: &mut usize,
+) -> bool {
+    let Ok(entries) = fs::read_dir(primary.join(dir)) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        *seen += 1;
+        if *seen > WALK_MAX {
+            return false;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let rel = format!("{dir}/{name}");
+        match fs::symlink_metadata(entry.path()) {
+            Ok(m) if m.is_dir() => {
+                if reaches(rules, &rel) && !walk(primary, rules, &rel, files, seen) {
+                    return false;
+                }
+            }
+            Ok(_) => files.push(rel),
+            Err(_) => {}
+        }
+    }
+    true
+}
+
+/// Why the file at `rel` below the primary must not be copied: it or a folder on the way is a
+/// link, it is not a regular file, or it is larger than [`COPY_MAX_BYTES`]. `None` when it may.
+fn source_problem(primary: &Path, rel: &str) -> Option<String> {
+    let mut at = primary.to_path_buf();
+    let parts: Vec<&str> = rel.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        at.push(part);
+        let meta = match fs::symlink_metadata(&at) {
+            Ok(m) => m,
+            Err(e) => return Some(format!("could not be inspected ({e}); not copied")),
+        };
+        if meta.file_type().is_symlink() {
+            return Some("is or sits inside a link; not followed, not copied".to_string());
+        }
+        if i + 1 == parts.len() {
+            if !meta.is_file() {
+                return Some("is not a regular file; not copied".to_string());
+            }
+            if meta.len() > COPY_MAX_BYTES {
+                return Some("is larger than 1 MiB; not copied".to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Copies `rel` from the primary into the new worktree without overwriting: `Ok(true)` copied,
+/// `Ok(false)` the path already exists there. Folders are made one at a time and a link or a file
+/// where a folder is needed is refused, so nothing is written outside `target`.
+fn place(primary: &Path, target: &Path, rel: &str) -> Result<bool, String> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut at = target.to_path_buf();
+    for part in &parts[..parts.len() - 1] {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(format!("the new worktree holds a link at {}", at.display()))
+            }
+            Ok(m) if !m.is_dir() => {
+                return Err(format!(
+                    "the new worktree holds a file where a folder is needed at {}",
+                    at.display()
+                ))
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&at).map_err(|e| e.to_string())?
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let dest = target.join(rel);
+    let mut source = fs::File::open(primary.join(rel)).map_err(|e| e.to_string())?;
+    let meta = source.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > COPY_MAX_BYTES {
+        return Err("changed while it was read; not copied".to_string());
+    }
+    let mut out = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&dest)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    io::copy(&mut source, &mut out).map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())?;
+    fs::set_permissions(&dest, meta.permissions()).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 #[cfg(test)]

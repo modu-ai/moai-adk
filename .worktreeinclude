@@ -1,0 +1,11 @@
+# Local files a lane worktree needs and git does not carry (SPEC-20261207-worktree-include-copy).
+# Claude Code copies the git-ignored files this list selects into worktrees it makes itself;
+# `moai worktree-new` and `moai worktree-apply` copy them into the worktrees they make.
+# Secret names, links and files over 1 MiB are never copied; keep credentials off this list.
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/agents/
+.claude/skills/
+.claude/rules/
+.claude/hooks/
+.claude/output-styles/

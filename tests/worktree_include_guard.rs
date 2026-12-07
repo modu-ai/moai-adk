@@ -85,7 +85,8 @@ fn no_shipped_or_embedded_file_is_a_worktreeinclude() {
                 );
             }
         }
-        // Only the read-only checker may name the file.
+        // Only the module that reads the list may name the file: it checks the list and, since
+        // SPEC-20261207-worktree-include-copy, copies the files it selects; it never writes it.
         if src.file_name().is_some_and(|n| n != "worktree_include.rs") {
             assert!(
                 !text.contains(".worktreeinclude"),

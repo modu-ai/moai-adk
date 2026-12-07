@@ -1943,6 +1943,7 @@
         "test_home_guard",
         "update_hooks_cli",
         "worktree_cli",
+        "worktree_include_copy",
         "worktree_report"
       ],
       "checks": [
@@ -1993,6 +1994,7 @@
         "tests/test_home_guard.rs",
         "tests/update_hooks_cli.rs",
         "tests/worktree_cli.rs",
+        "tests/worktree_include_copy.rs",
         "tests/worktree_report.rs",
         "tests/repo_scans_table.rs"
       ],
@@ -2008,6 +2010,9 @@
         },
         {
           "prefix": ".gitignore"
+        },
+        {
+          "prefix": ".worktreeinclude"
         },
         {
           "prefix": "CLAUDE.md"
