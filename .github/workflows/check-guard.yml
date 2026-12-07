@@ -19,7 +19,7 @@ name: check-guard
 
 on:
   pull_request:
-    branches: [v2026.11.0]
+    branches: [v4]
     types: [opened, synchronize, reopened, edited]
 
 permissions:

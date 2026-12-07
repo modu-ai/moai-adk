@@ -242,3 +242,27 @@ pub fn wip_check_json<T: Transport, C: crate::forge::policy::Clock>(
         "writes": false,
     }))
 }
+
+#[cfg(test)]
+mod tip_ci_judgment_tests {
+    use super::tip_ci_judgment;
+    use serde_json::json;
+
+    /// SPEC-20261207-release-ci-v4: no workflow runs on a push to the integration branch, so a
+    /// tip commit carries no check run at all. That reads `pending` (not a stop), never `red`.
+    #[test]
+    fn tip_ci_judgment_of_a_commit_with_no_check_run_is_pending() {
+        let verdict = tip_ci_judgment(&[], &["ci".to_string()]);
+        assert_eq!(verdict["state"], "pending", "{verdict}");
+        assert_eq!(verdict["failed"], json!([]), "{verdict}");
+    }
+
+    /// A run of another name does not stand in for the required check, and its failure is not the
+    /// required check's failure.
+    #[test]
+    fn tip_ci_judgment_ignores_runs_of_other_names() {
+        let runs = [json!({"name": "audit-gate", "conclusion": "failure"})];
+        let verdict = tip_ci_judgment(&runs, &["ci".to_string()]);
+        assert_eq!(verdict["state"], "pending", "{verdict}");
+    }
+}

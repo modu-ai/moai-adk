@@ -1,23 +1,20 @@
-//! SPEC-20261120-release-pr-three-os: a release pull request (head branch
-//! `release/v{head}.{yearweek}.{n}` or `release/rc/v{head}.{yearweek}.{n}`, the names of
-//! SPEC-20261125-headver-weekly-release) runs the check set on Windows x86_64 before merge, and the `ci`
-//! aggregate fails unless that job succeeded; every other run is judged as before. The tests run
-//! the workflow's real step scripts in a temporary folder, with stand-in `gh` and `python3`
-//! programs that record what they were asked and fail: no decision asks either
-//! (SPEC-20261130-ci-python-removal). Unix only: the stand-ins are sh scripts.
+//! SPEC-20261120-release-pr-three-os, as SPEC-20261207-release-ci-v4 leaves it: the release
+//! workflow names its branch after the release version (`release/v{head}.{yearweek}.{n}` or
+//! `release/rc/v{head}.{yearweek}.{n}`, the names of SPEC-20261125-headver-weekly-release) and the
+//! branch name is a pusher's text. The `ci` workflow, its decide step and its Windows jobs are
+//! gone: the release workflow runs the three-OS check and build itself. The tests run the
+//! release workflow's real plan step in a temporary folder. Unix only: the step is a bash script.
 
 #![cfg(unix)]
 
-use serde_json::{json, Value};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
 };
 use tempfile::TempDir;
 
-/// A commit id of 40 lowercase hex digits, the shape a release branch name carries.
+/// A commit id of 40 lowercase hex digits, the shape the old release branch name carried.
 const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn repo_file(rel: &str) -> String {
@@ -77,23 +74,6 @@ fn is_key(line: &str) -> bool {
     }
 }
 
-/// The `key: value` lines of the `with:` block of a job block, in order.
-fn inputs(job: &[&str]) -> Vec<(String, String)> {
-    let at = job
-        .iter()
-        .position(|l| l.trim() == "with:")
-        .expect("the job has a `with:` block");
-    job[at + 1..]
-        .iter()
-        .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() >= 6)
-        .filter_map(|l| {
-            l.trim()
-                .split_once(": ")
-                .map(|(k, v)| (k.to_string(), v.trim().to_string()))
-        })
-        .collect()
-}
-
 struct Ran {
     ok: bool,
     stderr: String,
@@ -115,112 +95,6 @@ fn run(script: &str, dir: &Path, env: &[(&str, &str)]) -> Ran {
     }
 }
 
-/// A stand-in program: a sh script that records its name and its arguments in `STUB_LOG` as
-/// `<name> <arguments>`, then runs `body`.
-fn stand_in(bin: &Path, name: &str, body: &str) {
-    let path = bin.join(name);
-    fs::write(
-        &path,
-        format!("#!/bin/sh\nprintf '%s %s\\n' '{name}' \"$*\" >> \"$STUB_LOG\"\n{body}"),
-    )
-    .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// A temporary folder with the stand-in programs on its `PATH`, what they were asked, and the
-/// file a step writes its outputs to.
-struct Folder {
-    dir: TempDir,
-    bin: PathBuf,
-    log: PathBuf,
-    out: PathBuf,
-}
-
-impl Folder {
-    fn with_stand_ins() -> Self {
-        let dir = TempDir::new().unwrap();
-        let bin = dir.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        stand_in(&bin, "gh", "exit 1\n");
-        stand_in(&bin, "python3", "exit 1\n");
-        let log = dir.path().join("calls.log");
-        let out = dir.path().join("step-output.txt");
-        fs::write(&out, "").unwrap();
-        Self { dir, bin, log, out }
-    }
-
-    /// The `PATH` the step sees: the stand-ins first, then the system tools it uses.
-    fn path(&self) -> String {
-        format!("{}:/usr/bin:/bin", self.bin.display())
-    }
-
-    fn calls(&self) -> Vec<String> {
-        fs::read_to_string(&self.log)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
-    }
-
-    /// The value a step wrote to its output file as `<key>=<value>`, or the empty string.
-    fn output(&self, key: &str) -> String {
-        let prefix = format!("{key}=");
-        fs::read_to_string(&self.out)
-            .unwrap_or_default()
-            .lines()
-            .find_map(|l| l.strip_prefix(prefix.as_str()))
-            .unwrap_or_default()
-            .to_string()
-    }
-}
-
-struct Decision {
-    ok: bool,
-    release: String,
-    /// The `matrix` output as far as it parses as JSON, else `Value::Null`.
-    matrix: Value,
-    calls: Vec<String>,
-    stderr: String,
-}
-
-/// Runs the real decide step of the `ci` workflow for an event and a head branch name.
-fn decide(event: &str, head_ref: &str) -> Decision {
-    let script = step_script(&repo_file(".github/workflows/ci.yml"), "decide")
-        .replace("${{ github.event_name }}", event);
-    let f = Folder::with_stand_ins();
-    let (path, log, out) = (
-        f.path(),
-        f.log.to_string_lossy().into_owned(),
-        f.out.to_string_lossy().into_owned(),
-    );
-    let env: [(&str, &str); 4] = [
-        ("PATH", path.as_str()),
-        ("GITHUB_OUTPUT", out.as_str()),
-        ("STUB_LOG", log.as_str()),
-        ("HEAD_REF", head_ref),
-    ];
-    let ran = run(&script, f.dir.path(), &env);
-    let matrix_text = f.output("matrix");
-    Decision {
-        ok: ran.ok,
-        release: f.output("release"),
-        matrix: serde_json::from_str(&matrix_text).unwrap_or(Value::Null),
-        calls: f.calls(),
-        stderr: ran.stderr,
-    }
-}
-
-/// The matrix every run gets: both targets of the support decision, each as a nextest leg and a
-/// rest leg.
-fn full_matrix() -> Value {
-    json!([
-        {"target": "linux-x86_64", "runner": "ubuntu-24.04", "timeout": 30, "leg": "nextest"},
-        {"target": "linux-x86_64", "runner": "ubuntu-24.04", "timeout": 30, "leg": "rest"},
-        {"target": "macos-arm64", "runner": "macos-15", "timeout": 45, "leg": "nextest"},
-        {"target": "macos-arm64", "runner": "macos-15", "timeout": 45, "leg": "rest"},
-    ])
-}
-
 /// Whether the release workflow's plan step accepts `name` as a release branch: a name it accepts
 /// gets past its name checks (shape, serial, pushed commit) and stops at the missing NeXT branch
 /// of an empty folder; a refused name stops at the shape check with its own message.
@@ -240,23 +114,10 @@ fn release_workflow_plan_accepts(name: &str) -> bool {
     !ran.ok && !ran.stderr.contains("the branch must be release/")
 }
 
-/// A pull request whose head branch is a release name runs the full matrix and reports a release
-/// pull request; no program is asked for it.
+/// The names the release workflow's plan step numbers are exactly the two release shapes of one
+/// list; the real script answers for each name.
 #[test]
-fn a_release_pull_request_gets_the_full_matrix_and_the_windows_flag() {
-    for head in ["release/v4.2649.0", "release/rc/v4.2649.0"] {
-        let d = decide("pull_request", head);
-        assert!(d.ok, "{head}: {}", d.stderr);
-        assert_eq!(d.matrix, full_matrix(), "{head}");
-        assert_eq!(d.release, "true", "{head}");
-        assert!(d.calls.is_empty(), "{head}: {:?}", d.calls);
-    }
-}
-
-/// The names the decide step takes as a release pull request are exactly the names the release
-/// workflow's plan step numbers; both real scripts answer for each name of one list.
-#[test]
-fn the_decide_step_and_the_release_workflow_accept_the_same_branch_names() {
+fn the_release_plan_accepts_exactly_the_release_branch_names() {
     let names = [
         "release/v4.2649.0".to_string(),
         "release/rc/v4.2649.0".to_string(),
@@ -271,202 +132,38 @@ fn the_decide_step_and_the_release_workflow_accept_the_same_branch_names() {
         "release/v4.2649.0/x".to_string(),
         "release/".to_string(),
     ];
-    let mut accepted = 0;
-    for name in &names {
-        let d = decide("pull_request", name);
-        let plan = release_workflow_plan_accepts(name);
-        assert_eq!(
-            d.release == "true",
-            plan,
-            "{name}: the decide step says release={:?}, the release workflow {}",
-            d.release,
-            if plan {
-                "accepts the name"
-            } else {
-                "refuses the name"
-            }
-        );
-        accepted += usize::from(plan);
-    }
+    let accepted: Vec<&String> = names
+        .iter()
+        .filter(|name| release_workflow_plan_accepts(name))
+        .collect();
     assert_eq!(
-        accepted, 2,
+        accepted,
+        [&names[0], &names[1]],
         "the list holds two release names and nine others"
     );
 }
 
-/// An ordinary pull request runs the full matrix like every run, and a branch that only looks
-/// like a release is an ordinary pull request.
-#[test]
-fn an_ordinary_pull_request_gets_the_full_matrix_and_no_windows_flag() {
-    for head in [
-        "feature/login-fix".to_string(),
-        format!("release/{}", &HEX[..39]),
-        "release/v4.2648".to_string(),
-        format!("release/{HEX}"),
-        format!("Release/{HEX}"),
-    ] {
-        let d = decide("pull_request", &head);
-        assert!(d.ok, "{head}: {}", d.stderr);
-        assert_eq!(d.release, "false", "{head}");
-        assert_eq!(d.matrix, full_matrix(), "{head}");
-        assert!(d.calls.is_empty(), "{head}: {:?}", d.calls);
-    }
-}
-
-/// A push and a manual run keep the full matrix, report no release pull request and ask nothing;
-/// the event decides, not the branch name.
-#[test]
-fn push_and_dispatch_keep_the_full_matrix() {
-    for event in ["push", "workflow_dispatch"] {
-        for head in ["", "release/v4.2649.0"] {
-            let d = decide(event, head);
-            assert!(d.ok, "{event} {head:?}: {}", d.stderr);
-            assert_eq!(d.matrix, full_matrix(), "{event} {head:?}");
-            assert_eq!(d.release, "false", "{event} {head:?}");
-            assert!(d.calls.is_empty(), "{event} {head:?}: {:?}", d.calls);
-        }
-    }
-}
-
-/// The Windows job of the `ci` workflow calls the target workflow the candidate verification
-/// calls, with its five Windows inputs unchanged, on the pull request's head commit, and only
-/// for a release pull request. Its name stays outside the shapes other readers take for jobs of
-/// the matrix: the merge gate (`src/gate.rs` `watched_check`) and the superseded verdict
-/// (`src/gate_ci_superseded.rs`) read every check run named `ci / …` and count a skipped one as
-/// failed, and this job is skipped on every ordinary run.
-#[test]
-fn the_windows_job_calls_the_candidate_target_with_the_candidates_windows_inputs() {
-    let ci = repo_file(".github/workflows/ci.yml");
-    let job = job_block(&ci, "windows-x86_64");
-    let line = |text: &str| job.iter().any(|l| l.trim() == text);
-    assert!(line("name: windows-check"), "{job:#?}");
-    assert!(
-        !job.iter().any(|l| l.trim().starts_with("name: ci")),
-        "{job:#?}"
-    );
-    assert!(
-        line("uses: ./.github/workflows/candidate-target.yml"),
-        "{job:#?}"
-    );
-    assert!(
-        line("if: ${{ needs.targets.outputs.release == 'true' }}"),
-        "{job:#?}"
-    );
-    let candidate = inputs(&job_block(
-        &repo_file(".github/workflows/candidate.yml"),
-        "windows-x86_64",
-    ));
-    let got = inputs(&job);
-    let without_sha = |v: &[(String, String)]| {
-        v.iter()
-            .filter(|(k, _)| k != "sha")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(without_sha(&got), without_sha(&candidate));
-    let five = [
-        ("target", "windows-x86_64"),
-        ("runner", "windows-2025"),
-        ("timeout", "60"),
-        ("nextest_asset", "x86_64-pc-windows-msvc"),
-        (
-            "nextest_sha256",
-            "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
-        ),
-    ]
-    .map(|(k, v)| (k.to_string(), v.to_string()));
-    assert_eq!(without_sha(&got), five);
-    assert_eq!(
-        got.iter()
-            .find(|(k, _)| k == "sha")
-            .map(|(_, v)| v.as_str()),
-        Some("${{ github.event.pull_request.head.sha }}"),
-        "{got:?}"
-    );
-}
-
-/// The real step of the `ci` aggregate, run over every result its jobs can have: an ordinary
-/// run passes with the Windows job skipped, a release pull request passes only when the Windows
-/// check set succeeded, and a failed matrix never passes.
-#[test]
-fn the_aggregate_fails_when_a_release_pull_requests_windows_check_did_not_succeed() {
-    let script = step_script(&repo_file(".github/workflows/ci.yml"), "aggregate");
-    for (check, release, windows, passes) in [
-        ("success", "false", "skipped", true),
-        ("success", "false", "success", true),
-        ("success", "true", "success", true),
-        ("success", "true", "skipped", false),
-        ("success", "true", "failure", false),
-        ("success", "true", "cancelled", false),
-        ("success", "true", "", false),
-        ("success", "", "skipped", false),
-        ("failure", "false", "skipped", false),
-        ("failure", "true", "success", false),
-        ("cancelled", "true", "success", false),
-        ("skipped", "", "skipped", false),
-    ] {
-        let dir = TempDir::new().unwrap();
-        let summary = dir.path().join("summary.md").to_string_lossy().into_owned();
-        let env = [
-            ("PATH", "/usr/bin:/bin"),
-            ("RELEASE", release),
-            ("WINDOWS", windows),
-            ("GITHUB_STEP_SUMMARY", summary.as_str()),
-        ];
-        let ran = run(
-            &script.replace("${{ needs.check.result }}", check),
-            dir.path(),
-            &env,
-        );
-        assert_eq!(
-            ran.ok, passes,
-            "check={check} release={release:?} windows={windows:?}: {}",
-            ran.stderr
-        );
-    }
-}
-
-/// The build job runs after a merge as before and on a pull request whose head branch begins
-/// with `release/`: its one condition is today's condition with that case added.
-#[test]
-fn the_build_job_runs_on_a_release_pull_request_and_as_before_after_a_merge() {
-    let ci = repo_file(".github/workflows/ci.yml");
-    let job = job_block(&ci, "windows-build");
-    // The job's own condition sits at the job's indentation; its steps have conditions too.
-    let conditions: Vec<&str> = job
-        .iter()
-        .copied()
-        .filter(|l| l.starts_with("    if: "))
-        .map(str::trim)
-        .collect();
-    assert_eq!(
-        conditions,
-        ["if: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') }}"],
-        "{job:#?}"
-    );
-}
-
-/// The head branch name is the pull request author's text: it reaches the scripts of the `ci`
-/// workflow through `env` only, never through an expression inside a script or a condition.
+/// The branch name is the pusher's text: it reaches the scripts of the release workflow through
+/// `env` only, never through an expression inside a script or a condition.
 #[test]
 fn the_head_branch_name_reaches_scripts_through_env_only() {
-    let ci = repo_file(".github/workflows/ci.yml");
-    let elsewhere: Vec<&str> = ci
+    let release = repo_file(".github/workflows/release.yml");
+    let elsewhere: Vec<&str> = release
         .lines()
-        .filter(|l| l.contains("github.head_ref"))
+        .filter(|l| l.contains("github.ref_name"))
         .map(|l| l.trim())
-        .filter(|l| !(l.starts_with("if: ") || l.starts_with("HEAD_REF: ")))
+        .filter(|l| !l.starts_with("REF_NAME: "))
         .collect();
     assert!(elsewhere.is_empty(), "{elsewhere:#?}");
-    let decide = job_block(&ci, "targets");
-    let run_at = decide
+    let plan = job_block(&release, "plan");
+    let run_at = plan
         .iter()
         .position(|l| l.trim() == "run: |")
-        .expect("the targets job has a script");
+        .expect("the plan job has a script");
     assert!(
-        decide[..run_at]
+        plan[..run_at]
             .iter()
-            .any(|l| l.trim() == "HEAD_REF: ${{ github.head_ref }}"),
-        "{decide:#?}"
+            .any(|l| l.trim() == "REF_NAME: ${{ github.ref_name }}"),
+        "{plan:#?}"
     );
 }

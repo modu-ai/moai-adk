@@ -26,7 +26,10 @@ fn repo_text(relative: &str) -> String {
 }
 
 static WORKFLOW: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflows/release.yml"));
-static CI: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflows/ci.yml"));
+/// The reusable workflow the release workflow calls for its checks; the release workflow pins
+/// every action to the same commit it pins.
+static CANDIDATE_TARGET: LazyLock<String> =
+    LazyLock::new(|| repo_text(".github/workflows/candidate-target.yml"));
 const NUMBER_STEP: &str = "Number the release";
 const VERIFY_STEP: &str = "Binaries, tag and release note agree";
 
@@ -551,26 +554,39 @@ fn the_head_file_must_hold_one_head() {
     }
 }
 
-/// Fake `moai-cli` and `moai` that print the given two `--version` lines.
-fn fake_binaries(dir: &Path, first: &str, second: &str) {
+/// The legs of the build matrix as `(target, binary file name)`: the binary is `moai` on Linux
+/// and macOS and `moai.exe` on Windows.
+const TARGETS: [(&str, &str); 3] = [
+    ("linux-x86_64", "moai"),
+    ("macos-arm64", "moai"),
+    ("windows-x86_64", "moai.exe"),
+];
+
+/// A fake binary named `exe` that prints the given two `--version` lines.
+fn fake_binaries(dir: &Path, exe: &str, first: &str, second: &str) {
     let bin = dir.join("target/release");
     fs::create_dir_all(&bin).unwrap();
-    for name in ["moai-cli", "moai"] {
-        let path = bin.join(name);
-        fs::write(
-            &path,
-            format!("#!/bin/sh\nprintf '%s\\n' '{first}'\nprintf '%s\\n' '{second}'\n"),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let path = bin.join(exe);
+    fs::write(
+        &path,
+        format!("#!/bin/sh\nprintf '%s\\n' '{first}'\nprintf '%s\\n' '{second}'\n"),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 struct Verify {
     ok: bool,
     stderr: String,
     summary: String,
+}
+
+/// The matrix leg a verification runs for, and whether the release is a pre-release.
+struct Leg<'a> {
+    target: &'a str,
+    exe: &'a str,
+    prerelease: &'a str,
 }
 
 fn verify(
@@ -580,8 +596,14 @@ fn verify(
     serial: &str,
     tag: &str,
     branch: &str,
+    target: (&str, &str),
 ) -> Verify {
-    verify_with(first, second, version, serial, tag, branch, "false")
+    let leg = Leg {
+        target: target.0,
+        exe: target.1,
+        prerelease: "false",
+    };
+    verify_with(first, second, version, serial, tag, branch, &leg)
 }
 
 fn verify_with(
@@ -591,11 +613,11 @@ fn verify_with(
     serial: &str,
     tag: &str,
     branch: &str,
-    prerelease: &str,
+    leg: &Leg,
 ) -> Verify {
     let tmp = TempDir::new().unwrap();
     let dir = fs::canonicalize(tmp.path()).unwrap();
-    fake_binaries(&dir, first, second);
+    fake_binaries(&dir, leg.exe, first, second);
     let script = dir.join("verify.sh");
     fs::write(&script, step_script(VERIFY_STEP)).unwrap();
     let summary = dir.join("summary.md");
@@ -610,8 +632,10 @@ fn verify_with(
         .env("SERIAL", serial)
         .env("TAG", tag)
         .env("SHA", "a".repeat(40))
-        .env("PRERELEASE", prerelease)
+        .env("PRERELEASE", leg.prerelease)
         .env("REF_NAME", branch)
+        .env("TARGET", leg.target)
+        .env("EXE", leg.exe)
         .env("GITHUB_STEP_SUMMARY", &summary)
         .output()
         .unwrap();
@@ -624,10 +648,17 @@ fn verify_with(
 
 const RELEASE_LINE: &str = "release build 0 (MOAI_RELEASE_VERSION), built 2026-11-25 UTC (ISO week 2026-W48), package 2026.11.0-rc.1";
 
-/// REQ-8 and REQ-9: the build job writes the release note only when both binaries and the tag
-/// spell the version.
+/// REQ-8 and REQ-9: the build job writes the release note only when the binary and the tag spell
+/// the version, on every target leg of the matrix (`moai` on Linux and macOS, `moai.exe` on
+/// Windows).
 #[test]
 fn the_build_job_checks_both_lines_and_the_tag() {
+    for target in TARGETS {
+        build_job_checks_both_lines_and_the_tag_on(target);
+    }
+}
+
+fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str)) {
     let good = verify(
         "moai-cli 4.2649.0 (rust)",
         RELEASE_LINE,
@@ -635,10 +666,11 @@ fn the_build_job_checks_both_lines_and_the_tag() {
         "0",
         "moai-adk-v4.2649.0",
         "release/v4.2649.0",
+        target,
     );
-    assert!(good.ok, "{}", good.stderr);
+    assert!(good.ok, "{target:?}: {}", good.stderr);
     for text in [
-        "## Release note: moai-adk-v4.2649.0",
+        format!("## Release note: moai-adk-v4.2649.0 ({})", target.0).as_str(),
         "- version: 4.2649.0",
         "- serial: 0",
         "- pre-release: no",
@@ -653,9 +685,13 @@ fn the_build_job_checks_both_lines_and_the_tag() {
         "0",
         "moai-adk-v4.2649.0",
         "release/rc/v4.2649.0",
-        "true",
+        &Leg {
+            target: target.0,
+            exe: target.1,
+            prerelease: "true",
+        },
     );
-    assert!(rc.ok, "{}", rc.stderr);
+    assert!(rc.ok, "{target:?}: {}", rc.stderr);
     // A candidate's note says it is a pre-release.
     assert!(rc.summary.contains("- pre-release: yes"), "{}", rc.summary);
 
@@ -769,10 +805,10 @@ fn the_build_job_checks_both_lines_and_the_tag() {
         ),
     ];
     for (first, second, version, serial, tag, branch) in bad {
-        let run = verify(first, second, version, serial, tag, branch);
+        let run = verify(first, second, version, serial, tag, branch, target);
         assert!(
             !run.ok,
-            "{first:?} / {second:?} / {tag} / {serial} / {branch} passed"
+            "{target:?}: {first:?} / {second:?} / {tag} / {serial} / {branch} passed"
         );
         assert!(
             !run.summary.contains("Release note"),
@@ -797,6 +833,8 @@ fn the_build_job_checks_both_lines_and_the_tag() {
         .env("SHA", "a".repeat(40))
         .env("PRERELEASE", "false")
         .env("REF_NAME", "release/v4.2649.0")
+        .env("TARGET", target.0)
+        .env("EXE", target.1)
         .env("GITHUB_STEP_SUMMARY", dir.join("summary.md"))
         .output()
         .unwrap();
@@ -834,7 +872,8 @@ fn the_workflow_publishes_nothing() {
     ] {
         assert!(!code.contains(text), "{text}");
     }
-    // Every permissions block is `contents: read` and nothing else.
+    // Every permissions block is `contents: read` and nothing else; the aggregate job holds an
+    // empty token (`permissions: {}`).
     let mut blocks = 0;
     let lines: Vec<&str> = WORKFLOW.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -843,7 +882,18 @@ fn the_workflow_publishes_nothing() {
             assert_eq!(lines[i + 1].trim(), "contents: read", "line {}", i + 1);
         }
     }
-    assert_eq!(blocks, 3, "the workflow and its two jobs");
+    assert_eq!(
+        blocks, 6,
+        "the workflow, the plan, the three checks and the build"
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.trim() == "permissions: {}")
+            .count(),
+        1,
+        "the aggregate job holds an empty token"
+    );
     assert!(!code.contains("write"), "no write permission or step");
     for script in all_scripts() {
         for word in [
@@ -884,7 +934,7 @@ fn the_workflow_publishes_nothing() {
             "{var} is set"
         );
     }
-    // Every action is pinned to a full commit id, the one ci.yml uses.
+    // Every action is pinned to a full commit id, the one candidate-target.yml uses.
     let mut uses = 0;
     for line in WORKFLOW
         .lines()
@@ -897,8 +947,8 @@ fn the_workflow_publishes_nothing() {
             "{spec}"
         );
         assert!(
-            CI.contains(&format!("{action}@{sha}")),
-            "ci.yml does not pin {spec}"
+            CANDIDATE_TARGET.contains(&format!("{action}@{sha}")),
+            "candidate-target.yml does not pin {spec}"
         );
         uses += 1;
     }
@@ -928,7 +978,8 @@ fn the_jobs_keep_their_settings() {
     ] {
         assert!(!code.contains(word), "the workflow holds {word:?}");
     }
-    let (plan_job, build_job) = code.split_once("\n  build:\n").expect("a build job");
+    let (plan_job, rest) = code.split_once("\n  build:\n").expect("a build job");
+    let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
     assert!(plan_job.contains("\n  plan:\n"), "a plan job");
     // Every checkout keeps no credential; the plan reads every tag of the clone it checks out.
     assert_eq!(code.matches("uses: actions/checkout@").count(), 2);
@@ -941,13 +992,32 @@ fn the_jobs_keep_their_settings() {
         plan_job.contains("fetch-depth: 0"),
         "the plan reads the history"
     );
-    // The build waits for the plan, builds the commit the plan checked and takes its clock reading.
-    assert!(build_job.contains("needs: plan"));
+    // The build waits for the plan and the three target checks, runs on each matrix leg's runner,
+    // builds the commit the plan checked and takes its clock reading.
+    assert!(build_job
+        .contains("needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64]"));
+    assert!(build_job.contains("runs-on: ${{ matrix.runner }}"));
+    for (target, exe) in TARGETS {
+        let leg = build_job
+            .split(&format!("- target: {target}\n"))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no matrix leg {target}"));
+        assert!(
+            leg.lines()
+                .take(2)
+                .any(|l| l.trim() == format!("exe: {exe}")),
+            "the leg {target} does not name the binary {exe}"
+        );
+    }
     assert!(build_job.contains("ref: ${{ needs.plan.outputs.sha }}"));
     assert!(build_job.contains("SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}"));
-    // Both jobs run their scripts under bash.
-    assert_eq!(code.matches("shell: bash").count(), 2);
-    assert!(plan_job.contains("shell: bash") && build_job.contains("shell: bash"));
+    // Every job that runs a script runs it under bash.
+    assert_eq!(code.matches("shell: bash").count(), 3);
+    assert!(
+        plan_job.contains("shell: bash")
+            && build_job.contains("shell: bash")
+            && ci_job.contains("shell: bash")
+    );
 }
 
 /// SPEC-20261121-moai-name REQ-25: the tag family the plan script names, the `TAG_PREFIX` of
