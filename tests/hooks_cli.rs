@@ -33,6 +33,62 @@ fn plan_apply(root: &Path, host: &str) -> (Value, Value) {
     (plan, applied)
 }
 
+/// What the preview of a hook set tells a person about each command it would install, and
+/// where those commands appear in the help: every entry of `hooks` (the plan) and of
+/// `hooks_generated` (the apply) carries its own one-line `does`; the three commands the host
+/// runs (`hook-dispatch`, `claim-verify`, `hook-receipt`) stay out of the root help, which lists
+/// what a person types, and `help --all` lists them.
+#[test]
+fn the_hooks_preview_says_what_each_command_does_and_the_root_help_keeps_them_out() {
+    let p = project();
+    let (plan, applied) = plan_apply(p.path(), "claude");
+    for (name, list) in [
+        ("hooks", &plan["hooks"]),
+        ("hooks_generated", &applied["hooks_generated"]),
+    ] {
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), 4, "{name}");
+        let mut lines = std::collections::BTreeSet::new();
+        for hook in list {
+            let does = hook["does"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: no `does` in {hook}"));
+            assert!(
+                !does.is_empty() && !does.contains('\n') && does.chars().count() <= 120,
+                "{name}: `does` is not one short line: {does:?}"
+            );
+            lines.insert(does.to_string());
+        }
+        assert_eq!(
+            lines.len(),
+            4,
+            "{name}: two commands share one line: {lines:?}"
+        );
+    }
+    // The line is for the preview only: the written settings carry the handler, not the line.
+    let settings = read_json(&p.path().join(".claude/settings.json"));
+    assert!(
+        !settings["hooks"].to_string().contains("\"does\""),
+        "the settings file carries a preview field"
+    );
+    for word in ["hook-dispatch", "claim-verify", "hook-receipt"] {
+        let shown_in_root = moai_cli::help::GROUPS
+            .iter()
+            .flat_map(|g| g.commands.iter())
+            .find(|(w, _)| *w == word)
+            .map(|(_, shown)| *shown);
+        assert_eq!(
+            shown_in_root,
+            Some(false),
+            "{word} is in the root help, or in no group"
+        );
+        assert!(
+            moai_cli::help::group_of(word).is_some(),
+            "{word} is not in `help --all`"
+        );
+    }
+}
+
 /// AC-1 (Claude): plan writes nothing, apply writes `hooks` and the receipt, re-plan is a no-op.
 #[test]
 fn claude_plan_apply_replan_is_noop() {
