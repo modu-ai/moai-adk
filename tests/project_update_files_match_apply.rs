@@ -11,6 +11,7 @@ mod go_project_real_run;
 
 use common::CleanEnv;
 use go_project_real_run::{install_step, GoFx, Node};
+use moai_cli::project_update::leftovers::GO_BACKUPS;
 use moai_cli::state_root::{GO_BACKUP, MOAI_DIR};
 use serde_json::{json, Value};
 use std::{
@@ -198,8 +199,12 @@ fn previewed(step: &Value) -> Result<BTreeSet<String>, String> {
             step["step"], step["preview"]
         )
     })?;
-    Ok(files
-        .iter()
+    Ok(writing_rows(files))
+}
+
+/// The paths of the rows that write: `create`, `update`, `merge`, `remove`, `move`, `copy`.
+fn writing_rows(rows: &[Value]) -> BTreeSet<String> {
+    rows.iter()
         .filter(|f| {
             matches!(
                 f["action"].as_str(),
@@ -207,7 +212,20 @@ fn previewed(step: &Value) -> Result<BTreeSet<String>, String> {
             )
         })
         .map(|f| f["path"].as_str().unwrap().to_string())
-        .collect())
+        .collect()
+}
+
+/// [`writing_rows`] of a JSON array that must be there (a `files` key of a decline object, say).
+fn rows_written(rows: &Value) -> BTreeSet<String> {
+    writing_rows(
+        rows.as_array()
+            .unwrap_or_else(|| panic!("no rows where rows are expected: {rows}")),
+    )
+}
+
+/// The command of a decline object, as a step the fixtures' `apply_step` can run.
+fn command_step(argv: &Value) -> Value {
+    json!({"step": "decline", "apply": {"argv": argv, "stdin": Value::Null}})
 }
 
 /// The files `after` holds that `before` did not hold or held with other bytes, and the files
@@ -624,11 +642,19 @@ fn the_go_residue_preview_names_the_files_go_residue_apply_moves() {
     go_compare_folders(&fx, &step);
 }
 
-#[test]
-fn the_settings_merge_preview_names_the_files_claude_settings_apply_writes() {
+/// A Go project whose user settings moved with the Go folder and whose profile is written: the
+/// settings merge now asks what to merge back.
+///
+/// With `own`, the project already holds that settings file when the install steps run (written
+/// after the move, so it is the project's own): a `statusLine` there that differs from the earlier
+/// one is a conflict.
+fn go_project_awaiting_settings_merge(own: Option<&str>) -> GoFx {
     let fx = go_project_with_user_settings();
     let moved = step_named(&fx.update_plan(), "go-state");
     assert_eq!(fx.apply_step(&moved)["ok"], json!(true));
+    if let Some(body) = own {
+        fx.write(".claude/settings.json", body);
+    }
     fx.with_profile();
     for step in steps(&fx.update_plan())
         .into_iter()
@@ -636,9 +662,195 @@ fn the_settings_merge_preview_names_the_files_claude_settings_apply_writes() {
     {
         assert_eq!(fx.apply_step(&step)["ok"], json!(true), "{step}");
     }
+    fx
+}
+
+#[test]
+fn the_settings_merge_preview_names_the_files_claude_settings_apply_writes() {
+    let fx = go_project_awaiting_settings_merge(None);
     let step = step_named(&fx.update_plan(), "claude-settings-merge");
     assert_eq!(step["state"], json!("needs_decision"), "{step}");
     go_compare(&fx, &step);
+}
+
+/// A decline round trip of a choice step: its `decline.files` name the record the printed decline
+/// command writes (a `create` while there is no record); once the step reads `skip` the same
+/// command changes nothing and names nothing, and `decline.ask_again_files` name what the
+/// ask-again command writes (an `update`).
+fn decline_round_trip(
+    step_name: &str,
+    plan: &dyn Fn() -> Value,
+    run: &dyn Fn(&Value) -> Value,
+    files: &dyn Fn() -> BTreeMap<String, Vec<u8>>,
+) {
+    let step = step_named(&plan(), step_name);
+    assert_eq!(step["state"], json!("needs_decision"), "{step}");
+    let decline = step["preview"]["decline"].clone();
+    let said = rows_written(&decline["files"]);
+    assert_eq!(
+        said.len(),
+        1,
+        "{step_name}: the decline writes one record: {decline}"
+    );
+    assert_eq!(decline["files"][0]["action"], json!("create"), "{decline}");
+    let before = files();
+    let v = run(&command_step(&decline["argv"]));
+    assert_eq!(v["ok"], json!(true), "{step_name}: {v}");
+    assert_eq!(
+        said,
+        written(&before, &files()),
+        "{step_name}: the decline preview and its command differ"
+    );
+
+    let step = step_named(&plan(), step_name);
+    assert_eq!(step["state"], json!("skip"), "{step}");
+    let decline = step["preview"]["decline"].clone();
+    assert!(
+        rows_written(&decline["files"]).is_empty(),
+        "{step_name}: a recorded decline changes nothing: {decline}"
+    );
+    let before = files();
+    assert_eq!(run(&command_step(&decline["argv"]))["ok"], json!(true));
+    assert_eq!(
+        before,
+        files(),
+        "{step_name}: the recorded decline wrote something"
+    );
+    let said = rows_written(&decline["ask_again_files"]);
+    assert_eq!(
+        decline["ask_again_files"][0]["action"],
+        json!("update"),
+        "{decline}"
+    );
+    let v = run(&command_step(&decline["ask_again_argv"]));
+    assert_eq!(v["ok"], json!(true), "{step_name}: {v}");
+    assert_eq!(
+        said,
+        written(&before, &files()),
+        "{step_name}: the ask-again preview and its command differ"
+    );
+}
+
+#[test]
+fn the_agents_picks_decline_previews_the_record_its_command_writes() {
+    let fx = picks_project();
+    decline_round_trip(
+        "agents-picks",
+        &|| fx.plan(),
+        &|step| fx.apply_step(step),
+        &|| fx.files(),
+    );
+}
+
+#[test]
+fn the_agents_local_merge_decline_previews_the_record_its_command_writes() {
+    let fx = settled();
+    let claude = fs::read_to_string(fx.root.join("CLAUDE.md")).unwrap();
+    fx.write("CLAUDE.md", &format!("{claude}\n@AGENTS.md\n"));
+    fx.write("AGENTS.local.md", "# My notes\n\nReply in Korean.\n");
+    decline_round_trip(
+        "agents-local-merge",
+        &|| fx.plan(),
+        &|step| fx.apply_step(step),
+        &|| fx.files(),
+    );
+}
+
+/// Applies the command of one preview choice in the Go fixture and checks the files it changed
+/// against the choice's own `files` rows.
+fn go_compare_choice(fx: &GoFx, id: &str, choice: &Value) {
+    let said = rows_written(&choice["files"]);
+    assert!(!said.is_empty(), "choice {id} names no file: {choice}");
+    let before = go_files(fx);
+    let v = fx.apply_step(&json!({"step": id, "apply": choice["apply"]}));
+    assert_eq!(v["ok"], json!(true), "choice {id}: {v}");
+    assert_eq!(
+        said,
+        written(&before, &go_files(fx)),
+        "choice {id}: the preview and its command differ"
+    );
+}
+
+fn choice_named(step: &Value, id: &str) -> Value {
+    step["preview"]["choices"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["id"] == json!(id)))
+        .unwrap_or_else(|| panic!("no `{id}` choice: {step}"))
+        .clone()
+}
+
+/// A conflict of the settings merge: the project's `statusLine` is not the earlier one. Its two
+/// choices name the files they write: `keep-mine` merges the rest into the settings file, `skip`
+/// writes the decline record.
+#[test]
+fn the_settings_conflict_choices_preview_the_files_their_commands_write() {
+    let own = json!({"statusLine": {"type": "command", "command": "current-status"}}).to_string();
+    let fx = go_project_awaiting_settings_merge(Some(&own));
+    let step = step_named(&fx.update_plan(), "claude-settings-merge");
+    assert_eq!(step["state"], json!("conflict"), "{step}");
+    go_compare_choice(&fx, "keep-mine", &choice_named(&step, "keep-mine"));
+    // The conflict stays after keep-mine: the way out is the decline.
+    let step = step_named(&fx.update_plan(), "claude-settings-merge");
+    assert_eq!(step["state"], json!("conflict"), "{step}");
+    go_compare_choice(&fx, "skip", &choice_named(&step, "skip"));
+}
+
+/// A settled project that still has the Go backups folder: a leftover the plan lets the user
+/// keep. The folder name is spelled by the library's constant.
+fn project_with_go_backups() -> Fx {
+    let fx = settled();
+    fx.write(&format!("{GO_BACKUPS}/20260101T000000Z/old.txt"), "old\n");
+    fx
+}
+
+fn leftover_of(plan: &Value, path: &str) -> Value {
+    plan["leftovers"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["path"] == json!(path)))
+        .unwrap_or_else(|| panic!("no leftover {path}: {}", plan["leftovers"]))
+        .clone()
+}
+
+/// A kept leftover names the record its `keep` command writes (a `create` while there is none);
+/// kept already, the same command names nothing and the `ask_again` command names the record (an
+/// `update`).
+#[test]
+fn a_kept_leftover_previews_the_record_its_keep_command_writes() {
+    let fx = project_with_go_backups();
+    let path = format!("{GO_BACKUPS}/");
+    let entry = leftover_of(&fx.plan(), &path);
+    let said = rows_written(&entry["keep_files"]);
+    assert_eq!(said.len(), 1, "{entry}");
+    assert_eq!(entry["keep_files"][0]["action"], json!("create"), "{entry}");
+    let before = fx.files();
+    let v = fx.apply_step(&command_step(&entry["keep"]));
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(said, written(&before, &fx.files()), "keep");
+
+    let entry = leftover_of(&fx.plan(), &path);
+    assert_eq!(entry["kept"], json!(true), "{entry}");
+    assert!(rows_written(&entry["keep_files"]).is_empty(), "{entry}");
+    let said = rows_written(&entry["ask_again_files"]);
+    assert_eq!(
+        entry["ask_again_files"][0]["action"],
+        json!("update"),
+        "{entry}"
+    );
+    let before = fx.files();
+    let v = fx.apply_step(&command_step(&entry["ask_again"]));
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(said, written(&before, &fx.files()), "ask again");
+}
+
+#[test]
+fn the_settings_merge_decline_previews_the_record_its_command_writes() {
+    let fx = go_project_awaiting_settings_merge(None);
+    decline_round_trip(
+        "claude-settings-merge",
+        &|| fx.update_plan(),
+        &|step| fx.apply_step(step),
+        &|| go_files(&fx),
+    );
 }
 
 #[test]

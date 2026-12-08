@@ -2354,9 +2354,11 @@ fn claude_settings_merge_step(root: &Path, shown: &str, install_pending: bool) -
             let plan = claude::settings_plan_in(root, &desired, SettingsScope::Project).ok()?;
             keep_mine_choice(root, shown, &conflicts, &plan, mine)
         });
+        let declining = declined::decline_object(shown, NAME, &found.sha256, false);
         let skip = json!({
             "id": "skip",
-            "effect": declined::decline_object(shown, NAME, &found.sha256, false)["effect"],
+            "effect": declining["effect"],
+            "files": declining["files"],
             "apply": {"argv": declined::decline_argv(shown, NAME, &found.sha256), "stdin": Value::Null},
         });
         pv["choices"] = json!(keep.into_iter().chain([skip]).collect::<Vec<_>>());
@@ -2755,10 +2757,12 @@ fn claude_md_step(root: &Path, shown: &str, backup: &[Step], pick_only: bool) ->
         )
     };
     if let Some(sha) = &source {
+        let declining = declined::decline_object(shown, NAME, sha, false);
         choices.push(json!({
             "id": "leave",
             "recommended": false,
-            "effect": declined::decline_object(shown, NAME, sha, false)["effect"],
+            "effect": declining["effect"],
+            "files": declining["files"],
             "apply": {"argv": declined::decline_argv(shown, NAME, sha), "stdin": Value::Null},
         }));
     }
