@@ -168,6 +168,21 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `tests/check_guard_test.py`(24)는 그대로예요(REQ-5). 리더가 제안한 "통과하는 것도 옮긴 뒤 지우기"는 SPEC REQ-5와 맞지 않아서 따르지 않았어요. 이 모듈은 `check-guard.yml`이 매 PR마다 돌리는 `tools/check_guard.py`의 유일한 테스트예요.
 - `tools/local_check.sh`와 `.github/workflows/**`는 건드리지 않았어요.
 
+### 수용 기준 상태
+
+`moai check affected`는 Python 모듈을 하나도 고르지 않아요(`src/check_affected.rs`의 스캔 목록 읽기 주석: "a `unittest` check names no target: no Python module is selected"). 그래서 이 명령을 verify로 적은 AC-1, AC-4, AC-5의 Python 부분은 이 명령으로 증명할 수 없고, 레인은 Python을 돌리지 않아요(프로젝트 규칙).
+
+| AC | 상태 | 근거 |
+| --- | --- | --- |
+| AC-1 | `check affected --card`는 PASS(READY 노트), unittest 단계 `OK`는 `not_run` | 새 릴리스 실행의 Linux `check` 잡이 증거예요 |
+| AC-2 | 충족 | `cargo nextest run --offline --locked --test self_audit_cli` 5 passed. 표 테스트는 Scope가 허용한 `tests/self_audit_rules.rs`에 있고 114 passed, 뮤턴트 4개가 실패해요 |
+| AC-3 | 충족 | `grep -c "def test_" tests/*_test.py` 합 258개 메서드, 21개 모듈 |
+| AC-4 | `not_run` | `local_check_test.py`는 두 메서드와 안 쓰는 상수만 지웠어요. 남은 52개는 돌리지 않았어요 |
+| AC-5 | `not_run` | `check_guard_test.py`는 손대지 않았어요(24개). 돌리지 않았어요 |
+| AC-6 | 충족 | 체크는 `.claude/worktrees/c843-orphan-python-spec`에서 받았고 실행 전 `git status --short`가 비었어요. 무시된 항목은 `.claude/`, `CLAUDE.local.md`, `target/`뿐이고 `ci.yml` 사본과 `docs/`는 없어요 |
+
+고친 Python 파일 4개(`smoke_harness_test.py`, `support_matrix_test.py`, `local_check_test.py`, `ci_install_ripgrep_test.py`)는 실행하지 않았어요. 편집 뒤 Pyright 정적 진단에는 정의되지 않은 이름이나 문법 오류가 없고, 원래 있던 Optional 경고만 남았어요. 정적 진단은 실행 증거가 아니에요.
+
 ### 알려진 빈틈
 
 - `smoke` 영역 중 `launcher`와 `project`를 실제 바이너리로 도는 확인이 없어졌어요. 릴리스 `Smoke` 단계(`candidate-target.yml`)는 `install`과 `update`만 돌아요. 그 단계에 두 영역을 더하는 일은 `.github/workflows/**`라서 따로 tier 2 카드가 해요(`docs/later.md`에 한 줄, 리더 몫).
