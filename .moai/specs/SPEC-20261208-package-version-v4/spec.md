@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-package-version-v4
 title: "패키지 버전 이름표를 v4로: Cargo.toml은 head만 담은 4.0.0, 지금 제품을 가리키는 2026.11.0-rc.1 문장만 바꿔요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-08
 branch: card/package-version-v4-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 note:875:13617과 결정 로그 107·108(2026-12-08 14:0x·14:1x KST): 사용자가 승인하면서 Q1(CalVer 예시 2026.12.0-rc.1)과 Q2(session-check가 빌드 버전)를 골랐어요. 승인 digest는 리더가 head 5669160603의 spec.md에서 읽은 값이고, 작성 레인이 같은 head의 `moai spec show` approval_digest와 결정 로그 줄을 다시 읽어 세 곳이 같음을 확인하고 옮겨 적었어요.", digest: "sha256:0ee748a94cf3e256d6be21912ab866384551ceb70ef66d20888937e5f37ac045"}
 ---
 
 # 패키지 버전 이름표를 v4로: Cargo.toml은 head만 담은 4.0.0, 지금 제품을 가리키는 2026.11.0-rc.1 문장만 바꿔요
