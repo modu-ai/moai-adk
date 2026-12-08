@@ -1,39 +1,10 @@
 ---
-// The right sidebar's "On this page" table of contents, followed by the 모두의AI logo that
-// every page carries in this column (user review, C-686: moved here from the footer).
-// The default component reads `Astro.locals.starlightRoute`, which overrides receive too.
+// The right sidebar's "On this page" table of contents, as Starlight renders it. The 모두의AI
+// logo no longer sits under it: it shows once per page, in the footer (C-881, user review
+// 2026-12-08: the logo under the contents and the one in the footer read as two logos).
+// This pass-through stays only because astro.config.mjs still names it; that file is held by
+// another open card, so the override and its config line go together in a later change.
 import Default from '@astrojs/starlight/components/TableOfContents.astro';
-// The design system's wide wordmark, unchanged (C-881, user instruction 2026-12-08: the
-// wide logo, not the square one): dark ink for the light theme, paper ink for the dark
-// theme. One shows at a time: Starlight's classes hide the other by the theme on <html>.
-import logoInk from '../assets/moai-wide-ink.svg';
-import logoPaper from '../assets/moai-wide-paper.svg';
 ---
 
 <Default />
-
-{/* `class` stays the first attribute (the built markup is checked); the block is not indexed. */}
-<div class="moai-aside-logo" data-pagefind-ignore>
-	<img
-		class="moai-wide-ink dark:sl-hidden"
-		src={logoInk.src}
-		width={logoInk.width}
-		height={logoInk.height}
-		alt="모두의AI"
-	/>
-	<img
-		class="moai-wide-paper light:sl-hidden"
-		src={logoPaper.src}
-		width={logoPaper.width}
-		height={logoPaper.height}
-		alt="모두의AI"
-	/>
-</div>
-
-<style>
-	/* Set the height, keep the ratio (176.89 × 30.41). */
-	.moai-aside-logo img {
-		height: 1.5rem;
-		width: auto;
-	}
-</style>

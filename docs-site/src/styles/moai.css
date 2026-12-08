@@ -318,16 +318,6 @@ a.moai-site-version:hover {
 }
 
 /*
- * The 모두의AI logo sits under the right sidebar's table of contents (user review, C-686:
- * moved from the footer). The wordmark images and their sizing live in the scoped style of
- * src/components/TableOfContents.astro (C-881); only the block's spacing stays here.
- */
-.moai-aside-logo {
-	margin-block: 1.25rem 0;
-	text-align: left;
-}
-
-/*
  * The components below follow the design canvas (C-881). Each selector is one Starlight
  * itself renders (dist/components, dist/user-components, dist/style); Starlight scopes its
  * component styles inside cascade layers, so these plain selectors win without !important.
