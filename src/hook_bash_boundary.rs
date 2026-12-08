@@ -2417,6 +2417,8 @@ impl Walker<'_> {
         state: &mut State,
         depth: usize,
     ) -> Verdict {
+        // The names these assignments set from a finder's result (REQ-9 of the process rule).
+        let mut holding: Vec<String> = Vec::new();
         loop {
             let Some(first) = words.first() else {
                 return Ok(());
@@ -2429,11 +2431,15 @@ impl Walker<'_> {
                 if assigned == CDPATH_ARRAY {
                     return Err(Class::Unreadable);
                 }
+                if holds_finder_result(first, state) {
+                    holding.push(assigned.clone());
+                }
                 prefix.insert(assigned, value_of(&value));
                 words = &words[1..];
                 if words.is_empty() {
-                    // Nothing runs: the variables stay for the commands after it, as at the
-                    // start of a line.
+                    // Nothing runs: the variables, and the names that hold a finder's result,
+                    // stay for the commands after it, as at the start of a line.
+                    state.found.extend(holding);
                     for (name, value) in prefix {
                         if is_git_env_name(&name) {
                             state.git_env.insert(name, value);

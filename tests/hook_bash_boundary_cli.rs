@@ -3772,6 +3772,40 @@ fn ac4_what_passes_without_the_assignment_passes_with_it() {
     );
 }
 
+// SPEC-20261209-hook-assign-after-reserved-word AC-3 (REQ-4): a name that holds the result of a
+// finding command stays a finder result after a reserved word, as it does on a line of its own:
+// a lane session that ends the processes it names is refused. Before the rule these lines were
+// refused as unreadable only because the assignment stood where the command word does.
+#[test]
+fn ac3_a_finder_result_held_after_a_reserved_word_reaches_the_commands_after_it() {
+    let w = World::new();
+    let plain = "P=$(pgrep x); kill $P";
+    assert_eq!(
+        w.verdict(S::Own, plain).as_deref(),
+        Some("process-kill"),
+        "{plain:?}"
+    );
+    for with in [
+        "if P=$(pgrep x); then kill $P; fi",
+        "while P=$(pgrep x); do kill $P; done",
+        "until P=$(pgrep x); do kill $P; done",
+        "{ P=$(pgrep x); kill $P; }",
+        "if ! P=$(pgrep x); then kill $P; fi",
+        "if P=$(pgrep x) Q=1; then kill $P; fi",
+        "if Q=1; then P=$(pgrep x); kill $P; fi",
+    ] {
+        let out = w.run(S::Own, with, "default");
+        assert!(
+            out.stdout.contains("moai-boundary/process-kill"),
+            "{with:?}: {}",
+            out.stdout
+        );
+    }
+    // `time` in front of the assignment is refused too, as `unreadable`.
+    let out = w.run(S::Own, "time P=$(pgrep x); kill $P", "default");
+    assert!(out.stdout.contains("\"deny\""), "{}", out.stdout);
+}
+
 // SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-2): `CDPATH` and the zsh `cdpath`
 // make the folder of a later `cd` unreadable behind an assignment as they do at the start of a
 // line.
