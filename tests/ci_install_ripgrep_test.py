@@ -14,8 +14,6 @@ import tarfile
 import tempfile
 import unittest
 
-import yaml
-
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "tools/ci-install-ripgrep.sh"
 PINS = {
@@ -282,16 +280,6 @@ class InstallerTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(self.calls("sudo"), [])
             self.assertEqual(self.calls("curl"), [])
-
-    def test_workflow_macos_brew_path_is_still_executable(self):
-        flow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        step = next(s for s in flow["jobs"]["check"]["steps"] if s.get("name") == "Install and verify ripgrep (C10a baseline)")
-        result = self.run_checked(["/bin/bash", "-e", "-o", "pipefail", "-c", step["run"]],
-                                  {**self.env, "RUNNER_OS": "macOS"}, cwd=ROOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls("brew"), [["install", "ripgrep"]])
-        self.assertEqual(self.calls("sudo"), [])
-        self.assertEqual(self.calls("curl"), [])
 
     def test_pinned_version_accepts_exact_token_and_official_revision_suffix(self):
         for text in ("ripgrep 14.1.1", "ripgrep 14.1.1 (rev 4649aa9)",

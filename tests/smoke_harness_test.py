@@ -2,10 +2,13 @@
 auditors share. It boots the built binary in an empty temporary HOME and a temporary git
 project and prints a step trace.
 
-These tests run the real harness with the real built binary (`target/debug/moai-cli`, or
-`$CARGO_TARGET_DIR/debug/moai-cli`) and with small fake binaries for the failure and isolation
+These tests run the real harness with small fake binaries for the failure and isolation
 cases. The caller's HOME in every test is a decoy folder with sentinel files: a harness that
 read or wrote the caller's HOME would change the decoy or leak its path.
+
+The tests that ran each area with the real built binary and the tests that pinned sentences
+of the retired VERIFY workflow text were removed by SPEC-20261208-release-ci-orphan-python-tests:
+this step builds no binary, and the sentences are gone from `skills/moai/workflows/run.md`.
 """
 
 import contextlib
@@ -43,23 +46,6 @@ PASSING_INSTALL = (
     '  install-inspect) echo "{\\"ok\\":true,\\"result\\":{\\"home_state_root\\":\\"$HOME/.moai-cli\\"}}";;\n'
     "esac\n"
 )
-
-# The steps each area must trace as passed (SPEC REQ-6 to REQ-9).
-STEPS = {
-    "install": ["stage-package", "version", "install-inspect", "home-untouched"],
-    "update": ["stage-package", "preview", "confirm", "rerun"],
-    "project": ["detect", "plan", "apply"],
-    "launcher": ["dry-run", "host-in-pty"],
-}
-
-
-def built_binary() -> Path:
-    target = os.environ.get("CARGO_TARGET_DIR")
-    binary = (Path(target) if target else REPO_ROOT / "target") / "debug" / "moai-cli"
-    if not binary.is_file():
-        raise AssertionError(f"moai-cli not built at {binary}; run cargo build first")
-    return binary
-
 
 def snapshot(folder: Path) -> dict:
     """Every entry under `folder` (files by content hash, folders by name): what a read-only
@@ -126,46 +112,6 @@ def smoke(args, home: Path, extra_env=None) -> subprocess.CompletedProcess:
 def last_line(result: subprocess.CompletedProcess) -> str:
     lines = [l for l in result.stdout.splitlines() if l.strip()]
     return lines[-1] if lines else ""
-
-
-class AreasTest(unittest.TestCase):
-    """AC-1: each area passes with the built binary and traces its steps."""
-
-    def run_area(self, area: str) -> subprocess.CompletedProcess:
-        decoy = Decoy(self)
-        result = smoke([area, "--bin", str(built_binary())], decoy.path)
-        decoy.assert_untouched(self)
-        return result
-
-    def check_area(self, area: str):
-        result = self.run_area(area)
-        out = result.stdout
-        self.assertEqual(result.returncode, 0, out + result.stderr)
-        self.assertRegex(last_line(result), rf"^smoke: {area} pass steps=\d+", out)
-        for step in STEPS[area]:
-            self.assertRegex(out, rf"(?m)^\[ok\] +{re.escape(step)} \(\d+\.\d+s\)", out)
-        self.assertNotIn("[FAIL]", out)
-
-    def test_install(self):
-        self.check_area("install")
-
-    def test_update(self):
-        self.check_area("update")
-
-    def test_project(self):
-        self.check_area("project")
-
-    def test_launcher(self):
-        self.check_area("launcher")
-
-    def test_all_runs_every_area_in_order(self):
-        result = self.run_area("all")
-        out = result.stdout
-        self.assertEqual(result.returncode, 0, out + result.stderr)
-        total = sum(len(steps) for steps in STEPS.values())
-        self.assertRegex(last_line(result), rf"^smoke: all pass steps={total}\b", out)
-        positions = [out.index(f"area {area}") for area in STEPS]
-        self.assertEqual(positions, sorted(positions), out)
 
 
 class FailureTest(unittest.TestCase):
@@ -583,49 +529,6 @@ class UsageTest(unittest.TestCase):
         self.assertRegex(rest.strip().splitlines()[-1], r"failed=interrupted\b")
         self.assertFalse(root.exists(), "the root is left behind after SIGTERM")
         decoy.assert_untouched(self)
-
-
-# RUN carries the retired VERIFY route (SPEC-20261122-next-flow-skills-agents).
-VERIFY_FILE = REPO_ROOT / "skills" / "moai" / "workflows" / "run.md"
-
-
-class VerifyStepTest(unittest.TestCase):
-    """SPEC-20261119-smoke-verify-step: the VERIFY workflow names this harness as the first
-    check before a commit, so a lane or an auditor does not pass it by."""
-
-    # The sentences REQ-1 to REQ-4 and REQ-8 require, each as the exact words of verify.md.
-    SENTENCES = (
-        "In the moai-adk repository, before the first commit of a change that touches install, "
-        "update, `/moai project` or the launcher, run the smoke harness first: "
-        "`tools/smoke/run.sh <area>`",
-        "on the debug binary just built (`--bin PATH` names another one)",
-        "a missing binary is a usage error (exit 2) and not a pass",
-        "It boots the built binary in an empty temporary HOME and a temporary git project and "
-        "never reads the real HOME",
-        "Take its last line, `smoke: <area> pass|fail steps=<n>`, as the evidence of the check",
-        "a smoke run that was not made is `not_run`, never `passed`",
-    )
-
-    @staticmethod
-    def verify_text():
-        # Line breaks and runs of spaces do not change a sentence.
-        return " ".join(VERIFY_FILE.read_text(encoding="utf-8").split())
-
-    def test_every_sentence_is_in_verify_md(self):
-        text = self.verify_text()
-        for sentence in self.SENTENCES:
-            self.assertIn(sentence, text, f"verify.md lacks {sentence!r}")
-
-    def test_the_areas_named_are_the_areas_the_harness_accepts(self):
-        text = self.verify_text()
-        start = text.find(self.SENTENCES[0])
-        self.assertGreaterEqual(start, 0, "verify.md lacks the smoke paragraph")
-        last = "never `passed`."
-        end = text.find(last, start)
-        self.assertGreater(end, start, "the smoke paragraph does not end where it should")
-        paragraph = text[start : end + len(last)]
-        for area in (*TOOL.AREAS, "all"):
-            self.assertIn(f"`{area}`", paragraph, f"the paragraph does not name `{area}`")
 
 
 if __name__ == "__main__":

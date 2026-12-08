@@ -118,3 +118,57 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - Q1: 네 선택지 중 무엇으로 하나요? → A: (사용자 선택 대기) 기본값은 ①이에요. 막힌 원인이 "가리키던 대상이 사라진 것"이어서 그 테스트만 정리하면 되고, 지우는 118 메서드는 Rust로 대체하며, 게이트 도구 `check_guard.py`의 테스트와 나머지 모듈은 그대로 돌아요.
 - Q2: `check_pr_*` 세 모듈의 규칙 경우를 Rust로 옮기고 나서 지우나요, 옮기지 않고 지우나요? → A: (사용자 선택 대기) 기본값은 옮긴 뒤 지우기예요. 옮기지 않으면 `pr-self-audit-check`의 규칙 확인이 8개(Rust 테스트 3 + 5)로 줄어요.
 - Q3: `smoke_harness_test`의 실패 7개를 어떻게 하나요? 5개(`AreasTest`)는 실제 바이너리 이름만 낡았고, 2개(`VerifyStepTest`)는 `run.md`에서 사라진 문장을 찾아요. → A: (사용자 선택 대기) 기본값은 7개 모두 지우기예요. 문장이 `run.md`에서 사라진 것은 이미 정해진 변경이고, `install`과 `update` 영역은 릴리스 `Smoke` 단계가 돌려요. `launcher`와 `project` 영역의 실제 바이너리 확인이 없어지는 것은 `docs/later.md`에 한 줄로 남기고(그 단계에 두 영역을 더하는 것은 `.github/workflows/**`라서 tier 2 카드가 따로 해요), 사용자가 원하면 5개를 지우지 않고 바이너리 이름을 `moai`로 고쳐 살리는 것(선택지 ④의 일부)으로 바꿔요.
+
+## Result
+
+선택지 ①(Rust로 옮긴 뒤 삭제, 결정 로그 85)로 구현했어요. 작성은 agent-lazarus, 헤드는 READY 노트에 적어요.
+
+### 옮긴 것(REQ-3, AC-2)
+
+`tests/self_audit_rules.rs`(새 파일, 115개 테스트)가 `pr-self-audit-check`를 실제 명령으로 돌려 종료 코드와 첫 출력 줄의 토큰을 비교해요. 테스트 이름은 Python 메서드 이름을 그대로 써서 한 줄씩 대응해요. 명령의 지금 규칙에서 첫 실행에 115개 모두 통과했어요(`target/c843/rules-green1.log`, 120 passed = 이 파일 115 + `self_audit_cli` 5).
+
+| Python 모듈(메서드 수) | Rust 모듈 | 옮긴 수 | 옮기지 않은 것 |
+| --- | --- | --- | --- |
+| `check_pr_self_audit_test` (38) | `self_audit::` | 34 | 4(아래) |
+| `check_pr_zero_selected_test` (32) | `zero_selected::` | 32 | 0 |
+| `check_pr_reaudit_test` (48) | `reaudit::` | 48 | 0 |
+| (새 테스트) | `self_audit::test_template_says_the_author_needs_no_ci_line` | 1 | PR 템플릿 문장 하나를 고정해요 |
+
+옮기지 않은 4개는 가리키던 문장이 트리에 없어서 옮길 대상이 없어요(`grep -cF`로 0을 읽었어요).
+- `CheckRunRulesSingleSourceTest.test_verify_holds_the_rules_once`: `skills/moai/workflows/run.md`에 "Check-run rules" 절이 없어요.
+- `CheckRunRulesSingleSourceTest.test_other_places_reference_without_restating`: `audit.md`, `sync.md`에 "Check-run rules"가 없어요.
+- `NoAuthorCiLineTest.test_rules_say_the_auditor_cites_ci`: `run.md`와 `audit.md`의 문장이 없어요. PR 템플릿의 문장만 새 테스트로 옮겼어요.
+- `NoAuthorCiLineTest.test_no_merge_rule_waits_for_an_author_line`: `sync.md`의 문장이 없어요.
+
+가드 뮤턴트(`src/self_audit.rs`의 규칙 한 줄을 바꾸고 `cargo nextest run --test self_audit_rules`, 실행마다 원래대로 되돌렸어요, 스크립트 `target/c843/mutants.sh`):
+
+| 뮤턴트 | 실패한 테스트 수 | 종료 코드 |
+| --- | --- | --- |
+| `0 passed` 검사 끔(`if false && …`) | 6 | 100 |
+| 필터 대상 한도 `n > 1` → `n > 2` | 24 | 100 |
+| `## 독립 review` 정확히 하나 → 하나 이상 비어 있지 않음 | 2 | 100 |
+| 수리 확인 범위 줄 정확히 하나 → 비어 있지 않음 | 2 | 100 |
+
+### 지운 것(REQ-6)
+
+| 파일 | 지운 메서드 | 사라진 대상 |
+| --- | --- | --- |
+| `tests/check_pr_reaudit_test.py`, `check_pr_zero_selected_test.py`, `check_pr_self_audit_test.py`, `self_audit_run.py` | 모듈 3개 전체(118, 위 표) | 바이너리 `target/debug/moai-cli`(이름이 `moai`로 바뀌었고 이 단계는 바이너리를 만들지 않아요). 규칙 경우는 위 표대로 Rust로 옮겼어요 |
+| `smoke_harness_test.py` | `AreasTest` 5(`test_install`, `test_update`, `test_project`, `test_launcher`, `test_all_runs_every_area_in_order`) | 같은 바이너리 `target/debug/moai-cli` |
+| `smoke_harness_test.py` | `VerifyStepTest` 2(`test_every_sentence_is_in_verify_md`, `test_the_areas_named_are_the_areas_the_harness_accepts`) | `run.md`에서 사라진 문장 |
+| `support_matrix_test.py` | `test_real_documents_have_no_secret_shapes` 1 | `docs/support-matrix.md` 등 `docs/`는 공개 트리에 없어요(SPEC-20261202-internal-docs-private) |
+| `local_check_test.py` | `test_ci_uses_the_in_place_mode_exactly_once`, `test_ci_check_job_runs_the_script_instead_of_inline_steps` 2 | `.github/workflows/ci.yml`(SPEC-20261207-release-ci-v4가 지웠어요) |
+| `ci_install_ripgrep_test.py` | `test_workflow_macos_brew_path_is_still_executable` 1 | 같은 `ci.yml` |
+
+합계 118 + 11 = 129. 함께 지운 죽은 코드: `smoke_harness_test.py`의 `STEPS`, `built_binary`, `VERIFY_FILE`, `local_check_test.py`의 `CI`, `INLINE_CHECK_COMMANDS`, `ci_install_ripgrep_test.py`의 `import yaml`. `grep -c "def test_" tests/*_test.py` 합이 258개 메서드, 21개 모듈이에요(AC-3).
+
+### 남기는 것
+
+- `tests/check_guard_test.py`(24)는 그대로예요(REQ-5). 리더가 제안한 "통과하는 것도 옮긴 뒤 지우기"는 SPEC REQ-5와 맞지 않아서 따르지 않았어요. 이 모듈은 `check-guard.yml`이 매 PR마다 돌리는 `tools/check_guard.py`의 유일한 테스트예요.
+- `tools/local_check.sh`와 `.github/workflows/**`는 건드리지 않았어요.
+
+### 알려진 빈틈
+
+- `smoke` 영역 중 `launcher`와 `project`를 실제 바이너리로 도는 확인이 없어졌어요. 릴리스 `Smoke` 단계(`candidate-target.yml`)는 `install`과 `update`만 돌아요. 그 단계에 두 영역을 더하는 일은 `.github/workflows/**`라서 따로 tier 2 카드가 해요(`docs/later.md`에 한 줄, 리더 몫).
+- 지운 `ci.yml` 읽기 테스트 3개가 지키던 것(체크 잡이 `tools/local_check.sh`를 인플레이스 모드로 한 번 부르는 모양, macOS brew 경로)을 지금의 `candidate-target.yml`에 맞게 다시 쓰지는 않았어요. 바뀌는 범위가 승인된 SPEC 밖이에요.
+- 리눅스 `check`의 `unittest` 단계가 `OK`인지는 새 릴리스 실행이 증거예요(AC-1의 `not_run` 부분, 사람이 푸시해야 해요).

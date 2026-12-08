@@ -22,8 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "tools" / "local_check.sh"
-CI = ROOT / ".github" / "workflows" / "ci.yml"
-LINE = re.compile(
+LINE =re.compile(
     r"^local-check: head=[0-9a-f]{40} result=(pass|fail) (dirty=1 )?"
     r"cmd=tools/local_check\.sh at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 # The long line of the candidate mode, as src/gate.rs `parse_local_check_evidence` reads it:
@@ -36,9 +35,10 @@ LONG = re.compile(
     r"at=(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
 BASE_BRANCH = "v2026.11.0"
 
-# The check steps of the CI `check` job, quoted from .github/workflows/ci.yml at base
+# The check steps of the CI `check` job, quoted at base
 # cdb4b017c777530fb5126dd0a753930b738830a9 (the `run <label> <command>` lines of the
-# "Check set" step), in order. Two differences, both on purpose: `python` became
+# "Check set" step of the workflow file that SPEC-20261207-release-ci-v4 removed), in order.
+# Two differences, both on purpose: `python` became
 # `python3` (setup-python's 3.12 answers to both on the runner; macOS has no `python`),
 # and diff-check reads its range from LOCAL_CHECK_BASE / LOCAL_CHECK_DIFF_HEAD, which the
 # workflow sets to the same `${{ ... }}` values it used inline.
@@ -58,8 +58,6 @@ CI_LINUX_STEPS = [
     ("diff-check", "git diff --check BASE...HEAD"),
 ]
 STEP = re.compile(r"^step (\S+): (.*)$")
-INLINE_CHECK_COMMANDS = ("cargo fetch", "cargo nextest", "cargo test", "cargo clippy",
-                         "cargo fmt", "unittest discover")
 
 
 def git(cwd, *args):
@@ -189,43 +187,6 @@ class LocalCheckStepsTest(unittest.TestCase):
         self.addCleanup(repo.close)
         steps, _ = self.dry_steps(repo)
         self.assertEqual(steps, CI_LINUX_STEPS)
-
-    def test_ci_uses_the_in_place_mode_exactly_once(self):
-        """#3066 P2 (M13): the workflow names LOCAL_CHECK_MODE=in-place on the one script call."""
-        text = CI.read_text(encoding="utf-8")
-        self.assertEqual(text.count("LOCAL_CHECK_MODE=in-place"), 1)
-        self.assertEqual(len(re.findall(r"LOCAL_CHECK_MODE", text)), 1)
-        self.assertEqual(len(re.findall(r"bash tools/local_check\.sh", text)), 1)
-        line = next(l for l in text.splitlines() if "bash tools/local_check.sh" in l)
-        self.assertIn("LOCAL_CHECK_MODE=in-place ", line)
-
-    def test_ci_check_job_runs_the_script_instead_of_inline_steps(self):
-        """AC20: the CI check job calls the script for its full check set and repeats
-        none of its commands inline; only the docs-only branch keeps its own diff-check."""
-        text = CI.read_text(encoding="utf-8")
-        check = text.split("\n  check:\n", 1)[1].split("\n  ci:\n", 1)[0]
-        body = check.split("- name: Check set", 1)[1]
-        docs_only, full = body.split("\n          fi\n", 1)
-        self.assertIn('if [ "$CI_SCOPE" = "docs-only" ]; then', docs_only)
-        # #3066 P2: CI's checkout already is the merge ref, so it asks for the in-place mode;
-        # without it the script would fetch and check a candidate on the runner.
-        self.assertEqual(len(re.findall(r'(?m)^\s+LOCAL_CHECK_MODE=in-place LOCAL_CHECK_KEEP_GOING=1 '
-                                        r'LOCAL_CHECK_BASE="[^"]+" '
-                                        r'LOCAL_CHECK_DIFF_HEAD="[^"]+" bash tools/local_check\.sh '
-                                        r'\|\| failed=1$', full)), 1)
-        self.assertIn("github.event.pull_request.base.sha || 'HEAD~1'", full)
-        self.assertIn("github.event.pull_request.head.sha || 'HEAD'", full)
-        # Commands only: summary text (`echo ...`) and comments may name a command.
-        def commands(text):
-            return [line.strip() for line in text.splitlines()
-                    if not line.strip().startswith(("#", "echo "))]
-        for command in INLINE_CHECK_COMMANDS + ("git diff --check",):
-            with self.subTest(command=command):
-                self.assertEqual([c for c in commands(full) if command in c], [])
-        for command in INLINE_CHECK_COMMANDS:
-            with self.subTest(job_wide=command):
-                self.assertEqual([c for c in commands(check)
-                                  if command in c and c != "cargo nextest --version"], [])
 
     def test_real_run_executes_the_same_steps_in_order(self):
         repo = FakeRepo()
