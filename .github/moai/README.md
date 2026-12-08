@@ -1,6 +1,6 @@
-# MoAI RC1 GitHub assets
+# MoAI v4 GitHub assets
 
-Issues on `modu-ai/moai-adk` are the official work ledger for `2026.11.0-rc.1` (design: SYNC and Issues, decision recorded by the user on 2026-11-08). This folder records what the RC branch adds to `.github/` and why.
+This folder records what the v4 generation adds to `.github/` and why. The work ledger is the local cards (`moai card`, user decision 2026-11-16), not GitHub Issues; GitHub carries releases, CI and the release gate.
 
 ## Added for RC1
 

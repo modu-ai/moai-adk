@@ -1,6 +1,6 @@
 [package]
 name = "moai"
-version = "2026.11.0-rc.1"
+version = "4.0.0"
 edition = "2021"
 publish = false
 # Package metadata (Issue #2500, #2435 decision 5-A). Each value restates LICENSE or the README

@@ -780,6 +780,79 @@ fn readmes_quote_the_version_signature() {
     }
 }
 
+/// SPEC-20261208-package-version-v4: the build script stamps the real HeadVer version, so the
+/// package carries the head alone, and the GitHub templates name the same value.
+#[test]
+fn package_version_is_the_head_alone() {
+    let want = format!("{}.0.0", version_head());
+    assert_eq!(package_version(), want, "Cargo.toml");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read_rel("templates/github/manifest.json"))
+            .expect("the templates manifest is JSON");
+    assert_eq!(manifest["template_version"], want.as_str());
+    let files = manifest["files"].as_array().expect("`files` is a list");
+    assert!(!files.is_empty(), "the templates manifest lists no file");
+    for file in files {
+        assert_eq!(
+            file["template_version"],
+            want.as_str(),
+            "{}",
+            file["template_path"]
+        );
+    }
+}
+
+/// SPEC-20261208-package-version-v4: the text that names the current product carries no label
+/// of the earlier release candidate. Lines that record it (preserved refs, approved SPECs) are
+/// not read here.
+#[test]
+fn current_product_text_carries_no_rc_label() {
+    let unlabelled = |what: &str, text: &str| {
+        assert!(
+            !text.contains("2026.11.0-rc") && !text.contains("RC1"),
+            "{what} still names the release candidate: {text}"
+        );
+    };
+    let profile_path = format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR);
+    let profile: serde_json::Value =
+        serde_json::from_str(&read_rel(&profile_path)).expect("the project profile is JSON");
+    let purpose = profile["purpose"].as_str().expect("`purpose`");
+    assert!(purpose.starts_with("MoAI ADK v4: "), "{purpose}");
+    unlabelled("the project purpose", purpose);
+
+    let scope = one_line("CLAUDE.md", "- Scope is ");
+    assert!(scope.contains("first v4 release"), "{scope}");
+    unlabelled("the scope rule", &scope);
+    assert_eq!(
+        one_line("CLAUDE.md", "Purpose: "),
+        format!("Purpose: {purpose}")
+    );
+    let rules = read_rel("CLAUDE.md");
+    let managed = rules
+        .split_once("## MoAI workflow (managed section)")
+        .expect("the managed section")
+        .1;
+    unlabelled("the managed section", managed);
+
+    let readme = read_rel(".github/moai/README.md");
+    let opening: Vec<&str> = readme
+        .lines()
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    let opening = opening.join("\n");
+    assert!(
+        opening.contains("v4") && opening.contains("moai card"),
+        "{opening}"
+    );
+    unlabelled("the GitHub assets README opening", &opening);
+
+    let versioning = read_rel("skills/moai/references/internal/versioning.md");
+    assert!(
+        versioning.contains("(`2026.12.0-rc.1`)") && !versioning.contains("2026.11.0-rc"),
+        "the CalVer pre-release example"
+    );
+}
+
 #[test]
 fn support_names_the_version_command_and_its_mark() {
     // SUPPORT tells the generations apart by the `--version` line's generation mark.

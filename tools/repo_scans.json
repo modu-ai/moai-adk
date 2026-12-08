@@ -2503,6 +2503,37 @@
       "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
     },
     {
+      "id": "product-version-labels",
+      "always": true,
+      "tests": [
+        "tests/docs_scans.rs::current_product_text_carries_no_rc_label"
+      ],
+      "test_targets": [
+        "docs_scans"
+      ],
+      "rules": [
+        "tests/docs_scans.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/moai/README.md"
+        },
+        {
+          "prefix": ".moai/project.yaml"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "skills/moai/references/internal/versioning.md"
+        },
+        {
+          "prefix": "templates/github/manifest.json"
+        }
+      ],
+      "rejects": "a change to a text that names the current product that the version label check did not re-run on the changed tree (SPEC-20261208-package-version-v4)"
+    },
+    {
       "id": "reads-src",
       "always": true,
       "tests": [

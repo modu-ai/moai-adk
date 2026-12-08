@@ -91,7 +91,7 @@ Run this list yourself, without being asked, whenever you prepare, tag or publis
 - Who bumps what: the calendar sets the date segments on the release day. `MICRO` counts the releases inside one period from 0 and is the only number a person or a script increments.
 - Pick it when: time or outside change drives the releases more than interface changes do (a large or constantly changing scope, a time-sensitive project). It does not signal a breaking change: pair it with a changelog and a deprecation policy.
 - Next version: take the date segments from the release day. When they equal the newest release's, `MICRO` plus one; otherwise `MICRO` 0. A format that ends in the day (`YYYY.0M.0D`) appends a micro segment for a second release on the same day.
-- Pre-release: the `MODIFIER`, written the way the project's tags already write it; with nothing to follow, `-rc.1` (`2026.11.0-rc.1`).
+- Pre-release: the `MODIFIER`, written the way the project's tags already write it; with nothing to follow, `-rc.1` (`2026.12.0-rc.1`).
 - Examples: with `YYYY.0M.MICRO`, `2026.11.0` and a second release in November give `2026.11.1`, and the first one in December is `2026.12.0`. Elsewhere: Ubuntu `YY.0M` (`26.04`), yt-dlp `YYYY.0M.0D` (`2026.03.17`), pip `YY.MINOR.MICRO`.
 
 Sources, read 2026-11-17: https://semver.org (2.0.0), https://github.com/line/headver, https://calver.org (spec 26.0). HeadVer's number meanings, metadata, tags, hotfixes, `-dev` builds and fit, read 2026-11-16 with every image: the author's article https://techblog.lycorp.co.jp/ko/headver-new-versioning-system-for-product-teams.
