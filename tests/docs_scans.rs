@@ -570,8 +570,8 @@ fn version_mark() -> String {
 /// Does a backticked span quote the real `moai --version` signature, the shape
 /// `{prefix}<yearweek>.<build>{mark}` with `prefix = moai <head>.`? The shape is asserted
 /// instead of one build's numbers because build.rs sets the yearweek and the build number
-/// per build — a development build's build number ends with `-dev`, a release build's is
-/// bare — while the head comes from the tracked `HEADVER` file.
+/// per build — a development build's third part is `0-dev+<build>` (the earlier form ends with
+/// `-dev`), a release build's is bare — while the head comes from the tracked `HEADVER` file.
 fn quotes_the_signature_shape(span: &str, prefix: &str, mark: &str) -> bool {
     let Some(rest) = span.strip_prefix(prefix) else {
         return false;
@@ -585,8 +585,13 @@ fn quotes_the_signature_shape(span: &str, prefix: &str, mark: &str) -> bool {
     if yearweek.len() != 4 || !yearweek.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    let build = build.strip_suffix("-dev").unwrap_or(build);
-    !build.is_empty() && build.bytes().all(|b| b.is_ascii_digit())
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // A development build is `0-dev+<build>` (SPEC-20261208-headver-build-week), or in the
+    // earlier form `<build>-dev`; a release's third number is bare.
+    if let Some((third, plus)) = build.split_once("-dev+") {
+        return third == "0" && digits(plus);
+    }
+    digits(build.strip_suffix("-dev").unwrap_or(build))
 }
 
 /// The one line of a file that starts with `prefix`, or a failure naming the count.

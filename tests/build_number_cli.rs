@@ -94,7 +94,7 @@ fn three_runs_hand_out_one_two_three_and_record_them() {
         assert_eq!(r["env"], json!(format!("MOAI_LOCAL_BUILD={want}")), "{r}");
         let version = r["version"].as_str().unwrap();
         assert!(
-            version.starts_with("4.") && version.ends_with(&format!(".{want}-dev")),
+            version.starts_with("4.") && version.ends_with(&format!(".0-dev+{want}")),
             "{version}"
         );
         assert_eq!(r["recorded"], json!(true), "{r}");
@@ -121,6 +121,21 @@ fn the_first_number_starts_above_the_highest_installed_folder_of_its_head() {
     // An installed folder that appears later raises the floor, and a number never goes back.
     w.install("4.2649.50");
     assert_eq!(build(&w.run("next")), 51);
+}
+
+/// SPEC-20261208-headver-build-week REQ-10: the folder of a development build of the new form
+/// says its number after the `+`, and the counter continues above it and above the earlier form.
+#[test]
+fn the_first_number_continues_above_a_folder_of_the_new_dev_form() {
+    let w = world();
+    w.install("4.2648.36-dev");
+    w.install("4.2650.0-dev+60");
+    w.install("4.2650.0-dev+x");
+    w.install("5.2650.0-dev+900");
+    assert_eq!(build(&w.run("next")), 61);
+    // A later folder of the new form raises the floor, and a number never goes back.
+    w.install("4.2651.0-dev+70");
+    assert_eq!(build(&w.run("next")), 71);
 }
 
 #[test]

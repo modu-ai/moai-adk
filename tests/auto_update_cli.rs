@@ -551,17 +551,20 @@ fn the_off_env_var_makes_the_check_a_no_op() {
 #[test]
 fn a_dev_running_version_makes_the_check_a_no_op() {
     let home = TempHome::new();
-    // The installed build is a development build (`-dev`).
-    layout(&home, "4.2649.78-dev");
     let server = Server::serve(vec![FeedRelease::binary(
         "4.2650.0",
         release_bytes("4.2650.0"),
     )]);
-    let before = home.snapshot();
-    let out = run_check(&home, &server.base);
-    assert_quiet_success(&out);
-    assert!(server.seen().is_empty(), "a -dev version reached no server");
-    assert_eq!(home.snapshot(), before, "a -dev version changed the HOME");
+    // The installed build is a development build (`-dev`), in the form of
+    // SPEC-20261208-headver-build-week and in the earlier one.
+    for dev in ["4.2650.0-dev+78", "4.2649.78-dev"] {
+        layout(&home, dev);
+        let before = home.snapshot();
+        let out = run_check(&home, &server.base);
+        assert_quiet_success(&out);
+        assert!(server.seen().is_empty(), "{dev} reached no server");
+        assert_eq!(home.snapshot(), before, "{dev} changed the HOME");
+    }
 
     // A release-versioned install, but the check runs under the local build counter.
     layout(&home, "4.2649.0");

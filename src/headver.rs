@@ -8,10 +8,13 @@
 //!   `0001`: the two-digit year wraps in 2100, so `head` must rise before then to keep order).
 //! - `build`: the build number; `MOAI_LOCAL_BUILD` for a local build, 0 for an unnumbered build.
 //!
-//! A build that is not a release ends in `-dev` (`4.2648.26-dev`, [`dev_version`]). A release
-//! build (`MOAI_RELEASE_VERSION`, [`release_build`]) is `{head}.{release week}.{serial}` with the
-//! serial counting from 0 inside its week and no suffix (`4.2649.0`), made on the branch
-//! `release/v{head}.{yearweek}.{n}` (SPEC-20261125-headver-weekly-release).
+//! A build that is not a release is `{head}.{yearweek}.0-dev+{build}` (`4.2650.0-dev+123`,
+//! [`dev_version`]; SPEC-20261208-headver-build-week). A release build
+//! (`MOAI_RELEASE_VERSION`, [`release_build`]) is `{head}.{yearweek}.{serial}` with the serial
+//! counting from 0 inside its head and week and no suffix (`4.2650.0`), made on the branch
+//! `release/v{head}.{yearweek}.{n}` (SPEC-20261125-headver-weekly-release); the week of a
+//! release is the ISO week of the UTC date of its push, the week of a build that of its build.
+//! Builds made before that SPEC wrote `{head}.{yearweek}.{build}-dev`; [`compare`] still reads it.
 //!
 //! `build.rs` includes this file with `#[path]` to compute the build's version, so it uses
 //! the standard library only. The library uses [`compare`] to order versions: every HeadVer
@@ -91,20 +94,38 @@ pub fn version(head: u32, yearweek: u32, build: u32) -> String {
     format!("{head}.{yearweek:04}.{build}")
 }
 
-/// The suffix every build that is not a release carries (SPEC-20261125-headver-weekly-release):
-/// `4.2648.26-dev`. A release has none.
+/// The suffix every build that is not a release carries: `4.2650.0-dev+123`. A release has none.
 pub const DEV_SUFFIX: &str = "-dev";
 
-/// The development build version: [`version`] with [`DEV_SUFFIX`].
+/// The development build version (SPEC-20261208-headver-build-week REQ-1):
+/// `{head}.{yearweek:04}.0-dev+{build}`. The third number is 0, like the first release of a
+/// week, and the counter that only goes up follows the `+`.
 pub fn dev_version(head: u32, yearweek: u32, build: u32) -> String {
-    format!("{}{DEV_SUFFIX}", version(head, yearweek, build))
+    format!("{}{DEV_SUFFIX}+{build}", version(head, yearweek, 0))
+}
+
+/// Whether `version` is a development build, in the form of this module (`4.2650.0-dev+123`) or
+/// the earlier one (`4.2648.36-dev`): a HeadVer version this build reads whose pre-release part
+/// is `-dev`. A release, any other shape and a number that does not fit are not.
+pub fn is_dev(version: &str) -> bool {
+    dev_number(version).is_some()
+}
+
+/// The build number of a development version in either form: the digits after the `+`, or for
+/// the earlier form its third number. `None` for a release, for a shape this build does not read
+/// and for a number that does not fit.
+pub fn dev_number(version: &str) -> Option<u64> {
+    match shape(version)? {
+        Shape::HeadVer(_, _, _, Kind::Dev(build)) => Some(build),
+        _ => None,
+    }
 }
 
 /// What one build is: its version and the second line `--version` prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
-    /// `4.2647.5`: what `--version`, the status line and update records show and compare, and
-    /// the name of the build's `versions/<version>/` folder.
+    /// `4.2647.0-dev+5`: what `--version`, the status line and update records show and compare,
+    /// and the name of the build's `versions/<version>/` folder.
     pub version: String,
     /// `local build 5 (MOAI_LOCAL_BUILD), built 2026-11-17 UTC (ISO week 2026-W47), package
     /// 2026.11.0-rc.1`, or the same with `unnumbered build …`.
@@ -235,20 +256,34 @@ pub fn release_build(
     })
 }
 
+/// What kind of build a HeadVer version names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A development build and its build number: the digits after the `+`, or for the earlier
+    /// form `{head}.{yearweek}.{build}-dev` its third number.
+    Dev(u64),
+    /// Anything else: a release. Metadata and any `-suffix` other than `-dev` name the same build.
+    Release,
+}
+
 /// How [`compare`] reads one version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
-    /// `head.yearweek.build`; the flag is true for a `-dev` suffix, which ranks below the
-    /// release of the same numbers. Any other `-suffix` names the same build and is ignored.
-    HeadVer(u64, u64, u64, bool),
+    /// `head.yearweek.third`; a development build ranks below the release of the same three
+    /// numbers, and development builds of the same numbers order by their build number.
+    HeadVer(u64, u64, u64, Kind),
     /// The earlier `YYYY.M.P` scheme with an optional `-rc.N`.
     Earlier(u64, u64, u64, Option<u64>),
 }
 
 fn shape(v: &str) -> Option<Shape> {
     let v = v.strip_prefix('v').unwrap_or(v);
-    // Build metadata (`+local.4`, `+a`) is not part of the version.
-    let core = v.split('+').next().unwrap_or(v);
+    // Build metadata (`+local.4`, `+a`) is not part of a release's version; a development
+    // build's `+{build}` is its build number.
+    let (core, meta) = match v.split_once('+') {
+        Some((core, meta)) => (core, Some(meta)),
+        None => (v, None),
+    };
     let (numbers, pre) = match core.split_once('-') {
         Some((n, p)) => (n, Some(p)),
         None => (core, None),
@@ -274,8 +309,22 @@ fn shape(v: &str) -> Option<Shape> {
         return Some(Shape::Earlier(a, b, c, rc));
     }
     let week = b % 100;
-    let dev = pre == Some("dev");
-    (parts[1].len() == 4 && (1..=53).contains(&week)).then_some(Shape::HeadVer(a, b, c, dev))
+    if !(parts[1].len() == 4 && (1..=53).contains(&week)) {
+        return None;
+    }
+    if pre != Some("dev") {
+        return Some(Shape::HeadVer(a, b, c, Kind::Release));
+    }
+    // A development build: `+{build}` carries the number (a `+` part that is not digits counts
+    // as 0); without a `+` part it is the earlier form, whose third number is the build number
+    // and whose own third number is read as 0 (SPEC-20261208-headver-build-week REQ-9).
+    Some(match meta {
+        None => Shape::HeadVer(a, b, 0, Kind::Dev(c)),
+        Some(m) if !m.is_empty() && m.bytes().all(|x| x.is_ascii_digit()) => {
+            Shape::HeadVer(a, b, c, Kind::Dev(m.parse::<u64>().ok()?))
+        }
+        Some(_) => Shape::HeadVer(a, b, c, Kind::Dev(0)),
+    })
 }
 
 /// The order of two versions, or `None` when either is a shape this build does not read
@@ -287,9 +336,14 @@ pub fn compare(a: &str, b: &str) -> Option<Ordering> {
     Some(match (shape(a)?, shape(b)?) {
         (HeadVer(..), Earlier(..)) => Ordering::Greater,
         (Earlier(..), HeadVer(..)) => Ordering::Less,
-        // Numbers decide; at the same numbers the release (no `-dev`) is above its `-dev`.
-        (HeadVer(h1, y1, b1, d1), HeadVer(h2, y2, b2, d2)) => {
-            (h1, y1, b1, !d1).cmp(&(h2, y2, b2, !d2))
+        // Numbers decide; at the same three numbers the release is above every `-dev`, and the
+        // `-dev` builds order by their build number.
+        (HeadVer(h1, y1, t1, k1), HeadVer(h2, y2, t2, k2)) => {
+            let key = |h, y, t, k| match k {
+                Kind::Dev(build) => (h, y, t, 0, build),
+                Kind::Release => (h, y, t, 1, 0),
+            };
+            key(h1, y1, t1, k1).cmp(&key(h2, y2, t2, k2))
         }
         (Earlier(y1, m1, p1, r1), Earlier(y2, m2, p2, r2)) => {
             (y1, m1, p1).cmp(&(y2, m2, p2)).then(match (r1, r2) {
@@ -382,14 +436,14 @@ mod tests {
     fn a_build_names_its_kind_date_and_week() {
         let t = 1_794_873_600 + 8 * 3600;
         let local = build(Some("4\n"), t, Some(5), "2026.11.0-rc.1").unwrap();
-        assert_eq!(local.version, "4.2647.5-dev");
+        assert_eq!(local.version, "4.2647.0-dev+5");
         assert_eq!(
             local.note,
             "local build 5 (MOAI_LOCAL_BUILD), built 2026-11-17 UTC (ISO week 2026-W47), \
              package 2026.11.0-rc.1"
         );
         let unnumbered = build(Some("4\n"), t, None, "2026.11.0-rc.1").unwrap();
-        assert_eq!(unnumbered.version, "4.2647.0-dev");
+        assert_eq!(unnumbered.version, "4.2647.0-dev+0");
         assert!(unnumbered
             .note
             .starts_with("unnumbered build (no MOAI_LOCAL_BUILD or MOAI_BUILD_NUMBER), built"));
@@ -397,11 +451,18 @@ mod tests {
         let sunday = 1_799_020_800 - 1;
         assert_eq!(
             build(Some("4"), sunday, Some(1), "p").unwrap().version,
-            "4.2653.1-dev"
+            "4.2653.0-dev+1"
         );
         assert_eq!(
             build(Some("4"), sunday + 1, Some(1), "p").unwrap().version,
-            "4.2701.1-dev"
+            "4.2701.0-dev+1"
+        );
+        // SPEC-20261208-headver-build-week REQ-1: the week is the week of the build's own UTC
+        // date, so Tuesday 2026-12-08 (day 20 795) is 2650 and its build number follows the `+`.
+        let tuesday = 1_796_688_000 + 3600;
+        assert_eq!(
+            build(Some("4"), tuesday, Some(123), "p").unwrap().version,
+            "4.2650.0-dev+123"
         );
         let missing = build(None, t, Some(5), "p").unwrap_err();
         assert!(missing.starts_with("HEADVER missing"), "{missing}");
@@ -415,7 +476,7 @@ mod tests {
     fn a_ci_build_names_its_number_and_two_sources_are_refused() {
         let t = 1_794_873_600 + 8 * 3600;
         let ci = build_numbered(Some("4\n"), t, None, Some(812), "2026.11.0-rc.1").unwrap();
-        assert_eq!(ci.version, "4.2647.812-dev");
+        assert_eq!(ci.version, "4.2647.0-dev+812");
         assert_eq!(
             ci.note,
             "CI build 812 (MOAI_BUILD_NUMBER), built 2026-11-17 UTC (ISO week 2026-W47), \
@@ -430,22 +491,55 @@ mod tests {
         );
     }
 
-    /// SPEC-20261125-headver-weekly-release REQ-1: every build that is not a release ends in
-    /// `-dev`, whichever source numbers it.
+    /// SPEC-20261208-headver-build-week REQ-1: every build that is not a release is
+    /// `{head}.{yearweek}.0-dev+{build}`, whichever source numbers it.
     #[test]
-    fn a_development_build_ends_in_dev() {
+    fn a_development_build_is_dev_with_its_number_after_the_plus() {
         let t = 1_794_873_600 + 8 * 3600;
         for (local, ci, want) in [
-            (Some(26), None, "4.2647.26-dev"),
-            (None, Some(7), "4.2647.7-dev"),
-            (None, None, "4.2647.0-dev"),
+            (Some(26), None, "4.2647.0-dev+26"),
+            (None, Some(7), "4.2647.0-dev+7"),
+            (None, None, "4.2647.0-dev+0"),
         ] {
             let b = build_numbered(Some("4"), t, local, ci, "p").unwrap();
             assert_eq!(b.version, want);
-            assert!(b.version.ends_with("-dev"), "{}", b.version);
+            assert!(is_dev(&b.version), "{}", b.version);
             assert!(!b.note.starts_with("release build"), "{}", b.note);
         }
-        assert_eq!(dev_version(4, 2648, 26), "4.2648.26-dev");
+        assert_eq!(dev_version(4, 2648, 26), "4.2648.0-dev+26");
+        assert_eq!(
+            dev_version(4, 2650, 4_294_967_295),
+            "4.2650.0-dev+4294967295"
+        );
+    }
+
+    /// `is_dev` reads both dev forms and nothing else; `dev_number` is the build number of either.
+    #[test]
+    fn both_dev_forms_are_dev_and_say_their_build_number() {
+        for (v, build) in [
+            ("4.2650.0-dev+123", 123),
+            ("4.2650.0-dev+0", 0),
+            ("v4.2650.0-dev+7", 7),
+            ("4.2648.36-dev", 36),
+            ("4.2648.0-dev", 0),
+        ] {
+            assert!(is_dev(v), "{v}");
+            assert_eq!(dev_number(v), Some(build), "{v}");
+        }
+        for v in [
+            "4.2650.0",
+            "4.2650.0+123",
+            "4.2650.1",
+            "4.2650.0-x",
+            "2026.11.0-rc.1",
+            "x",
+            "",
+        ] {
+            assert!(!is_dev(v), "{v}");
+            assert_eq!(dev_number(v), None, "{v}");
+        }
+        // A number that does not fit is no build number: the version is not read.
+        assert_eq!(dev_number("4.2650.0-dev+18446744073709551616"), None);
     }
 
     /// REQ-2: a release build reports the given version with no suffix, and its note says
@@ -517,29 +611,94 @@ mod tests {
     /// installed folder named without `-dev` reads as a release.
     #[test]
     fn a_release_ranks_above_the_dev_build_of_the_same_numbers() {
-        assert_eq!(compare("4.2649.0", "4.2649.0-dev"), Some(Ordering::Greater));
-        assert_eq!(compare("4.2649.0-dev", "4.2649.0"), Some(Ordering::Less));
         assert_eq!(
-            compare("4.2649.0-dev", "4.2649.0-dev"),
-            Some(Ordering::Equal)
+            compare("4.2649.0", "4.2649.0-dev+9"),
+            Some(Ordering::Greater)
         );
+        assert_eq!(compare("4.2649.0-dev+9", "4.2649.0"), Some(Ordering::Less));
         assert_eq!(compare("4.2649.0", "4.2649.0"), Some(Ordering::Equal));
-        // Numbers decide first.
-        assert_eq!(compare("4.2649.5-dev", "4.2649.0"), Some(Ordering::Greater));
+        // A development build is never above the release of its own week, whatever its build
+        // number (SPEC-20261208-headver-build-week REQ-8): a release of that week rises from .0.
         assert_eq!(
-            compare("4.2649.0", "4.2648.99-dev"),
+            compare("4.2649.1", "4.2649.0-dev+999"),
             Some(Ordering::Greater)
         );
         assert_eq!(
-            compare("4.2648.27-dev", "4.2648.26"),
+            compare("4.2649.0-dev+999", "4.2649.0"),
+            Some(Ordering::Less)
+        );
+        // A later week or head decides before the kind.
+        assert_eq!(
+            compare("4.2650.0-dev+1", "4.2649.7"),
             Some(Ordering::Greater)
         );
-        assert_eq!(compare("5.0001.0-dev", "4.2649.9"), Some(Ordering::Greater));
+        assert_eq!(
+            compare("4.2649.0", "4.2648.0-dev+99"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare("5.0001.0-dev+1", "4.2649.9"),
+            Some(Ordering::Greater)
+        );
         // A folder written before the suffix existed has no `-dev`: it is a release shape.
         assert!(is_newer("4.2648.26", "4.2648.26-dev"));
         assert!(!is_newer("4.2648.26-dev", "4.2648.26"));
         // Only `-dev` is read; another suffix keeps naming the same build.
         assert_eq!(compare("4.2647.5-x", "4.2647.5"), Some(Ordering::Equal));
+    }
+
+    /// REQ-8: development builds of one head and week order by the number after the `+`, as a
+    /// number and not as text, and equal numbers are equal.
+    #[test]
+    fn dev_builds_of_the_same_week_order_by_their_plus_build() {
+        let ordered = [
+            "4.2650.0-dev+0",
+            "4.2650.0-dev+9",
+            "4.2650.0-dev+10",
+            "4.2650.0-dev+4294967295",
+        ];
+        for pair in ordered.windows(2) {
+            assert_eq!(compare(pair[0], pair[1]), Some(Ordering::Less), "{pair:?}");
+            assert_eq!(
+                compare(pair[1], pair[0]),
+                Some(Ordering::Greater),
+                "{pair:?}"
+            );
+        }
+        assert_eq!(
+            compare("4.2650.0-dev+10", "4.2650.0-dev+10"),
+            Some(Ordering::Equal)
+        );
+        // A later week is above every build of an earlier one.
+        assert_eq!(
+            compare("4.2651.0-dev+1", "4.2650.0-dev+999"),
+            Some(Ordering::Greater)
+        );
+        assert!(is_newer("4.2650.0-dev+37", "4.2650.0-dev+36"));
+    }
+
+    /// REQ-9: a dev version of the earlier form `{head}.{yearweek}.{build}-dev` keeps its place:
+    /// its third number is its build number, so it orders with the builds of the new form of the
+    /// same week, and the build counter's numbers never go back across the change of form.
+    #[test]
+    fn the_earlier_dev_form_reads_its_third_number_as_the_build() {
+        assert_eq!(
+            compare("4.2650.12-dev", "4.2650.0-dev+12"),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            compare("4.2650.12-dev", "4.2650.0-dev+13"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare("4.2650.0-dev+13", "4.2650.12-dev"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(compare("4.2650.12-dev", "4.2650.0"), Some(Ordering::Less));
+        assert_eq!(
+            compare("4.2649.78-dev", "4.2650.0-dev+0"),
+            Some(Ordering::Less)
+        );
     }
 
     #[test]
@@ -580,9 +739,11 @@ mod tests {
         }
         // Numbers, not text: build 10 is after build 9.
         assert_eq!(compare("4.2647.10", "4.2647.9"), Some(Ordering::Greater));
-        // Metadata names the same build; a `-dev` suffix ranks below the release of the same numbers.
+        // Metadata of a release names the same build; a `-dev` version ranks below the release
+        // of the same numbers.
         assert_eq!(compare("4.2647.5+local", "4.2647.5"), Some(Ordering::Equal));
         assert_eq!(compare("4.2647.5-dev", "4.2647.5"), Some(Ordering::Less));
+        assert_eq!(compare("4.2647.0-dev+5", "4.2647.0"), Some(Ordering::Less));
     }
 
     #[test]
