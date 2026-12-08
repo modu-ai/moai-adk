@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-card-add-similar-open
 title: "card add가 비슷한 열린 카드를 찾아 거절하고, 다른 카드라는 이유를 남기면 만들어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: card/card-add-similar-open-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 note:860:13576과 결정 로그 92·93(2026-12-08 09:5x KST): 사용자가 '동작 그대로면 승인'을 골랐어요. 승인 digest는 리더가 head b9508b30ab의 spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 확인하고 옮겨 적었어요.", digest: "sha256:86cadf35f76866fd93c973133fd63d62c33afa432b2cb95f64d77f9d83a28ac2"}
 ---
 
 # card add가 비슷한 열린 카드를 찾아 거절하고, 다른 카드라는 이유를 남기면 만들어요
