@@ -170,8 +170,24 @@ AC-1부터 AC-8은 리비전 2의 결과이고, AC-7과 AC-9부터 AC-16은 리�
 
 리비전 3의 위험 경로 실행: 복원한 소스에서 다시 빌드한 바이너리를 throwaway 프로젝트(주 체크아웃, 연결된 워크트리, 빈 HOME)에 대고 명령 16개의 판정을 읽었어요. 레인은 새 형태 10개가 `process-kill`, 기록한 pid를 쓰는 4개가 통과, 남은 틈 2개(`pgrep x | sort | while read p; do kill $p; done`, `kill $(setsid pgrep x)`)가 통과였어요. 주 체크아웃은 16개 모두 통과했고 파일 수는 38에서 38, HOME 아래 파일은 0개예요.
 
+### 리비전 3 리뷰 FAIL 뒤의 보수 (agent-aaron, 2026-12-08, macOS)
+
+head `5cd19f8e6d`의 독립 리뷰에서 승인된 글자가 거절하라는 형태가 통과해 FAIL이 났어요(카드 노트 13654, 정정 13655). 커밋 `9e9ccd43bf`, `b14ff768fd`가 막았어요. 요구와 인수 기준의 글자는 바꾸지 않았어요. 위 AC 줄의 형태 개수와 `parallel`·감싸는 명령의 뮤턴트는 `5cd19f8e6d`의 것이고, 아래가 지금 코드의 값이에요.
+
+- REQ-10: 낱말 전체를 따옴표로 감싼 `"-$pgid"` 형태. 신호 자리의 `"-$sig"`는 계속 통과해요.
+- REQ-9: `while IFS= read …`처럼 예약어 뒤에 대입이 있는 `read`, 반복문의 입력이 `done` 뒤에 있는 `done <<< "$(pgrep x)"`.
+- REQ-2: 감싸는 명령의 긴 옵션, 묶은 짧은 옵션, 값을 받는 옵션(`sudo --user root`, `sudo -Eu root`, `timeout --signal KILL 5`, `nice --adjustment 5`, `exec -a`, `time -o`, `env -u`). 표에 없는 옵션이 있으면 뒤의 낱말에 찾기 명령이 있는지 봐요.
+- REQ-1, REQ-3: 값을 받는 옵션 뒤의 `parallel`·`xargs` 명령, 따옴표 한 낱말로 준 명령, 명령 없이 `:::` 뒤를 실행하는 `parallel`, 묶은 옵션의 감싸는 명령 뒤(`sudo -Eu root pkill x`), 예약어 뒤 대입(`if X=1 pkill x`).
+
+AC-9부터 AC-16: met. 목록의 형태 수는 AC-9 14개, AC-10 9개, AC-11 12개, AC-12 통과 16개, AC-13 16개, AC-14 통과 14개, AC-16 거절 14개와 통과 6개예요. `hook_kill_by_name_cli`, `hook_bash_boundary_cli`, `hook_conformance_cli`, `hook_latency_cli`는 68개 통과(exit 0). 테스트를 먼저 더한 실행은 17개 중 6개 실패(AC-9, 10, 11, 13, 15, 16)였어요. 가드 뮤턴트 32개는 모두 테스트를 exit 100으로 실패시켰고 컴파일 오류는 없었어요.
+
+위험 경로 실행: `b14ff768fd`로 빌드한 바이너리를 throwaway 프로젝트(주 체크아웃, 연결된 워크트리, 빈 HOME)에 대고 명령 17개의 판정을 읽었어요. 레인은 보수한 형태 12개가 `process-kill`, 대조 5개가 통과였고, 주 체크아웃은 17개 모두 통과, 파일 수는 38에서 38, HOME 아래 파일은 0개예요.
+
 ### 리비전 3이 닫지 않은 틈 (승인된 글자 밖, 자동 보안 리뷰와 위험 경로 실행에서 확인)
 
+- `find . -exec env kill {} +`는 통과해요.
+- `while read -r p; do kill "$p"; done < <(pgrep x)`는 렉서가 쪼갤 수 없어 `process-kill`이 아니라 지금처럼 `unreadable`로 거절돼요(REQ-7).
+- 이 카드 범위 밖: 삭제 규칙은 예약어 뒤 대입을 지금도 놓쳐요. 설치된 `moai`와 `b14ff768fd` 빌드 모두 `if X=1 rm -rf ../primary; then :; fi`를 통과시켜요(`rm -rf ../primary`는 `delete-outside`). 판정만 읽었고 명령은 실행하지 않았어요.
 - 승인된 목록 밖의 감싸는 명령(`setsid`, `stdbuf` 등) 뒤의 찾기 명령. 실행으로 확인한 것은 `setsid`예요.
 - 두 단계 이상의 파이프(`pgrep x | sort | while read …`). REQ-9는 바로 앞 명령의 파이프만 말해요.
 - `${!ref}` 간접 확장, nameref(`declare -n`), 값이 0이나 음수인 변수·산술 피연산자(`kill "$x"`, `kill $((0))`). D-4가 변수를 통과시켜요. 코드를 읽은 결과이고 실행하지 않았어요.
