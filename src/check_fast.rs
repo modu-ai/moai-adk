@@ -597,7 +597,8 @@ pub struct Options {
     pub slot_dir: Option<PathBuf>,
     /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
     pub max: Option<u32>,
-    pub min_free_gb: u32,
+    /// The caller's `--min-free-gb`; `None` takes the machine's floor (`limits.json`, else 50).
+    pub min_free_gb: Option<u32>,
     /// Where each step's log goes (default: `<root>/target/check-fast-<head12>`).
     pub out: Option<PathBuf>,
     pub integration_ref: Option<String>,
@@ -610,7 +611,7 @@ impl Default for Options {
         Options {
             slot_dir: None,
             max: None,
-            min_free_gb: 50,
+            min_free_gb: None,
             out: None,
             integration_ref: None,
             cargo: None,
@@ -756,7 +757,7 @@ fn hold_slot(
     let (max, limits, notes) = match crate::heavy_slot::resolve(
         &folder,
         opts.max.map(|m| m as usize),
-        Some(u64::from(opts.min_free_gb)),
+        opts.min_free_gb.map(u64::from),
         None,
         None,
     ) {

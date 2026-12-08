@@ -133,9 +133,15 @@ fn fixture() -> Fixture {
     git(&lane, &["add", "b.txt"]);
     commit(&lane, "two");
     let second = git(&lane, &["rev-parse", "HEAD"]);
+    // The heavy slot folder of every `audit-prep` call: its file asks for no free disk, so a
+    // runner with less than 50 GB still starts (a flag cannot lower the floor; only this file does).
+    let home = TempHome::new();
+    let slots = home.path().join("heavy-slots");
+    fs::create_dir_all(&slots).unwrap();
+    fs::write(slots.join("limits.json"), r#"{"min_free_gb":0}"#).unwrap();
     Fixture {
         _dir: dir,
-        home: TempHome::new(),
+        home,
         root,
         lane,
         first,

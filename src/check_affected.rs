@@ -3400,7 +3400,8 @@ pub struct RunOptions {
     pub slot_dir: Option<std::path::PathBuf>,
     /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
     pub max: Option<u32>,
-    pub min_free_gb: u32,
+    /// The caller's `--min-free-gb`; `None` takes the machine's floor (`limits.json`, else 50).
+    pub min_free_gb: Option<u32>,
     /// Where each step's log goes (default: `<dir>/target/check-affected-<head12>`).
     pub out: Option<std::path::PathBuf>,
     /// The full set (the bare command) or the precise lane set (`--lane`).
@@ -3803,7 +3804,7 @@ fn hold_slot(
     let (max, limits, notes) = match crate::heavy_slot::resolve(
         &folder,
         opts.max.map(|m| m as usize),
-        Some(u64::from(opts.min_free_gb)),
+        opts.min_free_gb.map(u64::from),
         None,
         None,
     ) {

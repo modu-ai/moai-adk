@@ -46,9 +46,11 @@ pub struct Args {
     /// (`limits.json` of the slot folder, 3 without one).
     #[arg(long)]
     max: Option<u32>,
-    /// The free disk space, in GB, a heavy build needs.
-    #[arg(long, default_value_t = 50)]
-    min_free_gb: u32,
+    /// The free disk space, in GB, a heavy build needs; without this flag the floor is the
+    /// `min_free_gb` of `limits.json` in the slot folder (50 without one), and the flag can only
+    /// raise it.
+    #[arg(long)]
+    min_free_gb: Option<u32>,
 }
 
 pub const OPERATION: &str = "audit.prep";

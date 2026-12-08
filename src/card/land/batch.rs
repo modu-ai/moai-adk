@@ -509,7 +509,8 @@ pub(super) fn wide_options() -> crate::check_affected::RunOptions {
     crate::check_affected::RunOptions {
         slot_dir: None,
         max: None,
-        min_free_gb: 50,
+        // No caller floor: the wide check follows the machine's `limits.json`, else 50 GB.
+        min_free_gb: None,
         out: None,
         pick: crate::check_affected::Pick::Full,
         integration_ref: None,
@@ -701,7 +702,7 @@ impl<'a> Checker<'a> {
         let (max, limits, _) = crate::heavy_slot::resolve(
             &folder,
             opts.max.map(|m| m as usize),
-            Some(u64::from(opts.min_free_gb)),
+            opts.min_free_gb.map(u64::from),
             None,
             None,
         )
