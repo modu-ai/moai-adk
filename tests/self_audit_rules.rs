@@ -19,8 +19,11 @@ struct Out {
 
 /// One run of the command: `text` goes to stdin, or stdin is closed when there is none.
 fn run_in(args: &[&str], text: Option<&str>, cwd: Option<&Path>) -> Out {
+    // The command judges text and needs no home; a temporary one keeps the run off the real HOME.
+    let home = temp_dir("self-audit-home-");
     let mut cmd = Command::new(common::MOAI_BIN);
-    cmd.arg("pr-self-audit-check")
+    cmd.env("HOME", home.path())
+        .arg("pr-self-audit-check")
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
