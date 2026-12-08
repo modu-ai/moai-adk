@@ -3644,6 +3644,29 @@
         }
       ],
       "rejects": "a package metadata value, release platform or archive include that no longer matches what the repository states (#2500, SPEC-20261117-dist-include-skill, SPEC-20261118-platform-targets)"
+    },
+    {
+      "id": "e2e-host-claude-verdict",
+      "always": true,
+      "tests": [
+        "tests/e2e_host_claude_verdict.rs::the_skill_route_and_a_recorded_denial_pass",
+        "tests/e2e_host_claude_verdict.rs::without_a_credential_the_measured_checks_are_not_run"
+      ],
+      "test_targets": [
+        "e2e_host_claude_verdict"
+      ],
+      "rules": [
+        "tests/e2e_host_claude_verdict.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/e2e/host-claude.sh"
+        },
+        {
+          "prefix": "skills/moai"
+        }
+      ],
+      "rejects": "a host script verdict that no longer fails what it failed (#2014, #2291)"
     }
   ]
 }
