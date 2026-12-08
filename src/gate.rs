@@ -245,57 +245,106 @@ const MANIFEST: &str = "skills/moai/references/source-manifest.json";
 /// The files that judge a pull request are here too, one entry per entry of
 /// `tools/protected_checks.json` (the list `check-guard` reads from the base branch):
 /// `tests/protected_paths_one_list.rs` fails when an entry of that list is not judged tier 2.
-pub const TIER2_PREFIXES: &[&str] = &[
-    "src/gate",
-    "src/test_weakening",
-    "src/ops/gate",
-    "src/flow.rs",
-    "src/card/land",
-    "src/hook",
-    "src/ops/hook",
-    "src/go_hooks",
-    "src/ops/go_hooks",
-    ".github/",
-    "tools/local_check.sh",
-    "install",
-    "scripts/install",
-    "src/install",
-    "src/agent_install",
-    "src/update",
-    "src/self_update",
-    "src/home",
-    "src/ops/home",
-    "src/ops/agents_home",
-    "src/migrat",
-    "src/go_state",
-    "src/go_settings",
-    "src/ops/go_settings",
-    "src/state_root",
-    "src/secret",
-    "src/vault",
-    "src/keys",
-    "src/key_vault",
-    "src/redact",
-    "src/forge/audit_status",
-    "src/forge/transport",
-    "src/worktree_include",
-    concat!(".worktree", "include"),
-    ".claude/",
-    ".codex/",
-    "tools/ci_scope.py",
-    "tools/check_guard.py",
-    "tools/protected_checks.json",
-    "tools/repo_scans.json",
-    "tools/self_check.sh",
-    "tools/review_checklist.json",
-    "src/audit_gate.rs",
-    "src/review_names",
-    "REVIEW.md",
-    "agents/audit.md",
-    "skills/moai/workflows/audit.md",
-    "AGENTS.md",
-    "CLAUDE.md",
+///
+/// The list is built from [`FLOOR_CLASSES`], the one table that names each entry and its class.
+pub const TIER2_PREFIXES: &[&str] = &FLOOR_PREFIXES;
+
+/// The prefixes of [`FLOOR_CLASSES`], in its order.
+const FLOOR_PREFIXES: [&str; FLOOR_CLASSES.len()] = {
+    let mut out = [""; FLOOR_CLASSES.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = FLOOR_CLASSES[i].0;
+        i += 1;
+    }
+    out
+};
+
+/// The five classes of path the tier 2 floor may hold (SPEC-20261207-lean-checks-auto-landing
+/// REQ-10). Every entry of [`TIER2_PREFIXES`] names one in [`FLOOR_CLASSES`]; a path that fits
+/// none of them is wording, a screen or ordinary code and is judged by its change, not by its
+/// name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloorClass {
+    /// Code that deletes or moves a user's files.
+    UserFiles,
+    /// Permissions, secrets, keys and tokens.
+    Secrets,
+    /// Writes of HOME and of the state folders.
+    State,
+    /// Release and install.
+    Release,
+    /// The gates and the review rules that decide the other tiers.
+    Gates,
+}
+
+/// The class each entry of [`TIER2_PREFIXES`] was put on the floor for, by what the code under
+/// that prefix does. A prefix is listed once, with its class.
+pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
+    ("src/gate", FloorClass::Gates),
+    ("src/test_weakening", FloorClass::Gates),
+    ("src/ops/gate", FloorClass::Gates),
+    ("src/flow.rs", FloorClass::Gates),
+    ("src/card/land", FloorClass::Gates),
+    ("src/hook", FloorClass::Secrets),
+    ("src/ops/hook", FloorClass::Secrets),
+    ("src/go_hooks", FloorClass::Secrets),
+    ("src/ops/go_hooks", FloorClass::Secrets),
+    (".github/", FloorClass::Release),
+    ("tools/local_check.sh", FloorClass::Gates),
+    ("install", FloorClass::Release),
+    ("scripts/install", FloorClass::Release),
+    ("src/install", FloorClass::Release),
+    ("src/agent_install", FloorClass::Release),
+    ("src/update", FloorClass::Release),
+    ("src/self_update", FloorClass::Release),
+    ("src/home", FloorClass::State),
+    ("src/ops/home", FloorClass::State),
+    ("src/ops/agents_home", FloorClass::UserFiles),
+    ("src/migrat", FloorClass::UserFiles),
+    ("src/go_state", FloorClass::State),
+    ("src/go_settings", FloorClass::State),
+    ("src/ops/go_settings", FloorClass::State),
+    ("src/state_root", FloorClass::State),
+    ("src/secret", FloorClass::Secrets),
+    ("src/vault", FloorClass::Secrets),
+    ("src/keys", FloorClass::Secrets),
+    ("src/key_vault", FloorClass::Secrets),
+    ("src/redact", FloorClass::Secrets),
+    ("src/forge/audit_status", FloorClass::Secrets),
+    ("src/forge/transport", FloorClass::Secrets),
+    ("src/worktree_include", FloorClass::Secrets),
+    (concat!(".worktree", "include"), FloorClass::Secrets),
+    (".claude/", FloorClass::Secrets),
+    (".codex/", FloorClass::Secrets),
+    ("tools/ci_scope.py", FloorClass::Gates),
+    ("tools/check_guard.py", FloorClass::Gates),
+    ("tools/protected_checks.json", FloorClass::Gates),
+    ("tools/repo_scans.json", FloorClass::Gates),
+    ("tools/self_check.sh", FloorClass::Gates),
+    ("tools/review_checklist.json", FloorClass::Gates),
+    ("src/audit_gate.rs", FloorClass::Gates),
+    ("src/review_names", FloorClass::Gates),
+    ("REVIEW.md", FloorClass::Gates),
+    ("agents/audit.md", FloorClass::Gates),
+    ("skills/moai/workflows/audit.md", FloorClass::Gates),
+    ("AGENTS.md", FloorClass::Gates),
+    ("CLAUDE.md", FloorClass::Gates),
 ];
+
+/// Files under a floor prefix that show text on a screen and write, delete, move or spawn
+/// nothing, named by their exact path (REQ-10). They are judged by their change like any source
+/// file (tier 1 at least), not by their name. A name is never a prefix; every file added later
+/// under a floor prefix stays on the floor, and an entry here needs a read of its code in the
+/// change that adds it (`src/update_tux.rs`: only `canonicalize` and `symlink_metadata`, to show
+/// where a `.claude` link points).
+pub const FLOOR_OUTSIDE: &[&str] = &["src/update_tux.rs"];
+
+/// Whether `path` is on the tier 2 floor: it starts with an entry of [`TIER2_PREFIXES`] and is
+/// not one of the exact paths of [`FLOOR_OUTSIDE`].
+pub fn on_floor(path: &str) -> bool {
+    TIER2_PREFIXES.iter().any(|p| path.starts_with(p)) && !FLOOR_OUTSIDE.contains(&path)
+}
 
 /// Whether a changed path may be tier 0 (#2906 T, user decision 6878414880): `docs/**`,
 /// `tests/**`, or a Markdown file outside `skills/` that is not an agent instruction file
@@ -386,7 +435,7 @@ pub fn tier_of(body_tier: Option<u8>, pr_files: &[String]) -> u8 {
 fn tier_by<'a>(body_tier: Option<u8>, files: impl Iterator<Item = (&'a str, bool)>) -> u8 {
     let mut tier = body_tier.filter(|t| *t <= 2).unwrap_or(2);
     for (f, grew_only) in files {
-        if !grew_only && TIER2_PREFIXES.iter().any(|p| f.starts_with(p)) {
+        if !grew_only && on_floor(f) {
             return 2;
         }
         if !tier0_safe(f) {
@@ -1712,6 +1761,72 @@ mod tests {
         parse_body_tier, parse_local_check, parse_local_check_evidence, tier0_safe, tier_of,
         tier_of_changes, ChangedFile, LocalCheckEvidence,
     };
+
+    /// SPEC-20261207-lean-checks-auto-landing AC-7 (REQ-10): the floor names a class for each of
+    /// its entries, holds all five classes, and stands the same in both tables; a screen file
+    /// outside it is one exact existing path under a floor prefix, judged by its change; wording
+    /// and ordinary code are off the floor and anything near an outside name stays on it.
+    #[test]
+    fn the_floor_holds_only_the_named_classes() {
+        use super::{on_floor, FloorClass, FLOOR_CLASSES, FLOOR_OUTSIDE, TIER2_PREFIXES};
+        let named: Vec<&str> = FLOOR_CLASSES.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            named, TIER2_PREFIXES,
+            "the prefix list is the class table's"
+        );
+        for (i, p) in named.iter().enumerate() {
+            assert!(!named[..i].contains(p), "`{p}` is listed twice");
+        }
+        for class in [
+            FloorClass::UserFiles,
+            FloorClass::Secrets,
+            FloorClass::State,
+            FloorClass::Release,
+            FloorClass::Gates,
+        ] {
+            assert!(
+                FLOOR_CLASSES.iter().any(|(_, c)| *c == class),
+                "no entry of class {class:?}"
+            );
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for path in FLOOR_OUTSIDE {
+            assert!(
+                TIER2_PREFIXES.iter().any(|p| path.starts_with(p)),
+                "`{path}` is outside a floor it is not under"
+            );
+            assert!(
+                !path.ends_with('/') && !path.contains('*'),
+                "`{path}` is a name, never a prefix or a pattern"
+            );
+            assert!(root.join(path).is_file(), "`{path}` is not a file");
+            assert!(!on_floor(path), "`{path}` is on the floor");
+            assert_eq!(tier_of(Some(0), &[path.to_string()]), 1, "`{path}`");
+            // A file added beside it, or under a folder of that name, stays on the floor.
+            let stem = path.trim_end_matches(".rs");
+            assert!(on_floor(&format!("{stem}_new.rs")), "{stem}_new.rs");
+            assert!(on_floor(&format!("{stem}/new.rs")), "{stem}/new.rs");
+        }
+        for floor in [
+            "src/update.rs",
+            "src/home_routing.rs",
+            "src/gate.rs",
+            "src/card/land/receipt.rs",
+            "CLAUDE.md",
+            "tools/protected_checks.json",
+        ] {
+            assert!(on_floor(floor), "{floor} is on the floor");
+        }
+        for off in [
+            "docs/a.md",
+            "README.md",
+            "skills/moai/references/flows/next-flow.md",
+            "src/lib.rs",
+            "tests/card/card_land_cli.rs",
+        ] {
+            assert!(!on_floor(off), "{off} is off the floor");
+        }
+    }
 
     /// SPEC-20261207-lean-checks-auto-landing REQ-9: the tier of a head is the higher of the tier
     /// its ready note states and the floor of its changed paths, so a lane that states tier 0

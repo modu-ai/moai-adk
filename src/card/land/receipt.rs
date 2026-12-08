@@ -121,52 +121,7 @@ fn receipt_text(path: &Path) -> std::result::Result<String, String> {
 /// Whether `line` is the PASS summary of a card-set (or full) check of `head`, in words when it is
 /// not. The base the line names is returned.
 fn judge_line(line: &str, head: &str) -> std::result::Result<String, String> {
-    let line = line.strip_suffix('\n').unwrap_or(line);
-    if line.contains('\n') {
-        return Err("not one line".into());
-    }
-    let words: Vec<&str> = line.split(' ').collect();
-    if words.first() != Some(&"check-affected") {
-        return Err("not a check-affected summary line".into());
-    }
-    match words.iter().find_map(|w| w.strip_prefix("head=")) {
-        Some(named) if named == short(head) => {}
-        Some(named) => return Err(format!("names another head ({named})")),
-        None => return Err("names no head".into()),
-    }
-    for word in &words {
-        if *word == "selection=lane" {
-            return Err("a --lane run checks only a part".into());
-        }
-        if word.starts_with("rerun_of=") || word.starts_with("reused_of=") {
-            return Err("a run that stands on an earlier run's result".into());
-        }
-        if word.starts_with("stopped_at=") {
-            return Err("a run that stopped early".into());
-        }
-    }
-    match ready_receipt::result_of(&words) {
-        Ok("PASS") => {}
-        Ok(other) => return Err(format!("result={other}")),
-        Err(why) => return Err(why.into()),
-    }
-    // Every step word is `<key>=<exit code>`; the counts are not steps.
-    for word in &words {
-        if let Some((key, value)) = word.split_once('=') {
-            let is_code = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-            if is_code && !["targets", "test-threads", "reuse_wait"].contains(&key) && value != "0"
-            {
-                return Err(format!("a step did not exit 0 ({word})"));
-            }
-        }
-    }
-    match words.iter().find_map(|w| w.strip_prefix("base=")) {
-        Some(b) if (12..=40).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_hexdigit()) => {
-            Ok(b.to_string())
-        }
-        Some(b) => Err(format!("names a base that is no commit id ({b})")),
-        None => Err("names no base".into()),
-    }
+    ready_receipt::passed_run_base(line, head, true)
 }
 
 /// The card-set receipt of `head`: the file and the base its run began at, read from a worktree
@@ -283,6 +238,11 @@ mod tests {
         assert_eq!(judge_line(&line(""), HEAD), Ok("a179a70d217a".to_string()));
         assert_eq!(
             judge_line(&format!("{}\n", line("")), HEAD),
+            Ok("a179a70d217a".to_string())
+        );
+        // A test that passed on a retry is counted in `flaky=<n>`; that is no failing step.
+        assert_eq!(
+            judge_line(&line("flaky=1 "), HEAD),
             Ok("a179a70d217a".to_string())
         );
     }
