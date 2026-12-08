@@ -117,8 +117,8 @@ approval:
 ## Result
 
 - AC-1 met: `cargo test --locked --offline --lib headver::` 18개 통과(슬라이스 2).
-- AC-2 not_run: 슬라이스 1(`release.yml` 의 주 계산과 `tests/card/release_branch_version.rs`)은 아직 안 했어요.
+- AC-2 met: `cargo test --locked --offline --test card release_branch_version::` 18개 통과(슬라이스 1). 고치기 전 워크플로와 `CLAUDE.md` 로는 12개가 실패했어요(exit 101). 실제 시계(2026-12-08 05:09 UTC)로 임시 저장소에서 plan 스크립트를 돌리니 `release/v4.2650.0` 은 받고 `release/v4.2651.0` 은 거절했고, `.0` 태그 뒤에는 `.1` 을 줬어요.
 - AC-3 met: `cargo test --locked --offline --test update_headver --test build_number_cli --test auto_update_cli` 가 6개, 10개, 17개 통과(슬라이스 2). 버전 가드의 단위 테스트 4개(`--bin moai auto_update::guard_tests::`)도 통과했어요.
 - AC-4 not_run: 슬라이스 3(출하 글)은 아직 안 했어요.
-- AC-5 not_run: `CLAUDE.md` 는 슬라이스 1 에서 고쳐요.
+- AC-5 met: `cargo test --locked --offline --test card release_branch_version::claude_md` 1개 통과(슬라이스 1). 원격의 GitHub Actions 실행은 하지 않았어요(실제 `release/**` 푸시는 Non-goals).
 - 알려진 한계: Windows 에서는 테스트를 돌리지 않았어요. 이 변경 전에 설치된 `moai` 는 `+` 뒤를 버리고 읽어 새 모양을 같은 주의 옛 모양보다 오래된 빌드로 읽어요. `README.md` 와 `README.ko.md` 는 옛 모양 `moai 4.2649.97-dev (rust)` 를 인용해요.

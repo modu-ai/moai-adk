@@ -7,9 +7,9 @@
 #
 #   git push origin <sha>:refs/heads/release/v{head}.{yearweek}.{n}       a release
 #
-# The version is `{head}.{release week}.{serial}`: `head` from the tracked HEADVER file of the
-# pushed commit, `yearweek` the ISO week-year and week of the NEXT Monday after one UTC clock
-# reading (the Monday the release ships, so 2026-12-28 gives 2653 and 2027-01-04 gives 2701), and
+# The version is `{head}.{yearweek}.{serial}`: `head` from the tracked HEADVER file of the
+# pushed commit, `yearweek` the ISO week-year and week of the UTC date of one clock reading (a
+# push on a Monday names that week; 2027-01-03 gives 2653 and 2027-01-04 gives 2701), and
 # `n` counts the releases of that head and week from 0: the lowest serial no tag
 # `moai-adk-v{head}.{yearweek}.*` uses yet. The plan stops unless the branch name spells exactly
 # that version, so a name never claims a number another release holds. It also stops unless the
@@ -110,16 +110,15 @@ jobs:
           fi
           head="$line"
 
-          # One clock reading. The release week is the ISO week of the next Monday after it, so
-          # a push on a Monday still names the following week. The arithmetic is plain integer
-          # math on whole days (the date commands of Linux and macOS differ), checked against
-          # headver::yearweek over a table of dates by tests/release_branch_version.rs.
+          # One clock reading. The release week is the ISO week of its own UTC date, so a push on a
+          # Monday names the week that Monday opens. The arithmetic is plain integer math on
+          # whole days (the date commands of Linux and macOS differ), checked against
+          # headver::yearweek over a table of dates by tests/card/release_branch_version.rs.
           epoch="${SOURCE_DATE_EPOCH:-$(date -u +%s)}"
           [[ "$epoch" =~ ^[0-9]{1,12}$ ]] || fail "SOURCE_DATE_EPOCH refused: whole seconds since 1970-01-01 UTC"
           days=$(( epoch / 86400 ))
           weekday=$(( (days + 3) % 7 + 1 ))    # Monday is 1, Sunday is 7; 1970-01-01 was a Thursday
-          monday=$(( days + 8 - weekday ))     # the next Monday, always after the clock's day
-          thursday=$(( monday + 3 ))           # the Thursday of that ISO week names its year
+          thursday=$(( days + 4 - weekday ))   # the Thursday of the day's ISO week names its year
           z=$(( thursday + 719468 ))
           era=$(( z / 146097 ))
           doe=$(( z - era * 146097 ))
