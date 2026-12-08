@@ -4,6 +4,7 @@ title: "레인을 멈추지 않고 돌리는 선택: 저장한 선택 하나, �
 status: draft
 revision: 7
 created: 2026-11-22
+approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 13693과 결정 로그 120(2026-12-09 07:4x KST): 사용자가 리더 채팅의 선택 질문에서 리비전 7을 기본값대로 승인했어요(리더 아래 할 일 없는 레인은 3600초마다 깨요, 리더 없는 레인은 heavy slot 대기·만석·병목 카드가 있으면 바쁨). 승인 digest는 리더가 head 82e95613545b8d2796bed3a910c87c6e0cbc206d의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 head에서 같은 값을 노트와 결정 로그 줄에 맞춰 다시 읽어 옮겨 적었어요.", digest: "sha256:5c2f260bba4151b86fa4d7808003c9b5923c98ebf78edb5aca39fab1ce6f7952"}
 ---
 
 # 레인을 멈추지 않고 돌리는 선택
