@@ -97,7 +97,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 구현은 2026-12-09 macOS에서 했고 cargo 명령은 모두 `moai heavy-slot-acquire --name samuel --`로 감쌌어요. 승인은 리비전 1의 결정 로그 121행과 승인 줄에 있어요(D-3은 관찰부터).
 
-커밋(브랜치 `card/rerun-unrun-groups-20261209`, NeXT `e015b699f4`에서 땄어요): 테스트를 먼저 쓰고 현재 코드에서 빨강을 봤어요(새 CLI 테스트 4개 중 3개 실패: `rerun_runs_the_groups_the_earlier_run_never_ran`, `a_slow_target_is_planned_after_a_run_that_stopped_in_fast`, `an_unreadable_unrun_word_gives_the_full_set`. 넷째는 지금 동작을 고정하는 테스트라 통과). 구현 `7ea7cfd556`(그룹 읽기, 계획, 요약 단어), `24ca28d7c6`(노트 경고와 도움말), 테스트 둘을 더한 `1bdcedf2fc`, `d85e1c0221`. 카드 체크 요약 줄은 카드의 READY 노트에 있어요. 이 SPEC의 Result 뒤 커밋은 이 파일만 바꿔요.
+커밋(브랜치 `card/rerun-unrun-groups-20261209`, NeXT `e015b699f4`에서 땄어요): 테스트를 먼저 쓰고 현재 코드에서 빨강을 봤어요(새 CLI 테스트 4개 중 3개 실패: `rerun_runs_the_groups_the_earlier_run_never_ran`, `a_slow_target_is_planned_after_a_run_that_stopped_in_fast`, `an_unreadable_unrun_word_gives_the_full_set`. 넷째는 지금 동작을 고정하는 테스트라 통과). 구현 `7ea7cfd556`(그룹 읽기, 계획, 요약 단어), `24ca28d7c6`(노트 경고와 도움말), 테스트 둘을 더한 `1bdcedf2fc`, `d85e1c0221`. 카드 체크 요약 줄은 카드의 READY 노트에 있어요. 첫 카드 체크(`d6c16b42b6`)는 `ledger` 단계의 소스 스캔 `every_git_subprocess_in_src_is_scrubbed`(exit 100)에서 멈췄어요. 내가 쓴 테스트 도우미의 `git` 호출에 `scrub_git_env`가 없어서였고, `ab3cfc83cb`가 고쳤어요(그 테스트와 `ready_receipt::` 17개 통과). 그 뒤에 커밋하는 것은 이 파일뿐이에요.
 
 설계 선택(Plan 1을 읽고 정함): `tune`이 만든 좁힌 인자는 `test_groups`가 그대로 세 그룹(scan, fast, slow)으로 나눠 좁힌 필터가 모든 그룹에 갔어요. 이제 안 돈 그룹은 `plain_sel`(이어받기 전의 선택)로 다시 계획한 인자에서 가져와요(`with_plain_groups`). 안 돈 그룹이 있는 이어받기만 계획을 한 번 더 만들어서 다른 실행은 비용이 그대로예요.
 
