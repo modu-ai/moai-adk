@@ -64,7 +64,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/base_agents_nested.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named src and package files",
     ),
-    ("tests/ci_install_ripgrep_test.py", "rglob over the test's own temporary runner folder"),
     (
         "tests/codex_home_update_removed.rs",
         "read_dir of temporary homes (before/after trees of the Codex and OMP folders) and of src/update, whose files the `reads-src` scan names",

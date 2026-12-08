@@ -3768,6 +3768,26 @@
         }
       ],
       "rejects": "a tree shape the card scope's glob expansion misses or miscounts (the entry limit and the concrete-paths ask)"
+    },
+    {
+      "id": "ci-install-ripgrep",
+      "always": true,
+      "tests": [
+        "tests/ci_install_ripgrep.rs::a_digest_mismatch_never_extracts_runs_or_publishes",
+        "tests/ci_install_ripgrep.rs::an_unbounded_retry_loop_is_killed_by_the_budget"
+      ],
+      "test_targets": [
+        "ci_install_ripgrep"
+      ],
+      "rules": [
+        "tests/ci_install_ripgrep.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/ci-install-ripgrep.sh"
+        }
+      ],
+      "rejects": "a release installer that downloads, runs or publishes what its digest or version gate must stop, or that retries without bound (#2469)"
     }
   ]
 }
