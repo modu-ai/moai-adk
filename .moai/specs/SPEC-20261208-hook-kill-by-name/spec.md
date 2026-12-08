@@ -143,7 +143,9 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 1357
 
 ## Result
 
-아래는 리비전 2의 결과(AC-1부터 AC-8)예요. 리비전 3의 AC-9부터 AC-15는 아직 구현하지 않아서 결과가 없어요(not_run). 구현 뒤에 이 아래에 적어요.
+AC-1부터 AC-8은 리비전 2의 결과이고, AC-7과 AC-9부터 AC-16은 리비전 3의 결과예요(2026-12-08, macOS, cargo 명령은 모두 `moai heavy-slot-acquire --name samuel --`로 감쌌어요).
+
+리비전 3 구현: 테스트 먼저 `a5aaa1423a`(구현 전 16개 중 6개 실패: AC-9, 10, 11, 13, 15, 16), 구현 `a086e94735`, 자동 보안 리뷰가 짚은 pid 철자 보강 `153f19a5c9`(`kill " 0"`, `kill +0`도 그룹 피연산자로 읽음). 카드 체크 요약 줄은 카드의 READY 노트에 있어요.
 
 구현 커밋은 `a163e8b31e77a906a9c2b3690ccb35b14f203431`이고 테스트를 먼저 쓴 커밋은 `4f61e50c5a`예요(구현 전 실행은 7개 중 4개 실패, 거절돼야 하는 명령이 거절되지 않아서였어요). 그 뒤 `103c1bc05a`가 테스트의 월드를 임시 폴더로 옮겼고 코드는 바꾸지 않았어요. 확인은 2026-12-08 macOS에서 했고 cargo 명령은 모두 `moai heavy-slot-acquire --name agent-lazarus --`로 감쌌어요. 카드 체크는 `check-affected base=a179a70d217a head=103c1bc05a4c targets=27 … test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0 … result=PASS`(selection=card, `card_deferred=permission`)예요. 이 커밋 뒤의 커밋은 이 SPEC 파일만 바꿔요. 승인은 리비전 1과 리비전 2 모두 결정 로그(74, 75)와 승인 줄에 있어요.
 
@@ -153,13 +155,30 @@ approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 1357
 - AC-4: met · `kill_ac4_a_lane_keeps_the_commands_that_end_no_process_by_name`(15개 형태: 리터럴 pid, `"$pid"`, `$(cat <파일>)`, `%1`, `pgrep`, `ps`, `wait`, `kill -l`, `echo pkill` 등)과 `kill_ac4_the_primary_checkout_a_plain_folder_and_a_folder_without_a_project_judge_nothing`(주 체크아웃, 일반 폴더, 프로젝트 파일이 없는 저장소의 연결된 워크트리) 통과. 뮤턴트(`pkill`을 모든 세션에서 거절, `kill`의 동적 피연산자를 읽을 수 없음으로 처리)가 exit 100으로 실패시켰어요.
 - AC-5: met · `kill_ac5_a_denial_writes_no_file_anywhere` 통과: 거절 형태 27개를 넣은 뒤 임시 HOME, 프로젝트, 워크트리의 파일 경로와 크기가 그대로이고 stderr가 비어 있어요. 이 테스트는 쓰기가 없다는 것을 고정하는 것이라 뮤턴트가 없어요(쓰기 경로를 새로 더하는 변경이 뮤턴트인데 코드에 그런 경로가 없어요).
 - AC-6: met · `kill_ac6_an_expanded_command_word_stays_unreadable_and_nothing_else_becomes_so` 통과: `$cmd zzmark`와 `"$(echo pkill)" zzmark`는 `unreadable`이고 다른 어떤 형태도 `unreadable`이 되지 않아요. 이 테스트로 돌린 뮤턴트는 없어요(`$cmd`의 `unreadable`은 기존 동작을 고정하는 것이고, 새로 읽을 수 없게 되는 경우는 AC-4의 뮤턴트가 잡았어요).
-- AC-7: met · `cargo nextest run --test hook_kill_by_name_cli --test hook_bash_boundary_cli --test hook_conformance_cli --test hook_latency_cli` exit 0, 58개 통과(커밋 `a163e8b31e`에서).
+- AC-7: met · `cargo nextest run --test hook_kill_by_name_cli --test hook_bash_boundary_cli --test hook_conformance_cli --test hook_latency_cli` exit 0, 68개 통과(철자 보강 코드, `153f19a5c9`의 내용. 리비전 2 때는 `a163e8b31e`에서 58개).
 - AC-8: met · `moai spec check SPEC-20261208-hook-kill-by-name` 오류 0, 경고 0.
+- AC-9: met · `kill_ac9_pkill_and_killall_are_denied_behind_xargs_parallel_and_find_exec` 통과. 뮤턴트(`xargs`가 `kill`만 거절하게 되돌리기, `parallel`의 명령 낱말 읽기 빼기) exit 100.
+- AC-10: met · `kill_ac10_kill_run_by_parallel_or_find_exec_is_denied_whatever_feeds_it` 통과. 뮤턴트(`find -exec kill` 거절 빼기, `parallel`의 명령 낱말 읽기 빼기) exit 100.
+- AC-11: met (단 배열 대입 한 형태는 승인된 글자와 달라요) · `kill_ac11_a_name_that_holds_a_finders_result_is_denied_when_kill_uses_it`의 8개 형태가 `process-kill`로 거절돼요. `pids=($(pgrep x)); kill "${pids[@]}"`는 렉서가 쪼갤 수 없는 문법이라 REQ-7에 따라 모든 세션에서 지금처럼 `unreadable`로 거절되고(`kill_ac11_an_array_assignment_stays_unreadable_as_today`), REQ-9의 "an array assignment"와 AC-11의 그 형태는 `process-kill`이 아니에요(리더 결정 97, 카드 노트 13585). 글자 정정은 문서만 고치는 다음 리비전에서 해요. 뮤턴트(대입만 있는 명령의 이름 기록, `for` 목록의 이름 기록, 파이프로 먹는 `read`, 앞 명령이 찾기 명령인지 기억하기, 이름의 연쇄) exit 100.
+- AC-12: met · `kill_ac12_a_name_without_a_finders_result_or_never_used_by_kill_passes` 통과(7개 형태). 통과 형태를 고정하는 테스트라 뮤턴트는 없어요.
+- AC-13: met · `kill_ac13_a_process_group_or_every_process_is_denied` 통과(13개 형태). 뮤턴트(그룹 판정 빼기, `0` 판정 빼기, 공백·`+` 철자 읽기 빼기) exit 100.
+- AC-14: met · `kill_ac14_a_lane_keeps_the_signal_forms_and_a_pid_it_names`(13개 형태, `kill -l 0` 포함)와 `kill_ac14_every_other_session_judges_none_of_the_new_forms` 통과. 뮤턴트(신호 낱말 건너뛰기 빼기, 목록 형태 `-l`·`-L` 판정 빼기, 레인 판정 뒤집기) exit 100.
+- AC-15: met · `kill_ac15_the_new_denials_write_no_file_and_add_no_unreadable_command` 통과. 거절 형태를 넣은 뒤 임시 HOME, 프로젝트, 워크트리의 파일이 그대로이고 stderr가 비어 있어요. 이 테스트만의 뮤턴트는 없어요.
+- AC-16: met · `kill_ac16_a_finding_command_behind_a_wrapper_is_denied_and_a_plain_cat_is_not` 통과(거절 7개, 통과 3개). 뮤턴트(`sudo`·`doas` 항목, `nohup` 항목, `timeout`의 시간 낱말 건너뛰기 빼기) exit 100.
 
 위험 경로 실행: 새로 빌드한 바이너리를 throwaway 프로젝트(주 체크아웃, 연결된 워크트리, 일반 폴더)에 대고 명령 13개의 판정을 읽었어요. 레인은 `pkill`, `killall`, `kill $(pgrep …)`, `pgrep … | xargs kill`, `sudo pkill`이 거절되고 `kill 12345`, `kill "$pid"`, `kill $(cat …)`, `pgrep`, `ps`는 통과했어요. 주 체크아웃과 일반 폴더는 거절 대상 세 개가 모두 통과했고 HOME 아래에 쓴 파일은 0개예요.
+
+리비전 3의 위험 경로 실행: 복원한 소스에서 다시 빌드한 바이너리를 throwaway 프로젝트(주 체크아웃, 연결된 워크트리, 빈 HOME)에 대고 명령 16개의 판정을 읽었어요. 레인은 새 형태 10개가 `process-kill`, 기록한 pid를 쓰는 4개가 통과, 남은 틈 2개(`pgrep x | sort | while read p; do kill $p; done`, `kill $(setsid pgrep x)`)가 통과였어요. 주 체크아웃은 16개 모두 통과했고 파일 수는 38에서 38, HOME 아래 파일은 0개예요.
+
+### 리비전 3이 닫지 않은 틈 (승인된 글자 밖, 자동 보안 리뷰와 위험 경로 실행에서 확인)
+
+- 승인된 목록 밖의 감싸는 명령(`setsid`, `stdbuf` 등) 뒤의 찾기 명령. 실행으로 확인한 것은 `setsid`예요.
+- 두 단계 이상의 파이프(`pgrep x | sort | while read …`). REQ-9는 바로 앞 명령의 파이프만 말해요.
+- `${!ref}` 간접 확장, nameref(`declare -n`), 값이 0이나 음수인 변수·산술 피연산자(`kill "$x"`, `kill $((0))`). D-4가 변수를 통과시켜요. 코드를 읽은 결과이고 실행하지 않았어요.
+- 필요하면 SPEC 리비전으로 넣어요.
 
 ### not_run (실행하지 않았어요)
 
 - 설치된 `moai`의 재빌드와 실제 레인 세션에서의 거절 확인. 훅 변경은 설치된 moai를 다시 빌드한 뒤에야 적용돼요.
 - Windows와 Linux. 이 Mac에서만 돌렸어요.
-- 자동 보안 리뷰가 짚은 틈 중 승인된 범위 밖이라 두지 않은 것: 찾기 명령을 `sudo`, `env`, `timeout` 같은 감싸는 명령이나 셸 문자열로 감싼 치환(`kill $(sudo pgrep x)`), `parallel kill`과 `find -exec kill` 같은 `xargs` 밖의 반복 실행, 변수나 파일에서 온 pid를 이름으로 구한 값으로 채우는 간접 흐름, `kill 0`, `kill -1`, 음수 pid(범위 밖으로 승인된 형태). 필요하면 SPEC 리비전으로 넣어요.
+- 리비전 2 때 남긴 틈(감싼 찾기 명령, `parallel`·`find -exec`, 변수에 담은 pid, `kill 0`·`-1`·음수 pid)은 리비전 3이 닫았어요. 남은 것은 위의 "닫지 않은 틈"이에요.
