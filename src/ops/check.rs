@@ -145,7 +145,9 @@ enum Action {
         integration_ref: Option<String>,
         /// Run the full selection and read no earlier run: without this flag a run on a head
         /// whose earlier run failed re-runs only the tests that failed there (`rerun_of=` in the
-        /// summary), and a head that moved runs the diff's targets and the earlier failures.
+        /// summary), and a head that moved runs the diff's targets and the earlier failures. A
+        /// test group the earlier run never started (`test_not_run=` in its summary) is not
+        /// narrowed: it runs on the plain selection and the summary says `rerun_unrun=`.
         #[arg(long)]
         full: bool,
         /// Run every step even after one failed; the default stops before the first step that

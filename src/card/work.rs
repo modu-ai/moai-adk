@@ -379,7 +379,9 @@ pub fn note_at(
     }
     // SPEC-20261124-ready-receipt-gate: a READY or REPAIRED note needs the PASS receipt of its
     // head, and nothing is written without it.
-    super::ready_receipt::check_note(project, &input::card_name(card_id), text)?;
+    // Its warnings (a rerun receipt that skipped a test group) go in the answer; none refuses.
+    let receipt_warnings =
+        super::ready_receipt::check_note_warned(project, &input::card_name(card_id), text)?;
     // SPEC-20261124-lane-leftovers: the same notes carry one `leftovers:` line.
     super::ready_leftovers::check_note(&input::card_name(card_id), text)?;
     let hand_back_head = match super::ready_receipt::marker_head(text, &input::card_name(card_id)) {
@@ -416,7 +418,9 @@ pub fn note_at(
     });
     // The times the text names, against the server clock the note was stamped with: a hand-typed
     // time that is hours off or still has an `x` is called out; the note is kept whatever it finds.
-    answer["warnings"] = json!(input::time_warnings(text, note.created_at));
+    let mut warnings = input::time_warnings(text, note.created_at);
+    warnings.extend(receipt_warnings);
+    answer["warnings"] = json!(warnings);
     if let Some(head) = &hand_back_head {
         // SPEC-20261125-card-no-file-locks: the files the integration branch changed since the
         // lane's base that the lane changed too; the note is kept whatever it finds.

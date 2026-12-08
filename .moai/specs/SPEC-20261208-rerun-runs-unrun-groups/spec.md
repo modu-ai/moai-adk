@@ -59,7 +59,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - write: `.moai/specs/SPEC-20261208-rerun-runs-unrun-groups/spec.md`
 - write: `src/check_flaky.rs`, `src/card/ready_receipt.rs`, `src/ops/check.rs`(도움말에 새 단어만), `tests/check_affected_rerun.rs`, `tests/check_affected_test_phases.rs`
-- write(Plan 1이 필요하다고 읽으면만): `src/check_affected.rs`의 그룹 인자를 만드는 부분(`test_groups` 호출 자리와 `GroupReport::words`)
+- write(Plan 1을 읽고 정함, 2026-12-09): `src/check_affected.rs`의 그룹 인자를 만드는 부분(`test_groups` 호출 자리, 안 돈 그룹의 계획 인자와 `rerun_unrun=` 단어)
+- write(구현 중 발견, 2026-12-09): `src/card/work.rs`의 `card note` 답에 `check_note_warned`의 경고를 잇는 두 줄(REQ-5, REQ-6의 경고가 답의 `warnings`에 실리는 자리)
 - read-only: `.config/nextest.toml`, `tools/repo_scans.json`
 - forbidden: `CLAUDE.md`, `.moai/project.yaml`, 카드 체크 세트를 고르는 규칙, 묶음 랜딩의 넓은 체크, 게이트를 약하게 하는 변경
 
