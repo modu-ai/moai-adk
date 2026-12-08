@@ -32,8 +32,8 @@
 //! its place is its rank among live waiters by name. Waiters start in arrival order
 //! (SPEC-20261122-check-affected-one-slot REQ-4): every caller first creates and locks its own
 //! waiting file. On each look it lists the free slots of the whole folder (the machine's slot
-//! count of `limits.json`; the `--short` folder has none and uses the caller's `--max`), lowest
-//! first, and
+//! count of `limits.json`; the `--short` folder has none and uses the caller's `--max`, at most
+//! [`SHORT_MAX_SLOTS`]), lowest first, and
 //! gives away one of them to every live (locked) waiter that arrived earlier and can use one of
 //! those left — the highest it can use, which is the slot that waiter takes itself; a waiting file
 //! without a `<max>` (the Python twin, an older build) can use any slot. The `<max>` of a waiting
@@ -532,6 +532,10 @@ pub const STALLED_AFTER_SECS: u64 = 1800;
 /// C-803 criterion 7): 15 minutes. A short run is the kind that does not queue behind the long
 /// checks, so it must stay short.
 pub const SHORT_TIME_LIMIT: u64 = 900;
+
+/// The most slots the `--short` folder gives at once (SPEC-20261205-heavy-slot-guards D-4: one or
+/// two). A caller's `--max` or the limits file may name fewer, never more.
+pub const SHORT_MAX_SLOTS: usize = 2;
 
 /// The cap of a `--short` run in seconds: [`SHORT_TIME_LIMIT`], or the number a debug build is
 /// injected with (`short_limit_secs` of `MOAI_TEST_MACHINE`).
