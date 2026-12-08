@@ -90,6 +90,22 @@ jobs:
             exit 1
           fi
           echo "candidate commit: $head"
+      # Measurement only (SPEC-20261208-release-check-macos-limit): the values that tell a CI-only
+      # failure from a code failure. A value that cannot be read prints `unavailable`; the step
+      # never fails.
+      - name: Runner environment
+        run: |
+          echo "git path: $(command -v git || echo unavailable)"
+          echo "git version: $(git --version 2>/dev/null || echo unavailable)"
+          echo "disk free of the workspace:"
+          df -h . 2>/dev/null || echo "unavailable"
+          case "$RUNNER_OS" in
+            Linux) cores="$(nproc 2>/dev/null || echo unavailable)" ;;
+            macOS) cores="$(sysctl -n hw.ncpu 2>/dev/null || echo unavailable)" ;;
+            Windows) cores="${NUMBER_OF_PROCESSORS:-unavailable}" ;;
+            *) cores="unavailable" ;;
+          esac
+          echo "logical cores: ${cores}"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"

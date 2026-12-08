@@ -1227,3 +1227,106 @@ fn gate_the_checker_lists_keep_their_entries() {
     }
     assert!(moai_cli::gate::TIER2_PREFIXES.contains(&"tools/ci_scope.py"));
 }
+
+// --- release check limits and the runner environment step -------------------------------------
+// SPEC-20261208-release-check-macos-limit: only the macOS check gets 90 minutes, and every target
+// prints the same four environment values right after the checkout of the pinned commit.
+
+/// The `timeout` the release workflow gives each target check, and the build job's limit.
+#[test]
+fn release_gives_only_the_macos_check_ninety_minutes() {
+    let (_, doc) = workflow(RELEASE);
+    let job = |name: &str| {
+        jobs(&doc)
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, job)| job)
+            .unwrap_or_else(|| panic!("release.yml has no job {name}"))
+    };
+    for (name, minutes) in [
+        ("check-linux-x86_64", 30),
+        ("check-macos-arm64", 90),
+        ("check-windows-x86_64", 60),
+    ] {
+        assert_eq!(
+            at(job(name), &["with", "timeout"]),
+            Some(&Yaml::Int(minutes)),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        at(job("build"), &["timeout-minutes"]),
+        Some(&Yaml::Int(45)),
+        "the build job keeps its limit"
+    );
+}
+
+/// The `Runner environment` step of the reusable check workflow and what its script prints.
+fn environment_script() -> String {
+    let (_, doc) = workflow(CANDIDATE_TARGET);
+    let (_, job) = jobs(&doc)
+        .iter()
+        .find(|(n, _)| n == "check")
+        .expect("candidate-target.yml has a check job");
+    let names: Vec<&str> = steps(job)
+        .iter()
+        .map(|s| word(s, &["name"]).unwrap_or(""))
+        .collect();
+    let pinned = names
+        .iter()
+        .position(|n| *n == "Checked out the pinned commit")
+        .expect("the pinned checkout step");
+    assert_eq!(
+        names.get(pinned + 1),
+        Some(&"Runner environment"),
+        "the environment step follows the pinned checkout: {names:?}"
+    );
+    let script = script_of(&steps(job)[pinned + 1]).to_string();
+    assert!(
+        !script.contains("${{"),
+        "no expression inside a run script: {script}"
+    );
+    script
+}
+
+/// Run the script under bash as the runner would, for one `RUNNER_OS`, with a PATH that holds
+/// no program at all, so every read falls back to `unavailable`.
+fn run_environment(script: &str, os: &str, path: &Path) -> (Option<i32>, String) {
+    let out = Command::new("/bin/bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", script])
+        .current_dir(path)
+        .clean_env()
+        .env("PATH", path)
+        .env("RUNNER_OS", os)
+        .env("NUMBER_OF_PROCESSORS", "8")
+        .output()
+        .expect("run bash");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn the_runner_environment_step_prints_four_values_and_never_fails() {
+    let script = environment_script();
+    let dir = tempfile::TempDir::new().unwrap();
+    for os in ["Linux", "macOS", "Windows", "Other"] {
+        let (code, stdout) = run_environment(&script, os, dir.path());
+        assert_eq!(code, Some(0), "{os}: {stdout}");
+        assert!(stdout.contains("git path: unavailable"), "{os}: {stdout}");
+        assert!(
+            stdout.contains("git version: unavailable"),
+            "{os}: {stdout}"
+        );
+        assert!(
+            stdout.contains("disk free of the workspace:\nunavailable"),
+            "{os}: {stdout}"
+        );
+        let cores = if os == "Windows" { "8" } else { "unavailable" };
+        assert!(
+            stdout.contains(&format!("logical cores: {cores}\n")),
+            "{os}: {stdout}"
+        );
+    }
+}

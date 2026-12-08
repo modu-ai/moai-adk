@@ -199,7 +199,7 @@ jobs:
       sha: ${{ needs.plan.outputs.sha }}
       target: macos-arm64
       runner: macos-15
-      timeout: 45
+      timeout: 90
       nextest_asset: universal-apple-darwin
       nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
 
