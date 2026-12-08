@@ -3,7 +3,7 @@ title: 설치
 description: 오늘은 소스에서 MoAI ADK v4를 빌드하는 방법, 첫 v4 릴리스 이후 설치 스크립트가 하는 일, 설치 확인 방법, 상태가 놓이는 곳을 설명합니다.
 sidebar:
   order: 1
-source_blob: "f6bfc94b88bd946ba9a99569b49bad95380f7b50"
+source_blob: "db89dba1e86cc05add23de3079b2e2d5e99d6893"
 ---
 
 MoAI는 `moai`라는 이름의 명령어 하나를 설치합니다. 이 페이지는 그 명령어를 얻는 방법, 설치를 확인하는 방법, MoAI가 상태를 어디에 두는지를 설명합니다.
@@ -45,13 +45,15 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-첫 줄은 `moai <version> (rust)` 형태입니다. 개발 빌드는 예를 들어 `moai 4.2649.97-dev (rust)`를 출력합니다. 버전은 HeadVer인 `{head}.{yearweek}.{build}`를 따릅니다. `4`는 세대이고, `{yearweek}`는 ISO 주 연도와 주 번호를 네 자리로 쓴 값이며(2026년 49주는 `2649`), 릴리스는 `4.<yearweek>.<n>`으로 번호를 매깁니다. `(rust)`로 끝나는 것이 이 세대를, 같은 이름의 명령어를 설치하는 MoAI의 Go 판과 구별해 줍니다. 다른 `moai`가 PATH에서 먼저 잡히거나 아무것도 설치되어 있지 않으면, 스킬은 잘못된 바이너리로 실행하지 않고 멈추고 그 사실을 알립니다.
+첫 줄은 `moai <version> (rust)` 형태입니다. 개발 빌드는 예를 들어 `moai 4.2650.0-dev+105 (rust)`를 출력합니다. 버전은 HeadVer를 따릅니다. `4`는 세대이고, `{yearweek}`는 빌드한 날의 ISO 주 연도와 주 번호를 네 자리로 쓴 값입니다(2026년 50주는 `2650`). 개발 빌드는 `4.<yearweek>.0-dev+<빌드 번호>`입니다. 릴리스는 `4.<yearweek>.<n>`이며, 한 주의 릴리스는 `.0`부터 번호를 매깁니다. Cargo 패키지 버전은 `4.0.0`이고 `moai --version`의 둘째 줄에 나옵니다. `(rust)`로 끝나는 것이 이 세대를, 같은 이름의 명령어를 설치하는 MoAI의 Go 판과 구별해 줍니다. 다른 `moai`가 PATH에서 먼저 잡히거나 아무것도 설치되어 있지 않으면, 스킬은 잘못된 바이너리로 실행하지 않고 멈추고 그 사실을 알립니다.
 
 `moai install-inspect`는 설치된 MoAI 바이너리를 보여 줍니다. 이 머신의 어느 자리에 어느 버전이 있는지, 어느 사용자 상태 폴더를 쓰는지 알 수 있습니다.
 
 ## moai update가 설치하는 것
 
 `moai update`는 발견한 Claude Code에 `moai` 스킬(Claude Code가 워크플로를 실행하려고 불러오는 지침 패키지)과 기본 에이전트(워크플로가 단계를 넘겨주는 보조 세션)를 설치합니다. 쓰기 전에 무엇을 쓸지 보여 주고 묻습니다. 예라고 답해야만 씁니다. 호스트 설정 파일 안의 MoAI 절도 이 쓰기에 포함됩니다. 모두 이미 설치되어 최신이면 그렇게 알려 줍니다. 갱신 명령어와 복구 도구는 [업데이트와 복구](/ko/setup/update/)에 있습니다.
+
+터미널에서는 설치 스크립트와 `moai update`가 MoAI 개선에 참여할지 한 번 묻고, 설치나 업데이트가 끝까지 되면 마지막에 공식 문서 주소(https://adk.mo.ai.kr)와 GitHub star 안내가 나옵니다. 두 가지 모두 [업데이트와 복구](/ko/setup/update/#설치나-업데이트가-끝날-때)에 설명합니다.
 
 ## 상태가 놓이는 곳
 
@@ -62,7 +64,7 @@ Go 판도 같은 이름의 폴더를 쓸 수 있습니다. v4는 `.moai/` 폴더
 ## 설치 보조 명령어
 
 - `moai install-inspect`: 설치된 MoAI 바이너리를 보여 줍니다.
-- `moai build-number`: 다음 설치 빌드 번호를 나눠 줍니다. 개발 빌드는 `{head}.{yearweek}.{build}`로 버전을 매깁니다. `moai build-number next`는 이전에 기록한 어떤 번호보다 큰 새 번호 하나를 기록하므로 두 빌드가 같은 번호를 가져가지 않고, `moai build-number show`는 아무것도 쓰지 않고 번호를 읽습니다.
+- `moai build-number`: 다음 설치 빌드 번호를 나눠 줍니다. 개발 빌드는 `{head}.{yearweek}.0-dev+{build}`로 버전을 매깁니다. `moai build-number next`는 이전에 기록한 어떤 번호보다 큰 새 번호 하나를 기록하므로 두 빌드가 같은 번호를 가져가지 않고, `moai build-number show`는 아무것도 쓰지 않고 번호를 읽습니다.
 
 ## 세션 시작
 

@@ -3,7 +3,7 @@ title: 파일과 폴더
 description: MoAI가 상태를 두는 곳. 프로젝트와 HOME 상태 폴더, 생성하는 파일, 그리고 함께 제공하는 스킬 패키지.
 sidebar:
   order: 3
-source_blob: "063269222e5ee2969f8e566b032a9575bff6c978"
+source_blob: "86afe9a0100f916f85ef0f74f8ea372310399d8c"
 ---
 
 MoAI가 쓰는 곳은 세 종류로 나뉘며, 어느 것이 어느 것인지 알면 나머지 대부분이 설명됩니다. **상태 폴더**(MoAI가 기록과 설정을 두는 폴더), **생성 파일**(MoAI의 apply 단계가 프로젝트에 쓰는 파일로, 각각 자기 plan → apply 쌍을 가집니다), **스킬 패키지**(모든 세션이 읽어 들이는 지침 패키지로, 이 저장소의 `skills/moai/`에서 개발되고 `moai update`가 호스트에 복사합니다)입니다.
@@ -30,6 +30,7 @@ flowchart TB
 - `projects/<project>/ledger.db`: 카드 장부 데이터베이스로, `moai card`가 읽고 씁니다. `moai ledger-status`는 카드 장부가 있는지, 스키마 버전, 상태별 카드 수를 보고합니다.
 - `reports/<project>/`: 보고서로, 항상 저장소 밖에 둡니다. 프로젝트 안에 모인 보고서는 `reports-move-plan`과 `reports-move-apply`로 이곳에 옮깁니다([정리](/ko/help/cleanup/) 참고).
 - `vault/`: 암호화된 프로바이더 키 저장소([키와 모델](/ko/setup/keys-and-models/) 참고).
+- `config/participation.yaml`: 개선 참여 질문에 대한 답. `moai participation`으로 보고 바꿉니다([업데이트와 복구](/ko/setup/update/#설치나-업데이트가-끝날-때) 참고).
 - `versions/<version>/bin/moai`와 `path/`: 설치는 모든 버전을 나란히 두고 `path/`에서 `moai` 명령어를 링크합니다([설치](/ko/start/install/) 참고).
 - `archive/`: `tidy-apply`가 보관할 항목을 묶어 두는 곳으로, `tidy-restore`가 여기서 다시 읽습니다.
 - `holding/<UTC date>/`: `hygiene-apply`가 레인 작업의 잔여물을 지우는 대신 옮겨 두는 곳([정리](/ko/help/cleanup/) 참고).

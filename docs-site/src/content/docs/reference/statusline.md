@@ -11,7 +11,7 @@ This is what it looks like when the project ledger has open cards (on a narrow t
 
 ```text
 🧠 Opus high·t | 📡 anthropics/claude-code, 📮 46 🔀 0 | 🅱️ main | 🔗 #1234 pending
-🤖 2.1.90 | 🗿 4.2649.0-dev | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
+🤖 2.1.90 | 🗿 4.2650.0-dev+105 | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
 🔋 CW ░░░░░░░░░░ 8% | 🔋 7D ████░░░░░░ 41% (4d 23h)
 ```
 

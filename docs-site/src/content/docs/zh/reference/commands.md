@@ -3,7 +3,7 @@ title: 命令
 description: 按帮助分组列出全部 moai 命令，从帮助列表誊录，并附上哪一页讲解什么的索引。
 sidebar:
   order: 2
-source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
+source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 ---
 
 本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致（同一份列表也以占位版本保存在仓库的 `tests/fixtures/help/all.txt`，因此页面与帮助不会互相漂移）。任何命令的选项和示例请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
@@ -109,6 +109,7 @@ source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
 | `home-archive-revert` | Undo the archiving of the earlier HOME state folder |
 | `host-wake` | One wake through the host adapter |
 | `star-ask` | The polite star ask |
+| `participation` | Show or change your improvement participation answer |
 | `worktree-move-plan` | Preview moving this clone's worktrees |
 | `worktree-move-apply` | Move the previewed worktrees |
 | `update-plan` | Preview what update writes to host copies |

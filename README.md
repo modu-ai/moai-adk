@@ -40,13 +40,15 @@ The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
 | State folders | `.moai/` (new project; a project that began on an earlier build keeps its `.moai-cli/`), `~/.moai/` (user; a write there is refused while it holds Go-generation files, was left by a stopped move or cannot be used) | `.moai/`, `~/.moai/` |
 | Host entry | `/moai <request>` in Claude Code; `moai glm` starts the same session on z.ai GLM | `/moai` commands in Claude Code |
 
-The two generations do not update each other. Both can use a folder named `.moai`, so v4 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart: the first line of v4 ends with `(rust)` and carries the HeadVer build, for example `moai 4.2649.97-dev (rust)` for a development build.
+The two generations do not update each other. Both can use a folder named `.moai`, so v4 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart: the first line of v4 ends with `(rust)` and carries the HeadVer build, for example `moai 4.2650.0-dev+105 (rust)` for a development build.
+
+Versions follow [HeadVer](https://github.com/line/headver). `4` is the generation and `<yearweek>` is the ISO week of the build (`2650` is week 50 of 2026). A development build is `4.<yearweek>.0-dev+<build>`. The releases of one week are numbered from `.0` (`4.2650.0`, then `4.2650.1`), each from a branch `release/v4.<yearweek>.<n>`. The Cargo package version is `4.0.0`, and the second line of `moai --version` names it.
 
 **Supported platforms:** macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported, and the install scripts stop with an "Unsupported platform" message. CI runs only for a release, and then it tests and builds all three.
 
 The target is Claude Code on these platforms. This is a target, not a support guarantee: end-to-end tests of a host loading the skill have not run yet (`not_run`).
 
-The project's documentation is the Astro site in `docs-site/` in this repository; build it with `npm --prefix docs-site run build`.
+The project's documentation is the Astro site in `docs-site/` in this repository; build it with `npm --prefix docs-site run build`. The official documentation address is https://adk.mo.ai.kr; until the first v4 release it still serves the Go 3.x documentation.
 
 ## Install
 
@@ -90,6 +92,17 @@ These first-run steps and requests have **not been tested end to end yet** (`not
 
 `moai --help` lists the commands you use directly. To list every command, including the building blocks the skill calls, give the `help` command the `--all` option.
 
+At a terminal, an install that ends with the skill and agents in place, and a `moai update` that ends up to date or fully applied, close with the address of the official documentation (https://adk.mo.ai.kr) and a request for a GitHub star. Piped and `--json` output does not carry these lines.
+
+## Taking part in improving MoAI (optional)
+
+At a terminal, the installer and `moai update` ask once whether you take part (Enter means yes). Nothing is sent at that moment. When you take part and `moai` itself crashes in your terminal, it shows you a masked issue draft: the version, the operating system, the command names, the source location and one error line with values, paths and names masked. It then asks whether to send it, and the default is no. A yes posts the draft with your own `gh` account to the public repository github.com/modu-ai/moai-adk; without a signed-in `gh` you get the draft and the new-issue address. The same failure is not asked about twice. CI, pipes and Claude Code sessions are never asked, and an install run with `--yes` does not ask either.
+
+```sh
+moai participation        # show your answer
+moai participation off    # stop taking part (`on` takes part again)
+```
+
 ## Facts
 
 - Name: MoAI ADK (Agentic Development Kit)
@@ -116,7 +129,7 @@ You can build it from source and read the code and documents. No v4 release exis
 Claude Code, which you install yourself. z.ai GLM runs through the same launcher with `moai glm`.
 
 **Does it change files in my home directory?**
-v4 keeps its user state in `~/.moai/`. While that folder holds the Go generation's files, was left by a stopped move or cannot be used, a plain v4 command that would write there refuses and writes nothing. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps.
+v4 keeps its user state in `~/.moai/`. While that folder holds the Go generation's files, was left by a stopped move or cannot be used, a plain v4 command that would write there refuses and writes nothing. Commands that generate or apply managed files (for example project setup, host settings, hooks and skill copies) come as a plan → apply pair: the plan step writes nothing, and the apply step refuses to run without the plan's digest. Installing the skill into a host's skill folder is one of those explicit apply steps. Your participation answer is kept in `~/.moai/config/participation.yaml`.
 
 **How do I contribute?**
 Read [CONTRIBUTING.md](CONTRIBUTING.md). You do not need to follow the maintainers' internal card and review procedure; maintainers handle it for external pull requests.

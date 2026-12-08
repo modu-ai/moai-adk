@@ -40,13 +40,15 @@ flowchart TD
 | 状态目录 | `.moai/`（新项目；用早期构建初始化的项目继续使用 `.moai-cli/`），`~/.moai/`（用户级；当其中带有 Go 世代的文件、迁移中途停止或无法使用时，拒绝写入） | `.moai/`、`~/.moai/` |
 | 宿主入口 | 在 Claude Code 中使用 `/moai <request>`；`moai glm` 在 z.ai GLM 上启动同样的会话 | Claude Code 中的 `/moai` 命令 |
 
-两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 v4 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两者的命令都叫 `moai`，用 `moai --version` 区分：v4 的第一行以 `(rust)` 结尾，并带有 HeadVer 构建版本，例如开发构建会显示 `moai 4.2649.97-dev (rust)`。
+两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 v4 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两者的命令都叫 `moai`，用 `moai --version` 区分：v4 的第一行以 `(rust)` 结尾，并带有 HeadVer 构建版本，例如开发构建会显示 `moai 4.2650.0-dev+105 (rust)`。
+
+版本号遵循 [HeadVer](https://github.com/line/headver)。`4` 是世代，`<yearweek>` 是构建当天的 ISO 周（`2650` 即 2026 年第 50 周）。开发构建为 `4.<yearweek>.0-dev+<构建号>`。同一周的发行版从 `.0` 开始编号（`4.2650.0`，下一个是 `4.2650.1`），分别从 `release/v4.<yearweek>.<n>` 分支生成。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。
 
 **支持的平台：** Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64，安装脚本会输出 "Unsupported platform" 并停止。CI 只在发布时运行，届时会在这三个平台上测试并构建。
 
 目标是在这些平台上使用 Claude Code。这只是目标，不是支持承诺：宿主加载 skill 的端到端测试还没有运行过（`not_run`）。
 
-本项目的文档是本仓库 `docs-site/` 中的 Astro 站点，用 `npm --prefix docs-site run build` 构建。
+本项目的文档是本仓库 `docs-site/` 中的 Astro 站点，用 `npm --prefix docs-site run build` 构建。官方文档地址是 https://adk.mo.ai.kr ；在第一个 v4 发行版之前，该地址显示的仍是 Go 3.x 的文档。
 
 ## 安装
 
@@ -90,6 +92,17 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 `moai --help` 列出可以直接使用的命令。要列出全部命令（包括供 skill 调用的基础组件），请给 `help` 命令加上 `--all` 选项。
 
+在终端中，当安装结束且 skill 与 agent 已就位，或 `moai update` 以“已是最新”或“全部应用完成”结束时，最后会显示官方文档地址（https://adk.mo.ai.kr）和 GitHub Star 的请求。管道输出和 `--json` 输出不带这些内容。
+
+## 参与改进 MoAI（可选）
+
+在终端中，安装脚本和 `moai update` 会询问一次是否参与（直接回车表示“是”）。此时不会发送任何内容。参与之后，如果 `moai` 自身在你的终端里异常退出，它会显示一份隐去敏感内容的 Issue 草稿：版本、操作系统、命令名、源码位置，以及一行隐去了值、路径和名称的错误信息。随后询问是否发送，默认是“否”。回答“是”后，草稿会用你自己的 `gh` 账号发布到公开仓库 github.com/modu-ai/moai-adk；如果没有已登录的 `gh`，只显示草稿和新建 Issue 的地址。同一个错误不会询问两次。CI、管道和 Claude Code 会话中不会询问，带 `--yes` 的安装也不询问。
+
+```sh
+moai participation        # 查看当前的回答
+moai participation off    # 停止参与（`on` 重新参与）
+```
+
 ## 基本信息
 
 - 名称：MoAI ADK（Agentic Development Kit）
@@ -116,7 +129,7 @@ v4 是用 Rust 重写的世代，带有一个面向 Claude Code 的通用 `moai`
 需要你自行安装的 Claude Code。z.ai GLM 通过同一个启动器，用 `moai glm` 运行。
 
 **它会修改我主目录里的文件吗？**
-v4 把用户状态保存在 `~/.moai/`。当该目录带有 Go 世代的文件、迁移中途停止或无法使用时，需要写入该目录的普通 v4 命令会拒绝执行且不写入任何内容。生成或应用托管文件的命令（例如项目设置、宿主设置、hook 和 skill 复制）都分为 plan → apply 两步：plan 步骤不写入任何内容，apply 步骤没有 plan 的 digest 就拒绝执行。把 skill 安装到宿主的 skill 目录，也属于这类需要显式执行的 apply 步骤。
+v4 把用户状态保存在 `~/.moai/`。当该目录带有 Go 世代的文件、迁移中途停止或无法使用时，需要写入该目录的普通 v4 命令会拒绝执行且不写入任何内容。生成或应用托管文件的命令（例如项目设置、宿主设置、hook 和 skill 复制）都分为 plan → apply 两步：plan 步骤不写入任何内容，apply 步骤没有 plan 的 digest 就拒绝执行。把 skill 安装到宿主的 skill 目录，也属于这类需要显式执行的 apply 步骤。是否参与的回答保存在 `~/.moai/config/participation.yaml`。
 
 **如何参与贡献？**
 请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。你不需要遵循维护者内部的卡片和评审流程；外部拉取请求的这部分由维护者处理。

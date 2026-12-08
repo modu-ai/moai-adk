@@ -29,6 +29,7 @@ Inside `~/.moai/`:
 - `projects/<project>/ledger.db`: the card ledger database, which `moai card` reads and writes. `moai ledger-status` reports whether the ledger exists, its schema version and its card counts by state.
 - `reports/<project>/`: reports, always outside the repository. Reports that collected inside a project move there with `reports-move-plan` and `reports-move-apply` (see [Cleanup](/help/cleanup/)).
 - `vault/`: the encrypted provider-key store (see [Keys and models](/setup/keys-and-models/)).
+- `config/participation.yaml`: your answer to the participation question, shown and changed with `moai participation` (see [Update](/setup/update/#when-an-install-or-update-finishes)).
 - `versions/<version>/bin/moai` and `path/`: an install keeps every version side by side and links the `moai` command from `path/` (see [Install](/start/install/)).
 - `archive/`: where `tidy-apply` packs what it archives; `tidy-restore` reads it back.
 - `holding/<UTC date>/`: where `hygiene-apply` moves lane-work leftovers instead of deleting them (see [Cleanup](/help/cleanup/)).

@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，逐宿主应用写入，并在更新把宿主留在 pending 时恢复。
 sidebar:
   order: 4
-source_blob: "fbd988801e811d01e4a266ade21e43b25dfee0e1"
+source_blob: "f2b3f4345345345f9008b0627580d3d902ee9265"
 ---
 
 `moai update` 从已安装的包更新 MoAI：它先预览将要写入的内容，询问一次，只有回答“是”才写入。当一次更新把某个**宿主**（这台机器上的 Claude Code 安装）留在做了一半的状态（已经开始但没有完成）时，恢复命令会把它显示出来并撤销。本页介绍更新命令、它之下的低层 plan/apply 组合、恢复，以及修复一次 apply 所发布的文件。
@@ -25,6 +25,14 @@ flowchart TD
 
 - `moai update` 刷新的是宿主副本，不是项目已应用的文件。项目已应用的文件比已安装的构建旧时意味着什么，见下一节。
 - `moai update` 不会在没有钩子的地方安装钩子。已经安装过 MoAI 钩子集合的项目，更新会重写这个集合；想要钩子的项目要先运行 `hooks-plan` 和 `hooks-apply`（见[宿主设置](/zh/setup/host-settings/)）。
+
+## 安装或更新结束时
+
+**结束提示。** 在终端中，当安装结束且技能与代理已就位，或 `moai update` 以“已是最新”或“全部应用完成”结束时，最后会显示四行：官方文档的位置（https://adk.mo.ai.kr）和 GitHub Star 的请求（https://github.com/modu-ai/moai-adk）。如果你的语言是韩语、日语或中文，这两句话用该语言显示，否则用英语。失败、被拒绝或还有未完成内容的运行不显示它们，管道输出和 `--json` 输出里也没有。显示这些内容不访问网络，也不写任何文件。
+
+**参与改进 MoAI。** 在终端中，安装脚本和 `moai update` 会在上述提示之前询问一次是否参与（直接回车表示“是”）。此时不会发送任何内容。参与之后，如果 `moai` 自身在你的终端里异常退出，它会显示一份隐去敏感内容的 Issue 草稿：版本、操作系统、命令名、源码位置，以及一行隐去了值、路径和名称的错误信息。随后询问是否发送，默认是“否”。回答“是”后，草稿会用你自己的 `gh` 账号发布到公开仓库 github.com/modu-ai/moai-adk；如果没有已登录的 `gh`，只显示草稿和新建 Issue 的地址。同一个错误不会询问两次。CI、管道和 Claude Code 会话中不会询问，带 `--yes` 的安装也不询问。
+
+`moai participation` 显示当前的回答，`moai participation off` 和 `on` 修改回答。回答保存在 `~/.moai/config/participation.yaml`。
 
 ## 文件冲突时
 

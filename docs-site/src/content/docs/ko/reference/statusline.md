@@ -3,7 +3,7 @@ title: 상태 줄
 description: Claude Code 상태 줄의 세 줄을 줄마다, 기호마다 읽는 방법. 무엇이 언제 나오는지와 어디서 켜고 끄는지.
 sidebar:
   order: 4
-source_blob: "c4f6e261f30dd213121d1fe2ccffc150586e226c"
+source_blob: "10c0d10e77b8990fd0af00973a0c282decc654a3"
 ---
 
 `moai statusline`은 Claude Code 상태 줄을 그리는 명령어입니다. Claude Code가 세션 정보를 표준 입력으로 넘기면 명령어는 최대 세 줄의 날 텍스트를 출력하고, Claude Code가 그것을 있는 그대로 보여 줍니다. 첫 줄은 세션이 누구이고 어디에 서 있는지를, 둘째 줄은 두 버전과 카드 흐름을, 셋째 줄은 사용 한도를 말합니다. 비어 있는 줄은 지워지고 그 뒤의 줄이 한 칸씩 올라옵니다.
@@ -12,7 +12,7 @@ source_blob: "c4f6e261f30dd213121d1fe2ccffc150586e226c"
 
 ```text
 🧠 Opus high·t | 📡 anthropics/claude-code, 📮 46 🔀 0 | 🅱️ main | 🔗 #1234 pending
-🤖 2.1.90 | 🗿 4.2649.0-dev | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
+🤖 2.1.90 | 🗿 4.2650.0-dev+105 | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
 🔋 CW ░░░░░░░░░░ 8% | 🔋 7D ████░░░░░░ 41% (4d 23h)
 ```
 

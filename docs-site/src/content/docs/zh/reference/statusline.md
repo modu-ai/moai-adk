@@ -3,7 +3,7 @@ title: 状态栏
 description: 如何逐行、逐个符号地读懂 Claude Code 状态栏的三行内容：什么内容在什么时候出现，以及在哪里开关。
 sidebar:
   order: 4
-source_blob: "c4f6e261f30dd213121d1fe2ccffc150586e226c"
+source_blob: "10c0d10e77b8990fd0af00973a0c282decc654a3"
 ---
 
 `moai statusline` 是绘制 Claude Code 状态栏的命令。Claude Code 通过标准输入把会话信息传给它，它最多输出三行原样文本，Claude Code 原样显示。第一行说明会话是谁、处在哪里，第二行说明两个版本和卡片流，第三行说明用量上限。空行会被去掉，后面的行依次上移一行。
@@ -12,7 +12,7 @@ source_blob: "c4f6e261f30dd213121d1fe2ccffc150586e226c"
 
 ```text
 🧠 Opus high·t | 📡 anthropics/claude-code, 📮 46 🔀 0 | 🅱️ main | 🔗 #1234 pending
-🤖 2.1.90 | 🗿 4.2649.0-dev | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
+🤖 2.1.90 | 🗿 4.2650.0-dev+105 | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
 🔋 CW ░░░░░░░░░░ 8% | 🔋 7D ████░░░░░░ 41% (4d 23h)
 ```
 

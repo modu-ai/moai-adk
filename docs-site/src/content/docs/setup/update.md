@@ -25,6 +25,14 @@ Two boundaries to keep in mind:
 - `moai update` refreshes host copies, not a project's applied files. What it means when a project's applied files are older than the installed build is the next section.
 - `moai update` never installs hooks where none are. A project that already installed the MoAI hook set has its set rewritten by the update; a project that wants the hooks first runs `hooks-plan` and `hooks-apply` (see [Host settings](/setup/host-settings/)).
 
+## When an install or update finishes
+
+**The closing notice.** At a terminal, an install that ends with the skill and agents in place, and a `moai update` that ends up to date or fully applied, close with four lines: where the official documentation is (https://adk.mo.ai.kr) and a request for a GitHub star (https://github.com/modu-ai/moai-adk). The two sentences are Korean, Japanese or Chinese when that is your language, and English otherwise. A run that failed, was declined or left something undone does not show them, and neither does piped or `--json` output. Showing them makes no network call and writes no file.
+
+**Taking part in improving MoAI.** Before that notice, the installer and `moai update` ask once, at a terminal, whether you take part (Enter means yes). Nothing is sent at that moment. When you take part and `moai` itself crashes in your terminal, it shows you a masked issue draft: the version, the operating system, the command names, the source location and one error line with values, paths and names masked. It then asks whether to send it, and the default is no. A yes posts the draft with your own `gh` account to the public repository github.com/modu-ai/moai-adk; without a signed-in `gh` you get the draft and the new-issue address. The same failure is not asked about twice. CI, pipes and Claude Code sessions are never asked, and an install run with `--yes` does not ask either.
+
+`moai participation` shows your answer, and `moai participation off` or `on` changes it. The answer is kept in `~/.moai/config/participation.yaml`.
+
 ## When a file is in conflict
 
 The preview marks a file `conflict` when its bytes differ from what MoAI would write and MoAI has no record that it wrote them: you edited it, or an earlier install left no record. An update never overwrites a conflict by itself. For the skill, the agents and the rules files (`~/.claude/rules/moai.md`, `~/.claude/rules/moai-flow.md`) the preview offers a replacement instead: it names the files, the backup folder and a **confirm token** (a short code that binds the layer, the host and the exact bytes of each file). Add the token to the confirmed run:

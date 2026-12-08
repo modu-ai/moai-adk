@@ -3,7 +3,7 @@ title: 명령어
 description: 도움말 그룹별 전체 moai 명령어, 도움말 목록에서 옮겨 적음. 어느 페이지가 무엇을 설명하는지의 색인도 함께.
 sidebar:
   order: 2
-source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
+source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 ---
 
 이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
@@ -109,6 +109,7 @@ source_blob: "7a8a60f1027c5dc2c22061176eb0f5500d3c963f"
 | `home-archive-revert` | 이전 HOME 상태 폴더의 보관을 되돌립니다 |
 | `host-wake` | 호스트 어댑터로 웨이크 한 번을 수행합니다 |
 | `star-ask` | GitHub 스타를 정중히 요청합니다 |
+| `participation` | 개선 참여 답을 보거나 바꿉니다 |
 | `worktree-move-plan` | 이 클론의 워크트리 이동을 미리 봅니다 |
 | `worktree-move-apply` | 미리 본 워크트리들을 옮깁니다 |
 | `update-plan` | 갱신이 호스트 사본에 쓰는 것을 미리 봅니다 |
