@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261208-headver-build-week
 title: "HeadVer: yearweek는 빌드한 주, 개발 빌드는 .0-dev+build, 릴리스는 .0부터"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
+approval:
+  by: user
+  at: 2026-12-08
+  basis: "사용자가 리더 대화의 선택지(AskUserQuestion)에서 직접 고른 승인(결정 로그 101, 카드 노트 13594); D-3·D-4 그대로, SPEC은 쪼개지 않아요; 리더가 기록 직전에 moai spec show 로 digest 를 읽었고 작성 레인도 head b04da7c29294808068a3e4491b0f8de89cb35025 에서 다시 읽어 같음을 확인했어요"
+  digest: "sha256:a1e5796587e2b342268ec8842f503181e11987fb2a9486e28e19ba50341d1859"
 ---
 
 # HeadVer: yearweek는 빌드한 주, 개발 빌드는 .0-dev+build, 릴리스는 .0부터
