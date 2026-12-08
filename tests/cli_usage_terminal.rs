@@ -63,36 +63,10 @@ fn screen_names_only_the_known_option(text: &str) {
 }
 
 /// AC-1: at a terminal the usage error of a key command prints no JSON on stdout; stderr
-/// carries what is wrong, the usage line, the near option `--shared`, and the way to `--help`.
-/// The stream's language follows `ui_lang` (Korean here, via `MOAI_LANG`).
+/// carries what is wrong, the usage line, the near option `--shared`, and the way to `--help`,
+/// each once.
 #[test]
 fn a_terminal_usage_error_names_the_near_option_and_prints_no_json() {
-    let f = fx();
-    let out = {
-        let mut term = Terminal::new(common::MOAI_BIN)
-            .args(["key-set", "glm", "--share"])
-            .cwd(&f.dir);
-        for (k, v) in f.env(&[("MOAI_LANG", "ko")]) {
-            term = term.env(k, v);
-        }
-        term.run()
-    };
-    assert_eq!(out.code, Some(2), "{}", out.text);
-    assert!(
-        !out.text.contains("{\"protocol_version\""),
-        "the envelope reached the terminal: {}",
-        out.text
-    );
-    assert!(out.text.contains("알 수 없는 인자예요"), "{}", out.text);
-    assert!(out.text.contains("Usage: moai key-set"), "{}", out.text);
-    assert!(out.text.contains("맞는 옵션: --shared"), "{}", out.text);
-    assert!(out.text.contains("--help"), "{}", out.text);
-    screen_names_only_the_known_option(&out.text);
-}
-
-/// AC-1 in English: the same terminal run without `MOAI_LANG` reads the English sentences.
-#[test]
-fn an_english_terminal_reads_the_same_shape_in_english() {
     let f = fx();
     let out = {
         let mut term = Terminal::new(common::MOAI_BIN)
@@ -103,9 +77,39 @@ fn an_english_terminal_reads_the_same_shape_in_english() {
         }
         term.run()
     };
-    assert!(!out.text.contains("{\"protocol_version\""), "{}", out.text);
-    assert!(out.text.contains("unexpected argument"), "{}", out.text);
+    assert_eq!(out.code, Some(2), "{}", out.text);
+    assert!(
+        !out.text.contains("{\"protocol_version\""),
+        "the envelope reached the terminal: {}",
+        out.text
+    );
+    assert_eq!(
+        out.text.matches("unexpected argument").count(),
+        1,
+        "{}",
+        out.text
+    );
     assert!(out.text.contains("Usage: moai key-set"), "{}", out.text);
+    assert!(out.text.contains("near option: --shared"), "{}", out.text);
+    assert!(out.text.contains("moai key-set --help"), "{}", out.text);
+    screen_names_only_the_known_option(&out.text);
+}
+
+/// The CLI's human text is English under every language setting (#2825 R1), the near option
+/// included.
+#[test]
+fn a_korean_setting_reads_the_same_english_text() {
+    let f = fx();
+    let out = {
+        let mut term = Terminal::new(common::MOAI_BIN)
+            .args(["key-set", "glm", "--share"])
+            .cwd(&f.dir);
+        for (k, v) in f.env(&[("MOAI_LANG", "ko")]) {
+            term = term.env(k, v);
+        }
+        term.run()
+    };
+    assert!(!out.text.contains("{\"protocol_version\""), "{}", out.text);
     assert!(out.text.contains("near option: --shared"), "{}", out.text);
     screen_names_only_the_known_option(&out.text);
 }
@@ -215,6 +219,26 @@ fn an_operation_refusal_is_human_on_a_terminal_and_envelope_on_a_pipe() {
     assert_eq!(p.code, Some(1), "{} {}", p.stdout, p.stderr);
     let v: serde_json::Value = serde_json::from_str(p.stdout.trim()).expect("the envelope");
     assert_eq!(v["ok"], serde_json::json!(false), "{v}");
+}
+
+/// The card's shape of the human text: a usage error of another kind (a required argument left
+/// out) shows the command's usage line and the way to `--help` too.
+#[test]
+fn a_terminal_missing_argument_shows_the_usage_line_and_prints_no_json() {
+    let f = fx();
+    let out = {
+        let mut term = Terminal::new(common::MOAI_BIN)
+            .args(["card", "take"])
+            .cwd(&f.dir);
+        for (k, v) in f.env(&[]) {
+            term = term.env(k, v);
+        }
+        term.run()
+    };
+    assert_eq!(out.code, Some(2), "{}", out.text);
+    assert!(!out.text.contains("{\"protocol_version\""), "{}", out.text);
+    assert!(out.text.contains("Usage: moai card take"), "{}", out.text);
+    assert!(out.text.contains("--help"), "{}", out.text);
 }
 
 /// AC-2 companion: a terminal stdout with a piped stderr keeps stderr's bytes as they were.
