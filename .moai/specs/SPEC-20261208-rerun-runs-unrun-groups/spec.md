@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-rerun-runs-unrun-groups
 title: "rerun_of가 안 돌린 테스트 그룹을 돌리거나 not_run으로 적어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: spec/rerun-unrun-groups-20261208
+approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 13695와 결정 로그 121행(2026-12-09): 사용자가 승인했어요(D-3은 관찰부터). 작성 레인이 head 10f9a711ae에서 `moai spec show`가 같은 digest를 내는 것을 읽고 옮겨 적었어요.", digest: "sha256:238f9ca722880adcdfd53073d74215622546f26c5c088f8da503830b9cb2bce4"}
 ---
 
 # rerun_of가 안 돌린 테스트 그룹을 돌리거나 not_run으로 적어요
