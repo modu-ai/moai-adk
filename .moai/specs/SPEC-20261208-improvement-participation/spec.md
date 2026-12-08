@@ -2,7 +2,7 @@
 id: SPEC-20261208-improvement-participation
 title: "사용자 개선 참여: 동의를 묻고, moai가 패닉하면 가린 이슈 초안을 보여 준 뒤 확인을 받아 올려요"
 status: draft
-revision: 1
+revision: 2
 created: 2026-12-08
 ---
 
@@ -14,12 +14,12 @@ created: 2026-12-08
 
 ## Docs
 
-동의 질문(설치와 `moai update`에서 한 번, Enter는 아니오). 한국어는 이렇고 en·ja·zh도 같은 뜻이에요.
+동의 질문(설치와 `moai update`에서 한 번, Enter는 예). Enter, `y`, `yes`만 예이고 다른 글자는 아니오예요. 한국어는 이렇고 en·ja·zh도 같은 뜻이에요.
 
 ```
 사용자 개선 참여에 동의할까요?
 moai 안에서 오류가 나면 가린 이슈 초안을 보여 드리고, 보낼지 그때마다 다시 물어요.
-지금은 아무것도 보내지 않고, `moai participation off`로 언제든 끌 수 있어요. [y/N]
+지금은 아무것도 보내지 않고, `moai participation off`로 언제든 끌 수 있어요. [Y/n]
 ```
 
 명령은 셋이에요. `moai participation`은 지금 상태를 보여 주고, `moai participation on`과 `off`는 답을 바꿔요. 설치 스크립트는 `--if-absent`를 붙여 처음 한 번만 적어요.
@@ -55,11 +55,11 @@ Error: called `Result::unwrap()` on an `Err` value: Os { code: 2, message: <valu
 Rule 1: exactly one `shall` per requirement line; a second behavior goes on its own REQ line (spec check refuses it as req_gears).
 Rule 2: every When requirement needs an IF/THEN requirement that names it in parentheses, or its line ends with "· failure: none — reason" (spec check refuses it as req_failure_path).
 -->
-- REQ-1: When an install script finishes an install at a terminal and no answer is recorded, the installer shall ask the participation question once, with no as the default.
+- REQ-1: When an install script finishes an install at a terminal and no answer is recorded, the installer shall ask the participation question once, with yes as the default.
 - REQ-2: When `moai update` ends successfully on its screens at a terminal and no answer is recorded, the command shall ask the same question once.
 - REQ-3 (REQ-1, REQ-2): IF the participation question meets the end of input or an interrupt, THEN moai shall record nothing.
 - REQ-4: The answer shall be recorded in `config/participation.yaml` below the HOME state folder, written under the rules of `moai language-set --home`.
-- REQ-5: If that file is a link, is not a regular file or cannot be parsed, then moai shall treat the user as not participating.
+- REQ-5: If that file is absent, is a link, is not a regular file or cannot be parsed, then moai shall treat the user as not participating.
 - REQ-6: The commands `moai participation`, `moai participation on` and `moai participation off` shall show or change the recorded answer.
 - REQ-7: An install script run with `--yes` shall ask no participation question.
 - REQ-8: A run that is not interactive shall ask no participation or send question.
@@ -81,12 +81,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-24: A failure whose command, source location and masked error line were already shown shall not be shown or asked again on that machine.
 - REQ-25: The run shall end with the panic's own exit code whatever the user answers.
 - REQ-26: The participation question shall come before the closing documentation and star notice of an install or an update.
+- REQ-27: The participation question shall record yes only for an empty line, `y` or `yes` in any case, and no for every other answered line.
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-3, REQ-7, REQ-26): 터미널(pty)의 `install.sh`는 한 번 묻고 답을 적으며, 이미 적혀 있거나 `--yes`이거나 출력이 파이프이면 묻지 않아요. 입력이 끝나면 아무것도 적지 않아요 · verify: `cargo nextest run --locked --offline --test install_script_cli participation`
+- AC-1 (REQ-1, REQ-3, REQ-7, REQ-26, REQ-27): 터미널(pty)의 `install.sh`는 한 번 묻고 답을 적으며, 이미 적혀 있거나 `--yes`이거나 출력이 파이프이면 묻지 않아요. Enter·`y`·`yes`는 예, 다른 글자는 아니오로 적고, 입력이 끝나면 아무것도 적지 않아요 · verify: `cargo nextest run --locked --offline --test install_script_cli participation`
 - AC-2 (REQ-1, REQ-7): `install.ps1`도 `pwsh`로 같은 경우를 확인해요. 실제 Windows는 다음 릴리스 run 전까지 unverified예요 · verify: `cargo nextest run --locked --offline --test install_script_cli participation_ps1`
-- AC-3 (REQ-2, REQ-26): update 화면은 성공 끝에서 한 번 묻고, 실패·거절·파이프·`--json`에서는 묻지 않아요 · verify: `cargo nextest run --locked --offline --test participation_cli update`
+- AC-3 (REQ-2, REQ-26, REQ-27): update 화면은 성공 끝에서 한 번 묻고(Enter는 예), 실패·거절·파이프·`--json`에서는 묻지 않아요 · verify: `cargo nextest run --locked --offline --test participation_cli update`
 - AC-4 (REQ-4, REQ-5, REQ-6): `on`·`off`·상태가 파일을 쓰고 읽으며, 링크·폴더·깨진 파일은 쓰지 않고 참여하지 않음으로 읽어요 · verify: `cargo nextest run --locked --offline --test participation_cli consent`
 - AC-5 (REQ-8, REQ-9, REQ-10): 동의하지 않았거나, 파이프이거나, `CI`·`CLAUDECODE`·`--json`·`hook`이면 패닉의 출력과 종료 코드가 같고, HOME에 새 파일이 없고, 가짜 `gh`가 한 번도 불리지 않아요 · verify: `cargo nextest run --locked --offline --test participation_cli silent`
 - AC-6 (REQ-11, REQ-13, REQ-14, REQ-15, REQ-16, REQ-17, REQ-18): 경로, 환경 변수 값, 토큰 모양, 이메일, 사용자 이름, 프로젝트 폴더 이름, 인자 값을 넣은 패닉의 초안에 그 어느 것도 남지 않아요 · verify: `cargo nextest run --locked --offline --test participation_cli draft`
@@ -118,6 +119,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 패닉 훅과 `catch_unwind`는 모든 명령의 진입점을 지나요. 참여하지 않은 실행이 지금과 같다는 것을 AC-5가 고정해요.
 - ja·zh 질문 문장은 원어민 확인을 받지 않았어요(unverified).
 - 30초 상한은 재 보지 않은 값이에요.
+- 동의 질문의 Enter가 예라서, 읽지 않고 Enter를 누른 사용자도 참여가 돼요. 참여만으로는 아무것도 나가지 않고, 전송은 초안마다 따로 묻는 질문(기본 아니오)이 막아요.
 
 조사해서 정한 것:
 
@@ -130,9 +132,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 어떤 실패에서 초안을 만들까요? (가) 패닉만 (나) `kind`가 `internal`인 실패도 → A: 승인 전이에요. 초안은 추천인 (가)예요. (나)는 분류 못 한 사용자 실수까지 초안이 돼요.
-- Q2: 동의 질문에서 Enter만 누르면요? (가) 아니오 (나) 예 → A: 승인 전이에요. 초안은 추천인 (가)예요.
-- Q3: 초안의 오류 요약에 무엇을 넣을까요? (가) 가린 첫 줄과 소스 위치 (나) 소스 위치만 → A: 승인 전이에요. 초안은 추천인 (가)예요.
+- Q1: 어떤 실패에서 초안을 만들까요? (가) 패닉만 (나) `kind`가 `internal`인 실패도 → A: (가) 패닉만이에요 (사용자 선택, 결정 114).
+- Q2: 동의 질문에서 Enter만 누르면요? (가) 아니오 (나) 예 → A: (나) 예예요. 전송 질문의 기본 아니오는 그대로예요 (사용자 선택, 결정 114).
+- Q3: 초안의 오류 요약에 무엇을 넣을까요? (가) 가린 첫 줄과 소스 위치 (나) 소스 위치만 → A: (가) 가린 첫 줄과 소스 위치예요 (사용자 선택, 결정 114).
 
 ## Decisions
 
@@ -144,3 +146,5 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | 레인과 CI처럼 터미널이 없거나 에이전트 세션이면 아무 일도 없어요. | 카드 본문의 지시. | 조건을 지워요. |
 | D-5 | 질문 언어는 설치·update 끝 안내와 같은 en·ko·ja·zh예요. 이슈 초안의 항목 이름은 영어예요. | 같은 화면에서 언어가 갈리지 않게 하고, 공개 이슈는 영어 항목으로 모아요. | 문장을 빼요. |
 | D-6 | 같은 오류는 보냈든 아니든 다시 묻지 않아요. | 카드 본문의 지시. | 기록 파일에서 지워요. |
+| D-7 | 동의 질문의 Enter는 예이고, 전송 질문의 Enter는 아니오예요. | 사용자 선택(결정 114). | 기본값 한 곳을 바꿔요. |
+| D-8 | 동의 질문에서 Enter·`y`·`yes`가 아닌 글자는 아니오로 적어요. | 기본이 예라서, 알아보지 못한 답을 예로 읽지 않아요(레인이 정했어요). | 다시 묻기로 바꿔요. |
