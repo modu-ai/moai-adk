@@ -21,6 +21,7 @@ use super::export_db;
 use super::export_dir::{self, DirError};
 use super::export_format;
 use super::input::{self, AddInput, CardRef};
+use super::similar;
 use super::spec_link;
 use crate::ledger::{self, LedgerError};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -436,7 +437,21 @@ pub fn actor(given: Option<&str>, action: &str) -> Result<String> {
 
 /// `card add`: a new `draft` card with its criteria and one `card.add` event, in one transaction.
 pub fn add(project: &Path, home: &Path, req: &AddRequest<'_>) -> Result<Value> {
-    insert_card(project, home, req, None)
+    insert_card(project, home, req, None, None)
+}
+
+/// [`add`] for a person or a lane that types `card add`: the same write after the similar-open-card
+/// screen (`similar`, user order 2026-12-07). An open card that looks like the new one refuses
+/// the add with the candidates and writes nothing, unless `differs` names every candidate and
+/// says why the new card is different; the reason is kept on the `card.add` event. The cards made
+/// inside other commands (`card split`) go through [`add`], which has no screen.
+pub fn add_checked(
+    project: &Path,
+    home: &Path,
+    req: &AddRequest<'_>,
+    differs: &similar::Differs<'_>,
+) -> Result<Value> {
+    insert_card(project, home, req, None, Some(differs))
 }
 
 /// `card add --spec <SPEC-ID> [--follow-up | --follow-up-of <card> | --split-of <card>]`
@@ -453,6 +468,25 @@ pub fn add_with_spec(
     spec: &str,
     relation: spec_link::Relation<'_>,
 ) -> Result<Value> {
+    check_spec(project, spec)?;
+    insert_card(project, home, req, Some((spec, relation)), None)
+}
+
+/// [`add_with_spec`] after the similar-open-card screen, as [`add_checked`] is to [`add`].
+pub fn add_with_spec_checked(
+    project: &Path,
+    home: &Path,
+    req: &AddRequest<'_>,
+    spec: &str,
+    relation: spec_link::Relation<'_>,
+    differs: &similar::Differs<'_>,
+) -> Result<Value> {
+    check_spec(project, spec)?;
+    insert_card(project, home, req, Some((spec, relation)), Some(differs))
+}
+
+/// The SPEC a card names is of this generation, can be read and has no error finding.
+fn check_spec(project: &Path, spec: &str) -> Result<()> {
     if crate::spec_doc::id_form(spec).is_none() {
         return Err(
             "card add refused: the SPEC id is not SPEC-<yyyymmdd>-<slug> (or a \
@@ -469,7 +503,7 @@ pub fn add_with_spec(
             doc.errors()
         ));
     }
-    insert_card(project, home, req, Some((spec, relation)))
+    Ok(())
 }
 
 fn insert_card(
@@ -477,6 +511,7 @@ fn insert_card(
     home: &Path,
     req: &AddRequest<'_>,
     link: Option<(&str, spec_link::Relation<'_>)>,
+    differs: Option<&similar::Differs<'_>>,
 ) -> Result<Value> {
     let card = input::validate_add(&AddInput {
         title: req.title,
@@ -501,6 +536,8 @@ fn insert_card(
     // with its own scope (card C-53 audit N4).
     super::dispatch::checked_scope("add", req.scope)?;
     let by = actor(req.by, "add")?;
+    // What the caller said about the cards it knows look alike, checked before the ledger opens.
+    let named = differs.map(similar::Differs::check).transpose()?;
     let (id, mut ledger) = open_for_write(project, home)?;
     // At the limit of cards in work and in review only the user's own add goes on
     // (SPEC-20261125-landing-moves-checkout REQ-2).
@@ -527,6 +564,39 @@ fn insert_card(
                     return Ok(Err(why));
                 }
             }
+            if let Some(named) = &named {
+                // The similar-open-card screen, inside the write transaction: nothing is written
+                // when it refuses, and a card added at the same moment is seen.
+                for card_id in &named.ids {
+                    let exists: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM card WHERE card_id = ?1)",
+                        [card_id],
+                        |r| r.get(0),
+                    )?;
+                    if !exists {
+                        return Ok(Err(format!(
+                            "card add refused: --differs-from {} names no card; nothing was written",
+                            input::card_name(*card_id)
+                        )));
+                    }
+                }
+                let scope: Vec<String> = serde_json::from_str(&card.write_scope).unwrap_or_default();
+                let open = similar::open_cards(tx)?;
+                let alike: Vec<similar::Candidate> = similar::find(
+                    &similar::Draft {
+                        title: &card.title,
+                        body: &card.body,
+                        scope: &scope,
+                    },
+                    &open,
+                )
+                .into_iter()
+                .filter(|c| !named.ids.contains(&c.id))
+                .collect();
+                if !alike.is_empty() {
+                    return Ok(Err(similar::refusal(&alike, !named.ids.is_empty())));
+                }
+            }
             tx.execute(
                 "INSERT INTO card (title, body, kind, priority, write_scope, created_by, \
                                    created_at, updated_at) \
@@ -549,7 +619,12 @@ fn insert_card(
                 )?;
             }
             let key = ledger::new_event_key(tx, "card.add", Some(card_id))?;
-            let payload = json!({"title": card.title, "criteria": card.criteria.len()});
+            let mut payload = json!({"title": card.title, "criteria": card.criteria.len()});
+            // The reason a card that looks like an open one was added anyway stays on the event.
+            if let Some(extra) = named.as_ref().and_then(similar::Named::payload) {
+                payload["differs_from"] = extra["differs_from"].clone();
+                payload["differs_because"] = extra["differs_because"].clone();
+            }
             tx.execute(
                 "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
                  VALUES (?1, ?2, ?3, ?4, 'card.add', ?5)",

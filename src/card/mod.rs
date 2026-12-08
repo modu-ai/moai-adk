@@ -52,6 +52,7 @@ pub mod ready_receipt;
 pub mod remote_copy;
 pub mod repair;
 pub mod roles;
+pub mod similar;
 pub mod spec_link;
 pub mod split;
 pub mod stale;

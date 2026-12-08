@@ -7,6 +7,7 @@ mod common;
 mod ready_receipt;
 
 mod board_bundle_link_cli;
+mod card_add_similar_cli;
 mod card_add_spec_cli;
 mod card_adopt_cli;
 mod card_cli;
