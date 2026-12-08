@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261209-kill-guard-remaining
 title: "The lane kill guard closes its remaining bypasses and over-refusals"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
 branch: spec/kill-guard-remaining-20261209
+approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 13707(결정 로그 123행): 사용자가 리더 채팅에서 기본값대로 승인했어요(Q1~Q7). 승인 digest는 리더가 head 2113fded5030a7da1b7b0b231fca09817f6790cc의 spec.md로 `moai spec show`를 돌려 읽고 노트와 결정 로그에 적은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 옮겨 적었어요.", digest: "sha256:1a6efc4d21fe15a16e48c049af39485a0f261f05931821110b04cdbd784488fd"}
 ---
 
 # The lane kill guard closes its remaining bypasses and over-refusals
@@ -112,13 +113,13 @@ branch: spec/kill-guard-remaining-20261209
 
 ## Interview
 
-- Q1: 상수 산술(`kill $((0))`, `kill $((12345))`)만 거절하고 변수가 든 산술(`kill $((pid))`)은 통과시킬까요(D-1)? → A: (대기) 기본값은 '상수만 거절 (Recommended)'이에요. 변수 산술까지 모두 거절하면 `kill $((pid))`가 막혀요.
-- Q2: 찾기 명령의 결과가 둘째 단계 이후로 이어져도 따라갈까요, 파이프 끝에서 `read` 같은 명령까지 모든 단계를 지나서요(D-2)? → A: (대기) 기본값은 '모든 단계를 따라가요 (Recommended)'예요. 걸러 주는 명령 목록만 따라가면 목록 밖 명령이 틈이 돼요.
-- Q3: `env -`를 `env -i`와 같게 읽을까요, 아니면 `unreadable`로 거절할까요(D-3)? → A: (대기) 기본값은 '`-i`와 같게 읽어요 (Recommended)'예요. 거절로 바꾸면 `env - echo hi`도 막혀요.
-- Q4: 감싸는 명령 목록을 하나로 합칠까요, 아니면 `setsid`·`stdbuf`만 더할까요(D-4)? → A: (대기) 기본값은 '하나로 합쳐요 (Recommended)'예요. 지금 코드가 이미 아는 `ionice`, `caffeinate`, `arch`, `taskpolicy`, `xcrun`, `sandbox-exec`, `flock`, `script`까지 한 번에 닫혀요.
-- Q5: `xargs`·`parallel`의 옵션표에 없는 옵션은 지금처럼 값을 받을 수 있다고 읽어 `kill`을 거절할까요, 아니면 값 없는 옵션으로 읽어 통과시킬까요(D-5)? → A: (대기) 기본값은 '지금처럼 거절 (Recommended)'이에요. 표가 틀려도 가드가 지금보다 느슨해지지 않아요.
-- Q6: 경로가 제어 문자나 비밀 모양이면 `Place:` 문장을 빼고, 그 밖은 80자로 잘라 보일까요(D-6)? → A: (대기) 기본값은 '빼고 나머지는 80자로 잘라요 (Recommended)'예요. 다른 선택은 '경로 대신 고정 문구 `(place withheld)`를 넣기'예요.
-- Q7: 중첩 워크트리 거절 리뷰의 두 줄(`Place:`, gitdir `..` 정규화)을 이 SPEC에 함께 넣을까요(D-7)? → A: (대기) 기본값은 '함께 넣어요 (Recommended)'예요(리더 요청, 같은 파일). 따로 하면 같은 파일에 카드가 둘 겹쳐요.
+- Q1: 상수 산술(`kill $((0))`, `kill $((12345))`)만 거절하고 변수가 든 산술(`kill $((pid))`)은 통과시킬까요(D-1)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '상수만 거절 (Recommended)'이에요. 변수 산술까지 모두 거절하면 `kill $((pid))`가 막혀요.
+- Q2: 찾기 명령의 결과가 둘째 단계 이후로 이어져도 따라갈까요, 파이프 끝에서 `read` 같은 명령까지 모든 단계를 지나서요(D-2)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '모든 단계를 따라가요 (Recommended)'예요. 걸러 주는 명령 목록만 따라가면 목록 밖 명령이 틈이 돼요.
+- Q3: `env -`를 `env -i`와 같게 읽을까요, 아니면 `unreadable`로 거절할까요(D-3)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '`-i`와 같게 읽어요 (Recommended)'예요. 거절로 바꾸면 `env - echo hi`도 막혀요.
+- Q4: 감싸는 명령 목록을 하나로 합칠까요, 아니면 `setsid`·`stdbuf`만 더할까요(D-4)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '하나로 합쳐요 (Recommended)'예요. 지금 코드가 이미 아는 `ionice`, `caffeinate`, `arch`, `taskpolicy`, `xcrun`, `sandbox-exec`, `flock`, `script`까지 한 번에 닫혀요.
+- Q5: `xargs`·`parallel`의 옵션표에 없는 옵션은 지금처럼 값을 받을 수 있다고 읽어 `kill`을 거절할까요, 아니면 값 없는 옵션으로 읽어 통과시킬까요(D-5)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '지금처럼 거절 (Recommended)'이에요. 표가 틀려도 가드가 지금보다 느슨해지지 않아요.
+- Q6: 경로가 제어 문자나 비밀 모양이면 `Place:` 문장을 빼고, 그 밖은 80자로 잘라 보일까요(D-6)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '빼고 나머지는 80자로 잘라요 (Recommended)'예요. 다른 선택은 '경로 대신 고정 문구 `(place withheld)`를 넣기'예요.
+- Q7: 중첩 워크트리 거절 리뷰의 두 줄(`Place:`, gitdir `..` 정규화)을 이 SPEC에 함께 넣을까요(D-7)? → A: (사용자 선택, 2026-12-09, 결정 로그 123행) 기본값 '함께 넣어요 (Recommended)'예요(리더 요청, 같은 파일). 따로 하면 같은 파일에 카드가 둘 겹쳐요.
 
 ## Decisions
 
