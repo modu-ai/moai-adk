@@ -4844,6 +4844,21 @@ pub struct SummaryParts<'a> {
     pub pass: bool,
 }
 
+/// The words of a summary line that are never a step, also when their value is all digits. The
+/// two readers of a line (the READY gate in `card::ready_receipt` and the receipt count of
+/// `flow_measure`) read every other `<word>=<integer>` as a step's exit code. A word the run writes
+/// with a number goes here when it is added to the line.
+pub(crate) const NOT_STEP_WORDS: [&str; 8] = [
+    "base",
+    "head",
+    "base_from",
+    "targets",
+    "test-threads",
+    "flaky",
+    "slot_wait",
+    "reuse_wait",
+];
+
 /// The one summary line of a finished run: the receipt that `card note` and `card land-batch`
 /// read. A `--lane` or `--card` run says so right after `scans=`; the bare line has no such word
 /// (SPEC-20261124-ready-receipt-followup REQ-6, REQ-9).

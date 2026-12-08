@@ -253,14 +253,6 @@ fn fail_diagnosis(project: &Path, summary: &Path) -> String {
     super::base_failures::diagnosis(project, &base, summary.parent().unwrap_or(summary))
 }
 
-/// The words of a summary line that are counts, not steps. `flaky` counts the tests that passed
-/// on a retry, so a run that passed whole can carry `flaky=1`.
-const COUNT_WORDS: [&str; 4] = ["targets", "test-threads", "reuse_wait", "flaky"];
-
-/// The words that name a commit by a short id, which may be digits only. Every other
-/// `<key>=<digits>` word that is no count is a step's exit code.
-const COMMIT_WORDS: [&str; 2] = ["base", "head"];
-
 /// The base a receipt line names when it is the summary of a full run of `head` that passed
 /// whole (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16): the line is a PASS of `head` (what
 /// [`judge`] reads) and
@@ -294,7 +286,9 @@ pub(crate) fn passed_run_base(text: &str, head: &str, part_ok: bool) -> Result<S
         }
         if let Some((key, value)) = word.split_once('=') {
             let is_code = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-            let named = COUNT_WORDS.contains(&key) || COMMIT_WORDS.contains(&key);
+            // Every other `<word>=<digits>` is a step's exit code (an id of digits only, a count
+            // or a wait in seconds stands on the list).
+            let named = crate::check_affected::NOT_STEP_WORDS.contains(&key);
             if is_code && !named && value != "0" {
                 return Err(format!("a step did not exit 0 ({word})"));
             }
@@ -681,5 +675,55 @@ mod tests {
             .unwrap_err()
             .contains("test=101"));
         assert!(passed_run_base(line, HEAD, true).is_err());
+    }
+
+    /// Every word the run writes that is no step stands on the list, so a PASS line that carries
+    /// one with a number is a receipt. `slot_wait=262` (a run that waited for CPU headroom, note
+    /// 13601) and `base_from=<12 digits>` were refused as a step that did not exit 0.
+    #[test]
+    fn a_pass_line_with_every_word_that_is_no_step_is_a_receipt() {
+        let head = format!("003138599819{}", "a".repeat(28));
+        let line = "check-affected base=120000000009 head=003138599819 targets=3 scans=listed:0 \
+                    selection=card test-threads=4 diff_check=0 fmt=0 test=0 flaky=1 slot_wait=262 \
+                    base_from=140000000004 result=PASS\n";
+        assert_eq!(
+            passed_run_base(line, &head, true),
+            Ok("120000000009".to_string())
+        );
+        // The words the run writes with a number, spelled out so that the list cannot lose one.
+        for key in [
+            "targets",
+            "test-threads",
+            "flaky",
+            "slot_wait",
+            "reuse_wait",
+            "base_from",
+        ] {
+            let one = line.replace(" test=0", &format!(" test=0 {key}=262"));
+            assert!(
+                passed_run_base(&one, &head, true).is_ok(),
+                "{key}: {:?}",
+                passed_run_base(&one, &head, true)
+            );
+        }
+    }
+
+    /// The rule for a word that is not on the list: a number other than 0 is a step's exit code,
+    /// so the line is refused, naming the word. A new word of the run goes on the list.
+    #[test]
+    fn an_unknown_word_with_a_number_is_read_as_a_failed_step() {
+        let head = format!("003138599819{}", "a".repeat(28));
+        let line = "check-affected base=120000000009 head=003138599819 targets=3 scans=none \
+                    selection=card test-threads=4 test=0 result=PASS\n";
+        for value in ["262", "7", "101"] {
+            let unknown = line.replace(" test=0", &format!(" test=0 brand_new={value}"));
+            let why = passed_run_base(&unknown, &head, true).unwrap_err();
+            assert!(why.contains(&format!("brand_new={value}")), "{why}");
+        }
+        // Zero, a word with a unit and a word that is no number are no failed step.
+        for value in ["0", "262s", "none"] {
+            let unknown = line.replace(" test=0", &format!(" test=0 brand_new={value}"));
+            assert!(passed_run_base(&unknown, &head, true).is_ok(), "{value}");
+        }
     }
 }
