@@ -1072,6 +1072,35 @@ fn dead_pid() -> i64 {
     pid
 }
 
+/// A live process that is no ancestor of the callers a test starts: the holder a planted slot
+/// record names. The test process's own pid would not do, since every caller it starts is its
+/// descendant and the process-tree rule hands such a caller the slot at once. Ended on drop.
+struct Stranger(std::process::Child);
+
+impl Stranger {
+    fn start() -> Self {
+        let child = Command::new("sleep")
+            .arg("600")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        Stranger(child)
+    }
+
+    fn pid(&self) -> i64 {
+        i64::from(self.0.id())
+    }
+}
+
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// The names of the slots in `held` (the `held` array of `status`), sorted.
 fn held_slots(held: &Value) -> Vec<u64> {
     let mut slots: Vec<u64> = held
@@ -1283,7 +1312,8 @@ fn share_ac4_a_dead_holder_or_a_slot_let_go_does_not_count_toward_the_cap() {
     }
     // Live holders: the project is at the cap until one slot is let go.
     let d = slots_with(5);
-    let me = i64::from(std::process::id());
+    let stranger = Stranger::start();
+    let me = stranger.pid();
     let mut held: Vec<fs::File> = (0..3).map(|i| plant_held(d.path(), i, me, &key)).collect();
     let (ran, out) = (marker(m.path(), "ran-live"), marker(m.path(), "live-out"));
     let caller = acquire_with(
@@ -1318,6 +1348,7 @@ struct Fairness {
     m: tempfile::TempDir,
     home: tempfile::TempDir,
     _held: Vec<fs::File>,
+    _stranger: Stranger,
     waiter: fs::File,
     caller: Spawned,
     ran: PathBuf,
@@ -1329,7 +1360,8 @@ fn fairness(note: &str) -> Fairness {
     let m = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let key_a = "project-a-0123456789ab";
-    let me = i64::from(std::process::id());
+    let stranger = Stranger::start();
+    let me = stranger.pid();
     let held: Vec<fs::File> = (0..3).map(|i| plant_held(d.path(), i, me, key_a)).collect();
     // Stamp 1 sorts ahead of every real waiting file; the range ends at 4, so the waiter can
     // use slot 3 as a lane.
@@ -1350,6 +1382,7 @@ fn fairness(note: &str) -> Fairness {
         m,
         home,
         _held: held,
+        _stranger: stranger,
         waiter,
         caller,
         ran,

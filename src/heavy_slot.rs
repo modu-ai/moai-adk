@@ -144,6 +144,18 @@
 //! `allowed_now` (the slot count, or the number of runs holding a slot while the load is over the
 //! limit, when nobody new starts) and `allowed_reason`.
 //!
+//! Card C-841 (the follow-up of C-803): a caller whose environment lost [`SLOT_FD_ENV`] but that a
+//! slot's holder started, anywhere below its command, still reuses that slot without queueing
+//! (`kind` `inherited`, no descriptor handed on): [`is_ancestor`] climbs the parents of the caller
+//! up to the pid the held slot's record names (a live pid, held now), at most [`ANCESTOR_STEPS`]
+//! steps; a caller outside that tree queues as before. A caller that has queued [`LONG_WAIT_SECS`]
+//! prints one line naming the slot held the longest (name, slot, hold seconds, pid, the program's
+//! own name, never its arguments; [`long_wait_line`]) and prints it again each time as long
+//! passes. `status` marks a slot held [`STALLED_AFTER_SECS`] or more `stalled` and lists the
+//! callers in the queue (`waiting`: `pid`, `wait_secs`, `max`). A run from the `--short` folder
+//! ends at [`SHORT_TIME_LIMIT`] (15 minutes) at the latest, also when it asked for no limit or a
+//! longer one ([`run_limit`]).
+//!
 //! The project key (SPEC-20261206-slot-share REQ-7, REQ-8, D-8): a holder that runs inside a git
 //! repository records `project` in its slot record and in the content of its waiting file
 //! (`{"project":"<key>","landing":<bool>}`), where the key is the main checkout's folder name and
@@ -485,6 +497,120 @@ fn waiter_pid(name: &str) -> Option<i64> {
         .filter(|p| (1..=i64::from(i32::MAX)).contains(p))
 }
 
+/// How many parents [`is_ancestor`] climbs before it gives up: a process tree this deep, or a
+/// parent chain that loops, is no tree to reuse a slot from.
+#[cfg(unix)]
+const ANCESTOR_STEPS: usize = 64;
+
+/// Whether `ancestor` is a proper ancestor of `start`: climbing the parents `parent_of` answers,
+/// from `start` upward, reaches it within [`ANCESTOR_STEPS`] steps. A parent that cannot be read,
+/// pid 1 and a pid below it end the climb with `false`; `start` is never its own ancestor (card
+/// C-841, the process-tree reuse of a held slot).
+#[cfg(unix)]
+pub fn is_ancestor(ancestor: i64, start: i64, parent_of: impl Fn(i64) -> Option<i64>) -> bool {
+    let mut at = start;
+    for _ in 0..ANCESTOR_STEPS {
+        match parent_of(at) {
+            Some(p) if p == ancestor => return true,
+            Some(p) if p > 1 => at = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// A caller that has queued this many seconds says who holds the slots it waits for, and says it
+/// again each time as long passes (card C-841, C-803 criterion 3).
+#[cfg(unix)]
+pub const LONG_WAIT_SECS: u64 = 600;
+
+/// A slot whose holder has held it this many seconds is marked `stalled` in `status`: a candidate
+/// for a look, never proof (the holder may be a long check that is working).
+pub const STALLED_AFTER_SECS: u64 = 1800;
+
+/// The longest a run from the `--short` folder lasts, in seconds (user pick 2026-12-05, card C-841,
+/// C-803 criterion 7): 15 minutes. A short run is the kind that does not queue behind the long
+/// checks, so it must stay short.
+pub const SHORT_TIME_LIMIT: u64 = 900;
+
+/// The cap of a `--short` run in seconds: [`SHORT_TIME_LIMIT`], or the number a debug build is
+/// injected with (`short_limit_secs` of `MOAI_TEST_MACHINE`).
+#[cfg(unix)]
+fn short_limit_secs() -> u64 {
+    injected_machine()
+        .and_then(|m| m.short_limit_secs)
+        .unwrap_or(SHORT_TIME_LIMIT)
+}
+
+/// The time limit a command runs under: what the caller asked for (`None` is
+/// [`DEFAULT_TIME_LIMIT`], an explicit zero is no limit), and, for a run from the `--short`
+/// folder (`cap` is its cap), never more than `cap`: a short run asked to be unlimited or longer
+/// still ends at the cap. A zero result means no limit.
+pub fn run_limit(
+    requested: Option<std::time::Duration>,
+    cap: Option<std::time::Duration>,
+) -> std::time::Duration {
+    let asked = requested.unwrap_or(std::time::Duration::from_secs(DEFAULT_TIME_LIMIT));
+    match cap {
+        Some(cap) if asked.is_zero() || asked > cap => cap,
+        _ => asked,
+    }
+}
+
+/// The seconds after which a queued caller says who holds the slots: [`LONG_WAIT_SECS`], or the
+/// number a debug build is injected with (`long_wait_secs` of `MOAI_TEST_MACHINE`).
+#[cfg(unix)]
+fn long_wait_secs() -> u64 {
+    injected_machine()
+        .and_then(|m| m.long_wait_secs)
+        .unwrap_or(LONG_WAIT_SECS)
+}
+
+/// The seconds a waiting file `name` has waited at `now_ns` (nanoseconds since the epoch), from
+/// the arrival stamp its name starts with: nanoseconds, or microseconds for the front place
+/// ([`waiting_stamp`]; a stamp below 10^17 is the microsecond one). `None` when the name does
+/// not start with digits.
+#[cfg(unix)]
+pub fn waiter_wait_secs(name: &str, now_ns: u128) -> Option<u64> {
+    let first = name.split('-').next()?;
+    if first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let stamp: u128 = first.parse().ok()?;
+    let arrived_ns = if stamp >= 100_000_000_000_000_000 {
+        stamp
+    } else {
+        stamp.saturating_mul(1_000)
+    };
+    u64::try_from(now_ns.saturating_sub(arrived_ns) / 1_000_000_000).ok()
+}
+
+/// The line a caller that has waited `waited` seconds prints about the slot held the longest:
+/// `heavy-slot: waited <n>s for a slot; the longest holder is <name> in slot <i>, held <m>s
+/// (pid <p>, <program>)`, and `; it may be stalled` once that hold passes
+/// [`STALLED_AFTER_SECS`]. `entry` is a held slot's `status` entry. Only the program's own name
+/// is told, never its arguments (they may hold a token), like the dead-holder warning of
+/// `status`. `None` when the entry lacks a name, a slot, a pid or a hold time.
+pub fn long_wait_line(waited: u64, entry: &Value) -> Option<String> {
+    let name = entry["name"].as_str()?;
+    let slot = entry["slot"].as_u64()?;
+    let held = entry["held_secs"].as_u64()?;
+    let pid = entry["pid"].as_i64()?;
+    let program = entry["command"][0]
+        .as_str()
+        .and_then(|c| c.rsplit('/').next())
+        .filter(|c| !c.is_empty())
+        .unwrap_or("?");
+    let stalled = if held >= STALLED_AFTER_SECS {
+        "; it may be stalled"
+    } else {
+        ""
+    };
+    Some(format!(
+        "heavy-slot: waited {waited}s for a slot; the longest holder is {name} in slot {slot}, held {held}s (pid {pid}, {program}){stalled}"
+    ))
+}
+
 /// The largest limits file read; a bigger one is refused, not cut.
 const LIMITS_FILE_MAX_BYTES: u64 = 4096;
 
@@ -754,6 +880,14 @@ struct Machine {
     /// The injected 1-minute load average (`load1`); a machine injected without it gives none.
     #[cfg_attr(not(unix), allow(dead_code))]
     load1: Option<f64>,
+    /// The injected seconds after which a queued caller says who holds the slots
+    /// (`long_wait_secs`), in place of [`LONG_WAIT_SECS`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    long_wait_secs: Option<u64>,
+    /// The injected cap of a `--short` run in seconds (`short_limit_secs`), in place of
+    /// [`SHORT_TIME_LIMIT`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    short_limit_secs: Option<u64>,
 }
 
 /// The machine a debug build is told to have: `MOAI_TEST_MACHINE`, or `None` when it is unset
@@ -776,6 +910,8 @@ fn injected_machine() -> Option<Machine> {
             cpu_cores: None,
             mem_gb: None,
             load1: None,
+            long_wait_secs: None,
+            short_limit_secs: None,
         };
         for part in s.trim().split(',') {
             match part.split_once('=') {
@@ -791,6 +927,8 @@ fn injected_machine() -> Option<Machine> {
                 Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
                 Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
                 Some(("load1", v)) => m.load1 = v.parse().ok(),
+                Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
+                Some(("short_limit_secs", v)) => m.short_limit_secs = v.parse().ok(),
                 _ => {}
             }
         }
@@ -813,6 +951,8 @@ fn measured(folder: &Path) -> Machine {
         cpu_cores: None,
         mem_gb: None,
         load1: None,
+        long_wait_secs: None,
+        short_limit_secs: None,
     }
 }
 
@@ -2254,6 +2394,10 @@ mod sys {
         /// `None` outside a git repository and for an inherited slot, whose record is its
         /// owner's (SPEC-20261206-slot-share REQ-7, REQ-8).
         project: Option<String>,
+        /// Whether the slot came from the `--short` folder (the limits' `machine_max` is 0 there),
+        /// whose runs end at [`super::SHORT_TIME_LIMIT`] at the latest (card C-841, C-803
+        /// criterion 7); `false` for an inherited slot, which keeps its owner's limit.
+        short: bool,
     }
 
     /// A wait for CPU headroom that happened: the whole seconds spent held back (rounded up, at
@@ -2319,6 +2463,18 @@ mod sys {
                 line.push_str(&format!("; waited {}s for CPU headroom", w.secs));
             }
             line
+        }
+
+        /// Whether the slot came from the `--short` folder, so its run is capped at
+        /// [`super::short_limit_secs`].
+        pub fn is_short(&self) -> bool {
+            self.short
+        }
+
+        /// Whether there is an open descriptor to hand to a child; a slot found through the process
+        /// tree has none (card C-841).
+        pub fn has_descriptor(&self) -> bool {
+            self.fd >= 0
         }
 
         /// The [`super::SLOT_FD_ENV`] value for a child: `<fd>:<slot path>`.
@@ -2454,7 +2610,108 @@ mod sys {
             slot_wait: None,
             kind: "inherited",
             project: None,
+            short: false,
         })
+    }
+
+    /// The parent of process `pid`; `None` when it cannot be read (the process has ended, or the
+    /// system does not say). Linux reads `/proc/<pid>/stat`, macOS asks `proc_pidinfo`.
+    #[cfg(target_os = "linux")]
+    pub(super) fn ppid_of(pid: libc::pid_t) -> Option<libc::pid_t> {
+        let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // `pid (name) state ppid ...`: the name may hold spaces and brackets, so the fields are
+        // read after its last closing bracket.
+        let rest = &text[text.rfind(')')? + 1..];
+        rest.split_whitespace().nth(1)?.parse().ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn ppid_of(pid: libc::pid_t) -> Option<libc::pid_t> {
+        // SAFETY: proc_pidinfo fills at most `size` bytes of the zeroed struct it is given.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        (got == size).then_some(info.pbi_ppid as libc::pid_t)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn ppid_of(_pid: libc::pid_t) -> Option<libc::pid_t> {
+        None
+    }
+
+    /// A slot held by a process that started this one, found through the process tree when the
+    /// descriptor of [`inherited`] did not come down (a clean environment, `env -i`, a closed
+    /// descriptor): the slot of `folder` that someone holds now whose record names a live pid
+    /// that is a proper ancestor of this process (card C-841, C-803 criterion 1). The caller
+    /// reuses it as an inherited slot and never queues behind its own ancestor, which would wait
+    /// for the caller to end. Only the process tree counts: a record whose pid is not above this
+    /// process, one whose pid has ended, and a slot nobody holds are all left to the queue.
+    /// The reused slot has no descriptor (`fd` is -1), so a command under it gets no
+    /// [`super::SLOT_FD_ENV`] and a nested caller there finds the slot by this same rule.
+    fn ancestor_held(folder: &Path) -> Option<Held> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| {
+                n.strip_prefix("slot-")
+                    .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .collect();
+        names.sort();
+        let me = i64::from(std::process::id());
+        for name in names {
+            let path = folder.join(&name);
+            if !matches!(is_held(&path), Ok(true)) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let Some(record) = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .filter(Value::is_object)
+            else {
+                continue;
+            };
+            let Some(holder) = record["pid"].as_i64().filter(|p| *p > 1) else {
+                continue;
+            };
+            if alive_of(&record) != Some(true) {
+                continue;
+            }
+            let climbs = |p: i64| {
+                libc::pid_t::try_from(p)
+                    .ok()
+                    .and_then(ppid_of)
+                    .map(i64::from)
+            };
+            if !super::is_ancestor(holder, me, climbs) {
+                continue;
+            }
+            let slot: usize = name.strip_prefix("slot-")?.parse().ok()?;
+            return Some(Held {
+                slot,
+                path,
+                file: None,
+                fd: -1,
+                cpu_seen: None,
+                cpu_wait: None,
+                slot_wait: None,
+                kind: "inherited",
+                project: None,
+                short: false,
+            });
+        }
+        None
     }
 
     /// The descriptor stays open in the children this process starts.
@@ -2593,10 +2850,12 @@ mod sys {
             eprintln!("heavy-slot: acquire needs --max >= 1 and a command after --");
             return Err(USAGE);
         }
-        if let Some(held) = inherited(folder) {
+        // The descriptor of an outer holder first, then the outer holder found in the process
+        // tree when the descriptor did not come down (card C-841): neither queues.
+        if let Some(held) = inherited(folder).or_else(|| ancestor_held(folder)) {
             return Ok(held);
         }
-        // The queue wait starts here: the inherited path above never queues (REQ-1).
+        // The queue wait starts here: the inherited paths above never queue (REQ-1).
         let began = Instant::now();
         // The first CPU reading of the CPU rule; a limit of 0 switches the rule off and takes none.
         let mut gauge = (limits.min_cpu_free_pct > 0).then(CpuGauge::new);
@@ -2679,6 +2938,10 @@ mod sys {
         // look), and whether its line has been printed for the present stretch of waiting.
         let mut cap_wait;
         let mut cap_said = false;
+        // The slots held at the latest look, and when the long-wait line (who holds the slots,
+        // after [`super::long_wait_secs`] in the queue) was last printed (card C-841).
+        let mut held_now: Vec<usize> = Vec::new();
+        let mut long_said: Option<Instant> = None;
         let taken = loop {
             // Read at every look, so a reading is always the last pause's and not an older one;
             // before the queue is read, since the first reading may wait out the sample gap.
@@ -2721,6 +2984,7 @@ mod sys {
                 Err(e) => break Err(e),
                 Ok((mine, held, capped)) => {
                     cap_wait = capped;
+                    held_now.clone_from(&held);
                     // The rule only holds back a caller that could take a slot now: time spent
                     // behind other callers is the queue's wait, not the CPU's.
                     let low = cpu_free.filter(|&f| !mine.is_empty() && f < limits.min_cpu_free_pct);
@@ -2803,6 +3067,18 @@ mod sys {
                     );
                     last = Some(place);
                 }
+                // A long queue says who holds the slots, again each time as long passes, so a
+                // stalled holder is seen at the waiter and not only in `status`.
+                let queued = began.elapsed().as_secs();
+                let every = super::long_wait_secs();
+                if queued >= every
+                    && long_said.is_none_or(|t| t.elapsed().as_secs() >= every.max(1))
+                {
+                    if let Some(line) = longest_holder_line(folder, &held_now, queued) {
+                        let _ = writeln!(progress, "{line}");
+                    }
+                    long_said = Some(Instant::now());
+                }
             }
             waited = true;
             std::thread::sleep(POLL);
@@ -2877,6 +3153,7 @@ mod sys {
             slot_wait: Some(began.elapsed().as_secs()),
             kind: if waited { "queued" } else { "acquired" },
             project,
+            short: limits.machine_max == 0,
         };
         held.write_record(name, command);
         Ok(held)
@@ -2972,8 +3249,12 @@ mod sys {
         // The command inherits the locked file ([`hold`] cleared its close-on-exec flag) and
         // learns where it is, so a nested caller in the same folder reuses the slot (REQ-5).
         let mut cmd = std::process::Command::new(&command[0]);
-        cmd.args(&command[1..])
-            .env(super::SLOT_FD_ENV, held.env_value());
+        cmd.args(&command[1..]);
+        // A slot found through the process tree has no descriptor to hand down (`fd` is -1): the
+        // variable stays as it is, and a nested caller finds the slot through the tree again.
+        if held.has_descriptor() {
+            cmd.env(super::SLOT_FD_ENV, held.env_value());
+        }
         // A value the caller (or an outer holder) already set stays; otherwise every command
         // under a slot gets the cap, so the slots do not each spawn one rustc per CPU.
         // An empty value is no value: cargo cannot read it, so it gets the cap too.
@@ -3025,7 +3306,12 @@ mod sys {
             }
         });
         // `None` is the default limit; an explicit 0 waits unbounded, as before the flag.
-        let limit = time_limit.unwrap_or(Duration::from_secs(super::DEFAULT_TIME_LIMIT));
+        // A run from the `--short` folder ends at its cap whatever was asked (card C-841).
+        let limit = super::run_limit(
+            time_limit,
+            held.is_short()
+                .then(|| Duration::from_secs(super::short_limit_secs())),
+        );
         let deadline = (!limit.is_zero()).then(|| Instant::now() + limit);
         let mut timed_out = false;
         let code = loop {
@@ -3103,6 +3389,11 @@ mod sys {
                 .map_or(0, |d| d.as_secs());
             rec["held_secs"] = json!(now.saturating_sub(started));
         }
+        // Card C-841 (C-803 criterion 3): a hold past [`STALLED_AFTER_SECS`] is a stalled
+        // candidate; `false` while the hold time is unknown.
+        rec["stalled"] = json!(rec["held_secs"]
+            .as_u64()
+            .is_some_and(|s| s >= super::STALLED_AFTER_SECS));
         // SPEC-20261206-slot-share REQ-8: the project key the holder recorded, a text, or null for
         // a record without one (an older build, a caller outside a git repository) or one whose
         // `project` is not a non-empty text.
@@ -3153,6 +3444,50 @@ mod sys {
         rec
     }
 
+    /// The line a caller that has queued `waited` seconds prints about the slot among `held`
+    /// (slot numbers) that has been held the longest ([`super::long_wait_line`]); `None` when no
+    /// held slot has a readable record with a hold time.
+    fn longest_holder_line(folder: &Path, held: &[usize], waited: u64) -> Option<String> {
+        let entry = held
+            .iter()
+            .map(|i| {
+                let path = folder.join(format!("slot-{i}"));
+                held_entry(fs::read(&path).ok(), &path)
+            })
+            .filter(|e| e["held_secs"].is_u64())
+            .max_by_key(|e| e["held_secs"].as_u64())?;
+        super::long_wait_line(waited, &entry)
+    }
+
+    /// The live waiters of `folder`, oldest first: `{pid, wait_secs, max}` each, `wait_secs` from
+    /// the arrival stamp of the waiting file and `max` the end of the slot range its caller may
+    /// take (`null` for a name without one). A waiting file nobody holds locked is a dead waiter
+    /// and is not listed; the folder is read through its descriptor, a link in its place lists
+    /// none. Reads only (card C-841, C-803 criterion 6).
+    fn waiting_entries(folder: &Path) -> Vec<Value> {
+        let Ok(waiting) = WaitDir::open(&folder.join("waiting"), false) else {
+            return Vec::new();
+        };
+        let now_ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut names = waiting.names();
+        names.sort();
+        names
+            .into_iter()
+            .filter_map(|n| {
+                let pid = super::waiter_pid(&n)?;
+                matches!(is_held_in(&waiting, &n), Ok(true)).then(|| {
+                    json!({
+                        "pid": pid,
+                        "wait_secs": super::waiter_wait_secs(&n, now_ns),
+                        "max": waiter_max(&n),
+                    })
+                })
+            })
+            .collect()
+    }
+
     /// The slots held now (their records, each with `alive`) and slot paths that are not plain
     /// files, with the CPU readings of the CPU rule (`cpu_free_pct`, `null` when the machine
     /// gives none, `cpu_cores`, `min_cpu_free_pct`) and `heavy_runs`, the number of held slots.
@@ -3190,6 +3525,9 @@ mod sys {
         // is a link or a file, or missing, counts zero and nothing behind a link is read.
         let stale_waiting = WaitDir::open(&folder.join("waiting"), false)
             .map_or(0, |w| stale_waiters(&w, "").len());
+        // The callers in the queue now and how long each has waited (card C-841, C-803
+        // criterion 6); a waiting folder that is not a real folder lists none.
+        let waiting_now = waiting_entries(folder);
         // The cap a command under a slot gets, from the slot count of `limits.json` (or the
         // default); `null` when that file cannot be used, since acquire refuses then too.
         // The same slot count is the machine's total (`machine_max`), the slot kept for the landing
@@ -3316,6 +3654,7 @@ mod sys {
             "reserved_slot": reserved_slot,
             "project_cap": project_cap,
             "stale_waiting": stale_waiting,
+            "waiting": waiting_now,
             "machine": machine_line(folder),
             "writes": false,
         });
@@ -5539,5 +5878,181 @@ mod auto_tests {
         assert!(read(r#"{"max_load_pct":1000}"#).is_ok());
         // `max` 0 is still refused.
         assert!(read(r#"{"max":0}"#).is_err());
+    }
+}
+
+/// Card C-841 (C-803 criterion 1): the process-tree rule that lets a caller reuse the slot of an
+/// ancestor of its own.
+#[cfg(all(test, unix))]
+mod reentry_tests {
+    use super::{is_ancestor, sys};
+    use std::collections::HashMap;
+
+    fn parents(pairs: &[(i64, i64)]) -> impl Fn(i64) -> Option<i64> {
+        let map: HashMap<i64, i64> = pairs.iter().copied().collect();
+        move |p| map.get(&p).copied()
+    }
+
+    #[test]
+    fn an_ancestor_is_found_up_the_parent_chain_and_a_stranger_is_not() {
+        // The parent of each process, from the leaf 500 up to 100.
+        let tree = [(500, 400), (400, 300), (300, 200), (200, 100)];
+        for (ancestor, want) in [
+            (400, true),
+            (300, true),
+            (100, true),
+            (900, false),
+            (500, false),
+        ] {
+            assert_eq!(
+                is_ancestor(ancestor, 500, parents(&tree)),
+                want,
+                "ancestor {ancestor}"
+            );
+        }
+        // A process is not its own ancestor, and a branch that is not above it is no ancestor.
+        assert!(!is_ancestor(500, 500, parents(&tree)));
+        assert!(!is_ancestor(600, 500, parents(&[(500, 400), (600, 400)])));
+    }
+
+    #[test]
+    fn the_climb_ends_at_pid_one_at_an_unreadable_parent_and_at_a_loop() {
+        // The climb stops at pid 1 without finding a holder above it.
+        assert!(!is_ancestor(300, 500, parents(&[(500, 1), (1, 0)])));
+        // A parent that cannot be read ends the climb.
+        assert!(!is_ancestor(300, 500, parents(&[(500, 400)])));
+        // A chain that loops ends after a bounded number of steps, never hangs.
+        assert!(!is_ancestor(300, 500, parents(&[(500, 400), (400, 500)])));
+        // A chain longer than the bound is not climbed to its end.
+        let deep: Vec<(i64, i64)> = (0..200).map(|i| (1000 + i, 1001 + i)).collect();
+        assert!(is_ancestor(1010, 1000, parents(&deep)));
+        assert!(!is_ancestor(1150, 1000, parents(&deep)));
+    }
+
+    /// The system's parent of this very process is the one `getppid` names.
+    #[test]
+    fn the_parent_of_this_process_is_read_from_the_system() {
+        let me = std::process::id() as libc::pid_t;
+        // SAFETY: getppid has no failure mode.
+        let parent = unsafe { libc::getppid() };
+        assert_eq!(sys::ppid_of(me), Some(parent));
+        // A pid that is not running has no parent to read.
+        assert_eq!(sys::ppid_of(libc::pid_t::MAX), None);
+    }
+}
+
+/// Card C-841 (C-803 criteria 3, 6 and 7): the long-wait line, the wait of a queued file, the
+/// `stalled` mark and the cap of a short run.
+#[cfg(test)]
+mod follow_up_tests {
+    use super::{long_wait_line, run_limit, STALLED_AFTER_SECS};
+    use serde_json::json;
+    use std::time::Duration;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_waiting_files_wait_comes_from_its_arrival_stamp() {
+        use super::waiter_wait_secs;
+        let now_ns: u128 = 1_800_000_000_000_000_000;
+        // A nanosecond stamp (19 digits, zero padded to 20) 90 s ago.
+        let ns = format!("{:020}-123-3", now_ns - 90_000_000_000);
+        assert_eq!(waiter_wait_secs(&ns, now_ns), Some(90));
+        // A microsecond stamp of the front place (16 digits, zero padded) 7 s ago.
+        let us = format!("{:020}-123-3", now_ns / 1_000 - 7_000_000);
+        assert_eq!(waiter_wait_secs(&us, now_ns), Some(7));
+        // A stamp in the future waits zero; a name that does not start with digits has none.
+        assert_eq!(
+            waiter_wait_secs(&format!("{:020}-1", now_ns + 5_000_000_000), now_ns),
+            Some(0)
+        );
+        for bad in ["", "-1-2", "abc-1-2", "x"] {
+            assert_eq!(waiter_wait_secs(bad, now_ns), None, "{bad:?}");
+        }
+    }
+
+    fn entry(held: u64) -> serde_json::Value {
+        json!({
+            "name": "agent-aaron",
+            "slot": 1,
+            "pid": 4242,
+            "held_secs": held,
+            "command": ["/usr/local/bin/cargo", "test", "--token=hunter2"],
+        })
+    }
+
+    #[test]
+    fn the_long_wait_line_names_the_holder_and_never_its_arguments() {
+        let line = long_wait_line(612, &entry(95)).unwrap();
+        assert_eq!(
+            line,
+            "heavy-slot: waited 612s for a slot; the longest holder is agent-aaron in slot 1, held 95s (pid 4242, cargo)"
+        );
+        assert!(
+            !line.contains("hunter2") && !line.contains("test"),
+            "{line}"
+        );
+        // A hold past the stalled mark says so.
+        let long = long_wait_line(612, &entry(STALLED_AFTER_SECS)).unwrap();
+        assert!(long.ends_with("; it may be stalled"), "{long}");
+        assert!(!long_wait_line(612, &entry(STALLED_AFTER_SECS - 1))
+            .unwrap()
+            .contains("stalled"));
+        // A record that lacks what the line names gives none, a command that is not a list a "?".
+        for key in ["name", "slot", "pid", "held_secs"] {
+            let mut e = entry(95);
+            e.as_object_mut().unwrap().remove(key);
+            assert_eq!(long_wait_line(612, &e), None, "{key}");
+        }
+        let mut e = entry(95);
+        e["command"] = json!("cargo");
+        assert!(long_wait_line(612, &e).unwrap().ends_with("(pid 4242, ?)"));
+    }
+
+    /// The `stalled` mark of a held slot's `status` entry: false below the mark, true from it,
+    /// false while the hold time is unknown.
+    #[cfg(unix)]
+    #[test]
+    fn a_slot_held_long_is_marked_stalled_in_its_status_entry() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let record = |held: u64| {
+            serde_json::to_vec(&json!({
+                "name": "x",
+                "pid": std::process::id(),
+                "started_unix": now - held,
+                "command": ["cargo"],
+            }))
+            .unwrap()
+        };
+        let slot = std::path::Path::new("slot-0");
+        for (held, want) in [
+            (0, false),
+            (STALLED_AFTER_SECS - 5, false),
+            (STALLED_AFTER_SECS + 5, true),
+        ] {
+            let e = super::sys::held_entry_with(Some(record(held)), slot, |_| None);
+            assert_eq!(e["stalled"], json!(want), "held {held}");
+        }
+        let e = super::sys::held_entry_with(Some(br#"{"name":"x"}"#.to_vec()), slot, |_| None);
+        assert_eq!(e["stalled"], json!(false), "{e}");
+    }
+
+    #[test]
+    fn a_short_run_never_runs_past_its_cap_and_other_runs_keep_their_limit() {
+        let (s, cap) = (Duration::from_secs, Some(Duration::from_secs(900)));
+        // A run that is not short keeps what it asked for: the default, a number, or none.
+        assert_eq!(run_limit(None, None), s(3600));
+        assert_eq!(run_limit(Some(s(120)), None), s(120));
+        assert_eq!(run_limit(Some(s(0)), None), s(0));
+        // A short run ends at the cap when it asked for more, for none, or for nothing in particular.
+        assert_eq!(run_limit(None, cap), s(900));
+        assert_eq!(run_limit(Some(s(0)), cap), s(900));
+        assert_eq!(run_limit(Some(s(7200)), cap), s(900));
+        // A shorter wish stays.
+        assert_eq!(run_limit(Some(s(60)), cap), s(60));
+        assert_eq!(run_limit(Some(s(900)), cap), s(900));
     }
 }
