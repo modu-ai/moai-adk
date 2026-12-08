@@ -79,8 +79,8 @@ created: 2026-12-08
 
 ## Plan
 
-1. 슬라이스 1(릴리스 주): `release.yml` 의 plan 단계에서 "다음 월요일" 계산(`monday=$(( days + 8 - weekday ))`)을 버리고 시계 날짜 자신의 목요일(`days + 4 - weekday`)로 ISO 주를 정해요. 정수 계산은 그대로 둬요(Linux 와 macOS 의 `date` 가 달라서예요). `tests/card/release_branch_version.rs` 의 표와 이름(`a_push_names_the_next_mondays_week_with_serial_zero` 등)을 새 규칙에 맞추고 2026-12-08 → `release/v4.2650.0` 시험을 넣어요. CLAUDE.md 의 HeadVer 절과 Flow 8 도 이 슬라이스에서 고쳐요. 시작은 `release.yml` 의 macOS 한도를 고치는 카드가 랜딩된 팁에서 해요.
-2. 슬라이스 2(개발 빌드 모양): `src/headver.rs` 의 `build_numbered`·`dev_version`·`shape`·`compare` 를 REQ-1·REQ-8·REQ-9 대로 바꾸고, `src/build_number.rs`(REQ-10), `src/auto_update.rs`(REQ-11, REQ-12), `src/main.rs` 의 `--version` 자체 검사와 `src/local_build.rs` 를 따라 고쳐요. 설치 폴더 이름과 상태줄은 `BUILD_VERSION` 하나를 읽으니 따로 고칠 곳이 없는지 시험으로 확인해요.
+1. 슬라이스 1(릴리스 주): `release.yml` 의 plan 단계에서 "다음 월요일" 계산(`monday=$(( days + 8 - weekday ))`)을 버리고 시계 날짜 자신의 목요일(`days + 4 - weekday`)로 ISO 주를 정해요. 정수 계산은 그대로 둬요(Linux 와 macOS 의 `date` 가 달라서예요). `tests/card/release_branch_version.rs` 의 표와 이름(`a_push_names_the_next_mondays_week_with_serial_zero` 등)을 새 규칙에 맞추고 2026-12-08 → `release/v4.2650.0` 테스트를 넣어요. CLAUDE.md 의 HeadVer 절과 Flow 8 도 이 슬라이스에서 고쳐요. 시작은 `release.yml` 의 macOS 한도를 고치는 카드가 랜딩된 팁에서 해요.
+2. 슬라이스 2(개발 빌드 모양): `src/headver.rs` 의 `build_numbered`·`dev_version`·`shape`·`compare` 를 REQ-1·REQ-8·REQ-9 대로 바꾸고, `src/build_number.rs`(REQ-10), `src/auto_update.rs`(REQ-11, REQ-12), `src/main.rs` 의 `--version` 자체 검사와 `src/local_build.rs` 를 따라 고쳐요. 설치 폴더 이름과 상태줄은 `BUILD_VERSION` 하나를 읽으니 따로 고칠 곳이 없는지 테스트로 확인해요.
 3. 슬라이스 3(출하 글): `src/versioning.rs` 의 `HEADVER_RULE`·`Versioning:` 줄, `skills/moai/references/internal/versioning.md`, `interview.md` 의 `versioning_head` 행을 새 규칙으로 고쳐요. `skills/moai/**` 가 바뀌므로 랜딩 뒤 리더가 사용자 사본을 `moai update` 로 맞춰요. 리더가 말한 S1·S2 밖에서 내가 더한 슬라이스예요: 출하 글이 옛 개발 모양을 계속 말하면 REQ-13 이 깨져서요(옛 SPEC 의 REQ-11 과 같은 이유). 동의하지 않으면 이 슬라이스를 빼요.
 4. `docs/release-attestation.md` 7절과 결정 기록은 `.gitignore` 의 `/docs/` 안이라 커밋 대상이 아니에요. 랜딩 뒤 리더가 작업 사본에서 고쳐요(옛 "배포 월요일" 문장 `release-attestation.md:186`, 순서 설명 `:201`).
 
@@ -88,7 +88,7 @@ created: 2026-12-08
 
 - 주 경계: 계획 단계가 일요일 23:59 UTC 에, 빌드 단계가 월요일 00:01 UTC 에 돌면 릴리스 번호의 주와 빌드 날짜의 주가 달라요. 번호는 계획 단계가 한 번 정하고 빌드는 그대로 쓰는 것이 맞아서 `release_build` 는 주를 다시 검사하지 않아요(REQ-4 에 주 일치 검사가 없는 이유). `--version` 둘째 줄이 둘 다 보여 줘요(`built … (ISO week …)`).
 - 순서가 뒤집히는 경우: 옛 모양 개발 빌드(`4.2649.78-dev`)가 같은 주 릴리스(`4.2649.0`)보다 새 빌드로 읽혔는데(`release-attestation.md:201`), REQ-9 때문에 이제 릴리스가 위예요. 개발 빌드는 갱신 대상이 아니라서(REQ-11) 설치된 호스트의 동작은 같지만 `--allow-older` 안내가 달라질 수 있어요. `tests/update_headver.rs` 가 이 경우를 잡아요.
-- 경로 안전: `+` 가 설치 폴더 이름에 들어가요(개발 빌드만; 릴리스 태그에는 없어요). 버전 가드(REQ-12)가 `+` 와 숫자 외의 문자를 계속 거절하는지 시험해요.
+- 경로 안전: `+` 가 설치 폴더 이름에 들어가요(개발 빌드만; 릴리스 태그에는 없어요). 버전 가드(REQ-12)가 `+` 와 숫자 외의 문자를 계속 거절하는지 테스트해요.
 - 빌드 번호가 줄어드는 경우: 새 모양의 `+N` 만 읽으면 옛 모양 폴더의 번호(`…-dev` 앞의 숫자)보다 낮게 시작할 수 있어요. REQ-10 이 둘 다 읽어요.
 
 ## Decisions
@@ -97,7 +97,7 @@ created: 2026-12-08
 | --- | --- | --- | --- |
 | D-1 | `{yearweek}` 는 빌드한 UTC 날짜의 ISO 주이고 릴리스도 푸시한 날의 주예요(다음 월요일 계산을 버려요) | 사용자 지시와 선택, 결정 98 (2026-12-08) | 결정 98 을 되돌리는 새 결정 |
 | D-2 | 개발 빌드는 `{head}.{yearweek}.0-dev+{build}`, 릴리스는 `.0` 부터 | 사용자 말(Intent 에 인용), 결정 98 | 같음 |
-| D-3 | 같은 세 숫자에서 `-dev` 는 릴리스보다 아래, `-dev` 끼리는 `+{build}` 로 순서를 가려요. 옛 모양 `…-dev` 는 세 번째 숫자를 build 로 읽어요 | 리더 해석 — 사용자 확인 전. SemVer 는 `+` 메타를 순서에서 빼지만 이 저장소는 계속 올라가는 빌드 번호로 순서를 가려야 해서 예외로 둬요 | REQ-8·REQ-9 를 고치고 시험을 되돌려요 |
+| D-3 | 같은 세 숫자에서 `-dev` 는 릴리스보다 아래, `-dev` 끼리는 `+{build}` 로 순서를 가려요. 옛 모양 `…-dev` 는 세 번째 숫자를 build 로 읽어요 | 리더 해석 — 사용자 확인 전. SemVer 는 `+` 메타를 순서에서 빼지만 이 저장소는 계속 올라가는 빌드 번호로 순서를 가려야 해서 예외로 둬요 | REQ-8·REQ-9 를 고치고 테스트를 되돌려요 |
 | D-4 | 슬라이스 3(출하 글)을 SPEC 에 포함해요 | 에이전트 제안(REQ-13 일관성) — 사용자 확인 전 | 슬라이스 3 과 REQ-13, AC-4 를 빼요 |
 
 ## Interview
