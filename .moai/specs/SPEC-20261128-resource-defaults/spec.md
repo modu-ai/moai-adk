@@ -99,7 +99,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/heavy_slot.rs`, `src/check_affected.rs`, `src/check_fast.rs`, `src/audit_prep.rs`, `src/ops/check.rs`
 - write: `skills/moai/workflows/project.md`, `skills/moai/references/internal/build-slots.md`
 - write: `docs-site/src/content/docs/reference/commands.md`, `docs-site/src/content/docs/ko/reference/commands.md`, `docs-site/src/content/docs/ja/reference/commands.md`, `docs-site/src/content/docs/zh/reference/commands.md`
-- write (`card line-lease`로 한 줄씩, 바로 돌려줘요): `src/lib.rs`, `src/help.rs`, `src/profile.rs`, `tools/repo_scans.json`, `skills/moai/references/source-manifest.json`, `tests/fixtures/help/*.txt`
+- write: `src/lib.rs`, `src/help.rs`, `src/profile.rs`, `tools/repo_scans.json`, `skills/moai/references/source-manifest.json`, `tests/fixtures/help/*.txt` (공유 파일이라 card line-lease로 한 줄씩 쓰고 바로 돌려줘요)
 - read-only: `src/progress.rs`, `tests/heavy_slot_cli.rs`, `tests/plain_question_scan.rs`, `tests/secret_deny_cli.rs`
 - forbidden: `src/hook`, `CLAUDE.md`, `.moai/project.yaml`
 
