@@ -313,6 +313,7 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
         stack: Vec::new(),
         git_env: BTreeMap::new(),
         found: BTreeSet::new(),
+        loop_inputs: Vec::new(),
     };
     let verdict = walker.walk(command, &mut state, 0);
     (verdict, walker.unread)
@@ -527,6 +528,7 @@ fn enters_worktree(
         stack: Vec::new(),
         git_env: BTreeMap::new(),
         found: BTreeSet::new(),
+        loop_inputs: Vec::new(),
     };
     let prefix = BTreeMap::new();
     for step in moves {
@@ -1506,6 +1508,8 @@ struct State {
     /// The names that hold the result of a finding command, kept to the end of the command text
     /// and never released (SPEC-20261208-hook-kill-by-name, REQ-9, D-8).
     found: BTreeSet<String>,
+    /// The words after the `done` of each loop, for the `read` inside it (REQ-9).
+    loop_inputs: Vec<Word>,
 }
 
 struct Walker<'a> {
@@ -1521,8 +1525,6 @@ struct Walker<'a> {
 
 /// What the stdin of the command is.
 struct Stdin<'a> {
-    /// A finding command feeds the command through the pipe (REQ-9).
-    from_finder: bool,
     piped: bool,
     redirected: bool,
     heredocs: Vec<&'a Heredoc>,
@@ -1909,31 +1911,50 @@ fn is_runner(name: &str) -> bool {
 /// (SPEC-20261208-hook-kill-by-name, D-5).
 const FINDERS: &[&str] = &["pgrep", "pidof", "ps", "lsof", "fuser"];
 
-/// The programs that run the command after them, with the options of each that take the next word
-/// as their value; a finding command behind one of them is a finding command (REQ-2, decision 95).
-fn wrapper_valued_options(name: &str) -> Option<&'static [&'static str]> {
-    match name {
-        "sudo" | "doas" => Some(&[
-            "-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T",
-        ]),
-        "nice" => Some(&["-n"]),
-        "timeout" => Some(&["-s", "-k"]),
-        "env" => Some(&["-u", "-C", "-S"]),
-        "nohup" | "command" | "exec" | "time" => Some(&[]),
-        _ => None,
+/// The programs that run the command after them, as REQ-1 and REQ-2 name them (decision 95).
+const FINDER_WRAPPERS: &[&str] = &[
+    "sudo", "doas", "env", "nohup", "nice", "timeout", "command", "exec", "time",
+];
+
+/// A bundle of short options (`-Eu`) as the one that decides how many words it takes: its last
+/// letter, when every letter before it is a flag of the wrapper.
+fn unbundled(spec: &WrapSpec, word: &Word) -> Word {
+    let mut one = word.clone();
+    let text = word.text();
+    if !word.is_option() || text.starts_with("--") {
+        return one;
+    }
+    let letters: Vec<char> = text.chars().skip(1).collect();
+    let is_flag = |c: &char| spec.flags.iter().any(|f| f.len() == 2 && f.ends_with(*c));
+    if let Some((last, before)) = letters.split_last() {
+        if before.iter().all(is_flag) {
+            one.chars = vec![('-', true), (*last, true)];
+        }
+    }
+    one
+}
+
+/// The options of `env`, which the walk reads in an arm of its own, in the shape of `wrap_spec`.
+fn env_spec() -> WrapSpec {
+    WrapSpec {
+        flags: &[
+            "-i",
+            "-0",
+            "-v",
+            "--ignore-environment",
+            "--null",
+            "--debug",
+        ],
+        valued: &["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
+        positional: 0,
     }
 }
 
-/// A `timeout` duration: digits and dots with one optional unit letter.
-fn is_duration(text: &str) -> bool {
-    let digits = text.trim_end_matches(['s', 'm', 'h', 'd']);
-    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
-}
-
-/// Whether the words of one command run a finding command as the command word, also behind the
-/// wrapper programs of `wrapper_valued_options` (REQ-2). Past the walk's depth bound the answer is
-/// yes, so the rule fails closed.
-fn words_run_finder(words: &[Word], depth: usize) -> bool {
+/// Whether the words of one command run a command `wanted` names as the command word, also behind
+/// the wrapper programs of `FINDER_WRAPPERS` with their options and assignments. An option the
+/// table of a wrapper does not hold leaves any later word that is `wanted` counting, and past the
+/// walk's depth bound the answer is yes, so the rule fails closed.
+fn words_run(words: &[Word], wanted: fn(&str) -> bool, depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return true;
     }
@@ -1944,34 +1965,41 @@ fn words_run_finder(words: &[Word], depth: usize) -> bool {
     if first.dynamic {
         return false;
     }
-    let name = basename(&first.text()).to_owned();
-    if FINDERS.contains(&name.as_str()) {
+    let any_wanted = |rest: &[Word]| {
+        rest.iter()
+            .any(|w| !w.dynamic && wanted(basename(&w.text())))
+    };
+    // `time -o <file> …` leaves an option in front once `time` is passed over.
+    if first.is_option() {
+        return any_wanted(words);
+    }
+    let text = first.text();
+    let name = basename(&text);
+    if wanted(name) {
         return true;
     }
-    let Some(valued) = wrapper_valued_options(&name) else {
+    if !FINDER_WRAPPERS.contains(&name) {
         return false;
-    };
-    let mut rest = &words[1..];
-    while let Some(w) = rest.first() {
-        let text = w.text();
-        if !w.dynamic && text == "--" {
-            rest = &rest[1..];
-            break;
-        }
-        if !w.dynamic && w.is_option() {
-            let width = if valued.contains(&text.as_str()) {
-                2
-            } else {
-                1
-            };
-            rest = &rest[width.min(rest.len())..];
-        } else if split_assign(w).is_some() || (name == "timeout" && is_duration(&text)) {
-            rest = &rest[1..];
-        } else {
-            break;
-        }
     }
-    words_run_finder(rest, depth + 1)
+    let spec = if name == "env" {
+        Some(env_spec())
+    } else {
+        wrap_spec(name)
+    };
+    let rest = &words[1..];
+    match spec.map(|spec| peel(&spec, rest)) {
+        Some(Ok(at)) => words_run(&rest[at..], wanted, depth + 1),
+        _ => any_wanted(rest),
+    }
+}
+
+fn is_finder(name: &str) -> bool {
+    FINDERS.contains(&name)
+}
+
+/// Whether the words of one command run a finding command (REQ-2).
+fn words_run_finder(words: &[Word], depth: usize) -> bool {
+    words_run(words, is_finder, depth)
 }
 
 /// Whether the script of a substitution runs a finding command as the command word of any of its
@@ -2043,14 +2071,21 @@ fn is_kill_command(name: &str) -> bool {
     matches!(name, "kill" | "pkill" | "killall")
 }
 
+/// The spelling of a word without its quotes, for the first signs of a word whose value an
+/// expansion decides: `"-$g"`, `-"$g"` and `-$g` all begin `-$`.
+fn unquoted_spelling(w: &Word) -> String {
+    w.raw
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\\'))
+        .collect()
+}
+
 /// One operand of `kill` that ends a process group or every process: `0`, `-` and digits, or `-`
 /// and an expansion (REQ-10).
 fn is_group_operand(w: &Word) -> bool {
     if w.dynamic {
-        return w
-            .raw
+        return unquoted_spelling(w)
             .strip_prefix('-')
-            .map(|r| r.trim_start_matches('"'))
             .is_some_and(|r| r.starts_with('$') || r.starts_with('`'));
     }
     // A shell may read a number with blanks around it or a `+` sign as the same number; reading
@@ -2080,7 +2115,8 @@ fn kill_names_a_group(args: &[Word]) -> bool {
     let mut skip = 0;
     if !first.dynamic && text == "--" {
         skip = 1;
-    } else if args.len() > 1 && (first.is_option() || (first.dynamic && first.raw.starts_with('-')))
+    } else if args.len() > 1
+        && (first.is_option() || (first.dynamic && unquoted_spelling(first).starts_with('-')))
     {
         let valued = !first.dynamic && matches!(text.as_str(), "-s" | "-n" | "--signal");
         skip = if valued { 2 } else { 1 };
@@ -2088,34 +2124,79 @@ fn kill_names_a_group(args: &[Word]) -> bool {
     args.iter().skip(skip).any(is_group_operand)
 }
 
-/// The command word `parallel` runs: the first word that is not an option or an option's value.
-fn parallel_command(args: &[Word]) -> Option<&Word> {
-    let mut i = 0;
-    while let Some(w) = args.get(i) {
-        if w.dynamic || !w.is_option() {
-            break;
-        }
-        let valued = matches!(
-            w.text().as_str(),
-            "-j" | "--jobs"
-                | "-n"
-                | "-N"
-                | "-a"
-                | "--arg-file"
-                | "-S"
-                | "--sshlogin"
-                | "-L"
-                | "-s"
-                | "-d"
-                | "--delimiter"
-                | "-I"
-                | "-P"
-                | "--max-args"
-                | "--max-procs"
-        );
-        i += if valued { 2 } else { 1 };
+/// The options of `xargs` and `parallel` that take no value.
+const RUNNER_FLAGS: &[&str] = &[
+    "-0",
+    "-r",
+    "-t",
+    "-p",
+    "-x",
+    "-o",
+    "-v",
+    "-k",
+    "-q",
+    "-u",
+    "--null",
+    "--no-run-if-empty",
+    "--verbose",
+    "--interactive",
+    "--exit",
+    "--open-tty",
+    "--quote",
+    "--tag",
+    "--keep-order",
+    "--dry-run",
+    "--bar",
+    "--progress",
+    "--line-buffer",
+    "--group",
+    "--ungroup",
+    "--eta",
+    "--will-cite",
+];
+
+/// Whether an option of `xargs` or `parallel` may take the next word as its value: any long option
+/// or single letter that is not a known flag, and a bundle that ends in a letter taking one.
+fn may_take_next_word(option: &str) -> bool {
+    if RUNNER_FLAGS.contains(&option) {
+        return false;
     }
-    args.get(i).filter(|w| !w.dynamic)
+    if option.starts_with("--") {
+        return !option.contains('=');
+    }
+    option.len() == 2 || option.ends_with(|c| "IELPSadjnNsJR".contains(c))
+}
+
+fn script_runs_kill(src: &str) -> bool {
+    lex(src).items.iter().any(|item| match item {
+        Item::Cmd(cmd) => words_run(&cmd.words, is_kill_command, 0),
+        Item::Open | Item::Close => false,
+    })
+}
+
+/// Whether `xargs` or `parallel` may run `kill`, `pkill` or `killall` (REQ-1, REQ-3): the command
+/// is the first word that is no option and no option's value. Where an option may have taken a
+/// word, the search goes on past that one word; a quoted command is read as the script it is.
+fn may_run_kill(args: &[Word]) -> bool {
+    let end = args
+        .iter()
+        .position(|w| w.text().starts_with(":::"))
+        .unwrap_or(args.len());
+    let mut may_be_value = false;
+    for w in &args[..end] {
+        if w.is_option() {
+            may_be_value = may_take_next_word(&w.text());
+            continue;
+        }
+        if !w.dynamic && script_runs_kill(&w.text()) {
+            return true;
+        }
+        if !may_be_value {
+            return false;
+        }
+        may_be_value = false;
+    }
+    false
 }
 
 impl Walker<'_> {
@@ -2134,6 +2215,16 @@ impl Walker<'_> {
         if script.unsupported {
             self.note(Unread::Unsplittable);
             return Err(Class::Unreadable);
+        }
+        // The input of a loop stands after its body (`done <<< …`), so it is collected before the
+        // walk: a `read` in the body is filled from it (REQ-9).
+        for item in &script.items {
+            if let Item::Cmd(cmd) = item {
+                if cmd.words.first().is_some_and(|w| w.text() == "done") {
+                    let input = cmd.words.iter().chain(&cmd.herestr).chain(&cmd.redirs);
+                    state.loop_inputs.extend(input.cloned());
+                }
+            }
         }
         let mut groups: Vec<Option<PathBuf>> = Vec::new();
         for item in &script.items {
@@ -2261,14 +2352,57 @@ impl Walker<'_> {
             }
             return Ok(());
         }
+        // The names `read` and its kin fill hold a finder's result when the input is one: a pipe
+        // from a finding command, a here-string or a process substitution that runs one (REQ-9).
+        // The command word is found past an assignment after a reserved word (`while IFS= read`).
+        let tail = command_words(rest);
+        if let Some((first, args)) = tail.split_first() {
+            if !first.dynamic
+                && matches!(basename(&first.text()), "read" | "mapfile" | "readarray")
+                && (from_finder
+                    || cmd
+                        .herestr
+                        .iter()
+                        .chain(args)
+                        .chain(&state.loop_inputs)
+                        .any(|w| holds_finder_result(w, state)))
+            {
+                state.found.extend(args.iter().filter_map(variable_name));
+            }
+        }
         let stdin = Stdin {
-            from_finder,
             piped: cmd.piped_in,
             redirected: cmd.stdin_redirect,
             heredocs: cmd.heredocs.iter().map(|&i| &bodies[i]).collect(),
             herestr: &cmd.herestr,
         };
+        // An assignment after a reserved word (`if X=1 pkill …`) reads as the command word
+        // below, so the process rule would never see the command behind it.
+        if rest.first().is_some_and(|w| split_assign(w).is_some())
+            && self.ends_processes_behind(tail, &stdin, state, depth)
+        {
+            return Err(Class::ProcessKill);
+        }
         self.simple(rest, prefix, &stdin, state, depth)
+    }
+
+    /// Whether a lane's process rule denies `words`, a command the walk would not read as one.
+    /// They are walked for that rule alone: every other judgement stays as it is (REQ-6).
+    fn ends_processes_behind(
+        &mut self,
+        words: &[Word],
+        stdin: &Stdin,
+        state: &State,
+        depth: usize,
+    ) -> bool {
+        if !self.in_lane() || words.is_empty() {
+            return false;
+        }
+        let (count, unread) = (self.count, self.unread.take());
+        let verdict = self.simple(words, BTreeMap::new(), stdin, &mut state.clone(), depth);
+        self.count = count;
+        self.unread = unread;
+        verdict == Err(Class::ProcessKill)
     }
 
     /// One simple command: peel wrapper programs, then judge the command that runs.
@@ -2323,16 +2457,6 @@ impl Walker<'_> {
                 }
                 // Commands that set a variable by name: the `CDPATH` they name is unreadable.
                 "read" | "printf" | "mapfile" | "readarray" | "let" | "getopts" => {
-                    // The names `read` and its kin fill hold a finder's result when the input is
-                    // one: a pipe from a finding command, a here-string or a process substitution
-                    // that runs one (REQ-9).
-                    if matches!(name, "read" | "mapfile" | "readarray")
-                        && (stdin.from_finder
-                            || stdin.herestr.iter().any(|w| holds_finder_result(w, state))
-                            || args.iter().any(|w| holds_finder_result(w, state)))
-                    {
-                        state.found.extend(args.iter().filter_map(variable_name));
-                    }
                     return if args.iter().any(names_cdpath_variable) {
                         Err(Class::Unreadable)
                     } else {
@@ -2406,10 +2530,7 @@ impl Walker<'_> {
                 "parallel" => {
                     // REQ-1, REQ-3: a lane does not run `kill`, `pkill` or `killall` through
                     // `parallel` whatever feeds it (D-7).
-                    if self.in_lane()
-                        && parallel_command(args)
-                            .is_some_and(|w| is_kill_command(basename(&w.text())))
-                    {
+                    if self.in_lane() && may_run_kill(args) {
                         return Err(Class::ProcessKill);
                     }
                     return if args
@@ -2501,6 +2622,13 @@ impl Walker<'_> {
                 }
                 Err(Peel::Dynamic) => return Err(Class::Unreadable),
                 Err(Peel::Unknown) => {
+                    // REQ-1: a bundle such as `-Eu root` must not hide a process command.
+                    let split: Vec<Word> = args.iter().map(|w| unbundled(&spec, w)).collect();
+                    if let Ok(at) = peel(&spec, &split) {
+                        if self.ends_processes_behind(&args[at..], stdin, state, depth) {
+                            return Err(Class::ProcessKill);
+                        }
+                    }
                     return if args
                         .iter()
                         .any(|w| w.dynamic || is_runner(basename(&w.text())))
@@ -2508,7 +2636,7 @@ impl Walker<'_> {
                         Err(Class::Unreadable)
                     } else {
                         Ok(())
-                    }
+                    };
                 }
             }
         }
@@ -3219,7 +3347,6 @@ impl Walker<'_> {
                     let command = &rest[at + 1..];
                     if !command.is_empty() {
                         let stdin = Stdin {
-                            from_finder: false,
                             piped: false,
                             redirected: false,
                             heredocs: Vec::new(),
@@ -3985,7 +4112,7 @@ fn xargs(args: &[Word], lane: bool) -> Verdict {
         Some(w) if is_runner(basename(&w.text())) => Err(Class::Unreadable),
         // A lane does not run `kill`, `pkill` or `killall` through `xargs` whatever feeds it
         // (SPEC-20261208-hook-kill-by-name D-2, D-7).
-        Some(w) if lane && is_kill_command(basename(&w.text())) => Err(Class::ProcessKill),
+        Some(_) if lane && may_run_kill(args) => Err(Class::ProcessKill),
         Some(_) => Ok(()),
     }
 }

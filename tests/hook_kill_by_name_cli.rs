@@ -402,6 +402,16 @@ const BY_NAME_RUN_BY: &[&str] = &[
     "parallel -j2 killall ::: zzmark zzmark2",
     "find . -name zzmark -exec pkill zzmark \\;",
     "find /tmp -execdir killall zzmark {} +",
+    // An option with a value in front of the command, and a command given as one quoted word.
+    "parallel --timeout 5 pkill ::: zzmark",
+    "parallel 'pkill {}' ::: zzmark zzmark2",
+    "parallel 'sleep 1; killall {}' ::: zzmark",
+    "xargs --max-chars 100 pkill < zzmark.names",
+    // An assignment after a reserved word is no command word of its own.
+    "if X=1 pkill zzmark; then :; fi",
+    // Short options of a wrapper written as one bundle.
+    "sudo -Eu root pkill zzmark",
+    "sudo -nu root kill $(pgrep zzmark)",
 ];
 
 /// REQ-3 (revision 3): `kill` run by `parallel` or `find`, whatever feeds it (D-7).
@@ -411,6 +421,10 @@ const KILL_RUN_BY: &[&str] = &[
     "find /proc -maxdepth 1 -exec kill {} \\;",
     "find . -name zzmark -execdir kill {} +",
     "find . -ok kill {} \\;",
+    "parallel --delay 1 kill ::: 1 2",
+    "parallel \"kill {}\" ::: 1 2",
+    "xargs --max-chars 100 kill < zzmark.pids",
+    "xargs -0P 4 kill < zzmark.pids",
 ];
 
 /// REQ-9: a name that holds a finder's result and is later given to `kill` (D-8).
@@ -423,6 +437,11 @@ const VIA_NAME: &[&str] = &[
     "a=$(pgrep zzmark); b=$a; kill $b",
     "p=$(pgrep zzmark); p=1; kill $p",
     "sh -c 'p=$(pgrep zzmark); kill $p'",
+    "pgrep zzmark | while IFS= read -r p; do kill \"$p\"; done",
+    "IFS= read -r p < <(pgrep zzmark); kill $p",
+    // The input of a loop stands after its body.
+    "while read -r p; do kill \"$p\"; done <<< \"$(pgrep zzmark)\"",
+    "pids=$(pgrep zzmark); while read -r p; do kill \"$p\"; done <<< \"$pids\"",
 ];
 
 /// REQ-6, REQ-9: names that hold no finder's result, or a finder's result that no `kill` uses.
@@ -434,6 +453,14 @@ const VIA_NAME_PASSES: &[&str] = &[
     "p=$(pgrep zzmark); kill 12345",
     "kill $p",
     "pgrep zzmark | while read p; do echo $p; done",
+    "cat target/zzmark/pids | while IFS= read -r p; do kill \"$p\"; done",
+    "parallel echo kill ::: 1",
+    "parallel --tag echo kill ::: 1",
+    "parallel echo ::: kill",
+    "xargs --max-args 1 echo kill < zzmark.names",
+    "if X=1 echo zzmark; then :; fi",
+    "sudo -Eu root echo pkill",
+    "while read -r p; do kill \"$p\"; done <<< \"$(cat target/zzmark/pids)\"",
 ];
 
 /// REQ-10: a process group or every process (D-9).
@@ -451,6 +478,10 @@ const GROUPS: &[&str] = &[
     "kill -9 -- -123",
     "kill -- -$pgid",
     "kill -9 -\"$pgid\"",
+    // The whole word quoted: the operand is still a minus sign and an expansion.
+    "kill -- \"-$pgid\"",
+    "kill -TERM -- \"-$PGID\"",
+    "kill -9 \"-${pgid}\"",
 ];
 
 /// REQ-6, REQ-10: a signal word is no operand, and a literal pid or a variable is allowed.
@@ -460,6 +491,7 @@ const SIGNAL_PASSES: &[&str] = &[
     "kill -s TERM 12345",
     "kill -n 9 12345",
     "kill -$sig 12345",
+    "kill \"-$sig\" 12345",
     "kill -l",
     "kill -L",
     "kill -l 9",
@@ -478,6 +510,10 @@ const OTHER_SESSIONS_NEW: &[&str] = &[
     "pgrep zzmark | xargs pkill",
     "p=$(pgrep zzmark); kill $p",
     "kill $(sudo pgrep zzmark)",
+    "kill -- \"-$pgid\"",
+    "parallel \"kill {}\" ::: 1",
+    "pgrep zzmark | while IFS= read -r p; do kill \"$p\"; done",
+    "if X=1 pkill zzmark; then :; fi",
 ];
 
 /// REQ-2 (decision 95): a finding command behind a wrapper inside the substitution.
@@ -489,6 +525,14 @@ const WRAPPED_FINDER: &[&str] = &[
     "kill $(nohup lsof -t -i :80)",
     "kill -9 \"$(doas fuser zzmark)\"",
     "p=$(sudo pgrep zzmark); kill $p",
+    // The options of each wrapper, long, bundled and with a value.
+    "kill $(sudo --user root pgrep zzmark)",
+    "kill $(sudo -Eu root pgrep zzmark)",
+    "kill $(timeout --signal KILL 5 pgrep zzmark)",
+    "kill $(nice --adjustment 5 pgrep zzmark)",
+    "kill $(exec -a zzname pgrep zzmark)",
+    "kill $(time -o /dev/null pgrep zzmark)",
+    "kill $(env -u HOME pidof zzmark)",
 ];
 
 /// REQ-6, REQ-2: the same wrappers around a command that finds nothing.
@@ -496,6 +540,8 @@ const WRAPPED_NON_FINDER: &[&str] = &[
     "kill $(sudo cat target/zzmark/pid)",
     "kill $(env A=1 cat target/zzmark/pid)",
     "kill $(timeout 5 cat target/zzmark/pid)",
+    "kill $(sudo --user root cat target/zzmark/pid)",
+    "kill $(timeout --signal KILL 5 cat target/zzmark/pid)",
 ];
 
 fn assert_lane_passes(w: &World, commands: &[&str]) {
