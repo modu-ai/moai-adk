@@ -3118,6 +3118,50 @@ fn cpu_ac6_the_module_documentation_names_the_cpu_rule_the_cap_and_the_waited_se
     assert!(together, "the module doc names no cap of 300 seconds");
 }
 
+/// SPEC-20261205-heavy-slot-guards D-4: the short-run folder has two slots at most, whatever the
+/// limits file and `--max` name, so a third short run waits until one of the two is free.
+#[test]
+fn the_short_folder_gives_two_slots_at_most() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    // The short folder is a sibling of the slot folder, so both stay inside the tempdir.
+    let slots = d.path().join("slots");
+    fs::create_dir(&slots).unwrap();
+    fs::write(slots.join("limits.json"), r#"{"max":4}"#).unwrap();
+    let started: Vec<PathBuf> = (1..=3).map(|n| m.path().join(format!("s{n}"))).collect();
+    let release: Vec<PathBuf> = (1..=3).map(|n| m.path().join(format!("r{n}"))).collect();
+    let short = |n: usize| {
+        let mut c = acquire_short(
+            &slots,
+            "4",
+            &format!("short-{n}"),
+            &["sh", "-c", &hold(&started[n], &release[n])],
+        );
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        spawn(c)
+    };
+    let first = short(0);
+    wait_for("first started", || started[0].exists());
+    let second = short(1);
+    wait_for("second started", || started[1].exists());
+    let third = short(2);
+    let waiting = d.path().join("slots-short").join("waiting");
+    wait_for("third queued or started", || {
+        started[2].exists() || fs::read_dir(&waiting).is_ok_and(|r| r.count() == 1)
+    });
+    let started_early = started[2].exists();
+
+    fs::write(&release[0], "").unwrap();
+    wait_for("third started", || started[2].exists());
+    fs::write(&release[1], "").unwrap();
+    fs::write(&release[2], "").unwrap();
+    for run in [first, second, third] {
+        let out = run.finish();
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    assert!(!started_early, "a third short run took a slot of its own");
+}
+
 /// SPEC-20261205-heavy-slot-guards REQ-5: a short run takes a slot of its reserved short-run
 /// folder at once while long runs hold every main slot, and the short folder's slot is never
 /// taken by a long run.

@@ -293,7 +293,8 @@ enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Take the slot from the short-run folder beside the main one (`<dir>-short`), so a
-        /// short run does not queue behind long ones (SPEC-20261205-heavy-slot-guards REQ-5).
+        /// short run does not queue behind long ones; that folder has two slots at most
+        /// (SPEC-20261205-heavy-slot-guards REQ-5, D-4).
         #[arg(long)]
         short: bool,
         /// End the command and its process group (TERM, then KILL) after this many seconds
@@ -3276,16 +3277,18 @@ pub(crate) fn main() -> ExitCode {
                 return ExitCode::from(moai_cli::heavy_slot::REFUSED);
             }
         };
-        let (max, mut limits, notes) = moai_cli::heavy_slot::effective(
+        let (mut max, mut limits, notes) = moai_cli::heavy_slot::effective(
             file.as_ref(),
             *max,
             *min_free_gb,
             *max_swap_pct,
             *min_mem_free_pct,
         );
-        // The short folder keeps no slot back for the landing: it is a place of its own.
+        // The short folder keeps no slot back for the landing: it is a place of its own, and a
+        // small one (D-4), whatever the machine's slot count is.
         if *short {
             limits.machine_max = 0;
+            max = max.min(moai_cli::heavy_slot::SHORT_MAX_SLOTS);
         }
         for note in notes {
             eprintln!("{note}");
