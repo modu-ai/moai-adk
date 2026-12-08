@@ -165,7 +165,22 @@ fn a_preflight_renews_the_registry_entry_and_changes_no_card_and_no_branch() {
     )
     .unwrap();
     common::git::git_ok(&project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
-    common::git::git_ok(&project, &["commit", "--allow-empty", "-q", "-m", "base"]);
+    // The shared runner has no author identity of its own; a runner without a global one and
+    // without a dotted host name cannot commit otherwise.
+    common::git::git_ok(
+        &project,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "base",
+        ],
+    );
     // The ledger the preview reads (no card in it: both placeholder heads are unknown cards).
     moai_cli::ledger::register(home.path(), "demo").unwrap();
     let refs_before = common::git::git(

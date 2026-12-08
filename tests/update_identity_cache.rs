@@ -282,7 +282,15 @@ fn the_identity_digest_stays_the_same_when_the_bytes_are_reused() {
 /// answer exactly as a run whose binary never changed: the same exit, envelope truth, mode
 /// and preview decision as the control run beside it (no new refusal). On the base neither
 /// seam exists, so this fails at its premise (EXPECTED_RED).
+///
+/// Not run on Linux (C-873): the kernel refuses to open a running executable for writing
+/// (`ETXTBSY`), so the seam's append never happens there. The fallback it proves is the same code
+/// on every platform; macOS runs it.
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux refuses a write to a running executable (ETXTBSY), so the seam cannot rewrite it"
+)]
 fn a_changed_binary_falls_back_to_the_full_hash_and_refuses_alike() {
     // The control: the same layout and command without the mutation.
     let control = world(Sibling::Hardlink);
@@ -404,7 +412,15 @@ fn a_different_sibling_is_hashed_itself() {
 /// base today (every hash is fresh); the fresh-hash assertion below is seam-based
 /// (`MOAI_TEST_IDENTITY_READS`) and fails at its premise on a base built before the seam
 /// landed.
+///
+/// Not run on Linux (C-873): the rewrite renames a file over the running executable, and
+/// there `current_exe()` then names the path with " (deleted)", so the update ends with
+/// `binary metadata unavailable` before it reaches the comparison under test. macOS runs it.
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux names a renamed-over running executable '(deleted)', so the rewrite ends the update early"
+)]
 fn a_same_second_rewrite_still_refuses() {
     let world = world(Sibling::Hardlink);
 

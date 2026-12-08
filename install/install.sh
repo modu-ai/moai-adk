@@ -460,6 +460,8 @@ place() {
 # that variable is set and not empty, else `.claude` in HOME.
 detect_hosts() {
     HOSTS=""
+    # One host today; the loop stays for the next one.
+    # shellcheck disable=SC2043
     for host in claude; do
         if command -v "$host" >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.$host}" ]; then
             HOSTS="$HOSTS $host"
@@ -608,6 +610,8 @@ link_commands() {
     mkdir -p "$LINK_DIR"
     # The link `moai` only; a `moai-cli` link an earlier install left is never touched
     # (SPEC-20261127-installed-binary-name-moai REQ-4).
+    # One link today; the loop stays for the next one.
+    # shellcheck disable=SC2043
     for name in moai; do
         link="$LINK_DIR/$name"
         if [ -L "$link" ]; then
@@ -667,6 +671,8 @@ go_path_usable() {
     esac
     [ -e "$GO_PATH" ] || [ -L "$GO_PATH" ] || return 1
     go_here=$(command -v moai 2>/dev/null) || return 1
+    # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
     [ "$go_here" -ef "$GO_PATH" ]
 }
 
@@ -770,6 +776,8 @@ go_list_pids() {
             gl_p=${gl_exe#/proc/}
             gl_p=${gl_p%/exe}
             [ -O "/proc/$gl_p" ] || continue
+            # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
             if [ "$gl_exe" -ef "$GO_REAL" ]; then
                 gl_found="$gl_found$gl_p$NL"
             fi
@@ -797,12 +805,16 @@ go_pid_is_go() {
         gp_out=$("$GO_LSOF" -nP -a -p "$1" -d txt -F n 2>/dev/null || true)
         printf '%s\n' "$gp_out" | sed -n 's/^n//p' >"$TMP_DIR/pidfiles"
         while IFS= read -r gp_file; do
+            # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
             if [ -n "$gp_file" ] && [ "$gp_file" -ef "$GO_REAL" ]; then
                 return 0
             fi
         done <"$TMP_DIR/pidfiles"
         return 1
     fi
+    # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
     [ "/proc/$1/exe" -ef "$GO_REAL" ]
 }
 
@@ -958,6 +970,8 @@ go_aside() {
         PATH_SHOWN=1
     else
         go_first=$(command -v moai 2>/dev/null || true)
+        # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
         if [ -n "$go_first" ] && [ "$go_first" -ef "$LINK_DIR/moai" ]; then
             print_success "The moai first on your PATH is now the one just installed: $go_first"
         else
