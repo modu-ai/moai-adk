@@ -3,12 +3,11 @@
 // every page carries in this column (user review, C-686: moved here from the footer).
 // The default component reads `Astro.locals.starlightRoute`, which overrides receive too.
 import Default from '@astrojs/starlight/components/TableOfContents.astro';
-// Plain <img> elements of the imported files, so the build serves the source bytes
-// unchanged. The wide logo has an opaque white background and serves the light theme; the
-// dark theme gets the white logo on a transparent background. One logo shows at a time:
-// Starlight's classes hide the other by the theme set on <html>.
-import logoLight from '../assets/moai-logo-4-WH.png';
-import logoDark from '../assets/moai-logo-wh.png';
+// The design system's wide wordmark, unchanged (C-881, user instruction 2026-12-08: the
+// wide logo, not the square one): dark ink for the light theme, paper ink for the dark
+// theme. One shows at a time: Starlight's classes hide the other by the theme on <html>.
+import logoInk from '../assets/moai-wide-ink.svg';
+import logoPaper from '../assets/moai-wide-paper.svg';
 ---
 
 <Default />
@@ -16,17 +15,25 @@ import logoDark from '../assets/moai-logo-wh.png';
 {/* `class` stays the first attribute (the built markup is checked); the block is not indexed. */}
 <div class="moai-aside-logo" data-pagefind-ignore>
 	<img
-		class="moai-logo-light dark:sl-hidden"
-		src={logoLight.src}
-		width={logoLight.width}
-		height={logoLight.height}
+		class="moai-wide-ink dark:sl-hidden"
+		src={logoInk.src}
+		width={logoInk.width}
+		height={logoInk.height}
 		alt="모두의AI"
 	/>
 	<img
-		class="moai-logo-dark light:sl-hidden"
-		src={logoDark.src}
-		width={logoDark.width}
-		height={logoDark.height}
+		class="moai-wide-paper light:sl-hidden"
+		src={logoPaper.src}
+		width={logoPaper.width}
+		height={logoPaper.height}
 		alt="모두의AI"
 	/>
 </div>
+
+<style>
+	/* Set the height, keep the ratio (176.89 × 30.41). */
+	.moai-aside-logo img {
+		height: 1.5rem;
+		width: auto;
+	}
+</style>
