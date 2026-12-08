@@ -434,14 +434,17 @@ site-search dialog {
 }
 
 /*
- * Left sidebar (SidebarSublist.astro): small meta-coloured group labels, rounded items in
- * ink2, and the current page as an s2 fill in bold ink, with no accent colour.
+ * Left sidebar (SidebarSublist.astro): group labels in 16px extra-bold ink, a size above the
+ * 14.5px items so the order reads menu, then sub-menu (canvas, user review 2026-12-08); rounded
+ * items in ink2, and the current page as an s2 fill in bold ink, with no accent colour.
  * `li > a` keeps the mobile menu footer's icon links out of these rules.
  */
 .sidebar-content .group-label .large {
-	font-size: 0.75rem;
-	font-weight: 700;
-	color: var(--moai-ink3);
+	font-size: 1rem;
+	line-height: 1.4;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: var(--moai-ink);
 }
 
 /*
@@ -454,15 +457,15 @@ site-search dialog {
 .sidebar-content ul.top-level > li > details > summary .group-label {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.5rem;
+	gap: 0.625rem;
 }
 
 .sidebar-content ul.top-level > li > details > summary .group-label::before {
 	content: '';
 	flex: none;
-	width: 1rem;
-	height: 1rem;
-	background-color: var(--moai-ink3);
+	width: 1.125rem;
+	height: 1.125rem;
+	background-color: var(--moai-ink);
 	-webkit-mask: var(--moai-group-icon) center / contain no-repeat;
 	mask: var(--moai-group-icon) center / contain no-repeat;
 }
@@ -497,10 +500,16 @@ site-search dialog {
 	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13'/%3E%3C/svg%3E");
 }
 
+/* The group's chevron stays a step quieter than its label. */
+.sidebar-content ul.top-level > li > details > summary .caret {
+	color: var(--moai-ink3);
+}
+
 .sidebar-content li > a {
 	padding: 0.4375rem 0.75rem;
 	border-radius: 10px;
-	font-size: 0.9375rem;
+	font-size: 0.90625rem;
+	line-height: 1.5;
 	font-weight: 400;
 	color: var(--moai-ink2);
 }
