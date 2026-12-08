@@ -688,17 +688,6 @@ enum ReceiptLine {
     Other,
 }
 
-/// The words of a summary line that are never a step, also when their value is all digits.
-const NOT_STEPS: [&str; 7] = [
-    "base",
-    "head",
-    "base_from",
-    "targets",
-    "test-threads",
-    "flaky",
-    "slot_wait",
-];
-
 /// Reads the text of one `summary.txt`; `None` when it is not one line whose first word is
 /// `check-affected`. A step failed when its word is `<label>=<integer other than 0>`.
 fn receipt_line(text: &str) -> Option<ReceiptLine> {
@@ -721,7 +710,7 @@ fn receipt_line(text: &str) -> Option<ReceiptLine> {
                 .filter_map(|word| word.split_once('='))
                 .filter(|(key, value)| {
                     !key.is_empty()
-                        && !NOT_STEPS.contains(key)
+                        && !crate::check_affected::NOT_STEP_WORDS.contains(key)
                         && value.parse::<i64>().is_ok_and(|code| code != 0)
                 })
                 .map(|(key, _)| key.to_string())
@@ -1466,10 +1455,17 @@ mod tests {
             "test-threads",
             "flaky",
             "slot_wait",
+            "reuse_wait",
         ] {
             let line = format!("check-affected {key}=7 result=FAIL");
             assert_eq!(receipt_line(&line), failed(&[]), "{line}");
         }
+        // A word that is not on the list and has a number is read as a step, as the READY gate
+        // does.
+        assert_eq!(
+            receipt_line("check-affected brand_new=262 test=0 result=FAIL"),
+            failed(&["brand_new"])
+        );
         // A step counts once however often it stands; a value that is no integer, or zero, or a
         // word with no name, is no failed step.
         assert_eq!(
