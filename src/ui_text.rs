@@ -199,6 +199,10 @@ pub enum Msg {
     UsageUnknownArgument,
     UsageInvalidValue,
     UsageOther,
+    /// C-805: the near option clap suggests for an unknown option-shaped argument (`--share`
+    /// typed, `--shared` known); `{option}` is the name from clap's own command definition,
+    /// never a word the user typed (REQ-1 of SPEC-20261201-key-vault-leaks).
+    UsageNearOption,
     /// `install-inspect`'s terminal note when the first `moai` on PATH is not this generation's
     /// (#2867; S6 follow-up of #2825). The English text is `install::PATH_FIRST_NOTE`, which the
     /// envelope keeps in every language.
@@ -224,7 +228,7 @@ pub enum Msg {
 
 impl Msg {
     /// Every variant, for the tests that walk the table.
-    pub const ALL: [Msg; 56] = [
+    pub const ALL: [Msg; 57] = [
         Msg::WordOk,
         Msg::WordWarning,
         Msg::WordError,
@@ -270,6 +274,7 @@ impl Msg {
         Msg::UsageUnknownArgument,
         Msg::UsageInvalidValue,
         Msg::UsageOther,
+        Msg::UsageNearOption,
         Msg::PathFirstNote,
         Msg::InitRemoved,
         Msg::CodexRemoved,
@@ -387,6 +392,8 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (UsageInvalidValue, Ko) => "인자 값이 올바르지 않아요",
         (UsageOther, En) => "invalid command line",
         (UsageOther, Ko) => "명령줄이 올바르지 않아요",
+        (UsageNearOption, En) => "near option: {option}",
+        (UsageNearOption, Ko) => "맞는 옵션: {option}",
         (PathFirstNote, En) => crate::install::PATH_FIRST_NOTE,
         (PathFirstNote, Ko) => {
             "PATH 맨 앞의 moai 가 Rust 빌드가 아니에요. 만들어진 hook 은 moai 를 부르므로 Rust moai 를 \

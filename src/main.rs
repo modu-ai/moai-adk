@@ -2543,6 +2543,7 @@ fn holds_key_command_word(argv: &[String]) -> bool {
 /// key command word gets [`key_line_refusal`]'s text on stderr instead of any line of clap's.
 fn usage_error(e: clap::Error) -> ExitCode {
     let words = command_argv();
+    let human = errors_are_human(words);
     let first = words.get(1).cloned();
     // #2935 L3-c (audit 6877895608 N3): `help init` names the same flow as `init`;
     // `help codex` and `help omp` print the notices of `codex` and `omp`
@@ -2562,14 +2563,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
             "{}",
             moai_cli::ui_text::text(moai_cli::ui_text::Msg::InitRemoved, lang)
         );
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                INIT_REMOVED
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    INIT_REMOVED
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     if removed("codex") {
@@ -2578,14 +2581,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
             "{}",
             moai_cli::ui_text::text(moai_cli::ui_text::Msg::CodexRemoved, lang)
         );
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                CODEX_REMOVED
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    CODEX_REMOVED
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     if removed("omp") {
@@ -2594,14 +2599,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
             "{}",
             moai_cli::ui_text::text(moai_cli::ui_text::Msg::OmpRemoved, lang)
         );
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                OMP_REMOVED
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    OMP_REMOVED
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     if first.as_deref().is_some_and(|w| names_no_command(&e, w)) {
@@ -2615,14 +2622,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
                 let _ = e.print();
             }
         }
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                UNKNOWN_COMMAND
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    UNKNOWN_COMMAND
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     let op = first.and_then(|w| operation_of(&w));
@@ -2648,7 +2657,43 @@ fn usage_error(e: clap::Error) -> ExitCode {
     // its stderr carries only the fixed text, never clap's line that quotes the argument. So
     // does another operation's line that holds a key command word.
     if op.starts_with("key.") || key_line_refusal(&e).is_some() {
-        eprintln!("{message}");
+        if human && moai_cli::ui::stderr_is_terminal() {
+            // C-805: the screen answers with the frame — what is wrong, the command's usage
+            // line (the operation's own fixed usage and example where it has one, else
+            // clap's, which quotes nothing typed), the near option and the way to --help.
+            // The words the user typed stay out (REQ-1 of SPEC-20261201-key-vault-leaks);
+            // a piped or `--json` run keeps the one fixed line.
+            let painter = stderr_painter();
+            let word = command_argv().get(1).cloned();
+            let near = near_option_line(&e);
+            let usage = usage_line(&e);
+            let mut detail: Vec<&str> = match key_usage_message(op, e.kind()) {
+                Some(fixed) => fixed.lines().collect(),
+                None => usage.iter().map(String::as_str).collect(),
+            };
+            if let Some(n) = &near {
+                detail.push(n);
+            }
+            let next = moai_cli::error_next::next_action_in(
+                contract::Kind::Usage,
+                painter.lang,
+                &program_name(),
+                word.as_deref(),
+                message,
+            );
+            eprint!(
+                "{}",
+                moai_cli::ui::error_frame(
+                    &painter,
+                    moai_cli::ui_text::text(usage_what(e.kind()), painter.lang),
+                    &detail,
+                    None,
+                    next.as_deref(),
+                )
+            );
+        } else {
+            eprintln!("{message}");
+        }
     } else {
         let rendered = e.render().to_string();
         let mut lines = rendered.lines();
@@ -2670,27 +2715,24 @@ fn usage_error(e: clap::Error) -> ExitCode {
                 word.as_deref(),
                 message,
             );
+            // C-805: a person's screen also shows the command's usage line (clap's own, which
+            // quotes nothing typed, #3015 C8) and, for an unknown option, the near one clap
+            // knows. A piped or `--json` run keeps the frame it had.
+            let usage = human.then(|| usage_line(&e)).flatten();
+            let near = human.then(|| near_option_line(&e)).flatten();
+            let mut shown: Vec<&str> = detail.clone();
+            shown.extend(usage.as_deref());
+            shown.extend(near.as_deref());
             // S6c (#2825, design 5): an English terminal keeps clap's first line; a Korean one
             // reads our sentence for the kind. Clap's list of missing argument names (`detail`)
             // stays, and nothing the user typed is put in.
             let what = match painter.lang {
                 moai_cli::ui_text::Lang::En => first.strip_prefix("error: ").unwrap_or(first),
-                lang => {
-                    use moai_cli::ui_text::Msg;
-                    let msg = match e.kind() {
-                        ErrorKind::MissingRequiredArgument => Msg::UsageMissingArguments,
-                        ErrorKind::UnknownArgument => Msg::UsageUnknownArgument,
-                        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
-                            Msg::UsageInvalidValue
-                        }
-                        _ => Msg::UsageOther,
-                    };
-                    moai_cli::ui_text::text(msg, lang)
-                }
+                lang => moai_cli::ui_text::text(usage_what(e.kind()), lang),
             };
             eprint!(
                 "{}",
-                moai_cli::ui::error_frame(&painter, what, &detail, None, next.as_deref())
+                moai_cli::ui::error_frame(&painter, what, &shown, None, next.as_deref())
             );
         } else {
             eprintln!("{first}");
@@ -2706,8 +2748,54 @@ fn usage_error(e: clap::Error) -> ExitCode {
             }
         }
     }
-    println!("{}", contract::failure(op, contract::Kind::Usage, message));
+    if !human {
+        println!("{}", contract::failure(op, contract::Kind::Usage, message));
+    }
     ExitCode::from(2)
+}
+
+/// C-805: whether an error path speaks to a person — stdout is a terminal and the command line
+/// did not ask for `--json`. A line clap refused carries no parsed flag, so the raw arguments
+/// are scanned for the exact word `--json`; a word the user typed is only read here, never
+/// printed (the key-leak rule of SPEC-20261201-key-vault-leaks).
+fn errors_are_human(argv: &[String]) -> bool {
+    let asked_json = argv.iter().skip(1).any(|w| w == "--json");
+    moai_cli::launcher_terminal::wants_human(asked_json)
+}
+
+/// The near option clap suggests for an unknown option-shaped argument (`--share` typed,
+/// `--shared` known): the name comes from clap's own command definition, never from the typed
+/// line, so a key command's stray word is never repeated (REQ-1 of SPEC-20261201-key-vault-leaks).
+fn suggested_option(e: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue};
+    match e.get(ContextKind::SuggestedArg)? {
+        ContextValue::String(s) => Some(s.clone()),
+        ContextValue::Strings(v) => v.first().cloned(),
+        _ => None,
+    }
+}
+
+/// The near-option sentence in the stderr stream's language, when clap knows one.
+fn near_option_line(e: &clap::Error) -> Option<String> {
+    let option = suggested_option(e)?;
+    let lang = moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stderr);
+    Some(moai_cli::ui_text::fill(
+        moai_cli::ui_text::Msg::UsageNearOption,
+        lang,
+        &[("option", &option)],
+    ))
+}
+
+/// The first line of a usage error's frame in the stream's language, by kind — the mapping the
+/// terminal branch of [`usage_error`] and a key command's screen share (S6c, design 5).
+fn usage_what(kind: ErrorKind) -> moai_cli::ui_text::Msg {
+    use moai_cli::ui_text::Msg;
+    match kind {
+        ErrorKind::MissingRequiredArgument => Msg::UsageMissingArguments,
+        ErrorKind::UnknownArgument => Msg::UsageUnknownArgument,
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => Msg::UsageInvalidValue,
+        _ => Msg::UsageOther,
+    }
 }
 
 /// The command's usage line, read from the usage clap built out of the command definition
@@ -3389,8 +3477,11 @@ pub(crate) fn main() -> ExitCode {
         }
         Err(e) => {
             // #2345: the journal lock-busy error carries its kind from the raise site;
-            // every other error was classified at the dispatch boundary.
-            println!("{}", contract::failure(op, e.kind, &e.message));
+            // every other error was classified at the dispatch boundary. C-805: a refusal
+            // speaks to a person on a terminal; the envelope stays for a pipe or --json.
+            if !errors_are_human(command_argv()) {
+                println!("{}", contract::failure(op, e.kind, &e.message));
+            }
             print_operation_error(e.kind, &e.message);
             // `gate-ci-superseded` exits 2 when it wrote no state (SPEC-20261130-ci-python-removal).
             ExitCode::from(if op == "gate.ci_superseded" { 2 } else { 1 })
