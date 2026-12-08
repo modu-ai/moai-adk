@@ -350,10 +350,37 @@ fn warm(seed_target: &Path, slot: &Path) -> Result<&'static str> {
     };
     if renamed.is_err() {
         // Only this run's own temporary copy inside the slot.
+        unlock_tree(&temp);
         let _ = fs::remove_dir_all(&temp);
     }
     renamed.map(|()| method)
 }
+
+/// Gives the owner read, write and search rights on every folder of `root`, so that a copy which
+/// kept a folder's mode (`cp -p` of a folder with mode 000 on Linux) can be listed and removed.
+/// Best effort; only a temporary copy of this run or of a killed run goes through it.
+#[cfg(unix)]
+fn unlock_tree(root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::symlink_metadata(root) else {
+        return;
+    };
+    if !meta.file_type().is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = fs::set_permissions(root, fs::Permissions::from_mode(mode | 0o700));
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            unlock_tree(&entry.path());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn unlock_tree(_root: &Path) {}
 
 /// Removes the temporary copies a killed warm or inherit left in a present slot. The caller holds
 /// the slot lock, so no other run is copying into the slot now. Returns the names removed.
@@ -362,7 +389,10 @@ fn clean_leftovers(slot: &Path) -> Result<Vec<String>> {
     for name in &removed {
         let p = slot.join(name);
         let gone = match fs::symlink_metadata(&p) {
-            Ok(m) if m.file_type().is_dir() => fs::remove_dir_all(&p),
+            Ok(m) if m.file_type().is_dir() => {
+                unlock_tree(&p);
+                fs::remove_dir_all(&p)
+            }
             _ => fs::remove_file(&p),
         };
         gone.map_err(|e| format!("{} could not be removed: {e}", p.display()))?;
