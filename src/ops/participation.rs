@@ -32,10 +32,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         .map_err(|_| "home directory missing; participation requires HOME".to_string())?;
     match args.answer {
         None => Ok(moai_cli::participation::status(&home)),
-        Some(answer) => moai_cli::participation::set(
-            &home,
-            matches!(answer, Answer::On),
-            args.if_absent,
-        ),
+        Some(answer) => {
+            moai_cli::participation::set(&home, matches!(answer, Answer::On), args.if_absent)
+        }
     }
 }
