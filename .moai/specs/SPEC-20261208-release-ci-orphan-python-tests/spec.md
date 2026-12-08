@@ -125,20 +125,21 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ### 옮긴 것(REQ-3, AC-2)
 
-`tests/self_audit_rules.rs`(새 파일, 115개 테스트)가 `pr-self-audit-check`를 실제 명령으로 돌려 종료 코드와 첫 출력 줄의 토큰을 비교해요. 테스트 이름은 Python 메서드 이름을 그대로 써서 한 줄씩 대응해요. 명령의 지금 규칙에서 첫 실행에 115개 모두 통과했어요(`target/c843/rules-green1.log`, 120 passed = 이 파일 115 + `self_audit_cli` 5).
+`tests/self_audit_rules.rs`(새 파일, 114개 테스트)가 `pr-self-audit-check`를 실제 명령으로 돌려 종료 코드와 첫 출력 줄의 토큰을 비교해요. 테스트 이름은 Python 메서드 이름을 그대로 써서 한 줄씩 대응해요. 명령의 지금 규칙에서 첫 실행에 모두 통과했어요. 최종 파일의 실행은 `target/c843/rules-green3.log`: 119 passed = 이 파일 114 + `self_audit_cli` 5.
 
 | Python 모듈(메서드 수) | Rust 모듈 | 옮긴 수 | 옮기지 않은 것 |
 | --- | --- | --- | --- |
 | `check_pr_self_audit_test` (38) | `self_audit::` | 34 | 4(아래) |
 | `check_pr_zero_selected_test` (32) | `zero_selected::` | 32 | 0 |
 | `check_pr_reaudit_test` (48) | `reaudit::` | 48 | 0 |
-| (새 테스트) | `self_audit::test_template_says_the_author_needs_no_ci_line` | 1 | PR 템플릿 문장 하나를 고정해요 |
 
-옮기지 않은 4개는 가리키던 문장이 트리에 없어서 옮길 대상이 없어요(`grep -cF`로 0을 읽었어요).
-- `CheckRunRulesSingleSourceTest.test_verify_holds_the_rules_once`: `skills/moai/workflows/run.md`에 "Check-run rules" 절이 없어요.
-- `CheckRunRulesSingleSourceTest.test_other_places_reference_without_restating`: `audit.md`, `sync.md`에 "Check-run rules"가 없어요.
-- `NoAuthorCiLineTest.test_rules_say_the_auditor_cites_ci`: `run.md`와 `audit.md`의 문장이 없어요. PR 템플릿의 문장만 새 테스트로 옮겼어요.
-- `NoAuthorCiLineTest.test_no_merge_rule_waits_for_an_author_line`: `sync.md`의 문장이 없어요.
+옮기지 않은 4개는 문서 문장을 읽는 메서드예요(`check_pr_self_audit_test`의 `CheckRunRulesSingleSourceTest`, `NoAuthorCiLineTest`). 규칙 경우가 아니라서 REQ-3 밖이에요.
+- `test_verify_holds_the_rules_once`: `skills/moai/workflows/run.md`에 "Check-run rules" 절이 없어요(`grep -cF`로 0).
+- `test_other_places_reference_without_restating`: `audit.md`, `sync.md`에 "Check-run rules"가 없어요(0).
+- `test_rules_say_the_auditor_cites_ci`: `run.md`와 `audit.md`의 문장이 없어요(0). 이 메서드가 읽던 `.github/pull_request_template.md`의 문장("저자는 `## Self-Audit` 절에 `ci:` 줄을 적지 않아도 된다")은 지금도 있어요.
+- `test_no_merge_rule_waits_for_an_author_line`: `sync.md`의 문장이 없어요(0).
+
+`test_pr_form_and_checker_use_the_same_ci_format`은 규칙 절반(채운 `ci:` 줄은 통과, 자리표시자는 차단)만 옮겼어요. 템플릿 파일을 읽던 절반(템플릿에 `ci: ci run=<run id> head=<40-hex head SHA>`가 있다는 확인)과 위 `test_rules_say_the_auditor_cites_ci`의 템플릿 문장은 이 SPEC에서 고정하지 않아요. 저장소 파일을 읽는 테스트는 `tools/repo_scans.json` 항목이 있어야 하는데(`test_tables`가 `read`와 `include_str!` 둘 다 거절했어요), 그 파일은 공유 파일이라 이 SPEC의 쓰기 범위 밖이에요.
 
 가드 뮤턴트(`src/self_audit.rs`의 규칙 한 줄을 바꾸고 `cargo nextest run --test self_audit_rules`, 실행마다 원래대로 되돌렸어요, 스크립트 `target/c843/mutants.sh`):
 
@@ -171,4 +172,5 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - `smoke` 영역 중 `launcher`와 `project`를 실제 바이너리로 도는 확인이 없어졌어요. 릴리스 `Smoke` 단계(`candidate-target.yml`)는 `install`과 `update`만 돌아요. 그 단계에 두 영역을 더하는 일은 `.github/workflows/**`라서 따로 tier 2 카드가 해요(`docs/later.md`에 한 줄, 리더 몫).
 - 지운 `ci.yml` 읽기 테스트 3개가 지키던 것(체크 잡이 `tools/local_check.sh`를 인플레이스 모드로 한 번 부르는 모양, macOS brew 경로)을 지금의 `candidate-target.yml`에 맞게 다시 쓰지는 않았어요. 바뀌는 범위가 승인된 SPEC 밖이에요.
+- PR 템플릿 문장 두 개(위)를 고정하던 확인이 없어졌어요. 템플릿 파일은 있고 문장도 지금 맞아요. 다시 고정하려면 `tools/repo_scans.json`에 항목을 더하는 카드가 따로 해요(공유 파일, `card line-lease`).
 - 리눅스 `check`의 `unittest` 단계가 `OK`인지는 새 릴리스 실행이 증거예요(AC-1의 `not_run` 부분, 사람이 푸시해야 해요).

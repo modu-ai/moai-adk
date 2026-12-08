@@ -395,32 +395,21 @@ mod self_audit {
         blocked(&with_ci(&format!("{good}\n{bad}")), &[], "ci:head");
     }
 
-    // CheckRunRulesSingleSourceTest.test_pr_form_and_checker_use_the_same_ci_format: the PR
-    // form's own `ci:` format passes the command and its placeholder text does not. The
-    // other three methods of that class and both of NoAuthorCiLineTest read sentences of
-    // `skills/moai/workflows/{run,audit,sync}.md` that the tree no longer has; the template
-    // sentences they also read are pinned below.
+    // CheckRunRulesSingleSourceTest.test_pr_form_and_checker_use_the_same_ci_format, the rule
+    // half: the PR form's own `ci:` format passes the command and its placeholder text does
+    // not. The half that read the form file and the other methods of that class and of
+    // NoAuthorCiLineTest that read workflow or template sentences are not moved (see the SPEC
+    // Result): a test that reads a repository file needs an entry in tools/repo_scans.json.
     const CI_FORMAT: &str = "ci: ci run=<run id> head=<40-hex head SHA>";
-
-    /// Embedded at build time, so the test reads no file of the repository when it runs.
-    fn template() -> &'static str {
-        include_str!("../.github/pull_request_template.md")
-    }
 
     #[test]
     fn test_pr_form_and_checker_use_the_same_ci_format() {
-        assert!(template().contains(CI_FORMAT));
         let filled = CI_FORMAT
             .replace("<run id>", "4242")
             .replace("<40-hex head SHA>", HEAD40);
         pass(&with_ci(&format!("- {filled}")), &[]);
         let out = run(&[], &with_ci(&format!("- {CI_FORMAT}")));
         assert_eq!(out.code, 1, "{}", out.stdout);
-    }
-
-    #[test]
-    fn test_template_says_the_author_needs_no_ci_line() {
-        assert!(template().contains("저자는 `## Self-Audit` 절에 `ci:` 줄을 적지 않아도 된다"));
     }
 }
 
