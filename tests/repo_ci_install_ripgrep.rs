@@ -7,6 +7,9 @@
 
 #![cfg(unix)]
 
+mod common;
+
+use common::CleanEnv as _;
 use std::{
     fs,
     os::unix::{
@@ -215,7 +218,7 @@ impl Fixture {
         let err = self.root.join("stderr");
         let mut child = Command::new("/bin/bash")
             .args(args)
-            .env_clear()
+            .clean_env()
             .env("PATH", self.root.join("bin"))
             .env("HOME", &self.root)
             .env("RUNNER_OS", "Linux")
