@@ -49,6 +49,7 @@ enum Class {
     ProtectedRef,
     HookSkip,
     ProcessKill,
+    WorktreeNested,
     Unreadable,
 }
 
@@ -60,6 +61,7 @@ impl Class {
             Class::ProtectedRef => "protected-ref",
             Class::HookSkip => "hook-skip",
             Class::ProcessKill => "process-kill",
+            Class::WorktreeNested => "worktree-nested",
             Class::Unreadable => "unreadable",
         }
     }
@@ -71,6 +73,7 @@ impl Class {
             Class::ProtectedRef => "an integration or protected branch is changed by hand here. Land through `moai card land`; other branches can be changed freely.",
             Class::HookSkip => "commit hooks are skipped or replaced here. Fix what the hook reports and run the command again without the skip.",
             Class::ProcessKill => "this command ends processes by name or pattern (`pkill`, `killall`, a `kill` filled by `pgrep`, `pidof`, `ps`, `lsof` or `fuser`, or `xargs kill`), which can reach the processes of other sessions. End only a pid that a command of this session recorded, for example `kill \"$(cat <pidfile>)\"` after `echo $! > <pidfile>`.",
+            Class::WorktreeNested => "this `git worktree add` would put a worktree inside another worktree or under a build folder. Make it with `moai worktree-new <name> --branch <branch>`, or add it directly under the primary checkout's `.claude/worktrees/`.",
             Class::Unreadable => "a value this check needs cannot be read from the command text (an expansion, a substitution, a glob root, an alias, a computed command word, or syntax that cannot be split). Write the path, branch or command literally.",
         };
         format!("moai-boundary/{}: {}", self.word(), text)
@@ -89,13 +92,11 @@ pub fn decide(input: &Map<String, Value>, env: &Env) -> Option<Value> {
         }
     }
     let command = input.get("tool_input")?.get("command")?.as_str()?;
-    let (verdict, unread) = judge(command, input, env);
+    let (verdict, detail) = judge(command, input, env);
     let class = verdict.err()?;
     let mut reason = class.reason();
-    if class == Class::Unreadable {
-        if let Some(unread) = unread {
-            reason.push_str(&unread.sentence());
-        }
+    if let Some(detail) = detail {
+        reason.push_str(&detail);
     }
     Some(json!({
         "hookSpecificOutput": {
@@ -292,10 +293,11 @@ fn unread_command(cmd: &Cmd) -> Unread {
     }
 }
 
-/// The verdict, and what the walk could not read when the verdict is `unreadable`.
-fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Option<Unread>) {
+/// The verdict and, for the classes that have one, the sentence added to the reason: what the
+/// walk could not read, or the place of a nested worktree.
+fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Option<String>) {
     if command.len() > MAX_BYTES {
-        return (Err(Class::Unreadable), Some(Unread::TooLong));
+        return (Err(Class::Unreadable), Some(Unread::TooLong.sentence()));
     }
     if !needs_walk(command) {
         return (Ok(()), None);
@@ -306,6 +308,7 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
         count: 0,
         others: None,
         unread: None,
+        nested: None,
     };
     let mut state = State {
         cwd: world.cwd.clone(),
@@ -313,7 +316,14 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
         git_env: BTreeMap::new(),
     };
     let verdict = walker.walk(command, &mut state, 0);
-    (verdict, walker.unread)
+    let detail = match verdict {
+        Err(Class::Unreadable) => walker.unread.map(|u| u.sentence()),
+        Err(Class::WorktreeNested) => walker
+            .nested
+            .map(|place| format!(" Place: {}", place.display())),
+        _ => None,
+    };
+    (verdict, detail)
 }
 
 /// Words the checks react to. The scan runs on the command with quotes and backslashes removed,
@@ -518,6 +528,7 @@ fn enters_worktree(
         count: 0,
         others: None,
         unread: None,
+        nested: None,
     };
     let mut state = State {
         cwd,
@@ -786,16 +797,83 @@ fn all_checkouts(common: &Path) -> Vec<PathBuf> {
             out.push(parent.to_path_buf());
         }
     }
+    out.extend(linked_roots(common));
+    out
+}
+
+/// The root of every registered linked worktree of the repository.
+fn linked_roots(common: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(common.join("worktrees")) {
         for entry in entries.flatten() {
-            if let Ok(text) = fs::read_to_string(entry.path().join("gitdir")) {
-                if let Some(parent) = Path::new(text.trim()).parent() {
-                    out.push(parent.to_path_buf());
-                }
+            let Ok(text) = fs::read_to_string(entry.path().join("gitdir")) else {
+                continue;
+            };
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            // Under `worktree.useRelativePaths` git writes the path relative to this folder.
+            if let Some(parent) = entry.path().join(text).parent() {
+                out.push(parent.to_path_buf());
             }
         }
     }
     out
+}
+
+/// Whether a worktree at `place` would sit under a build folder or inside a linked worktree
+/// (SPEC-20261205-hook-worktree-nesting). The review step adds its worktree under the
+/// `.claude/worktrees/` folder of the session's own worktree, so for a place there neither the
+/// own worktree nor one that holds it counts (REQ-3).
+fn nests(common: &Path, own_root: &Path, place: &Path) -> bool {
+    let under_a_build_folder = all_checkouts(common)
+        .iter()
+        .filter_map(|root| resolve(&root.join("target"), true))
+        .any(|build| place.starts_with(build));
+    let in_own_place = place.starts_with(own_root.join(".claude/worktrees"));
+    under_a_build_folder
+        || linked_roots(common)
+            .iter()
+            .filter_map(|root| resolve(root, true))
+            .any(|root| {
+                place != root.as_path()
+                    && place.starts_with(&root)
+                    && !(in_own_place && own_root.starts_with(&root))
+            })
+}
+
+/// The path word of `git worktree add`: the first word after `add` that is neither an option
+/// nor an option's value. `-b`, `-B` and `--reason` take a value; `--orphan` takes none. A word
+/// the shell decides comes back as it is, and reading it as a path then fails.
+fn worktree_add_target(rest: &[Word]) -> Option<&Word> {
+    let (first, rest) = rest.split_first()?;
+    if first.dynamic || first.text() != "add" {
+        return None;
+    }
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        if word.dynamic {
+            return Some(word);
+        }
+        let text = word.text();
+        if text == "--" {
+            return words.next();
+        }
+        if !word.is_option() {
+            return Some(word);
+        }
+        let takes_next = if text.starts_with("--") {
+            !text.contains('=') && long_matches(&text, "--reason")
+        } else {
+            // In a cluster such as `-fb` what follows `b` or `B` in the word is its value.
+            text.find(['b', 'B']).is_some_and(|at| at + 1 == text.len())
+        };
+        if takes_next {
+            words.next();
+        }
+    }
+    None
 }
 
 /// The root of a per-user temporary folder (`/private/var/folders/<a>/<b>/T`) holding `path`.
@@ -1507,6 +1585,8 @@ struct Walker<'a> {
     others: Option<(PathBuf, Vec<PathBuf>)>,
     /// The first thing the walk could not read (SPEC-20261125-boundary-unreadable-detail).
     unread: Option<Unread>,
+    /// The target of the refused nested `worktree add` (SPEC-20261205-hook-worktree-nesting).
+    nested: Option<PathBuf>,
 }
 
 /// What the stdin of the command is.
@@ -2904,7 +2984,74 @@ impl Walker<'_> {
         }
         self.ref_checks(&name, &parsed, target.as_ref())?;
         hook_checks(&name, &parsed, rest)?;
+        // Last, so that it never replaces the answer of another check.
+        if name == "worktree" {
+            self.nested_add_check(rest, &dirs, state, target.as_ref())?;
+        }
         Ok(())
+    }
+
+    /// SPEC-20261205-hook-worktree-nesting: refuses a `worktree add` on the project's repository
+    /// whose target nests. A command on another repository is not judged (REQ-5), and a target
+    /// the text does not fix passes (REQ-8).
+    fn nested_add_check(
+        &mut self,
+        rest: &[Word],
+        dirs: &[Word],
+        state: &State,
+        acted_on: Option<&Checkout>,
+    ) -> Verdict {
+        let Some(own) = &self.world.own else {
+            return Ok(());
+        };
+        if acted_on.map(|t| &t.common) != Some(&own.common) {
+            return Ok(());
+        }
+        let Some(word) = worktree_add_target(rest) else {
+            return Ok(());
+        };
+        let here = State {
+            cwd: self.git_folder(state, dirs)?,
+            ..state.clone()
+        };
+        let Some(targets) = self.expand(word, &here) else {
+            return Ok(());
+        };
+        for target in targets {
+            let Some(mut place) = resolve(&target.path, true) else {
+                continue;
+            };
+            // The names a glob matches lie below its literal start.
+            if target.glob.is_some() {
+                place.push("*");
+            }
+            if nests(&own.common, &own.root, &place) {
+                self.nested = Some(place);
+                return Err(Class::WorktreeNested);
+            }
+        }
+        Ok(())
+    }
+
+    /// The folder the command runs git in: the shell's folder after the `-C` options.
+    fn git_folder(&self, state: &State, dirs: &[Word]) -> Result<Option<PathBuf>, Class> {
+        let mut base = state.cwd.clone();
+        for d in dirs {
+            let list = self
+                .path_of(
+                    d,
+                    &State {
+                        cwd: base.clone(),
+                        ..state.clone()
+                    },
+                )
+                .ok_or(Class::Unreadable)?;
+            base = list.into_iter().next();
+            if base.is_none() {
+                return Err(Class::Unreadable);
+            }
+        }
+        Ok(base)
     }
 
     /// The git subcommands that hand a command to the system: `rebase -x/--exec`, `difftool
@@ -3005,22 +3152,7 @@ impl Walker<'_> {
         work_tree: Option<&Word>,
         env_view: &BTreeMap<String, Option<String>>,
     ) -> Result<Option<Checkout>, Class> {
-        let mut base = state.cwd.clone();
-        for d in dirs {
-            let list = self
-                .path_of(
-                    d,
-                    &State {
-                        cwd: base.clone(),
-                        ..state.clone()
-                    },
-                )
-                .ok_or(Class::Unreadable)?;
-            base = list.into_iter().next();
-            if base.is_none() {
-                return Err(Class::Unreadable);
-            }
-        }
+        let base = self.git_folder(state, dirs)?;
         let env_word = |name: &str| -> Result<Option<Word>, Class> {
             match env_view.get(name) {
                 None => Ok(None),
