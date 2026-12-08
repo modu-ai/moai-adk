@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-claude-md-slot-sentence
 title: "CLAUDE.md Lane rules가 자동 heavy 슬롯이 체크 수와 순서를 정하고 꼭대기 슬롯은 랜딩용이라고 말해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: card/claude-md-slot-sentence-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 note:853:13588과 결정 로그 94·99(2026-12-08 10:4x KST): 사용자가 '한 문장 SPEC 쓰고 리더가 digest 승인'을 골랐고, 리더가 head 54073bf513의 CLAUDE.md 한 줄이 결정 73과 같음을 확인했어요(Q1 기본값). 작성 레인이 같은 head에서 `moai spec show`로 같은 digest를 읽어 확인하고 옮겨 적었어요.", digest: "sha256:9d6f91c8710be35bf3fc510efba6c791eaac100c93c91aa7d69b779dea02de07"}
 ---
 
 # CLAUDE.md Lane rules가 자동 heavy 슬롯이 체크 수와 순서를 정하고 꼭대기 슬롯은 랜딩용이라고 말해요
