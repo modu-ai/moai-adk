@@ -2,7 +2,7 @@
 id: SPEC-20261122-nonstop-lane
 title: "레인을 멈추지 않고 돌리는 선택: 저장한 선택 하나, 만든 루프 프롬프트 하나, 원장 감시는 `moai card wait`"
 status: draft
-revision: 6
+revision: 7
 created: 2026-11-22
 ---
 
@@ -22,16 +22,26 @@ created: 2026-11-22
 
 개정 6 은 개정 5 가 열어 둔 선택의 답을 반영해요. 선택은 `/moai project` 와 레인 시작 두 곳에서 물어요(사용자 선택, 노트 10281). 나머지는 개정 5 의 기본값이에요.
 
+개정 7 은 개정 6(승인 노트 10283) 뒤에 달라진 것을 반영해요.
+
+1. `/moai agent` 의 글이 `workflows/work.md` 에서 `workflows/agent.md` 로 옮겨졌어요(커밋 `ddf24aa864`, 2026-12-03).
+2. Orca 는 철수했어요. 이 SPEC 은 어떤 터미널 앱에도 기대지 않아요.
+3. 조각 S2 는 head `0c17350419`(브랜치 `spec/nonstop-lane-20261122-r6`)에 구현됐지만 통합 브랜치에 착지하지 않았어요. 옛 `work.md` 를 고친 것이에요.
+4. 루프 프롬프트에 레인 등록 갱신 단계를 넣으라는 리더 결정(노트 10401)이 요구 사항에 없었어요.
+5. 리더가 없는 레인이 새 카드를 잡기 전의 일 상한(`flows/next-flow`)이 프롬프트에 없어요.
+6. 실행 파일 이름이 `moai` 가 됐고, operation 문서는 저장소에서 추적하지 않아요.
+7. 읽은 공식 문서 네 개가 모두 바뀌었어요.
+
 ### 읽은 공식 문서
 
-`https://code.claude.com/docs/en/<이름>.md` 를 2026-11-26T09:11:03Z 에 받아 읽었어요.
+`https://code.claude.com/docs/en/<이름>.md` 를 2026-12-08T11:14:34Z 에 받았어요. scheduled-tasks 는 전부, 나머지는 아래 사실의 절을 읽었어요. 이 Mac 의 Claude Code 는 2.1.339 예요.
 
 | 문서 | sha256 |
 | --- | --- |
-| scheduled-tasks | `8bede12eb3c0d3253205d9cdf7324bbdc015169a3c42c1914e58c9a7d9831c2b` |
-| tools-reference | `fed5908233528b94f388ac06eef60268158aa6ec775b5943d7c1c26fc3bfb2f2` |
-| goal | `a967e8db746060a3efbe6496b088f7cc5185785b172c6167f01e9d74341bb5d5` |
-| cross-session-messaging | `d68cba02a8597a58825ae954e0c25265c0108e3926c13fb5b0c72028b70a37f0` |
+| scheduled-tasks | `d78450ac2ca6c93022f539288d6ded9bc90f412a91400d35fee951b0a88a3249` |
+| tools-reference | `0a36b93ce22843d0ba03f028f917eeb05194992eb6fcb10582aac6b86a5c0587` |
+| goal | `754b2254943b367a336805638cb3ae5381d087542528e0b58b09d7bf181d08ad` |
+| cross-session-messaging | `9933f7998850568aeee04380a2b4479060c5b6d2368e3f0b1683057e7f4224cb` |
 
 이 SPEC 이 기대는 사실이에요.
 
@@ -41,7 +51,8 @@ created: 2026-11-22
 - `CLAUDE_CODE_DISABLE_CRON=1` 은 `/loop` 와 `CronCreate` 를 쓸 수 없게 해요.
 - self-paced 간격은 Amazon Bedrock, Claude Platform on AWS, Google Cloud's Agent Platform, Microsoft Foundry, 또는 feature flag 가져오기가 꺼진 곳에서 2.1.248 이상이 필요해요.
 - Monitor 의 마감은 기본 5분, 최대 30분이에요(`-p` 단일 프롬프트 실행은 최대 10분). 마감에 알림이 한 번 오고, Bash 와 같은 권한 규칙을 써요. 위 제공자들이나 `DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 을 켠 곳에서는 2.1.310 이상, Windows 는 Git Bash 가 필요해요.
-- `/goal` 은 매 턴 뒤에 작은 모델이 조건을 보는 세션 한정 Stop hook 이에요. 조건은 4,000자까지이고 추가 토큰이 청구되며, 백그라운드 작업이 도는 동안은 평가가 미뤄져요. `disableAllHooks` 나 `allowManagedHooksOnly` 면 쓸 수 없어요.
+- `/goal` 은 매 턴 뒤에 작은 모델이 조건을 보는 세션 한정 Stop hook 이에요. 조건은 4,000자까지이고 추가 토큰이 청구되며, 백그라운드 작업이 도는 동안은 평가가 미뤄져요. `disableAllHooks` 나 `allowManagedHooksOnly` 면 쓸 수 없어요. 끝나지 않은 goal 은 `--resume`, `--continue` 로 돌아와요.
+- `AskUserQuestion` 의 질문은 답할 때까지 열려 있어요. 사용자가 `askUserQuestionTimeout` 을 `60s`, `5m`, `10m` 로 정한 경우에만 저절로 닫히고, 백그라운드 세션과 Remote Control 연결 중에는 기다려요.
 - 쉬는 세션에 교차 세션 메시지가 오면 새 턴이 시작돼요. 메시지는 보류됐다가 버려질 수 있고, 반복은 속도 제한과 중복 제거를 받아요.
 
 GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 실행해 보지 않았어요(확인하지 못함).
@@ -51,7 +62,7 @@ GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 �
 착지한 뒤 사용자가 읽는 내용이에요.
 
 - `/moai project` 가 Claude Code 프로젝트에서, 저장된 선택이 없으면 한 번 물어요: 레인을 non-stop 으로 돌릴지, 카드 하나씩 돌릴지. 아직 정한 적이 없고 사람이 창에 있으면 `/moai agent` 를 시작할 때도 카드를 잡기 전에 한 번 물어요. 답은 프로젝트 값으로 저장돼요. `moai lane-run set nonstop|single [--lane <name>]` 은 다시 묻지 않고 바꾸고, `moai lane-run show [--lane <name>]` 은 지금 적용되는 선택과 그 까닭을 알려 줘요.
-- non-stop 이면 `moai lane-run prompt --lane <name>` 이 Claude Code 의 `/loop` 에 넣을 글을 찍어요. 리더가 있으면 레인은 리더의 배정을 기다리고, 없으면 원장에서 다음 카드를 잡아요. 사람이 보지 않는 동안 토큰을 쓰고 도구를 돌리므로, auto mode 나 moai 명령의 allow 규칙이 필요해요. 루프는 30일 뒤에 끝나고(2.1.330 전에는 7일) resume 으로 되살아나지 않아요.
+- non-stop 이면 `moai lane-run prompt --lane <name>` 이 Claude Code 의 `/loop` 에 넣을 글을 찍어요. 리더가 있으면 레인은 리더의 배정을 기다리고, 없으면 원장에서 다음 카드를 잡아요. 컴퓨터가 검사로 바쁘면 새 카드를 잡지 않아요. 루프는 깰 때마다 레인 등록을 갱신해서 리더가 레인을 계속 찾을 수 있어요. 사람이 보지 않는 동안 토큰을 쓰고 도구를 돌리므로, auto mode 나 moai 명령의 allow 규칙이 필요해요. 루프는 30일 뒤에 끝나고(2.1.330 전에는 7일) resume 으로 되살아나지 않아요.
 - `CLAUDE_CODE_DISABLE_CRON=1` 이면 카드 하나씩으로 바뀌고 `show` 가 그렇게 말해요.
 - `moai lane-run goal --card <name>` 은 카드 하나의 `/goal` 조건을 찍어요. `/goal` 은 사용자가 직접 입력해요.
 
@@ -64,6 +75,7 @@ GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 �
 - Q5: agent 모드에서 선택이 없으면 자동으로 non-stop 인가요? -> A: 아니에요. 자동 non-stop 기본값은 두지 않고, 답이 없으면 `single` 이에요(2026-11-22 리더 결정, 노트 6069).
 - Q6: 선택은 어디서 묻나요? -> A: `/moai project` 와 레인 시작이에요. `/moai project` 에서 정하고, 아직 정한 적이 없고 사람이 창에 있으면 `/moai agent` 를 시작할 때도 한 번 물어요(2026-11-26 사용자 직접 선택, 리더 기록 노트 10281).
 - Q7: 나머지 선택은요? -> A: 개정 5 의 기본값이에요: 카드 기준 1 은 다시 적고, 사라진 메시지는 리더의 다음 회차가 되살리고, 감시는 `moai card wait`, 리더를 본 레인은 3600초마다 깨고, 리더를 본 세션은 `free` 를 만료로 읽어요(2026-11-26 리더 결정, 노트 10281).
+- Q8: 지금 무엇을 하나요? -> A: SPEC 을 지금 규칙에 맞게 고치고 승인 digest 를 알려요. 승인 전에는 코드를 쓰지 않아요(2026-12-08 리더 배정).
 
 ## Non-goals
 
@@ -93,16 +105,18 @@ GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 �
 - REQ-13: When `/moai project` builds a plan input for a profile that holds `lane_run`, the skill shall carry the saved `lane_run` value in that input unchanged · failure: none — a profile without the key gets none from the input.
 - REQ-14: IF a wake of the generated prompt reads the leader entry as `free` after the session has seen a registered leader or received a dispatch, or reads any answer other than `held` or `free`, THEN the prompt shall make the lane take no new card and continue only the cards it holds · failure: none — one ledger note on the card worked last names the answer.
 - REQ-15: When a session enters the agent mode with a person at the window on the Claude Code host and `moai lane-run show` reads its pick as `unset`, the skill shall ask the selection of REQ-1 once, before it takes any card, and save the answer as the project's pick with `moai lane-run set` · failure: none — with no person at the window or no answer nothing is written and the lane runs as `single`.
+- REQ-16: When the generated prompt wakes, the prompt shall make the lane renew its lane registration with `moai session-register` under the lane's name, agent mode and the instance its registration answered, before it reads the leader entry · failure: none — a lane that does not hold its instance follows the restart rule of the agent workflow, and a refused renewal is written as one ledger note and never retried with another name.
+- REQ-17: WHILE `moai heavy-slot-status` shows a waiting run or holds as many slots as its `allowed_now`, or the ledger shows a bottleneck card open, the generated prompt shall make a lane with no leader take no new card and wake again later · failure: none — a status that cannot be read counts as busy.
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-11, REQ-13, REQ-15): the project workflow carries the selection with the recommended option first, the rule that no answer writes nothing and the carried `lane_run` input, the work workflow carries the selection asked at agent-mode start before any card only with a person at the window and an `unset` pick, saved as the project's pick, and the agent-mode prompt rule, and the source manifest lists the changed files · verify: `cargo test --locked --offline --test lane_run_cli skill_text_` and `cargo test --locked --offline --test source_manifest_facts`
+- AC-1 (REQ-1, REQ-11, REQ-13, REQ-15): the project workflow carries the selection with the recommended option first, the rule that no answer writes nothing and the carried `lane_run` input, the agent workflow (`skills/moai/workflows/agent.md`) carries the selection asked at agent-mode start before any card only with a person at the window and an `unset` pick, saved as the project's pick, the one exception it makes to the rule that a lane opens no selection, and the agent-mode loop rule, and the source manifest lists the changed files · verify: `cargo test --locked --offline --test lane_run_cli skill_text_` and `cargo test --locked --offline --test source_manifest_facts`
 - AC-2 (REQ-2, REQ-3, REQ-13): in a temporary project, `lane-run set nonstop` and `lane-run set single --lane <name>` write the project value and the lane value and no other key changes, the effective pick is the lane's before the project's, `unset` is reported when neither exists, a wrong value or a project without a profile refuses with nothing written, and after a `set` a project plan whose input carries the saved value leaves `lane_run` as it was through apply · verify: `cargo test --locked --offline --test lane_run_cli pick_`
-- AC-3 (REQ-4, REQ-6, REQ-12, REQ-14): in a temporary project and a temporary HOME, with `nonstop` the prompt names the lane, `moai session-register --show --name leader`, the lapsed-entry rule, the wait for a dispatch, `moai card next`, the blocked-note rule, the never-end-a-turn rule and both idle rules with `stop: true` and 3600 seconds, and holds no card number, no key-shaped text and no absolute path; with `single` no prompt is printed · verify: `cargo test --locked --offline --test lane_run_cli prompt_`
+- AC-3 (REQ-4, REQ-6, REQ-12, REQ-14, REQ-16, REQ-17): in a temporary project and a temporary HOME, with `nonstop` the prompt names the lane, the registration renewal with `--mode agent` and `--instance` ahead of the leader check, `moai session-register --show --name leader`, the lapsed-entry rule, the wait for a dispatch, `moai heavy-slot-status` with the busy rule ahead of `moai card next`, `moai card next`, the blocked-note rule, the never-end-a-turn rule and both idle rules with `stop: true` and 3600 seconds, and holds no card number, no key-shaped text and no absolute path; with `single` no prompt is printed · verify: `cargo test --locked --offline --test lane_run_cli prompt_`
 - AC-4 (REQ-7, REQ-8): the prompt names `moai card wait` with `--not-author`, `--timeout 25m`, a Monitor timeout of 30 minutes and `--since`, and names no `lane-run watch`; the tests of the wait command pass · verify: `cargo test --locked --offline --test lane_run_cli prompt_` and `cargo test --locked --offline --test card card_wait_cli::`
 - AC-5 (REQ-9): with `CLAUDE_CODE_DISABLE_CRON=1` the show answer names that fact and the effective pick reads `single` although the saved pick is `nonstop`; with it unset the saved pick stands, a fact that cannot be read is reported unread, and the floors name 2.1.248, 2.1.310 and 2.1.330 with the condition of each · verify: `cargo test --locked --offline --test lane_run_cli facts_`
 - AC-6 (REQ-10): the goal text is at most 4,000 characters for the longest accepted card name, carries the end state, the check and the turn limit, and the command starts nothing · verify: `cargo test --locked --offline --test lane_run_cli goal_`
-- AC-7 (REQ-12): the help text and the operations document of the four commands carry no card number, name no `watch` action and give examples that hold the example rules · verify: `cargo test --locked --offline --bin moai-cli every_command_has_examples`, `cargo test --locked --offline --bin moai-cli help_table_names_every_command_once`, `cargo test --locked --offline --test help_layout` and `cargo test --locked --offline --test lane_run_cli help_`
+- AC-7 (REQ-12): the help text of the four commands carries no card number, names no `watch` action and gives examples that hold the example rules · verify: `cargo test --locked --offline --bin moai every_command_has_examples`, `cargo test --locked --offline --bin moai help_table_names_every_command_once`, `cargo test --locked --offline --test help_layout` and `cargo test --locked --offline --test lane_run_cli help_`
 
 ## Design
 
@@ -112,9 +126,10 @@ GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 �
 
 ```text
 Lane {lane}: keep working without stopping, as a self-paced loop with no interval.
-At every wake, first run `moai session-register --show --name leader`. held means a leader is registered. free means there is none, unless this session has already seen a registered leader or received a dispatch: then the entry has lapsed. On a lapsed entry, any other answer or a failure, take no new card, continue only the cards you hold, and write one note that names the answer on the card you worked last.
+At every wake, first renew your lane registration: `moai session-register . --name {lane} --mode agent --instance <the instance your registration answered>`; if you no longer have it, follow the restart rule of /moai agent. A refused renewal goes into one note; never take another name.
+Then run `moai session-register --show --name leader`. held means a leader is registered. free means there is none, unless this session has already seen a registered leader or received a dispatch: then the entry has lapsed. On a lapsed entry, any other answer or a failure, take no new card, continue only the cards you hold, and write one note that names the answer on the card you worked last.
 1. Keep the current card: if a card is in progress, continue it first.
-2. With a leader registered: after your READY note, hand the card back, send the one completion message and wait for the leader's dispatch; never take the next card on your own. With no leader: when the ledger shows the previous card done or released, run `moai card next`, take the card it names and read its body and notes whole.
+2. With a leader registered: after your READY note, hand the card back, send the one completion message and wait for the leader's dispatch; never take the next card on your own. With no leader: when the ledger shows the previous card done or released, first run `moai heavy-slot-status`; while it shows a waiting run or as many held slots as allowed_now, or a bottleneck card is open, or it cannot be read, take no new card. Otherwise run `moai card next`, take the card it names and read its body and notes whole.
 3. Watch your cards: those `moai card next` lists under mine, and each card of `moai card list --state review` whose `moai card show` roles.authors holds the source_session_id that `moai session-current` prints. Keep a Monitor, with its timeout at 30 minutes, that runs `moai card wait --card <card> --timeout 25m --not-author <your session id>`, one --card for each watched card. On a first start, start it and then read each watched card with `moai card show`. When it ends, start it again with --since set to the highest note_id it returned, or to the mark it answered on a timeout; if it ended with no answer, do a first start again.
 4. A verdict or a repair request comes first.
 5. A decision you need goes into a LANE-BLOCKED kind=decision note on its card; do not ask the user from the loop.
@@ -123,12 +138,12 @@ At every wake, first run `moai session-register --show --name leader`. held mean
 Read and write the ledger only through moai commands. The loop ends 30 days after it starts (7 days before Claude Code 2.1.330) and is not restored by a resume.
 ```
 
-2026-11-26 에 확인한 명령 출력이에요: `moai card list --state review` 의 목록은 `.result.cards`, 작성 세션은 `moai card show` 의 `.result.roles.authors`, 세션 id 는 `moai session-current` 의 `.result.source_session_id` 예요. `moai card wait` 는 시간 초과 답에 `mark` 를, 노트 답에 `items[].note_id` 를 줘요.
+2026-11-26 에 확인한 명령 출력이에요: `moai card list --state review` 의 목록은 `.result.cards`, 작성 세션은 `moai card show` 의 `.result.roles.authors`, 세션 id 는 `moai session-current` 의 `.result.source_session_id` 예요. `moai card wait` 는 시간 초과 답에 `mark` 를, 노트 답에 `items[].note_id` 를 줘요. 2026-12-08 에 다시 확인한 것: `moai card wait --help` 는 `--timeout` 1초~12시간, `--since`, `--not-author` 를 말하고, `moai heavy-slot-status` 는 `held`, `waiting`, `allowed_now` 를 줘요(`busy` 라는 답은 없어요).
 
 ### 선택을 묻는 자리
 
 - `/moai project`: `moai project-apply` 가 끝난 뒤의 별도 선택이에요. 확인 한 번으로 묶는 표의 행이 아니에요.
-- `/moai agent` 시작: `moai lane-run show --lane <name>` 의 `saved` 가 `unset` 일 때만, 카드를 잡기 전에 한 번 물어요. "사람이 창에 있다" 는 호스트가 선택 창을 주는 대화형 세션이고, 모드 말이 다른 세션의 메시지가 아니라 그 세션 자신의 입력으로 왔다는 뜻이에요. `moai cc -a` 의 첫 입력도 여기에 들어가요. `work.md` 의 "카드를 일하는 세션은 선택 창을 열지 않는다" 는 규칙은 그대로이고, 카드를 잡기 전의 이 한 번만 따로 적어요.
+- `/moai agent` 시작: `moai lane-run show --lane <name>` 의 `saved` 가 `unset` 일 때만, 카드를 잡기 전에 한 번 물어요. "사람이 창에 있다" 는 호스트가 선택 창을 주는 대화형 세션이고, 모드 말이 다른 세션의 메시지가 아니라 그 세션 자신의 입력으로 왔다는 뜻이에요. `moai cc -a` 의 첫 입력도 여기에 들어가요. `agent.md` 의 "카드를 일하는 세션은 선택 창을 열지 않는다" 는 규칙은 그대로이고, 카드를 잡기 전의 이 한 번만 따로 적어요.
 - `/moai agent` 시작에서 받은 답은 프로젝트 값으로 저장하고, 프로필 파일이 바뀌었고 커밋되지 않았다고 한 줄로 알려요.
 - 추천은 프로필의 흐름이 NeXT-Flow(여러 레인용)이면 non-stop, 아니면 카드 하나씩이에요. 미리 골라 두지 않아요.
 - 질문 한 줄에 무인 턴에는 auto mode 나 allow 규칙이 필요하고, 루프는 30일 뒤나 resume 뒤에 없어진다고 적어요.
@@ -138,18 +153,17 @@ Read and write the ledger only through moai commands. The loop ends 30 days afte
 ## Scope
 
 - write: `.moai/specs/SPEC-20261122-nonstop-lane/spec.md`
-- write (조각 S1): `src/ops/lane_run.rs`, `tests/lane_run_cli.rs`, `docs/design-review/appendix/operations/lane_run.md`
-- write (조각 S2): `skills/moai/workflows/work.md`, `skills/moai/workflows/project.md`, `tests/lane_run_cli.rs`
+- write (조각 S2, 남은 조각): `src/ops/lane_run.rs`, `skills/moai/workflows/agent.md`, `skills/moai/workflows/project.md`, `tests/lane_run_cli.rs`
 - shared files, by line lease only (S2): `skills/moai/references/source-manifest.json`, `tools/repo_scans.json`
 - read-only: `src/profile.rs`, `src/main.rs`, `src/help.rs`, `skills/moai/references/flows/**`, `skills/moai/references/internal/loop.md`, `tests/card/card_wait_cli.rs`
-- forbidden: 실제 `claude` 나 `orca` 프로세스, 모델 호출, 테스트의 네트워크, 실제 HOME
+- forbidden: 실제 `claude` 프로세스나 터미널 앱, 모델 호출, 테스트의 네트워크, 실제 HOME
 
 ## Plan
 
 1. 이 개정을 승인받아요.
-2. 조각 S1(카드 기준 3, 예전 기준 1 을 다시 적은 것): 빨간 테스트 `prompt_`, `facts_`, `help_` 를 먼저 쓰고, 프롬프트, 버전 하한, `prompt` 답의 안내 문장, operation 문서를 바꿔요. clap 요약 줄은 그대로 둬요.
-3. 조각 S2(카드 기준 2): 빨간 테스트 `skill_text_` 와 plan 뒤에도 값이 남는 `pick_` 을 먼저 쓰고, `work.md` 와 `project.md` 를 바꾼 다음 source manifest 를 갱신해요. `tools/repo_scans.json` 의 `reads-skills` 행에 `lane_run_cli` 를 넣어요. 두 workflow 파일을 다른 카드가 예약하고 있으면 기다려요.
-4. 조각마다: 가드 테스트의 뮤턴트, `moai check affected --card` 한 번, READY. 기준이 열려 있는 동안의 착지는 `--keep-open` 이에요.
+2. 조각 S1(카드 기준 3)은 착지했어요(`## Result`).
+3. 조각 S2(카드 기준 2, 그리고 REQ-16·17): 빨간 테스트 `skill_text_`, plan 뒤에도 값이 남는 `pick_`, 새 두 단계를 보는 `prompt_` 를 먼저 쓰고, 프롬프트와 `agent.md`, `project.md` 를 바꾼 다음 source manifest 를 갱신해요. `tools/repo_scans.json` 의 `reads-skills` 행에 `lane_run_cli` 를 넣어요. 착지하지 않은 `e2c5de88f4`, `0c17350419` 의 테스트와 문장을 참고하되 지금 팁의 파일에 새로 써요. 두 workflow 파일을 다른 카드가 예약하고 있으면 기다려요.
+4. 가드 테스트의 뮤턴트, `moai check affected --card` 한 번, READY.
 
 tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 
@@ -159,7 +173,7 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 - `/clear` 뒤에는 세션 id 가 바뀔 수 있어, 예전 세션이 낸 review 카드는 감시 대상에서 빠져요. 그 카드의 수리 요청은 리더의 메시지에 기대요.
 - 교차 세션 메시지는 보류되거나 버려질 수 있어요. 감시는 레인이 잡았거나 낸 카드만 보므로, 새 배정이 사라지면 리더의 다음 회차가 되살려야 해요(D-23).
 - 쉬는 레인이 한 시간에 한 번 깨는 데에도 토큰이 들어요(D-24).
-- `/moai agent` 시작의 질문은 답할 때까지 그 세션을 붙잡을 수 있고, 그동안 배정 메시지가 처리되지 않을 수 있어요. 창을 띄우고 자리를 뜬 경우를 moai 는 알 수 없어요. 답 없는 선택 창이 호스트에서 어떻게 되는지는 확인하지 못했어요.
+- `/moai agent` 시작의 질문은 답할 때까지 그 세션을 붙잡아요(tools-reference: 사용자가 제한 시간을 정하지 않으면 열려 있어요). 그동안 온 배정 메시지가 어떻게 되는지는 확인하지 못했어요. 선택이 저장되면 다시 묻지 않으므로 프로젝트마다 한 번이에요.
 - 레인 시작에서 저장하면 추적되는 프로필 파일에 커밋되지 않은 변경이 남아요.
 - 사람이 보지 않는 루프는 토큰을 쓰고 도구를 돌려요. 질문이 그렇게 알리고, moai 가 선택을 대신하지 않고, 답이 없으면 `single` 이에요.
 - 루프, Monitor, `/goal` 은 몇 주 사이에도 바뀐 호스트 기능이에요. 테스트는 moai 의 글과 명령만 고정해요.
@@ -180,13 +194,22 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 | D-9 | 레인 이름은 호출자가 넘긴 `session-register` 이름이에요. | moai 는 이름을 만들지 않아요. | 이름 추론. |
 | D-13 | `set` 은 프로필의 파일 모드를 지켜요. | 2번 조각 감사. | 0600 으로 씀. |
 | D-18 | 감시는 `moai card wait` 를 써요. 보류된 `lane-run watch` 는 버려요. 개정 4 의 D-14~D-17 은 착지하지 않았고 이 개정은 채택하지 않아요. D-5, D-11 은 대체됐어요. | `card wait` 가 설치본에 있어요(help 읽음). 보류본(`5499d32b704e` 코드 읽기)은 시작할 때 이미 있는 노트 뒤에서 출발해 두 실행 사이의 노트를 건너뛰고, 읽기 오류 뒤에는 cursor 를 버리고 새 끝에서 다시 시작하며, 프롬프트가 Monitor 마감(기본 5분)을 지정하지 않아요. | 보류 브랜치를 다시 올려 고침. |
-| D-19 | 리더가 등록돼 있으면 레인은 배정을 기다려요. | `flows/next-flow`, `workflows/work.md` 8단계. | READY 뒤 바로 `card next`. |
+| D-19 | 리더가 등록돼 있으면 레인은 배정을 기다려요. | `flows/next-flow`, `workflows/agent.md` 8단계. | READY 뒤 바로 `card next`. |
 | D-20 | `/goal` 설정 파일 읽기(D-10)와 모양 규칙을 프로필 읽기로 옮기는 일(D-12)은 하지 않아요. | 그 설정이면 호스트에서 `/goal` 을 쓸 수 없어요(goal 문서). D-12 의 규칙은 `lane-run` 안에서 동작해요. | 남은 일로 계속 둠. |
 | D-21 | 선택은 `/moai project` 에서 정하고, 아직 정한 적이 없고 사람이 창에 있으면 `/moai agent` 시작에서도 카드를 잡기 전에 한 번 물어요. | 사용자 직접 선택(노트 10281). 2026-11-22 요청의 두 자리를 지켜요. | `/moai project` 에서만 물음. 리더 창이 레인마다 물음. |
 | D-22 | `/moai agent` 시작에서 받은 답은 프로젝트 값으로 저장해요. 레인별 값은 `set --lane` 이에요. | 이 레인의 결정이고 되돌릴 수 있어요. 레인 이름은 시작마다 달라질 수 있어, 레인 값으로 저장하면 이름마다 다시 묻게 돼요. | 답을 그 레인의 값으로 저장. |
 | D-23 | 사라진 완료·배정 메시지는 리더의 다음 회차가 원장을 읽어 되살려요. 흐름 글은 바꾸지 않아요. | 리더 결정(노트 10281). | 배정을 카드 노트로도 남김. |
 | D-24 | 리더를 본 레인이 할 일이 없으면 3600초마다 한 번 깨요. | 리더 결정(노트 10281). | 몇 번 쉰 뒤 멈춤. 바로 멈추고 메시지에 기댐. |
 | D-25 | 무인 루프의 `free` 는, 리더를 한 번도 보지 않은 세션에서만 "리더 없음" 이에요. 본 세션은 만료로 읽고 새 카드를 잡지 않아요. | 리더 결정(노트 10281), Risks 의 본 일. | 언제나 `card next`. 언제나 새 카드를 잡지 않음. |
+| D-26 | 루프는 깰 때마다 레인 등록을 갱신해요(REQ-16). | 리더 결정(노트 10401). 등록 lease 는 4시간이고(`agent.md`), 끝나면 `--lane-check` 가 레인이라고 답하지 않아요. | 갱신 없이 둠. |
+| D-27 | 리더가 없는 레인의 "바쁨" 은 `heavy-slot-status` 의 `waiting` 이 있거나 `held` 수가 `allowed_now` 이상이거나 병목 카드가 열린 때예요. 읽지 못하면 바쁨이에요(REQ-17). | `flows/next-flow` 의 일 상한은 `busy` 라고 적지만 지금 명령에는 그 답이 없어요(2026-12-08 실행). | `load_1m` 이 `load_limit` 을 넘을 때만 바쁨. |
+| D-28 | 남은 일은 지금 팁의 `agent.md` 에 새로 써요. 착지하지 않은 브랜치는 합치지 않아요. | `0c17350419` 는 지금 없는 `work.md` 를 고쳐요. | 브랜치를 머지해 충돌을 풂. |
+| D-29 | AC-7 에서 operation 문서를 빼요. | 그 문서는 추적하지 않고(`git ls-files` 결과 없음), 그것을 읽던 테스트는 `8239fc5a43` 에서 지워졌어요. | 문서를 다시 추적. |
+
+### 열린 결정 (승인할 때 고를 수 있고, 말이 없으면 기본값이에요)
+
+- 열린 1: 리더 아래에서 할 일이 없는 레인. **기본: 3600초마다 한 번 깨요**(D-24). 등록이 4시간 lease 안에서 갱신돼 리더가 계속 찾을 수 있고, 한 시간에 한 번의 토큰이 들어요. 다른 길: 루프를 끝내고 리더의 메시지에만 기대요. 토큰은 들지 않지만 4시간 뒤 등록이 끝나 리더가 그 레인에 보내지 못해요(이 경우 REQ-6 을 고쳐요).
+- 열린 2: 리더 없는 레인의 바쁨 판정. **기본: D-27**. 다른 길: 부하가 상한을 넘을 때만 막아 카드를 더 자주 잡아요.
 
 ## Result
 
@@ -198,7 +221,9 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 - `f69362e14c` 의 새 테스트 `help_of_goal_shows_an_example_that_runs` 와 `help_operations_document_examples_name_all_four_commands_and_run` 은 바꾼 것과 함께 커밋해서 빨간 실행이 없어요.
 - 아래의 met 은 2026-11-26 에 head `f69362e14c` 에서 verify 명령 여덟 개를 다시 실행한 결과이고, 모두 exit 0 이에요(로그 `target/lamech/s1-ac2.log`).
 
-AC 별 상태예요.
+개정 7 에서 본 상태(2026-12-08, 팁 `e784833e0d`): 조각 S2 는 팁에 없어요. head `0c17350419` 는 통합 브랜치의 조상이 아니에요(`git merge-base --is-ancestor` exit 1). 카드 기준 2 는 장부에 그 head 를 근거로 `met` 이라 적혀 있지만, 착지하지 않았으므로 조각 S2 가 착지할 때까지 충족으로 읽지 않아요. 개정 7 은 프롬프트에 두 단계를 더하므로 AC-3, AC-4 는 그 변경 뒤에 다시 실행해요. 이번 개정에서는 테스트를 돌리지 않았어요.
+
+AC 별 상태예요(AC-3~AC-7 은 개정 6 의 프롬프트로 2026-11-26 에 실행한 것이에요).
 
 - AC-1: not_run — 조각 S2 의 일이에요.
 - AC-2: not_run — 조각 S2 의 일이에요. `set` 뒤에 project plan·apply 를 거쳐도 값이 남는지 보는 테스트는 아직 쓰지 않았고, 이미 있는 `pick_` 테스트는 여기서 AC 확인으로 실행하지 않았어요.
