@@ -3809,6 +3809,97 @@ fn step_asks_replace_or_leave_beside_a_generation_that_cannot_rebuild() {
     );
 }
 
+impl Fx {
+    /// The project files that differ from `before` (a [`Fx::snapshot`]): written, changed or
+    /// gone, a UTC stamp in a path read as the plan's `<UTC>`; git's own state and the apply's
+    /// receipts (their names carry a request id) are left out.
+    fn changed_files(
+        &self,
+        before: &BTreeMap<PathBuf, (String, Vec<u8>)>,
+    ) -> std::collections::BTreeSet<String> {
+        let after = self.snapshot();
+        let is_file =
+            |entry: &(String, Vec<u8>)| entry.0.starts_with("file") || entry.0.starts_with("link");
+        let relative = |path: &Path| -> Option<String> {
+            let rel = path.strip_prefix(&self.root).ok()?.to_str()?.to_string();
+            (!rel.starts_with(".git/") && !rel.contains("/receipts/")).then_some(rel)
+        };
+        let stamp = |rel: String| -> String {
+            rel.split('/')
+                .map(|part| {
+                    let b = part.as_bytes();
+                    let is_stamp = b.len() == 16
+                        && b[8] == b'T'
+                        && b[15] == b'Z'
+                        && part[..8].bytes().all(|c| c.is_ascii_digit())
+                        && part[9..15].bytes().all(|c| c.is_ascii_digit());
+                    if is_stamp {
+                        "<UTC>"
+                    } else {
+                        part
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        let mut did = std::collections::BTreeSet::new();
+        for (path, entry) in &after {
+            if is_file(entry) && before.get(path) != Some(entry) {
+                did.extend(relative(path).map(stamp));
+            }
+        }
+        for (path, entry) in before {
+            if is_file(entry) && !after.contains_key(path) {
+                did.extend(relative(path).map(stamp));
+            }
+        }
+        did
+    }
+}
+
+/// C-863: the decline of the step, in its `decline` object and in its `leave` choice, names the one
+/// record the printed decline command writes (a `create`); a recorded decline names nothing and the
+/// ask-again names the record (an `update`).
+#[test]
+fn the_decline_files_equal_the_record_the_printed_decline_writes() {
+    let fx = apply_project();
+    let plan = fx.update();
+    let step = update_step(&plan, STEP);
+    let decline = &step["decline"];
+    let leave = choice(step, "leave");
+    assert_eq!(leave["files"], decline["files"], "{step}");
+    let rows = list(decline, "files");
+    assert_eq!(rows.len(), 1, "{decline}");
+    assert_eq!(rows[0]["action"], json!("create"), "{decline}");
+    let record = rows[0]["path"].as_str().unwrap().to_string();
+    assert!(
+        record.ends_with("manifests/update-declined.json"),
+        "{record}"
+    );
+    let before = fx.snapshot();
+    fx.printed(&leave["apply"]["argv"]);
+    assert_eq!(
+        fx.changed_files(&before),
+        std::collections::BTreeSet::from([record.clone()])
+    );
+
+    let plan = fx.update();
+    let step = update_step(&plan, STEP);
+    assert_eq!(step["state"], json!("skip"), "{step}");
+    assert_eq!(step["decline"]["files"], json!([]), "{step}");
+    assert_eq!(
+        step["decline"]["ask_again_files"],
+        json!([{"path": record, "action": "update"}]),
+        "{step}"
+    );
+    let before = fx.snapshot();
+    fx.printed(&step["decline"]["ask_again_argv"]);
+    assert_eq!(
+        fx.changed_files(&before),
+        std::collections::BTreeSet::from([record])
+    );
+}
+
 /// C-863: the step's `files` rows name what the apply `claude-md-plan` prints changes: every
 /// source moves into the dated backup area (a folder row, `<UTC>` standing for the apply's own
 /// stamp, covers the copies and the receipt inside it) and a new `CLAUDE.md` is written.
@@ -3829,43 +3920,7 @@ fn step_files_equal_the_files_the_printed_apply_changes() {
 
     let before = fx.snapshot();
     fx.apply(&fx.command(&[]));
-    let after = fx.snapshot();
-    let is_file =
-        |entry: &(String, Vec<u8>)| entry.0.starts_with("file") || entry.0.starts_with("link");
-    let relative = |path: &Path| -> Option<String> {
-        let rel = path.strip_prefix(&fx.root).ok()?.to_str()?.to_string();
-        // Git's own state and the apply's receipts are not project files the preview names.
-        (!rel.starts_with(".git/") && !rel.contains("/receipts/")).then_some(rel)
-    };
-    let stamp = |rel: String| -> String {
-        rel.split('/')
-            .map(|part| {
-                let b = part.as_bytes();
-                let is_stamp = b.len() == 16
-                    && b[8] == b'T'
-                    && b[15] == b'Z'
-                    && part[..8].bytes().all(|c| c.is_ascii_digit())
-                    && part[9..15].bytes().all(|c| c.is_ascii_digit());
-                if is_stamp {
-                    "<UTC>"
-                } else {
-                    part
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("/")
-    };
-    let mut did = std::collections::BTreeSet::new();
-    for (path, entry) in &after {
-        if is_file(entry) && before.get(path) != Some(entry) {
-            did.extend(relative(path).map(stamp));
-        }
-    }
-    for (path, entry) in &before {
-        if is_file(entry) && !after.contains_key(path) {
-            did.extend(relative(path).map(stamp));
-        }
-    }
+    let did = fx.changed_files(&before);
     let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
     let uncovered: Vec<&String> = did
         .iter()
@@ -3879,6 +3934,39 @@ fn step_files_equal_the_files_the_printed_apply_changes() {
         uncovered.is_empty() && idle.is_empty(),
         "changed files the preview does not name {uncovered:?}; rows that change nothing \
          {idle:?}; rows {said:?}; changed {did:?}"
+    );
+}
+
+/// C-863 gap 2: the step's rows also cover the apply of a command that keeps every part the plan
+/// can pick as personal (`--keep <id>=personal`): nothing it changes is missing from the rows.
+#[test]
+fn step_files_cover_the_apply_that_keeps_every_part_as_personal() {
+    let fx = apply_project();
+    let plan = fx.update();
+    let step = update_step(&plan, STEP);
+    let said: std::collections::BTreeSet<String> = list(&step["preview"], "files")
+        .iter()
+        .map(|row| row["path"].as_str().unwrap().to_string())
+        .collect();
+    let picks: Vec<String> = ids(&fx.plan_with(&[]))
+        .iter()
+        .map(|id| format!("{id}=personal"))
+        .collect();
+    assert!(!picks.is_empty(), "the fixture has nothing to pick");
+    let keep: Vec<&str> = picks.iter().map(String::as_str).collect();
+
+    let before = fx.snapshot();
+    fx.apply(&fx.command(&keep));
+    let did = fx.changed_files(&before);
+    let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
+    let uncovered: Vec<&String> = did
+        .iter()
+        .filter(|f| !said.iter().any(|r| covers(r, f)))
+        .collect();
+    assert!(
+        uncovered.is_empty(),
+        "with {picks:?} the apply changes files the step does not name: {uncovered:?}; rows \
+         {said:?}; changed {did:?}"
     );
 }
 

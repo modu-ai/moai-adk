@@ -214,15 +214,44 @@ fn effect(step: &str) -> &'static str {
     }
 }
 
-/// The `decline` object of a step's preview: the source sha256, the effect and the commands.
+/// The `files` rows of the decline command: the one record under the state folder, a `create`
+/// while there is none and an `update` once it exists. A step already recorded for its source
+/// changes nothing (`recorded`), and a record that cannot be read as a plain file is refused
+/// by the command, so both name no file.
+pub fn decline_files(root: &Path, recorded: bool) -> Vec<Value> {
+    if recorded {
+        return Vec::new();
+    }
+    let action = match read_bytes(root) {
+        Ok(None) => "create",
+        Ok(Some(_)) => "update",
+        Err(_) => return Vec::new(),
+    };
+    vec![json!({"path": record_rel(root), "action": action})]
+}
+
+/// The `files` rows of the ask-again command: the record is rewritten without the step's entry.
+/// Without a readable record there is nothing to write.
+pub fn ask_again_files(root: &Path) -> Vec<Value> {
+    match read_bytes(root) {
+        Ok(Some(_)) => vec![json!({"path": record_rel(root), "action": "update"})],
+        _ => Vec::new(),
+    }
+}
+
+/// The `decline` object of a step's preview: the source sha256, the effect, the commands and the
+/// files they write (the record, [`decline_files`] and [`ask_again_files`]).
 pub fn decline_object(shown: &str, step: &str, sha: &str, declined: bool) -> Value {
+    let root = Path::new(shown);
     let mut out = json!({
         "source_sha256": sha,
         "effect": effect(step),
         "argv": decline_argv(shown, step, sha),
+        "files": decline_files(root, declined),
     });
     if declined {
         out["ask_again_argv"] = json!(ask_again_argv(shown, step));
+        out["ask_again_files"] = json!(ask_again_files(root));
     }
     out
 }
@@ -404,6 +433,47 @@ mod tests {
             );
             assert_eq!(same.state, state);
             assert_eq!(same.preview, json!({}));
+        }
+    }
+
+    /// C-863: the rows of a decline name the record, a `create` while there is none and an `update`
+    /// once there is one; a recorded answer changes nothing, and a record behind a link is refused
+    /// by the commands, so no row names it.
+    #[test]
+    fn the_decline_rows_name_the_record_and_nothing_when_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let rel = record_rel(&root);
+        assert_eq!(
+            decline_files(&root, false),
+            vec![json!({"path": rel, "action": "create"})]
+        );
+        assert!(decline_files(&root, true).is_empty());
+        assert!(
+            ask_again_files(&root).is_empty(),
+            "no record, nothing to rewrite"
+        );
+
+        write(&root, None, &record("sha256:a")).unwrap();
+        assert_eq!(
+            decline_files(&root, false),
+            vec![json!({"path": rel, "action": "update"})]
+        );
+        assert_eq!(
+            ask_again_files(&root),
+            vec![json!({"path": rel, "action": "update"})]
+        );
+        let object = decline_object(root.to_str().unwrap(), AGENTS_LOCAL_MERGE, "sha256:a", true);
+        assert_eq!(object["files"], json!([]), "{object}");
+        assert_eq!(object["ask_again_files"][0]["path"], json!(rel), "{object}");
+
+        #[cfg(unix)]
+        {
+            let record_path = root.join(&rel);
+            std::fs::remove_file(&record_path).unwrap();
+            std::os::unix::fs::symlink(root.join("elsewhere.json"), &record_path).unwrap();
+            assert!(decline_files(&root, false).is_empty());
+            assert!(ask_again_files(&root).is_empty());
         }
     }
 

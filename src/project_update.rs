@@ -371,6 +371,71 @@ fn go_settings_step(
     })
 }
 
+/// The most `files` rows a step preview lists one by one (C-863).
+const FILE_ROWS_CAP: usize = 60;
+
+/// `rows` as they are while there are at most [`FILE_ROWS_CAP`] of them. Above that, rows of one
+/// action under one folder become one row for that folder, cut as deep as keeps the list within
+/// the cap: such a row has `partial: true` and `files`, the number of rows it stands for, and the
+/// returned sentence says so. A row path with no folder above it stays on its own, so a list of
+/// more than the cap of those is not cut further.
+fn bounded_rows(rows: Vec<Value>) -> (Vec<Value>, Option<String>) {
+    if rows.len() <= FILE_ROWS_CAP {
+        return (rows, None);
+    }
+    let path = |row: &Value| row["path"].as_str().unwrap_or_default().to_string();
+    let deepest = rows
+        .iter()
+        .map(|r| path(r).split('/').count())
+        .max()
+        .unwrap_or(1);
+    // No folder to cut at: the rows stay as they are.
+    if deepest <= 1 {
+        return (rows, None);
+    }
+    let mut folded: Vec<(String, Value, Vec<&Value>)> = Vec::new();
+    for depth in (1..deepest).rev() {
+        folded.clear();
+        let mut at = std::collections::HashMap::<(String, String), usize>::new();
+        for row in &rows {
+            let full = path(row);
+            let parts: Vec<&str> = full.split('/').collect();
+            let folder = if parts.len() > depth {
+                parts[..depth].join("/")
+            } else {
+                full.clone()
+            };
+            let action = row["action"].clone();
+            let i = *at
+                .entry((action.to_string(), folder.clone()))
+                .or_insert_with(|| {
+                    folded.push((folder, action, Vec::new()));
+                    folded.len() - 1
+                });
+            folded[i].2.push(row);
+        }
+        if folded.len() <= FILE_ROWS_CAP {
+            break;
+        }
+    }
+    let total = rows.len();
+    let out: Vec<Value> = folded
+        .into_iter()
+        .map(|(folder, action, members)| match members[..] {
+            [only] => only.clone(),
+            _ => json!({
+                "path": folder, "action": action, "partial": true, "files": members.len(),
+            }),
+        })
+        .collect();
+    let said = format!(
+        "{total} file rows are shown as {} rows; a row with `partial` names a folder and stands \
+         for the `files` rows of this step under it, not for everything in that folder",
+        out.len()
+    );
+    (out, Some(said))
+}
+
 /// C-126: the `reports` step, the backup phase's last. The report files an earlier generation
 /// left under `.moai-cli/reports` and `.moai/reports` that git does not track move to the
 /// user-level reports folder; `reports-move-apply` takes the plan back on stdin and makes it
@@ -419,7 +484,11 @@ fn reports_step(root: &Path, shown: &str) -> Result<Step> {
             files.push(json!({"path": format!("{shown_place}/{}", m.to), "action": "create"}));
         }
     }
+    let (files, folded) = bounded_rows(files);
     preview["files"] = Value::Array(files);
+    if let Some(said) = folded {
+        preview["files_folded"] = json!(said);
+    }
     Ok(Step {
         name: "reports",
         state,
@@ -534,10 +603,15 @@ fn go_state_preview_step(
     for i in &plan.items {
         *classes.entry(i.class.as_str()).or_insert(0) += 1;
     }
+    let (files, folded) = bounded_rows(if pending {
+        go_state_files(root, plan)
+    } else {
+        Vec::new()
+    });
     let mut preview = json!({
         // C-863: what the printed `go-state-apply` moves, copies or creates; none while nothing
         // moves.
-        "files": if pending { go_state_files(root, plan) } else { Vec::new() },
+        "files": files,
         "classes": classes,
         "kinds": plan.kinds,
         "counterparts": plan.counterparts,
@@ -553,6 +627,9 @@ fn go_state_preview_step(
         "unrecorded": plan.unrecorded,
         "warnings": plan.warnings,
     });
+    if let Some(said) = folded {
+        preview["files_folded"] = json!(said);
+    }
     // #2936 S-CYCLE: which settings move and what that frees; absent when the rule does not fire.
     if let Some(sm) = &plan.settings_move {
         preview["settings_move"] = encode(sm)?;
@@ -2354,9 +2431,11 @@ fn claude_settings_merge_step(root: &Path, shown: &str, install_pending: bool) -
             let plan = claude::settings_plan_in(root, &desired, SettingsScope::Project).ok()?;
             keep_mine_choice(root, shown, &conflicts, &plan, mine)
         });
+        let declining = declined::decline_object(shown, NAME, &found.sha256, false);
         let skip = json!({
             "id": "skip",
-            "effect": declined::decline_object(shown, NAME, &found.sha256, false)["effect"],
+            "effect": declining["effect"],
+            "files": declining["files"],
             "apply": {"argv": declined::decline_argv(shown, NAME, &found.sha256), "stdin": Value::Null},
         });
         pv["choices"] = json!(keep.into_iter().chain([skip]).collect::<Vec<_>>());
@@ -2423,7 +2502,16 @@ fn go_state_files(root: &Path, plan: &go_state::GoStatePlan) -> Vec<Value> {
     let row = |path: &str, action: &str| json!({"path": path, "action": action});
     let mut rows = Vec::new();
     for item in plan.items.iter().filter(|i| i.action == "move") {
-        rows.push(row(&item.path, "move"));
+        // A folder with an entry that stays is not moved as a whole: the entries that move
+        // have rows of their own below.
+        let under = format!("{}/", item.path);
+        let keeps_an_entry = plan
+            .state_moves
+            .iter()
+            .any(|m| m.action == "leave" && m.from.starts_with(&under));
+        if !keeps_an_entry {
+            rows.push(row(&item.path, "move"));
+        }
     }
     if let Some(backup) = &plan.go_backup {
         rows.push(row(backup, "create"));
@@ -2688,7 +2776,11 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
         let area = format!("{}/backups/<UTC>", state_root::MOAI_DIR);
         files.push(json!({"path": area, "action": "create"}));
     }
+    let (files, folded) = bounded_rows(files);
     preview["files"] = Value::Array(files);
+    if let Some(said) = folded {
+        preview["files_folded"] = json!(said);
+    }
     Ok(Step {
         name: "go-residue",
         state,
@@ -2755,10 +2847,12 @@ fn claude_md_step(root: &Path, shown: &str, backup: &[Step], pick_only: bool) ->
         )
     };
     if let Some(sha) = &source {
+        let declining = declined::decline_object(shown, NAME, sha, false);
         choices.push(json!({
             "id": "leave",
             "recommended": false,
-            "effect": declined::decline_object(shown, NAME, sha, false)["effect"],
+            "effect": declining["effect"],
+            "files": declining["files"],
             "apply": {"argv": declined::decline_argv(shown, NAME, sha), "stdin": Value::Null},
         }));
     }
@@ -2907,6 +3001,46 @@ pub fn plan(project: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C-863 gap 4: 60 rows are listed as they are, 61 are folded; every input row is under
+    /// exactly one output row of its action, and rows with no folder above them are not cut.
+    #[test]
+    fn file_rows_are_listed_up_to_sixty_and_folded_above() {
+        let make = |n: usize| -> Vec<Value> {
+            (0..n)
+                .map(|i| {
+                    let action = if i % 5 == 0 { "create" } else { "move" };
+                    json!({"path": format!("a/b{}/c{i}.md", i % 4), "action": action})
+                })
+                .collect()
+        };
+        let (rows, said) = bounded_rows(make(60));
+        assert_eq!((rows.len(), said), (60, None));
+        assert_eq!(rows, make(60));
+
+        let (rows, said) = bounded_rows(make(61));
+        assert!(rows.len() <= 60, "{rows:?}");
+        assert!(said.is_some_and(|s| s.starts_with("61 file rows")));
+        for input in make(61) {
+            let path = input["path"].as_str().unwrap();
+            let over = rows
+                .iter()
+                .filter(|r| {
+                    let row = r["path"].as_str().unwrap();
+                    r["action"] == input["action"]
+                        && (path == row || path.starts_with(&format!("{row}/")))
+                })
+                .count();
+            assert_eq!(over, 1, "{input} in {rows:?}");
+        }
+        let stood_for: u64 = rows.iter().map(|r| r["files"].as_u64().unwrap_or(1)).sum();
+        assert_eq!(stood_for, 61, "{rows:?}");
+
+        let flat: Vec<Value> = (0..61)
+            .map(|i| json!({"path": format!("f{i}"), "action": "move"}))
+            .collect();
+        assert_eq!(bounded_rows(flat.clone()).0, flat);
+    }
 
     /// AUDIT #3117 E2: a workflow reference recorded in the earlier state folder follows the state
     /// to `.moai/` once it has moved, and only then; any other reference is as recorded.

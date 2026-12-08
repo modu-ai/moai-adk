@@ -599,8 +599,11 @@ fn entry(item: &Item, shown: &str, digest: &str, others_pending: bool, record: &
     v["kept"] = json!(kept);
     if let Some(sha) = &item.sha256 {
         v["keep"] = json!(declined::decline_argv(shown, &key, sha));
+        // C-863: the record the keep command writes (nothing when it already holds this answer).
+        v["keep_files"] = json!(declined::decline_files(Path::new(shown), kept));
         if kept {
             v["ask_again"] = json!(declined::ask_again_argv(shown, &key));
+            v["ask_again_files"] = json!(declined::ask_again_files(Path::new(shown)));
         }
     }
     match &item.archive {
