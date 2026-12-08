@@ -113,4 +113,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 기록해요)
+구현 head `c9d62435b6`(기준 `598a3f72d5`)에서 verify 명령을 적힌 그대로 돌렸어요.
+
+- AC-1: met · `heavy_slot_floor_default_cli` 4개 통과(`check affected`, `check fast`, `audit-prep`의 파일 0·45·없음 경우).
+- AC-2: met · `card_land_batch_cli::the_wide_check_floor_follows_limits_json` 통과.
+- AC-3: met · 적힌 명령은 이름 필터가 두 바이너리에 함께 걸려 `a_machine_over_the_limits_starts_nothing` 1개만 돌고 통과해요. 플래그 61과 0 경우는 AC-1 명령의 같은 4개가 확인해요.
+- AC-4: met · `the_help_of_the_floor_flag_says_where_it_comes_from` 통과.
+- AC-5: met · 여유 41 GB를 주입한 11개 바이너리 111개 통과.
+
+SPEC에 없던 일이에요. `limits.json`의 하한이 0인데 거절을 기대하던 테스트 2개(`check_affected_one_slot`, `heavy_slot_front_cli`)는 옛 기본값 50 플래그에 기대고 있었어요. 두 테스트가 `--min-free-gb 50`을 직접 넘기게 했고 기대값은 그대로예요.
