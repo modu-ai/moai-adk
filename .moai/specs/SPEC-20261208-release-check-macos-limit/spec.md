@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-release-check-macos-limit
 title: "릴리스 macOS check의 시간 한도를 90분으로 올리고 각 check가 환경 측정을 한 번 찍어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: card/ci-test-env-fixes-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 note:870:13589와 결정 로그 100(2026-12-08 10:5x KST): 사용자가 '승인, macOS만 90분'(Q1 기본값)을 골랐어요. 승인 digest는 리더가 노트에 적은 값이고 작성 레인이 같은 head d5567632c9에서 `moai spec show`로 같은 값을 읽어 확인하고 옮겨 적었어요.", digest: "sha256:eae841b264817e3523a0c39b49d831189998422c6b57c3065730ec51426d1581"}
 ---
 
 # 릴리스 macOS check의 시간 한도를 90분으로 올리고 각 check가 환경 측정을 한 번 찍어요
