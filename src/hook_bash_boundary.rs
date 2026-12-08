@@ -2421,6 +2421,28 @@ impl Walker<'_> {
             let Some(first) = words.first() else {
                 return Ok(());
             };
+            // An assignment in front of the command word, after a reserved word, `time` or a
+            // wrapper (`if X=1 rm …`), is a prefix of the command behind it, as it is at the start
+            // of a line; read as the command word it would hide that command from every rule
+            // (SPEC-20261209-hook-assign-after-reserved-word).
+            if let Some((assigned, value)) = split_assign(first) {
+                if assigned == CDPATH_ARRAY {
+                    return Err(Class::Unreadable);
+                }
+                prefix.insert(assigned, value_of(&value));
+                words = &words[1..];
+                if words.is_empty() {
+                    // Nothing runs: the variables stay for the commands after it, as at the
+                    // start of a line.
+                    for (name, value) in prefix {
+                        if is_git_env_name(&name) {
+                            state.git_env.insert(name, value);
+                        }
+                    }
+                    return Ok(());
+                }
+                continue;
+            }
             if command_word_unreadable(first) {
                 return Err(Class::Unreadable);
             }

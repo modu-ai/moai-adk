@@ -17,12 +17,13 @@ use std::time::Instant;
 
 /// A folder that exists on no machine and lies outside every boundary root.
 const OUT: &str = "/opt/moai-boundary-outside";
-const CLASSES: [&str; 5] = [
+const CLASSES: [&str; 6] = [
     "delete-outside",
     "git-state",
     "protected-ref",
     "hook-skip",
     "unreadable",
+    "process-kill",
 ];
 
 // ---------------------------------------------------------------- the world
@@ -3574,4 +3575,226 @@ fn the_git_state_wording_names_no_denied_alternative() {
         "the git-state wording must name no denied alternative:\n{}",
         bad.join("\n")
     );
+}
+
+// ------------------------------------------ an assignment before the command
+// SPEC-20261209-hook-assign-after-reserved-word
+
+/// Shell shapes that put assignment words (`X=1`) in front of the command `CMD` after a reserved
+/// word, `time` or a wrapper. Each reads with the marker removed as the same command with no
+/// assignment, which is the verdict the hook must give it.
+const ASSIGNED_SHAPES: [&str; 18] = [
+    "sudo X=1 CMD",
+    "if X=1 CMD; then :; fi",
+    "if ! X=1 CMD; then :; fi",
+    "if X=1 Y=2 CMD; then :; fi",
+    "while X=1 CMD; do :; done",
+    "until X=1 CMD; do :; done",
+    "if true; then X=1 CMD; fi",
+    "if true; then :; else X=1 CMD; fi",
+    "if false; then :; elif X=1 CMD; then :; fi",
+    "for i in 1; do X=1 CMD; done",
+    "while true; do X=1 Y=2 CMD; done",
+    "{ X=1 CMD; }",
+    "! X=1 CMD",
+    "time X=1 CMD",
+    "if X=1 command CMD; then :; fi",
+    "if X=1 sudo CMD; then :; fi",
+    "if X=1 time CMD; then :; fi",
+    "if X=1 env CMD; then :; fi",
+];
+
+/// Every shape of `ASSIGNED_SHAPES` around `command` has the verdict of the same shape without
+/// its assignment words, and that verdict is the `class` the table names.
+fn assert_judged_as_without(w: &World, session: S, command: &str, class: &'static str) {
+    let mut bad = Vec::new();
+    for shape in ASSIGNED_SHAPES {
+        let with = shape.replace("CMD", command);
+        let without = with.replace("X=1 Y=2 ", "").replace("X=1 ", "");
+        let (got, want) = (w.verdict(session, &with), w.verdict(session, &without));
+        if want.as_deref() != Some(class) {
+            bad.push(format!(
+                "  {without:?}: the plain shape gives {want:?}, not {class:?}"
+            ));
+        } else if got != want {
+            bad.push(format!("  {with:?}: want {want:?}, got {got:?}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} of {} shapes differ\n{}",
+        bad.len(),
+        ASSIGNED_SHAPES.len(),
+        bad.join("\n")
+    );
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-1, REQ-2)
+#[test]
+fn ac1_a_delete_behind_an_assignment_is_judged_as_without_it() {
+    let w = World::new();
+    for command in ["rm -rf {OUT}/x", "find {OUT} -delete", "rm -rf {PRI}/src"] {
+        assert_judged_as_without(&w, S::Own, command, "delete-outside");
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-1, REQ-2)
+#[test]
+fn ac1_git_commands_behind_an_assignment_are_judged_as_without_it() {
+    let w = World::new();
+    assert_judged_as_without(&w, S::Own, "git -C {PRI} reset --hard", "git-state");
+    assert_judged_as_without(&w, S::Own, "git push origin HEAD:NeXT", "protected-ref");
+    assert_judged_as_without(&w, S::Own, "git commit --no-verify -m x", "hook-skip");
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-1, REQ-2): a command word the text
+// does not fix is unreadable behind an assignment too.
+#[test]
+fn ac1_an_expansion_behind_an_assignment_is_unreadable() {
+    let w = World::new();
+    assert_judged_as_without(&w, S::Own, "$CMD", "unreadable");
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-2): in a lane session, ending
+// processes by name is refused behind an assignment as it is without one.
+#[test]
+fn ac1_ending_processes_by_name_behind_an_assignment_is_refused() {
+    let w = World::new();
+    for shape in ASSIGNED_SHAPES {
+        let with = shape.replace("CMD", "pkill -f x");
+        let out = w.run(S::Own, &with, "default");
+        assert!(
+            out.stdout.contains("moai-boundary/process-kill"),
+            "{with:?}: {}",
+            out.stdout
+        );
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-2 (REQ-3)
+#[test]
+fn ac2_a_cd_behind_an_assignment_moves_the_folder_of_the_commands_after_it() {
+    let w = World::new();
+    for (with, without) in [
+        (
+            "if X=1 cd {OUT}; then rm -rf x; fi",
+            "if cd {OUT}; then rm -rf x; fi",
+        ),
+        ("{ X=1 cd {OUT}; rm -rf x; }", "{ cd {OUT}; rm -rf x; }"),
+        ("time X=1 cd {OUT}; rm -rf x", "cd {OUT}; rm -rf x"),
+    ] {
+        assert_eq!(
+            w.verdict(S::Own, without).as_deref(),
+            Some("delete-outside"),
+            "{without:?}"
+        );
+        assert_eq!(
+            w.verdict(S::Own, with).as_deref(),
+            Some("delete-outside"),
+            "{with:?}"
+        );
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-3 (REQ-4)
+#[test]
+fn ac3_a_git_variable_set_after_a_reserved_word_reaches_the_commands_after_it() {
+    let w = World::new();
+    for (with, without) in [
+        (
+            "if GIT_DIR={PRI}/.git; then git reset --hard; fi",
+            "GIT_DIR={PRI}/.git; git reset --hard",
+        ),
+        (
+            "while GIT_DIR={PRI}/.git; do git reset --hard; done",
+            "GIT_DIR={PRI}/.git; git reset --hard",
+        ),
+        (
+            "{ GIT_WORK_TREE={PRI}; git reset --hard; }",
+            "GIT_WORK_TREE={PRI}; git reset --hard",
+        ),
+    ] {
+        assert_eq!(
+            w.verdict(S::Own, without).as_deref(),
+            Some("git-state"),
+            "{without:?}"
+        );
+        assert_eq!(
+            w.verdict(S::Own, with).as_deref(),
+            Some("git-state"),
+            "{with:?}"
+        );
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-4 (REQ-5): what passes without the
+// assignment words passes with them.
+#[test]
+fn ac4_what_passes_without_the_assignment_passes_with_it() {
+    let w = World::new();
+    let mut bad = Vec::new();
+    for command in [
+        "rm -rf build",
+        "rm -f src/a.txt",
+        "ls -la",
+        "git status",
+        "git add src/a.txt",
+        "git commit -m x",
+        "echo done",
+        "cargo test --test foo",
+    ] {
+        for shape in ASSIGNED_SHAPES {
+            let with = shape.replace("CMD", command);
+            let got = w.verdict(S::Own, &with);
+            if got.is_some() {
+                bad.push(format!("  {with:?}: want a pass, got {got:?}"));
+            }
+        }
+    }
+    for with in [
+        "if X=1; then :; fi",
+        "while X=1; do :; done",
+        "time X=1 true",
+        "{ X=1; }",
+        "if X=1 Y=2; then echo ok; fi",
+        "if GIT_DIR=; then git status; fi",
+    ] {
+        let got = w.verdict(S::Own, with);
+        if got.is_some() {
+            bad.push(format!("  {with:?}: want a pass, got {got:?}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} cases differ\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-2): `CDPATH` and the zsh `cdpath`
+// make the folder of a later `cd` unreadable behind an assignment as they do at the start of a
+// line.
+#[test]
+fn ac1_a_cdpath_behind_an_assignment_leaves_the_folder_unreadable() {
+    let w = World::new();
+    for name in ["CDPATH=/opt", "cdpath=x"] {
+        let plain = format!("{name} cd moai-boundary-outside && rm -rf ./*");
+        assert_eq!(
+            w.verdict(S::Own, &plain).as_deref(),
+            Some("unreadable"),
+            "{plain:?}"
+        );
+        for with in [
+            format!("if {name} cd moai-boundary-outside; then rm -rf ./*; fi"),
+            format!("{{ {name} cd moai-boundary-outside; rm -rf ./*; }}"),
+            format!("time {name} cd moai-boundary-outside && rm -rf ./*"),
+        ] {
+            assert_eq!(
+                w.verdict(S::Own, &with).as_deref(),
+                Some("unreadable"),
+                "{with:?}"
+            );
+        }
+    }
 }
