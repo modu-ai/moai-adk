@@ -8,11 +8,15 @@
 # is experimental like the wrapper scripts (`experimental = ["setup-scripts"]` in
 # .config/nextest.toml), and nextest refuses a variable whose name starts with NEXTEST.
 #
-# What it does: it resolves the real git with `xcrun -f git` (which honors DEVELOPER_DIR), links
-# it into target/.nextest-git-bin as `git` and exports that folder first on PATH, so every git
-# call of the run executes real git directly instead of the xcrun shim /usr/bin/git, which starts
-# one extra exec per call. The folder sits under target/ (gitignored, removed with the cargo
-# output) and the link is refreshed every run, so a changed DEVELOPER_DIR is picked up.
+# What it does: when the first git on PATH is the xcrun shim /usr/bin/git, it resolves the real
+# git with `xcrun -f git` (which honors DEVELOPER_DIR), links it into target/.nextest-git-bin as
+# `git` and exports that folder first on PATH, so every git call of the run executes real git
+# directly instead of the shim, which starts one extra exec per call. The folder sits under
+# target/ (gitignored, removed with the cargo output) and the link is refreshed every run, so a
+# changed DEVELOPER_DIR is picked up.
+#
+# Only the shim is replaced. A run whose first git is another one keeps it: the developer folder's
+# git can be far older, and a release runner's tests ran on that old one (run 48007376563).
 #
 # Fallback: when the real git cannot be resolved — `xcrun -f git` fails, its answer is
 # not an executable regular file, or it is the shim itself — the script exits 0 and exports
@@ -25,6 +29,8 @@
 [ -n "${NEXTEST_ENV:-}" ] || exit 1
 
 [ "$(uname -s)" = Darwin ] || exit 0
+
+[ "$(command -v git)" = /usr/bin/git ] || exit 0
 
 git=$(xcrun -f git 2> /dev/null) || exit 0
 [ -f "$git" ] || exit 0
