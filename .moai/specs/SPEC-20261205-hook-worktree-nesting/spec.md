@@ -86,3 +86,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | linked 워크트리 안과 `target/` 아래의 raw `git worktree add`를 훅이 거절하고 대신 쓸 명령을 알려 줘요. | 사용자의 선택(결정 로그 2026-12-05, 개정 2 승인). | 판정 분기를 지워요. |
 | D-2 | 판정은 bash boundary 한 곳에 두고 `moai` 명령의 워크트리 생성은 건드리지 않아요. | 키트의 생성 경로는 훅을 지나지 않고, 중첩은 raw 명령에서 나왔어요. | 판정 분기를 지워요. |
+
+## Result
+
+구현은 커밋 `3299e4e5b2`예요(베이스 `e784833e0d`). 그 head의 `check affected --card`(selection=card, targets=56)가 `result=PASS`이고, `cargo nextest run --test hook_bash_boundary_cli`는 56개가 모두 통과해요. 인수 기준별 결과예요.
+
+- AC-1: met · 다른 linked 워크트리 안, 자기 워크트리 안(`.claude/worktrees/` 밖), 기본·linked 체크아웃의 `target/` 아래가 거절되고 문구에 본 위치와 `moai worktree-new <name> --branch <branch>`가 있어요. 버려도 되는 저장소의 실측에서 거절 7건은 아무것도 만들지 않았어요.
+- AC-2: met · 자기와 기본 체크아웃의 `.claude/worktrees/`, 저장소 밖 폴더, `moai worktree-new`와 `moai card land-batch`가 통과해요.
+- AC-3: met · 세션 워크트리의 `target/` 아래 다른 저장소가 자기 워크트리를 만드는 호출이 통과해요.
+- AC-4: met · `git -C` 기준의 상대 경로와 `-b`, `-B`, `--lock --reason`, `--orphan`, `-f` 뒤의 대상이 실제 경로로 판정돼요.
+- AC-5: met · 변수로 된 대상에는 `worktree-nested` 거절이 없고, 다른 검사의 답(`unreadable`)은 그대로예요.
+
+REQ-3의 예외는 `.claude/worktrees/` 안에 이미 있는 다른 워크트리의 내부까지는 풀지 않아요(REQ-1, Docs의 `<name>` 자리). `git worktree move`로 옮기는 대상은 이 SPEC의 범위가 아니라서 판정하지 않아요.
