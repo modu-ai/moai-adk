@@ -592,7 +592,7 @@ pub fn failed_tests(log: &str) -> Vec<String> {
 }
 
 /// What `run` needs besides the range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub slot_dir: Option<PathBuf>,
     /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
@@ -604,19 +604,6 @@ pub struct Options {
     pub integration_ref: Option<String>,
     /// The cargo program to run (default: `cargo` from the search path).
     pub cargo: Option<PathBuf>,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options {
-            slot_dir: None,
-            max: None,
-            min_free_gb: None,
-            out: None,
-            integration_ref: None,
-            cargo: None,
-        }
-    }
 }
 
 fn short(sha: &str) -> &str {
