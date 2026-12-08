@@ -503,7 +503,7 @@ pub fn skip_unreadable_in_this_thread() {
 
 /// One `/proc/<pid>/cwd` read of a process of this user: its folder, `None` when it is gone or
 /// (with `skip_unreadable`, test only) cannot be read, else the unproven answer.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn cwd_of_process(
     read: std::io::Result<std::path::PathBuf>,
     pid: &str,
