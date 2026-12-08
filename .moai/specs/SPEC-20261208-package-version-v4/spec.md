@@ -123,7 +123,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-팁 `fdff5f2237`에서 구현했고, 코드 head `4fbe4949f5`에서 verify 명령을 적힌 그대로 돌렸어요(AC-5만 이 head, 나머지는 바로 앞 head `06b93ba26d`; 그 사이 변경은 `tests/install_cli.rs` 한 줄, 스캔 이름, 이 SPEC의 Scope 줄이에요).
+팁 `fdff5f2237`에서 구현했고 verify 명령을 적힌 그대로 돌렸어요. AC-1·4·7은 코드 head `cdad3a3e3c`, AC-5는 `4fbe4949f5`, AC-2·3·6은 `06b93ba26d`에서 돌렸어요. 그 뒤 변경은 `tests/install_cli.rs` 한 줄, 스캔 이름, `tests/docs_scans.rs`가 상태 폴더 이름을 제품 상수로 읽게 한 것, 이 SPEC의 글이에요.
 
 - AC-1: met · `package_version_is_the_head_alone` 통과.
 - AC-2: met · `version_flag_reports_the_headver_build` 통과.
