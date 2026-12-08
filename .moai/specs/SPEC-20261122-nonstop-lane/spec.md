@@ -127,7 +127,7 @@ GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 �
 
 ```text
 Lane {lane}: keep working without stopping, as a self-paced loop with no interval.
-At every wake, first renew your lane registration: `moai session-register . --name {lane} --mode agent --instance <the instance your registration answered>`; if you no longer have it, follow the restart rule of /moai agent. A refused renewal goes into one note; never take another name.
+At every wake, first renew your lane registration: `moai session-register . --name {lane} --mode agent --instance <the instance your registration answered>`; if you no longer have it, follow the restart rule of the moai agent workflow. A refused renewal goes into one note; never take another name.
 Then run `moai session-register --show --name leader`. held means a leader is registered. free means there is none, unless this session has already seen a registered leader or received a dispatch: then the entry has lapsed. On a lapsed entry, any other answer or a failure, take no new card, continue only the cards you hold, and write one note that names the answer on the card you worked last.
 1. Keep the current card: if a card is in progress, continue it first.
 2. With a leader registered: after your READY note, hand the card back, send the one completion message and wait for the leader's dispatch; never take the next card on your own. With no leader: when the ledger shows the previous card done or released, first run `moai heavy-slot-status`; while it shows a waiting run or as many held slots as allowed_now, or a bottleneck card is open, or it cannot be read, take no new card. Otherwise run `moai card next`, take the card it names and read its body and notes whole.
@@ -222,23 +222,31 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 - `f69362e14c` 의 새 테스트 `help_of_goal_shows_an_example_that_runs` 와 `help_operations_document_examples_name_all_four_commands_and_run` 은 바꾼 것과 함께 커밋해서 빨간 실행이 없어요.
 - 아래의 met 은 2026-11-26 에 head `f69362e14c` 에서 verify 명령 여덟 개를 다시 실행한 결과이고, 모두 exit 0 이에요(로그 `target/lamech/s1-ac2.log`).
 
-개정 7 에서 본 상태(2026-12-08, 팁 `e784833e0d`): 슬라이스 S2 는 팁에 없어요. head `0c17350419` 는 통합 브랜치의 조상이 아니에요(`git merge-base --is-ancestor` exit 1). 카드 기준 2 는 장부에 그 head 를 근거로 `met` 이라 적혀 있지만, 랜딩하지 않았으므로 슬라이스 S2 가 랜딩할 때까지 충족으로 읽지 않아요. 개정 7 은 프롬프트에 두 단계를 더하므로 AC-3, AC-4 는 그 변경 뒤에 다시 실행해요. 이번 개정에서는 테스트를 돌리지 않았어요.
+### 슬라이스 S2 (개정 7 승인 뒤, agent-aaron, 2026-12-09, macOS)
 
-AC 별 상태예요(AC-3~AC-7 은 개정 6 의 프롬프트로 2026-11-26 에 실행한 것이에요).
+개정 7 을 쓸 때의 상태: 이전 S2 head `0c17350419` 는 통합 브랜치의 조상이 아니었어요(`git merge-base --is-ancestor` exit 1). 그 브랜치는 합치지 않고(D-28), 팁 `e015b699f4` 의 파일에 새로 썼어요. 승인은 노트 13693, 결정 로그 120 이고 승인 줄은 커밋 `969fd4b6cd` 에 있어요.
 
-- AC-1: not_run — 슬라이스 S2 의 일이에요.
-- AC-2: not_run — 슬라이스 S2 의 일이에요. `set` 뒤에 project plan·apply 를 거쳐도 값이 남는지 보는 테스트는 아직 쓰지 않았고, 이미 있는 `pick_` 테스트는 여기서 AC 확인으로 실행하지 않았어요.
-- AC-3: met — `cargo test --locked --offline --test lane_run_cli prompt_` exit 0, 11개 통과.
-- AC-4: met — `cargo test --locked --offline --test lane_run_cli prompt_` exit 0, 11개 통과. `cargo test --locked --offline --test card card_wait_cli::` exit 0, 8개 통과.
+- 테스트 먼저: 구현 전 `lane_run_cli` 실행은 31개 중 7개 실패(프롬프트 4개, `skill_text_` 2개, `pick_` 1개). `pick_` 하나가 실패한 것은 `project-apply` 가 이제 `detected` 블록을 프로필에 더해서 테스트의 첫 비교가 낡았기 때문이고, 테스트의 준비 단계를 고쳤어요(답한 값은 그대로인지 비교).
+- 구현: `src/ops/lane_run.rs` 의 프롬프트에 REQ-16 의 등록 갱신 단계와 REQ-17 의 바쁨 검사를 더했고, `skills/moai/workflows/agent.md` 에 시작 질문(`Lane-run pick at start.`), 루프 규칙(`Non-stop loop.`), "선택 창을 열지 않는다" 규칙의 예외 한 줄을 더했고, `project.md` 에 `Lane-run pick.` 불릿을 더했어요. source manifest 의 두 sha 와 scan 표 `reads-skills` 행의 `lane_run_cli`(이름 하나, 경로 하나)는 줄 리스 안에서 고쳤어요.
+- 초안과 다른 곳: 프롬프트에서 `/moai agent` 를 "the moai agent workflow" 로 적었어요. `/moai` 로 시작하는 낱말을 테스트의 경로 검사(REQ-12)가 절대 경로로 읽어서예요. 바쁨 검사에는 REQ-17 의 "wake again later" 를 넣었어요.
+- 가드 뮤턴트 13개는 모두 테스트를 exit 101 로 실패시켰고 기준선(바꾸지 않은 소스)은 exit 0 이에요(프롬프트의 갱신 단계·모드·순서, 바쁨 검사·재깨움·읽지 못함 규칙, `agent.md` 의 예외·카드 전·사람이 창에 있음·`single`, `project.md` 의 선택 따로·업데이트는 묻지 않음·값 싣기). tier 1 이라 필수는 아니에요.
+- 이 슬라이스는 `project.md`, `agent.md` 를 다른 카드가 예약하고 있는지 보지 못했어요(`card list` 로 겹침을 읽지 않았어요).
+
+AC 별 상태예요(2026-12-09 에 verify 명령을 적힌 그대로 돌린 결과이고 모두 exit 0 이에요).
+
+- AC-1: met — `lane_run_cli skill_text_` 2개 통과, `source_manifest_facts` 8개 통과.
+- AC-2: met — `lane_run_cli pick_` 11개 통과(plan·apply 를 거쳐도 값이 남는 테스트 둘 포함). 입력이 값을 실어도 plan 은 `drift: ["lane_run"]` 을 알리는데, `project.md` 가 그렇게 적고 테스트가 고정해요.
+- AC-3: met — `lane_run_cli prompt_` 13개 통과(새 테스트 둘 포함).
+- AC-4: met — `lane_run_cli prompt_` 13개 통과, `card card_wait_cli::` 8개 통과.
 - AC-5: met — `cargo test --locked --offline --test lane_run_cli facts_` exit 0, 3개 통과.
-- AC-6: met — `cargo test --locked --offline --test lane_run_cli goal_` exit 0, 3개 통과(이름 필터에 `help_of_goal_shows_an_example_that_runs` 도 걸려요). S1 에서 goal 조건을 만드는 코드는 바뀌지 않았고, `f69362e14c` 가 `goal` 의 help 글에 예시 한 줄을 더했어요.
-- AC-7: met — verify 명령 네 개가 모두 exit 0: `cargo test --locked --offline --bin moai-cli every_command_has_examples` 1개, `cargo test --locked --offline --bin moai-cli help_table_names_every_command_once` 1개, `cargo test --locked --offline --test help_layout` 11개, `cargo test --locked --offline --test lane_run_cli help_` 4개 통과.
+- AC-6: met — `cargo test --locked --offline --test lane_run_cli goal_` exit 0, 3개 통과.
+- AC-7: met — verify 명령 네 개가 모두 exit 0: `cargo test --locked --offline --bin moai every_command_has_examples` 1개, `cargo test --locked --offline --bin moai help_table_names_every_command_once` 1개, `cargo test --locked --offline --test help_layout` 14개, `cargo test --locked --offline --test lane_run_cli help_` 2개 통과. (operation 문서의 예시를 보던 테스트는 지워졌어요, D-29.)
 
 그 밖의 기록이에요.
 
 - operation 문서에는 네 동작(`show`, `set`, `prompt`, `goal`)을 모두 부르는 `sh` 예시 묶음이 하나 있고, `lane-run goal --help` 에는 `Example:` 줄이 있어요. `src/help.rs` 의 `lane-run` 예시는 `show`, `set`, `prompt` 세 줄(1~3줄 한도 안)이고, `goal` 의 예시는 그 명령의 help 글에 있어요. 새 테스트 두 개는 문서의 예시 줄과 `goal` 의 예시 줄을 임시 프로젝트에서 실행해요.
 - 가드 테스트의 뮤턴트는 14줄이고 모두 exit 101 이에요(`target/lamech/s1-mutants.txt`). `02d82a7246` 에 든 한 문장("With no card to watch, start no watch.")을 넣기 전의 바이트에서 돌렸고, 그 문장의 뮤턴트는 없어요. 커밋 `f69362e14c` 와 그 테스트 두 개는 뮤턴트를 돌리지 않았어요(tier 1 이라 요구되지 않아요).
 - 코드의 프롬프트가 `## Design` 의 초안과 다른 곳은 그 한 문장이에요. 감시할 카드가 없으면 감시를 시작하지 않는다는 REQ-7 의 failure 절 때문에 넣었어요. 이 비교는 `src/ops/lane_run.rs` 의 `prompt` 와 초안을 읽어서 한 것이에요.
-- 실행하지 않은 것: 명령이 찍은 프롬프트와 초안의 diff(HOME 을 설정하는 추가 확인이어서 워크트리 가드가 거부했어요), Windows, Linux, GLM 호스트의 동작이에요.
+- 실행하지 않은 것: 명령이 찍은 프롬프트와 초안의 diff(HOME 을 설정하는 추가 확인이어서 워크트리 가드가 거부했어요), Windows, Linux, GLM 호스트의 동작, 호스트에서 실제로 루프를 시작하는 일(moai 는 글만 찍어요), 선택 창이 답 없이 열려 있을 때 배정 메시지가 어떻게 되는지예요.
 - 영향 범위 확인(`moai check affected`)의 receipt 는 여기가 아니라 READY 노트에 남겨요.
 - 범위 밖이라 남은 일: `src/lane_loop.rs:181`, `docs/design-review/host-session-events-2026-11-09.md` 의 45행과 101행은 아직 루프가 7일 뒤에 만료된다고 적고 있어요.
