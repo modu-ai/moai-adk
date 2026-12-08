@@ -156,38 +156,43 @@ fn an_explicit_json_flag_keeps_the_envelope_on_a_terminal() {
     );
 }
 
-/// AC-3: a stray non-option word on a key command line is repeated nowhere — not on the
-/// terminal screen and not in the envelope's message.
+/// AC-3: a word typed on a key command line is repeated nowhere — not on the terminal screen
+/// and not on a pipe — also when that word is the one clap refuses (a stray word, a pasted
+/// option-shaped key, a value glued to a flag, a word that poses as a usage line).
 #[test]
 fn a_typed_word_on_a_key_line_is_never_repeated() {
     let f = fx();
-    let typed = "hunter2-typed-key-material";
-    let out = {
-        let mut term = Terminal::new(common::MOAI_BIN)
-            .args(["key-set", "glm", "--share", typed])
-            .cwd(&f.dir);
-        for (k, v) in f.env(&[]) {
-            term = term.env(k, v);
-        }
-        term.run()
-    };
-    assert!(
-        !out.text.contains(typed),
-        "the typed word reached the screen: {}",
-        out.text
-    );
-    let p = piped(
-        common::MOAI_BIN,
-        &f.dir,
-        &f.env(&[]),
-        &["key-set", "glm", "--share", typed],
-    );
-    assert!(
-        !p.stdout.contains(typed) && !p.stderr.contains(typed),
-        "the typed word reached the pipe: {} {}",
-        p.stdout,
-        p.stderr
-    );
+    let typed = "hunter2typed";
+    let lines: [&[&str]; 6] = [
+        &["key-set", "glm", "--share", "hunter2typed"],
+        &["key-set", "glm", "hunter2typed"],
+        &["key-set", "glm", "--hunter2typed"],
+        &["key-status", "glm", "--shared=hunter2typed"],
+        &["key-use", "glm", "work", "hunter2typed"],
+        &["key-set", "glm", "x\nUsage: hunter2typed"],
+    ];
+    for line in lines {
+        let out = {
+            let mut term = Terminal::new(common::MOAI_BIN).args(line).cwd(&f.dir);
+            for (k, v) in f.env(&[]) {
+                term = term.env(k, v);
+            }
+            term.run()
+        };
+        assert_eq!(out.code, Some(2), "{line:?}: {}", out.text);
+        assert!(
+            !out.text.contains(typed),
+            "{line:?}: the typed word reached the screen: {}",
+            out.text
+        );
+        let p = piped(common::MOAI_BIN, &f.dir, &f.env(&[]), line);
+        assert!(
+            !p.stdout.contains(typed) && !p.stderr.contains(typed),
+            "{line:?}: the typed word reached the pipe: {} {}",
+            p.stdout,
+            p.stderr
+        );
+    }
 }
 
 /// AC-4: an operation refusal is human text on a terminal (no JSON) and the envelope on a pipe.
